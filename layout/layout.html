@@ -1,0 +1,505 @@
+<title>Steno Board Layout</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;700&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Layout: one wide figure (the board) with a control bar above, option notes and short lists below. */
+:root {
+  --bg: #f2f3ef;
+  --fg: #1c2421;
+  --muted: #5d6a64;
+  --panel: #fbfbf8;
+  --line: #c3cbc5;
+  --accent: #b4430f;
+  --steno: #6d3fc0;
+  --ok: #2d7a4f;
+  --bad: #c0262d;
+  --f-pinky: #e3e6df;
+  --f-ring: #d3ddd5;
+  --f-mid: #c3d6cc;
+  --f-idx: #aecbc5;
+  --f-thumb: #e6d3b3;
+  --font-body: 'Inter', system-ui, sans-serif;
+  --font-head: 'Space Grotesk', 'Inter', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #131917; --fg: #e3e8e4; --muted: #92a39a; --panel: #1a211e; --line: #3a4742;
+    --accent: #ff9a5c; --ok: #6fcf97; --bad: #ff7b7b; --steno: #b79cff;
+    --f-pinky: #25302c; --f-ring: #2b3a34; --f-mid: #2f453d; --f-idx: #305249; --f-thumb: #4a3e27;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #131917; --fg: #e3e8e4; --muted: #92a39a; --panel: #1a211e; --line: #3a4742;
+  --accent: #ff9a5c; --ok: #6fcf97; --bad: #ff7b7b; --steno: #b79cff;
+  --f-pinky: #25302c; --f-ring: #2b3a34; --f-mid: #2f453d; --f-idx: #305249; --f-thumb: #4a3e27;
+  color-scheme: dark;
+}
+body { background: var(--bg); color: var(--fg); font-family: var(--font-body); line-height: 1.5;
+  padding-block: 24px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.wrap { max-width: 1100px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+h1 { font-family: var(--font-head); font-size: 1.7rem; margin: 0; text-wrap: balance; letter-spacing: -0.01em; }
+h2 { font-family: var(--font-head); font-size: 1.05rem; margin: 0 0 8px; }
+p { margin: 0; max-width: 68ch; color: var(--muted); }
+.controls { display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: end; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 12px 16px; }
+.ctl { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ctl .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+.ctl .val { font-family: var(--font-mono); font-size: 12px; color: var(--fg); text-transform: none; letter-spacing: 0; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+.seg button { font: inherit; font-size: 13px; padding: 5px 12px; background: transparent; color: var(--fg); border: 0; border-right: 1px solid var(--line); cursor: pointer; }
+.seg button:last-child { border-right: 0; }
+.seg button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type=range] { width: 150px; accent-color: var(--accent); }
+.stats { display: flex; flex-wrap: wrap; gap: 6px 22px; font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.stats b { color: var(--fg); }
+.stats .ok { color: var(--ok); }
+.stats .bad { color: var(--bad); }
+.board { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 12px; }
+.board svg { display: block; min-width: 640px; width: 100%; height: auto; }
+.cap { stroke: var(--line); stroke-width: 0.4; }
+.cap.rot { stroke: var(--accent); stroke-width: 0.8; }
+.lg.st { fill: var(--steno); }
+.region { fill: none; stroke: var(--steno); stroke-width: 1.2; stroke-linejoin: round; }
+.lg { fill: var(--fg); font-family: var(--font-mono); font-weight: 700; text-anchor: middle; dominant-baseline: central; }
+.lg.sh { font-weight: 500; fill: var(--muted); }
+.lg.fn { fill: var(--accent); }
+.dimmed { opacity: 0.35; }
+.rowtag { fill: var(--muted); font-family: var(--font-mono); font-size: 3.2px; }
+.coltag { fill: var(--muted); font-family: var(--font-mono); font-size: 3px; text-anchor: middle; }
+.mid { stroke: var(--accent); stroke-width: 0.35; stroke-dasharray: 1.5 1.5; }
+.dim { stroke: var(--accent); stroke-width: 0.35; fill: none; }
+.dimt { fill: var(--accent); font-family: var(--font-mono); font-size: 3.4px; text-anchor: middle; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 14px; height: 14px; border-radius: 3px; border: 1px solid var(--line); display: inline-block; }
+.optlist { display: flex; flex-wrap: wrap; gap: 8px; }
+.optbtn { font: inherit; text-align: left; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); cursor: pointer; display: flex; flex-direction: column; gap: 2px; min-width: 190px; }
+.optbtn small { color: var(--muted); font-family: var(--font-mono); font-size: 11px; }
+.optbtn[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.optbtn .tag { color: var(--accent); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; }
+.opt { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.opt h2 { margin: 0; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px 32px; }
+.cols > div { min-width: 0; }
+ul { margin: 0; padding-left: 18px; color: var(--muted); display: flex; flex-direction: column; gap: 6px; max-width: 72ch; }
+ul b { color: var(--fg); font-weight: 600; }
+code { font-family: var(--font-mono); font-size: 0.9em; color: var(--fg); }
+figure { margin: 0; }
+figcaption { font-size: 12px; color: var(--muted); margin-top: 8px; max-width: 80ch; }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>Steno Board Layout</h1>
+    <p>13 columns, 18 x 18 mm, flat. Every key except the tilted thumb keys sits on the straight grid. Those four thumb keys tilt as two rigid pairs, one per hand, mirrored, 20 degrees by default. The bottom row mirrors around the centre line: flat keys on the grid, then one tilted pair per hand, hinged along the bottom edge. Three flat keys per side, no centre split.</p>
+  </header>
+
+  <div class="controls">
+    <div class="ctl" hidden><label class="lbl" for="ang">Tilt <span class="val" id="angv"></span></label><input id="ang" type="range" min="0" max="30" step="1" value="20"></div>
+    <div class="ctl" hidden><label class="lbl" for="spl">Allow centre split up to <span class="val" id="splv"></span></label><input id="spl" type="range" min="0" max="12" step="0.5" value="0"></div>
+    <div class="ctl"><span class="lbl">Layer</span>
+      <div class="seg" role="group" aria-label="Layer">
+        <button type="button" data-layer="base" aria-pressed="true">Base</button>
+        <button type="button" data-layer="fn" aria-pressed="false">Fn</button>
+      </div>
+    </div>
+    <div class="ctl"><span class="lbl">Steno keys</span>
+      <div class="seg" role="group" aria-label="Steno keys">
+        <button type="button" data-steno="on" aria-pressed="true">Outline + letters</button>
+        <button type="button" data-steno="off" aria-pressed="false">Off</button>
+      </div>
+    </div>
+    <div class="ctl"><span class="lbl">Colour</span>
+      <div class="seg" role="group" aria-label="Colour">
+        <button type="button" data-color="finger" aria-pressed="true">By finger</button>
+        <button type="button" data-color="none" aria-pressed="false">Plain</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="opt" hidden>
+    <h2>Options that fit</h2>
+    <p id="optNote"></p>
+    <div id="optList" class="optlist"></div>
+  </div>
+
+  <figure>
+    <div class="board"><svg id="svg" role="img" aria-label="Ortholinear board, 13 columns by 6 rows. The letter block and the outer keys are on a straight grid. In the bottom row, two tilted pairs of thumb keys, one per hand, mirrored, mirrored around the centre line with no gap, with one pair of tilted thumb keys per hand."></svg></div>
+    <figcaption>Purple outlines mark the three steno areas: the number bar (1 to 0 and -) with the two steno rows (WSI layout: # bar of 11 keys, S T P H * | * F P L T D over S K W R * | * R B G S Z), and a vowel pair under each thumb (A O left, E U right). The four tilted thumb keys are the only keys off the grid. Dashed line = split between the hands (between T and Y). In the Steno view the four vowels are A, O, E, U. Grey small legend = shifted symbol; orange = Fn layer.</figcaption>
+  </figure>
+
+  <div class="stats" id="stats"></div>
+  <div class="legend" id="legend" aria-label="Finger colours"></div>
+
+  <div class="opt" id="optInfo"></div>
+
+  <div class="cols">
+    <div>
+      <h2>Settled</h2>
+      <ul>
+        <li><b>13 columns, 6 rows, 18 x 18 mm, flat.</b> Straight columns everywhere except the four tilted thumb keys.</li>
+        <li><b>3 flat keys per side</b> on the bottom row, then one tilted 20 degree pair per hand, mirrored, no centre split.</li>
+        <li><b>Left to right:</b> Ctrl, Super, Alt | Space, Enter | Del, Bksp | Alt, Fn, Ctrl, PgDn. No right Super.</li>
+        <li><b>Every key is a plain key.</b> Fn is a flat key at C11 (hold it, no tap function). There is no tap-hold, double-tap or tap-dance anywhere.</li>
+        <li><b>Steno</b> is A O (left pair) and E U (right pair).</li>
+      </ul>
+    </div>
+    <div>
+      <h2>Fn layer: only what has no key</h2>
+      <ul>
+        <li><b>Navigation (right hand):</b> <code>H J K L</code> arrows, <code>Y</code> Home, <code>O</code> End, <code>P</code> Insert. PgUp, PgDn and Delete already have keys.</li>
+        <li><b>Media and system (F row):</b> <code>F1 to F8</code> Mute, Vol-, Vol+, Prev, Play, Next, Brightness-, Brightness+. <code>F9 to F12</code> PrtSc, ScrLk, Pause, Menu.</li>
+        <li><b>Extra function keys:</b> <code>1 to =</code> = F13 to F24, for custom hotkeys such as keymux bindings.</li>
+        <li><b>Launch keys:</b> <code>N</code> NumLock, <code>M</code> Calculator, <code>,</code> Mail, <code>.</code> Files, <code>/</code> Browser home, <code>\</code> Lock screen.</li>
+      </ul>
+    </div>
+    <div>
+      <h2>Board settings are not on the layer</h2>
+      <ul>
+        <li><b>Static, in firmware.</b> Actuation depth, rapid trigger, polling rate, game-mode behaviour, calibration and profiles are fixed in the firmware at build time. No keys for them.</li>
+        <li><b>One exception:</b> <code>B</code> = bootloader, so the firmware can be flashed without opening the case.</li>
+      </ul>
+    </div>
+    <div>
+      <h2>Why it is this small</h2>
+      <ul>
+        <li><b>Nothing duplicated.</b> Copy, paste, undo, select all, save, find, Alt+Tab, word jumps and Ctrl+Home/End are all Ctrl or Alt plus a key you already have, so they are not on the layer. You get word jumps and selection by holding Ctrl and Shift on top of Fn+H, J, K, L.</li>
+        <li><b>Fn is held by the right pinky,</b> so the other right fingers stay on H J K L for the arrows. The left hand is free to hold Shift or Ctrl while you move.</li>
+        <li><b>Fn is a plain flat key.</b> No tap function, no timing, nothing to misfire.</li>
+        <li><b>Left out on purpose:</b> mouse keys, a numpad layer, macros and the steno layer. Each is its own layer and can be added later.</li>
+      </ul>
+    </div>
+    <div>
+      <h2>Still open</h2>
+      <ul>
+        <li><b>Space is on the outer left thumb key</b> and Enter on the inner one, as you listed. Say if you would rather have Space on the inner key.</li>
+        <li><b>Fn with the pinky.</b> It sits at C11 under the right pinky column; the layer is then used by the other right fingers and the left hand. Say if you would rather it sit at C10.</li>
+        <li><b>Tilt angle.</b> Locked at 20 degrees.</li>
+        <li><b>Switch.</b> Gateron Low Profile Magnetic Jade (30 gf) is the lead. Footprint, stem and which TMR sensor reads it are unchecked.</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  // main block, rows R1 to R5: [column, base, shifted, Fn-layer legend]. The Fn layer only holds things the board has no key for.
+  var rows = [
+    [[1,'Caps'],[2,'F1','','Mute'],[3,'F2','','Vol-'],[4,'F3','','Vol+'],[5,'F4','','Prev'],[6,'F5','','Play'],[7,'F6','','Next'],[8,'F7','','Br-'],[9,'F8','','Br+'],[10,'F9','','PrtSc'],[11,'F10','','ScrLk'],[12,'F11','','Pause'],[13,'F12','','Menu']],
+    [[1,'`','~'],[2,'1','!','F13'],[3,'2','@','F14'],[4,'3','#','F15'],[5,'4','$','F16'],[6,'5','%','F17'],[7,'6','^','F18'],[8,'7','&','F19'],[9,'8','*','F20'],[10,'9','(','F21'],[11,'0',')','F22'],[12,'-','_','F23'],[13,'=','+','F24']],
+    [[1,'Tab'],[2,'Q'],[3,'W'],[4,'E'],[5,'R'],[6,'T'],[7,'Y','','Home'],[8,'U'],[9,'I'],[10,'O','','End'],[11,'P','','Ins'],[12,'[','{'],[13,']','}']],
+    [[1,'Esc'],[2,'A'],[3,'S'],[4,'D'],[5,'F'],[6,'G'],[7,'H','','\u2190'],[8,'J','','\u2193'],[9,'K','','\u2191'],[10,'L','','\u2192'],[11,';',':'],[12,"'",'"'],[13,'\\','|','Lock']],
+    [[1,'Shift'],[2,'Z'],[3,'X'],[4,'C'],[5,'V'],[6,'B','','Boot'],[7,'N','','NumLk'],[8,'M','','Calc'],[9,',','<','Mail'],[10,'.','>','Files'],[11,'/','?','Web'],[12,'Shift'],[13,'PgUp']]
+  ];
+
+  // bottom row, mirrored about the centre line. Per side, outer to inner: flat keys on the grid, half-tilt keys, then the full-tilt pair.
+  // Labels: the first keys of each list are used for the flat keys, then the half-tilt keys (placeholders, change freely).
+  var LP = ['Ctrl','Super','Alt'], RP = ['Ctrl','Fn','Alt'];   // flat keys outer to inner; null = no key
+  // thumb pairs, left to right: Space Enter | Del Bksp. Every key is a plain key: Fn is a flat key, no tap-hold, no double-tap.
+  var PAIR_L = [{k:'Space',s:'A'},{k:'Enter',s:'O'}], PAIR_R = [{k:'Del',s:'E'},{k:'Bksp',s:'U'}];
+
+  var COLS = 13, ROWS = 6, PC = 18, PR = 18, CAP = 17, GAP_MIN = 1.0;
+  var mL = 8, mT = 12, mR = 4, mB = 12;
+  function slotX(a) { return mL + (a - 0.5) * PC; }
+  function slotY(r) { return mT + (r - 0.5) * PR; }
+  // the right half of the board can sit delta mm further right (a split through every row; columns stay straight)
+  function colX(c, d) { return slotX(c) + (c > 6 ? d : 0); }
+
+  // ---- geometry ----
+  function corners(cx, cy, deg, half) {
+    var a = deg * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a), out = [];
+    [[-1,-1],[1,-1],[1,1],[-1,1]].forEach(function (s) {
+      var x = s[0] * half, y = s[1] * half;
+      out.push([cx + x * ca - y * sa, cy + x * sa + y * ca]);
+    });
+    return out;
+  }
+  function project(poly, ax) {
+    var mn = Infinity, mx = -Infinity;
+    poly.forEach(function (p) { var d = p[0] * ax[0] + p[1] * ax[1]; if (d < mn) mn = d; if (d > mx) mx = d; });
+    return [mn, mx];
+  }
+  function axes(poly) {
+    var out = [];
+    for (var i = 0; i < poly.length; i++) {
+      var a = poly[i], b = poly[(i + 1) % poly.length], e = [b[0] - a[0], b[1] - a[1]];
+      var l = Math.hypot(e[0], e[1]); out.push([-e[1] / l, e[0] / l]);
+    }
+    return out;
+  }
+  function overlap(A, B) {
+    var ax = axes(A).concat(axes(B));
+    for (var i = 0; i < ax.length; i++) {
+      var pa = project(A, ax[i]), pb = project(B, ax[i]);
+      if (pa[1] < pb[0] || pb[1] < pa[0]) return false;
+    }
+    return true;
+  }
+  function segDist(p, a, b) {
+    var vx = b[0] - a[0], vy = b[1] - a[1], t = ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / (vx * vx + vy * vy);
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(p[0] - (a[0] + t * vx), p[1] - (a[1] + t * vy));
+  }
+  function minDist(A, B) {
+    if (overlap(A, B)) return -1;
+    var d = Infinity;
+    [[A, B], [B, A]].forEach(function (pr) {
+      pr[0].forEach(function (p) {
+        for (var i = 0; i < 4; i++) d = Math.min(d, segDist(p, pr[1][i], pr[1][(i + 1) % 4]));
+      });
+    });
+    return d;
+  }
+  function mk(cx, cy, rot) { return { cx: cx, cy: cy, poly: corners(cx, cy, rot, CAP / 2) }; }
+  function clearance(q, list) {
+    var d = Infinity;
+    for (var i = 0; i < list.length; i++) {
+      var o = list[i];
+      if (Math.abs(o.cx - q.cx) > 26 || Math.abs(o.cy - q.cy) > 26) continue;
+      var m = minDist(q.poly, o.poly); if (m < d) d = m;
+    }
+    return d;
+  }
+
+  // Chain the tilted elements along their bottom edges. Each element is a rigid row of 1u keys, 18 mm apart along its own axis.
+  // The bottom edge of the flat keys is a baseline. The next element starts 0.5 mm along the line extended from the previous
+  // bottom edge, so the two bottom corners sit about 1 mm apart with the shared line through the middle of the gap.
+  // Left side leans clockwise (tops toward the centre); the right side is the mirror image. delta is the centre split.
+  function solve(deg, f, ns, delta) {
+    var fixed = [], flat = [], k;
+    rows.forEach(function (row, r) { row.forEach(function (kk) { fixed.push(mk(colX(kk[0], delta), slotY(r + 1), 0)); }); });
+    for (k = 1; k <= f; k++) { flat.push([k, LP[k - 1]]); if (RP[k - 1]) flat.push([13 - k, RP[k - 1]]); }
+    flat.push([13, 'PgDn']);
+    flat.forEach(function (kk) { fixed.push(mk(colX(kk[0], delta), slotY(6), 0)); });
+    var XC = mL + 6 * PC + delta / 2, y0 = slotY(6) + CAP / 2, xr = colX(f, delta) + CAP / 2;
+    var elems = [];
+        elems.push({ ang: deg, labels: PAIR_L });
+    var rlabs = PAIR_R;
+
+    function build(slide) {
+      var E = [xr + slide, y0], dPrev = [1, 0], left = [];
+      elems.forEach(function (el) {
+        var a = el.ang * Math.PI / 180, d = [Math.cos(a), Math.sin(a)], up = [Math.sin(a), -Math.cos(a)];
+        var S = [E[0] + 0.5 * dPrev[0] + 0.5 * d[0], E[1] + 0.5 * dPrev[1] + 0.5 * d[1]];
+        el.labels.forEach(function (lab, i) {
+          var t = CAP / 2 + PC * i;
+          left.push({ k: lab.k, s: lab.s, rot: el.ang, cx: S[0] + d[0] * t + up[0] * CAP / 2, cy: S[1] + d[1] * t + up[1] * CAP / 2 });
+        });
+        var L = PC * el.labels.length - (PC - CAP);
+        E = [S[0] + d[0] * L, S[1] + d[1] * L]; dPrev = d;
+      });
+      var right = left.slice().reverse().map(function (q, i) { return { k: rlabs[i].k, s: rlabs[i].s, rot: -q.rot, cx: 2 * XC - q.cx, cy: q.cy }; });
+      return { left: left, right: right, endY: E[1] };
+    }
+    function centreClear(b) {
+      var d = Infinity;
+      b.left.forEach(function (l) { b.right.forEach(function (r) { var m = minDist(mk(l.cx, l.cy, l.rot).poly, mk(r.cx, r.cy, r.rot).poly); if (m < d) d = m; }); });
+      return d;
+    }
+    var sc = null, s;
+    for (s = 24; s >= -12; s -= 0.2) { if (centreClear(build(s)) >= 0.9) { sc = s; break; } }
+    var overshoot = sc === null ? 12 : (sc < 0 ? -sc : 0);
+    var use = sc === null ? 0 : Math.max(0, sc);
+    var b = build(use), placed = b.left.concat(b.right);
+    var polys = placed.map(function (q) { return mk(q.cx, q.cy, q.rot); });
+    var minClear = Infinity, bottom = mT + ROWS * PR;
+    polys.forEach(function (q, i) {
+      var c = clearance(q, fixed.concat(polys.filter(function (_, j) { return j !== i; }))); if (c < minClear) minClear = c;
+      q.poly.forEach(function (pt) { if (pt[1] > bottom) bottom = pt[1]; });
+    });
+    return { placed: placed, bottom: bottom, lin: flat, ok: overshoot === 0 && minClear >= 0.9, rot: deg, slide: use, overshoot: overshoot,
+             minClear: minClear, descent: b.endY - y0, dead: use > 0.05 ? use + 1 : 0, delta: delta, XC: XC, f: f, ns: ns };
+  }
+
+  // every (flat keys, half-tilt keys) combination that fits, with the smallest centre split that makes it fit
+  function optionsFor(deg) {
+    var out = [], f, ns;
+    for (f = 1; f <= 3; f++) {
+      for (ns = 0; ns <= 0; ns++) {
+        var delta = 0, r = solve(deg, f, ns, 0);
+        if (r.overshoot > 0) {
+          delta = Math.ceil(r.overshoot * 2 * 2) / 2;
+          r = solve(deg, f, ns, delta);
+          for (var g = 0; g < 8 && !r.ok; g++) { delta += 0.5; r = solve(deg, f, ns, delta); }
+        }
+        if (!r.ok || r.dead > 20) continue;
+        var height = r.bottom - mT;
+        var score = 3 * delta + 1.0 * r.dead + 0.5 * (height - 108) + (ns > 0 ? 4 : 0) - 1.5 * f;
+        out.push({ f: f, ns: ns, delta: delta, res: r, height: height, score: score });
+      }
+    }
+    out.sort(function (a, b) { return a.score - b.score; });
+    return out;
+  }
+  // ---- end solver ----
+
+  function finger(r, c) {
+    if (r === 6 && c >= 4 && c <= 10) return 'thumb';
+    if (c <= 2) return 'pinky';
+    if (c === 3) return 'ring';
+    if (c === 4) return 'mid';
+    if (c <= 8) return 'idx';
+    if (c === 9) return 'idx';
+    if (c === 10) return 'mid';
+    if (c === 11) return 'ring';
+    return 'pinky';
+  }
+
+  // The standard 22-key steno layout (WSI order: STKPWHR AO* EUFRPBLGTSDZ) on this board:
+  // number bar on R2 (C2 to C12, 1 to 0 and -), the two steno rows on R3 and R4 (C2 to C12), vowels on the four tilted thumb keys.
+  var STENO_TOP = ['S','T','P','H','*','*','F','P','L','T','D'];      // R3, C2 to C12
+  var STENO_BOT = ['S','K','W','R','*','*','R','B','G','S','Z'];      // R4, C2 to C12
+  function stenoText(r, c) {
+    if (r === 2 && c >= 2 && c <= 12) return '#';
+    if (r === 3 && c >= 2 && c <= 12) return STENO_TOP[c - 2];
+    if (r === 4 && c >= 2 && c <= 12) return STENO_BOT[c - 2];
+    return '';
+  }
+
+  var svg = document.getElementById('svg');
+  var NS = 'http://www.w3.org/2000/svg';
+  var state = { color: 'finger', layer: 'base', sel: null, steno: 'on' };
+  var angEl = document.getElementById('ang'), splEl = document.getElementById('spl');
+
+  function el(name, attrs, parent) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function fillFor(r, c) { return state.color === 'finger' ? 'var(--f-' + finger(r, c) + ')' : 'var(--panel)'; }
+  function txt(g, s, cls, x, y, size) { el('text', { 'class': 'lg ' + cls, x: x, y: y, 'font-size': size }, g).textContent = s; }
+
+  // main block legends
+  function keyLegend(g, cx, cy, top, k, st) {
+    var base = k[1] || '', sh = k[2] || '', lay = k[3] || '', fs = 5.2;
+    if (state.layer === 'fn') {
+      if (lay) { txt(g, lay, 'fn', cx, cy - 0.5, lay.length > 3 ? 4.3 : 6.4); txt(g, base, 'sh', cx, top + 14, 3.8); return; }
+      g.setAttribute('class', 'dimmed');
+    }
+    if (st && state.steno === 'on') { txt(g, st, 'st', cx, cy - 0.8, st === '#' ? 7.6 : 8); txt(g, base, 'sh', cx, top + 13.6, 3.8); return; }
+    if (sh) { txt(g, sh, 'sh', cx, top + 4.6, 4.6); txt(g, base, '', cx, top + 11.6, fs); }
+    else txt(g, base, '', cx, cy, base.length > 3 ? fs * 0.8 : fs);
+  }
+  // thumb and bottom-row legends
+  function bottomLegend(g, cx, cy, label, s) {
+    var fs = 5.2, isFn = label === 'Fn';
+    if (state.layer === 'fn') {
+      if (isFn) txt(g, label, 'fn', cx, cy, fs); else { g.setAttribute('class', 'dimmed'); txt(g, label, '', cx, cy, label.length > 3 ? fs * 0.8 : fs); }
+      return;
+    }
+    if (state.steno === 'on' && s) { txt(g, s, 'st', cx, cy - 0.8, 8); txt(g, label, 'sh', cx, cy + 5.8, 3.6); return; }
+    txt(g, label, '', cx, cy, label.length > 3 ? fs * 0.8 : fs);
+  }
+
+  function draw() {
+    var base = parseFloat(angEl.value), maxSplit = parseFloat(splEl.value);
+    document.getElementById('angv').textContent = base + '\u00b0';
+    document.getElementById('splv').textContent = maxSplit.toFixed(1) + ' mm';
+    var all = optionsFor(base), totalCombos = 5;
+    var opts = all.filter(function (o) { return o.delta <= maxSplit + 1e-9; });
+    var list = document.getElementById('optList'), note = document.getElementById('optNote');
+    list.innerHTML = '';
+    if (!opts.length) {
+      note.textContent = 'Nothing fits at this tilt with this much split. Raise the allowed split or lower the tilt.';
+      svg.setAttribute('viewBox', '0 0 10 10'); while (svg.firstChild) svg.removeChild(svg.firstChild);
+      document.getElementById('stats').innerHTML = ''; document.getElementById('optInfo').innerHTML = '';
+      return;
+    }
+    var cur = opts.filter(function (o) { return o.f + ',' + o.ns === state.sel; })[0] || opts[0];
+    state.sel = cur.f + ',' + cur.ns;
+    note.textContent = opts.length + ' of ' + totalCombos + ' combinations fit at ' + base + '\u00b0 with up to ' + maxSplit.toFixed(1) + ' mm of centre split. The others are hidden because their keys overlap at the centre.';
+    opts.forEach(function (o, i) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'optbtn'; b.setAttribute('aria-pressed', o === cur ? 'true' : 'false');
+      b.innerHTML = (i === 0 ? '<span class="tag">Recommended</span>' : '') + '<span>' + o.f + ' flat keys + tilted pair</span>' +
+        '<small>split ' + o.delta.toFixed(1) + ' mm, empty ' + o.res.dead.toFixed(1) + ' mm, ' + o.height.toFixed(0) + ' mm tall</small>';
+      b.addEventListener('click', function () { state.sel = o.f + ',' + o.ns; draw(); });
+      list.appendChild(b);
+    });
+    var res = cur.res, D = res.delta;
+    var W = COLS * PC + D + mL + mR, H = res.bottom + mB + 2;
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    var total = 0;
+    for (var c = 1; c <= COLS; c++) el('text', { 'class': 'coltag', x: colX(c, D) , y: 7 }, svg).textContent = 'C' + c;
+
+    rows.forEach(function (row, r) {
+      el('text', { 'class': 'rowtag', x: 1, y: mT + r * PR + PR / 2 + 1 }, svg).textContent = 'R' + (r + 1);
+      row.forEach(function (k) {
+        var cx = colX(k[0], D), cy = slotY(r + 1), x = cx - CAP / 2, y = cy - CAP / 2;
+        var g = el('g', {}, svg);
+        el('rect', { 'class': 'cap', x: x, y: y, width: CAP, height: CAP, rx: 1.2, fill: fillFor(r + 1, k[0]) }, g);
+        total++; keyLegend(g, cx, cy, y, k, stenoText(r + 1, k[0]));
+      });
+    });
+    el('text', { 'class': 'rowtag', x: 1, y: mT + 5 * PR + PR / 2 + 1 }, svg).textContent = 'R6';
+    res.lin.forEach(function (k) {
+      var cx = colX(k[0], D), cy = slotY(6), x = cx - CAP / 2, y = cy - CAP / 2;
+      var g = el('g', {}, svg);
+      el('rect', { 'class': 'cap', x: x, y: y, width: CAP, height: CAP, rx: 1.2, fill: fillFor(6, k[0]) }, g);
+      total++; bottomLegend(g, cx, cy, k[1], k[2] || '');
+    });
+    res.placed.forEach(function (p) {
+      var g = el('g', { transform: 'rotate(' + p.rot + ' ' + p.cx + ' ' + p.cy + ')' }, svg);
+      var rect = el('rect', { 'class': 'cap rot', x: p.cx - CAP / 2, y: p.cy - CAP / 2, width: CAP, height: CAP, rx: 1.2, fill: fillFor(6, 5) }, g);
+      if (!res.ok) rect.setAttribute('stroke', 'red');
+      total++; bottomLegend(g, p.cx, p.cy, p.k, p.s);
+    });
+
+    if (state.steno === 'on' && state.layer === 'base') {
+      // outline the outside of each steno area, on the cell edges
+      var h = PC / 2, xl = colX(2, D) - h, x12 = colX(12, D) + h;
+      var y2t = slotY(2) - h, y3t = slotY(3) - h, y4b = slotY(4) + h;
+      el('path', { 'class': 'region', d: 'M' + xl + ' ' + y2t + 'H' + x12 + 'V' + y4b + 'H' + xl + 'Z' }, svg);
+      [res.placed.slice(0, 2), res.placed.slice(2, 4)].forEach(function (pr) {
+        var cxm = (pr[0].cx + pr[1].cx) / 2, cym = (pr[0].cy + pr[1].cy) / 2;
+        var rr = el('rect', { 'class': 'region', x: cxm - PC, y: cym - h, width: 2 * PC, height: PC, rx: 1.4, transform: 'rotate(' + pr[0].rot + ' ' + cxm + ' ' + cym + ')' }, svg);
+      });
+    }
+    var xm = res.XC;
+    el('line', { 'class': 'mid', x1: xm, x2: xm, y1: mT - 2, y2: res.bottom + 1 }, svg);
+    var yd = res.bottom + 4, x0 = mL, x1 = mL + COLS * PC + D;
+    el('path', { 'class': 'dim', d: 'M' + x0 + ' ' + yd + 'H' + x1 + 'M' + x0 + ' ' + (yd - 1.5) + 'V' + (yd + 1.5) + 'M' + x1 + ' ' + (yd - 1.5) + 'V' + (yd + 1.5) }, svg);
+    el('text', { 'class': 'dimt', x: (x0 + x1) / 2, y: yd + 4.5 }, svg).textContent = (COLS * PC + D).toFixed(1).replace('.0', '') + ' mm';
+
+    var hmm = res.bottom - mT;
+    document.getElementById('stats').innerHTML =
+      '<span><b>' + total + '</b> keys</span>' +
+      '<span>key area <b>' + (COLS * PC + D).toFixed(1).replace('.0', '') + ' x ' + hmm.toFixed(0) + ' mm</b></span>' +
+      '<span><b class="ok">fits, every cap at least 1 mm clear</b></span>' +
+      '<span>centre split <b>' + D.toFixed(1) + ' mm</b> through every row</span>' +
+      '<span>tilt <b>' + base + '\u00b0</b>, bottom edge falls <b>' + res.descent.toFixed(1) + ' mm</b> toward the centre</span>' +
+      (res.dead > 0 ? '<span>empty baseline before the fan <b>' + res.dead.toFixed(1) + ' mm</b> each side</span>' : '');
+
+    document.getElementById('optInfo').innerHTML = '<h2>Bottom edges chained, tops leaning to the centre</h2><ul>' + [
+      'Per side: flat keys on the grid, then one tilted pair. The bottom edge of the pair continues the line of the flat keys\' bottom edges; the shared line passes through the middle of the 1 mm gap between the last flat key and the pair.',
+      'Tops lean toward the centre, so the bottom corners are the close points and the tops fan apart. At the centre the tops of the two inner keys meet first. When there is not enough width for that, the whole board gets a small split down the middle, in every row, so every column stays straight and both halves stay symmetrical.',
+      'The outer keys (Ctrl, Caps, Tab and the right edge) stay on their columns, so the pinkies stay collinear.',
+      'Labels on the flat keys beyond Ctrl, Super, Alt and the flat Del are placeholders. Steno stays A O | E U on the tilted pairs.'
+    ].map(function (t) { return '<li>' + t + '</li>'; }).join('') + '</ul>';
+  }
+
+  function seg(attr, key) {
+    document.querySelectorAll('[' + attr + ']').forEach(function (b) {
+      b.addEventListener('click', function () {
+        state[key] = b.getAttribute(attr);
+        document.querySelectorAll('[' + attr + ']').forEach(function (o) { o.setAttribute('aria-pressed', o === b ? 'true' : 'false'); });
+        draw();
+      });
+    });
+  }
+   seg('data-steno', 'steno'); seg('data-color', 'color'); seg('data-layer', 'layer');
+  angEl.addEventListener('input', draw); splEl.addEventListener('input', draw);
+
+  var lg = document.getElementById('legend');
+  [['pinky','Pinky'],['ring','Ring'],['mid','Middle'],['idx','Index'],['thumb','Thumb']].forEach(function (p) {
+    lg.insertAdjacentHTML('beforeend', '<span><i class="sw" style="background:var(--f-' + p[0] + ')"></i>' + p[1] + '</span>');
+  });
+  lg.insertAdjacentHTML('beforeend', '<span><i class="sw" style="background:transparent;border:2px solid var(--steno)"></i>Steno area</span>');
+  draw();
+})();
+</script>

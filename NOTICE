@@ -1,0 +1,6 @@
+steno-board: third-party and derived material
+=============================================
+
+No third-party code or data is included yet. The layout page, the layout export tool and the PCB generator are original work, licensed GPL-3.0-or-later (see LICENSE).
+
+Datasheets and web pages read for pcb/research.md are linked from that file and are not redistributed here. If KiCad library footprints or symbols are added to the repository, they will be listed here with their licenses.

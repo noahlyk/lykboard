@@ -1,0 +1,12 @@
+# KiCad backups and caches
+*.kicad_pcb-bak
+*.kicad_sch-bak
+*-backups/
+_autosave-*
+fp-info-cache
+*.kicad_prl
+~*
+# scratch
+*.log
+.venv/
+__pycache__/
