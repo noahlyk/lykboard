@@ -1,24 +1,33 @@
 #!/usr/bin/env python3
-"""Regenerate the KiCad project (kicad/steno.kicad_pcb + steno.kicad_pro + netlist.md)
-from layout.json.  Run with the system python (needs the KiCad `pcbnew` module):
+"""Regenerate the KiCad project from layout.json.  Run with the system python
+(needs the KiCad `pcbnew` module):
 
     python3 tools/generate.py
 
-Deterministic: same layout.json + same parameters => same board.
-Everything marked PLACEHOLDER / UNVERIFIED below is a guess to be replaced
-when the real datasheet/drawing is known.  No schematic is generated (see
-kicad/netlist.md, written by this script, for the documented netlist).
+Writes into kicad/: steno.kicad_pcb (placed, planes filled, not routed), steno.kicad_pro,
+steno.kicad_dru, steno.kicad_sch + steno.kicad_sym (via tools/schematic.py), the project
+footprint library steno_fp.pretty with fp-lib-table / sym-lib-table, netlist.md, bom.csv
+(hand-assembly BOM) and libhmk-analog.json (the mux table for the firmware's keyboard.json).
+Env overrides for experiments only: COPPER_LAYERS=2, STENO_OUT=<dir>.
+
+Deterministic: same layout.json + same parameters => same placement and nets
+(KiCad assigns fresh UUIDs on save, so file bytes differ run to run).
+Everything marked PLACEHOLDER / UNVERIFIED is a guess to be replaced when the
+real datasheet or drawing is known.  Sources for VERIFIED facts are in the comments
+and in BUILD-REPORT.md.
 """
-import json, math, os, sys
+import json, math, os, re, sys
 import pcbnew
 from pcbnew import FromMM as mm, VECTOR2I
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-OUT = os.path.join(ROOT, "kicad")
+OUT = os.environ.get("STENO_OUT", os.path.join(ROOT, "kicad"))   # override only for experiments
 FPLIB = "/usr/share/kicad/footprints"
+sys.path.insert(0, HERE)
+import schematic  # noqa: E402
 
-# ---------------------------------------------------------------- PARAMETERS
+# ================================================================ PARAMETERS
 # --- PLACEHOLDER: switch footprint. TODO: the real Gateron LP Magnetic Jade
 # --- drawing is NOT known (research.md section 1). Replace in this one place.
 SWITCH = dict(
@@ -34,47 +43,220 @@ SENSOR_SIDE = "B"                # sensor + passives on the bottom; switch on to
 # per-key passives, key-local offsets from the sensor (bottom side), PLACEHOLDER spacing
 PASSIVE_ROW_DY = 4.2
 PASSIVE_DX = {"Cdec": -3.2, "Rflt": 0.0, "Cflt": 3.2}
-# Sensor pin map PLACEHOLDER (DRV5056 style 1=VCC 2=GND 3=OUT). TMR2617S-AAC SOT23-3
-# pinout is UNVERIFIED (datasheet not read).
-SENSOR_PINS = {"1": "+3V3A", "2": "GND", "3": "OUT"}
+# Sensor pin map, VERIFIED: MDT TMR2617S-AAC datasheet v1.1.3, section 3 "Pin configuration"
+# (SOT23-3: 1 = VCC, 2 = VOUT, 3 = GND; same pad numbering as KiCad's SOT-23 footprint).
+# Section 8 puts the sensing area at the package centre (1.48 of 2.95 mm, 0.80 of 1.65 mm),
+# so the footprint origin is the sensing point to within about 0.03 mm.
+SENSOR_PINS = {"1": "+3V3A", "2": "OUT", "3": "GND"}
 
-# --- Phase 1b: simple per-key LEDs (one white 0603, all identical, all driven together).
-LED_POPULATED = True             # False => every LED + LED resistor is marked DNP / excluded from BOM
-# PLACEHOLDER: LED centre, key-local (x right, y down, rotates with the key), north of the
-# switch centre. TODO: the real Gateron switch LED window position is NOT known.
+# --- Per-key LEDs: one white REVERSE-MOUNT LED per key on the bottom, shining up through a
+# hole under the switch's LED window (all parts on the bottom; the top carries only switches).
+# Part: Lite-On LTW-C230DS (1206 reverse mount, white), LCSC C575513.  Pads and cut-out from its
+# datasheet (Rev B) "Suggest Soldering Pad Dimensions": 5.1 mm overall, pads 1.5 x 2.3 mm,
+# cut-out 2.1 x 1.8 mm between them.  Pad 1 = cathode, pad 2 = anode (our footprint numbering).
+LED_POPULATED = False            # cost: LEDs, LED resistors and the Q1 block are footprints + holes
+                                 # only (DNP, out of kicad/bom.csv); True puts them back
+# PLACEHOLDER: LED centre, key-local (x right, y down, rotates with the key), north of centre.
+# TODO: the real Gateron switch LED window position is NOT known.
 LED_OFFSET = (0.0, -6.0)
-LED_SLOT_HALF_W = 1.7            # courtyard notch half-width around the LED (mm)
-LED_SLOT_BELOW = 0.9             # notch extends this far below the LED centre
-LED_R_VALUE = "2.2k"             # from LED_5V; white LED Vf ~3.0 V (UNVERIFIED) -> ~0.9 mA
-LED_R_DX = 6.4                   # LED resistor, bottom side, key-local dx from sensor (far from sensor cluster)
-# LED pin map for KiCad LED_0603: pad 1 = cathode, pad 2 = anode (checked against stock footprint below)
+LED_PART = "LTW-C230DS"
+LED_PAD = (1.5, 2.3)             # pad size x, y (mm)
+LED_PAD_DX = 1.8                 # pad centre from LED centre: (5.1 - 1.5) / 2
+LED_HOLE = (2.05, 1.8)           # cut-out x, y: datasheet 2.1 x 1.8, 0.025 mm narrower per side so
+                                 # rotated keys keep a hair of copper-to-hole gap (NPTH slot)
+LED_R_VALUE = "2.2k"             # from LED_5V; Vf about 2.7 V at 1 mA (UNVERIFIED) -> ~1 mA
+LED_R_DX = 6.4                   # LED resistor, bottom side, key-local dx from the sensor
 
+# --- Board, stackup
 PITCH = 18.0
 BOARD_W, BOARD_H = 240.0, 125.0
 BX0, BY0 = 40.0, 40.0            # board top-left in KiCad sheet coordinates
+# Board thickness and 4-layer stackup: JLCPCB JLC04121H-7628 (1.2 mm, 1 oz outer, 0.5 oz inner).
+# Layer values from JLC's impedance-template API as mirrored by
+# github.com/gsuberland/jlcpcb_autogenerated_stackups (third-party; confirm on JLC's order page).
+# 1.2 mm instead of 1.6 mm: the sensors sit on the bottom, so the PCB is part of the
+# magnet-to-sensor gap (BUILD-REPORT "Board thickness").
+BOARD_THICKNESS = 1.2
+# Copper layers.  4 is the design; 2 still generates (no inner planes, F.Cu GND pour instead of
+# LED_5V) but breaks the USB HS impedance and the ground reference under the bottom-side analog
+# traces (BUILD-REPORT "2-layer"), so treat 2 as an experiment only.
+COPPER_LAYERS = int(os.environ.get("COPPER_LAYERS", "4"))
+STACKUP = [  # (name, type, thickness mm, material, epsilon_r)
+    ("F.Cu", "copper", 0.035, None, None),
+    ("dielectric 1", "prepreg", 0.2104, "7628", 4.4),
+    ("In1.Cu", "copper", 0.0152, None, None),
+    ("dielectric 2", "core", 0.6, "FR4 core", 4.36),
+    ("In2.Cu", "copper", 0.0152, None, None),
+    ("dielectric 3", "prepreg", 0.2104, "7628", 4.4),
+    ("B.Cu", "copper", 0.035, None, None),
+]
+if COPPER_LAYERS == 2:          # plain 1.2 mm FR4 core, 1 oz both sides (not an impedance stackup)
+    STACKUP = [("F.Cu", "copper", 0.035, None, None), ("dielectric 1", "core", 1.1, "FR4", 4.5),
+               ("B.Cu", "copper", 0.035, None, None)]
+assert COPPER_LAYERS in (2, 4)
+MASK_THICKNESS, MASK_ER = 0.01524, 3.8
+# USB HS pair on B.Cu over In2 (GND there): edge-coupled microstrip, h = 0.2104 mm 7628
+# (er 4.4), t = 35 um, mask 15 um.  90 ohm differential from tools/diffpair.py (2D field
+# solve, see BUILD-REPORT); confirm with JLC's impedance calculator before ordering.
+USB_PAIR_WIDTH, USB_PAIR_GAP = 0.27, 0.15        # 89.6 ohm (5 um grid)
+
 STANDOFF_DRILL = 2.7             # M2.5 clearance (PLACEHOLDER size)
-# standoff holes, key-area coordinates (free of key courtyards; see BUILD-REPORT)
-STANDOFFS = [(63.0, 99.0), (153.0, 99.0), (95.0, 92.0), (121.0, 92.0)]
+STANDOFFS = [(63.0, 99.0), (153.0, 99.0), (95.0, 92.0), (121.0, 92.0)]   # key-area mm
 
-# MCU: STM32F723ZET6 (LQFP144) does not fit on the board without overlapping
-# per-key bottom parts (see BUILD-REPORT). Default is the LQFP100 VET6 variant.
-MCU_PACKAGE = os.environ.get("MCU_PACKAGE", "LQFP100")   # or LQFP144 (fails DRC)
-MCU_POS = (18.0, 113.2)
+# --- MCU: Artery AT32F405RCT7 (LQFP64 10 x 10 mm), chosen for the libhmk firmware
+# (8 kHz USB HS already supported).  Pin numbers VERIFIED against the Artery datasheet
+# "AT32F405/402 Series Datasheet" Ver 2.02 (2025.1.17), Figure 1 (LQFP64 pinout) and
+# Table 9 (pin definitions), and against the LE75HE board (github.com/leenknegt-eu/LE75HE,
+# commit 4bb2921, HE75.kicad_sch + firmware/le75he/keyboard.json), whose conventions we copy.
+MCU_PART = "AT32F405RCT7"
+MCU_FOOTPRINT = ("Package_QFP", "LQFP-64_10x10mm_P0.5mm")
+MCU_POS = (209.5, 113.2)         # bottom side, next to the USB-C connector (short HS pair)
+HEXT_FREQ = "12 MHz"             # OTGHS PHY needs 12 MHz HEXT (DS 2.13.6; libhmk board.c assumes it)
+# pad -> (pin name, net).  Mux inputs/selects follow LE75HE's keyboard.json order exactly.
+MUX_INPUT_PINS = [("17", "PA3"), ("20", "PA4"), ("21", "PA5"), ("22", "PA6"), ("23", "PA7"),
+                  ("24", "PC4"), ("25", "PC5"), ("26", "PB0"), ("27", "PB1"), ("16", "PA2")]
+MUX_SELECT_PINS = [("9", "PC1"), ("10", "PC2"), ("11", "PC3")]     # A, B, C (S0 = LSB)
+MCU_PINS = {
+    "1": ("VDD", "+3V3"), "36": ("VDD", "+3V3"), "64": ("VDD", "+3V3"),
+    "31": ("VSS", "GND"), "63": ("VSS", "GND"),
+    "13": ("VDDA", "+3V3A"), "12": ("VSSA", "GND"),
+    "5": ("PF0/HEXT_IN", "HEXT_IN"), "6": ("PF1/HEXT_OUT", "HEXT_OUT"),
+    "7": ("NRST", "NRST"), "60": ("PF11/BOOT0", "BOOT0"),
+    "33": ("OTGHS1_R", "USB_REXT"), "34": ("OTGHS1_D-", "USB_DM"), "35": ("OTGHS1_D+", "USB_DP"),
+    "44": ("PA11/OTGFS1_D-", "USB_FS_DM"), "45": ("PA12/OTGFS1_D+", "USB_FS_DP"),
+    "46": ("PA13/SWDIO", "SWDIO"), "49": ("PA14/SWCLK", "SWCLK"),
+    # LED PWM: PB8, type FT (5 V tolerant, abs max 6.0 V), TMR4_CH3 / TMR10_CH1 / TMR2_CH1.
+    # libhmk uses TMR6 for the ADC delay only, so TMR4 is free.  Used open-drain (gate pulled to VBUS).
+    "61": ("PB8", "LED_GATE"),
+    "62": ("PB9", "SCAN_STROBE"),   # spare GPIO to a test pad: scope the scan rate
+}
+for m, (pad, name) in enumerate(MUX_INPUT_PINS):
+    MCU_PINS[pad] = (name, "MUX%d_OUT" % m)
+for s, (pad, name) in enumerate(MUX_SELECT_PINS):
+    MCU_PINS[pad] = (name, "MUX_S%d" % s)
+# All 64 pin names (DS Figure 1), for the schematic symbol and no-connect flags.
+MCU_PIN_NAMES = dict(enumerate(
+    "VDD PC13 PC14 PC15 PF0/HEXT_IN PF1/HEXT_OUT NRST PC0 PC1 PC2 PC3 VSSA VDDA PA0 PA1 PA2 "
+    "PA3 PF4 PF5 PA4 PA5 PA6 PA7 PC4 PC5 PB0 PB1 PB2 PB10 PB12 VSS PB13 OTGHS1_R OTGHS1_D- "
+    "OTGHS1_D+ VDD PC6 PC7 PC8 PC9 PA8 PA9 PA10 PA11/OTGFS1_D- PA12/OTGFS1_D+ PA13/SWDIO PF6 "
+    "PF7 PA14/SWCLK PA15 PC10 PC11 PC12 PD2 PB3 PB4 PB5 PB6 PB7 PF11/BOOT0 PB8 PB9 VSS VDD"
+    .split(), start=1))
+assert len(MCU_PIN_NAMES) == 64
 
-# Mux pinout CD74HC4067 SOIC-24W: recalled, UNVERIFIED (datasheet not read).
-MUX_PINS = {"1": "Z", "10": "S0", "11": "S1", "12": "GND", "13": "S3", "14": "S2",
-            "15": "E", "24": "VCC"}
-for i in range(8):
-    MUX_PINS[str(9 - i)] = "Y%d" % i            # pins 2..9 -> Y7..Y0
-    MUX_PINS[str(16 + i)] = "Y%d" % (15 - i)    # pins 16..23 -> Y15..Y8
-MUX_POS = [(38.0, 113.2), (56.0, 113.2), (168.0, 113.2), (186.0, 113.2), (204.0, 113.2)]
-# MCU provisional pin map (recalled STM32F4/F7 LQFP100 numbers, UNVERIFIED):
-MCU_PINS_LQFP100 = {"34": "MUX0_OUT", "35": "MUX1_OUT", "36": "MUX2_OUT",   # PA0-PA2 ADC
-                    "37": "MUX3_OUT", "40": "MUX4_OUT",                      # PA3, PA4
-                    "97": "MUX_S0", "98": "MUX_S1", "1": "MUX_S2", "2": "MUX_S3"}  # PE0-PE3
-MCU_PINS_LQFP144 = {}   # not assigned: no placement possible, pin numbers unknown
+# --- Muxes: 10 x SN74LV4051A (8:1) in SOIC-16 (SN74LV4051ADR, LCSC C128414), 3 shared select
+# lines, as LE75HE (which uses the TSSOP).  8 select steps instead of 16 keeps a full scan under
+# 125 us (BUILD-REPORT "Scan rate").  SOIC for hand soldering; same pinout in all packages.
+# Pinout VERIFIED: TI SN74LV4051A datasheet SCLS428K (Sep 2024), Figure 4-1 / Table 4-1.
+MUX_PART = "SN74LV4051ADR"
+MUX_FOOTPRINT = ("Package_SO", "SOIC-16_3.9x9.9mm_P1.27mm")
+MUX_PINS = {"13": "Y0", "14": "Y1", "15": "Y2", "12": "Y3", "1": "Y4", "5": "Y5", "2": "Y6",
+            "4": "Y7", "3": "COM", "6": "INH", "7": "GND", "8": "GND", "11": "A", "10": "B",
+            "9": "C", "16": "VCC"}
+N_MUX, MUX_CH = 10, 8
+# Bottom band, 7 left of the thumb cluster and 3 right of it (the rest of the right band holds
+# the MCU, SWD and boot button).  Keys are given to muxes left to right (see KEY -> MUX CHANNEL).
+MUX_POS = [(3.0 + 10.5 * k, 111.6) for k in range(7)] + [(154.0 + 10.5 * k, 111.6) for k in range(3)]
+MUX_CAP_DY = 7.9                 # 100 nF under each mux
 
-# ---------------------------------------------------------------- HELPERS
+# --- Hand soldering: passives 0805 where there is room, 0603 around the MCU / USB connector.
+C0603 = ("Capacitor_SMD", "C_0603_1608Metric")
+R0603 = ("Resistor_SMD", "R_0603_1608Metric")
+C0805 = ("Capacitor_SMD", "C_0805_2012Metric")
+R0805 = ("Resistor_SMD", "R_0805_2012Metric")
+MCU_TOE_EXTRA = 0.5              # LQFP pads lengthened outward by this much (mm) for drag soldering
+
+# --- Parts around the MCU, bottom side.  The MCU fills the band height, so the support parts
+# sit in the free column left of it and in the gap to the ESD part on the right.
+# Values: DS Figure 9 (4.7 uF + 100 nF per VDD/VSS pair, 100 nF + 1 uF on VDDA), Table 9
+# (OTGHS1_R 12 kohm 1 % to ground), Figure 19 (0.1 uF on NRST); BOOT0 10 k pull-down as LE75HE.
+MCU_SUPPORT = [  # (ref, value, footprint, [(pad, net)], x, y, rot) -- key-area mm, bottom side
+    ("C324", "100n", C0603, [("1", "+3V3A"), ("2", "GND")], 200.6, 110.8, 90),   # VDDA 13 / VSSA 12
+    ("C325", "1u", C0603, [("1", "+3V3A"), ("2", "GND")], 198.2, 110.4, 90),
+    ("C326", "100n", C0603, [("1", "NRST"), ("2", "GND")], 200.6, 113.9, 90),    # NRST 7
+    ("C321", "100n", C0603, [("1", "+3V3"), ("2", "GND")], 200.6, 117.0, 90),    # VDD 1
+    ("C320", "100n", C0603, [("1", "+3V3"), ("2", "GND")], 200.6, 120.1, 90),    # VDD 64 / VSS 63
+    ("C323", "4.7u", C0805, [("1", "+3V3"), ("2", "GND")], 196.4, 120.3, 0),     # bulk
+    ("R331", "10k", R0603, [("1", "BOOT0"), ("2", "GND")], 192.7, 120.3, 0),     # BOOT0 60
+    ("R330", "12k 1%", R0603, [("1", "USB_REXT"), ("2", "GND")], 218.2, 108.6, 90),  # OTGHS1_R 33
+    ("C322", "100n", C0603, [("1", "+3V3"), ("2", "GND")], 218.2, 111.8, 90),    # VDD 36
+]
+# 12 MHz crystal, 4-pad 3225 (X322512MSB4SI, LCSC C9002, CL 20 pF) left of PF0/PF1 (pins 5/6).
+XTAL_POS = (196.9, 114.7, 0)
+XTAL_CAP_POS = [(193.0, 113.6), (193.0, 115.9)]           # HEXT_IN, HEXT_OUT load caps
+XTAL_CAP = "30p"   # CL 20 pF = 30 pF / 2 + ~5 pF stray (DS formula 4.3.x); LE75HE uses 30 pF too
+
+# --- Power block, bottom side, in the free zone above the thumb cluster.
+# One LDO for everything; +3V3A (VDDA, sensors, muxes) via a ferrite from +3V3, because the
+# AT32F405 datasheet (2.4.1) requires VDDA at the same potential as VDD.
+# ME6211C33M5G-N (Microne, SOT-23-5, 500 mA, LCSC C82942). Pins VERIFIED from its datasheet
+# (LCSC copy, Chinese, pin table): 1 VIN, 2 VSS, 3 CE, 4 NC, 5 VOUT.  Load about 57 mA MCU at
+# 216 MHz (AT32 DS Table 21, all peripherals on; HS PHY share not stated) + 23 mA sensors
+# (76 x 300 uA max): about 0.15 W in the LDO.
+LDO_PART = "ME6211C33M5G-N"
+POWER_PARTS = [  # (ref, value, footprint, x, y, rot, [(pad, net)])
+    ("C301", "10u", C0805, 99.6, 91.7, 0, [("1", "VBUS"), ("2", "GND")]),
+    ("U301", LDO_PART, ("Package_TO_SOT_SMD", "SOT-23-5"), 104.0, 91.9, 0,
+     [("1", "VBUS"), ("2", "GND"), ("3", "VBUS"), ("5", "+3V3")]),
+    ("C303", "10u", C0805, 108.4, 91.7, 0, [("1", "+3V3"), ("2", "GND")]),
+    ("FB1", "600R@100MHz", ("Inductor_SMD", "L_0805_2012Metric"), 112.3, 91.7, 0,
+     [("1", "+3V3"), ("2", "+3V3A")]),
+    ("C304", "10u", C0805, 116.2, 91.7, 0, [("1", "+3V3A"), ("2", "GND")]),
+    ("C305", "100n", C0805, 116.2, 94.4, 0, [("1", "+3V3A"), ("2", "GND")]),
+]
+# LED supply: high-side P-MOSFET Q1 AO3401A (SOT-23; G=1 S=2 D=3 per the usual AO3401A pinout,
+# datasheet not read: UNVERIFIED), gate pulled to VBUS by R400 (LEDs off by default), PWM by PB8
+# open-drain.  DNP while LED_POPULATED is False.
+LED_SUPPLY_PARTS = [
+    ("Q1", "AO3401A", ("Package_TO_SOT_SMD", "SOT-23"), 104.0, 95.8, 0,
+     [("1", "LED_GATE"), ("2", "VBUS"), ("3", "LED_5V")]),
+    ("R400", "100k", R0805, 100.0, 95.0, 0, [("1", "VBUS"), ("2", "LED_GATE")]),
+    ("C400", "4.7u", C0805, 108.4, 95.0, 0, [("1", "LED_5V"), ("2", "GND")]),
+]
+
+# --- USB-C on the right edge (bottom side): GCT USB4085-GF-A, USB 2.0, all through-hole
+# (16 signal pins in two rows at 0.85 mm pitch, 4 through-hole shell legs), LCSC C7095263.
+# KiCad footprint USB_C_Receptacle_GCT_USB4085.
+USB_FOOTPRINT = ("Connector_USB", "USB_C_Receptacle_GCT_USB4085")
+USB_CENTER_Y = 113.0
+USB_EDGE_FROM_A_ROW = 6.1        # KiCad footprint's "PCB Edge" mark (GCT drawing not read: UNVERIFIED)
+USB_SUPPORT = [
+    ("U303", "USBLC6-2SC6", ("Package_TO_SOT_SMD", "SOT-23-6"), 221.4, 110.5, 90,
+     # ST USBLC6-2: 1/6 = I/O1, 3/4 = I/O2, 2 = GND, 5 = VBUS (KiCad Power_Protection symbol)
+     [("1", "USB_DM"), ("6", "USB_DM"), ("3", "USB_DP"), ("4", "USB_DP"), ("2", "GND"), ("5", "VBUS")]),
+    ("R301", "5.1k", R0603, 221.4, 115.4, 90, [("1", "CC1"), ("2", "GND")]),
+    ("R302", "5.1k", R0603, 221.4, 118.8, 90, [("1", "CC2"), ("2", "GND")]),
+]
+
+# --- Debug / boot (bottom side, between the right muxes and the MCU)
+# SWD: 10-pin 1.27 mm Cortex debug header. Pinout (1 VTref, 2 SWDIO, 3 GND, 4 SWCLK, 5 GND,
+# 6 SWO, 7 key, 8 NC, 9 GNDdetect, 10 nRESET) is the ARM standard recalled from memory: UNVERIFIED.
+SWD_POS = (186.0, 108.8, 0)
+SWD_PINS = {"1": "+3V3", "2": "SWDIO", "3": "GND", "4": "SWCLK", "5": "GND", "9": "GND", "10": "NRST"}
+BOOT_POS = (186.0, 117.8, 0)     # BOOT0 button to +3V3 (as LE75HE: TS-1187A, LCSC C318884)
+TEST_PADS = [  # (ref, net, x, y) on the bottom
+    ("TP1", "USB_FS_DM", 192.4, 106.6), ("TP2", "USB_FS_DP", 194.8, 106.6),
+    ("TP3", "SCAN_STROBE", 192.4, 109.0), ("TP4", "+3V3A", 194.8, 109.0),
+]
+
+# --- Supplier part numbers for the hand-assembly BOM (kicad/bom.csv); LCSC unless noted.
+# Checked in the JLC/LCSC parts search on 2026-11-25 (stock and price in BUILD-REPORT).
+LCSC = {
+    ("100n", "C_0805_2012Metric"): "C49678", ("4.7n", "C_0805_2012Metric"): "C1744",
+    ("2.2k", "R_0805_2012Metric"): "C17520", ("10u", "C_0805_2012Metric"): "C15850",
+    ("4.7u", "C_0805_2012Metric"): "C1779", ("100k", "R_0805_2012Metric"): "C149504",
+    ("100n", "C_0603_1608Metric"): "C14663", ("1u", "C_0603_1608Metric"): "C15849",
+    ("30p", "C_0603_1608Metric"): "C1658", ("10k", "R_0603_1608Metric"): "C25804",
+    ("12k 1%", "R_0603_1608Metric"): "C22790", ("5.1k", "R_0603_1608Metric"): "C23186",
+    ("600R@100MHz", "L_0805_2012Metric"): "C1017",
+    ("TMR2617S-AAC", "SOT-23"): "(MDT; not stocked at LCSC)", ("AT32F405RCT7", "LQFP-64_10x10mm_P0.5mm_HandSolder"): "C47090415",
+    ("SN74LV4051ADR", "SOIC-16_3.9x9.9mm_P1.27mm"): "C128414", ("ME6211C33M5G-N", "SOT-23-5"): "C82942",
+    ("12 MHz", "Crystal_SMD_3225-4Pin_3.2x2.5mm"): "C9002", ("USBLC6-2SC6", "SOT-23-6"): "C7519",
+    ("USB4085-GF-A", "USB_C_Receptacle_GCT_USB4085"): "C7095263", ("BOOT0", "SW_Push_1P1T_XKB_TS-1187A"): "C318884",
+    ("AO3401A", "SOT-23"): "C15127", ("LTW-C230DS", "LED_LiteOn_LTW-C230DS_ReverseMount"): "C575513",
+    ("SWD (Cortex 10-pin)", "PinHeader_2x05_P1.27mm_Vertical_SMD"): "(any 2x5 1.27 mm SMD header)",
+}
+
+# ================================================================ HELPERS
 layout = json.load(open(os.path.join(ROOT, "layout.json")))
 KEYS = sorted(layout["keys"], key=lambda k: (k["row"], k["x"], k["y"]))
 assert len(KEYS) == 76
@@ -94,8 +276,10 @@ def local(key, lx, ly):
 
 
 board = pcbnew.BOARD()
-board.SetCopperLayerCount(4)
+board.SetCopperLayerCount(COPPER_LAYERS)
 nets = {}
+netlist = {}       # net -> ["REF.pad", ...]          (netlist.md)
+parts = {}         # ref -> dict(value, footprint, pins={pad: (name, type, net)})  (schematic)
 
 
 def net(name):
@@ -107,15 +291,17 @@ def net(name):
 
 
 def load(lib, name):
-    return pcbnew.FootprintLoad(os.path.join(FPLIB, lib + ".pretty"), name)
+    fp = pcbnew.FootprintLoad(os.path.join(FPLIB, lib + ".pretty"), name)
+    fp.SetFPID(pcbnew.LIB_ID(lib, name))     # keep the library nickname (lib tables resolve it)
+    return fp
 
 
 def place(fp, x, y, rot_cw=0.0, side="F", ref=None, value=None, hide_text=False):
-    board.Add(fp)
+    board.Add(fp)                          # add first: Flip on a detached footprint segfaults
     fp.SetPosition(P(x, y))
     if side == "B":
         fp.Flip(P(x, y), pcbnew.FLIP_DIRECTION_LEFT_RIGHT)
-    fp.SetOrientationDegrees(-rot_cw)       # pcbnew is CCW positive
+    fp.SetOrientationDegrees(-rot_cw)      # pcbnew is CCW positive
     if ref:
         fp.SetReference(ref)
     if value is not None:
@@ -126,31 +312,57 @@ def place(fp, x, y, rot_cw=0.0, side="F", ref=None, value=None, hide_text=False)
     return fp
 
 
-def setnet(fp, pad, netname):
-    p = fp.FindPadByNumber(pad)
-    assert p is not None, (fp.GetReference(), pad)
-    p.SetNet(net(netname))
-
-
-netlist = {}   # net -> list of "REF.pad" (documented in netlist.md)
+def register(fp, symbol=None):
+    """Record a footprint for the schematic. symbol: pad -> (pin name, electrical type)."""
+    ref = fp.GetReference()
+    fpid = fp.GetFPID()
+    pads = sorted({p.GetNumber() for p in fp.Pads() if p.GetNumber()}, key=schematic.natural)
+    pins = {}
+    for pad in pads:
+        name, etype = (symbol or {}).get(pad, (pad, "passive"))
+        pins[pad] = [name, etype, None]
+    parts[ref] = dict(value=fp.GetValue(), footprint="%s:%s" % (fpid.GetLibNickname(),
+                      fpid.GetLibItemName()), pins=pins)
 
 
 def conn(fp, pad, netname):
-    setnet(fp, pad, netname)
+    p = fp.FindPadByNumber(pad)
+    assert p is not None, (fp.GetReference(), pad)
+    for q in fp.Pads():                    # same-numbered pads (e.g. button legs) share the net
+        if q.GetNumber() == pad:
+            q.SetNet(net(netname))
     netlist.setdefault(netname, []).append("%s.%s" % (fp.GetReference(), pad))
+    ref = fp.GetReference()
+    if ref in parts:
+        parts[ref]["pins"][pad][2] = netname
 
 
-# ---------------------------------------------------------------- SWITCH PLACEHOLDER
+def add(lib_fp, ref, value, x, y, rot, side, pads_nets, symbol=None, hide=True):
+    fp = load(*lib_fp)
+    place(fp, x, y, rot, side, ref, value, hide)
+    register(fp, symbol)
+    for pad, n_ in pads_nets:
+        conn(fp, pad, n_)
+    return fp
+
+
+def pad_xy(fp, pad):
+    """key-area mm position of a pad"""
+    p = fp.FindPadByNumber(pad).GetPosition()
+    return pcbnew.ToMM(p.x) - KX0, pcbnew.ToMM(p.y) - KY0
+
+
+# ================================================================ SWITCH PLACEHOLDER
 def switch_placeholder(ref, key_id):
     """PLACEHOLDER Gateron LP magnetic switch: 14 mm plate opening outline,
-    two NPTH mounting positions, 17x17 courtyard. TODO real drawing."""
+    two NPTH mounting positions, 17x17 top courtyard. TODO real drawing."""
     fp = pcbnew.FOOTPRINT(board)
-    fp.SetFPID(pcbnew.LIB_ID("steno_placeholder", "SW_PLACEHOLDER_GateronLP_Magnetic"))
+    fp.SetFPID(pcbnew.LIB_ID("steno_fp", "SW_PLACEHOLDER_GateronLP_Magnetic"))
     fp.SetReference(ref)
     fp.SetValue("PLACEHOLDER_" + key_id)
     fp.Reference().SetVisible(False)
     fp.Value().SetVisible(False)
-    for i, (px, py) in enumerate(SWITCH["mount_positions"]):
+    for px, py in SWITCH["mount_positions"]:
         pad = pcbnew.PAD(fp)
         pad.SetAttribute(pcbnew.PAD_ATTRIB_NPTH)
         pad.SetShape(pcbnew.PAD_SHAPE_CIRCLE)
@@ -159,32 +371,61 @@ def switch_placeholder(ref, key_id):
         pad.SetDrillSize(VECTOR2I(d, d))
         pad.SetPosition(VECTOR2I(mm(px), mm(py)))
         fp.Add(pad)
-
-    def rect(layer, half, width):
-        r = pcbnew.PCB_SHAPE(fp)
-        r.SetShape(pcbnew.SHAPE_T_RECT)
-        r.SetStart(VECTOR2I(mm(-half), mm(-half)))
-        r.SetEnd(VECTOR2I(mm(half), mm(half)))
-        r.SetLayer(layer)
-        r.SetWidth(mm(width))
-        fp.Add(r)
-
-    # courtyard: 17x17 square with a notch (open to the north edge) that holds the LED
     h = SWITCH["courtyard"] / 2
-    lx0, ly1 = LED_OFFSET[0], LED_OFFSET[1] + LED_SLOT_BELOW
-    assert ly1 < h and abs(lx0) + LED_SLOT_HALF_W < h and LED_OFFSET[1] < 0
-    pts = [(-h, -h), (lx0 - LED_SLOT_HALF_W, -h), (lx0 - LED_SLOT_HALF_W, ly1),
-           (lx0 + LED_SLOT_HALF_W, ly1), (lx0 + LED_SLOT_HALF_W, -h), (h, -h), (h, h), (-h, h)]
     cy = pcbnew.PCB_SHAPE(fp)
-    cy.SetShape(pcbnew.SHAPE_T_POLY)
-    cy.SetPolyPoints([VECTOR2I(mm(px), mm(py)) for px, py in pts])
-    cy.SetLayer(pcbnew.F_CrtYd); cy.SetWidth(mm(0.05)); cy.SetFilled(False)
+    cy.SetShape(pcbnew.SHAPE_T_RECT)
+    cy.SetStart(VECTOR2I(mm(-h), mm(-h))); cy.SetEnd(VECTOR2I(mm(h), mm(h)))
+    cy.SetLayer(pcbnew.F_CrtYd); cy.SetWidth(mm(0.05))
     fp.Add(cy)
-    rect(pcbnew.Dwgs_User, SWITCH["plate_opening"] / 2, 0.1)   # plate opening, drawing only
+    # LED window under the switch: the reverse-mount LED's cut-out (part of the switch footprint
+    # so it does not count as a hole inside the switch courtyard)
+    hole = pcbnew.PAD(fp)
+    hole.SetAttribute(pcbnew.PAD_ATTRIB_NPTH)
+    hole.SetShape(pcbnew.PAD_SHAPE_OVAL)
+    hole.SetDrillShape(pcbnew.PAD_DRILL_SHAPE_OBLONG)
+    hole.SetSize(VECTOR2I(mm(LED_HOLE[0]), mm(LED_HOLE[1])))
+    hole.SetDrillSize(VECTOR2I(mm(LED_HOLE[0]), mm(LED_HOLE[1])))
+    hole.SetPosition(VECTOR2I(mm(LED_OFFSET[0]), mm(LED_OFFSET[1])))
+    fp.Add(hole)
+    fp.SetAllowSolderMaskBridges(True)
+    r = pcbnew.PCB_SHAPE(fp)                      # plate opening, drawing only
+    r.SetShape(pcbnew.SHAPE_T_RECT)
+    o = SWITCH["plate_opening"] / 2
+    r.SetStart(VECTOR2I(mm(-o), mm(-o))); r.SetEnd(VECTOR2I(mm(o), mm(o)))
+    r.SetLayer(pcbnew.Dwgs_User); r.SetWidth(mm(0.1))
+    fp.Add(r)
     return fp
 
 
-# ---------------------------------------------------------------- BOARD OUTLINE
+def reverse_led(ref):
+    """LTW-C230DS reverse-mount LED, bottom side: two SMD pads either side of the switch's LED
+    window (datasheet pad suggestion).  Built in code: KiCad's stock reverse-mount 1206 footprint
+    has a 1.8 x 2.4 mm hole, not the 2.1 x 1.8 mm Lite-On asks for."""
+    fp = pcbnew.FOOTPRINT(board)
+    fp.SetFPID(pcbnew.LIB_ID("steno_fp", "LED_LiteOn_LTW-C230DS_ReverseMount"))
+    fp.SetReference(ref)
+    for num, sx in (("1", -1), ("2", 1)):
+        pad = pcbnew.PAD(fp)
+        pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+        pad.SetShape(pcbnew.PAD_SHAPE_RECT)
+        pad.SetSize(VECTOR2I(mm(LED_PAD[0]), mm(LED_PAD[1])))
+        pad.SetLayerSet(pcbnew.PAD.SMDMask())
+        pad.SetPosition(VECTOR2I(mm(sx * LED_PAD_DX), 0))
+        pad.SetNumber(num)
+        fp.Add(pad)
+    w = LED_PAD_DX + LED_PAD[0] / 2 + 0.25; hh = LED_PAD[1] / 2 + 0.25
+    for sx in (-1, 1):            # one courtyard per pad: the window between them stays outside
+        cy = pcbnew.PCB_SHAPE(fp)
+        cy.SetShape(pcbnew.SHAPE_T_RECT)
+        x_in, x_out = sx * (LED_HOLE[0] / 2 + 0.05), sx * w
+        cy.SetStart(VECTOR2I(mm(min(x_in, x_out)), mm(-hh))); cy.SetEnd(VECTOR2I(mm(max(x_in, x_out)), mm(hh)))
+        cy.SetLayer(pcbnew.F_CrtYd); cy.SetWidth(mm(0.05))   # becomes B.CrtYd when flipped
+        fp.Add(cy)
+    fp.SetAllowSolderMaskBridges(True)
+    return fp
+
+
+# ================================================================ BOARD OUTLINE
 def edge_line(x1, y1, x2, y2):
     s = pcbnew.PCB_SHAPE(board)
     s.SetShape(pcbnew.SHAPE_T_SEGMENT)
@@ -199,128 +440,161 @@ x0, y0, x1, y1 = BX0, BY0, BX0 + BOARD_W, BY0 + BOARD_H
 edge_line(x0, y0, x1, y0); edge_line(x1, y0, x1, y1)
 edge_line(x1, y1, x0, y1); edge_line(x0, y1, x0, y0)
 
-# ---------------------------------------------------------------- PER-KEY
-mux_of = {}
+# ================================================================ KEY -> MUX CHANNEL
+# Keys sorted left to right (then top to bottom) in groups of 8; group g -> mux g (MUX_POS is
+# ordered left to right), channel = order by y inside the group.  76 keys -> 4 spare channels.
+by_x = sorted(range(len(KEYS)), key=lambda i: (KEYS[i]["x"], KEYS[i]["y"]))
+mux_slot = {}                                  # key index -> (mux, channel)
+for g in range(N_MUX):
+    group = sorted(by_x[g * MUX_CH:(g + 1) * MUX_CH], key=lambda i: (KEYS[i]["y"], KEYS[i]["x"]))
+    for ch, i in enumerate(group):
+        mux_slot[i] = (g, ch)
+assert len(mux_slot) == 76
+
+# ================================================================ PER-KEY
+SENSOR_SYMBOL = {"1": ("VCC", "power_in"), "2": ("VOUT", "output"), "3": ("GND", "power_in")}
+LED_SYMBOL = {"1": ("K", "passive"), "2": ("A", "passive")}
 for i, key in enumerate(KEYS):
     kid = key["id"]
     n = i + 1
-    mux, ch = divmod(i, 16)
-    mux_of[kid] = (mux, ch)
     rot = key["rot"]
-    sw = switch_placeholder("SW%d" % n, kid)
-    place(sw, key["x"], key["y"], rot, "F")
-    # sensor
+    place(switch_placeholder("SW%d" % n, kid), key["x"], key["y"], rot, "F")
     sx, sy = local(key, *SENSOR_OFFSET)
-    u = load("Package_TO_SOT_SMD", "SOT-23")
-    place(u, sx, sy, rot, SENSOR_SIDE, "U%d" % n, "TMR2617S-AAC(%s)" % kid, True)
+    u = add(("Package_TO_SOT_SMD", "SOT-23"), "U%d" % n, "TMR2617S-AAC", sx, sy, rot,
+            SENSOR_SIDE, [], SENSOR_SYMBOL)
     for pad, f in SENSOR_PINS.items():
         conn(u, pad, {"OUT": "RAW_%s" % kid}.get(f, f))
-    # passives: decoupling, series R, filter C
+    row = {}
     for name, dx in PASSIVE_DX.items():
-        px, py = local(key, SENSOR_OFFSET[0] + dx, SENSOR_OFFSET[1] + PASSIVE_ROW_DY)
-        if name == "Rflt":
-            fp = load("Resistor_SMD", "R_0402_1005Metric")
-            place(fp, px, py, rot + 90, SENSOR_SIDE, "R%d" % n, "2.2k", True)
-            conn(fp, "1", "RAW_%s" % kid); conn(fp, "2", "SENSE_%s" % kid)
-        else:
-            fp = load("Capacitor_SMD", "C_0402_1005Metric")
-            if name == "Cdec":
-                place(fp, px, py, rot + 90, SENSOR_SIDE, "C%d" % n, "100n", True)
-                conn(fp, "1", "+3V3A"); conn(fp, "2", "GND")
-            else:
-                place(fp, px, py, rot + 90, SENSOR_SIDE, "C%d" % (100 + n), "4.7n", True)
-                conn(fp, "1", "SENSE_%s" % kid); conn(fp, "2", "GND")
-
-    # LED (top, rotates with key) + series resistor (bottom, far end of the passive row)
+        row[name] = local(key, SENSOR_OFFSET[0] + dx, SENSOR_OFFSET[1] + PASSIVE_ROW_DY)
+    add(C0805, "C%d" % n, "100n", *row["Cdec"], rot + 90, SENSOR_SIDE, [("1", "+3V3A"), ("2", "GND")])
+    add(R0805, "R%d" % n, "2.2k", *row["Rflt"], rot + 90, SENSOR_SIDE,
+        [("1", "RAW_%s" % kid), ("2", "SENSE_%s" % kid)])
+    add(C0805, "C%d" % (100 + n), "4.7n", *row["Cflt"], rot + 90, SENSOR_SIDE,
+        [("1", "SENSE_%s" % kid), ("2", "GND")])
     lxw, lyw = local(key, *LED_OFFSET)
-    led = load("LED_SMD", "LED_0603_1608Metric")
-    place(led, lxw, lyw, rot, "F", "D%d" % n, "white 0603", True)
+    led = reverse_led("D%d" % n)
+    place(led, lxw, lyw, rot, "B", "D%d" % n, LED_PART, True)
+    register(led, LED_SYMBOL)
     conn(led, "2", "LEDA_%s" % kid); conn(led, "1", "GND")
     rx, ry = local(key, SENSOR_OFFSET[0] + LED_R_DX, SENSOR_OFFSET[1] + PASSIVE_ROW_DY)
-    rl = load("Resistor_SMD", "R_0402_1005Metric")
-    place(rl, rx, ry, rot + 90, "B", "R%d" % (100 + n), LED_R_VALUE, True)
-    conn(rl, "1", "LED_5V"); conn(rl, "2", "LEDA_%s" % kid)
+    rl = add(R0805, "R%d" % (100 + n), LED_R_VALUE, rx, ry, rot + 90, "B",
+             [("1", "LED_5V"), ("2", "LEDA_%s" % kid)])
     if not LED_POPULATED:
         for f_ in (led, rl):
             f_.SetDNP(True); f_.SetExcludedFromBOM(True)
 
-# ---------------------------------------------------------------- MUXES
+# ================================================================ MUXES
+MUX_SYMBOL = {pad: (f, {"VCC": "power_in", "GND": "power_in", "A": "input", "B": "input",
+                        "C": "input", "INH": "input"}.get(f, "passive"))
+              for pad, f in MUX_PINS.items()}
+matrix = [[0] * MUX_CH for _ in range(N_MUX)]      # libhmk keyboard.json: [input][select]
+for i, (m, ch) in mux_slot.items():
+    matrix[m][ch] = i + 1
 for m, (mx, my) in enumerate(MUX_POS):
-    fp = load("Package_SO", "SOIC-24W_7.5x15.4mm_P1.27mm")
-    place(fp, mx, my, 90, "B", "U%d" % (201 + m), "CD74HC4067M")
+    fp = add(MUX_FOOTPRINT, "U%d" % (201 + m), MUX_PART, mx, my, 0, "B", [], MUX_SYMBOL)
     for pad, f in MUX_PINS.items():
         if f.startswith("Y"):
-            ch = int(f[1:])
-            idx = m * 16 + ch
-            if idx < 76:
-                conn(fp, pad, "SENSE_%s" % KEYS[idx]["id"])
-        elif f == "Z":
+            k = matrix[m][int(f[1:])]
+            conn(fp, pad, "SENSE_%s" % KEYS[k - 1]["id"] if k else "GND")   # spares to GND
+        elif f == "COM":
             conn(fp, pad, "MUX%d_OUT" % m)
-        elif f in ("S0", "S1", "S2", "S3"):
-            conn(fp, pad, "MUX_" + f)
-        elif f == "E":
-            conn(fp, pad, "GND")           # EN tied low
-        elif f == "GND":
+        elif f in ("A", "B", "C"):
+            conn(fp, pad, "MUX_S%d" % "ABC".index(f))
+        elif f in ("INH", "GND"):
             conn(fp, pad, "GND")
         elif f == "VCC":
             conn(fp, pad, "+3V3A")
-    c = load("Capacitor_SMD", "C_0402_1005Metric")
-    place(c, mx, my + 6.6, 0, "B", "C%d" % (201 + m), "100n")
-    conn(c, "1", "+3V3A"); conn(c, "2", "GND")
+    add(C0805, "C%d" % (201 + m), "100n", mx, my + MUX_CAP_DY, 0, "B", [("1", "+3V3A"), ("2", "GND")])
 
-# ---------------------------------------------------------------- MCU
-if MCU_PACKAGE == "LQFP144":
-    fp = load("Package_QFP", "LQFP-144_20x20mm_P0.5mm"); pins = MCU_PINS_LQFP144
-    val = "STM32F723ZET6"
-else:
-    fp = load("Package_QFP", "LQFP-100_14x14mm_P0.5mm"); pins = MCU_PINS_LQFP100
-    val = "STM32F723VET6"
-place(fp, MCU_POS[0], MCU_POS[1], 0, "B", "U300", val, True)
-for pad, nname in pins.items():
-    conn(fp, pad, nname)
-# crystal for the HS PHY: frequency/pins UNVERIFIED; nets not connected to MCU pads.
-xt = load("Crystal", "Crystal_SMD_3225-4Pin_3.2x2.5mm")
-place(xt, 5.0, 119.0 if False else 113.2, 90, "B", "Y1", "HSE (freq UNVERIFIED)")
-conn(xt, "1", "HSE_IN"); conn(xt, "3", "HSE_OUT"); conn(xt, "2", "GND"); conn(xt, "4", "GND")
+# ================================================================ MCU
+MCU_SYMBOL = {}
+for pad, name in MCU_PIN_NAMES.items():
+    pad = str(pad)
+    if name in ("VDD", "VSS", "VDDA", "VSSA"):
+        t = "power_in"
+    elif name in ("OTGHS1_R",):
+        t = "passive"
+    elif name in ("PF11/BOOT0",):
+        t = "input"
+    else:
+        t = "bidirectional"
+    MCU_SYMBOL[pad] = (name, t)
+MCU_ROT = 0     # on the bottom this puts pins 33-48 (USB HS) on the +x side, facing J1
+def extend_toes(fp, extra):
+    """Lengthen every QFP pad outward by `extra` mm (hand soldering) and redraw the courtyard.
+    Works in footprint-local coordinates, before placement."""
+    for pad in fp.Pads():
+        pos, size = pad.GetPosition(), pad.GetSize()
+        if size.x > size.y:      # left/right rows: long in x
+            pad.SetSize(VECTOR2I(size.x + mm(extra), size.y))
+            pad.SetPosition(VECTOR2I(pos.x + int(math.copysign(mm(extra) / 2, pos.x)), pos.y))
+        else:
+            pad.SetSize(VECTOR2I(size.x, size.y + mm(extra)))
+            pad.SetPosition(VECTOR2I(pos.x, pos.y + int(math.copysign(mm(extra) / 2, pos.y))))
+    for g in list(fp.GraphicalItems()):
+        if g.GetLayer() == pcbnew.F_CrtYd:
+            fp.Remove(g)
+    reach = max(max(abs(p.GetPosition().x) + p.GetSize().x / 2, abs(p.GetPosition().y) + p.GetSize().y / 2)
+                for p in fp.Pads()) + mm(0.25)
+    cy = pcbnew.PCB_SHAPE(fp)
+    cy.SetShape(pcbnew.SHAPE_T_RECT)
+    cy.SetStart(VECTOR2I(-int(reach), -int(reach))); cy.SetEnd(VECTOR2I(int(reach), int(reach)))
+    cy.SetLayer(pcbnew.F_CrtYd); cy.SetWidth(mm(0.05))
+    fp.Add(cy)
 
-# ---------------------------------------------------------------- POWER (middle free zone)
-ldo_d = load("Package_TO_SOT_SMD", "SOT-23-5")
-place(ldo_d, 102.0, 88.0, 0, "B", "U301", "LDO 3V3 digital (part TBD)", True)
-for pad, f in {"1": "VBUS", "2": "GND", "3": "VBUS", "5": "+3V3"}.items():
-    conn(ldo_d, pad, f)
-ldo_a = load("Package_TO_SOT_SMD", "SOT-23-5")
-place(ldo_a, 114.0, 88.0, 0, "B", "U302", "LDO 3V3 analog low-noise (part TBD)", True)
-for pad, f in {"1": "VBUS", "2": "GND", "3": "VBUS", "5": "+3V3A"}.items():
-    conn(ldo_a, pad, f)
-fb = load("Inductor_SMD", "L_0603_1608Metric")
-place(fb, 108.0, 95.0, 0, "B", "FB1", "ferrite (TBD)")
-conn(fb, "1", "+3V3"); conn(fb, "2", "+3V3A")
-for k, (cx, cy, a, b) in enumerate([(102.0, 92.0, "VBUS", "GND"), (114.0, 92.0, "VBUS", "GND"),
-                                    (98.0, 88.0, "+3V3", "GND"), (118.0, 88.0, "+3V3A", "GND")]):
-    c = load("Capacitor_SMD", "C_0805_2012Metric")
-    place(c, cx, cy, 0, "B", "C%d" % (301 + k), "10u")
-    conn(c, "1", a); conn(c, "2", b)
 
-# LED supply: one high-side P-MOSFET (SOT-23, part TBD; pin map G=1 S=2 D=3 is generic, UNVERIFIED).
-# Gate pulled up to VBUS (LEDs off by default); firmware PWMs it with an OPEN-DRAIN GPIO pulling low
-# (a 3.3 V push-pull GPIO could not turn a 5 V-source P-FET fully off). MCU pad not assigned.
-q = load("Package_TO_SOT_SMD", "SOT-23")
-place(q, 108.0, 87.0, 0, "B", "Q1", "P-MOSFET LED switch (part TBD)", True)
-conn(q, "1", "LED_GATE"); conn(q, "2", "VBUS"); conn(q, "3", "LED_5V")
-rg = load("Resistor_SMD", "R_0402_1005Metric")
-place(rg, 108.0, 90.5, 0, "B", "R400", "100k gate pull-up", True)
-rg_ = rg; conn(rg_, "1", "VBUS"); conn(rg_, "2", "LED_GATE")
-cl = load("Capacitor_SMD", "C_0805_2012Metric")
-place(cl, 108.0, 83.5, 0, "B", "C400", "4.7u LED_5V bulk (TBD)", True)
-conn(cl, "1", "LED_5V"); conn(cl, "2", "GND")
-if not LED_POPULATED:
-    for f_ in (q, rg, cl):
-        f_.SetDNP(True); f_.SetExcludedFromBOM(True)
+def mcu_footprint():
+    fp = load(*MCU_FOOTPRINT)
+    extend_toes(fp, MCU_TOE_EXTRA)
+    fp.SetFPID(pcbnew.LIB_ID("steno_fp", MCU_FOOTPRINT[1] + "_HandSolder"))
+    return fp
 
-# ---------------------------------------------------------------- USB-C (right edge, bottom side)
-usb = load("Connector_USB", "USB_C_Receptacle_HRO_TYPE-C-31-M-12")
-UX, UY = 230.0, 113.0
-place(usb, UX, UY, 90, "B", "J1", "TYPE-C-31-M-12")
+
+mcu = mcu_footprint()
+place(mcu, *MCU_POS, MCU_ROT, "B", "U300", MCU_PART, True)
+register(mcu, MCU_SYMBOL)
+assert pad_xy(mcu, "35")[0] > MCU_POS[0] + 5 and pad_xy(mcu, "5")[0] < MCU_POS[0] - 5
+for pad, (_, n_) in sorted(MCU_PINS.items(), key=lambda kv: int(kv[0])):
+    conn(mcu, pad, n_)
+
+
+for ref, val, lib_fp, pn, x, y, r in MCU_SUPPORT:
+    add(lib_fp, ref, val, x, y, r, "B", pn)
+add(("Crystal", "Crystal_SMD_3225-4Pin_3.2x2.5mm"), "Y1", HEXT_FREQ, *XTAL_POS, "B",
+    [("1", "HEXT_IN"), ("3", "HEXT_OUT"), ("2", "GND"), ("4", "GND")])
+for k, n_ in enumerate(("HEXT_IN", "HEXT_OUT")):
+    add(C0603, "C%d" % (327 + k), XTAL_CAP, *XTAL_CAP_POS[k], 0, "B", [("1", n_), ("2", "GND")])
+
+# ================================================================ POWER + LED SUPPLY (bottom side)
+LDO_SYMBOL = {"1": ("VIN", "power_in"), "2": ("VSS", "power_in"), "3": ("CE", "input"),
+              "4": ("NC", "no_connect"), "5": ("VOUT", "power_out")}
+for ref, val, lib_fp, x, y, r, pn in POWER_PARTS + LED_SUPPLY_PARTS:
+    fp = add(lib_fp, ref, val, x, y, r, "B", pn, LDO_SYMBOL if ref == "U301" else
+             {"1": ("G", "passive"), "2": ("S", "passive"), "3": ("D", "passive")} if ref == "Q1" else None)
+    if not LED_POPULATED and ref in ("Q1", "R400", "C400"):
+        fp.SetDNP(True); fp.SetExcludedFromBOM(True)
+
+# ================================================================ USB-C (right edge, bottom side)
+J1_SYMBOL = {p: (n_, "passive") for p, n_ in (
+    ("A1", "GND"), ("A12", "GND"), ("B1", "GND"), ("B12", "GND"), ("SH", "SHIELD"),
+    ("A4", "VBUS"), ("A9", "VBUS"), ("B4", "VBUS"), ("B9", "VBUS"), ("A5", "CC1"), ("B5", "CC2"),
+    ("A6", "D+"), ("B6", "D+"), ("A7", "D-"), ("B7", "D-"), ("A8", "SBU1"), ("B8", "SBU2"))}
+# orientation: the receptacle body runs toward +y in the footprint; turn it so the mouth faces
+# the right board edge, then slide it so the footprint's "PCB Edge" fab line (6.1 mm in front of
+# the A pin row) sits on the board edge: the shell overhangs the edge by about 2.5 mm.
+BOARD_RIGHT = BOARD_W - (KX0 - BX0)               # key-area x of the right board edge
+usb = add(USB_FOOTPRINT, "J1", "USB4085-GF-A", 220.0, USB_CENTER_Y, 0, "B", [], J1_SYMBOL)
+for rot in (0, 90, 180, 270):
+    usb.SetOrientationDegrees(-rot)
+    bb = usb.GetCourtyard(pcbnew.B_CrtYd).BBox()
+    a0, a12 = usb.FindPadByNumber("A1").GetPosition(), usb.FindPadByNumber("A12").GetPosition()
+    if abs(a0.x - a12.x) < mm(0.01) and bb.GetRight() - a0.x > a0.x - bb.GetLeft():
+        break                      # pin rows vertical, body toward +x
+bb = usb.GetCourtyard(pcbnew.B_CrtYd).BBox()
+a1 = usb.FindPadByNumber("A1").GetPosition()
+usb.Move(VECTOR2I(mm(KX0 + BOARD_RIGHT - USB_EDGE_FROM_A_ROW) - a1.x,
+                  mm(KY0 + USB_CENTER_Y) - bb.GetCenter().y))
 for pad in ("A4", "A9", "B4", "B9"):
     conn(usb, pad, "VBUS")
 for pad in ("A1", "A12", "B1", "B12", "SH"):
@@ -330,21 +604,23 @@ for pad in ("A6", "B6"):
 for pad in ("A7", "B7"):
     conn(usb, pad, "USB_DM")
 conn(usb, "A5", "CC1"); conn(usb, "B5", "CC2")
-esd = load("Package_TO_SOT_SMD", "SOT-23-6")
-place(esd, 216.0, 118.0, 0, "B", "U303", "USBLC6-2SC6", True)
-for pad, f in {"1": "USB_DP", "6": "USB_DP", "3": "USB_DM", "4": "USB_DM",
-               "2": "GND", "5": "VBUS"}.items():
-    conn(esd, pad, f)
-for k, cc in enumerate(("CC1", "CC2")):
-    r = load("Resistor_SMD", "R_0402_1005Metric")
-    place(r, 221.0 + 3.0 * k, 120.3, 0, "B", "R%d" % (301 + k), "5.1k", True)
-    conn(r, "1", cc); conn(r, "2", "GND")
+for ref, val, lib_fp, x, y, r, pn in USB_SUPPORT:
+    add(lib_fp, ref, val, x, y, r, "B", pn)
 
-# ---------------------------------------------------------------- STANDOFF HOLES
-for i, (hx, hy) in enumerate(STANDOFFS):
+# ================================================================ DEBUG / BOOT / TEST PADS
+swd = add(("Connector_PinHeader_1.27mm", "PinHeader_2x05_P1.27mm_Vertical_SMD"), "J2",
+          "SWD (Cortex 10-pin)", SWD_POS[0], SWD_POS[1], SWD_POS[2], "B", list(SWD_PINS.items()))
+add(("Button_Switch_SMD", "SW_Push_1P1T_XKB_TS-1187A"), "SW100", "BOOT0", BOOT_POS[0], BOOT_POS[1],
+    BOOT_POS[2], "B", [("1", "BOOT0"), ("2", "+3V3")])
+for ref, n_, x, y in TEST_PADS:
+    add(("TestPoint", "TestPoint_Pad_D1.0mm"), ref, n_, x, y, 0, "B", [("1", n_)])
+
+# ================================================================ STANDOFF HOLES
+def standoff(ref):
+    """M2.5 standoff hole: NPTH + 2 mm radius courtyard on both sides"""
     fp = pcbnew.FOOTPRINT(board)
-    fp.SetFPID(pcbnew.LIB_ID("steno_placeholder", "Standoff_M2.5"))
-    fp.SetReference("H%d" % (i + 1)); fp.SetValue("standoff M2.5 (size TBD)")
+    fp.SetFPID(pcbnew.LIB_ID("steno_fp", "Standoff_M2.5"))
+    fp.SetReference(ref); fp.SetValue("standoff M2.5 (size TBD)")
     fp.Reference().SetVisible(False); fp.Value().SetVisible(False)
     pad = pcbnew.PAD(fp)
     pad.SetAttribute(pcbnew.PAD_ATTRIB_NPTH); pad.SetShape(pcbnew.PAD_SHAPE_CIRCLE)
@@ -357,68 +633,178 @@ for i, (hx, hy) in enumerate(STANDOFFS):
         c.SetCenter(VECTOR2I(0, 0)); c.SetEnd(VECTOR2I(mm(2.0), 0))
         c.SetLayer(layer); c.SetWidth(mm(0.05))
         fp.Add(c)
-    place(fp, hx, hy, 0, "F")
+    return fp
 
-# ---------------------------------------------------------------- BOARD SETTINGS / SAVE
+
+for i, (hx, hy) in enumerate(STANDOFFS):
+    place(standoff("H%d" % (i + 1)), hx, hy, 0, "F")
+
+# ================================================================ PLANES
+# In1.Cu: solid GND.  In2.Cu: +3V3A (sensors, muxes, VDDA) everywhere except a GND region
+# under the MCU / USB corner, so the HS pair on B.Cu has GND as its adjacent reference.
+# F.Cu (top side carries only the switches): LED_5V pour, shielded from the bottom-side analog
+# nets by In1 GND, kept out of the MCU / USB corner.  Planes are not connected by vias yet (no
+# routing), so island removal is off; KiCad reports them as unconnected/isolated until routed.
+RIM = 0.5
+KA_W, KA_H = layout["keyArea"]["width"], layout["keyArea"]["height"]
+EDGE = (-(KX0 - BX0) + RIM, -(KY0 - BY0) + RIM,
+        BOARD_W - (KX0 - BX0) - RIM, BOARD_H - (KY0 - BY0) - RIM)       # key-area coords
+BAND_Y0 = 104.0                          # top of the bottom band
+USB_GND_X0 = 191.0                       # MCU / USB corner: In2 GND here, no LED_5V on F.Cu
+
+
+def zone(layer, netname, pts, priority=0):
+    z = pcbnew.ZONE(board)
+    z.SetLayer(layer)
+    z.SetNet(net(netname))
+    z.SetAssignedPriority(priority)
+    z.SetLocalClearance(mm(0.3))
+    z.SetMinThickness(mm(0.2))
+    z.SetPadConnection(pcbnew.ZONE_CONNECTION_THERMAL)
+    z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_NEVER)
+    ol = z.Outline()
+    ol.NewOutline()
+    for x, y in pts:
+        p = P(x, y)
+        ol.Append(p.x, p.y)
+    board.Add(z)
+    return z
+
+
+ex0, ey0, ex1, ey1 = EDGE
+full = [(ex0, ey0), (ex1, ey0), (ex1, ey1), (ex0, ey1)]
+if COPPER_LAYERS == 4:
+    zone(pcbnew.In1_Cu, "GND", full)
+    zone(pcbnew.In2_Cu, "+3V3A", full, 0)
+    zone(pcbnew.In2_Cu, "GND", [(USB_GND_X0, BAND_Y0), (ex1, BAND_Y0), (ex1, ey1), (USB_GND_X0, ey1)], 1)
+    zone(pcbnew.F_Cu, "LED_5V", [(ex0, ey0), (ex1, ey0), (ex1, BAND_Y0), (USB_GND_X0, BAND_Y0),
+                                 (USB_GND_X0, ey1), (ex0, ey1)])
+else:                                    # 2-layer experiment: the empty top becomes a GND pour
+    zone(pcbnew.F_Cu, "GND", full)
+filler = pcbnew.ZONE_FILLER(board)
+filler.Fill(board.Zones())
+
+# ================================================================ BOARD SETTINGS / SAVE
 os.makedirs(os.path.join(OUT, "renders"), exist_ok=True)
 ds = board.GetDesignSettings()
-ds.SetBoardThickness(mm(1.6))
+ds.SetBoardThickness(mm(BOARD_THICKNESS))
 pcb_path = os.path.join(OUT, "steno.kicad_pcb")
 board.Save(pcb_path)
 
-# Black solder mask is a stackup property: patch the saved file (text) so it survives.
-txt = open(pcb_path).read()
-if '(color "Black")' not in txt:
-    # KiCad writes stackup only if set; add a minimal one
-    stackup = ('(stackup (layer "F.SilkS" (type "Top Silk Screen") (color "White"))'
-               ' (layer "F.Paste" (type "Top Solder Paste"))'
-               ' (layer "F.Mask" (type "Top Solder Mask") (color "Black") (thickness 0.01))'
-               ' (layer "F.Cu" (type "copper") (thickness 0.035))'
-               ' (layer "dielectric 1" (type "prepreg") (thickness 0.1) (material "FR4") (epsilon_r 4.4) (loss_tangent 0.02))'
-               ' (layer "In1.Cu" (type "copper") (thickness 0.0175))'
-               ' (layer "dielectric 2" (type "core") (thickness 1.24) (material "FR4") (epsilon_r 4.6) (loss_tangent 0.02))'
-               ' (layer "In2.Cu" (type "copper") (thickness 0.0175))'
-               ' (layer "dielectric 3" (type "prepreg") (thickness 0.1) (material "FR4") (epsilon_r 4.4) (loss_tangent 0.02))'
-               ' (layer "B.Cu" (type "copper") (thickness 0.035))'
-               ' (layer "B.Mask" (type "Bottom Solder Mask") (color "Black") (thickness 0.01))'
-               ' (layer "B.Paste" (type "Bottom Solder Paste"))'
-               ' (layer "B.SilkS" (type "Bottom Silk Screen") (color "White"))'
-               ' (copper_finish "ENIG") (dielectric_constraints no))')
-    import re
-    if "(stackup" in txt:
-        txt = re.sub(r"\(stackup.*?\n\t\t\)\n", stackup + "\n", txt, count=1, flags=re.S)
+# Stackup (with black mask) is patched as text: python pcbnew cannot edit the stackup list.
+assert abs(sum(t for _, _, t, _, _ in STACKUP) + 2 * MASK_THICKNESS - BOARD_THICKNESS) < 0.1
+layers = ['(layer "F.SilkS" (type "Top Silk Screen") (color "White"))',
+          '(layer "F.Paste" (type "Top Solder Paste"))',
+          '(layer "F.Mask" (type "Top Solder Mask") (color "Black") (thickness %g) (epsilon_r %g))'
+          % (MASK_THICKNESS, MASK_ER)]
+for name, typ, t, mat, er in STACKUP:
+    if typ == "copper":
+        layers.append('(layer "%s" (type "copper") (thickness %g))' % (name, t))
     else:
-        txt = txt.replace("(setup", "(setup\n\t\t" + stackup, 1)
-    open(pcb_path, "w").write(txt)
+        layers.append('(layer "%s" (type "%s") (thickness %g) (material "%s") (epsilon_r %g) '
+                      '(loss_tangent 0.02))' % (name, typ, t, mat, er))
+layers += ['(layer "B.Mask" (type "Bottom Solder Mask") (color "Black") (thickness %g) (epsilon_r %g))'
+           % (MASK_THICKNESS, MASK_ER),
+           '(layer "B.Paste" (type "Bottom Solder Paste"))',
+           '(layer "B.SilkS" (type "Bottom Silk Screen") (color "White"))']
+stackup = ("(stackup " + " ".join(layers) +
+           ' (copper_finish "ENIG") (dielectric_constraints no))')
+txt = open(pcb_path).read()
+if "(stackup" in txt:
+    txt = re.sub(r"\(stackup.*?\n\t\t\)\n", stackup + "\n", txt, count=1, flags=re.S)
+else:
+    txt = txt.replace("(setup", "(setup\n\t\t" + stackup, 1)
+open(pcb_path, "w").write(txt)
+
+# Custom DRC rule: the reverse-mount LED pads sit right at the edge of the switch's LED window
+# by design (Lite-On pad suggestion), so pad-to-hole and pad-to-edge clearance is waived there.
+with open(os.path.join(OUT, "steno.kicad_dru"), "w") as f:
+    f.write('(version 1)\n'
+            '(rule "reverse-mount LED pads at the LED window"\n'
+            '  (condition "A.memberOfFootprint(\'D*\') || B.memberOfFootprint(\'D*\')")\n'
+            '  (constraint hole_clearance (min 0mm))\n'
+            '  (constraint edge_clearance (min 0mm)))\n')
+
+# Hand-assembly BOM: one line per (value, footprint), DNP parts listed separately.
+with open(os.path.join(OUT, "bom.csv"), "w") as f:
+    f.write("qty,value,footprint,supplier_pn,populate,refs\n")
+    groups = {}
+    for fp in board.GetFootprints():
+        ref = fp.GetReference()
+        if ref.startswith(("SW", "H", "TP")) and fp.GetFPID().GetLibNickname() in ("steno_fp", "TestPoint"):
+            continue                       # switches, holes and bare test pads are not parts
+        key = (fp.GetValue(), str(fp.GetFPID().GetLibItemName()), not fp.IsDNP())
+        groups.setdefault(key, []).append(ref)
+    for (val, fpn, pop), refs in sorted(groups.items(), key=lambda kv: (not kv[0][2], kv[0][1], kv[0][0])):
+        refs.sort(key=schematic.natural)
+        f.write('%d,"%s",%s,"%s",%s,"%s"\n' % (len(refs), val, fpn, LCSC.get((val, fpn), "?"),
+                                              "yes" if pop else "DNP", " ".join(refs)))
+
+# Project libraries: the generated footprints (switch placeholder with LED window, reverse-mount
+# LED, standoff, hand-solder LQFP-64) saved into steno_fp.pretty, plus lib tables for them and the symbols.
+lib_dir = os.path.join(OUT, "steno_fp.pretty")
+os.makedirs(lib_dir, exist_ok=True)
+sexp_io = pcbnew.PCB_IO_MGR.FindPlugin(pcbnew.PCB_IO_MGR.KICAD_SEXP)
+for fp in (switch_placeholder("REF**", "lib"), reverse_led("REF**"), standoff("REF**"), mcu_footprint()):
+    fp.SetValue(str(fp.GetFPID().GetLibItemName()))
+    sexp_io.FootprintSave(lib_dir, fp)
+with open(os.path.join(OUT, "fp-lib-table"), "w") as f:
+    f.write('(fp_lib_table (version 7)\n  (lib (name "steno_fp") (type "KiCad") '
+            '(uri "${KIPRJMOD}/steno_fp.pretty") (options "") (descr "generated by tools/generate.py"))\n)\n')
+with open(os.path.join(OUT, "sym-lib-table"), "w") as f:
+    f.write('(sym_lib_table (version 7)\n  (lib (name "steno") (type "KiCad") '
+            '(uri "${KIPRJMOD}/steno.kicad_sym") (options "") (descr "generated by tools/generate.py"))\n)\n')
 
 pro = {
     "meta": {"filename": "steno.kicad_pro", "version": 3},
+    "board": {"design_settings": {"rules": {"min_clearance": 0.127, "min_track_width": 0.127}}},
     "net_settings": {
         "classes": [
-            {"name": "Default", "clearance": 0.127, "track_width": 0.127, "via_diameter": 0.5,
-             "via_drill": 0.25, "diff_pair_width": 0.2, "diff_pair_gap": 0.15},
-            {"name": "USB_HS", "clearance": 0.15, "track_width": 0.2, "via_diameter": 0.5,
-             "via_drill": 0.25, "diff_pair_width": 0.2, "diff_pair_gap": 0.15,
-             "_note": "width/gap PLACEHOLDER: set from the JLC impedance tool for 90 ohm"},
+            {"name": "Default", "clearance": 0.127, "track_width": 0.2, "via_diameter": 0.5,
+             "via_drill": 0.25, "diff_pair_width": 0.2, "diff_pair_gap": 0.15, "priority": 2147483647},
+            {"name": "USB_HS", "clearance": 0.15, "track_width": USB_PAIR_WIDTH, "via_diameter": 0.5,
+             "via_drill": 0.25, "diff_pair_width": USB_PAIR_WIDTH, "diff_pair_gap": USB_PAIR_GAP,
+             "priority": 0},
+            {"name": "Power", "clearance": 0.15, "track_width": 0.4, "via_diameter": 0.6,
+             "via_drill": 0.3, "diff_pair_width": 0.2, "diff_pair_gap": 0.15, "priority": 1},
         ],
-        "meta": {"version": 3},
-        "netclass_patterns": [{"netclass": "USB_HS", "pattern": "USB_D*"}],
+        "meta": {"version": 4},
+        "netclass_patterns": [{"netclass": "USB_HS", "pattern": "USB_D*"},
+                              {"netclass": "Power", "pattern": "VBUS"},
+                              {"netclass": "Power", "pattern": "+3V3*"},
+                              {"netclass": "Power", "pattern": "LED_5V"}],
     },
 }
 json.dump(pro, open(os.path.join(OUT, "steno.kicad_pro"), "w"), indent=2)
 
+# libhmk analog block (keyboard.json "analog.mux"), key numbers = index in netlist.md key table + 1
+libhmk = {"mux": {"select": [name[1:] for _, name in MUX_SELECT_PINS],     # "PC1" -> "C1"
+                  "input": [name[1:] for _, name in MUX_INPUT_PINS],
+                  "matrix": matrix}}
+json.dump(libhmk, open(os.path.join(OUT, "libhmk-analog.json"), "w"), indent=1)
+
 with open(os.path.join(OUT, "netlist.md"), "w") as f:
     f.write("# Netlist (generated by tools/generate.py)\n\n"
-            "No schematic was generated. This file documents connectivity so a schematic can be drawn "
-            "later. Pin functions marked in generate.py as UNVERIFIED (sensor, mux, MCU) are from "
-            "memory, not datasheets.\n\n")
-    f.write("Per-key sensor nets: `RAW_<id>` (sensor OUT) -> series R -> `SENSE_<id>` (filter C to GND) -> mux input.\n\n")
-    f.write("LEDs: `LED_5V` (VBUS -> P-FET Q1 source/drain, gate `LED_GATE` pulled up to VBUS by R400, MCU pad not assigned) "
-            "-> 0402 R per key -> `LEDA_<id>` -> LED anode (D<n> pad 2), cathode (pad 1) to GND. LED_POPULATED=%s.\n\n" % LED_POPULATED)
-    f.write("Mux map (key index in sorted layout order -> mux/channel): mux = i // 16, channel = i % 16.\n\n")
-    f.write("| net | pins |\n|---|---|\n")
+            "The schematic `steno.kicad_sch` is generated from the same data (tools/schematic.py). "
+            "Pin facts and their sources are in generate.py comments and BUILD-REPORT.md.\n\n")
+    f.write("Per-key sensor nets: `RAW_<id>` (sensor VOUT) -> 2.2k -> `SENSE_<id>` (4.7n to GND) -> mux input.\n\n")
+    f.write("LEDs: VBUS -> P-FET Q1 (gate `LED_GATE` = AT32 PB8 open-drain PWM, pulled to VBUS by R400) -> "
+            "`LED_5V` -> 0402 R per key -> `LEDA_<id>` -> LED anode (D<n> pad 2), cathode to GND. "
+            "LED_POPULATED=%s.\n\n" % LED_POPULATED)
+    f.write("## Key -> mux channel (libhmk matrix)\n\n"
+            "`kicad/libhmk-analog.json` is the `analog.mux` block for libhmk's keyboard.json "
+            "(matrix is [mux input][select state], value = key number, 0 = spare channel tied to GND).\n\n"
+            "| key # | id | ref | mux | channel | MCU pin |\n|---|---|---|---|---|---|\n")
+    for i, key in enumerate(KEYS):
+        m, ch = mux_slot[i]
+        f.write("| %d | %s | U%d | U%d | Y%d | %s |\n" % (i + 1, key["id"], i + 1, 201 + m, ch,
+                                                      MUX_INPUT_PINS[m][1]))
+    f.write("\n## Nets\n\n| net | pins |\n|---|---|\n")
     for n_, pins_ in sorted(netlist.items()):
-        if n_.startswith(("RAW_", "SENSE_")) and len(netlist) > 0 and n_.startswith("RAW_"):
+        if n_.startswith("RAW_"):
             continue
         f.write("| %s | %s |\n" % (n_, ", ".join(pins_)))
-print("wrote", pcb_path, "keys", len(KEYS), "nets", len(nets))
+
+schematic.write(os.path.join(OUT, "steno.kicad_sch"), parts,
+                title="steno-board 76-key analog keyboard", power_flags=["VBUS", "GND", "+3V3A"])
+print("wrote", pcb_path, "keys", len(KEYS), "nets", len(nets), "parts", len(parts), "mcu rot", MCU_ROT)

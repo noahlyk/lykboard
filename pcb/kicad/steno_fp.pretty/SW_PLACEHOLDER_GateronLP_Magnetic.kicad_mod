@@ -1,0 +1,97 @@
+(footprint "SW_PLACEHOLDER_GateronLP_Magnetic"
+	(version 20260206)
+	(generator "pcbnew")
+	(generator_version "10.0")
+	(layer "F.Cu")
+	(property "Reference" "REF**"
+		(at 0 0 0)
+		(layer "F.SilkS")
+		(hide yes)
+		(uuid "6bbd9ffb-70be-40f7-b203-2b284dee5ca4")
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+	)
+	(property "Value" "SW_PLACEHOLDER_GateronLP_Magnetic"
+		(at 0 0 0)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "5affe635-3b4c-4383-92a9-2ada650043d1")
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+	)
+	(property "Datasheet" ""
+		(at 0 0 0)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "e5ab1f3f-e668-4f86-a5e0-93a447d83e10")
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+	)
+	(property "Description" ""
+		(at 0 0 0)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "06a3c5e2-d443-4d9f-86f5-f0761be97176")
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+	)
+	(attr allow_soldermask_bridges)
+	(duplicate_pad_numbers_are_jumpers no)
+	(fp_rect
+		(start -7 -7)
+		(end 7 7)
+		(stroke
+			(width 0.1)
+			(type default)
+		)
+		(fill no)
+		(layer "Dwgs.User")
+		(uuid "7b8aadaf-b571-4e8a-8854-fe0a69546b61")
+	)
+	(fp_rect
+		(start -8.5 -8.5)
+		(end 8.5 8.5)
+		(stroke
+			(width 0.05)
+			(type default)
+		)
+		(fill no)
+		(layer "F.CrtYd")
+		(uuid "0048ea51-4bab-41d6-b65a-f88d2d94d00c")
+	)
+	(pad "" np_thru_hole circle
+		(at -5 0)
+		(size 1.6 1.6)
+		(drill 1.6)
+		(layers "*.Cu" "*.Mask")
+		(uuid "652a2d3b-1f7c-41de-aff1-97c5fe84b48b")
+	)
+	(pad "" np_thru_hole oval
+		(at 0 -6)
+		(size 2.049999 1.8)
+		(drill oval 2.049999 1.8)
+		(layers "*.Cu" "*.Mask")
+		(thermal_bridge_angle 45)
+		(uuid "60a62566-828a-4191-ab6e-172c9a2448d4")
+	)
+	(pad "" np_thru_hole circle
+		(at 5 0)
+		(size 1.6 1.6)
+		(drill 1.6)
+		(layers "*.Cu" "*.Mask")
+		(uuid "b8d393cb-8781-4cb8-88b6-769e150547b7")
+	)
+	(embedded_fonts no)
+)

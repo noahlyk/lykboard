@@ -1,0 +1,5 @@
+(version 1)
+(rule "reverse-mount LED pads at the LED window"
+  (condition "A.memberOfFootprint('D*') || B.memberOfFootprint('D*')")
+  (constraint hole_clearance (min 0mm))
+  (constraint edge_clearance (min 0mm)))

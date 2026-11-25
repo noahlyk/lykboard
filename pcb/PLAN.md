@@ -7,6 +7,9 @@ Source of truth for key positions: `layout.json` (generated from `../layout/layo
 - Analog magnetic (TMR) sensing, no diode matrix. No RGB. All-black PCB.
 - One piece, USB-C, 8 kHz polling target (needs USB High-Speed), full NKRO.
 - Switch force 30 g target, 35 g acceptable.
+- MCU AT32F405RCT7 (LQFP64) with libhmk firmware; 10 x SN74LV4051A 8:1 muxes (SOIC-16), 3 shared selects (BUILD-REPORT sections 1-2).
+- Whole board hand-soldered: all parts on the bottom, switches only on top, leaded packages, 0805/0603 passives. LEDs are DNP footprints for now.
+- 4-layer 1.2 mm (JLC04121H-7628) for now; 2-layer under discussion.
 
 ## Open (research.md decides)
 1. Switch: exact part, footprint, stem, black blank keycaps. Lead: Gateron Low Profile Magnetic Jade.

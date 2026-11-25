@@ -1,121 +1,94 @@
-# HANDOFF: steno-board PCB (phase 1 + phase 1b)
+# HANDOFF: steno-board PCB (phase 2: datasheet pin maps, AT32F405, hand assembly, schematic, planes)
 
-Read this first, then `PLAN.md`, `research.md`, `BUILD-REPORT.md`. Work only under `/home/fib/code/noahlyk/steno-board/pcb/`. Do not touch `../layout.html`. No sudo, no system installs (a python venv under `~/.cache` is fine), nothing ordered or paid, no pushes. Use `nice -n 10`, at most 4 threads, scratch in `$CLAUDE_JOB_DIR/tmp` or `~/.cache` (never `/tmp`), delete scratch when done.
+Read this first, then `PLAN.md`, `BUILD-REPORT.md` (current facts and sources), `research.md`, `../firmware/research.md` (why AT32F405 + libhmk). Work only under `/home/fib/code/noahlyk/steno-board/pcb/`. Do not touch `../layout/` or `layout.json` by hand. No sudo, no system installs (python venv under `~/.cache` is fine), nothing ordered or paid, no commits or pushes (the main session commits). `nice -n 10`, at most 4 threads, scratch in `$CLAUDE_JOB_DIR/tmp` or `~/.cache` (never `/tmp`), delete scratch and `*.lck` files when done.
 
 ## 1. Goal
-One-piece 76-key ortholinear keyboard PCB, KiCad 10.0.8 (`kicad-cli`, python `pcbnew`). 18 x 18 mm pitch, key area 234 x 119.6 mm, flat, 4 thumb keys (T1..T4) tilted +-20 degrees. Analog magnetic sensing, one analog sensor per key, no diode matrix. Full NKRO, 8 kHz USB polling (USB High-Speed), USB-C, no RGB, all-black PCB (black mask), 4 layers, 1.6 mm. Board outline 240 x 125 mm. Target BOM (research.md): Gateron LP Magnetic Jade switch (footprint UNVERIFIED), MDT TMR2617S-AAC SOT-23 sensor (fallback TI DRV5056), STM32F723ZET6 LQFP144, 5x CD74HC4067 mux, separate low-noise 3.3 V analog LDO, HRO TYPE-C-31-M-12, USBLC6-2SC6, 5.1 k CC, 90 ohm USB pair.
+One-piece 76-key ortholinear analog magnetic keyboard PCB, KiCad 10.0.8. 18 mm pitch, 240 x 125 mm board, 4 thumb keys tilted +-20 degrees. One TMR sensor per key, muxes into the MCU ADC, 8 kHz USB HS, NKRO, USB-C, black mask. **Current decisions (user, via coordinator):** MCU AT32F405RCT7 (libhmk firmware); **whole board hand-soldered** by the user (no factory assembly): every part on the bottom, switches only on top, leaded packages, 0805 (0603 min) passives; LEDs are DNP footprints for now; 4-layer 1.2 mm (user is being asked about 2-layer); no routing yet.
 
-Phase 1 deliverables (done, committed as `81fdd04`): `tools/generate.py` regenerates the board from `layout.json`; placeholder switch footprint; placement; nets; DRC; renders; BUILD-REPORT.md.
+## 2. Phase 2 brief (coordinator, condensed)
+Steps 1, 2, 3, 5, 6 of the old section 9: datasheet pin facts with sources; MCU pin map and power/USB/HSE/ADC/select/LED_GATE nets; mux and sensor pinouts from datasheets; a real schematic that passes `kicad-cli sch erc`; GND/power planes with a separate LED_5V region; USB class from a stated stackup; DRC. Mid-task changes, in order: (a) 1.2 mm stackup and a single thickness parameter, with the sensor-distance evidence; (b) switch MCU to AT32F405 following libhmk's LE75HE board, scan faster than 125 us, SWD header, FS USB pads, BOOT0, 12 MHz crystal, timer pin for LED_GATE, check stock; (c) all SMD parts on the bottom, reverse-mount LEDs through holes, check bottom parts vs switch keep-out; (d) LEDs DNP, cost focus; (e) **no factory assembly**: hand-solder rules (no QFN/0402, SOIC over TSSOP, extended MCU toes, hand-solderable USB-C, parts list with joint counts, stencil advice). Out of scope: routing, the real switch footprint, ordering, sensors on top.
 
-## 2. Phase 1b brief (the coordinator's words, close to verbatim)
-"Add simple per-key LEDs to the PCB generator, then re-run DRC and update the report. Design (decided by the user, keep it dumb): one white LED per key, all identical, all driven together. No data chain, no RGB, no per-key control. The user only wants a little light to find keys at night.
-1. LED part: white 0603 LED on the top side, one per key (all 76, including the 4 tilted keys), at a single parameter LED_OFFSET (mm, in the key's own rotated frame, default north of the switch centre) with a TODO that the real Gateron switch LED window position is unknown. Rotate it with the key.
-2. Series resistor per LED, 0402, on the bottom side near the sensor, value as a parameter (default 2.2 kOhm from 5 V, about 1 mA each). Put the maths and the USB current budget in the report.
-3. Supply: a net LED_5V fed from the 5 V USB rail through ONE high-side P-channel MOSFET (SOT-23) switched by an MCU GPIO that firmware will PWM; add its gate pull-up. LED return goes to the GND plane. Do not feed the LED rail from the analog 3.3 V rail. Keep the LED_5V distribution away from the sensor analog nets as far as the placement allows and say how you did it.
-4. A parameter LED_POPULATED (default True) that marks all LED and resistor footprints do-not-populate when False.
-5. Update kicad/netlist.md, re-run kicad-cli pcb drc, regenerate kicad/renders/, update BUILD-REPORT.md. Report honestly: expected new DRC items are unrouted nets only. Say clearly that the LED position is a placeholder and whether any LED courtyard collides with the switch placeholder or the standoffs.
-6. Do not commit or push."
+**Status: all done.** Uncommitted; see section 3.
 
-**Phase 1b status: COMPLETE in the generator and verified; all items 1-5 done.** It is uncommitted (see section 3).
-
-## 3. State of files (commit status)
-Main session committed phase 1 as `81fdd04`. Everything below that changed after it is **uncommitted**:
-- `tools/generate.py`: phase 1b code added (LED params, LED + LED resistor per key, notched switch courtyard, Q1/R400/C400 LED supply block, netlist header text). Runs without errors.
-- `kicad/steno.kicad_pcb`, `kicad/netlist.md`, `kicad/drc-report.txt`, `kicad/renders/*` (top.png, bottom.png, top-layers.png/.svg, bottom-and-courtyards.png/.svg): regenerated with LEDs.
-- `BUILD-REPORT.md`: has a "Phase 1b: per-key LEDs" section and a DRC-count correction (see 7).
-- `HANDOFF.md`: this file.
-- Unchanged since phase 1: `kicad/steno.kicad_pro`, `layout.json`, `PLAN.md`, `research.md`.
-No scratch files remain (`~/.cache/steno144`, `~/.cache/dnp` deleted).
+## 3. State of files
+Last commit `06dc46c` (phase 1b). Changed since, uncommitted:
+- `tools/generate.py` (rewritten for AT32F405, SOIC muxes, hand-solder footprints, bottom-only placement, reverse-mount LED, planes, stackup, project libs, BOM, libhmk table, schematic call).
+- New tools: `tools/schematic.py` (schematic + symbol lib writer), `tools/diffpair.py` (2D field solver for the USB pair), `tools/check_bottom.py` (bottom parts vs switch through-holes).
+- `kicad/`: `steno.kicad_pcb`, `steno.kicad_pro`, `steno.kicad_dru` (LED window rule), `steno.kicad_sch`, `steno.kicad_sym`, `sym-lib-table`, `fp-lib-table`, `steno_fp.pretty/` (switch placeholder, reverse-mount LED, standoff, hand-solder LQFP-64), `netlist.md`, `bom.csv`, `libhmk-analog.json`, `drc-report.txt`, `erc-report.txt`, `renders/` (top.png, bottom.png, top-layers, bottom-and-courtyards, in2-planes as .svg + .png).
+- `BUILD-REPORT.md`, `HANDOFF.md` rewritten; `PLAN.md` "Settled" updated. `research.md` unchanged (historical; BUILD-REPORT supersedes its MCU/mux picks).
+Scratch (`$CLAUDE_JOB_DIR/tmp`: datasheets, LE75HE/libhmk clones) deleted.
 
 ## 4. generate.py structure
-Run with system python (needs `pcbnew`): `python3 tools/generate.py`. Reads `layout.json`, writes `kicad/steno.kicad_pcb`, `kicad/steno.kicad_pro`, `kicad/netlist.md`. No schematic is generated (decision: do not fake one; `netlist.md` documents connectivity).
+`python3 tools/generate.py` (system python with `pcbnew`) prints `wrote ... keys 76 nets 261 parts 508 mcu rot 0`. All parameters at the top:
 
-### Parameters (top of file) with current values
-| name | value | meaning |
+| name | value | meaning / status |
 |---|---|---|
-| `SWITCH` | plate_opening 14.0, mount_positions (-5,0),(5,0), mount_drill 1.6, courtyard 17.0 | PLACEHOLDER switch footprint (drawing unknown). NPTH holes + courtyard + Dwgs.User plate outline |
-| `SENSOR_OFFSET` | (0.0, 0.0) | PLACEHOLDER sensor centre, key-local mm, rotates with key |
-| `SENSOR_SIDE` | "B" | sensor + passives on bottom |
-| `PASSIVE_ROW_DY`, `PASSIVE_DX` | 4.2; Cdec -3.2, Rflt 0, Cflt +3.2 | per-key passive row, key-local |
-| `SENSOR_PINS` | 1 +3V3A, 2 GND, 3 OUT | DRV5056 convention as stand-in, UNVERIFIED for TMR2617 |
-| `LED_POPULATED` | True | False sets DNP + exclude-from-BOM on LEDs, LED resistors, Q1, R400, C400 (tested once in scratch: works) |
-| `LED_OFFSET` | (0.0, -6.0) | PLACEHOLDER LED centre, key-local, north of centre |
-| `LED_SLOT_HALF_W`, `LED_SLOT_BELOW` | 1.7, 0.9 | notch in the switch courtyard holding the LED |
-| `LED_R_VALUE`, `LED_R_DX` | "2.2k", 6.4 | LED series R value; its key-local dx from sensor (bottom, at the passive row) |
-| `PITCH`, `BOARD_W/H`, `BX0/BY0` | 18, 240, 125, 40, 40 | board outline and sheet origin; key-area origin is board origin + ((240-234)/2, (125-119.642)/2) |
-| `STANDOFF_DRILL`, `STANDOFFS` | 2.7; (63,99),(153,99),(95,92),(121,92) key-area mm | M2.5 holes in free cells of the thumb area; no top/corner holes |
-| `MCU_PACKAGE`, `MCU_POS` | env var, default "LQFP100"; (18, 113.2) | `MCU_PACKAGE=LQFP144` forces the 144 variant (fails DRC) |
-| `MUX_PINS`, `MUX_POS` | recalled pinout; 5 positions in the bottom band | CD74HC4067 SOIC-24W pinout from memory, UNVERIFIED |
-| `MCU_PINS_LQFP100` | PA0-PA4 = pads 34,35,36,37,40 -> MUX0..4_OUT; PE0-PE3 = pads 97,98,1,2 -> MUX_S0..S3 | recalled F4 table, provisional |
-| `MCU_PINS_LQFP144` | {} | nothing assigned |
+| `SWITCH` | 14 mm plate, pegs (+-5, 0) 1.6 mm NPTH, 17 mm courtyard | PLACEHOLDER (Gateron drawing unknown); also carries the LED window NPTH |
+| `SENSOR_OFFSET`, `SENSOR_PINS` | (0,0); 1 VCC, 2 VOUT, 3 GND | offset PLACEHOLDER; pins VERIFIED (MDT v1.1.3) |
+| `PASSIVE_ROW_DY`, `PASSIVE_DX`, `LED_R_DX` | 4.2; -3.2/0/3.2; 6.4 | per-key 0805 row under each sensor (bottom) |
+| `LED_POPULATED` | False | LEDs, LED resistors, Q1/R400/C400 DNP and out of `bom.csv` |
+| `LED_OFFSET`, `LED_PAD`, `LED_PAD_DX`, `LED_HOLE` | (0,-6); 1.5x2.3; 1.8; 2.05x1.8 | LTW-C230DS reverse-mount (datasheet pads); offset PLACEHOLDER |
+| `BOARD_THICKNESS`, `STACKUP`, `COPPER_LAYERS` | 1.2; JLC04121H-7628; 4 | `COPPER_LAYERS=2` env var works as an experiment |
+| `USB_PAIR_WIDTH/GAP` | 0.27 / 0.15 | 89.6 ohm by `tools/diffpair.py` |
+| `MCU_*`, `MUX_INPUT_PINS`, `MUX_SELECT_PINS`, `MCU_PINS` | AT32F405RCT7 at (209.5, 113.2), rot 0, bottom | pins VERIFIED (Artery DS v2.02 + LE75HE) |
+| `MCU_TOE_EXTRA` | 0.5 | pads lengthened for drag soldering; saved as `steno_fp:LQFP-64_10x10mm_P0.5mm_HandSolder` |
+| `MUX_*` | 10 x SN74LV4051ADR SOIC-16, 7 left + 3 right in the bottom band | pinout VERIFIED (TI SCLS428K) |
+| `MCU_SUPPORT`, `XTAL_*` | explicit 0603 positions left/right of the MCU; 12 MHz 3225 + 2 x 30 pF | values from AT32 DS |
+| `POWER_PARTS`, `LED_SUPPLY_PARTS` | ME6211 LDO, ferrite, caps; Q1 block; middle free zone above the thumbs | |
+| `USB_FOOTPRINT`, `USB_EDGE_FROM_A_ROW` | GCT USB4085 (all THT), 6.1 | front set by the footprint's "PCB Edge" mark |
+| `SWD_*`, `BOOT_POS`, `TEST_PADS` | 2x5 1.27 SMD header, TS-1187A button, 4 pads | SWD pinout UNVERIFIED (ARM standard from memory) |
+| `LCSC` | supplier numbers per (value, footprint) | feeds `kicad/bom.csv` |
 
-### Main pieces
-- `local(key, lx, ly)`: key-local -> key-area coordinates, rotation matrix with y down (clockwise positive as in layout.json). `place(fp, x, y, rot_cw, side, ref, value, hide_text)` adds the footprint to the board first (Flip on an unattached footprint segfaults), flips to B with `FLIP_DIRECTION_LEFT_RIGHT`, then `SetOrientationDegrees(-rot_cw)` (pcbnew is counter-clockwise positive, hence the negation). `P(x,y)` converts key-area mm to nm on the sheet.
-- `switch_placeholder(ref, key_id)`: builds a footprint in code (2 NPTH holes, F.CrtYd polygon = 17x17 square with a notch for the LED opening to the north edge, 14 mm plate outline on Dwgs.User, text hidden).
-- Library footprints are loaded from `/usr/share/kicad/footprints/*.pretty` with `pcbnew.FootprintLoad`.
-- `net(name)`, `conn(fp, pad, net)`: create nets lazily, assign pad nets and record them for `netlist.md`.
-- Per key loop (KEYS sorted by (row, x, y); index i): switch (F) `SW{i+1}`, sensor `U{n}`, `R{n}` 2.2k series, `C{n}` 100n decoupling, `C{100+n}` 4.7n filter, LED `D{n}` (F), LED resistor `R{100+n}` (B). Nets per key: `RAW_<id>` (sensor OUT -> R), `SENSE_<id>` (R -> C -> mux input), `LEDA_<id>` (LED resistor -> LED anode); global `+3V3A`, `GND`, `LED_5V`.
-- Mux channel map: `mux = i // 16`, `channel = i % 16`; mux pad `Yk` gets `SENSE_<KEYS[m*16+k].id>`; Z -> `MUX<m>_OUT`; S0..S3 shared `MUX_S0..3`; E and GND to GND; VCC to `+3V3A`. 76 of 80 channels used.
-- Other parts: MCU `U300`, crystal `Y1` (nets HSE_IN/HSE_OUT, not connected to MCU), LDOs `U301` (digital +3V3) / `U302` (analog +3V3A), ferrite `FB1`, bulk caps `C301-304`, LED P-FET `Q1` (G=LED_GATE pad1, S=VBUS pad2, D=LED_5V pad3), `R400` 100k gate pull-up to VBUS, `C400` 4.7u on LED_5V, USB-C `J1` (HRO TYPE-C-31-M-12, right edge, bottom side), ESD `U303`, CC resistors `R301/R302`.
-- Board outline: four Edge.Cuts segments. 4 copper layers; stackup text with Black solder mask is patched into the saved file (checked: loads back, black in 3D render with `--use-board-stackup-colors`). `steno.kicad_pro` is written as plain JSON (net classes; USB_HS class for `USB_D*`, width/gap are placeholders).
-- UUID non-determinism: KiCad assigns random UUIDs on each Save, so the `.kicad_pcb` bytes differ run to run (md5 differs). Geometry, refs and nets are identical. Do not rely on byte-identical diffs; if it matters, post-process UUIDs.
+Key pieces: `local()` key-local -> key-area coords; `place()` adds then flips (flip before add segfaults) and sets orientation (negated: pcbnew is CCW); `add()` loads + places + registers for the schematic + connects pads; `register()/conn()` build `parts` (for `schematic.write`) and `netlist`; key -> mux: keys sorted left to right in groups of 8, channel by y; `matrix[input][select]` written to `libhmk-analog.json`. Zones are created with island removal off and filled with `ZONE_FILLER`. Stackup is patched into the saved file as text (python cannot edit it). Generated footprints are written to `steno_fp.pretty` via `PCB_IO_MGR.FindPlugin(KICAD_SEXP).FootprintSave` (the plain `pcbnew.FootprintSave` returned None here). UUIDs change on every save.
 
 ## 5. Commands and last output
 ```
 cd /home/fib/code/noahlyk/steno-board/pcb
-nice -n 10 python3 tools/generate.py        # prints: wrote .../kicad/steno.kicad_pcb keys 76 nets 249
+nice -n 10 python3 tools/generate.py
 cd kicad
 nice -n 10 kicad-cli pcb drc --severity-all -o drc-report.txt steno.kicad_pcb
-# renders
-for s in top bottom; do nice -n 10 kicad-cli pcb render --side $s --quality basic --use-board-stackup-colors --zoom 1.6 --width 2400 --height 1300 -o renders/$s.png steno.kicad_pcb; done
-nice -n 10 kicad-cli pcb export svg --layers "F.Cu,F.CrtYd,F.SilkS,Dwgs.User,Edge.Cuts" --mode-single --page-size-mode 2 --exclude-drawing-sheet -o renders/top-layers.svg steno.kicad_pcb
-nice -n 10 kicad-cli pcb export svg --layers "B.Cu,B.CrtYd,B.Fab,Edge.Cuts,F.CrtYd,Dwgs.User" --mode-single --page-size-mode 2 --exclude-drawing-sheet -o renders/bottom-and-courtyards.svg steno.kicad_pcb
-cd renders; rsvg-convert -w 2400 bottom-and-courtyards.svg -b white -o bottom-and-courtyards.png; rsvg-convert -w 2400 top-layers.svg -b white -o top-layers.png
+nice -n 10 kicad-cli sch erc --severity-all -o erc-report.txt steno.kicad_sch
+python3 -c "import pcbnew;b=pcbnew.LoadBoard('steno.kicad_pcb');c=b.GetConnectivity();c.RecalculateRatsnest();print(c.GetUnconnectedCount(False))"
+cd .. && nice -n 10 python3 tools/check_bottom.py          # optional margin arg, default 0.5 mm
+nice -n 10 python3 tools/diffpair.py --w 0.27 --s 0.15     # ~1 min per 5 um solve
+# renders: see BUILD-REPORT; same kicad-cli render / export svg commands as phase 1, plus In2.Cu
+find kicad -name '*.lck' -delete                           # LoadBoard leaves lock files
 ```
-Final run in this session (after the last generate): `Found 80 violations`, `Found 499 unconnected items`. By type: `lib_footprint_issues` 80 (warning: library `steno_placeholder` not configured), `unconnected_items` 499 (error). Zero courtyards_overlap, clearance, copper_edge, silk, hole violations. Note: 499 is a DRC-report cap, not the real count: it was 499 before and after adding 78 LED nets, and pcbnew's ratsnest count is 924 (`board.GetConnectivity().RecalculateRatsnest(); GetUnconnectedCount(False)`). ERC: none (no schematic).
-Courtyards on different sides (switch top, sensor/passives bottom) are not compared by KiCad; bottom parts avoid the switch NPTH holes only by chosen positions. LED courtyards: no collision with the switch courtyard (thanks to the notch; without it all 76 collide), with each other, or with the standoffs.
+Last results: DRC unconnected_items 499 (cap; ratsnest **1023**), isolated_copper 2 (warning, planes without vias), silk_edge_clearance 2 (warning, USB-C overhang); nothing else. ERC **0**. check_bottom **0 hits** (380 at 3 mm, so the check works). 2-layer variant: same DRC minus the planes (tested in scratch).
 
-## 6. Placeholders and UNVERIFIED facts (and what settles each)
+## 6. Placeholders and UNVERIFIED facts
 | item | status | what settles it |
 |---|---|---|
-| Switch footprint (pins, holes, housing size, plate opening 14 mm, 17 mm courtyard) | PLACEHOLDER; real Gateron LP Magnetic Jade drawing/STEP unknown | Gateron drawing (spec hub returned 403; sheet likely KS-33C-003) or measured samples |
-| `SENSOR_OFFSET` | PLACEHOLDER (0,0) | magnet position on the stem, from the drawing + bench test |
-| `LED_OFFSET`, notch size | PLACEHOLDER; Gateron LED window position unknown | switch drawing; if the switch has no LED window, LEDs need a different place |
-| White LED Vf 3.0 V and 0.9 mA | typical, UNVERIFIED for any part | pick an LED, read its datasheet |
-| Sensor pinout (TMR2617S-AAC SOT23-3) | DRV5056 convention used as stand-in | MDT datasheet v1.1.3 (dowaytech.com) |
-| CD74HC4067 SOIC-24W pinout | from memory | TI datasheet |
-| MCU: LQFP100 (VET6) vs LQFP144 (ZET6) | LQFP144 courtyard (~23 mm) does not fit (see 7); HS PHY availability on LQFP100 UNVERIFIED (forum posts conflict) | ST datasheet pin table (STM32F723xE) |
-| MCU pins | ADC/select pads provisional (recalled F4 table); **USB_DP/USB_DM not connected to any MCU pad; MCU power/ground pads not connected; HSE crystal nets not connected; LED_GATE not connected to an MCU pad** | datasheet pin table (HS PHY pins, VDD/VSS/VDDA/VCAP, 5 V-tolerant open-drain pin for LED_GATE, HSE frequency for PHY) |
-| LDO parts, ferrite, Q1 part, USBLC6 and HRO pin maps | generic footprints, TBD parts | pick parts, read datasheets; HRO: check the stock KiCad footprint against the HRO drawing |
-| USB_HS net class width/gap, stackup thicknesses | placeholders | JLC impedance tool for their real 4-layer stackup |
-| Sample values 2.2k / 4.7n / 100n | from research.md (Giris notes) | bench test |
+| Switch footprint, pegs, plate opening; `SENSOR_OFFSET`; `LED_OFFSET` | PLACEHOLDER | Gateron LP Magnetic Jade drawing (sheet likely KS-33C-003) or measured samples; then re-run DRC and `check_bottom.py` |
+| Field gain from 1.2 vs 1.6 mm | illustration only (~1.5x at z = 3 mm, dipole) | bench test: switch + TMR2617 breakout |
+| 3 us mux settle (`analog.delay`) and 91 us scan | arithmetic from datasheets, ~1 us IRQ overhead estimated | scope `SCAN_STROBE` (PB9, TP3) |
+| JLC 1.2 mm 4-layer layer values; 90 ohm pair | third-party mirror of JLC API; own field solve | JLC impedance calculator / order page |
+| SWD header pinout, AO3401A pinout, USBLC6 pinout | from memory / KiCad symbol | the datasheets |
+| USB4085 overhang (6.1 mm from A row) | KiCad footprint fab mark | GCT drawing USB4085.pdf |
+| TMR2617 price and availability | not at LCSC; ~$1.3 estimate | MDT / Digi-Key quote |
+| AT32 HS PHY current; LED Vf at 1 mA | not stated / not read | measure |
+| Bootloader over HS | DS Table 5 says yes, Giris says no | try it on the first board (FS pads are the fallback) |
 
-## 7. What did not work
-- **LQFP144 MCU:** free bottom-side area (no sensor/hole keep-out) tops out at about 20 mm square; LQFP144 needs about 23 mm; with 22 mm no solution exists. Forced run: 52 extra violations (clearance, courtyards, copper-edge, mask bridge, silk). So default is LQFP100.
-- **Bottom MCU inside the key grid:** every 22 mm square overlaps switch mounting holes or per-key parts.
-- **Sensors on top:** would sit inside the 17 mm switch courtyard (overlap); hence sensors on the bottom.
-- **LED on top:** same overlap problem (1 mm gap between keys); solved by notching the placeholder courtyard (first try with half-width 1.4 collided with the LED courtyard, 1.7 works).
-- **Datasheet:** fetching the ST datasheet PDF (`st.com/resource/en/datasheet/stm32f723ze.pdf`) via WebFetch timed out (60 s); not retried. Nothing from the datasheet was read.
-- **Standoffs "near the middle":** keys cover the area with 1 mm gaps, so no hole fits mid-board; holes are in the thumb-area free cells. No holes near top edge/corners (3 mm rim).
-- First `place()` crashed (segfault) when flipping a footprint before adding it to the board; fixed by adding first.
-- Python `pcbnew` cannot read the stackup list (SWIG object), so the stackup is patched as text after save.
-- The earlier BUILD-REPORT said 499 unconnected items were "expected"; that figure is capped (see 5). Already corrected in the report.
+## 7. What did not work / lessons
+- ST's site times out for curl and WebFetch; the F723 datasheet came from a mirror (Rev 6), ST's pin data from GitHub. Artery's download URL returns HTML to curl; the LCSC mirror works. LCSC search API is blocked (Akamai); the JLC parts API (`jlcpcb.com/api/overseas-pcb-order/v1/shoppingCart/smtGood/selectSmtComponentList`, POST JSON keyword) works and gives LCSC numbers, stock, prices and datasheet links.
+- KiCad compares a through-hole-ish placeholder's top courtyard with parts on the same side only; the earlier "overlaps" with the power block were parts accidentally left on F. Cross-side checks need `check_bottom.py`.
+- Custom DRC rule conditions: `A.Parent.Value` is not accepted; `A.memberOfFootprint('D*')` works.
+- An LED window inside the LED's own courtyard gives `npth_inside_courtyard`; fixed by putting the window in the switch footprint and splitting the LED courtyard per pad. Rotated keys needed a 0.025 mm narrower window to avoid a rounding overlap.
+- `FOOTPRINT.Duplicate()` returns a bare `BOARD_ITEM` in python; build library copies from the builder functions instead.
+- The old generator had two LDO outputs tied through the ferrite; the old recalled F7 ADC pins were F4 numbers; the old sensor pin map (DRV5056 order) was wrong. All fixed.
 
 ## 8. Open decisions for the user
-1. Routing method: interactive in the KiCad editor works now; autorouting needs Freerouting, which needs Java (JRE 17+), not installed (do not install without asking).
-2. Sensors (and LED resistors, all passives) on the bottom, switches on top: needs double-sided assembly (JLC Standard PCBA, more expensive) or hand-soldering 76 SOT-23. Alternative needs the real switch geometry.
-3. MCU: accept LQFP100 (if HS PHY confirmed) or change the layout/outline to make room for LQFP144.
-4. Standoffs: no top-edge or corner holes; accept, enlarge the rim, or move keys.
-5. Order samples (10 LP Jade switches, TMR2617 / DRV5056 breakouts) for measuring; nothing may be ordered by the agent.
-6. LED current vs USB budget (about 69 mA at full duty): keep LEDs off before enumeration, request 500 mA, and cap PWM; firmware's job.
+1. 2-layer vs 4-layer (coordinator is asking): 2-layer breaks USB HS impedance and the ground under the analog lines (BUILD-REPORT section 4).
+2. Routing method: interactive KiCad, or Freerouting (needs Java, not approved).
+3. LEDs later? Footprints and holes are ready; `LED_POPULATED = True`.
+4. Stencil + reflow (recommended) vs iron only; a 240 x 125 mm board needs a large hotplate, hot air or an oven.
+5. Order samples (switches, TMR2617, DRV5056 fallback) to settle the placeholders. Nothing is ordered by agents.
+6. Standoffs: still no top-edge or corner holes.
 
 ## 9. Next steps (in order)
-1. Read the STM32F723 datasheet pin table (ST or a mirror; the earlier fetch timed out, try again or ask the user for the PDF). Verify: HS PHY pins and LQFP100 vs LQFP144 availability, ADC pins, VDD/VSS/VDDA/VCAP, 5 V-tolerant pin for open-drain LED_GATE, HSE frequency. Verify by quoting pin numbers in `BUILD-REPORT.md` with the source.
-2. Update `MCU_PINS_*` in `generate.py` (add power, ground, USB_DP/DM, HSE, LED_GATE); decide LQFP100/144. Verify: re-run generate + DRC, and check no pad of U300 that should carry a net is unconnected (inspect `drc-report.txt`).
-3. Read the CD74HC4067 and TMR2617S-AAC datasheets; fix `MUX_PINS`, `SENSOR_PINS`. Verify: DRC unchanged, netlist.md pin lists match the datasheet.
-4. Get the Gateron drawing/STEP (or measure samples); update `SWITCH`, `SENSOR_OFFSET`, `LED_OFFSET`, notch size. Verify: DRC 0 courtyard/clearance errors; check renders by eye; for bottom parts vs switch holes check manually (KiCad does not compare across sides).
-5. Optionally generate a schematic or draw one from `kicad/netlist.md`; run `kicad-cli sch erc`. Verify: ERC count in the report (none exists today).
-6. Add GND (In1) and power (In2, with a separate LED_5V region) planes and fill; set USB 90 ohm width/gap from JLC's impedance tool and update the `USB_HS` class. Verify: DRC with filled zones.
-7. Route (KiCad editor, or Freerouting after the user approves Java). Verify: `kicad-cli pcb drc` shows 0 unconnected items and 0 violations other than the lib-link warning.
-8. Export gerbers, drill, pick-and-place, BOM for JLC; pick LDOs/Q1/LED parts with LCSC numbers; get a real JLC quote. Verify: gerber viewer pass, JLC DFM check. Do not order; user approves.
-9. Update `BUILD-REPORT.md` after each step; keep unverified facts flagged. Do not commit or push; the main session commits (conventional prefixes).
+1. Get the Gateron drawing / measure samples; update `SWITCH`, `SENSOR_OFFSET`, `LED_OFFSET`. Verify: DRC clean except unrouted, `check_bottom.py` 0 hits, renders by eye.
+2. Decide 2- vs 4-layer; if 2, redo the USB pair (coplanar with ground) and analog grounding before routing.
+3. Route (KiCad interactive, or Freerouting after the user approves Java). Priorities: USB pair 0.27/0.15 on B.Cu over the In2 GND island with no stubs; vias from planes to every power/GND pad; 4.7 nF/2.2 k close to each sensor; select bus and mux outputs over unbroken In1 GND. LED_5V: keep routable, no effort while DNP. Verify: DRC 0 unconnected; isolated-copper warnings disappear.
+4. Firmware handoff: `kicad/libhmk-analog.json` is the `analog.mux` block; set `analog.delay` 3, `hse_value` 12000000, `usb.port` "hs", driver `at32f405xx`.
+5. Before ordering: JLC impedance calculator for the pair, gerbers/drill, a parts cart from `kicad/bom.csv` (check stock: AT32 163, SN74LV4051ADR 228 on 2026-11-25), stencil quote. User approves; agents do not order.
+6. Update BUILD-REPORT.md after each step; keep UNVERIFIED flags; conventional commit prefixes; no commits by agents.

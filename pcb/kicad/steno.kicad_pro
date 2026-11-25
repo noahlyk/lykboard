@@ -3,35 +3,66 @@
     "filename": "steno.kicad_pro",
     "version": 3
   },
+  "board": {
+    "design_settings": {
+      "rules": {
+        "min_clearance": 0.127,
+        "min_track_width": 0.127
+      }
+    }
+  },
   "net_settings": {
     "classes": [
       {
         "name": "Default",
         "clearance": 0.127,
-        "track_width": 0.127,
-        "via_diameter": 0.5,
-        "via_drill": 0.25,
-        "diff_pair_width": 0.2,
-        "diff_pair_gap": 0.15
-      },
-      {
-        "name": "USB_HS",
-        "clearance": 0.15,
         "track_width": 0.2,
         "via_diameter": 0.5,
         "via_drill": 0.25,
         "diff_pair_width": 0.2,
         "diff_pair_gap": 0.15,
-        "_note": "width/gap PLACEHOLDER: set from the JLC impedance tool for 90 ohm"
+        "priority": 2147483647
+      },
+      {
+        "name": "USB_HS",
+        "clearance": 0.15,
+        "track_width": 0.27,
+        "via_diameter": 0.5,
+        "via_drill": 0.25,
+        "diff_pair_width": 0.27,
+        "diff_pair_gap": 0.15,
+        "priority": 0
+      },
+      {
+        "name": "Power",
+        "clearance": 0.15,
+        "track_width": 0.4,
+        "via_diameter": 0.6,
+        "via_drill": 0.3,
+        "diff_pair_width": 0.2,
+        "diff_pair_gap": 0.15,
+        "priority": 1
       }
     ],
     "meta": {
-      "version": 3
+      "version": 4
     },
     "netclass_patterns": [
       {
         "netclass": "USB_HS",
         "pattern": "USB_D*"
+      },
+      {
+        "netclass": "Power",
+        "pattern": "VBUS"
+      },
+      {
+        "netclass": "Power",
+        "pattern": "+3V3*"
+      },
+      {
+        "netclass": "Power",
+        "pattern": "LED_5V"
       }
     ]
   }
