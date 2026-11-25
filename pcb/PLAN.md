@@ -25,3 +25,8 @@ Source of truth for key positions: `layout.json` (generated from `../layout/layo
 ## Needs from the human
 - KiCad installed (`sudo pacman -S kicad kicad-library`), once.
 - Approval before anything is ordered. Nothing is ordered or paid for by the agent.
+
+## Routing tools (installed 2026-11-25)
+- Freerouting CLI 2.5.0 (native binary, sha256 checked against the release checksums): `~/.local/share/freerouting/2.5.0/freerouting-cli`. Round trip: export Specctra DSN from pcbnew, `freerouting-cli -de board.dsn -do board.ses -mp <passes>`, import the SES back with pcbnew.
+- Java 21 runtime (`jre21-openjdk`) is installed too, in case the jar build is ever needed.
+- Plan: scripted routing in `tools/generate.py` for the regular key area and the USB pair, Freerouting for what is left (mainly the MCU fan-out), then DRC until 0 unrouted.
