@@ -29,7 +29,7 @@ Source of truth for key positions: `layout.json` (generated from `../layout/layo
 - KiCad installed (`sudo pacman -S kicad kicad-library`), once.
 - Approval before anything is ordered. Nothing is ordered or paid for by the agent.
 
-## Routing tools (installed 2026-11-25)
-- Freerouting CLI 2.5.0 (native binary, sha256 checked against the release checksums): `~/.local/share/freerouting/2.5.0/freerouting-cli`. Round trip: export Specctra DSN from pcbnew, `freerouting-cli -de board.dsn -do board.ses -mp <passes>`, import the SES back with pcbnew.
-- Java 21 runtime (`jre21-openjdk`) is installed too, in case the jar build is ever needed.
-- Plan: scripted routing in `tools/generate.py` for the regular key area and the USB pair, Freerouting for what is left (mainly the MCU fan-out), then DRC until 0 unrouted.
+## Routing tools (updated 2026-11-25)
+- Freerouting 2.5.0 JAR (sha256 f6f51bb0..., GitHub digest) at `~/.local/share/freerouting/2.5.0/freerouting-2.5.0.jar`, run with the user-space Temurin JRE 25 in `~/.local/share/freerouting/jre25` (jre21 is too old; the native `freerouting-cli` crashes in `BoardSnapshotManager.serialize`). Headless flags `-Djava.awt.headless=true --gui.enabled=false`.
+- `python3 tools/fr_roundtrip.py` = board copy -> Specctra DSN (GND released) -> jar -> SES import -> refill -> ratsnest; output in `~/.cache/steno-fr/`, never into `kicad/` unless `--out`.
+- Plan: scripted regular copper (per-key lanes, GND vias, USB pair) in `tools/route.py` (needs the rewrite, HANDOFF 4a), Freerouting for the strip, thumbs and MCU, DRC until 0 unrouted.

@@ -35,9 +35,9 @@ Strip contents (bottom side; key-area mm, y negative = behind the keys):
 
 Rim and ground: a 0.8 mm GND ring (0.5 mm inside the edge) on the outer copper, stitched to the other GND copper every 5 mm (118 vias; a via next to a part is skipped), on the bottom joined to a GND pour over the whole strip (coplanar ground for the USB pair, pour-to-pair clearance 0.20 mm = the CPW gap). The pair is far from the ring (>6 mm), so the ring does not touch it. `route.py` keeps these vias (patched, it used to delete every via).
 
-## Routing status (NOT routed)
+## Routing status (NOT routed; router fixed, board not finished)
 
-`generate.py` writes an unrouted board. `tools/route.py` was written for the old placement and **must be re-run after being adapted; it will not work as is** (HANDOFF section 4 lists which parts are tied to old coordinates). Counts on the generated 2-layer board (pcbnew): 1010 pads on 188 nets, **ratsnest 736 = 421 signal/power connections + 315 GND pads** (each GND pad needs a via into the top pour).
+`generate.py` writes an unrouted board (pcbnew: 1010 pads on 188 nets, ratsnest 736 = 421 signal/power + 315 GND pads). **Freerouting now runs**: the native CLI crashes (GraalVM missing serialization config in `BoardSnapshotManager`), the jar 2.5.0 (digest verified) runs on a user-space Temurin JRE 25 (checksum verified), headless; `tools/fr_roundtrip.py` does DSN export -> jar -> SES import -> zone refill -> ratsnest. First result on the 2-layer board, unaided (GND released, no scripted copper): 67 of 508 nets unrouted after pass 1, no better in 14 passes; after import pcbnew ratsnest 236 (GND pads without vias included), about 65 real signal connections still open (37 SENSE, 13 +3V3A, 11 mux nets, a few USB / crystal / SWCLK), all in the back strip and at the thumb keys. **2 layers: not shown routable (needs scripted lanes and F.Cu in the strip: unproven); 4 layers: not tried; 0 unconnected not reached; nothing here is routed.** The MCU is being changed (STM32F723VE), so the strip numbers are specific to the AT32 placement. Details, commands and the plan: HANDOFF section 4a. `tools/route.py` is still stale (banner added).
 
 ## 1. MCU
 

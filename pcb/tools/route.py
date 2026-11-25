@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Route the board that tools/generate.py placed.  Run after generate.py, system python
+"""STALE for the phase-4 placement (237 x 136.7 mm board, back strip, 2 layers): stages 1-3 still assume the old
+240 x 125 mm 4-layer board with LEDs (HANDOFF section 4).  The router part that WORKS today is
+tools/fr_roundtrip.py (DSN -> Freerouting jar on Java 25 -> SES).  Stage 4 below was switched to the same jar.
+
+Route the board that tools/generate.py placed.  Run after generate.py, system python
 (needs pcbnew; numpy and matplotlib for the grid router):
 
     python3 tools/generate.py && python3 tools/route.py          # full run, ~10-20 min
@@ -51,7 +55,9 @@ import gridroute as gr  # noqa: E402
 
 KICAD = os.path.join(ROOT, "kicad")
 PCB = os.path.join(KICAD, "steno.kicad_pcb")
-FREEROUTING = os.path.expanduser("~/.local/share/freerouting/2.5.0/freerouting-cli")
+FR_DIR = os.path.expanduser("~/.local/share/freerouting")
+FREEROUTING = [os.path.join(FR_DIR, "jre25", "bin", "java"), "-Djava.awt.headless=true", "-Xmx3g", "-jar",
+               os.path.join(FR_DIR, "2.5.0", "freerouting-2.5.0.jar"), "--gui.enabled=false"]   # native CLI crashes
 SCRATCH = os.environ.get("STENO_ROUTE_TMP", os.path.expanduser("~/.cache/steno-board-route"))
 
 # ================================================================ PARAMETERS
@@ -582,7 +588,7 @@ if not args.no_freerouting:
     # inner layers are solid GND planes: no routing there
     txt = re.sub(r"\(layer (In\d\.Cu)\s*\(type signal\)", r"(layer \1 (type power)", txt)
     open(dsn, "w").write(txt)
-    cmd = ["nice", "-n", "10", FREEROUTING, "-de", dsn, "-do", ses, "-mp", str(FREEROUTING_PASSES), "-mt", "4"]
+    cmd = ["nice", "-n", "10"] + FREEROUTING + ["-de", dsn, "-do", ses, "-mp", str(FREEROUTING_PASSES), "-mt", "4"]
     log("freerouting:", " ".join(cmd))
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
     open(os.path.join(SCRATCH, "freerouting.log"), "w").write(r.stdout + r.stderr)
