@@ -1,0 +1,38 @@
+{
+  "meta": {
+    "filename": "steno.kicad_pro",
+    "version": 3
+  },
+  "net_settings": {
+    "classes": [
+      {
+        "name": "Default",
+        "clearance": 0.127,
+        "track_width": 0.127,
+        "via_diameter": 0.5,
+        "via_drill": 0.25,
+        "diff_pair_width": 0.2,
+        "diff_pair_gap": 0.15
+      },
+      {
+        "name": "USB_HS",
+        "clearance": 0.15,
+        "track_width": 0.2,
+        "via_diameter": 0.5,
+        "via_drill": 0.25,
+        "diff_pair_width": 0.2,
+        "diff_pair_gap": 0.15,
+        "_note": "width/gap PLACEHOLDER: set from the JLC impedance tool for 90 ohm"
+      }
+    ],
+    "meta": {
+      "version": 3
+    },
+    "netclass_patterns": [
+      {
+        "netclass": "USB_HS",
+        "pattern": "USB_D*"
+      }
+    ]
+  }
+}
