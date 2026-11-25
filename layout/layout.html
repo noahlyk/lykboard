@@ -153,7 +153,6 @@ figcaption { font-size: 12px; color: var(--muted); margin-top: 8px; max-width: 8
         <li><b>Navigation (right hand):</b> <code>H J K L</code> arrows, <code>Y</code> Home, <code>O</code> End, <code>P</code> Insert. PgUp, PgDn and Delete already have keys.</li>
         <li><b>Media and system (F row):</b> <code>F1 to F8</code> Mute, Vol-, Vol+, Prev, Play, Next, Brightness-, Brightness+. <code>F9 to F12</code> PrtSc, ScrLk, Pause, Menu.</li>
         <li><b>Extra function keys:</b> <code>1 to =</code> = F13 to F24, for custom hotkeys such as keymux bindings.</li>
-        <li><b>Backlight:</b> <code>Caps</code> steps the key LEDs through off, low and medium. They are all the same colour and move together; it is just light to find the keys at night.</li>
         <li><b>Launch keys:</b> <code>N</code> NumLock, <code>M</code> Calculator, <code>,</code> Mail, <code>.</code> Files, <code>/</code> Browser home, <code>\</code> Lock screen.</li>
       </ul>
     </div>
@@ -189,7 +188,7 @@ figcaption { font-size: 12px; color: var(--muted); margin-top: 8px; max-width: 8
 (function () {
   // main block, rows R1 to R5: [column, base, shifted, Fn-layer legend]. The Fn layer only holds things the board has no key for.
   var rows = [
-    [[1,'Caps','','Light'],[2,'F1','','Mute'],[3,'F2','','Vol-'],[4,'F3','','Vol+'],[5,'F4','','Prev'],[6,'F5','','Play'],[7,'F6','','Next'],[8,'F7','','Br-'],[9,'F8','','Br+'],[10,'F9','','PrtSc'],[11,'F10','','ScrLk'],[12,'F11','','Pause'],[13,'F12','','Menu']],
+    [[1,'Caps'],[2,'F1','','Mute'],[3,'F2','','Vol-'],[4,'F3','','Vol+'],[5,'F4','','Prev'],[6,'F5','','Play'],[7,'F6','','Next'],[8,'F7','','Br-'],[9,'F8','','Br+'],[10,'F9','','PrtSc'],[11,'F10','','ScrLk'],[12,'F11','','Pause'],[13,'F12','','Menu']],
     [[1,'`','~'],[2,'1','!','F13'],[3,'2','@','F14'],[4,'3','#','F15'],[5,'4','$','F16'],[6,'5','%','F17'],[7,'6','^','F18'],[8,'7','&','F19'],[9,'8','*','F20'],[10,'9','(','F21'],[11,'0',')','F22'],[12,'-','_','F23'],[13,'=','+','F24']],
     [[1,'Tab'],[2,'Q'],[3,'W'],[4,'E'],[5,'R'],[6,'T'],[7,'Y','','Home'],[8,'U'],[9,'I'],[10,'O','','End'],[11,'P','','Ins'],[12,'[','{'],[13,']','}']],
     [[1,'Esc'],[2,'A'],[3,'S'],[4,'D'],[5,'F'],[6,'G'],[7,'H','','\u2190'],[8,'J','','\u2193'],[9,'K','','\u2191'],[10,'L','','\u2192'],[11,';',':'],[12,"'",'"'],[13,'\\','|','Lock']],
