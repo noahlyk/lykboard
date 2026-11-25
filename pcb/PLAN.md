@@ -7,9 +7,9 @@ Source of truth for key positions: `layout.json` (generated from `../layout/layo
 - Analog magnetic sensing with a linear Hall sensor (Semiment SC4702SO, fallback PJSEMI AH49HSC), no diode matrix. No RGB, no LEDs. All-black PCB.
 - One piece, USB-C, 8 kHz polling target (needs USB High-Speed), full NKRO.
 - Switch force 30 g target, 35 g acceptable.
-- MCU AT32F405RCT7 (LQFP64) with libhmk firmware; 10 x SN74LV4051A 8:1 muxes (SOIC-16), 3 shared selects (BUILD-REPORT sections 1-2).
+- MCU STM32F723VET6 (LQFP100, on-chip USB HS PHY) with Rust firmware (embassy); 10 x SN74LV4051A 8:1 muxes (SOIC-16), 3 shared selects (BUILD-REPORT sections 1-2).
 - Whole board hand-soldered: all parts on the bottom, switches only on top, leaded packages, 0805/0603 passives.
-- Board: tight rectangle around the key area (rim 1.5 mm) plus a back strip with all the electronics (237.0 x 136.7 mm), USB-C centred on the back edge. 2 copper layers by default (1.2 mm; 1.6 mm and 4 layers selectable).
+- Board: tight rectangle around the key area (rim 1.5 mm) plus a back strip with all the electronics (237.0 x 140.3 mm), USB-C centred on the back edge. 2 copper layers by default (1.2 mm; 1.6 mm and 4 layers selectable).
 
 ## Open (research.md decides)
 1. Switch: exact part, footprint, stem, black blank keycaps. Lead: Gateron Low Profile Magnetic Jade.

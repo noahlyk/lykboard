@@ -7,7 +7,7 @@
 Writes into kicad/: steno.kicad_pcb (placed, planes filled, not routed), steno.kicad_pro,
 steno.kicad_dru, steno.kicad_sch + steno.kicad_sym (via tools/schematic.py), the project
 footprint library steno_fp.pretty with fp-lib-table / sym-lib-table, netlist.md, bom.csv
-(hand-assembly BOM) and libhmk-analog.json (the mux table for the firmware's keyboard.json).
+(hand-assembly BOM) and libhmk-analog.json (the mux table for the firmware, libhmk layout + ADC channels).
 Env overrides for experiments only: COPPER_LAYERS=2, STENO_OUT=<dir>, STENO_SENSOR=<preset>,
 STENO_THICKNESS=<1.2|1.6>.
 
@@ -36,7 +36,8 @@ import schematic  # noqa: E402
 RIM = 1.5                        # mm of board beyond the key-area box on the front and both sides. Limits: the GND
                                  # ring (0.5 mm copper-to-edge + 0.8 mm ring) and the outermost bottom part at 1.2 mm
                                  # inside the box; no hole may sit in the rim (standoffs are in the webs)
-BACK_DEPTH = 15.6                # mm from the key-area top edge to the back board edge (strip depth)
+BACK_DEPTH = 19.14               # mm from the key-area top edge to the back board edge (strip depth) = the
+                                 # MCU's 18.54 mm LQFP-100 hand-solder courtyard + 0.6 mm to the edge (asserted)
 USB_X = 117.0                    # key-area x of the USB-C centre on the back edge (117 = board centre)
 BX0, BY0 = 40.0, 40.0            # board top-left in KiCad sheet coordinates (any value)
 
@@ -160,47 +161,65 @@ STANDOFFS = [(53.5, -2.5),
              (151, 103),
              (216, 99)]
 
-# --- MCU: Artery AT32F405RCT7 (LQFP64 10 x 10 mm), chosen for the libhmk firmware
-# (8 kHz USB HS already supported).  Pin numbers VERIFIED against the Artery datasheet
-# "AT32F405/402 Series Datasheet" Ver 2.02 (2025.1.17), Figure 1 (LQFP64 pinout) and
-# Table 9 (pin definitions), and against the LE75HE board (github.com/leenknegt-eu/LE75HE,
-# commit 4bb2921, HE75.kicad_sch + firmware/le75he/keyboard.json), whose conventions we copy.
-# USB: LE75HE's keyboard.json has "usb": {"port": "hs"} and libhmk (commit 1d2b2e2,
-# src/hardware/at32f405xx/board.c) builds BOARD_USB_HS on the OTGHS peripheral with its internal
-# PHY: D- / D+ are the DEDICATED pins 34 (OTGHS1_D-) and 35 (OTGHS1_D+), not GPIOs; PA11/PA12
-# (pins 44/45) are the full-speed pins, wired here only to test pads (ROM-DFU fallback).
-MCU_PART = "AT32F405RCT7"
-MCU_FOOTPRINT = ("Package_QFP", "LQFP-64_10x10mm_P0.5mm")
-HEXT_FREQ = "12 MHz"             # OTGHS PHY needs 12 MHz HEXT (DS 2.13.6; libhmk board.c assumes it)
-# pad -> (pin name, net).  Mux inputs/selects follow LE75HE's keyboard.json order exactly.
-MUX_INPUT_PINS = [("17", "PA3"), ("20", "PA4"), ("21", "PA5"), ("22", "PA6"), ("23", "PA7"),
-                  ("24", "PC4"), ("25", "PC5"), ("26", "PB0"), ("27", "PB1"), ("16", "PA2")]
-MUX_SELECT_PINS = [("9", "PC1"), ("10", "PC2"), ("11", "PC3")]     # A, B, C (S0 = LSB)
+# --- MCU: ST STM32F723VET6 (LQFP100 14 x 14 mm, 0.5 mm), chosen for Rust firmware (embassy-stm32
+# supports the F723 and its on-chip USB HS PHY; ../firmware/rust-feasibility.md).  The OTG_HS core
+# runs on the internal UTMI HS PHY on PB14/PB15: ULPI is NOT used.
+# Pin numbers VERIFIED against ST DS11853 Rev 7 (Nov 2020): Figure 17 "STM32F723xx LQFP100 pinout"
+# (p.52) and Table 10 "pin and ball definition", STM32F723xx LQFP100 column (pp.62-82); both agree
+# on all 100 pins (checked by script, BUILD-REPORT "MCU").  ADC channel numbers: Table 10
+# "Additional functions" (pp.65-69).  HS PHY: section 3.14 (p.30), Figure 29 (p.103), Tables 48-51
+# (pp.142-143).
+MCU_PART = "STM32F723VET6"
+MCU_FOOTPRINT = ("Package_QFP", "LQFP-100_14x14mm_P0.5mm")
+HEXT_FREQ = "25 MHz"             # HS PHY PLL1 input must be 12, 12.5, 16, 24 or 25 MHz (DS Table 48, p.142);
+                                 # HSE crystal range 4-26 MHz (Table 40, p.133).  25 MHz -> PLLM 25, N 432,
+                                 # P 2 = 216 MHz, Q 9 = 48 MHz.
+# pad -> (pin name, net).  10 mux outputs on ADC pins spread over the 3 ADCs (4 / 3 / 3, so one select
+# state converts 4 channels in parallel, BUILD-REPORT "Scan rate").  ADC3 only reaches PA0-PA3 / PC0-PC3
+# on this package.  Left muxes 0-4 enter the MCU's south side from the west, right muxes 5-9 its east
+# side (and PA4 at the SE corner) from the east, each group in an order that needs no crossing.
+MUX_INPUT_PINS = [("31", "PA7"), ("32", "PC4"), ("33", "PC5"), ("34", "PB0"), ("35", "PB1"),
+                  ("22", "PA0-WKUP"), ("23", "PA1"), ("24", "PA2"), ("25", "PA3"), ("28", "PA4")]
+MUX_INPUT_ADC = ["ADC1_IN7", "ADC1_IN14", "ADC2_IN15", "ADC1_IN8", "ADC1_IN9",
+                 "ADC3_IN0", "ADC3_IN1", "ADC3_IN2", "ADC2_IN3", "ADC2_IN4"]      # firmware sequence plan
+MUX_SELECT_PINS = [("37", "PE7"), ("38", "PE8"), ("39", "PE9")]     # A, B, C (S0 = LSB): one port, one BSRR write
 MCU_PINS = {
-    "1": ("VDD", "+3V3"), "36": ("VDD", "+3V3"), "64": ("VDD", "+3V3"),
-    "31": ("VSS", "GND"), "63": ("VSS", "GND"),
-    "13": ("VDDA", "+3V3A"), "12": ("VSSA", "GND"),
-    "5": ("PF0/HEXT_IN", "HEXT_IN"), "6": ("PF1/HEXT_OUT", "HEXT_OUT"),
-    "7": ("NRST", "NRST"), "60": ("PF11/BOOT0", "BOOT0"),
-    "33": ("OTGHS1_R", "USB_REXT"), "34": ("OTGHS1_D-", "USB_DM"), "35": ("OTGHS1_D+", "USB_DP"),
-    "44": ("PA11/OTGFS1_D-", "USB_FS_DM"), "45": ("PA12/OTGFS1_D+", "USB_FS_DP"),
-    "46": ("PA13/SWDIO", "SWDIO"), "49": ("PA14/SWCLK", "SWCLK"),
-    "42": ("PA9", "UART_TX"), "43": ("PA10", "UART_RX"),     # USART1 TX / RX: console + ROM UART recovery
-    "62": ("PB9", "SCAN_STROBE"),   # spare GPIO to a test pad: scope the scan rate
-    # pin 61 (PB8) was LED_GATE (the LED PWM) and is now free: left unconnected
+    "11": ("VDD", "+3V3"), "27": ("VDD", "+3V3"), "50": ("VDD", "+3V3"), "75": ("VDD", "+3V3"),
+    "100": ("VDD", "+3V3"),
+    "10": ("VSS", "GND"), "26": ("VSS", "GND"), "49": ("VSS", "GND"), "74": ("VSS", "GND"), "99": ("VSS", "GND"),
+    "6": ("VBAT", "+3V3"),                       # no battery: VBAT to VDD (DS 3.19, p.37)
+    "21": ("VDDA", "+3V3A"), "20": ("VREF+", "+3V3A"), "19": ("VSSA", "GND"),   # ADC ref = sensor supply
+    "48": ("VCAP_1", "VCAP1"), "73": ("VCAP_2", "VCAP2"),   # 2 x 2.2 uF, ESR < 2 ohm (DS 3.16, p.32)
+    "12": ("PH0-OSC_IN", "HSE_IN"), "13": ("PH1-OSC_OUT", "HSE_OUT"),
+    "14": ("NRST", "NRST"), "94": ("BOOT0", "BOOT0"),
+    # USB HS on the internal PHY: PB14 = OTG_HS_DM, PB15 = OTG_HS_DP (Table 10 p.73, "Additional
+    # functions" on the F723 LQFP100 rows); REXT 3.0 k 1 % to GND (Table 51 p.143: "required if using
+    # USB HS PHY"); VDD12OTGHS = PHY regulator output, 2.2 uF (3.14 p.30, Table 50: 1.1-3.3 uF);
+    # VDDPHYHS (LQFP100 only) supplies the PHY and PB14/PB15, 3.0-3.6 V when used (Table 16 p.105).
+    "53": ("OTG_HS_REXT", "USB_REXT"), "54": ("VDDPHYHS", "+3V3"), "55": ("VDD12OTGHS", "VDD12OTGHS"),
+    "56": ("PB14/OTG_HS_DM", "USB_DM"), "57": ("PB15/OTG_HS_DP", "USB_DP"),
+    "70": ("PA11/OTG_FS_DM", "USB_FS_DM"), "71": ("PA12/OTG_FS_DP", "USB_FS_DP"),   # FS / ROM DFU: test pads
+    "72": ("PA13/SWDIO", "SWDIO"), "76": ("PA14/SWCLK", "SWCLK"),
+    "68": ("PA9", "UART_TX"), "69": ("PA10", "UART_RX"),     # USART1 TX / RX: console + ROM UART recovery
+    "40": ("PE10", "SCAN_STROBE"),  # spare GPIO to a test pad: scope the scan rate
 }
 for m, (pad, name) in enumerate(MUX_INPUT_PINS):
     MCU_PINS[pad] = (name, "MUX%d_OUT" % m)
 for s, (pad, name) in enumerate(MUX_SELECT_PINS):
     MCU_PINS[pad] = (name, "MUX_S%d" % s)
-# All 64 pin names (DS Figure 1), for the schematic symbol and no-connect flags.
-MCU_PIN_NAMES = dict(enumerate(
-    "VDD PC13 PC14 PC15 PF0/HEXT_IN PF1/HEXT_OUT NRST PC0 PC1 PC2 PC3 VSSA VDDA PA0 PA1 PA2 "
-    "PA3 PF4 PF5 PA4 PA5 PA6 PA7 PC4 PC5 PB0 PB1 PB2 PB10 PB12 VSS PB13 OTGHS1_R OTGHS1_D- "
-    "OTGHS1_D+ VDD PC6 PC7 PC8 PC9 PA8 PA9 PA10 PA11/OTGFS1_D- PA12/OTGFS1_D+ PA13/SWDIO PF6 "
-    "PF7 PA14/SWCLK PA15 PC10 PC11 PC12 PD2 PB3 PB4 PB5 PB6 PB7 PF11/BOOT0 PB8 PB9 VSS VDD"
-    .split(), start=1))
-assert len(MCU_PIN_NAMES) == 64
+# All 100 pin names (DS11853 Figure 17 = Table 10), for the schematic symbol and no-connect flags.
+MCU_PIN_NAMES = dict(enumerate((
+    "PE2 PE3 PE4 PE5 PE6 VBAT PC13 PC14-OSC32_IN PC15-OSC32_OUT VSS VDD PH0-OSC_IN PH1-OSC_OUT NRST "
+    "PC0 PC1 PC2 PC3 VSSA VREF+ VDDA PA0-WKUP PA1 PA2 PA3 "
+    "VSS VDD PA4 PA5 PA6 PA7 PC4 PC5 PB0 PB1 PB2 PE7 PE8 PE9 PE10 PE11 PE12 PE13 PE14 PE15 PB10 PB11 "
+    "VCAP_1 VSS VDD "
+    "PB12 PB13 OTG_HS_REXT VDDPHYHS VDD12OTGHS PB14/OTG_HS_DM PB15/OTG_HS_DP PD11 PD12 PD13 PD14 PD15 "
+    "PC6 PC7 PC8 PC9 PA8 PA9 PA10 PA11/OTG_FS_DM PA12/OTG_FS_DP PA13/SWDIO VCAP_2 VSS VDD "
+    "PA14/SWCLK PA15 PC10 PC11 PC12 PD0 PD1 PD2 PD3 PD4 PD5 PD6 PD7 PB3 PB4 PB5 PB6 PB7 BOOT0 PB8 PB9 "
+    "PE0 PE1 VSS VDD").split(), start=1))
+assert len(MCU_PIN_NAMES) == 100
+for _pad, (_name, _) in MCU_PINS.items():              # the net table and the pin list must agree
+    assert MCU_PIN_NAMES[int(_pad)] == _name, (_pad, _name, MCU_PIN_NAMES[int(_pad)])
 
 # --- Muxes: 10 x SN74LV4051A (8:1) in SOIC-16 (SN74LV4051ADR, LCSC C128414), 3 shared select
 # lines, as LE75HE (which uses the TSSOP).  8 select steps instead of 16 keeps a full scan under
@@ -234,31 +253,55 @@ MCU_TOE_EXTRA = 0.5              # LQFP pads lengthened outward by this much (mm
 # d = distance from the back edge.  Core (around USB_X): USB-C on the edge, ESD + CC behind it, the
 # power chain to its west, the MCU to its east.  Muxes sit left and right of the core in front.
 BY = -BACK_DEPTH
-MCU_POS = (USB_X + 24.0, BY + 8.1)     # LQFP64, rotated so pins 33-48 (USB HS) face the connector
-MCU_ROT = 180                           # (checked by an assertion where the MCU is placed)
+MCU_BACK_GAP = 0.6                      # MCU courtyard to the back edge (the strip depth is set by the MCU)
+MCU_HALF = 9.27                         # LQFP-100 hand-solder courtyard half size incl. line (asserted after loading)
+MCU_POS = (USB_X + 24.5, BY + MCU_BACK_GAP + MCU_HALF)   # front of the courtyard flush with STRIP_FRONT
+MCU_ROT = 180                           # bottom side (flipped) at 180: pins 51-75 (USB HS) face the connector
 # Parts around the MCU: (ref, value, footprint, nets, dx, dy, rot) with dx, dy relative to the
-# MCU centre (key-area x right, y down).  MCU at MCU_ROT 180: pins 33-48 on the west side (D-/D+ at
-# y +3.3 / +2.8), 17-32 south, 1-16 east (crystal 5/6, NRST 7, selects 9-11, VDDA 13), 49-64 north.
-# Values: DS Figure 9 (4.7 uF + 100 nF per VDD/VSS pair, 100 nF + 1 uF on VDDA), Table 9
-# (OTGHS1_R 12 kohm 1 % to ground), Figure 19 (0.1 uF on NRST).
+# MCU centre (key-area x right, y down).  MCU on the bottom at MCU_ROT: pins 1-25 east (y -6 .. +6: VBAT 6,
+# VDD 11, crystal 12/13, NRST 14, VREF+/VDDA 20/21, PA0-PA3 22-25), 26-50 south (x +6 .. -6: VDD 27,
+# ADC 28-35, selects 37-39, VCAP_1 48, VDD 50), 51-75 west (y +6 .. -6: REXT 53, VDDPHYHS 54,
+# VDD12OTGHS 55, D- 56 / D+ 57, UART/FS 68-71, SWDIO 72, VCAP_2 73, VDD 75), 76-100 north (SWCLK 76,
+# BOOT0 94, VDD 100).  The courtyard touches the strip front and sits 0.6 mm from the back edge, so
+# nothing goes north or south of it: the parts sit in columns east (E1-E3) and west (W1-W2) of it.
+# Values: DS11853 Figure 29 (p.103: 100 nF per VDD + one 4.7 uF on a VDD pin; VDDA 100 nF + 1 uF; VREF+
+# 100 nF + 1 uF; VCAP_1/2 2.2 uF each; VDD12OTGHS 2.2 uF; REXT 3 kohm 1 %; VDDPHYHS treated like VDDUSB:
+# 100 nF + 1 uF), Figure 47 (p.154: 100 nF on NRST close to the pin).
+_E1, _E2, _W1, _W2 = 10.8, 14.0, -10.8, -13.9
 MCU_SUPPORT = [
-    ("C321", "100n", C0603, [("1", "+3V3"), ("2", "GND")], 8.9, -4.5, 90),      # VDD 1
-    ("C326", "100n", C0603, [("1", "NRST"), ("2", "GND")], 8.9, -1.4, 90),      # NRST 7
-    ("C324", "100n", C0603, [("1", "+3V3A"), ("2", "GND")], 8.9, 1.7, 90),      # VDDA 13 / VSSA 12
-    ("C325", "1u", C0603, [("1", "+3V3A"), ("2", "GND")], 8.9, 4.8, 90),
-    ("C320", "100n", C0603, [("1", "+3V3"), ("2", "GND")], 11.0, 4.8, 90),      # VDD 64 / VSS 63 (far corner: no room north)
-    ("C322", "100n", C0603, [("1", "+3V3"), ("2", "GND")], -9.0, 6.6, 0),       # VDD 36
-    ("R330", "12k 0.1%", R0603, [("1", "USB_REXT"), ("2", "GND")], -12.4, 6.6, 0),   # OTGHS1_R 33
-    # 100 k pull-downs on the three mux select lines (they float in reset / ROM bootloader)
-    ("R340", "100k", R0603, [("1", "MUX_S0"), ("2", "GND")], 11.0, -4.5, 90),
-    ("R341", "100k", R0603, [("1", "MUX_S1"), ("2", "GND")], 11.0, -1.4, 90),
-    ("R342", "100k", R0603, [("1", "MUX_S2"), ("2", "GND")], 11.0, 1.7, 90),
+    ("C320", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _E1, -6.6, 0),       # VDD 100 / VSS 99 (NE corner)
+    ("C319", "4.7u", C0603, [("1", "+3V3"), ("2", "GND")], _E2, -6.6, 0),       # the 4.7 uF on a VDD pin (100)
+    ("C321", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _E1, -3.9, 0),       # VDD 11 / VSS 10, VBAT 6
+    # east row under the crystal (vertical 0603s): NRST, VREF+, VDDA and their 1 uF
+    ("C326", "100n", C0603, [("1", "NRST"), ("2", "GND")], 10.1, 3.0, 90),      # NRST 14
+    ("C324", "100n", C0603, [("1", "+3V3A"), ("2", "GND")], 11.7, 3.0, 90),     # VREF+ 20 / VSSA 19
+    ("C325", "100n", C0603, [("1", "+3V3A"), ("2", "GND")], 13.3, 3.0, 90),     # VDDA 21
+    ("C318", "1u", C0603, [("1", "+3V3A"), ("2", "GND")], 14.9, 3.0, 90),       # VREF+
+    ("C317", "1u", C0603, [("1", "+3V3A"), ("2", "GND")], 16.5, 3.0, 90),       # VDDA
+    ("C322", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _E1, 8.3, 0),        # VDD 27 / VSS 26 (SE corner)
+    # (the band dy 4.5-7.5 east of the MCU is left free for the right mux outputs into PA0-PA3)
+    # west: VDD 75 + VCAP_2 at the NW corner, the HS PHY parts and VDD 50 / VCAP_1 at the SW corner
+    ("C310", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _W1, -6.6, 0),       # VDD 75 / VSS 74
+    ("C315", "2.2u", C0603, [("1", "VCAP2"), ("2", "GND")], _W1, -5.0, 0),      # VCAP_2 73
+    ("C314", "2.2u", C0603, [("1", "VDD12OTGHS"), ("2", "GND")], _W1, 4.9, 0),  # VDD12OTGHS 55
+    ("R330", "3k 1%", R0603, [("1", "USB_REXT"), ("2", "GND")], _W2, 4.9, 0),   # OTG_HS_REXT 53
+    ("C313", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _W1, 6.5, 0),        # VDDPHYHS 54
+    ("C312", "1u", C0603, [("1", "+3V3"), ("2", "GND")], _W2, 6.5, 0),          # VDDPHYHS 54
+    ("C311", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _W1, 8.3, 0),        # VDD 50 / VSS 49
+    ("C316", "2.2u", C0603, [("1", "VCAP1"), ("2", "GND")], _W2, 8.3, 0),       # VCAP_1 48 (about 6 mm away)
 ]
-# 12 MHz crystal, 4-pad 3225 (X322512MSB4SI, LCSC C9002, CL 20 pF) east of PF0/PF1 (pins 5/6).
-# Pads 1 and 3 are the crystal itself (non-polar).
-XTAL_REL = (15.4, -1.6, 0)
-XTAL_CAP_REL = [(15.4, 2.3, 0), (15.4, -5.3, 0)]   # HEXT_IN, HEXT_OUT load caps (dx, dy, rot)
-XTAL_CAP = "30p"   # CL 20 pF = 30 pF / 2 + ~5 pF stray (DS formula 4.3.x); LE75HE uses 30 pF too
+# 25 MHz crystal, 4-pad 3225 (YXC X322525MMB4SI, LCSC C70582: CL 10 pF, +-10 ppm, ESR 50 ohm max) east of
+# PH0/PH1 (pins 12/13).  Pads 1 and 3 are the crystal itself (non-polar).  Oscillator margin: crystal
+# gm_crit = 4 ESR (2 pi f)^2 (C0 + CL)^2 = 0.83 mA/V with C0 <= 3 pF (crystal datasheet not read: UNVERIFIED)
+# against the DS limit Gm_crit_max 1 mA/V (Table 40 p.133).
+XTAL_REL = (11.5, -0.8, 0)
+XTAL_CAP_REL = [(15.2, 0.0, 0), (15.2, -1.6, 0)]   # HSE_IN, HSE_OUT load caps (dx, dy, rot)
+XTAL_CAP = "12p"   # CL 10 pF = 12 pF / 2 + ~4 pF pins + board (estimate; DS p.134 suggests 10 pF as a rough
+                   # figure, which would leave nothing for the caps): tune 8-15 pF on the first board
+# 100 k pull-downs on the three mux select lines (they float in reset / ROM bootloader, and with them the
+# muxes sit on Y0 at power-up, which the bootloader-entry key uses): beside the MUX_S test pads,
+# (dx from USB_X, dy from the back edge)
+SEL_PULLDOWNS = [("R340", "MUX_S0", -96.0, 5.4), ("R341", "MUX_S1", -93.0, 5.4), ("R342", "MUX_S2", -90.0, 5.4)]
 
 # --- Power chain, bottom side, west of the USB-C: VBUS -> PTC -> TVS -> 1 uF -> LDO -> +3V3 -> ferrite
 # (+1 ohm damping) -> +3V3A.  Positions are (dx from USB_X, dy from the back edge).
@@ -296,9 +339,10 @@ USB_SUPPORT = [  # (ref, value, footprint, dx, dy, rot, nets): dx from USB_X, dy
      [("1", "USB_DM"), ("6", "USB_DM"), ("3", "USB_DP"), ("4", "USB_DP"), ("2", "GND"), ("5", "VBUS_RAW")]),
     ("R301", "5.1k", R0603, -6.0, 11.0, 90, [("1", "CC1"), ("2", "GND")]),
     ("R302", "5.1k", R0603, 6.0, 11.0, 90, [("1", "CC2"), ("2", "GND")]),
-    # BOOT0: 3.3 k pull-down (DS Table 9 note 7: 3.3 kohm or less) + 470 ohm to the BOOT0 pad pair, both
-    # beside the pad pair (BOOT0 is a DC net: no need for them to hug pin 60)
-    ("R331", "3.3k", R0603, 57.0, 2.6, 0, [("1", "BOOT0"), ("2", "GND")]),
+    # BOOT0: 10 k pull-down + 470 ohm to the BOOT0 pad pair, both beside the pad pair (BOOT0 is a DC net:
+    # no need for them to hug pin 94).  Levels, DS11853 Table 61 p.148: VIL max 0.1 VDD + 0.1 = 0.43 V
+    # (10 k x 1 uA leakage = 10 mV), VIH min 0.17 VDD + 0.7 = 1.26 V (bridged: 3.3 V x 10/10.47 = 3.15 V)
+    ("R331", "10k", R0603, 57.0, 2.6, 0, [("1", "BOOT0"), ("2", "GND")]),
     ("R332", "470R", R0603, 61.0, 2.6, 0, [("1", "BOOT0"), ("2", "BOOT0_PAD")]),
 ]
 
@@ -330,15 +374,16 @@ LCSC = {
     ("1u", "C_0805_2012Metric"): "C91186", ("1R", "R_0805_2012Metric"): "C131397",
     ("4.7u", "C_0805_2012Metric"): "C1779",
     ("100n", "C_0603_1608Metric"): "C14663", ("1u", "C_0603_1608Metric"): "C15849",
-    ("30p", "C_0603_1608Metric"): "C1658", ("3.3k", "R_0603_1608Metric"): "C22978",
+    ("12p", "C_0603_1608Metric"): "C1642", ("10k", "R_0603_1608Metric"): "C25804",
+    ("2.2u", "C_0603_1608Metric"): "C23630", ("4.7u", "C_0603_1608Metric"): "C19666",
     ("470R", "R_0603_1608Metric"): "C23179", ("100k", "R_0603_1608Metric"): "C25803",
-    ("12k 0.1%", "R_0603_1608Metric"): "C326735", ("5.1k", "R_0603_1608Metric"): "C23186",
+    ("3k 1%", "R_0603_1608Metric"): "C4211", ("5.1k", "R_0603_1608Metric"): "C23186",
     ("600R@100MHz", "L_0805_2012Metric"): "C1017",
     ("MF-MSMF050-2", "Fuse_1812_4532Metric_Pad1.30x3.40mm_HandSolder"): "C17313",
     ("SMF5.0A", "D_SOD-123F"): "C151296",
-    ("AT32F405RCT7", "LQFP-64_10x10mm_P0.5mm_HandSolder"): "C47090415",
+    ("STM32F723VET6", "LQFP-100_14x14mm_P0.5mm_HandSolder"): "C5270022 (see note)",
     ("SN74LV4051ADR", "SOIC-16_3.9x9.9mm_P1.27mm"): "C128414", ("TPS7A2033PDBVR", "SOT-23-5"): "C2862740",
-    ("12 MHz", "Crystal_SMD_3225-4Pin_3.2x2.5mm"): "C9002", ("USBLC6-2SC6", "SOT-23-6"): "C7519",
+    ("25 MHz", "Crystal_SMD_3225-4Pin_3.2x2.5mm"): "C70582", ("USBLC6-2SC6", "SOT-23-6"): "C7519",
     ("USB4085-GF-A", "USB_C_Receptacle_GCT_USB4085"): "C7095263",
     ("SWD pads 1x5 (SWDIO SWCLK NRST 3V3 GND)", "PinHeader_1x05_P1.27mm_Vertical"): "(any 1x5 1.27 mm header; not fitted)",
     (SENSOR_PART["value"], "SOT-23"): SENSOR_PART["lcsc"],
@@ -349,6 +394,12 @@ BOM_NOTES = {
         "C2167719: 1 pc; TDK C2012NP01H223J125AA C2181546 and CGA4J2NP01H223J125AA C2196613: 0): order from "
         "Digi-Key/Mouser (stock not checked), or use 1206 C0G Walsin 1206N223J500CT C880899 (2200 pcs) with a 1206 footprint",
     (SENSOR_PART["value"], "SOT-23"): SENSOR_PART["note"],
+    ("STM32F723VET6", "LQFP-100_14x14mm_P0.5mm_HandSolder"): "JLC/LCSC 2026-11-25: C5270022 0 in stock ($23.06 list); "
+        "C6103859 'STM32F723VE' 0 in stock: source from ST distributors (stock not checked)",
+    ("25 MHz", "Crystal_SMD_3225-4Pin_3.2x2.5mm"): "YXC X322525MMB4SI, CL 10 pF, +-10 ppm, ESR 50 ohm max; HS PHY PLL1 "
+        "needs 12/12.5/16/24/25 MHz (DS11853 Table 48)",
+    ("12p", "C_0603_1608Metric"): "C0G; HSE load caps, tune 8-15 pF on the first board",
+    ("3k 1%", "R_0603_1608Metric"): "OTG_HS_REXT, 2.97-3.03 kohm required (DS11853 Table 51)",
 }
 
 # ================================================================ HELPERS
@@ -589,11 +640,13 @@ for m, (mx, my) in enumerate(MUX_POS):
 MCU_SYMBOL = {}
 for pad, name in MCU_PIN_NAMES.items():
     pad = str(pad)
-    if name in ("VDD", "VSS", "VDDA", "VSSA"):
+    if name in ("VDD", "VSS", "VDDA", "VSSA", "VREF+", "VBAT", "VDDPHYHS"):
         t = "power_in"
-    elif name in ("OTGHS1_R",):
+    elif name in ("VCAP_1", "VCAP_2", "VDD12OTGHS"):
+        t = "power_out"                  # internal regulator outputs (only a capacitor on them)
+    elif name in ("OTG_HS_REXT",):
         t = "passive"
-    elif name in ("PF11/BOOT0",):
+    elif name in ("BOOT0",):
         t = "input"
     else:
         t = "bidirectional"
@@ -633,8 +686,13 @@ def mcu_footprint():
 mcu = mcu_footprint()
 place(mcu, *MCU_POS, MCU_ROT, "B", "U300", MCU_PART, True)
 register(mcu, MCU_SYMBOL)
-# MCU_ROT 180 on the bottom puts pins 33-48 (USB HS) on the west side, facing the USB-C connector
-assert pad_xy(mcu, "35")[0] < MCU_POS[0] - 5 and pad_xy(mcu, "5")[0] > MCU_POS[0] + 5
+# MCU_ROT 180 on the bottom (flipped) puts pins 51-75 (USB HS) on the west side facing the USB-C connector,
+# 1-25 (crystal, VDDA, PA0-PA3) east, 26-50 (ADC, selects) south, 76-100 (BOOT0) north
+assert pad_xy(mcu, "56")[0] < MCU_POS[0] - 5 and pad_xy(mcu, "12")[0] > MCU_POS[0] + 5
+assert pad_xy(mcu, "31")[1] > MCU_POS[1] + 5 and pad_xy(mcu, "94")[1] < MCU_POS[1] - 5
+_cb = mcu.GetCourtyard(pcbnew.B_CrtYd).BBox()                      # the strip depth is set by the MCU
+assert abs(pcbnew.ToMM(_cb.GetWidth()) / 2 - MCU_HALF) < 0.01, pcbnew.ToMM(_cb.GetWidth())
+assert pcbnew.ToMM(_cb.GetBottom()) - KY0 <= STRIP_FRONT + 0.001 and pcbnew.ToMM(_cb.GetTop()) - KY0 >= BY + 0.5
 for pad, (_, n_) in sorted(MCU_PINS.items(), key=lambda kv: int(kv[0])):
     conn(mcu, pad, n_)
 
@@ -642,10 +700,15 @@ for ref, val, lib_fp, pn, dx, dy, r in MCU_SUPPORT:
     add(lib_fp, ref, val, MCU_POS[0] + dx, MCU_POS[1] + dy, r, "B", pn)
 add(("Crystal", "Crystal_SMD_3225-4Pin_3.2x2.5mm"), "Y1", HEXT_FREQ,
     MCU_POS[0] + XTAL_REL[0], MCU_POS[1] + XTAL_REL[1], XTAL_REL[2], "B",
-    [("3", "HEXT_IN"), ("1", "HEXT_OUT"), ("2", "GND"), ("4", "GND")])
-for k, n_ in enumerate(("HEXT_IN", "HEXT_OUT")):
+    [("3", "HSE_IN"), ("1", "HSE_OUT"), ("2", "GND"), ("4", "GND")])
+for k, n_ in enumerate(("HSE_IN", "HSE_OUT")):
     dx, dy, r = XTAL_CAP_REL[k]
     add(C0603, "C%d" % (327 + k), XTAL_CAP, MCU_POS[0] + dx, MCU_POS[1] + dy, r, "B", [("1", n_), ("2", "GND")])
+for ref, n_, dx, dy in SEL_PULLDOWNS:
+    add(R0603, ref, "100k", USB_X + dx, BY + dy, 90, "B", [("1", n_), ("2", "GND")])
+# Bootloader entry without a button: the select pull-downs hold every mux on Y0 from reset, so the
+# bootloader reads MUX0_OUT once (no select writes) and stays in DFU if that key is pressed.
+BOOT_KEY = [KEYS[i]["id"] for i, s in mux_slot.items() if s == (0, 0)][0]
 
 # ================================================================ POWER (bottom side, back strip)
 LDO_SYMBOL = {"1": ("IN", "power_in"), "2": ("GND", "power_in"), "3": ("EN", "input"),
@@ -733,8 +796,8 @@ for n_, dx, dy in TEST_PADS:
 # USB D-/D+ (sit ON the pair path between the ESD part and the MCU, no stubs: route the pair through
 # the pads) and the full-speed / UART pads beside MCU pins 42-45 (west side)
 for n_, x, y in (("USB_DM", USB_X + 8.5, BY + 11.0), ("USB_DP", USB_X + 11.0, BY + 11.0),
-                 ("USB_FS_DM", MCU_POS[0] - 12.0, MCU_POS[1] - 4.2), ("USB_FS_DP", MCU_POS[0] - 12.0, MCU_POS[1] - 1.9),
-                 ("UART_TX", MCU_POS[0] - 14.4, MCU_POS[1] - 4.2), ("UART_RX", MCU_POS[0] - 14.4, MCU_POS[1] - 1.9)):
+                 ("USB_FS_DP", MCU_POS[0] - 10.6, MCU_POS[1] - 3.2), ("USB_FS_DM", MCU_POS[0] - 10.6, MCU_POS[1] - 1.0),
+                 ("UART_RX", MCU_POS[0] - 12.8, MCU_POS[1] - 3.2), ("UART_TX", MCU_POS[0] - 12.8, MCU_POS[1] - 1.0)):
     tp_n += 1
     test_pad("TP%d" % tp_n, n_, x, y)
 
@@ -914,7 +977,7 @@ with open(os.path.join(OUT, "bom.csv"), "w") as f:
                                                    "yes" if pop else "DNP", " ".join(refs),
                                                    BOM_NOTES.get((val, fpn), "").replace('"', "'")))
 
-# Project libraries: the generated footprints (switch placeholder, standoff, pad pair, hand-solder LQFP-64) saved into steno_fp.pretty, plus lib tables for them and the symbols.
+# Project libraries: the generated footprints (switch placeholder, standoff, pad pair, hand-solder LQFP-100) saved into steno_fp.pretty, plus lib tables for them and the symbols.
 lib_dir = os.path.join(OUT, "steno_fp.pretty")
 os.makedirs(lib_dir, exist_ok=True)
 sexp_io = pcbnew.PCB_IO_MGR.FindPlugin(pcbnew.PCB_IO_MGR.KICAD_SEXP)
@@ -953,10 +1016,14 @@ pro = {
 }
 json.dump(pro, open(os.path.join(OUT, "steno.kicad_pro"), "w"), indent=2)
 
-# libhmk analog block (keyboard.json "analog.mux"), key numbers = index in netlist.md key table + 1
-libhmk = {"mux": {"select": [name[1:] for _, name in MUX_SELECT_PINS],     # "PC1" -> "C1"
-                  "input": [name[1:] for _, name in MUX_INPUT_PINS],
-                  "matrix": matrix}}
+# Mux table for the firmware, in libhmk's keyboard.json "analog.mux" layout (key numbers = index in the
+# netlist.md key table + 1), plus the ADC channel of each input and the bootloader-entry key.
+libhmk = {"mux": {"select": [name[1:] for _, name in MUX_SELECT_PINS],     # "PE7" -> "E7"
+                  "input": [name.split("-")[0][1:] for _, name in MUX_INPUT_PINS],
+                  "adc": MUX_INPUT_ADC,
+                  "matrix": matrix},
+          "mcu": MCU_PART, "hse_hz": int(HEXT_FREQ.split()[0]) * 1000000,
+          "bootloader_key": {"id": BOOT_KEY, "mux": 0, "channel": 0, "input": MUX_INPUT_PINS[0][1]}}
 json.dump(libhmk, open(os.path.join(OUT, "libhmk-analog.json"), "w"), indent=1)
 
 with open(os.path.join(OUT, "netlist.md"), "w") as f:
@@ -965,11 +1032,14 @@ with open(os.path.join(OUT, "netlist.md"), "w") as f:
             "Pin facts and their sources are in generate.py comments and BUILD-REPORT.md.\n\n")
     f.write("Per-key sensor nets: `RAW_<id>` (sensor OUT, %s) -> %s -> `SENSE_<id>` (%s C0G to GND) -> mux input.\n\n"
             % (SENSOR_PART["value"], RFLT_VALUE, CFLT_VALUE))
+    f.write("MCU %s, HSE %s. Bootloader-entry key: **%s** (U201 Y0 -> %s); the select pull-downs keep every "
+            "mux on Y0 from reset, so the bootloader reads that one ADC input.\n\n"
+            % (MCU_PART, HEXT_FREQ, BOOT_KEY, MUX_INPUT_PINS[0][1]))
     f.write("Board: %d copper layers, %.1f mm, %s, %s mask; USB pair %.2f / %.2f mm%s -> %.1f ohm differential.\n\n"
             % (COPPER_LAYERS, BOARD_THICKNESS, SURFACE_FINISH, MASK_COLOUR, USB_PAIR_WIDTH, USB_PAIR_GAP,
                (", ground pours %.2f mm either side (coplanar)" % USB_CPW_GAP) if USB_CPW_GAP else "", USB_PAIR_ZDIFF))
     f.write("## Key -> mux channel (libhmk matrix)\n\n"
-            "`kicad/libhmk-analog.json` is the `analog.mux` block for libhmk's keyboard.json "
+            "`kicad/libhmk-analog.json` is the mux table in libhmk keyboard.json `analog.mux` layout plus ADC channels and the bootloader key "
             "(matrix is [mux input][select state], value = key number, 0 = spare channel tied to GND).\n\n"
             "| key # | id | ref | mux | channel | MCU pin |\n|---|---|---|---|---|---|\n")
     for i, key in enumerate(KEYS):
