@@ -7,7 +7,7 @@
 		(at 0 0 0)
 		(layer "F.SilkS")
 		(hide yes)
-		(uuid "6bbd9ffb-70be-40f7-b203-2b284dee5ca4")
+		(uuid "d8f71550-78be-4427-aff0-104965767c76")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -18,7 +18,7 @@
 		(at 0 0 0)
 		(layer "F.Fab")
 		(hide yes)
-		(uuid "5affe635-3b4c-4383-92a9-2ada650043d1")
+		(uuid "0676f6c9-9000-4c93-b70b-15e8adbce3e5")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -29,7 +29,7 @@
 		(at 0 0 0)
 		(layer "F.Fab")
 		(hide yes)
-		(uuid "e5ab1f3f-e668-4f86-a5e0-93a447d83e10")
+		(uuid "5e961160-34d0-44fa-9b41-259d92fc3c5b")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -40,7 +40,7 @@
 		(at 0 0 0)
 		(layer "F.Fab")
 		(hide yes)
-		(uuid "06a3c5e2-d443-4d9f-86f5-f0761be97176")
+		(uuid "3bc375cd-dc14-4c80-ba27-692e5052a3ce")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -58,7 +58,7 @@
 		)
 		(fill no)
 		(layer "Dwgs.User")
-		(uuid "7b8aadaf-b571-4e8a-8854-fe0a69546b61")
+		(uuid "f89bf8ca-b833-4ed5-aa76-bd8d429a7a91")
 	)
 	(fp_rect
 		(start -8.5 -8.5)
@@ -69,14 +69,14 @@
 		)
 		(fill no)
 		(layer "F.CrtYd")
-		(uuid "0048ea51-4bab-41d6-b65a-f88d2d94d00c")
+		(uuid "c3f2b3ea-4a75-4696-b26c-f4cb5c589873")
 	)
 	(pad "" np_thru_hole circle
 		(at -5 0)
 		(size 1.6 1.6)
 		(drill 1.6)
 		(layers "*.Cu" "*.Mask")
-		(uuid "652a2d3b-1f7c-41de-aff1-97c5fe84b48b")
+		(uuid "c61a5b20-2a3d-44bb-a12e-de79b0f98923")
 	)
 	(pad "" np_thru_hole oval
 		(at 0 -6)
@@ -84,14 +84,14 @@
 		(drill oval 2.049999 1.8)
 		(layers "*.Cu" "*.Mask")
 		(thermal_bridge_angle 45)
-		(uuid "60a62566-828a-4191-ab6e-172c9a2448d4")
+		(uuid "f2a39b5b-0a04-447f-b28d-d9a154fa4824")
 	)
 	(pad "" np_thru_hole circle
 		(at 5 0)
 		(size 1.6 1.6)
 		(drill 1.6)
 		(layers "*.Cu" "*.Mask")
-		(uuid "b8d393cb-8781-4cb8-88b6-769e150547b7")
+		(uuid "895aeb63-7502-462f-b4de-896c529e64da")
 	)
 	(embedded_fonts no)
 )

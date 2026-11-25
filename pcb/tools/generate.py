@@ -40,9 +40,14 @@ SWITCH = dict(
 # --- rotates with the key). TODO: real value from the magnet position.
 SENSOR_OFFSET = (0.0, 0.0)
 SENSOR_SIDE = "B"                # sensor + passives on the bottom; switch on top
-# per-key passives, key-local offsets from the sensor (bottom side), PLACEHOLDER spacing
+# per-key passives, key-local offsets from the sensor (bottom side), PLACEHOLDER spacing.
+# Order (left to right) Cflt, Rflt, Cdec, LED R: chosen for routing (tools/route.py) so the
+# local nets need no crossings: the sensor's VCC pin (bottom-left) runs straight to Cdec under
+# it, VOUT (top-left) goes round the west side to Rflt, and the filtered SENSE node (Rflt and
+# Cflt bottom pads) sits at the bottom-left edge of the row, next to the column gap the sense
+# line leaves through.
 PASSIVE_ROW_DY = 4.2
-PASSIVE_DX = {"Cdec": -3.2, "Rflt": 0.0, "Cflt": 3.2}
+PASSIVE_DX = {"Cdec": 0.0, "Rflt": -3.2, "Cflt": -6.4}
 # Sensor pin map, VERIFIED: MDT TMR2617S-AAC datasheet v1.1.3, section 3 "Pin configuration"
 # (SOT23-3: 1 = VCC, 2 = VOUT, 3 = GND; same pad numbering as KiCad's SOT-23 footprint).
 # Section 8 puts the sensing area at the package centre (1.48 of 2.95 mm, 0.80 of 1.65 mm),
@@ -65,7 +70,7 @@ LED_PAD_DX = 1.8                 # pad centre from LED centre: (5.1 - 1.5) / 2
 LED_HOLE = (2.05, 1.8)           # cut-out x, y: datasheet 2.1 x 1.8, 0.025 mm narrower per side so
                                  # rotated keys keep a hair of copper-to-hole gap (NPTH slot)
 LED_R_VALUE = "2.2k"             # from LED_5V; Vf about 2.7 V at 1 mA (UNVERIFIED) -> ~1 mA
-LED_R_DX = 6.4                   # LED resistor, bottom side, key-local dx from the sensor
+LED_R_DX = 3.2                   # LED resistor, bottom side, key-local dx from the sensor
 
 # --- Board, stackup
 PITCH = 18.0
@@ -155,7 +160,7 @@ MUX_PINS = {"13": "Y0", "14": "Y1", "15": "Y2", "12": "Y3", "1": "Y4", "5": "Y5"
 N_MUX, MUX_CH = 10, 8
 # Bottom band, 7 left of the thumb cluster and 3 right of it (the rest of the right band holds
 # the MCU, SWD and boot button).  Keys are given to muxes left to right (see KEY -> MUX CHANNEL).
-MUX_POS = [(3.0 + 10.5 * k, 111.6) for k in range(7)] + [(154.0 + 10.5 * k, 111.6) for k in range(3)]
+MUX_POS = [(3.0 + 10.0 * k, 111.6) for k in range(7)] + [(154.0 + 10.5 * k, 111.6) for k in range(3)]
 MUX_CAP_DY = 7.9                 # 100 nF under each mux
 
 # --- Hand soldering: passives 0805 where there is room, 0603 around the MCU / USB connector.
@@ -170,19 +175,25 @@ MCU_TOE_EXTRA = 0.5              # LQFP pads lengthened outward by this much (mm
 # Values: DS Figure 9 (4.7 uF + 100 nF per VDD/VSS pair, 100 nF + 1 uF on VDDA), Table 9
 # (OTGHS1_R 12 kohm 1 % to ground), Figure 19 (0.1 uF on NRST); BOOT0 10 k pull-down as LE75HE.
 MCU_SUPPORT = [  # (ref, value, footprint, [(pad, net)], x, y, rot) -- key-area mm, bottom side
-    ("C324", "100n", C0603, [("1", "+3V3A"), ("2", "GND")], 200.6, 110.8, 90),   # VDDA 13 / VSSA 12
+    # West side laid out for routing (tools/route.py): the select lines enter pins 9-11 straight from
+    # the west along y 111.95-112.95, so nothing sits in that corridor; VDDA cap north of it, NRST
+    # cap on the NRST run toward the SWD header, crystal below the corridor.
+    ("C324", "100n", C0603, [("1", "+3V3A"), ("2", "GND")], 201.4, 108.6, -90),  # VDDA 13 / VSSA 12
     ("C325", "1u", C0603, [("1", "+3V3A"), ("2", "GND")], 198.2, 110.4, 90),
-    ("C326", "100n", C0603, [("1", "NRST"), ("2", "GND")], 200.6, 113.9, 90),    # NRST 7
+    ("C326", "100n", C0603, [("1", "NRST"), ("2", "GND")], 192.3, 113.85, 180),  # NRST 7
     ("C321", "100n", C0603, [("1", "+3V3"), ("2", "GND")], 200.6, 117.0, 90),    # VDD 1
     ("C320", "100n", C0603, [("1", "+3V3"), ("2", "GND")], 200.6, 120.1, 90),    # VDD 64 / VSS 63
-    ("C323", "4.7u", C0805, [("1", "+3V3"), ("2", "GND")], 196.4, 120.3, 0),     # bulk
-    ("R331", "10k", R0603, [("1", "BOOT0"), ("2", "GND")], 192.7, 120.3, 0),     # BOOT0 60
-    ("R330", "12k 1%", R0603, [("1", "USB_REXT"), ("2", "GND")], 218.2, 108.6, 90),  # OTGHS1_R 33
-    ("C322", "100n", C0603, [("1", "+3V3"), ("2", "GND")], 218.2, 111.8, 90),    # VDD 36
+    ("C323", "4.7u", C0805, [("1", "+3V3"), ("2", "GND")], 194.6, 120.6, 0),     # bulk
+    ("R331", "10k", R0603, [("1", "BOOT0"), ("2", "GND")], 191.0, 118.4, 90),    # BOOT0 60
+    # R330 / C322 sit north / south of the USB pair's exit (pins 34/35) so the pair leaves straight
+    ("R330", "12k 1%", R0603, [("1", "USB_REXT"), ("2", "GND")], 218.4, 108.6, 0),   # OTGHS1_R 33
+    ("C322", "100n", C0603, [("1", "+3V3"), ("2", "GND")], 217.45, 113.3, 90),     # VDD 36
 ]
 # 12 MHz crystal, 4-pad 3225 (X322512MSB4SI, LCSC C9002, CL 20 pF) left of PF0/PF1 (pins 5/6).
-XTAL_POS = (196.9, 114.7, 0)
-XTAL_CAP_POS = [(193.0, 113.6), (193.0, 115.9)]           # HEXT_IN, HEXT_OUT load caps
+# Pads 1 and 3 are the crystal itself (non-polar): pad 3 (bottom right, nearest the MCU) takes
+# HEXT_IN (pin 5, the lower one), pad 1 (top left) HEXT_OUT, so neither crosses the other.
+XTAL_POS = (196.9, 116.2, 0)
+XTAL_CAP_POS = [(198.4, 119.6, 90), (193.2, 115.5, 180)]  # HEXT_IN, HEXT_OUT load caps (x, y, rot)
 XTAL_CAP = "30p"   # CL 20 pF = 30 pF / 2 + ~5 pF stray (DS formula 4.3.x); LE75HE uses 30 pF too
 
 # --- Power block, bottom side, in the free zone above the thumb cluster.
@@ -220,7 +231,9 @@ USB_FOOTPRINT = ("Connector_USB", "USB_C_Receptacle_GCT_USB4085")
 USB_CENTER_Y = 113.0
 USB_EDGE_FROM_A_ROW = 6.1        # KiCad footprint's "PCB Edge" mark (GCT drawing not read: UNVERIFIED)
 USB_SUPPORT = [
-    ("U303", "USBLC6-2SC6", ("Package_TO_SOT_SMD", "SOT-23-6"), 221.4, 110.5, 90,
+    # rot 180 on the bottom: pins 6/1 (D-) on the top row, 4/3 (D+) on the bottom row, so the pair
+    # flows straight through west to east (tools/route.py); VBUS pin 5 gets a via under the body.
+    ("U303", "USBLC6-2SC6", ("Package_TO_SOT_SMD", "SOT-23-6"), 221.0, 111.0, 180,
      # ST USBLC6-2: 1/6 = I/O1, 3/4 = I/O2, 2 = GND, 5 = VBUS (KiCad Power_Protection symbol)
      [("1", "USB_DM"), ("6", "USB_DM"), ("3", "USB_DP"), ("4", "USB_DP"), ("2", "GND"), ("5", "VBUS")]),
     ("R301", "5.1k", R0603, 221.4, 115.4, 90, [("1", "CC1"), ("2", "GND")]),
@@ -230,12 +243,13 @@ USB_SUPPORT = [
 # --- Debug / boot (bottom side, between the right muxes and the MCU)
 # SWD: 10-pin 1.27 mm Cortex debug header. Pinout (1 VTref, 2 SWDIO, 3 GND, 4 SWCLK, 5 GND,
 # 6 SWO, 7 key, 8 NC, 9 GNDdetect, 10 nRESET) is the ARM standard recalled from memory: UNVERIFIED.
-SWD_POS = (186.0, 108.8, 0)
+SWD_POS = (186.0, 109.6, 0)      # leaves room above it for the mux select bus (route.py)
 SWD_PINS = {"1": "+3V3", "2": "SWDIO", "3": "GND", "4": "SWCLK", "5": "GND", "9": "GND", "10": "NRST"}
 BOOT_POS = (186.0, 117.8, 0)     # BOOT0 button to +3V3 (as LE75HE: TS-1187A, LCSC C318884)
-TEST_PADS = [  # (ref, net, x, y) on the bottom
-    ("TP1", "USB_FS_DM", 192.4, 106.6), ("TP2", "USB_FS_DP", 194.8, 106.6),
-    ("TP3", "SCAN_STROBE", 192.4, 109.0), ("TP4", "+3V3A", 194.8, 109.0),
+TEST_PADS = [  # (ref, net, x, y) on the bottom; FS pads east of the MCU next to pins 44/45,
+    # scan strobe and +3V3A north-west of the MCU (routing: tools/route.py)
+    ("TP1", "USB_FS_DM", 219.6, 118.0), ("TP2", "USB_FS_DP", 218.2, 119.6),
+    ("TP3", "SCAN_STROBE", 196.0, 107.6), ("TP4", "+3V3A", 193.6, 107.6),
 ]
 
 # --- Supplier part numbers for the hand-assembly BOM (kicad/bom.csv); LCSC unless noted.
@@ -441,13 +455,27 @@ edge_line(x0, y0, x1, y0); edge_line(x1, y0, x1, y1)
 edge_line(x1, y1, x0, y1); edge_line(x0, y1, x0, y0)
 
 # ================================================================ KEY -> MUX CHANNEL
-# Keys sorted left to right (then top to bottom) in groups of 8; group g -> mux g (MUX_POS is
-# ordered left to right), channel = order by y inside the group.  76 keys -> 4 spare channels.
+# Two groups, chosen for short sense lines: the 24 keys right of RIGHT_GROUP_X (columns 10-13)
+# go to the 3 right muxes, the other 52 (columns 1-9 and the thumbs) to the 7 left muxes.
+# Inside a group keys are sorted left to right (then top to bottom) and dealt to the muxes in
+# that order (left muxes take 8, 8, 8, 7, 7, 7, 7: 4 spare channels, tied to GND); channel =
+# order by y inside a mux.  The firmware table (libhmk-analog.json) is generated from this.
+RIGHT_GROUP_X = 162.0
+N_LEFT_MUX = 7
 by_x = sorted(range(len(KEYS)), key=lambda i: (KEYS[i]["x"], KEYS[i]["y"]))
+left_keys = [i for i in by_x if KEYS[i]["x"] <= RIGHT_GROUP_X]
+right_keys = [i for i in by_x if KEYS[i]["x"] > RIGHT_GROUP_X]
+assert len(right_keys) == (N_MUX - N_LEFT_MUX) * MUX_CH, len(right_keys)
+sizes = [MUX_CH] * N_LEFT_MUX
+for k in range(N_LEFT_MUX * MUX_CH - len(left_keys)):
+    sizes[N_LEFT_MUX - 1 - k] -= 1
+groups, at = [], 0
+for s in sizes:
+    groups.append(left_keys[at:at + s]); at += s
+groups += [right_keys[k * MUX_CH:(k + 1) * MUX_CH] for k in range(N_MUX - N_LEFT_MUX)]
 mux_slot = {}                                  # key index -> (mux, channel)
-for g in range(N_MUX):
-    group = sorted(by_x[g * MUX_CH:(g + 1) * MUX_CH], key=lambda i: (KEYS[i]["y"], KEYS[i]["x"]))
-    for ch, i in enumerate(group):
+for g, members in enumerate(groups):
+    for ch, i in enumerate(sorted(members, key=lambda i: (KEYS[i]["y"], KEYS[i]["x"]))):
         mux_slot[i] = (g, ch)
 assert len(mux_slot) == 76
 
@@ -470,16 +498,16 @@ for i, key in enumerate(KEYS):
     add(C0805, "C%d" % n, "100n", *row["Cdec"], rot + 90, SENSOR_SIDE, [("1", "+3V3A"), ("2", "GND")])
     add(R0805, "R%d" % n, "2.2k", *row["Rflt"], rot + 90, SENSOR_SIDE,
         [("1", "RAW_%s" % kid), ("2", "SENSE_%s" % kid)])
-    add(C0805, "C%d" % (100 + n), "4.7n", *row["Cflt"], rot + 90, SENSOR_SIDE,
-        [("1", "SENSE_%s" % kid), ("2", "GND")])
+    add(C0805, "C%d" % (100 + n), "4.7n", *row["Cflt"], rot + 90, SENSOR_SIDE,   # SENSE on the
+        [("1", "GND"), ("2", "SENSE_%s" % kid)])                                 # bottom pad
     lxw, lyw = local(key, *LED_OFFSET)
     led = reverse_led("D%d" % n)
     place(led, lxw, lyw, rot, "B", "D%d" % n, LED_PART, True)
     register(led, LED_SYMBOL)
     conn(led, "2", "LEDA_%s" % kid); conn(led, "1", "GND")
     rx, ry = local(key, SENSOR_OFFSET[0] + LED_R_DX, SENSOR_OFFSET[1] + PASSIVE_ROW_DY)
-    rl = add(R0805, "R%d" % (100 + n), LED_R_VALUE, rx, ry, rot + 90, "B",
-             [("1", "LED_5V"), ("2", "LEDA_%s" % kid)])
+    rl = add(R0805, "R%d" % (100 + n), LED_R_VALUE, rx, ry, rot + 90, "B",   # LEDA on the top pad
+             [("1", "LEDA_%s" % kid), ("2", "LED_5V")])                     # (toward the LED)
     if not LED_POPULATED:
         for f_ in (led, rl):
             f_.SetDNP(True); f_.SetExcludedFromBOM(True)
@@ -562,9 +590,9 @@ for pad, (_, n_) in sorted(MCU_PINS.items(), key=lambda kv: int(kv[0])):
 for ref, val, lib_fp, pn, x, y, r in MCU_SUPPORT:
     add(lib_fp, ref, val, x, y, r, "B", pn)
 add(("Crystal", "Crystal_SMD_3225-4Pin_3.2x2.5mm"), "Y1", HEXT_FREQ, *XTAL_POS, "B",
-    [("1", "HEXT_IN"), ("3", "HEXT_OUT"), ("2", "GND"), ("4", "GND")])
+    [("3", "HEXT_IN"), ("1", "HEXT_OUT"), ("2", "GND"), ("4", "GND")])
 for k, n_ in enumerate(("HEXT_IN", "HEXT_OUT")):
-    add(C0603, "C%d" % (327 + k), XTAL_CAP, *XTAL_CAP_POS[k], 0, "B", [("1", n_), ("2", "GND")])
+    add(C0603, "C%d" % (327 + k), XTAL_CAP, *XTAL_CAP_POS[k], "B", [("1", n_), ("2", "GND")])
 
 # ================================================================ POWER + LED SUPPLY (bottom side)
 LDO_SYMBOL = {"1": ("VIN", "power_in"), "2": ("VSS", "power_in"), "3": ("CE", "input"),
@@ -640,17 +668,22 @@ for i, (hx, hy) in enumerate(STANDOFFS):
     place(standoff("H%d" % (i + 1)), hx, hy, 0, "F")
 
 # ================================================================ PLANES
-# In1.Cu: solid GND.  In2.Cu: +3V3A (sensors, muxes, VDDA) everywhere except a GND region
-# under the MCU / USB corner, so the HS pair on B.Cu has GND as its adjacent reference.
-# F.Cu (top side carries only the switches): LED_5V pour, shielded from the bottom-side analog
-# nets by In1 GND, kept out of the MCU / USB corner.  Planes are not connected by vias yet (no
-# routing), so island removal is off; KiCad reports them as unconnected/isolated until routed.
+# In1.Cu and In2.Cu: solid GND over the whole board, so every trace on either outer layer
+# (sense lines, mux outputs, select bus, USB pair) has an unbroken GND plane right under it
+# (0.21 mm prepreg) and no trace ever crosses a plane split.
+# F.Cu (the top carries only the switches): +3V3A pour (sensors, muxes; VDDA by trace), with
+# In1 GND under it as plane capacitance; kept out of the MCU / USB corner and off the left rim
+# (LED_5V spine, tools/route.py).  The routed sense lines on F.Cu run vertically through it, so
+# the pour stays one comb joined along the top of the board.  LED_5V (DNP) is routed as traces.
+# Before routing nothing reaches the pours, so island removal is off in the generator;
+# tools/route.py switches it on after routing.
 RIM = 0.5
 KA_W, KA_H = layout["keyArea"]["width"], layout["keyArea"]["height"]
 EDGE = (-(KX0 - BX0) + RIM, -(KY0 - BY0) + RIM,
         BOARD_W - (KX0 - BX0) - RIM, BOARD_H - (KY0 - BY0) - RIM)       # key-area coords
 BAND_Y0 = 104.0                          # top of the bottom band
-USB_GND_X0 = 191.0                       # MCU / USB corner: In2 GND here, no LED_5V on F.Cu
+USB_GND_X0 = 191.0                       # MCU / USB corner: no +3V3A pour on F.Cu here
+F_POUR_X0 = -1.2                         # F.Cu pour starts right of the LED_5V spine
 
 
 def zone(layer, netname, pts, priority=0):
@@ -675,10 +708,9 @@ ex0, ey0, ex1, ey1 = EDGE
 full = [(ex0, ey0), (ex1, ey0), (ex1, ey1), (ex0, ey1)]
 if COPPER_LAYERS == 4:
     zone(pcbnew.In1_Cu, "GND", full)
-    zone(pcbnew.In2_Cu, "+3V3A", full, 0)
-    zone(pcbnew.In2_Cu, "GND", [(USB_GND_X0, BAND_Y0), (ex1, BAND_Y0), (ex1, ey1), (USB_GND_X0, ey1)], 1)
-    zone(pcbnew.F_Cu, "LED_5V", [(ex0, ey0), (ex1, ey0), (ex1, BAND_Y0), (USB_GND_X0, BAND_Y0),
-                                 (USB_GND_X0, ey1), (ex0, ey1)])
+    zone(pcbnew.In2_Cu, "GND", full)
+    zone(pcbnew.F_Cu, "+3V3A", [(F_POUR_X0, ey0), (ex1, ey0), (ex1, BAND_Y0), (USB_GND_X0, BAND_Y0),
+                                (USB_GND_X0, ey1), (F_POUR_X0, ey1)])
 else:                                    # 2-layer experiment: the empty top becomes a GND pour
     zone(pcbnew.F_Cu, "GND", full)
 filler = pcbnew.ZONE_FILLER(board)
@@ -760,10 +792,10 @@ pro = {
     "board": {"design_settings": {"rules": {"min_clearance": 0.127, "min_track_width": 0.127}}},
     "net_settings": {
         "classes": [
-            {"name": "Default", "clearance": 0.127, "track_width": 0.2, "via_diameter": 0.5,
-             "via_drill": 0.25, "diff_pair_width": 0.2, "diff_pair_gap": 0.15, "priority": 2147483647},
-            {"name": "USB_HS", "clearance": 0.15, "track_width": USB_PAIR_WIDTH, "via_diameter": 0.5,
-             "via_drill": 0.25, "diff_pair_width": USB_PAIR_WIDTH, "diff_pair_gap": USB_PAIR_GAP,
+            {"name": "Default", "clearance": 0.127, "track_width": 0.2, "via_diameter": 0.6,
+             "via_drill": 0.3, "diff_pair_width": 0.2, "diff_pair_gap": 0.15, "priority": 2147483647},
+            {"name": "USB_HS", "clearance": 0.15, "track_width": USB_PAIR_WIDTH, "via_diameter": 0.6,
+             "via_drill": 0.3, "diff_pair_width": USB_PAIR_WIDTH, "diff_pair_gap": USB_PAIR_GAP,
              "priority": 0},
             {"name": "Power", "clearance": 0.15, "track_width": 0.4, "via_diameter": 0.6,
              "via_drill": 0.3, "diff_pair_width": 0.2, "diff_pair_gap": 0.15, "priority": 1},

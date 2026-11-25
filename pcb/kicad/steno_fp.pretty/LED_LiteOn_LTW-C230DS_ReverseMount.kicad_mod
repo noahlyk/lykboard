@@ -6,7 +6,7 @@
 	(property "Reference" "REF**"
 		(at 0 0 0)
 		(layer "F.SilkS")
-		(uuid "49688811-0533-4e25-9006-ac270da926f0")
+		(uuid "fc25b30e-1865-493a-b882-4202805db9ee")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -16,7 +16,7 @@
 	(property "Value" "LED_LiteOn_LTW-C230DS_ReverseMount"
 		(at 0 0 0)
 		(layer "F.Fab")
-		(uuid "f15afe23-4e03-4b35-a577-f34a272ce9a6")
+		(uuid "fc50686e-00fb-4793-8619-3c60c203feb6")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -27,7 +27,7 @@
 		(at 0 0 0)
 		(layer "F.Fab")
 		(hide yes)
-		(uuid "b642d040-0506-4885-8e70-2ff6f1af8842")
+		(uuid "e240d555-5387-480c-b104-db1cd82e0fd0")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -38,7 +38,7 @@
 		(at 0 0 0)
 		(layer "F.Fab")
 		(hide yes)
-		(uuid "2d11981c-1ff8-4f5a-806f-7cd474262f54")
+		(uuid "7c8ffbba-492e-41f6-99d5-2ed3ad9b5ff9")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -56,7 +56,7 @@
 		)
 		(fill no)
 		(layer "F.CrtYd")
-		(uuid "9821084d-e130-43de-ae2a-4700c31e0b53")
+		(uuid "981809a6-29de-4033-b893-d2d94f22df69")
 	)
 	(fp_rect
 		(start 1.075 -1.4)
@@ -67,21 +67,21 @@
 		)
 		(fill no)
 		(layer "F.CrtYd")
-		(uuid "936a7f7d-79a1-43cd-bf0b-f03a4419e176")
+		(uuid "60e73bd1-cc97-4a4f-958a-52a693e73872")
 	)
 	(pad "1" smd rect
 		(at -1.8 0)
 		(size 1.5 2.3)
 		(layers "F.Cu" "F.Mask" "F.Paste")
 		(thermal_bridge_angle 45)
-		(uuid "121e0068-fb0d-47be-96bf-9272c54d335d")
+		(uuid "ae22be18-b58e-4ec9-bffc-3871366e9778")
 	)
 	(pad "2" smd rect
 		(at 1.8 0)
 		(size 1.5 2.3)
 		(layers "F.Cu" "F.Mask" "F.Paste")
 		(thermal_bridge_angle 45)
-		(uuid "9af6eba2-8ff6-4def-b1af-27b4e9a66d5c")
+		(uuid "1aa37a0c-ccff-4023-95b2-53e83f968839")
 	)
 	(embedded_fonts no)
 )
