@@ -1,3 +1,5 @@
+> **Historical record (phase 4 note):** written before the decisions to use a linear Hall sensor (SC4702SO, no TMR), to drop the LEDs, to use 2 copper layers and to move all electronics into a back strip. Findings about the TMR2617, the LEDs, 4 layers and old positions are superseded; see `BUILD-REPORT.md` and `HANDOFF.md`.
+
 # PCB parts research (76-key ortho, low-profile magnetic, 8 kHz)
 
 Research date 2026-11-25. Web only; nothing installed. "UNVERIFIED" = not confirmed by a primary source. Distributor stock/prices change daily: re-check before ordering.

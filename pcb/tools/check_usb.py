@@ -5,7 +5,7 @@
     python3 tools/check_usb.py --solve    # plus a field solve of the measured width/gap (~1 min)
 
 Reads kicad/steno.kicad_pcb and reports, for USB_DP / USB_DM:
- - every segment's width (must be the 90 ohm width from tools/diffpair.py, 0.27 mm),
+ - every segment's width (must be the 90 ohm width from tools/diffpair.py: the USB_HS net class),
  - the routed length from the MCU pin to the USB-C A-row pin (through vias, counted with the
    stackup height between the layers they join) and the D+/D- mismatch,
  - the coupled sections: edge-to-edge gap of parallel D+/D- segments on the same layer,
@@ -20,7 +20,17 @@ import pcbnew
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PCB = os.path.join(os.path.dirname(HERE), "kicad", "steno.kicad_pcb")
-WANT_W, WANT_GAP = 0.27, 0.15
+def _pair():
+    """width / gap of the USB_HS net class written by generate.py (steno.kicad_pro)"""
+    import json
+    pro = json.load(open(os.path.join(os.path.dirname(PCB), "steno.kicad_pro")))
+    for c in pro["net_settings"]["classes"]:
+        if c["name"] == "USB_HS":
+            return c["diff_pair_width"], c["diff_pair_gap"]
+    return 0.27, 0.15
+
+
+WANT_W, WANT_GAP = _pair()
 MAX_MISMATCH = 0.15          # mm (about 1 ps); USB 2.0 HS allows far more intra-pair skew
 ap = argparse.ArgumentParser()
 ap.add_argument("--solve", action="store_true")

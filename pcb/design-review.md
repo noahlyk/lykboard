@@ -1,3 +1,5 @@
+> **Historical record (phase 4 note):** written before the decisions to use a linear Hall sensor (SC4702SO, no TMR), to drop the LEDs, to use 2 copper layers and to move all electronics into a back strip. Findings about the TMR2617, the LEDs, 4 layers and old positions are superseded; see `BUILD-REPORT.md` and `HANDOFF.md`.
+
 # Design review: steno-board PCB (quality, cost not a constraint)
 
 Read-only review, 2026-11-25. Cut short by the usage limit: areas or parts marked **NOT REVIEWED** were not checked. Datasheets read this session: Artery AT32F405/402 DS Ver 2.02 (LCSC mirror), MDT TMR2617S-AAC v1.1.3, TI SN74LV4051A SCLS428K, TI TPS7A20 SBVS338H, GCT USB4085 drawing (rev B). The JLC parts API was used for the ME6211, crystal and USBLC6 summary specs. DRC and ERC were run on a **copy** of the board (no tracks yet: ratsnest 1023, DRC 499 unconnected + 3 warnings, ERC 0).

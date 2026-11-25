@@ -14,7 +14,9 @@ the bare dielectric.  It is a check, not a substitute for the fab's own impedanc
 calculator: confirm the final numbers with JLCPCB's tool before ordering.
 """
 import argparse
+import json
 import math
+import os
 
 import numpy as np
 
@@ -22,13 +24,18 @@ C0 = 299_792_458.0
 EPS0 = 8.8541878128e-12
 
 
-def solve(w, s, h, t, er, mask=0.0, er_mask=3.8, pair=True, cell=0.005, iters=4000):
+def solve(w, s, h, t, er, mask=0.0, er_mask=3.8, pair=True, cell=0.005, iters=4000, cpw=None):
     """Return (C per trace with dielectrics, C in air) in F/m; odd mode if pair."""
     n_w = round(w / cell); n_s = round(s / cell); n_h = round(h / cell)
     n_t = max(1, round(t / cell)); n_m = round(mask / cell)
-    side = round(max(6 * h, 2.0) / cell)               # metal box far away
+    n_g = round(cpw / cell) if cpw else 0               # coplanar ground gap (cells), None = microstrip
+    if cpw:                                             # coplanar: the side pours close the box
+        side = n_g + round(0.4 / cell)
+        ny = n_h + n_t + round(max(3 * h, 1.0) / cell)
+    else:
+        side = round(max(6 * h, 2.0) / cell)            # metal box far away
+        ny = n_h + n_t + round(max(8 * h, 2.5) / cell)
     nx = 2 * side + (2 * n_w + n_s if pair else n_w)
-    ny = n_h + n_t + round(max(8 * h, 2.5) / cell)
     y_top = n_h                                         # first row above the dielectric
     xs = [(side, side + n_w)]
     if pair:
@@ -47,6 +54,9 @@ def solve(w, s, h, t, er, mask=0.0, er_mask=3.8, pair=True, cell=0.005, iters=40
         for k, (x0, x1) in enumerate(xs):
             v[y_top:y_top + n_t, x0:x1] = 1.0 if k == 0 else -1.0
             fixed[y_top:y_top + n_t, x0:x1] = True
+        if cpw:                                         # side ground pours on the trace layer
+            fixed[y_top:y_top + n_t, :max(1, xs[0][0] - n_g)] = True
+            fixed[y_top:y_top + n_t, xs[-1][1] + n_g:] = True
         # edge permittivities (average of the two cells sharing each edge)
         e_n = np.ones_like(eps); e_s = np.ones_like(eps); e_e = np.ones_like(eps); e_w = np.ones_like(eps)
         e_n[:-1] = (eps[:-1] + eps[1:]) / 2; e_s[1:] = (eps[1:] + eps[:-1]) / 2
@@ -97,8 +107,46 @@ def hammerstad(w, h, er):
     return z, ee
 
 
+def fit_width(gap, h, t, er, mask, target=90.0, lo=0.15, hi=0.8, step=0.01, cpw=None, fast=False):
+    """Trace width (multiple of `step`, mm) whose differential impedance at `gap` is closest to
+    `target` ohm: bisection on the fast 10 um grid, then the three nearest widths on the 5 um grid.
+    Returns (width, Zdiff)."""
+    a, b = lo, hi
+    for _ in range(8):
+        m = (a + b) / 2
+        if z_diff(m, gap, h, t, er, mask, cell=0.01, iters=2000, cpw=cpw)[0] > target:
+            a = m                                   # Z falls as the trace widens
+        else:
+            b = m
+    w0 = round((a + b) / 2 / step) * step
+    fine = (0.01, 4000) if fast else (0.005, 4000)
+    pts = [(w, z_diff(w, gap, h, t, er, mask, cell=fine[0], iters=fine[1], cpw=cpw)[0]) for w in (w0 - step, w0, w0 + step)]
+    w, z = min(pts, key=lambda p: abs(p[1] - target))
+    return round(w, 4), z
+
+
+CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "usb_pair.json")
+
+
+def pair_for(label, gap, h, t, er, mask, target=90.0, cpw=None):
+    """USB pair width for a stackup: from tools/usb_pair.json, or (minutes) a fresh field solve that
+    is then stored.  The cache key is the solved geometry; `label` only records who asked first."""
+    key = "h%.4f_er%.2f_t%.3f_m%.5f_s%.3f_z%g" % (h, er, t, mask, gap, target)
+    if cpw:
+        key += "_cpw%.3f" % cpw
+    cache = json.load(open(CACHE)) if os.path.exists(CACHE) else {}
+    if key not in cache:
+        w, zd = fit_width(gap, h, t, er, mask, target, cpw=cpw, fast=bool(cpw))
+        cache[key] = {"width": w, "zdiff": round(zd, 2), "first_for": label}
+        json.dump(cache, open(CACHE, "w"), indent=1, sort_keys=True)
+    return cache[key]["width"], cache[key]["zdiff"]
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
+    ap.add_argument("--fit", action="store_true", help="find the width for --target ohm at gap --s (cached)")
+    ap.add_argument("--target", type=float, default=90.0)
+    ap.add_argument("--cpw", type=float, help="coplanar ground gap mm: pair with GND pours either side")
     ap.add_argument("--h", type=float, default=0.2104, help="prepreg height mm (JLC04121H-7628 outer)")
     ap.add_argument("--er", type=float, default=4.4)
     ap.add_argument("--t", type=float, default=0.035)
@@ -107,9 +155,13 @@ if __name__ == "__main__":
     a = ap.parse_args()
     # 10 um cells: about 1.5 % high for a single line, within 0.1 ohm for the pair (checked once);
     # 5 um is the final answer.
-    if a.w and a.s:
-        print("Zdiff %.1f ohm (5 um grid)" % z_diff(a.w, a.s, a.h, a.t, a.er, a.mask,
-                                                 cell=0.005, iters=4000)[0])
+    if a.fit:
+        w, zd = pair_for("cli", a.s or 0.15, a.h, a.t, a.er, a.mask, a.target, a.cpw)
+        print("h %.4f er %.2f gap %.3f -> width %.2f mm, Zdiff %.1f ohm" % (a.h, a.er, a.s or 0.15, w, zd))
+    elif a.w and a.s:
+        print("Zdiff %.1f ohm (%s)" % (z_diff(a.w, a.s, a.h, a.t, a.er, a.mask,
+                                                 cell=0.005 if not a.cpw else 0.01, iters=4000, cpw=a.cpw)[0],
+                                   "5 um grid" if not a.cpw else "10 um grid, coplanar"))
     else:
         w = 0.4
         zs, _ = z_single(w, a.h, 0.005, a.er, cell=0.005, iters=4000)

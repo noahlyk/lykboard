@@ -4,19 +4,19 @@ Source of truth for key positions: `layout.json` (generated from `../layout/layo
 
 ## Settled
 - 76 keys, 18 x 18 mm pitch, 234 x 119.6 mm key area, flat, 4 thumb keys rotated 20 degrees (T1..T4 in layout.json).
-- Analog magnetic (TMR) sensing, no diode matrix. No RGB. All-black PCB.
+- Analog magnetic sensing with a linear Hall sensor (Semiment SC4702SO, fallback PJSEMI AH49HSC), no diode matrix. No RGB, no LEDs. All-black PCB.
 - One piece, USB-C, 8 kHz polling target (needs USB High-Speed), full NKRO.
 - Switch force 30 g target, 35 g acceptable.
 - MCU AT32F405RCT7 (LQFP64) with libhmk firmware; 10 x SN74LV4051A 8:1 muxes (SOIC-16), 3 shared selects (BUILD-REPORT sections 1-2).
-- Whole board hand-soldered: all parts on the bottom, switches only on top, leaded packages, 0805/0603 passives. LEDs are DNP footprints for now.
-- 4-layer 1.2 mm (JLC04121H-7628) for now; 2-layer under discussion.
+- Whole board hand-soldered: all parts on the bottom, switches only on top, leaded packages, 0805/0603 passives.
+- Board: tight rectangle around the key area (rim 1.5 mm) plus a back strip with all the electronics (237.0 x 136.7 mm), USB-C centred on the back edge. 2 copper layers by default (1.2 mm; 1.6 mm and 4 layers selectable).
 
 ## Open (research.md decides)
 1. Switch: exact part, footprint, stem, black blank keycaps. Lead: Gateron Low Profile Magnetic Jade.
-2. TMR sensor part that reads that switch's magnet.
+2. Confirm the Hall sensor (SC4702SO) against that switch's magnet (field, clipping, polarity).
 3. MCU with USB High-Speed (STM32F723/F733 class) and firmware stack.
 4. Scan: analog muxes plus ADC, sized for the whole board per 125 us.
-5. USB-C, HS-rated ESD, 4-layer stackup, JLCPCB parts.
+5. USB-C, HS-rated ESD, 2-layer stackup (4 selectable), JLCPCB parts.
 
 ## Build steps (agent)
 1. Read `research.md`, write a BOM with LCSC/JLC part numbers and datasheet links, and a block diagram. Stop for approval if a part is unverified.

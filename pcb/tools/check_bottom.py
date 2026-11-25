@@ -3,9 +3,8 @@
 
 KiCad's DRC compares courtyards only on the same side, so a bottom part sitting under a
 switch's pegs/pins (which go through the PCB) is not caught.  This script takes every
-through-board feature of the switch footprints (NPTH/PTH holes: mounting pegs, pins and the
-LED window) plus a margin, and tests it against every bottom-side courtyard.  The LED that
-belongs to a window is allowed to straddle it.
+through-board feature of the switch footprints (NPTH/PTH holes: mounting pegs and pins) plus a
+margin, and tests it against every bottom-side courtyard.
 
     python3 tools/check_bottom.py [margin_mm]      # default margin 0.5 mm; exit 1 on a hit
 
@@ -34,8 +33,6 @@ for sw in switches:
         holes += 1
         hole = pad.GetEffectiveHoleShape()            # oval/circle segment with width
         for f, cy in bottom:
-            if f.GetReference() == "D" + n:           # the LED that shines through this window
-                continue
             if cy.Collide(hole, margin):
                 hits.append((sw.GetReference(), f.GetReference()))
 print("switches %d, through-board features %d, bottom courtyards %d, margin %.2f mm"

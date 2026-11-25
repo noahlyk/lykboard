@@ -5,9 +5,9 @@ Run with the system python (KiCad 10 `pcbnew`):   nice -n 10 python3 tools/plate
 
 Sources (nothing retyped by hand):
   - switch positions and rotations: layout.json (rotation clockwise-positive on screen, y down)
-  - key-area origin: BX0/BY0/BOARD_W/BOARD_H read from tools/generate.py with `ast` (not imported,
-    so generate.py does not run)
-  - board outline (Edge.Cuts) and standoff holes (Standoff_M2.5 footprints, position + drill):
+  - key-area origin and outline size: BX0/BY0/RIM/BACK_DEPTH read from tools/generate.py with `ast`
+    (not imported, so generate.py does not run); board = key area + RIM front/sides + back strip
+  - board outline (Edge.Cuts) and standoff holes (Standoff_M2 footprints, position + drill):
     read from kicad/steno.kicad_pcb as text (no pcbnew.LoadBoard: no lock files on the main board)
   Cross-checks: outline vs generate.py's BOARD_W/BOARD_H, holes vs generate.py's STANDOFFS, and
   every plate cut-out centre/rotation vs the switch footprints in steno.kicad_pcb.  Any mismatch
@@ -44,7 +44,8 @@ MAIN_PCB = os.path.join(ROOT, "kicad", "steno.kicad_pcb")
 CUTOUT = 14.0                     # mm, square switch opening
 CUTOUT_CORNER_R = 0.5             # mm, corner relief radius of each opening (>= fab mill radius)
 PLATE_THICKNESS = 1.2             # mm FR4
-MIN_WEB = 1.0                     # mm, abort if two openings (or an opening and a hole/edge) get closer
+MIN_WEB = 1.0                     # mm, abort if two openings (or an opening and the edge) get closer
+HOLE_WEB = 0.8                    # mm, plate left between a standoff hole and an opening (4 mm web, 2.2 mm hole)
 EDGE_WIDTH = 0.1                  # Edge.Cuts line width (drawing only)
 COPPER_FINISH = "None"            # no exposed copper
 
@@ -93,7 +94,7 @@ def main_board():
     assert not re.search(r'\(gr_(rect|circle|poly|curve)[^()]*(\([^()]*\)[^()]*)*\(layer "Edge\.Cuts"\)', txt), \
         "steno.kicad_pcb has Edge.Cuts shapes other than lines/arcs: extend plate.py"
     holes, switches = [], []
-    for m in re.finditer(r'\(footprint "steno_fp:(Standoff_M2\.5|SW_PLACEHOLDER_GateronLP_Magnetic)"'
+    for m in re.finditer(r'\(footprint "steno_fp:(Standoff_M2|SW_PLACEHOLDER_GateronLP_Magnetic)"'
                          r'.*?\(at ([-\d.]+) ([-\d.]+)(?: ([-\d.]+))?\)', txt, re.S):
         x, y, a = float(m.group(2)), float(m.group(3)), float(m.group(4) or 0)
         if m.group(1).startswith("Standoff"):
@@ -105,20 +106,23 @@ def main_board():
     return edges, sorted(holes), switches
 
 
-G = generate_params(["BX0", "BY0", "BOARD_W", "BOARD_H", "STANDOFFS", "STANDOFF_DRILL", "SWITCH"])
+G = generate_params(["BX0", "BY0", "RIM", "BACK_DEPTH", "STANDOFFS", "STANDOFF_DRILL", "SWITCH"])
 layout = json.load(open(os.path.join(ROOT, "layout.json")))
+G["BOARD_W"] = layout["keyArea"]["width"] + 2 * G["RIM"]
+G["BOARD_H"] = G["BACK_DEPTH"] + layout["keyArea"]["height"] + G["RIM"]
 KEYS = layout["keys"]
 assert len(KEYS) == layout["count"]
-KX0 = G["BX0"] + (G["BOARD_W"] - layout["keyArea"]["width"]) / 2
-KY0 = G["BY0"] + (G["BOARD_H"] - layout["keyArea"]["height"]) / 2
+KX0 = G["BX0"] + G["RIM"]
+KY0 = G["BY0"] + G["BACK_DEPTH"]
 EDGES, HOLES, SWITCHES = main_board()
 
 # ---- cross-checks against generate.py and the main PCB
 xs = [p[0] for e in EDGES for p in (e[1], e[3])]
 ys = [p[1] for e in EDGES for p in (e[1], e[3])]
 assert EDGES, "no Edge.Cuts outline found in steno.kicad_pcb"
-assert (min(xs), min(ys), max(xs), max(ys)) == (G["BX0"], G["BY0"], G["BX0"] + G["BOARD_W"],
-                                                  G["BY0"] + G["BOARD_H"]), "outline != generate.py"
+assert all(abs(a - b) < 1e-3 for a, b in zip((min(xs), min(ys), max(xs), max(ys)),
+                                             (G["BX0"], G["BY0"], G["BX0"] + G["BOARD_W"], G["BY0"] + G["BOARD_H"]))), \
+    "outline != generate.py"
 want = sorted((round(KX0 + x, 3), round(KY0 + y, 3), G["STANDOFF_DRILL"]) for x, y in G["STANDOFFS"])
 assert [tuple(round(v, 3) for v in h) for h in HOLES] == want, ("standoffs != generate.py", HOLES, want)
 if abs(G["SWITCH"]["plate_opening"] - CUTOUT) > 1e-9:
@@ -212,7 +216,7 @@ hole_gap = min(poly_dist(P, [(hx + hd / 2 * math.cos(t * math.pi / 18), hy + hd 
                              for t in range(36)]) for P in polys for hx, hy, hd in HOLES)
 bx0, by0, bx1, by1 = min(xs), min(ys), max(xs), max(ys)
 edge_gap = min(min(x - bx0, bx1 - x, y - by0, by1 - y) for P in polys for x, y in P)
-assert min(web, hole_gap, edge_gap) >= MIN_WEB, ("plate web too thin", web, hole_gap, edge_gap)
+assert min(web, edge_gap) >= MIN_WEB and hole_gap >= HOLE_WEB, ("plate web too thin", web, hole_gap, edge_gap)
 
 # ================================================================ BOARD
 board = pcbnew.BOARD()

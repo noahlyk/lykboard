@@ -8,7 +8,8 @@ Writes into kicad/: steno.kicad_pcb (placed, planes filled, not routed), steno.k
 steno.kicad_dru, steno.kicad_sch + steno.kicad_sym (via tools/schematic.py), the project
 footprint library steno_fp.pretty with fp-lib-table / sym-lib-table, netlist.md, bom.csv
 (hand-assembly BOM) and libhmk-analog.json (the mux table for the firmware's keyboard.json).
-Env overrides for experiments only: COPPER_LAYERS=2, STENO_OUT=<dir>.
+Env overrides for experiments only: COPPER_LAYERS=2, STENO_OUT=<dir>, STENO_SENSOR=<preset>,
+STENO_THICKNESS=<1.2|1.6>.
 
 Deterministic: same layout.json + same parameters => same placement and nets
 (KiCad assigns fresh UUIDs on save, so file bytes differ run to run).
@@ -28,94 +29,148 @@ sys.path.insert(0, HERE)
 import schematic  # noqa: E402
 
 # ================================================================ PARAMETERS
+# --- BOARD SHAPE (each value lives here and nowhere else; plate.py reads RIM / BACK_DEPTH too) ---
+# The outline is a rectangle: the key area (layout.json keyArea) plus RIM on the front and both
+# sides, plus a BACK strip that carries all the electronics (bottom side).  Nothing but switches,
+# sensors and their passives lies under or beside the keys.
+RIM = 1.5                        # mm of board beyond the key-area box on the front and both sides. Limits: the GND
+                                 # ring (0.5 mm copper-to-edge + 0.8 mm ring) and the outermost bottom part at 1.2 mm
+                                 # inside the box; no hole may sit in the rim (standoffs are in the webs)
+BACK_DEPTH = 15.6                # mm from the key-area top edge to the back board edge (strip depth)
+USB_X = 117.0                    # key-area x of the USB-C centre on the back edge (117 = board centre)
+BX0, BY0 = 40.0, 40.0            # board top-left in KiCad sheet coordinates (any value)
+
+# --- STACKUP (single parameters) ---
+BOARD_THICKNESS = float(os.environ.get("STENO_THICKNESS", "1.2"))   # 1.2 default, 1.6 allowed
+SURFACE_FINISH = "ENIG"          # "ENIG" default, "HASL" allowed (text in the stackup / fab notes)
+MASK_COLOUR = "Black"            # solder mask colour written to the stackup (and the renders)
+
 # --- PLACEHOLDER: switch footprint. TODO: the real Gateron LP Magnetic Jade
 # --- drawing is NOT known (research.md section 1). Replace in this one place.
 SWITCH = dict(
     plate_opening=14.0,          # mm square plate cut-out (research.md, secondary source)
     mount_positions=[(-5.0, 0.0), (5.0, 0.0)],  # PLACEHOLDER peg/hole centres, key-local (x, y)
     mount_drill=1.6,             # PLACEHOLDER NPTH drill
-    courtyard=17.0,              # mm square keep-out (F.CrtYd)
+    courtyard=15.0,              # mm square keep-out (F.CrtYd), PLACEHOLDER body size; the 4 mm webs between
+                                 # key openings (M2 standoff holes) must stay clear of it
 )
 # --- PLACEHOLDER: sensor offset from the switch centre, key-local (x right, y down,
 # --- rotates with the key). TODO: real value from the magnet position.
 SENSOR_OFFSET = (0.0, 0.0)
 SENSOR_SIDE = "B"                # sensor + passives on the bottom; switch on top
 # per-key passives, key-local offsets from the sensor (bottom side), PLACEHOLDER spacing.
-# Order (left to right) Cflt, Rflt, Cdec, LED R: chosen for routing (tools/route.py) so the
-# local nets need no crossings: the sensor's VCC pin (bottom-left) runs straight to Cdec under
-# it, VOUT (top-left) goes round the west side to Rflt, and the filtered SENSE node (Rflt and
-# Cflt bottom pads) sits at the bottom-left edge of the row, next to the column gap the sense
-# line leaves through.
+# Order (left to right) Cflt, Rflt, Cdec: chosen for routing (tools/route.py) so the local nets
+# need no crossings: the sensor's VCC pin (bottom-left) runs straight to Cdec under it, VOUT
+# (top-left) goes round the west side to Rflt, and the filtered SENSE node (Rflt and Cflt bottom
+# pads) sits at the bottom-left edge of the row, next to the column gap the sense line leaves by.
 PASSIVE_ROW_DY = 4.2
 PASSIVE_DX = {"Cdec": 0.0, "Rflt": -3.2, "Cflt": -6.4}
-# Sensor pin map, VERIFIED: MDT TMR2617S-AAC datasheet v1.1.3, section 3 "Pin configuration"
-# (SOT23-3: 1 = VCC, 2 = VOUT, 3 = GND; same pad numbering as KiCad's SOT-23 footprint).
-# Section 8 puts the sensing area at the package centre (1.48 of 2.95 mm, 0.80 of 1.65 mm),
-# so the footprint origin is the sensing point to within about 0.03 mm.
-SENSOR_PINS = {"1": "+3V3A", "2": "OUT", "3": "GND"}
+CFLT_VALUE = "22n"               # per-key filter cap, C0G (BUILD-REPORT "Filter capacitor")
+RFLT_VALUE = "2.2k"
 
-# --- Per-key LEDs: one white REVERSE-MOUNT LED per key on the bottom, shining up through a
-# hole under the switch's LED window (all parts on the bottom; the top carries only switches).
-# Part: Lite-On LTW-C230DS (1206 reverse mount, white), LCSC C575513.  Pads and cut-out from its
-# datasheet (Rev B) "Suggest Soldering Pad Dimensions": 5.1 mm overall, pads 1.5 x 2.3 mm,
-# cut-out 2.1 x 1.8 mm between them.  Pad 1 = cathode, pad 2 = anode (our footprint numbering).
-LED_POPULATED = False            # cost: LEDs, LED resistors and the Q1 block are footprints + holes
-                                 # only (DNP, out of kicad/bom.csv); True puts them back
-# PLACEHOLDER: LED centre, key-local (x right, y down, rotates with the key), north of centre.
-# TODO: the real Gateron switch LED window position is NOT known.
-LED_OFFSET = (0.0, -6.0)
-LED_PART = "LTW-C230DS"
-LED_PAD = (1.5, 2.3)             # pad size x, y (mm)
-LED_PAD_DX = 1.8                 # pad centre from LED centre: (5.1 - 1.5) / 2
-LED_HOLE = (2.05, 1.8)           # cut-out x, y: datasheet 2.1 x 1.8, 0.025 mm narrower per side so
-                                 # rotated keys keep a hair of copper-to-hole gap (NPTH slot)
-LED_R_VALUE = "2.2k"             # from LED_5V; Vf about 2.7 V at 1 mA (UNVERIFIED) -> ~1 mA
-LED_R_DX = 3.2                   # LED resistor, bottom side, key-local dx from the sensor
+# --- SENSOR: one selectable preset.  All presets are SOT-23-3 with pin 1 supply, 2 OUT, 3 GND
+# (the same footprint and pad numbering), so only value, supplier number, BOM text and the
+# schematic pin names change.  Datasheet facts and their pages are in BUILD-REPORT "Sensor".
+SENSOR_PRESETS = {
+    "SC4702SO": dict(
+        value="SC4702SO-N-TR", lcsc="C52993621", supply_pin="VDD",
+        note="Semiment linear Hall, 2.0 mV/G at 3.3 V, +-725 G; pins p.3 Fig.2 (1 VDD, 2 OUT, 3 GND)",
+        icc_typ_mA=0.7, icc_max_mA=None,                 # datasheet gives no maximum
+    ),
+    "AH49HSC": dict(
+        value="AH49HSC", lcsc="C510723", supply_pin="VCC",
+        note="PJSEMI linear Hall, 0.33 mV/G, +-3000 G (fallback: never clips, low resolution); "
+             "pins p.2 (1 VCC, 2 OUT, 3 GND)",
+        icc_typ_mA=2.0, icc_max_mA=3.2,
+    ),
+}
+SENSOR = os.environ.get("STENO_SENSOR", "SC4702SO")      # <- the single sensor parameter
+assert SENSOR in SENSOR_PRESETS, SENSOR
+SENSOR_PART = SENSOR_PRESETS[SENSOR]
+SENSOR_PINS = {"1": "+3V3A", "2": "OUT", "3": "GND"}     # pad -> net (all presets)
 
-# --- Board, stackup
-PITCH = 18.0
-BOARD_W, BOARD_H = 240.0, 125.0
-BX0, BY0 = 40.0, 40.0            # board top-left in KiCad sheet coordinates
-# Board thickness and 4-layer stackup: JLCPCB JLC04121H-7628 (1.2 mm, 1 oz outer, 0.5 oz inner).
-# Layer values from JLC's impedance-template API as mirrored by
-# github.com/gsuberland/jlcpcb_autogenerated_stackups (third-party; confirm on JLC's order page).
-# 1.2 mm instead of 1.6 mm: the sensors sit on the bottom, so the PCB is part of the
-# magnet-to-sensor gap (BUILD-REPORT "Board thickness").
-BOARD_THICKNESS = 1.2
-# Copper layers.  4 is the design; 2 still generates (no inner planes, F.Cu GND pour instead of
-# LED_5V) but breaks the USB HS impedance and the ground reference under the bottom-side analog
-# traces (BUILD-REPORT "2-layer"), so treat 2 as an experiment only.
-COPPER_LAYERS = int(os.environ.get("COPPER_LAYERS", "4"))
-STACKUP = [  # (name, type, thickness mm, material, epsilon_r)
-    ("F.Cu", "copper", 0.035, None, None),
-    ("dielectric 1", "prepreg", 0.2104, "7628", 4.4),
-    ("In1.Cu", "copper", 0.0152, None, None),
-    ("dielectric 2", "core", 0.6, "FR4 core", 4.36),
-    ("In2.Cu", "copper", 0.0152, None, None),
-    ("dielectric 3", "prepreg", 0.2104, "7628", 4.4),
-    ("B.Cu", "copper", 0.035, None, None),
-]
-if COPPER_LAYERS == 2:          # plain 1.2 mm FR4 core, 1 oz both sides (not an impedance stackup)
-    STACKUP = [("F.Cu", "copper", 0.035, None, None), ("dielectric 1", "core", 1.1, "FR4", 4.5),
-               ("B.Cu", "copper", 0.035, None, None)]
+# --- Board stackup.  COPPER_LAYERS = 2 is the default (cost): top = switches plus a solid GND pour,
+# everything else on the bottom.  4 still works (selectable): In1 and In2 solid GND, F.Cu +3V3A pour
+# in the key area, USB pair as a microstrip over In2.
+#   2 layers: FR4 core (JLC 2-layer dielectric constant 4.5, jlcpcb.com/capabilities/pcb-capabilities),
+#             1 oz copper both sides; core = thickness - 2 x 35 um.
+#   4 layers: JLCPCB impedance stackups, 1 oz outer / 0.5 oz inner, from JLC's impedance-template API
+#             as mirrored by github.com/gsuberland/jlcpcb_autogenerated_stackups (normalised_json,
+#             third party, "not manually tested"; confirm on JLC's order page):
+#       1.2 mm = JLC04121H-7628: 7628 prepreg 0.2104 (er 4.4), core 0.6 (er 4.36)
+#       1.6 mm = JLC04161H-7628: 7628 prepreg 0.2104 (er 4.4), core 1.065 (er 4.43)
+# The sensors sit on the bottom, so the PCB is part of the magnet-to-sensor gap (BUILD-REPORT).
+COPPER_LAYERS = int(os.environ.get("COPPER_LAYERS", "2"))       # <- default 2, 4 selectable
+CORE = {1.2: (0.6, 4.36), 1.6: (1.065, 4.43)}                    # 4-layer cores
+assert BOARD_THICKNESS in CORE, "BOARD_THICKNESS must be 1.2 or 1.6"
+assert SURFACE_FINISH in ("ENIG", "HASL"), SURFACE_FINISH
 assert COPPER_LAYERS in (2, 4)
+if COPPER_LAYERS == 4:
+    STACKUP = [  # (name, type, thickness mm, material, epsilon_r)
+        ("F.Cu", "copper", 0.035, None, None),
+        ("dielectric 1", "prepreg", 0.2104, "7628", 4.4),
+        ("In1.Cu", "copper", 0.0152, None, None),
+        ("dielectric 2", "core", CORE[BOARD_THICKNESS][0], "FR4 core", CORE[BOARD_THICKNESS][1]),
+        ("In2.Cu", "copper", 0.0152, None, None),
+        ("dielectric 3", "prepreg", 0.2104, "7628", 4.4),
+        ("B.Cu", "copper", 0.035, None, None),
+    ]
+else:
+    STACKUP = [("F.Cu", "copper", 0.035, None, None),
+               ("dielectric 1", "core", round(BOARD_THICKNESS - 0.07, 4), "FR4", 4.5),
+               ("B.Cu", "copper", 0.035, None, None)]
 MASK_THICKNESS, MASK_ER = 0.01524, 3.8
-# USB HS pair on B.Cu over In2 (GND there): edge-coupled microstrip, h = 0.2104 mm 7628
-# (er 4.4), t = 35 um, mask 15 um.  90 ohm differential from tools/diffpair.py (2D field
-# solve, see BUILD-REPORT); confirm with JLC's impedance calculator before ordering.
-USB_PAIR_WIDTH, USB_PAIR_GAP = 0.27, 0.15        # 89.6 ohm (5 um grid)
+# USB HS pair, width/gap for 90 ohm differential from tools/diffpair.py (2D field solve) for THIS
+# stackup; cached in tools/usb_pair.json, re-solved on a cache miss (minutes).
+#   4 layers: edge-coupled microstrip on B.Cu over In2 (7628 prepreg).  1.2 and 1.6 mm share the
+#             same outer prepreg, so they give the same width.
+#   2 layers: coplanar waveguide with ground on the same layer (B.Cu GND pour USB_CPW_GAP away on
+#             both sides of the pair) and the F.Cu GND pour underneath through the full core, which
+#             depends on the board thickness, so 1.2 and 1.6 mm differ.
+# JLC offers impedance control only on 4+ layers, so on 2 layers the value is a calculation, not a
+# fab-guaranteed one (BUILD-REPORT "USB pair").
+USB_PAIR_GAP = 0.15 if COPPER_LAYERS == 4 else 0.20
+USB_CPW_GAP = None if COPPER_LAYERS == 4 else 0.20
+import diffpair  # noqa: E402
+USB_PAIR_WIDTH, USB_PAIR_ZDIFF = diffpair.pair_for(
+    "%d-layer %.1f mm" % (COPPER_LAYERS, BOARD_THICKNESS), USB_PAIR_GAP, STACKUP[1][2], STACKUP[0][2],
+    STACKUP[1][4], MASK_THICKNESS, cpw=USB_CPW_GAP)
 
-STANDOFF_DRILL = 2.7             # M2.5 clearance (PLACEHOLDER size)
-STANDOFFS = [(63.0, 99.0), (153.0, 99.0), (95.0, 92.0), (121.0, 92.0)]   # key-area mm
+STANDOFF_DRILL = 2.2             # M2 clearance hole.  The web between key openings is 4 mm, so an
+                                 # M2.5 (2.7 mm) hole would leave 0.65 mm of plate each side.
+# Standoff / support holes (15, M2), key-area mm, in the free 4 mm webs between the key openings (or in
+# the free band between the key area and the back strip, or in the rim): clear of sensors, passives,
+# switch holes, strip parts and the plate cut-outs.  Found by a k-center search over the candidate
+# points that tools/check_standoffs.py --suggest lists (nearest-neighbour spacing <= 50 mm, every
+# plate point within about 36 mm of a hole); tools/check_standoffs.py re-verifies the list on the
+# generated board and plate.py cross-checks it against the plate.
+STANDOFFS = [(53.5, -2.5),
+             (162, 2),
+             (210, -6.5),
+             (18, 13.5),
+             (108, 13.5),
+             (133.5, 18),
+             (54, 47),
+             (167, 54),
+             (219, 54),
+             (7, 72),
+             (108, 83),
+             (33.5, 109.5),
+             (93.5, 91),
+             (151, 103),
+             (216, 99)]
 
 # --- MCU: Artery AT32F405RCT7 (LQFP64 10 x 10 mm), chosen for the libhmk firmware
 # (8 kHz USB HS already supported).  Pin numbers VERIFIED against the Artery datasheet
 # "AT32F405/402 Series Datasheet" Ver 2.02 (2025.1.17), Figure 1 (LQFP64 pinout) and
 # Table 9 (pin definitions), and against the LE75HE board (github.com/leenknegt-eu/LE75HE,
 # commit 4bb2921, HE75.kicad_sch + firmware/le75he/keyboard.json), whose conventions we copy.
+# USB: LE75HE's keyboard.json has "usb": {"port": "hs"} and libhmk (commit 1d2b2e2,
+# src/hardware/at32f405xx/board.c) builds BOARD_USB_HS on the OTGHS peripheral with its internal
+# PHY: D- / D+ are the DEDICATED pins 34 (OTGHS1_D-) and 35 (OTGHS1_D+), not GPIOs; PA11/PA12
+# (pins 44/45) are the full-speed pins, wired here only to test pads (ROM-DFU fallback).
 MCU_PART = "AT32F405RCT7"
 MCU_FOOTPRINT = ("Package_QFP", "LQFP-64_10x10mm_P0.5mm")
-MCU_POS = (209.5, 113.2)         # bottom side, next to the USB-C connector (short HS pair)
 HEXT_FREQ = "12 MHz"             # OTGHS PHY needs 12 MHz HEXT (DS 2.13.6; libhmk board.c assumes it)
 # pad -> (pin name, net).  Mux inputs/selects follow LE75HE's keyboard.json order exactly.
 MUX_INPUT_PINS = [("17", "PA3"), ("20", "PA4"), ("21", "PA5"), ("22", "PA6"), ("23", "PA7"),
@@ -130,10 +185,9 @@ MCU_PINS = {
     "33": ("OTGHS1_R", "USB_REXT"), "34": ("OTGHS1_D-", "USB_DM"), "35": ("OTGHS1_D+", "USB_DP"),
     "44": ("PA11/OTGFS1_D-", "USB_FS_DM"), "45": ("PA12/OTGFS1_D+", "USB_FS_DP"),
     "46": ("PA13/SWDIO", "SWDIO"), "49": ("PA14/SWCLK", "SWCLK"),
-    # LED PWM: PB8, type FT (5 V tolerant, abs max 6.0 V), TMR4_CH3 / TMR10_CH1 / TMR2_CH1.
-    # libhmk uses TMR6 for the ADC delay only, so TMR4 is free.  Used open-drain (gate pulled to VBUS).
-    "61": ("PB8", "LED_GATE"),
+    "42": ("PA9", "UART_TX"), "43": ("PA10", "UART_RX"),     # USART1 TX / RX: console + ROM UART recovery
     "62": ("PB9", "SCAN_STROBE"),   # spare GPIO to a test pad: scope the scan rate
+    # pin 61 (PB8) was LED_GATE (the LED PWM) and is now free: left unconnected
 }
 for m, (pad, name) in enumerate(MUX_INPUT_PINS):
     MCU_PINS[pad] = (name, "MUX%d_OUT" % m)
@@ -158,10 +212,16 @@ MUX_PINS = {"13": "Y0", "14": "Y1", "15": "Y2", "12": "Y3", "1": "Y4", "5": "Y5"
             "4": "Y7", "3": "COM", "6": "INH", "7": "GND", "8": "GND", "11": "A", "10": "B",
             "9": "C", "16": "VCC"}
 N_MUX, MUX_CH = 10, 8
-# Bottom band, 7 left of the thumb cluster and 3 right of it (the rest of the right band holds
-# the MCU, SWD and boot button).  Keys are given to muxes left to right (see KEY -> MUX CHANNEL).
-MUX_POS = [(3.0 + 10.0 * k, 111.6) for k in range(7)] + [(154.0 + 10.5 * k, 111.6) for k in range(3)]
-MUX_CAP_DY = 7.9                 # 100 nF under each mux
+N_LEFT_MUX = 5                   # keys at or left of USB_X go to 5 left muxes, the rest to 5 right muxes
+                                 # (each mux sits at the mean x of its 8 keys: sense lines run straight up
+                                 # their key column, which is what makes a single signal layer plausible)
+MUX_MIN_PITCH = 10.5             # mm, minimum distance between mux centres (courtyard 7.5 + the 100 nF beside it)
+# The core (USB-C, MCU, crystal) takes the strip's full depth, so no mux may sit inside this x range;
+# muxes whose key columns fall in it are pushed out to its edges (their sense lines jog sideways).
+CORE_X0, CORE_X1 = 105.0, 160.0
+STRIP_FRONT = 0.0                # nothing of the back-strip electronics lies in front of this key-area y: the
+                                 # key cells' own bottom parts start at y 7 (row-1 sensors), so this is a pure outline limit
+MUX_CAP_DX = 5.0                 # 100 nF beside each mux (vertical 0805), on its +x side
 
 # --- Hand soldering: passives 0805 where there is room, 0603 around the MCU / USB connector.
 C0603 = ("Capacitor_SMD", "C_0603_1608Metric")
@@ -170,112 +230,136 @@ C0805 = ("Capacitor_SMD", "C_0805_2012Metric")
 R0805 = ("Resistor_SMD", "R_0805_2012Metric")
 MCU_TOE_EXTRA = 0.5              # LQFP pads lengthened outward by this much (mm) for drag soldering
 
-# --- Parts around the MCU, bottom side.  The MCU fills the band height, so the support parts
-# sit in the free column left of it and in the gap to the ESD part on the right.
+# --- Back strip layout (bottom side).  Coordinates are key-area mm; BY is the back board edge.
+# d = distance from the back edge.  Core (around USB_X): USB-C on the edge, ESD + CC behind it, the
+# power chain to its west, the MCU to its east.  Muxes sit left and right of the core in front.
+BY = -BACK_DEPTH
+MCU_POS = (USB_X + 24.0, BY + 8.1)     # LQFP64, rotated so pins 33-48 (USB HS) face the connector
+MCU_ROT = 180                           # (checked by an assertion where the MCU is placed)
+# Parts around the MCU: (ref, value, footprint, nets, dx, dy, rot) with dx, dy relative to the
+# MCU centre (key-area x right, y down).  MCU at MCU_ROT 180: pins 33-48 on the west side (D-/D+ at
+# y +3.3 / +2.8), 17-32 south, 1-16 east (crystal 5/6, NRST 7, selects 9-11, VDDA 13), 49-64 north.
 # Values: DS Figure 9 (4.7 uF + 100 nF per VDD/VSS pair, 100 nF + 1 uF on VDDA), Table 9
-# (OTGHS1_R 12 kohm 1 % to ground), Figure 19 (0.1 uF on NRST); BOOT0 10 k pull-down as LE75HE.
-MCU_SUPPORT = [  # (ref, value, footprint, [(pad, net)], x, y, rot) -- key-area mm, bottom side
-    # West side laid out for routing (tools/route.py): the select lines enter pins 9-11 straight from
-    # the west along y 111.95-112.95, so nothing sits in that corridor; VDDA cap north of it, NRST
-    # cap on the NRST run toward the SWD header, crystal below the corridor.
-    ("C324", "100n", C0603, [("1", "+3V3A"), ("2", "GND")], 201.4, 108.6, -90),  # VDDA 13 / VSSA 12
-    ("C325", "1u", C0603, [("1", "+3V3A"), ("2", "GND")], 198.2, 110.4, 90),
-    ("C326", "100n", C0603, [("1", "NRST"), ("2", "GND")], 192.3, 113.85, 180),  # NRST 7
-    ("C321", "100n", C0603, [("1", "+3V3"), ("2", "GND")], 200.6, 117.0, 90),    # VDD 1
-    ("C320", "100n", C0603, [("1", "+3V3"), ("2", "GND")], 200.6, 120.1, 90),    # VDD 64 / VSS 63
-    ("C323", "4.7u", C0805, [("1", "+3V3"), ("2", "GND")], 194.6, 120.6, 0),     # bulk
-    ("R331", "10k", R0603, [("1", "BOOT0"), ("2", "GND")], 191.0, 118.4, 90),    # BOOT0 60
-    # R330 / C322 sit north / south of the USB pair's exit (pins 34/35) so the pair leaves straight
-    ("R330", "12k 1%", R0603, [("1", "USB_REXT"), ("2", "GND")], 218.4, 108.6, 0),   # OTGHS1_R 33
-    ("C322", "100n", C0603, [("1", "+3V3"), ("2", "GND")], 217.45, 113.3, 90),     # VDD 36
+# (OTGHS1_R 12 kohm 1 % to ground), Figure 19 (0.1 uF on NRST).
+MCU_SUPPORT = [
+    ("C321", "100n", C0603, [("1", "+3V3"), ("2", "GND")], 8.9, -4.5, 90),      # VDD 1
+    ("C326", "100n", C0603, [("1", "NRST"), ("2", "GND")], 8.9, -1.4, 90),      # NRST 7
+    ("C324", "100n", C0603, [("1", "+3V3A"), ("2", "GND")], 8.9, 1.7, 90),      # VDDA 13 / VSSA 12
+    ("C325", "1u", C0603, [("1", "+3V3A"), ("2", "GND")], 8.9, 4.8, 90),
+    ("C320", "100n", C0603, [("1", "+3V3"), ("2", "GND")], 11.0, 4.8, 90),      # VDD 64 / VSS 63 (far corner: no room north)
+    ("C322", "100n", C0603, [("1", "+3V3"), ("2", "GND")], -9.0, 6.6, 0),       # VDD 36
+    ("R330", "12k 0.1%", R0603, [("1", "USB_REXT"), ("2", "GND")], -12.4, 6.6, 0),   # OTGHS1_R 33
+    # 100 k pull-downs on the three mux select lines (they float in reset / ROM bootloader)
+    ("R340", "100k", R0603, [("1", "MUX_S0"), ("2", "GND")], 11.0, -4.5, 90),
+    ("R341", "100k", R0603, [("1", "MUX_S1"), ("2", "GND")], 11.0, -1.4, 90),
+    ("R342", "100k", R0603, [("1", "MUX_S2"), ("2", "GND")], 11.0, 1.7, 90),
 ]
-# 12 MHz crystal, 4-pad 3225 (X322512MSB4SI, LCSC C9002, CL 20 pF) left of PF0/PF1 (pins 5/6).
-# Pads 1 and 3 are the crystal itself (non-polar): pad 3 (bottom right, nearest the MCU) takes
-# HEXT_IN (pin 5, the lower one), pad 1 (top left) HEXT_OUT, so neither crosses the other.
-XTAL_POS = (196.9, 116.2, 0)
-XTAL_CAP_POS = [(198.4, 119.6, 90), (193.2, 115.5, 180)]  # HEXT_IN, HEXT_OUT load caps (x, y, rot)
+# 12 MHz crystal, 4-pad 3225 (X322512MSB4SI, LCSC C9002, CL 20 pF) east of PF0/PF1 (pins 5/6).
+# Pads 1 and 3 are the crystal itself (non-polar).
+XTAL_REL = (15.4, -1.6, 0)
+XTAL_CAP_REL = [(15.4, 2.3, 0), (15.4, -5.3, 0)]   # HEXT_IN, HEXT_OUT load caps (dx, dy, rot)
 XTAL_CAP = "30p"   # CL 20 pF = 30 pF / 2 + ~5 pF stray (DS formula 4.3.x); LE75HE uses 30 pF too
 
-# --- Power block, bottom side, in the free zone above the thumb cluster.
-# One LDO for everything; +3V3A (VDDA, sensors, muxes) via a ferrite from +3V3, because the
-# AT32F405 datasheet (2.4.1) requires VDDA at the same potential as VDD.
-# ME6211C33M5G-N (Microne, SOT-23-5, 500 mA, LCSC C82942). Pins VERIFIED from its datasheet
-# (LCSC copy, Chinese, pin table): 1 VIN, 2 VSS, 3 CE, 4 NC, 5 VOUT.  Load about 57 mA MCU at
-# 216 MHz (AT32 DS Table 21, all peripherals on; HS PHY share not stated) + 23 mA sensors
-# (76 x 300 uA max): about 0.15 W in the LDO.
-LDO_PART = "ME6211C33M5G-N"
-POWER_PARTS = [  # (ref, value, footprint, x, y, rot, [(pad, net)])
-    ("C301", "10u", C0805, 99.6, 91.7, 0, [("1", "VBUS"), ("2", "GND")]),
-    ("U301", LDO_PART, ("Package_TO_SOT_SMD", "SOT-23-5"), 104.0, 91.9, 0,
+# --- Power chain, bottom side, west of the USB-C: VBUS -> PTC -> TVS -> 1 uF -> LDO -> +3V3 -> ferrite
+# (+1 ohm damping) -> +3V3A.  Positions are (dx from USB_X, dy from the back edge).
+# LDO: TI TPS7A2033PDBVR (SOT-23-5, LCSC C2862740), 300 mA, 7 uVrms, 750 us soft start.  Pins VERIFIED
+# in the TPS7A20 datasheet SBVS338H (Jul 2024) section 4, Figure 4-4 / Pin Functions: SOT-23 1 IN,
+# 2 GND, 3 EN (internal 500 k pull-down, so EN is tied to VBUS), 4 N/C, 5 OUT: the same pin map as
+# the ME6211 it replaces.  Abs max VIN/EN 6.5 V.
+LDO_PART = "TPS7A2033PDBVR"
+FUSE_FP = ("Fuse", "Fuse_1812_4532Metric_Pad1.30x3.40mm_HandSolder")
+TVS_FP = ("Diode_SMD", "D_SOD-123F")
+POWER_PARTS = [  # (ref, value, footprint, dx, dy, rot, [(pad, net)]): one row behind the left muxes
+    ("F1", "MF-MSMF050-2", FUSE_FP, -14.5, 2.6, 0, [("1", "VBUS_RAW"), ("2", "VBUS")]),
+    ("D300", "SMF5.0A", TVS_FP, -21.5, 2.6, 0, [("1", "VBUS"), ("2", "GND")]),
+    ("C330", "1u", C0805, -27.0, 2.6, 0, [("1", "VBUS"), ("2", "GND")]),
+    ("C301", "10u", C0805, -31.5, 2.6, 0, [("1", "VBUS"), ("2", "GND")]),
+    ("U301", LDO_PART, ("Package_TO_SOT_SMD", "SOT-23-5"), -37.0, 2.6, 0,
      [("1", "VBUS"), ("2", "GND"), ("3", "VBUS"), ("5", "+3V3")]),
-    ("C303", "10u", C0805, 108.4, 91.7, 0, [("1", "+3V3"), ("2", "GND")]),
-    ("FB1", "600R@100MHz", ("Inductor_SMD", "L_0805_2012Metric"), 112.3, 91.7, 0,
-     [("1", "+3V3"), ("2", "+3V3A")]),
-    ("C304", "10u", C0805, 116.2, 91.7, 0, [("1", "+3V3A"), ("2", "GND")]),
-    ("C305", "100n", C0805, 116.2, 94.4, 0, [("1", "+3V3A"), ("2", "GND")]),
-]
-# LED supply: high-side P-MOSFET Q1 AO3401A (SOT-23; G=1 S=2 D=3 per the usual AO3401A pinout,
-# datasheet not read: UNVERIFIED), gate pulled to VBUS by R400 (LEDs off by default), PWM by PB8
-# open-drain.  DNP while LED_POPULATED is False.
-LED_SUPPLY_PARTS = [
-    ("Q1", "AO3401A", ("Package_TO_SOT_SMD", "SOT-23"), 104.0, 95.8, 0,
-     [("1", "LED_GATE"), ("2", "VBUS"), ("3", "LED_5V")]),
-    ("R400", "100k", R0805, 100.0, 95.0, 0, [("1", "VBUS"), ("2", "LED_GATE")]),
-    ("C400", "4.7u", C0805, 108.4, 95.0, 0, [("1", "LED_5V"), ("2", "GND")]),
+    ("C303", "10u", C0805, -42.0, 2.6, 0, [("1", "+3V3"), ("2", "GND")]),
+    ("FB1", "600R@100MHz", ("Inductor_SMD", "L_0805_2012Metric"), -46.5, 2.6, 0,
+     [("1", "+3V3"), ("2", "FB_MID")]),
+    ("R333", "1R", R0805, -51.0, 2.6, 0, [("1", "FB_MID"), ("2", "+3V3A")]),
+    ("C304", "10u", C0805, -55.5, 2.6, 0, [("1", "+3V3A"), ("2", "GND")]),
+    ("C305", "100n", C0805, -60.0, 2.6, 0, [("1", "+3V3A"), ("2", "GND")]),
+    ("C323", "4.7u", C0805, -65.5, 2.6, 0, [("1", "+3V3"), ("2", "GND")]),      # +3V3 bulk (was beside the MCU)
 ]
 
-# --- USB-C on the right edge (bottom side): GCT USB4085-GF-A, USB 2.0, all through-hole
-# (16 signal pins in two rows at 0.85 mm pitch, 4 through-hole shell legs), LCSC C7095263.
-# KiCad footprint USB_C_Receptacle_GCT_USB4085.
+# --- USB-C on the BACK edge, centred on USB_X, bottom side, mouth pointing straight out of the
+# board: GCT USB4085-GF-A, USB 2.0, all through-hole (16 signal pins in two rows at 0.85 mm pitch,
+# 4 through-hole shell legs), LCSC C7095263.  KiCad footprint USB_C_Receptacle_GCT_USB4085.
 USB_FOOTPRINT = ("Connector_USB", "USB_C_Receptacle_GCT_USB4085")
-USB_CENTER_Y = 113.0
 USB_EDGE_FROM_A_ROW = 6.1        # KiCad footprint's "PCB Edge" mark (GCT drawing not read: UNVERIFIED)
-USB_SUPPORT = [
-    # rot 180 on the bottom: pins 6/1 (D-) on the top row, 4/3 (D+) on the bottom row, so the pair
-    # flows straight through west to east (tools/route.py); VBUS pin 5 gets a via under the body.
-    ("U303", "USBLC6-2SC6", ("Package_TO_SOT_SMD", "SOT-23-6"), 221.0, 111.0, 180,
-     # ST USBLC6-2: 1/6 = I/O1, 3/4 = I/O2, 2 = GND, 5 = VBUS (KiCad Power_Protection symbol)
-     [("1", "USB_DM"), ("6", "USB_DM"), ("3", "USB_DP"), ("4", "USB_DP"), ("2", "GND"), ("5", "VBUS")]),
-    ("R301", "5.1k", R0603, 221.4, 115.4, 90, [("1", "CC1"), ("2", "GND")]),
-    ("R302", "5.1k", R0603, 221.4, 118.8, 90, [("1", "CC2"), ("2", "GND")]),
+USB_SUPPORT = [  # (ref, value, footprint, dx, dy, rot, nets): dx from USB_X, dy from the back edge
+    # ST USBLC6-2: 1/6 = I/O1, 3/4 = I/O2, 2 = GND, 5 = VBUS (KiCad Power_Protection symbol)
+    ("U303", "USBLC6-2SC6", ("Package_TO_SOT_SMD", "SOT-23-6"), 0.0, 12.5, 90,
+     [("1", "USB_DM"), ("6", "USB_DM"), ("3", "USB_DP"), ("4", "USB_DP"), ("2", "GND"), ("5", "VBUS_RAW")]),
+    ("R301", "5.1k", R0603, -6.0, 11.0, 90, [("1", "CC1"), ("2", "GND")]),
+    ("R302", "5.1k", R0603, 6.0, 11.0, 90, [("1", "CC2"), ("2", "GND")]),
+    # BOOT0: 3.3 k pull-down (DS Table 9 note 7: 3.3 kohm or less) + 470 ohm to the BOOT0 pad pair, both
+    # beside the pad pair (BOOT0 is a DC net: no need for them to hug pin 60)
+    ("R331", "3.3k", R0603, 57.0, 2.6, 0, [("1", "BOOT0"), ("2", "GND")]),
+    ("R332", "470R", R0603, 61.0, 2.6, 0, [("1", "BOOT0"), ("2", "BOOT0_PAD")]),
 ]
 
-# --- Debug / boot (bottom side, between the right muxes and the MCU)
-# SWD: 10-pin 1.27 mm Cortex debug header. Pinout (1 VTref, 2 SWDIO, 3 GND, 4 SWCLK, 5 GND,
-# 6 SWO, 7 key, 8 NC, 9 GNDdetect, 10 nRESET) is the ARM standard recalled from memory: UNVERIFIED.
-SWD_POS = (186.0, 109.6, 0)      # leaves room above it for the mux select bus (route.py)
-SWD_PINS = {"1": "+3V3", "2": "SWDIO", "3": "GND", "4": "SWCLK", "5": "GND", "9": "GND", "10": "NRST"}
-BOOT_POS = (186.0, 117.8, 0)     # BOOT0 button to +3V3 (as LE75HE: TS-1187A, LCSC C318884)
-TEST_PADS = [  # (ref, net, x, y) on the bottom; FS pads east of the MCU next to pins 44/45,
-    # scan strobe and +3V3A north-west of the MCU (routing: tools/route.py)
-    ("TP1", "USB_FS_DM", 219.6, 118.0), ("TP2", "USB_FS_DP", 218.2, 119.6),
-    ("TP3", "SCAN_STROBE", 196.0, 107.6), ("TP4", "+3V3A", 193.6, 107.6),
+# --- Flashing and debug hardware (all bottom side, in the back strip, NO buttons).
+# SWD: 1x5 1.27 mm through-hole pad row, NOT populated (solder a header or press pogo pins): pin 1
+# +3V3, 2 SWDIO, 3 SWCLK, 4 NRST, 5 GND (own order, 5 signals).
+SWD_POS = (46.0, 2.6, 0)               # dx from USB_X, dy from the back edge
+SWD_PINS = {"1": "+3V3", "2": "SWDIO", "3": "SWCLK", "4": "NRST", "5": "GND"}
+# Two-pad bridges (2.54 mm centres, tweezers or a jumper): BOOT0 (via 470 ohm R332) to +3V3 enters
+# the ROM bootloader on the next reset; NRST to GND resets.
+PAD_PAIRS = [  # (ref, value, dx from USB_X, dy from the back edge, pad 1 net, pad 2 net)
+    ("PP1", "BOOT0 - 3V3", 66.0, 2.6, "BOOT0_PAD", "+3V3"),
+    ("PP2", "NRST - GND", 88.0, 2.6, "NRST", "GND"),
+]
+# Test pads (1.0 mm), (net, dx from USB_X, dy from the back edge).  The USB D+/D- pads and the
+# full-speed PA11/PA12 pads are placed by the code next to the pair / the pins.
+TEST_PADS = [
+    ("VBUS", -108.0, 2.6), ("+3V3", -105.0, 2.6), ("+3V3A", -102.0, 2.6), ("GND", -99.0, 2.6),
+    ("MUX_S0", -96.0, 2.6), ("MUX_S1", -93.0, 2.6), ("MUX_S2", -90.0, 2.6),
+    ("MUX0_OUT", -87.0, 2.6), ("MUX9_OUT", -84.0, 2.6), ("SCAN_STROBE", -81.0, 2.6),
+    ("GND", -78.0, 2.6), ("GND", -9.0, 2.6), ("GND", 92.0, 2.6),     # GND pads: west row, by the connector, east row
 ]
 
 # --- Supplier part numbers for the hand-assembly BOM (kicad/bom.csv); LCSC unless noted.
 # Checked in the JLC/LCSC parts search on 2026-11-25 (stock and price in BUILD-REPORT).
 LCSC = {
-    ("100n", "C_0805_2012Metric"): "C49678", ("4.7n", "C_0805_2012Metric"): "C1744",
+    ("100n", "C_0805_2012Metric"): "C49678", ("22n", "C_0805_2012Metric"): "C2167719 (see note)",
     ("2.2k", "R_0805_2012Metric"): "C17520", ("10u", "C_0805_2012Metric"): "C15850",
-    ("4.7u", "C_0805_2012Metric"): "C1779", ("100k", "R_0805_2012Metric"): "C149504",
+    ("1u", "C_0805_2012Metric"): "C91186", ("1R", "R_0805_2012Metric"): "C131397",
+    ("4.7u", "C_0805_2012Metric"): "C1779",
     ("100n", "C_0603_1608Metric"): "C14663", ("1u", "C_0603_1608Metric"): "C15849",
-    ("30p", "C_0603_1608Metric"): "C1658", ("10k", "R_0603_1608Metric"): "C25804",
-    ("12k 1%", "R_0603_1608Metric"): "C22790", ("5.1k", "R_0603_1608Metric"): "C23186",
+    ("30p", "C_0603_1608Metric"): "C1658", ("3.3k", "R_0603_1608Metric"): "C22978",
+    ("470R", "R_0603_1608Metric"): "C23179", ("100k", "R_0603_1608Metric"): "C25803",
+    ("12k 0.1%", "R_0603_1608Metric"): "C326735", ("5.1k", "R_0603_1608Metric"): "C23186",
     ("600R@100MHz", "L_0805_2012Metric"): "C1017",
-    ("TMR2617S-AAC", "SOT-23"): "(MDT; not stocked at LCSC)", ("AT32F405RCT7", "LQFP-64_10x10mm_P0.5mm_HandSolder"): "C47090415",
-    ("SN74LV4051ADR", "SOIC-16_3.9x9.9mm_P1.27mm"): "C128414", ("ME6211C33M5G-N", "SOT-23-5"): "C82942",
+    ("MF-MSMF050-2", "Fuse_1812_4532Metric_Pad1.30x3.40mm_HandSolder"): "C17313",
+    ("SMF5.0A", "D_SOD-123F"): "C151296",
+    ("AT32F405RCT7", "LQFP-64_10x10mm_P0.5mm_HandSolder"): "C47090415",
+    ("SN74LV4051ADR", "SOIC-16_3.9x9.9mm_P1.27mm"): "C128414", ("TPS7A2033PDBVR", "SOT-23-5"): "C2862740",
     ("12 MHz", "Crystal_SMD_3225-4Pin_3.2x2.5mm"): "C9002", ("USBLC6-2SC6", "SOT-23-6"): "C7519",
-    ("USB4085-GF-A", "USB_C_Receptacle_GCT_USB4085"): "C7095263", ("BOOT0", "SW_Push_1P1T_XKB_TS-1187A"): "C318884",
-    ("AO3401A", "SOT-23"): "C15127", ("LTW-C230DS", "LED_LiteOn_LTW-C230DS_ReverseMount"): "C575513",
-    ("SWD (Cortex 10-pin)", "PinHeader_2x05_P1.27mm_Vertical_SMD"): "(any 2x5 1.27 mm SMD header)",
+    ("USB4085-GF-A", "USB_C_Receptacle_GCT_USB4085"): "C7095263",
+    ("SWD pads 1x5 (SWDIO SWCLK NRST 3V3 GND)", "PinHeader_1x05_P1.27mm_Vertical"): "(any 1x5 1.27 mm header; not fitted)",
+    (SENSOR_PART["value"], "SOT-23"): SENSOR_PART["lcsc"],
+}
+# Extra BOM text per (value, footprint)
+BOM_NOTES = {
+    ("22n", "C_0805_2012Metric"): "C0G/NP0 5 %, 50 V. 0805 C0G 22 nF is NOT stocked at LCSC (KEMET C0805C223J5GACTU "
+        "C2167719: 1 pc; TDK C2012NP01H223J125AA C2181546 and CGA4J2NP01H223J125AA C2196613: 0): order from "
+        "Digi-Key/Mouser (stock not checked), or use 1206 C0G Walsin 1206N223J500CT C880899 (2200 pcs) with a 1206 footprint",
+    (SENSOR_PART["value"], "SOT-23"): SENSOR_PART["note"],
 }
 
 # ================================================================ HELPERS
 layout = json.load(open(os.path.join(ROOT, "layout.json")))
 KEYS = sorted(layout["keys"], key=lambda k: (k["row"], k["x"], k["y"]))
 assert len(KEYS) == 76
-KX0 = BX0 + (BOARD_W - layout["keyArea"]["width"]) / 2
-KY0 = BY0 + (BOARD_H - layout["keyArea"]["height"]) / 2
+KA_W, KA_H = layout["keyArea"]["width"], layout["keyArea"]["height"]
+BOARD_W = KA_W + 2 * RIM                       # tight rectangle: key area + RIM front and sides
+BOARD_H = BACK_DEPTH + KA_H + RIM              # + the back strip
+KX0 = BX0 + RIM                                # key-area origin in sheet coordinates
+KY0 = BY0 + BACK_DEPTH
 
 
 def P(x, y):
@@ -391,16 +475,6 @@ def switch_placeholder(ref, key_id):
     cy.SetStart(VECTOR2I(mm(-h), mm(-h))); cy.SetEnd(VECTOR2I(mm(h), mm(h)))
     cy.SetLayer(pcbnew.F_CrtYd); cy.SetWidth(mm(0.05))
     fp.Add(cy)
-    # LED window under the switch: the reverse-mount LED's cut-out (part of the switch footprint
-    # so it does not count as a hole inside the switch courtyard)
-    hole = pcbnew.PAD(fp)
-    hole.SetAttribute(pcbnew.PAD_ATTRIB_NPTH)
-    hole.SetShape(pcbnew.PAD_SHAPE_OVAL)
-    hole.SetDrillShape(pcbnew.PAD_DRILL_SHAPE_OBLONG)
-    hole.SetSize(VECTOR2I(mm(LED_HOLE[0]), mm(LED_HOLE[1])))
-    hole.SetDrillSize(VECTOR2I(mm(LED_HOLE[0]), mm(LED_HOLE[1])))
-    hole.SetPosition(VECTOR2I(mm(LED_OFFSET[0]), mm(LED_OFFSET[1])))
-    fp.Add(hole)
     fp.SetAllowSolderMaskBridges(True)
     r = pcbnew.PCB_SHAPE(fp)                      # plate opening, drawing only
     r.SetShape(pcbnew.SHAPE_T_RECT)
@@ -408,34 +482,6 @@ def switch_placeholder(ref, key_id):
     r.SetStart(VECTOR2I(mm(-o), mm(-o))); r.SetEnd(VECTOR2I(mm(o), mm(o)))
     r.SetLayer(pcbnew.Dwgs_User); r.SetWidth(mm(0.1))
     fp.Add(r)
-    return fp
-
-
-def reverse_led(ref):
-    """LTW-C230DS reverse-mount LED, bottom side: two SMD pads either side of the switch's LED
-    window (datasheet pad suggestion).  Built in code: KiCad's stock reverse-mount 1206 footprint
-    has a 1.8 x 2.4 mm hole, not the 2.1 x 1.8 mm Lite-On asks for."""
-    fp = pcbnew.FOOTPRINT(board)
-    fp.SetFPID(pcbnew.LIB_ID("steno_fp", "LED_LiteOn_LTW-C230DS_ReverseMount"))
-    fp.SetReference(ref)
-    for num, sx in (("1", -1), ("2", 1)):
-        pad = pcbnew.PAD(fp)
-        pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
-        pad.SetShape(pcbnew.PAD_SHAPE_RECT)
-        pad.SetSize(VECTOR2I(mm(LED_PAD[0]), mm(LED_PAD[1])))
-        pad.SetLayerSet(pcbnew.PAD.SMDMask())
-        pad.SetPosition(VECTOR2I(mm(sx * LED_PAD_DX), 0))
-        pad.SetNumber(num)
-        fp.Add(pad)
-    w = LED_PAD_DX + LED_PAD[0] / 2 + 0.25; hh = LED_PAD[1] / 2 + 0.25
-    for sx in (-1, 1):            # one courtyard per pad: the window between them stays outside
-        cy = pcbnew.PCB_SHAPE(fp)
-        cy.SetShape(pcbnew.SHAPE_T_RECT)
-        x_in, x_out = sx * (LED_HOLE[0] / 2 + 0.05), sx * w
-        cy.SetStart(VECTOR2I(mm(min(x_in, x_out)), mm(-hh))); cy.SetEnd(VECTOR2I(mm(max(x_in, x_out)), mm(hh)))
-        cy.SetLayer(pcbnew.F_CrtYd); cy.SetWidth(mm(0.05))   # becomes B.CrtYd when flipped
-        fp.Add(cy)
-    fp.SetAllowSolderMaskBridges(True)
     return fp
 
 
@@ -455,40 +501,54 @@ edge_line(x0, y0, x1, y0); edge_line(x1, y0, x1, y1)
 edge_line(x1, y1, x0, y1); edge_line(x0, y1, x0, y0)
 
 # ================================================================ KEY -> MUX CHANNEL
-# Two groups, chosen for short sense lines: the 24 keys right of RIGHT_GROUP_X (columns 10-13)
-# go to the 3 right muxes, the other 52 (columns 1-9 and the thumbs) to the 7 left muxes.
-# Inside a group keys are sorted left to right (then top to bottom) and dealt to the muxes in
-# that order (left muxes take 8, 8, 8, 7, 7, 7, 7: 4 spare channels, tied to GND); channel =
-# order by y inside a mux.  The firmware table (libhmk-analog.json) is generated from this.
-RIGHT_GROUP_X = 162.0
-N_LEFT_MUX = 7
+# Two groups of five muxes, one each side of the core, chosen for short sense lines: the keys left of
+# (and on) the board centre column go to the 5 left muxes, the rest to the 5 right muxes.  Inside a
+# group keys are sorted left to right (then top to bottom) and dealt to the muxes in that order
+# (a group short of 40 leaves its spare channels, tied to GND, on the last muxes); channel = order
+# by y inside a mux.  The firmware table (libhmk-analog.json) is generated from this.
+SPLIT_X = USB_X
 by_x = sorted(range(len(KEYS)), key=lambda i: (KEYS[i]["x"], KEYS[i]["y"]))
-left_keys = [i for i in by_x if KEYS[i]["x"] <= RIGHT_GROUP_X]
-right_keys = [i for i in by_x if KEYS[i]["x"] > RIGHT_GROUP_X]
-assert len(right_keys) == (N_MUX - N_LEFT_MUX) * MUX_CH, len(right_keys)
-sizes = [MUX_CH] * N_LEFT_MUX
-for k in range(N_LEFT_MUX * MUX_CH - len(left_keys)):
-    sizes[N_LEFT_MUX - 1 - k] -= 1
-groups, at = [], 0
-for s in sizes:
-    groups.append(left_keys[at:at + s]); at += s
-groups += [right_keys[k * MUX_CH:(k + 1) * MUX_CH] for k in range(N_MUX - N_LEFT_MUX)]
+left_keys = [i for i in by_x if KEYS[i]["x"] <= SPLIT_X]
+right_keys = [i for i in by_x if KEYS[i]["x"] > SPLIT_X]
+N_RIGHT_MUX = N_MUX - N_LEFT_MUX
+assert len(left_keys) <= N_LEFT_MUX * MUX_CH and len(right_keys) <= N_RIGHT_MUX * MUX_CH
+groups = []
+for keys_, n_mux in ((left_keys, N_LEFT_MUX), (right_keys, N_RIGHT_MUX)):
+    sizes = [MUX_CH] * n_mux
+    for k in range(n_mux * MUX_CH - len(keys_)):
+        sizes[n_mux - 1 - (k % n_mux)] -= 1
+    at = 0
+    for sz in sizes:
+        groups.append(keys_[at:at + sz]); at += sz
 mux_slot = {}                                  # key index -> (mux, channel)
 for g, members in enumerate(groups):
     for ch, i in enumerate(sorted(members, key=lambda i: (KEYS[i]["y"], KEYS[i]["x"]))):
         mux_slot[i] = (g, ch)
 assert len(mux_slot) == 76
+# mux centres in the back strip: mean x of the mux's keys (so each mux sits above its own key columns),
+# kept MUX_MIN_PITCH apart; one row just behind the key area
+MUX_Y = STRIP_FRONT - 5.25                   # SOIC-16 courtyard is 10.5 mm tall, flush with STRIP_FRONT
+_x = [round(2 * sum(KEYS[i]["x"] for i in g) / len(g)) / 2 for g in groups]     # natural x: mean of the keys
+for _m in reversed(range(N_LEFT_MUX)):                                         # left of the core
+    _hi = CORE_X0 - MUX_CAP_DX - 1.1 if _m == N_LEFT_MUX - 1 else _x[_m + 1] - MUX_MIN_PITCH
+    _x[_m] = min(_x[_m], _hi)
+for _m in range(N_LEFT_MUX, N_MUX):                                            # right of the core
+    _lo = CORE_X1 + 3.75 if _m == N_LEFT_MUX else _x[_m - 1] + MUX_MIN_PITCH
+    _x[_m] = max(_x[_m], _lo)
+assert _x[-1] + MUX_CAP_DX + 1.1 <= KA_W + RIM - 1.0, "last mux off the board"
+MUX_POS = [(x_, MUX_Y) for x_ in _x]
+for _m in range(1, len(MUX_POS)):
+    assert MUX_POS[_m][0] - MUX_POS[_m - 1][0] >= MUX_MIN_PITCH, "muxes too close: " + repr(MUX_POS)
 
 # ================================================================ PER-KEY
-SENSOR_SYMBOL = {"1": ("VCC", "power_in"), "2": ("VOUT", "output"), "3": ("GND", "power_in")}
-LED_SYMBOL = {"1": ("K", "passive"), "2": ("A", "passive")}
+SENSOR_SYMBOL = {"1": (SENSOR_PART["supply_pin"], "power_in"), "2": ("OUT", "output"), "3": ("GND", "power_in")}
 for i, key in enumerate(KEYS):
     kid = key["id"]
     n = i + 1
     rot = key["rot"]
     place(switch_placeholder("SW%d" % n, kid), key["x"], key["y"], rot, "F")
     sx, sy = local(key, *SENSOR_OFFSET)
-    u = add(("Package_TO_SOT_SMD", "SOT-23"), "U%d" % n, "TMR2617S-AAC", sx, sy, rot,
+    u = add(("Package_TO_SOT_SMD", "SOT-23"), "U%d" % n, SENSOR_PART["value"], sx, sy, rot,
             SENSOR_SIDE, [], SENSOR_SYMBOL)
     for pad, f in SENSOR_PINS.items():
         conn(u, pad, {"OUT": "RAW_%s" % kid}.get(f, f))
@@ -496,21 +556,10 @@ for i, key in enumerate(KEYS):
     for name, dx in PASSIVE_DX.items():
         row[name] = local(key, SENSOR_OFFSET[0] + dx, SENSOR_OFFSET[1] + PASSIVE_ROW_DY)
     add(C0805, "C%d" % n, "100n", *row["Cdec"], rot + 90, SENSOR_SIDE, [("1", "+3V3A"), ("2", "GND")])
-    add(R0805, "R%d" % n, "2.2k", *row["Rflt"], rot + 90, SENSOR_SIDE,
+    add(R0805, "R%d" % n, RFLT_VALUE, *row["Rflt"], rot + 90, SENSOR_SIDE,
         [("1", "RAW_%s" % kid), ("2", "SENSE_%s" % kid)])
-    add(C0805, "C%d" % (100 + n), "4.7n", *row["Cflt"], rot + 90, SENSOR_SIDE,   # SENSE on the
-        [("1", "GND"), ("2", "SENSE_%s" % kid)])                                 # bottom pad
-    lxw, lyw = local(key, *LED_OFFSET)
-    led = reverse_led("D%d" % n)
-    place(led, lxw, lyw, rot, "B", "D%d" % n, LED_PART, True)
-    register(led, LED_SYMBOL)
-    conn(led, "2", "LEDA_%s" % kid); conn(led, "1", "GND")
-    rx, ry = local(key, SENSOR_OFFSET[0] + LED_R_DX, SENSOR_OFFSET[1] + PASSIVE_ROW_DY)
-    rl = add(R0805, "R%d" % (100 + n), LED_R_VALUE, rx, ry, rot + 90, "B",   # LEDA on the top pad
-             [("1", "LEDA_%s" % kid), ("2", "LED_5V")])                     # (toward the LED)
-    if not LED_POPULATED:
-        for f_ in (led, rl):
-            f_.SetDNP(True); f_.SetExcludedFromBOM(True)
+    add(C0805, "C%d" % (100 + n), CFLT_VALUE, *row["Cflt"], rot + 90, SENSOR_SIDE,   # SENSE on the
+        [("1", "GND"), ("2", "SENSE_%s" % kid)])                                     # bottom pad
 
 # ================================================================ MUXES
 MUX_SYMBOL = {pad: (f, {"VCC": "power_in", "GND": "power_in", "A": "input", "B": "input",
@@ -533,7 +582,8 @@ for m, (mx, my) in enumerate(MUX_POS):
             conn(fp, pad, "GND")
         elif f == "VCC":
             conn(fp, pad, "+3V3A")
-    add(C0805, "C%d" % (201 + m), "100n", mx, my + MUX_CAP_DY, 0, "B", [("1", "+3V3A"), ("2", "GND")])
+    cap_dx = MUX_CAP_DX                                           # beside the mux (vertical 0805)
+    add(C0805, "C%d" % (201 + m), "100n", mx + cap_dx, my, 90, "B", [("1", "+3V3A"), ("2", "GND")])
 
 # ================================================================ MCU
 MCU_SYMBOL = {}
@@ -548,7 +598,8 @@ for pad, name in MCU_PIN_NAMES.items():
     else:
         t = "bidirectional"
     MCU_SYMBOL[pad] = (name, t)
-MCU_ROT = 0     # on the bottom this puts pins 33-48 (USB HS) on the +x side, facing J1
+
+
 def extend_toes(fp, extra):
     """Lengthen every QFP pad outward by `extra` mm (hand soldering) and redraw the courtyard.
     Works in footprint-local coordinates, before placement."""
@@ -582,49 +633,46 @@ def mcu_footprint():
 mcu = mcu_footprint()
 place(mcu, *MCU_POS, MCU_ROT, "B", "U300", MCU_PART, True)
 register(mcu, MCU_SYMBOL)
-assert pad_xy(mcu, "35")[0] > MCU_POS[0] + 5 and pad_xy(mcu, "5")[0] < MCU_POS[0] - 5
+# MCU_ROT 180 on the bottom puts pins 33-48 (USB HS) on the west side, facing the USB-C connector
+assert pad_xy(mcu, "35")[0] < MCU_POS[0] - 5 and pad_xy(mcu, "5")[0] > MCU_POS[0] + 5
 for pad, (_, n_) in sorted(MCU_PINS.items(), key=lambda kv: int(kv[0])):
     conn(mcu, pad, n_)
 
-
-for ref, val, lib_fp, pn, x, y, r in MCU_SUPPORT:
-    add(lib_fp, ref, val, x, y, r, "B", pn)
-add(("Crystal", "Crystal_SMD_3225-4Pin_3.2x2.5mm"), "Y1", HEXT_FREQ, *XTAL_POS, "B",
+for ref, val, lib_fp, pn, dx, dy, r in MCU_SUPPORT:
+    add(lib_fp, ref, val, MCU_POS[0] + dx, MCU_POS[1] + dy, r, "B", pn)
+add(("Crystal", "Crystal_SMD_3225-4Pin_3.2x2.5mm"), "Y1", HEXT_FREQ,
+    MCU_POS[0] + XTAL_REL[0], MCU_POS[1] + XTAL_REL[1], XTAL_REL[2], "B",
     [("3", "HEXT_IN"), ("1", "HEXT_OUT"), ("2", "GND"), ("4", "GND")])
 for k, n_ in enumerate(("HEXT_IN", "HEXT_OUT")):
-    add(C0603, "C%d" % (327 + k), XTAL_CAP, *XTAL_CAP_POS[k], "B", [("1", n_), ("2", "GND")])
+    dx, dy, r = XTAL_CAP_REL[k]
+    add(C0603, "C%d" % (327 + k), XTAL_CAP, MCU_POS[0] + dx, MCU_POS[1] + dy, r, "B", [("1", n_), ("2", "GND")])
 
-# ================================================================ POWER + LED SUPPLY (bottom side)
-LDO_SYMBOL = {"1": ("VIN", "power_in"), "2": ("VSS", "power_in"), "3": ("CE", "input"),
-              "4": ("NC", "no_connect"), "5": ("VOUT", "power_out")}
-for ref, val, lib_fp, x, y, r, pn in POWER_PARTS + LED_SUPPLY_PARTS:
-    fp = add(lib_fp, ref, val, x, y, r, "B", pn, LDO_SYMBOL if ref == "U301" else
-             {"1": ("G", "passive"), "2": ("S", "passive"), "3": ("D", "passive")} if ref == "Q1" else None)
-    if not LED_POPULATED and ref in ("Q1", "R400", "C400"):
-        fp.SetDNP(True); fp.SetExcludedFromBOM(True)
+# ================================================================ POWER (bottom side, back strip)
+LDO_SYMBOL = {"1": ("IN", "power_in"), "2": ("GND", "power_in"), "3": ("EN", "input"),
+              "4": ("NC", "no_connect"), "5": ("OUT", "power_out")}
+for ref, val, lib_fp, dx, dy, r, pn in POWER_PARTS:
+    add(lib_fp, ref, val, USB_X + dx, BY + dy, r, "B", pn, LDO_SYMBOL if ref == "U301" else None)
 
-# ================================================================ USB-C (right edge, bottom side)
+# ================================================================ USB-C (back edge, bottom side)
 J1_SYMBOL = {p: (n_, "passive") for p, n_ in (
     ("A1", "GND"), ("A12", "GND"), ("B1", "GND"), ("B12", "GND"), ("SH", "SHIELD"),
     ("A4", "VBUS"), ("A9", "VBUS"), ("B4", "VBUS"), ("B9", "VBUS"), ("A5", "CC1"), ("B5", "CC2"),
     ("A6", "D+"), ("B6", "D+"), ("A7", "D-"), ("B7", "D-"), ("A8", "SBU1"), ("B8", "SBU2"))}
-# orientation: the receptacle body runs toward +y in the footprint; turn it so the mouth faces
-# the right board edge, then slide it so the footprint's "PCB Edge" fab line (6.1 mm in front of
-# the A pin row) sits on the board edge: the shell overhangs the edge by about 2.5 mm.
-BOARD_RIGHT = BOARD_W - (KX0 - BX0)               # key-area x of the right board edge
-usb = add(USB_FOOTPRINT, "J1", "USB4085-GF-A", 220.0, USB_CENTER_Y, 0, "B", [], J1_SYMBOL)
+# orientation: the receptacle body runs toward +y in the footprint; turn it so the mouth faces the
+# back edge (-y), centre it on USB_X, then slide it so the footprint's "PCB Edge" fab line (6.1 mm in
+# front of the A pin row) sits on the back board edge: the shell overhangs the edge by about 2.5 mm.
+usb = add(USB_FOOTPRINT, "J1", "USB4085-GF-A", USB_X, BY + 10.0, 0, "B", [], J1_SYMBOL)
 for rot in (0, 90, 180, 270):
     usb.SetOrientationDegrees(-rot)
     bb = usb.GetCourtyard(pcbnew.B_CrtYd).BBox()
     a0, a12 = usb.FindPadByNumber("A1").GetPosition(), usb.FindPadByNumber("A12").GetPosition()
-    if abs(a0.x - a12.x) < mm(0.01) and bb.GetRight() - a0.x > a0.x - bb.GetLeft():
-        break                      # pin rows vertical, body toward +x
-bb = usb.GetCourtyard(pcbnew.B_CrtYd).BBox()
-a1 = usb.FindPadByNumber("A1").GetPosition()
-usb.Move(VECTOR2I(mm(KX0 + BOARD_RIGHT - USB_EDGE_FROM_A_ROW) - a1.x,
-                  mm(KY0 + USB_CENTER_Y) - bb.GetCenter().y))
-for pad in ("A4", "A9", "B4", "B9"):
-    conn(usb, pad, "VBUS")
+    if abs(a0.y - a12.y) < mm(0.01) and a0.y - bb.GetTop() > bb.GetBottom() - a0.y:
+        break                      # pin rows horizontal, body toward -y (the back edge)
+a0, a12 = usb.FindPadByNumber("A1").GetPosition(), usb.FindPadByNumber("A12").GetPosition()
+assert abs(a0.y - a12.y) < mm(0.01), "USB-C orientation search failed"
+usb.Move(VECTOR2I(mm(KX0 + USB_X) - (a0.x + a12.x) // 2,
+                  mm(KY0 + BY + USB_EDGE_FROM_A_ROW) - a0.y))
+conn(usb, "A4", "VBUS_RAW"); conn(usb, "A9", "VBUS_RAW"); conn(usb, "B4", "VBUS_RAW"); conn(usb, "B9", "VBUS_RAW")
 for pad in ("A1", "A12", "B1", "B12", "SH"):
     conn(usb, pad, "GND")
 for pad in ("A6", "B6"):
@@ -632,87 +680,184 @@ for pad in ("A6", "B6"):
 for pad in ("A7", "B7"):
     conn(usb, pad, "USB_DM")
 conn(usb, "A5", "CC1"); conn(usb, "B5", "CC2")
-for ref, val, lib_fp, x, y, r, pn in USB_SUPPORT:
-    add(lib_fp, ref, val, x, y, r, "B", pn)
+for ref, val, lib_fp, dx, dy, r, pn in USB_SUPPORT:
+    add(lib_fp, ref, val, USB_X + dx, BY + dy, r, "B", pn)
 
-# ================================================================ DEBUG / BOOT / TEST PADS
-swd = add(("Connector_PinHeader_1.27mm", "PinHeader_2x05_P1.27mm_Vertical_SMD"), "J2",
-          "SWD (Cortex 10-pin)", SWD_POS[0], SWD_POS[1], SWD_POS[2], "B", list(SWD_PINS.items()))
-add(("Button_Switch_SMD", "SW_Push_1P1T_XKB_TS-1187A"), "SW100", "BOOT0", BOOT_POS[0], BOOT_POS[1],
-    BOOT_POS[2], "B", [("1", "BOOT0"), ("2", "+3V3")])
-for ref, n_, x, y in TEST_PADS:
+# ================================================================ FLASHING / DEBUG / TEST PADS
+# No buttons.  (1) SWD pad row, unpopulated; (2) BOOT0 and NRST two-pad bridges; (3) test pads.
+swd = add(("Connector_PinHeader_1.27mm", "PinHeader_1x05_P1.27mm_Vertical"), "J2",
+          "SWD pads 1x5 (SWDIO SWCLK NRST 3V3 GND)", USB_X + SWD_POS[0], BY + SWD_POS[1], 90, "B",
+          list(SWD_PINS.items()))
+swd.SetDNP(True)                                  # pads only: nothing is soldered in by default
+
+
+def pad_pair(ref):
+    """Two round SMD pads 2.54 mm apart (bridge them with tweezers or a jumper)."""
+    fp = pcbnew.FOOTPRINT(board)
+    fp.SetFPID(pcbnew.LIB_ID("steno_fp", "PadPair_P2.54mm"))
+    fp.SetReference(ref)
+    for num, sx in (("1", -1), ("2", 1)):
+        pad = pcbnew.PAD(fp)
+        pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+        pad.SetShape(pcbnew.PAD_SHAPE_CIRCLE)
+        pad.SetSize(VECTOR2I(mm(1.8), mm(1.8)))
+        pad.SetLayerSet(pcbnew.PAD.SMDMask())
+        pad.SetPosition(VECTOR2I(mm(sx * 1.27), 0))
+        pad.SetNumber(num)
+        fp.Add(pad)
+    cy = pcbnew.PCB_SHAPE(fp)
+    cy.SetShape(pcbnew.SHAPE_T_RECT)
+    cy.SetStart(VECTOR2I(mm(-2.4), mm(-1.2))); cy.SetEnd(VECTOR2I(mm(2.4), mm(1.2)))
+    cy.SetLayer(pcbnew.F_CrtYd); cy.SetWidth(mm(0.05))
+    fp.Add(cy)
+    return fp
+
+
+for ref, val, dx, dy, n1, n2 in PAD_PAIRS:
+    fp = pad_pair(ref)
+    place(fp, USB_X + dx, BY + dy, 0, "B", ref, val, False)
+    fp.Reference().SetVisible(False)
+    fp.Value().SetPosition(P(USB_X + dx + 8.2, BY + dy))           # label to the right of the pads, off the copper
+    register(fp)
+    conn(fp, "1", n1); conn(fp, "2", n2)
+
+
+def test_pad(ref, n_, x, y):
     add(("TestPoint", "TestPoint_Pad_D1.0mm"), ref, n_, x, y, 0, "B", [("1", n_)])
+
+
+tp_n = 0
+for n_, dx, dy in TEST_PADS:
+    tp_n += 1
+    test_pad("TP%d" % tp_n, n_, USB_X + dx, BY + dy)
+# USB D-/D+ (sit ON the pair path between the ESD part and the MCU, no stubs: route the pair through
+# the pads) and the full-speed / UART pads beside MCU pins 42-45 (west side)
+for n_, x, y in (("USB_DM", USB_X + 8.5, BY + 11.0), ("USB_DP", USB_X + 11.0, BY + 11.0),
+                 ("USB_FS_DM", MCU_POS[0] - 12.0, MCU_POS[1] - 4.2), ("USB_FS_DP", MCU_POS[0] - 12.0, MCU_POS[1] - 1.9),
+                 ("UART_TX", MCU_POS[0] - 14.4, MCU_POS[1] - 4.2), ("UART_RX", MCU_POS[0] - 14.4, MCU_POS[1] - 1.9)):
+    tp_n += 1
+    test_pad("TP%d" % tp_n, n_, x, y)
 
 # ================================================================ STANDOFF HOLES
 def standoff(ref):
-    """M2.5 standoff hole: NPTH + 2 mm radius courtyard on both sides"""
+    """M2 standoff hole: NPTH + bottom courtyard (radius = hole + 0.5 mm)"""
     fp = pcbnew.FOOTPRINT(board)
-    fp.SetFPID(pcbnew.LIB_ID("steno_fp", "Standoff_M2.5"))
-    fp.SetReference(ref); fp.SetValue("standoff M2.5 (size TBD)")
+    fp.SetFPID(pcbnew.LIB_ID("steno_fp", "Standoff_M2"))
+    fp.SetReference(ref); fp.SetValue("standoff M2")
     fp.Reference().SetVisible(False); fp.Value().SetVisible(False)
     pad = pcbnew.PAD(fp)
     pad.SetAttribute(pcbnew.PAD_ATTRIB_NPTH); pad.SetShape(pcbnew.PAD_SHAPE_CIRCLE)
     d = mm(STANDOFF_DRILL)
     pad.SetSize(VECTOR2I(d, d)); pad.SetDrillSize(VECTOR2I(d, d))
     fp.Add(pad)
-    for layer in (pcbnew.F_CrtYd, pcbnew.B_CrtYd):
-        c = pcbnew.PCB_SHAPE(fp)
-        c.SetShape(pcbnew.SHAPE_T_CIRCLE)
-        c.SetCenter(VECTOR2I(0, 0)); c.SetEnd(VECTOR2I(mm(2.0), 0))
-        c.SetLayer(layer); c.SetWidth(mm(0.05))
-        fp.Add(c)
+    # courtyard on the bottom only: the holes sit in the 4 mm webs between key openings, where the
+    # top-side switch placeholders' 17 mm courtyards (1 mm apart) would always overlap a top circle
+    c = pcbnew.PCB_SHAPE(fp)
+    c.SetShape(pcbnew.SHAPE_T_CIRCLE)
+    c.SetCenter(VECTOR2I(0, 0)); c.SetEnd(VECTOR2I(mm(STANDOFF_DRILL / 2 + 0.5), 0))
+    c.SetLayer(pcbnew.B_CrtYd); c.SetWidth(mm(0.05))
+    fp.Add(c)
     return fp
 
 
 for i, (hx, hy) in enumerate(STANDOFFS):
     place(standoff("H%d" % (i + 1)), hx, hy, 0, "F")
 
-# ================================================================ PLANES
-# In1.Cu and In2.Cu: solid GND over the whole board, so every trace on either outer layer
-# (sense lines, mux outputs, select bus, USB pair) has an unbroken GND plane right under it
-# (0.21 mm prepreg) and no trace ever crosses a plane split.
-# F.Cu (the top carries only the switches): +3V3A pour (sensors, muxes; VDDA by trace), with
-# In1 GND under it as plane capacitance; kept out of the MCU / USB corner and off the left rim
-# (LED_5V spine, tools/route.py).  The routed sense lines on F.Cu run vertically through it, so
-# the pour stays one comb joined along the top of the board.  LED_5V (DNP) is routed as traces.
-# Before routing nothing reaches the pours, so island removal is off in the generator;
-# tools/route.py switches it on after routing.
-RIM = 0.5
-KA_W, KA_H = layout["keyArea"]["width"], layout["keyArea"]["height"]
-EDGE = (-(KX0 - BX0) + RIM, -(KY0 - BY0) + RIM,
-        BOARD_W - (KX0 - BX0) - RIM, BOARD_H - (KY0 - BY0) - RIM)       # key-area coords
-BAND_Y0 = 104.0                          # top of the bottom band
-USB_GND_X0 = 191.0                       # MCU / USB corner: no +3V3A pour on F.Cu here
-F_POUR_X0 = -1.2                         # F.Cu pour starts right of the LED_5V spine
+# ================================================================ PLANES, RIM
+# 2 layers: F.Cu = solid GND pour (the top carries only the switches), B.Cu = everything else plus a GND
+#   pour in the back strip (coplanar ground around the USB pair).  Ground reaches the bottom parts
+#   through vias into the top pour.
+# 4 layers: In1.Cu and In2.Cu solid GND over the whole board, so every outer-layer trace has an
+#   unbroken GND plane right under it; F.Cu = GND in the strip and a +3V3A pour over the key area.
+# Ground rim: a 1.5 mm GND ring on the outer copper at the board edge (not around the USB-C mouth on
+# the bottom), stitched to the other GND layers every 5 mm.
+# Before routing nothing reaches the pours, so island removal is off in the generator; tools/route.py
+# switches it on after routing.
+PLANE_INSET = 0.5                        # plane copper stops this far from the board edge
+RIM_INSET, RIM_W, RIM_VIA_PITCH = 0.5, 0.8, 5.0
+USB_NOTCH = 7.0                          # no bottom rim within this distance of USB_X on the back edge
+BL, BR, BT, BB = -RIM, KA_W + RIM, BY, KA_H + RIM          # board edges, key-area coords
 
 
-def zone(layer, netname, pts, priority=0):
+def zone(layer, netname, pts, priority=0, hole=None, clearance=0.3, full=False):
     z = pcbnew.ZONE(board)
     z.SetLayer(layer)
     z.SetNet(net(netname))
     z.SetAssignedPriority(priority)
-    z.SetLocalClearance(mm(0.3))
+    z.SetLocalClearance(mm(clearance))
     z.SetMinThickness(mm(0.2))
-    z.SetPadConnection(pcbnew.ZONE_CONNECTION_THERMAL)
+    z.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL if full else pcbnew.ZONE_CONNECTION_THERMAL)
+    z.SetThermalReliefGap(mm(0.25)); z.SetThermalReliefSpokeWidth(mm(0.3))     # fits spokes between close parts
     z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_NEVER)
     ol = z.Outline()
     ol.NewOutline()
     for x, y in pts:
         p = P(x, y)
         ol.Append(p.x, p.y)
+    if hole:
+        ol.NewHole(0)
+        for x, y in hole:
+            p = P(x, y)
+            ol.Append(p.x, p.y, 0, 0)
     board.Add(z)
     return z
 
 
-ex0, ey0, ex1, ey1 = EDGE
-full = [(ex0, ey0), (ex1, ey0), (ex1, ey1), (ex0, ey1)]
+def rect(inset):
+    return [(BL + inset, BT + inset), (BR - inset, BT + inset), (BR - inset, BB - inset), (BL + inset, BB - inset)]
+
+
+def rim_ring(notch):
+    a, b = RIM_INSET, RIM_INSET + RIM_W
+    if not notch:
+        return None
+    xl, xr = USB_X - USB_NOTCH, USB_X + USB_NOTCH
+    return [(xr, BT + a), (BR - a, BT + a), (BR - a, BB - a), (BL + a, BB - a), (BL + a, BT + a), (xl, BT + a),
+            (xl, BT + b), (BL + b, BT + b), (BL + b, BB - b), (BR - b, BB - b), (BR - b, BT + b), (xr, BT + b)]
+
+
+STRIP_BOTTOM_GND = BT + RIM_INSET                 # the back-strip GND pour spans y in [BT + inset, STRIP_FRONT + 1]
+full = rect(PLANE_INSET)
 if COPPER_LAYERS == 4:
     zone(pcbnew.In1_Cu, "GND", full)
     zone(pcbnew.In2_Cu, "GND", full)
-    zone(pcbnew.F_Cu, "+3V3A", [(F_POUR_X0, ey0), (ex1, ey0), (ex1, BAND_Y0), (USB_GND_X0, BAND_Y0),
-                                (USB_GND_X0, ey1), (F_POUR_X0, ey1)])
-else:                                    # 2-layer experiment: the empty top becomes a GND pour
-    zone(pcbnew.F_Cu, "GND", full)
+    zone(pcbnew.F_Cu, "GND", rect(RIM_INSET), 0, full=True)           # GND everywhere on top ...
+    p0 = BL + RIM_INSET + RIM_W + 0.4                                    # ... except the +3V3A comb over the
+    p1 = BR - RIM_INSET - RIM_W - 0.4                                    # key area and the mux rows
+    y_top = MUX_Y - 5.25 - 1.0                                           # behind the mux row
+    zone(pcbnew.F_Cu, "+3V3A", [(p0, y_top), (p1, y_top), (p1, BB - RIM_INSET - RIM_W - 0.4),
+                                (p0, BB - RIM_INSET - RIM_W - 0.4)], 1)
+else:
+    zone(pcbnew.F_Cu, "GND", rect(RIM_INSET), 0)                       # the single top plane: solid GND
+    # B.Cu: GND pour over the whole back strip (coplanar ground either side of the USB pair) joined to
+    # a 1.5 mm rim ring down both sides and along the front (a pour with a hole = the key-area interior)
+    ys = STRIP_FRONT + 0.5
+    hole = [(BL + RIM_INSET + RIM_W, ys), (BR - RIM_INSET - RIM_W, ys),
+            (BR - RIM_INSET - RIM_W, BB - RIM_INSET - RIM_W), (BL + RIM_INSET + RIM_W, BB - RIM_INSET - RIM_W)]
+    zone(pcbnew.B_Cu, "GND", rect(RIM_INSET), 0, hole, clearance=USB_CPW_GAP)   # pour-to-pair gap = the CPW gap
+if COPPER_LAYERS == 4:
+    zone(pcbnew.B_Cu, "GND", rim_ring(True), 0, full=True)   # rim only (the pair runs over In2)
+
+# stitching vias along the rim centre line: F.Cu / B.Cu rim <-> inner GND planes
+rim_c = RIM_INSET + RIM_W / 2
+pts = []
+for x in [BL + rim_c + k * RIM_VIA_PITCH for k in range(int((BR - BL - 2 * rim_c) / RIM_VIA_PITCH) + 1)]:
+    pts.append((x, BB - rim_c))
+    if abs(x - USB_X) > USB_NOTCH + 1.0:
+        pts.append((x, BT + rim_c))
+for y in [BT + rim_c + k * RIM_VIA_PITCH for k in range(1, int((BB - BT - 2 * rim_c) / RIM_VIA_PITCH))]:
+    pts.append((BL + rim_c, y)); pts.append((BR - rim_c, y))
+_cys = [f.GetCourtyard(layer) for f in board.GetFootprints() for layer in (pcbnew.F_CrtYd, pcbnew.B_CrtYd)
+        if not f.GetReference().startswith(("SW", "H")) and f.GetCourtyard(layer).OutlineCount()]
+pts = [(x, y) for x, y in pts if not any(c.Collide(P(x, y), mm(0.9)) for c in _cys)]   # no rim via next to a part
+for x, y in pts:
+    v = pcbnew.PCB_VIA(board)
+    v.SetPosition(P(x, y))
+    v.SetViaType(pcbnew.VIATYPE_THROUGH)
+    v.SetWidth(mm(0.6)); v.SetDrill(mm(0.3))
+    v.SetNet(net("GND"))
+    board.Add(v)
+RIM_VIAS = len(pts)
 filler = pcbnew.ZONE_FILLER(board)
 filler.Fill(board.Zones())
 
@@ -723,24 +868,24 @@ ds.SetBoardThickness(mm(BOARD_THICKNESS))
 pcb_path = os.path.join(OUT, "steno.kicad_pcb")
 board.Save(pcb_path)
 
-# Stackup (with black mask) is patched as text: python pcbnew cannot edit the stackup list.
+# Stackup (mask colour, surface finish) is patched as text: python pcbnew cannot edit the stackup list.
 assert abs(sum(t for _, _, t, _, _ in STACKUP) + 2 * MASK_THICKNESS - BOARD_THICKNESS) < 0.1
 layers = ['(layer "F.SilkS" (type "Top Silk Screen") (color "White"))',
           '(layer "F.Paste" (type "Top Solder Paste"))',
-          '(layer "F.Mask" (type "Top Solder Mask") (color "Black") (thickness %g) (epsilon_r %g))'
-          % (MASK_THICKNESS, MASK_ER)]
+          '(layer "F.Mask" (type "Top Solder Mask") (color "%s") (thickness %g) (epsilon_r %g))'
+          % (MASK_COLOUR, MASK_THICKNESS, MASK_ER)]
 for name, typ, t, mat, er in STACKUP:
     if typ == "copper":
         layers.append('(layer "%s" (type "copper") (thickness %g))' % (name, t))
     else:
         layers.append('(layer "%s" (type "%s") (thickness %g) (material "%s") (epsilon_r %g) '
                       '(loss_tangent 0.02))' % (name, typ, t, mat, er))
-layers += ['(layer "B.Mask" (type "Bottom Solder Mask") (color "Black") (thickness %g) (epsilon_r %g))'
-           % (MASK_THICKNESS, MASK_ER),
+layers += ['(layer "B.Mask" (type "Bottom Solder Mask") (color "%s") (thickness %g) (epsilon_r %g))'
+           % (MASK_COLOUR, MASK_THICKNESS, MASK_ER),
            '(layer "B.Paste" (type "Bottom Solder Paste"))',
            '(layer "B.SilkS" (type "Bottom Silk Screen") (color "White"))']
 stackup = ("(stackup " + " ".join(layers) +
-           ' (copper_finish "ENIG") (dielectric_constraints no))')
+           ' (copper_finish "%s") (dielectric_constraints no))' % SURFACE_FINISH)
 txt = open(pcb_path).read()
 if "(stackup" in txt:
     txt = re.sub(r"\(stackup.*?\n\t\t\)\n", stackup + "\n", txt, count=1, flags=re.S)
@@ -748,36 +893,32 @@ else:
     txt = txt.replace("(setup", "(setup\n\t\t" + stackup, 1)
 open(pcb_path, "w").write(txt)
 
-# Custom DRC rule: the reverse-mount LED pads sit right at the edge of the switch's LED window
-# by design (Lite-On pad suggestion), so pad-to-hole and pad-to-edge clearance is waived there.
+# Custom DRC rules: none needed; an empty rules file keeps
+# the project layout stable.
 with open(os.path.join(OUT, "steno.kicad_dru"), "w") as f:
-    f.write('(version 1)\n'
-            '(rule "reverse-mount LED pads at the LED window"\n'
-            '  (condition "A.memberOfFootprint(\'D*\') || B.memberOfFootprint(\'D*\')")\n'
-            '  (constraint hole_clearance (min 0mm))\n'
-            '  (constraint edge_clearance (min 0mm)))\n')
+    f.write('(version 1)\n')
 
 # Hand-assembly BOM: one line per (value, footprint), DNP parts listed separately.
 with open(os.path.join(OUT, "bom.csv"), "w") as f:
-    f.write("qty,value,footprint,supplier_pn,populate,refs\n")
+    f.write("qty,value,footprint,supplier_pn,populate,refs,note\n")
     groups = {}
     for fp in board.GetFootprints():
         ref = fp.GetReference()
-        if ref.startswith(("SW", "H", "TP")) and fp.GetFPID().GetLibNickname() in ("steno_fp", "TestPoint"):
-            continue                       # switches, holes and bare test pads are not parts
+        if ref.startswith(("SW", "H", "TP", "PP")) and fp.GetFPID().GetLibNickname() in ("steno_fp", "TestPoint"):
+            continue                       # switches, holes, test pads and pad pairs are not parts
         key = (fp.GetValue(), str(fp.GetFPID().GetLibItemName()), not fp.IsDNP())
         groups.setdefault(key, []).append(ref)
     for (val, fpn, pop), refs in sorted(groups.items(), key=lambda kv: (not kv[0][2], kv[0][1], kv[0][0])):
         refs.sort(key=schematic.natural)
-        f.write('%d,"%s",%s,"%s",%s,"%s"\n' % (len(refs), val, fpn, LCSC.get((val, fpn), "?"),
-                                              "yes" if pop else "DNP", " ".join(refs)))
+        f.write('%d,"%s",%s,"%s",%s,"%s","%s"\n' % (len(refs), val, fpn, LCSC.get((val, fpn), "?"),
+                                                   "yes" if pop else "DNP", " ".join(refs),
+                                                   BOM_NOTES.get((val, fpn), "").replace('"', "'")))
 
-# Project libraries: the generated footprints (switch placeholder with LED window, reverse-mount
-# LED, standoff, hand-solder LQFP-64) saved into steno_fp.pretty, plus lib tables for them and the symbols.
+# Project libraries: the generated footprints (switch placeholder, standoff, pad pair, hand-solder LQFP-64) saved into steno_fp.pretty, plus lib tables for them and the symbols.
 lib_dir = os.path.join(OUT, "steno_fp.pretty")
 os.makedirs(lib_dir, exist_ok=True)
 sexp_io = pcbnew.PCB_IO_MGR.FindPlugin(pcbnew.PCB_IO_MGR.KICAD_SEXP)
-for fp in (switch_placeholder("REF**", "lib"), reverse_led("REF**"), standoff("REF**"), mcu_footprint()):
+for fp in (switch_placeholder("REF**", "lib"), standoff("REF**"), pad_pair("REF**"), mcu_footprint()):
     fp.SetValue(str(fp.GetFPID().GetLibItemName()))
     sexp_io.FootprintSave(lib_dir, fp)
 with open(os.path.join(OUT, "fp-lib-table"), "w") as f:
@@ -797,14 +938,17 @@ pro = {
             {"name": "USB_HS", "clearance": 0.15, "track_width": USB_PAIR_WIDTH, "via_diameter": 0.6,
              "via_drill": 0.3, "diff_pair_width": USB_PAIR_WIDTH, "diff_pair_gap": USB_PAIR_GAP,
              "priority": 0},
-            {"name": "Power", "clearance": 0.15, "track_width": 0.4, "via_diameter": 0.6,
+            # +3V3A trunk: wide (0.8 mm = 0.9 mohm/mm at 1 oz) so 76 sensors x 0.7 mA drop only a few mV
+            {"name": "Analog_3V3A", "clearance": 0.2, "track_width": 0.8, "via_diameter": 0.6,
              "via_drill": 0.3, "diff_pair_width": 0.2, "diff_pair_gap": 0.15, "priority": 1},
+            {"name": "Power", "clearance": 0.15, "track_width": 0.4, "via_diameter": 0.6,
+             "via_drill": 0.3, "diff_pair_width": 0.2, "diff_pair_gap": 0.15, "priority": 2},
         ],
         "meta": {"version": 4},
         "netclass_patterns": [{"netclass": "USB_HS", "pattern": "USB_D*"},
-                              {"netclass": "Power", "pattern": "VBUS"},
-                              {"netclass": "Power", "pattern": "+3V3*"},
-                              {"netclass": "Power", "pattern": "LED_5V"}],
+                              {"netclass": "Analog_3V3A", "pattern": "+3V3A"},
+                              {"netclass": "Power", "pattern": "VBUS*"},
+                              {"netclass": "Power", "pattern": "+3V3*"}],
     },
 }
 json.dump(pro, open(os.path.join(OUT, "steno.kicad_pro"), "w"), indent=2)
@@ -819,10 +963,11 @@ with open(os.path.join(OUT, "netlist.md"), "w") as f:
     f.write("# Netlist (generated by tools/generate.py)\n\n"
             "The schematic `steno.kicad_sch` is generated from the same data (tools/schematic.py). "
             "Pin facts and their sources are in generate.py comments and BUILD-REPORT.md.\n\n")
-    f.write("Per-key sensor nets: `RAW_<id>` (sensor VOUT) -> 2.2k -> `SENSE_<id>` (4.7n to GND) -> mux input.\n\n")
-    f.write("LEDs: VBUS -> P-FET Q1 (gate `LED_GATE` = AT32 PB8 open-drain PWM, pulled to VBUS by R400) -> "
-            "`LED_5V` -> 0402 R per key -> `LEDA_<id>` -> LED anode (D<n> pad 2), cathode to GND. "
-            "LED_POPULATED=%s.\n\n" % LED_POPULATED)
+    f.write("Per-key sensor nets: `RAW_<id>` (sensor OUT, %s) -> %s -> `SENSE_<id>` (%s C0G to GND) -> mux input.\n\n"
+            % (SENSOR_PART["value"], RFLT_VALUE, CFLT_VALUE))
+    f.write("Board: %d copper layers, %.1f mm, %s, %s mask; USB pair %.2f / %.2f mm%s -> %.1f ohm differential.\n\n"
+            % (COPPER_LAYERS, BOARD_THICKNESS, SURFACE_FINISH, MASK_COLOUR, USB_PAIR_WIDTH, USB_PAIR_GAP,
+               (", ground pours %.2f mm either side (coplanar)" % USB_CPW_GAP) if USB_CPW_GAP else "", USB_PAIR_ZDIFF))
     f.write("## Key -> mux channel (libhmk matrix)\n\n"
             "`kicad/libhmk-analog.json` is the `analog.mux` block for libhmk's keyboard.json "
             "(matrix is [mux input][select state], value = key number, 0 = spare channel tied to GND).\n\n"
@@ -838,5 +983,6 @@ with open(os.path.join(OUT, "netlist.md"), "w") as f:
         f.write("| %s | %s |\n" % (n_, ", ".join(pins_)))
 
 schematic.write(os.path.join(OUT, "steno.kicad_sch"), parts,
-                title="steno-board 76-key analog keyboard", power_flags=["VBUS", "GND", "+3V3A"])
-print("wrote", pcb_path, "keys", len(KEYS), "nets", len(nets), "parts", len(parts), "mcu rot", MCU_ROT)
+                title="steno-board 76-key analog keyboard", power_flags=["VBUS_RAW", "VBUS", "GND", "+3V3A"])
+print("wrote", pcb_path, "layers", COPPER_LAYERS, "%.1f mm" % BOARD_THICKNESS, "board %.1f x %.1f" % (BOARD_W, BOARD_H), "keys", len(KEYS),
+      "nets", len(nets), "parts", len(parts), "rim vias", RIM_VIAS, "usb pair w %.2f s %.2f z %.1f" % (USB_PAIR_WIDTH, USB_PAIR_GAP, USB_PAIR_ZDIFF))

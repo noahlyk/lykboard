@@ -1,3 +1,5 @@
+> **Historical record (phase 4 note):** written before the decisions to use a linear Hall sensor (SC4702SO, no TMR), to drop the LEDs, to use 2 copper layers and to move all electronics into a back strip. Findings about the TMR2617, the LEDs, 4 layers and old positions are superseded; see `BUILD-REPORT.md` and `HANDOFF.md`.
+
 # Linear Hall sensor alternatives for the TMR2617S-AAC SOT-23-3 footprint
 
 **Answer: Semiment SC4702SO-N-TR (LCSC C52993621)** is a drop-in with pins 1 VDD, 2 OUT, 3 GND. It gives 20 mV/mT at 3.3 V with a ±72.5 mT linear range, draws 0.7 mA, and costs $0.14 at 100 pcs with 2106 in stock. The fit at 68 mT is tight; see below.

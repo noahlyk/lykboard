@@ -98,8 +98,20 @@ def local(key, lx, ly):
 
 
 board = pcbnew.LoadBoard(PCB)
+_edge = board.GetBoardEdgesBoundingBox()
+_rim = mm(2.2)                            # generate.py's GND rim stitching vias (RIM_INSET + RIM_W / 2) stay
+
+
+def _rim_via(t):
+    if t.Type() != pcbnew.PCB_VIA_T:
+        return False
+    p = t.GetPosition()
+    return min(p.x - _edge.GetLeft(), _edge.GetRight() - p.x, p.y - _edge.GetTop(), _edge.GetBottom() - p.y) < _rim
+
+
 for t in list(board.GetTracks()):         # start from an unrouted board every time
-    board.Delete(t)
+    if not _rim_via(t):
+        board.Delete(t)
 FP = {f.GetReference(): f for f in board.GetFootprints()}
 FCU, BCU = pcbnew.F_Cu, pcbnew.B_Cu
 t_start = time.time()
