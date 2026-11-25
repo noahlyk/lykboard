@@ -38,6 +38,17 @@ PASSIVE_DX = {"Cdec": -3.2, "Rflt": 0.0, "Cflt": 3.2}
 # pinout is UNVERIFIED (datasheet not read).
 SENSOR_PINS = {"1": "+3V3A", "2": "GND", "3": "OUT"}
 
+# --- Phase 1b: simple per-key LEDs (one white 0603, all identical, all driven together).
+LED_POPULATED = True             # False => every LED + LED resistor is marked DNP / excluded from BOM
+# PLACEHOLDER: LED centre, key-local (x right, y down, rotates with the key), north of the
+# switch centre. TODO: the real Gateron switch LED window position is NOT known.
+LED_OFFSET = (0.0, -6.0)
+LED_SLOT_HALF_W = 1.7            # courtyard notch half-width around the LED (mm)
+LED_SLOT_BELOW = 0.9             # notch extends this far below the LED centre
+LED_R_VALUE = "2.2k"             # from LED_5V; white LED Vf ~3.0 V (UNVERIFIED) -> ~0.9 mA
+LED_R_DX = 6.4                   # LED resistor, bottom side, key-local dx from sensor (far from sensor cluster)
+# LED pin map for KiCad LED_0603: pad 1 = cathode, pad 2 = anode (checked against stock footprint below)
+
 PITCH = 18.0
 BOARD_W, BOARD_H = 240.0, 125.0
 BX0, BY0 = 40.0, 40.0            # board top-left in KiCad sheet coordinates
@@ -158,7 +169,17 @@ def switch_placeholder(ref, key_id):
         r.SetWidth(mm(width))
         fp.Add(r)
 
-    rect(pcbnew.F_CrtYd, SWITCH["courtyard"] / 2, 0.05)
+    # courtyard: 17x17 square with a notch (open to the north edge) that holds the LED
+    h = SWITCH["courtyard"] / 2
+    lx0, ly1 = LED_OFFSET[0], LED_OFFSET[1] + LED_SLOT_BELOW
+    assert ly1 < h and abs(lx0) + LED_SLOT_HALF_W < h and LED_OFFSET[1] < 0
+    pts = [(-h, -h), (lx0 - LED_SLOT_HALF_W, -h), (lx0 - LED_SLOT_HALF_W, ly1),
+           (lx0 + LED_SLOT_HALF_W, ly1), (lx0 + LED_SLOT_HALF_W, -h), (h, -h), (h, h), (-h, h)]
+    cy = pcbnew.PCB_SHAPE(fp)
+    cy.SetShape(pcbnew.SHAPE_T_POLY)
+    cy.SetPolyPoints([VECTOR2I(mm(px), mm(py)) for px, py in pts])
+    cy.SetLayer(pcbnew.F_CrtYd); cy.SetWidth(mm(0.05)); cy.SetFilled(False)
+    fp.Add(cy)
     rect(pcbnew.Dwgs_User, SWITCH["plate_opening"] / 2, 0.1)   # plate opening, drawing only
     return fp
 
@@ -209,6 +230,19 @@ for i, key in enumerate(KEYS):
             else:
                 place(fp, px, py, rot + 90, SENSOR_SIDE, "C%d" % (100 + n), "4.7n", True)
                 conn(fp, "1", "SENSE_%s" % kid); conn(fp, "2", "GND")
+
+    # LED (top, rotates with key) + series resistor (bottom, far end of the passive row)
+    lxw, lyw = local(key, *LED_OFFSET)
+    led = load("LED_SMD", "LED_0603_1608Metric")
+    place(led, lxw, lyw, rot, "F", "D%d" % n, "white 0603", True)
+    conn(led, "2", "LEDA_%s" % kid); conn(led, "1", "GND")
+    rx, ry = local(key, SENSOR_OFFSET[0] + LED_R_DX, SENSOR_OFFSET[1] + PASSIVE_ROW_DY)
+    rl = load("Resistor_SMD", "R_0402_1005Metric")
+    place(rl, rx, ry, rot + 90, "B", "R%d" % (100 + n), LED_R_VALUE, True)
+    conn(rl, "1", "LED_5V"); conn(rl, "2", "LEDA_%s" % kid)
+    if not LED_POPULATED:
+        for f_ in (led, rl):
+            f_.SetDNP(True); f_.SetExcludedFromBOM(True)
 
 # ---------------------------------------------------------------- MUXES
 for m, (mx, my) in enumerate(MUX_POS):
@@ -266,6 +300,22 @@ for k, (cx, cy, a, b) in enumerate([(102.0, 92.0, "VBUS", "GND"), (114.0, 92.0, 
     c = load("Capacitor_SMD", "C_0805_2012Metric")
     place(c, cx, cy, 0, "B", "C%d" % (301 + k), "10u")
     conn(c, "1", a); conn(c, "2", b)
+
+# LED supply: one high-side P-MOSFET (SOT-23, part TBD; pin map G=1 S=2 D=3 is generic, UNVERIFIED).
+# Gate pulled up to VBUS (LEDs off by default); firmware PWMs it with an OPEN-DRAIN GPIO pulling low
+# (a 3.3 V push-pull GPIO could not turn a 5 V-source P-FET fully off). MCU pad not assigned.
+q = load("Package_TO_SOT_SMD", "SOT-23")
+place(q, 108.0, 87.0, 0, "B", "Q1", "P-MOSFET LED switch (part TBD)", True)
+conn(q, "1", "LED_GATE"); conn(q, "2", "VBUS"); conn(q, "3", "LED_5V")
+rg = load("Resistor_SMD", "R_0402_1005Metric")
+place(rg, 108.0, 90.5, 0, "B", "R400", "100k gate pull-up", True)
+rg_ = rg; conn(rg_, "1", "VBUS"); conn(rg_, "2", "LED_GATE")
+cl = load("Capacitor_SMD", "C_0805_2012Metric")
+place(cl, 108.0, 83.5, 0, "B", "C400", "4.7u LED_5V bulk (TBD)", True)
+conn(cl, "1", "LED_5V"); conn(cl, "2", "GND")
+if not LED_POPULATED:
+    for f_ in (q, rg, cl):
+        f_.SetDNP(True); f_.SetExcludedFromBOM(True)
 
 # ---------------------------------------------------------------- USB-C (right edge, bottom side)
 usb = load("Connector_USB", "USB_C_Receptacle_HRO_TYPE-C-31-M-12")
@@ -363,6 +413,8 @@ with open(os.path.join(OUT, "netlist.md"), "w") as f:
             "later. Pin functions marked in generate.py as UNVERIFIED (sensor, mux, MCU) are from "
             "memory, not datasheets.\n\n")
     f.write("Per-key sensor nets: `RAW_<id>` (sensor OUT) -> series R -> `SENSE_<id>` (filter C to GND) -> mux input.\n\n")
+    f.write("LEDs: `LED_5V` (VBUS -> P-FET Q1 source/drain, gate `LED_GATE` pulled up to VBUS by R400, MCU pad not assigned) "
+            "-> 0402 R per key -> `LEDA_<id>` -> LED anode (D<n> pad 2), cathode (pad 1) to GND. LED_POPULATED=%s.\n\n" % LED_POPULATED)
     f.write("Mux map (key index in sorted layout order -> mux/channel): mux = i // 16, channel = i % 16.\n\n")
     f.write("| net | pins |\n|---|---|\n")
     for n_, pins_ in sorted(netlist.items()):
