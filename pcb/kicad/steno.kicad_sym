@@ -220,20 +220,18 @@
 (pin power_in line (at 20.32 -63.5 180) (length 2.54) (name "VDD" (effects (font (size 1.27 1.27)))) (number "100" (effects (font (size 1.27 1.27)))))
 )
 )
-(symbol "TPS7A2033PDBVR_5p"
+(symbol "AP2114H-3.3TRG1_3p"
 (pin_names (offset 0.508))
 (exclude_from_sim no) (in_bom yes) (on_board yes)
-(property "Reference" "U" (at 0 7.62 0) (effects (font (size 1.27 1.27))))
-(property "Value" "TPS7A2033PDBVR_5p" (at 0 -5.08 0) (effects (font (size 1.27 1.27))))
+(property "Reference" "U" (at 0 5.08 0) (effects (font (size 1.27 1.27))))
+(property "Value" "AP2114H-3.3TRG1_3p" (at 0 -5.08 0) (effects (font (size 1.27 1.27))))
 (property "Footprint" "" (at 0 0 0) (hide yes) (effects (font (size 1.27 1.27))))
 (property "Datasheet" "" (at 0 0 0) (hide yes) (effects (font (size 1.27 1.27))))
-(symbol "TPS7A2033PDBVR_5p_0_1" (rectangle (start -6.35 5.08) (end 6.35 -5.08) (stroke (width 0.254) (type default)) (fill (type background))))
-(symbol "TPS7A2033PDBVR_5p_1_1"
-(pin power_in line (at -8.89 2.54 0) (length 2.54) (name "IN" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
-(pin power_in line (at -8.89 0 0) (length 2.54) (name "GND" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))
-(pin input line (at -8.89 -2.54 0) (length 2.54) (name "EN" (effects (font (size 1.27 1.27)))) (number "3" (effects (font (size 1.27 1.27)))))
-(pin no_connect line (at 8.89 2.54 180) (length 2.54) (name "NC" (effects (font (size 1.27 1.27)))) (number "4" (effects (font (size 1.27 1.27)))))
-(pin power_out line (at 8.89 0 180) (length 2.54) (name "OUT" (effects (font (size 1.27 1.27)))) (number "5" (effects (font (size 1.27 1.27)))))
+(symbol "AP2114H-3.3TRG1_3p_0_1" (rectangle (start -7.62 2.54) (end 7.62 -5.08) (stroke (width 0.254) (type default)) (fill (type background))))
+(symbol "AP2114H-3.3TRG1_3p_1_1"
+(pin power_in line (at -10.16 0 0) (length 2.54) (name "GND" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+(pin power_out line (at -10.16 -2.54 0) (length 2.54) (name "VOUT" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))
+(pin power_in line (at 10.16 0 180) (length 2.54) (name "VIN" (effects (font (size 1.27 1.27)))) (number "3" (effects (font (size 1.27 1.27)))))
 )
 )
 (symbol "USBLC6-2SC6_6p"

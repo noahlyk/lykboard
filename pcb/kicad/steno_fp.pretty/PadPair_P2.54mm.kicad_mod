@@ -6,7 +6,7 @@
 	(property "Reference" "REF**"
 		(at 0 0 0)
 		(layer "F.SilkS")
-		(uuid "01fc81b2-12f2-47d0-a530-7af8eb4a1c1c")
+		(uuid "0d86d148-d416-406e-9fa6-3c882f235ba5")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -16,7 +16,7 @@
 	(property "Value" "PadPair_P2.54mm"
 		(at 0 0 0)
 		(layer "F.Fab")
-		(uuid "68195c71-c12e-41b4-8c93-fe32b27a7148")
+		(uuid "687c2fd1-4649-426e-8fb7-ff7ffb62e82c")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -27,7 +27,7 @@
 		(at 0 0 0)
 		(layer "F.Fab")
 		(hide yes)
-		(uuid "694c471f-5143-4e39-b175-336e96899f1c")
+		(uuid "cac13a2e-f6d0-4e57-bf30-d460860d7d95")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -38,7 +38,7 @@
 		(at 0 0 0)
 		(layer "F.Fab")
 		(hide yes)
-		(uuid "8667337e-d04f-49a5-bb4a-847c81e4164e")
+		(uuid "430d5987-1535-40dd-836c-740c65414230")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -55,19 +55,19 @@
 		)
 		(fill no)
 		(layer "F.CrtYd")
-		(uuid "e053af08-5656-4381-8c61-06fd71ea7887")
+		(uuid "5b7a9f69-7f71-4684-81a6-24431b83985e")
 	)
 	(pad "1" smd circle
 		(at -1.27 0)
 		(size 1.8 1.8)
 		(layers "F.Cu" "F.Mask" "F.Paste")
-		(uuid "64d39b13-3218-472b-aaeb-eafc0f6b0c54")
+		(uuid "c3f78c54-169d-4648-8fdd-9c257874b62e")
 	)
 	(pad "2" smd circle
 		(at 1.27 0)
 		(size 1.8 1.8)
 		(layers "F.Cu" "F.Mask" "F.Paste")
-		(uuid "8b8685fd-f65d-4770-bafc-e0b5ae9f0b17")
+		(uuid "3ad867ec-4bb9-40d9-92bb-ca907a56b8bc")
 	)
 	(embedded_fonts no)
 )

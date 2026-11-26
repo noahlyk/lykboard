@@ -5,9 +5,11 @@
                                   [--passes 5] [--threads 4] [--keep-tracks] [--work DIR]
 
  1. copy the board to a scratch dir, optionally keep existing (locked) tracks as fixed copper,
- 2. GND is NOT given to Freerouting: GND pads/tracks become net-less obstacles and the zones are
-    removed from the copy (Freerouting would treat the whole GND pour as a plane on both layers and
-    could not route on B.Cu); GND is handled by vias into the pour afterwards,
+ 2. 2 layers: the zones are removed from the copy (Freerouting would treat the whole GND pour as a plane on
+    both layers and could not route B.Cu) and the GND net class "Ground" is not routed (-inc Ground): GND
+    copper stays an obstacle, GND reaches the pours through the vias route.py places.  (Releasing GND to
+    net-less copper, the earlier trick, lets Freerouting route through those vias: shorts.)
+    4 layers (--planes): the same, plus the F.Cu +3V3A pour stays as a plane; In1/In2 are not routed, In2 is (route.py keeps it out of the key area),
  3. export Specctra DSN (pcbnew.ExportSpecctraDSN), run the Freerouting 2.5.0 JAR headless on Java 25,
  4. import the SES into the ORIGINAL copy (pcbnew.ImportSpecctraSES), refill the zones, print the
     pcbnew ratsnest and the unconnected nets, save to --out.
@@ -38,6 +40,8 @@ ap.add_argument("--passes", type=int, default=5)
 ap.add_argument("--threads", type=int, default=4)
 ap.add_argument("--heap", default="3g")
 ap.add_argument("--keep-tracks", action="store_true", help="keep existing tracks/vias as fixed copper")
+ap.add_argument("--planes", action="store_true", help="4 layers: keep GND on In1/In2 and the F.Cu +3V3A pour as "
+                "planes (Freerouting fans out to them) instead of releasing GND")
 ap.add_argument("--timeout", type=int, default=3600)
 a = ap.parse_args()
 for f in (JAR, JAVA):
@@ -49,20 +53,22 @@ pcb = os.path.join(a.work, name + ".kicad_pcb")
 dsn, ses = os.path.join(a.work, name + ".dsn"), os.path.join(a.work, name + ".ses")
 
 if os.environ.get("FR_DSN_ONLY"):
-    # child process: DSN copy with GND released and no zones (removing zones in the process that later
-    # imports the SES breaks pcbnew with SWIG SwigPyObject errors)
+    # child process: DSN copy without zones (removing zones in the process that later imports the SES, or
+    # touching footprints after removing them, breaks pcbnew's SWIG proxies)
     d = pcbnew.LoadBoard(pcb)
-    gnd = d.FindNet("GND").GetNetCode()
-    for fp in d.GetFootprints():
-        for p in fp.Pads():
-            if p.GetNetCode() == gnd:
-                p.SetNetCode(0)
-    for t in list(d.GetTracks()):
-        if t.GetNetCode() == gnd:
-            t.SetNetCode(0)
+    # GND stays a net (its pads, vias and tracks are obstacles) but is not routed (-inc Ground): route.py puts a
+    # GND via at every GND pad.  All GND pours go (as planes they would block a whole layer, and Freerouting
+    # flags every other-net via through an inner GND plane as a violation and crawls).  --planes (4 layers): the
+    # F.Cu +3V3A pour stays (as a plane), In1/In2 are marked power layers (not routed).
     for z in list(d.Zones()):
-        d.Remove(z)
+        if not z.GetIsRuleArea() and not (a.planes and z.GetLayer() == pcbnew.F_Cu and z.GetNetname() == "+3V3A"):
+            d.Remove(z)
     assert pcbnew.ExportSpecctraDSN(d, dsn)
+    if a.planes:
+        import re
+        t = open(dsn).read()
+        t = re.sub(r"\(layer (In\d\.Cu)\s*\(type signal\)", r"(layer \1 (type power)", t)
+        open(dsn, "w").write(t)
     sys.exit(0)
 
 shutil.copy(a.src, pcb)
@@ -84,11 +90,11 @@ del b
 subprocess.run([sys.executable] + sys.argv, env=dict(os.environ, FR_DSN_ONLY="1"), check=True)
 
 cmd = ["nice", "-n", "10", JAVA, "-Djava.awt.headless=true", "-Xmx" + a.heap, "-jar", JAR, "--gui.enabled=false",
-       "-de", dsn, "-do", ses, "-mp", str(a.passes), "-mt", str(a.threads)]
+       "-de", dsn, "-do", ses, "-mp", str(a.passes), "-mt", str(a.threads)] + ["-inc", "Ground"]
 print("running:", " ".join(cmd), flush=True)
 t0 = time.time()
-r = subprocess.run(cmd, capture_output=True, text=True, timeout=a.timeout)
-open(os.path.join(a.work, "freerouting.log"), "w").write(r.stdout + r.stderr)
+with open(os.path.join(a.work, "freerouting.log"), "w") as log:            # streamed: watch it while it runs
+    r = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, timeout=a.timeout)
 print("freerouting exit %d in %.0f s; log %s" % (r.returncode, time.time() - t0, os.path.join(a.work, "freerouting.log")))
 if not os.path.exists(ses):
     sys.exit("no SES written")

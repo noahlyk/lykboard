@@ -55,7 +55,6 @@ layout = json.load(open(os.path.join(ROOT, "layout.json")))
 KEYS = layout["keys"]
 KA_W, KA_H = layout["keyArea"]["width"], layout["keyArea"]["height"]
 OPEN = G["SWITCH"]["plate_opening"] / 2
-BL, BR, BT, BB = -G["RIM"], KA_W + G["RIM"], -G["BACK_DEPTH"], KA_H + G["RIM"]     # key-area coords
 
 
 def web(x, y, r):
@@ -70,13 +69,24 @@ def web(x, y, r):
     return best - r
 
 
-def edge(x, y, r):
-    return min(x - BL, BR - x, y - BT, BB - y) - r
-
-
 board = pcbnew.LoadBoard(PCB)
 KX0 = pcbnew.ToMM(board.GetBoardEdgesBoundingBox().GetLeft()) + G["RIM"]
 KY0 = pcbnew.ToMM(board.GetBoardEdgesBoundingBox().GetTop()) + G["BACK_DEPTH"]
+EDGES = [((pcbnew.ToMM(d.GetStart().x) - KX0, pcbnew.ToMM(d.GetStart().y) - KY0),
+          (pcbnew.ToMM(d.GetEnd().x) - KX0, pcbnew.ToMM(d.GetEnd().y) - KY0))
+         for d in board.GetDrawings() if d.GetLayer() == pcbnew.Edge_Cuts]     # the outline (straight segments)
+
+
+def edge(x, y, r):
+    """distance from the hole edge to the board outline; negative if the hole centre is outside the board"""
+    best, inside = 1e9, False
+    for (x1, y1), (x2, y2) in EDGES:
+        L2 = (x2 - x1) ** 2 + (y2 - y1) ** 2
+        t = 0.0 if L2 == 0 else max(0.0, min(1.0, ((x - x1) * (x2 - x1) + (y - y1) * (y2 - y1)) / L2))
+        best = min(best, math.hypot(x - x1 - t * (x2 - x1), y - y1 - t * (y2 - y1)))
+        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+            inside = not inside
+    return (best if inside else -best) - r
 COURTYARDS = []
 for f in board.GetFootprints():
     ref = f.GetReference()
@@ -118,7 +128,7 @@ if __name__ == "__main__":
         cands = []
         for xi in range(0, 470):
             for yi in range(0, 288):
-                x, y = xi * 0.5 - 1.0, yi * 0.5 - 18.0
+                x, y = xi * 0.5 - 1.0, yi * 0.5 - G["BACK_DEPTH"]
                 if ok(x, y, r):
                     cands.append((x, y))
         json.dump(cands, open(os.path.join(os.path.expanduser("~/.cache/steno-scratch"), "standoff-cands.json"), "w"))

@@ -30,14 +30,20 @@ import schematic  # noqa: E402
 
 # ================================================================ PARAMETERS
 # --- BOARD SHAPE (each value lives here and nowhere else; plate.py reads RIM / BACK_DEPTH too) ---
-# The outline is a rectangle: the key area (layout.json keyArea) plus RIM on the front and both
-# sides, plus a BACK strip that carries all the electronics (bottom side).  Nothing but switches,
-# sensors and their passives lies under or beside the keys.
-RIM = 1.5                        # mm of board beyond the key-area box on the front and both sides. Limits: the GND
+# The outline follows the key silhouette on the front and both sides (board_outline(): the union of
+# the 18 mm key cells, thumb cells tilted with their keys, plus RIM), with a straight, square BACK
+# edge behind a strip that carries all the electronics (bottom side).  Concave pockets that the
+# silhouette would leave (beside the thumb pairs, between the two middle thumbs) are filled so the
+# front reads |_ _| \_/ : a step at the bottom of the outer 6-row blocks, then edges parallel to the
+# tilted thumb cells.  Nothing but switches, sensors and their passives lies under or beside the keys.
+RIM = 1.5                        # mm of board beyond the key cells on the front and both sides. Limits: the GND
                                  # ring (0.5 mm copper-to-edge + 0.8 mm ring) and the outermost bottom part at 1.2 mm
-                                 # inside the box; no hole may sit in the rim (standoffs are in the webs)
-BACK_DEPTH = 19.14               # mm from the key-area top edge to the back board edge (strip depth) = the
-                                 # MCU's 18.54 mm LQFP-100 hand-solder courtyard + 0.6 mm to the edge (asserted)
+                                 # inside the cells; no hole may sit in the rim (standoffs are in the webs)
+BACK_DEPTH = 15.74               # mm from the key-area top edge to the back board edge (strip depth) = the MCU's
+                                 # 18.14 mm LQFP-100 hand-solder courtyard + 0.6 mm to the edge - MCU_PROTRUDE
+                                 # (the MCU sticks 3.0 mm into the free band in front of the strip; asserted)
+MCU_PROTRUDE = 3.0               # mm the MCU courtyard reaches past the key-area top line (y 0 .. 3.0): the band
+                                 # y 3.2 .. 7.5 in front of it still carries the jogging sense lines (row-1 parts at 7.5)
 USB_X = 117.0                    # key-area x of the USB-C centre on the back edge (117 = board centre)
 BX0, BY0 = 40.0, 40.0            # board top-left in KiCad sheet coordinates (any value)
 
@@ -139,27 +145,17 @@ USB_PAIR_WIDTH, USB_PAIR_ZDIFF = diffpair.pair_for(
 
 STANDOFF_DRILL = 2.2             # M2 clearance hole.  The web between key openings is 4 mm, so an
                                  # M2.5 (2.7 mm) hole would leave 0.65 mm of plate each side.
-# Standoff / support holes (15, M2), key-area mm, in the free 4 mm webs between the key openings (or in
+# Standoff / support holes (16, M2), key-area mm, in the free 4 mm webs between the key openings (or in
 # the free band between the key area and the back strip, or in the rim): clear of sensors, passives,
 # switch holes, strip parts and the plate cut-outs.  Found by a k-center search over the candidate
 # points that tools/check_standoffs.py --suggest lists (nearest-neighbour spacing <= 50 mm, every
 # plate point within about 36 mm of a hole); tools/check_standoffs.py re-verifies the list on the
 # generated board and plate.py cross-checks it against the plate.
-STANDOFFS = [(53.5, -2.5),
-             (162, 2),
-             (210, -6.5),
-             (18, 13.5),
-             (108, 13.5),
-             (133.5, 18),
-             (54, 47),
-             (167, 54),
-             (219, 54),
-             (7, 72),
-             (108, 83),
-             (33.5, 109.5),
-             (93.5, 91),
-             (151, 103),
-             (216, 99)]
+STANDOFFS = [(53.5, -2.5), (210, -6.5),                         # back strip
+             (25, 18), (115, 18), (133.5, 18), (169, 18),           # webs between the key rows, 2 mm left of a
+             (43, 54), (79, 36), (167, 54), (223, 54), (7, 72),      # column centre: clear of the sense lanes (left
+             (93.5, 91), (115, 90), (223, 90),                       # of each column) and the +3V3A trunk (right)
+             (60, 100), (151, 103)]                                  # the filled pockets beside the thumb pairs
 
 # --- MCU: ST STM32F723VET6 (LQFP100 14 x 14 mm, 0.5 mm), chosen for Rust firmware (embassy-stm32
 # supports the F723 and its on-chip USB HS PHY; ../firmware/rust-feasibility.md).  The OTG_HS core
@@ -247,15 +243,17 @@ C0603 = ("Capacitor_SMD", "C_0603_1608Metric")
 R0603 = ("Resistor_SMD", "R_0603_1608Metric")
 C0805 = ("Capacitor_SMD", "C_0805_2012Metric")
 R0805 = ("Resistor_SMD", "R_0805_2012Metric")
-MCU_TOE_EXTRA = 0.5              # LQFP pads lengthened outward by this much (mm) for drag soldering
+MCU_TOE_EXTRA = 0.3              # LQFP pads lengthened outward by this much (mm) for drag soldering (0.3 is enough
+                                 # for an iron tip; 0.5 cost 0.4 mm of strip depth)
 
 # --- Back strip layout (bottom side).  Coordinates are key-area mm; BY is the back board edge.
 # d = distance from the back edge.  Core (around USB_X): USB-C on the edge, ESD + CC behind it, the
 # power chain to its west, the MCU to its east.  Muxes sit left and right of the core in front.
 BY = -BACK_DEPTH
 MCU_BACK_GAP = 0.6                      # MCU courtyard to the back edge (the strip depth is set by the MCU)
-MCU_HALF = 9.27                         # LQFP-100 hand-solder courtyard half size incl. line (asserted after loading)
-MCU_POS = (USB_X + 24.5, BY + MCU_BACK_GAP + MCU_HALF)   # front of the courtyard flush with STRIP_FRONT
+MCU_HALF = 9.07                         # LQFP-100 hand-solder courtyard half size incl. line (asserted after loading)
+assert abs(2 * MCU_HALF + MCU_BACK_GAP - MCU_PROTRUDE - BACK_DEPTH) < 0.005, "BACK_DEPTH != MCU courtyard + gap - protrusion"
+MCU_POS = (USB_X + 24.5, BY + MCU_BACK_GAP + MCU_HALF)   # front of the courtyard MCU_PROTRUDE past STRIP_FRONT
 MCU_ROT = 180                           # bottom side (flipped) at 180: pins 51-75 (USB HS) face the connector
 # Parts around the MCU: (ref, value, footprint, nets, dx, dy, rot) with dx, dy relative to the
 # MCU centre (key-area x right, y down).  MCU on the bottom at MCU_ROT: pins 1-25 east (y -6 .. +6: VBAT 6,
@@ -304,12 +302,17 @@ XTAL_CAP = "12p"   # CL 10 pF = 12 pF / 2 + ~4 pF pins + board (estimate; DS p.1
 SEL_PULLDOWNS = [("R340", "MUX_S0", -96.0, 5.4), ("R341", "MUX_S1", -93.0, 5.4), ("R342", "MUX_S2", -90.0, 5.4)]
 
 # --- Power chain, bottom side, west of the USB-C: VBUS -> PTC -> TVS -> 1 uF -> LDO -> +3V3 -> ferrite
-# (+1 ohm damping) -> +3V3A.  Positions are (dx from USB_X, dy from the back edge).
-# LDO: TI TPS7A2033PDBVR (SOT-23-5, LCSC C2862740), 300 mA, 7 uVrms, 750 us soft start.  Pins VERIFIED
-# in the TPS7A20 datasheet SBVS338H (Jul 2024) section 4, Figure 4-4 / Pin Functions: SOT-23 1 IN,
-# 2 GND, 3 EN (internal 500 k pull-down, so EN is tied to VBUS), 4 N/C, 5 OUT: the same pin map as
-# the ME6211 it replaces.  Abs max VIN/EN 6.5 V.
-LDO_PART = "TPS7A2033PDBVR"
+# (+0.47 ohm damping) -> +3V3A.  Positions are (dx from USB_X, dy from the back edge).
+# LDO: Diodes AP2114H-3.3TRG1 (SOT-223, LCSC C150716), 1 A, 30 uVrms, stable with >= 4.7 uF ceramic.
+# Pins VERIFIED in the AP2114 datasheet (BCD/Diodes, Rev 2.2 Jan 2013, "Pin Descriptions" p.3): SOT-223 (H)
+# 1 GND, 2 VOUT (= tab), 3 VIN; no EN pin on SOT-223.  Abs max VIN 6.5 V; dropout 450 mV typ at 1 A (3.3 V).
+# Heat (p.7 Absolute Maximum Ratings: theta_JA 128 C/W on a minimum pad; p.8 theta_JC 50.9 C/W): at the planning
+# load 333 mA, (5.25 - 3.3) x 0.333 = 0.65 W, so the tab sits on a +3V3 copper area (LDO_HEAT_PAD) on the
+# bottom; see BUILD-REPORT "Power".  Replaces the 300 mA TPS7A2033 (over its rating at 333 mA).
+LDO_PART = "AP2114H-3.3TRG1"
+LDO_FP = ("Package_TO_SOT_SMD", "SOT-223-3_TabPin2")
+LDO_POS = (-41.5, 9.2)           # dx from USB_X, dy from the back edge: in the free gap between muxes 2 and 3
+LDO_HEAT_PAD = (9.0, 5.6)        # mm, +3V3 bottom copper around the SOT-223 tab (0.5 cm2), pins 1/3 outside it
 FUSE_FP = ("Fuse", "Fuse_1812_4532Metric_Pad1.30x3.40mm_HandSolder")
 TVS_FP = ("Diode_SMD", "D_SOD-123F")
 POWER_PARTS = [  # (ref, value, footprint, dx, dy, rot, [(pad, net)]): one row behind the left muxes
@@ -317,12 +320,12 @@ POWER_PARTS = [  # (ref, value, footprint, dx, dy, rot, [(pad, net)]): one row b
     ("D300", "SMF5.0A", TVS_FP, -21.5, 2.6, 0, [("1", "VBUS"), ("2", "GND")]),
     ("C330", "1u", C0805, -27.0, 2.6, 0, [("1", "VBUS"), ("2", "GND")]),
     ("C301", "10u", C0805, -31.5, 2.6, 0, [("1", "VBUS"), ("2", "GND")]),
-    ("U301", LDO_PART, ("Package_TO_SOT_SMD", "SOT-23-5"), -37.0, 2.6, 0,
-     [("1", "VBUS"), ("2", "GND"), ("3", "VBUS"), ("5", "+3V3")]),
+    ("U301", LDO_PART, LDO_FP, LDO_POS[0], LDO_POS[1], None, [("1", "GND"), ("2", "+3V3"), ("3", "VBUS")]),
     ("C303", "10u", C0805, -42.0, 2.6, 0, [("1", "+3V3"), ("2", "GND")]),
     ("FB1", "600R@100MHz", ("Inductor_SMD", "L_0805_2012Metric"), -46.5, 2.6, 0,
      [("1", "+3V3"), ("2", "FB_MID")]),
-    ("R333", "1R", R0805, -51.0, 2.6, 0, [("1", "FB_MID"), ("2", "+3V3A")]),
+    ("R333", "0.47R", R0805, -51.0, 2.6, 0, [("1", "FB_MID"), ("2", "+3V3A")]),   # damps FB1 + 10 uF; 0.47 ohm x
+                                                                                  # 59 mA = 28 mV (1 ohm gave 59 mV)
     ("C304", "10u", C0805, -55.5, 2.6, 0, [("1", "+3V3A"), ("2", "GND")]),
     ("C305", "100n", C0805, -60.0, 2.6, 0, [("1", "+3V3A"), ("2", "GND")]),
     ("C323", "4.7u", C0805, -65.5, 2.6, 0, [("1", "+3V3"), ("2", "GND")]),      # +3V3 bulk (was beside the MCU)
@@ -335,10 +338,10 @@ USB_FOOTPRINT = ("Connector_USB", "USB_C_Receptacle_GCT_USB4085")
 USB_EDGE_FROM_A_ROW = 6.1        # KiCad footprint's "PCB Edge" mark (GCT drawing not read: UNVERIFIED)
 USB_SUPPORT = [  # (ref, value, footprint, dx, dy, rot, nets): dx from USB_X, dy from the back edge
     # ST USBLC6-2: 1/6 = I/O1, 3/4 = I/O2, 2 = GND, 5 = VBUS (KiCad Power_Protection symbol)
-    ("U303", "USBLC6-2SC6", ("Package_TO_SOT_SMD", "SOT-23-6"), 0.0, 12.5, 90,
+    ("U303", "USBLC6-2SC6", ("Package_TO_SOT_SMD", "SOT-23-6"), 0.0, 10.3, 90,
      [("1", "USB_DM"), ("6", "USB_DM"), ("3", "USB_DP"), ("4", "USB_DP"), ("2", "GND"), ("5", "VBUS_RAW")]),
-    ("R301", "5.1k", R0603, -6.0, 11.0, 90, [("1", "CC1"), ("2", "GND")]),
-    ("R302", "5.1k", R0603, 6.0, 11.0, 90, [("1", "CC2"), ("2", "GND")]),
+    ("R301", "5.1k", R0603, -6.0, 8.0, 90, [("1", "CC1"), ("2", "GND")]),     # north of the USB pair's run
+    ("R302", "5.1k", R0603, 6.0, 8.0, 90, [("1", "CC2"), ("2", "GND")]),
     # BOOT0: 10 k pull-down + 470 ohm to the BOOT0 pad pair, both beside the pad pair (BOOT0 is a DC net:
     # no need for them to hug pin 94).  Levels, DS11853 Table 61 p.148: VIL max 0.1 VDD + 0.1 = 0.43 V
     # (10 k x 1 uA leakage = 10 mV), VIH min 0.17 VDD + 0.7 = 1.26 V (bridged: 3.3 V x 10/10.47 = 3.15 V)
@@ -371,7 +374,7 @@ TEST_PADS = [
 LCSC = {
     ("100n", "C_0805_2012Metric"): "C49678", ("22n", "C_0805_2012Metric"): "C2167719 (see note)",
     ("2.2k", "R_0805_2012Metric"): "C17520", ("10u", "C_0805_2012Metric"): "C15850",
-    ("1u", "C_0805_2012Metric"): "C91186", ("1R", "R_0805_2012Metric"): "C131397",
+    ("1u", "C_0805_2012Metric"): "C91186", ("0.47R", "R_0805_2012Metric"): "C25040",
     ("4.7u", "C_0805_2012Metric"): "C1779",
     ("100n", "C_0603_1608Metric"): "C14663", ("1u", "C_0603_1608Metric"): "C15849",
     ("12p", "C_0603_1608Metric"): "C1642", ("10k", "R_0603_1608Metric"): "C25804",
@@ -382,7 +385,7 @@ LCSC = {
     ("MF-MSMF050-2", "Fuse_1812_4532Metric_Pad1.30x3.40mm_HandSolder"): "C17313",
     ("SMF5.0A", "D_SOD-123F"): "C151296",
     ("STM32F723VET6", "LQFP-100_14x14mm_P0.5mm_HandSolder"): "C5270022 (see note)",
-    ("SN74LV4051ADR", "SOIC-16_3.9x9.9mm_P1.27mm"): "C128414", ("TPS7A2033PDBVR", "SOT-23-5"): "C2862740",
+    ("SN74LV4051ADR", "SOIC-16_3.9x9.9mm_P1.27mm"): "C128414", (LDO_PART, "SOT-223-3_TabPin2"): "C150716",
     ("25 MHz", "Crystal_SMD_3225-4Pin_3.2x2.5mm"): "C70582", ("USBLC6-2SC6", "SOT-23-6"): "C7519",
     ("USB4085-GF-A", "USB_C_Receptacle_GCT_USB4085"): "C7095263",
     ("SWD pads 1x5 (SWDIO SWCLK NRST 3V3 GND)", "PinHeader_1x05_P1.27mm_Vertical"): "(any 1x5 1.27 mm header; not fitted)",
@@ -408,7 +411,7 @@ KEYS = sorted(layout["keys"], key=lambda k: (k["row"], k["x"], k["y"]))
 assert len(KEYS) == 76
 KA_W, KA_H = layout["keyArea"]["width"], layout["keyArea"]["height"]
 BOARD_W = KA_W + 2 * RIM                       # tight rectangle: key area + RIM front and sides
-BOARD_H = BACK_DEPTH + KA_H + RIM              # + the back strip
+BOARD_H = None                                 # set from the outline (board_outline)
 KX0 = BX0 + RIM                                # key-area origin in sheet coordinates
 KY0 = BY0 + BACK_DEPTH
 
@@ -537,7 +540,7 @@ def switch_placeholder(ref, key_id):
 
 
 # ================================================================ BOARD OUTLINE
-def edge_line(x1, y1, x2, y2):
+def edge_line(x1, y1, x2, y2):   # sheet mm
     s = pcbnew.PCB_SHAPE(board)
     s.SetShape(pcbnew.SHAPE_T_SEGMENT)
     s.SetStart(VECTOR2I(mm(x1), mm(y1)))
@@ -547,9 +550,78 @@ def edge_line(x1, y1, x2, y2):
     board.Add(s)
 
 
-x0, y0, x1, y1 = BX0, BY0, BX0 + BOARD_W, BY0 + BOARD_H
-edge_line(x0, y0, x1, y0); edge_line(x1, y0, x1, y1)
-edge_line(x1, y1, x0, y1); edge_line(x0, y1, x0, y0)
+def _poly(pts):
+    sp = pcbnew.SHAPE_POLY_SET()
+    sp.NewOutline()
+    for x, y in pts:
+        v = P(x, y)
+        sp.Append(v.x, v.y)
+    return sp
+
+
+def _cell(key, half):
+    return [local(key, sx * half, sy * half) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+
+
+def _grow(sp, d):
+    """offset a polygon set by d mm (negative shrinks), straight mitred corners"""
+    sp = pcbnew.SHAPE_POLY_SET(sp)
+    sp.Inflate(mm(d), pcbnew.CORNER_STRATEGY_CHAMFER_ACUTE_CORNERS, mm(0.005))
+    sp.Simplify()
+    return sp
+
+
+def board_outline():
+    """Key silhouette + RIM, straight back edge.  Union of the 18 mm key cells (pitch, tilted with the thumb
+    keys), the back strip, and two kinds of fill so the front has no inward pockets:
+      - beside each thumb pair: the pocket between the outer 6-row block, the row-5 cells above and the
+        outer thumb cell, filled down to the outer block's bottom line (the "step"),
+      - between the two middle thumbs: the V under their shared top corner, filled flat.
+    Returns the SHAPE_POLY_SET of the board (sheet nm)."""
+    half = layout["pitch"] / 2
+    sp = pcbnew.SHAPE_POLY_SET()
+    for k in KEYS:
+        sp.BooleanAdd(_poly(_cell(k, half)))
+    sp.BooleanAdd(_poly([(0, BY + RIM), (KA_W, BY + RIM), (KA_W, half), (0, half)]))   # strip (RIM re-added below)
+    thumbs = sorted((k for k in KEYS if k["rot"]), key=lambda k: k["x"])
+    assert len(thumbs) == 4
+    r6 = [k for k in KEYS if k["row"] == max(kk["row"] for kk in KEYS) and not k["rot"]]
+    r5_bottom = max(k["y"] for k in KEYS if not k["rot"] and k["row"] == 5) + half
+    step_y = max(k["y"] for k in r6) + half                                   # bottom of the outer blocks
+    for t, side in ((thumbs[0], -1), (thumbs[-1], 1)):                     # pockets beside the thumb pairs
+        block = [k for k in r6 if (k["x"] - USB_X) * side > 0]
+        xb = (min(k["x"] for k in block) - half) if side > 0 else (max(k["x"] for k in block) + half)
+        c = _cell(t, half)
+        top = min(c, key=lambda p: p[1])                                     # the thumb's top corner (pocket top)
+        outer = min(c, key=lambda p: -side * p[0])                           # its corner nearest the outer block
+        sp.BooleanAdd(_poly([(xb, r5_bottom), (top[0], r5_bottom), top, outer, (outer[0], step_y), (xb, step_y)]))
+    a, b = thumbs[1], thumbs[2]                                              # V between the middle thumbs
+    ca, cb = _cell(a, half), _cell(b, half)
+    va = max(ca, key=lambda p: p[1]); vb = max(cb, key=lambda p: p[1])     # their lowest corners
+    apex = min(ca, key=lambda p: (-p[0], p[1]))
+    sp.BooleanAdd(_poly([va, (apex[0], apex[1]), vb]))
+    sp = _grow(sp, RIM)
+    sp.BooleanIntersection(_poly([(-RIM - 1, BY), (KA_W + RIM + 1, BY), (KA_W + RIM + 1, 400), (-RIM - 1, 400)]))
+    sp.Simplify()
+    assert sp.OutlineCount() == 1, "board outline is not one polygon"
+    filled = pcbnew.SHAPE_POLY_SET()           # gaps enclosed by keys (between the row-5 cells and the thumb
+    filled.AddOutline(sp.Outline(0))           # tops) are board, not holes
+    sp = filled
+    return sp
+
+
+OUTLINE = board_outline()
+_o = OUTLINE.Outline(0)
+OUTLINE_PTS = [(pcbnew.ToMM(_o.CPoint(i).x) - KX0, pcbnew.ToMM(_o.CPoint(i).y) - KY0) for i in range(_o.PointCount())]
+_bb = OUTLINE.BBox()
+assert abs(pcbnew.ToMM(_bb.GetWidth()) - BOARD_W) < 0.01 and abs(pcbnew.ToMM(_bb.GetTop()) - KY0 - BY) < 0.01
+BOARD_H = round(pcbnew.ToMM(_bb.GetHeight()), 3)
+OUTLINE_PTS = [p for i, p in enumerate(OUTLINE_PTS) if math.dist(p, OUTLINE_PTS[i - 1]) > 0.01]
+OUTLINE_PTS = [p for i, p in enumerate(OUTLINE_PTS)          # drop points in the middle of a straight edge
+               if abs((p[0] - OUTLINE_PTS[i - 1][0]) * (OUTLINE_PTS[(i + 1) % len(OUTLINE_PTS)][1] - p[1]) -
+                      (p[1] - OUTLINE_PTS[i - 1][1]) * (OUTLINE_PTS[(i + 1) % len(OUTLINE_PTS)][0] - p[0])) > 1e-3]
+for (x1, y1), (x2, y2) in zip(OUTLINE_PTS, OUTLINE_PTS[1:] + OUTLINE_PTS[:1]):
+    edge_line(KX0 + x1, KY0 + y1, KX0 + x2, KY0 + y2)
 
 # ================================================================ KEY -> MUX CHANNEL
 # Two groups of five muxes, one each side of the core, chosen for short sense lines: the keys left of
@@ -692,7 +764,7 @@ assert pad_xy(mcu, "56")[0] < MCU_POS[0] - 5 and pad_xy(mcu, "12")[0] > MCU_POS[
 assert pad_xy(mcu, "31")[1] > MCU_POS[1] + 5 and pad_xy(mcu, "94")[1] < MCU_POS[1] - 5
 _cb = mcu.GetCourtyard(pcbnew.B_CrtYd).BBox()                      # the strip depth is set by the MCU
 assert abs(pcbnew.ToMM(_cb.GetWidth()) / 2 - MCU_HALF) < 0.01, pcbnew.ToMM(_cb.GetWidth())
-assert pcbnew.ToMM(_cb.GetBottom()) - KY0 <= STRIP_FRONT + 0.001 and pcbnew.ToMM(_cb.GetTop()) - KY0 >= BY + 0.5
+assert pcbnew.ToMM(_cb.GetBottom()) - KY0 <= STRIP_FRONT + MCU_PROTRUDE + 0.001 and pcbnew.ToMM(_cb.GetTop()) - KY0 >= BY + 0.5
 for pad, (_, n_) in sorted(MCU_PINS.items(), key=lambda kv: int(kv[0])):
     conn(mcu, pad, n_)
 
@@ -711,10 +783,24 @@ for ref, n_, dx, dy in SEL_PULLDOWNS:
 BOOT_KEY = [KEYS[i]["id"] for i, s in mux_slot.items() if s == (0, 0)][0]
 
 # ================================================================ POWER (bottom side, back strip)
-LDO_SYMBOL = {"1": ("IN", "power_in"), "2": ("GND", "power_in"), "3": ("EN", "input"),
-              "4": ("NC", "no_connect"), "5": ("OUT", "power_out")}
+LDO_SYMBOL = {"1": ("GND", "power_in"), "2": ("VOUT", "power_out"), "3": ("VIN", "power_in")}
 for ref, val, lib_fp, dx, dy, r, pn in POWER_PARTS:
-    add(lib_fp, ref, val, USB_X + dx, BY + dy, r, "B", pn, LDO_SYMBOL if ref == "U301" else None)
+    if ref != "U301":
+        add(lib_fp, ref, val, USB_X + dx, BY + dy, r, "B", pn)
+        continue
+    for r in (0, 90, 180, 270):          # pins toward the back edge with VIN (pin 3) on the connector side (east)
+        ldo = load(*lib_fp)
+        place(ldo, USB_X + dx, BY + dy, r, "B", ref, val, True)
+        (x1, y1), (x3, y3) = pad_xy(ldo, "1"), pad_xy(ldo, "3")
+        ty = max(pcbnew.ToMM(p.GetPosition().y) - KY0 for p in ldo.Pads() if p.GetNumber() == "2")
+        if abs(y1 - y3) < 0.01 and x3 > x1 and y1 < ty - 1:
+            break
+        board.Remove(ldo)
+    else:
+        raise AssertionError("LDO orientation search failed")
+    register(ldo, LDO_SYMBOL)
+    for pad, n_ in pn:
+        conn(ldo, pad, n_)
 
 # ================================================================ USB-C (back edge, bottom side)
 J1_SYMBOL = {p: (n_, "passive") for p, n_ in (
@@ -793,10 +879,39 @@ tp_n = 0
 for n_, dx, dy in TEST_PADS:
     tp_n += 1
     test_pad("TP%d" % tp_n, n_, USB_X + dx, BY + dy)
-# USB D-/D+ (sit ON the pair path between the ESD part and the MCU, no stubs: route the pair through
-# the pads) and the full-speed / UART pads beside MCU pins 42-45 (west side)
-for n_, x, y in (("USB_DM", USB_X + 8.5, BY + 11.0), ("USB_DP", USB_X + 11.0, BY + 11.0),
-                 ("USB_FS_DP", MCU_POS[0] - 10.6, MCU_POS[1] - 3.2), ("USB_FS_DM", MCU_POS[0] - 10.6, MCU_POS[1] - 1.0),
+# USB D+/D- probe pads sit ON the pair (no stubs): narrow rectangles a little narrower than the trace, on the
+# straight run between the ESD part and the MCU.  The run is level with MCU pins 57 (D+, north) / 56 (D-):
+# USB_DP_Y / USB_DM_Y are the pair's centre lines there (tools/route.py draws the pair through these pads).
+_p56, _p57 = pad_xy(mcu, "56"), pad_xy(mcu, "57")
+assert _p57[1] < _p56[1] and abs(_p56[0] - _p57[0]) < 0.01
+_s = USB_PAIR_WIDTH + USB_PAIR_GAP
+USB_DP_Y = round((_p56[1] + _p57[1]) / 2 - _s / 2, 3)
+USB_DM_Y = round((_p56[1] + _p57[1]) / 2 + _s / 2, 3)
+USB_TP_X = (USB_X + 4.0, USB_X + 5.6)               # D+ pad, D- pad (staggered along the run)
+
+
+def trace_pad_fp(ref):
+    fp = pcbnew.FOOTPRINT(board)
+    fp.SetFPID(pcbnew.LIB_ID("steno_fp", "TestPoint_OnTrace"))
+    fp.SetReference(ref)
+    pad = pcbnew.PAD(fp)
+    pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD); pad.SetShape(pcbnew.PAD_SHAPE_RECT)
+    pad.SetSize(VECTOR2I(mm(1.2), mm(USB_PAIR_WIDTH - 0.07))); pad.SetLayerSet(pcbnew.PAD.SMDMask())
+    pad.SetNumber("1"); fp.Add(pad)
+    return fp
+
+
+def trace_pad(ref, n_, x, y):
+    fp = trace_pad_fp(ref)
+    place(fp, x, y, 0, "B", ref, n_, True)
+    register(fp)
+    conn(fp, "1", n_)
+
+
+for n_, x, y in (("USB_DP", USB_TP_X[0], USB_DP_Y), ("USB_DM", USB_TP_X[1], USB_DM_Y)):
+    tp_n += 1
+    trace_pad("TP%d" % tp_n, n_, x, y)
+for n_, x, y in (("USB_FS_DP", MCU_POS[0] - 10.6, MCU_POS[1] - 3.2), ("USB_FS_DM", MCU_POS[0] - 10.6, MCU_POS[1] - 1.0),
                  ("UART_RX", MCU_POS[0] - 12.8, MCU_POS[1] - 3.2), ("UART_TX", MCU_POS[0] - 12.8, MCU_POS[1] - 1.0)):
     tp_n += 1
     test_pad("TP%d" % tp_n, n_, x, y)
@@ -839,10 +954,10 @@ for i, (hx, hy) in enumerate(STANDOFFS):
 PLANE_INSET = 0.5                        # plane copper stops this far from the board edge
 RIM_INSET, RIM_W, RIM_VIA_PITCH = 0.5, 0.8, 5.0
 USB_NOTCH = 7.0                          # no bottom rim within this distance of USB_X on the back edge
-BL, BR, BT, BB = -RIM, KA_W + RIM, BY, KA_H + RIM          # board edges, key-area coords
 
 
-def zone(layer, netname, pts, priority=0, hole=None, clearance=0.3, full=False):
+def zone(layer, netname, shape, priority=0, clearance=0.3, full=False):
+    """shape: SHAPE_POLY_SET (sheet nm) or a list of key-area (x, y) points"""
     z = pcbnew.ZONE(board)
     z.SetLayer(layer)
     z.SetNet(net(netname))
@@ -852,64 +967,73 @@ def zone(layer, netname, pts, priority=0, hole=None, clearance=0.3, full=False):
     z.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL if full else pcbnew.ZONE_CONNECTION_THERMAL)
     z.SetThermalReliefGap(mm(0.25)); z.SetThermalReliefSpokeWidth(mm(0.3))     # fits spokes between close parts
     z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_NEVER)
+    sp = shape if isinstance(shape, pcbnew.SHAPE_POLY_SET) else _poly(shape)
     ol = z.Outline()
-    ol.NewOutline()
-    for x, y in pts:
-        p = P(x, y)
-        ol.Append(p.x, p.y)
-    if hole:
-        ol.NewHole(0)
-        for x, y in hole:
-            p = P(x, y)
-            ol.Append(p.x, p.y, 0, 0)
+    for i in range(sp.OutlineCount()):
+        ol.NewOutline()
+        o = sp.Outline(i)
+        for j in range(o.PointCount()):
+            ol.Append(o.CPoint(j).x, o.CPoint(j).y)
+        for h in range(sp.HoleCount(i)):
+            ol.NewHole(i)
+            hh = sp.Hole(i, h)
+            for j in range(hh.PointCount()):
+                ol.Append(hh.CPoint(j).x, hh.CPoint(j).y, i, h)
     board.Add(z)
     return z
 
 
-def rect(inset):
-    return [(BL + inset, BT + inset), (BR - inset, BT + inset), (BR - inset, BB - inset), (BL + inset, BB - inset)]
+def _box(x0, y0, x1, y1):
+    return _poly([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
 
 
-def rim_ring(notch):
-    a, b = RIM_INSET, RIM_INSET + RIM_W
-    if not notch:
-        return None
-    xl, xr = USB_X - USB_NOTCH, USB_X + USB_NOTCH
-    return [(xr, BT + a), (BR - a, BT + a), (BR - a, BB - a), (BL + a, BB - a), (BL + a, BT + a), (xl, BT + a),
-            (xl, BT + b), (BL + b, BT + b), (BL + b, BB - b), (BR - b, BB - b), (BR - b, BT + b), (xr, BT + b)]
+def _and(a, b):
+    r = pcbnew.SHAPE_POLY_SET(a); r.BooleanIntersection(b); r.Simplify(); return r
 
 
-STRIP_BOTTOM_GND = BT + RIM_INSET                 # the back-strip GND pour spans y in [BT + inset, STRIP_FRONT + 1]
-full = rect(PLANE_INSET)
+def _sub(a, b):
+    r = pcbnew.SHAPE_POLY_SET(a); r.BooleanSubtract(b); r.Simplify(); return r
+
+
+FULL = _grow(OUTLINE, -PLANE_INSET)                     # plane copper, 0.5 mm inside the edge
+RING_IN = _grow(OUTLINE, -(RIM_INSET + RIM_W))          # inner edge of the 0.8 mm rim ring
+RING = _sub(FULL, RING_IN)
+BIG = 1000.0
+STRIP = _box(-BIG, -BIG, BIG, STRIP_FRONT + 0.5)        # the back strip (everything behind the key area)
+USB_GAP_BOX = _box(USB_X - USB_NOTCH, -BIG, USB_X + USB_NOTCH, BY + 3.0)
 if COPPER_LAYERS == 4:
-    zone(pcbnew.In1_Cu, "GND", full)
-    zone(pcbnew.In2_Cu, "GND", full)
-    zone(pcbnew.F_Cu, "GND", rect(RIM_INSET), 0, full=True)           # GND everywhere on top ...
-    p0 = BL + RIM_INSET + RIM_W + 0.4                                    # ... except the +3V3A comb over the
-    p1 = BR - RIM_INSET - RIM_W - 0.4                                    # key area and the mux rows
-    y_top = MUX_Y - 5.25 - 1.0                                           # behind the mux row
-    zone(pcbnew.F_Cu, "+3V3A", [(p0, y_top), (p1, y_top), (p1, BB - RIM_INSET - RIM_W - 0.4),
-                                (p0, BB - RIM_INSET - RIM_W - 0.4)], 1)
+    zone(pcbnew.In1_Cu, "GND", FULL)
+    zone(pcbnew.In2_Cu, "GND", FULL)
+    zone(pcbnew.F_Cu, "GND", FULL, 0, full=True)                         # GND everywhere on top ...
+    y_top = MUX_Y - 5.25 - 1.0                                           # ... except a +3V3A pour from behind the
+    zone(pcbnew.F_Cu, "+3V3A", _and(_grow(RING_IN, -0.4), _box(-BIG, y_top, BIG, BIG)), 1)   # mux row to the front
+    zone(pcbnew.B_Cu, "GND", _sub(RING, USB_GAP_BOX), 0, full=True)      # rim only (the pair runs over In2)
 else:
-    zone(pcbnew.F_Cu, "GND", rect(RIM_INSET), 0)                       # the single top plane: solid GND
-    # B.Cu: GND pour over the whole back strip (coplanar ground either side of the USB pair) joined to
-    # a 1.5 mm rim ring down both sides and along the front (a pour with a hole = the key-area interior)
-    ys = STRIP_FRONT + 0.5
-    hole = [(BL + RIM_INSET + RIM_W, ys), (BR - RIM_INSET - RIM_W, ys),
-            (BR - RIM_INSET - RIM_W, BB - RIM_INSET - RIM_W), (BL + RIM_INSET + RIM_W, BB - RIM_INSET - RIM_W)]
-    zone(pcbnew.B_Cu, "GND", rect(RIM_INSET), 0, hole, clearance=USB_CPW_GAP)   # pour-to-pair gap = the CPW gap
-if COPPER_LAYERS == 4:
-    zone(pcbnew.B_Cu, "GND", rim_ring(True), 0, full=True)   # rim only (the pair runs over In2)
+    zone(pcbnew.F_Cu, "GND", FULL, 0)                                    # the single top plane: solid GND
+    # B.Cu: GND pour over the whole back strip (coplanar ground either side of the USB pair) joined to the
+    # 0.8 mm rim ring that follows the outline round the sides and the front
+    _b = _and(FULL, STRIP); _b.BooleanAdd(RING); _b.Simplify()
+    zone(pcbnew.B_Cu, "GND", _b, 0, clearance=USB_CPW_GAP)              # pour-to-pair gap = the CPW gap
+# LDO heat spreading: +3V3 copper under / around the SOT-223 tab on the bottom (VOUT = tab)
+_tab = max((p for p in board.FindFootprintByReference("U301").Pads() if p.GetNumber() == "2"),
+           key=lambda p: p.GetSize().x * p.GetSize().y).GetPosition()      # centred on the tab, clear of pins 1/3
+_lcx, _lcy = pcbnew.ToMM(_tab.x) - KX0, pcbnew.ToMM(_tab.y) - KY0 + 0.6
+zone(pcbnew.B_Cu, "+3V3", _box(_lcx - LDO_HEAT_PAD[0] / 2, _lcy - LDO_HEAT_PAD[1] / 2,
+                               _lcx + LDO_HEAT_PAD[0] / 2, _lcy + LDO_HEAT_PAD[1] / 2), 3, clearance=0.25, full=True)
 
-# stitching vias along the rim centre line: F.Cu / B.Cu rim <-> inner GND planes
-rim_c = RIM_INSET + RIM_W / 2
-pts = []
-for x in [BL + rim_c + k * RIM_VIA_PITCH for k in range(int((BR - BL - 2 * rim_c) / RIM_VIA_PITCH) + 1)]:
-    pts.append((x, BB - rim_c))
-    if abs(x - USB_X) > USB_NOTCH + 1.0:
-        pts.append((x, BT + rim_c))
-for y in [BT + rim_c + k * RIM_VIA_PITCH for k in range(1, int((BB - BT - 2 * rim_c) / RIM_VIA_PITCH))]:
-    pts.append((BL + rim_c, y)); pts.append((BR - rim_c, y))
+# stitching vias along the rim centre line every RIM_VIA_PITCH: rim ring <-> the other GND copper
+_cs = _grow(OUTLINE, -(RIM_INSET + RIM_W / 2))       # keep the set alive while its outline is read
+_c = _cs.Outline(0)
+_cp = [(pcbnew.ToMM(_c.CPoint(i).x) - KX0, pcbnew.ToMM(_c.CPoint(i).y) - KY0) for i in range(_c.PointCount())]
+pts, carry = [], 0.0
+for (x1, y1), (x2, y2) in zip(_cp, _cp[1:] + _cp[:1]):
+    L = math.hypot(x2 - x1, y2 - y1)
+    t = carry
+    while t <= L:
+        pts.append((x1 + (x2 - x1) * t / L, y1 + (y2 - y1) * t / L))
+        t += RIM_VIA_PITCH
+    carry = t - L
+pts = [(x, y) for x, y in pts if not (abs(x - USB_X) < USB_NOTCH + 1.0 and y < BY + 2.0)]
 _cys = [f.GetCourtyard(layer) for f in board.GetFootprints() for layer in (pcbnew.F_CrtYd, pcbnew.B_CrtYd)
         if not f.GetReference().startswith(("SW", "H")) and f.GetCourtyard(layer).OutlineCount()]
 pts = [(x, y) for x, y in pts if not any(c.Collide(P(x, y), mm(0.9)) for c in _cys)]   # no rim via next to a part
@@ -981,7 +1105,8 @@ with open(os.path.join(OUT, "bom.csv"), "w") as f:
 lib_dir = os.path.join(OUT, "steno_fp.pretty")
 os.makedirs(lib_dir, exist_ok=True)
 sexp_io = pcbnew.PCB_IO_MGR.FindPlugin(pcbnew.PCB_IO_MGR.KICAD_SEXP)
-for fp in (switch_placeholder("REF**", "lib"), standoff("REF**"), pad_pair("REF**"), mcu_footprint()):
+for fp in (switch_placeholder("REF**", "lib"), standoff("REF**"), pad_pair("REF**"), mcu_footprint(),
+           trace_pad_fp("REF**")):
     fp.SetValue(str(fp.GetFPID().GetLibItemName()))
     sexp_io.FootprintSave(lib_dir, fp)
 with open(os.path.join(OUT, "fp-lib-table"), "w") as f:
@@ -1001,17 +1126,22 @@ pro = {
             {"name": "USB_HS", "clearance": 0.15, "track_width": USB_PAIR_WIDTH, "via_diameter": 0.6,
              "via_drill": 0.3, "diff_pair_width": USB_PAIR_WIDTH, "diff_pair_gap": USB_PAIR_GAP,
              "priority": 0},
-            # +3V3A trunk: wide (0.8 mm = 0.9 mohm/mm at 1 oz) so 76 sensors x 0.7 mA drop only a few mV
-            {"name": "Analog_3V3A", "clearance": 0.2, "track_width": 0.8, "via_diameter": 0.6,
+            # +3V3A: 0.4 mm (1.2 mohm/mm at 1 oz).  On 2 layers each key column has its own trunk (6 sensors,
+            # ~4 mA: < 1 mV drop); the strip feed carries ~60-110 mA.  On 4 layers the key area is a pour.
+            {"name": "Analog_3V3A", "clearance": 0.2, "track_width": 0.4, "via_diameter": 0.6,
              "via_drill": 0.3, "diff_pair_width": 0.2, "diff_pair_gap": 0.15, "priority": 1},
             {"name": "Power", "clearance": 0.15, "track_width": 0.4, "via_diameter": 0.6,
              "via_drill": 0.3, "diff_pair_width": 0.2, "diff_pair_gap": 0.15, "priority": 2},
+            # GND: its own class so tools/fr_roundtrip.py can tell Freerouting not to route it on 2 layers
+            {"name": "Ground", "clearance": 0.15, "track_width": 0.3, "via_diameter": 0.6,
+             "via_drill": 0.3, "diff_pair_width": 0.2, "diff_pair_gap": 0.15, "priority": 3},
         ],
         "meta": {"version": 4},
         "netclass_patterns": [{"netclass": "USB_HS", "pattern": "USB_D*"},
                               {"netclass": "Analog_3V3A", "pattern": "+3V3A"},
                               {"netclass": "Power", "pattern": "VBUS*"},
-                              {"netclass": "Power", "pattern": "+3V3*"}],
+                              {"netclass": "Power", "pattern": "+3V3*"},
+                              {"netclass": "Ground", "pattern": "GND"}],
     },
 }
 json.dump(pro, open(os.path.join(OUT, "steno.kicad_pro"), "w"), indent=2)

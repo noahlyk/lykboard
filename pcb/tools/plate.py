@@ -108,8 +108,7 @@ def main_board():
 
 G = generate_params(["BX0", "BY0", "RIM", "BACK_DEPTH", "STANDOFFS", "STANDOFF_DRILL", "SWITCH"])
 layout = json.load(open(os.path.join(ROOT, "layout.json")))
-G["BOARD_W"] = layout["keyArea"]["width"] + 2 * G["RIM"]
-G["BOARD_H"] = G["BACK_DEPTH"] + layout["keyArea"]["height"] + G["RIM"]
+G["BOARD_W"] = layout["keyArea"]["width"] + 2 * G["RIM"]          # sides are straight; the front follows the keys
 KEYS = layout["keys"]
 assert len(KEYS) == layout["count"]
 KX0 = G["BX0"] + G["RIM"]
@@ -120,9 +119,8 @@ EDGES, HOLES, SWITCHES = main_board()
 xs = [p[0] for e in EDGES for p in (e[1], e[3])]
 ys = [p[1] for e in EDGES for p in (e[1], e[3])]
 assert EDGES, "no Edge.Cuts outline found in steno.kicad_pcb"
-assert all(abs(a - b) < 1e-3 for a, b in zip((min(xs), min(ys), max(xs), max(ys)),
-                                             (G["BX0"], G["BY0"], G["BX0"] + G["BOARD_W"], G["BY0"] + G["BOARD_H"]))), \
-    "outline != generate.py"
+assert all(abs(a - b) < 1e-3 for a, b in zip((min(xs), min(ys), max(xs)),
+                                             (G["BX0"], G["BY0"], G["BX0"] + G["BOARD_W"]))), "outline != generate.py"
 want = sorted((round(KX0 + x, 3), round(KY0 + y, 3), G["STANDOFF_DRILL"]) for x, y in G["STANDOFFS"])
 assert [tuple(round(v, 3) for v in h) for h in HOLES] == want, ("standoffs != generate.py", HOLES, want)
 if abs(G["SWITCH"]["plate_opening"] - CUTOUT) > 1e-9:

@@ -9,7 +9,7 @@ Source of truth for key positions: `layout.json` (generated from `../layout/layo
 - Switch force 30 g target, 35 g acceptable.
 - MCU STM32F723VET6 (LQFP100, on-chip USB HS PHY) with Rust firmware (embassy); 10 x SN74LV4051A 8:1 muxes (SOIC-16), 3 shared selects (BUILD-REPORT sections 1-2).
 - Whole board hand-soldered: all parts on the bottom, switches only on top, leaded packages, 0805/0603 passives.
-- Board: tight rectangle around the key area (rim 1.5 mm) plus a back strip with all the electronics (237.0 x 140.3 mm), USB-C centred on the back edge. 2 copper layers by default (1.2 mm; 1.6 mm and 4 layers selectable).
+- Board: outline follows the key silhouette (rim 1.5 mm, straight back edge and sides, steps and 20 degree edges round the thumbs) plus a 15.74 mm back strip with all the electronics (237.0 x 137.5 mm, 302.5 cm2), USB-C centred on the back edge. 2 copper layers by default (1.2 mm; 1.6 mm and 4 layers selectable).
 
 ## Open (research.md decides)
 1. Switch: exact part, footprint, stem, black blank keycaps. Lead: Gateron Low Profile Magnetic Jade.
@@ -32,4 +32,4 @@ Source of truth for key positions: `layout.json` (generated from `../layout/layo
 ## Routing tools (updated 2026-11-25)
 - Freerouting 2.5.0 JAR (sha256 f6f51bb0..., GitHub digest) at `~/.local/share/freerouting/2.5.0/freerouting-2.5.0.jar`, run with the user-space Temurin JRE 25 in `~/.local/share/freerouting/jre25` (jre21 is too old; the native `freerouting-cli` crashes in `BoardSnapshotManager.serialize`). Headless flags `-Djava.awt.headless=true --gui.enabled=false`.
 - `python3 tools/fr_roundtrip.py` = board copy -> Specctra DSN (GND released) -> jar -> SES import -> refill -> ratsnest; output in `~/.cache/steno-fr/`, never into `kicad/` unless `--out`.
-- Plan: scripted regular copper (per-key lanes, GND vias, USB pair) in `tools/route.py` (needs the rewrite, HANDOFF 4a), Freerouting for the strip, thumbs and MCU, DRC until 0 unrouted.
+- `tools/route.py` (rewritten 4b): scripted key-area copper, USB pair, strip GND vias, then Freerouting. Left: script the mux fan-in (HANDOFF 4b), DRC until 0 unrouted.
