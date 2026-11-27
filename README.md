@@ -40,31 +40,33 @@ Everything here is hand-soldered; nothing is factory-assembled. The electronics 
 | Part | Qty | Package | LCSC | Notes |
 |---|---|---|---|---|
 | Linear Hall sensor SC4702SO-N-TR | 76 (+ spares) | SOT-23 | C52993621 | 0.7 mA each; range tight against the Jade's 68 mT, needs a bench test. Fallback: PJSEMI AH49HSC, C510723 |
-| MCU AT32F405RCT7 | 1 | LQFP-64 0.5 mm | C47090415 | 12 MHz crystal, USB high-speed |
-| Analog mux SN74LV4051ADR | 10 | SOIC-16 | C128414 | 8:1, about 91 us full scan (calculated) |
-| 3.3 V low-noise LDO TPS7A2033PDBVR | 1 | SOT-23-5 | C2862740 | analog supply |
+| MCU STM32F723VET6 | 1 | LQFP-100 0.5 mm | C5270022 (0 in stock; buy from ST distributors, about $23) | on-chip USB high-speed PHY, for Rust firmware; USB HS unproven on this chip, test on an STM32F723E-DISCO first |
+| Analog mux SN74LV4051ADR | 10 | SOIC-16 | C128414 | 8:1, about 64 us full scan over 3 ADCs (calculated) |
+| 3.3 V LDO AP2114H-3.3TRG1 | 1 | SOT-223 | C150716 | 1 A; heat estimate only, not measured |
 | USB-C receptacle GCT USB4085-GF-A | 1 | through-hole | C7095263 | |
 | USB ESD protection USBLC6-2SC6 | 1 | SOT-23-6 | C7519 | |
 | VBUS fuse MF-MSMF050-2 and TVS SMF5.0A | 1 + 1 | 1812, SOD-123F | C17313, C151296 | |
-| Crystal 12 MHz | 1 | 3225 4-pin | C9002 | with 2 x 30 pF |
+| Crystal 25 MHz (YXC X322525MMB4SI) | 1 | 3225 4-pin | C70582 | with 2 x 12 pF (C1642), tune on the first board |
 | Ferrite 600 ohm | 1 | 0805 | C1017 | |
-| Capacitors: 22 nF C0G 0805 (76), 100 nF (87 + 5), 10 uF (3), 4.7 uF, 1 uF (2), 30 pF (2) | about 175 | 0805 / 0603 | see `bom.csv` | the 22 nF C0G part is not at LCSC; source it from another distributor |
-| Resistors: 2.2 k (76), 100 k (3), 5.1 k (2), 3.3 k, 470 ohm, 12 k 0.1 %, 1 ohm | about 85 | 0805 / 0603 | see `bom.csv` | |
+| Capacitors: 22 nF C0G 0805 (76), 100 nF (87 + 5), 10 uF (3), 4.7 uF, 1 uF (2), 12 pF (2) | about 175 | 0805 / 0603 | see `bom.csv` | the 22 nF C0G part is not at LCSC; source it from another distributor |
+| Resistors: 2.2 k (76), 100 k (3), 5.1 k (2), 3.3 k, 470 ohm, 12 k 0.1 %, 0.47 ohm, 3 k 0.1 % | about 85 | 0805 / 0603 | see `bom.csv` | |
 | SWD pad header 1x5, 1.27 mm | 1 | not fitted | any | for first flash and recovery |
 
 ### Tools and extras you need
 
 - A fine-tip soldering iron, thin solder, flux, solder wick, tweezers and a magnifier. A hot plate or hot air station and a paste stencil make the MCU and USB-C easier (optional).
 - A multimeter, and a USB-C cable.
-- **An SWD probe** (a cheap CMSIS-DAP or ST-Link clone) for the first firmware flash, since the bootloader does not exist yet. After that, flashing is over USB.
+- **An SWD probe** (a cheap CMSIS-DAP or ST-Link clone) for the first firmware flash, since the bootloader does not exist yet. After that, flashing is over USB with `dfu-util`.
+- An **STM32F723E-DISCO** board (about $40) to prove USB high-speed under Rust before the PCB is ordered.
 - A few spare switches and sensors to test the fit before ordering the whole set.
 
 ## Status
 
 - Layout locked at 20 degrees, with the 1:1 print in `layout/print/` for a hands-on size check (the 100 mm bar on the page checks the scale).
-- PCB: 237 x 137 mm, 2 layers by default (4 is selectable), 1.2 mm, black mask, all parts on the bottom, USB-C centred on the back edge. Placement, schematic (ERC clean) and the plate are done. **The board is not routed yet.** Freerouting's CLI crashed on the first try, so routability on 2 layers is unproven. See `pcb/HANDOFF.md`.
-- Unverified: the switch footprint, the Hall sensor's range against the Jade's magnet (the SC4702SO may clip at bottom-out), and 8 kHz USB on 2 layers. A sample order and bench test would settle them. Nothing is ordered.
-- Firmware: research done (libhmk on the AT32F405 is the base); nothing written yet.
+- PCB: 237.0 x 137.5 mm, outline follows the key silhouette on the front and sides (square back edge), 2 layers, 1.2 mm, black mask, all parts on the bottom, USB-C centred on the back edge. **Fully routed on 2 layers** (DRC 0 unconnected, 0 shorts; ERC 0; USB pair 90 ohm calculated, not guaranteed by the fab). An independent review is in progress. See `pcb/HANDOFF.md`.
+- MCU: STM32F723VET6 for Rust firmware (embassy), chosen over the AT32F405 in `pcb/BUILD-REPORT.md`. Plan: a small Rust DFU bootloader, one-command flashing with `dfu-util`, hold a key at power-up to enter it, and per-key calibration stored in a reserved flash page and set with a HID tool. See `firmware/rust-feasibility.md`.
+- Unverified: the switch footprint, the Hall sensor's range against the Jade's magnet (the SC4702SO may clip at bottom-out), USB high-speed on the F723, and the regulator's heat. A sample order, the discovery board and a bench test would settle them. Nothing is ordered.
+- Firmware: nothing written yet.
 
 ## License
 
