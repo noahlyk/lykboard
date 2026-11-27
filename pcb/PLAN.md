@@ -32,4 +32,4 @@ Source of truth for key positions: `layout.json` (generated from `../layout/layo
 ## Routing tools (updated 2026-11-25)
 - Freerouting 2.5.0 JAR (sha256 f6f51bb0..., GitHub digest) at `~/.local/share/freerouting/2.5.0/freerouting-2.5.0.jar`, run with the user-space Temurin JRE 25 in `~/.local/share/freerouting/jre25` (jre21 is too old; the native `freerouting-cli` crashes in `BoardSnapshotManager.serialize`). Headless flags `-Djava.awt.headless=true --gui.enabled=false`.
 - `python3 tools/fr_roundtrip.py` = board copy -> Specctra DSN (GND released) -> jar -> SES import -> refill -> ratsnest; output in `~/.cache/steno-fr/`, never into `kicad/` unless `--out`.
-- `tools/route.py` (rewritten 4b): scripted key-area copper, USB pair, strip GND vias, then Freerouting. Left: script the mux fan-in (HANDOFF 4b), DRC until 0 unrouted.
+- `tools/route.py` (4c): scripts the key area, the planar mux fan-in, the strip buses, the MCU escape and the USB pair; Freerouting does the local rest. **Routed on 2 layers, DRC 0 unconnected / 0 errors** (HANDOFF 2c).

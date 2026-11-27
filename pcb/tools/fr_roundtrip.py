@@ -64,6 +64,11 @@ if os.environ.get("FR_DSN_ONLY"):
         if not z.GetIsRuleArea() and not (a.planes and z.GetLayer() == pcbnew.F_Cu and z.GetNetname() == "+3V3A"):
             d.Remove(z)
     assert pcbnew.ExportSpecctraDSN(d, dsn)
+    # KiCad 10 writes multi-class names ("Ground,Default"): -inc Ground only matches the bare name, so without
+    # this rename Freerouting routes GND (hundreds of stray GND tracks, some at the board edge)
+    t = open(dsn).read()
+    assert "(class Ground,Default " in t or "(class Ground " in t
+    open(dsn, "w").write(t.replace("(class Ground,Default ", "(class Ground "))
     if a.planes:
         import re
         t = open(dsn).read()

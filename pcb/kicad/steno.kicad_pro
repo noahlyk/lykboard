@@ -36,7 +36,7 @@
       {
         "name": "Analog_3V3A",
         "clearance": 0.2,
-        "track_width": 0.8,
+        "track_width": 0.4,
         "via_diameter": 0.6,
         "via_drill": 0.3,
         "diff_pair_width": 0.2,
@@ -52,6 +52,16 @@
         "diff_pair_width": 0.2,
         "diff_pair_gap": 0.15,
         "priority": 2
+      },
+      {
+        "name": "Ground",
+        "clearance": 0.15,
+        "track_width": 0.3,
+        "via_diameter": 0.6,
+        "via_drill": 0.3,
+        "diff_pair_width": 0.2,
+        "diff_pair_gap": 0.15,
+        "priority": 3
       }
     ],
     "meta": {
@@ -73,6 +83,10 @@
       {
         "netclass": "Power",
         "pattern": "+3V3*"
+      },
+      {
+        "netclass": "Ground",
+        "pattern": "GND"
       }
     ]
   }

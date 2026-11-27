@@ -11,7 +11,8 @@ Reads kicad/steno.kicad_pcb and reports, for USB_DP / USB_DM:
  - the coupled sections: edge-to-edge gap of parallel D+/D- segments on the same layer,
  - stubs: copper of the net that is not on the MCU -> connector path (only the A -> B row
    jumpers every USB-C receptacle needs are expected),
- - the reference plane under every segment (filled GND zone on the adjacent inner layer),
+ - the reference plane under every segment (filled GND zone on the adjacent inner layer; 2 layers: on the
+   other outer layer) and, on 2 layers, the coplanar GND pour beside the pair (CPW gap from the net class),
  - with --solve: Zdiff of the measured width/gap for the board's stackup (tools/diffpair.py).
 Exit status 1 if a check fails.
 """
@@ -20,7 +21,7 @@ import pcbnew
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PCB = os.path.join(os.path.dirname(HERE), "kicad", "steno.kicad_pcb")
-def _pair():
+def _pair(PCB=PCB):
     """width / gap of the USB_HS net class written by generate.py (steno.kicad_pro)"""
     import json
     pro = json.load(open(os.path.join(os.path.dirname(PCB), "steno.kicad_pro")))
@@ -30,11 +31,16 @@ def _pair():
     return 0.27, 0.15
 
 
-WANT_W, WANT_GAP = _pair()
+import sys as _s
+_pcb = _s.argv[_s.argv.index("--pcb") + 1] if "--pcb" in _s.argv else PCB
+WANT_W, WANT_GAP = _pair(_pcb)
+NECK_W, NECK_LEN = 0.25, 2.0   # 0.25 mm allowed for the A->B jumpers and within NECK_LEN of the 0.5 mm MCU pins
 MAX_MISMATCH = 0.15          # mm (about 1 ps); USB 2.0 HS allows far more intra-pair skew
 ap = argparse.ArgumentParser()
 ap.add_argument("--solve", action="store_true")
+ap.add_argument("--pcb", default=PCB)
 args = ap.parse_args()
+PCB = args.pcb
 
 board = pcbnew.LoadBoard(PCB)
 txt = open(PCB).read()
@@ -79,8 +85,18 @@ for netname, conn_pad in (("USB_DP", "A6"), ("USB_DM", "A7")):
     tracks = [t for t in board.GetTracks() if t.GetNetname() == netname]
     segs = [t for t in tracks if t.Type() == pcbnew.PCB_TRACE_T]
     vias = [t for t in tracks if t.Type() == pcbnew.PCB_VIA_T]
+    mpad = [p for p in board.FindFootprintByReference("U300").Pads() if p.GetNetname() == netname][0]
+    bpad_ = board.FindFootprintByReference("J1").FindPadByNumber({"USB_DP": "B6", "USB_DM": "B7"}[netname])
+    def _neck(t):
+        if bpad_.HitTest(t.GetStart()) or bpad_.HitTest(t.GetEnd()):
+            return True                                   # A -> B receptacle jumper
+        c = mpad.GetPosition()
+        return max(math.hypot(mm(q.x - c.x), mm(q.y - c.y)) for q in (t.GetStart(), t.GetEnd())) <= NECK_LEN
+    odd = [t for t in segs if round(mm(t.GetWidth()), 4) != WANT_W]
     widths = sorted({round(mm(t.GetWidth()), 4) for t in segs})
-    check(widths == [WANT_W], "%s widths %s mm (want %.2f)" % (netname, widths, WANT_W))
+    check(all(round(mm(t.GetWidth()), 4) == NECK_W and _neck(t) for t in odd),
+          "%s widths %s mm (want %.2f; %.2f only as the A->B jumper or within %.1f mm of the MCU pin: %.2f mm)"
+          % (netname, widths, WANT_W, NECK_W, NECK_LEN, sum(mm(t.GetLength()) for t in odd)))
     # graph: nodes (layer, x, y); segment edges; via edges between layers
     g = {}
 
@@ -147,7 +163,7 @@ if len(res) == 2:
     mis = abs(res["USB_DP"]["length"] - res["USB_DM"]["length"])
     check(mis <= MAX_MISMATCH, "length mismatch %.3f mm (limit %.2f mm, ~%.1f ps)" % (mis, MAX_MISMATCH, mis * 6.6))
     # coupled sections: parallel same-layer segments of D+ and D- whose projections overlap
-    coupled, gaps = 0.0, []
+    coupled, gaps, bumps = 0.0, [], []
     for a in res["USB_DP"]["segs"]:
         for b in res["USB_DM"]["segs"]:
             if a.GetLayer() != b.GetLayer():
@@ -165,35 +181,93 @@ if len(res) == 2:
             ov = min(la, max(t1, t2)) - max(0.0, min(t1, t2))
             if ov <= 0.2:
                 continue
+            if round(mm(a.GetWidth()), 4) != WANT_W or round(mm(b.GetWidth()), 4) != WANT_W:
+                continue                                   # necks / jumpers: not the coupled run
             dist = abs((cx - ax) * ua[1] - (cy - ay) * ua[0])
             gap = dist - WANT_W
-            if gap < 1.0:
+            if gap < WANT_GAP + 0.3:
                 coupled += ov
                 gaps.append(round(gap, 3))
+            elif gap < 1.0:
+                bumps.append((round(ov, 2), round(gap, 2)))     # length-matching bump: uncoupled on purpose
     check(bool(gaps) and min(gaps) >= WANT_GAP - 0.005 and max(gaps) <= WANT_GAP + 0.005,
           "coupled sections: %.2f mm with gaps %s mm (want %.2f)" % (coupled, sorted(set(gaps)), WANT_GAP))
+    if bumps:
+        print("      length-matching bump(s), uncoupled: %s (length mm, gap mm)" % bumps)
     # reference planes under every segment: filled GND on the adjacent inner layer
     bad = 0
     nseg = 0
+    two = board.GetCopperLayerCount() == 2
+    # breakout: the USB-C pins and the ESD part (2 layers: D+ / D- swap order there on both layers, and the ESD's
+    # VBUS pin needs an F.Cu hop) are reported separately; the run from the ESD to the MCU must be fully referenced
+    j1 = board.FindFootprintByReference("J1")
+    esd = board.FindFootprintByReference("U303").GetPosition()
+    anchors = [j1.FindPadByNumber(n).GetPosition() for n in ("A6", "A7")]
+    def breakout(t):
+        return all(min(min(mm((q - a).EuclideanNorm()) for a in anchors) - 2.0, mm((q - esd).EuclideanNorm()) - 2.6) <= 0
+                   for q in (t.GetStart(), t.GetEnd()))
+    bo_bad = bo_n = 0
     for n in ("USB_DP", "USB_DM"):
         for s in res[n]["segs"]:
-            ref = pcbnew.In2_Cu if s.GetLayer() == pcbnew.B_Cu else pcbnew.In1_Cu
+            if two:
+                ref = pcbnew.F_Cu if s.GetLayer() == pcbnew.B_Cu else pcbnew.B_Cu
+            else:
+                ref = pcbnew.In2_Cu if s.GetLayer() == pcbnew.B_Cu else pcbnew.In1_Cu
             zones = [z for z in board.Zones() if z.IsOnLayer(ref) and z.GetNetname() == "GND"]
             for f in (0.0, 0.25, 0.5, 0.75, 1.0):
                 p = pcbnew.VECTOR2I(int(s.GetStart().x + f * (s.GetEnd().x - s.GetStart().x)),
                                     int(s.GetStart().y + f * (s.GetEnd().y - s.GetStart().y)))
+                hit = any(z.HitTestFilledArea(ref, p) for z in zones)
+                if two and breakout(s):
+                    bo_n += 1; bo_bad += not hit
+                    continue
                 nseg += 1
-                if not any(z.HitTestFilledArea(ref, p) for z in zones):
+                if not hit:
                     bad += 1
-    check(bad == 0, "reference plane: %d of %d sample points over filled GND on the adjacent inner layer"
-          % (nseg - bad, nseg))
+    check(bad == 0, "reference plane: %d of %d sample points over filled GND on the %s"
+          % (nseg - bad, nseg, "other outer layer" if two else "adjacent inner layer"))
+    if two:
+        print("      breakout (USB-C pins + ESD, info): %d of %d sample points referenced" % (bo_n - bo_bad, bo_n))
+    if two:
+        # coplanar ground: on the same layer, GND pour (or the partner line) next to each full-width segment
+        # within CPW gap + 0.1 mm of its edge on both sides
+        import json as _j
+        cpw = 0.2
+        side_bad = side_n = 0
+        for n in ("USB_DP", "USB_DM"):
+            other = [t for t in res["USB_DM" if n == "USB_DP" else "USB_DP"]["segs"]]
+            for s_ in res[n]["segs"]:
+                if round(mm(s_.GetWidth()), 4) != WANT_W or mm(s_.GetLength()) < 0.5:
+                    continue
+                L = s_.GetLayer()
+                zones = [z for z in board.Zones() if z.IsOnLayer(L) and z.GetNetname() == "GND"]
+                ax, ay, bx, by = s_.GetStart().x, s_.GetStart().y, s_.GetEnd().x, s_.GetEnd().y
+                ln = math.hypot(bx - ax, by - ay)
+                nx, ny = -(by - ay) / ln, (bx - ax) / ln
+                d = pcbnew.FromMM(WANT_W / 2 + cpw + 0.1)
+                for f in (0.25, 0.5, 0.75):
+                    cx, cy = ax + f * (bx - ax), ay + f * (by - ay)
+                    for sg in (1, -1):
+                        q = pcbnew.VECTOR2I(int(cx + sg * nx * d), int(cy + sg * ny * d))
+                        side_n += 1
+                        if any(z.HitTestFilledArea(L, q) for z in zones):
+                            continue
+                        if any(o.GetLayer() == L and o.HitTest(q, pcbnew.FromMM(WANT_GAP + 0.05)) for o in other):
+                            continue
+                        side_bad += 1
+        print("      coplanar GND beside the pair: %d of %d side points (info: necks, the ESD and the probe pads"
+              " interrupt it)" % (side_n - side_bad, side_n))
     print("      stackup: outer prepreg h %.4f mm er %.2f, copper %.3f mm, mask %.4f mm" % (H, ER, T, MASK))
     if args.solve:
         sys.path.insert(0, HERE)
         import diffpair
         gap = min(gaps)
-        z, ee = diffpair.z_diff(WANT_W, gap, H, T, ER, MASK, cell=0.005, iters=4000)
-        check(85 <= z <= 95, "Zdiff of w %.2f / s %.2f on this stackup: %.1f ohm (5 um field solve; USB 90 ohm +-10 %%)"
-              % (WANT_W, gap, z))
+        cpw = None
+        if board.GetCopperLayerCount() == 2:      # coplanar: the B.Cu GND pour's clearance is the CPW gap
+            cpw = min(mm(z.GetLocalClearance()) for z in board.Zones()
+                      if z.IsOnLayer(pcbnew.B_Cu) and z.GetNetname() == "GND" and not z.GetIsRuleArea())
+        z, ee = diffpair.z_diff(WANT_W, gap, H, T, ER, MASK, cell=0.01 if cpw else 0.005, iters=4000, cpw=cpw)
+        check(85 <= z <= 95, "Zdiff of w %.2f / s %.2f on this stackup%s: %.1f ohm (%s field solve; USB 90 ohm +-10 %%)"
+              % (WANT_W, gap, ", coplanar GND %.2f mm" % cpw if cpw else "", z, "10 um" if cpw else "5 um"))
 print("FAILED: %d" % len(fails) if fails else "all USB pair checks passed")
 sys.exit(1 if fails else 0)

@@ -1,9 +1,16 @@
-# HANDOFF: steno-board PCB (phase 4b: key-silhouette outline, 15.74 mm strip, 1 A LDO, MCU STM32F723VET6; NOT routed: 43-60 opens left at the mux fan-in, see 4b)
+# HANDOFF: steno-board PCB (phase 4c: ROUTED on 2 layers, DRC 0 unconnected / 0 shorts; key-silhouette outline 237.0 x 137.5 mm, 15.74 mm strip, MCU STM32F723VET6)
 
 Read this first, then `PLAN.md`, `BUILD-REPORT.md` (current facts, sources and numbers), `../firmware/rust-feasibility.md` (why STM32F723 + Rust/embassy; `research.md` there covers the earlier AT32F405 + libhmk choice). `design-review.md`, `research.md` and `sensor-alternatives.md` are historical records (they still discuss the dropped TMR sensor and the LEDs). Work only under `/home/fib/code/noahlyk/steno-board/pcb/`. Do not touch `../layout/` or `layout.json` by hand. No sudo, no system installs (python venv under `~/.cache` is fine), nothing ordered or paid, no commits or pushes (the main session commits). `nice -n 10`, at most 4 threads, scratch in `$CLAUDE_JOB_DIR/tmp` or `~/.cache` (never `/tmp`), delete scratch and `*.lck` files when done.
 
 ## 1. Goal
 One-piece 76-key ortholinear analog Hall-effect keyboard PCB, KiCad 10.0.8. 18 mm pitch, 4 thumb keys tilted +-20 degrees, one linear Hall sensor per key (Semiment SC4702SO, SOT-23), muxes into the STM32F723 ADCs, 8 kHz USB HS, NKRO, USB-C, black mask, **no LEDs**. **Decisions (user, via coordinator):** MCU STM32F723VET6 (LQFP100, on-chip USB HS PHY, Rust firmware with embassy; was AT32F405RCT7 + libhmk); whole board hand-soldered (all parts on the bottom, leaded packages, 0805 / 0603 passives); **2 copper layers by default** (cost; 4 selectable); board = tight rectangle around the key area (rim 1.5 mm) plus a back strip with all the electronics, USB-C centred on the back edge, as small as possible; easy flashing without buttons (unpopulated SWD pad row, BOOT0 and NRST pad pairs); sensor selectable (SC4702SO default, AH49HSC fallback).
+
+## 2c. What phase 4c did (2026-11-27; details in BUILD-REPORT "Routing status")
+- **Routed, 2 layers**: `kicad/steno.kicad_pcb` ratsnest 0; DRC (`--refill-zones`) 0 unconnected, 0 errors, only the 2 known `silk_edge_clearance` (USB-C overhang). ERC 0, `check_usb.py` all passed, `check_bottom` 0, `check_standoffs` 0, plate DRC 0. Verdict: **2 layers**; 4 layers not routed (not needed; see BUILD-REPORT for the trade-off).
+- **`tools/route.py` scripts nearly everything** (1774 segments, 536 vias): planar mux fan-in (lanes in x order, river-routed jogs in the band y 0.6-7.0, nested pin entry), under-SOIC COM/select/VCC vias, F.Cu COM / select / +3V3A rail bus in the strip, a 9-line F.Cu bus to vias under the MCU's south pins, right COMs to a via column east of the MCU, +3V3A key network (column trunks + front rail + 3 feeds), +3V3 corridor between the USB-C shell legs, MCU +3V3 under the body, crystal / NRST / VDDA / VCAP / REXT / BOOT0 corner, VBUS_RAW, test-pad links. Freerouting (one 4-pass run, ~4 min) does only the local rest (power chain, CC, SWD/UART/FS pads).
+- **`tools/generate.py`**: 6 + 4 muxes at `MUX_X` (no sense line under the MCU), keys dealt to mux pins in lane order (`MUX_LEFT_PINS`/`MUX_RIGHT_PINS`, `MUX_SPARES`; R1C1 still the bootloader key on mux 0 Y0), mux 100 nF east of the select pins, MCU pins: muxes 0-5 -> 30-35 (PA6, PA7, PC4, PC5, PB0, PB1), 6-9 -> 22-25 (PA0-PA3), PA4 free; LDO x 72 and power row reordered; standoffs H1/H2 moved; select pull-downs and TP5-TP10 moved to the bus ends; crystal pads 1/3 swapped, VDDA/VREF+/NRST/VCAP1/VCAP2 caps re-oriented or moved; USB run 0.4 mm north (`USB_RUN_DY`); USB-C GND pins solid to the pours.
+- **Fixes**: `fr_roundtrip.py` renames the DSN class `Ground,Default` -> `Ground` (KiCad 10; before this `-inc Ground` matched nothing and Freerouting routed GND); `route.py` edge keepout for the router, drops dangling router vias, D+ length bump; `check_usb.py` 2-layer aware, `--pcb`.
+- Renders regenerated (`kicad/renders/`: top, bottom, plate with `kicad-cli pcb render`; bottom-and-courtyards from an SVG export of B.Cu/B.CrtYd/Edge.Cuts; outline).
 
 ## 2b. What phase 4b did (2026-11-25; details in BUILD-REPORT "Board shape", "Routing status", "Power budget")
 - **Outline follows the keys**: straight back edge and sides, front = key silhouette + 1.5 mm rim with the pockets filled (`|_ _| \_/`): steps at y 109.5 in to x 67.8 / 148.2, 20 degree edges along the thumbs, flat 12.8 mm at y 121.8. **237.0 x 137.5 mm, 302.5 cm2** (was 237.0 x 140.3, 332.5). Drawing: `kicad/renders/outline.png` (`tools/render_outline.py`). GND ring, stitching vias, zones, plate, `check_standoffs.py` follow the polygon.
@@ -44,7 +51,7 @@ nice -n 10 python3 tools/route.py --in <board> --out <routed> --passes 3   # + F
 ```
 - Scripted copper (DRC-clean on 2 layers): per-key wiring and 3 GND vias, sense lanes left of each column (x -7.4 - 0.45 k, col 1 0.15 mm at 0.3 pitch, lower rows outer) up to y 7.0, +3V3A (2L: 0.4 mm trunk per column at local x +3; 4L: a via per key into the F.Cu pour), USB pair (D+ leaves A6 on F.Cu and drops to the ESD by one via: the only D+/D- crossing; A-B jumpers 0.25 mm one per layer; ESD GND and VBUS vias between the lines; straight run over the on-trace probe pads; neck 0.25 mm into pins 57/56), a GND via beside every strip GND pad (search, 91 placed on 2L), F.Cu keepout over the key area.
 - Freerouting must not see GND as net-less copper (it routes through it: 55 shorts): GND is its own class `Ground` and is passed `-inc Ground`. With inner GND planes in the DSN (`type power` + planes) Freerouting flags every other-net via and crawls (> 50 min): drop the inner zones from the DSN.
-- **Left: 43 (4L) / 60 (2L) opens, mostly sense lines at the mux pins (y -1..-6) and the MCU.** Next step: script the mux fan-in (lines into the inner side of each SOIC row, 3 mm between rows), or turn/spread the muxes; then Freerouting for MCU + power only; then DRC to 0, `check_usb.py`.
+- (phase 4c: done, see 2c) **Left: 43 (4L) / 60 (2L) opens, mostly sense lines at the mux pins (y -1..-6) and the MCU.** Next step: script the mux fan-in (lines into the inner side of each SOIC row, 3 mm between rows), or turn/spread the muxes; then Freerouting for MCU + power only; then DRC to 0, `check_usb.py`.
 
 ## 4a. Router: how to run it end to end (updated after the routing session; STILL NOT ROUTED)
 **Freerouting works now, through the jar on Java 25.** Diagnosis: the native `freerouting-cli` 2.5.0 dies with `UnsupportedFeatureError: SerializationConstructorAccessor class not found for ... ComponentOutline` in `BoardSnapshotManager.serialize` (GraalVM native image lacks the serialization config) and the process then hangs at 0 % CPU. The jar (`freerouting-2.5.0.jar`, GitHub asset digest `sha256:f6f51bb02245e8e717f9359bd260cc9c5c0b1bc0acc8b7cb2cd5b8ffeb5de3c7`, verified) is class version 69, so the installed jre21 fails (`UnsupportedClassVersionError`); a user-space Temurin JRE 25.0.5.1 (Adoptium API checksum `2edef9e4f81ec5ee426d023336d4cfbd7b4644e99884e7a73a6a867b70b17acf`, verified) is unpacked in `~/.local/share/freerouting/jre25`, jar in `~/.local/share/freerouting/2.5.0/`. Without `-Djava.awt.headless=true --gui.enabled=false` the jar starts GUI classes and aborts after the fanout stage with a NullPointerException.
@@ -71,8 +78,15 @@ cd kicad && nice -n 10 kicad-cli pcb drc --severity-all -o drc-report.txt steno.
 nice -n 10 kicad-cli sch erc --severity-all -o erc-report.txt steno.kicad_sch
 cd .. && python3 tools/check_bottom.py && python3 tools/check_standoffs.py && python3 tools/plate.py
 python3 tools/check_standoffs.py --suggest           # candidate hole points -> ~/.cache/steno-scratch/standoff-cands.json (path in the script)
+# routing (4c): generate overwrites kicad/steno.kicad_pcb unrouted, so always route afterwards
+nice -n 10 python3 tools/route.py --scripted-only    # scripted copper only -> ~/.cache/steno-fr/scripted.kicad_pcb (~5 s)
+nice -n 10 python3 tools/route.py --out ~/.cache/steno-fr/final.kicad_pcb   # + Freerouting (~5 min), check, then copy to kicad/
+cd kicad && nice -n 10 kicad-cli pcb drc --severity-all --refill-zones -o drc-report.txt steno.kicad_pcb
+cd .. && python3 tools/check_usb.py [--solve]       # --pcb <file> for scratch boards
+git checkout kicad/steno_fp.pretty                  # generate.py only rewrites UUIDs there
 find kicad -name '*.lck' -delete
 ```
+Last results (phase 4c, 2026-11-27, routed `kicad/`): ratsnest 0; DRC 0 unconnected pads, 2 violations = `silk_edge_clearance` (USB-C overhang); ERC 0; `check_usb` all passed (D+ 25.04 / D- 25.03 mm, mismatch 0.014 mm, coupled 12.4 mm at 0.20 mm, run 55/55 referenced, breakout 19/45, coplanar 48/84 side points), `check_usb --solve` Zdiff 90.2 ohm (0.47 / 0.20 mm, coplanar GND 0.20 mm, 10 um solve; the check now solves the coplanar case on 2 layers, before it solved a plain microstrip: 101.4 ohm); `check_bottom` 0 hits; `check_standoffs` 0 violations; plate DRC 0; ERC 0. The line below is history.
 Last results (phase 4b, 2026-11-25, unrouted `kicad/`): **board 237.0 x 137.5 mm, 302.5 cm2**; ERC 0; DRC `unconnected_items` 499 (cap; ratsnest 756), `isolated_copper` 24 + `starved_thermal` 1 (U300 pad 99) (unrouted pour fragments), `silk_edge_clearance` 2 (USB-C overhang); `check_bottom` 0 hits (152 holes, 385 courtyards); `check_standoffs` 0 violations (16 holes, NN 18.5-47.8 mm); plate DRC 0; `check_usb` 4 FAIL (no pair: unrouted). Also `python3 tools/render_outline.py` for the outline drawing.
 
 ## 6. Placeholders and UNVERIFIED facts
@@ -89,7 +103,9 @@ Last results (phase 4b, 2026-11-25, unrouted `kicad/`): **board 237.0 x 137.5 mm
 | 22 nF C0G 0805 supply (LCSC 1 pc) | open | Digi-Key/Mouser quote, or a 1206 footprint (Walsin C880899) |
 | 2-layer USB pair 90 ohm (no JLC impedance control), pair length | calculation only | JLC DFM / TDR on a sample |
 | 2-layer vs 4-layer price, 1.2 / 1.6 mm and black-mask surcharges | UNVERIFIED | order page |
-| Routability (2 and 4 layers) | NOT REACHED: 43 (4L) / 60 (2L) opens at the mux fan-in | scripted mux fan-in (4b) |
+| Routability | 2 layers: ROUTED, DRC-clean (4c); 4 layers: not routed | - |
+| Pin map change PA6 = ADC12_IN6 (mux 0) | from DS11853 Table 10 as read in phase 4, not re-read | DS11853 Table 10 |
+| USB-C/ESD breakout without solid reference (about 4 mm, D+/D- swap on both layers) | design compromise | TDR on a sample, or 4 layers |
 | LDO temperature with the 9 x 5.6 mm tab copper (estimate +35-45 C at 0.65 W) | estimate | thermocouple on the first board at full scan load |
 | USB4085 annular ring (0.125 mm vs JLC 2-layer 0.18 min) and overhang | UNVERIFIED | GCT drawing, JLC DFM |
 | 3 us mux settle and 91 us scan; HS ROM bootloader; PTC derating | arithmetic / datasheet only | scope SCAN_STROBE (TP), first board |
@@ -103,7 +119,7 @@ Last results (phase 4b, 2026-11-25, unrouted `kicad/`): **board 237.0 x 137.5 mm
 - Earlier lessons still hold: ST's site and Artery's download URL time out (use the LCSC mirror); the JLC parts API (`jlcpcb.com/api/overseas-pcb-order/v1/shoppingCart/smtGood/selectSmtComponentList`) gives LCSC numbers, stock, prices and datasheet links (`dataManualFileAccessIdUrl`); KiCad compares courtyards only on the same side (`check_bottom.py` covers the switch holes); `FOOTPRINT.Duplicate()` returns a bare `BOARD_ITEM`.
 
 ## 8. Open decisions for the user
-1. 2 layers vs 4 layers after the first real routing attempt (BUILD-REPORT "Board layers"): if the strip does not route on 2 layers, 4 layers restore planes and JLC impedance control.
+1. 2 layers vs 4 layers: 2 layers route cleanly (4c). Recommendation: stay on 2 layers; 4 layers would only add solid planes under the 4 mm USB-C breakout and JLC impedance control.
 2. 22 nF C0G source: 0805 from Digi-Key/Mouser (~$0.24 each) or a 1206 footprint (~$0.11 each, LCSC stock).
 3. Stencil + reflow (recommended) vs iron only; a 237 x 140.3 mm board needs a large hotplate, hot air or an oven.
 4. Order samples (switches, SC4702 and AH49HSC) to settle the placeholders and the clipping question. Nothing is ordered by agents.
@@ -113,6 +129,6 @@ Last results (phase 4b, 2026-11-25, unrouted `kicad/`): **board 237.0 x 137.5 mm
 
 ## 9. Next steps (in order)
 1. Bench-test sensor + switch (field at the sensor, clipping, polarity, ICC); fix `SENSOR_OFFSET` and the switch footprint from the Gateron drawing; re-run generate and the checks.
-2. Script the mux fan-in in `route.py` (section 4b), re-run Freerouting for the MCU/power rest, DRC to 0 unconnected, `check_usb.py` (its plane check still assumes 4 layers), renders. Decide 2 vs 4 layers from that result (today 43 vs 60 opens: the layer count is not the limit).
+2. (done in 4c) Script the mux fan-in in `route.py` (section 4b), re-run Freerouting for the MCU/power rest, DRC to 0 unconnected, `check_usb.py` (its plane check still assumes 4 layers), renders. Decide 2 vs 4 layers from that result (today 43 vs 60 opens: the layer count is not the limit).
 3. JLC DFM / impedance check (4-layer only), annular ring of the USB-C, gerber review, then order.
-4. Firmware (Rust / embassy on the F723): mux table + ADC split in `libhmk-analog.json` (generated), bootloader key R1C1, sign setting for the sensor polarity, USB bMaxPower 500 mA, crosstalk correction from the grounded spare channels (Y7 of U207-U210), `analog.delay: 3`.
+4. Firmware (Rust / embassy on the F723): mux table + ADC split in `libhmk-analog.json` (generated), bootloader key R1C1, sign setting for the sensor polarity, USB bMaxPower 500 mA, crosstalk correction from the grounded spare channels (4c: mux 0 Y2, mux 6 Y3, mux 9 Y0 and Y3; was Y7 of U207-U210), `analog.delay: 3`.

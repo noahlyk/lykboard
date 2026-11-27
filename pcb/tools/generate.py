@@ -151,7 +151,8 @@ STANDOFF_DRILL = 2.2             # M2 clearance hole.  The web between key openi
 # points that tools/check_standoffs.py --suggest lists (nearest-neighbour spacing <= 50 mm, every
 # plate point within about 36 mm of a hole); tools/check_standoffs.py re-verifies the list on the
 # generated board and plate.py cross-checks it against the plate.
-STANDOFFS = [(53.5, -2.5), (210, -6.5),                         # back strip
+STANDOFFS = [(59.0, -4.5), (208.0, -4.5),                       # back strip: in mux-free gaps of the mux row,
+                                                                 # between the F.Cu COM and select bands (route.py)
              (25, 18), (115, 18), (133.5, 18), (169, 18),           # webs between the key rows, 2 mm left of a
              (43, 54), (79, 36), (167, 54), (223, 54), (7, 72),      # column centre: clear of the sense lanes (left
              (93.5, 91), (115, 90), (223, 90),                       # of each column) and the +3V3A trunk (right)
@@ -172,12 +173,12 @@ HEXT_FREQ = "25 MHz"             # HS PHY PLL1 input must be 12, 12.5, 16, 24 or
                                  # P 2 = 216 MHz, Q 9 = 48 MHz.
 # pad -> (pin name, net).  10 mux outputs on ADC pins spread over the 3 ADCs (4 / 3 / 3, so one select
 # state converts 4 channels in parallel, BUILD-REPORT "Scan rate").  ADC3 only reaches PA0-PA3 / PC0-PC3
-# on this package.  Left muxes 0-4 enter the MCU's south side from the west, right muxes 5-9 its east
-# side (and PA4 at the SE corner) from the east, each group in an order that needs no crossing.
-MUX_INPUT_PINS = [("31", "PA7"), ("32", "PC4"), ("33", "PC5"), ("34", "PB0"), ("35", "PB1"),
-                  ("22", "PA0-WKUP"), ("23", "PA1"), ("24", "PA2"), ("25", "PA3"), ("28", "PA4")]
-MUX_INPUT_ADC = ["ADC1_IN7", "ADC1_IN14", "ADC2_IN15", "ADC1_IN8", "ADC1_IN9",
-                 "ADC3_IN0", "ADC3_IN1", "ADC3_IN2", "ADC2_IN3", "ADC2_IN4"]      # firmware sequence plan
+# on this package.  The 6 left muxes enter the MCU's south side (pins 30-35, order fixed by the F.Cu bus in
+# tools/route.py: mux 0 -> the easternmost pin), the 4 right muxes its east side (PA0-PA3, pins 22-25).
+MUX_INPUT_PINS = [("30", "PA6"), ("31", "PA7"), ("32", "PC4"), ("33", "PC5"), ("34", "PB0"), ("35", "PB1"),
+                  ("22", "PA0-WKUP"), ("23", "PA1"), ("24", "PA2"), ("25", "PA3")]
+MUX_INPUT_ADC = ["ADC1_IN6", "ADC1_IN7", "ADC1_IN14", "ADC2_IN15", "ADC1_IN8", "ADC2_IN9",
+                 "ADC3_IN0", "ADC3_IN1", "ADC3_IN2", "ADC2_IN3"]      # firmware sequence plan: ADC1 4, ADC2 3, ADC3 3
 MUX_SELECT_PINS = [("37", "PE7"), ("38", "PE8"), ("39", "PE9")]     # A, B, C (S0 = LSB): one port, one BSRR write
 MCU_PINS = {
     "11": ("VDD", "+3V3"), "27": ("VDD", "+3V3"), "50": ("VDD", "+3V3"), "75": ("VDD", "+3V3"),
@@ -227,16 +228,23 @@ MUX_PINS = {"13": "Y0", "14": "Y1", "15": "Y2", "12": "Y3", "1": "Y4", "5": "Y5"
             "4": "Y7", "3": "COM", "6": "INH", "7": "GND", "8": "GND", "11": "A", "10": "B",
             "9": "C", "16": "VCC"}
 N_MUX, MUX_CH = 10, 8
-N_LEFT_MUX = 5                   # keys at or left of USB_X go to 5 left muxes, the rest to 5 right muxes
-                                 # (each mux sits at the mean x of its 8 keys: sense lines run straight up
-                                 # their key column, which is what makes a single signal layer plausible)
-MUX_MIN_PITCH = 10.5             # mm, minimum distance between mux centres (courtyard 7.5 + the 100 nF beside it)
-# The core (USB-C, MCU, crystal) takes the strip's full depth, so no mux may sit inside this x range;
-# muxes whose key columns fall in it are pushed out to its edges (their sense lines jog sideways).
-CORE_X0, CORE_X1 = 105.0, 160.0
+N_LEFT_MUX = 6                   # key columns 1-8 (+ the 4 thumbs) -> 6 muxes left of the USB-C, columns 9-13 -> 4
+                                 # muxes right of the MCU (no sense line has to pass under the MCU's ADC pins)
+# Mux centres (key-area x), chosen with tools/route.py's planar fan-in: every sense lane reaches the band in
+# front of the strip in x order and enters the mux sides in that order (see "KEY -> MUX CHANNEL").  Limits:
+# >= 10.31 mm pitch (4 + 4 lanes at 0.4 mm between two pad rows), mux 5 west of the USB-C / CC resistor,
+# the LDO between muxes 2 and 3, mux 6 east of the VDDA link (x 158.9), mux 7 straddling the column-10 +3V3A
+# trunk (x 174, it feeds the right +3V3A rail through mux 7's body), room for the select pads east of mux 9.
+MUX_X = [7.5, 26.0, 47.0, 83.0, 93.5, 104.0, 164.5, 175.5, 198.0, 217.5]
+# Spare inputs (tied to GND).  Mux 0 Y2 (pin 15) spare puts key R1C1 on mux 0 Y0: the bootloader-entry key.
+MUX_SPARES = {0: ["15"], 6: ["12"], 9: ["13", "12"]}
+MUX_LEFT_PINS = ["5", "4", "2", "1"]     # input pins of the west pad row in lane order (west to east = deep to front)
+MUX_RIGHT_PINS = ["15", "14", "13", "12"]  # east pad row in lane order (west to east = front to deep)
+MUX_MIN_PITCH = 10.31
 STRIP_FRONT = 0.0                # nothing of the back-strip electronics lies in front of this key-area y: the
                                  # key cells' own bottom parts start at y 7 (row-1 sensors), so this is a pure outline limit
-MUX_CAP_DX = 5.0                 # 100 nF beside each mux (vertical 0805), on its +x side
+MUX_CAP_DX, MUX_CAP_DY = 5.2, -3.05   # 100 nF east of the select pins (vertical 0805, +3V3A pad toward the back
+                                      # edge, via into the F.Cu +3V3A rail behind the mux; lanes stay in front)
 
 # --- Hand soldering: passives 0805 where there is room, 0603 around the MCU / USB connector.
 C0603 = ("Capacitor_SMD", "C_0603_1608Metric")
@@ -270,23 +278,26 @@ MCU_SUPPORT = [
     ("C320", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _E1, -6.6, 0),       # VDD 100 / VSS 99 (NE corner)
     ("C319", "4.7u", C0603, [("1", "+3V3"), ("2", "GND")], _E2, -6.6, 0),       # the 4.7 uF on a VDD pin (100)
     ("C321", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _E1, -3.9, 0),       # VDD 11 / VSS 10, VBAT 6
-    # east row under the crystal (vertical 0603s): NRST, VREF+, VDDA and their 1 uF
-    ("C326", "100n", C0603, [("1", "NRST"), ("2", "GND")], 10.1, 3.0, 90),      # NRST 14
-    ("C324", "100n", C0603, [("1", "+3V3A"), ("2", "GND")], 11.7, 3.0, 90),     # VREF+ 20 / VSSA 19
-    ("C325", "100n", C0603, [("1", "+3V3A"), ("2", "GND")], 13.3, 3.0, 90),     # VDDA 21
-    ("C318", "1u", C0603, [("1", "+3V3A"), ("2", "GND")], 14.9, 3.0, 90),       # VREF+
-    ("C317", "1u", C0603, [("1", "+3V3A"), ("2", "GND")], 16.5, 3.0, 90),       # VDDA
+    # east row under the crystal (vertical 0603s): VREF+, VDDA and their 1 uF with +3V3A toward the pins' level
+    # (south pads, a straight run from pins 20/21; GND north pads joined to VSSA 19), NRST cap last (NRST
+    # pad north, reached from pin 14 above the row)
+    ("C324", "100n", C0603, [("1", "+3V3A"), ("2", "GND")], 10.1, 3.0, 270),    # VREF+ 20 / VSSA 19
+    ("C325", "100n", C0603, [("1", "+3V3A"), ("2", "GND")], 11.7, 3.0, 270),    # VDDA 21
+    ("C318", "1u", C0603, [("1", "+3V3A"), ("2", "GND")], 13.3, 3.0, 270),      # VREF+
+    ("C317", "1u", C0603, [("1", "+3V3A"), ("2", "GND")], 14.9, 3.0, 270),      # VDDA
+    ("C326", "100n", C0603, [("1", "NRST"), ("2", "GND")], 16.5, 3.0, 90),      # NRST 14
     ("C322", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _E1, 8.3, 0),        # VDD 27 / VSS 26 (SE corner)
     # (the band dy 4.5-7.5 east of the MCU is left free for the right mux outputs into PA0-PA3)
     # west: VDD 75 + VCAP_2 at the NW corner, the HS PHY parts and VDD 50 / VCAP_1 at the SW corner
     ("C310", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _W1, -6.6, 0),       # VDD 75 / VSS 74
-    ("C315", "2.2u", C0603, [("1", "VCAP2"), ("2", "GND")], _W1, -5.0, 0),      # VCAP_2 73
+    ("C315", "2.2u", C0603, [("1", "VCAP2"), ("2", "GND")], _W1, -5.0, 180),    # VCAP_2 73 (VCAP2 pad toward the pin)
     ("C314", "2.2u", C0603, [("1", "VDD12OTGHS"), ("2", "GND")], _W1, 4.9, 0),  # VDD12OTGHS 55
     ("R330", "3k 1%", R0603, [("1", "USB_REXT"), ("2", "GND")], _W2, 4.9, 0),   # OTG_HS_REXT 53
     ("C313", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _W1, 6.5, 0),        # VDDPHYHS 54
     ("C312", "1u", C0603, [("1", "+3V3"), ("2", "GND")], _W2, 6.5, 0),          # VDDPHYHS 54
     ("C311", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _W1, 8.3, 0),        # VDD 50 / VSS 49
-    ("C316", "2.2u", C0603, [("1", "VCAP1"), ("2", "GND")], _W2, 8.3, 0),       # VCAP_1 48 (about 6 mm away)
+    ("C316", "2.2u", C0603, [("1", "VCAP1"), ("2", "GND")], -4.5, 10.67, 90),   # VCAP_1 48: in front of the pin,
+                                                                                # in the band (clear of the sense lines)
 ]
 # 25 MHz crystal, 4-pad 3225 (YXC X322525MMB4SI, LCSC C70582: CL 10 pF, +-10 ppm, ESR 50 ohm max) east of
 # PH0/PH1 (pins 12/13).  Pads 1 and 3 are the crystal itself (non-polar).  Oscillator margin: crystal
@@ -299,7 +310,8 @@ XTAL_CAP = "12p"   # CL 10 pF = 12 pF / 2 + ~4 pF pins + board (estimate; DS p.1
 # 100 k pull-downs on the three mux select lines (they float in reset / ROM bootloader, and with them the
 # muxes sit on Y0 at power-up, which the bootloader-entry key uses): beside the MUX_S test pads,
 # (dx from USB_X, dy from the back edge)
-SEL_PULLDOWNS = [("R340", "MUX_S0", -96.0, 5.4), ("R341", "MUX_S1", -93.0, 5.4), ("R342", "MUX_S2", -90.0, 5.4)]
+# east end of the select bus (beside their test pads TP5-TP7, past the last mux); horizontal 0603, pad 1 west
+SEL_PULLDOWNS = [("R340", "MUX_S0", 114.3, 9.84), ("R341", "MUX_S1", 114.3, 7.32), ("R342", "MUX_S2", 114.3, 4.79)]
 
 # --- Power chain, bottom side, west of the USB-C: VBUS -> PTC -> TVS -> 1 uF -> LDO -> +3V3 -> ferrite
 # (+0.47 ohm damping) -> +3V3A.  Positions are (dx from USB_X, dy from the back edge).
@@ -311,24 +323,26 @@ SEL_PULLDOWNS = [("R340", "MUX_S0", -96.0, 5.4), ("R341", "MUX_S1", -93.0, 5.4),
 # bottom; see BUILD-REPORT "Power".  Replaces the 300 mA TPS7A2033 (over its rating at 333 mA).
 LDO_PART = "AP2114H-3.3TRG1"
 LDO_FP = ("Package_TO_SOT_SMD", "SOT-223-3_TabPin2")
-LDO_POS = (-41.5, 9.2)           # dx from USB_X, dy from the back edge: in the free gap between muxes 2 and 3
+LDO_POS = (-45.0, 9.2)           # dx from USB_X, dy from the back edge: in the free gap between muxes 2 and 3
 LDO_HEAT_PAD = (9.0, 5.6)        # mm, +3V3 bottom copper around the SOT-223 tab (0.5 cm2), pins 1/3 outside it
 FUSE_FP = ("Fuse", "Fuse_1812_4532Metric_Pad1.30x3.40mm_HandSolder")
 TVS_FP = ("Diode_SMD", "D_SOD-123F")
-POWER_PARTS = [  # (ref, value, footprint, dx, dy, rot, [(pad, net)]): one row behind the left muxes
-    ("F1", "MF-MSMF050-2", FUSE_FP, -14.5, 2.6, 0, [("1", "VBUS_RAW"), ("2", "VBUS")]),
-    ("D300", "SMF5.0A", TVS_FP, -21.5, 2.6, 0, [("1", "VBUS"), ("2", "GND")]),
-    ("C330", "1u", C0805, -27.0, 2.6, 0, [("1", "VBUS"), ("2", "GND")]),
+POWER_PARTS = [  # (ref, value, footprint, dx, dy, rot, [(pad, net)]): one row behind the left muxes.  Order (east to
+    # west) VBUS_RAW -> VBUS -> LDO -> +3V3 -> FB1 -> R333 -> +3V3A; R333's +3V3A pad lines up with the key-column
+    # +3V3A trunk that tools/route.py runs straight through the mux row (x 66, between mux 2 and the LDO)
+    ("F1", "MF-MSMF050-2", FUSE_FP, -14.5, 2.6, 180, [("1", "VBUS_RAW"), ("2", "VBUS")]),   # VBUS_RAW pad east
+    ("D300", "SMF5.0A", TVS_FP, -21.0, 2.6, 0, [("1", "VBUS"), ("2", "GND")]),
+    ("C330", "1u", C0805, -27.5, 2.6, 0, [("1", "VBUS"), ("2", "GND")]),
     ("C301", "10u", C0805, -31.5, 2.6, 0, [("1", "VBUS"), ("2", "GND")]),
     ("U301", LDO_PART, LDO_FP, LDO_POS[0], LDO_POS[1], None, [("1", "GND"), ("2", "+3V3"), ("3", "VBUS")]),
-    ("C303", "10u", C0805, -42.0, 2.6, 0, [("1", "+3V3"), ("2", "GND")]),
-    ("FB1", "600R@100MHz", ("Inductor_SMD", "L_0805_2012Metric"), -46.5, 2.6, 0,
+    ("C323", "4.7u", C0805, -35.2, 2.6, 0, [("1", "+3V3"), ("2", "GND")]),      # +3V3 bulk (was beside the MCU)
+    ("C303", "10u", C0805, -41.5, 2.6, 180, [("1", "+3V3"), ("2", "GND")]),
+    ("FB1", "600R@100MHz", ("Inductor_SMD", "L_0805_2012Metric"), -45.7, 2.6, 180,
      [("1", "+3V3"), ("2", "FB_MID")]),
-    ("R333", "0.47R", R0805, -51.0, 2.6, 0, [("1", "FB_MID"), ("2", "+3V3A")]),   # damps FB1 + 10 uF; 0.47 ohm x
-                                                                                  # 59 mA = 28 mV (1 ohm gave 59 mV)
-    ("C304", "10u", C0805, -55.5, 2.6, 0, [("1", "+3V3A"), ("2", "GND")]),
-    ("C305", "100n", C0805, -60.0, 2.6, 0, [("1", "+3V3A"), ("2", "GND")]),
-    ("C323", "4.7u", C0805, -65.5, 2.6, 0, [("1", "+3V3"), ("2", "GND")]),      # +3V3 bulk (was beside the MCU)
+    ("R333", "0.47R", R0805, -50.0, 2.6, 180, [("1", "FB_MID"), ("2", "+3V3A")]),  # damps FB1 + 10 uF; 0.47 ohm x
+                                                                                    # 59 mA = 28 mV (1 ohm gave 59 mV)
+    ("C304", "10u", C0805, -55.0, 2.6, 0, [("1", "+3V3A"), ("2", "GND")]),
+    ("C305", "100n", C0805, -62.0, 2.6, 0, [("1", "+3V3A"), ("2", "GND")]),
 ]
 
 # --- USB-C on the BACK edge, centred on USB_X, bottom side, mouth pointing straight out of the
@@ -362,11 +376,12 @@ PAD_PAIRS = [  # (ref, value, dx from USB_X, dy from the back edge, pad 1 net, p
 ]
 # Test pads (1.0 mm), (net, dx from USB_X, dy from the back edge).  The USB D+/D- pads and the
 # full-speed PA11/PA12 pads are placed by the code next to the pair / the pins.
-TEST_PADS = [
-    ("VBUS", -108.0, 2.6), ("+3V3", -105.0, 2.6), ("+3V3A", -102.0, 2.6), ("GND", -99.0, 2.6),
-    ("MUX_S0", -96.0, 2.6), ("MUX_S1", -93.0, 2.6), ("MUX_S2", -90.0, 2.6),
-    ("MUX0_OUT", -87.0, 2.6), ("MUX9_OUT", -84.0, 2.6), ("SCAN_STROBE", -81.0, 2.6),
-    ("GND", -78.0, 2.6), ("GND", -9.0, 2.6), ("GND", 92.0, 2.6),     # GND pads: west row, by the connector, east row
+TEST_PADS = [  # power pads in the power row, select / last-mux pads at the east end of the select bus (route.py
+    # extends the F.Cu selects there), MUX0_OUT west of mux 0, SCAN_STROBE in front of MCU pin 40
+    ("VBUS", -24.4, 2.6), ("+3V3", -38.4, 2.6), ("+3V3A", -58.5, 2.6), ("GND", -99.0, 2.6),
+    ("MUX_S0", 110.5, 9.84), ("MUX_S1", 110.5, 7.32), ("MUX_S2", 110.5, 4.79),
+    ("MUX0_OUT", -115.0, 2.94), ("MUX9_OUT", 110.5, 12.74), ("SCAN_STROBE", 23.5, 21.34),
+    ("GND", -78.0, 2.6), ("GND", -8.5, 4.14), ("GND", 92.0, 2.6),     # GND pads: west row, by the connector, east row
 ]
 
 # --- Supplier part numbers for the hand-assembly BOM (kicad/bom.csv); LCSC unless noted.
@@ -624,44 +639,32 @@ for (x1, y1), (x2, y2) in zip(OUTLINE_PTS, OUTLINE_PTS[1:] + OUTLINE_PTS[:1]):
     edge_line(KX0 + x1, KY0 + y1, KX0 + x2, KY0 + y2)
 
 # ================================================================ KEY -> MUX CHANNEL
-# Two groups of five muxes, one each side of the core, chosen for short sense lines: the keys left of
-# (and on) the board centre column go to the 5 left muxes, the rest to the 5 right muxes.  Inside a
-# group keys are sorted left to right (then top to bottom) and dealt to the muxes in that order
-# (a group short of 40 leaves its spare channels, tied to GND, on the last muxes); channel = order
-# by y inside a mux.  The firmware table (libhmk-analog.json) is generated from this.
-SPLIT_X = USB_X
-by_x = sorted(range(len(KEYS)), key=lambda i: (KEYS[i]["x"], KEYS[i]["y"]))
-left_keys = [i for i in by_x if KEYS[i]["x"] <= SPLIT_X]
-right_keys = [i for i in by_x if KEYS[i]["x"] > SPLIT_X]
-N_RIGHT_MUX = N_MUX - N_LEFT_MUX
-assert len(left_keys) <= N_LEFT_MUX * MUX_CH and len(right_keys) <= N_RIGHT_MUX * MUX_CH
-groups = []
-for keys_, n_mux in ((left_keys, N_LEFT_MUX), (right_keys, N_RIGHT_MUX)):
-    sizes = [MUX_CH] * n_mux
-    for k in range(n_mux * MUX_CH - len(keys_)):
-        sizes[n_mux - 1 - (k % n_mux)] -= 1
-    at = 0
-    for sz in sizes:
-        groups.append(keys_[at:at + sz]); at += sz
-mux_slot = {}                                  # key index -> (mux, channel)
-for g, members in enumerate(groups):
-    for ch, i in enumerate(sorted(members, key=lambda i: (KEYS[i]["y"], KEYS[i]["x"]))):
-        mux_slot[i] = (g, ch)
-assert len(mux_slot) == 76
-# mux centres in the back strip: mean x of the mux's keys (so each mux sits above its own key columns),
-# kept MUX_MIN_PITCH apart; one row just behind the key area
+# Planar fan-in (tools/route.py draws it): every sense line runs up a lane left of its key column (lower
+# rows further west; each thumb joins the column above it as its westmost lane) to the band in front of the
+# strip.  Taken west to east, the 76 lanes are dealt in that order to the mux input pins in their own west-to-east
+# order: per mux the west pad row (pins 5, 4, 2, 1: deepest first) then the east row (15, 14, 13, 12: front
+# first), skipping MUX_SPARES.  Lines never cross: each enters its pin from outside the SOIC, nested.
+# The firmware table (libhmk-analog.json) is generated from this.
+_cols = sorted({k["x"] for k in KEYS if not k["rot"]})
+def _lane_key(i):
+    k = KEYS[i]
+    if k["rot"]:                                   # thumb: joins the nearest column, westmost lane
+        return (min(_cols, key=lambda c: abs(c - k["x"])), -1e9)
+    return (k["x"], -k["y"])                       # lower rows further west
+lane_order = sorted(range(len(KEYS)), key=_lane_key)
+slots = []
+for m in range(N_MUX):
+    for pin in MUX_LEFT_PINS + MUX_RIGHT_PINS:
+        if pin not in MUX_SPARES.get(m, []):
+            slots.append((m, int(MUX_PINS[pin][1:])))
+assert len(slots) == len(KEYS) == 76, len(slots)
+mux_slot = {i: slots[n] for n, i in enumerate(lane_order)}   # key index -> (mux, channel)
+assert all((KEYS[i]["x"] < 140) == (m < N_LEFT_MUX) for i, (m, _) in mux_slot.items())   # cols 1-8 + thumbs left
 MUX_Y = STRIP_FRONT - 5.25                   # SOIC-16 courtyard is 10.5 mm tall, flush with STRIP_FRONT
-_x = [round(2 * sum(KEYS[i]["x"] for i in g) / len(g)) / 2 for g in groups]     # natural x: mean of the keys
-for _m in reversed(range(N_LEFT_MUX)):                                         # left of the core
-    _hi = CORE_X0 - MUX_CAP_DX - 1.1 if _m == N_LEFT_MUX - 1 else _x[_m + 1] - MUX_MIN_PITCH
-    _x[_m] = min(_x[_m], _hi)
-for _m in range(N_LEFT_MUX, N_MUX):                                            # right of the core
-    _lo = CORE_X1 + 3.75 if _m == N_LEFT_MUX else _x[_m - 1] + MUX_MIN_PITCH
-    _x[_m] = max(_x[_m], _lo)
-assert _x[-1] + MUX_CAP_DX + 1.1 <= KA_W + RIM - 1.0, "last mux off the board"
-MUX_POS = [(x_, MUX_Y) for x_ in _x]
+MUX_POS = [(x_, MUX_Y) for x_ in MUX_X]
 for _m in range(1, len(MUX_POS)):
     assert MUX_POS[_m][0] - MUX_POS[_m - 1][0] >= MUX_MIN_PITCH, "muxes too close: " + repr(MUX_POS)
+assert MUX_X[-1] + MUX_CAP_DX + 1.1 <= KA_W + RIM - 1.0, "last mux off the board"
 
 # ================================================================ PER-KEY
 SENSOR_SYMBOL = {"1": (SENSOR_PART["supply_pin"], "power_in"), "2": ("OUT", "output"), "3": ("GND", "power_in")}
@@ -705,8 +708,7 @@ for m, (mx, my) in enumerate(MUX_POS):
             conn(fp, pad, "GND")
         elif f == "VCC":
             conn(fp, pad, "+3V3A")
-    cap_dx = MUX_CAP_DX                                           # beside the mux (vertical 0805)
-    add(C0805, "C%d" % (201 + m), "100n", mx + cap_dx, my, 90, "B", [("1", "+3V3A"), ("2", "GND")])
+    add(C0805, "C%d" % (201 + m), "100n", mx + MUX_CAP_DX, my + MUX_CAP_DY, 90, "B", [("1", "+3V3A"), ("2", "GND")])
 
 # ================================================================ MCU
 MCU_SYMBOL = {}
@@ -772,15 +774,17 @@ for ref, val, lib_fp, pn, dx, dy, r in MCU_SUPPORT:
     add(lib_fp, ref, val, MCU_POS[0] + dx, MCU_POS[1] + dy, r, "B", pn)
 add(("Crystal", "Crystal_SMD_3225-4Pin_3.2x2.5mm"), "Y1", HEXT_FREQ,
     MCU_POS[0] + XTAL_REL[0], MCU_POS[1] + XTAL_REL[1], XTAL_REL[2], "B",
-    [("3", "HSE_IN"), ("1", "HSE_OUT"), ("2", "GND"), ("4", "GND")])
-for k, n_ in enumerate(("HSE_IN", "HSE_OUT")):
+    [("1", "HSE_IN"), ("3", "HSE_OUT"), ("2", "GND"), ("4", "GND")])   # crystal pads 1/3 non-polar: this way
+                                                                       # PH0 / PH1 reach them without crossing
+for k, n_ in enumerate(("HSE_OUT", "HSE_IN")):         # C327 beside crystal pad 3, C328 beside pad 1
     dx, dy, r = XTAL_CAP_REL[k]
     add(C0603, "C%d" % (327 + k), XTAL_CAP, MCU_POS[0] + dx, MCU_POS[1] + dy, r, "B", [("1", n_), ("2", "GND")])
 for ref, n_, dx, dy in SEL_PULLDOWNS:
-    add(R0603, ref, "100k", USB_X + dx, BY + dy, 90, "B", [("1", n_), ("2", "GND")])
+    add(R0603, ref, "100k", USB_X + dx, BY + dy, 0, "B", [("1", n_), ("2", "GND")])
 # Bootloader entry without a button: the select pull-downs hold every mux on Y0 from reset, so the
 # bootloader reads MUX0_OUT once (no select writes) and stays in DFU if that key is pressed.
 BOOT_KEY = [KEYS[i]["id"] for i, s in mux_slot.items() if s == (0, 0)][0]
+assert BOOT_KEY == "R1C1", BOOT_KEY
 
 # ================================================================ POWER (bottom side, back strip)
 LDO_SYMBOL = {"1": ("GND", "power_in"), "2": ("VOUT", "power_out"), "3": ("VIN", "power_in")}
@@ -824,6 +828,9 @@ usb.Move(VECTOR2I(mm(KX0 + USB_X) - (a0.x + a12.x) // 2,
 conn(usb, "A4", "VBUS_RAW"); conn(usb, "A9", "VBUS_RAW"); conn(usb, "B4", "VBUS_RAW"); conn(usb, "B9", "VBUS_RAW")
 for pad in ("A1", "A12", "B1", "B12", "SH"):
     conn(usb, pad, "GND")
+for p_ in usb.Pads():                     # solid to the pours (0.85 mm pin pitch starves thermal spokes)
+    if p_.GetNumber() in ("A1", "A12", "B1", "B12"):
+        p_.SetLocalZoneConnection(pcbnew.ZONE_CONNECTION_FULL)
 for pad in ("A6", "B6"):
     conn(usb, pad, "USB_DP")
 for pad in ("A7", "B7"):
@@ -885,8 +892,9 @@ for n_, dx, dy in TEST_PADS:
 _p56, _p57 = pad_xy(mcu, "56"), pad_xy(mcu, "57")
 assert _p57[1] < _p56[1] and abs(_p56[0] - _p57[0]) < 0.01
 _s = USB_PAIR_WIDTH + USB_PAIR_GAP
-USB_DP_Y = round((_p56[1] + _p57[1]) / 2 - _s / 2, 3)
-USB_DM_Y = round((_p56[1] + _p57[1]) / 2 + _s / 2, 3)
+USB_RUN_DY = -0.4                  # the run sits 0.4 mm north of the pins' centre: VDD12OTGHS (pin 55) leaves west under it
+USB_DP_Y = round((_p56[1] + _p57[1]) / 2 - _s / 2 + USB_RUN_DY, 3)
+USB_DM_Y = round((_p56[1] + _p57[1]) / 2 + _s / 2 + USB_RUN_DY, 3)
 USB_TP_X = (USB_X + 4.0, USB_X + 5.6)               # D+ pad, D- pad (staggered along the run)
 
 
