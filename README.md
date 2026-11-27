@@ -49,7 +49,7 @@ Everything here is hand-soldered; nothing is factory-assembled. The electronics 
 | Crystal 25 MHz (YXC X322525MMB4SI) | 1 | 3225 4-pin | C70582 | with 2 x 12 pF (C1642), tune on the first board |
 | Ferrite 600 ohm | 1 | 0805 | C1017 | |
 | Capacitors: 22 nF C0G 0805 (76), 100 nF (87 + 5), 10 uF (3), 4.7 uF, 1 uF (2), 12 pF (2) | about 175 | 0805 / 0603 | see `bom.csv` | the 22 nF C0G part is not at LCSC; source it from another distributor |
-| Resistors: 2.2 k (76), 100 k (3), 5.1 k (2), 3.3 k, 470 ohm, 12 k 0.1 %, 0.47 ohm, 3 k 0.1 % | about 85 | 0805 / 0603 | see `bom.csv` | |
+| Resistors: 2.2 k (76), 100 k (3), 5.1 k (2), 10 k, 470 ohm, 3 k 1 % (USB PHY reference), 0.47 ohm | about 85 | 0805 / 0603 | see `bom.csv` | |
 | SWD pad header 1x5, 1.27 mm | 1 | not fitted | any | for first flash and recovery |
 
 ### Tools and extras you need
