@@ -14,3 +14,4 @@ pcb/fab/
 # firmware build output
 firmware/target/
 cad/out/
+notes-private/    # competitor research and other private notes: never tracked, never published
