@@ -1,0 +1,476 @@
+//! The per-scan engine: profile application, rapid trigger x SOCD interaction, atomic switching and live edits.
+
+// Same pedantic opt-outs as common/src/lib.rs.
+#![allow(
+    clippy::cast_lossless,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::doc_markdown,
+    clippy::float_cmp,
+    clippy::items_after_statements,
+    clippy::many_single_char_names,
+    clippy::map_unwrap_or,
+    clippy::match_same_arms,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::needless_pass_by_value,
+    clippy::redundant_closure_for_method_calls,
+    clippy::similar_names,
+    clippy::too_many_lines,
+    clippy::uninlined_format_args,
+    clippy::unused_self
+)]
+mod util;
+
+use steno_common::engine::{Engine, KeyTarget};
+use steno_common::keytable::NUM_KEYS;
+use steno_common::profile::*;
+use steno_common::socd::{SocdMode, SocdPair};
+
+const A: usize = 3;
+const B: usize = 4;
+
+/// Engine plus the current depth of every key.
+struct Sim {
+    e: Engine,
+    depth: [u16; NUM_KEYS],
+}
+
+impl Sim {
+    fn new() -> Self {
+        Self::with(ProfileSet::defaults())
+    }
+
+    fn with(set: ProfileSet) -> Self {
+        Self {
+            e: Engine::new(set),
+            depth: [0; NUM_KEYS],
+        }
+    }
+
+    /// Sets depths and runs one scan; returns (A out, B out).
+    fn step(&mut self, a: u16, b: u16) -> (bool, bool) {
+        self.depth[A] = a;
+        self.depth[B] = b;
+        let d = self.depth;
+        let o = self.e.process(&d);
+        (o[A], o[B])
+    }
+
+    /// Moves key `k` in 1-unit steps to `to`, returning its outputs after each scan.
+    fn walk(&mut self, k: usize, to: u16) -> Vec<bool> {
+        let mut out = Vec::new();
+        while self.depth[k] != to {
+            self.depth[k] = if self.depth[k] < to {
+                self.depth[k] + 1
+            } else {
+                self.depth[k] - 1
+            };
+            let d = self.depth;
+            out.push(self.e.process(&d)[k]);
+        }
+        out
+    }
+
+    fn scan(&mut self) -> [bool; NUM_KEYS] {
+        let d = self.depth;
+        *self.e.process(&d)
+    }
+}
+
+fn socd(mode: SocdMode, hysteresis: u16) -> SocdPair {
+    SocdPair {
+        key_a: A as u8,
+        key_b: B as u8,
+        mode,
+        hysteresis,
+    }
+}
+
+/// Typing profile with a SOCD pair on keys A and B in slot 1 (active at boot).
+fn typing_with(mode: SocdMode, hysteresis: u16) -> Sim {
+    let mut s = Sim::new();
+    s.e.set_socd(1, 0, socd(mode, hysteresis)).unwrap();
+    s
+}
+
+#[test]
+fn boots_into_the_boot_slot_with_its_parameters() {
+    let mut set = ProfileSet::defaults();
+    set.boot_slot = 2;
+    let e = Engine::new(set);
+    assert_eq!(e.active_slot(), 2);
+    assert_eq!(*e.running_config(0).unwrap(), KeyParams::steno().to_rt());
+    assert!(e.running_config(NUM_KEYS).is_none());
+    assert!(e.slot(NUM_SLOTS).is_none());
+}
+
+#[test]
+fn typing_default_matches_the_old_static_behaviour() {
+    use steno_common::rt::KeyState;
+    use steno_common::settings::RT;
+    let mut s = Sim::new();
+    let mut reference = KeyState::new();
+    let mut rng = util::Rng::new(5);
+    let mut d = 0i64;
+    for _ in 0..20_000 {
+        d = (d + rng.range(-40, 40)).clamp(0, 1000);
+        s.depth[A] = d as u16;
+        let out = s.scan()[A];
+        reference.update(&RT, d as u16);
+        assert_eq!(out, reference.pressed());
+    }
+}
+
+#[test]
+fn profiles_actuate_at_their_own_points() {
+    // slot 0 gaming, 1 typing, 2 steno: the actuation point on a clean ramp (scaled by the dead zones)
+    let mut press_at = Vec::new();
+    for slot in 0..3 {
+        let mut set = ProfileSet::defaults();
+        set.boot_slot = slot;
+        let mut s = Sim::with(set);
+        let out = s.walk(A, 1000);
+        let first = out.iter().position(|&x| x).expect("pressed on the way down") as u16 + 1;
+        press_at.push(first);
+    }
+    assert!(press_at[0] < press_at[1], "gaming shallower than typing: {press_at:?}");
+    assert!(press_at[1] < press_at[2], "steno deepest: {press_at:?}");
+    assert!(press_at[2] > 850, "steno near bottom-out: {press_at:?}");
+}
+
+#[test]
+fn steno_profile_chord_release_does_not_flutter() {
+    let mut set = ProfileSet::defaults();
+    set.boot_slot = 2;
+    let mut s = Sim::with(set);
+    let mut rng = util::Rng::new(11);
+    // Press three keys to the bottom, then release them slowly with finger jitter of +-12 per scan.
+    for k in [10, 11, 12] {
+        s.depth[k] = 1000;
+    }
+    s.scan();
+    assert!(s.e.outputs()[10] && s.e.outputs()[11] && s.e.outputs()[12]);
+    for k in [10, 11, 12] {
+        let mut edges = 0;
+        let mut prev = true;
+        let mut level = 1000i64;
+        while level > 0 {
+            level -= rng.range(0, 6);
+            s.depth[k] = (level + rng.range(-12, 12)).clamp(0, 1000) as u16;
+            let now = s.scan()[k];
+            edges += usize::from(now != prev);
+            prev = now;
+        }
+        assert_eq!(edges, 1, "key {k}: exactly one release, no flutter");
+    }
+}
+
+#[test]
+fn rapid_trigger_per_key_in_gaming() {
+    let mut set = ProfileSet::defaults();
+    set.boot_slot = 0;
+    let mut s = Sim::with(set);
+    s.walk(A, 600);
+    assert!(s.scan()[A]);
+    // lift by more than the release sensitivity (4 % of the usable travel): released while still deep
+    s.walk(A, 540);
+    assert!(!s.scan()[A], "rapid trigger released far above the reset point");
+    s.walk(A, 600);
+    assert!(s.scan()[A], "pressed again without leaving the zone");
+}
+
+#[test]
+fn last_input_wins_with_rapid_trigger_timing() {
+    let mut s = typing_with(SocdMode::LastInputWins, 0);
+    // A down deep, then B actuates: B wins, A cancelled although far past actuation.
+    s.walk(A, 800);
+    assert_eq!(s.scan()[A], true);
+    s.walk(B, 500);
+    assert_eq!(s.step(800, 500), (false, true));
+    // B lifts by the rapid trigger release sensitivity: B turns OFF (rapid trigger decides when) and the still-held,
+    // still-down A comes back (order decides which).
+    s.walk(B, 420);
+    assert_eq!(s.step(800, 420), (true, false));
+    // B pressed again by rapid trigger (a new input): B wins again.
+    s.walk(B, 500);
+    assert_eq!(s.step(800, 500), (false, true));
+}
+
+#[test]
+fn a_cancelled_key_that_rapid_trigger_released_does_not_come_back() {
+    let mut s = typing_with(SocdMode::LastInputWins, 0);
+    s.walk(A, 800);
+    s.walk(B, 700);
+    assert_eq!(s.step(800, 700), (false, true));
+    // while suppressed, A rises 100 units: its own rapid trigger releases it (the suppressed key keeps tracking)
+    s.walk(A, 700);
+    assert_eq!(s.step(700, 700), (false, true));
+    // now B goes up fully: A is up in the rapid trigger sense, so nothing is active
+    s.walk(B, 0);
+    assert_eq!(s.step(700, 0), (false, false));
+    // A moves down again by the press sensitivity: A comes on
+    s.walk(A, 800);
+    assert_eq!(s.step(800, 0), (true, false));
+}
+
+#[test]
+fn depth_wins_follows_depth_while_both_are_down() {
+    let mut s = typing_with(SocdMode::DepthWins, 40);
+    s.walk(A, 600);
+    assert_eq!(s.scan()[A], true);
+    s.walk(B, 450);
+    assert_eq!(s.step(600, 450), (true, false));
+    // B passes A but within the band: A stays
+    s.walk(B, 630);
+    assert_eq!(s.step(600, 630), (true, false));
+    // beyond the band: B takes over
+    s.walk(B, 700);
+    assert_eq!(s.step(600, 700), (false, true));
+    // A deeper again, inside the band (30 raw = 32 scaled): B stays; beyond it (60 raw = 65 scaled): A
+    s.walk(A, 730);
+    assert_eq!(s.step(730, 700), (false, true));
+    s.walk(A, 760);
+    assert_eq!(s.step(760, 700), (true, false));
+}
+
+#[test]
+fn depth_wins_flip_point() {
+    let mut s = typing_with(SocdMode::DepthWins, 40);
+    s.depth[A] = 600;
+    s.depth[B] = 600;
+    // both down in the same scan, equal depth: A (tie)
+    assert_eq!(s.scan()[A], true);
+    // B a bit deeper (scaled depths differ a little from raw ones: dead zones stretch the travel the same way
+    // for both keys, so compare through the scaled values)
+    let scaled = |d: u16| s.e.running_config(A).unwrap().scale(d);
+    let (a, b) = (600u16, 600 + 41 * 1000 / 920 + 1);
+    assert!(scaled(b) - scaled(a) > 40);
+    assert_eq!(s.step(a, b), (false, true));
+    assert_eq!(s.step(a, 600 + 30), (false, true), "back inside the band: B stays");
+}
+
+#[test]
+fn neutral_and_first_input_wins() {
+    let mut s = typing_with(SocdMode::Neutral, 0);
+    s.walk(A, 700);
+    s.walk(B, 700);
+    assert_eq!(s.step(700, 700), (false, false));
+    s.walk(B, 0);
+    assert_eq!(s.step(700, 0), (true, false));
+
+    let mut s = typing_with(SocdMode::FirstInputWins, 0);
+    s.walk(A, 600);
+    s.walk(B, 900);
+    assert_eq!(s.step(600, 900), (true, false), "A first, B deeper and later: A");
+    s.walk(A, 0);
+    assert_eq!(s.step(0, 900), (false, true));
+}
+
+#[test]
+fn only_listed_pairs_are_touched_and_off_is_the_default() {
+    let mut s = Sim::new();
+    // everything down at once with no SOCD configured: all outputs follow rapid trigger
+    for k in 0..NUM_KEYS {
+        s.depth[k] = 800;
+    }
+    assert!(s.scan().iter().all(|&x| x));
+    s.e.set_socd(1, 0, socd(SocdMode::Neutral, 0)).unwrap();
+    let out = s.scan();
+    assert!(!out[A] && !out[B], "the pair is cancelled");
+    assert!(
+        out.iter()
+            .enumerate()
+            .all(|(k, &x)| x || k == A || k == B),
+        "every other key unaffected"
+    );
+}
+
+#[test]
+fn activation_is_deferred_to_the_next_scan_and_ram_only() {
+    let mut s = Sim::new();
+    s.walk(A, 500);
+    assert!(s.scan()[A]);
+    assert_eq!(s.e.activate(2), Ok(()));
+    assert_eq!(s.e.active_slot(), 2, "reported at once");
+    assert_eq!(
+        *s.e.running_config(A).unwrap(),
+        KeyParams::typing().to_rt(),
+        "the running configuration has not changed yet"
+    );
+    s.scan();
+    assert_eq!(*s.e.running_config(A).unwrap(), KeyParams::steno().to_rt());
+    assert_eq!(s.e.activate(NUM_SLOTS), Err(ProfileError::BadSlot));
+    assert_eq!(s.e.active_slot(), 2, "a refused activation changes nothing");
+}
+
+#[test]
+fn switching_keeps_a_held_key_that_is_still_valid_and_releases_one_that_is_not() {
+    let mut s = Sim::new();
+    // typing: key A at 500 is pressed. Gaming has a lower release point (80): still held.
+    s.walk(A, 500);
+    assert!(s.scan()[A]);
+    s.e.activate(0).unwrap();
+    assert!(s.scan()[A], "held through the switch, no release/press glitch");
+    // steno: actuation 900, so a key at 500 is not pressed in steno: released at the switch
+    s.e.activate(2).unwrap();
+    assert!(!s.scan()[A]);
+    // and a key at the bottom is pressed in steno right away
+    s.walk(B, 1000);
+    assert!(s.scan()[B]);
+    s.e.activate(1).unwrap();
+    assert!(s.scan()[B], "typing: still deep");
+}
+
+#[test]
+fn no_stale_rapid_trigger_extreme_survives_a_switch() {
+    let mut s = Sim::new();
+    s.walk(A, 900); // typing: deepest point 900
+    s.e.activate(0).unwrap();
+    // gaming: the zone starts at the switch, from the current depth. A 20-unit lift must not release (4 %) ...
+    s.walk(A, 880);
+    assert!(s.scan()[A]);
+    // ... and a lift by more than the sensitivity does
+    s.walk(A, 800);
+    assert!(!s.scan()[A]);
+}
+
+#[test]
+fn live_edits_to_the_active_slot_apply_at_the_next_scan() {
+    let mut s = Sim::new();
+    s.walk(A, 300);
+    assert!(!s.scan()[A], "below typing actuation (40 %)");
+    let n = s
+        .e
+        .set_key_params(
+            1,
+            field::ACTUATION | field::RELEASE_POINT,
+            KeyTarget::List(&[A, B]),
+            &KeyParams {
+                actuation: 200,
+                release_point: 150,
+                ..KeyParams::typing()
+            },
+        )
+        .unwrap();
+    assert_eq!(n, 2);
+    assert_eq!(
+        s.e.running_config(A).unwrap().actuation,
+        400,
+        "still the old configuration before the next scan"
+    );
+    assert!(s.scan()[A], "pressed with the new, lower actuation point");
+    // an edit to another slot does not touch the running configuration
+    s.e.set_key_params(2, field::ALL, KeyTarget::All, &KeyParams::gaming())
+        .unwrap();
+    assert_eq!(s.e.running_config(A).unwrap().actuation, 200);
+}
+
+#[test]
+fn group_targets() {
+    let mut e = Engine::new(ProfileSet::defaults());
+    let p = KeyParams {
+        actuation: 700,
+        release_point: 600,
+        ..KeyParams::typing()
+    };
+    let m = field::ACTUATION | field::RELEASE_POINT;
+    assert_eq!(e.set_key_params(3, m, KeyTarget::One(7), &p), Ok(1));
+    assert_eq!(e.slot(3).unwrap().keys[7].actuation, 700);
+    assert_eq!(e.slot(3).unwrap().keys[8].actuation, 400);
+    assert_eq!(e.set_key_params(3, m, KeyTarget::All, &p), Ok(NUM_KEYS));
+    assert!(e.slot(3).unwrap().keys.iter().all(|k| k.actuation == 700));
+    assert_eq!(
+        e.set_key_params(3, m, KeyTarget::One(NUM_KEYS), &p),
+        Err(ProfileError::BadKey(NUM_KEYS))
+    );
+    assert_eq!(
+        e.set_key_params(NUM_SLOTS, m, KeyTarget::All, &p),
+        Err(ProfileError::BadSlot)
+    );
+}
+
+#[test]
+fn a_refused_edit_changes_nothing() {
+    let mut s = Sim::new();
+    let before = *s.e.slot(1).unwrap();
+    let bad = KeyParams {
+        actuation: 5000,
+        ..KeyParams::typing()
+    };
+    assert!(
+        s.e.set_key_params(1, field::ACTUATION, KeyTarget::All, &bad)
+            .is_err()
+    );
+    assert!(s.e.set_socd(1, 0, socd(SocdMode::Neutral, 5000)).is_err());
+    assert!(s.e.set_socd(1, 99, socd(SocdMode::Neutral, 0)).is_err());
+    assert_eq!(*s.e.slot(1).unwrap(), before);
+    s.scan();
+    assert_eq!(*s.e.running_config(0).unwrap(), KeyParams::typing().to_rt());
+}
+
+#[test]
+fn load_defaults_resets_one_slot_including_socd() {
+    let mut s = typing_with(SocdMode::Neutral, 0);
+    s.e.set_key_params(1, field::ACTUATION, KeyTarget::All, &KeyParams { actuation: 500, ..KeyParams::typing() })
+        .unwrap();
+    s.e.set_key_params(0, field::ACTUATION, KeyTarget::All, &KeyParams { actuation: 150, ..KeyParams::gaming() })
+        .unwrap();
+    s.e.load_defaults(1).unwrap();
+    assert_eq!(*s.e.slot(1).unwrap(), Profile::default_for_slot(1));
+    assert_ne!(*s.e.slot(0).unwrap(), Profile::default_for_slot(0));
+    s.walk(A, 700);
+    s.walk(B, 700);
+    assert_eq!(s.step(700, 700), (true, true), "SOCD gone with the defaults");
+    assert_eq!(s.e.load_defaults(NUM_SLOTS), Err(ProfileError::BadSlot));
+}
+
+#[test]
+fn socd_change_while_both_keys_are_held_takes_over_cleanly() {
+    let mut s = typing_with(SocdMode::Off, 0);
+    s.walk(A, 700);
+    s.walk(B, 700);
+    assert_eq!(s.step(700, 700), (true, true));
+    s.e.set_socd(1, 0, socd(SocdMode::LastInputWins, 0)).unwrap();
+    let (a, b) = s.step(700, 700);
+    assert!(!(a && b), "never both once SOCD is on");
+    assert!(a || b);
+}
+
+#[test]
+fn random_play_never_outputs_both_keys_of_an_active_pair() {
+    let mut rng = util::Rng::new(0xBEEF);
+    for mode in [
+        SocdMode::Neutral,
+        SocdMode::LastInputWins,
+        SocdMode::FirstInputWins,
+        SocdMode::DepthWins,
+    ] {
+        let mut e = Engine::new(ProfileSet::defaults());
+        for slot in 0..NUM_SLOTS {
+            e.set_socd(slot, 0, socd(mode, 20)).unwrap();
+            e.set_socd(slot, 1, SocdPair { key_a: 30, key_b: 31, mode, hysteresis: 0 })
+                .unwrap();
+        }
+        let mut depth = [0u16; NUM_KEYS];
+        for i in 0..30_000 {
+            for k in [A, B, 30, 31, 40] {
+                let d = i64::from(depth[k]) + rng.range(-60, 60);
+                depth[k] = d.clamp(0, 1000) as u16;
+            }
+            if rng.range(0, 499) == 0 {
+                e.activate(rng.range(0, NUM_SLOTS as i64 - 1) as usize).unwrap();
+            }
+            if rng.range(0, 700) == 0 {
+                let p = KeyParams { rt_press: rng.range(1, 200) as u16, ..KeyParams::typing() };
+                e.set_key_params(rng.range(0, 3) as usize, field::RT_PRESS, KeyTarget::All, &p).unwrap();
+            }
+            let out = *e.process(&depth);
+            assert!(!(out[A] && out[B]), "{mode:?} scan {i}: both of pair 0");
+            assert!(!(out[30] && out[31]), "{mode:?} scan {i}: both of pair 1");
+        }
+    }
+}
