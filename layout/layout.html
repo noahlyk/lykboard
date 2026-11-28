@@ -94,7 +94,7 @@ figcaption { font-size: 12px; color: var(--muted); margin-top: 8px; max-width: 8
 <div class="wrap">
   <header>
     <h1>Steno Board Layout</h1>
-    <p>13 columns, 18 x 18 mm, flat. Every key except the tilted thumb keys sits on the straight grid. Those four thumb keys tilt as two rigid pairs, one per hand, mirrored, 20 degrees by default. The bottom row mirrors around the centre line: flat keys on the grid, then one tilted pair per hand, hinged along the bottom edge. Three flat keys per side, no centre split.</p>
+    <p>13 columns, 19.05 x 19.05 mm, flat. Every key except the tilted thumb keys sits on the straight grid. Those four thumb keys tilt as two rigid pairs, one per hand, mirrored, 20 degrees by default. The bottom row mirrors around the centre line: flat keys on the grid, then one tilted pair per hand, hinged along the bottom edge. Three flat keys per side, no centre split.</p>
   </header>
 
   <div class="controls">
@@ -140,7 +140,7 @@ figcaption { font-size: 12px; color: var(--muted); margin-top: 8px; max-width: 8
     <div>
       <h2>Settled</h2>
       <ul>
-        <li><b>13 columns, 6 rows, 18 x 18 mm, flat.</b> Straight columns everywhere except the four tilted thumb keys.</li>
+        <li><b>13 columns, 6 rows, 19.05 x 19.05 mm, flat.</b> Straight columns everywhere except the four tilted thumb keys.</li>
         <li><b>3 flat keys per side</b> on the bottom row, then one tilted 20 degree pair per hand, mirrored, no centre split.</li>
         <li><b>Left to right:</b> Ctrl, Super, Alt | Space, Enter | Del, Bksp | Alt, Fn, Ctrl, PgDn. No right Super.</li>
         <li><b>Every key is a plain key.</b> Fn is a flat key at C11 (hold it, no tap function). There is no tap-hold, double-tap or tap-dance anywhere.</li>
@@ -201,7 +201,7 @@ figcaption { font-size: 12px; color: var(--muted); margin-top: 8px; max-width: 8
   // thumb pairs, left to right: Space Enter | Del Bksp. Every key is a plain key: Fn is a flat key, no tap-hold, no double-tap.
   var PAIR_L = [{k:'Space',s:'A'},{k:'Enter',s:'O'}], PAIR_R = [{k:'Del',s:'E'},{k:'Bksp',s:'U'}];
 
-  var COLS = 13, ROWS = 6, PC = 18, PR = 18, CAP = 17, GAP_MIN = 1.0;
+  var COLS = 13, ROWS = 6, PC = 19.05, PR = 19.05, CAP = 18.16, GAP_MIN = 0.8;
   var mL = 8, mT = 12, mR = 4, mB = 12;
   function slotX(a) { return mL + (a - 0.5) * PC; }
   function slotY(r) { return mT + (r - 0.5) * PR; }
@@ -264,7 +264,7 @@ figcaption { font-size: 12px; color: var(--muted); margin-top: 8px; max-width: 8
     return d;
   }
 
-  // Chain the tilted elements along their bottom edges. Each element is a rigid row of 1u keys, 18 mm apart along its own axis.
+  // Chain the tilted elements along their bottom edges. Each element is a rigid row of 1u keys, 19.05 mm apart along its own axis.
   // The bottom edge of the flat keys is a baseline. The next element starts 0.5 mm along the line extended from the previous
   // bottom edge, so the two bottom corners sit about 1 mm apart with the shared line through the middle of the gap.
   // Left side leans clockwise (tops toward the centre); the right side is the mirror image. delta is the centre split.
