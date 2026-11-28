@@ -27,6 +27,7 @@ OUT = os.environ.get("STENO_OUT", os.path.join(ROOT, "kicad"))   # override only
 FPLIB = "/usr/share/kicad/footprints"
 sys.path.insert(0, HERE)
 import schematic  # noqa: E402
+import underkeys as UK  # noqa: E402            (switch orientation: UK.sensor_rot(key))
 
 # ================================================================ LAYOUT (pitch, keycap, key area)
 # Everything in the key area and every strip position tied to a key column derives from layout.json (pitch and
@@ -75,22 +76,26 @@ MASK_COLOUR = "Black"            # solder mask colour written to the stackup (an
 # --- drawing is NOT known (research.md section 1). Replace in this one place.
 SWITCH = dict(
     plate_opening=14.0,          # mm square plate cut-out (research.md, secondary source)
-    mount_positions=[(-5.0, 0.0), (5.0, 0.0)],  # PLACEHOLDER peg/hole centres, key-local (x, y)
-    mount_drill=1.6,             # PLACEHOLDER NPTH drill
-    courtyard=15.0,              # mm square keep-out (F.CrtYd), PLACEHOLDER body size; the PITCH - 14 mm webs between
+    mount_positions=[(-5.075, 0.0), (5.075, 0.0)],  # REAL (Gateron spec sheet KS-33CF10B030NW-D272 v2, 2024-08-08, "Layout of PCB"):
+                                 # two 1.70 +-0.05 mm holes 10.15 mm apart
+    mount_drill=1.7,             # REAL NPTH drill (1.70 +-0.05)
+    centre_drill=5.2,            # REAL: the 5.20 mm hole for the stem post at the switch centre (NPTH)
+    courtyard=14.8,              # mm square keep-out (F.CrtYd), PLACEHOLDER body size; the PITCH - 14 mm webs between
                                  # key openings (M2 standoff holes) must stay clear of it
 )
 # --- PLACEHOLDER: sensor offset from the switch centre, key-local (x right, y down,
 # --- rotates with the key). TODO: real value from the magnet position.
-SENSOR_OFFSET = (0.0, 0.0)
+SENSOR_OFFSET = (0.0, 4.3)       # REAL (Gateron drawing): the Hall sensor window is 4.30 mm from the switch centre, toward the
+                                 # logo side (key-local +y with the switch in its normal orientation), keep-out ~3.7 x 2.1 mm
 SENSOR_SIDE = "B"                # sensor + passives on the bottom; switch on top
 # per-key passives, key-local offsets from the sensor (bottom side), PLACEHOLDER spacing.
 # Order (left to right) Cflt, Rflt, Cdec: chosen for routing (tools/route.py) so the local nets
 # need no crossings: the sensor's VCC pin (bottom-left) runs straight to Cdec under it, VOUT
 # (top-left) goes round the west side to Rflt, and the filtered SENSE node (Rflt and Cflt bottom
 # pads) sits at the bottom-left edge of the row, next to the column gap the sense line leaves by.
-PASSIVE_ROW_DY = 4.2
-PASSIVE_DX = {"Cdec": 0.0, "Rflt": -3.2, "Cflt": -6.4}
+PASSIVE_ROW_DY = 0.0              # the passives sit in ONE horizontal row with the sensor (phase 4h; a block beside it ate the
+                                 # band between the key rows that the muxes need)
+PASSIVE_DX = {"Cdec": 4.0, "Rflt": -4.0, "Cflt": -7.5}
 CFLT_VALUE = "22n"               # per-key filter cap, X7R 0805 (BUILD-REPORT "Filter capacitor": C0G 0805 is not
                                  # stocked at LCSC; X7R is fine behind 2.2 k, charge sharing ~0.2 %)
 RFLT_VALUE = "2.2k"
@@ -174,10 +179,11 @@ STANDOFF_DRILL = 2.2             # M2 clearance hole.  The web between key openi
 # re-verifies the list (web, parts, edge, nearest-neighbour spacing <= 50 mm, key reach <= 36 mm) on the
 # generated board and plate.py cross-checks it against the plate.
 STANDOFFS = [(58.000, 9.500), (115.500, 9.500), (154.500, 9.500), (231.500, 9.500),
-             (9.500, 19.500), (183.500, 19.500), (38.500, 48.000), (77.000, 48.000),
-             (96.500, 48.000), (135.000, 48.000), (231.500, 48.000), (9.500, 77.000),
-             (183.500, 77.000), (77.000, 87.000), (135.000, 87.000), (9.500, 96.500),
-             (48.000, 96.500), (241.000, 96.500), (212.000, 106.000), (112.000, 120.500)]   # beside the outer thumbs T1 / T4: placed by tools/place_standoffs.py
+             (9.500, 19.500), (202.500, 19.500), (38.500, 48.000), (77.000, 48.000),
+             (96.500, 48.000), (135.000, 48.000), (231.500, 48.000), (183.500, 58.000),
+             (231.500, 70.500), (9.500, 77.000), (77.000, 87.000), (135.000, 87.000),
+             (9.500, 96.500), (48.000, 96.500), (183.500, 96.500), (241.000, 96.500),
+             (112.500, 119.000)]   # beside the outer thumbs T1 / T4: placed by tools/place_standoffs.py
 
 # --- MCU: ST STM32F723VET6 (LQFP100 14 x 14 mm, 0.5 mm), chosen for Rust firmware (embassy-stm32
 # supports the F723 and its on-chip USB HS PHY; ../firmware/rust-feasibility.md).  The OTG_HS core
@@ -197,12 +203,11 @@ HEXT_FREQ = "25 MHz"             # HS PHY PLL1 input must be 12, 12.5, 16, 24 or
 # on this package.  The 6 left muxes enter the MCU's south side (pins 30-35, order fixed by the F.Cu bus in
 # tools/route.py: mux 0 -> the easternmost pin), the 4 right muxes its east side (PA0-PA3, pins 22-25).
 MUX_INPUT_PINS = [("22", "PA0-WKUP"), ("23", "PA1"), ("24", "PA2"), ("25", "PA3"),
-                  ("15", "PC0"), ("16", "PC1"), ("17", "PC2"), ("18", "PC3"),
-                  ("34", "PB0"), ("35", "PB1")]
-# (changed in phase 4h: the ADC pins are on the MCU's west side PA0-PA3 / PC0-PC3 facing the open row-6 area, so the ten
-# COM lines do not all squeeze out of the 2 mm band between the MCU and the row-5 sensors; PB0 / PB1 are on the north side)
-MUX_INPUT_ADC = ["ADC1_IN0", "ADC1_IN1", "ADC1_IN2", "ADC2_IN3", "ADC3_IN10", "ADC3_IN11", "ADC3_IN12", "ADC2_IN13",
-                 "ADC1_IN8", "ADC2_IN9"]      # ADC1 4 (PA0-2, PB0), ADC2 3 (PA3, PC3, PB1), ADC3 3 (PC0-2): 4 / 3 / 3
+                  ("30", "PA6"), ("31", "PA7"), ("32", "PC4"), ("33", "PC5"), ("34", "PB0"), ("35", "PB1")]
+# (phase 4h: PA0-PA3 on the MCU's west side, the other six on its north side; PC0-PC3 are NOT used: the VDDA / VREF+
+# decoupling caps sit right in front of them)
+MUX_INPUT_ADC = ["ADC1_IN0", "ADC3_IN1", "ADC3_IN2", "ADC3_IN3", "ADC1_IN6", "ADC1_IN7", "ADC2_IN14", "ADC2_IN15",
+                 "ADC1_IN8", "ADC2_IN9"]      # ADC1 4 (PA0, PA6, PA7, PB0), ADC2 3 (PC4, PC5, PB1), ADC3 3 (PA1-PA3): 4 / 3 / 3
 MUX_SELECT_PINS = [("37", "PE7"), ("38", "PE8"), ("39", "PE9")]     # A, B, C (S0 = LSB): one port, one BSRR write
 MCU_PINS = {
     "11": ("VDD", "+3V3"), "27": ("VDD", "+3V3"), "50": ("VDD", "+3V3"), "75": ("VDD", "+3V3"),
@@ -568,6 +573,13 @@ def switch_placeholder(ref, key_id):
         pad.SetDrillSize(VECTOR2I(d, d))
         pad.SetPosition(VECTOR2I(mm(px), mm(py)))
         fp.Add(pad)
+    pad = pcbnew.PAD(fp)                          # the 5.2 mm centre hole (stem post)
+    pad.SetAttribute(pcbnew.PAD_ATTRIB_NPTH)
+    pad.SetShape(pcbnew.PAD_SHAPE_CIRCLE)
+    dc = mm(SWITCH["centre_drill"])
+    pad.SetSize(VECTOR2I(dc, dc)); pad.SetDrillSize(VECTOR2I(dc, dc))
+    pad.SetPosition(VECTOR2I(0, 0))
+    fp.Add(pad)
     h = SWITCH["courtyard"] / 2
     cy = pcbnew.PCB_SHAPE(fp)
     cy.SetShape(pcbnew.SHAPE_T_RECT)
@@ -882,27 +894,27 @@ SENSOR_SYMBOL = {"1": (SENSOR_PART["supply_pin"], "power_in"), "2": ("OUT", "out
 for i, key in enumerate(KEYS):
     kid = key["id"]
     n = i + 1
-    rot = key["rot"]
-    place(switch_placeholder("SW%d" % n, kid), key["x"], key["y"], rot, "F")
-    sx, sy = local(key, *SENSOR_OFFSET)
+    place(switch_placeholder("SW%d" % n, kid), key["x"], key["y"], key["rot"], "F")
+    rot = UK.sensor_rot(key)                       # the sensor + passives turn with the switch (see underkeys.py)
+    skey = dict(key, rot=rot)
+    sx, sy = local(skey, *SENSOR_OFFSET)
     u = add(("Package_TO_SOT_SMD", "SOT-23"), "U%d" % n, SENSOR_PART["value"], sx, sy, rot,
             SENSOR_SIDE, [], SENSOR_SYMBOL)
     for pad, f in SENSOR_PINS.items():
         conn(u, pad, {"OUT": "RAW_%s" % kid}.get(f, f))
     row = {}
     for name, dx in PASSIVE_DX.items():
-        row[name] = local(key, SENSOR_OFFSET[0] + dx, SENSOR_OFFSET[1] + PASSIVE_ROW_DY)
-    add(C0805, "C%d" % n, "100n", *row["Cdec"], rot + 90, SENSOR_SIDE, [("1", "+3V3A"), ("2", "GND")])
-    add(R0805, "R%d" % n, RFLT_VALUE, *row["Rflt"], rot + 90, SENSOR_SIDE,
+        row[name] = local(skey, SENSOR_OFFSET[0] + dx, SENSOR_OFFSET[1] + PASSIVE_ROW_DY)
+    add(C0805, "C%d" % n, "100n", *row["Cdec"], rot, SENSOR_SIDE, [("1", "+3V3A"), ("2", "GND")])
+    add(R0805, "R%d" % n, RFLT_VALUE, *row["Rflt"], rot, SENSOR_SIDE,
         [("1", "RAW_%s" % kid), ("2", "SENSE_%s" % kid)])
-    add(C0805, "C%d" % (100 + n), CFLT_VALUE, *row["Cflt"], rot + 90, SENSOR_SIDE,   # SENSE on the
+    add(C0805, "C%d" % (100 + n), CFLT_VALUE, *row["Cflt"], rot, SENSOR_SIDE,   # SENSE on the
         [("1", "GND"), ("2", "SENSE_%s" % kid)])                                     # bottom pad
 
 # ================================================================ MUXES
 MUX_SYMBOL = {pad: (f, {"VCC": "power_in", "GND": "power_in", "A": "input", "B": "input",
                         "C": "input", "INH": "input"}.get(f, "passive"))
               for pad, f in MUX_PINS.items()}
-import underkeys as UK  # noqa: E402
 import numpy as np  # noqa: E402
 OCC = UK.build(margin=0.4)                      # bottom-side obstacles in the key area (key parts, switch holes)
 _BM, INNER = UK.board_mask(rim=RIM, erode=1.2)  # on the board and 1.2 mm inside its edge (the pockets count as outside)
@@ -997,6 +1009,12 @@ assert len(mux_slot) == len(KEYS) == 76
 matrix = [[0] * MUX_CH for _ in range(N_MUX)]      # libhmk keyboard.json: [input][select]
 for i, (m, ch) in mux_slot.items():
     matrix[m][ch] = i + 1
+_cl = json.load(open(os.path.join(HERE, "mcu_cluster_rects.json")))          # the MCU cluster is placed later: reserve its space
+for _a, _b, _c, _d in ((  # rotated like the cluster (CLU_K * 90 degrees about the MCU centre)
+        (lambda r, k: (r[0], r[1], r[2], r[3]) if k == 0 else (-r[2], -r[3], -r[0], -r[1]))(v, CLU_K // 1 if CLU_K else 0))
+        for v in _cl.values()):
+    UK._fill(OCC, [(MCU_POS[0] + _a, MCU_POS[1] + _b), (MCU_POS[0] + _c, MCU_POS[1] + _b),
+                   (MCU_POS[0] + _c, MCU_POS[1] + _d), (MCU_POS[0] + _a, MCU_POS[1] + _d)], 0.5)
 for m in range(N_MUX):                            # 100 nF at the VCC pin (pin 16), next to it
     fp = board.FindFootprintByReference("U%d" % (201 + m))
     sat(C0805, "C%d" % (201 + m), "100n", pad_xy(fp, "16"), [("1", "+3V3A"), ("2", "GND")], rots=(0, 90, 180, 270))
@@ -1168,6 +1186,14 @@ def _near_pin(pin, away, d):
     return (x + cdx * d, y + cdy * d)
 
 
+# keep the corridors outside the MCU's pin rows free (3.4 mm: the fan-out stubs and vias, tools/route.py mcu_fanout)
+_px = [pad_xy(mcu, str(n)) for n in range(1, 101)]
+_x0, _x1 = min(p_[0] for p_ in _px), max(p_[0] for p_ in _px)
+_y0, _y1 = min(p_[1] for p_ in _px), max(p_[1] for p_ in _px)
+_CORR = 3.4
+for _r in ((_x0 - 1.0 - _CORR, _y0 + 1.5, _x0 - 0.9, _y1 - 1.5), (_x1 + 0.9, _y0 + 1.5, _x1 + 1.0 + _CORR, _y1 - 1.5),
+           (_x0 + 1.5, _y0 - 1.0 - _CORR, _x1 - 1.5, _y0 - 0.9), (_x0 + 1.5, _y1 + 0.9, _x1 - 1.5, _y1 + 1.0 + _CORR)):
+    UK._fill(OCC, [(_r[0], _r[1]), (_r[2], _r[1]), (_r[2], _r[3]), (_r[0], _r[3])], 0.0)
 sat(R0603, "R331", "10k", _near_pin("94", (0, -1), 3.0), [("1", "BOOT0"), ("2", "GND")], rots=(0, 90))
 sat(R0603, "R332", "470R", _near_pin("94", (0, -1), 5.0), [("1", "BOOT0"), ("2", "BOOT0_PAD")], rots=(0, 90))
 for _ref, _n, _pin in (("R340", "MUX_S0", "37"), ("R341", "MUX_S1", "38"), ("R342", "MUX_S2", "39")):
@@ -1540,14 +1566,14 @@ for _f in board.GetFootprints():
 key_refs = set()
 for i, key in enumerate(KEYS):
     n = i + 1
-    for ref, (lx, ly) in (("U%d" % n, (0.0, -2.5)), ("C%d" % (100 + n), (PASSIVE_DX["Cflt"], 6.45)),
-                          ("R%d" % n, (PASSIVE_DX["Rflt"], 6.45)), ("C%d" % n, (PASSIVE_DX["Cdec"], 6.45))):
+    for ref, (lx, ly) in (("U%d" % n, (0.0, -2.5)), ("C%d" % (100 + n), (PASSIVE_DX["Cflt"], 1.8)),
+                          ("R%d" % n, (PASSIVE_DX["Rflt"], 1.8)), ("C%d" % n, (PASSIVE_DX["Cdec"], 1.8))):
         key_refs.add(ref)
         t = FPS[ref].Reference()
         t.SetVisible(True)
-        _style(t, SILK_KEY, -key["rot"])
-        x, y = local(key, SENSOR_OFFSET[0] + lx, SENSOR_OFFSET[1] + ly)
-        if not _try(t, [(x, y, -key["rot"])]) and not _try(t, _around(_kbb(FPS[ref]), t)):
+        _style(t, SILK_KEY, -UK.sensor_rot(key))
+        x, y = local(dict(key, rot=UK.sensor_rot(key)), SENSOR_OFFSET[0] + lx, SENSOR_OFFSET[1] + ly)
+        if not _try(t, [(x, y, -UK.sensor_rot(key))]) and not _try(t, _around(_kbb(FPS[ref]), t)):
             t.SetVisible(False); silk_missing.append(ref)
 # SWD pin names first (they need a whole side of the pad row)
 _swd = FPS["J2"]

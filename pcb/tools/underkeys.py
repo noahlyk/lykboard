@@ -16,10 +16,22 @@ RES = 0.25
 X0, Y0 = -6.0, -6.0                    # raster origin (key-area mm)
 NX, NY = int((KA_W + 12) / RES), int((KA_H + 12) / RES)
 
+# Switch orientation: the Gateron Jade's Hall-sensor window is 4.3 mm from the switch centre on ONE side (the logo side).
+# The pattern (two 1.7 mm pegs 10.15 mm apart + a 5.2 mm centre hole) is symmetric, so the switch can be mounted turned by
+# 180 degrees.  All keys are turned (sensor toward the BACK of the key, the empty strip under row 6 stays free for the MCU),
+# except R1C7 (the USB-C pins sit right behind it) and the four thumbs (their north sides face the MCU window).  generate.py imports these two names.
+SENSOR_TURN = 180.0
+SENSOR_TURN_EXCEPT = {"R1C7": 0.0, "T1": 0.0, "T2": 0.0, "T3": 0.0, "T4": 0.0}   # thumbs keep the sensor on the outer (front) side
+
+
+def sensor_rot(key):
+    """rotation (degrees clockwise) of the key's bottom-side parts (sensor + passives): the key rotation + the turn"""
+    return key["rot"] + SENSOR_TURN_EXCEPT.get(key["id"], SENSOR_TURN)
+
+
 # key-local bottom-side keepouts measured on the generated board: (x0, y0, x1, y1)
-LOCAL_RECTS = [(-2.0, -1.8, 2.0, 1.8),       # sensor
-               (-7.45, 2.4, 1.05, 6.0)]      # Cflt, Rflt, Cdec row
-LOCAL_HOLES = [(-5.0, 0.0, 0.8), (5.0, 0.0, 0.8)]   # switch NPTH (placeholder positions)
+LOCAL_RECTS = [(-9.25, 2.5, 5.75, 6.1)]       # sensor (SOT-23, centre (0, 4.3)) and Cflt, Rflt, Cdec in one row at its level
+LOCAL_HOLES = [(-5.075, 0.0, 0.85), (5.075, 0.0, 0.85), (0.0, 0.0, 2.6)]   # switch NPTH: two pegs 1.7 mm, centre post hole 5.2 mm (Gateron drawing)
 
 
 def _loc(k, lx, ly):
@@ -57,7 +69,8 @@ def _dist_convex(poly, x, y):
 
 def build(standoffs=(), margin=0.6, extra=()):
     occ = np.zeros((NY, NX), bool)
-    for k in KEYS:
+    for k0 in KEYS:
+        k = dict(k0, rot=sensor_rot(k0))                  # the bottom parts and the holes turn with the switch
         for (x0, y0, x1, y1) in LOCAL_RECTS:
             _fill(occ, [_loc(k, x0, y0), _loc(k, x1, y0), _loc(k, x1, y1), _loc(k, x0, y1)], margin)
         for hx, hy, r in LOCAL_HOLES:

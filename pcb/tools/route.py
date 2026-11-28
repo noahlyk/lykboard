@@ -40,7 +40,7 @@ FCU, BCU = pcbnew.F_Cu, pcbnew.B_Cu
 board = pcbnew.LoadBoard(args.src)
 assert board.GetCopperLayerCount() == 4
 FP = {f.GetReference(): f for f in board.GetFootprints()}
-_u1 = FP["U1"].GetPosition()
+_u1 = FP["SW1"].GetPosition()                 # the switch footprint sits exactly on key 1's centre (the sensor is offset from it)
 import json  # noqa: E402
 layout = json.load(open(os.path.join(ROOT, "layout.json")))
 KEYS = sorted(layout["keys"], key=lambda k: (k["row"], k["x"], k["y"]))
@@ -173,6 +173,53 @@ if not args.no_usb and not args.resume:
 if not args.resume:
     fanout("+3V3A")
     fanout("GND")
+
+# ================================================================ 2b. MCU PIN FAN-OUT
+# The 0.5 mm-pitch pins cannot all escape sideways on one layer: every signal pin gets a short stub and a small via,
+# staggered in four rows (pitch 2 mm between vias of one row), which drops the line onto F.Cu (empty there).
+FAN_PREFIX = ("MUX", "SCAN_STROBE", "SWDIO", "SWCLK", "UART_", "USB_FS_")
+FAN_VIA, FAN_DRILL = 0.5, 0.25
+
+
+def mcu_fanout():
+    mcu = FP["U300"]
+    c = kxy(mcu.GetPosition())
+    pads = [p for p in mcu.Pads() if p.GetNetname().startswith(FAN_PREFIX) and not p.GetNetname().endswith("_PAD")]
+    sides = {}
+    for p in pads:
+        x, y = kxy(p.GetPosition())
+        dx, dy = x - c[0], y - c[1]
+        d = (1 if dx > 0 else -1, 0) if abs(dx) > abs(dy) else (0, 1 if dy > 0 else -1)
+        sides.setdefault(d, []).append((p, (x, y)))
+    n_ok = n_fail = 0
+    for d, lst in sides.items():
+        lst.sort(key=lambda t: t[1][1] if d[0] else t[1][0])
+        for k, (p, (x, y)) in enumerate(lst):
+            code = p.GetNetCode()
+            half = ToMM(p.GetSize().x if d[0] else p.GetSize().y) / 2
+            ex, ey = x + d[0] * half, y + d[1] * half                      # outer end of the pad
+            placed = False
+            for row in [(k + i) % 4 for i in range(4)]:
+                dist = 0.7 + 0.9 * row
+                vx, vy = ex + d[0] * dist, ey + d[1] * dist
+                circ = pcbnew.SHAPE_CIRCLE(P(vx, vy), mm(FAN_VIA / 2))
+                seg = pcbnew.SHAPE_SEGMENT(P(x, y), P(vx, vy), mm(0.2))
+                if blocked(circ, (FCU, BCU), CLR + 0.05, code) or blocked(seg, (BCU,), CLR, code):
+                    continue
+                track(p.GetNetname(), BCU, [(x - d[0] * (half - 0.35), y - d[1] * (half - 0.35)), (vx, vy)], 0.2)
+                v = via(p.GetNetname(), vx, vy)
+                v.SetWidth(mm(FAN_VIA)); v.SetDrill(mm(FAN_DRILL))
+                placed = True
+                break
+            n_ok += placed
+            n_fail += not placed
+            if not placed:
+                print("  no fan-out spot for MCU pin %s (%s)" % (p.GetNumber(), p.GetNetname()))
+    print("MCU fan-out: %d pins with a via, %d left to the router" % (n_ok, n_fail), flush=True)
+
+
+if not args.resume:
+    mcu_fanout()
 
 # ================================================================ 3. FREEROUTING
 EDGE_KO = 0.75

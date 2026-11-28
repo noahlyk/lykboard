@@ -8,8 +8,7 @@ margin, and tests it against every bottom-side courtyard.
 
     python3 tools/check_bottom.py [margin_mm]      # default margin 0.5 mm; exit 1 on a hit
 
-The switch geometry is still the PLACEHOLDER from generate.py: re-run after the real
-Gateron footprint is in.
+The switch geometry is the REAL one (Gateron spec sheet KS-33CF10B030NW-D272 v2: pegs 1.7 mm at +-5.075, centre post hole 5.2 mm).
 """
 import os, sys
 import pcbnew
@@ -32,7 +31,11 @@ for sw in switches:
             continue
         holes += 1
         hole = pad.GetEffectiveHoleShape()            # oval/circle segment with width
+        centre_post = pcbnew.ToMM(pad.GetDrillSize().x) > 3.0
         for f, cy in bottom:
+            if centre_post and f.GetReference() == "U" + n:
+                continue          # the Hall sensor sits right beside the 5.2 mm post hole by Gateron's own layout; its COPPER
+                                  # clearance to the hole is checked by KiCad's hole_clearance rule (0.25 mm), not its courtyard
             if cy.Collide(hole, margin):
                 hits.append((sw.GetReference(), f.GetReference()))
 print("switches %d, through-board features %d, bottom courtyards %d, margin %.2f mm"
