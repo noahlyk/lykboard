@@ -5,9 +5,13 @@
 
 use crate::calib::{PageError, Phase};
 use crate::keytable::NUM_KEYS;
+use crate::profile::{KEY_PARAMS_LEN, KeyParams, NUM_SLOTS, ProfileError};
+use crate::socd::{MAX_SOCD_PAIRS, SocdMode, SocdPair};
 
 pub const REPORT_LEN: usize = crate::hid::VENDOR_REPORT_LEN;
-pub const PROTOCOL_VERSION: u8 = 1;
+/// Version 2 added the profile and SOCD commands (0x40-0x47, `docs/hid-profiles.md`); the calibration commands and the
+/// `Info` layout are unchanged from version 1.
+pub const PROTOCOL_VERSION: u8 = 2;
 /// Key statuses per `KeyStatus` response.
 pub const KEYS_PER_STATUS: usize = 5;
 pub const KEY_STATUS_ENTRY: usize = 12;
@@ -23,6 +27,14 @@ pub mod cmd {
     pub const CAL_ABORT: u8 = 0x14;
     pub const CAL_RESET: u8 = 0x20;
     pub const BOOTLOADER: u8 = 0x30;
+    pub const PROFILE_INFO: u8 = 0x40;
+    pub const ACTIVATE_PROFILE: u8 = 0x41;
+    pub const GET_PROFILE: u8 = 0x42;
+    pub const GET_SOCD: u8 = 0x43;
+    pub const SET_KEY_PARAMS: u8 = 0x44;
+    pub const SET_SOCD: u8 = 0x45;
+    pub const SAVE_PROFILE: u8 = 0x46;
+    pub const LOAD_DEFAULTS: u8 = 0x47;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +46,16 @@ pub enum Status {
     KeysMissing = 3,
     FlashError = 4,
     BadArgument = 5,
+    /// Slot index beyond the slot count.
+    BadSlot = 6,
+    /// Key index beyond the key count, or an empty key selection (detail = the key).
+    BadKey = 7,
+    /// A key's parameters do not validate (detail = the key).
+    BadParams = 8,
+    /// SOCD pair index beyond the pair count.
+    BadPair = 9,
+    /// SOCD pair invalid, or a key would be in two active pairs.
+    BadSocd = 10,
 }
 
 impl Status {
@@ -45,8 +67,52 @@ impl Status {
             3 => Self::KeysMissing,
             4 => Self::FlashError,
             5 => Self::BadArgument,
+            6 => Self::BadSlot,
+            7 => Self::BadKey,
+            8 => Self::BadParams,
+            9 => Self::BadPair,
+            10 => Self::BadSocd,
             _ => return None,
         })
+    }
+}
+
+/// Which keys a `SetKeyParams` covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    One(u8),
+    /// Every key.
+    All,
+    /// Bit k of the bitmap = key index k.
+    Keys([u8; BITMAP_BYTES]),
+}
+
+impl Target {
+    /// A selection of the listed key indices (those at or beyond `NUM_KEYS` are left out).
+    pub fn keys(list: &[usize]) -> Self {
+        let mut m = [0u8; BITMAP_BYTES];
+        for &k in list.iter().filter(|&&k| k < NUM_KEYS) {
+            m[k / 8] |= 1 << (k % 8);
+        }
+        Self::Keys(m)
+    }
+
+    /// The key indices selected, ascending; returns how many were written to `out`. Indices at or beyond
+    /// `NUM_KEYS` are ignored.
+    pub fn indices(&self, out: &mut [usize; NUM_KEYS]) -> usize {
+        let mut n = 0;
+        for k in 0..NUM_KEYS {
+            let on = match self {
+                Self::One(i) => *i as usize == k,
+                Self::All => true,
+                Self::Keys(m) => m[k / 8] & (1 << (k % 8)) != 0,
+            };
+            if on {
+                out[n] = k;
+                n += 1;
+            }
+        }
+        n
     }
 }
 
@@ -69,10 +135,56 @@ pub enum Request {
     CalReset,
     /// Reboot into the DFU bootloader.
     Bootloader,
+    /// Protocol version, slot count, active slot.
+    ProfileInfo,
+    /// Make a slot the active profile at the start of the next scan. RAM only.
+    ActivateProfile {
+        slot: u8,
+    },
+    /// Parameters of keys `first .. first + KEYS_PER_PROFILE_READ` of a slot.
+    GetProfile {
+        slot: u8,
+        first: u8,
+    },
+    GetSocd {
+        slot: u8,
+        pair: u8,
+    },
+    /// Set the fields in `mask` (`profile::field`) of the selected keys of a slot to the values in `params`.
+    /// RAM only.
+    SetKeyParams {
+        slot: u8,
+        mask: u8,
+        target: Target,
+        params: KeyParams,
+    },
+    /// Configure SOCD pair `pair` of a slot. RAM only.
+    SetSocd {
+        slot: u8,
+        pair: u8,
+        cfg: SocdPair,
+    },
+    /// Write a slot (and the currently active slot as the boot slot) to flash. The only command that writes the
+    /// profile page.
+    SaveProfile {
+        slot: u8,
+    },
+    /// Reset a slot to its named default. RAM only.
+    LoadDefaults {
+        slot: u8,
+    },
 }
 
+/// Offset of the key parameters in a `SetKeyParams` request, and of the key index or bitmap after them.
+const SET_PARAMS_AT: usize = 4;
+const SET_TARGET_AT: usize = SET_PARAMS_AT + KEY_PARAMS_LEN;
+
+const TARGET_ONE: u8 = 0;
+const TARGET_ALL: u8 = 1;
+const TARGET_KEYS: u8 = 2;
+
 impl Request {
-    pub const fn encode(&self) -> [u8; REPORT_LEN] {
+    pub fn encode(&self) -> [u8; REPORT_LEN] {
         let mut b = [0u8; REPORT_LEN];
         b[0] = match *self {
             Self::Info => cmd::INFO,
@@ -87,14 +199,99 @@ impl Request {
             Self::CalAbort => cmd::CAL_ABORT,
             Self::CalReset => cmd::CAL_RESET,
             Self::Bootloader => cmd::BOOTLOADER,
+            Self::ProfileInfo => cmd::PROFILE_INFO,
+            Self::ActivateProfile { slot } => {
+                b[1] = slot;
+                cmd::ACTIVATE_PROFILE
+            }
+            Self::GetProfile { slot, first } => {
+                b[1] = slot;
+                b[2] = first;
+                cmd::GET_PROFILE
+            }
+            Self::GetSocd { slot, pair } => {
+                b[1] = slot;
+                b[2] = pair;
+                cmd::GET_SOCD
+            }
+            Self::SetKeyParams {
+                slot,
+                mask,
+                target,
+                params,
+            } => {
+                b[1] = slot;
+                b[2] = mask;
+                b[SET_PARAMS_AT..SET_TARGET_AT].copy_from_slice(&params.encode());
+                match target {
+                    Target::One(k) => {
+                        b[3] = TARGET_ONE;
+                        b[SET_TARGET_AT] = k;
+                    }
+                    Target::All => b[3] = TARGET_ALL,
+                    Target::Keys(m) => {
+                        b[3] = TARGET_KEYS;
+                        b[SET_TARGET_AT..SET_TARGET_AT + BITMAP_BYTES].copy_from_slice(&m);
+                    }
+                }
+                cmd::SET_KEY_PARAMS
+            }
+            Self::SetSocd { slot, pair, cfg } => {
+                b[1] = slot;
+                b[2] = pair;
+                b[3] = cfg.key_a;
+                b[4] = cfg.key_b;
+                b[5] = cfg.mode as u8;
+                put16(&mut b, 6, cfg.hysteresis);
+                cmd::SET_SOCD
+            }
+            Self::SaveProfile { slot } => {
+                b[1] = slot;
+                cmd::SAVE_PROFILE
+            }
+            Self::LoadDefaults { slot } => {
+                b[1] = slot;
+                cmd::LOAD_DEFAULTS
+            }
         };
         b
     }
 
-    pub fn decode(b: &[u8]) -> Option<Self> {
-        Some(match *b.first()? {
+    /// Decodes a request, or says why not: `UnknownCommand` for an unknown command byte (or an empty report),
+    /// otherwise the status that names what is wrong with the arguments (`BadArgument` for a truncated report or an
+    /// undefined enum/flag value, `BadSlot`, `BadKey`, `BadPair`). Never panics, whatever the bytes.
+    pub fn decode_checked(b: &[u8]) -> Result<Self, Status> {
+        let at = |i: usize| b.get(i).copied().ok_or(Status::BadArgument);
+        let slot = || {
+            let s = at(1)?;
+            if (s as usize) < NUM_SLOTS {
+                Ok(s)
+            } else {
+                Err(Status::BadSlot)
+            }
+        };
+        let key = |i: usize| {
+            let k = at(i)?;
+            if (k as usize) < NUM_KEYS {
+                Ok(k)
+            } else {
+                Err(Status::BadKey)
+            }
+        };
+        let pair_index = || {
+            let p = at(2)?;
+            if (p as usize) < MAX_SOCD_PAIRS {
+                Ok(p)
+            } else {
+                Err(Status::BadPair)
+            }
+        };
+        let Some(&c) = b.first() else {
+            return Err(Status::UnknownCommand);
+        };
+        Ok(match c {
             cmd::INFO => Self::Info,
-            cmd::KEY_STATUS => Self::KeyStatus { first: *b.get(1)? },
+            cmd::KEY_STATUS => Self::KeyStatus { first: at(1)? },
             cmd::CAL_REST => Self::CalRest,
             cmd::CAL_PRESS => Self::CalPress,
             cmd::CAL_PROGRESS => Self::CalProgress,
@@ -102,8 +299,72 @@ impl Request {
             cmd::CAL_ABORT => Self::CalAbort,
             cmd::CAL_RESET => Self::CalReset,
             cmd::BOOTLOADER => Self::Bootloader,
-            _ => return None,
+            cmd::PROFILE_INFO => Self::ProfileInfo,
+            cmd::ACTIVATE_PROFILE => Self::ActivateProfile { slot: slot()? },
+            cmd::GET_PROFILE => Self::GetProfile {
+                slot: slot()?,
+                first: key(2)?,
+            },
+            cmd::GET_SOCD => Self::GetSocd {
+                slot: slot()?,
+                pair: pair_index()?,
+            },
+            cmd::SET_KEY_PARAMS => {
+                let s = slot()?;
+                let mask = at(2)?;
+                if mask == 0 {
+                    return Err(Status::BadArgument);
+                }
+                let params = b
+                    .get(SET_PARAMS_AT..SET_TARGET_AT)
+                    .and_then(KeyParams::decode)
+                    .ok_or(Status::BadArgument)?;
+                let target = match at(3)? {
+                    TARGET_ONE => Target::One(key(SET_TARGET_AT)?),
+                    TARGET_ALL => Target::All,
+                    TARGET_KEYS => {
+                        let m = b
+                            .get(SET_TARGET_AT..SET_TARGET_AT + BITMAP_BYTES)
+                            .ok_or(Status::BadArgument)?;
+                        let mut bitmap = [0u8; BITMAP_BYTES];
+                        bitmap.copy_from_slice(m);
+                        let t = Target::Keys(bitmap);
+                        let mut probe = [0usize; NUM_KEYS];
+                        let n = t.indices(&mut probe);
+                        let bits: u32 = bitmap.iter().map(|x| x.count_ones()).sum();
+                        // Empty selection, or bits set beyond the last key.
+                        if n == 0 || n as u32 != bits {
+                            return Err(Status::BadKey);
+                        }
+                        t
+                    }
+                    _ => return Err(Status::BadArgument),
+                };
+                Self::SetKeyParams {
+                    slot: s,
+                    mask,
+                    target,
+                    params,
+                }
+            }
+            cmd::SET_SOCD => Self::SetSocd {
+                slot: slot()?,
+                pair: pair_index()?,
+                cfg: SocdPair {
+                    key_a: key(3)?,
+                    key_b: key(4)?,
+                    mode: SocdMode::from_u8(at(5)?).ok_or(Status::BadArgument)?,
+                    hysteresis: u16::from_le_bytes([at(6)?, at(7)?]),
+                },
+            },
+            cmd::SAVE_PROFILE => Self::SaveProfile { slot: slot()? },
+            cmd::LOAD_DEFAULTS => Self::LoadDefaults { slot: slot()? },
+            _ => return Err(Status::UnknownCommand),
         })
+    }
+
+    pub fn decode(b: &[u8]) -> Option<Self> {
+        Self::decode_checked(b).ok()
     }
 }
 
@@ -171,12 +432,57 @@ pub enum Response {
         keys: [KeyStatus; KEYS_PER_STATUS],
     },
     Progress(Progress),
-    /// Answer to a command without payload; `detail` carries e.g. the first missing key for `KeysMissing`.
+    ProfileInfo(ProfileInfo),
+    /// Parameters of keys `first .. first + count` of a slot.
+    ProfileKeys {
+        slot: u8,
+        first: u8,
+        count: u8,
+        keys: [KeyParams; KEYS_PER_PROFILE_READ],
+    },
+    Socd {
+        slot: u8,
+        pair: u8,
+        cfg: SocdPair,
+    },
+    /// Answer to a command without payload; `detail` carries e.g. the first missing key for `KeysMissing`, or the
+    /// number of keys a `SetKeyParams` changed.
     Ack {
         cmd: u8,
         status: Status,
         detail: u16,
     },
+}
+
+/// Answer to `ProfileInfo`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProfileInfo {
+    pub protocol: u8,
+    pub slots: u8,
+    /// Slot active now (or from the next scan on, if an activation is pending).
+    pub active: u8,
+    /// Slot the board boots into (from the page in flash, or the typing default).
+    pub boot: u8,
+    pub num_keys: u8,
+    pub max_pairs: u8,
+    /// `profile::page_error_code`: 0 = loaded from flash.
+    pub page_error: u8,
+    pub key_params_len: u8,
+}
+
+/// Keys per `ProfileKeys` response.
+pub const KEYS_PER_PROFILE_READ: usize = 4;
+const PROFILE_KEYS_AT: usize = 5;
+
+/// The status and detail to answer with for a refused profile edit.
+pub const fn profile_error_status(e: ProfileError) -> (Status, u16) {
+    match e {
+        ProfileError::BadSlot => (Status::BadSlot, 0),
+        ProfileError::BadKey(k) => (Status::BadKey, k as u16),
+        ProfileError::BadParams(k, _) => (Status::BadParams, k as u16),
+        ProfileError::BadPair => (Status::BadPair, 0),
+        ProfileError::BadSocd => (Status::BadSocd, 0),
+    }
 }
 
 fn put16(b: &mut [u8], o: usize, v: u16) {
@@ -235,6 +541,44 @@ impl Response {
                 put32(&mut b, 4, p.rest_samples);
                 put32(&mut b, 8, p.rest_target);
                 b[12..12 + BITMAP_BYTES].copy_from_slice(&p.done);
+            }
+            Self::ProfileInfo(i) => {
+                b[0] = cmd::PROFILE_INFO;
+                b[1] = Status::Ok as u8;
+                b[2] = i.protocol;
+                b[3] = i.slots;
+                b[4] = i.active;
+                b[5] = i.boot;
+                b[6] = i.num_keys;
+                b[7] = i.max_pairs;
+                b[8] = i.page_error;
+                b[9] = i.key_params_len;
+            }
+            Self::ProfileKeys {
+                slot,
+                first,
+                count,
+                keys,
+            } => {
+                b[0] = cmd::GET_PROFILE;
+                b[1] = Status::Ok as u8;
+                b[2] = *slot;
+                b[3] = *first;
+                b[4] = *count;
+                for (n, k) in keys.iter().enumerate() {
+                    let o = PROFILE_KEYS_AT + n * KEY_PARAMS_LEN;
+                    b[o..o + KEY_PARAMS_LEN].copy_from_slice(&k.encode());
+                }
+            }
+            Self::Socd { slot, pair, cfg } => {
+                b[0] = cmd::GET_SOCD;
+                b[1] = Status::Ok as u8;
+                b[2] = *slot;
+                b[3] = *pair;
+                b[4] = cfg.key_a;
+                b[5] = cfg.key_b;
+                b[6] = cfg.mode as u8;
+                put16(&mut b, 8, cfg.hysteresis);
             }
             Self::Ack {
                 cmd,
@@ -315,6 +659,43 @@ impl Response {
                     done,
                 })
             }
+            cmd::PROFILE_INFO => Self::ProfileInfo(ProfileInfo {
+                protocol: b[2],
+                slots: b[3],
+                active: b[4],
+                boot: b[5],
+                num_keys: b[6],
+                max_pairs: b[7],
+                page_error: b[8],
+                key_params_len: b[9],
+            }),
+            cmd::GET_PROFILE => {
+                let count = b[4];
+                if count as usize > KEYS_PER_PROFILE_READ {
+                    return None;
+                }
+                let mut keys = [KeyParams::typing(); KEYS_PER_PROFILE_READ];
+                for (n, k) in keys.iter_mut().enumerate() {
+                    let o = PROFILE_KEYS_AT + n * KEY_PARAMS_LEN;
+                    *k = KeyParams::decode(&b[o..])?;
+                }
+                Self::ProfileKeys {
+                    slot: b[2],
+                    first: b[3],
+                    count,
+                    keys,
+                }
+            }
+            cmd::GET_SOCD => Self::Socd {
+                slot: b[2],
+                pair: b[3],
+                cfg: SocdPair {
+                    key_a: b[4],
+                    key_b: b[5],
+                    mode: SocdMode::from_u8(b[6])?,
+                    hysteresis: get16(b, 8),
+                },
+            },
             c => Self::Ack {
                 cmd: c,
                 status,
@@ -358,4 +739,7 @@ const _: () = {
     assert!(4 + KEYS_PER_STATUS * KEY_STATUS_ENTRY <= REPORT_LEN);
     assert!(12 + BITMAP_BYTES <= REPORT_LEN);
     assert!(NUM_KEYS <= 255);
+    assert!(PROFILE_KEYS_AT + KEYS_PER_PROFILE_READ * KEY_PARAMS_LEN <= REPORT_LEN);
+    assert!(SET_TARGET_AT + BITMAP_BYTES <= REPORT_LEN);
+    assert!(NUM_SLOTS <= 255 && MAX_SOCD_PAIRS <= 255);
 };
