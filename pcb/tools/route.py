@@ -554,6 +554,7 @@ track("+3V3", BCU, [ev, c310], W_3V3)
 # (VBAT 6, VDD 11, VDD 27); the corridor arrives at C310 / pin 75
 W3 = 0.3
 pin = lambda n: pad_xy(MCU, n)
+MX0_MCU, MY0_MCU = kxy(FP[MCU].GetPosition())
 for n in ("75", "54", "50", "100", "6", "11", "27"):
     assert padnet(MCU, n) == "+3V3", n
 XW, XE, YN = pin("75")[0] + 2.3, pin("6")[0] - 1.4, pin("100")[1] + 2.4   # XW leaves room for vias inside the west pins
@@ -581,29 +582,42 @@ assert padnet(MCU, "74") == "GND"                    # VSS 74: via inside the we
 v74 = (pin("74")[0] + 1.67, pin("74")[1] + 0.57)
 track("GND", BCU, [(pin("74")[0] + 0.6, pin("74")[1]), (pin("74")[0] + 1.32, pin("74")[1]), v74], 0.25); via("GND", *v74)
 track("GND", BCU, [(pin("10")[0] - 0.6, pin("10")[1]), v10], 0.25); via("GND", *v10)
-# BOOT0 94: inward via (north row, inside the pins), F.Cu behind the right rail to R331 (the pad pair side)
-assert padnet(MCU, "94") == "BOOT0" and padnet("R331", "1") == "BOOT0"
+# BOOT0 94: inward via (north row, inside the pins), F.Cu east to a via south of R331 (10 k pull-down, NE corner),
+# R331 -> R332 (470 ohm) behind it; BOOT0_PAD (behind the 470 ohm) on B.Cu behind the right muxes to PP1
+assert padnet(MCU, "94") == "BOOT0" and padnet("R331", "1") == "BOOT0" and padnet("R332", "1") == "BOOT0"
 vb = (pin("94")[0], pin("94")[1] + 1.6)
-r331 = pad_xy("R331", "1")
-vb2 = (r331[0] - 0.8, r331[1] + 1.2)
+r331, r332a, r332b = pad_xy("R331", "1"), pad_xy("R332", "1"), pad_xy("R332", "2")
+assert padnet("R332", "2") == "BOOT0_PAD" and r332a[1] < r332b[1]
+vb2 = (r331[0], r331[1] + 1.15)
 track("BOOT0", BCU, [(pin("94")[0], pin("94")[1] + 0.6), vb], 0.2); via("BOOT0", *vb)
-track("BOOT0", FCU, [vb, (vb[0] + 0.3, -12.0), (vb2[0] - 0.6, -12.0), vb2], 0.2); via("BOOT0", *vb2)
-track("BOOT0", BCU, [vb2, r331], 0.2)
+track("BOOT0", FCU, [vb, (vb[0] + 0.3, -12.0), (vb2[0], -12.0), vb2], 0.2); via("BOOT0", *vb2)
+track("BOOT0", BCU, [vb2, r331, (r331[0], -14.2), (r332a[0], -14.2), r332a], 0.2)
+pp1 = pad_xy("PP1", "1")
+assert padnet("PP1", "1") == "BOOT0_PAD"
+track("BOOT0_PAD", BCU, [r332b, (r332b[0], -11.6), (pp1[0] - 0.9, -11.6), pp1], 0.2)
+# C320 (VDD 100 cap, NE corner): +3V3 pad straight west into pin 100
+c320 = pad_xy("C320", "1")
+assert padnet("C320", "1") == "+3V3"
+track("+3V3", BCU, [c320, (pin("100")[0] + 0.3, c320[1]), (pin("100")[0], c320[1] - 0.3)], W3)
+# C321 / C319 (NW corner, beside C310 at VDD 75): +3V3 pads chained to C310's
+c321, c319, c310b = pad_xy("C321", "1"), pad_xy("C319", "1"), pad_xy("C310", "1")
+assert padnet("C321", "1") == padnet("C319", "1") == "+3V3" and abs(c319[0] - c310b[0]) < 0.01
+track("+3V3", BCU, [c321, c319, c310b], W3)
+# VDD 75 -> C310 (+3V3) outside the pins, between C310's GND pad and C315 (scripted before the strip GND vias)
+p75 = pin("75")
+track("+3V3", BCU, [(p75[0] - 0.6, p75[1]), (p75[0] - 1.18, p75[1]), (p75[0] - 1.38, p75[1] + 0.2),
+                    (c310b[0], p75[1] + 0.2), c310b], 0.25)
 
-# ---- MCU west cluster (south of the USB run): VDD12OTGHS 55 west under the run into C314; REXT 53 inward,
-# F.Cu hop to R330; a +3V3 spine at y 1.33 joins C312 / C313 / C311 to VDD 50; C311 GND to VSS 49; VCAP1 48 to C316
+# ---- MCU west cluster (south of the USB run): VDD12OTGHS 55 west under the run (and under R330) into C314; REXT 53
+# straight west into R330 (review S2); a +3V3 spine at y 1.33 joins C312 / C313 / C311 to VDD 50; C311 GND to VSS 49;
+# VCAP1 48 to C316
 for n, nn in (("55", "VDD12OTGHS"), ("53", "USB_REXT"), ("50", "+3V3"), ("49", "GND"), ("48", "VCAP1")):
     assert padnet(MCU, n) == nn, n
 c314 = pad_xy("C314", "1")
 track("VDD12OTGHS", BCU, [(pin("55")[0] - 0.6, pin("55")[1]), (c314[0], pin("55")[1]), c314], 0.25)
-rv1 = (pin("53")[0] + 1.6, pin("53")[1] + 0.47)
 r330 = pad_xy("R330", "1")
-rv2 = (r330[0] - 1.2, r330[1])
-track("USB_REXT", BCU, [(pin("53")[0] + 0.6, pin("53")[1]), (rv1[0] - 0.3, pin("53")[1]), rv1], 0.2)
-via("USB_REXT", *rv1)
-track("USB_REXT", FCU, [rv1, (rv1[0] - 0.6, -1.0), (rv2[0] + 0.6, -1.0), rv2], 0.2)
-via("USB_REXT", *rv2)
-track("USB_REXT", BCU, [rv2, r330], 0.2)
+assert r330[0] < pin("53")[0] - 1.0 and abs(r330[1] - pin("53")[1]) < 0.3, r330
+track("USB_REXT", BCU, [(pin("53")[0] - 0.6, pin("53")[1]), r330], 0.25)
 SPINE_Y = 1.33
 caps = [pad_xy(c, "1") for c in ("C312", "C313", "C311")]
 assert all(padnet(c, "1") == "+3V3" for c in ("C312", "C313", "C311"))
@@ -627,34 +641,42 @@ cv1, cv2 = (XE - 0.3, -0.3), (c322[0] - 1.1, c322[1])
 track("+3V3", BCU, [(XE, -0.3), cv1], W3); via("+3V3", *cv1)
 track("+3V3", FCU, [cv1, cv2], W3); via("+3V3", *cv2)
 track("+3V3", BCU, [cv2, c322], W3)
-c321 = pad_xy("C321", "1")
-track("+3V3", BCU, [(pin("6")[0] + 0.6, pin("6")[1]), (pin("6")[0] + 1.3, pin("6")[1]), c321], W3)
-# Crystal corner (east pins 12 PH0, 13 PH1, 14 NRST): PH0 into crystal pad 1 from below, on to C328 north of
-# pad 2; PH1 south of the crystal into C327, C327 -> pad 3; NRST inward to a via, F.Cu east to C326; the
-# crystal GND pads 4 -> 2 -> between the load caps to their GND pads (vias there)
+# Crystal corner (east pins 12 PH0, 13 PH1, 14 NRST; review S3/S5).  generate.py puts the crystal right at the pins:
+# PH0 climbs beside the toes into crystal pad 1 (NW), on north into C328; PH1 runs east under the crystal (between its
+# pads and the NRST cap, 0.15 mm line) into pad 3 (SE), on east into C327; NRST goes straight into C326 at its toe,
+# and inward to a via, F.Cu east to the SWD row (pin 4) and the RESET pad pair (B.Cu drops).  Crystal GND: pad 4 ->
+# pad 2 diagonally through the pad gap, C328 GND -> pad 2, a via east of pad 2.
 for n, nn in (("12", "HSE_IN"), ("13", "HSE_OUT"), ("14", "NRST")):
     assert padnet(MCU, n) == nn
 y1 = {n: pad_xy("Y1", n) for n in "1234"}
 assert padnet("Y1", "1") == "HSE_IN" and padnet("Y1", "3") == "HSE_OUT"
+assert y1["1"][0] < y1["3"][0] and y1["1"][1] < y1["3"][1] and y1["4"][1] > y1["1"][1], y1
 c327, c328 = pad_xy("C327", "1"), pad_xy("C328", "1")
 assert padnet("C327", "1") == "HSE_OUT" and padnet("C328", "1") == "HSE_IN"
-track("HSE_IN", BCU, [(pin("12")[0] + 0.6, pin("12")[1]), (pin("12")[0] + 1.3, pin("12")[1]),
-                      (pin("12")[0] + 1.6, y1["1"][1] + 0.85), (y1["1"][0] - 0.4, y1["1"][1] + 0.85), y1["1"]], 0.2)
-track("HSE_IN", BCU, [y1["1"], (y1["1"][0], y1["1"][1] - 0.88), (c328[0], y1["1"][1] - 0.88), c328], 0.2)
-yo = y1["4"][1] + 0.97
-track("HSE_OUT", BCU, [(pin("13")[0] + 0.6, pin("13")[1]), (pin("13")[0] + 1.6, pin("13")[1]), (pin("13")[0] + 1.6, yo),
-                       (c327[0], yo), c327], 0.2)
-track("HSE_OUT", BCU, [c327, y1["3"]], 0.2)
-track("GND", BCU, [y1["4"], y1["2"], (y1["2"][0] + 0.5, y1["2"][1] + 0.52), (y1["2"][0] + 1.0, (c327[1] + c328[1]) / 2),
-                   (pad_xy("C327", "2")[0], (c327[1] + c328[1]) / 2), pad_xy("C327", "2")], 0.2)
-track("GND", BCU, [(pad_xy("C327", "2")[0], (c327[1] + c328[1]) / 2), pad_xy("C328", "2")], 0.2)
+XH = pin("12")[0] + 1.345                         # PH0 riser: 0.3 mm outside the toes, 0.5 mm west of the crystal pads
+track("HSE_IN", BCU, [(pin("12")[0] + 0.6, pin("12")[1]), (XH, pin("12")[1]), (XH, y1["1"][1]), y1["1"]], 0.2)
+track("HSE_IN", BCU, [y1["1"], (y1["1"][0], c328[1]), c328], 0.2)
+YO = y1["4"][1] + 0.87                            # under the crystal's south pads, above the NRST cap
+track("HSE_OUT", BCU, [(pin("13")[0] + 0.6, pin("13")[1]), (pin("13")[0] + 1.3, YO), (y1["3"][0], YO), y1["3"]], 0.15)
+track("HSE_OUT", BCU, [y1["3"], c327], 0.2)
+track("GND", BCU, [y1["4"], ((y1["4"][0] + y1["2"][0]) / 2, (y1["4"][1] + y1["2"][1]) / 2), y1["2"]], 0.2)
+g328 = pad_xy("C328", "2")
+xg = (g328[0] + y1["2"][0]) / 2 + 0.05
+track("GND", BCU, [g328, (xg, g328[1]), (xg, y1["2"][1]), y1["2"]], 0.25)
+vx2 = (y1["2"][0] + 1.6, (YS["MUX_S1"] + YS["MUX_S2"]) / 2)     # between the F.Cu select lines over this corner
+track("GND", BCU, [y1["2"], vx2], 0.3); via("GND", *vx2)
 c326 = pad_xy("C326", "1")
-assert padnet("C326", "1") == "NRST"
+assert padnet("C326", "1") == "NRST" and abs(c326[1] - pin("14")[1]) < 0.4
+track("NRST", BCU, [(pin("14")[0] + 0.6, pin("14")[1]), (c326[0] - 0.3, pin("14")[1]), c326], 0.2)
 vn1 = (pin("14")[0] - 1.6, pin("14")[1])
-vn2 = (c326[0] + 0.6, c326[1] - 1.05)
 track("NRST", BCU, [(pin("14")[0] - 0.6, pin("14")[1]), vn1], 0.2); via("NRST", *vn1)
-track("NRST", FCU, [vn1, (vn2[0] - 0.6, vn1[1]), vn2], 0.2); via("NRST", *vn2)
-track("NRST", BCU, [vn2, c326], 0.2)
+j2 = {FP["J2"].FindPadByNumber(n).GetNetname(): pad_xy("J2", n) for n in "12345"}
+pp2 = pad_xy("PP2", "1")
+assert padnet("PP2", "1") == "NRST"
+vn_j, vn_p = (j2["NRST"][0], vn1[1]), (pp2[0] + 0.8, vn1[1])
+track("NRST", FCU, [vn1, vn_j, vn_p], 0.2); via("NRST", *vn_j); via("NRST", *vn_p)
+track("NRST", BCU, [vn_j, j2["NRST"]], 0.2)
+track("NRST", BCU, [vn_p, (vn_p[0], pp2[1] + 0.9), pp2], 0.2)
 
 # ---- VBUS_RAW: USB-C VBUS pins (A4/B9, A9/B4) -> between the west shell legs on B.Cu -> fuse F1 (VBUS_RAW pad east)
 a4, b9, a9_, b4 = pad_xy("J1", "A4"), pad_xy("J1", "B9"), pad_xy("J1", "A9"), pad_xy("J1", "B4")
@@ -714,6 +736,67 @@ def blocked(shape, layers, clr, skip_net):
                 return True
     return False
 
+
+# ---- 4a. MCU ground (review S6): a via right inside every VSS pin that has none within 1.5 mm, plus GND vias spread
+# over the empty B.Cu under the body (the B.Cu GND fill there then stays and joins the F.Cu plane).
+all_vias = lambda: [(kxy(t.GetPosition()), t.GetNetname()) for t in board.GetTracks() if t.Type() == pcbnew.PCB_VIA_T]
+mcu_gnd_vias = 0
+for n in [p.GetNumber() for p in FP[MCU].Pads() if p.GetNetname() == "GND"]:
+    px, py = pin(n)
+    ux, uy = ((1, 0) if px < MX0_MCU else (-1, 0)) if abs(py - MY0_MCU) < 6.5 else ((0, 1) if py < MY0_MCU else (0, -1))
+    a0, a1 = (px + ux * 0.6, py + uy * 0.6), (px + ux * 1.05, py + uy * 1.05)    # in the pad, at its inner end
+    if any(nn == "GND" and math.dist(a1, q) < 1.6 for q, nn in all_vias()):
+        continue
+    done = False
+    for r in (0.75, 0.9, 1.1, 1.3, 1.5, 1.7, 2.0):
+        for ang in range(0, 360, 15):
+            vx, vy = a1[0] + r * math.cos(math.radians(ang)), a1[1] + r * math.sin(math.radians(ang))
+            if (vx - px) * ux + (vy - py) * uy < 1.2:            # stay inside the pad ring
+                continue
+            circ = pcbnew.SHAPE_CIRCLE(P(vx, vy), mm(VIA_D / 2))
+            if blocked(circ, (FCU, BCU), 0.2, GND) or \
+               blocked(pcbnew.SHAPE_SEGMENT(P(*a0), P(*a1), mm(0.25)), (BCU,), 0.2, GND) or \
+               blocked(pcbnew.SHAPE_SEGMENT(P(*a1), P(vx, vy), mm(0.25)), (BCU,), 0.2, GND):
+                continue
+            track("GND", BCU, [a0, a1, (vx, vy)], 0.25); via("GND", vx, vy)
+            mcu_gnd_vias += 1; done = True
+            break
+        if done:
+            break
+    print("VSS pin %s: %s" % (n, "via added" if done else "NO via"), flush=True)
+_inner = [kxy(p.GetPosition()) for p in FP[MCU].Pads()]
+IX0, IX1 = min(x for x, _ in _inner) + 1.9, max(x for x, _ in _inner) - 1.9      # inside the pad rings
+IY0, IY1 = min(y for _, y in _inner) + 1.9, max(y for _, y in _inner) - 1.9
+body_vias = []
+cands = [(IX0 + 0.25 * i, IY0 + 0.25 * j) for i in range(int((IX1 - IX0) / 0.25) + 1) for j in range(int((IY1 - IY0) / 0.25) + 1)]
+for _ in range(6):                                   # farthest-point picks among the free spots
+    near = [q for q, _ in all_vias() if IX0 - 2 < q[0] < IX1 + 2 and IY0 - 2 < q[1] < IY1 + 2]
+    best = None
+    for dmin, c in sorted(((min([math.dist(c, q) for q in near] + [9.0]), c) for c in cands), reverse=True):
+        if dmin < 1.6:
+            break
+        if not blocked(pcbnew.SHAPE_CIRCLE(P(*c), mm(VIA_D / 2)), (FCU, BCU), 0.25, GND):
+            best = c
+            break
+    if not best:
+        break
+    via("GND", *best); body_vias.append(best)
+print("MCU GND: %d pin vias, %d vias under the body" % (mcu_gnd_vias, len(body_vias)), flush=True)
+
+# ---- 4b. LDO heat (review S4): +3V3 thermal vias around the SOT-223 tab (not in the pad: hand soldering) and under
+# the body, joining the B.Cu +3V3 area to the F.Cu island generate.py draws
+tab = max((p for p in FP["U301"].Pads() if p.GetNumber() == "2"), key=lambda p: p.GetSize().x * p.GetSize().y)
+tx, ty = kxy(tab.GetPosition())
+tw, th = ToMM(tab.GetBoundingBox().GetWidth()), ToMM(tab.GetBoundingBox().GetHeight())
+ldo_vias = 0
+for vx in [tx + 1.1 * i for i in range(-4, 5)]:
+    for vy in [ty - 3.0, ty - 1.95, ty - 0.9, ty + 0.15]:
+        if abs(vx - tx) < tw / 2 + 0.55 and abs(vy - ty) < th / 2 + 0.55:
+            continue                                 # not in or against the tab pad
+        if blocked(pcbnew.SHAPE_CIRCLE(P(vx, vy), mm(VIA_D / 2)), (FCU, BCU), 0.25, net("+3V3").GetNetCode()):
+            continue
+        via("+3V3", vx, vy); ldo_vias += 1
+print("LDO thermal vias:", ldo_vias, flush=True)
 
 strip_vias = 0
 placed_vias = [kxy(t.GetPosition()) for t in board.GetTracks() if t.Type() == pcbnew.PCB_VIA_T]

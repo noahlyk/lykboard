@@ -72,7 +72,8 @@ SENSOR_SIDE = "B"                # sensor + passives on the bottom; switch on to
 # pads) sits at the bottom-left edge of the row, next to the column gap the sense line leaves by.
 PASSIVE_ROW_DY = 4.2
 PASSIVE_DX = {"Cdec": 0.0, "Rflt": -3.2, "Cflt": -6.4}
-CFLT_VALUE = "22n"               # per-key filter cap, C0G (BUILD-REPORT "Filter capacitor")
+CFLT_VALUE = "22n"               # per-key filter cap, X7R 0805 (BUILD-REPORT "Filter capacitor": C0G 0805 is not
+                                 # stocked at LCSC; X7R is fine behind 2.2 k, charge sharing ~0.2 %)
 RFLT_VALUE = "2.2k"
 
 # --- SENSOR: one selectable preset.  All presets are SOT-23-3 with pin 1 supply, 2 OUT, 3 GND
@@ -275,9 +276,13 @@ MCU_ROT = 180                           # bottom side (flipped) at 180: pins 51-
 # 100 nF + 1 uF), Figure 47 (p.154: 100 nF on NRST close to the pin).
 _E1, _E2, _W1, _W2 = 10.8, 14.0, -10.8, -13.9
 MCU_SUPPORT = [
-    ("C320", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _E1, -6.6, 0),       # VDD 100 / VSS 99 (NE corner)
-    ("C319", "4.7u", C0603, [("1", "+3V3"), ("2", "GND")], _E2, -6.6, 0),       # the 4.7 uF on a VDD pin (100)
-    ("C321", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _E1, -3.9, 0),       # VDD 11 / VSS 10, VBAT 6
+    # NE corner, top of the crystal stack: VDD 100 cap, +3V3 pad straight west into pin 100 (route.py)
+    ("C320", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _E1, -6.83, 0),      # VDD 100 / VSS 99
+    # pins 6 / 11 sit behind the crystal (east side): their 100 nF and the 4.7 uF go to the NW corner beside VDD 75
+    # (C310); all VDD pins are joined under the body (route.py), so they decouple the same +3V3 mesh
+    ("C319", "4.7u", C0603, [("1", "+3V3"), ("2", "GND")], _W1, -8.18, 0),      # the 4.7 uF on a VDD pin (75)
+    ("C321", "100n", C0603, [("1", "+3V3"), ("2", "GND")], -16.6, -8.18, 180),  # VDD 11 / VBAT 6 (via the mesh), its
+                                                                                # +3V3 pad joined to C319's (route.py)
     # east row under the crystal (vertical 0603s): VREF+, VDDA and their 1 uF with +3V3A toward the pins' level
     # (south pads, a straight run from pins 20/21; GND north pads joined to VSSA 19), NRST cap last (NRST
     # pad north, reached from pin 14 above the row)
@@ -285,26 +290,37 @@ MCU_SUPPORT = [
     ("C325", "100n", C0603, [("1", "+3V3A"), ("2", "GND")], 11.7, 3.0, 270),    # VDDA 21
     ("C318", "1u", C0603, [("1", "+3V3A"), ("2", "GND")], 13.3, 3.0, 270),      # VREF+
     ("C317", "1u", C0603, [("1", "+3V3A"), ("2", "GND")], 14.9, 3.0, 270),      # VDDA
-    ("C326", "100n", C0603, [("1", "NRST"), ("2", "GND")], 16.5, 3.0, 90),      # NRST 14
+    ("C326", "100n", C0603, [("1", "NRST"), ("2", "GND")], 10.6, 0.77, 0),      # NRST 14: pad 1 at the pin's toe
+                                                                                # (review S5), under the crystal
     ("C322", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _E1, 8.3, 0),        # VDD 27 / VSS 26 (SE corner)
     # (the band dy 4.5-7.5 east of the MCU is left free for the right mux outputs into PA0-PA3)
     # west: VDD 75 + VCAP_2 at the NW corner, the HS PHY parts and VDD 50 / VCAP_1 at the SW corner
     ("C310", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _W1, -6.6, 0),       # VDD 75 / VSS 74
     ("C315", "2.2u", C0603, [("1", "VCAP2"), ("2", "GND")], _W1, -5.0, 180),    # VCAP_2 73 (VCAP2 pad toward the pin)
-    ("C314", "2.2u", C0603, [("1", "VDD12OTGHS"), ("2", "GND")], _W1, 4.9, 0),  # VDD12OTGHS 55
-    ("R330", "3k 1%", R0603, [("1", "USB_REXT"), ("2", "GND")], _W2, 4.9, 0),   # OTG_HS_REXT 53
+    ("C314", "2.2u", C0603, [("1", "VDD12OTGHS"), ("2", "GND")], _W2, 4.9, 0),  # VDD12OTGHS 55 (pin 55 runs west under R330)
+    ("R330", "3k 0.1%", R0603, [("1", "USB_REXT"), ("2", "GND")], -10.6, 4.95, 180),  # OTG_HS_REXT 53: pad 1 straight
+                                                                                  # west of the pin (review S2)
     ("C313", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _W1, 6.5, 0),        # VDDPHYHS 54
     ("C312", "1u", C0603, [("1", "+3V3"), ("2", "GND")], _W2, 6.5, 0),          # VDDPHYHS 54
     ("C311", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _W1, 8.3, 0),        # VDD 50 / VSS 49
     ("C316", "2.2u", C0603, [("1", "VCAP1"), ("2", "GND")], -4.5, 10.67, 90),   # VCAP_1 48: in front of the pin,
                                                                                 # in the band (clear of the sense lines)
 ]
-# 25 MHz crystal, 4-pad 3225 (YXC X322525MMB4SI, LCSC C70582: CL 10 pF, +-10 ppm, ESR 50 ohm max) east of
-# PH0/PH1 (pins 12/13).  Pads 1 and 3 are the crystal itself (non-polar).  Oscillator margin: crystal
-# gm_crit = 4 ESR (2 pi f)^2 (C0 + CL)^2 = 0.83 mA/V with C0 <= 3 pF (crystal datasheet not read: UNVERIFIED)
-# against the DS limit Gm_crit_max 1 mA/V (Table 40 p.133).
-XTAL_REL = (11.5, -0.8, 0)
-XTAL_CAP_REL = [(15.2, 0.0, 0), (15.2, -1.6, 0)]   # HSE_IN, HSE_OUT load caps (dx, dy, rot)
+# 25 MHz crystal, 4-pad 3225: Yajingxin TAXM25M4RDBCCT2T (LCSC C403946; its datasheet: CL 10 pF, +-10 ppm, ESR
+# 30 ohm max, C0 3 pF max, 100 uW max; pads 1/3 = crystal, 2/4 = lid).  Was YXC X322525MMB4SI (C70582): ESR 50 ohm.
+# Oscillator margin: crystal gm_crit = 4 ESR (2 pi f)^2 (C0 + CL)^2 = 4 x 30 x (2 pi 25 MHz)^2 x (13 pF)^2
+# = 0.50 mA/V against Gm_crit_max 1 mA/V (DS11853 Table 40 p.133): 2.0x (the YXC part was 0.83, 1.2x).
+# Placement (review S3): right at PH0/PH1 (pins 12/13), north of the NRST cap: pin 12 climbs 2 mm into pad 1 (NW),
+# pin 13 runs east under the crystal (between its pads and the NRST cap) into pad 3 (SE); each load cap sits
+# against its crystal pad (C328 north of pad 1, C327 east of pad 3).  (Turned 90 degrees on the bottom side, pads
+# 1/3 land on the other diagonal and the lines would cross.)  The
+# pads are the datasheet land (1.4 x 1.2) lengthened 0.35 mm outward on both ends (XTAL_PAD_EXT) so an iron
+# reaches them; KiCad's full _HandSoldering variant (2.1 x 1.8 pads) does not fit between pins 12-14 (NRST cap
+# at pin 14) and the VDDA caps below.
+XTAL_PAD_EXT = 0.35
+XTAL_FP_NAME = "Crystal_SMD_3225-4Pin_3.2x2.5mm_ExtPads"
+XTAL_REL = (11.92, -1.67, 0)           # centre (dx, dy) and rotation; pad 1 must end up north-west, pad 3 south-east
+XTAL_CAP_REL = [(15.85, -0.82, 0), (11.42, -4.145, 0)]   # HSE_OUT (east of pad 3), HSE_IN (north of pad 1)
 XTAL_CAP = "12p"   # CL 10 pF = 12 pF / 2 + ~4 pF pins + board (estimate; DS p.134 suggests 10 pF as a rough
                    # figure, which would leave nothing for the caps): tune 8-15 pF on the first board
 # 100 k pull-downs on the three mux select lines (they float in reset / ROM bootloader, and with them the
@@ -319,12 +335,18 @@ SEL_PULLDOWNS = [("R340", "MUX_S0", 114.3, 9.84), ("R341", "MUX_S1", 114.3, 7.32
 # Pins VERIFIED in the AP2114 datasheet (BCD/Diodes, Rev 2.2 Jan 2013, "Pin Descriptions" p.3): SOT-223 (H)
 # 1 GND, 2 VOUT (= tab), 3 VIN; no EN pin on SOT-223.  Abs max VIN 6.5 V; dropout 450 mV typ at 1 A (3.3 V).
 # Heat (p.7 Absolute Maximum Ratings: theta_JA 128 C/W on a minimum pad; p.8 theta_JC 50.9 C/W): at the planning
-# load 333 mA, (5.25 - 3.3) x 0.333 = 0.65 W, so the tab sits on a +3V3 copper area (LDO_HEAT_PAD) on the
-# bottom; see BUILD-REPORT "Power".  Replaces the 300 mA TPS7A2033 (over its rating at 333 mA).
+# load 333 mA, (5.25 - 3.3) x 0.333 = 0.65 W = +83 C on the minimum pad, so the tab sits on +3V3 copper on both
+# layers (LDO_HEAT_B / LDO_HEAT_F, ~26 thermal vias): estimate 70-90 C/W -> +45-60 C at 0.65 W, +27-35 C at a
+# realistic 0.39 W (BUILD-REPORT "Power", not measured).  Replaces the 300 mA TPS7A2033 (over its rating at 333 mA).
 LDO_PART = "AP2114H-3.3TRG1"
 LDO_FP = ("Package_TO_SOT_SMD", "SOT-223-3_TabPin2")
 LDO_POS = (-45.0, 9.2)           # dx from USB_X, dy from the back edge: in the free gap between muxes 2 and 3
-LDO_HEAT_PAD = (9.0, 5.6)        # mm, +3V3 bottom copper around the SOT-223 tab (0.5 cm2), pins 1/3 outside it
+# +3V3 copper for the tab heat (review S4), boxes relative to the tab pad centre (x0, x1, y0, y1), key-area mm.  B.Cu:
+# from 1 mm in front of pins 1-3 to the sense-line band, between the column-4 +3V3A trunk and mux 3's lanes (the fill
+# keeps its clearances); F.Cu: an island over the body and tab between the F.Cu select lines and the COM lines, tied
+# to B.Cu by the thermal vias route.py draws around the tab.  About 0.85 cm2 (B) + 0.45 cm2 (F) instead of 0.5 cm2.
+LDO_HEAT_B = (-5.45, 5.45, -4.5, 3.6)
+LDO_HEAT_F = (-5.45, 5.45, -3.36, 0.79)
 FUSE_FP = ("Fuse", "Fuse_1812_4532Metric_Pad1.30x3.40mm_HandSolder")
 TVS_FP = ("Diode_SMD", "D_SOD-123F")
 POWER_PARTS = [  # (ref, value, footprint, dx, dy, rot, [(pad, net)]): one row behind the left muxes.  Order (east to
@@ -333,7 +355,7 @@ POWER_PARTS = [  # (ref, value, footprint, dx, dy, rot, [(pad, net)]): one row b
     ("F1", "MF-MSMF050-2", FUSE_FP, -14.5, 2.6, 180, [("1", "VBUS_RAW"), ("2", "VBUS")]),   # VBUS_RAW pad east
     ("D300", "SMF5.0A", TVS_FP, -21.0, 2.6, 0, [("1", "VBUS"), ("2", "GND")]),
     ("C330", "1u", C0805, -27.5, 2.6, 0, [("1", "VBUS"), ("2", "GND")]),
-    ("C301", "10u", C0805, -31.5, 2.6, 0, [("1", "VBUS"), ("2", "GND")]),
+    ("C301", "4.7u", C0805, -31.5, 2.6, 0, [("1", "VBUS"), ("2", "GND")]),   # 4.7 + 1 uF on VBUS: USB 2.0 allows <= 10 uF
     ("U301", LDO_PART, LDO_FP, LDO_POS[0], LDO_POS[1], None, [("1", "GND"), ("2", "+3V3"), ("3", "VBUS")]),
     ("C323", "4.7u", C0805, -35.2, 2.6, 0, [("1", "+3V3"), ("2", "GND")]),      # +3V3 bulk (was beside the MCU)
     ("C303", "10u", C0805, -41.5, 2.6, 180, [("1", "+3V3"), ("2", "GND")]),
@@ -356,22 +378,24 @@ USB_SUPPORT = [  # (ref, value, footprint, dx, dy, rot, nets): dx from USB_X, dy
      [("1", "USB_DM"), ("6", "USB_DM"), ("3", "USB_DP"), ("4", "USB_DP"), ("2", "GND"), ("5", "VBUS_RAW")]),
     ("R301", "5.1k", R0603, -6.0, 8.0, 90, [("1", "CC1"), ("2", "GND")]),     # north of the USB pair's run
     ("R302", "5.1k", R0603, 6.0, 8.0, 90, [("1", "CC2"), ("2", "GND")]),
-    # BOOT0: 10 k pull-down + 470 ohm to the BOOT0 pad pair, both beside the pad pair (BOOT0 is a DC net:
-    # no need for them to hug pin 94).  Levels, DS11853 Table 61 p.148: VIL max 0.1 VDD + 0.1 = 0.43 V
-    # (10 k x 1 uA leakage = 10 mV), VIH min 0.17 VDD + 0.7 = 1.26 V (bridged: 3.3 V x 10/10.47 = 3.15 V)
-    ("R331", "10k", R0603, 57.0, 2.6, 0, [("1", "BOOT0"), ("2", "GND")]),
-    ("R332", "470R", R0603, 61.0, 2.6, 0, [("1", "BOOT0"), ("2", "BOOT0_PAD")]),
+    # BOOT0: 10 k pull-down + 470 ohm, both in the MCU's NE corner (review S5): pin 94 -> inward via -> F.Cu ->
+    # R331 (~13 mm, was 36 mm with the pull-down at the pad pair); the long run to PP1 is BOOT0_PAD behind the
+    # 470 ohm.  Levels, DS11853 Table 61 p.148: VIL max 0.1 VDD + 0.1 = 0.43 V (10 k x 1 uA leakage = 10 mV),
+    # VIH min 0.17 VDD + 0.7 = 1.26 V (bridged: 3.3 V x 10/10.47 = 3.15 V)
+    ("R331", "10k", R0603, 38.4, 2.585, 0, [("1", "BOOT0"), ("2", "GND")]),
+    ("R332", "470R", R0603, 40.9, 2.34, 90, [("1", "BOOT0"), ("2", "BOOT0_PAD")]),
 ]
 
 # --- Flashing and debug hardware (all bottom side, in the back strip, NO buttons).
 # SWD: 1x5 1.27 mm through-hole pad row, NOT populated (solder a header or press pogo pins): pin 1
 # +3V3, 2 SWDIO, 3 SWCLK, 4 NRST, 5 GND (own order, 5 signals).
-SWD_POS = (46.0, 2.6, 0)               # dx from USB_X, dy from the back edge
+SWD_POS = (67.5, 2.6, 0)               # pin 1, dx from USB_X, dy from the back edge: in the gap between muxes 7 and 8, so the
+                                       # pin names fit in front of the row (review S8); was 46.0 (in front: mux 6)
 SWD_PINS = {"1": "+3V3", "2": "SWDIO", "3": "SWCLK", "4": "NRST", "5": "GND"}
 # Two-pad bridges (2.54 mm centres, tweezers or a jumper): BOOT0 (via 470 ohm R332) to +3V3 enters
 # the ROM bootloader on the next reset; NRST to GND resets.
 PAD_PAIRS = [  # (ref, value, dx from USB_X, dy from the back edge, pad 1 net, pad 2 net)
-    ("PP1", "BOOT0 - 3V3", 66.0, 2.6, "BOOT0_PAD", "+3V3"),
+    ("PP1", "BOOT0 - 3V3", 63.0, 2.6, "BOOT0_PAD", "+3V3"),
     ("PP2", "NRST - GND", 88.0, 2.6, "NRST", "GND"),
 ]
 # Test pads (1.0 mm), (net, dx from USB_X, dy from the back edge).  The USB D+/D- pads and the
@@ -387,7 +411,7 @@ TEST_PADS = [  # power pads in the power row, select / last-mux pads at the east
 # --- Supplier part numbers for the hand-assembly BOM (kicad/bom.csv); LCSC unless noted.
 # Checked in the JLC/LCSC parts search on 2026-11-25 (stock and price in BUILD-REPORT).
 LCSC = {
-    ("100n", "C_0805_2012Metric"): "C49678", ("22n", "C_0805_2012Metric"): "C2167719 (see note)",
+    ("100n", "C_0805_2012Metric"): "C49678", ("22n", "C_0805_2012Metric"): "C107147",
     ("2.2k", "R_0805_2012Metric"): "C17520", ("10u", "C_0805_2012Metric"): "C15850",
     ("1u", "C_0805_2012Metric"): "C91186", ("0.47R", "R_0805_2012Metric"): "C25040",
     ("4.7u", "C_0805_2012Metric"): "C1779",
@@ -395,29 +419,30 @@ LCSC = {
     ("12p", "C_0603_1608Metric"): "C1642", ("10k", "R_0603_1608Metric"): "C25804",
     ("2.2u", "C_0603_1608Metric"): "C23630", ("4.7u", "C_0603_1608Metric"): "C19666",
     ("470R", "R_0603_1608Metric"): "C23179", ("100k", "R_0603_1608Metric"): "C25803",
-    ("3k 1%", "R_0603_1608Metric"): "C4211", ("5.1k", "R_0603_1608Metric"): "C23186",
+    ("3k 0.1%", "R_0603_1608Metric"): "C136963", ("5.1k", "R_0603_1608Metric"): "C23186",
     ("600R@100MHz", "L_0805_2012Metric"): "C1017",
     ("MF-MSMF050-2", "Fuse_1812_4532Metric_Pad1.30x3.40mm_HandSolder"): "C17313",
     ("SMF5.0A", "D_SOD-123F"): "C151296",
     ("STM32F723VET6", "LQFP-100_14x14mm_P0.5mm_HandSolder"): "C5270022 (see note)",
     ("SN74LV4051ADR", "SOIC-16_3.9x9.9mm_P1.27mm"): "C128414", (LDO_PART, "SOT-223-3_TabPin2"): "C150716",
-    ("25 MHz", "Crystal_SMD_3225-4Pin_3.2x2.5mm"): "C70582", ("USBLC6-2SC6", "SOT-23-6"): "C7519",
+    ("25 MHz", XTAL_FP_NAME): "C403946", ("USBLC6-2SC6", "SOT-23-6"): "C7519",
     ("USB4085-GF-A", "USB_C_Receptacle_GCT_USB4085"): "C7095263",
     ("SWD pads 1x5 (SWDIO SWCLK NRST 3V3 GND)", "PinHeader_1x05_P1.27mm_Vertical"): "(any 1x5 1.27 mm header; not fitted)",
     (SENSOR_PART["value"], "SOT-23"): SENSOR_PART["lcsc"],
 }
 # Extra BOM text per (value, footprint)
 BOM_NOTES = {
-    ("22n", "C_0805_2012Metric"): "C0G/NP0 5 %, 50 V. 0805 C0G 22 nF is NOT stocked at LCSC (KEMET C0805C223J5GACTU "
-        "C2167719: 1 pc; TDK C2012NP01H223J125AA C2181546 and CGA4J2NP01H223J125AA C2196613: 0): order from "
-        "Digi-Key/Mouser (stock not checked), or use 1206 C0G Walsin 1206N223J500CT C880899 (2200 pcs) with a 1206 footprint",
+    ("22n", "C_0805_2012Metric"): "X7R 10 %, 50 V (Yageo CC0805KRX7R9BB223; LCSC 356k pcs 2026-11-27). Behind the 2.2 k, "
+        "so the sensor output sees no capacitance (SC470X COUT max 470 pF applies at its pin). C0G 0805 is not stocked at LCSC",
     (SENSOR_PART["value"], "SOT-23"): SENSOR_PART["note"],
     ("STM32F723VET6", "LQFP-100_14x14mm_P0.5mm_HandSolder"): "JLC/LCSC 2026-11-25: C5270022 0 in stock ($23.06 list); "
         "C6103859 'STM32F723VE' 0 in stock: source from ST distributors (stock not checked)",
-    ("25 MHz", "Crystal_SMD_3225-4Pin_3.2x2.5mm"): "YXC X322525MMB4SI, CL 10 pF, +-10 ppm, ESR 50 ohm max; HS PHY PLL1 "
-        "needs 12/12.5/16/24/25 MHz (DS11853 Table 48)",
+    ("25 MHz", XTAL_FP_NAME): "Yajingxin TAXM25M4RDBCCT2T, CL 10 pF, +-10 ppm, ESR 30 ohm max, C0 3 pF max (its datasheet; "
+        "the LCSC listing says 40 ohm): gm_crit 0.50 mA/V vs Gm_crit_max 1 mA/V. Pads 1/3 = crystal. HS PHY PLL1 needs "
+        "12/12.5/16/24/25 MHz (DS11853 Table 48)",
     ("12p", "C_0603_1608Metric"): "C0G; HSE load caps, tune 8-15 pF on the first board",
-    ("3k 1%", "R_0603_1608Metric"): "OTG_HS_REXT, 2.97-3.03 kohm required (DS11853 Table 51)",
+    ("3k 0.1%", "R_0603_1608Metric"): "OTG_HS_REXT, 2.97-3.03 kohm required (DS11853 Table 51): 0.1 % 25 ppm thin film "
+        "(Yageo RT0603BRD073KL)",
 }
 
 # ================================================================ HELPERS
@@ -750,6 +775,37 @@ def extend_toes(fp, extra):
     fp.Add(cy)
 
 
+def xtal_footprint():
+    """Datasheet 3225 land (KiCad Crystal_SMD_3225-4Pin_3.2x2.5mm: 1.4 x 1.2 pads) with every pad lengthened
+    XTAL_PAD_EXT mm outward along the long side, courtyard = pads + 0.25 mm."""
+    fp = load("Crystal", "Crystal_SMD_3225-4Pin_3.2x2.5mm")
+    e = mm(XTAL_PAD_EXT)
+    for pad in fp.Pads():
+        pos, size = pad.GetPosition(), pad.GetSize()
+        pad.SetSize(VECTOR2I(size.x + e, size.y))
+        pad.SetPosition(VECTOR2I(pos.x + int(math.copysign(e / 2, pos.x)), pos.y))
+    for g in list(fp.GraphicalItems()):
+        if g.GetLayer() in (pcbnew.F_CrtYd, pcbnew.F_SilkS):
+            fp.Remove(g)                       # silk redrawn below (the old lines touch the longer pads)
+    rx = max(abs(p.GetPosition().x) + p.GetSize().x / 2 for p in fp.Pads()) + mm(0.25)
+    ry = max(abs(p.GetPosition().y) + p.GetSize().y / 2 for p in fp.Pads()) + mm(0.25)
+    cy = pcbnew.PCB_SHAPE(fp)
+    cy.SetShape(pcbnew.SHAPE_T_RECT)
+    cy.SetStart(VECTOR2I(-int(rx), -int(ry))); cy.SetEnd(VECTOR2I(int(rx), int(ry)))
+    cy.SetLayer(pcbnew.F_CrtYd); cy.SetWidth(mm(0.05))
+    fp.Add(cy)
+    dot = pcbnew.PCB_SHAPE(fp)                 # pin-1 mark outside pad 1's corner
+    p1 = fp.FindPadByNumber("1")
+    dot.SetShape(pcbnew.SHAPE_T_CIRCLE)
+    c = VECTOR2I(int(p1.GetPosition().x + math.copysign(p1.GetSize().x / 2 - mm(0.2), p1.GetPosition().x)),
+                 int(p1.GetPosition().y + math.copysign(p1.GetSize().y / 2 + mm(0.35), p1.GetPosition().y)))
+    dot.SetCenter(c); dot.SetEnd(VECTOR2I(c.x + mm(0.1), c.y))
+    dot.SetLayer(pcbnew.F_SilkS); dot.SetWidth(mm(0.2)); dot.SetFilled(True)
+    fp.Add(dot)
+    fp.SetFPID(pcbnew.LIB_ID("steno_fp", XTAL_FP_NAME))
+    return fp
+
+
 def mcu_footprint():
     fp = load(*MCU_FOOTPRINT)
     extend_toes(fp, MCU_TOE_EXTRA)
@@ -772,10 +828,19 @@ for pad, (_, n_) in sorted(MCU_PINS.items(), key=lambda kv: int(kv[0])):
 
 for ref, val, lib_fp, pn, dx, dy, r in MCU_SUPPORT:
     add(lib_fp, ref, val, MCU_POS[0] + dx, MCU_POS[1] + dy, r, "B", pn)
-add(("Crystal", "Crystal_SMD_3225-4Pin_3.2x2.5mm"), "Y1", HEXT_FREQ,
-    MCU_POS[0] + XTAL_REL[0], MCU_POS[1] + XTAL_REL[1], XTAL_REL[2], "B",
-    [("1", "HSE_IN"), ("3", "HSE_OUT"), ("2", "GND"), ("4", "GND")])   # crystal pads 1/3 non-polar: this way
-                                                                       # PH0 / PH1 reach them without crossing
+xtal = None
+for _r in (XTAL_REL[2], XTAL_REL[2] + 180):         # pad 1 north-west, pad 3 south-east (PH0 / PH1 do not cross)
+    xtal = xtal_footprint()
+    place(xtal, MCU_POS[0] + XTAL_REL[0], MCU_POS[1] + XTAL_REL[1], _r, "B", "Y1", HEXT_FREQ, True)
+    (_x1, _y1), (_x3, _y3) = pad_xy(xtal, "1"), pad_xy(xtal, "3")
+    if _x1 < _x3 and _y1 < _y3:
+        break
+    board.Remove(xtal)
+else:
+    raise AssertionError("crystal orientation search failed")
+register(xtal)
+for _p, _n in (("1", "HSE_IN"), ("3", "HSE_OUT"), ("2", "GND"), ("4", "GND")):
+    conn(xtal, _p, _n)
 for k, n_ in enumerate(("HSE_OUT", "HSE_IN")):         # C327 beside crystal pad 3, C328 beside pad 1
     dx, dy, r = XTAL_CAP_REL[k]
     add(C0603, "C%d" % (327 + k), XTAL_CAP, MCU_POS[0] + dx, MCU_POS[1] + dy, r, "B", [("1", n_), ("2", "GND")])
@@ -1025,9 +1090,9 @@ else:
 # LDO heat spreading: +3V3 copper under / around the SOT-223 tab on the bottom (VOUT = tab)
 _tab = max((p for p in board.FindFootprintByReference("U301").Pads() if p.GetNumber() == "2"),
            key=lambda p: p.GetSize().x * p.GetSize().y).GetPosition()      # centred on the tab, clear of pins 1/3
-_lcx, _lcy = pcbnew.ToMM(_tab.x) - KX0, pcbnew.ToMM(_tab.y) - KY0 + 0.6
-zone(pcbnew.B_Cu, "+3V3", _box(_lcx - LDO_HEAT_PAD[0] / 2, _lcy - LDO_HEAT_PAD[1] / 2,
-                               _lcx + LDO_HEAT_PAD[0] / 2, _lcy + LDO_HEAT_PAD[1] / 2), 3, clearance=0.25, full=True)
+_lcx, _lcy = pcbnew.ToMM(_tab.x) - KX0, pcbnew.ToMM(_tab.y) - KY0
+for _layer, (_x0, _x1, _y0, _y1) in ((pcbnew.B_Cu, LDO_HEAT_B), (pcbnew.F_Cu, LDO_HEAT_F)):
+    zone(_layer, "+3V3", _box(_lcx + _x0, _lcy + _y0, _lcx + _x1, _lcy + _y1), 3, clearance=0.25, full=True)
 
 # stitching vias along the rim centre line every RIM_VIA_PITCH: rim ring <-> the other GND copper
 _cs = _grow(OUTLINE, -(RIM_INSET + RIM_W / 2))       # keep the set alive while its outline is read
@@ -1055,6 +1120,266 @@ for x, y in pts:
 RIM_VIAS = len(pts)
 filler = pcbnew.ZONE_FILLER(board)
 filler.Fill(board.Zones())
+
+# ================================================================ SILKSCREEN (review S1)
+# Bottom silk for hand assembly: every reference designator (per-key cells: fixed spots under each part; the strip:
+# a search around each part), labels for the pad pairs, the SWD pins, the test pads, the board name / revision /
+# git hash.  JLC silk limits: text >= 0.8 mm high with a 0.15 mm stroke, lines >= 0.15 mm (footprint silk lines
+# are widened to 0.15 and dropped where that would touch their own pads).  Clearances: SILK_PAD_GAP to any pad or
+# hole, SILK_EDGE_GAP to the board edge, SILK_TEXT_GAP between texts.  Viewed from below the bottom texts read the
+# right way round (KiCad mirrors them).  Assembly drawing: kicad/assembly-bottom.pdf (B.Fab + B.SilkS, HANDOFF).
+BOARD_REV = "2"                          # board revision printed on the silk (routed revision 2: review-2 fixes)
+SILK_REF = (0.9, 0.8)                    # strip references and labels: text height, width (mm)
+SILK_KEY = (0.8, 0.65)                   # per-key cells (3.2 mm part pitch)
+SILK_T, SILK_LINE_MIN = 0.15, 0.15
+SILK_PAD_GAP, SILK_EDGE_GAP, SILK_TEXT_GAP = 0.15, 0.5, 0.35
+TP_LABEL = {"VBUS": "VBUS", "+3V3": "3V3", "+3V3A": "3V3A", "GND": "GND", "MUX_S0": "S0", "MUX_S1": "S1",
+            "MUX_S2": "S2", "MUX0_OUT": "M0", "MUX9_OUT": "M9", "SCAN_STROBE": "STB", "USB_DP": "D+", "USB_DM": "D-",
+            "USB_FS_DP": "FS+", "USB_FS_DM": "FS-", "UART_RX": "RX", "UART_TX": "TX"}
+SWD_LABEL = {"+3V3": "3V3", "SWDIO": "DIO", "SWCLK": "CLK", "NRST": "RST", "GND": "GND"}
+PP_LABEL = {"PP1": "BOOT0", "PP2": "RESET"}
+
+
+def _git_rev():
+    import subprocess
+    try:
+        h = subprocess.run(["git", "-C", ROOT, "rev-parse", "--short=7", "HEAD"], capture_output=True, text=True,
+                           check=True).stdout.strip()
+        dirty = subprocess.run(["git", "-C", ROOT, "status", "--porcelain", "--untracked-files=no", "--", "tools"],
+                               capture_output=True, text=True).stdout.strip()
+        return "g" + h + (".dirty" if dirty else "")
+    except Exception:
+        return "nogit"
+
+
+for _f in board.GetFootprints():                 # library silk: >= 0.15 mm lines, never on the part's own pads
+    for _g in list(_f.GraphicalItems()):
+        if _g.GetLayer() not in (pcbnew.F_SilkS, pcbnew.B_SilkS) or _g.Type() != pcbnew.PCB_SHAPE_T:
+            continue
+        if _g.GetWidth() < mm(SILK_LINE_MIN):
+            _g.SetWidth(mm(SILK_LINE_MIN))
+        if any(_p.GetEffectiveShape(_g.GetLayer() == pcbnew.B_SilkS and pcbnew.B_Cu or pcbnew.F_Cu).Collide(
+                _g.GetEffectiveShape(), 0) for _p in _f.Pads()):         # (fabs clip silk at mask openings)
+            _f.Remove(_g)
+
+_GRID = 4.0
+_why = []
+_obst = {}                                       # grid cell -> [(shape, clearance)]
+
+
+def _cells(bb, pad=0.0):
+    x0, y0 = pcbnew.ToMM(bb.GetLeft()) - pad, pcbnew.ToMM(bb.GetTop()) - pad
+    x1, y1 = pcbnew.ToMM(bb.GetRight()) + pad, pcbnew.ToMM(bb.GetBottom()) + pad
+    for i in range(int(math.floor(x0 / _GRID)), int(math.floor(x1 / _GRID)) + 1):
+        for j in range(int(math.floor(y0 / _GRID)), int(math.floor(y1 / _GRID)) + 1):
+            yield (i, j)
+
+
+def _add_obst(shape, clr, owner=None):
+    for c in _cells(shape.BBox(), 1.0):
+        _obst.setdefault(c, []).append((shape, clr, owner))
+
+
+for _f in board.GetFootprints():
+    for _p in _f.Pads():
+        if _p.HasHole():
+            _add_obst(_p.GetEffectiveHoleShape(), SILK_PAD_GAP)
+        if _p.IsOnLayer(pcbnew.B_Cu):
+            _add_obst(_p.GetEffectiveShape(pcbnew.B_Cu), SILK_PAD_GAP)
+    for _g in _f.GraphicalItems():
+        if _g.GetLayer() == pcbnew.B_SilkS and _g.Type() == pcbnew.PCB_SHAPE_T:
+            _add_obst(_g.GetEffectiveShape(), 0.2)
+    if len(list(_f.Pads())) > 8 and _f.GetLayer() == pcbnew.B_Cu:     # no foreign label on a big part's body
+        _add_obst(pcbnew.SHAPE_POLY_SET(_f.GetCourtyard(pcbnew.B_CrtYd)), 0.0, _f.GetReference())
+SILK_INNER = _grow(OUTLINE, -SILK_EDGE_GAP)
+
+
+def _free(t, own=None):
+    sh = t.GetEffectiveShape(pcbnew.B_SilkS)
+    bb = sh.BBox()
+    for x, y in ((bb.GetLeft(), bb.GetTop()), (bb.GetRight(), bb.GetTop()), (bb.GetLeft(), bb.GetBottom()),
+                 (bb.GetRight(), bb.GetBottom())):
+        if not SILK_INNER.Contains(VECTOR2I(x, y)):
+            _why.append("edge")
+            return False
+    seen = set()
+    for c in _cells(bb, 0.5):
+        for o, clr, owner in _obst.get(c, ()):
+            if id(o) in seen or (owner is not None and owner == own):
+                continue
+            seen.add(id(o))
+            if o.Collide(sh, mm(clr)):
+                _why.append("obst %s" % pcbnew.ToMM(o.BBox().GetX() - mm(KX0)))
+                return False
+    return True
+
+
+def _style(t, size, angle):
+    t.SetTextSize(VECTOR2I(mm(size[1]), mm(size[0])))
+    t.SetTextThickness(mm(SILK_T))
+    t.SetTextAngleDegrees(angle)
+    t.SetHorizJustify(pcbnew.GR_TEXT_H_ALIGN_CENTER)
+    t.SetVertJustify(pcbnew.GR_TEXT_V_ALIGN_CENTER)
+    if hasattr(t, "SetKeepUpright"):
+        t.SetKeepUpright(False)
+
+
+def _commit(t):
+    _add_obst(t.GetEffectiveShape(pcbnew.B_SilkS), SILK_TEXT_GAP)
+
+
+def _try(t, spots, own=None):
+    """spots: [(x, y, angle)] key-area mm; first free one wins"""
+    for x, y, a in spots:
+        t.SetTextAngleDegrees(a)
+        t.SetPosition(P(x, y))
+        if _free(t, own):
+            _commit(t)
+            return True
+    return False
+
+
+def _around(bb, t, inside=False):
+    """candidate spots around a key-area bbox (x0, y0, x1, y1), nearest first"""
+    x0, y0, x1, y1 = bb
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    out = []
+    if inside:
+        out += [(cx, cy, 90 if (y1 - y0) > (x1 - x0) else 0), (cx, cy, 0), (cx, cy, 90)]
+    for a in (0, 90):
+        t.SetTextAngleDegrees(a); t.SetPosition(P(0, 0))
+        tb = t.GetEffectiveShape(pcbnew.B_SilkS).BBox()
+        w, h = pcbnew.ToMM(tb.GetWidth()), pcbnew.ToMM(tb.GetHeight())
+        for g in (0.1, 0.4, 0.8, 1.3, 2.0, 2.8):
+            for f in (0.0, -0.5, 0.5, -1.0, 1.0):
+                sx, sy = f * max(0.0, (x1 - x0 + w) / 2), f * max(0.0, (y1 - y0 + h) / 2)
+                out += [(cx + sx, y0 - g - h / 2, a), (cx + sx, y1 + g + h / 2, a),
+                        (x0 - g - w / 2, cy + sy, a), (x1 + g + w / 2, cy + sy, a)]
+    return sorted(out, key=lambda s: math.hypot(s[0] - cx, s[1] - cy) + (0.3 if s[2] else 0.0)) if not inside \
+        else out[:3] + sorted(out[3:], key=lambda s: math.hypot(s[0] - cx, s[1] - cy) + (0.3 if s[2] else 0.0))
+
+
+def _kbb(f, pads_only=False):
+    if pads_only:
+        bs = [p.GetBoundingBox() for p in f.Pads()]
+        return (min(pcbnew.ToMM(q.GetLeft()) for q in bs) - KX0, min(pcbnew.ToMM(q.GetTop()) for q in bs) - KY0,
+                max(pcbnew.ToMM(q.GetRight()) for q in bs) - KX0, max(pcbnew.ToMM(q.GetBottom()) for q in bs) - KY0)
+    else:
+        cy_ = f.GetCourtyard(pcbnew.B_CrtYd if f.GetLayer() == pcbnew.B_Cu else pcbnew.F_CrtYd)
+        bb = cy_.BBox() if cy_.OutlineCount() else f.GetBoundingBox(False)
+    return (pcbnew.ToMM(bb.GetLeft()) - KX0, pcbnew.ToMM(bb.GetTop()) - KY0,
+            pcbnew.ToMM(bb.GetRight()) - KX0, pcbnew.ToMM(bb.GetBottom()) - KY0)
+
+
+def free_text(txt, size=SILK_REF):
+    t = pcbnew.PCB_TEXT(board)
+    t.SetText(txt)
+    t.SetLayer(pcbnew.B_SilkS)
+    t.SetMirrored(True)
+    _style(t, size, 0)
+    return t
+
+
+silk_missing = []
+FPS = {f.GetReference(): f for f in board.GetFootprints()}
+for _f in board.GetFootprints():
+    _f.Reference().SetVisible(False)
+    _f.Value().SetVisible(False)
+# per-key cells: sensor ref above the sensor, passive refs under their part (key-local spots, turned with the key)
+key_refs = set()
+for i, key in enumerate(KEYS):
+    n = i + 1
+    for ref, (lx, ly) in (("U%d" % n, (0.0, -2.5)), ("C%d" % (100 + n), (PASSIVE_DX["Cflt"], 6.45)),
+                          ("R%d" % n, (PASSIVE_DX["Rflt"], 6.45)), ("C%d" % n, (PASSIVE_DX["Cdec"], 6.45))):
+        key_refs.add(ref)
+        t = FPS[ref].Reference()
+        t.SetVisible(True)
+        _style(t, SILK_KEY, -key["rot"])
+        x, y = local(key, SENSOR_OFFSET[0] + lx, SENSOR_OFFSET[1] + ly)
+        if not _try(t, [(x, y, -key["rot"])]) and not _try(t, _around(_kbb(FPS[ref]), t)):
+            t.SetVisible(False); silk_missing.append(ref)
+# SWD pin names first (they need a whole side of the pad row)
+_swd = FPS["J2"]
+_sp = sorted(_swd.Pads(), key=lambda p: p.GetPosition().x)
+_ok = False
+for _side in (1, -1):                            # one vertical label per pin, all on the same side of the row
+    ts = []
+    for p in _sp:
+        t = free_text(SWD_LABEL[p.GetNetname()])
+        px, py = pcbnew.ToMM(p.GetPosition().x) - KX0, pcbnew.ToMM(p.GetPosition().y) - KY0
+        t.SetTextAngleDegrees(90)
+        h = pcbnew.ToMM(t.GetEffectiveShape(pcbnew.B_SilkS).BBox().GetHeight())
+        _cb = _kbb(_swd)                         # outside the header's courtyard (its silk outline is inside)
+        t.SetPosition(P(px, (_cb[3] + 0.1 + h / 2) if _side > 0 else (_cb[1] - 0.1 - h / 2)))
+        ts.append(t)
+    if all(_free(t) for t in ts):
+        for t in ts:
+            _commit(t); board.Add(t)
+        _ok = True
+        break
+if not _ok:
+    silk_missing.append("J2 pin labels")
+    if os.environ.get("SILK_DEBUG"):
+        print("J2", _why[-12:])
+# strip parts and standoffs: reference near (or, for the big bodies, on) each part.  Order: the big parts, then the
+# labels (test pads, pad pairs, SWD), then the small parts, most crowded first (they have the fewest free spots).
+INSIDE = ("U20", "U21", "U300", "U301", "J1")    # muxes, MCU, LDO, USB-C: ref on the body between the pads
+
+
+def _ref(ref, f):
+    t = f.Reference()
+    t.SetVisible(True)
+    _style(t, (1.5, 1.3) if ref == "U300" else SILK_REF, 0)
+    if not _try(t, _around(_kbb(f), t, inside=ref.startswith(INSIDE)), own=ref):
+        _style(t, SILK_KEY, 0)                   # crowded: the smallest JLC text, then give up
+        if not _try(t, _around(_kbb(f), t), own=ref):
+            t.SetVisible(False); silk_missing.append(ref)
+
+
+_strip = {r: f for r, f in FPS.items() if r not in key_refs and not r.startswith(("SW", "TP", "PP"))}
+_big = [r for r, f in _strip.items() if len(list(f.Pads())) > 4 or r.startswith(("H", "J", "Y"))]
+for ref in sorted(_big, key=lambda r: (-len(list(_strip[r].Pads())), r)):
+    _ref(ref, _strip[ref])
+# labels: test pads (net name), on-trace USB probe pads, pad pairs, SWD
+for ref, f in sorted(FPS.items()):
+    if ref.startswith("TP"):
+        lab = TP_LABEL.get(f.Pads()[0].GetNetname(), f.Pads()[0].GetNetname())
+    elif ref in PP_LABEL:
+        lab = PP_LABEL[ref]
+    elif ref == "J2":
+        lab = "SWD"
+    else:
+        continue
+    t = free_text(lab)
+    if _try(t, _around(_kbb(f, pads_only=True), t)) or (_style(t, SILK_KEY, 0) or
+                                                         _try(t, _around(_kbb(f, pads_only=True), t))):
+        board.Add(t)
+    else:
+        silk_missing.append(ref + " label")
+
+
+def _crowd(r):
+    x0, y0, x1, y1 = _kbb(_strip[r])
+    c = ((x0 + x1) / 2, (y0 + y1) / 2)
+    return -sum(1 for q, g in _strip.items() if q != r and math.dist(c, kxy_fp(g)) < 4.0)
+
+
+def kxy_fp(g):
+    return pcbnew.ToMM(g.GetPosition().x) - KX0, pcbnew.ToMM(g.GetPosition().y) - KY0
+
+
+for ref in sorted((r for r in _strip if r not in _big), key=lambda r: (_crowd(r), r)):
+    _ref(ref, _strip[ref])
+BOARD_LABEL = "steno-board rev %s %s" % (BOARD_REV, _git_rev())
+t = free_text(BOARD_LABEL, (1.2, 1.0))
+if _try(t, [(x, y, 0) for y in (-11.9, -13.6, -12.6) for x in [28.5 + 2.5 * i for i in range(-8, 12)] + [190.0, 200.0]]):
+    board.Add(t)
+else:
+    silk_missing.append("board label")
+print("silk: %d texts, missing: %s" % (sum(1 for f in board.GetFootprints() if f.Reference().IsVisible())
+                                       + sum(1 for d in board.GetDrawings() if d.Type() == pcbnew.PCB_TEXT_T),
+                                       ", ".join(silk_missing) or "none"))
+
 
 # ================================================================ BOARD SETTINGS / SAVE
 os.makedirs(os.path.join(OUT, "renders"), exist_ok=True)
@@ -1088,10 +1413,16 @@ else:
     txt = txt.replace("(setup", "(setup\n\t\t" + stackup, 1)
 open(pcb_path, "w").write(txt)
 
-# Custom DRC rules: none needed; an empty rules file keeps
-# the project layout stable.
+# Custom DRC rules: JLC silkscreen limits (text >= 0.8 mm high, 0.15 mm stroke) for every silk text.
 with open(os.path.join(OUT, "steno.kicad_dru"), "w") as f:
-    f.write('(version 1)\n')
+    f.write('(version 1)\n'
+            '(rule "silk text: JLC minimum"\n'
+            '  (layer "B.SilkS") (condition "A.Type == \'Text\' || A.Type == \'Field\'")\n'
+            '  (constraint text_height (min %.2fmm))\n  (constraint text_thickness (min %.2fmm)))\n'
+            '(rule "silk text: JLC minimum (top)"\n'
+            '  (layer "F.SilkS") (condition "A.Type == \'Text\' || A.Type == \'Field\'")\n'
+            '  (constraint text_height (min %.2fmm))\n  (constraint text_thickness (min %.2fmm)))\n'
+            % (0.8, SILK_T, 0.8, SILK_T))
 
 # Hand-assembly BOM: one line per (value, footprint), DNP parts listed separately.
 with open(os.path.join(OUT, "bom.csv"), "w") as f:
@@ -1114,7 +1445,7 @@ lib_dir = os.path.join(OUT, "steno_fp.pretty")
 os.makedirs(lib_dir, exist_ok=True)
 sexp_io = pcbnew.PCB_IO_MGR.FindPlugin(pcbnew.PCB_IO_MGR.KICAD_SEXP)
 for fp in (switch_placeholder("REF**", "lib"), standoff("REF**"), pad_pair("REF**"), mcu_footprint(),
-           trace_pad_fp("REF**")):
+           trace_pad_fp("REF**"), xtal_footprint()):
     fp.SetValue(str(fp.GetFPID().GetLibItemName()))
     sexp_io.FootprintSave(lib_dir, fp)
 with open(os.path.join(OUT, "fp-lib-table"), "w") as f:

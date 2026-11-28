@@ -1,9 +1,16 @@
-# HANDOFF: steno-board PCB (phase 4c: ROUTED on 2 layers, DRC 0 unconnected / 0 shorts; key-silhouette outline 237.0 x 137.5 mm, 15.74 mm strip, MCU STM32F723VET6)
+# HANDOFF: steno-board PCB (phase 4d: review-2 fixes, re-ROUTED on 2 layers, DRC 0 unconnected / 0 shorts; key-silhouette outline 237.0 x 137.5 mm, 15.74 mm strip, MCU STM32F723VET6)
 
 Read this first, then `PLAN.md`, `BUILD-REPORT.md` (current facts, sources and numbers), `../firmware/rust-feasibility.md` (why STM32F723 + Rust/embassy; `research.md` there covers the earlier AT32F405 + libhmk choice). `design-review.md`, `research.md` and `sensor-alternatives.md` are historical records (they still discuss the dropped TMR sensor and the LEDs). Work only under `/home/fib/code/noahlyk/steno-board/pcb/`. Do not touch `../layout/` or `layout.json` by hand. No sudo, no system installs (python venv under `~/.cache` is fine), nothing ordered or paid, no commits or pushes (the main session commits). `nice -n 10`, at most 4 threads, scratch in `$CLAUDE_JOB_DIR/tmp` or `~/.cache` (never `/tmp`), delete scratch and `*.lck` files when done.
 
 ## 1. Goal
 One-piece 76-key ortholinear analog Hall-effect keyboard PCB, KiCad 10.0.8. 18 mm pitch, 4 thumb keys tilted +-20 degrees, one linear Hall sensor per key (Semiment SC4702SO, SOT-23), muxes into the STM32F723 ADCs, 8 kHz USB HS, NKRO, USB-C, black mask, **no LEDs**. **Decisions (user, via coordinator):** MCU STM32F723VET6 (LQFP100, on-chip USB HS PHY, Rust firmware with embassy; was AT32F405RCT7 + libhmk); whole board hand-soldered (all parts on the bottom, leaded packages, 0805 / 0603 passives); **2 copper layers by default** (cost; 4 selectable); board = tight rectangle around the key area (rim 1.5 mm) plus a back strip with all the electronics, USB-C centred on the back edge, as small as possible; easy flashing without buttons (unpopulated SWD pad row, BOOT0 and NRST pad pairs); sensor selectable (SC4702SO default, AH49HSC fallback).
+
+## 2d. What phase 4d did (2026-11-27; table and numbers in BUILD-REPORT "Review-2 fixes")
+- `review-2.md` S1-S8 + N1/N6 in `generate.py` / `route.py`, re-routed (one Freerouting run), all checks re-run on `kicad/` (section 5).
+- **Silk** (S1): all 410 refs/labels on B.SilkS by `generate.py` (fixed spots per key, collision search in the strip), JLC text rule in `steno.kicad_dru`, board label `steno-board rev 2 g<hash>` (`BOARD_REV`; the hash is HEAD at generate time, `.dirty` if `tools/` had changes: **commit, then regenerate + route before ordering** so the label names a real commit). `kicad/assembly-bottom.pdf` = `kicad-cli pcb export pdf --mode-single --layers B.Fab,B.SilkS,Edge.Cuts --mirror`.
+- **Parts**: REXT 3.0 k 0.1 % (C136963) at pin 53; crystal TAXM25M4RDBCCT2T (C403946, ESR 30, gm margin 2.0) with load caps on its pads, custom footprint `Crystal_SMD_3225-4Pin_3.2x2.5mm_ExtPads` (new file in `steno_fp.pretty`, keep it when you `git checkout` that folder); 22 nF X7R (C107147); C301 4.7 u. BOOT0 10 k + 470 R and C320 in the NE corner, C326 at NRST, C319/C321 to the NW corner, J2 between muxes 7 and 8 (x 184.5), PP1 x 180.
+- **Copper**: LDO +3V3 area on both layers + 26 thermal vias (`LDO_HEAT_B/F`, route.py 4b); MCU GND vias at the VSS pins and 6 under the body (route.py 4a); NRST, BOOT0/BOOT0_PAD, VDD 75 -> C310, C319/C321 chain, crystal corner all scripted.
+- **Open blockers (not touched, need hardware)**: M1 switch footprint, M2 sensor field / RC bench test, M3 F723 stock.
 
 ## 2c. What phase 4c did (2026-11-27; details in BUILD-REPORT "Routing status")
 - **Routed, 2 layers**: `kicad/steno.kicad_pcb` ratsnest 0; DRC (`--refill-zones`) 0 unconnected, 0 errors, only the 2 known `silk_edge_clearance` (USB-C overhang). ERC 0, `check_usb.py` all passed, `check_bottom` 0, `check_standoffs` 0, plate DRC 0. Verdict: **2 layers**; 4 layers not routed (not needed; see BUILD-REPORT for the trade-off).
@@ -22,7 +29,7 @@ One-piece 76-key ortholinear analog Hall-effect keyboard PCB, KiCad 10.0.8. 18 m
 - **Board 237.0 x 140.3 mm** = key area 234 x 119.642 + `RIM` 1.5 + `BACK_DEPTH` 19.14 (strip depth = the F723's 18.54 mm hand-solder LQFP-100 courtyard + 0.6 to the edge, asserted; +3.54 mm vs the AT32). Parameters `RIM`, `BACK_DEPTH`, `USB_X`, `STRIP_FRONT`, `CORE_X0/X1` at the top of `tools/generate.py`; the plate follows (`plate.py` reads `RIM`/`BACK_DEPTH`).
 - Muxes in one row at the mean x of their keys (pushed out of the core x 105-160), core (USB-C, ESD, MCU, crystal) in the gap, power chain / flashing pads / test pads in the 4 mm band behind the muxes. 0 parts moved into the key rows (BUILD-REPORT "Board shape").
 - Must-fix: 22 nF C0G per-key filter (0805 C0G stock at LCSC is 1 pc: order elsewhere), BOOT0 pull-down (10 k for the F723) + 470 ohm to the pad pair, 15 M2 standoffs (webs, none in the rim, `tools/check_standoffs.py`), plate holes match. Should-fix: TPS7A2033PDBVR, PTC + TVS + 1 uF at VBUS, 1 ohm with the ferrite, 3 x 100 k select pull-downs, test pads, UART / FS / D+ / D- pads, 0.8 mm GND rim ring + stitching vias. F723 HS PHY: REXT 3.0 k 1 %, VDD12OTGHS 2.2 uF, VDDPHYHS 100 nF + 1 uF.
-- Flashing: SWD 1x5 pad row J2 (DNP), PP1 BOOT0-3V3, PP2 NRST-GND. USB D+/D- on PB14/PB15 = pins 56/57 (OTG_HS_DM/DP, internal PHY, no ULPI); PA11/PA12 (70/71, FS / ROM DFU) and PA9/PA10 (USART1) are test pads. Bootloader-entry key R1C1: the select pull-downs keep the muxes on Y0 from reset, so a bootloader reads MUX0_OUT (PA7) once. Pin map and DS11853 pages: BUILD-REPORT section 1.
+- Flashing: SWD 1x5 pad row J2 (DNP), PP1 BOOT0-3V3, PP2 NRST-GND. USB D+/D- on PB14/PB15 = pins 56/57 (OTG_HS_DM/DP, internal PHY, no ULPI); PA11/PA12 (70/71, FS / ROM DFU) and PA9/PA10 (USART1) are test pads. Bootloader-entry key R1C1: the select pull-downs keep the muxes on Y0 from reset, so a bootloader reads MUX0_OUT (PA6) once. Pin map and DS11853 pages: BUILD-REPORT section 1.
 - Stackup parameters: `BOARD_THICKNESS` (1.2 / 1.6), `SURFACE_FINISH` (ENIG / HASL), `MASK_COLOUR`, `COPPER_LAYERS` (2 / 4), `SENSOR` (SC4702SO / AH49HSC; env `STENO_SENSOR`). USB pair width/gap come from `tools/diffpair.py` through the cache `tools/usb_pair.json` (2-layer CPW 0.47 / 0.20 / ground gap 0.20 = 90.2 ohm at 1.2 mm, 90.3 at 1.6 mm; 4-layer 0.27 / 0.15 = 89.6). Adding a new stackup runs a solve (minutes).
 - Removed: LEDs (footprints, resistors, MOSFET, LED_5V, LED windows, `LED_*` parameters), the BOOT button, the TMR sensor.
 
@@ -86,7 +93,8 @@ cd .. && python3 tools/check_usb.py [--solve]       # --pcb <file> for scratch b
 git checkout kicad/steno_fp.pretty                  # generate.py only rewrites UUIDs there
 find kicad -name '*.lck' -delete
 ```
-Last results (phase 4c, 2026-11-27, routed `kicad/`): ratsnest 0; DRC 0 unconnected pads, 2 violations = `silk_edge_clearance` (USB-C overhang); ERC 0; `check_usb` all passed (D+ 25.04 / D- 25.03 mm, mismatch 0.014 mm, coupled 12.4 mm at 0.20 mm, run 55/55 referenced, breakout 19/45, coplanar 48/84 side points), `check_usb --solve` Zdiff 90.2 ohm (0.47 / 0.20 mm, coplanar GND 0.20 mm, 10 um solve; the check now solves the coplanar case on 2 layers, before it solved a plain microstrip: 101.4 ohm); `check_bottom` 0 hits; `check_standoffs` 0 violations; plate DRC 0; ERC 0. The line below is history.
+Last results (phase 4d, 2026-11-27, routed `kicad/`, run by me): ratsnest 0; DRC (`--refill-zones`) 0 unconnected, 2 violations = `silk_edge_clearance` (USB-C overhang); ERC 0; `check_usb` all passed (D+ 25.04 / D- 25.03 mm, mismatch 0.014 mm, coupled 12.43 mm, 55/55 referenced); `check_bottom` 0 hits; `check_standoffs` 0 violations; plate DRC 0; renders and `assembly-bottom.pdf` regenerated. Routing commands as in 4a/5: `generate.py`, then `route.py --out ~/.cache/steno-fr/final.kicad_pcb`, DRC it, copy to `kicad/`.
+Last results (phase 4c, 2026-11-27, routed `kicad/`, history): ratsnest 0; DRC 0 unconnected pads, 2 violations = `silk_edge_clearance` (USB-C overhang); ERC 0; `check_usb` all passed (D+ 25.04 / D- 25.03 mm, mismatch 0.014 mm, coupled 12.4 mm at 0.20 mm, run 55/55 referenced, breakout 19/45, coplanar 48/84 side points), `check_usb --solve` Zdiff 90.2 ohm (0.47 / 0.20 mm, coplanar GND 0.20 mm, 10 um solve; the check now solves the coplanar case on 2 layers, before it solved a plain microstrip: 101.4 ohm); `check_bottom` 0 hits; `check_standoffs` 0 violations; plate DRC 0; ERC 0. The line below is history.
 Last results (phase 4b, 2026-11-25, unrouted `kicad/`): **board 237.0 x 137.5 mm, 302.5 cm2**; ERC 0; DRC `unconnected_items` 499 (cap; ratsnest 756), `isolated_copper` 24 + `starved_thermal` 1 (U300 pad 99) (unrouted pour fragments), `silk_edge_clearance` 2 (USB-C overhang); `check_bottom` 0 hits (152 holes, 385 courtyards); `check_standoffs` 0 violations (16 holes, NN 18.5-47.8 mm); plate DRC 0; `check_usb` 4 FAIL (no pair: unrouted). Also `python3 tools/render_outline.py` for the outline drawing.
 
 ## 6. Placeholders and UNVERIFIED facts
@@ -97,16 +105,16 @@ Last results (phase 4b, 2026-11-25, unrouted `kicad/`): **board 237.0 x 137.5 mm
 | SC4702 ICC maximum (not in the datasheet; planning 2 x typ), sensitivity tolerance, output impedance | UNVERIFIED | sample measurement / Semiment |
 | USB bMaxPower 500 mA (the board draws ~229 mA typ, ~333 mA planning with the F723; > 100 mA before enumeration) | UNVERIFIED | firmware descriptor, start on a low clock |
 | STM32F723VET6 supply (JLC/LCSC 0 in stock, $23) | open | ST distributor |
-| Crystal C0 (gm_crit 0.83 of 1 mA/V at C0 3 pF), 12 pF load caps | estimate | crystal datasheet, first board |
+| Crystal (4d: TAXM25M4RDBCCT2T, datasheet ESR 30 ohm / C0 3 pF max -> gm_crit 0.50 of 1 mA/V), 12 pF load caps | caps estimate | first board (tune 8-15 pF) |
 | embassy USB HS on a real F723 | UNVERIFIED | STM32F723E-DISCO test before ordering |
 | F723 ROM DFU on PA11/PA12 only (AN2606 not read) | UNVERIFIED | AN2606 |
-| 22 nF C0G 0805 supply (LCSC 1 pc) | open | Digi-Key/Mouser quote, or a 1206 footprint (Walsin C880899) |
+| 22 nF filter cap | 4d: X7R 0805 C107147 (LCSC stock); sensor RC load still M2 | bench test |
 | 2-layer USB pair 90 ohm (no JLC impedance control), pair length | calculation only | JLC DFM / TDR on a sample |
 | 2-layer vs 4-layer price, 1.2 / 1.6 mm and black-mask surcharges | UNVERIFIED | order page |
 | Routability | 2 layers: ROUTED, DRC-clean (4c); 4 layers: not routed | - |
 | Pin map change PA6 = ADC12_IN6 (mux 0) | from DS11853 Table 10 as read in phase 4, not re-read | DS11853 Table 10 |
 | USB-C/ESD breakout without solid reference (about 4 mm, D+/D- swap on both layers) | design compromise | TDR on a sample, or 4 layers |
-| LDO temperature with the 9 x 5.6 mm tab copper (estimate +35-45 C at 0.65 W) | estimate | thermocouple on the first board at full scan load |
+| LDO temperature (4d copper: estimate +45-60 C at 0.65 W, +27-35 C at 0.39 W) | estimate | thermocouple on the first board at full scan load |
 | USB4085 annular ring (0.125 mm vs JLC 2-layer 0.18 min) and overhang | UNVERIFIED | GCT drawing, JLC DFM |
 | 3 us mux settle and 91 us scan; HS ROM bootloader; PTC derating | arithmetic / datasheet only | scope SCAN_STROBE (TP), first board |
 
@@ -120,7 +128,7 @@ Last results (phase 4b, 2026-11-25, unrouted `kicad/`): **board 237.0 x 137.5 mm
 
 ## 8. Open decisions for the user
 1. 2 layers vs 4 layers: 2 layers route cleanly (4c). Recommendation: stay on 2 layers; 4 layers would only add solid planes under the 4 mm USB-C breakout and JLC impedance control.
-2. 22 nF C0G source: 0805 from Digi-Key/Mouser (~$0.24 each) or a 1206 footprint (~$0.11 each, LCSC stock).
+2. (done in 4d) 22 nF: X7R 0805 from LCSC.
 3. Stencil + reflow (recommended) vs iron only; a 237 x 140.3 mm board needs a large hotplate, hot air or an oven.
 4. Order samples (switches, SC4702 and AH49HSC) to settle the placeholders and the clipping question. Nothing is ordered by agents.
 5. (done in 4b) LDO -> AP2114H-3.3 SOT-223 1 A, R333 -> 0.47 ohm.
