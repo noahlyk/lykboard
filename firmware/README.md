@@ -15,7 +15,8 @@ firmware/
   board/           STM32F723 glue shared by app and bootloader: clocks, USB HS PHY driver, boot key, boot request
   app/             keyboard firmware (embassy): scan, filter, rapid trigger, NKRO at 8 kHz, vendor HID, DFU runtime
   bootloader/      direct-write USB DFU bootloader
-  calib/           host CLI (hidapi): steno-calib info / status / calibrate / reset / bootloader
+  calib/           host CLI (hidapi): steno-calib info / status / calibrate / reset / bootloader, profile ..., socd ...
+  docs/hid-profiles.md   byte-level profile and SOCD protocol, example session, rapid trigger and SOCD semantics
   tools/flash.sh   cargo runner: ELF -> .bin -> dfu-util
   tools/50-steno-board.rules   udev rule for hidraw + DFU access (install by hand, needs root)
 ```
@@ -34,10 +35,17 @@ firmware/
   Right Alt sends Right Alt (AltGr on some host layouts). Fn layer media/launch keys use consumer usages (Mute,
   Vol, Prev/Play/Next, Brightness, AL Calculator, AL Email, AL Local Machine Browser = Files, AC Home = Web,
   AL Terminal Lock = Lock); what each desktop does with them is not checked.
-- **Rapid trigger** (`common/src/rt.rs`, settings in `common/src/settings.rs`): static, compiled in. Travel is in
-  thousandths of the calibrated travel, not mm (the switch's real travel and the sensor's linearity are unmeasured).
-  Actuation 40 %, rapid trigger 6 % / 6 %, release hysteresis 5 %, dead zones 4 % top and bottom (stretched, not
-  clipped, so dead-zone edges cannot amplify noise into chatter).
+- **Rapid trigger** (`common/src/rt.rs`): per-key state machine. Travel is in thousandths of the calibrated travel, not mm
+  (the switch's real travel and the sensor's linearity are unmeasured). Dead zones are stretched, not clipped, so
+  dead-zone edges cannot amplify noise into chatter. `common/src/settings.rs` holds the typing defaults (actuation 40 %,
+  rapid trigger 6 % / 6 %, release hysteresis 5 %, dead zones 4 % top and bottom).
+- **Profiles and SOCD** (`common/src/{profile,socd,engine,service}.rs`, protocol in `common/src/protocol.rs`, spec in
+  `docs/hid-profiles.md`): 4 slots (gaming, typing, steno, spare) with per-key actuation, release point, rapid trigger
+  on/off and sensitivities, dead zones, plus 8 SOCD pairs per slot (off, neutral, last input wins, first input wins,
+  depth wins with a hysteresis band). Everything is changed live over the vendor HID channel (RAM only; applied between
+  scans), `SaveProfile` is the only write to flash (sector 7, own page with magic, version, table hash, CRC; a bad page
+  means typing defaults). `engine` is the per-scan code, `service` the device side of the commands (host-tested end to
+  end), `calib/src/profiles.rs` the host CLI.
 - **Calibration** (`common/src/calib.rs`): rest (1 s average + peak-to-peak noise), then each key pressed to the
   bottom once; either sensor direction. Page: magic, version, key count, table hash, 6 bytes per key, CRC-32;
   anything wrong falls back to power-up rest levels with a guessed span. Stored in flash sector 3, which DFU never
@@ -62,7 +70,8 @@ firmware/
 |---|---|---|---|
 | 0-2 | 0x0800_0000-0x0800_BFFF | 48 KB | bootloader (currently 19.5 KB) |
 | 3 | 0x0800_C000-0x0800_FFFF | 16 KB | calibration page |
-| 4-7 | 0x0801_0000-0x0807_FFFF | 448 KB | app (currently 35 KB) |
+| 4-6 | 0x0801_0000-0x0805_FFFF | 320 KB | app (currently about 52 KB) |
+| 7 | 0x0806_0000-0x0807_FFFF | 128 KB | profile page (sensitivity profiles, SOCD) |
 
 Sector sizes (4 x 16, 64, 3 x 128 KB) are taken from the STM32F723VE memory regions in stm32-metapac 21.0.0, which
 is generated from ST's device data. **Not re-checked against the RM0431 PDF.** RAM: 256 KB from 0x2000_0000 (DTCM
@@ -136,6 +145,44 @@ The board types nothing while calibrating; if the tool goes quiet for 30 s the b
 `status` is how the SC4702 range question gets answered: a clipping margin near 0 means the sensor saturates
 before bottom-out.
 
+## Profiles and SOCD
+
+```
+cargo run -p steno-calib -- profile list                          # slots, active, boot
+cargo run -p steno-calib -- profile activate gaming               # live, RAM only
+cargo run -p steno-calib -- profile set gaming --keys R3C4,R3C5 --actuation 200 --release-point 160
+cargo run -p steno-calib -- socd set gaming 0 R3C4 R3C5 last      # SOCD on one pair
+cargo run -p steno-calib -- profile save                          # the only flash write; boots into the active slot
+cargo run -p steno-calib -- profile get gaming --json             # machine readable (any command takes --json)
+```
+
+Protocol bytes, defaults, error codes and the exact rapid trigger / SOCD semantics: `docs/hid-profiles.md`. The
+firmware boots into the last saved active profile, or into `typing` (today's static settings) when nothing valid is
+saved. **Not run on hardware**; it works against the host-side device model only (see "Hardware gate").
+
+## Performance notes (profiles and SOCD)
+
+Per scan the hot path (`Engine::process`, `common/src/engine.rs`) is O(keys) over fixed arrays; no heap, no float, no
+division. Counted from the code, not measured on the chip:
+
+| step | cost per key per scan |
+|---|---|
+| depth to dead-zone-stretched depth (`rt::Scaler`) | 2 compares and one 32x32->64 multiply with a shift (the old path did a 32-bit division per key; the reciprocal is computed when a profile is activated) |
+| rapid trigger state machine (`KeyState::update_scaled`) | unchanged: a few integer compares, at most 3 stores |
+| output and depth stores | 2 byte/halfword stores |
+
+Per scan, not per key: two flag loads for "a switch or edit is pending" (the apply step itself, an O(keys + pairs)
+recompile, only runs on the scan after a command changed something, marked `#[cold]`), and one `resolve` per **enabled**
+SOCD pair (about 15 integer operations; with no pair enabled the loop is not entered). Profile commands are handled in
+`vendor_task`, outside the scan; the scan task's critical section only grows by the work above. The existing scan,
+filter and calibration code is untouched. Steady-state RAM added: 4 slots x about 1.1 KB, plus per-key precomputed
+tables (about 40 bytes per key) in `Engine`.
+
+Tested: `common/tests/rt.rs::scaler_equals_division_for_every_usable_width_and_input` (the multiply equals the division
+for every input), `common/tests/engine.rs` (profile behaviour, atomic application, SOCD x rapid trigger, a 30 000-scan
+random run per mode checking the one-key-per-pair guarantee across profile switches and live edits),
+`common/tests/socd.rs`. The scan time itself is a hardware gate (item 4 below).
+
 ## Hardware gate: nothing below has been tested
 
 Order matters: 1 decides whether the MCU stays.
@@ -163,6 +210,12 @@ Order matters: 1 decides whether the MCU stays.
    a guess), and the jump into the app (VTOR, stack, peripherals left in reset state).
 9. **HID**: boot protocol in a BIOS/UEFI, the NKRO descriptor on Linux/Windows/macOS, consumer keys on the desktop.
 10. **Power**: the board declares 500 mA; real draw not measured.
+11. **Profiles and SOCD**: the vendor channel answering the 0x40-0x47 commands on the real interface; the profile page
+    in sector 7 (embassy's F7 erase/write on a 128 KB sector, the stall of up to about 2 s while `SaveProfile` erases,
+    whether the host and USB survive it, the page surviving a DFU update, the app still fitting with the 320 KB
+    region); the added per-scan time, measured with `steno-calib info`; the default profile values (gaming, steno)
+    as starting points; real SOCD feel; keymux driving the protocol. The device side of the commands is tested on the
+    host (`common/tests/service.rs`), nothing of it on the chip.
 
 ## License
 

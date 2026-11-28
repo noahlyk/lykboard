@@ -1,0 +1,175 @@
+# Live profiles and SOCD over HID
+
+Protocol version 2 of the vendor HID interface (USB interface 2, 64-byte reports, no report ID; the host tool
+`steno-calib` and keymux use the same channel). Written and tested on the host only (`common/tests/protocol_profiles.rs`,
+`common/tests/service.rs`, `calib/src/profiles.rs`); **never run on hardware**.
+
+All integers are little endian. A request is one 64-byte report, byte 0 = command, unused bytes 0. The answer is one
+64-byte report, byte 0 = the command it answers, byte 1 = status (0 = ok), then the payload. A non-ok answer is always
+the short form `[cmd, status, detail lo, detail hi, 0...]`. The calibration commands (0x01-0x30) are unchanged from
+version 1; `GetInfo` below is the new command `0x40`, the old `0x01` info is untouched.
+
+Travel values are **thousandths of the calibrated travel** (0 = rest, 1000 = bottom-out). The real switch travel is
+not measured, so there are no millimetres.
+
+## Concepts
+
+- **Slots**: 4 profiles, fixed names `0 gaming`, `1 typing`, `2 steno`, `3 spare`. Each slot holds the parameters of
+  every key (`KeyParams`) and 8 SOCD pair entries.
+- **RAM versus flash**: every command changes RAM only, except `SaveProfile`. At power-up the board boots into the slot
+  stored as boot slot, or into `typing` (everything at its named default) if the profile page is erased, corrupt or
+  from another board revision.
+- **Applied between scans**: `ActivateProfile`, an edit of the active slot and `LoadDefaults` on the active slot are
+  picked up at the start of the next scan, never in the middle of one. The firmware precomputes every key's thresholds
+  then; the scan loop itself only compares integers.
+- **Keys** are indices 0..75 (position in `pcb/layout.json`; `steno-calib` also takes ids such as `R3C4`).
+
+### KeyParams (13 bytes)
+
+| offset | size | field | notes |
+|---|---|---|---|
+| 0 | 2 | `actuation` | press point (without rapid trigger) / start of the rapid trigger zone |
+| 2 | 2 | `release_point` | where a key without rapid trigger releases, and where a rapid trigger key leaves its zone. Must be below `actuation` and above `top_deadzone`. The release hysteresis is `actuation - release_point` |
+| 4 | 2 | `rt_press` | rapid trigger press sensitivity (1..1000) |
+| 6 | 2 | `rt_release` | rapid trigger release sensitivity (1..1000) |
+| 8 | 2 | `top_deadzone` | readings at or below read as 0 |
+| 10 | 2 | `bottom_deadzone` | readings at or above `1000 - bottom_deadzone` read as 1000 |
+| 12 | 1 | flags | bit 0 = rapid trigger on; bits 1-7 reserved, must be 0 |
+
+Dead zones are stretched out, not clipped (thresholds apply to the stretched travel). Validation: every value at most
+1000, sensitivities non-zero, `top + bottom < 1000`, `actuation < 1000 - bottom_deadzone`,
+`top_deadzone < release_point < actuation`.
+
+### Default profiles
+
+| slot | actuation | release | rapid trigger | press / release | dead zones top / bottom |
+|---|---|---|---|---|---|
+| 0 gaming | 120 | 80 | on | 40 / 40 | 30 / 30 |
+| 1 typing | 400 | 350 | on | 60 / 60 | 40 / 40 (= `settings::RT`) |
+| 2 steno | 900 | 850 | off | (unused) | 40 / 40 |
+| 3 spare | as typing | | | | |
+
+All SOCD pairs off. These are starting points to tune on the bench, like everything in `settings.rs`.
+
+## Commands
+
+| code | name | request bytes (after byte 0) | answer |
+|---|---|---|---|
+| 0x40 | GetInfo | none | `[1]=0, [2] protocol (2), [3] slot count (4), [4] active slot, [5] boot slot, [6] key count (76), [7] max SOCD pairs (8), [8] page status, [9] KeyParams length (13)` |
+| 0x41 | ActivateProfile | `[1] slot` | ack |
+| 0x42 | GetProfile | `[1] slot, [2] first key` | `[2] slot, [3] first, [4] count (1..4), [5..] count x KeyParams` (rest zero) |
+| 0x43 | GetSocd | `[1] slot, [2] pair` | `[2] slot, [3] pair, [4] key A, [5] key B, [6] mode, [7] 0, [8..9] hysteresis` |
+| 0x44 | SetKeyParams | `[1] slot, [2] field mask, [3..15] KeyParams, [16..25] key bitmap` | ack, detail = number of keys changed |
+| 0x45 | SetSocd | `[1] slot, [2] pair, [3] key A, [4] key B, [5] mode, [6..7] hysteresis` | ack |
+| 0x46 | SaveProfile | `[1] slot` | ack (after the flash write; the board stalls up to about 2 s) |
+| 0x47 | LoadDefaults | `[1] slot` | ack |
+
+An ack is `[cmd, 0, detail lo, detail hi, 0...]`.
+
+- **GetInfo page status** (`[8]`): 0 = profiles loaded from flash; 2 = nothing saved (defaults); 1, 3-9 = a page was
+  rejected (too short, magic, version, key count, slot count, board revision, CRC, invalid value). In all those cases
+  the board runs the defaults.
+- **GetProfile** returns up to 4 keys per report (`first .. first + count`); read all 76 keys with `first` = 0, 4, 8, ...
+  (`count` is 4 except for the last report).
+- **SetKeyParams field mask**: bit 0 `actuation`, 1 `release_point`, 2 rapid trigger flag, 3 `rt_press`, 4
+  `rt_release`, 5 `top_deadzone`, 6 `bottom_deadzone`, bit 7 reserved (must be 0). Only the masked fields are taken from
+  the request; the others keep their value per key. The result is validated per key and the whole command is applied
+  or refused, never half.
+- **Key bitmap**: bit k of byte `16 + k/8` (bit `k%8`) selects key k. One key, a list and all keys are all bitmaps
+  (all keys = 76 bits set, `0xFF` x 9 then `0x0F`). An empty bitmap, or a bit beyond key 75, is refused (`BadKey`).
+- **SetSocd**: `mode` 0 off, 1 neutral, 2 last input wins, 3 first input wins, 4 depth wins. `hysteresis` (0..1000) is
+  used by depth wins only. A pair needs two different keys (an off pair may be anything valid); a key may be in at most
+  one pair that is not off, per slot. Turning a pair off frees its keys.
+- **SaveProfile**: writes slot `slot` as it is in RAM into the stored page, keeps the other slots as they are stored
+  (or their defaults if no valid page is stored; unsaved live edits to other slots are not written), and records the
+  slot that is **active at that moment** as the boot slot. To make slot 2 the boot profile: `ActivateProfile 2`, then
+  `SaveProfile 2`.
+- **LoadDefaults** resets slot `slot` to its named default, SOCD off. RAM only.
+
+### Status codes
+
+| code | name | meaning, detail |
+|---|---|---|
+| 0 | Ok | |
+| 1 | UnknownCommand | unknown command byte |
+| 4 | FlashError | `SaveProfile` could not write or verify the page |
+| 5 | BadArgument | truncated report, undefined mode, unknown mask or flag bit, empty mask |
+| 6 | BadSlot | slot 4 or higher |
+| 7 | BadKey | key index 76 or higher, empty or out-of-range key selection; detail = the key |
+| 8 | BadParams | parameters of a key do not validate; detail = that key; nothing was applied |
+| 9 | BadPair | pair index 8 or higher |
+| 10 | BadSocd | invalid pair (same key twice, hysteresis above 1000), or a key already in another active pair |
+
+(2 and 3 are calibration statuses.) Malformed input always gets one of these; the firmware never panics on it.
+
+## Example session
+
+```
+steno-calib profile list                                   # which slot is active, which is boot
+steno-calib profile activate gaming                        # now, RAM only
+steno-calib profile set gaming --keys R3C4,R3C5 --actuation 200 --release-point 160
+steno-calib socd set gaming 0 R3C4 R3C5 last               # SOCD on one pair, this slot
+steno-calib profile save                                   # active slot to flash; boots into gaming
+steno-calib profile get gaming --json                      # everything, machine readable
+```
+
+On the wire, the first three, as 64-byte reports (shown without the trailing zeros):
+
+```
+-> 40                                  GetInfo
+<- 40 00 02 04 01 01 4c 08 02 0d       protocol 2, 4 slots, active 1, boot 1, 76 keys, 8 pairs, no page, 13 bytes
+-> 41 00                               ActivateProfile 0
+<- 41 00 00 00                         ok
+-> 45 00 00 1e 1f 02 00 00             SetSocd slot 0, pair 0, keys 30 and 31, last input wins, hysteresis 0
+<- 45 00 00 00                         ok
+```
+
+JSON output (`--json`) of `profile list`: `{"ok":true,"protocol":2,"active":0,"boot":1,"num_keys":76,"max_pairs":8,
+"page":"no profiles saved (defaults in use)","slots":[{"slot":0,"name":"gaming","active":true,"boot":false},...]}`.
+Failures print `{"ok":false,"error":"..."}` and exit 1. `profile get --json` has `keys` (index, id, all parameters)
+and `socd` (pair, key_a, key_b, mode `off|neutral|last|first|depth`, hysteresis).
+
+## Rapid trigger and SOCD semantics
+
+**Layering.** Rapid trigger (per key) decides WHEN a key turns on and off. SOCD (per pair) decides WHICH key of a
+pair is let through while both are on. SOCD never turns on a key that rapid trigger has off (its output is always a
+subset of rapid trigger's), and at most one key of a pair is ever in the HID report. A suppressed key keeps running its
+own rapid trigger state machine, so when it comes back it reflects where the finger really is. Keys in no pair, and
+pairs set to `off`, are not touched at all.
+
+**What counts as "went down"** is the rapid trigger press edge. A key that rapid trigger releases and presses again
+(a quick re-tap without leaving the zone) counts as a new input.
+
+Modes, when both keys of a pair are on:
+
+| mode | result |
+|---|---|
+| neutral | neither key. The one still held comes back when the other goes up |
+| last input wins | the key that went down most recently. The earlier key is cancelled even if it was already past actuation, and becomes active again when the winner goes up while it is still on (Razer Snap Tap / Wooting Snappy Tappy behaviour) |
+| first input wins | the key that went down first. The later key is ignored until the first goes up, then it becomes active if still on |
+| depth wins | the key pressed deeper (stretched depth, 0..1000). The winner changes only when the other key is deeper by **more than** `hysteresis`, so near-equal depths do not flicker (Wooting Rappy Snappy). A key that joins while the other is already on starts behind it and must exceed the band to take over |
+
+If both keys go on in the same scan (125 us apart is not an order), the deeper one counts as the more significant for
+`last`, `first` and `depth` alike, ties going to key A of the pair. `neutral` cancels both.
+
+Interaction examples (last input wins, A deeper than B throughout):
+1. A on, B on later: output B only. B's rapid trigger releases it (lifted by `rt_release`): B off, A (still on) output.
+2. While A is suppressed it rises and its own rapid trigger releases it. B then goes up: nothing is output, since A is
+   off in the rapid trigger sense. A pressed again (by `rt_press`) comes on.
+3. Depth wins: with both on, a key does not take over because rapid trigger turned it on; only depth decides, with the
+   band. When the winner's rapid trigger releases it, the other key, if on, is output.
+
+**Profile switch and live edits**: at the next scan boundary each key whose parameters changed is re-seeded from its
+current depth (a key still beyond the new release point stays down, a key not beyond the new actuation point is up; no
+release or press is emitted just for the switch, but a key that no longer qualifies releases), pairs whose
+configuration changed restart from scratch (both keys on at once count as pressed in the same scan).
+
+## Flash and save
+
+The page lives in flash sector 7 (0x0806_0000, 128 KB, `common/src/flash_layout.rs`), taken from the end of the app
+region (320 KB left for the app, which is about 52 KB). Layout (`common/src/profile.rs`): magic `STPF`, version 1,
+key count, key table hash, slot count, boot slot, per slot 76 x KeyParams then 8 x pair (key A, key B, mode, 0,
+hysteresis), CRC-32. A page from another board revision (table hash), another version or key/slot count, a bad CRC, or
+a value that does not validate is rejected whole and the defaults are used. The calibration page (sector 3) is not
+touched. Erasing a 128 KB sector stalls the CPU for up to about 2 s (single bank): the keyboard and USB are
+unresponsive for that long while `SaveProfile` runs. Nothing else writes this sector.
