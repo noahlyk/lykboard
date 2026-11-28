@@ -1,16 +1,23 @@
-# HANDOFF: steno-board PCB (phase 4f: LDO heat copper; 4e: 19.29 mm pitch, 3.0 mm rim, 13.74 mm strip, ROUTED on 2 layers, DRC 0 unconnected / 0 shorts; outline 256.8 x 145.6 mm, MCU STM32F723VET6)
+# HANDOFF: steno-board PCB (phase 4g: outline 3.5 mm from every keycap, 256.8 x 145.5 mm; 4f: LDO heat copper; 4e: 19.29 mm pitch, 3.0 mm rim, 13.74 mm strip, ROUTED on 2 layers, DRC 0 unconnected / 0 shorts; MCU STM32F723VET6)
 
 Read this first, then `PLAN.md`, `BUILD-REPORT.md` (current facts, sources and numbers), `../firmware/rust-feasibility.md` (why STM32F723 + Rust/embassy; `research.md` there covers the earlier AT32F405 + libhmk choice). `design-review.md`, `research.md` and `sensor-alternatives.md` are historical records (they still discuss the dropped TMR sensor and the LEDs). Work only under `/home/fib/code/noahlyk/steno-board/pcb/`. Do not touch `../layout/` or `layout.json` by hand. No sudo, no system installs (python venv under `~/.cache` is fine), nothing ordered or paid, no commits or pushes (the main session commits). `nice -n 10`, at most 4 threads, scratch in `$CLAUDE_JOB_DIR/tmp` or `~/.cache` (never `/tmp`), delete scratch and `*.lck` files when done.
 
 ## 1. Goal
 One-piece 76-key ortholinear analog Hall-effect keyboard PCB, KiCad 10.0.8. Key pitch from `layout.json` (19.29 mm, F5 caps 18.29 mm), 4 thumb keys tilted +-20 degrees, one linear Hall sensor per key (Semiment SC4702SO, SOT-23), muxes into the STM32F723 ADCs, 8 kHz USB HS, NKRO, USB-C, black mask, **no LEDs**. **Decisions (user, via coordinator):** MCU STM32F723VET6 (LQFP100, on-chip USB HS PHY, Rust firmware with embassy; was AT32F405RCT7 + libhmk); whole board hand-soldered (all parts on the bottom, leaded packages, 0805 / 0603 passives); **2 copper layers by default** (cost; 4 selectable); board = key silhouette + rim 3.0 mm (user, phase 4e; was 1.5) plus a back strip with all the electronics, USB-C centred on the back edge, as small as possible; easy flashing without buttons (unpopulated SWD pad row, BOOT0 and NRST pad pairs); sensor selectable (SC4702SO default, AH49HSC fallback).
 
+## 2g. What phase 4g did (2026-11-28; table and numbers in BUILD-REPORT "Phase 4g")
+- **Outline = true offset of the keys**: every edge point 3.5 mm from the nearest keycap (RIM 3.0 beyond the cells) on the front, sides and thumbs; arcs R 3.5 round the cap corners, `EDGE_FILLET` 1.0 mm in the 5 inside corners; pockets beside the thumb pairs and the V between T2 / T3 cut out; back strip unchanged. Edge.Cuts = 15 lines + 13 `gr_arc`. **256.8 x 145.5 mm, 341.7 cm2** (was 145.6, 346.8).
+- Margin (new `tools/check_outline.py`, in `check_all.sh`): **3.500-3.535 mm** outside the fillets (was 3.50-8.76); fillets up to 4.16 mm (V, +0.66; inherent to a 1 mm inside radius in a 40 degree corner; the check reports them apart).
+- Moved: standoffs H15 -> (73.50, 115.76), H16 -> (157.50, 111.76) (they sat in the pockets). route.py: +3V3A front rail replaced by links that avoid the cut-outs (two short F.Cu hops over T1's and R6C10's lanes, 4 vias), T3's sense line climbs its cell edge to `T3_UP` before the lane. Rim stitching vias: 11 removed, 25 added on the new edges. Applied as a delta on the 4f routed board (no Freerouting run); every other track / via unchanged.
+- Checks on `kicad/` (by me): `check_all.sh` ALL PASSED (DRC 0 unconnected + 2 USB-C silk warnings, ERC 0, plate DRC 0, USB unchanged, bottom 0, standoffs 0, outline ok, BOM ok); `make cad` ALL CHECKS PASSED (1 WARN screws, as before). Renders, outline drawing, `assembly-bottom.pdf`, DRC/ERC reports, plate, CAD STEP/STL/renders regenerated.
+- **Board label still `g6573302` (4f).** After committing: `python3 tools/relabel.py`, `TMPDIR=~/.cache/tmp tools/check_all.sh`, commit the board.
+
 ## 2f. What phase 4f did (2026-11-27; table and assumptions in BUILD-REPORT "Phase 4f")
 - LDO U301 heat: B.Cu +3V3 area under the tab 0.82 -> **1.58 cm2** (`LDO_HEAT_B` is now a polygon: west to the column-4 +3V3A trunk + a tongue in front of the sense band). F.Cu island and the 8 vias unchanged (model: they are worth < 0.5 C; the F.Cu GND above the B.Cu area is the heat sink).
 - Estimate (`tools/ldo_thermal.py`, FD model, **not measured**): 0.65 W -> **+46 C** open air / **+51 C** closed case (was +49 / +55); 0.39 W typical +27 C; +69-75 C if the datasheet theta_JC 50.9 is junction-to-tab. Dropper resistor not added (1.0 ohm would save ~8 C; fallback if board 1 runs hot).
 - Applied without re-routing: new zone outline + board label transplanted into the committed routed board (tracks / vias identical to e2f47bf). A `route.py` re-run differs in 91 Freerouting segments and left one +3V3 link open: not used.
 - `tools/check_all.sh` ALL PASSED on `kicad/` (by me); renders, `assembly-bottom.pdf`, DRC/ERC reports regenerated. GND fill pieces unchanged, no `isolated_copper`.
-- **Board label says `g5d96bec.dirty`. Before ordering: commit `tools/` + board, then `python3 tools/relabel.py` (sets the label on the routed board to the new HEAD, no re-route), `tools/check_all.sh`, commit the board.**
+- (4f) **Board label said `g5d96bec.dirty`** (relabelled to g6573302 since; now see 2g). Before ordering: commit `tools/` + board, then `python3 tools/relabel.py` (sets the label on the routed board to the new HEAD, no re-route), `tools/check_all.sh`, commit the board.**
 
 ## 2e. What phase 4e did (2026-11-27; numbers and the change list in BUILD-REPORT "Phase 4e")
 - Pitch 18 -> **19.29 mm** (layout.json, F5 caps), `RIM` 1.5 -> **3.0 mm**, strip 15.74 -> **13.74 mm** (flush-back ideas applied, `flush-back-notes.md`). Board **256.8 x 145.6 mm, 346.8 cm2**.
@@ -94,6 +101,7 @@ Note: `kicad/steno.kicad_pro` shows as modified in git (rewritten with all defau
 ```
 cd /home/fib/code/noahlyk/steno-board/pcb
 python3 tools/standoffs_for_pitch.py                 # only after a pitch change in layout.json
+python3 tools/check_outline.py                       # edge-to-keycap margin (spread <= 0.2 mm outside the inside-corner fillets)
 python3 tools/ldo_thermal.py                         # LDO junction rise estimate (FD model, ~10 s)
 python3 tools/relabel.py                             # board label -> current HEAD, after committing tools/ + board
 nice -n 10 python3 tools/generate.py                 # 2-layer 1.2 mm ENIG black, SC4702SO; ~10 s
@@ -110,6 +118,7 @@ cd .. && python3 tools/check_usb.py [--solve]       # --pcb <file> for scratch b
 git checkout kicad/steno_fp.pretty                  # generate.py only rewrites UUIDs there
 find kicad -name '*.lck' -delete
 ```
+Last results (phase 4g, 2026-11-28, routed `kicad/`, run by me): `TMPDIR=~/.cache/tmp tools/check_all.sh` ALL CHECKS PASSED (DRC 0 unconnected + 2 `silk_edge_clearance`; ERC 0; plate DRC 0; USB D+ 26.33 / D- 26.32 mm, mismatch 0.014; bottom 0; standoffs 0, NN 22.8-46.3, reach 33.7; outline margin 3.500-3.535 mm, fillets to 4.158; BOM passed); 2237 segments, 583 vias; board 256.8 x 145.5 mm, 341.7 cm2; `make cad` ALL CHECKS PASSED, 1 WARN. The lines below are history.
 Last results (phase 4f, 2026-11-27, routed `kicad/`, run by me): `tools/check_all.sh` ALL CHECKS PASSED, same numbers as 4e (tracks and vias unchanged); `python3 tools/ldo_thermal.py [--h 6] [--theta-jt 50.9] [--power 0.39]` -> +45.7 C at 0.65 W, h 10. The line below is history.
 Last results (phase 4e, 2026-11-27, routed `kicad/`, run by me): `tools/check_all.sh` ALL CHECKS PASSED (DRC 0 unconnected + 2 `silk_edge_clearance`; ERC 0; plate DRC 0; USB D+ 26.33 / D- 26.32 mm, mismatch 0.014 mm, coupled 13.71 mm, 55/55; bottom 0 hits; standoffs 0, NN 22.8-46.3 mm, reach 33.7 mm; BOM passed); 2233 segments, 565 vias; board 256.8 x 145.6 mm. Run check_all.sh with `TMPDIR=~/.cache/tmp` (it uses mktemp). The line below is history.
 Last results (phase 4d, history, 2026-11-27, routed `kicad/`, run by me): ratsnest 0; DRC (`--refill-zones`) 0 unconnected, 2 violations = `silk_edge_clearance` (USB-C overhang); ERC 0; `check_usb` all passed (D+ 25.04 / D- 25.03 mm, mismatch 0.014 mm, coupled 12.43 mm, 55/55 referenced); `check_bottom` 0 hits; `check_standoffs` 0 violations; plate DRC 0; renders and `assembly-bottom.pdf` regenerated. Routing commands as in 4a/5: `generate.py`, then `route.py --out ~/.cache/steno-fr/final.kicad_pcb`, DRC it, copy to `kicad/`.
@@ -148,10 +157,10 @@ Last results (phase 4b, 2026-11-25, unrouted `kicad/`): **board 237.0 x 137.5 mm
 ## 8. Open decisions for the user
 1. 2 layers vs 4 layers: 2 layers route cleanly (4c). Recommendation: stay on 2 layers; 4 layers would only add solid planes under the 4 mm USB-C breakout and JLC impedance control.
 2. (done in 4d) 22 nF: X7R 0805 from LCSC.
-3. Stencil + reflow (recommended) vs iron only; a 256.8 x 145.6 mm board needs a large hotplate, hot air or an oven.
+3. Stencil + reflow (recommended) vs iron only; a 256.8 x 145.5 mm board needs a large hotplate, hot air or an oven.
 4. Order samples (switches, SC4702 and AH49HSC) to settle the placeholders and the clipping question. Nothing is ordered by agents.
 5. (done in 4b) LDO -> AP2114H-3.3 SOT-223 1 A, R333 -> 0.47 ohm.
-6. Strip depth (4e: 13.74 mm with the MCU 5.0 mm into the band; 4b: 15.74 / 3.0). Further -4.6 mm only by moving the MCU into a pocket beside the thumbs (fits: 19 x 19 / 21 x 21 mm free), at the cost of a ~115 mm USB HS run and 13 lines across the key area: only sensible on 4 layers. Recommendation: keep it in the strip.
+6. Strip depth (4e: 13.74 mm with the MCU 5.0 mm into the band; 4b: 15.74 / 3.0). Further -4.6 mm only by moving the MCU into a pocket beside the thumbs (4e: fits 19 x 19 / 21 x 21 mm; 4g cut those pockets out of the outline, so this would also mean filling one again), at the cost of a ~115 mm USB HS run and 13 lines across the key area: only sensible on 4 layers. Recommendation: keep it in the strip.
 7. The repo README (outside `pcb/`) still says TMR switches and the research / review / alternatives documents still discuss TMR and LEDs; update or keep as history.
 
 ## 9. Next steps (in order)

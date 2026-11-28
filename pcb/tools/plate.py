@@ -212,8 +212,27 @@ for i in range(len(polys)):
         web = min(web, poly_dist(polys[i], polys[j]))
 hole_gap = min(poly_dist(P, [(hx + hd / 2 * math.cos(t * math.pi / 18), hy + hd / 2 * math.sin(t * math.pi / 18))
                              for t in range(36)]) for P in polys for hx, hy, hd in HOLES)
-bx0, by0, bx1, by1 = min(xs), min(ys), max(xs), max(ys)
-edge_gap = min(min(x - bx0, bx1 - x, y - by0, by1 - y) for P in polys for x, y in P)
+
+
+def flat(kind, a, mid, b, step=0.2):
+    """an Edge.Cuts line / arc as a polyline (arcs: 3-point circle, `step` mm chords)"""
+    if kind == "line":
+        return [a, b]
+    (ax, ay), (bx, by), (cx, cy) = a, mid, b
+    d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
+    ux = ((ax * ax + ay * ay) * (by - cy) + (bx * bx + by * by) * (cy - ay) + (cx * cx + cy * cy) * (ay - by)) / d
+    uy = ((ax * ax + ay * ay) * (cx - bx) + (bx * bx + by * by) * (ax - cx) + (cx * cx + cy * cy) * (bx - ax)) / d
+    r = math.hypot(ax - ux, ay - uy)
+    a0, am = math.atan2(ay - uy, ax - ux), math.atan2(by - uy, bx - ux)
+    sw = 2 * ((am - a0 + math.pi) % (2 * math.pi) - math.pi)
+    n = max(2, int(abs(sw) * r / step))
+    return [(ux + r * math.cos(a0 + sw * i / n), uy + r * math.sin(a0 + sw * i / n)) for i in range(n + 1)]
+
+
+OUTLINE_SEGS = [(p, q) for e in EDGES for f in [flat(*e)] for p, q in zip(f, f[1:])]
+# opening to the real outline (lines and arcs): the minimum between two polylines lies at a vertex of one of them
+edge_gap = min(min(seg_dist(p, a, b) for P in polys for p in P for a, b in OUTLINE_SEGS),
+               min(seg_dist(a, P[i], P[(i + 1) % 4]) for P in polys for a, _ in OUTLINE_SEGS for i in range(4)))
 assert min(web, edge_gap) >= MIN_WEB and hole_gap >= HOLE_WEB, ("plate web too thin", web, hole_gap, edge_gap)
 
 # ================================================================ BOARD

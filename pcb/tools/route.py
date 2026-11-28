@@ -13,9 +13,9 @@ DSN -> jar on Java 25 -> SES; GND is not routed) and cleans up.  Steps:
     sensor VDD -> 100 nF, sensor OUT -> 2.2 k, 2.2 k -> 22 nF (SENSE), one GND via per GND pad.
  2. Sense lanes: from the 22 nF down to local y +6.6, west to a lane left of the column (lower rows outer),
     up to y LANE_TOP (7.0).  Each thumb joins the column above it as its westmost lane.  +3V3A: a 0.4 mm trunk
-    per column at local x +3, all tied by a front rail below the lowest keys and along the thumbs (no lane
-    reaches south of its key), fed from the strip by three trunks that cross the band where no sense line
-    does (column 4 -> R333 + left rail, column 8 -> the F.Cu +3V3A bus line, column 10 -> mux 7 -> right rail).
+    per column at local x +3, tied at the front by rails below the row-6 blocks, the thumb pairs and links
+    below row 5 (two of them hop one lane on F.Cu; section 2), fed from the strip by three trunks that cross
+    the band where no sense line does (column 4 -> R333 + left rail, column 8 -> the F.Cu +3V3A bus line, column 10 -> mux 7 -> right rail).
  3. USB HS pair (USB_HS net class width/gap): A6/A7 -> ESD (flow-through) -> run 0.4 mm north of the pins'
     centre over the probe pads -> 0.25 mm necks into pins 57/56; A-B jumpers; ESD VBUS on F.Cu to A9.
  3b. Back strip: band river routing of the 76 sense lines (one jog each, levels from a crossing-constraint
@@ -183,9 +183,13 @@ for c, cx in enumerate(COLS):
 # Thumb keys: each joins the column above it as that column's westmost lane.  From the 22 nF down to local
 # y FEED_Y, along local -x (T2/T3/T4 to the cell edge, clear of their own 22 nF), then world-straight to the
 # lane and up.  Lane x per thumb (column x + offset) keeps 0.2 mm from the thumb's own pegs and pads.
+# T3's lane (column 7's westmost, x 115.59) lies over the V cut out between the middle thumbs (phase 4g outline), so T3
+# runs up its own west cell edge to local y T3_UP first and crosses to the lane above the V.
 _T2 = [k for k in KEYS if k["id"] == "T2"][0]
 THUMB_LANE = {"T1": (-9.8, None), "T2": (-9.8, _T2["y"] - 2.747 * PITCH / 18.0), "T3": (-9.8, None),
               "T4": (-9.55, None)}             # T2 bends at its own y - 2.747 mm (18 mm pitch), scaled with the pitch
+T3_UP = -2.5                                   # key-local y where T3's line leaves its cell edge for the lane (~4 mm
+                                               # above the V: clear of the GND rim ring)
 for k in KEYS:
     if not k["rot"]:
         continue
@@ -201,6 +205,9 @@ for k in KEYS:
         pts += [p2]
         if ybend is not None:                       # T2: up beside the T1 cell, then across to the lane
             pts += [(p2[0], ybend), (lx, ybend)]
+        elif k["id"] == "T3":                       # up its west cell edge, then across to the lane above the V
+            p3 = local(k, -HALF, T3_UP)
+            pts += [p3, (lx, p3[1])]
         else:
             pts += [(lx, p2[1])]
     pts += [(lx, LANE_TOP)]
@@ -208,9 +215,14 @@ for k in KEYS:
     LANE["SENSE_" + k["id"]] = (lx, W_LANE)
 assert len(LANE) == 76
 
-# +3V3A on 2 layers: one 0.4 mm trunk per key column at local x +3 (F.Cu is the solid GND plane), all tied
-# together at the front by a rail below the lowest key of every column and along the thumbs (no sense lane
-# reaches south of its own key, so the rail crosses none).  The network is fed from the strip by trunks that
+# +3V3A on 2 layers: one 0.4 mm trunk per key column at local x +3 (F.Cu is the solid GND plane), tied together
+# at the front: a rail below the row-6 keys of each outer block, the thumb pairs T1-T2 and T3-T4 (each thumb also
+# hangs on its column's trunk), and links below row 5 (key-local y RAIL_DY, where no lane of a 5-row column reaches:
+# no lane goes south of its own key) from column 4 to 3, 4 to 5, 9 to 8 and 9 to 10.  Two of them cross one lane
+# that does reach that far (T1's, column 5's westmost; R6C10's, column 10's westmost) with an F.Cu hop of
+# 2 x HOP_DX (two vias; the only F.Cu in the key area besides the GND plane).  Phase 4g: until 4f one rail ran
+# through the pockets beside the thumbs and under the V between T2 and T3, all cut out of the outline now; without
+# the hops columns 5, 6, T1, T2 and columns 10-13 + the right F.Cu rail were islands.  Fed from the strip by trunks that
 # go straight through the band in front of the strip where no sense line crosses: column 4 (col 4 + TRUNK_X) to R333
 # (the +3V3A source) and the left F.Cu rail, column 8 to the F.Cu +3V3A line of the MCU bus, column
 # 10 through mux 7's body to its VCC pin and the right F.Cu rail.
@@ -234,18 +246,32 @@ if LAYERS == 2:
         if k["rot"]:
             track("+3V3A", BCU, [local(k, TRUNK_X, 1.9), local(k, TRUNK_X, -1.0), local(k, TRUNK_X, RAIL_DY)], W_TRUNK)
     th = {k["id"]: k for k in KEYS if k["rot"]}
-    ends = lambda k: (local(k, -HALF, RAIL_DY), local(k, HALF, RAIL_DY))
     deep = lambda cx: columns[cx][-1]["y"] + RAIL_DY
     left = [cx for cx in COLS if cx < th["T1"]["x"] - HALF and len(columns[cx]) == 6]
     right = [cx for cx in COLS if cx > th["T4"]["x"] + HALF and len(columns[cx]) == 6]
     c4 = max(cx for cx in COLS if cx < th["T1"]["x"])
     c9 = min(cx for cx in COLS if cx > th["T4"]["x"])
     y_l = deep(left[0])
-    track("+3V3A", BCU, [(left[0] + TRUNK_X, y_l), (c4 + TRUNK_X, y_l), ends(th["T1"])[0]], W_TRUNK)
-    track("+3V3A", BCU, [(c4 + TRUNK_X, deep(c4)), (c4 + TRUNK_X, y_l)], W_TRUNK)
-    track("+3V3A", BCU, [ends(th["T1"])[0], ends(th["T2"])[1], ends(th["T3"])[0], ends(th["T4"])[1],
-                         (c9 + TRUNK_X, y_l), (right[-1] + TRUNK_X, y_l)], W_TRUNK)
-    track("+3V3A", BCU, [(c9 + TRUNK_X, deep(c9)), (c9 + TRUNK_X, y_l)], W_TRUNK)
+    tb = lambda k: local(k, TRUNK_X, RAIL_DY)                 # bottom end of a thumb's trunk
+    track("+3V3A", BCU, [(left[0] + TRUNK_X, y_l), (left[-1] + TRUNK_X, y_l)], W_TRUNK)
+    track("+3V3A", BCU, [(c4 + TRUNK_X, deep(c4)), (left[-1] + TRUNK_X, deep(c4))], W_TRUNK)
+    track("+3V3A", BCU, [tb(th["T1"]), tb(th["T2"])], W_TRUNK)
+    track("+3V3A", BCU, [tb(th["T3"]), tb(th["T4"])], W_TRUNK)
+    c8 = max(cx for cx in COLS if cx < c9)
+    track("+3V3A", BCU, [(c9 + TRUNK_X, deep(c9)), (c8 + TRUNK_X, deep(c9))], W_TRUNK)
+    track("+3V3A", BCU, [(right[0] + TRUNK_X, y_l), (right[-1] + TRUNK_X, y_l)], W_TRUNK)
+    HOP_DX = 1.1                                              # via centre to the crossed lane (0.6 mm via: 0.7 gap)
+
+    def hop(xa, xb, y, lane):                                 # B.Cu xa -> lane - HOP_DX, F.Cu over the lane, B.Cu -> xb
+        assert xa < lane - HOP_DX and lane + HOP_DX < xb
+        track("+3V3A", BCU, [(xa, y), (lane - HOP_DX, y)], W_TRUNK)
+        via("+3V3A", lane - HOP_DX, y)
+        track("+3V3A", FCU, [(lane - HOP_DX, y), (lane + HOP_DX, y)], W_TRUNK)
+        via("+3V3A", lane + HOP_DX, y)
+        track("+3V3A", BCU, [(lane + HOP_DX, y), (xb, y)], W_TRUNK)
+    c5 = min(cx for cx in COLS if cx > c4)
+    hop(c4 + TRUNK_X, c5 + TRUNK_X, deep(c4), LANE["SENSE_T1"][0])
+    hop(c9 + TRUNK_X, right[0] + TRUNK_X, deep(c9), LANE["SENSE_" + columns[right[0]][-1]["id"]][0])
 
 # ================================================================ 3. USB HS PAIR
 cls = json.load(open(os.path.splitext(args.src)[0] + ".kicad_pro"))["net_settings"]["classes"]

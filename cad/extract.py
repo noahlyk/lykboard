@@ -25,7 +25,9 @@ def poly_pts(sps):
 
 
 def edge_outline(board):
-    """Edge.Cuts as one closed polygon (the board edges are straight lines; arcs are flattened)."""
+    """Edge.Cuts as one closed polygon (lines; arcs flattened to 0.5 um, not KiCad's default 5 um, so the polygon's
+    bounding box and the case cavity match the true arcs of the STEP bodies within check.py's 1 um)."""
+    board.GetDesignSettings().m_MaxError = 500           # nm, in memory only (the board is not saved)
     sps = pcbnew.SHAPE_POLY_SET()
     ok = board.GetBoardPolygonOutlines(sps, True)
     assert ok, "board outline is not closed"

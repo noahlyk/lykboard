@@ -46,12 +46,14 @@ def col(i):
 
 # ================================================================ PARAMETERS
 # --- BOARD SHAPE (each value lives here and nowhere else; plate.py reads RIM / BACK_DEPTH too) ---
-# The outline follows the key silhouette on the front and both sides (board_outline(): the union of
-# the PITCH key cells, thumb cells tilted with their keys, plus RIM), with a straight, square BACK
-# edge behind a strip that carries all the electronics (bottom side).  Concave pockets that the
-# silhouette would leave (beside the thumb pairs, between the two middle thumbs) are filled so the
-# front reads |_ _| \_/ : a step at the bottom of the outer 6-row blocks, then edges parallel to the
-# tilted thumb cells.  Nothing but switches, sensors and their passives lies under or beside the keys.
+# The outline is a true offset of the key silhouette on the front and both sides (board_outline()): every
+# point of the edge is RIM + (PITCH - KEYCAP) / 2 = 3.5 mm from the nearest keycap (the caps with the 1 mm gaps
+# between neighbours filled, thumbs tilted with their keys; convex corners are arcs of that radius round the cap
+# corners), concave corners filleted with EDGE_FILLET.  So the pockets beside the thumb pairs and the V between
+# the middle thumbs are cut out (phase 4g; until 4f they were filled with straight chords).  Straight, square BACK
+# edge behind a strip that carries all the electronics (bottom side).  The edge is drawn with true arcs.
+# Nothing but switches, sensors and their passives lies under or beside the keys.
+EDGE_FILLET = 1.0                # mm radius of the concave (inside) corners of the outline, for the router bit
 RIM = 3.0                        # mm of board beyond the key cells on the front, both sides and the thumb edges (user
                                  # decision; was 1.5, the minimum set by the GND ring (0.5 mm copper-to-edge + 0.8 mm
                                  # ring) and the outermost bottom part at 1.2 mm inside the cells); the back edge is set
@@ -183,7 +185,7 @@ STANDOFFS = [(63.27, -3.6), (221.545, -3.6),   # back strip: mux 2 cap .. column
              (26.935, 19.29), (123.385, 19.29), (142.675, 57.87), (181.255, 19.29),
              (46.225, 57.87), (84.805, 38.58), (179.255, 57.87), (239.125, 57.87),
              (26.935, 77.16), (100.595, 97.45), (123.385, 96.45), (219.835, 96.45),
-             (64.299, 107.169), (161.822, 110.384)]   # the filled pockets beside the thumbs
+             (73.5, 115.76), (157.5, 111.76)]   # beside the outer thumbs T1 / T4
 
 # --- MCU: ST STM32F723VET6 (LQFP100 14 x 14 mm, 0.5 mm), chosen for Rust firmware (embassy-stm32
 # supports the F723 and its on-chip USB HS PHY; ../firmware/rust-feasibility.md).  The OTG_HS core
@@ -640,6 +642,15 @@ def edge_line(x1, y1, x2, y2):   # sheet mm
     board.Add(s)
 
 
+def edge_arc(s_, m_, e_):        # sheet mm (start, mid, end)
+    s = pcbnew.PCB_SHAPE(board)
+    s.SetShape(pcbnew.SHAPE_T_ARC)
+    s.SetArcGeometry(*(VECTOR2I(mm(x), mm(y)) for x, y in (s_, m_, e_)))
+    s.SetLayer(pcbnew.Edge_Cuts)
+    s.SetWidth(mm(0.1))
+    board.Add(s)
+
+
 def _poly(pts):
     sp = pcbnew.SHAPE_POLY_SET()
     sp.NewOutline()
@@ -661,60 +672,207 @@ def _grow(sp, d):
     return sp
 
 
+def _kpts(o):
+    """key-area mm points of a SHAPE_LINE_CHAIN"""
+    return [(pcbnew.ToMM(o.CPoint(j).x) - KX0, pcbnew.ToMM(o.CPoint(j).y) - KY0) for j in range(o.PointCount())]
+
+
+def _u(v):
+    n = math.hypot(*v)
+    return v[0] / n, v[1] / n
+
+
+def _along(p, d, t):
+    return p[0] + t * d[0], p[1] + t * d[1]
+
+
+def _cross(a, b):
+    return a[0] * b[1] - a[1] * b[0]
+
+
+def _dot(a, b):
+    return a[0] * b[0] + a[1] * b[1]
+
+
+def _ll(p, d, q, e):             # intersection of the lines p + t d and q + s e
+    return _along(p, d, _cross((q[0] - p[0], q[1] - p[1]), e) / _cross(d, e))
+
+
 def board_outline():
-    """Key silhouette + RIM, straight back edge.  Union of the PITCH key cells (pitch, tilted with the thumb
-    keys), the back strip, and two kinds of fill so the front has no inward pockets:
-      - beside each thumb pair: the pocket between the outer 6-row block, the row-5 cells above and the
-        outer thumb cell, filled down to the outer block's bottom line (the "step"),
-      - between the two middle thumbs: the V under their shared top corner, filled flat.
-    Returns the SHAPE_POLY_SET of the board (sheet nm)."""
-    half = PITCH / 2
-    sp = pcbnew.SHAPE_POLY_SET()
+    """True offset of the key silhouette, straight back edge.  Returns (SHAPE_POLY_SET of the board in sheet nm,
+    dense to 0.2 um; list of edge primitives in key-area mm: ("line", start, end) | ("arc", start, mid, end, centre, r)).
+
+    S0 = the keycap silhouette: the PITCH cells (thumbs tilted), each grown 0.01 mm so touching cells merge, united,
+    shrunk by (PITCH - KEYCAP) / 2 + 0.01 with sharp corners: the caps plus the 1 mm gaps between neighbours.  Board =
+    S0 grown by R = RIM + (PITCH - KEYCAP) / 2 with round corners (Minkowski offset: 3.5 mm from the nearest cap
+    everywhere), concave corners rounded with EDGE_FILLET (a closing: grow by R + f, shrink by f), plus the back strip
+    rectangle; only the outer boundary (the gap enclosed by row 5 and the thumb tops is board).  The polygon comes from
+    Clipper; the primitives are rebuilt exactly from S0's edges and corners (each dense edge is classified by its
+    nearest S0 feature: an S0 edge -> offset line, an S0 corner -> arc of radius R about it, farther than R -> fillet)."""
+    gap, R, f, eps = (PITCH - KEYCAP) / 2, RIM + (PITCH - KEYCAP) / 2, EDGE_FILLET, 0.01
+    err = mm(0.0002)
+    cells = pcbnew.SHAPE_POLY_SET()
     for k in KEYS:
-        sp.BooleanAdd(_poly(_cell(k, half)))
-    sp.BooleanAdd(_poly([(0, BY + RIM), (KA_W, BY + RIM), (KA_W, half), (0, half)]))   # strip (RIM re-added below)
-    thumbs = sorted((k for k in KEYS if k["rot"]), key=lambda k: k["x"])
-    assert len(thumbs) == 4
-    r6 = [k for k in KEYS if k["row"] == max(kk["row"] for kk in KEYS) and not k["rot"]]
-    r5_bottom = max(k["y"] for k in KEYS if not k["rot"] and k["row"] == 5) + half
-    step_y = max(k["y"] for k in r6) + half                                   # bottom of the outer blocks
-    for t, side in ((thumbs[0], -1), (thumbs[-1], 1)):                     # pockets beside the thumb pairs
-        block = [k for k in r6 if (k["x"] - USB_X) * side > 0]
-        xb = (min(k["x"] for k in block) - half) if side > 0 else (max(k["x"] for k in block) + half)
-        c = _cell(t, half)
-        top = min(c, key=lambda p: p[1])                                     # the thumb's top corner (pocket top)
-        outer = min(c, key=lambda p: -side * p[0])                           # its corner nearest the outer block
-        sp.BooleanAdd(_poly([(xb, r5_bottom), (top[0], r5_bottom), top, outer, (outer[0], step_y), (xb, step_y)]))
-    a, b = thumbs[1], thumbs[2]                                              # V between the middle thumbs
-    ca, cb = _cell(a, half), _cell(b, half)
-    va = max(ca, key=lambda p: p[1]); vb = max(cb, key=lambda p: p[1])     # their lowest corners
-    apa = min(ca, key=lambda p: (-p[0], p[1]))                              # their facing corners (they touch at 18 mm
-    apb = min(cb, key=lambda p: (p[0], p[1]))                               # pitch, leave a gap at a wider one)
-    sp.BooleanAdd(_poly([va, apa, apb, vb]))
-    sp = _grow(sp, RIM)
-    y_flat = max(va[1], vb[1]) + RIM                                         # the flat between the middle thumbs: the
-                                                                             # grown (chamfered) cell corners must not poke below it
-    sp.BooleanIntersection(_poly([(-RIM - 1, BY), (KA_W + RIM + 1, BY), (KA_W + RIM + 1, y_flat), (-RIM - 1, y_flat)]))
+        cells.BooleanAdd(_poly(_cell(k, PITCH / 2 + eps)))
+    cells.Simplify()
+    s0 = pcbnew.SHAPE_POLY_SET(cells)
+    s0.Inflate(mm(-gap - eps), pcbnew.CORNER_STRATEGY_ALLOW_ACUTE_CORNERS, err)
+    s0.Simplify()
+    sp = pcbnew.SHAPE_POLY_SET(s0)
+    sp.Inflate(mm(R + f), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, err)
     sp.Simplify()
+    sp.Inflate(mm(-f), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, err)
+    sp.Simplify()
+    xl, xr = -RIM, KA_W + RIM
+    sp.BooleanAdd(_poly([(xl, BY), (xr, BY), (xr, PITCH / 4), (xl, PITCH / 4)]))   # strip, square back corners
+    sp.Simplify()
+    board_sp = pcbnew.SHAPE_POLY_SET()         # gaps enclosed by keys (row 5 vs the thumb tops) are board, not holes
+    board_sp.AddOutline(sp.Outline(0))
     assert sp.OutlineCount() == 1, "board outline is not one polygon"
-    filled = pcbnew.SHAPE_POLY_SET()           # gaps enclosed by keys (between the row-5 cells and the thumb
-    filled.AddOutline(sp.Outline(0))           # tops) are board, not holes
-    sp = filled
-    return sp
+    dense = _kpts(board_sp.Outline(0))
+    feats = []                                 # S0 corners, duplicates (< 1 um) merged
+    for i in range(s0.OutlineCount()):
+        q = _kpts(s0.Outline(i))
+        feats.append([p for j, p in enumerate(q) if math.dist(p, q[j - 1]) > 1e-3])
+
+    def nearest(p):
+        best = (1e9, None)
+        for q in feats:
+            for i in range(len(q)):
+                a, b = q[i], q[(i + 1) % len(q)]
+                d = (b[0] - a[0], b[1] - a[1])
+                t = _dot((p[0] - a[0], p[1] - a[1]), d) / _dot(d, d)
+                if t <= 0 or t >= 1:
+                    v = a if t <= 0 else b
+                    cand = (math.dist(p, v), ("V", v))
+                else:
+                    cand = (abs(_cross((p[0] - a[0], p[1] - a[1]), d)) / math.hypot(*d), ("E", a, b))
+                if cand[0] < best[0] - 1e-9:
+                    best = cand
+        return best
+    n = len(dense)
+    runs = []                                  # (feature, dense points of the run incl. its end point)
+    for i in range(n):
+        a, b = dense[i], dense[(i + 1) % n]
+        m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+        if abs(a[1] - BY) < 1e-5 and abs(b[1] - BY) < 1e-5:
+            ft = ("S", (0.0, BY), (1.0, 0.0))                         # back edge
+        elif abs(m[0] - xl) < 1e-5 or abs(m[0] - xr) < 1e-5:
+            ft = ("S", (m[0], 0.0), (0.0, 1.0))                       # straight sides
+        else:
+            d, ft = nearest(m)
+            if abs(d - R) > 2e-3:
+                assert d > R, ("outline closer than R to a cap", m, d)
+                ft = ("F",)
+        if runs and runs[-1][0] == ft:
+            runs[-1][1].append(b)
+        else:
+            runs.append([ft, [a, b]])
+    if len(runs) > 1 and runs[0][0] == runs[-1][0]:
+        runs[0][1] = runs[-1][1][:-1] + runs[0][1]
+        runs.pop()
+    prims = []                                 # ("L", point, unit dir, (S0 point, outward normal) | None) | ("A", ...)
+    for ft, pts in runs:
+        if ft[0] in "ES":
+            d = _u((pts[-1][0] - pts[0][0], pts[-1][1] - pts[0][1]))
+            if ft[0] == "E":
+                a, b = ft[1], ft[2]
+                e = _u((b[0] - a[0], b[1] - a[1]))
+                nrm = (-e[1], e[0])
+                if _dot((pts[len(pts) // 2][0] - a[0], pts[len(pts) // 2][1] - a[1]), nrm) < 0:
+                    nrm = (-nrm[0], -nrm[1])
+                d = e if _dot(d, e) > 0 else (-e[0], -e[1])
+                p0, base = _along(a, nrm, R), (a, nrm)
+            else:
+                p0, d, base = ft[1], ft[2] if _dot(d, ft[2]) > 0 else (-ft[2][0], -ft[2][1]), None
+            if prims and prims[-1][0] == "L" and abs(_cross(prims[-1][2], d)) < 1e-6:
+                prims[-1][3] = prims[-1][3] or base     # parallel neighbours (a side and the column-1 edge): one line
+                continue
+            prims.append(["L", p0, d, base])
+        elif ft[0] == "V":
+            prims.append(["A", ft[1], R, True, pts])
+        else:
+            prims.append(["A", None, f, False, pts])
+    if prims[0][0] == "L" and prims[-1][0] == "L" and abs(_cross(prims[0][2], prims[-1][2])) < 1e-6:
+        prims[0][3] = prims[0][3] or prims[-1][3]
+        prims.pop()
+    for i, p in enumerate(prims):              # fillet centres: R + f from both neighbours' S0 features
+        if p[0] != "A" or p[3]:
+            continue
+        pts = p[4]
+        (ax, ay), (bx, by), (cx, cy) = pts[0], pts[len(pts) // 2], pts[-1]
+        dd = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))   # circumcentre of the run = rough centre
+        guess = (((ax * ax + ay * ay) * (by - cy) + (bx * bx + by * by) * (cy - ay) + (cx * cx + cy * cy) * (ay - by)) / dd,
+                 ((ax * ax + ay * ay) * (cx - bx) + (bx * bx + by * by) * (ax - cx) + (cx * cx + cy * cy) * (bx - ax)) / dd)
+        D = R + f
+        cands = []
+        nb = [prims[i - 1], prims[(i + 1) % len(prims)]]
+        lines = [(_along(q[3][0], q[3][1], D), (-q[3][1][1], q[3][1][0])) for q in nb if q[0] == "L"]
+        circles = [q[1] for q in nb if q[0] == "A"]
+        assert len(lines) + len(circles) == 2 and all(q[0] == "A" or q[3] for q in nb), "fillet next to " + repr(nb)
+        if len(lines) == 2:
+            cands = [_ll(lines[0][0], lines[0][1], lines[1][0], lines[1][1])]
+        elif len(circles) == 2:
+            (px, py), (qx, qy) = circles
+            dist = math.dist(*circles)
+            h = math.sqrt(max(D * D - dist * dist / 4, 0.0))
+            e = _u((qx - px, qy - py))
+            cands = [((px + qx) / 2 - s * h * e[1], (py + qy) / 2 + s * h * e[0]) for s in (1, -1)]
+        else:
+            (lp, ld), c = lines[0], circles[0]
+            w = (lp[0] - c[0], lp[1] - c[1])
+            b_, c_ = _dot(w, ld), _dot(w, w) - D * D
+            cands = [_along(lp, ld, -b_ + s * math.sqrt(max(b_ * b_ - c_, 0.0))) for s in (1, -1)]
+        p[1] = min(cands, key=lambda q: math.dist(q, guess))
+        assert math.dist(p[1], guess) < 0.01, ("fillet centre", p[1], guess)
+
+    def junction(a, b):
+        if a[0] == "L" and b[0] == "L":
+            return _ll(a[1], a[2], b[1], b[2])
+        if a[0] == "L" or b[0] == "L":
+            ln, c = (a, b[1]) if a[0] == "L" else (b, a[1])
+            return _along(ln[1], ln[2], _dot((c[0] - ln[1][0], c[1] - ln[1][1]), ln[2]))
+        cv, cf = (a[1], b[1]) if a[3] else (b[1], a[1])         # convex arc (about an S0 corner) meets a fillet
+        return _along(cv, _u((cf[0] - cv[0], cf[1] - cv[1])), R)
+    J = [junction(prims[i], prims[(i + 1) % len(prims)]) for i in range(len(prims))]
+    out = []
+    for i, p in enumerate(prims):
+        s, e = J[i - 1], J[i]
+        if p[0] == "L":
+            if out and out[-1][0] == "line" and abs(_cross(_u((e[0] - out[-1][1][0], e[1] - out[-1][1][1])),
+                                                           _u((s[0] - out[-1][1][0], s[1] - out[-1][1][1])))) < 1e-4:
+                out[-1] = ("line", out[-1][1], e)       # (nearly) collinear neighbours, e.g. T1/T2: one line
+            else:
+                out.append(("line", s, e))
+            continue
+        c, r = p[1], p[2]
+        a0, a1 = math.atan2(s[1] - c[1], s[0] - c[0]), math.atan2(e[1] - c[1], e[0] - c[0])
+        ref = p[4][len(p[4]) // 2]
+        aref = math.atan2(ref[1] - c[1], ref[0] - c[0])
+        sw = (a1 - a0 + math.pi) % (2 * math.pi) - math.pi
+        if ((aref - a0) % (2 * math.pi) if sw > 0 else (a0 - aref) % (2 * math.pi)) > abs(sw) + 1e-6:
+            sw -= math.copysign(2 * math.pi, sw)                # the run goes the long way round
+        am = a0 + sw / 2
+        out.append(("arc", s, (c[0] + r * math.cos(am), c[1] + r * math.sin(am)), e, c, r))
+    if out[0][0] == "line" and out[-1][0] == "line" and \
+            abs(_cross(_u((out[0][2][0] - out[0][1][0], out[0][2][1] - out[0][1][1])),
+                       _u((out[-1][2][0] - out[-1][1][0], out[-1][2][1] - out[-1][1][1])))) < 1e-4:
+        out[0] = ("line", out[-1][1], out[0][2]); out.pop()
+    for i, o in enumerate(out):                # closed chain (tools/check_outline.py compares it with the caps)
+        assert math.dist(o[-1] if o[0] == "line" else o[3], out[(i + 1) % len(out)][1]) < 1e-9
+    return board_sp, out
 
 
-OUTLINE = board_outline()
-_o = OUTLINE.Outline(0)
-OUTLINE_PTS = [(pcbnew.ToMM(_o.CPoint(i).x) - KX0, pcbnew.ToMM(_o.CPoint(i).y) - KY0) for i in range(_o.PointCount())]
+OUTLINE, OUTLINE_EDGES = board_outline()
 _bb = OUTLINE.BBox()
 assert abs(pcbnew.ToMM(_bb.GetWidth()) - BOARD_W) < 0.01 and abs(pcbnew.ToMM(_bb.GetTop()) - KY0 - BY) < 0.01
 BOARD_H = round(pcbnew.ToMM(_bb.GetHeight()), 3)
-OUTLINE_PTS = [p for i, p in enumerate(OUTLINE_PTS) if math.dist(p, OUTLINE_PTS[i - 1]) > 0.01]
-OUTLINE_PTS = [p for i, p in enumerate(OUTLINE_PTS)          # drop points in the middle of a straight edge
-               if abs((p[0] - OUTLINE_PTS[i - 1][0]) * (OUTLINE_PTS[(i + 1) % len(OUTLINE_PTS)][1] - p[1]) -
-                      (p[1] - OUTLINE_PTS[i - 1][1]) * (OUTLINE_PTS[(i + 1) % len(OUTLINE_PTS)][0] - p[0])) > 1e-3]
-for (x1, y1), (x2, y2) in zip(OUTLINE_PTS, OUTLINE_PTS[1:] + OUTLINE_PTS[:1]):
-    edge_line(KX0 + x1, KY0 + y1, KX0 + x2, KY0 + y2)
+OUTLINE_PTS = _kpts(OUTLINE.Outline(0))        # dense polygon (key-area mm), arcs to 0.2 um
+for _e in OUTLINE_EDGES:
+    if _e[0] == "line":
+        edge_line(KX0 + _e[1][0], KY0 + _e[1][1], KX0 + _e[2][0], KY0 + _e[2][1])
+    else:
+        edge_arc(*((KX0 + x, KY0 + y) for x, y in _e[1:4]))
 
 # ================================================================ KEY -> MUX CHANNEL
 # Planar fan-in (tools/route.py draws it): every sense line runs up a lane left of its key column (lower

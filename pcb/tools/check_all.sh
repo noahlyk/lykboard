@@ -1,5 +1,6 @@
 #!/bin/sh
-# Run every PCB check on the committed board in pcb/kicad/ and print one summary.
+# Run every PCB check on the committed board in pcb/kicad/ and print one summary (DRC, ERC, plate DRC, USB pair,
+# bottom-side holes, standoffs, outline margin to the keycaps, BOM).
 # Usage: pcb/tools/check_all.sh   (needs kicad-cli, python3 with pcbnew; scratch goes to $TMPDIR)
 set -u
 cd "$(dirname "$0")/.." || exit 2
@@ -21,6 +22,7 @@ printf '%-26s' "Plate DRC"; if grep -q 'Found 0 DRC violations' "$T/plate.rpt"; 
 step "USB pair"        python3 -I tools/check_usb.py
 step "Bottom-side holes" python3 -I tools/check_bottom.py
 step "Standoffs"       python3 -I tools/check_standoffs.py
+step "Outline margin"  python3 -I tools/check_outline.py
 step "BOM vs board"    python3 -I tools/check_bom.py
 echo; [ $fail = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"
 exit $fail

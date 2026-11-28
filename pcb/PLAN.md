@@ -9,7 +9,7 @@ Source of truth for key positions: `layout.json` (generated from `../layout/layo
 - Switch force 30 g target, 35 g acceptable.
 - MCU STM32F723VET6 (LQFP100, on-chip USB HS PHY) with Rust firmware (embassy); 10 x SN74LV4051A 8:1 muxes (SOIC-16), 3 shared selects (BUILD-REPORT sections 1-2).
 - Whole board hand-soldered: all parts on the bottom, switches only on top, leaded packages, 0805/0603 passives.
-- Board: outline follows the key silhouette (rim 3.0 mm, straight back edge and sides, steps and 20 degree edges round the thumbs) plus a 13.74 mm back strip with all the electronics (256.8 x 145.6 mm, 346.8 cm2), USB-C centred on the back edge. 2 copper layers by default (1.2 mm; 1.6 mm and 4 layers selectable).
+- Board: outline = true offset of the key silhouette, 3.5 mm from the nearest keycap (rim 3.0 mm beyond the key cells, arcs round the cap corners, 1 mm fillets in the inside corners, pockets beside the thumb pairs and the V between the middle thumbs cut out; straight back edge and sides) plus a 13.74 mm back strip with all the electronics (256.8 x 145.5 mm, 341.7 cm2), USB-C centred on the back edge. 2 copper layers by default (1.2 mm; 1.6 mm and 4 layers selectable).
 
 ## Open (research.md decides)
 1. Switch: exact part, footprint, stem, black blank keycaps. Lead: Gateron Low Profile Magnetic Jade.

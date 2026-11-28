@@ -72,9 +72,11 @@ def web(x, y, r):
 board = pcbnew.LoadBoard(PCB)
 KX0 = pcbnew.ToMM(board.GetBoardEdgesBoundingBox().GetLeft()) + G["RIM"]
 KY0 = pcbnew.ToMM(board.GetBoardEdgesBoundingBox().GetTop()) + G["BACK_DEPTH"]
-EDGES = [((pcbnew.ToMM(d.GetStart().x) - KX0, pcbnew.ToMM(d.GetStart().y) - KY0),
-          (pcbnew.ToMM(d.GetEnd().x) - KX0, pcbnew.ToMM(d.GetEnd().y) - KY0))
-         for d in board.GetDrawings() if d.GetLayer() == pcbnew.Edge_Cuts]     # the outline (straight segments)
+_ol = pcbnew.SHAPE_POLY_SET()                    # the outline (lines and arcs; arcs flattened by pcbnew)
+assert board.GetBoardPolygonOutlines(_ol, True) and _ol.OutlineCount() == 1, "board outline is not one closed polygon"
+_ch = _ol.Outline(0)
+_pts = [(pcbnew.ToMM(_ch.CPoint(i).x) - KX0, pcbnew.ToMM(_ch.CPoint(i).y) - KY0) for i in range(_ch.PointCount())]
+EDGES = list(zip(_pts, _pts[1:] + _pts[:1]))
 
 
 def edge(x, y, r):
