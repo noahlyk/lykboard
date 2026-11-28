@@ -82,3 +82,20 @@ obstacles of the next net, and the sequential run is already ~2 s on the real bo
 `src/geom.rs` shapes and touch test, `src/grid.rs` raster (fixed + removable), `src/astar.rs` search,
 `src/router.rs` islands / connect / rip-up / result, `src/model.rs` JSON types, `src/main.rs` CLI,
 `tests/e2e.rs` end-to-end tests on hand-made boards (`tests/common`).
+
+## Measured (board `r5`, 1344 pads, 2018 tracks, 619 vias, 26 nets with more than one island, 50 DRC unconnected)
+
+| | Python `complete.py` | Rust |
+|---|---|---|
+| Whole completion with rip-up | 521 s CPU (8 min 46 s wall) | 2.0 s wall (2.9 s on 1 thread) |
+| Nets still open | 10: BOOT0_PAD MUX0_OUT MUX2_OUT MUX7_OUT MUX8_OUT USB_FS_DP VDD12OTGHS SENSE_T2 MUX_S2 MUX_S1 | 9: BOOT0_PAD MUX0_OUT MUX8_OUT USB_FS_DM USB_FS_DP VDD12OTGHS SENSE_T2 +3V3 MUX_S2 |
+| DRC unconnected after (before finalize) | 21 | 10 |
+
+Rust-only connections: MUX2_OUT (needs 337 k expanded nodes with the exact heuristic; the Python search has a weaker
+heuristic and hits its 500 k cap), MUX7_OUT and MUX_S1. Python-only: USB_FS_DM and +3V3 in the full run; each net run
+alone gives the same answer in both tools for +3V3 (open) and USB_FS_DM (closed), so those two differences come from
+different earlier paths changing the obstacles. A 10x higher `--expand-cap` closes nothing more, so the nine open nets
+are blocked in this model, not by the cap.
+DRC (`kicad-cli pcb drc --severity-all --refill-zones`): no new clearance, short or via errors. With `--hole-margin 0.3`
+(the Python value) 7 new `hole_clearance` (0.235-0.246 against 0.25 mm) appear, 3 with Python's own output; 0.35 gives none.
+The only new items are dangling stubs of nets that stayed open, which `tools/finalize.py` removes.
