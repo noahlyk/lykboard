@@ -306,7 +306,7 @@ fn info(link: &dyn Link) -> Result<ProfileInfo, String> {
     match link.call(Request::ProfileInfo)? {
         Response::ProfileInfo(i) => Ok(i),
         Response::Ack { status, .. } => Err(format!(
-            "board refused: {status:?} (is the firmware older than protocol 2?)"
+            "board refused: {status:?} (is the firmware older than protocol 2 (profiles)?)"
         )),
         other => Err(format!("unexpected answer {other:?}")),
     }
@@ -768,7 +768,7 @@ mod tests {
         let list = go(&f, "profile", "list", false).unwrap();
         assert!(list.contains("1 typing  active boot"), "{list}");
         let j = go(&f, "profile", "list", true).unwrap();
-        assert!(j.starts_with("{\"ok\":true,\"protocol\":2,\"active\":1,"));
+        assert!(j.starts_with("{\"ok\":true,\"protocol\":3,\"active\":1,"));
         assert!(j.contains("\"name\":\"steno\",\"active\":false,\"boot\":false"));
 
         assert!(

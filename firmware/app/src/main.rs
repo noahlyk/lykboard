@@ -70,6 +70,7 @@ use steno_board::usb::{Driver, InterruptHandler};
 use steno_common::calib::{
     CalError, CalPage, Calibration, Calibrator, KeyCalibration, PAGE_BYTES, PageError, Phase,
 };
+use steno_common::debug::DebugState;
 use steno_common::filter::Ema;
 use steno_common::hid::{
     CONSUMER_REPORT_DESCRIPTOR, CONSUMER_REPORT_LEN, ConsumerReport, NKRO_REPORT_DESCRIPTOR,
@@ -105,6 +106,8 @@ struct Shared {
     pressed: [bool; NUM_KEYS],
     /// Profile slots (RAM copies), the active one, per-key rapid trigger and SOCD state, and the profile commands.
     profiles: ProfileService,
+    /// Read-only measurement mode (off at power-up); see `common/src/debug.rs`.
+    debug: DebugState,
 }
 
 static SHARED: Mutex<CriticalSectionRawMutex, RefCell<Option<Shared>>> =
@@ -113,6 +116,11 @@ static REPORTS: Signal<CriticalSectionRawMutex, Reports> = Signal::new();
 static BOOT_PROTOCOL: AtomicBool = AtomicBool::new(false);
 static SCAN_NS: AtomicU32 = AtomicU32::new(0);
 static SCAN_ERRORS: AtomicU32 = AtomicU32::new(0);
+/// Mirror of `Shared::debug.enabled()`, so the scan and USB tasks pay one relaxed load when it is off.
+static DEBUG_ON: AtomicBool = AtomicBool::new(false);
+/// Scan number and end time of the report most recently handed to the USB task (debug mode only).
+static REPORT_SEQ: AtomicU32 = AtomicU32::new(0);
+static REPORT_END: AtomicU32 = AtomicU32::new(0);
 
 fn with_shared<R>(f: impl FnOnce(&mut Shared) -> R) -> R {
     SHARED.lock(|s| {
@@ -174,6 +182,10 @@ async fn main(spawner: Spawner) {
             distance: [0; NUM_KEYS],
             pressed: [false; NUM_KEYS],
             profiles,
+            debug: DebugState::new(
+                clocks::SYSCLK_HZ,
+                (clocks::SYSCLK_HZ as u64 * REPORT_PERIOD_NS as u64 / 1_000_000_000) as u32,
+            ),
         }))
     });
 
@@ -324,6 +336,14 @@ async fn hid_task(
         } else {
             kb.write(&r.keyboard.0).await
         };
+        if DEBUG_ON.load(Ordering::Relaxed) {
+            let sent = cortex_m::peripheral::DWT::cycle_count();
+            let (seq, end) = (
+                REPORT_SEQ.load(Ordering::Relaxed),
+                REPORT_END.load(Ordering::Relaxed),
+            );
+            with_shared(|s| s.debug.on_report_sent(seq, end, sent));
+        }
         if r.consumer != last_consumer {
             let _ = consumer.write(&r.consumer.0).await;
             last_consumer = r.consumer;
@@ -354,6 +374,7 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             Ordering::Relaxed,
         );
 
+        let mut dbg_scan = None;
         let calibrating = with_shared(|s| {
             s.calibrator.feed(&keys);
             let mut depths = [0u16; NUM_KEYS];
@@ -376,6 +397,12 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
                 }
                 s.pressed[i] = kb.is_pressed(i);
             }
+            // Measurement mode: read-only, after everything above has run; one load and branch when it is off.
+            if DEBUG_ON.load(Ordering::Relaxed) {
+                let end = cortex_m::peripheral::DWT::cycle_count();
+                let seq = s.debug.on_scan(t0, end, |i| (ema[i].value(), down[i]));
+                dbg_scan = Some((seq, end));
+            }
             matches!(
                 s.calibrator.phase(),
                 Phase::Rest | Phase::RestDone | Phase::Press
@@ -389,6 +416,13 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             kb.reports()
         };
         if r != last {
+            if let Some((seq, end)) = dbg_scan {
+                if REPORTS.signaled() {
+                    with_shared(|s| s.debug.on_report_overwritten());
+                }
+                REPORT_SEQ.store(seq, Ordering::Relaxed);
+                REPORT_END.store(end, Ordering::Relaxed);
+            }
             REPORTS.signal(r);
             last = r;
         }
@@ -446,6 +480,13 @@ const fn ack(cmd: u8, status: Status, detail: u16) -> Response {
 
 fn handle(req: Request, store: &mut store::Store) -> Response {
     use protocol::cmd;
+    if let Some(r) = with_shared(|s| {
+        let r = s.debug.handle(&req);
+        DEBUG_ON.store(s.debug.enabled(), Ordering::Relaxed);
+        r
+    }) {
+        return r;
+    }
     match with_shared(|s| s.profiles.handle(&req)) {
         Handled::Reply(r) => return r,
         Handled::Save { slot } => return save_profile(slot, store),
@@ -596,7 +637,10 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
         | Request::SetKeyParams { .. }
         | Request::SetSocd { .. }
         | Request::SaveProfile { .. }
-        | Request::LoadDefaults { .. } => ack(0, Status::UnknownCommand, 0),
+        | Request::LoadDefaults { .. }
+        | Request::DebugConfig(_)
+        | Request::DebugStatus
+        | Request::DebugDrain { .. } => ack(0, Status::UnknownCommand, 0),
     }
 }
 

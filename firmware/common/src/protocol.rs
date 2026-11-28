@@ -4,14 +4,21 @@
 //! they answer, byte 1 = `Status`, then the payload. All integers little endian.
 
 use crate::calib::{PageError, Phase};
+use crate::debug::{
+    Config as DebugConfig, Counters, DrainKind, REPORTS_PER_DRAIN, ReportStamp, SAMPLES_PER_DRAIN,
+    STAMPS_PER_DRAIN, Sample, Select, Stamp,
+};
 use crate::keytable::NUM_KEYS;
 use crate::profile::{KEY_PARAMS_LEN, KeyParams, NUM_SLOTS, ProfileError, field};
 use crate::socd::{MAX_SOCD_PAIRS, SocdMode, SocdPair};
 
 pub const REPORT_LEN: usize = crate::hid::VENDOR_REPORT_LEN;
-/// Version 2 added the profile and SOCD commands (0x40-0x47, `docs/hid-profiles.md`); the calibration commands and the
-/// `Info` layout are unchanged from version 1.
-pub const PROTOCOL_VERSION: u8 = 2;
+/// Protocol version.
+///
+/// Version 2 added the profile and SOCD commands (0x40-0x47, `docs/hid-profiles.md`), version 3 the read-only debug
+/// and measurement commands (0x50-0x52, `docs/benchmarking.md`); the calibration commands and the `Info` layout are
+/// unchanged from version 1.
+pub const PROTOCOL_VERSION: u8 = 3;
 /// Key statuses per `KeyStatus` response.
 pub const KEYS_PER_STATUS: usize = 5;
 pub const KEY_STATUS_ENTRY: usize = 12;
@@ -35,6 +42,9 @@ pub mod cmd {
     pub const SET_SOCD: u8 = 0x45;
     pub const SAVE_PROFILE: u8 = 0x46;
     pub const LOAD_DEFAULTS: u8 = 0x47;
+    pub const DEBUG_CONFIG: u8 = 0x50;
+    pub const DEBUG_STATUS: u8 = 0x51;
+    pub const DEBUG_DRAIN: u8 = 0x52;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,6 +179,14 @@ pub enum Request {
     LoadDefaults {
         slot: u8,
     },
+    /// Read-only measurement mode (`debug`): configure it; enabling clears its rings and counters.
+    DebugConfig(DebugConfig),
+    /// The measurement counters.
+    DebugStatus,
+    /// Take up to a report's worth of records out of one ring.
+    DebugDrain {
+        kind: DrainKind,
+    },
 }
 
 /// Offset of the key parameters in a `SetKeyParams` request, and of the key index or bitmap after them.
@@ -234,6 +252,21 @@ impl Request {
             Self::LoadDefaults { slot } => {
                 b[1] = slot;
                 cmd::LOAD_DEFAULTS
+            }
+            Self::DebugConfig(c) => {
+                b[1] = u8::from(c.enable) | (u8::from(c.stamps) << 1);
+                (b[2], b[3]) = match c.select {
+                    Select::None => (0, 0),
+                    Select::One(k) => (1, k),
+                    Select::All => (2, 0),
+                };
+                b[4] = c.decimate;
+                cmd::DEBUG_CONFIG
+            }
+            Self::DebugStatus => cmd::DEBUG_STATUS,
+            Self::DebugDrain { kind } => {
+                b[1] = kind as u8;
+                cmd::DEBUG_DRAIN
             }
         };
         b
@@ -333,6 +366,30 @@ impl Request {
             },
             cmd::SAVE_PROFILE => Self::SaveProfile { slot: slot()? },
             cmd::LOAD_DEFAULTS => Self::LoadDefaults { slot: slot()? },
+            cmd::DEBUG_CONFIG => {
+                let flags = at(1)?;
+                if flags & !0b11 != 0 {
+                    return Err(Status::BadArgument);
+                }
+                let select = match at(2)? {
+                    0 => Select::None,
+                    1 => Select::One(key(3)?),
+                    2 => Select::All,
+                    _ => return Err(Status::BadArgument),
+                };
+                let cfg = DebugConfig {
+                    enable: flags & 1 != 0,
+                    stamps: flags & 2 != 0,
+                    select,
+                    decimate: at(4)?,
+                };
+                cfg.validate()?;
+                Self::DebugConfig(cfg)
+            }
+            cmd::DEBUG_STATUS => Self::DebugStatus,
+            cmd::DEBUG_DRAIN => Self::DebugDrain {
+                kind: DrainKind::from_u8(at(1)?).ok_or(Status::BadArgument)?,
+            },
             _ => return Err(Status::UnknownCommand),
         })
     }
@@ -419,6 +476,19 @@ pub enum Response {
         pair: u8,
         cfg: SocdPair,
     },
+    DebugCounters(Counters),
+    DebugSamples {
+        count: u8,
+        items: [Sample; SAMPLES_PER_DRAIN],
+    },
+    DebugStamps {
+        count: u8,
+        items: [Stamp; STAMPS_PER_DRAIN],
+    },
+    DebugReports {
+        count: u8,
+        items: [ReportStamp; REPORTS_PER_DRAIN],
+    },
     /// Answer to a command without payload; `detail` carries e.g. the first missing key for `KeysMissing`, or the
     /// number of keys a `SetKeyParams` changed.
     Ack {
@@ -447,6 +517,10 @@ pub struct ProfileInfo {
 /// Keys per `ProfileKeys` response.
 pub const KEYS_PER_PROFILE_READ: usize = 4;
 const PROFILE_KEYS_AT: usize = 5;
+/// Offset of the records in a `DebugDrain` answer, and the size of one sample / stamp on the wire.
+const DRAIN_AT: usize = 4;
+const SAMPLE_LEN: usize = 7;
+const STAMP_LEN: usize = 12;
 
 /// The status and detail to answer with for a refused profile edit.
 pub const fn profile_error_status(e: ProfileError) -> (Status, u16) {
@@ -462,11 +536,26 @@ pub const fn profile_error_status(e: ProfileError) -> (Status, u16) {
 fn put16(b: &mut [u8], o: usize, v: u16) {
     b[o..o + 2].copy_from_slice(&v.to_le_bytes());
 }
+fn put64(b: &mut [u8], o: usize, v: u64) {
+    b[o..o + 8].copy_from_slice(&v.to_le_bytes());
+}
 fn put32(b: &mut [u8], o: usize, v: u32) {
     b[o..o + 4].copy_from_slice(&v.to_le_bytes());
 }
 const fn get16(b: &[u8], o: usize) -> u16 {
     u16::from_le_bytes([b[o], b[o + 1]])
+}
+const fn get64(b: &[u8], o: usize) -> u64 {
+    u64::from_le_bytes([
+        b[o],
+        b[o + 1],
+        b[o + 2],
+        b[o + 3],
+        b[o + 4],
+        b[o + 5],
+        b[o + 6],
+        b[o + 7],
+    ])
 }
 const fn get32(b: &[u8], o: usize) -> u32 {
     u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
@@ -542,6 +631,59 @@ impl Response {
                 for (n, k) in keys.iter().enumerate() {
                     let o = PROFILE_KEYS_AT + n * KEY_PARAMS_LEN;
                     b[o..o + KEY_PARAMS_LEN].copy_from_slice(&k.encode());
+                }
+            }
+            Self::DebugCounters(c) => {
+                b[0] = cmd::DEBUG_STATUS;
+                b[1] = Status::Ok as u8;
+                put32(&mut b, 2, c.scans);
+                put32(&mut b, 6, c.reports_sent);
+                put32(&mut b, 10, c.missed_scans);
+                put32(&mut b, 14, c.reports_overwritten);
+                put32(&mut b, 18, c.dropped_samples);
+                put32(&mut b, 22, c.dropped_stamps);
+                put32(&mut b, 26, c.scan_min);
+                put32(&mut b, 30, c.scan_max);
+                put64(&mut b, 34, c.scan_sum);
+                put32(&mut b, 42, c.period_min);
+                put32(&mut b, 46, c.period_max);
+                put64(&mut b, 50, c.period_sum);
+                put32(&mut b, 58, c.cpu_hz);
+            }
+            Self::DebugSamples { count, items } => {
+                b[0] = cmd::DEBUG_DRAIN;
+                b[1] = Status::Ok as u8;
+                b[2] = DrainKind::Samples as u8;
+                b[3] = *count;
+                for (n, s) in items.iter().enumerate() {
+                    let o = DRAIN_AT + n * SAMPLE_LEN;
+                    put32(&mut b, o, s.seq);
+                    b[o + 4] = s.key;
+                    put16(&mut b, o + 5, s.raw);
+                }
+            }
+            Self::DebugStamps { count, items } => {
+                b[0] = cmd::DEBUG_DRAIN;
+                b[1] = Status::Ok as u8;
+                b[2] = DrainKind::Stamps as u8;
+                b[3] = *count;
+                for (n, s) in items.iter().enumerate() {
+                    let o = DRAIN_AT + n * STAMP_LEN;
+                    put32(&mut b, o, s.seq);
+                    put32(&mut b, o + 4, s.start);
+                    put32(&mut b, o + 8, s.end);
+                }
+            }
+            Self::DebugReports { count, items } => {
+                b[0] = cmd::DEBUG_DRAIN;
+                b[1] = Status::Ok as u8;
+                b[2] = DrainKind::Reports as u8;
+                b[3] = *count;
+                for (n, s) in items.iter().enumerate() {
+                    let o = DRAIN_AT + n * STAMP_LEN;
+                    put32(&mut b, o, s.scan_seq);
+                    put32(&mut b, o + 4, s.scan_end);
+                    put32(&mut b, o + 8, s.sent);
                 }
             }
             Self::Socd { slot, pair, cfg } => {
@@ -660,6 +802,71 @@ impl Response {
                     keys,
                 }
             }
+            cmd::DEBUG_STATUS => Self::DebugCounters(Counters {
+                scans: get32(b, 2),
+                reports_sent: get32(b, 6),
+                missed_scans: get32(b, 10),
+                reports_overwritten: get32(b, 14),
+                dropped_samples: get32(b, 18),
+                dropped_stamps: get32(b, 22),
+                scan_min: get32(b, 26),
+                scan_max: get32(b, 30),
+                scan_sum: get64(b, 34),
+                period_min: get32(b, 42),
+                period_max: get32(b, 46),
+                period_sum: get64(b, 50),
+                cpu_hz: get32(b, 58),
+            }),
+            cmd::DEBUG_DRAIN => {
+                let count = b[3];
+                match DrainKind::from_u8(b[2])? {
+                    DrainKind::Samples => {
+                        if count as usize > SAMPLES_PER_DRAIN {
+                            return None;
+                        }
+                        let mut items = [Sample::default(); SAMPLES_PER_DRAIN];
+                        for (n, s) in items.iter_mut().enumerate() {
+                            let o = DRAIN_AT + n * SAMPLE_LEN;
+                            *s = Sample {
+                                seq: get32(b, o),
+                                key: b[o + 4],
+                                raw: get16(b, o + 5),
+                            };
+                        }
+                        Self::DebugSamples { count, items }
+                    }
+                    DrainKind::Stamps => {
+                        if count as usize > STAMPS_PER_DRAIN {
+                            return None;
+                        }
+                        let mut items = [Stamp::default(); STAMPS_PER_DRAIN];
+                        for (n, s) in items.iter_mut().enumerate() {
+                            let o = DRAIN_AT + n * STAMP_LEN;
+                            *s = Stamp {
+                                seq: get32(b, o),
+                                start: get32(b, o + 4),
+                                end: get32(b, o + 8),
+                            };
+                        }
+                        Self::DebugStamps { count, items }
+                    }
+                    DrainKind::Reports => {
+                        if count as usize > REPORTS_PER_DRAIN {
+                            return None;
+                        }
+                        let mut items = [ReportStamp::default(); REPORTS_PER_DRAIN];
+                        for (n, s) in items.iter_mut().enumerate() {
+                            let o = DRAIN_AT + n * STAMP_LEN;
+                            *s = ReportStamp {
+                                scan_seq: get32(b, o),
+                                scan_end: get32(b, o + 4),
+                                sent: get32(b, o + 8),
+                            };
+                        }
+                        Self::DebugReports { count, items }
+                    }
+                }
+            }
             cmd::GET_SOCD => Self::Socd {
                 slot: b[2],
                 pair: b[3],
@@ -716,4 +923,8 @@ const _: () = {
     assert!(PROFILE_KEYS_AT + KEYS_PER_PROFILE_READ * KEY_PARAMS_LEN <= REPORT_LEN);
     assert!(SET_TARGET_AT + BITMAP_BYTES <= REPORT_LEN);
     assert!(NUM_SLOTS <= 255 && MAX_SOCD_PAIRS <= 255);
+    assert!(DRAIN_AT + SAMPLES_PER_DRAIN * SAMPLE_LEN <= REPORT_LEN);
+    assert!(DRAIN_AT + STAMPS_PER_DRAIN * STAMP_LEN <= REPORT_LEN);
+    assert!(DRAIN_AT + REPORTS_PER_DRAIN * STAMP_LEN <= REPORT_LEN);
+    assert!(58 + 4 <= REPORT_LEN);
 };

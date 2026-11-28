@@ -34,6 +34,7 @@ pub mod bootkey;
 pub mod calib;
 pub mod clocks;
 pub mod crc;
+pub mod debug;
 pub mod engine;
 pub mod filter;
 pub mod flash_layout;

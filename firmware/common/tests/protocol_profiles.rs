@@ -534,7 +534,7 @@ fn status_codes_are_stable() {
         assert_eq!(s as u8, v);
     }
     assert_eq!(Status::from_u8(11), None);
-    assert_eq!(PROTOCOL_VERSION, 2);
+    assert_eq!(PROTOCOL_VERSION, 3);
 }
 
 #[test]
