@@ -81,10 +81,6 @@
         "pattern": "VBUS*"
       },
       {
-        "netclass": "Power",
-        "pattern": "+3V3*"
-      },
-      {
         "netclass": "Ground",
         "pattern": "GND"
       }

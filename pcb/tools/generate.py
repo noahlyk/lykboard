@@ -53,6 +53,9 @@ def col(i):
 # user does not want cut-outs there); the V between the two middle thumbs stays.  The back edge is straight and the
 # back corners square, RIM behind the row-1 caps like the other sides.  All electronics are on the underside, between
 # the key sensors (tools/place_electronics.py); only the USB-C sits on the back edge.
+CASE_GAP = 0.3                   # mm between the PCB edge and the inner wall of the case
+CASE_WALL = 2.0                  # mm case wall (user: as thin as is still sensible); the plate's outer edge is the case's
+                                 # outer edge: PCB outline grown by CASE_GAP + CASE_WALL
 EDGE_FILLET = 1.0                # mm radius of the concave (inside) corners of the outline, for the router bit
 RIM = 2.0                        # mm of board beyond the key cells on every side, the back too (user: "as thin as
                                  # possible and uniform all around"; the minimum is the 0.8 mm GND ring + 0.5 mm
@@ -170,12 +173,11 @@ STANDOFF_DRILL = 2.2             # M2 clearance hole.  The web between key openi
 # k * PITCH), pocket / thumb holes checked against tools/check_standoffs.py --suggest; check_standoffs.py
 # re-verifies the list (web, parts, edge, nearest-neighbour spacing <= 50 mm, key reach <= 36 mm) on the
 # generated board and plate.py cross-checks it against the plate.
-STANDOFFS = [(38.000, 14.000), (58.500, 9.500), (115.000, 9.500), (135.500, 9.500),
-             (232.000, 9.500), (9.500, 19.000), (183.500, 20.000), (20.000, 48.000),
-             (96.000, 48.000), (135.500, 48.000), (211.500, 48.000), (232.000, 48.000),
-             (48.000, 76.500), (183.500, 76.500), (222.000, 76.500), (155.000, 87.000),
-             (9.500, 96.000), (77.000, 106.500), (125.500, 108.000), (202.500, 115.000),
-             (241.000, 115.000)]   # beside the outer thumbs T1 / T4: placed by tools/place_standoffs.py
+STANDOFFS = [(58.000, 9.500), (115.500, 9.500), (154.500, 9.500), (231.500, 9.500),
+             (9.500, 19.500), (183.500, 19.500), (38.500, 48.000), (77.000, 48.000),
+             (96.500, 48.000), (135.000, 48.000), (231.500, 48.000), (9.500, 77.000),
+             (183.500, 77.000), (77.000, 87.000), (135.000, 87.000), (9.500, 96.500),
+             (48.000, 96.500), (241.000, 96.500), (212.000, 106.000), (112.000, 120.500)]   # beside the outer thumbs T1 / T4: placed by tools/place_standoffs.py
 
 # --- MCU: ST STM32F723VET6 (LQFP100 14 x 14 mm, 0.5 mm), chosen for Rust firmware (embassy-stm32
 # supports the F723 and its on-chip USB HS PHY; ../firmware/rust-feasibility.md).  The OTG_HS core
@@ -194,10 +196,13 @@ HEXT_FREQ = "25 MHz"             # HS PHY PLL1 input must be 12, 12.5, 16, 24 or
 # state converts 4 channels in parallel, BUILD-REPORT "Scan rate").  ADC3 only reaches PA0-PA3 / PC0-PC3
 # on this package.  The 6 left muxes enter the MCU's south side (pins 30-35, order fixed by the F.Cu bus in
 # tools/route.py: mux 0 -> the easternmost pin), the 4 right muxes its east side (PA0-PA3, pins 22-25).
-MUX_INPUT_PINS = [("30", "PA6"), ("31", "PA7"), ("32", "PC4"), ("33", "PC5"), ("34", "PB0"), ("35", "PB1"),
-                  ("22", "PA0-WKUP"), ("23", "PA1"), ("24", "PA2"), ("25", "PA3")]
-MUX_INPUT_ADC = ["ADC1_IN6", "ADC1_IN7", "ADC1_IN14", "ADC2_IN15", "ADC1_IN8", "ADC2_IN9",
-                 "ADC3_IN0", "ADC3_IN1", "ADC3_IN2", "ADC2_IN3"]      # firmware sequence plan: ADC1 4, ADC2 3, ADC3 3
+MUX_INPUT_PINS = [("22", "PA0-WKUP"), ("23", "PA1"), ("24", "PA2"), ("25", "PA3"),
+                  ("15", "PC0"), ("16", "PC1"), ("17", "PC2"), ("18", "PC3"),
+                  ("34", "PB0"), ("35", "PB1")]
+# (changed in phase 4h: the ADC pins are on the MCU's west side PA0-PA3 / PC0-PC3 facing the open row-6 area, so the ten
+# COM lines do not all squeeze out of the 2 mm band between the MCU and the row-5 sensors; PB0 / PB1 are on the north side)
+MUX_INPUT_ADC = ["ADC1_IN0", "ADC1_IN1", "ADC1_IN2", "ADC2_IN3", "ADC3_IN10", "ADC3_IN11", "ADC3_IN12", "ADC2_IN13",
+                 "ADC1_IN8", "ADC2_IN9"]      # ADC1 4 (PA0-2, PB0), ADC2 3 (PA3, PC3, PB1), ADC3 3 (PC0-2): 4 / 3 / 3
 MUX_SELECT_PINS = [("37", "PE7"), ("38", "PE8"), ("39", "PE9")]     # A, B, C (S0 = LSB): one port, one BSRR write
 MCU_PINS = {
     "11": ("VDD", "+3V3"), "27": ("VDD", "+3V3"), "50": ("VDD", "+3V3"), "75": ("VDD", "+3V3"),
@@ -396,7 +401,7 @@ USB_FOOTPRINT = ("Connector_USB", "USB_C_Receptacle_GCT_USB4085")
 USB_EDGE_FROM_A_ROW = 6.1        # KiCad footprint's "PCB Edge" mark (GCT drawing not read: UNVERIFIED)
 USB_SUPPORT = [  # (ref, value, footprint, anchor dx from USB_X, dy from the back edge, rotations, nets): satellite search
     # ST USBLC6-2: 1/6 = I/O1, 3/4 = I/O2, 2 = GND, 5 = VBUS (KiCad Power_Protection symbol)
-    ("U303", "USBLC6-2SC6", ("Package_TO_SOT_SMD", "SOT-23-6"), 8.5, 6.0, (0, 90, 180, 270),
+    ("U303", "USBLC6-2SC6", ("Package_TO_SOT_SMD", "SOT-23-6"), 8.5, 6.0, (0,),
      [("1", "USB_DM"), ("6", "USB_DM"), ("3", "USB_DP"), ("4", "USB_DP"), ("2", "GND"), ("5", "VBUS_RAW")]),
     ("R301", "5.1k", R0603, -7.5, 5.0, (0, 90), [("1", "CC1"), ("2", "GND")]),
     ("R302", "5.1k", R0603, -9.5, 3.0, (0, 90), [("1", "CC2"), ("2", "GND")]),
@@ -676,7 +681,7 @@ def _ll(p, d, q, e):             # intersection of the lines p + t d and q + s e
     return _along(p, d, _cross((q[0] - p[0], q[1] - p[1]), e) / _cross(d, e))
 
 
-def board_outline():
+def board_outline(rim=RIM):
     """True offset of the key silhouette, straight back edge.  Returns (SHAPE_POLY_SET of the board in sheet nm,
     dense to 0.2 um; list of edge primitives in key-area mm: ("line", start, end) | ("arc", start, mid, end, centre, r)).
 
@@ -687,7 +692,7 @@ def board_outline():
     rectangle; only the outer boundary (the gap enclosed by row 5 and the thumb tops is board).  The polygon comes from
     Clipper; the primitives are rebuilt exactly from S0's edges and corners (each dense edge is classified by its
     nearest S0 feature: an S0 edge -> offset line, an S0 corner -> arc of radius R about it, farther than R -> fillet)."""
-    gap, R, f, eps = (PITCH - KEYCAP) / 2, RIM + (PITCH - KEYCAP) / 2, EDGE_FILLET, 0.01
+    gap, R, f, eps = (PITCH - KEYCAP) / 2, rim + (PITCH - KEYCAP) / 2, EDGE_FILLET, 0.01
     err = mm(0.0002)
     cells = pcbnew.SHAPE_POLY_SET()
     for k in KEYS:
@@ -709,7 +714,7 @@ def board_outline():
     sp.Simplify()
     sp.Inflate(mm(-f), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, err)
     sp.Simplify()
-    xl, xr = -RIM, KA_W + RIM
+    xl, xr = -rim, KA_W + rim
     board_sp = pcbnew.SHAPE_POLY_SET()         # gaps enclosed by keys (row 5 vs the thumb tops) are board, not holes
     board_sp.AddOutline(sp.Outline(0))
     assert sp.OutlineCount() == 1, "board outline is not one polygon"
@@ -742,8 +747,8 @@ def board_outline():
     for i in range(n):
         a, b = dense[i], dense[(i + 1) % n]
         m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
-        if abs(a[1] - BY) < 1e-5 and abs(b[1] - BY) < 1e-5:
-            ft = ("S", (0.0, BY), (1.0, 0.0))                         # back edge
+        if abs(a[1] - (-rim)) < 1e-5 and abs(b[1] - (-rim)) < 1e-5:
+            ft = ("S", (0.0, (-rim)), (1.0, 0.0))                         # back edge
         elif abs(m[0] - xl) < 1e-5 or abs(m[0] - xr) < 1e-5:
             ft = ("S", (m[0], 0.0), (0.0, 1.0))                       # straight sides
         else:
@@ -854,6 +859,7 @@ def board_outline():
 
 
 OUTLINE, OUTLINE_EDGES = board_outline()
+PLATE_OUTLINE_EDGES = board_outline(RIM + CASE_GAP + CASE_WALL)[1]     # plate = case outer outline
 _bb = OUTLINE.BBox()
 assert abs(pcbnew.ToMM(_bb.GetWidth()) - BOARD_W) < 0.01 and abs(pcbnew.ToMM(_bb.GetTop()) - KY0 - BY) < 0.01
 BOARD_H = round(pcbnew.ToMM(_bb.GetHeight()), 3)
@@ -923,12 +929,12 @@ def fp_rect(fp):
 _OFFS = sorted(((dx * 0.5, dy * 0.5) for dx in range(-90, 91) for dy in range(-90, 91)), key=lambda o: o[0] ** 2 + o[1] ** 2)
 
 
-def sat(spec, ref, value, anchor, nets, rots=(0, 90), symbol=None, hide=True, margin=0.45, side="B", reach=45.0):
+def sat(spec, ref, value, anchor, nets, rots=(0, 90), symbol=None, hide=True, margin=0.45, side="B", reach=45.0, occ=None):
     """Place a part at the free spot nearest `anchor` (key-area mm) on the bottom side, trying every rotation in `rots`
     (clockwise degrees); mark it occupied.  spec = (lib, footprint name) or a ready FOOTPRINT."""
     fp = spec if not isinstance(spec, tuple) else load(*spec)
     place(fp, anchor[0], anchor[1], rots[0], side, ref, value, hide)
-    free = UK.Free(OCC | ~INNER)
+    free = UK.Free((OCC if occ is None else occ) | ~INNER)
     best = None
     for r in rots:
         fp.SetOrientationDegrees(-r)
@@ -1177,8 +1183,12 @@ assert BOOT_KEY == "R1C1", BOOT_KEY
 # No buttons.  (1) SWD pad row, unpopulated; (2) BOOT0 and NRST two-pad bridges; (3) test pads.  All beside the MCU
 # cluster, on the underside (accessible with the case open); found by the satellite search.
 _swd_fp = load("Connector_PinHeader_1.27mm", "PinHeader_1x05_P1.27mm_Vertical")
+_occ_sw = OCC.copy()                                  # through-hole pads must not sit under a switch: block the cells
+for _k in KEYS:
+    _h = SWITCH["courtyard"] / 2 + 0.6
+    UK._fill(_occ_sw, [local(_k, -_h, -_h), local(_k, _h, -_h), local(_k, _h, _h), local(_k, -_h, _h)], 0.0)
 swd = sat(_swd_fp, "J2", "SWD pads 1x5 (SWDIO SWCLK NRST 3V3 GND)", _near_pin("76", (0, -1), 7.0), list(SWD_PINS.items()),
-          rots=(0, 90), margin=0.5)
+          rots=(0, 90), margin=0.5, occ=_occ_sw)
 swd.SetDNP(True)                                  # pads only: nothing is soldered in by default
 
 
@@ -1727,7 +1737,7 @@ pro = {
         "netclass_patterns": [{"netclass": "USB_HS", "pattern": "USB_D*"},
                               {"netclass": "Analog_3V3A", "pattern": "+3V3A"},
                               {"netclass": "Power", "pattern": "VBUS*"},
-                              {"netclass": "Power", "pattern": "+3V3*"},
+                              
                               {"netclass": "Ground", "pattern": "GND"}],
     },
 }
@@ -1742,6 +1752,10 @@ libhmk = {"mux": {"select": [name[1:] for _, name in MUX_SELECT_PINS],     # "PE
           "mcu": MCU_PART, "hse_hz": int(HEXT_FREQ.split()[0]) * 1000000,
           "bootloader_key": {"id": BOOT_KEY, "mux": 0, "channel": 0, "input": MUX_INPUT_PINS[0][1]}}
 json.dump(libhmk, open(os.path.join(OUT, "libhmk-analog.json"), "w"), indent=1)
+# the plate / case outer outline (PCB outline grown by CASE_GAP + CASE_WALL), key-area mm, read by plate.py and cad/
+json.dump({"grow": CASE_GAP + CASE_WALL, "case_gap": CASE_GAP, "case_wall": CASE_WALL,
+           "edges": [[e[0]] + [list(q) for q in (e[1:3] if e[0] == "line" else e[1:4])] for e in PLATE_OUTLINE_EDGES]},
+          open(os.path.join(OUT, "plate-outline.json"), "w"), indent=1)
 
 with open(os.path.join(OUT, "netlist.md"), "w") as f:
     f.write("# Netlist (generated by tools/generate.py)\n\n"

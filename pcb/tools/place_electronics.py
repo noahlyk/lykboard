@@ -74,7 +74,7 @@ for y in range(-2, 125):
 cand_set = set(cands)
 print(len(cands), "mux candidate sites")
 sense = np.array([u._loc(k, *SENSE_LOCAL) for k in KEYS])
-mcu_com = np.array([MCU[0], MCU[1] - 10.0])
+mcu_com = np.array([MCU[0] - 10.0, MCU[1]])        # the COM lines enter the west side (pins 15-18, 22-25)
 
 
 def key_cost(site):
@@ -157,7 +157,7 @@ def pin_pos(n):
     return (MCU[0] - x, MCU[1] + y)
 
 
-MUX_PINS_ADC = ["30", "31", "32", "33", "34", "35", "22", "23", "24", "25"]
+MUX_PINS_ADC = ["22", "23", "24", "25", "15", "16", "17", "18", "34", "35"]      # generate.py MUX_INPUT_PINS
 boot_mux = key_mux[[k["id"] for k in KEYS].index("R1C1")]
 cost = np.array([[abs(sites[m][0] - pin_pos(p)[0]) + abs(sites[m][1] - pin_pos(p)[1]) for p in MUX_PINS_ADC]
                  for m in range(N_MUX)], float)

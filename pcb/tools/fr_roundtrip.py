@@ -39,6 +39,7 @@ ap.add_argument("--work", default=os.path.expanduser("~/.cache/steno-fr/work"))
 ap.add_argument("--passes", type=int, default=5)
 ap.add_argument("--threads", type=int, default=4)
 ap.add_argument("--heap", default="3g")
+ap.add_argument("--resume", action="store_true", help="keep existing tracks as they are (locked ones stay fixed, the rest may be rerouted)")
 ap.add_argument("--keep-tracks", action="store_true", help="keep existing tracks/vias as fixed copper")
 ap.add_argument("--planes", action="store_true", help="4 layers: keep GND on In1/In2 and the F.Cu +3V3A pour as "
                 "planes (Freerouting fans out to them) instead of releasing GND")
@@ -69,7 +70,8 @@ if os.environ.get("FR_DSN_ONLY"):
     import re
     t = open(dsn).read()
     # KiCad 10 writes multi-class names ("Ground,Default"): -inc matches only bare names
-    t = re.sub(r"\(class (Ground|Analog_3V3A|USB_HS),Default ", r"(class \1 ", t)
+    t = re.sub(r"\(class (Ground|Analog_3V3A|USB_HS)[^ ]* ", r"(class \1 ", t)
+    t = re.sub(r"\(layer (In\d\.Cu)(\s*)\(type signal\)", r"(layer \1\2(type power)", t)      # inner planes: never routed
     assert "(class Ground " in t
     open(dsn, "w").write(t)
     sys.exit(0)
@@ -82,12 +84,13 @@ for f in (dsn, ses):
     if os.path.exists(f):
         os.remove(f)
 b = pcbnew.LoadBoard(pcb)
-if not a.keep_tracks:
+if not a.keep_tracks and not a.resume:
     for t in list(b.GetTracks()):
         if t.Type() != pcbnew.PCB_VIA_T or t.GetNetname() != "GND":       # keep the GND rim stitching vias
             b.Remove(t)
-for t in b.GetTracks():
-    t.SetLocked(True)                                                       # (type protect) in the DSN
+if not a.resume:
+    for t in b.GetTracks():
+        t.SetLocked(True)                                                       # (type protect) in the DSN
 b.Save(pcb)
 del b
 subprocess.run([sys.executable] + sys.argv, env=dict(os.environ, FR_DSN_ONLY="1"), check=True)

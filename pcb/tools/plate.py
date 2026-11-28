@@ -45,7 +45,7 @@ CUTOUT = 14.0                     # mm, square switch opening
 CUTOUT_CORNER_R = 0.5             # mm, corner relief radius of each opening (>= fab mill radius)
 PLATE_THICKNESS = 1.2             # mm FR4
 MIN_WEB = 1.0                     # mm, abort if two openings (or an opening and the edge) get closer
-HOLE_WEB = 0.8                    # mm, plate left between a standoff hole and an opening (pitch - 14 mm web, 2.2 mm hole)
+HOLE_WEB = 1.3                    # mm, plate left between a standoff hole and an opening (pitch - 14 mm web, 2.2 mm hole)
 EDGE_WIDTH = 0.1                  # Edge.Cuts line width (drawing only)
 COPPER_FINISH = "None"            # no exposed copper
 
@@ -113,7 +113,13 @@ KEYS = layout["keys"]
 assert len(KEYS) == layout["count"]
 KX0 = G["BX0"] + G["RIM"]
 KY0 = G["BY0"] + G["BACK_DEPTH"]
-EDGES, HOLES, SWITCHES = main_board()
+EDGES, HOLES, SWITCHES = main_board()                 # the PCB outline (cross-checks only)
+_po = json.load(open(os.path.join(ROOT, "kicad", "plate-outline.json")))      # the plate's own outline = case outer outline
+PLATE_EDGES = [(e[0], (KX0 + e[1][0], KY0 + e[1][1]), (KX0 + e[2][0], KY0 + e[2][1]) if e[0] == "arc" else None,
+                (KX0 + e[-1][0], KY0 + e[-1][1])) for e in _po["edges"]]
+# arcs are stored as [kind, start, mid, end]; lines as [kind, start, end]
+PLATE_EDGES = [(e[0], (KX0 + e[1][0], KY0 + e[1][1]), (KX0 + e[2][0], KY0 + e[2][1]) if e[0] == "arc" else None,
+                (KX0 + e[3 if e[0] == "arc" else 2][0], KY0 + e[3 if e[0] == "arc" else 2][1])) for e in _po["edges"]]
 
 # ---- cross-checks against generate.py and the main PCB
 xs = [p[0] for e in EDGES for p in (e[1], e[3])]
@@ -229,7 +235,7 @@ def flat(kind, a, mid, b, step=0.2):
     return [(ux + r * math.cos(a0 + sw * i / n), uy + r * math.sin(a0 + sw * i / n)) for i in range(n + 1)]
 
 
-OUTLINE_SEGS = [(p, q) for e in EDGES for f in [flat(*e)] for p, q in zip(f, f[1:])]
+OUTLINE_SEGS = [(p, q) for e in PLATE_EDGES for f in [flat(*e)] for p, q in zip(f, f[1:])]
 # opening to the real outline (lines and arcs): the minimum between two polylines lies at a vertex of one of them
 edge_gap = min(min(seg_dist(p, a, b) for P in polys for p in P for a, b in OUTLINE_SEGS),
                min(seg_dist(a, P[i], P[(i + 1) % 4]) for P in polys for a, _ in OUTLINE_SEGS for i in range(4)))
@@ -254,7 +260,7 @@ def shape(kind, pts):
     board.Add(s)
 
 
-for kind, a, mid, b in EDGES:                         # outline copied from the main PCB
+for kind, a, mid, b in PLATE_EDGES:                   # the plate outline: PCB outline grown by the case gap + wall
     shape("line", (a, b)) if kind == "line" else shape("arc", (a, mid, b))
 for k in KEYS:
     for kind, pts in cutout_outline(k):

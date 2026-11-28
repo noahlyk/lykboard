@@ -26,6 +26,7 @@ ap.add_argument("--in", dest="src", default=os.path.join(ROOT, "kicad", "steno.k
 ap.add_argument("--out", default=None, help="default: overwrite --in")
 ap.add_argument("--passes", type=int, default=4)
 ap.add_argument("--scripted-only", action="store_true")
+ap.add_argument("--resume", action="store_true", help="continue routing an already routed board (--in): only Freerouting + clean-up")
 ap.add_argument("--no-usb", action="store_true", help="skip the scripted USB pair")
 ap.add_argument("--work", default=os.path.expanduser("~/.cache/steno-fr"))
 args = ap.parse_args()
@@ -82,7 +83,7 @@ def via(netname, x, y, locked=True):
 
 
 # start from an unrouted board: keep only the GND rim stitching vias generate.py drew
-for t in list(board.GetTracks()):
+for t in list([] if args.resume else board.GetTracks()):
     if not (t.Type() == pcbnew.PCB_VIA_T and t.GetNetname() == "GND"):
         board.Remove(t)
 for z in list(board.Zones()):
@@ -164,13 +165,14 @@ def fanout(netname, w=W_STUB):
     print("fanout %-6s: %3d new vias, %3d shared, %d failed (%d pads)" % (netname, done, shared, failed, len(pads)), flush=True)
 
 
-fanout("+3V3A")
-fanout("GND")
-
 # ================================================================ 2. USB HS PAIR
-if not args.no_usb:
+if not args.no_usb and not args.resume:
     import route_usb
     route_usb.route(board, P, kxy, net, track, via, blocked)
+
+if not args.resume:
+    fanout("+3V3A")
+    fanout("GND")
 
 # ================================================================ 3. FREEROUTING
 EDGE_KO = 0.75
@@ -183,6 +185,14 @@ for L in (FCU, BCU):                       # Freerouting does not know KiCad's c
     ek.SetDoNotAllowZoneFills(False); ek.SetDoNotAllowFootprints(False)
     ek.Outline().Append(_band)
     board.Add(ek)
+_full = pcbnew.SHAPE_POLY_SET(_edge)
+for L in (pcbnew.In1_Cu, pcbnew.In2_Cu):  # the inner layers are planes: no tracks (vias pass), Freerouting would route them
+    ek = pcbnew.ZONE(board)
+    ek.SetIsRuleArea(True); ek.SetLayer(L)
+    ek.SetDoNotAllowTracks(True); ek.SetDoNotAllowVias(False); ek.SetDoNotAllowPads(False)
+    ek.SetDoNotAllowZoneFills(False); ek.SetDoNotAllowFootprints(False)
+    ek.Outline().Append(_full)
+    board.Add(ek)
 os.makedirs(args.work, exist_ok=True)
 stage = os.path.join(args.work, "scripted.kicad_pcb")
 board.Save(stage)
@@ -192,7 +202,7 @@ if args.scripted_only:
     sys.exit(0)
 routed = os.path.join(args.work, "routed.kicad_pcb")
 subprocess.run([sys.executable, os.path.join(HERE, "fr_roundtrip.py"), "--in", stage, "--out", routed,
-                "--passes", str(args.passes), "--keep-tracks"], check=True)
+                "--passes", str(args.passes)] + (["--resume"] if args.resume else ["--keep-tracks"]), check=True)
 
 # ================================================================ 4. CLEAN UP, SAVE
 b = pcbnew.LoadBoard(routed)
@@ -212,6 +222,11 @@ for v in [t for t in b.GetTracks() if t.Type() == pcbnew.PCB_VIA_T and not t.IsL
     if len(lay) < 2:
         b.Remove(v); dropped += 1
 print("dropped %d dangling router vias" % dropped)
+narrow = 0
+for t in b.GetTracks():                    # Freerouting necks tracks down at fine-pitch pins (0.1 mm): below the fab minimum
+    if t.Type() == pcbnew.PCB_TRACE_T and t.GetWidth() < mm(0.13):
+        t.SetWidth(mm(0.13)); narrow += 1
+print("widened %d tracks below 0.13 mm" % narrow)
 for z in list(b.Zones()):
     if z.GetIsRuleArea():
         b.Remove(z)

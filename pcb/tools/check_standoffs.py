@@ -21,7 +21,7 @@ from pcbnew import FromMM as mm, VECTOR2I
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 PCB = os.environ.get("STENO_PCB", os.path.join(ROOT, "kicad", "steno.kicad_pcb"))
-MIN_WEB = 0.8            # mm of plate left between a hole and a key opening (plate.py HOLE_WEB)
+MIN_WEB = 1.3            # mm of plate left between a hole and a key opening (plate.py HOLE_WEB)
 PART_MARGIN = 0.5        # mm between the hole edge and any part courtyard
 EDGE_MARGIN = 1.5        # mm between the hole edge and the board edge
 MAX_SPACING = 50.0       # mm nearest-neighbour spacing
