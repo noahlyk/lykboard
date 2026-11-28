@@ -1,0 +1,42 @@
+//! STM32F723 support shared by the app and the bootloader.
+//!
+//! - `clocks`: the embassy RCC configuration built from `steno_common::clocks`.
+//! - `usb`: an embassy-usb driver for OTG_HS with the F723's internal UTMI PHY, including the PHY controller set-up
+//!   that embassy-stm32 0.6 does not do for this chip.
+//! - `bootkey`: reads the bootloader key once, straight after reset, before any HAL set-up.
+//! - `boot_request`: the RAM word that asks the bootloader to stay in DFU mode after a reset.
+
+#![no_std]
+// Same pedantic opt-outs as common/src/lib.rs.
+#![allow(
+    clippy::cast_lossless,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::doc_markdown,
+    clippy::float_cmp,
+    clippy::items_after_statements,
+    clippy::many_single_char_names,
+    clippy::map_unwrap_or,
+    clippy::match_same_arms,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::needless_pass_by_value,
+    clippy::redundant_closure_for_method_calls,
+    clippy::similar_names,
+    clippy::too_many_lines,
+    clippy::uninlined_format_args,
+    clippy::unused_self
+)]
+
+pub mod boot_request;
+pub mod bootkey;
+pub mod clocks;
+pub mod usb;
+
+/// Busy-waits `us` microseconds at `cpu_hz` (approximate: cortex_m::asm::delay counts at least that many cycles).
+pub fn delay_us(us: u32, cpu_hz: u32) {
+    cortex_m::asm::delay((cpu_hz / 1_000_000).max(1) * us);
+}

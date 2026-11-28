@@ -1,0 +1,62 @@
+//! Board-independent logic of the steno-board firmware.
+//!
+//! Everything here is `no_std`, free of hardware access and unit-tested on the host (`cargo test` in `firmware/`).
+//! The `app` and `bootloader` crates add the STM32F723 side.
+
+#![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
+// Pedantic lints (on through the user's RUSTFLAGS) opted out of one by one, as in keymux: integer casts (ADC and
+// timing arithmetic), documentation shape and style churn. Everything else in pedantic and nursery stays on.
+#![allow(
+    clippy::cast_lossless,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::doc_markdown,
+    clippy::float_cmp,
+    clippy::items_after_statements,
+    clippy::many_single_char_names,
+    clippy::map_unwrap_or,
+    clippy::match_same_arms,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::needless_pass_by_value,
+    clippy::redundant_closure_for_method_calls,
+    clippy::similar_names,
+    clippy::too_many_lines,
+    clippy::uninlined_format_args,
+    clippy::unused_self
+)]
+
+pub mod bootkey;
+pub mod calib;
+pub mod clocks;
+pub mod crc;
+pub mod filter;
+pub mod flash_layout;
+pub mod hid;
+pub mod keymap;
+pub mod keytable;
+pub mod protocol;
+pub mod rt;
+pub mod scan;
+pub mod settings;
+pub mod timing;
+
+/// USB identity. 0x1209 is pid.codes; 0x0001-0x0002 are pid.codes test PIDs (fine on one's own desk, not for
+/// distribution). Get a real PID from pid.codes before sharing the firmware.
+pub mod usb_ids {
+    pub const VID: u16 = 0x1209;
+    pub const PID_APP: u16 = 0x0001;
+    pub const PID_BOOTLOADER: u16 = 0x0002;
+    pub const MANUFACTURER: &str = "steno-board";
+    pub const PRODUCT_APP: &str = "steno-board";
+    pub const PRODUCT_BOOTLOADER: &str = "steno-board DFU";
+    /// USB interface numbers of the app, in the order the app registers them.
+    pub const IF_KEYBOARD: u8 = 0;
+    pub const IF_CONSUMER: u8 = 1;
+    pub const IF_VENDOR: u8 = 2;
+    pub const IF_DFU_RUNTIME: u8 = 3;
+}

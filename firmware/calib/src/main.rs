@@ -1,0 +1,519 @@
+//! steno-calib: per-key calibration and sensor status for the steno-board, over its vendor HID interface.
+//!
+//! ```text
+//! steno-calib info         board, firmware version, calibration state, scan time
+//! steno-calib status       per key: raw, rest, bottom, span, rest noise, clipping margin
+//! steno-calib calibrate    rest (hands off), then press every key to the bottom once; stores the page in flash
+//! steno-calib reset        erase the stored calibration
+//! steno-calib bootloader   reboot the board into its DFU bootloader
+//! ```
+//!
+//! Key names come from the same generated key table as the firmware; `info` warns when the board was built from a
+//! different table (TABLE_HASH), in which case the names may not match.
+
+// Same pedantic opt-outs as common/src/lib.rs.
+#![allow(
+    clippy::cast_lossless,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::doc_markdown,
+    clippy::float_cmp,
+    clippy::items_after_statements,
+    clippy::many_single_char_names,
+    clippy::map_unwrap_or,
+    clippy::match_same_arms,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::needless_pass_by_value,
+    clippy::redundant_closure_for_method_calls,
+    clippy::similar_names,
+    clippy::too_many_lines,
+    clippy::uninlined_format_args,
+    clippy::unused_self
+)]
+
+use std::fmt::Write as _;
+use std::io::{BufRead, Write as _};
+use std::process::ExitCode;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use hidapi::{HidApi, HidDevice};
+use steno_common::calib::{ADC_MAX, CLIP_MARGIN, NOISY_REST_P2P, Phase};
+use steno_common::keymap::{BASE, legend};
+use steno_common::keytable::{KEY_IDS, NUM_KEYS, TABLE_HASH};
+use steno_common::protocol::{
+    self, Info, KEYS_PER_STATUS, KeyStatus, REPORT_LEN, Request, Response, Status, flag,
+};
+use steno_common::usb_ids;
+
+const USAGE: &str = "\
+usage: steno-calib <command> [--yes]
+
+commands:
+  info         board, firmware version, calibration state, scan time
+  status       per key: raw, rest, bottom, span, rest noise, clipping margin
+  calibrate    rest (hands off the board), then press every key to the bottom once; saves to flash
+  reset        erase the stored calibration (asks first unless --yes)
+  bootloader   reboot the board into its DFU bootloader
+
+The board must run the steno-board app firmware (USB 1209:0001). On Linux the hidraw node needs a udev rule,
+see firmware/tools/50-steno-board.rules.";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Command {
+    Info,
+    Status,
+    Calibrate,
+    Reset { yes: bool },
+    Bootloader,
+    Help,
+}
+
+fn parse_args(args: &[String]) -> Result<Command, String> {
+    let yes = args.iter().any(|a| a == "--yes" || a == "-y");
+    let words: Vec<&str> = args
+        .iter()
+        .map(String::as_str)
+        .filter(|a| !a.starts_with('-') || *a == "-h")
+        .collect();
+    match words.as_slice() {
+        [] | ["help" | "-h"] => Ok(Command::Help),
+        ["info"] => Ok(Command::Info),
+        ["status"] => Ok(Command::Status),
+        ["calibrate"] => Ok(Command::Calibrate),
+        ["reset"] => Ok(Command::Reset { yes }),
+        ["bootloader"] => Ok(Command::Bootloader),
+        _ => Err(format!("unknown command: {}", words.join(" "))),
+    }
+}
+
+struct Board {
+    dev: HidDevice,
+}
+
+impl Board {
+    fn open() -> Result<Self, String> {
+        let api = HidApi::new().map_err(|e| format!("hidapi: {e}"))?;
+        let info = api
+            .device_list()
+            .find(|d| {
+                d.vendor_id() == usb_ids::VID
+                    && d.product_id() == usb_ids::PID_APP
+                    && (d.usage_page() == 0xFF00
+                        || d.interface_number() == i32::from(usb_ids::IF_VENDOR))
+            })
+            .ok_or_else(|| {
+                format!(
+                    "no steno-board found (USB {:04x}:{:04x}, vendor interface). Is the app running, and can you \
+                     read its hidraw node (firmware/tools/50-steno-board.rules)?",
+                    usb_ids::VID,
+                    usb_ids::PID_APP
+                )
+            })?;
+        let dev = info
+            .open_device(&api)
+            .map_err(|e| format!("open {}: {e}", info.path().to_string_lossy()))?;
+        Ok(Self { dev })
+    }
+
+    /// Sends a request and waits for the matching response.
+    fn call(&self, req: Request) -> Result<Response, String> {
+        let body = req.encode();
+        let mut out = [0u8; REPORT_LEN + 1]; // byte 0: report ID 0 (the interface has none)
+        out[1..].copy_from_slice(&body);
+        self.dev.write(&out).map_err(|e| format!("write: {e}"))?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut buf = [0u8; REPORT_LEN];
+        while Instant::now() < deadline {
+            let n = self
+                .dev
+                .read_timeout(&mut buf, 500)
+                .map_err(|e| format!("read: {e}"))?;
+            if n == REPORT_LEN
+                && let Some(r) = Response::decode(body[0], &buf)
+            {
+                return Ok(r);
+            }
+        }
+        Err("no answer from the board within 5 s".into())
+    }
+
+    fn expect_ok(&self, req: Request) -> Result<u16, String> {
+        match self.call(req)? {
+            Response::Ack {
+                status: Status::Ok,
+                detail,
+                ..
+            } => Ok(detail),
+            Response::Ack { status, detail, .. } => {
+                Err(format!("board refused: {status:?} (detail {detail})"))
+            }
+            other => Err(format!("unexpected answer {other:?}")),
+        }
+    }
+
+    fn info(&self) -> Result<Info, String> {
+        match self.call(Request::Info)? {
+            Response::Info(i) => Ok(i),
+            other => Err(format!("unexpected answer {other:?}")),
+        }
+    }
+
+    fn progress(&self) -> Result<protocol::Progress, String> {
+        match self.call(Request::CalProgress)? {
+            Response::Progress(p) => Ok(p),
+            other => Err(format!("unexpected answer {other:?}")),
+        }
+    }
+
+    fn statuses(&self) -> Result<Vec<KeyStatus>, String> {
+        let mut all = Vec::with_capacity(NUM_KEYS);
+        for first in (0..NUM_KEYS).step_by(KEYS_PER_STATUS) {
+            match self.call(Request::KeyStatus { first: first as u8 })? {
+                Response::KeyStatus { count, keys, .. } => {
+                    all.extend_from_slice(&keys[..count as usize]);
+                }
+                other => return Err(format!("unexpected answer {other:?}")),
+            }
+        }
+        Ok(all)
+    }
+}
+
+fn key_name(i: usize) -> String {
+    format!("{} ({})", KEY_IDS[i], legend(BASE[i]))
+}
+
+fn format_info(i: &Info) -> String {
+    let version = String::from_utf8_lossy(&i.version)
+        .trim_end_matches('\0')
+        .to_owned();
+    let mut s = String::new();
+    let _ = writeln!(s, "firmware      {version}");
+    let _ = writeln!(
+        s,
+        "keys          {} on {} muxes, key table {:08x}{}",
+        i.num_keys,
+        i.num_mux,
+        i.table_hash,
+        if i.table_hash == TABLE_HASH && i.num_keys as usize == NUM_KEYS {
+            ""
+        } else {
+            "  (DIFFERS from this tool's table: rebuild steno-calib from the same checkout)"
+        }
+    );
+    let _ = writeln!(
+        s,
+        "calibration   {}",
+        protocol::page_error_text(i.page_error)
+    );
+    let _ = writeln!(
+        s,
+        "scan          {:.1} us measured, {:.1} us calculated, 125 us budget",
+        i.scan_ns_measured as f64 / 1000.0,
+        i.scan_ns_calc as f64 / 1000.0
+    );
+    let _ = writeln!(
+        s,
+        "actuation     {:.1} % of travel, rapid trigger {} ({:.1} % press / {:.1} % release)",
+        i.actuation as f64 / 10.0,
+        if i.rapid_trigger { "on" } else { "off" },
+        i.rt_press as f64 / 10.0,
+        i.rt_release as f64 / 10.0
+    );
+    s
+}
+
+fn format_status(keys: &[KeyStatus]) -> String {
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        "{:<18} {:>5} {:>5} {:>5} {:>5} {:>6} {:>6}  flags",
+        "key", "raw", "rest", "bott", "span", "noise", "margin"
+    );
+    let (mut clipping, mut noisy, mut uncal) = (0, 0, 0);
+    let mut min_margin = u16::MAX;
+    let mut max_noise = 0;
+    for (i, k) in keys.iter().enumerate() {
+        let cal = k.flags & flag::CALIBRATED != 0;
+        let mut flags = String::new();
+        if k.flags & flag::PRESSED != 0 {
+            flags.push_str("down ");
+        }
+        if !cal {
+            flags.push_str("uncalibrated ");
+            uncal += 1;
+        }
+        if k.flags & flag::CLIPPING != 0 {
+            flags.push_str("CLIPPING ");
+            clipping += 1;
+        }
+        if k.flags & flag::NOISY != 0 {
+            flags.push_str("noisy ");
+            noisy += 1;
+        }
+        if cal {
+            let margin = if k.bottom >= k.rest {
+                ADC_MAX - k.bottom
+            } else {
+                k.bottom
+            };
+            min_margin = min_margin.min(margin);
+            max_noise = max_noise.max(k.noise);
+            let _ = writeln!(
+                s,
+                "{:<18} {:>5} {:>5} {:>5} {:>5} {:>6} {:>6}  {}",
+                key_name(i),
+                k.raw,
+                k.rest,
+                k.bottom,
+                k.rest.abs_diff(k.bottom),
+                k.noise,
+                margin,
+                flags.trim_end()
+            );
+        } else {
+            let _ = writeln!(
+                s,
+                "{:<18} {:>5} {:>5} {:>5} {:>5} {:>6} {:>6}  {}",
+                key_name(i),
+                k.raw,
+                k.rest,
+                "-",
+                "-",
+                "-",
+                "-",
+                flags.trim_end()
+            );
+        }
+    }
+    let _ = writeln!(
+        s,
+        "\n{} keys: {} uncalibrated, {} clipping (margin <= {} LSB), {} noisy (rest p2p > {} LSB)",
+        keys.len(),
+        uncal,
+        clipping,
+        CLIP_MARGIN,
+        noisy,
+        NOISY_REST_P2P
+    );
+    if uncal < keys.len() {
+        let _ = writeln!(
+            s,
+            "worst clipping margin {min_margin} LSB, worst rest noise {max_noise} LSB p2p"
+        );
+    }
+    s
+}
+
+fn confirm(question: &str) -> bool {
+    print!("{question} [y/N] ");
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line).is_ok() && line.trim().eq_ignore_ascii_case("y")
+}
+
+fn calibrate(b: &Board) -> Result<(), String> {
+    let info = b.info()?;
+    if info.table_hash != TABLE_HASH {
+        return Err(
+            "the board's key table differs from this tool's; rebuild both from the same checkout"
+                .into(),
+        );
+    }
+    println!("Calibration. The board types nothing until it is done.");
+    println!("1/2  Take your hands off the board. Measuring rest levels in 3 s...");
+    sleep(Duration::from_secs(3));
+    b.expect_ok(Request::CalRest)?;
+    loop {
+        let p = b.progress()?;
+        if p.phase == Phase::RestDone {
+            break;
+        }
+        if p.phase != Phase::Rest {
+            return Err(format!("calibration left the rest phase ({:?})", p.phase));
+        }
+        sleep(Duration::from_millis(200));
+    }
+    println!("     rest done.");
+    b.expect_ok(Request::CalPress)?;
+    println!("2/2  Press every key to the bottom, one at a time (any order).");
+    let mut shown = usize::MAX;
+    loop {
+        let p = b.progress()?;
+        if p.phase != Phase::Press {
+            return Err(format!("calibration stopped ({:?}); run it again", p.phase));
+        }
+        let left: Vec<usize> = (0..NUM_KEYS).filter(|&k| !p.is_done(k)).collect();
+        if left.len() != shown {
+            shown = left.len();
+            if left.is_empty() {
+                break;
+            }
+            let names: Vec<String> = left.iter().take(12).map(|&k| key_name(k)).collect();
+            println!(
+                "     {} left: {}{}",
+                left.len(),
+                names.join(", "),
+                if left.len() > 12 { ", ..." } else { "" }
+            );
+        }
+        sleep(Duration::from_millis(100));
+    }
+    match b.call(Request::CalSave)? {
+        Response::Ack {
+            status: Status::Ok, ..
+        } => {}
+        Response::Ack {
+            status: Status::KeysMissing,
+            detail,
+            ..
+        } => {
+            return Err(format!(
+                "board says {} was not pressed far enough",
+                key_name(detail as usize)
+            ));
+        }
+        other => return Err(format!("saving failed: {other:?}")),
+    }
+    println!("Saved to flash.\n");
+    print!("{}", format_status(&b.statuses()?));
+    Ok(())
+}
+
+fn run(cmd_: Command) -> Result<(), String> {
+    if cmd_ == Command::Help {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let b = Board::open()?;
+    match cmd_ {
+        Command::Info => print!("{}", format_info(&b.info()?)),
+        Command::Status => print!("{}", format_status(&b.statuses()?)),
+        Command::Calibrate => {
+            let r = calibrate(&b);
+            if r.is_err() {
+                let _ = b.call(Request::CalAbort);
+            }
+            r?;
+        }
+        Command::Reset { yes } => {
+            if !yes && !confirm("Erase the stored calibration?") {
+                println!("Nothing changed.");
+                return Ok(());
+            }
+            b.expect_ok(Request::CalReset)?;
+            println!("Calibration erased; the board now uses its power-up rest levels.");
+        }
+        Command::Bootloader => {
+            b.expect_ok(Request::Bootloader)?;
+            println!(
+                "Rebooting into DFU (USB {:04x}:{:04x}).",
+                usb_ids::VID,
+                usb_ids::PID_BOOTLOADER
+            );
+        }
+        Command::Help => unreachable!(),
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let command = match parse_args(&args) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{e}\n\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match run(command) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("steno-calib: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(s: &str) -> Vec<String> {
+        s.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn parses_commands() {
+        assert_eq!(parse_args(&args("")), Ok(Command::Help));
+        assert_eq!(parse_args(&args("-h")), Ok(Command::Help));
+        assert_eq!(parse_args(&args("info")), Ok(Command::Info));
+        assert_eq!(parse_args(&args("status")), Ok(Command::Status));
+        assert_eq!(parse_args(&args("calibrate")), Ok(Command::Calibrate));
+        assert_eq!(
+            parse_args(&args("reset")),
+            Ok(Command::Reset { yes: false })
+        );
+        assert_eq!(
+            parse_args(&args("reset --yes")),
+            Ok(Command::Reset { yes: true })
+        );
+        assert_eq!(parse_args(&args("bootloader")), Ok(Command::Bootloader));
+        assert!(parse_args(&args("flash")).is_err());
+        assert!(parse_args(&args("info status")).is_err());
+    }
+
+    #[test]
+    fn status_table_flags_and_summary() {
+        let mut keys = vec![KeyStatus::default(); NUM_KEYS];
+        keys[0] = KeyStatus {
+            raw: 2000,
+            distance: 0,
+            rest: 2000,
+            bottom: 4090,
+            noise: 3,
+            flags: flag::CALIBRATED | flag::CLIPPING,
+        };
+        keys[1] = KeyStatus {
+            raw: 1800,
+            distance: 300,
+            rest: 2100,
+            bottom: 1100,
+            noise: 60,
+            flags: flag::CALIBRATED | flag::NOISY | flag::PRESSED,
+        };
+        let t = format_status(&keys);
+        assert!(t.contains("R1C1 (Caps)"));
+        assert!(t.contains("CLIPPING"));
+        assert!(t.contains("down noisy"));
+        assert!(t.contains("76 keys: 74 uncalibrated, 1 clipping"));
+        assert!(t.contains("worst clipping margin 5 LSB, worst rest noise 60 LSB p2p"));
+    }
+
+    #[test]
+    fn info_warns_on_table_mismatch() {
+        let mut i = Info {
+            protocol: 1,
+            num_keys: NUM_KEYS as u8,
+            num_mux: 10,
+            table_hash: TABLE_HASH,
+            page_error: 0,
+            scan_ns_calc: 64_000,
+            scan_ns_measured: 0,
+            actuation: 400,
+            rt_press: 60,
+            rt_release: 60,
+            rapid_trigger: true,
+            version: [0; 24],
+        };
+        assert!(!format_info(&i).contains("DIFFERS"));
+        i.table_hash ^= 1;
+        assert!(format_info(&i).contains("DIFFERS"));
+        assert!(format_info(&i).contains("calibration   calibrated"));
+    }
+}

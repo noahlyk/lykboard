@@ -1,0 +1,42 @@
+# steno-board firmware workspace.
+#
+# Host crates (common, calib) are the default members, so `cargo test`, `cargo clippy` and `cargo build` at this
+# level run on the host. The target crates (board, app, bootloader) need the thumbv7em-none-eabihf target and are
+# built through the aliases in .cargo/config.toml (`cargo fw-build`, `cargo fw-clippy`, `cargo fw-flash`).
+[workspace]
+resolver = "3"
+members = ["common", "calib", "board", "app", "bootloader"]
+default-members = ["common", "calib"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+rust-version = "1.90"
+
+[workspace.dependencies]
+steno-common = { path = "common" }
+steno-board = { path = "board" }
+embassy-stm32 = { version = "0.6.0", default-features = false, features = ["rt", "stm32f723ve", "unstable-pac", "time-driver-any"] }
+embassy-executor = { version = "0.10.0", features = ["platform-cortex-m", "executor-thread"] }
+embassy-time = { version = "0.5.1", features = ["tick-hz-1_000_000"] }
+embassy-sync = "0.8.0"
+embassy-futures = "0.1.2"
+embassy-usb = { version = "0.6.0", default-features = false, features = ["max-interface-count-4", "max-handler-count-4"] }
+embassy-usb-driver = "0.2.2"
+embassy-usb-synopsys-otg = "0.3.3"
+cortex-m = { version = "0.7.7", features = ["critical-section-single-core", "inline-asm"] }
+cortex-m-rt = { version = "0.7.5", features = ["set-vtor"] }
+critical-section = "1.2"
+panic-halt = "1.0.0"
+static_cell = "2.1.1"
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+debug = 2          # symbols stay in the ELF only; the flashed .bin has none
+incremental = false
+
+[profile.dev]
+opt-level = 1      # embassy is unusably slow and large at opt-level 0

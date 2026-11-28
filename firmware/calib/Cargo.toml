@@ -1,0 +1,15 @@
+[package]
+name = "steno-calib"
+description = "Host tool for the steno-board: per-key calibration and sensor status over the vendor HID interface"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "steno-calib"
+path = "src/main.rs"
+
+[dependencies]
+steno-common = { workspace = true }
+hidapi = "2.6.7"

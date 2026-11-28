@@ -1,0 +1,345 @@
+//! Calibration math, the calibration procedure, and the flash page format.
+
+// Same pedantic opt-outs as common/src/lib.rs.
+#![allow(
+    clippy::cast_lossless,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::doc_markdown,
+    clippy::float_cmp,
+    clippy::items_after_statements,
+    clippy::many_single_char_names,
+    clippy::map_unwrap_or,
+    clippy::match_same_arms,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::needless_pass_by_value,
+    clippy::redundant_closure_for_method_calls,
+    clippy::similar_names,
+    clippy::too_many_lines,
+    clippy::uninlined_format_args,
+    clippy::unused_self
+)]
+mod util;
+
+use steno_common::calib::*;
+use steno_common::crc::crc32;
+use steno_common::keytable::{NUM_KEYS, TABLE_HASH};
+use steno_common::settings::TRAVEL_FULL;
+
+fn page(seed: u64) -> CalPage {
+    let mut rng = util::Rng::new(seed);
+    let mut keys = [KeyCal::default(); NUM_KEYS];
+    for k in &mut keys {
+        let rest = rng.range(1500, 2500) as u16;
+        let span = rng.range(MIN_SPAN as i64, 1500) as u16;
+        let bottom = if rng.bool() { rest + span } else { rest - span };
+        *k = KeyCal {
+            rest,
+            bottom,
+            noise: rng.range(0, 60) as u16,
+        };
+    }
+    CalPage { keys }
+}
+
+#[test]
+fn crc32_known_value() {
+    assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+    assert_eq!(crc32(b""), 0);
+}
+
+#[test]
+fn distance_rising_and_falling_sensor() {
+    let up = KeyCal {
+        rest: 2000,
+        bottom: 3000,
+        noise: 0,
+    };
+    assert_eq!(up.distance(2000), 0);
+    assert_eq!(up.distance(1900), 0, "above rest clamps to 0");
+    assert_eq!(up.distance(2500), 500);
+    assert_eq!(up.distance(3000), TRAVEL_FULL);
+    assert_eq!(up.distance(4095), TRAVEL_FULL, "past bottom clamps");
+    let down = KeyCal {
+        rest: 2000,
+        bottom: 1200,
+        noise: 0,
+    };
+    assert_eq!(down.distance(2000), 0);
+    assert_eq!(down.distance(2100), 0);
+    assert_eq!(down.distance(1600), 500);
+    assert_eq!(down.distance(1200), TRAVEL_FULL);
+    assert_eq!(down.distance(0), TRAVEL_FULL);
+}
+
+#[test]
+fn distance_is_monotonic() {
+    let mut rng = util::Rng::new(3);
+    for _ in 0..200 {
+        let rest = rng.range(500, 3500) as u16;
+        let bottom = rng.range(0, 4095) as u16;
+        let c = KeyCal {
+            rest,
+            bottom,
+            noise: 0,
+        };
+        let mut last = 0;
+        let range: Box<dyn Iterator<Item = u16>> = if bottom >= rest {
+            Box::new(0..=4095u16)
+        } else {
+            Box::new((0..=4095u16).rev())
+        };
+        for raw in range {
+            let d = c.distance(raw);
+            assert!(d >= last && d <= TRAVEL_FULL);
+            last = d;
+        }
+    }
+}
+
+#[test]
+fn clipping_and_noise_flags() {
+    assert!(
+        KeyCal {
+            rest: 2000,
+            bottom: 4090,
+            noise: 0
+        }
+        .clipping()
+    );
+    assert!(
+        KeyCal {
+            rest: 2000,
+            bottom: 5,
+            noise: 0
+        }
+        .clipping()
+    );
+    let ok = KeyCal {
+        rest: 2000,
+        bottom: 3500,
+        noise: 10,
+    };
+    assert!(!ok.clipping() && !ok.noisy());
+    assert_eq!(ok.clip_margin(), 595);
+    assert!(
+        KeyCal {
+            rest: 2000,
+            bottom: 3000,
+            noise: NOISY_REST_P2P + 1
+        }
+        .noisy()
+    );
+}
+
+#[test]
+fn fallback_distance_either_direction() {
+    let f = KeyCalibration::Fallback { rest: 2000 };
+    assert_eq!(f.distance(2000), 0);
+    assert_eq!(f.distance(2000 + FALLBACK_SPAN / 2), TRAVEL_FULL / 2);
+    assert_eq!(f.distance(2000 - FALLBACK_SPAN / 2), TRAVEL_FULL / 2);
+    assert_eq!(f.distance(0), TRAVEL_FULL);
+}
+
+#[test]
+fn page_round_trip() {
+    for seed in 1..50 {
+        let p = page(seed);
+        let bytes = p.serialize();
+        assert_eq!(bytes.len(), PAGE_BYTES);
+        assert_eq!(PAGE_BYTES % 16, 0);
+        assert!(
+            bytes[PAGE_LEN..].iter().all(|&b| b == 0xFF),
+            "padding stays erased"
+        );
+        assert_eq!(CalPage::deserialize(&bytes), Ok(p));
+    }
+}
+
+#[test]
+fn page_header_layout() {
+    let b = page(9).serialize();
+    assert_eq!(&b[0..4], b"STCB");
+    assert_eq!(u16::from_le_bytes([b[4], b[5]]), PAGE_VERSION);
+    assert_eq!(u16::from_le_bytes([b[6], b[7]]) as usize, NUM_KEYS);
+    assert_eq!(u32::from_le_bytes(b[8..12].try_into().unwrap()), TABLE_HASH);
+    assert_eq!(
+        u32::from_le_bytes(b[PAGE_CRC_OFFSET..PAGE_LEN].try_into().unwrap()),
+        crc32(&b[..PAGE_CRC_OFFSET])
+    );
+}
+
+#[test]
+fn every_single_bit_flip_is_rejected() {
+    let good = page(11).serialize();
+    for byte in 0..PAGE_LEN {
+        for bit in 0..8 {
+            let mut b = good;
+            b[byte] ^= 1 << bit;
+            assert!(
+                CalPage::deserialize(&b).is_err(),
+                "flip at byte {byte} bit {bit} accepted"
+            );
+        }
+    }
+}
+
+#[test]
+fn random_corruption_is_rejected() {
+    let good = page(12).serialize();
+    let mut rng = util::Rng::new(99);
+    for _ in 0..2000 {
+        let mut b = good;
+        let n = rng.range(1, 8);
+        for _ in 0..n {
+            let i = rng.range(0, PAGE_LEN as i64 - 1) as usize;
+            b[i] = rng.range(0, 255) as u8;
+        }
+        if b != good {
+            assert!(CalPage::deserialize(&b).is_err());
+        }
+    }
+}
+
+#[test]
+fn specific_errors() {
+    assert_eq!(
+        CalPage::deserialize(&[0xFF; PAGE_BYTES]),
+        Err(PageError::Erased)
+    );
+    assert_eq!(CalPage::deserialize(&[0u8; 10]), Err(PageError::TooShort));
+    let good = page(13).serialize();
+
+    let mut b = good;
+    b[0] = b'X';
+    assert_eq!(CalPage::deserialize(&b), Err(PageError::BadMagic));
+
+    // A field changed *and* the CRC recomputed: the specific check must still catch it.
+    let fix_crc = |b: &mut [u8; PAGE_BYTES]| {
+        let c = crc32(&b[..PAGE_CRC_OFFSET]);
+        b[PAGE_CRC_OFFSET..PAGE_LEN].copy_from_slice(&c.to_le_bytes());
+    };
+    let mut b = good;
+    b[4] = 2;
+    fix_crc(&mut b);
+    assert_eq!(CalPage::deserialize(&b), Err(PageError::BadVersion(2)));
+
+    let mut b = good;
+    b[6] = 75;
+    fix_crc(&mut b);
+    assert_eq!(CalPage::deserialize(&b), Err(PageError::KeyCount(75)));
+
+    let mut b = good;
+    b[8] ^= 0x55;
+    fix_crc(&mut b);
+    assert_eq!(CalPage::deserialize(&b), Err(PageError::TableMismatch));
+
+    let mut b = good;
+    let o = HEADER_LEN + 5 * ENTRY_LEN;
+    let rest = u16::from_le_bytes([b[o], b[o + 1]]);
+    b[o + 2..o + 4].copy_from_slice(&rest.to_le_bytes()); // bottom = rest: zero span
+    fix_crc(&mut b);
+    assert_eq!(CalPage::deserialize(&b), Err(PageError::BadEntry(5)));
+
+    let mut b = good;
+    b[PAGE_CRC_OFFSET] ^= 1;
+    assert_eq!(CalPage::deserialize(&b), Err(PageError::BadCrc));
+}
+
+#[test]
+fn load_falls_back_on_a_bad_page() {
+    let rest = [1234u16; NUM_KEYS];
+    let c = Calibration::load(&[0xFF; PAGE_BYTES], &rest);
+    assert!(!c.is_calibrated());
+    assert_eq!(c.page_error, Some(PageError::Erased));
+    assert_eq!(c.keys[0], KeyCalibration::Fallback { rest: 1234 });
+    let p = page(5);
+    let c = Calibration::load(&p.serialize(), &rest);
+    assert!(c.is_calibrated());
+    assert_eq!(c.keys[7], KeyCalibration::Calibrated(p.keys[7]));
+}
+
+fn scan(f: impl FnMut(usize) -> u16) -> [u16; NUM_KEYS] {
+    std::array::from_fn(f)
+}
+
+#[test]
+fn calibrator_full_procedure() {
+    let mut rng = util::Rng::new(21);
+    let mut cal = Calibrator::new();
+    assert_eq!(cal.start_press(), Err(CalError::WrongPhase));
+    cal.start_rest(100);
+    // rest: 2000 + key index, +-3 LSB noise
+    for _ in 0..100 {
+        let s = scan(|k| (2000 + k as i64 + rng.range(-3, 3)) as u16);
+        cal.feed(&s);
+    }
+    assert_eq!(cal.phase(), Phase::RestDone);
+    let (rest0, noise0) = cal.rest_of(0);
+    assert!(
+        rest0.abs_diff(2000) <= 1,
+        "mean of the noise is the rest level, got {rest0}"
+    );
+    assert!(noise0 <= 6);
+    cal.start_press().unwrap();
+    // press keys in random order; even keys read upward, odd keys downward
+    let mut order: Vec<usize> = (0..NUM_KEYS).collect();
+    for i in (1..NUM_KEYS).rev() {
+        order.swap(i, rng.range(0, i as i64) as usize);
+    }
+    for (n, &key) in order.iter().enumerate() {
+        for depth in [100i64, 400, 900, 400, 0] {
+            let s = scan(|k| {
+                let r = 2000 + k as i64;
+                if k != key {
+                    r
+                } else if k % 2 == 0 {
+                    r + depth
+                } else {
+                    r - depth
+                }
+            } as u16);
+            cal.feed(&s);
+        }
+        assert_eq!(cal.keys_done(), n + 1);
+        if n + 1 < NUM_KEYS {
+            assert!(matches!(cal.finish(), Err(CalError::KeysMissing { .. })));
+        }
+    }
+    let p = cal.finish().unwrap();
+    assert_eq!(cal.phase(), Phase::Done);
+    for (k, c) in p.keys.iter().enumerate() {
+        let r = 2000 + k as u16;
+        assert!(c.rest.abs_diff(r) <= 1);
+        assert_eq!(c.bottom, if k % 2 == 0 { r + 900 } else { r - 900 });
+        assert!(c.plausible());
+    }
+    assert_eq!(CalPage::deserialize(&p.serialize()), Ok(p));
+}
+
+#[test]
+fn calibrator_reports_missing_keys() {
+    let mut cal = Calibrator::new();
+    cal.start_rest(1);
+    cal.feed(&[2000; NUM_KEYS]);
+    cal.start_press().unwrap();
+    // only key 0 pressed, and key 3 pressed too shallow
+    let mut s = [2000u16; NUM_KEYS];
+    s[0] = 2600;
+    s[3] = 2000 + MIN_SPAN - 1;
+    cal.feed(&s);
+    assert!(cal.key_done(0) && !cal.key_done(3));
+    assert_eq!(
+        cal.finish(),
+        Err(CalError::KeysMissing {
+            count: NUM_KEYS - 1,
+            first: 1
+        })
+    );
+    cal.abort();
+    assert_eq!(cal.phase(), Phase::Idle);
+}

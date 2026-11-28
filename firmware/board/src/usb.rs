@@ -1,0 +1,246 @@
+//! embassy-usb driver for USB_OTG_HS on the STM32F723 with its internal high-speed (UTMI) PHY.
+//!
+//! embassy-stm32 0.6 has `usb::Driver::new_hs` for this, but on the F7 its bus init only enables the OTG_HS clock
+//! and *clears* OTGHSULPIEN, and nothing sets up the F72x/F73x USB PHY controller (USBPHYC: LDO, PLL input
+//! selection, tuning, PLL enable) or enables its clock (RCC_APB2ENR.OTGPHYCEN, absent from stm32-metapac 21).
+//! ST's own F723 code does all of that: `USB_HS_PHYCInit` in `stm32f7xx_ll_usb.c`, and the STM32F723E-Discovery
+//! HID example's `HAL_PCD_MspInit` enables OTGPHYC, OTG_HS and OTG_HS_ULPI clocks (both files fetched from ST's
+//! GitHub repositories and read for this module). So this module drives the generic Synopsys OTG core driver
+//! (`embassy-usb-synopsys-otg`, the same one embassy-stm32 wraps) and does the chip glue itself.
+//!
+//! Register facts used here (from ST's CMSIS header stm32f723xx.h): USBPHYC base 0x4001_7C00, PLL1 at +0x00
+//! (PLLEN bit 0, PLLSEL bits 3:1), TUNE at +0x0C (ST writes 0x0000_0F13), LDO at +0x18 (bit 1 LDO_STATUS, bit 2
+//! "LDO_DISABLE", which ST's driver sets to *enable* the LDO); RCC_APB2ENR.OTGPHYCEN bit 31; RCC_AHB1ENR.OTGHSULPIEN
+//! bit 30; OTG GCCFG.PHYHSEN bit 23.
+//!
+//! None of this has run on hardware. It is milestone 1 in firmware/README.md (prove HS on an STM32F723E-DISCO).
+
+use embassy_stm32::interrupt::typelevel::{Binding, Handler, Interrupt, OTG_HS};
+use embassy_stm32::{Peri, pac, peripherals};
+use embassy_usb_driver::{EndpointAddress, EndpointAllocError, EndpointType, Event, Unsupported};
+use embassy_usb_synopsys_otg::otg_v1::Otg;
+use embassy_usb_synopsys_otg::otg_v1::vals::Dspd;
+use embassy_usb_synopsys_otg::{
+    Bus as OtgBus, Config, ControlPipe, Driver as OtgDriver, Endpoint, In, OtgInstance, Out,
+    PhyType, State, on_interrupt,
+};
+use steno_common::clocks::{SYSCLK_HZ, usb_phyc_pllsel};
+use steno_common::keytable::HSE_HZ;
+
+/// Endpoints of the F7 OTG_HS core (embassy-stm32 uses 9 for this core on stm32f7).
+const EP_COUNT: usize = 9;
+/// OTG_HS FIFO RAM, 4 KB (embassy-stm32: 1024 words for OTG_HS on stm32f7).
+const FIFO_DEPTH_WORDS: u16 = 1024;
+/// Extra RX FIFO words, as embassy-stm32 uses.
+const RX_FIFO_EXTRA_SIZE_WORDS: u16 = 30;
+
+const USBPHYC_BASE: usize = 0x4001_7C00;
+const USBPHYC_PLL1: *mut u32 = USBPHYC_BASE as *mut u32;
+const USBPHYC_TUNE: *mut u32 = (USBPHYC_BASE + 0x0C) as *mut u32;
+const USBPHYC_LDO: *mut u32 = (USBPHYC_BASE + 0x18) as *mut u32;
+const LDO_STATUS: u32 = 1 << 1;
+const LDO_ENABLE: u32 = 1 << 2;
+const PLL_EN: u32 = 1 << 0;
+const TUNE_VALUE: u32 = 0x0000_0F13;
+const RCC_APB2ENR_OTGPHYCEN: u32 = 1 << 31;
+
+const PHY_PLLSEL: u32 = match usb_phyc_pllsel(HSE_HZ) {
+    Some(v) => v,
+    None => panic!("HSE frequency not supported by the USB HS PHY"),
+};
+
+static STATE: State<EP_COUNT> = State::new();
+
+const fn regs() -> Otg {
+    // SAFETY: the OTG_HS register block address from the PAC; the Synopsys driver uses the same layout.
+    unsafe { Otg::from_ptr(pac::USB_OTG_HS.as_ptr()) }
+}
+
+/// OTG_HS interrupt handler; bind it with `embassy_stm32::bind_interrupts!`.
+pub struct InterruptHandler;
+
+impl Handler<OTG_HS> for InterruptHandler {
+    unsafe fn on_interrupt() {
+        // SAFETY: called from the OTG_HS interrupt only, with the matching state and endpoint count.
+        unsafe { on_interrupt(regs(), &STATE, EP_COUNT) }
+    }
+}
+
+const fn calculate_trdt(speed: Dspd) -> u8 {
+    // RM0431 TRDT table (as encoded in embassy-stm32): 9 for high speed; 6 for full speed with AHB >= 32 MHz.
+    match speed {
+        Dspd::HIGH_SPEED => 0x9,
+        _ => 0x6,
+    }
+}
+
+/// Enables the PHY controller and its PLL. Mirrors ST's `USB_HS_PHYCInit`.
+fn phyc_init() {
+    // SAFETY: USBPHYC registers, only touched here, before the core is configured.
+    unsafe {
+        core::ptr::write_volatile(
+            USBPHYC_LDO,
+            core::ptr::read_volatile(USBPHYC_LDO) | LDO_ENABLE,
+        );
+        let mut spins = 0u32;
+        while core::ptr::read_volatile(USBPHYC_LDO) & LDO_STATUS == 0 {
+            spins += 1;
+            if spins > SYSCLK_HZ / 100 {
+                break; // ST times out after 1 s and gives up; carry on and let enumeration fail visibly
+            }
+        }
+        core::ptr::write_volatile(USBPHYC_PLL1, PHY_PLLSEL << 1);
+        core::ptr::write_volatile(
+            USBPHYC_TUNE,
+            core::ptr::read_volatile(USBPHYC_TUNE) | TUNE_VALUE,
+        );
+        core::ptr::write_volatile(
+            USBPHYC_PLL1,
+            core::ptr::read_volatile(USBPHYC_PLL1) | PLL_EN,
+        );
+    }
+    crate::delay_us(2_000, SYSCLK_HZ); // ST: "2ms Delay required to get internal phy clock stable"
+}
+
+/// USB driver for OTG_HS with the internal HS PHY.
+pub struct Driver<'d> {
+    inner: OtgDriver<'d, EP_COUNT>,
+}
+
+impl<'d> Driver<'d> {
+    /// `ep_out_buffer` must hold every OUT endpoint's max packet size.
+    pub fn new(
+        _peri: Peri<'d, peripherals::USB_OTG_HS>,
+        _irq: impl Binding<OTG_HS, InterruptHandler> + 'd,
+        ep_out_buffer: &'d mut [u8],
+    ) -> Self {
+        let instance = OtgInstance {
+            regs: regs(),
+            state: &STATE,
+            fifo_depth_words: FIFO_DEPTH_WORDS,
+            extra_rx_fifo_words: RX_FIFO_EXTRA_SIZE_WORDS,
+            endpoint_count: EP_COUNT,
+            phy_type: PhyType::InternalHighSpeed,
+            calculate_trdt_fn: calculate_trdt,
+        };
+        // Bus-powered: VBUS is not wired to an MCU pin, so no VBUS sensing.
+        let mut config = Config::default();
+        config.vbus_detection = false;
+        Self {
+            inner: OtgDriver::new(ep_out_buffer, instance, config),
+        }
+    }
+}
+
+impl<'d> embassy_usb_driver::Driver<'d> for Driver<'d> {
+    type EndpointOut = Endpoint<'d, Out>;
+    type EndpointIn = Endpoint<'d, In>;
+    type ControlPipe = ControlPipe<'d>;
+    type Bus = Bus<'d>;
+
+    fn alloc_endpoint_in(
+        &mut self,
+        ep_type: EndpointType,
+        ep_addr: Option<EndpointAddress>,
+        max_packet_size: u16,
+        interval_ms: u8,
+    ) -> Result<Self::EndpointIn, EndpointAllocError> {
+        self.inner
+            .alloc_endpoint_in(ep_type, ep_addr, max_packet_size, interval_ms)
+    }
+
+    fn alloc_endpoint_out(
+        &mut self,
+        ep_type: EndpointType,
+        ep_addr: Option<EndpointAddress>,
+        max_packet_size: u16,
+        interval_ms: u8,
+    ) -> Result<Self::EndpointOut, EndpointAllocError> {
+        self.inner
+            .alloc_endpoint_out(ep_type, ep_addr, max_packet_size, interval_ms)
+    }
+
+    fn start(self, control_max_packet_size: u16) -> (Self::Bus, Self::ControlPipe) {
+        let (bus, cp) = self.inner.start(control_max_packet_size);
+        (
+            Bus {
+                inner: bus,
+                inited: false,
+            },
+            cp,
+        )
+    }
+}
+
+/// USB bus; does the chip-level init on the first poll, like embassy-stm32's bus.
+pub struct Bus<'d> {
+    inner: OtgBus<'d, EP_COUNT>,
+    inited: bool,
+}
+
+impl Bus<'_> {
+    fn init(&mut self) {
+        let rcc = pac::RCC;
+        critical_section::with(|_| {
+            rcc.ahb1enr().modify(|w| {
+                w.set_usb_otg_hsen(true);
+                w.set_usb_otg_hsulpien(true);
+            });
+            rcc.ahb1lpenr().modify(|w| {
+                w.set_usb_otg_hslpen(true);
+                w.set_usb_otg_hsulpilpen(true);
+            });
+            rcc.apb2enr().modify(|w| w.0 |= RCC_APB2ENR_OTGPHYCEN);
+            cortex_m::asm::dsb();
+            rcc.ahb1rstr().modify(|w| w.set_usb_otg_hsrst(true));
+            rcc.ahb1rstr().modify(|w| w.set_usb_otg_hsrst(false));
+        });
+
+        let r = regs();
+        // ST order: PHYHSEN, then the PHY controller, then the core reset (done by the Synopsys driver).
+        r.gccfg_v2().modify(|w| w.set_phyhsen(true));
+        phyc_init();
+
+        OTG_HS::unpend();
+        // SAFETY: the handler is bound through `Driver::new`'s `Binding` argument.
+        unsafe { OTG_HS::enable() };
+
+        while !r.grstctl().read().ahbidl() {}
+        self.inner.configure_as_device();
+        self.inner.config_v2v3();
+    }
+}
+
+impl embassy_usb_driver::Bus for Bus<'_> {
+    async fn poll(&mut self) -> Event {
+        if !self.inited {
+            self.init();
+            self.inited = true;
+        }
+        self.inner.poll().await
+    }
+
+    fn endpoint_set_stalled(&mut self, ep_addr: EndpointAddress, stalled: bool) {
+        self.inner.endpoint_set_stalled(ep_addr, stalled);
+    }
+
+    fn endpoint_is_stalled(&mut self, ep_addr: EndpointAddress) -> bool {
+        self.inner.endpoint_is_stalled(ep_addr)
+    }
+
+    fn endpoint_set_enabled(&mut self, ep_addr: EndpointAddress, enabled: bool) {
+        self.inner.endpoint_set_enabled(ep_addr, enabled);
+    }
+
+    async fn enable(&mut self) {
+        self.inner.enable().await;
+    }
+
+    async fn disable(&mut self) {
+        self.inner.disable().await;
+    }
+
+    async fn remote_wakeup(&mut self) -> Result<(), Unsupported> {
+        self.inner.remote_wakeup().await
+    }
+}

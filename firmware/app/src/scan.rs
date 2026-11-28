@@ -1,0 +1,298 @@
+//! Analog scan: 10 mux outputs on ADC1-3, DMA into RAM, mux selects on PE7-PE9.
+//!
+//! Per select step: one BSRR write sets the three select lines, a cycle-counted wait lets the mux output settle
+//! (`timing::MUX_SETTLE_NS`), then ADC1, ADC2 and ADC3 each convert their sequence (scan mode, 15-cycle sampling at
+//! 27 MHz) and their DMA2 streams append the results to one buffer per ADC. After 8 steps the buffers hold a full
+//! scan in the layout `steno_common::scan` expects. Scans are started every 125 us by the app's ticker (embassy
+//! time driver on a hardware timer); PE10 is high while a scan runs, for a scope.
+//!
+//! Every pin and channel comes from the generated key table; nothing here names a key or a pin by hand except the
+//! DMA stream mapping, which is fixed by the chip (RM0431 DMA2 request mapping, as listed in stm32-metapac 21's
+//! STM32F723 data: ADC1 = DMA2 stream 0/4 channel 0, ADC2 = stream 2/3 channel 1, ADC3 = stream 0/1 channel 2).
+//!
+//! Register access is direct (stm32-metapac via embassy_stm32::pac): embassy-stm32 0.6's ADC driver for this family
+//! has no multi-ADC, mux-stepped DMA scan. The D-cache stays off (embassy does not enable it), so DMA buffers need
+//! no cache maintenance. UNVERIFIED on hardware: all of it, including the settle time and the real scan duration.
+
+use core::ptr::{addr_of, addr_of_mut};
+
+use embassy_stm32::pac;
+use pac::adc::vals::{Align, Dds, Eocs, Res, SampleTime};
+use pac::adccommon::vals::Adcpre;
+use pac::dma::vals::{Dir, Pl, Size};
+use pac::gpio::vals::{Moder, Ospeedr, Ot};
+use steno_common::clocks::{ADC_DIV, SYSCLK_HZ};
+use steno_common::keytable::{ADC_SEQ, ADC_SEQ_LEN, MUX_INPUTS, SCAN_STEPS, SELECT_PINS};
+use steno_common::scan::{DMA_LEN, DmaBuffers, Grid, grid_from_dma};
+use steno_common::timing::{SAMPLE_CYCLES, settle_cycles};
+
+/// (DMA2 stream, request channel) for ADC1, ADC2, ADC3.
+const DMA_MAP: [(usize, u8); 3] = [(4, 0), (2, 1), (0, 2)];
+/// Scan strobe test pad (pcb/BUILD-REPORT.md: "scan strobe 40 PE10").
+const STROBE_PORT: u8 = b'E';
+const STROBE_PIN: u8 = 10;
+/// Give up on a step after this many polls (a full step is about 8 us = 1700 cycles).
+const STEP_TIMEOUT_SPINS: u32 = 20_000;
+
+const SETTLE_CYCLES: u32 = settle_cycles(SYSCLK_HZ);
+
+const _: () = assert!(
+    SAMPLE_CYCLES == 15,
+    "SampleTime below is hard-coded to CYCLES15"
+);
+const _: () = assert!(ADC_DIV == 4, "Adcpre below is hard-coded to DIV4");
+const _: () = {
+    let mut i = 0;
+    while i < 3 {
+        assert!(SELECT_PINS[i].port == SELECT_PINS[0].port);
+        i += 1;
+    }
+};
+
+static mut DMA_BUF: DmaBuffers = [[0; DMA_LEN]; 3];
+
+#[derive(Debug, Clone, Copy)]
+pub struct ScanTimeout;
+
+fn gpio(port: u8) -> pac::gpio::Gpio {
+    match port {
+        b'A' => pac::GPIOA,
+        b'B' => pac::GPIOB,
+        b'C' => pac::GPIOC,
+        b'D' => pac::GPIOD,
+        b'E' => pac::GPIOE,
+        _ => panic!("GPIO port not on LQFP100"),
+    }
+}
+
+const fn adc(i: usize) -> pac::adc::Adc {
+    [pac::ADC1, pac::ADC2, pac::ADC3][i]
+}
+
+pub struct Scanner {
+    select_set: [u32; SCAN_STEPS],
+}
+
+impl Scanner {
+    /// Takes the peripherals it drives so nothing else can claim them.
+    pub fn new(
+        _adc1: embassy_stm32::Peri<'static, embassy_stm32::peripherals::ADC1>,
+        _adc2: embassy_stm32::Peri<'static, embassy_stm32::peripherals::ADC2>,
+        _adc3: embassy_stm32::Peri<'static, embassy_stm32::peripherals::ADC3>,
+        _dma2: embassy_stm32::Peri<'static, embassy_stm32::peripherals::DMA2>,
+    ) -> Self {
+        // BSRR word per step: set the bits that are 1, reset the ones that are 0.
+        let mut select_set = [0u32; SCAN_STEPS];
+        for (step, w) in select_set.iter_mut().enumerate() {
+            for (bit, p) in SELECT_PINS.iter().enumerate() {
+                *w |= if step & (1 << bit) != 0 {
+                    1 << p.pin
+                } else {
+                    1 << (p.pin + 16)
+                };
+            }
+        }
+        let s = Self { select_set };
+        s.init_pins();
+        s.init_adcs();
+        s.init_dma();
+        s
+    }
+
+    fn init_pins(&self) {
+        let rcc = pac::RCC;
+        let mut ports = 1u32 << (STROBE_PORT - b'A');
+        for i in &MUX_INPUTS {
+            ports |= 1 << i.pin.port_index();
+        }
+        for p in &SELECT_PINS {
+            ports |= 1 << p.port_index();
+        }
+        rcc.ahb1enr().modify(|w| w.0 |= ports);
+        cortex_m::asm::dsb();
+        for i in &MUX_INPUTS {
+            gpio(i.pin.port)
+                .moder()
+                .modify(|w| w.set_moder(i.pin.pin as usize, Moder::ANALOG));
+        }
+        for p in SELECT_PINS
+            .iter()
+            .map(|p| (p.port, p.pin))
+            .chain([(STROBE_PORT, STROBE_PIN)])
+        {
+            let g = gpio(p.0);
+            g.bsrr().write(|w| w.set_br(p.1 as usize, true));
+            g.otyper().modify(|w| w.set_ot(p.1 as usize, Ot::PUSH_PULL));
+            g.ospeedr()
+                .modify(|w| w.set_ospeedr(p.1 as usize, Ospeedr::HIGH_SPEED));
+            g.moder()
+                .modify(|w| w.set_moder(p.1 as usize, Moder::OUTPUT));
+        }
+    }
+
+    fn init_adcs(&self) {
+        let rcc = pac::RCC;
+        rcc.apb2enr().modify(|w| {
+            w.set_adc1en(true);
+            w.set_adc2en(true);
+            w.set_adc3en(true);
+        });
+        cortex_m::asm::dsb();
+        pac::ADC123_COMMON
+            .ccr()
+            .modify(|w| w.set_adcpre(Adcpre::DIV4));
+        for n in 0..3 {
+            let len = ADC_SEQ_LEN[n];
+            if len == 0 {
+                continue;
+            }
+            let a = adc(n);
+            a.cr2().write(|w| w.set_adon(false));
+            a.cr1().write(|w| {
+                w.set_scan(true);
+                w.set_res(Res::BITS12);
+            });
+            for pos in 0..len {
+                let ch = MUX_INPUTS[ADC_SEQ[n][pos] as usize].channel as usize;
+                if ch < 10 {
+                    a.smpr2().modify(|w| w.set_smp(ch, SampleTime::CYCLES15));
+                } else {
+                    a.smpr1()
+                        .modify(|w| w.set_smp(ch - 10, SampleTime::CYCLES15));
+                }
+                match pos {
+                    0..=5 => a.sqr3().modify(|w| w.set_sq(pos, ch as u8)),
+                    6..=11 => a.sqr2().modify(|w| w.set_sq(pos - 6, ch as u8)),
+                    _ => a.sqr1().modify(|w| w.set_sq(pos - 12, ch as u8)),
+                }
+            }
+            a.sqr1().modify(|w| w.set_l(len as u8 - 1));
+            a.cr2().write(|w| {
+                w.set_dma(true);
+                w.set_dds(Dds::CONTINUOUS);
+                w.set_eocs(Eocs::EACH_SEQUENCE);
+                w.set_align(Align::RIGHT);
+                w.set_cont(false);
+                w.set_adon(true);
+            });
+        }
+        steno_board::delay_us(5, SYSCLK_HZ); // ADC stabilisation (tSTAB)
+    }
+
+    fn init_dma(&self) {
+        pac::RCC.ahb1enr().modify(|w| w.set_dma2en(true));
+        cortex_m::asm::dsb();
+        let dma = pac::DMA2;
+        for n in 0..3 {
+            let len = ADC_SEQ_LEN[n];
+            if len == 0 {
+                continue;
+            }
+            let (stream, chsel) = DMA_MAP[n];
+            let st = dma.st(stream);
+            st.cr().modify(|w| w.set_en(false));
+            while st.cr().read().en() {}
+            clear_flags(stream);
+            st.par().write_value(adc(n).dr().as_ptr() as u32);
+            // SAFETY: DMA_BUF is only written by DMA and read by `scan` after the transfers it waits for.
+            st.m0ar()
+                .write_value(unsafe { addr_of_mut!(DMA_BUF[n]) } as u32);
+            st.ndtr().write(|w| w.set_ndt((len * SCAN_STEPS) as u16));
+            st.cr().write(|w| {
+                w.set_chsel(chsel);
+                w.set_dir(Dir::PERIPHERAL_TO_MEMORY);
+                w.set_minc(true);
+                w.set_psize(Size::BITS16);
+                w.set_msize(Size::BITS16);
+                w.set_circ(true);
+                w.set_pl(Pl::VERY_HIGH);
+            });
+            st.cr().modify(|w| w.set_en(true));
+        }
+    }
+
+    /// Restarts ADCs and DMA after a timeout (overrun or a missed conversion would misalign the buffers).
+    #[allow(clippy::needless_pass_by_ref_mut)] // &mut: exclusive use of the ADCs and DMA streams
+    pub fn recover(&mut self) {
+        for n in 0..3 {
+            let a = adc(n);
+            a.cr2().modify(|w| w.set_adon(false));
+            a.sr().write(|w| w.0 = 0);
+        }
+        self.init_adcs();
+        self.init_dma();
+    }
+
+    /// Runs one full scan (busy, about `timing::full_scan_ns`) and stores it as a [mux][channel] grid.
+    #[allow(clippy::needless_pass_by_ref_mut)] // &mut: exclusive use of the ADCs and DMA streams
+    pub fn scan(&mut self, grid: &mut Grid) -> Result<(), ScanTimeout> {
+        let sel = gpio(SELECT_PINS[0].port);
+        let strobe = gpio(STROBE_PORT);
+        strobe.bsrr().write(|w| w.set_bs(STROBE_PIN as usize, true));
+        let mut result = Ok(());
+        for (step, &select) in self.select_set.iter().enumerate() {
+            sel.bsrr().write_value(pac::gpio::regs::Bsrr(select));
+            cortex_m::asm::delay(SETTLE_CYCLES);
+            for (n, &len) in ADC_SEQ_LEN.iter().enumerate() {
+                if len != 0 {
+                    adc(n).cr2().modify(|w| w.set_swstart(true));
+                }
+            }
+            result = wait_step(step);
+            if result.is_err() {
+                break;
+            }
+        }
+        for (n, &len) in ADC_SEQ_LEN.iter().enumerate() {
+            if len != 0 {
+                clear_flags(DMA_MAP[n].0);
+            }
+        }
+        strobe.bsrr().write(|w| w.set_br(STROBE_PIN as usize, true));
+        result?;
+        // SAFETY: every stream finished its transfers for this scan; nothing writes the buffers until the next
+        // SWSTART, which only this (exclusively borrowed) scanner issues.
+        *grid = grid_from_dma(unsafe { &*addr_of!(DMA_BUF) });
+        Ok(())
+    }
+}
+
+/// Waits until every ADC's DMA stream has moved this step's conversions.
+fn wait_step(step: usize) -> Result<(), ScanTimeout> {
+    let dma = pac::DMA2;
+    for (n, &len) in ADC_SEQ_LEN.iter().enumerate() {
+        if len == 0 {
+            continue;
+        }
+        let (stream, _) = DMA_MAP[n];
+        let total = (len * SCAN_STEPS) as u16;
+        let mut spins = 0;
+        loop {
+            // In circular mode NDTR reloads after the last transfer, so the last step waits for transfer-complete.
+            let done = if step + 1 == SCAN_STEPS {
+                dma.isr(stream / 4).read().tcif(stream % 4)
+            } else {
+                dma.st(stream).ndtr().read().ndt() == total - ((step + 1) * len) as u16
+            };
+            if done {
+                break;
+            }
+            spins += 1;
+            if spins > STEP_TIMEOUT_SPINS {
+                return Err(ScanTimeout);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn clear_flags(stream: usize) {
+    pac::DMA2.ifcr(stream / 4).write(|w| {
+        let i = stream % 4;
+        w.set_tcif(i, true);
+        w.set_htif(i, true);
+        w.set_teif(i, true);
+        w.set_dmeif(i, true);
+        w.set_feif(i, true);
+    });
+}

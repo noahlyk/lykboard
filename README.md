@@ -70,7 +70,7 @@ Everything here is hand-soldered; nothing is factory-assembled. The electronics 
 - PCB: 256.8 x 145.6 mm (19.29 mm pitch, 3.0 mm rim, 13.74 mm back strip), outline follows the key silhouette on the front and sides (square back edge), 2 layers, 1.2 mm, black mask, all parts on the bottom, USB-C centred on the back edge. **Fully routed on 2 layers** (DRC 0 unconnected, 0 shorts; ERC 0; USB pair 90 ohm calculated, not guaranteed by the fab). An independent review is in progress. See `pcb/HANDOFF.md`.
 - MCU: STM32F723VET6 for Rust firmware (embassy), chosen over the AT32F405 in `pcb/BUILD-REPORT.md`. Plan: a small Rust DFU bootloader, one-command flashing with `dfu-util`, hold a key at power-up to enter it, and per-key calibration stored in a reserved flash page and set with a HID tool. See `firmware/rust-feasibility.md`.
 - Unverified: the switch footprint, the Hall sensor's range against the Jade's magnet (the SC4702SO may clip at bottom-out), USB high-speed on the F723, and the regulator's heat. A sample order, the discovery board and a bench test would settle them. Nothing is ordered.
-- Firmware: nothing written yet.
+- Firmware: Rust workspace in `firmware/` (app, DFU bootloader, calibration CLI); builds and passes its host tests, never run on hardware. See `firmware/README.md`.
 
 ## License
 

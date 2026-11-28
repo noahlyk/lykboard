@@ -1,0 +1,160 @@
+//! Per-key actuation with rapid trigger.
+//!
+//! Input is the calibrated travel `distance` (0 = rest, `TRAVEL_FULL` = bottom-out). Without rapid trigger a key
+//! presses at `actuation` and releases at `actuation - release_hysteresis`. With rapid trigger, once a key has
+//! crossed `actuation` it is in the rapid trigger zone: it releases as soon as it rises `rt_release_sensitivity`
+//! above its deepest point and presses again as soon as it goes `rt_press_sensitivity` below its highest point,
+//! anywhere in the zone. The zone ends when the key comes back above the reset point (`actuation -
+//! release_hysteresis`, or the top dead zone with `continuous`), and the next press needs `actuation` again.
+//! Thresholds apply after the dead zones are stretched out (`RtConfig::scale`). Noise smaller than both
+//! sensitivities and the hysteresis, times the usable fraction of travel, cannot produce an edge: no chatter.
+
+use crate::settings::TRAVEL_FULL;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RtConfig {
+    pub actuation: u16,
+    pub release_hysteresis: u16,
+    pub rapid_trigger: bool,
+    pub rt_press_sensitivity: u16,
+    pub rt_release_sensitivity: u16,
+    /// Stay in the rapid trigger zone until the key is fully up (top dead zone), not just above the actuation point.
+    pub continuous: bool,
+    /// Distances at or below this read as 0 (key at rest); thresholds are measured from here.
+    pub top_deadzone: u16,
+    /// Distances at or above `TRAVEL_FULL - bottom_deadzone` read as `TRAVEL_FULL` (bottomed out).
+    pub bottom_deadzone: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    Press,
+    Release,
+}
+
+impl RtConfig {
+    /// Checks the settings make sense; used in a const assertion on `settings::RT`.
+    pub const fn validate(&self) -> Result<(), &'static str> {
+        if self.release_hysteresis == 0
+            || self.rt_press_sensitivity == 0
+            || self.rt_release_sensitivity == 0
+        {
+            return Err("hysteresis and sensitivities must be non-zero");
+        }
+        if self.top_deadzone + self.bottom_deadzone >= TRAVEL_FULL {
+            return Err("dead zones overlap");
+        }
+        if self.actuation >= TRAVEL_FULL - self.bottom_deadzone {
+            return Err("actuation point inside the bottom dead zone");
+        }
+        if self.release_hysteresis >= self.actuation
+            || self.actuation - self.release_hysteresis <= self.top_deadzone
+        {
+            return Err("release point must lie below actuation and above the top dead zone");
+        }
+        Ok(())
+    }
+
+    /// Applies the dead zones: the travel between them is stretched to 0..=`TRAVEL_FULL`. Stretching instead of
+    /// clipping keeps the mapping continuous, so noise near a dead-zone edge cannot jump by the dead zone's width
+    /// (a clipped bottom dead zone turns 40 units of noise at its edge into a release and re-press).
+    pub const fn scale(&self, distance: u16) -> u16 {
+        let usable = (TRAVEL_FULL - self.top_deadzone - self.bottom_deadzone) as u32;
+        if distance <= self.top_deadzone {
+            0
+        } else if distance >= TRAVEL_FULL - self.bottom_deadzone {
+            TRAVEL_FULL
+        } else {
+            ((distance - self.top_deadzone) as u32 * TRAVEL_FULL as u32 / usable) as u16
+        }
+    }
+
+    /// At or below this distance (after scaling) a key without rapid trigger releases and a key leaves the zone.
+    pub const fn reset_point(&self) -> u16 {
+        if self.rapid_trigger && self.continuous {
+            0
+        } else {
+            self.actuation - self.release_hysteresis
+        }
+    }
+}
+
+/// State of one key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KeyState {
+    pressed: bool,
+    in_zone: bool,
+    /// Deepest point while pressed, highest point while released inside the zone.
+    extreme: u16,
+}
+
+impl KeyState {
+    pub const fn new() -> Self {
+        Self {
+            pressed: false,
+            in_zone: false,
+            extreme: 0,
+        }
+    }
+
+    pub const fn pressed(&self) -> bool {
+        self.pressed
+    }
+
+    /// Feeds one sample; returns the edge it caused, if any.
+    pub const fn update(&mut self, cfg: &RtConfig, distance: u16) -> Option<Edge> {
+        let d = cfg.scale(distance);
+        if !cfg.rapid_trigger {
+            if !self.pressed && d >= cfg.actuation {
+                self.pressed = true;
+                return Some(Edge::Press);
+            }
+            if self.pressed && d <= cfg.reset_point() {
+                self.pressed = false;
+                return Some(Edge::Release);
+            }
+            return None;
+        }
+
+        if !self.in_zone {
+            if d >= cfg.actuation {
+                self.in_zone = true;
+                self.pressed = true;
+                self.extreme = d;
+                return Some(Edge::Press);
+            }
+            return None;
+        }
+
+        if d <= cfg.reset_point() {
+            self.in_zone = false;
+            if self.pressed {
+                self.pressed = false;
+                return Some(Edge::Release);
+            }
+            return None;
+        }
+
+        if self.pressed {
+            if d > self.extreme {
+                self.extreme = d;
+            } else if self.extreme - d >= cfg.rt_release_sensitivity {
+                self.pressed = false;
+                self.extreme = d;
+                return Some(Edge::Release);
+            }
+        } else if d < self.extreme {
+            self.extreme = d;
+        } else if d - self.extreme >= cfg.rt_press_sensitivity {
+            self.pressed = true;
+            self.extreme = d;
+            return Some(Edge::Press);
+        }
+        None
+    }
+}
+
+const _: () = assert!(
+    crate::settings::RT.validate().is_ok(),
+    "settings::RT is invalid"
+);

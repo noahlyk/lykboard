@@ -1,0 +1,144 @@
+//! Flash map, linker scripts and the bootloader's write guard.
+
+// Same pedantic opt-outs as common/src/lib.rs.
+#![allow(
+    clippy::cast_lossless,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::doc_markdown,
+    clippy::float_cmp,
+    clippy::items_after_statements,
+    clippy::many_single_char_names,
+    clippy::map_unwrap_or,
+    clippy::match_same_arms,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::needless_pass_by_value,
+    clippy::redundant_closure_for_method_calls,
+    clippy::similar_names,
+    clippy::too_many_lines,
+    clippy::uninlined_format_args,
+    clippy::unused_self
+)]
+mod util;
+
+use steno_common::calib::PAGE_BYTES;
+use steno_common::flash_layout::*;
+
+/// (origin, length) of a MEMORY region in a memory.x.
+fn region(memory_x: &str, name: &str) -> (u32, u32) {
+    let line = memory_x
+        .lines()
+        .find(|l| l.trim_start().starts_with(name) && l.contains("ORIGIN"))
+        .unwrap_or_else(|| panic!("no {name} region"));
+    let num = |key: &str| {
+        let v = line
+            .split(key)
+            .nth(1)
+            .unwrap()
+            .trim_start_matches([' ', '='])
+            .split([',', ' '])
+            .next()
+            .unwrap();
+        v.strip_prefix("0x").map_or_else(
+            || v.parse().unwrap(),
+            |h| u32::from_str_radix(h, 16).unwrap(),
+        )
+    };
+    (num("ORIGIN"), num("LENGTH"))
+}
+
+#[test]
+fn sectors_cover_512k_without_gaps() {
+    let mut addr = FLASH_BASE;
+    for (start, size) in SECTORS {
+        assert_eq!(start, addr);
+        addr += size;
+    }
+    assert_eq!(addr, FLASH_BASE + FLASH_SIZE);
+}
+
+#[test]
+fn regions() {
+    assert_eq!(BOOTLOADER.size(), 48 * 1024);
+    assert_eq!(CALIBRATION.size(), 16 * 1024);
+    assert_eq!(APP.size(), 448 * 1024);
+    assert_eq!(sector_of(CALIBRATION.start), Some(3));
+    assert_eq!(
+        sector_of(CALIBRATION.end - 1),
+        Some(3),
+        "calibration is exactly one sector"
+    );
+    assert!(PAGE_BYTES as u32 <= CALIBRATION.size());
+    assert_eq!(sector_of(APP.start), Some(4));
+    assert_eq!(sector_of(0x0808_0000), None);
+}
+
+#[test]
+fn app_linker_script_matches() {
+    let x = util::read(util::firmware_file("app/memory.x"));
+    assert_eq!(region(&x, "FLASH"), (APP.start, APP.size()));
+    assert_eq!(
+        region(&x, "RAM"),
+        (RAM_START, BOOT_REQUEST_ADDR - RAM_START)
+    );
+}
+
+#[test]
+fn bootloader_linker_script_matches() {
+    let x = util::read(util::firmware_file("bootloader/memory.x"));
+    assert_eq!(region(&x, "FLASH"), (BOOTLOADER.start, BOOTLOADER.size()));
+    assert_eq!(
+        region(&x, "RAM"),
+        (RAM_START, BOOT_REQUEST_ADDR - RAM_START)
+    );
+}
+
+#[test]
+fn dfu_can_never_touch_bootloader_or_calibration() {
+    assert!(dfu_write_allowed(APP.start, 16));
+    assert!(dfu_write_allowed(APP.start, APP.size()));
+    assert!(dfu_write_allowed(APP.end - 16, 16));
+    assert!(
+        !dfu_write_allowed(APP.end - 16, 17),
+        "past the end of flash"
+    );
+    assert!(!dfu_write_allowed(APP.start - 16, 16), "calibration sector");
+    assert!(
+        !dfu_write_allowed(APP.start - 1, 2),
+        "straddles calibration and app"
+    );
+    assert!(!dfu_write_allowed(BOOTLOADER.start, 16));
+    assert!(!dfu_write_allowed(CALIBRATION.start, 16));
+    assert!(!dfu_write_allowed(APP.start, 0));
+    assert!(!dfu_write_allowed(u32::MAX - 4, 16), "no overflow");
+    for addr in (FLASH_BASE..APP.start).step_by(1024) {
+        assert!(!dfu_write_allowed(addr, 1024));
+    }
+}
+
+#[test]
+fn vector_table_check() {
+    assert!(app_vectors_valid(BOOT_REQUEST_ADDR, APP.start + 0x199));
+    assert!(app_vectors_valid(RAM_START + 0x1000, APP.start + 0x401));
+    assert!(!app_vectors_valid(0xFFFF_FFFF, 0xFFFF_FFFF), "erased flash");
+    assert!(
+        !app_vectors_valid(BOOT_REQUEST_ADDR + 4, APP.start + 0x199),
+        "stack over the boot request word"
+    );
+    assert!(
+        !app_vectors_valid(BOOT_REQUEST_ADDR, APP.start + 0x198),
+        "not Thumb"
+    );
+    assert!(
+        !app_vectors_valid(BOOT_REQUEST_ADDR, BOOTLOADER.start + 0x101),
+        "reset vector in the bootloader"
+    );
+    assert!(
+        !app_vectors_valid(RAM_START + 2, APP.start + 0x101),
+        "misaligned stack"
+    );
+}

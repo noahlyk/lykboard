@@ -11,3 +11,5 @@ fp-info-cache
 .venv/
 __pycache__/
 pcb/fab/
+# firmware build output
+firmware/target/

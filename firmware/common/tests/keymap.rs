@@ -1,0 +1,269 @@
+//! Keymap and Fn layer sanity against the locked layout, and NKRO report construction.
+
+// Same pedantic opt-outs as common/src/lib.rs.
+#![allow(
+    clippy::cast_lossless,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::doc_markdown,
+    clippy::float_cmp,
+    clippy::items_after_statements,
+    clippy::many_single_char_names,
+    clippy::map_unwrap_or,
+    clippy::match_same_arms,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::needless_pass_by_value,
+    clippy::redundant_closure_for_method_calls,
+    clippy::similar_names,
+    clippy::too_many_lines,
+    clippy::uninlined_format_args,
+    clippy::unused_self
+)]
+mod util;
+
+use steno_common::hid::{BootReport, NkroReport, key};
+use steno_common::keymap::*;
+use steno_common::keytable::*;
+
+#[test]
+fn every_binding_matches_the_layout_legends() {
+    for i in 0..NUM_KEYS {
+        let (base_legend, fn_legend) = KEY_LEGENDS[i];
+        assert_eq!(
+            legend(BASE[i]),
+            base_legend,
+            "base legend of {}",
+            KEY_IDS[i]
+        );
+        match FN_LAYER[i] {
+            Some(a) => assert_eq!(legend(a), fn_legend, "Fn legend of {}", KEY_IDS[i]),
+            // The layout prints "Fn" on the Fn key in the Fn view; it has no Fn-layer binding of its own.
+            None if BASE[i] == Action::Fn => assert_eq!(fn_legend, "Fn"),
+            None => assert_eq!(
+                fn_legend, "",
+                "{} has an Fn legend but no Fn binding",
+                KEY_IDS[i]
+            ),
+        }
+    }
+}
+
+#[test]
+fn legends_also_match_the_layout_page_source() {
+    // layout.json is generated from layout/layout.html; check a few Fn bindings straight in the HTML too, so a
+    // stale layout.json cannot hide a change on the page.
+    let html = util::read(util::repo_file("layout/layout.html"));
+    for needle in [
+        "[7,'H','','\\u2190']",
+        "[10,'L','','\\u2192']",
+        "[6,'B','','Boot']",
+        "[13,'\\\\','|','Lock']",
+        "[2,'1','!','F13']",
+        "[13,'=','+','F24']",
+        "[7,'Y','','Home']",
+        "[11,'P','','Ins']",
+    ] {
+        assert!(
+            html.contains(needle),
+            "layout.html no longer contains {needle}"
+        );
+    }
+    assert!(html.contains("var LP = ['Ctrl','Super','Alt'], RP = ['Ctrl','Fn','Alt'];"));
+}
+
+#[test]
+fn no_duplicate_base_bindings() {
+    for i in 0..NUM_KEYS {
+        for j in 0..i {
+            assert_ne!(
+                BASE[i], BASE[j],
+                "{} and {} do the same thing",
+                KEY_IDS[i], KEY_IDS[j]
+            );
+        }
+    }
+}
+
+#[test]
+fn fn_layer_only_holds_things_with_no_other_key() {
+    for i in 0..NUM_KEYS {
+        if let Some(a) = FN_LAYER[i] {
+            assert!(
+                !BASE.contains(&a),
+                "Fn+{} duplicates a base key ({:?})",
+                KEY_IDS[i],
+                a
+            );
+            assert_ne!(a, Action::Fn, "Fn layer cannot hold Fn");
+            assert!(
+                !FN_LAYER[..i].contains(&Some(a)),
+                "Fn layer binds {:?} twice",
+                a
+            );
+        }
+    }
+}
+
+#[test]
+fn exactly_one_fn_key_and_one_bootloader_key() {
+    let fns: Vec<_> = (0..NUM_KEYS).filter(|&i| BASE[i] == Action::Fn).collect();
+    assert_eq!(fns.len(), 1);
+    assert_eq!(KEY_IDS[fns[0]], "R6C11");
+    assert_eq!(
+        FN_LAYER[fns[0]], None,
+        "Fn is a plain key with no layer binding (no tap function)"
+    );
+    let boots: Vec<_> = (0..NUM_KEYS)
+        .filter(|&i| FN_LAYER[i] == Some(Action::Bootloader))
+        .collect();
+    assert_eq!(
+        boots.iter().map(|&i| KEY_IDS[i]).collect::<Vec<_>>(),
+        ["R5C6"]
+    );
+    assert!(!BASE.contains(&Action::Bootloader));
+}
+
+#[test]
+fn fn_layer_size_and_arrows() {
+    let n = FN_LAYER.iter().filter(|a| a.is_some()).count();
+    // 12 media/system + 12 F13-F24 + Home/End/Ins + 4 arrows + Lock + Boot + NumLk + 4 launch keys
+    assert_eq!(n, 12 + 12 + 3 + 4 + 1 + 1 + 1 + 4);
+    let arrows = [
+        ("R4C7", key::LEFT),
+        ("R4C8", key::DOWN),
+        ("R4C9", key::UP),
+        ("R4C10", key::RIGHT),
+    ];
+    for (id, usage) in arrows {
+        assert_eq!(FN_LAYER[key_index(id).unwrap()], Some(Action::Key(usage)));
+    }
+}
+
+#[test]
+fn transparent_fn_layer() {
+    let a = key_index("R4C2").unwrap();
+    assert_eq!(resolve(a, true), Action::Key(key::A));
+    let h = key_index("R4C7").unwrap();
+    assert_eq!(resolve(h, false), Action::Key(key::H));
+    assert_eq!(resolve(h, true), Action::Key(key::LEFT));
+    let lshift = key_index("R5C1").unwrap();
+    assert_eq!(
+        resolve(lshift, true),
+        Action::Key(key::LSHIFT),
+        "modifiers work under Fn"
+    );
+}
+
+#[test]
+fn action_latched_at_press() {
+    let f = key_index("R6C11").unwrap();
+    let h = key_index("R4C7").unwrap();
+    let mut kb = Keyboard::new();
+    kb.press(f);
+    kb.press(h);
+    assert!(kb.reports().keyboard.contains(key::LEFT));
+    kb.release(f); // Fn up first: H must keep sending Left until it is released
+    let r = kb.reports().keyboard;
+    assert!(r.contains(key::LEFT) && !r.contains(key::H));
+    kb.release(h);
+    assert_eq!(kb.reports().keyboard, NkroReport::default());
+    // and the other way round: H first, then Fn, stays H
+    kb.press(h);
+    kb.press(f);
+    assert!(kb.reports().keyboard.contains(key::H));
+}
+
+#[test]
+fn shift_ctrl_on_top_of_fn_arrows() {
+    let ids = ["R6C11", "R5C1", "R6C1", "R4C10"];
+    let mut kb = Keyboard::new();
+    for id in ids {
+        kb.press(key_index(id).unwrap());
+    }
+    let r = kb.reports().keyboard;
+    assert!(r.contains(key::RIGHT) && r.contains(key::LSHIFT) && r.contains(key::LCTRL));
+    assert!(!r.contains(key::L));
+}
+
+#[test]
+fn all_76_keys_at_once_nkro() {
+    let mut kb = Keyboard::new();
+    for i in 0..NUM_KEYS {
+        kb.press(i);
+    }
+    let r = kb.reports().keyboard;
+    let mut expected = 0;
+    for a in BASE {
+        if let Action::Key(u) = a {
+            assert!(r.contains(u), "usage {u:#x} missing");
+            expected += 1;
+        }
+    }
+    assert_eq!(
+        expected,
+        NUM_KEYS - 1,
+        "every key but Fn sends a keyboard usage"
+    );
+    assert_eq!(r.usages().count(), expected);
+    assert_eq!(
+        r.modifiers(),
+        0b0111_1111,
+        "both Ctrl, Shift and Alt, left Super, no right Super"
+    );
+    // the boot report cannot carry 69 keys: ErrorRollOver, modifiers intact
+    let b = r.to_boot();
+    assert_eq!(b.0[0], r.modifiers());
+    assert_eq!(&b.0[2..], &[key::ERROR_ROLLOVER; 6]);
+}
+
+#[test]
+fn press_order_does_not_matter_for_the_report() {
+    let mut rng = util::Rng::new(7);
+    for _ in 0..200 {
+        let mut keys: Vec<usize> = (0..NUM_KEYS).filter(|_| rng.bool()).collect();
+        let mut a = Keyboard::new();
+        for &k in &keys {
+            a.press(k);
+        }
+        keys.reverse();
+        let mut b = Keyboard::new();
+        // Fn changes what later keys latch, so compare only when Fn is not among them.
+        if keys.contains(&key_index("R6C11").unwrap()) {
+            continue;
+        }
+        for &k in &keys {
+            b.press(k);
+        }
+        assert_eq!(a.reports(), b.reports());
+    }
+}
+
+#[test]
+fn consumer_and_bootloader_reports() {
+    let f = key_index("R6C11").unwrap();
+    let mut kb = Keyboard::new();
+    kb.press(f);
+    kb.press(key_index("R1C2").unwrap()); // Fn+F1 = Mute
+    let r = kb.reports();
+    assert_eq!(r.consumer.usage(), steno_common::hid::consumer::MUTE);
+    assert_eq!(r.keyboard.usages().count(), 0, "Fn itself sends nothing");
+    assert!(!r.bootloader);
+    kb.press(key_index("R5C6").unwrap()); // Fn+B
+    assert!(kb.reports().bootloader);
+    kb.release_all();
+    assert_eq!(kb.reports(), Reports::default());
+}
+
+#[test]
+fn six_keys_fit_the_boot_report() {
+    let mut kb = Keyboard::new();
+    for id in ["R4C2", "R4C3", "R4C4", "R4C5", "R4C6", "R5C1"] {
+        kb.press(key_index(id).unwrap());
+    }
+    let b: BootReport = kb.reports().keyboard.to_boot();
+    assert_eq!(b.0, [0x02, 0, key::A, key::D, key::F, key::G, key::S, 0]);
+}

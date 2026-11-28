@@ -1,0 +1,28 @@
+[package]
+name = "steno-app"
+description = "steno-board keyboard firmware (STM32F723VE, embassy): analog scan, rapid trigger, NKRO over USB HS"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "steno-app"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+steno-common = { workspace = true }
+steno-board = { workspace = true }
+embassy-stm32 = { workspace = true }
+embassy-executor = { workspace = true }
+embassy-time = { workspace = true }
+embassy-sync = { workspace = true }
+embassy-futures = { workspace = true }
+embassy-usb = { workspace = true }
+cortex-m = { workspace = true }
+cortex-m-rt = { workspace = true }
+critical-section = { workspace = true }
+panic-halt = { workspace = true }
+static_cell = { workspace = true }

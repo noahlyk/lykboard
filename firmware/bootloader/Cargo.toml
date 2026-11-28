@@ -1,0 +1,26 @@
+[package]
+name = "steno-bootloader"
+description = "steno-board direct-write USB DFU bootloader (STM32F723VE, USB HS)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "steno-bootloader"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+steno-common = { workspace = true }
+steno-board = { workspace = true }
+embassy-stm32 = { workspace = true }
+embassy-executor = { workspace = true }
+embassy-time = { workspace = true }
+embassy-usb = { workspace = true }
+cortex-m = { workspace = true }
+cortex-m-rt = { workspace = true }
+critical-section = { workspace = true }
+panic-halt = { workspace = true }
+static_cell = { workspace = true }

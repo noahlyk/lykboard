@@ -1,0 +1,7 @@
+# udev rules for the steno-board: lets the logged-in user use the calibration tool (hidraw) and dfu-util without
+# root. Install (needs root, not done by any script here):
+#   sudo cp firmware/tools/50-steno-board.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
+# 1209:0001 = app (keyboard + vendor HID + DFU runtime), 1209:0002 = DFU bootloader (pid.codes test IDs).
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="0001", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="0001", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="0002", TAG+="uaccess"

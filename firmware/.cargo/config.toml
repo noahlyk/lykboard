@@ -1,0 +1,15 @@
+[build]
+# All build output, host and target, goes to firmware/target (ignored by git).
+target-dir = "target"
+
+[target.thumbv7em-none-eabihf]
+# `cargo fw-flash` (and plain `cargo run --target thumbv7em-none-eabihf`) hands the ELF to the DFU runner.
+runner = "tools/flash.sh"
+# Linker scripts (link.x, memory.x) are passed by app/build.rs and bootloader/build.rs.
+
+[alias]
+# Firmware for the board. The STM32F723 is a Cortex-M7 with a single-precision FPU.
+fw-build = "build --release --target thumbv7em-none-eabihf -p steno-app -p steno-bootloader"
+fw-clippy = "clippy --release --target thumbv7em-none-eabihf -p steno-board -p steno-app -p steno-bootloader -- -D warnings"
+# Build the app and flash it over USB DFU (detach the running app, then download). See tools/flash.sh.
+fw-flash = "run --release --target thumbv7em-none-eabihf -p steno-app"

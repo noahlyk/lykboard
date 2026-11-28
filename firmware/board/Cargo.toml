@@ -1,0 +1,15 @@
+[package]
+name = "steno-board"
+description = "STM32F723 support shared by the steno-board app and bootloader: clocks, USB HS PHY glue, boot key, boot request"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+steno-common = { workspace = true }
+embassy-stm32 = { workspace = true }
+embassy-usb-driver = { workspace = true }
+embassy-usb-synopsys-otg = { workspace = true }
+cortex-m = { workspace = true }
+critical-section = { workspace = true }
