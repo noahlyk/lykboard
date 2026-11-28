@@ -207,6 +207,14 @@ if len(res) == 2:
         return all(min(min(mm((q - a).EuclideanNorm()) for a in anchors) - 2.0, mm((q - esd).EuclideanNorm()) - 2.6) <= 0
                    for q in (t.GetStart(), t.GetEnd()))
     bo_bad = bo_n = 0
+    # transitions: a plane has an unavoidable clearance void around the pair's own vias and the connector / ESD / MCU pads
+    # (pin holes, antipads).  Sample points within TRANS mm of one are reported as info, not as a failure.
+    TRANS = 1.4
+    trans_pts = [v.GetPosition() for v in board.GetTracks() if v.Type() == pcbnew.PCB_VIA_T and v.GetNetname() in ("USB_DP", "USB_DM")]
+    for ref_ in ("J1", "U303", "U300"):
+        trans_pts += [pd.GetPosition() for pd in board.FindFootprintByReference(ref_).Pads()
+                      if pd.GetNetname() in ("USB_DP", "USB_DM", "VBUS_RAW", "CC1", "CC2", "GND", "SHIELD")]
+    near_n = 0
     for n in ("USB_DP", "USB_DM"):
         for s in res[n]["segs"]:
             if two:
@@ -218,6 +226,9 @@ if len(res) == 2:
                 p = pcbnew.VECTOR2I(int(s.GetStart().x + f * (s.GetEnd().x - s.GetStart().x)),
                                     int(s.GetStart().y + f * (s.GetEnd().y - s.GetStart().y)))
                 hit = any(z.HitTestFilledArea(ref, p) for z in zones)
+                if not hit and not two and any(mm((p - q).EuclideanNorm()) <= TRANS for q in trans_pts):
+                    near_n += 1
+                    continue
                 if two and breakout(s):
                     bo_n += 1; bo_bad += not hit
                     continue
@@ -226,6 +237,8 @@ if len(res) == 2:
                     bad += 1
     check(bad == 0, "reference plane: %d of %d sample points over filled GND on the %s"
           % (nseg - bad, nseg, "other outer layer" if two else "adjacent inner layer"))
+    if near_n:
+        print("      (%d more sample points lie within %.1f mm of a via or pad of the pair: plane voids there, info only)" % (near_n, TRANS))
     if two:
         print("      breakout (USB-C pins + ESD, info): %d of %d sample points referenced" % (bo_n - bo_bad, bo_n))
     if two:

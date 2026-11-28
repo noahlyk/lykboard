@@ -89,8 +89,10 @@ def route(board, P, kxy, net, track, via, blocked):
     # ---- the long run on F.Cu: D- on the inner line (west), D+ on the outer (east)
     x_dm, x_dp = X_RUN - PITCH / 2, X_RUN + PITCH / 2
     y_dm, y_dp = Y_LEFT, Y_LEFT + PITCH
-    run("USB_DP", FCU, chamfer([(xv, e4[1]), (x_dp, e4[1]), (x_dp, y_dp), (X_VIA[0] + 2.0, y_dp)], 0.8), W)
-    dm_pts = chamfer([(xv, e6[1]), (x_dm, e6[1]), (x_dm, y_dm), (X_VIA[0] + 2.0, y_dm)], 0.8)
+    C_IN = 0.8
+    C_OUT = C_IN + PITCH * (2 - math.sqrt(2))            # the outer line of a coupled pair needs the larger 45-degree cut (constant gap)
+    run("USB_DP", FCU, chamfer([(xv, e4[1]), (x_dp, e4[1]), (x_dp, y_dp), (X_VIA[0] + 2.0, y_dp)], C_OUT), W)
+    dm_pts = chamfer([(xv, e6[1]), (x_dm, e6[1]), (x_dm, y_dm), (X_VIA[0] + 2.0, y_dm)], C_IN)
 
     def meander(pts, h, ys=(64.0, 70.0, 76.0), w=1.0):
         """insert one bump (west, height h, flat width w, 45-degree flanks) at each y in ys on the vertical run x = x_dm"""
@@ -121,13 +123,17 @@ def route(board, P, kxy, net, track, via, blocked):
     vdp = free_via(X_VIA[1], y_dp + 0.7, "USB_DP")
     dm_stub = [(X_VIA[0] + 2.0, y_dm), (X_VIA[0] + 0.7, y_dm), vdm]
     dp_stub = [(X_VIA[0] + 2.0, y_dp), (vdp[0] + 0.7, y_dp), vdp]
-    dm_neck = chamfer([vdm, (vdm[0] - 0.7, p56[1]), p56], 0.5)
-    dp_neck = chamfer([vdp, (vdp[0] - 0.7, p57[1]), p57], 0.5)
-    dp_total = lengths["USB_DP"] + plen(dp_stub) + plen(dp_neck)       # (D+'s F.Cu run is already drawn)
+    # B.Cu from the via to the pin: full width (0.27 mm, gap 0.15 mm = 90 ohm) except the last 2 mm at the 0.5 mm pins
+    y_a, y_b = p56[1], p56[1] + PITCH
+    dm_neck = chamfer([vdm, (vdm[0] - 0.7, y_a), (p56[0] + 1.9, y_a)], 0.5)
+    dp_neck = chamfer([vdp, (vdp[0] - 0.7, y_b), (p57[0] + 1.9, y_b)], 0.5)
+    dm_pin = [(p56[0] + 1.9, y_a), p56]
+    dp_pin = [(p57[0] + 1.9, y_b), (p57[0] + 1.0, p57[1]), p57]
+    dp_total = lengths["USB_DP"] + plen(dp_stub) + plen(dp_neck) + plen(dp_pin)       # (D+'s F.Cu run is already drawn)
     h = 0.0
     for _ in range(200):
         pts = meander(dm_pts, h) if h > 0 else dm_pts
-        dm_total = lengths["USB_DM"] + plen(pts) + plen(dm_stub) + plen(dm_neck)
+        dm_total = lengths["USB_DM"] + plen(pts) + plen(dm_stub) + plen(dm_neck) + plen(dm_pin)
         if abs(dp_total - dm_total) < 0.05:
             break
         h = max(0.0, h + 0.02 * (1 if dm_total < dp_total else -1))
@@ -136,7 +142,9 @@ def route(board, P, kxy, net, track, via, blocked):
     run("USB_DM", FCU, dm_stub, W)
     run("USB_DP", FCU, dp_stub, W)
     via("USB_DM", *vdm); via("USB_DP", *vdp)
-    run("USB_DM", BCU, dm_neck, NECK)
-    run("USB_DP", BCU, dp_neck, NECK)
+    run("USB_DM", BCU, dm_neck, W)
+    run("USB_DP", BCU, dp_neck, W)
+    run("USB_DM", BCU, dm_pin, NECK)
+    run("USB_DP", BCU, dp_pin, NECK)
     print("USB pair: D+ %.2f mm, D- %.2f mm (skew %.2f mm)" % (lengths["USB_DP"], lengths["USB_DM"],
                                                                   abs(lengths["USB_DP"] - lengths["USB_DM"])))

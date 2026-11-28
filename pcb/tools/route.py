@@ -27,6 +27,7 @@ ap.add_argument("--out", default=None, help="default: overwrite --in")
 ap.add_argument("--passes", type=int, default=4)
 ap.add_argument("--scripted-only", action="store_true")
 ap.add_argument("--resume", action="store_true", help="continue routing an already routed board (--in): only Freerouting + clean-up")
+ap.add_argument("--lock-existing", action="store_true", help="with --resume: Freerouting keeps every existing track and via fixed (a pre-routed stage)")
 ap.add_argument("--no-usb", action="store_true", help="skip the scripted USB pair")
 ap.add_argument("--work", default=os.path.expanduser("~/.cache/steno-fr"))
 args = ap.parse_args()
@@ -86,9 +87,10 @@ def via(netname, x, y, locked=True):
 for t in list([] if args.resume else board.GetTracks()):
     if not (t.Type() == pcbnew.PCB_VIA_T and t.GetNetname() == "GND"):
         board.Remove(t)
-for z in list(board.Zones()):
-    if z.GetIsRuleArea():
-        board.Remove(z)
+if not args.resume:                         # (removing items first makes pcbnew's Python layer return untyped objects)
+    for z in list(board.Zones()):
+        if z.GetIsRuleArea():
+            board.Remove(z)
 
 
 def blocked(shape, layers, clr, skip_net):
@@ -183,13 +185,16 @@ if not args.no_usb and not args.resume:
         if t.Type() == pcbnew.PCB_TRACE_T and t.GetLayer() == BCU and t.GetNetname() in ("USB_DP", "USB_DM"):
             t.TransformShapeToPolygon(ISL, BCU, mm(1.6), mm(0.01), pcbnew.ERROR_INSIDE)
     ISL.Simplify()
-    gz = pcbnew.ZONE(board)
-    gz.SetLayer(pcbnew.In2_Cu); gz.SetNet(net("GND")); gz.SetAssignedPriority(6)
-    gz.SetLocalClearance(mm(0.3)); gz.SetMinThickness(mm(0.2))
-    gz.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL)
-    gz.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_NEVER)
-    gz.Outline().Append(ISL)
-    board.Add(gz)
+    for i in range(ISL.OutlineCount()):                  # one zone per island piece (a multi-outline append keeps only one)
+        piece = pcbnew.SHAPE_POLY_SET()
+        piece.AddOutline(ISL.Outline(i))
+        gz = pcbnew.ZONE(board)
+        gz.SetLayer(pcbnew.In2_Cu); gz.SetNet(net("GND")); gz.SetAssignedPriority(6)
+        gz.SetLocalClearance(mm(0.3)); gz.SetMinThickness(mm(0.2))
+        gz.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL)
+        gz.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_NEVER)
+        gz.Outline().Append(piece)
+        board.Add(gz)
     # one GND via inside each island piece: nearest free spot to the piece's centre
     for i in range(ISL.OutlineCount()):
         o = ISL.Outline(i)
@@ -292,7 +297,7 @@ if args.scripted_only:
     sys.exit(0)
 routed = os.path.join(args.work, "routed.kicad_pcb")
 subprocess.run([sys.executable, os.path.join(HERE, "fr_roundtrip.py"), "--in", stage, "--out", routed,
-                "--passes", str(args.passes)] + (["--resume"] if args.resume else ["--keep-tracks"]), check=True)
+                "--passes", str(args.passes)] + (["--resume"] if args.resume and not args.lock_existing else ["--keep-tracks"]), check=True)
 
 # ================================================================ 4. CLEAN UP, SAVE
 b = pcbnew.LoadBoard(routed)

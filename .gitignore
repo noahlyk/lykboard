@@ -17,3 +17,4 @@ cad/out/
 # competitor research and other private notes: never tracked, never published
 notes-private/
 .claude/worktrees/
+pcb/kicad/.history/
