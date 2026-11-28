@@ -45,32 +45,21 @@ def col(i):
 
 
 # ================================================================ PARAMETERS
-# --- BOARD SHAPE (each value lives here and nowhere else; plate.py reads RIM / BACK_DEPTH too) ---
-# The outline is a true offset of the key silhouette on the front and both sides (board_outline()): every
-# point of the edge is RIM + (PITCH - KEYCAP) / 2 = 3.5 mm from the nearest keycap (the caps with the 1 mm gaps
-# between neighbours filled, thumbs tilted with their keys; convex corners are arcs of that radius round the cap
-# corners), concave corners filleted with EDGE_FILLET.  So the pockets beside the thumb pairs and the V between
-# the middle thumbs are cut out (phase 4g; until 4f they were filled with straight chords).  Straight, square BACK
-# edge behind a strip that carries all the electronics (bottom side).  The edge is drawn with true arcs.
-# Nothing but switches, sensors and their passives lies under or beside the keys.
+# --- BOARD SHAPE (each value lives here and nowhere else; plate.py reads RIM too) ---
+# The outline is a true offset of the key silhouette on every side (board_outline()): every point of the edge is
+# RIM + (PITCH - KEYCAP) / 2 from the nearest keycap (the caps with the 1 mm gaps between neighbours filled, thumbs
+# tilted with their keys; convex corners are arcs of that radius round the cap corners), concave corners filleted
+# with EDGE_FILLET.  The pockets beside the thumb pairs are filled (hull of the neighbouring caps, phase 4h: the
+# user does not want cut-outs there); the V between the two middle thumbs stays.  The back edge is straight and the
+# back corners square, RIM behind the row-1 caps like the other sides.  All electronics are on the underside, between
+# the key sensors (tools/place_electronics.py); only the USB-C sits on the back edge.
 EDGE_FILLET = 1.0                # mm radius of the concave (inside) corners of the outline, for the router bit
-RIM = 3.0                        # mm of board beyond the key cells on the front, both sides and the thumb edges (user
-                                 # decision; was 1.5, the minimum set by the GND ring (0.5 mm copper-to-edge + 0.8 mm
-                                 # ring) and the outermost bottom part at 1.2 mm inside the cells); the back edge is set
-                                 # by the strip (BACK_DEPTH), not by RIM; no hole may sit in the rim
-BACK_DEPTH = 13.74               # mm from the key-area top edge to the back board edge (strip depth) = the MCU's
-                                 # 18.14 mm LQFP-100 hand-solder courtyard + 0.6 mm to the edge - MCU_PROTRUDE
-                                 # (the MCU sticks 5.0 mm into the free band in front of the strip; asserted).  Was 15.74
-                                 # (protrusion 3.0); flush-back-notes.md / BUILD-REPORT "Back strip" say what limits it
-MCU_PROTRUDE = 5.0               # mm the MCU courtyard reaches past the key-area top line (y 0 .. 5.0).  In front of it
-                                 # only the column-9 sense lines pass, on their way east (route.py two-jog lines); row-1
-                                 # sensor pads start at y PITCH / 2 - 1.25
+RIM = 2.0                        # mm of board beyond the key cells on every side, the back too (user: "as thin as
+                                 # possible and uniform all around"; the minimum is the 0.8 mm GND ring + 0.5 mm
+                                 # copper-to-edge + a 0.7 mm gap to the outermost bottom part)
+BACK_DEPTH = RIM                 # back board edge: RIM behind the key-area top line (y 0)
 USB_X = KA_W / 2                 # key-area x of the USB-C centre on the back edge (board centre = column 7)
 assert abs(USB_X - col(7)) < 1e-6
-MCU_X = col(8) + 6.5             # MCU centre: column 8's innermost sense lane (local x -7.4) passes under the GND pad of
-                                 # C312 (MCU_X - 13.9), clear of its +3V3 pad and spine; the USB HS pair (ESD -> pins
-                                 # 57/56) stays short.  (24.5 mm east of the USB-C at 18 mm pitch)
-MCU_DX = MCU_X - USB_X
 BX0, BY0 = 40.0, 40.0            # board top-left in KiCad sheet coordinates (any value)
 
 # --- STACKUP (single parameters) ---
@@ -134,7 +123,7 @@ SENSOR_PINS = {"1": "+3V3A", "2": "OUT", "3": "GND"}     # pad -> net (all prese
 #       1.2 mm = JLC04121H-7628: 7628 prepreg 0.2104 (er 4.4), core 0.6 (er 4.36)
 #       1.6 mm = JLC04161H-7628: 7628 prepreg 0.2104 (er 4.4), core 1.065 (er 4.43)
 # The sensors sit on the bottom, so the PCB is part of the magnet-to-sensor gap (BUILD-REPORT).
-COPPER_LAYERS = int(os.environ.get("COPPER_LAYERS", "2"))       # <- default 2, 4 selectable
+COPPER_LAYERS = int(os.environ.get("COPPER_LAYERS", "4"))       # <- default 4 (electronics under the keys), 2 not routable
 CORE = {1.2: (0.6, 4.36), 1.6: (1.065, 4.43)}                    # 4-layer cores
 assert BOARD_THICKNESS in CORE, "BOARD_THICKNESS must be 1.2 or 1.6"
 assert SURFACE_FINISH in ("ENIG", "HASL"), SURFACE_FINISH
@@ -257,28 +246,15 @@ MUX_PINS = {"13": "Y0", "14": "Y1", "15": "Y2", "12": "Y3", "1": "Y4", "5": "Y5"
             "4": "Y7", "3": "COM", "6": "INH", "7": "GND", "8": "GND", "11": "A", "10": "B",
             "9": "C", "16": "VCC"}
 N_MUX, MUX_CH = 10, 8
-N_LEFT_MUX = 6                   # key columns 1-8 (+ the 4 thumbs) -> 6 muxes left of the USB-C, columns 9-13 -> 4
-                                 # muxes right of the MCU (no sense line has to pass under the MCU's ADC pins)
-# Mux centres (key-area x), chosen with tools/route.py's planar fan-in: every sense lane reaches the band in
-# front of the strip in x order and enters the mux sides in that order (see "KEY -> MUX CHANNEL").  Limits:
-# >= 10.31 mm pitch (4 + 4 lanes at 0.4 mm between two pad rows), mux 5 west of the USB-C / CC resistor,
-# the LDO between muxes 2 and 3, mux 6 east of the VDDA link (MCU_X + 17.4), mux 7 straddling the column-10
-# +3V3A trunk (col(10) + KEY_TRUNK_X, it feeds the right +3V3A rail through mux 7's body), room for the select
-# pads east of mux 9.  Muxes 0-2 and 7-9 follow their key columns, 3-5 the USB-C, 6 the MCU (river levels checked
-# by route.py: checked by route.py on every run).
-KEY_TRUNK_X = 3.0                # key-local x of the 2-layer +3V3A column trunk (route.py TRUNK_X)
-MUX_X = [col(1) - 1.5, col(2) - 1.0, col(3) + 2.0, USB_X - 34.0, USB_X - 23.5, USB_X - 13.0,
-         MCU_X + 23.0, col(10) + KEY_TRUNK_X + 1.5, col(11) + 9.0, col(12) + 10.5]
-# Spare inputs (tied to GND).  Mux 0 Y2 (pin 15) spare puts key R1C1 on mux 0 Y0: the bootloader-entry key.
-MUX_SPARES = {0: ["15"], 6: ["12"], 9: ["13", "12"]}
-MUX_LEFT_PINS = ["5", "4", "2", "1"]     # input pins of the west pad row in lane order (west to east = deep to front)
-MUX_RIGHT_PINS = ["15", "14", "13", "12"]  # east pad row in lane order (west to east = front to deep)
-MUX_MIN_PITCH = 10.31
-STRIP_FRONT = 0.0                # nothing of the back-strip electronics lies in front of this key-area y: the
-                                 # key cells' own bottom parts start at y 7 (row-1 sensors), so this is a pure outline limit
-MUX_CAP_DX, MUX_CAP_DY = 5.2, -3.55   # 100 nF east of the select pins (vertical 0805, +3V3A pad toward the front,
-                                      # via just in front of it into the F.Cu +3V3A rail; lanes stay in front)
-MUX_CAP_ROT = 270                     # pad 1 (+3V3A) toward the front (route.py asserts it)
+# Mux sites, the MCU cluster position and the key -> mux assignment come from tools/place_electronics.py
+# (placement.json): the muxes lie horizontally in the free bands between the key rows, every key on one of the 8
+# channels of a mux within about 30 mm; mux index = ADC pin index (MUX_INPUT_PINS), R1C1 (bootloader key) on mux 0.
+PLACEMENT = json.load(open(os.path.join(HERE, "placement.json")))
+MUX_POS = [(m["x"], m["y"]) for m in PLACEMENT["mux"]]
+KEY_MUX = PLACEMENT["key_mux"]                  # key id -> mux number
+assert len(MUX_POS) == N_MUX and sorted(KEY_MUX.values()).count(0) <= MUX_CH
+MUX_ROT = 90                                    # SOIC long axis horizontal: one pad row faces up, one down
+MUX_CAP_DX, MUX_CAP_DY, MUX_CAP_ROT = 7.4, 0.0, 90   # 100 nF east of the mux, horizontal 0805
 
 # --- Hand soldering: passives 0805 where there is room, 0603 around the MCU / USB connector.
 C0603 = ("Capacitor_SMD", "C_0603_1608Metric")
@@ -288,15 +264,27 @@ R0805 = ("Resistor_SMD", "R_0805_2012Metric")
 MCU_TOE_EXTRA = 0.3              # LQFP pads lengthened outward by this much (mm) for drag soldering (0.3 is enough
                                  # for an iron tip; 0.5 cost 0.4 mm of strip depth)
 
-# --- Back strip layout (bottom side).  Coordinates are key-area mm; BY is the back board edge.
-# d = distance from the back edge.  Core (around USB_X): USB-C on the edge, ESD + CC behind it, the
-# power chain to its west, the MCU to its east.  Muxes sit left and right of the core in front.
+# --- Placement (bottom side).  Coordinates are key-area mm; BY is the back board edge.
+# The USB-C sits on the back edge at USB_X; the MCU cluster in the empty centre of row 6 (placement.json), turned
+# 180 degrees (CLU_K = 2) from the original drawing: the USB HS pins face east, the ADC / select pins north.
 BY = -BACK_DEPTH
-MCU_BACK_GAP = 0.6                      # MCU courtyard to the back edge (the strip depth is set by the MCU)
+MCU_POS = (PLACEMENT["mcu"]["x"], PLACEMENT["mcu"]["y"])
+CLU_K = PLACEMENT["mcu"]["k"]
+assert CLU_K in (0, 2)
+CLU_S = 1 if CLU_K == 0 else -1                 # the cluster's offsets and part rotations turn with it
+MCU_ROT = (180 + 180 * (CLU_K // 2)) % 360      # bottom side (flipped); the pin sides are asserted below
 MCU_HALF = 9.07                         # LQFP-100 hand-solder courtyard half size incl. line (asserted after loading)
-assert abs(2 * MCU_HALF + MCU_BACK_GAP - MCU_PROTRUDE - BACK_DEPTH) < 0.005, "BACK_DEPTH != MCU courtyard + gap - protrusion"
-MCU_POS = (MCU_X, BY + MCU_BACK_GAP + MCU_HALF)   # front of the courtyard MCU_PROTRUDE past STRIP_FRONT
-MCU_ROT = 180                           # bottom side (flipped) at 180: pins 51-75 (USB HS) face the connector
+MCU_DX = MCU_POS[0] - USB_X
+PLACEMENT_CLUSTER_REFS = {"U300", "Y1", "C327", "C328"}   # plus MCU_SUPPORT refs (added below)
+
+
+def clu(dx, dy):
+    """cluster offset (drawn for CLU_K = 0) -> key-area offset"""
+    return CLU_S * dx, CLU_S * dy
+
+
+def clu_rot(r):
+    return (r + 180 * (CLU_K // 2)) % 360
 # Parts around the MCU: (ref, value, footprint, nets, dx, dy, rot) with dx, dy relative to the
 # MCU centre (key-area x right, y down).  MCU on the bottom at MCU_ROT: pins 1-25 east (y -6 .. +6: VBAT 6,
 # VDD 11, crystal 12/13, NRST 14, VREF+/VDDA 20/21, PA0-PA3 22-25), 26-50 south (x +6 .. -6: VDD 27,
@@ -341,6 +329,7 @@ MCU_SUPPORT = [
                                                                                  # in front of the pin, in the band in
                                                                                  # front of the MCU (no sense line there)
 ]
+PLACEMENT_CLUSTER_REFS |= {r[0] for r in MCU_SUPPORT}
 # 25 MHz crystal, 4-pad 3225: Yajingxin TAXM25M4RDBCCT2T (LCSC C403946; its datasheet: CL 10 pF, +-10 ppm, ESR
 # 30 ohm max, C0 3 pF max, 100 uW max; pads 1/3 = crystal, 2/4 = lid).  Was YXC X322525MMB4SI (C70582): ESR 50 ohm.
 # Oscillator margin: crystal gm_crit = 4 ESR (2 pi f)^2 (C0 + CL)^2 = 4 x 30 x (2 pi 25 MHz)^2 x (13 pF)^2
@@ -358,13 +347,6 @@ XTAL_REL = (11.92, -1.67, 0)           # centre (dx, dy) and rotation; pad 1 mus
 XTAL_CAP_REL = [(15.85, -0.82, 0), (11.42, -4.145, 0)]   # HSE_OUT (east of pad 3), HSE_IN (north of pad 1)
 XTAL_CAP = "12p"   # CL 10 pF = 12 pF / 2 + ~4 pF pins + board (estimate; DS p.134 suggests 10 pF as a rough
                    # figure, which would leave nothing for the caps): tune 8-15 pF on the first board
-# 100 k pull-downs on the three mux select lines (they float in reset / ROM bootloader, and with them the
-# muxes sit on Y0 at power-up, which the bootloader-entry key uses): beside the MUX_S test pads,
-# (dx from USB_X, dy from the back edge)
-# east end of the select bus (beside their test pads TP5-TP7, past the last mux); horizontal 0603, pad 1 west
-SEL_PULLDOWNS = [("R340", "MUX_S0", MUX_X[-1] + 13.8 - USB_X, 9.84), ("R341", "MUX_S1", MUX_X[-1] + 13.8 - USB_X, 7.32),
-                 ("R342", "MUX_S2", MUX_X[-1] + 13.8 - USB_X, 4.79)]
-
 # --- Power chain, bottom side, west of the USB-C: VBUS -> PTC -> TVS -> 1 uF -> LDO -> +3V3 -> ferrite
 # (+0.47 ohm damping) -> +3V3A.  Positions are (dx from USB_X, dy from the back edge).
 # LDO: Diodes AP2114H-3.3TRG1 (SOT-223, LCSC C150716), 1 A, 30 uVrms, stable with >= 4.7 uF ceramic.
@@ -377,38 +359,33 @@ SEL_PULLDOWNS = [("R340", "MUX_S0", MUX_X[-1] + 13.8 - USB_X, 9.84), ("R341", "M
 # +27 C at the typical 0.39 W; +69-75 C if theta_JC 50.9 is junction-to-tab.  Not measured.
 LDO_PART = "AP2114H-3.3TRG1"
 LDO_FP = ("Package_TO_SOT_SMD", "SOT-223-3_TabPin2")
-LDO_POS = (-45.0, 7.94)          # dx from USB_X, dy from the back edge: in the free gap between muxes 2 and 3 (centre
-                                 # y -5.8: pins behind, the +3V3 corridor via right behind pin 2, power row behind that)
 # +3V3 copper for the tab heat (review S4), relative to the tab pad centre, key-area mm.  B.Cu (polygon): from 1 mm
 # in front of pins 1-3 to the sense-line band, east to mux 3's lanes, west to the column-4 +3V3A trunk (x None = trunk
 # edge + zone clearance, computed in the zone code), plus a tongue in front of the band between that trunk and
 # column 5's lanes (x <= -3.73, y <= 11.4; B.Cu there is free: the key area has no B.Cu pour).  1.6 cm2 filled (was
 # 0.82).  F.Cu: an island over the body and tab between the F.Cu select lines and the COM lines, tied to B.Cu by the
 # thermal vias route.py draws around the tab (~0.27 cm2; it displaces GND, so a bigger one would not help).
-LDO_HEAT_B = [(None, -4.5), (5.45, -4.5), (5.45, 3.6), (-3.73, 3.6), (-3.73, 11.4), (None, 11.4)]   # None = west edge
-LDO_HEAT_F = (-5.45, 5.45, -1.65, 0.79)   # back edge 1.65 mm behind the tab: leaves a GND channel on F.Cu
-                                             # between the island and the +3V3A rail (else the F.Cu GND between the COM
-                                             # lines and the rail east of the LDO is an unconnected island)
+LDO_HEAT = (-4.0, 4.0, -5.0, 5.0)     # +3V3 copper box (dx0, dx1, dy0, dy1) round the tab on B.Cu: zone clearances
+                                      # carve it out of the neighbouring nets, islands are removed (4 layers: In1 under
+                                      # it is solid GND, the heat leaves through the tab copper and its vias)
 FUSE_FP = ("Fuse", "Fuse_1206_3216Metric_Pad1.42x1.75mm_HandSolder")   # 1206 PTC (was 1812): fits the 2.3 mm power row
 TVS_FP = ("Diode_SMD", "D_SOD-123F")
-PWR_DY = 2.0                     # power row centre, mm from the back edge (courtyards 0.18 behind the mux row)
-R333_DX = col(4) + KEY_TRUNK_X + 1.0 - USB_X   # R333's +3V3A pad (west, rot 180) under the column-4 +3V3A trunk
-POWER_PARTS = [  # (ref, value, footprint, dx, dy, rot, [(pad, net)]): one row behind the left muxes.  Order (east to
-    # west) VBUS_RAW -> VBUS -> LDO -> +3V3 -> FB1 -> R333 -> +3V3A; R333's +3V3A pad lines up with the key-column
-    # +3V3A trunk that tools/route.py runs straight through the mux row (col(4) + KEY_TRUNK_X, between mux 2 and the LDO)
-    ("F1", "MF-NSMF050-2", FUSE_FP, -14.5, PWR_DY - 0.05, 180, [("1", "VBUS_RAW"), ("2", "VBUS")]),   # VBUS_RAW pad east
-    ("D300", "SMF5.0A", TVS_FP, -20.65, PWR_DY - 0.05, 0, [("1", "VBUS"), ("2", "GND")]),
-    ("C330", "1u", C0805, -25.95, PWR_DY, 0, [("1", "VBUS"), ("2", "GND")]),
-    ("C301", "4.7u", C0805, -30.75, PWR_DY, 0, [("1", "VBUS"), ("2", "GND")]),   # 4.7 + 1 uF on VBUS: USB 2.0 allows <= 10 uF
-    ("U301", LDO_PART, LDO_FP, LDO_POS[0], LDO_POS[1], None, [("1", "GND"), ("2", "+3V3"), ("3", "VBUS")]),
-    ("C323", "4.7u", C0805, -35.55, PWR_DY, 0, [("1", "+3V3"), ("2", "GND")]),      # +3V3 bulk (was beside the MCU)
-    ("C303", "10u", C0805, -40.35, PWR_DY, 180, [("1", "+3V3"), ("2", "GND")]),
-    ("FB1", "600R@100MHz", ("Inductor_SMD", "L_0805_2012Metric"), -45.2, PWR_DY, 180,
+PWR_DY = 2.0                     # the VBUS parts sit in a row this far from the back edge
+LDO_AT = (USB_X - 34.0, BY + 5.0)    # anchors for the satellite search (back band, west of the connector)
+POWER_PARTS = [  # (ref, value, footprint, anchor (key-area mm), rotations to try, [(pad, net)]) in placement order:
+    # VBUS_RAW -> F1 -> VBUS (TVS, 2 caps) -> LDO -> +3V3 (2 caps) -> FB1 -> FB_MID -> R333 -> +3V3A (2 caps)
+    ("F1", "MF-NSMF050-2", FUSE_FP, (USB_X - 14.5, BY + PWR_DY), (0, 180), [("1", "VBUS_RAW"), ("2", "VBUS")]),
+    ("D300", "SMF5.0A", TVS_FP, (USB_X - 20.7, BY + PWR_DY), (0, 180), [("1", "VBUS"), ("2", "GND")]),
+    ("C330", "1u", C0805, (USB_X - 26.0, BY + PWR_DY), (0, 90), [("1", "VBUS"), ("2", "GND")]),
+    ("C301", "4.7u", C0805, (USB_X - 30.8, BY + PWR_DY), (0, 90), [("1", "VBUS"), ("2", "GND")]),   # 4.7 + 1 uF on VBUS
+    ("U301", LDO_PART, LDO_FP, LDO_AT, (0, 90, 180, 270), [("1", "GND"), ("2", "+3V3"), ("3", "VBUS")]),
+    ("C323", "4.7u", C0805, (LDO_AT[0] - 9.0, LDO_AT[1]), (0, 90), [("1", "+3V3"), ("2", "GND")]),   # +3V3 bulk
+    ("C303", "10u", C0805, (LDO_AT[0] - 13.0, LDO_AT[1]), (0, 90), [("1", "+3V3"), ("2", "GND")]),
+    ("FB1", "600R@100MHz", ("Inductor_SMD", "L_0805_2012Metric"), (LDO_AT[0] - 17.0, LDO_AT[1]), (0, 90),
      [("1", "+3V3"), ("2", "FB_MID")]),
-    ("R333", "0.47R", R0805, R333_DX, PWR_DY, 180, [("1", "FB_MID"), ("2", "+3V3A")]),  # damps FB1 + 10 uF; 0.47 ohm x
-                                                                                    # 59 mA = 28 mV (1 ohm gave 59 mV)
-    ("C304", "10u", C0805, R333_DX - 5.0, PWR_DY, 0, [("1", "+3V3A"), ("2", "GND")]),
-    ("C305", "100n", C0805, R333_DX - 12.6, PWR_DY, 0, [("1", "+3V3A"), ("2", "GND")]),
+    ("R333", "0.47R", R0805, (LDO_AT[0] - 21.0, LDO_AT[1]), (0, 90), [("1", "FB_MID"), ("2", "+3V3A")]),  # damps FB1 + 10 uF
+    ("C304", "10u", C0805, (LDO_AT[0] - 25.0, LDO_AT[1]), (0, 90), [("1", "+3V3A"), ("2", "GND")]),
+    ("C305", "100n", C0805, (LDO_AT[0] - 29.0, LDO_AT[1]), (0, 90), [("1", "+3V3A"), ("2", "GND")]),
 ]
 
 # --- USB-C on the BACK edge, centred on USB_X, bottom side, mouth pointing straight out of the
@@ -416,48 +393,18 @@ POWER_PARTS = [  # (ref, value, footprint, dx, dy, rot, [(pad, net)]): one row b
 # 4 through-hole shell legs), LCSC C7095263.  KiCad footprint USB_C_Receptacle_GCT_USB4085.
 USB_FOOTPRINT = ("Connector_USB", "USB_C_Receptacle_GCT_USB4085")
 USB_EDGE_FROM_A_ROW = 6.1        # KiCad footprint's "PCB Edge" mark (GCT drawing not read: UNVERIFIED)
-USB_SUPPORT = [  # (ref, value, footprint, dx, dy, rot, nets): dx from USB_X, dy from the back edge
+USB_SUPPORT = [  # (ref, value, footprint, anchor dx from USB_X, dy from the back edge, rotations, nets): satellite search
     # ST USBLC6-2: 1/6 = I/O1, 3/4 = I/O2, 2 = GND, 5 = VBUS (KiCad Power_Protection symbol)
-    ("U303", "USBLC6-2SC6", ("Package_TO_SOT_SMD", "SOT-23-6"), 0.0, 10.3, 90,
+    ("U303", "USBLC6-2SC6", ("Package_TO_SOT_SMD", "SOT-23-6"), 8.5, 6.0, (0, 90, 180, 270),
      [("1", "USB_DM"), ("6", "USB_DM"), ("3", "USB_DP"), ("4", "USB_DP"), ("2", "GND"), ("5", "VBUS_RAW")]),
-    ("R301", "5.1k", R0603, -6.0, 8.0, 90, [("1", "CC1"), ("2", "GND")]),     # north of the USB pair's run
-    ("R302", "5.1k", R0603, 6.0, 8.0, 90, [("1", "CC2"), ("2", "GND")]),
-    # BOOT0: 10 k pull-down + 470 ohm, both in the MCU's NE corner (review S5): pin 94 -> inward via -> F.Cu ->
-    # R331 (~13 mm, was 36 mm with the pull-down at the pad pair); the long run to PP1 is BOOT0_PAD behind the
-    # 470 ohm.  Levels, DS11853 Table 61 p.148: VIL max 0.1 VDD + 0.1 = 0.43 V (10 k x 1 uA leakage = 10 mV),
-    # VIH min 0.17 VDD + 0.7 = 1.26 V (bridged: 3.3 V x 10/10.47 = 3.15 V)
-    ("R331", "10k", R0603, MCU_DX + 13.9, 2.585, 0, [("1", "BOOT0"), ("2", "GND")]),
-    ("R332", "470R", R0603, MCU_DX + 16.4, 2.34, 90, [("1", "BOOT0"), ("2", "BOOT0_PAD")]),
+    ("R301", "5.1k", R0603, -7.5, 5.0, (0, 90), [("1", "CC1"), ("2", "GND")]),
+    ("R302", "5.1k", R0603, -9.5, 3.0, (0, 90), [("1", "CC2"), ("2", "GND")]),
 ]
 
 # --- Flashing and debug hardware (all bottom side, in the back strip, NO buttons).
 # SWD: 1x5 1.27 mm through-hole pad row, NOT populated (solder a header or press pogo pins): pin 1
 # +3V3, 2 SWDIO, 3 SWCLK, 4 NRST, 5 GND (own order, 5 signals).
-SWD_POS = ((MUX_X[7] + MUX_X[8]) / 2 - 2.25 - USB_X, 2.2, 0)   # pin 1, dx from USB_X, dy from the back edge: in the gap
-                                       # between muxes 7 and 8, so the
-                                       # pin names fit in front of the row (review S8); was 46.0 (in front: mux 6)
 SWD_PINS = {"1": "+3V3", "2": "SWDIO", "3": "SWCLK", "4": "NRST", "5": "GND"}
-# Two-pad bridges (2.54 mm centres, tweezers or a jumper): BOOT0 (via 470 ohm R332) to +3V3 enters
-# the ROM bootloader on the next reset; NRST to GND resets.
-PAD_PAIRS = [  # (ref, value, dx from USB_X, dy from the back edge, pad 1 net, pad 2 net)
-    ("PP1", "BOOT0 - 3V3", MUX_X[7] + 3.5 - USB_X, 1.95, "BOOT0_PAD", "+3V3"),     # behind mux 7
-    ("PP2", "NRST - GND", MUX_X[8] + 7.0 - USB_X, 1.95, "NRST", "GND"),         # behind mux 8 / its cap
-]
-# Test pads (1.0 mm), (net, dx from USB_X, dy from the back edge).  The USB D+/D- pads and the
-# full-speed PA11/PA12 pads are placed by the code next to the pair / the pins.
-TEST_PADS = [  # power pads in the power row, select / last-mux pads at the east end of the select bus (route.py
-    # extends the F.Cu selects there), MUX0_OUT west of mux 0, SCAN_STROBE in front of MCU pin 40
-    # VBUS / +3V3 pads in the gap between the LDO and mux 3 (VBUS next to LDO pin 3, +3V3 inside the LDO's +3V3 copper);
-    # the power row keeps ~1.3 mm gaps for its silk references (the row sits between the mux row and the edge)
-    ("VBUS", -40.2, 4.74), ("+3V3", -40.2, 8.74), ("+3V3A", R333_DX - 8.8, PWR_DY),
-    ("GND", (MUX_X[0] + MUX_X[1]) / 2 + 1.25 - USB_X, 5.0),
-    ("MUX_S0", MUX_X[-1] + 10.0 - USB_X, 9.84), ("MUX_S1", MUX_X[-1] + 10.0 - USB_X, 7.32),
-    ("MUX_S2", MUX_X[-1] + 10.0 - USB_X, 4.79),
-    ("MUX0_OUT", MUX_X[0] - 5.5 - USB_X, 2.94), ("MUX9_OUT", MUX_X[-1] + 10.0 - USB_X, 12.74), ("SCAN_STROBE", MCU_DX - 1.0, 19.89),
-    ("GND", (MUX_X[1] + MUX_X[2]) / 2 + 2.5 - USB_X, 5.0), ("GND", 7.0, 15.24),   # GND pads: mux-row gaps west, in front
-    ("GND", MUX_X[8] + 11.0 - USB_X, PWR_DY),                                       # of the connector (south of the USB
-                                                                                     # pair), east end
-]
 
 # --- Supplier part numbers for the hand-assembly BOM (kicad/bom.csv); LCSC unless noted.
 # Checked in the JLC/LCSC parts search on 2026-11-25 (stock and price in BUILD-REPORT).
@@ -664,6 +611,35 @@ def _cell(key, half):
     return [local(key, sx * half, sy * half) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
 
 
+POCKETS = [("R6C3", "T1", -1), ("R6C10", "T4", +1)]   # (row-6 key beside the pocket, outer thumb, side of the pocket)
+
+
+def _pocket_fill(rid, tid, side):
+    """The pocket between the last row-6 key and the outer thumb (open at the bottom) closed by a straight chord from
+    the row-6 cap's bottom corner to the thumb cap's outer bottom corner; its top follows the row-5 caps' bottom edge."""
+    r = next(k for k in KEYS if k["id"] == rid)
+    t = next(k for k in KEYS if k["id"] == tid)
+    h = KEYCAP / 2
+    y5 = max(k["y"] for k in KEYS if k["row"] == 5) + h                     # bottom edge of the row-5 caps
+    x_a = r["x"] - side * h                                                  # the row-6 cap's edge facing the pocket
+    corners = sorted(_cell(t, h), key=lambda c: -c[0] if side > 0 else c[0])[:2]   # thumb corners facing the pocket
+    (cx, cy), (dx, dy) = corners
+    return _hull([(x_a, r["y"] + h), (x_a, y5), (cx, y5), (cx, cy), (dx, dy), (dx, y5)])
+
+
+def _hull(pts):
+    """convex hull (monotone chain) of (x, y) points"""
+    pts = sorted(set(pts))
+    def half(seq):
+        h = []
+        for p_ in seq:
+            while len(h) >= 2 and (h[-1][0] - h[-2][0]) * (p_[1] - h[-2][1]) - (h[-1][1] - h[-2][1]) * (p_[0] - h[-2][0]) <= 0:
+                h.pop()
+            h.append(p_)
+        return h[:-1]
+    return half(pts) + half(pts[::-1])
+
+
 def _grow(sp, d):
     """offset a polygon set by d mm (negative shrinks), straight mitred corners"""
     sp = pcbnew.SHAPE_POLY_SET(sp)
@@ -718,6 +694,9 @@ def board_outline():
     s0 = pcbnew.SHAPE_POLY_SET(cells)
     s0.Inflate(mm(-gap - eps), pcbnew.CORNER_STRATEGY_ALLOW_ACUTE_CORNERS, err)
     s0.Simplify()
+    for rid, tid, side in POCKETS:             # fill the pockets beside the thumb pairs (see POCKETS)
+        s0.BooleanAdd(_poly(_pocket_fill(rid, tid, side)))
+    s0.Simplify()
     sp = pcbnew.SHAPE_POLY_SET(s0)
     sp.Inflate(mm(R + f), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, err)
     sp.Simplify()
@@ -733,7 +712,10 @@ def board_outline():
     feats = []                                 # S0 corners, duplicates (< 1 um) merged
     for i in range(s0.OutlineCount()):
         q = _kpts(s0.Outline(i))
-        feats.append([p for j, p in enumerate(q) if math.dist(p, q[j - 1]) > 1e-3])
+        q = [p for j, p in enumerate(q) if math.dist(p, q[j - 1]) > 1e-3]
+        q = [p for j, p in enumerate(q)            # drop collinear vertices (the pocket hulls leave some on straight edges)
+             if abs(_cross((p[0] - q[j - 1][0], p[1] - q[j - 1][1]), (q[(j + 1) % len(q)][0] - p[0], q[(j + 1) % len(q)][1] - p[1]))) > 1e-4]
+        feats.append(q)
 
     def nearest(p):
         best = (1e9, None)
@@ -802,6 +784,9 @@ def board_outline():
         pts = p[4]
         (ax, ay), (bx, by), (cx, cy) = pts[0], pts[len(pts) // 2], pts[-1]
         dd = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))   # circumcentre of the run = rough centre
+        if abs(dd) < 1e-9:
+            print('DEGENERATE F RUN', pts[0], pts[len(pts)//2], pts[-1], len(pts))
+            print([[ (round(q[(j+k)%len(q)][0],4),round(q[(j+k)%len(q)][1],4)) for k in (-1,0,1)] for q in feats for j,(a,b) in enumerate(q) if 185<a<200 and 105<b<120])
         guess = (((ax * ax + ay * ay) * (by - cy) + (bx * bx + by * by) * (cy - ay) + (cx * cx + cy * cy) * (ay - by)) / dd,
                  ((ax * ax + ay * ay) * (cx - bx) + (bx * bx + by * by) * (ax - cx) + (cx * cx + cy * cy) * (bx - ax)) / dd)
         D = R + f
@@ -875,32 +860,11 @@ for _e in OUTLINE_EDGES:
         edge_arc(*((KX0 + x, KY0 + y) for x, y in _e[1:4]))
 
 # ================================================================ KEY -> MUX CHANNEL
-# Planar fan-in (tools/route.py draws it): every sense line runs up a lane left of its key column (lower
-# rows further west; each thumb joins the column above it as its westmost lane) to the band in front of the
-# strip.  Taken west to east, the 76 lanes are dealt in that order to the mux input pins in their own west-to-east
-# order: per mux the west pad row (pins 5, 4, 2, 1: deepest first) then the east row (15, 14, 13, 12: front
-# first), skipping MUX_SPARES.  Lines never cross: each enters its pin from outside the SOIC, nested.
-# The firmware table (libhmk-analog.json) is generated from this.
-_cols = sorted({k["x"] for k in KEYS if not k["rot"]})
-def _lane_key(i):
-    k = KEYS[i]
-    if k["rot"]:                                   # thumb: joins the nearest column, westmost lane
-        return (min(_cols, key=lambda c: abs(c - k["x"])), -1e9)
-    return (k["x"], -k["y"])                       # lower rows further west
-lane_order = sorted(range(len(KEYS)), key=_lane_key)
-slots = []
-for m in range(N_MUX):
-    for pin in MUX_LEFT_PINS + MUX_RIGHT_PINS:
-        if pin not in MUX_SPARES.get(m, []):
-            slots.append((m, int(MUX_PINS[pin][1:])))
-assert len(slots) == len(KEYS) == 76, len(slots)
-mux_slot = {i: slots[n] for n, i in enumerate(lane_order)}   # key index -> (mux, channel)
-assert all((KEYS[i]["x"] < (col(8) + col(9)) / 2) == (m < N_LEFT_MUX) for i, (m, _) in mux_slot.items())   # cols 1-8 + thumbs left
-MUX_Y = STRIP_FRONT - 5.25                   # SOIC-16 courtyard is 10.5 mm tall, flush with STRIP_FRONT
-MUX_POS = [(x_, MUX_Y) for x_ in MUX_X]
-for _m in range(1, len(MUX_POS)):
-    assert MUX_POS[_m][0] - MUX_POS[_m - 1][0] >= MUX_MIN_PITCH, "muxes too close: " + repr(MUX_POS)
-assert MUX_X[-1] + MUX_CAP_DX + 1.1 <= KA_W + RIM - 1.0, "last mux off the board"
+# Which mux a key is on comes from placement.json (KEY_MUX); the channel (Y0..Y7) is dealt in the MUXES section from
+# the real pad positions: every mux's 8 inputs sit on its two pad rows, one facing up, one down, and the key goes to
+# the pad nearest its SENSE node (an exact assignment).  The firmware table (libhmk-analog.json) is generated from this.
+mux_slot = {}                                    # key index -> (mux, channel); filled in the MUXES section
+MUX_SPARE_PADS = {}                              # mux -> input pads left over (tied to GND)
 
 # ================================================================ PER-KEY
 SENSOR_SYMBOL = {"1": (SENSOR_PART["supply_pin"], "power_in"), "2": ("OUT", "output"), "3": ("GND", "power_in")}
@@ -927,15 +891,88 @@ for i, key in enumerate(KEYS):
 MUX_SYMBOL = {pad: (f, {"VCC": "power_in", "GND": "power_in", "A": "input", "B": "input",
                         "C": "input", "INH": "input"}.get(f, "passive"))
               for pad, f in MUX_PINS.items()}
-matrix = [[0] * MUX_CH for _ in range(N_MUX)]      # libhmk keyboard.json: [input][select]
-for i, (m, ch) in mux_slot.items():
-    matrix[m][ch] = i + 1
+import underkeys as UK  # noqa: E402
+import numpy as np  # noqa: E402
+OCC = UK.build(margin=0.4)                      # bottom-side obstacles in the key area (key parts, switch holes)
+_BM, INNER = UK.board_mask(rim=RIM, erode=1.2)  # on the board and 1.2 mm inside its edge (the pockets count as outside)
+
+
+def mark_fp(fp, m=0.35):
+    """mark a placed footprint's courtyard (or bounding box) as occupied in OCC"""
+    layer = pcbnew.B_CrtYd if fp.GetLayer() == pcbnew.B_Cu else pcbnew.F_CrtYd
+    c = fp.GetCourtyard(layer)
+    bb = c.BBox() if c.OutlineCount() else fp.GetBoundingBox(False, False)
+    x0, x1 = pcbnew.ToMM(bb.GetLeft()) - KX0, pcbnew.ToMM(bb.GetRight()) - KX0
+    y0, y1 = pcbnew.ToMM(bb.GetTop()) - KY0, pcbnew.ToMM(bb.GetBottom()) - KY0
+    UK._fill(OCC, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], m)
+
+
+def fp_rect(fp):
+    layer = pcbnew.B_CrtYd if fp.GetLayer() == pcbnew.B_Cu else pcbnew.F_CrtYd
+    c = fp.GetCourtyard(layer)
+    bb = c.BBox() if c.OutlineCount() else fp.GetBoundingBox(False, False)
+    return (pcbnew.ToMM(bb.GetLeft()) - KX0, pcbnew.ToMM(bb.GetTop()) - KY0,
+            pcbnew.ToMM(bb.GetRight()) - KX0, pcbnew.ToMM(bb.GetBottom()) - KY0)
+
+
+_OFFS = sorted(((dx * 0.5, dy * 0.5) for dx in range(-90, 91) for dy in range(-90, 91)), key=lambda o: o[0] ** 2 + o[1] ** 2)
+
+
+def sat(spec, ref, value, anchor, nets, rots=(0, 90), symbol=None, hide=True, margin=0.45, side="B", reach=45.0):
+    """Place a part at the free spot nearest `anchor` (key-area mm) on the bottom side, trying every rotation in `rots`
+    (clockwise degrees); mark it occupied.  spec = (lib, footprint name) or a ready FOOTPRINT."""
+    fp = spec if not isinstance(spec, tuple) else load(*spec)
+    place(fp, anchor[0], anchor[1], rots[0], side, ref, value, hide)
+    free = UK.Free(OCC | ~INNER)
+    best = None
+    for r in rots:
+        fp.SetOrientationDegrees(-r)
+        x0, y0, x1, y1 = fp_rect(fp)
+        cx, cy = (x0 + x1) / 2 - anchor[0], (y0 + y1) / 2 - anchor[1]      # courtyard centre vs the part origin
+        w, h = x1 - x0 + 2 * margin, y1 - y0 + 2 * margin
+        for dx, dy in _OFFS:
+            if dx * dx + dy * dy > reach * reach:
+                break
+            px, py = anchor[0] + dx, anchor[1] + dy
+            if free.fits(px + cx - w / 2, py + cy - h / 2, px + cx + w / 2, py + cy + h / 2):
+                d = dx * dx + dy * dy
+                if best is None or d < best[0]:
+                    best = (d, r, px, py)
+                break
+    assert best, ("no free spot for", ref, anchor)
+    _, r, px, py = best
+    fp.SetOrientationDegrees(-r)
+    fp.SetPosition(P(px, py))
+    register(fp, symbol)
+    for pad, n_ in nets:
+        conn(fp, pad, n_)
+    mark_fp(fp, 0.0)
+    return fp
+
+
+def dist(a, b):
+    return math.hypot(a[0] - b[0], a[1] - b[1])
+
+
 for m, (mx, my) in enumerate(MUX_POS):
-    fp = add(MUX_FOOTPRINT, "U%d" % (201 + m), MUX_PART, mx, my, 0, "B", [], MUX_SYMBOL)
+    fp = add(MUX_FOOTPRINT, "U%d" % (201 + m), MUX_PART, mx, my, MUX_ROT, "B", [], MUX_SYMBOL)
+    in_pads = [pad for pad, f in MUX_PINS.items() if f.startswith("Y")]
+    keys_m = [i for i, k in enumerate(KEYS) if KEY_MUX[k["id"]] == m]
+    assert len(keys_m) <= MUX_CH
+    cost = np.array([[dist(pad_xy(board.FindFootprintByReference("R%d" % (i + 1)), "2"), pad_xy(fp, pad)) for pad in in_pads] for i in keys_m])
+    if m == 0:                                  # R1C1: the bootloader key, on Y0 (pad 13) of mux 0
+        ib = [KEYS[i]["id"] for i in keys_m].index("R1C1")
+        cost[ib, :] += 1e6
+        cost[ib, in_pads.index("13")] -= 1e6
+    got = UK.hungarian(cost)
+    taken = {}
+    for i, j in zip(keys_m, got):
+        mux_slot[i] = (m, int(MUX_PINS[in_pads[j]][1:]))
+        taken[in_pads[j]] = i
+    MUX_SPARE_PADS[m] = [p_ for p_ in in_pads if p_ not in taken]
     for pad, f in MUX_PINS.items():
         if f.startswith("Y"):
-            k = matrix[m][int(f[1:])]
-            conn(fp, pad, "SENSE_%s" % KEYS[k - 1]["id"] if k else "GND")   # spares to GND
+            conn(fp, pad, "SENSE_%s" % KEYS[taken[pad]]["id"] if pad in taken else "GND")      # spares to GND
         elif f == "COM":
             conn(fp, pad, "MUX%d_OUT" % m)
         elif f in ("A", "B", "C"):
@@ -944,7 +981,14 @@ for m, (mx, my) in enumerate(MUX_POS):
             conn(fp, pad, "GND")
         elif f == "VCC":
             conn(fp, pad, "+3V3A")
-    add(C0805, "C%d" % (201 + m), "100n", mx + MUX_CAP_DX, my + MUX_CAP_DY, MUX_CAP_ROT, "B", [("1", "+3V3A"), ("2", "GND")])
+    mark_fp(fp, 0.3)
+assert len(mux_slot) == len(KEYS) == 76
+matrix = [[0] * MUX_CH for _ in range(N_MUX)]      # libhmk keyboard.json: [input][select]
+for i, (m, ch) in mux_slot.items():
+    matrix[m][ch] = i + 1
+for m in range(N_MUX):                            # 100 nF at the VCC pin (pin 16), next to it
+    fp = board.FindFootprintByReference("U%d" % (201 + m))
+    sat(C0805, "C%d" % (201 + m), "100n", pad_xy(fp, "16"), [("1", "+3V3A"), ("2", "GND")], rots=(0, 90, 180, 270))
 
 # ================================================================ MCU
 MCU_SYMBOL = {}
@@ -1027,24 +1071,25 @@ def mcu_footprint():
 mcu = mcu_footprint()
 place(mcu, *MCU_POS, MCU_ROT, "B", "U300", MCU_PART, True)
 register(mcu, MCU_SYMBOL)
-# MCU_ROT 180 on the bottom (flipped) puts pins 51-75 (USB HS) on the west side facing the USB-C connector,
-# 1-25 (crystal, VDDA, PA0-PA3) east, 26-50 (ADC, selects) south, 76-100 (BOOT0) north
-assert pad_xy(mcu, "56")[0] < MCU_POS[0] - 5 and pad_xy(mcu, "12")[0] > MCU_POS[0] + 5
-assert pad_xy(mcu, "31")[1] > MCU_POS[1] + 5 and pad_xy(mcu, "94")[1] < MCU_POS[1] - 5
-_cb = mcu.GetCourtyard(pcbnew.B_CrtYd).BBox()                      # the strip depth is set by the MCU
+# The cluster (drawn for CLU_K = 0: USB HS pins 51-75 west, crystal / PA0-PA3 east, ADC / selects south, BOOT0 north)
+# is turned by CLU_K * 90 degrees: USB east, crystal / PA0-PA3 west, ADC / selects north, BOOT0 south
+assert (pad_xy(mcu, "56")[0] - MCU_POS[0]) * CLU_S < -5 and (pad_xy(mcu, "12")[0] - MCU_POS[0]) * CLU_S > 5
+assert (pad_xy(mcu, "31")[1] - MCU_POS[1]) * CLU_S > 5 and (pad_xy(mcu, "94")[1] - MCU_POS[1]) * CLU_S < -5
+_cb = mcu.GetCourtyard(pcbnew.B_CrtYd).BBox()
 assert abs(pcbnew.ToMM(_cb.GetWidth()) / 2 - MCU_HALF) < 0.01, pcbnew.ToMM(_cb.GetWidth())
-assert pcbnew.ToMM(_cb.GetBottom()) - KY0 <= STRIP_FRONT + MCU_PROTRUDE + 0.001 and pcbnew.ToMM(_cb.GetTop()) - KY0 >= BY + 0.5
 for pad, (_, n_) in sorted(MCU_PINS.items(), key=lambda kv: int(kv[0])):
     conn(mcu, pad, n_)
 
 for ref, val, lib_fp, pn, dx, dy, r in MCU_SUPPORT:
-    add(lib_fp, ref, val, MCU_POS[0] + dx, MCU_POS[1] + dy, r, "B", pn)
+    cdx, cdy = clu(dx, dy)
+    add(lib_fp, ref, val, MCU_POS[0] + cdx, MCU_POS[1] + cdy, clu_rot(r), "B", pn)
 xtal = None
-for _r in (XTAL_REL[2], XTAL_REL[2] + 180):         # pad 1 north-west, pad 3 south-east (PH0 / PH1 do not cross)
+for _r in (clu_rot(XTAL_REL[2]), clu_rot(XTAL_REL[2] + 180)):   # pad 1 north-west, pad 3 south-east (PH0 / PH1 do not cross)
     xtal = xtal_footprint()
-    place(xtal, MCU_POS[0] + XTAL_REL[0], MCU_POS[1] + XTAL_REL[1], _r, "B", "Y1", HEXT_FREQ, True)
+    cdx, cdy = clu(XTAL_REL[0], XTAL_REL[1])
+    place(xtal, MCU_POS[0] + cdx, MCU_POS[1] + cdy, _r, "B", "Y1", HEXT_FREQ, True)
     (_x1, _y1), (_x3, _y3) = pad_xy(xtal, "1"), pad_xy(xtal, "3")
-    if _x1 < _x3 and _y1 < _y3:
+    if (_x1 - _x3) * CLU_S < 0 and (_y1 - _y3) * CLU_S < 0:
         break
     board.Remove(xtal)
 else:
@@ -1054,33 +1099,15 @@ for _p, _n in (("1", "HSE_IN"), ("3", "HSE_OUT"), ("2", "GND"), ("4", "GND")):
     conn(xtal, _p, _n)
 for k, n_ in enumerate(("HSE_OUT", "HSE_IN")):         # C327 beside crystal pad 3, C328 beside pad 1
     dx, dy, r = XTAL_CAP_REL[k]
-    add(C0603, "C%d" % (327 + k), XTAL_CAP, MCU_POS[0] + dx, MCU_POS[1] + dy, r, "B", [("1", n_), ("2", "GND")])
-for ref, n_, dx, dy in SEL_PULLDOWNS:
-    add(R0603, ref, "100k", USB_X + dx, BY + dy, 0, "B", [("1", n_), ("2", "GND")])
+    cdx, cdy = clu(dx, dy)
+    add(C0603, "C%d" % (327 + k), XTAL_CAP, MCU_POS[0] + cdx, MCU_POS[1] + cdy, clu_rot(r), "B", [("1", n_), ("2", "GND")])
+for _f in board.GetFootprints():                       # the whole cluster is an obstacle for the satellites
+    if _f.GetReference() in PLACEMENT_CLUSTER_REFS:
+        mark_fp(_f, 0.5)
 # Bootloader entry without a button: the select pull-downs hold every mux on Y0 from reset, so the
 # bootloader reads MUX0_OUT once (no select writes) and stays in DFU if that key is pressed.
 BOOT_KEY = [KEYS[i]["id"] for i, s in mux_slot.items() if s == (0, 0)][0]
 assert BOOT_KEY == "R1C1", BOOT_KEY
-
-# ================================================================ POWER (bottom side, back strip)
-LDO_SYMBOL = {"1": ("GND", "power_in"), "2": ("VOUT", "power_out"), "3": ("VIN", "power_in")}
-for ref, val, lib_fp, dx, dy, r, pn in POWER_PARTS:
-    if ref != "U301":
-        add(lib_fp, ref, val, USB_X + dx, BY + dy, r, "B", pn)
-        continue
-    for r in (0, 90, 180, 270):          # pins toward the back edge with VIN (pin 3) on the connector side (east)
-        ldo = load(*lib_fp)
-        place(ldo, USB_X + dx, BY + dy, r, "B", ref, val, True)
-        (x1, y1), (x3, y3) = pad_xy(ldo, "1"), pad_xy(ldo, "3")
-        ty = max(pcbnew.ToMM(p.GetPosition().y) - KY0 for p in ldo.Pads() if p.GetNumber() == "2")
-        if abs(y1 - y3) < 0.01 and x3 > x1 and y1 < ty - 1:
-            break
-        board.Remove(ldo)
-    else:
-        raise AssertionError("LDO orientation search failed")
-    register(ldo, LDO_SYMBOL)
-    for pad, n_ in pn:
-        conn(ldo, pad, n_)
 
 # ================================================================ USB-C (back edge, bottom side)
 J1_SYMBOL = {p: (n_, "passive") for p, n_ in (
@@ -1112,14 +1139,41 @@ for pad in ("A6", "B6"):
 for pad in ("A7", "B7"):
     conn(usb, pad, "USB_DM")
 conn(usb, "A5", "CC1"); conn(usb, "B5", "CC2")
-for ref, val, lib_fp, dx, dy, r, pn in USB_SUPPORT:
-    add(lib_fp, ref, val, USB_X + dx, BY + dy, r, "B", pn)
+mark_fp(usb, 0.4)
+for ref, val, lib_fp, dx, dy, rots, pn in USB_SUPPORT:
+    sat(lib_fp, ref, val, (USB_X + dx, BY + dy), pn, rots=rots)
+
+# ================================================================ POWER (bottom side, back band west of the USB-C)
+LDO_SYMBOL = {"1": ("GND", "power_in"), "2": ("VOUT", "power_out"), "3": ("VIN", "power_in")}
+for ref, val, lib_fp, anchor, rots, pn in POWER_PARTS:
+    sat(lib_fp, ref, val, anchor, pn, rots=rots, symbol=LDO_SYMBOL if ref == "U301" else None, hide=True,
+        margin=0.6 if ref == "U301" else 0.45)
+
+# ================================================================ MCU satellites: BOOT0 parts, select pull-downs
+def _near_pin(pin, away, d):
+    """anchor `d` mm from MCU pad `pin`, away from the body in cluster direction `away` (unit, cluster frame)"""
+    x, y = pad_xy(mcu, pin)
+    cdx, cdy = clu(*away)
+    return (x + cdx * d, y + cdy * d)
+
+
+sat(R0603, "R331", "10k", _near_pin("94", (0, -1), 3.0), [("1", "BOOT0"), ("2", "GND")], rots=(0, 90))
+sat(R0603, "R332", "470R", _near_pin("94", (0, -1), 5.0), [("1", "BOOT0"), ("2", "BOOT0_PAD")], rots=(0, 90))
+for _ref, _n, _pin in (("R340", "MUX_S0", "37"), ("R341", "MUX_S1", "38"), ("R342", "MUX_S2", "39")):
+    # 100 k pull-downs: the selects float in reset / the ROM bootloader; with them every mux sits on Y0 at power-up
+    # (the bootloader-entry key R1C1 is on Y0 of mux 0)
+    sat(R0603, _ref, "100k", _near_pin(_pin, (0, 1), 3.0), [("1", _n), ("2", "GND")], rots=(0, 90))
+# Bootloader entry without a button: the select pull-downs hold every mux on Y0 from reset, so the
+# bootloader reads MUX0_OUT once (no select writes) and stays in DFU if that key is pressed.
+BOOT_KEY = [KEYS[i]["id"] for i, s_ in mux_slot.items() if s_ == (0, 0)][0]
+assert BOOT_KEY == "R1C1", BOOT_KEY
 
 # ================================================================ FLASHING / DEBUG / TEST PADS
-# No buttons.  (1) SWD pad row, unpopulated; (2) BOOT0 and NRST two-pad bridges; (3) test pads.
-swd = add(("Connector_PinHeader_1.27mm", "PinHeader_1x05_P1.27mm_Vertical"), "J2",
-          "SWD pads 1x5 (SWDIO SWCLK NRST 3V3 GND)", USB_X + SWD_POS[0], BY + SWD_POS[1], 90, "B",
-          list(SWD_PINS.items()))
+# No buttons.  (1) SWD pad row, unpopulated; (2) BOOT0 and NRST two-pad bridges; (3) test pads.  All beside the MCU
+# cluster, on the underside (accessible with the case open); found by the satellite search.
+_swd_fp = load("Connector_PinHeader_1.27mm", "PinHeader_1x05_P1.27mm_Vertical")
+swd = sat(_swd_fp, "J2", "SWD pads 1x5 (SWDIO SWCLK NRST 3V3 GND)", _near_pin("76", (0, -1), 7.0), list(SWD_PINS.items()),
+          rots=(0, 90), margin=0.5)
 swd.SetDNP(True)                                  # pads only: nothing is soldered in by default
 
 
@@ -1145,60 +1199,33 @@ def pad_pair(ref):
     return fp
 
 
-for ref, val, dx, dy, n1, n2 in PAD_PAIRS:
+for ref, val, pin, n1, n2 in (("PP1", "BOOT0 - 3V3", "94", "BOOT0_PAD", "+3V3"), ("PP2", "NRST - GND", "14", "NRST", "GND")):
     fp = pad_pair(ref)
-    place(fp, USB_X + dx, BY + dy, 0, "B", ref, val, False)
+    away = (0, -1) if pin == "94" else (1, 0)
+    fp = sat(fp, ref, val, _near_pin(pin, away, 9.0), [("1", n1), ("2", n2)], rots=(0, 90), hide=False, margin=0.5)
     fp.Reference().SetVisible(False)
-    fp.Value().SetPosition(P(USB_X + dx + 8.2, BY + dy))           # label to the right of the pads, off the copper
-    register(fp)
-    conn(fp, "1", n1); conn(fp, "2", n2)
+    fp.Value().SetPosition(fp.GetPosition())
 
 
-def test_pad(ref, n_, x, y):
-    add(("TestPoint", "TestPoint_Pad_D1.0mm"), ref, n_, x, y, 0, "B", [("1", n_)])
+def test_pad(ref, n_, anchor):
+    sat(("TestPoint", "TestPoint_Pad_D1.0mm"), ref, n_, anchor, [("1", n_)], rots=(0,), margin=0.5)
 
 
+_com = lambda m: pad_xy(board.FindFootprintByReference("U%d" % (201 + m)), "3")      # noqa: E731
+_ldo = pad_xy(board.FindFootprintByReference("U301"), "2")
+_pads = [("VBUS", (_ldo[0] + 4.5, _ldo[1] - 3.0)), ("+3V3", (_ldo[0] + 4.5, _ldo[1] + 1.0)),
+         ("+3V3A", (USB_X - 66.0, BY + 5.0)), ("GND", (USB_X - 10.0, BY + 5.0)), ("GND", (USB_X + 14.0, BY + 5.0)),
+         ("MUX_S0", _near_pin("37", (0, 1), 6.0)), ("MUX_S1", _near_pin("38", (0, 1), 7.0)),
+         ("MUX_S2", _near_pin("39", (0, 1), 8.0)),
+         ("MUX0_OUT", _com(0)), ("MUX9_OUT", _com(9)),
+         ("SCAN_STROBE", _near_pin("40", (0, 1), 4.0)), ("GND", _near_pin("49", (0, -1), 4.0))]
 tp_n = 0
-for n_, dx, dy in TEST_PADS:
+for n_, anchor in _pads:
     tp_n += 1
-    test_pad("TP%d" % tp_n, n_, USB_X + dx, BY + dy)
-# USB D+/D- probe pads sit ON the pair (no stubs): narrow rectangles a little narrower than the trace, on the
-# straight run between the ESD part and the MCU.  The run is level with MCU pins 57 (D+, north) / 56 (D-):
-# USB_DP_Y / USB_DM_Y are the pair's centre lines there (tools/route.py draws the pair through these pads).
-_p56, _p57 = pad_xy(mcu, "56"), pad_xy(mcu, "57")
-assert _p57[1] < _p56[1] and abs(_p56[0] - _p57[0]) < 0.01
-_s = USB_PAIR_WIDTH + USB_PAIR_GAP
-USB_RUN_DY = -0.4                  # the run sits 0.4 mm north of the pins' centre: VDD12OTGHS (pin 55) leaves west under it
-USB_DP_Y = round((_p56[1] + _p57[1]) / 2 - _s / 2 + USB_RUN_DY, 3)
-USB_DM_Y = round((_p56[1] + _p57[1]) / 2 + _s / 2 + USB_RUN_DY, 3)
-USB_TP_X = (USB_X + 4.0, USB_X + 5.6)               # D+ pad, D- pad (staggered along the run)
-
-
-def trace_pad_fp(ref):
-    fp = pcbnew.FOOTPRINT(board)
-    fp.SetFPID(pcbnew.LIB_ID("steno_fp", "TestPoint_OnTrace"))
-    fp.SetReference(ref)
-    pad = pcbnew.PAD(fp)
-    pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD); pad.SetShape(pcbnew.PAD_SHAPE_RECT)
-    pad.SetSize(VECTOR2I(mm(1.2), mm(USB_PAIR_WIDTH - 0.07))); pad.SetLayerSet(pcbnew.PAD.SMDMask())
-    pad.SetNumber("1"); fp.Add(pad)
-    return fp
-
-
-def trace_pad(ref, n_, x, y):
-    fp = trace_pad_fp(ref)
-    place(fp, x, y, 0, "B", ref, n_, True)
-    register(fp)
-    conn(fp, "1", n_)
-
-
-for n_, x, y in (("USB_DP", USB_TP_X[0], USB_DP_Y), ("USB_DM", USB_TP_X[1], USB_DM_Y)):
+    test_pad("TP%d" % tp_n, n_, anchor)
+for n_, pin in (("USB_FS_DP", "71"), ("USB_FS_DM", "70"), ("UART_RX", "69"), ("UART_TX", "68")):
     tp_n += 1
-    trace_pad("TP%d" % tp_n, n_, x, y)
-for n_, x, y in (("USB_FS_DP", MCU_POS[0] - 10.6, MCU_POS[1] - 3.2), ("USB_FS_DM", MCU_POS[0] - 10.6, MCU_POS[1] - 1.0),
-                 ("UART_RX", MCU_POS[0] - 12.8, MCU_POS[1] - 3.2), ("UART_TX", MCU_POS[0] - 12.8, MCU_POS[1] - 1.0)):
-    tp_n += 1
-    test_pad("TP%d" % tp_n, n_, x, y)
+    test_pad("TP%d" % tp_n, n_, _near_pin(pin, (1, 0), 3.5))
 
 # ================================================================ STANDOFF HOLES
 def standoff(ref):
@@ -1283,31 +1310,20 @@ FULL = _grow(OUTLINE, -PLANE_INSET)                     # plane copper, 0.5 mm i
 RING_IN = _grow(OUTLINE, -(RIM_INSET + RIM_W))          # inner edge of the 0.8 mm rim ring
 RING = _sub(FULL, RING_IN)
 BIG = 1000.0
-STRIP = _box(-BIG, -BIG, BIG, STRIP_FRONT + 0.5)        # the back strip (everything behind the key area)
-USB_GAP_BOX = _box(USB_X - USB_NOTCH, -BIG, USB_X + USB_NOTCH, BY + 3.0)
-if COPPER_LAYERS == 4:
-    zone(pcbnew.In1_Cu, "GND", FULL)
-    zone(pcbnew.In2_Cu, "GND", FULL)
-    zone(pcbnew.F_Cu, "GND", FULL, 0, full=True)                         # GND everywhere on top ...
-    y_top = MUX_Y - 5.25 - 1.0                                           # ... except a +3V3A pour from behind the
-    zone(pcbnew.F_Cu, "+3V3A", _and(_grow(RING_IN, -0.4), _box(-BIG, y_top, BIG, BIG)), 1)   # mux row to the front
-    zone(pcbnew.B_Cu, "GND", _sub(RING, USB_GAP_BOX), 0, full=True)      # rim only (the pair runs over In2)
-else:
-    zone(pcbnew.F_Cu, "GND", FULL, 0)                                    # the single top plane: solid GND
-    # B.Cu: GND pour over the whole back strip (coplanar ground either side of the USB pair) joined to the
-    # 0.8 mm rim ring that follows the outline round the sides and the front
-    _b = _and(FULL, STRIP); _b.BooleanAdd(RING); _b.Simplify()
-    zone(pcbnew.B_Cu, "GND", _b, 0, clearance=USB_CPW_GAP)              # pour-to-pair gap = the CPW gap
-# LDO heat spreading: +3V3 copper under / around the SOT-223 tab on the bottom (VOUT = tab)
+# 4 layers (the only supported stackup since the electronics moved under the keys): In1 = solid GND (reference plane of
+# the USB pair on F.Cu and of every outer signal), In2 = +3V3A plane (sensor / mux supply; every +3V3A pad gets a via),
+# F.Cu = signals + the 125 mm USB pair, with a GND pour, B.Cu = signals + a GND pour (+ the ground rim ring).
+assert COPPER_LAYERS == 4, "the electronics-under-the-keys board is 4 layers"
+zone(pcbnew.In1_Cu, "GND", FULL)
+zone(pcbnew.In2_Cu, "+3V3A", FULL)
+zone(pcbnew.F_Cu, "GND", FULL, 0, full=True)
+zone(pcbnew.B_Cu, "GND", FULL, 0, full=True)
+# LDO heat spreading: +3V3 copper around the SOT-223 tab on the bottom (VOUT = tab)
 _tab = max((p for p in board.FindFootprintByReference("U301").Pads() if p.GetNumber() == "2"),
            key=lambda p: p.GetSize().x * p.GetSize().y).GetPosition()      # centred on the tab, clear of pins 1/3
 _lcx, _lcy = pcbnew.ToMM(_tab.x) - KX0, pcbnew.ToMM(_tab.y) - KY0
-_west = col(4) + KEY_TRUNK_X + 0.2 + 0.25 - _lcx           # column-4 +3V3A trunk (0.4 mm) + the zone clearance
-assert -10.5 < _west < -6.0, ("LDO heat area: trunk moved", _west)
-zone(pcbnew.B_Cu, "+3V3", _poly([(_lcx + (_west if x is None else x), _lcy + y) for x, y in LDO_HEAT_B]), 3,
-     clearance=0.25, full=True)
-_x0, _x1, _y0, _y1 = LDO_HEAT_F
-zone(pcbnew.F_Cu, "+3V3", _box(_lcx + _x0, _lcy + _y0, _lcx + _x1, _lcy + _y1), 3, clearance=0.25, full=True)
+_x0, _x1, _y0, _y1 = LDO_HEAT
+zone(pcbnew.B_Cu, "+3V3", _box(_lcx + _x0, _lcy + _y0, _lcx + _x1, _lcy + _y1), 3, clearance=0.25, full=True)
 
 # stitching vias along the rim centre line every RIM_VIA_PITCH: rim ring <-> the other GND copper
 _cs = _grow(OUTLINE, -(RIM_INSET + RIM_W / 2))       # keep the set alive while its outline is read
@@ -1599,7 +1615,7 @@ for ref in sorted((r for r in _strip if r not in _big), key=lambda r: (_crowd(r)
     _ref(ref, _strip[ref])
 BOARD_LABEL = "steno-board rev %s %s" % (BOARD_REV, _git_rev())
 t = free_text(BOARD_LABEL, (1.2, 1.0))
-if _try(t, [(x, y, 0) for y in (BY + 1.9, BY + 1.2, BY + 2.6) for x in [col(2) - 0.075 + 2.5 * i for i in range(-8, 12)] + [MUX_X[7] + 14.5, MUX_X[7] + 24.5]]):
+if _try(t, [(x, y, 0) for y in (BY + 1.9, BY + 1.2, BY + 2.6) for x in [USB_X + 20.0 + 2.5 * i for i in range(0, 45)] + [col(2) - 0.075 + 2.5 * i for i in range(-8, 30)]]):
     board.Add(t)
 else:
     silk_missing.append("board label")
@@ -1672,7 +1688,7 @@ lib_dir = os.path.join(OUT, "steno_fp.pretty")
 os.makedirs(lib_dir, exist_ok=True)
 sexp_io = pcbnew.PCB_IO_MGR.FindPlugin(pcbnew.PCB_IO_MGR.KICAD_SEXP)
 for fp in (switch_placeholder("REF**", "lib"), standoff("REF**"), pad_pair("REF**"), mcu_footprint(),
-           trace_pad_fp("REF**"), xtal_footprint()):
+           xtal_footprint()):
     fp.SetValue(str(fp.GetFPID().GetLibItemName()))
     sexp_io.FootprintSave(lib_dir, fp)
 with open(os.path.join(OUT, "fp-lib-table"), "w") as f:
