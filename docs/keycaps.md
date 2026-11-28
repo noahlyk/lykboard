@@ -30,3 +30,19 @@ Avoid: anything 18.0 mm or wider, sculpted sets (LSA/nSA rows), and legends.
 ## To do before buying a full set
 Buy one 10-key sample of SLK blanks with the Jade samples, measure cap width, stem fit and bottom-out clearance,
 then decide the pitch gap (a cap wider than about 17.5 mm would force a 19 mm pitch).
+
+
+## User feedback (2026-11-27) and F10 flat keys
+- SLK PBT blanks: rejected (bad for steno). MBK Choc: closer in shape but too angular at the edges. Tai-Hao: same
+  shape problem, has legends. Keychron LSA: mixed key sizes, sculpted. StenoToppers: for modding staggered QWERTY
+  boards, irrelevant here. The Keebio compatibility blog is only useful for stems, not for steno.
+- **F10 "flat" keys** (the user's lead): SP Keyboards sells blank F10 flat keys as individual keys. The 1u key is
+  **0.715 in (18.16 mm) square and 0.330 in (8.4 mm) tall**, Cherry-MX stem. Sources:
+  https://spkeyboards.com/products/f10-profile-flat-keycaps and https://pimpmykeyboard.com/collections/flat-keys
+- **Problem:** 18.16 mm is wider than the 18 mm pitch, so neighbouring caps would touch or overlap, and the tilted
+  thumb pairs would collide first. They are also a normal-height key (8.4 mm), not a low-profile one, and they
+  are sold per key, so 76 of them costs real money (price not checked).
+- Options: (a) 19.05 mm pitch (board about 14 mm wider and 6 mm deeper, gap 0.9 mm, loses the tight steno
+  spacing); (b) sand or trim the caps (not clean); (c) **custom 3D-printed flat caps at 17.0 mm with an MX
+  stem**, modelled on F10 (a print service quote needed); (d) another flat, blank, uniform MX-stem set that
+  measures 17.5 mm or less (not found yet).
