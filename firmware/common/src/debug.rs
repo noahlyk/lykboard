@@ -33,8 +33,11 @@ pub const RAW_MASK: u16 = 0x0FFF;
 pub const SAMPLES_PER_DRAIN: usize = 8;
 pub const STAMPS_PER_DRAIN: usize = 5;
 pub const REPORTS_PER_DRAIN: usize = 5;
-/// Recording every key at a fast rate would stretch a scan; all-keys snapshots are limited to every 8th scan or less.
-pub const ALL_KEYS_MIN_DECIMATE: u8 = 8;
+/// Slowest-allowed all-keys snapshot rate: every 64th scan (about 8 ms).
+///
+/// A snapshot of every key is 76 samples = 10 drain reports, and a drain takes at least 1 ms; over a real USB link use
+/// 160 or more.
+pub const ALL_KEYS_MIN_DECIMATE: u8 = 64;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Sample {

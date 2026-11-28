@@ -1,12 +1,12 @@
 # steno-board firmware workspace.
 #
-# Host crates (common, calib) are the default members, so `cargo test`, `cargo clippy` and `cargo build` at this
+# Host crates (common, calib, bench) are the default members, so `cargo test`, `cargo clippy` and `cargo build` at this
 # level run on the host. The target crates (board, app, bootloader) need the thumbv7em-none-eabihf target and are
 # built through the aliases in .cargo/config.toml (`cargo fw-build`, `cargo fw-clippy`, `cargo fw-flash`).
 [workspace]
 resolver = "3"
-members = ["common", "calib", "board", "app", "bootloader"]
-default-members = ["common", "calib"]
+members = ["common", "calib", "bench", "board", "app", "bootloader"]
+default-members = ["common", "calib", "bench"]
 
 [workspace.package]
 version = "0.1.0"

@@ -38,7 +38,7 @@ fn dbg() -> DebugState {
     DebugState::new(HZ, PERIOD)
 }
 
-fn cfg(select: Select, decimate: u8, stamps: bool) -> Config {
+const fn cfg(select: Select, decimate: u8, stamps: bool) -> Config {
     Config {
         enable: true,
         stamps,
@@ -80,7 +80,7 @@ fn disabled_records_nothing_and_changes_nothing() {
             ..Counters::default()
         }
     );
-    assert!(drain_samples(&mut d).is_empty());
+    assert_eq!(drain_samples(&mut d).len(), 0);
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn one_key_samples_with_pressed_flag_and_decimation() {
 fn all_keys_needs_a_slow_decimation_and_records_every_key() {
     let mut d = dbg();
     assert_eq!(
-        d.configure(cfg(Select::All, 7, false)),
+        d.configure(cfg(Select::All, 63, false)),
         Err(Status::BadArgument)
     );
     assert_eq!(
@@ -117,7 +117,7 @@ fn all_keys_needs_a_slow_decimation_and_records_every_key() {
         Err(Status::BadArgument)
     );
     assert!(!d.enabled(), "a refused config changes nothing");
-    d.configure(cfg(Select::All, 8, false)).unwrap();
+    d.configure(cfg(Select::All, 64, false)).unwrap();
     d.on_scan(0, 100, |k| (k as u16, k == 3));
     let s = [drain_samples(&mut d), drain_samples(&mut d)].concat();
     // the ring holds 256 samples: one snapshot of NUM_KEYS fits
@@ -256,7 +256,7 @@ fn drain_returns_records_in_order_and_empties_the_ring() {
     let s = drain_samples(&mut d);
     assert_eq!(s.len(), 20);
     assert!(s.windows(2).all(|w| w[1].seq == w[0].seq + 1));
-    assert!(drain_samples(&mut d).is_empty());
+    assert_eq!(drain_samples(&mut d).len(), 0);
     let mut stamps = Vec::new();
     loop {
         let Some(Response::DebugStamps { count, items }) = d.handle(&Request::DebugDrain {
@@ -287,7 +287,7 @@ fn enabling_resets_and_disabling_stops() {
     d.on_scan(0, 10, |_| (1, false));
     d.configure(cfg(Select::One(0), 1, true)).unwrap();
     assert_eq!(d.counters().scans, 0);
-    assert!(drain_samples(&mut d).is_empty());
+    assert_eq!(drain_samples(&mut d).len(), 0);
     d.on_scan(0, 10, |_| (1, false));
     d.configure(Config::OFF).unwrap();
     assert!(!d.enabled());
@@ -308,7 +308,7 @@ fn recording_never_changes_what_keys_do() {
     let mut plain = Engine::new(ProfileSet::defaults());
     let mut observed = Engine::new(ProfileSet::defaults());
     let mut d = dbg();
-    d.configure(cfg(Select::All, 8, true)).unwrap();
+    d.configure(cfg(Select::All, 64, true)).unwrap();
     let mut depth = [0u16; NUM_KEYS];
     for i in 0..20_000u32 {
         for x in &mut depth[..6] {
@@ -318,7 +318,7 @@ fn recording_never_changes_what_keys_do() {
         let b = *observed.process(&depth);
         d.on_scan(i * PERIOD, i * PERIOD + 9000, |k| (depth[k], b[k]));
         d.on_report_sent(i, i, i);
-        if i % 50 == 0 {
+        if i % 5 == 0 {
             let _ = drain_samples(&mut d);
         }
         assert_eq!(a, b, "scan {i}");
@@ -331,7 +331,7 @@ fn recording_never_changes_what_keys_do() {
 fn requests_round_trip_and_exact_bytes() {
     for r in [
         Request::DebugConfig(cfg(Select::One(75), 1, true)),
-        Request::DebugConfig(cfg(Select::All, 8, false)),
+        Request::DebugConfig(cfg(Select::All, 64, false)),
         Request::DebugConfig(cfg(Select::None, 200, true)),
         Request::DebugConfig(Config::OFF),
         Request::DebugStatus,
@@ -346,8 +346,8 @@ fn requests_round_trip_and_exact_bytes() {
     }
     let b = Request::DebugConfig(cfg(Select::One(12), 4, true)).encode();
     assert_eq!(&b[..5], &[0x50, 0b11, 1, 12, 4]);
-    let b = Request::DebugConfig(cfg(Select::All, 8, false)).encode();
-    assert_eq!(&b[..5], &[0x50, 0b01, 2, 0, 8]);
+    let b = Request::DebugConfig(cfg(Select::All, 64, false)).encode();
+    assert_eq!(&b[..5], &[0x50, 0b01, 2, 0, 64]);
     assert_eq!(&Request::DebugStatus.encode()[..2], &[0x51, 0]);
     let b = Request::DebugDrain {
         kind: DrainKind::Stamps,
@@ -373,7 +373,7 @@ fn malformed_debug_requests_get_status_codes() {
         "decimate 0"
     );
     assert_eq!(
-        bad(&[0x50, 1, 2, 0, 7]),
+        bad(&[0x50, 1, 2, 0, 63]),
         Err(Status::BadArgument),
         "all keys too fast"
     );

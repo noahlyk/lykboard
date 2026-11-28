@@ -16,7 +16,9 @@ firmware/
   app/             keyboard firmware (embassy): scan, filter, rapid trigger, NKRO at 8 kHz, vendor HID, DFU runtime
   bootloader/      direct-write USB DFU bootloader
   calib/           host CLI (hidapi): steno-calib info / status / calibrate / reset / bootloader, profile ..., socd ...
+  bench/            host measurement CLI (hidapi): steno-bench rate / noise / sweep / repeat / scan, --selftest on a simulated board
   docs/hid-profiles.md   byte-level profile and SOCD protocol, example session, rapid trigger and SOCD semantics
+  docs/benchmarking.md   measurement mode, steno-bench, and the exact test protocols (rest noise, sweep, repeatability, polling, latency)
   tools/flash.sh   cargo runner: ELF -> .bin -> dfu-util
   tools/50-steno-board.rules   udev rule for hidraw + DFU access (install by hand, needs root)
 ```
@@ -160,6 +162,16 @@ Protocol bytes, defaults, error codes and the exact rapid trigger / SOCD semanti
 firmware boots into the last saved active profile, or into `typing` (today's static settings) when nothing valid is
 saved. **Not run on hardware**; it works against the host-side device model only (see "Hardware gate").
 
+## Measuring
+
+```
+cargo run -p steno-bench -- --selftest                 # every analysis against a simulated board (no hardware)
+cargo run -p steno-bench -- noise --key R3C4 --json    # rest noise; also sweep, repeat, scan, rate
+```
+
+The board has a read-only measurement mode (off at power-up, costs one flag test per scan when off); protocol, jigs and
+the exact test procedures are in `docs/benchmarking.md`. **Hardware gate: none of it has run on the board.**
+
 ## Performance notes (profiles and SOCD)
 
 Per scan the hot path (`Engine::process`, `common/src/engine.rs`) is O(keys) over fixed arrays; no heap, no float, no
@@ -175,7 +187,8 @@ Per scan, not per key: two flag loads for "a switch or edit is pending" (the app
 recompile, only runs on the scan after a command changed something, marked `#[cold]`), and one `resolve` per **enabled**
 SOCD pair (about 15 integer operations; with no pair enabled the loop is not entered). Profile commands are handled in
 `vendor_task`, outside the scan; the scan task's critical section only grows by the work above. The existing scan,
-filter and calibration code is untouched. Steady-state RAM added: 4 slots x about 1.1 KB, plus per-key precomputed
+filter and calibration code is untouched. The measurement mode (`docs/benchmarking.md`) adds, while it is
+off, one relaxed atomic load and a branch per scan in `scan_task` and per sent report in `hid_task`. Steady-state RAM added: 4 slots x about 1.1 KB, plus per-key precomputed
 tables (about 40 bytes per key) in `Engine`.
 
 Tested: `common/tests/rt.rs::scaler_equals_division_for_every_usable_width_and_input` (the multiply equals the division
@@ -217,6 +230,10 @@ Order matters: 1 decides whether the MCU stays.
     as starting points; real SOCD feel; keymux driving the protocol. The device side of the commands is tested on the
     host (`common/tests/service.rs`), nothing of it on the chip.
 
+12. **Measurement mode and `steno-bench`** (`docs/benchmarking.md`): the 0x50-0x52 commands on the real interface, the
+    drain rate the real USB round trip allows (how low `--decimate` can go), the cost of the enabled mode on the scan
+    time, the DWT counter as the time base, and every test protocol in the document (noise, sweep, repeatability, polling,
+    end-to-end latency with the jig). The analyses are tested against a simulated board only (`steno-bench --selftest`).
 ## License
 
 GPL-3.0-or-later, like the rest of the repository. No libhmk code was ported; the HID usage values and the

@@ -940,6 +940,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "steno-bench"
+version = "0.1.0"
+dependencies = [
+ "hidapi",
+ "steno-common",
+]
+
+[[package]]
 name = "steno-board"
 version = "0.1.0"
 dependencies = [
