@@ -101,10 +101,6 @@ fn key_params_wire_round_trip_and_reserved_bits() {
         KeyParams::gaming(),
         KeyParams::typing(),
         KeyParams::steno(),
-        KeyParams {
-            continuous: true,
-            ..KeyParams::gaming()
-        },
     ] {
         assert_eq!(KeyParams::decode(&k.encode()), Some(k));
     }
@@ -197,16 +193,6 @@ fn merge_takes_only_the_masked_fields() {
         };
         assert_eq!(get(&a.merge(bit, &one)), get(&one));
     }
-    assert!(
-        a.merge(
-            field::CONTINUOUS,
-            &KeyParams {
-                continuous: true,
-                ..a
-            }
-        )
-        .continuous
-    );
 }
 
 #[test]

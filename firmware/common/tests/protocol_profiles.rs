@@ -31,10 +31,7 @@ use steno_common::protocol::*;
 use steno_common::socd::{MAX_SOCD_PAIRS, SocdMode, SocdPair};
 
 fn all_requests() -> Vec<Request> {
-    let params = KeyParams {
-        continuous: true,
-        ..KeyParams::gaming()
-    };
+    let params = KeyParams::gaming();
     vec![
         Request::ProfileInfo,
         Request::ActivateProfile { slot: 0 },
@@ -54,13 +51,13 @@ fn all_requests() -> Vec<Request> {
         Request::SetKeyParams {
             slot: 1,
             mask: field::ALL,
-            target: Target::One(5),
+            target: Target::keys(&[5]),
             params,
         },
         Request::SetKeyParams {
             slot: 0,
             mask: field::ACTUATION,
-            target: Target::All,
+            target: Target::all(),
             params,
         },
         Request::SetKeyParams {
@@ -119,26 +116,25 @@ fn exact_request_bytes() {
     let b = Request::SetKeyParams {
         slot: 0,
         mask: field::ACTUATION | field::RELEASE_POINT,
-        target: Target::One(7),
+        target: Target::keys(&[7]),
         params: KeyParams {
             actuation: 0x0123,
             release_point: 0x0045,
             rapid_trigger: true,
             rt_press: 0x0006,
             rt_release: 0x0007,
-            continuous: false,
             top_deadzone: 0x0008,
             bottom_deadzone: 0x0009,
         },
     }
     .encode();
-    assert_eq!(&b[..4], &[0x44, 0, 0b11, 0]);
+    assert_eq!(&b[..3], &[0x44, 0, 0b11]);
     assert_eq!(
-        &b[4..17],
+        &b[3..16],
         &[0x23, 0x01, 0x45, 0x00, 6, 0, 7, 0, 8, 0, 9, 0, 0b01]
     );
-    assert_eq!(b[17], 7);
-    assert!(b[18..].iter().all(|&x| x == 0));
+    assert_eq!(b[16], 0x80, "key 7 = bit 7 of byte 0 of the bitmap");
+    assert!(b[17..].iter().all(|&x| x == 0));
 
     let b = Request::SetKeyParams {
         slot: 0,
@@ -147,16 +143,15 @@ fn exact_request_bytes() {
         params: KeyParams::typing(),
     }
     .encode();
-    assert_eq!(b[3], 2);
-    assert_eq!(&b[17..19], &[0b01, 0b10]);
+    assert_eq!(&b[16..18], &[0b0000_0001, 0b0000_0010]);
 }
 
 #[test]
 fn target_selection() {
     let mut out = [0usize; NUM_KEYS];
-    assert_eq!(Target::One(9).indices(&mut out), 1);
+    assert_eq!(Target::keys(&[9]).indices(&mut out), 1);
     assert_eq!(out[0], 9);
-    assert_eq!(Target::All.indices(&mut out), NUM_KEYS);
+    assert_eq!(Target::all().indices(&mut out), NUM_KEYS);
     assert_eq!(out[NUM_KEYS - 1], NUM_KEYS - 1);
     let n = Target::keys(&[40, 2, 2, 999]).indices(&mut out);
     assert_eq!(&out[..n], &[2, 40]);
@@ -167,7 +162,7 @@ fn malformed_requests_get_a_status_never_a_panic() {
     let ok = Request::SetKeyParams {
         slot: 1,
         mask: field::ALL,
-        target: Target::One(5),
+        target: Target::keys(&[5]),
         params: KeyParams::typing(),
     }
     .encode();
@@ -179,15 +174,9 @@ fn malformed_requests_get_a_status_never_a_panic() {
     assert_eq!(with(&|b| b[1] = NUM_SLOTS as u8), Err(Status::BadSlot));
     assert_eq!(with(&|b| b[1] = 255), Err(Status::BadSlot));
     assert_eq!(with(&|b| b[2] = 0), Err(Status::BadArgument), "empty mask");
-    assert_eq!(with(&|b| b[3] = 3), Err(Status::BadArgument), "target kind");
-    assert_eq!(with(&|b| b[3] = 255), Err(Status::BadArgument));
-    assert_eq!(with(&|b| b[16] = 0x80), Err(Status::BadArgument), "reserved flag");
-    assert_eq!(
-        with(&|b| b[17] = NUM_KEYS as u8),
-        Err(Status::BadKey),
-        "key index"
-    );
-    assert_eq!(with(&|b| b[17] = 255), Err(Status::BadKey));
+    assert_eq!(with(&|b| b[2] = 0x80), Err(Status::BadArgument), "unknown field");
+    assert_eq!(with(&|b| b[15] = 0x80), Err(Status::BadArgument), "reserved flag");
+    assert_eq!(with(&|b| b[16] = 0), Err(Status::BadKey), "empty selection");
     // bitmap target
     let bm = |edit: &dyn Fn(&mut [u8; REPORT_LEN])| {
         let mut b = Request::SetKeyParams {
@@ -201,9 +190,9 @@ fn malformed_requests_get_a_status_never_a_panic() {
         Request::decode_checked(&b)
     };
     assert!(bm(&|_| {}).is_ok());
-    assert_eq!(bm(&|b| b[17] = 0), Err(Status::BadKey), "empty selection");
+    assert_eq!(bm(&|b| b[16] = 0), Err(Status::BadKey), "empty selection");
     assert_eq!(
-        bm(&|b| b[17 + BITMAP_BYTES - 1] |= 0x80),
+        bm(&|b| b[16 + BITMAP_BYTES - 1] |= 0x80),
         Err(Status::BadKey),
         "a bit beyond the last key"
     );
@@ -332,10 +321,7 @@ fn responses_round_trip() {
 
     let mut keys = [KeyParams::typing(); KEYS_PER_PROFILE_READ];
     keys[1] = KeyParams::steno();
-    keys[3] = KeyParams {
-        continuous: true,
-        ..KeyParams::gaming()
-    };
+    keys[3] = KeyParams::gaming();
     let p = Response::ProfileKeys {
         slot: 2,
         first: 72,

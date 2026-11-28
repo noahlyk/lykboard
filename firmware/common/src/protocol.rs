@@ -5,7 +5,7 @@
 
 use crate::calib::{PageError, Phase};
 use crate::keytable::NUM_KEYS;
-use crate::profile::{KEY_PARAMS_LEN, KeyParams, NUM_SLOTS, ProfileError};
+use crate::profile::{KEY_PARAMS_LEN, KeyParams, NUM_SLOTS, ProfileError, field};
 use crate::socd::{MAX_SOCD_PAIRS, SocdMode, SocdPair};
 
 pub const REPORT_LEN: usize = crate::hid::VENDOR_REPORT_LEN;
@@ -77,15 +77,10 @@ impl Status {
     }
 }
 
-/// Which keys a `SetKeyParams` covers.
+/// Which keys a `SetKeyParams` covers: bit k of the bitmap = key index k (one key, a list and all keys are all just
+/// bitmaps).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Target {
-    One(u8),
-    /// Every key.
-    All,
-    /// Bit k of the bitmap = key index k.
-    Keys([u8; BITMAP_BYTES]),
-}
+pub struct Target(pub [u8; BITMAP_BYTES]);
 
 impl Target {
     /// A selection of the listed key indices (those at or beyond `NUM_KEYS` are left out).
@@ -94,7 +89,13 @@ impl Target {
         for &k in list.iter().filter(|&&k| k < NUM_KEYS) {
             m[k / 8] |= 1 << (k % 8);
         }
-        Self::Keys(m)
+        Self(m)
+    }
+
+    /// Every key.
+    pub fn all() -> Self {
+        let all: [usize; NUM_KEYS] = core::array::from_fn(|i| i);
+        Self::keys(&all)
     }
 
     /// The key indices selected, ascending; returns how many were written to `out`. Indices at or beyond
@@ -102,12 +103,7 @@ impl Target {
     pub fn indices(&self, out: &mut [usize; NUM_KEYS]) -> usize {
         let mut n = 0;
         for k in 0..NUM_KEYS {
-            let on = match self {
-                Self::One(i) => *i as usize == k,
-                Self::All => true,
-                Self::Keys(m) => m[k / 8] & (1 << (k % 8)) != 0,
-            };
-            if on {
+            if self.0[k / 8] & (1 << (k % 8)) != 0 {
                 out[n] = k;
                 n += 1;
             }
@@ -176,12 +172,8 @@ pub enum Request {
 }
 
 /// Offset of the key parameters in a `SetKeyParams` request, and of the key index or bitmap after them.
-const SET_PARAMS_AT: usize = 4;
+const SET_PARAMS_AT: usize = 3;
 const SET_TARGET_AT: usize = SET_PARAMS_AT + KEY_PARAMS_LEN;
-
-const TARGET_ONE: u8 = 0;
-const TARGET_ALL: u8 = 1;
-const TARGET_KEYS: u8 = 2;
 
 impl Request {
     pub fn encode(&self) -> [u8; REPORT_LEN] {
@@ -223,17 +215,7 @@ impl Request {
                 b[1] = slot;
                 b[2] = mask;
                 b[SET_PARAMS_AT..SET_TARGET_AT].copy_from_slice(&params.encode());
-                match target {
-                    Target::One(k) => {
-                        b[3] = TARGET_ONE;
-                        b[SET_TARGET_AT] = k;
-                    }
-                    Target::All => b[3] = TARGET_ALL,
-                    Target::Keys(m) => {
-                        b[3] = TARGET_KEYS;
-                        b[SET_TARGET_AT..SET_TARGET_AT + BITMAP_BYTES].copy_from_slice(&m);
-                    }
-                }
+                b[SET_TARGET_AT..SET_TARGET_AT + BITMAP_BYTES].copy_from_slice(&target.0);
                 cmd::SET_KEY_PARAMS
             }
             Self::SetSocd { slot, pair, cfg } => {
@@ -312,34 +294,26 @@ impl Request {
             cmd::SET_KEY_PARAMS => {
                 let s = slot()?;
                 let mask = at(2)?;
-                if mask == 0 {
+                if mask == 0 || mask & !field::ALL != 0 {
                     return Err(Status::BadArgument);
                 }
                 let params = b
                     .get(SET_PARAMS_AT..SET_TARGET_AT)
                     .and_then(KeyParams::decode)
                     .ok_or(Status::BadArgument)?;
-                let target = match at(3)? {
-                    TARGET_ONE => Target::One(key(SET_TARGET_AT)?),
-                    TARGET_ALL => Target::All,
-                    TARGET_KEYS => {
-                        let m = b
-                            .get(SET_TARGET_AT..SET_TARGET_AT + BITMAP_BYTES)
-                            .ok_or(Status::BadArgument)?;
-                        let mut bitmap = [0u8; BITMAP_BYTES];
-                        bitmap.copy_from_slice(m);
-                        let t = Target::Keys(bitmap);
-                        let mut probe = [0usize; NUM_KEYS];
-                        let n = t.indices(&mut probe);
-                        let bits: u32 = bitmap.iter().map(|x| x.count_ones()).sum();
-                        // Empty selection, or bits set beyond the last key.
-                        if n == 0 || n as u32 != bits {
-                            return Err(Status::BadKey);
-                        }
-                        t
-                    }
-                    _ => return Err(Status::BadArgument),
-                };
+                let mut bitmap = [0u8; BITMAP_BYTES];
+                bitmap.copy_from_slice(
+                    b.get(SET_TARGET_AT..SET_TARGET_AT + BITMAP_BYTES)
+                        .ok_or(Status::BadArgument)?,
+                );
+                let target = Target(bitmap);
+                let mut probe = [0usize; NUM_KEYS];
+                let n = target.indices(&mut probe);
+                let bits: u32 = bitmap.iter().map(|x| x.count_ones()).sum();
+                // Empty selection, or bits set beyond the last key.
+                if n == 0 || n as u32 != bits {
+                    return Err(Status::BadKey);
+                }
                 Self::SetKeyParams {
                     slot: s,
                     mask,

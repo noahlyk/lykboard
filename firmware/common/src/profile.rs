@@ -58,12 +58,11 @@ pub mod field {
     pub const RT_RELEASE: u8 = 1 << 4;
     pub const TOP_DEADZONE: u8 = 1 << 5;
     pub const BOTTOM_DEADZONE: u8 = 1 << 6;
-    pub const CONTINUOUS: u8 = 1 << 7;
-    pub const ALL: u8 = 0xFF;
+    /// Every field.
+    pub const ALL: u8 = 0x7F;
 }
 
 const FLAG_RAPID_TRIGGER: u8 = 1 << 0;
-const FLAG_CONTINUOUS: u8 = 1 << 1;
 
 /// Why a profile, a parameter set or a page was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,7 +87,6 @@ pub struct KeyParams {
     pub rapid_trigger: bool,
     pub rt_press: u16,
     pub rt_release: u16,
-    pub continuous: bool,
     pub top_deadzone: u16,
     pub bottom_deadzone: u16,
 }
@@ -102,7 +100,6 @@ impl KeyParams {
             rapid_trigger: rt.rapid_trigger,
             rt_press: rt.rt_press_sensitivity,
             rt_release: rt.rt_release_sensitivity,
-            continuous: rt.continuous,
             top_deadzone: rt.top_deadzone,
             bottom_deadzone: rt.bottom_deadzone,
         }
@@ -122,7 +119,7 @@ impl KeyParams {
             rapid_trigger: self.rapid_trigger,
             rt_press_sensitivity: self.rt_press,
             rt_release_sensitivity: self.rt_release,
-            continuous: self.continuous,
+            continuous: false,
             top_deadzone: self.top_deadzone,
             bottom_deadzone: self.bottom_deadzone,
         }
@@ -160,9 +157,6 @@ impl KeyParams {
         if mask & field::BOTTOM_DEADZONE != 0 {
             k.bottom_deadzone = from.bottom_deadzone;
         }
-        if mask & field::CONTINUOUS != 0 {
-            k.continuous = from.continuous;
-        }
         k
     }
 
@@ -174,8 +168,7 @@ impl KeyParams {
         b[6..8].copy_from_slice(&self.rt_release.to_le_bytes());
         b[8..10].copy_from_slice(&self.top_deadzone.to_le_bytes());
         b[10..12].copy_from_slice(&self.bottom_deadzone.to_le_bytes());
-        b[12] = (u8::from(self.rapid_trigger) * FLAG_RAPID_TRIGGER)
-            | (u8::from(self.continuous) * FLAG_CONTINUOUS);
+        b[12] = u8::from(self.rapid_trigger) * FLAG_RAPID_TRIGGER;
         b
     }
 
@@ -184,7 +177,7 @@ impl KeyParams {
         let b = b.get(..KEY_PARAMS_LEN)?;
         let u16_at = |o: usize| u16::from_le_bytes([b[o], b[o + 1]]);
         let flags = b[12];
-        if flags & !(FLAG_RAPID_TRIGGER | FLAG_CONTINUOUS) != 0 {
+        if flags & !(FLAG_RAPID_TRIGGER) != 0 {
             return None;
         }
         Some(Self {
@@ -195,7 +188,6 @@ impl KeyParams {
             top_deadzone: u16_at(8),
             bottom_deadzone: u16_at(10),
             rapid_trigger: flags & FLAG_RAPID_TRIGGER != 0,
-            continuous: flags & FLAG_CONTINUOUS != 0,
         })
     }
 
@@ -208,7 +200,6 @@ impl KeyParams {
             rapid_trigger: true,
             rt_press: 40,
             rt_release: 40,
-            continuous: false,
             top_deadzone: 30,
             bottom_deadzone: 30,
         }
@@ -228,7 +219,6 @@ impl KeyParams {
             rapid_trigger: false,
             rt_press: 60,
             rt_release: 60,
-            continuous: false,
             top_deadzone: 40,
             bottom_deadzone: 40,
         }

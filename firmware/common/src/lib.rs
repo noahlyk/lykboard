@@ -44,6 +44,7 @@ pub mod profile;
 pub mod protocol;
 pub mod rt;
 pub mod scan;
+pub mod service;
 pub mod settings;
 pub mod socd;
 pub mod timing;

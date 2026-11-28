@@ -90,6 +90,41 @@ impl RtConfig {
     }
 }
 
+/// `RtConfig::scale` with the division precomputed.
+///
+/// Built once per profile activation, off the hot path; per sample it is a compare chain and one 32x32 -> 64
+/// multiply. Equal to `scale` for every input (tested for every usable width, and random dead-zone splits).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Scaler {
+    top: u16,
+    bottom_edge: u16,
+    /// `ceil(TRAVEL_FULL * 2^32 / usable)`
+    recip: u64,
+}
+
+impl Scaler {
+    /// For a validated config (dead zones leave a positive usable width).
+    pub const fn new(cfg: &RtConfig) -> Self {
+        let usable = (TRAVEL_FULL - cfg.top_deadzone - cfg.bottom_deadzone) as u64;
+        Self {
+            top: cfg.top_deadzone,
+            bottom_edge: TRAVEL_FULL - cfg.bottom_deadzone,
+            recip: ((TRAVEL_FULL as u64) << 32).div_ceil(usable),
+        }
+    }
+
+    #[inline]
+    pub const fn apply(&self, distance: u16) -> u16 {
+        if distance <= self.top {
+            0
+        } else if distance >= self.bottom_edge {
+            TRAVEL_FULL
+        } else {
+            (((distance - self.top) as u64 * self.recip) >> 32) as u16
+        }
+    }
+}
+
 /// State of one key.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct KeyState {

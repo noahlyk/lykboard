@@ -70,7 +70,6 @@ use steno_board::usb::{Driver, InterruptHandler};
 use steno_common::calib::{
     CalError, CalPage, Calibration, Calibrator, KeyCalibration, PAGE_BYTES, PageError, Phase,
 };
-use steno_common::engine::{Engine, KeyTarget};
 use steno_common::filter::Ema;
 use steno_common::hid::{
     CONSUMER_REPORT_DESCRIPTOR, CONSUMER_REPORT_LEN, ConsumerReport, NKRO_REPORT_DESCRIPTOR,
@@ -78,14 +77,13 @@ use steno_common::hid::{
 };
 use steno_common::keymap::{Keyboard, Reports};
 use steno_common::keytable::{MUX_CHANNELS, NUM_KEYS, NUM_MUX, TABLE_HASH};
-use steno_common::profile::{self, PAGE_BYTES as PROFILE_PAGE_BYTES, ProfileSet};
+use steno_common::profile::{KeyParams, PAGE_BYTES as PROFILE_PAGE_BYTES, ProfileSet};
 use steno_common::protocol::{
-    self, Info, KEYS_PER_PROFILE_READ, KEYS_PER_STATUS, KeyStatus, Progress, ProfileInfo, Request,
-    Response, Status, flag, profile_error_status,
+    self, Info, KEYS_PER_STATUS, KeyStatus, Progress, Request, Response, Status, flag,
 };
 use steno_common::scan::{Grid, keys_from_grid};
 use steno_common::settings::{BOOT_REST_SAMPLES, CAL_REST_SAMPLES, CROSSTALK_K_Q16, FILTER_SHIFT};
-use steno_common::socd::MAX_SOCD_PAIRS;
+use steno_common::service::{Handled, ProfileService};
 use steno_common::timing::{REPORT_PERIOD_NS, full_scan_ns};
 use steno_common::{clocks, usb_ids};
 
@@ -105,12 +103,8 @@ struct Shared {
     raw: [u16; NUM_KEYS],
     distance: [u16; NUM_KEYS],
     pressed: [bool; NUM_KEYS],
-    /// Active profile, every slot (RAM copy) and the per-key rapid trigger and SOCD state.
-    engine: Engine,
-    /// Slot the stored page boots into (the typing default if there is no valid page).
-    boot_slot: u8,
-    /// `profile::page_error_code` of the page read at power-up (0 = loaded).
-    profile_page_error: u8,
+    /// Profile slots (RAM copies), the active one, per-key rapid trigger and SOCD state, and the profile commands.
+    profiles: ProfileService,
 }
 
 static SHARED: Mutex<CriticalSectionRawMutex, RefCell<Option<Shared>>> =
@@ -170,11 +164,7 @@ async fn main(spawner: Spawner) {
     // Profiles: the saved page if it is valid, otherwise the typing defaults (every slot at its named default).
     let mut profile_page = [0u8; PROFILE_PAGE_BYTES];
     store.read_profiles(&mut profile_page);
-    let (set, profile_page_error) = match ProfileSet::deserialize(&profile_page) {
-        Ok(set) => (set, profile::page_error_code(None)),
-        Err(e) => (ProfileSet::defaults(), profile::page_error_code(Some(e))),
-    };
-    let boot_slot = set.boot_slot;
+    let profiles = ProfileService::from_page(&profile_page);
     SHARED.lock(|s| {
         s.replace(Some(Shared {
             cal,
@@ -183,9 +173,7 @@ async fn main(spawner: Spawner) {
             raw: boot_rest,
             distance: [0; NUM_KEYS],
             pressed: [false; NUM_KEYS],
-            engine: Engine::new(set),
-            boot_slot,
-            profile_page_error,
+            profiles,
         }))
     });
 
@@ -377,7 +365,7 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             }
             // Pending profile switches and live edits take effect here, between scans, never in the middle of one;
             // then rapid trigger per key and SOCD per pair give the keys that are down.
-            let down = *s.engine.process(&depths);
+            let down = *s.profiles.engine.process(&depths);
             for (i, &d) in down.iter().enumerate() {
                 if d != kb.is_pressed(i) {
                     if d {
@@ -458,6 +446,11 @@ const fn ack(cmd: u8, status: Status, detail: u16) -> Response {
 
 fn handle(req: Request, store: &mut store::Store) -> Response {
     use protocol::cmd;
+    match with_shared(|s| s.profiles.handle(&req)) {
+        Handled::Reply(r) => return r,
+        Handled::Save { slot } => return save_profile(slot, store),
+        Handled::NotProfile => {}
+    }
     match req {
         Request::Info => {
             let mut version = [0u8; 24];
@@ -469,9 +462,10 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
             let (page_error, k0) = with_shared(|s| {
                 (
                     protocol::page_error_code(s.cal.page_error),
-                    s.engine
-                        .slot(s.engine.active_slot())
-                        .map_or_else(profile::KeyParams::typing, |p| p.keys[0]),
+                    s.profiles
+                        .engine
+                        .slot(s.profiles.engine.active_slot())
+                        .map_or_else(KeyParams::typing, |p| p.keys[0]),
                 )
             });
             Response::Info(Info {
@@ -594,109 +588,31 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
             Err(_) => ack(cmd::CAL_RESET, Status::FlashError, 0),
         },
         Request::Bootloader => ack(cmd::BOOTLOADER, Status::Ok, 0),
-        Request::ProfileInfo => with_shared(|s| {
-            Response::ProfileInfo(ProfileInfo {
-                protocol: protocol::PROTOCOL_VERSION,
-                slots: profile::NUM_SLOTS as u8,
-                active: s.engine.active_slot() as u8,
-                boot: s.boot_slot,
-                num_keys: NUM_KEYS as u8,
-                max_pairs: MAX_SOCD_PAIRS as u8,
-                page_error: s.profile_page_error,
-                key_params_len: profile::KEY_PARAMS_LEN as u8,
-            })
-        }),
-        Request::ActivateProfile { slot } => {
-            let r = with_shared(|s| s.engine.activate(slot as usize));
-            profile_ack(cmd::ACTIVATE_PROFILE, r.map(|()| 0))
-        }
-        Request::GetProfile { slot, first } => with_shared(|s| {
-            let Some(p) = s.engine.slot(slot as usize) else {
-                return ack(cmd::GET_PROFILE, Status::BadSlot, 0);
-            };
-            let first = first as usize;
-            if first >= NUM_KEYS {
-                return ack(cmd::GET_PROFILE, Status::BadKey, first as u16);
-            }
-            let count = (NUM_KEYS - first).min(KEYS_PER_PROFILE_READ);
-            let mut keys = [profile::KeyParams::typing(); KEYS_PER_PROFILE_READ];
-            keys[..count].copy_from_slice(&p.keys[first..first + count]);
-            Response::ProfileKeys {
-                slot,
-                first: first as u8,
-                count: count as u8,
-                keys,
-            }
-        }),
-        Request::GetSocd { slot, pair } => with_shared(|s| {
-            match s
-                .engine
-                .slot(slot as usize)
-                .and_then(|p| p.socd.get(pair as usize))
-            {
-                Some(&cfg) => Response::Socd { slot, pair, cfg },
-                None => ack(cmd::GET_SOCD, Status::BadPair, 0),
-            }
-        }),
-        Request::SetKeyParams {
-            slot,
-            mask,
-            target,
-            params,
-        } => {
-            let mut idx = [0usize; NUM_KEYS];
-            let n = target.indices(&mut idx);
-            let r = with_shared(|s| {
-                s.engine
-                    .set_key_params(slot as usize, mask, KeyTarget::List(&idx[..n]), &params)
-            });
-            profile_ack(cmd::SET_KEY_PARAMS, r.map(|changed| changed as u16))
-        }
-        Request::SetSocd { slot, pair, cfg } => {
-            let r = with_shared(|s| s.engine.set_socd(slot as usize, pair as usize, cfg));
-            profile_ack(cmd::SET_SOCD, r.map(|()| 0))
-        }
-        Request::SaveProfile { slot } => save_profile(slot as usize, store),
-        Request::LoadDefaults { slot } => {
-            let r = with_shared(|s| s.engine.load_defaults(slot as usize));
-            profile_ack(cmd::LOAD_DEFAULTS, r.map(|()| 0))
-        }
+        // Answered above by `ProfileService`; kept here so the match stays exhaustive without a panic path.
+        Request::ProfileInfo
+        | Request::ActivateProfile { .. }
+        | Request::GetProfile { .. }
+        | Request::GetSocd { .. }
+        | Request::SetKeyParams { .. }
+        | Request::SetSocd { .. }
+        | Request::SaveProfile { .. }
+        | Request::LoadDefaults { .. } => ack(0, Status::UnknownCommand, 0),
     }
 }
 
-const fn profile_ack(c: u8, r: Result<u16, profile::ProfileError>) -> Response {
-    match r {
-        Ok(detail) => ack(c, Status::Ok, detail),
-        Err(e) => {
-            let (status, detail) = profile_error_status(e);
-            ack(c, status, detail)
-        }
-    }
-}
-
-/// The only place the profile page is written: slot `slot` as it is in RAM now, the other slots as they are stored
-/// (or their defaults if nothing valid is stored), booting into the slot that is active now.
+/// The only place the profile page is written (see `ProfileService` for what is saved): reads the stored page,
+/// merges the slot's RAM contents into it, erases and writes the sector (the keyboard stalls for up to about 2 s
+/// while it erases) and reads it back.
 fn save_profile(slot: usize, store: &mut store::Store) -> Response {
-    let (live, active) = with_shared(|s| (s.engine.slot(slot).copied(), s.engine.active_slot()));
-    let Some(live) = live else {
-        return ack(protocol::cmd::SAVE_PROFILE, Status::BadSlot, 0);
-    };
     let mut page = [0u8; PROFILE_PAGE_BYTES];
     store.read_profiles(&mut page);
-    let base = ProfileSet::deserialize(&page).unwrap_or_default();
-    let set = match ProfileSet::saved(base, slot, &live, active) {
+    let base = ProfileSet::deserialize(&page).ok();
+    let set = match with_shared(|s| s.profiles.plan_save(slot, base)) {
         Ok(set) => set,
-        Err(e) => {
-            let (status, detail) = profile_error_status(e);
-            return ack(protocol::cmd::SAVE_PROFILE, status, detail);
-        }
+        Err(r) => return r,
     };
     if store.write_profiles(&set).is_err() {
-        return ack(protocol::cmd::SAVE_PROFILE, Status::FlashError, 0);
+        return ProfileService::flash_error();
     }
-    with_shared(|s| {
-        s.boot_slot = set.boot_slot;
-        s.profile_page_error = profile::page_error_code(None);
-    });
-    ack(protocol::cmd::SAVE_PROFILE, Status::Ok, 0)
+    with_shared(|s| s.profiles.commit_save(&set))
 }

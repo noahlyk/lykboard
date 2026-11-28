@@ -311,3 +311,63 @@ fn fast_tapping_in_rt_zone() {
     // same motion without rapid trigger never leaves the pressed state
     assert_eq!(run(&PLAIN, &path).len(), 1);
 }
+
+#[test]
+fn scaler_equals_division_for_every_usable_width_and_input() {
+    use steno_common::rt::Scaler;
+    // every usable width 1..=1000 with the dead zones split a few ways, every input 0..=1000
+    for usable in 1..=1000u16 {
+        let dz = TRAVEL_FULL - usable;
+        for top in [0, dz / 3, dz / 2, dz] {
+            let cfg = RtConfig {
+                top_deadzone: top,
+                bottom_deadzone: dz - top,
+                ..RT_CFG
+            };
+            let s = Scaler::new(&cfg);
+            for d in 0..=TRAVEL_FULL {
+                assert_eq!(s.apply(d), cfg.scale(d), "usable {usable} top {top} d {d}");
+            }
+        }
+    }
+    // random splits
+    let mut rng = util::Rng::new(3);
+    for _ in 0..2000 {
+        let top = rng.range(0, 900) as u16;
+        let bottom = rng.range(0, 999 - i64::from(top)) as u16;
+        let cfg = RtConfig {
+            top_deadzone: top,
+            bottom_deadzone: bottom,
+            ..RT_CFG
+        };
+        let s = Scaler::new(&cfg);
+        for d in (0..=TRAVEL_FULL).step_by(7) {
+            assert_eq!(s.apply(d), cfg.scale(d));
+        }
+    }
+}
+
+#[test]
+fn resync_keeps_a_held_key_and_drops_one_outside_the_new_band() {
+    let mut k = KeyState::new();
+    k.update(&RT_CFG, 500);
+    assert!(k.pressed());
+    k.resync(&RT_CFG, 500);
+    assert!(k.pressed(), "still beyond the release point: stays down");
+    let deep = RtConfig {
+        actuation: 900,
+        release_hysteresis: 50,
+        ..RT_CFG
+    };
+    k.resync(&deep, 500);
+    assert!(!k.pressed(), "not beyond the new actuation point");
+    // inside the hysteresis band a pressed key stays pressed and a released key stays released
+    let mut k = KeyState::new();
+    k.resync(&PLAIN, 450);
+    assert!(k.pressed());
+    k.resync(&PLAIN, 380);
+    assert!(k.pressed(), "380 is between release (350) and actuation");
+    let mut k = KeyState::new();
+    k.resync(&PLAIN, 380);
+    assert!(!k.pressed());
+}
