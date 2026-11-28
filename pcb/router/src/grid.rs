@@ -1,0 +1,609 @@
+//! The routing raster: two layers of `cell`-sized cells.
+//!
+//! Per layer and cell:
+//! * `owner`    0 free, -1 blocked, k > 0 net k (its copper or its clearance halo): fixed obstacles, built once;
+//! * `copper`   net code of actual fixed copper (0 none);
+//! * `rm_copper` net code of actual REMOVABLE copper (unlocked tracks / vias of routable nets);
+//! * `ripown`   net code of removable copper plus its halo, -2 where several nets overlap.
+//!
+//! Removable copper never touches `owner`, so it can be added and ripped up incrementally: adding is a halo pass and
+//! a copper pass over the item's own cells, removing clears the item's neighbourhood and redraws the removable items
+//! that are still alive there.
+
+use crate::items::{B, F, Item, Kind, Pad};
+use rayon::prelude::*;
+
+#[derive(Clone, Copy, Debug)]
+pub enum Mask {
+    Circle {
+        x: f64,
+        y: f64,
+        r: f64,
+    },
+    Seg {
+        x1: f64,
+        y1: f64,
+        x2: f64,
+        y2: f64,
+        r: f64,
+    },
+    Rect {
+        x0: f64,
+        y0: f64,
+        x1: f64,
+        y1: f64,
+        g: f64,
+    },
+}
+
+impl Mask {
+    fn bounds(&self) -> [f64; 4] {
+        match *self {
+            Mask::Circle { x, y, r } => [x - r, y - r, x + r, y + r],
+            Mask::Seg { x1, y1, x2, y2, r } => [
+                x1.min(x2) - r,
+                y1.min(y2) - r,
+                x1.max(x2) + r,
+                y1.max(y2) + r,
+            ],
+            Mask::Rect { x0, y0, x1, y1, g } => [x0 - g, y0 - g, x1 + g, y1 + g],
+        }
+    }
+
+    #[inline]
+    fn hit(&self, gx: f64, gy: f64) -> bool {
+        match *self {
+            Mask::Circle { x, y, r } => {
+                let (dx, dy) = (gx - x, gy - y);
+                dx * dx + dy * dy <= r * r
+            }
+            Mask::Seg { x1, y1, x2, y2, r } => {
+                let (dx, dy) = (x2 - x1, y2 - y1);
+                let l2 = dx * dx + dy * dy;
+                let t = if l2 > 0.0 {
+                    (((gx - x1) * dx + (gy - y1) * dy) / l2).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let (px, py) = (gx - x1 - t * dx, gy - y1 - t * dy);
+                px * px + py * py <= r * r
+            }
+            Mask::Rect { x0, y0, x1, y1, g } => {
+                let ddx = (x0 - gx).max(gx - x1).max(0.0);
+                let ddy = (y0 - gy).max(gy - y1).max(0.0);
+                ddx * ddx + ddy * ddy <= g * g
+            }
+        }
+    }
+}
+
+/// Cell window `[i0, i1) x [j0, j1)` (rows, columns).
+pub type Win = [usize; 4];
+
+#[derive(Clone)]
+pub struct Layer {
+    pub owner: Vec<i32>,
+    pub copper: Vec<i32>,
+    pub rm_copper: Vec<i32>,
+    pub ripown: Vec<i32>,
+}
+
+pub struct Grid {
+    pub nx: usize,
+    pub ny: usize,
+    pub x0: f64,
+    pub y0: f64,
+    pub cell: f64,
+    pub halo: f64,
+    /// Keep-out beyond a drilled hole's radius, mm.
+    pub hole_margin: f64,
+    pub layers: [Layer; 2],
+}
+
+impl Grid {
+    pub fn new(bbox: [f64; 4], cell: f64, halo: f64) -> Grid {
+        let x0 = bbox[0] - 1.0;
+        let y0 = bbox[1] - 1.0;
+        let nx = ((bbox[2] - x0 + 1.0) / cell) as usize;
+        let ny = ((bbox[3] - y0 + 1.0) / cell) as usize;
+        let mk = || Layer {
+            owner: vec![0; nx * ny],
+            copper: vec![0; nx * ny],
+            rm_copper: vec![0; nx * ny],
+            ripown: vec![0; nx * ny],
+        };
+        Grid {
+            nx,
+            ny,
+            x0,
+            y0,
+            cell,
+            halo,
+            hole_margin: 0.3,
+            layers: [mk(), mk()],
+        }
+    }
+
+    pub fn cx(&self, x: f64) -> i64 {
+        ((x - self.x0) / self.cell).round() as i64
+    }
+
+    pub fn cy(&self, y: f64) -> i64 {
+        ((y - self.y0) / self.cell).round() as i64
+    }
+
+    pub fn px(&self, ix: usize) -> f64 {
+        self.x0 + ix as f64 * self.cell
+    }
+
+    pub fn py(&self, iy: usize) -> f64 {
+        self.y0 + iy as f64 * self.cell
+    }
+
+    /// Window covering a rectangle in mm, clipped to the grid; `None` when empty.
+    pub fn win(&self, b: [f64; 4]) -> Option<Win> {
+        let i0 = self.cy(b[1]).max(0);
+        let i1 = (self.cy(b[3]) + 1).min(self.ny as i64);
+        let j0 = self.cx(b[0]).max(0);
+        let j1 = (self.cx(b[2]) + 1).min(self.nx as i64);
+        if i1 <= i0 || j1 <= j0 {
+            None
+        } else {
+            Some([i0 as usize, i1 as usize, j0 as usize, j1 as usize])
+        }
+    }
+
+    /// Calls `f(index)` for every cell of `m` (optionally clipped to `clip`).
+    pub fn for_cells(&self, m: &Mask, clip: Option<Win>, mut f: impl FnMut(usize)) {
+        let Some(mut w) = self.win(m.bounds()) else {
+            return;
+        };
+        if let Some(c) = clip {
+            w = [
+                w[0].max(c[0]),
+                w[1].min(c[1]),
+                w[2].max(c[2]),
+                w[3].min(c[3]),
+            ];
+            if w[1] <= w[0] || w[3] <= w[2] {
+                return;
+            }
+        }
+        for i in w[0]..w[1] {
+            let gy = self.py(i);
+            for j in w[2]..w[3] {
+                if m.hit(self.px(j), gy) {
+                    f(i * self.nx + j);
+                }
+            }
+        }
+    }
+
+    pub fn item_masks(&self, it: &Item, grow: bool) -> Vec<(usize, Mask)> {
+        let h = if grow { self.halo } else { 0.0 };
+        match &it.kind {
+            Kind::Track { layer, a, b, w } => vec![(
+                *layer,
+                Mask::Seg {
+                    x1: a[0],
+                    y1: a[1],
+                    x2: b[0],
+                    y2: b[1],
+                    r: w / 2.0 + h,
+                },
+            )],
+            Kind::Via { pos, d, .. } => (0..2)
+                .map(|l| {
+                    (
+                        l,
+                        Mask::Circle {
+                            x: pos[0],
+                            y: pos[1],
+                            r: d / 2.0 + h,
+                        },
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    fn pad_rect(&self, p: &Pad, grow: bool) -> Mask {
+        Mask::Rect {
+            x0: p.bbox[0],
+            y0: p.bbox[1],
+            x1: p.bbox[2],
+            y1: p.bbox[3],
+            g: if grow { self.halo } else { 0.0 },
+        }
+    }
+
+    // ------------------------------------------------------------------ fixed obstacles
+
+    /// Fixed copper of one layer, in the order that matters: halos of everything first, actual copper last.
+    fn build_fixed_layer(&self, l: usize, lay: &mut Layer, pads: &[Pad], items: &[Item]) {
+        for grow in [true, false] {
+            for p in pads {
+                if let Some((hx, hy, d)) = p.hole {
+                    let m = Mask::Circle {
+                        x: hx,
+                        y: hy,
+                        r: d / 2.0 + self.hole_margin,
+                    };
+                    let code = p.net;
+                    self.for_cells(&m, None, |k| {
+                        if lay.copper[k] != code || code == 0 {
+                            lay.owner[k] = -1;
+                        }
+                    });
+                }
+                if p.on[l] {
+                    let code = if p.net != 0 { p.net } else { -1 };
+                    self.put_fixed(lay, &self.pad_rect(p, grow), code, !grow);
+                }
+            }
+            for it in items.iter().filter(|i| i.alive && !i.removable) {
+                for (il, m) in self.item_masks(it, grow) {
+                    if il == l {
+                        self.put_fixed(lay, &m, it.net, !grow);
+                    }
+                }
+            }
+        }
+    }
+
+    fn put_fixed(&self, lay: &mut Layer, m: &Mask, code: i32, actual: bool) {
+        self.for_cells(m, None, |k| {
+            if actual {
+                lay.copper[k] = code;
+                lay.owner[k] = code;
+            } else {
+                let o = lay.owner[k];
+                if o == 0 {
+                    lay.owner[k] = code;
+                } else if o != code && lay.copper[k] == 0 {
+                    lay.owner[k] = -1;
+                }
+            }
+        });
+    }
+
+    /// Builds the fixed obstacles (pads, locked and plane-net copper, holes) and the board-edge band; the removable
+    /// copper of `items` goes into its own raster.
+    pub fn build(&mut self, pads: &[Pad], items: &[Item], outline: &[[f64; 2]], edge_band: f64) {
+        let mut layers = std::mem::replace(&mut self.layers, [empty_layer(), empty_layer()]);
+        {
+            let this: &Grid = self;
+            layers
+                .par_iter_mut()
+                .enumerate()
+                .for_each(|(l, lay)| this.build_fixed_layer(l, lay, pads, items));
+        }
+        self.layers = layers;
+        let inner = self.inner_mask(outline, edge_band);
+        for lay in &mut self.layers {
+            lay.owner
+                .par_iter_mut()
+                .zip(inner.par_iter())
+                .for_each(|(o, &inn)| {
+                    if !inn {
+                        *o = -1;
+                    }
+                });
+        }
+        let all: Vec<usize> = (0..items.len())
+            .filter(|&i| items[i].alive && items[i].removable)
+            .collect();
+        for &i in &all {
+            self.rm_add(&items[i]);
+        }
+    }
+
+    /// Cells inside the board outline and at least `band` mm from the edge (conservative: the erosion looks along
+    /// the four axes and four diagonals only, as the reference implementation does).
+    pub fn inner_mask(&self, outline: &[[f64; 2]], band: f64) -> Vec<bool> {
+        let (nx, ny) = (self.nx, self.ny);
+        let mut inside = vec![false; nx * ny];
+        inside.par_chunks_mut(nx).enumerate().for_each(|(i, row)| {
+            let gy = self.py(i);
+            let mut xs: Vec<f64> = Vec::new();
+            let n = outline.len();
+            for k in 0..n {
+                let (a, b) = (outline[k], outline[(k + 1) % n]);
+                if (a[1] > gy) != (b[1] > gy) {
+                    xs.push((b[0] - a[0]) * (gy - a[1]) / (b[1] - a[1]) + a[0]);
+                }
+            }
+            xs.sort_by(|p, q| p.partial_cmp(q).unwrap());
+            for pair in xs.chunks(2) {
+                if pair.len() < 2 {
+                    break;
+                }
+                // cells with pair[0] <= gx < pair[1]
+                let j0 = (((pair[0] - self.x0) / self.cell).ceil().max(0.0)) as usize;
+                let j1 = (((pair[1] - self.x0) / self.cell).ceil().max(0.0) as usize).min(nx);
+                for v in row.iter_mut().take(j1).skip(j0) {
+                    *v = true;
+                }
+            }
+        });
+        let e = (band / self.cell).round() as i64;
+        let mut inner = vec![false; nx * ny];
+        let dirs: [(i64, i64); 8] = [
+            (1, 0),
+            (-1, 0),
+            (0, 1),
+            (0, -1),
+            (1, 1),
+            (1, -1),
+            (-1, 1),
+            (-1, -1),
+        ];
+        inner.par_chunks_mut(nx).enumerate().for_each(|(i, row)| {
+            for (j, out) in row.iter_mut().enumerate() {
+                if !inside[i * nx + j] {
+                    continue;
+                }
+                let mut ok = true;
+                'o: for s in 1..=e {
+                    for (dy, dx) in dirs {
+                        let (yy, xx) = (i as i64 - dy * s, j as i64 - dx * s);
+                        if yy >= 0
+                            && yy < ny as i64
+                            && xx >= 0
+                            && xx < nx as i64
+                            && !inside[yy as usize * nx + xx as usize]
+                        {
+                            ok = false;
+                            break 'o;
+                        }
+                    }
+                }
+                *out = ok;
+            }
+        });
+        inner
+    }
+
+    // ------------------------------------------------------------------ removable copper
+
+    fn put_rm(&self, lay: &mut Layer, m: &Mask, clip: Option<Win>, code: i32, actual: bool) {
+        self.for_cells(m, clip, |k| {
+            if actual {
+                lay.rm_copper[k] = code;
+                lay.ripown[k] = code;
+            } else if lay.rm_copper[k] == 0 {
+                let ro = lay.ripown[k];
+                if ro == 0 {
+                    lay.ripown[k] = code;
+                } else if ro != code {
+                    lay.ripown[k] = -2;
+                }
+            }
+        });
+    }
+
+    /// Adds a removable item (halo, then copper).
+    pub fn rm_add(&mut self, it: &Item) {
+        self.rm_draw(it, None);
+    }
+
+    fn rm_draw(&mut self, it: &Item, clip: Option<Win>) {
+        for grow in [true, false] {
+            for (l, m) in self.item_masks(it, grow) {
+                let mut lay = std::mem::replace(&mut self.layers[l], empty_layer());
+                self.put_rm(&mut lay, &m, clip, it.net, !grow);
+                self.layers[l] = lay;
+            }
+        }
+    }
+
+    /// Redraws the removable raster around `regions` (window per layer) from the alive removable items; call after
+    /// changing `alive` flags.
+    pub fn rm_refresh(&mut self, items: &[Item], regions: &[(usize, Win)]) {
+        let mut done: Vec<(usize, Win)> = Vec::new();
+        for &(l, w) in regions {
+            if done.contains(&(l, w)) {
+                continue;
+            }
+            done.push((l, w));
+            let nx = self.nx;
+            for i in w[0]..w[1] {
+                let r = i * nx;
+                self.layers[l].ripown[r + w[2]..r + w[3]].fill(0);
+                self.layers[l].rm_copper[r + w[2]..r + w[3]].fill(0);
+            }
+            let bb = [
+                self.px(w[2]),
+                self.py(w[0]),
+                self.px(w[3] - 1),
+                self.py(w[1] - 1),
+            ];
+            for grow in [true, false] {
+                for it in items.iter().filter(|i| i.alive && i.removable) {
+                    for (il, m) in self.item_masks(it, grow) {
+                        if il != l {
+                            continue;
+                        }
+                        let mb = m.bounds();
+                        if mb[2] < bb[0] || mb[0] > bb[2] || mb[3] < bb[1] || mb[1] > bb[3] {
+                            continue;
+                        }
+                        let mut lay = std::mem::replace(&mut self.layers[l], empty_layer());
+                        self.put_rm(&mut lay, &m, Some(w), it.net, !grow);
+                        self.layers[l] = lay;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The cell windows an item's removable raster can touch (its halo), one per layer it is on.
+    pub fn rm_regions(&self, it: &Item) -> Vec<(usize, Win)> {
+        self.item_masks(it, true)
+            .into_iter()
+            .filter_map(|(l, m)| self.win(m.bounds()).map(|w| (l, w)))
+            .collect()
+    }
+}
+
+fn empty_layer() -> Layer {
+    Layer {
+        owner: Vec::new(),
+        copper: Vec::new(),
+        rm_copper: Vec::new(),
+        ripown: Vec::new(),
+    }
+}
+
+pub const LAYERS: [usize; 2] = [F, B];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::items::Pad;
+
+    fn pad(net: i32, bbox: [f64; 4]) -> Pad {
+        Pad {
+            net,
+            reference: String::new(),
+            bbox,
+            on: [true, false],
+            hole: None,
+            prims: [None, None],
+        }
+    }
+
+    fn square() -> Vec<[f64; 2]> {
+        vec![[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]]
+    }
+
+    fn grid() -> Grid {
+        Grid::new([0.0, 0.0, 20.0, 20.0], 0.1, 0.33)
+    }
+
+    #[test]
+    fn dimensions_and_window() {
+        let g = grid();
+        assert_eq!((g.nx, g.ny), (220, 220));
+        let w = g.win([1.0, 1.0, 2.0, 2.0]).unwrap();
+        assert_eq!(w, [20, 31, 20, 31]);
+        assert!(g.win([-100.0, -100.0, -90.0, -90.0]).is_none());
+    }
+
+    #[test]
+    fn pad_halo_and_copper() {
+        let mut g = grid();
+        g.build(&[pad(5, [10.0, 10.0, 11.0, 11.0])], &[], &square(), 0.8);
+        let at = |x: f64, y: f64| g.layers[F].owner[g.cy(y) as usize * g.nx + g.cx(x) as usize];
+        assert_eq!(at(10.5, 10.5), 5); // copper
+        assert_eq!(at(9.8, 10.5), 5); // halo, 0.2 from the edge
+        assert_eq!(at(9.5, 10.5), 0); // beyond the 0.33 halo
+        assert_eq!(
+            g.layers[B].owner[g.cy(10.5) as usize * g.nx + g.cx(10.5) as usize],
+            0
+        ); // not on B.Cu
+    }
+
+    #[test]
+    fn edge_band_is_blocked() {
+        let mut g = grid();
+        g.build(&[], &[], &square(), 0.8);
+        let at = |x: f64, y: f64| g.layers[F].owner[g.cy(y) as usize * g.nx + g.cx(x) as usize];
+        assert_eq!(at(0.5, 10.0), -1); // inside the band
+        assert_eq!(at(-0.5, 10.0), -1); // outside the board
+        assert_eq!(at(1.2, 10.0), 0); // beyond 0.8 mm
+        assert_eq!(at(10.0, 19.5), -1);
+    }
+
+    #[test]
+    fn two_halos_conflict_blocks_but_own_copper_wins() {
+        let mut g = grid();
+        // two pads 0.4 mm apart (halos overlap), different nets
+        g.build(
+            &[pad(1, [5.0, 5.0, 6.0, 6.0]), pad(2, [6.4, 5.0, 7.4, 6.0])],
+            &[],
+            &square(),
+            0.8,
+        );
+        let at = |x: f64, y: f64| g.layers[F].owner[g.cy(y) as usize * g.nx + g.cx(x) as usize];
+        assert_eq!(at(6.2, 5.5), -1);
+        assert_eq!(at(5.5, 5.5), 1);
+        assert_eq!(at(6.9, 5.5), 2);
+    }
+
+    #[test]
+    fn hole_blocks_other_nets_pad_copper_stays() {
+        let mut g = grid();
+        let mut p = pad(3, [10.0, 10.0, 11.0, 11.0]);
+        p.on = [true, true];
+        p.hole = Some((10.5, 10.5, 0.8));
+        g.build(&[p], &[], &square(), 0.8);
+        // pad copper of the own net is reachable on both layers
+        assert_eq!(
+            g.layers[B].owner[g.cy(10.5) as usize * g.nx + g.cx(10.5) as usize],
+            3
+        );
+    }
+
+    #[test]
+    fn removable_copper_is_incremental() {
+        let mut g = grid();
+        g.build(&[], &[], &square(), 0.8);
+        let mut items = vec![
+            Item {
+                uuid: None,
+                net: 7,
+                kind: Kind::Track {
+                    layer: F,
+                    a: [5.0, 5.0],
+                    b: [10.0, 5.0],
+                    w: 0.2,
+                },
+                locked: false,
+                removable: true,
+                alive: true,
+            },
+            Item {
+                uuid: None,
+                net: 8,
+                kind: Kind::Track {
+                    layer: F,
+                    a: [5.0, 5.5],
+                    b: [10.0, 5.5],
+                    w: 0.2,
+                },
+                locked: false,
+                removable: true,
+                alive: true,
+            },
+        ];
+        for it in &items {
+            g.rm_add(it);
+        }
+        let (nx, x0, y0) = (g.nx, g.x0, g.y0);
+        let k = move |x: f64, y: f64| {
+            ((y - y0) / 0.1).round() as usize * nx + ((x - x0) / 0.1).round() as usize
+        };
+        assert_eq!(g.layers[F].rm_copper[k(7.0, 5.0)], 7);
+        assert_eq!(g.layers[F].rm_copper[k(7.0, 5.5)], 8);
+        assert_eq!(g.layers[F].ripown[k(7.0, 5.25)], -2); // both halos
+        assert_eq!(g.layers[F].owner[k(7.0, 5.0)], 0); // never an obstacle in `owner`
+        let before = g.layers[F].ripown.clone();
+        // rip net 8 up: the halo of net 7 alone remains
+        items[1].alive = false;
+        let regions = g.rm_regions(&items[1]);
+        g.rm_refresh(&items, &regions);
+        assert_eq!(g.layers[F].rm_copper[k(7.0, 5.5)], 0);
+        assert_eq!(g.layers[F].ripown[k(7.0, 5.25)], 7);
+        // and the raster equals a rebuild from scratch
+        let mut g2 = grid();
+        g2.build(&[], &items, &square(), 0.8);
+        assert_eq!(g.layers[F].ripown, g2.layers[F].ripown);
+        assert_eq!(g.layers[F].rm_copper, g2.layers[F].rm_copper);
+        // bring it back: identical to before
+        items[1].alive = true;
+        let regions = g.rm_regions(&items[1]);
+        g.rm_refresh(&items, &regions);
+        assert_eq!(g.layers[F].ripown, before);
+    }
+}

@@ -1,5 +1,6 @@
 # HANDOFF: steno-board PCB (phase 4g: outline 3.5 mm from every keycap, 256.8 x 145.5 mm; 4f: LDO heat copper; 4e: 19.29 mm pitch, 3.0 mm rim, 13.74 mm strip, ROUTED on 2 layers, DRC 0 unconnected / 0 shorts; MCU STM32F723VET6)
 
+- **Rust maze router**: `router/` (crate `steno-router`, `router/route.sh BOARD OUT`) is the Rust port of `tools/complete.py` (2 s instead of minutes); only `router/export_board.py` / `import_tracks.py` touch pcbnew. See `router/README.md`.
 Read this first, then `PLAN.md`, `BUILD-REPORT.md` (current facts, sources and numbers), `../firmware/rust-feasibility.md` (why STM32F723 + Rust/embassy; `research.md` there covers the earlier AT32F405 + libhmk choice). `design-review.md`, `research.md` and `sensor-alternatives.md` are historical records (they still discuss the dropped TMR sensor and the LEDs). Work only under `/home/fib/code/noahlyk/steno-board/pcb/`. Do not touch `../layout/` or `layout.json` by hand. No sudo, no system installs (python venv under `~/.cache` is fine), nothing ordered or paid, no commits or pushes (the main session commits). `nice -n 10`, at most 4 threads, scratch in `$CLAUDE_JOB_DIR/tmp` or `~/.cache` (never `/tmp`), delete scratch and `*.lck` files when done.
 
 ## 1. Goal

@@ -1,0 +1,654 @@
+//! Island detection, connection of the islands of a net, rip-up and revert.
+
+use crate::astar::{self, AParams, Req};
+use crate::geom::{Prim, touch};
+use crate::grid::Grid;
+use crate::items::{B, F, Item, Kind, Pad, layer_name, prepare};
+use crate::model::{BoardJson, OutTrack, OutVia, ResultJson, Stats};
+use rayon::prelude::*;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::time::Instant;
+
+#[derive(Clone, Debug)]
+pub struct Settings {
+    /// Grid pitch in mm.
+    pub cell: f64,
+    /// Track width of new copper, mm.
+    pub width: f64,
+    /// Copper clearance, mm.
+    pub clearance: f64,
+    pub via_d: f64,
+    pub via_drill: f64,
+    /// Via cost in cells.
+    pub via_cost: f64,
+    /// Cost of crossing one cell of another net's removable copper, in cells.
+    pub rip_cost: f64,
+    /// Keep-out beyond a drilled hole's radius, mm (0.3 as in the Python original; the board's hole-to-track
+    /// rule is 0.25 mm edge to edge, so use about 0.4 to stay clear of it on the grid).
+    pub hole_margin: f64,
+    /// Board-edge band that is closed to routing, mm.
+    pub edge_band: f64,
+    /// Search window margins in mm: first attempt and retry.
+    pub margins: [f64; 2],
+    /// Expanded-node cap of one search.
+    pub expand_cap: u64,
+    /// Iterations of `connect` (joins) per net.
+    pub connect_limit: usize,
+    /// Rip-up: most nets that may be ripped up at once.
+    pub max_rip_nets: usize,
+    /// How many nearest island pairs are tried.
+    pub pair_tries: usize,
+    /// Nets that are planes (never routed, their copper is fixed).
+    pub skip_nets: Vec<String>,
+    pub rip_up: bool,
+    /// Only these nets (empty: every net with more than one island).
+    pub nets: Vec<String>,
+    pub verbose: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings {
+            cell: 0.1,
+            width: 0.2,
+            clearance: 0.16,
+            via_d: 0.6,
+            via_drill: 0.3,
+            via_cost: 12.0,
+            rip_cost: 18.0,
+            hole_margin: 0.3,
+            edge_band: 0.8,
+            margins: [20.0, 40.0],
+            expand_cap: 500_000,
+            connect_limit: 12,
+            max_rip_nets: 8,
+            pair_tries: 3,
+            skip_nets: vec!["GND".into(), "+3V3A".into(), String::new()],
+            rip_up: false,
+            nets: Vec::new(),
+            verbose: true,
+        }
+    }
+}
+
+impl Settings {
+    /// Obstacle growth for a track centre line.
+    pub fn halo(&self) -> f64 {
+        self.clearance + self.width / 2.0 + 0.07
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ref {
+    Pad(usize),
+    Item(usize),
+}
+
+pub struct Router {
+    s: Settings,
+    g: Grid,
+    pads: Vec<Pad>,
+    items: Vec<Item>,
+    n_orig: usize,
+    names: BTreeMap<i32, String>,
+    skip_codes: HashSet<i32>,
+    net_pads: HashMap<i32, Vec<usize>>,
+    net_items: HashMap<i32, Vec<usize>>,
+    ap: AParams,
+    stats: Stats,
+    log: Vec<String>,
+}
+
+fn find(p: &mut [usize], mut i: usize) -> usize {
+    while p[i] != i {
+        p[i] = p[p[i]];
+        i = p[i];
+    }
+    i
+}
+
+fn sorted_dedup(mut v: Vec<u32>) -> Vec<u32> {
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+impl Router {
+    pub fn new(b: &BoardJson, s: Settings) -> Router {
+        let mut names = BTreeMap::new();
+        for n in &b.nets {
+            names.insert(n.code, n.name.clone());
+        }
+        let skip_codes: HashSet<i32> = b
+            .nets
+            .iter()
+            .filter(|n| s.skip_nets.contains(&n.name))
+            .map(|n| n.code)
+            .chain([0])
+            .collect();
+        let prep = prepare(b, &skip_codes);
+        let mut g = Grid::new(b.bbox, s.cell, s.halo());
+        g.hole_margin = s.hole_margin;
+        g.build(&prep.pads, &prep.items, &b.outline, s.edge_band);
+        let mut net_pads: HashMap<i32, Vec<usize>> = HashMap::new();
+        for (i, p) in prep.pads.iter().enumerate() {
+            net_pads.entry(p.net).or_default().push(i);
+        }
+        let mut net_items: HashMap<i32, Vec<usize>> = HashMap::new();
+        for (i, it) in prep.items.iter().enumerate() {
+            net_items.entry(it.net).or_default().push(i);
+        }
+        let ap = AParams {
+            via_cost: (s.via_cost * 10.0).round() as u32,
+            rip_cost: (s.rip_cost * 10.0).round() as u32,
+            expand_cap: s.expand_cap,
+            via_disc: (0.2 / s.cell).round() as i64 + 1,
+        };
+        Router {
+            n_orig: prep.items.len(),
+            s,
+            g,
+            pads: prep.pads,
+            items: prep.items,
+            names,
+            skip_codes,
+            net_pads,
+            net_items,
+            ap,
+            stats: Stats::default(),
+            log: Vec::new(),
+        }
+    }
+
+    pub fn grid(&self) -> &Grid {
+        &self.g
+    }
+
+    fn say(&mut self, msg: String) {
+        if self.s.verbose {
+            eprintln!("{msg}");
+        }
+        self.log.push(msg);
+    }
+
+    fn name(&self, code: i32) -> String {
+        self.names
+            .get(&code)
+            .cloned()
+            .unwrap_or_else(|| format!("net{code}"))
+    }
+
+    // ------------------------------------------------------------------ islands
+
+    fn prims_of(&self, r: Ref) -> Vec<(usize, Prim)> {
+        match r {
+            Ref::Pad(i) => {
+                let p = &self.pads[i];
+                (0..2)
+                    .filter_map(|l| p.prims[l].clone().map(|pr| (l, pr)))
+                    .collect()
+            }
+            Ref::Item(i) => self.items[i].prims(),
+        }
+    }
+
+    fn refs_of(&self, code: i32) -> Vec<Ref> {
+        let mut v: Vec<Ref> = self
+            .net_pads
+            .get(&code)
+            .map_or_else(Vec::new, |a| a.iter().map(|&i| Ref::Pad(i)).collect());
+        if let Some(a) = self.net_items.get(&code) {
+            v.extend(
+                a.iter()
+                    .filter(|&&i| self.items[i].alive)
+                    .map(|&i| Ref::Item(i)),
+            );
+        }
+        v
+    }
+
+    /// Groups of items of the net that touch each other (pads, tracks, vias), in first-seen order.
+    fn islands(&self, code: i32) -> Vec<Vec<Ref>> {
+        let refs = self.refs_of(code);
+        let prims: Vec<Vec<(usize, Prim)>> = refs.iter().map(|&r| self.prims_of(r)).collect();
+        let bbs: Vec<[f64; 4]> = prims
+            .iter()
+            .map(|ps| {
+                let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+                for (_, p) in ps {
+                    let q = p.bbox();
+                    b = [
+                        b[0].min(q[0]),
+                        b[1].min(q[1]),
+                        b[2].max(q[2]),
+                        b[3].max(q[3]),
+                    ];
+                }
+                b
+            })
+            .collect();
+        let n = refs.len();
+        let mut parent: Vec<usize> = (0..n).collect();
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by(|&a, &b| bbs[a][0].partial_cmp(&bbs[b][0]).unwrap());
+        for oi in 0..n {
+            let i = order[oi];
+            for &j in &order[oi + 1..] {
+                if bbs[j][0] > bbs[i][2] + 1e-6 {
+                    break;
+                }
+                if bbs[j][1] > bbs[i][3] + 1e-6 || bbs[i][1] > bbs[j][3] + 1e-6 {
+                    continue;
+                }
+                let (ri, rj) = (find(&mut parent, i), find(&mut parent, j));
+                if ri == rj {
+                    continue;
+                }
+                let hit = prims[i].iter().any(|(li, pi)| {
+                    prims[j]
+                        .iter()
+                        .any(|(lj, pj)| li == lj && touch(pi, pj, 1e-6))
+                });
+                if hit {
+                    parent[ri.max(rj)] = ri.min(rj);
+                }
+            }
+        }
+        let mut groups: Vec<Vec<Ref>> = Vec::new();
+        let mut gi: HashMap<usize, usize> = HashMap::new();
+        for (i, &rf) in refs.iter().enumerate() {
+            let r = find(&mut parent, i);
+            let k = *gi.entry(r).or_insert_with(|| {
+                groups.push(Vec::new());
+                groups.len() - 1
+            });
+            groups[k].push(rf);
+        }
+        groups
+    }
+
+    /// Cells (per layer) of the island's actual copper: for every shape, the cells of its bounding box that carry the
+    /// net's copper.
+    fn island_cells(&self, group: &[Ref], code: i32) -> [Vec<u32>; 2] {
+        let mut out: [Vec<u32>; 2] = [vec![], vec![]];
+        for &r in group {
+            for (l, pr) in self.prims_of(r) {
+                let Some(w) = self.g.win(pr.bbox()) else {
+                    continue;
+                };
+                let lay = &self.g.layers[l];
+                for i in w[0]..w[1] {
+                    for j in w[2]..w[3] {
+                        let k = i * self.g.nx + j;
+                        let c = if lay.rm_copper[k] != 0 {
+                            lay.rm_copper[k]
+                        } else {
+                            lay.copper[k]
+                        };
+                        if c == code {
+                            out[l].push(k as u32);
+                        }
+                    }
+                }
+            }
+        }
+        [
+            sorted_dedup(std::mem::take(&mut out[0])),
+            sorted_dedup(std::mem::take(&mut out[1])),
+        ]
+    }
+
+    fn centre(&self, c: &[Vec<u32>; 2]) -> (f64, f64) {
+        let all = sorted_dedup(c[0].iter().chain(c[1].iter()).copied().collect());
+        if all.is_empty() {
+            return (0.0, 0.0);
+        }
+        let nx = self.g.nx;
+        let (sy, sx) = all.iter().fold((0.0, 0.0), |a, &k| {
+            (
+                a.0 + (k as usize / nx) as f64,
+                a.1 + (k as usize % nx) as f64,
+            )
+        });
+        (sy / all.len() as f64, sx / all.len() as f64)
+    }
+
+    /// Island pairs, nearest first.
+    fn pairs(&self, cells: &[[Vec<u32>; 2]]) -> Vec<(usize, usize)> {
+        let cs: Vec<(f64, f64)> = cells.iter().map(|c| self.centre(c)).collect();
+        let mut v: Vec<(f64, usize, usize)> = Vec::new();
+        for i in 0..cells.len() {
+            for j in 0..i {
+                v.push(((cs[i].0 - cs[j].0).hypot(cs[i].1 - cs[j].1), i, j));
+            }
+        }
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        v.into_iter()
+            .take(self.s.pair_tries)
+            .map(|(_, i, j)| (i, j))
+            .collect()
+    }
+
+    // ------------------------------------------------------------------ routing
+
+    fn search(
+        &self,
+        code: i32,
+        a: &[Vec<u32>; 2],
+        b: &[Vec<u32>; 2],
+        margin_mm: f64,
+        rip: bool,
+    ) -> (Option<astar::Found>, u64) {
+        let rq = Req {
+            code,
+            src: a,
+            dst: b,
+            margin_cells: (margin_mm / self.s.cell).round() as usize,
+            rip,
+        };
+        match astar::route(&self.g, &self.ap, &rq) {
+            Ok(f) => {
+                let n = f.expansions;
+                (Some(f), n)
+            }
+            Err(e) => (None, e.expansions),
+        }
+    }
+
+    /// Maze route between two islands: margin 1, then margin 2 when that fails.
+    fn plain_route(
+        &self,
+        code: i32,
+        a: &[Vec<u32>; 2],
+        b: &[Vec<u32>; 2],
+    ) -> (Option<astar::Found>, u64) {
+        let (r, n1) = self.search(code, a, b, self.s.margins[0], false);
+        if r.is_some() {
+            return (r, n1);
+        }
+        let (r, n2) = self.search(code, a, b, self.s.margins[1], false);
+        (r, n1 + n2)
+    }
+
+    fn add_item(&mut self, it: Item) {
+        if it.removable {
+            self.g.rm_add(&it);
+        }
+        self.net_items
+            .entry(it.net)
+            .or_default()
+            .push(self.items.len());
+        self.items.push(it);
+    }
+
+    /// Turns a cell path into tracks (corner to corner) and vias and adds them as removable copper.
+    fn draw(&mut self, code: i32, path: &[(usize, usize, usize)]) {
+        let mut segs: Vec<Vec<(usize, usize, usize)>> = Vec::new();
+        let mut vias: Vec<(usize, usize)> = Vec::new();
+        let mut cur = vec![path[0]];
+        for &p in &path[1..] {
+            if p.0 == cur.last().unwrap().0 {
+                cur.push(p);
+            } else {
+                segs.push(std::mem::take(&mut cur));
+                vias.push((p.1, p.2));
+                cur = vec![p];
+            }
+        }
+        segs.push(cur);
+        let removable = !self.skip_codes.contains(&code);
+        for seg in &segs {
+            let mut pts = vec![seg[0]];
+            for i in 1..seg.len().saturating_sub(1) {
+                let d1 = (
+                    seg[i].1 as i64 - seg[i - 1].1 as i64,
+                    seg[i].2 as i64 - seg[i - 1].2 as i64,
+                );
+                let d2 = (
+                    seg[i + 1].1 as i64 - seg[i].1 as i64,
+                    seg[i + 1].2 as i64 - seg[i].2 as i64,
+                );
+                if d1 != d2 {
+                    pts.push(seg[i]);
+                }
+            }
+            pts.push(*seg.last().unwrap());
+            for w in pts.windows(2) {
+                let (p, q) = (w[0], w[1]);
+                if (p.1, p.2) == (q.1, q.2) {
+                    continue;
+                }
+                let it = Item {
+                    uuid: None,
+                    net: code,
+                    kind: Kind::Track {
+                        layer: p.0,
+                        a: [self.g.px(p.2), self.g.py(p.1)],
+                        b: [self.g.px(q.2), self.g.py(q.1)],
+                        w: self.s.width,
+                    },
+                    locked: false,
+                    removable,
+                    alive: true,
+                };
+                self.add_item(it);
+            }
+        }
+        for (iy, ix) in vias {
+            let it = Item {
+                uuid: None,
+                net: code,
+                kind: Kind::Via {
+                    pos: [self.g.px(ix), self.g.py(iy)],
+                    d: self.s.via_d,
+                    drill: self.s.via_drill,
+                },
+                locked: false,
+                removable,
+                alive: true,
+            };
+            self.add_item(it);
+        }
+    }
+
+    /// Joins every island of the net, nearest pair first; true when one island is left.
+    fn connect(&mut self, code: i32) -> bool {
+        let mut n_it = 0;
+        loop {
+            let gs = self.islands(code);
+            if gs.len() <= 1 {
+                return true;
+            }
+            n_it += 1;
+            if n_it > self.s.connect_limit {
+                return false;
+            }
+            let cells: Vec<[Vec<u32>; 2]> = gs.iter().map(|g| self.island_cells(g, code)).collect();
+            let pairs = self.pairs(&cells);
+            let results: Vec<(Option<astar::Found>, u64)> = pairs
+                .par_iter()
+                .map(|&(i, j)| self.plain_route(code, &cells[i], &cells[j]))
+                .collect();
+            let mut done = false;
+            for (found, n) in results {
+                self.stats.routes += 1;
+                self.stats.expansions += n;
+                if done {
+                    continue;
+                }
+                let Some(f) = found else { continue };
+                if f.path.len() < 2 {
+                    continue; // touching in the raster but not electrically: next pair
+                }
+                self.draw(code, &f.path);
+                done = true;
+            }
+            if !done {
+                return false;
+            }
+        }
+    }
+
+    /// Cheapest path for the net through other nets' removable copper; rip those nets up, route this net first, then
+    /// re-route the ripped nets; on any failure restore everything.
+    fn try_ripup(&mut self, name: &str, code: i32) -> bool {
+        let gs = self.islands(code);
+        if gs.len() <= 1 {
+            return true;
+        }
+        let cells: Vec<[Vec<u32>; 2]> = gs.iter().map(|g| self.island_cells(g, code)).collect();
+        let pairs = self.pairs(&cells);
+        let results: Vec<(Option<astar::Found>, u64)> = pairs
+            .par_iter()
+            .map(|&(i, j)| self.search(code, &cells[i], &cells[j], self.s.margins[1], true))
+            .collect();
+        for (found, n) in results {
+            self.stats.routes += 1;
+            self.stats.expansions += n;
+            let Some(f) = found else { continue };
+            let mut crossed = f.crossed;
+            crossed.sort_unstable();
+            if crossed.is_empty() || crossed.len() > self.s.max_rip_nets {
+                continue;
+            }
+            let names: Vec<String> = crossed.iter().map(|&c| self.name(c)).collect();
+            self.say(format!("    rip-up {name}: crossing {names:?}"));
+            self.stats.rip_ups_tried += 1;
+            let mark = self.items.len();
+            let killed: Vec<usize> = (0..self.items.len())
+                .filter(|&i| {
+                    let it = &self.items[i];
+                    it.alive && it.removable && !it.locked && crossed.contains(&it.net)
+                })
+                .collect();
+            let mut regions = Vec::new();
+            for &k in &killed {
+                self.items[k].alive = false;
+                regions.extend(self.g.rm_regions(&self.items[k]));
+            }
+            self.g.rm_refresh(&self.items, &regions);
+            let mut ok = self.connect(code);
+            for &c in &crossed {
+                ok = ok && self.connect(c);
+            }
+            if ok {
+                self.say(format!("    rip-up {name}: ok"));
+                self.stats.rip_ups_ok += 1;
+                return true;
+            }
+            // revert: drop the new copper, bring the ripped copper back
+            let mut regions = Vec::new();
+            for i in mark..self.items.len() {
+                if self.items[i].alive {
+                    self.items[i].alive = false;
+                    regions.extend(self.g.rm_regions(&self.items[i]));
+                }
+            }
+            for &k in &killed {
+                self.items[k].alive = true;
+                regions.extend(self.g.rm_regions(&self.items[k]));
+            }
+            self.g.rm_refresh(&self.items, &regions);
+            self.say(format!("    rip-up {name}: reverted"));
+        }
+        false
+    }
+
+    /// Runs the whole completion and builds the result.
+    pub fn run(mut self) -> (ResultJson, Vec<String>) {
+        let t0 = Instant::now();
+        let want: HashSet<&str> = self.s.nets.iter().map(String::as_str).collect();
+        let mut todo: Vec<(String, i32, usize)> = Vec::new();
+        let codes: Vec<(i32, String)> = self.names.iter().map(|(c, n)| (*c, n.clone())).collect();
+        let mut by_name = codes;
+        by_name.sort_by(|a, b| a.1.cmp(&b.1));
+        for (code, name) in by_name {
+            if code <= 0
+                || self.s.skip_nets.contains(&name)
+                || (!want.is_empty() && !want.contains(name.as_str()))
+            {
+                continue;
+            }
+            let n = self.islands(code).len();
+            if n > 1 {
+                todo.push((name, code, n));
+            }
+        }
+        let listing: Vec<(String, usize)> = todo.iter().map(|t| (t.0.clone(), t.2)).collect();
+        self.say(format!("nets with more than one island: {listing:?}"));
+        self.stats.nets_todo = todo.len();
+        todo.sort_by_key(|t| t.2); // stable: ties stay in name order
+        let (mut connected, mut by_rip, mut failed) = (Vec::new(), Vec::new(), Vec::new());
+        for (name, code, _) in &todo {
+            if self.connect(*code) {
+                self.say(format!("  {name:<12} connected"));
+                connected.push(name.clone());
+            } else if !self.s.rip_up {
+                self.say(format!("  {name:<12} FAILED"));
+                failed.push(name.clone());
+            } else {
+                self.say(format!(
+                    "  {name:<12} not closed by the maze router: trying rip-up"
+                ));
+                if self.try_ripup(name, *code) {
+                    self.say(format!("  {name:<12} connected (rip-up)"));
+                    by_rip.push(name.clone());
+                } else {
+                    self.say(format!("  {name:<12} FAILED"));
+                    failed.push(name.clone());
+                }
+            }
+        }
+        let mut res = ResultJson {
+            version: 1,
+            connected,
+            connected_by_rip_up: by_rip,
+            failed,
+            ..Default::default()
+        };
+        for (i, it) in self.items.iter().enumerate() {
+            if i < self.n_orig {
+                if !it.alive {
+                    res.removed.push(it.uuid.clone().unwrap_or_default());
+                }
+                continue;
+            }
+            if !it.alive {
+                continue;
+            }
+            match &it.kind {
+                Kind::Track { layer, a, b, w } => res.tracks.push(OutTrack {
+                    net: it.net,
+                    layer: layer_name(*layer).to_string(),
+                    w: *w,
+                    a: round6(*a),
+                    b: round6(*b),
+                }),
+                Kind::Via { pos, d, drill } => res.vias.push(OutVia {
+                    net: it.net,
+                    pos: round6(*pos),
+                    d: *d,
+                    drill: *drill,
+                }),
+            }
+        }
+        self.stats.seconds = t0.elapsed().as_secs_f64();
+        res.stats = self.stats.clone();
+        let _ = (F, B);
+        (res, self.log)
+    }
+
+    // test helpers
+    pub fn islands_count(&self, code: i32) -> usize {
+        self.islands(code).len()
+    }
+}
+
+fn round6(p: [f64; 2]) -> [f64; 2] {
+    [(p[0] * 1e6).round() / 1e6, (p[1] * 1e6).round() / 1e6]
+}
+
+/// Runs the router on a board and returns the result and the log.
+pub fn complete(board: &BoardJson, s: Settings) -> (ResultJson, Vec<String>) {
+    Router::new(board, s).run()
+}

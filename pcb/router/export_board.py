@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Export a KiCad board to the JSON the Rust router reads (thin: no routing logic here, pcbnew is only the file reader).
+
+    python3 export_board.py BOARD.kicad_pcb board.json
+
+See README.md for the format.
+"""
+import json
+import sys
+
+import pcbnew
+from pcbnew import ToMM
+
+FCU, BCU = pcbnew.F_Cu, pcbnew.B_Cu
+LAYER_NAMES = {FCU: "F.Cu", BCU: "B.Cu"}
+
+
+def r(v):
+    return round(ToMM(v), 6)
+
+
+def pt(v):
+    return [r(v.x), r(v.y)]
+
+
+def main(src, dst):
+    board = pcbnew.LoadBoard(src)
+    bb = board.GetBoardEdgesBoundingBox()
+    outlines = pcbnew.SHAPE_POLY_SET()
+    board.GetBoardPolygonOutlines(outlines, True)
+    ch = outlines.Outline(0)
+    out = {
+        "version": 1,
+        "bbox": [r(bb.GetLeft()), r(bb.GetTop()), r(bb.GetRight()), r(bb.GetBottom())],
+        "outline": [pt(ch.CPoint(i)) for i in range(ch.PointCount())],
+        "nets": [],
+        "pads": [],
+        "tracks": [],
+        "vias": [],
+    }
+    for name, ni in board.GetNetInfo().NetsByName().items():
+        out["nets"].append({"code": ni.GetNetCode(), "name": str(name)})
+    for fp in board.GetFootprints():
+        for p in fp.Pads():
+            b = p.GetBoundingBox()
+            pad = {
+                "net": p.GetNetCode(),
+                "ref": "%s.%s" % (fp.GetReference(), p.GetNumber()),
+                "layers": [LAYER_NAMES[l] for l in (FCU, BCU) if p.IsOnLayer(l)],
+                "bbox": [r(b.GetLeft()), r(b.GetTop()), r(b.GetRight()), r(b.GetBottom())],
+                "pos": pt(p.GetPosition()),
+                "polys": {},
+            }
+            for l in (FCU, BCU):
+                if p.IsOnLayer(l):
+                    ps = p.GetEffectivePolygon(l)
+                    if ps.OutlineCount():
+                        c = ps.Outline(0)
+                        pad["polys"][LAYER_NAMES[l]] = [pt(c.CPoint(i)) for i in range(c.PointCount())]
+            if p.HasHole():
+                d = p.GetDrillSize()
+                pad["drill"] = [r(d.x), r(d.y)]
+            out["pads"].append(pad)
+    for t in board.GetTracks():
+        if t.Type() == pcbnew.PCB_VIA_T:
+            out["vias"].append({
+                "uuid": t.m_Uuid.AsString(), "net": t.GetNetCode(), "pos": pt(t.GetPosition()),
+                "d": r(t.GetWidth(FCU)), "drill": r(t.GetDrill()), "locked": bool(t.IsLocked()),
+            })
+        else:  # tracks (an arc is approximated by its chord)
+            out["tracks"].append({
+                "uuid": t.m_Uuid.AsString(), "net": t.GetNetCode(), "layer": LAYER_NAMES.get(t.GetLayer(), "other"),
+                "w": r(t.GetWidth()), "a": pt(t.GetStart()), "b": pt(t.GetEnd()), "locked": bool(t.IsLocked()),
+            })
+    with open(dst, "w") as f:
+        json.dump(out, f, separators=(",", ":"))
+    print("exported %d pads, %d tracks, %d vias -> %s" % (len(out["pads"]), len(out["tracks"]), len(out["vias"]), dst))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    main(sys.argv[1], sys.argv[2])
