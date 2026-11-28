@@ -11,7 +11,7 @@ qty,value,footprint,supplier_pn,populate,refs,note
 2,"4.7u",C_0805_2012Metric,"C1779",yes,"C301 C323",""
 1,"25 MHz",Crystal_SMD_3225-4Pin_3.2x2.5mm_ExtPads,"C403946",yes,"Y1","Yajingxin TAXM25M4RDBCCT2T, CL 10 pF, +-10 ppm, ESR 30 ohm max, C0 3 pF max (its datasheet; the LCSC listing says 40 ohm): gm_crit 0.50 mA/V vs Gm_crit_max 1 mA/V. Pads 1/3 = crystal. HS PHY PLL1 needs 12/12.5/16/24/25 MHz (DS11853 Table 48)"
 1,"SMF5.0A",D_SOD-123F,"C151296",yes,"D300",""
-1,"MF-MSMF050-2",Fuse_1812_4532Metric_Pad1.30x3.40mm_HandSolder,"C17313",yes,"F1",""
+1,"MF-NSMF050-2",Fuse_1206_3216Metric_Pad1.42x1.75mm_HandSolder,"C75464",yes,"F1","Bourns 1206 PTC, 0.5 A hold / 1.0 A trip, 13.2 V, R 0.15-0.7 ohm (LCSC listing 2026-11-27: 49k pcs, $0.05); was the 1812 MF-MSMF050-2 (same ratings, too tall for the 2.3 mm power row)"
 1,"STM32F723VET6",LQFP-100_14x14mm_P0.5mm_HandSolder,"C5270022 (see note)",yes,"U300","JLC/LCSC 2026-11-25: C5270022 0 in stock ($23.06 list); C6103859 'STM32F723VE' 0 in stock: source from ST distributors (stock not checked)"
 1,"600R@100MHz",L_0805_2012Metric,"C1017",yes,"FB1",""
 3,"100k",R_0603_1608Metric,"C25803",yes,"R340 R341 R342",""

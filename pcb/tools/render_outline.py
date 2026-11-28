@@ -4,7 +4,7 @@
     python3 tools/render_outline.py [--pcb kicad/steno.kicad_pcb] [--out kicad/renders/outline.png]
 
 Reads the Edge.Cuts segments from the PCB (text, no pcbnew) and the keys from layout.json; draws the
-17 mm keycaps (tilted thumbs), the outline with its corner coordinates (key-area mm: x right from the left
+keycaps (layout.json `keycap`, tilted thumbs), the outline with its corner coordinates (key-area mm: x right from the left
 key edge, y down from the top key edge; negative y = the back strip), the standoff holes and the size.
 """
 import argparse, json, math, os, re
@@ -54,8 +54,8 @@ W = max(max(s[0], s[2]) for s in segs) - x0
 H = max(max(s[1], s[3]) for s in segs) - y0
 ax.axhline(0, color="#999", lw=0.5, ls="--")
 ax.text(-1, -0.8, "key-area top line (y 0); back strip above", fontsize=6, color="#777")
-ax.set_title("Board outline %.1f x %.1f mm (red), keycaps 17 mm (grey), M2 standoffs (circles); key-area mm"
-             % (W, H), fontsize=9)
+ax.set_title("Board outline %.1f x %.1f mm (red), keycaps %g mm at %g mm pitch (grey), M2 standoffs (circles); "
+             "key-area mm" % (W, H, layout["keycap"], layout["pitch"]), fontsize=9)
 ax.set_aspect("equal"); ax.invert_yaxis()
 ax.set_xlim(x0 - kx0 - 5, x0 - kx0 + W + 5); ax.set_ylim(y0 - ky0 + H + 5, y0 - ky0 - 5)
 ax.tick_params(labelsize=6); ax.grid(True, lw=0.2)

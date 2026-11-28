@@ -1,16 +1,16 @@
 ** Drc report for steno.kicad_pcb **
-** Created on 2026-11-27T17:53:40 **
+** Created on 2026-11-27T19:50:13 **
 ** Report includes: Errors, Warnings, Exclusions **
 
 ** Found 2 DRC violations **
 [silk_edge_clearance]: Silkscreen clipped by board edge
     Rule: board setup constraints silk; warning
     @(40.0000 mm, 40.0000 mm): Segment on Edge.Cuts
-    @(153.9050 mm, 40.1000 mm): Segment of J1 on B.Silkscreen
+    @(163.7900 mm, 40.1000 mm): Segment of J1 on B.Silkscreen
 [silk_edge_clearance]: Silkscreen clipped by board edge
     Rule: board setup constraints silk; warning
     @(40.0000 mm, 40.0000 mm): Segment on Edge.Cuts
-    @(163.0950 mm, 40.1000 mm): Segment of J1 on B.Silkscreen
+    @(172.9800 mm, 40.1000 mm): Segment of J1 on B.Silkscreen
 
 ** Found 0 unconnected pads **
 

@@ -45,7 +45,7 @@ CUTOUT = 14.0                     # mm, square switch opening
 CUTOUT_CORNER_R = 0.5             # mm, corner relief radius of each opening (>= fab mill radius)
 PLATE_THICKNESS = 1.2             # mm FR4
 MIN_WEB = 1.0                     # mm, abort if two openings (or an opening and the edge) get closer
-HOLE_WEB = 0.8                    # mm, plate left between a standoff hole and an opening (4 mm web, 2.2 mm hole)
+HOLE_WEB = 0.8                    # mm, plate left between a standoff hole and an opening (pitch - 14 mm web, 2.2 mm hole)
 EDGE_WIDTH = 0.1                  # Edge.Cuts line width (drawing only)
 COPPER_FINISH = "None"            # no exposed copper
 

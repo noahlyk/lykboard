@@ -1,6 +1,6 @@
 # steno-board
 
-A custom one-piece ortholinear keyboard for steno and gaming. 76 keys on a 19.16 x 19.16 mm pitch (18.16 mm F10 caps, 1 mm gap), flat, no stagger, no RGB, all black, low-profile magnetic switches read by linear Hall sensors, no LEDs, 8 kHz polling target.
+A custom one-piece ortholinear keyboard for steno and gaming. 76 keys on a 19.29 x 19.29 mm pitch (18.29 mm SP Keyboards F5 flat caps, 1 mm gap), flat, no stagger, no RGB, all black, low-profile magnetic switches read by linear Hall sensors, no LEDs, 8 kHz polling target.
 
 The two thumb pairs are tilted 20 degrees on a flat PCB. Every other key is on a straight grid. The bottom row, left to right:
 
@@ -67,7 +67,7 @@ Everything here is hand-soldered; nothing is factory-assembled. The electronics 
 ## Status
 
 - Layout locked at 20 degrees, with the 1:1 print in `layout/print/` for a hands-on size check (the 100 mm bar on the page checks the scale).
-- PCB: 237.0 x 137.5 mm, outline follows the key silhouette on the front and sides (square back edge), 2 layers, 1.2 mm, black mask, all parts on the bottom, USB-C centred on the back edge. **Fully routed on 2 layers** (DRC 0 unconnected, 0 shorts; ERC 0; USB pair 90 ohm calculated, not guaranteed by the fab). An independent review is in progress. See `pcb/HANDOFF.md`.
+- PCB: 256.8 x 145.6 mm (19.29 mm pitch, 3.0 mm rim, 13.74 mm back strip), outline follows the key silhouette on the front and sides (square back edge), 2 layers, 1.2 mm, black mask, all parts on the bottom, USB-C centred on the back edge. **Fully routed on 2 layers** (DRC 0 unconnected, 0 shorts; ERC 0; USB pair 90 ohm calculated, not guaranteed by the fab). An independent review is in progress. See `pcb/HANDOFF.md`.
 - MCU: STM32F723VET6 for Rust firmware (embassy), chosen over the AT32F405 in `pcb/BUILD-REPORT.md`. Plan: a small Rust DFU bootloader, one-command flashing with `dfu-util`, hold a key at power-up to enter it, and per-key calibration stored in a reserved flash page and set with a HID tool. See `firmware/rust-feasibility.md`.
 - Unverified: the switch footprint, the Hall sensor's range against the Jade's magnet (the SC4702SO may clip at bottom-out), USB high-speed on the F723, and the regulator's heat. A sample order, the discovery board and a bench test would settle them. Nothing is ordered.
 - Firmware: nothing written yet.

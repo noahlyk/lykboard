@@ -1,7 +1,9 @@
-# Flush back edge: measurements and conclusions (2026-11-27, stopped before routing)
+# Flush back edge: measurements and conclusions (2026-11-27)
+
+**Status: applied** to the generator and router at the 19.29 mm pitch (strip 13.74 mm, routed; BUILD-REPORT "Phase 4e"). The text below is the 18 mm investigation; `flush-back.patch` is history (its constants are for 18 mm).
 
 Context: board at commit 10a5312 / cf015b0 (18.0 mm pitch, 2 layers, back strip `BACK_DEPTH` 15.74 mm). Goal was a back
-edge close to the key area. Work stopped when the pitch changed to 19.05 mm. The tool changes are kept as an untracked
+edge close to the key area. Work stopped when the pitch changed. The tool changes are kept as an untracked
 patch `flush-back.patch` (git diff of `tools/generate.py` and `tools/route.py`); the tracked files were restored to the
 last commit. Nothing was routed with Freerouting. All numbers below were measured with pcbnew on the generated boards.
 Coordinates: key-area mm, y = 0 is the top line of the key area, negative y is the back strip.
@@ -27,7 +29,7 @@ Coordinates: key-area mm, y = 0 is the top line of the key area, negative y is t
     in front of the MCU.
 - **The lane bundles block the MCU from going that far forward.** Each column's sense lanes run in the web left of the
   column, at local x -7.4 to -9.65. The gap between two bundles is only about 15.75 mm, at any pitch:
-  - The gap is pitch - 2.25 mm. At 19.05 mm pitch it is about 16.8 mm, still less than 18.14.
+  - The gap is pitch - 2.25 mm. At 19.29 mm pitch it is about 17.0 mm, still less than 18.14.
   - So the MCU always covers one column's lanes (column 9 at x 143.8-145.6). That column's lines must pass between the
     MCU front and the row-1 sensors.
   - Column 9 has 5 lines at 0.35 mm pitch. This gives P max of about 5.0-5.6 on 2 layers.
@@ -112,7 +114,7 @@ Cost of the change:
   island. Estimate: +1-2 C, not measured.
 - The F.Cu GND under the band is cut a bit more, by the rail at y -6 across the mux row.
 
-## Advice for the 19.05 mm pitch
+## Advice for a wider pitch (written before the 19.29 mm pitch was chosen)
 
 - **Same limit at the new pitch.** The MCU is 18.14 mm square and the gap between lane bundles is about 16.8 mm, so the
   floor is still about 11.5 mm (any layer count) and about 13.7 mm on 2 layers.

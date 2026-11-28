@@ -6,8 +6,8 @@
 For every hole in generate.py's STANDOFFS (key-area mm, read with `ast`, generate.py is not run):
   - web to the nearest plate opening (14 mm square key cut-outs, rotated like the keys) >= MIN_WEB
   - clear of every footprint courtyard on the PCB (sensors, passives, muxes, MCU, connector ...)
-    by at least PART_MARGIN, except the switch footprints (their 17 mm placeholder courtyards
-    overlap the 4 mm webs by design) and the other standoffs; so also clear of switch pegs
+    by at least PART_MARGIN, except the switch footprints (their placeholder courtyards
+    overlap the webs by design) and the other standoffs; so also clear of switch pegs
   - clear of the board edge by at least EDGE_MARGIN
   - spacing: nearest-neighbour distance <= MAX_SPACING, and every key centre within MAX_KEY_REACH
 With --suggest it prints candidate positions on the webs between key openings that pass the
@@ -126,12 +126,12 @@ if __name__ == "__main__":
     r = G["STANDOFF_DRILL"] / 2
     if "--suggest" in sys.argv:
         cands = []
-        for xi in range(0, 470):
-            for yi in range(0, 288):
+        for xi in range(0, int((KA_W + 2 * G["RIM"]) / 0.5) + 1):
+            for yi in range(0, int((KA_H + G["BACK_DEPTH"] + 20) / 0.5) + 1):
                 x, y = xi * 0.5 - 1.0, yi * 0.5 - G["BACK_DEPTH"]
                 if ok(x, y, r):
                     cands.append((x, y))
-        json.dump(cands, open(os.path.join(os.path.expanduser("~/.cache/steno-scratch"), "standoff-cands.json"), "w"))
+        json.dump(cands, open(os.path.join(os.makedirs(os.path.expanduser("~/.cache/steno-scratch"), exist_ok=True) or os.path.expanduser("~/.cache/steno-scratch"), "standoff-cands.json"), "w"))
         print(len(cands), "candidate points")
         sys.exit(0)
     H = G["STANDOFFS"]

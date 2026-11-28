@@ -3,13 +3,13 @@
 Source of truth for key positions: `layout.json` (generated from `../layout/layout.html` by `node tools/export-layout.js`; rerun after any layout change).
 
 ## Settled
-- 76 keys, 18 x 18 mm pitch, 234 x 119.6 mm key area, flat, 4 thumb keys rotated 20 degrees (T1..T4 in layout.json).
+- 76 keys, 19.29 x 19.29 mm pitch (from `layout.json`; SP Keyboards F5 caps 18.29 mm, 1 mm gap), 250.8 x 128.3 mm key area, flat, 4 thumb keys rotated 20 degrees (T1..T4 in layout.json).
 - Analog magnetic sensing with a linear Hall sensor (Semiment SC4702SO, fallback PJSEMI AH49HSC), no diode matrix. No RGB, no LEDs. All-black PCB.
 - One piece, USB-C, 8 kHz polling target (needs USB High-Speed), full NKRO.
 - Switch force 30 g target, 35 g acceptable.
 - MCU STM32F723VET6 (LQFP100, on-chip USB HS PHY) with Rust firmware (embassy); 10 x SN74LV4051A 8:1 muxes (SOIC-16), 3 shared selects (BUILD-REPORT sections 1-2).
 - Whole board hand-soldered: all parts on the bottom, switches only on top, leaded packages, 0805/0603 passives.
-- Board: outline follows the key silhouette (rim 1.5 mm, straight back edge and sides, steps and 20 degree edges round the thumbs) plus a 15.74 mm back strip with all the electronics (237.0 x 137.5 mm, 302.5 cm2), USB-C centred on the back edge. 2 copper layers by default (1.2 mm; 1.6 mm and 4 layers selectable).
+- Board: outline follows the key silhouette (rim 3.0 mm, straight back edge and sides, steps and 20 degree edges round the thumbs) plus a 13.74 mm back strip with all the electronics (256.8 x 145.6 mm, 346.8 cm2), USB-C centred on the back edge. 2 copper layers by default (1.2 mm; 1.6 mm and 4 layers selectable).
 
 ## Open (research.md decides)
 1. Switch: exact part, footprint, stem, black blank keycaps. Lead: Gateron Low Profile Magnetic Jade.

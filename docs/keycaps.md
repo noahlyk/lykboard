@@ -1,6 +1,6 @@
 # Keycap research (2026-11-27, web search only, nothing bought)
 
-Constraints: 76 identical 1u caps (the tilted thumbs use the same cap, just rotated 20 degrees), the key pitch (now 19.16 mm, see the decision below; 18 mm when this was written),
+Constraints: 76 identical 1u caps (the tilted thumbs use the same cap, just rotated 20 degrees), the key pitch (now 19.29 mm, see the decisions below; 18 mm when this was written),
 low profile, blank, black, uniform row profile (no sculpt), stem that fits the Gateron low-profile Magnetic Jade.
 
 ## Facts found
@@ -42,15 +42,15 @@ then decide the pitch gap (a cap wider than about 17.5 mm would force a 19 mm pi
 - **Problem:** 18.16 mm is wider than the 18 mm pitch, so neighbouring caps would touch or overlap, and the tilted
   thumb pairs would collide first. They are also a normal-height key (8.4 mm), not a low-profile one, and they
   are sold per key, so 76 of them costs real money (price not checked).
-- Options: (a) a wider pitch (chosen: 19.16 mm, 1 mm gap; board about 15 mm wider and 6 mm deeper, loses some of the tight steno
+- Options: (a) a wider pitch (chosen, see below: 19.29 mm; loses some of the tight steno
   spacing); (b) sand or trim the caps (not clean); (c) **custom 3D-printed flat caps at 17.0 mm with an MX
   stem**, modelled on F10 (a print service quote needed); (d) another flat, blank, uniform MX-stem set that
   measures 17.5 mm or less (not found yet).
 
-## Decision (2026-11-27)
-F10 flat keys (18.16 mm) with the key pitch raised to **19.16 mm** (1 mm gap). `pcb/layout.json` carries `pitch`
-and `keycap`; the PCB generator, router, plate and checks derive everything from it, so a later pitch change is a
-regenerate + re-route (`pcb/HANDOFF.md`). The "Width at 18 mm pitch" notes above are the reasoning that led here.
+## PCB follows the pitch
+`pcb/layout.json` carries `pitch` and `keycap`; the PCB generator, router, plate and checks derive everything from
+it, so a pitch change is a regenerate + re-route (`pcb/HANDOFF.md`). The "Width at 18 mm pitch" notes above are the
+reasoning that led to a wider pitch.
 
 ## Decision (2026-11-27)
 - User wants the thinnest flat cap (vertical height as small as possible) and a uniform gap everywhere. Design cap:

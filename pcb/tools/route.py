@@ -52,7 +52,8 @@ W_LANE = 0.2                         # sense lanes (column 1: W_LANE1)
 LANE_X0, LANE_PITCH = -7.4, 0.45     # key-local x of the innermost lane, lane pitch
 W_LANE1, LANE_PITCH1 = 0.15, 0.30    # column 1 (between the 22 nF and the GND rim)
 FEED_Y = 6.6                         # key-local y of the feed from the 22 nF to the lane
-LANE_TOP = 7.0                       # key-area y where the scripted lanes / trunks end (band in front of the strip)
+LANE_TOP = 7.3                       # key-area y where the scripted lanes end (band in front of the strip; the
+                                     # row-1 sensor pads start at y 7.75, a band line at 7.25 keeps 0.4 mm)
 TRUNK_X, W_TRUNK = 3.0, 0.4          # 2-layer +3V3A trunk: key-local x, width
 FCU_KEEPOUT_Y = 7.4                  # F.Cu is not routed below this key-area y (key area)
 JUMPER_W = 0.25                      # A-B row jumpers in the USB-C (0.85 mm pin pitch)
@@ -63,6 +64,8 @@ LAYERS = board.GetCopperLayerCount()
 FCU, BCU = pcbnew.F_Cu, pcbnew.B_Cu
 layout = json.load(open(os.path.join(ROOT, "layout.json")))
 KEYS = sorted(layout["keys"], key=lambda k: (k["row"], k["x"], k["y"]))      # same order as generate.py
+PITCH = layout["pitch"]                            # from layout.json (was 18.0 before 3bd5aba); HALF = half a key cell
+HALF = PITCH / 2
 FP = {f.GetReference(): f for f in board.GetFootprints()}
 # key-area origin: U1 sits on key 1's centre (SENSOR_OFFSET (0, 0) in generate.py)
 _u1 = FP["U1"].GetPosition()
@@ -180,7 +183,9 @@ for c, cx in enumerate(COLS):
 # Thumb keys: each joins the column above it as that column's westmost lane.  From the 22 nF down to local
 # y FEED_Y, along local -x (T2/T3/T4 to the cell edge, clear of their own 22 nF), then world-straight to the
 # lane and up.  Lane x per thumb (column x + offset) keeps 0.2 mm from the thumb's own pegs and pads.
-THUMB_LANE = {"T1": (-9.8, None), "T2": (-9.8, 106.0), "T3": (-9.8, None), "T4": (-9.55, None)}
+_T2 = [k for k in KEYS if k["id"] == "T2"][0]
+THUMB_LANE = {"T1": (-9.8, None), "T2": (-9.8, _T2["y"] - 2.747 * PITCH / 18.0), "T3": (-9.8, None),
+              "T4": (-9.55, None)}             # T2 bends at its own y - 2.747 mm (18 mm pitch), scaled with the pitch
 for k in KEYS:
     if not k["rot"]:
         continue
@@ -192,7 +197,7 @@ for k in KEYS:
     if k["id"] == "T1":
         pts += [(lx, p1[1])]
     else:
-        p2 = local(k, -9.0, FEED_Y)
+        p2 = local(k, -HALF, FEED_Y)
         pts += [p2]
         if ybend is not None:                       # T2: up beside the T1 cell, then across to the lane
             pts += [(p2[0], ybend), (lx, ybend)]
@@ -206,9 +211,9 @@ assert len(LANE) == 76
 # +3V3A on 2 layers: one 0.4 mm trunk per key column at local x +3 (F.Cu is the solid GND plane), all tied
 # together at the front by a rail below the lowest key of every column and along the thumbs (no sense lane
 # reaches south of its own key, so the rail crosses none).  The network is fed from the strip by trunks that
-# go straight through the band in front of the strip where no sense line crosses: column 4 (x 66) to R333
-# (the +3V3A source) and the left F.Cu rail, column 8 (x 138) to the F.Cu +3V3A line of the MCU bus, column
-# 10 (x 174) through mux 7's body to its VCC pin and the right F.Cu rail.
+# go straight through the band in front of the strip where no sense line crosses: column 4 (col 4 + TRUNK_X) to R333
+# (the +3V3A source) and the left F.Cu rail, column 8 to the F.Cu +3V3A line of the MCU bus, column
+# 10 through mux 7's body to its VCC pin and the right F.Cu rail.
 RAIL_DY = 7.6                                      # key-local y of the front rail
 TRUNK_TOP = {}                                     # column x -> y where its trunk starts (default: row-1 spur)
 if LAYERS == 2:
@@ -229,10 +234,10 @@ if LAYERS == 2:
         if k["rot"]:
             track("+3V3A", BCU, [local(k, TRUNK_X, 1.9), local(k, TRUNK_X, -1.0), local(k, TRUNK_X, RAIL_DY)], W_TRUNK)
     th = {k["id"]: k for k in KEYS if k["rot"]}
-    ends = lambda k: (local(k, -9.0, RAIL_DY), local(k, 9.0, RAIL_DY))
+    ends = lambda k: (local(k, -HALF, RAIL_DY), local(k, HALF, RAIL_DY))
     deep = lambda cx: columns[cx][-1]["y"] + RAIL_DY
-    left = [cx for cx in COLS if cx < th["T1"]["x"] - 9 and len(columns[cx]) == 6]
-    right = [cx for cx in COLS if cx > th["T4"]["x"] + 9 and len(columns[cx]) == 6]
+    left = [cx for cx in COLS if cx < th["T1"]["x"] - HALF and len(columns[cx]) == 6]
+    right = [cx for cx in COLS if cx > th["T4"]["x"] + HALF and len(columns[cx]) == 6]
     c4 = max(cx for cx in COLS if cx < th["T1"]["x"])
     c9 = min(cx for cx in COLS if cx > th["T4"]["x"])
     y_l = deep(left[0])
@@ -297,15 +302,23 @@ track("USB_DM", BCU, [(xp - 0.9, DMY), (xp - 0.3, m56[1]), m56], NECK_W)
 #    own rail via.
 #  * F.Cu in the strip: COM lines at the front (y -0.3 - 0.4 m), the three select lines straight through
 #    all select vias (y = pin y), the +3V3A rail behind the muxes (y RAIL_Y).  Left muxes: COM + selects
-#    turn into the band at the USB-C (x 103-106) and run east to vias under the MCU's south pins.  Right
+#    turn into the band west of the USB-C (mux 5) and run east to vias under the MCU's south pins.  Right
 #    muxes: COM lines run west to vias east of the MCU (pins 22-25); selects run west over the MCU to the
 #    same select vias.  The band F.Cu also carries one +3V3A line (column 4 -> column 8 -> VDDA).
 #  * the F.Cu +3V3 corridor behind everything (y -12.5) through the gap between the USB-C shell legs.
 assert LAYERS == 2, "the scripted strip is drawn for the 2-layer board (COPPER_LAYERS=2)"
 W_COM, W_SEL, W_RAIL, W_VCC, W_3V3 = 0.2, 0.2, 0.5, 0.3, 0.5
-RAIL_Y = -10.55                      # F.Cu +3V3A rail behind the muxes (left and right groups)
-CORR_Y = -12.5                       # F.Cu +3V3 corridor (USB-C shell legs at y -11.82 / -13.15)
-BAND_Y0, BAND_Y1, LEVEL = 0.6, 7.0, 0.35   # 0.2 mm lines, 0.15 mm gaps
+RAIL_Y = -6.0                        # F.Cu +3V3A rail across the mux row, between the COM vias / COM lines (front) and
+                                     # the S0 line (pin 11 level): the strip behind the muxes is left to the power row
+CAPV_Y = -6.45                       # mux 100 nF: via in front of its +3V3A pad into the rail
+CORR_Y = -10.45                      # F.Cu +3V3 corridor behind the S2 line (pin 9), between the USB-C shell legs
+BAND_Y0, BAND_Y1, LEVEL = 0.6, 7.3, 0.35   # 0.2 mm lines, 0.15 mm gaps
+_bb = board.GetBoardEdgesBoundingBox()
+BY = ToMM(_bb.GetTop()) - KY0                          # back edge (key-area y)
+DYB = BY - (-15.74)                                    # strip shift vs the 15.74 mm board these constants were drawn for
+MX0_MCU, MY0_MCU = kxy(FP["U300"].GetPosition())
+DYM = MY0_MCU - (-6.07)                                # MCU shift vs that board (MCU-relative constants below add it)
+BUS_Y0 = 0.6 + DYM                     # F.Cu bus levels in the band (same place relative to the MCU as before)
 MUXES = ["U%d" % (201 + m) for m in range(10)]
 NL = 6
 MX = [kxy(FP[u].GetPosition())[0] for u in MUXES]      # pad rows at mx -/+ 2.475
@@ -322,7 +335,7 @@ def river(lines, ysrc, ytgt, levels, ymin=lambda l: -1e9, ymax=lambda l: 1e9):
     no two lines cross or come closer than 0.2 mm: pairwise order from a geometric test, longest path."""
     n = len(lines)
     def poly(l, y):
-        return [(l["sx"], ysrc), (l["sx"], y), (l["tx"], y), (l["tx"], ytgt)]
+        return [(l["sx"], l.get("ys", ysrc)), (l["sx"], y), (l["tx"], y), (l["tx"], ytgt)]
     def ok(a, ya, b, yb):
         pa, pb = poly(a, ya), poly(b, yb)
         for p1, p2 in zip(pa, pa[1:]):
@@ -391,13 +404,48 @@ assert set(targets) == set(LANE), set(LANE) ^ set(targets)
 lines = sorted(({"net": nn, "sx": LANE[nn][0], "w": LANE[nn][1], "tx": targets[nn][0]} for nn in LANE),
                key=lambda l: l["sx"])
 assert [l["net"] for l in lines] == [l["net"] for l in sorted(lines, key=lambda l: l["tx"])], "lane order != pin order"
-MCU_BAND = (126.1, 153.8)          # MCU front pins, C311/C316/C322 (pads to y 2.71): lines there stay at y >= 3.0
+MCU = "U300"
+MCU_X = kxy(FP[MCU].GetPosition())[0]                   # MCU centre x (generate.py MCU_X); positions below are relative
+VDDA_V = (MCU_X + 17.0, 0.3 + DYM)                      # VDDA feed via east of the MCU, north of the column-9 lines'
+                                                        # second jog (y >= 3.05)
 levels = [round(BAND_Y0 + LEVEL * i, 3) for i in range(int((BAND_Y1 - BAND_Y0) / LEVEL + 1e-6) + 1)]
-under_mcu = lambda l: min(l["sx"], l["tx"]) < MCU_BAND[1] and max(l["sx"], l["tx"]) > MCU_BAND[0]
-ys = river(lines, LANE_TOP, 0.0, levels, ymin=lambda l: 3.0 if under_mcu(l) else -1e9)
+# Obstacles that reach into the band from the strip (B.Cu pads of the MCU front pins and its support columns, the VDDA
+# via): a line whose horizontal run passes over one keeps 0.17 mm from it (ymin per line).
+OBST = []
+for f in board.GetFootprints():
+    for p in f.Pads():
+        if not p.IsOnLayer(BCU) or p.GetNetname().startswith(("SENSE_", "RAW_")):
+            continue
+        _pb = p.GetBoundingBox()                         # keep the box alive (SWIG temporaries)
+        (ox0, oy0), (ox1, oy1) = kxy(_pb.GetOrigin()), kxy(_pb.GetEnd())
+        if oy1 > 0.0 and oy0 < BAND_Y1:
+            OBST.append((ox0, ox1, oy1))
+OBST.append((VDDA_V[0] - 0.3, VDDA_V[0] + 0.3, VDDA_V[1] + 0.3 + 0.05))      # +3V3A via: 0.2 mm class clearance
+def band_ymin(l):
+    lo, hi = min(l["sx"], l["tx"]) - l["w"] / 2 - 0.17, max(l["sx"], l["tx"]) + l["w"] / 2 + 0.17
+    return max([-1e9] + [oy1 + l["w"] / 2 + 0.17 for ox0, ox1, oy1 in OBST if ox1 > lo and ox0 < hi])
+# Column 9 (its lanes rise inside the MCU's x range) passes in front of the MCU, then jogs north once more east of
+# C322: first leg at Y1 levels (>= the MCU front pads), nested (westmost lane = northmost level = first turn), second leg
+# at a river level like every other line.  So the MCU can reach 5 mm into the band without pushing column 10 south.
+_mp = [kxy(q.GetPosition())[0] for q in FP["U300"].Pads()]
+MCU_X0, MCU_X1 = min(_mp) - 1.2, max(_mp) + 1.2          # toe tips (pads 1.9 mm long) + 0.25 mm
+front = [l for l in lines if MCU_X0 < l["sx"] < MCU_X1]
+assert all(l["tx"] > l["sx"] for l in front), "lines in front of the MCU must all run east"
+if front:
+    _fy = max(oy1 for ox0, ox1, oy1 in OBST if ox1 > min(l["sx"] for l in front) and ox0 < MCU_X1 + 3.5)
+    _l1 = [v for v in levels if v >= _fy + W_LANE / 2 + 0.17]
+    assert len(_l1) >= len(front), ("no room in front of the MCU", _fy, _l1)
+    XT0 = max(ox1 for ox0, ox1, oy1 in OBST if oy1 > 3.0 and ox0 < MCU_X1 + 3.5 and ox1 > MCU_X0) + 0.6
+    for i, l in enumerate(sorted(front, key=lambda l: l["sx"])):
+        l.update(lane=l["sx"], l1=_l1[i], sx=round(XT0 + 0.4 * i, 3), ys=_l1[i])
+lines.sort(key=lambda l: l["sx"])
+assert [l["net"] for l in lines] == [l["net"] for l in sorted(lines, key=lambda l: l["tx"])], "lane order != pin order"
+ys = river(lines, LANE_TOP, 0.0, levels, ymin=band_ymin, ymax=lambda l: l.get("ys", 99) - LEVEL + 1e-6)
 for l, y in zip(lines, ys):
     lx, py, ex = targets[l["net"]]
     pts = [(l["sx"], LANE_TOP), (l["sx"], y), (lx, y), (lx, py), (ex, py)]
+    if "lane" in l:
+        pts = [(l["lane"], LANE_TOP), (l["lane"], l["l1"]), (l["sx"], l["l1"])] + pts[1:]
     track(l["net"], BCU, pts, l["w"])
 FEED_X = {"col4": COLS[3] + TRUNK_X, "col8": COLS[7] + TRUNK_X, "col10": COLS[9] + TRUNK_X}
 for fx in FEED_X.values():                              # the feed trunks cross the band where no line does
@@ -407,7 +455,7 @@ print("band: %d sense lines, %d levels used (y %.2f..%.2f)" % (len(lines), len(s
 
 # ---- under each mux; spares
 YS = {"MUX_S0": PIN_Y["11"], "MUX_S1": PIN_Y["10"], "MUX_S2": PIN_Y["9"]}
-COMV = {}
+COMV, CAPV = {}, {}
 for m, (u, mx) in enumerate(zip(MUXES, MX)):
     com = padnet(u, "3")
     track(com, BCU, [(mx - 2.48, PIN_Y["3"]), (mx - 1.3, PIN_Y["3"]), (mx - 0.75, -3.0)], W_COM)
@@ -422,9 +470,10 @@ for m, (u, mx) in enumerate(zip(MUXES, MX)):
     via("+3V3A", mx + 0.15, RAIL_Y)
     cap = "C%d" % (201 + m)
     c1 = pad_xy(cap, "1")
-    assert padnet(cap, "1") == "+3V3A" and c1[1] < pad_xy(cap, "2")[1]
-    track("+3V3A", BCU, [c1, (c1[0], RAIL_Y)], W_VCC)
-    via("+3V3A", c1[0], RAIL_Y)
+    assert padnet(cap, "1") == "+3V3A" and c1[1] > pad_xy(cap, "2")[1]      # +3V3A pad toward the front
+    CAPV[m] = (c1[0] + 0.1, CAPV_Y)
+    track("+3V3A", BCU, [c1, CAPV[m]], W_VCC)
+    via("+3V3A", *CAPV[m])
     for n in RIGHT_PINS:                                 # spare inputs (GND)
         if padnet(u, n) != "GND":
             continue
@@ -433,15 +482,15 @@ for m, (u, mx) in enumerate(zip(MUXES, MX)):
             via("GND", mx + 0.9, PIN_Y[n])
         else:
             track("GND", BCU, [(mx + 3.0, PIN_Y[n]), (mx + 3.0, PIN_Y["12"])], W_COM)
-    if padnet(u, "12") == "GND":
-        track("GND", BCU, [(mx + 3.0, PIN_Y["12"]), (mx + 3.95, -6.25)], W_COM)
-        via("GND", mx + 3.95, -6.25)
+    if padnet(u, "12") == "GND":                         # spare via in front of the F.Cu rail
+        track("GND", BCU, [(mx + 3.0, PIN_Y["12"]), (mx + 3.95, -5.2)], W_COM)
+        via("GND", mx + 3.95, -5.2)
     for n in LEFT_PINS:
         assert padnet(u, n).startswith("SENSE_"), (u, n)
 
 # ---- F.Cu rails (+3V3A) behind the muxes
 for grp in (range(0, NL), range(NL, 10)):
-    xs = [MX[m] + 0.15 for m in grp] + [pad_xy("C%d" % (201 + m), "1")[0] for m in grp]
+    xs = [MX[m] + 0.15 for m in grp] + [CAPV[m][0] for m in grp]
     track("+3V3A", FCU, [(min(xs), RAIL_Y), (max(xs), RAIL_Y)], W_RAIL)
 
 # ---- F.Cu selects: straight lines through every select via, both groups
@@ -450,18 +499,18 @@ for sn, y in YS.items():
     track(sn, FCU, [(MX[NL] + 0.9, y), (MX[-1] + 0.9, y)], W_SEL)
 
 # ---- left group into the MCU south pins: F.Cu COM lines, turn into the band, bus east, vias under the MCU
-MCU = "U300"
 bus = [("MUX%d_OUT" % m, -0.3 - 0.4 * m) for m in range(NL)] + [(sn, YS[sn]) for sn in ("MUX_S0", "MUX_S1", "MUX_S2")]
 TURN_X0 = MX[NL - 1] - 1.0                               # front line turns first (westmost)
-V0 = 139.65                                              # via row under the MCU south pins, 0.9 mm pitch
-VIA_Y = -1.6
+SEL_TURN0 = CAPV[NL - 1][0] + 0.7                        # the selects cross the rail's y: they turn east of its end
+V0 = MCU_X - 1.85                                        # via row under the MCU south pins, 0.9 mm pitch
+VIA_Y = -1.6 + DYM
 south = {padnet(MCU, n): n for n in map(str, range(26, 51))}
 vias_x = {}
 for i, (nn, _) in enumerate(reversed(bus)):              # backmost line (S2) -> westmost via
     vias_x[nn] = V0 + 0.9 * i
 for k, (nn, y) in enumerate(bus):
-    tx = TURN_X0 + 0.4 * k
-    by = BAND_Y0 + LEVEL * (len(bus) - 1 - k)            # front line -> southmost band level
+    tx = TURN_X0 + 0.4 * k if k < NL else SEL_TURN0 + 0.4 * (k - NL)
+    by = BUS_Y0 + LEVEL * (len(bus) - 1 - k)             # front line -> southmost band level
     vx = vias_x[nn]
     if nn.startswith("MUX") and nn.endswith("_OUT"):
         m = int(nn[3:-4])
@@ -475,16 +524,17 @@ for k, (nn, y) in enumerate(bus):
 # B.Cu fan from the south pins (0.5 mm) to the vias (0.9 mm): a small river route
 fan = sorted(({"net": nn, "sx": pad_xy(MCU, south[nn])[0], "tx": vias_x[nn], "w": 0.2} for nn, _ in bus),
              key=lambda l: l["sx"])
-fys = river(fan, 1.3, VIA_Y, [round(VIA_Y + 0.85 + 0.4 * i, 3) for i in range(4)])
+FAN_Y = 1.3 + DYM                                        # inside the south pads
+fys = river(fan, FAN_Y, VIA_Y, [round(VIA_Y + 0.85 + 0.4 * i, 3) for i in range(4)])
 for l, y in zip(fan, fys):
-    track(l["net"], BCU, [(l["sx"], 1.3), (l["sx"], y), (l["tx"], y), (l["tx"], VIA_Y)], 0.2)
+    track(l["net"], BCU, [(l["sx"], FAN_Y), (l["sx"], y), (l["tx"], y), (l["tx"], VIA_Y)], 0.2)
 
 # ---- right group: F.Cu COM lines west to vias east of the MCU, B.Cu stair into pins 22-25
-RV = 152.3
+RV = MCU_X + 10.8
 east = {padnet(MCU, n): n for n in ("22", "23", "24", "25")}
 rcom = ["MUX%d_OUT" % m for m in range(NL, 10)]
 assert set(rcom) == set(east), east
-rv_y = [-1.3, -0.45, 0.4, 1.25]                          # via column, north to south
+rv_y = [v + DYM for v in (-1.3, -0.45, 0.4, 1.25)]       # via column, north to south
 for j, m in enumerate(range(NL, 10)):                    # mux 6 (westmost) = backmost line -> northmost via
     nn = "MUX%d_OUT" % m
     y = -1.5 + 0.4 * j
@@ -493,12 +543,12 @@ for j, m in enumerate(range(NL, 10)):                    # mux 6 (westmost) = ba
     track(nn, FCU, [(cx, cy), (cx, y), (xj, y), (xj, rv_y[j]), (RV, rv_y[j])], W_COM)
     via(nn, RV, rv_y[j])
     px, py = pad_xy(MCU, east[nn])
-    assert abs(py - (-1.57 + 0.5 * j)) < 0.02, (nn, py)  # mux 6..9 -> pins 22..25
-    stair = [(px + 0.6, py), (px + 1.0, py), (px + 1.12, py + 0.12), (151.95, py + 0.12), (RV, rv_y[j])] if j == 0 else \
-            [(px + 0.6, py), (151.4 - 0.4 * (j - 1) - (0.0 if j < 3 else 0.0), py),
-             (151.4 - 0.4 * (j - 1), rv_y[j]), (RV, rv_y[j])]
+    assert abs(py - (-1.57 + DYM + 0.5 * j)) < 0.02, (nn, py)  # mux 6..9 -> pins 22..25
+    stair = [(px + 0.6, py), (px + 1.0, py), (px + 1.12, py + 0.12), (MCU_X + 10.45, py + 0.12), (RV, rv_y[j])] if j == 0 else \
+            [(px + 0.6, py), (MCU_X + 9.9 - 0.4 * (j - 1), py),
+             (MCU_X + 9.9 - 0.4 * (j - 1), rv_y[j]), (RV, rv_y[j])]
     if j == 3:
-        stair = [(px + 0.6, py), (150.6, py), (150.6, rv_y[j]), (RV, rv_y[j])]
+        stair = [(px + 0.6, py), (MCU_X + 9.1, py), (MCU_X + 9.1, rv_y[j]), (RV, rv_y[j])]
     track(nn, BCU, stair, 0.2)
 # right selects: west over the MCU to the select vias
 for sn, y in YS.items():
@@ -506,7 +556,7 @@ for sn, y in YS.items():
     track(sn, FCU, [(MX[NL] + 0.9, y), (vx, y), (vx, VIA_Y)], W_SEL)
 
 # ---- +3V3A feeds and the band F.Cu +3V3A line (column 4 -> column 8 -> VDDA)
-P3A_Y = 4.6
+P3A_Y = 6.9                                   # F.Cu +3V3A line in the band, in front of the MCU and the F.Cu bus
 r333 = pad_xy("R333", "2")
 assert padnet("R333", "2") == "+3V3A"
 fx4 = FEED_X["col4"]
@@ -519,7 +569,6 @@ via("+3V3A", fx4, P3A_Y)
 fx8 = FEED_X["col8"]
 track("+3V3A", BCU, [(fx8, columns[COLS[7]][0]["y"] + 1.9), (fx8, P3A_Y)], W_TRUNK)
 via("+3V3A", fx8, P3A_Y)
-VDDA_V = (158.5, 0.5)
 track("+3V3A", FCU, [(fx4, P3A_Y), (VDDA_V[0], P3A_Y), VDDA_V], 0.4)
 via("+3V3A", *VDDA_V)
 # VDDA / VREF+: pins 20/21 straight east into the +3V3A (south) pads of C324, C325, C318, C317, chained; the
@@ -537,16 +586,19 @@ fx10, m7 = FEED_X["col10"], MX[7]
 track("+3V3A", BCU, [(fx10, columns[COLS[9]][0]["y"] + 1.9), (fx10, 1.5), (m7 + 0.15, -0.15), (m7 + 0.15, -1.85)],
       W_TRUNK)
 
-# ---- +3V3 corridor: LDO pin 2 -> via -> F.Cu behind everything, between the USB-C shell legs -> C310 (VDD 75)
+# ---- +3V3 corridor: LDO pin 2 -> via right behind it -> F.Cu behind the S2 line, between the USB-C shell legs -> C310
+# (VDD 75).  The power row lies behind the corridor on B.Cu.
 ldo2 = [kxy(p.GetPosition()) for p in FP["U301"].Pads() if p.GetNumber() == "2"]
 ldo2 = min(ldo2, key=lambda p: p[1])                     # the pin (back), not the tab
-cv = (ldo2[0], -11.5)
+cv = (ldo2[0], CORR_Y)
 track("+3V3", BCU, [ldo2, cv], W_3V3)
 via("+3V3", *cv)
 c310 = pad_xy("C310", "1")
 assert padnet("C310", "1") == "+3V3"
 ev = (c310[0] - 1.3, c310[1])
-track("+3V3", FCU, [cv, (cv[0] + 1.2, CORR_Y), (ev[0] - 0.2, CORR_Y), ev], W_3V3)
+_legs = sorted(kxy(p.GetPosition()) for p in FP["J1"].Pads() if p.GetNumber() == "SH")
+assert _legs[0][1] < CORR_Y < _legs[1][1], ("corridor not between the USB-C shell legs", _legs)
+track("+3V3", FCU, [cv, (ev[0] - 0.3, CORR_Y), ev], W_3V3)
 via("+3V3", *ev)
 track("+3V3", BCU, [ev, c310], W_3V3)
 
@@ -563,7 +615,7 @@ track("+3V3", BCU, [(pin("54")[0] + 0.6, pin("54")[1]), (XW, pin("54")[1])], W3)
 assert padnet(MCU, "99") == "GND"
 XD = pin("99")[0] - 1.0                              # the north row detours round VSS 99's via
 XEN = pin("6")[0] - 2.42                             # east column, north part: room for vias inside pins 10 / 14
-track("+3V3", BCU, [(pin("50")[0], pin("50")[1] - 0.6), (pin("50")[0], 0.3), (XW, -0.2), (XW, YN), (XD, YN),
+track("+3V3", BCU, [(pin("50")[0], pin("50")[1] - 0.6), (pin("50")[0], 0.3 + DYM), (XW, -0.2 + DYM), (XW, YN), (XD, YN),
                     (XD, YN + 1.3), (XEN, YN + 1.3), (XEN, pin("6")[1]), (pin("6")[0] - 0.6, pin("6")[1])], W3)
 track("+3V3", BCU, [(pin("100")[0], pin("100")[1] + 0.6), (pin("100")[0], YN + 1.3), (XEN, YN + 1.3)], W3)
 v99 = (pin("99")[0] - 0.1, YN + 0.4)
@@ -571,30 +623,31 @@ track("GND", BCU, [(pin("99")[0], pin("99")[1] + 0.6), v99], 0.25)
 via("GND", *v99)
 
 # VDD 11 -> the east column -> VDD 27 (the column steps east past the south pins' via row)
-track("+3V3", BCU, [(pin("11")[0] - 0.6, pin("11")[1]), (XEN, pin("11")[1]), (XEN, -2.6), (XE, -2.0), (XE, 0.5),
-                    (pin("27")[0], 0.5), (pin("27")[0], pin("27")[1] - 0.6)], W3)
+track("+3V3", BCU, [(pin("11")[0] - 0.6, pin("11")[1]), (XEN, pin("11")[1]), (XEN, -2.6 + DYM), (XE, -2.0 + DYM),
+                    (XE, 0.5 + DYM), (pin("27")[0], 0.5 + DYM), (pin("27")[0], pin("27")[1] - 0.6)], W3)
 
 # VSS 10 (between the two east +3V3 pieces): via between the F.Cu S0 / S1 lines
 assert padnet(MCU, "10") == "GND"
 track("+3V3", BCU, [(XEN, pin("6")[1]), (XEN, pin("11")[1])], W3)     # the column passes VSS 10's via
-v10 = (XEN + 0.7, (YS["MUX_S0"] + YS["MUX_S1"]) / 2)
+v10 = (XEN + 0.85, pin("10")[1] - 0.75)               # inside the +3V3 loop (pins 6 / 11 and the east column)
 assert padnet(MCU, "74") == "GND"                    # VSS 74: via inside the west pins
 v74 = (pin("74")[0] + 1.67, pin("74")[1] + 0.57)
 track("GND", BCU, [(pin("74")[0] + 0.6, pin("74")[1]), (pin("74")[0] + 1.32, pin("74")[1]), v74], 0.25); via("GND", *v74)
-track("GND", BCU, [(pin("10")[0] - 0.6, pin("10")[1]), v10], 0.25); via("GND", *v10)
+track("GND", BCU, [(pin("10")[0] - 0.6, pin("10")[1]), (XEN + 1.0, pin("10")[1]), v10], 0.25); via("GND", *v10)
 # BOOT0 94: inward via (north row, inside the pins), F.Cu east to a via south of R331 (10 k pull-down, NE corner),
 # R331 -> R332 (470 ohm) behind it; BOOT0_PAD (behind the 470 ohm) on B.Cu behind the right muxes to PP1
 assert padnet(MCU, "94") == "BOOT0" and padnet("R331", "1") == "BOOT0" and padnet("R332", "1") == "BOOT0"
 vb = (pin("94")[0], pin("94")[1] + 1.6)
 r331, r332a, r332b = pad_xy("R331", "1"), pad_xy("R332", "1"), pad_xy("R332", "2")
 assert padnet("R332", "2") == "BOOT0_PAD" and r332a[1] < r332b[1]
-vb2 = (r331[0], r331[1] + 1.15)
+vb2 = (r331[0], r331[1] + 0.85)
 track("BOOT0", BCU, [(pin("94")[0], pin("94")[1] + 0.6), vb], 0.2); via("BOOT0", *vb)
-track("BOOT0", FCU, [vb, (vb[0] + 0.3, -12.0), (vb2[0], -12.0), vb2], 0.2); via("BOOT0", *vb2)
-track("BOOT0", BCU, [vb2, r331, (r331[0], -14.2), (r332a[0], -14.2), r332a], 0.2)
+track("BOOT0", FCU, [vb, (vb2[0] - 0.4, vb[1]), vb2], 0.2); via("BOOT0", *vb2)      # behind the F.Cu S2 line
+track("BOOT0", BCU, [vb2, r331, (r331[0], -14.2 + DYB), (r332a[0], -14.2 + DYB), r332a], 0.2)
 pp1 = pad_xy("PP1", "1")
 assert padnet("PP1", "1") == "BOOT0_PAD"
-track("BOOT0_PAD", BCU, [r332b, (r332b[0], -11.6), (pp1[0] - 0.9, -11.6), pp1], 0.2)
+BP_Y = -10.6                                             # B.Cu behind the right muxes' back pins, in front of PP1
+track("BOOT0_PAD", BCU, [r332b, (r332b[0], BP_Y), (pp1[0], BP_Y), pp1], 0.2)
 # C320 (VDD 100 cap, NE corner): +3V3 pad straight west into pin 100
 c320 = pad_xy("C320", "1")
 assert padnet("C320", "1") == "+3V3"
@@ -618,27 +671,27 @@ track("VDD12OTGHS", BCU, [(pin("55")[0] - 0.6, pin("55")[1]), (c314[0], pin("55"
 r330 = pad_xy("R330", "1")
 assert r330[0] < pin("53")[0] - 1.0 and abs(r330[1] - pin("53")[1]) < 0.3, r330
 track("USB_REXT", BCU, [(pin("53")[0] - 0.6, pin("53")[1]), r330], 0.25)
-SPINE_Y = 1.33
+SPINE_Y = 1.33 + DYM
 caps = [pad_xy(c, "1") for c in ("C312", "C313", "C311")]
 assert all(padnet(c, "1") == "+3V3" for c in ("C312", "C313", "C311"))
 track("+3V3", BCU, [(caps[0][0], SPINE_Y), (pin("50")[0], SPINE_Y)], W3)
 for c in caps:
     track("+3V3", BCU, [c, (c[0], SPINE_Y)], W3)
 g311 = pad_xy("C311", "2")
-track("GND", BCU, [g311, (g311[0], 3.05), (pin("49")[0], 3.05), (pin("49")[0], pin("49")[1] + 0.7)], 0.3)
+track("GND", BCU, [g311, (g311[0], 3.05 + DYM), (pin("49")[0], 3.05 + DYM), (pin("49")[0], pin("49")[1] + 0.7)], 0.3)
 c316a, c316b = pad_xy("C316", "1"), pad_xy("C316", "2")
-assert padnet("C316", "1") == "VCAP1" and c316a[1] < c316b[1]
-track("VCAP1", BCU, [(pin("48")[0], pin("48")[1] + 0.5), (pin("48")[0], c316a[1] - 0.45), c316a], 0.25)
-track("GND", BCU, [c316b, (c316b[0], c316b[1] + 0.9)], 0.3)
-via("GND", c316b[0], c316b[1] + 0.9)
+assert padnet("C316", "1") == "VCAP1" and abs(c316a[0] - pin("48")[0]) < 0.01 and c316b[0] < c316a[0]
+track("VCAP1", BCU, [(pin("48")[0], pin("48")[1] + 0.5), c316a], 0.25)     # straight down from the pin
+track("GND", BCU, [c316b, (c316b[0] - 1.4, c316b[1] + 0.15)], 0.3)
+via("GND", c316b[0] - 1.4, c316b[1] + 0.15)             # between the F.Cu bus (<= 5.5) and the +3V3A line (>= 6.7)
 c315 = pad_xy("C315", "1")
 assert padnet("C315", "1") == "VCAP2" and padnet(MCU, "73") == "VCAP2"
 track("VCAP2", BCU, [c315, (pin("73")[0] - 0.6, pin("73")[1])], 0.25)
 # C322 (VDD 27 decoupling, outside the SE corner): F.Cu hop from the east +3V3 column
 c322 = pad_xy("C322", "1")
 assert padnet("C322", "1") == "+3V3"
-cv1, cv2 = (XE - 0.3, -0.3), (c322[0] - 1.1, c322[1])
-track("+3V3", BCU, [(XE, -0.3), cv1], W3); via("+3V3", *cv1)
+cv1, cv2 = (XE - 0.3, -0.3 + DYM), (c322[0] - 1.1, c322[1])
+track("+3V3", BCU, [(XE, -0.3 + DYM), cv1], W3); via("+3V3", *cv1)
 track("+3V3", FCU, [cv1, cv2], W3); via("+3V3", *cv2)
 track("+3V3", BCU, [cv2, c322], W3)
 # Crystal corner (east pins 12 PH0, 13 PH1, 14 NRST; review S3/S5).  generate.py puts the crystal right at the pins:
@@ -683,8 +736,12 @@ a4, b9, a9_, b4 = pad_xy("J1", "A4"), pad_xy("J1", "B9"), pad_xy("J1", "A9"), pa
 f1 = pad_xy("F1", "1")
 assert padnet("F1", "1") == "VBUS_RAW" and f1[0] > pad_xy("F1", "2")[0]
 legy = (pad_xy("J1", "SH")[1])
-track("VBUS_RAW", BCU, [a4, b9, (b9[0], -11.9), (b9[0] - 1.0, CORR_Y), (f1[0], CORR_Y)], 0.4)
-track("VBUS_RAW", BCU, [a9_, b4, (b4[0], -11.9), (b9[0], -11.9)], 0.4)
+_lb = sorted((ToMM(p.GetPosition().y - p.GetSize().y // 2) - KY0, ToMM(p.GetPosition().y + p.GetSize().y // 2) - KY0)
+             for p in FP["J1"].Pads() if p.GetNumber() == "SH")      # (top, bottom) of the 4 leg pads: 2 rear, 2 front
+LEG_Y = (_lb[1][1] + _lb[2][0]) / 2                       # middle of the gap between the rear and front shell legs
+LEG_X = min(x for x, _ in _legs) - 0.9                    # west of the west legs, then down to the power row
+track("VBUS_RAW", BCU, [a4, b9, (b9[0], LEG_Y), (LEG_X, LEG_Y), (LEG_X - 1.2, f1[1]), f1], 0.4)
+track("VBUS_RAW", BCU, [a9_, b4, (b4[0], LEG_Y), (b9[0], LEG_Y)], 0.4)
 
 # ---- test pads at the ends of the buses
 tpn = {FP[r].Pads()[0].GetNetname(): kxy(FP[r].GetPosition()) for r in FP if r.startswith("TP")}
@@ -790,7 +847,7 @@ tx, ty = kxy(tab.GetPosition())
 tw, th = ToMM(tab.GetBoundingBox().GetWidth()), ToMM(tab.GetBoundingBox().GetHeight())
 ldo_vias = 0
 for vx in [tx + 1.1 * i for i in range(-4, 5)]:
-    for vy in [ty - 3.0, ty - 1.95, ty - 0.9, ty + 0.15]:
+    for vy in [ty - 0.9, ty + 0.15]:                  # inside the F.Cu island (generate.py LDO_HEAT_F)
         if abs(vx - tx) < tw / 2 + 0.55 and abs(vy - ty) < th / 2 + 0.55:
             continue                                 # not in or against the tab pad
         if blocked(pcbnew.SHAPE_CIRCLE(P(vx, vy), mm(VIA_D / 2)), (FCU, BCU), 0.25, net("+3V3").GetNetCode()):
@@ -798,6 +855,53 @@ for vx in [tx + 1.1 * i for i in range(-4, 5)]:
         via("+3V3", vx, vy); ldo_vias += 1
 print("LDO thermal vias:", ldo_vias, flush=True)
 
+# SWCLK (pin 76, north row) -> J2 pin 3: Freerouting leaves it open on the shallow strip, so it is scripted: an inward via
+# just inside the north pins, F.Cu behind the MCU and the right muxes (behind the J2 pads, in front of the edge keepout),
+# down into J2's through-hole pad
+assert padnet(MCU, "76") == "SWCLK" and padnet("J2", "3") == "SWCLK"
+p76, j23 = pin("76"), pad_xy("J2", "3")
+SWCLK_Y = j23[1] - 0.86                                  # behind the J2 pads (1.0 mm), 0.2 mm track
+_sc = net("SWCLK").GetNetCode()
+_a0 = (p76[0], p76[1] + 0.6)                             # inner part of the pad
+_vs = None
+for _i in range(0, 41):                                  # nearest free via spot reachable by a straight stub
+    for _j in range(0, 41):
+        _c = (p76[0] - 1.0 + 0.1 * _i, p76[1] + 0.9 + 0.1 * _j)
+        if _vs and math.dist(_c, _a0) >= math.dist(_vs, _a0):
+            continue
+        if blocked(pcbnew.SHAPE_CIRCLE(P(*_c), mm(VIA_D / 2)), (FCU, BCU), 0.2, _sc) or \
+           blocked(pcbnew.SHAPE_SEGMENT(P(*_a0), P(*_c), mm(0.2)), (BCU,), 0.2, _sc) or \
+           blocked(pcbnew.SHAPE_SEGMENT(P(*_c), P(_c[0], SWCLK_Y), mm(0.2)), (FCU,), 0.2, _sc):
+            continue
+        _vs = _c
+assert _vs, "no via spot for SWCLK"
+track("SWCLK", BCU, [_a0, _vs], 0.2); via("SWCLK", *_vs)
+track("SWCLK", FCU, [_vs, (_vs[0], SWCLK_Y), (j23[0], SWCLK_Y), j23], 0.2)
+print("SWCLK via at %.2f, %.2f" % _vs, flush=True)
+# generate.py's rim stitching vias (unlocked) know only the courtyards: drop any that the scripted copper crowds
+_rim_drop = 0
+for _v in [t for t in board.GetTracks() if t.Type() == pcbnew.PCB_VIA_T and not t.IsLocked() and t.GetNetCode() == GND]:
+    if blocked(pcbnew.SHAPE_CIRCLE(_v.GetPosition(), mm(VIA_D / 2)), (FCU, BCU), 0.2, GND):
+        board.Remove(_v); _rim_drop += 1
+print("rim vias dropped (crowded by scripted copper):", _rim_drop, flush=True)
+# One GND via under each mux body (between the VCC riser and the east pad row, level with pin 13): it ties the B.Cu
+# GND fill around the mux (boxed in by its sense lanes) to the F.Cu GND between the COM lines and the +3V3A rail;
+# without it the fill around mux 4 hung only on the slivers between the F.Cu select lines (an unconnected island)
+mux_gnd_vias = 0
+for mx in MX:
+    _g = (mx + 0.9, PIN_Y["13"])
+    if not blocked(pcbnew.SHAPE_CIRCLE(P(*_g), mm(VIA_D / 2)), (FCU, BCU), 0.2, GND):
+        via("GND", *_g); mux_gnd_vias += 1
+print("mux body GND vias:", mux_gnd_vias, flush=True)
+# C313 (VDDPHYHS 100 nF) GND pad: boxed in by the F.Cu bus (south), the +3V3 spine and R330, so no via fits beside it;
+# a short B.Cu link north-west to R330's GND pad (which has its via) instead
+g313, g330 = pad_xy("C313", "2"), pad_xy("R330", "2")
+assert padnet("C313", "2") == "GND" and padnet("R330", "2") == "GND"
+_p313 = [g313, (g313[0] - 0.78, g313[1] - 0.83), g330]
+if not any(blocked(pcbnew.SHAPE_SEGMENT(P(*a), P(*b_), mm(0.25)), (BCU,), 0.2, GND) for a, b_ in zip(_p313, _p313[1:])):
+    track("GND", BCU, _p313, 0.25)
+else:
+    print("C313 GND link blocked: left to the via search", flush=True)
 strip_vias = 0
 placed_vias = [kxy(t.GetPosition()) for t in board.GetTracks() if t.Type() == pcbnew.PCB_VIA_T]
 if True:
@@ -807,7 +911,7 @@ if True:
             if p.GetNetCode() != GND or p.HasHole():
                 continue
             px, py = kxy(p.GetPosition())
-            if py > 4.0:                             # key area: done by the per-key wiring
+            if py > 7.0:                             # key area: done by the per-key wiring
                 continue
             done = False
             for r in (1.0, 1.3, 1.6, 2.0, 2.5):
@@ -850,7 +954,8 @@ ko.SetIsRuleArea(True); ko.SetLayer(FCU)
 ko.SetDoNotAllowTracks(True); ko.SetDoNotAllowVias(False); ko.SetDoNotAllowPads(False)
 ko.SetDoNotAllowZoneFills(False); ko.SetDoNotAllowFootprints(False)
 ol = ko.Outline(); ol.NewOutline()
-for x, y in ((-5, FCU_KEEPOUT_Y), (245, FCU_KEEPOUT_Y), (245, 130), (-5, 130)):
+_kw, _kh = layout["keyArea"]["width"], layout["keyArea"]["height"]
+for x, y in ((-5, FCU_KEEPOUT_Y), (_kw + 5, FCU_KEEPOUT_Y), (_kw + 5, _kh + 10), (-5, _kh + 10)):
     v = P(x, y); ol.Append(v.x, v.y)
 board.Add(ko)
 os.makedirs(args.work, exist_ok=True)
@@ -879,7 +984,12 @@ for v in [t for t in b.GetTracks() if t.Type() == pcbnew.PCB_VIA_T and not t.IsL
     lay = {L for q, L in _ends.get(v.GetNetCode(), []) if (q - v.GetPosition()).EuclideanNorm() <= r}
     pads = [p for f in b.GetFootprints() for p in f.Pads() if p.GetNetCode() == v.GetNetCode()
             and p.HitTest(v.GetPosition())]
-    if len(lay) + (1 if pads else 0) < 2 and v.GetNetname() != "GND":
+    # also tracks that pass through the via without ending at its centre (Freerouting does that)
+    lay |= {t.GetLayer() for t in b.GetTracks() if t.Type() == pcbnew.PCB_TRACE_T
+            and t.GetNetCode() == v.GetNetCode() and t.HitTest(v.GetPosition(), int(r))}
+    for p in pads:
+        lay |= {L for L in (pcbnew.F_Cu, pcbnew.B_Cu) if p.IsOnLayer(L)}
+    if len(lay) < 2 and v.GetNetname() != "GND":
         b.Remove(v); dropped += 1
 print("dropped %d dangling router vias" % dropped)
 for z in list(b.Zones()):
