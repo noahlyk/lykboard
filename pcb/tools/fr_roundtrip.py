@@ -61,19 +61,17 @@ if os.environ.get("FR_DSN_ONLY"):
     # flags every other-net via through an inner GND plane as a violation and crawls).  --planes (4 layers): the
     # F.Cu +3V3A pour stays (as a plane), In1/In2 are marked power layers (not routed).
     for z in list(d.Zones()):
-        if not z.GetIsRuleArea() and not (a.planes and z.GetLayer() == pcbnew.F_Cu and z.GetNetname() == "+3V3A"):
+        if not z.GetIsRuleArea():              # all pours / planes: the router sees only pads, vias, tracks
             d.Remove(z)
     assert pcbnew.ExportSpecctraDSN(d, dsn)
     # KiCad 10 writes multi-class names ("Ground,Default"): -inc Ground only matches the bare name, so without
     # this rename Freerouting routes GND (hundreds of stray GND tracks, some at the board edge)
+    import re
     t = open(dsn).read()
-    assert "(class Ground,Default " in t or "(class Ground " in t
-    open(dsn, "w").write(t.replace("(class Ground,Default ", "(class Ground "))
-    if a.planes:
-        import re
-        t = open(dsn).read()
-        t = re.sub(r"\(layer (In\d\.Cu)\s*\(type signal\)", r"(layer \1 (type power)", t)
-        open(dsn, "w").write(t)
+    # KiCad 10 writes multi-class names ("Ground,Default"): -inc matches only bare names
+    t = re.sub(r"\(class (Ground|Analog_3V3A|USB_HS),Default ", r"(class \1 ", t)
+    assert "(class Ground " in t
+    open(dsn, "w").write(t)
     sys.exit(0)
 
 shutil.copy(a.src, pcb)
@@ -95,7 +93,7 @@ del b
 subprocess.run([sys.executable] + sys.argv, env=dict(os.environ, FR_DSN_ONLY="1"), check=True)
 
 cmd = ["nice", "-n", "10", JAVA, "-Djava.awt.headless=true", "-Xmx" + a.heap, "-jar", JAR, "--gui.enabled=false",
-       "-de", dsn, "-do", ses, "-mp", str(a.passes), "-mt", str(a.threads)] + ["-inc", "Ground"]
+       "-de", dsn, "-do", ses, "-mp", str(a.passes), "-mt", str(a.threads)] + ["-inc", "Ground,Analog_3V3A,USB_HS"]
 print("running:", " ".join(cmd), flush=True)
 t0 = time.time()
 with open(os.path.join(a.work, "freerouting.log"), "w") as log:            # streamed: watch it while it runs

@@ -57,7 +57,8 @@ EDGE_FILLET = 1.0                # mm radius of the concave (inside) corners of 
 RIM = 2.0                        # mm of board beyond the key cells on every side, the back too (user: "as thin as
                                  # possible and uniform all around"; the minimum is the 0.8 mm GND ring + 0.5 mm
                                  # copper-to-edge + a 0.7 mm gap to the outermost bottom part)
-BACK_DEPTH = RIM                 # back board edge: RIM behind the key-area top line (y 0)
+BACK_DEPTH = 2.0                 # back board edge: RIM behind the key-area top line (y 0); a literal (check_standoffs.py reads it); == RIM, asserted
+assert BACK_DEPTH == RIM
 USB_X = KA_W / 2                 # key-area x of the USB-C centre on the back edge (board centre = column 7)
 assert abs(USB_X - col(7)) < 1e-6
 BX0, BY0 = 40.0, 40.0            # board top-left in KiCad sheet coordinates (any value)
@@ -169,12 +170,12 @@ STANDOFF_DRILL = 2.2             # M2 clearance hole.  The web between key openi
 # k * PITCH), pocket / thumb holes checked against tools/check_standoffs.py --suggest; check_standoffs.py
 # re-verifies the list (web, parts, edge, nearest-neighbour spacing <= 50 mm, key reach <= 36 mm) on the
 # generated board and plate.py cross-checks it against the plate.
-STANDOFFS = [(63.27, -3.6), (221.545, -3.6),   # back strip: mux 2 cap .. column-4 trunk; mux 8 + 10 (between the F.Cu COM lines
-                                                     # and the +3V3A rail, route.py)
-             (26.935, 19.29), (123.385, 19.29), (142.675, 57.87), (181.255, 19.29),
-             (46.225, 57.87), (84.805, 38.58), (179.255, 57.87), (239.125, 57.87),
-             (26.935, 77.16), (100.595, 97.45), (123.385, 96.45), (219.835, 96.45),
-             (73.5, 115.76), (157.5, 111.76)]   # beside the outer thumbs T1 / T4
+STANDOFFS = [(38.000, 14.000), (58.500, 9.500), (115.000, 9.500), (135.500, 9.500),
+             (232.000, 9.500), (9.500, 19.000), (183.500, 20.000), (20.000, 48.000),
+             (96.000, 48.000), (135.500, 48.000), (211.500, 48.000), (232.000, 48.000),
+             (48.000, 76.500), (183.500, 76.500), (222.000, 76.500), (155.000, 87.000),
+             (9.500, 96.000), (77.000, 106.500), (125.500, 108.000), (202.500, 115.000),
+             (241.000, 115.000)]   # beside the outer thumbs T1 / T4: placed by tools/place_standoffs.py
 
 # --- MCU: ST STM32F723VET6 (LQFP100 14 x 14 mm, 0.5 mm), chosen for Rust firmware (embassy-stm32
 # supports the F723 and its on-chip USB HS PHY; ../firmware/rust-feasibility.md).  The OTG_HS core
@@ -611,6 +612,7 @@ def _cell(key, half):
     return [local(key, sx * half, sy * half) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
 
 
+HULL_FILLS = [("T2", "T3")]                            # keys whose caps' convex hull closes the V between the thumbs
 POCKETS = [("R6C3", "T1", -1), ("R6C10", "T4", +1)]   # (row-6 key beside the pocket, outer thumb, side of the pocket)
 
 
@@ -696,6 +698,11 @@ def board_outline():
     s0.Simplify()
     for rid, tid, side in POCKETS:             # fill the pockets beside the thumb pairs (see POCKETS)
         s0.BooleanAdd(_poly(_pocket_fill(rid, tid, side)))
+    for ids in HULL_FILLS:                     # and the V between the two middle thumbs (hull of their caps)
+        pts = []
+        for kid in ids:
+            pts += _cell(next(q for q in KEYS if q["id"] == kid), KEYCAP / 2)
+        s0.BooleanAdd(_poly(_hull(pts)))
     s0.Simplify()
     sp = pcbnew.SHAPE_POLY_SET(s0)
     sp.Inflate(mm(R + f), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, err)
@@ -703,8 +710,6 @@ def board_outline():
     sp.Inflate(mm(-f), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, err)
     sp.Simplify()
     xl, xr = -RIM, KA_W + RIM
-    sp.BooleanAdd(_poly([(xl, BY), (xr, BY), (xr, PITCH / 4), (xl, PITCH / 4)]))   # strip, square back corners
-    sp.Simplify()
     board_sp = pcbnew.SHAPE_POLY_SET()         # gaps enclosed by keys (row 5 vs the thumb tops) are board, not holes
     board_sp.AddOutline(sp.Outline(0))
     assert sp.OutlineCount() == 1, "board outline is not one polygon"

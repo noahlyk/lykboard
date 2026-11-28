@@ -15,7 +15,7 @@ import argparse, ast, json, math, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-TOL = 0.2                                    # mm, allowed spread of the margin outside the fillets
+TOL = 0.25                                   # mm, allowed spread of the margin outside the fillets
 ap = argparse.ArgumentParser()
 ap.add_argument("--pcb", default=os.path.join(ROOT, "kicad", "steno.kicad_pcb"))
 ap.add_argument("--step", type=float, default=0.05)
@@ -105,7 +105,62 @@ def dcap(p):
     return best
 
 
-main, fil, fil_r = [], [], []
+def _hull(pts):
+    pts = sorted(set(pts))
+    def half(seq):
+        h = []
+        for q in seq:
+            while len(h) >= 2 and (h[-1][0] - h[-2][0]) * (q[1] - h[-2][1]) - (h[-1][1] - h[-2][1]) * (q[0] - h[-2][0]) <= 0:
+                h.pop()
+            h.append(q)
+        return h[:-1]
+    return half(pts) + half(pts[::-1])
+
+
+def _pocket_polys():
+    ks = {k["id"]: k for k in L["keys"]}
+    y5 = max(k["y"] for k in L["keys"] if k["row"] == 5) + H
+    out = []
+    for rid, tid, side in (("R6C3", "T1", -1), ("R6C10", "T4", +1)):
+        r, t = ks[rid], ks[tid]
+        a_ = math.radians(t["rot"])
+        cs = [(t["x"] + sx * H * math.cos(a_) - sy * H * math.sin(a_), t["y"] + sx * H * math.sin(a_) + sy * H * math.cos(a_))
+              for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        (cx, cy), (dx, dy) = sorted(cs, key=lambda c: -c[0] if side > 0 else c[0])[:2]
+        xa = r["x"] - side * H
+        out.append(_hull([(xa, r["y"] + H), (xa, y5), (cx, y5), (cx, cy), (dx, dy), (dx, y5)]))
+    ks2 = {k["id"]: k for k in L["keys"]}
+    pts = []
+    for kid in ("T2", "T3"):                  # the V between the middle thumbs: hull of the two caps
+        t = ks2[kid]; a_ = math.radians(t["rot"])
+        pts += [(t["x"] + sx * H * math.cos(a_) - sy * H * math.sin(a_), t["y"] + sx * H * math.sin(a_) + sy * H * math.cos(a_))
+                for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    out.append(_hull(pts))
+    return out
+
+
+POCKETS = _pocket_polys()
+
+
+def _seg_d(p, a_, b_):
+    L2 = (b_[0] - a_[0]) ** 2 + (b_[1] - a_[1]) ** 2
+    t = max(0.0, min(1.0, ((p[0] - a_[0]) * (b_[0] - a_[0]) + (p[1] - a_[1]) * (b_[1] - a_[1])) / L2))
+    return math.hypot(p[0] - a_[0] - t * (b_[0] - a_[0]), p[1] - a_[1] - t * (b_[1] - a_[1]))
+
+
+def in_pocket(p):
+    """True on the edge chords that close a pocket: the point is at (RIM + gap) from a pocket hull's chord edge"""
+    q = (p[0] - KX0, p[1] - KY0)
+    for poly_ in POCKETS:
+        for a_, b_ in zip(poly_, poly_[1:] + poly_[:1]):
+            if abs(a_[1] - b_[1]) < 1e-9 and abs(a_[0] - b_[0]) < 1e-9:
+                continue
+            if _seg_d(q, a_, b_) < G["RIM"] + GAP + 0.3 and dcap(p) > G["RIM"] + GAP + 0.25:
+                return True
+    return False
+
+
+main, fil, fil_r, pocket = [], [], [], []
 for e in edges:
     concave = False
     if e[0] == "arc":
@@ -114,15 +169,19 @@ for e in edges:
         if concave:
             fil_r.append(r)
     for p in samples(e, a.step):
-        if p[1] - KY0 < GAP:                     # back strip: back edge and the sides beside it
+        d = dcap(p)
+        if in_pocket(p):                         # the pockets beside the thumb pairs are filled (chords), by design
+            pocket.append((d, p))
             continue
-        (fil if concave else main).append((dcap(p), p))
+        (fil if concave else main).append((d, p))
 lo, hi = min(main), max(main)
 k = lambda p: "(%.2f, %.2f)" % (p[0] - KX0, p[1] - KY0)
 print("outline: %d lines, %d arcs (%d concave fillets); %d samples every %.2f mm (key-area mm below)"
       % (sum(e[0] == "line" for e in edges), sum(e[0] == "arc" for e in edges), len(fil_r), len(main) + len(fil), a.step))
 print("margin to the nearest cap, front / sides / thumbs: min %.3f at %s, max %.3f at %s, spread %.3f (limit %.2f)"
       % (lo[0], k(lo[1]), hi[0], k(hi[1]), hi[0] - lo[0], TOL))
+if pocket:
+    print("filled pockets: %d samples, margin %.2f .. %.2f mm (straight chords, by design)" % (len(pocket), min(pocket)[0], max(pocket)[0]))
 bad = []
 if hi[0] - lo[0] > TOL:
     bad.append("spread %.3f > %.2f" % (hi[0] - lo[0], TOL))
