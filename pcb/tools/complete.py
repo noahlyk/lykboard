@@ -315,7 +315,7 @@ def route(code, src, dst, margin_mm=20.0, rip=False):
                 return path, crossed
             return path
         n += 1
-        if n > 500_000:
+        if n > 150_000:
             return (None, set()) if rip else None
         for dy, dx, c in nb:
             yy, xx = iy + dy, ix + dx
@@ -394,7 +394,7 @@ def connect(code, limit=12):
         cs = [centre(c) for c in cells]
         pairs = sorted(((math.dist(cs[i], cs[j]), i, j) for i in range(len(gs)) for j in range(i)))
         done = False
-        for _, i, j in pairs[:3]:
+        for _, i, j in pairs[:2]:
             path = route(code, cells[i], cells[j]) or route(code, cells[i], cells[j], 40.0)
             if path and len(path) < 2:
                 continue                                     # touching in the raster but not electrically: next pair
@@ -419,7 +419,7 @@ def try_ripup(name, code):
     cells = [island_cells(g, code) for g in gs]
     cs = [centre(c) for c in cells]
     pairs = sorted(((math.dist(cs[i], cs[j]), i, j) for i in range(len(gs)) for j in range(i)))
-    for _, i, j in pairs[:3]:
+    for _, i, j in pairs[:2]:
         path, crossed = route(code, cells[i], cells[j], 40.0, rip=True)
         if not path or not crossed or len(crossed) > 8:
             continue
