@@ -1,0 +1,5 @@
+# cad/ venv (Python 3.12): uv venv ~/.cache/steno-cad-venv --python 3.12 && VIRTUAL_ENV=~/.cache/steno-cad-venv uv pip install -r cad/requirements.txt
+build123d==0.13.0
+cadquery-ocp-novtk==8.0.1.1.0
+matplotlib==3.11.2
+numpy==2.5.5

@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Read the real board and plate geometry out of the KiCad files (system python3 with pcbnew).
+
+    python3 cad/extract.py OUT.json
+
+Writes everything the CAD needs in KiCad board millimetres (x right, y down): edge outlines,
+holes, switch footprints, the USB-C connector, and every bottom-side footprint's courtyard polygon.
+build.py converts to CAD coordinates.  Read-only on pcb/: nothing is written there.
+"""
+import json, math, os, sys
+import pcbnew
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+KICAD = os.path.join(ROOT, "pcb", "kicad")
+mm = pcbnew.ToMM
+
+
+def poly_pts(sps):
+    out = []
+    for i in range(sps.OutlineCount()):
+        o = sps.COutline(i)
+        out.append([(mm(o.CPoint(j).x), mm(o.CPoint(j).y)) for j in range(o.PointCount())])
+    return out
+
+
+def edge_outline(board):
+    """Edge.Cuts as one closed polygon (the board edges are straight lines; arcs are flattened)."""
+    sps = pcbnew.SHAPE_POLY_SET()
+    ok = board.GetBoardPolygonOutlines(sps, True)
+    assert ok, "board outline is not closed"
+    outer = []
+    holes = []
+    for i in range(sps.OutlineCount()):
+        o = sps.COutline(i)
+        outer.append([(mm(o.CPoint(j).x), mm(o.CPoint(j).y)) for j in range(o.PointCount())])
+        for h in range(sps.HoleCount(i)):
+            hh = sps.CHole(i, h)
+            holes.append([(mm(hh.CPoint(j).x), mm(hh.CPoint(j).y)) for j in range(hh.PointCount())])
+    assert len(outer) == 1, "expected one outline, got %d" % len(outer)
+    return outer[0], holes
+
+
+def footprint_holes(fp):
+    out = []
+    for p in fp.Pads():
+        if p.HasHole():
+            pos = p.GetPosition()
+            out.append(dict(x=mm(pos.x), y=mm(pos.y), dx=mm(p.GetDrillSize().x), dy=mm(p.GetDrillSize().y),
+                            num=p.GetNumber(), npth=p.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH))
+    return out
+
+
+def layer_bbox(fp, layer):
+    xs, ys = [], []
+    for g in fp.GraphicalItems():
+        if g.GetLayer() == layer and isinstance(g, pcbnew.PCB_SHAPE):
+            bb = g.GetBoundingBox()
+            xs += [mm(bb.GetLeft()), mm(bb.GetRight())]
+            ys += [mm(bb.GetTop()), mm(bb.GetBottom())]
+    return (min(xs), min(ys), max(xs), max(ys)) if xs else None
+
+
+def board_data(path, with_parts):
+    b = pcbnew.LoadBoard(path)
+    outline, cut_holes = edge_outline(b)
+    d = dict(file=os.path.relpath(path, ROOT), thickness=mm(b.GetDesignSettings().GetBoardThickness()),
+             outline=outline, outline_holes=cut_holes, standoffs=[], switches=[], parts=[])
+    for fp in b.GetFootprints():
+        ref = fp.GetReference()
+        name = str(fp.GetFPID().GetLibItemName())
+        pos = fp.GetPosition()
+        side = "B" if fp.IsFlipped() else "F"
+        rec = dict(ref=ref, fp=name, x=mm(pos.x), y=mm(pos.y), rot=fp.GetOrientationDegrees(), side=side)
+        if name.startswith("Standoff"):
+            h = footprint_holes(fp)
+            assert len(h) == 1, ref
+            d["standoffs"].append(dict(ref=ref, x=h[0]["x"], y=h[0]["y"], drill=h[0]["dx"]))
+            continue
+        if not with_parts:
+            continue
+        if name.startswith("SW_"):
+            rec["holes"] = footprint_holes(fp)
+            d["switches"].append(rec)
+            continue
+        crt = fp.GetCourtyard(pcbnew.B_CrtYd if side == "B" else pcbnew.F_CrtYd)
+        rec["courtyard"] = poly_pts(crt)
+        rec["dnp"] = bool(fp.IsDNP())
+        rec["holes"] = footprint_holes(fp)
+        if ref.startswith("J1"):
+            rec["fab_bbox"] = layer_bbox(fp, pcbnew.B_Fab if side == "B" else pcbnew.F_Fab)
+        d["parts"].append(rec)
+    d["standoffs"].sort(key=lambda s: int(s["ref"][1:]))
+    return d
+
+
+if __name__ == "__main__":
+    out = sys.argv[1]
+    data = dict(board=board_data(os.path.join(KICAD, "steno.kicad_pcb"), True),
+                plate=board_data(os.path.join(KICAD, "plate.kicad_pcb"), False),
+                layout=json.load(open(os.path.join(ROOT, "pcb", "layout.json"))))
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    json.dump(data, open(out, "w"), indent=1)
+    b = data["board"]
+    print("extract: board %d outline pts, %d standoffs, %d switches, %d parts; plate %d outline pts, %d holes, %d standoffs"
+          % (len(b["outline"]), len(b["standoffs"]), len(b["switches"]), len(b["parts"]),
+             len(data["plate"]["outline"]), len(data["plate"]["outline_holes"]), len(data["plate"]["standoffs"])))

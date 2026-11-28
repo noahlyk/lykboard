@@ -1,6 +1,6 @@
 # steno-board: reproduce and check the whole design.  See docs/SETUP.md for the tools.
 PCB := pcb/kicad
-.PHONY: help layout pcb check fab plate print outline clean
+.PHONY: help layout pcb check fab plate print outline clean cad
 
 help:
 	@echo "make layout   regenerate pcb/layout.json from layout/layout.html (node)"
@@ -9,6 +9,7 @@ help:
 	@echo "make fab      write Gerbers and drill files to pcb/fab/ (not committed)"
 	@echo "make print    1:1 layout print PDF (layout/print/)"
 	@echo "make outline  outline drawing pcb/kicad/renders/outline.png"
+	@echo "make cad      3D CAD of the whole keyboard + case: cad/step, cad/stl, cad/renders, then cad/check.py (venv: cad/README.md)"
 
 layout:
 	node pcb/tools/export-layout.js
@@ -33,6 +34,11 @@ print:
 
 outline:
 	python3 pcb/tools/render_outline.py
+
+CAD_PY ?= $(HOME)/.cache/steno-cad-venv/bin/python
+cad:
+	nice -n 10 $(CAD_PY) cad/build.py
+	nice -n 10 $(CAD_PY) cad/check.py
 
 clean:
 	rm -rf pcb/fab pcb/tools/__pycache__

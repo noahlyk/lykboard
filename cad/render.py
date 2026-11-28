@@ -1,0 +1,196 @@
+"""PNG renders of the model with matplotlib only (no OpenGL): orthographic projection, back-face
+culling, painter's sort, Lambert shading.  Colours are for legibility (the real board is all black)."""
+import math
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt                       # noqa: E402
+import numpy as np                                    # noqa: E402
+from matplotlib.collections import PolyCollection     # noqa: E402
+from matplotlib.patches import PathPatch              # noqa: E402
+from matplotlib.path import Path                      # noqa: E402
+
+from build123d import Face, Plane, Vector             # noqa: E402
+
+import model as M                                     # noqa: E402
+
+RENDER_COLORS = {"pcb": (0.10, 0.17, 0.13), "plate": (0.13, 0.13, 0.15), "case": (0.40, 0.40, 0.42),
+                 "switch": (0.36, 0.70, 0.52), "stem": (0.20, 0.55, 0.38), "cap": (0.30, 0.30, 0.32), "standoff": (0.85, 0.72, 0.35),
+                 "screw_top": (0.78, 0.78, 0.82), "screw_bottom": (0.78, 0.78, 0.82), "part": (0.62, 0.55, 0.42),
+                 "usb": (0.85, 0.85, 0.88), "foot": (0.45, 0.25, 0.22), "case_left": (0.40, 0.40, 0.42),
+                 "case_right": (0.52, 0.52, 0.55)}
+MAX_EDGE = 6.0           # mm: big triangles are split so the painter's sort works on large flat faces
+
+
+def _subdivide(v, f, max_edge):
+    for _ in range(8):
+        e = np.max(np.stack([np.linalg.norm(v[f[:, i]] - v[f[:, (i + 1) % 3]], axis=1) for i in range(3)]), axis=0)
+        big = e > max_edge
+        if not big.any():
+            break
+        fb = f[big]
+        a, b, c = fb[:, 0], fb[:, 1], fb[:, 2]
+        n0 = len(v)
+        m = len(fb)
+        mab, mbc, mca = (v[a] + v[b]) / 2, (v[b] + v[c]) / 2, (v[c] + v[a]) / 2
+        v = np.vstack([v, mab, mbc, mca])
+        iab, ibc, ica = n0 + np.arange(m), n0 + m + np.arange(m), n0 + 2 * m + np.arange(m)
+        new = np.vstack([np.stack([a, iab, ica], 1), np.stack([iab, b, ibc], 1), np.stack([ica, ibc, c], 1),
+                         np.stack([iab, ibc, ica], 1)])
+        f = np.vstack([f[~big], new])
+    return v, f
+
+
+def mesh(shape, tol=0.15, ang=0.4):
+    vs, ts = shape.tessellate(tol, ang)
+    v = np.array([[p.X, p.Y, p.Z] for p in vs], float)
+    f = np.array(ts, int).reshape(-1, 3)
+    return _subdivide(v, f, MAX_EDGE)
+
+
+def _trsf(loc):
+    t = loc.wrapped.Transformation()
+    return np.array([[t.Value(i, j) for j in range(1, 5)] for i in range(1, 4)])
+
+
+def scene(model, groups=None, offsets=None, extra=None):
+    """list of (vertices, faces, rgb) for every instance; prototypes are tessellated once."""
+    out = []
+    offsets = offsets or {}
+    for p in model.parts:
+        if groups and p["group"] not in groups:
+            continue
+        v, f = mesh(p["shape"])
+        col = RENDER_COLORS.get(p["group"], p["color"])
+        dz = offsets.get(p["group"], 0.0)
+        for loc in (p["locs"] or [None]):
+            vv = v if loc is None else v @ _trsf(loc)[:, :3].T + _trsf(loc)[:, 3]
+            out.append((vv + [0, 0, dz], f, col))
+    for shape, col, dz in (extra or []):
+        v, f = mesh(shape)
+        out.append((v + [0, 0, dz], f, col))
+    return out
+
+
+def draw(items, path, elev, azim, title, focus=None, size=(16, 9), dpi=110, light=(-0.4, -0.6, 1.0), layered=False):
+    """focus = ((X, Y, Z), half_width, half_height) crops the view round a point.
+    layered = items carry a 4th value, a layer number; layers are painted in that order (exploded views)."""
+    el, az = math.radians(elev), math.radians(azim)
+    view = np.array([math.cos(el) * math.cos(az), math.cos(el) * math.sin(az), math.sin(el)])   # towards camera
+    right = np.array([-math.sin(az), math.cos(az), 0.0])
+    up = np.cross(view, right)
+    L = np.array(light, float)
+    L /= np.linalg.norm(L)
+    polys, cols, depth = [], [], []
+    for it in items:
+        v, f, col = it[:3]
+        li = it[3] if len(it) > 3 else 0
+        tri = v[f]
+        n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+        nl = np.linalg.norm(n, axis=1)
+        ok = nl > 1e-12
+        n[ok] /= nl[ok, None]
+        vis = ok & (n @ view > 1e-6)
+        tri, n = tri[vis], n[vis]
+        if not len(tri):
+            continue
+        shade = 0.38 + 0.62 * np.clip(n @ L, 0, 1) + 0.12 * np.clip(n @ view, 0, 1)
+        c = np.clip(np.array(col)[None, :] * shade[:, None] * 1.25, 0, 1)
+        uv = np.stack([tri @ right, tri @ up], axis=-1)
+        polys.append(uv)
+        cols.append(c)
+        dd = (tri @ view).mean(axis=1)
+        depth.append(dd + li * 1e6 if layered else dd)
+    polys = np.concatenate(polys)
+    cols = np.concatenate(cols)
+    order = np.argsort(np.concatenate(depth))
+    fig = plt.figure(figsize=size, dpi=dpi)
+    ax = fig.add_axes([0, 0, 1, 0.95])
+    pc = PolyCollection(polys[order], facecolors=cols[order], edgecolors=cols[order], linewidths=0.25)
+    ax.add_collection(pc)
+    ax.set_aspect("equal")
+    allp = polys.reshape(-1, 2)
+    if focus:
+        c, hw, hh = np.array(focus[0], float), focus[1], focus[2]
+        ax.set_xlim(c @ right - hw, c @ right + hw)
+        ax.set_ylim(c @ up - hh, c @ up + hh)
+    else:
+        ax.set_xlim(allp[:, 0].min() - 5, allp[:, 0].max() + 5)
+        ax.set_ylim(allp[:, 1].min() - 5, allp[:, 1].max() + 5)
+    ax.axis("off")
+    fig.suptitle(title, fontsize=12)
+    fig.savefig(path, facecolor="white")
+    plt.close(fig)
+    return len(polys)
+
+
+def section(model, path, hole_ref=None):
+    """vertical cut through one key centre and the nearest standoff axis."""
+    L = model.L
+    holes = {h["ref"]: h for h in model.holes}
+    if hole_ref is None:      # a grid hole between two straight keys
+        hole_ref = min(holes, key=lambda r: min(math.hypot(k["X"] - holes[r]["X"], k["Y"] - holes[r]["Y"])
+                                                 for k in model.keys if k["rot"] == 0))
+    h = holes[hole_ref]
+    k = min((k for k in model.keys if k["rot"] == 0), key=lambda k: math.hypot(k["X"] - h["X"], k["Y"] - h["Y"]))
+    d = Vector(k["X"] - h["X"], k["Y"] - h["Y"], 0).normalized()
+    o = Vector(h["X"], h["Y"], 0)
+    pl = Plane(origin=o, x_dir=d, z_dir=d.cross(Vector(0, 0, 1)))
+    s0, s1 = -16.0, 26.0
+    cut = Face.make_rect(s1 - s0, 40, pl.shift_origin(o + d * ((s0 + s1) / 2)))
+    labels = {"pcb": "PCB 1.2", "plate": "plate 1.2", "case": "case", "switch": "switch housing (UNVERIFIED)",
+              "stem": "stem (UNVERIFIED)",
+              "cap": "F5 cap", "standoff": "standoff", "screw_top": "M2 screw", "screw_bottom": "M2 screw",
+              "part": "bottom parts", "usb": "USB-C", "foot": "foot"}
+    fig, ax = plt.subplots(figsize=(13, 7.5), dpi=120)
+    seen = set()
+    for name, group, shp, col, ref, p in model.instances():
+        bb = shp.bounding_box()
+        if bb.max.X < min(h["X"], k["X"]) - 30 or bb.min.X > max(h["X"], k["X"]) + 30 or \
+           bb.max.Y < min(h["Y"], k["Y"]) - 30 or bb.min.Y > max(h["Y"], k["Y"]) + 30:
+            continue
+        try:
+            sec = shp.intersect(cut)
+        except Exception:
+            continue
+        if sec is None:
+            continue
+        for f in sec.faces():
+            verts, codes = [], []
+            for w in [f.outer_wire()] + list(f.inner_wires()):
+                pts = []
+                for e in w.order_edges() if hasattr(w, "order_edges") else w.edges():
+                    n = 2 if e.geom_type.name == "LINE" else 16
+                    pts += [e.position_at(t / n) for t in range(n)]
+                pts = [((q - o).dot(d), q.Z) for q in pts]
+                verts += pts + [pts[0]]
+                codes += [Path.MOVETO] + [Path.LINETO] * (len(pts) - 1) + [Path.CLOSEPOLY]
+            c = RENDER_COLORS.get(group, col)
+            lab = labels.get(group, group)
+            ax.add_patch(PathPatch(Path(verts, codes), facecolor=c, edgecolor="black", lw=0.5,
+                                   label=None if lab in seen else lab))
+            seen.add(lab)
+    # cap at bottom-out (dashed)
+    kb = (Vector(k["X"], k["Y"], 0) - o).dot(d)
+    zb = L["cap_bot"] - M.SW_TRAVEL
+    ax.add_patch(plt.Rectangle((kb - M.CAP_W / 2, zb), M.CAP_W, M.CAP_H, fill=False, ls="--", lw=0.8,
+                               ec="tab:red", label="cap at bottom-out (-%.1f)" % M.SW_TRAVEL))
+    for key, txt in [("cap_top", "cap top"), ("cap_bot", "cap skirt (rest)"), ("sw_top", "switch housing top"),
+                     ("plate_top", "plate top"), ("plate_bot", "plate bottom = standoff top"), ("pcb_top", "PCB top (Z 0)"),
+                     ("pcb_bot", "PCB bottom"), ("floor_top", "case floor top"), ("floor_bot", "case floor bottom"),
+                     ("foot_bot", "foot bottom")]:
+        z = L[key]
+        ax.axhline(z, color="0.75", lw=0.4, zorder=0)
+        ax.text(s1 + 0.5, z, "%s  %+.2f" % (txt, z), va="center", fontsize=7.5)
+    ax.set_xlim(s0, s1 + 17)
+    ax.set_ylim(L["foot_bot"] - 1.5, L["cap_top"] + 1.5)
+    ax.set_aspect("equal")
+    ax.set_xlabel("mm along the cut (0 = standoff %s axis, key %s centre at %.2f)" % (hole_ref, k["ref"], kb))
+    ax.set_ylabel("Z mm")
+    ax.legend(loc="upper center", bbox_to_anchor=(0.45, -0.13), fontsize=7.5, ncol=6, frameon=False)
+    ax.set_title("Section through key %s and standoff %s (switch, cap and part heights are placeholders)" % (k["ref"], hole_ref),
+                 fontsize=10)
+    fig.tight_layout()
+    fig.savefig(path)
+    plt.close(fig)
+    return k["ref"], hole_ref
