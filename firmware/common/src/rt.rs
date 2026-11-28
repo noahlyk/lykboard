@@ -35,6 +35,17 @@ pub enum Edge {
 impl RtConfig {
     /// Checks the settings make sense; used in a const assertion on `settings::RT`.
     pub const fn validate(&self) -> Result<(), &'static str> {
+        // Every value is bounded by the travel first, so the sums below cannot overflow or underflow on hostile
+        // input (the settings now also arrive over USB).
+        if self.actuation > TRAVEL_FULL
+            || self.release_hysteresis > TRAVEL_FULL
+            || self.rt_press_sensitivity > TRAVEL_FULL
+            || self.rt_release_sensitivity > TRAVEL_FULL
+            || self.top_deadzone > TRAVEL_FULL
+            || self.bottom_deadzone > TRAVEL_FULL
+        {
+            return Err("value beyond the full travel");
+        }
         if self.release_hysteresis == 0
             || self.rt_press_sensitivity == 0
             || self.rt_release_sensitivity == 0
@@ -103,7 +114,22 @@ impl KeyState {
 
     /// Feeds one sample; returns the edge it caused, if any.
     pub const fn update(&mut self, cfg: &RtConfig, distance: u16) -> Option<Edge> {
-        let d = cfg.scale(distance);
+        self.update_scaled(cfg, cfg.scale(distance))
+    }
+
+    /// Re-seeds the state from the current scaled depth `d` (from `RtConfig::scale`) after the settings changed,
+    /// without reporting an edge: a key still beyond the new release point stays pressed, a key not beyond the new
+    /// actuation point is up, and a rapid trigger zone starts from here.
+    pub const fn resync(&mut self, cfg: &RtConfig, d: u16) {
+        let pressed = (self.pressed && d > cfg.reset_point()) || d >= cfg.actuation;
+        self.pressed = pressed;
+        self.in_zone = pressed;
+        self.extreme = d;
+    }
+
+    /// Like `update`, with the distance already passed through `RtConfig::scale` (the engine needs the scaled depth
+    /// for SOCD too, so it scales once).
+    pub const fn update_scaled(&mut self, cfg: &RtConfig, d: u16) -> Option<Edge> {
         if !cfg.rapid_trigger {
             if !self.pressed && d >= cfg.actuation {
                 self.pressed = true;

@@ -34,15 +34,18 @@ pub mod bootkey;
 pub mod calib;
 pub mod clocks;
 pub mod crc;
+pub mod engine;
 pub mod filter;
 pub mod flash_layout;
 pub mod hid;
 pub mod keymap;
 pub mod keytable;
+pub mod profile;
 pub mod protocol;
 pub mod rt;
 pub mod scan;
 pub mod settings;
+pub mod socd;
 pub mod timing;
 
 /// USB identity. 0x1209 is pid.codes; 0x0001-0x0002 are pid.codes test PIDs (fine on one's own desk, not for

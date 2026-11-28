@@ -9,7 +9,8 @@
 //! |---------|-----------------------------|--------|---------------------------------------|
 //! | 0-2     | 0x0800_0000 .. 0x0800_C000  | 48 KB  | DFU bootloader (never written by DFU) |
 //! | 3       | 0x0800_C000 .. 0x0801_0000  | 16 KB  | calibration page (never written by DFU) |
-//! | 4-7     | 0x0801_0000 .. 0x0808_0000  | 448 KB | application                           |
+//! | 4-6     | 0x0801_0000 .. 0x0806_0000  | 320 KB | application                           |
+//! | 7       | 0x0806_0000 .. 0x0808_0000  | 128 KB | profile page (never written by DFU)   |
 //!
 //! `app/memory.x` and `bootloader/memory.x` must agree with this; a test parses both files and checks.
 
@@ -58,6 +59,12 @@ pub const CALIBRATION: Region = Region {
 };
 pub const APP: Region = Region {
     start: 0x0801_0000,
+    end: 0x0806_0000,
+};
+/// Sensitivity profiles and SOCD (`profile::ProfileSet`). Sector 7 is the last 128 KB erase unit; the app gave up
+/// its last sector for it (the app is about 35 KB of the 320 KB left). Erasing 128 KB stalls the CPU for up to about 2 s, which only happens on `SaveProfile`.
+pub const PROFILES: Region = Region {
+    start: 0x0806_0000,
     end: FLASH_BASE + FLASH_SIZE,
 };
 
@@ -116,16 +123,27 @@ pub const fn app_vectors_valid(initial_sp: u32, reset_vector: u32) -> bool {
 }
 
 const _: () = {
-    assert!(sector_aligned(&BOOTLOADER) && sector_aligned(&CALIBRATION) && sector_aligned(&APP));
+    assert!(
+        sector_aligned(&BOOTLOADER)
+            && sector_aligned(&CALIBRATION)
+            && sector_aligned(&APP)
+            && sector_aligned(&PROFILES)
+    );
     assert!(
         !BOOTLOADER.overlaps(&CALIBRATION)
             && !BOOTLOADER.overlaps(&APP)
             && !CALIBRATION.overlaps(&APP)
+            && !PROFILES.overlaps(&BOOTLOADER)
+            && !PROFILES.overlaps(&CALIBRATION)
+            && !PROFILES.overlaps(&APP)
     );
     assert!(
         BOOTLOADER.start == FLASH_BASE
             && BOOTLOADER.end == CALIBRATION.start
             && CALIBRATION.end == APP.start
+            && APP.end == PROFILES.start
+            && PROFILES.end == FLASH_BASE + FLASH_SIZE
     );
     assert!(crate::calib::PAGE_BYTES as u32 <= CALIBRATION.end - CALIBRATION.start);
+    assert!(crate::profile::PAGE_BYTES as u32 <= PROFILES.end - PROFILES.start);
 };

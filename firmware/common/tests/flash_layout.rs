@@ -65,7 +65,16 @@ fn sectors_cover_512k_without_gaps() {
 fn regions() {
     assert_eq!(BOOTLOADER.size(), 48 * 1024);
     assert_eq!(CALIBRATION.size(), 16 * 1024);
-    assert_eq!(APP.size(), 448 * 1024);
+    assert_eq!(APP.size(), 320 * 1024);
+    assert_eq!(PROFILES.size(), 128 * 1024);
+    assert_eq!(sector_of(PROFILES.start), Some(7));
+    assert_eq!(
+        sector_of(PROFILES.end - 1),
+        Some(7),
+        "profiles are exactly one sector"
+    );
+    assert!(steno_common::profile::PAGE_BYTES as u32 <= PROFILES.size());
+    assert_eq!(sector_of(APP.end - 1), Some(6));
     assert_eq!(sector_of(CALIBRATION.start), Some(3));
     assert_eq!(
         sector_of(CALIBRATION.end - 1),
@@ -111,6 +120,12 @@ fn dfu_can_never_touch_bootloader_or_calibration() {
         !dfu_write_allowed(APP.start - 1, 2),
         "straddles calibration and app"
     );
+    assert!(
+        !dfu_write_allowed(APP.end - 8, 16),
+        "straddles app and profile page"
+    );
+    assert!(!dfu_write_allowed(PROFILES.start, 16), "profile sector");
+    assert!(!dfu_write_allowed(PROFILES.end - 16, 16));
     assert!(!dfu_write_allowed(BOOTLOADER.start, 16));
     assert!(!dfu_write_allowed(CALIBRATION.start, 16));
     assert!(!dfu_write_allowed(APP.start, 0));
