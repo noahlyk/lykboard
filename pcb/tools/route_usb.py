@@ -105,8 +105,17 @@ def route(board, P, kxy, net, track, via, blocked):
         return sum(math.dist(p_, q_) for p_, q_ in zip(pts, pts[1:]))
 
     # skew: the exact length of everything still to be drawn is computed first, then the meander height solved
-    vdm = (X_VIA[0], y_dm - 0.7)
-    vdp = (X_VIA[1], y_dp + 0.7)
+    def free_via(x, y, netname):
+        """nearest free via spot to (x, y) (0.2 mm steps, up to 4 mm): clear of every other net on both layers"""
+        code = net(netname).GetNetCode()
+        for r in [0.0] + [0.2 * k for k in range(1, 21)]:
+            for ang in range(0, 360, 30) if r else (0,):
+                vx, vy = x + r * math.cos(math.radians(ang)), y + r * math.sin(math.radians(ang))
+                if not blocked(pcbnew.SHAPE_CIRCLE(P(vx, vy), int(0.35e6)), (FCU, BCU), 0.2, code):
+                    return (vx, vy)
+        raise AssertionError("no via spot for " + netname)
+    vdm = free_via(X_VIA[0], y_dm - 0.7, "USB_DM")
+    vdp = free_via(X_VIA[1], y_dp + 0.7, "USB_DP")
     dm_stub = [(X_VIA[0] + 2.0, y_dm), (X_VIA[0] + 0.7, y_dm), vdm]
     dp_stub = [(X_VIA[0] + 2.0, y_dp), (vdp[0] + 0.7, y_dp), vdp]
     dm_neck = chamfer([vdm, (vdm[0] - 0.7, p56[1]), p56], 0.5)

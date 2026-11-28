@@ -36,6 +36,8 @@ X0, Y0 = ToMM(bb.GetLeft()) - 1.0, ToMM(bb.GetTop()) - 1.0
 NX, NY = int((ToMM(bb.GetRight()) - X0 + 1.0) / CELL), int((ToMM(bb.GetBottom()) - Y0 + 1.0) / CELL)
 print("grid %d x %d x 2" % (NX, NY), flush=True)
 SKIP = {"GND", "+3V3A", ""}
+DEAD = set()                                                     # uuids of tracks ripped up (deleted from the board only at the end)
+PADS = [p for f in board.GetFootprints() for p in f.Pads()]      # cached: after board.Remove() pcbnew hands back untyped footprints
 
 
 def cx(x):
@@ -92,12 +94,23 @@ def mask_rect(xmin, ymin, xmax, ymax, g):
 
 owner = {l: np.zeros((NY, NX), np.int32) for l in LAYERS}      # 0 free, -1 blocked, k > 0 net code k (copper or its halo)
 copper = {l: np.zeros((NY, NX), np.int32) for l in LAYERS}     # net code of actual copper (0 none)
+ripown = {l: np.zeros((NY, NX), np.int32) for l in LAYERS}     # net code of REMOVABLE (unlocked track / via) copper + halo, -2 = several
 
 
-def put(layer, m, code, actual):
+def put(layer, m, code, actual, rip=False):
     if m is None:
         return
     (i0, i1, j0, j1), mk = m
+    if rip:                                                    # removable copper: its own raster, not an obstacle for rip-up mode
+        ro = ripown[layer][i0:i1, j0:j1]
+        if actual:
+            copper[layer][i0:i1, j0:j1][mk] = code
+            ro[mk] = code
+            return
+        free = mk & (ro == 0)
+        ro[free] = code
+        ro[mk & (ro != 0) & (ro != code) & ~free] = -2
+        return
     o = owner[layer][i0:i1, j0:j1]
     if actual:
         copper[layer][i0:i1, j0:j1][mk] = code
@@ -128,25 +141,29 @@ def add_item_pad(p, grow):
 
 def add_item_track(t, grow):
     code = t.GetNetCode()
+    rip = (not t.IsLocked()) and code > 0 and t.GetNetname() not in SKIP
     if t.Type() == pcbnew.PCB_VIA_T:
         x, y = pos(t.GetPosition())
         for l in LAYERS:
-            put(l, mask_circle(x, y, ToMM(t.GetWidth(pcbnew.F_Cu)) / 2 + (HALO if grow else 0.0)), code, not grow)
+            put(l, mask_circle(x, y, ToMM(t.GetWidth(pcbnew.F_Cu)) / 2 + (HALO if grow else 0.0)), code, not grow, rip)
         return
     (x1, y1), (x2, y2) = pos(t.GetStart()), pos(t.GetEnd())
-    put(t.GetLayer(), mask_seg(x1, y1, x2, y2, ToMM(t.GetWidth()) / 2 + (HALO if grow else 0.0)), code, not grow)
+    put(t.GetLayer(), mask_seg(x1, y1, x2, y2, ToMM(t.GetWidth()) / 2 + (HALO if grow else 0.0)), code, not grow, rip)
+
+
+def live_tracks():
+    return [t for t in board.GetTracks() if t.m_Uuid.AsString() not in DEAD]
 
 
 def build_raster():
     for l in LAYERS:
         owner[l][:] = 0
         copper[l][:] = 0
-    items = [(p, True) for f in board.GetFootprints() for p in f.Pads()]
+        ripown[l][:] = 0
     for grow in (True, False):                     # halos first, actual copper last (copper always wins)
-        for f in board.GetFootprints():
-            for p in f.Pads():
-                add_item_pad(p, grow)
-        for t in board.GetTracks():
+        for p in PADS:
+            add_item_pad(p, grow)
+        for t in live_tracks():
             add_item_track(t, grow)
     # outside the board / the edge band
     ol = pcbnew.SHAPE_POLY_SET()
@@ -175,8 +192,8 @@ INNER = build_raster()
 
 # ---------------------------------------------------------------- islands
 def net_items(code):
-    its = [p for f in board.GetFootprints() for p in f.Pads() if p.GetNetCode() == code]
-    its += [t for t in board.GetTracks() if t.GetNetCode() == code]
+    its = [p for p in PADS if p.GetNetCode() == code]
+    its += [t for t in live_tracks() if t.GetNetCode() == code]
     return its
 
 
@@ -231,22 +248,35 @@ def island_cells(group, code):
 
 
 # ---------------------------------------------------------------- A*
-def route(code, src, dst, margin_mm=20.0):
-    """src, dst: per-layer boolean rasters.  returns [(layer index, iy, ix)] or None"""
+RIP_COST = 18.0                              # in cells: crossing one cell of another net's removable copper (rip-up mode)
+
+
+def route(code, src, dst, margin_mm=20.0, rip=False):
+    """src, dst: per-layer boolean rasters.  returns [(layer index, iy, ix)] or None; in rip mode the path may cross the
+    removable copper of other nets (cost RIP_COST per cell) and returns (path, set of net codes crossed)"""
     # window: the two islands' bounding box plus a margin (grown on a retry); everything outside is closed
     allm = src[0] | src[1] | dst[0] | dst[1]
     wy, wx = np.nonzero(allm)
     mg = int(round(margin_mm / CELL))
     wy0, wy1, wx0, wx1 = max(wy.min() - mg, 0), min(wy.max() + mg, NY), max(wx.min() - mg, 0), min(wx.max() + mg, NX)
-    ok = []
+    ok, strict, extra = [], [], []
     for l in LAYERS:
+        base = (owner[l] == code) | (owner[l] == 0)
+        clean = base & ((ripown[l] == 0) | (ripown[l] == code))      # free of everybody else's copper
         o = np.zeros((NY, NX), bool)
-        o[wy0:wy1, wx0:wx1] = ((owner[l] == code) | (owner[l] == 0))[wy0:wy1, wx0:wx1]
-        ok.append(o)
+        st = np.zeros((NY, NX), bool)
+        st[wy0:wy1, wx0:wx1] = clean[wy0:wy1, wx0:wx1]
+        if rip:
+            o[wy0:wy1, wx0:wx1] = (base & (ripown[l] != -2))[wy0:wy1, wx0:wx1]
+            ex = np.where((ripown[l] > 0) & (ripown[l] != code), RIP_COST, 0.0).astype(np.float32)
+        else:
+            o = st
+            ex = None
+        ok.append(o); strict.append(st); extra.append(ex)
     tgt = [dst[0], dst[1]]
     tys, txs = np.nonzero(tgt[0] | tgt[1])
     if len(tys) == 0:
-        return None
+        return (None, set()) if rip else None
     step = max(1, len(tys) // 40)
     samples = list(zip(tys[::step], txs[::step]))
 
@@ -259,7 +289,7 @@ def route(code, src, dst, margin_mm=20.0):
         for lk in range(2):
             for dy, dx in disc:
                 yy, xx = iy + dy, ix + dx
-                if not (0 <= yy < NY and 0 <= xx < NX) or not ok[lk][yy, xx]:
+                if not (0 <= yy < NY and 0 <= xx < NX) or not strict[lk][yy, xx]:
                     return False
         return True
     heap, best, prev = [], {}, {}
@@ -278,17 +308,22 @@ def route(code, src, dst, margin_mm=20.0):
             path = [(lk, iy, ix)]
             while path[-1] in prev:
                 path.append(prev[path[-1]])
-            return path[::-1]
+            path = path[::-1]
+            if rip:
+                crossed = {int(ripown[LAYERS[l_]][y_, x_]) for l_, y_, x_ in path
+                           if ripown[LAYERS[l_]][y_, x_] > 0 and ripown[LAYERS[l_]][y_, x_] != code}
+                return path, crossed
+            return path
         n += 1
-        if n > 1_500_000:
-            return None
+        if n > 500_000:
+            return (None, set()) if rip else None
         for dy, dx, c in nb:
             yy, xx = iy + dy, ix + dx
             if not (0 <= yy < NY and 0 <= xx < NX) or not ok[lk][yy, xx]:
                 continue
             if dy and dx and not (ok[lk][iy, xx] and ok[lk][yy, ix]):
                 continue                           # no diagonal squeeze between two blocked cells
-            ng = g + c
+            ng = g + c + (float(extra[lk][yy, xx]) if rip else 0.0)
             k = (lk, yy, xx)
             if ng < best.get(k, 1e18):
                 best[k] = ng; prev[k] = (lk, iy, ix)
@@ -300,7 +335,7 @@ def route(code, src, dst, margin_mm=20.0):
             if ng < best.get(k, 1e18) and via_ok(iy, ix):
                 best[k] = ng; prev[k] = (lk, iy, ix)
                 heapq.heappush(heap, (ng + h(iy, ix), ng, o, iy, ix))
-    return None
+    return (None, set()) if rip else None
 
 
 def draw(code, path):
@@ -340,6 +375,76 @@ def draw(code, path):
 
 
 # ---------------------------------------------------------------- main
+def centre(c):
+    ys, xs = np.nonzero(c[0] | c[1])
+    return (ys.mean(), xs.mean()) if len(ys) else (0, 0)
+
+
+def connect(code, limit=12):
+    """join every island of the net, nearest pair first (maze router); True when one island is left"""
+    n_it = 0
+    while True:
+        gs = islands(code)
+        if len(gs) <= 1:
+            return True
+        n_it += 1
+        if n_it > limit:
+            return False
+        cells = [island_cells(g, code) for g in gs]
+        cs = [centre(c) for c in cells]
+        pairs = sorted(((math.dist(cs[i], cs[j]), i, j) for i in range(len(gs)) for j in range(i)))
+        done = False
+        for _, i, j in pairs[:3]:
+            path = route(code, cells[i], cells[j]) or route(code, cells[i], cells[j], 40.0)
+            if path and len(path) < 2:
+                continue                                     # touching in the raster but not electrically: next pair
+            if path:
+                draw(code, path)
+                done = True
+                break
+        if not done:
+            return False
+
+
+def ids():
+    return {t.m_Uuid.AsString() for t in live_tracks()}
+
+
+def try_ripup(name, code):
+    """find the cheapest path for the net through other nets' removable copper, rip those nets up, route this net first,
+    then re-route the ripped nets; on any failure restore everything.  Returns True on success."""
+    gs = islands(code)
+    if len(gs) <= 1:
+        return True
+    cells = [island_cells(g, code) for g in gs]
+    cs = [centre(c) for c in cells]
+    pairs = sorted(((math.dist(cs[i], cs[j]), i, j) for i in range(len(gs)) for j in range(i)))
+    for _, i, j in pairs[:3]:
+        path, crossed = route(code, cells[i], cells[j], 40.0, rip=True)
+        if not path or not crossed or len(crossed) > 8:
+            continue
+        names = {c: board.FindNet(c).GetNetname() for c in crossed}
+        print("    rip-up %s: crossing %s" % (name, sorted(names.values())), flush=True)
+        before = ids()
+        killed = set()
+        for t in live_tracks():
+            if t.GetNetCode() in crossed and not t.IsLocked():
+                killed.add(t.m_Uuid.AsString())
+        DEAD.update(killed)
+        build_raster()
+        ok = connect(code)
+        for c in sorted(crossed):
+            ok = ok and connect(c)
+        if ok:
+            print("    rip-up %s: ok" % name, flush=True)
+            return True
+        DEAD.difference_update(killed)                       # revert: bring the ripped copper back, drop the new copper
+        DEAD.update(ids() - before)
+        build_raster()
+        print("    rip-up %s: reverted" % name, flush=True)
+    return False
+
+
 conn = board.GetConnectivity()
 conn.RecalculateRatsnest()
 want = [n for n in a.nets.split(",") if n] or None
@@ -359,28 +464,17 @@ for n_, code in codes.items():
 print("nets with more than one island:", [(n, k) for n, _, k in todo], flush=True)
 failed = []
 for n_, code, _ in sorted(todo, key=lambda t: t[2]):
-    while True:
-        gs = islands(code)
-        if len(gs) <= 1:
-            break
-        cells = [island_cells(g, code) for g in gs]
-        # nearest pair of islands (by sampled centres)
-        def centre(c):
-            ys, xs = np.nonzero(c[0] | c[1])
-            return (ys.mean(), xs.mean()) if len(ys) else (0, 0)
-        cs = [centre(c) for c in cells]
-        pairs = sorted(((math.dist(cs[i], cs[j]), i, j) for i in range(len(gs)) for j in range(i)))
-        done = False
-        for _, i, j in pairs[:6]:
-            path = route(code, cells[i], cells[j]) or route(code, cells[i], cells[j], 70.0)
-            if path:
-                draw(code, path)
-                print("  %-12s connected islands (%d cells)" % (n_, len(path)), flush=True)
-                done = True
-                break
-        if not done:
-            print("  %-12s FAILED: %d islands left" % (n_, len(gs)), flush=True)
+    if connect(code):
+        print("  %-12s connected" % n_, flush=True)
+    else:
+        print("  %-12s not closed by the maze router: trying rip-up" % n_, flush=True)
+        if try_ripup(n_, code):
+            print("  %-12s connected (rip-up)" % n_, flush=True)
+        else:
+            print("  %-12s FAILED" % n_, flush=True)
             failed.append(n_)
-            break
+for t in list(board.GetTracks()):                              # now delete the ripped-up tracks for real
+    if t.m_Uuid.AsString() in DEAD:
+        board.Remove(t)
 board.Save(a.out)
 print("saved", a.out, "| failed nets:", failed or "none")

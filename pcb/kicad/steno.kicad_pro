@@ -7,7 +7,10 @@
     "design_settings": {
       "rules": {
         "min_clearance": 0.127,
-        "min_track_width": 0.127
+        "min_track_width": 0.127,
+        "min_through_hole_diameter": 0.2,
+        "min_hole_clearance": 0.2,
+        "min_via_annular_width": 0.1
       }
     }
   },

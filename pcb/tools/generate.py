@@ -178,12 +178,11 @@ STANDOFF_DRILL = 2.2             # M2 clearance hole.  The web between key openi
 # k * PITCH), pocket / thumb holes checked against tools/check_standoffs.py --suggest; check_standoffs.py
 # re-verifies the list (web, parts, edge, nearest-neighbour spacing <= 50 mm, key reach <= 36 mm) on the
 # generated board and plate.py cross-checks it against the plate.
-STANDOFFS = [(58.000, 9.500), (115.500, 9.500), (154.500, 9.500), (231.500, 9.500),
-             (9.500, 19.500), (202.500, 19.500), (38.500, 48.000), (77.000, 48.000),
-             (96.500, 48.000), (135.000, 48.000), (231.500, 48.000), (183.500, 58.000),
-             (231.500, 70.500), (9.500, 77.000), (77.000, 87.000), (135.000, 87.000),
-             (9.500, 96.500), (48.000, 96.500), (183.500, 96.500), (241.000, 96.500),
-             (112.500, 119.000)]   # beside the outer thumbs T1 / T4: placed by tools/place_standoffs.py
+STANDOFFS = [(38.500, 9.500), (115.500, 9.500), (154.500, 9.500), (231.500, 9.500),
+             (9.500, 19.500), (87.000, 38.500), (19.500, 48.000), (135.000, 48.000),
+             (212.000, 48.000), (231.500, 48.000), (183.500, 58.000), (115.500, 67.500),
+             (48.000, 77.000), (154.500, 87.000), (212.000, 87.000), (9.500, 96.500),
+             (183.500, 96.500), (241.000, 96.500), (95.000, 112.000), (137.000, 113.500)]   # beside the outer thumbs T1 / T4: placed by tools/place_standoffs.py
 
 # --- MCU: ST STM32F723VET6 (LQFP100 14 x 14 mm, 0.5 mm), chosen for Rust firmware (embassy-stm32
 # supports the F723 and its on-chip USB HS PHY; ../firmware/rust-feasibility.md).  The OTG_HS core
@@ -1741,7 +1740,10 @@ with open(os.path.join(OUT, "sym-lib-table"), "w") as f:
 
 pro = {
     "meta": {"filename": "steno.kicad_pro", "version": 3},
-    "board": {"design_settings": {"rules": {"min_clearance": 0.127, "min_track_width": 0.127}}},
+    "board": {"design_settings": {"rules": {"min_clearance": 0.127, "min_track_width": 0.127,
+                                                    "min_through_hole_diameter": 0.2,      # fan-out vias 0.5 / 0.25 mm (JLC 4-layer minimum drill is smaller)
+                                                    "min_hole_clearance": 0.2,             # NPTH / drill to copper; CONFIRM against the fab capability page before ordering
+                                                    "min_via_annular_width": 0.1}}},
     "net_settings": {
         "classes": [
             {"name": "Default", "clearance": 0.127, "track_width": 0.2, "via_diameter": 0.6,
