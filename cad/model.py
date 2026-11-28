@@ -1,7 +1,7 @@
 """steno-board parametric CAD: PCB, plate, switches, caps, standoffs, screws, case.
 
 Geometry of the PCB and the plate comes from the KiCad files (pcb/kicad/*.kicad_pcb, through
-extract.py and kicad-cli); everything else is built here from the PARAMETERS block below.
+extract.py and kicad-cli, plus pcb/kicad/plate-outline.json for the case); everything else is built here from the PARAMETERS block below.
 
 Coordinates: millimetres.  X right, Y towards the BACK of the keyboard (USB-C side), Z up.
 Origin: front-left corner of the PCB bounding box, Z = 0 on the PCB TOP face (switch side).
@@ -13,8 +13,8 @@ samples arrive and re-run `make cad`.
 """
 import json, math, os
 
-from build123d import (Align, Axis, Box, Cylinder, Face, Kind, Location,
-                       RectangleRounded, RegularPolygon, Vector, extrude, fillet, import_step, offset)
+from build123d import (Align, Axis, Box, Cylinder, Edge, Face, Kind, Location, Plane,
+                       RectangleRounded, RegularPolygon, Vector, Wire, extrude, fillet, import_step, offset)
 
 # =====================================================================================
 # PARAMETERS  (mm, degrees)
@@ -23,22 +23,29 @@ from build123d import (Align, Axis, Box, Cylinder, Face, Kind, Location,
 PCB_T = 1.2                       # PCB thickness (pcb/kicad/steno.kicad_pcb stackup)
 PLATE_T = 1.2                     # top plate thickness, black FR4 (pcb/kicad/plate.kicad_pcb)
 
-# --- switch: Gateron Low Profile Magnetic Jade.  ALL UNVERIFIED (KS-33 stand-ins) ---
-# Ergonaut lists the mechanical KS-33 at 12.2 mm total; the split below is a guess that adds up to it.
-SW_TOP_W = 15.0                   # UNVERIFIED top housing, square, sits on the plate top
+# --- switch: Gateron Low Profile Magnetic Jade, KS-33CF10B030NW-D272 ---
+# Values marked [SPEC] are from the Gateron spec sheet KS-33CF10B030NW-D272 v2 (2024-08-08), page 7 drawing, as
+# summarised in docs/research-hardware-gates.md section 1.  Values marked UNVERIFIED are not on the drawing
+# (corner radii, stem well, the stem height above the housing was scaled off the drawing: +-0.2).
+SW_TOP_W = 14.60                  # [SPEC] top housing, square, sits on the plate top
 SW_TOP_R = 0.8                    # UNVERIFIED corner radius of the top housing
-SW_ABOVE_PLATE = 3.0              # UNVERIFIED top housing height above the plate top face
-SW_BOTTOM_W = 13.8                # UNVERIFIED bottom housing that passes the 14.0 mm plate cut-out
+SW_ABOVE_PLATE = 3.35             # [SPEC] housing top to the shoulder (= plate top face)
+SW_BOTTOM_W = 13.95               # [SPEC] lower body 14.00 +-0.05 (the low tolerance is modelled) in the 14.00 plate window
 SW_BOTTOM_R = 0.6                 # UNVERIFIED corner radius (the plate cut-out has 0.5 mm corner reliefs)
-SW_BELOW_PLATE_TOP = 3.0          # UNVERIFIED bottom housing from the plate TOP face down to its foot on the PCB
-SW_PEG_D = 1.5                    # UNVERIFIED locating pegs (the PCB footprint has two 1.6 mm NPTH at +-5 mm)
-SW_PEG_LEN = 2.6                  # UNVERIFIED peg length below the housing foot
-SW_STEM_ARM_L = 4.0               # MX cross stem (KS-33 takes MX-stem caps), arm length
-SW_STEM_ARM_W = 1.17              # MX cross stem arm width
-SW_CAP_SEAT = 3.6                 # UNVERIFIED cap skirt height above the top housing at rest
-SW_TRAVEL = 3.5                   # total travel, Gateron LP Jade product page (research.md)
+SW_SHOULDER_TO_CASE = 2.50        # [SPEC] shoulder to bottom of the lower case +-0.05 = plate top to PCB top (case rests on the PCB)
+SW_BELOW_PLATE_TOP = SW_SHOULDER_TO_CASE          # plate top face (= shoulder) down to the case bottom, which rests on the PCB top
+SW_PEG_D = 1.70                   # [SPEC] two locating pegs, dia 1.70 +-0.05
+SW_PEG_X = 5.075                  # [SPEC] at x = +-5.075 from the switch centre, y = 0
+SW_PEG_LEN = 3.00                 # [SPEC] pegs below the case bottom
+SW_POST_D = 5.0                   # [SPEC] centre post dia 5.00 (through the 5.20 PCB hole)
+SW_POST_BELOW_SHOULDER = 6.20     # [SPEC] post end below the shoulder +-0.05
+SW_STEM_ARM_L = 4.0               # [SPEC] MX cross stem, 4.00 long
+SW_STEM_ARM_W = 1.10              # [SPEC] cross arm 1.10 (the other arm is 1.28)
+SW_STEM_ARM_W2 = 1.28             # [SPEC]
+SW_CAP_SEAT = 3.6                 # stem top above the housing at rest: scaled off the drawing (+-0.2), also the cap skirt gap
+SW_TRAVEL = 3.5                   # total travel, Gateron LP Jade product page / spec
 SW_STEM_INSERT = 2.5              # UNVERIFIED stem length inside the cap socket
-SW_STEM_WELL = 5.0                # UNVERIFIED square opening in the housing the stem slides into (depth = travel + 0.2)
+SW_STEM_WELL = 5.7                # UNVERIFIED square opening in the housing the stem collar (dia 5.70 [SPEC]) slides in (depth = travel + 0.2)
 
 # --- keycap: SP Keyboards F5 flat, 1u (docs/keycaps.md) ---
 CAP_W = 18.29                     # 0.720 in square (SP Keyboards listing)
@@ -51,24 +58,34 @@ CAP_STEM_OD = 5.5                 # MX-style socket cylinder (F5 stem is flush w
 CAP_CROSS_L, CAP_CROSS_W = 4.1, 1.31   # MX socket cross
 MIN_CAP_GAP = 0.99                # check: neighbouring caps at least this far apart (design gap 1.0)
 
-# --- standoffs and screws (16 positions = the M2 holes in PCB and plate) ---
-# STANDOFF_HEIGHT = distance from the PCB TOP face to the plate UNDERSIDE.  It MUST equal
-# SW_BELOW_PLATE_TOP - PLATE_T of the real switch (the switch foot rests on the PCB while its top
-# housing sits on the plate).  Measure the Jade and set both; check.py fails if they disagree.
-STANDOFF_HEIGHT = SW_BELOW_PLATE_TOP - PLATE_T     # 1.8 with the placeholders
-STANDOFF_AF = 3.5                 # M2 hex standoff, across flats
+# --- standoffs and screws (one post per M2 hole in the PCB and the plate) ---
+# Each post, from the case floor up:  LOWER standoff (M2 female-female hex, floor to PCB bottom, 4.0 mm stock size)
+# -> PCB -> UPPER spacer (PCB top to plate underside) -> plate.  One M2 screw from the plate top goes through the
+# plate, the spacer and the PCB hole into the lower standoff; one M2 screw from under the case floor goes into the
+# same lower standoff from below.  The case floor therefore never touches the PCB: the posts carry everything.
+# STANDOFF_HEIGHT = distance from the PCB TOP face to the plate UNDERSIDE (the upper spacer).  It MUST equal
+# SW_BELOW_PLATE_TOP - PLATE_T of the real switch (the switch case rests on the PCB while its shoulder
+# sits on the plate).  check.py fails if they disagree.  Spec ambiguity: README.
+STANDOFF_HEIGHT = SW_BELOW_PLATE_TOP - PLATE_T     # 1.30 = 2.50 (shoulder to case bottom) - 1.20 plate (upper spacer; M2 washers 0.3 adjust)
+STANDOFF_LOW_H = 4.0              # lower standoff, stock M2 F-F hex length; floor top to PCB bottom (see BOTTOM_CLEARANCE_MIN)
+STANDOFF_AF = 3.5                 # M2 hex standoff / spacer, across flats
 STANDOFF_BORE = 1.6               # M2 thread minor diameter (the screw overlap here is the intended thread fit)
+SPACER_BORE = 2.2                 # plain spacer bore (screw passes freely, same as the PCB / plate holes)
 SCREW_D = 2.0                     # M2
 SCREW_HEAD_D = 3.5                # ISO 7380 M2 low button head: dk 3.5
 SCREW_HEAD_K = 1.1                # ISO 7380 M2: k 1.1
-SCREW_TIP_GAP = 0.2               # gap left between the two screw tips inside the standoff
-TOP_SCREW_L = None                # None = computed: plate + half the standoff thread
-BOTTOM_SCREW_L = None             # None = computed: counterbore -> floor -> gap -> PCB -> half the thread
+SCREW_TIP_GAP = 0.2               # minimum gap left between the two screw tips inside the lower standoff
+ENGAGE_MIN = 1.2                  # minimum thread engagement per screw (3 threads at 0.4 pitch); loads here are tiny
+TOP_SCREW_L = None                # None = longest stock length that leaves SCREW_TIP_GAP above the bottom screw
+BOTTOM_SCREW_L = None             # None = shortest stock length with ENGAGE_MIN thread past the floor
 M2_STANDARD_L = [2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16]
 
 # --- bottom-side part heights (max body height below the PCB), by footprint name ---
-# Datasheet maxima where known; the courtyard polygon is used as the plan-view envelope.
+# Datasheet maxima where known; the courtyard polygon is used as the plan-view envelope.  No KiCad 3D models
+# are installed on this machine (/usr/share/kicad/3dmodels is missing), so these are the packages' JEDEC /
+# datasheet maxima, not measurements of the models.
 PART_HEIGHT = {
+    "USB_C_Receptacle": 3.31,               # fallback for any "USB_C_Receptacle*" footprint (J1); GCT USB4105 3.31 / USB4216 3.16 per docs/research-hardware-gates.md
     "USB_C_Receptacle_GCT_USB4085": 3.31,   # UNVERIFIED (8.94 x 3.26 mm USB-C shell + seat); GCT drawing not read
     "SOT-223-3_TabPin2": 1.8, "SOIC-16_3.9x9.9mm_P1.27mm": 1.75, "LQFP-100_14x14mm_P0.5mm_HandSolder": 1.6,
     "SOT-23-6": 1.45, "SOT-23": 1.2, "C_0805_2012Metric": 1.45, "R_0805_2012Metric": 0.7,
@@ -78,32 +95,36 @@ PART_HEIGHT = {
     "TestPoint_Pad_D1.0mm": 0.1, "TestPoint_OnTrace": 0.1, "PadPair_P2.54mm": 0.1,
 }
 DNP_NOTE = "J2 (1x5 1.27 mm SWD header) is DNP: pads only; a fitted header would need about 4 mm under the PCB"
+COURTYARD_EXCESS = 0.25           # KiCad courtyard = part + pads + this keep-out margin (IPC nominal, UNVERIFIED per footprint);
+                                  # the plan-view envelope of a bottom part is its courtyard shrunk by this
+BOTTOM_CLEARANCE_MIN = 0.5        # check: air between the tallest bottom-side part and the floor (STANDOFF_LOW_H - tallest)
 
-# --- case: black printed tray, a filleted rectangle round the board ---
-CASE_MARGIN = 0.5                 # clearance from the PCB (and plate) outline to the inner wall
-CASE_WALL = 3.0                   # wall thickness
-CASE_CORNER_R = 6.0               # plan-view outer corner fillet
-CASE_BOTTOM_EDGE_R = 1.5          # outer bottom edge rounding
-CASE_TOP_EDGE_R = 0.8             # outer top edge rounding
-CASE_FLOOR_T = 2.0                # floor thickness
-BOTTOM_CLEARANCE = 1.0            # air between the tallest bottom-side part and the floor
-FLOOR_GAP = None                  # PCB bottom -> floor top; None = tallest bottom part + BOTTOM_CLEARANCE, rounded up to 0.1
-BOSS_OD = 6.0                     # screw boss diameter (lower part)
-BOSS_PART_GAP = 0.3               # plan-view gap from a boss neck to any bottom part courtyard / switch peg
-BOSS_NECK_MIN_WALL = 0.4          # check: neck wall left round the hole
-BOSS_HOLE = 2.4                   # M2 clearance hole through boss and floor (printed)
-CBORE_D = 4.2                     # counterbore for the bottom screw head (from below)
-CBORE_DEPTH = SCREW_HEAD_K + 0.2  # head sits 0.2 mm inside the floor
-USB_CUTOUT_W = 12.5               # back-wall opening for the cable plug overmould (USB-C overmoulds are ~12.4 x 6.5)
-USB_CUTOUT_H = 7.0
-USB_CUTOUT_R = 3.0
-SPLIT_X_OFFSET = -16.0            # split plane = board centre + this.  0 cuts the USB-C opening and the bosses at
-                                  # x 126.4 (H4/H13) in half; -16 puts the joint at CAD X 112.4, clear of both
+# --- case: a TRAY (floor + walls).  The top plate is the top surface: it sits on the wall tops, outer edge flush ---
+# Outer outline = pcb/kicad/plate-outline.json (the PCB outline grown by CASE_GAP + CASE_WALL, true arcs); the plate
+# has the same outline, so plate edge and wall outer face are one flush surface (no lip, no seam to align).
+CASE_GAP = 0.3                    # clearance PCB outline -> inner wall face (asserted against plate-outline.json)
+CASE_WALL = 2.0                   # wall thickness (user: as thin as is still reasonable; 5 perimeters at 0.4 mm)
+CASE_FLOOR_T = 1.6                # floor: 8 layers at 0.2 / 4 perimeters; carried every ~40 mm by the 20 posts, the
+                                  # 1.2 mm PCB above is the stiff part.  M2 bottom screw bears on it
+CASE_BOTTOM_EDGE_R = 1.0          # outer bottom edge rounding (the top edge stays sharp: flush with the plate)
+TAPE_T = 0.15                     # double-sided film tape between wall top and plate underside (edge fixing); wall top
+                                  # sits TAPE_T below the plate.  0 = no tape.  UNVERIFIED product, thickness is the knob
+TAPE_INSET = 0.3                  # tape strip kept this far from both wall faces (no ooze at the flush edge)
+BOSS_HOLE = 2.4                   # M2 clearance hole through the case floor (printed)
+USB_CLEARANCE = 0.5               # cutout clearance round the receptacle shell on every side
+USB_CUTOUT_W = None               # None = receptacle width + 2 * USB_CLEARANCE (from the KiCad fab outline); a number overrides
+USB_CUTOUT_H = None               # None = receptacle height (PART_HEIGHT) + 2 * USB_CLEARANCE
+USB_CUTOUT_R = 1.2                # cutout corner radius: with USB_CLEARANCE 0.5 it still clears a SHARP-cornered shell box by 0.2 mm (check.py)
+USB_CHAMFER = 0.8                 # 45 degree lead-in chamfer on the outside of the cutout (helps a plug overmould find it)
+SPLIT_X_OFFSET = None             # None = chosen by the build: closest to the board centre where the lap joint clears
+                                  # every post and the USB cutout (model.choose_split); a number = fixed offset
 SPLIT_LAP = 8.0                   # lap joint length: floor lower half and wall outer half of the left part reach under/over the right
 SPLIT_FIT_GAP = 0.15              # print clearance in the lap joint
+SPLIT_POST_CLEAR = 3.0            # lap zone stays this far from a post centre (hex corner radius is 2.02) and ...
+SPLIT_USB_CLEAR = 2.0             # ... this far from the USB opening
 FOOT_D = 10.0                     # UNVERIFIED rubber bumpers (3M Bumpon-like), diameter
-FOOT_H = 2.0                      # UNVERIFIED height
-FOOT_INSET = 14.0                 # foot centre from the outer case edges
+FOOT_H = 2.0                      # UNVERIFIED height (must clear the bottom screw heads, SCREW_HEAD_K)
+FOOT_MIN_EDGE = 3.0               # foot stays this far inside the outer outline
 # =====================================================================================
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -113,7 +134,15 @@ OUT = os.path.join(HERE, "out")
 COLORS = {"pcb": (0.08, 0.10, 0.09), "plate": (0.12, 0.12, 0.13), "case": (0.22, 0.22, 0.23),
           "switch": (0.30, 0.62, 0.45), "stem": (0.30, 0.62, 0.45), "cap": (0.16, 0.16, 0.17),
           "standoff": (0.78, 0.68, 0.36), "screw": (0.70, 0.70, 0.72), "part": (0.55, 0.50, 0.42),
-          "usb": (0.80, 0.80, 0.82), "foot": (0.35, 0.30, 0.30)}
+          "usb": (0.80, 0.80, 0.82), "foot": (0.35, 0.30, 0.30), "spacer": (0.70, 0.62, 0.32),
+          "tape": (0.85, 0.85, 0.30)}
+
+
+def part_height(fp):
+    h = PART_HEIGHT.get(fp)
+    if h is None and fp.startswith("USB_C_Receptacle"):
+        h = PART_HEIGHT["USB_C_Receptacle"]
+    return h
 
 
 def std_len(L, down=True):
@@ -153,29 +182,37 @@ class Model:
         L["cap_bot"] = L["sw_top"] + SW_CAP_SEAT
         L["cap_top"] = L["cap_bot"] + CAP_H
         self.tallest = self._tallest_bottom()
-        gap = FLOOR_GAP if FLOOR_GAP is not None else math.ceil((self.tallest[1] + BOTTOM_CLEARANCE) * 10 - 1e-6) / 10
-        self.floor_gap = gap
-        L["floor_top"] = L["pcb_bot"] - gap
+        self.floor_gap = STANDOFF_LOW_H                      # PCB bottom -> floor top = the lower standoff
+        L["floor_top"] = L["pcb_bot"] - STANDOFF_LOW_H
         L["floor_bot"] = L["floor_top"] - CASE_FLOOR_T
-        L["wall_top"] = L["plate_bot"]
+        L["wall_top"] = L["plate_bot"] - TAPE_T
         L["foot_bot"] = L["floor_bot"] - FOOT_H
-        L["cbore_top"] = L["floor_bot"] + CBORE_DEPTH
         self.L = L
-        thread = SH - SCREW_TIP_GAP
-        self.top_screw_l = TOP_SCREW_L if TOP_SCREW_L is not None else PLATE_T + thread / 2
+        # screws: the bottom one is as short as possible (ENGAGE_MIN past the floor), the top one as long as the
+        # shared lower standoff allows
+        e_bot_min = ENGAGE_MIN
         self.bot_screw_l = BOTTOM_SCREW_L if BOTTOM_SCREW_L is not None else \
-            (L["pcb_top"] - L["cbore_top"]) + thread / 2
+            std_len(CASE_FLOOR_T + e_bot_min, down=False)
+        e_bot = self.bot_screw_l - CASE_FLOOR_T
+        top_free = L["plate_bot"] - L["pcb_bot"] + PLATE_T                          # plate + spacer + PCB above the standoff
+        self.top_screw_l = TOP_SCREW_L if TOP_SCREW_L is not None else \
+            std_len(top_free + (STANDOFF_LOW_H - e_bot - SCREW_TIP_GAP))
+        self.top_stack = top_free
 
     def _tallest_bottom(self):
-        best = ("switch pegs", SW_PEG_LEN - (STANDOFF_HEIGHT + PLATE_T - SW_BELOW_PLATE_TOP) - PCB_T)
+        peg_h = SW_PEG_LEN - PCB_T
+        post_h = SW_POST_BELOW_SHOULDER - (SW_BELOW_PLATE_TOP + PCB_T)
+        best = ("switch post", post_h)
         self.unknown_heights = set()
+        self.bottom_heights = {"switch post": post_h, "switch pegs": peg_h}
         for p in self.data["board"]["parts"]:
             if p["side"] != "B" or p["dnp"]:
                 continue
-            h = PART_HEIGHT.get(p["fp"])
+            h = part_height(p["fp"])
             if h is None:
                 self.unknown_heights.add(p["fp"])
                 h = 2.0
+            self.bottom_heights[p["fp"]] = h
             if h > best[1]:
                 best = (p["ref"] + " " + p["fp"], h)
         return best
@@ -206,7 +243,7 @@ class Model:
         bot = fillet(bot.edges().filter_by(Axis.Z), SW_BOTTOM_R).moved(Location((0, 0, L["sw_foot"])))
         stem_h = SW_CAP_SEAT + SW_STEM_INSERT
         stem = (Box(SW_STEM_ARM_L, SW_STEM_ARM_W, stem_h, align=(Align.CENTER, Align.CENTER, Align.MIN)) +
-                Box(SW_STEM_ARM_W, SW_STEM_ARM_L, stem_h, align=(Align.CENTER, Align.CENTER, Align.MIN)))
+                Box(SW_STEM_ARM_W2, SW_STEM_ARM_L, stem_h, align=(Align.CENTER, Align.CENTER, Align.MIN)))
         stem = stem.moved(Location((0, 0, L["sw_top"])))
         self.stem = stem
         well = Box(SW_STEM_WELL, SW_STEM_WELL, SW_TRAVEL + 0.2, align=(Align.CENTER, Align.CENTER, Align.MAX)).moved(
@@ -215,6 +252,8 @@ class Model:
         for (px, py) in peg_local:
             s += Cylinder(SW_PEG_D / 2, SW_PEG_LEN, align=(Align.CENTER, Align.CENTER, Align.MAX)).moved(
                 Location((px, py, L["sw_foot"])))
+        post_len = SW_POST_BELOW_SHOULDER - SW_BELOW_PLATE_TOP          # below the case bottom (3.70)
+        s += Cylinder(SW_POST_D / 2, post_len, align=(Align.CENTER, Align.CENTER, Align.MAX)).moved(Location((0, 0, L["sw_foot"])))
         return s
 
     def cap_shape(self):
@@ -242,9 +281,9 @@ class Model:
             s = s.rotate(Axis.X, 180)
         return s
 
-    def standoff_shape(self, rot):
-        h = extrude(RegularPolygon(STANDOFF_AF / math.sqrt(3), 6), amount=STANDOFF_HEIGHT)
-        h -= Cylinder(STANDOFF_BORE / 2, STANDOFF_HEIGHT, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    def standoff_shape(self, rot, height, bore):
+        h = extrude(RegularPolygon(STANDOFF_AF / math.sqrt(3), 6), amount=height)
+        h -= Cylinder(bore / 2, height, align=(Align.CENTER, Align.CENTER, Align.MIN))
         return h.rotate(Axis.Z, rot)
 
     # ---------- build ----------
@@ -261,17 +300,10 @@ class Model:
         # switches and caps (positions and rotations from the PCB footprints)
         self.keys = []
         sw_locs = []
-        peg_local = None
+        peg_local = [(-SW_PEG_X, 0.0), (SW_PEG_X, 0.0)]       # [SPEC]; symmetric, so a switch turned 180 deg is the same solid
         for s in b["switches"]:
             X, Y = self.xy(s["x"], s["y"])
             a = s["rot"]                              # KiCad CCW (screen) == CAD CCW seen from +Z
-            if peg_local is None:
-                ca, sa = math.cos(math.radians(a)), math.sin(math.radians(a))
-                peg_local = []
-                for h in s["holes"]:
-                    hx, hy = self.xy(h["x"], h["y"])
-                    dx, dy = hx - X, hy - Y
-                    peg_local.append((dx * ca + dy * sa, -dx * sa + dy * ca))
             self.keys.append(dict(ref=s["ref"], X=X, Y=Y, rot=a))
             sw_locs.append(Location((X, Y, 0), (0, 0, a)))
         self.peg_local = peg_local
@@ -284,7 +316,7 @@ class Model:
         for p in b["parts"]:
             if p["side"] != "B" or p["dnp"]:
                 continue
-            h = PART_HEIGHT.get(p["fp"], 2.0)
+            h = part_height(p["fp"]) or 2.0
             if p["ref"] == "J1":
                 x0, y0, x1, y1 = p["fab_bbox"]
                 x0, y0, x1, y1 = x0 + 0.05, y0 + 0.05, x1 - 0.05, y1 - 0.05    # fab line width
@@ -302,7 +334,7 @@ class Model:
             if key not in protos:
                 assert len(p["courtyard"]) <= 1, p["ref"]
                 if p["courtyard"]:
-                    shape = Face(_poly_wire([(q[0] - X, q[1] - Y) for q in (self.xy(*q) for q in p["courtyard"][0])]))
+                    shape = Face(_poly_wire([(q[0] - X, q[1] - Y) for q in self.part_outline(p)]))
                 else:                                   # test pads without a courtyard: 1.2 mm square
                     shape = Face(_poly_wire([(-0.6, -0.6), (0.6, -0.6), (0.6, 0.6), (-0.6, 0.6)]))
                 protos[key] = dict(name="part " + key, group="part", shape=extrude(shape, amount=h, dir=(0, 0, -1)),
@@ -311,45 +343,52 @@ class Model:
             protos[key]["locs"].append(Location((X, Y, L["pcb_bot"])))
             protos[key]["refs"].append(p["ref"])
 
-        # standoffs + screws at the 16 holes
+        # posts + screws at the M2 holes
         self.holes = [dict(ref=h["ref"], X=self.xy(h["x"], h["y"])[0], Y=self.xy(h["x"], h["y"])[1], drill=h["drill"])
                       for h in b["standoffs"]]
-        so_locs, ts_locs, bs_locs = [], [], []
-        so_shapes = {}
+        lo_shapes, up_shapes, lo_locs, up_locs, ts_locs, bs_locs = {}, {}, {}, {}, {}, []
         for h in self.holes:
-            rot = self._standoff_rot(h)
-            h["standoff_rot"] = rot
-            so_shapes.setdefault(rot, self.standoff_shape(rot))
-            so_locs.append((rot, Location((h["X"], h["Y"], L["pcb_top"]))))
-            ts_locs.append(Location((h["X"], h["Y"], L["plate_top"])))
-            bs_locs.append(Location((h["X"], h["Y"], L["cbore_top"])))
-        for rot, shp in so_shapes.items():
-            self.add("standoff_%d" % rot, "standoff", shp, "standoff", [l for r, l in so_locs if r == rot],
-                     refs=[h["ref"] for h in self.holes if h["standoff_rot"] == rot])
-        self.add("screw_top", "screw_top", self.screw_shape(self.top_screw_l, True), "screw", ts_locs,
-                 refs=[h["ref"] for h in self.holes])
+            h["rot_up"] = self._upper_rot(h)
+            h["rot_lo"] = self._lower_rot(h)
+            lo_shapes.setdefault(h["rot_lo"], self.standoff_shape(h["rot_lo"], STANDOFF_LOW_H, STANDOFF_BORE))
+            up_shapes.setdefault(h["rot_up"], self.standoff_shape(h["rot_up"], STANDOFF_HEIGHT, SPACER_BORE))
+            lo_locs.setdefault(h["rot_lo"], []).append((h["ref"], Location((h["X"], h["Y"], L["floor_top"]))))
+            up_locs.setdefault(h["rot_up"], []).append((h["ref"], Location((h["X"], h["Y"], L["pcb_top"]))))
+            ts_locs[h["ref"]] = Location((h["X"], h["Y"], L["plate_top"]))
+            bs_locs.append(Location((h["X"], h["Y"], L["floor_bot"])))
+        for rot, shp in lo_shapes.items():
+            self.add("standoff_%d" % rot, "standoff", shp, "standoff", [l for r, l in lo_locs[rot]],
+                     refs=[r for r, l in lo_locs[rot]])
+        for rot, shp in up_shapes.items():
+            self.add("spacer_%d" % rot, "spacer", shp, "spacer", [l for r, l in up_locs[rot]],
+                     refs=[r for r, l in up_locs[rot]])
+        self.add("screw_top", "screw_top", self.screw_shape(self.top_screw_l, True), "screw",
+                 [ts_locs[h["ref"]] for h in self.holes], refs=[h["ref"] for h in self.holes])
         self.add("screw_bottom", "screw_bottom", self.screw_shape(self.bot_screw_l, False), "screw", bs_locs,
                  refs=[h["ref"] for h in self.holes])
 
-        # case
+        # case, tape, feet
         self.case = self.build_case()
         self.add("case", "case", self.case, "case")
+        if TAPE_T > 0:
+            self.tape = self.build_tape()
+            self.add("tape", "tape", self.tape, "tape")
         self.case_left, self.case_right = self.split_case(self.case)
-        # feet
-        cx0, cy0, cx1, cy1 = self.case_box
-        fx = [cx0 + FOOT_INSET, (cx0 + cx1) / 2, cx1 - FOOT_INSET]
-        self.feet = [(x, y) for x in fx for y in (cy0 + FOOT_INSET, cy1 - FOOT_INSET)]
+        self.feet = self.place_feet()
         foot = Cylinder(FOOT_D / 2, FOOT_H, align=(Align.CENTER, Align.CENTER, Align.MAX))
         self.add("foot", "foot", foot, "foot", [Location((x, y, L["floor_bot"])) for x, y in self.feet])
         return self
 
-    def _standoff_rot(self, h):
+    def _hex(self, h, rot):
+        r = STANDOFF_AF / math.sqrt(3)
+        return [(h["X"] + r * math.cos(math.radians(rot + 60 * i)), h["Y"] + r * math.sin(math.radians(rot + 60 * i)))
+                for i in range(6)]
+
+    def _upper_rot(self, h):
         """0 or 30 degrees, whichever leaves more room to the nearest switch bottom housings (plan view)."""
         best = None
         for rot in (0, 30):
-            r = STANDOFF_AF / math.sqrt(3)
-            pts = [(h["X"] + r * math.cos(math.radians(rot + 60 * i)), h["Y"] + r * math.sin(math.radians(rot + 60 * i)))
-                   for i in range(6)]
+            pts = self._hex(h, rot)
             m = min(_square_dist(p, k, SW_BOTTOM_W / 2) for p in pts for k in self.keys
                     if math.hypot(k["X"] - h["X"], k["Y"] - h["Y"]) < 20)
             if best is None or m > best[1]:
@@ -357,81 +396,140 @@ class Model:
         h["standoff_clear_2d"] = best[1]
         return best[0]
 
-    def boss_necks(self):
-        """per hole: neck radius limited by the nearest bottom part courtyard / switch peg, and the neck height."""
-        out = []
-        parts = [(ref, shp.faces().sort_by(Axis.Z)[-1], p["height"])
-                 for name, grp, shp, col, ref, p in self.instances(("part", "usb"))]
-        for h in self.holes:
-            c = Vector(h["X"], h["Y"], self.L["pcb_bot"] - 0.01)
-            dmin, hmax, near = 1e9, 0.0, None
-            for name, top, height in parts:
-                bb = top.bounding_box()
-                if bb.min.X - BOSS_OD > h["X"] or bb.max.X + BOSS_OD < h["X"] or \
-                   bb.min.Y - BOSS_OD > h["Y"] or bb.max.Y + BOSS_OD < h["Y"]:
-                    continue
-                dist = top.distance_to(c)
-                if dist < dmin:
-                    dmin, near = dist, name
-                if dist < BOSS_OD / 2 + BOSS_PART_GAP:
-                    hmax = max(hmax, height)
-            for k in self.keys:
-                ca, sa = math.cos(math.radians(k["rot"])), math.sin(math.radians(k["rot"]))
-                for px, py in self.peg_local:
-                    gx, gy = k["X"] + px * ca - py * sa, k["Y"] + px * sa + py * ca
-                    dist = math.hypot(gx - h["X"], gy - h["Y"]) - SW_PEG_D / 2
-                    if dist < dmin:
-                        dmin, near = dist, "peg " + k["ref"]
-                    if dist < BOSS_OD / 2 + BOSS_PART_GAP:
-                        hmax = max(hmax, SW_PEG_LEN - PCB_T)
-            r = min(BOSS_OD / 2, dmin - BOSS_PART_GAP)
-            out.append(dict(ref=h["ref"], r=r, neck_h=(hmax + 0.5) if r < BOSS_OD / 2 else 0.0, nearest=near,
-                            nearest_dist=dmin))
-        return out
+    def part_outline(self, p):
+        """plan-view envelope of a bottom part (CAD coords): its KiCad courtyard shrunk by COURTYARD_EXCESS, so it is
+        the part body + pads rather than the courtyard with its keep-out margin"""
+        pts = [self.xy(*q) for q in p["courtyard"][0]]
+        if COURTYARD_EXCESS <= 0:
+            return pts
+        f = _off(Face(_poly_wire(pts)), -COURTYARD_EXCESS, kind=Kind.INTERSECTION)
+        return [(v.X, v.Y) for v in f.outer_wire().vertices()] if False else _wire_pts(f.outer_wire())
+
+    def _bottom_obstacles(self):
+        """plan-view obstacles under the PCB: part courtyard polygons (CAD coords) and switch peg circles."""
+        if hasattr(self, "_obst"):
+            return self._obst
+        polys = []
+        for p in self.data["board"]["parts"]:
+            if p["side"] != "B" or p["dnp"]:
+                continue
+            if p["courtyard"]:
+                polys.append((p["ref"], self.part_outline(p)))
+        pegs = []
+        for k in self.keys:
+            ca, sa = math.cos(math.radians(k["rot"])), math.sin(math.radians(k["rot"]))
+            for px, py in self.peg_local:
+                pegs.append(("peg " + k["ref"], (k["X"] + px * ca - py * sa, k["Y"] + px * sa + py * ca)))
+        self._obst = (polys, pegs)
+        return self._obst
+
+    def lower_clearance(self, h, rot):
+        """plan-view distance from the lower hex standoff to the nearest bottom part courtyard / switch peg (mm)"""
+        hexp = self._hex(h, rot)
+        polys, pegs = self._bottom_obstacles()
+        best = (1e9, None)
+        for ref, poly in polys:
+            xs = [q[0] for q in poly]
+            ys = [q[1] for q in poly]
+            if min(xs) - 8 > h["X"] or max(xs) + 8 < h["X"] or min(ys) - 8 > h["Y"] or max(ys) + 8 < h["Y"]:
+                continue
+            d = _poly_dist(hexp, poly)
+            if d < best[0]:
+                best = (d, ref)
+        for ref, c in pegs:
+            if math.hypot(c[0] - h["X"], c[1] - h["Y"]) > 8:
+                continue
+            d = _poly_point_dist(hexp, c) - SW_PEG_D / 2
+            if d < best[0]:
+                best = (d, ref)
+        return best
+
+    def _lower_rot(self, h):
+        best = None
+        for rot in (0, 30):
+            c = self.lower_clearance(h, rot)
+            if best is None or c[0] > best[1][0] + 1e-9:
+                best = (rot, c)
+        h["lower_clear_2d"], h["lower_nearest"] = best[1]
+        return best[0]
+
+    # ---------- case ----------
+    def outline_wire(self):
+        """the case / plate outer outline from plate-outline.json (true arcs), in CAD coordinates"""
+        co = self.data["case_outline"]
+        ox, oy = co["origin"]
+        P = lambda q: Vector(*self.xy(ox + q[0], oy + q[1]), 0)       # noqa: E731
+        edges = []
+        for e in co["edges"]:
+            if e[0] == "line":
+                edges.append(Edge.make_line(P(e[1]), P(e[2])))
+            else:
+                edges.append(Edge.make_three_point_arc(P(e[1]), P(e[2]), P(e[3])))
+        assert abs(co["grow"] - (CASE_GAP + CASE_WALL)) < 1e-9, "plate-outline.json grow != CASE_GAP + CASE_WALL"
+        assert abs(co["case_gap"] - CASE_GAP) < 1e-9 and abs(co["case_wall"] - CASE_WALL) < 1e-9
+        return Wire(edges)
 
     def build_case(self):
         L = self.L
-        cx0, cy0 = -CASE_MARGIN - CASE_WALL, -CASE_MARGIN - CASE_WALL
-        cx1, cy1 = self.BW + CASE_MARGIN + CASE_WALL, self.BH + CASE_MARGIN + CASE_WALL
-        self.case_box = (cx0, cy0, cx1, cy1)
+        self.outer_face = Face(self.outline_wire())
+        bb = self.outer_face.bounding_box()
+        self.case_box = (bb.min.X, bb.min.Y, bb.max.X, bb.max.Y)
         H = L["wall_top"] - L["floor_bot"]
-        outer = extrude(RectangleRounded(cx1 - cx0, cy1 - cy0, CASE_CORNER_R), amount=H).moved(
-            Location(((cx0 + cx1) / 2, (cy0 + cy1) / 2, L["floor_bot"])))
-        outer = fillet(outer.edges().group_by(Axis.Z)[0], CASE_BOTTOM_EDGE_R)
-        outer = fillet(outer.edges().group_by(Axis.Z)[-1], CASE_TOP_EDGE_R)
-        cav_face = offset(self.board_face, CASE_MARGIN, kind=Kind.INTERSECTION)   # ARC corners gave a non-manifold top face
-        self.cavity_face = cav_face
-        cavity = extrude(cav_face, amount=L["wall_top"] - L["floor_top"] + 1, dir=(0, 0, 1)).moved(Location((0, 0, L["floor_top"])))
+        outer = extrude(self.outer_face, amount=H, dir=(0, 0, 1)).moved(Location((0, 0, L["floor_bot"])))
+        outer = fillet(outer.faces().sort_by(Axis.Z)[0].edges(), CASE_BOTTOM_EDGE_R)
+        self.cavity_face = _off(self.outer_face, -CASE_WALL)
+        assert len(self.cavity_face.inner_wires()) == 0
+        cavity = extrude(self.cavity_face, amount=H, dir=(0, 0, 1)).moved(Location((0, 0, L["floor_top"])))
         case = outer - cavity
-        # bosses
-        self.necks = self.boss_necks()
-        for h, n in zip(self.holes, self.necks):
-            z_neck = L["pcb_bot"] - n["neck_h"]
-            boss = Cylinder(BOSS_OD / 2, z_neck - L["floor_top"] + 0.01, align=(Align.CENTER, Align.CENTER, Align.MIN)).moved(
-                Location((h["X"], h["Y"], L["floor_top"] - 0.01)))
-            if n["neck_h"] > 0:
-                boss += Cylinder(n["r"], n["neck_h"], align=(Align.CENTER, Align.CENTER, Align.MIN)).moved(
-                    Location((h["X"], h["Y"], z_neck)))
-            case += boss
         for h in self.holes:
-            case -= Cylinder(BOSS_HOLE / 2, L["pcb_bot"] - L["floor_bot"] + 2, align=(Align.CENTER, Align.CENTER, Align.MIN)).moved(
+            case -= Cylinder(BOSS_HOLE / 2, CASE_FLOOR_T + 2, align=(Align.CENTER, Align.CENTER, Align.MIN)).moved(
                 Location((h["X"], h["Y"], L["floor_bot"] - 1)))
-            case -= Cylinder(CBORE_D / 2, CBORE_DEPTH + 1, align=(Align.CENTER, Align.CENTER, Align.MIN)).moved(
-                Location((h["X"], h["Y"], L["floor_bot"] - 1)))
-        # USB-C opening in the back wall, centred on the connector body
+        # USB-C opening in the back wall: receptacle shell + clearance, centred on the connector, 45 degree lead-in
         u = self.usb
-        depth = cy1 - (self.BH + CASE_MARGIN) + 2
-        cut = Box(USB_CUTOUT_W, depth, USB_CUTOUT_H)
-        cut = fillet(cut.edges().filter_by(Axis.Y), USB_CUTOUT_R)
-        self.usb_cut = dict(X=u["X"], Z=u["Zc"], W=USB_CUTOUT_W, H=USB_CUTOUT_H)
-        case -= cut.moved(Location((u["X"], self.BH + CASE_MARGIN - 1 + depth / 2, u["Zc"])))
+        yb = self.case_box[3]                                     # outer face of the back wall at the connector
+        W = USB_CUTOUT_W if USB_CUTOUT_W is not None else u["W"] + 2 * USB_CLEARANCE
+        Hh = USB_CUTOUT_H if USB_CUTOUT_H is not None else u["H"] + 2 * USB_CLEARANCE
+        pl = Plane(origin=(u["X"], yb, u["Zc"]), x_dir=(1, 0, 0), z_dir=(0, -1, 0))        # normal into the case, local y = +Z
+        depth = CASE_WALL + CASE_GAP + 1.0
+        straight = extrude(RectangleRounded(W, Hh, USB_CUTOUT_R), amount=depth + 1).moved(Location((0, 0, -1))).moved(Location(pl))
+        e = 0.2                                             # start the lead-in outside the wall, no coplanar skin
+        lead = extrude(RectangleRounded(W + 2 * (USB_CHAMFER + e), Hh + 2 * (USB_CHAMFER + e), USB_CUTOUT_R + USB_CHAMFER + e),
+                       amount=USB_CHAMFER + e, taper=45).moved(Location((0, 0, -e))).moved(Location(pl))
+        case -= straight
+        case -= lead
+        self.usb_cut = dict(X=u["X"], Z=u["Zc"], W=W, H=Hh, R=USB_CUTOUT_R, chamfer=USB_CHAMFER, y_outer=yb)
         return case
+
+    def build_tape(self):
+        L = self.L
+        a = _off(self.outer_face, -TAPE_INSET, kind=Kind.ARC)
+        b = _off(self.outer_face, -(CASE_WALL - TAPE_INSET), kind=Kind.ARC)
+        t = extrude(a, amount=TAPE_T, dir=(0, 0, 1)) - extrude(b, amount=TAPE_T, dir=(0, 0, 1))
+        return t.moved(Location((0, 0, L["wall_top"])))
+
+    def choose_split(self):
+        """X of the lap joint plane: closest to the board centre where [s, s + lap] clears every post and the USB opening"""
+        if SPLIT_X_OFFSET is not None:
+            return self.BW / 2 + SPLIT_X_OFFSET
+        u = self.usb_cut
+        lap = SPLIT_LAP + SPLIT_FIT_GAP
+        x0, x1 = self.case_box[0], self.case_box[2]
+        c = self.BW / 2
+        for k in range(0, 4000):
+            for sg in (1, -1):
+                s = c + sg * k * 0.1
+                if s < x0 + 20 or s + lap > x1 - 20:
+                    continue
+                if all(not (s - SPLIT_POST_CLEAR < h["X"] < s + lap + SPLIT_POST_CLEAR) for h in self.holes) and \
+                   not (s - SPLIT_USB_CLEAR < u["X"] + u["W"] / 2 + USB_CHAMFER and
+                        u["X"] - u["W"] / 2 - USB_CHAMFER < s + lap + SPLIT_USB_CLEAR):
+                    return round(s, 1)
+        raise RuntimeError("no clear split plane")
 
     def split_regions(self, gap):
         L = self.L
         cx0, cy0, cx1, cy1 = self.case_box
-        s = self.BW / 2 + SPLIT_X_OFFSET
-        self.split_x = s
+        s = self.split_x
         zl, zh = L["floor_bot"] - 5, L["wall_top"] + 5
         yl, yh = cy0 - 5, cy1 + 5
 
@@ -439,15 +537,46 @@ class Model:
             return Box(x1 - x0, y1 - y0, z1 - z0, align=(Align.MIN, Align.MIN, Align.MIN)).moved(Location((x0, y0, z0)))
         g = gap
         reg = box(cx0 - 5, s + g, yl, yh, zl, zh)
+        # lap: lower half of the floor ...
         reg += box(s, s + SPLIT_LAP + g, yl, yh, zl, L["floor_bot"] + CASE_FLOOR_T / 2 + g)
-        reg += box(s, s + SPLIT_LAP + g, yl, cy0 + CASE_WALL / 2 + g, zl, zh)
-        reg += box(s, s + SPLIT_LAP + g, cy1 - CASE_WALL / 2 - g, yh, zl, zh)
+        # ... and the outer half of the walls (a band that follows the outline)
+        big = _off(self.outer_face, 5.0, kind=Kind.INTERSECTION)
+        inner = _off(self.outer_face, -(CASE_WALL / 2 + g), kind=Kind.ARC)
+        band = extrude(big, amount=zh - zl, dir=(0, 0, 1)).moved(Location((0, 0, zl))) - extrude(inner, amount=zh - zl, dir=(0, 0, 1)).moved(Location((0, 0, zl)))
+        reg += band & box(s, s + SPLIT_LAP + g, yl, yh, zl, zh)
         return reg
 
     def split_case(self, case):
+        self.split_x = self.choose_split()
         left = case & self.split_regions(0.0)
         right = case - self.split_regions(SPLIT_FIT_GAP)
         return left, right
+
+    def place_feet(self):
+        """six feet on a 3 x 2 grid over the case, each nudged to the nearest spot where the foot disc lies inside the
+        outline (FOOT_MIN_EDGE) and clear of the bottom screw heads"""
+        cx0, cy0, cx1, cy1 = self.case_box
+        inside = _off(self.outer_face, -(FOOT_D / 2 + FOOT_MIN_EDGE), kind=Kind.ARC)
+        out = []
+        for fx in (0.17, 0.5, 0.83):
+            for fy in (0.2, 0.8):
+                tx, ty = cx0 + fx * (cx1 - cx0), cy0 + fy * (cy1 - cy0)
+                best = None
+                for ix in range(-40, 41):
+                    for iy in range(-40, 41):
+                        x, y = tx + ix * 1.5, ty + iy * 1.5
+                        if not inside.is_inside(Vector(x, y, 0)):
+                            continue
+                        if any(math.hypot(x - h["X"], y - h["Y"]) < FOOT_D / 2 + SCREW_HEAD_D / 2 + 1.0 for h in self.holes):
+                            continue
+                        if any(math.hypot(x - ox, y - oy) < FOOT_D + 5 for ox, oy in out):
+                            continue
+                        d = math.hypot(ix, iy)
+                        if best is None or d < best[0]:
+                            best = (d, x, y)
+                assert best, "no place for a foot"
+                out.append((best[1], best[2]))
+        return out
 
     # ---------- helpers for exporters / checks ----------
     def instances(self, groups=None):
@@ -459,7 +588,7 @@ class Model:
                 yield p["name"], p["group"], p["shape"], p["color"], p.get("ref", p["name"]), p
             else:
                 refs = p.get("refs") or [str(i) for i in range(len(p["locs"]))]
-                base = p["group"] if p["group"] in ("part", "standoff") else p["name"]
+                base = p["group"] if p["group"] in ("part", "standoff", "spacer") else p["name"]
                 for loc, r in zip(p["locs"], refs):
                     yield "%s %s" % (base, r), p["group"], p["shape"].moved(loc), p["color"], r, p
 
@@ -469,8 +598,24 @@ class Model:
         return dict(levels=L, floor_gap=self.floor_gap, tallest_bottom=self.tallest,
                     case_size=(cx1 - cx0, cy1 - cy0, L["wall_top"] - L["floor_bot"]),
                     board=(self.BW, self.BH), top_screw_l=self.top_screw_l, bot_screw_l=self.bot_screw_l,
-                    split_x=self.split_x, usb=self.usb, usb_cut=self.usb_cut, necks=self.necks,
+                    split_x=self.split_x, usb=self.usb, usb_cut=self.usb_cut,
                     overall_height=L["cap_top"] - L["foot_bot"], height_no_feet=L["cap_top"] - L["floor_bot"])
+
+
+def _wire_pts(w):
+    """ordered corner points of a polygonal wire"""
+    pts = []
+    for e in w.order_edges() if hasattr(w, "order_edges") else w.edges():
+        pts.append((e.start_point().X, e.start_point().Y))
+    return pts
+
+
+def _off(face, amount, kind=Kind.ARC):
+    """planar offset of a face as a Face (build123d returns a Sketch)"""
+    r = offset(face, amount, kind=kind)
+    fs = r.faces()
+    assert len(fs) == 1, "offset %.2f made %d faces" % (amount, len(fs))
+    return fs[0]
 
 
 def _poly_wire(pts):
@@ -490,3 +635,34 @@ def _square_dist(p, k, half):
     if ox <= 0 and oy <= 0:
         return max(ox, oy)
     return math.hypot(max(ox, 0), max(oy, 0))
+
+
+def _poly_point_dist(poly, p):
+    """distance from point p to the polygon (0 inside)"""
+    inside = False
+    n = len(poly)
+    d = 1e9
+    for i in range(n):
+        a, b = poly[i], poly[(i + 1) % n]
+        if (a[1] > p[1]) != (b[1] > p[1]) and p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]:
+            inside = not inside
+        d = min(d, _seg_dist(p, a, b))
+    return 0.0 if inside else d
+
+
+def _seg_dist(p, a, b):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    t = max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy))) if dx or dy else 0.0
+    return math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy)
+
+
+def _poly_dist(P, Q):
+    """distance between two simple polygons (0 if they overlap)"""
+    if any(_poly_point_dist(Q, p) == 0 for p in P) or any(_poly_point_dist(P, q) == 0 for q in Q):
+        return 0.0
+    d = 1e9
+    for A, B in ((P, Q), (Q, P)):
+        for p in A:
+            for i in range(len(B)):
+                d = min(d, _seg_dist(p, B[i], B[(i + 1) % len(B)]))
+    return d

@@ -17,7 +17,7 @@ import model as M                                     # noqa: E402
 RENDER_COLORS = {"pcb": (0.10, 0.17, 0.13), "plate": (0.13, 0.13, 0.15), "case": (0.40, 0.40, 0.42),
                  "switch": (0.36, 0.70, 0.52), "stem": (0.20, 0.55, 0.38), "cap": (0.30, 0.30, 0.32), "standoff": (0.85, 0.72, 0.35),
                  "screw_top": (0.78, 0.78, 0.82), "screw_bottom": (0.78, 0.78, 0.82), "part": (0.62, 0.55, 0.42),
-                 "usb": (0.85, 0.85, 0.88), "foot": (0.45, 0.25, 0.22), "case_left": (0.40, 0.40, 0.42),
+                 "usb": (0.85, 0.85, 0.88), "foot": (0.45, 0.25, 0.22), "spacer": (0.80, 0.70, 0.30), "tape": (0.95, 0.90, 0.20), "case_left": (0.40, 0.40, 0.42),
                  "case_right": (0.52, 0.52, 0.55)}
 MAX_EDGE = 6.0           # mm: big triangles are split so the painter's sort works on large flat faces
 
@@ -126,7 +126,6 @@ def draw(items, path, elev, azim, title, focus=None, size=(16, 9), dpi=110, ligh
 
 def section(model, path, hole_ref=None):
     """vertical cut through one key centre and the nearest standoff axis."""
-    L = model.L
     holes = {h["ref"]: h for h in model.holes}
     if hole_ref is None:      # a grid hole between two straight keys
         hole_ref = min(holes, key=lambda r: min(math.hypot(k["X"] - holes[r]["X"], k["Y"] - holes[r]["Y"])
@@ -135,19 +134,42 @@ def section(model, path, hole_ref=None):
     k = min((k for k in model.keys if k["rot"] == 0), key=lambda k: math.hypot(k["X"] - h["X"], k["Y"] - h["Y"]))
     d = Vector(k["X"] - h["X"], k["Y"] - h["Y"], 0).normalized()
     o = Vector(h["X"], h["Y"], 0)
-    pl = Plane(origin=o, x_dir=d, z_dir=d.cross(Vector(0, 0, 1)))
-    s0, s1 = -16.0, 26.0
-    cut = Face.make_rect(s1 - s0, 40, pl.shift_origin(o + d * ((s0 + s1) / 2)))
-    labels = {"pcb": "PCB 1.2", "plate": "plate 1.2", "case": "case", "switch": "switch housing (UNVERIFIED)",
-              "stem": "stem (UNVERIFIED)",
-              "cap": "F5 cap", "standoff": "standoff", "screw_top": "M2 screw", "screw_bottom": "M2 screw",
-              "part": "bottom parts", "usb": "USB-C", "foot": "foot"}
-    fig, ax = plt.subplots(figsize=(13, 7.5), dpi=120)
+    section_cut(model, path, o, d, -16.0, 26.0, k,
+                "mm along the cut (0 = post %s axis, key %s centre at %.2f)" % (hole_ref, k["ref"],
+                                                                             (Vector(k["X"], k["Y"], 0) - o).dot(d)),
+                "Section through key %s and post %s (switch: Gateron spec sheet; cap and part heights: see README)" % (k["ref"], hole_ref))
+    return k["ref"], hole_ref
+
+
+def section_wall(model, path):
+    """vertical cut along +X through the centre of the right-most straight key, out through the side wall: shows
+    PCB edge, 0.3 mm gap, 2.0 mm wall, tape and the plate whose edge is flush with the wall's outer face."""
+    k = max((k for k in model.keys if k["rot"] == 0), key=lambda k: (k["X"], -abs(k["Y"] - model.BH / 2)))
+    o = Vector(k["X"], k["Y"], 0)
+    d = Vector(1, 0, 0)
+    # outer face of the wall on this line
+    far = model.case.intersect(Face.make_rect(300, 0.01, Plane(origin=o, x_dir=d, z_dir=Vector(0, 1, 0)).shift_origin(o + d * 150)))
+    xo = max(f.bounding_box().max.X for f in far.faces()) if far is not None else model.BW + 2.3
+    section_cut(model, path, o, d, -3.0, xo - k["X"] + 4.0, k,
+                "mm along the cut (0 = key %s centre)" % k["ref"],
+                "Section through the side wall at key %s: plate edge flush with the wall's outer face" % k["ref"],
+                label_x=xo - k["X"] + 4.4, size=(13, 8.5))
+    return k["ref"]
+
+
+def section_cut(model, path, o, d, s0, s1, k, xlabel, title, label_x=None, size=(13, 7.5)):
+    L = model.L
+    cut = Face.make_rect(s1 - s0, 60, Plane(origin=o, x_dir=d, z_dir=d.cross(Vector(0, 0, 1))).shift_origin(o + d * ((s0 + s1) / 2)))
+    labels = {"pcb": "PCB 1.2", "plate": "plate 1.2", "case": "case", "switch": "switch (Gateron spec)",
+              "stem": "stem", "tape": "tape",
+              "cap": "F5 cap", "standoff": "lower standoff", "spacer": "upper spacer", "screw_top": "M2 screw",
+              "screw_bottom": "M2 screw", "part": "bottom parts", "usb": "USB-C", "foot": "foot"}
+    fig, ax = plt.subplots(figsize=size, dpi=120)
     seen = set()
     for name, group, shp, col, ref, p in model.instances():
         bb = shp.bounding_box()
-        if bb.max.X < min(h["X"], k["X"]) - 30 or bb.min.X > max(h["X"], k["X"]) + 30 or \
-           bb.max.Y < min(h["Y"], k["Y"]) - 30 or bb.min.Y > max(h["Y"], k["Y"]) + 30:
+        if bb.max.X < min(o.X, o.X + d.X * s1) - 30 or bb.min.X > max(o.X, o.X + d.X * s1) + 30 or \
+           bb.max.Y < o.Y - 30 or bb.min.Y > o.Y + 30:
             continue
         try:
             sec = shp.intersect(cut)
@@ -175,22 +197,22 @@ def section(model, path, hole_ref=None):
     zb = L["cap_bot"] - M.SW_TRAVEL
     ax.add_patch(plt.Rectangle((kb - M.CAP_W / 2, zb), M.CAP_W, M.CAP_H, fill=False, ls="--", lw=0.8,
                                ec="tab:red", label="cap at bottom-out (-%.1f)" % M.SW_TRAVEL))
+    lx = s1 + 0.5 if label_x is None else label_x
     for key, txt in [("cap_top", "cap top"), ("cap_bot", "cap skirt (rest)"), ("sw_top", "switch housing top"),
-                     ("plate_top", "plate top"), ("plate_bot", "plate bottom = standoff top"), ("pcb_top", "PCB top (Z 0)"),
+                     ("plate_top", "plate top"), ("plate_bot", "plate underside"), ("wall_top", "wall top (tape below plate)"),
+                     ("pcb_top", "PCB top (Z 0)"),
                      ("pcb_bot", "PCB bottom"), ("floor_top", "case floor top"), ("floor_bot", "case floor bottom"),
                      ("foot_bot", "foot bottom")]:
         z = L[key]
         ax.axhline(z, color="0.75", lw=0.4, zorder=0)
-        ax.text(s1 + 0.5, z, "%s  %+.2f" % (txt, z), va="center", fontsize=7.5)
-    ax.set_xlim(s0, s1 + 17)
+        ax.text(lx, z - (0.5 if key == "wall_top" else 0.0) + (0.35 if key == "plate_bot" else 0.0), "%s  %+.2f" % (txt, z), va="center", fontsize=7.5)
+    ax.set_xlim(s0, lx + 14)
     ax.set_ylim(L["foot_bot"] - 1.5, L["cap_top"] + 1.5)
     ax.set_aspect("equal")
-    ax.set_xlabel("mm along the cut (0 = standoff %s axis, key %s centre at %.2f)" % (hole_ref, k["ref"], kb))
+    ax.set_xlabel(xlabel)
     ax.set_ylabel("Z mm")
     ax.legend(loc="upper center", bbox_to_anchor=(0.45, -0.13), fontsize=7.5, ncol=6, frameon=False)
-    ax.set_title("Section through key %s and standoff %s (switch, cap and part heights are placeholders)" % (k["ref"], hole_ref),
-                 fontsize=10)
+    ax.set_title(title, fontsize=10)
     fig.tight_layout()
     fig.savefig(path)
     plt.close(fig)
-    return k["ref"], hole_ref

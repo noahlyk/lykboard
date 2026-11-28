@@ -12,7 +12,7 @@ import pcbnew
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-KICAD = os.path.join(ROOT, "pcb", "kicad")
+KICAD = os.environ.get("STENO_KICAD_DIR", os.path.join(ROOT, "pcb", "kicad"))      # a scratch copy while pcb/ is regenerated
 mm = pcbnew.ToMM
 
 
@@ -100,7 +100,12 @@ if __name__ == "__main__":
     out = sys.argv[1]
     data = dict(board=board_data(os.path.join(KICAD, "steno.kicad_pcb"), True),
                 plate=board_data(os.path.join(KICAD, "plate.kicad_pcb"), False),
-                layout=json.load(open(os.path.join(ROOT, "pcb", "layout.json"))))
+                layout=json.load(open(os.environ.get("STENO_LAYOUT_JSON", os.path.join(ROOT, "pcb", "layout.json")))),
+                case_outline=json.load(open(os.path.join(KICAD, "plate-outline.json"))))
+    # key-area origin (layout.json coordinates) in KiCad mm: SW1 sits on key R1C1
+    r1 = next(s for s in data["board"]["switches"] if s["ref"] == "SW1")
+    k1 = next(k for k in data["layout"]["keys"] if k["id"] == "R1C1")
+    data["case_outline"]["origin"] = [r1["x"] - k1["x"], r1["y"] - k1["y"]]
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     json.dump(data, open(out, "w"), indent=1)
     b = data["board"]

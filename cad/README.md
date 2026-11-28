@@ -1,6 +1,6 @@
 # cad: 3D model of the whole keyboard and a printable case
 
-Script-driven, reproducible from the KiCad files. PCB and plate geometry come from `pcb/kicad/*.kicad_pcb`; everything else is built from the parameter block at the top of `model.py`.
+Script-driven, reproducible from the KiCad files. PCB and plate geometry come from `pcb/kicad/*.kicad_pcb` and the case outline from `pcb/kicad/plate-outline.json`; everything else is built from the parameter block at the top of `model.py`. The same numbers are written to `params.json` for the later native SolidCraft rebuild.
 
 ## Run
 
@@ -9,84 +9,70 @@ Script-driven, reproducible from the KiCad files. PCB and plate geometry come fr
 uv venv ~/.cache/steno-cad-venv --python 3.12
 VIRTUAL_ENV=~/.cache/steno-cad-venv uv pip install -r cad/requirements.txt
 
-make cad          # = build.py (about 45 s) then check.py (about 50 s); exit 1 on a failed check
+make cad          # = build.py (about 45 s) then check.py (about 70 s); exit 1 on a failed check
 ```
 
-`build.py` also needs the system `python3` with KiCad's `pcbnew` (for `extract.py`; set `KICAD_PYTHON` to use another one) and `kicad-cli`. It only reads `pcb/`.
+`build.py` also needs the system `python3` with KiCad's `pcbnew` (set `KICAD_PYTHON` to use another one) and `kicad-cli`. It only reads `pcb/`: it first copies what it needs (boards, footprints, outline json, layout.json) into `cad/out/pcb-snapshot/`, works on the copy and deletes it, so a regeneration of `pcb/kicad` during a run cannot mix two states and `pcb/` gets no lock files.
 
 ## Files
 
 | Path | What |
 |---|---|
 | `model.py` | **parameters** (top of the file) and every part |
-| `extract.py` | reads outline, holes, switch footprints, USB-C and bottom-part courtyards from KiCad (pcbnew) |
-| `build.py` | one command: extract, `kicad-cli pcb export step`, build, write STEP / STL / PNG |
+| `extract.py` | reads outline, holes, switch footprints, USB-C, bottom-part courtyards and `plate-outline.json` |
+| `build.py` | one command: snapshot, extract, `kicad-cli pcb export step`, build, write STEP / STL / PNG / `params.json` |
 | `check.py` | geometry checks (below); report also in `out/check-report.txt` |
+| `params.json` | shared parameters (wall, gap, floor, standoffs, tallest bottom part, screws, tape, USB, Z levels), generated |
 | `render.py`, `stepasm.py` | matplotlib renderer (no OpenGL), STEP assembly writer with instancing |
-| `step/steno-board-assembly.step` | everything, named and coloured, switches / caps / screws as instances (5.7 MB) |
-| `step/pcb.step`, `step/plate.step` | boards at their full 1.2 mm thickness (kicad-cli exports only the 1.13 / 1.10 mm dielectric, so its body face is re-extruded: same outline, arcs and holes) |
+| `step/steno-board-assembly.step` | everything, named and coloured, switches / caps / screws as instances |
+| `step/pcb.step`, `step/plate.step` | boards at full 1.2 mm thickness (kicad-cli exports only the dielectric, so the body face is re-extruded) |
 | `step/case.step`, `stl/case.stl` | one-piece tray |
-| `step/case-left.step`, `step/case-right.step`, `stl/case-left.stl`, `stl/case-right.stl` | tray in two halves for smaller printers |
-| `renders/` | `top`, `front-three-quarter`, `back-usb`, `back-usb-closeup`, `exploded`, `section` |
-| `out/` | intermediate files (board JSON, raw KiCad STEP, `summary.json`, check report); git-ignored |
+| `step/case-left.step`, `step/case-right.step`, `stl/case-left.stl`, `stl/case-right.stl` | tray in two halves (lap joint) |
+| `renders/` | `top`, `front-three-quarter`, `back-usb`, `back-usb-closeup`, `exploded`, `section` (through a key and a post), `section-wall` (through the side wall: flush plate edge) |
+| `out/` | intermediate files; git-ignored |
 
-Coordinates: mm, X right, Y towards the back (USB-C side), Z up, origin at the front-left corner of the PCB, **Z 0 = PCB top face**. KiCad (x, y) maps to X = x - 40, Y = 185.645 - y.
+Coordinates: mm, X right, Y towards the back (USB-C side), Z up, origin at the front-left corner of the PCB, **Z 0 = PCB top face**.
+
+## Design
+
+The **plate is the top surface**; the case is a tray (floor + walls). The plate sits on the wall tops and has the same outline as the case, so its edge is flush with the outer wall face all round (no lip, no seam to align).
+
+- **Outline**: `plate-outline.json` = PCB outline grown by `CASE_GAP` 0.3 + `CASE_WALL` 2.0, true arcs. The case follows it (not a rounded rectangle); the inner face is that outline offset by 2.0, so the walls are exactly 2.0 mm and 0.3 mm from the PCB all round. 259.37 x 137.36 x 7.95 mm, 62.6 cm3.
+- **Floor 1.6 mm**: 8 layers at 0.2 / 4 perimeters. It carries nothing but itself: the 20 posts hold the PCB, and a post every 40 mm or so stiffens it. The bottom screw heads (1.1 mm) hang under it in the 2 mm feet. Thinner would warp on a 260 mm print; thicker only adds height.
+- **Floor height**: the floor top is `STANDOFF_LOW_H` = 4.0 mm below the PCB bottom. 4.0 is a stock M2 female-female standoff length. Tallest bottom part = USB-C receptacle 3.31 (UNVERIFIED), so 0.69 mm air (check: >= 0.5). Next: SOT-223 1.80, SOIC-16 1.75, LQFP-100 1.60, switch post 2.5 (spec: 3.70 below the case bottom minus the 1.2 PCB), pegs 1.8. No KiCad 3D models are installed here: heights are package maxima from `PART_HEIGHT`, not model measurements. THT protrusion on the underside is only the switch post and pegs (both listed); the USB-C is on the underside, its tails (if through-hole) point up into the plate gap, not into the floor.
+- **Posts (20, at the 20 M2 holes)**, from the floor up: lower standoff (M2 F-F hex, AF 3.5, 4.0 mm, on the floor) / PCB / upper spacer (1.30 mm, hex, bore 2.2) / plate. **Top screw** M2x6 ISO 7380 (low button head, 1.1 mm proud of the plate top, no machining of the plate): through plate, spacer and PCB hole into the lower standoff, 2.3 mm engaged. **Bottom screw** M2x3 from under the floor into the same standoff, 1.4 mm engaged, tips 0.3 mm apart. A countersunk head would need the whole 1.2 mm plate depth, so the button head was chosen. The upper spacer length is `STANDOFF_HEIGHT` = shoulder-to-case 2.50 minus plate 1.20 (below); trim it with 0.3 mm M2 washers.
+- **Plate edge fixing**: the farthest plate-edge point is 46 mm from a screw, the walls are 2.0 mm and the PCB leaves 0.3 mm, so no boss fits (M2 boss needs about 5 mm) and the PCB outline leaves no free corner (pockets are filled). Options weighed: edge bosses (do not fit), pins into plate edge holes (needs holes in the plate, which is a PCB-side change, and 0.4 mm of FR4 ring), tape. **Chosen: 20 screws plus double-sided film tape on the wall tops** (`TAPE_T` 0.15 mm, strip 1.4 mm wide, 0.3 mm in from both faces so nothing oozes at the flush edge; the wall top is 0.15 mm below the plate underside to make room). **Weakness**: bond strength and the tape product are unverified; it is hard to open (pry the plate, replace the tape; use repositionable tape if you open it often); the edge between screws can still lift if the plate is warped or the wall top is not flat over 260 mm (print flat, sand the wall top).
+- **USB-C opening**: `USB_CUTOUT_W/H = None` means shell + `USB_CLEARANCE` 0.5 each side, taken from the connector's KiCad fab outline (8.95 wide) and `PART_HEIGHT` (3.31): 9.95 x 4.31 mm, corner R 1.2 (clears a sharp-cornered shell box by 0.21 mm), 0.8 mm 45 degree lead-in chamfer on the outside, centred on the shell pins (dX 0.0000). Set the two parameters to override; `PART_HEIGHT["USB_C_Receptacle"]` is the fallback for any `USB_C_Receptacle*` footprint (USB4105 3.31, USB4216 3.16 per `docs/research-hardware-gates.md`). **The receptacle mouth sticks out 0.21 mm beyond the case outer face** (the fab outline reaches 2.56 mm past the board edge, the wall is 2.3): fine for a plug (it seats on the wall face), but move J1 about 0.5 mm in if that is unwanted.
+- **Split**: lap joint in the floor (lower half of the floor of the left part reaches under the right) and the outer half of the walls (a band that follows the outline), `SPLIT_LAP` 8, fit gap 0.15; glue the lap, the posts clamp it afterwards. The plane is chosen by the build (`SPLIT_X_OFFSET = None`): nearest the board centre where the lap zone is 3 mm from every post and 2 mm from the USB opening (now X 140.1, +12.7 from the centre). Halves 150.4 x 137.4 and 116.8 x 130.8 mm (fit a 180 x 180 bed). The 0.8 mm floor half and 1.0 mm wall half are thin: print with 100 % of the lap solid.
+
+## Switch: Gateron LP Magnetic Jade (spec sheet KS-33CF10B030NW-D272 v2, 2024-08-08)
+
+Dimensions marked [SPEC] in `model.py` come from that drawing (page 7, via `docs/research-hardware-gates.md`): top housing 14.60, lower body 14.00 -0.05 (modelled 13.95) in a 14.00 plate window, housing 3.35 above the shoulder, shoulder to case bottom 2.50, pegs dia 1.70 at +-5.075 and 3.00 long, post dia 5.00 ending 6.20 below the shoulder, stem cross 4.00 x 1.10 / 1.28, travel 3.5. Still UNVERIFIED: corner radii, the stem well, stem insert, cap numbers, and the stem height above the housing (3.6, scaled off the drawing, +-0.2).
+
+**Standoff height reading.** The shoulder rests on the plate top; the case bottom rests on the PCB top (Gateron's section shows the switch on a 1.20 "PCB"). So PCB top to plate top = 2.50, minus the 1.20 plate: `STANDOFF_HEIGHT` = **1.30**. The other reading (the 1.20 "plate" being the PCB thickness and the latches clipping a plate of unspecified thickness) gives no number to build to. Chosen as the safer: 1.30 nominal; a spacer longer than the switch only lets the switch hang on its latches, a shorter one would press the case into the PCB. Measure a sample (shoulder to case bottom, whether the case bottom touches the PCB) and adjust with 0.3 mm washers.
 
 ## Stack (current parameters)
 
 | Z (mm) | Level |
 |---|---|
-| +13.40 | cap top (F5, 3.8 mm) |
-| +9.60 | cap skirt at rest |
-| +6.00 | switch housing top |
-| +3.00 | plate top |
-| +1.80 | plate underside = standoff top = case wall top |
-| 0.00 | PCB top |
-| -1.20 | PCB bottom (bosses carry it here) |
-| -5.60 | case floor top (4.4 mm gap: tallest bottom part, the USB-C at 3.31, + 1.0) |
-| -7.60 | case floor bottom |
-| -9.60 | rubber feet |
+| +13.25 | cap top (F5, 3.8 mm) |
+| +9.45 | cap skirt at rest |
+| +5.85 | switch housing top |
+| +2.50 | plate top = switch shoulder |
+| +1.30 | plate underside = upper spacer top |
+| +1.15 | wall top (0.15 tape below the plate) |
+| 0.00 | PCB top = switch case bottom |
+| -1.20 | PCB bottom = lower standoff top |
+| -5.20 | case floor top |
+| -6.80 | case floor bottom |
+| -8.80 | feet bottom |
 
-Overall 23.0 mm with feet (21.0 without). Case 263.8 x 152.5 x 9.4 mm, about 122 cm3 of plastic.
+Overall 22.05 mm with feet, 20.05 without.
 
-## Design
+## Checks (`check.py`)
 
-- **Case**: filleted rectangle round the board (`CASE_MARGIN` 0.5, `CASE_WALL` 3.0, `CASE_CORNER_R` 6). The cavity follows the board outline + margin, so everything the outline leaves out (the front corners, the pockets beside the thumb pairs, the V between the middle thumbs) is solid up to the wall top. The walls stop at the plate underside; the plate (same outline as the PCB) sits inside the walls on the standoffs, its 1.2 mm edge above the wall top.
-- **Screws**: top M2 low button head (ISO 7380) through the plate into the standoff; bottom M2 from **under the case floor** (counterbored) through boss and PCB into the same standoff, so it also holds the case. Without a case the bottom screw is a short one under the PCB.
-- **Bosses**: 6 mm round, from the floor to the PCB bottom. The nearest bottom part is 3.77 mm from any hole centre (R36), so no boss needs a neck (the code adds a narrow neck automatically if a part comes closer).
-- **USB-C opening**: 12.5 x 7.0 mm, R 3, centred on the connector (X and Z from the PCB footprint); the receptacle mouth sits 0.99 mm behind the outer wall face.
-- **Split**: plane at board centre + `SPLIT_X_OFFSET` (-16 mm). The centre line itself cuts the USB-C opening and the bosses of H4 / H13 in half; -16 keeps the joint 2.8 mm from the nearest boss and 1.6 mm from the opening. Halves 123.9 x 152.5 and 147.7 x 152.5 mm (fit a 180 x 180 bed). Alignment: a lap joint (`SPLIT_LAP` 8 mm): the left half's lower floor half and outer wall halves reach under / outside the right half, with `SPLIT_FIT_GAP` 0.15. Glue the lap; the PCB screws then hold both halves.
+Current run: 2 FAIL, both because **the `pcb/kicad` snapshot still has the old placeholder switch footprint** (2 holes dia 1.6 at +-5, no 5.20 centre hole, hall sensors where the new post goes): "switch pegs / post fit the PCB holes" (76 switches hit the PCB) and "no part overlaps" (76 switch / sensor overlaps, 6.7 mm3 each). Both should clear once the PCB is regenerated with the Gateron footprint; re-run `make cad` then. Everything else passes: PCB / plate outlines and holes vs KiCad (20 holes), plate outline = case outer outline (0.0000 mm2 difference), thinnest wall 2.000, PCB 0.300 from the walls, plate 0.15 above the wall tops, stack numbers, floor air 0.69 mm, lower standoffs vs bottom parts (tightest 0.20 mm at H20 / R332, courtyard minus 0.25 taken as the part body), spacers vs switch bodies (0.65 mm), no collisions otherwise (701 parts), caps at bottom-out, cap gaps 1.000 mm, USB opening centred and clear, floor holes on the 20 holes, screw thread and tip gap, split, STL closed, `params.json` consistent.
 
-## Parameters to change when samples arrive
+## Not verified
 
-All in `model.py`. The ones marked UNVERIFIED there are placeholders:
-
-| Parameter | Now | Source / status |
-|---|---|---|
-| `SW_TOP_W`, `SW_ABOVE_PLATE`, `SW_BOTTOM_W`, `SW_BELOW_PLATE_TOP`, `SW_CAP_SEAT`, `SW_STEM_*`, `SW_PEG_*` | 15.0, 3.0, 13.8, 3.0, 3.6, MX cross, 1.5 x 2.6 | **UNVERIFIED**: Gateron KS-33 stand-ins (12.2 mm total, Ergonaut), no Jade drawing exists |
-| `STANDOFF_HEIGHT` | 1.8 = `SW_BELOW_PLATE_TOP` - `PLATE_T` | **must equal the real switch**: PCB top to plate underside. `check.py` fails if it does not match the switch numbers. Measure the Jade (plate top to its foot) and set both |
-| `SW_TRAVEL` | 3.5 | Gateron product page (research.md) |
-| `CAP_W`, `CAP_H` | 18.29, 3.8 | SP Keyboards F5 listing; corner radius, wall, socket **UNVERIFIED** |
-| `PART_HEIGHT["USB_C_Receptacle_GCT_USB4085"]` | 3.31 | **UNVERIFIED** (GCT drawing not read); it sets the floor gap |
-| other `PART_HEIGHT` | datasheet maxima | plan view = KiCad courtyard (conservative) |
-| `FOOT_D`, `FOOT_H` | 10 x 2 | **UNVERIFIED**, any adhesive bumper |
-| `CASE_*`, `BOSS_*`, `USB_CUTOUT_*`, `SPLIT_*` | see file | design choices |
-
-Not modelled: USB-C through-hole tails on the top side (expected well under the 1.8 mm standoff gap, unverified), switch clips, cap legends, the J2 SWD header (DNP; a fitted 1.27 mm header is about 4 mm tall, too close to the 4.4 mm floor gap: flash through the pads or pogo pins).
-
-## Checks (`check.py`, last run)
-
-All passed, 1 warning:
-
-- PCB and plate outline = Edge.Cuts (error 3e-12 mm); 189 round PCB holes match the KiCad pads one to one (+4 USB-C slots); 16 plate holes on the 16 PCB holes; 76 plate cut-outs on the 76 switches; switches match `pcb/layout.json` (0.0000 mm, 0.0000 deg).
-- Standoff height = switch geometry (placeholders, 0.00 mm).
-- Case walls 0.500 mm from the PCB and the plate.
-- No overlaps between 671 parts (1124 touching pairs intersected); only the intended screw-in-standoff thread fits (0.9 mm3 each).
-- Caps and stems moved down by the 3.5 mm travel touch nothing; caps clear the housing by 0.10 mm at bottom-out (placeholder numbers, the F5/Jade question in `docs/keycaps.md`).
-- Cap gap min 1.000 mm (>= 0.99), including the four 20 degree thumb keys.
-- USB-C opening centred on the connector (dX 0.0000 mm, from the shell pins), probes inside empty, wall solid either side; connector body 1.09 mm from the case.
-- 16 boss holes on the KiCad holes (0.0000 mm).
-- Bottom parts: lowest Z -4.51, floor top -5.60, 1.09 mm air.
-- Split: halves do not overlap, volumes add up (55.9 + 66.1 cm3; 0.25 cm3 removed by the fit gap), no boss cut.
-- Case, left and right half: valid solids, STL closed (every edge shared by two triangles).
-- **WARN screws**: with the 1.8 mm placeholder standoff the two screws share 1.8 mm of thread: 0.8 mm each (2 threads), lengths M2x2.0 top and M2x7.1 bottom (a stock M2x6 bottom screw would engage 0 mm; M2x8 would hit the top screw; stock lengths not checked against a supplier). Too weak as it stands. Once the real switch height is known: either the standoff is tall enough (about 3 mm or more), or use one M2 through-bolt from the top (plate, plain spacer, PCB, boss) into a heat-set insert or nut in the case floor.
+USB-C height 3.31 and the other bottom part heights (datasheet maxima, no 3D models here); the standoff hex size (AF 3.5 assumed) and its fit against the pads (courtyard minus 0.25 is a guess at body + pads; H20 is the tight one); tape product and bond; feet; plate/PCB behaviour of the real switch (sample needed); printing the lap joint; any of this against the regenerated PCB.

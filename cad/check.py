@@ -10,12 +10,13 @@ import itertools, json, math, os, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import model as M                                    # noqa: E402
-from build123d import Align, Box, GeomType, Location, Vector   # noqa: E402
+from build123d import Align, Box, Face, GeomType, Location, Vector, extrude   # noqa: E402
 from OCP.BRepAdaptor import BRepAdaptor_Surface                # noqa: E402
 
 VOL_EPS = 1e-3            # mm^3: anything smaller is a touching contact, not an overlap
-ALLOWED = {frozenset(("screw_top", "standoff")): "M2 thread in the standoff bore (intended)",
-           frozenset(("screw_bottom", "standoff")): "M2 thread in the standoff bore (intended)"}
+ALLOWED = {frozenset(("screw_top", "standoff")): "M2 thread in the lower standoff bore (intended)",
+           frozenset(("screw_bottom", "standoff")): "M2 thread in the lower standoff bore (intended)"}
+SWITCH_PCB = frozenset(("switch", "pcb"))       # checked on its own: needs the PCB footprint holes of the real switch
 
 rows = []
 
@@ -50,13 +51,15 @@ def circles(face):
 
 
 def stl_closed(path):
-    """binary STL: every edge used by exactly two triangles (vertices merged at 1e-5 mm)"""
+    """binary STL: every edge used by exactly two triangles (vertices merged at 1e-4 mm; zero-area triangles whose
+    corners merge are dropped first: the outline has sub-micron arc segments, harmless to a slicer)"""
     import numpy as np
     raw = open(path, "rb").read()
     n = int.from_bytes(raw[80:84], "little")
     tri = np.frombuffer(raw[84:84 + n * 50], dtype=np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")]))["v"]
-    _, idx = np.unique(np.round(tri.reshape(-1, 3) / 1e-5).astype(np.int64), axis=0, return_inverse=True)
+    _, idx = np.unique(np.round(tri.reshape(-1, 3) / 1e-4).astype(np.int64), axis=0, return_inverse=True)
     f = idx.reshape(-1, 3)
+    f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 0] != f[:, 2])]
     e = np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), axis=1)
     _, cnt = np.unique(e, axis=0, return_counts=True)
     return bool((cnt == 2).all())
@@ -72,12 +75,14 @@ def main():
     b = d["board"]
     xs = [p[0] for p in b["outline"]]
     ys = [p[1] for p in b["outline"]]
-    for name, solid, z0, t in (("pcb", m.pcb, L["pcb_bot"], M.PCB_T), ("plate", m.plate, L["plate_bot"], M.PLATE_T)):
+    cb0 = m.case_box                        # plate = case outer outline (plate-outline.json, 2.3 mm beyond the PCB outline)
+    for name, solid, z0, t, ex in (("pcb", m.pcb, L["pcb_bot"], M.PCB_T, (0, 0, max(xs) - min(xs), max(ys) - min(ys))),
+                                   ("plate", m.plate, L["plate_bot"], M.PLATE_T, cb0)):
         bb = solid.bounding_box()
-        err = max(abs(bb.min.X), abs(bb.min.Y), abs(bb.max.X - (max(xs) - min(xs))), abs(bb.max.Y - (max(ys) - min(ys))),
+        err = max(abs(bb.min.X - ex[0]), abs(bb.min.Y - ex[1]), abs(bb.max.X - ex[2]), abs(bb.max.Y - ex[3]),
                   abs(bb.min.Z - z0), abs(bb.max.Z - z0 - t))
-        rec("PASS" if err < 1e-3 else "FAIL", name + " outline bbox", "%.3f x %.3f x %.2f mm, max error %.1e mm vs Edge.Cuts"
-            % (bb.size.X, bb.size.Y, bb.size.Z, err))
+        rec("PASS" if err < 1e-3 else "FAIL", name + " outline bbox", "%.3f x %.3f x %.2f mm, max error %.1e mm vs %s"
+            % (bb.size.X, bb.size.Y, bb.size.Z, err, "Edge.Cuts" if name == "pcb" else "plate-outline.json"))
     top = m.pcb.faces().sort_by(M.Axis.Z)[-1]
     got = sorted(circles(top))
     want = []
@@ -97,7 +102,7 @@ def main():
     plate_holes = sorted((x, y) for x, y, r in pc)
     pcb_holes = sorted((round(h["X"], 4), round(h["Y"], 4)) for h in m.holes)
     kplate = sorted((round(xy(h["x"], h["y"])[0], 4), round(xy(h["x"], h["y"])[1], 4)) for h in d["plate"]["standoffs"])
-    ok = len(plate_holes) == 16 and all(math.dist(a, c) < 0.005 for a, c in zip(plate_holes, pcb_holes)) and \
+    ok = len(plate_holes) == len(m.holes) and all(math.dist(a, c) < 0.005 for a, c in zip(plate_holes, pcb_holes)) and \
         all(math.dist(a, c) < 0.005 for a, c in zip(kplate, pcb_holes))
     rec("PASS" if ok else "FAIL", "plate holes = PCB holes", "%d plate M2 holes, all within 0.005 mm of the PCB standoff holes"
         % len(plate_holes))
@@ -125,28 +130,66 @@ def main():
 
     # ---------- 2. stack consistency ----------
     mism = M.STANDOFF_HEIGHT + M.PLATE_T - M.SW_BELOW_PLATE_TOP
-    rec("PASS" if abs(mism) < 0.01 else "FAIL", "standoff = switch geometry",
-        "STANDOFF_HEIGHT %.2f + plate %.2f vs switch below plate top %.2f (UNVERIFIED): %+.2f mm"
+    rec("PASS" if abs(mism) < 0.01 else "FAIL", "upper spacer = switch geometry",
+        "STANDOFF_HEIGHT %.2f + plate %.2f vs switch shoulder to case bottom %.2f [SPEC KS-33CF10B030NW-D272]: %+.2f mm"
         % (M.STANDOFF_HEIGHT, M.PLATE_T, M.SW_BELOW_PLATE_TOP, mism))
+    post = L["plate_bot"] - L["floor_top"]
+    ok = abs(post - (M.STANDOFF_LOW_H + M.PCB_T + M.STANDOFF_HEIGHT)) < 1e-6 and abs(L["plate_bot"] - L["pcb_top"] - M.STANDOFF_HEIGHT) < 1e-6 \
+        and abs(L["pcb_bot"] - L["floor_top"] - M.STANDOFF_LOW_H) < 1e-6
+    rec("PASS" if ok else "FAIL", "post stack",
+        "floor top %+.2f | lower standoff %.1f | PCB %.1f | upper spacer %.1f | plate %.1f: floor top to plate underside %.2f mm "
+        "(20 posts of two parts; the floor never touches the PCB)" % (L["floor_top"], M.STANDOFF_LOW_H, M.PCB_T, M.STANDOFF_HEIGHT,
+                                                                       M.PLATE_T, post))
+    air = M.STANDOFF_LOW_H - m.tallest[1]
+    rec("PASS" if air >= M.BOTTOM_CLEARANCE_MIN - 1e-9 else "FAIL", "floor clears the tallest bottom part",
+        "lower standoff %.2f - tallest %s %.2f = %.2f mm air (>= %.1f); next tallest %s"
+        % (M.STANDOFF_LOW_H, m.tallest[0], m.tallest[1], air, M.BOTTOM_CLEARANCE_MIN,
+           ", ".join("%s %.2f" % (n, h) for n, h in sorted(((n, h) for n, h in m.bottom_heights.items()), key=lambda x: -x[1])[1:4])))
     bo = M.SW_CAP_SEAT - M.SW_TRAVEL
     rec("PASS" if bo > 0 else "FAIL", "cap clears housing at bottom-out",
-        "%.2f mm (cap seat %.2f - travel %.2f; both UNVERIFIED for the Jade/F5)" % (bo, M.SW_CAP_SEAT, M.SW_TRAVEL))
+        "%.2f mm (cap seat %.2f - travel %.2f; cap seat scaled off the Gateron drawing, F5 cap UNVERIFIED)" % (bo, M.SW_CAP_SEAT, M.SW_TRAVEL))
 
-    # ---------- 3. case clears the PCB outline ----------
+    # ---------- 3. case outline, wall, plate flush, PCB clearance ----------
+    pf = Face(m.plate.faces().sort_by(M.Axis.Z)[-1].outer_wire())          # plate outline without its holes / cut-outs
+    pf = pf.moved(Location((0, 0, -pf.center().Z)))                        # to Z 0, where the case outline is
+    cf = m.outer_face
+    eps = 0.005                                  # coincident identical outlines confuse OCC booleans: test containment with a 5 um margin
+    pa, pc_ = extrude(pf, amount=1.0, dir=(0, 0, 1)), extrude(cf, amount=1.0, dir=(0, 0, 1))
+    pa_big, pc_big = extrude(M._off(pf, eps), amount=1.0, dir=(0, 0, 1)), extrude(M._off(cf, eps), amount=1.0, dir=(0, 0, 1))
+    out_a = pa.volume - inter_vol(pa, pc_big)                                # plate area outside the case outline (+ 5 um)
+    out_c = pc_.volume - inter_vol(pc_, pa_big)                              # case area outside the plate outline (+ 5 um)
+    sym = out_a + out_c
+    pb, cb = m.plate.bounding_box(), m.case.bounding_box()
+    edge = max(abs(pb.min.X - cb.min.X), abs(pb.min.Y - cb.min.Y), abs(pb.max.X - cb.max.X), abs(pb.max.Y - cb.max.Y))
+    ring = m.case.intersect(Face.make_rect(1000, 1000, M.Plane.XY.offset(0.5)))      # wall section at Z 0.5 (above the USB opening)
+    ring = max(ring.faces(), key=lambda f: f.area)
+    wmin = ring.outer_wire().distance_to(ring.inner_wires()[0])
+    rec("PASS" if sym < 0.01 and edge < 1e-3 else "FAIL", "plate flush with the case outer face",
+        "plate outline vs case outer outline: area difference %.4f mm2 of %.0f, bounding boxes %.1e mm apart; plate %s, "
+        "case top face at Z %.2f, plate underside %.2f (tape %.2f)" % (sym, cf.area, edge, "on the wall tops", L["wall_top"],
+                                                                      L["plate_bot"], M.TAPE_T))
+    rec("PASS" if wmin >= 2.0 - 1e-3 and wmin >= M.CASE_WALL - 1e-3 else "FAIL", "wall thickness >= 2.0",
+        "thinnest wall %.3f mm (CASE_WALL %.1f) all round the outline; floor %.1f mm" % (wmin, M.CASE_WALL, M.CASE_FLOOR_T))
     slab = Box(1000, 1000, L["wall_top"] - L["pcb_bot"] - 0.1, align=(Align.CENTER, Align.CENTER, Align.MIN)).moved(
         Location((0, 0, L["pcb_bot"] + 0.05)))
     walls = m.case & slab
     dpcb = m.pcb.distance_to(walls)
-    rec("PASS" if dpcb >= M.CASE_MARGIN - 1e-3 else "FAIL", "case walls clear PCB",
-        "min %.3f mm (CASE_MARGIN %.2f; the bosses carry the PCB from below)" % (dpcb, M.CASE_MARGIN))
+    rec("PASS" if abs(dpcb - M.CASE_GAP) < 2e-3 else "FAIL", "case walls clear the PCB by CASE_GAP",
+        "min %.3f mm (CASE_GAP %.2f, uniform: the PCB outline is the case outline offset by 2.3)" % (dpcb, M.CASE_GAP))
     dpl = m.plate.distance_to(m.case)
-    rec("PASS" if dpl >= M.CASE_MARGIN - 1e-3 else "FAIL", "case clears plate", "min %.3f mm (plate rests on the standoffs, "
-        "wall top = plate underside Z %.2f)" % (dpl, L["wall_top"]))
+    rec("PASS" if abs(dpl - M.TAPE_T) < 1e-3 else "FAIL", "plate sits on the wall tops",
+        "plate to case %.3f mm = tape %.2f (wall top Z %.2f, plate underside Z %.2f); switch / cap footprint beyond the plate: none"
+        % (dpl, M.TAPE_T, L["wall_top"], L["plate_bot"]))
+    # edge fixing: how far is any point of the plate edge from the nearest screw
+    sam = [m.outer_face.outer_wire().position_at(i / 600) for i in range(600)]
+    far = max(min(math.hypot(p.X - h["X"], p.Y - h["Y"]) for h in m.holes) for p in sam)
+    rec("INFO", "plate edge vs screws", "farthest plate-edge point is %.1f mm from the nearest of the %d screws; the walls (2.0 mm) "
+        "cannot take a boss, so the edge is held by %.2f mm film tape on the wall tops (README)" % (far, len(m.holes), M.TAPE_T))
 
     # ---------- 4. overlaps between all parts ----------
     inst = list(m.instances())
     bbs = [s.bounding_box() for _, _, s, _, _, _ in inst]
-    over, allowed, checked, failed_bool = [], {}, 0, []
+    over, allowed, checked, failed_bool, swpcb = [], {}, 0, [], []
     for i, j in itertools.combinations(range(len(inst)), 2):
         gi, gj = inst[i][1], inst[j][1]
         if not bb_overlap(bbs[i], bbs[j]):
@@ -154,6 +197,10 @@ def main():
         checked += 1
         v = inter_vol(inst[i][2], inst[j][2])
         key = frozenset((gi, gj))
+        if key == SWITCH_PCB:
+            if v > VOL_EPS:
+                swpcb.append(v)
+            continue
         if v != v:
             failed_bool.append((inst[i][0], inst[j][0]))
         elif v > VOL_EPS:
@@ -164,6 +211,10 @@ def main():
     rec("PASS" if not over and not failed_bool else "FAIL", "no part overlaps",
         "%d parts, %d bbox-overlapping pairs intersected, %d real overlaps%s" % (
             len(inst), checked, len(over), "" if not over else ": " + "; ".join("%s / %s %.3f mm3" % o for o in over[:8])))
+    rec("PASS" if not swpcb else "FAIL", "switch pegs / post fit the PCB holes",
+        "no overlap between the 76 switches (2 pegs dia %.2f at +-%.3f, post dia %.1f) and the PCB" % (M.SW_PEG_D, M.SW_PEG_X, M.SW_POST_D)
+        if not swpcb else "%d switches overlap the PCB (%.2f mm3 each at most): the PCB footprint is not yet the Gateron one "
+        "(needs 2 holes >= dia %.2f at +-%.3f and a dia 5.20 centre hole); regenerate the PCB, then re-run" % (len(swpcb), max(swpcb), M.SW_PEG_D, M.SW_PEG_X))
     if failed_bool:
         rec("FAIL", "boolean failures", "; ".join("%s / %s" % p for p in failed_bool[:8]))
     for key, vs in allowed.items():
@@ -210,82 +261,94 @@ def main():
     jx = sum(xy(h["x"], h["y"])[0] for h in sh) / len(sh)
     u, uc = m.usb, m.usb_cut
     cx0, cy0, cx1, cy1 = m.case_box
-    ywall = (cy1 + m.BH + M.CASE_MARGIN) / 2
-    empty = all(not m.case.is_inside(Vector(uc["X"] + sx * (uc["W"] / 2 - 0.2), ywall, uc["Z"] + sz * (uc["H"] / 2 - 0.2 - (M.USB_CUTOUT_R if sx else 0))))
+    ywall = uc["y_outer"] - M.CASE_WALL / 2
+    r_ = M.USB_CUTOUT_R
+    empty = all(not m.case.is_inside(Vector(uc["X"] + sx * (uc["W"] / 2 - 0.2), ywall, uc["Z"] + sz * (uc["H"] / 2 - 0.2 - (r_ if sx else 0))))
                 for sx in (-1, 0, 1) for sz in (-1, 1))
-    solid_out = all(m.case.is_inside(Vector(uc["X"] + sx * (uc["W"] / 2 + 0.3), ywall, uc["Z"])) for sx in (-1, 1))
+    solid_out = all(m.case.is_inside(Vector(uc["X"] + sx * (uc["W"] / 2 + 0.3), ywall, uc["Z"])) for sx in (-1, 1)) and \
+        m.case.is_inside(Vector(uc["X"], ywall, uc["Z"] - uc["H"] / 2 - 0.1)) and m.case.is_inside(Vector(uc["X"], ywall, uc["Z"] + uc["H"] / 2 + 0.1))
     uw = Box(u["W"], u["Y_mouth"] - u["Y_in"], u["H"], align=(Align.CENTER, Align.MIN, Align.MAX)).moved(
         Location((u["X"], u["Y_in"], L["pcb_bot"])))
     clr = uw.distance_to(m.case)
-    ok = abs(uc["X"] - jx) < 0.01 and abs(uc["X"] - u["X"]) < 0.01 and empty and solid_out
-    rec("PASS" if ok else "FAIL", "USB-C opening on the connector",
+    ok = abs(uc["X"] - jx) < 0.01 and abs(uc["X"] - u["X"]) < 0.01 and empty and solid_out and clr >= 0.2 - 1e-3 and \
+        abs(uc["W"] - u["W"] - 2 * M.USB_CLEARANCE) < 1e-6
+    rec("PASS" if ok else "FAIL", "USB-C opening clears the connector",
         "opening X %.3f, connector shell-pin centre X %.3f (dX %.4f), Z centre %.3f = shell centre; probes inside %s, "
-        "outside %s; %.1f x %.1f mm opening, connector body to case %.2f mm, mouth %.2f mm behind the outer wall face"
+        "outside %s; %.2f x %.2f mm opening (shell %.2f x %.2f + %.1f each side, R %.1f), shell box (sharp corners) to case %.2f mm, "
+        "%.1f mm lead-in chamfer; receptacle mouth %.2f mm %s the outer wall face"
         % (uc["X"], jx, uc["X"] - jx, uc["Z"], "empty" if empty else "HIT", "solid" if solid_out else "EMPTY",
-           uc["W"], uc["H"], clr, cy1 - u["Y_mouth"]))
+           uc["W"], uc["H"], u["W"], u["H"], M.USB_CLEARANCE, M.USB_CUTOUT_R, clr, M.USB_CHAMFER,
+           abs(u["Y_mouth"] - uc["y_outer"]), "beyond" if u["Y_mouth"] > uc["y_outer"] else "behind"))
+    mouth = u["Y_mouth"] - uc["y_outer"]
+    rec("INFO", "USB-C mouth position", "mouth %+.2f mm from the case outer face (+ = receptacle sticks out of the opening); "
+        "a plug body larger than the opening seats against the wall face" % mouth)
 
-    # ---------- 7. bosses on the 16 holes ----------
+    # ---------- 7. floor holes and posts on the 20 holes ----------
     axes = []
     for f in m.case.faces():
         if f.geom_type == GeomType.CYLINDER and abs(f.radius - M.BOSS_HOLE / 2) < 1e-6:
             c = BRepAdaptor_Surface(f.wrapped).Cylinder().Axis().Location()
             axes.append((c.X(), c.Y()))
-    found = []
-    for h in m.holes:
-        dmin = min(math.hypot(a[0] - h["X"], a[1] - h["Y"]) for a in axes) if axes else 1e9
-        found.append(dmin)
-    sc = [s.center() for n, g, s, c, r, p in inst if g in ("screw_top", "screw_bottom")]
+    found = [min(math.hypot(a[0] - h["X"], a[1] - h["Y"]) for a in axes) if axes else 1e9 for h in m.holes]
+    sc = [s.center() for n, g, s, c, r, p in inst if g in ("screw_top", "screw_bottom", "standoff", "spacer")]
     sdev = max(min(math.hypot(c.X - h["X"], c.Y - h["Y"]) for h in m.holes) for c in sc)
-    rec("PASS" if max(found) < 0.005 and len(m.holes) == 16 else "FAIL", "screw bosses on the 16 holes",
-        "16 boss holes found in the case, worst axis offset %.4f mm from the KiCad holes; screws %.4f mm"
-        % (max(found), sdev))
-    nk = [n for n in m.necks if n["neck_h"] > 0]
-    thin = [n for n in nk if n["r"] - M.BOSS_HOLE / 2 < M.BOSS_NECK_MIN_WALL]
-    rec("PASS" if not thin else "WARN", "boss vs bottom parts",
-        "boss OD %.1f; nearest part to a hole centre %.2f mm (%s); %d bosses need a neck%s"
-        % (M.BOSS_OD, min(n["nearest_dist"] for n in m.necks),
-           min(m.necks, key=lambda n: n["nearest_dist"])["nearest"], len(nk), "" if not thin else ", thin: " + str(thin)))
+    rec("PASS" if max(found) < 0.005 and len(m.holes) == 20 else "FAIL", "floor holes on the 20 PCB holes",
+        "%d floor holes (M2 clearance %.1f) found, worst axis offset %.4f mm from the KiCad holes; screws, standoffs and spacers %.4f mm"
+        % (len(m.holes), M.BOSS_HOLE, max(found), sdev))
+    lc = min(m.holes, key=lambda h: h["lower_clear_2d"])
+    uc_ = min(m.holes, key=lambda h: h["standoff_clear_2d"])
+    st = "PASS" if lc["lower_clear_2d"] > 0.1 else "WARN"
+    rec(st, "lower standoffs vs bottom parts",
+        "hex AF %.1f; tightest plan-view clearance to a part body (courtyard - %.2f) or switch peg: %.2f mm at %s (%s); "
+        "all others >= %.2f mm" % (M.STANDOFF_AF, M.COURTYARD_EXCESS, lc["lower_clear_2d"], lc["ref"], lc["lower_nearest"],
+                                   sorted(h["lower_clear_2d"] for h in m.holes)[1]))
+    rec("PASS" if uc_["standoff_clear_2d"] > 0.3 else "WARN", "upper spacers vs switch housings",
+        "tightest plan-view clearance to a switch bottom housing %.2f mm at %s (lower body 13.95 = spec 14.00 -0.05)" % (uc_["standoff_clear_2d"], uc_["ref"]))
 
     # ---------- 8. bottom side clearance ----------
     parts = [(n, s) for n, g, s, c, r, p in inst if g in ("part", "usb")]
-    floor_only = m.case & Box(1000, 1000, L["floor_top"] - L["floor_bot"] + 0.01, align=(Align.CENTER, Align.CENTER, Align.MIN)).moved(
-        Location((0, 0, L["floor_bot"])))
     lowest = min(s.bounding_box().min.Z for n, s in parts)
     dfloor = lowest - L["floor_top"]
     dcase = min(s.distance_to(m.case) for n, s in parts)
-    rec("PASS" if dfloor >= M.BOTTOM_CLEARANCE - 1e-6 else "FAIL", "bottom parts clear the floor",
-        "tallest %s %.2f mm; lowest part Z %.2f, floor top %.2f: %.2f mm air (BOTTOM_CLEARANCE %.1f); "
-        "nearest any case surface %.2f mm; %s" % (m.tallest[0], m.tallest[1], lowest, L["floor_top"], dfloor,
-                                               M.BOTTOM_CLEARANCE, dcase, M.DNP_NOTE))
-    del floor_only
+    dpcbcase = m.pcb.distance_to(m.case & Box(1000, 1000, L["wall_top"] - L["floor_top"], align=(Align.CENTER, Align.CENTER, Align.MIN)).moved(
+        Location((0, 0, L["floor_top"]))))
+    ipcb = inter_vol(m.pcb, m.case)
+    rec("PASS" if dfloor >= M.BOTTOM_CLEARANCE_MIN - 1e-6 and dcase > 0 and ipcb < VOL_EPS else "FAIL",
+        "PCB and bottom parts clear the case",
+        "tallest %s %.2f mm; lowest part Z %.2f, floor top %.2f: %.2f mm air (>= %.1f); nearest any case surface %.2f mm; "
+        "PCB to case %.2f mm, overlap %.3f mm3; %s" % (m.tallest[0], m.tallest[1], lowest, L["floor_top"], dfloor,
+                                                    M.BOTTOM_CLEARANCE_MIN, dcase, dpcbcase, ipcb, M.DNP_NOTE))
 
     # ---------- 9. screws ----------
-    th = M.STANDOFF_HEIGHT
-    e_top = m.top_screw_l - M.PLATE_T
-    e_bot = m.bot_screw_l - (L["pcb_top"] - L["cbore_top"])
+    th = M.STANDOFF_LOW_H
+    e_top = m.top_screw_l - m.top_stack
+    e_bot = m.bot_screw_l - M.CASE_FLOOR_T
     gap = th - e_top - e_bot
-    st = "PASS" if gap >= 0 and min(e_top, e_bot) >= 1.5 else ("WARN" if gap >= 0 else "FAIL")
-    rec(st, "screw lengths / thread", "top M2x%.2f (next shorter common %s), bottom M2x%.2f (next shorter common %s, from under the case floor); "
-        "engagement %.2f / %.2f mm in a %.2f mm standoff, tips %.2f apart%s"
-        % (m.top_screw_l, M.std_len(m.top_screw_l), m.bot_screw_l, M.std_len(m.bot_screw_l), e_top, e_bot, th, gap,
-           "" if st == "PASS" else ": under 1.5 mm (~4 threads) each, see README"))
+    st = "PASS" if gap >= M.SCREW_TIP_GAP - 1e-9 and min(e_top, e_bot) >= M.ENGAGE_MIN - 1e-9 else "FAIL"
+    rec(st, "screw lengths / thread", "top M2x%g (plate %.1f + spacer %.1f + PCB %.1f = %.1f, engages %.2f mm), bottom M2x%g (floor %.1f, "
+        "engages %.2f mm) in the %.1f mm lower standoff; tips %.2f apart (>= %.1f); both stock lengths; thread %.1f mm = %d threads at 0.4 pitch minimum"
+        % (m.top_screw_l, M.PLATE_T, M.STANDOFF_HEIGHT, M.PCB_T, m.top_stack, e_top, m.bot_screw_l, M.CASE_FLOOR_T, e_bot, th, gap,
+           M.SCREW_TIP_GAP, M.ENGAGE_MIN, round(M.ENGAGE_MIN / 0.4)))
+    rec("PASS" if M.FOOT_H >= M.SCREW_HEAD_K + 0.3 else "FAIL", "bottom screw heads clear the desk",
+        "head %.1f mm below the floor, feet %.1f mm" % (M.SCREW_HEAD_K, M.FOOT_H))
 
     # ---------- 10. split halves ----------
     lv, rv, cv = m.case_left.volume, m.case_right.volume, m.case.volume
     lr = inter_vol(m.case_left, m.case_right)
     bl, br = m.case_left.bounding_box(), m.case_right.bounding_box()
     s = m.split_x
-    boss_cl = min(min(abs(h["X"] - s), abs(h["X"] - (s + M.SPLIT_LAP + M.SPLIT_FIT_GAP))) - M.BOSS_OD / 2 for h in m.holes
-                  if s - M.BOSS_OD < h["X"] < s + M.SPLIT_LAP + M.BOSS_OD + 1) if any(
-        s - M.BOSS_OD < h["X"] < s + M.SPLIT_LAP + M.BOSS_OD + 1 for h in m.holes) else 99
-    usb_cl = min(abs(uc["X"] - uc["W"] / 2 - (s + M.SPLIT_LAP + M.SPLIT_FIT_GAP)), abs(uc["X"] + uc["W"] / 2 - s))
-    cut_boss = [h["ref"] for h in m.holes if s - M.BOSS_OD / 2 < h["X"] < s + M.SPLIT_LAP + M.SPLIT_FIT_GAP + M.BOSS_OD / 2]
-    ok = lr < VOL_EPS and not cut_boss and usb_cl > 0.5
+    lap = M.SPLIT_LAP + M.SPLIT_FIT_GAP
+    post_cl = min(min(abs(h["X"] - s), abs(h["X"] - (s + lap))) if not (s < h["X"] < s + lap) else 0.0 for h in m.holes)
+    cut_post = [h["ref"] for h in m.holes if s - M.SPLIT_POST_CLEAR < h["X"] < s + lap + M.SPLIT_POST_CLEAR]
+    usb_cl = min(abs(uc["X"] - uc["W"] / 2 - M.USB_CHAMFER - (s + lap)), abs(uc["X"] + uc["W"] / 2 + M.USB_CHAMFER - s)) \
+        if not (uc["X"] - uc["W"] / 2 - M.USB_CHAMFER < s + lap and s < uc["X"] + uc["W"] / 2 + M.USB_CHAMFER) else 0.0
+    ok = lr < VOL_EPS and not cut_post and usb_cl >= M.SPLIT_USB_CLEAR - 1e-6 and abs((lv + rv) - cv) < 0.01 * cv and \
+        max(bl.size.X, bl.size.Y, br.size.X, br.size.Y) < 180
     rec("PASS" if ok else "FAIL", "case split", "plane X %.2f (board centre %+.1f), lap %.1f, fit gap %.2f; halves %.1f x %.1f "
-        "and %.1f x %.1f mm (height %.1f); overlap %.4f mm3; volumes %.1f + %.1f = %.1f of %.1f cm3 (fit gap removes %.2f); "
-        "nearest boss edge %.1f mm, USB opening %.1f mm from the joint"
-        % (s, M.SPLIT_X_OFFSET, M.SPLIT_LAP, M.SPLIT_FIT_GAP, bl.size.X, bl.size.Y, br.size.X, br.size.Y, bl.size.Z, lr,
-           lv / 1e3, rv / 1e3, (lv + rv) / 1e3, cv / 1e3, (cv - lv - rv) / 1e3, boss_cl, usb_cl))
+        "and %.1f x %.1f mm (height %.1f, fit a 180 x 180 bed); overlap %.4f mm3; volumes %.1f + %.1f = %.1f of %.1f cm3 (fit gap removes %.2f); "
+        "nearest post %.1f mm from the lap zone, USB opening %.1f mm"
+        % (s, s - m.BW / 2, M.SPLIT_LAP, M.SPLIT_FIT_GAP, bl.size.X, bl.size.Y, br.size.X, br.size.Y, bl.size.Z, lr,
+           lv / 1e3, rv / 1e3, (lv + rv) / 1e3, cv / 1e3, (cv - lv - rv) / 1e3, post_cl, usb_cl))
 
     # printable solids: valid B-rep and closed (manifold) STL from build.py
     for name, shp in (("case", m.case), ("case-left", m.case_left), ("case-right", m.case_right)):
@@ -296,20 +359,34 @@ def main():
                                     "STL closed (every edge shared by 2 triangles)" if tight else "STL has open edges"))
 
     # ---------- 11. feet ----------
-    fc = min(math.hypot(fx - h["X"], fy - h["Y"]) - M.FOOT_D / 2 - M.CBORE_D / 2 for fx, fy in m.feet for h in m.holes)
-    rec("PASS" if fc > 0 else "WARN", "feet clear of screw heads", "%d feet D%.0f x %.1f; nearest counterbore %.1f mm"
+    fc = min(math.hypot(fx - h["X"], fy - h["Y"]) - M.FOOT_D / 2 - M.SCREW_HEAD_D / 2 for fx, fy in m.feet for h in m.holes)
+    rec("PASS" if fc > 0 else "WARN", "feet clear of screw heads", "%d feet D%.0f x %.1f; nearest bottom screw head %.1f mm"
         % (len(m.feet), M.FOOT_D, M.FOOT_H, fc))
 
-    # ---------- 12. heights ----------
+    # ---------- 12. params.json = the model ----------
+    pj = os.path.join(HERE, "params.json")
+    if os.path.exists(pj):
+        P = json.load(open(pj))
+        ok = (abs(P["case"]["wall"] - M.CASE_WALL) < 1e-9 and abs(P["case"]["gap_pcb_to_wall"] - M.CASE_GAP) < 1e-9 and
+              abs(P["case"]["floor"] - M.CASE_FLOOR_T) < 1e-9 and abs(P["standoff"]["lower_height"] - M.STANDOFF_LOW_H) < 1e-9 and
+              abs(P["standoff"]["upper_height"] - M.STANDOFF_HEIGHT) < 1e-9 and abs(P["tallest_bottom_part"]["height"] - m.tallest[1]) < 1e-9 and
+              P["screws"]["top"]["length"] == m.top_screw_l and P["screws"]["bottom"]["length"] == m.bot_screw_l)
+        rec("PASS" if ok else "FAIL", "params.json", "wall %.1f, gap %.1f, floor %.1f, standoffs %.1f + %.1f, tallest %.2f, screws M2x%g / M2x%g"
+            % (P["case"]["wall"], P["case"]["gap_pcb_to_wall"], P["case"]["floor"], P["standoff"]["lower_height"], P["standoff"]["upper_height"],
+               P["tallest_bottom_part"]["height"], P["screws"]["top"]["length"], P["screws"]["bottom"]["length"]))
+    else:
+        rec("FAIL", "params.json", "missing (run build.py)")
+
+    # ---------- 13. heights ----------
     lv_ = sorted(L.items(), key=lambda kv: kv[1])
     print("\nZ levels (mm, Z 0 = PCB top):")
     for k, v in reversed(lv_):
         print("  %-10s %+7.2f" % (k, v))
     cs = m.summary()["case_size"]
     rec("INFO", "heights", "cap top %.2f above PCB top; case floor bottom -> cap top %.2f mm, + feet %.2f mm; "
-        "case %.2f x %.2f x %.2f mm; floor gap %.2f mm (PCB bottom -> floor top)"
+        "case %.2f x %.2f x %.2f mm; PCB bottom -> floor top %.2f mm"
         % (L["cap_top"], L["cap_top"] - L["floor_bot"], L["cap_top"] - L["foot_bot"], cs[0], cs[1], cs[2], m.floor_gap))
-    rec("INFO", "placeholders", "switch housing / stem / pegs, cap corner + wall, USB-C body height, part heights, feet: UNVERIFIED")
+    rec("INFO", "placeholders", "switch corner radii and stem well, cap corner + wall, USB-C body height, part heights, feet, standoff AF, tape: UNVERIFIED (switch dimensions otherwise from the Gateron spec sheet)")
 
     nf = sum(1 for r in rows if r[0] == "FAIL")
     nw = sum(1 for r in rows if r[0] == "WARN")
