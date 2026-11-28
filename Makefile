@@ -1,0 +1,38 @@
+# steno-board: reproduce and check the whole design.  See docs/SETUP.md for the tools.
+PCB := pcb/kicad
+.PHONY: help layout pcb check fab plate print outline clean
+
+help:
+	@echo "make layout   regenerate pcb/layout.json from layout/layout.html (node)"
+	@echo "make pcb      regenerate the KiCad project from layout.json (placement only; routing is a separate step, see pcb/HANDOFF.md)"
+	@echo "make check    run every PCB check (DRC, ERC, plate DRC, USB pair, holes, standoffs, BOM)"
+	@echo "make fab      write Gerbers and drill files to pcb/fab/ (not committed)"
+	@echo "make print    1:1 layout print PDF (layout/print/)"
+	@echo "make outline  outline drawing pcb/kicad/renders/outline.png"
+
+layout:
+	node pcb/tools/export-layout.js
+
+# WARNING: this rewrites an UNROUTED board over pcb/kicad/steno.kicad_pcb.  Route with pcb/tools/route.py afterwards (pcb/HANDOFF.md 4a/5).
+pcb:
+	python3 pcb/tools/generate.py
+
+check:
+	pcb/tools/check_all.sh
+
+fab:
+	rm -rf pcb/fab && mkdir -p pcb/fab
+	kicad-cli pcb export gerbers --output pcb/fab/ $(PCB)/steno.kicad_pcb
+	kicad-cli pcb export drill --output pcb/fab/ $(PCB)/steno.kicad_pcb
+	kicad-cli pcb export gerbers --output pcb/fab/plate/ $(PCB)/plate.kicad_pcb
+	kicad-cli pcb export drill --output pcb/fab/plate/ $(PCB)/plate.kicad_pcb
+	@echo "Gerbers in pcb/fab/. Check them in the fab's viewer before ordering; ask before uploading."
+
+print:
+	python3 layout/print/make-print.py
+
+outline:
+	python3 pcb/tools/render_outline.py
+
+clean:
+	rm -rf pcb/fab pcb/tools/__pycache__
