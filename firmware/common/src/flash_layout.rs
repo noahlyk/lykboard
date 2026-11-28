@@ -61,8 +61,10 @@ pub const APP: Region = Region {
     start: 0x0801_0000,
     end: 0x0806_0000,
 };
-/// Sensitivity profiles and SOCD (`profile::ProfileSet`). Sector 7 is the last 128 KB erase unit; the app gave up
-/// its last sector for it (the app is about 35 KB of the 320 KB left). Erasing 128 KB stalls the CPU for up to about 2 s, which only happens on `SaveProfile`.
+/// Sensitivity profiles and SOCD (`profile::ProfileSet`).
+///
+/// Sector 7 is the last 128 KB erase unit; the app gave up its last sector for it (the app is about 35 KB of the
+/// 320 KB left). Erasing 128 KB stalls the CPU for up to about 2 s, which only happens on `SaveProfile`.
 pub const PROFILES: Region = Region {
     start: 0x0806_0000,
     end: FLASH_BASE + FLASH_SIZE,
