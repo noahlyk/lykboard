@@ -6,6 +6,8 @@
 //! steno-calib calibrate    rest (hands off), then press every key to the bottom once; stores the page in flash
 //! steno-calib reset        erase the stored calibration
 //! steno-calib bootloader   reboot the board into its DFU bootloader
+//! steno-calib profile ...  live sensitivity profiles (list, get, set, activate, save, defaults)
+//! steno-calib socd ...     SOCD pairs (get, set); see `profile` and `socd` in the usage text
 //! ```
 //!
 //! Key names come from the same generated key table as the firmware; `info` warns when the board was built from a
@@ -35,6 +37,8 @@
     clippy::unused_self
 )]
 
+mod profiles;
+
 use std::fmt::Write as _;
 use std::io::{BufRead, Write as _};
 use std::process::ExitCode;
@@ -59,21 +63,29 @@ commands:
   calibrate    rest (hands off the board), then press every key to the bottom once; saves to flash
   reset        erase the stored calibration (asks first unless --yes)
   bootloader   reboot the board into its DFU bootloader
+  profile ...  live sensitivity profiles, socd ...  SOCD pairs (below)
 
 The board must run the steno-board app firmware (USB 1209:0001). On Linux the hidraw node needs a udev rule,
 see firmware/tools/50-steno-board.rules.";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Command {
     Info,
     Status,
     Calibrate,
     Reset { yes: bool },
     Bootloader,
+    Profiles { cmd: profiles::Cmd, json: bool },
     Help,
 }
 
 fn parse_args(args: &[String]) -> Result<Command, String> {
+    if let Some(group @ ("profile" | "socd")) = args.first().map(String::as_str) {
+        return Ok(Command::Profiles {
+            cmd: profiles::parse(group, &args[1..])?,
+            json: args.iter().any(|a| a == "--json"),
+        });
+    }
     let yes = args.iter().any(|a| a == "--yes" || a == "-y");
     let words: Vec<&str> = args
         .iter()
@@ -93,6 +105,12 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
 
 struct Board {
     dev: HidDevice,
+}
+
+impl profiles::Link for Board {
+    fn call(&self, req: Request) -> Result<Response, String> {
+        Self::call(self, req)
+    }
 }
 
 impl Board {
@@ -387,7 +405,7 @@ fn calibrate(b: &Board) -> Result<(), String> {
 
 fn run(cmd_: Command) -> Result<(), String> {
     if cmd_ == Command::Help {
-        println!("{USAGE}");
+        println!("{USAGE}\n\n{}", profiles::USAGE);
         return Ok(());
     }
     let b = Board::open()?;
@@ -417,6 +435,15 @@ fn run(cmd_: Command) -> Result<(), String> {
                 usb_ids::PID_BOOTLOADER
             );
         }
+        Command::Profiles { cmd, json } => match profiles::run(&b, &cmd, json) {
+            Ok(out) => print!("{out}"),
+            Err(e) => {
+                if json {
+                    print!("{}", profiles::error_json(&e));
+                }
+                return Err(e);
+            }
+        },
         Command::Help => unreachable!(),
     }
     Ok(())
@@ -427,7 +454,7 @@ fn main() -> ExitCode {
     let command = match parse_args(&args) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("{e}\n\n{USAGE}");
+            eprintln!("{e}\n\n{USAGE}\n\n{}", profiles::USAGE);
             return ExitCode::from(2);
         }
     };

@@ -495,7 +495,10 @@ pub const fn page_error_text(code: u8) -> &'static str {
 
 const _: () = {
     assert!(DEFAULT_BOOT_SLOT < NUM_SLOTS);
-    assert!(TRAVEL_FULL == 1000, "the default profiles assume 1000 units");
+    assert!(
+        TRAVEL_FULL == 1000,
+        "the default profiles assume 1000 units"
+    );
     assert!(KeyParams::gaming().validate().is_ok());
     assert!(KeyParams::typing().validate().is_ok());
     assert!(KeyParams::steno().validate().is_ok());

@@ -174,8 +174,16 @@ fn malformed_requests_get_a_status_never_a_panic() {
     assert_eq!(with(&|b| b[1] = NUM_SLOTS as u8), Err(Status::BadSlot));
     assert_eq!(with(&|b| b[1] = 255), Err(Status::BadSlot));
     assert_eq!(with(&|b| b[2] = 0), Err(Status::BadArgument), "empty mask");
-    assert_eq!(with(&|b| b[2] = 0x80), Err(Status::BadArgument), "unknown field");
-    assert_eq!(with(&|b| b[15] = 0x80), Err(Status::BadArgument), "reserved flag");
+    assert_eq!(
+        with(&|b| b[2] = 0x80),
+        Err(Status::BadArgument),
+        "unknown field"
+    );
+    assert_eq!(
+        with(&|b| b[15] = 0x80),
+        Err(Status::BadArgument),
+        "reserved flag"
+    );
     assert_eq!(with(&|b| b[16] = 0), Err(Status::BadKey), "empty selection");
     // bitmap target
     let bm = |edit: &dyn Fn(&mut [u8; REPORT_LEN])| {
@@ -246,9 +254,18 @@ fn malformed_requests_get_a_status_never_a_panic() {
 #[test]
 fn truncated_and_unknown_requests() {
     assert_eq!(Request::decode_checked(&[]), Err(Status::UnknownCommand));
-    assert_eq!(Request::decode_checked(&[0x7F]), Err(Status::UnknownCommand));
-    assert_eq!(Request::decode_checked(&[0x00; 64]), Err(Status::UnknownCommand));
-    assert_eq!(Request::decode_checked(&[0xFF; 64]), Err(Status::UnknownCommand));
+    assert_eq!(
+        Request::decode_checked(&[0x7F]),
+        Err(Status::UnknownCommand)
+    );
+    assert_eq!(
+        Request::decode_checked(&[0x00; 64]),
+        Err(Status::UnknownCommand)
+    );
+    assert_eq!(
+        Request::decode_checked(&[0xFF; 64]),
+        Err(Status::UnknownCommand)
+    );
     // every known command with its arguments cut short
     for r in all_requests() {
         let full = r.encode();
@@ -266,8 +283,14 @@ fn truncated_and_unknown_requests() {
             "{r:?}: only argument-less commands decode from one byte"
         );
     }
-    assert_eq!(Request::decode_checked(&[cmd::KEY_STATUS]), Err(Status::BadArgument));
-    assert_eq!(Request::decode_checked(&[cmd::GET_PROFILE, 0]), Err(Status::BadArgument));
+    assert_eq!(
+        Request::decode_checked(&[cmd::KEY_STATUS]),
+        Err(Status::BadArgument)
+    );
+    assert_eq!(
+        Request::decode_checked(&[cmd::GET_PROFILE, 0]),
+        Err(Status::BadArgument)
+    );
 }
 
 #[test]
@@ -302,7 +325,10 @@ fn random_bytes_never_panic_and_decode_stably() {
             assert_eq!(Request::decode_checked(&r.encode()), Ok(r));
         }
     }
-    assert!(decoded > 1000, "the fuzz reached valid requests ({decoded})");
+    assert!(
+        decoded > 1000,
+        "the fuzz reached valid requests ({decoded})"
+    );
 }
 
 #[test]
@@ -419,8 +445,16 @@ fn malformed_responses_are_rejected() {
     let mut b = good;
     b[5 + 12] = 0x80; // reserved flag bit
     assert_eq!(Response::decode(cmd::GET_PROFILE, &b), None);
-    assert_eq!(Response::decode(cmd::GET_PROFILE, &good[..40]), None, "short");
-    assert_eq!(Response::decode(cmd::GET_SOCD, &good), None, "other command");
+    assert_eq!(
+        Response::decode(cmd::GET_PROFILE, &good[..40]),
+        None,
+        "short"
+    );
+    assert_eq!(
+        Response::decode(cmd::GET_SOCD, &good),
+        None,
+        "other command"
+    );
     let mut s = Response::Socd {
         slot: 0,
         pair: 0,
@@ -459,7 +493,10 @@ fn responses_decode_without_panic_on_random_bytes() {
 
 #[test]
 fn profile_errors_map_to_distinct_statuses() {
-    assert_eq!(profile_error_status(ProfileError::BadSlot), (Status::BadSlot, 0));
+    assert_eq!(
+        profile_error_status(ProfileError::BadSlot),
+        (Status::BadSlot, 0)
+    );
     assert_eq!(
         profile_error_status(ProfileError::BadKey(77)),
         (Status::BadKey, 77)
@@ -468,8 +505,14 @@ fn profile_errors_map_to_distinct_statuses() {
         profile_error_status(ProfileError::BadParams(5, "x")),
         (Status::BadParams, 5)
     );
-    assert_eq!(profile_error_status(ProfileError::BadPair), (Status::BadPair, 0));
-    assert_eq!(profile_error_status(ProfileError::BadSocd), (Status::BadSocd, 0));
+    assert_eq!(
+        profile_error_status(ProfileError::BadPair),
+        (Status::BadPair, 0)
+    );
+    assert_eq!(
+        profile_error_status(ProfileError::BadSocd),
+        (Status::BadSocd, 0)
+    );
 }
 
 #[test]

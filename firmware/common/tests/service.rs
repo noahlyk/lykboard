@@ -137,7 +137,11 @@ fn info_reports_version_slots_and_active() {
     assert_eq!(i.boot, i.active);
     assert_eq!(i.num_keys as usize, NUM_KEYS);
     assert_eq!(i.max_pairs as usize, MAX_SOCD_PAIRS);
-    assert_eq!(profile::page_error_text(i.page_error), profile::page_error_text(2), "erased");
+    assert_eq!(
+        profile::page_error_text(i.page_error),
+        profile::page_error_text(2),
+        "erased"
+    );
 }
 
 #[test]
@@ -165,7 +169,11 @@ fn example_session() {
     assert_eq!(key_params(&mut b, 0, 10).actuation, 300);
     assert_eq!(key_params(&mut b, 0, 21).release_point, 250);
     assert_eq!(key_params(&mut b, 0, 22).actuation, 120, "untouched");
-    assert_eq!(key_params(&mut b, 0, 10).rt_press, 40, "unmasked field kept");
+    assert_eq!(
+        key_params(&mut b, 0, 10).rt_press,
+        40,
+        "unmasked field kept"
+    );
     // SOCD on a pair
     let cfg = SocdPair {
         key_a: 30,
@@ -192,7 +200,10 @@ fn example_session() {
     assert_eq!(b.erases, 0, "nothing above wrote flash");
     assert!(ProfileSet::deserialize(&b.flash).is_err());
     // save slot 0: flash written once, boots into slot 0
-    assert_eq!(b.req(Request::SaveProfile { slot: 0 }), ok(cmd::SAVE_PROFILE, 0));
+    assert_eq!(
+        b.req(Request::SaveProfile { slot: 0 }),
+        ok(cmd::SAVE_PROFILE, 0)
+    );
     assert_eq!(b.erases, 1);
     let i = info(&mut b);
     assert_eq!((i.active, i.boot, i.page_error), (0, 0, 0));
@@ -247,8 +258,15 @@ fn save_keeps_other_slots_as_stored_not_as_edited() {
     b.req(Request::SaveProfile { slot: 3 });
     let page = ProfileSet::deserialize(&b.flash).unwrap();
     assert_eq!(page.slots[3].keys[0].actuation, 700);
-    assert_eq!(page.slots[2], Profile::default_for_slot(2), "slot 2 not saved");
-    assert_eq!(page.boot_slot as usize, DEFAULT_BOOT_SLOT, "the active slot");
+    assert_eq!(
+        page.slots[2],
+        Profile::default_for_slot(2),
+        "slot 2 not saved"
+    );
+    assert_eq!(
+        page.boot_slot as usize, DEFAULT_BOOT_SLOT,
+        "the active slot"
+    );
 }
 
 #[test]
@@ -259,7 +277,9 @@ fn errors_come_back_as_status_codes() {
     raw[1] = 9;
     assert_eq!(b.call(&raw), err(cmd::ACTIVATE_PROFILE, Status::BadSlot, 0));
     assert_eq!(b.call(&[0x99]), err(0x99, Status::UnknownCommand, 0));
-    assert_eq!(b.call(&[cmd::SET_SOCD, 0]), err(cmd::SET_SOCD, Status::BadArgument, 0)
+    assert_eq!(
+        b.call(&[cmd::SET_SOCD, 0]),
+        err(cmd::SET_SOCD, Status::BadArgument, 0)
     );
 
     // values that parse but do not validate come back from the engine
@@ -274,7 +294,11 @@ fn errors_come_back_as_status_codes() {
         params: bad,
     });
     assert_eq!(r, err(cmd::SET_KEY_PARAMS, Status::BadParams, 3));
-    assert_eq!(key_params(&mut b, 1, 3), KeyParams::typing(), "nothing applied");
+    assert_eq!(
+        key_params(&mut b, 1, 3),
+        KeyParams::typing(),
+        "nothing applied"
+    );
     let same = SocdPair {
         key_a: 5,
         key_b: 5,
@@ -282,7 +306,11 @@ fn errors_come_back_as_status_codes() {
         hysteresis: 0,
     };
     assert_eq!(
-        b.req(Request::SetSocd { slot: 1, pair: 0, cfg: same }),
+        b.req(Request::SetSocd {
+            slot: 1,
+            pair: 0,
+            cfg: same
+        }),
         err(cmd::SET_SOCD, Status::BadSocd, 0)
     );
     b.req(Request::SetSocd {
@@ -332,7 +360,11 @@ fn a_failed_flash_write_is_reported_and_changes_nothing_stored() {
         err(cmd::SAVE_PROFILE, Status::FlashError, 0)
     );
     let i = info(&mut b);
-    assert_eq!(profile::page_error_text(i.page_error), profile::page_error_text(2), "still no page");
+    assert_eq!(
+        profile::page_error_text(i.page_error),
+        profile::page_error_text(2),
+        "still no page"
+    );
 }
 
 #[test]
@@ -373,7 +405,10 @@ fn get_profile_pages_cover_every_key() {
                 assert!(count > 0);
                 for (n, k) in keys.iter().take(count as usize).enumerate() {
                     let i = first + n;
-                    assert_eq!(k.top_deadzone, if i == 0 || i == NUM_KEYS - 1 { 17 } else { 40 });
+                    assert_eq!(
+                        k.top_deadzone,
+                        if i == 0 || i == NUM_KEYS - 1 { 17 } else { 40 }
+                    );
                 }
                 seen += count as usize;
                 first += count as usize;

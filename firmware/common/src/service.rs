@@ -11,9 +11,7 @@
 
 use crate::engine::{Engine, KeyTarget};
 use crate::keytable::NUM_KEYS;
-use crate::profile::{
-    self, KEY_PARAMS_LEN, KeyParams, NUM_SLOTS, ProfileSet, page_error_code,
-};
+use crate::profile::{self, KEY_PARAMS_LEN, KeyParams, NUM_SLOTS, ProfileSet, page_error_code};
 use crate::protocol::{
     KEYS_PER_PROFILE_READ, PROTOCOL_VERSION, ProfileInfo, Request, Response, Status, cmd,
     profile_error_status,
@@ -25,7 +23,9 @@ use crate::socd::MAX_SOCD_PAIRS;
 pub enum Handled {
     Reply(Response),
     /// Write slot `slot` to flash (see the module comment).
-    Save { slot: usize },
+    Save {
+        slot: usize,
+    },
     /// Not a profile command.
     NotProfile,
 }
@@ -87,12 +87,10 @@ impl ProfileService {
                 page_error: self.page_error,
                 key_params_len: KEY_PARAMS_LEN as u8,
             }),
-            Request::ActivateProfile { slot } => {
-                match self.engine.activate(slot as usize) {
-                    Ok(()) => ack(cmd::ACTIVATE_PROFILE, Status::Ok, 0),
-                    Err(e) => refused(cmd::ACTIVATE_PROFILE, e),
-                }
-            }
+            Request::ActivateProfile { slot } => match self.engine.activate(slot as usize) {
+                Ok(()) => ack(cmd::ACTIVATE_PROFILE, Status::Ok, 0),
+                Err(e) => refused(cmd::ACTIVATE_PROFILE, e),
+            },
             Request::GetProfile { slot, first } => {
                 let Some(p) = self.engine.slot(slot as usize) else {
                     return Handled::Reply(ack(cmd::GET_PROFILE, Status::BadSlot, 0));
@@ -152,7 +150,9 @@ impl ProfileService {
             },
             Request::SaveProfile { slot } => {
                 return if (slot as usize) < NUM_SLOTS {
-                    Handled::Save { slot: slot as usize }
+                    Handled::Save {
+                        slot: slot as usize,
+                    }
                 } else {
                     Handled::Reply(ack(cmd::SAVE_PROFILE, Status::BadSlot, 0))
                 };

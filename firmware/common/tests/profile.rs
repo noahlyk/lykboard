@@ -92,16 +92,15 @@ fn named_defaults() {
     assert!(!steno.rapid_trigger);
     assert!(steno.actuation >= 850 && steno.actuation < 1000);
     assert!(steno.release_point < steno.actuation && steno.release_point >= 800);
-    assert_eq!(steno.release_hysteresis(), steno.actuation - steno.release_point);
+    assert_eq!(
+        steno.release_hysteresis(),
+        steno.actuation - steno.release_point
+    );
 }
 
 #[test]
 fn key_params_wire_round_trip_and_reserved_bits() {
-    for k in [
-        KeyParams::gaming(),
-        KeyParams::typing(),
-        KeyParams::steno(),
-    ] {
+    for k in [KeyParams::gaming(), KeyParams::typing(), KeyParams::steno()] {
         assert_eq!(KeyParams::decode(&k.encode()), Some(k));
     }
     let mut b = KeyParams::typing().encode();
@@ -204,12 +203,21 @@ fn group_helpers_apply_to_lists_and_all_keys() {
     assert_eq!(p.keys[3], steno);
     assert_eq!(p.keys[7], steno);
     assert_eq!(p.keys[4], KeyParams::typing());
-    assert_eq!(p.set_all_keys(field::RT_PRESS, &KeyParams {
-        rt_press: 99,
-        ..steno
-    }), Ok(NUM_KEYS));
+    assert_eq!(
+        p.set_all_keys(
+            field::RT_PRESS,
+            &KeyParams {
+                rt_press: 99,
+                ..steno
+            }
+        ),
+        Ok(NUM_KEYS)
+    );
     assert!(p.keys.iter().all(|k| k.rt_press == 99));
-    assert_eq!(p.keys[3].actuation, steno.actuation, "other fields untouched");
+    assert_eq!(
+        p.keys[3].actuation, steno.actuation,
+        "other fields untouched"
+    );
 }
 
 #[test]
@@ -444,10 +452,13 @@ fn random_garbage_never_loads_and_never_panics() {
 fn saved_replaces_one_slot_and_sets_the_boot_slot() {
     let base = ProfileSet::defaults();
     let mut live = Profile::default_for_slot(0);
-    live.set_all_keys(field::ACTUATION, &KeyParams {
-        actuation: 150,
-        ..KeyParams::gaming()
-    })
+    live.set_all_keys(
+        field::ACTUATION,
+        &KeyParams {
+            actuation: 150,
+            ..KeyParams::gaming()
+        },
+    )
     .unwrap();
     let out = ProfileSet::saved(base.clone(), 0, &live, 2).unwrap();
     assert_eq!(out.slots[0], live);

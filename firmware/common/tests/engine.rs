@@ -134,10 +134,17 @@ fn profiles_actuate_at_their_own_points() {
         set.boot_slot = slot;
         let mut s = Sim::with(set);
         let out = s.walk(A, 1000);
-        let first = out.iter().position(|&x| x).expect("pressed on the way down") as u16 + 1;
+        let first = out
+            .iter()
+            .position(|&x| x)
+            .expect("pressed on the way down") as u16
+            + 1;
         press_at.push(first);
     }
-    assert!(press_at[0] < press_at[1], "gaming shallower than typing: {press_at:?}");
+    assert!(
+        press_at[0] < press_at[1],
+        "gaming shallower than typing: {press_at:?}"
+    );
     assert!(press_at[1] < press_at[2], "steno deepest: {press_at:?}");
     assert!(press_at[2] > 850, "steno near bottom-out: {press_at:?}");
 }
@@ -178,7 +185,10 @@ fn rapid_trigger_per_key_in_gaming() {
     assert!(s.scan()[A]);
     // lift by more than the release sensitivity (4 % of the usable travel): released while still deep
     s.walk(A, 540);
-    assert!(!s.scan()[A], "rapid trigger released far above the reset point");
+    assert!(
+        !s.scan()[A],
+        "rapid trigger released far above the reset point"
+    );
     s.walk(A, 600);
     assert!(s.scan()[A], "pressed again without leaving the zone");
 }
@@ -250,7 +260,11 @@ fn depth_wins_flip_point() {
     let (a, b) = (600u16, 600 + 41 * 1000 / 920 + 1);
     assert!(scaled(b) - scaled(a) > 40);
     assert_eq!(s.step(a, b), (false, true));
-    assert_eq!(s.step(a, 600 + 30), (false, true), "back inside the band: B stays");
+    assert_eq!(
+        s.step(a, 600 + 30),
+        (false, true),
+        "back inside the band: B stays"
+    );
 }
 
 #[test]
@@ -265,7 +279,11 @@ fn neutral_and_first_input_wins() {
     let mut s = typing_with(SocdMode::FirstInputWins, 0);
     s.walk(A, 600);
     s.walk(B, 900);
-    assert_eq!(s.step(600, 900), (true, false), "A first, B deeper and later: A");
+    assert_eq!(
+        s.step(600, 900),
+        (true, false),
+        "A first, B deeper and later: A"
+    );
     s.walk(A, 0);
     assert_eq!(s.step(0, 900), (false, true));
 }
@@ -280,9 +298,7 @@ fn only_listed_pairs_are_touched_and_off_is_the_default() {
     let out = s.scan();
     assert!(!out[A] && !out[B], "the pair is cancelled");
     assert!(
-        out.iter()
-            .enumerate()
-            .all(|(k, &x)| x || k == A || k == B),
+        out.iter().enumerate().all(|(k, &x)| x || k == A || k == B),
         "every other key unaffected"
     );
 }
@@ -312,7 +328,10 @@ fn switching_keeps_a_held_key_that_is_still_valid_and_releases_one_that_is_not()
     s.walk(A, 500);
     assert!(s.scan()[A]);
     s.e.activate(0).unwrap();
-    assert!(s.scan()[A], "held through the switch, no release/press glitch");
+    assert!(
+        s.scan()[A],
+        "held through the switch, no release/press glitch"
+    );
     // steno: actuation 900, so a key at 500 is not pressed in steno: released at the switch
     s.e.activate(2).unwrap();
     assert!(!s.scan()[A]);
@@ -341,9 +360,8 @@ fn live_edits_to_the_active_slot_apply_at_the_next_scan() {
     let mut s = Sim::new();
     s.walk(A, 300);
     assert!(!s.scan()[A], "below typing actuation (40 %)");
-    let n = s
-        .e
-        .set_key_params(
+    let n =
+        s.e.set_key_params(
             1,
             field::ACTUATION | field::RELEASE_POINT,
             KeyTarget::List(&[A, B]),
@@ -413,16 +431,36 @@ fn a_refused_edit_changes_nothing() {
 #[test]
 fn load_defaults_resets_one_slot_including_socd() {
     let mut s = typing_with(SocdMode::Neutral, 0);
-    s.e.set_key_params(1, field::ACTUATION, KeyTarget::All, &KeyParams { actuation: 500, ..KeyParams::typing() })
-        .unwrap();
-    s.e.set_key_params(0, field::ACTUATION, KeyTarget::All, &KeyParams { actuation: 150, ..KeyParams::gaming() })
-        .unwrap();
+    s.e.set_key_params(
+        1,
+        field::ACTUATION,
+        KeyTarget::All,
+        &KeyParams {
+            actuation: 500,
+            ..KeyParams::typing()
+        },
+    )
+    .unwrap();
+    s.e.set_key_params(
+        0,
+        field::ACTUATION,
+        KeyTarget::All,
+        &KeyParams {
+            actuation: 150,
+            ..KeyParams::gaming()
+        },
+    )
+    .unwrap();
     s.e.load_defaults(1).unwrap();
     assert_eq!(*s.e.slot(1).unwrap(), Profile::default_for_slot(1));
     assert_ne!(*s.e.slot(0).unwrap(), Profile::default_for_slot(0));
     s.walk(A, 700);
     s.walk(B, 700);
-    assert_eq!(s.step(700, 700), (true, true), "SOCD gone with the defaults");
+    assert_eq!(
+        s.step(700, 700),
+        (true, true),
+        "SOCD gone with the defaults"
+    );
     assert_eq!(s.e.load_defaults(NUM_SLOTS), Err(ProfileError::BadSlot));
 }
 
@@ -432,7 +470,8 @@ fn socd_change_while_both_keys_are_held_takes_over_cleanly() {
     s.walk(A, 700);
     s.walk(B, 700);
     assert_eq!(s.step(700, 700), (true, true));
-    s.e.set_socd(1, 0, socd(SocdMode::LastInputWins, 0)).unwrap();
+    s.e.set_socd(1, 0, socd(SocdMode::LastInputWins, 0))
+        .unwrap();
     let (a, b) = s.step(700, 700);
     assert!(!(a && b), "never both once SOCD is on");
     assert!(a || b);
@@ -450,8 +489,17 @@ fn random_play_never_outputs_both_keys_of_an_active_pair() {
         let mut e = Engine::new(ProfileSet::defaults());
         for slot in 0..NUM_SLOTS {
             e.set_socd(slot, 0, socd(mode, 20)).unwrap();
-            e.set_socd(slot, 1, SocdPair { key_a: 30, key_b: 31, mode, hysteresis: 0 })
-                .unwrap();
+            e.set_socd(
+                slot,
+                1,
+                SocdPair {
+                    key_a: 30,
+                    key_b: 31,
+                    mode,
+                    hysteresis: 0,
+                },
+            )
+            .unwrap();
         }
         let mut depth = [0u16; NUM_KEYS];
         for i in 0..30_000 {
@@ -460,11 +508,21 @@ fn random_play_never_outputs_both_keys_of_an_active_pair() {
                 depth[k] = d.clamp(0, 1000) as u16;
             }
             if rng.range(0, 499) == 0 {
-                e.activate(rng.range(0, NUM_SLOTS as i64 - 1) as usize).unwrap();
+                e.activate(rng.range(0, NUM_SLOTS as i64 - 1) as usize)
+                    .unwrap();
             }
             if rng.range(0, 700) == 0 {
-                let p = KeyParams { rt_press: rng.range(1, 200) as u16, ..KeyParams::typing() };
-                e.set_key_params(rng.range(0, 3) as usize, field::RT_PRESS, KeyTarget::All, &p).unwrap();
+                let p = KeyParams {
+                    rt_press: rng.range(1, 200) as u16,
+                    ..KeyParams::typing()
+                };
+                e.set_key_params(
+                    rng.range(0, 3) as usize,
+                    field::RT_PRESS,
+                    KeyTarget::All,
+                    &p,
+                )
+                .unwrap();
             }
             let out = *e.process(&depth);
             assert!(!(out[A] && out[B]), "{mode:?} scan {i}: both of pair 0");
