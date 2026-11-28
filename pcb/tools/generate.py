@@ -368,19 +368,22 @@ SEL_PULLDOWNS = [("R340", "MUX_S0", MUX_X[-1] + 13.8 - USB_X, 9.84), ("R341", "M
 # LDO: Diodes AP2114H-3.3TRG1 (SOT-223, LCSC C150716), 1 A, 30 uVrms, stable with >= 4.7 uF ceramic.
 # Pins VERIFIED in the AP2114 datasheet (BCD/Diodes, Rev 2.2 Jan 2013, "Pin Descriptions" p.3): SOT-223 (H)
 # 1 GND, 2 VOUT (= tab), 3 VIN; no EN pin on SOT-223.  Abs max VIN 6.5 V; dropout 450 mV typ at 1 A (3.3 V).
-# Heat (p.7 Absolute Maximum Ratings: theta_JA 128 C/W on a minimum pad; p.8 theta_JC 50.9 C/W): at the planning
-# load 333 mA, (5.25 - 3.3) x 0.333 = 0.65 W = +83 C on the minimum pad, so the tab sits on +3V3 copper on both
-# layers (LDO_HEAT_B / LDO_HEAT_F, 8 thermal vias in the F.Cu island): estimate 70-90 C/W -> +45-60 C at 0.65 W, +27-35 C at a
-# realistic 0.39 W (BUILD-REPORT "Power", not measured).  Replaces the 300 mA TPS7A2033 (over its rating at 333 mA).
+# Heat (datasheet Rev 2.2 p.7: theta_JA 128 C/W "no heatsink", p.8: theta_JC 50.9 C/W; TJ 150 C, OTSD 160 C): at the
+# planning load 333 mA, (5.25 - 3.3) x 0.333 = 0.65 W.  The tab sits on +3V3 copper (LDO_HEAT_B on B.Cu, 1.6 cm2 filled,
+# under the solid F.Cu GND, which is the real heat sink through 1.1 mm of FR4; LDO_HEAT_F + 8 vias add < 0.5 C).
+# tools/ldo_thermal.py (FD model, BUILD-REPORT "Phase 4f"): +46 C at 0.65 W (h 10), +51 C in a closed case (h 6),
+# +27 C at the typical 0.39 W; +69-75 C if theta_JC 50.9 is junction-to-tab.  Not measured.
 LDO_PART = "AP2114H-3.3TRG1"
 LDO_FP = ("Package_TO_SOT_SMD", "SOT-223-3_TabPin2")
 LDO_POS = (-45.0, 7.94)          # dx from USB_X, dy from the back edge: in the free gap between muxes 2 and 3 (centre
                                  # y -5.8: pins behind, the +3V3 corridor via right behind pin 2, power row behind that)
-# +3V3 copper for the tab heat (review S4), boxes relative to the tab pad centre (x0, x1, y0, y1), key-area mm.  B.Cu:
-# from 1 mm in front of pins 1-3 to the sense-line band, between the column-4 +3V3A trunk and mux 3's lanes (the fill
-# keeps its clearances); F.Cu: an island over the body and tab between the F.Cu select lines and the COM lines, tied
-# to B.Cu by the thermal vias route.py draws around the tab.  About 0.85 cm2 (B) + ~0.27 cm2 (F) instead of 0.5 cm2.
-LDO_HEAT_B = (-5.45, 5.45, -4.5, 3.6)
+# +3V3 copper for the tab heat (review S4), relative to the tab pad centre, key-area mm.  B.Cu (polygon): from 1 mm
+# in front of pins 1-3 to the sense-line band, east to mux 3's lanes, west to the column-4 +3V3A trunk (x None = trunk
+# edge + zone clearance, computed in the zone code), plus a tongue in front of the band between that trunk and
+# column 5's lanes (x <= -3.73, y <= 11.4; B.Cu there is free: the key area has no B.Cu pour).  1.6 cm2 filled (was
+# 0.82).  F.Cu: an island over the body and tab between the F.Cu select lines and the COM lines, tied to B.Cu by the
+# thermal vias route.py draws around the tab (~0.27 cm2; it displaces GND, so a bigger one would not help).
+LDO_HEAT_B = [(None, -4.5), (5.45, -4.5), (5.45, 3.6), (-3.73, 3.6), (-3.73, 11.4), (None, 11.4)]   # None = west edge
 LDO_HEAT_F = (-5.45, 5.45, -1.65, 0.79)   # back edge 1.65 mm behind the tab: leaves a GND channel on F.Cu
                                              # between the island and the +3V3A rail (else the F.Cu GND between the COM
                                              # lines and the rail east of the LDO is an unconnected island)
@@ -1141,8 +1144,12 @@ else:
 _tab = max((p for p in board.FindFootprintByReference("U301").Pads() if p.GetNumber() == "2"),
            key=lambda p: p.GetSize().x * p.GetSize().y).GetPosition()      # centred on the tab, clear of pins 1/3
 _lcx, _lcy = pcbnew.ToMM(_tab.x) - KX0, pcbnew.ToMM(_tab.y) - KY0
-for _layer, (_x0, _x1, _y0, _y1) in ((pcbnew.B_Cu, LDO_HEAT_B), (pcbnew.F_Cu, LDO_HEAT_F)):
-    zone(_layer, "+3V3", _box(_lcx + _x0, _lcy + _y0, _lcx + _x1, _lcy + _y1), 3, clearance=0.25, full=True)
+_west = col(4) + KEY_TRUNK_X + 0.2 + 0.25 - _lcx           # column-4 +3V3A trunk (0.4 mm) + the zone clearance
+assert -10.5 < _west < -6.0, ("LDO heat area: trunk moved", _west)
+zone(pcbnew.B_Cu, "+3V3", _poly([(_lcx + (_west if x is None else x), _lcy + y) for x, y in LDO_HEAT_B]), 3,
+     clearance=0.25, full=True)
+_x0, _x1, _y0, _y1 = LDO_HEAT_F
+zone(pcbnew.F_Cu, "+3V3", _box(_lcx + _x0, _lcy + _y0, _lcx + _x1, _lcy + _y1), 3, clearance=0.25, full=True)
 
 # stitching vias along the rim centre line every RIM_VIA_PITCH: rim ring <-> the other GND copper
 _cs = _grow(OUTLINE, -(RIM_INSET + RIM_W / 2))       # keep the set alive while its outline is read
