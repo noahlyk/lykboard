@@ -84,7 +84,15 @@ def params(m):
         "tape": {"thickness": M.TAPE_T, "inset_from_wall_faces": M.TAPE_INSET},
         "usb_c": {"x": r(m.usb["X"]), "z_centre": r(m.usb["Zc"]), "receptacle": [r(m.usb["W"]), m.usb["H"]],
                   "cutout": [r(m.usb_cut["W"]), r(m.usb_cut["H"])], "cutout_radius": M.USB_CUTOUT_R, "chamfer": M.USB_CHAMFER,
-                  "mouth_beyond_outer_face": r(m.usb["Y_mouth"] - m.usb_cut["y_outer"])},
+                  "mouth_beyond_outer_face": r(m.usb["Y_mouth"] - m.usb_cut["y_outer"]),
+                  "receptacle_choice": M.USB_RECEPTACLE, "pcb_footprint": m.usb_tails["fp"],
+                  "cutout_fixed": m.usb_cut["fixed"], "cutout_auto": [r(m.usb_cut["W_auto"]), r(m.usb_cut["H_auto"])],
+                  "top_tails_signal_shell": [m.usb_tails["signal"], m.usb_tails["shell"]]},
+        "switch": {"model": "Gateron LP Magnetic Jade KS-33CF10B030NW-D272", "above_shoulder": M.SW_ABOVE_PLATE,
+                   "shoulder_to_case_bottom": M.SW_SHOULDER_TO_CASE, "peg_d": M.SW_PEG_D, "peg_x": M.SW_PEG_X,
+                   "pcb_centre_hole": M.SW_PCB_POST_HOLE, "pcb_peg_hole": M.SW_PCB_PEG_HOLE, "sensor_offset": M.SW_SENSOR_OFFSET,
+                   "mounted_turned_180_except": sorted(k["id"] for k in m.keys if not k["turn"]),
+                   "plate_window": M.PLATE_WINDOW},
         "split": {"x": m.split_x, "lap": M.SPLIT_LAP, "fit_gap": M.SPLIT_FIT_GAP},
         "z_levels": {k: r(v) for k, v in L.items()},
     }
@@ -127,10 +135,10 @@ def main():
                     os.path.join(R, "back-usb-closeup.png"), 8, 90,
                     "USB-C opening close-up (%.2f x %.2f mm, R %.1f, %.1f mm lead-in chamfer)" % (c["W"], c["H"], c["R"], c["chamfer"]),
                     focus=((u["X"], u["Y_mouth"], u["Zc"]), 16, 8), size=(12, 6.5))
-        offs = {"foot": -30, "screw_bottom": -18, "case": 0, "standoff": 8, "part": 16, "usb": 16, "pcb": 16, "spacer": 28,
+        offs = {"foot": -30, "screw_bottom": -18, "case": 0, "standoff": 8, "part": 16, "usb": 16, "usb_tail": 16, "pcb": 16, "spacer": 28,
                 "tape": 33, "plate": 42, "switch": 56, "stem": 56, "screw_top": 52, "cap": 80}
         layers = []                       # bottom to top: the painter draws whole layers in this order
-        for li, g in enumerate(("foot", "screw_bottom", "case", "standoff", "part", "usb", "pcb", "spacer", "tape", "plate",
+        for li, g in enumerate(("foot", "screw_bottom", "case", "standoff", "part", "usb", "pcb", "usb_tail", "spacer", "tape", "plate",
                                 "screw_top", "switch", "stem", "cap")):
             if g == "case":
                 its = render.scene(m, ["none"], extra=[(m.case_left, render.RENDER_COLORS["case_left"], 0),

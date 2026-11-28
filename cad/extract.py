@@ -67,6 +67,7 @@ def board_data(path, with_parts):
     b = pcbnew.LoadBoard(path)
     outline, cut_holes = edge_outline(b)
     d = dict(file=os.path.relpath(path, ROOT), thickness=mm(b.GetDesignSettings().GetBoardThickness()),
+             copper_layers=b.GetCopperLayerCount(),
              outline=outline, outline_holes=cut_holes, standoffs=[], switches=[], parts=[])
     for fp in b.GetFootprints():
         ref = fp.GetReference()

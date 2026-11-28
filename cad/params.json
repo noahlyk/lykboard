@@ -108,7 +108,36 @@
   ],
   "cutout_radius": 1.2,
   "chamfer": 0.8,
-  "mouth_beyond_outer_face": 0.21
+  "mouth_beyond_outer_face": 0.21,
+  "receptacle_choice": "GCT USB4105-GF-A-060 recommended (docs/research-hardware-gates.md); PCB still has USB4085",
+  "pcb_footprint": "USB_C_Receptacle_GCT_USB4085",
+  "cutout_fixed": true,
+  "cutout_auto": [
+   9.95,
+   4.31
+  ],
+  "top_tails_signal_shell": [
+   0.4,
+   0.9
+  ]
+ },
+ "switch": {
+  "model": "Gateron LP Magnetic Jade KS-33CF10B030NW-D272",
+  "above_shoulder": 3.35,
+  "shoulder_to_case_bottom": 2.5,
+  "peg_d": 1.7,
+  "peg_x": 5.075,
+  "pcb_centre_hole": 5.2,
+  "pcb_peg_hole": 1.7,
+  "sensor_offset": 4.3,
+  "mounted_turned_180_except": [
+   "R1C7",
+   "T1",
+   "T2",
+   "T3",
+   "T4"
+  ],
+  "plate_window": 14.0
  },
  "split": {
   "x": 140.1,

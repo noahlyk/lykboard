@@ -65,6 +65,160 @@ def stl_closed(path):
     return bool((cnt == 2).all())
 
 
+def source_checks(m, inst):
+    """parts present, PCB facts, outline vs caps, plate windows, switch orientation, hole fits, standoff reach,
+    stack heights, plate = enclosure top, USB-C placement, open stack reading"""
+    L, d, b = m.L, m.data, m.data["board"]
+    by = {n: s for n, g, s, c, r, p in inst}
+    # parts present
+    want = {"pcb": 1, "plate": 1, "case": 1, "switch": 76, "stem": 76, "cap": 76, "standoff": 20, "spacer": 20,
+            "screw_top": 20, "screw_bottom": 20, "usb": 1}
+    if M.TAPE_T > 0:
+        want["tape"] = 1
+    got = {}
+    for n, g, s, c, r, p in inst:
+        got[g] = got.get(g, 0) + 1
+    bad = {g: (got.get(g, 0), w) for g, w in want.items() if got.get(g, 0) != w}
+    rec("PASS" if not bad else "FAIL", "parts present",
+        ", ".join("%s %d" % (g, got.get(g, 0)) for g in want) + (", %d bottom parts, %d USB tail sets" % (got.get("part", 0), got.get("usb_tail", 0)))
+        + ("" if not bad else "; WRONG: %s" % bad))
+
+    # PCB: 4 layers, every electronic part on the underside
+    front = [p["ref"] for p in b["parts"] if p["side"] == "F"]
+    nl = b.get("copper_layers")
+    rec("PASS" if nl == M.PCB_COPPER_LAYERS and not front else "FAIL", "PCB layers / parts on the underside",
+        "%s copper layers (want %d), %.2f mm; %d parts on the bottom, %d on the top%s; top side = 76 switches + 20 standoffs only"
+        % (nl, M.PCB_COPPER_LAYERS, b["thickness"], sum(1 for p in b["parts"] if p["side"] == "B"), len(front),
+           "" if not front else " (%s)" % ", ".join(front[:8])))
+
+    # outline: uniform EDGE_FROM_CAP from the keycaps, EDGE_FROM_CAP - (pitch - cap) / 2 beyond the key cells
+    out = [m.xy(*q) for q in b["outline"]]
+    grid = [k for k in m.keys if abs(k["rot"]) < 1e-6]
+    pitch = min(math.hypot(a["X"] - c["X"], a["Y"] - c["Y"]) for a, c in itertools.combinations(grid, 2))
+    half = M.CAP_W / 2
+
+    def corners(k, h):
+        a = math.radians(k["rot"])
+        return [(k["X"] + sx * h * math.cos(a) - sy * h * math.sin(a), k["Y"] + sx * h * math.sin(a) + sy * h * math.cos(a))
+                for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    dv = [min(M._square_dist(p, k, half) for k in m.keys) for p in out]
+    dc = [min(M._seg_dist(c, out[i], out[(i + 1) % len(out)]) for i in range(len(out))) for k in m.keys for c in corners(k, half)]
+    dmin = min(min(dv), min(dc))
+    on = sum(1 for v in dv if abs(v - M.EDGE_FROM_CAP) < 0.02)
+    cell = dmin - (pitch - M.CAP_W) / 2
+    rec("PASS" if abs(dmin - M.EDGE_FROM_CAP) < 0.01 else "FAIL", "PCB outline vs keycaps",
+        "nearest cap edge to Edge.Cuts %.3f mm (want %.1f), key cells (pitch %.2f) %.3f mm; %d of %d outline vertices at %.1f +-0.02 "
+        "(the rest: filled pockets / thumb wedge); plate / case outline = this + %.1f"
+        % (dmin, M.EDGE_FROM_CAP, pitch, cell, on, len(out), M.EDGE_FROM_CAP, M.CASE_GAP + M.CASE_WALL))
+
+    # plate windows: PLATE_WINDOW square in each key's frame
+    worst, nwin = 0.0, 0
+    for h in d["plate"]["outline_holes"]:
+        pts = [m.xy(*q) for q in h]
+        cx, cy = sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
+        k = min(m.keys, key=lambda k: math.hypot(k["X"] - cx, k["Y"] - cy))
+        a = math.radians(k["rot"])
+        loc = [((p[0] - k["X"]) * math.cos(a) + (p[1] - k["Y"]) * math.sin(a), -(p[0] - k["X"]) * math.sin(a) + (p[1] - k["Y"]) * math.cos(a))
+               for p in pts]
+        w = max(q[0] for q in loc) - min(q[0] for q in loc)
+        hh = max(q[1] for q in loc) - min(q[1] for q in loc)
+        worst = max(worst, abs(w - M.PLATE_WINDOW), abs(hh - M.PLATE_WINDOW))
+        nwin += 1
+    rec("PASS" if nwin == 76 and worst < 0.005 else "FAIL", "plate switch windows",
+        "%d windows, %.2f square in the key frame (worst error %.4f mm; 0.5 corner radii); switch lower body %.2f leaves %.3f per side "
+        "(spec 14.00 -0.05; body corner radius UNVERIFIED, must be >= 0.5 to clear the window corners)"
+        % (nwin, M.PLATE_WINDOW, worst, M.SW_BOTTOM_W, (M.PLATE_WINDOW - M.SW_BOTTOM_W) / 2))
+
+    # switch orientation: turned 180 except SW_TURN_EXCEPT, sensor at SW_SENSOR_OFFSET
+    wrong = [k["id"] for k in m.keys if (k["turn"] == 0) != (k["id"] in M.SW_TURN_EXCEPT)]
+    serr = max(max(abs(k["sensor_local"][0]), abs(abs(k["sensor_local"][1]) - M.SW_SENSOR_OFFSET)) for k in m.keys)
+    nt = sum(1 for k in m.keys if k["turn"])
+    rec("PASS" if not wrong and serr < 0.01 else "FAIL", "switch orientation (sensor side)",
+        "%d switches turned 180 deg, %d as drawn (%s); every key's Hall sensor %.2f mm from the switch centre (worst error %.4f)%s"
+        % (nt, 76 - nt, ", ".join(sorted(k["id"] for k in m.keys if not k["turn"])), M.SW_SENSOR_OFFSET, serr,
+           "" if not wrong else "; WRONG: %s" % wrong))
+
+    # switch holes in the PCB: drawing values and fit
+    pegs = [hh["dx"] for s in b["switches"] for hh in s["holes"] if hh["dx"] < 3]
+    posts = [hh["dx"] for s in b["switches"] for hh in s["holes"] if hh["dx"] >= 3]
+    spec_ok = len(pegs) == 152 and len(posts) == 76 and all(abs(x - M.SW_PCB_PEG_HOLE) < 1e-3 for x in pegs) and \
+        all(abs(x - M.SW_PCB_POST_HOLE) < 1e-3 for x in posts)
+    c_peg, c_post = (min(pegs) - M.SW_PEG_D) / 2, (min(posts) - M.SW_POST_D) / 2
+    rec("PASS" if spec_ok else "FAIL", "switch PCB holes = drawing", "%d peg holes dia %.2f, %d post holes dia %.2f (drawing: %.2f / %.2f)"
+        % (len(pegs), min(pegs), len(posts), min(posts), M.SW_PCB_PEG_HOLE, M.SW_PCB_POST_HOLE))
+    rec("PASS" if min(c_peg, c_post) >= M.SW_PCB_HOLE_FIT_MIN - 1e-9 else "WARN", "switch peg / post fit",
+        "radial clearance peg %.3f mm (peg %.2f +-0.05 in a %.2f hole: line-to-line, up to 0.025 interference per side at max "
+        "peg + min drill), post %.3f mm (want >= %.2f); the drawing asks for these holes, so test-fit a sample before ordering"
+        % (c_peg, M.SW_PEG_D, min(pegs), c_post, M.SW_PCB_HOLE_FIT_MIN))
+
+    # standoff reach: each lower standoff spans floor top -> PCB bottom, each spacer PCB top -> plate underside, touching both
+    bad, worst = [], 0.0
+    for h in m.holes:
+        lo, up = by["standoff " + h["ref"]], by["spacer " + h["ref"]]
+        bl, bu = lo.bounding_box(), up.bounding_box()
+        e = max(abs(bl.min.Z - L["floor_top"]), abs(bl.max.Z - L["pcb_bot"]), abs(bu.min.Z - L["pcb_top"]), abs(bu.max.Z - L["plate_bot"]))
+        t = max(lo.distance_to(m.case), lo.distance_to(m.pcb), up.distance_to(m.pcb), up.distance_to(m.plate))
+        worst = max(worst, e, t)
+        if e > 1e-6 or t > 1e-6:
+            bad.append(h["ref"])
+    rec("PASS" if not bad else "FAIL", "standoff reach", "%d posts: lower %.2f from floor top %+.2f to PCB bottom %+.2f, upper %.2f from PCB top "
+        "to plate underside %+.2f; each part touches both neighbours (worst gap %.1e mm)%s"
+        % (len(m.holes), M.STANDOFF_LOW_H, L["floor_top"], L["pcb_bot"], M.STANDOFF_HEIGHT, L["plate_bot"], worst,
+           "" if not bad else "; NOT REACHING: %s" % bad))
+
+    # stack heights against the switch drawing: case bottom on the PCB top, shoulder on the plate top
+    e = []
+    for k in (m.keys[0], next(k for k in m.keys if k["turn"])):
+        s = by["switch " + k["ref"]]
+        bb = s.bounding_box()
+        e += [abs(bb.max.Z - (L["plate_top"] + M.SW_ABOVE_PLATE)), s.distance_to(m.pcb), s.distance_to(m.plate),
+              abs(bb.min.Z - (L["plate_top"] - M.SW_POST_BELOW_SHOULDER))]
+    st = [abs(L["plate_top"] - L["pcb_top"] - M.SW_SHOULDER_TO_CASE), abs(M.PLATE_T - 1.2), abs(M.PCB_T - 1.2),
+          abs(L["sw_top"] - L["plate_top"] - 3.35), abs(L["plate_bot"] - L["pcb_top"] - 1.30), abs(L["pcb_bot"] - L["floor_top"] - 4.0)]
+    rec("PASS" if max(e) < 1e-6 and max(st) < 1e-6 else "FAIL", "stack heights vs sources",
+        "PCB top -> plate top %.2f (= shoulder to case bottom 2.50), housing %.2f above the plate (3.35), post end %.2f below the PCB "
+        "bottom; switch touches the PCB top and the plate top (gaps %.1e); plate %.1f, PCB %.1f, spacer %.2f, lower standoff %.1f"
+        % (L["plate_top"] - L["pcb_top"], L["sw_top"] - L["plate_top"], L["pcb_bot"] - (L["plate_top"] - M.SW_POST_BELOW_SHOULDER),
+           max(e), M.PLATE_T, M.PCB_T, M.STANDOFF_HEIGHT, M.STANDOFF_LOW_H))
+    rec("WARN", "OPEN: upper spacer reading",
+        "1.30 = 2.50 - 1.20 assumes the 1.20 board in Gateron's section is the PCB and the case bottom rests on it; the sheet also "
+        "gives 1.20 as latch-to-shoulder (= plate). If the case bottom does not touch the PCB the spacer is set by the latches, not "
+        "by 2.50: measure a sample (ASSEMBLY.md)")
+
+    # plate top = top of the enclosure, flush: nothing of the case above the plate underside
+    cbb = m.case.bounding_box()
+    enc = [s.bounding_box().max.Z for n, g, s, c, r, p in inst if g in ("case", "pcb", "standoff", "spacer", "tape", "usb", "usb_tail", "part")]
+    pbb = m.plate.bounding_box()
+    ok = cbb.max.Z <= L["plate_bot"] + 1e-6 and max(enc) <= L["plate_bot"] + 1e-6 and abs(pbb.max.Z - L["plate_top"]) < 1e-6
+    rec("PASS" if ok else "FAIL", "plate top = enclosure top",
+        "plate top Z %+.2f is the top surface (case rim Z %+.2f under the plate, highest enclosed part %+.2f); side face runs from %+.2f "
+        "to %+.2f in one plane with a %.2f tape line at Z %+.2f; only switches, caps and the %.1f mm screw heads stand above it"
+        % (pbb.max.Z, cbb.max.Z, max(enc), L["floor_bot"], pbb.max.Z, M.TAPE_T, L["wall_top"], M.SCREW_HEAD_K))
+
+    # USB-C: middle of the back edge, mouth out, cutout parameter vs the receptacle on the PCB
+    u, uc = m.usb, m.usb_cut
+    j1 = next(p for p in b["parts"] if p["ref"] == "J1")
+    dx = u["X"] - m.BW / 2
+    ok = abs(dx) < 0.05 and j1["side"] == "B" and abs(j1["rot"] % 360) < 1e-6 and u["Y_mouth"] > m.BH
+    rec("PASS" if ok else "FAIL", "USB-C on the back edge centre", "%s %s side, rot %g, X %.3f vs board centre %.3f (dX %+.3f), mouth Y %.2f "
+        "past the PCB back edge %.2f (straight out)" % (j1["fp"], j1["side"], j1["rot"], u["X"], m.BW / 2, dx, u["Y_mouth"], m.BH))
+    diff = max(abs(uc["W"] - uc["W_auto"]), abs(uc["H"] - uc["H_auto"]))
+    rec("PASS" if diff < 0.01 else "WARN", "USB-C cutout parameter",
+        "USB_CUTOUT %.2f x %.2f (%s); auto from the PCB receptacle %.2f x %.2f%s; choice: %s"
+        % (uc["W"], uc["H"], "fixed" if uc["fixed"] else "auto", uc["W_auto"], uc["H_auto"],
+           "" if diff < 0.01 else " -- receptacle changed: review USB_CUTOUT_W/H in model.py", M.USB_RECEPTACLE))
+    t = getattr(m, "usb_tails", None)
+    if t and t["n"]:
+        tl = by["J1 tails"]
+        dpl = tl.distance_to(m.plate)
+        dsw = min(by["switch " + k["ref"]].distance_to(tl) for k in m.keys if math.hypot(k["X"] - u["X"], k["Y"] - u["Y_in"]) < 25)
+        rec("PASS" if dpl > 0.1 and dsw > 0.1 else "FAIL", "USB-C leads above the PCB",
+            "%d THT leads of %s stick %.2f (signal) / %.2f (shell) out of the PCB top%s; to plate underside %.2f mm, nearest switch %.2f mm"
+            % (t["n"], t["fp"], t["signal"], t["shell"], "" if t["known"] else " (UNVERIFIED default)", dpl, dsw))
+    else:
+        rec("PASS", "USB-C leads above the PCB", "none (%s)" % (t["fp"] if t else "no J1"))
+
+
 def main():
     t0 = time.time()
     m = M.Model().build()
@@ -198,7 +352,9 @@ def main():
         v = inter_vol(inst[i][2], inst[j][2])
         key = frozenset((gi, gj))
         if key == SWITCH_PCB:
-            if v > VOL_EPS:
+            if v != v:
+                failed_bool.append((inst[i][0], inst[j][0]))      # a failed boolean is never a pass
+            elif v > VOL_EPS:
                 swpcb.append(v)
             continue
         if v != v:
@@ -270,14 +426,15 @@ def main():
     uw = Box(u["W"], u["Y_mouth"] - u["Y_in"], u["H"], align=(Align.CENTER, Align.MIN, Align.MAX)).moved(
         Location((u["X"], u["Y_in"], L["pcb_bot"])))
     clr = uw.distance_to(m.case)
+    side_w, side_h = (uc["W"] - u["W"]) / 2, (uc["H"] - u["H"]) / 2
     ok = abs(uc["X"] - jx) < 0.01 and abs(uc["X"] - u["X"]) < 0.01 and empty and solid_out and clr >= 0.2 - 1e-3 and \
-        abs(uc["W"] - u["W"] - 2 * M.USB_CLEARANCE) < 1e-6
+        min(side_w, side_h) >= M.USB_CLEARANCE_MIN - 1e-6
     rec("PASS" if ok else "FAIL", "USB-C opening clears the connector",
         "opening X %.3f, connector shell-pin centre X %.3f (dX %.4f), Z centre %.3f = shell centre; probes inside %s, "
-        "outside %s; %.2f x %.2f mm opening (shell %.2f x %.2f + %.1f each side, R %.1f), shell box (sharp corners) to case %.2f mm, "
+        "outside %s; %.2f x %.2f mm opening (shell %.2f x %.2f + %.2f / %.2f each side, >= %.1f; R %.1f), shell box (sharp corners) to case %.2f mm, "
         "%.1f mm lead-in chamfer; receptacle mouth %.2f mm %s the outer wall face"
         % (uc["X"], jx, uc["X"] - jx, uc["Z"], "empty" if empty else "HIT", "solid" if solid_out else "EMPTY",
-           uc["W"], uc["H"], u["W"], u["H"], M.USB_CLEARANCE, M.USB_CUTOUT_R, clr, M.USB_CHAMFER,
+           uc["W"], uc["H"], u["W"], u["H"], side_w, side_h, M.USB_CLEARANCE_MIN, M.USB_CUTOUT_R, clr, M.USB_CHAMFER,
            abs(u["Y_mouth"] - uc["y_outer"]), "beyond" if u["Y_mouth"] > uc["y_outer"] else "behind"))
     mouth = u["Y_mouth"] - uc["y_outer"]
     rec("INFO", "USB-C mouth position", "mouth %+.2f mm from the case outer face (+ = receptacle sticks out of the opening); "
@@ -377,7 +534,10 @@ def main():
     else:
         rec("FAIL", "params.json", "missing (run build.py)")
 
-    # ---------- 13. heights ----------
+    # ---------- 13. the assembly against the source facts (ASSEMBLY.md) ----------
+    source_checks(m, inst)
+
+    # ---------- 14. heights ----------
     lv_ = sorted(L.items(), key=lambda kv: kv[1])
     print("\nZ levels (mm, Z 0 = PCB top):")
     for k, v in reversed(lv_):

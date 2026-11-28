@@ -22,6 +22,8 @@ from build123d import (Align, Axis, Box, Cylinder, Edge, Face, Kind, Location, P
 # --- boards (thickness is read from the KiCad files and asserted against these) ---
 PCB_T = 1.2                       # PCB thickness (pcb/kicad/steno.kicad_pcb stackup)
 PLATE_T = 1.2                     # top plate thickness, black FR4 (pcb/kicad/plate.kicad_pcb)
+PCB_COPPER_LAYERS = 4             # check: steno.kicad_pcb copper layer count
+EDGE_FROM_CAP = 2.5               # check: PCB outline is this far from the nearest keycap edge (= 2.0 beyond the key cells)
 
 # --- switch: Gateron Low Profile Magnetic Jade, KS-33CF10B030NW-D272 ---
 # Values marked [SPEC] are from the Gateron spec sheet KS-33CF10B030NW-D272 v2 (2024-08-08), page 7 drawing, as
@@ -46,6 +48,15 @@ SW_CAP_SEAT = 3.6                 # stem top above the housing at rest: scaled o
 SW_TRAVEL = 3.5                   # total travel, Gateron LP Jade product page / spec
 SW_STEM_INSERT = 2.5              # UNVERIFIED stem length inside the cap socket
 SW_STEM_WELL = 5.7                # UNVERIFIED square opening in the housing the stem collar (dia 5.70 [SPEC]) slides in (depth = travel + 0.2)
+SW_SENSOR_OFFSET = 4.30           # [SPEC] Hall sensor centre 4.30 from the switch centre, toward the logo side
+SW_TURN_EXCEPT = ("R1C7", "T1", "T2", "T3", "T4")   # every switch is mounted turned 180 deg (sensor toward the back of the key)
+                                  # except these (pcb/tools/underkeys.py SENSOR_TURN_EXCEPT).  The KiCad switch footprint is
+                                  # symmetric and NOT turned; the turn is read from where each key's sensor U<n> sits and
+                                  # applied to the CAD switch instance; check.py asserts it against this list
+SW_PCB_PEG_HOLE = 1.70            # [SPEC] PCB holes the drawing asks for: 2 x dia 1.70 for the pegs ...
+SW_PCB_POST_HOLE = 5.20           # [SPEC] ... and dia 5.20 for the centre post (check.py compares the KiCad footprint)
+PLATE_WINDOW = 14.00              # [SPEC] plate window, square (+0.05 / -0.02); KiCad plate has 0.5 mm corner radii
+SW_PCB_HOLE_FIT_MIN = 0.05        # check: radial clearance wanted between a switch peg / post and its PCB hole (WARN below)
 
 # --- keycap: SP Keyboards F5 flat, 1u (docs/keycaps.md) ---
 CAP_W = 18.29                     # 0.720 in square (SP Keyboards listing)
@@ -111,9 +122,17 @@ TAPE_T = 0.15                     # double-sided film tape between wall top and 
                                   # sits TAPE_T below the plate.  0 = no tape.  UNVERIFIED product, thickness is the knob
 TAPE_INSET = 0.3                  # tape strip kept this far from both wall faces (no ooze at the flush edge)
 BOSS_HOLE = 2.4                   # M2 clearance hole through the case floor (printed)
-USB_CLEARANCE = 0.5               # cutout clearance round the receptacle shell on every side
-USB_CUTOUT_W = None               # None = receptacle width + 2 * USB_CLEARANCE (from the KiCad fab outline); a number overrides
-USB_CUTOUT_H = None               # None = receptacle height (PART_HEIGHT) + 2 * USB_CLEARANCE
+USB_RECEPTACLE = "GCT USB4105-GF-A-060 recommended (docs/research-hardware-gates.md); PCB still has USB4085"   # not final
+USB_CLEARANCE = 0.5               # auto cutout: clearance round the receptacle shell on every side
+USB_CLEARANCE_MIN = 0.3           # check: the cutout must leave at least this round the shell actually on the PCB
+USB_CUTOUT_W = 9.95               # cutout width;  None = receptacle width (KiCad fab outline) + 2 * USB_CLEARANCE (= 9.95 for the USB4085)
+USB_CUTOUT_H = 4.31               # cutout height; None = receptacle height (PART_HEIGHT) + 2 * USB_CLEARANCE (= 4.31)
+                                  # check.py WARNs when a fixed number differs from the auto value (receptacle changed)
+USB_TOP_TAILS = {                 # THT leads poking out of the PCB TOP (the receptacle is on the underside): (signal, shell) mm
+    "USB_C_Receptacle_GCT_USB4085": (0.40, 0.90),   # GCT drawing: tails 1.60 / legs 2.10 below the seat, 1.2 board
+    "USB_C_Receptacle_GCT_USB4105": (0.0, 0.0),     # -060 stakes 0.60 stay inside the 1.2 board
+}
+USB_TOP_TAIL_UNKNOWN = 1.0        # any other THT receptacle: assume 1.0 (conservative) until its drawing is read
 USB_CUTOUT_R = 1.2                # cutout corner radius: with USB_CLEARANCE 0.5 it still clears a SHARP-cornered shell box by 0.2 mm (check.py)
 USB_CHAMFER = 0.8                 # 45 degree lead-in chamfer on the outside of the cutout (helps a plug overmould find it)
 SPLIT_X_OFFSET = None             # None = chosen by the build: closest to the board centre where the lap joint clears
@@ -135,7 +154,7 @@ COLORS = {"pcb": (0.08, 0.10, 0.09), "plate": (0.12, 0.12, 0.13), "case": (0.22,
           "switch": (0.30, 0.62, 0.45), "stem": (0.30, 0.62, 0.45), "cap": (0.16, 0.16, 0.17),
           "standoff": (0.78, 0.68, 0.36), "screw": (0.70, 0.70, 0.72), "part": (0.55, 0.50, 0.42),
           "usb": (0.80, 0.80, 0.82), "foot": (0.35, 0.30, 0.30), "spacer": (0.70, 0.62, 0.32),
-          "tape": (0.85, 0.85, 0.30)}
+          "tape": (0.85, 0.85, 0.30), "usb_tail": (0.80, 0.75, 0.40)}
 
 
 def part_height(fp):
@@ -301,11 +320,24 @@ class Model:
         self.keys = []
         sw_locs = []
         peg_local = [(-SW_PEG_X, 0.0), (SW_PEG_X, 0.0)]       # [SPEC]; symmetric, so a switch turned 180 deg is the same solid
+        lay = self.data["layout"]["keys"]
+        r1 = next(s for s in b["switches"] if s["ref"] == "SW1")
+        k1 = next(k for k in lay if k["id"] == "R1C1")
+        lox, loy = r1["x"] - k1["x"], r1["y"] - k1["y"]          # key-area origin in KiCad mm (SW1 sits on R1C1)
+        sensors = [p for p in b["parts"] if p["side"] == "B" and p["ref"].startswith("U") and p["fp"].startswith("SOT-23")]
         for s in b["switches"]:
             X, Y = self.xy(s["x"], s["y"])
             a = s["rot"]                              # KiCad CCW (screen) == CAD CCW seen from +Z
-            self.keys.append(dict(ref=s["ref"], X=X, Y=Y, rot=a))
-            sw_locs.append(Location((X, Y, 0), (0, 0, a)))
+            kid = min(lay, key=lambda q: math.hypot(s["x"] - lox - q["x"], s["y"] - loy - q["y"]))["id"]
+            # the key's Hall sensor (nearest SOT-23 on the bottom) tells which way round the switch is mounted:
+            # key-local CAD offset (0, -4.30) = logo side to the front = as drawn; (0, +4.30) = turned 180 deg
+            u = min(sensors, key=lambda p: math.hypot(p["x"] - s["x"], p["y"] - s["y"]))
+            UX, UY = self.xy(u["x"], u["y"])
+            ca, sa = math.cos(math.radians(a)), math.sin(math.radians(a))
+            lx, ly = (UX - X) * ca + (UY - Y) * sa, -(UX - X) * sa + (UY - Y) * ca
+            turn = 180.0 if ly > 0 else 0.0
+            self.keys.append(dict(ref=s["ref"], id=kid, X=X, Y=Y, rot=a, turn=turn, sensor=u["ref"], sensor_local=(lx, ly)))
+            sw_locs.append(Location((X, Y, 0), (0, 0, a + turn)))
         self.peg_local = peg_local
         self.add("switch", "switch", self.switch_shape(peg_local), "switch", sw_locs, refs=[k["ref"] for k in self.keys])
         self.add("stem", "stem", self.stem, "stem", sw_locs, refs=[k["ref"] for k in self.keys])
@@ -327,6 +359,23 @@ class Model:
                 shape = Box(X1 - X0, Y1 - Y0, h, align=(Align.MIN, Align.MIN, Align.MAX)).moved(
                     Location((X0, Y0, L["pcb_bot"])))
                 self.add("J1", "usb", shape, "usb", ref="J1", height=h)
+                # THT leads that come out of the PCB top (into the 1.30 gap under the plate / switch cases)
+                tht = [q for q in p["holes"] if not q.get("npth")]
+                t_sig, t_sh = USB_TOP_TAILS.get(p["fp"], (USB_TOP_TAIL_UNKNOWN,) * 2 if tht else (0.0, 0.0))
+                self.usb_tails = dict(fp=p["fp"], signal=t_sig, shell=t_sh, known=p["fp"] in USB_TOP_TAILS, n=0)
+                tail = None
+                for q in tht:
+                    th = t_sh if q["num"] == "SH" else t_sig
+                    if th <= 0:
+                        continue
+                    QX, QY = self.xy(q["x"], q["y"])
+                    tw, tl = q["dx"] * 0.9, q["dy"] * 0.9          # lead a little smaller than the hole / slot
+                    piece = (Cylinder(tw / 2, th, align=(Align.CENTER, Align.CENTER, Align.MIN)) if abs(q["dx"] - q["dy"]) < 1e-6
+                             else Box(tw, tl, th, align=(Align.CENTER, Align.CENTER, Align.MIN))).moved(Location((QX, QY, L["pcb_top"])))
+                    tail = piece if tail is None else tail + piece
+                    self.usb_tails["n"] += 1
+                if tail is not None:
+                    self.add("J1 tails", "usb_tail", tail, "usb_tail", ref="J1")
                 continue
             # one prototype per (footprint, rotation), placed by translation: keeps the STEP small
             X, Y = self.xy(p["x"], p["y"])
@@ -497,7 +546,9 @@ class Model:
                        amount=USB_CHAMFER + e, taper=45).moved(Location((0, 0, -e))).moved(Location(pl))
         case -= straight
         case -= lead
-        self.usb_cut = dict(X=u["X"], Z=u["Zc"], W=W, H=Hh, R=USB_CUTOUT_R, chamfer=USB_CHAMFER, y_outer=yb)
+        self.usb_cut = dict(X=u["X"], Z=u["Zc"], W=W, H=Hh, R=USB_CUTOUT_R, chamfer=USB_CHAMFER, y_outer=yb,
+                            W_auto=u["W"] + 2 * USB_CLEARANCE, H_auto=u["H"] + 2 * USB_CLEARANCE,
+                            fixed=USB_CUTOUT_W is not None or USB_CUTOUT_H is not None)
         return case
 
     def build_tape(self):
@@ -598,7 +649,8 @@ class Model:
         return dict(levels=L, floor_gap=self.floor_gap, tallest_bottom=self.tallest,
                     case_size=(cx1 - cx0, cy1 - cy0, L["wall_top"] - L["floor_bot"]),
                     board=(self.BW, self.BH), top_screw_l=self.top_screw_l, bot_screw_l=self.bot_screw_l,
-                    split_x=self.split_x, usb=self.usb, usb_cut=self.usb_cut,
+                    split_x=self.split_x, usb=self.usb, usb_cut=self.usb_cut, usb_tails=getattr(self, "usb_tails", None),
+                    switches_not_turned=sorted(k["id"] for k in self.keys if not k["turn"]),
                     overall_height=L["cap_top"] - L["foot_bot"], height_no_feet=L["cap_top"] - L["floor_bot"])
 
 
