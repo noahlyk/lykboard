@@ -178,11 +178,11 @@ STANDOFF_DRILL = 2.2             # M2 clearance hole.  The web between key openi
 # k * PITCH), pocket / thumb holes checked against tools/check_standoffs.py --suggest; check_standoffs.py
 # re-verifies the list (web, parts, edge, nearest-neighbour spacing <= 50 mm, key reach <= 36 mm) on the
 # generated board and plate.py cross-checks it against the plate.
-STANDOFFS = [(38.500, 9.500), (115.500, 9.500), (154.500, 9.500), (231.500, 9.500),
-             (9.500, 19.500), (87.000, 38.500), (19.500, 48.000), (135.000, 48.000),
-             (212.000, 48.000), (231.500, 48.000), (183.500, 58.000), (115.500, 67.500),
-             (48.000, 77.000), (154.500, 87.000), (212.000, 87.000), (9.500, 96.500),
-             (183.500, 96.500), (241.000, 96.500), (95.000, 112.000), (137.000, 113.500)]   # beside the outer thumbs T1 / T4: placed by tools/place_standoffs.py
+STANDOFFS = [(77.000, 9.500), (135.000, 9.500), (154.500, 9.500), (231.500, 9.500),
+             (9.500, 19.500), (183.500, 19.500), (38.500, 48.000), (77.000, 48.000),
+             (96.500, 48.000), (135.000, 48.000), (231.500, 48.000), (9.500, 77.000),
+             (183.500, 77.000), (77.000, 87.000), (135.000, 87.000), (9.500, 96.500),
+             (48.000, 96.500), (241.000, 96.500), (212.000, 106.000), (113.000, 121.000)]   # beside the outer thumbs T1 / T4: placed by tools/place_standoffs.py
 
 # --- MCU: ST STM32F723VET6 (LQFP100 14 x 14 mm, 0.5 mm), chosen for Rust firmware (embassy-stm32
 # supports the F723 and its on-chip USB HS PHY; ../firmware/rust-feasibility.md).  The OTG_HS core
@@ -223,7 +223,6 @@ MCU_PINS = {
     # VDDPHYHS (LQFP100 only) supplies the PHY and PB14/PB15, 3.0-3.6 V when used (Table 16 p.105).
     "53": ("OTG_HS_REXT", "USB_REXT"), "54": ("VDDPHYHS", "+3V3"), "55": ("VDD12OTGHS", "VDD12OTGHS"),
     "56": ("PB14/OTG_HS_DM", "USB_DM"), "57": ("PB15/OTG_HS_DP", "USB_DP"),
-    "70": ("PA11/OTG_FS_DM", "USB_FS_DM"), "71": ("PA12/OTG_FS_DP", "USB_FS_DP"),   # FS / ROM DFU: test pads
     "72": ("PA13/SWDIO", "SWDIO"), "76": ("PA14/SWCLK", "SWCLK"),
     "68": ("PA9", "UART_TX"), "69": ("PA10", "UART_RX"),     # USART1 TX / RX: console + ROM UART recovery
     "40": ("PE10", "SCAN_STROBE"),  # spare GPIO to a test pad: scope the scan rate
@@ -1263,7 +1262,7 @@ tp_n = 0
 for n_, anchor in _pads:
     tp_n += 1
     test_pad("TP%d" % tp_n, n_, anchor)
-for n_, pin in (("USB_FS_DP", "71"), ("USB_FS_DM", "70"), ("UART_RX", "69"), ("UART_TX", "68")):
+for n_, pin in (("UART_RX", "69"), ("UART_TX", "68")):          # (the full-speed PA11 / PA12 pads were dropped: east-side congestion)
     tp_n += 1
     test_pad("TP%d" % tp_n, n_, _near_pin(pin, (1, 0), 3.5))
 

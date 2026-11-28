@@ -61,6 +61,18 @@ if os.environ.get("FR_DSN_ONLY"):
     # GND via at every GND pad.  All GND pours go (as planes they would block a whole layer, and Freerouting
     # flags every other-net via through an inner GND plane as a violation and crawls).  --planes (4 layers): the
     # F.Cu +3V3A pour stays (as a plane), In1/In2 are marked power layers (not routed).
+    # keep-outs the router must respect (Freerouting does not know them): no tracks on the inner planes, none within
+    # 0.75 mm of the board edge (vias may pass)
+    ol = pcbnew.SHAPE_POLY_SET(); d.GetBoardPolygonOutlines(ol, True)
+    inn = pcbnew.SHAPE_POLY_SET(ol); inn.Inflate(-pcbnew.FromMM(0.75), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, pcbnew.FromMM(0.05))
+    band = pcbnew.SHAPE_POLY_SET(ol); band.BooleanSubtract(inn); band.Simplify()
+    for lay, shape in ((pcbnew.F_Cu, band), (pcbnew.B_Cu, band), (pcbnew.In1_Cu, ol), (pcbnew.In2_Cu, ol)):
+        ek = pcbnew.ZONE(d)
+        ek.SetIsRuleArea(True); ek.SetLayer(lay)
+        ek.SetDoNotAllowTracks(True); ek.SetDoNotAllowVias(False); ek.SetDoNotAllowPads(False)
+        ek.SetDoNotAllowZoneFills(False); ek.SetDoNotAllowFootprints(False)
+        ek.Outline().Append(pcbnew.SHAPE_POLY_SET(shape))
+        d.Add(ek)
     for z in list(d.Zones()):
         if not z.GetIsRuleArea():              # all pours / planes: the router sees only pads, vias, tracks
             d.Remove(z)

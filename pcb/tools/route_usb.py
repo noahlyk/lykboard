@@ -15,8 +15,8 @@ W, GAP, NECK = 0.27, 0.15, 0.25
 PITCH = W + GAP
 X_RUN = 137.7                      # key-area x of the pair on F.Cu: the channel between columns 7 and 8 (standoff holes
                                    # at x 135.5 and the column-8 pegs at 139.7 bound it)
-Y_LEFT = 100.0                     # F.Cu run turns west at the MCU pins' level
-X_VIA = (127.9, 126.0)             # via columns (D-, D+) on the way to the MCU; D- via north of the run, D+ south of it
+VIA_DX = (10.6, 8.7)               # via columns (D-, D+) east of the MCU's USB pins (pad centres): beyond the east-side parts;
+                                   # D- via north of the run, D+ south of it.  Y_LEFT / X_VIA are derived from the pins in route()
 
 
 def route(board, P, kxy, net, track, via, blocked):
@@ -33,6 +33,9 @@ def route(board, P, kxy, net, track, via, blocked):
     assert FP["U303"].GetOrientationDegrees() % 360 == 0, "route_usb expects the ESD at rotation 0"
     assert e3[1] < e1[1] and e4[1] < e6[1], "ESD pin order (D+ north, D- south) changed"
     assert p56[1] < p57[1] and p56[0] > FP["U300"].GetPosition().x / 1e6 - 400, "MCU pin order"
+    Y_LEFT = p56[1]
+    X_VIA = (p56[0] + VIA_DX[0], p56[0] + VIA_DX[1])
+    assert X_VIA[0] + 2.5 < X_RUN, ("MCU too far east for the USB channel", X_VIA)
     lengths = {"USB_DP": 0.0, "USB_DM": 0.0}
 
     def run(netname, layer, pts, w):

@@ -55,9 +55,23 @@ for m in (0.6, 0.8, 1.0, 1.2, 1.5, 1.8, 2.2):
     best = (m, hits)
 assert best, "MCU cluster does not fit"
 m_clear, hits = best
-cx = sum(h[0] for h in hits) / len(hits)
-cy = sum(h[1] for h in hits) / len(hits)
-MCU = min(hits, key=lambda h: math.hypot(h[0] - cx, h[1] - cy))
+# as far SOUTH as the free space allows (a wider band above the MCU for the ADC / select escapes), still with at least
+# 1.0 mm clearance to everything; among those the one nearest the board centre line in x
+OK_CLR = 1.0
+cand = []
+for m in (0.6, 0.8, 1.0):
+    F2 = u.Free(u.build(margin=m) | ~inner)
+    cand += [(x / 2, y / 2) for y in range(180, 240) for x in range(180, 280)
+             if 106.0 <= x / 2 <= 115.0       # the USB pair's F.Cu channel (x 137.7) must stay east of the MCU's USB-side vias
+             and all(F2.fits(x / 2 + a, y / 2 + b, x / 2 + c, y / 2 + d) for a, b, c, d in rr.values())] if m == OK_CLR else []
+if cand:
+    ymax = max(c[1] for c in cand)
+    MCU = min((c for c in cand if c[1] >= ymax - 0.01), key=lambda h: abs(h[0] - 125.4 + 5.0))
+    m_clear = OK_CLR
+else:
+    cx = sum(h[0] for h in hits) / len(hits)
+    cy = sum(h[1] for h in hits) / len(hits)
+    MCU = min(hits, key=lambda h: math.hypot(h[0] - cx, h[1] - cy))
 print("MCU cluster at", MCU, "clearance", m_clear, "mm,", len(hits), "positions at that clearance")
 
 # ---------------------------------------------------------------- mux sites

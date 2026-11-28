@@ -199,18 +199,24 @@ def mcu_fanout():
             half = ToMM(p.GetSize().x if d[0] else p.GetSize().y) / 2
             ex, ey = x + d[0] * half, y + d[1] * half                      # outer end of the pad
             placed = False
-            for row in [(k + i) % 4 for i in range(4)]:
-                dist = 0.7 + 0.9 * row
-                vx, vy = ex + d[0] * dist, ey + d[1] * dist
-                circ = pcbnew.SHAPE_CIRCLE(P(vx, vy), mm(FAN_VIA / 2))
-                seg = pcbnew.SHAPE_SEGMENT(P(x, y), P(vx, vy), mm(0.2))
-                if blocked(circ, (FCU, BCU), CLR + 0.05, code) or blocked(seg, (BCU,), CLR, code):
-                    continue
-                track(p.GetNetname(), BCU, [(x - d[0] * (half - 0.35), y - d[1] * (half - 0.35)), (vx, vy)], 0.2)
-                v = via(p.GetNetname(), vx, vy)
-                v.SetWidth(mm(FAN_VIA)); v.SetDrill(mm(FAN_DRILL))
-                placed = True
-                break
+            for attempt, (clr_v, clr_s, w_s) in enumerate(((CLR + 0.05, CLR, 0.2), (0.13, 0.127, 0.15))):     # relaxed on the 2nd try
+                if placed:
+                    break
+                for row in ([(k + i) % 4 for i in range(4)] if attempt == 0 else range(6)):
+                    for lat in ((0.0,) if attempt == 0 else (0.0, 0.25, -0.25)):         # 2nd try: also shifted sideways
+                        dist = 0.7 + 0.9 * row
+                        vx, vy = ex + d[0] * dist + d[1] * lat, ey + d[1] * dist + d[0] * lat
+                        circ = pcbnew.SHAPE_CIRCLE(P(vx, vy), mm(FAN_VIA / 2))
+                        seg = pcbnew.SHAPE_SEGMENT(P(x, y), P(vx, vy), mm(w_s))
+                        if blocked(circ, (FCU, BCU), clr_v, code) or blocked(seg, (BCU,), clr_s, code):
+                            continue
+                        track(p.GetNetname(), BCU, [(x - d[0] * (half - 0.35), y - d[1] * (half - 0.35)), (vx, vy)], w_s)
+                        v = via(p.GetNetname(), vx, vy)
+                        v.SetWidth(mm(FAN_VIA)); v.SetDrill(mm(FAN_DRILL))
+                        placed = True
+                        break
+                    if placed:
+                        break
             n_ok += placed
             n_fail += not placed
             if not placed:
