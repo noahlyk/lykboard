@@ -19,10 +19,13 @@
 )]
 
 pub mod astar;
+pub mod explain;
 pub mod geom;
 pub mod grid;
 pub mod items;
 pub mod model;
+pub mod pipeline;
 pub mod router;
 
-pub use router::{Settings, complete};
+pub use pipeline::complete;
+pub use router::Settings;

@@ -18,6 +18,44 @@ pub fn layer_name(l: usize) -> &'static str {
     if l == F { "F.Cu" } else { "B.Cu" }
 }
 
+/// Oriented rounded rectangle: half sizes, corner radius, rotation (cos, sin) around `(cx, cy)`.
+#[derive(Debug, Clone, Copy)]
+pub struct Oriented {
+    pub cx: f64,
+    pub cy: f64,
+    pub hx: f64,
+    pub hy: f64,
+    pub rad: f64,
+    pub cos: f64,
+    pub sin: f64,
+}
+
+impl Oriented {
+    /// Polygon outline (corner arcs in 6 steps) in board coordinates.
+    pub fn outline(&self) -> Vec<[f64; 2]> {
+        let (ix, iy) = (self.hx - self.rad, self.hy - self.rad);
+        let mut pts = Vec::new();
+        let corners = [
+            (ix, iy, 0.0),
+            (-ix, iy, 90.0),
+            (-ix, -iy, 180.0),
+            (ix, -iy, 270.0),
+        ];
+        for (ox, oy, a0) in corners {
+            let steps = if self.rad > 0.0 { 6 } else { 0 };
+            for k in 0..=steps {
+                let a = (a0 + 90.0 * f64::from(k) / f64::from(steps.max(1))).to_radians();
+                let (u, v) = (ox + self.rad * a.cos(), oy + self.rad * a.sin());
+                pts.push([
+                    self.cx + u * self.cos + v * self.sin,
+                    self.cy - u * self.sin + v * self.cos,
+                ]);
+            }
+        }
+        pts
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Pad {
     pub net: i32,
@@ -27,10 +65,25 @@ pub struct Pad {
     /// `(x, y, drill diameter)`
     pub hole: Option<(f64, f64, f64)>,
     pub prims: [Option<Prim>; 2],
+    /// True shape for the raster; `None` -> `bbox`.
+    pub shape: Option<Oriented>,
 }
 
 impl Pad {
     pub fn from_json(p: &PadJson) -> Pad {
+        let shape = p.shape.as_ref().map(|s| {
+            let a = s.angle.to_radians();
+            let (hx, hy) = (s.size[0] / 2.0, s.size[1] / 2.0);
+            Oriented {
+                cx: p.pos[0],
+                cy: p.pos[1],
+                hx,
+                hy,
+                rad: s.r.clamp(0.0, hx.min(hy)),
+                cos: a.cos(),
+                sin: a.sin(),
+            }
+        });
         let mut on = [false; 2];
         let mut prims: [Option<Prim>; 2] = [None, None];
         for l in &p.layers {
@@ -38,7 +91,7 @@ impl Pad {
                 on[i] = true;
                 prims[i] = Some(match p.polys.get(l) {
                     Some(poly) if poly.len() >= 3 => Prim::Poly(poly.clone()),
-                    _ => Prim::rect(p.bbox),
+                    _ => shape.map_or_else(|| Prim::rect(p.bbox), |o| Prim::Poly(o.outline())),
                 });
             }
         }
@@ -49,6 +102,7 @@ impl Pad {
             on,
             hole: p.drill.map(|d| (p.pos[0], p.pos[1], d[0].max(d[1]))),
             prims,
+            shape,
         }
     }
 }

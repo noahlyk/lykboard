@@ -11,6 +11,18 @@ pub struct NetJson {
     pub name: String,
 }
 
+/// True shape of a pad: a rectangle `size` (unrotated, mm) with corner radius `r` (0 rect, half the short side for an
+/// oval or circle), rotated by `angle` degrees (board convention) around the pad position.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct PadShapeJson {
+    pub kind: String,
+    pub size: [f64; 2],
+    #[serde(default)]
+    pub angle: f64,
+    #[serde(default)]
+    pub r: f64,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct PadJson {
     pub net: i32,
@@ -27,6 +39,9 @@ pub struct PadJson {
     /// Drill size `[dx, dy]` when the pad has a hole.
     #[serde(default)]
     pub drill: Option<[f64; 2]>,
+    /// Oriented shape; missing -> the bounding box is the shape.
+    #[serde(default)]
+    pub shape: Option<PadShapeJson>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -93,6 +108,9 @@ pub struct Stats {
     pub expansions: u64,
     pub rip_ups_tried: usize,
     pub rip_ups_ok: usize,
+    /// Nets (all routable nets of the board) with more than one island before / after.
+    pub open_before: usize,
+    pub open_after: usize,
     pub seconds: f64,
 }
 
@@ -106,6 +124,12 @@ pub struct ResultJson {
     pub removed: Vec<String>,
     pub connected: Vec<String>,
     pub connected_by_rip_up: Vec<String>,
+    /// Nets closed by the relaxed second pass (width / clearance below the normal rules).
+    #[serde(default)]
+    pub connected_relaxed: Vec<String>,
     pub failed: Vec<String>,
+    /// Text of `--explain` for the nets that stayed open.
+    #[serde(default)]
+    pub explain: Vec<String>,
     pub stats: Stats,
 }

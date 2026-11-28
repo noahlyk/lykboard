@@ -58,6 +58,39 @@ impl Synth {
                 .map(|s| (s.to_string(), poly.clone()))
                 .collect(),
             drill: None,
+            shape: None,
+        });
+    }
+
+    /// Pad with a true oriented shape (`kind` rect / oval / roundrect / circle); the bounding box is the axis-aligned
+    /// box of the rotated outline, as the exporter reports it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn oriented_pad(
+        &mut self,
+        net: i32,
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        angle: f64,
+        kind: &str,
+        layer: &str,
+    ) {
+        let a = angle.to_radians();
+        let (ex, ey) = (
+            a.cos().abs() * w / 2.0 + a.sin().abs() * h / 2.0,
+            a.sin().abs() * w / 2.0 + a.cos().abs() * h / 2.0,
+        );
+        self.pad(net, x, y, 0.1, &[layer]);
+        let p = self.b.pads.last_mut().unwrap();
+        p.bbox = [x - ex, y - ey, x + ex, y + ey];
+        p.polys.clear();
+        let r = if kind == "oval" { w.min(h) / 2.0 } else { 0.0 };
+        p.shape = Some(steno_router::model::PadShapeJson {
+            kind: kind.into(),
+            size: [w, h],
+            angle,
+            r,
         });
     }
 

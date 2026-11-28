@@ -10,7 +10,7 @@
 //! a copper pass over the item's own cells, removing clears the item's neighbourhood and redraws the removable items
 //! that are still alive there.
 
-use crate::items::{B, F, Item, Kind, Pad};
+use crate::items::{B, F, Item, Kind, Oriented, Pad};
 use rayon::prelude::*;
 
 #[derive(Clone, Copy, Debug)]
@@ -34,6 +34,11 @@ pub enum Mask {
         y1: f64,
         g: f64,
     },
+    /// Rounded rectangle rotated around its centre, grown by `g`.
+    Orient {
+        o: Oriented,
+        g: f64,
+    },
 }
 
 impl Mask {
@@ -47,6 +52,11 @@ impl Mask {
                 y1.max(y2) + r,
             ],
             Mask::Rect { x0, y0, x1, y1, g } => [x0 - g, y0 - g, x1 + g, y1 + g],
+            Mask::Orient { o, g } => {
+                let ex = o.cos.abs() * o.hx + o.sin.abs() * o.hy + g;
+                let ey = o.sin.abs() * o.hx + o.cos.abs() * o.hy + g;
+                [o.cx - ex, o.cy - ey, o.cx + ex, o.cy + ey]
+            }
         }
     }
 
@@ -67,6 +77,14 @@ impl Mask {
                 };
                 let (px, py) = (gx - x1 - t * dx, gy - y1 - t * dy);
                 px * px + py * py <= r * r
+            }
+            Mask::Orient { o, g } => {
+                let (dx, dy) = (gx - o.cx, gy - o.cy);
+                let (u, v) = (dx * o.cos - dy * o.sin, dx * o.sin + dy * o.cos);
+                let qx = (u.abs() - (o.hx - o.rad)).max(0.0);
+                let qy = (v.abs() - (o.hy - o.rad)).max(0.0);
+                let rr = o.rad + g;
+                qx * qx + qy * qy <= rr * rr
             }
             Mask::Rect { x0, y0, x1, y1, g } => {
                 let ddx = (x0 - gx).max(gx - x1).max(0.0);
@@ -97,6 +115,8 @@ pub struct Grid {
     pub halo: f64,
     /// Keep-out beyond a drilled hole's radius, mm.
     pub hole_margin: f64,
+    /// Cells inside the outline and clear of the edge band (empty before `build`).
+    pub inner: Vec<bool>,
     pub layers: [Layer; 2],
 }
 
@@ -120,6 +140,7 @@ impl Grid {
             cell,
             halo,
             hole_margin: 0.3,
+            inner: Vec::new(),
             layers: [mk(), mk()],
         }
     }
@@ -208,6 +229,12 @@ impl Grid {
     }
 
     fn pad_rect(&self, p: &Pad, grow: bool) -> Mask {
+        if let Some(o) = p.shape {
+            return Mask::Orient {
+                o,
+                g: if grow { self.halo } else { 0.0 },
+            };
+        }
         Mask::Rect {
             x0: p.bbox[0],
             y0: p.bbox[1],
@@ -229,12 +256,14 @@ impl Grid {
                         y: hy,
                         r: d / 2.0 + self.hole_margin,
                     };
-                    let code = p.net;
-                    self.for_cells(&m, None, |k| {
-                        if lay.copper[k] != code || code == 0 {
-                            lay.owner[k] = -1;
-                        }
-                    });
+                    if p.net == 0 {
+                        // a hole without a net (mounting hole): closed to everybody
+                        self.for_cells(&m, None, |k| lay.owner[k] = -1);
+                    } else if grow {
+                        // a pad's own net may reach its copper through the keep-out ring (the DRC does not
+                        // measure hole clearance between a pad and its own net); everybody else is shut out
+                        self.put_fixed(lay, &m, p.net, false);
+                    }
                 }
                 if p.on[l] {
                     let code = if p.net != 0 { p.net } else { -1 };
@@ -290,6 +319,7 @@ impl Grid {
                     }
                 });
         }
+        self.inner = inner;
         let all: Vec<usize> = (0..items.len())
             .filter(|&i| items[i].alive && items[i].removable)
             .collect();
@@ -470,6 +500,7 @@ mod tests {
             on: [true, false],
             hole: None,
             prims: [None, None],
+            shape: None,
         }
     }
 
@@ -605,5 +636,73 @@ mod tests {
         let regions = g.rm_regions(&items[1]);
         g.rm_refresh(&items, &regions);
         assert_eq!(g.layers[F].ripown, before);
+    }
+
+    #[test]
+    fn rotated_pad_is_rasterised_in_its_true_shape() {
+        use crate::items::Oriented;
+        let mut g = grid();
+        // 3.0 x 0.6 mm rectangle rotated 45 degrees (board convention: u = dx cos - dy sin, v = dx sin + dy cos)
+        let a = 45f64.to_radians();
+        let o = Oriented {
+            cx: 10.0,
+            cy: 10.0,
+            hx: 1.5,
+            hy: 0.3,
+            rad: 0.0,
+            cos: a.cos(),
+            sin: a.sin(),
+        };
+        let mut p = pad(4, [8.5, 8.5, 11.5, 11.5]); // the axis-aligned box of the shape is much bigger
+        p.shape = Some(o);
+        g.build(&[p], &[], &square(), 0.8);
+        let at = |x: f64, y: f64| g.layers[F].owner[g.cy(y) as usize * g.nx + g.cx(x) as usize];
+        // along the long axis (direction (cos, -sin) in board coordinates... rotate the local x axis)
+        let (ax, ay) = (a.cos(), -a.sin());
+        assert_eq!(at(10.0 + 1.2 * ax, 10.0 + 1.2 * ay), 4, "on the long axis");
+        assert_eq!(at(10.0 - 1.2 * ax, 10.0 - 1.2 * ay), 4);
+        // the corner of the bounding box is far from the shape: not even in its halo
+        assert_eq!(at(11.4, 8.6), 0);
+        assert_eq!(at(8.6, 11.4), 0);
+        // the same shape as the outline polygon used for connectivity
+        let poly = o.outline();
+        assert_eq!(poly.len(), 4);
+        for q in &poly {
+            let (dx, dy) = (q[0] - 10.0, q[1] - 10.0);
+            let (u, v) = (dx * o.cos - dy * o.sin, dx * o.sin + dy * o.cos);
+            assert!(
+                (u.abs() - 1.5).abs() < 1e-9 && (v.abs() - 0.3).abs() < 1e-9,
+                "{q:?} -> {u} {v}"
+            );
+        }
+    }
+
+    #[test]
+    fn rounded_pad_corner_is_free_and_stadium_ends_are_round() {
+        use crate::items::Oriented;
+        let mut g = grid();
+        let o = Oriented {
+            cx: 10.0,
+            cy: 10.0,
+            hx: 1.0,
+            hy: 0.5,
+            rad: 0.5,
+            cos: 1.0,
+            sin: 0.0,
+        }; // stadium
+        let mut p = pad(4, [9.0, 9.5, 11.0, 10.5]);
+        p.shape = Some(o);
+        g.build(&[p], &[], &square(), 0.8);
+        let at = |x: f64, y: f64| g.layers[F].owner[g.cy(y) as usize * g.nx + g.cx(x) as usize];
+        assert_eq!(at(10.9, 10.0), 4);
+        // the bounding-box corner (10.95, 10.45) lies outside the stadium, but inside its halo of the end cap
+        assert_ne!(at(10.95, 10.45), 0);
+        assert_eq!(at(10.0, 10.45), 4);
+        let mut g2 = grid();
+        let q = pad(4, [9.0, 9.5, 11.0, 10.5]);
+        g2.build(&[q], &[], &square(), 0.8);
+        let at2 =
+            |x: f64, y: f64| g2.layers[F].owner[g2.cy(y) as usize * g2.nx + g2.cx(x) as usize];
+        assert_eq!(at2(10.95, 10.45), 4); // axis-aligned box: the corner is copper
     }
 }

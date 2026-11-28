@@ -19,7 +19,8 @@ use std::process::ExitCode;
 use steno_router::model::{BoardJson, ResultJson};
 use steno_router::{Settings, complete};
 
-const USAGE: &str = "usage: steno-router route --in board.json --out result.json [--nets A,B] [--rip-up] [--threads N]
+const USAGE: &str = "usage: steno-router route --in board.json --out result.json [--nets A,B] [--rip-up] [--second-pass] [--threads N]
+                    [--relaxed-width MM] [--relaxed-clr MM] [--explain NET[,NET]]
                     [--width MM] [--clr MM] [--via-cost CELLS] [--rip-cost CELLS] [--expand-cap N] [--hole-margin MM] [--quiet]
        steno-router --version";
 
@@ -64,6 +65,17 @@ fn run() -> Result<(), String> {
                     .collect();
             }
             "--rip-up" => s.rip_up = true,
+            "--second-pass" => s.second_pass = true,
+            "--relaxed-width" => s.relaxed_width = num(&a, &mut args)?,
+            "--relaxed-clr" => s.relaxed_clr = num(&a, &mut args)?,
+            "--explain" => {
+                let list = text(&a, &mut args)?;
+                s.explain = list
+                    .split(',')
+                    .filter(|x| !x.is_empty())
+                    .map(String::from)
+                    .collect();
+            }
             "--quiet" => s.verbose = false,
             "--threads" => threads = num(&a, &mut args)?,
             "--width" => s.width = num(&a, &mut args)?,
@@ -76,6 +88,7 @@ fn run() -> Result<(), String> {
         }
     }
     let (inp, out) = (inp.ok_or(USAGE)?, out.ok_or(USAGE)?);
+    s.validate()?;
     if threads > 0 {
         rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
@@ -86,6 +99,9 @@ fn run() -> Result<(), String> {
     let text = std::fs::read_to_string(&inp).map_err(|e| format!("{inp}: {e}"))?;
     let board: BoardJson = serde_json::from_str(&text).map_err(|e| format!("{inp}: {e}"))?;
     let (res, _log): (ResultJson, _) = complete(&board, s);
+    for l in &res.explain {
+        println!("{l}");
+    }
     let json = serde_json::to_string(&res).map_err(|e| e.to_string())?;
     std::fs::write(&out, json).map_err(|e| format!("{out}: {e}"))?;
     eprintln!(

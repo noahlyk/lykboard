@@ -304,3 +304,138 @@ fn touching_pads_tracks_and_vias_form_one_island() {
     assert_eq!(r.stats.nets_todo, 1);
     assert_eq!(r.connected, vec!["A"]);
 }
+
+#[test]
+fn a_rotated_pad_blocks_its_true_shape_not_its_bounding_box() {
+    for oriented in [false, true] {
+        let mut s = Synth::new(20.0, 20.0);
+        let (p, a) = (s.net("P"), s.net("A"));
+        // a thin pad on the anti-diagonal; the corners of its bounding box are far from the copper
+        s.oriented_pad(p, 10.0, 10.0, 6.0, 0.4, 45.0, "rect", "F.Cu");
+        if !oriented {
+            s.b.pads.last_mut().unwrap().shape = None;
+        }
+        s.pad(a, 8.2, 8.2, 0.15, &["F.Cu"]);
+        s.pad(a, 9.4, 8.2, 0.15, &["F.Cu"]);
+        let r = run(&s.b, false);
+        if oriented {
+            assert_eq!(r.connected, vec!["A"]);
+            assert!(all_connected(&apply(&s.b, &r)));
+        } else {
+            assert_eq!(r.failed, vec!["A"], "the box swallows both pads");
+        }
+    }
+}
+
+#[test]
+fn a_lane_that_only_the_relaxed_rules_fit_is_closed_by_the_second_pass() {
+    let mut s = Synth::new(20.0, 20.0);
+    let (a, w1, w2, plane) = (s.net("A"), s.net("WL"), s.net("WR"), s.net("PLANE"));
+    s.block_layer(plane, "B.Cu");
+    // two parallel walls with a 0.6 mm lane between their edges (y = 9.7 .. 10.3); the net's pads sit inside it
+    s.track(w1, "F.Cu", &[[4.0, 9.6], [16.0, 9.6]], true);
+    s.track(w2, "F.Cu", &[[4.0, 10.4], [16.0, 10.4]], true);
+    s.pad(a, 5.0, 10.0, 0.1, &["F.Cu"]);
+    s.pad(a, 15.0, 10.0, 0.1, &["F.Cu"]);
+    let first = complete(&s.b, settings(true)).0;
+    assert_eq!(
+        first.failed,
+        vec!["A"],
+        "the normal rules do not fit the lane"
+    );
+    let mut st = settings(true);
+    st.second_pass = true;
+    let r = complete(&s.b, st).0;
+    assert!(r.failed.is_empty(), "failed: {:?}", r.failed);
+    assert_eq!(r.connected_relaxed, vec!["A"]);
+    assert_ne!(r.tracks.len(), 0);
+    assert!(
+        r.tracks.iter().all(|t| (t.w - 0.15).abs() < 1e-9),
+        "relaxed width on the new copper"
+    );
+    assert!(all_connected(&apply(&s.b, &r)));
+}
+
+#[test]
+fn rules_below_the_fab_minimum_are_refused() {
+    let mut st = settings(false);
+    st.relaxed_width = 0.12;
+    assert!(st.validate().is_err());
+    let mut st = settings(false);
+    st.relaxed_clr = 0.126;
+    assert!(st.validate().is_err());
+    assert!(settings(false).validate().is_ok());
+}
+
+#[test]
+fn rip_up_never_leaves_fewer_nets_connected() {
+    // success: Y closes, X stays closed (re-routed)
+    let (s, _) = gap_board(5.0);
+    let r = run(&s.b, true);
+    assert_eq!((r.stats.open_before, r.stats.open_after), (1, 0));
+    // revert: the board is exactly as it was
+    let (s, _) = gap_board(1.4);
+    let r = run(&s.b, true);
+    assert_eq!((r.stats.open_before, r.stats.open_after), (1, 1));
+    assert!(r.stats.open_after <= r.stats.open_before);
+    // and on a board with several routable nets none of the connected ones opens
+    let mut s = Synth::new(20.0, 20.0);
+    for (k, y) in [3.0, 5.0, 7.0].into_iter().enumerate() {
+        let n = s.net(&format!("N{k}"));
+        s.pad(n, 3.0, y, 0.3, &["F.Cu"]);
+        s.pad(n, 17.0, y, 0.3, &["F.Cu"]);
+        s.track(n, "F.Cu", &[[3.0, y], [17.0, y]], false);
+    }
+    let z = s.net("Z");
+    s.pad(z, 10.0, 1.4, 0.3, &["F.Cu"]);
+    s.pad(z, 10.0, 12.0, 0.3, &["F.Cu"]);
+    let r = run(&s.b, true);
+    assert!(r.stats.open_after <= r.stats.open_before, "{:?}", r.stats);
+}
+
+#[test]
+fn explain_says_whether_a_pad_is_walled_in_and_what_blocks_it() {
+    let mut s = Synth::new(20.0, 20.0);
+    let a = s.net("A");
+    s.pad(a, 10.0, 10.0, 0.3, &["F.Cu", "B.Cu"]);
+    s.pad(a, 16.0, 10.0, 0.3, &["F.Cu", "B.Cu"]);
+    for layer in ["F.Cu", "B.Cu"] {
+        let w = s.net(&format!("BOX{layer}"));
+        s.track(
+            w,
+            layer,
+            &[
+                [8.0, 8.0],
+                [12.0, 8.0],
+                [12.0, 12.0],
+                [8.0, 12.0],
+                [8.0, 8.0],
+            ],
+            true,
+        );
+    }
+    let mut st = settings(true);
+    st.explain = vec!["A".into()];
+    let r = complete(&s.b, st).0;
+    let text = r.explain.join("\n");
+    assert!(text.contains("explain A"), "{text}");
+    assert!(text.contains("WALLED IN"), "{text}");
+    assert!(
+        text.contains("straight line between the island centres: 6.00 mm"),
+        "{text}"
+    );
+    assert!(text.contains("fixed copper/clearance of net BOX"), "{text}");
+    assert!(text.contains("no path"), "{text}");
+
+    // plugged gap: the blocker is the removable copper of X
+    let (s, _) = gap_board(1.4);
+    let mut st = settings(false);
+    st.explain = vec!["Y".into()];
+    let r = complete(&s.b, st).0;
+    let text = r.explain.join("\n");
+    assert!(
+        text.contains("REMOVABLE (unlocked) copper/clearance of net X"),
+        "{text}"
+    );
+    assert!(text.contains("reaches the other island: NO"), "{text}");
+}

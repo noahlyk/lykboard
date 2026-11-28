@@ -3,7 +3,7 @@
 use crate::astar::{self, AParams, Req};
 use crate::geom::{Prim, touch};
 use crate::grid::Grid;
-use crate::items::{B, F, Item, Kind, Pad, layer_name, prepare};
+use crate::items::{Item, Kind, Pad, layer_name, prepare};
 use crate::model::{BoardJson, OutTrack, OutVia, ResultJson, Stats};
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -11,6 +11,13 @@ use std::time::Instant;
 
 #[derive(Clone, Debug)]
 pub struct Settings {
+    /// Relaxed second pass: track width and clearance (never below `MIN_RULE`).
+    pub relaxed_width: f64,
+    pub relaxed_clr: f64,
+    /// Retry the nets that stay open with the relaxed rules before (and after) rip-up.
+    pub second_pass: bool,
+    /// Nets to explain when they stay open.
+    pub explain: Vec<String>,
     /// Grid pitch in mm.
     pub cell: f64,
     /// Track width of new copper, mm.
@@ -49,6 +56,10 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Settings {
         Settings {
+            relaxed_width: 0.15,
+            relaxed_clr: 0.13,
+            second_pass: false,
+            explain: Vec::new(),
             cell: 0.1,
             width: 0.2,
             clearance: 0.16,
@@ -59,7 +70,7 @@ impl Default for Settings {
             hole_margin: 0.3,
             edge_band: 0.8,
             margins: [20.0, 40.0],
-            expand_cap: 500_000,
+            expand_cap: 5_000_000,
             connect_limit: 12,
             max_rip_nets: 8,
             pair_tries: 3,
@@ -71,7 +82,27 @@ impl Default for Settings {
     }
 }
 
+/// Fab minimum for track width and clearance, mm.
+pub const MIN_RULE: f64 = 0.127;
+
 impl Settings {
+    /// Rejects rules below the fab minimum.
+    pub fn validate(&self) -> Result<(), String> {
+        for (name, v) in [
+            ("width", self.width),
+            ("clr", self.clearance),
+            ("relaxed width", self.relaxed_width),
+            ("relaxed clr", self.relaxed_clr),
+        ] {
+            if v < MIN_RULE - 1e-9 {
+                return Err(format!(
+                    "{name} {v} mm is below the fab minimum {MIN_RULE} mm"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Obstacle growth for a track centre line.
     pub fn halo(&self) -> f64 {
         self.clearance + self.width / 2.0 + 0.07
@@ -79,24 +110,24 @@ impl Settings {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Ref {
+pub(crate) enum Ref {
     Pad(usize),
     Item(usize),
 }
 
 pub struct Router {
-    s: Settings,
-    g: Grid,
-    pads: Vec<Pad>,
-    items: Vec<Item>,
-    n_orig: usize,
-    names: BTreeMap<i32, String>,
-    skip_codes: HashSet<i32>,
-    net_pads: HashMap<i32, Vec<usize>>,
-    net_items: HashMap<i32, Vec<usize>>,
-    ap: AParams,
-    stats: Stats,
-    log: Vec<String>,
+    pub(crate) s: Settings,
+    pub(crate) g: Grid,
+    pub(crate) pads: Vec<Pad>,
+    pub(crate) items: Vec<Item>,
+    pub(crate) n_orig: usize,
+    pub(crate) names: BTreeMap<i32, String>,
+    pub(crate) skip_codes: HashSet<i32>,
+    pub(crate) net_pads: HashMap<i32, Vec<usize>>,
+    pub(crate) net_items: HashMap<i32, Vec<usize>>,
+    pub(crate) ap: AParams,
+    pub(crate) stats: Stats,
+    pub(crate) log: Vec<String>,
 }
 
 fn find(p: &mut [usize], mut i: usize) -> usize {
@@ -164,14 +195,14 @@ impl Router {
         &self.g
     }
 
-    fn say(&mut self, msg: String) {
+    pub(crate) fn say(&mut self, msg: String) {
         if self.s.verbose {
             eprintln!("{msg}");
         }
         self.log.push(msg);
     }
 
-    fn name(&self, code: i32) -> String {
+    pub(crate) fn name(&self, code: i32) -> String {
         self.names
             .get(&code)
             .cloned()
@@ -180,7 +211,7 @@ impl Router {
 
     // ------------------------------------------------------------------ islands
 
-    fn prims_of(&self, r: Ref) -> Vec<(usize, Prim)> {
+    pub(crate) fn prims_of(&self, r: Ref) -> Vec<(usize, Prim)> {
         match r {
             Ref::Pad(i) => {
                 let p = &self.pads[i];
@@ -192,7 +223,7 @@ impl Router {
         }
     }
 
-    fn refs_of(&self, code: i32) -> Vec<Ref> {
+    pub(crate) fn refs_of(&self, code: i32) -> Vec<Ref> {
         let mut v: Vec<Ref> = self
             .net_pads
             .get(&code)
@@ -208,7 +239,7 @@ impl Router {
     }
 
     /// Groups of items of the net that touch each other (pads, tracks, vias), in first-seen order.
-    fn islands(&self, code: i32) -> Vec<Vec<Ref>> {
+    pub(crate) fn islands(&self, code: i32) -> Vec<Vec<Ref>> {
         let refs = self.refs_of(code);
         let prims: Vec<Vec<(usize, Prim)>> = refs.iter().map(|&r| self.prims_of(r)).collect();
         let bbs: Vec<[f64; 4]> = prims
@@ -269,7 +300,7 @@ impl Router {
 
     /// Cells (per layer) of the island's actual copper: for every shape, the cells of its bounding box that carry the
     /// net's copper.
-    fn island_cells(&self, group: &[Ref], code: i32) -> [Vec<u32>; 2] {
+    pub(crate) fn island_cells(&self, group: &[Ref], code: i32) -> [Vec<u32>; 2] {
         let mut out: [Vec<u32>; 2] = [vec![], vec![]];
         for &r in group {
             for (l, pr) in self.prims_of(r) {
@@ -298,7 +329,7 @@ impl Router {
         ]
     }
 
-    fn centre(&self, c: &[Vec<u32>; 2]) -> (f64, f64) {
+    pub(crate) fn centre(&self, c: &[Vec<u32>; 2]) -> (f64, f64) {
         let all = sorted_dedup(c[0].iter().chain(c[1].iter()).copied().collect());
         if all.is_empty() {
             return (0.0, 0.0);
@@ -314,7 +345,7 @@ impl Router {
     }
 
     /// Island pairs, nearest first.
-    fn pairs(&self, cells: &[[Vec<u32>; 2]]) -> Vec<(usize, usize)> {
+    pub(crate) fn pairs(&self, cells: &[[Vec<u32>; 2]]) -> Vec<(usize, usize)> {
         let cs: Vec<(f64, f64)> = cells.iter().map(|c| self.centre(c)).collect();
         let mut v: Vec<(f64, usize, usize)> = Vec::new();
         for i in 0..cells.len() {
@@ -331,7 +362,7 @@ impl Router {
 
     // ------------------------------------------------------------------ routing
 
-    fn search(
+    pub(crate) fn search(
         &self,
         code: i32,
         a: &[Vec<u32>; 2],
@@ -356,7 +387,7 @@ impl Router {
     }
 
     /// Maze route between two islands: margin 1, then margin 2 when that fails.
-    fn plain_route(
+    pub(crate) fn plain_route(
         &self,
         code: i32,
         a: &[Vec<u32>; 2],
@@ -514,6 +545,7 @@ impl Router {
             let names: Vec<String> = crossed.iter().map(|&c| self.name(c)).collect();
             self.say(format!("    rip-up {name}: crossing {names:?}"));
             self.stats.rip_ups_tried += 1;
+            let open_before: HashSet<i32> = self.open_nets().into_iter().collect();
             let mark = self.items.len();
             let killed: Vec<usize> = (0..self.items.len())
                 .filter(|&i| {
@@ -530,6 +562,19 @@ impl Router {
             let mut ok = self.connect(code);
             for &c in &crossed {
                 ok = ok && self.connect(c);
+            }
+            if ok {
+                // invariant: a rip-up never leaves a net open that was closed before
+                let broken: Vec<String> = self
+                    .open_nets()
+                    .into_iter()
+                    .filter(|c| !open_before.contains(c))
+                    .map(|c| self.name(c))
+                    .collect();
+                if !broken.is_empty() {
+                    self.say(format!("    rip-up {name}: would leave {broken:?} open"));
+                    ok = false;
+                }
             }
             if ok {
                 self.say(format!("    rip-up {name}: ok"));
@@ -555,8 +600,9 @@ impl Router {
     }
 
     /// Runs the whole completion and builds the result.
-    pub fn run(mut self) -> (ResultJson, Vec<String>) {
+    pub fn run(&mut self) -> ResultJson {
         let t0 = Instant::now();
+        self.stats.open_before = self.open_nets().len();
         let want: HashSet<&str> = self.s.nets.iter().map(String::as_str).collect();
         let mut todo: Vec<(String, i32, usize)> = Vec::new();
         let codes: Vec<(i32, String)> = self.names.iter().map(|(c, n)| (*c, n.clone())).collect();
@@ -633,9 +679,25 @@ impl Router {
             }
         }
         self.stats.seconds = t0.elapsed().as_secs_f64();
+        self.stats.open_after = self.open_nets().len();
         res.stats = self.stats.clone();
-        let _ = (F, B);
-        (res, self.log)
+        res
+    }
+
+    /// Codes of the routable nets that have more than one island.
+    pub fn open_nets(&self) -> Vec<i32> {
+        self.names
+            .iter()
+            .filter(|(c, n)| {
+                **c > 0 && !self.skip_codes.contains(c) && !self.s.skip_nets.contains(n)
+            })
+            .map(|(c, _)| *c)
+            .filter(|&c| self.islands(c).len() > 1)
+            .collect()
+    }
+
+    pub fn take_log(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.log)
     }
 
     // test helpers
@@ -646,9 +708,4 @@ impl Router {
 
 fn round6(p: [f64; 2]) -> [f64; 2] {
     [(p[0] * 1e6).round() / 1e6, (p[1] * 1e6).round() / 1e6]
-}
-
-/// Runs the router on a board and returns the result and the log.
-pub fn complete(board: &BoardJson, s: Settings) -> (ResultJson, Vec<String>) {
-    Router::new(board, s).run()
 }

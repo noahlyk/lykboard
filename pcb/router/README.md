@@ -4,7 +4,7 @@ A two-layer grid maze router in Rust that finishes the connections an autorouter
 Python `pcb/tools/complete.py`, made fast and tested. KiCad is only touched by two thin Python scripts (KiCad's
 scripting API is Python-only); everything else is Rust.
 
-    pcb/router/route.sh BOARD.kicad_pcb OUT.kicad_pcb [--nets A,B] [--threads N]
+    pcb/router/route.sh BOARD.kicad_pcb OUT.kicad_pcb [--no-second-pass] [--nets A,B] [--threads N] [--explain NET]
 
 chains
 
@@ -17,8 +17,10 @@ Direct use of the router:
 
     cargo run --release -p steno-router -- route --in board.json --out result.json [--nets A,B] [--rip-up] [--threads N]
 
-Other options: `--width 0.2 --clr 0.16 --via-cost 12 --rip-cost 18` (cells) `--hole-margin 0.3 --expand-cap 500000
---quiet`. The wrapper passes `--rip-up` and `--hole-margin 0.35` (env `ROUTER_HOLE_MARGIN`), keeps its scratch in
+Other options: `--width 0.2 --clr 0.16 --via-cost 12 --rip-cost 18` (cells) `--hole-margin 0.3 --expand-cap 5000000
+--second-pass --relaxed-width 0.15 --relaxed-clr 0.13 --explain NET[,NET] --quiet`. Width and clearance (also the relaxed
+ones) are refused below the fab minimum 0.127 mm. The wrapper passes `--rip-up --second-pass` (`--no-second-pass` turns the
+second pass off) and `--hole-margin 0.35` (env `ROUTER_HOLE_MARGIN`), keeps its scratch in
 `~/.cache/tmp` (or `ROUTER_WORK`), and uses `ROUTER_BIN` instead of `cargo run` when set.
 
 Checks: `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` (clean with the strict
@@ -37,13 +39,41 @@ Checks: `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo
 * Islands = pads / tracks / vias joined by contact (exact shapes: pad outlines from pcbnew, track and via capsules,
   touch distance 1 nm). Nets with more than one island are done fewest islands first (name order on ties); islands are
   joined nearest pair first (centres), the 3 nearest pairs are tried, window = both islands + 20 mm margin, retried with
-  40 mm; at most 12 joins per net; 500 000 expanded nodes per search.
+  40 mm; at most 12 joins per net; 5 000 000 expanded nodes per search (the Python original stopped at 500 000, which is too few for the long nets of the
+  real board: with the cap raised they close).
 * Rip-up (`--rip-up`): when a net cannot be closed, the cheapest path that may cross other nets' removable copper
   (18 cells per crossed cell) is searched; if it crosses 1..8 nets, all their unlocked copper is ripped up, the stuck net
   is routed first, then each ripped net is re-routed; if anything fails everything is restored (new copper dropped, ripped
   copper brought back) and the next pair is tried.
 * New copper is unlocked, 0.2 mm tracks, 0.6 / 0.3 vias, and is itself removable for later rip-ups.
 * A net that fails keeps the partial copper it did lay (as the original); `finalize.py` removes dangling stubs.
+
+## Oriented pads
+
+The exporter writes each pad's shape, size, orientation and corner radius (`circle`, `rect`, `oval`, `roundrect`; other
+shapes fall back to the bounding box). The raster blocks the true shape (a rotated rounded rectangle, grown by the halo)
+instead of its axis-aligned bounding box, so the rotated thumb-key pads no longer wall in their neighbours.
+
+## Passes (`--second-pass`)
+
+1. join every net with the normal rules (0.2 mm / 0.16 mm),
+2. join the nets still open with the relaxed rules (0.15 / 0.13; never below 0.127),
+3. rip-up with the normal rules (`--rip-up`), 4. rip-up with the relaxed rules.
+
+Each pass starts from the board the previous one left and only works on the open nets, so everything that closed with the
+normal rules is kept as it is. New copper keeps the width it was drawn with.
+
+Rip-up invariant: an attempt that closes the stuck net but leaves any net open that was closed before it started (all
+routable nets are checked, not only the ripped ones) is reverted like a failed one. `stats.open_before` / `open_after`
+count the open nets of the board and never grow.
+
+## `--explain NET`
+
+For each named net that is still open at the end: the first island pair that cannot be joined (pads, bounding boxes in
+board mm, straight-line length), what A* does (no path / expansion cap), and for both islands a flood fill over the cells
+they can reach (both layers, vias where one fits, window = islands + 40 mm): the number of reachable cells, whether the
+other island is reached, `WALLED IN` when only a small closed pocket is reachable, and a tally of what blocks the
+boundary of the flood (net, nearest pad / track / via, removable or fixed, board edge, hole keep-out, pinched gap).
 
 ## What is different from the Python tool (and why)
 
@@ -56,7 +86,8 @@ Checks: `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo
 | Island cells | same (cells of the shape's bounding box that carry the net's copper) | same |
 | Pairs | tried one after the other | the 3 pairs are searched in parallel (read-only), the first success in order is used: same result as sequential |
 | Item order in a net | board order (tracks and vias interleaved) | tracks, then vias (only matters for the order of ties) |
-| Hole keep-out | `drill/2 + 0.3` | same by default; `--hole-margin`. 0.3 leaves up to 0.015 mm too little against the board's 0.25 mm hole clearance (DRC `hole_clearance`); 0.35 does not |
+| Hole keep-out | `drill/2 + 0.3`, closed to every net | `drill/2 + margin`; a pad's own net may enter its ring (the DRC measures no hole clearance between a pad and its own net; a 1.0 mm pad with a 0.65 mm drill, like the SWD header, is otherwise unreachable). Mounting holes without a net stay closed. `--hole-margin`, default 0.3 (as Python). 0.3 leaves up to 0.015 mm too little against the board's 0.25 mm hole clearance (DRC `hole_clearance`); 0.35 does not |
+| Pad shapes | bounding box | true oriented shape |
 | Outline | first outline only, matplotlib point test | first outline only, scanline even-odd |
 
 Paths can differ cell by cell (tie-breaking, exact heuristic), so the set of connected nets is the parity measure, not
@@ -99,3 +130,11 @@ are blocked in this model, not by the cap.
 DRC (`kicad-cli pcb drc --severity-all --refill-zones`): no new clearance, short or via errors. With `--hole-margin 0.3`
 (the Python value) 7 new `hole_clearance` (0.235-0.246 against 0.25 mm) appear, 3 with Python's own output; 0.35 gives none.
 The only new items are dangling stubs of nets that stayed open, which `tools/finalize.py` removes.
+
+## Measured on the real board (`routed.kicad_pcb` of the autorouter run, 1341 pads, 1861 tracks, 620 vias)
+
+`route.sh` (export, router, import, `finalize.py`): 26 s wall, of which the router is 3.4 s (the rest is pcbnew and the
+DRC rounds of `finalize.py`). Before: 43 unconnected, after: 0 unconnected, no new DRC items (clearance 3 -> 2 present
+before, 2 `silk_edge_clearance` unchanged; `lib_footprint_issues` and `pth_inside_courtyard` ignored). Pass 1 left
+HSE_IN, MUX4_OUT and SENSE_R5C12 open; pass 2 (relaxed) closed HSE_IN and MUX4_OUT, pass 3 (rip-up) SENSE_R5C12.
+With the normal rules alone only HSE_IN stays open: its source pad U300.12 is walled in (`--explain HSE_IN`).

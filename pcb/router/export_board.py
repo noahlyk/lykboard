@@ -23,6 +23,26 @@ def pt(v):
     return [r(v.x), r(v.y)]
 
 
+SHAPES = {pcbnew.PAD_SHAPE_CIRCLE: "circle", pcbnew.PAD_SHAPE_RECT: "rect", pcbnew.PAD_SHAPE_OVAL: "oval",
+          pcbnew.PAD_SHAPE_ROUNDRECT: "roundrect"}
+
+
+def pad_shape(p):
+    """True shape of a circle / rect / oval / rounded-rect pad (size is unrotated, `angle` in degrees, `r` the corner
+    radius); None for anything else (the router then uses the bounding box)."""
+    layer = FCU if p.IsOnLayer(FCU) else BCU
+    kind = SHAPES.get(p.GetShape(layer))
+    off = p.GetOffset(layer)
+    if kind is None or off.x or off.y:
+        return None
+    size = p.GetSize(layer)
+    w, h = r(size.x), r(size.y)
+    rad = {"circle": min(w, h) / 2, "oval": min(w, h) / 2, "rect": 0.0}.get(kind)
+    if rad is None:
+        rad = r(p.GetRoundRectCornerRadius(layer))
+    return {"kind": kind, "size": [w, h], "angle": round(p.GetOrientationDegrees(), 6), "r": round(rad, 6)}
+
+
 def main(src, dst):
     board = pcbnew.LoadBoard(src)
     bb = board.GetBoardEdgesBoundingBox()
@@ -57,6 +77,9 @@ def main(src, dst):
                     if ps.OutlineCount():
                         c = ps.Outline(0)
                         pad["polys"][LAYER_NAMES[l]] = [pt(c.CPoint(i)) for i in range(c.PointCount())]
+            shape = pad_shape(p)
+            if shape:
+                pad["shape"] = shape
             if p.HasHole():
                 d = p.GetDrillSize()
                 pad["drill"] = [r(d.x), r(d.y)]
