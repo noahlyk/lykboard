@@ -146,9 +146,9 @@ Modes, when both keys of a pair are on:
 | mode | result |
 |---|---|
 | neutral | neither key. The one still held comes back when the other goes up |
-| last input wins | the key that went down most recently. The earlier key is cancelled even if it was already past actuation, and becomes active again when the winner goes up while it is still on (Razer Snap Tap / Wooting Snappy Tappy behaviour) |
+| last input wins | the key that went down most recently. The earlier key is cancelled even if it was already past actuation, and becomes active again when the winner goes up while it is still on |
 | first input wins | the key that went down first. The later key is ignored until the first goes up, then it becomes active if still on |
-| depth wins | the key pressed deeper (stretched depth, 0..1000). The winner changes only when the other key is deeper by **more than** `hysteresis`, so near-equal depths do not flicker (Wooting Rappy Snappy). A key that joins while the other is already on starts behind it and must exceed the band to take over |
+| depth wins | the key pressed deeper (stretched depth, 0..1000). The winner changes only when the other key is deeper by **more than** `hysteresis`, so near-equal depths do not flicker. A key that joins while the other is already on starts behind it and must exceed the band to take over |
 
 If both keys go on in the same scan (125 us apart is not an order), the deeper one counts as the more significant for
 `last`, `first` and `depth` alike, ties going to key A of the pair. `neutral` cancels both.

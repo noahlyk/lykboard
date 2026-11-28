@@ -17,10 +17,10 @@
 //! |------------------|-------------------------------------------------------------------------------------------------|
 //! | `Neutral`        | neither key; the one still held comes back when the other goes up                              |
 //! | `LastInputWins`  | the key that went down most recently; the earlier key is cancelled even if past actuation, and |
-//! |                  | comes back when the winner goes up and it is still down (Snap Tap / Snappy Tappy behaviour)    |
+//! |                  | comes back when the winner goes up and it is still down (last-input priority)                  |
 //! | `FirstInputWins` | the key that went down first; the later key is ignored until the first goes up                 |
 //! | `DepthWins`      | the key pressed deeper (scaled depth, 0..=1000); the winner changes only when the other key is |
-//! |                  | deeper by more than `hysteresis`, so near-equal depths do not flicker (Rappy Snappy)           |
+//! |                  | deeper by more than `hysteresis`, so near-equal depths do not flicker (depth priority)              |
 //!
 //! "Went down" is the rapid trigger press edge: a key that rapid trigger releases and presses again counts as a
 //! new input. When both keys go down in the same scan (125 us apart is not an order) the deeper one counts as the

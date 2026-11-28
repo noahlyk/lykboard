@@ -1,12 +1,12 @@
 # Benchmarking the steno-board
 
-How to measure the board so that every number can be repeated, and compared with a Wooting (or any keyboard) under the
+How to measure the board so that every number can be repeated, and compared with another keyboard under the
 same conditions. The firmware side is a read-only measurement mode; the host side is `steno-bench`.
 
 **Everything on this page that needs the board, a jig or an instrument is a hardware gate: none of it has been run.**
 What has run: the recorder, the protocol and every analysis, against a simulated board (`steno-bench --selftest`,
 `cargo test`). The simulation has exact ground truth and says nothing about the real sensor, the real USB timing or
-a Wooting.
+another keyboard.
 
 ## What is built
 
@@ -82,7 +82,7 @@ Definitions (so the numbers mean one thing):
   against scan number over the recorded scans), not the period spread of single scans (that is `period_us`).
 - **`rate` measures key-change gaps**: the board sends a report only when a key changes. To measure the polling
   interval itself, drive the keys at a steady fast rate (Test 4) or watch the bus (usbmon).
-  `rate --evdev` works on any keyboard, which is what makes a Wooting comparison possible.
+  `rate --evdev` works on any keyboard, which is what makes comparison with another keyboard possible.
 
 `--selftest` against the simulation, `cargo test -p steno-bench`: see the sections below; the hardware numbers need the
 protocols that follow.
@@ -164,7 +164,7 @@ steno-bench rate --evdev /dev/input/eventN --seconds 300 --json --csv ... > rate
 ```
 
 Report mean rate, std and worst gap and the histogram for both; the evdev numbers exclude this program's scheduling.
-For the Wooting use `--evdev` only (the hidraw mode opens the steno-board). 300 s at 1 kHz is 300000 events; the tool keeps
+For the other keyboard use `--evdev` only (the hidraw mode opens the steno-board). 300 s at 1 kHz is 300000 events; the tool keeps
 only running statistics, so hours work. The generator frequency and the coil drive amplitude go in the record: if the
 gaps follow the generator, the host path is clean; extra long gaps are host or USB stalls.
 Device side of the same thing, from the board's own timer: `steno-bench scan --seconds 300` (`scan_time_us`,
@@ -196,18 +196,18 @@ random delays), report median, 99th percentile and maximum, not the mean alone.
 one white pixel block) lights on key-down; the diode through a comparator into logic analyzer channel 1. Latency =
 channel 1 minus channel 0. This includes the display (refresh period, scanout position), the compositor and the
 program: measure the display alone first (a program that lights the square at a time it picks, with the same photodiode
-and the same square position) and subtract its distribution, or run the same rig with the Wooting and compare
+and the same square position) and subtract its distribution, or run the same rig with the other keyboard and compare
 the two raw results only (same host, same program, same square, 1000 presses each).
 
-For parity claims against a Wooting: same jig and pressing profile, same host and port, same test program, same
-actuation setting (Wooting actuation at the same depth as the profile, rapid trigger on in both), 1000 presses each,
+For parity claims against another keyboard: same jig and pressing profile, same host and port, same test program, same
+actuation setting (the other keyboard actuating at the same depth as the profile, rapid trigger on in both), 1000 presses each,
 interleaved (alternate keyboards every 100 presses to cancel drift), and report the median and p99 of both with the
 CSV. No number from a datasheet or a review goes into the comparison.
 
 ## What this does not tell you
 
 - The sensor's linearity in millimetres, and the switch's real travel: needs the stage position log (Test 2).
-- Anything about a Wooting's internals: only what the host sees (`rate --evdev`) and the end-to-end jig can be compared.
+- Anything about another keyboard's internals: only what the host sees (`rate --evdev`) and the end-to-end jig can be compared.
 - Latency components inside the host: the OS, the compositor and the application are in variant B.
 - The noise of the real board before it is built into a keyboard with its case, cable and USB hub: measure it in the
   final assembly, not on the bench.
