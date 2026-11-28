@@ -30,7 +30,7 @@ use steno_common::socd::{
     MAX_SOCD_PAIRS, PairError, PairState, SocdMode, SocdPair, pairs_consistent,
 };
 
-fn pair(mode: SocdMode, hysteresis: u16) -> SocdPair {
+const fn pair(mode: SocdMode, hysteresis: u16) -> SocdPair {
     SocdPair {
         key_a: 3,
         key_b: 4,
@@ -42,11 +42,11 @@ fn pair(mode: SocdMode, hysteresis: u16) -> SocdPair {
 /// One scan step: (A down, B down, depth A, depth B).
 type Step = (bool, bool, u16, u16);
 
-fn run(p: &SocdPair, steps: &[Step]) -> Vec<(bool, bool)> {
+fn run(p: SocdPair, steps: &[Step]) -> Vec<(bool, bool)> {
     let mut st = PairState::new();
     steps
         .iter()
-        .map(|&(da, db, xa, xb)| st.resolve(p, da, db, xa, xb))
+        .map(|&(da, db, xa, xb)| st.resolve(&p, da, db, xa, xb))
         .collect()
 }
 
@@ -58,7 +58,7 @@ const B: (bool, bool) = (false, true);
 fn off_passes_everything_through() {
     let p = pair(SocdMode::Off, 0);
     let out = run(
-        &p,
+        p,
         &[
             (true, false, 500, 0),
             (true, true, 500, 500),
@@ -72,7 +72,7 @@ fn off_passes_everything_through() {
 fn neutral_cancels_both_and_restores_the_survivor() {
     let p = pair(SocdMode::Neutral, 0);
     let out = run(
-        &p,
+        p,
         &[
             (true, false, 500, 0),
             (true, true, 500, 500), // B joins: neither
@@ -89,7 +89,7 @@ fn last_input_wins_cancels_earlier_key_and_restores_it() {
     let p = pair(SocdMode::LastInputWins, 0);
     // A is far deeper than B throughout: depth does not matter, order does.
     let out = run(
-        &p,
+        p,
         &[
             (true, false, 900, 0),
             (true, false, 900, 0),
@@ -108,7 +108,7 @@ fn last_input_wins_cancels_earlier_key_and_restores_it() {
 fn last_input_wins_alternating_taps() {
     let p = pair(SocdMode::LastInputWins, 0);
     let out = run(
-        &p,
+        p,
         &[
             (true, false, 500, 0),
             (true, true, 500, 500),
@@ -124,7 +124,7 @@ fn last_input_wins_alternating_taps() {
 fn first_input_wins_ignores_the_later_key_until_the_first_leaves() {
     let p = pair(SocdMode::FirstInputWins, 0);
     let out = run(
-        &p,
+        p,
         &[
             (false, true, 0, 500),  // B first
             (true, true, 900, 500), // A joins, deeper: still B
@@ -142,7 +142,7 @@ fn first_input_wins_ignores_the_later_key_until_the_first_leaves() {
 fn depth_wins_picks_the_deeper_key_and_flips_with_hysteresis() {
     let p = pair(SocdMode::DepthWins, 30);
     let out = run(
-        &p,
+        p,
         &[
             (true, false, 500, 0),
             (true, true, 500, 450), // B joins shallower: A stays
@@ -161,11 +161,11 @@ fn depth_wins_picks_the_deeper_key_and_flips_with_hysteresis() {
 fn depth_wins_joining_key_starts_behind_the_established_winner() {
     let p = pair(SocdMode::DepthWins, 0);
     // B actuates (at 400) while A is already down at 700: B does not take over just because it is new.
-    let out = run(&p, &[(true, false, 700, 0), (true, true, 700, 400)]);
+    let out = run(p, &[(true, false, 700, 0), (true, true, 700, 400)]);
     assert_eq!(out, [A, A]);
     // With zero hysteresis it flips as soon as B is strictly deeper, not on equal depth.
     let out = run(
-        &p,
+        p,
         &[
             (true, false, 700, 0),
             (true, true, 700, 700),
@@ -201,12 +201,12 @@ fn simultaneous_press_goes_to_the_deeper_key_then_key_a() {
         SocdMode::DepthWins,
     ] {
         let p = pair(mode, 0);
-        assert_eq!(run(&p, &[(true, true, 400, 500)]), [B], "{mode:?} deeper B");
-        assert_eq!(run(&p, &[(true, true, 600, 500)]), [A], "{mode:?} deeper A");
-        assert_eq!(run(&p, &[(true, true, 500, 500)]), [A], "{mode:?} tie");
+        assert_eq!(run(p, &[(true, true, 400, 500)]), [B], "{mode:?} deeper B");
+        assert_eq!(run(p, &[(true, true, 600, 500)]), [A], "{mode:?} deeper A");
+        assert_eq!(run(p, &[(true, true, 500, 500)]), [A], "{mode:?} tie");
     }
     assert_eq!(
-        run(&pair(SocdMode::Neutral, 0), &[(true, true, 400, 500)]),
+        run(pair(SocdMode::Neutral, 0), &[(true, true, 400, 500)]),
         [NONE]
     );
 }
@@ -215,7 +215,7 @@ fn simultaneous_press_goes_to_the_deeper_key_then_key_a() {
 fn rapid_trigger_repress_counts_as_a_new_input() {
     let p = pair(SocdMode::LastInputWins, 0);
     let out = run(
-        &p,
+        p,
         &[
             (true, false, 500, 0),
             (true, true, 500, 500),  // B newest

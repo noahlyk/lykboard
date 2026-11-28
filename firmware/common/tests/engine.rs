@@ -81,7 +81,7 @@ impl Sim {
     }
 }
 
-fn socd(mode: SocdMode, hysteresis: u16) -> SocdPair {
+const fn socd(mode: SocdMode, hysteresis: u16) -> SocdPair {
     SocdPair {
         key_a: A as u8,
         key_b: B as u8,
@@ -188,7 +188,7 @@ fn last_input_wins_with_rapid_trigger_timing() {
     let mut s = typing_with(SocdMode::LastInputWins, 0);
     // A down deep, then B actuates: B wins, A cancelled although far past actuation.
     s.walk(A, 800);
-    assert_eq!(s.scan()[A], true);
+    assert!(s.scan()[A]);
     s.walk(B, 500);
     assert_eq!(s.step(800, 500), (false, true));
     // B lifts by the rapid trigger release sensitivity: B turns OFF (rapid trigger decides when) and the still-held,
@@ -221,7 +221,7 @@ fn a_cancelled_key_that_rapid_trigger_released_does_not_come_back() {
 fn depth_wins_follows_depth_while_both_are_down() {
     let mut s = typing_with(SocdMode::DepthWins, 40);
     s.walk(A, 600);
-    assert_eq!(s.scan()[A], true);
+    assert!(s.scan()[A]);
     s.walk(B, 450);
     assert_eq!(s.step(600, 450), (true, false));
     // B passes A but within the band: A stays
@@ -243,7 +243,7 @@ fn depth_wins_flip_point() {
     s.depth[A] = 600;
     s.depth[B] = 600;
     // both down in the same scan, equal depth: A (tie)
-    assert_eq!(s.scan()[A], true);
+    assert!(s.scan()[A]);
     // B a bit deeper (scaled depths differ a little from raw ones: dead zones stretch the travel the same way
     // for both keys, so compare through the scaled values)
     let scaled = |d: u16| s.e.running_config(A).unwrap().scale(d);
@@ -274,9 +274,7 @@ fn neutral_and_first_input_wins() {
 fn only_listed_pairs_are_touched_and_off_is_the_default() {
     let mut s = Sim::new();
     // everything down at once with no SOCD configured: all outputs follow rapid trigger
-    for k in 0..NUM_KEYS {
-        s.depth[k] = 800;
-    }
+    s.depth.fill(800);
     assert!(s.scan().iter().all(|&x| x));
     s.e.set_socd(1, 0, socd(SocdMode::Neutral, 0)).unwrap();
     let out = s.scan();

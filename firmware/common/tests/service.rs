@@ -40,17 +40,17 @@ struct Board {
 }
 
 impl Board {
-    fn new(flash: [u8; PAGE_BYTES]) -> Self {
+    fn new(flash: &[u8; PAGE_BYTES]) -> Self {
         Self {
-            svc: ProfileService::from_page(&flash),
-            flash,
+            svc: ProfileService::from_page(flash),
+            flash: *flash,
             erases: 0,
             fail_writes: false,
         }
     }
 
     fn blank() -> Self {
-        Self::new([0xFF; PAGE_BYTES])
+        Self::new(&[0xFF; PAGE_BYTES])
     }
 
     /// One report in, one report out, as the vendor HID task does it.
@@ -93,7 +93,7 @@ impl Board {
     }
 }
 
-fn ok(cmd: u8, detail: u16) -> Response {
+const fn ok(cmd: u8, detail: u16) -> Response {
     Response::Ack {
         cmd,
         status: Status::Ok,
@@ -101,7 +101,7 @@ fn ok(cmd: u8, detail: u16) -> Response {
     }
 }
 
-fn err(cmd: u8, status: Status, detail: u16) -> Response {
+const fn err(cmd: u8, status: Status, detail: u16) -> Response {
     Response::Ack {
         cmd,
         status,
@@ -197,7 +197,7 @@ fn example_session() {
     let i = info(&mut b);
     assert_eq!((i.active, i.boot, i.page_error), (0, 0, 0));
     // power cycle
-    let mut b2 = Board::new(b.flash);
+    let mut b2 = Board::new(&b.flash);
     let i = info(&mut b2);
     assert_eq!((i.active, i.boot, i.page_error), (0, 0, 0));
     assert_eq!(key_params(&mut b2, 0, 10).actuation, 300);
@@ -341,9 +341,9 @@ fn a_corrupt_page_boots_the_typing_defaults() {
     b.req(Request::ActivateProfile { slot: 2 });
     b.req(Request::SaveProfile { slot: 2 });
     let mut flash = b.flash;
-    assert_eq!(info(&mut Board::new(flash)).boot, 2);
+    assert_eq!(info(&mut Board::new(&flash)).boot, 2);
     flash[40] ^= 0xFF;
-    let mut c = Board::new(flash);
+    let mut c = Board::new(&flash);
     let i = info(&mut c);
     assert_eq!(i.active as usize, DEFAULT_BOOT_SLOT);
     assert_ne!(i.page_error, 0);

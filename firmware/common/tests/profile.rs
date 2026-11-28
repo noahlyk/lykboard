@@ -175,7 +175,8 @@ fn merge_takes_only_the_masked_fields() {
     assert_eq!(m.release_point, a.release_point);
     assert_eq!(m.rt_press, a.rt_press);
     assert_eq!(m.top_deadzone, a.top_deadzone);
-    let getters: [(u8, fn(&KeyParams) -> u16); 5] = [
+    type Getter = fn(&KeyParams) -> u16;
+    let getters: [(u8, Getter); 5] = [
         (field::RELEASE_POINT, |k: &KeyParams| k.release_point),
         (field::RT_PRESS, |k: &KeyParams| k.rt_press),
         (field::RT_RELEASE, |k: &KeyParams| k.rt_release),
@@ -289,9 +290,9 @@ fn set_pair_rules() {
 #[test]
 fn page_geometry() {
     assert_eq!(PAGE_BYTES % 16, 0);
-    assert!(PAGE_BYTES >= PAGE_LEN);
+    const { assert!(PAGE_BYTES >= PAGE_LEN) };
     assert_eq!(SLOT_LEN, NUM_KEYS * 13 + MAX_SOCD_PAIRS * 6);
-    assert!(PAGE_BYTES < 128 * 1024);
+    const { assert!(PAGE_BYTES < 128 * 1024) };
 }
 
 #[test]
