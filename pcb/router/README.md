@@ -63,6 +63,9 @@ instead of its axis-aligned bounding box, so the rotated thumb-key pads no longe
 Each pass starts from the board the previous one left and only works on the open nets, so everything that closed with the
 normal rules is kept as it is. New copper keeps the width it was drawn with.
 
+Rip-up first takes only the unlocked items whose clearance covers the crossing path (the net is re-joined around the gap, one
+or two joins), and only if that fails whole nets as the Python tool did (a big net such as +3V3 needs more joins than the limit of 12).
+
 Rip-up invariant: an attempt that closes the stuck net but leaves any net open that was closed before it started (all
 routable nets are checked, not only the ripped ones) is reverted like a failed one. `stats.open_before` / `open_after`
 count the open nets of the board and never grow.
@@ -83,7 +86,7 @@ boundary of the flood (net, nearest pad / track / via, removable or fixed, board
 | Memory per search | whole-grid boolean rasters rebuilt per route | search arrays only for the window, cell state read from the shared raster |
 | Raster after rip-up | `build_raster()` from scratch every time | incremental: adding is a halo + copper pass over the item, ripping clears and redraws only the neighbourhood of the removed items |
 | Halo vs copper in the removable raster | an incremental add can overwrite another net's copper cell with "several nets" | actual copper always wins over halos (same as a rebuild), so incremental == rebuild (tested) |
-| Island cells | same (cells of the shape's bounding box that carry the net's copper) | same |
+| Island cells | cells of each shape's bounding box that carry the net's copper (a long diagonal track also took the cells of other islands, and the net was given up) | only cells inside the shape itself |
 | Pairs | tried one after the other | the 3 pairs are searched in parallel (read-only), the first success in order is used: same result as sequential |
 | Item order in a net | board order (tracks and vias interleaved) | tracks, then vias (only matters for the order of ties) |
 | Hole keep-out | `drill/2 + 0.3`, closed to every net | `drill/2 + margin`; a pad's own net may enter its ring (the DRC measures no hole clearance between a pad and its own net; a 1.0 mm pad with a 0.65 mm drill, like the SWD header, is otherwise unreachable). Mounting holes without a net stay closed. `--hole-margin`, default 0.3 (as Python). 0.3 leaves up to 0.015 mm too little against the board's 0.25 mm hole clearance (DRC `hole_clearance`); 0.35 does not |

@@ -439,3 +439,57 @@ fn explain_says_whether_a_pad_is_walled_in_and_what_blocks_it() {
     );
     assert!(text.contains("reaches the other island: NO"), "{text}");
 }
+
+/// Regression: the cells of an island were "every cell of the net's copper inside the bounding box of each shape". A
+/// long diagonal track has a huge bounding box that swallowed the pad of another island of the same net; both islands
+/// then had a cell in common, the path between them had length 1 and the net was given up (while `--explain` said a
+/// path exists).
+#[test]
+fn islands_do_not_share_cells_through_a_long_diagonal_tracks_bounding_box() {
+    let mut s = Synth::new(20.0, 20.0);
+    let n = s.net("A");
+    s.pad(n, 2.0, 2.0, 0.3, &["F.Cu"]);
+    s.track(n, "F.Cu", &[[2.0, 2.0], [18.0, 18.0]], false); // island 1: pad + diagonal track
+    s.pad(n, 10.0, 4.0, 0.3, &["F.Cu"]); // island 2 lies inside the bounding box of the track, 4 mm from it
+    let r = run(&s.b, false);
+    assert_eq!(r.connected, vec!["A"], "failed: {:?}", r.failed);
+    assert!(all_connected(&apply(&s.b, &r)));
+    // and the explanation agrees with the router
+    let mut st = settings(false);
+    st.explain = vec!["A".into()];
+    let r = complete(&s.b, st).0;
+    assert!(r.failed.is_empty() && r.explain.is_empty());
+}
+
+/// A net with many islands once it is ripped up completely must not be ripped up completely: only the items under
+/// the crossing are taken, so the re-join needs one or two joins instead of more than the join limit.
+#[test]
+fn rip_up_takes_only_the_crossed_items_of_a_big_net() {
+    let mut s = Synth::new(18.6, 20.0);
+    let (x, y, plane) = (s.net("X"), s.net("Y"), s.net("PLANE"));
+    s.block_layer(plane, "B.Cu");
+    // X: 15 pads on a line, joined by 14 short tracks, from edge band to edge band
+    let xs: Vec<f64> = (0..15).map(|k| 1.0 + 1.2 * f64::from(k)).collect();
+    for &px in &xs {
+        s.pad(x, px, 10.0, 0.1, &["F.Cu"]);
+    }
+    let pts: Vec<[f64; 2]> = xs.iter().map(|&px| [px, 10.0]).collect();
+    let ids = s.track(x, "F.Cu", &pts, false);
+    s.pad(y, 10.0, 7.0, 0.3, &["F.Cu"]);
+    s.pad(y, 10.0, 13.0, 0.3, &["F.Cu"]);
+    let r = run(&s.b, true);
+    assert!(
+        r.failed.is_empty(),
+        "failed: {:?}\n{}",
+        r.failed,
+        r.stats.rip_ups_tried
+    );
+    assert_eq!(r.connected_by_rip_up, vec!["Y"]);
+    assert!(
+        !r.removed.is_empty() && r.removed.len() < ids.len(),
+        "removed {} of {}",
+        r.removed.len(),
+        ids.len()
+    );
+    assert!(all_connected(&apply(&s.b, &r)));
+}
