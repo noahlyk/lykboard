@@ -1,7 +1,7 @@
 //! Island detection, connection of the islands of a net, rip-up and revert.
 
 use crate::astar::{self, AParams, Req};
-use crate::geom::{Prim, touch};
+use crate::geom::{Prim, contains, touch};
 use crate::grid::Grid;
 use crate::items::{Item, Kind, Pad, layer_name, prepare};
 use crate::model::{BoardJson, OutTrack, OutVia, ResultJson, Stats};
@@ -298,10 +298,12 @@ impl Router {
         groups
     }
 
-    /// Cells (per layer) of the island's actual copper: for every shape, the cells of its bounding box that carry the
-    /// net's copper.
+    /// Cells (per layer) of the island's actual copper: for every shape, the cells inside the shape (within half a cell,
+    /// the raster is cell-centre sampled) that carry the net's copper.  (The Python original took the whole bounding
+    /// box, which for a long diagonal track also swallows the cells of other islands of the net.)
     pub(crate) fn island_cells(&self, group: &[Ref], code: i32) -> [Vec<u32>; 2] {
         let mut out: [Vec<u32>; 2] = [vec![], vec![]];
+        let tol = self.s.cell * 0.5;
         for &r in group {
             for (l, pr) in self.prims_of(r) {
                 let Some(w) = self.g.win(pr.bbox()) else {
@@ -316,7 +318,7 @@ impl Router {
                         } else {
                             lay.copper[k]
                         };
-                        if c == code {
+                        if c == code && contains(&pr, [self.g.px(j), self.g.py(i)], tol) {
                             out[l].push(k as u32);
                         }
                     }
@@ -544,58 +546,102 @@ impl Router {
             }
             let names: Vec<String> = crossed.iter().map(|&c| self.name(c)).collect();
             self.say(format!("    rip-up {name}: crossing {names:?}"));
-            self.stats.rip_ups_tried += 1;
-            let open_before: HashSet<i32> = self.open_nets().into_iter().collect();
-            let mark = self.items.len();
-            let killed: Vec<usize> = (0..self.items.len())
-                .filter(|&i| {
-                    let it = &self.items[i];
-                    it.alive && it.removable && !it.locked && crossed.contains(&it.net)
-                })
-                .collect();
-            let mut regions = Vec::new();
-            for &k in &killed {
-                self.items[k].alive = false;
-                regions.extend(self.g.rm_regions(&self.items[k]));
-            }
-            self.g.rm_refresh(&self.items, &regions);
-            let mut ok = self.connect(code);
-            for &c in &crossed {
-                ok = ok && self.connect(c);
-            }
-            if ok {
-                // invariant: a rip-up never leaves a net open that was closed before
-                let broken: Vec<String> = self
-                    .open_nets()
-                    .into_iter()
-                    .filter(|c| !open_before.contains(c))
-                    .map(|c| self.name(c))
-                    .collect();
-                if !broken.is_empty() {
-                    self.say(format!("    rip-up {name}: would leave {broken:?} open"));
-                    ok = false;
+            // first rip up only the items under the path (the net is re-joined around them), then, if that does not
+            // work, whole nets as the original did
+            for whole in [false, true] {
+                self.stats.rip_ups_tried += 1;
+                if self.rip_attempt(name, code, &crossed, &f.path, whole) {
+                    return true;
                 }
             }
-            if ok {
-                self.say(format!("    rip-up {name}: ok"));
-                self.stats.rip_ups_ok += 1;
-                return true;
-            }
-            // revert: drop the new copper, bring the ripped copper back
-            let mut regions = Vec::new();
-            for i in mark..self.items.len() {
-                if self.items[i].alive {
-                    self.items[i].alive = false;
-                    regions.extend(self.g.rm_regions(&self.items[i]));
-                }
-            }
-            for &k in &killed {
-                self.items[k].alive = true;
-                regions.extend(self.g.rm_regions(&self.items[k]));
-            }
-            self.g.rm_refresh(&self.items, &regions);
-            self.say(format!("    rip-up {name}: reverted"));
         }
+        false
+    }
+
+    /// One rip-up attempt: kill the copper of the crossed nets (`whole`: every unlocked item of them, else only the
+    /// items whose clearance covers a cell of `path`), join the stuck net, then re-join the ripped nets.  Reverts
+    /// everything unless all of that works and no net that was closed is left open.
+    fn rip_attempt(
+        &mut self,
+        name: &str,
+        code: i32,
+        crossed: &[i32],
+        path: &[(usize, usize, usize)],
+        whole: bool,
+    ) -> bool {
+        let open_before: HashSet<i32> = self.open_nets().into_iter().collect();
+        let mark = self.items.len();
+        let killed: Vec<usize> = (0..self.items.len())
+            .filter(|&i| {
+                let it = &self.items[i];
+                it.alive
+                    && it.removable
+                    && !it.locked
+                    && crossed.contains(&it.net)
+                    && (whole || self.g.item_covers_any(it, path))
+            })
+            .collect();
+        let mut regions = Vec::new();
+        for &k in &killed {
+            self.items[k].alive = false;
+            regions.extend(self.g.rm_regions(&self.items[k]));
+        }
+        self.g.rm_refresh(&self.items, &regions);
+        let mut ok = self.connect(code);
+        if !ok {
+            self.say(format!(
+                "    rip-up {name}: the stuck net itself still cannot be joined"
+            ));
+        }
+        for &c in crossed {
+            if ok && !self.connect(c) {
+                let victim = self.name(c);
+                self.say(format!(
+                    "    rip-up {name}: ripped net {victim} cannot be re-routed"
+                ));
+                ok = false;
+            }
+        }
+        if ok {
+            // invariant: a rip-up never leaves a net open that was closed before
+            let broken: Vec<String> = self
+                .open_nets()
+                .into_iter()
+                .filter(|c| !open_before.contains(c))
+                .map(|c| self.name(c))
+                .collect();
+            if !broken.is_empty() {
+                self.say(format!("    rip-up {name}: would leave {broken:?} open"));
+                ok = false;
+            }
+        }
+        let how = if whole {
+            "whole nets"
+        } else {
+            "only the crossed items"
+        };
+        if ok {
+            self.say(format!(
+                "    rip-up {name}: ok ({how}, {} items ripped)",
+                killed.len()
+            ));
+            self.stats.rip_ups_ok += 1;
+            return true;
+        }
+        // revert: drop the new copper, bring the ripped copper back
+        let mut regions = Vec::new();
+        for i in mark..self.items.len() {
+            if self.items[i].alive {
+                self.items[i].alive = false;
+                regions.extend(self.g.rm_regions(&self.items[i]));
+            }
+        }
+        for &k in &killed {
+            self.items[k].alive = true;
+            regions.extend(self.g.rm_regions(&self.items[k]));
+        }
+        self.g.rm_refresh(&self.items, &regions);
+        self.say(format!("    rip-up {name}: reverted ({how})"));
         false
     }
 

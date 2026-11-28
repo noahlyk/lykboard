@@ -332,7 +332,7 @@ impl Router {
         let mut chosen = None;
         for &(i, j) in &pairs {
             let (found, _) = self.plain_route(code, &cells[i], &cells[j]);
-            if found.is_none() {
+            if found.as_ref().is_none_or(|f| f.path.len() < 2) {
                 chosen = Some((i, j, false));
                 break;
             }

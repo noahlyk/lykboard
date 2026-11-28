@@ -174,6 +174,43 @@ if not args.resume:
     fanout("+3V3A")
     fanout("GND")
 
+# ---- 2a. GND islands on In2 under the B.Cu pieces of the USB pair: In2 is the +3V3A plane, and the pair's return current
+# must not flow in the analog supply.  Each island is a GND zone on In2 (priority above the +3V3A plane) tied to the In1
+# ground plane by a via; tools/check_usb.py requires the pair to run over filled GND.
+if not args.no_usb and not args.resume:
+    ISL = pcbnew.SHAPE_POLY_SET()
+    for t in board.GetTracks():
+        if t.Type() == pcbnew.PCB_TRACE_T and t.GetLayer() == BCU and t.GetNetname() in ("USB_DP", "USB_DM"):
+            t.TransformShapeToPolygon(ISL, BCU, mm(1.6), mm(0.01), pcbnew.ERROR_INSIDE)
+    ISL.Simplify()
+    gz = pcbnew.ZONE(board)
+    gz.SetLayer(pcbnew.In2_Cu); gz.SetNet(net("GND")); gz.SetAssignedPriority(6)
+    gz.SetLocalClearance(mm(0.3)); gz.SetMinThickness(mm(0.2))
+    gz.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL)
+    gz.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_NEVER)
+    gz.Outline().Append(ISL)
+    board.Add(gz)
+    # one GND via inside each island piece: nearest free spot to the piece's centre
+    for i in range(ISL.OutlineCount()):
+        o = ISL.Outline(i)
+        xs = [ToMM(o.CPoint(j).x) - KX0 for j in range(o.PointCount())]
+        ys = [ToMM(o.CPoint(j).y) - KY0 for j in range(o.PointCount())]
+        cx0, cy0 = sum(xs) / len(xs), sum(ys) / len(ys)
+        done = False
+        for r in [0.0] + [0.4 * k for k in range(1, 25)]:
+            for ang in range(0, 360, 20) if r else (0,):
+                vx, vy = cx0 + r * math.cos(math.radians(ang)), cy0 + r * math.sin(math.radians(ang))
+                if not ISL.Contains(P(vx, vy)):
+                    continue
+                if blocked(pcbnew.SHAPE_CIRCLE(P(vx, vy), mm(VIA_D / 2)), (FCU, BCU), CLR + 0.1, net("GND").GetNetCode()):
+                    continue
+                via("GND", vx, vy)
+                done = True
+                break
+            if done:
+                break
+        print("USB GND island %d: %s" % (i + 1, "tied to In1 by a via" if done else "NO via spot"), flush=True)
+
 # ================================================================ 2b. MCU PIN FAN-OUT
 # The 0.5 mm-pitch pins cannot all escape sideways on one layer: every signal pin gets a short stub and a small via,
 # staggered in four rows (pitch 2 mm between vias of one row), which drops the line onto F.Cu (empty there).
@@ -199,7 +236,7 @@ def mcu_fanout():
             half = ToMM(p.GetSize().x if d[0] else p.GetSize().y) / 2
             ex, ey = x + d[0] * half, y + d[1] * half                      # outer end of the pad
             placed = False
-            for attempt, (clr_v, clr_s, w_s) in enumerate(((CLR + 0.05, CLR, 0.2), (0.13, 0.127, 0.15))):     # relaxed on the 2nd try
+            for attempt, (clr_v, clr_s, w_s) in enumerate(((CLR + 0.05, CLR, 0.2), (0.17, 0.14, 0.15))):     # relaxed on the 2nd try
                 if placed:
                     break
                 for row in ([(k + i) % 4 for i in range(4)] if attempt == 0 else range(6)):

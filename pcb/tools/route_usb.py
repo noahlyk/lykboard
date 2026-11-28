@@ -76,15 +76,15 @@ def route(board, P, kxy, net, track, via, blocked):
     track("USB_DM", FCU, jumper_dm, NECK)                                  # not counted: D- is the longer exit anyway
     # ---- connector -> ESD (B.Cu)
     y_n = 1.5
-    run("USB_DP", BCU, chamfer([b6, (b6[0], y_n), (e3[0] - 1.7, y_n), (e3[0] - 1.7, e3[1]), e3], 0.7), NECK)
-    run("USB_DM", BCU, chamfer([a7, (a7[0], e1[1]), e1], 0.7), NECK)
+    run("USB_DP", BCU, chamfer([b6, (b6[0], y_n), (e3[0] - 1.7, y_n), (e3[0] - 1.7, e3[1]), e3], 0.7), W)
+    run("USB_DM", BCU, chamfer([a7, (a7[0], e1[1]), e1], 0.7), W)
     # ---- through the ESD: its two D+ pads (3, 4) and two D- pads (1, 6) are separate pads of one net each: bridge them
     run("USB_DP", BCU, [e3, e4], W)
     run("USB_DM", BCU, [e1, e6], W)
     # ---- ESD -> F.Cu: vias just east of the east pads
     xv = e4[0] + 1.6
     for n_, e, y in (("USB_DP", e4, e4[1]), ("USB_DM", e6, e6[1])):
-        run(n_, BCU, [e, (xv, y)], NECK)
+        run(n_, BCU, [e, (xv, y)], W)
         via(n_, xv, y)
     # ---- the long run on F.Cu: D- on the inner line (west), D+ on the outer (east)
     x_dm, x_dp = X_RUN - PITCH / 2, X_RUN + PITCH / 2

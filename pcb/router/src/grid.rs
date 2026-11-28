@@ -60,6 +60,10 @@ impl Mask {
         }
     }
 
+    pub fn hit_at(&self, gx: f64, gy: f64) -> bool {
+        self.hit(gx, gy)
+    }
+
     #[inline]
     fn hit(&self, gx: f64, gy: f64) -> bool {
         match *self {
@@ -465,6 +469,16 @@ impl Grid {
                 }
             }
         }
+    }
+
+    /// True when the item's clearance zone (copper + halo) covers a cell of the path `(layer, row, column)`.
+    pub fn item_covers_any(&self, it: &Item, path: &[(usize, usize, usize)]) -> bool {
+        let masks = self.item_masks(it, true);
+        path.iter().any(|&(l, y, x)| {
+            masks
+                .iter()
+                .any(|(il, m)| *il == l && m.hit_at(self.px(x), self.py(y)))
+        })
     }
 
     /// The cell windows an item's removable raster can touch (its halo), one per layer it is on.

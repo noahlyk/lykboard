@@ -105,6 +105,16 @@ fn edges(poly: &[P]) -> impl Iterator<Item = (P, P)> + '_ {
     (0..n).map(move |i| (poly[i], poly[(i + 1) % n]))
 }
 
+/// True when the point lies in the shape or within `tol` of it.
+pub fn contains(prim: &Prim, p: P, tol: f64) -> bool {
+    match prim {
+        Prim::Cap { a, b, r } => point_seg_dist(p, *a, *b) <= r + tol,
+        Prim::Poly(poly) => {
+            point_in_poly(p, poly) || edges(poly).any(|(a, b)| point_seg_dist(p, a, b) <= tol)
+        }
+    }
+}
+
 /// True when the two shapes overlap or are closer than `eps`.
 pub fn touch(a: &Prim, b: &Prim, eps: f64) -> bool {
     let (ba, bb) = (a.bbox(), b.bbox());
