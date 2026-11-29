@@ -151,13 +151,14 @@ def route(board, P, kxy, net, track, via, blocked):
     # ---- return-current vias: a GND via within ~1 mm of every signal layer change (nearest free spot, 0.5 / 0.25 mm)
     gcode = net("GND").GetNetCode()
     spots = [(xm, y_via), (ux["B7"], y_via), (ux["A7"], y_via), (xv, e4[1]), (xv, e6[1]), vdm, vdp]
+    e5 = pad("U303", "5")                       # ESD VBUS pin: its escape runs east between the two via columns: keep it free
     placed = []
     for sx, sy in spots:
         done = False
         for r in [0.9 + 0.1 * k for k in range(0, 14)]:
             for ang in range(0, 360, 20):
                 gx, gy = sx + r * math.cos(math.radians(ang)), sy + r * math.sin(math.radians(ang))
-                if min([math.dist((gx, gy), q) for q in placed] + [9]) > 0.9 and min([math.dist((gx, gy), kxy(t_.GetPosition())) for t_ in board.GetTracks() if t_.Type() == pcbnew.PCB_VIA_T] + [9]) > 0.75 and not blocked(pcbnew.SHAPE_CIRCLE(P(gx, gy), int(0.40e6)), (FCU, BCU), 0.2, gcode):
+                if math.dist((gx, gy), e5) > 1.7 and min([math.dist((gx, gy), q) for q in placed] + [9]) > 0.9 and min([math.dist((gx, gy), kxy(t_.GetPosition())) for t_ in board.GetTracks() if t_.Type() == pcbnew.PCB_VIA_T] + [9]) > 0.75 and not blocked(pcbnew.SHAPE_CIRCLE(P(gx, gy), int(0.40e6)), (FCU, BCU), 0.2, gcode):
                     via("GND", gx, gy); placed.append((gx, gy)); done = True; break
             if done:
                 break
