@@ -116,7 +116,9 @@ async fn main(spawner: Spawner) {
     config.manufacturer = Some(usb_ids::MANUFACTURER);
     config.product = Some(usb_ids::PRODUCT_BOOTLOADER);
     config.serial_number = Some(VERSION);
-    config.max_power = 100;
+    // The board draws about 200-250 mA (76 sensors at 0.7 mA, the MCU at 216 MHz, the HS PHY), so ask for the same
+    // 500 mA as the app; 100 mA would be below what the board really takes.
+    config.max_power = 500;
     config.device_class = 0;
     config.device_sub_class = 0;
     config.device_protocol = 0;
