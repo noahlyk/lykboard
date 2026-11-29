@@ -224,6 +224,59 @@ def source_checks(m, inst):
         rec("PASS", "USB-C leads above the PCB", "none (%s)" % (t["fp"] if t else "no J1"))
 
 
+def pocket_checks(m, inst):
+    """plug pocket in the back wall: skins, no cut into plate / floor, plug overmould clearance, full mating depth, no part touched"""
+    pk, u, uc, L = m.usb_recess, m.usb, m.usb_cut, m.L
+    if pk is None:
+        recess = -(u["Y_mouth"] - uc["y_outer"])
+        rec("INFO" if recess <= M.USB_PLUG_FACE_MIN else "WARN", "USB-C plug pocket",
+            "off (USB_POCKET_W/H/D None): mouth %.2f behind the face, mated overmould face %.2f in front of the mouth (GCT, min)" % (recess, M.USB_PLUG_FACE_MIN))
+        return
+    by_g = {}
+    for n, g, sh, c, r, p in inst:
+        by_g.setdefault(g, []).append(sh)
+    recess = uc["y_outer"] - u["Y_mouth"]                       # mouth behind the outer face (+ = inside)
+    skin_back = M.CASE_WALL - pk["D"]
+    skin_top = L["wall_top"] - pk["z1"]
+    skin_bot = float("inf") if pk["open_bottom"] else pk["z0"] - L["floor_bot"]
+    skin = min(skin_back, skin_top, skin_bot)
+    # volume actually removed vs the pocket box: nothing but wall (not the plate, floor outside the box, ...)
+    box = Box(pk["W"], pk["D"] + 1.0, pk["z1"] - pk["z0"], align=(Align.CENTER, Align.MIN, Align.MIN)).moved(Location((pk["X"], pk["y_floor"], pk["z0"])))
+    plate_hit = max([inter_vol(box, s) for s in by_g.get("plate", [])] or [0.0])
+    other = []
+    for g in ("pcb", "standoff", "spacer", "usb", "part", "screw_top", "screw_bottom"):
+        for s_ in by_g.get(g, []):
+            d = box.distance_to(s_)
+            other.append((d, g))
+    dmin, gmin = min(other)
+    ok = skin >= M.USB_POCKET_SKIN - 1e-6 and plate_hit < VOL_EPS and dmin >= 0.2 and pk["z1"] <= L["wall_top"] + 1e-9 and \
+        (pk["open_bottom"] or pk["z0"] >= L["floor_bot"] + M.USB_POCKET_SKIN - 1e-6)
+    rec("PASS" if ok else "FAIL", "USB-C plug pocket",
+        "%.2f x %.2f x %.2f deep (X %.2f, Z %+.2f .. %+.2f%s); skin kept: back %.2f, top %.2f, floor %s (>= %.1f); plate overlap %.3f mm3, "
+        "nearest PCB / part / standoff / USB-C body %.2f mm (%s, >= 0.2)"
+        % (pk["W"], pk["z1"] - pk["z0"], pk["D"], pk["X"], pk["z0"], pk["z1"], " open to the floor underside" if pk["open_bottom"] else "",
+           skin_back, skin_top, "open" if pk["open_bottom"] else "%.2f" % skin_bot, M.USB_POCKET_SKIN, plate_hit, dmin, gmin))
+    # plug overmoulds: fits the pocket with clearance; mating depth: the mated overmould face sits USB_PLUG_FACE_MIN in front of the mouth
+    need = max(0.0, recess - M.USB_PLUG_FACE_MIN)               # depth the overmould needs behind the wall face
+    margin = M.USB_PLUG_FACE_MIN - recess                       # mated face stands this far outside the wall face (- = inside)
+    parts = []
+    bad = []
+    for name, w, h in M.USB_PLUGS:
+        cw = (pk["W"] - w) / 2
+        ch = min(pk["z1"] - (uc["Z"] + h / 2), float("inf") if pk["open_bottom"] else (uc["Z"] - h / 2) - pk["z0"])
+        fits = cw >= M.USB_PLUG_CLEAR - 1e-9 and ch >= M.USB_PLUG_CLEAR - 1e-9
+        mates = need <= 1e-9 or (fits and pk["D"] >= need - 1e-9)
+        if not mates:
+            bad.append(name)
+        parts.append("%s: side %+.2f, vertical %+.2f -> %s" % (name, cw, ch, ("fits the pocket" if fits else "does not enter") + (", mates" if mates else ", BLOCKED")))
+    st = "FAIL" if bad else ("PASS" if margin >= 0.3 else "WARN")
+    rec(st, "USB-C plug mating depth",
+        "mouth %.2f behind the wall face; mated overmould face %.2f in front of the mouth (GCT: 1.85 min) = %+.2f vs the wall face%s; pocket depth %.2f "
+        "covers a mouth up to %.2f behind the face; overmould needs %.2f deep. %s"
+        % (recess, M.USB_PLUG_FACE_MIN, margin, "" if margin >= 0.3 else " (WARN under 0.3: a mouth deeper than 1.85 would need the pocket)", pk["D"],
+           M.USB_PLUG_FACE_MIN + pk["D"], need, "; ".join(parts)))
+
+
 def reduction_checks(m, inst):
     """the thickness reductions: lower standoff + USB-C floor pocket, floor, feet, and the overall height before / after"""
     L = m.L
@@ -374,7 +427,7 @@ def main():
     sym = out_a + out_c
     pb, cb = m.plate.bounding_box(), m.case.bounding_box()
     edge = max(abs(pb.min.X - cb.min.X), abs(pb.min.Y - cb.min.Y), abs(pb.max.X - cb.max.X), abs(pb.max.Y - cb.max.Y))
-    ring = m.case.intersect(Face.make_rect(1000, 1000, M.Plane.XY.offset(0.5)))      # wall section at Z 0.5 (above the USB opening)
+    ring = m.case.intersect(Face.make_rect(1000, 1000, M.Plane.XY.offset(max(0.5, (m.usb_recess["z1"] + 0.05) if m.usb_recess else 0.5))))      # wall section above the USB opening / plug pocket
     ring = max(ring.faces(), key=lambda f: f.area)
     wmin = ring.outer_wire().distance_to(ring.inner_wires()[0])
     rec("PASS" if sym < 0.01 and edge < 1e-3 else "FAIL", "plate flush with the case outer face",
@@ -476,7 +529,8 @@ def main():
     jx = sum(xy(h["x"], h["y"])[0] for h in sh) / len(sh)
     u, uc = m.usb, m.usb_cut
     cx0, cy0, cx1, cy1 = m.case_box
-    ywall = uc["y_outer"] - M.CASE_WALL / 2
+    pk_d = m.usb_recess["D"] if m.usb_recess else 0.0
+    ywall = uc["y_outer"] - (pk_d + M.CASE_WALL) / 2               # mid-depth of the straight part of the opening
     r_ = M.USB_CUTOUT_R
     empty = all(not m.case.is_inside(Vector(uc["X"] + sx * (uc["W"] / 2 - 0.2), ywall, uc["Z"] + sz * (uc["H"] / 2 - 0.2 - (r_ if sx else 0))))
                 for sx in (-1, 0, 1) for sz in (-1, 1))
@@ -493,11 +547,12 @@ def main():
         "outside %s; %.2f x %.2f mm opening (shell %.2f x %.2f + %.2f / %.2f each side, >= %.1f; R %.1f), shell box (sharp corners) to case %.2f mm, "
         "%.1f mm lead-in chamfer; receptacle mouth %.2f mm %s the outer wall face"
         % (uc["X"], jx, uc["X"] - jx, uc["Z"], "empty" if empty else "HIT", "solid" if solid_out else "EMPTY",
-           uc["W"], uc["H"], u["W"], u["H"], side_w, side_h, M.USB_CLEARANCE_MIN, M.USB_CUTOUT_R, clr, M.USB_CHAMFER,
+           uc["W"], uc["H"], u["W"], u["H"], side_w, side_h, M.USB_CLEARANCE_MIN, M.USB_CUTOUT_R, clr, uc["chamfer"],
            abs(u["Y_mouth"] - uc["y_outer"]), "beyond" if u["Y_mouth"] > uc["y_outer"] else "behind"))
     mouth = u["Y_mouth"] - uc["y_outer"]
     rec("INFO", "USB-C mouth position", "mouth %+.2f mm from the case outer face (+ = receptacle sticks out of the opening); "
         "a plug body larger than the opening seats against the wall face" % mouth)
+    pocket_checks(m, inst)
 
     # ---------- 7. floor holes and posts on the 20 holes ----------
     axes = []
@@ -620,8 +675,8 @@ def main():
     lap = M.SPLIT_LAP + M.SPLIT_FIT_GAP
     post_cl = min(min(abs(h["X"] - s), abs(h["X"] - (s + lap))) if not (s < h["X"] < s + lap) else 0.0 for h in m.holes)
     cut_post = [h["ref"] for h in m.holes if s - M.SPLIT_POST_CLEAR < h["X"] < s + lap + M.SPLIT_POST_CLEAR]
-    usb_cl = min(abs(uc["X"] - uc["W"] / 2 - M.USB_CHAMFER - (s + lap)), abs(uc["X"] + uc["W"] / 2 + M.USB_CHAMFER - s)) \
-        if not (uc["X"] - uc["W"] / 2 - M.USB_CHAMFER < s + lap and s < uc["X"] + uc["W"] / 2 + M.USB_CHAMFER) else 0.0
+    usb_cl = min(abs(uc["X"] - uc["half_x"] - (s + lap)), abs(uc["X"] + uc["half_x"] - s)) \
+        if not (uc["X"] - uc["half_x"] < s + lap and s < uc["X"] + uc["half_x"]) else 0.0
     ok = lr < VOL_EPS and not cut_post and usb_cl >= M.SPLIT_USB_CLEAR - 1e-6 and abs((lv + rv) - cv) < 0.01 * cv and \
         max(bl.size.X, bl.size.Y, br.size.X, br.size.Y) < 180
     rec("PASS" if ok else "FAIL", "case split", "plane X %.2f (board centre %+.1f), lap %.1f, fit gap %.2f; halves %.1f x %.1f "

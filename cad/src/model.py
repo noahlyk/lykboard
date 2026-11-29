@@ -158,6 +158,18 @@ USB_TOP_TAILS = {                 # THT leads poking out of the PCB TOP (the rec
 USB_TOP_TAIL_UNKNOWN = 1.0        # any other THT receptacle: assume 1.0 (conservative) until its drawing is read
 USB_CUTOUT_R = 1.2                # cutout corner radius: with USB_CLEARANCE 0.5 it still clears a SHARP-cornered shell box by 0.2 mm (check.py)
 USB_CHAMFER = 0.8                 # 45 degree lead-in chamfer on the outside of the cutout (helps a plug overmould find it)
+# Plug pocket: a stepped opening, a wide shallow pocket in the outer wall face in front of the receptacle cutout.  The USB4105 mouth sits
+# ~1.7 mm behind the case face and a fully mated plug keeps its overmould face >= USB_PLUG_FACE_MIN (GCT drawing, "1.85 Min") in FRONT of the
+# mouth, so with the mouth 0.125 behind that the overmould needs no pocket at all; the pocket is the margin for placement tolerance and
+# for the footprint overhang question (a mouth deeper than USB_PLUG_FACE_MIN needs overmould depth).  None = off (then USB_CHAMFER applies)
+USB_PLUG_FACE_MIN = 1.85          # mated plug overmould face to receptacle mouth, minimum (GCT USB4105 drawing sheet 1)
+USB_POCKET_W = 12.6               # pocket width (X), centred on the receptacle; the spec overmould is 12.35 wide at most
+USB_POCKET_H = 5.75               # pocket height (Z); its TOP is USB_POCKET_SKIN under the wall top, so the bottom lands USB_POCKET_SKIN above the floor underside
+USB_POCKET_D = 1.4                # pocket depth into the wall (<= CASE_WALL - USB_POCKET_SKIN)
+USB_POCKET_SKIN = 0.6             # check: material kept above, below and behind the pocket (printed)
+USB_POCKET_OPEN_BOTTOM = False    # True: pocket runs out through the floor underside (no skin below): admits 6.4 mm tall overmoulds, costs the floor edge strip
+USB_PLUG_CLEAR = 0.2              # check: plug overmould to pocket wall, each side
+USB_PLUGS = (("compact 10 x 5", 10.0, 5.0), ("common 12 x 6.5", 12.0, 6.5), ("USB-C spec maximum 12.35 x 6.5", 12.35, 6.5))   # overmould W x H, centred on the shell
 SPLIT_X_OFFSET = None             # None = chosen by the build: closest to the board centre where the lap joint clears
                                   # every post and the USB cutout (model.choose_split); a number = fixed offset
 SPLIT_LAP = 8.0                   # lap joint length: floor lower half and wall outer half of the left part reach under/over the right
@@ -644,12 +656,22 @@ class Model:
         Hh = USB_CUTOUT_H if USB_CUTOUT_H is not None else u["H"] + 2 * USB_CLEARANCE
         pl = Plane(origin=(u["X"], yb, u["Zc"]), x_dir=(1, 0, 0), z_dir=(0, -1, 0))        # normal into the case, local y = +Z
         depth = CASE_WALL + CASE_GAP + 1.0
+        pocket_on = None not in (USB_POCKET_W, USB_POCKET_H, USB_POCKET_D)
+        chamfer = 0.0 if pocket_on else USB_CHAMFER                 # the pocket is the lead-in; a chamfer would break through the 0.6 skin
         straight = extrude(RectangleRounded(W, Hh, USB_CUTOUT_R), amount=depth + 1).moved(Location((0, 0, -1))).moved(Location(pl))
         e = 0.2                                             # start the lead-in outside the wall, no coplanar skin
-        lead = extrude(RectangleRounded(W + 2 * (USB_CHAMFER + e), Hh + 2 * (USB_CHAMFER + e), USB_CUTOUT_R + USB_CHAMFER + e),
-                       amount=USB_CHAMFER + e, taper=45).moved(Location((0, 0, -e))).moved(Location(pl))
         case -= straight
-        case -= lead
+        if not pocket_on:
+            lead = extrude(RectangleRounded(W + 2 * (chamfer + e), Hh + 2 * (chamfer + e), USB_CUTOUT_R + chamfer + e),
+                           amount=chamfer + e, taper=45).moved(Location((0, 0, -e))).moved(Location(pl))
+            case -= lead
+        self.usb_recess = None
+        if pocket_on:                                         # plug pocket in the wall face, top anchored under the wall top
+            z1 = L["wall_top"] - USB_POCKET_SKIN
+            z0 = L["floor_bot"] - 1.0 if USB_POCKET_OPEN_BOTTOM else z1 - USB_POCKET_H
+            case -= Box(USB_POCKET_W, USB_POCKET_D + 1.0, z1 - z0, align=(Align.CENTER, Align.MIN, Align.MIN)).moved(
+                Location((u["X"], yb - USB_POCKET_D, z0)))
+            self.usb_recess = dict(X=u["X"], W=USB_POCKET_W, D=USB_POCKET_D, z0=z0, z1=z1, y_floor=yb - USB_POCKET_D, open_bottom=USB_POCKET_OPEN_BOTTOM)
         self.usb_pocket = None
         if self.pocket_z is not None:                         # floor pocket under the receptacle, same floor level as the opening
             px0, px1 = u["X"] - u["W"] / 2 - USB_POCKET_MARGIN, u["X"] + u["W"] / 2 + USB_POCKET_MARGIN
@@ -657,7 +679,8 @@ class Model:
             dz = L["floor_top"] - self.pocket_z + 0.5
             case -= Box(px1 - px0, py1 - py0, dz, align=(Align.MIN, Align.MIN, Align.MIN)).moved(Location((px0, py0, self.pocket_z)))
             self.usb_pocket = dict(x0=px0, x1=px1, y0=py0, y1=py1, z=self.pocket_z)
-        self.usb_cut = dict(X=u["X"], Z=u["Zc"], W=W, H=Hh, R=USB_CUTOUT_R, chamfer=USB_CHAMFER, y_outer=yb,
+        self.usb_cut = dict(X=u["X"], Z=u["Zc"], W=W, H=Hh, R=USB_CUTOUT_R, chamfer=chamfer, y_outer=yb,
+                            half_x=max(W / 2 + chamfer, USB_POCKET_W / 2 if pocket_on else 0.0),
                             W_auto=u["W"] + 2 * USB_CLEARANCE, H_auto=u["H"] + 2 * USB_CLEARANCE,
                             fixed=USB_CUTOUT_W is not None or USB_CUTOUT_H is not None)
         return case
@@ -683,8 +706,7 @@ class Model:
                 if s < x0 + 20 or s + lap > x1 - 20:
                     continue
                 if all(not (s - SPLIT_POST_CLEAR < h["X"] < s + lap + SPLIT_POST_CLEAR) for h in self.holes) and \
-                   not (s - SPLIT_USB_CLEAR < u["X"] + u["W"] / 2 + USB_CHAMFER and
-                        u["X"] - u["W"] / 2 - USB_CHAMFER < s + lap + SPLIT_USB_CLEAR):
+                   not (s - SPLIT_USB_CLEAR < u["X"] + u["half_x"] and u["X"] - u["half_x"] < s + lap + SPLIT_USB_CLEAR):
                     return round(s, 1)
         raise RuntimeError("no clear split plane")
 
