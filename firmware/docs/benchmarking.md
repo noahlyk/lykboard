@@ -188,7 +188,7 @@ point, so the stimulus edge is a known distance before actuation. Capture simult
 | 2 | the keyboard report on the USB bus | USB analyzer trigger out, or its capture aligned by the stimulus edge on its trigger input |
 
 Latency = time from channel 0 (stimulus) to the report packet on the bus. Decompose with the strobe: stimulus to the next
-scan start (uniform 0..125 us), scan duration (64 us calculated), scan end to report in the IN slot (`report_latency_us`
+scan start (uniform 0..125 us), scan duration (48 us calculated), scan end to report in the IN slot (`report_latency_us`
 from `steno-bench scan`). Run 1000 presses at random phase relative to the scan clock (jitter the stimulus with
 random delays), report median, 99th percentile and maximum, not the mean alone.
 

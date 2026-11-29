@@ -14,6 +14,7 @@
 //! has no multi-ADC, mux-stepped DMA scan. The D-cache stays off (embassy does not enable it), so DMA buffers need
 //! no cache maintenance. UNVERIFIED on hardware: all of it, including the settle time and the real scan duration.
 
+use core::mem::MaybeUninit;
 use core::ptr::{addr_of, addr_of_mut};
 
 use embassy_stm32::pac;
@@ -49,7 +50,10 @@ const _: () = {
     }
 };
 
-static mut DMA_BUF: DmaBuffers = [[0; DMA_LEN]; 3];
+/// ADC DMA target. Lives in SRAM1 (section `.dma`, see memory.x), not in the CPU-only DTCM where the linker would
+/// otherwise put statics. Not initialised by the loader: `Scanner::new` zeroes it before the DMA starts.
+#[unsafe(link_section = ".dma")]
+static mut DMA_BUF: MaybeUninit<DmaBuffers> = MaybeUninit::uninit();
 
 #[derive(Debug, Clone, Copy)]
 pub struct ScanTimeout;
@@ -92,6 +96,12 @@ impl Scanner {
                 };
             }
         }
+        // SAFETY: nothing else touches DMA_BUF yet and no DMA is running; all-zero is a valid [[u16; N]; 3].
+        unsafe {
+            addr_of_mut!(DMA_BUF)
+                .cast::<DmaBuffers>()
+                .write([[0; DMA_LEN]; 3]);
+        };
         let s = Self { select_set };
         s.init_pins();
         s.init_adcs();
@@ -195,8 +205,9 @@ impl Scanner {
             clear_flags(stream);
             st.par().write_value(adc(n).dr().as_ptr() as u32);
             // SAFETY: DMA_BUF is only written by DMA and read by `scan` after the transfers it waits for.
-            st.m0ar()
-                .write_value(unsafe { addr_of_mut!(DMA_BUF[n]) } as u32);
+            st.m0ar().write_value(
+                unsafe { addr_of_mut!(DMA_BUF).cast::<[u16; DMA_LEN]>().add(n) } as u32,
+            );
             st.ndtr().write(|w| w.set_ndt((len * SCAN_STEPS) as u16));
             st.cr().write(|w| {
                 w.set_chsel(chsel);
@@ -254,7 +265,7 @@ impl Scanner {
         core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
         // SAFETY: every stream finished its transfers for this scan; nothing writes the buffers until the next
         // SWSTART, which only this (exclusively borrowed) scanner issues.
-        *grid = grid_from_dma(unsafe { &*addr_of!(DMA_BUF) });
+        *grid = grid_from_dma(unsafe { &*addr_of!(DMA_BUF).cast::<DmaBuffers>() });
         Ok(())
     }
 }

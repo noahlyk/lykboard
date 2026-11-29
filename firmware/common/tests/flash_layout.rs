@@ -179,3 +179,26 @@ fn flash_script_limits_are_the_app_region() {
     // and the app can never overlap the data pages
     assert!(!APP.overlaps(&PROFILES) && !APP.overlaps(&CALIBRATION));
 }
+
+/// The ADC DMA buffer must not sit in DTCM (0x2000_0000..0x2001_0000, CPU-only on the F7 as far as DMA1 goes and
+/// unproven for DMA2): memory.x puts section `.dma` into SRAM1, and scan.rs puts the buffer in that section.
+#[test]
+fn dma_buffer_is_placed_in_sram1_not_dtcm() {
+    const SRAM1_START: u32 = 0x2001_0000;
+    let x = util::read(util::firmware_file("app/memory.x"));
+    let (origin, len) = region(&x, "SRAM1");
+    assert_eq!(origin, SRAM1_START);
+    assert!(origin >= RAM_START + 64 * 1024, "SRAM1 starts above DTCM");
+    assert!(
+        origin + len <= BOOT_REQUEST_ADDR,
+        "SRAM1 stays below the boot request word"
+    );
+    assert!(x.contains("*(.dma .dma.*)") && x.contains("} > SRAM1"));
+    let s = util::read(util::firmware_file("app/src/scan.rs"));
+    let at = s.find("static mut DMA_BUF").expect("DMA_BUF");
+    assert!(
+        s[..at]
+            .trim_end()
+            .ends_with("#[unsafe(link_section = \".dma\")]")
+    );
+}

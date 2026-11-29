@@ -54,15 +54,15 @@ firmware/
   touches.
 - **Scan** (`app/src/scan.rs`): per select step one BSRR write to PE7-PE9, cycle-counted settle (1 us), ADC1/2/3
   convert 4/3/3 inputs in scan mode, DMA2 streams 4/2/0 append to per-ADC buffers; 8 steps per scan; started every
-  125 us by an embassy `Ticker`. PE10 (scan strobe pad) is high during a scan. Calculated 48 us per scan (8 x (1 us settle + 4 us ADC1 + 1 us overhead); inside the 125 us period with 77 us spare).
+  125 us by an embassy `Ticker`. PE10 (scan strobe pad) is high during a scan. Calculated 48 us per scan (8 x (1 us settle + 4 us ADC1 + 1 us overhead); inside the 125 us period with 77 us spare). The DMA buffer is in SRAM1 (section `.dma` in `app/memory.x`, a test checks it), not in the CPU-only DTCM. The instruction cache is on (embassy leaves both caches off; the data cache stays off so a freshly written flash page reads back correctly). Shared state uses thread-mode mutexes, so the scan never masks interrupts.
 - **USB** (`board/src/usb.rs`, `app/src/main.rs`): OTG_HS on the internal UTMI PHY. embassy-stm32 0.6's `new_hs`
   does not set up the F72x/F73x USB PHY controller (and clears OTGHSULPIEN), so `board` drives the Synopsys core
   driver directly and does what ST's `USB_HS_PHYCInit` and the F723E-DISCO example do (read from ST's sources;
   details in the module comment). Interfaces: 0 keyboard (boot subclass, 29-byte NKRO report, boot report after
   SET_PROTOCOL), 1 consumer control, 2 vendor HID (64-byte, calibration), 3 DFU runtime. Keyboard and consumer
-  endpoints bInterval 1 = 125 us.
+  endpoints bInterval 1 = 125 us. Consumer reports have their own task, so a host that never polls that interface cannot stall key reports or the Fn+B reboot (its empty-report write times out at 20 ms). A bus reset returns the keyboard to the report protocol. Remote wakeup is enabled: a key change while the bus is suspended asks the host to wake (the board cannot meet the 2.5 mA suspend limit, the sensors stay powered).
 - **Bootloader** (`bootloader/src/main.rs`): stays in DFU if the app asked (RAM word set by DFU DETACH, Fn+B or
-  `steno-calib bootloader`), if R1C1 is held at power-up, or if the app's vector table is not valid; otherwise
+  `steno-calib bootloader`), if R1C1 is held at power-up (read once on PA0 after a 500 us wait for the key's 2.2 kohm / 22 nF filter, so a cold boot does not read the charging capacitor as a press), or if the app's vector table is not valid; otherwise
   jumps to 0x0801_0000. Writes only the app sectors; holds back the first 16 bytes (stack pointer, reset vector)
   and writes them last, so an interrupted download leaves the board in DFU mode. No rollback, no image CRC.
 
@@ -240,9 +240,9 @@ Order matters: 1 decides whether the MCU stays.
 2. **8 kHz**: the host really polls the keyboard endpoint every 125 us (check with usbmon or an evhz-style tool) and
    reports keep up with the scan (`hid_task` waits on each IN transfer).
 3. **Clocks**: the 25 MHz crystal starts (load caps are estimates), PLL to 216 MHz with overdrive, 48 MHz PLLQ.
-4. **Scan time and settling**: measure on PE10 (and `steno-calib info`); the 64 us is arithmetic with a guessed 1 us
-   per-step overhead. The 3 us settle, the DMA NDTR polling, the ADC/DMA recovery path, crosstalk (off until
-   measured on the spare channels), and whether the busy-wait scan (64 us of every 125 us in thread mode) starves
+4. **Scan time and settling**: measure on PE10 (and `steno-calib info`); the 48 us is arithmetic with a guessed 1 us
+   per-step overhead. The 1 us settle (computed need about 150 ns), the DMA NDTR polling, the ADC/DMA recovery path, crosstalk (off until
+   measured on the spare channels), and whether the busy-wait scan (48 us of every 125 us in thread mode) starves
    USB.
 5. **ADC levels**: sensor rest level and swing, `MIN_SPAN` (200 LSB), clipping threshold, rest-noise threshold,
    filter shift, rapid trigger settings: all starting values.
