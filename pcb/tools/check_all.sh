@@ -1,10 +1,11 @@
 #!/bin/sh
 # Run every PCB check on the committed board in pcb/kicad/ and print one summary (DRC, ERC, plate DRC, USB pair,
 # bottom-side holes, standoffs, outline margin to the keycaps, BOM).
-# Usage: pcb/tools/check_all.sh   (needs kicad-cli, python3 with pcbnew; scratch goes to $TMPDIR)
+# Usage: pcb/tools/check_all.sh   (needs kicad-cli, python3 with pcbnew; scratch goes to $TMPDIR, default ~/.cache/tmp; /tmp is RAM-backed on the dev machine)
 set -u
 cd "$(dirname "$0")/.." || exit 2
-T=$(mktemp -d "${TMPDIR:-/tmp}/steno-check.XXXXXX"); trap 'rm -rf "$T"' EXIT
+mkdir -p "${TMPDIR:-$HOME/.cache/tmp}"
+T=$(mktemp -d "${TMPDIR:-$HOME/.cache/tmp}/steno-check.XXXXXX"); trap 'rm -rf "$T"' EXIT
 fail=0
 step() { printf '%-26s' "$1"; shift; if out=$("$@" 2>&1); then echo "ok   $(echo "$out" | tail -1)"; else echo "FAIL $(echo "$out" | tail -1)"; fail=1; fi; }
 
