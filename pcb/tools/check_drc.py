@@ -26,7 +26,7 @@ for v in r.get("violations", []):
     desc = " | ".join(i["description"] for i in v.get("items", []))
     if typ == "silk_edge_clearance":
         continue
-    if typ == "pth_inside_courtyard" and " of J1" in desc and "Footprint SW" in desc:
+    if typ in ("pth_inside_courtyard", "npth_inside_courtyard") and " of J1" in desc and "Footprint SW" in desc:   # shield stakes / locating pegs: 0.6 mm, inside the 1.2 mm board
         allowed += 1
         continue
     if typ in ("lib_footprint_issues", "lib_footprint_mismatch"):

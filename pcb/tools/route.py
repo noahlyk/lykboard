@@ -72,13 +72,13 @@ def track(netname, layer, pts, w, locked=True):
         board.Add(t)
 
 
-def via(netname, x, y, locked=True):
+def via(netname, x, y, locked=True, size=None):
     v = pcbnew.PCB_VIA(board)
     board.Add(v)
     v.SetViaType(pcbnew.VIATYPE_THROUGH)
     v.SetLayerPair(FCU, BCU)
     v.SetPosition(P(x, y))
-    v.SetWidth(mm(VIA_D)); v.SetDrill(mm(VIA_DRILL))
+    v.SetWidth(mm(size[0] if size else VIA_D)); v.SetDrill(mm(size[1] if size else VIA_DRILL))
     v.SetNet(net(netname)); v.SetLocked(locked)
     return v
 
@@ -122,6 +122,11 @@ def inside(x, y, d=1.2):
     return _edge.Contains(P(x, y)) and _edge.Outline(0).Distance(P(x, y), True) > mm(d)
 
 
+def via_gap_ok(x, y, d=0.7):
+    """True if no existing via has its centre within d mm of (x, y) (drilled hole to hole >= 0.25 mm)"""
+    return all(math.dist((x, y), kxy(t.GetPosition())) > d for t in board.GetTracks() if t.Type() == pcbnew.PCB_VIA_T)
+
+
 # ================================================================ 1. FANOUT VIAS (GND -> In1, +3V3A -> In2)
 def fanout(netname, w=W_STUB):
     code = net(netname).GetNetCode()
@@ -149,7 +154,7 @@ def fanout(netname, w=W_STUB):
         for r in (0.9, 1.15, 1.4, 1.7, 2.0, 2.4):
             for ang in range(0, 360, 20):
                 vx, vy = pxy[0] + r * math.cos(math.radians(ang)), pxy[1] + r * math.sin(math.radians(ang))
-                if not inside(vx, vy):
+                if not inside(vx, vy) or not via_gap_ok(vx, vy):
                     continue
                 circ = pcbnew.SHAPE_CIRCLE(P(vx, vy), mm(VIA_D / 2))
                 seg = pcbnew.SHAPE_SEGMENT(p.GetPosition(), P(vx, vy), mm(w))
@@ -161,6 +166,22 @@ def fanout(netname, w=W_STUB):
                 break
             if placed:
                 break
+        if not placed and netname == "GND":           # relaxed second attempt: 0.4 / 0.2 via, 0.15 stub, clearance 0.135
+            for r in (0.8, 1.0, 1.2, 1.5, 1.8, 2.2, 2.8):
+                for ang in range(0, 360, 15):
+                    vx, vy = pxy[0] + r * math.cos(math.radians(ang)), pxy[1] + r * math.sin(math.radians(ang))
+                    if not inside(vx, vy) or not via_gap_ok(vx, vy, 0.6):
+                        continue
+                    circ = pcbnew.SHAPE_CIRCLE(P(vx, vy), mm(0.2))
+                    seg = pcbnew.SHAPE_SEGMENT(p.GetPosition(), P(vx, vy), mm(0.15))
+                    if blocked(circ, (FCU, BCU), 0.135, code) or blocked(seg, (BCU,), 0.135, code):
+                        continue
+                    track(netname, BCU, [pxy, (vx, vy)], 0.15)
+                    v_ = via(netname, vx, vy, size=(0.4, 0.2))
+                    placed = True; done += 1
+                    break
+                if placed:
+                    break
         if not placed:
             failed += 1
             print("  no via spot for %s pad %s of %s" % (netname, p.GetNumber(), p.GetParentFootprint().GetReference()))
@@ -205,7 +226,7 @@ if not args.no_usb and not args.resume:
         for r in [0.0] + [0.4 * k for k in range(1, 25)]:
             for ang in range(0, 360, 20) if r else (0,):
                 vx, vy = cx0 + r * math.cos(math.radians(ang)), cy0 + r * math.sin(math.radians(ang))
-                if not ISL.Contains(P(vx, vy)):
+                if not ISL.Contains(P(vx, vy)) or not via_gap_ok(vx, vy):
                     continue
                 if blocked(pcbnew.SHAPE_CIRCLE(P(vx, vy), mm(VIA_D / 2)), (FCU, BCU), CLR + 0.1, net("GND").GetNetCode()):
                     continue

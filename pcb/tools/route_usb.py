@@ -12,6 +12,7 @@ Intra-pair skew is trimmed with one meander at the end.
 import math
 
 W, GAP, NECK = 0.27, 0.15, 0.25
+VIA_PATH = 0.82                    # signal path through one F.Cu <-> B.Cu via (dielectrics between, as tools/check_usb.py counts it)
 PITCH = W + GAP
 X_RUN = 137.7                      # key-area x of the pair on F.Cu: the channel between columns 7 and 8 (standoff holes
                                    # at x 135.5 and the column-8 pegs at 139.7 bound it)
@@ -53,31 +54,32 @@ def route(board, P, kxy, net, track, via, blocked):
         out.append(pts[-1])
         return out
 
-    # ---- CC2 first (it must get out before the pair boxes pad B5 in): B5 north on F.Cu, west through the gap between
-    # the shell legs (y 0.6 .. 1.9), a via beside R302 pad 1, B.Cu into the pad
-    b5 = pad("J1", "B5")
-    r302 = pad("R302", "1")
-    assert FP["R302"].FindPadByNumber("1").GetNetname() == "CC2"
-    y_cc = 1.25
-    via_pos = None
-    for dx, dy in ((1.6, 0), (-1.6, 0), (0, -1.6), (0, 1.6), (1.6, -1.0), (1.6, 1.0), (2.2, 0)):
-        vx, vy = r302[0] + dx, y_cc
-        if blocked(pcbnew.SHAPE_CIRCLE(P(vx, vy), int(0.35e6)), (FCU, BCU), 0.2, net("CC2").GetNetCode()):
-            continue
-        via_pos = (vx, vy)
-        break
-    assert via_pos, "no via spot for CC2"
-    track("CC2", FCU, chamfer([b5, (b5[0], y_cc), via_pos], 0.5), 0.2)
-    via("CC2", *via_pos)
-    track("CC2", BCU, [via_pos, (via_pos[0], r302[1]), r302] if abs(via_pos[0] - r302[0]) < 0.2 else [via_pos, (r302[0], via_pos[1]), r302], 0.2)
-    # ---- connector: jumpers between the A and B row pads (through-hole pins: both layers)
-    run("USB_DP", BCU, [a6, b6], NECK)
-    jumper_dm = [a7, b7]
-    track("USB_DM", FCU, jumper_dm, NECK)                                  # not counted: D- is the longer exit anyway
-    # ---- connector -> ESD (B.Cu)
-    y_n = 1.5
-    run("USB_DP", BCU, chamfer([b6, (b6[0], y_n), (e3[0] - 1.7, y_n), (e3[0] - 1.7, e3[1]), e3], 0.7), W)
-    run("USB_DM", BCU, chamfer([a7, (a7[0], e1[1]), e1], 0.7), W)
+    # ---- connector -> ESD.  GCT USB4105: all 16 contacts in ONE row on B.Cu (0.5 mm pitch for CC/data), the data pads
+    # alternate  DM DP DM DP  (B7 A6 A7 B6 after the bottom-side mirror).  Escape: every data pad gets a short stub straight
+    # into the board; the two DM pads (B7, A7) drop to F.Cu through vias and are joined there; the two DP pads (A6, B6) are
+    # joined on B.Cu one row further out, beyond the A7 via.  CC1 / CC2 are not scripted (the maze router does them).
+    a5 = pad("J1", "A5")
+    ux = {"B7": b7[0], "A6": a6[0], "A7": a7[0], "B6": b6[0]}
+    assert ux["B7"] < ux["A6"] < ux["A7"] < ux["B6"], ("J1 data pad order changed", ux)
+    y_row = a6[1]
+    y_via = y_row + 1.2                           # DM vias, 0.4 mm below the pad ends
+    y_j = y_row + 1.75                            # DP jumper on B.Cu, below the vias
+    xm = e1[0] - 1.35                             # DM: F.Cu to here, via, B.Cu into ESD pad 1
+    xd = xm - 0.7                                 # DP: B.Cu column up to ESD pad 3 (west of the DM via)
+    NECK_C = 0.2                                  # stubs at the 0.5 mm pad pitch (0.3 mm pads)
+    run("USB_DM", BCU, [b7, (ux["B7"], y_via)], NECK_C)
+    run("USB_DM", BCU, [a7, (ux["A7"], y_via)], NECK_C)
+    SMALL = (0.4, 0.2)                            # 0.5 mm pad pitch: a 0.5 mm via leaves only 0.10 mm to the neighbouring stub
+    via("USB_DM", ux["B7"], y_via, size=SMALL); via("USB_DM", ux["A7"], y_via, size=SMALL)
+    run("USB_DM", FCU, [(ux["B7"], y_via), (ux["A7"], y_via)], W)               # the two vias are joined by one straight piece
+    dy_ = y_via - e1[1]
+    run("USB_DM", FCU, [(ux["A7"], y_via), (xm - dy_, y_via), (xm, e1[1])], W)      # 45 degrees up to the via at pad-1 height
+    via("USB_DM", xm, e1[1])
+    run("USB_DM", BCU, [(xm, e1[1]), e1], W)
+    lengths["USB_DM"] += 2 * VIA_PATH                                              # D- crosses two more layer changes than D+ here
+    run("USB_DP", BCU, [a6, (ux["A6"], y_j)], NECK_C)
+    run("USB_DP", BCU, [b6, (ux["B6"], y_j)], NECK_C)
+    run("USB_DP", BCU, chamfer([(ux["A6"], y_j), (ux["B6"], y_j), (xd, y_j), (xd, e3[1]), e3], 0.6), W)
     # ---- through the ESD: its two D+ pads (3, 4) and two D- pads (1, 6) are separate pads of one net each: bridge them
     run("USB_DP", BCU, [e3, e4], W)
     run("USB_DM", BCU, [e1, e6], W)
@@ -146,5 +148,18 @@ def route(board, P, kxy, net, track, via, blocked):
     run("USB_DP", BCU, dp_neck, W)
     run("USB_DM", BCU, dm_pin, NECK)
     run("USB_DP", BCU, dp_pin, NECK)
+    # ---- return-current vias: a GND via within ~1 mm of every signal layer change (nearest free spot, 0.5 / 0.25 mm)
+    gcode = net("GND").GetNetCode()
+    spots = [(xm, y_via), (ux["B7"], y_via), (ux["A7"], y_via), (xv, e4[1]), (xv, e6[1]), vdm, vdp]
+    placed = []
+    for sx, sy in spots:
+        done = False
+        for r in [0.9 + 0.1 * k for k in range(0, 14)]:
+            for ang in range(0, 360, 20):
+                gx, gy = sx + r * math.cos(math.radians(ang)), sy + r * math.sin(math.radians(ang))
+                if min([math.dist((gx, gy), q) for q in placed] + [9]) > 0.9 and min([math.dist((gx, gy), kxy(t_.GetPosition())) for t_ in board.GetTracks() if t_.Type() == pcbnew.PCB_VIA_T] + [9]) > 0.75 and not blocked(pcbnew.SHAPE_CIRCLE(P(gx, gy), int(0.40e6)), (FCU, BCU), 0.2, gcode):
+                    via("GND", gx, gy); placed.append((gx, gy)); done = True; break
+            if done:
+                break
     print("USB pair: D+ %.2f mm, D- %.2f mm (skew %.2f mm)" % (lengths["USB_DP"], lengths["USB_DM"],
                                                                   abs(lengths["USB_DP"] - lengths["USB_DM"])))

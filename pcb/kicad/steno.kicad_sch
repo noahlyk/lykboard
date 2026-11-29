@@ -16,15 +16,15 @@
 (pin passive line (at 5.08 0 180) (length 2.54) (name "2" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))
 )
 )
-(symbol "steno:USB4085-GF-A_17p"
+(symbol "steno:USB4105-GF-A-060_17p"
 (pin_names (offset 0.508))
 (exclude_from_sim no) (in_bom yes) (on_board yes)
 (property "Reference" "U" (at 0 15.24 0) (effects (font (size 1.27 1.27))))
-(property "Value" "USB4085-GF-A_17p" (at 0 -12.7 0) (effects (font (size 1.27 1.27))))
+(property "Value" "USB4105-GF-A-060_17p" (at 0 -12.7 0) (effects (font (size 1.27 1.27))))
 (property "Footprint" "" (at 0 0 0) (hide yes) (effects (font (size 1.27 1.27))))
 (property "Datasheet" "" (at 0 0 0) (hide yes) (effects (font (size 1.27 1.27))))
-(symbol "USB4085-GF-A_17p_0_1" (rectangle (start -8.89 12.7) (end 8.89 -12.7) (stroke (width 0.254) (type default)) (fill (type background))))
-(symbol "USB4085-GF-A_17p_1_1"
+(symbol "USB4105-GF-A-060_17p_0_1" (rectangle (start -8.89 12.7) (end 8.89 -12.7) (stroke (width 0.254) (type default)) (fill (type background))))
+(symbol "USB4105-GF-A-060_17p_1_1"
 (pin passive line (at -11.43 10.16 0) (length 2.54) (name "GND" (effects (font (size 1.27 1.27)))) (number "A1" (effects (font (size 1.27 1.27)))))
 (pin passive line (at -11.43 7.62 0) (length 2.54) (name "VBUS" (effects (font (size 1.27 1.27)))) (number "A4" (effects (font (size 1.27 1.27)))))
 (pin passive line (at -11.43 5.08 0) (length 2.54) (name "CC1" (effects (font (size 1.27 1.27)))) (number "A5" (effects (font (size 1.27 1.27)))))
@@ -1792,10 +1792,10 @@
 (pin "1" (uuid "1a8b3310-1fa5-55f4-9357-30321ff88849"))
 (pin "2" (uuid "f908484b-49f4-5faf-bf22-617314e1bef3"))
 (instances (project "steno" (path "/4ebd785b-fc83-59aa-941d-5db729fe5d7a" (reference "FB1") (unit 1)))))
-(symbol (lib_id "steno:USB4085-GF-A_17p") (at 106.68 485.14 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "3603b27c-d204-5c91-b558-3d8cb61ae9ca")
+(symbol (lib_id "steno:USB4105-GF-A-060_17p") (at 106.68 485.14 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "3603b27c-d204-5c91-b558-3d8cb61ae9ca")
 (property "Reference" "J1" (at 106.68 469.9 0) (effects (font (size 1.27 1.27))))
-(property "Value" "USB4085-GF-A" (at 106.68 500.38 0) (effects (font (size 1.27 1.27))))
-(property "Footprint" "Connector_USB:USB_C_Receptacle_GCT_USB4085" (at 106.68 485.14 0) (hide yes) (effects (font (size 1.27 1.27))))
+(property "Value" "USB4105-GF-A-060" (at 106.68 500.38 0) (effects (font (size 1.27 1.27))))
+(property "Footprint" "Connector_USB:USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal" (at 106.68 485.14 0) (hide yes) (effects (font (size 1.27 1.27))))
 (property "Datasheet" "" (at 106.68 485.14 0) (hide yes) (effects (font (size 1.27 1.27))))
 (pin "A1" (uuid "0c5b146a-5d5e-5dbb-85f7-72e001712c3a"))
 (pin "A4" (uuid "a021b8df-3665-56a0-a39f-68ca6692e017"))

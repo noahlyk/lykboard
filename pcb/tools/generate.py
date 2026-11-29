@@ -398,10 +398,12 @@ POWER_PARTS = [  # (ref, value, footprint, anchor (key-area mm), rotations to tr
 ]
 
 # --- USB-C on the BACK edge, centred on USB_X, bottom side, mouth pointing straight out of the
-# board: GCT USB4085-GF-A, USB 2.0, all through-hole (16 signal pins in two rows at 0.85 mm pitch,
-# 4 through-hole shell legs), LCSC C7095263.  KiCad footprint USB_C_Receptacle_GCT_USB4085.
-USB_FOOTPRINT = ("Connector_USB", "USB_C_Receptacle_GCT_USB4085")
-USB_EDGE_FROM_A_ROW = 6.1        # KiCad footprint's "PCB Edge" mark (GCT drawing not read: UNVERIFIED)
+# board: GCT USB4105-GF-A-060, USB 2.0, 16 SMT contacts in ONE row on the bottom side (0.5 mm pitch for the
+# CC / data pads) + 4 through-hole shell stakes that end inside the 1.2 mm board, so nothing sticks out of the
+# top side under the column-7 switch (the old all-through-hole USB4085 did).  KiCad footprint
+# USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal.
+USB_FOOTPRINT = ("Connector_USB", "USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal")
+USB_EDGE_FROM_A_ROW = 6.78       # KiCad footprint: contact row at y -3.68, "PCB Edge" mark at y +3.1 (GCT drawing not read: UNVERIFIED)
 USB_SUPPORT = [  # (ref, value, footprint, anchor dx from USB_X, dy from the back edge, rotations, nets): satellite search
     # ST USBLC6-2: 1/6 = I/O1, 3/4 = I/O2, 2 = GND, 5 = VBUS (KiCad Power_Protection symbol)
     ("U303", "USBLC6-2SC6", ("Package_TO_SOT_SMD", "SOT-23-6"), 8.5, 6.0, (0,),
@@ -433,7 +435,7 @@ LCSC = {
     ("STM32F723VET6", "LQFP-100_14x14mm_P0.5mm_HandSolder"): "C5270022 (see note)",
     ("SN74LV4051ADR", "SOIC-16_3.9x9.9mm_P1.27mm"): "C128414", (LDO_PART, "SOT-223-3_TabPin2"): "C150716",
     ("25 MHz", XTAL_FP_NAME): "C403946", ("USBLC6-2SC6", "SOT-23-6"): "C7519",
-    ("USB4085-GF-A", "USB_C_Receptacle_GCT_USB4085"): "C7095263",
+    ("USB4105-GF-A-060", "USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal"): "C3025063",   # LCSC; -060 = 0.6 mm shell stakes (distributor listing, GCT drawing not read: UNVERIFIED)
     ("SWD pads 1x5 (SWDIO SWCLK NRST 3V3 GND)", "PinHeader_1x05_P1.27mm_Vertical"): "(any 1x5 1.27 mm header; not fitted)",
     (SENSOR_PART["value"], "SOT-23"): SENSOR_PART["lcsc"],
 }
@@ -1144,7 +1146,7 @@ J1_SYMBOL = {p: (n_, "passive") for p, n_ in (
 # orientation: the receptacle body runs toward +y in the footprint; turn it so the mouth faces the
 # back edge (-y), centre it on USB_X, then slide it so the footprint's "PCB Edge" fab line (6.1 mm in
 # front of the A pin row) sits on the back board edge: the shell overhangs the edge by about 2.5 mm.
-usb = add(USB_FOOTPRINT, "J1", "USB4085-GF-A", USB_X, BY + 10.0, 0, "B", [], J1_SYMBOL)
+usb = add(USB_FOOTPRINT, "J1", "USB4105-GF-A-060", USB_X, BY + 10.0, 0, "B", [], J1_SYMBOL)
 for rot in (0, 90, 180, 270):
     usb.SetOrientationDegrees(-rot)
     bb = usb.GetCourtyard(pcbnew.B_CrtYd).BBox()
@@ -1158,8 +1160,18 @@ usb.Move(VECTOR2I(mm(KX0 + USB_X) - (a0.x + a12.x) // 2,
 conn(usb, "A4", "VBUS_RAW"); conn(usb, "A9", "VBUS_RAW"); conn(usb, "B4", "VBUS_RAW"); conn(usb, "B9", "VBUS_RAW")
 for pad in ("A1", "A12", "B1", "B12", "SH"):
     conn(usb, pad, "GND")
-for p_ in usb.Pads():                     # solid to the pours (0.85 mm pin pitch starves thermal spokes)
+# the four wide GND contacts sit 0.175 mm from the footprint's own locating holes (0.2 mm rule): trim 0.06 mm off the hole side
+_npth = [q for q in usb.Pads() if q.GetNumber() == ""]
+for q in usb.Pads():
+    if q.GetNumber() in ("A1", "A12", "B1", "B12"):
+        n_ = min(_npth, key=lambda h: (h.GetPosition().x - q.GetPosition().x) ** 2 + (h.GetPosition().y - q.GetPosition().y) ** 2)
+        sy = 1 if q.GetPosition().y > n_.GetPosition().y else -1
+        q.SetSize(VECTOR2I(q.GetSize().x, q.GetSize().y - mm(0.06)))
+        q.SetPosition(VECTOR2I(q.GetPosition().x, q.GetPosition().y + sy * mm(0.03)))
+for p_ in usb.Pads():                     # contacts solid to the pours; the shield stakes too (a thermal relief starves there)
     if p_.GetNumber() in ("A1", "A12", "B1", "B12"):
+        p_.SetLocalZoneConnection(pcbnew.ZONE_CONNECTION_FULL)
+    elif p_.GetNumber() == "SH":                  # thermal relief here is "starved" (no room for two spokes): stays solid
         p_.SetLocalZoneConnection(pcbnew.ZONE_CONNECTION_FULL)
 for pad in ("A6", "B6"):
     conn(usb, pad, "USB_DP")
@@ -1740,7 +1752,7 @@ with open(os.path.join(OUT, "sym-lib-table"), "w") as f:
 pro = {
     "meta": {"filename": "steno.kicad_pro", "version": 3},
     "board": {"design_settings": {"rules": {"min_clearance": 0.127, "min_track_width": 0.127,
-                                                    "min_through_hole_diameter": 0.2,      # fan-out vias 0.5 / 0.25 mm (JLC 4-layer minimum drill is smaller)
+                                                    "min_via_diameter": 0.4, "min_through_hole_diameter": 0.2,      # 0.4 / 0.2 vias only at the USB-C contact row (0.5 mm pitch); fan-out vias 0.5 / 0.25 mm (JLC 4-layer minimum drill is smaller)
                                                     "min_hole_clearance": 0.2,             # NPTH / drill to copper; CONFIRM against the fab capability page before ordering
                                                     "min_via_annular_width": 0.1}}},
     "net_settings": {

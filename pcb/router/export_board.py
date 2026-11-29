@@ -83,6 +83,11 @@ def main(src, dst):
             if p.HasHole():
                 d = p.GetDrillSize()
                 pad["drill"] = [r(d.x), r(d.y)]
+                if fp.GetReference().startswith("H") and p.GetNetCode() == 0:
+                    # mounting hole: an M2 screw head / standoff reaches ~2.3 mm from the centre, so keep tracks and
+                    # vias off the hole's edge zone: 0.5 mm of solder-mask-covered land beyond the 1.1 mm hole radius
+                    # (the router adds hole_margin 0.35 on top of the radius: 2.5 / 2 + 0.35 = 1.6 mm)
+                    pad["drill"] = [2.5, 2.5]
             out["pads"].append(pad)
     for t in board.GetTracks():
         if t.Type() == pcbnew.PCB_VIA_T:

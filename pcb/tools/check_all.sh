@@ -18,6 +18,7 @@ printf '%-26s' "Plate DRC"; if grep -q 'Found 0 DRC violations' "$T/plate.rpt"; 
 
 step "USB pair"        python3 -I tools/check_usb.py
 step "Bottom-side holes" python3 -I tools/check_bottom.py
+step "No bottom parts through the top" python3 -I tools/check_tht_tops.py
 step "Standoffs"       python3 -I tools/check_standoffs.py
 step "Outline margin"  python3 -I tools/check_outline.py
 step "BOM vs board"    python3 -I tools/check_bom.py

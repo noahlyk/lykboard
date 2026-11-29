@@ -88,13 +88,14 @@ for netname, conn_pad in (("USB_DP", "A6"), ("USB_DM", "A7")):
     mpad = [p for p in board.FindFootprintByReference("U300").Pads() if p.GetNetname() == netname][0]
     bpad_ = board.FindFootprintByReference("J1").FindPadByNumber({"USB_DP": "B6", "USB_DM": "B7"}[netname])
     def _neck(t):
-        if bpad_.HitTest(t.GetStart()) or bpad_.HitTest(t.GetEnd()):
-            return True                                   # A -> B receptacle jumper
+        jc = [board.FindFootprintByReference("J1").FindPadByNumber(n_).GetPosition() for n_ in ("A6", "A7", "B6", "B7")]
+        if any(max(math.hypot(mm(q.x - c_.x), mm(q.y - c_.y)) for q in (t.GetStart(), t.GetEnd())) <= 3.0 for c_ in jc):
+            return True                                   # contact-row break-out of the receptacle (0.5 mm pad pitch: 0.2 / 0.25 mm)
         c = mpad.GetPosition()
         return max(math.hypot(mm(q.x - c.x), mm(q.y - c.y)) for q in (t.GetStart(), t.GetEnd())) <= NECK_LEN
     odd = [t for t in segs if round(mm(t.GetWidth()), 4) != WANT_W]
     widths = sorted({round(mm(t.GetWidth()), 4) for t in segs})
-    check(all(round(mm(t.GetWidth()), 4) == NECK_W and _neck(t) for t in odd),
+    check(all(round(mm(t.GetWidth()), 4) in (NECK_W, 0.2) and _neck(t) for t in odd),
           "%s widths %s mm (want %.2f; %.2f only as the A->B jumper or within %.1f mm of the MCU pin: %.2f mm)"
           % (netname, widths, WANT_W, NECK_W, NECK_LEN, sum(mm(t.GetLength()) for t in odd)))
     # graph: nodes (layer, x, y); segment edges; via edges between layers
@@ -152,10 +153,11 @@ for netname, conn_pad in (("USB_DP", "A6"), ("USB_DM", "A7")):
     stub_len = sum(mm(t.GetLength()) for t in off if t.Type() == pcbnew.PCB_TRACE_T)
     jp = board.FindFootprintByReference("J1")
     bpad = {"A6": "B6", "A7": "B7"}[conn_pad]
-    jumper = all(jp.FindPadByNumber(bpad).HitTest(t.GetStart()) or jp.FindPadByNumber(bpad).HitTest(t.GetEnd())
-                 for t in off if t.Type() == pcbnew.PCB_TRACE_T)
-    check(not [t for t in off if t.Type() == pcbnew.PCB_VIA_T] and jumper,
-          "%s stubs: only the %s->%s receptacle jumper (%.2f mm)" % (netname, conn_pad, bpad, stub_len))
+    jc = [jp.FindPadByNumber(n_).GetPosition() for n_ in ("A6", "A7", "B6", "B7")]
+    near = lambda q: any(math.hypot(mm(q.x - c_.x), mm(q.y - c_.y)) <= 3.5 for c_ in jc)
+    tie = all(near(t.GetStart()) and near(t.GetEnd()) if t.Type() == pcbnew.PCB_TRACE_T else near(t.GetPosition()) for t in off)
+    check(tie and stub_len < 8.0,
+          "%s off-path copper: only the receptacle contact tie-in (%s <-> %s, %.2f mm, %d via)" % (netname, conn_pad, bpad, stub_len, sum(1 for t in off if t.Type() == pcbnew.PCB_VIA_T)))
     res[netname] = dict(length=length, segs=[t for t in segs if id(t) in used], vias=len(vias))
     print("      %s path %.3f mm, %d via(s), %d segments" % (netname, length, len(vias), len(res[netname]["segs"])))
 

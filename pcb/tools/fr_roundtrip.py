@@ -73,6 +73,23 @@ if os.environ.get("FR_DSN_ONLY"):
         ek.SetDoNotAllowZoneFills(False); ek.SetDoNotAllowFootprints(False)
         ek.Outline().Append(pcbnew.SHAPE_POLY_SET(shape))
         d.Add(ek)
+    # mounting holes: no tracks / vias within 1.6 mm of the centre: 0.5 mm of covered land beyond the 1.1 mm hole radius (tracks may pass under a standoff head, mask-covered)
+    import math
+    for fp_ in d.GetFootprints():
+        if not fp_.GetReference().startswith("H"):
+            continue
+        c_ = fp_.GetPosition()
+        circ = pcbnew.SHAPE_POLY_SET(); circ.NewOutline()
+        for k_ in range(24):
+            a_ = 2 * math.pi * k_ / 24
+            circ.Append(int(c_.x + pcbnew.FromMM(1.6) * math.cos(a_)), int(c_.y + pcbnew.FromMM(1.6) * math.sin(a_)))
+        for lay in (pcbnew.F_Cu, pcbnew.B_Cu):
+            ek = pcbnew.ZONE(d)
+            ek.SetIsRuleArea(True); ek.SetLayer(lay)
+            ek.SetDoNotAllowTracks(True); ek.SetDoNotAllowVias(True); ek.SetDoNotAllowPads(False)
+            ek.SetDoNotAllowZoneFills(False); ek.SetDoNotAllowFootprints(False)
+            ek.Outline().Append(pcbnew.SHAPE_POLY_SET(circ))
+            d.Add(ek)
     for z in list(d.Zones()):
         if not z.GetIsRuleArea():              # all pours / planes: the router sees only pads, vias, tracks
             d.Remove(z)
