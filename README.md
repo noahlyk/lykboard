@@ -95,6 +95,30 @@ cargo run -p steno-bench -- --selftest    # measurement tool against a simulated
 9. **Assemble the case**: print the two halves (`cad/stl/`), glue the lap joint, fit the posts (21 x 3.0 mm M2 female-female standoffs, 21 x 1.30 mm spacers, M2x5 button head screws from the top, M2x3 countersunk screws from underneath), put the plate on with 0.15 mm film tape on the wall tops, add the 1.0 mm feet. `cad/ASSEMBLY.md` has the stack-up and the open questions.
 10. **Keycaps**: start with a cheap blank set, move to F5 flat caps later (`docs/shopping-list.md`, "Alternatives").
 
+## Where to buy (links)
+
+One ready-to-import CSV per shop is in `docs/order/` (`lcsc.csv`, `mouser.csv`, `digikey.csv`, `maxgaming.csv`, `spkeyboards.csv`, `st.csv`, `hardware.csv`; made by `pcb/tools/make_order_lists.py`). Prices and stock change daily: check them at the shop. Nothing is ordered for you.
+
+| What | Where |
+|---|---|
+| Passives, regulator, ESD chip, TVS, PTC fuse, crystal, Hall sensors | LCSC, any part: `https://www.lcsc.com/product-detail/<C-number>.html` (numbers in `docs/order/lcsc.csv`) |
+| Hall sensor SC4702SO-N-TR | https://www.lcsc.com/product-detail/C52993621.html |
+| PTC fuse MF-NSMF075-2 (0.75 A, 6 V) | https://www.lcsc.com/product-detail/C89653.html |
+| 25 MHz crystal YL 3S25000068 | https://www.lcsc.com/product-detail/C516567.html |
+| STM32F723VET6 (Mouser) | https://www.mouser.com/c/?q=STM32F723VET6 |
+| STM32F723VET6 (DigiKey) | https://www.digikey.de/en/products/detail/stmicroelectronics/STM32F723VET6/18086212 |
+| SN74LV4051ADR mux (DigiKey) | https://www.digikey.com.br/en/products/detail/texas-instruments/SN74LV4051ADR/374745 |
+| USB-C receptacle USB4105-GF-A-060 (Mouser) | https://www.mouser.com/c/?q=USB4105-GF-A-060 |
+| Gateron Low Profile Magnetic Jade switches | https://us.maxgaming.com/us/switches/jade-low-profile-switch |
+| The switch on the maker's site | https://www.gateron.com/products/gateron-low-profile-magnetic-jade-switch |
+| Keycaps, design cap: SP Keyboards F15 flat (18.29 mm, thin) | https://spkeyboards.com/products/f15-profile-flat-keycaps |
+| Keycaps, alternative: SP Keyboards F10 flat (taller, 8.4 mm) | https://spkeyboards.com/products/f10-profile-flat-keycaps |
+| Keycaps, cheap placeholder: Max Gaming blank black set | https://us.maxgaming.com/us/-83/blank-keycap-set-black |
+| Keycaps, cheapest: print your own (the flat cap model is part of the CAD; ask for the STL) | `cad/` |
+| USB High-Speed test board STM32F723E-DISCO | https://estore.st.com |
+| Fasteners, standoffs, spacers, feet | no verified source: see `docs/order/hardware.csv` |
+| PCB and plate | JLCPCB: `cad/fab/pcb-gerbers.zip` and `cad/fab/plate-fr4-gerbers.zip` (see `docs/manufacturing.md`) |
+
 ## Tools you need
 
 Fine-tip temperature-controlled soldering iron, thin solder, flux, solder wick, tweezers and a magnifier or microscope; a hot plate or hot-air station and a paste stencil are strongly advised for the MCU and USB-C. A multimeter, an oscilloscope (the VDD/VDDA check needs a scope), calipers, a spare USB cable to cut for the first flash (an SWD probe is optional), a USB-C cable, hex keys. On the computer: KiCad 10 (`kicad-cli`, python `pcbnew`), Python 3, Node.js, Rust (`thumbv7em-none-eabihf` target), `dfu-util`, `arm-none-eabi-objcopy` (or `llvm-objcopy`), `probe-rs` or `stm32flash` (optional), `rsvg-convert`, `uv` for the CAD venv. Full list: `docs/SETUP.md`.
