@@ -182,7 +182,7 @@ STANDOFFS = [(77.000, 9.500), (135.000, 9.500), (154.500, 9.500), (231.500, 9.50
              (9.500, 19.500), (183.500, 19.500), (38.500, 48.000), (77.000, 48.000),
              (96.500, 48.000), (135.000, 48.000), (231.500, 48.000), (9.500, 77.000),
              (183.500, 77.000), (77.000, 87.000), (135.000, 87.000), (9.500, 96.500),
-             (48.000, 96.500), (241.000, 96.500), (212.000, 106.000), (115.750, 121.000)]   # last one centred in the gap between the inner thumbs T2 / T3 (hand-set; the rest come from tools/place_standoffs.py)
+             (48.000, 96.500), (241.000, 96.500), (212.000, 106.000), (96.000, 108.000), (135.500, 108.000)]   # thumb area: one hole in the gap T1/T2 and one in T3/T4, hidden under the caps like the rest (hand-set; the others come from tools/place_standoffs.py)
 
 # --- MCU: ST STM32F723VET6 (LQFP100 14 x 14 mm, 0.5 mm), chosen for Rust firmware (embassy-stm32
 # supports the F723 and its on-chip USB HS PHY; ../firmware/rust-feasibility.md).  The OTG_HS core

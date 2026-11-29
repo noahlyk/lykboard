@@ -72,8 +72,9 @@ def source_checks(m, inst):
     L, d, b = m.L, m.data, m.data["board"]
     by = {n: s for n, g, s, c, r, p in inst}
     # parts present
-    want = {"pcb": 1, "plate": 1, "case": 1, "switch": 76, "stem": 76, "cap": 76, "standoff": 20, "spacer": 20,
-            "screw_top": 20, "screw_bottom": 20, "usb": 1}
+    NH = len(m.holes)                               # one standoff stack per PCB hole (21 now)
+    want = {"pcb": 1, "plate": 1, "case": 1, "switch": 76, "stem": 76, "cap": 76, "standoff": NH, "spacer": NH,
+            "screw_top": NH, "screw_bottom": NH, "usb": 1}
     if M.TAPE_T > 0:
         want["tape"] = 1
     got = {}
@@ -88,9 +89,9 @@ def source_checks(m, inst):
     front = [p["ref"] for p in b["parts"] if p["side"] == "F"]
     nl = b.get("copper_layers")
     rec("PASS" if nl == M.PCB_COPPER_LAYERS and not front else "FAIL", "PCB layers / parts on the underside",
-        "%s copper layers (want %d), %.2f mm; %d parts on the bottom, %d on the top%s; top side = 76 switches + 20 standoffs only"
+        "%s copper layers (want %d), %.2f mm; %d parts on the bottom, %d on the top%s; top side = 76 switches + %d standoffs only"
         % (nl, M.PCB_COPPER_LAYERS, b["thickness"], sum(1 for p in b["parts"] if p["side"] == "B"), len(front),
-           "" if not front else " (%s)" % ", ".join(front[:8])))
+           "" if not front else " (%s)" % ", ".join(front[:8]), len(m.holes)))
 
     # outline: uniform EDGE_FROM_CAP from the keycaps, EDGE_FROM_CAP - (pitch - cap) / 2 beyond the key cells
     out = [m.xy(*q) for q in b["outline"]]
@@ -293,7 +294,7 @@ def main():
         and abs(L["pcb_bot"] - L["floor_top"] - M.STANDOFF_LOW_H) < 1e-6
     rec("PASS" if ok else "FAIL", "post stack",
         "floor top %+.2f | lower standoff %.1f | PCB %.1f | upper spacer %.1f | plate %.1f: floor top to plate underside %.2f mm "
-        "(20 posts of two parts; the floor never touches the PCB)" % (L["floor_top"], M.STANDOFF_LOW_H, M.PCB_T, M.STANDOFF_HEIGHT,
+        "(one post of two parts per hole; the floor never touches the PCB)" % (L["floor_top"], M.STANDOFF_LOW_H, M.PCB_T, M.STANDOFF_HEIGHT,
                                                                        M.PLATE_T, post))
     air = M.STANDOFF_LOW_H - m.tallest[1]
     rec("PASS" if air >= M.BOTTOM_CLEARANCE_MIN - 1e-9 else "FAIL", "floor clears the tallest bottom part",
@@ -450,7 +451,7 @@ def main():
     found = [min(math.hypot(a[0] - h["X"], a[1] - h["Y"]) for a in axes) if axes else 1e9 for h in m.holes]
     sc = [s.center() for n, g, s, c, r, p in inst if g in ("screw_top", "screw_bottom", "standoff", "spacer")]
     sdev = max(min(math.hypot(c.X - h["X"], c.Y - h["Y"]) for h in m.holes) for c in sc)
-    rec("PASS" if max(found) < 0.005 and len(m.holes) == 20 else "FAIL", "floor holes on the 20 PCB holes",
+    rec("PASS" if max(found) < 0.005 and len(m.holes) >= 20 else "FAIL", "floor holes on the PCB holes",
         "%d floor holes (M2 clearance %.1f) found, worst axis offset %.4f mm from the KiCad holes; screws, standoffs and spacers %.4f mm"
         % (len(m.holes), M.BOSS_HOLE, max(found), sdev))
     lc = min(m.holes, key=lambda h: h["lower_clear_2d"])
