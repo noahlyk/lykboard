@@ -141,7 +141,7 @@ fn compiled_adc_sequences_cover_every_mux_once() {
 }
 
 #[test]
-fn select_pins_are_pe7_to_pe9_and_boot_key_on_pa6() {
+fn select_pins_are_pe7_to_pe9_and_boot_key_on_pa0() {
     assert_eq!(
         SELECT_PINS.map(|p| (p.port, p.pin)),
         [(b'E', 7), (b'E', 8), (b'E', 9)]
@@ -149,7 +149,7 @@ fn select_pins_are_pe7_to_pe9_and_boot_key_on_pa6() {
     let bk = MUX_INPUTS[KEY_SLOTS[BOOT_KEY].mux as usize];
     assert_eq!(
         (bk.pin.port, bk.pin.pin, bk.adc, bk.channel),
-        (b'A', 6, 1, 6)
+        (b'A', 0, 1, 0)
     );
 }
 

@@ -69,7 +69,7 @@ fn keys_land_on_their_slot() {
             KEY_IDS[k]
         );
     }
-    // the bootloader key is mux 0 channel 0 (PA6)
+    // the bootloader key is mux 0 channel 0 (PA0)
     assert_eq!(keys[BOOT_KEY], 0);
 }
 
