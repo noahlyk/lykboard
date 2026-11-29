@@ -172,12 +172,12 @@ def fanout(netname, w=W_STUB):
                     vx, vy = pxy[0] + r * math.cos(math.radians(ang)), pxy[1] + r * math.sin(math.radians(ang))
                     if not inside(vx, vy) or not via_gap_ok(vx, vy, 0.6):
                         continue
-                    circ = pcbnew.SHAPE_CIRCLE(P(vx, vy), mm(0.2))
+                    circ = pcbnew.SHAPE_CIRCLE(P(vx, vy), mm(0.25))
                     seg = pcbnew.SHAPE_SEGMENT(p.GetPosition(), P(vx, vy), mm(0.15))
                     if blocked(circ, (FCU, BCU), 0.135, code) or blocked(seg, (BCU,), 0.135, code):
                         continue
                     track(netname, BCU, [pxy, (vx, vy)], 0.15)
-                    v_ = via(netname, vx, vy, size=(0.4, 0.2))
+                    v_ = via(netname, vx, vy, size=(0.5, 0.3))
                     placed = True; done += 1
                     break
                 if placed:
@@ -241,7 +241,7 @@ if not args.no_usb and not args.resume:
 # The 0.5 mm-pitch pins cannot all escape sideways on one layer: every signal pin gets a short stub and a small via,
 # staggered in four rows (pitch 2 mm between vias of one row), which drops the line onto F.Cu (empty there).
 FAN_PREFIX = ("MUX", "SCAN_STROBE", "SWDIO", "SWCLK", "UART_", "USB_FS_")
-FAN_VIA, FAN_DRILL = 0.5, 0.25
+FAN_VIA, FAN_DRILL = 0.5, 0.3
 
 
 def mcu_fanout():

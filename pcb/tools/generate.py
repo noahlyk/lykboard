@@ -1754,9 +1754,9 @@ with open(os.path.join(OUT, "sym-lib-table"), "w") as f:
 pro = {
     "meta": {"filename": "steno.kicad_pro", "version": 3},
     "board": {"design_settings": {"rules": {"min_clearance": 0.127, "min_track_width": 0.127,
-                                                    "min_via_diameter": 0.4, "min_through_hole_diameter": 0.2,      # 0.4 / 0.2 vias only at the USB-C contact row (0.5 mm pitch); fan-out vias 0.5 / 0.25 mm (JLC 4-layer minimum drill is smaller)
+                                                    "min_via_diameter": 0.4, "min_through_hole_diameter": 0.3,      # JLC standard vias: 0.3 mm drill, 0.5 mm pad (anything smaller costs about $40 extra per order)
                                                     "min_hole_clearance": 0.2,             # NPTH / drill to copper; CONFIRM against the fab capability page before ordering
-                                                    "min_via_annular_width": 0.1}}},
+                                                    "min_via_annular_width": 0.05}}},
     "net_settings": {
         "classes": [
             {"name": "Default", "clearance": 0.127, "track_width": 0.2, "via_diameter": 0.6,

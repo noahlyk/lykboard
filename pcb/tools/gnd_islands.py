@@ -49,7 +49,7 @@ for lay in (pcbnew.B_Cu, pcbnew.F_Cu):
             pos = p.GetPosition()
             if not f.GetReference().startswith("TP"):          # elsewhere: a free spot inside the island (0.5 / 0.25, then 0.4 / 0.2 via)
                 bb = ol.BBox(); spot = None
-                for d, dr in ((0.5, 0.25), (0.4, 0.2)):
+                for d, dr in ((0.6, 0.3), (0.5, 0.3)):
                     pts = [(x, y) for x in range(bb.GetLeft(), bb.GetRight(), int(0.1 * M)) for y in range(bb.GetTop(), bb.GetBottom(), int(0.1 * M))]
                     pts.sort(key=lambda q: (q[0] - pos.x) ** 2 + (q[1] - pos.y) ** 2)
                     for x, y in pts:
@@ -62,7 +62,7 @@ for lay in (pcbnew.B_Cu, pcbnew.F_Cu):
                     continue
                 pos = pcbnew.VECTOR2I(spot[0], spot[1]); dv, dd = spot[2], spot[3]
             else:
-                dv, dd = 0.5, 0.25
+                dv, dd = 0.5, 0.3
             v = pcbnew.PCB_VIA(b); v.SetPosition(pos); v.SetDrill(int(dd * M)); v.SetWidth(int(dv * M))
             v.SetNetCode(gnd); v.SetViaType(pcbnew.VIATYPE_THROUGH); b.Add(v); vias.append(v.GetPosition()); added += 1
             print("via %.2f/%.2f for the island of %s.%s at %.2f %.2f" % (dv, dd, f.GetReference(), p.GetNumber(), pos.x / M, pos.y / M))

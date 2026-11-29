@@ -25,7 +25,7 @@ for n in sys.argv[3:]:
     done=False
     if any(t.GetClass()=='PCB_VIA' and t.GetNetCode()==gnd and ((t.GetPosition().x-c.x)**2+(t.GetPosition().y-c.y)**2)**.5<1.1*M for t in b.GetTracks()):
         print('pad',n,'already has a GND via nearby'); continue
-    for vd,vdr in ((0.5,0.25),(0.4,0.2)):          # normal via first, then the 0.4 / 0.2 one
+    for vd,vdr in ((0.6,0.3),(0.5,0.3)):          # normal via first, then the 0.5 / 0.3 one (JLC standard 0.3 mm drill)
       for r in [0.8+0.1*k for k in range(0,40)]:
         for a in range(0,360,15):
             vx,vy=cx+r*math.cos(math.radians(a)),cy+r*math.sin(math.radians(a))

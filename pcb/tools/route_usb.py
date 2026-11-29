@@ -69,7 +69,7 @@ def route(board, P, kxy, net, track, via, blocked):
     NECK_C = 0.2                                  # stubs at the 0.5 mm pad pitch (0.3 mm pads)
     run("USB_DM", BCU, [b7, (ux["B7"], y_via)], NECK_C)
     run("USB_DM", BCU, [a7, (ux["A7"], y_via)], NECK_C)
-    SMALL = (0.4, 0.2)                            # 0.5 mm pad pitch: a 0.5 mm via leaves only 0.10 mm to the neighbouring stub
+    SMALL = (0.5, 0.3)                            # 0.5 mm pad pitch: a 0.6 mm via leaves only 0.10 mm to the neighbouring stub; 0.5 / 0.3 keeps 0.15 mm (JLC standard 0.3 mm drill)
     via("USB_DM", ux["B7"], y_via, size=SMALL); via("USB_DM", ux["A7"], y_via, size=SMALL)
     run("USB_DM", FCU, [(ux["B7"], y_via), (ux["A7"], y_via)], W)               # the two vias are joined by one straight piece
     dy_ = y_via - e1[1]

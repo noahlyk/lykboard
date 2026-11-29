@@ -35,6 +35,8 @@ for k in 1 2 3; do
   nice -n 10 router/route.sh "$W/final.kicad_pcb" "$W/rf.kicad_pcb" $X > "$W/last$k.log" 2>&1 && cp "$W/rf.kicad_pcb" "$W/final.kicad_pcb"
   grep -q "failed nets: none" "$W/last$k.log" && grep -q " 0 tracks, 0 vias" "$W/last$k.log" && break      # nothing left to route
 done
+# JLC standard vias only (0.3 mm drill): enlarge the few small ones the relaxed fan-out placed, nudge what touches, refill
+python3 tools/upsize_small_vias.py "$W/final.kicad_pcb" "$W/uv.kicad_pcb" > "$W/upsize.log" 2>&1 && python3 tools/finalize.py --in "$W/uv.kicad_pcb" --out "$W/final.kicad_pcb" >> "$W/upsize.log" 2>&1
 python3 tools/check_drc.py --pcb "$W/final.kicad_pcb" > "$W/drc.log" 2>&1 || true
 # Freerouting is not deterministic: when nets are still open, run its step again on the same pre-routed board (up to 3 attempts)
 if ! grep -q " 0 unconnected" "$W/drc.log" && [ "$ATTEMPT" -lt 3 ]; then
