@@ -384,7 +384,7 @@ PWR_DY = 2.0                     # the VBUS parts sit in a row this far from the
 LDO_AT = (USB_X - 34.0, BY + 5.0)    # anchors for the satellite search (back band, west of the connector)
 POWER_PARTS = [  # (ref, value, footprint, anchor (key-area mm), rotations to try, [(pad, net)]) in placement order:
     # VBUS_RAW -> F1 -> VBUS (TVS, 2 caps) -> LDO -> +3V3 (2 caps) -> FB1 -> FB_MID -> R333 -> +3V3A (2 caps)
-    ("F1", "MF-NSMF050-2", FUSE_FP, (USB_X - 14.5, BY + PWR_DY), (0, 180), [("1", "VBUS_RAW"), ("2", "VBUS")]),
+    ("F1", "MF-NSMF075-2", FUSE_FP, (USB_X - 14.5, BY + PWR_DY), (0, 180), [("1", "VBUS_RAW"), ("2", "VBUS")]),
     ("D300", "SMF5.0A", TVS_FP, (USB_X - 20.7, BY + PWR_DY), (0, 180), [("1", "VBUS"), ("2", "GND")]),
     ("C330", "1u", C0805, (USB_X - 26.0, BY + PWR_DY), (0, 90), [("1", "VBUS"), ("2", "GND")]),
     ("C301", "4.7u", C0805, (USB_X - 30.8, BY + PWR_DY), (0, 90), [("1", "VBUS"), ("2", "GND")]),   # 4.7 + 1 uF on VBUS
@@ -431,11 +431,11 @@ LCSC = {
     ("470R", "R_0603_1608Metric"): "C23179", ("100k", "R_0603_1608Metric"): "C25803",
     ("3k 0.1%", "R_0603_1608Metric"): "C136963", ("5.1k", "R_0603_1608Metric"): "C23186",
     ("600R@100MHz", "L_0805_2012Metric"): "C1017",
-    ("MF-NSMF050-2", "Fuse_1206_3216Metric_Pad1.42x1.75mm_HandSolder"): "C75464",
+    ("MF-NSMF075-2", "Fuse_1206_3216Metric_Pad1.42x1.75mm_HandSolder"): "C89653",
     ("SMF5.0A", "D_SOD-123F"): "C151296",
     ("STM32F723VET6", "LQFP-100_14x14mm_P0.5mm_HandSolder"): "C5270022 (see note)",
     ("SN74LV4051ADR", "SOIC-16_3.9x9.9mm_P1.27mm"): "C128414", (LDO_PART, "SOT-223-3_TabPin2"): "C150716",
-    ("25 MHz", XTAL_FP_NAME): "C403946", ("USBLC6-2SC6", "SOT-23-6"): "C7519",
+    ("25 MHz", XTAL_FP_NAME): "C516567", ("USBLC6-2SC6", "SOT-23-6"): "C7519",
     ("USB4105-GF-A-060", "USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal"): "C3025063",   # LCSC; -060 = 0.6 mm shell stakes (distributor listing, GCT drawing not read: UNVERIFIED)
     ("SWD pads 1x5 (SWDIO SWCLK NRST 3V3 GND)", "PinHeader_1x05_P1.27mm_Vertical"): "(any 1x5 1.27 mm header; not fitted)",
     (SENSOR_PART["value"], "SOT-23"): SENSOR_PART["lcsc"],
@@ -447,13 +447,13 @@ BOM_NOTES = {
     (SENSOR_PART["value"], "SOT-23"): SENSOR_PART["note"],
     ("STM32F723VET6", "LQFP-100_14x14mm_P0.5mm_HandSolder"): "JLC/LCSC 2026-11-25: C5270022 0 in stock ($23.06 list); "
         "C6103859 'STM32F723VE' 0 in stock: source from ST distributors (stock not checked)",
-    ("25 MHz", XTAL_FP_NAME): "Yajingxin TAXM25M4RDBCCT2T, CL 10 pF, +-10 ppm, ESR 30 ohm max, C0 3 pF max (its datasheet; "
-        "the LCSC listing says 40 ohm): gm_crit 0.50 mA/V vs Gm_crit_max 1 mA/V. Pads 1/3 = crystal. HS PHY PLL1 needs "
-        "12/12.5/16/24/25 MHz (DS11853 Table 48)",
+    ("25 MHz", XTAL_FP_NAME): "YL (Failong) 3S25000068, 25 MHz, CL 10 pF, +-10 ppm, ESR 30 ohm, 3225 4-pad, -20..70 C (LCSC C516567: "
+        "ESR 30 ohm on the listing, replaces the Yajingxin C403946 whose datasheet and listing disagreed 30 / 40 ohm): gm_crit 0.50 mA/V "
+        "vs Gm_crit_max 1 mA/V. Pads 1/3 = crystal. HS PHY PLL1 needs 12/12.5/16/24/25 MHz (DS11853 Table 48)",
     ("12p", "C_0603_1608Metric"): "C0G; HSE load caps, tune 8-15 pF on the first board",
-    ("MF-NSMF050-2", "Fuse_1206_3216Metric_Pad1.42x1.75mm_HandSolder"): "Bourns 1206 PTC, 0.5 A hold / 1.0 A trip, 13.2 V, "
-        "R 0.15-0.7 ohm (LCSC listing 2026-11-27: 49k pcs, $0.05); was the 1812 MF-MSMF050-2 (same ratings, too tall for "
-        "the 2.3 mm power row)",
+    ("MF-NSMF075-2", "Fuse_1206_3216Metric_Pad1.42x1.75mm_HandSolder"): "Bourns 1206 PTC, 0.75 A hold / 1.5 A trip, 6 V (USB 5.25 V max), "
+        "LCSC C89653. Replaced the 0.5 A MF-NSMF050-2 (C75464): that one derates to 0.35 A at 60 C against a ~250 mA load. "
+        "6 V rated: do not use above 6 V. 1206 like the old part (the 1812 MF-MSMF075-2 is too tall for the 2.3 mm power row)",
     ("3k 0.1%", "R_0603_1608Metric"): "OTG_HS_REXT, 2.97-3.03 kohm required (DS11853 Table 51): 0.1 % 25 ppm thin film "
         "(Yageo RT0603BRD073KL)",
 }

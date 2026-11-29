@@ -85667,7 +85667,7 @@
 				(justify mirror)
 			)
 		)
-		(property "Value" "MF-NSMF050-2"
+		(property "Value" "MF-NSMF075-2"
 			(at 0 -1.83 180)
 			(layer "B.Fab")
 			(hide yes)
