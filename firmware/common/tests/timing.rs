@@ -102,7 +102,10 @@ fn adc_source_impedance_limit() {
 #[test]
 fn settle_covers_the_computed_minimum_with_margin() {
     // select-to-output 40 ns + 9 time constants of Ron 190 ohm x 50 pF
-    let need_ns = 40.0 + 9.0 * 190.0 * 50e-12 * 1e9;
+    let need_ns = (9.0f64 * 190.0).mul_add(50e-12 * 1e9, 40.0);
     assert!(need_ns < 150.0, "{need_ns}");
-    assert!(f64::from(MUX_SETTLE_NS) >= 5.0 * need_ns, "less than 5x margin");
+    assert!(
+        f64::from(MUX_SETTLE_NS) >= 5.0 * need_ns,
+        "less than 5x margin"
+    );
 }

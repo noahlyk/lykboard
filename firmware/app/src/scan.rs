@@ -250,6 +250,8 @@ impl Scanner {
         }
         strobe.bsrr().write(|w| w.set_br(STROBE_PIN as usize, true));
         result?;
+        // The buffer was written by DMA, which the compiler cannot see: order the reads after the register polls.
+        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
         // SAFETY: every stream finished its transfers for this scan; nothing writes the buffers until the next
         // SWSTART, which only this (exclusively borrowed) scanner issues.
         *grid = grid_from_dma(unsafe { &*addr_of!(DMA_BUF) });

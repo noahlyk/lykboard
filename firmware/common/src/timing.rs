@@ -12,7 +12,9 @@ use crate::keytable::{ADC_SEQ_LEN, SCAN_STEPS};
 pub const SAMPLE_CYCLES: u32 = 15;
 /// Successive approximation cycles at 12-bit resolution (RM0431: Tconv = sampling time + 12 cycles).
 pub const CONVERSION_EXTRA_CYCLES: u32 = 12;
-/// Wait after changing the mux selects before converting. Needed: select-to-output delay (12 ns typ, assume 40 ns max)
+/// Wait after changing the mux selects before converting.
+///
+/// Needed: select-to-output delay (12 ns typ, assume 40 ns max)
 /// plus the COM node following the new channel through Ron <= 190 ohm into 33-50 pF, 9 time constants for 12 bits
 /// (9 x 190 x 50 pF = 86 ns), plus charge injection of the select edge settling into the 22 nF (same time constant):
 /// about 150 ns. 1 us is six times that; it was 3 us. Not limited by the per-key 22 nF capacitor (BUILD-REPORT

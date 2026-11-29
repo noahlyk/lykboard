@@ -418,3 +418,68 @@ fn get_profile_pages_cover_every_key() {
     }
     assert_eq!(seen, NUM_KEYS);
 }
+
+/// Whatever 64 bytes the host sends, through decode, the device side, and a scan with hostile depths: no panic,
+/// and no active SOCD pair ever outputs both keys.
+#[test]
+fn hostile_host_traffic_never_panics_the_service_or_the_engine() {
+    let mut x: u64 = 0x1234_5678_9ABC_DEF1;
+    let mut next = move || {
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    };
+    let mut svc = ProfileService::from_page(&[0xFF; PAGE_BYTES]);
+    let known = [
+        cmd::PROFILE_INFO,
+        cmd::ACTIVATE_PROFILE,
+        cmd::GET_PROFILE,
+        cmd::GET_SOCD,
+        cmd::SET_KEY_PARAMS,
+        cmd::SET_SOCD,
+        cmd::LOAD_DEFAULTS,
+    ];
+    let mut applied = 0;
+    for i in 0..150_000u32 {
+        let len = (next() % 66) as usize;
+        let mut b: Vec<u8> = (0..len).map(|_| next() as u8).collect();
+        if !b.is_empty() && i % 4 != 0 {
+            b[0] = known[(next() % known.len() as u64) as usize];
+            for v in b.iter_mut().skip(1) {
+                if next() % 3 != 0 {
+                    *v %= 8;
+                }
+            }
+        }
+        if let Ok(req) = Request::decode_checked(&b)
+            && let Handled::Reply(r) = svc.handle(&req)
+        {
+            let _ = r.encode();
+            applied += 1;
+        }
+        let mut depths = [0u16; NUM_KEYS];
+        for d in &mut depths {
+            *d = match next() % 4 {
+                0 => 0,
+                1 => u16::MAX,
+                _ => (next() % 1100) as u16,
+            };
+        }
+        let out = *svc.engine.process(&depths);
+        for s in 0..NUM_SLOTS {
+            if s != svc.engine.active_slot() {
+                continue;
+            }
+            for p in &svc.engine.slot(s).unwrap().socd {
+                if p.is_active() {
+                    assert!(
+                        !(out[p.key_a as usize] && out[p.key_b as usize]),
+                        "scan {i}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(applied > 5_000, "{applied}");
+}
