@@ -2,7 +2,7 @@
 
 The schematic `steno.kicad_sch` is generated from the same data (tools/schematic.py). Pin facts and their sources are in generate.py comments and BUILD-REPORT.md.
 
-Per-key sensor nets: `RAW_<id>` (sensor OUT, SC4702SO-N-TR) -> 2.2k -> `SENSE_<id>` (22n C0G to GND) -> mux input.
+Per-key sensor nets: `RAW_<id>` (sensor OUT, SC4702SO-N-TR) -> 2.2k -> `SENSE_<id>` (22n X7R to GND) -> mux input.
 
 MCU STM32F723VET6, HSE 25 MHz. Bootloader-entry key: **R1C1** (U201 Y0 -> PA0-WKUP); the select pull-downs keep every mux on Y0 from reset, so the bootloader reads that one ADC input.
 

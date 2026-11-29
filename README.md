@@ -38,7 +38,7 @@ A custom one-piece ortholinear keyboard for steno and gaming. 76 keys, Hall-effe
 | `pcb/kicad/` | the KiCad 10 project: `steno.kicad_pcb` (routed 4-layer board), `steno.kicad_sch` (generated schematic), `plate.kicad_pcb`, `plate-outline.json`, `bom.csv` (source of truth for parts), `netlist.md`, `libhmk-analog.json` (mux and ADC table read by the firmware), DRC/ERC reports (may be older than the board: `make check` is current), `assembly-bottom.pdf`, `renders/`, `steno_fp.pretty/` (footprints) |
 | `pcb/tools/` | Python generator, routing pipeline and checks: `generate.py` (placement), `route_all.sh` (the whole routing pipeline), `route.py`, `repair.py`, `strip_pad_vias.py`, `gnd_pad_vias.py`, `gnd_islands.py`, `finalize.py`, `plate.py`, `check_*.py`, `check_all.sh` (what `make check` runs) |
 | `pcb/router/` | the Rust maze router (`steno-router`) used in the routing pipeline; build once with `cargo build --release` |
-| `pcb/*.md` | `HANDOFF.md`, `PLAN.md`, `BUILD-REPORT.md` (design record, partly superseded), `research.md`, `design-review.md`, `review-2.md`, `sensor-alternatives.md`, `flush-back-notes.md` (historical records), `flush-back.patch` |
+| `pcb/*.md` | `HANDOFF.md`, `PLAN.md`, `BUILD-REPORT.md` (design record, partly superseded), `design-review.md`, `review-2.md`, `sensor-alternatives.md`, `flush-back-notes.md` (historical records), `flush-back.patch` |
 | `cad/` | 3D model of the keyboard and case: `src/` (build123d scripts), `step/`, `stl/`, `renders/`, `params.json`, `README.md`, `ASSEMBLY.md` (stack-up and open questions), `requirements.txt`; `out/` is scratch (git-ignored); `fab/` is the generated ready-to-send manufacturing folder from `make fabpack` (git-ignored, regenerate before use) |
 | `firmware/` | Rust workspace: `common/` (host-tested logic), `board/` (STM32F723 glue, USB HS PHY), `app/` (keyboard firmware), `bootloader/` (USB DFU), `calib/` (the `steno-calib` host CLI: calibration, profiles, SOCD), `bench/` (the `steno-bench` measurement CLI), `tools/` (flash runner, udev rules), `docs/` (`hid-profiles.md`, `benchmarking.md`), `README.md`, `research.md`, `rust-feasibility.md` |
 | `docs/` | `STATUS.md` (done, open, owner decisions, next commands), `shopping-list.md` (priced BOM, tiers, alternatives), `bringup.md` (first power-up and measurements), `manufacturing.md` (what to request, from whom, in what order), `research-hardware-gates.md` (switch footprint, USB-C), `keycaps.md`, `SETUP.md` (tools) |
@@ -136,7 +136,7 @@ Other firmware items not run on hardware are in `firmware/README.md` under "Hard
 | `pcb/HANDOFF.md` | PCB current state, commands, how to re-route, lessons |
 | `pcb/PLAN.md` | settled decisions and open questions |
 | `pcb/BUILD-REPORT.md` | design record with sources and numbers (partly superseded: 2-layer phases) |
-| `pcb/design-review.md`, `pcb/review-2.md`, `pcb/research.md`, `pcb/sensor-alternatives.md`, `pcb/flush-back-notes.md` | historical records |
+| `pcb/design-review.md`, `pcb/review-2.md`, `pcb/sensor-alternatives.md`, `pcb/flush-back-notes.md` | historical records |
 | `pcb/kicad/netlist.md` | generated netlist |
 | `pcb/router/README.md` | the Rust maze router |
 | `cad/README.md` | the 3D model and case: how to run, design |
@@ -145,7 +145,7 @@ Other firmware items not run on hardware are in `firmware/README.md` under "Hard
 | `firmware/README.md` | firmware layout, build, flash, recovery, calibrate, hardware gate |
 | `firmware/docs/hid-profiles.md` | vendor HID protocol: profiles, SOCD |
 | `firmware/docs/benchmarking.md` | measurement mode, `steno-bench`, test protocols |
-| `firmware/research.md`, `firmware/rust-feasibility.md` | firmware research (libhmk, why STM32F723 + Rust) |
+| `firmware/rust-feasibility.md` | why STM32F723 + Rust (the earlier vendor research notes are kept in the untracked `notes-private/`) |
 
 ## License
 

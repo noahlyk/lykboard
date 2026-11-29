@@ -41,7 +41,7 @@ OUT = os.environ.get("STENO_OUT", os.path.join(ROOT, "kicad"))
 MAIN_PCB = os.path.join(ROOT, "kicad", "steno.kicad_pcb")
 
 # ================================================================ PARAMETERS
-# PLACEHOLDER: 14.0 mm square switch opening is a secondary source (research.md); the Gateron LP
+# PLACEHOLDER: 14.0 mm square switch opening is a secondary source (research notes); the Gateron LP
 # Magnetic Jade drawing is not available yet.  Change it here only.
 CUTOUT = 14.0                     # mm, square switch opening
 CUTOUT_CORNER_R = 0.5             # mm, corner relief radius of each opening (>= fab mill radius)

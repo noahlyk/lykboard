@@ -2,7 +2,7 @@
 
 Researched 2026-11-25 from public web pages and public source only (GitHub API, raw files, docs.rs, crates.io API, ST forum). Nothing installed, nothing cloned (no scratch left behind). **UNVERIFIED** means I could not confirm it from a source. Effort numbers are my estimates, not sourced.
 
-Earlier C-firmware research: `research.md` in this folder (libhmk, scan design, PCB requirements). Not repeated here.
+Earlier C-firmware research (libhmk, scan design, PCB requirements) is kept in the untracked notes-private/. Not repeated here.
 
 ## Summary and recommendation
 
@@ -55,7 +55,7 @@ Add the keyboard logic and bootloader from section 4: about 3 to 4 weeks. Total 
 
 Needed: HS device (8 kHz needs 125 µs microframes; FS is 1 ms frames, so FS caps at 1 kHz), 12-bit ADC fast enough for 76 channels in 125 µs, LQFP.
 
-ADC budget: with 8:1 muxes (8 select states) and 10 inputs on, say, 5 ADC channels per state, a full scan needs 8 steps. 125 µs / 8 = 15.6 µs per step including mux settling. With 16:1 muxes it is 7.8 µs per step. Any of the chips below (2+ Msps ADC) can convert 5 channels in about 3 to 6 µs, so **the real limit is mux settle time and sensor output impedance, not the MCU** (see `research.md` section 3).
+ADC budget: with 8:1 muxes (8 select states) and 10 inputs on, say, 5 ADC channels per state, a full scan needs 8 steps. 125 µs / 8 = 15.6 µs per step including mux settling. With 16:1 muxes it is 7.8 µs per step. Any of the chips below (2+ Msps ADC) can convert 5 channels in about 3 to 6 µs, so **the real limit is mux settle time and sensor output impedance, not the MCU** (see the untracked research notes section 3).
 
 | MCU | Rust support | HS USB | ADC | Hand-solderable package | JLCPCB/LCSC |
 |---|---|---|---|---|---|
@@ -69,13 +69,13 @@ ADC budget: with 8:1 muxes (8 select states) and 10 inputs on, say, 5 ADC channe
 
 **Why not just use the 8:1 mux timing as a reason to pick H7?** It is not a reason. 125 µs full-scan is easy for every ADC above; the constraint is the analog front end.
 
-**STM32F7 details that matter for firmware design** (all UNVERIFIED unless linked): 128 KB flash sectors make config storage awkward (see `research.md`), and the D-cache needs DMA buffers in DTCM or a non-cacheable region. The F730 variant (LQFP64, internal HS PHY) would shrink the footprint but I did not verify flash size (believed 64 KB, too small).
+**STM32F7 details that matter for firmware design** (all UNVERIFIED unless linked): 128 KB flash sectors make config storage awkward (see the untracked research notes), and the D-cache needs DMA buffers in DTCM or a non-cacheable region. The F730 variant (LQFP64, internal HS PHY) would shrink the footprint but I did not verify flash size (believed 64 KB, too small).
 
 ### What each route would change on the existing PCB
 
 | Route | MCU / package | PCB change |
 |---|---|---|
-| **Best C: libhmk on AT32F405** | AT32F405RCT7, LQFP64, 12 MHz | **None.** Add SWD, BOOT0, PA11/PA12 pads (already planned). Keep the pin list copied from LE75HE. |
+| **Best C: libhmk on AT32F405** | AT32F405RCT7, LQFP64, 12 MHz | **None.** Add SWD, BOOT0, PA11/PA12 pads (already planned). Keep the pin list of the reference design. |
 | **Best Rust: embassy-stm32 on STM32F723VE** | LQFP100, 12 MHz HSE (embassy RCC config for the HS PHY clock on F723 needs checking: UNVERIFIED) | New MCU footprint (LQFP64 to LQFP100). Re-pin the 5 ADC inputs, 4 mux selects, LED PWM. PB14/PB15 as the 90 Ω HS pair, REXTPHYHS 3.0 kΩ to GND, VDD12OTGHS decoupling (values from `research.md` citing AN4879, to re-check on the datasheet). Pads for PA11/PA12 for ROM DFU recovery. Same SWD/BOOT0 as above. |
 | **Rust on AT32F405** | same as C | None. All cost is software (section 1). |
 
@@ -137,7 +137,7 @@ Focused working days for one person; "weeks" = 5 focused days. Assumes the PCB w
 | 4 | Full mux scan: timer or DMA-driven, 5 channels, select lines in one port write, 8 or 16 states | 3 to 6 | embassy ADC for F7 may not give a ready scan loop (UNVERIFIED), so we use PAC registers; D-cache vs DMA buffer; mux settle tuning |
 | 5 | HID NKRO (bitmap report + 6KRO boot fallback), 8 kHz poll | 2 to 3 | host-side poll-rate verification |
 | 6 | Rapid trigger, rapid tap, SOCD, Fn layer, calibration with persisted bottom-out | 5 to 8 | porting libhmk logic (GPL-3.0 reference; we are GPL-3.0-or-later, so porting is license-compatible) |
-| 7 | Config in flash (F7 128 KB sectors, erase stalls) | 2 to 3 | erase stalls the core (see `research.md`); only write on change |
+| 7 | Config in flash (F7 128 KB sectors, erase stalls) | 2 to 3 | erase stalls the core (see the untracked research notes); only write on change |
 | 8 | DFU runtime + direct-write bootloader + runner | 4 to 8 | HS bring-up repeated in the bootloader |
 | 9 | Soak, latency measurement, tuning | 3 to 5 | |
 | | **Total** | **about 22 to 43 days (4.5 to 9 weeks), most likely about 5 to 6 weeks** | |

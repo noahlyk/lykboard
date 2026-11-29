@@ -374,7 +374,7 @@ def write_manifest(files):
 Do not send the whole folder: each vendor gets only the files listed for that part in docs/manufacturing.md.
 
 Generated: %s by `cad/src/export_fab.py` (`make fabpack`), repo commit %s.
-Sources: pcb/kicad/plate.kicad_pcb, pcb/kicad/steno.kicad_pcb, cad/step, cad/stl (state of the last `make cad`; the PCB routing is still in progress, so regenerate before ordering).
+Sources: pcb/kicad/plate.kicad_pcb, pcb/kicad/steno.kicad_pcb, cad/step, cad/stl (state of the last `make cad`; routing is finished, but regenerate with `make cad && make fabpack` after any board change and before ordering).
 
 ## Files
 

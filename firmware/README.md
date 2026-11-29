@@ -1,7 +1,7 @@
 # Firmware (Rust, STM32F723, embassy)
 
 Written and host-tested; **never run on hardware**. Everything that needs the chip is listed under
-"Hardware gate" below. Research: `research.md` (libhmk, the dropped AT32 option) and `rust-feasibility.md` (why
+"Hardware gate" below. Research: `rust-feasibility.md` (why
 STM32F723 + Rust). Hardware facts: `../pcb/BUILD-REPORT.md` and `../pcb/kicad/libhmk-analog.json`.
 
 ## Layout

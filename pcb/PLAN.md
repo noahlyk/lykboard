@@ -27,7 +27,7 @@ Tracked with how to verify in `../docs/STATUS.md` (section 2) and `../docs/bring
 7. Fab choice, JLC DFM and impedance check, assembly split, PTC part, profile-page sector: owner decisions, `../docs/STATUS.md` section 3.
 
 ## Build steps (history, all done except the order)
-1. Research, BOM with LCSC part numbers and datasheet links, block diagram (`research.md`, `BUILD-REPORT.md`).
+1. Research, BOM with LCSC part numbers and datasheet links, block diagram (research notes, `BUILD-REPORT.md`).
 2. KiCad project from a Python generator (`tools/generate.py`) so the layout can be regenerated.
 3. Route (`tools/route_all.sh`), then `kicad-cli pcb drc` to 0 violations / 0 unconnected and ERC to 0: done.
 4. Gerbers, drill, renders: `make fab`, `make fabpack` (`../docs/manufacturing.md`). BOM: `kicad/bom.csv`; a pick-and-place file is not generated yet (`cad/fab/BOM-CPL-NOTE.md`).
