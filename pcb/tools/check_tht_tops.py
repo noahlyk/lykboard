@@ -15,7 +15,7 @@ import pcbnew
 HERE = os.path.dirname(os.path.abspath(__file__))
 PCB = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "kicad", "steno.kicad_pcb")
 # ref -> (protrusion above the board top in mm, why)
-ALLOWED = {"J1": (0.0, "USB4105-GF-A-060: 0.6 mm shell stakes in a 1.2 mm board (distributor listing; GCT drawing to be confirmed)")}
+ALLOWED = {} if os.environ.get("STENO_THT_ALLOW") == "none" else {"J1": (0.0, "USB4105-GF-A-060: 0.6 mm shell stakes in a 1.2 mm board (distributor listing; GCT drawing to be confirmed)")}
 b = pcbnew.LoadBoard(PCB)
 top = b.GetDesignSettings().GetBoardThickness() / 1e6
 sw = [(f.GetReference(), f.GetCourtyard(pcbnew.F_CrtYd).BBox()) for f in b.GetFootprints() if f.GetReference().startswith("SW")]
