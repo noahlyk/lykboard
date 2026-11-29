@@ -1,0 +1,17 @@
+# Local-only: the repo is private and nothing is pushed.  Kept ready for when it is.
+name: check
+on:
+  workflow_call:
+  pull_request:
+  push:
+    branches-ignore: [main]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container: archlinux
+    steps:
+      - name: Install tools
+        run: pacman -Syu --noconfirm git make python python-numpy kicad nodejs
+      - uses: actions/checkout@v4
+      - name: Fast tests
+        run: make test
