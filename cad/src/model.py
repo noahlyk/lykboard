@@ -13,7 +13,7 @@ samples arrive and re-run `make cad`.
 """
 import json, math, os
 
-from build123d import (Align, Axis, Box, Cylinder, Edge, Face, Kind, Location, Plane,
+from build123d import (Align, Axis, Box, Cone, Cylinder, Edge, Face, Kind, Location, Plane,
                        RectangleRounded, RegularPolygon, Vector, Wire, extrude, fillet, import_step, offset)
 
 # =====================================================================================
@@ -78,7 +78,13 @@ MIN_CAP_GAP = 0.99                # check: neighbouring caps at least this far a
 # SW_BELOW_PLATE_TOP - PLATE_T of the real switch (the switch case rests on the PCB while its shoulder
 # sits on the plate).  check.py fails if they disagree.  Spec ambiguity: README.
 STANDOFF_HEIGHT = SW_BELOW_PLATE_TOP - PLATE_T     # 1.30 = 2.50 (shoulder to case bottom) - 1.20 plate (upper spacer; M2 washers 0.3 adjust)
-STANDOFF_LOW_H = 4.0              # lower standoff, stock M2 F-F hex length; floor top to PCB bottom (see BOTTOM_CLEARANCE_MIN)
+STANDOFF_LOW_H = 3.0              # lower standoff, stock M2 F-F hex length; floor top to PCB bottom (see BOTTOM_CLEARANCE_MIN).
+                                  # 3.0 = the switch post (2.5 below the PCB) + BOTTOM_CLEARANCE_MIN; the USB-C (3.31) sits in a
+                                  # floor pocket (USB_FLOOR_POCKET).  Was 4.0 (USB_FLOOR_POCKET off needs >= 3.81, stock 4.0)
+STOCK_STANDOFF_L = [3, 4, 5, 6, 8, 10]   # M2 F-F hex standoff stock lengths (check.py WARNs on anything else: a turned part)
+USB_FLOOR_POCKET = True           # pocket in the floor top under the USB-C receptacle (its depth = receptacle height + BOTTOM_CLEARANCE_MIN below
+                                  # the PCB), so the lower standoff is set by the next tallest part.  False = the standoff must clear 3.31 + 0.5
+USB_POCKET_MARGIN = 0.5           # pocket oversize round the receptacle body (plan view)
 STANDOFF_AF = 3.5                 # M2 hex standoff / spacer, across flats
 STANDOFF_BORE = 1.6               # M2 thread minor diameter (the screw overlap here is the intended thread fit)
 SPACER_BORE = 2.2                 # plain spacer bore (screw passes freely, same as the PCB / plate holes)
@@ -90,6 +96,22 @@ ENGAGE_MIN = 1.2                  # minimum thread engagement per screw (3 threa
 TOP_SCREW_L = None                # None = longest stock length that leaves SCREW_TIP_GAP above the bottom screw
 BOTTOM_SCREW_L = None             # None = shortest stock length with ENGAGE_MIN thread past the floor
 M2_STANDARD_L = [2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16]
+
+# --- flusher / thinner hardware (ASSEMBLY.md "Thinner and flusher": every option with its saving) ---
+# TOP_SCREW_MODE: "button"      ISO 7380 button head on the plate top, SCREW_HEAD_K proud (no machining of the plate)
+#                 "countersunk" M2 flat head (ISO 7046 / DIN 965 class, dk 3.8, k 1.2) in a 90 deg countersink cut into the 1.2 plate:
+#                               flush (head 0.04 below the face).  CHANGES THE PLATE (cone dia CSK_SINK_D, 0.35 mm land): owner decision
+#                 "below"       no screw on the plate top: the plate is bonded to the upper spacers, one long screw from under the floor
+#                               threads into the (tapped) spacer.  Plate holes stay open (or the plate is re-ordered without them)
+# BOTTOM_SCREW_MODE: "button" head SCREW_HEAD_K below the floor | "counterbore" ISO 7380 head sunk into a counterbore (floor >= K + 0.5)
+#                    | "countersunk" flat head in a 90 deg countersink in the floor (printed; flush, 0.85 mm land left)
+TOP_SCREW_MODE = "button"
+BOTTOM_SCREW_MODE = "countersunk"
+CSK_HEAD_D = 3.8                  # M2 countersunk head dk (ISO 7046-1 / DIN 965 max; check the supplier's drawing)
+CSK_HEAD_K = 1.2                  # listed head height k max; the 90 deg cone itself is (dk - d) / 2 = 0.9 deep
+CSK_SINK_D = 3.9                  # countersink diameter at the surface (head dk + 0.1)
+CSK_RECESS = 0.04                 # head top sits this far below the surface in the model (real: 0 to 0.05, dk tolerance)
+CSK_MIN_LAND = 0.3                # check: material left between the cone and the far face of a countersunk plate / floor
 
 # --- bottom-side part heights (max body height below the PCB), by footprint name ---
 # Datasheet maxima where known; the courtyard polygon is used as the plan-view envelope.  No KiCad 3D models
@@ -122,7 +144,7 @@ TAPE_T = 0.15                     # double-sided film tape between wall top and 
                                   # sits TAPE_T below the plate.  0 = no tape.  UNVERIFIED product, thickness is the knob
 TAPE_INSET = 0.3                  # tape strip kept this far from both wall faces (no ooze at the flush edge)
 BOSS_HOLE = 2.4                   # M2 clearance hole through the case floor (printed)
-USB_RECEPTACLE = "GCT USB4105-GF-A-060 recommended (docs/research-hardware-gates.md); PCB still has USB4085"   # not final
+USB_RECEPTACLE = "GCT USB4105-GF-A-060 (on the PCB; LCSC C3025063)"   # matches the PCB footprint: the cutout check below compares it
 USB_CLEARANCE = 0.5               # auto cutout: clearance round the receptacle shell on every side
 USB_CLEARANCE_MIN = 0.3           # check: the cutout must leave at least this round the shell actually on the PCB
 USB_CUTOUT_W = 9.95               # cutout width;  None = receptacle width (KiCad fab outline) + 2 * USB_CLEARANCE (= 9.95 for the USB4085)
@@ -131,6 +153,7 @@ USB_CUTOUT_H = 4.31               # cutout height; None = receptacle height (PAR
 USB_TOP_TAILS = {                 # THT leads poking out of the PCB TOP (the receptacle is on the underside): (signal, shell) mm
     "USB_C_Receptacle_GCT_USB4085": (0.40, 0.90),   # GCT drawing: tails 1.60 / legs 2.10 below the seat, 1.2 board
     "USB_C_Receptacle_GCT_USB4105": (0.0, 0.0),     # -060 stakes 0.60 stay inside the 1.2 board
+    "USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal": (0.0, 0.0),   # same part, exact KiCad name (0.6 mm stakes: distributor listing, GCT drawing not read: UNVERIFIED)
 }
 USB_TOP_TAIL_UNKNOWN = 1.0        # any other THT receptacle: assume 1.0 (conservative) until its drawing is read
 USB_CUTOUT_R = 1.2                # cutout corner radius: with USB_CLEARANCE 0.5 it still clears a SHARP-cornered shell box by 0.2 mm (check.py)
@@ -141,9 +164,13 @@ SPLIT_LAP = 8.0                   # lap joint length: floor lower half and wall 
 SPLIT_FIT_GAP = 0.15              # print clearance in the lap joint
 SPLIT_POST_CLEAR = 3.0            # lap zone stays this far from a post centre (hex corner radius is 2.02) and ...
 SPLIT_USB_CLEAR = 2.0             # ... this far from the USB opening
-FOOT_D = 10.0                     # UNVERIFIED rubber bumpers (3M Bumpon-like), diameter
-FOOT_H = 2.0                      # UNVERIFIED height (must clear the bottom screw heads, SCREW_HEAD_K)
+FOOT_D = 10.0                     # UNVERIFIED adhesive pads, diameter
+FOOT_H = 1.0                      # pad height (was 2.0 bumpers).  Must be >= the bottom head proud + FOOT_MIN_CLEAR (flush heads: 0.3).  0 = no feet
+FOOT_RECESS = 0.0                 # pocket in the floor underside the pad sits in (0 = none); floor left under it >= FOOT_FLOOR_MIN
+FOOT_MIN_CLEAR = 0.3              # check: pad protrudes at least this much beyond the lowest screw head
+FOOT_FLOOR_MIN = 1.0              # check: floor left under a foot pocket / the USB pocket (printed)
 FOOT_MIN_EDGE = 3.0               # foot stays this far inside the outer outline
+PLATE_LIGAMENT_MIN = 0.4          # check: plate material left between a countersink rim and a switch window / the plate edge
 # =====================================================================================
 
 SRC = os.path.dirname(os.path.abspath(__file__))
@@ -219,29 +246,52 @@ class Model:
         L["cap_bot"] = L["sw_top"] + SW_CAP_SEAT
         L["cap_top"] = L["cap_bot"] + CAP_H
         self.tallest = self._tallest_bottom()
+        self.tallest_open = self._tallest_bottom(skip_usb=True) if USB_FLOOR_POCKET else self.tallest   # what the standoff must clear
         self.floor_gap = STANDOFF_LOW_H                      # PCB bottom -> floor top = the lower standoff
         L["floor_top"] = L["pcb_bot"] - STANDOFF_LOW_H
         L["floor_bot"] = L["floor_top"] - CASE_FLOOR_T
         L["wall_top"] = L["plate_bot"] - TAPE_T
-        L["foot_bot"] = L["floor_bot"] - FOOT_H
+        L["foot_bot"] = L["floor_bot"] + FOOT_RECESS - FOOT_H
+        # floor pocket under the USB-C receptacle: its floor is BOTTOM_CLEARANCE_MIN below the receptacle body
+        self.j1_h = getattr(self, "_j1_h", self.tallest[1])
+        self.pocket_z = None
+        if USB_FLOOR_POCKET and L["pcb_bot"] - self.j1_h - BOTTOM_CLEARANCE_MIN < L["floor_top"] - 1e-9:
+            self.pocket_z = L["pcb_bot"] - self.j1_h - BOTTOM_CLEARANCE_MIN
         self.L = L
-        # screws: the bottom one is as short as possible (ENGAGE_MIN past the floor), the top one as long as the
-        # shared lower standoff allows
-        e_bot_min = ENGAGE_MIN
-        self.bot_screw_l = BOTTOM_SCREW_L if BOTTOM_SCREW_L is not None else \
-            std_len(CASE_FLOOR_T + e_bot_min, down=False)
-        e_bot = self.bot_screw_l - CASE_FLOOR_T
-        top_free = L["plate_bot"] - L["pcb_bot"] + PLATE_T                          # plate + spacer + PCB above the standoff
-        self.top_screw_l = TOP_SCREW_L if TOP_SCREW_L is not None else \
-            std_len(top_free + (STANDOFF_LOW_H - e_bot - SCREW_TIP_GAP))
-        self.top_stack = top_free
+        assert TOP_SCREW_MODE in ("button", "countersunk", "below"), TOP_SCREW_MODE
+        assert BOTTOM_SCREW_MODE in ("button", "counterbore", "countersunk"), BOTTOM_SCREW_MODE
+        # head bearing depth (tip depth = L + this) and how far the head crown stands proud of the face (< 0: recessed)
+        self.bot_head_depth = {"button": 0.0, "counterbore": SCREW_HEAD_K, "countersunk": CSK_RECESS}[BOTTOM_SCREW_MODE]
+        self.bot_head_proud = {"button": SCREW_HEAD_K, "counterbore": 0.0, "countersunk": -CSK_RECESS}[BOTTOM_SCREW_MODE]
+        self.top_head_depth = {"button": 0.0, "countersunk": CSK_RECESS, "below": 0.0}[TOP_SCREW_MODE]
+        self.top_head_proud = {"button": SCREW_HEAD_K, "countersunk": -CSK_RECESS, "below": None}[TOP_SCREW_MODE]
+        self.top_stack = L["plate_bot"] - L["pcb_bot"] + PLATE_T                    # plate + spacer + PCB above the standoff
+        # screws: the bottom one is as short as possible (ENGAGE_MIN past the floor), the top one as long as the shared
+        # lower standoff allows.  "below": one long bottom screw into the tapped upper spacer, no top screw
+        if TOP_SCREW_MODE == "below":
+            plate_top_depth = CASE_FLOOR_T + STANDOFF_LOW_H + PCB_T + STANDOFF_HEIGHT + PLATE_T      # from the floor underside
+            self.bot_screw_l = BOTTOM_SCREW_L if BOTTOM_SCREW_L is not None else \
+                std_len(plate_top_depth - 0.2 - self.bot_head_depth)                              # tip stops 0.2 under the plate top face
+            self.top_screw_l = None
+            self.bot_engage = min(self.bot_screw_l + self.bot_head_depth, plate_top_depth - PLATE_T) - \
+                (CASE_FLOOR_T + STANDOFF_LOW_H + PCB_T)                                           # thread in the spacer
+            self.top_engage = None
+        else:
+            self.bot_screw_l = BOTTOM_SCREW_L if BOTTOM_SCREW_L is not None else \
+                std_len(CASE_FLOOR_T + ENGAGE_MIN - self.bot_head_depth, down=False)
+            self.bot_engage = self.bot_screw_l + self.bot_head_depth - CASE_FLOOR_T
+            self.top_screw_l = TOP_SCREW_L if TOP_SCREW_L is not None else \
+                std_len(self.top_stack + (STANDOFF_LOW_H - self.bot_engage - SCREW_TIP_GAP) - self.top_head_depth)
+            self.top_engage = self.top_screw_l + self.top_head_depth - self.top_stack
 
-    def _tallest_bottom(self):
+    def _tallest_bottom(self, skip_usb=False):
         peg_h = SW_PEG_LEN - PCB_T
         post_h = SW_POST_BELOW_SHOULDER - (SW_BELOW_PLATE_TOP + PCB_T)
         best = ("switch post", post_h)
         self.unknown_heights = set()
-        self.bottom_heights = {"switch post": post_h, "switch pegs": peg_h}
+        heights = {"switch post": post_h, "switch pegs": peg_h}
+        if not skip_usb:
+            self.bottom_heights = heights
         for p in self.data["board"]["parts"]:
             if p["side"] != "B" or p["dnp"]:
                 continue
@@ -249,7 +299,11 @@ class Model:
             if h is None:
                 self.unknown_heights.add(p["fp"])
                 h = 2.0
-            self.bottom_heights[p["fp"]] = h
+            if p["ref"] == "J1":
+                if skip_usb:
+                    continue
+                self._j1_h = h
+            heights[p["fp"]] = h
             if h > best[1]:
                 best = (p["ref"] + " " + p["fp"], h)
         return best
@@ -307,13 +361,21 @@ class Model:
         body -= Box(CAP_CROSS_W, CAP_CROSS_L, ih, align=(Align.CENTER, Align.CENTER, Align.MIN))
         return body.moved(Location((0, 0, L["cap_bot"])))
 
-    def screw_shape(self, length, head_up):
-        """ISO 7380 low button head; head_up=True: head on top, shank pointing down from z=0."""
-        head = Cylinder(SCREW_HEAD_D / 2, SCREW_HEAD_K, align=(Align.CENTER, Align.CENTER, Align.MIN))
-        head = fillet(head.edges().group_by(Axis.Z)[-1], SCREW_HEAD_K * 0.6)
-        head -= extrude(RegularPolygon(1.3 / math.sqrt(3), 6), amount=0.7).moved(Location((0, 0, SCREW_HEAD_K - 0.7)))
-        shank = Cylinder(SCREW_D / 2, length, align=(Align.CENTER, Align.CENTER, Align.MAX))
-        s = head + shank
+    def screw_shape(self, length, head_up, kind="button"):
+        """M2 screw; head_up=True: head on top, shank pointing down from z=0 (the bearing face for a button head, the head crown
+        for a countersunk one); head_up=False: the same turned over.  kind: "button" ISO 7380 low button head, "csk" flat 90 deg head"""
+        if kind == "csk":
+            hk = (CSK_HEAD_D - SCREW_D) / 2                                  # 90 deg cone: 0.9 deep
+            head = Cone(SCREW_D / 2, CSK_HEAD_D / 2, hk, align=(Align.CENTER, Align.CENTER, Align.MIN)).moved(Location((0, 0, -hk)))
+            head -= extrude(RegularPolygon(1.5 / math.sqrt(3), 6), amount=0.7).moved(Location((0, 0, -0.7)))
+            shank = Cylinder(SCREW_D / 2, length, align=(Align.CENTER, Align.CENTER, Align.MAX))
+            s = head + shank
+        else:
+            head = Cylinder(SCREW_HEAD_D / 2, SCREW_HEAD_K, align=(Align.CENTER, Align.CENTER, Align.MIN))
+            head = fillet(head.edges().group_by(Axis.Z)[-1], SCREW_HEAD_K * 0.6)
+            head -= extrude(RegularPolygon(1.3 / math.sqrt(3), 6), amount=0.7).moved(Location((0, 0, SCREW_HEAD_K - 0.7)))
+            shank = Cylinder(SCREW_D / 2, length, align=(Align.CENTER, Align.CENTER, Align.MAX))
+            s = head + shank
         if not head_up:
             s = s.rotate(Axis.X, 180)
         return s
@@ -330,6 +392,15 @@ class Model:
         # boards
         self.pcb = self.board_solid("pcb", L["pcb_bot"], PCB_T)
         self.plate = self.board_solid("plate", L["plate_bot"], PLATE_T)
+        self.plate_holes = [dict(ref=h["ref"], X=self.xy(h["x"], h["y"])[0], Y=self.xy(h["x"], h["y"])[1], drill=h["drill"])
+                            for h in d["plate"]["standoffs"]]
+        self.csk_plate = None
+        if TOP_SCREW_MODE == "countersunk":                    # 90 deg countersink from the plate top, cone dia CSK_SINK_D at the face
+            for h in self.plate_holes:
+                dep = (CSK_SINK_D - h["drill"]) / 2
+                cone = Cone(h["drill"] / 2, CSK_SINK_D / 2 + 0.2, dep + 0.2, align=(Align.CENTER, Align.CENTER, Align.MIN))
+                self.plate -= cone.moved(Location((h["X"], h["Y"], L["plate_top"] - dep)))
+            self.csk_plate = dict(depth=(CSK_SINK_D - self.plate_holes[0]["drill"]) / 2, d=CSK_SINK_D)
         self.add("pcb", "pcb", self.pcb, "pcb")
         self.add("plate", "plate", self.plate, "plate")
         self.board_face = self.outline_face(b["outline"])
@@ -414,25 +485,28 @@ class Model:
         self.holes = [dict(ref=h["ref"], X=self.xy(h["x"], h["y"])[0], Y=self.xy(h["x"], h["y"])[1], drill=h["drill"])
                       for h in b["standoffs"]]
         lo_shapes, up_shapes, lo_locs, up_locs, ts_locs, bs_locs = {}, {}, {}, {}, {}, []
+        spacer_bore = STANDOFF_BORE if TOP_SCREW_MODE == "below" else SPACER_BORE           # "below": the spacer is tapped
         for h in self.holes:
             h["rot_up"] = self._upper_rot(h)
             h["rot_lo"] = self._lower_rot(h)
             lo_shapes.setdefault(h["rot_lo"], self.standoff_shape(h["rot_lo"], STANDOFF_LOW_H, STANDOFF_BORE))
-            up_shapes.setdefault(h["rot_up"], self.standoff_shape(h["rot_up"], STANDOFF_HEIGHT, SPACER_BORE))
+            up_shapes.setdefault(h["rot_up"], self.standoff_shape(h["rot_up"], STANDOFF_HEIGHT, spacer_bore))
             lo_locs.setdefault(h["rot_lo"], []).append((h["ref"], Location((h["X"], h["Y"], L["floor_top"]))))
             up_locs.setdefault(h["rot_up"], []).append((h["ref"], Location((h["X"], h["Y"], L["pcb_top"]))))
-            ts_locs[h["ref"]] = Location((h["X"], h["Y"], L["plate_top"]))
-            bs_locs.append(Location((h["X"], h["Y"], L["floor_bot"])))
+            ts_locs[h["ref"]] = Location((h["X"], h["Y"], L["plate_top"] - self.top_head_depth))
+            bs_locs.append(Location((h["X"], h["Y"], L["floor_bot"] + (CSK_RECESS if BOTTOM_SCREW_MODE == "countersunk" else
+                                                                       SCREW_HEAD_K if BOTTOM_SCREW_MODE == "counterbore" else 0.0))))
         for rot, shp in lo_shapes.items():
             self.add("standoff_%d" % rot, "standoff", shp, "standoff", [l for r, l in lo_locs[rot]],
                      refs=[r for r, l in lo_locs[rot]])
         for rot, shp in up_shapes.items():
             self.add("spacer_%d" % rot, "spacer", shp, "spacer", [l for r, l in up_locs[rot]],
                      refs=[r for r, l in up_locs[rot]])
-        self.add("screw_top", "screw_top", self.screw_shape(self.top_screw_l, True), "screw",
-                 [ts_locs[h["ref"]] for h in self.holes], refs=[h["ref"] for h in self.holes])
-        self.add("screw_bottom", "screw_bottom", self.screw_shape(self.bot_screw_l, False), "screw", bs_locs,
-                 refs=[h["ref"] for h in self.holes])
+        if TOP_SCREW_MODE != "below":
+            self.add("screw_top", "screw_top", self.screw_shape(self.top_screw_l, True, "csk" if TOP_SCREW_MODE == "countersunk" else "button"),
+                     "screw", [ts_locs[h["ref"]] for h in self.holes], refs=[h["ref"] for h in self.holes])
+        self.add("screw_bottom", "screw_bottom", self.screw_shape(self.bot_screw_l, False, "csk" if BOTTOM_SCREW_MODE == "countersunk" else "button"),
+                 "screw", bs_locs, refs=[h["ref"] for h in self.holes])
 
         # case, tape, feet
         self.case = self.build_case()
@@ -441,9 +515,9 @@ class Model:
             self.tape = self.build_tape()
             self.add("tape", "tape", self.tape, "tape")
         self.case_left, self.case_right = self.split_case(self.case)
-        self.feet = self.place_feet()
-        foot = Cylinder(FOOT_D / 2, FOOT_H, align=(Align.CENTER, Align.CENTER, Align.MAX))
-        self.add("foot", "foot", foot, "foot", [Location((x, y, L["floor_bot"])) for x, y in self.feet])
+        if FOOT_H > 0:
+            foot = Cylinder(FOOT_D / 2, FOOT_H, align=(Align.CENTER, Align.CENTER, Align.MAX))
+            self.add("foot", "foot", foot, "foot", [Location((x, y, L["floor_bot"] + FOOT_RECESS)) for x, y in self.feet])
         return self
 
     def _hex(self, h, rot):
@@ -541,6 +615,7 @@ class Model:
         self.outer_face = Face(self.outline_wire())
         bb = self.outer_face.bounding_box()
         self.case_box = (bb.min.X, bb.min.Y, bb.max.X, bb.max.Y)
+        self.feet = self.place_feet()
         H = L["wall_top"] - L["floor_bot"]
         outer = extrude(self.outer_face, amount=H, dir=(0, 0, 1)).moved(Location((0, 0, L["floor_bot"])))
         outer = fillet(outer.faces().sort_by(Axis.Z)[0].edges(), CASE_BOTTOM_EDGE_R)
@@ -551,6 +626,17 @@ class Model:
         for h in self.holes:
             case -= Cylinder(BOSS_HOLE / 2, CASE_FLOOR_T + 2, align=(Align.CENTER, Align.CENTER, Align.MIN)).moved(
                 Location((h["X"], h["Y"], L["floor_bot"] - 1)))
+            if BOTTOM_SCREW_MODE == "countersunk":           # 90 deg countersink from the floor underside
+                dep = (CSK_SINK_D - BOSS_HOLE) / 2
+                case -= Cone(CSK_SINK_D / 2 + 0.2, BOSS_HOLE / 2, dep + 0.2, align=(Align.CENTER, Align.CENTER, Align.MIN)).moved(
+                    Location((h["X"], h["Y"], L["floor_bot"] - 0.2)))
+            elif BOTTOM_SCREW_MODE == "counterbore":          # flat counterbore, the head ends flush with the floor underside
+                case -= Cylinder((SCREW_HEAD_D + 0.4) / 2, SCREW_HEAD_K + 1, align=(Align.CENTER, Align.CENTER, Align.MIN)).moved(
+                    Location((h["X"], h["Y"], L["floor_bot"] - 1)))
+        if FOOT_H > 0 and FOOT_RECESS > 0:                    # pad pockets in the floor underside
+            for fx, fy in self.feet:
+                case -= Cylinder(FOOT_D / 2 + 0.2, FOOT_RECESS + 1, align=(Align.CENTER, Align.CENTER, Align.MIN)).moved(
+                    Location((fx, fy, L["floor_bot"] - 1)))
         # USB-C opening in the back wall: receptacle shell + clearance, centred on the connector, 45 degree lead-in
         u = self.usb
         yb = self.case_box[3]                                     # outer face of the back wall at the connector
@@ -564,6 +650,13 @@ class Model:
                        amount=USB_CHAMFER + e, taper=45).moved(Location((0, 0, -e))).moved(Location(pl))
         case -= straight
         case -= lead
+        self.usb_pocket = None
+        if self.pocket_z is not None:                         # floor pocket under the receptacle, same floor level as the opening
+            px0, px1 = u["X"] - u["W"] / 2 - USB_POCKET_MARGIN, u["X"] + u["W"] / 2 + USB_POCKET_MARGIN
+            py0, py1 = u["Y_in"] - USB_POCKET_MARGIN, yb - CASE_WALL
+            dz = L["floor_top"] - self.pocket_z + 0.5
+            case -= Box(px1 - px0, py1 - py0, dz, align=(Align.MIN, Align.MIN, Align.MIN)).moved(Location((px0, py0, self.pocket_z)))
+            self.usb_pocket = dict(x0=px0, x1=px1, y0=py0, y1=py1, z=self.pocket_z)
         self.usb_cut = dict(X=u["X"], Z=u["Zc"], W=W, H=Hh, R=USB_CUTOUT_R, chamfer=USB_CHAMFER, y_outer=yb,
                             W_auto=u["W"] + 2 * USB_CLEARANCE, H_auto=u["H"] + 2 * USB_CLEARANCE,
                             fixed=USB_CUTOUT_W is not None or USB_CUTOUT_H is not None)
@@ -625,6 +718,7 @@ class Model:
         """six feet on a 3 x 2 grid over the case, each nudged to the nearest spot where the foot disc lies inside the
         outline (FOOT_MIN_EDGE) and clear of the bottom screw heads"""
         cx0, cy0, cx1, cy1 = self.case_box
+        u = self.usb
         inside = _off(self.outer_face, -(FOOT_D / 2 + FOOT_MIN_EDGE), kind=Kind.ARC)
         out = []
         for fx in (0.17, 0.5, 0.83):
@@ -636,7 +730,9 @@ class Model:
                         x, y = tx + ix * 1.5, ty + iy * 1.5
                         if not inside.is_inside(Vector(x, y, 0)):
                             continue
-                        if any(math.hypot(x - h["X"], y - h["Y"]) < FOOT_D / 2 + SCREW_HEAD_D / 2 + 1.0 for h in self.holes):
+                        if any(math.hypot(x - h["X"], y - h["Y"]) < FOOT_D / 2 + max(SCREW_HEAD_D, CSK_SINK_D) / 2 + 1.0 for h in self.holes):
+                            continue
+                        if abs(x - u["X"]) < u["W"] / 2 + FOOT_D / 2 + 2 and y > u["Y_in"] - FOOT_D / 2 - 2:     # keep off the USB pocket
                             continue
                         if any(math.hypot(x - ox, y - oy) < FOOT_D + 5 for ox, oy in out):
                             continue
@@ -666,10 +762,31 @@ class Model:
         cx0, cy0, cx1, cy1 = self.case_box
         return dict(levels=L, floor_gap=self.floor_gap, tallest_bottom=self.tallest,
                     case_size=(cx1 - cx0, cy1 - cy0, L["wall_top"] - L["floor_bot"]),
-                    board=(self.BW, self.BH), top_screw_l=self.top_screw_l, bot_screw_l=self.bot_screw_l,
+                    board=(self.BW, self.BH), bot_screw_l=self.bot_screw_l,
                     split_x=self.split_x, usb=self.usb, usb_cut=self.usb_cut, usb_tails=getattr(self, "usb_tails", None),
                     switches_not_turned=sorted(k["id"] for k in self.keys if not k["turn"]),
-                    overall_height=L["cap_top"] - L["foot_bot"], height_no_feet=L["cap_top"] - L["floor_bot"])
+                    overall_height=L["cap_top"] - L["foot_bot"], height_no_feet=L["cap_top"] - L["floor_bot"],
+                    overall_height_before=sum(v for n, v in stack_items(BASELINE["STANDOFF_LOW_H"], BASELINE["CASE_FLOOR_T"],
+                                                                        BASELINE["FOOT_H"], BASELINE["FOOT_RECESS"])),
+                    enclosure_height=L["plate_top"] - L["foot_bot"], top_screw_l=self.top_screw_l,
+                    modes=dict(top=TOP_SCREW_MODE, bottom=BOTTOM_SCREW_MODE, pocket_z=self.pocket_z))
+
+
+BASELINE = dict(STANDOFF_LOW_H=4.0, FOOT_H=2.0, FOOT_RECESS=0.0, CASE_FLOOR_T=1.6,
+                top="button (ISO 7380, 1.1 proud)", bottom="button (1.1 below the floor)")   # the design before the flush / thin options
+
+
+def stack_items(standoff=None, floor=None, foot=None, recess=None):
+    """every contributor to the overall thickness, cap top to the underside of the feet (mm); defaults = current parameters"""
+    standoff = STANDOFF_LOW_H if standoff is None else standoff
+    floor = CASE_FLOOR_T if floor is None else floor
+    foot = FOOT_H if foot is None else foot
+    recess = FOOT_RECESS if recess is None else recess
+    return [("keycap F5 (skirt to top)", CAP_H), ("cap seat above the housing (stem exposed, bottom-out margin)", SW_CAP_SEAT),
+            ("switch housing above the plate", SW_ABOVE_PLATE), ("plate", PLATE_T),
+            ("upper spacer zone (plate underside to PCB top)", STANDOFF_HEIGHT), ("PCB", PCB_T),
+            ("lower standoff (PCB bottom to floor top)", standoff), ("case floor", floor),
+            ("feet below the floor", max(foot - recess, 0.0))]
 
 
 def _wire_pts(w):

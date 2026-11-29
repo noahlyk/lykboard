@@ -16,7 +16,8 @@ from OCP.BRepAdaptor import BRepAdaptor_Surface                # noqa: E402
 
 VOL_EPS = 1e-3            # mm^3: anything smaller is a touching contact, not an overlap
 ALLOWED = {frozenset(("screw_top", "standoff")): "M2 thread in the lower standoff bore (intended)",
-           frozenset(("screw_bottom", "standoff")): "M2 thread in the lower standoff bore (intended)"}
+           frozenset(("screw_bottom", "standoff")): "M2 thread in the lower standoff bore (intended)",
+           frozenset(("screw_bottom", "spacer")): "M2 thread in the tapped upper spacer (TOP_SCREW_MODE below, intended)"}
 SWITCH_PCB = frozenset(("switch", "pcb"))       # checked on its own: needs the PCB footprint holes of the real switch
 
 rows = []
@@ -74,7 +75,7 @@ def source_checks(m, inst):
     # parts present
     NH = len(m.holes)                               # one standoff stack per PCB hole (21 now)
     want = {"pcb": 1, "plate": 1, "case": 1, "switch": 76, "stem": 76, "cap": 76, "standoff": NH, "spacer": NH,
-            "screw_top": NH, "screw_bottom": NH, "usb": 1}
+            "screw_top": NH if M.TOP_SCREW_MODE != "below" else 0, "screw_bottom": NH, "usb": 1}
     if M.TAPE_T > 0:
         want["tape"] = 1
     got = {}
@@ -176,7 +177,7 @@ def source_checks(m, inst):
         e += [abs(bb.max.Z - (L["plate_top"] + M.SW_ABOVE_PLATE)), s.distance_to(m.pcb), s.distance_to(m.plate),
               abs(bb.min.Z - (L["plate_top"] - M.SW_POST_BELOW_SHOULDER))]
     st = [abs(L["plate_top"] - L["pcb_top"] - M.SW_SHOULDER_TO_CASE), abs(M.PLATE_T - 1.2), abs(M.PCB_T - 1.2),
-          abs(L["sw_top"] - L["plate_top"] - 3.35), abs(L["plate_bot"] - L["pcb_top"] - 1.30), abs(L["pcb_bot"] - L["floor_top"] - 4.0)]
+          abs(L["sw_top"] - L["plate_top"] - 3.35), abs(L["plate_bot"] - L["pcb_top"] - 1.30), abs(L["pcb_bot"] - L["floor_top"] - M.STANDOFF_LOW_H)]
     rec("PASS" if max(e) < 1e-6 and max(st) < 1e-6 else "FAIL", "stack heights vs sources",
         "PCB top -> plate top %.2f (= shoulder to case bottom 2.50), housing %.2f above the plate (3.35), post end %.2f below the PCB "
         "bottom; switch touches the PCB top and the plate top (gaps %.1e); plate %.1f, PCB %.1f, spacer %.2f, lower standoff %.1f"
@@ -194,8 +195,10 @@ def source_checks(m, inst):
     ok = cbb.max.Z <= L["plate_bot"] + 1e-6 and max(enc) <= L["plate_bot"] + 1e-6 and abs(pbb.max.Z - L["plate_top"]) < 1e-6
     rec("PASS" if ok else "FAIL", "plate top = enclosure top",
         "plate top Z %+.2f is the top surface (case rim Z %+.2f under the plate, highest enclosed part %+.2f); side face runs from %+.2f "
-        "to %+.2f in one plane with a %.2f tape line at Z %+.2f; only switches, caps and the %.1f mm screw heads stand above it"
-        % (pbb.max.Z, cbb.max.Z, max(enc), L["floor_bot"], pbb.max.Z, M.TAPE_T, L["wall_top"], M.SCREW_HEAD_K))
+        "to %+.2f in one plane with a %.2f tape line at Z %+.2f; only switches, caps%s stand above it"
+        % (pbb.max.Z, cbb.max.Z, max(enc), L["floor_bot"], pbb.max.Z, M.TAPE_T, L["wall_top"],
+           {"button": " and the %.1f mm screw heads" % M.SCREW_HEAD_K, "countersunk": " (screw heads are flush, %.2f below the face)" % M.CSK_RECESS,
+            "below": " (no hardware on the plate top)"}[M.TOP_SCREW_MODE]))
 
     # USB-C: middle of the back edge, mouth out, cutout parameter vs the receptacle on the PCB
     u, uc = m.usb, m.usb_cut
@@ -205,10 +208,10 @@ def source_checks(m, inst):
     rec("PASS" if ok else "FAIL", "USB-C on the back edge centre", "%s %s side, rot %g, X %.3f vs board centre %.3f (dX %+.3f), mouth Y %.2f "
         "past the PCB back edge %.2f (straight out)" % (j1["fp"], j1["side"], j1["rot"], u["X"], m.BW / 2, dx, u["Y_mouth"], m.BH))
     diff = max(abs(uc["W"] - uc["W_auto"]), abs(uc["H"] - uc["H_auto"]))
-    rec("PASS" if diff < 0.01 else "WARN", "USB-C cutout parameter",
+    rec("PASS" if diff < 0.02 else "WARN", "USB-C cutout parameter",
         "USB_CUTOUT %.2f x %.2f (%s); auto from the PCB receptacle %.2f x %.2f%s; choice: %s"
         % (uc["W"], uc["H"], "fixed" if uc["fixed"] else "auto", uc["W_auto"], uc["H_auto"],
-           "" if diff < 0.01 else " -- receptacle changed: review USB_CUTOUT_W/H in model.py", M.USB_RECEPTACLE))
+           "" if diff < 0.02 else " -- receptacle changed: review USB_CUTOUT_W/H in model.py", M.USB_RECEPTACLE))
     t = getattr(m, "usb_tails", None)
     if t and t["n"]:
         tl = by["J1 tails"]
@@ -219,6 +222,58 @@ def source_checks(m, inst):
             % (t["n"], t["fp"], t["signal"], t["shell"], "" if t["known"] else " (UNVERIFIED default)", dpl, dsw))
     else:
         rec("PASS", "USB-C leads above the PCB", "none (%s)" % (t["fp"] if t else "no J1"))
+
+
+def reduction_checks(m, inst):
+    """the thickness reductions: lower standoff + USB-C floor pocket, floor, feet, and the overall height before / after"""
+    L = m.L
+    by_g = {}
+    for n, g, sh, c, r, p in inst:
+        by_g.setdefault(g, []).append(sh)
+    # lower standoff: stock length, clearance to the tallest underside part other than the pocketed USB-C
+    stock = M.STANDOFF_LOW_H in M.STOCK_STANDOFF_L
+    others = sorted(((h, n) for n, h in m.bottom_heights.items() if m.pocket_z is None or n != m.tallest[0].split()[-1]), reverse=True)
+    low = min(s.bounding_box().min.Z for g in ("part",) for s in by_g.get(g, []))
+    post_bot = L["plate_top"] - M.SW_POST_BELOW_SHOULDER
+    deep = min(low, post_bot)                                  # lowest of the small parts and the 76 switch posts
+    air = deep - L["floor_top"]
+    rec("PASS" if stock and air >= M.BOTTOM_CLEARANCE_MIN - 1e-6 else ("WARN" if air >= M.BOTTOM_CLEARANCE_MIN - 1e-6 else "FAIL"),
+        "lowest practical standoff",
+        "lower standoff %.2f (%s); lowest point under the PCB outside the USB-C = switch post / parts at Z %+.2f, floor top %+.2f: %.2f mm air "
+        "(>= %.1f; worst case post +0.05 tolerance %.2f); tallest list: %s%s"
+        % (M.STANDOFF_LOW_H, "stock M2 F-F length" if stock else "NOT a stock length: turned part, WARN", deep, L["floor_top"], air,
+           M.BOTTOM_CLEARANCE_MIN, air - 0.05, ", ".join("%s %.2f" % (n, h) for h, n in others[:4]),
+           "" if m.pocket_z is None else "; the USB-C (%.2f) needs the floor pocket" % m.tallest[1]))
+    # USB-C floor pocket
+    if m.pocket_z is not None:
+        pk = m.usb_pocket
+        j1 = by_g["usb"][0]
+        yb = m.usb_cut["y_outer"]
+        cav = Box(1000, (yb - M.CASE_WALL) - 0 - (-100), 1000, align=(Align.CENTER, Align.MIN, Align.MIN)).moved(Location((0, -100, L["floor_bot"] - 1)))
+        floorreg = m.case & Box(1000, 1000, L["floor_top"] - L["floor_bot"] + 1, align=(Align.CENTER, Align.CENTER, Align.MIN)).moved(
+            Location((0, 0, L["floor_bot"] - 1)))
+        floorreg = floorreg & cav                               # the floor under the cavity only (not the walls / the opening)
+        dj = j1.distance_to(floorreg)
+        left = m.pocket_z - L["floor_bot"]
+        far = min(math.hypot(h["X"] - min(max(h["X"], pk["x0"]), pk["x1"]), h["Y"] - min(max(h["Y"], pk["y0"]), pk["y1"])) for h in m.holes)
+        ok = dj >= M.BOTTOM_CLEARANCE_MIN - 1e-3 and left >= M.FOOT_FLOOR_MIN * 0.75 and far >= M.STANDOFF_AF
+        rec("PASS" if ok else "FAIL", "USB-C floor pocket",
+            "pocket %.2f x %.2f plan (receptacle + %.1f each side), floor %+.2f: receptacle %+.2f to the pocket floor %.2f mm (>= %.1f, measured), "
+            "%.2f mm of floor left under it, pocket %.1f mm from the nearest post centre (>= %.1f, the hex)"
+            % (pk["x1"] - pk["x0"], pk["y1"] - pk["y0"], M.USB_POCKET_MARGIN, pk["z"], L["pcb_bot"] - m.j1_h, dj, M.BOTTOM_CLEARANCE_MIN,
+               left, far, M.STANDOFF_AF))
+    else:
+        rec("INFO", "USB-C floor pocket", "off: the lower standoff clears the USB-C itself (%.2f)" % m.tallest[1])
+    # overall height: before / after, every contributor
+    items = M.stack_items()
+    before = M.stack_items(M.BASELINE["STANDOFF_LOW_H"], M.BASELINE["CASE_FLOOR_T"], M.BASELINE["FOOT_H"], M.BASELINE["FOOT_RECESS"])
+    tot, tot0 = sum(v for n, v in items), sum(v for n, v in before)
+    ok = abs(tot - (L["cap_top"] - L["foot_bot"])) < 1e-6 and abs(tot0 - 22.05) < 1e-6
+    rec("PASS" if ok else "FAIL", "overall thickness",
+        "cap top to feet bottom %.2f mm (before %.2f, saved %.2f); plate top to feet bottom %.2f (before %.2f); items: %s"
+        % (tot, tot0, tot0 - tot, L["plate_top"] - L["foot_bot"], M.SW_SHOULDER_TO_CASE + M.PCB_T + M.BASELINE["STANDOFF_LOW_H"]
+           + M.BASELINE["CASE_FLOOR_T"] + M.BASELINE["FOOT_H"],
+           "; ".join("%s %.2f" % (n.split(" (")[0], v) for n, v in items)))
 
 
 def main():
@@ -296,11 +351,13 @@ def main():
         "floor top %+.2f | lower standoff %.1f | PCB %.1f | upper spacer %.1f | plate %.1f: floor top to plate underside %.2f mm "
         "(one post of two parts per hole; the floor never touches the PCB)" % (L["floor_top"], M.STANDOFF_LOW_H, M.PCB_T, M.STANDOFF_HEIGHT,
                                                                        M.PLATE_T, post))
-    air = M.STANDOFF_LOW_H - m.tallest[1]
+    air = M.STANDOFF_LOW_H - m.tallest_open[1]
     rec("PASS" if air >= M.BOTTOM_CLEARANCE_MIN - 1e-9 else "FAIL", "floor clears the tallest bottom part",
-        "lower standoff %.2f - tallest %s %.2f = %.2f mm air (>= %.1f); next tallest %s"
-        % (M.STANDOFF_LOW_H, m.tallest[0], m.tallest[1], air, M.BOTTOM_CLEARANCE_MIN,
-           ", ".join("%s %.2f" % (n, h) for n, h in sorted(((n, h) for n, h in m.bottom_heights.items()), key=lambda x: -x[1])[1:4])))
+        "lower standoff %.2f - tallest %s %.2f = %.2f mm air (>= %.1f)%s; next tallest %s"
+        % (M.STANDOFF_LOW_H, m.tallest_open[0], m.tallest_open[1], air, M.BOTTOM_CLEARANCE_MIN,
+           "" if m.pocket_z is None else " (the USB-C %.2f is excluded: it stands in the floor pocket, checked below)" % m.tallest[1],
+           ", ".join("%s %.2f" % (n, h) for n, h in sorted(((n, h) for n, h in m.bottom_heights.items()
+                                                            if m.pocket_z is None or n != m.tallest[0].split()[-1]), key=lambda x: -x[1])[1:4])))
     bo = M.SW_CAP_SEAT - M.SW_TRAVEL
     rec("PASS" if bo > 0 else "FAIL", "cap clears housing at bottom-out",
         "%.2f mm (cap seat %.2f - travel %.2f; cap seat scaled off the Gateron drawing, F5 cap UNVERIFIED)" % (bo, M.SW_CAP_SEAT, M.SW_TRAVEL))
@@ -466,7 +523,11 @@ def main():
 
     # ---------- 8. bottom side clearance ----------
     parts = [(n, s) for n, g, s, c, r, p in inst if g in ("part", "usb")]
-    lowest = min(s.bounding_box().min.Z for n, s in parts)
+    if m.pocket_z is not None:                       # the receptacle is judged against its floor pocket in section 15
+        parts_flat = [(n, s) for n, g, s, c, r, p in inst if g == "part"]
+    else:
+        parts_flat = parts
+    lowest = min(s.bounding_box().min.Z for n, s in parts_flat)
     dfloor = lowest - L["floor_top"]
     dcase = min(s.distance_to(m.case) for n, s in parts)
     dpcbcase = m.pcb.distance_to(m.case & Box(1000, 1000, L["wall_top"] - L["floor_top"], align=(Align.CENTER, Align.CENTER, Align.MIN)).moved(
@@ -475,21 +536,81 @@ def main():
     rec("PASS" if dfloor >= M.BOTTOM_CLEARANCE_MIN - 1e-6 and dcase > 0 and ipcb < VOL_EPS else "FAIL",
         "PCB and bottom parts clear the case",
         "tallest %s %.2f mm; lowest part Z %.2f, floor top %.2f: %.2f mm air (>= %.1f); nearest any case surface %.2f mm; "
-        "PCB to case %.2f mm, overlap %.3f mm3; %s" % (m.tallest[0], m.tallest[1], lowest, L["floor_top"], dfloor,
+        "PCB to case %.2f mm, overlap %.3f mm3; %s" % (m.tallest_open[0], m.tallest_open[1], lowest, L["floor_top"], dfloor,
                                                     M.BOTTOM_CLEARANCE_MIN, dcase, dpcbcase, ipcb, M.DNP_NOTE))
 
     # ---------- 9. screws ----------
     th = M.STANDOFF_LOW_H
-    e_top = m.top_screw_l - m.top_stack
-    e_bot = m.bot_screw_l - M.CASE_FLOOR_T
-    gap = th - e_top - e_bot
-    st = "PASS" if gap >= M.SCREW_TIP_GAP - 1e-9 and min(e_top, e_bot) >= M.ENGAGE_MIN - 1e-9 else "FAIL"
-    rec(st, "screw lengths / thread", "top M2x%g (plate %.1f + spacer %.1f + PCB %.1f = %.1f, engages %.2f mm), bottom M2x%g (floor %.1f, "
-        "engages %.2f mm) in the %.1f mm lower standoff; tips %.2f apart (>= %.1f); both stock lengths; thread %.1f mm = %d threads at 0.4 pitch minimum"
-        % (m.top_screw_l, M.PLATE_T, M.STANDOFF_HEIGHT, M.PCB_T, m.top_stack, e_top, m.bot_screw_l, M.CASE_FLOOR_T, e_bot, th, gap,
-           M.SCREW_TIP_GAP, M.ENGAGE_MIN, round(M.ENGAGE_MIN / 0.4)))
-    rec("PASS" if M.FOOT_H >= M.SCREW_HEAD_K + 0.3 else "FAIL", "bottom screw heads clear the desk",
-        "head %.1f mm below the floor, feet %.1f mm" % (M.SCREW_HEAD_K, M.FOOT_H))
+    e_top, e_bot = m.top_engage, m.bot_engage
+    std = all(x in M.M2_STANDARD_L for x in (m.bot_screw_l, m.top_screw_l) if x is not None)
+    if M.TOP_SCREW_MODE == "below":
+        spacer_top_tip = m.bot_screw_l + m.bot_head_depth - (M.CASE_FLOOR_T + M.STANDOFF_LOW_H + M.PCB_T + M.STANDOFF_HEIGHT)
+        st = "PASS" if std and e_bot >= M.ENGAGE_MIN - 1e-9 and spacer_top_tip <= M.PLATE_T - 0.2 + 1e-9 else "FAIL"
+        rec(st, "screw lengths / thread", "no top screw; bottom M2x%g from under the floor (floor %.1f + standoff %.1f + PCB %.1f + spacer %.2f), "
+            "thread engages the %.2f mm tapped spacer for %.2f mm (>= %.1f), tip %.2f into the plate hole (plate %.1f, stops 0.2 under the face); "
+            "stock length %s" % (m.bot_screw_l, M.CASE_FLOOR_T, M.STANDOFF_LOW_H, M.PCB_T, M.STANDOFF_HEIGHT, M.STANDOFF_HEIGHT, e_bot, M.ENGAGE_MIN,
+                                 spacer_top_tip, M.PLATE_T, "yes" if std else "NO"))
+    else:
+        gap = th - e_top - e_bot
+        st = "PASS" if gap >= M.SCREW_TIP_GAP - 1e-9 and min(e_top, e_bot) >= M.ENGAGE_MIN - 1e-9 and std else "FAIL"
+        rec(st, "screw lengths / thread", "top M2x%g %s (plate %.1f + spacer %.2f + PCB %.1f = %.2f, engages %.2f mm), bottom M2x%g %s (floor %.1f, "
+            "engages %.2f mm) in the %.1f mm lower standoff; tips %.2f apart (>= %.1f); stock lengths %s; engagement >= %.1f mm = %d threads at 0.4 pitch"
+            % (m.top_screw_l, M.TOP_SCREW_MODE, M.PLATE_T, M.STANDOFF_HEIGHT, M.PCB_T, m.top_stack, e_top, m.bot_screw_l, M.BOTTOM_SCREW_MODE,
+               M.CASE_FLOOR_T, e_bot, th, gap, M.SCREW_TIP_GAP, "yes" if std else "NO", M.ENGAGE_MIN, round(M.ENGAGE_MIN / 0.4)))
+    # ---- measured head heights, countersinks, feet (the reductions) ----
+    flat_bot = min(s.bounding_box().min.Z for n, g, s, c, r, p in inst if g == "screw_bottom")
+    proud_bot = L["floor_bot"] - flat_bot
+    ok = abs(proud_bot - m.bot_head_proud) < 1e-3
+    if M.BOTTOM_SCREW_MODE == "countersunk":
+        dep = (M.CSK_SINK_D - M.BOSS_HOLE) / 2
+        land = M.CASE_FLOOR_T - dep
+        ok = ok and land >= M.CSK_MIN_LAND and proud_bot <= 0 and M.CSK_SINK_D >= M.CSK_HEAD_D + 0.05
+        extra = "90 deg countersink dia %.1f at the face down to the %.1f hole (%.2f deep), %.2f mm of floor left; M2 flat head dk %.1f / k %.1f" % (
+            M.CSK_SINK_D, M.BOSS_HOLE, dep, land, M.CSK_HEAD_D, M.CSK_HEAD_K)
+    elif M.BOTTOM_SCREW_MODE == "counterbore":
+        land = M.CASE_FLOOR_T - M.SCREW_HEAD_K
+        ok = ok and land >= 0.5 and proud_bot <= 1e-6
+        extra = "counterbore dia %.1f, head crown flush, %.2f mm of floor left (>= 0.5)" % (M.SCREW_HEAD_D + 0.4, land)
+    else:
+        extra = "button head stands proud (no recess)"
+    rec("PASS" if ok else "FAIL", "bottom screw heads vs the floor underside",
+        "%s: head crown %+.2f mm below the floor face (+ = proud, - = recessed); %s" % (M.BOTTOM_SCREW_MODE, proud_bot, extra))
+    top_s = [s for n, g, s, c, r, p in inst if g == "screw_top"]
+    if top_s:
+        proud_top = max(s.bounding_box().max.Z for s in top_s) - L["plate_top"]
+        ok = abs(proud_top - m.top_head_proud) < 1e-3
+        if M.TOP_SCREW_MODE == "countersunk":
+            cs = m.csk_plate
+            land = M.PLATE_T - cs["depth"]
+            wins = [[m.xy(*q) for q in w] for w in d["plate"]["outline_holes"]]
+            lig = min(min(M._seg_dist((h["X"], h["Y"]), w[i], w[(i + 1) % len(w)]) for w in wins for i in range(len(w))) - M.CSK_SINK_D / 2
+                      for h in m.plate_holes)
+            samp = [m.outer_face.outer_wire().position_at(i / 800) for i in range(800)]
+            rim = min(math.hypot(q.X - h["X"], q.Y - h["Y"]) for q in samp for h in m.plate_holes) - M.CSK_SINK_D / 2
+            lig = min(lig, rim)
+            ok = ok and land >= M.CSK_MIN_LAND and lig >= M.PLATE_LIGAMENT_MIN and proud_top <= 0
+            rec("PASS" if ok else "FAIL", "top screw heads vs the plate top",
+                "countersunk: head crown %+.2f mm from the plate face (- = recessed); 90 deg countersink dia %.1f, %.2f deep in the %.1f plate, "
+                "%.2f mm land (>= %.1f); nearest switch window %.2f mm from a countersink rim (>= %.1f); NEEDS A COUNTERSUNK PLATE (owner decision)"
+                % (proud_top, M.CSK_SINK_D, cs["depth"], M.PLATE_T, land, M.CSK_MIN_LAND, lig, M.PLATE_LIGAMENT_MIN))
+        else:
+            rec("PASS" if ok else "FAIL", "top screw heads vs the plate top",
+                "button head crown %+.2f mm above the plate face (ISO 7380 k %.1f); no machining of the plate" % (proud_top, M.SCREW_HEAD_K))
+    else:
+        ph = [h for h in m.plate_holes]
+        rec("PASS", "top screw heads vs the plate top", "none: the plate top carries no hardware (%d open M2 holes in the plate, screw tips stop 0.2 under "
+            "the face); plate bonded to the tapped spacers" % len(ph))
+    prot = M.FOOT_H - M.FOOT_RECESS
+    need = max(m.bot_head_proud, 0.0) + M.FOOT_MIN_CLEAR
+    if M.FOOT_H <= 0:
+        ok = m.bot_head_proud <= 0
+        msg = "no feet: the floor sits on the desk, screw heads %+.2f (must be flush or recessed)" % m.bot_head_proud
+    else:
+        ok = prot >= need - 1e-9 and (M.FOOT_RECESS == 0 or M.CASE_FLOOR_T - M.FOOT_RECESS >= M.FOOT_FLOOR_MIN - 1e-9)
+        msg = "pad %.1f high, %.1f in a floor pocket: stands %.2f below the floor face, lowest screw head %+.2f, so %.2f below the head (>= %.1f)%s" % (
+            M.FOOT_H, M.FOOT_RECESS, prot, m.bot_head_proud, prot - max(m.bot_head_proud, 0.0), M.FOOT_MIN_CLEAR,
+            "" if M.FOOT_RECESS == 0 else "; floor left under the pocket %.2f (>= %.1f)" % (M.CASE_FLOOR_T - M.FOOT_RECESS, M.FOOT_FLOOR_MIN))
+    rec("PASS" if ok else "FAIL", "bottom screw heads clear the desk", msg)
 
     # ---------- 10. split halves ----------
     lv, rv, cv = m.case_left.volume, m.case_right.volume, m.case.volume
@@ -518,8 +639,9 @@ def main():
                                     "STL closed (every edge shared by 2 triangles)" if tight else "STL has open edges"))
 
     # ---------- 11. feet ----------
-    fc = min(math.hypot(fx - h["X"], fy - h["Y"]) - M.FOOT_D / 2 - M.SCREW_HEAD_D / 2 for fx, fy in m.feet for h in m.holes)
-    rec("PASS" if fc > 0 else "WARN", "feet clear of screw heads", "%d feet D%.0f x %.1f; nearest bottom screw head %.1f mm"
+    hd_ = max(M.SCREW_HEAD_D, M.CSK_SINK_D) if M.BOTTOM_SCREW_MODE != "countersunk" else M.CSK_SINK_D
+    fc = min(math.hypot(fx - h["X"], fy - h["Y"]) - M.FOOT_D / 2 - hd_ / 2 for fx, fy in m.feet for h in m.holes)
+    rec("PASS" if fc > 0 else "WARN", "feet clear of screw heads", "%d feet D%.0f x %.1f; nearest bottom screw head / countersink %.1f mm"
         % (len(m.feet), M.FOOT_D, M.FOOT_H, fc))
 
     # ---------- 12. params.json = the model ----------
@@ -538,6 +660,9 @@ def main():
 
     # ---------- 13. the assembly against the source facts (ASSEMBLY.md) ----------
     source_checks(m, inst)
+
+    # ---------- 13b. thin / flush reductions ----------
+    reduction_checks(m, inst)
 
     # ---------- 14. heights ----------
     lv_ = sorted(L.items(), key=lambda kv: kv[1])

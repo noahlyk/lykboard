@@ -76,12 +76,23 @@ def params(m):
                      "floor_to_plate_underside": r(L["plate_bot"] - L["floor_top"]),
                      "note": "upper height = 2.50 shoulder-to-case [SPEC KS-33CF10B030NW-D272] - 1.20 plate; lower height = stock M2 F-F hex standoff"},
         "tallest_bottom_part": {"name": m.tallest[0], "height": m.tallest[1], "floor_to_pcb": m.floor_gap,
-                                "clearance": r(m.floor_gap - m.tallest[1]),
+                                "clearance": r(m.floor_gap - m.tallest_open[1]),
+                                "clearance_note": "to the tallest part outside the USB-C pocket (%s); the USB-C stands in a floor pocket" % m.tallest_open[0]
+                                if m.pocket_z is not None else "to the tallest part",
                                 "heights_desc": [[n, h] for h, n in heights[:6]]},
-        "screws": {"thread": "M2", "top": {"head": "ISO 7380 button", "head_d": M.SCREW_HEAD_D, "head_k": M.SCREW_HEAD_K,
+"screws": {"thread": "M2", "top": {"mode": M.TOP_SCREW_MODE, "head": "ISO 7380 button" if M.TOP_SCREW_MODE == "button" else
+                                           "M2 flat head dk %.1f k %.1f, 90 deg countersink dia %.1f" % (M.CSK_HEAD_D, M.CSK_HEAD_K, M.CSK_SINK_D)
+                                           if M.TOP_SCREW_MODE == "countersunk" else "none (screw from below into the tapped spacer)",
+                                           "head_d": M.SCREW_HEAD_D, "head_k": M.SCREW_HEAD_K,
                                            "length": m.top_screw_l, "from": "plate top", "into": "lower standoff"},
-                   "bottom": {"head": "ISO 7380 button", "length": m.bot_screw_l, "from": "under the case floor",
-                              "into": "lower standoff", "floor_hole_d": M.BOSS_HOLE}},
+                   "bottom": {"mode": M.BOTTOM_SCREW_MODE, "head": {"button": "ISO 7380 button", "counterbore": "ISO 7380 button in a counterbore",
+                                                                    "countersunk": "M2 flat head dk %.1f k %.1f, 90 deg countersink dia %.1f" % (
+                                                                        M.CSK_HEAD_D, M.CSK_HEAD_K, M.CSK_SINK_D)}[M.BOTTOM_SCREW_MODE],
+                              "length": m.bot_screw_l, "from": "under the case floor",
+                              "into": "lower standoff", "floor_hole_d": M.BOSS_HOLE, "crown_proud_of_floor": round(m.bot_head_proud, 3)}},
+        "thin": {"overall_height": r(L["cap_top"] - L["foot_bot"]), "overall_height_before": r(m.summary()["overall_height_before"]),
+                 "plate_top_to_feet": r(L["plate_top"] - L["foot_bot"]), "foot_h": M.FOOT_H, "foot_recess": M.FOOT_RECESS,
+                 "usb_floor_pocket_z": None if m.pocket_z is None else r(m.pocket_z)},
         "tape": {"thickness": M.TAPE_T, "inset_from_wall_faces": M.TAPE_INSET},
         "usb_c": {"x": r(m.usb["X"]), "z_centre": r(m.usb["Zc"]), "receptacle": [r(m.usb["W"]), m.usb["H"]],
                   "cutout": [r(m.usb_cut["W"]), r(m.usb_cut["H"])], "cutout_radius": M.USB_CUTOUT_R, "chamfer": M.USB_CHAMFER,

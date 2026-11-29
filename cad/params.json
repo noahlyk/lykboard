@@ -10,11 +10,11 @@
   "size": [
    259.37,
    137.364,
-   7.95
+   6.95
   ],
   "wall_top_z": 1.15,
-  "floor_top_z": -5.2,
-  "floor_bottom_z": -6.8
+  "floor_top_z": -4.2,
+  "floor_bottom_z": -5.8
  },
  "plate": {
   "thickness": 1.2,
@@ -32,23 +32,24 @@
   ]
  },
  "standoff": {
-  "lower_height": 4.0,
+  "lower_height": 3.0,
   "upper_height": 1.3,
   "across_flats": 3.5,
   "thread": "M2",
   "upper_bore": 2.2,
   "count": 21,
-  "floor_to_plate_underside": 6.5,
+  "floor_to_plate_underside": 5.5,
   "note": "upper height = 2.50 shoulder-to-case [SPEC KS-33CF10B030NW-D272] - 1.20 plate; lower height = stock M2 F-F hex standoff"
  },
  "tallest_bottom_part": {
-  "name": "J1 USB_C_Receptacle_GCT_USB4085",
+  "name": "J1 USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal",
   "height": 3.31,
-  "floor_to_pcb": 4.0,
-  "clearance": 0.69,
+  "floor_to_pcb": 3.0,
+  "clearance": 0.5,
+  "clearance_note": "to the tallest part outside the USB-C pocket (switch post); the USB-C stands in a floor pocket",
   "heights_desc": [
    [
-    "USB_C_Receptacle_GCT_USB4085",
+    "USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal",
     3.31
    ],
    [
@@ -76,20 +77,31 @@
  "screws": {
   "thread": "M2",
   "top": {
+   "mode": "button",
    "head": "ISO 7380 button",
    "head_d": 3.5,
    "head_k": 1.1,
-   "length": 6,
+   "length": 5,
    "from": "plate top",
    "into": "lower standoff"
   },
   "bottom": {
-   "head": "ISO 7380 button",
+   "mode": "countersunk",
+   "head": "M2 flat head dk 3.8 k 1.2, 90 deg countersink dia 3.9",
    "length": 3,
    "from": "under the case floor",
    "into": "lower standoff",
-   "floor_hole_d": 2.4
+   "floor_hole_d": 2.4,
+   "crown_proud_of_floor": -0.04
   }
+ },
+ "thin": {
+  "overall_height": 20.05,
+  "overall_height_before": 22.05,
+  "plate_top_to_feet": 9.3,
+  "foot_h": 1.0,
+  "foot_recess": 0.0,
+  "usb_floor_pocket_z": -5.01
  },
  "tape": {
   "thickness": 0.15,
@@ -99,7 +111,7 @@
   "x": 127.385,
   "z_centre": -2.855,
   "receptacle": [
-   8.95,
+   8.94,
    3.31
   ],
   "cutout": [
@@ -108,17 +120,17 @@
   ],
   "cutout_radius": 1.2,
   "chamfer": 0.8,
-  "mouth_beyond_outer_face": 0.21,
-  "receptacle_choice": "GCT USB4105-GF-A-060 recommended (docs/research-hardware-gates.md); PCB still has USB4085",
-  "pcb_footprint": "USB_C_Receptacle_GCT_USB4085",
+  "mouth_beyond_outer_face": -1.725,
+  "receptacle_choice": "GCT USB4105-GF-A-060 (on the PCB; LCSC C3025063)",
+  "pcb_footprint": "USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal",
   "cutout_fixed": true,
   "cutout_auto": [
-   9.95,
+   9.94,
    4.31
   ],
   "top_tails_signal_shell": [
-   0.4,
-   0.9
+   0.0,
+   0.0
   ]
  },
  "switch": {
@@ -153,9 +165,9 @@
   "sw_top": 5.85,
   "cap_bot": 9.45,
   "cap_top": 13.25,
-  "floor_top": -5.2,
-  "floor_bot": -6.8,
+  "floor_top": -4.2,
+  "floor_bot": -5.8,
   "wall_top": 1.15,
-  "foot_bot": -8.8
+  "foot_bot": -6.8
  }
 }
