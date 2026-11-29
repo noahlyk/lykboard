@@ -118,7 +118,7 @@ On the wire, the first three, as 64-byte reports (shown without the trailing zer
 
 ```
 -> 40                                  GetInfo
-<- 40 00 02 04 01 01 4c 08 02 0d       protocol 3, 4 slots, active 1, boot 1, 76 keys, 8 pairs, no page, 13 bytes
+<- 40 00 03 04 01 01 4c 08 02 0d       protocol 3, 4 slots, active 1, boot 1, 76 keys, 8 pairs, no page, 13 bytes
 -> 41 00                               ActivateProfile 0
 <- 41 00 00 00                         ok
 -> 45 00 00 1e 1f 02 00 00             SetSocd slot 0, pair 0, keys 30 and 31, last input wins, hysteresis 0
@@ -168,7 +168,7 @@ configuration changed restart from scratch (both keys on at once count as presse
 ## Flash and save
 
 The page lives in flash sector 7 (0x0806_0000, 128 KB, `common/src/flash_layout.rs`), taken from the end of the app
-region (320 KB left for the app, which is about 52 KB). Layout (`common/src/profile.rs`): magic `STPF`, version 1,
+region (320 KB left for the app, which is about 58 KB). Layout (`common/src/profile.rs`): magic `STPF`, version 1,
 key count, key table hash, slot count, boot slot, per slot 76 x KeyParams then 8 x pair (key A, key B, mode, 0,
 hysteresis), CRC-32. A page from another board revision (table hash), another version or key/slot count, a bad CRC, or
 a value that does not validate is rejected whole and the defaults are used. The calibration page (sector 3) is not

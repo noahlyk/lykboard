@@ -13,7 +13,7 @@ Source of truth for key positions: `layout.json` (generated from `../layout/layo
 - **Outline**: a true offset of the key silhouette, 2.5 mm from the nearest keycap (2.0 mm beyond the key cells), about 254.8 x 132.8 mm; pockets beside the thumb pairs and the V between the middle thumbs filled in; USB-C centred on the back edge.
 - **USB-C**: GCT USB4105-GF-A-060 (LCSC C3025063): 16 SMT contacts and 0.6 mm shield stakes that stay inside the board (the USB4085 it replaced pushed its tails up under the R1C7 switch).
 - **Mounting**: 21 M2 holes (two hidden in the T1/T2 and T3/T4 gaps), plate and PCB share them.
-- **Flashing**: SWD pad row J2, BOOT0 and NRST pad pairs (PP1, PP2), UART pads; recovery by SWD or the ROM UART bootloader, not USB DFU on PA11/PA12 (the USB-C is on the HS pins).
+- **Flashing**: the first flash and recovery use the chip's ROM USB loader on the FS+ / FS- test pads TP13 / TP14 (PA12 / PA11) with a cut USB cable and PP1 bridged (the USB-C is on the HS pins, so it cannot do this); alternatives are the SWD pad row J2 and the ROM UART loader on TP15 / TP16. BOOT0 and NRST pad pairs are PP1 and PP2.
 
 ## Open
 Tracked with how to verify in `../docs/STATUS.md` (section 2) and `../docs/bringup.md`. In short:

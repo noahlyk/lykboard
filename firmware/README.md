@@ -70,9 +70,9 @@ firmware/
 
 | sectors | range | size | use |
 |---|---|---|---|
-| 0-2 | 0x0800_0000-0x0800_BFFF | 48 KB | bootloader (currently 19.5 KB) |
+| 0-2 | 0x0800_0000-0x0800_BFFF | 48 KB | bootloader (currently about 20 KB) |
 | 3 | 0x0800_C000-0x0800_FFFF | 16 KB | calibration page |
-| 4-6 | 0x0801_0000-0x0805_FFFF | 320 KB | app (currently about 52 KB) |
+| 4-6 | 0x0801_0000-0x0805_FFFF | 320 KB | app (currently about 58 KB) |
 | 7 | 0x0806_0000-0x0807_FFFF | 128 KB | profile page (sensitivity profiles, SOCD) |
 
 Sector sizes (4 x 16, 64, 3 x 128 KB) are taken from the STM32F723VE memory regions in stm32-metapac 21.0.0, which

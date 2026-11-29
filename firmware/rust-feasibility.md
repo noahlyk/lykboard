@@ -98,7 +98,7 @@ ADC budget: with 8:1 muxes (8 select states) and 10 inputs on, say, 5 ADC channe
 
 1. App contains the DFU **runtime** interface (class 0xFE, subclass 1, protocol 1) with `bitWillDetach` or relying on host USB reset.
 2. `dfu-util -d VID:PID -w -D fw.bin` finds the runtime device, sends DETACH, waits for re-enumeration in DFU mode (default 5 s, `-E`), then downloads ([man page](https://dfu-util.sourceforge.net/dfu-util.1.html)). Raw `.bin` works when the device is not DfuSe; `-s ADDR` is for DfuSe devices only.
-3. Cargo runner in `.cargo/config.toml`: `runner = "./flash.sh"`, where `flash.sh` runs `rust-objcopy -O binary "$1" fw.bin` then `dfu-util -d VID:PID -w -D fw.bin -R`. About 5 lines. A small Rust wrapper is optional.
+3. Cargo runner in `.cargo/config.toml`: `runner = "tools/flash.sh"`, where `tools/flash.sh` runs `rust-objcopy -O binary "$1" fw.bin` then `dfu-util -d VID:PID -w -D fw.bin -R`. About 5 lines. A small Rust wrapper is optional.
 4. First flash and recovery: SWD via `probe-rs` (`cargo flash --chip ...`), using the probe-rs target files above. SWD pads stay on the board.
 
 ### If the app is corrupt

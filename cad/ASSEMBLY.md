@@ -74,11 +74,11 @@ A countersink in the plate is possible but only barely (1.2 plate, head k 1.2): 
 | Keycaps + stems | 76 + 76 | F5 flat 18.29, 1.0 gaps | `cap gap`, `caps at bottom-out` |
 | Lower standoffs / upper spacers | 21 / 21 | hex AF 3.5, 3.0 / 1.30 | `standoff reach`, `lower standoffs vs bottom parts`, `upper spacers vs switch housings` |
 | Screws | 21 + 21 | top ISO 7380 M2x5; bottom M2 flat head M2x3 in a floor countersink | `screw lengths / thread`, `bottom screw heads vs the floor underside`, `top screw heads vs the plate top` |
-| Bottom parts | 380 | courtyard - 0.25 x datasheet height | `PCB and bottom parts clear the case`, `no part overlaps` |
+| Bottom parts | 382 modelled (the board has 384 footprints on the bottom) | courtyard - 0.25 x datasheet height | `PCB and bottom parts clear the case`, `no part overlaps` |
 | USB-C J1 | 1 | fab outline x 3.31; THT leads above the PCB per footprint (`USB_TOP_TAILS`) | `USB-C on the back edge centre`, `USB-C opening clears the connector`, `USB-C cutout parameter`, `USB-C leads above the PCB` |
 | Tape, feet | 1, 6 | 0.15 film on the wall tops; 6 adhesive pads, 1.0 mm high | `plate sits on the wall tops`, `feet clear of screw heads` |
 
-`no part overlaps` intersects every pair of the 700 solids whose bounding boxes overlap. The only intended overlap is the screw thread in the standoff bore.
+`no part overlaps` intersects every pair of the 705 solids whose bounding boxes overlap. The only intended overlap is the screw thread in the standoff bore.
 
 ## Parameters (top of `src/model.py`; `params.json` is generated)
 
@@ -100,13 +100,13 @@ A countersink in the plate is possible but only barely (1.2 plate, head k 1.2): 
 | `USB_RECEPTACLE`, `USB_TOP_TAILS` | USB4105-GF-A-060 (on the PCB); the USB4085 it replaced had 0.40 / 0.90, the USB4105 has 0 | leads out of the PCB top |
 | `TAPE_T`, `TAPE_INSET` | 0.15, 0.3 | |
 
-## Current result (final routed 4-layer PCB, `cad/out/check-report.txt`, 2026-11-28)
+## Current result (final routed 4-layer PCB, `cad/out/check-report.txt`, 2026-11-29)
 
-47 PASS, **0 FAIL**, 3 WARN, 6 INFO:
+48 PASS, **0 FAIL**, 2 WARN, 6 INFO:
 
 - WARN `switch peg / post fit`: the 1.70 pegs go into 1.70 holes (the drawing's value), line to line (question 3).
 - WARN `OPEN: upper spacer reading` (question 2).
-- WARN `USB-C cutout parameter`: the fixed 9.95 x 4.31 opening against 9.94 x 4.31 computed from the receptacle on the PCB (informational; the opening clears the connector by 0.50 / 0.51 mm).
+- PASS `USB-C cutout parameter`: the fixed 9.95 x 4.31 opening against 9.94 x 4.31 computed from the receptacle on the PCB (a difference of 0.02 mm or more would WARN; the opening clears the connector by 0.50 / 0.51 mm).
 - The earlier FAILs (`no part overlaps`, `USB-C leads above the PCB`: the USB4085's through-hole tails under the R1C7 switch) are gone: J1 is now the USB4105-GF-A-060 and no lead or stake rises above the PCB.
 - INFO `plate edge vs screws`: the farthest plate-edge point is 40.2 mm from the nearest of the 21 screws; the edge is held by tape.
 
