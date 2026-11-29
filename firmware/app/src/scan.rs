@@ -31,7 +31,7 @@ const DMA_MAP: [(usize, u8); 3] = [(4, 0), (2, 1), (0, 2)];
 /// Scan strobe test pad (pcb/BUILD-REPORT.md: "scan strobe 40 PE10").
 const STROBE_PORT: u8 = b'E';
 const STROBE_PIN: u8 = 10;
-/// Give up on a step after this many polls (a full step is about 8 us = 1700 cycles).
+/// Give up on a step after this many polls (a full step is about 6 us).
 const STEP_TIMEOUT_SPINS: u32 = 20_000;
 
 const SETTLE_CYCLES: u32 = settle_cycles(SYSCLK_HZ);

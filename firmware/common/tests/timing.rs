@@ -55,17 +55,17 @@ fn full_scan_fits_in_one_report_period() {
     let longest = *ADC_SEQ_LEN.iter().max().unwrap() as u32;
     assert_eq!(longest, 4);
     assert_eq!(SCAN_STEPS, 8);
-    // 8 x (3 us settle + 4 x 1 us + 1 us overhead) = 64 us, as in BUILD-REPORT section 2
-    assert_eq!(step_ns(), 8_000);
-    assert_eq!(full_scan_ns(), 64_000);
+    // 8 x (1 us settle + 4 x 1 us + 1 us overhead) = 48 us (BUILD-REPORT section 2 still says 3 us settle, 64 us)
+    assert_eq!(step_ns(), 6_000);
+    assert_eq!(full_scan_ns(), 48_000);
     assert!(full_scan_ns() < REPORT_PERIOD_NS);
     let margin = 100 * (REPORT_PERIOD_NS - full_scan_ns()) / REPORT_PERIOD_NS;
-    assert_eq!(margin, 48, "percent of the 125 us period left over");
+    assert_eq!(margin, 61, "percent of the 125 us period left over");
 }
 
 #[test]
 fn three_adcs_beat_one() {
-    assert_eq!(single_adc_scan_ns(), 8 * (3_000 + 10 * 1_000 + 1_000));
+    assert_eq!(single_adc_scan_ns(), 8 * (1_000 + 10 * 1_000 + 1_000));
     assert!(single_adc_scan_ns() > full_scan_ns());
 }
 
@@ -82,7 +82,7 @@ fn worst_case_budget_still_fits() {
 
 #[test]
 fn settle_cycles_at_216_mhz() {
-    assert_eq!(settle_cycles(SYSCLK_HZ), 648);
+    assert_eq!(settle_cycles(SYSCLK_HZ), 216);
 }
 
 #[test]
@@ -97,4 +97,12 @@ fn adc_source_impedance_limit() {
         rain - radc_max > mux_ron,
         "the 22 nF bucket behind the mux Ron is within the sampling limit"
     );
+}
+
+#[test]
+fn settle_covers_the_computed_minimum_with_margin() {
+    // select-to-output 40 ns + 9 time constants of Ron 190 ohm x 50 pF
+    let need_ns = 40.0 + 9.0 * 190.0 * 50e-12 * 1e9;
+    assert!(need_ns < 150.0, "{need_ns}");
+    assert!(f64::from(MUX_SETTLE_NS) >= 5.0 * need_ns, "less than 5x margin");
 }

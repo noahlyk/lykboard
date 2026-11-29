@@ -2,7 +2,7 @@
 //!
 //! One scan = 8 select steps. Per step: write PE7-PE9, wait `MUX_SETTLE_NS`, then ADC1, ADC2 and ADC3 convert their
 //! inputs in parallel, so a step lasts as long as the longest ADC sequence. pcb/BUILD-REPORT.md section 2 has the
-//! derivation (27 cycles = 1.0 us per conversion at 27 MHz, settle 3 us, about 1 us overhead, 64 us per scan). All of
+//! derivation (27 cycles = 1.0 us per conversion at 27 MHz, settle 1 us, about 1 us overhead, 48 us per scan). All of
 //! it is arithmetic: the real scan time has to be measured on the scan strobe pin (PE10) on hardware.
 
 use crate::clocks::ADC_HZ;
@@ -12,9 +12,12 @@ use crate::keytable::{ADC_SEQ_LEN, SCAN_STEPS};
 pub const SAMPLE_CYCLES: u32 = 15;
 /// Successive approximation cycles at 12-bit resolution (RM0431: Tconv = sampling time + 12 cycles).
 pub const CONVERSION_EXTRA_CYCLES: u32 = 12;
-/// Wait after changing the mux selects before converting. Limited by the mux COM node and select edges, not by
-/// the per-key 22 nF capacitor (BUILD-REPORT section 2). Tune on the bench.
-pub const MUX_SETTLE_NS: u32 = 3_000;
+/// Wait after changing the mux selects before converting. Needed: select-to-output delay (12 ns typ, assume 40 ns max)
+/// plus the COM node following the new channel through Ron <= 190 ohm into 33-50 pF, 9 time constants for 12 bits
+/// (9 x 190 x 50 pF = 86 ns), plus charge injection of the select edge settling into the 22 nF (same time constant):
+/// about 150 ns. 1 us is six times that; it was 3 us. Not limited by the per-key 22 nF capacitor (BUILD-REPORT
+/// section 2). Tune on the bench with the scan strobe (PE10) and the rest-noise measurement.
+pub const MUX_SETTLE_NS: u32 = 1_000;
 /// Per-step software/DMA overhead (start the three ADCs, poll DMA). Estimate, UNVERIFIED.
 pub const STEP_OVERHEAD_NS: u32 = 1_000;
 /// USB HS interrupt polling period with bInterval = 1: one microframe.

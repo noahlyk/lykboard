@@ -52,9 +52,9 @@ firmware/
   bottom once; either sensor direction. Page: magic, version, key count, table hash, 6 bytes per key, CRC-32;
   anything wrong falls back to power-up rest levels with a guessed span. Stored in flash sector 3, which DFU never
   touches.
-- **Scan** (`app/src/scan.rs`): per select step one BSRR write to PE7-PE9, cycle-counted settle (3 us), ADC1/2/3
+- **Scan** (`app/src/scan.rs`): per select step one BSRR write to PE7-PE9, cycle-counted settle (1 us), ADC1/2/3
   convert 4/3/3 inputs in scan mode, DMA2 streams 4/2/0 append to per-ADC buffers; 8 steps per scan; started every
-  125 us by an embassy `Ticker`. PE10 (scan strobe pad) is high during a scan. Calculated 64 us per scan.
+  125 us by an embassy `Ticker`. PE10 (scan strobe pad) is high during a scan. Calculated 48 us per scan (8 x (1 us settle + 4 us ADC1 + 1 us overhead); inside the 125 us period with 77 us spare).
 - **USB** (`board/src/usb.rs`, `app/src/main.rs`): OTG_HS on the internal UTMI PHY. embassy-stm32 0.6's `new_hs`
   does not set up the F72x/F73x USB PHY controller (and clears OTGHSULPIEN), so `board` drives the Synopsys core
   driver directly and does what ST's `USB_HS_PHYCInit` and the F723E-DISCO example do (read from ST's sources;
