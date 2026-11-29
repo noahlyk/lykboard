@@ -20,7 +20,7 @@
   "thickness": 1.2,
   "underside_z": 1.3,
   "top_z": 2.5,
-  "fixing": "20 M2 screws into the lower standoffs + double-sided tape on the wall tops"
+  "fixing": "21 M2 screws into the lower standoffs + double-sided tape on the wall tops"
  },
  "pcb": {
   "thickness": 1.2,

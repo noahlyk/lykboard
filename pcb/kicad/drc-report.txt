@@ -1,16 +1,27 @@
 ** Drc report for steno.kicad_pcb **
-** Created on 2026-11-28T09:55:40 **
+** Created on 2026-11-29T02:21:44 **
 ** Report includes: Errors, Warnings, Exclusions **
 
-** Found 2 DRC violations **
-[silk_edge_clearance]: Silkscreen clipped by board edge
-    Rule: board setup constraints silk; warning
-    @(40.0000 mm, 40.0000 mm): Segment on Edge.Cuts
-    @(163.7900 mm, 40.1000 mm): Segment of J1 on B.Silkscreen
-[silk_edge_clearance]: Silkscreen clipped by board edge
-    Rule: board setup constraints silk; warning
-    @(40.0000 mm, 40.0000 mm): Segment on Edge.Cuts
-    @(172.9800 mm, 40.1000 mm): Segment of J1 on B.Silkscreen
+** Found 5 DRC violations **
+[npth_inside_courtyard]: NPTH inside courtyard
+    Local override; error
+    @(164.4950 mm, 45.7050 mm): NPTH pad of J1
+    @(167.3850 mm, 51.6450 mm): Footprint SW7
+[npth_inside_courtyard]: NPTH inside courtyard
+    Local override; error
+    @(170.2750 mm, 45.7050 mm): NPTH pad of J1
+    @(167.3850 mm, 51.6450 mm): Footprint SW7
+[pth_inside_courtyard]: PTH inside courtyard
+    Local override; error
+    @(163.0650 mm, 46.2050 mm): PTH pad SH [GND] of J1
+    @(167.3850 mm, 51.6450 mm): Footprint SW7
+[pth_inside_courtyard]: PTH inside courtyard
+    Local override; error
+    @(171.7050 mm, 46.2050 mm): PTH pad SH [GND] of J1
+    @(167.3850 mm, 51.6450 mm): Footprint SW7
+[lib_footprint_mismatch]: Footprint 'USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal' does not match copy in library 'Connector_USB'
+    Local override; warning
+    @(167.3850 mm, 43.1000 mm): Footprint J1
 
 ** Found 0 unconnected pads **
 
