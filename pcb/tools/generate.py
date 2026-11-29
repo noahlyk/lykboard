@@ -1006,9 +1006,10 @@ for m, (mx, my) in enumerate(MUX_POS):
             conn(fp, pad, "+3V3A")
     mark_fp(fp, 0.3)
 assert len(mux_slot) == len(KEYS) == 76
+_KEYNUM = {k["id"]: n + 1 for n, k in enumerate(layout["keys"])}    # key number = position in layout.json (what firmware/common/keygen.rs reads), NOT the sorted KEYS order
 matrix = [[0] * MUX_CH for _ in range(N_MUX)]      # libhmk keyboard.json: [input][select]
 for i, (m, ch) in mux_slot.items():
-    matrix[m][ch] = i + 1
+    matrix[m][ch] = _KEYNUM[KEYS[i]["id"]]
 _cl = json.load(open(os.path.join(HERE, "mcu_cluster_rects.json")))          # the MCU cluster is placed later: reserve its space
 for _a, _b, _c, _d in ((  # rotated like the cluster (CLU_K * 90 degrees about the MCU centre)
         (lambda r, k: (r[0], r[1], r[2], r[3]) if k == 0 else (-r[2], -r[3], -r[0], -r[1]))(v, CLU_K // 1 if CLU_K else 0))
@@ -1782,8 +1783,7 @@ pro = {
 }
 json.dump(pro, open(os.path.join(OUT, "steno.kicad_pro"), "w"), indent=2)
 
-# Mux table for the firmware, in libhmk's keyboard.json "analog.mux" layout (key numbers = index in the
-# netlist.md key table + 1), plus the ADC channel of each input and the bootloader-entry key.
+# Mux table for the firmware, in libhmk's keyboard.json "analog.mux" layout (key numbers = position in layout.json + 1), plus the ADC channel of each input and the bootloader-entry key.
 libhmk = {"mux": {"select": [name[1:] for _, name in MUX_SELECT_PINS],     # "PE7" -> "E7"
                   "input": [name.split("-")[0][1:] for _, name in MUX_INPUT_PINS],
                   "adc": MUX_INPUT_ADC,

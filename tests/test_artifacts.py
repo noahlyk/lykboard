@@ -164,16 +164,9 @@ class KeyTable(unittest.TestCase):
                 if pads[mi][self.Y_PINS[c]] != ("SENSE_" + order[n - 1]["id"] if n else "GND")]
 
     def test_matrix_matches_the_board_nets(self):
-        """matrix[m][c] = key n: with n = index + 1 in generate.py's key order (sorted by row, x, y; the netlist.md key
-        table), mux m channel c carries SENSE_<that key> on the board (0 = GND)."""
-        order = sorted(layout()["keys"], key=lambda k: (k["row"], k["x"], k["y"]))
-        self.assertEqual(self._matrix_mismatches(order), [])
-
-    @unittest.expectedFailure
-    def test_matrix_numbers_are_layout_json_order(self):
-        """KNOWN BUG (reported, not fixed): firmware/common/keygen.rs reads key number n as layout.json file order,
-        but generate.py writes n in its sorted order (row, x, y); the two differ for 10 keys (thumb row), so those
-        sensors would be attributed to the wrong key.  Remove expectedFailure when the two agree."""
+        """matrix[m][c] = key n, n = position in layout.json + 1 (what firmware/common/keygen.rs reads): mux m channel c
+        carries SENSE_<that key> on the board (0 = GND).  (Regression: generate.py once wrote n in its own sorted order,
+        which put 10 thumb / bottom-row keys on the wrong sensor.)"""
         self.assertEqual(self._matrix_mismatches(layout()["keys"]), [])
 
 
