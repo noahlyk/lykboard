@@ -55,4 +55,11 @@ with open(os.path.join(OUT, "lcsc-bom.csv"), "w", newline="") as f:
     w = csv.writer(f); w.writerow(["LCSC Part Number", "Quantity", "Comment"]); w.writerows(lcsc)
 with open(os.path.join(OUT, "other-vendors.csv"), "w", newline="") as f:
     w = csv.writer(f); w.writerow(["Part", "Needed", "Buy (with spares)", "Where / what to search", "Refs"]); w.writerows(other)
+# paste lists for the distributors' quick-order boxes ("part number, quantity" per line)
+MOUSER = [("511-STM32F723VET6", 2), ("595-SN74LV4051ADR", 12), ("640-USB4105-GF-A-060", 3)]
+DIGIKEY = [("STM32F723VET6", 2), ("SN74LV4051ADR", 12), ("USB4105-GF-A-060", 3)]       # manufacturer part numbers
+with open(os.path.join(OUT, "mouser-paste.txt"), "w") as f:
+    f.write("".join("%s,%d\n" % x for x in MOUSER))
+with open(os.path.join(OUT, "digikey-paste.txt"), "w") as f:
+    f.write("".join("%s,%d\n" % x for x in DIGIKEY))
 print("lcsc-bom.csv: %d lines; other-vendors.csv: %d lines (%s)" % (len(lcsc), len(other), OUT))
