@@ -135,6 +135,7 @@ type UsbDriver = Driver<'static>;
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
     let p = embassy_stm32::init(steno_board::clocks::config());
+    steno_board::pins::park_unused();
 
     // Cycle counter for measuring the scan time (reported by `calib info`).
     let mut cp = cortex_m::Peripherals::take().expect("core peripherals");

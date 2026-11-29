@@ -108,6 +108,7 @@ async fn main(spawner: Spawner) {
     }
 
     let p = embassy_stm32::init(steno_board::clocks::config());
+    steno_board::pins::park_unused();
 
     static EP_OUT_BUF: StaticCell<[u8; 128]> = StaticCell::new();
     let driver = Driver::new(p.USB_OTG_HS, Irqs, EP_OUT_BUF.init([0; 128]));

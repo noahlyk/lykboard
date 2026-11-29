@@ -4,6 +4,7 @@
 //! - `usb`: an embassy-usb driver for OTG_HS with the F723's internal UTMI PHY, including the PHY controller set-up
 //!   that embassy-stm32 0.6 does not do for this chip.
 //! - `bootkey`: reads the bootloader key once, straight after reset, before any HAL set-up.
+//! - `pins`: unused pins to analog mode.
 //! - `boot_request`: the RAM word that asks the bootloader to stay in DFU mode after a reset.
 
 #![no_std]
@@ -34,6 +35,7 @@
 pub mod boot_request;
 pub mod bootkey;
 pub mod clocks;
+pub mod pins;
 pub mod usb;
 
 /// Busy-waits `us` microseconds at `cpu_hz` (approximate: cortex_m::asm::delay counts at least that many cycles).
