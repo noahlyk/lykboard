@@ -65,3 +65,61 @@ def write_assembly(model, path, name="steno-board"):
     Interface_Static.SetCVal_s("write.step.product.name", name)
     assert w.Transfer(doc, STEPControl_AsIs)
     assert w.Write(path) == IFSelect_RetDone, path
+
+
+STEP_FIXED_TIME = "1970-01-01T00:00:00"      # SOURCE_DATE_EPOCH-style: OCCT stamps the wall clock into FILE_NAME
+_STYLE_TYPES = {"MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION", "STYLED_ITEM", "PRESENTATION_STYLE_ASSIGNMENT",
+                "SURFACE_STYLE_USAGE", "SURFACE_SIDE_STYLE", "SURFACE_STYLE_FILL_AREA", "FILL_AREA_STYLE",
+                "FILL_AREA_STYLE_COLOUR", "COLOUR_RGB"}
+
+
+def _canonical_styles(txt):
+    """OCCT writes the colour/style entities at the end of the file in hash order (it changes from run to run
+    although the model is identical).  Re-emit that trailing block in a canonical order (sorted by what each
+    style group points at) and renumber it, so the same model gives the same bytes."""
+    import re
+    m = re.search(r"^#(\d+) = MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION", txt, re.M)
+    end = txt.index("\nENDSEC;", m.start()) if m else -1
+    if not m or "ENDSEC;" in txt[m.start():end]:
+        return txt
+    ents = {}
+    for e in re.split(r"(?<=;)\n(?=#\d+ = )", txt[m.start():end].strip("\n")):
+        em = re.match(r"#(\d+) = ([A-Z_]+)\(", e)
+        assert em and em.group(2) in _STYLE_TYPES, "unexpected entity in the style block: %r" % e[:60]
+        ents[int(em.group(1))] = (em.group(2), e[em.end() - 1:])           # (type, "(args);")
+    first = int(m.group(1))
+    refs = lambda body: [int(x) for x in re.findall(r"#(\d+)", body)]      # noqa: E731
+
+    def canon(i):                       # the entity with its tail references expanded inline: independent of the numbering
+        t, body = ents[i]
+        return t + re.sub(r"\s+", "", re.sub(r"#(\d+)", lambda r: "{%s}" % canon(int(r.group(1))) if int(r.group(1)) in ents
+                                              else r.group(0), body))
+    roots = sorted((i for i, (t, _) in ents.items() if t.startswith("MECHANICAL")), key=canon)
+    new, order = {}, []
+
+    def visit(i):                       # pre-order, like OCCT's own numbering
+        if i in new:
+            return
+        new[i] = first + len(order)
+        order.append(i)
+        for r in refs(ents[i][1]):
+            if r in ents:
+                visit(r)
+    for r in roots:
+        visit(r)
+    assert len(order) == len(ents), "style block has entities no style group reaches"
+    out = ["#%d = %s%s" % (new[i], ents[i][0], re.sub(r"#(\d+)", lambda r: "#%d" % new.get(int(r.group(1)), int(r.group(1))), ents[i][1]))
+           for i in order]
+    return txt[:m.start()] + "\n".join(out) + txt[end:]
+
+
+def fix_timestamp(path, stamp=STEP_FIXED_TIME):
+    """Make a STEP file reproducible: fixed FILE_NAME time stamp (OCCT writes the wall clock) and canonical style block."""
+    import re
+    with open(path, newline="") as f:
+        txt = f.read()
+    txt, n = re.subn(r"(FILE_NAME\('[^']*',')[^']*(')", lambda m: m.group(1) + stamp + m.group(2), txt, count=1)
+    assert n == 1, "no FILE_NAME in %s" % path
+    txt = _canonical_styles(txt)
+    with open(path, "w", newline="") as f:
+        f.write(txt)

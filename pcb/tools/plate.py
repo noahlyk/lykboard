@@ -33,6 +33,8 @@ import re
 import pcbnew
 from pcbnew import VECTOR2I
 
+pcbnew.KIID.SeedGenerator(0x57E40)    # fixed seed: every item gets the same UUID on every run, so the file is byte-identical
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 OUT = os.environ.get("STENO_OUT", os.path.join(ROOT, "kicad"))

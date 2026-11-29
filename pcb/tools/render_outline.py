@@ -91,6 +91,6 @@ ax.set_aspect("equal"); ax.invert_yaxis()
 ax.set_xlim(x0 - kx0 - 5, x0 - kx0 + W + 5); ax.set_ylim(y0 - ky0 + H + 5, y0 - ky0 - 5)
 ax.tick_params(labelsize=6); ax.grid(True, lw=0.2)
 os.makedirs(os.path.dirname(a.out), exist_ok=True)
-fig.tight_layout(); fig.savefig(a.out)
+fig.tight_layout(); fig.savefig(a.out, metadata={"Software": None})   # no matplotlib version/date in the PNG: reproducible bytes
 print("wrote", a.out, "outline %.1f x %.1f mm, %d edges (%d arcs), %d holes"
       % (W, H, len(edges), sum(e[0] == "arc" for e in edges), len(holes)))

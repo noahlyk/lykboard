@@ -73,5 +73,6 @@ a('</g></svg>')
 svg_path = os.path.join(HERE, f'layout-1to1-{paper}.svg')
 open(svg_path, 'w').write('\n'.join(o) + '\n')
 pdf_path = svg_path[:-4] + '.pdf'
-subprocess.run(['rsvg-convert', '-f', 'pdf', '-o', pdf_path, svg_path], check=True)
+# fixed creation date so the committed PDF is reproducible (cairo honours SOURCE_DATE_EPOCH)
+subprocess.run(['rsvg-convert', '-f', 'pdf', '-o', pdf_path, svg_path], check=True, env={**os.environ, 'SOURCE_DATE_EPOCH': '0'})
 print('wrote', svg_path, 'and', pdf_path)

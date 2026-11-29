@@ -122,10 +122,12 @@ def main():
     step = lambda n: os.path.join(HERE, "step", n)       # noqa: E731
     stl = lambda n: os.path.join(HERE, "stl", n)         # noqa: E731
     stepasm.write_assembly(m, step("steno-board-assembly.step"))
+    stepasm.fix_timestamp(step("steno-board-assembly.step"))
     for name, shp in (("pcb", m.pcb), ("plate", m.plate), ("case", m.case), ("case-left", m.case_left),
                       ("case-right", m.case_right)):
         shp.label = name
         export_step(shp, step(name + ".step"))
+        stepasm.fix_timestamp(step(name + ".step"))
     for name, shp in (("case", m.case), ("case-left", m.case_left), ("case-right", m.case_right)):
         export_stl(shp, stl(name + ".stl"), tolerance=0.02, angular_tolerance=0.2)
     print("STEP / STL written (%.1f s)" % (time.time() - t0))
