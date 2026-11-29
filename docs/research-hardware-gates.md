@@ -78,7 +78,7 @@ The same sheet shows (a) 1.20 as the thickness of the board in the section ("@PC
 - N pole faces down ("Magnet N-pole is facing dowm" on the drawing). **[V]**
 - Free position the magnet is high in the housing; at bottom-out it stops about 0.6 mm above the PCB top (scaled from the section) so about 1.8 mm above the sensor package face through a 1.2 mm board. **[D, rough]**
 - PCB-to-magnet gap used by others: **not found** (no teardown, no open-source board for this switch). Gateron's blog says only that results depend on PCB thickness, sensor location, magnet strength and polarity: https://www.gateron.com/blog/detail/hall-sensor-magnetic-keyboard-switches **[R]**
-- Open-source Hall boards found (HE60, LE75HE, Lucca-58HE, ember, kbhe) use other switches, not this one; none gives LP Jade sensor placement. https://github.com/leenknegt-eu/LE75HE and others from the search. **[?]**
+- Several open-source Hall-effect keyboard boards were found; they use other switches, not this one, and none gives LP Jade sensor placement. **[?]**
 
 ---
 
@@ -138,7 +138,7 @@ Notes on the ranking:
 2. **Sensor height.** Semiment SC4702SO SOT23-3L is 1.25 mm max (datasheet p.11, "13. 封装信息"), which is less than the 1.8 mm pegs but is the tallest part allowed in the sensor zone. https://datasheet.lcsc.com/datasheet/pdf/29b37cdf0ca303244ccab417dd7cd02a.pdf **[V]**
 3. **Keep-out against the post.** Sensor rectangle centred 4.30 mm out, about 2.1 mm tall, so its near edge is about 3.25 mm from the centre; the ø5.20 hole edge is at 2.60. Margin about 0.65 mm. **[D]**
 4. **Clipping.** Gateron's bottom-out flux tolerance runs to 75 mT; the SC4702 table in sensor-alternatives.md lists a linear range of about +/-72.5 mT. The repo already flags this. The new fact is that Gateron does not say where 680 Gs is measured, so the real field through 1.2 mm of PCB at the sensor is still unknown.
-5. **Polarity wording.** SC4702 datasheet (p.4 and p.8): the "positive" field is **south pole facing the marked (top) face**; ordering suffix "-N" means "N-pole field sensing", blank means S-pole. The magnet's N pole faces down toward the PCB; a SOT-23 soldered to the underside has its marked face pointing away from the magnet. I did not find a statement of what -N does to the output, so keep the polarity test on a bench sample (already in HANDOFF section 6).
+5. **Polarity wording.** SC4702 datasheet (p.4 and p.8): the "positive" field is **south pole facing the marked (top) face**; ordering suffix "-N" means "N-pole field sensing", blank means S-pole. The magnet's N pole faces down toward the PCB; a SOT-23 soldered to the underside has its marked face pointing away from the magnet. I did not find a statement of what -N does to the output, so keep the polarity test on a bench sample (already in `docs/bringup.md` A5).
 6. **Retail "5 pins" vs drawing.** Drawing shows 2 pegs + 1 post; a footprint built from the retail table would be wrong. **[V/R]**
 7. **Sample variance.** Gateron's spec says a sheet is void after one year without an order and has "slight oil overflow" noted on lubed switches. The drawing is from 2024-08-08; confirm against samples. **[V]**
 8. **Not found:** stray field from neighbouring magnets at 19.29 mm pitch, effect of steel standoffs or screws near sensors, any teardown or forum report on this switch's sensor placement. Treat as untested.

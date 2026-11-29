@@ -10,7 +10,7 @@ Vendor facts below were looked up on **2026-11-28** (URLs per line). "not found"
 
 | Part | Send | Format | Notes |
 |---|---|---|---|
-| PCB | `pcb-gerbers.zip` | Gerber + Excellon (kicad-cli) | Same as `make fab`. The routed 4-layer board is final in the design (0 DRC / 0 unconnected), but the silk label still names an old dirty commit and `cad/fab/` is generated: relabel (`docs/STATUS.md` 2.3), then **regenerate first**. |
+| PCB | `pcb-gerbers.zip` | Gerber + Excellon (kicad-cli) | Same as `make fab`. The routed 4-layer board is final in the design (0 DRC / 0 unconnected), but `cad/fab/` is generated: **regenerate it on a clean tree at the commit you order from** (the silk label must name a real commit; `docs/STATUS.md` 2.3). |
 | PCB assembly (optional) | `pcb-gerbers.zip` + BOM + CPL | CSV | Not ready: see `BOM-CPL-NOTE.md`. All parts are on the bottom side. Owner decision (`docs/STATUS.md` 3): a hand-built first board is recommended. |
 | Plate as FR4 | `plate-fr4-gerbers.zip` | Gerber + Excellon | 2 layers, no copper (pcb/tools/plate.py). |
 | Plate as metal (laser, waterjet) | `plate.dxf` | DXF, mm, 1:1, closed polylines | Layers `OUTLINE`, `WINDOWS` (76), `HOLES` (21 x dia 2.2). 259.370 x 137.364 mm. |
@@ -34,8 +34,8 @@ Format acceptance (looked up):
 
 ## 2. PCB
 
-- Spec to enter: 4 layers, 1.2 mm, size about 254.8 x 132.8 mm (`cad/params.json`), black or any mask (owner's choice), ENIG recommended for the fine-pitch parts. Quantity 5 (usual minimum). Check controlled impedance for the USB pair against the vendor's stackup before ordering: not looked up.
-- Ask the vendor to confirm: board thickness tolerance (JLCPCB: +-10 % at 1.0 mm and above, so 1.08 to 1.32 mm; https://jlcpcb.com/capabilities/Capabilities), NPTH peg holes: request **1.75 to 1.80 mm** (ASSEMBLY.md open question 3: 1.70 for 1.70 +-0.05 pegs is line to line).
+- Spec to enter: 4 layers, 1.2 mm, size about 254.8 x 132.8 mm (`cad/params.json`), black mask (the design and the plate assume it), ENIG for the fine-pitch parts. Quantity 5 (usual minimum). Check controlled impedance for the USB pair against the vendor's stackup before ordering: not looked up.
+- Ask the vendor to confirm: board thickness tolerance (JLCPCB: +-10 % at 1.0 mm and above, so 1.08 to 1.32 mm; https://jlcpcb.com/capabilities/Capabilities), NPTH peg holes: the board has 1.70 mm for 1.70 +-0.05 pegs (line to line, `cad/ASSEMBLY.md` open question 3). Test-fit a sample first (`docs/bringup.md` A3); if it is tight, change the footprint to 1.75 mm in `pcb/tools/generate.py` and regenerate, rather than asking the fab to override the Gerbers.
 - JLCPCB: black mask OK, board thickness 1.2 OK, routing +-0.2 mm (+-0.1 high precision), min NPTH 0.50. PCBWay: black / matte black OK, outline +-0.2 mm, NPTH +-0.05 mm (https://www.pcbway.com/capabilities.html).
 - Price: JLCPCB advertises 2 USD for 5 pcs, but only for 2-layer boards up to 100 x 100 mm. This board is about 255 x 133 mm and 4 layers: **price not found**. Lead time: JLCPCB lists 24 h for 2-layer 5 pcs (100 x 100 max) and 2 to 5 days for 4-layer, **for 1.6 mm boards** (https://jlcpcb.com/help/article/PCB-Fabrication-Services-and-Production-Time); 1.2 mm / this size: not found. Shipping extra, not found.
 - Do not order until the sample checks in `docs/bringup.md` section A pass, `make check` is clean and the USB4105-GF-A-060 sample is measured. Ask the fab whether open vias inside SMD pads need filling (`docs/STATUS.md` 2.2).
@@ -53,7 +53,7 @@ Check first: **the PCB-vendor routing tolerance (+-0.2 mm, +-0.1 mm high precisi
 | E. FR4 CNC (local) | FR4 1.2 mm | not found | | `plate.dxf` | not found | tighter than PCB routing, local only |
 
 Findings that change the choice:
-- **SendCutSend 6061 stock: 1.02 mm and 1.60 mm, no 1.2 mm; anodising offered from 1.60 mm** (black Type II, 5052 and 6061, 0.063 in and up: https://sendcutsend.com/?p=76051). A 1.60 mm plate lengthens the stack by 0.4 mm (upper spacers 1.30 to 0.90, `STANDOFF_HEIGHT`), a CAD/model change. Other vendors' sheet stock at 1.2 mm: not found.
+- **SendCutSend 6061 stock: 1.02 mm and 1.60 mm, no 1.2 mm; anodising offered from 1.60 mm** (black Type II, 5052 and 6061, 0.063 in and up: https://sendcutsend.com/?p=76051). Both are outside the switch's plate spec (1.20 +0.01 / -0.05), so the latches may not hold. A 1.60 mm plate also needs 0.90 mm upper spacers instead of 1.30 (the plate top stays 2.50 above the PCB; `STANDOFF_HEIGHT`), a CAD/model change. Other vendors' sheet stock at 1.2 mm: not found.
 - **Anodise growth (not a vendor figure): about 1/3 to 1/2 of the film thickness grows outward** (https://www.anodizing.org/anodized-aluminum-faq/), so a window loses 2 x that on each axis. A 10 to 25 um Type II film can shrink a 14.00 window by roughly 7 to 25 um, which eats the -0.02 side of the tolerance. Ask for the window size **after** finishing, or cut at 14.02 and say so. Black anodise on a 1.2 mm plate also needs a hanging hole (SendCutSend: at least 0.063 in) and may not be offered at all.
 - Recommended order of trial: A (FR4 plate, cheapest, and the PCB is being ordered anyway) as a fit test with real switches; B or D only if A fails the window fit.
 
@@ -62,7 +62,7 @@ Quote text for B/D (adapt, owner confirms before sending):
 
 ## 3b. Case (2 halves, lap joint, wall 2.0, floor 1.6, 259.37 x 137.36 x 6.95)
 
-Halves: left 150.9 x 137.4 x 6.95, right 116.3 x 130.6 x 6.95 (from the STEP/STL; one solid each; STL has a few micro-slivers (6 and 9 open edges, about 2 um), which slicers weld). The split exists for 180 mm home printer beds; **the vendors below print or cut the whole case**, so ask for the one-piece `cad/stl/case.stl` / `cad/step/case.step` if a vendor's bed allows (MJF/SLS yes; checked below).
+Halves: left 150.9 x 137.4 x 6.95, right 116.3 x 130.6 x 6.95 (from the STEP/STL; one solid each; STL has a few micro-slivers (open edges about 2 um; `export_fab.py` accepts up to 16), which slicers weld). The split exists for 180 mm home printer beds; **the vendors below print or cut the whole case**, so ask for the one-piece `cad/stl/case.stl` / `cad/step/case.step` if a vendor's bed allows (MJF/SLS yes; checked below).
 
 | Option | Max build (looked up) | Tolerance (looked up) | Price / lead | Trade-off |
 |---|---|---|---|---|
@@ -70,13 +70,13 @@ Halves: left 150.9 x 137.4 x 6.95, right 116.3 x 130.6 x 6.95 (from the STEP/STL
 | SLS nylon (JLC3DP) | 350 x 350 x 400 (3201PA-F) | same as MJF | not found | as MJF |
 | SLA resin (JLC3DP) | 780 x 780 x 530 | +-0.2 mm to 100 mm, +-0.3 % above | not found | most accurate; brittle; 2.0 mm walls and the 0.8/1.0 mm lap halves are at risk |
 | FDM (JLC3DP, home) | JLC3DP 580 x 480 x 480; home beds 180 mm | +-0.3 mm / +-0.4 % | not found | cheapest, warp on a 260 mm floor; the 2-half design is for this |
-| CNC aluminium | JLCCNC max 1100 x 600 x 500 | ISO 2768-m default | not found | expensive (7.95 mm cavity, 2.0 mm walls); black anodise growth matters at the 0.3 mm PCB gap |
+| CNC aluminium | JLCCNC max 1100 x 600 x 500 | ISO 2768-m default | not found | expensive (5.35 mm deep cavity, 2.0 mm walls); black anodise growth matters at the 0.3 mm PCB gap |
 | Sheet metal | not designed for it | | | would be a redesign |
 
 Minimum walls (JLC3DP, MJF/SLS): 1.0 mm for 5 x 5 mm up to 2.0 mm for 100 x 100 and 200 x 200 mm areas. **The 2.0 mm walls just pass; the 0.8 mm floor half and 1.0 mm wall half of the lap are below it for large areas.** Ask the vendor to confirm the lap prints.
 
 Quote text (3D print):
-> Enclosure, 2 parts (left, right), PA12 MJF/SLS, black (dyed), STL in mm attached. Walls 2.0 mm, floor 1.6 mm, lap joint with 0.15 mm fit gap, thinnest feature 0.8 mm. Please confirm: dimensional tolerance (+-?) over 150 mm, warp/flatness of the floor, whether the 0.8 mm lap floor is printable, dyed or painted finish (colour, thickness), post-processing (media-blasted), and that the 14 mm USB-C opening (9.95 x 4.31) is open.
+> Enclosure, 2 parts (left, right), PA12 MJF/SLS, black (dyed), STL in mm attached. Walls 2.0 mm, floor 1.6 mm, lap joint with 0.15 mm fit gap, thinnest feature 0.8 mm. Please confirm: dimensional tolerance (+-?) over 150 mm, warp/flatness of the floor, whether the 0.8 mm lap floor is printable, dyed or painted finish (colour, thickness), post-processing (media-blasted), and that the 9.95 x 4.31 mm USB-C opening is open.
 
 ## 3c. Spacers and feet
 
@@ -106,7 +106,7 @@ Quote text (3D print):
 - **Printed case warp and shrink**: a 260 mm floor warps (FDM) and MJF/SLS shrinks about +-0.4 % (+-1 mm on 259 mm); the plate edge is meant to be flush with the case wall and the PCB gap is 0.3 mm. Mitigation: fit print, use MJF/SLS for the final, and be ready to change `CASE_GAP` in `cad/src/model.py`.
 - **Anodise tolerance**: film grows into the windows (about 7 to 25 um per window, from the cited rule, not a vendor figure); the window tolerance is only -0.02. Ask for post-finish size or cut oversize; black anodise is not offered on 1.2 mm stock at SendCutSend.
 - **FR4 plate routing +-0.2 mm** against a 14.00 +0.05/-0.02 window; PCB thickness +-10 % changes the plate height (spacer 1.30 assumes 1.2).
-- **Plate thickness vs stack**: 1.6 mm metal needs 0.9 mm upper spacers.
+- **Plate thickness vs stack**: 1.6 mm metal needs 0.9 mm upper spacers and is outside the switch's 1.20 +0.01 / -0.05 plate spec.
 - **Data oddities**: the STL has a few micro-slivers; the DXF is 76 windows (4 rotated thumb keys); the hole count is 21 everywhere now (`plate.kicad_pcb`, the DXF, the case, the PCB); count the holes on the DXF before cutting metal.
 - **Unverified in this repo**: USB-C height 3.31, bottom-part heights, switch dimensions beyond the spec sheet (cad/README.md "Not verified"); the CAD gap and heights stand on those.
 - Vendors change prices and capacity pages; re-check the page date above before relying on it.
