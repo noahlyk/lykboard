@@ -157,3 +157,25 @@ fn vector_table_check() {
         "misaligned stack"
     );
 }
+
+/// tools/flash.sh refuses images before they reach the bootloader; its limits must be the app region, so an image
+/// can never be accepted that would run into the profile page (sector 7) or the calibration page.
+#[test]
+fn flash_script_limits_are_the_app_region() {
+    let s = util::read(util::firmware_file("tools/flash.sh"));
+    assert!(
+        s.contains(&format!("rv < 0x{:08x}", APP.start)),
+        "reset vector lower bound"
+    );
+    assert!(
+        s.contains(&format!("rv >= 0x{:08x}", APP.end)),
+        "reset vector upper bound"
+    );
+    assert!(
+        s.contains(&format!("size <= {}", APP.size())),
+        "image size limit"
+    );
+    assert!(!s.contains("448 KB") && !s.contains("0x08080000"));
+    // and the app can never overlap the data pages
+    assert!(!APP.overlaps(&PROFILES) && !APP.overlaps(&CALIBRATION));
+}
