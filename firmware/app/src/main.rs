@@ -4,12 +4,12 @@
 //! - `scan_task`: every 125 us, scan all keys (ADC1-3 + DMA, see `scan`), filter, calibrate, run the profile engine
 //!   (rapid trigger per key, SOCD per pair; pending profile switches and live edits are applied at the start of
 //!   the engine call, between scans), update the keyboard state and publish the reports when they change.
-//! - `hid_task`: sends the NKRO (or boot-protocol) keyboard report and the consumer report over USB HS
-//!   (bInterval 1 = 125 us = 8 kHz).
+//! - `hid_task`: sends the NKRO (or boot-protocol) keyboard report over USB HS (bInterval 1 = 125 us = 8 kHz);
+//!   `consumer_task` sends the consumer report on its own interface, so a host that never polls it cannot stall keys.
 //! - `vendor_task`: answers the `calib` host tool (and keymux) on the vendor HID interface: calibration, status, reset,
 //!   profiles and SOCD (RAM only, except `SaveProfile`, which writes the profile page in flash sector 7).
 //! - `usb_task`: runs the USB device, which also carries a DFU runtime interface: `dfu-util -e` (or the Fn+B key)
-//!   reboots into the DFU bootloader.
+//!   reboots into the DFU bootloader. While the bus is suspended a key press requests a remote wakeup.
 //!
 //! Nothing here has run on hardware yet; see firmware/README.md for the hardware gate.
 
@@ -52,9 +52,9 @@ use embassy_futures::select::{Either, select};
 use embassy_stm32::bind_interrupts;
 use embassy_stm32::flash::Flash;
 use embassy_sync::blocking_mutex::Mutex;
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
 use embassy_sync::signal::Signal;
-use embassy_time::{Duration, Ticker, Timer};
+use embassy_time::{Duration, Ticker, Timer, with_timeout};
 use embassy_usb::class::dfu::app_mode::{self, DfuState};
 use embassy_usb::class::dfu::consts::DfuAttributes;
 use embassy_usb::class::hid::{
@@ -62,7 +62,7 @@ use embassy_usb::class::hid::{
     RequestHandler,
 };
 use embassy_usb::control::OutResponse;
-use embassy_usb::{Builder, UsbDevice};
+use embassy_usb::{Builder, Handler, UsbDevice};
 use panic_halt as _;
 use static_cell::StaticCell;
 use steno_board::boot_request::reboot_into_bootloader;
@@ -74,7 +74,7 @@ use steno_common::debug::DebugState;
 use steno_common::filter::Ema;
 use steno_common::hid::{
     CONSUMER_REPORT_DESCRIPTOR, CONSUMER_REPORT_LEN, ConsumerReport, NKRO_REPORT_DESCRIPTOR,
-    NKRO_REPORT_LEN, VENDOR_REPORT_DESCRIPTOR, VENDOR_REPORT_LEN,
+    NKRO_REPORT_LEN, NkroReport, VENDOR_REPORT_DESCRIPTOR, VENDOR_REPORT_LEN,
 };
 use steno_common::keymap::{Keyboard, Reports};
 use steno_common::keytable::{MUX_CHANNELS, NUM_KEYS, NUM_MUX, TABLE_HASH};
@@ -110,9 +110,18 @@ struct Shared {
     debug: DebugState,
 }
 
-static SHARED: Mutex<CriticalSectionRawMutex, RefCell<Option<Shared>>> =
-    Mutex::new(RefCell::new(None));
-static REPORTS: Signal<CriticalSectionRawMutex, Reports> = Signal::new();
+// Every task runs on the one thread-mode executor and no interrupt handler touches these, so thread-mode mutexes
+// are enough: unlike a critical section they never mask interrupts (a scan's worth of engine work under a critical
+// section would hold off the USB interrupt and the scan timer by tens of microseconds). They panic if ever used
+// from an interrupt, which would be a bug.
+static SHARED: Mutex<ThreadModeRawMutex, RefCell<Option<Shared>>> = Mutex::new(RefCell::new(None));
+/// Latest keyboard report (latest wins: a host poll sees the state, not the history).
+static REPORTS: Signal<ThreadModeRawMutex, Reports> = Signal::new();
+/// Latest consumer usage; its own task so a host that never polls that interface cannot block key reports.
+static CONSUMER: Signal<ThreadModeRawMutex, ConsumerReport> = Signal::new();
+/// A key changed while the bus is suspended: ask the host to wake up (remote wakeup).
+static WAKE: Signal<ThreadModeRawMutex, ()> = Signal::new();
+static SUSPENDED: AtomicBool = AtomicBool::new(false);
 static BOOT_PROTOCOL: AtomicBool = AtomicBool::new(false);
 static SCAN_NS: AtomicU32 = AtomicU32::new(0);
 static SCAN_ERRORS: AtomicU32 = AtomicU32::new(0);
@@ -141,6 +150,11 @@ async fn main(spawner: Spawner) {
     let mut cp = cortex_m::Peripherals::take().expect("core peripherals");
     cp.DCB.enable_trace();
     cp.DWT.enable_cycle_counter();
+    // embassy sets the flash wait states for 216 MHz but enables neither cache: without the instruction cache every
+    // instruction fetch from flash (AXIM) pays about 8 cycles. Flash holds code only here (the data pages are read
+    // through the plain bus), so the instruction cache cannot go stale; the data cache stays off for the same
+    // reason in reverse (a page just written must be read back from flash, not from a cached line).
+    cp.SCB.enable_icache();
 
     let mut scanner = scan::Scanner::new(p.ADC1, p.ADC2, p.ADC3, p.DMA2);
     let mut store = store::Store::new(Flash::new_blocking(p.FLASH));
@@ -199,6 +213,8 @@ async fn main(spawner: Spawner) {
     config.product = Some(usb_ids::PRODUCT_APP);
     config.serial_number = Some(VERSION);
     config.max_power = 500;
+    // Remote wakeup: a key press wakes a suspended host (see `usb_task`).
+    config.supports_remote_wakeup = true;
     config.device_class = 0;
     config.device_sub_class = 0;
     config.device_protocol = 0;
@@ -271,10 +287,14 @@ async fn main(spawner: Spawner) {
         |_| {},
     );
 
+    static USB_EVENTS: StaticCell<UsbEvents> = StaticCell::new();
+    builder.handler(USB_EVENTS.init(UsbEvents));
+
     let usb = builder.build();
 
     spawner.spawn(usb_task(usb).unwrap());
-    spawner.spawn(hid_task(kb, consumer).unwrap());
+    spawner.spawn(hid_task(kb).unwrap());
+    spawner.spawn(consumer_task(consumer).unwrap());
     spawner.spawn(vendor_task(vendor, store).unwrap());
     spawner.spawn(scan_task(scanner).unwrap());
 }
@@ -310,26 +330,56 @@ impl RequestHandler for KeyboardRequests {
     }
 }
 
+/// Bus events the keyboard cares about.
+struct UsbEvents;
+
+impl Handler for UsbEvents {
+    /// HID 1.11 section 7.2.6: after a bus reset the device is back in the report protocol. Without this a host
+    /// that switched to the boot protocol (a BIOS) and then reset the bus (an OS taking over) would keep getting
+    /// 8-byte boot reports where it expects the 29-byte NKRO report.
+    fn reset(&mut self) {
+        BOOT_PROTOCOL.store(false, Ordering::Relaxed);
+    }
+
+    fn suspended(&mut self, suspended: bool) {
+        SUSPENDED.store(suspended, Ordering::Relaxed);
+    }
+}
+
+/// Runs the USB device; while the bus is suspended, a key press asks the host to wake up (if it enabled remote
+/// wakeup).
 #[embassy_executor::task]
 async fn usb_task(mut usb: UsbDevice<'static, UsbDriver>) -> ! {
-    usb.run().await
+    loop {
+        usb.run_until_suspend().await;
+        WAKE.reset();
+        loop {
+            match select(usb.wait_resume(), WAKE.wait()).await {
+                Either::First(()) => break,
+                Either::Second(()) => {
+                    if usb.remote_wakeup().await.is_ok() {
+                        break;
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[embassy_executor::task]
-async fn hid_task(
-    mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>,
-    mut consumer: HidWriter<'static, UsbDriver, CONSUMER_REPORT_LEN>,
-) -> ! {
-    let mut last_consumer = ConsumerReport::default();
+async fn hid_task(mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>) -> ! {
     loop {
         kb.ready().await;
         let r = REPORTS.wait().await;
         if r.bootloader {
-            // Let the host see every key released before the device disappears.
-            let empty = Reports::default();
-            let _ = kb.write(&empty.keyboard.0).await;
-            let _ = consumer.write(&empty.consumer.0).await;
-            Timer::after_millis(20).await;
+            // Let the host see every key released before the device disappears, but never wait for a host that
+            // is not polling (suspended, or a BIOS that stopped reading): the reboot must happen.
+            let _ = with_timeout(
+                Duration::from_millis(20),
+                kb.write(&NkroReport::default().0),
+            )
+            .await;
+            Timer::after_millis(5).await;
             reboot_into_bootloader();
         }
         let _ = if BOOT_PROTOCOL.load(Ordering::Relaxed) {
@@ -345,10 +395,17 @@ async fn hid_task(
             );
             with_shared(|s| s.debug.on_report_sent(seq, end, sent));
         }
-        if r.consumer != last_consumer {
-            let _ = consumer.write(&r.consumer.0).await;
-            last_consumer = r.consumer;
-        }
+    }
+}
+
+/// Consumer control reports. Separate from the keyboard task: if the host does not poll this interface (BIOS, a
+/// driver that did not bind it) the write never completes, and that must not hold up key reports.
+#[embassy_executor::task]
+async fn consumer_task(mut consumer: HidWriter<'static, UsbDriver, CONSUMER_REPORT_LEN>) -> ! {
+    loop {
+        consumer.ready().await;
+        let c = CONSUMER.wait().await;
+        let _ = consumer.write(&c.0).await;
     }
 }
 
@@ -416,7 +473,10 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
         } else {
             kb.reports()
         };
-        if r != last {
+        if r.consumer != last.consumer {
+            CONSUMER.signal(r.consumer);
+        }
+        if r.keyboard != last.keyboard || r.bootloader != last.bootloader {
             if let Some((seq, end)) = dbg_scan {
                 if REPORTS.signaled() {
                     with_shared(|s| s.debug.on_report_overwritten());
@@ -425,8 +485,11 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
                 REPORT_END.store(end, Ordering::Relaxed);
             }
             REPORTS.signal(r);
-            last = r;
         }
+        if r != last && SUSPENDED.load(Ordering::Relaxed) {
+            WAKE.signal(());
+        }
+        last = r;
     }
 }
 
