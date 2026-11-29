@@ -14,11 +14,7 @@ from build123d import Face, Plane, Vector             # noqa: E402
 
 import model as M                                     # noqa: E402
 
-RENDER_COLORS = {"pcb": (0.10, 0.17, 0.13), "plate": (0.13, 0.13, 0.15), "case": (0.40, 0.40, 0.42),
-                 "switch": (0.36, 0.70, 0.52), "stem": (0.20, 0.55, 0.38), "cap": (0.30, 0.30, 0.32), "standoff": (0.85, 0.72, 0.35),
-                 "screw_top": (0.78, 0.78, 0.82), "screw_bottom": (0.78, 0.78, 0.82), "part": (0.62, 0.55, 0.42),
-                 "usb": (0.85, 0.85, 0.88), "foot": (0.45, 0.25, 0.22), "spacer": (0.80, 0.70, 0.30), "tape": (0.95, 0.90, 0.20), "case_left": (0.40, 0.40, 0.42),
-                 "case_right": (0.52, 0.52, 0.55)}
+RENDER_COLORS = {"case_left": (0.40, 0.40, 0.44), "case_right": (0.52, 0.52, 0.55)}   # only the two halves of the split-case view; everything else uses the model colours
 MAX_EDGE = 6.0           # mm: big triangles are split so the painter's sort works on large flat faces
 
 
@@ -61,7 +57,7 @@ def scene(model, groups=None, offsets=None, extra=None):
         if groups and p["group"] not in groups:
             continue
         v, f = mesh(p["shape"])
-        col = RENDER_COLORS.get(p["group"], p["color"])
+        col = p["color"]
         dz = offsets.get(p["group"], 0.0)
         for loc in (p["locs"] or [None]):
             vv = v if loc is None else v @ _trsf(loc)[:, :3].T + _trsf(loc)[:, 3]

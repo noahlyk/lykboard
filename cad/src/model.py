@@ -151,11 +151,28 @@ HERE = os.path.dirname(SRC)                      # cad/ (params.json, step/, stl
 ROOT = os.path.dirname(HERE)
 OUT = os.path.join(HERE, "out")
 
-COLORS = {"pcb": (0.08, 0.10, 0.09), "plate": (0.12, 0.12, 0.13), "case": (0.22, 0.22, 0.23),
-          "switch": (0.30, 0.62, 0.45), "stem": (0.30, 0.62, 0.45), "cap": (0.16, 0.16, 0.17),
-          "standoff": (0.78, 0.68, 0.36), "screw": (0.70, 0.70, 0.72), "part": (0.55, 0.50, 0.42),
-          "usb": (0.80, 0.80, 0.82), "foot": (0.35, 0.30, 0.30), "spacer": (0.70, 0.62, 0.32),
-          "tape": (0.85, 0.85, 0.30), "usb_tail": (0.80, 0.75, 0.40)}
+# loosely the real parts (matte black everything, jade-green stems, brass standoffs, white nylon spacers ...)
+COLORS = {"pcb": (0.04, 0.04, 0.045), "plate": (0.15, 0.15, 0.16), "case": (0.22, 0.22, 0.23),
+          "switch": (0.19, 0.19, 0.20), "stem": (0.25, 0.68, 0.45), "cap": (0.10, 0.10, 0.11),
+          "standoff": (0.80, 0.62, 0.25), "screw": (0.72, 0.72, 0.75), "part": (0.55, 0.50, 0.42),
+          "usb": (0.78, 0.78, 0.80), "foot": (0.06, 0.06, 0.06), "spacer": (0.90, 0.90, 0.86),
+          "tape": (0.85, 0.55, 0.12), "usb_tail": (0.80, 0.80, 0.78)}
+
+
+def part_color(fp):
+    """colour of an underside component from its footprint name"""
+    f = fp.upper()
+    if f.startswith("C_"):
+        return (0.62, 0.47, 0.28)                       # MLCC: tan
+    if f.startswith(("R_", "D_", "SOT", "SOIC", "LQFP")):
+        return (0.08, 0.08, 0.09)                       # resistors, diodes, ICs: black
+    if f.startswith("CRYSTAL"):
+        return (0.75, 0.75, 0.78)                       # metal can
+    if f.startswith("FUSE"):
+        return (0.80, 0.72, 0.50)                       # PTC: beige
+    if f.startswith("L_"):
+        return (0.30, 0.30, 0.32)                       # ferrite
+    return (0.85, 0.70, 0.30)                           # test points, pad pairs: gold
 
 
 def part_height(fp):
@@ -388,7 +405,7 @@ class Model:
                 else:                                   # test pads without a courtyard: 1.2 mm square
                     shape = Face(_poly_wire([(-0.6, -0.6), (0.6, -0.6), (0.6, 0.6), (-0.6, 0.6)]))
                 protos[key] = dict(name="part " + key, group="part", shape=extrude(shape, amount=h, dir=(0, 0, -1)),
-                                   locs=[], refs=[], color=COLORS["part"], height=h, fp=p["fp"])
+                                   locs=[], refs=[], color=part_color(p["fp"]), height=h, fp=p["fp"])
                 self.parts.append(protos[key])
             protos[key]["locs"].append(Location((X, Y, L["pcb_bot"])))
             protos[key]["refs"].append(p["ref"])
