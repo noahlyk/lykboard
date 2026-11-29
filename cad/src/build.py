@@ -11,9 +11,10 @@ Run cad/check.py afterwards (make cad does both).
 """
 import json, os, shutil, subprocess, sys, time
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(SRC)                      # cad/ (params.json, step/, stl/, renders/, out/)
 ROOT = os.path.dirname(HERE)
-sys.path.insert(0, HERE)
+sys.path.insert(0, SRC)
 OUT = os.path.join(HERE, "out")
 PCB_KICAD = os.path.join(ROOT, "pcb", "kicad")
 KICAD = os.path.join(OUT, "pcb-snapshot")          # private copy: pcb/kicad is regenerated now and then, and pcbnew writes lock files
@@ -45,7 +46,7 @@ def snapshot():
 def extract():
     os.makedirs(OUT, exist_ok=True)
     snapshot()
-    print(run([SYS_PY, os.path.join(HERE, "extract.py"), os.path.join(OUT, "board.json")]).strip())
+    print(run([SYS_PY, os.path.join(SRC, "extract.py"), os.path.join(OUT, "board.json")]).strip())
     for key, f in (("pcb", "steno.kicad_pcb"), ("plate", "plate.kicad_pcb")):
         run(["kicad-cli", "pcb", "export", "step", "--board-only", "-f", "-o",
              os.path.join(OUT, "kicad-%s.step" % key), os.path.join(KICAD, f)])

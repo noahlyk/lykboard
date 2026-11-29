@@ -1,6 +1,6 @@
 # Assembly: stack-up, parameters, open questions
 
-Everything below is produced by `make cad` (`build.py` then `check.py`) from `pcb/kicad` and the parameter block at the top of `model.py`. When the final PCB lands, rerun `make cad`. Nothing else should need editing unless a check fails or WARNs. Report: `cad/out/check-report.txt`. Coordinates: mm, Z 0 = PCB top face, Y towards the back (USB-C side).
+Everything below is produced by `make cad` (`src/build.py` then `src/check.py`) from `pcb/kicad` and the parameter block at the top of `src/model.py`. When the final PCB lands, rerun `make cad`. Nothing else should need editing unless a check fails or WARNs. Report: `cad/out/check-report.txt`. Coordinates: mm, Z 0 = PCB top face, Y towards the back (USB-C side).
 
 ## Stack-up (Z levels, mm)
 
@@ -41,7 +41,7 @@ Overall height 20.05 mm without feet, 22.05 with them. Case 259.37 x 137.36 x 7.
 
 `no part overlaps` intersects every pair of the 700 solids whose bounding boxes overlap. The only intended overlap is the screw thread in the standoff bore.
 
-## Parameters (top of `model.py`; `params.json` is generated)
+## Parameters (top of `src/model.py`; `params.json` is generated)
 
 | Parameter | Value | Note |
 |---|---|---|

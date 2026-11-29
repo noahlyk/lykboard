@@ -146,7 +146,8 @@ FOOT_H = 2.0                      # UNVERIFIED height (must clear the bottom scr
 FOOT_MIN_EDGE = 3.0               # foot stays this far inside the outer outline
 # =====================================================================================
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(SRC)                      # cad/ (params.json, step/, stl/, renders/, out/)
 ROOT = os.path.dirname(HERE)
 OUT = os.path.join(HERE, "out")
 

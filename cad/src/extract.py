@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read the real board and plate geometry out of the KiCad files (system python3 with pcbnew).
 
-    python3 cad/extract.py OUT.json
+    python3 cad/src/extract.py OUT.json
 
 Writes everything the CAD needs in KiCad board millimetres (x right, y down): edge outlines,
 holes, switch footprints, the USB-C connector, and every bottom-side footprint's courtyard polygon.
@@ -10,7 +10,8 @@ build.py converts to CAD coordinates.  Read-only on pcb/: nothing is written the
 import json, math, os, sys
 import pcbnew
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(SRC)                      # cad/ (params.json, step/, stl/, renders/, out/)
 ROOT = os.path.dirname(HERE)
 KICAD = os.environ.get("STENO_KICAD_DIR", os.path.join(ROOT, "pcb", "kicad"))      # a scratch copy while pcb/ is regenerated
 mm = pcbnew.ToMM

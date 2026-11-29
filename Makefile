@@ -9,7 +9,7 @@ help:
 	@echo "make fab      write Gerbers and drill files to pcb/fab/ (not committed)"
 	@echo "make print    1:1 layout print PDF (layout/print/)"
 	@echo "make outline  outline drawing pcb/kicad/renders/outline.png"
-	@echo "make cad      3D CAD of the whole keyboard + case: cad/step, cad/stl, cad/renders, then cad/check.py (venv: cad/README.md)"
+	@echo "make cad      3D CAD of the whole keyboard + case: cad/step, cad/stl, cad/renders, then cad/src/check.py (venv: cad/README.md)"
 
 layout:
 	node pcb/tools/export-layout.js
@@ -37,8 +37,8 @@ outline:
 
 CAD_PY ?= $(HOME)/.cache/steno-cad-venv/bin/python
 cad:
-	nice -n 10 $(CAD_PY) cad/build.py
-	nice -n 10 $(CAD_PY) cad/check.py
+	nice -n 10 $(CAD_PY) cad/src/build.py
+	nice -n 10 $(CAD_PY) cad/src/check.py
 
 clean:
 	rm -rf pcb/fab pcb/tools/__pycache__

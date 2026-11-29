@@ -1,6 +1,19 @@
 # cad: 3D model of the whole keyboard and a printable case
 
-Script-driven, reproducible from the KiCad files. PCB and plate geometry come from `pcb/kicad/*.kicad_pcb` and the case outline from `pcb/kicad/plate-outline.json`; everything else is built from the parameter block at the top of `model.py`. The same numbers are written to `params.json` for the later native SolidCraft rebuild.
+Script-driven, reproducible from the KiCad files. PCB and plate geometry come from `pcb/kicad/*.kicad_pcb` and the case outline from `pcb/kicad/plate-outline.json`; everything else is built from the parameter block at the top of `src/model.py`. The same numbers are written to `params.json` for the later native SolidCraft rebuild.
+
+## Folder layout
+
+```
+cad/
+  README.md  ASSEMBLY.md   this file; stack-up table, parameters, open questions
+  params.json              generated parameters (read by other tools)
+  src/                     the scripts (model, extract, build, check, render, stepasm)
+  step/                    STEP: steno-board-assembly.step (everything), case, plate, pcb
+  stl/                     meshes for printing / quick viewing
+  renders/                 PNG views and sections
+  out/                     scratch from the last build (git-ignored)
+```
 
 ## Run
 
@@ -12,18 +25,18 @@ VIRTUAL_ENV=~/.cache/steno-cad-venv uv pip install -r cad/requirements.txt
 make cad          # = build.py (about 45 s) then check.py (about 70 s); exit 1 on a failed check
 ```
 
-`build.py` also needs the system `python3` with KiCad's `pcbnew` (set `KICAD_PYTHON` to use another one) and `kicad-cli`. It only reads `pcb/`: it first copies what it needs (boards, footprints, outline json, layout.json) into `cad/out/pcb-snapshot/`, works on the copy and deletes it, so a regeneration of `pcb/kicad` during a run cannot mix two states and `pcb/` gets no lock files.
+`src/build.py` also needs the system `python3` with KiCad's `pcbnew` (set `KICAD_PYTHON` to use another one) and `kicad-cli`. It only reads `pcb/`: it first copies what it needs (boards, footprints, outline json, layout.json) into `cad/out/pcb-snapshot/`, works on the copy and deletes it, so a regeneration of `pcb/kicad` during a run cannot mix two states and `pcb/` gets no lock files.
 
 ## Files
 
 | Path | What |
 |---|---|
-| `model.py` | **parameters** (top of the file) and every part |
-| `extract.py` | reads outline, holes, switch footprints, USB-C, bottom-part courtyards and `plate-outline.json` |
-| `build.py` | one command: snapshot, extract, `kicad-cli pcb export step`, build, write STEP / STL / PNG / `params.json` |
-| `check.py` | geometry checks (below); report also in `out/check-report.txt` |
+| `src/model.py` | **parameters** (top of the file) and every part |
+| `src/extract.py` | reads outline, holes, switch footprints, USB-C, bottom-part courtyards and `plate-outline.json` |
+| `src/build.py` | one command: snapshot, extract, `kicad-cli pcb export step`, build, write STEP / STL / PNG / `params.json` |
+| `src/check.py` | geometry checks (below); report also in `out/check-report.txt` |
 | `params.json` | shared parameters (wall, gap, floor, standoffs, tallest bottom part, screws, tape, USB, Z levels), generated |
-| `render.py`, `stepasm.py` | matplotlib renderer (no OpenGL), STEP assembly writer with instancing |
+| `src/render.py`, `src/stepasm.py` | matplotlib renderer (no OpenGL), STEP assembly writer with instancing |
 | `step/steno-board-assembly.step` | everything, named and coloured, switches / caps / screws as instances |
 | `step/pcb.step`, `step/plate.step` | boards at full 1.2 mm thickness (kicad-cli exports only the dielectric, so the body face is re-extruded) |
 | `step/case.step`, `stl/case.stl` | one-piece tray |
@@ -47,7 +60,7 @@ The **plate is the top surface**; the case is a tray (floor + walls). The plate 
 
 ## Switch: Gateron LP Magnetic Jade (spec sheet KS-33CF10B030NW-D272 v2, 2024-08-08)
 
-Dimensions marked [SPEC] in `model.py` come from that drawing (page 7, via `docs/research-hardware-gates.md`): top housing 14.60, lower body 14.00 -0.05 (modelled 13.95) in a 14.00 plate window, housing 3.35 above the shoulder, shoulder to case bottom 2.50, pegs dia 1.70 at +-5.075 and 3.00 long, post dia 5.00 ending 6.20 below the shoulder, stem cross 4.00 x 1.10 / 1.28, travel 3.5. Still UNVERIFIED: corner radii, the stem well, stem insert, cap numbers, and the stem height above the housing (3.6, scaled off the drawing, +-0.2).
+Dimensions marked [SPEC] in `src/model.py` come from that drawing (page 7, via `docs/research-hardware-gates.md`): top housing 14.60, lower body 14.00 -0.05 (modelled 13.95) in a 14.00 plate window, housing 3.35 above the shoulder, shoulder to case bottom 2.50, pegs dia 1.70 at +-5.075 and 3.00 long, post dia 5.00 ending 6.20 below the shoulder, stem cross 4.00 x 1.10 / 1.28, travel 3.5. Still UNVERIFIED: corner radii, the stem well, stem insert, cap numbers, and the stem height above the housing (3.6, scaled off the drawing, +-0.2).
 
 **Orientation.** The Hall sensor sits 4.30 from the switch centre on the logo side. 71 switches are mounted turned 180 deg (sensor toward the back of the key), and R1C7 and T1-T4 are not. The KiCad switch footprint is symmetric and not turned, so the CAD reads each key's turn from where its sensor U<n> sits and rotates the switch instance. `SW_TURN_EXCEPT` is the expected list, and check.py fails on any mismatch.
 
@@ -71,7 +84,7 @@ Dimensions marked [SPEC] in `model.py` come from that drawing (page 7, via `docs
 
 Overall 22.05 mm with feet, 20.05 without.
 
-## Checks (`check.py`)
+## Checks (`src/check.py`)
 
 Stack-up table, parameter list, part-by-part sources and open questions: **`ASSEMBLY.md`**.
 

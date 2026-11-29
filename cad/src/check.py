@@ -7,8 +7,9 @@ Writes the report to cad/out/check-report.txt as well.
 """
 import itertools, json, math, os, sys, time
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
+SRC = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(SRC)                      # cad/ (params.json, step/, stl/, renders/, out/)
+sys.path.insert(0, SRC)
 import model as M                                    # noqa: E402
 from build123d import Align, Box, Face, GeomType, Location, Vector, extrude   # noqa: E402
 from OCP.BRepAdaptor import BRepAdaptor_Surface                # noqa: E402
