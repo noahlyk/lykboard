@@ -113,7 +113,7 @@ One ready-to-import CSV per shop is in `docs/order/` (`lcsc.csv`, `mouser.csv`, 
 | The switch on the maker's site | https://www.gateron.com/products/gateron-low-profile-magnetic-jade-switch |
 | Keycaps, design cap: SP Keyboards F15 flat (18.29 mm, thin) | https://spkeyboards.com/products/f15-profile-flat-keycaps |
 | Keycaps, alternative: SP Keyboards F10 flat (taller, 8.4 mm) | https://spkeyboards.com/products/f10-profile-flat-keycaps |
-| Keycaps, cheap placeholder: Max Gaming blank black set | https://us.maxgaming.com/us/-83/blank-keycap-set-black |
+| Keycaps, free: caps from your own old boards, only if 76 match: Cherry MX cross stem, 1u, base 18.29 mm or less, skirt that clears the switch housing, one uniform profile | none |
 | Keycaps, cheapest: print your own (the flat cap model is part of the CAD; ask for the STL) | `cad/` |
 | USB High-Speed test board STM32F723E-DISCO | https://estore.st.com |
 | Fasteners, standoffs, spacers, feet | no verified source: see `docs/order/hardware.csv` |

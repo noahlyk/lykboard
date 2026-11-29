@@ -55,5 +55,5 @@ reasoning that led to a wider pitch.
 - User wants the thinnest flat cap (vertical height as small as possible) and a uniform gap everywhere. Design cap:
   **SP Keyboards F5**, 0.720 in (18.29 mm) square, just over 0.150 in (3.8 mm) tall (https://spkeyboards.com/products/f15-profile-flat-keycaps).
   Gap 1.0 mm in both directions, so pitch **19.29 mm** (layout.html: PC = PR = 19.29, CAP = 18.29). F10 (18.16 mm, 8.4 mm tall) also fits
-  (gap 1.13 mm). A cheap generic blank MX set (about $12-15, any 104-key blank PBT set) is the placeholder until F5.
+  (gap 1.13 mm). A small blank set is NOT a placeholder (owner, 2026-11-29: an 83-key blank set has too few 1u caps and mixed sizes). Cheap routes that can work: 3D-printed flat caps, or 76 matching caps reused from old boards (Cherry MX stem, 1u, base 18.29 mm or less, skirt clears the switch housing, one uniform profile) until the F5 / F15 caps arrive.
 - Open: F5 price and black blank availability; F5's stem is flush with the skirt, so check the cap does not hit the Jade housing before bottom-out.

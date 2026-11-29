@@ -93,7 +93,7 @@ LCSC shipping: not found (quote it at checkout). Mixing LCSC with Mouser/DigiKey
 | Item | Qty | Unit | Line | Source | Alternative | Stock / notes |
 |---|---|---|---|---|---|---|
 | SP Keyboards F5 flat blank keycap, 1u (about 18.29 mm square, just over 3.8 mm tall, MX stem) | 76 (80 recommended) | $1.50 | $114.00 (76) | https://spkeyboards.com/products/f15-profile-flat-keycaps (SNAPSHOT: "$1.50, in stock"; direct fetches returned HTTP 429, so colour (black blank) and the stem fit were not confirmed) | F10 flat caps (18.16 mm, 8.4 mm tall), about $1.25 to $2.00 each (from an earlier check, not re-verified): https://spkeyboards.com/products/f10-profile-flat-keycaps | Order 5 first. Volume discount: not found. |
-| Cheap placeholder: blank black MX-stem PBT set | 1 set | $24.99 | $24.99 | MaxCustom Blank Keycap set, black, https://us.maxgaming.com/us/-83/blank-keycap-set-black (SNAPSHOT) | blank white 68-key set $13.71 at Walmart (SNAPSHOT, not black, https://www.walmart.com/ip/3241204042 is one of the listings that came back, not confirmed to be that item) | Check that the set has at least 76 1u keys of the same row. Sculpted and 8 to 11 mm tall: only a placeholder. |
+| Cheap placeholder: NOT a small blank set (too few 1u caps, mixed sizes; owner 2026-11-29). Use 76 matching reused caps (MX stem, 1u, base 18.29 mm or less) or 3D-printed flat caps | 1 | not priced | not priced | no source | | `docs/keycaps.md` |
 
 ## 7. Case
 

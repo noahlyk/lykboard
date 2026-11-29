@@ -79,7 +79,6 @@ write("mouser.csv", MPN_HDR[:3], [r[:3] for r in MPN_ROWS])             # 3 colu
 write("digikey.csv", MPN_HDR[:3], [r[:3] for r in MPN_ROWS])
 write("maxgaming.csv", HDR, [
     ["Gateron Low Profile Magnetic Jade (30 gf)", 80, "76 keys + 4 spare; buy 10 to 20 first to measure (minimum 10)", "https://us.maxgaming.com/us/switches/jade-low-profile-switch"],
-    ["Blank keycap set, black, MX stem (cheap placeholder)", 1, "optional: placeholder caps while waiting for the F15 flat caps", "https://us.maxgaming.com/us/-83/blank-keycap-set-black"],
 ])
 write("spkeyboards.csv", HDR, [
     ["F15 profile flat keycaps, blank, 1u", 80, "76 keys + 4 spare; buy 5 to 10 first to check the fit", "https://spkeyboards.com/products/f15-profile-flat-keycaps"],
