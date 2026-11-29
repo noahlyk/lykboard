@@ -75,8 +75,8 @@ MPN_ROWS = [
     ["SN74LV4051ADR", 12, "U201-U210 mux", "8:1 analog mux, SOIC-16; 0 stock at LCSC on 2026-11-28", "%s"],
     ["USB4105-GF-A-060", 3, "J1 USB-C", "GCT USB-C receptacle; 0 stock at LCSC on 2026-11-28", "%s"],
 ]
-write("mouser.csv", MPN_HDR, [r[:4] + ["https://www.mouser.com/c/?q=" + r[0]] for r in MPN_ROWS])
-write("digikey.csv", MPN_HDR, [r[:4] + ["https://www.digikey.com/en/products/result?keywords=" + r[0]] for r in MPN_ROWS])
+write("mouser.csv", MPN_HDR[:3], [r[:3] for r in MPN_ROWS])             # 3 columns only: nothing extra to map in the importer
+write("digikey.csv", MPN_HDR[:3], [r[:3] for r in MPN_ROWS])
 write("maxgaming.csv", HDR, [
     ["Gateron Low Profile Magnetic Jade (30 gf)", 80, "76 keys + 4 spare; buy 10 to 20 first to measure (minimum 10)", "https://us.maxgaming.com/us/switches/jade-low-profile-switch"],
     ["Blank keycap set, black, MX stem (cheap placeholder)", 1, "optional: placeholder caps while waiting for the F15 flat caps", "https://us.maxgaming.com/us/-83/blank-keycap-set-black"],

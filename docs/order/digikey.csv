@@ -1,4 +1,4 @@
-Manufacturer Part Number,Quantity,Customer Part Number,Description,Link
-STM32F723VET6,2,U300 MCU,"STM32F723VET6 MCU, LQFP-100",https://www.digikey.com/en/products/result?keywords=STM32F723VET6
-SN74LV4051ADR,12,U201-U210 mux,"8:1 analog mux, SOIC-16; 0 stock at LCSC on 2026-11-28",https://www.digikey.com/en/products/result?keywords=SN74LV4051ADR
-USB4105-GF-A-060,3,J1 USB-C,GCT USB-C receptacle; 0 stock at LCSC on 2026-11-28,https://www.digikey.com/en/products/result?keywords=USB4105-GF-A-060
+Manufacturer Part Number,Quantity,Customer Part Number
+STM32F723VET6,2,U300 MCU
+SN74LV4051ADR,12,U201-U210 mux
+USB4105-GF-A-060,3,J1 USB-C
