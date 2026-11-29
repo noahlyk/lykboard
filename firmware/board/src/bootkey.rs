@@ -14,6 +14,11 @@ use steno_common::keytable::{AdcInput, BOOT_KEY, KEY_SLOTS, MUX_INPUTS};
 /// Core clock out of reset (HSI).
 const RESET_CPU_HZ: u32 = 16_000_000;
 const SAMPLES: u32 = 16;
+/// Wait between enabling the ADC and the first sample. The key's output sits behind 2.2 k and 22 nF to ground
+/// (time constant 48 us) and starts from 0 V at power-up; the first conversions would otherwise read the charging
+/// capacitor, which looks like a deep key press and sends every cold boot into the bootloader. 500 us is ten time
+/// constants; the 16 samples then take about 1 ms more (480 cycles at 8 MHz each).
+const SETTLE_US: u32 = 500;
 
 pub(crate) fn gpio(port: u8) -> pac::gpio::Gpio {
     match port {
@@ -71,7 +76,7 @@ pub fn read_raw() -> u16 {
     a.sqr1().modify(|w| w.set_l(0));
     a.sqr3().modify(|w| w.set_sq(0, inp.channel));
     a.cr2().modify(|w| w.set_adon(true));
-    crate::delay_us(10, RESET_CPU_HZ); // tSTAB is at most a few us
+    crate::delay_us(SETTLE_US, RESET_CPU_HZ); // covers tSTAB (a few us) and the key's RC (see SETTLE_US)
 
     let mut sum = 0u32;
     for _ in 0..SAMPLES {
