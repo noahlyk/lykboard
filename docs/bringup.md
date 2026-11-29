@@ -1,40 +1,52 @@
-# Bring-up and validation plan (what to do when parts arrive)
+# Bring-up and validation plan
 
-Nothing here has been done yet. Each step has a pass criterion; stop and report at the first failure.
-Order matters: the cheap checks come before anything is soldered onto the real board.
+Nothing here has been done yet: no part is ordered and the firmware has never run on hardware. Each step has a pass criterion. Stop and write down the result at the first failure. Order matters: the cheap checks come before money is spent, and before anything is soldered onto the real board.
 
-## A. Before ordering the PCB (samples + discovery board; see docs/shopping-list.md)
-1. **Measure the Jade switch** with calipers: housing size, plate cutout size, height from the foot to the plate seat, peg/pin
-   positions and diameters, stem shape, magnet position. Put the numbers in `cad/model.py` (`SW_BELOW_PLATE_TOP` etc.) and
-   run `make cad`; fix the footprint in `pcb/tools/generate.py` (placeholder today) and the 14 mm plate cutout if needed.
-2. **Cap fit:** press an F5 cap on the Jade stem. Pass: seats firmly; cap skirt does not hit the housing at full travel;
-   measured cap width is 18.29 mm or less (gap 1.0 mm at 19.29 mm pitch).
-3. **Sensor range:** SC4702SO (and AH49HSC) under a Jade magnet through 1.2 mm of FR4 (a scrap board or a 1.2 mm spacer), read
-   the output with a multimeter or the discovery board's ADC across the full travel. Pass: output swings at least 200 ADC
-   counts (12-bit) peak to peak, and never clips at bottom-out (SC4702 range is about +/-72.5 mT vs about 68 mT magnet).
-   If it clips, use the AH49HSC or change the sensor offset.
-4. **Sensor filter:** 2.2 k + 22 nF per key with the SC4702's load limit (470 pF on the pin; the pin sees about 2 pF
-   before the 2.2 k). Scope it. Pass: no ringing or oscillation, step settles in well under 10 us.
-5. **USB High-Speed on the STM32F723E-DISCO** with `firmware/` board crate: enumerates at 480 Mbit/s (`lsusb -t` shows
-   480M), 8 kHz HID polling (`evtest`/`usbmon` timestamps 125 us apart). If this fails, reopen the MCU choice before
-   ordering boards.
-6. **ADC scan time** on the DISCO: toggle a pin around one full scan. Pass: under 125 us for all 10 mux outputs (calculated 64 us).
+Test points and pads on the board (from `pcb/kicad/netlist.md`; confirm on the silk, `pcb/kicad/assembly-bottom.pdf`): TP1 VBUS, TP2 +3V3 (VDD), TP3 +3V3A (VDDA and the sensor supply), TP4/TP5/TP12 GND, TP6/TP7/TP8 mux selects S0/S1/S2, TP9 and TP10 mux 0 and mux 9 outputs, TP11 scan strobe (high during a scan), TP13/TP14 UART RX/TX. J2 is the 1x5 SWD pad row (`3V3 DIO CLK RST GND`, not fitted). PP1 is the BOOT0 pad pair, PP2 the NRST pad pair.
+
+## A. Before ordering the PCB (samples and the discovery board; parts in `docs/shopping-list.md`)
+
+1. **Measure the Jade switch** with calipers (spec sheet KS-33CF10B030NW-D272 numbers are in `docs/research-hardware-gates.md`). Measure: housing size, lower body (14.00 expected), shoulder to case bottom (2.50), peg diameter (1.70) and length (3.00), post diameter (5.00) and length below the case, stem top above the housing (about 3.6, scaled off a drawing), and which side of the switch the magnet and the sensor sit. Pass: all within the drawing tolerance. If one differs, update `cad/src/model.py`, the switch footprint in `pcb/tools/generate.py`, and rerun `make cad` and `make check`.
+2. **Standoff spacer height: 1.30 vs the other reading.** The CAD assumes the case bottom of the switch rests on the PCB top and the plate sits 2.50 above it (shoulder), so the plate underside is 2.50 - 1.20 = **1.30** above the PCB (`STANDOFF_HEIGHT`). The other reading of the same drawing takes the 1.20 as the latch-to-shoulder distance of the plate and says nothing about the PCB top. Test: put a switch in a 1.2 mm scrap board (a spare PCB or a 1.2 mm sheet) and a 1.2 mm plate window. Measure from the scrap board top to the plate top with the switch clipped in. Pass: 2.50 mm +/-0.1 and the switch case bottom touches the board. If it is different, the spacer length is that number minus 1.20; trim with 0.3 mm M2 washers. Record both numbers.
+3. **Peg-hole fit: 1.70 vs 1.75 to 1.80.** The drawing asks for 1.70 holes for 1.70 +/-0.05 pegs: zero clearance, up to 0.025 mm interference per side (the CAD check warns). Test: try the sample switch pegs in a 1.70 hole (drill or a spare board). Pass: the switch drops in by hand with no forcing and no wobble more than a hair. If it needs force, change the NPTH holes in the footprint to 1.75 or 1.80 and rerun the checks before the order. Also check the 14.00 plate window (+0.05/-0.02) against the 14.00 +/-0.05 switch body: the CAD has a 0.035 mm press fit per side.
+4. **Cap fit.** Press an F5 cap on the Jade stem. Pass: seats firmly, the skirt does not touch the housing at full travel, the cap is 18.29 mm or less across (1.0 mm gap at the 19.29 mm pitch). Also measure the stem height above the housing: the CAD margin at bottom-out is only 0.10 mm (3.6 minus 3.5 travel) and may be negative.
+5. **Sensor range and polarity** (the biggest electrical unknown). SC4702SO-N-TR (and AH49HSC) under a Jade magnet through 1.2 mm of FR4 (scrap board). Power at 3.3 V and read the output with a multimeter or the discovery board ADC across the full travel. Record: output at rest, output at bottom-out, which direction it moves (**polarity**: the part is the N-pole-sensing variant, the magnet's N pole faces the PCB, and the part is soldered on the underside with its marked face away from the magnet; the datasheet wording is unclear, so the direction is measured, not assumed; the firmware calibrates either direction). Pass: swing of at least 200 ADC counts (12-bit), monotonic over the travel, and it does not clip at bottom-out (SC4702 linear range about +/-72.5 mT against a 68 mT, up to 75 mT, magnet). If it clips, use the AH49HSC (`STENO_SENSOR=AH49HSC` in the generator, and set R333 to 0 ohm per the PCB notes) or accept a smaller usable span. Do this on several switches (magnet strength varies +/-10 %).
+6. **Sensor filter.** 2.2 k with 22 nF per key; the SC4702 load limit is 470 pF at the pin. Scope the output while pressing. Pass: no ringing or oscillation, the step settles in well under 10 us.
+7. **USB High-Speed on the STM32F723E-DISCO** (the board crate's USB bring-up, `firmware/README.md` "Hardware gate" item 1). Pass: `lsusb -t` shows 480M; 8 kHz polling confirmed with usbmon or an event-timestamp tool (125 us between reports). If it falls back to full speed, bInterval 1 means 1 ms and the 8 kHz target fails. If this does not work, reopen the MCU choice **before** ordering boards.
+8. **ADC scan time** on the DISCO: toggle a pin around one full scan. Pass: under 125 us for all 10 mux outputs (calculated 64 us, not measured).
 
 ## B. First board
-1. Visual check against `pcb/kicad/assembly-bottom.pdf`; ohm out +3V3/GND, USB VBUS/GND, no shorts.
-2. Power from a bench supply at 5 V with a current limit (100 mA), then USB. Pass: +3V3 = 3.3 V +/- 3 %, regulator
-   case under about 60 C after 10 minutes (modelled +46 C open air at 0.65 W, not measured).
-3. Flash the bootloader over SWD (pads J2), then the app with `cargo fw-flash`. Check the 25 MHz crystal start and the
-   HS USB enumeration on the real board. Measure the HS eye or at least check no packet errors under load.
-4. `steno-calib info`, `calibrate`, `status`: every key shows a swing and no key clips. Pass criteria as in A3.
-5. Hold R1C1 while plugging in: board stays in the bootloader; `dfu-util -l` lists it.
-6. Soak: type for an hour with all keys, check 8 kHz stays steady and no key chatters.
 
-## C. Mechanical
-1. Standoff height = distance from PCB top to plate underside with switches seated; update `STANDOFF_HEIGHT`, buy standoffs
-   and screws (aim for 3 mm or more thread engagement), rebuild with `make cad`.
-2. Print the case (two halves for a 180 mm bed), check the USB-C opening and screw bosses against the real board.
+Work in this order. Power it from a current-limited bench supply first, never the PC port first.
 
-## Stop conditions (do not order boards if)
-- USB HS does not enumerate at high speed on the DISCO, or the sensor clips on every Jade, or the Jade footprint differs from
-  the placeholder in a way that needs a PCB redesign (then change `generate.py`, re-route, re-run `make check`).
+1. **Visual and continuity.** Check against `pcb/kicad/assembly-bottom.pdf`. With the board unpowered, ohm out +3V3 to GND, +3V3A to GND, VBUS to GND (should be high and not a short), and each to its neighbours. Check the USB-C shell and pads under a microscope: 0.5 mm pitch bridges are the most likely mistake.
+2. **First power: bench supply, 5 V, current limit 100 mA** on VBUS (TP1) and GND. Pass: current settles low (tens of mA), no part gets warm. Then measure TP2 (+3V3): 3.3 V +/-3 %. Measure TP3 (+3V3A).
+3. **Scope VDD against VDDA at plug-in.** Probe TP2 (VDD) and TP3 (VDDA) with the same scope, ground spring on the nearest GND pad, trigger on the VBUS rise (or on TP2), 1 ms/div then 100 us/div. VDDA comes from VDD through the 0.47 ohm resistor and the ferrite, so it lags and is quieter. Pass: VDDA follows VDD (it must not exceed VDD by more than a diode drop during the ramp), both settle within a few ms without overshoot above 3.6 V, and the ripple at the sensor supply is small (note the peak-to-peak number; the sensors are ratiometric, but noise adds to the ADC counts). Record the drop across the 0.47 ohm resistor (calculated 41 mV, not measured). Repeat with the USB cable plugged in under power-on and with a warm start.
+4. **LDO heat.** After 10 minutes at full scan, the regulator case should be under about 60 C (modelled +46 C at 0.65 W open air, +51 C closed; not measured). A 1.0 ohm dropper is the fallback if it runs hot.
+5. **Crystal.** Probe the 25 MHz crystal (high-impedance probe, 10x, on the pad side). Pass: starts reliably cold and warm, 25 MHz +/-50 ppm, amplitude healthy. The 12 pF load caps are estimates: tune between 8 and 15 pF.
+6. **Flash the bootloader and the app over SWD** (J2, probe: `firmware/README.md`, "Flash"; exact `probe-rs` chip name `STM32F723VETx` is unverified, check with `probe-rs chip list`). Then `cargo fw-flash` over USB. Pass: the board enumerates as `1209:0001` (app) with `dfu-util -l` listing the DFU interface.
+7. **USB High-Speed on the real board.** `lsusb -t` must show 480M for the board. Pass: 480M, and no packet errors or resets under load (typing soak, `dmesg` quiet). Check the USB D+/D- (USB_DP U300.57, USB_DM U300.56) pair: 90 ohm differential is calculated by the PCB tools (D+ 26.33 mm, D- 26.32 mm), not verified; an eye diagram needs an HS-capable scope, otherwise rely on error-free transfers under load. Check the USB-C connector orientation: plug the cable both ways and confirm enumeration both ways (CC pull-downs 5.1 k).
+8. **8 kHz polling.** Use usbmon or an event-timestamp tool: Pass: reports every 125 us (+/- jitter) at 8 kHz, and the busy-wait scan (64 us of every 125 us) does not starve USB.
+9. **Scan strobe and mux.** TP11 high during a scan; TP6 to TP8 show the select pattern. Measure the full scan time (TP11 pulse width) and `steno-calib info`. Pass: under 125 us.
+10. **Sensors and calibration.** With all 76 sensors fitted and switches in: `steno-calib info`, `steno-calib calibrate`, `steno-calib status`. Pass: every key shows a swing at least `MIN_SPAN` (200 LSB), no key clips (clipping margin well above 0), the rest-noise is low. Note the sensor direction per key (it should be uniform, but the CAD says five switches are mounted unturned: R1C7 and T1 to T4; the firmware reads either polarity).
+11. **Bootloader key.** Hold R1C1 while plugging in: the board stays in the bootloader (`1209:0002`, `dfu-util -l`). Also check Fn+B and `steno-calib bootloader`.
+12. **Soak.** Type for an hour with all keys, then run a held-key test: 8 kHz stays steady and no key chatters. Check suspend and resume, and the BIOS boot-protocol keyboard.
+
+## C. Mechanical and case
+
+1. **Standoff and spacer heights**: from section A2, confirm with real parts: floor-to-PCB 4.0 mm (M2 female-female), spacer 1.30 (adjusted), screws M2x6 (top) and M2x3 (bottom). Aim for three threads or more of engagement (`cad/ASSEMBLY.md`: 2.30 mm top, 1.40 mm bottom).
+2. **USB-C opening**: the cutout is 9.95 x 4.31 mm and the receptacle mouth sticks out 0.21 mm beyond the wall (`cad/README.md`). Test-fit the case half before gluing; with the USB4105 the CAD check should be rerun on the real board (`make cad`).
+3. **Print and fit**: print the two halves, check the lap joint, the 21 floor holes and the 0.3 mm gap to the PCB on the real board; sand the wall tops flat. The plate edge is held by 0.15 mm film tape on the wall tops (tape product and bond are unverified).
+4. **Switches in the plate**: fit all 76 switches into the plate windows before soldering to the PCB if you want to catch a press fit early.
+5. **Feet**: 6 bumpers D10 x 2.0 under the floor (not verified).
+
+## Stop conditions (do not order the PCB if)
+
+- USB HS does not enumerate at high speed on the DISCO.
+- The sensor clips on every Jade, or the swing is under 200 counts.
+- The Jade footprint differs from the placeholder or the drawing in a way that needs a PCB redesign (then change `generate.py`, re-route, re-run `make check`).
+- The peg holes or plate windows need a different size: fix the footprint and plate files first.
+
+## Not verified yet (everything above is a plan)
+
+USB High-Speed on the F723 internal PHY, the 8 kHz scan budget, the sensor swing and polarity, the LDO temperature, the VDD/VDDA ramp, the crystal load, the USB4105 footprint, the stack and spacer height, the peg and window fits, the bottom-out margin, the tape.

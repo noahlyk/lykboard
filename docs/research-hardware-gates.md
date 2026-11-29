@@ -23,9 +23,9 @@ Two things already believed in the repo are now confirmed by the manufacturer: p
   - Jade: https://www.gateron.com/u_file/2603/10/file/GATERONLowProfileMagneticJadeSwitch-KS-33CF10B030NW-D272.pdf (7 pages, spec no. SPEC-KS-33C-003, version 2, issued 2024-08-08, Chinese name 矮磁玉轴; the URL path "2603" suggests a March 2026 upload, my inference). **[V]**
   - Jade Pro: https://www.gateron.com/u_file/2603/10/file/GATERONLowProfileMagneticJadeProSwitch-KS-33DD10B060NW-D276.pdf. Same flux figures, 40 +/-10 gf initial force (the Pro text I extracted shows no other difference; I did not compare its drawing). **[V]**
 - The PDF's page 4 (section 6 "Mounting Options") and page 7 (drawing DS-02-001-A0, sheet 1 of 1, drawn 2024-08-08) carry the dimensions below. Page 7 is an image, I read it by eye at 220-400 dpi.
-- STEP / 3D model: **not found** from Gateron, NuPhy, Ergonaut, GitHub or the KiCad libraries. A Flux.ai community upload "ks33.step" exists for the mechanical KS-33 (https://www.flux.ai/vasy_skral/gateron-ks33~5x2/files), not confirmed to match the magnetic KS-33C. **[?]**
+- STEP / 3D model: **not found** from Gateron, retailers, GitHub or the KiCad libraries. A Flux.ai community upload "ks33.step" exists for the mechanical KS-33 (https://www.flux.ai/vasy_skral/gateron-ks33~5x2/files), not confirmed to match the magnetic KS-33C. **[?]**
 - KiCad: no magnetic-Jade footprint. siderakb/key-switches.pretty has only `SW_Gateron_LowProfile_THT / _HotSwap_THT / _HotSwap_PTH` (mechanical LP 1.0/2.0): https://github.com/siderakb/key-switches.pretty (list read 2026-11-28). marbastlib has `SW_KS33` solder footprints and a generic `SW_MX_HE` symbol (https://github.com/ebastler/marbastlib), mechanical only, not read in detail. **[V that they are mechanical, not checked for fit]**
-- Ergonaut's Gateron LP guide gives only heights (KS-27 11.75 mm, KS-33 12.2 mm) and no magnetic variant: https://ergonautkb.com/docs/switches/gateron-low-profile/ **[V]**
+- A third-party Gateron LP guide gives only heights (KS-27 11.75 mm, KS-33 12.2 mm) and no magnetic variant **[V]**
 - green-keys.info: plate opening 14.00 mm, plate about 1.20 mm, "dedicated Hall-effect PCB": https://green-keys.info/en/clarifying-plate-and-pcb-compatibility-for-mechanical-and-magnetic-switches-cherry-mx-vs-gateron-lp-series/ **[R, now matched by the Gateron drawing]**
 
 ### 1.2 PCB footprint (from the drawing "Layout of PCB" and "Mounting Options")
@@ -88,10 +88,10 @@ The same sheet shows (a) 1.20 as the thickness of the board in the section ("@PC
 | Initial force at 0.3 mm | 30 +/-10 gf | **[V]** |
 | Total-travel force | < 110 gf | spec p.2 **[V]** |
 | Flux, N pole, free position (0 mm) | 75 +/-10 Gs (7.5 mT) | **[V]** |
-| Flux, N pole, total travel (at 500 gf) | 680 +/-70 Gs (68 mT; up to 75 mT at the tolerance edge) | **[V]**; NuPhy lists the same 680 +/-70 Gs **[R]** |
+| Flux, N pole, total travel (at 500 gf) | 680 +/-70 Gs (68 mT; up to 75 mT at the tolerance edge) | **[V]**; a retailer lists the same 680 +/-70 Gs **[R]** |
 | Pole facing the PCB | N | **[V]** |
 | Where the flux was measured | **not stated** (distance, through-PCB or not) | **[?]** |
-| Pre-travel | "freely adjustable", 0.1 to 3.3/3.5 mm | retailers (Ozo, Max Gaming) **[R]** |
+| Pre-travel | "freely adjustable", 0.1 to 3.3/3.5 mm | retailers **[R]** |
 | Life | 100 million cycles | **[V]** |
 
 Not published: field curve versus travel, any value between 0 and 3.5 mm, the gap to the sensor.

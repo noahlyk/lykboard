@@ -5,25 +5,24 @@ low profile, blank, black, uniform row profile (no sculpt), stem that fits the G
 
 ## Facts found
 - Gateron KS-33 and Kailh Choc V2 use an **MX-compatible stem**; Choc V1 caps (MBK/MCC) do **not** fit MX stems
-  (Keebio guide (https://blog.keeb.io/low-profile-keycap-options-what-works-with-what/),
-  Ergonaut Gateron LP guide (https://ergonautkb.com/docs/switches/gateron-low-profile/)).
-- The Ergonaut table covers KS-27 and KS-33 only. **Nothing found confirms the stem or housing of the
+  (two third-party low-profile compatibility guides; names omitted).
+- The compatibility table covers KS-27 and KS-33 only. **Nothing found confirms the stem or housing of the
   Magnetic Jade low profile**; treat it as KS-33-like until a sample is measured.
 - **Width at 18 mm pitch:** the gap between caps is 18 mm minus the cap width. The Tai-Hao THT low-profile MX set is
-  listed at 18.1 x 18.1 mm (Keebio (https://keeb.io/products/tai-hao-tht-low-profile-mx-keycap-set)): too wide for
+  listed at 18.1 x 18.1 mm (vendor listing): too wide for
   18 mm pitch, and it has legends. Blank MBK Choc caps are listed at 17.5 x 16.5 mm
-  (SplitKB (https://splitkb.com/collections/all/products/blank-mbk-choc-low-profile-keycaps)): fit the pitch, but
+  (vendor listing): fit the pitch, but
   these are Choc V1 stems unless the listing says otherwise.
-- Keychron LSA low-profile ABS sets have MX-style stems (Keychron (https://www.keychron.com/collections/keychron-low-profile-keycaps/products/low-profile-abs-full-set-keycap-set)),
+- LSA-type low-profile ABS sets (a keyboard maker's) have MX-style stems,
   but they are sculpted (spherical, angled rows), the size is only in an image, and one review says third-party LSA does not fit
-  Keychron stabilisers. Not uniform, so not ideal for steno.
-- SplitKB SLK PBT blanks are uniform MX-stem low profile, 18 % shorter than DSA
-  (SplitKB (https://splitkb.com/products/slk-pbt-blanks)); no width in mm was listed.
+  that maker's stabilisers. Not uniform, so not ideal for steno.
+- SLK PBT blanks (a keyboard vendor's) are uniform MX-stem low profile, 18 % shorter than DSA
+  (vendor listing); no width in mm was listed.
 - Steno-specific: StenoToppers (https://github.com/CemraJC/stenotoppers) (3D-printed toppers for Plover boards).
 
 ## Ranking for this board (all unverified until a sample is measured)
-1. SplitKB SLK PBT blanks (uniform, blank, MX stem, low): measure the width and the Jade stem fit first.
-2. A Gateron/Keychron-style low-profile blank MX set with uniform rows, if one measures 17.0 mm or less.
+1. SLK PBT blanks (uniform, blank, MX stem, low): measure the width and the Jade stem fit first.
+2. A Gateron-style low-profile blank MX set with uniform rows, if one measures 17.0 mm or less.
 3. MBK Choc blanks only if the Jade takes a Choc V1 stem (not expected).
 Avoid: anything 18.0 mm or wider, sculpted sets (LSA/nSA rows), and legends.
 
@@ -34,8 +33,8 @@ then decide the pitch gap (a cap wider than about 17.5 mm would force a 19 mm pi
 
 ## User feedback (2026-11-27) and F10 flat keys
 - SLK PBT blanks: rejected (bad for steno). MBK Choc: closer in shape but too angular at the edges. Tai-Hao: same
-  shape problem, has legends. Keychron LSA: mixed key sizes, sculpted. StenoToppers: for modding staggered QWERTY
-  boards, irrelevant here. The Keebio compatibility blog is only useful for stems, not for steno.
+  shape problem, has legends. LSA: mixed key sizes, sculpted. StenoToppers: for modding staggered QWERTY
+  boards, irrelevant here. The compatibility blog is only useful for stems, not for steno.
 - **F10 "flat" keys** (the user's lead): SP Keyboards sells blank F10 flat keys as individual keys. The 1u key is
   **0.715 in (18.16 mm) square and 0.330 in (8.4 mm) tall**, Cherry-MX stem. Sources:
   https://spkeyboards.com/products/f10-profile-flat-keycaps and https://pimpmykeyboard.com/collections/flat-keys
@@ -56,5 +55,5 @@ reasoning that led to a wider pitch.
 - User wants the thinnest flat cap (vertical height as small as possible) and a uniform gap everywhere. Design cap:
   **SP Keyboards F5**, 0.720 in (18.29 mm) square, just over 0.150 in (3.8 mm) tall (https://spkeyboards.com/products/f15-profile-flat-keycaps).
   Gap 1.0 mm in both directions, so pitch **19.29 mm** (layout.html: PC = PR = 19.29, CAP = 18.29). F10 (18.16 mm, 8.4 mm tall) also fits
-  (gap 1.13 mm). A cheap generic blank MX set (about $12-15, e.g. Opvise 104-key PBT) is the placeholder until F5.
+  (gap 1.13 mm). A cheap generic blank MX set (about $12-15, any 104-key blank PBT set) is the placeholder until F5.
 - Open: F5 price and black blank availability; F5's stem is flush with the skirt, so check the cap does not hit the Jade housing before bottom-out.

@@ -1,62 +1,211 @@
-# Shopping list: sample and prototype kit
+# Shopping list
 
-Checked 2026-11-27 (Black Friday weekend), web search snippets plus a few page fetches. USD. Nothing was bought or signed up for.
+Prices looked up on 2026-11-28 (a Black Friday weekend: sale prices may end). USD unless marked. Nothing was bought, ordered or signed up for.
 
-Reliability: most shop pages (SP Keyboards, NuPhy, Thock King, Ozo, DigiKey US, LCSC) blocked direct fetches (HTTP 429/403 or JavaScript), so many prices come from search-engine snapshots with unknown capture dates. Re-check each page before paying. "Seen" = I read the page; "snapshot" = search result only.
+How to read the price evidence. Every price below carries one of these tags:
 
-## A. Minimum validation kit (buy before ordering the PCB)
+- **LIVE** = read from the LCSC product API on 2026-11-28 (`https://wmsc.lcsc.com/ftps/wm/product/detail?productCode=<C-number>`; the human page is `https://www.lcsc.com/product-detail/<C-number>.html`). This returns real price ladders and stock, but LCSC quotes list prices even for parts with 0 stock, so a LIVE price on a 0-stock part is not a price you can pay.
+- **FETCHED** = I read the retailer page itself on 2026-11-28.
+- **SNAPSHOT** = a web-search result snippet, capture date unknown. Re-check before paying. Mouser, DigiKey, SP Keyboards and most keyboard shops blocked direct fetches (HTTP 403/429/timeouts), so those are snapshots at best.
+- **not found** = no price could be found. It is left empty on purpose, not guessed. Get a quote.
 
-| # | Item | Buy | URL | Price | Stock | Why |
-|---|------|-----|-----|-------|-------|-----|
-| 1 | Gateron LP Magnetic Jade (plain), 20 pcs | Max Gaming "Jade HE Low Profile", min 10, sold loose by quantity, 20 x $0.89 | https://us.maxgaming.com/us/switches/jade-low-profile-switch | $17.80 (seen $0.89 each; a search snapshot showed a $0.65 sale price, not visible on my fetch) | "In stock, 20+ left" (seen). Ships from Sweden to US, shipping cost not shown, import duty may apply | Only loose per-switch source found. Cheapest. |
-| 1b | Same, alt source | Ozo Keyboards 10-pack LP linear Magnetic Jade | https://www.ozokeyboards.com/products/gateron-low-profile-linear-magnetic-jade-switches | $12.00 per 10 (snapshot) | not verified (429) | US-based fallback, $1.20 each |
-| 1c | Jade Pro LP variant | NuPhy LP Magnetic Jade Pro, 70 pack | https://nuphy.com/products/gateron-low-profile-magnetic-jade-pro-switches | $41.27 sale vs $58.95 regular (snapshot, maybe the Black Friday price); 90-pack $53.17 | NuPhy collection page marks LP Jade and LP Jade Pro "discontinued" in one snapshot: conflicting | Only buy if the plain Jade is not enough; 70 is far more than needed |
-| 1d | NuPhy plain LP Magnetic Jade | 10-pack about $8.00 ($0.80 each) | https://pay.nuphy.com/products/gateron-low-profile-magnetic-jade-switches | $8.00 per 10 (snapshot, count selector not read) | unknown, may be discontinued | Possibly cheapest per switch if still sold |
-| 2 | SC4702SO-N-TR (Semiment), 20 pcs | LCSC C52993621 | https://www.lcsc.com/product-detail/C52993621.html | about $0.17 each at 5+, about $0.10 at 500+ (snapshot; qty 10 is about $0.17, qty 100 is between, not read) | about 2,800 (snapshot) | Primary linear Hall sensor. 20 pcs is about $3.40 |
-| 3 | AH49HSC (PJSEMI), 20 pcs | LCSC C510723 | https://www.lcsc.com/product-detail/C510723.html | $0.084 each at 5+, $0.053 at 3000+ (snapshot; other snapshots up to $0.117) | 3,000 to 10,000 (snapshot) | Fallback sensor, about $1.70 for 20. LCSC shipping not read (estimate $5 to $20 depending on method) |
-| 4 | F5 flat blank keycaps, 5 pcs sample | SP Keyboards F5 Profile Flat Individual Keycaps | https://spkeyboards.com/products/f15-profile-flat-keycaps | $1.50 per key (search snapshot of page title/content), so 5 = $7.50 | not read | Checks height/fit on the real switch stem. Black blank NOT confirmed (page returned HTTP 429 twice, a minute apart); check the colour dropdown and the stem type (MX vs LP) |
-| 5 | STM32F723E-DISCO | ST eStore | https://estore.st.com/en/products/evaluation-tools/product-evaluation-tools/mcu-mpu-eval-tools/stm32-mcu-mpu-eval-tools/stm32-discovery-kits/32f723ediscovery.html | $39.46 for qty 1-2 (snapshot) | listed in stock (snapshot) | Proves USB HS (ULPI PHY on board) under Rust. Includes on-board ST-LINK/V2-1, so the board can be flashed with no separate probe. |
-| 5b | Same, alternatives | DigiKey https://www.digikey.com/en/products/detail/stmicroelectronics/STM32F723E-DISCO/6622020 ($40.26, no stock shown, some regional pages show 99-week lead); Avnet https://www.avnet.com/americas/product/stmicroelectronics/stm32f723e-disco/evolve-30370154 ($36.72, 14 in stock in one snapshot, 0 and 108 weeks in another); Future Electronics ($40.95, 7 in stock; another listing $59.20, 0) | see left | see left | see left | Mouser US listing not found (Mouser India had 45). Farnell UK shows GBP 29.59 (UK site, not US). |
-| 6 | SWD probe | Raspberry Pi Debug Probe (CMSIS-DAP) at SparkFun | https://www.sparkfun.com/raspberry-pi-debug-probe.html | $13.20 (seen) | In stock, 2 left (seen) | Trusted source, works with probe-rs/OpenOCD. Needed later for the custom board; optional until then since the DISCO has its own ST-LINK |
-| 6b | Alternative | STLINK-V3MINIE | https://www.digikey.com/en/products/detail/stmicroelectronics/STLINK-V3MINIE/16284301 | US price not found; about EUR 10 DigiKey EU, about $27 at TME (snapshot), listed as a 99-week lead time at DigiKey Spain | unknown | Not cheaper than the Pi probe in the US. Skip unless it is about $10 at checkout. |
+The electronics list is generated by the PCB tools (`pcb/kicad/bom.csv` is the source of truth). Re-read at 19:07 on 2026-11-28: J1 is now `USB4105-GF-A-060` (footprint `USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal`) with an **empty `supplier_pn`** (use LCSC C3025063 or a Mouser/DigiKey number); every other line and quantity matches this page. Re-read it again before ordering.
 
-Minimum kit subtotal (items only): 17.80 + 3.40 + 1.70 + 7.50 + 39.46 + 13.20 = **$83.06**.
-With shipping/duty guess (Max Gaming from Sweden, LCSC, SP Keyboards, SparkFun, ST; about $35 to $50 in total): **about $120 to $135**. Drop the probe (-$13) if you only use the DISCO first.
+## Quick answer: what to buy first
 
-## B. Full first build (after the samples pass)
+| Step | Buy | Why | Priced cost |
+|---|---|---|---|
+| 1 | 20 switches + 20 SC4702 sensors + 5 sample F5 caps | measure the switch and test the sensor range before the PCB is ordered | about $17.80 + $3.40 + $7.50 |
+| 2 | STM32F723E-DISCO (SNAPSHOT $39.46) | proves USB High-Speed on this chip under Rust, before betting a PCB on it | $39.46 |
+| 3 | Debug probe (SNAPSHOT $13.20) | first flash of the real board over SWD | $13.20 |
+| 4 | Only after steps 1 to 3 pass: PCB + plate, MCU, the rest | see the three totals at the end | see below |
 
-| # | Item | URL | Price | Stock | Why |
-|---|------|-----|-------|-------|-----|
-| 7 | STM32F723VET6 x2 (LQFP100), one spare | Mouser 511-STM32F723VET6: https://www.mouser.com/c/?q=STM32F723VET6 | $15.47 to $16.68 each (two snapshots conflict), about $33 for 2 | 479 in stock (snapshot) | Best US stock. DigiKey (https://www.digikey.com/en/products/detail/stmicroelectronics/STM32F723VET6/18086212) shows 0 stock, restock Jan 2027, about $18.29. Avnet 0, 52-week lead. TME 0. LCSC 1 piece at $16.63. Do not buy from marketplaces (counterfeit risk). |
-| 8 | Switches for the full board: 80 plain LP Magnetic Jade (76 + 4 spare, including the 20 samples) | https://us.maxgaming.com/us/switches/jade-low-profile-switch | 80 x $0.89 = $71.20, so 60 more = $53.40 | 20+ left in the snapshot: confirm 80 are available | Alt: Thock King 90-pack $72.00 (snapshot): https://www.thockking.com/products/gateron-magnetic-jade-he-low-profile-lp-switches |
-| 9 | Sensors for the full board: 100 SC4702SO + 20 AH49HSC | the two LCSC links above | about $12 to $17 + $1.70 | in stock (snapshot) | One sensor per key plus spares |
-| 10 | F5 flat keycaps: 76 pcs (the 5 samples count) | https://spkeyboards.com/products/f15-profile-flat-keycaps | 76 x $1.50 = $114 (minus the $7.50 sample) | not read | Largest single cost. Possible multi-key discount or Black Friday sale: not confirmed |
-| 11 | Placeholder blank black MX keycap set | search found no confirmed cheap black blank set; cheapest blank 104 set seen is white at $16.33 (Newegg https://www.newegg.com/p/3C6-038N-012C6 is NOT verified as that listing); Filco blank black 104 PBT GBP 30 https://www.keyboardco.com/product/blank-filco-104-key-pbt-keyset-black.asp | estimate $15 to $25 | unknown | Placeholder for height/layout checks only. MX caps will not fit an LP stem if the switch is not MX-compatible, so verify with the switch samples first |
-| 12 | M2 brass standoff kit (3 to 6 mm range) | search result, 330 pcs hex standoff/screw/nut kit | $10.99 (snapshot, Amazon-mirror listing; no URL I could confirm) | unknown | Search "M2 brass standoff screw nut kit 330" on Amazon; check that the standoff lengths include 3 to 6 mm and the counts per size |
-| 13 | M2 button head screw kit | search result: Sutemribor 565 pcs 304 stainless M2 button head kit | $9.99 (snapshot; no URL confirmed) | unknown | Low-profile heads. Check lengths 4 to 8 mm are in it |
-| 14 | JLCPCB 2-layer board, 5 pcs, 256.8 x 145.5 mm, 1.2 mm, black | https://jlcpcb.com/ (quote tool needs JavaScript, could not be read) | ESTIMATE: HASL about $30 to $50, ENIG about $50 to $80, plus shipping about $20 to $35 (DHL) | n/a | Basis: the $2 for 5 pcs deal applies only to 100 x 100 mm and smaller; price scales with area (each board 0.0374 m2, 0.187 m2 for 5); JLCPCB's black mask has no listed extra fee; the ENIG price is not in any readable page. The 1.2 mm thickness and the black + ENIG combination should be tested in the quote tool, not assumed. Minimum order: 5 pieces. |
+The stop conditions are in `docs/bringup.md`. Do not order the PCB if USB High-Speed or the sensor range fails.
 
-Full build estimate (items; the samples are part of the quantities above, so not double counted):
+## 1. PCB and plate fabrication
 
-| Group | Estimate |
-|-------|----------|
-| Switches (80) | $71 |
-| Sensors | $15 |
-| Keycaps (76 F5) | $114 |
-| MCU x2 | $33 |
-| DISCO + probe | $53 |
-| M2 hardware | $21 |
-| Placeholder caps | $20 |
-| PCB (ENIG, black) | $50 to $80 + shipping $20 to $35 |
-| Shipping/duty on parts | $40 to $60 |
-| **Total** | **about $450 to $520** (HASL instead of ENIG saves about $20 to $30) |
+| Item | Qty | Unit | Line | Source | Alternative | Stock / lead time / notes |
+|---|---|---|---|---|---|---|
+| Main PCB, 4 layers, 1.2 mm, black mask, about 254.8 x 132.8 mm (`cad/out/summary.json`, routing still being finished), files from `pcb/kicad/steno.kicad_pcb` via `make fab` | 5 (maker minimum, unverified) | not found | not found | JLCPCB (quote tool needs JavaScript, could not be read) | another fab; none looked up | Planning basis only (not a quote): JLCPCB's older promo pages quote 4-layer board fees of about $65 to $75 per m2, and 5 boards are about 0.16 m2, so the board fee is probably in the low tens of dollars before engineering fee, surface finish, shipping and any large-board charge. Ask for a live quote with black mask, 1.2 mm, HASL vs ENIG. Shipping not found. |
+| Top plate, FR4 1.2 mm, black, no copper, 76 windows 14.00 mm, 21 M2 holes (`pcb/kicad/plate.kicad_pcb`) | 5 (assumed minimum) | not found | not found | JLCPCB, same order as the PCB | aluminium or steel plate (section 8) | A 2019 forum post says a 1.2 mm FR4 plate cost about $20 for five (https://deskthority.net/viewtopic.php?p=444956, old). The switch spec wants the plate 1.20 mm (+0.01 / -0.05), so ask the fab for a thickness tolerance that fits; JLCPCB lists 1.2 mm as a standard thickness (https://jlcpcb.com/capabilities/Capabilities, SNAPSHOT). |
 
-## Notes
+## 2. Switches
 
-- Black Friday: I saw no confirmed live discount. Possible ones: Max Gaming $0.65 (snapshot only), NuPhy LP Jade Pro 70-pack $41.27 vs $58.95. Check at checkout.
-- Drawing or STEP for the Gateron LP Magnetic Jade: none found, neither from Gateron nor NuPhy. A compatibility guide quotes a 14.00 mm plate cutout and about 1.20 mm plate thickness, and says the switch uses a dedicated Hall-effect PCB, not the MX footprint (https://green-keys.info/en/clarifying-plate-and-pcb-compatibility-for-mechanical-and-magnetic-switches-cherry-mx-vs-gateron-lp-series/). Spec snapshot: 3.5 mm total travel, 30 gf, 680 Gs bottom-out flux (NuPhy). So switch samples must be measured with calipers (pin positions, stem, magnet, height) before the PCB layout is final. Ask NuPhy support and Gateron for a STEP; the NuPhy Air60 HE / Air75 HE board files are another possible source (not found).
-- Switch variants: the Max Gaming item is the plain Jade LP (no Pro option on that page). Jade Pro LP is on NuPhy and is mostly sold in 70/90 packs.
-- SC4702SO is Semiment SC4702SO-N-TR; the LCSC page itself gave no stock/price when fetched (JavaScript), so numbers come from search snapshots with conflicting values (stock about 2,815 vs 2,910; $0.0858 vs $0.1685 at low qty).
-- STM32F723VET6: stock and prices conflict between regions; the Mouser US figure is a snapshot. Confirm stock on Mouser before paying and check for tariff/shipping lines.
-- SP Keyboards: the product slug says "f15" but the page title is "F5 Profile Flat Individual Keycaps". It returned 429 twice, so I could not read colours, stem type or stock. Confirm black blank is offered and that the F5 stem fits the Jade LP stem.
-- Not verified at all: LCSC/Max Gaming/SP Keyboards shipping costs, tariffs, exact M2 product URLs, JLCPCB real quote, black blank MX placeholder price.
+| Item | Qty | Unit | Line | Source | Alternative | Stock / lead time / notes |
+|---|---|---|---|---|---|---|
+| Gateron Low Profile Magnetic Jade (30 gf, 3.5 mm travel), loose | 80 (76 + 4 spare) | $0.89 | $71.20 | Max Gaming, https://us.maxgaming.com/us/switches/jade-low-profile-switch (FETCHED 2026-11-28; minimum 10, sold by the piece) | Gateron official store: Low Profile Magnetic Jade HE set, SNAPSHOT $44.80 sale, $56.00 regular, pack size not confirmed (the page text had no price): https://www.gateron.com/products/gateron-low-profile-magnetic-jade-switch | Page said "In stock, 20+ left": 80 may not be available, so buy 20 first. Ships from outside the US, shipping not shown, duty may apply. Jade Pro LP (40 gf): price not found. |
+| Samples first | 20 | $0.89 | $17.80 | same | | Part of the 80 above, not extra. |
+
+## 3. Hall sensors
+
+| Item | Qty | Unit | Line | Source | Alternative | Stock / lead time / notes |
+|---|---|---|---|---|---|---|
+| Semiment SC4702SO-N-TR (C52993621), SOT-23-3L | 90 (76 + 14 spare) | $0.1332 (ladder: 5 $0.1685, 50 $0.1332, 150 $0.1181, 500 $0.0992) | $11.99 | LCSC, https://www.lcsc.com/product-detail/C52993621.html (LIVE 2026-11-28) | PJSEMI AH49HSC (C510723), 10 pcs at $0.1191 = $1.19 (LIVE; stock 2,665; ladder 5 $0.1191, 50 $0.0956) | Stock 2,085, minimum 5. Linear range about +/-72.5 mT vs a 68 mT (up to 75 mT) bottom-out magnet: may clip, bench test before the PCB order. |
+
+## 4. MCU, regulator, USB, protection, clock
+
+| Part (bom.csv ref) | Qty needed | Buy | Unit | Line | Source | Alternative | Stock / notes |
+|---|---|---|---|---|---|---|---|
+| STM32F723VET6 LQFP-100 (U300) | 1 | 1 (2 recommended) | $16.68 | $16.68 | Mouser 511-STM32F723VET6, https://www.mouser.com/c/?q=STM32F723VET6 (SNAPSHOT: $15.47 and $16.68 in two snapshots, about 479 in stock) | LCSC C5270022 $23.203 at 1, $22.392 at 10 (LIVE) but **0 stock**; DigiKey SNAPSHOT 263 in stock, 12.73 EUR at 1, 30-week lead (https://www.digikey.de/en/products/detail/stmicroelectronics/STM32F723VET6/18086212); ST estore SNAPSHOT $17.10 at 1 to 9 (https://estore.st.com/en/products/microcontrollers-microprocessors/stm32-32-bit-arm-cortex-mcus/stm32-high-performance-mcus/stm32f7-series/stm32f7x3/stm32f723ve.html) | Buy from an authorised distributor, not a marketplace. Stock is the single biggest supply risk. |
+| SN74LV4051ADR 8:1 mux, SOIC-16 (U201-U210) | 10 | 12 | $0.9255 (LCSC ladder at 10) | $11.11 | LCSC C128414 (LIVE, list price **but 0 stock**) | DigiKey SNAPSHOT about $0.38 at 1 (https://www.digikey.com.br/en/products/detail/texas-instruments/SN74LV4051ADR/374745); Nexperia 74LV4051D,118 at Mouser is a different part with the same function, price and electrical match not checked | LCSC out of stock: buy at Mouser or DigiKey and re-check the price there (not found live). The LCSC price is used in the totals as the conservative figure. |
+| AP2114H-3.3TRG1 3.3 V LDO SOT-223 (U301) | 1 | 5 | $0.2471 | $1.24 | LCSC C150716 (LIVE; stock 9,330) | | Heat is an estimate, not measured. |
+| USB-C receptacle GCT **USB4105-GF-A-060** (J1) | 1 | 3 | $1.0134 | $3.04 | LCSC C3025063 (LIVE list price, **0 stock**) | Mouser 640-USB4105-GF-A-060, SNAPSHOT about $0.80 (https://www.mouser.com/fal-usb-typec-campaign, undated); DigiKey page snapshots conflict (out of stock vs 3,594); LCSC C3020560 is the standard-stake USB4105-GF-A, $1.0316 (LIVE, 0 stock); XKB U262-161N-4BVC11 (C319148) $0.4106 at 5 (LIVE, stock 29,645), same footprint, stake length unknown | SMT contacts, 0.5 mm pitch: harder to hand-solder than the old through-hole part. The old USB4085-GF-A (C7095263, $1.414, stock 364 LIVE) is not used: its legs stick out through the board under a switch. |
+| USBLC6-2SC6 ESD (U303) | 1 | 5 | $0.1536 | $0.77 | LCSC C7519 (LIVE; stock 40,360) | | |
+| SMF5.0A TVS (D300) | 1 | 5 | $0.119 | $0.59 | LCSC C151296 (LIVE; stock 97,260) | | |
+| MF-NSMF050-2 PTC fuse 1206 (F1) | 1 | 20 | $0.0497 | $0.99 | LCSC C75464 (LIVE; stock 46,320) | | Minimum 20. |
+| 25 MHz crystal TAXM25M4RDBCCT2T (Y1) | 1 | 10 | $0.0824 | $0.82 | LCSC C403946 (LIVE; stock 16,990) | | Load caps are estimates: tune on the first board. |
+| Ferrite bead 600R@100MHz 0805 (FB1) | 1 | 1 | not found | not found | LCSC C1017 returned no product on 2026-11-28 | any 0805 ferrite, about 600 ohm at 100 MHz, rated 500 mA or more, DC resistance low | **The `bom.csv` part number is dead at LCSC.** Pick a replacement before ordering (this is a BOM bug to report to the PCB owner). |
+| SWD pad header 1x5, 1.27 mm (J2, DNP) | 1 | 1 | not found | not found | any | pads only; or solder wires | Not fitted on the board. |
+
+## 5. Passives (all LCSC, all LIVE 2026-11-28)
+
+LCSC minimum order quantities force round numbers; the cost is a few cents either way.
+
+| Value / package | LCSC | Qty needed | Buy | Unit | Line | Stock |
+|---|---|---|---|---|---|---|
+| 100 nF 0603 | C14663 | 9 | 100 | $0.0048 | $0.48 | 4,000 |
+| 12 pF C0G 0603 | C1642 | 2 | 100 | $0.0066 | $0.66 | 162,800 |
+| 1 uF 0603 | C15849 | 3 | 50 | $0.0137 | $0.69 | 3,406,950 |
+| 2.2 uF 0603 | C23630 | 3 | 50 | $0.0081 | $0.40 | 869,000 |
+| 4.7 uF 0603 | C19666 | 1 | 10 | $0.0171 | $0.17 | 117,000 |
+| 100 nF 0805 | C49678 | 87 | 100 | $0.0139 | $1.39 | 4,600,660 |
+| 10 uF 0805 | C15850 | 2 | 20 | $0.0308 | $0.62 | 1,541,480 |
+| 1 uF 0805 | C91186 | 1 | 20 | $0.0556 | $1.11 | 26,820 |
+| 22 nF X7R 0805 | C107147 | 76 | 100 | $0.0062 | $0.62 | 354,600 |
+| 4.7 uF 0805 | C1779 | 2 | 20 | $0.0223 | $0.45 | 820,560 |
+| 2.2 k 0805 | C17520 | 76 | 100 | $0.0050 | $0.50 | 1,831,900 |
+| 100 k 0603 | C25803 | 3 | 100 | $0.0026 | $0.26 | 4,210,400 |
+| 10 k 0603 | C25804 | 1 | 100 | $0.0017 | $0.17 | **0** (use another 10 k 0603; any will do) |
+| 3 k 0.1 % 0603 | C136963 | 1 | 20 | $0.0331 | $0.66 | 220,080 |
+| 470 R 0603 | C23179 | 1 | 100 | $0.0019 | $0.19 | 1,142,800 |
+| 5.1 k 0603 | C23186 | 2 | 100 | $0.0015 | $0.15 | 11,765,400 |
+| 0.47 R 0805 | C25040 | 1 | 100 | $0.0070 | $0.70 | 1,500 |
+| **Passives subtotal** | | | | | **$9.22** | |
+
+Other electronics subtotal, with the sensors, MCU and ferrite excluded: mux $11.11 + LDO $1.24 + USB-C $3.04 + ESD $0.77 + TVS $0.59 + PTC $0.99 + crystal $0.82 + passives $9.22 = **$27.78** (matches the totals below).
+
+LCSC shipping: not found (quote it at checkout). Mixing LCSC with Mouser/DigiKey means two shipments and two sets of fees.
+
+## 6. Keycaps
+
+76 identical 1u caps. The board is built for an 18.29 mm cap with a 1.0 mm gap (19.29 mm pitch). Anything 18.29 mm or narrower fits the pitch. See the alternatives section for the cheap-first plan.
+
+| Item | Qty | Unit | Line | Source | Alternative | Stock / notes |
+|---|---|---|---|---|---|---|
+| SP Keyboards F5 flat blank keycap, 1u (about 18.29 mm square, just over 3.8 mm tall, MX stem) | 76 (80 recommended) | $1.50 | $114.00 (76) | https://spkeyboards.com/products/f15-profile-flat-keycaps (SNAPSHOT: "$1.50, in stock"; direct fetches returned HTTP 429, so colour (black blank) and the stem fit were not confirmed) | F10 flat caps (18.16 mm, 8.4 mm tall), about $1.25 to $2.00 each (from an earlier check, not re-verified): https://spkeyboards.com/products/f10-profile-flat-keycaps | Order 5 first. Volume discount: not found. |
+| Cheap placeholder: blank black MX-stem PBT set | 1 set | $24.99 | $24.99 | MaxCustom Blank Keycap set, black, https://us.maxgaming.com/us/-83/blank-keycap-set-black (SNAPSHOT) | blank white 68-key set $13.71 at Walmart (SNAPSHOT, not black, https://www.walmart.com/ip/3241204042 is one of the listings that came back, not confirmed to be that item) | Check that the set has at least 76 1u keys of the same row. Sculpted and 8 to 11 mm tall: only a placeholder. |
+
+## 7. Case
+
+The case is a 3D-printable tray (260 x 137 x 8 mm, two halves for a 180 mm bed, 61.9 cm3) generated by `make cad`; STL in `cad/stl/`. Read `cad/README.md`.
+
+| Item | Qty | Unit | Line | Source | Alternative | Notes |
+|---|---|---|---|---|---|---|
+| Tray printed in MJF nylon PA12 (2 halves, or one piece if the printer's volume allows) | 1 | $0.275 per gram (SNAPSHOT of JLC3DP's announcement, price cut from $0.35/g, Dec 2025: https://jlc3dp.com/blog/drastic-material-price-cuts-and-adjusted-post-processing-service-fees) | about $17 (derived: 61.9 cm3 x about 1.0 g/cm3 assumed = about 62 g x $0.275; density, minimum order fee and shipping not found) | JLC3DP | home FDM printer (filament price: not found); other services not looked up | Walls and the lap joint are thin (0.8 to 1.0 mm in places): ask for 100 % solid. |
+| Tray CNC-machined from aluminium | 1 | not found | not found | JLCCNC (no price shown for a keyboard case; https://jlccnc.com/blog/custom-keyboard-case) | | A 260 mm case is far bigger than the 60 % cases the marketplace snippets cover ($40 to $100 for those); expect much more. Not priced. |
+| Double-sided film tape, 0.15 mm, 1.4 mm wide strips, for the plate edge (`cad/ASSEMBLY.md`) | about 0.7 m of strip | not found | not found | | | The product is unselected; bond strength unverified. |
+| Rubber feet D10 x 2.0 | 6 | not found | not found | | | |
+
+## 8. Plate (see also section 1)
+
+| Option | Cost | Source |
+|---|---|---|
+| FR4 1.2 mm, from the PCB fab (default) | not found; about $20 for five in 2019 (forum anecdote) | JLCPCB |
+| Aluminium or steel 1.2 mm, laser cut | not found. A forum user quoted $6.38 for a 3 mm aluminium keyboard plate at SendCutSend (anecdote, other thickness, not our plate). SendCutSend's listed acrylic thicknesses start at 1.6 mm, so 1.2 mm metal availability there is not verified. | https://sendcutsend.com |
+
+## 9. Fasteners (M2)
+
+From `cad/ASSEMBLY.md`: 21 posts (`cad/out/summary.json`; the prose in `cad/README.md` still says 20), each with a 4.0 mm M2 female-female hex standoff, a 1.30 mm spacer, an M2x6 ISO 7380 (low button head) screw from the top and an M2x3 screw from underneath.
+
+| Item | Qty | Unit | Line | Source | Alternative | Notes |
+|---|---|---|---|---|---|---|
+| M2 female-female hex standoff, 4.0 mm, brass | 21 (+4) | not found | not found | single 4 mm M2 hex standoff: Harwin R20-1000402 at DigiKey UK, 0.432 GBP incl. VAT at 1 (SNAPSHOT, not USD): https://www.digikey.co.uk/en/products/detail/harwin-inc/R20-1000402/3924421 (this one may be male-female; the listing wording was "threaded", check) | assortment kits | Hex across flats 3.5 mm is assumed in the CAD. |
+| Spacer 1.30 mm, bore 2.2 mm, hex | 21 | not found | not found | no stock part known | stack M2 washers (0.3 mm) or print them; Trim with washers after measuring a sample | 1.30 is a derived value with an open reading, see `docs/bringup.md`. |
+| M2 button head screw assortment (ISO 7380, 4 to 20 mm) | 1 kit | $9.99 | $9.99 | Sutemribor 565-piece kit, SNAPSHOT via https://hackster.io/products/buy/43481 (an Amazon mirror, not confirmed) | | Includes the M2x3 and M2x6 lengths per the listing wording; confirm counts. |
+| M2 standoff assortment | 1 kit | $10.99 | $10.99 | 330-piece kit, SNAPSHOT via https://hackster.io/products/buy/73755 | | Male-female brass only, with no 4 mm female-female: **does not cover the 4.0 mm part**, so buy the single standoffs above as well. |
+
+## 10. Tools and consumables
+
+| Item | Qty | Unit | Line | Source | Notes |
+|---|---|---|---|---|---|
+| STM32F723E-DISCO discovery board | 1 | $39.46 | $39.46 | https://estore.st.com (SNAPSHOT from 2026-11-27; not re-checked) | Alternatives: DigiKey $40.26, Avnet $36.72, stock unclear (2026-11-27 snapshots). Has its own ST-LINK. |
+| SWD probe: Raspberry Pi Debug Probe (CMSIS-DAP) | 1 | $13.20 | $13.20 | https://www.sparkfun.com/raspberry-pi-debug-probe.html (read 2026-11-27, 2 left; not re-checked) | Any CMSIS-DAP or ST-Link works. |
+| Soldering iron: Pinecil V2 | 1 | $25.99 | $25.99 | Pine64 store, SNAPSHOT 2026-11-28 (community price; $35.99 retail). Resellers $37.95 to $45 | Skip if you have a temperature-controlled iron with a fine tip. |
+| Fine solder, flux (gel or liquid), solder wick, tweezers, magnifier or microscope, hot plate or hot-air station, paste stencil | | not found | not found | | A hot plate or hot air makes the MCU and USB-C easier. |
+| Multimeter, oscilloscope (or at least a scope with 100 MHz for the VDD/VDDA check), calipers | | not found | not found | | Calipers are needed for the switch sample measurements. |
+| Hex keys, small screwdriver, USB-C cable | | not found | not found | | |
+
+## Totals (priced items only)
+
+Totals add only the lines that have a price above. They **exclude** everything marked "not found": PCB fabrication and shipping, plate, tape, feet, standoffs and spacers, ferrite, header, LCSC and parts shipping or duty, consumables, and the CNC option. The unpriced lines are a real part of the bill: get the JLCPCB quote (PCB + plate) before treating a total as a budget.
+
+| Group | Budget | Recommended | Premium |
+|---|---|---|---|
+| Switches | 80 x $0.89 = $71.20 | 80 x $0.89 = $71.20 | 100 x $0.89 = $89.00 |
+| Sensors | 80 SC4702 at $0.1332 = $10.66 | 90 SC4702 + 10 AH49HSC = $13.18 | $13.18 |
+| MCU | 1 x $16.68 | 2 x $16.68 = $33.36 | 3 x $16.68 = $50.04 |
+| Other electronics (mux, LDO, USB-C, ESD, passives) | $27.78 | $27.78 | $27.78 |
+| Keycaps | cheap blank set $24.99 | 76 F5 = $114.00 | 80 F5 = $120.00 |
+| M2 screws and standoff kits | $20.98 | $20.98 | $20.98 |
+| Case | MJF print about $17.05 (derived) | MJF print about $17.05 (derived) | CNC aluminium: not found (not added) |
+| SWD probe | $13.20 | $13.20 | $13.20 |
+| STM32F723E-DISCO | not bought (risk: USB HS unproven) | $39.46 | $39.46 |
+| Soldering iron | have one | $25.99 | $25.99 |
+| **Priced total** | **$202.54** | **$376.20** | **$399.63** (plus CNC case, aluminium plate and anything else not priced) |
+
+What each column means:
+
+- **Budget**: start cheap. Cheap placeholder caps, printed case, one MCU, no discovery board. Upgrade the caps later. Accepts the risk of a failed USB High-Speed bring-up.
+- **Recommended**: the full F5 flat caps, a spare MCU, the discovery board to prove USB HS before the PCB order, the AH49HSC fallback sensors.
+- **Premium**: extra spares, a third MCU, F5 caps with spares; the CNC aluminium case and plate have no price and are not in the number.
+
+Planning only (not in the totals, no source): the PCB and plate order is probably the largest single missing line after the keycaps; get the quote.
+
+## Alternatives
+
+### Keycaps (start cheap, upgrade later)
+
+| Step | Option | Cost | Why / risk |
+|---|---|---|---|
+| 1 | Any blank black MX-stem PBT set, at most 18.29 mm wide | about $14 to $25 (SNAPSHOTS in section 6) | Gets the board typing. Tall and sculpted, so not the final feel. Check the Jade stem accepts an MX cap first (the spec drawing shows an MX-style cross, 4.00 x 1.10 / 1.28 mm). |
+| 2 | 5 to 10 SP Keyboards F5 flat caps | $1.50 each | Verify fit, skirt clearance and bottom-out clearance on the real switch. |
+| 3 | 76 F5 flat caps | $114 | The design cap. |
+| 4 | F10 flat caps (18.16 mm, 8.4 mm tall) | about $1.25 to $2.00 each (not re-verified) | Fits the pitch; taller. |
+| 5 | Custom 3D-printed flat caps with an MX stem | not found | Possible later; untested. |
+
+Rejected earlier by the owner (see `docs/keycaps.md`): sculpted low-profile sets, caps wider than the pitch, caps with legends.
+
+### Switches (sample first)
+
+Buy 10 to 20 loose Jade switches and 20 sensors first (about $21), measure them with calipers, run the sensor test in `docs/bringup.md` section A, and only then buy the rest. Sources in order: loose retail (Max Gaming at $0.89), Gateron's own store sets (pack size and price to confirm). Do not buy Jade Pro (40 gf) unless 30 gf feels too light: the firmware calibrates any switch, but the footprint is the same only by assumption.
+
+### Case
+
+| Option | Cost | Effort |
+|---|---|---|
+| FDM print at home | filament only (price not found) | Two halves fit a 180 x 180 mm bed; glue the lap joint. Sand the wall tops flat. |
+| MJF nylon from a service | about $17 plus shipping (derived, section 7) | Upload `cad/stl/case-left.stl` and `case-right.stl`, or `case.stl` as one piece. |
+| CNC aluminium | not found, likely the most expensive item | Needs a CAD review with the machinist; the 2 mm walls and the 8 mm height are printable-case numbers, not machining numbers. |
+| Laser-cut stack | not found | Not designed. |
+
+### Plate material
+
+| Material | For | Against |
+|---|---|---|
+| FR4 1.2 mm, black (default) | Same fab and order as the PCB, same thickness as the switch spec, matches `plate.kicad_pcb`. | Flex and no weight. Thickness tolerance of a PCB fab (+/-10 %) vs the spec's +0.01/-0.05 mm is a fit risk: measure the first plate. |
+| Aluminium 1.2 mm | Stiff, nicer sound. | Not priced, the 1.2 mm stock availability is unverified at the service I looked at, and it is a conductor sitting about 1.3 mm above the sensor-side PCB with steel/aluminium screws; magnetic interaction is untested. |
+| Steel 1.2 mm | Stiffest. | Magnetic: it will change the field at the sensors. Do not use with Hall switches without a test. |
+
+### Assembly
+
+| Option | Notes |
+|---|---|
+| Hand-solder everything (default) | 76 sensors, 380 bottom parts. 0805 and 0603 plus an LQFP-100 at 0.5 mm and a 0.5 mm USB-C: use paste and a hot plate or hot air for the MCU and USB-C, an iron for the rest. About a day. |
+| JLC partial assembly of the small parts | The costs and limits were **not found** (JLC assembly fees, which parts are in its basic library, how it handles the black 4-layer board). Blockers I did find: at LCSC, the STM32F723VET6 (C5270022), the SN74LV4051ADR (C128414) and the USB4105 (C3025063) have 0 stock, so those would have to be consigned. The SC4702SO has 2,085. The 76 + 76 + 76 passives and sensors are the tedious part, and the best candidates for JLC. |
+
+## Unverified in this list
+
+- Live prices for everything not at LCSC (Mouser, DigiKey, SP Keyboards, Max Gaming stock beyond 20, Gateron store pack sizes, kits, Pinecil, DISCO, probe).
+- Any PCB, plate, shipping, duty and print-service price.
+- Whether SP Keyboards F5 black blank exists and fits the Jade stem.
+- The ferrite replacement for C1017.
