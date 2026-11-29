@@ -1,23 +1,34 @@
 # steno-board: reproduce and check the whole design.  See docs/SETUP.md for the tools.
 PCB := pcb/kicad
-.PHONY: help layout pcb check fab plate print outline clean cad fabpack
+.PHONY: help layout pcb check fab plate print outline clean cad fabpack test test-all
 
 help:
 	@echo "make layout   regenerate pcb/layout.json from layout/layout.html (node)"
 	@echo "make pcb      regenerate the KiCad project from layout.json (placement only; routing is a separate step, see pcb/HANDOFF.md)"
 	@echo "make check    run every PCB check (DRC, ERC, plate DRC, USB pair, holes, standoffs, BOM)"
+	@echo "make plate    regenerate the top plate pcb/kicad/plate.kicad_pcb + plate.kicad_pro from the PCB outline and layout.json"
 	@echo "make fab      write Gerbers and drill files to pcb/fab/ (not committed)"
 	@echo "make print    1:1 layout print PDF (layout/print/)"
 	@echo "make outline  outline drawing pcb/kicad/renders/outline.png"
 	@echo "make fabpack  write the ready-to-send folder cad/fab/ (needs make cad first; docs/manufacturing.md)"
+	@echo "make test     fast tests (unit, consistency, CAD report, negative checks), about 30 s; see tests/README.md"
+	@echo "make test-all everything: fast tests plus check_all.sh, make cad and firmware cargo test (STENO_SLOW=1, many minutes)"
+	@echo "make clean    remove pcb/fab/ and pcb/tools/__pycache__"
 	@echo "make cad      3D CAD of the whole keyboard + case: cad/step, cad/stl, cad/renders, then cad/src/check.py (venv: cad/README.md)"
 
 layout:
 	node pcb/tools/export-layout.js
 
-# WARNING: this rewrites an UNROUTED board over pcb/kicad/steno.kicad_pcb.  Route with pcb/tools/route.py afterwards (pcb/HANDOFF.md 4a/5).
+# WARNING: this rewrites an UNROUTED board over pcb/kicad/steno.kicad_pcb and regenerates every generated file next to it:
+# steno.kicad_pcb, steno.kicad_pro, steno.kicad_dru, steno.kicad_sch, steno.kicad_sym, fp-lib-table, sym-lib-table,
+# steno_fp.pretty/*.kicad_mod, bom.csv, netlist.md, libhmk-analog.json, plate-outline.json.  Routing, plane/via work and
+# local hand edits in them are lost.  Route with pcb/tools/route.py afterwards (pcb/HANDOFF.md 4a/5).  Try it safely with:
+#   STENO_OUT=~/.cache/gen-out make pcb      (writes there instead of pcb/kicad/)
 pcb:
 	python3 pcb/tools/generate.py
+
+plate:
+	python3 pcb/tools/plate.py
 
 check:
 	pcb/tools/check_all.sh
