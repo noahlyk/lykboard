@@ -225,6 +225,7 @@ MCU_PINS = {
     "56": ("PB14/OTG_HS_DM", "USB_DM"), "57": ("PB15/OTG_HS_DP", "USB_DP"),
     "72": ("PA13/SWDIO", "SWDIO"), "76": ("PA14/SWCLK", "SWCLK"),
     "68": ("PA9", "UART_TX"), "69": ("PA10", "UART_RX"),     # USART1 TX / RX: console + ROM UART recovery
+    "70": ("PA11/OTG_FS_DM", "USB_FS_DM"), "71": ("PA12/OTG_FS_DP", "USB_FS_DP"),   # full speed: the chip's ROM USB DFU loader listens ONLY here (first flash with a USB cable on the pads)
     "40": ("PE10", "SCAN_STROBE"),  # spare GPIO to a test pad: scope the scan rate
 }
 for m, (pad, name) in enumerate(MUX_INPUT_PINS):
@@ -1275,7 +1276,7 @@ tp_n = 0
 for n_, anchor in _pads:
     tp_n += 1
     test_pad("TP%d" % tp_n, n_, anchor)
-for n_, pin in (("UART_RX", "69"), ("UART_TX", "68")):          # (the full-speed PA11 / PA12 pads were dropped: east-side congestion)
+for n_, pin in (("USB_FS_DP", "71"), ("USB_FS_DM", "70"), ("UART_RX", "69"), ("UART_TX", "68")):    # FS pads: first flash over USB (ROM DFU); RX / TX: ROM UART loader
     tp_n += 1
     test_pad("TP%d" % tp_n, n_, _near_pin(pin, (1, 0), 3.5))
 
