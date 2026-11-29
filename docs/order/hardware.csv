@@ -5,3 +5,4 @@ M2 x 5 button head screw (ISO 7380),25,21 needed + 4 spare (top)
 "M2 x 3 countersunk screw (90 deg, flat head)",25,21 needed + 4 spare (bottom)
 "Adhesive pad feet, 1.0 mm high, about 10 mm diameter",6,
 "Double-sided film tape 0.15 mm, 1.4 mm wide",about 0.7 m,"plate edge, cad/ASSEMBLY.md"
+"Ferrite bead 600 ohm at 100 MHz, 0805, 500 mA or more (FB1)",6,"no part number: the LCSC number in bom.csv is invalid; pick any suitable one at LCSC, Mouser or DigiKey"

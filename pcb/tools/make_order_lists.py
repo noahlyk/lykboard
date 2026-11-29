@@ -4,7 +4,7 @@
     python3 pcb/tools/make_order_lists.py
 
   lcsc.csv         "LCSC Part Number,Quantity,Comment": upload to LCSC's BOM tool; everything from the board BOM that LCSC stocks
-  mouser.csv       "Part Number,Quantity,Description,Link": the parts LCSC cannot supply (MCU, muxes, USB-C), Mouser numbers
+  mouser.csv       "Manufacturer Part Number,Quantity,Customer Part Number,...": the parts LCSC cannot supply (MCU, muxes, USB-C); header on row 1
   digikey.csv      the same parts with manufacturer part numbers (DigiKey's quick order / BOM manager takes those)
   maxgaming.csv    switches (loose) and the cheap placeholder keycap set
   spkeyboards.csv  keycaps
@@ -68,18 +68,15 @@ for old in ("lcsc-bom.csv", "other-vendors.csv", "mouser-paste.txt", "digikey-pa
         pass
 write("lcsc.csv", ["LCSC Part Number", "Quantity", "Comment"], lcsc)
 HDR = ["Part Number", "Quantity", "Description", "Link"]
-write("mouser.csv", HDR, [
-    ["511-STM32F723VET6", 2, "STM32F723VET6 MCU, LQFP-100 (U300)", "https://www.mouser.com/c/?q=STM32F723VET6"],
-    ["595-SN74LV4051ADR", 12, "SN74LV4051ADR 8:1 analog mux, SOIC-16 (U201-U210); 0 stock at LCSC on 2026-11-28", "https://www.mouser.com/c/?q=SN74LV4051ADR"],
-    ["640-USB4105-GF-A-060", 3, "GCT USB4105-GF-A-060 USB-C receptacle (J1); 0 stock at LCSC on 2026-11-28", "https://www.mouser.com/c/?q=USB4105-GF-A-060"],
-    ["(search: ferrite bead 600 ohm 0805)", 6, "FB1: any 0805 ferrite bead about 600 ohm at 100 MHz, 500 mA or more; the LCSC number in bom.csv is invalid", ""],
-])
-write("digikey.csv", HDR, [
-    ["STM32F723VET6", 2, "STM32F723VET6 MCU, LQFP-100 (U300)", "https://www.digikey.de/en/products/detail/stmicroelectronics/STM32F723VET6/18086212"],
-    ["SN74LV4051ADR", 12, "SN74LV4051ADR 8:1 analog mux, SOIC-16 (U201-U210); 0 stock at LCSC on 2026-11-28", "https://www.digikey.com.br/en/products/detail/texas-instruments/SN74LV4051ADR/374745"],
-    ["USB4105-GF-A-060", 3, "GCT USB4105-GF-A-060 USB-C receptacle (J1); 0 stock at LCSC on 2026-11-28", "https://www.digikey.com/en/products/result?keywords=USB4105-GF-A-060"],
-    ["(search: ferrite bead 600 ohm 0805)", 6, "FB1: any 0805 ferrite bead about 600 ohm at 100 MHz, 500 mA or more; the LCSC number in bom.csv is invalid", ""],
-])
+# Mouser's BOM tool: header on row 1, pick "Manufacturer Part Number" and "Quantity"; customer part numbers are cut at 21 characters
+MPN_HDR = ["Manufacturer Part Number", "Quantity", "Customer Part Number", "Description", "Link"]
+MPN_ROWS = [
+    ["STM32F723VET6", 2, "U300 MCU", "STM32F723VET6 MCU, LQFP-100", "%s"],
+    ["SN74LV4051ADR", 12, "U201-U210 mux", "8:1 analog mux, SOIC-16; 0 stock at LCSC on 2026-11-28", "%s"],
+    ["USB4105-GF-A-060", 3, "J1 USB-C", "GCT USB-C receptacle; 0 stock at LCSC on 2026-11-28", "%s"],
+]
+write("mouser.csv", MPN_HDR, [r[:4] + ["https://www.mouser.com/c/?q=" + r[0]] for r in MPN_ROWS])
+write("digikey.csv", MPN_HDR, [r[:4] + ["https://www.digikey.com/en/products/result?keywords=" + r[0]] for r in MPN_ROWS])
 write("maxgaming.csv", HDR, [
     ["Gateron Low Profile Magnetic Jade (30 gf)", 80, "76 keys + 4 spare; buy 10 to 20 first to measure (minimum 10)", "https://us.maxgaming.com/us/switches/jade-low-profile-switch"],
     ["Blank keycap set, black, MX stem (cheap placeholder)", 1, "optional: placeholder caps while waiting for the F15 flat caps", "https://us.maxgaming.com/us/-83/blank-keycap-set-black"],
@@ -97,5 +94,6 @@ write("hardware.csv", ["Item", "Quantity", "Notes"], [
     ["M2 x 3 countersunk screw (90 deg, flat head)", 25, "21 needed + 4 spare (bottom)"],
     ["Adhesive pad feet, 1.0 mm high, about 10 mm diameter", 6, ""],
     ["Double-sided film tape 0.15 mm, 1.4 mm wide", "about 0.7 m", "plate edge, cad/ASSEMBLY.md"],
+    ["Ferrite bead 600 ohm at 100 MHz, 0805, 500 mA or more (FB1)", 6, "no part number: the LCSC number in bom.csv is invalid; pick any suitable one at LCSC, Mouser or DigiKey"],
 ])
 print("docs/order/: lcsc.csv (%d lines) + mouser, digikey, maxgaming, spkeyboards, st, hardware" % len(lcsc))
