@@ -2929,7 +2929,7 @@
 	(footprint "steno_fp:Standoff_M2"
 		(layer "F.Cu")
 		(uuid "6b50fa92-c645-4c0c-8d1b-3d16cec38b0d")
-		(at 155 163)
+		(at 157.75 163)
 		(property "Reference" "H20"
 			(at 0 2.25 0)
 			(unlocked yes)
