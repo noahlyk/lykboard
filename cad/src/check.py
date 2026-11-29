@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Geometry checks on the CAD (run cad/build.py first; make cad runs both).
+"""Geometry checks on the CAD (run cad/src/build.py first; make cad runs both).
 
-    ~/.cache/steno-cad-venv/bin/python cad/check.py          # exit 1 on any FAIL
+    ~/.cache/steno-cad-venv/bin/python cad/src/check.py          # exit 1 on any FAIL
 
 Writes the report to cad/out/check-report.txt as well.
 """
