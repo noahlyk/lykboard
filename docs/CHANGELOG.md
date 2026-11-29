@@ -1,0 +1,26 @@
+# Changelog
+
+From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits and from re-running the checks on 2026-11-29; current status and open items are in `STATUS.md`. Nothing has been ordered or built. The commits after `78e64fe` (2026-11-28) are local only; the repository is private and nothing is pushed without the owner's yes.
+
+## 2026-11-29
+
+- **Board, final**: no vias inside SMD pads (router rule, `strip_pad_vias.py`; vias centred in a pad 39 -> 3, all GND: U301 pad 1, MCU pads 49 and 99). `route_all.sh` strips pad vias, adds GND stubs (`gnd_pad_vias.py`), builds the In2 GND islands (`gnd_islands.py`) and retries Freerouting up to 3 times when nets stay open. Standoff keep-out: tracks and vias 1.6 mm from each hole centre. 2669 track segments, 723 vias, 0 DRC / 0 unconnected, ERC 0. Label `gec366e2`.
+- **Flashing**: FS+ / FS- pads (TP13 / TP14, PA12 / PA11) are back, so the first flash and recovery go over a cut USB cable with the chip's ROM loader; no probe needed. Pad, net and pin wiring is tested (`tests/test_pcb_pads.py`).
+- **Firmware fixes** (audit; 200 host tests, was 196): the Fn media key no longer freezes keyboard reports, instruction cache on, boot-key read waits 500 us for the key's RC filter, remote wakeup, mux settle 3 -> 1 us (scan 64 -> 48 us calculated), ADC DMA buffer in SRAM1, `flash.sh` accepts only the 320 KB app region, firmware key numbers follow `layout.json` order (10 thumb and bottom-row keys were on the wrong sensor). Still open: scan not tied to USB SOF, the 128 KB profile sector stalls a save for up to about 2 s, suspend current cannot meet 2.5 mA, bring-up checks.
+- **Datasheet audit** (ST DS11853 Rev 8, TI SCLS428K, GCT USB4105, AP2114, Bourns, SC4702): no blockers; eight items to verify on the first board (PTC derating, crystal ESR, HS PHY, USB4105 board edge, decoupling distances, TVS clamp, filter-cap text, pre-enumeration current). See `STATUS.md` 2.1, 2.2.
+- **CAD**: USB-C plug pocket in the back wall (12.6 x 5.75 x 1.4 mm, on by default), plug mating checks, `USB_POCKET_OPEN_BOTTOM` option; the mouth is 1.72 mm behind the wall face and a spec plug mates by 0.125 mm. Report: 49 PASS, 0 FAIL, 3 WARN, 6 INFO. Generated plate, STEP, STL, renders, PDF and print outputs are byte-identical on rerun (checked with `git status` after each).
+- **Tests and CI**: `make test` (52 tests, about 25 s) and `make test-all`; `check.yml` has 5 jobs (`test`, `pcb`, `cad`, `firmware`, `slow`), not run anywhere yet.
+- **Docs**: every count re-derived from the files; `STATUS.md` lists each open item once with how to verify it.
+
+## 2026-11-28
+
+- **Board**: 4 copper layers, electronics moved under the keys (underside), outline a true offset of the keys (now 2.5 mm to the caps), 21 standoffs, USB-C changed to the GCT USB4105-GF-A-060 so nothing pokes through the top, real Gateron Jade footprint (71 switches turned 180 degrees, 5 not). Routed with the new Rust maze router and `route_all.sh`: 0 DRC / 0 unconnected.
+- **CAD**: parametric model in `cad/src`, tray case on the plate outline with a flush plate, thinner stack (3.0 mm standoffs, countersunk bottom screws, 1.0 mm feet: 22.05 -> 20.05 mm), fab pack export (`make fabpack`).
+- **Firmware**: live profiles (4 slots) and SOCD, measurement mode (protocol 3), `steno-bench`, bootloader asks for 500 mA, unused GPIOs parked in analog mode.
+- **Docs**: README, shopping list with prices, bring-up plan, manufacturing guide, `STATUS.md`.
+
+## 2026-11-27
+
+- First routed board: 2 layers, 256.8 x 145.6 mm with a back strip for the electronics, 19.29 mm pitch for the F5 flat caps, STM32F723 with the internal HS PHY, review-2 fixes (REXT, crystal, LDO copper, BOOT0 / NRST, X7R filter caps, SWD row), LDO thermal model.
+- Rust firmware workspace (`common`, `board`, `app`, `bootloader`, `calib`) with host tests; first parametric CAD.
+- Keycap research and decision (SP Keyboards F5), `make check`, BOM check, setup docs.
