@@ -78,7 +78,7 @@ cargo run -p steno-bench -- --selftest    # measurement tool against a simulated
 ## Build guide, in order
 
 1. **Read the gates** (below) and `docs/bringup.md`. Do not order the PCB before the sample checks pass.
-2. **Order the samples and the discovery board** (`docs/shopping-list.md`, "Quick answer"): about 20 Jade switches, 20 SC4702 sensors, 5 F5 caps, an STM32F723E-DISCO, an SWD probe.
+2. **Order the samples and the discovery board** (`docs/shopping-list.md`, "Quick answer"): about 20 Jade switches, 20 SC4702 sensors, 5 F5 caps, an STM32F723E-DISCO (no probe needed: the first flash goes over a cut USB cable on the FS+ / FS- pads).
 3. **Run the checks in `docs/bringup.md` section A**: caliper the switch, spacer height and peg fit, cap fit, sensor swing and polarity, USB High-Speed on the discovery board. Fix `pcb/tools/generate.py` and rerun `make check` if the footprint needs to change.
 4. **Re-read `pcb/kicad/bom.csv`** (the USB-C part is the GCT USB4105-GF-A-060, LCSC C3025063, 0 stock there; the ferrite C1017 is not listed at LCSC and needs a replacement). Re-run `make check`, `make cad` and `make fabpack`. The silk label still names an old dirty commit: commit, run `python3 pcb/tools/relabel.py`, `make check`, commit the board, so the label names a real commit (`docs/STATUS.md` 2.3).
 5. **Order** (`docs/manufacturing.md`; nothing is uploaded without the owner's yes): `make fabpack` for `cad/fab/` (or `make fab` for the bare Gerbers), then the PCB and plate at a fab (JLCPCB is the working assumption: 4 layers, 1.2 mm, black), and the electronics (LCSC plus Mouser or DigiKey for the MCU, mux and USB-C, which are out of stock at LCSC). Quote the unpriced items first.
@@ -94,7 +94,7 @@ cargo run -p steno-bench -- --selftest    # measurement tool against a simulated
 
 ## Tools you need
 
-Fine-tip temperature-controlled soldering iron, thin solder, flux, solder wick, tweezers and a magnifier or microscope; a hot plate or hot-air station and a paste stencil are strongly advised for the MCU and USB-C. A multimeter, an oscilloscope (the VDD/VDDA check needs a scope), calipers, an SWD probe (CMSIS-DAP or ST-Link), a USB-C cable, hex keys. On the computer: KiCad 10 (`kicad-cli`, python `pcbnew`), Python 3, Node.js, Rust (`thumbv7em-none-eabihf` target), `dfu-util`, `probe-rs` (optional), `rsvg-convert`, `uv` for the CAD venv. Full list: `docs/SETUP.md`.
+Fine-tip temperature-controlled soldering iron, thin solder, flux, solder wick, tweezers and a magnifier or microscope; a hot plate or hot-air station and a paste stencil are strongly advised for the MCU and USB-C. A multimeter, an oscilloscope (the VDD/VDDA check needs a scope), calipers, a spare USB cable to cut for the first flash (an SWD probe is optional), a USB-C cable, hex keys. On the computer: KiCad 10 (`kicad-cli`, python `pcbnew`), Python 3, Node.js, Rust (`thumbv7em-none-eabihf` target), `dfu-util`, `probe-rs` (optional), `rsvg-convert`, `uv` for the CAD venv. Full list: `docs/SETUP.md`.
 
 ## Open hardware gates
 

@@ -2,7 +2,7 @@
 
 Nothing here has been done yet: no part is ordered and the firmware has never run on hardware. The status of every open number is in `docs/STATUS.md`. Each step has a pass criterion. Stop and write down the result at the first failure. Order matters: the cheap checks come before money is spent, and before anything is soldered onto the real board.
 
-Test points and pads on the board (from `pcb/kicad/netlist.md`; confirm on the silk, `pcb/kicad/assembly-bottom.pdf`): TP1 VBUS, TP2 +3V3 (VDD), TP3 +3V3A (VDDA and the sensor supply), TP4/TP5/TP12 GND, TP6/TP7/TP8 mux selects S0/S1/S2, TP9 and TP10 mux 0 and mux 9 outputs, TP11 scan strobe (high during a scan), TP13/TP14 UART RX/TX. J2 is the 1x5 SWD pad row (`3V3 DIO CLK RST GND`, not fitted). PP1 is the BOOT0 pad pair, PP2 the NRST pad pair.
+Test points and pads on the board (from `pcb/kicad/netlist.md`; confirm on the silk, `pcb/kicad/assembly-bottom.pdf`): TP1 VBUS, TP2 +3V3 (VDD), TP3 +3V3A (VDDA and the sensor supply), TP4/TP5/TP12 GND, TP6/TP7/TP8 mux selects S0/S1/S2, TP9 and TP10 mux 0 and mux 9 outputs, TP11 scan strobe (high during a scan), TP13 / TP14 full-speed USB FS+ / FS- (first flash with a cut USB cable), TP15 / TP16 UART RX/TX. J2 is the 1x5 SWD pad row (`3V3 DIO CLK RST GND`, not fitted). PP1 is the BOOT0 pad pair, PP2 the NRST pad pair.
 
 ## A. Before ordering the PCB (samples and the discovery board; parts in `docs/shopping-list.md`)
 
@@ -31,7 +31,7 @@ Work in this order. Power it from a current-limited bench supply first, never th
 9. **Scan strobe and mux.** TP11 high during a scan; TP6 to TP8 show the select pattern. Measure the full scan time (TP11 pulse width) and `steno-calib info`. Pass: under 125 us.
 10. **Sensors and calibration.** With all 76 sensors fitted and switches in: `steno-calib info`, `steno-calib calibrate`, `steno-calib status`. Pass: every key shows a swing at least `MIN_SPAN` (200 LSB), no key clips (clipping margin well above 0), the rest-noise is low. Note the sensor direction per key (it should be uniform, but the CAD says five switches are mounted unturned: R1C7 and T1 to T4; the firmware reads either polarity).
 11. **Bootloader key.** Hold R1C1 while plugging in: the board stays in the bootloader (`1209:0002`, `dfu-util -l`). Also check Fn+B and `steno-calib bootloader`.
-12. **Recovery.** Prove the way back before relying on the board: with a probe, `probe-rs erase` and re-flash over SWD (J2); and, once, the ROM UART bootloader path (USART1 pads TP13/TP14, PP1 bridged, `firmware/README.md` "Recovery"). Pass: the board comes back to the bootloader and the app both times.
+12. **Recovery.** Prove the way back before relying on the board: with a cut USB cable on TP1 / TP4 / TP13 (FS+) / TP14 (FS-) and PP1 bridged, flash the bootloader again with `dfu-util` (`firmware/README.md` "First time, over USB"); the first flash of a new board is this same step. SWD (J2) and the ROM UART loader (TP15 RX, TP16 TX) are alternatives. Pass: the board comes back to the bootloader and the app both times.
 13. **Soak.** Type for an hour with all keys, then run a held-key test: 8 kHz stays steady and no key chatters. Check suspend and resume, and the BIOS boot-protocol keyboard.
 
 ## C. Mechanical and case

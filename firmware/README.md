@@ -102,8 +102,26 @@ tags change), so a dirty tree after the last rerun can still show a clean-lookin
 
 ## Flash
 
-**First time: SWD.** Solder or press a 1.27 mm header into J2 (`3V3 DIO CLK RST GND`) and use a
-CMSIS-DAP or ST-Link probe. With probe-rs (not installed here; commands from its documentation, not run):
+**First time, over USB (no probe needed).** The chip's built-in USB loader only listens on the full-speed pins PA11/PA12,
+not on the USB-C port (which is wired to the high-speed pins PB14/PB15). Those two pins are on the test pads
+**FS+ (TP13, PA12) and FS- (TP14, PA11)**, so the first flash uses a plain USB cable:
+
+1. Cut a spare USB cable (an old USB-A cable is fine) and strip the four wires: red = 5 V, black = GND, green = D+,
+   white = D-. Solder or hold them on: red to TP1 (VBUS), black to TP4 (GND), green to TP13 (FS+), white to TP14 (FS-).
+2. Bridge PP1 (BOOT0 to 3V3), then plug the cable into the PC. The board powers up in the chip's ROM loader.
+3. `dfu-util -l` shows a `0483:df11` STM32 BOOTLOADER device. Convert the bootloader to a binary and flash it at the
+   start of flash (commands from the tools' documentation, not run on this board):
+
+```
+arm-none-eabi-objcopy -O binary target/thumbv7em-none-eabihf/release/steno-bootloader steno-bootloader.bin
+dfu-util -a 0 -s 0x08000000 -D steno-bootloader.bin
+```
+
+4. Unplug, remove the PP1 bridge and the cable, plug in the USB-C. Hold R1C1 while plugging in (bootloader), then flash
+   the app with `cargo fw-flash` (below). From now on everything goes over the USB-C port.
+
+SWD still works as an alternative (a 1.27 mm header in J2 = `3V3 DIO CLK RST GND`, a CMSIS-DAP or ST-Link probe; not
+needed for this route). With probe-rs (not installed here; commands from its documentation, not run):
 
 ```
 probe-rs erase --chip STM32F723VETx
@@ -116,23 +134,22 @@ The ELFs carry their own addresses, so both go in as they are. `probe-rs downloa
 writes, so the calibration page survives unless `erase` is used. The exact probe-rs chip name is unverified; `probe-rs
 chip list | grep F723` shows it.
 
-**Recovery.** The USB-C port is wired to the HS pins (PB14/PB15), where the F7 ROM DFU does not run, so ST's ROM
-DFU over USB is not an option. In order of effort:
+**Recovery.** In order of effort:
 
 1. Normal path, no tools: the custom USB DFU bootloader. Hold the bootloader key (R1C1) while plugging in, then
    `cargo fw-flash` (below). This works as long as the bootloader itself is intact.
-2. Bootloader damaged, with a probe: SWD through J2 as above (`probe-rs erase`, then both downloads).
-3. Bootloader damaged, no probe: the ROM UART bootloader on USART1 (PA9 = TX, PA10 = RX). Connect a 3.3 V USB-UART
-   adapter to the RX / TX test pads and a GND pad (the adapter's TX to the board's RX, RX to TX), bridge PP1
-   (BOOT0 to 3V3), then plug in or bridge PP2 (NRST to GND) to reset. Remove the PP1 bridge afterwards. Flash with
-   `stm32flash` or STM32CubeProgrammer (UART mode, 8E1) from the `.bin` files, the bootloader at `0x08000000`:
+2. Bootloader damaged: repeat "First time, over USB" above (the ROM loader cannot be erased), with the cable on the
+   FS+ / FS- pads.
+3. Alternatives: SWD through J2 as above, or the ROM UART bootloader on USART1 (PA9 = TX, PA10 = RX): connect a 3.3 V
+   USB-UART adapter to the RX (TP15) / TX (TP16) test pads and a GND pad (the adapter's TX to the board's RX, RX to
+   TX), bridge PP1 (BOOT0 to 3V3), then plug in or bridge PP2 (NRST to GND) to reset. Remove the PP1 bridge afterwards.
+   Flash with `stm32flash` or STM32CubeProgrammer (UART mode, 8E1) from the `.bin` files, the bootloader at `0x08000000`:
 
 ```
 stm32flash -w steno-bootloader.bin -v -S 0x08000000 /dev/ttyUSB0
 ```
 
-   Then flash the app through step 1 (or the same way at its address). Commands from the tools' documentation, not
-   run on this board; the pad pair and pad names are from `pcb/tools/generate.py`.
+   Commands from the tools' documentation, not run on this board; the pad names are from `pcb/tools/generate.py`.
 
 **After that: USB DFU, one command.**
 
