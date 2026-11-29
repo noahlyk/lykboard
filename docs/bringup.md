@@ -1,6 +1,6 @@
 # Bring-up and validation plan
 
-Nothing here has been done yet: no part is ordered and the firmware has never run on hardware. Each step has a pass criterion. Stop and write down the result at the first failure. Order matters: the cheap checks come before money is spent, and before anything is soldered onto the real board.
+Nothing here has been done yet: no part is ordered and the firmware has never run on hardware. The status of every open number is in `docs/STATUS.md`. Each step has a pass criterion. Stop and write down the result at the first failure. Order matters: the cheap checks come before money is spent, and before anything is soldered onto the real board.
 
 Test points and pads on the board (from `pcb/kicad/netlist.md`; confirm on the silk, `pcb/kicad/assembly-bottom.pdf`): TP1 VBUS, TP2 +3V3 (VDD), TP3 +3V3A (VDDA and the sensor supply), TP4/TP5/TP12 GND, TP6/TP7/TP8 mux selects S0/S1/S2, TP9 and TP10 mux 0 and mux 9 outputs, TP11 scan strobe (high during a scan), TP13/TP14 UART RX/TX. J2 is the 1x5 SWD pad row (`3V3 DIO CLK RST GND`, not fitted). PP1 is the BOOT0 pad pair, PP2 the NRST pad pair.
 
@@ -14,12 +14,13 @@ Test points and pads on the board (from `pcb/kicad/netlist.md`; confirm on the s
 6. **Sensor filter.** 2.2 k with 22 nF per key; the SC4702 load limit is 470 pF at the pin. Scope the output while pressing. Pass: no ringing or oscillation, the step settles in well under 10 us.
 7. **USB High-Speed on the STM32F723E-DISCO** (the board crate's USB bring-up, `firmware/README.md` "Hardware gate" item 1). Pass: `lsusb -t` shows 480M; 8 kHz polling confirmed with usbmon or an event-timestamp tool (125 us between reports). If it falls back to full speed, bInterval 1 means 1 ms and the 8 kHz target fails. If this does not work, reopen the MCU choice **before** ordering boards.
 8. **ADC scan time** on the DISCO: toggle a pin around one full scan. Pass: under 125 us for all 10 mux outputs (calculated 64 us, not measured).
+9. **USB-C sample** (GCT USB4105-GF-A-060, from a distributor with stock; LCSC shows 0). Caliper the body height (the CAD assumes 3.31 mm, a datasheet maximum) and the shield stake length below the seating plane (assumed 0.6 mm, from a listing; the board is 1.2 mm thick and `pcb/tools/check_tht_tops.py` allows no protrusion above the top). Pass: height at most 3.31 mm and stakes at most 0.6 mm (shorter than the board with the mask). If the stakes are longer, the part pokes into the R1C7 switch case: change the part or the footprint before ordering.
 
 ## B. First board
 
 Work in this order. Power it from a current-limited bench supply first, never the PC port first.
 
-1. **Visual and continuity.** Check against `pcb/kicad/assembly-bottom.pdf`. With the board unpowered, ohm out +3V3 to GND, +3V3A to GND, VBUS to GND (should be high and not a short), and each to its neighbours. Check the USB-C shell and pads under a microscope: 0.5 mm pitch bridges are the most likely mistake.
+1. **Visual and continuity.** Check against `pcb/kicad/assembly-bottom.pdf`. With the board unpowered, ohm out +3V3 to GND, +3V3A to GND, VBUS to GND (should be high and not a short), and each to its neighbours. Check the USB-C shell and pads under a microscope: 0.5 mm pitch bridges are the most likely mistake. Also look at the 0603/0805 pads that have a via inside them (31 to 40 on the board depending on how they are counted, `docs/STATUS.md`; none plugged): solder wicking down the via leaves a dry joint, so check each joint under magnification and reflow with less paste if one is starved.
 2. **First power: bench supply, 5 V, current limit 100 mA** on VBUS (TP1) and GND. Pass: current settles low (tens of mA), no part gets warm. Then measure TP2 (+3V3): 3.3 V +/-3 %. Measure TP3 (+3V3A).
 3. **Scope VDD against VDDA at plug-in.** Probe TP2 (VDD) and TP3 (VDDA) with the same scope, ground spring on the nearest GND pad, trigger on the VBUS rise (or on TP2), 1 ms/div then 100 us/div. VDDA comes from VDD through the 0.47 ohm resistor and the ferrite, so it lags and is quieter. Pass: VDDA follows VDD (it must not exceed VDD by more than a diode drop during the ramp), both settle within a few ms without overshoot above 3.6 V, and the ripple at the sensor supply is small (note the peak-to-peak number; the sensors are ratiometric, but noise adds to the ADC counts). Record the drop across the 0.47 ohm resistor (calculated 41 mV, not measured). Repeat with the USB cable plugged in under power-on and with a warm start.
 4. **LDO heat.** After 10 minutes at full scan, the regulator case should be under about 60 C (modelled +46 C at 0.65 W open air, +51 C closed; not measured). A 1.0 ohm dropper is the fallback if it runs hot.
@@ -30,23 +31,25 @@ Work in this order. Power it from a current-limited bench supply first, never th
 9. **Scan strobe and mux.** TP11 high during a scan; TP6 to TP8 show the select pattern. Measure the full scan time (TP11 pulse width) and `steno-calib info`. Pass: under 125 us.
 10. **Sensors and calibration.** With all 76 sensors fitted and switches in: `steno-calib info`, `steno-calib calibrate`, `steno-calib status`. Pass: every key shows a swing at least `MIN_SPAN` (200 LSB), no key clips (clipping margin well above 0), the rest-noise is low. Note the sensor direction per key (it should be uniform, but the CAD says five switches are mounted unturned: R1C7 and T1 to T4; the firmware reads either polarity).
 11. **Bootloader key.** Hold R1C1 while plugging in: the board stays in the bootloader (`1209:0002`, `dfu-util -l`). Also check Fn+B and `steno-calib bootloader`.
-12. **Soak.** Type for an hour with all keys, then run a held-key test: 8 kHz stays steady and no key chatters. Check suspend and resume, and the BIOS boot-protocol keyboard.
+12. **Recovery.** Prove the way back before relying on the board: with a probe, `probe-rs erase` and re-flash over SWD (J2); and, once, the ROM UART bootloader path (USART1 pads TP13/TP14, PP1 bridged, `firmware/README.md` "Recovery"). Pass: the board comes back to the bootloader and the app both times.
+13. **Soak.** Type for an hour with all keys, then run a held-key test: 8 kHz stays steady and no key chatters. Check suspend and resume, and the BIOS boot-protocol keyboard.
 
 ## C. Mechanical and case
 
-1. **Standoff and spacer heights**: from section A2, confirm with real parts: floor-to-PCB 4.0 mm (M2 female-female), spacer 1.30 (adjusted), screws M2x6 (top) and M2x3 (bottom). Aim for three threads or more of engagement (`cad/ASSEMBLY.md`: 2.30 mm top, 1.40 mm bottom).
-2. **USB-C opening**: the cutout is 9.95 x 4.31 mm and the receptacle mouth sticks out 0.21 mm beyond the wall (`cad/README.md`). Test-fit the case half before gluing; with the USB4105 the CAD check should be rerun on the real board (`make cad`).
+1. **Standoff and spacer heights**: from section A2, confirm with real parts: floor-to-PCB 3.0 mm (M2 female-female; leaves 0.50 mm of air under the 2.50 mm switch posts, so caliper a real post), spacer 1.30 (adjusted), screws M2x5 button head (top) and M2x3 countersunk (bottom). The CAD engagement is only 1.30 mm top and 1.44 mm bottom (about three threads): check by hand that nothing bottoms out (`cad/ASSEMBLY.md`).
+2. **USB-C opening**: the cutout is 9.95 x 4.31 mm and the USB4105-GF-A-060 mouth sits 1.72 mm inside the outer wall face (`cad/README.md`). Test-fit the case half before gluing, with the real receptacle on the real board.
 3. **Print and fit**: print the two halves, check the lap joint, the 21 floor holes and the 0.3 mm gap to the PCB on the real board; sand the wall tops flat. The plate edge is held by 0.15 mm film tape on the wall tops (tape product and bond are unverified).
 4. **Switches in the plate**: fit all 76 switches into the plate windows before soldering to the PCB if you want to catch a press fit early.
-5. **Feet**: 6 bumpers D10 x 2.0 under the floor (not verified).
+5. **Feet**: 6 adhesive pads, 1.0 mm high, under the floor (the floor screw heads are flush; not verified).
 
 ## Stop conditions (do not order the PCB if)
 
 - USB HS does not enumerate at high speed on the DISCO.
 - The sensor clips on every Jade, or the swing is under 200 counts.
 - The Jade footprint differs from the placeholder or the drawing in a way that needs a PCB redesign (then change `generate.py`, re-route, re-run `make check`).
+- The USB4105-GF-A-060 sample has stakes longer than the board (they would poke through the top) or is taller than 3.31 mm.
 - The peg holes or plate windows need a different size: fix the footprint and plate files first.
 
 ## Not verified yet (everything above is a plan)
 
-USB High-Speed on the F723 internal PHY, the 8 kHz scan budget, the sensor swing and polarity, the LDO temperature, the VDD/VDDA ramp, the crystal load, the USB4105 footprint, the stack and spacer height, the peg and window fits, the bottom-out margin, the tape.
+USB High-Speed on the F723 internal PHY, the 8 kHz scan budget, the sensor swing and polarity, the LDO temperature, the VDD/VDDA ramp, the crystal load, the USB4105 footprint and its stake length and height, via-in-pad solder wicking, the stack and spacer height, the 0.50 mm post clearance, the peg and window fits, the bottom-out margin, the tape.

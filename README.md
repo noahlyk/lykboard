@@ -1,16 +1,16 @@
 # steno-board
 
-A custom one-piece ortholinear keyboard for steno and gaming. 76 keys, Hall-effect analog switches, Rust firmware, 8 kHz USB target. Everything is designed and scripted in this repository (layout, KiCad PCB, firmware, case CAD). **Nothing has been ordered, built or run on hardware yet.** The open hardware gates are listed below with how to verify each.
+A custom one-piece ortholinear keyboard for steno and gaming. 76 keys, Hall-effect analog switches, Rust firmware, 8 kHz USB target. Everything is designed and scripted in this repository (layout, KiCad PCB, firmware, case CAD). **Nothing has been ordered, built or run on hardware yet.** The design is routed and checked (0 DRC violations, 0 unconnected); `docs/STATUS.md` says what is verified, what is open, and what the owner still has to decide.
 
 ## Features
 
 - 76 keys on a flat, straight ortholinear grid, 19.29 mm pitch, no stagger. The four thumb keys (two pairs) are tilted 20 degrees. Flat black F5 caps (18.29 mm square, about 3.8 mm tall) with a uniform 1.0 mm gap.
-- Gateron Low Profile Magnetic Jade switches (linear, 30 gf, 3.5 mm travel) read by one linear Hall sensor per key (Semiment SC4702SO-N-TR, PJSEMI AH49HSC as a fallback). Analog readout with per-key calibration and rapid trigger (static, compiled-in settings in the firmware as of this writing, `firmware/README.md`). Live sensitivity profiles and SOCD handling over vendor HID are the stated target; they are not in the firmware tree yet and `firmware/docs/` does not exist yet, so treat them as planned until that lands.
-- STM32F723VET6 (Cortex-M7, 216 MHz, on-chip USB High-Speed PHY) running Rust firmware (embassy), 10 x 8:1 analog muxes into three ADCs, one full scan calculated at 64 us (not measured), NKRO, USB High-Speed with an 8 kHz polling target.
-- 4-layer PCB, 1.2 mm, black mask, all electronics on the underside, only switches and standoffs on top. The board outline is a true offset of the keys with a 2.5 mm margin to the nearest keycap. USB-C (GCT USB4105-GF-A-060) at the back centre.
+- Gateron Low Profile Magnetic Jade switches (linear, 30 gf, 3.5 mm travel) read by one linear Hall sensor per key (Semiment SC4702SO-N-TR, PJSEMI AH49HSC as a fallback). Analog readout with per-key calibration and rapid trigger. Firmware features (all host-tested, none run on hardware): four live profiles (gaming, typing, steno, spare) with per-key actuation, release point and rapid trigger, changed over vendor HID without reflashing; SOCD resolution per key pair (neutral, last input wins, first input wins, depth wins); a read-only measurement mode and the `steno-bench` host tool for rest noise, travel sweeps, repeatability and polling checks; a USB DFU bootloader that asks the host for 500 mA; unused GPIOs parked in analog mode. Protocol: `firmware/docs/hid-profiles.md`; measuring: `firmware/docs/benchmarking.md`.
+- STM32F723VET6 (Cortex-M7, 216 MHz, on-chip USB High-Speed PHY) running Rust firmware (embassy), 10 x 8:1 analog muxes into three ADCs, one full scan calculated at 64 us (not measured), NKRO, USB High-Speed with an 8 kHz polling target. Recovery without a working bootloader: SWD (J2) or the ROM UART bootloader on USART1 (not ST's USB DFU: the USB-C is wired to the HS pins).
+- 4-layer PCB, 1.2 mm, black mask, all electronics on the underside (under the keys), only switches and standoffs on top. The board outline is a true offset of the keys: 2.5 mm to the nearest keycap, 2.0 mm beyond the key cells. USB-C (GCT USB4105-GF-A-060, LCSC C3025063, SMT contacts and 0.6 mm shield stakes that stay inside the board) at the back centre.
 - Steno: the standard 22-key layout with the vowels on the four tilted thumb keys. Bottom row, left to right: `Ctrl  Super  Alt | Space  Enter | Del  Bksp | Alt  Fn  Ctrl  PgDn`. The Fn layer has only what has no other key (arrows on `H J K L`, Home/End/Insert, media and system keys on `F1` to `F12`, F13 to F24 on the number row, launch keys, a bootloader key).
 - No LEDs, no RGB, no hot-swap. Hand-solderable (0603/0805 passives, LQFP-100, SOIC-16, SOT-23); a partial JLC assembly is an open option (see `docs/shopping-list.md`).
-- Case: a printable one-piece tray (two halves for a 180 mm bed) with an FR4 top plate that sits flush on the wall tops; 21 M2 posts through the plate, PCB and floor. Printed or machined: the CAD is built for printing; machining is a later option (`cad/README.md`).
+- Case: a printable one-piece tray (two halves for a 180 mm bed) with an FR4 top plate that sits flush on the wall tops; 21 M2 posts through the plate, PCB and floor (two of them hidden in the gaps between the thumb keys). Overall height 20.05 mm with feet. Printed or machined: the CAD is built for printing; machining is a later option (`cad/README.md`).
 
 ## Specs
 
@@ -18,9 +18,9 @@ A custom one-piece ortholinear keyboard for steno and gaming. 76 keys, Hall-effe
 |---|---|---|
 | Keys, pitch | 76, 19.29 x 19.29 mm | `pcb/layout.json` |
 | Key area | about 250.8 x 128.3 mm | `pcb/PLAN.md` |
-| PCB | about 254.8 x 132.8 mm, 4 copper layers, 1.2 mm, 2.5 mm outline margin to the keycaps | `cad/out/summary.json`, `cad/README.md` (routing still being finished) |
-| Case | 259.4 x 137.4 x 7.95 mm tray, floor 1.6 mm, walls 2.0 mm | `cad/README.md` |
-| Overall height | 20.05 mm (22.05 mm with feet), cap top to floor | `cad/README.md` |
+| PCB | about 254.8 x 132.8 mm, 4 copper layers, 1.2 mm, 2.5 mm outline margin to the keycaps | `cad/out/summary.json`, `docs/STATUS.md` |
+| Case | 259.4 x 137.4 x 6.95 mm tray, floor 1.6 mm, walls 2.0 mm | `cad/out/summary.json`, `cad/README.md` |
+| Overall height | 20.05 mm cap top to the underside of the 1.0 mm feet (19.05 mm without feet) | `cad/ASSEMBLY.md` |
 | Plate | 1.2 mm FR4 (or metal), 14.00 mm switch windows, 4 rotated 20 degrees | `pcb/tools/plate.py` |
 | Switch | Gateron LP Magnetic Jade, spec KS-33CF10B030NW-D272 v2 | `docs/research-hardware-gates.md` |
 | MCU | STM32F723VET6, USB HS internal PHY, 25 MHz crystal | `pcb/BUILD-REPORT.md`, `firmware/README.md` |
@@ -33,15 +33,16 @@ A custom one-piece ortholinear keyboard for steno and gaming. 76 keys, Hall-effe
 |---|---|
 | `README.md`, `Makefile`, `LICENSE`, `NOTICE`, `.gitignore` | this file; the `make` entry points; GPL-3.0-or-later text; credits |
 | `layout/` | `layout.html` (the locked key layout page: positions, tilt solver, Fn layer, steno overlay; open in a browser); `print/` (1:1 print: `make-print.py`, PDF and SVG) |
-| `pcb/` | everything electrical; read `HANDOFF.md` first, then `PLAN.md`, `BUILD-REPORT.md` |
+| `pcb/` | everything electrical; read `HANDOFF.md` first (current state, how to re-route), then `PLAN.md`; `BUILD-REPORT.md` is the design record (its 2-layer phase sections are history) |
 | `pcb/layout.json` | every key position in mm, generated from `layout/layout.html` |
-| `pcb/kicad/` | the KiCad 10 project: `steno.kicad_pcb` (board), `steno.kicad_sch` (generated schematic), `plate.kicad_pcb`, `plate-outline.json`, `bom.csv` (source of truth for parts), `netlist.md`, `libhmk-analog.json` (mux and ADC table read by the firmware), DRC/ERC reports, `assembly-bottom.pdf`, `renders/`, `steno_fp.pretty/` (footprints) |
-| `pcb/tools/` | Python generator and checks: `generate.py` (placement), `route.py` (routing), `plate.py`, `check_*.py`, `check_all.sh` |
-| `pcb/router/` | the Rust maze router (`steno-router`) used to finish routing |
-| `pcb/*.md` | `HANDOFF.md`, `PLAN.md`, `BUILD-REPORT.md` (current facts), `research.md`, `design-review.md`, `review-2.md`, `sensor-alternatives.md`, `flush-back-notes.md` (historical records), `flush-back.patch` |
-| `cad/` | 3D model of the keyboard and case: `src/` (build123d scripts), `step/`, `stl/`, `renders/`, `params.json`, `README.md`, `ASSEMBLY.md` (stack-up and open questions), `requirements.txt`; `out/` is scratch |
-| `firmware/` | Rust workspace: `common/` (host-tested logic), `board/` (STM32F723 glue, USB HS PHY), `app/` (keyboard firmware), `bootloader/` (USB DFU), `calib/` (the `steno-calib` host CLI), `tools/` (flash runner, udev rules), `README.md`, `research.md`, `rust-feasibility.md` |
-| `docs/` | `shopping-list.md` (priced BOM, tiers, alternatives), `bringup.md` (first power-up and measurements), `research-hardware-gates.md` (switch footprint, USB-C), `keycaps.md`, `SETUP.md` (tools) |
+| `pcb/kicad/` | the KiCad 10 project: `steno.kicad_pcb` (routed 4-layer board), `steno.kicad_sch` (generated schematic), `plate.kicad_pcb`, `plate-outline.json`, `bom.csv` (source of truth for parts), `netlist.md`, `libhmk-analog.json` (mux and ADC table read by the firmware), DRC/ERC reports (may be older than the board: `make check` is current), `assembly-bottom.pdf`, `renders/`, `steno_fp.pretty/` (footprints) |
+| `pcb/tools/` | Python generator, routing pipeline and checks: `generate.py` (placement), `route_all.sh` (the whole routing pipeline), `route.py`, `repair.py`, `finalize.py`, `plate.py`, `check_*.py`, `check_all.sh` (what `make check` runs) |
+| `pcb/router/` | the Rust maze router (`steno-router`) used in the routing pipeline; build once with `cargo build --release` |
+| `pcb/*.md` | `HANDOFF.md`, `PLAN.md`, `BUILD-REPORT.md` (design record, partly superseded), `research.md`, `design-review.md`, `review-2.md`, `sensor-alternatives.md`, `flush-back-notes.md` (historical records), `flush-back.patch` |
+| `cad/` | 3D model of the keyboard and case: `src/` (build123d scripts), `step/`, `stl/`, `renders/`, `params.json`, `README.md`, `ASSEMBLY.md` (stack-up and open questions), `requirements.txt`; `out/` is scratch (git-ignored); `fab/` is the generated ready-to-send manufacturing folder from `make fabpack` (git-ignored, regenerate before use) |
+| `firmware/` | Rust workspace: `common/` (host-tested logic), `board/` (STM32F723 glue, USB HS PHY), `app/` (keyboard firmware), `bootloader/` (USB DFU), `calib/` (the `steno-calib` host CLI: calibration, profiles, SOCD), `bench/` (the `steno-bench` measurement CLI), `tools/` (flash runner, udev rules), `docs/` (`hid-profiles.md`, `benchmarking.md`), `README.md`, `research.md`, `rust-feasibility.md` |
+| `docs/` | `STATUS.md` (done, open, owner decisions, next commands), `shopping-list.md` (priced BOM, tiers, alternatives), `bringup.md` (first power-up and measurements), `manufacturing.md` (what to request, from whom, in what order), `research-hardware-gates.md` (switch footprint, USB-C), `keycaps.md`, `SETUP.md` (tools) |
+| `tests/` | repository-level tests that tie the PCB, CAD and docs numbers together (added alongside the `make` targets; `make help`) |
 | `notes-private/`, `.claude/` | untracked local notes and tool state; not part of the repository |
 
 ## Quick start
@@ -50,13 +51,14 @@ Tools are listed in `docs/SETUP.md`. Run from the repository root.
 
 ```
 make help        # list targets
-make check       # every PCB check: DRC, ERC, plate DRC, USB pair, holes, standoffs, outline margin, BOM vs board
+make check       # every PCB check: DRC, ERC, plate DRC, USB pair, holes, nothing through the top, standoffs, outline margin, BOM vs board
 make layout      # regenerate pcb/layout.json from layout/layout.html (node)
 make fab         # write Gerbers and drills to pcb/fab/ (not committed; do not upload without a decision)
+make fabpack     # the ready-to-send folder cad/fab/ with MANIFEST.md (needs make cad first; docs/manufacturing.md)
 make cad         # build the 3D model and run its geometry checks (needs the venv in cad/README.md)
 make print       # 1:1 layout print PDF
 make outline     # outline drawing
-make pcb         # WARNING: regenerates an UNROUTED board over pcb/kicad/steno.kicad_pcb; commit first
+make pcb         # WARNING: regenerates an UNROUTED board over pcb/kicad/steno.kicad_pcb; commit first, then pcb/tools/route_all.sh (pcb/HANDOFF.md)
 ```
 
 Firmware (run from `firmware/`; the commands are from `firmware/README.md`, with `nice -n 10` and `CARGO_BUILD_JOBS=4` if you share the machine):
@@ -69,7 +71,8 @@ cargo fw-build                            # app + bootloader, release, thumbv7em
 cargo fw-clippy                           # board + app + bootloader, -D warnings
 cargo fmt --all --check
 cargo fw-flash                            # build and flash the app over USB DFU (after the first SWD flash)
-cargo run -p steno-calib -- info          # calibrate | status | reset | bootloader
+cargo run -p steno-calib -- info          # calibrate | status | reset | bootloader | profile ... | socd ...
+cargo run -p steno-bench -- --selftest    # measurement tool against a simulated board
 ```
 
 ## Build guide, in order
@@ -77,8 +80,8 @@ cargo run -p steno-calib -- info          # calibrate | status | reset | bootloa
 1. **Read the gates** (below) and `docs/bringup.md`. Do not order the PCB before the sample checks pass.
 2. **Order the samples and the discovery board** (`docs/shopping-list.md`, "Quick answer"): about 20 Jade switches, 20 SC4702 sensors, 5 F5 caps, an STM32F723E-DISCO, an SWD probe.
 3. **Run the checks in `docs/bringup.md` section A**: caliper the switch, spacer height and peg fit, cap fit, sensor swing and polarity, USB High-Speed on the discovery board. Fix `pcb/tools/generate.py` and rerun `make check` if the footprint needs to change.
-4. **Re-read `pcb/kicad/bom.csv`** (the USB-C part is being changed to the GCT USB4105-GF-A-060; the ferrite C1017 is not listed at LCSC). Re-run `make check` and `make cad`; the `pcb/HANDOFF.md` section on the board label says to commit the tools and the board and relabel before ordering, so the silk names a real commit.
-5. **Order**: `make fab` for the Gerbers, then the PCB and plate at a fab (JLCPCB is the working assumption: 4 layers, 1.2 mm, black), and the electronics (LCSC plus Mouser or DigiKey for the MCU, mux and USB-C, which are out of stock at LCSC). Quote the unpriced items first.
+4. **Re-read `pcb/kicad/bom.csv`** (the USB-C part is the GCT USB4105-GF-A-060, LCSC C3025063, 0 stock there; the ferrite C1017 is not listed at LCSC and needs a replacement). Re-run `make check`, `make cad` and `make fabpack`. The silk label still names an old dirty commit: commit, run `python3 pcb/tools/relabel.py`, `make check`, commit the board, so the label names a real commit (`docs/STATUS.md` 2.3).
+5. **Order** (`docs/manufacturing.md`; nothing is uploaded without the owner's yes): `make fabpack` for `cad/fab/` (or `make fab` for the bare Gerbers), then the PCB and plate at a fab (JLCPCB is the working assumption: 4 layers, 1.2 mm, black), and the electronics (LCSC plus Mouser or DigiKey for the MCU, mux and USB-C, which are out of stock at LCSC). Quote the unpriced items first.
 6. **Solder order** (everything on the underside, then the switches from the top):
    1. Hot plate or hot air with paste: the STM32F723VET6 (LQFP-100), the USB-C receptacle (0.5 mm pitch), the 10 muxes. Check bridges under magnification.
    2. Power chain (PTC, TVS, LDO, ferrite, bulk caps), crystal and its caps, USBLC6, the MCU decoupling. Power up on a current-limited bench supply and run `docs/bringup.md` B1 to B5 **before** soldering the 76 sensor stages.
@@ -86,7 +89,7 @@ cargo run -p steno-calib -- info          # calibrate | status | reset | bootloa
    4. Switches last, from the top, with the plate fitted so the pegs and posts align.
 7. **Flash**: SWD first flash for the bootloader and the app (J2, `firmware/README.md`), then `cargo fw-flash` over USB for every update after that.
 8. **Calibrate**: `steno-calib info`, `calibrate`, `status` (a clipping margin near 0 means the sensor saturates at bottom-out).
-9. **Assemble the case**: print the two halves (`cad/stl/`), glue the lap joint, fit the posts (21 x 4.0 mm M2 female-female standoffs, 21 x 1.30 mm spacers, M2x6 button head screws from the top, M2x3 from underneath), put the plate on with 0.15 mm film tape on the wall tops, add the feet. `cad/ASSEMBLY.md` has the stack-up and the open questions.
+9. **Assemble the case**: print the two halves (`cad/stl/`), glue the lap joint, fit the posts (21 x 3.0 mm M2 female-female standoffs, 21 x 1.30 mm spacers, M2x5 button head screws from the top, M2x3 countersunk screws from underneath), put the plate on with 0.15 mm film tape on the wall tops, add the 1.0 mm feet. `cad/ASSEMBLY.md` has the stack-up and the open questions.
 10. **Keycaps**: start with a cheap blank set, move to F5 flat caps later (`docs/shopping-list.md`, "Alternatives").
 
 ## Tools you need
@@ -103,14 +106,39 @@ Each of these is untested. The measurement is in `docs/bringup.md` (A = before o
 | VDD vs VDDA at plug-in | VDDA (also the sensor supply) comes through a 0.47 ohm resistor and a ferrite; the ramp and ripple are modelled, not measured | Scope TP2 and TP3 together (B3) |
 | Sensor range, clipping and polarity | SC4702 linear range about +/-72.5 mT vs a 68 mT (up to 75 mT) magnet; datasheet polarity wording is unclear | Bench a sample sensor under a Jade magnet through 1.2 mm FR4 (A5), then `steno-calib status` (B10) |
 | Switch footprint and stack | Spacer height 1.30 (one reading) vs unknown (the other); peg holes 1.70 for 1.70 pegs (zero clearance); window press fit; stem margin only 0.10 mm | Caliper and fit tests (A1 to A4, `cad/ASSEMBLY.md` open questions 2, 3, 4, 6) |
-| USB-C part and stock | USB4105-GF-A-060 has 0 stock at LCSC; 0.5 mm pitch is hard to hand-solder; the CAD cutout is sized for it | Order from a distributor with stock; `make cad` after the BOM change (C2) |
+| USB-C part and stock | USB4105-GF-A-060 has 0 stock at LCSC; 0.5 mm pitch is hard to hand-solder; the 0.6 mm shield stake length and the 3.31 mm height are unverified (nothing may poke out of the top: `pcb/tools/check_tht_tops.py`); the CAD cutout is sized for it | Order from a distributor with stock; measure a sample; `make cad` (C2) |
 | MCU, mux and ferrite supply | STM32F723VET6 and SN74LV4051ADR have 0 stock at LCSC; C1017 returns no product at LCSC | Distributor stock check before ordering (`docs/shopping-list.md`) |
 | LDO heat | +46 C at 0.65 W is a model | Touch and thermometer test after 10 minutes (B4) |
 | Crystal load | 12 pF load caps are estimates | Probe start-up and frequency (B5) |
 | Scan time | 64 us is arithmetic | Measure TP11 (B9) |
 | Case | Plate edge held by tape only (farthest point 40 mm from a screw); bottom part heights are datasheet maxima | Test-fit (C3) |
 
-Other firmware items not run on hardware are in `firmware/README.md` under "Hardware gate".
+Other firmware items not run on hardware are in `firmware/README.md` under "Hardware gate". The full list of open numbers (the -060 stake length, the spacer reading, the 0.50 mm post clearance, via-in-pad, +3V3 feed width, and more), the owner decisions and the exact next commands are in `docs/STATUS.md`.
+
+## Documentation index
+
+| Where | What |
+|---|---|
+| `docs/STATUS.md` | start here: done and verified (with the command), open items, owner decisions, next commands |
+| `docs/SETUP.md` | tools to install |
+| `docs/shopping-list.md` | priced parts list, tiers, alternatives |
+| `docs/bringup.md` | validation plan: before ordering (A), first board (B), mechanical (C), stop conditions |
+| `docs/manufacturing.md` | what to request from which vendor, file formats, inspection, risks |
+| `docs/research-hardware-gates.md` | switch footprint and USB-C part research |
+| `docs/keycaps.md` | keycap research and decision |
+| `pcb/HANDOFF.md` | PCB current state, commands, how to re-route, lessons |
+| `pcb/PLAN.md` | settled decisions and open questions |
+| `pcb/BUILD-REPORT.md` | design record with sources and numbers (partly superseded: 2-layer phases) |
+| `pcb/design-review.md`, `pcb/review-2.md`, `pcb/research.md`, `pcb/sensor-alternatives.md`, `pcb/flush-back-notes.md` | historical records |
+| `pcb/kicad/netlist.md` | generated netlist |
+| `pcb/router/README.md` | the Rust maze router |
+| `cad/README.md` | the 3D model and case: how to run, design |
+| `cad/ASSEMBLY.md` | stack-up, parameters, options, open questions |
+| `cad/fab/MANIFEST.md`, `cad/fab/BOM-CPL-NOTE.md` | generated by `make fabpack`; not in git |
+| `firmware/README.md` | firmware layout, build, flash, recovery, calibrate, hardware gate |
+| `firmware/docs/hid-profiles.md` | vendor HID protocol: profiles, SOCD |
+| `firmware/docs/benchmarking.md` | measurement mode, `steno-bench`, test protocols |
+| `firmware/research.md`, `firmware/rust-feasibility.md` | firmware research (libhmk, why STM32F723 + Rust) |
 
 ## License
 

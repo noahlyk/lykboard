@@ -2,6 +2,8 @@
 
 Researched 2026-11-28. Nothing was bought or ordered. Facts are tagged **[V]** verified (manufacturer drawing or datasheet I downloaded and read, or the KiCad library I read), **[D]** derived by me (measured off a drawing or arithmetic from drawing numbers), **[R]** retailer/search snapshot/forum claim, **[?]** not found or unclear.
 
+> **Outcome (2026-11-28):** the board now uses the GCT USB4105-GF-A-060 (16 SMT contacts on B.Cu, 4 shield stakes, 2 NPTH pegs) and the Gateron drawing footprint; the "what changes on the PCB" lists below are done. The 0.6 mm stake length and 3.31 mm height are still unverified (`docs/STATUS.md` 2.1).
+
 ## Summary
 
 | # | Question | Answer | Confidence | Key URL |

@@ -10,13 +10,13 @@ Vendor facts below were looked up on **2026-11-28** (URLs per line). "not found"
 
 | Part | Send | Format | Notes |
 |---|---|---|---|
-| PCB | `pcb-gerbers.zip` | Gerber + Excellon (kicad-cli) | Same as `make fab`. Routing is still in progress and J1 may change (USB4085 to USB4105), so **regenerate first**. |
-| PCB assembly (optional) | `pcb-gerbers.zip` + BOM + CPL | CSV | Not ready: see `BOM-CPL-NOTE.md`. All parts are on the bottom side. |
+| PCB | `pcb-gerbers.zip` | Gerber + Excellon (kicad-cli) | Same as `make fab`. The routed 4-layer board is final in the design (0 DRC / 0 unconnected), but the silk label still names an old dirty commit and `cad/fab/` is generated: relabel (`docs/STATUS.md` 2.3), then **regenerate first**. |
+| PCB assembly (optional) | `pcb-gerbers.zip` + BOM + CPL | CSV | Not ready: see `BOM-CPL-NOTE.md`. All parts are on the bottom side. Owner decision (`docs/STATUS.md` 3): a hand-built first board is recommended. |
 | Plate as FR4 | `plate-fr4-gerbers.zip` | Gerber + Excellon | 2 layers, no copper (pcb/tools/plate.py). |
 | Plate as metal (laser, waterjet) | `plate.dxf` | DXF, mm, 1:1, closed polylines | Layers `OUTLINE`, `WINDOWS` (76), `HOLES` (21 x dia 2.2). 259.370 x 137.364 mm. |
 | Plate as metal (CNC / STEP-only vendors) | `plate.step` (+ `plate.dxf` as the 2D drawing) | STEP, single solid, 1.2 mm | |
 | Case, CNC | `case-left.step`, `case-right.step` (one file per part, one solid each) | STEP | |
-| Case, 3D print | `case-left.stl`, `case-right.stl` | STL, mm | One-piece `cad/stl/case.stl` (259.4 x 137.4 x 7.95) also exists, see 3b. |
+| Case, 3D print | `case-left.stl`, `case-right.stl` | STL, mm | One-piece `cad/stl/case.stl` (259.4 x 137.4 x 6.95) also exists, see 3b. |
 | Spacers, feet | no file: off-the-shelf or a drawing (below) | | |
 
 Format acceptance (looked up):
@@ -38,7 +38,7 @@ Format acceptance (looked up):
 - Ask the vendor to confirm: board thickness tolerance (JLCPCB: +-10 % at 1.0 mm and above, so 1.08 to 1.32 mm; https://jlcpcb.com/capabilities/Capabilities), NPTH peg holes: request **1.75 to 1.80 mm** (ASSEMBLY.md open question 3: 1.70 for 1.70 +-0.05 pegs is line to line).
 - JLCPCB: black mask OK, board thickness 1.2 OK, routing +-0.2 mm (+-0.1 high precision), min NPTH 0.50. PCBWay: black / matte black OK, outline +-0.2 mm, NPTH +-0.05 mm (https://www.pcbway.com/capabilities.html).
 - Price: JLCPCB advertises 2 USD for 5 pcs, but only for 2-layer boards up to 100 x 100 mm. This board is about 255 x 133 mm and 4 layers: **price not found**. Lead time: JLCPCB lists 24 h for 2-layer 5 pcs (100 x 100 max) and 2 to 5 days for 4-layer, **for 1.6 mm boards** (https://jlcpcb.com/help/article/PCB-Fabrication-Services-and-Production-Time); 1.2 mm / this size: not found. Shipping extra, not found.
-- Do not order until routing is finished, DRC is clean (`make check`) and J1 is final.
+- Do not order until the sample checks in `docs/bringup.md` section A pass, `make check` is clean and the USB4105-GF-A-060 sample is measured. Ask the fab whether open vias inside SMD pads need filling (`docs/STATUS.md` 2.2).
 
 ## 3. Plate (1.2 mm, 14.00 +0.05 / -0.02 windows, 76 windows, 21 M2 holes, 4 rotated windows)
 
@@ -60,9 +60,9 @@ Findings that change the choice:
 Quote text for B/D (adapt, owner confirms before sending):
 > Switch plate, 1 piece, [5052/6061] aluminium 1.2 mm, 259.37 x 137.36 mm, 76 square windows 14.00 mm (+0.05 / -0.02), corner radius 0.5 mm, 21 holes dia 2.2 mm. DXF 1:1 mm attached, closed polylines. Please confirm: achievable tolerance on the window size, whether it holds after anodising (black, thickness?) and the film's effect on the 14.00 window; burr-free edges (no burr into the window); flatness of a 1.2 mm plate this size; kerf compensation applied or not.
 
-## 3b. Case (2 halves, lap joint, wall 2.0, floor 1.6, 259.37 x 137.36 x 7.95)
+## 3b. Case (2 halves, lap joint, wall 2.0, floor 1.6, 259.37 x 137.36 x 6.95)
 
-Halves: left 150.9 x 137.4 x 7.95, right 116.3 x 130.6 x 7.95 (from the STEP/STL; one solid each; STL has a few micro-slivers (6 and 9 open edges, about 2 um), which slicers weld). The split exists for 180 mm home printer beds; **the vendors below print or cut the whole case**, so ask for the one-piece `cad/stl/case.stl` / `cad/step/case.step` if a vendor's bed allows (MJF/SLS yes; checked below).
+Halves: left 150.9 x 137.4 x 6.95, right 116.3 x 130.6 x 6.95 (from the STEP/STL; one solid each; STL has a few micro-slivers (6 and 9 open edges, about 2 um), which slicers weld). The split exists for 180 mm home printer beds; **the vendors below print or cut the whole case**, so ask for the one-piece `cad/stl/case.stl` / `cad/step/case.step` if a vendor's bed allows (MJF/SLS yes; checked below).
 
 | Option | Max build (looked up) | Tolerance (looked up) | Price / lead | Trade-off |
 |---|---|---|---|---|
@@ -80,13 +80,13 @@ Quote text (3D print):
 
 ## 3c. Spacers and feet
 
-- **Lower standoffs**: M2 female-female hex, 4.0 mm, AF 3.5: stock part (docs/shopping-list.md). Buy.
-- **Upper spacers (20, 1.30 mm, hex AF 3.5, bore 2.2)**: non-standard length. Options: trim a 1.5 mm stock spacer or stack M2 washers (0.3 mm) after measuring a real switch (ASSEMBLY.md question 2); a custom turned part only if the measurement says so. Stock availability at 1.30 mm: not found.
-- **Feet**: stock self-adhesive bumpers (2.0 mm). Count differs in the docs (cad/README says 6, ASSEMBLY.md 10): confirm after the case is built.
+- **Lower standoffs**: M2 female-female hex, 3.0 mm, AF 3.5: stock part (docs/shopping-list.md). Buy.
+- **Upper spacers (21, 1.30 mm, hex AF 3.5, bore 2.2)**: non-standard length. Options: trim a 1.5 mm stock spacer or stack M2 washers (0.3 mm) after measuring a real switch (ASSEMBLY.md question 2); a custom turned part only if the measurement says so. Stock availability at 1.30 mm: not found.
+- **Feet**: 6 stock self-adhesive pads, 1.0 mm high (the floor screw heads are flush). Confirm the count after the case is built.
 
 ## 4. Order checklist (in order)
 
-1. Owner confirms the PCB is final (routing done, `make check` clean, J1 decided, `make cad` rerun, `make fabpack` rerun). Record the commit hash and the MANIFEST SHA-256.
+1. Owner confirms the PCB is final (`make check` clean, J1 sample measured, label refreshed, `make cad` rerun, `make fabpack` rerun). Record the commit hash and the MANIFEST SHA-256.
 2. Order **PCB** (5 pcs). Owner confirms vendor, options, price and the upload. In parallel, the owner buys the electronics and one real switch sample (measure shoulder-to-case and the 14.00 body, ASSEMBLY.md 2, 4, 6).
 3. Order the **plate**, option A (second PCB-type order with `plate-fr4-gerbers.zip`), ideally in the same order as the PCB so shipping is shared. Do not order a metal plate until the FR4 fit test is done.
 4. Test-fit: PCB with sample switches in the plate and the dummy stack. Then order the **case**: first one cheap fit print of one half (home FDM) to check the 0.3 mm gap, USB-C opening and lap; then the final printed case.
@@ -97,7 +97,7 @@ Quote text (3D print):
 
 - **PCB**: count 5, thickness (calipers, 1.2 +-10 %), outline size 254.8 x 132.8, peg holes 1.70 to 1.80 (a drill gauge or a spare switch peg), standoff hole fit (M2 screw through), USB-C footprint, no mouse bites on the outline. Continuity of the main nets before any soldering.
 - **Plate**: measure **each of the 76 windows** with calipers (jaws on the flats; 14.00 +0.05/-0.02; note min and max); a switch body must drop in with light press, not rock. Measure thickness at 4 points (1.2; PCB-made plate +-10 %). Check flatness on a flat surface (rocking), burrs into windows, hole fit with M2 screws and the 3.5 mm washer, outline vs the case (flush edge).
-- **Case**: both halves measure the 7.95 height and outer size, lap joint closes (dry fit, no glue), PCB fits with about 0.3 mm gap all round, floor flat (no rocking on a table), USB-C opening clears the plug, standoffs seat on the floor and align with the 20 floor holes.
+- **Case**: both halves measure the 6.95 height and outer size, lap joint closes (dry fit, no glue), PCB fits with about 0.3 mm gap all round, floor flat (no rocking on a table), USB-C opening clears the plug, standoffs seat on the floor and align with the 21 floor holes.
 - **Stack**: standoff + PCB + spacer + plate dry-assembled; plate top at +2.50 above the PCB top.
 - Keep calipers readings in a table next to the order; send back or reorder within the vendor's claim window (not found: ask when ordering).
 
@@ -107,7 +107,7 @@ Quote text (3D print):
 - **Anodise tolerance**: film grows into the windows (about 7 to 25 um per window, from the cited rule, not a vendor figure); the window tolerance is only -0.02. Ask for post-finish size or cut oversize; black anodise is not offered on 1.2 mm stock at SendCutSend.
 - **FR4 plate routing +-0.2 mm** against a 14.00 +0.05/-0.02 window; PCB thickness +-10 % changes the plate height (spacer 1.30 assumes 1.2).
 - **Plate thickness vs stack**: 1.6 mm metal needs 0.9 mm upper spacers.
-- **Data oddities**: the STL has a few micro-slivers; the DXF is 76 windows (4 rotated thumb keys); hole count is 21 in `plate.kicad_pcb` while other docs say 20 M2 holes: check which is right before cutting metal.
+- **Data oddities**: the STL has a few micro-slivers; the DXF is 76 windows (4 rotated thumb keys); the hole count is 21 everywhere now (`plate.kicad_pcb`, the DXF, the case, the PCB); count the holes on the DXF before cutting metal.
 - **Unverified in this repo**: USB-C height 3.31, bottom-part heights, switch dimensions beyond the spec sheet (cad/README.md "Not verified"); the CAD gap and heights stand on those.
 - Vendors change prices and capacity pages; re-check the page date above before relying on it.
 

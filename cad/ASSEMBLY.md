@@ -68,15 +68,15 @@ A countersink in the plate is possible but only barely (1.2 plate, head k 1.2): 
 | Part | Count | Geometry | Checks |
 |---|---|---|---|
 | PCB | 1 | KiCad STEP of `steno.kicad_pcb` re-extruded to 1.2; outline 2.50 from the keycaps = 2.00 beyond the 19.29 key cells | `pcb outline bbox`, `PCB outline vs keycaps`, `pcb round holes vs KiCad pads` |
-| Plate | 1 | KiCad STEP of `plate.kicad_pcb`; outline = `plate-outline.json` (PCB + 2.3); 76 windows 14.00 square (R 0.5); 20 M2 holes | `plate outline bbox`, `plate switch windows`, `plate holes = PCB holes` |
-| Case tray | 1 (+2 halves) | floor 1.6 + walls 2.0 on the `plate-outline.json` outline; 0.3 from the PCB; 20 floor holes; USB-C cutout | `wall thickness`, `case walls clear the PCB`, `plate flush with the case outer face`, `case split`, `printable *` |
+| Plate | 1 | KiCad STEP of `plate.kicad_pcb`; outline = `plate-outline.json` (PCB + 2.3); 76 windows 14.00 square (R 0.5); 21 M2 holes | `plate outline bbox`, `plate switch windows`, `plate holes = PCB holes` |
+| Case tray | 1 (+2 halves) | floor 1.6 + walls 2.0 on the `plate-outline.json` outline; 0.3 from the PCB; 21 floor holes; USB-C cutout | `wall thickness`, `case walls clear the PCB`, `plate flush with the case outer face`, `case split`, `printable *` |
 | Switches | 76 | Gateron LP Magnetic Jade [SPEC] dimensions. Turned 180 deg except R1C7, T1-T4. The turn is read from each key's Hall sensor position (4.30 from the centre) | `switch orientation (sensor side)`, `switch PCB holes = drawing`, `switch peg / post fit` |
 | Keycaps + stems | 76 + 76 | F5 flat 18.29, 1.0 gaps | `cap gap`, `caps at bottom-out` |
-| Lower standoffs / upper spacers | 20 / 20 | hex AF 3.5, 4.0 / 1.30 | `standoff reach`, `lower standoffs vs bottom parts`, `upper spacers vs switch housings` |
+| Lower standoffs / upper spacers | 21 / 21 | hex AF 3.5, 3.0 / 1.30 | `standoff reach`, `lower standoffs vs bottom parts`, `upper spacers vs switch housings` |
 | Screws | 21 + 21 | top ISO 7380 M2x5; bottom M2 flat head M2x3 in a floor countersink | `screw lengths / thread`, `bottom screw heads vs the floor underside`, `top screw heads vs the plate top` |
 | Bottom parts | 380 | courtyard - 0.25 x datasheet height | `PCB and bottom parts clear the case`, `no part overlaps` |
 | USB-C J1 | 1 | fab outline x 3.31; THT leads above the PCB per footprint (`USB_TOP_TAILS`) | `USB-C on the back edge centre`, `USB-C opening clears the connector`, `USB-C cutout parameter`, `USB-C leads above the PCB` |
-| Tape, feet | 1, 6 | 0.15 film on the wall tops; 10 x 2 bumpers | `plate sits on the wall tops`, `feet clear of screw heads` |
+| Tape, feet | 1, 6 | 0.15 film on the wall tops; 6 adhesive pads, 1.0 mm high | `plate sits on the wall tops`, `feet clear of screw heads` |
 
 `no part overlaps` intersects every pair of the 700 solids whose bounding boxes overlap. The only intended overlap is the screw thread in the standoff bore.
 
@@ -97,24 +97,26 @@ A countersink in the plate is possible but only barely (1.2 plate, head k 1.2): 
 | `CSK_HEAD_D/K`, `CSK_SINK_D`, `CSK_RECESS` | 3.8, 1.2, 3.9, 0.04 | M2 flat head and 90 deg countersink |
 | `FOOT_H`, `FOOT_RECESS` | 1.0, 0.0 | pads (was 2.0) |
 | `USB_CUTOUT_W`, `USB_CUTOUT_H` | 9.95, 4.31 | fixed. `None` = receptacle + 2 x `USB_CLEARANCE` 0.5; check needs >= `USB_CLEARANCE_MIN` 0.3 |
-| `USB_RECEPTACLE`, `USB_TOP_TAILS` | USB4105-GF-A-060 recommended; USB4085 0.40 / 0.90, USB4105 0 | leads out of the PCB top |
+| `USB_RECEPTACLE`, `USB_TOP_TAILS` | USB4105-GF-A-060 (on the PCB); the USB4085 it replaced had 0.40 / 0.90, the USB4105 has 0 | leads out of the PCB top |
 | `TAPE_T`, `TAPE_INSET` | 0.15, 0.3 | |
 
-## Current result (PCB snapshot of 2026-11-28 16:45, routing still in progress)
+## Current result (final routed 4-layer PCB, `cad/out/check-report.txt`, 2026-11-28)
 
-41 PASS, **2 FAIL**, 2 WARN, 6 INFO; all real:
+47 PASS, **0 FAIL**, 3 WARN, 6 INFO:
 
-- **FAIL `no part overlaps` + `USB-C leads above the PCB`**: the USB4085's 16 signal tails (0.40 above the PCB) and 2 of its 4 shell legs (0.90) are under the R1C7 switch case, which sits on the PCB top. Overlap 1.93 mm3. The R1C7 switch cannot sit flat. This is a PCB fix: change J1 to USB4105-GF-A-060, whose stakes stay inside the board (`USB_TOP_TAILS` already knows it), or trim the tails flush. Then rerun `make cad`.
-- WARN `switch peg / post fit`: the 1.70 pegs go into 1.70 holes (the drawing's value), line to line.
+- WARN `switch peg / post fit`: the 1.70 pegs go into 1.70 holes (the drawing's value), line to line (question 3).
 - WARN `OPEN: upper spacer reading` (question 2).
+- WARN `USB-C cutout parameter`: the fixed 9.95 x 4.31 opening against 9.94 x 4.31 computed from the receptacle on the PCB (informational; the opening clears the connector by 0.50 / 0.51 mm).
+- The earlier FAILs (`no part overlaps`, `USB-C leads above the PCB`: the USB4085's through-hole tails under the R1C7 switch) are gone: J1 is now the USB4105-GF-A-060 and no lead or stake rises above the PCB.
+- INFO `plate edge vs screws`: the farthest plate-edge point is 40.2 mm from the nearest of the 21 screws; the edge is held by tape.
 
 ## Open questions
 
-1. **USB-C receptacle** (see FAIL above). When J1 changes, `USB-C cutout parameter` WARNs if the fixed 9.95 x 4.31 no longer equals the receptacle + 0.5. Then set `USB_CUTOUT_W/H` (or `None` for auto). Also check the mouth position: the USB4085 sticks out 0.21 past the case face.
+1. **USB-C receptacle** (resolved in the design, open in the part): J1 is the USB4105-GF-A-060; the shield stake length (0.6 mm, from a distributor listing) and the body height (3.31, datasheet maximum) are unverified. If J1 changes again, `USB-C cutout parameter` WARNs when the fixed 9.95 x 4.31 no longer equals the receptacle + 0.5; then set `USB_CUTOUT_W/H` (or `None` for auto). The mouth sits 1.72 mm inside the case face.
 2. **Upper spacer, two readings of the drawing.** (a) The 1.20 board in Gateron's section is the PCB, the case bottom rests on it, and plate top to PCB top = 2.50, so the spacer is 1.30 (modelled). (b) The same sheet gives 1.20 as latch-to-shoulder, i.e. the plate. If the case bottom does not actually touch the PCB, the plate height is set by the latches and 2.50 does not fix the spacer. Measure a sample: shoulder to case bottom, and whether the case bottom touches the PCB. Trim with 0.3 M2 washers.
 3. **Peg holes 1.70 for 1.70 +-0.05 pegs**: zero clearance, up to 0.025 interference per side. Test-fit, or ask for 1.75 to 1.80 NPTH on the PCB.
 4. **Switch body in the plate window**: body 14.00 +-0.05 (13.95 modelled) in a 14.00 +0.05/-0.02 window can be a 0.035 press fit per side. The window corners are R 0.5 and the body corner radius is unknown (0.6 modelled).
 5. **"Flush" interpretation**: modelled as the plate lying on the wall tops, with its edge in one plane with the outer wall face (plate outline = PCB + 2.3 = case outer outline). The rim sits under the plate, and a 0.15 tape line shows at Z +1.15 (tape inset 0.3). If "sits in the case walls" means the plate drops inside the walls with its top level with the rim, the plate outline would have to be about PCB + 0.3, which contradicts `plate-outline.json`.
 6. **Bottom-out margin**: cap seat 3.6 (+-0.2, scaled) minus travel 3.5 leaves only 0.10. It could be negative. Measure the stem height on a sample.
-7. **Plate edge fixing**: tape only. The farthest edge point is 46 mm from a screw.
-8. Unverified numbers: bottom part heights (datasheet maxima), standoff hex AF 3.5 (H20 is 0.20 from R331 in plan), cap geometry, feet, tape product.
+7. **Plate edge fixing**: tape only. The farthest edge point is 40.2 mm from a screw.
+8. Unverified numbers: bottom part heights (datasheet maxima), standoff hex AF 3.5 (H20 is the tight one: 0.43 mm to PP1), cap geometry, feet, tape product.
