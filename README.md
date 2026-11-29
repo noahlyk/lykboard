@@ -6,7 +6,7 @@ A custom one-piece ortholinear keyboard for steno and gaming. 76 keys, Hall-effe
 
 - 76 keys on a flat, straight ortholinear grid, 19.29 mm pitch, no stagger. The four thumb keys (two pairs) are tilted 20 degrees. Flat black F5 caps (18.29 mm square, about 3.8 mm tall) with a uniform 1.0 mm gap.
 - Gateron Low Profile Magnetic Jade switches (linear, 30 gf, 3.5 mm travel) read by one linear Hall sensor per key (Semiment SC4702SO-N-TR, PJSEMI AH49HSC as a fallback). Analog readout with per-key calibration and rapid trigger. Firmware features (all host-tested, none run on hardware): four live profiles (gaming, typing, steno, spare) with per-key actuation, release point and rapid trigger, changed over vendor HID without reflashing; SOCD resolution per key pair (neutral, last input wins, first input wins, depth wins); a read-only measurement mode and the `steno-bench` host tool for rest noise, travel sweeps, repeatability and polling checks; a USB DFU bootloader that asks the host for 500 mA; unused GPIOs parked in analog mode. Protocol: `firmware/docs/hid-profiles.md`; measuring: `firmware/docs/benchmarking.md`.
-- STM32F723VET6 (Cortex-M7, 216 MHz, on-chip USB High-Speed PHY) running Rust firmware (embassy), 10 x 8:1 analog muxes into three ADCs, one full scan calculated at 64 us (not measured), NKRO, USB High-Speed with an 8 kHz polling target. The first flash and recovery without a working bootloader go through the chip's ROM loader: USB on the FS+ / FS- test pads TP13 / TP14 with a cut USB cable (not the USB-C, which is wired to the HS pins), or the ROM UART loader (TP15 / TP16), or SWD (J2).
+- STM32F723VET6 (Cortex-M7, 216 MHz, on-chip USB High-Speed PHY) running Rust firmware (embassy), 10 x 8:1 analog muxes into three ADCs, one full scan calculated at 48 us (not measured), NKRO, USB High-Speed with an 8 kHz polling target. The first flash and recovery without a working bootloader go through the chip's ROM loader: USB on the FS+ / FS- test pads TP13 / TP14 with a cut USB cable (not the USB-C, which is wired to the HS pins), or the ROM UART loader (TP15 / TP16), or SWD (J2).
 - 4-layer PCB, 1.2 mm, black mask, all electronics on the underside (under the keys), only switches and standoffs on top. The board outline is a true offset of the keys: 2.5 mm to the nearest keycap, 2.0 mm beyond the key cells. USB-C (GCT USB4105-GF-A-060, LCSC C3025063, SMT contacts and 0.6 mm shield stakes that stay inside the board) at the back centre.
 - Steno: the standard 22-key layout with the vowels on the four tilted thumb keys. Bottom row, left to right: `Ctrl  Super  Alt | Space  Enter | Del  Bksp | Alt  Fn  Ctrl  PgDn`. The Fn layer has only what has no other key (arrows on `H J K L`, Home/End/Insert, media and system keys on `F1` to `F12`, F13 to F24 on the number row, launch keys, a bootloader key).
 - No LEDs, no RGB, no hot-swap. Hand-solderable (0603/0805 passives, LQFP-100, SOIC-16, SOT-23); a partial JLC assembly is an open option (see `docs/shopping-list.md`).
@@ -36,14 +36,14 @@ A custom one-piece ortholinear keyboard for steno and gaming. 76 keys, Hall-effe
 | `pcb/` | everything electrical; read `HANDOFF.md` first (current state, how to re-route), then `PLAN.md`; `BUILD-REPORT.md` is the design record (its 2-layer phase sections are history) |
 | `pcb/layout.json` | every key position in mm, generated from `layout/layout.html` |
 | `pcb/kicad/` | the KiCad 10 project: `steno.kicad_pcb` (routed 4-layer board), `steno.kicad_sch` (generated schematic), `plate.kicad_pcb`, `plate-outline.json`, `bom.csv` (source of truth for parts), `netlist.md`, `libhmk-analog.json` (mux and ADC table read by the firmware), DRC/ERC reports (may be older than the board: `make check` is current), `assembly-bottom.pdf`, `renders/`, `steno_fp.pretty/` (footprints) |
-| `pcb/tools/` | Python generator, routing pipeline and checks: `generate.py` (placement), `route_all.sh` (the whole routing pipeline), `route.py`, `repair.py`, `finalize.py`, `plate.py`, `check_*.py`, `check_all.sh` (what `make check` runs) |
+| `pcb/tools/` | Python generator, routing pipeline and checks: `generate.py` (placement), `route_all.sh` (the whole routing pipeline), `route.py`, `repair.py`, `strip_pad_vias.py`, `gnd_pad_vias.py`, `gnd_islands.py`, `finalize.py`, `plate.py`, `check_*.py`, `check_all.sh` (what `make check` runs) |
 | `pcb/router/` | the Rust maze router (`steno-router`) used in the routing pipeline; build once with `cargo build --release` |
 | `pcb/*.md` | `HANDOFF.md`, `PLAN.md`, `BUILD-REPORT.md` (design record, partly superseded), `research.md`, `design-review.md`, `review-2.md`, `sensor-alternatives.md`, `flush-back-notes.md` (historical records), `flush-back.patch` |
 | `cad/` | 3D model of the keyboard and case: `src/` (build123d scripts), `step/`, `stl/`, `renders/`, `params.json`, `README.md`, `ASSEMBLY.md` (stack-up and open questions), `requirements.txt`; `out/` is scratch (git-ignored); `fab/` is the generated ready-to-send manufacturing folder from `make fabpack` (git-ignored, regenerate before use) |
 | `firmware/` | Rust workspace: `common/` (host-tested logic), `board/` (STM32F723 glue, USB HS PHY), `app/` (keyboard firmware), `bootloader/` (USB DFU), `calib/` (the `steno-calib` host CLI: calibration, profiles, SOCD), `bench/` (the `steno-bench` measurement CLI), `tools/` (flash runner, udev rules), `docs/` (`hid-profiles.md`, `benchmarking.md`), `README.md`, `research.md`, `rust-feasibility.md` |
 | `docs/` | `STATUS.md` (done, open, owner decisions, next commands), `shopping-list.md` (priced BOM, tiers, alternatives), `bringup.md` (first power-up and measurements), `manufacturing.md` (what to request, from whom, in what order), `research-hardware-gates.md` (switch footprint, USB-C), `keycaps.md`, `SETUP.md` (tools) |
 | `tests/` | repository-level tests that tie the PCB, CAD and firmware tables together: `make test` (52 tests, about 25 s) and `make test-all` (slow); see `tests/README.md` |
-| `.github/workflows/` | `check.yml`: runs `make test` (the repository is private and nothing is pushed; kept ready) |
+| `.github/workflows/` | `check.yml`: 5 jobs (`test`, `pcb`, `cad`, `firmware`, `slow`); the repository is private, the commits after `78e64fe` (2026-11-28, the last one on `origin`) are local and not pushed, and the workflow has not run on a real runner |
 | `notes-private/`, `.claude/` | untracked local notes and tool state; not part of the repository |
 
 ## Quick start
@@ -113,16 +113,19 @@ Each of these is untested. The measurement is in `docs/bringup.md` (A = before o
 | MCU, mux and ferrite supply | STM32F723VET6 and SN74LV4051ADR have 0 stock at LCSC; C1017 returns no product at LCSC | Distributor stock check before ordering (`docs/shopping-list.md`) |
 | LDO heat | +46 C at 0.65 W is a model | Touch and thermometer test after 10 minutes (B4) |
 | Crystal load | 12 pF load caps are estimates | Probe start-up and frequency (B5) |
-| Scan time | 64 us is arithmetic | Measure TP11 (B9) |
+| Scan time | 48 us is arithmetic | Measure TP11 (B9) |
 | Case | Plate edge held by tape only (farthest point 40 mm from a screw); bottom part heights are datasheet maxima | Test-fit (C3) |
+| USB-C plug fit | The mouth sits 1.72 mm behind the wall face and a spec plug mates by 0.125 mm only; the board edge is 0.575 mm more overhung than GCT's drawing | Test your own cables on the first print (C2, `cad/ASSEMBLY.md` "USB-C plug fit") |
+| Datasheet audit items | PTC F1 derates to 0.35 A at 60 C against about 250 mA load; crystal ESR 30 ohm (datasheet) vs 40 ohm (listing); the board draws about 250 mA before enumeration (USB 2.0: 100 mA) | Measure current and start-up on the first board (B2, B4, B5, B7) |
 
-Other firmware items not run on hardware are in `firmware/README.md` under "Hardware gate". The full list of open numbers (the -060 stake length, the spacer reading, the 0.50 mm post clearance, via-in-pad, +3V3 feed width, and more), the owner decisions and the exact next commands are in `docs/STATUS.md`.
+Other firmware items not run on hardware are in `firmware/README.md` under "Hardware gate". The full list of open numbers (the -060 stake length, the spacer reading, the 0.50 mm post clearance, the vias in pads, the +3V3 feed width, the datasheet-audit items, the firmware items and more), the owner decisions and the exact next commands are in `docs/STATUS.md`; each open item is listed there once.
 
 ## Documentation index
 
 | Where | What |
 |---|---|
 | `docs/STATUS.md` | start here: done and verified (with the command), open items, owner decisions, next commands |
+| `docs/CHANGELOG.md` | what changed from the first routed board to now, by day |
 | `docs/SETUP.md` | tools to install |
 | `docs/shopping-list.md` | priced parts list, tiers, alternatives |
 | `docs/bringup.md` | validation plan: before ordering (A), first board (B), mechanical (C), stop conditions |

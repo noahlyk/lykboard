@@ -1,12 +1,12 @@
 # Tests
 
-Regression tests for the design files. Standard library `unittest` only (nothing installed); `pytest tests` also works if you have it.
+Regression tests for the design files. Standard library `unittest` only (nothing installed); `pytest tests` should also work (pytest is not installed on the dev machine, so this was not tried).
 Tests that need an optional tool (pcbnew, numpy, node, the CAD venv, kicad-cli, cargo) skip with a message when it is missing.
 
 | Command | What | Time |
 |---|---|---|
 | `make test` | 52 tests (4 of them skip unless `STENO_SLOW=1`): unit + consistency + CAD report + interference negative control | about 25 s |
-| `make test-all` | the above plus `check_all.sh`, `make cad` (full rebuild and about 50 geometry checks), firmware `cargo test` | many minutes |
+| `make test-all` | the above plus `check_all.sh`, `make cad` (full rebuild and the 58-row geometry report: 49 PASS, 3 WARN, 6 INFO today), firmware `cargo test` (200 tests today) | many minutes |
 
 ## What is covered
 
@@ -15,7 +15,7 @@ Tests that need an optional tool (pcbnew, numpy, node, the CAD venv, kicad-cli, 
 | `test_diffpair.py` | field solver (closed form, trends in gap / width / er / mask), `usb_pair.json` cache plausibility |
 | `test_layout.py` | `pcb/layout.json`: 76 keys, unique ids, pitch 19.29 / cap 18.29 and every grid key on the pitch grid, no overlapping caps, `export-layout.js` on `layout.html` reproduces the committed JSON, board switch footprints = layout keys |
 | `test_artifacts.py` | plate: 76 windows on the switches, 21 standoff holes = board holes = `generate.py` = CAD; BOM: part numbers, refs = board, footprints; `libhmk-analog.json` vs `generate.py` pin map, MCU pad nets, matrix vs board mux nets, 4/3/3 ADC balance; `cad/params.json` vs `cad/src/model.py` and the board outline |
-| `test_interference.py` | reads `cad/out/check-report.txt` (any `FAIL` fails, 45+ PASS rows, named interference checks present); negative control: a deliberately overlapping synthetic part is caught, contact and a pin in its hole are not |
+| `test_interference.py` | reads `cad/out/check-report.txt` (any `FAIL` fails, at least 45 PASS rows (49 today), named interference checks present); negative control: a deliberately overlapping synthetic part is caught, contact and a pin in its hole are not |
 | `test_pcb_pads.py` | MCU pins vs nets (USB, FS+ / FS- pads TP13 / TP14, UART TP15 / TP16), BOOT0 / NRST / SWD pads exist, `check_tht_tops.py` passes and (negative control) fails without its exception |
 | `test_slow.py` (slow) | `pcb/tools/check_all.sh`, `cargo test` of the host crates in `firmware/` (build dir `~/.cache/steno-fw-target`); the CAD rebuild is `test_interference.FullCadCheck` |
 

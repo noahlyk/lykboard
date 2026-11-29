@@ -54,7 +54,7 @@ firmware/
   touches.
 - **Scan** (`app/src/scan.rs`): per select step one BSRR write to PE7-PE9, cycle-counted settle (1 us), ADC1/2/3
   convert 4/3/3 inputs in scan mode, DMA2 streams 4/2/0 append to per-ADC buffers; 8 steps per scan; started every
-  125 us by an embassy `Ticker`. PE10 (scan strobe pad) is high during a scan. Calculated 48 us per scan (8 x (1 us settle + 4 us ADC1 + 1 us overhead); inside the 125 us period with 77 us spare). The DMA buffer is in SRAM1 (section `.dma` in `app/memory.x`, a test checks it), not in the CPU-only DTCM. The instruction cache is on (embassy leaves both caches off; the data cache stays off so a freshly written flash page reads back correctly). Shared state uses thread-mode mutexes, so the scan never masks interrupts.
+  125 us by an embassy `Ticker` (not tied to the USB start-of-frame: the scan phase against the host's microframes is arbitrary). PE10 (scan strobe pad) is high during a scan. Calculated 48 us per scan (8 x (1 us settle + 4 us ADC1 + 1 us overhead); inside the 125 us period with 77 us spare). The DMA buffer is in SRAM1 (section `.dma` in `app/memory.x`, a test checks it), not in the CPU-only DTCM. The instruction cache is on (embassy leaves both caches off; the data cache stays off so a freshly written flash page reads back correctly). Shared state uses thread-mode mutexes, so the scan never masks interrupts.
 - **USB** (`board/src/usb.rs`, `app/src/main.rs`): OTG_HS on the internal UTMI PHY. embassy-stm32 0.6's `new_hs`
   does not set up the F72x/F73x USB PHY controller (and clears OTGHSULPIEN), so `board` drives the Synopsys core
   driver directly and does what ST's `USB_HS_PHYCInit` and the F723E-DISCO example do (read from ST's sources;
@@ -73,7 +73,7 @@ firmware/
 | 0-2 | 0x0800_0000-0x0800_BFFF | 48 KB | bootloader (currently about 20 KB) |
 | 3 | 0x0800_C000-0x0800_FFFF | 16 KB | calibration page |
 | 4-6 | 0x0801_0000-0x0805_FFFF | 320 KB | app (currently about 58 KB) |
-| 7 | 0x0806_0000-0x0807_FFFF | 128 KB | profile page (sensitivity profiles, SOCD) |
+| 7 | 0x0806_0000-0x0807_FFFF | 128 KB | profile page (sensitivity profiles, SOCD; the page itself is 4,164 bytes, so a 16 KB sector would do: see gate 11) |
 
 Sector sizes (4 x 16, 64, 3 x 128 KB) are taken from the STM32F723VE memory regions in stm32-metapac 21.0.0, which
 is generated from ST's device data. **Not re-checked against the RM0431 PDF.** RAM: 256 KB from 0x2000_0000 (DTCM
@@ -85,7 +85,7 @@ All cargo runs below were done with `CARGO_BUILD_JOBS=4 nice -n 10`. Run them fr
 
 ```
 rustup target add thumbv7em-none-eabihf      # once
-cargo test                                   # host: common + calib
+cargo test                                   # host: common + calib + bench (200 tests on 2026-11-29)
 cargo clippy --all-targets -- -D warnings    # host crates
 cargo fw-build                               # app + bootloader, release, thumbv7em-none-eabihf
 cargo fw-clippy                              # board + app + bootloader, -D warnings
@@ -158,11 +158,11 @@ cargo fw-flash        # = cargo run --release --target thumbv7em-none-eabihf -p 
 ```
 
 The runner `tools/flash.sh` converts the ELF to a .bin, refuses anything not linked for 0x0801_0000 (e.g. the
-bootloader), then runs `dfu-util -d 1209:0001,1209:0002 -w -D steno-app.bin`: dfu-util finds the running app,
+bootloader) or larger than the 320 KB app region, then runs `dfu-util -d 1209:0001,1209:0002 -w -D steno-app.bin`: dfu-util finds the running app,
 sends DETACH (the app reboots into the bootloader), waits for the bootloader and downloads; the bootloader then
 restarts into the new app. If the board is already in the bootloader (R1C1 held while plugging in, Fn+B, or no
 valid app) the same command works. `FLASH_DRY_RUN=1 cargo fw-flash` shows the command without flashing (tested).
-The bootloader itself is only updated over SWD.
+The bootloader itself is only updated through the chip's ROM loader (USB on the FS+ / FS- pads, or UART) or SWD, as in "First time, over USB" above.
 
 USB IDs are pid.codes test IDs (1209:0001 app, 1209:0002 bootloader): fine on one desk, get real ones before sharing.
 For access without root, install `tools/50-steno-board.rules` (needs sudo; not done).
@@ -261,9 +261,19 @@ Order matters: 1 decides whether the MCU stays.
     whether the host and USB survive it, the page surviving a DFU update, the app still fitting with the 320 KB
     region); the added per-scan time, measured with `steno-calib info`; the default profile values (gaming, steno)
     as starting points; real SOCD feel; keymux driving the protocol. The device side of the commands is tested on the
-    host (`common/tests/service.rs`), nothing of it on the chip.
+    host (`common/tests/service.rs`), nothing of it on the chip. Recommendation, owner decision (`../docs/STATUS.md`
+    section 3): move the profile page to a 16 KB sector so a save stalls for far less than 2 s; it needs a flash-layout
+    change (`flash_layout.rs`, both linker scripts, the DFU range check).
 
-12. **Measurement mode and `steno-bench`** (`docs/benchmarking.md`): the 0x50-0x52 commands on the real interface, the
+12. **Scan timing against USB, suspend and bring-up** (from the 2026-11-29 firmware audit). The scan is not tied to the
+    USB start-of-frame: measure `report_latency_us` and the start jitter before deciding to align them. The board cannot
+    meet the 2.5 mA suspend limit (the 76 sensors alone are about 53 mA typical): check that a host or hub keeps the port
+    powered and that remote wakeup works. First power-up checks: scope PE10 (TP11) for a steady 125 us period and a
+    pulse of about 48 us with none missing or stretched (a scan step that times out restarts the ADCs and DMA silently,
+    there is no counter for it yet); `steno-bench scan` shows `missed_scans` 0; read the OTG core ID register at
+    start-up (no code does this yet) as the first proof that the USB core and its PHY clock are alive.
+
+13. **Measurement mode and `steno-bench`** (`docs/benchmarking.md`): the 0x50-0x52 commands on the real interface, the
     drain rate the real USB round trip allows (how low `--decimate` can go), the cost of the enabled mode on the scan
     time, the DWT counter as the time base, and every test protocol in the document (noise, sweep, repeatability, polling,
     end-to-end latency with the jig). The analyses are tested against a simulated board only (`steno-bench --selftest`).

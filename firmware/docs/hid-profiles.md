@@ -173,4 +173,4 @@ key count, key table hash, slot count, boot slot, per slot 76 x KeyParams then 8
 hysteresis), CRC-32. A page from another board revision (table hash), another version or key/slot count, a bad CRC, or
 a value that does not validate is rejected whole and the defaults are used. The calibration page (sector 3) is not
 touched. Erasing a 128 KB sector stalls the CPU for up to about 2 s (single bank): the keyboard and USB are
-unresponsive for that long while `SaveProfile` runs. Nothing else writes this sector.
+unresponsive for that long while `SaveProfile` runs. Nothing else writes this sector. The page is only 4,164 bytes, so moving it to a 16 KB sector would shorten the stall a great deal; that needs a flash-layout change and is an owner decision (`docs/STATUS.md` section 3).

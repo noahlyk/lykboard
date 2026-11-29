@@ -167,6 +167,7 @@ Report mean rate, std and worst gap and the histogram for both; the evdev number
 For the other keyboard use `--evdev` only (the hidraw mode opens the steno-board). 300 s at 1 kHz is 300000 events; the tool keeps
 only running statistics, so hours work. The generator frequency and the coil drive amplitude go in the record: if the
 gaps follow the generator, the host path is clean; extra long gaps are host or USB stalls.
+The scan is not locked to the USB frame (it runs on its own 125 us ticker), so the time from a scan to the IN slot that carries its report has a spread of up to one period; `report_latency_us` shows it.
 Device side of the same thing, from the board's own timer: `steno-bench scan --seconds 300` (`scan_time_us`,
 `start_jitter_us`, `missed_scans`, `report_latency_us`, `reports_overwritten`). Missed scans or overwritten reports
 during the run are failures of the firmware's timing, not of the host.

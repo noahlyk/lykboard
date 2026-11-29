@@ -2,7 +2,7 @@
 
 Scope: the parts the owner cannot buy off the shelf: **PCB** (optionally assembly), **top plate**, **case** (2 halves, lap joint), **upper spacers**, **feet**. Electronics are bought by the owner (docs/shopping-list.md).
 
-**Rule 0: nothing is uploaded, quoted by form, or ordered until the owner has said yes to that exact file and vendor.** No vendor gets the whole repo. `make fabpack` writes `cad/fab/` (git-ignored, about 10 MB); its `MANIFEST.md` lists every file with a SHA-256. Send only the files named per part below, and write the SHA-256 of what was sent into the order notes.
+**Rule 0: nothing is uploaded, quoted by form, or ordered until the owner has said yes to that exact file and vendor.** No vendor gets the whole repo. `make fabpack` writes `cad/fab/` (git-ignored, about 11 MB); its `MANIFEST.md` lists every file with a SHA-256. Send only the files named per part below, and write the SHA-256 of what was sent into the order notes.
 
 Vendor facts below were looked up on **2026-11-28** (URLs per line). "not found" means the page or search did not give it; nothing is guessed. **No price or lead time for these exact parts was found anywhere**; all prices need a live quote (the vendors quote instantly after upload, so the owner does that step).
 
@@ -76,7 +76,7 @@ Halves: left 150.9 x 137.4 x 6.95, right 116.3 x 130.6 x 6.95 (from the STEP/STL
 Minimum walls (JLC3DP, MJF/SLS): 1.0 mm for 5 x 5 mm up to 2.0 mm for 100 x 100 and 200 x 200 mm areas. **The 2.0 mm walls just pass; the 0.8 mm floor half and 1.0 mm wall half of the lap are below it for large areas.** Ask the vendor to confirm the lap prints.
 
 Quote text (3D print):
-> Enclosure, 2 parts (left, right), PA12 MJF/SLS, black (dyed), STL in mm attached. Walls 2.0 mm, floor 1.6 mm, lap joint with 0.15 mm fit gap, thinnest feature 0.8 mm. Please confirm: dimensional tolerance (+-?) over 150 mm, warp/flatness of the floor, whether the 0.8 mm lap floor is printable, dyed or painted finish (colour, thickness), post-processing (media-blasted), and that the 9.95 x 4.31 mm USB-C opening is open.
+> Enclosure, 2 parts (left, right), PA12 MJF/SLS, black (dyed), STL in mm attached. Walls 2.0 mm, floor 1.6 mm, lap joint with 0.15 mm fit gap, thinnest feature 0.8 mm. Please confirm: dimensional tolerance (+-?) over 150 mm, warp/flatness of the floor, whether the 0.8 mm lap floor is printable, dyed or painted finish (colour, thickness), post-processing (media-blasted), and that the 9.95 x 4.31 mm USB-C opening and the 12.6 x 5.75 x 1.4 mm plug pocket around it (0.6 mm skin behind, above and below) are open and sharp enough for a plug to seat; the first print is also the test of your own cables (`cad/ASSEMBLY.md` "USB-C plug fit").
 
 ## 3c. Spacers and feet
 

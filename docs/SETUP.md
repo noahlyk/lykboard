@@ -38,4 +38,4 @@ make layout     # layout.html -> pcb/layout.json
 - `firmware/`: the Rust workspace (host-tested, never run on hardware; see `firmware/README.md`).
 - `cad/`: 3D model and printable case (`make cad`).
 - `docs/shopping-list.md` and `docs/bringup.md`: parts with prices, and the first power-up plan.
-- Nothing is ordered. Ordering needs a human decision and the open blockers in `pcb/BUILD-REPORT.md`.
+- Nothing is ordered. Ordering needs a human decision and the open items in `docs/STATUS.md`.
