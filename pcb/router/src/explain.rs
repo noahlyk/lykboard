@@ -176,10 +176,12 @@ impl Router {
             let ol = 1 - l;
             let i = idx(ol, y, x);
             if !seen[i] && self.passable(code, win, ol, y as i64, x as i64) {
-                let fits = (0..2).all(|ll| {
-                    disc.iter()
-                        .all(|&(dy, dx)| self.passable(code, win, ll, y as i64 + dy, x as i64 + dx))
-                });
+                let fits = (self.g.no_via.is_empty() || !self.g.no_via[y * nx + x])
+                    && (0..2).all(|ll| {
+                        disc.iter().all(|&(dy, dx)| {
+                            self.passable(code, win, ll, y as i64 + dy, x as i64 + dx)
+                        })
+                    });
                 if fits {
                     seen[i] = true;
                     q.push_back((ol, y, x));

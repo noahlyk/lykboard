@@ -167,6 +167,9 @@ pub fn route(g: &Grid, p: &AParams, rq: &Req) -> Result<Found, Failed> {
         .collect();
     let via_ok = |ly: usize, lx: usize| -> bool {
         let (y, x) = ((wy0 + ly) as i64, (wx0 + lx) as i64);
+        if !g.no_via.is_empty() && g.no_via[(wy0 + ly) * nx + wx0 + lx] {
+            return false;
+        }
         for l in 0..2 {
             for &(dy, dx) in &disc {
                 if !strict_at(l, y + dy, x + dx) {

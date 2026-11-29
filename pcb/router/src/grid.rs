@@ -121,6 +121,8 @@ pub struct Grid {
     pub hole_margin: f64,
     /// Cells inside the outline and clear of the edge band (empty before `build`).
     pub inner: Vec<bool>,
+    /// Cells where no via centre may go (the via disc would overlap an SMD pad); empty = rule off.
+    pub no_via: Vec<bool>,
     pub layers: [Layer; 2],
 }
 
@@ -145,6 +147,7 @@ impl Grid {
             halo,
             hole_margin: 0.3,
             inner: Vec::new(),
+            no_via: Vec::new(),
             layers: [mk(), mk()],
         }
     }
@@ -330,6 +333,25 @@ impl Grid {
         for &i in &all {
             self.rm_add(&items[i]);
         }
+    }
+
+    /// Forbids via centres whose disc (diameter `via_d`) would overlap the copper of an SMD pad (a pad without a
+    /// hole) on either outer layer, whatever the net: solder wicks down a via barrel inside a pad.
+    pub fn block_pad_vias(&mut self, pads: &[Pad], via_d: f64) {
+        let mut no_via = vec![false; self.nx * self.ny];
+        for p in pads
+            .iter()
+            .filter(|p| p.hole.is_none() && (p.on[F] || p.on[B]))
+        {
+            let mut m = self.pad_rect(p, false);
+            let grow = via_d / 2.0 + 0.005;
+            match &mut m {
+                Mask::Orient { g, .. } | Mask::Rect { g, .. } => *g = grow,
+                _ => {}
+            }
+            self.for_cells(&m, None, |k| no_via[k] = true);
+        }
+        self.no_via = no_via;
     }
 
     /// Cells inside the board outline and at least `band` mm from the edge (conservative: the erosion looks along
@@ -524,6 +546,24 @@ mod tests {
 
     fn grid() -> Grid {
         Grid::new([0.0, 0.0, 20.0, 20.0], 0.1, 0.33)
+    }
+
+    #[test]
+    fn pad_vias_are_blocked_by_the_via_disc() {
+        let mut g = grid();
+        let mut th = pad(6, [3.0, 3.0, 4.0, 4.0]);
+        th.hole = Some((3.5, 3.5, 0.6));
+        let pads = [pad(5, [10.0, 10.0, 11.0, 11.0]), th];
+        g.build(&pads, &[], &square(), 0.8);
+        assert!(g.no_via.is_empty(), "rule off until asked for");
+        g.block_pad_vias(&pads, 0.6);
+        let at = |x: f64, y: f64| g.no_via[g.cy(y) as usize * g.nx + g.cx(x) as usize];
+        assert!(at(10.5, 10.5), "centre of the pad");
+        assert!(at(11.2, 10.5), "disc (r 0.3) overlaps the pad edge");
+        assert!(at(9.8, 9.8), "disc overlaps the corner");
+        assert!(!at(11.4, 10.5), "disc clear of the pad");
+        assert!(!at(10.5, 11.4));
+        assert!(!at(3.5, 3.5), "through-hole pads are not SMD pads");
     }
 
     #[test]

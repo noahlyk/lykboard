@@ -51,6 +51,8 @@ pub struct Settings {
     /// Only these nets (empty: every net with more than one island).
     pub nets: Vec<String>,
     pub verbose: bool,
+    /// Allow vias inside SMD pads (off by default: solder wicks down the barrel and starves the joint).
+    pub allow_pad_vias: bool,
 }
 
 impl Default for Settings {
@@ -78,6 +80,7 @@ impl Default for Settings {
             rip_up: false,
             nets: Vec::new(),
             verbose: true,
+            allow_pad_vias: false,
         }
     }
 }
@@ -161,6 +164,9 @@ impl Router {
         let mut g = Grid::new(b.bbox, s.cell, s.halo());
         g.hole_margin = s.hole_margin;
         g.build(&prep.pads, &prep.items, &b.outline, s.edge_band);
+        if !s.allow_pad_vias {
+            g.block_pad_vias(&prep.pads, s.via_d);
+        }
         let mut net_pads: HashMap<i32, Vec<usize>> = HashMap::new();
         for (i, p) in prep.pads.iter().enumerate() {
             net_pads.entry(p.net).or_default().push(i);

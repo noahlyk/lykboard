@@ -493,3 +493,41 @@ fn rip_up_takes_only_the_crossed_items_of_a_big_net() {
     );
     assert!(all_connected(&apply(&s.b, &r)));
 }
+
+/// True when the disc of a via overlaps a square pad of side `side` centred at `(px, py)`.
+fn via_hits_pad(v: [f64; 2], d: f64, px: f64, py: f64, side: f64) -> bool {
+    let dx = ((v[0] - px).abs() - side / 2.0).max(0.0);
+    let dy = ((v[1] - py).abs() - side / 2.0).max(0.0);
+    dx.hypot(dy) < d / 2.0
+}
+
+#[test]
+fn no_via_lands_in_an_smd_pad_unless_allowed() {
+    // an F.Cu pad and a B.Cu pad of one net at the same spot: the cheapest via is right in the pads
+    let mut s = Synth::new(20.0, 10.0);
+    let n = s.net("A");
+    s.pad(n, 10.0, 5.0, 1.0, &["F.Cu"]);
+    s.pad(n, 10.0, 5.0, 1.0, &["B.Cu"]);
+    let r = run(&s.b, false);
+    assert!(r.failed.is_empty(), "{:?}", r.failed);
+    assert!(
+        r.vias
+            .iter()
+            .all(|v| !via_hits_pad(v.pos, v.d, 10.0, 5.0, 2.0)),
+        "{:?}",
+        r.vias
+    );
+    // both pads are still one island once the result is applied
+    assert!(all_connected(&apply(&s.b, &r)));
+    let mut st = settings(false);
+    st.allow_pad_vias = true;
+    let (r2, _) = complete(&s.b, st);
+    assert!(r2.failed.is_empty(), "{:?}", r2.failed);
+    assert!(
+        r2.vias
+            .iter()
+            .any(|v| via_hits_pad(v.pos, v.d, 10.0, 5.0, 2.0)),
+        "the test needs the rule to matter: {:?}",
+        r2.vias
+    );
+}

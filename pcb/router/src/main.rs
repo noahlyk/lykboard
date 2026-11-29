@@ -21,7 +21,7 @@ use steno_router::{Settings, complete};
 
 const USAGE: &str = "usage: steno-router route --in board.json --out result.json [--nets A,B] [--rip-up] [--second-pass] [--threads N]
                     [--relaxed-width MM] [--relaxed-clr MM] [--explain NET[,NET]]
-                    [--width MM] [--clr MM] [--via-cost CELLS] [--rip-cost CELLS] [--expand-cap N] [--hole-margin MM] [--quiet]
+                    [--width MM] [--clr MM] [--via-cost CELLS] [--rip-cost CELLS] [--expand-cap N] [--hole-margin MM] [--allow-pad-vias] [--quiet]
        steno-router --version";
 
 fn num<T: std::str::FromStr>(
@@ -76,6 +76,7 @@ fn run() -> Result<(), String> {
                     .map(String::from)
                     .collect();
             }
+            "--allow-pad-vias" => s.allow_pad_vias = true,
             "--quiet" => s.verbose = false,
             "--threads" => threads = num(&a, &mut args)?,
             "--width" => s.width = num(&a, &mut args)?,

@@ -18,7 +18,7 @@ Direct use of the router:
     cargo run --release -p steno-router -- route --in board.json --out result.json [--nets A,B] [--rip-up] [--threads N]
 
 Other options: `--width 0.2 --clr 0.16 --via-cost 12 --rip-cost 18` (cells) `--hole-margin 0.3 --expand-cap 5000000
---second-pass --relaxed-width 0.15 --relaxed-clr 0.13 --explain NET[,NET] --quiet`. Width and clearance (also the relaxed
+--second-pass --relaxed-width 0.15 --relaxed-clr 0.13 --explain NET[,NET] --allow-pad-vias --quiet`. Width and clearance (also the relaxed
 ones) are refused below the fab minimum 0.127 mm. The wrapper passes `--rip-up --second-pass` (`--no-second-pass` turns the
 second pass off) and `--hole-margin 0.35` (env `ROUTER_HOLE_MARGIN`), keeps its scratch in
 `~/.cache/tmp` (or `ROUTER_WORK`), and uses `ROUTER_BIN` instead of `cargo run` when set.
@@ -30,6 +30,19 @@ Checks: `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo
 
 * Grid of 0.1 mm cells on F.Cu and B.Cu (inner layers are planes), 8-neighbour moves (0 / 45 / 90 degrees), no diagonal
   squeeze between two blocked cells, via cost 12 cells, a via needs a free disc (radius 3 cells) on both layers.
+* No vias in SMD pads (on by default, `--allow-pad-vias` turns it off): a via whose disc (diameter 0.6 mm) would overlap
+  the copper of any pad without a hole on F.Cu or B.Cu, whatever the net, is not allowed, so a layer change always
+  happens beside the pad (solder wicks down an open via barrel and starves a hand-soldered joint). Through-hole pads
+  are not covered. Implemented as `Grid::no_via` (centres closed to vias, checked in the A* via test and in `--explain`).
+  `../tools/strip_pad_vias.py IN OUT [--locked]` removes the vias an older run (or Freerouting) left in pads, with the
+  track pieces that hang on them (one pass, no DRC round per piece), so this router can redo those nets; vias of GND
+  and +3V3A are kept (planes are not routed). In `route_all.sh` it goes between the Freerouting step and the completion:
+
+      python3 tools/strip_pad_vias.py "$W/routed.kicad_pcb" "$W/stripped.kicad_pcb" --locked > "$W/strip.log" 2>&1
+      nice -n 10 router/route.sh "$W/stripped.kicad_pcb" "$W/completed.kicad_pcb" > "$W/complete.log" 2>&1
+
+  Net that cannot leave its pad without a via in it stays open and is reported (`--explain NET`); `--allow-pad-vias
+  --nets NET` is the explicit fallback.
 * Obstacles: every other net's pads / tracks / vias grown by `HALO = clearance 0.16 + width/2 0.1 + 0.07` (pads by their
   bounding box), drilled holes (radius `drill/2 + hole margin`), the board-edge band (0.8 mm inside the outline;
   the erosion looks along 4 axes and 4 diagonals only, as the original), outside the outline. Own-net copper is passable.
