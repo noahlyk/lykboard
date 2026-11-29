@@ -1,0 +1,5 @@
+Part Number,Quantity,Description,Link
+511-STM32F723VET6,2,"STM32F723VET6 MCU, LQFP-100 (U300)",https://www.mouser.com/c/?q=STM32F723VET6
+595-SN74LV4051ADR,12,"SN74LV4051ADR 8:1 analog mux, SOIC-16 (U201-U210); 0 stock at LCSC on 2026-11-28",https://www.mouser.com/c/?q=SN74LV4051ADR
+640-USB4105-GF-A-060,3,GCT USB4105-GF-A-060 USB-C receptacle (J1); 0 stock at LCSC on 2026-11-28,https://www.mouser.com/c/?q=USB4105-GF-A-060
+(search: ferrite bead 600 ohm 0805),6,"FB1: any 0805 ferrite bead about 600 ohm at 100 MHz, 500 mA or more; the LCSC number in bom.csv is invalid",

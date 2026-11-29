@@ -1,5 +1,0 @@
-Part,Needed,Buy (with spares),Where / what to search,Refs
-STM32F723VET6,1,2,"Mouser 511-STM32F723VET6 (from the shopping list; search STM32F723VET6 at DigiKey too, part number there not verified)",U300
-ferrite 600R@100MHz 0805,1,6,"pick any 0805 ferrite bead about 600 ohm at 100 MHz, 500 mA or more: this LCSC number returned no product",FB1
-SN74LV4051ADR,10,12,search SN74LV4051ADR at DigiKey or Mouser (0 stock at LCSC on 2026-11-28),U201 U202 U203 U204 U205 U206 U207 U208 U209 U210
-USB4105-GF-A-060,1,3,Mouser 640-USB4105-GF-A-060 (from the shopping list; 0 stock at LCSC on 2026-11-28),J1

@@ -1,0 +1,5 @@
+Part Number,Quantity,Description,Link
+STM32F723VET6,2,"STM32F723VET6 MCU, LQFP-100 (U300)",https://www.digikey.de/en/products/detail/stmicroelectronics/STM32F723VET6/18086212
+SN74LV4051ADR,12,"SN74LV4051ADR 8:1 analog mux, SOIC-16 (U201-U210); 0 stock at LCSC on 2026-11-28",https://www.digikey.com.br/en/products/detail/texas-instruments/SN74LV4051ADR/374745
+USB4105-GF-A-060,3,GCT USB4105-GF-A-060 USB-C receptacle (J1); 0 stock at LCSC on 2026-11-28,https://www.digikey.com/en/products/result?keywords=USB4105-GF-A-060
+(search: ferrite bead 600 ohm 0805),6,"FB1: any 0805 ferrite bead about 600 ohm at 100 MHz, 500 mA or more; the LCSC number in bom.csv is invalid",
