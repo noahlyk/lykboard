@@ -19,8 +19,8 @@ BOM = os.path.join(ROOT, "pcb", "kicad", "bom.csv")
 OUT = os.path.join(ROOT, "docs", "order")
 # LCSC numbers that were out of stock / empty when last checked (docs/shopping-list.md); these go to the other-vendors list
 NOT_AT_LCSC = {
-    "C5270022": ("STM32F723VET6", "Mouser 511-STM32F723VET6 (from the shopping list; search "STM32F723VET6" at DigiKey too, part number there not verified)", 1),
-    "C128414": ("SN74LV4051ADR", "search "SN74LV4051ADR" at DigiKey or Mouser (0 stock at LCSC on 2026-11-28)", 2),
+    "C5270022": ("STM32F723VET6", "Mouser 511-STM32F723VET6 (from the shopping list; search STM32F723VET6 at DigiKey too, part number there not verified)", 1),
+    "C128414": ("SN74LV4051ADR", "search SN74LV4051ADR at DigiKey or Mouser (0 stock at LCSC on 2026-11-28)", 2),
     "C3025063": ("USB4105-GF-A-060", "Mouser 640-USB4105-GF-A-060 (from the shopping list; 0 stock at LCSC on 2026-11-28)", 2),
     "C1017": ("ferrite 600R@100MHz 0805", "pick any 0805 ferrite bead about 600 ohm at 100 MHz, 500 mA or more: this LCSC number returned no product", 5),
 }
