@@ -102,7 +102,7 @@ tags change), so a dirty tree after the last rerun can still show a clean-lookin
 
 ## Flash
 
-**First time (and recovery): SWD.** Solder or press a 1.27 mm header into J2 (`3V3 DIO CLK RST GND`) and use a
+**First time: SWD.** Solder or press a 1.27 mm header into J2 (`3V3 DIO CLK RST GND`) and use a
 CMSIS-DAP or ST-Link probe. With probe-rs (not installed here; commands from its documentation, not run):
 
 ```
@@ -114,9 +114,25 @@ probe-rs reset --chip STM32F723VETx
 
 The ELFs carry their own addresses, so both go in as they are. `probe-rs download` erases only the sectors it
 writes, so the calibration page survives unless `erase` is used. The exact probe-rs chip name is unverified; `probe-rs
-chip list | grep F723` shows it. Without a probe: bridge the BOOT0 pad pair (PP1) while resetting and use ST's ROM
-DFU on the full-speed test pads PA11/PA12 (not the USB-C port): `dfu-util -a 0 -s 0x08000000 -D steno-bootloader.bin`
-(ROM DFU on the FS pins is forum knowledge, AN2606 not read).
+chip list | grep F723` shows it.
+
+**Recovery.** The USB-C port is wired to the HS pins (PB14/PB15), where the F7 ROM DFU does not run, so ST's ROM
+DFU over USB is not an option. In order of effort:
+
+1. Normal path, no tools: the custom USB DFU bootloader. Hold the bootloader key (R1C1) while plugging in, then
+   `cargo fw-flash` (below). This works as long as the bootloader itself is intact.
+2. Bootloader damaged, with a probe: SWD through J2 as above (`probe-rs erase`, then both downloads).
+3. Bootloader damaged, no probe: the ROM UART bootloader on USART1 (PA9 = TX, PA10 = RX). Connect a 3.3 V USB-UART
+   adapter to the RX / TX test pads and a GND pad (the adapter's TX to the board's RX, RX to TX), bridge PP1
+   (BOOT0 to 3V3), then plug in or bridge PP2 (NRST to GND) to reset. Remove the PP1 bridge afterwards. Flash with
+   `stm32flash` or STM32CubeProgrammer (UART mode, 8E1) from the `.bin` files, the bootloader at `0x08000000`:
+
+```
+stm32flash -w steno-bootloader.bin -v -S 0x08000000 /dev/ttyUSB0
+```
+
+   Then flash the app through step 1 (or the same way at its address). Commands from the tools' documentation, not
+   run on this board; the pad pair and pad names are from `pcb/tools/generate.py`.
 
 **After that: USB DFU, one command.**
 
