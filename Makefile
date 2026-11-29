@@ -47,3 +47,13 @@ fabpack:
 
 clean:
 	rm -rf pcb/fab pcb/tools/__pycache__
+
+# ---- tests (tests/README.md) ----
+PYTHON ?= python3
+.PHONY: test test-all
+# fast: unit + consistency + CAD-report/negative checks, about 30 s, no routers; the pcbnew 'Debug: Adding duplicate image handler' lines on stderr are KiCad noise
+test:
+	$(PYTHON) -W ignore -m unittest discover -s tests -t tests -v
+# everything: adds check_all.sh, `make cad` (rebuild + 45+ geometry checks) and firmware `cargo test` (many minutes)
+test-all:
+	STENO_SLOW=1 $(PYTHON) -W ignore -m unittest discover -s tests -t tests -v
