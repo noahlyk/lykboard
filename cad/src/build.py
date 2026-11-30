@@ -123,14 +123,27 @@ def main():
     stl = lambda n: os.path.join(HERE, "stl", n)         # noqa: E731
     stepasm.write_assembly(m, step("steno-board-assembly.step"))
     stepasm.fix_timestamp(step("steno-board-assembly.step"))
-    import press
-    stepasm.write_assembly(press.pressed(m), step("steno-board-assembly-pressed.step"), name="steno-board (all keys at bottom-out)")
-    stepasm.fix_timestamp(step("steno-board-assembly-pressed.step"))
     for name, shp in (("pcb", m.pcb), ("plate", m.plate), ("case", m.case), ("case-left", m.case_left),
                       ("case-right", m.case_right)):
         shp.label = name
         export_step(shp, step(name + ".step"))
         stepasm.fix_timestamp(step(name + ".step"))
+    # one STEP per part (each distinct shape of the assembly once: switch, stem, cap, standoff ... and every bottom-side
+    # component footprint), so each can be opened, measured or printed on its own
+    import re
+    pdir = os.path.join(HERE, "step", "parts")
+    shutil.rmtree(pdir, ignore_errors=True)
+    os.makedirs(pdir)
+    seen = set()
+    for p in m.parts:
+        fn = re.sub(r"[^A-Za-z0-9._-]+", "_", p["name"].replace("@", "_rot").replace("part ", "")).strip("_") + ".step"
+        if fn in seen:
+            continue
+        seen.add(fn)
+        p["shape"].label = p["name"]
+        export_step(p["shape"], os.path.join(pdir, fn))
+        stepasm.fix_timestamp(os.path.join(pdir, fn))
+    print("%d part STEP files in cad/step/parts/" % len(seen))
     for name, shp in (("case", m.case), ("case-left", m.case_left), ("case-right", m.case_right)):
         export_stl(shp, stl(name + ".stl"), tolerance=0.02, angular_tolerance=0.2)
     print("STEP / STL written (%.1f s)" % (time.time() - t0))

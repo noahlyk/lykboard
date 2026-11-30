@@ -59,7 +59,6 @@ make layout      # regenerate pcb/layout.json from layout/layout.html (node)
 make fab         # write Gerbers and drills to pcb/fab/ (not committed; do not upload without a decision)
 make fabpack     # the ready-to-send folder cad/fab/ with MANIFEST.md (needs make cad first; docs/manufacturing.md)
 make cad         # build the 3D model and run its geometry checks (needs the venv in cad/README.md)
-make press KEYS=R2C3,T1 FRACTION=0.5   # STEP assembly with those keys pressed halfway (cad/out/press.step); cad/step/steno-board-assembly-pressed.step has every key at bottom-out
 make print       # 1:1 layout print PDF
 make outline     # outline drawing
 make pcb         # WARNING: regenerates an UNROUTED board over pcb/kicad/steno.kicad_pcb; commit first, then pcb/tools/route_all.sh (pcb/HANDOFF.md)

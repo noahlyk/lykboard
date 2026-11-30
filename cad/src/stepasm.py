@@ -118,7 +118,7 @@ def fix_timestamp(path, stamp=STEP_FIXED_TIME):
     import re
     with open(path, newline="") as f:
         txt = f.read()
-    txt, n = re.subn(r"(FILE_NAME\('[^']*',')[^']*(')", lambda m: m.group(1) + stamp + m.group(2), txt, count=1)
+    txt, n = re.subn(r"(FILE_NAME\('[^']*',\s*')[^']*(')", lambda m: m.group(1) + stamp + m.group(2), txt, count=1)
     assert n == 1, "no FILE_NAME in %s" % path
     txt = _canonical_styles(txt)
     with open(path, "w", newline="") as f:
