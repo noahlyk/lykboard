@@ -5,13 +5,12 @@
 
   lcsc.csv         "LCSC Part Number,Quantity,Comment": upload to LCSC's BOM tool; everything from the board BOM that LCSC stocks
   mouser.csv       "Manufacturer Part Number,Quantity,Customer Part Number,...": the parts LCSC cannot supply (MCU, muxes, USB-C); header on row 1
-  digikey.csv      the same parts with manufacturer part numbers (DigiKey's quick order / BOM manager takes those)
   maxgaming.csv    switches (loose) and the cheap placeholder keycap set
   spkeyboards.csv  keycaps
   st.csv           the STM32F723E-DISCO test board
   hardware.csv     fasteners, spacers, feet, tape: no shop chosen (no verified source), quantities only
 
-Spares: passives and small parts +25 % (at least +5, units of 5), cheap ICs +2, sensors +4; none for the MCU, the muxes and the USB-C.  Prices and stock are NOT
+No backups (no second source, no spare MCU / mux / USB-C / switch / keycap). Extras only on cheap parts (passives, sensors, regulator, ESD chip, crystal, hardware) where the minimum order makes it sensible.  Prices and stock are NOT
 in these files (they change daily): the shops show them.  Nothing here orders anything.
 """
 import csv
@@ -24,7 +23,7 @@ BOM = os.path.join(ROOT, "pcb", "kicad", "bom.csv")
 OUT = os.path.join(ROOT, "docs", "order")
 # LCSC numbers that were out of stock / empty when last checked (docs/shopping-list.md); these go to the other-vendors list
 NOT_AT_LCSC = {
-    "C5270022": ("STM32F723VET6", "Mouser 511-STM32F723VET6 (from the shopping list; search STM32F723VET6 at DigiKey too, part number there not verified)", 1),
+    "C5270022": ("STM32F723VET6", "Mouser 511-STM32F723VET6", 1),
     "C3025063": ("USB4105-GF-A-060", "Mouser 640-USB4105-GF-A-060 (from the shopping list; 0 stock at LCSC on 2026-11-28)", 2),
     "C1017": ("ferrite 600R@100MHz 0805", "pick any 0805 ferrite bead about 600 ohm at 100 MHz, 500 mA or more: this LCSC number returned no product", 5),
 }
@@ -62,7 +61,7 @@ def write(name, header, rows_):
         w = csv.writer(f, lineterminator="\n"); w.writerow(header); w.writerows(rows_)
 
 
-for old in ("lcsc-bom.csv", "other-vendors.csv", "mouser-paste.txt", "digikey-paste.txt"):      # earlier file names
+for old in ("lcsc-bom.csv", "other-vendors.csv", "mouser-paste.txt", "digikey-paste.txt", "digikey.csv"):      # earlier file names
     try:
         os.remove(os.path.join(OUT, old))
     except FileNotFoundError:
@@ -76,7 +75,6 @@ MPN_ROWS = [
     ["USB4105-GF-A-060", 1, "J1 USB-C", "GCT USB-C receptacle; 0 stock at LCSC on 2026-11-28", "%s"],
 ]
 write("mouser.csv", MPN_HDR[:3], [r[:3] for r in MPN_ROWS])       # the mux is NOT here: Mouser shows no stock and a 26-week lead time (2026-11-29)             # 3 columns only: nothing extra to map in the importer
-write("digikey.csv", MPN_HDR[:3], [r[:3] for r in MPN_ROWS] + [["SN74LV4051ADR", 10, "U201-U210 mux"]])   # fallback if LCSC C128414 is out of stock
 write("maxgaming.csv", HDR, [
     ["Gateron Low Profile Magnetic Jade (30 gf)", 76, "76 keys, no spares; buy 10 to 20 first to measure (minimum 10)", "https://us.maxgaming.com/us/switches/jade-low-profile-switch"],
 ])
@@ -93,6 +91,6 @@ write("hardware.csv", ["Item", "Quantity", "Notes"], [
     ["M2 x 3 countersunk screw (90 deg, flat head)", 25, "21 needed + 4 spare (bottom)"],
     ["Adhesive pad feet, 1.0 mm high, about 10 mm diameter", 6, ""],
     ["Double-sided film tape 0.15 mm, 1.4 mm wide", "about 0.7 m", "plate edge, cad/ASSEMBLY.md"],
-    ["Ferrite bead 600 ohm at 100 MHz, 0805, 500 mA or more (FB1)", 6, "no part number: the LCSC number in bom.csv is invalid; pick any suitable one at LCSC, Mouser or DigiKey"],
+    ["Ferrite bead 600 ohm at 100 MHz, 0805, 500 mA or more (FB1)", 6, "no part number: the LCSC number in bom.csv is invalid; pick any suitable one at LCSC or Mouser"],
 ])
-print("docs/order/: lcsc.csv (%d lines) + mouser, digikey, maxgaming, spkeyboards, st, hardware" % len(lcsc))
+print("docs/order/: lcsc.csv (%d lines) + mouser, maxgaming, spkeyboards, st, hardware" % len(lcsc))

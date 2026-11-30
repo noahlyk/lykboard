@@ -102,7 +102,7 @@ None of these are verified live except the LCSC lines marked LIVE in `docs/shopp
 | Keycaps: F5 flat caps now or a cheap blank set first? | Cheap blank set first; the F5 stem fit on the Jade is unverified until a sample cap is pressed on (`docs/keycaps.md`) |
 | Flash-save stall: `SaveProfile` erases a 128 KB sector, USB and keys are dead for up to about 2 s | Move the profile page to a 16 KB sector. It needs a flash-layout change (`firmware/common/src/flash_layout.rs`, both linker scripts, the DFU range check); the bootloader uses about 20 KB of its 48 KB, so a free 16 KB sector may exist inside sectors 0 to 2 (not designed or checked). Until then saving is rare and only on an explicit command |
 | Boot-slot semantics: the slot active at `SaveProfile` becomes the boot slot (`firmware/docs/hid-profiles.md`) | Keep it (no separate boot-slot command); `typing` stays the fallback when the page is invalid |
-| USB-C part: GCT USB4105-GF-A-060 has 0 stock at LCSC | Buy 3 from Mouser or DigiKey; the XKB clone is the cheap fallback only after measuring its stakes |
+| USB-C part: GCT USB4105-GF-A-060 has 0 stock at LCSC | Buy 1 from Mouser; the XKB clone is the cheap fallback only after measuring its stakes |
 
 ## 4. Exact next commands
 

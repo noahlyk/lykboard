@@ -9738,7 +9738,7 @@
 		(layer "Edge.Cuts")
 		(uuid "c4b9157f-d0c4-45a8-acaf-48ca88e09435")
 	)
-	(gr_text "CASE WALL (outside this line, 2.0 mm): glue just INSIDE the line"
+	(gr_text "CASE WALL OUTSIDE LINE - GLUE INSIDE"
 		(at 167.385 38.7 0)
 		(layer "B.SilkS")
 		(uuid "5475dd65-cc15-4c06-9f7f-be02ee7823c2")

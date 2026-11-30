@@ -41,7 +41,7 @@ A custom one-piece ortholinear keyboard for steno and gaming. 76 keys, Hall-effe
 | `pcb/*.md` | `HANDOFF.md`, `PLAN.md`, `BUILD-REPORT.md` (design record, partly superseded), `design-review.md`, `review-2.md`, `sensor-alternatives.md`, `flush-back-notes.md` (historical records), `flush-back.patch` |
 | `cad/` | 3D model of the keyboard and case: `src/` (build123d scripts), `step/`, `stl/`, `renders/`, `params.json`, `README.md`, `ASSEMBLY.md` (stack-up and open questions), `requirements.txt`; `out/` is scratch (git-ignored); `fab/` is the generated ready-to-send manufacturing folder from `make fabpack` (git-ignored, regenerate before use) |
 | `firmware/` | Rust workspace: `common/` (host-tested logic), `board/` (STM32F723 glue, USB HS PHY), `app/` (keyboard firmware), `bootloader/` (USB DFU), `calib/` (the `steno-calib` host CLI: calibration, profiles, SOCD), `bench/` (the `steno-bench` measurement CLI), `tools/` (flash runner, udev rules), `docs/` (`hid-profiles.md`, `benchmarking.md`), `README.md`, `research.md`, `rust-feasibility.md` |
-| `docs/` | `STATUS.md` (done, open, owner decisions, next commands), `shopping-list.md` (priced BOM, tiers, alternatives), `order/` (one ready-to-import CSV per shop: `lcsc.csv`, `mouser.csv`, `digikey.csv`, `maxgaming.csv`, `spkeyboards.csv`, `st.csv`, `hardware.csv`; made by `pcb/tools/make_order_lists.py`), `bringup.md` (first power-up and measurements), `manufacturing.md` (what to request, from whom, in what order), `research-hardware-gates.md` (switch footprint, USB-C), `keycaps.md`, `SETUP.md` (tools) |
+| `docs/` | `STATUS.md` (done, open, owner decisions, next commands), `shopping-list.md` (priced BOM, tiers, alternatives), `order/` (one ready-to-import CSV per shop: `lcsc.csv`, `mouser.csv`, `maxgaming.csv`, `spkeyboards.csv`, `st.csv`, `hardware.csv`; made by `pcb/tools/make_order_lists.py`), `bringup.md` (first power-up and measurements), `manufacturing.md` (what to request, from whom, in what order), `research-hardware-gates.md` (switch footprint, USB-C), `keycaps.md`, `SETUP.md` (tools) |
 | `tests/` | repository-level tests that tie the PCB, CAD and firmware tables together: `make test` (52 tests, about 25 s) and `make test-all` (slow); see `tests/README.md` |
 | `.github/workflows/` | `check.yml`: 5 jobs (`test`, `pcb`, `cad`, `firmware`, `slow`); the repository is private, the commits after `78e64fe` (2026-11-28, the last one on `origin`) are local and not pushed, and the workflow has not run on a real runner |
 | `notes-private/`, `.claude/` | untracked local notes and tool state; not part of the repository |
@@ -84,7 +84,7 @@ cargo run -p steno-bench -- --selftest    # measurement tool against a simulated
 2. **Order the samples and the discovery board** (`docs/shopping-list.md`, "Quick answer"): about 20 Jade switches, 20 SC4702 sensors, 5 F5 caps, an STM32F723E-DISCO (no probe needed: the first flash goes over a cut USB cable on the FS+ / FS- pads).
 3. **Run the checks in `docs/bringup.md` section A**: caliper the switch, spacer height and peg fit, cap fit, sensor swing and polarity, USB High-Speed on the discovery board. Fix `pcb/tools/generate.py` and rerun `make check` if the footprint needs to change.
 4. **Re-read `pcb/kicad/bom.csv`** (the USB-C part is the GCT USB4105-GF-A-060, LCSC C3025063, 0 stock there; the ferrite C1017 is not listed at LCSC and needs a replacement). Re-run `make check`, `make cad` and `make fabpack`. The silk label must name a real commit: after committing any board change run `python3 pcb/tools/relabel.py`, `make check`, and commit the board (`docs/STATUS.md` 2.3).
-5. **Order** (`docs/manufacturing.md`; nothing is uploaded without the owner's yes): `make fabpack` for `cad/fab/` (or `make fab` for the bare Gerbers), then the PCB and plate at a fab (JLCPCB is the working assumption: 4 layers, 1.2 mm, black), and the electronics (LCSC plus Mouser or DigiKey for the MCU, mux and USB-C, which are out of stock at LCSC). Quote the unpriced items first.
+5. **Order** (`docs/manufacturing.md`; nothing is uploaded without the owner's yes): `make fabpack` for `cad/fab/` (or `make fab` for the bare Gerbers), then the PCB (4 layers, 1.2 mm, green, stackup JLC04121H-7628, 0.3 mm vias) and the plate (2 layers, 1.2 mm, black) at JLCPCB in one cart, and the electronics (LCSC for almost everything, Mouser for the MCU and the USB-C): upload the files in `docs/order/`. Quote the unpriced items first.
 6. **Solder order** (everything on the underside, then the switches from the top):
    1. Hot plate or hot air with paste: the STM32F723VET6 (LQFP-100), the USB-C receptacle (0.5 mm pitch), the 10 muxes. Check bridges under magnification.
    2. Power chain (PTC, TVS, LDO, ferrite, bulk caps), crystal and its caps, USBLC6, the MCU decoupling. Power up on a current-limited bench supply and run `docs/bringup.md` B1 to B5 **before** soldering the 76 sensor stages.
@@ -97,7 +97,7 @@ cargo run -p steno-bench -- --selftest    # measurement tool against a simulated
 
 ## Where to buy (links)
 
-One ready-to-import CSV per shop is in `docs/order/` (`lcsc.csv`, `mouser.csv`, `digikey.csv`, `maxgaming.csv`, `spkeyboards.csv`, `st.csv`, `hardware.csv`; made by `pcb/tools/make_order_lists.py`). Prices and stock change daily: check them at the shop. Nothing is ordered for you.
+One ready-to-import CSV per shop is in `docs/order/` (`lcsc.csv`, `mouser.csv`, `maxgaming.csv`, `spkeyboards.csv`, `st.csv`, `hardware.csv`; made by `pcb/tools/make_order_lists.py`). Prices and stock change daily: check them at the shop. Nothing is ordered for you.
 
 | What | Where |
 |---|---|
@@ -106,8 +106,7 @@ One ready-to-import CSV per shop is in `docs/order/` (`lcsc.csv`, `mouser.csv`, 
 | PTC fuse MF-NSMF075-2 (0.75 A, 6 V) | https://www.lcsc.com/product-detail/C89653.html |
 | 25 MHz crystal YL 3S25000068 | https://www.lcsc.com/product-detail/C516567.html |
 | STM32F723VET6 (Mouser) | https://www.mouser.com/c/?q=STM32F723VET6 |
-| STM32F723VET6 (DigiKey) | https://www.digikey.de/en/products/detail/stmicroelectronics/STM32F723VET6/18086212 |
-| SN74LV4051ADR mux (DigiKey) | https://www.digikey.com.br/en/products/detail/texas-instruments/SN74LV4051ADR/374745 |
+| SN74LV4051ADR mux (LCSC; Mouser has none until 2027) | https://www.lcsc.com/product-detail/C128414.html |
 | USB-C receptacle USB4105-GF-A-060 (Mouser) | https://www.mouser.com/c/?q=USB4105-GF-A-060 |
 | Gateron Low Profile Magnetic Jade switches | https://us.maxgaming.com/us/switches/jade-low-profile-switch |
 | The switch on the maker's site | https://www.gateron.com/products/gateron-low-profile-magnetic-jade-switch |

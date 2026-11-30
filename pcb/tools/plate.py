@@ -290,11 +290,12 @@ for i_ in range(_ol.PointCount()):
     g_.SetLayer(pcbnew.B_SilkS); g_.SetWidth(mm(0.2))
     board.Add(g_)
 _xmin = min(x_ for x_, _ in _pts); _xmax = max(x_ for x_, _ in _pts); _ymin = min(y_ for _, y_ in _pts)
-for tx_, label_ in ((_xmin + 0.5 * (_xmax - _xmin), "CASE WALL (outside this line, 2.0 mm): glue just INSIDE the line"),):
+for tx_, label_ in ((_xmin + 0.5 * (_xmax - _xmin), "CASE WALL OUTSIDE LINE - GLUE INSIDE"),):
     t_ = pcbnew.PCB_TEXT(board)
     t_.SetText(label_)
     t_.SetLayer(pcbnew.B_SilkS)
     t_.SetMirrored(True)
+    t_.SetHorizJustify(pcbnew.GR_TEXT_H_ALIGN_CENTER)
     t_.SetTextSize(VECTOR2I(mm(1.0), mm(1.0))); t_.SetTextThickness(mm(0.15))
     t_.SetPosition(VECTOR2I(mm(tx_), mm(_ymin + WALL / 2)))
     board.Add(t_)

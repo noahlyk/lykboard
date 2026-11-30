@@ -2,6 +2,14 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits and from re-running the checks on 2026-11-29; current status and open items are in `STATUS.md`. Nothing has been ordered or built. The commits after `78e64fe` (2026-11-28) are local only; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-11-29 (evening)
+
+- Plate: white guide line on the underside at the inner face of the case wall (`pcb/tools/plate.py`), for aiming glue.
+- Order lists (`docs/order/`): one CSV per shop, no backups, extras only on cheap parts; `digikey.csv` removed; mux on LCSC (Mouser has none until 2027).
+- BOM: PTC 0.75 A MF-NSMF075-2 (C89653), crystal YL 3S25000068 (C516567).
+- PCB: every via is 0.3 mm drill or larger (JLC standard option, no precision-via surcharge): `pcb/tools/upsize_small_vias.py`.
+- JLCPCB cart set up: PCB (green, 1.2 mm, stackup 7628) + plate (black, 1.2 mm) together.
+
 ## 2026-11-29
 
 - **Board, final**: no vias inside SMD pads (router rule, `strip_pad_vias.py`; vias centred in a pad 39 -> 3, all GND: U301 pad 1, MCU pads 49 and 99). `route_all.sh` strips pad vias, adds GND stubs (`gnd_pad_vias.py`), builds the In2 GND islands (`gnd_islands.py`) and retries Freerouting up to 3 times when nets stay open. Standoff keep-out: tracks and vias 1.6 mm from each hole centre. 2669 track segments, 723 vias, 0 DRC / 0 unconnected, ERC 0. Label `gec366e2`.
