@@ -32,7 +32,7 @@ firmware/
   `STENO_LAYOUT_JSON`. A hash of the mapping (`TABLE_HASH`) goes into the calibration page, so a page from another
   board revision is rejected rather than applied to the wrong keys.
 - **Keymap** (`common/src/keymap.rs`): the locked layout, written by key id and resolved at compile time (unknown id,
-  duplicate or unbound key = build error). Fn layer transparent, action latched at key-down, no dual-role anything.
+  duplicate or unbound key = build error). Fn layer transparent, action latched at key-down, no dual-role anything. The one Fn-layer duplicate of a base key is the modifiers: `A S D F` = Super Alt Ctrl Shift and `;` = Super (the keymux home-row order) are plain modifiers while Fn is held and send no letter on a tap, so every misc key can take any modifier from either hand; the tests pin this.
   Tests compare every binding with the legends in `pcb/layout.json` and spot-check `layout/layout.html`.
   Right Alt sends Right Alt (AltGr on some host layouts). Fn layer media/launch keys use consumer usages (Mute,
   Vol, Prev/Play/Next, Brightness, AL Calculator, AL Email, AL Local Machine Browser = Files, AC Home = Web,

@@ -66,6 +66,13 @@ fn legends_also_match_the_layout_page_source() {
         "[13,'=','+','F24']",
         "[7,'Y','','Home']",
         "[11,'P','','Ins']",
+        "[2,'A','','Super']",
+        "[5,'F','','Shift']",
+        "[11,';',':','Super']",
+        "[2,'Q','','Stop']",
+        "[8,'U','','Back']",
+        "[13,']','}','Search']",
+        "[5,'V','','Contacts']",
     ] {
         assert!(
             html.contains(needle),
@@ -88,12 +95,18 @@ fn no_duplicate_base_bindings() {
     }
 }
 
+/// Modifier usages (0xE0..=0xE7). The only Fn-layer actions allowed to repeat a base key.
+fn is_modifier(a: Action) -> bool {
+    matches!(a, Action::Key(u) if (key::LCTRL..=key::RGUI).contains(&u))
+}
+
 #[test]
 fn fn_layer_only_holds_things_with_no_other_key() {
     for i in 0..NUM_KEYS {
         if let Some(a) = FN_LAYER[i] {
+            // Modifiers are the one deliberate exception (A S D F and ; on the Fn layer, see keymap.rs).
             assert!(
-                !BASE.contains(&a),
+                is_modifier(a) || !BASE.contains(&a),
                 "Fn+{} duplicates a base key ({:?})",
                 KEY_IDS[i],
                 a
@@ -131,7 +144,8 @@ fn exactly_one_fn_key_and_one_bootloader_key() {
 fn fn_layer_size_and_arrows() {
     let n = FN_LAYER.iter().filter(|a| a.is_some()).count();
     // 12 media/system + 12 F13-F24 + Home/End/Ins + 4 arrows + Lock + Boot + NumLk + 4 launch keys
-    assert_eq!(n, 12 + 12 + 3 + 4 + 1 + 1 + 1 + 4);
+    // + 5 modifiers (A S D F ;) + Help + 5 transport (Q W E R T) + 5 browser (U I [ ] ') + 4 apps (Z X C V)
+    assert_eq!(n, 12 + 12 + 3 + 4 + 1 + 1 + 1 + 4 + 5 + 1 + 5 + 5 + 4);
     let arrows = [
         ("R4C7", key::LEFT),
         ("R4C8", key::DOWN),
@@ -144,9 +158,92 @@ fn fn_layer_size_and_arrows() {
 }
 
 #[test]
-fn transparent_fn_layer() {
+fn every_modifier_is_reachable_from_both_hands_under_fn() {
+    // Left hand: the home row A S D F in the keymux order, plus the physical left modifiers (transparent under Fn).
+    let left = [
+        ("R4C2", key::LGUI),
+        ("R4C3", key::LALT),
+        ("R4C4", key::LCTRL),
+        ("R4C5", key::LSHIFT),
+        ("R6C1", key::LCTRL),
+        ("R6C2", key::LGUI),
+        ("R6C3", key::LALT),
+        ("R5C1", key::LSHIFT),
+    ];
+    // Right hand: ; is Super, the physical Right Shift, Right Ctrl and Right Alt stay where they are.
+    let right = [
+        ("R4C11", key::RGUI),
+        ("R5C12", key::RSHIFT),
+        ("R6C12", key::RCTRL),
+        ("R6C10", key::RALT),
+    ];
+    for (id, usage) in left.into_iter().chain(right) {
+        assert_eq!(
+            resolve(key_index(id).unwrap(), true),
+            Action::Key(usage),
+            "{id} under Fn"
+        );
+    }
+    // Each hand can reach all four kinds (Ctrl, Alt, Shift, Super).
+    let kinds = |ids: &[(&str, u8)]| {
+        let mut m = [false; 4];
+        for &(_, u) in ids {
+            match u {
+                key::LCTRL | key::RCTRL => m[0] = true,
+                key::LALT | key::RALT => m[1] = true,
+                key::LSHIFT | key::RSHIFT => m[2] = true,
+                key::LGUI | key::RGUI => m[3] = true,
+                _ => {}
+            }
+        }
+        m
+    };
+    assert_eq!(kinds(&left), [true; 4]);
+    assert_eq!(kinds(&right), [true; 4]);
+}
+
+#[test]
+fn fn_home_row_modifiers_are_plain_modifiers_not_dual_role() {
+    let f = key_index("R6C11").unwrap();
     let a = key_index("R4C2").unwrap();
-    assert_eq!(resolve(a, true), Action::Key(key::A));
+    let h = key_index("R4C7").unwrap();
+    let mut kb = Keyboard::new();
+    kb.press(f);
+    kb.press(a); // Fn + A = Super, and never the letter A
+    kb.press(h); // Fn + H = Left: Super+Left
+    let r = kb.reports().keyboard;
+    assert!(r.contains(key::LGUI) && r.contains(key::LEFT));
+    assert!(!r.contains(key::A) && !r.contains(key::H));
+    // Tapping A under Fn and releasing it sends nothing else: no tap role at all.
+    kb.release(a);
+    kb.release(h);
+    kb.release(f);
+    assert_eq!(kb.reports().keyboard, NkroReport::default());
+    // Without Fn, A is just the letter.
+    kb.press(a);
+    assert!(kb.reports().keyboard.contains(key::A) && !kb.reports().keyboard.contains(key::LGUI));
+}
+
+#[test]
+fn any_modifier_combination_with_a_misc_key_under_fn() {
+    // Ctrl+Shift+Alt+Super (D F S A) held with the Fn layer's F13 (R2C2) and Back (U, R3C8, consumer).
+    let ids = ["R6C11", "R4C4", "R4C5", "R4C3", "R4C2", "R2C2", "R3C8"];
+    let mut kb = Keyboard::new();
+    for id in ids {
+        kb.press(key_index(id).unwrap());
+    }
+    let r = kb.reports();
+    for m in [key::LCTRL, key::LSHIFT, key::LALT, key::LGUI, key::F13] {
+        assert!(r.keyboard.contains(m), "usage {m:#x} missing");
+    }
+    assert_eq!(r.consumer.usage(), steno_common::hid::consumer::AC_BACK);
+}
+
+#[test]
+fn transparent_fn_layer() {
+    // Tab, Esc, Caps, Space, Enter, Del and Bksp stay transparent so Fn + modifiers + them (Alt+Tab ...) still work.
+    let tab = key_index("R3C1").unwrap();
+    assert_eq!(resolve(tab, true), Action::Key(key::TAB));
     let h = key_index("R4C7").unwrap();
     assert_eq!(resolve(h, false), Action::Key(key::H));
     assert_eq!(resolve(h, true), Action::Key(key::LEFT));

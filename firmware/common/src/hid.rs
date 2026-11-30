@@ -83,6 +83,7 @@ pub mod key {
     pub const UP: u8 = 0x52;
     pub const NUM_LOCK: u8 = 0x53;
     pub const APPLICATION: u8 = 0x65;
+    pub const HELP: u8 = 0x75;
     pub const F13: u8 = 0x68;
     pub const F14: u8 = 0x69;
     pub const F15: u8 = 0x6A;
@@ -124,6 +125,23 @@ pub mod consumer {
     pub const AL_FILE_BROWSER: u16 = 0x0194; // "AL Local Machine Browser"
     pub const AL_LOCK: u16 = 0x019E; // "AL Terminal Lock/Screensaver"
     pub const AC_HOME: u16 = 0x0223; // browser home
+    // Transport keys with no other way to type them.
+    pub const RECORD: u16 = 0x00B2;
+    pub const FAST_FORWARD: u16 = 0x00B3;
+    pub const REWIND: u16 = 0x00B4;
+    pub const STOP: u16 = 0x00B7;
+    pub const EJECT: u16 = 0x00B8;
+    // Application launch usages (Linux maps them to KEY_ADDRESSBOOK, KEY_CALENDAR, KEY_TASKMANAGER, KEY_CONTROLPANEL).
+    pub const AL_ADDRESS_BOOK: u16 = 0x018D; // "AL Contacts/Address Book"
+    pub const AL_CALENDAR: u16 = 0x018E; // "AL Calendar/Schedule"
+    pub const AL_TASK_MANAGER: u16 = 0x018F; // "AL Task/Project Manager"
+    pub const AL_CONTROL_PANEL: u16 = 0x019F;
+    // Browser (application control) usages.
+    pub const AC_SEARCH: u16 = 0x0221;
+    pub const AC_BACK: u16 = 0x0224;
+    pub const AC_FORWARD: u16 = 0x0225;
+    pub const AC_REFRESH: u16 = 0x0227;
+    pub const AC_BOOKMARKS: u16 = 0x022A;
 }
 
 /// Bytes in the NKRO input report: one modifier byte plus a bitmap of usages 0x00..=0xDF.

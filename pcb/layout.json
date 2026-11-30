@@ -374,7 +374,7 @@
    "rot": 0,
    "base": "Q",
    "shifted": "",
-   "fn": "",
+   "fn": "Stop",
    "steno": "S"
   },
   {
@@ -387,7 +387,7 @@
    "rot": 0,
    "base": "W",
    "shifted": "",
-   "fn": "",
+   "fn": "Rew",
    "steno": "T"
   },
   {
@@ -400,7 +400,7 @@
    "rot": 0,
    "base": "E",
    "shifted": "",
-   "fn": "",
+   "fn": "FF",
    "steno": "P"
   },
   {
@@ -413,7 +413,7 @@
    "rot": 0,
    "base": "R",
    "shifted": "",
-   "fn": "",
+   "fn": "Eject",
    "steno": "H"
   },
   {
@@ -426,7 +426,7 @@
    "rot": 0,
    "base": "T",
    "shifted": "",
-   "fn": "",
+   "fn": "Rec",
    "steno": "*"
   },
   {
@@ -452,7 +452,7 @@
    "rot": 0,
    "base": "U",
    "shifted": "",
-   "fn": "",
+   "fn": "Back",
    "steno": "F"
   },
   {
@@ -465,7 +465,7 @@
    "rot": 0,
    "base": "I",
    "shifted": "",
-   "fn": "",
+   "fn": "Fwd",
    "steno": "P"
   },
   {
@@ -504,7 +504,7 @@
    "rot": 0,
    "base": "[",
    "shifted": "{",
-   "fn": "",
+   "fn": "Reload",
    "steno": "D"
   },
   {
@@ -517,7 +517,7 @@
    "rot": 0,
    "base": "]",
    "shifted": "}",
-   "fn": "",
+   "fn": "Search",
    "steno": ""
   },
   {
@@ -543,7 +543,7 @@
    "rot": 0,
    "base": "A",
    "shifted": "",
-   "fn": "",
+   "fn": "Super",
    "steno": "S"
   },
   {
@@ -556,7 +556,7 @@
    "rot": 0,
    "base": "S",
    "shifted": "",
-   "fn": "",
+   "fn": "Alt",
    "steno": "K"
   },
   {
@@ -569,7 +569,7 @@
    "rot": 0,
    "base": "D",
    "shifted": "",
-   "fn": "",
+   "fn": "Ctrl",
    "steno": "W"
   },
   {
@@ -582,7 +582,7 @@
    "rot": 0,
    "base": "F",
    "shifted": "",
-   "fn": "",
+   "fn": "Shift",
    "steno": "R"
   },
   {
@@ -595,7 +595,7 @@
    "rot": 0,
    "base": "G",
    "shifted": "",
-   "fn": "",
+   "fn": "Help",
    "steno": "*"
   },
   {
@@ -660,7 +660,7 @@
    "rot": 0,
    "base": ";",
    "shifted": ":",
-   "fn": "",
+   "fn": "Super",
    "steno": "S"
   },
   {
@@ -673,7 +673,7 @@
    "rot": 0,
    "base": "'",
    "shifted": "\"",
-   "fn": "",
+   "fn": "Marks",
    "steno": "Z"
   },
   {
@@ -712,7 +712,7 @@
    "rot": 0,
    "base": "Z",
    "shifted": "",
-   "fn": "",
+   "fn": "Tasks",
    "steno": ""
   },
   {
@@ -725,7 +725,7 @@
    "rot": 0,
    "base": "X",
    "shifted": "",
-   "fn": "",
+   "fn": "Panel",
    "steno": ""
   },
   {
@@ -738,7 +738,7 @@
    "rot": 0,
    "base": "C",
    "shifted": "",
-   "fn": "",
+   "fn": "Cal",
    "steno": ""
   },
   {
@@ -751,7 +751,7 @@
    "rot": 0,
    "base": "V",
    "shifted": "",
-   "fn": "",
+   "fn": "Contacts",
    "steno": ""
   },
   {
