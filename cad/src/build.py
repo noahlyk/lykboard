@@ -69,7 +69,7 @@ def params(m):
                  "bottom_edge_radius": M.CASE_BOTTOM_EDGE_R, "size": [r(cx1 - cx0), r(cy1 - cy0), r(L["wall_top"] - L["floor_bot"])],
                  "wall_top_z": r(L["wall_top"]), "floor_top_z": r(L["floor_top"]), "floor_bottom_z": r(L["floor_bot"])},
         "plate": {"thickness": M.PLATE_T, "underside_z": r(L["plate_bot"]), "top_z": r(L["plate_top"]),
-                  "fixing": "21 M2 screws into the lower standoffs + double-sided tape on the wall tops"},
+                  "fixing": "22 M2 screws into the lower standoffs + double-sided tape on the wall tops"},
         "pcb": {"thickness": M.PCB_T, "top_z": 0.0, "bottom_z": -M.PCB_T, "size": [r(m.BW), r(m.BH)]},
         "standoff": {"lower_height": M.STANDOFF_LOW_H, "upper_height": M.STANDOFF_HEIGHT, "across_flats": M.STANDOFF_AF,
                      "thread": "M2", "upper_bore": M.SPACER_BORE, "count": len(m.holes),

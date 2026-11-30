@@ -4,6 +4,8 @@ From the first routed board (2026-11-27) to now, by day, newest first. Numbers a
 
 ## 2026-11-29 (evening)
 
+- PCB: the last two vias that sat in SMD pads (LDO GND, MCU pin 49) moved beside their pads with short stubs; DRC 0/0.
+- 22nd standoff (H22, beside the USB-C, mirrors H2): the connector sits between two holes about 13 mm either side (was 12.8 mm to one side and 48 mm to the other). Plate, CAD, order lists (22 standoffs / spacers / screws) and docs updated. Branch `upgrades`.
 - Plate: white guide line on the underside at the inner face of the case wall (`pcb/tools/plate.py`), for aiming glue.
 - Order lists (`docs/order/`): one CSV per shop, no backups, extras only on cheap parts; `digikey.csv` removed; mux on LCSC (Mouser has none until 2027).
 - BOM: PTC 0.75 A MF-NSMF075-2 (C89653), crystal YL 3S25000068 (C516567).

@@ -10,7 +10,7 @@ A custom one-piece ortholinear keyboard for steno and gaming. 76 keys, Hall-effe
 - 4-layer PCB, 1.2 mm, black mask, all electronics on the underside (under the keys), only switches and standoffs on top. The board outline is a true offset of the keys: 2.5 mm to the nearest keycap, 2.0 mm beyond the key cells. USB-C (GCT USB4105-GF-A-060, LCSC C3025063, SMT contacts and 0.6 mm shield stakes that stay inside the board) at the back centre.
 - Steno: the standard 22-key layout with the vowels on the four tilted thumb keys. Bottom row, left to right: `Ctrl  Super  Alt | Space  Enter | Del  Bksp | Alt  Fn  Ctrl  PgDn`. The Fn layer has only what has no other key (arrows on `H J K L`, Home/End/Insert, media and system keys on `F1` to `F12`, F13 to F24 on the number row, launch keys, a bootloader key).
 - No LEDs, no RGB, no hot-swap. Hand-solderable (0603/0805 passives, LQFP-100, SOIC-16, SOT-23); a partial JLC assembly is an open option (see `docs/shopping-list.md`).
-- Case: a printable one-piece tray (two halves for a 180 mm bed) with an FR4 top plate that sits flush on the wall tops; 21 M2 posts through the plate, PCB and floor (two of them hidden in the gaps between the thumb keys). Overall height 20.05 mm with feet. Printed or machined: the CAD is built for printing; machining is a later option (`cad/README.md`).
+- Case: a printable one-piece tray (two halves for a 180 mm bed) with an FR4 top plate that sits flush on the wall tops; 22 M2 posts through the plate, PCB and floor (two of them hidden in the gaps between the thumb keys). Overall height 20.05 mm with feet. Printed or machined: the CAD is built for printing; machining is a later option (`cad/README.md`).
 
 ## Specs
 
@@ -92,7 +92,7 @@ cargo run -p steno-bench -- --selftest    # measurement tool against a simulated
    4. Switches last, from the top, with the plate fitted so the pegs and posts align.
 7. **Flash**: first flash of the bootloader over a cut USB cable on TP1 / TP4 / TP13 / TP14 with PP1 bridged (no probe needed; `firmware/README.md`, "First time, over USB"; SWD on J2 also works), then `cargo fw-flash` over the USB-C for the app and every update after that.
 8. **Calibrate**: `steno-calib info`, `calibrate`, `status` (a clipping margin near 0 means the sensor saturates at bottom-out).
-9. **Assemble the case**: print the two halves (`cad/stl/`), glue the lap joint, fit the posts (21 x 3.0 mm M2 female-female standoffs, 21 x 1.30 mm spacers, M2x5 button head screws from the top, M2x3 countersunk screws from underneath), put the plate on with 0.15 mm film tape on the wall tops, add the 1.0 mm feet. `cad/ASSEMBLY.md` has the stack-up and the open questions.
+9. **Assemble the case**: print the two halves (`cad/stl/`), glue the lap joint, fit the posts (22 x 3.0 mm M2 female-female standoffs, 22 x 1.30 mm spacers, M2x5 button head screws from the top, M2x3 countersunk screws from underneath), put the plate on with 0.15 mm film tape on the wall tops, add the 1.0 mm feet. `cad/ASSEMBLY.md` has the stack-up and the open questions.
 10. **Keycaps**: start with a cheap blank set, move to F5 flat caps later (`docs/shopping-list.md`, "Alternatives").
 
 ## Where to buy (links)

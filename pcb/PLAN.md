@@ -12,7 +12,7 @@ Source of truth for key positions: `layout.json` (generated from `../layout/layo
 - **All electronics under the keys, on the underside** (0603/0805 passives, SOT-23, SOIC-16, SOT-223, LQFP-100, hand-solderable), only the 76 switches and the standoffs on top. Nothing may protrude through the top (`tools/check_tht_tops.py`).
 - **Outline**: a true offset of the key silhouette, 2.5 mm from the nearest keycap (2.0 mm beyond the key cells), about 254.8 x 132.8 mm; pockets beside the thumb pairs and the V between the middle thumbs filled in; USB-C centred on the back edge.
 - **USB-C**: GCT USB4105-GF-A-060 (LCSC C3025063): 16 SMT contacts and 0.6 mm shield stakes that stay inside the board (the USB4085 it replaced pushed its tails up under the R1C7 switch).
-- **Mounting**: 21 M2 holes (two hidden in the T1/T2 and T3/T4 gaps), plate and PCB share them. Routing keeps tracks and vias 1.6 mm from each hole centre (0.5 mm of mask-covered land beyond the hole).
+- **Mounting**: 22 M2 holes (two hidden in the T1/T2 and T3/T4 gaps), plate and PCB share them. Routing keeps tracks and vias 1.6 mm from each hole centre (0.5 mm of mask-covered land beyond the hole).
 - **Vias**: the router puts none inside SMD pads (`tools/strip_pad_vias.py` removes any); the 3 centred in a pad on the board are GND vias on U301 pad 1 and MCU pads 49 and 99.
 - **Flashing**: the first flash and recovery use the chip's ROM USB loader on the FS+ / FS- test pads TP13 / TP14 (PA12 / PA11) with a cut USB cable and PP1 bridged (the USB-C is on the HS pins, so it cannot do this); alternatives are the SWD pad row J2 and the ROM UART loader on TP15 / TP16. BOOT0 and NRST pad pairs are PP1 and PP2.
 

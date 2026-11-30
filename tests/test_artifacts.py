@@ -44,7 +44,7 @@ class Plate(unittest.TestCase):
     def test_standoff_holes_match_the_board(self):
         b, pl = board(), board("plate")
         self.assertEqual(holes(pl, "H"), holes(b, "H"))
-        self.assertEqual(len(holes(b, "H")), 21)
+        self.assertEqual(len(holes(b, "H")), 22)
 
     def test_standoffs_match_generate_py(self):
         n = len(py_assign(GEN, ["STANDOFFS"])["STANDOFFS"])

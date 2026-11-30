@@ -43,7 +43,7 @@ The stop conditions are in `docs/bringup.md`. Do not order the PCB if USB High-S
 | Item | Qty | Unit | Line | Source | Alternative | Stock / lead time / notes |
 |---|---|---|---|---|---|---|
 | Main PCB, 4 layers, 1.2 mm, black mask, about 254.8 x 132.8 mm (`cad/out/summary.json`; routed, 0 DRC / 0 unconnected), files from `pcb/kicad/steno.kicad_pcb` via `make fab` | 5 (maker minimum, unverified) | not found | not found | JLCPCB (quote tool needs JavaScript, could not be read) | another fab; none looked up | Planning basis only (not a quote): JLCPCB's older promo pages quote 4-layer board fees of about $65 to $75 per m2, and 5 boards are about 0.16 m2, so the board fee is probably in the low tens of dollars before engineering fee, surface finish, shipping and any large-board charge. Ask for a live quote with black mask, 1.2 mm, HASL vs ENIG. Shipping not found. |
-| Top plate, FR4 1.2 mm, black, no copper, 76 windows 14.00 mm, 21 M2 holes (`pcb/kicad/plate.kicad_pcb`) | 5 (assumed minimum) | not found | not found | JLCPCB, same order as the PCB | aluminium or steel plate (section 8) | A 2019 forum post says a 1.2 mm FR4 plate cost about $20 for five (https://deskthority.net/viewtopic.php?p=444956, old). The switch spec wants the plate 1.20 mm (+0.01 / -0.05), so ask the fab for a thickness tolerance that fits; JLCPCB lists 1.2 mm as a standard thickness (https://jlcpcb.com/capabilities/Capabilities, SNAPSHOT). |
+| Top plate, FR4 1.2 mm, black, no copper, 76 windows 14.00 mm, 22 M2 holes (`pcb/kicad/plate.kicad_pcb`) | 5 (assumed minimum) | not found | not found | JLCPCB, same order as the PCB | aluminium or steel plate (section 8) | A 2019 forum post says a 1.2 mm FR4 plate cost about $20 for five (https://deskthority.net/viewtopic.php?p=444956, old). The switch spec wants the plate 1.20 mm (+0.01 / -0.05), so ask the fab for a thickness tolerance that fits; JLCPCB lists 1.2 mm as a standard thickness (https://jlcpcb.com/capabilities/Capabilities, SNAPSHOT). |
 
 ## 2. Switches
 
@@ -131,13 +131,13 @@ The case is a 3D-printable tray (259.4 x 137.4 x 6.95 mm, two halves for a 180 m
 
 ## 9. Fasteners (M2)
 
-From `cad/ASSEMBLY.md`: 21 posts (`cad/out/summary.json`), each with a 3.0 mm M2 female-female hex standoff (the stock length; the stack was thinned from 4.0 mm), a 1.30 mm spacer, an M2x5 ISO 7380 (low button head) screw from the top and an M2x3 countersunk (flat head, ISO 7046 class, head dia 3.8 mm) screw from underneath.
+From `cad/ASSEMBLY.md`: 22 posts (`cad/out/summary.json`), each with a 3.0 mm M2 female-female hex standoff (the stock length; the stack was thinned from 4.0 mm), a 1.30 mm spacer, an M2x5 ISO 7380 (low button head) screw from the top and an M2x3 countersunk (flat head, ISO 7046 class, head dia 3.8 mm) screw from underneath.
 
 | Item | Qty | Unit | Line | Source | Alternative | Notes |
 |---|---|---|---|---|---|---|
 | M2 female-female hex standoff, **3.0 mm**, brass | 21 (+4) | not found | not found | the 3.0 mm part was not priced. The only price found is for a 4 mm part (not the design length): Harwin R20-1000402 at DigiKey UK, 0.432 GBP incl. VAT at 1 (SNAPSHOT, not USD): https://www.digikey.co.uk/en/products/detail/harwin-inc/R20-1000402/3924421 (this one may be male-female; the listing wording was "threaded", check) | assortment kits | Hex across flats 3.5 mm is assumed in the CAD. |
 | Spacer 1.30 mm, bore 2.2 mm, hex | 21 | not found | not found | no stock part known | stack M2 washers (0.3 mm) or print them; Trim with washers after measuring a sample | 1.30 is a derived value with an open reading, see `docs/bringup.md`. |
-| M2 button head screw assortment (ISO 7380, 4 to 20 mm) | 1 kit | $9.99 | $9.99 | Sutemribor 565-piece kit, SNAPSHOT via https://hackster.io/products/buy/43481 (an Amazon mirror, not confirmed) | | For the 21 M2x5 top screws; confirm the M2x5 count. The 21 M2x3 **countersunk** (flat head) bottom screws are a different head: this kit does not cover them, buy them separately (not priced). |
+| M2 button head screw assortment (ISO 7380, 4 to 20 mm) | 1 kit | $9.99 | $9.99 | Sutemribor 565-piece kit, SNAPSHOT via https://hackster.io/products/buy/43481 (an Amazon mirror, not confirmed) | | For the 22 M2x5 top screws; confirm the M2x5 count. The 22 M2x3 **countersunk** (flat head) bottom screws are a different head: this kit does not cover them, buy them separately (not priced). |
 | M2 standoff assortment | 1 kit | $10.99 | $10.99 | 330-piece kit, SNAPSHOT via https://hackster.io/products/buy/73755 | | Male-female brass only, with no 4 mm female-female: **does not cover the 3.0 mm part**, so buy the single standoffs above as well. |
 
 ## 10. Tools and consumables

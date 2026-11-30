@@ -149,7 +149,7 @@
 	(footprint "Standoff_Hole"
 		(layer "F.Cu")
 		(uuid "0f56d326-0e7c-4d78-b7cd-3e8f716f35ad")
-		(at 177 129)
+		(at 177 90)
 		(property "Reference" "H13"
 			(at 0 0 0)
 			(layer "F.SilkS")
@@ -207,7 +207,7 @@
 	(footprint "Standoff_Hole"
 		(layer "F.Cu")
 		(uuid "1923c82c-33de-4659-978d-fcf6a4b61185")
-		(at 273.5 51.5)
+		(at 254 148)
 		(property "Reference" "H19"
 			(at 0 0 0)
 			(layer "F.SilkS")
@@ -323,7 +323,7 @@
 	(footprint "Standoff_Hole"
 		(layer "F.Cu")
 		(uuid "34c89684-031c-4b7b-b94a-f23e2094d898")
-		(at 225.5 119)
+		(at 225.5 61.5)
 		(property "Reference" "H17"
 			(at 0 0 0)
 			(layer "F.SilkS")
@@ -381,7 +381,7 @@
 	(footprint "Standoff_Hole"
 		(layer "F.Cu")
 		(uuid "3ee29d56-4828-46b1-9afd-5ee7f16ac6bb")
-		(at 273.5 90)
+		(at 273.5 51.5)
 		(property "Reference" "H20"
 			(at 0 0 0)
 			(layer "F.SilkS")
@@ -439,7 +439,7 @@
 	(footprint "Standoff_Hole"
 		(layer "F.Cu")
 		(uuid "607dd5a4-8635-4c53-b7ed-e2976d106142")
-		(at 196.5 51.5)
+		(at 177.5 150)
 		(property "Reference" "H15"
 			(at 0 0 0)
 			(layer "F.SilkS")
@@ -497,7 +497,7 @@
 	(footprint "Standoff_Hole"
 		(layer "F.Cu")
 		(uuid "68c6fea8-7a86-47e8-bb96-fc02ad3c396d")
-		(at 177.5 150)
+		(at 177 129)
 		(property "Reference" "H14"
 			(at 0 0 0)
 			(layer "F.SilkS")
@@ -555,7 +555,7 @@
 	(footprint "Standoff_Hole"
 		(layer "F.Cu")
 		(uuid "6b637ce2-1d5c-49e6-a82a-0a693486d8ba")
-		(at 177 51.5)
+		(at 157.5 51.5)
 		(property "Reference" "H11"
 			(at 0 0 0)
 			(layer "F.SilkS")
@@ -787,7 +787,7 @@
 	(footprint "Standoff_Hole"
 		(layer "F.Cu")
 		(uuid "8fcec66d-8fe7-494b-aad4-ebeacfd7a49b")
-		(at 225.5 61.5)
+		(at 196.5 51.5)
 		(property "Reference" "H16"
 			(at 0 0 0)
 			(layer "F.SilkS")
@@ -839,6 +839,64 @@
 			(drill 2.2)
 			(layers "*.Cu" "*.Mask")
 			(uuid "f77e515f-49f9-4f27-b492-9c39345571ec")
+		)
+		(embedded_fonts no)
+	)
+	(footprint "Standoff_Hole"
+		(layer "F.Cu")
+		(uuid "b339471a-d51b-4e86-b9a1-8eb2dbea580a")
+		(at 283 138.5)
+		(property "Reference" "H22"
+			(at 0 0 0)
+			(layer "F.SilkS")
+			(hide yes)
+			(uuid "ef6b505f-b9bd-4464-9e2e-593e9c4df4ef")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "standoff hole 2.20 mm"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "762cdb9b-7df0-44e0-998c-28e31daf7922")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "a1734412-336e-44a3-b25d-d84db3fd6fd6")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "3e2ce8f8-f9b4-4996-8442-8cf992ba5cee")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(duplicate_pad_numbers_are_jumpers no)
+		(pad "" np_thru_hole circle
+			(at 0 0)
+			(size 2.2 2.2)
+			(drill 2.2)
+			(layers "*.Cu" "*.Mask")
+			(uuid "5caac3a5-5b3b-4a83-80b5-67e326f5494e")
 		)
 		(embedded_fonts no)
 	)
@@ -903,7 +961,7 @@
 	(footprint "Standoff_Hole"
 		(layer "F.Cu")
 		(uuid "bdf04cbc-e7b4-4f9e-aad6-42873ec2a9fc")
-		(at 283 138.5)
+		(at 273.5 90)
 		(property "Reference" "H21"
 			(at 0 0 0)
 			(layer "F.SilkS")
@@ -961,7 +1019,7 @@
 	(footprint "Standoff_Hole"
 		(layer "F.Cu")
 		(uuid "c1a0b233-4fd3-4af8-a19d-5ba48937e786")
-		(at 254 148)
+		(at 225.5 119)
 		(property "Reference" "H18"
 			(at 0 0 0)
 			(layer "F.SilkS")
@@ -1077,7 +1135,7 @@
 	(footprint "Standoff_Hole"
 		(layer "F.Cu")
 		(uuid "d348bf80-7426-4fc2-94f7-55e377b09324")
-		(at 177 90)
+		(at 177 51.5)
 		(property "Reference" "H12"
 			(at 0 0 0)
 			(layer "F.SilkS")

@@ -40,7 +40,7 @@ Format acceptance (looked up):
 - Price: JLCPCB advertises 2 USD for 5 pcs, but only for 2-layer boards up to 100 x 100 mm. This board is about 255 x 133 mm and 4 layers: **price not found**. Lead time: JLCPCB lists 24 h for 2-layer 5 pcs (100 x 100 max) and 2 to 5 days for 4-layer, **for 1.6 mm boards** (https://jlcpcb.com/help/article/PCB-Fabrication-Services-and-Production-Time); 1.2 mm / this size: not found. Shipping extra, not found.
 - Do not order until the sample checks in `docs/bringup.md` section A pass, `make check` is clean and the USB4105-GF-A-060 sample is measured. Ask the fab whether open vias inside SMD pads need filling (`docs/STATUS.md` 2.2).
 
-## 3. Plate (1.2 mm, 14.00 +0.05 / -0.02 windows, 76 windows, 21 M2 holes, 4 rotated windows)
+## 3. Plate (1.2 mm, 14.00 +0.05 / -0.02 windows, 76 windows, 22 M2 holes, 4 rotated windows)
 
 Check first: **the PCB-vendor routing tolerance (+-0.2 mm, +-0.1 mm high precision) is looser than the window spec**, and the switch body is 14.00 -0.05. A 14.00 window cut +-0.1 can be too tight or sloppy. See the plate options.
 
@@ -97,7 +97,7 @@ Quote text (3D print):
 
 - **PCB**: count 5, thickness (calipers, 1.2 +-10 %), outline size 254.8 x 132.8, peg holes 1.70 to 1.80 (a drill gauge or a spare switch peg), standoff hole fit (M2 screw through), USB-C footprint, no mouse bites on the outline. Continuity of the main nets before any soldering.
 - **Plate**: measure **each of the 76 windows** with calipers (jaws on the flats; 14.00 +0.05/-0.02; note min and max); a switch body must drop in with light press, not rock. Measure thickness at 4 points (1.2; PCB-made plate +-10 %). Check flatness on a flat surface (rocking), burrs into windows, hole fit with M2 screws and the 3.5 mm washer, outline vs the case (flush edge).
-- **Case**: both halves measure the 6.95 height and outer size, lap joint closes (dry fit, no glue), PCB fits with about 0.3 mm gap all round, floor flat (no rocking on a table), USB-C opening clears the plug, standoffs seat on the floor and align with the 21 floor holes.
+- **Case**: both halves measure the 6.95 height and outer size, lap joint closes (dry fit, no glue), PCB fits with about 0.3 mm gap all round, floor flat (no rocking on a table), USB-C opening clears the plug, standoffs seat on the floor and align with the 22 floor holes.
 - **Stack**: standoff + PCB + spacer + plate dry-assembled; plate top at +2.50 above the PCB top.
 - Keep calipers readings in a table next to the order; send back or reorder within the vendor's claim window (not found: ask when ordering).
 

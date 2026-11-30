@@ -4705,6 +4705,76 @@
 		)
 		(embedded_fonts no)
 	)
+	(footprint "steno_fp:Standoff_M2"
+		(layer "F.Cu")
+		(uuid "82446109-750c-42a1-a232-0dd0de61cd79")
+		(at 157.5 51.5)
+		(property "Reference" "H22"
+			(at 0 -2.25 0)
+			(unlocked yes)
+			(layer "F.SilkS")
+			(uuid "9df879a8-d83e-4e1c-b2f0-fe3d2b079552")
+			(effects
+				(font
+					(size 0.9 0.8)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Value" "standoff M2"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "76f865ef-5204-49f3-a2fa-97ec4b5c8a9a")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "1f4e5bb0-c69b-4986-b35c-5efed9d8e052")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "fab6e229-9921-49e7-92d7-be532eddce6e")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(duplicate_pad_numbers_are_jumpers no)
+		(fp_circle
+			(center 0 0)
+			(end 1.6 0)
+			(stroke
+				(width 0.05)
+				(type default)
+			)
+			(fill no)
+			(layer "B.CrtYd")
+			(uuid "b7970098-f83f-4fae-a45c-b29c089db45d")
+		)
+		(pad "" np_thru_hole circle
+			(at 0 0)
+			(size 2.2 2.2)
+			(drill 2.2)
+			(layers "*.Cu" "*.Mask")
+			(uuid "15d03173-d6d4-4179-8d6d-a37c33607b14")
+		)
+		(embedded_fonts no)
+	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
 		(uuid "85587be1-f308-4745-8fb3-da1214c3ebaf")

@@ -20,7 +20,7 @@
   "thickness": 1.2,
   "underside_z": 1.3,
   "top_z": 2.5,
-  "fixing": "21 M2 screws into the lower standoffs + double-sided tape on the wall tops"
+  "fixing": "22 M2 screws into the lower standoffs + double-sided tape on the wall tops"
  },
  "pcb": {
   "thickness": 1.2,
@@ -37,7 +37,7 @@
   "across_flats": 3.5,
   "thread": "M2",
   "upper_bore": 2.2,
-  "count": 21,
+  "count": 22,
   "floor_to_plate_underside": 5.5,
   "note": "upper height = 2.50 shoulder-to-case [SPEC KS-33CF10B030NW-D272] - 1.20 plate; lower height = stock M2 F-F hex standoff"
  },

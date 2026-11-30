@@ -73,7 +73,7 @@ def source_checks(m, inst):
     L, d, b = m.L, m.data, m.data["board"]
     by = {n: s for n, g, s, c, r, p in inst}
     # parts present
-    NH = len(m.holes)                               # one standoff stack per PCB hole (21 now)
+    NH = len(m.holes)                               # one standoff stack per PCB hole (22 now)
     want = {"pcb": 1, "plate": 1, "case": 1, "switch": 76, "stem": 76, "cap": 76, "standoff": NH, "spacer": NH,
             "screw_top": NH if M.TOP_SCREW_MODE != "below" else 0, "screw_bottom": NH, "usb": 1}
     if M.TAPE_T > 0:
