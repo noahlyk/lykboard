@@ -134,7 +134,7 @@ impl Scanner {
             g.bsrr().write(|w| w.set_br(p.1 as usize, true));
             g.otyper().modify(|w| w.set_ot(p.1 as usize, Ot::PUSH_PULL));
             g.ospeedr()
-                .modify(|w| w.set_ospeedr(p.1 as usize, Ospeedr::HIGH_SPEED));
+                .modify(|w| w.set_ospeedr(p.1 as usize, Ospeedr::MEDIUM_SPEED));
             g.moder()
                 .modify(|w| w.set_moder(p.1 as usize, Moder::OUTPUT));
         }

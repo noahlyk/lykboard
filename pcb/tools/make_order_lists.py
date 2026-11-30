@@ -25,7 +25,6 @@ OUT = os.path.join(ROOT, "docs", "order")
 NOT_AT_LCSC = {
     "C5270022": ("STM32F723VET6", "Mouser 511-STM32F723VET6", 1),
     "C3025063": ("USB4105-GF-A-060", "Mouser 640-USB4105-GF-A-060 (from the shopping list; 0 stock at LCSC on 2026-11-28)", 2),
-    "C1017": ("ferrite 600R@100MHz 0805", "pick any 0805 ferrite bead about 600 ohm at 100 MHz, 500 mA or more: this LCSC number returned no product", 5),
 }
 
 
@@ -91,6 +90,5 @@ write("hardware.csv", ["Item", "Quantity", "Notes"], [
     ["M2 x 3 countersunk screw (90 deg, flat head)", 25, "22 needed + 3 spare (bottom)"],
     ["Adhesive pad feet, 1.0 mm high, about 10 mm diameter", 6, ""],
     ["Double-sided film tape 0.15 mm, 1.4 mm wide", "about 0.7 m", "plate edge, cad/ASSEMBLY.md"],
-    ["Ferrite bead 600 ohm at 100 MHz, 0805, 500 mA or more (FB1)", 6, "no part number: the LCSC number in bom.csv is invalid; pick any suitable one at LCSC or Mouser"],
 ])
 print("docs/order/: lcsc.csv (%d lines) + mouser, maxgaming, spkeyboards, st, hardware" % len(lcsc))
