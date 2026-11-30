@@ -83,7 +83,7 @@ LCSC minimum order quantities force round numbers; the cost is a few cents eithe
 | 12 pF C0G 0603 | C1642 | 2 | 100 | $0.0066 | $0.66 | 162,800 |
 | 1 uF 0603 | C15849 | 3 | 50 | $0.0137 | $0.69 | 3,406,950 |
 | 2.2 uF 0603 | C23630 | 3 | 50 | $0.0081 | $0.40 | 869,000 |
-| 4.7 uF 0603 | C19666 | 1 | 10 | $0.0171 | $0.17 | 117,000 |
+| 4.7 uF 0603 (10 V X5R, Samsung CL10A475KP8NNNC) | C1705 | 1 | 10 | not re-priced | not re-priced | LCSC quote said C19666 (16 V) "Not Available: Supply Crunch" on 2026-11-29; C1705 is the 10 V sibling, fine on a 3.3 V rail; check stock |
 | 100 nF 0805 | C49678 | 87 | 100 | $0.0139 | $1.39 | 4,600,660 |
 | 10 uF 0805 | C15850 | 2 | 20 | $0.0308 | $0.62 | 1,541,480 |
 | 1 uF 0805 | C91186 | 1 | 20 | $0.0556 | $1.11 | 26,820 |
@@ -91,7 +91,7 @@ LCSC minimum order quantities force round numbers; the cost is a few cents eithe
 | 4.7 uF 0805 | C1779 | 2 | 20 | $0.0223 | $0.45 | 820,560 |
 | 2.2 k 0805 | C17520 | 76 | 100 | $0.0050 | $0.50 | 1,831,900 |
 | 100 k 0603 | C25803 | 3 | 100 | $0.0026 | $0.26 | 4,210,400 |
-| 10 k 0603 | C25804 | 1 | 100 | $0.0017 | $0.17 | **0** (use another 10 k 0603; any will do) |
+| 10 k 0603 1 % (Yageo RC0603FR-0710KL) | C98220 | 1 | 100 | not re-priced | not re-priced | C25804 was 0 stock and "Not Available: Supply Crunch" in the LCSC quote on 2026-11-29; C98220 stock not verified (page needs JavaScript): if it is out too, take any 10 k 1 % 0603 from the alternatives list on the LCSC page |
 | 3 k 0.1 % 0603 | C136963 | 1 | 20 | $0.0331 | $0.66 | 220,080 |
 | 470 R 0603 | C23179 | 1 | 100 | $0.0019 | $0.19 | 1,142,800 |
 | 5.1 k 0603 | C23186 | 2 | 100 | $0.0015 | $0.15 | 11,765,400 |
