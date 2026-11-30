@@ -91,7 +91,7 @@ LCSC minimum order quantities force round numbers; the cost is a few cents eithe
 | 4.7 uF 0805 | C1779 | 2 | 20 | $0.0223 | $0.45 | 820,560 |
 | 2.2 k 0805 | C17520 | 76 | 100 | $0.0050 | $0.50 | 1,831,900 |
 | 100 k 0603 | C25803 | 3 | 100 | $0.0026 | $0.26 | 4,210,400 |
-| 10 k 0603 1 % (Yageo RC0603FR-0710KL) | C98220 | 1 | 100 | not re-priced | not re-priced | C25804 was 0 stock and "Not Available: Supply Crunch" in the LCSC quote on 2026-11-29; C98220 stock not verified (page needs JavaScript): if it is out too, take any 10 k 1 % 0603 from the alternatives list on the LCSC page |
+| 10 k 0603 (R331, BOOT0 pull-down): **removed** | (was C25804, then C98220) | 0 | 0 | | | C25804 was 0 stock and "Not Available: Supply Crunch" in the LCSC quote on 2026-11-29. R331 is now 5.1 k (the same part as the CC resistors R301 / R302, C23186): any value up to 10 k holds BOOT0 low, 5.1 k is stiffer, and with the 470 ohm and the PP1 bridge BOOT0 still reads 3.0 V high. No separate 10 k to buy |
 | 3 k 0.1 % 0603 | C136963 | 1 | 20 | $0.0331 | $0.66 | 220,080 |
 | 470 R 0603 | C23179 | 1 | 100 | $0.0019 | $0.19 | 1,142,800 |
 | 5.1 k 0603 | C23186 | 2 | 100 | $0.0015 | $0.15 | 11,765,400 |

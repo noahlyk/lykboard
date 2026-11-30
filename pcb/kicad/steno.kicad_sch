@@ -2476,7 +2476,7 @@
 (instances (project "steno" (path "/4ebd785b-fc83-59aa-941d-5db729fe5d7a" (reference "R330") (unit 1)))))
 (symbol (lib_id "steno:100n_2p") (at 345.44 678.18 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "7a881389-df86-5339-9db8-e40a4564589e")
 (property "Reference" "R331" (at 345.44 673.1 0) (effects (font (size 1.27 1.27))))
-(property "Value" "10k" (at 345.44 683.26 0) (effects (font (size 1.27 1.27))))
+(property "Value" "5.1k" (at 345.44 683.26 0) (effects (font (size 1.27 1.27))))
 (property "Footprint" "Resistor_SMD:R_0603_1608Metric" (at 345.44 678.18 0) (hide yes) (effects (font (size 1.27 1.27))))
 (property "Datasheet" "" (at 345.44 678.18 0) (hide yes) (effects (font (size 1.27 1.27))))
 (pin "1" (uuid "24b504ab-64b2-5811-bf49-510c5d450059"))

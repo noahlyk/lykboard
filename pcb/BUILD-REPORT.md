@@ -230,7 +230,7 @@ Source: **ST DS11853 Rev 7 (Nov 2020)**, 230 pages, fetched from the JLC datashe
 | VCAP_1 / VCAP_2 | 48 / 73 | 2.2 uF each, ESR < 2 ohm | 3.16 p.32 |
 | PH0-OSC_IN / PH1-OSC_OUT | 12 / 13 | 25 MHz crystal + 2 x 12 pF | Table 10 p.65; Tables 40/48 |
 | NRST | 14 | 100 nF at the pin, pad pair PP2, SWD pad 4 | Table 10 p.65; Fig. 47 p.154 |
-| BOOT0 | 94 | 10 k to GND, 470 ohm to pad pair PP1 | Table 10 p.82; levels Table 61 p.148 |
+| BOOT0 | 94 | 5.1 k to GND (was 10 k; any value up to 10 k works), 470 ohm to pad pair PP1 | Table 10 p.82; levels Table 61 p.148 |
 | OTG_HS_REXT | 53 | **3.0 k 1 % to GND** | Table 10 p.72; Table 51 p.143 |
 | VDDPHYHS | 54 | +3V3, 100 nF + 1 uF | Table 10 p.72; 3.14 p.30; Table 16 p.105 |
 | VDD12OTGHS | 55 | 2.2 uF (PHY regulator output) | Table 10 p.72; 3.14 p.30; Table 50 p.142 |
