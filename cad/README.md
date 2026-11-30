@@ -40,6 +40,8 @@ make cad          # = build.py (about 45 s) then check.py (about 70 s); exit 1 o
 | `params.json` | shared parameters (wall, gap, floor, standoffs, tallest bottom part, screws, tape, USB, Z levels), generated |
 | `src/render.py`, `src/stepasm.py` | matplotlib renderer (no OpenGL), STEP assembly writer with instancing |
 | `step/steno-board-assembly.step` | everything, named and coloured, switches / caps / screws as instances |
+| `step/steno-board-assembly-pressed.step` | the same assembly with every cap and stem at bottom-out (3.5 mm down, `SW_TRAVEL` in `src/model.py`); open it next to the normal file to see the full range of motion |
+| `src/press.py` (`make press KEYS=R2C3,T1 FRACTION=0.5`) | writes `out/press.step` with only the chosen keys pressed, by a fraction of the travel (0 = up, 1 = bottom-out); key ids are the layout ids (`R1C1` ... `R6C13`, `T1` ... `T4`) |
 | `step/pcb.step`, `step/plate.step` | boards at full 1.2 mm thickness (kicad-cli exports only the dielectric, so the body face is re-extruded) |
 | `step/case.step`, `stl/case.stl` | one-piece tray |
 | `step/case-left.step`, `step/case-right.step`, `stl/case-left.stl`, `stl/case-right.stl` | tray in two halves (lap joint) |

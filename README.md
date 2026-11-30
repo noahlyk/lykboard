@@ -59,6 +59,7 @@ make layout      # regenerate pcb/layout.json from layout/layout.html (node)
 make fab         # write Gerbers and drills to pcb/fab/ (not committed; do not upload without a decision)
 make fabpack     # the ready-to-send folder cad/fab/ with MANIFEST.md (needs make cad first; docs/manufacturing.md)
 make cad         # build the 3D model and run its geometry checks (needs the venv in cad/README.md)
+make press KEYS=R2C3,T1 FRACTION=0.5   # STEP assembly with those keys pressed halfway (cad/out/press.step); cad/step/steno-board-assembly-pressed.step has every key at bottom-out
 make print       # 1:1 layout print PDF
 make outline     # outline drawing
 make pcb         # WARNING: regenerates an UNROUTED board over pcb/kicad/steno.kicad_pcb; commit first, then pcb/tools/route_all.sh (pcb/HANDOFF.md)
@@ -83,7 +84,7 @@ cargo run -p steno-bench -- --selftest    # measurement tool against a simulated
 1. **Read the gates** (below) and `docs/bringup.md`. Do not order the PCB before the sample checks pass.
 2. **Order the samples and the discovery board** (`docs/shopping-list.md`, "Quick answer"): about 20 Jade switches, 20 SC4702 sensors, 5 F5 caps, an STM32F723E-DISCO (no probe needed: the first flash goes over a cut USB cable on the FS+ / FS- pads).
 3. **Run the checks in `docs/bringup.md` section A**: caliper the switch, spacer height and peg fit, cap fit, sensor swing and polarity, USB High-Speed on the discovery board. Fix `pcb/tools/generate.py` and rerun `make check` if the footprint needs to change.
-4. **Re-read `pcb/kicad/bom.csv`** (the USB-C part is the GCT USB4105-GF-A-060, LCSC C3025063, 0 stock there; the ferrite C1017 is not listed at LCSC and needs a replacement). Re-run `make check`, `make cad` and `make fabpack`. The silk label must name a real commit: after committing any board change run `python3 pcb/tools/relabel.py`, `make check`, and commit the board (`docs/STATUS.md` 2.3).
+4. **Re-read `pcb/kicad/bom.csv`** (the USB-C part is the GCT USB4105-GF-A-060, LCSC C3025063, 0 stock there). Re-run `make check`, `make cad` and `make fabpack`. The silk label must name a real commit: after committing any board change run `python3 pcb/tools/relabel.py`, `make check`, and commit the board (`docs/STATUS.md` 2.3).
 5. **Order** (`docs/manufacturing.md`; nothing is uploaded without the owner's yes): `make fabpack` for `cad/fab/` (or `make fab` for the bare Gerbers), then the PCB (4 layers, 1.2 mm, green, stackup JLC04121H-7628, 0.3 mm vias) and the plate (2 layers, 1.2 mm, black) at JLCPCB in one cart, and the electronics (LCSC for almost everything, Mouser for the MCU and the USB-C): upload the files in `docs/order/`. Quote the unpriced items first.
 6. **Solder order** (everything on the underside, then the switches from the top):
    1. Hot plate or hot air with paste: the STM32F723VET6 (LQFP-100), the USB-C receptacle (0.5 mm pitch), the 10 muxes. Check bridges under magnification.
@@ -133,7 +134,7 @@ Each of these is untested. The measurement is in `docs/bringup.md` (A = before o
 | Sensor range, clipping and polarity | SC4702 linear range about +/-72.5 mT vs a 68 mT (up to 75 mT) magnet; datasheet polarity wording is unclear | Bench a sample sensor under a Jade magnet through 1.2 mm FR4 (A5), then `steno-calib status` (B10) |
 | Switch footprint and stack | Spacer height 1.30 (one reading) vs unknown (the other); peg holes 1.70 for 1.70 pegs (zero clearance); window press fit; stem margin only 0.10 mm | Caliper and fit tests (A1 to A4, `cad/ASSEMBLY.md` open questions 2, 3, 4, 6) |
 | USB-C part and stock | USB4105-GF-A-060 has 0 stock at LCSC; 0.5 mm pitch is hard to hand-solder; the 0.6 mm shield stake length and the 3.31 mm height are unverified (nothing may poke out of the top: `pcb/tools/check_tht_tops.py`); the CAD cutout is sized for it | Order from a distributor with stock; measure a sample; `make cad` (C2) |
-| MCU, mux and ferrite supply | STM32F723VET6 and SN74LV4051ADR have 0 stock at LCSC; C1017 returns no product at LCSC | Distributor stock check before ordering (`docs/shopping-list.md`) |
+| MCU, mux and ferrite supply | STM32F723VET6 has 0 stock at LCSC (buy at Mouser); the SN74LV4051ADR is at LCSC but not at Mouser; the ferrite C1017 is listed on a 2026-11-29 search (check stock at upload) | Distributor stock check before ordering (`docs/shopping-list.md`) |
 | LDO heat | +46 C at 0.65 W is a model | Touch and thermometer test after 10 minutes (B4) |
 | Crystal load | 12 pF load caps are estimates | Probe start-up and frequency (B5) |
 | Scan time | 48 us is arithmetic | Measure TP11 (B9) |

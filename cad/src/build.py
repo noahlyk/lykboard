@@ -123,6 +123,9 @@ def main():
     stl = lambda n: os.path.join(HERE, "stl", n)         # noqa: E731
     stepasm.write_assembly(m, step("steno-board-assembly.step"))
     stepasm.fix_timestamp(step("steno-board-assembly.step"))
+    import press
+    stepasm.write_assembly(press.pressed(m), step("steno-board-assembly-pressed.step"), name="steno-board (all keys at bottom-out)")
+    stepasm.fix_timestamp(step("steno-board-assembly-pressed.step"))
     for name, shp in (("pcb", m.pcb), ("plate", m.plate), ("case", m.case), ("case-left", m.case_left),
                       ("case-right", m.case_right)):
         shp.label = name

@@ -1,6 +1,6 @@
 # steno-board: reproduce and check the whole design.  See docs/SETUP.md for the tools.
 PCB := pcb/kicad
-.PHONY: help layout pcb check fab plate print outline clean cad fabpack test test-all
+.PHONY: press help layout pcb check fab plate print outline clean cad fabpack test test-all
 
 help:
 	@echo "make layout   regenerate pcb/layout.json from layout/layout.html (node)"
@@ -51,6 +51,10 @@ CAD_PY ?= $(HOME)/.cache/steno-cad-venv/bin/python
 cad:
 	nice -n 10 $(CAD_PY) cad/src/build.py
 	nice -n 10 $(CAD_PY) cad/src/check.py
+
+# STEP assembly with chosen keys pressed (make press KEYS=R2C3,T1 FRACTION=0.5 -> cad/out/press.step; default all keys, bottom-out)
+press:
+	nice -n 10 $(CAD_PY) cad/src/press.py --keys $(or $(KEYS),all) --fraction $(or $(FRACTION),1.0)
 
 # Ready-to-send manufacturing folder cad/fab/ (plate DXF/SVG, case STEP/STL, PCB Gerbers, MANIFEST).  Needs `make cad` outputs.  Never uploads anything; see docs/manufacturing.md.
 fabpack:
