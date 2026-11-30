@@ -1754,13 +1754,13 @@ with open(os.path.join(OUT, "sym-lib-table"), "w") as f:
 
 pro = {
     "meta": {"filename": "steno.kicad_pro", "version": 3},
-    "board": {"design_settings": {"rules": {"min_clearance": 0.127, "min_track_width": 0.127,
-                                                    "min_via_diameter": 0.4, "min_through_hole_diameter": 0.3,      # JLC standard vias: 0.3 mm drill, 0.5 mm pad (anything smaller costs about $40 extra per order)
-                                                    "min_hole_clearance": 0.2,             # NPTH / drill to copper; CONFIRM against the fab capability page before ordering
-                                                    "min_via_annular_width": 0.05}}},
+    "board": {"design_settings": {"rules": {"min_clearance": 0.15, "min_track_width": 0.15,
+                                                    "min_via_diameter": 0.5, "min_through_hole_diameter": 0.3,      # JLC standard vias: 0.3 mm drill, 0.5 mm pad (anything smaller costs about $40 extra per order)
+                                                    "min_hole_clearance": 0.25, "min_hole_to_hole": 0.25, "min_copper_edge_clearance": 0.3,            # NPTH / drill to copper; CONFIRM against the fab capability page before ordering
+                                                    "min_via_annular_width": 0.1}}},      # the house spec of pcb/fab_spec.json (tests/test_fab_spec.py)
     "net_settings": {
         "classes": [
-            {"name": "Default", "clearance": 0.127, "track_width": 0.2, "via_diameter": 0.6,
+            {"name": "Default", "clearance": 0.16, "track_width": 0.2, "via_diameter": 0.6,
              "via_drill": 0.3, "diff_pair_width": 0.2, "diff_pair_gap": 0.15, "priority": 2147483647},
             {"name": "USB_HS", "clearance": 0.15, "track_width": USB_PAIR_WIDTH, "via_diameter": 0.6,
              "via_drill": 0.3, "diff_pair_width": USB_PAIR_WIDTH, "diff_pair_gap": USB_PAIR_GAP,

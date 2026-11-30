@@ -1,5 +1,5 @@
 """Add a GND via + stub next to the MCU GND pads the fan-out left unconnected (python3 gnd_pad_vias.py IN OUT [REF.]PAD ...; REF defaults to U300).
-Uses the Ground-class via (0.5 / 0.25) and 0.15 mm stubs, clearance 0.135.  Run finalize.py afterwards (zone refill)."""
+Uses the Ground-class via (0.5 / 0.25) and 0.15 mm stubs, clearance 0.15.  Run finalize.py afterwards (zone refill)."""
 import pcbnew,sys,math
 b=pcbnew.LoadBoard(sys.argv[1]); M=1e6
 P=lambda x,y:pcbnew.VECTOR2I(int(x*M),int(y*M))
@@ -10,7 +10,7 @@ for t in b.GetTracks():
 for f in b.GetFootprints():
     for p in f.Pads():
         if p.GetNetCode()!=gnd: others.append(p)
-def free(shape,layers,clr=0.135):
+def free(shape,layers,clr=0.15):
     for o in others:
         cl=o.GetClass()
         for L in layers:

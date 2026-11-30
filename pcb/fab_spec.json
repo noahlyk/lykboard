@@ -1,0 +1,25 @@
+{
+  "source": "https://jlcpcb.com/capabilities/pcb-capabilities (read 2026-11-30: rigid multilayer / 4-layer, 1 oz outer copper, standard process)",
+  "note": "fab_minimum is the absolute limit the fab states; house is the rule this board is routed and tested to: regular, comfortable spacing instead of the edge of the process. All numbers in mm.",
+  "fab_minimum": {
+    "clearance": 0.09,
+    "track_width": 0.09,
+    "pad_to_track": 0.10,
+    "smd_pad_to_pad": 0.15,
+    "via_annular": 0.05,
+    "hole_to_track": 0.20,
+    "via_hole_to_via_hole": 0.20,
+    "pad_hole_to_hole": 0.45,
+    "edge_clearance": 0.20,
+    "via_diameter_over_hole": 0.10
+  },
+  "house": {
+    "clearance": 0.15,
+    "track_width": 0.15,
+    "via_diameter_min": 0.50,
+    "via_annular": 0.10,
+    "hole_clearance": 0.25,
+    "hole_to_hole": 0.25,
+    "edge_clearance": 0.30
+  }
+}

@@ -69,7 +69,7 @@ for v in [t for t in b.GetTracks() if t.GetClass() == "PCB_VIA" and abs(t.GetDri
     for dia in (0.45, 0.4):                         # last resort: JLC standard option (0.3 mm drill) allows 0.4 / 0.45 mm via pads
         if done:
             break
-        CLR = 0.13                                  # the board's own minimum clearance (0.127)
+        CLR = 0.15                                  # the house spec clearance (pcb/fab_spec.json)
         if clear(pcbnew.SHAPE_CIRCLE(pos, int(dia / 2 * M)), net, (pcbnew.F_Cu, pcbnew.B_Cu)):
             v.SetWidth(int(dia * M)); done = True
             print("via %s at %.2f %.2f: %.2f / 0.3 (0.50 would touch a neighbour)" % (v.GetNetname(), pos.x / M, pos.y / M, dia))

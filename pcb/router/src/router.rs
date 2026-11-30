@@ -59,12 +59,12 @@ impl Default for Settings {
     fn default() -> Settings {
         Settings {
             relaxed_width: 0.15,
-            relaxed_clr: 0.13,
+            relaxed_clr: 0.15,
             second_pass: false,
             explain: Vec::new(),
             cell: 0.1,
             width: 0.2,
-            clearance: 0.16,
+            clearance: 0.18,
             via_d: 0.6,
             via_drill: 0.3,
             via_cost: 12.0,
@@ -85,8 +85,8 @@ impl Default for Settings {
     }
 }
 
-/// Fab minimum for track width and clearance, mm.
-pub const MIN_RULE: f64 = 0.127;
+/// House-spec minimum for track width and clearance, mm (pcb/fab_spec.json; the fab itself allows 0.09).
+pub const MIN_RULE: f64 = 0.15;
 
 impl Settings {
     /// Rejects rules below the fab minimum.

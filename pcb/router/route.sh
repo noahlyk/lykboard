@@ -2,7 +2,7 @@
 # Complete the open connections of a board with the Rust maze router.
 #   route.sh BOARD.kicad_pcb OUT.kicad_pcb [--no-second-pass] [extra args for `steno-router route`, e.g. --nets A,B --threads 4 --explain NET]
 # export (pcbnew) -> router (Rust) -> import (pcbnew) -> finalize (tools/finalize.py: dangling clean-up, zone refill)
-# The second pass retries the nets that stay open with width 0.15 / clearance 0.13 (fab minimum 0.127).
+# The second pass retries the nets that stay open with width 0.15 / clearance 0.15 (the house spec, pcb/fab_spec.json).
 # Env: ROUTER_HOLE_MARGIN (mm beyond a drill radius, default 0.35 = 0.25 hole clearance + half a track), ROUTER_BIN (a built binary; default: cargo run --release), ROUTER_WORK (keep the JSON files in this folder).
 set -euo pipefail
 [ $# -ge 2 ] || { sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }

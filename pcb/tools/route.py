@@ -166,7 +166,7 @@ def fanout(netname, w=W_STUB):
                 break
             if placed:
                 break
-        if not placed and netname == "GND":           # relaxed second attempt: 0.4 / 0.2 via, 0.15 stub, clearance 0.135
+        if not placed and netname == "GND":           # relaxed second attempt: 0.4 / 0.2 via, 0.15 stub, clearance 0.15 (the house spec)
             for r in (0.8, 1.0, 1.2, 1.5, 1.8, 2.2, 2.8):
                 for ang in range(0, 360, 15):
                     vx, vy = pxy[0] + r * math.cos(math.radians(ang)), pxy[1] + r * math.sin(math.radians(ang))
@@ -174,7 +174,7 @@ def fanout(netname, w=W_STUB):
                         continue
                     circ = pcbnew.SHAPE_CIRCLE(P(vx, vy), mm(0.25))
                     seg = pcbnew.SHAPE_SEGMENT(p.GetPosition(), P(vx, vy), mm(0.15))
-                    if blocked(circ, (FCU, BCU), 0.135, code) or blocked(seg, (BCU,), 0.135, code):
+                    if blocked(circ, (FCU, BCU), 0.15, code) or blocked(seg, (BCU,), 0.15, code):
                         continue
                     track(netname, BCU, [pxy, (vx, vy)], 0.15)
                     v_ = via(netname, vx, vy, size=(0.5, 0.3))
@@ -262,7 +262,7 @@ def mcu_fanout():
             half = ToMM(p.GetSize().x if d[0] else p.GetSize().y) / 2
             ex, ey = x + d[0] * half, y + d[1] * half                      # outer end of the pad
             placed = False
-            for attempt, (clr_v, clr_s, w_s) in enumerate(((CLR + 0.05, CLR, 0.2), (0.17, 0.14, 0.15))):     # relaxed on the 2nd try
+            for attempt, (clr_v, clr_s, w_s) in enumerate(((CLR + 0.05, CLR, 0.2), (0.18, 0.15, 0.15))):     # relaxed on the 2nd try (never below the 0.15 house spec)
                 if placed:
                     break
                 for row in ([(k + i) % 4 for i in range(4)] if attempt == 0 else range(6)):
