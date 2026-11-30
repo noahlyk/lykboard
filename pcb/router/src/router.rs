@@ -59,7 +59,7 @@ impl Default for Settings {
     fn default() -> Settings {
         Settings {
             relaxed_width: 0.15,
-            relaxed_clr: 0.15,
+            relaxed_clr: 0.13,
             second_pass: false,
             explain: Vec::new(),
             cell: 0.1,
@@ -85,8 +85,8 @@ impl Default for Settings {
     }
 }
 
-/// House-spec minimum for track width and clearance, mm (pcb/fab_spec.json; the fab itself allows 0.09).
-pub const MIN_RULE: f64 = 0.15;
+/// Lowest rule the relaxed pass may use, mm: the fab's regular 5 mil. The house spec is 0.15 (pcb/fab_spec.json); the relaxed pass is only the last resort for nets that cannot close at the normal rules, in practice the MCU escape area where the house spec grants this 0.127.
+pub const MIN_RULE: f64 = 0.127;
 
 impl Settings {
     /// Rejects rules below the fab minimum.

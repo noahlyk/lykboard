@@ -46,6 +46,9 @@ shutil.copy(a.src, a.out)
 pro = os.path.splitext(a.src)[0] + ".kicad_pro"
 if os.path.exists(pro):
     shutil.copy(pro, os.path.splitext(a.out)[0] + ".kicad_pro")
+dru = os.path.splitext(a.src)[0] + ".kicad_dru"
+if os.path.exists(dru):
+    shutil.copy(dru, os.path.splitext(a.out)[0] + ".kicad_dru")
 added = 0
 for rnd in range(3):
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as t:

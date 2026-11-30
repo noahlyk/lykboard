@@ -40,6 +40,23 @@ Format acceptance (looked up):
 - Price: JLCPCB advertises 2 USD for 5 pcs, but only for 2-layer boards up to 100 x 100 mm. This board is about 255 x 133 mm and 4 layers: **price not found**. Lead time: JLCPCB lists 24 h for 2-layer 5 pcs (100 x 100 max) and 2 to 5 days for 4-layer, **for 1.6 mm boards** (https://jlcpcb.com/help/article/PCB-Fabrication-Services-and-Production-Time); 1.2 mm / this size: not found. Shipping extra, not found.
 - Do not order until the sample checks in `docs/bringup.md` section A pass, `make check` is clean and the USB4105-GF-A-060 sample is measured. Ask the fab whether open vias inside SMD pads need filling (`docs/STATUS.md` 2.2).
 
+### 2a. Copper spec the board is routed and tested to (`pcb/fab_spec.json`)
+
+JLCPCB states for 4-layer boards (https://jlcpcb.com/capabilities/pcb-capabilities, read 2026-11-30, 1 oz outer): track width / spacing 0.09 / 0.09 mm, pad to track 0.10 mm, SMD pad to pad 0.15 mm, via hole to track 0.20 mm, via to via 0.20 mm, pad hole to hole 0.45 mm, copper to edge 0.20 mm, via diameter at least 0.10 mm over its hole (0.15 preferred), a 0.2 mm hole with a via under 0.45 mm and the 0.15 mm hole cost extra. The board is held to a regular margin above those minimums, not to the edge of the process:
+
+| Rule | Fab minimum | This board (house spec) |
+|---|---|---|
+| Copper to copper (track, pad, via, other net) | 0.09 mm | **0.15 mm** |
+| Track width | 0.09 mm | **0.15 mm** |
+| Via pad (0.3 mm drill) / annular ring | hole + 0.1 mm / about 0.05 mm | **0.5 mm / 0.10 mm** |
+| Copper to via or pad hole edge | 0.20 mm | **0.25 mm** |
+| Hole to hole | 0.20 mm (vias), 0.45 mm (pads) | **0.25 mm** |
+| Copper to board edge | 0.20 mm | **0.30 mm** |
+
+One documented exception: inside the courtyard of the MCU (U300, LQFP-100 at 0.5 mm pitch, pads 0.2 mm apart) the escape routing may use the fab's regular 0.127 mm (5 mil) for clearance and track width. Everything outside keeps the house values.
+
+`python3 pcb/tools/check_spec.py` runs KiCad's DRC with exactly these rules (independent of the project's own settings) and is part of `pcb/tools/check_all.sh` and `make test` (`tests/test_fab_spec.py`: synthetic boards with copper far too close MUST be reported, the boundary sits at the spec value, the MCU exception is limited to the courtyard, and the real board must pass). `pcb/tools/route_quality.py` prints routing numbers for comparing two routings (vias, length, angles, short segments, acute bends, copper tighter than 0.2 mm).
+
 ## 3. Plate (1.2 mm, 14.00 +0.05 / -0.02 windows, 76 windows, 22 M2 holes, 4 rotated windows)
 
 Check first: **the PCB-vendor routing tolerance (+-0.2 mm, +-0.1 mm high precision) is looser than the window spec**, and the switch body is 14.00 -0.05. A 14.00 window cut +-0.1 can be too tight or sloppy. See the plate options.

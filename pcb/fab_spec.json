@@ -4,22 +4,31 @@
   "fab_minimum": {
     "clearance": 0.09,
     "track_width": 0.09,
-    "pad_to_track": 0.10,
+    "pad_to_track": 0.1,
     "smd_pad_to_pad": 0.15,
     "via_annular": 0.05,
-    "hole_to_track": 0.20,
-    "via_hole_to_via_hole": 0.20,
+    "hole_to_track": 0.2,
+    "via_hole_to_via_hole": 0.2,
     "pad_hole_to_hole": 0.45,
-    "edge_clearance": 0.20,
-    "via_diameter_over_hole": 0.10
+    "edge_clearance": 0.2,
+    "via_diameter_over_hole": 0.1
   },
   "house": {
     "clearance": 0.15,
     "track_width": 0.15,
-    "via_diameter_min": 0.50,
-    "via_annular": 0.10,
+    "via_diameter_min": 0.5,
+    "via_annular": 0.1,
     "hole_clearance": 0.25,
     "hole_to_hole": 0.25,
-    "edge_clearance": 0.30
+    "edge_clearance": 0.3
+  },
+  "exceptions": {
+    "mcu_escape": {
+      "area_around": "U300",
+      "margin_mm": 6.0,
+      "clearance": 0.127,
+      "track_width": 0.127,
+      "why": "STM32F723 LQFP-100 at 0.5 mm pitch: the pads are 0.2 mm apart, so the escape tracks between the pins and their fan-out vias cannot keep the house 0.15 mm. The fab's own regular 5 mil (0.127 mm) is used there, still above its 0.09 mm limit; everything outside the rule area (the courtyard plus 6 mm) keeps the house spec."
+    }
   }
 }

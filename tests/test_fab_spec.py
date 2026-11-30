@@ -33,7 +33,7 @@ def run_check(board_path):
     return out
 
 
-def make_board(path, tracks=(), vias=(), size=40.0):
+def make_board(path, tracks=(), vias=(), size=40.0, rule_area=None):
     """A bare 2-layer board with a square outline, the given tracks and vias.
     tracks: (net, layer name, (x1, y1), (x2, y2), width mm); vias: (net, (x, y), diameter mm, drill mm)."""
     p = pcbnew()
@@ -61,6 +61,19 @@ def make_board(path, tracks=(), vias=(), size=40.0):
         t.SetWidth(int(w * M))
         t.SetNet(nets[net])
         b.Add(t)
+    if rule_area:                      # the named rule area "mcu_escape" (x0, y0, x1, y1) on both copper layers
+        z = p.ZONE(b)
+        z.SetIsRuleArea(True)
+        z.SetZoneName("mcu_escape")
+        z.SetLayerSet(p.LSET.AllCuMask())
+        for flag in ("SetDoNotAllowZoneFills", "SetDoNotAllowTracks", "SetDoNotAllowVias", "SetDoNotAllowPads", "SetDoNotAllowFootprints"):
+            getattr(z, flag)(False)
+        x0, y0, x1, y1 = rule_area
+        ol = z.Outline()
+        ol.NewOutline()
+        for xy in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+            ol.Append(int(xy[0] * M), int(xy[1] * M))
+        b.Add(z)
     for net, xy, dia, drill in vias:
         v = p.PCB_VIA(b)
         v.SetPosition(pt(*xy))
@@ -115,6 +128,17 @@ class Synthetic(unittest.TestCase):
         self.assertEqual(self.result("just-ok", **self.two_tracks(limit + 0.01))["violations"], [])
         self.assertIn("clearance", self.rules(self.result("just-bad", **self.two_tracks(limit - 0.02))))
 
+    def test_the_mcu_escape_exception_is_limited_to_its_rule_area(self):
+        """inside the "mcu_escape" rule area the fab's regular 0.127 mm is allowed (the LQFP-100 escape pocket); outside the house 0.15 holds"""
+        exc = jload(SPEC)["exceptions"]["mcu_escape"]
+        gap = exc["clearance"] + 0.005
+        cy = (15.0, 5.0, 25.0, 15.0)                      # rule area box; tracks at y 10 inside it, at y 30 outside it
+        inside = lambda g: dict(tracks=[("A", "B.Cu", (17, 10), (23, 10), 0.2), ("B", "B.Cu", (17, 10.2 + g), (23, 10.2 + g), 0.2)], rule_area=cy)  # noqa: E731
+        outside = lambda g: dict(tracks=[("A", "B.Cu", (17, 30), (23, 30), 0.2), ("B", "B.Cu", (17, 30.2 + g), (23, 30.2 + g), 0.2)], rule_area=cy)  # noqa: E731
+        self.assertEqual(self.result("exc-in-ok", **inside(gap))["violations"], [], "0.132 mm inside the rule area must pass")
+        self.assertIn("clearance", self.rules(self.result("exc-in-bad", **inside(0.10))), "0.10 mm inside the rule area must still fail")
+        self.assertIn("clearance", self.rules(self.result("exc-out-bad", **outside(gap))), "0.132 mm outside the rule area must fail")
+
     def test_track_narrower_than_spec_is_reported(self):
         res = self.result("narrow", tracks=[("A", "F.Cu", (10, 10), (20, 10), 0.10)])
         self.assertIn("track_width", self.rules(res))
@@ -135,6 +159,57 @@ class Synthetic(unittest.TestCase):
         res = self.result("hole", tracks=[("A", "F.Cu", (10, 10), (20, 10), 0.2), ("B", "F.Cu", (10, 12), (20, 12), 0.2)],
                           vias=[("B", (15, 10.45), 0.6, 0.3)])
         self.assertTrue(self.rules(res) & {"hole_clearance", "clearance"}, res["violations"])
+
+
+class Fixer(unittest.TestCase):
+    """tools/spec_fix.py nudges copper that is a little too close, widens narrow tracks and enlarges small vias, without
+    changing what is connected; each case is checked with check_spec.py afterwards"""
+
+    @classmethod
+    def setUpClass(cls):
+        need_kicad_cli()
+        pcbnew()
+        cls.tmp = tempfile.mkdtemp(prefix="steno-specfix-", dir=os.environ.get("TMPDIR"))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def fix(self, name, **kw):
+        src = os.path.join(self.tmp, name + ".kicad_pcb")
+        dst = os.path.join(self.tmp, name + "-fixed.kicad_pcb")
+        make_board(src, **kw)
+        before = run_check(src)
+        r = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "spec_fix.py"), "--in", src, "--out", dst],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr[-400:])
+        return before, run_check(dst), dst
+
+    def test_parallel_tracks_a_little_too_close_are_pushed_apart(self):
+        kw = dict(tracks=[("A", "F.Cu", (10, 10), (20, 10), 0.2), ("B", "F.Cu", (10, 10.33), (20, 10.33), 0.2)])
+        before, after, dst = self.fix("push", **kw)
+        self.assertIn("clearance", {v["rule"] for v in before["violations"]})
+        self.assertEqual(after["violations"], [], after["violations"])
+        b = pcbnew().LoadBoard(dst)
+        self.assertEqual(sum(1 for t in b.GetTracks()), 2, "nothing added or removed")
+
+    def test_narrow_track_is_widened(self):
+        before, after, _ = self.fix("widen", tracks=[("A", "F.Cu", (10, 10), (20, 10), 0.10)])
+        self.assertIn("track_width", {v["rule"] for v in before["violations"]})
+        self.assertEqual(after["violations"], [], after["violations"])
+
+    def test_small_via_is_enlarged(self):
+        before, after, _ = self.fix("via", tracks=[("A", "F.Cu", (10, 10), (15, 10), 0.2)], vias=[("A", (15, 10), 0.40, 0.30)])
+        self.assertTrue({v["rule"] for v in before["violations"]} & {"via_diameter", "annular_width"})
+        self.assertEqual(after["violations"], [], after["violations"])
+
+    def test_already_clean_board_is_not_changed(self):
+        kw = dict(tracks=[("A", "F.Cu", (10, 10), (20, 10), 0.2), ("B", "F.Cu", (10, 11), (20, 11), 0.2)])
+        _, after, dst = self.fix("clean", **kw)
+        self.assertEqual(after["violations"], [])
+        b = pcbnew().LoadBoard(dst)
+        ys = sorted(round(t.GetStart().y / M, 3) for t in b.GetTracks())
+        self.assertEqual(ys, [10.0, 11.0], "clean tracks stay where they are")
 
 
 class Spec(unittest.TestCase):

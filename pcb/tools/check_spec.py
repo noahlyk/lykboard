@@ -28,12 +28,18 @@ def load_spec(path=None):
         return json.load(f)
 
 
-def dru(h):
+def dru(h, exceptions=None):
     r = [("clearance", "clearance", h["clearance"]), ("track width", "track_width", h["track_width"]),
          ("via diameter", "via_diameter", h["via_diameter_min"]), ("annular", "annular_width", h["via_annular"]),
          ("hole clearance", "hole_clearance", h["hole_clearance"]), ("hole to hole", "hole_to_hole", h["hole_to_hole"]),
          ("edge", "edge_clearance", h["edge_clearance"])]
-    return "(version 1)\n" + "".join('(rule "spec %s" (constraint %s (min %.3fmm)))\n' % (n, c, v) for n, c, v in r)
+    text = "(version 1)\n" + "".join('(rule "spec %s" (constraint %s (min %.3fmm)))\n' % (n, c, v) for n, c, v in r)
+    # documented exceptions, after the general rules (the last matching rule wins): a smaller minimum inside the named rule area of the same name on the board
+    for name, e in (exceptions or {}).items():
+        cond = "A.insideArea('%s') || B.insideArea('%s')" % (name, name)
+        for c, key in (("clearance", "clearance"), ("track_width", "track_width")):
+            text += '(rule "spec exception %s %s" (condition "%s") (constraint %s (min %.3fmm)))\n' % (name, c, cond, c, e[key])
+    return text
 
 
 def project(h):
@@ -55,7 +61,7 @@ def check(pcb, spec=None):
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as t:
         shutil.copy(pcb, os.path.join(t, "spec.kicad_pcb"))
         with open(os.path.join(t, "spec.kicad_dru"), "w") as f:
-            f.write(dru(h))
+            f.write(dru(h, spec.get("exceptions")))
         with open(os.path.join(t, "spec.kicad_pro"), "w") as f:
             json.dump(project(h), f)
         out = os.path.join(t, "drc.json")

@@ -41,6 +41,9 @@ shutil.copy(a.src, a.out)
 pro = os.path.splitext(a.src)[0] + ".kicad_pro"
 if os.path.exists(pro):
     shutil.copy(pro, os.path.splitext(a.out)[0] + ".kicad_pro")
+dru = os.path.splitext(a.src)[0] + ".kicad_dru"             # custom DRC rules (the MCU exception of pcb/fab_spec.json) travel with the board
+if os.path.exists(dru):
+    shutil.copy(dru, os.path.splitext(a.out)[0] + ".kicad_dru")
 total = 0
 for rnd in range(6):
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as t:
@@ -48,7 +51,11 @@ for rnd in range(6):
         subprocess.run(["kicad-cli", "pcb", "drc", "--severity-all", "--refill-zones", "--format", "json", "-o", out, a.out],
                        check=True, capture_output=True)
         r = json.load(open(out))
-        kill = sorted({i["uuid"] for v in r["violations"] if v["type"] in ("via_dangling", "track_dangling") for i in v["items"]})
+        kill = {i["uuid"] for v in r["violations"] if v["type"] in ("via_dangling", "track_dangling") for i in v["items"]}
+        # a zero-length track carries nothing and confuses KiCad's crossing check: remove it, whatever the rule that reports it
+        kill |= {i["uuid"] for v in r["violations"] if v["type"] == "tracks_crossing" for i in v["items"]
+                 if "length 0.0000 mm" in i["description"]}
+        kill = sorted(kill)
         if not kill:
             break
         uf = os.path.join(t, "uuids.json")

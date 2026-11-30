@@ -2,6 +2,12 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits and from re-running the checks on 2026-11-29; current status and open items are in `STATUS.md`. Nothing has been ordered or built. The commits after `78e64fe` (2026-11-28) are local only; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-11-30
+
+- PCB: the copper was re-routed to a stated spec. `pcb/fab_spec.json` holds the fab's minimum (0.09 mm track/space, source in the file) and the house spec used for this board (0.15 mm clearance and track width, via pad 0.5 mm, copper to hole 0.25 mm, edge 0.30 mm), with one documented exception: 0.127 mm inside the named rule area `mcu_escape` around the LQFP-100 (the pins are 0.2 mm apart). The old routing broke the house spec in 139 places (130 clearance); the new one has 0.
+- New `pcb/tools/check_spec.py` (in `check_all.sh`), `pcb/tools/spec_fix.py` (nudges violations out), `pcb/tools/route_quality.py` (numbers for comparing routings). Tests: `tests/test_fab_spec.py` (synthetic boards with copper far too close must fail: negative controls; fixer; real board) and `tests/test_router_import.py` (router import regressions: dangling vias, open ends, kept rules). Router fixes: single-layer vias no longer cascade-delete, DRC rules carry through every stage, pre-route order MUX outputs, +3V3, then crystal/reset.
+- Gerbers changed: re-upload the PCB files to the fab; the quote and cart need the new zip.
+
 ## 2026-11-29 (evening)
 
 - PCB: the last two vias that sat in SMD pads (LDO GND, MCU pin 49) moved beside their pads with short stubs; DRC 0/0.

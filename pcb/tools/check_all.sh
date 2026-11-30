@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run every PCB check on the committed board in pcb/kicad/ and print one summary (DRC, ERC, plate DRC, USB pair,
+# Run every PCB check on the committed board in pcb/kicad/ and print one summary (DRC, fab spec (house spacing / ring / edge rules), ERC, plate DRC, USB pair,
 # bottom-side holes, standoffs, outline margin to the keycaps, BOM).
 # Usage: pcb/tools/check_all.sh   (needs kicad-cli, python3 with pcbnew; scratch goes to $TMPDIR, default ~/.cache/tmp; /tmp is RAM-backed on the dev machine)
 set -u
@@ -10,6 +10,7 @@ fail=0
 step() { printf '%-26s' "$1"; shift; if out=$("$@" 2>&1); then echo "ok   $(echo "$out" | tail -1)"; else echo "FAIL $(echo "$out" | tail -1)"; fail=1; fi; }
 
 step "DRC"             python3 -I tools/check_drc.py
+step "Fab spec"        python3 -I tools/check_spec.py
 
 erc=$(kicad-cli sch erc --severity-all -o "$T/erc.rpt" kicad/steno.kicad_sch 2>&1)
 printf '%-26s' "ERC"; if echo "$erc" | grep -q 'Found 0 violations'; then echo "ok   0 violations"; else echo "FAIL $(echo "$erc" | grep -i found)"; fail=1; fi

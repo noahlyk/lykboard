@@ -7,3 +7,9 @@
   (layer "F.SilkS") (condition "A.Type == 'Text' || A.Type == 'Field'")
   (constraint text_height (min 0.80mm))
   (constraint text_thickness (min 0.15mm)))
+(rule "spec exception mcu_escape clearance"
+  (condition "A.insideArea('mcu_escape') || B.insideArea('mcu_escape')")
+  (constraint clearance (min 0.127mm)))
+(rule "spec exception mcu_escape track_width"
+  (condition "A.insideArea('mcu_escape') || B.insideArea('mcu_escape')")
+  (constraint track_width (min 0.127mm)))

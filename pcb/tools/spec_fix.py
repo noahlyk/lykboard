@@ -236,6 +236,31 @@ class Fixer:
                     n += 1
         return n
 
+    def fix_vias(self, want=None):
+        """enlarge a via with less than the house ring to the house diameter when nothing of another net is then too close"""
+        want = want or 0.5
+        n = 0
+        for v in self.b.GetTracks():
+            if v.GetClass() != "PCB_VIA" or v.GetWidth(pcbnew.F_Cu) / M >= want - 1e-6:
+                continue
+            old = v.GetWidth(pcbnew.F_Cu)
+            v.SetWidth(int(want * M))
+            bad = False
+            for layer in CU:
+                sh = v.GetEffectiveShape(layer)
+                for it in self.idx.near(v.GetBoundingBox(), self.clr + 0.5):
+                    kind, o = it
+                    if uid(o) == uid(v) or o.GetNetCode() == v.GetNetCode():
+                        continue
+                    s2 = shape_of(it, layer)
+                    if s2 is not None and sh.Collide(s2, int(self.clr * M)):
+                        bad = True
+            if bad:
+                v.SetWidth(old)
+            else:
+                n += 1
+        return n
+
     def violations(self):
         out = []
         for t in self.b.GetTracks():
@@ -290,7 +315,7 @@ def main():
     spec = check_spec.load_spec()
     board = pcbnew.LoadBoard(a.src)
     fx = Fixer(board, spec)
-    print("widened %d narrow tracks" % fx.fix_widths())
+    print("widened %d narrow tracks, enlarged %d small vias" % (fx.fix_widths(), fx.fix_vias()))
     for r in range(a.rounds):
         before = len(fx.violations())
         moved = fx.round()

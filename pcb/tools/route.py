@@ -89,7 +89,7 @@ for t in list([] if args.resume else board.GetTracks()):
         board.Remove(t)
 if not args.resume:                         # (removing items first makes pcbnew's Python layer return untyped objects)
     for z in list(board.Zones()):
-        if z.GetIsRuleArea():
+        if z.GetIsRuleArea() and z.GetZoneName() != "mcu_escape":      # keep the DRC scope of the MCU exception
             board.Remove(z)
 
 

@@ -1683,6 +1683,26 @@ os.makedirs(os.path.join(OUT, "renders"), exist_ok=True)
 ds = board.GetDesignSettings()
 ds.SetBoardThickness(mm(BOARD_THICKNESS))
 pcb_path = os.path.join(OUT, "steno.kicad_pcb")
+# named rule areas for the documented exceptions of pcb/fab_spec.json: the footprint's courtyard grown by margin_mm, both copper
+# layers, no keep-out flags (it only scopes the .kicad_dru exception rule; the router and the exporter ignore it)
+import json as _j
+for _n, _e in _j.load(open(os.path.join(os.path.dirname(OUT), "fab_spec.json"))).get("exceptions", {}).items():
+    _fp = next(f for f in board.GetFootprints() if f.GetReference() == _e["area_around"])
+    _bb = _fp.GetBoundingBox(False)
+    _m = mm(_e["margin_mm"])
+    _z = pcbnew.ZONE(board)
+    _z.SetIsRuleArea(True)
+    _z.SetZoneName(_n)
+    _z.SetLayerSet(pcbnew.LSET.AllCuMask())
+    for _f in ("SetDoNotAllowZoneFills", "SetDoNotAllowTracks", "SetDoNotAllowVias", "SetDoNotAllowPads", "SetDoNotAllowFootprints"):
+        getattr(_z, _f)(False)
+    _o = _z.Outline()
+    _o.NewOutline()
+    for _x, _y in ((_bb.GetLeft() - _m, _bb.GetTop() - _m), (_bb.GetRight() + _m, _bb.GetTop() - _m),
+                   (_bb.GetRight() + _m, _bb.GetBottom() + _m), (_bb.GetLeft() - _m, _bb.GetBottom() + _m)):
+        _o.Append(_x, _y)
+    board.Add(_z)
+
 board.Save(pcb_path)
 
 # Stackup (mask colour, surface finish) is patched as text: python pcbnew cannot edit the stackup list.
@@ -1720,6 +1740,12 @@ with open(os.path.join(OUT, "steno.kicad_dru"), "w") as f:
             '  (layer "F.SilkS") (condition "A.Type == \'Text\' || A.Type == \'Field\'")\n'
             '  (constraint text_height (min %.2fmm))\n  (constraint text_thickness (min %.2fmm)))\n'
             % (0.8, SILK_T, 0.8, SILK_T))
+    # the documented exceptions of pcb/fab_spec.json (the LQFP-100 escape area keeps the fab's regular 0.127 mm); the last matching rule wins
+    import json as _json
+    for _n, _e in _json.load(open(os.path.join(os.path.dirname(OUT), "fab_spec.json"))).get("exceptions", {}).items():
+        _c = "A.insideArea('%s') || B.insideArea('%s')" % (_n, _n)
+        for _k in ("clearance", "track_width"):
+            f.write('(rule "spec exception %s %s"\n  (condition "%s")\n  (constraint %s (min %.3fmm)))\n' % (_n, _k, _c, _k, _e[_k]))
 
 # Hand-assembly BOM: one line per (value, footprint), DNP parts listed separately.
 with open(os.path.join(OUT, "bom.csv"), "w") as f:

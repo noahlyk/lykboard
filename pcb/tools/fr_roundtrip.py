@@ -91,6 +91,9 @@ if os.environ.get("FR_DSN_ONLY"):
             ek.Outline().Append(pcbnew.SHAPE_POLY_SET(circ))
             d.Add(ek)
     for z in list(d.Zones()):
+        if z.GetIsRuleArea() and z.GetZoneName() == "mcu_escape":     # DRC scope only, not a keep-out
+            d.Remove(z)
+    for z in list(d.Zones()):
         if not z.GetIsRuleArea():              # all pours / planes: the router sees only pads, vias, tracks
             d.Remove(z)
     assert pcbnew.ExportSpecctraDSN(d, dsn)

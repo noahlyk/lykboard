@@ -35,6 +35,9 @@ def copy(src, dst):
     pro = os.path.splitext(src)[0] + ".kicad_pro"
     if os.path.exists(pro):
         shutil.copy(pro, os.path.splitext(dst)[0] + ".kicad_pro")
+    dru = os.path.splitext(src)[0] + ".kicad_dru"
+    if os.path.exists(dru):
+        shutil.copy(dru, os.path.splitext(dst)[0] + ".kicad_dru")
 
 
 copy(a.src, a.out)
@@ -60,6 +63,8 @@ for rnd in range(1, a.rounds + 1):
     pro = os.path.splitext(tmp)[0] + ".kicad_pro"
     if os.path.exists(pro):
         os.remove(pro)
+    if os.path.exists(os.path.splitext(tmp)[0] + ".kicad_dru"):
+        os.remove(os.path.splitext(tmp)[0] + ".kicad_dru")
     print(res.stdout.strip().splitlines()[-1][:200] if res.stdout.strip() else res.stderr[-200:], flush=True)
 r = drc(a.out)
 print("repair done: %d clearance-type violations, %d open connections" %
