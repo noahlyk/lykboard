@@ -11,7 +11,7 @@
   st.csv           the STM32F723E-DISCO test board
   hardware.csv     fasteners, spacers, feet, tape: no shop chosen (no verified source), quantities only
 
-Spares: passives and small parts +25 % (at least +5, units of 5), ICs +2, the MCU +1, sensors +14.  Prices and stock are NOT
+Spares: passives and small parts +25 % (at least +5, units of 5), cheap ICs +2, sensors +4; none for the MCU, the muxes and the USB-C.  Prices and stock are NOT
 in these files (they change daily): the shops show them.  Nothing here orders anything.
 """
 import csv
@@ -33,9 +33,9 @@ NOT_AT_LCSC = {
 
 def spares(qty, value, fp):
     if value.startswith(("STM32",)):
-        return qty + 1
+        return qty                                        # no spare: $17 part
     if value.startswith("SC47"):
-        return qty + 14                                   # 90 sensors for 76 keys (docs/shopping-list.md)
+        return qty + 4                                    # 80 sensors for 76 keys (cheap: 4 spares)
     if fp.startswith(("SOIC", "SOT", "LQFP", "USB", "Crystal")) or "USB4105" in value or "AP2114" in value:
         return qty + 2
     extra = max(5, math.ceil(qty * 0.25))
@@ -71,17 +71,17 @@ HDR = ["Part Number", "Quantity", "Description", "Link"]
 # Mouser's BOM tool: header on row 1, pick "Manufacturer Part Number" and "Quantity"; customer part numbers are cut at 21 characters
 MPN_HDR = ["Manufacturer Part Number", "Quantity", "Customer Part Number", "Description", "Link"]
 MPN_ROWS = [
-    ["STM32F723VET6", 2, "U300 MCU", "STM32F723VET6 MCU, LQFP-100", "%s"],
-    ["SN74LV4051ADR", 12, "U201-U210 mux", "8:1 analog mux, SOIC-16; 0 stock at LCSC on 2026-11-28", "%s"],
-    ["USB4105-GF-A-060", 3, "J1 USB-C", "GCT USB-C receptacle; 0 stock at LCSC on 2026-11-28", "%s"],
+    ["STM32F723VET6", 1, "U300 MCU", "STM32F723VET6 MCU, LQFP-100", "%s"],
+    ["SN74LV4051ADR", 10, "U201-U210 mux", "8:1 analog mux, SOIC-16; 0 stock at LCSC on 2026-11-28", "%s"],
+    ["USB4105-GF-A-060", 1, "J1 USB-C", "GCT USB-C receptacle; 0 stock at LCSC on 2026-11-28", "%s"],
 ]
 write("mouser.csv", MPN_HDR[:3], [r[:3] for r in MPN_ROWS])             # 3 columns only: nothing extra to map in the importer
 write("digikey.csv", MPN_HDR[:3], [r[:3] for r in MPN_ROWS])
 write("maxgaming.csv", HDR, [
-    ["Gateron Low Profile Magnetic Jade (30 gf)", 80, "76 keys + 4 spare; buy 10 to 20 first to measure (minimum 10)", "https://us.maxgaming.com/us/switches/jade-low-profile-switch"],
+    ["Gateron Low Profile Magnetic Jade (30 gf)", 76, "76 keys, no spares; buy 10 to 20 first to measure (minimum 10)", "https://us.maxgaming.com/us/switches/jade-low-profile-switch"],
 ])
 write("spkeyboards.csv", HDR, [
-    ["F15 profile flat keycaps, blank, 1u", 80, "76 keys + 4 spare; buy 5 to 10 first to check the fit", "https://spkeyboards.com/products/f15-profile-flat-keycaps"],
+    ["F15 profile flat keycaps, blank, 1u", 76, "76 keys, no spares; buy 5 to 10 first to check the fit", "https://spkeyboards.com/products/f15-profile-flat-keycaps"],
 ])
 write("st.csv", HDR, [
     ["STM32F723E-DISCO", 1, "USB High-Speed test board: run before ordering the PCB (docs/bringup.md)", "https://estore.st.com"],
