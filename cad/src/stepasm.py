@@ -2,7 +2,7 @@
 so 76 switches and 76 caps cost one shape each in the file.  Uses OCP's XCAF directly."""
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Interface import Interface_Static
-from OCP.Quantity import Quantity_Color, Quantity_TOC_RGB
+from OCP.Quantity import Quantity_Color, Quantity_ColorRGBA, Quantity_TOC_RGB
 from OCP.STEPCAFControl import STEPCAFControl_Writer
 from OCP.STEPControl import STEPControl_AsIs
 from OCP.TCollection import TCollection_ExtendedString
@@ -48,15 +48,25 @@ def write_assembly(model, path, name="steno-board"):
             st.AddComponent(par, sub, TopLoc_Location())
             subs[path] = sub
         return subs[path]
+    def colour(label, rgb):
+        """surface colour; a fourth number is the opacity (clear plastic), written as STEP surface transparency"""
+        if len(rgb) == 4:
+            ct.SetColor(label, Quantity_ColorRGBA(Quantity_Color(*rgb[:3], Quantity_TOC_RGB), rgb[3]), XCAFDoc_ColorType.XCAFDoc_ColorSurf)
+        else:
+            ct.SetColor(label, Quantity_Color(*rgb, Quantity_TOC_RGB), XCAFDoc_ColorType.XCAFDoc_ColorSurf)
     for p in model.parts:
-        proto = st.AddShape(p["shape"].wrapped, False)
-        _name(proto, p["name"])
-        ct.SetColor(proto, Quantity_Color(*p["color"], Quantity_TOC_RGB), XCAFDoc_ColorType.XCAFDoc_ColorSurf)
-        locs = p["locs"] if p["locs"] is not None else [None]
-        refs = p.get("refs") or [p.get("ref", p["name"])] * len(locs)
-        for loc, ref in zip(locs, refs):
-            comp = st.AddComponent(parent(TREE.get(p["group"], ())), proto, loc.wrapped if loc is not None else TopLoc_Location())
-            _name(comp, "%s %s" % (p["name"], ref) if p["locs"] is not None else p["name"])
+        # a part with `split` is written as its pieces, each with its own colour (the switch: clear top, teal base)
+        pieces = [(p["name"] + " " + nm, shp, col) for nm, shp, col in zip(p["split_names"], p["split"], p["split_colors"])] \
+            if p.get("split") else [(p["name"], p["shape"], p["color"])]
+        for pname, pshape, pcolor in pieces:
+            proto = st.AddShape(pshape.wrapped, False)
+            _name(proto, pname)
+            colour(proto, pcolor)
+            locs = p["locs"] if p["locs"] is not None else [None]
+            refs = p.get("refs") or [p.get("ref", p["name"])] * len(locs)
+            for loc, ref in zip(locs, refs):
+                comp = st.AddComponent(parent(TREE.get(p["group"], ())), proto, loc.wrapped if loc is not None else TopLoc_Location())
+                _name(comp, "%s %s" % (pname, ref) if p["locs"] is not None else pname)
     st.UpdateAssemblies()
     w = STEPCAFControl_Writer()
     w.SetNameMode(True)
@@ -70,7 +80,8 @@ def write_assembly(model, path, name="steno-board"):
 STEP_FIXED_TIME = "1970-01-01T00:00:00"      # SOURCE_DATE_EPOCH-style: OCCT stamps the wall clock into FILE_NAME
 _STYLE_TYPES = {"MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION", "STYLED_ITEM", "PRESENTATION_STYLE_ASSIGNMENT",
                 "SURFACE_STYLE_USAGE", "SURFACE_SIDE_STYLE", "SURFACE_STYLE_FILL_AREA", "FILL_AREA_STYLE",
-                "FILL_AREA_STYLE_COLOUR", "COLOUR_RGB"}
+                "FILL_AREA_STYLE_COLOUR", "COLOUR_RGB", "SURFACE_STYLE_RENDERING", "SURFACE_STYLE_RENDERING_WITH_PROPERTIES",
+                "SURFACE_STYLE_TRANSPARENT"}
 
 
 def _canonical_styles(txt):

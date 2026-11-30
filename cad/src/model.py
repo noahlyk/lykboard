@@ -190,10 +190,13 @@ HERE = os.path.dirname(SRC)                      # cad/ (params.json, step/, stl
 ROOT = os.path.dirname(HERE)
 OUT = os.path.join(HERE, "out")
 
-# loosely the real parts (matte black everything, jade-green stems, brass standoffs, white nylon spacers ...)
-COLORS = {"pcb": (0.04, 0.04, 0.045), "plate": (0.15, 0.15, 0.16), "case": (0.22, 0.22, 0.23),
-          "switch": (0.19, 0.19, 0.20), "stem": (0.25, 0.68, 0.45), "cap": (0.10, 0.10, 0.11),
-          "standoff": (0.80, 0.62, 0.25), "screw": (0.72, 0.72, 0.75), "part": (0.55, 0.50, 0.42),
+# the colours of the parts as ordered: green main PCB (JLC green mask), black plate (black mask), black case (stealth black build, decided 2026-11-29:
+# the owner wants an all-black look) and black caps, Gateron Jade switches (clear upper housing, mint-teal base, white
+# stem; the teal is sampled from the maker's photo), brass standoffs, steel screws, white spacers
+COLORS = {"pcb": (0.05, 0.38, 0.19), "plate": (0.035, 0.035, 0.04), "case": (0.07, 0.07, 0.075),
+          "switch": (0.60, 0.86, 0.78), "switch_top": (0.80, 0.94, 0.90, 0.45), "stem": (0.93, 0.94, 0.96),
+          "cap": (0.06, 0.06, 0.065),
+          "standoff": (0.80, 0.62, 0.25), "screw": (0.72, 0.72, 0.75), "part": (0.20, 0.19, 0.18),
           "usb": (0.78, 0.78, 0.80), "foot": (0.06, 0.06, 0.06), "spacer": (0.90, 0.90, 0.86),
           "tape": (0.85, 0.55, 0.12), "usb_tail": (0.80, 0.80, 0.78)}
 
@@ -352,11 +355,17 @@ class Model:
         well = Box(SW_STEM_WELL, SW_STEM_WELL, SW_TRAVEL + 0.2, align=(Align.CENTER, Align.CENTER, Align.MAX)).moved(
             Location((0, 0, L["sw_top"])))
         s = top + bot - well
+        base = bot - well                                  # the lower (teal) housing with the pegs and the post
         for (px, py) in peg_local:
-            s += Cylinder(SW_PEG_D / 2, SW_PEG_LEN, align=(Align.CENTER, Align.CENTER, Align.MAX)).moved(
+            peg = Cylinder(SW_PEG_D / 2, SW_PEG_LEN, align=(Align.CENTER, Align.CENTER, Align.MAX)).moved(
                 Location((px, py, L["sw_foot"])))
+            s += peg
+            base += peg
         post_len = SW_POST_BELOW_SHOULDER - SW_BELOW_PLATE_TOP          # below the case bottom (3.70)
-        s += Cylinder(SW_POST_D / 2, post_len, align=(Align.CENTER, Align.CENTER, Align.MAX)).moved(Location((0, 0, L["sw_foot"])))
+        post = Cylinder(SW_POST_D / 2, post_len, align=(Align.CENTER, Align.CENTER, Align.MAX)).moved(Location((0, 0, L["sw_foot"])))
+        s += post
+        base += post
+        self.switch_split = (top - well, base)             # the clear upper housing and the teal base: only the STEP assembly (colours) uses them
         return s
 
     def cap_shape(self):
@@ -440,7 +449,9 @@ class Model:
             self.keys.append(dict(ref=s["ref"], id=kid, X=X, Y=Y, rot=a, turn=turn, sensor=u["ref"], sensor_local=(lx, ly)))
             sw_locs.append(Location((X, Y, 0), (0, 0, a + turn)))
         self.peg_local = peg_local
-        self.add("switch", "switch", self.switch_shape(peg_local), "switch", sw_locs, refs=[k["ref"] for k in self.keys])
+        sw_shape = self.switch_shape(peg_local)
+        self.add("switch", "switch", sw_shape, "switch", sw_locs, refs=[k["ref"] for k in self.keys], split=self.switch_split,
+                 split_names=("top (clear)", "base (teal)"), split_colors=(COLORS["switch_top"], COLORS["switch"]))
         self.add("stem", "stem", self.stem, "stem", sw_locs, refs=[k["ref"] for k in self.keys])
         self.add("cap", "cap", self.cap_shape(), "cap", sw_locs, refs=[k["ref"] for k in self.keys])
 

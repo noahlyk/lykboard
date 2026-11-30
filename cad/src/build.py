@@ -107,6 +107,9 @@ def params(m):
                    "plate_window": M.PLATE_WINDOW},
         "split": {"x": m.split_x, "lap": M.SPLIT_LAP, "fit_gap": M.SPLIT_FIT_GAP},
         "z_levels": {k: r(v) for k, v in L.items()},
+        "travel": M.SW_TRAVEL,
+        "colors": {k: list(v) for k, v in M.COLORS.items()},
+        "keys": [{"id": k["id"], "ref": k["ref"], "X": round(k["X"], 3), "Y": round(k["Y"], 3)} for k in m.keys],
     }
 
 

@@ -40,7 +40,7 @@ make cad          # = build.py (about 45 s) then check.py (about 70 s); exit 1 o
 | `params.json` | shared parameters (wall, gap, floor, standoffs, tallest bottom part, screws, tape, USB, Z levels), generated |
 | `src/render.py`, `src/stepasm.py` | matplotlib renderer (no OpenGL), STEP assembly writer with instancing |
 | `step/steno-board-assembly.step` | everything, named and coloured, switches / caps / screws as instances |
-| `steno-board.sc` | the SolidCraft project: the whole assembly in named components (case, plate, PCB, 76 switches, stems, caps, standoffs, spacers, screws, feet, every underside part), the structure grounded to the case, and a slider joint `Travel R1C1` ... `Travel T4` on every key (limits -3.5 to 0 mm along Z, `SW_TRAVEL`) with its cap fixed to its stem; motion study `Press all keys` (0 to 3.5 mm). The joint glyphs are hidden (browser folder `joints`; show them again with `browser.visibility {"folder":"joints","visible":true}`). Open it in SolidCraft, drive any `Travel` joint or play the study. It was made from `step/steno-board-assembly.step` (see below); rebuild after a model change by repeating those steps |
+| `steno-board.sc` | the SolidCraft project: the whole assembly in named components (case, plate, PCB, 76 switches, stems, caps, standoffs, spacers, screws, feet, every underside part), the structure grounded to the case, and a slider joint `Travel R1C1` ... `Travel T4` on every key (limits -3.5 to 0 mm along Z, `SW_TRAVEL`) with its cap fixed to its stem; colours as ordered (green PCB, black plate / case / caps, clear switch top over a teal base, white stems); motion study `Press all keys` (0 to 3.5 mm). The joint glyphs are hidden (browser folder `joints`; show them again with `browser.visibility {"folder":"joints","visible":true}`). Open it in SolidCraft, drive any `Travel` joint or play the study. It was made from `step/steno-board-assembly.step` (see below); rebuild after a model change by repeating those steps |
 | `step/parts/*.step` | one STEP per distinct part (switch, stem, cap, standoff, spacer, screws, foot, tape, USB-C, each underside footprint), written by `make cad` |
 | `step/pcb.step`, `step/plate.step` | boards at full 1.2 mm thickness (kicad-cli exports only the dielectric, so the body face is re-extruded) |
 | `step/case.step`, `stl/case.stl` | one-piece tray |
@@ -112,12 +112,11 @@ USB-C height 3.31 and the other bottom part heights (datasheet maxima, no 3D mod
 
 ## Rebuilding `steno-board.sc`
 
-STEP carries no joints, so the SolidCraft project is made from `step/steno-board-assembly.step` in SolidCraft (0.45):
+STEP carries no joints, and SolidCraft does not read the STEP colours, so the project is made from `step/steno-board-assembly.step` with `src/sc_build.py` (SolidCraft 0.45; the app must be running and connected):
 
-1. Open the STEP (it comes in as one rigid group of about 720 parts), `component.unlock` the root, ground the `case` occurrence.
-2. `joint.rigid_group` on every part except the 76 stems and 76 caps (the first in the list is the grounded case).
-3. For each key (switch, stem and cap sit at the same x/y, in the same order): `joint.as_built` a `slider` from the switch to the stem with limits `[[-3.5, 0]]` (the frame is the stem's origin, z up), and a `rigid` joint from the stem to the cap. Names `Travel <id>` / `Cap <id>`; ids are the layout ids.
-4. `motion.study` "Press all keys" keyed on every `Travel` joint, 0 to -3.5 mm in 10 steps.
-5. Rename the unnamed components (the importer drops names of stems, caps and hardware), return every key to 0, save.
+1. `make cad` (writes the STEP and `params.json`). Copy the STEP into a folder the SolidCraft MCP may read, open it (it opens in a new tab), switch to that tab.
+2. `component.list {"compact": true}`: the reply is saved to a file by the tool. `python3 cad/src/sc_build.py REPLY.json OUTDIR` writes `step1.json`, `step2.json`, `step3.json`.
+3. Run them with the `batch` tool (`path`), in order: (1) unlock the import, ground the case, one rigid group for every part that does not move; (2) per key a slider joint `Travel <id>` from the switch base to the stem (0 to -3.5 mm along Z) and a rigid joint stem to cap; (3) readable component names, the colours of the real parts (green PCB, black plate, case and caps, clear switch top, teal switch base, white stems, brass standoffs), and the study `Press all keys`.
+4. Hide the joint glyphs (`browser.visibility {"folder":"joints","visible":false}`), `motion.play` the study at step 0, save.
 
-Checked after the build: 76 sliders, 632 rigid joints, no conflicts, nothing floating, 152 parts with one degree of freedom (stems and caps), and at the end of the study every stem is 3.5 mm lower (z 5.85 to 2.35) and every cap too (9.45 to 5.95).
+Checked after the build: 76 sliders, 708 rigid joints, no conflicts, nothing floating, 152 parts with one degree of freedom (stems and caps), and at the end of the study every stem is 3.5 mm lower (z 5.85 to 2.35) and every cap too (9.45 to 5.95), back at rest after step 0.
