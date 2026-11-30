@@ -268,6 +268,37 @@ for k in KEYS:
     for kind, pts in cutout_outline(k):
         shape(kind, pts)
 
+# ---- case-wall guide on the UNDERSIDE (B.SilkS, white): the plate lies on the 2.0 mm case wall.  The line is the wall's INNER face
+# (plate outline shrunk by the wall thickness); the wall is outside it.  Aim a glue bead just inside the line (on the plate, next
+# to the wall's inner face, not on the seam).  Mirrored text because the layer is seen from below.
+WALL = _po["case_wall"]
+_pts = []
+for kind_, a_, mid_, b_ in PLATE_EDGES:
+    f_ = flat(kind_, a_, mid_, b_)
+    _pts += f_[:-1]
+_ps = pcbnew.SHAPE_POLY_SET()
+_ps.NewOutline()
+for x_, y_ in _pts:
+    _ps.Append(mm(x_), mm(y_))
+_ps.Inflate(-mm(WALL), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, mm(0.02))
+_ol = _ps.Outline(0)
+for i_ in range(_ol.PointCount()):
+    p_, q_ = _ol.CPoint(i_), _ol.CPoint((i_ + 1) % _ol.PointCount())
+    g_ = pcbnew.PCB_SHAPE(board)
+    g_.SetShape(pcbnew.SHAPE_T_SEGMENT)
+    g_.SetStart(p_); g_.SetEnd(q_)
+    g_.SetLayer(pcbnew.B_SilkS); g_.SetWidth(mm(0.2))
+    board.Add(g_)
+_xmin = min(x_ for x_, _ in _pts); _xmax = max(x_ for x_, _ in _pts); _ymin = min(y_ for _, y_ in _pts)
+for tx_, label_ in ((_xmin + 0.5 * (_xmax - _xmin), "CASE WALL (outside this line, 2.0 mm): glue just INSIDE the line"),):
+    t_ = pcbnew.PCB_TEXT(board)
+    t_.SetText(label_)
+    t_.SetLayer(pcbnew.B_SilkS)
+    t_.SetMirrored(True)
+    t_.SetTextSize(VECTOR2I(mm(1.0), mm(1.0))); t_.SetTextThickness(mm(0.15))
+    t_.SetPosition(VECTOR2I(mm(tx_), mm(_ymin + WALL / 2)))
+    board.Add(t_)
+
 
 def standoff(ref, d):
     fp = pcbnew.FOOTPRINT(board)
