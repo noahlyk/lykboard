@@ -145,7 +145,8 @@ fn fn_layer_size_and_arrows() {
     let n = FN_LAYER.iter().filter(|a| a.is_some()).count();
     // 12 media/system + 12 F13-F24 + Home/End/Ins + 4 arrows + Lock + Boot + NumLk + 4 launch keys
     // + 5 modifiers (A S D F ;) + Help + 5 transport (Q W E R T) + 5 browser (U I [ ] ') + 4 apps (Z X C V)
-    assert_eq!(n, 12 + 12 + 3 + 4 + 1 + 1 + 1 + 4 + 5 + 1 + 5 + 5 + 4);
+    // + Lang1 (Caps), Lang2 (`), Zoom+ (PgUp)
+    assert_eq!(n, 12 + 12 + 3 + 4 + 1 + 1 + 1 + 4 + 5 + 1 + 5 + 5 + 4 + 3);
     let arrows = [
         ("R4C7", key::LEFT),
         ("R4C8", key::DOWN),

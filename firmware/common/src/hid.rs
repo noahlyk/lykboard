@@ -84,6 +84,8 @@ pub mod key {
     pub const NUM_LOCK: u8 = 0x53;
     pub const APPLICATION: u8 = 0x65;
     pub const HELP: u8 = 0x75;
+    pub const LANG1: u8 = 0x90; // Linux: KEY_HANGEUL (input-method toggle)
+    pub const LANG2: u8 = 0x91; // Linux: KEY_HANJA
     pub const F13: u8 = 0x68;
     pub const F14: u8 = 0x69;
     pub const F15: u8 = 0x6A;
@@ -142,6 +144,7 @@ pub mod consumer {
     pub const AC_FORWARD: u16 = 0x0225;
     pub const AC_REFRESH: u16 = 0x0227;
     pub const AC_BOOKMARKS: u16 = 0x022A;
+    pub const AC_ZOOM_IN: u16 = 0x022D;
 }
 
 /// Bytes in the NKRO input report: one modifier byte plus a bitmap of usages 0x00..=0xDF.

@@ -23,7 +23,7 @@
    "rot": 0,
    "base": "Caps",
    "shifted": "",
-   "fn": "",
+   "fn": "Lang1",
    "steno": ""
   },
   {
@@ -192,7 +192,7 @@
    "rot": 0,
    "base": "`",
    "shifted": "~",
-   "fn": "",
+   "fn": "Lang2",
    "steno": ""
   },
   {
@@ -855,7 +855,7 @@
    "rot": 0,
    "base": "PgUp",
    "shifted": "",
-   "fn": "",
+   "fn": "Zoom+",
    "steno": ""
   },
   {

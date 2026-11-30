@@ -32,8 +32,8 @@ use Action::{Bootloader as BOOT, Consumer as Cc, Fn as FN_KEY, Key as K};
 
 /// (key id, base action, Fn-layer action). `None` on the Fn layer = transparent (base action).
 const BINDINGS: &[(&str, Action, Option<Action>)] = &[
-    // Row 1: Caps, F1-F12; Fn: media and system keys.
-    ("R1C1", K(k::CAPS_LOCK), None),
+    // Row 1: Caps, F1-F12; Fn: Lang1 on Caps, media and system keys.
+    ("R1C1", K(k::CAPS_LOCK), Some(K(k::LANG1))),
     ("R1C2", K(k::F1), Some(Cc(c::MUTE))),
     ("R1C3", K(k::F2), Some(Cc(c::VOLUME_DOWN))),
     ("R1C4", K(k::F3), Some(Cc(c::VOLUME_UP))),
@@ -46,8 +46,8 @@ const BINDINGS: &[(&str, Action, Option<Action>)] = &[
     ("R1C11", K(k::F10), Some(K(k::SCROLL_LOCK))),
     ("R1C12", K(k::F11), Some(K(k::PAUSE))),
     ("R1C13", K(k::F12), Some(K(k::APPLICATION))),
-    // Row 2: number row; Fn: F13-F24.
-    ("R2C1", K(k::GRAVE), None),
+    // Row 2: number row; Fn: Lang2 on the backtick, F13-F24.
+    ("R2C1", K(k::GRAVE), Some(K(k::LANG2))),
     ("R2C2", K(k::N1), Some(K(k::F13))),
     ("R2C3", K(k::N2), Some(K(k::F14))),
     ("R2C4", K(k::N3), Some(K(k::F15))),
@@ -88,7 +88,7 @@ const BINDINGS: &[(&str, Action, Option<Action>)] = &[
     ("R4C11", K(k::SEMICOLON), Some(K(k::RGUI))),
     ("R4C12", K(k::QUOTE), Some(Cc(c::AC_BOOKMARKS))),
     ("R4C13", K(k::BACKSLASH), Some(Cc(c::AL_LOCK))),
-    // Row 5: Shift, bottom letter row, Shift, PgUp; Fn: Tasks Panel Calendar Contacts on Z to V, bootloader on B, launch keys.
+    // Row 5: Shift, bottom letter row, Shift, PgUp; Fn: Zoom+ on PgUp, Tasks Panel Calendar Contacts on Z to V, bootloader on B, launch keys.
     ("R5C1", K(k::LSHIFT), None),
     ("R5C2", K(k::Z), Some(Cc(c::AL_TASK_MANAGER))),
     ("R5C3", K(k::X), Some(Cc(c::AL_CONTROL_PANEL))),
@@ -101,7 +101,7 @@ const BINDINGS: &[(&str, Action, Option<Action>)] = &[
     ("R5C10", K(k::DOT), Some(Cc(c::AL_FILE_BROWSER))),
     ("R5C11", K(k::SLASH), Some(Cc(c::AC_HOME))),
     ("R5C12", K(k::RSHIFT), None),
-    ("R5C13", K(k::PAGE_UP), None),
+    ("R5C13", K(k::PAGE_UP), Some(Cc(c::AC_ZOOM_IN))),
     // Row 6: Ctrl Super Alt | Alt Fn Ctrl PgDn. No right Super.
     ("R6C1", K(k::LCTRL), None),
     ("R6C2", K(k::LGUI), None),
@@ -183,6 +183,7 @@ pub const fn legend(a: Action) -> &'static str {
             c::AC_REFRESH => "Reload",
             c::AC_SEARCH => "Search",
             c::AC_BOOKMARKS => "Marks",
+            c::AC_ZOOM_IN => "Zoom+",
             c::AL_TASK_MANAGER => "Tasks",
             c::AL_CONTROL_PANEL => "Panel",
             c::AL_CALENDAR => "Cal",
@@ -243,6 +244,8 @@ const fn key_legend(u: u8) -> &'static str {
         k::NUM_LOCK => "NumLk",
         k::APPLICATION => "Menu",
         k::HELP => "Help",
+        k::LANG1 => "Lang1",
+        k::LANG2 => "Lang2",
         k::LCTRL | k::RCTRL => "Ctrl",
         k::LSHIFT | k::RSHIFT => "Shift",
         k::LALT | k::RALT => "Alt",
