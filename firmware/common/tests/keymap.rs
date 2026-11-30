@@ -69,10 +69,11 @@ fn legends_also_match_the_layout_page_source() {
         "[2,'A','','Super']",
         "[5,'F','','Shift']",
         "[11,';',':','Super']",
-        "[2,'Q','','Stop']",
-        "[8,'U','','Back']",
-        "[13,']','}','Search']",
-        "[5,'V','','Contacts']",
+        "[2,'Q','','Rew']",
+        "[7,'N','','Back']",
+        "[10,'.','>','Search']",
+        "[13,']','}','Zoom+']",
+        "[5,'V','','Tasks']",
     ] {
         assert!(
             html.contains(needle),
@@ -143,10 +144,9 @@ fn exactly_one_fn_key_and_one_bootloader_key() {
 #[test]
 fn fn_layer_size_and_arrows() {
     let n = FN_LAYER.iter().filter(|a| a.is_some()).count();
-    // 12 media/system + 12 F13-F24 + Home/End/Ins + 4 arrows + Lock + Boot + NumLk + 4 launch keys
-    // + 5 modifiers (A S D F ;) + Help + 5 transport (Q W E R T) + 5 browser (U I [ ] ') + 4 apps (Z X C V)
-    // + Lang1 (Caps), Lang2 (`), Zoom+ (PgUp)
-    assert_eq!(n, 12 + 12 + 3 + 4 + 1 + 1 + 1 + 4 + 5 + 1 + 5 + 5 + 4 + 3);
+    // 12 media/system on the F row + 12 F13-F24 + 5 transport (Q to T) + Home/End/Ins + 2 zoom ([ ]) + 4 modifiers (A S D F)
+    // + ; Super + 4 arrows + Lock + 4 apps (Z to V) + Boot + 5 browser toolbar (N M , . /)
+    assert_eq!(n, 12 + 12 + 5 + 3 + 2 + 4 + 1 + 4 + 1 + 4 + 1 + 5);
     let arrows = [
         ("R4C7", key::LEFT),
         ("R4C8", key::DOWN),
@@ -155,6 +155,49 @@ fn fn_layer_size_and_arrows() {
     ];
     for (id, usage) in arrows {
         assert_eq!(FN_LAYER[key_index(id).unwrap()], Some(Action::Key(usage)));
+    }
+}
+
+#[test]
+fn fn_layer_groups_follow_the_layout() {
+    use steno_common::hid::consumer as c;
+    let at = |id: &str| FN_LAYER[key_index(id).unwrap()];
+    // Media and system stay on the F row, in clusters: Mute Vol- Vol+ | Prev Play Next | Br- Br+.
+    let media = [c::MUTE, c::VOLUME_DOWN, c::VOLUME_UP, c::PREV_TRACK, c::PLAY_PAUSE, c::NEXT_TRACK, c::BRIGHTNESS_DOWN, c::BRIGHTNESS_UP];
+    for (i, u) in media.into_iter().enumerate() {
+        assert_eq!(at(&format!("R1C{}", i + 2)), Some(Action::Consumer(u)), "F row key {}", i + 1);
+    }
+    // F13..F24 on the number row, in order.
+    for i in 0..12 {
+        assert_eq!(at(&format!("R2C{}", i + 2)), Some(Action::Key(key::F13 + i as u8)));
+    }
+    // Navigation: Home above Left, End above Right, arrows in Vim order on H J K L.
+    assert_eq!(at("R3C7"), Some(Action::Key(key::HOME)));
+    assert_eq!(at("R4C7"), Some(Action::Key(key::LEFT)));
+    assert_eq!(at("R3C10"), Some(Action::Key(key::END)));
+    assert_eq!(at("R4C10"), Some(Action::Key(key::RIGHT)));
+    // Browser toolbar directly under the arrows, in toolbar order (Back Forward Reload Search), Web under the slash.
+    assert_eq!(at("R5C7"), Some(Action::Consumer(c::AC_BACK)));
+    assert_eq!(at("R5C8"), Some(Action::Consumer(c::AC_FORWARD)));
+    assert_eq!(at("R5C9"), Some(Action::Consumer(c::AC_REFRESH)));
+    assert_eq!(at("R5C10"), Some(Action::Consumer(c::AC_SEARCH)));
+    assert_eq!(at("R5C11"), Some(Action::Consumer(c::AC_HOME)));
+    // Zoom out and in on the adjacent brackets, out first.
+    assert_eq!(at("R3C12"), Some(Action::Consumer(c::AC_ZOOM_OUT)));
+    assert_eq!(at("R3C13"), Some(Action::Consumer(c::AC_ZOOM_IN)));
+    // Transport on the left top row Q to T: Rewind Stop Fast-forward Eject Record.
+    let transport = [c::REWIND, c::STOP, c::FAST_FORWARD, c::EJECT, c::RECORD];
+    for (i, u) in transport.into_iter().enumerate() {
+        assert_eq!(at(&format!("R3C{}", i + 2)), Some(Action::Consumer(u)), "transport key {}", i + 1);
+    }
+    // Apps on the left bottom row Z to V.
+    assert_eq!(at("R5C2"), Some(Action::Consumer(c::AL_EMAIL)));
+    assert_eq!(at("R5C3"), Some(Action::Consumer(c::AL_FILE_BROWSER)));
+    assert_eq!(at("R5C4"), Some(Action::Consumer(c::AL_CALCULATOR)));
+    assert_eq!(at("R5C5"), Some(Action::Consumer(c::AL_TASK_MANAGER)));
+    // Left transparent on purpose so combinations still work under Fn.
+    for id in ["R1C1", "R2C1", "R3C1", "R4C1", "R4C6", "R3C8", "R3C9", "R4C12", "R5C13", "T1", "T2", "T3", "T4"] {
+        assert_eq!(at(id), None, "{id} should stay transparent");
     }
 }
 
@@ -227,8 +270,8 @@ fn fn_home_row_modifiers_are_plain_modifiers_not_dual_role() {
 
 #[test]
 fn any_modifier_combination_with_a_misc_key_under_fn() {
-    // Ctrl+Shift+Alt+Super (D F S A) held with the Fn layer's F13 (R2C2) and Back (U, R3C8, consumer).
-    let ids = ["R6C11", "R4C4", "R4C5", "R4C3", "R4C2", "R2C2", "R3C8"];
+    // Ctrl+Shift+Alt+Super (D F S A) held with the Fn layer's F13 (R2C2) and Back (N, R5C7, consumer).
+    let ids = ["R6C11", "R4C4", "R4C5", "R4C3", "R4C2", "R2C2", "R5C7"];
     let mut kb = Keyboard::new();
     for id in ids {
         kb.press(key_index(id).unwrap());

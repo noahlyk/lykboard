@@ -23,7 +23,7 @@
    "rot": 0,
    "base": "Caps",
    "shifted": "",
-   "fn": "Lang1",
+   "fn": "",
    "steno": ""
   },
   {
@@ -192,7 +192,7 @@
    "rot": 0,
    "base": "`",
    "shifted": "~",
-   "fn": "Lang2",
+   "fn": "",
    "steno": ""
   },
   {
@@ -374,7 +374,7 @@
    "rot": 0,
    "base": "Q",
    "shifted": "",
-   "fn": "Stop",
+   "fn": "Rew",
    "steno": "S"
   },
   {
@@ -387,7 +387,7 @@
    "rot": 0,
    "base": "W",
    "shifted": "",
-   "fn": "Rew",
+   "fn": "Stop",
    "steno": "T"
   },
   {
@@ -452,7 +452,7 @@
    "rot": 0,
    "base": "U",
    "shifted": "",
-   "fn": "Back",
+   "fn": "",
    "steno": "F"
   },
   {
@@ -465,7 +465,7 @@
    "rot": 0,
    "base": "I",
    "shifted": "",
-   "fn": "Fwd",
+   "fn": "",
    "steno": "P"
   },
   {
@@ -504,7 +504,7 @@
    "rot": 0,
    "base": "[",
    "shifted": "{",
-   "fn": "Reload",
+   "fn": "Zoom-",
    "steno": "D"
   },
   {
@@ -517,7 +517,7 @@
    "rot": 0,
    "base": "]",
    "shifted": "}",
-   "fn": "Search",
+   "fn": "Zoom+",
    "steno": ""
   },
   {
@@ -595,7 +595,7 @@
    "rot": 0,
    "base": "G",
    "shifted": "",
-   "fn": "Help",
+   "fn": "",
    "steno": "*"
   },
   {
@@ -673,7 +673,7 @@
    "rot": 0,
    "base": "'",
    "shifted": "\"",
-   "fn": "Marks",
+   "fn": "",
    "steno": "Z"
   },
   {
@@ -712,7 +712,7 @@
    "rot": 0,
    "base": "Z",
    "shifted": "",
-   "fn": "Tasks",
+   "fn": "Mail",
    "steno": ""
   },
   {
@@ -725,7 +725,7 @@
    "rot": 0,
    "base": "X",
    "shifted": "",
-   "fn": "Panel",
+   "fn": "Files",
    "steno": ""
   },
   {
@@ -738,7 +738,7 @@
    "rot": 0,
    "base": "C",
    "shifted": "",
-   "fn": "Cal",
+   "fn": "Calc",
    "steno": ""
   },
   {
@@ -751,7 +751,7 @@
    "rot": 0,
    "base": "V",
    "shifted": "",
-   "fn": "Contacts",
+   "fn": "Tasks",
    "steno": ""
   },
   {
@@ -777,7 +777,7 @@
    "rot": 0,
    "base": "N",
    "shifted": "",
-   "fn": "NumLk",
+   "fn": "Back",
    "steno": ""
   },
   {
@@ -790,7 +790,7 @@
    "rot": 0,
    "base": "M",
    "shifted": "",
-   "fn": "Calc",
+   "fn": "Fwd",
    "steno": ""
   },
   {
@@ -803,7 +803,7 @@
    "rot": 0,
    "base": ",",
    "shifted": "<",
-   "fn": "Mail",
+   "fn": "Reload",
    "steno": ""
   },
   {
@@ -816,7 +816,7 @@
    "rot": 0,
    "base": ".",
    "shifted": ">",
-   "fn": "Files",
+   "fn": "Search",
    "steno": ""
   },
   {
@@ -855,7 +855,7 @@
    "rot": 0,
    "base": "PgUp",
    "shifted": "",
-   "fn": "Zoom+",
+   "fn": "",
    "steno": ""
   },
   {
