@@ -125,3 +125,7 @@ python3 pcb/tools/relabel.py && TMPDIR=~/.cache/tmp make check
 CARGO_BUILD_JOBS=4 nice -n 10 cargo test
 CARGO_BUILD_JOBS=4 nice -n 10 cargo fw-clippy
 ```
+
+## Parts availability notes (2026-11-29)
+
+- **SN74LV4051ADR mux:** Mouser shows no stock and a 26-week factory lead time (expected 2026-12-31 at the earliest). Search snapshots show it in stock at LCSC (C128414, about 1.7k to 3.5k pieces, minimum 5) and at DigiKey (one regional page shows 6,071; another says backorder): check live stock, order 10 from LCSC first, DigiKey as the fallback. A pin-compatible fallback exists, the Nexperia 74HC4051D (LCSC C9386, in stock, minimum 5), but its on-resistance at 3.3 V is higher and different between listings (80 to 120 ohm): do not use it without re-checking the scan settle time in `firmware/common/src/timing.rs`.

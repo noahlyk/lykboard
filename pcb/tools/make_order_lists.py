@@ -25,7 +25,6 @@ OUT = os.path.join(ROOT, "docs", "order")
 # LCSC numbers that were out of stock / empty when last checked (docs/shopping-list.md); these go to the other-vendors list
 NOT_AT_LCSC = {
     "C5270022": ("STM32F723VET6", "Mouser 511-STM32F723VET6 (from the shopping list; search STM32F723VET6 at DigiKey too, part number there not verified)", 1),
-    "C128414": ("SN74LV4051ADR", "search SN74LV4051ADR at DigiKey or Mouser (0 stock at LCSC on 2026-11-28)", 2),
     "C3025063": ("USB4105-GF-A-060", "Mouser 640-USB4105-GF-A-060 (from the shopping list; 0 stock at LCSC on 2026-11-28)", 2),
     "C1017": ("ferrite 600R@100MHz 0805", "pick any 0805 ferrite bead about 600 ohm at 100 MHz, 500 mA or more: this LCSC number returned no product", 5),
 }
@@ -34,6 +33,8 @@ NOT_AT_LCSC = {
 def spares(qty, value, fp):
     if value.startswith(("STM32",)):
         return qty                                        # no spare: $17 part
+    if value.startswith("SN74"):
+        return qty                                        # no spare on the muxes
     if value.startswith("SC47"):
         return qty + 4                                    # 80 sensors for 76 keys (cheap: 4 spares)
     if fp.startswith(("SOIC", "SOT", "LQFP", "USB", "Crystal")) or "USB4105" in value or "AP2114" in value:
@@ -72,11 +73,10 @@ HDR = ["Part Number", "Quantity", "Description", "Link"]
 MPN_HDR = ["Manufacturer Part Number", "Quantity", "Customer Part Number", "Description", "Link"]
 MPN_ROWS = [
     ["STM32F723VET6", 1, "U300 MCU", "STM32F723VET6 MCU, LQFP-100", "%s"],
-    ["SN74LV4051ADR", 10, "U201-U210 mux", "8:1 analog mux, SOIC-16; 0 stock at LCSC on 2026-11-28", "%s"],
     ["USB4105-GF-A-060", 1, "J1 USB-C", "GCT USB-C receptacle; 0 stock at LCSC on 2026-11-28", "%s"],
 ]
-write("mouser.csv", MPN_HDR[:3], [r[:3] for r in MPN_ROWS])             # 3 columns only: nothing extra to map in the importer
-write("digikey.csv", MPN_HDR[:3], [r[:3] for r in MPN_ROWS])
+write("mouser.csv", MPN_HDR[:3], [r[:3] for r in MPN_ROWS])       # the mux is NOT here: Mouser shows no stock and a 26-week lead time (2026-11-29)             # 3 columns only: nothing extra to map in the importer
+write("digikey.csv", MPN_HDR[:3], [r[:3] for r in MPN_ROWS] + [["SN74LV4051ADR", 10, "U201-U210 mux"]])   # fallback if LCSC C128414 is out of stock
 write("maxgaming.csv", HDR, [
     ["Gateron Low Profile Magnetic Jade (30 gf)", 76, "76 keys, no spares; buy 10 to 20 first to measure (minimum 10)", "https://us.maxgaming.com/us/switches/jade-low-profile-switch"],
 ])
