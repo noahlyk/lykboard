@@ -19,7 +19,7 @@ def _name(label, text):
 # part group (model.py) -> path of nested sub-assemblies in the STEP tree
 TREE = {
     "case": ("Case",), "tape": ("Case",), "foot": ("Case", "Feet"),
-    "plate": ("Top plate",),
+    "plate": ("Top plate",), "guide": ("Top plate",),
     "pcb": ("PCB assembly",), "usb": ("PCB assembly",), "usb_tail": ("PCB assembly",),
     "part": ("PCB assembly", "Components (underside)"),
     "switch": ("Switches",),

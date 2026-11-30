@@ -84,12 +84,12 @@ write("st.csv", HDR, [
     ["STM32F723E-DISCO", 1, "USB High-Speed test board: run before ordering the PCB (docs/bringup.md)", "https://estore.st.com"],
 ])
 write("hardware.csv", ["Item", "Quantity", "Notes"], [
-    ["M2 female-female hex standoff, brass, 3.0 mm", 25, "22 needed + 3 spare"],
-    ["Spacer 1.30 mm, bore 2.2 mm (or M2 washers 0.3 mm to stack)", 22, "derived value, trim after measuring a sample (docs/bringup.md)"],
-    ["M2 x 5 button head screw (ISO 7380)", 25, "22 needed + 3 spare (top)"],
-    ["M2 x 3 countersunk screw (90 deg, flat head)", 25, "22 needed + 3 spare (bottom)"],
+    ["M2 female-female hex standoff, BLACK (black-anodised aluminium or black-oxide / black-zinc steel), 3.0 mm", 25, "22 needed + 3 spare; stealth black build"],
+    ["Spacer 1.30 mm, black, bore 2.2 mm (or black M2 washers 0.3 mm to stack)", 22, "derived value, trim after measuring a sample (docs/bringup.md)"],
+    ["M2 x 5 button head screw (ISO 7380), black oxide", 25, "22 needed + 3 spare (top)"],
+    ["M2 x 3 countersunk screw (90 deg, flat head), black oxide", 25, "22 needed + 3 spare (bottom)"],
     ["Adhesive pad feet, 1.0 mm high, about 10 mm diameter", 6, ""],
-    ["Double-sided film tape 0.15 mm, 1.4 mm wide", "about 0.7 m", "plate edge, cad/ASSEMBLY.md"],
+    ["Double-sided film tape 0.15 mm, 1.4 mm wide, black if you can find it", "about 0.7 m", "plate edge, cad/ASSEMBLY.md; modelled black in the CAD"],
     ["Matte black paint pen or acrylic paint (plate edge)", 1, "the routed FR4 edge of the black plate is raw tan: sand lightly, paint, docs/manufacturing.md section 3"],
 ])
 print("docs/order/: lcsc.csv (%d lines) + mouser, maxgaming, spkeyboards, st, hardware" % len(lcsc))

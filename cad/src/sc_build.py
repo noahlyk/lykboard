@@ -92,8 +92,11 @@ def main(lst, out):
         for i, c in enumerate(child_comps(cname)[1]):
             name(c, new + (" (rotated)" if i else ""), col)
     for cname, new, col in (("Screws (top)", "Screw top M2x5 button head", "screw"), ("Screws (bottom)", "Screw bottom M2x3 countersunk", "screw"),
-                            ("Top plate", "Top plate FR4 1.2 mm", "plate"), ("Feet", "Foot 1.0 mm", "foot")):
+                            ("Feet", "Foot 1.0 mm", "foot")):
         name(child_comps(cname)[1][0], new, col)
+    plate_kids = {c["name"]: c for c in child_comps("Top plate")[1]}
+    name(plate_kids["plate"], "Top plate FR4 1.2 mm", "plate")
+    name(plate_kids["guide"], "Plate glue guide line (white, underside)", "guide")
     case_kids = {c["name"]: c for c in child_comps("Case")[1]}
     name(case_kids["case"], "Case tray", "case")
     name(case_kids["tape"], "Tape", "tape")

@@ -142,6 +142,8 @@ CASE_FLOOR_T = 1.6                # floor: 8 layers at 0.2 / 4 perimeters; carri
 CASE_BOTTOM_EDGE_R = 1.0          # outer bottom edge rounding (the top edge stays sharp: flush with the plate)
 TAPE_T = 0.15                     # double-sided film tape between wall top and plate underside (edge fixing); wall top
                                   # sits TAPE_T below the plate.  0 = no tape.  UNVERIFIED product, thickness is the knob
+GUIDE_W = 0.2                     # glue guide line on the plate underside (silk): width and print thickness
+GUIDE_T = 0.03
 TAPE_INSET = 0.3                  # tape strip kept this far from both wall faces (no ooze at the flush edge)
 BOSS_HOLE = 2.4                   # M2 clearance hole through the case floor (printed)
 USB_RECEPTACLE = "GCT USB4105-GF-A-060 (on the PCB; LCSC C3025063)"   # matches the PCB footprint: the cutout check below compares it
@@ -192,13 +194,13 @@ OUT = os.path.join(HERE, "out")
 
 # the colours of the parts as ordered: green main PCB (JLC green mask), black plate (black mask), black case (stealth black build, decided 2026-11-29:
 # the owner wants an all-black look) and black caps, Gateron Jade switches (clear upper housing, mint-teal base, white
-# stem; the teal is sampled from the maker's photo), brass standoffs, steel screws, white spacers
+# stem; the teal is sampled from the maker's photo), black standoffs, screws and spacers (stealth hardware), a white glue guide line on the plate underside
 COLORS = {"pcb": (0.05, 0.38, 0.19), "plate": (0.035, 0.035, 0.04), "case": (0.07, 0.07, 0.075),
           "switch": (0.60, 0.86, 0.78), "switch_top": (0.80, 0.94, 0.90, 0.45), "stem": (0.93, 0.94, 0.96),
           "cap": (0.06, 0.06, 0.065),
-          "standoff": (0.80, 0.62, 0.25), "screw": (0.72, 0.72, 0.75), "part": (0.20, 0.19, 0.18),
-          "usb": (0.78, 0.78, 0.80), "foot": (0.06, 0.06, 0.06), "spacer": (0.90, 0.90, 0.86),
-          "tape": (0.85, 0.55, 0.12), "usb_tail": (0.80, 0.80, 0.78)}
+          "standoff": (0.05, 0.05, 0.055), "screw": (0.05, 0.05, 0.055), "part": (0.20, 0.19, 0.18),
+          "usb": (0.78, 0.78, 0.80), "foot": (0.06, 0.06, 0.06), "spacer": (0.06, 0.06, 0.065),
+          "tape": (0.04, 0.04, 0.045), "guide": (0.95, 0.95, 0.95), "usb_tail": (0.80, 0.80, 0.78)}
 
 
 def part_color(fp):
@@ -537,6 +539,7 @@ class Model:
         if TAPE_T > 0:
             self.tape = self.build_tape()
             self.add("tape", "tape", self.tape, "tape")
+        self.add("guide", "guide", self.build_guide(), "guide")
         self.case_left, self.case_right = self.split_case(self.case)
         if FOOT_H > 0:
             foot = Cylinder(FOOT_D / 2, FOOT_H, align=(Align.CENTER, Align.CENTER, Align.MAX))
@@ -702,6 +705,15 @@ class Model:
         b = _off(self.outer_face, -(CASE_WALL - TAPE_INSET), kind=Kind.ARC)
         t = extrude(a, amount=TAPE_T, dir=(0, 0, 1)) - extrude(b, amount=TAPE_T, dir=(0, 0, 1))
         return t.moved(Location((0, 0, L["wall_top"])))
+
+    def build_guide(self):
+        """the white line printed on the underside of the plate at the inner face of the case wall (plate.py writes it as
+        silk): a 0.2 mm wide, 0.03 mm thick ring, so it shows where the wall lands and where to aim the glue"""
+        L = self.L
+        a = _off(self.outer_face, -(CASE_WALL - GUIDE_W / 2), kind=Kind.ARC)
+        b = _off(self.outer_face, -(CASE_WALL + GUIDE_W / 2), kind=Kind.ARC)
+        g = extrude(a, amount=GUIDE_T, dir=(0, 0, 1)) - extrude(b, amount=GUIDE_T, dir=(0, 0, 1))
+        return g.moved(Location((0, 0, L["plate_bot"] - GUIDE_T)))
 
     def choose_split(self):
         """X of the lap joint plane: closest to the board centre where [s, s + lap] clears every post and the USB opening"""
