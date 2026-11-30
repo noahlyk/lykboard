@@ -20,3 +20,7 @@ notes-private/
 pcb/kicad/.history/
 # generated manufacturing pack (make fabpack): derived from cad/step and pcb/kicad, about 10 MB
 cad/fab/
+
+# SolidCraft lock and backup files next to the project
+cad/.~*.lock
+cad/*.sc.bak
