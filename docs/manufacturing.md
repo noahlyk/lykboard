@@ -44,6 +44,8 @@ Format acceptance (looked up):
 
 Check first: **the PCB-vendor routing tolerance (+-0.2 mm, +-0.1 mm high precision) is looser than the window spec**, and the switch body is 14.00 -0.05. A 14.00 window cut +-0.1 can be too tight or sloppy. See the plate options.
 
+**Plate edge look (not verified on a sample):** black solder mask covers only the two faces. The routed outer edge, which is flush with the case wall and the only board edge you see, cuts through the FR4 core and shows bare pale tan or cream. After the plate arrives: sand the edge lightly (400 to 800 grit), then two coats of matte black paint (paint pen or acrylic), optionally a matte clear coat. The 14 mm window edges are raw too but mostly hidden by the switch housings. Fallbacks if that is not enough: a case lip that hides the plate edge (CAD change), or a black-anodised metal plate.
+
 | Option | Material, thickness | Tolerance (looked up) | Finish | Format | Price / lead time | Trade-off |
 |---|---|---|---|---|---|---|
 | A. FR4 as a PCB order (JLCPCB, PCBWay) | FR4 1.2 mm, thickness +-10 % (JLCPCB) | outline/windows +-0.2 mm (+-0.1 high precision); NPTH +-0.05 (PCBWay); inner corner radius not found | black mask both sides, no copper | `plate-fr4-gerbers.zip` | not found | Cheapest and the designed route; cannot hold 14.00 +0.05/-0.02 without a test; mill radius may exceed R0.5 (not found) |
