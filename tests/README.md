@@ -5,7 +5,7 @@ Tests that need an optional tool (pcbnew, numpy, node, the CAD venv, kicad-cli, 
 
 | Command | What | Time |
 |---|---|---|
-| `make test` | 71 tests (4 of them skip unless `STENO_SLOW=1`): unit + consistency + CAD report + interference negative control | about 60 s |
+| `make test` | 81 tests (4 of them skip unless `STENO_SLOW=1`): unit + consistency + CAD report + interference negative control | about 60 s |
 | `make test-all` | the above plus `check_all.sh`, `make cad` (full rebuild and the 58-row geometry report: 49 PASS, 3 WARN, 6 INFO today), firmware `cargo test` (200 tests today) | many minutes |
 
 ## What is covered

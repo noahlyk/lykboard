@@ -4,8 +4,8 @@
     python3 tools/route_quality.py [--pcb kicad/steno.kicad_pcb] [--json]
 
 tracks and total length per outer layer, via count, how many segments run at 0 / 45 / 90 degrees (anything else is an
-odd angle), segments shorter than 0.1 mm (router leftovers), acute bends (two same-net segments meeting at less than
-90 degrees), and how much copper sits closer than a comfortable 0.2 mm (KiCad DRC at 0.2 mm clearance, outer layers).
+odd angle), stubs under 0.01 mm and exact duplicate segments (router leftovers), acute bends (two same-net segments meeting at less than
+90 degrees away from a pad or via), and how much copper sits closer than a comfortable 0.2 mm (KiCad DRC at 0.2 mm clearance, outer layers).
 The hard spec lives in `check_spec.py` and `pcb/fab_spec.json`; use this to compare two routings."""
 import argparse
 import collections
@@ -46,12 +46,19 @@ def report(pcb):
     length = collections.Counter()
     count = collections.Counter()
     angle = collections.Counter()
+    stubs = dup = 0
     short = 0
     ends = collections.defaultdict(list)
+    seen = set()
     vias = 0
+    anchors = set()                                  # pads and vias: where several segments meet legitimately
+    for f in b.GetFootprints():
+        for pad in f.Pads():
+            anchors.add((pad.GetPosition().x, pad.GetPosition().y))
     for t in b.GetTracks():
         if t.GetClass() == "PCB_VIA":
             vias += 1
+            anchors.add((t.GetPosition().x, t.GetPosition().y))
             continue
         if t.GetLayer() not in layers:
             continue
@@ -59,23 +66,29 @@ def report(pcb):
         name = layers[t.GetLayer()]
         length[name] += L
         count[name] += 1
-        if L < 0.1:
+        if L < 0.01:
+            stubs += 1
+        elif L < 0.05 and (t.GetStart().x, t.GetStart().y) not in anchors and (t.GetEnd().x, t.GetEnd().y) not in anchors:
             short += 1
+        a, c = (t.GetStart().x, t.GetStart().y), (t.GetEnd().x, t.GetEnd().y)
+        key = (t.GetNetCode(), t.GetLayer(), min(a, c), max(a, c))
+        dup += key in seen
+        seen.add(key)
         dx, dy = (t.GetEnd().x - t.GetStart().x) / M, (t.GetEnd().y - t.GetStart().y) / M
         a = abs(math.degrees(math.atan2(dy, dx))) % 90
         angle["45" if abs(a - 45) < 0.5 else "0/90" if a < 0.5 or a > 89.5 else "odd"] += 1
         for p, q in ((t.GetStart(), t.GetEnd()), (t.GetEnd(), t.GetStart())):
             ends[(t.GetNetCode(), t.GetLayer(), p.x, p.y)].append((q.x - p.x, q.y - p.y))
     acute = 0
-    for v in ends.values():
-        if len(v) == 2:
+    for k, v in ends.items():
+        if len(v) == 2 and (k[2], k[3]) not in anchors:
             (ax, ay), (bx, by) = v
             na, nb = math.hypot(ax, ay), math.hypot(bx, by)
             if na and nb and (ax * bx + ay * by) / (na * nb) > 1e-6:        # the angle between them is under 90 degrees
                 acute += 1
     return {"tracks": dict(count), "length_mm": {k: round(v, 1) for k, v in length.items()}, "vias": vias,
-            "angles": dict(angle), "segments_under_0.1mm": short, "acute_bends": acute,
-            "clearance_under_0.2mm": comfortable_count(pcb)}
+            "angles": dict(angle), "stubs_under_0.01mm": stubs, "duplicate_segments": dup, "jogs_under_0.05mm_off_pads": short,
+            "acute_bends_off_pads": acute, "clearance_under_0.2mm": comfortable_count(pcb)}
 
 
 def main():

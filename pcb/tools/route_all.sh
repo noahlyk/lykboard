@@ -4,7 +4,7 @@
 #   -> Rust router on the delicate local MCU nets first (crystal, reset, reference resistor, VCAP ...), locked
 #   -> route.py --resume --lock-existing (Freerouting for the bulk around them, ~3-5 min, then clean-up)
 #   -> router/route.sh (Rust maze router with rip-up + finalize: seconds)
-#   -> repair.py (clearance repair loop) -> planefix.py -> spec_fix.py (house spec nudges) -> check_spec.py + check_drc.py.
+#   -> repair.py (clearance repair loop) -> planefix.py -> spec_fix.py (house spec nudges) -> route_polish.py (odd angles, stubs, duplicates, vias out of pads) -> check_spec.py + check_drc.py.
 # Usage: pcb/tools/route_all.sh [WORKDIR]      (default ~/.cache/steno-route; the result is WORKDIR/final.kicad_pcb)
 # Build the Rust router once first:  (cd pcb/router && cargo build --release)
 set -eu
@@ -53,6 +53,8 @@ python3 tools/upsize_small_vias.py "$W/final.kicad_pcb" "$W/uv.kicad_pcb" > "$W/
 # house spec (pcb/fab_spec.json): widen narrow tracks, enlarge small vias, nudge copper that is a little too close (adds and removes nothing), refill
 cp "$W/final.kicad_pro" "$W/sf.kicad_pro" 2>/dev/null || true; cp "$W/final.kicad_dru" "$W/sf.kicad_dru" 2>/dev/null || true
 python3 tools/spec_fix.py --in "$W/final.kicad_pcb" --out "$W/sf.kicad_pcb" > "$W/spec_fix.log" 2>&1 && python3 tools/finalize.py --in "$W/sf.kicad_pcb" --out "$W/final.kicad_pcb" >> "$W/spec_fix.log" 2>&1
+cp "$W/final.kicad_dru" "$W/pol.kicad_dru" 2>/dev/null || true; cp "$W/final.kicad_pro" "$W/pol.kicad_pro" 2>/dev/null || true
+python3 tools/route_polish.py --in "$W/final.kicad_pcb" --out "$W/pol.kicad_pcb" > "$W/polish.log" 2>&1 && python3 tools/finalize.py --in "$W/pol.kicad_pcb" --out "$W/final.kicad_pcb" >> "$W/polish.log" 2>&1
 python3 tools/check_spec.py --pcb "$W/final.kicad_pcb" > "$W/spec.log" 2>&1 || true
 python3 tools/check_drc.py --pcb "$W/final.kicad_pcb" > "$W/drc.log" 2>&1 || true
 # Freerouting is not deterministic: when nets are still open, run its step again on the same pre-routed board (up to 3 attempts)
