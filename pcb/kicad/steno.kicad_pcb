@@ -259,6 +259,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -365,6 +387,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -461,6 +505,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -659,6 +725,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -755,6 +843,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -871,6 +981,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -967,6 +1099,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -1165,6 +1319,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -1261,6 +1437,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -1377,6 +1575,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -1483,6 +1703,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -1579,6 +1821,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -1859,6 +2123,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:Standoff_M2"
 		(layer "F.Cu")
@@ -2047,6 +2333,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -2143,6 +2451,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -2331,6 +2661,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -2693,6 +3045,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -2799,6 +3173,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -2895,6 +3291,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -3013,6 +3431,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -3119,6 +3559,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -3215,6 +3677,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -3413,6 +3897,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -3519,6 +4025,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -3615,6 +4143,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -3813,6 +4363,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -3909,6 +4481,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -4025,6 +4619,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -4123,6 +4739,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -4321,6 +4959,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -4427,6 +5087,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -4523,6 +5205,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -4721,6 +5425,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -4827,6 +5553,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -4923,6 +5671,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -5121,6 +5891,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -5217,6 +6009,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -5333,6 +6147,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -5429,6 +6265,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -5627,6 +6485,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -5723,6 +6603,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -5839,6 +6741,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -5935,6 +6859,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -6051,6 +6997,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -6157,6 +7125,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -6253,6 +7243,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -6451,6 +7463,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -6547,6 +7581,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -6827,6 +7883,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -6923,6 +8001,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -7121,6 +8221,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -7217,6 +8339,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -7417,6 +8561,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -7513,6 +8679,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -7629,6 +8817,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -7725,6 +8935,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -7841,6 +9073,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -7937,6 +9191,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -8053,6 +9329,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -8149,6 +9447,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -8265,6 +9585,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -8361,6 +9703,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -8477,6 +9841,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -8573,6 +9959,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -8771,6 +10179,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -8867,6 +10297,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -8983,6 +10435,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -9079,6 +10553,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -9195,6 +10691,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -9293,6 +10811,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -9491,6 +11031,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -9587,6 +11149,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -9703,6 +11287,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -9799,6 +11405,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -9915,6 +11543,28 @@
 				(xyz 0 0 0)
 			)
 		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
 	)
 	(footprint "steno_fp:SW_PLACEHOLDER_GateronLP_Magnetic"
 		(layer "F.Cu")
@@ -10011,6 +11661,28 @@
 		)
 		(embedded_fonts no)
 		(model "${KIPRJMOD}/3d/gateron-lp-jade.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/stem.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+		(model "${KIPRJMOD}/3d/cap.step"
 			(offset
 				(xyz 0 0 0)
 			)

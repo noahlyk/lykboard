@@ -1,6 +1,6 @@
 # steno-board: reproduce and check the whole design.  See docs/SETUP.md for the tools.
 PCB := pcb/kicad
-.PHONY: help layout pcb check fab plate print outline clean cad fabpack test test-all
+.PHONY: help layout pcb check fab plate print outline clean cad fabpack test test-all models3d showcase
 
 help:
 	@echo "make layout   regenerate pcb/layout.json from layout/layout.html (node)"
@@ -51,6 +51,17 @@ CAD_PY ?= $(HOME)/.cache/steno-cad-venv/bin/python
 cad:
 	nice -n 10 $(CAD_PY) cad/src/build.py
 	nice -n 10 $(CAD_PY) cad/src/check.py
+	nice -n 10 $(CAD_PY) cad/src/kicad_models.py
+
+# KiCad's 3D viewer models (coloured switch, stem, keycap, plate, case, hardware in pcb/kicad/3d/) from the assembly STEP: needs `make cad` first
+models3d:
+	nice -n 10 $(CAD_PY) cad/src/kicad_models.py
+	python3 pcb/tools/attach_3d_models.py
+
+# a copy of the board for looking at (keyboard as built: caps, plate, hardware; case off): open pcb/kicad/steno-showcase.kicad_pcb in KiCad.  Not for the fab.
+showcase: models3d
+	python3 pcb/tools/showcase.py
+	git checkout pcb/kicad/steno.kicad_pro 2>/dev/null || true
 
 # Ready-to-send manufacturing folder cad/fab/ (plate DXF/SVG, case STEP/STL, PCB Gerbers, MANIFEST).  Needs `make cad` outputs.  Never uploads anything; see docs/manufacturing.md.
 fabpack:

@@ -5,7 +5,9 @@
 #   -> route.py --resume --lock-existing (Freerouting for the bulk around them, ~3-5 min, then clean-up)
 #   -> router/route.sh (Rust maze router with rip-up + finalize: seconds)
 #   -> repair.py (clearance repair loop) -> planefix.py -> spec_fix.py (house spec nudges) -> route_polish.py (odd angles, stubs, duplicates, vias out of pads) -> check_spec.py + check_drc.py.
-# Usage: pcb/tools/route_all.sh [WORKDIR]      (default ~/.cache/steno-route; the result is WORKDIR/final.kicad_pcb)
+# Usage: [IN=unrouted.kicad_pcb] pcb/tools/route_all.sh [WORKDIR]      (default ~/.cache/steno-route; the result is WORKDIR/final.kicad_pcb)
+# IN: the UNROUTED board to start from (default pcb/kicad/steno.kicad_pcb, which is the routed board once committed: then generate an unrouted one first, e.g.
+#     mkdir -p ~/.cache/steno-gen && cp pcb/fab_spec.json ~/.cache/steno-gen/ && STENO_OUT=~/.cache/steno-gen/kicad python3 pcb/tools/generate.py && IN=~/.cache/steno-gen/kicad/steno.kicad_pcb pcb/tools/route_all.sh)
 # Build the Rust router once first:  (cd pcb/router && cargo build --release)
 set -eu
 cd "$(dirname "$0")/.."
@@ -14,7 +16,7 @@ export ROUTER_BIN=router/target/release/steno-router
 LOCAL=+3V3,MUX3_OUT,HSE_IN,HSE_OUT,NRST,USB_REXT,VCAP1,VCAP2,VDD12OTGHS,BOOT0,MUX4_OUT,MUX5_OUT,MUX6_OUT,MUX7_OUT,MUX8_OUT,MUX9_OUT,CC1,CC2
 ATTEMPT="${ATTEMPT:-1}"
 if [ -z "${SKIP_PRE:-}" ]; then
-nice -n 10 python3 -u tools/route.py --scripted-only --work "$W/fr" > "$W/stage.log" 2>&1
+nice -n 10 python3 -u tools/route.py --scripted-only ${IN:+--in "$IN"} --work "$W/fr" > "$W/stage.log" 2>&1
 cp "$W/fr/scripted.kicad_pcb" "$W/stage.kicad_pcb"; cp "$W/fr/scripted.kicad_pro" "$W/stage.kicad_pro"; cp kicad/steno.kicad_dru "$W/stage.kicad_dru"
 # four steps, in this order (each one only fits if the earlier ones went first): the ADC mux outputs (the staircase of stubs at the MCU south
 # pins), then reset (NRST needs its corridor before the crystal takes it: with the crystal first the router never closed it), then the +3V3 feed

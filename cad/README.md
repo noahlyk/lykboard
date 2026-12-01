@@ -33,6 +33,7 @@ make cad          # = build.py (about 45 s) then check.py (about 70 s); exit 1 o
 | Path | What |
 |---|---|
 | `src/model.py` | **parameters** (top of the file) and every part |
+| `src/kicad_models.py` | coloured per-part STEP models for KiCad's 3D viewer (`pcb/kicad/3d/`: switch, stem, keycap, standoff, plate, case, hardware), read from the assembly STEP (`make models3d`; `make showcase` also writes the viewing copy of the board) |
 | `src/extract.py` | reads outline, holes, switch footprints, USB-C, bottom-part courtyards and `plate-outline.json` |
 | `src/build.py` | one command: snapshot, extract, `kicad-cli pcb export step`, build, write STEP / STL / PNG / `params.json` |
 | `src/check.py` | geometry checks (below); report also in `out/check-report.txt` |

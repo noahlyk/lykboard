@@ -24,3 +24,7 @@ cad/fab/
 # SolidCraft lock and backup files next to the project
 cad/.~*.lock
 cad/*.sc.bak
+# generated copy of the board for the 3D viewer (make showcase): never for the fab
+pcb/kicad/steno-showcase.kicad_pcb
+pcb/kicad/steno-showcase.kicad_pro
+pcb/kicad/steno-showcase.kicad_prl
