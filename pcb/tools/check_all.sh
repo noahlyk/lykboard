@@ -24,5 +24,6 @@ step "No bottom parts through the top" python3 -I tools/check_tht_tops.py
 step "Standoffs"       python3 -I tools/check_standoffs.py
 step "Outline margin"  python3 -I tools/check_outline.py
 step "BOM vs board"    python3 -I tools/check_bom.py
+step "Silkscreen"      python3 -I tools/silk.py --check
 echo; [ $fail = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"
 exit $fail

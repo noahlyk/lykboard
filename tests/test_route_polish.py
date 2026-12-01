@@ -72,6 +72,33 @@ class Polish(unittest.TestCase):
         self.assertEqual(run_check(out)["violations"], [])
         self.assertEqual([x for x in segs(out) if x[0] == "A"], [x for x in segs(src) if x[0] == "A"])
 
+    STAIRS = [("A", "F.Cu", (10, 10), (14, 10), 0.2), ("A", "F.Cu", (14, 10), (14, 10.2), 0.2), ("A", "F.Cu", (14, 10.2), (18, 10.2), 0.2),
+              ("A", "F.Cu", (18, 10.2), (18, 10.4), 0.2), ("A", "F.Cu", (18, 10.4), (22, 10.4), 0.2)]
+
+    def test_a_staircase_of_nubs_becomes_one_bend(self):
+        out = self.run_polish(tracks=self.STAIRS)
+        a = [x for x in segs(out) if x[0] == "A" and abs(x[2] - x[4]) + abs(x[3] - x[5]) > 1e-3]
+        self.assertLessEqual(len(a), 2, a)
+        xs = {(round(x[2], 2), round(x[3], 2)) for x in a} | {(round(x[4], 2), round(x[5], 2)) for x in a}
+        self.assertIn((10.0, 10.0), xs)
+        self.assertIn((22.0, 10.4), xs)
+        for _, _, x1, y1, x2, y2 in a:
+            dx, dy = abs(x2 - x1), abs(y2 - y1)
+            self.assertTrue(dx < 1e-3 or dy < 1e-3 or abs(dx - dy) < 1e-3)
+        self.assertEqual(run_check(out)["violations"], [])
+
+    def test_blocked_one_bend_routes_are_not_used_and_nothing_gets_too_close(self):
+        # negative control: one blocker 0.1 mm off each of the two one-bend routes (the staircase itself is clear of both)
+        blockers = [("B", "F.Cu", (15.5, 9.7), (16.5, 9.7), 0.2), ("C", "F.Cu", (11.5, 10.7), (12.5, 10.7), 0.2)]
+        src, out = os.path.join(self.dir, "in.kicad_pcb"), os.path.join(self.dir, "out.kicad_pcb")
+        make_board(src, tracks=self.STAIRS + blockers)
+        polish(src, out)
+        self.assertEqual(run_check(src)["violations"], [], "the blockers themselves must be legal")
+        self.assertEqual(run_check(out)["violations"], [])
+        n = len([x for x in segs(out) if x[0] == "A" and abs(x[2] - x[4]) + abs(x[3] - x[5]) > 1e-3])
+        self.assertGreaterEqual(n, 3, "a 2-segment route would pass 0.1 mm from a blocker")         # a longer detour is fine, a 2-segment route is not
+        self.assertLessEqual(n, 5)
+
     def test_zero_length_stubs_and_duplicate_segments_are_removed(self):
         out = self.run_polish(tracks=[("A", "F.Cu", (10, 10), (20, 10), 0.2), ("A", "F.Cu", (10, 10), (20, 10), 0.2),
                                       ("A", "F.Cu", (20, 10), (20.001, 10), 0.2), ("A", "F.Cu", (20, 10), (20, 15), 0.2)])
@@ -95,7 +122,9 @@ class RealBoard(unittest.TestCase):
         self.assertEqual(q["stubs_under_0.01mm"], 0)
         self.assertEqual(q["duplicate_segments"], 0)
         self.assertLessEqual(q["acute_bends_off_pads"], 1)
-        self.assertLessEqual(q["jogs_under_0.05mm_off_pads"], 15, "tiny jogs left by the router (the polish collapses what it safely can)")
+        self.assertLessEqual(q["jogs_under_0.05mm_off_pads"], 14, "tiny jogs left by the router (the polish collapses what it safely can)")
+        self.assertLessEqual(sum(q["tracks"].values()), 2800, "segment count: every extra segment is a bend (was 3260 before the chain re-router)")
+        self.assertLessEqual(q["clearance_under_0.2mm"], 217, "spots closer than 0.2 mm (ratchet: it only goes down)")
 
 
 if __name__ == "__main__":

@@ -24,7 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import check_spec  # noqa: E402
 import spec_fix  # noqa: E402
-from spec_fix import CU, M, P, uid, v2  # noqa: E402
+from spec_fix import CU, M, P, cp, uid, v2  # noqa: E402
 
 TOL = 0.5          # degrees: within this of 0 / 45 / 90 counts as straight
 
@@ -64,7 +64,7 @@ class Polisher(spec_fix.Fixer):
         return all(self.inner.Contains(P(*p)) for p in pts)
 
     def clean(self, t):
-        return not self.conflicts(t)
+        return not self.conflicts(t) and not self.over_hole(t)
 
     # 1 ---------------------------------------------------------------------------------------------------------------
     def cleanup(self):
@@ -138,14 +138,14 @@ class Polisher(spec_fix.Fixer):
             (a, ea), (c, ec) = ms[1], me[1]
             if uid(a) == uid(c) or uid(a) in {uid(x) for x in dead} or uid(c) in {uid(x) for x in dead}:
                 continue
-            old_a = a.GetStart() if ea == "S" else a.GetEnd()
+            old_a = cp(a.GetStart() if ea == "S" else a.GetEnd())
             (a.SetStart if ea == "S" else a.SetEnd)(t.GetEnd())               # a now meets c at t's far end
             if self.clean(a):
                 dead.append(t)
                 n += 1
                 continue
             (a.SetStart if ea == "S" else a.SetEnd)(old_a)
-            old_c = c.GetStart() if ec == "S" else c.GetEnd()
+            old_c = cp(c.GetStart() if ec == "S" else c.GetEnd())
             (c.SetStart if ec == "S" else c.SetEnd)(t.GetStart())             # or c onto t's near end
             if self.clean(c):
                 dead.append(t)
@@ -203,7 +203,7 @@ class Polisher(spec_fix.Fixer):
 
     def via_clean(self, v, q):
         """no other-net copper within the house clearance of via v placed at q, on either outer layer"""
-        old = v.GetPosition()
+        old = cp(v.GetPosition())
         v.SetPosition(q)
         bad = False
         for layer in CU:
@@ -237,7 +237,7 @@ class Polisher(spec_fix.Fixer):
                     continue
                 a = new_track(self.b, t, p, c)
                 b = new_track(self.b, t, c, q)
-                if self.clean(a) and self.clean(b):
+                if self.clean(a) and self.clean(b) and not self.over_hole(a) and not self.over_hole(b):
                     t.SetEnd(P(*c))                    # t becomes the first leg, b the second
                     if self.clean(t):
                         self.b.Add(b)
@@ -245,6 +245,247 @@ class Polisher(spec_fix.Fixer):
                         n += 1
                         break
                     t.SetEnd(P(*q))
+        return n
+
+    def weld(self, reach=0.15):
+        """two free ends of one net on one layer that are not on the same point but overlap (closer than `reach`, so the copper
+        already joins them) are put on the same point: the run is then one chain and the next steps can straighten it"""
+        n = 0
+        ends = []
+        for t in tracks(self.b):
+            for e in ("S", "E"):
+                kind, mates = self.joint(t, e)
+                if kind == "free" and len(mates) == 1:
+                    ends.append((t, e, v2(t.GetStart() if e == "S" else t.GetEnd())))
+        done = set()
+        for i, (t, e, p) in enumerate(ends):
+            if (uid(t), e) in done:
+                continue
+            for u, f, q in ends[i + 1:]:
+                if uid(u) == uid(t) or (uid(u), f) in done or u.GetNetCode() != t.GetNetCode() or u.GetLayer() != t.GetLayer():
+                    continue
+                d = math.hypot(p[0] - q[0], p[1] - q[1])
+                if d < 1e-6 or d > reach:
+                    continue
+                old = cp(t.GetStart() if e == "S" else t.GetEnd())
+                (t.SetStart if e == "S" else t.SetEnd)(P(*q))
+                if self.clean(t) and not self.over_hole(t):
+                    n += 1
+                    done.add((uid(t), e)); done.add((uid(u), f))
+                    break
+                (t.SetStart if e == "S" else t.SetEnd)(old)
+        return n
+
+    def touching(self, pt, w, net, layer):
+        """ids of the pads / vias of `net` whose copper the end of a track of width w at pt overlaps"""
+        out = set()
+        for kind, o in self.idx.near(pcbnew.BOX2I(P(pt[0] - 1, pt[1] - 1), pcbnew.VECTOR2I(int(2 * M), int(2 * M))), 0.0):
+            if kind in ("pad", "via") and o.GetNetCode() == net:
+                sh = spec_fix.shape_of((kind, o), layer)
+                if sh is not None and sh.Collide(P(*pt), int(w / 2 * M) + 1000):
+                    out.add(uid(o))
+        return out
+
+    def drilled(self):
+        """every drilled pad hole (NPTH switch pegs, standoffs, through-hole pads): (x, y, radius, net)"""
+        if not hasattr(self, "_holes"):
+            self._holes = []
+            for f in self.b.GetFootprints():
+                for pad in f.Pads():
+                    d = pad.GetDrillSize()
+                    if d.x > 0:
+                        self._holes.append((pad.GetPosition().x / M, pad.GetPosition().y / M, max(d.x, d.y) / M / 2, pad.GetNetCode()))
+        return self._holes
+
+    def over_hole(self, x):
+        """True when track x passes closer to a pad hole than the hole clearance (the conflict index holds copper only)"""
+        a, b = v2(x.GetStart()), v2(x.GetEnd())
+        for hx, hy, r, net in self.drilled():
+            if net == x.GetNetCode() and net != 0:
+                continue
+            if spec_fix.seg_dist(a, b, (hx, hy), (hx, hy))[0] - x.GetWidth() / M / 2 - r < self.hole_clr + 0.02:
+                return True
+        return False
+
+    def over_own_via(self, x, anchors):
+        """True when track x runs over the drill of a via of its own net (KiCad's hole clearance applies to it too); vias at the
+        run's two end points are where it is meant to land"""
+        for kind, o in self.idx.near(x.GetBoundingBox(), 1.0):
+            if kind != "via" or o.GetNetCode() != x.GetNetCode():
+                continue
+            c = v2(o.GetPosition())
+            if any(math.hypot(c[0] - a[0], c[1] - a[1]) < 0.02 for a in anchors):
+                continue
+            d = spec_fix.seg_dist(v2(x.GetStart()), v2(x.GetEnd()), c, c)[0] - x.GetWidth() / M / 2 - o.GetDrillValue() / M / 2
+            if d < self.hole_clr + 0.02:
+                return True
+        return False
+
+    # 2b --------------------------------------------------------------------------------------------------------------
+    def chains(self):
+        """maximal runs of segments joined end to end by plain two-segment joints (no pad, via or T-junction between them):
+        [(segments in order, points A, v1 ... B, tips)], each segment in exactly one run"""
+        used, out = set(), []
+        for t in tracks(self.b):
+            if uid(t) in used or t.GetLength() == 0:
+                continue
+            used.add(uid(t))
+            chain, tips = [t], {}
+            for end in ("S", "E"):
+                cur, e, run = t, end, []
+                while True:
+                    kind, mates = self.joint(cur, e)
+                    if kind != "free" or len(mates) != 2:
+                        break
+                    o, oe = mates[1]
+                    if uid(o) in used or o.GetLength() == 0:
+                        break
+                    used.add(uid(o))
+                    run.append(o)
+                    cur, e = o, ("E" if oe == "S" else "S")
+                tips[end] = (cur, e)
+                chain = (run[::-1] + chain) if end == "S" else (chain + run)
+            first, fe = tips["S"]
+            pts = [v2(first.GetStart() if fe == "S" else first.GetEnd())]
+            for x in chain:
+                s_, e_ = v2(x.GetStart()), v2(x.GetEnd())
+                cur = pts[-1]
+                pts.append(e_ if math.hypot(cur[0] - s_[0], cur[1] - s_[1]) <= math.hypot(cur[0] - e_[0], cur[1] - e_[1]) else s_)
+            out.append((chain, pts, tips))
+        return out
+
+    @staticmethod
+    def octi_paths(a, b):
+        """the 0 / 45 / 90 degree routes from a to b with the fewest bends: [a, b] when they lie on such a line, else the two
+        one-bend routes (straight first / 45 first)"""
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        ax, ay = abs(dx), abs(dy)
+        sx, sy = (1 if dx >= 0 else -1), (1 if dy >= 0 else -1)
+        if ax < 1e-6 or ay < 1e-6 or abs(ax - ay) < 1e-4:
+            return [[a, b]]
+        if ax >= ay:
+            return [[a, (a[0] + sx * (ax - ay), a[1]), b], [a, (a[0] + sx * ay, a[1] + sy * ay), b]]
+        return [[a, (a[0], a[1] + sy * (ay - ax)), b], [a, (a[0] + sx * ax, a[1] + sy * ax), b]]
+
+    def pinned(self, chain, pts):
+        """indexes of the segments of the run that a track end, pad or via of the same net touches anywhere but at the run's two end
+        points (a T-junction on a segment, a pad it passes over): they stay exactly as they are, the rest of the run is re-chosen"""
+        ids = {uid(x) for x in chain}
+        net = chain[0].GetNetCode()
+        out = set()
+        for m, x in enumerate(chain):
+            w = x.GetWidth() / M / 2
+            a, b = v2(x.GetStart()), v2(x.GetEnd())
+            for kind, o in self.idx.near(x.GetBoundingBox(), 0.4):
+                if o.GetNetCode() != net or uid(o) in ids:
+                    continue
+                if kind == "pad":
+                    if not o.IsOnLayer(x.GetLayer()):
+                        continue
+                    c = v2(o.GetPosition())
+                    if any(math.hypot(c[0] - e[0], c[1] - e[1]) < 0.05 for e in (pts[0], pts[-1])):
+                        continue
+                    if o.GetEffectiveShape(x.GetLayer()).Collide(x.GetEffectiveShape(), 0):
+                        out.add(m)
+                    continue
+                if kind == "track":
+                    if o.GetLayer() != x.GetLayer():
+                        continue
+                    qs, r = [v2(o.GetStart()), v2(o.GetEnd())], o.GetWidth() / M / 2
+                else:
+                    qs, r = [v2(o.GetPosition())], o.GetWidth(x.GetLayer()) / M / 2
+                for q in qs:
+                    if any(math.hypot(q[0] - e[0], q[1] - e[1]) < 0.02 for e in (pts[0], pts[-1])):
+                        continue
+                    if spec_fix.seg_dist(a, b, q, q)[0] < w + r + 0.01:
+                        out.add(m)
+        return out
+
+    def rechain(self, window=14):
+        """every bend costs: in each run of segments between two fixed points (see chains) the vertices are re-chosen so that the run
+        has as few segments as possible: any stretch of vertices may be replaced by a straight 0 / 45 / 90 degree segment or by one
+        bend, if that is clean (0.2 mm roomy first, the house minimum only when roomy does not work), not longer than the stretch
+        it replaces by more than 3 percent (+0.05 mm), clear of every drilled hole and of the net's own vias.  The first end of a run
+        that only touches a pad / via may slide up to 0.3 mm along it so a run that is off a clean line by a hair becomes one
+        straight segment.  Kept only when the run gets fewer segments.  Gets rid of staircases and the sideways nubs a maze
+        router leaves."""
+        n = 0
+        for chain, pts, tips in self.chains():
+            k = len(chain)
+            if k < 3:
+                continue
+            pin = self.pinned(chain, pts)
+            t, net, layer = chain[0], chain[0].GetNetCode(), chain[0].GetLayer()
+            wmax = max(x.GetWidth() for x in chain)
+            wmm = wmax / M
+            seglen = [math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]) for i in range(k)]
+            starts = [pts[0]]
+            cur, e = tips["S"]
+            kind, mates = self.joint(cur, e)
+            if kind == "free" and len(mates) == 1 and not os.environ.get("RC_NOSLIDE"):                      # the run starts by touching, not inside, a pad / via
+                held = self.touching(pts[0], wmm, net, layer)
+                if held:
+                    # candidate slides: make pts[0] -> pts[j] exactly octilinear by moving pts[0] along x or y
+                    for j in range(1, min(k, window) + 1):
+                        X, Y = pts[0], pts[j]
+                        ddx, ddy = X[0] - Y[0], X[1] - Y[1]
+                        if abs(abs(ddx) - abs(ddy)) > 0.3 or min(abs(ddx), abs(ddy)) < 1e-6:
+                            continue
+                        for nx, ny in ((Y[0] + math.copysign(abs(ddy), ddx), X[1]), (X[0], Y[1] + math.copysign(abs(ddx), ddy))):
+                            if 1e-6 < math.hypot(nx - X[0], ny - X[1]) < 0.3 and (held & self.touching((nx, ny), wmm, net, layer)):
+                                starts.append((nx, ny))
+            best = None
+            for clr in (0.2,):                                # the analog nets' class needs 0.2 mm: only roomy routes are made
+                cache = {}
+
+                def feasible(poly):
+                    key = tuple(poly)
+                    if key not in cache:
+                        legs = [new_track(self.b, t, poly[i], poly[i + 1]) for i in range(len(poly) - 1)]
+                        for x in legs:
+                            x.SetWidth(wmax)
+                        cache[key] = self.inside(*poly) and all(
+                            not self.conflicts(x, clr) and not self.over_own_via(x, (pts[0], pts[-1])) and not self.over_hole(x) for x in legs)
+                    return cache[key]
+
+                for st in starts:
+                    # dp over vertex index: (segments, length, previous index, polyline)
+                    dp = {0: (0, 0.0, None, [st])}
+                    for i in range(0, k):
+                        if i not in dp:
+                            continue
+                        base = dp[i]
+                        P0 = st if i == 0 else pts[i]
+                        for j in range(i + 1, min(k, i + window) + 1):
+                            if pin & set(range(i, j)) and not (j == i + 1 and (i > 0 or st == pts[0])):
+                                continue                              # a touched segment is kept exactly as it is
+                            old = sum(seglen[i:j])
+                            polys = [[P0, pts[j]]] if j == i + 1 and (i > 0 or st == pts[0]) else self.octi_paths(P0, pts[j])
+                            for poly in polys:
+                                ln = sum(math.hypot(poly[m + 1][0] - poly[m][0], poly[m + 1][1] - poly[m][1]) for m in range(len(poly) - 1))
+                                if (j > i + 1 and ln > old * 1.03 + 0.05) or not feasible(poly):
+                                    continue
+                                cand = (base[0] + len(poly) - 1, base[1] + ln, i, base[3] + poly[1:])
+                                if j not in dp or cand[:2] < dp[j][:2]:
+                                    dp[j] = cand
+                                break
+                    if k in dp and dp[k][0] < k and (best is None or dp[k][:2] < best[:2]):
+                        best = dp[k]
+                if best:
+                    break
+            if not best:
+                continue
+            Q = best[3]
+            for i, x in enumerate(chain):                 # reuse the old segments: the first ones become the new legs, the rest zero length
+                x.SetWidth(wmax)
+                if i < len(Q) - 1:
+                    x.SetStart(P(*Q[i]))
+                    x.SetEnd(P(*Q[i + 1]))
+                    self.idx.add(("track", x), None, 0.0)
+                else:
+                    x.SetStart(P(*Q[-1]))
+                    x.SetEnd(P(*Q[-1]))
+            n += 1
         return n
 
     # 3 ---------------------------------------------------------------------------------------------------------------
@@ -289,10 +530,10 @@ class Polisher(spec_fix.Fixer):
                 if not self.inside(A, B):
                     continue
                 mid = new_track(self.b, t, A, B)
-                old_t_end, old_o = (t.GetStart() if end == "S" else t.GetEnd()), (o.GetStart() if e == "S" else o.GetEnd())
+                old_t_end, old_o = cp(t.GetStart() if end == "S" else t.GetEnd()), cp(o.GetStart() if e == "S" else o.GetEnd())
                 (t.SetStart if end == "S" else t.SetEnd)(P(*A))
                 (o.SetStart if e == "S" else o.SetEnd)(P(*B))
-                if self.clean(mid) and self.clean(t) and self.clean(o):
+                if self.clean(mid) and self.clean(t) and self.clean(o) and not self.over_hole(mid) and not self.over_hole(t) and not self.over_hole(o):
                     self.b.Add(mid)
                     self.idx.add(("track", mid), None, 0.0)
                     n += 1
@@ -312,7 +553,7 @@ def comfort(board, spec, want, rounds=4):
     return before, len(fx.violations())
 
 
-PHASES = ("viaout", "overlap", "cleanup", "cleanup", "collapse", "cleanup", "straighten", "cleanup", "blunt", "cleanup")
+PHASES = ("viaout", "overlap", "cleanup", "cleanup", "collapse", "cleanup", "weld", "rechain", "cleanup", "straighten", "cleanup", "blunt", "cleanup")
 
 
 def run_phase(phase, src, out, want):
@@ -327,6 +568,12 @@ def run_phase(phase, src, out, want):
         print("moved %d vias out of SMD pads" % Polisher(board, spec).vias_out_of_pads())
     elif phase == "collapse":
         print("collapsed %d tiny jogs" % Polisher(board, spec).collapse())
+    elif phase == "weld" and os.environ.get("RC_NOWELD"):
+        print("weld skipped")
+    elif phase == "weld":
+        print("welded %d overlapping ends" % Polisher(board, spec).weld())
+    elif phase == "rechain":
+        print("re-routed %d chains with fewer bends" % Polisher(board, spec).rechain())
     elif phase == "straighten":
         print("straightened %d odd-angle segments" % Polisher(board, spec).straighten())
     elif phase == "blunt":

@@ -1703,6 +1703,8 @@ for _n, _e in _j.load(open(os.path.join(os.path.dirname(OUT), "fab_spec.json")))
         _o.Append(_x, _y)
     board.Add(_z)
 
+import attach_3d_models  # noqa: E402            (3D models for the switch and standoff footprints)
+attach_3d_models.attach(board)
 board.Save(pcb_path)
 
 # Stackup (mask colour, surface finish) is patched as text: python pcbnew cannot edit the stackup list.
@@ -1730,7 +1732,10 @@ else:
     txt = txt.replace("(setup", "(setup\n\t\t" + stackup, 1)
 open(pcb_path, "w").write(txt)
 
-# Custom DRC rules: JLC silkscreen limits (text >= 0.8 mm high, 0.15 mm stroke) for every silk text.
+# Custom DRC rules: JLC silkscreen limits (pcb/fab_spec.json: text >= 1.0 mm high, 0.15 mm stroke) for every silk text.
+import json as _jj
+_SS = _jj.load(open(os.path.join(os.path.dirname(OUT), "fab_spec.json"))).get("silkscreen", {})
+_SILK_MIN_H, _SILK_MIN_T = _SS.get("fab_min_text_height", 1.0), _SS.get("fab_min_stroke", 0.15)
 with open(os.path.join(OUT, "steno.kicad_dru"), "w") as f:
     f.write('(version 1)\n'
             '(rule "silk text: JLC minimum"\n'
@@ -1739,7 +1744,7 @@ with open(os.path.join(OUT, "steno.kicad_dru"), "w") as f:
             '(rule "silk text: JLC minimum (top)"\n'
             '  (layer "F.SilkS") (condition "A.Type == \'Text\' || A.Type == \'Field\'")\n'
             '  (constraint text_height (min %.2fmm))\n  (constraint text_thickness (min %.2fmm)))\n'
-            % (0.8, SILK_T, 0.8, SILK_T))
+            % (_SILK_MIN_H, _SILK_MIN_T, _SILK_MIN_H, _SILK_MIN_T))
     # the documented exceptions of pcb/fab_spec.json (the LQFP-100 escape area keeps the fab's regular 0.127 mm); the last matching rule wins
     import json as _json
     for _n, _e in _json.load(open(os.path.join(os.path.dirname(OUT), "fab_spec.json"))).get("exceptions", {}).items():

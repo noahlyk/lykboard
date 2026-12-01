@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""Give the custom footprints a 3D model so KiCad's 3D viewer shows the whole board: the switch (built from Gateron's dimensioned datasheet drawing,
+no manufacturer STEP exists) and the M2 standoffs.  The standard parts already carry KiCad's own models (pcb/tools/fetch_3d_models.sh downloads them).
+
+    python3 pcb/tools/attach_3d_models.py [--in BOARD] [--out BOARD]      (default: edits pcb/kicad/steno.kicad_pcb in place)
+Also called by generate.py, so a regenerated board has them too."""
+import argparse, os, sys
+import pcbnew
+
+MODELS = {"SW_PLACEHOLDER_GateronLP_Magnetic": "${KIPRJMOD}/3d/gateron-lp-jade.step",
+          "Standoff_M2": "${KIPRJMOD}/3d/standoff-m2.step"}
+
+
+def attach(board):
+    n = 0
+    for f in board.GetFootprints():
+        path = MODELS.get(str(f.GetFPID().GetLibItemName()))
+        if path and not any(m.m_Filename == path for m in f.Models()):
+            m = pcbnew.FP_3DMODEL()
+            m.m_Filename = path
+            f.Add3DModel(m)
+            n += 1
+    return n
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "kicad", "steno.kicad_pcb")
+    ap.add_argument("--in", dest="src", default=root)
+    ap.add_argument("--out", default=None)
+    a = ap.parse_args()
+    b = pcbnew.LoadBoard(a.src)
+    n = attach(b)
+    b.Save(a.out or a.src)
+    print("attached %d models" % n)
+
+
+if __name__ == "__main__":
+    main()

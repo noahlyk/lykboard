@@ -32,6 +32,11 @@ def uid(o):
     return o.m_Uuid.AsString()
 
 
+def cp(v):
+    """a COPY of a point: pcbnew's GetStart()/GetEnd()/GetPosition() hand back a live reference, so a saved value would follow the move"""
+    return pcbnew.VECTOR2I(v.x, v.y)
+
+
 def v2(p):
     return (p.x / M, p.y / M)
 
@@ -161,7 +166,7 @@ class Fixer:
         else:
             c = v2(o.GetPosition())
             _, q1, q2 = seg_dist(a, b, c, c)
-        dx, dy = q1[0] - q2[0], q1[1] - q2[1]
+        dx, dy = q2[0] - q1[0], q2[1] - q1[1]          # seg_dist gives (distance, point on the item, point on the track): from the item to the track
         n = math.hypot(dx, dy)
         return (dx / n, dy / n) if n > 1e-9 else (0.0, 0.0)
 
@@ -205,8 +210,9 @@ class Fixer:
             for o, e in mates:
                 touched[uid(o)] = o
         for o in touched.values():
-            saved.append((o, o.GetStart(), o.GetEnd()))
+            saved.append((o, cp(o.GetStart()), cp(o.GetEnd())))
         before = {uid(o): len(self.conflicts(o)) for o in touched.values()}
+        before_gap = self.min_gap(t, self.conflicts(t))
         for mates in moves:
             for o, e in mates:
                 p = o.GetStart() if e == "S" else o.GetEnd()
@@ -215,14 +221,22 @@ class Fixer:
                     o.SetStart(np_)
                 else:
                     o.SetEnd(np_)
-        # the moved segment itself must be clean and nothing it touches may get worse
-        ok = not self.conflicts(t) and all(len(self.conflicts(o)) <= before[uid(o)] for o in touched.values())
+        # the moved segment must be clean or at least better (a pair of too-close tracks gets its half each, so the first mover is
+        # still short of the clearance), and nothing it touches may get worse
+        now = self.conflicts(t)
+        better = not now or (len(now) <= before[uid(t)] and self.min_gap(t, now) > before_gap + 1e-6)
+        ok = better and all(len(self.conflicts(o)) <= before[uid(o)] for o in touched.values())
         if not ok:
             for o, s, e in saved:
                 o.SetStart(s)
                 o.SetEnd(e)
             return False
         return True
+
+    def min_gap(self, t, items):
+        gaps = [self.gap(t, it) for it in items]
+        gaps = [g for g in gaps if g is not None]
+        return min(gaps) if gaps else float("inf")
 
     def fix_widths(self):
         n = 0

@@ -2,6 +2,14 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits and from re-running the checks on 2026-11-29; current status and open items are in `STATUS.md`. Nothing has been ordered or built. The commits after `78e64fe` (2026-11-28) are local only; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-12-01
+
+- Fewer bends: the polish pass now re-chooses every run of segments between fixed points (`route_polish.py` `rechain`) for the fewest segments (a shortest-path search over the run's own vertices, 0/45/90 only, roomy 0.2 mm clearance, clear of holes and own-net vias, T-junctions and pad crossings pinned); a `weld` step joins overlapping ends first. 3260 -> 2769 segments (-15 %), acute bends 1 -> 0 off-pad aside, 0 odd angles. Two latent bugs fixed on the way: pcbnew's `GetStart()/GetEnd()/GetPosition()` return live references (saved values followed the move, so "revert" did nothing; `spec_fix.cp()` copies), and `spec_fix.centre_dir` pushed two too-close tracks toward each other.
+- Pre-route order: mux outputs, then NRST on its own, then +3V3, then the crystal and the rest (with the crystal first the Rust router never closed NRST).
+- 3D models: `pcb/tools/fetch_3d_models.sh` downloads the ~15 KiCad library models the board uses (no 3 GB package); `attach_3d_models.py` gives the switch (from Gateron's datasheet drawing: no manufacturer STEP exists) and the standoffs a model, so KiCad's 3D viewer shows the whole board. The CAD swaps the box stand-ins of the underside parts for the real models in the assembly STEP.
+- Silkscreen: `pcb/tools/silk.py` (+ `tests/test_silk.py`, in `check_all.sh`). The fab says text under 1.0 mm high is unidentifiable; the board had 0.8 / 0.9 mm labels. All bottom labels are now 1.0 mm / 0.16 mm, placed on the nearest free spot (not on pads, holes, outlines, the edge or each other), every switch has its key name (R3C8 ...), every test pad its net name, top silk (under the plate) is off. 8 crowded MCU-cluster passives stay unlabelled (named in the assembly drawing). DRC silk rule raised to 1.0 mm (`pcb/fab_spec.json` "silkscreen").
+- Gerbers changed again: re-upload the PCB zip.
+
 ## 2026-11-30
 
 - PCB: the copper was re-routed to a stated spec. `pcb/fab_spec.json` holds the fab's minimum (0.09 mm track/space, source in the file) and the house spec used for this board (0.15 mm clearance and track width, via pad 0.5 mm, copper to hole 0.25 mm, edge 0.30 mm), with one documented exception: 0.127 mm inside the named rule area `mcu_escape` around the LQFP-100 (the pins are 0.2 mm apart). The old routing broke the house spec in 139 places (130 clearance); the new one has 0.

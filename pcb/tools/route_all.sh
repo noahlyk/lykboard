@@ -16,14 +16,16 @@ ATTEMPT="${ATTEMPT:-1}"
 if [ -z "${SKIP_PRE:-}" ]; then
 nice -n 10 python3 -u tools/route.py --scripted-only --work "$W/fr" > "$W/stage.log" 2>&1
 cp "$W/fr/scripted.kicad_pcb" "$W/stage.kicad_pcb"; cp "$W/fr/scripted.kicad_pro" "$W/stage.kicad_pro"; cp kicad/steno.kicad_dru "$W/stage.kicad_dru"
-# three steps, in this order (each one only fits if the earlier ones went first): the ADC mux outputs (the staircase of stubs at the MCU south
-# pins), then the +3V3 feed (corridor next to MCU pad 11), then the crystal / reset / reference nets.  The MCU pocket is the documented exception
+# four steps, in this order (each one only fits if the earlier ones went first): the ADC mux outputs (the staircase of stubs at the MCU south
+# pins), then reset (NRST needs its corridor before the crystal takes it: with the crystal first the router never closed it), then the +3V3 feed
+# (corridor next to MCU pad 11), then the crystal / reference nets.  The MCU pocket is the documented exception
 # area of pcb/fab_spec.json (0.127 allowed), so the first pass uses 0.15 here, not 0.18.
-cp "$W/stage.kicad_pro" "$W/pre0.kicad_pro"; cp "$W/stage.kicad_pro" "$W/pre1.kicad_pro"
+cp "$W/stage.kicad_pro" "$W/pre0.kicad_pro"; cp "$W/stage.kicad_pro" "$W/pre0b.kicad_pro"; cp "$W/stage.kicad_pro" "$W/pre1.kicad_pro"
 STEP_MUX=MUX3_OUT,MUX4_OUT,MUX5_OUT,MUX6_OUT,MUX7_OUT,MUX8_OUT,MUX9_OUT
-STEP_REST=HSE_IN,HSE_OUT,NRST,USB_REXT,VCAP1,VCAP2,VDD12OTGHS,BOOT0,CC1,CC2
+STEP_REST=HSE_IN,HSE_OUT,USB_REXT,VCAP1,VCAP2,VDD12OTGHS,BOOT0,CC1,CC2
 nice -n 10 router/route.sh "$W/stage.kicad_pcb" "$W/pre0.kicad_pcb" --nets "$STEP_MUX" --clr 0.15 > "$W/pre.log" 2>&1
-nice -n 10 router/route.sh "$W/pre0.kicad_pcb" "$W/pre1.kicad_pcb" --nets "+3V3" --clr 0.15 >> "$W/pre.log" 2>&1
+nice -n 10 router/route.sh "$W/pre0.kicad_pcb" "$W/pre0b.kicad_pcb" --nets "NRST" --clr 0.15 >> "$W/pre.log" 2>&1
+nice -n 10 router/route.sh "$W/pre0b.kicad_pcb" "$W/pre1.kicad_pcb" --nets "+3V3" --clr 0.15 >> "$W/pre.log" 2>&1
 nice -n 10 router/route.sh "$W/pre1.kicad_pcb" "$W/pre.kicad_pcb" --nets "$STEP_REST" --clr 0.15 >> "$W/pre.log" 2>&1
 cp "$W/stage.kicad_pro" "$W/pre.kicad_pro"
 fi
@@ -55,6 +57,8 @@ cp "$W/final.kicad_pro" "$W/sf.kicad_pro" 2>/dev/null || true; cp "$W/final.kica
 python3 tools/spec_fix.py --in "$W/final.kicad_pcb" --out "$W/sf.kicad_pcb" > "$W/spec_fix.log" 2>&1 && python3 tools/finalize.py --in "$W/sf.kicad_pcb" --out "$W/final.kicad_pcb" >> "$W/spec_fix.log" 2>&1
 cp "$W/final.kicad_dru" "$W/pol.kicad_dru" 2>/dev/null || true; cp "$W/final.kicad_pro" "$W/pol.kicad_pro" 2>/dev/null || true
 python3 tools/route_polish.py --in "$W/final.kicad_pcb" --out "$W/pol.kicad_pcb" > "$W/polish.log" 2>&1 && python3 tools/finalize.py --in "$W/pol.kicad_pcb" --out "$W/final.kicad_pcb" >> "$W/polish.log" 2>&1
+python3 tools/attach_3d_models.py --in "$W/final.kicad_pcb" > "$W/attach.log" 2>&1 || true      # 3D models for the switch / standoff footprints (KiCad 3D viewer, CAD)
+python3 tools/silk.py --pcb "$W/final.kicad_pcb" > "$W/silk.log" 2>&1 || true            # bottom silk: printable size, next to its part, key names (see pcb/fab_spec.json)
 python3 tools/check_spec.py --pcb "$W/final.kicad_pcb" > "$W/spec.log" 2>&1 || true
 python3 tools/check_drc.py --pcb "$W/final.kicad_pcb" > "$W/drc.log" 2>&1 || true
 # Freerouting is not deterministic: when nets are still open, run its step again on the same pre-routed board (up to 3 attempts)
