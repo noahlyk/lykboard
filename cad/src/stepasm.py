@@ -57,7 +57,7 @@ def write_assembly(model, path, name="steno-board"):
     for p in model.parts:
         # a part with `split` is written as its pieces, each with its own colour (the switch: clear top, teal base)
         pieces = [(p["name"] + " " + nm, shp, col) for nm, shp, col in zip(p["split_names"], p["split"], p["split_colors"])] \
-            if p.get("split") else [(p["name"], p["shape"], p["color"])]
+            if p.get("split") else [(p["name"], p.get("real", p["shape"]), p["color"])]
         for pname, pshape, pcolor in pieces:
             proto = st.AddShape(pshape.wrapped, False)
             _name(proto, pname)

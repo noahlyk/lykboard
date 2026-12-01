@@ -38,6 +38,7 @@ def snapshot():
     for f in SNAPSHOT_FILES:
         shutil.copy2(os.path.join(PCB_KICAD, f), KICAD)
     shutil.copytree(os.path.join(PCB_KICAD, "steno_fp.pretty"), os.path.join(KICAD, "steno_fp.pretty"))
+    shutil.copytree(os.path.join(PCB_KICAD, "3d"), os.path.join(KICAD, "3d"))                  # the switch / standoff models (${KIPRJMOD}/3d)
     shutil.copy2(os.path.join(ROOT, "pcb", "layout.json"), os.path.join(KICAD, "layout.json"))
     os.environ["STENO_KICAD_DIR"] = KICAD
     os.environ["STENO_LAYOUT_JSON"] = os.path.join(KICAD, "layout.json")
@@ -50,6 +51,13 @@ def extract():
     for key, f in (("pcb", "steno.kicad_pcb"), ("plate", "plate.kicad_pcb")):
         run(["kicad-cli", "pcb", "export", "step", "--board-only", "-f", "-o",
              os.path.join(OUT, "kicad-%s.step" % key), os.path.join(KICAD, f)])
+    # the whole board with KiCad's real 3D models (the CAD swaps them in for the box stand-ins of the underside parts)
+    lib = os.environ.get("KICAD10_3DMODEL_DIR") or os.path.expanduser("~/.local/share/steno-3dmodels")
+    if not os.path.isdir("/usr/share/kicad/3dmodels"):
+        run([os.path.join(ROOT, "pcb", "tools", "fetch_3d_models.sh"), lib])                  # no-op when already there
+        os.environ["KICAD10_3DMODEL_DIR"] = lib
+    run(["kicad-cli", "pcb", "export", "step", "--subst-models", "--no-dnp", "-f", "-o", os.path.join(OUT, "kicad-full.step"),
+         os.path.join(KICAD, "steno.kicad_pcb")])
     shutil.rmtree(KICAD, ignore_errors=True)         # snapshot served its purpose; board.json holds everything
 
 
@@ -119,6 +127,7 @@ def main():
     import render, stepasm
     from build123d import export_step, export_stl
     m = M.Model().build()
+    print("real 3D models: %d placed, %d rejected %s" % (m.real_used, len(m.real_rejected), m.real_rejected[:6]))
     print("model built (%.1f s)" % (time.time() - t0))
     for d in ("step", "stl", "renders"):
         os.makedirs(os.path.join(HERE, d), exist_ok=True)

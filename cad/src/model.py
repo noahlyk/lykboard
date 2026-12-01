@@ -128,6 +128,8 @@ PART_HEIGHT = {
     "TestPoint_Pad_D1.0mm": 0.1, "TestPoint_OnTrace": 0.1, "PadPair_P2.54mm": 0.1,
 }
 DNP_NOTE = "J2 (1x5 1.27 mm SWD header) is DNP: pads only; a fitted header would need about 4 mm under the PCB"
+REAL_SEAT = 0.08                  # KiCad exports the underside parts 0.08 mm below its board face (copper + mask); seat them on the face
+REAL_MATCH_MM = 2.5               # a real model belongs to the footprint whose position is within this of the model's centre
 COURTYARD_EXCESS = 0.25           # KiCad courtyard = part + pads + this keep-out margin (IPC nominal, UNVERIFIED per footprint);
                                   # the plan-view envelope of a bottom part is its courtyard shrunk by this
 BOTTOM_CLEARANCE_MIN = 0.5        # check: air between the tallest bottom-side part and the floor (STANDOFF_LOW_H - tallest)
@@ -238,7 +240,8 @@ class Model:
     def __init__(self, data_path=os.path.join(OUT, "board.json"), kicad_steps=None):
         self.data = json.load(open(data_path))
         self.kicad_steps = kicad_steps or {"pcb": os.path.join(OUT, "kicad-pcb.step"),
-                                           "plate": os.path.join(OUT, "kicad-plate.step")}
+                                           "plate": os.path.join(OUT, "kicad-plate.step"),
+                                           "full": os.path.join(OUT, "kicad-full.step")}
         b = self.data["board"]
         xs = [p[0] for p in b["outline"]]
         ys = [p[1] for p in b["outline"]]
@@ -327,6 +330,48 @@ class Model:
 
     def add(self, name, group, shape, color, locs=None, **kw):
         self.parts.append(dict(name=name, group=group, shape=shape, locs=locs, color=COLORS[color], **kw))
+
+    # ---------- real 3D models of the underside parts ----------
+    def real_models(self):
+        """KiCad's own export of the whole board (kicad-full.step) with the library's 3D models: the underside parts as
+        [label, centre (x, y) in CAD coords, solid in CAD coords].  The box stand-ins stay what the checks use; these replace
+        them in the assembly STEP.  Empty when the file is missing (a build without the 3D library)."""
+        path = self.kicad_steps.get("full")
+        if not path or not os.path.exists(path):
+            return []
+        out = []
+        for ch in import_step(path).children:
+            bb = ch.bounding_box()
+            if bb.max.Z > 1.0 or ch.label.endswith("_PCB"):          # the board itself and everything on the top side
+                continue
+            out.append([ch.label, (bb.center().X - self.kx0, bb.center().Y + self.ky1), ch])       # moved into the CAD frame only when matched (memory)
+        return out
+
+    def to_cad(self, shape):
+        """a model in KiCad's STEP frame -> the CAD frame (the board's bottom face: KiCad z 0 -> pcb_bot)"""
+        return shape.moved(Location((-self.kx0, self.ky1, self.L["pcb_bot"] + REAL_SEAT)))
+
+    @staticmethod
+    def real_fits(real, box, h):
+        """a real part model belongs to its stand-in when it lies inside the stand-in's plan outline (0.8 mm slack for pads and leads) and
+        hangs below the PCB face by about the stand-in's height (it starts at the face, +-0.3)"""
+        a, b = real.bounding_box(), box.bounding_box()
+        return (a.min.X >= b.min.X - 0.8 and a.max.X <= b.max.X + 0.8 and a.min.Y >= b.min.Y - 0.8 and a.max.Y <= b.max.Y + 0.8
+                and a.max.Z <= 0.3 and a.min.Z >= -h - 0.6)
+
+    def real_for(self, pool, X, Y, label=None):
+        """the model of the part at CAD (X, Y): the nearest unused one (or the one called `label`); None if there is none close"""
+        best = None
+        for r in pool:
+            if label is not None and not r[0].startswith(label):
+                continue
+            d = math.hypot(r[1][0] - X, r[1][1] - Y)
+            if best is None or d < best[0]:
+                best = (d, r)
+        if best is None or (label is None and best[0] > REAL_MATCH_MM):
+            return None
+        pool.remove(best[1])
+        return best[1]
 
     # ---------- boards ----------
     def board_solid(self, key, z0, thick):
@@ -459,6 +504,9 @@ class Model:
 
         # bottom-side parts (courtyard envelope x datasheet height), USB-C body from its fab outline
         protos = {}
+        real_pool = self.real_models()
+        self.real_used = 0
+        self.real_rejected = []
         for p in b["parts"]:
             if p["side"] != "B" or p["dnp"]:
                 continue
@@ -473,6 +521,10 @@ class Model:
                 shape = Box(X1 - X0, Y1 - Y0, h, align=(Align.MIN, Align.MIN, Align.MAX)).moved(
                     Location((X0, Y0, L["pcb_bot"])))
                 self.add("J1", "usb", shape, "usb", ref="J1", height=h)
+                r = self.real_for(real_pool, 0, 0, label="USB_C_Receptacle")
+                if r:
+                    self.parts[-1]["real"] = self.to_cad(r[2])
+                    self.real_used += 1
                 # THT leads that come out of the PCB top (into the 1.30 gap under the plate / switch cases)
                 tht = [q for q in p["holes"] if not q.get("npth")]
                 t_sig, t_sh = USB_TOP_TAILS.get(p["fp"], (USB_TOP_TAIL_UNKNOWN,) * 2 if tht else (0.0, 0.0))
@@ -494,6 +546,7 @@ class Model:
             # one prototype per (footprint, rotation), placed by translation: keeps the STEP small
             X, Y = self.xy(p["x"], p["y"])
             key = "%s@%g" % (p["fp"], round(p["rot"], 3))
+            r = self.real_for(real_pool, X, Y)
             if key not in protos:
                 assert len(p["courtyard"]) <= 1, p["ref"]
                 if p["courtyard"]:
@@ -502,7 +555,21 @@ class Model:
                     shape = Face(_poly_wire([(-0.6, -0.6), (0.6, -0.6), (0.6, 0.6), (-0.6, 0.6)]))
                 protos[key] = dict(name="part " + key, group="part", shape=extrude(shape, amount=h, dir=(0, 0, -1)),
                                    locs=[], refs=[], color=part_color(p["fp"]), height=h, fp=p["fp"])
+                if r:
+                    real = self.to_cad(r[2]).moved(Location((-X, -Y, -L["pcb_bot"])))      # in the prototype's own frame
+                    if self.real_fits(real, protos[key]["shape"], h):
+                        protos[key]["real"] = real
+                        protos[key]["real_label"] = r[0]
+                    else:
+                        self.real_rejected.append((p["ref"], r[0]))
+                        r = None
                 self.parts.append(protos[key])
+            elif r and "real_label" not in protos[key]:
+                r = None                                    # the first of this kind did not fit: all stay boxes
+            elif r:
+                assert protos[key].get("real_label") == r[0], (p["ref"], r[0], protos[key].get("real_label"))   # same footprint, same model
+            if r:
+                self.real_used += 1
             protos[key]["locs"].append(Location((X, Y, L["pcb_bot"])))
             protos[key]["refs"].append(p["ref"])
 
