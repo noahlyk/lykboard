@@ -19,13 +19,14 @@
 //! | 12                | 1     | slot count                                                    |
 //! | 13                | 1     | boot slot (the slot that was active when the page was saved)  |
 //! | 14                | 2     | reserved, 0                                                   |
-//! | 16 + s * SLOT_LEN | ...   | slot s: `NUM_KEYS` x `KEY_PARAMS_LEN`, `MAX_SOCD_PAIRS` x `SOCD_PAIR_LEN` |
+//! | 16 + s * SLOT_LEN | ...   | slot s: `NUM_KEYS` x `KEY_PARAMS_LEN`, `MAX_SOCD_PAIRS` x `SOCD_PAIR_LEN`, `EXTRAS_LEN` (WASD mode, depth binds) |
 //! | `PAGE_CRC_OFFSET` | 4     | CRC-32 of everything before it                                |
 //!
 //! Anything wrong (erased, other version, other key table or key count, CRC, a value that does not validate)
 //! rejects the whole page and the firmware boots into the typing defaults.
 
 use crate::crc::Crc32;
+use crate::extras::{EXTRAS_LEN, Extras};
 use crate::keytable::{NUM_KEYS, TABLE_HASH};
 use crate::rt::RtConfig;
 use crate::settings::{RT, TRAVEL_FULL};
@@ -39,10 +40,11 @@ pub const DEFAULT_BOOT_SLOT: usize = 1;
 
 pub const KEY_PARAMS_LEN: usize = 13;
 pub const SOCD_PAIR_LEN: usize = 6;
-pub const SLOT_LEN: usize = NUM_KEYS * KEY_PARAMS_LEN + MAX_SOCD_PAIRS * SOCD_PAIR_LEN;
+pub const SLOT_LEN: usize = NUM_KEYS * KEY_PARAMS_LEN + MAX_SOCD_PAIRS * SOCD_PAIR_LEN + EXTRAS_LEN;
 
 pub const PAGE_MAGIC: u32 = u32::from_le_bytes(*b"STPF");
-pub const PAGE_VERSION: u16 = 1;
+/// 2: every slot carries `Extras` (analog WASD, depth binds). Version 1 pages (never written on a real board) are refused.
+pub const PAGE_VERSION: u16 = 2;
 pub const HEADER_LEN: usize = 16;
 pub const PAGE_CRC_OFFSET: usize = HEADER_LEN + NUM_SLOTS * SLOT_LEN;
 pub const PAGE_LEN: usize = PAGE_CRC_OFFSET + 4;
@@ -77,6 +79,8 @@ pub enum ProfileError {
     BadPair,
     /// A SOCD pair is invalid, or a key is in two active pairs.
     BadSocd,
+    /// WASD keys or a depth bind do not validate (carries the reason).
+    BadExtras(&'static str),
 }
 
 /// Rapid trigger parameters of one key.
@@ -230,6 +234,8 @@ impl KeyParams {
 pub struct Profile {
     pub keys: [KeyParams; NUM_KEYS],
     pub socd: [SocdPair; MAX_SOCD_PAIRS],
+    /// Analog WASD and depth binds.
+    pub extras: Extras,
 }
 
 impl Profile {
@@ -243,6 +249,7 @@ impl Profile {
                 mode: SocdMode::Off,
                 hysteresis: 0,
             }; MAX_SOCD_PAIRS],
+            extras: Extras::new(),
         }
     }
 
@@ -305,6 +312,7 @@ impl Profile {
         for (i, k) in self.keys.iter().enumerate() {
             k.validate().map_err(|e| ProfileError::BadParams(i, e))?;
         }
+        self.extras.validate().map_err(ProfileError::BadExtras)?;
         if pairs_consistent(&self.socd) {
             Ok(())
         } else {
@@ -378,6 +386,7 @@ impl ProfileSet {
                 b[o + 4..o + 6].copy_from_slice(&p.hysteresis.to_le_bytes());
                 o += SOCD_PAIR_LEN;
             }
+            b[o..o + EXTRAS_LEN].copy_from_slice(&slot.extras.encode());
         }
         let mut crc = Crc32::new();
         crc.update(&b[..PAGE_CRC_OFFSET]);
@@ -438,6 +447,7 @@ impl ProfileSet {
                 }
                 o += SOCD_PAIR_LEN;
             }
+            slot.extras = Extras::decode(&b[o..]).ok_or(PageError::BadContent(s))?;
             slot.validate().map_err(|_| PageError::BadContent(s))?;
         }
         Ok(set)

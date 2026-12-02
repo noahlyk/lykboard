@@ -1,8 +1,8 @@
 # Live profiles and SOCD over HID
 
-Protocol version 3 of the vendor HID interface (USB interface 2, 64-byte reports, no report ID; the host tool
+Protocol version 4 of the vendor HID interface (USB interface 2, 64-byte reports, no report ID; the host tool
 `steno-calib` and keymux use the same channel). Version 2 added profiles and SOCD, version 3 the read-only measurement
-commands 0x50-0x52 (`benchmarking.md`). Written and tested on the host only (`common/tests/protocol_profiles.rs`,
+commands 0x50-0x52 (`benchmarking.md`), version 4 analog WASD, depth binds and the depth stream (0x48-0x4C, 0x60; the last section). Written and tested on the host only (`common/tests/protocol_profiles.rs`,
 `common/tests/service.rs`, `calib/src/profiles.rs`); **never run on hardware**.
 
 All integers are little endian. A request is one 64-byte report, byte 0 = command, unused bytes 0. The answer is one
@@ -64,6 +64,12 @@ All SOCD pairs off. These are starting points to tune on the bench, like everyth
 | 0x45 | SetSocd | `[1] slot, [2] pair, [3] key A, [4] key B, [5] mode, [6..7] hysteresis` | ack |
 | 0x46 | SaveProfile | `[1] slot` | ack (after the flash write; the board stalls up to about 2 s) |
 | 0x47 | LoadDefaults | `[1] slot` | ack |
+| 0x48 | GetExtras | `[1] slot` | `[2] slot, [3] WASD mode (0 digital, 1 analog), [4..7] W A S D key indices, [8..9] tap length in scans, [10] bind count (12)` |
+| 0x49 | SetExtras | `[1] slot, [2] mode, [3..6] W A S D keys, [7..8] tap length` | ack |
+| 0x4A | GetBind | `[1] slot, [2] index (0..11)` | `[2] slot, [3] index, [4] key, [5..6] depth, [7] usage, [8] flags` |
+| 0x4B | SetBind | `[1] slot, [2] index, [3] key, [4..5] depth, [6] usage, [7] flags` | ack |
+| 0x4C | ToggleWasd | none | ack, detail = the new mode of the active slot |
+| 0x60 | Stream | `[1..2] every` (0 = off) | ack, detail = every |
 
 An ack is `[cmd, 0, detail lo, detail hi, 0...]`.
 
@@ -100,6 +106,7 @@ An ack is `[cmd, 0, detail lo, detail hi, 0...]`.
 | 8 | BadParams | parameters of a key do not validate; detail = that key; nothing was applied |
 | 9 | BadPair | pair index 8 or higher |
 | 10 | BadSocd | invalid pair (same key twice, hysteresis above 1000), or a key already in another active pair |
+| 11 | BadExtras | the four WASD keys are not four different keys, tap length not 1..4000, or a bind that does not validate (key, depth 1..1000, keyboard usage) |
 
 (2 and 3 are calibration statuses.) Malformed input always gets one of these; the firmware never panics on it.
 
@@ -168,9 +175,58 @@ configuration changed restart from scratch (both keys on at once count as presse
 ## Flash and save
 
 The page lives in flash sector 7 (0x0806_0000, 128 KB, `common/src/flash_layout.rs`), taken from the end of the app
-region (320 KB left for the app, which is about 58 KB). Layout (`common/src/profile.rs`): magic `STPF`, version 1,
-key count, key table hash, slot count, boot slot, per slot 76 x KeyParams then 8 x pair (key A, key B, mode, 0,
-hysteresis), CRC-32. A page from another board revision (table hash), another version or key/slot count, a bad CRC, or
+region (320 KB left for the app, which is about 58 KB). Layout (`common/src/profile.rs`): magic `STPF`, version 2 (version 1 pages are refused: nothing was ever written on a real board),
+key count, key table hash, slot count, boot slot, per slot 76 x KeyParams, 8 x pair (key A, key B, mode, 0,
+hysteresis), then the 68-byte extras block (mode, 4 WASD keys, tap length, 12 x bind), CRC-32. A page from another board revision (table hash), another version or key/slot count, a bad CRC, or
 a value that does not validate is rejected whole and the defaults are used. The calibration page (sector 3) is not
 touched. Erasing a 128 KB sector stalls the CPU for up to about 2 s (single bank): the keyboard and USB are
 unresponsive for that long while `SaveProfile` runs. Nothing else writes this sector. The page is only 4,164 bytes, so moving it to a 16 KB sector would shorten the stall a great deal; that needs a flash-layout change and is an owner decision (`docs/STATUS.md` section 3).
+
+## Analog WASD, depth binds and the depth stream (protocol 4)
+
+Written and tested on the host (`common/tests/extras.rs`, `common/src/extras.rs`, `gamepad.rs`, `stream.rs`,
+`calib/src/profiles.rs`); the USB side builds (`cargo fw-build`) but **has not run on hardware**.
+
+### Analog WASD
+
+The board always shows three more things to the host: a **gamepad** (USB interface 4, 10-byte reports, X/Y = left stick)
+and the **depth stream** (interface 5, below); interfaces 0 to 3 are unchanged. Each slot has a WASD mode:
+
+- `digital` (default in every slot): W A S D are ordinary keys; the pad stays at zero.
+- `analog`: the four keys send **no keyboard usage**; the scaled depth of each (after the dead zones, 0..1000) becomes the
+  left stick: X = D - A, Y = S - W (up is negative, the usual pad convention). A diagonal is pulled back onto the unit
+  circle, so W + D at full depth is 0.71 / 0.71, not a corner. Opposite keys subtract, so SOCD has nothing to decide in
+  this mode (the SOCD pairs of the slot are not used for the stick).
+- Which four keys: `SetExtras` (default: the QWERTY W A S D). Any four different keys work, e.g. the arrows.
+- **Switching**: `Fn + G` (a latched Fn-layer action, it fires at key-down and types nothing), or `ToggleWasd` over HID,
+  flips the mode of the active slot in RAM; `profile save` keeps it. The change is applied between scans. Going analog
+  drops the key output at once; going digital keeps a key that is still held silent until it is released, so the switch
+  itself never types a stray press. Changing profile changes the mode with it (a stick held at the moment of the switch
+  returns to neutral). The board has no LEDs: `steno-calib wasd get <slot>` or the stream's `analog` flag shows the mode.
+
+### Depth binds
+
+A bind says "when `key` goes deeper than `depth` (scaled, 1..1000), tap `usage`". 12 per slot, any keyboard usage
+(letters, digits, named keys, modifiers). It fires on the way down, once per press; the key has to come back 3 % above
+the depth to re-arm. A tap lasts `tap length` scans (default 64 = 8 ms, 125 us per scan; a game polling at 125 Hz still
+sees it) followed by a gap of the same length, so two taps in a row are two presses. Taps are ORed into the keyboard
+report. Flag bit 0 = enabled, bit 1 = **mute key**: the key's own press sends nothing while that bind exists, so
+"5 E in one stroke" is five binds on E (20/40/60/80/100 %) with mute on. This is depth, not time: nothing changes
+meaning by how long a key is held, so it is not a dual-role key. Keep it to the gaming slot; the steno slot has none.
+
+### Depth stream (for a Linux host program)
+
+`Stream { every }` turns on a stream on its own input-only HID interface (usage page 0xFF01, interface 5): every
+`every`-th scan (1 = every scan, up to 8 kHz) becomes one 170-byte frame: frame number (u32; a gap is a skipped frame),
+key count, flags (bit 0 = analog WASD), active slot, then the calibrated depth of every key (u16, 0..1000, 76 of them)
+and a 10-byte bitmap of the keys the firmware reports as pressed. Off at power-up; a host that reads slowly skips frames
+(the board keeps the newest), it never delays a keyboard report. Full rate is 1.4 MB/s of a 60 MB/s bus. Layout:
+`common/src/stream.rs`. `steno-calib stream [--every N] [--seconds S] [--csv]` prints it.
+
+Typical split: leave the firmware's keyboard and gamepad as they are for games, and let a host program read the stream
+(hidraw, `usage page 0xFF01`) for anything cleverer: its own analog axes through uinput, logging, plots, bind tables
+that change without a flash write.
+
+Untested on hardware: the USB endpoint and FIFO budget of the two new interfaces on the OTG_HS core (5 IN endpoints
+used, the driver is set up for 9; FIFO RAM is 4 KB for all of them), the 8 kHz stream rate, and how each game reads the
+pad. The first bring-up checks are `steno-calib wasd toggle`, `steno-calib stream --seconds 2` and `evtest` on the pad.

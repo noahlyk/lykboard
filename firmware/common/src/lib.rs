@@ -36,8 +36,10 @@ pub mod clocks;
 pub mod crc;
 pub mod debug;
 pub mod engine;
+pub mod extras;
 pub mod filter;
 pub mod flash_layout;
+pub mod gamepad;
 pub mod hid;
 pub mod keymap;
 pub mod keytable;
@@ -48,6 +50,7 @@ pub mod scan;
 pub mod service;
 pub mod settings;
 pub mod socd;
+pub mod stream;
 pub mod timing;
 
 /// USB identity. 0x1209 is pid.codes; 0x0001-0x0002 are pid.codes test PIDs (fine on one's own desk, not for
@@ -64,4 +67,7 @@ pub mod usb_ids {
     pub const IF_CONSUMER: u8 = 1;
     pub const IF_VENDOR: u8 = 2;
     pub const IF_DFU_RUNTIME: u8 = 3;
+    /// Registered after the DFU runtime interface so the older numbers stay put.
+    pub const IF_GAMEPAD: u8 = 4;
+    pub const IF_STREAM: u8 = 5;
 }

@@ -1,0 +1,450 @@
+//! Per-profile extras: analog WASD and multi-depth binds.
+//!
+//! Analog WASD turns the four keys into a gamepad stick; a bind makes a key send extra taps as it goes deeper. Both live
+//! in the profile slot, are saved with it and are edited over the vendor channel.
+//!
+//! # Analog WASD
+//!
+//! `WasdMode::Digital` (the default): W A S D are ordinary keys. `WasdMode::Analog`: the four keys send no keyboard
+//! usage at all; the scaled depth of each drives the left stick of the gamepad interface (`gamepad::left_stick`).
+//! A profile carries its own mode, so "gaming" can be analog while "typing" stays digital, and the mode flips live
+//! (Fn + G, or the host tool) without a reflash. Which four keys are W A S D is part of the config (default: the
+//! QWERTY positions), so a game profile can use arrows or any other four keys.
+//!
+//! # Multi-depth binds
+//!
+//! A bind is "when key K goes deeper than D, tap usage U". It fires on the way down, once per press; the key must
+//! come back above `D - REARM_BAND` to fire again. A tap is held for `tap_hold` scans (default 64 = 8 ms: a game
+//! polling at 125 Hz still sees it) and followed by a gap of the same length so two taps in a row are two key
+//! presses, never one long one. The taps are ORed into the keyboard report, so the key itself keeps working; set
+//! `MUTE_KEY` on a bind to silence the key's own press while it exists ("five E in one stroke": five binds on E at
+//! 20/40/60/80/100 % with E muted). Taps of a muted key still fire from the same depth reading, rapid trigger only
+//! decides the key's own output.
+//!
+//! These are depth-triggered, not time-triggered (no tap-hold, no dual role): a key never changes meaning by how long
+//! it is held, only by how far it is pressed.
+
+use crate::hid::{NKRO_MAX_USAGE, key as hid_key};
+use crate::keytable::{NUM_KEYS, key_index};
+use crate::settings::TRAVEL_FULL;
+
+/// Binds per profile slot.
+pub const MAX_BINDS: usize = 12;
+/// A bind re-arms once the key has come back this far above its depth (thousandths of travel).
+pub const REARM_BAND: u16 = 30;
+/// Default tap length in scans (8 ms at 8 kHz).
+pub const DEFAULT_TAP_HOLD: u16 = 64;
+/// Longest tap length in scans (0.5 s).
+pub const MAX_TAP_HOLD: u16 = 4000;
+
+pub const BIND_LEN: usize = 5;
+/// Bytes one slot's extras take in the flash page.
+pub const EXTRAS_LEN: usize = 8 + MAX_BINDS * BIND_LEN;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum WasdMode {
+    #[default]
+    Digital = 0,
+    Analog = 1,
+}
+
+impl WasdMode {
+    pub const fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(Self::Digital),
+            1 => Some(Self::Analog),
+            _ => None,
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Digital => "digital",
+            Self::Analog => "analog",
+        }
+    }
+
+    pub fn from_name(s: &str) -> Option<Self> {
+        match s {
+            "digital" => Some(Self::Digital),
+            "analog" => Some(Self::Analog),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn toggled(self) -> Self {
+        match self {
+            Self::Digital => Self::Analog,
+            Self::Analog => Self::Digital,
+        }
+    }
+}
+
+/// Flag bits of a bind.
+pub mod bind_flag {
+    pub const ENABLED: u8 = 1 << 0;
+    /// While this bind exists the key's own press sends nothing.
+    pub const MUTE_KEY: u8 = 1 << 1;
+    pub const ALL: u8 = ENABLED | MUTE_KEY;
+}
+
+/// "Past `depth` on `key`, tap `usage`."
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DepthBind {
+    pub key: u8,
+    /// Scaled depth (thousandths of travel after the dead zones), 1..=`TRAVEL_FULL`.
+    pub depth: u16,
+    /// Keyboard page usage (letters, digits, ... or a modifier).
+    pub usage: u8,
+    pub flags: u8,
+}
+
+impl DepthBind {
+    pub const fn enabled(&self) -> bool {
+        self.flags & bind_flag::ENABLED != 0
+    }
+
+    pub const fn mutes_key(&self) -> bool {
+        self.enabled() && self.flags & bind_flag::MUTE_KEY != 0
+    }
+
+    pub const fn validate(&self) -> Result<(), &'static str> {
+        if self.flags & !bind_flag::ALL != 0 {
+            return Err("unknown bind flag");
+        }
+        if !self.enabled() {
+            return Ok(()); // a disabled slot keeps whatever is in it
+        }
+        if self.key as usize >= NUM_KEYS {
+            return Err("bind key out of range");
+        }
+        if self.depth == 0 || self.depth > TRAVEL_FULL {
+            return Err("bind depth must be 1..=1000");
+        }
+        if !(hid_key::is_modifier(self.usage)
+            || (self.usage >= hid_key::A && self.usage <= NKRO_MAX_USAGE))
+        {
+            return Err("bind usage is not a keyboard usage");
+        }
+        Ok(())
+    }
+
+    pub const fn encode(&self) -> [u8; BIND_LEN] {
+        let d = self.depth.to_le_bytes();
+        [self.key, d[0], d[1], self.usage, self.flags]
+    }
+
+    pub fn decode(b: &[u8]) -> Option<Self> {
+        let b = b.get(..BIND_LEN)?;
+        Some(Self {
+            key: b[0],
+            depth: u16::from_le_bytes([b[1], b[2]]),
+            usage: b[3],
+            flags: b[4],
+        })
+    }
+}
+
+/// W A S D key indices, in this order.
+pub type WasdKeys = [u8; 4];
+pub const W: usize = 0;
+pub const A: usize = 1;
+pub const S: usize = 2;
+pub const D: usize = 3;
+
+const fn qwerty(id: &str) -> u8 {
+    match key_index(id) {
+        Some(i) => i as u8,
+        None => panic!("layout has no such key"),
+    }
+}
+
+/// W A S D where the QWERTY layer has them.
+pub const DEFAULT_WASD_KEYS: WasdKeys = [
+    qwerty("R3C3"),
+    qwerty("R4C2"),
+    qwerty("R4C3"),
+    qwerty("R4C4"),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Extras {
+    pub mode: WasdMode,
+    pub wasd: WasdKeys,
+    pub tap_hold: u16,
+    pub binds: [DepthBind; MAX_BINDS],
+}
+
+impl Default for Extras {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Extras {
+    pub const fn new() -> Self {
+        Self {
+            mode: WasdMode::Digital,
+            wasd: DEFAULT_WASD_KEYS,
+            tap_hold: DEFAULT_TAP_HOLD,
+            binds: [DepthBind {
+                key: 0,
+                depth: 0,
+                usage: 0,
+                flags: 0,
+            }; MAX_BINDS],
+        }
+    }
+
+    /// The four keys must be real and different.
+    pub fn validate_wasd(wasd: &WasdKeys, tap_hold: u16) -> Result<(), &'static str> {
+        if wasd.iter().any(|&k| k as usize >= NUM_KEYS) {
+            return Err("WASD key out of range");
+        }
+        for i in 0..4 {
+            for j in i + 1..4 {
+                if wasd[i] == wasd[j] {
+                    return Err("WASD keys must be four different keys");
+                }
+            }
+        }
+        if tap_hold == 0 || tap_hold > MAX_TAP_HOLD {
+            return Err("tap length must be 1..=4000 scans");
+        }
+        Ok(())
+    }
+
+    pub fn validate(&self) -> Result<(), &'static str> {
+        Self::validate_wasd(&self.wasd, self.tap_hold)?;
+        for b in &self.binds {
+            b.validate()?;
+        }
+        Ok(())
+    }
+
+    pub fn encode(&self) -> [u8; EXTRAS_LEN] {
+        let mut b = [0u8; EXTRAS_LEN];
+        b[0] = self.mode as u8;
+        b[1..5].copy_from_slice(&self.wasd);
+        b[5..7].copy_from_slice(&self.tap_hold.to_le_bytes());
+        for (n, bind) in self.binds.iter().enumerate() {
+            let o = 8 + n * BIND_LEN;
+            b[o..o + BIND_LEN].copy_from_slice(&bind.encode());
+        }
+        b
+    }
+
+    /// Structural decode, then `validate`.
+    pub fn decode(b: &[u8]) -> Option<Self> {
+        let b = b.get(..EXTRAS_LEN)?;
+        if b[7] != 0 {
+            return None;
+        }
+        let mut e = Self::new();
+        e.mode = WasdMode::from_u8(b[0])?;
+        e.wasd.copy_from_slice(&b[1..5]);
+        e.tap_hold = u16::from_le_bytes([b[5], b[6]]);
+        for (n, bind) in e.binds.iter_mut().enumerate() {
+            *bind = DepthBind::decode(&b[8 + n * BIND_LEN..])?;
+        }
+        e.validate().ok()?;
+        Some(e)
+    }
+}
+
+/// Run state of one bind.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BindState {
+    /// Below the re-arm point since the last fire.
+    armed: bool,
+    pending: bool,
+    down_left: u16,
+    gap_left: u16,
+}
+
+impl BindState {
+    pub const fn new() -> Self {
+        Self {
+            armed: true,
+            pending: false,
+            down_left: 0,
+            gap_left: 0,
+        }
+    }
+
+    /// One scan: `depth` is the key's scaled depth. Returns whether the tap is down this scan.
+    pub const fn step(&mut self, threshold: u16, depth: u16, hold: u16) -> bool {
+        if depth >= threshold {
+            if self.armed {
+                self.armed = false;
+                self.pending = true;
+            }
+        } else if depth.saturating_add(REARM_BAND) <= threshold {
+            self.armed = true;
+        }
+        if self.down_left > 0 {
+            self.down_left -= 1;
+            if self.down_left == 0 {
+                self.gap_left = hold;
+            }
+        } else if self.gap_left > 0 {
+            self.gap_left -= 1;
+        } else if self.pending {
+            self.pending = false;
+            self.down_left = hold;
+        }
+        self.down_left > 0
+    }
+
+    pub const fn is_idle(&self) -> bool {
+        self.down_left == 0 && self.gap_left == 0 && !self.pending
+    }
+}
+
+const _: () = {
+    assert!(NUM_KEYS <= 255);
+    assert!(EXTRAS_LEN == 68);
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bind(key: u8, depth: u16, usage: u8, flags: u8) -> DepthBind {
+        DepthBind {
+            key,
+            depth,
+            usage,
+            flags,
+        }
+    }
+
+    #[test]
+    fn default_wasd_are_four_distinct_keys() {
+        assert!(Extras::new().validate().is_ok());
+        let w = DEFAULT_WASD_KEYS;
+        assert_eq!(
+            crate::keymap::BASE[w[W] as usize],
+            crate::keymap::Action::Key(hid_key::W)
+        );
+        assert_eq!(
+            crate::keymap::BASE[w[A] as usize],
+            crate::keymap::Action::Key(hid_key::A)
+        );
+        assert_eq!(
+            crate::keymap::BASE[w[S] as usize],
+            crate::keymap::Action::Key(hid_key::S)
+        );
+        assert_eq!(
+            crate::keymap::BASE[w[D] as usize],
+            crate::keymap::Action::Key(hid_key::D)
+        );
+    }
+
+    #[test]
+    fn encode_decode_round_trip() {
+        let mut e = Extras::new();
+        e.mode = WasdMode::Analog;
+        e.tap_hold = 100;
+        e.binds[0] = bind(7, 250, hid_key::E, bind_flag::ENABLED);
+        e.binds[3] = bind(7, 900, hid_key::E, bind_flag::ENABLED | bind_flag::MUTE_KEY);
+        assert_eq!(Extras::decode(&e.encode()), Some(e));
+    }
+
+    #[test]
+    fn decode_refuses_garbage() {
+        let mut b = Extras::new().encode();
+        b[0] = 2; // mode
+        assert_eq!(Extras::decode(&b), None);
+        let mut b = Extras::new().encode();
+        b[7] = 1; // reserved
+        assert_eq!(Extras::decode(&b), None);
+        let mut b = Extras::new().encode();
+        b[1] = b[2]; // two WASD keys the same
+        assert_eq!(Extras::decode(&b), None);
+        let mut e = Extras::new();
+        e.binds[0] = bind(200, 500, hid_key::E, bind_flag::ENABLED); // key out of range
+        assert_eq!(Extras::decode(&e.encode()), None);
+        assert_eq!(Extras::decode(&[0; 10]), None);
+    }
+
+    #[test]
+    fn bind_validation() {
+        assert!(bind(0, 500, hid_key::E, 1).validate().is_ok());
+        assert!(bind(0, 0, hid_key::E, 1).validate().is_err());
+        assert!(bind(0, 1001, hid_key::E, 1).validate().is_err());
+        assert!(bind(0, 500, 0x02, 1).validate().is_err());
+        assert!(bind(0, 500, hid_key::LSHIFT, 1).validate().is_ok());
+        assert!(bind(0, 500, hid_key::E, 0x80).validate().is_err());
+        assert!(
+            bind(0, 0, 0, 0).validate().is_ok(),
+            "a disabled slot is not checked"
+        );
+    }
+
+    fn run(thresh: u16, hold: u16, depths: &[u16]) -> Vec<bool> {
+        let mut s = BindState::new();
+        depths.iter().map(|&d| s.step(thresh, d, hold)).collect()
+    }
+
+    #[test]
+    fn one_tap_per_crossing() {
+        let mut d = vec![0u16; 3];
+        d.extend([600; 20]); // pressed through the bind and held there
+        let out = run(500, 4, &d);
+        assert_eq!(
+            out.iter().filter(|&&x| x).count(),
+            4,
+            "one tap of 4 scans, however long the key stays"
+        );
+        assert!(out[3] && out[6] && !out[7]);
+    }
+
+    #[test]
+    fn needs_rearm_band_to_fire_again() {
+        // wobble just under the threshold (inside the band) does not re-arm
+        let mut d = vec![600];
+        for _ in 0..10 {
+            d.extend([490, 600]);
+        }
+        let out = run(500, 2, &d);
+        assert_eq!(
+            out.iter().filter(|&&x| x).count(),
+            2,
+            "only the first crossing taps"
+        );
+        // a real release does
+        let mut d = vec![600; 6];
+        d.extend([0; 6]);
+        d.extend([600; 6]);
+        let out = run(500, 2, &d);
+        assert_eq!(out.iter().filter(|&&x| x).count(), 4);
+    }
+
+    #[test]
+    fn taps_are_separated_by_a_gap() {
+        // press, release, press again quickly: the second tap waits for the end of the first one's gap
+        let mut d = vec![600; 2];
+        d.extend([0; 2]);
+        d.extend([600; 20]);
+        let out = run(500, 4, &d);
+        let edges = out.windows(2).filter(|w| !w[0] && w[1]).count() + usize::from(out[0]);
+        assert_eq!(edges, 2, "two separate taps: {out:?}");
+        // never down for longer than `hold` in a row
+        let mut run_len = 0;
+        for &x in &out {
+            run_len = if x { run_len + 1 } else { 0 };
+            assert!(run_len <= 4);
+        }
+    }
+
+    #[test]
+    fn idle_when_untouched() {
+        let mut s = BindState::new();
+        assert!(s.is_idle());
+        assert!(!s.step(500, 100, 4));
+        assert!(s.is_idle());
+    }
+}

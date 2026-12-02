@@ -6,6 +6,8 @@
 
 use std::fmt::Write as _;
 
+use steno_common::extras::{DepthBind, MAX_BINDS, WasdMode, bind_flag};
+use steno_common::hid::key as hk;
 use steno_common::keymap::BASE;
 use steno_common::keymap::legend;
 use steno_common::keytable::{KEY_IDS, NUM_KEYS};
@@ -105,9 +107,43 @@ pub enum SocdCmd {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WasdCmd {
+    Get {
+        slot: u8,
+    },
+    /// Mode, and the W A S D keys / tap length when given.
+    Set {
+        slot: u8,
+        mode: WasdMode,
+        keys: Option<[u8; 4]>,
+        tap_scans: Option<u16>,
+    },
+    /// Flip the mode of the active slot.
+    Toggle,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BindCmd {
+    List {
+        slot: u8,
+    },
+    Set {
+        slot: u8,
+        index: u8,
+        bind: DepthBind,
+    },
+    Clear {
+        slot: u8,
+        index: u8,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cmd {
     Profile(ProfileCmd),
     Socd(SocdCmd),
+    Wasd(WasdCmd),
+    Bind(BindCmd),
 }
 
 pub const USAGE: &str = "\
@@ -122,7 +158,16 @@ profile / socd commands (travel values are thousandths of the calibrated travel,
   profile defaults <slot>           reset a slot to its named default (RAM only)
   socd get <slot>                   the SOCD pairs of a slot
   socd set <slot> <pair> <keyA> <keyB> <off|neutral|last|first|depth> [--hysteresis N]
-slots: 0-3 or gaming, typing, steno, spare; pairs: 0-7; keys: ids such as R3C4 or indices";
+  wasd get <slot>                   analog WASD mode, the four keys and the tap length of a slot
+  wasd set <slot> <digital|analog> [--keys W,A,S,D as four key ids] [--tap-scans N]
+  wasd toggle                       flip the mode of the active slot (what Fn+G does)
+  bind list <slot>                  the depth binds of a slot
+  bind set <slot> <0-11> <key> <depth 1-1000> <usage> [--mute on|off]
+                                    when <key> goes past <depth>, tap <usage> (a-z, 0-9, space, enter, esc, tab,
+                                    shift, ctrl, alt, super); --mute on silences the key's own press
+  bind clear <slot> <0-11>
+slots: 0-3 or gaming, typing, steno, spare; pairs: 0-7; keys: ids such as R3C4 or indices
+(profile edits are RAM only until `profile save`; wasd and bind edits are part of the slot and saved with it)";
 
 fn parse_slot(s: &str) -> Result<u8, String> {
     if let Some(i) = SLOT_NAMES.iter().position(|n| *n == s) {
@@ -282,8 +327,110 @@ pub fn parse(group: &str, args: &[String]) -> Result<Cmd, String> {
                 },
             }))
         }
+        ("wasd", ["get", s]) => no_flags("wasd get").and_then(|()| {
+            Ok(Cmd::Wasd(WasdCmd::Get {
+                slot: parse_slot(s)?,
+            }))
+        }),
+        ("wasd", ["toggle"]) => no_flags("wasd toggle").map(|()| Cmd::Wasd(WasdCmd::Toggle)),
+        ("wasd", ["set", s, mode]) => {
+            let (mut keys, mut tap_scans) = (None, None);
+            for (f, v) in flags {
+                match f {
+                    "--keys" => {
+                        let l: Vec<&str> = v.split(',').collect();
+                        if l.len() != 4 {
+                            return Err("--keys: give four keys, W,A,S,D order".into());
+                        }
+                        let mut k = [0u8; 4];
+                        for (d, s) in k.iter_mut().zip(l) {
+                            *d = parse_key(s)? as u8;
+                        }
+                        keys = Some(k);
+                    }
+                    "--tap-scans" => {
+                        tap_scans =
+                            Some(v.parse::<u16>().map_err(|_| format!("{f}: not a number"))?);
+                    }
+                    _ => return Err(format!("wasd set: unknown option {f}")),
+                }
+            }
+            Ok(Cmd::Wasd(WasdCmd::Set {
+                slot: parse_slot(s)?,
+                mode: WasdMode::from_name(mode)
+                    .ok_or_else(|| format!("bad mode {mode:?} (digital or analog)"))?,
+                keys,
+                tap_scans,
+            }))
+        }
+        ("bind", ["list", s]) => no_flags("bind list").and_then(|()| {
+            Ok(Cmd::Bind(BindCmd::List {
+                slot: parse_slot(s)?,
+            }))
+        }),
+        ("bind", ["clear", s, i]) => no_flags("bind clear").and_then(|()| {
+            Ok(Cmd::Bind(BindCmd::Clear {
+                slot: parse_slot(s)?,
+                index: parse_bind_index(i)?,
+            }))
+        }),
+        ("bind", ["set", s, i, key, depth, usage]) => {
+            let mut mute = false;
+            for (f, v) in flags {
+                match f {
+                    "--mute" => mute = parse_bool(f, v)?,
+                    _ => return Err(format!("bind set: unknown option {f}")),
+                }
+            }
+            let depth = depth
+                .parse::<u16>()
+                .ok()
+                .filter(|d| (1..=1000).contains(d))
+                .ok_or_else(|| format!("bad depth {depth:?} (1-1000)"))?;
+            Ok(Cmd::Bind(BindCmd::Set {
+                slot: parse_slot(s)?,
+                index: parse_bind_index(i)?,
+                bind: DepthBind {
+                    key: parse_key(key)? as u8,
+                    depth,
+                    usage: parse_usage(usage)?,
+                    flags: bind_flag::ENABLED | if mute { bind_flag::MUTE_KEY } else { 0 },
+                },
+            }))
+        }
         _ => Err(format!("unknown {group} command: {}", words.join(" "))),
     }
+}
+
+fn parse_bind_index(s: &str) -> Result<u8, String> {
+    s.parse::<u8>()
+        .ok()
+        .filter(|i| (*i as usize) < MAX_BINDS)
+        .ok_or_else(|| format!("bad bind index {s:?} (0-{})", MAX_BINDS - 1))
+}
+
+/// A keyboard usage by name: a letter, a digit, or one of a few named keys.
+fn parse_usage(s: &str) -> Result<u8, String> {
+    let l = s.to_ascii_lowercase();
+    let b = l.as_bytes();
+    Ok(match l.as_str() {
+        _ if b.len() == 1 && b[0].is_ascii_lowercase() => hk::A + (b[0] - b'a'),
+        _ if b.len() == 1 && (b'1'..=b'9').contains(&b[0]) => hk::N1 + (b[0] - b'1'),
+        "0" => hk::N0,
+        "space" => hk::SPACE,
+        "enter" => hk::ENTER,
+        "esc" => hk::ESC,
+        "tab" => hk::TAB,
+        "shift" => hk::LSHIFT,
+        "ctrl" => hk::LCTRL,
+        "alt" => hk::LALT,
+        "super" => hk::LGUI,
+        _ => {
+            return Err(format!(
+                "unknown usage {s:?} (a-z, 0-9, space, enter, esc, tab, shift, ctrl, alt, super)"
+            ));
+        }
+    })
 }
 
 // ---- running -------------------------------------------------------------------------------------------------
@@ -621,6 +768,180 @@ pub fn run(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> {
                 )
             })
         }
+        Cmd::Wasd(_) | Cmd::Bind(_) => run_extras(link, cmd, json),
+    }
+}
+
+fn read_extras(link: &dyn Link, slot: u8) -> Result<(WasdMode, [u8; 4], u16), String> {
+    match link.call(Request::GetExtras { slot })? {
+        Response::Extras {
+            mode,
+            wasd,
+            tap_hold,
+            ..
+        } => Ok((mode, wasd, tap_hold)),
+        Response::Ack { status, .. } => Err(format!("board refused: {status:?}")),
+        other => Err(format!("unexpected answer {other:?}")),
+    }
+}
+
+fn read_bind(link: &dyn Link, slot: u8, index: u8) -> Result<DepthBind, String> {
+    match link.call(Request::GetBind { slot, index })? {
+        Response::Bind { bind, .. } => Ok(bind),
+        Response::Ack { status, .. } => Err(format!("board refused: {status:?}")),
+        other => Err(format!("unexpected answer {other:?}")),
+    }
+}
+
+fn usage_name(u: u8) -> String {
+    steno_common::keymap::legend(steno_common::keymap::Action::Key(u)).to_owned()
+}
+
+fn bind_text(i: usize, b: DepthBind) -> String {
+    if !b.enabled() {
+        return format!("bind {i}: empty");
+    }
+    format!(
+        "bind {i}: {} past {} taps {}{}",
+        key_label(b.key as usize),
+        b.depth,
+        usage_name(b.usage),
+        if b.mutes_key() {
+            " (key itself muted)"
+        } else {
+            ""
+        }
+    )
+}
+
+fn run_extras(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> {
+    match cmd {
+        Cmd::Wasd(WasdCmd::Get { slot }) => {
+            let (mode, k, tap) = read_extras(link, *slot)?;
+            let names: Vec<String> = k.iter().map(|&i| KEY_IDS[i as usize].to_owned()).collect();
+            Ok(if json {
+                format!(
+                    "{{\"ok\":true,\"slot\":{slot},\"mode\":\"{}\",\"keys\":[{}],\"tap_scans\":{tap}}}\n",
+                    mode.name(),
+                    names
+                        .iter()
+                        .map(|n| json_str(n))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                )
+            } else {
+                format!(
+                    "slot {slot} ({}): WASD {} on {}, taps last {tap} scans\n",
+                    slot_name(*slot),
+                    mode.name(),
+                    names.join(" ")
+                )
+            })
+        }
+        Cmd::Wasd(WasdCmd::Set {
+            slot,
+            mode,
+            keys,
+            tap_scans,
+        }) => {
+            let (_, k, tap) = read_extras(link, *slot)?;
+            ack(
+                link,
+                Request::SetExtras {
+                    slot: *slot,
+                    mode: *mode,
+                    wasd: keys.unwrap_or(k),
+                    tap_hold: tap_scans.unwrap_or(tap),
+                },
+            )?;
+            Ok(if json {
+                format!(
+                    "{{\"ok\":true,\"slot\":{slot},\"mode\":\"{}\"}}\n",
+                    mode.name()
+                )
+            } else {
+                format!(
+                    "slot {slot} WASD {} (RAM only; `profile save` keeps it)\n",
+                    mode.name()
+                )
+            })
+        }
+        Cmd::Wasd(WasdCmd::Toggle) => {
+            let d = ack(link, Request::ToggleWasd)?;
+            let mode = WasdMode::from_u8(d as u8).unwrap_or_default();
+            Ok(if json {
+                format!("{{\"ok\":true,\"mode\":\"{}\"}}\n", mode.name())
+            } else {
+                format!("WASD is now {}\n", mode.name())
+            })
+        }
+        Cmd::Bind(BindCmd::List { slot }) => {
+            let binds: Vec<DepthBind> = (0..MAX_BINDS as u8)
+                .map(|i| read_bind(link, *slot, i))
+                .collect::<Result<_, _>>()?;
+            Ok(if json {
+                let l: Vec<String> = binds
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, b)| b.enabled())
+                    .map(|(i, b)| {
+                        format!(
+                            "{{\"index\":{i},\"key\":{},\"depth\":{},\"usage\":{},\"mute\":{}}}",
+                            json_str(KEY_IDS[b.key as usize]),
+                            b.depth,
+                            b.usage,
+                            b.mutes_key()
+                        )
+                    })
+                    .collect();
+                format!(
+                    "{{\"ok\":true,\"slot\":{slot},\"binds\":[{}]}}\n",
+                    l.join(",")
+                )
+            } else {
+                let mut s = String::new();
+                for (i, b) in binds.iter().enumerate() {
+                    let _ = writeln!(s, "{}", bind_text(i, *b));
+                }
+                s
+            })
+        }
+        Cmd::Bind(BindCmd::Set { slot, index, bind }) => {
+            ack(
+                link,
+                Request::SetBind {
+                    slot: *slot,
+                    index: *index,
+                    bind: *bind,
+                },
+            )?;
+            Ok(if json {
+                format!("{{\"ok\":true,\"slot\":{slot},\"index\":{index}}}\n")
+            } else {
+                format!(
+                    "slot {slot} {} (RAM only)\n",
+                    bind_text(*index as usize, *bind)
+                )
+            })
+        }
+        Cmd::Bind(BindCmd::Clear { slot, index }) => {
+            ack(
+                link,
+                Request::SetBind {
+                    slot: *slot,
+                    index: *index,
+                    bind: DepthBind::default(),
+                },
+            )?;
+            Ok(if json {
+                format!("{{\"ok\":true,\"slot\":{slot},\"index\":{index}}}\n")
+            } else {
+                format!("slot {slot} bind {index} cleared (RAM only)\n")
+            })
+        }
+        Cmd::Profile(_) | Cmd::Socd(_) => {
+            unreachable!("run_extras gets only wasd and bind commands")
+        }
     }
 }
 
@@ -768,7 +1089,7 @@ mod tests {
         let list = go(&f, "profile", "list", false).unwrap();
         assert!(list.contains("1 typing  active boot"), "{list}");
         let j = go(&f, "profile", "list", true).unwrap();
-        assert!(j.starts_with("{\"ok\":true,\"protocol\":3,\"active\":1,"));
+        assert!(j.starts_with("{\"ok\":true,\"protocol\":4,\"active\":1,"));
         assert!(j.contains("\"name\":\"steno\",\"active\":false,\"boot\":false"));
 
         assert!(
@@ -830,6 +1151,60 @@ mod tests {
                 .unwrap()
                 .contains("all keys: actuation 900")
         );
+    }
+
+    #[test]
+    fn wasd_and_binds_session() {
+        let f = Fake::new();
+        assert!(
+            go(&f, "wasd", "get gaming", false)
+                .unwrap()
+                .contains("WASD digital on R3C3 R4C2 R4C3 R4C4")
+        );
+        go(&f, "wasd", "set gaming analog --tap-scans 80", false).unwrap();
+        let j = go(&f, "wasd", "get gaming", true).unwrap();
+        assert!(
+            j.contains("\"mode\":\"analog\"") && j.contains("\"tap_scans\":80"),
+            "{j}"
+        );
+        // the active slot is typing (digital): toggle flips it
+        assert!(go(&f, "wasd", "toggle", false).unwrap().contains("analog"));
+        assert!(go(&f, "wasd", "toggle", false).unwrap().contains("digital"));
+        go(&f, "bind", "set gaming 0 R3C4 400 e --mute on", false).unwrap();
+        go(&f, "bind", "set gaming 1 R3C4 800 e", false).unwrap();
+        let l = go(&f, "bind", "list gaming", false).unwrap();
+        assert!(
+            l.contains("bind 0: R3C4 (E) past 400 taps E (key itself muted)"),
+            "{l}"
+        );
+        assert!(l.contains("bind 1: R3C4 (E) past 800 taps E\n"), "{l}");
+        assert!(l.contains("bind 2: empty"));
+        go(&f, "bind", "clear gaming 0", false).unwrap();
+        assert!(
+            go(&f, "bind", "list gaming", true)
+                .unwrap()
+                .contains("\"index\":1")
+        );
+        // saved with the slot
+        go(&f, "profile", "save gaming", false).unwrap();
+        assert_eq!(f.flash.borrow().slots[0].extras.binds[1].depth, 800);
+        for (g, l) in [
+            ("wasd", "set gaming sideways"),
+            ("wasd", "set gaming analog --keys R3C3,R4C2,R4C3"),
+            ("bind", "set gaming 12 R3C4 400 e"),
+            ("bind", "set gaming 0 R3C4 0 e"),
+            ("bind", "set gaming 0 R3C4 400 f13"),
+        ] {
+            assert!(parse(g, &args(l)).is_err(), "{g} {l}");
+        }
+        let e = go(
+            &f,
+            "wasd",
+            "set gaming analog --keys R3C3,R3C3,R4C3,R4C4",
+            false,
+        )
+        .unwrap_err();
+        assert!(e.contains("BadExtras"), "{e}");
     }
 
     #[test]

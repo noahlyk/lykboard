@@ -299,7 +299,10 @@ fn set_pair_rules() {
 fn page_geometry() {
     assert_eq!(PAGE_BYTES % 16, 0);
     const { assert!(PAGE_BYTES >= PAGE_LEN) };
-    assert_eq!(SLOT_LEN, NUM_KEYS * 13 + MAX_SOCD_PAIRS * 6);
+    assert_eq!(
+        SLOT_LEN,
+        NUM_KEYS * 13 + MAX_SOCD_PAIRS * 6 + steno_common::extras::EXTRAS_LEN
+    );
     const { assert!(PAGE_BYTES < 128 * 1024) };
 }
 

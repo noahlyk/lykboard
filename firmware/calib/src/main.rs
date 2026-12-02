@@ -63,7 +63,8 @@ commands:
   calibrate    rest (hands off the board), then press every key to the bottom once; saves to flash
   reset        erase the stored calibration (asks first unless --yes)
   bootloader   reboot the board into its DFU bootloader
-  profile ...  live sensitivity profiles, socd ...  SOCD pairs (below)
+  profile ...  live sensitivity profiles, socd ...  SOCD pairs, wasd ...  analog WASD, bind ...  depth binds (below)
+  stream       print the live depth stream (analog data for a host program)
 
 The board must run the steno-board app firmware (USB 1209:0001). On Linux the hidraw node needs a udev rule,
 see firmware/tools/50-steno-board.rules.";
@@ -76,14 +77,44 @@ enum Command {
     Reset { yes: bool },
     Bootloader,
     Profiles { cmd: profiles::Cmd, json: bool },
+    Stream { every: u16, millis: u32, csv: bool },
     Help,
 }
 
 fn parse_args(args: &[String]) -> Result<Command, String> {
-    if let Some(group @ ("profile" | "socd")) = args.first().map(String::as_str) {
+    if let Some(group @ ("profile" | "socd" | "wasd" | "bind")) = args.first().map(String::as_str) {
         return Ok(Command::Profiles {
             cmd: profiles::parse(group, &args[1..])?,
             json: args.iter().any(|a| a == "--json"),
+        });
+    }
+    if args.first().map(String::as_str) == Some("stream") {
+        let (mut every, mut seconds, mut csv) = (1u16, 5.0f32, false);
+        let mut it = args[1..].iter();
+        while let Some(a) = it.next() {
+            match a.as_str() {
+                "--csv" => csv = true,
+                "--every" => {
+                    every = it
+                        .next()
+                        .and_then(|v| v.parse().ok())
+                        .filter(|&v| v > 0)
+                        .ok_or("--every needs a number of scans, 1 or more")?;
+                }
+                "--seconds" => {
+                    seconds = it
+                        .next()
+                        .and_then(|v| v.parse().ok())
+                        .filter(|&v| v > 0.0)
+                        .ok_or("--seconds needs a positive number")?;
+                }
+                other => return Err(format!("stream: unknown option {other}")),
+            }
+        }
+        return Ok(Command::Stream {
+            every,
+            millis: (seconds * 1000.0) as u32,
+            csv,
         });
     }
     let yes = args.iter().any(|a| a == "--yes" || a == "-y");
@@ -444,8 +475,84 @@ fn run(cmd_: Command) -> Result<(), String> {
                 return Err(e);
             }
         },
+        Command::Stream { every, millis, csv } => stream(&b, every, millis as f32 / 1000.0, csv)?,
         Command::Help => unreachable!(),
     }
+    Ok(())
+}
+
+/// Turns the depth stream on, reads it for `seconds`, turns it off. One line per frame with `--csv`
+/// (`seq,slot,flags,depth0..depth75`), otherwise the keys that are down about ten times a second plus a summary.
+fn stream(b: &Board, every: u16, seconds: f32, csv: bool) -> Result<(), String> {
+    use steno_common::stream::{Frame, STREAM_REPORT_LEN};
+    let api = HidApi::new().map_err(|e| format!("hidapi: {e}"))?;
+    let info = api
+        .device_list()
+        .find(|d| {
+            d.vendor_id() == usb_ids::VID
+                && d.product_id() == usb_ids::PID_APP
+                && (d.usage_page() == 0xFF01
+                    || d.interface_number() == i32::from(usb_ids::IF_STREAM))
+        })
+        .ok_or("no depth stream interface (is the firmware new enough? `steno-calib info`)")?;
+    let dev = info
+        .open_device(&api)
+        .map_err(|e| format!("open {}: {e}", info.path().to_string_lossy()))?;
+    b.expect_ok(Request::Stream { every })?;
+    let (start, mut last_print) = (Instant::now(), Instant::now());
+    let (mut frames, mut dropped, mut prev) = (0u64, 0u64, None::<u32>);
+    let mut buf = [0u8; STREAM_REPORT_LEN];
+    let result = loop {
+        if start.elapsed().as_secs_f32() >= seconds {
+            break Ok(());
+        }
+        match dev.read_timeout(&mut buf, 200) {
+            Ok(0) => continue,
+            Ok(n) if n == STREAM_REPORT_LEN => {}
+            Ok(_) => continue,
+            Err(e) => break Err(format!("read: {e}")),
+        }
+        let Some(f) = Frame::decode(&buf) else {
+            continue;
+        };
+        frames += 1;
+        if let Some(p) = prev {
+            dropped += u64::from(f.seq.wrapping_sub(p).wrapping_sub(1));
+        }
+        prev = Some(f.seq);
+        if csv {
+            let d: Vec<String> = f.depths.iter().map(u16::to_string).collect();
+            println!("{},{},{},{}", f.seq, f.slot, f.flags, d.join(","));
+        } else if last_print.elapsed() >= Duration::from_millis(100) {
+            last_print = Instant::now();
+            let held: Vec<String> = (0..NUM_KEYS)
+                .filter(|&i| f.depths[i] >= 20)
+                .map(|i| {
+                    format!(
+                        "{}:{}{}",
+                        KEY_IDS[i],
+                        f.depths[i],
+                        if f.down[i] { "*" } else { "" }
+                    )
+                })
+                .collect();
+            println!(
+                "#{} slot {}{} {}",
+                f.seq,
+                f.slot,
+                if f.flags & 1 != 0 { " analog-WASD" } else { "" },
+                held.join(" ")
+            );
+        }
+    };
+    let _ = b.expect_ok(Request::Stream { every: 0 });
+    result?;
+    let secs = start.elapsed().as_secs_f64();
+    eprintln!(
+        "{frames} frames in {secs:.1} s ({:.0}/s, {:.2} MB/s), {dropped} skipped (the board drops frames a slow host does not read; `--every N` thins the stream)",
+        frames as f64 / secs,
+        frames as f64 * STREAM_REPORT_LEN as f64 / secs / 1e6
+    );
     Ok(())
 }
 

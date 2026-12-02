@@ -26,9 +26,12 @@ pub enum Action {
     Fn,
     /// Reboot into the DFU bootloader.
     Bootloader,
+    /// Flip W A S D between keys and the analog left stick (the engine does it; see `extras`). Acts once, when the
+    /// key goes down.
+    ToggleWasd,
 }
 
-use Action::{Bootloader as BOOT, Consumer as Cc, Fn as FN_KEY, Key as K};
+use Action::{Bootloader as BOOT, Consumer as Cc, Fn as FN_KEY, Key as K, ToggleWasd as WASD};
 
 /// (key id, base action, Fn-layer action). `None` on the Fn layer = transparent (base action).
 const BINDINGS: &[(&str, Action, Option<Action>)] = &[
@@ -80,7 +83,7 @@ const BINDINGS: &[(&str, Action, Option<Action>)] = &[
     ("R4C3", K(k::S), Some(K(k::LALT))),
     ("R4C4", K(k::D), Some(K(k::LCTRL))),
     ("R4C5", K(k::F), Some(K(k::LSHIFT))),
-    ("R4C6", K(k::G), None),
+    ("R4C6", K(k::G), Some(WASD)),
     ("R4C7", K(k::H), Some(K(k::LEFT))),
     ("R4C8", K(k::J), Some(K(k::DOWN))),
     ("R4C9", K(k::K), Some(K(k::UP))),
@@ -159,6 +162,7 @@ pub const fn legend(a: Action) -> &'static str {
     match a {
         Action::Fn => "Fn",
         Action::Bootloader => "Boot",
+        Action::ToggleWasd => "Wasd",
         Action::Consumer(u) => match u {
             c::MUTE => "Mute",
             c::VOLUME_DOWN => "Vol-",
@@ -261,6 +265,8 @@ pub struct Reports {
 #[derive(Clone, Debug)]
 pub struct Keyboard {
     latched: [Option<Action>; NUM_KEYS],
+    /// A `ToggleWasd` key went down since `take_toggle` last ran.
+    toggle: bool,
 }
 
 impl Default for Keyboard {
@@ -273,7 +279,15 @@ impl Keyboard {
     pub const fn new() -> Self {
         Self {
             latched: [None; NUM_KEYS],
+            toggle: false,
         }
+    }
+
+    /// True once per press of a `ToggleWasd` key (the action happens at key-down, never on release).
+    pub const fn take_toggle(&mut self) -> bool {
+        let t = self.toggle;
+        self.toggle = false;
+        t
     }
 
     pub fn fn_held(&self) -> bool {
@@ -287,7 +301,9 @@ impl Keyboard {
     /// Key went down: latch its action for the current layer. Repeated presses without a release are ignored.
     pub fn press(&mut self, key: usize) {
         if self.latched[key].is_none() {
-            self.latched[key] = Some(resolve(key, self.fn_held()));
+            let a = resolve(key, self.fn_held());
+            self.toggle |= a == Action::ToggleWasd;
+            self.latched[key] = Some(a);
         }
     }
 
@@ -310,7 +326,7 @@ impl Keyboard {
                 Action::Consumer(u) if r.consumer.usage() == 0 => {
                     r.consumer = ConsumerReport::new(u);
                 }
-                Action::Consumer(_) | Action::Fn => {}
+                Action::Consumer(_) | Action::Fn | Action::ToggleWasd => {}
                 Action::Bootloader => r.bootloader = true,
             }
         }

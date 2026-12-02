@@ -14,8 +14,16 @@
 //! down, nothing is released or pressed just because the profile changed). So a scan always runs entirely on one
 //! configuration, and switching costs one O(keys + pairs) pass between two scans, never inside one.
 //!
+//! Extras (`extras`): in analog WASD mode the four WASD keys send no keyboard output and their scaled depths become the
+//! left stick (`gamepad()`); depth binds add taps to the keyboard report (`taps()`), optionally muting the key's own
+//! press. A mode change releases the keys it hands over: going analog drops their key output at once, going digital
+//! keeps a key that is still held silent until it has been released (no stray press from the switch itself).
+//!
 //! Nothing here writes flash: persistence is `ProfileSet::saved` plus the app's store.
 
+use crate::extras::{A, BindState, D, DepthBind, Extras, MAX_BINDS, S, W, WasdKeys, WasdMode};
+use crate::gamepad::{GamepadReport, left_stick};
+use crate::hid::NkroReport;
 use crate::keytable::NUM_KEYS;
 use crate::profile::{KeyParams, NUM_SLOTS, Profile, ProfileError, ProfileSet};
 use crate::rt::{KeyState, RtConfig, Scaler};
@@ -48,6 +56,16 @@ pub struct Engine {
     pair_state: [PairState; MAX_SOCD_PAIRS],
     scaled: [u16; NUM_KEYS],
     out: [bool; NUM_KEYS],
+    // Extras: running copy of the active slot's, bind run state, WASD keys that stay silent until released.
+    extras: Extras,
+    bind_state: [BindState; MAX_BINDS],
+    /// Indices of the enabled binds, `n_binds` of them.
+    bind_idx: [u8; MAX_BINDS],
+    n_binds: usize,
+    wasd_masked: [bool; 4],
+    any_masked: bool,
+    stick: GamepadReport,
+    taps: NkroReport,
 }
 
 impl Engine {
@@ -68,6 +86,14 @@ impl Engine {
             pair_state: [PairState::new(); MAX_SOCD_PAIRS],
             scaled: [0; NUM_KEYS],
             out: [false; NUM_KEYS],
+            extras: Extras::new(),
+            bind_state: [BindState::new(); MAX_BINDS],
+            bind_idx: [0; MAX_BINDS],
+            n_binds: 0,
+            wasd_masked: [false; 4],
+            any_masked: false,
+            stick: GamepadReport::ZERO,
+            taps: NkroReport([0; crate::hid::NKRO_REPORT_LEN]),
         };
         e.compile(None);
         e
@@ -90,6 +116,69 @@ impl Engine {
     /// Output of the last `process`: which keys are down after rapid trigger and SOCD.
     pub const fn outputs(&self) -> &[bool; NUM_KEYS] {
         &self.out
+    }
+
+    /// Calibrated depths after the dead zones of the last `process`, 0..=`TRAVEL_FULL`.
+    pub const fn scaled(&self) -> &[u16; NUM_KEYS] {
+        &self.scaled
+    }
+
+    /// Left stick of the last `process` (neutral unless the active slot is in analog WASD mode).
+    pub const fn gamepad(&self) -> GamepadReport {
+        self.stick
+    }
+
+    /// Taps the depth binds hold down in the last `process`; OR them into the keyboard report.
+    pub const fn taps(&self) -> &NkroReport {
+        &self.taps
+    }
+
+    /// WASD mode in force (changes at scan boundaries only).
+    pub const fn wasd_mode(&self) -> WasdMode {
+        self.extras.mode
+    }
+
+    /// Flips the WASD mode of the active slot; takes effect at the start of the next scan. RAM only (a save keeps
+    /// it). Returns the new mode.
+    pub fn toggle_wasd(&mut self) -> WasdMode {
+        let n = self.active_slot();
+        let mode = self.slots[n].extras.mode.toggled();
+        self.slots[n].extras.mode = mode;
+        self.touched(n);
+        mode
+    }
+
+    /// Sets mode, WASD keys and tap length of slot `n`. All or nothing. RAM only.
+    pub fn set_extras(
+        &mut self,
+        n: usize,
+        mode: WasdMode,
+        wasd: WasdKeys,
+        tap_hold: u16,
+    ) -> Result<(), ProfileError> {
+        Extras::validate_wasd(&wasd, tap_hold).map_err(ProfileError::BadExtras)?;
+        let e = &mut self.slots.get_mut(n).ok_or(ProfileError::BadSlot)?.extras;
+        e.mode = mode;
+        e.wasd = wasd;
+        e.tap_hold = tap_hold;
+        self.touched(n);
+        Ok(())
+    }
+
+    /// Sets depth bind `index` of slot `n`. All or nothing. RAM only.
+    pub fn set_bind(
+        &mut self,
+        n: usize,
+        index: usize,
+        bind: DepthBind,
+    ) -> Result<(), ProfileError> {
+        bind.validate().map_err(ProfileError::BadExtras)?;
+        let e = &mut self.slots.get_mut(n).ok_or(ProfileError::BadSlot)?.extras;
+        *e.binds
+            .get_mut(index)
+            .ok_or(ProfileError::BadExtras("bind index out of range"))? = bind;
+        self.touched(n);
+        Ok(())
     }
 
     /// Selects slot `n`; takes effect at the start of the next scan. RAM only.
@@ -172,6 +261,36 @@ impl Engine {
                 self.n_active += 1;
             }
         }
+        self.compile_extras(reseed.is_some_and(|(_, all)| all));
+    }
+
+    /// Takes over the active slot's extras. `all`: the slot changed, so every bind starts fresh.
+    fn compile_extras(&mut self, all: bool) {
+        let new = self.slots[self.active].extras;
+        if self.extras.mode == WasdMode::Analog && new.mode == WasdMode::Digital {
+            // Hand the keys back silent: a key still down stays quiet until it is up.
+            for (m, &k) in self.wasd_masked.iter_mut().zip(&self.extras.wasd) {
+                *m = self.rt[k as usize].pressed();
+            }
+        } else if new.mode == WasdMode::Analog {
+            self.wasd_masked = [false; 4];
+        }
+        self.any_masked = self.wasd_masked.contains(&true);
+        self.n_binds = 0;
+        for i in 0..MAX_BINDS {
+            if all || new.binds[i] != self.extras.binds[i] {
+                self.bind_state[i] = BindState::new();
+            }
+            if new.binds[i].enabled() {
+                self.bind_idx[self.n_binds] = i as u8;
+                self.n_binds += 1;
+            }
+        }
+        self.taps = NkroReport([0; crate::hid::NKRO_REPORT_LEN]);
+        self.extras = new;
+        if self.extras.mode == WasdMode::Digital {
+            self.stick = GamepadReport::ZERO;
+        }
     }
 
     /// Runs one scan on calibrated depths (0..=`TRAVEL_FULL`, before dead zones) and returns which keys are down.
@@ -200,7 +319,51 @@ impl Engine {
             self.out[a] = oa;
             self.out[b] = ob;
         }
+        self.process_extras();
         &self.out
+    }
+
+    /// Analog WASD and depth binds, on top of rapid trigger and SOCD. Nothing runs in digital mode without binds.
+    fn process_extras(&mut self) {
+        let wasd = self.extras.wasd.map(usize::from);
+        if self.extras.mode == WasdMode::Analog {
+            // Opposite keys subtract in `left_stick`, so SOCD has nothing to decide here.
+            let d = |k: usize| self.scaled[wasd[k]];
+            let (x, y) = left_stick(d(W), d(A), d(S), d(D));
+            self.stick = GamepadReport {
+                x,
+                y,
+                ..GamepadReport::ZERO
+            };
+            for &k in &wasd {
+                self.out[k] = false;
+            }
+        } else if self.any_masked {
+            for (m, &k) in self.wasd_masked.iter_mut().zip(&wasd) {
+                if *m && !self.rt[k].pressed() {
+                    *m = false;
+                }
+                if *m {
+                    self.out[k] = false;
+                }
+            }
+            self.any_masked = self.wasd_masked.contains(&true);
+        }
+        if self.n_binds > 0 {
+            self.taps = NkroReport([0; crate::hid::NKRO_REPORT_LEN]);
+            let hold = self.extras.tap_hold;
+            for n in 0..self.n_binds {
+                let i = self.bind_idx[n] as usize;
+                let b = self.extras.binds[i];
+                let key = b.key as usize;
+                if self.bind_state[i].step(b.depth, self.scaled[key], hold) {
+                    self.taps.set(b.usage);
+                }
+                if b.mutes_key() {
+                    self.out[key] = false;
+                }
+            }
+        }
     }
 
     /// Cold: a slot switch or an edit of the active slot, applied between scans.

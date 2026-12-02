@@ -1,0 +1,462 @@
+//! Analog WASD, depth binds, the Fn toggle, the wire format and the saved page of the extras.
+//! Analog WASD, depth binds, the Fn toggle, the wire format and the saved page of the extras.
+// Same pedantic opt-outs as common/src/lib.rs.
+#![allow(
+    clippy::cast_lossless,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::doc_markdown,
+    clippy::float_cmp,
+    clippy::items_after_statements,
+    clippy::many_single_char_names,
+    clippy::map_unwrap_or,
+    clippy::match_same_arms,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::needless_pass_by_value,
+    clippy::redundant_closure_for_method_calls,
+    clippy::similar_names,
+    clippy::too_many_lines,
+    clippy::uninlined_format_args,
+    clippy::unused_self
+)]
+mod util;
+
+use steno_common::engine::Engine;
+use steno_common::extras::*;
+use steno_common::gamepad::GamepadReport;
+use steno_common::hid::key;
+use steno_common::keymap::{Action, Keyboard, resolve};
+use steno_common::keytable::{NUM_KEYS, key_index};
+use steno_common::profile::*;
+use steno_common::protocol::*;
+use steno_common::service::{Handled, ProfileService};
+
+const W_: usize = DEFAULT_WASD_KEYS[W] as usize;
+const A_: usize = DEFAULT_WASD_KEYS[A] as usize;
+const S_: usize = DEFAULT_WASD_KEYS[S] as usize;
+const D_: usize = DEFAULT_WASD_KEYS[D] as usize;
+const E_: usize = 5; // any key that is not WASD
+
+struct Sim {
+    e: Engine,
+    depth: [u16; NUM_KEYS],
+}
+
+impl Sim {
+    /// Slot 0 (gaming) active, with `extras`.
+    fn new(extras: Extras) -> Self {
+        let mut set = ProfileSet::defaults();
+        set.boot_slot = 0;
+        set.slots[0].extras = extras;
+        Self {
+            e: Engine::new(set),
+            depth: [0; NUM_KEYS],
+        }
+    }
+
+    fn scan(&mut self, keys: &[(usize, u16)]) -> [bool; NUM_KEYS] {
+        for &(k, d) in keys {
+            self.depth[k] = d;
+        }
+        let d = self.depth;
+        *self.e.process(&d)
+    }
+}
+
+const fn analog() -> Extras {
+    Extras {
+        mode: WasdMode::Analog,
+        ..Extras::new()
+    }
+}
+
+#[test]
+fn digital_is_the_default_and_the_stick_stays_neutral() {
+    let mut s = Sim::new(Extras::new());
+    let out = s.scan(&[(W_, 1000), (D_, 1000)]);
+    assert!(out[W_] && out[D_], "ordinary keys");
+    assert!(s.e.gamepad().is_neutral());
+    assert!(s.e.taps().0.iter().all(|&b| b == 0));
+}
+
+#[test]
+fn analog_mode_moves_the_stick_and_silences_the_keys() {
+    let mut s = Sim::new(analog());
+    let out = s.scan(&[(D_, 1000)]);
+    assert!(!out[D_], "no keyboard output in analog mode");
+    assert_eq!(
+        s.e.gamepad(),
+        GamepadReport {
+            x: 32767,
+            ..GamepadReport::ZERO
+        }
+    );
+    s.scan(&[(D_, 0), (A_, 500)]);
+    let g = s.e.gamepad();
+    assert!(g.x < -16000 && g.x > -16500, "half a push left: {}", g.x);
+    s.scan(&[(A_, 0), (W_, 1000)]);
+    assert_eq!(s.e.gamepad().y, -32767, "W is up");
+    s.scan(&[(W_, 0), (S_, 1000)]);
+    assert_eq!(s.e.gamepad().y, 32767);
+    s.scan(&[(S_, 0)]);
+    assert!(s.e.gamepad().is_neutral());
+}
+
+#[test]
+fn analog_depth_follows_the_scaled_depth_not_a_threshold() {
+    let mut s = Sim::new(analog());
+    let mut last = 0;
+    for d in (0..=1000).step_by(50) {
+        s.scan(&[(D_, d)]);
+        let x = s.e.gamepad().x;
+        assert!(x >= last, "monotonic at {d}");
+        last = x;
+    }
+    assert_eq!(last, 32767);
+}
+
+#[test]
+fn other_keys_are_not_touched_in_analog_mode() {
+    let mut s = Sim::new(analog());
+    let out = s.scan(&[(E_, 1000), (D_, 1000)]);
+    assert!(out[E_]);
+}
+
+#[test]
+fn any_four_keys_can_be_the_stick() {
+    let mut e = analog();
+    e.wasd = [10, 11, 12, 13];
+    let mut s = Sim::new(e);
+    let out = s.scan(&[(13, 1000), (D_, 1000)]);
+    assert_eq!(s.e.gamepad().x, 32767);
+    assert!(!out[13]);
+    assert!(out[D_], "the old D is an ordinary key now");
+}
+
+#[test]
+fn toggle_hands_the_keys_over_without_a_stray_press() {
+    let mut s = Sim::new(Extras::new());
+    s.scan(&[(D_, 1000)]);
+    assert!(s.e.outputs()[D_]);
+    // to analog: the key output is gone on the very next scan, the stick takes over
+    assert_eq!(s.e.toggle_wasd(), WasdMode::Analog);
+    let out = s.scan(&[]);
+    assert!(!out[D_]);
+    assert_eq!(s.e.gamepad().x, 32767);
+    assert_eq!(s.e.wasd_mode(), WasdMode::Analog);
+    // back to digital while D is still held: it stays silent until released, then works again
+    assert_eq!(s.e.toggle_wasd(), WasdMode::Digital);
+    let out = s.scan(&[]);
+    assert!(!out[D_], "still held: no press appears out of the switch");
+    assert!(s.e.gamepad().is_neutral());
+    s.scan(&[(D_, 0)]);
+    let out = s.scan(&[(D_, 1000)]);
+    assert!(out[D_], "a fresh press is a press");
+}
+
+#[test]
+fn each_slot_has_its_own_mode_and_switching_slots_switches_it() {
+    let mut set = ProfileSet::defaults();
+    set.boot_slot = 1;
+    set.slots[0].extras = analog();
+    let mut s = Sim {
+        e: Engine::new(set),
+        depth: [0; NUM_KEYS],
+    };
+    assert_eq!(s.e.wasd_mode(), WasdMode::Digital);
+    s.e.activate(0).unwrap();
+    s.scan(&[(D_, 1000)]);
+    assert_eq!(s.e.wasd_mode(), WasdMode::Analog);
+    assert_eq!(s.e.gamepad().x, 32767);
+    s.e.activate(1).unwrap();
+    s.scan(&[]);
+    assert_eq!(s.e.wasd_mode(), WasdMode::Digital);
+    assert!(
+        s.e.gamepad().is_neutral(),
+        "the stick is released with the profile"
+    );
+}
+
+const fn bind(key: usize, depth: u16, usage: u8, flags: u8) -> DepthBind {
+    DepthBind {
+        key: key as u8,
+        depth,
+        usage,
+        flags,
+    }
+}
+
+/// Taps seen over a sequence of scans: how many separate presses of `usage`.
+fn presses(s: &mut Sim, usage: u8, depths: &[u16]) -> usize {
+    let mut n = 0;
+    let mut was = false;
+    for &d in depths {
+        s.scan(&[(E_, d)]);
+        let now = s.e.taps().contains(usage);
+        n += usize::from(now && !was);
+        was = now;
+    }
+    n
+}
+
+#[test]
+fn five_taps_in_one_stroke() {
+    let mut x = Extras::new();
+    x.tap_hold = 3;
+    for (i, d) in [200, 400, 600, 800, 1000].into_iter().enumerate() {
+        x.binds[i] = bind(E_, d, key::E, bind_flag::ENABLED | bind_flag::MUTE_KEY);
+    }
+    let mut s = Sim::new(x);
+    let stroke: Vec<u16> = (0..=1000).step_by(10).collect();
+    // the key's own press is muted, so everything the host sees is the five taps
+    let mut seen = 0;
+    let mut was = false;
+    for &d in &stroke {
+        let out = s.scan(&[(E_, d)]);
+        assert!(!out[E_], "E is muted");
+        let now = s.e.taps().contains(key::E);
+        seen += usize::from(now && !was);
+        was = now;
+    }
+    for _ in 0..40 {
+        let now = {
+            s.scan(&[(E_, 1000)]);
+            s.e.taps().contains(key::E)
+        };
+        seen += usize::from(now && !was);
+        was = now;
+    }
+    assert_eq!(seen, 5, "five thresholds, five taps");
+    // let go and press again: five more
+    s.scan(&[(E_, 0)]);
+    for _ in 0..40 {
+        s.scan(&[(E_, 0)]);
+    }
+    let mut again = stroke;
+    again.extend([1000; 40]);
+    assert_eq!(
+        presses(&mut s, key::E, &again),
+        5,
+        "the same stroke taps five times again"
+    );
+}
+
+#[test]
+fn a_bind_without_mute_adds_to_the_key() {
+    let mut x = Extras::new();
+    x.binds[0] = bind(E_, 700, key::F, bind_flag::ENABLED);
+    let mut s = Sim::new(x);
+    let out = s.scan(&[(E_, 1000)]);
+    assert!(out[E_], "E still works");
+    assert!(s.e.taps().contains(key::F));
+}
+
+#[test]
+fn disabled_binds_do_nothing_and_edits_apply_live() {
+    let mut s = Sim::new(Extras::new());
+    s.scan(&[(E_, 1000)]);
+    assert!(s.e.taps().0.iter().all(|&b| b == 0));
+    s.scan(&[(E_, 0)]);
+    s.e.set_bind(0, 0, bind(E_, 500, key::F, bind_flag::ENABLED))
+        .unwrap();
+    s.scan(&[(E_, 1000)]);
+    assert!(s.e.taps().contains(key::F));
+    s.e.set_bind(0, 0, DepthBind::default()).unwrap();
+    s.scan(&[]);
+    assert!(
+        s.e.taps().0.iter().all(|&b| b == 0),
+        "removing the bind releases its tap"
+    );
+}
+
+#[test]
+fn bad_extras_are_refused_and_change_nothing() {
+    let mut e = Engine::new(ProfileSet::defaults());
+    assert!(e.set_bind(0, 0, bind(200, 500, key::E, 1)).is_err());
+    assert!(e.set_bind(0, MAX_BINDS, bind(1, 500, key::E, 1)).is_err());
+    assert!(e.set_bind(9, 0, bind(1, 500, key::E, 1)).is_err());
+    assert!(e.set_extras(0, WasdMode::Analog, [1, 1, 2, 3], 10).is_err());
+    assert!(e.set_extras(0, WasdMode::Analog, [1, 2, 3, 4], 0).is_err());
+    assert_eq!(e.slot(0).unwrap().extras, Extras::new());
+}
+
+// ---- keymap ----
+
+#[test]
+fn fn_g_toggles_once_at_key_down() {
+    let g = key_index("R4C6").unwrap();
+    let fnk = key_index("R6C11").unwrap();
+    assert_eq!(resolve(g, true), Action::ToggleWasd);
+    assert_eq!(resolve(g, false), Action::Key(key::G));
+    let mut kb = Keyboard::new();
+    kb.press(g);
+    assert!(!kb.take_toggle(), "G without Fn is a G");
+    kb.release(g);
+    kb.press(fnk);
+    kb.press(g);
+    assert!(kb.take_toggle());
+    assert!(!kb.take_toggle(), "once per press");
+    assert_eq!(
+        kb.reports().keyboard.usages().count(),
+        0,
+        "the toggle key types nothing"
+    );
+    kb.release(fnk); // release Fn first: the release of G must not type a G
+    kb.release(g);
+    assert_eq!(kb.reports().keyboard.usages().count(), 0);
+}
+
+// ---- wire ----
+
+fn round_trip(r: Request) {
+    assert_eq!(Request::decode_checked(&r.encode()), Ok(r));
+}
+
+#[test]
+fn requests_round_trip() {
+    round_trip(Request::GetExtras { slot: 2 });
+    round_trip(Request::SetExtras {
+        slot: 0,
+        mode: WasdMode::Analog,
+        wasd: [1, 2, 3, 4],
+        tap_hold: 77,
+    });
+    round_trip(Request::GetBind { slot: 3, index: 11 });
+    round_trip(Request::SetBind {
+        slot: 1,
+        index: 4,
+        bind: bind(9, 640, key::E, bind_flag::ENABLED | bind_flag::MUTE_KEY),
+    });
+    round_trip(Request::ToggleWasd);
+    round_trip(Request::Stream { every: 8 });
+    round_trip(Request::Stream { every: 0 });
+}
+
+#[test]
+fn bad_requests_get_a_status() {
+    let mut raw = Request::GetBind { slot: 0, index: 0 }.encode();
+    raw[2] = MAX_BINDS as u8;
+    assert_eq!(Request::decode_checked(&raw), Err(Status::BadArgument));
+    let mut raw = Request::SetExtras {
+        slot: 0,
+        mode: WasdMode::Digital,
+        wasd: [1, 2, 3, 4],
+        tap_hold: 5,
+    }
+    .encode();
+    raw[3] = raw[4]; // two keys the same
+    assert_eq!(Request::decode_checked(&raw), Err(Status::BadExtras));
+    raw[3] = 1;
+    raw[2] = 7; // mode
+    assert_eq!(Request::decode_checked(&raw), Err(Status::BadArgument));
+    let mut raw = Request::SetBind {
+        slot: 0,
+        index: 0,
+        bind: bind(1, 500, key::E, 1),
+    }
+    .encode();
+    raw[4] = 0xFF; // depth far beyond travel
+    raw[5] = 0xFF;
+    assert_eq!(Request::decode_checked(&raw), Err(Status::BadExtras));
+}
+
+#[test]
+fn responses_round_trip() {
+    for r in [
+        Response::Extras {
+            slot: 1,
+            mode: WasdMode::Analog,
+            wasd: [5, 6, 7, 8],
+            tap_hold: 123,
+        },
+        Response::Bind {
+            slot: 2,
+            index: 3,
+            bind: bind(4, 500, key::F, bind_flag::ENABLED),
+        },
+    ] {
+        let cmd = match r {
+            Response::Extras { .. } => cmd::GET_EXTRAS,
+            _ => cmd::GET_BIND,
+        };
+        assert_eq!(Response::decode(cmd, &r.encode()), Some(r));
+    }
+}
+
+#[test]
+fn service_session_edits_toggles_and_saves_the_extras() {
+    let mut svc = ProfileService::from_page(&[0xFF; PAGE_BYTES]);
+    let reply = |h: Handled| match h {
+        Handled::Reply(r) => r,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        reply(svc.handle(&Request::SetExtras {
+            slot: 0,
+            mode: WasdMode::Analog,
+            wasd: [1, 2, 3, 4],
+            tap_hold: 50
+        })),
+        Response::Ack {
+            cmd: cmd::SET_EXTRAS,
+            status: Status::Ok,
+            detail: 0
+        }
+    );
+    let b = bind(7, 300, key::F, bind_flag::ENABLED);
+    svc.handle(&Request::SetBind {
+        slot: 0,
+        index: 2,
+        bind: b,
+    });
+    assert_eq!(
+        reply(svc.handle(&Request::GetBind { slot: 0, index: 2 })),
+        Response::Bind {
+            slot: 0,
+            index: 2,
+            bind: b
+        }
+    );
+    // active slot is 1 (typing): toggling flips that one
+    assert_eq!(
+        reply(svc.handle(&Request::ToggleWasd)),
+        Response::Ack {
+            cmd: cmd::TOGGLE_WASD,
+            status: Status::Ok,
+            detail: 1
+        }
+    );
+    // save slot 0 and read it back from the page
+    let Handled::Save { slot } = svc.handle(&Request::SaveProfile { slot: 0 }) else {
+        panic!()
+    };
+    let set = svc.plan_save(slot, None).unwrap();
+    let page = set.serialize();
+    let back = ProfileSet::deserialize(&page).unwrap();
+    assert_eq!(back.slots[0].extras.mode, WasdMode::Analog);
+    assert_eq!(back.slots[0].extras.binds[2], b);
+    assert_eq!(back.slots[0].extras.tap_hold, 50);
+    assert_eq!(back, set);
+}
+
+#[test]
+fn page_with_a_bad_extras_block_is_refused() {
+    let mut set = ProfileSet::defaults();
+    set.slots[2].extras.binds[0] = bind(1, 500, key::E, 1);
+    let mut page = set.serialize();
+    assert_eq!(ProfileSet::deserialize(&page).unwrap(), set);
+    // corrupt the mode byte of slot 2's extras and fix the CRC: structurally valid page, invalid content
+    let o = HEADER_LEN + 2 * SLOT_LEN + (SLOT_LEN - EXTRAS_LEN);
+    page[o] = 9;
+    let mut crc = steno_common::crc::Crc32::new();
+    crc.update(&page[..PAGE_CRC_OFFSET]);
+    page[PAGE_CRC_OFFSET..PAGE_CRC_OFFSET + 4].copy_from_slice(&crc.finish().to_le_bytes());
+    assert_eq!(
+        ProfileSet::deserialize(&page),
+        Err(PageError::BadContent(2))
+    );
+}

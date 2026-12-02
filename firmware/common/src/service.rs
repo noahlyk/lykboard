@@ -144,6 +144,44 @@ impl ProfileService {
                     Err(e) => refused(cmd::SET_SOCD, e),
                 }
             }
+            Request::GetExtras { slot } => self.engine.slot(slot as usize).map_or_else(
+                || ack(cmd::GET_EXTRAS, Status::BadSlot, 0),
+                |p| Response::Extras {
+                    slot,
+                    mode: p.extras.mode,
+                    wasd: p.extras.wasd,
+                    tap_hold: p.extras.tap_hold,
+                },
+            ),
+            Request::SetExtras {
+                slot,
+                mode,
+                wasd,
+                tap_hold,
+            } => match self.engine.set_extras(slot as usize, mode, wasd, tap_hold) {
+                Ok(()) => ack(cmd::SET_EXTRAS, Status::Ok, 0),
+                Err(e) => refused(cmd::SET_EXTRAS, e),
+            },
+            Request::GetBind { slot, index } => {
+                match self
+                    .engine
+                    .slot(slot as usize)
+                    .and_then(|p| p.extras.binds.get(index as usize))
+                {
+                    Some(&bind) => Response::Bind { slot, index, bind },
+                    None => ack(cmd::GET_BIND, Status::BadSlot, 0),
+                }
+            }
+            Request::SetBind { slot, index, bind } => {
+                match self.engine.set_bind(slot as usize, index as usize, bind) {
+                    Ok(()) => ack(cmd::SET_BIND, Status::Ok, 0),
+                    Err(e) => refused(cmd::SET_BIND, e),
+                }
+            }
+            Request::ToggleWasd => {
+                let mode = self.engine.toggle_wasd();
+                ack(cmd::TOGGLE_WASD, Status::Ok, u16::from(mode as u8))
+            }
             Request::LoadDefaults { slot } => match self.engine.load_defaults(slot as usize) {
                 Ok(()) => ack(cmd::LOAD_DEFAULTS, Status::Ok, 0),
                 Err(e) => refused(cmd::LOAD_DEFAULTS, e),

@@ -529,12 +529,13 @@ fn status_codes_are_stable() {
         (8, Status::BadParams),
         (9, Status::BadPair),
         (10, Status::BadSocd),
+        (11, Status::BadExtras),
     ] {
         assert_eq!(Status::from_u8(v), Some(s));
         assert_eq!(s as u8, v);
     }
-    assert_eq!(Status::from_u8(11), None);
-    assert_eq!(PROTOCOL_VERSION, 3);
+    assert_eq!(Status::from_u8(12), None);
+    assert_eq!(PROTOCOL_VERSION, 4);
 }
 
 #[test]

@@ -71,7 +71,9 @@ use steno_common::calib::{
     CalError, CalPage, Calibration, Calibrator, KeyCalibration, PAGE_BYTES, PageError, Phase,
 };
 use steno_common::debug::DebugState;
+use steno_common::extras::WasdMode;
 use steno_common::filter::Ema;
+use steno_common::gamepad::{GAMEPAD_REPORT_DESCRIPTOR, GAMEPAD_REPORT_LEN, GamepadReport};
 use steno_common::hid::{
     CONSUMER_REPORT_DESCRIPTOR, CONSUMER_REPORT_LEN, ConsumerReport, NKRO_REPORT_DESCRIPTOR,
     NKRO_REPORT_LEN, NkroReport, VENDOR_REPORT_DESCRIPTOR, VENDOR_REPORT_LEN,
@@ -85,6 +87,7 @@ use steno_common::protocol::{
 use steno_common::scan::{Grid, keys_from_grid};
 use steno_common::service::{Handled, ProfileService};
 use steno_common::settings::{BOOT_REST_SAMPLES, CAL_REST_SAMPLES, CROSSTALK_K_Q16, FILTER_SHIFT};
+use steno_common::stream::{self, STREAM_REPORT_DESCRIPTOR, STREAM_REPORT_LEN};
 use steno_common::timing::{REPORT_PERIOD_NS, full_scan_ns};
 use steno_common::{clocks, usb_ids};
 
@@ -108,6 +111,9 @@ struct Shared {
     profiles: ProfileService,
     /// Read-only measurement mode (off at power-up); see `common/src/debug.rs`.
     debug: DebugState,
+    /// Depth stream (off at power-up): which scans become frames, and the frame counter.
+    stream: stream::Pacer,
+    stream_seq: u32,
 }
 
 // Every task runs on the one thread-mode executor and no interrupt handler touches these, so thread-mode mutexes
@@ -119,6 +125,10 @@ static SHARED: Mutex<ThreadModeRawMutex, RefCell<Option<Shared>>> = Mutex::new(R
 static REPORTS: Signal<ThreadModeRawMutex, Reports> = Signal::new();
 /// Latest consumer usage; its own task so a host that never polls that interface cannot block key reports.
 static CONSUMER: Signal<ThreadModeRawMutex, ConsumerReport> = Signal::new();
+/// Latest left stick (analog WASD). Only the newest matters: a stick is a state, not a stream of events.
+static GAMEPAD: Signal<ThreadModeRawMutex, GamepadReport> = Signal::new();
+/// Latest depth frame; a reader that is slower than the scan skips frames (the frame number shows it).
+static STREAM: Signal<ThreadModeRawMutex, [u8; STREAM_REPORT_LEN]> = Signal::new();
 /// A key changed while the bus is suspended: ask the host to wake up (remote wakeup).
 static WAKE: Signal<ThreadModeRawMutex, ()> = Signal::new();
 static SUSPENDED: AtomicBool = AtomicBool::new(false);
@@ -201,6 +211,8 @@ async fn main(spawner: Spawner) {
                 clocks::SYSCLK_HZ,
                 (clocks::SYSCLK_HZ as u64 * REPORT_PERIOD_NS as u64 / 1_000_000_000) as u32,
             ),
+            stream: stream::Pacer::new(),
+            stream_seq: 0,
         }))
     });
 
@@ -287,6 +299,34 @@ async fn main(spawner: Spawner) {
         |_| {},
     );
 
+    // Registered after DFU so the older interface numbers stay put (`usb_ids`).
+    static PAD_STATE: StaticCell<hid::State> = StaticCell::new();
+    let pad = HidWriter::<_, GAMEPAD_REPORT_LEN>::new(
+        &mut builder,
+        PAD_STATE.init(hid::State::new()),
+        hid::Config {
+            report_descriptor: GAMEPAD_REPORT_DESCRIPTOR,
+            request_handler: None,
+            poll_ms: 1,
+            max_packet_size: 16,
+            hid_subclass: HidSubclass::No,
+            hid_boot_protocol: HidBootProtocol::None,
+        },
+    );
+    static STREAM_STATE: StaticCell<hid::State> = StaticCell::new();
+    let depth_stream = HidWriter::<_, STREAM_REPORT_LEN>::new(
+        &mut builder,
+        STREAM_STATE.init(hid::State::new()),
+        hid::Config {
+            report_descriptor: STREAM_REPORT_DESCRIPTOR,
+            request_handler: None,
+            poll_ms: 1, // every microframe: up to 8000 frames a second
+            max_packet_size: 256,
+            hid_subclass: HidSubclass::No,
+            hid_boot_protocol: HidBootProtocol::None,
+        },
+    );
+
     static USB_EVENTS: StaticCell<UsbEvents> = StaticCell::new();
     builder.handler(USB_EVENTS.init(UsbEvents));
 
@@ -295,6 +335,8 @@ async fn main(spawner: Spawner) {
     spawner.spawn(usb_task(usb).unwrap());
     spawner.spawn(hid_task(kb).unwrap());
     spawner.spawn(consumer_task(consumer).unwrap());
+    spawner.spawn(gamepad_task(pad).unwrap());
+    spawner.spawn(stream_task(depth_stream).unwrap());
     spawner.spawn(vendor_task(vendor, store).unwrap());
     spawner.spawn(scan_task(scanner).unwrap());
 }
@@ -409,6 +451,27 @@ async fn consumer_task(mut consumer: HidWriter<'static, UsbDriver, CONSUMER_REPO
     }
 }
 
+/// Gamepad reports (analog WASD). Its own task for the same reason as the consumer one: a host that never polls the
+/// pad must not hold up key reports.
+#[embassy_executor::task]
+async fn gamepad_task(mut pad: HidWriter<'static, UsbDriver, GAMEPAD_REPORT_LEN>) -> ! {
+    loop {
+        pad.ready().await;
+        let g = GAMEPAD.wait().await;
+        let _ = pad.write(&g.to_bytes()).await;
+    }
+}
+
+/// Depth frames for the host (see `common/src/stream.rs`). Off until the host asks for them.
+#[embassy_executor::task]
+async fn stream_task(mut out: HidWriter<'static, UsbDriver, STREAM_REPORT_LEN>) -> ! {
+    loop {
+        out.ready().await;
+        let f = STREAM.wait().await;
+        let _ = out.write(&f).await;
+    }
+}
+
 #[embassy_executor::task]
 async fn scan_task(mut scanner: scan::Scanner) -> ! {
     let mut ema = [Ema::new(); NUM_KEYS];
@@ -416,6 +479,7 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
     let mut keys = [0u16; NUM_KEYS];
     let mut grid: Grid = [[0; MUX_CHANNELS]; NUM_MUX];
     let mut last = Reports::default();
+    let mut last_pad = GamepadReport::ZERO;
     let mut ticker = Ticker::every(Duration::from_micros((REPORT_PERIOD_NS / 1000) as u64));
     loop {
         ticker.next().await;
@@ -433,6 +497,9 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
         );
 
         let mut dbg_scan = None;
+        let mut frame = None;
+        let mut pad = GamepadReport::ZERO;
+        let mut taps = NkroReport::default();
         let calibrating = with_shared(|s| {
             s.calibrator.feed(&keys);
             let mut depths = [0u16; NUM_KEYS];
@@ -461,18 +528,51 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
                 let seq = s.debug.on_scan(t0, end, |i| (ema[i].value(), down[i]));
                 dbg_scan = Some((seq, end));
             }
+            // Fn + G: analog WASD on or off, once, at key-down. The engine applies it at the start of the next scan.
+            if kb.take_toggle() {
+                s.profiles.engine.toggle_wasd();
+            }
+            if s.stream.tick() {
+                let mut flags = 0;
+                if s.profiles.engine.wasd_mode() == WasdMode::Analog {
+                    flags |= stream::flag::ANALOG_WASD;
+                }
+                s.stream_seq = s.stream_seq.wrapping_add(1);
+                frame = Some(
+                    stream::Frame {
+                        seq: s.stream_seq,
+                        flags,
+                        slot: s.profiles.engine.active_slot() as u8,
+                        depths: s.distance,
+                        down: s.pressed,
+                    }
+                    .encode(),
+                );
+            }
+            pad = s.profiles.engine.gamepad();
+            taps = *s.profiles.engine.taps();
             matches!(
                 s.calibrator.phase(),
                 Phase::Rest | Phase::RestDone | Phase::Press
             )
         });
+        if let Some(f) = frame {
+            STREAM.signal(f);
+        }
 
         // Calibration presses every key: type nothing while it runs.
         let r = if calibrating {
+            pad = GamepadReport::ZERO;
             Reports::default()
         } else {
-            kb.reports()
+            let mut r = kb.reports();
+            r.keyboard.merge(&taps);
+            r
         };
+        if pad != last_pad {
+            GAMEPAD.signal(pad);
+            last_pad = pad;
+        }
         if r.consumer != last.consumer {
             CONSUMER.signal(r.consumer);
         }
@@ -692,6 +792,10 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
             }
             Err(_) => ack(cmd::CAL_RESET, Status::FlashError, 0),
         },
+        Request::Stream { every } => {
+            with_shared(|s| s.stream.set(every));
+            ack(cmd::STREAM, Status::Ok, every)
+        }
         Request::Bootloader => ack(cmd::BOOTLOADER, Status::Ok, 0),
         // Answered above by `ProfileService`; kept here so the match stays exhaustive without a panic path.
         Request::ProfileInfo
@@ -702,6 +806,11 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
         | Request::SetSocd { .. }
         | Request::SaveProfile { .. }
         | Request::LoadDefaults { .. }
+        | Request::GetExtras { .. }
+        | Request::SetExtras { .. }
+        | Request::GetBind { .. }
+        | Request::SetBind { .. }
+        | Request::ToggleWasd
         | Request::DebugConfig(_)
         | Request::DebugStatus
         | Request::DebugDrain { .. } => ack(0, Status::UnknownCommand, 0),

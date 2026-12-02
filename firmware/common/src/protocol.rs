@@ -8,6 +8,7 @@ use crate::debug::{
     Config as DebugConfig, Counters, DrainKind, REPORTS_PER_DRAIN, ReportStamp, SAMPLES_PER_DRAIN,
     STAMPS_PER_DRAIN, Sample, Select, Stamp,
 };
+use crate::extras::{DepthBind, MAX_BINDS, WasdKeys, WasdMode};
 use crate::keytable::NUM_KEYS;
 use crate::profile::{KEY_PARAMS_LEN, KeyParams, NUM_SLOTS, ProfileError, field};
 use crate::socd::{MAX_SOCD_PAIRS, SocdMode, SocdPair};
@@ -17,8 +18,8 @@ pub const REPORT_LEN: usize = crate::hid::VENDOR_REPORT_LEN;
 ///
 /// Version 2 added the profile and SOCD commands (0x40-0x47, `docs/hid-profiles.md`), version 3 the read-only debug
 /// and measurement commands (0x50-0x52, `docs/benchmarking.md`); the calibration commands and the `Info` layout are
-/// unchanged from version 1.
-pub const PROTOCOL_VERSION: u8 = 3;
+/// unchanged from version 1. Version 4 added analog WASD and depth binds (0x48-0x4C) and the depth stream (0x60).
+pub const PROTOCOL_VERSION: u8 = 4;
 /// Key statuses per `KeyStatus` response.
 pub const KEYS_PER_STATUS: usize = 5;
 pub const KEY_STATUS_ENTRY: usize = 12;
@@ -42,9 +43,15 @@ pub mod cmd {
     pub const SET_SOCD: u8 = 0x45;
     pub const SAVE_PROFILE: u8 = 0x46;
     pub const LOAD_DEFAULTS: u8 = 0x47;
+    pub const GET_EXTRAS: u8 = 0x48;
+    pub const SET_EXTRAS: u8 = 0x49;
+    pub const GET_BIND: u8 = 0x4A;
+    pub const SET_BIND: u8 = 0x4B;
+    pub const TOGGLE_WASD: u8 = 0x4C;
     pub const DEBUG_CONFIG: u8 = 0x50;
     pub const DEBUG_STATUS: u8 = 0x51;
     pub const DEBUG_DRAIN: u8 = 0x52;
+    pub const STREAM: u8 = 0x60;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +73,8 @@ pub enum Status {
     BadPair = 9,
     /// SOCD pair invalid, or a key would be in two active pairs.
     BadSocd = 10,
+    /// WASD keys or a depth bind do not validate.
+    BadExtras = 11,
 }
 
 impl Status {
@@ -82,6 +91,7 @@ impl Status {
             8 => Self::BadParams,
             9 => Self::BadPair,
             10 => Self::BadSocd,
+            11 => Self::BadExtras,
             _ => return None,
         })
     }
@@ -179,6 +189,35 @@ pub enum Request {
     LoadDefaults {
         slot: u8,
     },
+    /// WASD mode, the four WASD keys and the tap length of a slot.
+    GetExtras {
+        slot: u8,
+    },
+    /// Set them. RAM only. The mode takes effect at the start of the next scan, with every WASD output released
+    /// first.
+    SetExtras {
+        slot: u8,
+        mode: WasdMode,
+        wasd: WasdKeys,
+        tap_hold: u16,
+    },
+    /// Depth bind `index` of a slot.
+    GetBind {
+        slot: u8,
+        index: u8,
+    },
+    /// Set depth bind `index` (a bind without the enabled flag is an empty slot). RAM only.
+    SetBind {
+        slot: u8,
+        index: u8,
+        bind: DepthBind,
+    },
+    /// Flip the WASD mode of the active slot (what Fn + G does). Answers with the new mode in `detail`.
+    ToggleWasd,
+    /// Depth stream on its own interface: every `every`-th scan becomes a frame, 0 = off (`stream`).
+    Stream {
+        every: u16,
+    },
     /// Read-only measurement mode (`debug`): configure it; enabling clears its rings and counters.
     DebugConfig(DebugConfig),
     /// The measurement counters.
@@ -253,6 +292,38 @@ impl Request {
                 b[1] = slot;
                 cmd::LOAD_DEFAULTS
             }
+            Self::GetExtras { slot } => {
+                b[1] = slot;
+                cmd::GET_EXTRAS
+            }
+            Self::SetExtras {
+                slot,
+                mode,
+                wasd,
+                tap_hold,
+            } => {
+                b[1] = slot;
+                b[2] = mode as u8;
+                b[3..7].copy_from_slice(&wasd);
+                put16(&mut b, 7, tap_hold);
+                cmd::SET_EXTRAS
+            }
+            Self::GetBind { slot, index } => {
+                b[1] = slot;
+                b[2] = index;
+                cmd::GET_BIND
+            }
+            Self::SetBind { slot, index, bind } => {
+                b[1] = slot;
+                b[2] = index;
+                b[3..3 + crate::extras::BIND_LEN].copy_from_slice(&bind.encode());
+                cmd::SET_BIND
+            }
+            Self::ToggleWasd => cmd::TOGGLE_WASD,
+            Self::Stream { every } => {
+                put16(&mut b, 1, every);
+                cmd::STREAM
+            }
             Self::DebugConfig(c) => {
                 b[1] = u8::from(c.enable) | (u8::from(c.stamps) << 1);
                 (b[2], b[3]) = match c.select {
@@ -299,6 +370,14 @@ impl Request {
                 Ok(p)
             } else {
                 Err(Status::BadPair)
+            }
+        };
+        let bind_index = || {
+            let i = at(2)?;
+            if (i as usize) < MAX_BINDS {
+                Ok(i)
+            } else {
+                Err(Status::BadArgument)
             }
         };
         let Some(&c) = b.first() else {
@@ -363,6 +442,43 @@ impl Request {
                     mode: SocdMode::from_u8(at(5)?).ok_or(Status::BadArgument)?,
                     hysteresis: u16::from_le_bytes([at(6)?, at(7)?]),
                 },
+            },
+            cmd::GET_EXTRAS => Self::GetExtras { slot: slot()? },
+            cmd::SET_EXTRAS => {
+                let s = slot()?;
+                let mode = WasdMode::from_u8(at(2)?).ok_or(Status::BadArgument)?;
+                let wasd: WasdKeys = [at(3)?, at(4)?, at(5)?, at(6)?];
+                let tap_hold = u16::from_le_bytes([at(7)?, at(8)?]);
+                crate::extras::Extras::validate_wasd(&wasd, tap_hold)
+                    .map_err(|_| Status::BadExtras)?;
+                Self::SetExtras {
+                    slot: s,
+                    mode,
+                    wasd,
+                    tap_hold,
+                }
+            }
+            cmd::GET_BIND => Self::GetBind {
+                slot: slot()?,
+                index: bind_index()?,
+            },
+            cmd::SET_BIND => {
+                let s = slot()?;
+                let index = bind_index()?;
+                let bind = b
+                    .get(3..)
+                    .and_then(DepthBind::decode)
+                    .ok_or(Status::BadArgument)?;
+                bind.validate().map_err(|_| Status::BadExtras)?;
+                Self::SetBind {
+                    slot: s,
+                    index,
+                    bind,
+                }
+            }
+            cmd::TOGGLE_WASD => Self::ToggleWasd,
+            cmd::STREAM => Self::Stream {
+                every: u16::from_le_bytes([at(1)?, at(2)?]),
             },
             cmd::SAVE_PROFILE => Self::SaveProfile { slot: slot()? },
             cmd::LOAD_DEFAULTS => Self::LoadDefaults { slot: slot()? },
@@ -476,6 +592,17 @@ pub enum Response {
         pair: u8,
         cfg: SocdPair,
     },
+    Extras {
+        slot: u8,
+        mode: WasdMode,
+        wasd: WasdKeys,
+        tap_hold: u16,
+    },
+    Bind {
+        slot: u8,
+        index: u8,
+        bind: DepthBind,
+    },
     DebugCounters(Counters),
     DebugSamples {
         count: u8,
@@ -530,6 +657,7 @@ pub const fn profile_error_status(e: ProfileError) -> (Status, u16) {
         ProfileError::BadParams(k, _) => (Status::BadParams, k as u16),
         ProfileError::BadPair => (Status::BadPair, 0),
         ProfileError::BadSocd => (Status::BadSocd, 0),
+        ProfileError::BadExtras(_) => (Status::BadExtras, 0),
     }
 }
 
@@ -632,6 +760,27 @@ impl Response {
                     let o = PROFILE_KEYS_AT + n * KEY_PARAMS_LEN;
                     b[o..o + KEY_PARAMS_LEN].copy_from_slice(&k.encode());
                 }
+            }
+            Self::Extras {
+                slot,
+                mode,
+                wasd,
+                tap_hold,
+            } => {
+                b[0] = cmd::GET_EXTRAS;
+                b[1] = Status::Ok as u8;
+                b[2] = *slot;
+                b[3] = *mode as u8;
+                b[4..8].copy_from_slice(wasd);
+                put16(&mut b, 8, *tap_hold);
+                b[10] = MAX_BINDS as u8;
+            }
+            Self::Bind { slot, index, bind } => {
+                b[0] = cmd::GET_BIND;
+                b[1] = Status::Ok as u8;
+                b[2] = *slot;
+                b[3] = *index;
+                b[4..4 + crate::extras::BIND_LEN].copy_from_slice(&bind.encode());
             }
             Self::DebugCounters(c) => {
                 b[0] = cmd::DEBUG_STATUS;
@@ -785,6 +934,17 @@ impl Response {
                 page_error: b[8],
                 key_params_len: b[9],
             }),
+            cmd::GET_EXTRAS => Self::Extras {
+                slot: b[2],
+                mode: WasdMode::from_u8(b[3])?,
+                wasd: [b[4], b[5], b[6], b[7]],
+                tap_hold: get16(b, 8),
+            },
+            cmd::GET_BIND => Self::Bind {
+                slot: b[2],
+                index: b[3],
+                bind: DepthBind::decode(&b[4..])?,
+            },
             cmd::GET_PROFILE => {
                 let count = b[4];
                 if count as usize > KEYS_PER_PROFILE_READ {

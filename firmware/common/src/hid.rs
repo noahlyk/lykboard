@@ -267,6 +267,13 @@ impl NkroReport {
             .filter(move |&u| self.contains(u))
     }
 
+    /// Adds every usage set in `other` (the depth binds' taps go into the keyboard report this way).
+    pub fn merge(&mut self, other: &Self) {
+        for (a, b) in self.0.iter_mut().zip(&other.0) {
+            *a |= b;
+        }
+    }
+
     pub const fn modifiers(&self) -> u8 {
         self.0[0]
     }

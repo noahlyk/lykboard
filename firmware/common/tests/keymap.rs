@@ -145,8 +145,8 @@ fn exactly_one_fn_key_and_one_bootloader_key() {
 fn fn_layer_size_and_arrows() {
     let n = FN_LAYER.iter().filter(|a| a.is_some()).count();
     // 12 media/system on the F row + 12 F13-F24 + 5 transport (Q to T) + Home/End/Ins + 2 zoom ([ ]) + 4 modifiers (A S D F)
-    // + ; Super + 4 arrows + Lock + 4 apps (Z to V) + Boot + 5 browser toolbar (N M , . /)
-    assert_eq!(n, 12 + 12 + 5 + 3 + 2 + 4 + 1 + 4 + 1 + 4 + 1 + 5);
+    // + ; Super + 4 arrows + Lock + 4 apps (Z to V) + Boot + 5 browser toolbar (N M , . /) + Wasd toggle on G
+    assert_eq!(n, 12 + 12 + 5 + 3 + 2 + 4 + 1 + 4 + 1 + 4 + 1 + 5 + 1);
     let arrows = [
         ("R4C7", key::LEFT),
         ("R4C8", key::DOWN),
@@ -163,13 +163,30 @@ fn fn_layer_groups_follow_the_layout() {
     use steno_common::hid::consumer as c;
     let at = |id: &str| FN_LAYER[key_index(id).unwrap()];
     // Media and system stay on the F row, in clusters: Mute Vol- Vol+ | Prev Play Next | Br- Br+.
-    let media = [c::MUTE, c::VOLUME_DOWN, c::VOLUME_UP, c::PREV_TRACK, c::PLAY_PAUSE, c::NEXT_TRACK, c::BRIGHTNESS_DOWN, c::BRIGHTNESS_UP];
+    let media = [
+        c::MUTE,
+        c::VOLUME_DOWN,
+        c::VOLUME_UP,
+        c::PREV_TRACK,
+        c::PLAY_PAUSE,
+        c::NEXT_TRACK,
+        c::BRIGHTNESS_DOWN,
+        c::BRIGHTNESS_UP,
+    ];
     for (i, u) in media.into_iter().enumerate() {
-        assert_eq!(at(&format!("R1C{}", i + 2)), Some(Action::Consumer(u)), "F row key {}", i + 1);
+        assert_eq!(
+            at(&format!("R1C{}", i + 2)),
+            Some(Action::Consumer(u)),
+            "F row key {}",
+            i + 1
+        );
     }
     // F13..F24 on the number row, in order.
     for i in 0..12 {
-        assert_eq!(at(&format!("R2C{}", i + 2)), Some(Action::Key(key::F13 + i as u8)));
+        assert_eq!(
+            at(&format!("R2C{}", i + 2)),
+            Some(Action::Key(key::F13 + i as u8))
+        );
     }
     // Navigation: Home above Left, End above Right, arrows in Vim order on H J K L.
     assert_eq!(at("R3C7"), Some(Action::Key(key::HOME)));
@@ -188,15 +205,24 @@ fn fn_layer_groups_follow_the_layout() {
     // Transport on the left top row Q to T: Rewind Stop Fast-forward Eject Record.
     let transport = [c::REWIND, c::STOP, c::FAST_FORWARD, c::EJECT, c::RECORD];
     for (i, u) in transport.into_iter().enumerate() {
-        assert_eq!(at(&format!("R3C{}", i + 2)), Some(Action::Consumer(u)), "transport key {}", i + 1);
+        assert_eq!(
+            at(&format!("R3C{}", i + 2)),
+            Some(Action::Consumer(u)),
+            "transport key {}",
+            i + 1
+        );
     }
     // Apps on the left bottom row Z to V.
     assert_eq!(at("R5C2"), Some(Action::Consumer(c::AL_EMAIL)));
     assert_eq!(at("R5C3"), Some(Action::Consumer(c::AL_FILE_BROWSER)));
     assert_eq!(at("R5C4"), Some(Action::Consumer(c::AL_CALCULATOR)));
     assert_eq!(at("R5C5"), Some(Action::Consumer(c::AL_TASK_MANAGER)));
+    // Analog WASD on/off: Fn + G, a latched action (it fires at key-down).
+    assert_eq!(at("R4C6"), Some(Action::ToggleWasd));
     // Left transparent on purpose so combinations still work under Fn.
-    for id in ["R1C1", "R2C1", "R3C1", "R4C1", "R4C6", "R3C8", "R3C9", "R4C12", "R5C13", "T1", "T2", "T3", "T4"] {
+    for id in [
+        "R1C1", "R2C1", "R3C1", "R4C1", "R3C8", "R3C9", "R4C12", "R5C13", "T1", "T2", "T3", "T4",
+    ] {
         assert_eq!(at(id), None, "{id} should stay transparent");
     }
 }
