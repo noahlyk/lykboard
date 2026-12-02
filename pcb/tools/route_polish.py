@@ -412,8 +412,10 @@ class Polisher(spec_fix.Fixer):
         n = 0
         for chain, pts, tips in self.chains():
             k = len(chain)
-            if k < 3:
-                continue
+            if k < 2 or (k == 2 and min(math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]) for i in range(2)) >= 0.2):
+                continue                                              # two segments are only worth a look when one of them is a tiny jog
+            if chain[0].GetNetname().startswith("USB_D"):
+                continue                                              # the pair is length-matched and tuned by route_usb.py: its lengths stay
             pin = self.pinned(chain, pts)
             t, net, layer = chain[0], chain[0].GetNetCode(), chain[0].GetLayer()
             wmax = max(x.GetWidth() for x in chain)
@@ -463,7 +465,8 @@ class Polisher(spec_fix.Fixer):
                             polys = [[P0, pts[j]]] if j == i + 1 and (i > 0 or st == pts[0]) else self.octi_paths(P0, pts[j])
                             for poly in polys:
                                 ln = sum(math.hypot(poly[m + 1][0] - poly[m][0], poly[m + 1][1] - poly[m][1]) for m in range(len(poly) - 1))
-                                if (j > i + 1 and ln > old * 1.03 + 0.05) or not feasible(poly):
+                                kept = j == i + 1 and P0 == pts[i] and poly[-1] == pts[j]      # the segment as it is: its copper is already there
+                                if (j > i + 1 and ln > old * 1.03 + 0.05) or not (kept or feasible(poly)):
                                     continue
                                 cand = (base[0] + len(poly) - 1, base[1] + ln, i, base[3] + poly[1:])
                                 if j not in dp or cand[:2] < dp[j][:2]:

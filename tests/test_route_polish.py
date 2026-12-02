@@ -123,8 +123,9 @@ class RealBoard(unittest.TestCase):
         self.assertEqual(q["duplicate_segments"], 0)
         self.assertLessEqual(q["acute_bends_off_pads"], 1)
         self.assertLessEqual(q["jogs_under_0.05mm_off_pads"], 14, "tiny jogs left by the router (the polish collapses what it safely can)")
-        self.assertLessEqual(sum(q["tracks"].values()), 2800, "segment count: every extra segment is a bend (was 3260 before the chain re-router)")
-        self.assertLessEqual(q["clearance_under_0.2mm"], 217, "spots closer than 0.2 mm (ratchet: it only goes down)")
+        self.assertLessEqual(sum(q["tracks"].values()), 2450, "segment count: every extra segment is a bend (was 3260 before the chain re-router, 2769 before it learned to pass its own tight segments)")
+        self.assertLessEqual(q["segments_0.01_to_0.2mm"], 140, "tiny segments (the rest are pad-to-via stubs and dodges around other copper; was 359)")
+        self.assertLessEqual(q["clearance_under_0.2mm"], 213, "spots closer than 0.2 mm (ratchet: it only goes down)")
 
 
 if __name__ == "__main__":
