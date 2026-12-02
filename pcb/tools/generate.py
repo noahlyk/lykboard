@@ -1791,7 +1791,7 @@ pro = {
                                                     "min_via_annular_width": 0.1}}},      # the house spec of pcb/fab_spec.json (tests/test_fab_spec.py)
     "net_settings": {
         "classes": [
-            {"name": "Default", "clearance": 0.16, "track_width": 0.2, "via_diameter": 0.6,
+            {"name": "Default", "clearance": 0.15, "track_width": 0.2, "via_diameter": 0.6,
              "via_drill": 0.3, "diff_pair_width": 0.2, "diff_pair_gap": 0.15, "priority": 2147483647},
             {"name": "USB_HS", "clearance": 0.15, "track_width": USB_PAIR_WIDTH, "via_diameter": 0.6,
              "via_drill": 0.3, "diff_pair_width": USB_PAIR_WIDTH, "diff_pair_gap": USB_PAIR_GAP,

@@ -10,6 +10,8 @@
 #     mkdir -p ~/.cache/steno-gen && cp pcb/fab_spec.json ~/.cache/steno-gen/ && STENO_OUT=~/.cache/steno-gen/kicad python3 pcb/tools/generate.py && IN=~/.cache/steno-gen/kicad/steno.kicad_pcb pcb/tools/route_all.sh)
 # Build the Rust router once first:  (cd pcb/router && cargo build --release)
 set -eu
+SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"          # absolute: the retry at the end runs this script again after the cd below
+[ -n "${IN:-}" ] && IN="$(cd "$(dirname "$IN")" && pwd)/$(basename "$IN")"
 cd "$(dirname "$0")/.."
 W="${1:-$HOME/.cache/steno-route}"; mkdir -p "$W"
 export ROUTER_BIN=router/target/release/steno-router
@@ -18,16 +20,18 @@ ATTEMPT="${ATTEMPT:-1}"
 if [ -z "${SKIP_PRE:-}" ]; then
 nice -n 10 python3 -u tools/route.py --scripted-only ${IN:+--in "$IN"} --work "$W/fr" > "$W/stage.log" 2>&1
 cp "$W/fr/scripted.kicad_pcb" "$W/stage.kicad_pcb"; cp "$W/fr/scripted.kicad_pro" "$W/stage.kicad_pro"; cp kicad/steno.kicad_dru "$W/stage.kicad_dru"
-# four steps, in this order (each one only fits if the earlier ones went first): the ADC mux outputs (the staircase of stubs at the MCU south
-# pins), then reset (NRST needs its corridor before the crystal takes it: with the crystal first the router never closed it), then the +3V3 feed
-# (corridor next to MCU pad 11), then the crystal / reference nets.  The MCU pocket is the documented exception
+# five steps, in this order (each one only fits if the earlier ones went first): the ADC mux outputs (the staircase of stubs at the MCU south
+# pins), then reset (NRST needs its corridor before the crystal takes it: with the crystal first the router never closed it), then the crystal, then the +3V3 feed
+# (corridor next to MCU pad 11), then the reference / VCAP / boot nets (with the crystal after +3V3 it failed on a fresh board).  The MCU pocket is the documented exception
 # area of pcb/fab_spec.json (0.127 allowed), so the first pass uses 0.15 here, not 0.18.
-cp "$W/stage.kicad_pro" "$W/pre0.kicad_pro"; cp "$W/stage.kicad_pro" "$W/pre0b.kicad_pro"; cp "$W/stage.kicad_pro" "$W/pre1.kicad_pro"
+cp "$W/stage.kicad_pro" "$W/pre0.kicad_pro"; cp "$W/stage.kicad_pro" "$W/pre0b.kicad_pro"; cp "$W/stage.kicad_pro" "$W/pre0c.kicad_pro"; cp "$W/stage.kicad_pro" "$W/pre1.kicad_pro"
 STEP_MUX=MUX3_OUT,MUX4_OUT,MUX5_OUT,MUX6_OUT,MUX7_OUT,MUX8_OUT,MUX9_OUT
-STEP_REST=HSE_IN,HSE_OUT,USB_REXT,VCAP1,VCAP2,VDD12OTGHS,BOOT0,CC1,CC2
+STEP_XTAL=HSE_IN,HSE_OUT
+STEP_REST=USB_REXT,VCAP1,VCAP2,VDD12OTGHS,BOOT0,CC1,CC2
 nice -n 10 router/route.sh "$W/stage.kicad_pcb" "$W/pre0.kicad_pcb" --nets "$STEP_MUX" --clr 0.15 > "$W/pre.log" 2>&1
 nice -n 10 router/route.sh "$W/pre0.kicad_pcb" "$W/pre0b.kicad_pcb" --nets "NRST" --clr 0.15 >> "$W/pre.log" 2>&1
-nice -n 10 router/route.sh "$W/pre0b.kicad_pcb" "$W/pre1.kicad_pcb" --nets "+3V3" --clr 0.15 >> "$W/pre.log" 2>&1
+nice -n 10 router/route.sh "$W/pre0b.kicad_pcb" "$W/pre0c.kicad_pcb" --nets "$STEP_XTAL" --clr 0.15 >> "$W/pre.log" 2>&1
+nice -n 10 router/route.sh "$W/pre0c.kicad_pcb" "$W/pre1.kicad_pcb" --nets "+3V3" --clr 0.15 >> "$W/pre.log" 2>&1
 nice -n 10 router/route.sh "$W/pre1.kicad_pcb" "$W/pre.kicad_pcb" --nets "$STEP_REST" --clr 0.15 >> "$W/pre.log" 2>&1
 cp "$W/stage.kicad_pro" "$W/pre.kicad_pro"
 fi
@@ -67,6 +71,6 @@ python3 tools/check_drc.py --pcb "$W/final.kicad_pcb" > "$W/drc.log" 2>&1 || tru
 if ! grep -q " 0 unconnected" "$W/drc.log" && [ "$ATTEMPT" -lt 3 ]; then
   echo "attempt $ATTEMPT left open nets: trying the Freerouting step again" >> "$W/retry.log"
   cp "$W/drc.log" "$W/drc-attempt$ATTEMPT.log"
-  ATTEMPT=$((ATTEMPT + 1)) SKIP_PRE=1 exec sh "$0" "$@"
+  ATTEMPT=$((ATTEMPT + 1)) SKIP_PRE=1 exec sh "$SELF" "$@"
 fi
 echo ROUTE-ALL-DONE >> "$W/drc.log"
