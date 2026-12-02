@@ -68,9 +68,19 @@ python3 tools/silk.py --pcb "$W/final.kicad_pcb" > "$W/silk.log" 2>&1 || true   
 python3 tools/check_spec.py --pcb "$W/final.kicad_pcb" > "$W/spec.log" 2>&1 || true
 python3 tools/check_drc.py --pcb "$W/final.kicad_pcb" > "$W/drc.log" 2>&1 || true
 # Freerouting is not deterministic: when nets are still open, run its step again on the same pre-routed board (up to 3 attempts)
+# every attempt is scored (open nets x 100 + violations) and the best one is kept: the last attempt is not always the cleanest
+SCORE=$(sed -n 's/^DRC: \([0-9]*\) violations, \([0-9]*\) unconnected.*/\2 \1/p' "$W/drc.log" | head -1 | awk '{print $1*100+$2}')
+SCORE="${SCORE:-999999}"
+if [ ! -f "$W/best.score" ] || [ "$ATTEMPT" = 1 ] || [ "$SCORE" -lt "$(cat "$W/best.score")" ]; then
+  echo "$SCORE" > "$W/best.score"; cp "$W/final.kicad_pcb" "$W/best.kicad_pcb"; cp "$W/drc.log" "$W/best.drc.log"; cp "$W/spec.log" "$W/best.spec.log"
+fi
 if ! grep -q " 0 unconnected" "$W/drc.log" && [ "$ATTEMPT" -lt 3 ]; then
-  echo "attempt $ATTEMPT left open nets: trying the Freerouting step again" >> "$W/retry.log"
+  echo "attempt $ATTEMPT scored $SCORE (best $(cat "$W/best.score")): trying the Freerouting step again" >> "$W/retry.log"
   cp "$W/drc.log" "$W/drc-attempt$ATTEMPT.log"
   ATTEMPT=$((ATTEMPT + 1)) SKIP_PRE=1 exec sh "$SELF" "$@"
+fi
+if [ "$SCORE" -gt "$(cat "$W/best.score")" ]; then      # the last attempt was worse than an earlier one: hand back the earlier one
+  echo "attempt $ATTEMPT scored $SCORE, keeping the best ($(cat "$W/best.score"))" >> "$W/retry.log"
+  cp "$W/best.kicad_pcb" "$W/final.kicad_pcb"; cp "$W/best.drc.log" "$W/drc.log"; cp "$W/best.spec.log" "$W/spec.log"
 fi
 echo ROUTE-ALL-DONE >> "$W/drc.log"
