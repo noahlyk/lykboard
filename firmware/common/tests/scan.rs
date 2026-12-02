@@ -116,3 +116,24 @@ fn bootloader_key_decision() {
     assert!(held(1400, &page));
     assert!(!held(3000, &page), "moving the wrong way is not a press");
 }
+
+#[test]
+fn direct_lookup_equals_the_grid_path() {
+    use steno_common::scan::{DMA_LEN, KEY_SRC, keys_from_dma};
+    let mut bufs = [[0u16; DMA_LEN]; 3];
+    let mut v = 1u16;
+    for b in &mut bufs {
+        for x in b.iter_mut() {
+            *x = v; // every sample different, so a wrong index cannot hide
+            v += 1;
+        }
+    }
+    let mut via_grid = [0u16; NUM_KEYS];
+    keys_from_grid(&grid_from_dma(&bufs), 0, &mut via_grid);
+    let mut direct = [0u16; NUM_KEYS];
+    keys_from_dma(&bufs, &mut direct);
+    assert_eq!(direct, via_grid);
+    // no two keys read the same sample
+    let mut seen = std::collections::HashSet::new();
+    assert!(KEY_SRC.iter().all(|s| seen.insert(*s)));
+}

@@ -44,7 +44,7 @@
 mod scan;
 mod store;
 
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use embassy_executor::Spawner;
@@ -72,7 +72,7 @@ use steno_common::calib::{
 };
 use steno_common::debug::DebugState;
 use steno_common::extras::WasdMode;
-use steno_common::filter::Ema;
+use steno_common::frontend::Frontend;
 use steno_common::gamepad::{GAMEPAD_REPORT_DESCRIPTOR, GAMEPAD_REPORT_LEN, GamepadReport};
 use steno_common::hid::{
     CONSUMER_REPORT_DESCRIPTOR, CONSUMER_REPORT_LEN, ConsumerReport, NKRO_REPORT_DESCRIPTOR,
@@ -80,13 +80,14 @@ use steno_common::hid::{
 };
 use steno_common::keymap::{Keyboard, Reports};
 use steno_common::keytable::{MUX_CHANNELS, NUM_KEYS, NUM_MUX, TABLE_HASH};
+use steno_common::mouse::{MOUSE_REPORT_DESCRIPTOR, MOUSE_REPORT_LEN, MouseKeys, MouseReport};
 use steno_common::profile::{KeyParams, PAGE_BYTES as PROFILE_PAGE_BYTES, ProfileSet};
 use steno_common::protocol::{
     self, Info, KEYS_PER_STATUS, KeyStatus, Progress, Request, Response, Status, flag,
 };
 use steno_common::scan::{Grid, keys_from_grid};
 use steno_common::service::{Handled, ProfileService};
-use steno_common::settings::{BOOT_REST_SAMPLES, CAL_REST_SAMPLES, CROSSTALK_K_Q16, FILTER_SHIFT};
+use steno_common::settings::{BOOT_REST_SAMPLES, CAL_REST_SAMPLES, CROSSTALK_K_Q16};
 use steno_common::stream::{self, STREAM_REPORT_DESCRIPTOR, STREAM_REPORT_LEN};
 use steno_common::timing::{REPORT_PERIOD_NS, full_scan_ns};
 use steno_common::{clocks, usb_ids};
@@ -102,6 +103,8 @@ const CAL_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 /// State shared between the scan task and the vendor task.
 struct Shared {
     cal: Calibration,
+    /// Filter, calibrated depth and rest tracking per key, built from `cal` (rebuilt when it changes).
+    front: Frontend,
     calibrator: Calibrator,
     boot_rest: [u16; NUM_KEYS],
     raw: [u16; NUM_KEYS],
@@ -129,11 +132,16 @@ static CONSUMER: Signal<ThreadModeRawMutex, ConsumerReport> = Signal::new();
 static GAMEPAD: Signal<ThreadModeRawMutex, GamepadReport> = Signal::new();
 /// Latest depth frame; a reader that is slower than the scan skips frames (the frame number shows it).
 static STREAM: Signal<ThreadModeRawMutex, [u8; STREAM_REPORT_LEN]> = Signal::new();
+/// Mouse motion not sent yet. Motion is relative, so unlike the other reports it must add up while the host is slow
+/// to poll, never be overwritten: the scan task adds, the mouse task takes all of it.
+static MOUSE_PENDING: Mutex<ThreadModeRawMutex, Cell<MouseReport>> =
+    Mutex::new(Cell::new(MouseReport::ZERO));
+static MOUSE_WAKE: Signal<ThreadModeRawMutex, ()> = Signal::new();
 /// A key changed while the bus is suspended: ask the host to wake up (remote wakeup).
 static WAKE: Signal<ThreadModeRawMutex, ()> = Signal::new();
 static SUSPENDED: AtomicBool = AtomicBool::new(false);
 static BOOT_PROTOCOL: AtomicBool = AtomicBool::new(false);
-static SCAN_NS: AtomicU32 = AtomicU32::new(0);
+static SCAN_CYCLES: AtomicU32 = AtomicU32::new(0);
 static SCAN_ERRORS: AtomicU32 = AtomicU32::new(0);
 /// Mirror of `Shared::debug.enabled()`, so the scan and USB tasks pay one relaxed load when it is off.
 static DEBUG_ON: AtomicBool = AtomicBool::new(false);
@@ -200,6 +208,7 @@ async fn main(spawner: Spawner) {
     let profiles = ProfileService::from_page(&profile_page);
     SHARED.lock(|s| {
         s.replace(Some(Shared {
+            front: Frontend::new(&cal, Some(&boot_rest)),
             cal,
             calibrator: Calibrator::new(),
             boot_rest,
@@ -327,6 +336,20 @@ async fn main(spawner: Spawner) {
         },
     );
 
+    static MOUSE_STATE: StaticCell<hid::State> = StaticCell::new();
+    let mouse = HidWriter::<_, MOUSE_REPORT_LEN>::new(
+        &mut builder,
+        MOUSE_STATE.init(hid::State::new()),
+        hid::Config {
+            report_descriptor: MOUSE_REPORT_DESCRIPTOR,
+            request_handler: None,
+            poll_ms: 1,
+            max_packet_size: 8,
+            hid_subclass: HidSubclass::No,
+            hid_boot_protocol: HidBootProtocol::None,
+        },
+    );
+
     static USB_EVENTS: StaticCell<UsbEvents> = StaticCell::new();
     builder.handler(USB_EVENTS.init(UsbEvents));
 
@@ -337,6 +360,7 @@ async fn main(spawner: Spawner) {
     spawner.spawn(consumer_task(consumer).unwrap());
     spawner.spawn(gamepad_task(pad).unwrap());
     spawner.spawn(stream_task(depth_stream).unwrap());
+    spawner.spawn(mouse_task(mouse).unwrap());
     spawner.spawn(vendor_task(vendor, store).unwrap());
     spawner.spawn(scan_task(scanner).unwrap());
 }
@@ -462,6 +486,40 @@ async fn gamepad_task(mut pad: HidWriter<'static, UsbDriver, GAMEPAD_REPORT_LEN>
     }
 }
 
+/// Mouse reports (mouse keys). Sends everything that has added up since the last report.
+#[embassy_executor::task]
+async fn mouse_task(mut mouse: HidWriter<'static, UsbDriver, MOUSE_REPORT_LEN>) -> ! {
+    loop {
+        mouse.ready().await;
+        MOUSE_WAKE.wait().await;
+        let m = MOUSE_PENDING.lock(|p| {
+            let m = p.get();
+            // The buttons stay as they are; the motion has been taken.
+            p.set(MouseReport {
+                buttons: m.buttons,
+                ..MouseReport::ZERO
+            });
+            m
+        });
+        let _ = mouse.write(&m.to_bytes()).await;
+    }
+}
+
+/// Adds one scan's mouse motion to what the mouse task will send.
+fn queue_mouse(m: MouseReport) {
+    MOUSE_PENDING.lock(|p| {
+        let q = p.get();
+        p.set(MouseReport {
+            buttons: m.buttons,
+            dx: q.dx.saturating_add(m.dx),
+            dy: q.dy.saturating_add(m.dy),
+            wheel: q.wheel.saturating_add(m.wheel),
+            pan: q.pan.saturating_add(m.pan),
+        });
+    });
+    MOUSE_WAKE.signal(());
+}
+
 /// Depth frames for the host (see `common/src/stream.rs`). Off until the host asks for them.
 #[embassy_executor::task]
 async fn stream_task(mut out: HidWriter<'static, UsbDriver, STREAM_REPORT_LEN>) -> ! {
@@ -474,58 +532,79 @@ async fn stream_task(mut out: HidWriter<'static, UsbDriver, STREAM_REPORT_LEN>) 
 
 #[embassy_executor::task]
 async fn scan_task(mut scanner: scan::Scanner) -> ! {
-    let mut ema = [Ema::new(); NUM_KEYS];
     let mut kb = Keyboard::new();
     let mut keys = [0u16; NUM_KEYS];
     let mut grid: Grid = [[0; MUX_CHANNELS]; NUM_MUX];
     let mut last = Reports::default();
+    // What the held keys send, rebuilt only on a scan where a key went down or up.
+    let mut held = Reports::default();
     let mut last_pad = GamepadReport::ZERO;
+    let mut mouse = MouseKeys::new();
+    let mut last_buttons = 0u8;
     let mut ticker = Ticker::every(Duration::from_micros((REPORT_PERIOD_NS / 1000) as u64));
     loop {
         ticker.next().await;
         let t0 = cortex_m::peripheral::DWT::cycle_count();
-        if scanner.scan(&mut grid).is_err() {
+        // Without crosstalk correction the readings come straight out of the DMA buffers, one lookup per key.
+        let scanned = if CROSSTALK_K_Q16 == 0 {
+            scanner.scan_keys(&mut keys)
+        } else {
+            scanner
+                .scan(&mut grid)
+                .map(|()| keys_from_grid(&grid, CROSSTALK_K_Q16, &mut keys))
+        };
+        if scanned.is_err() {
             SCAN_ERRORS.fetch_add(1, Ordering::Relaxed);
             scanner.recover();
             continue;
         }
-        keys_from_grid(&grid, CROSSTALK_K_Q16, &mut keys);
         let cycles = cortex_m::peripheral::DWT::cycle_count().wrapping_sub(t0);
-        SCAN_NS.store(
-            (cycles as u64 * 1_000_000_000 / clocks::SYSCLK_HZ as u64) as u32,
-            Ordering::Relaxed,
-        );
+        // Stored as cycles: turning them into nanoseconds is a 64-bit division, which belongs to whoever asks.
+        SCAN_CYCLES.store(cycles, Ordering::Relaxed);
 
         let mut dbg_scan = None;
         let mut frame = None;
         let mut pad = GamepadReport::ZERO;
         let mut taps = NkroReport::default();
+        let mut edges = false;
+        let mut mouse_input = None;
         let calibrating = with_shared(|s| {
             s.calibrator.feed(&keys);
-            let mut depths = [0u16; NUM_KEYS];
-            for i in 0..NUM_KEYS {
-                let filtered = ema[i].update(keys[i], FILTER_SHIFT);
-                depths[i] = s.cal.keys[i].distance(filtered);
-                s.raw[i] = keys[i];
-                s.distance[i] = depths[i];
-            }
+            let calibrating = matches!(
+                s.calibrator.phase(),
+                Phase::Rest | Phase::RestDone | Phase::Press
+            );
+            // Filter, calibrated depth and rest tracking: one pass, no division (`frontend`). The calibration
+            // procedure measures the rest itself, so tracking pauses while it runs.
+            s.front.set_tracking(!calibrating);
+            s.front.process(&keys, &mut s.distance);
+            s.raw = keys;
             // Pending profile switches and live edits take effect here, between scans, never in the middle of one;
             // then rapid trigger per key and SOCD per pair give the keys that are down.
-            let down = *s.profiles.engine.process(&depths);
+            let down = s.profiles.engine.process(&s.distance);
             for (i, &d) in down.iter().enumerate() {
                 if d != kb.is_pressed(i) {
+                    edges = true;
                     if d {
                         kb.press(i);
                     } else {
                         kb.release(i);
                     }
                 }
-                s.pressed[i] = kb.is_pressed(i);
+            }
+            if edges {
+                for (i, p) in s.pressed.iter_mut().enumerate() {
+                    *p = kb.is_pressed(i);
+                }
+            }
+            if kb.mouse_active() {
+                mouse_input = Some(kb.mouse_input(s.profiles.engine.scaled()));
             }
             // Measurement mode: read-only, after everything above has run; one load and branch when it is off.
             if DEBUG_ON.load(Ordering::Relaxed) {
                 let end = cortex_m::peripheral::DWT::cycle_count();
-                let seq = s.debug.on_scan(t0, end, |i| (ema[i].value(), down[i]));
+                let (front, out) = (&s.front, s.profiles.engine.outputs());
+                let seq = s.debug.on_scan(t0, end, |i| (front.filtered(i), out[i]));
                 dbg_scan = Some((seq, end));
             }
             // Fn + G: analog WASD on or off, once, at key-down. The engine applies it at the start of the next scan.
@@ -536,6 +615,9 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
                 let mut flags = 0;
                 if s.profiles.engine.wasd_mode() == WasdMode::Analog {
                     flags |= stream::flag::ANALOG_WASD;
+                }
+                if kb.mouse_layer() {
+                    flags |= stream::flag::MOUSE_LAYER;
                 }
                 s.stream_seq = s.stream_seq.wrapping_add(1);
                 frame = Some(
@@ -551,24 +633,34 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             }
             pad = s.profiles.engine.gamepad();
             taps = *s.profiles.engine.taps();
-            matches!(
-                s.calibrator.phase(),
-                Phase::Rest | Phase::RestDone | Phase::Press
-            )
+            calibrating
         });
         if let Some(f) = frame {
             STREAM.signal(f);
         }
 
         // Calibration presses every key: type nothing while it runs.
+        if edges {
+            held = kb.reports();
+        }
+        let mut m = MouseReport::ZERO;
         let r = if calibrating {
             pad = GamepadReport::ZERO;
+            mouse.reset();
             Reports::default()
         } else {
-            let mut r = kb.reports();
+            match mouse_input {
+                Some(input) => m = mouse.step(&input),
+                None => mouse.reset(),
+            }
+            let mut r = held;
             r.keyboard.merge(&taps);
             r
         };
+        if !m.is_still() || m.buttons != last_buttons {
+            last_buttons = m.buttons;
+            queue_mouse(m);
+        }
         if pad != last_pad {
             GAMEPAD.signal(pad);
             last_pad = pad;
@@ -680,7 +772,8 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                 table_hash: TABLE_HASH,
                 page_error,
                 scan_ns_calc: full_scan_ns(),
-                scan_ns_measured: SCAN_NS.load(Ordering::Relaxed),
+                scan_ns_measured: (SCAN_CYCLES.load(Ordering::Relaxed) as u64 * 1_000_000_000
+                    / clocks::SYSCLK_HZ as u64) as u32,
                 actuation: k0.actuation,
                 rt_press: k0.rt_press,
                 rt_release: k0.rt_release,
@@ -763,6 +856,7 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                     with_shared(|s| {
                         if stored {
                             s.cal = Calibration::from_page(&page);
+                            s.front.set_calibration(&s.cal);
                         }
                         s.calibrator.abort();
                     });
@@ -786,6 +880,7 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
             Ok(()) => {
                 with_shared(|s| {
                     s.cal = Calibration::fallback(&s.boot_rest, PageError::Erased);
+                    s.front.set_calibration(&s.cal);
                     s.calibrator.abort();
                 });
                 ack(cmd::CAL_RESET, Status::Ok, 0)

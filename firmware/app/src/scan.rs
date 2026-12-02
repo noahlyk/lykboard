@@ -23,8 +23,8 @@ use pac::adccommon::vals::Adcpre;
 use pac::dma::vals::{Dir, Pl, Size};
 use pac::gpio::vals::{Moder, Ospeedr, Ot};
 use steno_common::clocks::{ADC_DIV, SYSCLK_HZ};
-use steno_common::keytable::{ADC_SEQ, ADC_SEQ_LEN, MUX_INPUTS, SCAN_STEPS, SELECT_PINS};
-use steno_common::scan::{DMA_LEN, DmaBuffers, Grid, grid_from_dma};
+use steno_common::keytable::{ADC_SEQ, ADC_SEQ_LEN, MUX_INPUTS, NUM_KEYS, SCAN_STEPS, SELECT_PINS};
+use steno_common::scan::{DMA_LEN, DmaBuffers, Grid, grid_from_dma, keys_from_dma};
 use steno_common::timing::{SAMPLE_CYCLES, settle_cycles};
 
 /// (DMA2 stream, request channel) for ADC1, ADC2, ADC3.
@@ -235,8 +235,21 @@ impl Scanner {
     }
 
     /// Runs one full scan (busy, about `timing::full_scan_ns`) and stores it as a [mux][channel] grid.
-    #[allow(clippy::needless_pass_by_ref_mut)] // &mut: exclusive use of the ADCs and DMA streams
     pub fn scan(&mut self, grid: &mut Grid) -> Result<(), ScanTimeout> {
+        *grid = grid_from_dma(self.convert()?);
+        Ok(())
+    }
+
+    /// Runs one full scan and stores the readings by key index, straight from the DMA buffers (the hot path).
+    #[inline]
+    pub fn scan_keys(&mut self, keys: &mut [u16; NUM_KEYS]) -> Result<(), ScanTimeout> {
+        keys_from_dma(self.convert()?, keys);
+        Ok(())
+    }
+
+    /// Steps the mux through its 8 states and converts; returns the filled DMA buffers.
+    #[allow(clippy::needless_pass_by_ref_mut)] // &mut: exclusive use of the ADCs and DMA streams
+    fn convert(&mut self) -> Result<&DmaBuffers, ScanTimeout> {
         let sel = gpio(SELECT_PINS[0].port);
         let strobe = gpio(STROBE_PORT);
         strobe.bsrr().write(|w| w.set_bs(STROBE_PIN as usize, true));
@@ -264,9 +277,8 @@ impl Scanner {
         // The buffer was written by DMA, which the compiler cannot see: order the reads after the register polls.
         core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
         // SAFETY: every stream finished its transfers for this scan; nothing writes the buffers until the next
-        // SWSTART, which only this (exclusively borrowed) scanner issues.
-        *grid = grid_from_dma(unsafe { &*addr_of!(DMA_BUF).cast::<DmaBuffers>() });
-        Ok(())
+        // SWSTART, which only this scanner issues, and the returned borrow keeps it exclusively borrowed.
+        Ok(unsafe { &*addr_of!(DMA_BUF).cast::<DmaBuffers>() })
     }
 }
 

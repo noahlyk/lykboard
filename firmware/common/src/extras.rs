@@ -87,7 +87,12 @@ pub mod bind_flag {
     pub const ENABLED: u8 = 1 << 0;
     /// While this bind exists the key's own press sends nothing.
     pub const MUTE_KEY: u8 = 1 << 1;
-    pub const ALL: u8 = ENABLED | MUTE_KEY;
+    /// Fire on the way up (when the key comes back above `depth` after having been `REARM_BAND` beyond it), not on
+    /// the way down.
+    pub const ON_RELEASE: u8 = 1 << 2;
+    /// No tap: the usage is down for as long as the key is beyond `depth` (a second key further down the stroke).
+    pub const HOLD: u8 = 1 << 3;
+    pub const ALL: u8 = ENABLED | MUTE_KEY | ON_RELEASE | HOLD;
 }
 
 /// "Past `depth` on `key`, tap `usage`."
@@ -116,6 +121,9 @@ impl DepthBind {
         }
         if !self.enabled() {
             return Ok(()); // a disabled slot keeps whatever is in it
+        }
+        if self.flags & bind_flag::ON_RELEASE != 0 && self.flags & bind_flag::HOLD != 0 {
+            return Err("a bind is either on-release or hold, not both");
         }
         if self.key as usize >= NUM_KEYS {
             return Err("bind key out of range");
@@ -257,8 +265,10 @@ impl Extras {
 /// Run state of one bind.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BindState {
-    /// Below the re-arm point since the last fire.
+    /// Below the re-arm point since the last fire (hold binds: not held now).
     armed: bool,
+    /// On-release binds: the key has been beyond the depth, so coming back fires.
+    primed: bool,
     pending: bool,
     down_left: u16,
     gap_left: u16,
@@ -268,15 +278,37 @@ impl BindState {
     pub const fn new() -> Self {
         Self {
             armed: true,
+            primed: false,
             pending: false,
             down_left: 0,
             gap_left: 0,
         }
     }
 
-    /// One scan: `depth` is the key's scaled depth. Returns whether the tap is down this scan.
-    pub const fn step(&mut self, threshold: u16, depth: u16, hold: u16) -> bool {
-        if depth >= threshold {
+    /// One scan: `depth` is the key's scaled depth, `flags` the bind's. Returns whether the usage is down this scan.
+    pub const fn step(&mut self, flags: u8, threshold: u16, depth: u16, hold: u16) -> bool {
+        if flags & bind_flag::HOLD != 0 {
+            // A level, with the re-arm band as hysteresis.
+            if depth >= threshold {
+                self.armed = false;
+            } else if depth.saturating_add(REARM_BAND) <= threshold {
+                self.armed = true;
+            }
+            return !self.armed;
+        }
+        if flags & bind_flag::ON_RELEASE != 0 {
+            let beyond = if threshold + REARM_BAND > TRAVEL_FULL {
+                TRAVEL_FULL
+            } else {
+                threshold + REARM_BAND
+            };
+            if depth >= beyond {
+                self.primed = true;
+            } else if depth < threshold && self.primed {
+                self.primed = false;
+                self.pending = true;
+            }
+        } else if depth >= threshold {
             if self.armed {
                 self.armed = false;
                 self.pending = true;
@@ -386,7 +418,10 @@ mod tests {
 
     fn run(thresh: u16, hold: u16, depths: &[u16]) -> Vec<bool> {
         let mut s = BindState::new();
-        depths.iter().map(|&d| s.step(thresh, d, hold)).collect()
+        depths
+            .iter()
+            .map(|&d| s.step(bind_flag::ENABLED, thresh, d, hold))
+            .collect()
     }
 
     #[test]
@@ -444,7 +479,82 @@ mod tests {
     fn idle_when_untouched() {
         let mut s = BindState::new();
         assert!(s.is_idle());
-        assert!(!s.step(500, 100, 4));
+        assert!(!s.step(bind_flag::ENABLED, 500, 100, 4));
         assert!(s.is_idle());
+    }
+
+    fn steps(flags: u8, thresh: u16, hold: u16, depths: &[u16]) -> Vec<bool> {
+        let mut s = BindState::new();
+        depths
+            .iter()
+            .map(|&d| s.step(flags, thresh, d, hold))
+            .collect()
+    }
+
+    #[test]
+    fn hold_bind_is_down_while_the_key_is_beyond_the_depth() {
+        let f = bind_flag::ENABLED | bind_flag::HOLD;
+        // down at 800, stays down through the re-arm band (770 < d < 800), up at 770
+        let out = steps(f, 800, 4, &[0, 799, 800, 1000, 790, 771, 770, 0, 900]);
+        assert_eq!(
+            out,
+            [false, false, true, true, true, true, false, false, true]
+        );
+    }
+
+    #[test]
+    fn release_bind_fires_once_on_the_way_up() {
+        let f = bind_flag::ENABLED | bind_flag::ON_RELEASE;
+        // at rest nothing fires; going down past 500 + band primes it; coming back above 500 taps for 2 scans
+        let out = steps(
+            f,
+            500,
+            2,
+            &[0, 0, 400, 529, 400, 530, 900, 500, 499, 300, 0, 0, 0],
+        );
+        assert_eq!(
+            out,
+            [
+                false, false, false, false, false, false, false, false, true, true, false, false,
+                false
+            ]
+        );
+        // a wobble around the depth that never reaches depth + band does not fire again
+        let out = steps(f, 500, 2, &[600, 400, 0, 0, 0, 0, 520, 480, 520, 480]);
+        assert_eq!(out.iter().filter(|&&d| d).count(), 2);
+        // a release bind at the very bottom primes at the bottom
+        let out = steps(f, 990, 1, &[1000, 989, 0, 0]);
+        assert_eq!(out, [false, true, false, false]);
+    }
+
+    #[test]
+    fn release_and_hold_together_are_refused() {
+        let b = bind(
+            0,
+            500,
+            hid_key::E,
+            bind_flag::ENABLED | bind_flag::ON_RELEASE | bind_flag::HOLD,
+        );
+        assert!(b.validate().is_err());
+        assert!(
+            bind(0, 500, hid_key::E, bind_flag::ENABLED | bind_flag::HOLD)
+                .validate()
+                .is_ok()
+        );
+        assert!(
+            bind(
+                0,
+                500,
+                hid_key::E,
+                bind_flag::ENABLED | bind_flag::ON_RELEASE
+            )
+            .validate()
+            .is_ok()
+        );
+        assert!(
+            bind(0, 500, hid_key::E, 1 << 4 | bind_flag::ENABLED)
+                .validate()
+                .is_err()
+        );
     }
 }

@@ -39,10 +39,12 @@ pub mod engine;
 pub mod extras;
 pub mod filter;
 pub mod flash_layout;
+pub mod frontend;
 pub mod gamepad;
 pub mod hid;
 pub mod keymap;
 pub mod keytable;
+pub mod mouse;
 pub mod profile;
 pub mod protocol;
 pub mod rt;
@@ -70,4 +72,5 @@ pub mod usb_ids {
     /// Registered after the DFU runtime interface so the older numbers stay put.
     pub const IF_GAMEPAD: u8 = 4;
     pub const IF_STREAM: u8 = 5;
+    pub const IF_MOUSE: u8 = 6;
 }

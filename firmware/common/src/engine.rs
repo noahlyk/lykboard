@@ -356,7 +356,7 @@ impl Engine {
                 let i = self.bind_idx[n] as usize;
                 let b = self.extras.binds[i];
                 let key = b.key as usize;
-                if self.bind_state[i].step(b.depth, self.scaled[key], hold) {
+                if self.bind_state[i].step(b.flags, b.depth, self.scaled[key], hold) {
                     self.taps.set(b.usage);
                 }
                 if b.mutes_key() {

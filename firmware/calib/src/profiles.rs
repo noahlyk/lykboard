@@ -162,9 +162,11 @@ profile / socd commands (travel values are thousandths of the calibrated travel,
   wasd set <slot> <digital|analog> [--keys W,A,S,D as four key ids] [--tap-scans N]
   wasd toggle                       flip the mode of the active slot (what Fn+G does)
   bind list <slot>                  the depth binds of a slot
-  bind set <slot> <0-11> <key> <depth 1-1000> <usage> [--mute on|off]
+  bind set <slot> <0-11> <key> <depth 1-1000> <usage> [--mute on|off] [--when down|up|held]
                                     when <key> goes past <depth>, tap <usage> (a-z, 0-9, space, enter, esc, tab,
-                                    shift, ctrl, alt, super); --mute on silences the key's own press
+                                    shift, ctrl, alt, super); --mute on silences the key's own press;
+                                    --when up taps on the way back up instead, --when held holds <usage> down
+                                    for as long as the key is past <depth> (no tap)
   bind clear <slot> <0-11>
 slots: 0-3 or gaming, typing, steno, spare; pairs: 0-7; keys: ids such as R3C4 or indices
 (profile edits are RAM only until `profile save`; wasd and bind edits are part of the slot and saved with it)";
@@ -376,9 +378,18 @@ pub fn parse(group: &str, args: &[String]) -> Result<Cmd, String> {
         }),
         ("bind", ["set", s, i, key, depth, usage]) => {
             let mut mute = false;
+            let mut when = 0;
             for (f, v) in flags {
                 match f {
                     "--mute" => mute = parse_bool(f, v)?,
+                    "--when" => {
+                        when = match v {
+                            "down" => 0,
+                            "up" => bind_flag::ON_RELEASE,
+                            "held" => bind_flag::HOLD,
+                            _ => return Err(format!("bad --when {v:?} (down, up or held)")),
+                        }
+                    }
                     _ => return Err(format!("bind set: unknown option {f}")),
                 }
             }
@@ -394,7 +405,7 @@ pub fn parse(group: &str, args: &[String]) -> Result<Cmd, String> {
                     key: parse_key(key)? as u8,
                     depth,
                     usage: parse_usage(usage)?,
-                    flags: bind_flag::ENABLED | if mute { bind_flag::MUTE_KEY } else { 0 },
+                    flags: bind_flag::ENABLED | when | if mute { bind_flag::MUTE_KEY } else { 0 },
                 },
             }))
         }
@@ -797,12 +808,27 @@ fn usage_name(u: u8) -> String {
     steno_common::keymap::legend(steno_common::keymap::Action::Key(u)).to_owned()
 }
 
+const fn bind_when(b: DepthBind) -> &'static str {
+    if b.flags & bind_flag::ON_RELEASE != 0 {
+        "up"
+    } else if b.flags & bind_flag::HOLD != 0 {
+        "held"
+    } else {
+        "down"
+    }
+}
+
 fn bind_text(i: usize, b: DepthBind) -> String {
     if !b.enabled() {
         return format!("bind {i}: empty");
     }
+    let (how, does) = match bind_when(b) {
+        "up" => ("back above", "taps"),
+        "held" => ("past", "holds"),
+        _ => ("past", "taps"),
+    };
     format!(
-        "bind {i}: {} past {} taps {}{}",
+        "bind {i}: {} {how} {} {does} {}{}",
         key_label(b.key as usize),
         b.depth,
         usage_name(b.usage),
@@ -886,11 +912,12 @@ fn run_extras(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> 
                     .filter(|(_, b)| b.enabled())
                     .map(|(i, b)| {
                         format!(
-                            "{{\"index\":{i},\"key\":{},\"depth\":{},\"usage\":{},\"mute\":{}}}",
+                            "{{\"index\":{i},\"key\":{},\"depth\":{},\"usage\":{},\"mute\":{},\"when\":\"{}\"}}",
                             json_str(KEY_IDS[b.key as usize]),
                             b.depth,
                             b.usage,
-                            b.mutes_key()
+                            b.mutes_key(),
+                            bind_when(*b)
                         )
                     })
                     .collect();
@@ -1171,6 +1198,22 @@ mod tests {
         assert!(go(&f, "wasd", "toggle", false).unwrap().contains("analog"));
         assert!(go(&f, "wasd", "toggle", false).unwrap().contains("digital"));
         go(&f, "bind", "set gaming 0 R3C4 400 e --mute on", false).unwrap();
+        go(&f, "bind", "set gaming 5 R3C3 900 shift --when held", false).unwrap();
+        go(&f, "bind", "set gaming 6 R3C3 300 space --when up", false).unwrap();
+        let l = go(&f, "bind", "list gaming", false).unwrap();
+        assert!(l.contains("bind 5: R3C3 (W) past 900 holds Shift"), "{l}");
+        assert!(
+            l.contains("bind 6: R3C3 (W) back above 300 taps Space"),
+            "{l}"
+        );
+        assert!(
+            go(&f, "bind", "list gaming", true)
+                .unwrap()
+                .contains("\"when\":\"held\"")
+        );
+        assert!(go(&f, "bind", "set gaming 7 R3C3 300 e --when sideways", false).is_err());
+        go(&f, "bind", "clear gaming 5", false).unwrap();
+        go(&f, "bind", "clear gaming 6", false).unwrap();
         go(&f, "bind", "set gaming 1 R3C4 800 e", false).unwrap();
         let l = go(&f, "bind", "list gaming", false).unwrap();
         assert!(

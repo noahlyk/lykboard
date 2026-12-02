@@ -460,3 +460,49 @@ fn page_with_a_bad_extras_block_is_refused() {
         Err(PageError::BadContent(2))
     );
 }
+
+#[test]
+fn a_hold_bind_is_a_second_key_further_down_the_stroke() {
+    // W walks; past 85 % it also holds Shift (sprint), and lets go of it when the key comes back up.
+    let mut x = Extras::new();
+    x.binds[0] = bind(E_, 850, key::LSHIFT, bind_flag::ENABLED | bind_flag::HOLD);
+    let mut s = Sim::new(x);
+    assert!(s.scan(&[(E_, 600)])[E_]);
+    assert!(!s.e.taps().contains(key::LSHIFT));
+    for _ in 0..500 {
+        s.scan(&[(E_, 900)]);
+        assert!(
+            s.e.taps().contains(key::LSHIFT),
+            "held for as long as the key is there, no tap timing"
+        );
+    }
+    s.scan(&[(E_, 600)]);
+    assert!(!s.e.taps().contains(key::LSHIFT));
+}
+
+#[test]
+fn a_release_bind_taps_on_the_way_up_and_all_four_points_of_a_stroke_can_differ() {
+    // one key, four things: down past 30 %, down past 90 %, up past 90 %, up past 30 %
+    let mut x = Extras::new();
+    x.tap_hold = 2;
+    x.binds[0] = bind(E_, 300, key::N1, bind_flag::ENABLED | bind_flag::MUTE_KEY);
+    x.binds[1] = bind(E_, 900, key::N2, bind_flag::ENABLED);
+    x.binds[2] = bind(E_, 900, key::N3, bind_flag::ENABLED | bind_flag::ON_RELEASE);
+    x.binds[3] = bind(E_, 300, key::N4, bind_flag::ENABLED | bind_flag::ON_RELEASE);
+    let mut s = Sim::new(x);
+    let mut seen = Vec::new();
+    let mut step = |s: &mut Sim, depth: u16| {
+        for _ in 0..8 {
+            s.scan(&[(E_, depth)]);
+            for u in [key::N1, key::N2, key::N3, key::N4] {
+                if s.e.taps().contains(u) && seen.last() != Some(&u) {
+                    seen.push(u);
+                }
+            }
+        }
+    };
+    for d in [0, 500, 1000, 600, 0] {
+        step(&mut s, d);
+    }
+    assert_eq!(seen, [key::N1, key::N2, key::N3, key::N4]);
+}

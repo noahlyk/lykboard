@@ -55,11 +55,13 @@ firmware/
   convert 4/3/3 inputs in scan mode, DMA2 streams 4/2/0 append to per-ADC buffers; 8 steps per scan; started every
   125 us by an embassy `Ticker` (not tied to the USB start-of-frame: the scan phase against the host's microframes is arbitrary). PE10 (scan strobe pad) is high during a scan. Calculated 48 us per scan (8 x (1 us settle + 4 us ADC1 + 1 us overhead); inside the 125 us period with 77 us spare). The DMA buffer is in SRAM1 (section `.dma` in `app/memory.x`, a test checks it), not in the CPU-only DTCM. The instruction cache is on (embassy leaves both caches off; the data cache stays off so a freshly written flash page reads back correctly). Shared state uses thread-mode mutexes, so the scan never masks interrupts.
 - **Analog WASD, depth binds, depth stream** (`common/src/extras.rs`, `gamepad.rs`, `stream.rs`, `docs/hid-profiles.md` last section): per slot, W A S D as a gamepad stick instead of keys (switch with Fn+G or `steno-calib wasd toggle`), up to 12 depth-triggered taps per slot ("5 E in one stroke"), and every key's depth streamed to the host (`steno-calib stream`). Host-tested (`common/tests/extras.rs`); builds for the board; not run on hardware.
+- **Front end, rest tracking** (`common/src/frontend.rs`): raw reading to filtered reading to calibrated depth in one pass with no division (a reciprocal per key, built when the calibration is loaded; equal to the old division for every span and reading, tested), plus rest-level tracking for temperature drift (one key per scan, round robin). `docs/hid-profiles.md`, "Rest tracking".
+- **Mouse keys** (`common/src/mouse.rs`, the mouse layer in `keymap.rs`): Fn + U switches a mouse layer (H J K L pointer, Y U I O wheel, F D S buttons, A G back/forward); pointer and wheel speed follow key depth. `docs/hid-profiles.md`, "Mouse keys".
 - **USB** (`board/src/usb.rs`, `app/src/main.rs`): OTG_HS on the internal UTMI PHY. embassy-stm32 0.6's `new_hs`
   does not set up the F72x/F73x USB PHY controller (and clears OTGHSULPIEN), so `board` drives the Synopsys core
   driver directly and does what ST's `USB_HS_PHYCInit` and the F723E-DISCO example do (read from ST's sources;
   details in the module comment). Interfaces: 0 keyboard (boot subclass, 29-byte NKRO report, boot report after
-  SET_PROTOCOL), 1 consumer control, 2 vendor HID (64-byte, calibration and profile commands), 3 DFU runtime, 4 gamepad (analog WASD as the left stick, own task), 5 depth stream (input only, 170-byte frames up to 8 kHz, off until the host asks; own task). Keyboard and consumer
+  SET_PROTOCOL), 1 consumer control, 2 vendor HID (64-byte, calibration and profile commands), 3 DFU runtime, 4 gamepad (analog WASD as the left stick, own task), 5 depth stream (input only, 170-byte frames up to 8 kHz, off until the host asks; own task), 6 mouse (mouse keys; own task, motion adds up until polled). FIFO use with all seven: about 240 of 1024 words (counted from the endpoint sizes, not measured). Keyboard and consumer
   endpoints bInterval 1 = 125 us. Consumer reports have their own task, so a host that never polls that interface cannot stall key reports or the Fn+B reboot (its empty-report write times out at 20 ms). A bus reset returns the keyboard to the report protocol. Remote wakeup is enabled: a key change while the bus is suspended asks the host to wake (the board cannot meet the 2.5 mA suspend limit, the sensors stay powered).
 - **Bootloader** (`bootloader/src/main.rs`): stays in DFU if the app asked (RAM word set by DFU DETACH, Fn+B or
   `steno-calib bootloader`), if R1C1 is held at power-up (read once on PA0 after a 500 us wait for the key's 2.2 kohm / 22 nF filter, so a cold boot does not read the charging capacitor as a press), or if the app's vector table is not valid; otherwise
@@ -228,6 +230,28 @@ Tested: `common/tests/rt.rs::scaler_equals_division_for_every_usable_width_and_i
 for every input), `common/tests/engine.rs` (profile behaviour, atomic application, SOCD x rapid trigger, a 30 000-scan
 random run per mode checking the one-key-per-pair guarantee across profile switches and live edits),
 `common/tests/socd.rs`. The scan time itself is a hardware gate (item 4 below).
+
+### Whole scan (front end to report)
+
+Everything between the ADC buffers and the report is integer work over flat arrays. What changed on 2026-12-02 and
+what it costs on the host (`cargo run --release -p steno-common --example hotpath`; a desktop core, so the ratios
+matter, not the nanoseconds; the board is not measured):
+
+| stage | before | now | how |
+|---|---|---|---|
+| ADC buffers to readings by key | 84 ns | 36 ns | one table lookup per key (`scan::KEY_SRC`, built at compile time) instead of a grid and a second pass |
+| filter + calibrated depth | 178 ns | 108 ns | reciprocal instead of a division per key, direction resolved once; includes rest tracking |
+| rapid trigger, SOCD, extras | 121 ns | 121 ns | unchanged |
+| report | rebuilt every scan | rebuilt on a key edge | a scan with no key going down or up reuses the last report (125 us scans: almost all of them) |
+| **whole scan** | **565 ns** | **345 ns** | 39 % less |
+
+Also removed from the scan task: a 64-bit software division every scan (scan time in nanoseconds; it now stores
+cycles and the reader converts) and two per scan on an analog diagonal (the stick normalisation is 32-bit now). The
+scan task calls no 64-bit division at all (checked in the disassembly of the release build). Mouse keys and binds
+cost nothing while unused (a counter and a count check).
+
+Not done, because it needs the board: starting the scan from the USB start-of-frame so a report is always the
+freshest possible when the host polls (today the phase is arbitrary, up to 125 us of extra latency).
 
 ## Hardware gate: nothing below has been tested
 

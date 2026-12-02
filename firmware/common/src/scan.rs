@@ -7,7 +7,8 @@
 
 use crate::filter::crosstalk_correct;
 use crate::keytable::{
-    ADC_SEQ, ADC_SEQ_LEN, MAX_ADC_SEQ, MUX_CHANNELS, NUM_KEYS, NUM_MUX, SCAN_MATRIX, SCAN_STEPS,
+    ADC_SEQ, ADC_SEQ_LEN, KEY_SLOTS, MAX_ADC_SEQ, MUX_CHANNELS, MUX_INPUTS, NUM_KEYS, NUM_MUX,
+    SCAN_MATRIX, SCAN_STEPS, seq_position,
 };
 
 /// DMA buffer length per ADC (u16 samples).
@@ -41,5 +42,31 @@ pub fn keys_from_grid(g: &Grid, crosstalk_k_q16: u32, out: &mut [u16; NUM_KEYS])
                 out[*k as usize] = crosstalk_correct(g[mux][ch], prev, crosstalk_k_q16);
             }
         }
+    }
+}
+
+/// Where each key's reading sits in the DMA buffers: (ADC index, sample index), worked out at build time.
+pub const KEY_SRC: [(u8, u16); NUM_KEYS] = {
+    let mut t = [(0u8, 0u16); NUM_KEYS];
+    let mut i = 0;
+    while i < NUM_KEYS {
+        let mux = KEY_SLOTS[i].mux as usize;
+        let adc = (MUX_INPUTS[mux].adc - 1) as usize;
+        let idx = KEY_SLOTS[i].channel as usize * ADC_SEQ_LEN[adc] + seq_position(mux);
+        assert!(idx < DMA_LEN);
+        t[i] = (adc as u8, idx as u16);
+        i += 1;
+    }
+    t
+};
+
+/// Readings by key index straight from the DMA buffers.
+///
+/// One table lookup per key, no grid in between. The same
+/// result as `grid_from_dma` + `keys_from_grid` without crosstalk correction (which needs the grid).
+#[inline]
+pub fn keys_from_dma(bufs: &DmaBuffers, out: &mut [u16; NUM_KEYS]) {
+    for (o, &(adc, idx)) in out.iter_mut().zip(&KEY_SRC) {
+        *o = bufs[adc as usize][idx as usize];
     }
 }

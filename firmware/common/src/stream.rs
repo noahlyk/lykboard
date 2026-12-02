@@ -8,7 +8,7 @@
 //! |--------|------|-------------------------------------------------------------------------------|
 //! | 0      | 4    | frame number (counts scans: a gap is a dropped frame, not a lost key)           |
 //! | 4      | 1    | key count (`NUM_KEYS`)                                                         |
-//! | 5      | 1    | flags: bit 0 = analog WASD is on                                               |
+//! | 5      | 1    | flags: bit 0 = analog WASD is on, bit 1 = the mouse layer is on                |
 //! | 6      | 1    | active profile slot                                                            |
 //! | 7      | 1    | 0                                                                              |
 //! | 8      | 2 x n | calibrated depth of every key, 0 = rest, 1000 = bottom                         |
@@ -27,6 +27,7 @@ pub const STREAM_REPORT_LEN: usize = HEADER_LEN + NUM_KEYS * 2 + BITMAP_LEN;
 
 pub mod flag {
     pub const ANALOG_WASD: u8 = 1 << 0;
+    pub const MOUSE_LAYER: u8 = 1 << 1;
 }
 
 /// Input-only vendor interface, usage page 0xFF01.

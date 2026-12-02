@@ -214,11 +214,22 @@ report. Flag bit 0 = enabled, bit 1 = **mute key**: the key's own press sends no
 "5 E in one stroke" is five binds on E (20/40/60/80/100 %) with mute on. This is depth, not time: nothing changes
 meaning by how long a key is held, so it is not a dual-role key. Keep it to the gaming slot; the steno slot has none.
 
+Two more flag bits pick what a bind does at its depth (`steno-calib bind set ... --when down|up|held`):
+
+| flags | `--when` | behaviour |
+|---|---|---|
+| neither | `down` | tap on the way down (above) |
+| bit 2, **on release** | `up` | tap on the way up: the key must first go 3 % past the depth, then the tap fires when it comes back above it |
+| bit 3, **hold** | `held` | no tap: the usage is down for as long as the key is past the depth (released 3 % above it). A second key further down the stroke: W walks, W past 85 % also holds Shift |
+
+Bits 2 and 3 together are refused (status 11). With one bind of each kind a key has four points on one stroke (down
+past a shallow depth, down past a deep one, up past the deep one, up past the shallow one), each sending its own usage.
+
 ### Depth stream (for a Linux host program)
 
 `Stream { every }` turns on a stream on its own input-only HID interface (usage page 0xFF01, interface 5): every
 `every`-th scan (1 = every scan, up to 8 kHz) becomes one 170-byte frame: frame number (u32; a gap is a skipped frame),
-key count, flags (bit 0 = analog WASD), active slot, then the calibrated depth of every key (u16, 0..1000, 76 of them)
+key count, flags (bit 0 = analog WASD, bit 1 = mouse layer on), active slot, then the calibrated depth of every key (u16, 0..1000, 76 of them)
 and a 10-byte bitmap of the keys the firmware reports as pressed. Off at power-up; a host that reads slowly skips frames
 (the board keeps the newest), it never delays a keyboard report. Full rate is 1.4 MB/s of a 60 MB/s bus. Layout:
 `common/src/stream.rs`. `steno-calib stream [--every N] [--seconds S] [--csv]` prints it.
@@ -230,3 +241,32 @@ that change without a flash write.
 Untested on hardware: the USB endpoint and FIFO budget of the two new interfaces on the OTG_HS core (5 IN endpoints
 used, the driver is set up for 9; FIFO RAM is 4 KB for all of them), the 8 kHz stream rate, and how each game reads the
 pad. The first bring-up checks are `steno-calib wasd toggle`, `steno-calib stream --seconds 2` and `evtest` on the pad.
+
+## Mouse keys
+
+A seventh interface (number 6) is a mouse: 5 buttons, X and Y as 16-bit relative counts, wheel and horizontal pan.
+The mouse layer is switched with Fn + U (a switch, not a hold; off at power-up) and changes only these keys:
+
+| keys | action |
+|---|---|
+| H J K L | pointer left, down, up, right (the Fn arrow order) |
+| Y U I O | pan left, scroll down, scroll up, pan right |
+| F D S | left, right, middle button |
+| A G | back, forward |
+
+Every other key types as usual, and the Fn layer still wins while Fn is held (Fn + H is the Left arrow in mouse mode
+too). Speed follows depth: a key at its actuation point moves the pointer at 40 counts/s, bottomed out at 2400
+counts/s, growing with the square of the depth in between (wheel: 3 to 40 notches/s). Opposite keys subtract. The
+numbers are `MOUSE_*` in `common/src/settings.rs`, fixed at build time. Motion is carried between scans to a fraction
+of a count, and what the host has not polled yet adds up instead of being overwritten, so no motion is lost at any
+polling rate. A slot in analog WASD mode keeps A S D for the stick (they are silent as keys there, so also as mouse
+buttons). Nothing here is timed: no acceleration ramps, no tap-versus-hold.
+
+## Rest tracking
+
+The rest level of every key follows slow drift (temperature) instead of staying at the value in the calibration page:
+`common/src/frontend.rs`. Near rest it follows with a time constant of about 5 s; a reading above rest, where no key
+can be, is followed in about 0.15 s; a pressed key (more than 3 % of travel) holds its rest level still, and the
+correction is limited to 12.5 % of the key's span either way. The span is kept. Tracking pauses during `calib`.
+`DRIFT_*` in `settings.rs`; `DRIFT_TRACKING = false` turns it off. The constants are starting points: measure the
+warm-up drift on the bench (`steno-bench noise` cold and warm) before trusting them.

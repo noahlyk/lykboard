@@ -14,6 +14,7 @@
 
 use crate::hid::{ConsumerReport, NkroReport, consumer as c, key as k};
 use crate::keytable::{NUM_KEYS, key_index};
+use crate::mouse::{MouseAction, MouseInput};
 
 /// What a key does. Deliberately has no dual-role variant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,9 +30,16 @@ pub enum Action {
     /// Flip W A S D between keys and the analog left stick (the engine does it; see `extras`). Acts once, when the
     /// key goes down.
     ToggleWasd,
+    /// Turn the mouse layer on or off (`MOUSE_BINDINGS`). Acts once, when the key goes down.
+    ToggleMouse,
+    /// A mouse key: pointer, wheel or button (`mouse`). Pointer and wheel speed follow the key's depth.
+    Mouse(MouseAction),
 }
 
-use Action::{Bootloader as BOOT, Consumer as Cc, Fn as FN_KEY, Key as K, ToggleWasd as WASD};
+use Action::{
+    Bootloader as BOOT, Consumer as Cc, Fn as FN_KEY, Key as K, Mouse as Ms, ToggleMouse as MOUSE,
+    ToggleWasd as WASD,
+};
 
 /// (key id, base action, Fn-layer action). `None` on the Fn layer = transparent (base action).
 const BINDINGS: &[(&str, Action, Option<Action>)] = &[
@@ -71,7 +79,7 @@ const BINDINGS: &[(&str, Action, Option<Action>)] = &[
     ("R3C5", K(k::R), Some(Cc(c::EJECT))),
     ("R3C6", K(k::T), Some(Cc(c::RECORD))),
     ("R3C7", K(k::Y), Some(K(k::HOME))),
-    ("R3C8", K(k::U), None),
+    ("R3C8", K(k::U), Some(MOUSE)),
     ("R3C9", K(k::I), None),
     ("R3C10", K(k::O), Some(K(k::END))),
     ("R3C11", K(k::P), Some(K(k::INSERT))),
@@ -120,6 +128,44 @@ const BINDINGS: &[(&str, Action, Option<Action>)] = &[
     ("T4", K(k::BACKSPACE), None),
 ];
 
+/// The mouse layer (on and off with Fn + U; off at power-up). Only these keys change, the rest of the board types
+/// as usual, and the Fn layer still wins while Fn is held. Right hand moves and scrolls, left hand clicks:
+/// H J K L move the pointer (the arrow order), Y U I O pan left, scroll down, scroll up, pan right, and
+/// F D S are the left, right and middle buttons with A and G as back and forward. A layer that is switched, not
+/// held: no key has a second role by time.
+const MOUSE_BINDINGS: &[(&str, MouseAction)] = &[
+    ("R4C7", MouseAction::Left),
+    ("R4C8", MouseAction::Down),
+    ("R4C9", MouseAction::Up),
+    ("R4C10", MouseAction::Right),
+    ("R3C7", MouseAction::PanLeft),
+    ("R3C8", MouseAction::WheelDown),
+    ("R3C9", MouseAction::WheelUp),
+    ("R3C10", MouseAction::PanRight),
+    ("R4C5", MouseAction::Button(1)),
+    ("R4C4", MouseAction::Button(2)),
+    ("R4C3", MouseAction::Button(3)),
+    ("R4C2", MouseAction::Button(4)),
+    ("R4C6", MouseAction::Button(5)),
+];
+
+const fn build_mouse_layer() -> [Option<Action>; NUM_KEYS] {
+    let mut layer = [None; NUM_KEYS];
+    let mut i = 0;
+    while i < MOUSE_BINDINGS.len() {
+        let Some(idx) = key_index(MOUSE_BINDINGS[i].0) else {
+            panic!("mouse layer names a key id that is not in pcb/layout.json");
+        };
+        assert!(layer[idx].is_none(), "mouse layer binds the same key twice");
+        layer[idx] = Some(Ms(MOUSE_BINDINGS[i].1));
+        i += 1;
+    }
+    layer
+}
+
+/// Mouse layer, by key index; `None` falls through to `BASE`.
+pub const MOUSE_LAYER: [Option<Action>; NUM_KEYS] = build_mouse_layer();
+
 const fn build_layers() -> ([Action; NUM_KEYS], [Option<Action>; NUM_KEYS]) {
     let mut base = [K(0); NUM_KEYS];
     let mut fnl = [None; NUM_KEYS];
@@ -149,12 +195,20 @@ pub const BASE: [Action; NUM_KEYS] = LAYERS.0;
 /// Fn layer, by key index; `None` falls through to `BASE`.
 pub const FN_LAYER: [Option<Action>; NUM_KEYS] = LAYERS.1;
 
-/// The action a key produces when pressed now.
+/// The action a key produces when pressed now, with the mouse layer off.
 pub const fn resolve(key: usize, fn_held: bool) -> Action {
-    match (fn_held, FN_LAYER[key]) {
-        (true, Some(a)) => a,
-        _ => BASE[key],
+    resolve_layers(key, fn_held, false)
+}
+
+/// The action a key produces when pressed now: Fn layer first, then the mouse layer if it is on, then the base.
+pub const fn resolve_layers(key: usize, fn_held: bool, mouse_on: bool) -> Action {
+    if fn_held && let Some(a) = FN_LAYER[key] {
+        return a;
     }
+    if mouse_on && let Some(a) = MOUSE_LAYER[key] {
+        return a;
+    }
+    BASE[key]
 }
 
 /// The legend `layout/layout.html` prints for an action (used by tests and the calibration tool).
@@ -163,6 +217,18 @@ pub const fn legend(a: Action) -> &'static str {
         Action::Fn => "Fn",
         Action::Bootloader => "Boot",
         Action::ToggleWasd => "Wasd",
+        Action::ToggleMouse => "Mouse",
+        Action::Mouse(m) => match m {
+            MouseAction::Left => "M\u{2190}",
+            MouseAction::Right => "M\u{2192}",
+            MouseAction::Up => "M\u{2191}",
+            MouseAction::Down => "M\u{2193}",
+            MouseAction::WheelUp => "Wh\u{2191}",
+            MouseAction::WheelDown => "Wh\u{2193}",
+            MouseAction::PanLeft => "Wh\u{2190}",
+            MouseAction::PanRight => "Wh\u{2192}",
+            MouseAction::Button(_) => "Btn",
+        },
         Action::Consumer(u) => match u {
             c::MUTE => "Mute",
             c::VOLUME_DOWN => "Vol-",
@@ -267,6 +333,9 @@ pub struct Keyboard {
     latched: [Option<Action>; NUM_KEYS],
     /// A `ToggleWasd` key went down since `take_toggle` last ran.
     toggle: bool,
+    mouse_layer: bool,
+    /// Keys down with a `Mouse` action latched; 0 = the mouse costs nothing this scan.
+    mouse_held: u8,
 }
 
 impl Default for Keyboard {
@@ -280,6 +349,8 @@ impl Keyboard {
         Self {
             latched: [None; NUM_KEYS],
             toggle: false,
+            mouse_layer: false,
+            mouse_held: 0,
         }
     }
 
@@ -288,6 +359,27 @@ impl Keyboard {
         let t = self.toggle;
         self.toggle = false;
         t
+    }
+
+    /// The mouse layer is on.
+    pub const fn mouse_layer(&self) -> bool {
+        self.mouse_layer
+    }
+
+    /// A mouse key is down.
+    pub const fn mouse_active(&self) -> bool {
+        self.mouse_held > 0
+    }
+
+    /// What the held mouse keys ask for, from each key's scaled depth. Call only when `mouse_active`.
+    pub fn mouse_input(&self, scaled: &[u16; NUM_KEYS]) -> MouseInput {
+        let mut input = MouseInput::default();
+        for (a, &d) in self.latched.iter().zip(scaled) {
+            if let Some(Action::Mouse(m)) = *a {
+                input.add(m, d);
+            }
+        }
+        input
     }
 
     pub fn fn_held(&self) -> bool {
@@ -301,18 +393,27 @@ impl Keyboard {
     /// Key went down: latch its action for the current layer. Repeated presses without a release are ignored.
     pub fn press(&mut self, key: usize) {
         if self.latched[key].is_none() {
-            let a = resolve(key, self.fn_held());
-            self.toggle |= a == Action::ToggleWasd;
+            let a = resolve_layers(key, self.fn_held(), self.mouse_layer);
+            match a {
+                Action::ToggleWasd => self.toggle = true,
+                Action::ToggleMouse => self.mouse_layer = !self.mouse_layer,
+                Action::Mouse(_) => self.mouse_held += 1,
+                _ => {}
+            }
             self.latched[key] = Some(a);
         }
     }
 
     pub const fn release(&mut self, key: usize) {
+        if let Some(Action::Mouse(_)) = self.latched[key] {
+            self.mouse_held -= 1;
+        }
         self.latched[key] = None;
     }
 
     pub const fn release_all(&mut self) {
         self.latched = [None; NUM_KEYS];
+        self.mouse_held = 0;
     }
 
     pub fn reports(&self) -> Reports {
@@ -326,7 +427,11 @@ impl Keyboard {
                 Action::Consumer(u) if r.consumer.usage() == 0 => {
                     r.consumer = ConsumerReport::new(u);
                 }
-                Action::Consumer(_) | Action::Fn | Action::ToggleWasd => {}
+                Action::Consumer(_)
+                | Action::Fn
+                | Action::ToggleWasd
+                | Action::ToggleMouse
+                | Action::Mouse(_) => {}
                 Action::Bootloader => r.bootloader = true,
             }
         }

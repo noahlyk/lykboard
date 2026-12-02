@@ -37,3 +37,26 @@ pub const CAL_REST_SAMPLES: u32 = 8000;
 
 /// Scans averaged at power-up to find the rest level of uncalibrated keys (keys must not be pressed during boot).
 pub const BOOT_REST_SAMPLES: u32 = 256;
+
+/// Rest tracking (`frontend`): follow the slow drift of a key's rest level with temperature. Off = the calibration
+/// page's rest level is used unchanged.
+pub const DRIFT_TRACKING: bool = true;
+/// Rest tracking time constant in visits (2^shift; a key is visited every 9.5 ms) while the reading is near rest.
+/// 9 = about 5 s. UNVERIFIED: tune against the measured warm-up drift.
+pub const DRIFT_SLOW_SHIFT: u8 = 9;
+/// The same when the reading is above rest, where no key can be (the rest level is wrong): 4 = about 0.15 s.
+pub const DRIFT_FAST_SHIFT: u8 = 4;
+
+/// Scans per second (one per USB microframe).
+pub const SCAN_HZ: u32 = 8000;
+
+/// Mouse keys (`mouse`): pointer speed in counts per second at the shallowest and at the deepest press.
+///
+/// `MOUSE_SPEED_START` is the scaled depth where the speed starts to grow. Between them the speed follows the square of the depth, so a light
+/// press is fine control and bottoming out crosses the screen.
+pub const MOUSE_MIN_SPEED: u32 = 40;
+pub const MOUSE_MAX_SPEED: u32 = 2400;
+pub const MOUSE_SPEED_START: u16 = 300;
+/// Wheel speed in notches per second, shallow and deep.
+pub const MOUSE_WHEEL_MIN: u32 = 3;
+pub const MOUSE_WHEEL_MAX: u32 = 40;

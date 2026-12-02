@@ -99,14 +99,13 @@ pub fn left_stick(up: u16, left: u16, down: u16, right: u16) -> (i16, i16) {
         d * i32::from(AXIS_MAX) / i32::from(TRAVEL_FULL)
     };
     let (x, y) = (axis(left, right), axis(up, down));
-    let max = i64::from(AXIS_MAX);
-    let len2 = i64::from(x) * i64::from(x) + i64::from(y) * i64::from(y);
-    if len2 > max * max {
-        let len = len2.isqrt() + 1; // rounded up, so the result never pokes out of the disc
-        return (
-            (i64::from(x) * max / len) as i16,
-            (i64::from(y) * max / len) as i16,
-        );
+    // 32-bit throughout: |x|, |y| <= 32767, so x^2 + y^2 < 2^32 and x * max < 2^31. The board divides 32-bit
+    // numbers in hardware; a 64-bit division would be a library call on every scan of a diagonal.
+    let max = i32::from(AXIS_MAX);
+    let len2 = x.unsigned_abs() * x.unsigned_abs() + y.unsigned_abs() * y.unsigned_abs();
+    if len2 > (max * max) as u32 {
+        let len = (len2.isqrt() + 1) as i32; // rounded up, so the result never pokes out of the disc
+        return ((x * max / len) as i16, (y * max / len) as i16);
     }
     (x as i16, y as i16)
 }
