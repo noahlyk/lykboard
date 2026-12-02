@@ -1,6 +1,7 @@
 #!/bin/sh
 # Run every PCB check on the committed board in pcb/kicad/ and print one summary (DRC, fab spec (house spacing / ring / edge rules), ERC, plate DRC, USB pair,
-# bottom-side holes, standoffs, outline margin to the keycaps, BOM).
+# bottom-side holes, standoffs, outline margin to the keycaps, BOM, connectivity, schematic parity, manufacturability
+# (drills, rings, mask web, acid traps, export), power integrity, signal integrity).
 # Usage: pcb/tools/check_all.sh   (needs kicad-cli, python3 with pcbnew; scratch goes to $TMPDIR, default ~/.cache/tmp; /tmp is RAM-backed on the dev machine)
 set -u
 cd "$(dirname "$0")/.." || exit 2
@@ -25,5 +26,10 @@ step "Standoffs"       python3 -I tools/check_standoffs.py
 step "Outline margin"  python3 -I tools/check_outline.py
 step "BOM vs board"    python3 -I tools/check_bom.py
 step "Silkscreen"      python3 -I tools/silk.py --check
+step "Connectivity"    python3 -I tools/check_connectivity.py
+step "Schematic parity" python3 -I tools/check_parity.py
+step "Manufacturability" python3 -I tools/check_mfg.py --export
+step "Power integrity" python3 -I tools/check_power.py
+step "Signal integrity" python3 -I tools/check_si.py
 echo; [ $fail = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"
 exit $fail

@@ -45,5 +45,18 @@
     "ref_radius": 4.0,
     "key_radius": 7.0,
     "note": "bottom silk only (the top is under the plate); a label that cannot be placed legibly is hidden and named in docs/assembly rather than printed too small"
+  },
+  "mfg": {
+    "source": "https://jlcpcb.com/capabilities/pcb-capabilities (read 2026-12-02: multilayer, 1 oz): black / white solder mask bridge 0.13 mm; plated drill 0.15 mm minimum (0.2 mm and up on standard 4-layer orders); non-plated hole 0.5 mm minimum; 6.3 mm and larger is routed; annular ring of pads 0.15 mm absolute minimum (0.20 mm recommended). The summary of the page was machine-read: check the numbers against the live page before ordering.",
+    "min_plated_drill": 0.15,
+    "min_npth_drill": 0.5,
+    "max_drill": 6.3,
+    "max_drill_sizes": 10,
+    "min_pth_ring": 0.15,
+    "min_mask_bridge": 0.13,
+    "min_junction_angle": 90,
+    "min_via_hole_note": "min_via_hole_to_pad 0.0: the drilled hole of a via may not break into the copper of a pad. Vias are tented (board setup: tenting front and back), so a hole just outside the pad stays under the mask; a hole inside the pad is inside the pad's mask opening, where hand-soldered solder runs down the barrel. House rule.",
+    "note": "max_drill_sizes is a house limit (each extra tool is an extra drill step and a line on the order); min_junction_angle is the IPC-style acid-trap rule (a wedge of copper under 90 degrees traps etchant) and is a house rule, not a fab rejection reason",
+    "min_via_hole_to_pad": 0.0
   }
 }
