@@ -100,6 +100,31 @@ pub fn point_in_poly(p: P, poly: &[P]) -> bool {
     inside
 }
 
+/// Distance from `p` to a convex polygon (0 inside or on it; a 1- or 2-point "polygon" is a point or a segment).
+pub fn dist_to_convex(p: P, poly: &[P]) -> f64 {
+    match poly.len() {
+        0 => f64::INFINITY,
+        1 => (p[0] - poly[0][0]).hypot(p[1] - poly[0][1]),
+        2 => point_seg_dist(p, poly[0], poly[1]),
+        _ => {
+            let side = |a: P, b: P| cross(sub(b, a), sub(p, a));
+            let n = poly.len();
+            let (mut pos, mut neg) = (false, false);
+            for i in 0..n {
+                let c = side(poly[i], poly[(i + 1) % n]);
+                pos |= c > 1e-12;
+                neg |= c < -1e-12;
+            }
+            if !(pos && neg) {
+                return 0.0;
+            }
+            edges(poly)
+                .map(|(a, b)| point_seg_dist(p, a, b))
+                .fold(f64::INFINITY, f64::min)
+        }
+    }
+}
+
 fn edges(poly: &[P]) -> impl Iterator<Item = (P, P)> + '_ {
     let n = poly.len();
     (0..n).map(move |i| (poly[i], poly[(i + 1) % n]))
@@ -177,5 +202,20 @@ mod tests {
         assert!(!touch(&pad, &cap([1.2, 0.5], [3.0, 0.5], 0.1), 1e-6));
         let big = Prim::rect([-5.0, -5.0, 5.0, 5.0]);
         assert!(touch(&big, &pad, 1e-6)); // containment without edge contact
+    }
+
+    #[test]
+    fn distance_to_a_convex_polygon_in_either_winding() {
+        let sq = [[0.0, 0.0], [2.0, 0.0], [2.0, 1.0], [0.0, 1.0]];
+        let rev: Vec<P> = sq.iter().rev().copied().collect();
+        for poly in [sq.to_vec(), rev] {
+            assert_eq!(dist_to_convex([1.0, 0.5], &poly), 0.0); // inside
+            assert_eq!(dist_to_convex([2.0, 1.0], &poly), 0.0); // corner
+            assert!((dist_to_convex([3.0, 0.5], &poly) - 1.0).abs() < 1e-12); // beside
+            assert!((dist_to_convex([3.0, 2.0], &poly) - 2.0_f64.sqrt()).abs() < 1e-12); // diagonal to a corner
+        }
+        assert!((dist_to_convex([1.0, 3.0], &[[0.0, 0.0], [2.0, 0.0]]) - 3.0).abs() < 1e-12);
+        assert!((dist_to_convex([3.0, 4.0], &[[0.0, 0.0]]) - 5.0).abs() < 1e-12);
+        assert!(dist_to_convex([0.0, 0.0], &[]).is_infinite());
     }
 }

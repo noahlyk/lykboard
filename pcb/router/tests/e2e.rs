@@ -531,3 +531,131 @@ fn no_via_lands_in_an_smd_pad_unless_allowed() {
         r2.vias
     );
 }
+
+/// A 2-pad part on F.Cu at (10, 10): pads of nets P and Q 4 mm apart, keep-out margin 0.2 mm; a plane on B.Cu so that no
+/// via can take a net underneath it.  Returns the board, net A and the part's nets.
+fn part_board(with_keepout: bool) -> (Synth, i32, i32, i32) {
+    let mut s = Synth::new(20.0, 20.0);
+    let (a, p, q, plane) = (s.net("A"), s.net("P"), s.net("Q"), s.net("PLANE"));
+    s.block_layer(plane, "B.Cu");
+    s.pad(p, 8.0, 10.0, 0.3, &["F.Cu"]);
+    s.pad(q, 12.0, 10.0, 0.3, &["F.Cu"]);
+    s.pad(a, 10.0, 4.0, 0.3, &["F.Cu"]);
+    s.pad(a, 10.0, 16.0, 0.3, &["F.Cu"]);
+    if with_keepout {
+        s.b.keepout_margin = 0.2;
+        s.b.keepouts.push(steno_router::model::KeepoutJson {
+            reference: "C1".into(),
+            layer: "F.Cu".into(),
+            nets: vec![p, q],
+            hull: vec![[7.7, 9.7], [12.3, 9.7], [12.3, 10.3], [7.7, 10.3]],
+        });
+    }
+    (s, a, p, q)
+}
+
+/// Smallest distance from a track's copper edge to the hull rectangle x 7.7..12.3, y 9.7..10.3.
+fn gap_to_hull(t: &steno_router::model::OutTrack) -> f64 {
+    let n = 400;
+    (0..=n)
+        .map(|i| {
+            let u = f64::from(i) / f64::from(n);
+            let (x, y) = (t.a[0] + (t.b[0] - t.a[0]) * u, t.a[1] + (t.b[1] - t.a[1]) * u);
+            let dx = (7.7 - x).max(x - 12.3).max(0.0);
+            let dy = (9.7 - y).max(y - 10.3).max(0.0);
+            dx.hypot(dy) - t.w / 2.0
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn without_keepouts_a_net_threads_the_gap_between_the_pads() {
+    let (s, _, _, _) = part_board(false);
+    let r = run(&s.b, false);
+    assert!(r.failed.is_empty());
+    assert!(
+        r.tracks.iter().any(|t| gap_to_hull(t) < 0.0),
+        "the straight track runs between the pads: {:?}",
+        r.tracks
+    );
+}
+
+#[test]
+fn a_keepout_makes_the_net_go_round_the_part() {
+    let (s, a, _, _) = part_board(true);
+    let r = run(&s.b, false);
+    assert!(r.failed.is_empty(), "failed: {:?}", r.failed);
+    assert!(r.tracks.iter().all(|t| t.net == a));
+    for t in &r.tracks {
+        assert!(
+            gap_to_hull(t) >= 0.2 - 1e-9,
+            "copper edge {:.3} mm from the part's hull: {t:?}",
+            gap_to_hull(t)
+        );
+    }
+    assert!(all_connected(&apply(&s.b, &r)));
+    // the same board with the keep-outs switched off threads the gap again
+    let mut st = settings(false);
+    st.keepouts = false;
+    assert!(complete(&s.b, st).0.tracks.iter().any(|t| gap_to_hull(t) < 0.0));
+}
+
+#[test]
+fn the_margin_comes_from_the_board_and_can_be_overridden() {
+    let (s, _, _, _) = part_board(true);
+    let mut st = settings(false);
+    st.keepout_margin = Some(0.0);
+    assert!(
+        complete(&s.b, st).0.tracks.iter().any(|t| gap_to_hull(t) < 0.0),
+        "margin 0 switches them off"
+    );
+    let mut wide = s.b.clone();
+    wide.keepout_margin = 1.0;
+    let r = run(&wide, false);
+    assert!(r.failed.is_empty());
+    assert!(
+        r.tracks.iter().all(|t| gap_to_hull(t) >= 1.0 - 1e-9),
+        "a 1 mm margin from the board is honoured: {:?}",
+        r.tracks
+    );
+}
+
+#[test]
+fn the_parts_own_nets_still_reach_their_pads() {
+    let (mut s, _, p, _) = part_board(true);
+    // a second pad of P below the part: P has to leave its pad inside the keep-out
+    s.pad(p, 5.0, 14.0, 0.3, &["F.Cu"]);
+    let r = run(&s.b, false);
+    assert!(r.failed.is_empty(), "failed: {:?}", r.failed);
+    assert!(r.connected.contains(&"P".to_string()));
+    assert!(all_connected(&apply(&s.b, &r)));
+}
+
+#[test]
+fn a_keepout_that_walls_the_board_fails_cleanly_and_explain_names_the_part() {
+    let (mut s, _, _, _) = part_board(true);
+    // a hull as wide as the board: nothing can pass
+    s.b.keepouts[0].hull = vec![[0.0, 9.7], [20.0, 9.7], [20.0, 10.3], [0.0, 10.3]];
+    let mut st = settings(false);
+    st.explain = vec!["A".into()];
+    let (r, _) = complete(&s.b, st);
+    assert_eq!(r.failed, vec!["A"]);
+    assert!(r.tracks.is_empty());
+    let text = r.explain.join("\n");
+    assert!(
+        text.contains("part keep-out of C1"),
+        "explain names the part: {text}"
+    );
+}
+
+#[test]
+fn a_keepout_on_the_other_layer_does_not_block_this_one() {
+    let (mut s, _, _, _) = part_board(true);
+    s.b.keepouts[0].layer = "B.Cu".into();
+    let r = run(&s.b, false);
+    assert!(r.failed.is_empty());
+    assert!(
+        r.tracks.iter().any(|t| gap_to_hull(t) < 0.0),
+        "F.Cu is free to cross a B.Cu keep-out"
+    );
+}

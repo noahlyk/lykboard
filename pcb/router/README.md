@@ -47,6 +47,15 @@ Checks: `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo
   bounding box), drilled holes (radius `drill/2 + hole margin`), the board-edge band (0.8 mm inside the outline;
   the erosion looks along 4 axes and 4 diagonals only, as the original), outside the outline. Own-net copper is passable.
   Two halos of different nets that overlap block the cells between them.
+* Part keep-outs ("no trespassing", `../tools/check_trespass.py`): the exporter writes `keepout_margin` (`house.part_keepout_margin` of
+  `pcb/fab_spec.json`, 0.2 mm) and `keepouts[{ref, layer, nets, hull}]` (the convex hull of the pad copper of every 2-pad passive and
+  test-pad group on each copper layer: the area between and around its pads; the hulls come from the checker's own
+  `keepouts()`, so the router and the audit share one definition and one margin). `Grid::block_keepouts` closes every still
+  free cell (`owner` 0) within `margin + width/2` of a hull to every net, so a track's copper edge stays a margin away from the
+  pads of a part it does not belong to. Cells already owned by a net (a pad's copper and its clearance halo) keep their owner:
+  a part's own nets reach their pads, everybody else was shut out of the halo anyway; what the keep-out adds is the gap between
+  the pads and the corners. `--no-keepouts` / `--keepout-margin MM` (0 = off) override the board file. `--explain` counts the
+  boundary cells a keep-out closes ("part keep-out of C150 (B.Cu ...)").
 * Unlocked tracks / vias of routable nets are REMOVABLE copper: kept in a separate raster (`ripown`, `rm_copper`), never an
   obstacle in `owner`. GND, +3V3A and nets without a name are planes: not routed, their copper is fixed.
 * Islands = pads / tracks / vias joined by contact (exact shapes: pad outlines from pcbnew, track and via capsules,
@@ -109,6 +118,16 @@ boundary of the flood (net, nearest pad / track / via, removable or fixed, board
 Paths can differ cell by cell (tie-breaking, exact heuristic), so the set of connected nets is the parity measure, not
 the tracks.
 
+## Re-routing trespassers (`reroute_trespass.py`)
+
+    ROUTER_BIN=target/release/steno-router python3 -I reroute_trespass.py IN.kicad_pcb OUT.kicad_pcb [--skip-refs R340,..] [--nets A,B]
+
+One finding at a time: the offending stretch of the offending track (the part inside the keep-out plus `--lead` 0.6 mm each
+side; a via is removed whole) is cut out, the board is exported, the router joins the two ends again (only that net, keep-outs
+as hard obstacles, `--via-cost 60` so that a jog beside the part beats a hop over it), the result is imported, and the next
+finding is looked up on the new board. One cut per run keeps the net at two islands, so the router joins exactly the cut
+ends instead of pairing far-apart islands. `finalize.py` runs once at the end. A finding the router cannot close is left as it was and listed.
+
 ## Speed
 
 Everything is flat arrays; the two layers are rasterised in parallel, the outline erosion runs per row in parallel,
@@ -126,6 +145,7 @@ obstacles of the next net, and the sequential run is already ~2 s on the real bo
 
 ## Files
 
+`export_board.py` also writes the keep-outs; `reroute_trespass.py` re-routes only the stretches that break one (below).
 `src/geom.rs` shapes and touch test, `src/grid.rs` raster (fixed + removable), `src/astar.rs` search,
 `src/router.rs` islands / connect / rip-up / result, `src/model.rs` JSON types, `src/main.rs` CLI,
 `tests/e2e.rs` end-to-end tests on hand-made boards (`tests/common`).

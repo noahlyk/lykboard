@@ -6,10 +6,14 @@
 See README.md for the format.
 """
 import json
+import os
 import sys
 
 import pcbnew
 from pcbnew import ToMM
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+import check_trespass  # noqa: E402  (one source of truth for the part keep-outs: the margin and the hulls)
 
 FCU, BCU = pcbnew.F_Cu, pcbnew.B_Cu
 LAYER_NAMES = {FCU: "F.Cu", BCU: "B.Cu"}
@@ -58,6 +62,11 @@ def main(src, dst):
         "tracks": [],
         "vias": [],
     }
+    house = check_trespass.house()
+    out["keepout_margin"] = house["part_keepout_margin"]
+    out["keepouts"] = [{"ref": k["ref"], "layer": k["layer"], "nets": k["codes"],
+                        "hull": [[round(x, 6), round(y, 6)] for x, y in k["hull"]]}
+                       for k in check_trespass.keepouts(board, house)]
     for name, ni in board.GetNetInfo().NetsByName().items():
         out["nets"].append({"code": ni.GetNetCode(), "name": str(name)})
     for fp in board.GetFootprints():
@@ -102,7 +111,7 @@ def main(src, dst):
             })
     with open(dst, "w") as f:
         json.dump(out, f, separators=(",", ":"))
-    print("exported %d pads, %d tracks, %d vias -> %s" % (len(out["pads"]), len(out["tracks"]), len(out["vias"]), dst))
+    print("exported %d pads, %d tracks, %d vias, %d part keep-outs -> %s" % (len(out["pads"]), len(out["tracks"]), len(out["vias"]), len(out["keepouts"]), dst))
 
 
 if __name__ == "__main__":

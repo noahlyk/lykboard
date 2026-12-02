@@ -10,7 +10,8 @@
 //! a copper pass over the item's own cells, removing clears the item's neighbourhood and redraws the removable items
 //! that are still alive there.
 
-use crate::items::{B, F, Item, Kind, Oriented, Pad};
+use crate::geom::dist_to_convex;
+use crate::items::{B, F, Item, Keepout, Kind, Oriented, Pad};
 use rayon::prelude::*;
 
 #[derive(Clone, Copy, Debug)]
@@ -108,6 +109,9 @@ pub struct Layer {
     pub copper: Vec<i32>,
     pub rm_copper: Vec<i32>,
     pub ripown: Vec<i32>,
+    /// 0, or 1 + the index of the part keep-out that closed this cell (`owner` is -1 there); empty until
+    /// `block_keepouts` runs.
+    pub keepout: Vec<u16>,
 }
 
 pub struct Grid {
@@ -137,6 +141,7 @@ impl Grid {
             copper: vec![0; nx * ny],
             rm_copper: vec![0; nx * ny],
             ripown: vec![0; nx * ny],
+            keepout: Vec::new(),
         };
         Grid {
             nx,
@@ -335,6 +340,45 @@ impl Grid {
         }
     }
 
+    /// Part keep-outs ("no trespassing", `pcb/tools/check_trespass.py`): every still free cell (`owner` 0) whose centre
+    /// lies within `reach` of a keep-out hull on that layer is closed to every net.  `reach` = the keep-out margin plus
+    /// half the track width, so a track's copper edge stays a margin away from the pads' hull.  Cells that already
+    /// belong to a net (a pad's own copper and clearance halo) keep their owner: a pad's own net reaches it, every
+    /// other net is shut out by the halo as before.  What the keep-out adds is the gap between the pads and the corners
+    /// around them.  Call after `build`.
+    pub fn block_keepouts(&mut self, kos: &[Keepout], reach: f64) {
+        for l in 0..2 {
+            if self.layers[l].keepout.is_empty() {
+                self.layers[l].keepout = vec![0; self.nx * self.ny];
+            }
+        }
+        for (id, ko) in kos.iter().enumerate() {
+            let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+            for p in &ko.hull {
+                x0 = x0.min(p[0]);
+                x1 = x1.max(p[0]);
+                y0 = y0.min(p[1]);
+                y1 = y1.max(p[1]);
+            }
+            let Some(w) = self.win([x0 - reach, y0 - reach, x1 + reach, y1 + reach]) else {
+                continue;
+            };
+            let id = u16::try_from(id + 1).unwrap_or(u16::MAX);
+            for i in w[0]..w[1] {
+                let gy = self.py(i);
+                for j in w[2]..w[3] {
+                    let k = i * self.nx + j;
+                    if self.layers[ko.layer].owner[k] == 0
+                        && dist_to_convex([self.px(j), gy], &ko.hull) <= reach
+                    {
+                        self.layers[ko.layer].owner[k] = -1;
+                        self.layers[ko.layer].keepout[k] = id;
+                    }
+                }
+            }
+        }
+    }
+
     /// Forbids via centres whose disc (diameter `via_d`) would overlap the copper of an SMD pad (a pad without a
     /// hole) on either outer layer, whatever the net: solder wicks down a via barrel inside a pad.
     pub fn block_pad_vias(&mut self, pads: &[Pad], via_d: f64) {
@@ -518,6 +562,7 @@ fn empty_layer() -> Layer {
         copper: Vec::new(),
         rm_copper: Vec::new(),
         ripown: Vec::new(),
+        keepout: Vec::new(),
     }
 }
 
@@ -758,5 +803,47 @@ mod tests {
         let at2 =
             |x: f64, y: f64| g2.layers[F].owner[g2.cy(y) as usize * g2.nx + g2.cx(x) as usize];
         assert_eq!(at2(10.95, 10.45), 4); // axis-aligned box: the corner is copper
+    }
+
+    fn keepout(nets: &[i32]) -> Keepout {
+        Keepout {
+            reference: "C1".into(),
+            layer: F,
+            nets: nets.to_vec(),
+            hull: vec![[9.0, 9.78], [11.0, 9.78], [11.0, 10.22], [9.0, 10.22]],
+        }
+    }
+
+    #[test]
+    fn keepout_closes_the_free_cells_around_the_hull_but_not_a_pads_own_halo() {
+        let mut g = grid();
+        // the part's two pads (nets 4 and 5) 2.0 mm apart: their halos (0.33) leave the middle of the gap free
+        let pads = [pad(4, [8.7, 9.7, 9.3, 10.3]), pad(5, [10.7, 9.7, 11.3, 10.3])];
+        g.build(&pads, &[], &square(), 0.8);
+        let at = |g: &Grid, l: usize, x: f64, y: f64| {
+            g.layers[l].owner[g.cy(y) as usize * g.nx + g.cx(x) as usize]
+        };
+        assert_eq!(at(&g, F, 10.0, 10.0), 0, "the middle of the gap is free before");
+        assert!(g.layers[F].keepout.is_empty());
+        g.block_keepouts(&[keepout(&[4, 5])], 0.3);
+        assert_eq!(at(&g, F, 10.0, 10.0), -1, "closed to everybody now");
+        assert_eq!(at(&g, F, 10.0, 10.5), -1, "0.28 beside the hull is inside the reach");
+        assert_eq!(at(&g, F, 10.0, 10.7), 0, "0.48 beside the hull is outside the reach");
+        assert_eq!(at(&g, F, 9.0, 10.0), 4, "a pad's own copper keeps its owner");
+        assert_eq!(at(&g, B, 10.0, 10.0), 0, "the other layer is not touched");
+        let id = g.layers[F].keepout[g.cy(10.0) as usize * g.nx + g.cx(10.0) as usize];
+        assert_eq!(id, 1, "the cell remembers its keep-out (for --explain)");
+    }
+
+    #[test]
+    fn keepout_reach_follows_the_track_width() {
+        let (mut thin, mut wide) = (grid(), grid());
+        thin.build(&[], &[], &square(), 0.8);
+        wide.build(&[], &[], &square(), 0.8);
+        thin.block_keepouts(&[keepout(&[])], 0.2 + 0.075);
+        wide.block_keepouts(&[keepout(&[])], 0.2 + 0.1);
+        let at = |g: &Grid, y: f64| g.layers[F].owner[g.cy(y) as usize * g.nx + g.cx(10.0) as usize];
+        assert_eq!(at(&thin, 10.5), 0, "0.28 beside the hull: free for a 0.15 mm track (reach 0.275)");
+        assert_eq!(at(&wide, 10.5), -1, "and closed for a 0.2 mm track (reach 0.3)");
     }
 }

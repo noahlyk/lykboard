@@ -1,7 +1,7 @@
 //! Board items in the router's own form (pads, tracks, vias) and their shapes.
 
 use crate::geom::Prim;
-use crate::model::{BoardJson, PadJson};
+use crate::model::{BoardJson, KeepoutJson, PadJson};
 
 pub const F: usize = 0;
 pub const B: usize = 1;
@@ -162,10 +162,33 @@ impl Item {
     }
 }
 
+/// Part keep-out: the hull of a part's pad copper on one layer, closed to every net that is not one of the part's own.
+#[derive(Debug, Clone)]
+pub struct Keepout {
+    pub reference: String,
+    pub layer: usize,
+    pub nets: Vec<i32>,
+    pub hull: Vec<[f64; 2]>,
+}
+
+impl Keepout {
+    /// `None` for a layer the router does not know or an empty hull.
+    pub fn from_json(k: &KeepoutJson) -> Option<Keepout> {
+        let layer = layer_index(&k.layer)?;
+        (!k.hull.is_empty()).then(|| Keepout {
+            reference: k.reference.clone(),
+            layer,
+            nets: k.nets.clone(),
+            hull: k.hull.clone(),
+        })
+    }
+}
+
 /// Everything of the input board that is not copper that may move.
 pub struct Prepared {
     pub pads: Vec<Pad>,
     pub items: Vec<Item>,
+    pub keepouts: Vec<Keepout>,
 }
 
 pub fn prepare(b: &BoardJson, skip_codes: &std::collections::HashSet<i32>) -> Prepared {
@@ -203,5 +226,10 @@ pub fn prepare(b: &BoardJson, skip_codes: &std::collections::HashSet<i32>) -> Pr
             alive: true,
         });
     }
-    Prepared { pads, items }
+    let keepouts = b.keepouts.iter().filter_map(Keepout::from_json).collect();
+    Prepared {
+        pads,
+        items,
+        keepouts,
+    }
 }

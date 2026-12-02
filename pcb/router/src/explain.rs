@@ -25,6 +25,7 @@ const KIND_SEVERAL: u8 = 2;
 const KIND_EDGE: u8 = 3;
 const KIND_HOLE_OR_UNNETTED: u8 = 4;
 const KIND_PINCH: u8 = 5;
+const KIND_KEEPOUT: u8 = 6;
 
 impl Router {
     fn island_bbox(&self, group: &[Ref]) -> [f64; 4] {
@@ -85,6 +86,8 @@ impl Router {
         } else if o == -1 {
             if !self.g.inner[k] {
                 Some((KIND_EDGE, 0))
+            } else if let Some(&id) = self.g.layers[l].keepout.get(k).filter(|&&id| id != 0) {
+                Some((KIND_KEEPOUT, i32::from(id) - 1))
             } else if let Some(i) = self.hole_or_pad_index(y as usize, x as usize) {
                 Some((KIND_HOLE_OR_UNNETTED, i as i32))
             } else {
@@ -280,6 +283,19 @@ impl Router {
                 }
                 KIND_SEVERAL => "removable copper of several nets overlapping".to_string(),
                 KIND_EDGE => "board edge band / outside the outline".to_string(),
+                KIND_KEEPOUT => {
+                    let ko = &self.keepouts[*code as usize];
+                    format!(
+                        "part keep-out of {} ({}: between and around its pads, closed to nets other than {} - no trespassing, see check_trespass.py)",
+                        ko.reference,
+                        crate::items::layer_name(ko.layer),
+                        ko.nets
+                            .iter()
+                            .map(|&n| self.name(n))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                }
                 KIND_HOLE_OR_UNNETTED => {
                     let p = &self.pads[*code as usize];
                     match p.hole {

@@ -24,6 +24,8 @@ impl Synth {
                 pads: vec![],
                 tracks: vec![],
                 vias: vec![],
+                keepout_margin: 0.0,
+                keepouts: vec![],
             },
             n: 0,
         }

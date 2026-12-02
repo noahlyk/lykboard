@@ -3,7 +3,7 @@
 use crate::astar::{self, AParams, Req};
 use crate::geom::{Prim, contains, touch};
 use crate::grid::Grid;
-use crate::items::{Item, Kind, Pad, layer_name, prepare};
+use crate::items::{Item, Keepout, Kind, Pad, layer_name, prepare};
 use crate::model::{BoardJson, OutTrack, OutVia, ResultJson, Stats};
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -53,6 +53,10 @@ pub struct Settings {
     pub verbose: bool,
     /// Allow vias inside SMD pads (off by default: solder wicks down the barrel and starves the joint).
     pub allow_pad_vias: bool,
+    /// Part keep-outs on (the default): foreign nets stay out of the area between and around the pads of 2-pad parts.
+    pub keepouts: bool,
+    /// Keep-out margin in mm; `None` = the board's `keepout_margin`.
+    pub keepout_margin: Option<f64>,
 }
 
 impl Default for Settings {
@@ -81,6 +85,8 @@ impl Default for Settings {
             nets: Vec::new(),
             verbose: true,
             allow_pad_vias: false,
+            keepouts: true,
+            keepout_margin: None,
         }
     }
 }
@@ -129,6 +135,7 @@ pub struct Router {
     pub(crate) net_pads: HashMap<i32, Vec<usize>>,
     pub(crate) net_items: HashMap<i32, Vec<usize>>,
     pub(crate) ap: AParams,
+    pub(crate) keepouts: Vec<Keepout>,
     pub(crate) stats: Stats,
     pub(crate) log: Vec<String>,
 }
@@ -167,6 +174,13 @@ impl Router {
         if !s.allow_pad_vias {
             g.block_pad_vias(&prep.pads, s.via_d);
         }
+        let margin = s.keepout_margin.unwrap_or(b.keepout_margin);
+        let keepouts = if s.keepouts && margin > 0.0 {
+            prep.keepouts
+        } else {
+            Vec::new()
+        };
+        g.block_keepouts(&keepouts, margin + s.width / 2.0);
         let mut net_pads: HashMap<i32, Vec<usize>> = HashMap::new();
         for (i, p) in prep.pads.iter().enumerate() {
             net_pads.entry(p.net).or_default().push(i);
@@ -192,6 +206,7 @@ impl Router {
             net_pads,
             net_items,
             ap,
+            keepouts,
             stats: Stats::default(),
             log: Vec::new(),
         }
@@ -437,6 +452,8 @@ impl Router {
         segs.push(cur);
         let removable = !self.skip_codes.contains(&code);
         for seg in &segs {
+            let simplified = self.simplify(code, seg);
+            let seg = &simplified;
             let mut pts = vec![seg[0]];
             for i in 1..seg.len().saturating_sub(1) {
                 let d1 = (
@@ -488,6 +505,105 @@ impl Router {
             };
             self.add_item(it);
         }
+    }
+
+    /// Straightens a same-layer cell path: from each cell, the farthest later cell that an octilinear path of at most two
+    /// straight runs (diagonal then straight, or straight then diagonal) reaches over cells that are free for the net (or
+    /// already on the path, which keeps rip-up crossings legal) replaces the cells in between.  The search keeps ties
+    /// from leaving staircases of one-cell diagonal steps; the replaced stretch is never longer (the octile distance is the
+    /// shortest octilinear length between two cells).  Window of 200 cells ahead.
+    fn simplify(&self, code: i32, seg: &[(usize, usize, usize)]) -> Vec<(usize, usize, usize)> {
+        if seg.len() < 4 {
+            return seg.to_vec();
+        }
+        let l = seg[0].0;
+        let nx = self.g.nx;
+        let on_path: HashSet<(usize, usize)> = seg.iter().map(|c| (c.1, c.2)).collect();
+        let free = |y: i64, x: i64| -> bool {
+            if y < 0 || x < 0 || y as usize >= self.g.ny || x as usize >= nx {
+                return false;
+            }
+            let (y, x) = (y as usize, x as usize);
+            if on_path.contains(&(y, x)) {
+                return true;
+            }
+            let k = y * nx + x;
+            let (o, ro) = (self.g.layers[l].owner[k], self.g.layers[l].ripown[k]);
+            (o == code || o == 0) && (ro == 0 || ro == code)
+        };
+        // cells of a run from (y, x) by (dy, dx) steps of `n`; false when one is blocked or a diagonal step squeezes
+        let run_ok = |y: i64, x: i64, dy: i64, dx: i64, n: i64| -> bool {
+            for s in 1..=n {
+                let (py, px) = (y + dy * (s - 1), x + dx * (s - 1));
+                let (qy, qx) = (y + dy * s, x + dx * s);
+                if !free(qy, qx) {
+                    return false;
+                }
+                if dy != 0 && dx != 0 && !(free(py, qx) && free(qy, px)) {
+                    return false;
+                }
+            }
+            true
+        };
+        let mut out = vec![seg[0]];
+        let mut i = 0;
+        while i + 1 < seg.len() {
+            let (y0, x0) = (seg[i].1 as i64, seg[i].2 as i64);
+            let mut best: Option<(usize, Vec<(i64, i64)>)> = None;
+            let hi = (i + 200).min(seg.len() - 1);
+            for j in (i + 2..=hi).rev() {
+                let (y1, x1) = (seg[j].1 as i64, seg[j].2 as i64);
+                let (ady, adx) = ((y1 - y0).abs(), (x1 - x0).abs());
+                let (sy, sx) = ((y1 - y0).signum(), (x1 - x0).signum());
+                let dn = ady.min(adx);
+                // a diagonal of dn cells plus a straight run of |ady - adx| cells, in either order
+                let straight = if ady > adx { (sy, 0, ady - adx) } else { (0, sx, adx - ady) };
+                let mut cands: Vec<Vec<(i64, i64)>> = Vec::new();
+                for diag_first in [true, false] {
+                    let mut pts = vec![(y0, x0)];
+                    let (mut y, mut x) = (y0, x0);
+                    let mut ok = true;
+                    let legs = if diag_first {
+                        [(sy, sx, dn), straight]
+                    } else {
+                        [straight, (sy, sx, dn)]
+                    };
+                    for (dy, dx, n) in legs {
+                        if n == 0 {
+                            continue;
+                        }
+                        if !run_ok(y, x, dy, dx, n) {
+                            ok = false;
+                            break;
+                        }
+                        y += dy * n;
+                        x += dx * n;
+                        pts.push((y, x));
+                    }
+                    if ok {
+                        cands.push(pts);
+                    }
+                }
+                if let Some(c) = cands.into_iter().min_by_key(Vec::len) {
+                    best = Some((j, c));
+                    break;
+                }
+            }
+            if let Some((j, pts)) = best {
+                for w in pts.windows(2) {
+                    let (dy, dx) = ((w[1].0 - w[0].0).signum(), (w[1].1 - w[0].1).signum());
+                    let n = (w[1].0 - w[0].0).abs().max((w[1].1 - w[0].1).abs());
+                    for s in 1..=n {
+                        out.push((l, (w[0].0 + dy * s) as usize, (w[0].1 + dx * s) as usize));
+                    }
+                }
+                i = j;
+            } else {
+                out.push(seg[i + 1]);
+                i += 1;
+            }
+        }
+        out
     }
 
     /// Joins every island of the net, nearest pair first; true when one island is left.

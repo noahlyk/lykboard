@@ -88,13 +88,13 @@ def snap_open_ends(board, new_tracks, new_vias=()):
             pt = t.GetStart() if end == "S" else t.GetEnd()
             p_mm = (pt.x / M, pt.y / M)
             half = t.GetWidth() / M / 2
-            touching, best = False, None
+            touching, best, hard = False, None, False
             for p in pads.get(net, ()):
                 if p.IsOnLayer(layer) and p.HitTest(pt):
-                    touching = True
+                    touching = hard = True
             for v in vias.get(net, ()):
                 if v.HitTest(pt):
-                    touching = True
+                    touching = hard = True
                 else:
                     c = v.GetPosition()
                     d = ((c.x - pt.x) ** 2 + (c.y - pt.y) ** 2) ** 0.5 / M
@@ -115,6 +115,15 @@ def snap_open_ends(board, new_tracks, new_vias=()):
                     touching = True                    # the end cap overlaps the other track's copper: connected
                 elif d <= SNAP_TOL and (best is None or d < best[0]):
                     best = (d, P(q))
+            # an end that only overlaps the copper of another end of the net (not coincident) is moved onto that end, so
+            # KiCad's DRC sees one joint, not a dangling end laid over another
+            for o in by_net.get(net, ()):
+                if o.m_Uuid.AsString() == t.m_Uuid.AsString() or o.GetLayer() != layer:
+                    continue
+                for q in (o.GetStart(), o.GetEnd()):
+                    d = ((q.x - pt.x) ** 2 + (q.y - pt.y) ** 2) ** 0.5 / M
+                    if 0 < d <= half and not hard and (best is None or d < best[0] or touching):
+                        best, touching = (d, q), False
             if not touching and best is not None:
                 if end == "S":
                     t.SetStart(best[1])

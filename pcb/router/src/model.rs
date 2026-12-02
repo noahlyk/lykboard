@@ -70,6 +70,18 @@ pub struct ViaJson {
     pub locked: bool,
 }
 
+/// Keep-out of a part (see `pcb/tools/check_trespass.py`): the convex hull of the part's pad copper on `layer`; foreign
+/// nets stay `keepout_margin` (+ half a track) away from it.  `nets` are the net codes of the part's own pads.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct KeepoutJson {
+    #[serde(default, rename = "ref")]
+    pub reference: String,
+    pub layer: String,
+    #[serde(default)]
+    pub nets: Vec<i32>,
+    pub hull: Vec<[f64; 2]>,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct BoardJson {
     #[serde(default)]
@@ -82,6 +94,11 @@ pub struct BoardJson {
     pub pads: Vec<PadJson>,
     pub tracks: Vec<TrackJson>,
     pub vias: Vec<ViaJson>,
+    /// Margin of the part keep-outs, mm (`house.part_keepout_margin` of `pcb/fab_spec.json`, written by the exporter).
+    #[serde(default)]
+    pub keepout_margin: f64,
+    #[serde(default)]
+    pub keepouts: Vec<KeepoutJson>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
