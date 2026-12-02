@@ -20,7 +20,11 @@
     "via_annular": 0.1,
     "hole_clearance": 0.25,
     "hole_to_hole": 0.25,
-    "edge_clearance": 0.3
+    "edge_clearance": 0.3,
+    "part_keepout_margin": 0.2,
+    "part_keepout_refs": ["R", "C", "D", "LED", "FB", "F", "L", "PP", "JP"],
+    "part_keepout_groups": ["TP"],
+    "part_keepout_group_gap": 1.0
   },
   "exceptions": {
     "mcu_escape": {
