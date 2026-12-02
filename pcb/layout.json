@@ -359,9 +359,9 @@
    "x": 9.645,
    "y": 48.225,
    "rot": 0,
-   "base": "Tab",
+   "base": "Mouse",
    "shifted": "",
-   "fn": "",
+   "fn": "Tab",
    "steno": ""
   },
   {
@@ -452,7 +452,7 @@
    "rot": 0,
    "base": "U",
    "shifted": "",
-   "fn": "Mouse",
+   "fn": "",
    "steno": "F"
   },
   {

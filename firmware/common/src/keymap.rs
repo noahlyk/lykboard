@@ -30,14 +30,14 @@ pub enum Action {
     /// Flip W A S D between keys and the analog left stick (the engine does it; see `extras`). Acts once, when the
     /// key goes down.
     ToggleWasd,
-    /// Turn the mouse layer on or off (`MOUSE_BINDINGS`). Acts once, when the key goes down.
-    ToggleMouse,
+    /// The mouse layer key (`MOUSE_BINDINGS`): the layer is on while it is down, for keys pressed meanwhile.
+    MouseLayer,
     /// A mouse key: pointer, wheel or button (`mouse`). Pointer and wheel speed follow the key's depth.
     Mouse(MouseAction),
 }
 
 use Action::{
-    Bootloader as BOOT, Consumer as Cc, Fn as FN_KEY, Key as K, Mouse as Ms, ToggleMouse as MOUSE,
+    Bootloader as BOOT, Consumer as Cc, Fn as FN_KEY, Key as K, Mouse as Ms, MouseLayer as MOUSE,
     ToggleWasd as WASD,
 };
 
@@ -72,14 +72,14 @@ const BINDINGS: &[(&str, Action, Option<Action>)] = &[
     ("R2C12", K(k::MINUS), Some(K(k::F23))),
     ("R2C13", K(k::EQUAL), Some(K(k::F24))),
     // Row 3: Tab, QWERTY; Fn: transport on Q to T (left hand), Home above Left, End above Right, Insert, Zoom out and in on [ ].
-    ("R3C1", K(k::TAB), None),
+    ("R3C1", MOUSE, Some(K(k::TAB))),
     ("R3C2", K(k::Q), Some(Cc(c::REWIND))),
     ("R3C3", K(k::W), Some(Cc(c::STOP))),
     ("R3C4", K(k::E), Some(Cc(c::FAST_FORWARD))),
     ("R3C5", K(k::R), Some(Cc(c::EJECT))),
     ("R3C6", K(k::T), Some(Cc(c::RECORD))),
     ("R3C7", K(k::Y), Some(K(k::HOME))),
-    ("R3C8", K(k::U), Some(MOUSE)),
+    ("R3C8", K(k::U), None),
     ("R3C9", K(k::I), None),
     ("R3C10", K(k::O), Some(K(k::END))),
     ("R3C11", K(k::P), Some(K(k::INSERT))),
@@ -128,11 +128,15 @@ const BINDINGS: &[(&str, Action, Option<Action>)] = &[
     ("T4", K(k::BACKSPACE), None),
 ];
 
-/// The mouse layer (on and off with Fn + U; off at power-up). Only these keys change, the rest of the board types
-/// as usual, and the Fn layer still wins while Fn is held. Right hand moves and scrolls, left hand clicks:
-/// H J K L move the pointer (the arrow order), Y U I O pan left, scroll down, scroll up, pan right, and
-/// F D S are the left, right and middle buttons with A and G as back and forward. A layer that is switched, not
-/// held: no key has a second role by time.
+/// The mouse layer, on while the left-hand Tab key is held (Tab itself types on the Fn layer). Only these keys
+/// change, the rest of the board types as usual, and the Fn layer still wins while Fn is held. Right hand moves and
+/// scrolls, left hand clicks: H J K L move the pointer (the arrow order), Y U I O pan left, scroll down, scroll up,
+/// pan right, and F D S are the left, right and middle buttons with A and G as back and forward.
+///
+/// Like every layer here it is decided when a key goes DOWN (`Keyboard::press` latches the action): a mouse key
+/// keeps being a mouse key, with its depth still setting the speed, after the layer key is let go, until that key
+/// itself comes up; and a key already down when the layer key is pressed keeps its own action. The layer key has no
+/// second role by time.
 const MOUSE_BINDINGS: &[(&str, MouseAction)] = &[
     ("R4C7", MouseAction::Left),
     ("R4C8", MouseAction::Down),
@@ -217,7 +221,7 @@ pub const fn legend(a: Action) -> &'static str {
         Action::Fn => "Fn",
         Action::Bootloader => "Boot",
         Action::ToggleWasd => "Wasd",
-        Action::ToggleMouse => "Mouse",
+        Action::MouseLayer => "Mouse",
         Action::Mouse(m) => match m {
             MouseAction::Left => "M\u{2190}",
             MouseAction::Right => "M\u{2192}",
@@ -333,7 +337,6 @@ pub struct Keyboard {
     latched: [Option<Action>; NUM_KEYS],
     /// A `ToggleWasd` key went down since `take_toggle` last ran.
     toggle: bool,
-    mouse_layer: bool,
     /// Keys down with a `Mouse` action latched; 0 = the mouse costs nothing this scan.
     mouse_held: u8,
 }
@@ -349,7 +352,6 @@ impl Keyboard {
         Self {
             latched: [None; NUM_KEYS],
             toggle: false,
-            mouse_layer: false,
             mouse_held: 0,
         }
     }
@@ -362,8 +364,8 @@ impl Keyboard {
     }
 
     /// The mouse layer is on.
-    pub const fn mouse_layer(&self) -> bool {
-        self.mouse_layer
+    pub fn mouse_layer(&self) -> bool {
+        self.latched.contains(&Some(Action::MouseLayer))
     }
 
     /// A mouse key is down.
@@ -393,10 +395,9 @@ impl Keyboard {
     /// Key went down: latch its action for the current layer. Repeated presses without a release are ignored.
     pub fn press(&mut self, key: usize) {
         if self.latched[key].is_none() {
-            let a = resolve_layers(key, self.fn_held(), self.mouse_layer);
+            let a = resolve_layers(key, self.fn_held(), self.mouse_layer());
             match a {
                 Action::ToggleWasd => self.toggle = true,
-                Action::ToggleMouse => self.mouse_layer = !self.mouse_layer,
                 Action::Mouse(_) => self.mouse_held += 1,
                 _ => {}
             }
@@ -430,7 +431,7 @@ impl Keyboard {
                 Action::Consumer(_)
                 | Action::Fn
                 | Action::ToggleWasd
-                | Action::ToggleMouse
+                | Action::MouseLayer
                 | Action::Mouse(_) => {}
                 Action::Bootloader => r.bootloader = true,
             }

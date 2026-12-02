@@ -146,7 +146,7 @@ fn fn_layer_size_and_arrows() {
     let n = FN_LAYER.iter().filter(|a| a.is_some()).count();
     // 12 media/system on the F row + 12 F13-F24 + 5 transport (Q to T) + Home/End/Ins + 2 zoom ([ ]) + 4 modifiers (A S D F)
     // + ; Super + 4 arrows + Lock + 4 apps (Z to V) + Boot + 5 browser toolbar (N M , . /) + Wasd toggle on G
-    // + Mouse layer toggle on U
+    // + Tab (the mouse layer key sits on Tab, Tab moves to the Fn layer)
     assert_eq!(n, 12 + 12 + 5 + 3 + 2 + 4 + 1 + 4 + 1 + 4 + 1 + 5 + 1 + 1);
     let arrows = [
         ("R4C7", key::LEFT),
@@ -220,11 +220,11 @@ fn fn_layer_groups_follow_the_layout() {
     assert_eq!(at("R5C5"), Some(Action::Consumer(c::AL_TASK_MANAGER)));
     // Analog WASD on/off: Fn + G, a latched action (it fires at key-down).
     assert_eq!(at("R4C6"), Some(Action::ToggleWasd));
-    // Mouse layer on/off: Fn + U, latched the same way.
-    assert_eq!(at("R3C8"), Some(Action::ToggleMouse));
+    // Tab sits on the mouse layer key, so Tab itself is Fn + Tab.
+    assert_eq!(at("R3C1"), Some(Action::Key(key::TAB)));
     // Left transparent on purpose so combinations still work under Fn.
     for id in [
-        "R1C1", "R2C1", "R3C1", "R4C1", "R3C9", "R4C12", "R5C13", "T1", "T2", "T3", "T4",
+        "R1C1", "R2C1", "R4C1", "R3C8", "R3C9", "R4C12", "R5C13", "T1", "T2", "T3", "T4",
     ] {
         assert_eq!(at(id), None, "{id} should stay transparent");
     }
@@ -314,9 +314,11 @@ fn any_modifier_combination_with_a_misc_key_under_fn() {
 
 #[test]
 fn transparent_fn_layer() {
-    // Tab, Esc, Caps, Space, Enter, Del and Bksp stay transparent so Fn + modifiers + them (Alt+Tab ...) still work.
+    // Esc, Caps, Space, Enter, Del and Bksp stay transparent so Fn + modifiers + them still work. Tab is Fn + Tab
+    // (the mouse layer key took its base place), so Fn + Alt + Tab is Alt+Tab with one more finger.
     let tab = key_index("R3C1").unwrap();
     assert_eq!(resolve(tab, true), Action::Key(key::TAB));
+    assert_eq!(resolve(tab, false), Action::MouseLayer);
     let h = key_index("R4C7").unwrap();
     assert_eq!(resolve(h, false), Action::Key(key::H));
     assert_eq!(resolve(h, true), Action::Key(key::LEFT));
@@ -362,9 +364,12 @@ fn shift_ctrl_on_top_of_fn_arrows() {
 #[test]
 fn all_76_keys_at_once_nkro() {
     let mut kb = Keyboard::new();
-    for i in 0..NUM_KEYS {
+    // The mouse layer key goes down last: pressed first it would turn the right-hand keys into mouse keys.
+    let layer = key_index("R3C1").unwrap();
+    for i in (0..NUM_KEYS).filter(|&i| i != layer) {
         kb.press(i);
     }
+    kb.press(layer);
     let r = kb.reports().keyboard;
     let mut expected = 0;
     for a in BASE {
@@ -375,10 +380,12 @@ fn all_76_keys_at_once_nkro() {
     }
     assert_eq!(
         expected,
-        NUM_KEYS - 1,
-        "every key but Fn sends a keyboard usage"
+        NUM_KEYS - 2,
+        "every key but Fn and the mouse layer key sends a keyboard usage"
     );
-    assert_eq!(r.usages().count(), expected);
+    // Fn is down by then, and Fn + the layer key is Tab: that is the one usage beyond the base layer's.
+    assert!(r.contains(key::TAB));
+    assert_eq!(r.usages().count(), expected + 1);
     assert_eq!(
         r.modifiers(),
         0b0111_1111,
@@ -401,8 +408,9 @@ fn press_order_does_not_matter_for_the_report() {
         }
         keys.reverse();
         let mut b = Keyboard::new();
-        // Fn changes what later keys latch, so compare only when Fn is not among them.
-        if keys.contains(&key_index("R6C11").unwrap()) {
+        // Fn and the mouse layer key change what later keys latch, so compare only when neither is among them.
+        if keys.contains(&key_index("R6C11").unwrap()) || keys.contains(&key_index("R3C1").unwrap())
+        {
             continue;
         }
         for &k in &keys {
@@ -447,32 +455,26 @@ const fn idx(id: &str) -> usize {
     key_index(id).unwrap()
 }
 
-/// Fn + U, then both up again.
-fn toggle_mouse(kb: &mut Keyboard) {
-    kb.press(idx("R6C11"));
-    kb.press(idx("R3C8"));
-    kb.release(idx("R3C8"));
-    kb.release(idx("R6C11"));
-}
+const MOUSE_KEY: &str = "R3C1";
 
 #[test]
-fn mouse_layer_is_off_at_power_up_and_fn_u_switches_it() {
+fn mouse_layer_is_on_only_while_the_layer_key_is_down() {
     let mut kb = Keyboard::new();
     assert!(!kb.mouse_layer());
     kb.press(idx("R4C7"));
     assert!(
         kb.reports().keyboard.usages().any(|u| u == key::H),
-        "H types H while the layer is off"
+        "H types H without the layer key"
     );
     assert!(!kb.mouse_active());
     kb.release(idx("R4C7"));
 
-    toggle_mouse(&mut kb);
+    kb.press(idx(MOUSE_KEY));
     assert!(kb.mouse_layer());
     assert_eq!(
         kb.reports(),
         Reports::default(),
-        "the toggle itself sends nothing"
+        "the layer key sends nothing"
     );
     kb.press(idx("R4C7"));
     assert!(kb.mouse_active());
@@ -482,21 +484,61 @@ fn mouse_layer_is_off_at_power_up_and_fn_u_switches_it() {
         "a mouse key sends no keyboard usage"
     );
     kb.release(idx("R4C7"));
-    assert!(!kb.mouse_active());
-
-    toggle_mouse(&mut kb);
-    assert!(!kb.mouse_layer());
+    kb.release(idx(MOUSE_KEY));
+    assert!(!kb.mouse_layer() && !kb.mouse_active());
     kb.press(idx("R4C7"));
     assert!(kb.reports().keyboard.usages().any(|u| u == key::H));
 }
 
 #[test]
-fn holding_the_toggle_does_not_flip_it_again() {
+fn a_mouse_key_outlives_the_layer_key_and_keeps_its_depth_speed() {
+    // the layer is decided at key-down: let go of Tab while L is still moving the pointer, and L keeps moving it
     let mut kb = Keyboard::new();
-    kb.press(idx("R6C11"));
-    kb.press(idx("R3C8"));
-    kb.press(idx("R3C8")); // the engine may call press again without a release in between
+    let mut scaled = [0u16; NUM_KEYS];
+    kb.press(idx(MOUSE_KEY));
+    kb.press(idx("R4C10")); // L = pointer right
+    kb.release(idx(MOUSE_KEY));
+    assert!(!kb.mouse_layer());
+    assert!(kb.mouse_active(), "still a mouse key");
+    assert_eq!(kb.reports().keyboard.usages().count(), 0, "no stray L");
+    scaled[idx("R4C10")] = 300;
+    let slow = kb.mouse_input(&scaled).x;
+    scaled[idx("R4C10")] = TRAVEL_FULL;
+    let fast = kb.mouse_input(&scaled).x;
+    assert!(
+        slow < fast && fast == MOUSE_MAX_SPEED as i32,
+        "depth still sets the speed: {slow} {fast}"
+    );
+    // a second press of L with the layer key up is an ordinary L
+    kb.release(idx("R4C10"));
+    assert!(!kb.mouse_active());
+    kb.press(idx("R4C10"));
+    assert!(kb.reports().keyboard.usages().any(|u| u == key::L));
+}
+
+#[test]
+fn a_key_already_down_keeps_its_action_when_the_layer_key_goes_down() {
+    let mut kb = Keyboard::new();
+    kb.press(idx("R4C7")); // H, typing
+    kb.press(idx(MOUSE_KEY));
+    assert!(!kb.mouse_active());
+    assert!(
+        kb.reports().keyboard.usages().any(|u| u == key::H),
+        "H stays H"
+    );
+    kb.release(idx(MOUSE_KEY));
+    kb.release(idx("R4C7"));
+    assert_eq!(kb.reports(), Reports::default());
+}
+
+#[test]
+fn pressing_the_layer_key_again_without_a_release_changes_nothing() {
+    let mut kb = Keyboard::new();
+    kb.press(idx(MOUSE_KEY));
+    kb.press(idx(MOUSE_KEY));
     assert!(kb.mouse_layer());
+    kb.release(idx(MOUSE_KEY));
+    assert!(!kb.mouse_layer());
 }
 
 #[test]
@@ -525,25 +567,16 @@ fn mouse_layer_bindings() {
         }
     }
     // The base layer and the Fn layer reach no mouse action on their own.
-    assert!(
-        !BASE
-            .iter()
-            .any(|a| matches!(a, Action::Mouse(_) | Action::ToggleMouse))
-    );
+    assert!(!BASE.iter().any(|a| matches!(a, Action::Mouse(_))));
+    assert_eq!(BASE[idx(MOUSE_KEY)], Action::MouseLayer);
+    assert_eq!(BASE.iter().filter(|a| **a == Action::MouseLayer).count(), 1);
     assert!(!FN_LAYER.iter().any(|a| matches!(a, Some(Action::Mouse(_)))));
-    assert_eq!(
-        FN_LAYER
-            .iter()
-            .filter(|a| **a == Some(Action::ToggleMouse))
-            .count(),
-        1
-    );
 }
 
 #[test]
 fn fn_layer_wins_over_the_mouse_layer() {
     let mut kb = Keyboard::new();
-    toggle_mouse(&mut kb);
+    kb.press(idx(MOUSE_KEY));
     kb.press(idx("R6C11"));
     kb.press(idx("R4C7")); // Fn + H = Left arrow, also in mouse mode
     assert!(kb.reports().keyboard.usages().any(|u| u == key::LEFT));
@@ -570,7 +603,7 @@ fn fn_layer_wins_over_the_mouse_layer() {
 #[test]
 fn mouse_input_follows_each_keys_depth() {
     let mut kb = Keyboard::new();
-    toggle_mouse(&mut kb);
+    kb.press(idx(MOUSE_KEY));
     let mut scaled = [0u16; NUM_KEYS];
     kb.press(idx("R4C10")); // right
     kb.press(idx("R4C9")); // up
@@ -605,9 +638,9 @@ fn mouse_input_follows_each_keys_depth() {
 #[test]
 fn a_mouse_key_held_while_the_layer_is_switched_off_stays_a_mouse_key_until_it_is_up() {
     let mut kb = Keyboard::new();
-    toggle_mouse(&mut kb);
+    kb.press(idx(MOUSE_KEY));
     kb.press(idx("R4C5"));
-    toggle_mouse(&mut kb);
+    kb.press(idx(MOUSE_KEY));
     assert!(kb.mouse_active());
     assert_eq!(kb.reports().keyboard.usages().count(), 0, "no stray F");
     kb.release(idx("R4C5"));

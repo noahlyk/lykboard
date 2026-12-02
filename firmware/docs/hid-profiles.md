@@ -245,7 +245,7 @@ pad. The first bring-up checks are `steno-calib wasd toggle`, `steno-calib strea
 ## Mouse keys
 
 A seventh interface (number 6) is a mouse: 5 buttons, X and Y as 16-bit relative counts, wheel and horizontal pan.
-The mouse layer is switched with Fn + U (a switch, not a hold; off at power-up) and changes only these keys:
+The mouse layer is on while the left-hand **Tab** key is held (Tab itself types as Fn + Tab) and changes only these keys:
 
 | keys | action |
 |---|---|
@@ -254,7 +254,9 @@ The mouse layer is switched with Fn + U (a switch, not a hold; off at power-up) 
 | F D S | left, right, middle button |
 | A G | back, forward |
 
-Every other key types as usual, and the Fn layer still wins while Fn is held (Fn + H is the Left arrow in mouse mode
+Layers are decided when a key goes **down**, never while it is held: a mouse key stays a mouse key (its depth still
+sets the speed) after Tab is let go, until that key itself comes up, and a key already down when Tab is pressed keeps
+its own action. Every other key types as usual, and the Fn layer still wins while Fn is held (Fn + H is the Left arrow in mouse mode
 too). Speed follows depth: a key at its actuation point moves the pointer at 40 counts/s, bottomed out at 2400
 counts/s, growing with the square of the depth in between (wheel: 3 to 40 notches/s). Opposite keys subtract. The
 numbers are `MOUSE_*` in `common/src/settings.rs`, fixed at build time. Motion is carried between scans to a fraction
