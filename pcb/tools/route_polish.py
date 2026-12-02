@@ -545,6 +545,59 @@ class Polisher(spec_fix.Fixer):
                     (o.SetStart if e == "S" else o.SetEnd)(old_o)
         return n
 
+    # 4 ---------------------------------------------------------------------------------------------------------------
+    @staticmethod
+    def width_goal(t):
+        """(base, highway) width in mm a net asks for: power 0.4, ground 0.3, signals 0.2 and 0.25 on a long run; None = leave alone (USB pair: its
+        width sets the impedance)"""
+        name = t.GetNetname()
+        if name.startswith("USB_D"):
+            return None
+        if name == "GND":
+            return 0.3, 0.3
+        if name.startswith(("+3V3", "VBUS", "+5V")):
+            return 0.4, 0.4
+        return 0.2, 0.25
+
+    def pad_cap(self, t):
+        """the narrowest pad (mm) that either end of track t sits on: a track wider than its pad is a neck, not a connection"""
+        cap = 9.0
+        for pt in (t.GetStart(), t.GetEnd()):
+            for kind, o in self.idx.near(pcbnew.BOX2I(P(pt.x / M - 0.5, pt.y / M - 0.5), pcbnew.VECTOR2I(int(1.0 * M), int(1.0 * M))), 0.0):
+                if kind == "pad" and o.GetNetCode() == t.GetNetCode() and o.IsOnLayer(t.GetLayer()):
+                    sh = spec_fix.shape_of((kind, o), t.GetLayer())
+                    if sh is not None and sh.Collide(pt, 0):
+                        sz = o.GetSize(t.GetLayer()) if hasattr(o, "GetSize") else o.GetSize()
+                        cap = min(cap, min(sz.x, sz.y) / M)
+        return cap
+
+    def widen(self, step=0.05, highway_len=3.0):
+        """every segment gets the widest width (up to its net's goal, see width_goal) that keeps 0.2 mm to all other copper, to every
+        drilled hole and to the board edge: power and ground become real highways, signals thicken on long open runs, and a segment
+        squeezed between neighbours or pads keeps what fits.  Never wider than a pad the segment ends on.  Longest segments first."""
+        order = {"+": 0, "V": 0, "G": 1}
+        todo = []
+        for t in tracks(self.b):
+            g = self.width_goal(t)
+            if g and t.GetLength() > 0:
+                todo.append((order.get(t.GetNetname()[0], 2), -t.GetLength(), t, g))
+        todo.sort(key=lambda r: r[:2])
+        n = 0
+        for _, _, t, (base, hwy) in todo:
+            old = t.GetWidth()
+            goal = hwy if t.GetLength() / M >= highway_len else base
+            goal = min(goal, self.pad_cap(t))
+            w = goal
+            while w * M > old + 1:
+                t.SetWidth(int(round(w * M)))
+                if self.inside(v2(t.GetStart()), v2(t.GetEnd())) and not self.conflicts(t, 0.2) and not self.over_hole(t):
+                    n += 1
+                    self.idx.add(("track", t), None, 0.0)
+                    break
+                t.SetWidth(old)
+                w = round(w - step, 4)
+        return n
+
 
 def comfort(board, spec, want, rounds=4):
     s = {**spec, "house": {**spec["house"], "clearance": want}}
@@ -556,7 +609,7 @@ def comfort(board, spec, want, rounds=4):
     return before, len(fx.violations())
 
 
-PHASES = ("viaout", "overlap", "cleanup", "cleanup", "collapse", "cleanup", "weld", "rechain", "cleanup", "straighten", "cleanup", "blunt", "cleanup")
+PHASES = ("viaout", "overlap", "cleanup", "cleanup", "collapse", "cleanup", "weld", "rechain", "cleanup", "straighten", "cleanup", "blunt", "cleanup", "widen", "cleanup")
 
 
 def run_phase(phase, src, out, want):
@@ -579,6 +632,8 @@ def run_phase(phase, src, out, want):
         print("re-routed %d chains with fewer bends" % Polisher(board, spec).rechain())
     elif phase == "straighten":
         print("straightened %d odd-angle segments" % Polisher(board, spec).straighten())
+    elif phase == "widen":
+        print("widened %d segments" % Polisher(board, spec).widen())
     elif phase == "blunt":
         print("opened %d sharp bends" % Polisher(board, spec).blunt())
     else:

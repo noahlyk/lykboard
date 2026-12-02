@@ -49,6 +49,8 @@ def report(pcb):
     stubs = dup = 0
     short = 0
     tiny = 0
+    narrow = 0.0
+    wide_power = 0.0
     ends = collections.defaultdict(list)
     seen = set()
     vias = 0
@@ -69,6 +71,11 @@ def report(pcb):
         count[name] += 1
         if 0.01 <= L < 0.2:
             tiny += 1
+        if not t.GetNetname().startswith("USB_D"):
+            if t.GetWidth() < 0.2 * M - 1:
+                narrow += L
+            if t.GetNetname().startswith(("+3V3", "VBUS")) and t.GetWidth() >= 0.4 * M - 1:
+                wide_power += L
         if L < 0.01:
             stubs += 1
         elif L < 0.05 and (t.GetStart().x, t.GetStart().y) not in anchors and (t.GetEnd().x, t.GetEnd().y) not in anchors:
@@ -91,7 +98,7 @@ def report(pcb):
                 acute += 1
     return {"tracks": dict(count), "length_mm": {k: round(v, 1) for k, v in length.items()}, "vias": vias,
             "angles": dict(angle), "stubs_under_0.01mm": stubs, "duplicate_segments": dup, "jogs_under_0.05mm_off_pads": short,
-            "acute_bends_off_pads": acute, "segments_0.01_to_0.2mm": tiny, "clearance_under_0.2mm": comfortable_count(pcb)}
+            "acute_bends_off_pads": acute, "segments_0.01_to_0.2mm": tiny, "length_under_0.2mm_wide_non_usb_mm": round(narrow, 1), "power_length_at_0.4mm": round(wide_power, 1), "clearance_under_0.2mm": comfortable_count(pcb)}
 
 
 def main():
