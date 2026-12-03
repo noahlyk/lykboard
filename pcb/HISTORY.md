@@ -59,7 +59,7 @@ moved to `README.md` section 5.
   pitch): 15.74. ESD 2.2 mm north (dy 10.3), CC resistors dy 8.0. Rim 1.5 mm was set by the GND ring (0.5 + 0.8 mm) and
   the outermost bottom part 1.2 mm inside the cells (JLC edge clearance 0.2 mm, plate 3.5 mm openings to edge).
 - Free squares beside the thumb pairs: 19 x 19 mm left (x 51.5-70.5, y 87-106), 21 x 21 mm right (x 142.5-163.5, y
-  87-108); the MCU fits but the USB pair would run about 115 mm and the 10 mux outputs + 3 selects about 100 mm through
+  87-108); the MCU fits there and the strip would then be set by the mux row (about 11.1 mm, another -4.6 mm), but the USB pair would run about 115 mm and the 10 mux outputs + 3 selects about 100 mm through
   the key area with no coplanar ground on 2 layers: not applied.
 - Mux positions: each mux at the mean x of its 8 keys, except those in the core (USB-C, MCU, crystal at x 105-160):
   final x 13.5, 36, 60.5, 87.5, 99, 163.8, 174.3, 184.8, 202.1, 222.6; at most 12 lines cross one x, 804 mm of
@@ -70,6 +70,14 @@ moved to `README.md` section 5.
   x 57-103); MCU U300 east (rot 180, x 126-159, pins 51-75 facing the connector, crystal east, PHY and VCAP west);
   J2, PP1 (R331 10 k, R332 470 ohm), PP2, TP1-TP19, R340-R342 in the 8.6 mm band behind the muxes; U201-U210 + 100 nF at
   y -10.5..0. MCU placement then: 24.5 mm east of the connector, VCAP_1 cap at the SW corner (about 6 mm from pin 48).
+
+Planes and analog on 2 layers: F.Cu solid GND over the whole board (inset 0.6 mm) as the analog return, B.Cu parts and
+signals + GND pour in the strip + 1.5 mm rim ring (`USB_NOTCH` only on the 4-layer ring); `COPPER_LAYERS=4` then gave
+In1/In2 GND and F.Cu GND with a +3V3A pour. Net class `Analog_3V3A` 0.8 mm (later 0.4 mm, about 4 mA per column
+trunk): 0.9 mohm per mm, 53 mA at the end of 200 mm drops 9 mV (about 4 LSB, static, removed by calibration; the
+number `check_power.py` still quotes). Sense lines on the bottom, >= 20 mm from the USB pair; one GND via per GND pad
+(314 pads, 0.6 / 0.3 mm vias); U301 GND and VSSA (pin 19, via by C324) straight to the pour; no AGND/DGND split.
+Sense track: mean 92 mm Manhattan, 7010 mm total; return 1.13 mm away instead of 0.21 mm on 4 layers.
 
 ### 2.4 Routing the 2-layer board
 
@@ -97,7 +105,7 @@ Phase 4b Freerouting results (pcbnew counts after import):
   ADC1 PA6, PA7, PC4, PB0; ADC2 PC5, PB1, PA3; ADC3 PA0-PA2 (earlier: ADC1 PA7, PC4, PB0, PB1; ADC2 PC5, PA3, PA4; ADC3
   PA0-PA2; bootloader input PA7 then PA6). F.Cu in the strip carried COM lines, selects and a 0.5 mm +3V3A rail; USB
   pair got one 0.68 x 1.5 mm length bump (mismatch 1.35 -> 0.014 mm). Tool fixes: `Ground,Default` rename (676 stray
-  GND tracks before), 0.75 mm edge keepout, `check_usb.py` for 2 layers.
+  GND tracks before), 0.75 mm edge keepout, `check_usb.py` for 2 layers (`--solve`: Zdiff 90.2 ohm coplanar, 10 um grid).
 - 2 vs 4 verdict (4c): 2 layers routed with the USB run referenced; compromises: 4 mm breakout (26 of 45 samples
   unreferenced) and a split top GND in the strip. Recommendation then: stay on 2 layers. Reversed when the
   electronics moved under the keys.
@@ -110,9 +118,9 @@ Phase 4b Freerouting results (pcbnew counts after import):
 | Standoffs | 16, 0 violations | 16 | | 16, NN 22.8-46.3, farthest key 33.7 | 16 |
 | Other | ERC 0, bottom 0 (152 holes vs 385 courtyards), plate 0 | ERC 0, bottom 0, plate 0 | ERC 0 | plate: 76 openings 14.0, min web 5.29, opening-hole 1.54, opening-edge 5.64; BOM 28 rows, 366 refs | `check_all.sh` ALL PASSED, case 263.77 x 152.50 x 9.4 mm |
 
-Phase 4 (unrouted, 2-layer 1.2 mm): DRC 499 unconnected (ratsnest 736), 2 silk-edge, 2 isolated; 4-layer: 9 isolated;
+Phase 4 (unrouted, 2-layer 1.2 mm; `kicad-cli pcb drc --severity-all`, `unconnected_items` capped at 499): DRC 499 unconnected (ratsnest 736), 2 silk-edge, 2 `isolated_copper`; 4-layer: 9 isolated (4b also 1 `starved_thermal`); `kicad-cli sch erc --severity-all` 0 (PWR_FLAGs on VBUS_RAW, VBUS, GND, +3V3A);
 `check_bottom.py` 152 holes vs 387 courtyards 0 hits; plate 15 holes, min web 4.00, opening-hole 0.90. Schematic parity
-(4c): 199 `net_conflict` (`/` sheet prefix), 92 `extra_footprint`, 18 `footprint_symbol_mismatch`.
+(4c, `--schematic-parity`): 199 `net_conflict` (`/` sheet prefix), 92 `extra_footprint`, 18 `footprint_symbol_mismatch`.
 
 ### 2.5 Review-2 fixes (4d)
 
@@ -121,9 +129,9 @@ Phase 4 (unrouted, 2-layer 1.2 mm): DRC 499 unconnected (ratsnest 736), 2 silk-e
 | S1 silk | 410 bottom texts (refs, BOOT0 / RESET, SWD per-pin names, test pads by net `VBUS 3V3 3V3A GND S0-S2 M0 M9 STB D+ D- FS+ FS- RX TX`, label `steno-board rev 2 g<hash>`, `BOARD_REV`), 0.9/0.8 mm text, 0.15 mm stroke; `steno.kicad_dru` rule; `kicad/assembly-bottom.pdf` | 0 refs hidden; later raised to 1.0 mm (`silk.py`) |
 | S2 REXT | R330 3.0 k 0.1 % 25 ppm (Yageo RT0603BRD073KL, C136963), 2.0 mm west of pin 53 | 2.0 mm, 0 vias (was 12.9 mm, 2 vias) |
 | S3 crystal | Yajingxin TAXM25M4RDBCCT2T (C403946, $0.08): CL 10 pF, ESR 30 ohm (LCSC says 40), C0 3 pF, 100 uW; against pins 12/13; pads lengthened 0.35 mm (`XTAL_PAD_EXT`, `Crystal_SMD_3225-4Pin_3.2x2.5mm_ExtPads`; KiCad's 2.1 x 1.8 `_HandSoldering` pads did not fit) | gm_crit 0.50 mA/V (old YXC: ESR 50, 0.83, margin 1.2); HSE_IN / OUT 6.5 / 8.1 mm (was 9.1 / 10.5). Later replaced by YL 3S25000068 (`STATUS.md`) |
-| S4 LDO heat | `LDO_HEAT_B` about 0.85 cm2 + `LDO_HEAT_F` about 0.45 cm2, 26 thermal vias | estimate +45-60 C at 0.65 W; superseded by the 4f model |
+| S4 LDO heat | `LDO_HEAT_B` about 0.85 cm2 + `LDO_HEAT_F` about 0.45 cm2, 26 thermal vias | estimate: min pad 128 C/W -> +83 C; with this copper about 70-90 C/W -> +45-60 C at 0.65 W, +27-35 C at 0.39 W, Tj about 95-110 C at 50 C ambient; superseded by the 4f model |
 | S5 BOOT0 / NRST | R331 + R332 at the MCU NE corner (BOOT0 17.3 mm, was 35.7); C326 at pin 14 (2.0 mm, was 8.8) | |
-| S6 MCU ground | GND vias at pins 19, 49 + 6 under the body | nearest GND via per VSS pin 1.0-2.0 mm (pin 99: 2.8) |
+| S6 MCU ground | GND vias at pins 19, 49 (26 has one 1.0 mm out) + 6 under the body; before: pin 49 4.5 mm and C311's GND pad 2.6 mm from a via | nearest GND via per VSS pin 1.0-2.0 mm (pin 99: 2.8) |
 | S7 22 nF | X7R 0805 50 V (C107147, $0.006) instead of C0G | 76 x $0.006 instead of $17 |
 | S8 SWD | J2 between muxes 7 and 8 (x 184.5-189.6), pins named; no Tag-Connect | |
 | N1 | C301 10 u -> 4.7 u (C1779): VBUS 5.7 uF <= 10 uF | |
@@ -150,7 +158,7 @@ ring, N7-N9.
 
 `LDO_HEAT_B` grew into a polygon (4 mm west to the column-4 trunk plus a 5.7 x 7.8 mm tongue): B.Cu 0.82 -> 1.58 cm2,
 +49 -> +46 C (table in `README.md` 5.4). Applied by transplanting the zone into the routed board (2798 = 2798 items
-identical); a full re-route differed in 91 segments and left one +3V3 link open. Label then `g5d96bec.dirty`;
+identical); a full re-route differed in 91 segments and left one +3V3 link open. Labels then: 4e `g0cba54c.dirty`, 4f `g5d96bec.dirty`, 4g still `g6573302`;
 `tools/relabel.py` added.
 
 ### 2.8 Phase 4g: true offset outline
@@ -160,7 +168,7 @@ identical); a full re-route differed in 91 segments and left one +3V3 link open.
   `gr_arc`. Margin 3.500-3.535 mm; fillets 3.500-4.158 mm: a fillet f in an angle a adds f (1 - sin(a/2)), +0.29 at 90°,
   +0.42 at 70°, +0.66 at the 40° V (`EDGE_FILLET` 0.3 would keep 0.2 mm but is below a usual bit). Sides x -3.0 / 253.77
   to y 115.24, pockets x 60.87-75.1 / 156.3-170.61 from y 99.45, V to y 121.50 (x 115.74), lowest y 131.76.
-- H15 (64.30, 107.17) -> (73.50, 115.76), H16 (161.82, 110.38) -> (157.50, 111.76): hole edge to board edge >= 1.59 mm.
+- H15 (64.30, 107.17) -> (73.50, 115.76) (3.97 mm from the nearest part, no boss neck), H16 (161.82, 110.38) -> (157.50, 111.76): hole edge to board edge >= 1.59 mm.
 - +3V3A front rail and SENSE_T3 left the cut-away area: new links below row 5 (key-local y 7.6), two 2.2 mm F.Cu hops,
   `T3_UP`. Applied as a delta (11 segments removed, 15 + 4 vias added; rim vias 112 kept, 11 removed, 25 added).
   `cad/src/extract.py` flattens arcs to 0.5 um (KiCad's 5 um failed the 1 um checks).
@@ -175,7 +183,7 @@ identical); a full re-route differed in 91 segments and left one +3V3 link open.
 | Crystal | YXC X322525MMB4SI (C70582, ESR 50, $0.098, 0.83 mA/V), X322512MSB4SI 12 MHz (AT32), TAXM25M4RDBCCT2T (30 ohm datasheet / 40 ohm LCSC: 0.50 / 0.67 mA/V) | YL 3S25000068 (C516567) |
 | R333 | 1 ohm (59 mV at 59 mA, over the 50 mV limit) | 0.47 ohm (28 mV without DCR) |
 | Filter cap | 4.7 nF; then 22 nF C0G 0805 (KEMET C0805C223J5GACTU C2167719 1 pc $0.236; TDK C2181546, C2196613 0 pcs; 1206 Walsin C880899 2200 pcs $0.106) | 22 nF X7R 0805 C107147 |
-| USB-C | USB4085-GF-A (THT, C7095263, $1.40; 0.40 drill / 0.65-0.70 pad, 0.125-0.15 mm ring below JLC's 0.18 min) | USB4105-GF-A-060 (SMT) |
+| USB-C | USB4085-GF-A (THT "Dip Type, PCB Top Mount", 16 x 0.40 drill / 0.65-0.70 pad at 0.85 mm, 0.125-0.15 mm ring below JLC's 0.18 min; C7095263, $1.40) | USB4105-GF-A-060 (SMT) |
 | Standoffs | 4 holes; 15 M2 (k-center search, NN 16.6-49.2 mm, farthest key 34.8); 16 (4b, NN 18.5-47.8, 35.2); 21 | 22 |
 | 2-layer USB pair | B.Cu CPW over F.Cu GND: 0.47 / 0.20 / 0.20 mm = 90.2 ohm (1.2 mm) / 90.3 ohm (1.6 mm); w 0.40 -> 94.5, 0.50 -> 88.6, 0.60 -> 84.0 ohm (+-20 % width = +-5.5 ohm) | 4-layer microstrip |
 | Mux settle / scan | 3 us, 64 us (15.6 kHz, 49 % margin under 125 us) | 1 us, 48 us |
@@ -191,14 +199,16 @@ $10.66, mux 10 x $0.917, USB4085 $1.40, AP2114 $0.233, USBLC6 $0.153, SMF5.0A $0
 $0.0138, 22 nF 76 x $0.0061, 2.2 k 76 x $0.0049 (C17520), 0805 10 u / 1 u / 4.7 u C15850 / C91186 / C1779, 0603 100 nF
 / 1 uF / 2.2 uF / 4.7 uF / 12 pF C14663 / C15849 / C23630 / C19666 / C1642, 0603 100 k / 10 k / 470 / 5.1 k C25803 /
 C25804 / C23179 / C23186); about 1070 joints; the TMR line would have been about $99 (board about $115). Current:
-`kicad/bom.csv`, `../docs/shopping-list.md`.
+`kicad/bom.csv`, `../docs/shopping-list.md`. Stock snapshots 2026-11-25: YXC crystal 110914 pcs (+-10 ppm), TAXM 17k,
+R330 264k, C107147 357k, AP2114 6157, AP7361C 3472, MF-NSMF050-2 49k.
 
 Unverified at phase 4 and since settled: TPS7A20 pinout (read), USB4085 ring (part dropped), PTC derating (audit), crystal
 C0 (datasheet), 2-layer pair impedance (dropped), routability (routed).
 
 ## 4. Design review 1 (2026-11-25, AT32F405 + TMR2617 board, 4 layers, LEDs)
 
-Read-only, cut short by a usage limit. Datasheets: AT32F405/402 DS 2.02, TMR2617S-AAC 1.1.3, SCLS428K, TPS7A20
+Read-only, cut short by a usage limit (not reviewed: routed copper, USB-IF compliance, EMI, plate/case, stencil plan).
+LED block (DNP, AO3401A pinout unverified) then still on the board. Datasheets: AT32F405/402 DS 2.02, TMR2617S-AAC 1.1.3, SCLS428K, TPS7A20
 SBVS338H, USB4085 rev B. DRC on an unrouted copy: ratsnest 1023, 499 unconnected + 3 warnings, ERC 0.
 
 | # | Finding | Severity | Fix proposed | Outcome |
@@ -208,16 +218,16 @@ SBVS338H, USB4085 rev B. DRC on an unrouted copy: ratsnest 1023, 499 unconnected
 | 3 | TMR2617 order code incomplete: at 1.000 mV/V/Gs, offset 500 it clips at +-450 Gs, below the 680 Gs bottom-out | must | measure the field, order offset 300/700, about 0.85 mV/V/Gs | TMR dropped |
 | 4 | Only 4 standoffs; 1.2 mm 240 x 125 mm board deflects about 0.4 mm/N over 100 mm (E about 20 GPa); 0.1 mm at z about 3 mm = about 10 % field | must | support every <= 50 mm, 12-15 M2, non-ferrous plate | 15, now 22 |
 | 5 | No VBUS protection; bulk cap 110 mm away; LDO abs max 6 / 6.5 V | should | PTC 0.5 A + SMF5.0A + 1 uF, VBUS C <= 10 uF | done |
-| 6 | ME6211: 50 uVrms, 70 dB at 1 kHz | should | TPS7A2033 (7 uVrms, 92 dB, 750 us soft-start) | done, later AP2114H |
+| 6 | ME6211: 50 uVrms, 70 dB at 1 kHz | should | TPS7A2033 (7 uVrms, 92 dB, 750 us soft-start; +45 C rise at 0.24 W, dropout <= 145 mV at 300 mA) | done, later AP2114H |
 | 7 | FB1 + 10 uF undamped, peaks near 50 kHz | should | 1 ohm in series, more 10 uF at the far ends | done (0.47 ohm) |
 | 8 | Selects float in reset / ROM bootloader; ROM probes USART2 / SPI1 on mux COM pins (sensor sees up to 1.42 mA vs 1.5 mA) | should | 100 k pull-downs on MUX_S0..2 | done |
-| 9 | 12 k 1 % RREF vs 11.88-12.12 k | should | 0.1 % 25 ppm | done (F723: 3.0 k 0.1 %) |
+| 9 | 12 k 1 % RREF vs 11.88-12.12 k | should | 0.1 % 25 ppm (RT0603BRD0712KL) | done (F723: 3.0 k 0.1 %) |
 | 10 | Too few test points | should | VBUS, +3V3, 3 x GND, selects, MUX0/9_OUT, NRST, BOOT0, UART pads | done |
-| 11 | No reset button | should | second button | pad pair PP2 instead |
+| 11 | No reset button | should | second TS-1187A, NRST to GND | pad pair PP2 instead |
 | 12 | No GND rim, +3V3A pour 0.5 mm from the edge | should | 1.5 mm GND rim stitched every 5 mm; shield 0 ohm + DNP 1 M // 4.7 nF | rim done |
 | 13 | Stale docs (In2/F.Cu, 0402, HS PHY current) | nice | update | done |
 | 14 | Cf at the sensor leaves the line unfiltered | nice | Cf at the mux pin | kept at the sensor (review 2 S7) |
-| 15 | No SWO, status LED, fiducials | nice | PB3 to J2 pin 6, LED, 3 fiducials | not done |
+| 15 | No SWO, status LED, fiducials | nice | PB3 to J2 pin 6, 0805 LED + 4.7 k, 3 bottom fiducials | not done |
 | 16 | LDO in the key field, 0.24 W next to sensors | nice | move to the USB/MCU corner | moved to the strip |
 
 Analysis kept: COM node 33-50 pF (trace about 0.93 pF/cm, left muxes up to 21 cm); ADC sample cap 13 pF; crosstalk
@@ -225,8 +235,13 @@ table at d = 3 us, 7.5-cycle sampling: 4.7 nF tau 10 us fc 15.4 kHz 0.80 / 1.06 
 0.42 / 0.56 % (11 / 15); 22 nF 48 us 3.3 kHz 0.20 / 0.27 % (5 / 7); 47 nF 103 us 1.5 kHz 0.10 / 0.13 % (2.5 / 3.4),
 consistent with a measured 12.9 LSB elsewhere at 5.1 k + 3.3 nF. Op-amp buffer per mux (OPA2365) would remove only
 the 0.06 % ADC kick; external 16-bit ADC gains about 10 %; oversampling buys little; neighbour magnets about 0.1 % each
-at 18 mm (unless the plate is steel). No AGND split. Mask: JLC black needs >= 0.13 mm dams on the 0.5 mm LQFP. ENIG for
-flat pads. Bring-up order and first-prototype strategy: now `../docs/bringup.md`.
+at 18 mm (unless the plate is steel); charge injection a few pC into 22 nF < 0.2 mV; near the top of travel about 12 LSB
+per 0.1 mm (dipole, z 3 -> 6.5 mm); crosstalk LSB columns are for a 2.1 V neighbour step. No AGND split. Mask: JLC black needs >= 0.13 mm dams on the 0.5 mm LQFP. ENIG for
+flat pads. Bring-up order (now `../docs/bringup.md`), with its pass marks: bare board ohm VBUS/+3V3/+3V3A to GND; power
+block only at 5 V / 100 mA limit, +3V3 and +3V3A within +-1.5 % and < 25 mV apart, < 1 mV pp ripple on +3V3A; MCU
+about 60 mA, SWD IDCODE, strobe blink; USB `lsusb -t` 480M, bInterval 1, 50 replugs; one sensor about 2 LSB rms rest
+noise; one full mux, crosstalk k < 0.3 %; full board scan < 125 us, 8 kHz >= 7800/s, 10-minute soak. Test sensor +
+switch on a breakout before ordering; keep four boards bare.
 
 ## 5. Design review 2 (2026-11-27, 26d64bc, 2-layer 237 x 137.5 mm)
 
@@ -235,13 +250,14 @@ matched the datasheets (DS11853 Rev 7, SCLS428K, SC470X A1.2, AP2114 2.2, USBLC6
 connected MCU pins, ADC channels (4/3/3 valid), bootloader key path, mux pins, per-key chain for all 76 keys + 4 spares
 (0 errors) and decoupling matched. DRC 0 unconnected + 2 silk-edge, ERC 0.
 
-- **Must**: M1 switch footprint was a placeholder (2 NPTH 1.6 mm at +-5 mm, `SENSOR_OFFSET = (0, 0)`) - since replaced
+- **Must**: M1 switch footprint was a placeholder (`SW_PLACEHOLDER_GateronLP_Magnetic`: 2 NPTH 1.6 mm at +-5 mm, `SENSOR_OFFSET = (0, 0)`) - since replaced
   from the Gateron drawing, sample still open; M2 field and the 22 nF-behind-2.2 k load unmeasured - bench test open;
   M3 no F723 stock (C5270022 0) - open.
 - **Should**: S1-S8 done in 4d (section 2.5). Findings behind them: 479 refs hidden, 0 silk texts; R330 6.9 mm away
   on 12.9 mm with two vias; crystal ESR 50 (0.71-0.83 mA/V), caps 6.6 mm away; LDO tab copper 0.5 cm2 (+60-70 C
   expected); R331 28.7 mm from pin 94 (BOOT0 35.7 mm), C326 8.8 mm (NRST 67 mm); VSS 26/49 off the fill (pin 49 4.5 mm
-  from a via); C0G 22 nF unobtainable; recovery over USB-C needs own firmware (ROM DFU only on FS).
+  from a via); C0G 22 nF unobtainable; recovery over USB-C needs own firmware (ROM DFU only on FS); a standard 2x5 1.27 mm or Tag-Connect TC2030 SWD footprint
+was suggested (kept the 1x5 row).
 - **Nits**: N1 VBUS 11 uF (fixed); N2 VDDA 41 mV with DCR, 190 mV with the AH49HSC (R333 0 ohm then); N3 parity
   (`schematic.py` label scope; now `check_parity.py`); N4 0603 standard pads, black mask hurts inspection; N5 USB4085
   ring; N6 PA7 typo (fixed); N7 SMF5.0A clamps 9.2 V vs 6.5 V abs max (accepted); N8 J1 / J2 leads through the top
@@ -281,7 +297,10 @@ DigiKey not checked. "Derived" = 5 V figures scaled by 3.3/5 (ratiometric), not 
   electrically but 6 mA each breaks the budget.
 - SC4702: VQ 1.72 + 1.36 = 3.08 V vs 3.1 V leaves about 1.5 % sensitivity tolerance (none given); face the magnet so the
   output goes down, or confirm 68 mT stays under 72 mT. Sister SC4703 (3 mV/G, +-48 mT) saturates.
-- DRV5053OA: a max-sensitivity part (1.19 V) saturates, a min one gives 0.34 V; noise 5 mVpp.
+- DRV5053OA (SLIS153C, 2.5-38 V, not ratiometric): VQ 1.02 V leaves 0.82 V down / 0.78 V up; a max-sensitivity part
+  (1.19 V) saturates, a min one gives 0.34 V; noise 5 mVpp. DRV5056 datasheet SBAS644.
+- AH49HSC datasheet: https://www.lcsc.com/datasheet/lcsc_datasheet_2004231002_PJSEMI-AH49HSC_C510723.pdf ; SC4702:
+  https://www.lcsc.com/product-detail/C52993621.html . SC4702 at 5 V: 3.0 mV/G.
 - KTH3102 best accuracy per dollar but 418 mA max; HX6659 noise up to 40-50 mV; CH604ASR is "advanced information".
 - Budget at 400 mA: SC4702 about 347 mA headroom (7x margin); AH49HSC 248; SL3552 206; DRV5053OA 195; SC4101SE 172;
   HX6659 149; AH49E 134; CH604ASR 96 (fails at max); KTH3102 58 (fails at max); MLX90290, DRV5055/56, MT910x, SS39ET,
@@ -290,10 +309,15 @@ DigiKey not checked. "Derived" = 5 V figures scaled by 3.3/5 (ratiometric), not 
   C7420986, HAL4903SO C7420990, HAL4904SO C7420992, HAL403SO C42387470, HAL9303SO C19089525 (HAL9303RSO C42387471
   garbled, saturates); Semiment SC4011SO-N C18198955, SC4012SO-N C50199407, SC4015SO-N C49363171, SC4923SO-N C49363178,
   SC4001SE C496748; JSMSEMI JSM601 C2900634, OH49E C49021369; HXY HSS39ET C41364879; Slkor SLSS49E-3 C2904393, SL1321LSW
-  C55141886. Saturate: SC4703SO C50199405, SC4723SO-N C50199406, SC4103/SC4104 (SC4102SE fits but 0 stock), CH605ASR
-  C455296, CC6503ST3/RST3 C22391861/2, CC6511ST3 C22391865, HX6639ISO-D C558886, HAL93DSO, KTH5643A4, KTH3103/05/10/13,
-  SL3103/05/10/13, MT9103ET, MT9105ET, SL3554 C55121249, DRV5055A1/A2, DRV5056A1/A2, DRV5053PA/RA/EA/VA, Allegro A1304,
-  A1315/18/19 -2/-5. Other: DRV5057 PWM; GoChip GH39FKSW C266230 and AH49FNTR-G1 C176936 too little span; XLSEMI XL592
+  C55141886. Saturate: SC4703SO C50199405 / SC4723SO-N C50199406 (3.0 / 4.5 mV/G, +-48 mT), SC4103/SC4104
+  (+-48 / +-40 mT; SC4102SE 1.5 mV/G, +-80 mT, 3 mA fits but 0 stock), CH605ASR C455296 (5 mV/G at 5 V, about 33 mV/mT at
+  3.3 V -> 2.2 V, +-44 mT), CC6503ST3/RST3 C22391861/2 and CC6511ST3 C22391865 (5 / 4.5 mV/G, 6 / 4.5 mA), HX6639ISO-D
+  C558886, HAL93DSO, KTH5643A4 (13 mV/G, +-18.5 mT), HAL403 / HAL9303 / HAL93D (+-50 / +-39 / +-18.5 mT; HAL9303RSO
+  4.1 mV/G), KTH3103/05/10/13 and SL3103/05/10/13 (+-62 / 42 / 21 / 15 mT), MT9103ET / MT9105ET (+-63 / +-43 mT, 6 mA),
+  SL3554 C55121249 (1.65 mA, 4 mV/G, +-38.7 mT), DRV5055A1/A2, DRV5056A1/A2, DRV5053PA/RA/EA/VA (<= +-44 mT or BSAT
+  <= 35 mT), Allegro A1304 (4 mV/G, +-37.5 mT), A1315/18/19 -2/-5 (2.5 / 5 mV/G -> 1.7 / 3.4 V swing). Innosen ES4903SO
+  3.7 mV/G. Slkor SL1321LSW also 3.8-7.5 V only; SC4001SE 4.5-5.5 V only. Other: DRV5057 PWM; GoChip GH39FKSW C266230 (5 V spec, +-0.6 V vs about 0.8 V needed, 6-9 mA) and Diodes AH49FNTR-G1 (SC-59 / SC59
+  pins OK, C176936, 2.1 mV/G at 5 V: about 0.94 V needed vs about 0.85 V span, 30 in stock) too little span; XLSEMI XL592
   C48031625 6.5 mA (XL594/596 no datasheet); Allegro A1308/A1309/A1324-26/A1388/89/ALS31000 and Melexis -5xx /
   MLX90242 5 V only; MLX92292, MLX92211, Infineon TLE/TLI/TLV49xx, Diodes AH3563/AH376/AH3767/AH920/AH9250, MDT
   TMR13xx/12xx/11xx, AMR1320S, Yspring TMR1xxx digital; Si7210/7211 SOT-23-5; TMR2503S/2584/2083/2001/2108 other
@@ -310,7 +334,7 @@ check_usb, ERC, plate, renders not run. Applied at 19.29 mm in phase 4e.
 
 - Floor: `BACK_DEPTH = 18.14 + 0.6 - MCU_PROTRUDE`; the MCU is the limit and must stay by the centred USB-C. Row-1
   sensor courtyards start at y 7.26 (pads 7.75), so the absolute floor is about 18.74 - 7.2 = 11.5 mm. Lane bundles are
-  pitch - 2.25 mm apart (15.75 at 18, about 17.0 at 19.29), less than 18.14, so column 9's 5 lines (x 143.8-145.6) must
+  pitch - 2.25 mm apart (15.75 at 18, about 16.8-17.0 at 19.29), less than 18.14, so column 9's 5 lines (x 143.8-145.6) must
   pass in front of the MCU: P max about 5.0-5.6 on 2 layers, about 7.2 on 4 (floor 11.5, 2.2 mm better, not material).
   6-8 mm needs the MCU in a thumb pocket (pair 110-135 mm long): rejected. The USB4085 alone needs 5-7 mm (THT pads 6.45,
   courtyard 7.21 mm from the edge). `MCU_TOE_EXTRA` 0.3 -> 0 would save 0.6 mm (kept for hand soldering).

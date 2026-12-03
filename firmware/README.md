@@ -106,7 +106,7 @@ cargo fmt --all --check
 **First time, over USB (no probe).** The ROM USB loader listens only on PA11/PA12, not on the USB-C (PB14/PB15).
 Those pins are the pads FS+ (TP13, PA12) and FS- (TP14, PA11):
 
-1. Cut a spare USB cable: red 5 V to TP1 (VBUS), black GND to TP4, green D+ to TP13 (FS+), white D- to TP14 (FS-).
+1. Cut a spare USB cable (an old USB-A cable is fine): red 5 V to TP1 (VBUS), black GND to TP4, green D+ to TP13 (FS+), white D- to TP14 (FS-).
 2. Bridge PP1 (BOOT0 to 3V3), plug into the PC: the board starts in the ROM loader.
 3. `dfu-util -l` shows `0483:df11` STM32 BOOTLOADER. Flash the bootloader (from the tools' docs, not run here):
 
