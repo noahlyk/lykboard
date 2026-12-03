@@ -57,6 +57,6 @@ From the first routed board (2026-11-27) to now, by day, newest first. Numbers a
 
 ## 2026-11-27
 
-- First routed board: 2 layers, 256.8 x 145.6 mm with a back strip for the electronics, 19.29 mm pitch for the F5 flat caps, STM32F723 with the internal HS PHY, review-2 fixes (REXT, crystal, LDO copper, BOOT0 / NRST, X7R filter caps, SWD row), LDO thermal model.
+- First routed board: 2 layers, 256.8 x 145.6 mm with a back strip for the electronics, 19.29 mm pitch for the F5 flat caps, STM32F723 with the internal HS PHY, review-2 fixes (`pcb/HISTORY.md`; REXT, crystal, LDO copper, BOOT0 / NRST, X7R filter caps, SWD row), LDO thermal model.
 - Rust firmware workspace (`common`, `board`, `app`, `bootloader`, `calib`) with host tests; first parametric CAD.
 - Keycap research and decision (SP Keyboards F5), `make check`, BOM check, setup docs.

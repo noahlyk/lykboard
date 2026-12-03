@@ -1,7 +1,7 @@
 //! Clock tree for the STM32F723 with the board's crystal (HSE from the key table, 25 MHz).
 //!
 //! PLL: HSE / M = 1 MHz VCO input, x N = 432 MHz VCO, / P = 216 MHz SYSCLK, / Q = 48 MHz. AHB 216 MHz, APB1 54 MHz,
-//! APB2 108 MHz, ADC clock APB2 / 4 = 27 MHz. Limits from DS11853 (as read for pcb/BUILD-REPORT.md: ADC max 36 MHz
+//! APB2 108 MHz, ADC clock APB2 / 4 = 27 MHz. Limits from DS11853 (as read for pcb/README.md 5.2: ADC max 36 MHz
 //! at VDDA >= 2.4 V, Table 67) and the RCC chapter of RM0431 (VCO input 1-2 MHz, VCO 100-432 MHz, SYSCLK 216 MHz,
 //! APB1 54 MHz, APB2 108 MHz: from memory of RM0431, not re-read for this file; the const checks below encode them).
 //! The app's `embassy_stm32` RCC configuration is built from these numbers.
@@ -31,7 +31,7 @@ pub const ADC_HZ: u32 = PCLK2_HZ / ADC_DIV;
 ///
 /// Values from ST's
 /// `stm32f7xx_ll_usb.c` `USB_HS_PHYCInit` (fetched from STMicroelectronics/stm32f7xx-hal-driver); the PHY only
-/// accepts these six input clocks (DS11853 Table 48, per pcb/BUILD-REPORT.md).
+/// accepts these six input clocks (DS11853 Table 48, per pcb/README.md 5.1).
 pub const fn usb_phyc_pllsel(hse_hz: u32) -> Option<u32> {
     match hse_hz {
         12_000_000 => Some(0),

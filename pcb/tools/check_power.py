@@ -4,7 +4,7 @@
     python3 tools/check_power.py [--pcb kicad/steno.kicad_pcb] [--strict]
 
 Model (all numbers are assumptions with their source; none is measured on a built board):
- * Currents (BUILD-REPORT.md "Power budget"): 76 sensors 1.4 mA each (2 x the 0.7 mA typical; the datasheet gives no
+ * Currents (pcb/README.md 5.4 "Power"): 76 sensors 1.4 mA each (2 x the 0.7 mA typical; the datasheet gives no
    maximum, UNVERIFIED), 10 muxes 0.1 mA each, VDDA + VREF+ 5.9 mA (DS11853 Table 67), MCU + HS PHY 220 mA spread over its
    +3V3 pins (170 mA all peripherals on + 50.2 mA PHY).  The +3V3A rail is fed through R333 / FB1 from +3V3.  VBUS carries
    the whole 333 mA planning load; the port may supply 500 mA, which is what the VBUS tracks are checked for.
@@ -17,8 +17,8 @@ Model (all numbers are assumptions with their source; none is measured on a buil
 Checks (limits in the LIMITS block below):
  1. every track segment of VBUS_RAW / VBUS is at least the IPC width for 0.5 A; every +3V3 / +3V3A segment at least the
     IPC width for its solved current;
- 2. copper drop from the +3V3A entry (R333 / FB1 output) to the farthest sensor <= 10 mV (ratiometric sensors: BUILD-REPORT
-    accepted 9 mV, about 4 LSB, static, removed by calibration), and from the +3V3 source to the farthest MCU VDD pin <= 33 mV
+ 2. copper drop from the +3V3A entry (R333 / FB1 output) to the farthest sensor <= 10 mV (ratiometric sensors: the 2-layer board,
+    pcb/HISTORY.md 3, accepted 9 mV, about 4 LSB, static, removed by calibration), and from the +3V3 source to the farthest MCU VDD pin <= 33 mV
     (1 % of 3.3 V);
  3. every MCU VDD / VDDA / VCAP / VDD12OTGHS pin has a capacitor of its own net within 5 mm (pad centre to pad centre;
     ~1 nH/mm of trace puts 5 mm at ~7 ohm at the 216 MHz core clock, against 0.3 ohm for the capacitor itself);

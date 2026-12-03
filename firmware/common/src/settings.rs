@@ -28,7 +28,7 @@ pub const RT: RtConfig = RtConfig {
 /// (2.2 k x 22 nF, tau about 48 us) already does most of the smoothing; 1 keeps the added lag at about one scan.
 pub const FILTER_SHIFT: u8 = 1;
 
-/// Crosstalk correction factor between neighbouring mux channels in Q16 (0 = off). BUILD-REPORT section 2 estimates
+/// Crosstalk correction factor between neighbouring mux channels in Q16 (0 = off). pcb/README.md 5.2 estimates
 /// 0.20-0.27 %; measure it on the grounded spare channels before turning it on.
 pub const CROSSTALK_K_Q16: u32 = 0;
 

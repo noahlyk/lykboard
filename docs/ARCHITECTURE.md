@@ -30,7 +30,7 @@ serves when present. The board never needs keymux to be usable.
 | Sensing | 76 × SC4702 linear Hall, 2.2 k / 22 nF RC each, 10 × SN74LV4051 8:1 mux into ADC1/2/3 | 8 select steps per scan, 48 µs calculated |
 | Power | USB-C → PTC → TVS → AP2114H 3.3 V LDO; sensor rail 3V3A via 0.47 Ω + ferrite | about 230 mA typical, LDO about 0.65 W |
 | USB | GCT USB4105-GF-A-060, USBLC6 ESD | HS pins to the connector; FS test pads TP13/TP14 for the ROM loader |
-| PCB | 4 layers, 1.2 mm, all parts on the underside | `pcb/HANDOFF.md`, `make check` |
+| PCB | 4 layers, 1.2 mm, all parts on the underside | `pcb/README.md`, `make check` |
 | Case | printed tray + FR4 plate, 3.0 mm under the PCB | parts under the PCB may be up to **2.5 mm** tall (0.5 mm air to the floor, `cad/src/check.py`) |
 
 ## 3. Firmware today (`firmware/`)

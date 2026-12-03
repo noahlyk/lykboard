@@ -7,7 +7,7 @@ Everything here runs on Linux (Arch). Nothing needs a cloud service.
 | KiCad 10 (`kicad-cli`, python `pcbnew`) | generate, DRC, ERC, Gerbers | `pacman -S kicad`; the scripts import `pcbnew` from `/usr/lib/python3/site-packages` |
 | Python 3 | all `pcb/tools/*.py` | run checks with `python3 -I` |
 | Node.js | `pcb/tools/export-layout.js` | regenerates `pcb/layout.json` from `layout/layout.html` |
-| Freerouting 2.5.0 jar + a Java 25 runtime | autorouter leftovers | the native CLI crashes; see `pcb/HANDOFF.md` section 3 for the checksum-verified jar and a user-space Temurin JRE 25 |
+| Freerouting 2.5.0 jar + a Java 25 runtime | autorouter leftovers | the native CLI crashes; see `pcb/README.md` section 3 for the checksum-verified jar and a user-space Temurin JRE 25 |
 | `rsvg-convert` | 1:1 layout print | `layout/print/make-print.py` |
 | Rust (rustup, target `thumbv7em-none-eabihf`) | firmware (`firmware/`) | `rustup target add thumbv7em-none-eabihf`; commands in `firmware/README.md` |
 | `dfu-util` | the first flash (cut USB cable) and every update over USB | `cargo fw-flash` calls it |
@@ -27,7 +27,7 @@ make layout     # layout.html -> pcb/layout.json
 ```
 
 `make pcb` regenerates an **unrouted** board and overwrites `pcb/kicad/steno.kicad_pcb`, and also rewrites `steno.kicad_pro`, the schematic and the UUIDs in `steno_fp.pretty/*.kicad_mod`: route afterwards
-(`pcb/HANDOFF.md`, section 3). Do not run it on a board you want to keep without a git commit.
+(`pcb/README.md`, section 3). Do not run it on a board you want to keep without a git commit.
 
 `make test` (52 tests, about 25 s) needs `python-numpy` for the field-solver tests; `make test-all` also runs the checks, `make cad` and the firmware tests. The checks write scratch files under `~/.cache` (set `TMPDIR=~/.cache/tmp`, never the RAM-backed `/tmp`).
 

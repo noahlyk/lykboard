@@ -107,7 +107,7 @@ fn reset_forgets_history() {
 fn crosstalk_off_and_inverse_of_the_model() {
     assert_eq!(crosstalk_correct(1500, 3000, 0), 1500);
     // model: meas = (1 - k) v + k prev
-    let k = 0.0027f64; // BUILD-REPORT worst case, 0.27 %
+    let k = 0.0027f64; // pcb/README.md 5.2 worst case, 0.27 %
     let k_q16 = (k * 65536.0).round() as u32;
     let mut rng = util::Rng::new(9);
     for _ in 0..1000 {

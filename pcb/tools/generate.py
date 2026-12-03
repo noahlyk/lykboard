@@ -15,7 +15,7 @@ Deterministic: same layout.json + same parameters => same placement and nets
 (KiCad assigns fresh UUIDs on save, so file bytes differ run to run).
 Everything marked PLACEHOLDER / UNVERIFIED is a guess to be replaced when the
 real datasheet or drawing is known.  Sources for VERIFIED facts are in the comments
-and in BUILD-REPORT.md.
+and in pcb/README.md section 5.
 """
 import json, math, os, re, sys
 import pcbnew
@@ -96,13 +96,13 @@ SENSOR_SIDE = "B"                # sensor + passives on the bottom; switch on to
 PASSIVE_ROW_DY = 0.0              # the passives sit in ONE horizontal row with the sensor (phase 4h; a block beside it ate the
                                  # band between the key rows that the muxes need)
 PASSIVE_DX = {"Cdec": 4.0, "Rflt": -4.0, "Cflt": -7.5}
-CFLT_VALUE = "22n"               # per-key filter cap, X7R 0805 (BUILD-REPORT "Filter capacitor": C0G 0805 is not
+CFLT_VALUE = "22n"               # per-key filter cap, X7R 0805 (pcb/README.md 5.2 / HISTORY.md 3: C0G 0805 is not
                                  # stocked at LCSC; X7R is fine behind 2.2 k, charge sharing ~0.2 %)
 RFLT_VALUE = "2.2k"
 
 # --- SENSOR: one selectable preset.  All presets are SOT-23-3 with pin 1 supply, 2 OUT, 3 GND
 # (the same footprint and pad numbering), so only value, supplier number, BOM text and the
-# schematic pin names change.  Datasheet facts and their pages are in BUILD-REPORT "Sensor".
+# schematic pin names change.  Datasheet facts and their pages are in pcb/README.md 5.3.
 SENSOR_PRESETS = {
     "SC4702SO": dict(
         value="SC4702SO-N-TR", lcsc="C52993621", supply_pin="VDD",
@@ -131,7 +131,7 @@ SENSOR_PINS = {"1": "+3V3A", "2": "OUT", "3": "GND"}     # pad -> net (all prese
 #             third party, "not manually tested"; confirm on JLC's order page):
 #       1.2 mm = JLC04121H-7628: 7628 prepreg 0.2104 (er 4.4), core 0.6 (er 4.36)
 #       1.6 mm = JLC04161H-7628: 7628 prepreg 0.2104 (er 4.4), core 1.065 (er 4.43)
-# The sensors sit on the bottom, so the PCB is part of the magnet-to-sensor gap (BUILD-REPORT).
+# The sensors sit on the bottom, so the PCB is part of the magnet-to-sensor gap (pcb/README.md 5.5).
 COPPER_LAYERS = int(os.environ.get("COPPER_LAYERS", "4"))       # <- default 4 (electronics under the keys), 2 not routable
 CORE = {1.2: (0.6, 4.36), 1.6: (1.065, 4.43)}                    # 4-layer cores
 assert BOARD_THICKNESS in CORE, "BOARD_THICKNESS must be 1.2 or 1.6"
@@ -160,7 +160,7 @@ MASK_THICKNESS, MASK_ER = 0.01524, 3.8
 #             both sides of the pair) and the F.Cu GND pour underneath through the full core, which
 #             depends on the board thickness, so 1.2 and 1.6 mm differ.
 # JLC offers impedance control only on 4+ layers, so on 2 layers the value is a calculation, not a
-# fab-guaranteed one (BUILD-REPORT "USB pair").
+# fab-guaranteed one (pcb/README.md 5.5, pcb/HISTORY.md 3).
 USB_PAIR_GAP = 0.15 if COPPER_LAYERS == 4 else 0.20
 USB_CPW_GAP = None if COPPER_LAYERS == 4 else 0.20
 import diffpair  # noqa: E402
@@ -190,7 +190,7 @@ STANDOFFS = [(77.000, 9.500), (135.000, 9.500), (154.500, 9.500), (231.500, 9.50
 # runs on the internal UTMI HS PHY on PB14/PB15: ULPI is NOT used.
 # Pin numbers VERIFIED against ST DS11853 Rev 7 (Nov 2020): Figure 17 "STM32F723xx LQFP100 pinout"
 # (p.52) and Table 10 "pin and ball definition", STM32F723xx LQFP100 column (pp.62-82); both agree
-# on all 100 pins (checked by script, BUILD-REPORT "MCU").  ADC channel numbers: Table 10
+# on all 100 pins (checked by script, pcb/README.md 5.1).  ADC channel numbers: Table 10
 # "Additional functions" (pp.65-69).  HS PHY: section 3.14 (p.30), Figure 29 (p.103), Tables 48-51
 # (pp.142-143).
 MCU_PART = "STM32F723VET6"
@@ -199,7 +199,7 @@ HEXT_FREQ = "25 MHz"             # HS PHY PLL1 input must be 12, 12.5, 16, 24 or
                                  # HSE crystal range 4-26 MHz (Table 40, p.133).  25 MHz -> PLLM 25, N 432,
                                  # P 2 = 216 MHz, Q 9 = 48 MHz.
 # pad -> (pin name, net).  10 mux outputs on ADC pins spread over the 3 ADCs (4 / 3 / 3, so one select
-# state converts 4 channels in parallel, BUILD-REPORT "Scan rate").  ADC3 only reaches PA0-PA3 / PC0-PC3
+# state converts 4 channels in parallel, pcb/README.md 5.2).  ADC3 only reaches PA0-PA3 / PC0-PC3
 # on this package.  The 6 left muxes enter the MCU's south side (pins 30-35, order fixed by the F.Cu bus in
 # tools/route.py: mux 0 -> the easternmost pin), the 4 right muxes its east side (PA0-PA3, pins 22-25).
 MUX_INPUT_PINS = [("22", "PA0-WKUP"), ("23", "PA1"), ("24", "PA2"), ("25", "PA3"),
@@ -249,7 +249,7 @@ for _pad, (_name, _) in MCU_PINS.items():              # the net table and the p
 
 # --- Muxes: 10 x SN74LV4051A (8:1) in SOIC-16 (SN74LV4051ADR, LCSC C128414), 3 shared select
 # lines, as an open-source reference design does (TSSOP).  8 select steps instead of 16 keeps a full scan under
-# 125 us (BUILD-REPORT "Scan rate").  SOIC for hand soldering; same pinout in all packages.
+# 125 us (pcb/README.md 5.2).  SOIC for hand soldering; same pinout in all packages.
 # Pinout VERIFIED: TI SN74LV4051A datasheet SCLS428K (Sep 2024), Figure 4-1 / Table 4-1.
 MUX_PART = "SN74LV4051ADR"
 MUX_FOOTPRINT = ("Package_SO", "SOIC-16_3.9x9.9mm_P1.27mm")
@@ -366,7 +366,7 @@ XTAL_CAP = "12p"   # CL 10 pF = 12 pF / 2 + ~4 pF pins + board (estimate; DS p.1
 # Heat (datasheet Rev 2.2 p.7: theta_JA 128 C/W "no heatsink", p.8: theta_JC 50.9 C/W; TJ 150 C, OTSD 160 C): at the
 # planning load 333 mA, (5.25 - 3.3) x 0.333 = 0.65 W.  The tab sits on +3V3 copper (LDO_HEAT_B on B.Cu, 1.6 cm2 filled,
 # under the solid F.Cu GND, which is the real heat sink through 1.1 mm of FR4; LDO_HEAT_F + 8 vias add < 0.5 C).
-# tools/ldo_thermal.py (FD model, BUILD-REPORT "Phase 4f"): +46 C at 0.65 W (h 10), +51 C in a closed case (h 6),
+# tools/ldo_thermal.py (FD model, pcb/README.md 5.4, phase 4f in pcb/HISTORY.md): +46 C at 0.65 W (h 10), +51 C in a closed case (h 6),
 # +27 C at the typical 0.39 W; +69-75 C if theta_JC 50.9 is junction-to-tab.  Not measured.
 LDO_PART = "AP2114H-3.3TRG1"
 LDO_FP = ("Package_TO_SOT_SMD", "SOT-223-3_TabPin2")
@@ -420,7 +420,7 @@ USB_SUPPORT = [  # (ref, value, footprint, anchor dx from USB_X, dy from the bac
 SWD_PINS = {"1": "+3V3", "2": "SWDIO", "3": "SWCLK", "4": "NRST", "5": "GND"}
 
 # --- Supplier part numbers for the hand-assembly BOM (kicad/bom.csv); LCSC unless noted.
-# Checked in the JLC/LCSC parts search on 2026-11-25 (stock and price in BUILD-REPORT).
+# Checked in the JLC/LCSC parts search on 2026-11-25 (stock and price in pcb/README.md 5 and pcb/HISTORY.md 3).
 LCSC = {
     ("100n", "C_0805_2012Metric"): "C49678", ("22n", "C_0805_2012Metric"): "C107147",
     ("2.2k", "R_0805_2012Metric"): "C17520", ("10u", "C_0805_2012Metric"): "C15850",
@@ -1416,7 +1416,7 @@ filler.Fill(board.Zones())
 # git hash.  JLC silk limits: text >= 0.8 mm high with a 0.15 mm stroke, lines >= 0.15 mm (footprint silk lines
 # are widened to 0.15 and dropped where that would touch their own pads).  Clearances: SILK_PAD_GAP to any pad or
 # hole, SILK_EDGE_GAP to the board edge, SILK_TEXT_GAP between texts.  Viewed from below the bottom texts read the
-# right way round (KiCad mirrors them).  Assembly drawing: kicad/assembly-bottom.pdf (B.Fab + B.SilkS, HANDOFF).
+# right way round (KiCad mirrors them).  Assembly drawing: kicad/assembly-bottom.pdf (B.Fab + B.SilkS, pcb/HISTORY.md 2.5).
 BOARD_REV = "2"                          # board revision printed on the silk (routed revision 2: review-2 fixes)
 SILK_REF = (0.9, 0.8)                    # strip references and labels: text height, width (mm)
 SILK_KEY = (0.8, 0.65)                   # per-key cells (3.2 mm part pitch)
@@ -1832,7 +1832,7 @@ json.dump({"grow": CASE_GAP + CASE_WALL, "case_gap": CASE_GAP, "case_wall": CASE
 with open(os.path.join(OUT, "netlist.md"), "w") as f:
     f.write("# Netlist (generated by tools/generate.py)\n\n"
             "The schematic `steno.kicad_sch` is generated from the same data (tools/schematic.py). "
-            "Pin facts and their sources are in generate.py comments and BUILD-REPORT.md.\n\n")
+            "Pin facts and their sources are in generate.py comments and pcb/README.md section 5.\n\n")
     f.write("Per-key sensor nets: `RAW_<id>` (sensor OUT, %s) -> %s -> `SENSE_<id>` (%s X7R to GND) -> mux input.\n\n"
             % (SENSOR_PART["value"], RFLT_VALUE, CFLT_VALUE))
     f.write("MCU %s, HSE %s. Bootloader-entry key: **%s** (U201 Y0 -> %s); the select pull-downs keep every "

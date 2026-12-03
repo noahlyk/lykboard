@@ -85,7 +85,7 @@ pub fn parse_adc(s: &str) -> Result<(u8, u8), String> {
 }
 
 /// ADC channel of a GPIO pin on the STM32F72x/73x in LQFP100 and the ADCs that reach it (bit n-1 = ADCn).
-/// Source: DS11853 Rev 7 Table 10 (as transcribed in pcb/BUILD-REPORT.md section 1: "ADC3 only reaches
+/// Source: DS11853 Rev 7 Table 10 (as transcribed in pcb/README.md section 5.1: "ADC3 only reaches
 /// PA0-PA3 / PC0-PC3 on LQFP100"; PA4-PA7, PB0, PB1, PC4, PC5 are ADC12 only). Port F (ADC3_IN4..IN9, IN14, IN15)
 /// does not exist on LQFP100.
 pub const fn adc_channel_of(pin: Pin) -> Option<(u8, u8)> {

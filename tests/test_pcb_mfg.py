@@ -95,9 +95,9 @@ class RealBoard(unittest.TestCase):
     @unittest.expectedFailure
     def test_smd_pads_have_thermal_relief_to_the_pours(self):
         """OPEN FINDING (house rule, hand soldering): the outer GND and +3V3 pours are joined to every SMD pad SOLID (the
-        generator keeps them solid on purpose, HANDOFF.md section 4: 'zone thermal spokes can starve between close parts').
+        generator keeps them solid on purpose, pcb/README.md section 4: 'zone thermal spokes can starve between close parts').
         343 SMD pads. Switching the two outer pours to thermal relief gives 1 starved_thermal in DRC and 0 unconnected, but it
-        also changes the LDO tab (U301 pin 2) and the thermal model of BUILD-REPORT 'Phase 4f', so it is not a local fix."""
+        also changes the LDO tab (U301 pin 2) and the thermal model of pcb/README.md 5.4 (phase 4f), so it is not a local fix."""
         self.assertEqual([x for x in self.m.solid_pads(self.b) if not x[4]], [])
 
     def test_the_known_acid_traps_are_pinned(self):

@@ -129,7 +129,7 @@ class RealBoard(unittest.TestCase):
         self.assertEqual(cp().check_vbus(self.b, THICK), [])
 
     def test_the_sensor_rail_copper_drop_is_below_10_mv(self):
-        """+3V3A from R333 / FB1 to the farthest of 76 sensors at 1.4 mA each: 0.42 mV (U13) against 10 mV (BUILD-REPORT accepted 9 mV)"""
+        """+3V3A from R333 / FB1 to the farthest of 76 sensors at 1.4 mA each: 0.42 mV (U13) against 10 mV (the 2-layer board accepted 9 mV, pcb/HISTORY.md 3)"""
         self.assertLess(self.r["info"]["sensor_drop_mv"], 10.0)
         self.assertLess(self.r["info"]["vdda_drop_mv"], 10.0)
 

@@ -55,7 +55,7 @@ fn full_scan_fits_in_one_report_period() {
     let longest = *ADC_SEQ_LEN.iter().max().unwrap() as u32;
     assert_eq!(longest, 4);
     assert_eq!(SCAN_STEPS, 8);
-    // 8 x (1 us settle + 4 x 1 us + 1 us overhead) = 48 us (BUILD-REPORT section 2 still says 3 us settle, 64 us)
+    // 8 x (1 us settle + 4 x 1 us + 1 us overhead) = 48 us (pcb/HISTORY.md section 3 has the old 3 us settle, 64 us)
     assert_eq!(step_ns(), 6_000);
     assert_eq!(full_scan_ns(), 48_000);
     assert!(full_scan_ns() < REPORT_PERIOD_NS);
@@ -87,7 +87,7 @@ fn settle_cycles_at_216_mhz() {
 
 #[test]
 fn adc_source_impedance_limit() {
-    // DS11853 Equation 1 (as quoted in BUILD-REPORT section 2): RAIN = (k - 0.5) / (fADC * CADC * ln(2^(N+2))) - RADC
+    // DS11853 Equation 1 (as quoted in pcb/README.md 5.2): RAIN = (k - 0.5) / (fADC * CADC * ln(2^(N+2))) - RADC
     let k = SAMPLE_CYCLES as f64;
     let rain = (k - 0.5) / (ADC_HZ as f64 * 7e-12 * (2f64.powi(14)).ln());
     assert!((rain - 7906.0).abs() < 50.0, "{rain}");

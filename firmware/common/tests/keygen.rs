@@ -136,7 +136,7 @@ fn compiled_adc_sequences_cover_every_mux_once() {
         assert!(unused.iter().all(|&m| m == 0xFF));
     }
     assert!(seen.iter().all(|&n| n == 1));
-    // The board spreads 10 inputs over the 3 ADCs as 4/3/3 (BUILD-REPORT phase 4c).
+    // The board spreads 10 inputs over the 3 ADCs as 4/3/3 (pcb/README.md 5.1; phase 4c in pcb/HISTORY.md).
     assert_eq!(ADC_SEQ_LEN, [4, 3, 3]);
 }
 

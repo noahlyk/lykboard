@@ -4,7 +4,7 @@ PCB := pcb/kicad
 
 help:
 	@echo "make layout   regenerate pcb/layout.json from layout/layout.html (node)"
-	@echo "make pcb      regenerate the KiCad project from layout.json (placement only; routing is a separate step, see pcb/HANDOFF.md)"
+	@echo "make pcb      regenerate the KiCad project from layout.json (placement only; routing is a separate step, see pcb/README.md)"
 	@echo "make check    run every PCB check (DRC, ERC, plate DRC, USB pair, holes, standoffs, BOM)"
 	@echo "make plate    regenerate the top plate pcb/kicad/plate.kicad_pcb + plate.kicad_pro from the PCB outline and layout.json"
 	@echo "make fab      write Gerbers and drill files to pcb/fab/ (not committed)"
@@ -22,7 +22,7 @@ layout:
 # WARNING: this rewrites an UNROUTED board over pcb/kicad/steno.kicad_pcb and regenerates every generated file next to it:
 # steno.kicad_pcb, steno.kicad_pro, steno.kicad_dru, steno.kicad_sch, steno.kicad_sym, fp-lib-table, sym-lib-table,
 # steno_fp.pretty/*.kicad_mod, bom.csv, netlist.md, libhmk-analog.json, plate-outline.json.  Routing, plane/via work and
-# local hand edits in them are lost.  Route with pcb/tools/route.py afterwards (pcb/HANDOFF.md 4a/5).  Try it safely with:
+# local hand edits in them are lost.  Route with pcb/tools/route_all.sh afterwards (pcb/README.md section 3).  Try it safely with:
 #   STENO_OUT=~/.cache/gen-out make pcb      (writes there instead of pcb/kicad/)
 pcb:
 	python3 pcb/tools/generate.py

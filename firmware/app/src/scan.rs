@@ -29,7 +29,7 @@ use steno_common::timing::{SAMPLE_CYCLES, settle_cycles};
 
 /// (DMA2 stream, request channel) for ADC1, ADC2, ADC3.
 const DMA_MAP: [(usize, u8); 3] = [(4, 0), (2, 1), (0, 2)];
-/// Scan strobe test pad (pcb/BUILD-REPORT.md: "scan strobe 40 PE10").
+/// Scan strobe test pad (pcb/README.md 5.1: "Scan strobe | 40 PE10").
 const STROBE_PORT: u8 = b'E';
 const STROBE_PIN: u8 = 10;
 /// Give up on a step after this many polls (a full step is about 6 us).

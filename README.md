@@ -23,7 +23,7 @@ make test        # fast repo tests
 make check       # all PCB checks
 make cad         # 3D model + geometry checks (venv: cad/README.md)
 make fabpack     # ready-to-send fab folder cad/fab/ (after make cad)
-make pcb         # WARNING: regenerates an UNROUTED board; commit first (pcb/HANDOFF.md)
+make pcb         # WARNING: regenerates an UNROUTED board; commit first (pcb/README.md)
 cd firmware && cargo test && cargo fw-build && cargo fw-flash
 ```
 
@@ -46,7 +46,7 @@ cd firmware && cargo test && cargo fw-build && cargo fw-flash
 | Path | What |
 |---|---|
 | `layout/` | the key layout page (`layout.html`) and 1:1 print |
-| `pcb/` | KiCad project (`kicad/`), generator, routing and checks (`tools/`), Rust router (`router/`); start at `HANDOFF.md` |
+| `pcb/` | KiCad project (`kicad/`), generator, routing and checks (`tools/`), Rust router (`router/`); start at `README.md` (history: `HISTORY.md`) |
 | `firmware/` | Rust workspace; `docs/hid-profiles.md` (vendor protocol), `docs/benchmarking.md` |
 | `cad/` | build123d model, STEP / STL / renders; `ASSEMBLY.md` for the stack-up |
 | `docs/` | `STATUS.md`, `ARCHITECTURE.md`, `shopping-list.md`, `bringup.md`, `manufacturing.md`, `CHANGELOG.md`, `SETUP.md`, `keycaps.md`, `research-hardware-gates.md` |

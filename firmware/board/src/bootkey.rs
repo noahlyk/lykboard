@@ -1,7 +1,7 @@
 //! Reads the bootloader key (R1C1) once, straight out of reset.
 //!
 //! At reset the mux select lines float and their 100 k pull-downs hold every mux on channel 0, so the key's mux
-//! output pin carries R1C1 without driving anything (pcb/BUILD-REPORT.md section 1). The CPU still runs on the
+//! output pin carries R1C1 without driving anything (pcb/README.md section 5.1). The CPU still runs on the
 //! 16 MHz HSI: ADC clock = PCLK2 / 2 = 8 MHz, well under the limit. Every register touched is put back to its reset
 //! state through the RCC reset bits, so the application starts from a clean chip.
 

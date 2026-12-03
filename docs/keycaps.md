@@ -48,7 +48,7 @@ then decide the pitch gap (a cap wider than about 17.5 mm would force a 19 mm pi
 
 ## PCB follows the pitch
 `pcb/layout.json` carries `pitch` and `keycap`; the PCB generator, router, plate and checks derive everything from
-it, so a pitch change is a regenerate + re-route (`pcb/HANDOFF.md`). The "Width at 18 mm pitch" notes above are the
+it, so a pitch change is a regenerate + re-route (`pcb/README.md`). The "Width at 18 mm pitch" notes above are the
 reasoning that led to a wider pitch.
 
 ## Decision (2026-11-27)
