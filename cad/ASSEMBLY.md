@@ -96,48 +96,49 @@ A countersink in the plate is possible but only barely (1.2 plate, head k 1.2): 
 | `TOP_SCREW_MODE`, `BOTTOM_SCREW_MODE` | button, countersunk | see "Thinner and flusher" |
 | `CSK_HEAD_D/K`, `CSK_SINK_D`, `CSK_RECESS` | 3.8, 1.2, 3.9, 0.04 | M2 flat head and 90 deg countersink |
 | `FOOT_H`, `FOOT_RECESS` | 1.0, 0.0 | pads (was 2.0) |
-| `USB_CUTOUT_W`, `USB_CUTOUT_H` | 9.95, 4.31 | fixed. `None` = receptacle + 2 x `USB_CLEARANCE` 0.5; check needs >= `USB_CLEARANCE_MIN` 0.3 |
-| `USB_POCKET_W/H/D`, `USB_POCKET_SKIN`, `USB_POCKET_OPEN_BOTTOM` | 12.6, 5.75, 1.4, 0.6, False | plug pocket in the back wall face (None = off, then the 0.8 chamfer is back); see "USB-C plug fit" |
+| `USB_CUTOUT_W`, `USB_CUTOUT_H`, `USB_CLEARANCE`, `USB_CUTOUT_R` | None, None, 0.25, 0.35 | `None` = receptacle + 2 x `USB_CLEARANCE` = 9.44 x 3.81; check needs >= `USB_CLEARANCE_MIN` 0.2 and a sharp shell box 0.2 clear of the corner radius |
+| `USB_POCKET_W/H/D`, `USB_POCKET_FLUSH_GAP`, `USB_POCKET_CENTRED`, `USB_POCKET_R/RIM`, `USB_POCKET_SKIN`, `USB_POCKET_OPEN_BOTTOM` | 12.6, 5.35 (max), "flush", 0.1, True, 2.2 / 0.35, 0.8, False | pocket in the back wall face centred on the port, depth to 0.1 in front of the mouth; result 12.6 x 4.29 x 0.87 stadium (None = off, then the 0.8 chamfer is back); see "USB-C plug fit" |
 | `USB_PLUG_FACE_MIN`, `USB_PLUG_CLEAR`, `USB_PLUGS` | 1.85, 0.2, 10x5 / 12x6.5 / 12.35x6.5 | GCT drawing "1.85 Min" (mated overmould face to receptacle mouth); plug sizes the check tries |
 | `USB_RECEPTACLE`, `USB_TOP_TAILS` | USB4105-GF-A-060 (on the PCB); the USB4085 it replaced had 0.40 / 0.90, the USB4105 has 0 | leads out of the PCB top |
 | `TAPE_T`, `TAPE_INSET` | 0.15, 0.3 | |
 
 ## Current result (final routed 4-layer PCB, `cad/out/check-report.txt`, 2026-11-29)
 
-**49 PASS, 0 FAIL, 3 WARN, 6 INFO**. The 3 WARN:
-
-- WARN `USB-C plug mating depth`: the mouth is 1.72 mm behind the wall face, the mated overmould face stands 1.85 mm (GCT minimum) in front of the mouth, so it clears the wall face by only 0.13 mm (WARN under 0.3). See "USB-C plug fit".
+**0 FAIL, 2 WARN** (2026-12-03). The 2 WARN:
 
 - WARN `switch peg / post fit`: the 1.70 pegs go into 1.70 holes (the drawing's value), line to line (question 3).
 - WARN `OPEN: upper spacer reading` (question 2).
-- PASS `USB-C cutout parameter`: the fixed 9.95 x 4.31 opening against 9.94 x 4.31 computed from the receptacle on the PCB (a difference of 0.02 mm or more would WARN; the opening clears the connector by 0.50 / 0.51 mm).
+- PASS `USB-C plug mating depth`: the mouth is 0.97 mm behind the wall face, so a mated overmould face (1.85 min in front of the mouth) stands 0.88 mm outside the face. See "USB-C plug fit".
+- PASS `USB-C cutout parameter`: the opening is automatic (9.44 x 3.81 = shell + 0.25 each side).
 - The earlier FAILs (`no part overlaps`, `USB-C leads above the PCB`: the USB4085's through-hole tails under the R1C7 switch) are gone: J1 is now the USB4105-GF-A-060 and no lead or stake rises above the PCB.
 - INFO `plate edge vs screws`: the farthest plate-edge point is 40.2 mm from the nearest of the 22 screws; the edge is held by tape.
 
-## USB-C plug fit (mouth 1.72 behind the wall face)
+## USB-C plug fit (mouth 0.97 behind the wall face)
 
 Numbers from the real model (`USB-C opening clears the connector`, `USB-C plug pocket`, `USB-C plug mating depth`):
 
 | Item | mm |
 |---|---|
-| Mouth behind the outer wall face (wall 2.0, PCB edge 2.30 inside the face, connector overhangs the PCB by 0.58) | 1.725 |
-| Opening in the wall | 9.95 x 4.31, centre Z -2.855 (receptacle centre) |
+| Mouth behind the outer wall face (wall 2.0, PCB edge 2.30 inside the face; J1 moved 0.75 toward the edge on 2026-12-02, mouth now 1.33 beyond the PCB edge) | 0.97 |
+| Opening in the wall | 9.44 x 3.81, corner R 0.35, centre Z -2.855 (receptacle centre) |
+| Pocket in the wall face | 12.6 x 4.29 stadium, 0.87 deep (port 0.10 behind its floor), Z -5.00 to -0.71, centred on the port; rim fillet 0.35 |
+| Skin left behind / above / below the pocket | 1.13 / 1.86 / 0.80 (minimum 0.8) |
 | Case wall: floor underside Z -5.80, wall top +1.15, plate underside +1.30 (plate flush, uncut) | 6.95 high |
 | Plug axis above the floor underside | 2.945 |
 | GCT drawing (usb4105.pdf, sheet 1, mating view): mated plug overmould face to receptacle front, **1.85 min**; overmould 6.5 max high | read from the drawing |
 
 What this means:
 
-- A fully mated plug keeps its overmould face at least 1.85 mm in front of the mouth, not at the mouth. With the mouth 1.725 behind the face the overmould face ends 0.125 mm OUTSIDE the wall face, so the overmould does not have to enter the opening at all: any spec plug mates through the 9.95 x 4.31 hole. The margin is only 0.125 mm (WARN under 0.3): it covers the overmould face distance (1.85 is a minimum), the mouth tolerance (GCT: +-0.15 on the stake-related dimensions) and the PCB edge. The brief's premise (overmould face stops at the mouth) is not what the drawing says.
-- The bigger risk is the 0.575 mm footprint/drawing difference. The footprint has the edge 2.025 in front of the stakes, the drawing 2.60. If the PCB were moved to the drawing the mouth would be 2.30 behind the face, the overmould face 0.45 INSIDE the wall face, and only an overmould that enters the wall would mate. `pcb/tools/generate.py` `USB_EDGE_FROM_A_ROW` (6.78 mm: contact row at y -3.68, PCB-edge mark at y +3.1, front stakes at y +1.075, so 3.1 - 1.075 = 2.025 in front of the stakes) is the number to check against the real part (not changed here). The overhang is also why the plug mates today: it puts the mouth 0.575 mm further out than the drawing's board edge would.
-- Plug pocket (default on): 12.6 wide x 5.75 high x 1.4 deep in the wall face, skin kept 0.6 behind, above and below, bottom Z -5.20, top Z +0.55; the 0.8 chamfer is dropped (it would break through the 0.6 skin). It covers a mouth up to 1.85 + 1.4 = 3.25 mm behind the face. Admits overmoulds up to 12.2 wide (0.2 clearance each side) x **4.29 high** (centred on the shell; the limit is the floor: the plug axis is only 2.945 above the floor underside, so with a 0.6 floor skin plus 0.2 clearance only 4.29 fits). The common 5 to 6.5 mm tall overmoulds do NOT fit the pocket: they depend on the 0.125 mm margin.
-- Second option `USB_POCKET_OPEN_BOTTOM = True` (off): the pocket runs out through the floor underside. Admits overmoulds up to 12.2 x 6.4 mm (top skin 0.6 limits the height to 6.40; a 12.35 x 6.5 plug is 0.04 mm short of the 0.2 clearance, the width gives 0.12 mm instead of 0.2). Cost: a 12.6 x 1.4 notch in the floor edge (floor left under the receptacle itself unchanged, 0.79), the plug hangs 0.3 mm below the floor underside, 0.7 above the desk (feet 1.0). Checks pass with it (run with the flag set). A notch through the plate or top edge does not help: the top has room (6.5 mm overmould top at Z +0.40 against the wall top +1.15). A thinner wall changes nothing: the recess is measured from the outer face, which the flush plate fixes.
-- Not verified: the USB-C spec overmould (12.35 x 6.5), shell 8.25 x 2.56 and the 6.65 shell length come from memory and the task, not from the spec PDF (only the 6.5 and the 1.85 are on the GCT drawing); real cables were not measured. The GCT stake-row-to-edge numbers (2.60 against 2.025) were not re-measured from the drawing here; the 2.025 is the KiCad footprint (stake centre y +1.075 to the edge mark y +3.1).
+- A fully mated plug keeps its overmould face at least 1.85 mm in front of the mouth. With the mouth 0.97 behind the face that face stands 0.88 mm outside the wall, so no overmould has to enter the wall: every spec plug mates.
+- The pocket is cosmetic: the port looks flush (0.10 behind the pocket floor) and the stadium is concentric with it. Its height is limited by the floor: the plug axis is 2.945 above the floor underside, so with a 0.8 skin the centred pocket can be 4.29 tall at most.
+- Footprint vs drawing: the KiCad footprint puts the board edge 2.025 in front of the shield stakes, GCT's drawing 2.60. If the real part sits 0.575 deeper, the mouth is 1.55 behind the face and plugs still mate (0.30 to spare). `pcb/tools/generate.py` `USB_EDGE_FROM_A_ROW` (6.78 mm) is the number to check against a real part.
+- `USB_POCKET_OPEN_BOTTOM = True` (off, uses the older top-anchored pocket): the pocket runs out through the floor underside for overmoulds up to 12.2 x 6.4; not needed now that plugs mate outside the wall.
+- Not verified: the USB-C spec overmould (12.35 x 6.5) and shell sizes come from memory, not the spec PDF (only the 6.5 and 1.85 are on the GCT drawing); real cables were not measured.
 
 ## Open questions
 
-0. **USB-C plug fit**: test the first print with the cables the owner uses (see the README decision list); the default admits any spec plug by the 0.125 mm margin only.
-1. **USB-C receptacle** (resolved in the design, open in the part): J1 is the USB4105-GF-A-060; the shield stake length (0.6 mm, from a distributor listing) and the body height (3.31, datasheet maximum) are unverified. If J1 changes again, `USB-C cutout parameter` WARNs when the fixed 9.95 x 4.31 no longer equals the receptacle + 0.5; then set `USB_CUTOUT_W/H` (or `None` for auto). The mouth sits 1.72 mm inside the case face; see "USB-C plug fit" below (the GCT drawing puts the board edge 2.60 from the stakes, the KiCad footprint 2.025: a 0.575 mm difference that would push the mouth to 2.30 behind the face if the PCB followed the drawing).
+0. **USB-C plug fit**: test the first print with the cables the owner uses; the model has 0.88 mm of margin (0.30 if the part sits as deep as GCT's drawing says).
+1. **USB-C receptacle** (resolved in the design, open in the part): J1 is the USB4105-GF-A-060; the shield stake length (0.6 mm, from a distributor listing) and the body height (3.31, datasheet maximum) are unverified. The opening follows the receptacle automatically (`USB_CUTOUT_W/H = None`). The mouth sits 0.97 mm inside the case face; see "USB-C plug fit" (the GCT drawing puts the board edge 2.60 from the stakes, the KiCad footprint 2.025: if the part follows the drawing the mouth is 1.55 behind the face, still mating).
 2. **Upper spacer, two readings of the drawing.** (a) The shoulder rests on the plate top and the 1.20 board in Gateron's section is the PCB, the case bottom rests on it, and plate top to PCB top = 2.50, so the spacer is 1.30 (modelled, `STANDOFF_HEIGHT`). (b) The same sheet gives 1.20 as latch-to-shoulder, i.e. the plate: if the case bottom does not actually touch the PCB, the plate height is set by the latches (plate of unspecified thickness) and 2.50 does not fix the spacer; this reading gives no number to build to. (a) is the safer: a spacer longer than the switch only lets the switch hang on its latches, a shorter one would press the case into the PCB. Measure a sample: shoulder to case bottom, and whether the case bottom touches the PCB. Trim with 0.3 M2 washers.
 3. **Peg holes 1.70 for 1.70 +-0.05 pegs**: zero clearance, up to 0.025 interference per side. Test-fit, or ask for 1.75 to 1.80 NPTH on the PCB.
 4. **Switch body in the plate window**: body 14.00 +-0.05 (13.95 modelled) in a 14.00 +0.05/-0.02 window can be a 0.035 press fit per side. The window corners are R 0.5 and the body corner radius is unknown (0.6 modelled).

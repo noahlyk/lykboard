@@ -2,7 +2,14 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits and from re-running the checks on 2026-11-29; current status and open items are in `STATUS.md`. Nothing has been ordered or built. The commits after `78e64fe` (2026-11-28) are local only; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-12-03
+
+- CAD: USB-C pocket centred on the port (12.6 x 4.29 stadium, was 0.5 mm high) and flush (port 0.10 behind the pocket floor, was 0.22), opening 9.44 x 3.81 (0.25 clearance, was 0.35; corner R 0.35). `make cad` peak memory 7+ GB -> 1.1 GB (imported part models were deep-copied with the whole board). `cad/steno-board.sc` regenerated.
+- Docs: `docs/ARCHITECTURE.md` (chip split, firmware today and roadmap, two-chip steno plan, keymux tag-team); README and shopping list made terse; `pcb/` docs merged into `pcb/README.md` + `pcb/HISTORY.md`; firmware and CAD docs de-duplicated.
+
 ## 2026-12-02
+
+- PCB: J1 (USB-C) 0.75 mm toward the back edge (CC1 / CC2 / VBUS re-run around it, house edge clearance 0.3 in the project); 19 trespassing tracks hopped to the other layer past the part (`pcb/tools/fix_trespass.py`, 35 known trespassers -> 16, +38 vias). Trespass checker and router part keepouts added.
 
 - Firmware: **mouse keys** (new mouse interface, number 6; the mouse layer is on while the left-hand Tab key is held (Tab itself is Fn + Tab; the layer is decided at key-down, so a mouse key keeps its depth-driven motion after Tab is let go and a key already down keeps its own action): H J K L pointer, Y U I O wheel and pan, F D S buttons, A G back/forward; pointer and wheel speed follow key depth, no timers), **rest tracking** (each key's rest level follows temperature drift: about 5 s near rest, 0.15 s when the reading is above rest, frozen while pressed, limited to 12.5 % of the span; `common/src/frontend.rs`), **depth binds on release and as a hold** (`--when up|held`: with the existing ones a key has four points on one stroke; a hold bind is a second key further down, e.g. W past 85 % also holds Shift). Layout page and `layout.json` get "Mouse" on Fn + U; depth stream flag bit 1 = mouse layer on.
 - Firmware hot path: one pass from the ADC buffers to depths with no division, report rebuilt only on a key edge, no 64-bit division left in the scan task (there was one every scan). Host benchmark `cargo run --release -p steno-common --example hotpath`: 565 -> 345 ns per scan on a desktop core (39 % less); the board is not measured. 28 new host tests (267 in `cargo test`); `cargo fw-clippy` and `cargo fw-build` pass; **not run on hardware** (first checks: the mouse enumerates and moves with `evtest`, `steno-bench noise` cold and warm for the drift constants).
