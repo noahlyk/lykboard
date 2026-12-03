@@ -175,10 +175,11 @@ USB_POCKET_D = "flush"            # pocket depth into the wall: "flush" = down t
                                   # with the pocket floor), capped at CASE_WALL - USB_POCKET_SKIN; or a number in mm
 USB_POCKET_FLUSH_GAP = 0.1        # pocket floor to receptacle mouth with USB_POCKET_D "flush"
 USB_POCKET_CENTRED = True         # pocket = the shell outline grown by USB_POCKET_BORDER, centred on the shell (same shape as the port)
-USB_POCKET_BORDER = None          # border of the centred pocket beyond the shell; None = as wide as the skins above and below allow
+USB_POCKET_BORDER = 1.9           # cable relief: the shell outline grown by this much (12.74 x 6.96: a 12.35 x 6.5 spec plug body + 0.2);
+                                  # it may break out through the case bottom (a rounded notch); None = as wide as the skins allow, closed
 USB_POCKET_R = 2.2                # pocket corner radius (the plug overmould is a rounded rectangle; 2.2 of the 2.875 half height is nearly a stadium)
 USB_POCKET_RIM = 0.35             # fillet on the pocket's outer rim (a soft edge instead of a knife edge in the printed wall face; 0 = off)
-USB_POCKET_SKIN = 0.8             # check: material kept above, below and behind the pocket (printed)
+USB_POCKET_SKIN = 0.6             # check: material kept above and behind the pocket (printed; under the plate), and below it unless it breaks out
 USB_POCKET_OPEN_BOTTOM = False    # True: pocket runs out through the floor underside (no skin below): admits 6.4 mm tall overmoulds, costs the floor edge strip
 USB_PLUG_CLEAR = 0.2              # check: plug overmould to pocket wall, each side
 USB_PLUGS = (("compact 10 x 5", 10.0, 5.0), ("common 12 x 6.5", 12.0, 6.5), ("USB-C spec maximum 12.35 x 6.5", 12.35, 6.5))   # overmould W x H, centred on the shell
@@ -785,13 +786,16 @@ class Model:
                 pd = USB_POCKET_D
             pw, px = USB_POCKET_W, u["X"]
             if USB_POCKET_CENTRED and not USB_POCKET_OPEN_BOTTOM:   # the shell outline grown evenly: same shape as the port
-                room = min(L["wall_top"] - USB_POCKET_SKIN - (s["Z"] + s["H"] / 2), (s["Z"] - s["H"] / 2) - (L["floor_bot"] + USB_POCKET_SKIN))
-                bord = room if USB_POCKET_BORDER is None else min(USB_POCKET_BORDER, room)
+                top = L["wall_top"] - USB_POCKET_SKIN - (s["Z"] + s["H"] / 2)
+                room = min(top, (s["Z"] - s["H"] / 2) - (L["floor_bot"] + USB_POCKET_SKIN))
+                bord = room if USB_POCKET_BORDER is None else min(USB_POCKET_BORDER, top)
                 z0, z1 = s["Z"] - s["H"] / 2 - bord, s["Z"] + s["H"] / 2 + bord
+                open_bottom = z0 < L["floor_bot"] + USB_POCKET_SKIN - 1e-6        # breaks out through the case bottom
                 pw, px = s["W"] + 2 * bord, s["X"]
             else:
                 z1 = L["wall_top"] - USB_POCKET_SKIN
                 z0 = L["floor_bot"] - 1.0 if USB_POCKET_OPEN_BOTTOM else z1 - USB_POCKET_H
+                open_bottom = USB_POCKET_OPEN_BOTTOM
             # rounded pocket: a rounded rectangle (not a sharp box) extruded out through the wall face; when it runs out
             # through the floor underside the bottom corners are simply cut off by the floor
             if USB_POCKET_CENTRED and not USB_POCKET_OPEN_BOTTOM:
@@ -809,7 +813,7 @@ class Model:
                     case = fillet(rim, USB_POCKET_RIM)
                 except Exception as ex:            # never fail the build over a cosmetic fillet; check.py reports it
                     print("USB pocket rim fillet skipped:", ex)
-            self.usb_recess = dict(X=px, W=pw, D=pd, R=rr, z0=z0, z1=z1, y_floor=yb - pd, open_bottom=USB_POCKET_OPEN_BOTTOM)
+            self.usb_recess = dict(X=px, W=pw, D=pd, R=rr, z0=z0, z1=z1, y_floor=yb - pd, open_bottom=open_bottom)
         self.usb_pocket = None
         if self.pocket_z is not None:                         # floor pocket under the receptacle, same floor level as the opening
             s = self.usb_shell                                # the real shell may reach a hair lower than the box stand-in

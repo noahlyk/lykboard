@@ -4,7 +4,7 @@ From the first routed board (2026-11-27) to now, by day, newest first. Numbers a
 
 ## 2026-12-03
 
-- CAD: USB-C pocket centred on the port and the same shape as it (9.91 x 4.13, was a 12.6 box 0.5 mm high) and flush (port 0.10 behind the pocket floor, was 0.22), opening 9.24 x 3.46, the shell's own rounded outline + 0.15 each side (was a 0.35-corner rectangle with 0.35). `make cad` peak memory 7+ GB -> 1.1 GB (imported part models were deep-copied with the whole board). `cad/steno-board.sc` regenerated.
+- CAD: USB-C cable relief centred on the port and the same shape as it (12.74 x 6.96, notches the case bottom; was a 12.6 box 0.5 mm high) and flush (port 0.10 behind the pocket floor, was 0.22), opening 9.24 x 3.46, the shell's own rounded outline + 0.15 each side (was a 0.35-corner rectangle with 0.35). `make cad` peak memory 7+ GB -> 1.1 GB (imported part models were deep-copied with the whole board). `cad/steno-board.sc` regenerated.
 - Docs: `docs/ARCHITECTURE.md` (chip split, firmware today and roadmap, two-chip steno plan, keymux tag-team); README and shopping list made terse; `pcb/` docs merged into `pcb/README.md` + `pcb/HISTORY.md`; firmware and CAD docs de-duplicated.
 
 ## 2026-12-02
