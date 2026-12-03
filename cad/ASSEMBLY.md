@@ -21,9 +21,9 @@ Everything below is produced by `make cad` (`src/build.py` then `src/check.py`) 
 | -5.80 | case floor bottom (floor 1.6); bottom screw heads flush with it | `bottom screw heads vs the floor underside` |
 | -6.80 | feet bottom (1.0 pads) | UNVERIFIED |
 
-Post at each of the 21 M2 holes (`pcb/tools/place_standoffs.py`), from the floor up: lower M2 F-F hex standoff **3.0** / PCB 1.2 / upper spacer **1.30** / plate 1.2. Top screw M2x5 button head from the plate top (1.30 mm thread in the lower standoff). Bottom screw M2x3 **countersunk** (flat head) from under the floor, flush (1.44 mm). The tips are 0.26 apart. The floor never touches the PCB. Checks: `standoff reach` (each part touches both neighbours), `post stack`, `screw lengths / thread`.
+Post at each of the 22 M2 holes (`pcb/tools/place_standoffs.py`), from the floor up: lower M2 F-F hex standoff **3.0** / PCB 1.2 / upper spacer **1.30** / plate 1.2. Top screw M2x5 button head from the plate top (1.30 mm thread in the lower standoff). Bottom screw M2x3 **countersunk** (flat head) from under the floor, flush (1.44 mm). The tips are 0.26 apart. The floor never touches the PCB. Checks: `standoff reach` (each part touches both neighbours), `post stack`, `screw lengths / thread`.
 
-Overall height (cap top to feet bottom) **20.05 mm, was 22.05**; without feet 19.05 (was 20.05). Plate top to feet bottom 9.30 (was 11.30). Case 259.37 x 137.36 x 6.95 mm (was 7.95).
+Overall height (cap top to feet bottom) **20.05 mm, was 22.05**; without feet 19.05 (was 20.05). Plate top to feet bottom 9.30 (was 11.30). Case size: `README.md` "Design".
 
 ## Thinner and flusher (what sticks out, what each option saves)
 
@@ -59,7 +59,7 @@ Options (every one is a parameter at the top of `src/model.py`; the checks verif
 | Plate 1.2 -> thinner | 0 | the switch latches need 1.2; saves nothing anyway (spacer grows) | no |
 | Standoff below 3.0, switch posts in floor dimples (76 dimples) | about 0.5 | custom turned standoffs, 76 dimples thin the floor | no, not recommended |
 | **Top screws countersunk into the plate** (`TOP_SCREW_MODE="countersunk"`) | 0 thickness; removes the 1.1 mm bumps on the plate | **changes the plate**: 90 deg countersink dia 3.9 in the 1.2 plate is 0.85 deep, leaving a 0.35 mm FR4 land (check >= 0.3), 0.46 from the nearest switch window (>= 0.4). Needs a fab that countersinks FR4 (CNC) and a plate re-order (`pcb/` is not touched here). Any head >= 1.2 high (listed k 1.2) is the whole plate: not possible with a deeper cone | yes |
-| **No hardware on the plate top** (`TOP_SCREW_MODE="below"`) | 0 thickness | one M2x8 from under the floor threads 1.30 mm into a tapped upper spacer (stock lengths have no 7); the plate is bonded to the spacer tops (adhesive adds height: trim the spacer) and the 21 plate holes stay open unless the plate is re-ordered without them; opening the case means breaking the bond | yes |
+| **No hardware on the plate top** (`TOP_SCREW_MODE="below"`) | 0 thickness | one M2x8 from under the floor threads 1.30 mm into a tapped upper spacer (stock lengths have no 7); the plate is bonded to the spacer tops (adhesive adds height: trim the spacer) and the 22 plate holes stay open unless the plate is re-ordered without them; opening the case means breaking the bond | yes |
 
 A countersink in the plate is possible but only barely (1.2 plate, head k 1.2): the head is the plate thickness. Pan-head recess pockets in a thicker local plate are not done: a thicker plate cannot fit the switch (shoulder is on the plate top, latches need 1.2).
 
@@ -68,12 +68,12 @@ A countersink in the plate is possible but only barely (1.2 plate, head k 1.2): 
 | Part | Count | Geometry | Checks |
 |---|---|---|---|
 | PCB | 1 | KiCad STEP of `steno.kicad_pcb` re-extruded to 1.2; outline 2.50 from the keycaps = 2.00 beyond the 19.29 key cells | `pcb outline bbox`, `PCB outline vs keycaps`, `pcb round holes vs KiCad pads` |
-| Plate | 1 | KiCad STEP of `plate.kicad_pcb`; outline = `plate-outline.json` (PCB + 2.3); 76 windows 14.00 square (R 0.5); 21 M2 holes | `plate outline bbox`, `plate switch windows`, `plate holes = PCB holes` |
-| Case tray | 1 (+2 halves) | floor 1.6 + walls 2.0 on the `plate-outline.json` outline; 0.3 from the PCB; 21 floor holes; USB-C cutout | `wall thickness`, `case walls clear the PCB`, `plate flush with the case outer face`, `case split`, `printable *` |
+| Plate | 1 | KiCad STEP of `plate.kicad_pcb`; outline = `plate-outline.json` (PCB + 2.3); 76 windows 14.00 square (R 0.5); 22 M2 holes | `plate outline bbox`, `plate switch windows`, `plate holes = PCB holes` |
+| Case tray | 1 (+2 halves) | floor 1.6 + walls 2.0 on the `plate-outline.json` outline; 0.3 from the PCB; 22 floor holes; USB-C cutout | `wall thickness`, `case walls clear the PCB`, `plate flush with the case outer face`, `case split`, `printable *` |
 | Switches | 76 | Gateron LP Magnetic Jade [SPEC] dimensions. Turned 180 deg except R1C7, T1-T4. The turn is read from each key's Hall sensor position (4.30 from the centre) | `switch orientation (sensor side)`, `switch PCB holes = drawing`, `switch peg / post fit` |
 | Keycaps + stems | 76 + 76 | F5 flat 18.29, 1.0 gaps | `cap gap`, `caps at bottom-out` |
-| Lower standoffs / upper spacers | 21 / 21 | hex AF 3.5, 3.0 / 1.30 | `standoff reach`, `lower standoffs vs bottom parts`, `upper spacers vs switch housings` |
-| Screws | 21 + 21 | top ISO 7380 M2x5; bottom M2 flat head M2x3 in a floor countersink | `screw lengths / thread`, `bottom screw heads vs the floor underside`, `top screw heads vs the plate top` |
+| Lower standoffs / upper spacers | 22 / 22 | hex AF 3.5, 3.0 / 1.30 | `standoff reach`, `lower standoffs vs bottom parts`, `upper spacers vs switch housings` |
+| Screws | 22 + 22 | top ISO 7380 M2x5; bottom M2 flat head M2x3 in a floor countersink | `screw lengths / thread`, `bottom screw heads vs the floor underside`, `top screw heads vs the plate top` |
 | Bottom parts | 382 modelled (the board has 384 footprints on the bottom) | courtyard - 0.25 x datasheet height | `PCB and bottom parts clear the case`, `no part overlaps` |
 | USB-C J1 | 1 | fab outline x 3.31; THT leads above the PCB per footprint (`USB_TOP_TAILS`) | `USB-C on the back edge centre`, `USB-C opening clears the connector`, `USB-C cutout parameter`, `USB-C leads above the PCB` |
 | Tape, feet | 1, 6 | 0.15 film on the wall tops; 6 adhesive pads, 1.0 mm high | `plate sits on the wall tops`, `feet clear of screw heads` |
@@ -112,7 +112,7 @@ A countersink in the plate is possible but only barely (1.2 plate, head k 1.2): 
 - WARN `OPEN: upper spacer reading` (question 2).
 - PASS `USB-C cutout parameter`: the fixed 9.95 x 4.31 opening against 9.94 x 4.31 computed from the receptacle on the PCB (a difference of 0.02 mm or more would WARN; the opening clears the connector by 0.50 / 0.51 mm).
 - The earlier FAILs (`no part overlaps`, `USB-C leads above the PCB`: the USB4085's through-hole tails under the R1C7 switch) are gone: J1 is now the USB4105-GF-A-060 and no lead or stake rises above the PCB.
-- INFO `plate edge vs screws`: the farthest plate-edge point is 40.2 mm from the nearest of the 21 screws; the edge is held by tape.
+- INFO `plate edge vs screws`: the farthest plate-edge point is 40.2 mm from the nearest of the 22 screws; the edge is held by tape.
 
 ## USB-C plug fit (mouth 1.72 behind the wall face)
 
@@ -138,10 +138,10 @@ What this means:
 
 0. **USB-C plug fit**: test the first print with the cables the owner uses (see the README decision list); the default admits any spec plug by the 0.125 mm margin only.
 1. **USB-C receptacle** (resolved in the design, open in the part): J1 is the USB4105-GF-A-060; the shield stake length (0.6 mm, from a distributor listing) and the body height (3.31, datasheet maximum) are unverified. If J1 changes again, `USB-C cutout parameter` WARNs when the fixed 9.95 x 4.31 no longer equals the receptacle + 0.5; then set `USB_CUTOUT_W/H` (or `None` for auto). The mouth sits 1.72 mm inside the case face; see "USB-C plug fit" below (the GCT drawing puts the board edge 2.60 from the stakes, the KiCad footprint 2.025: a 0.575 mm difference that would push the mouth to 2.30 behind the face if the PCB followed the drawing).
-2. **Upper spacer, two readings of the drawing.** (a) The 1.20 board in Gateron's section is the PCB, the case bottom rests on it, and plate top to PCB top = 2.50, so the spacer is 1.30 (modelled). (b) The same sheet gives 1.20 as latch-to-shoulder, i.e. the plate. If the case bottom does not actually touch the PCB, the plate height is set by the latches and 2.50 does not fix the spacer. Measure a sample: shoulder to case bottom, and whether the case bottom touches the PCB. Trim with 0.3 M2 washers.
+2. **Upper spacer, two readings of the drawing.** (a) The shoulder rests on the plate top and the 1.20 board in Gateron's section is the PCB, the case bottom rests on it, and plate top to PCB top = 2.50, so the spacer is 1.30 (modelled, `STANDOFF_HEIGHT`). (b) The same sheet gives 1.20 as latch-to-shoulder, i.e. the plate: if the case bottom does not actually touch the PCB, the plate height is set by the latches (plate of unspecified thickness) and 2.50 does not fix the spacer; this reading gives no number to build to. (a) is the safer: a spacer longer than the switch only lets the switch hang on its latches, a shorter one would press the case into the PCB. Measure a sample: shoulder to case bottom, and whether the case bottom touches the PCB. Trim with 0.3 M2 washers.
 3. **Peg holes 1.70 for 1.70 +-0.05 pegs**: zero clearance, up to 0.025 interference per side. Test-fit, or ask for 1.75 to 1.80 NPTH on the PCB.
 4. **Switch body in the plate window**: body 14.00 +-0.05 (13.95 modelled) in a 14.00 +0.05/-0.02 window can be a 0.035 press fit per side. The window corners are R 0.5 and the body corner radius is unknown (0.6 modelled).
 5. **"Flush" interpretation**: modelled as the plate lying on the wall tops, with its edge in one plane with the outer wall face (plate outline = PCB + 2.3 = case outer outline). The rim sits under the plate, and a 0.15 tape line shows at Z +1.15 (tape inset 0.3). If "sits in the case walls" means the plate drops inside the walls with its top level with the rim, the plate outline would have to be about PCB + 0.3, which contradicts `plate-outline.json`.
 6. **Bottom-out margin**: cap seat 3.6 (+-0.2, scaled) minus travel 3.5 leaves only 0.10. It could be negative. Measure the stem height on a sample. SolidCraft sweep of `Travel R1C1` (`cad/steno-board.sc`, `joint.sweep`, 2026-11-29): the full 3.5 mm runs with no contact (cap and stem against the switch and the plate); the closest approach at the bottom is the cap skirt to the switch housing, 0.14 mm (mesh method, tolerance 0.29 mm, so read it as 0.1 to 0.2), stem to housing 0.20 mm, cap to plate 3.45 mm. Travel itself is the spec figure, 3.5 +-0.2 mm (`docs/research-hardware-gates.md`); the model's rest height is scaled off the drawing, so a sample is still needed.
 7. **Plate edge fixing**: tape only. The farthest edge point is 40.2 mm from a screw.
-8. Unverified numbers: bottom part heights (datasheet maxima), standoff hex AF 3.5 (H20 is the tight one: 0.43 mm to PP1), cap geometry, feet, tape product.
+8. Unverified numbers: bottom part heights (datasheet maxima, USB-C 3.31), standoff hex AF 3.5 and its fit against the pads (courtyard minus 0.25 is a guess at body + pads; H20 is the tight one: 0.43 mm to PP1), cap geometry, feet, tape product and bond, the real switch on plate and PCB (sample needed), printing the lap joint.
