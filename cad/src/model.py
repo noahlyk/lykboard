@@ -160,7 +160,7 @@ USB_TOP_TAILS = {                 # THT leads poking out of the PCB TOP (the rec
     "USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal": (0.0, 0.0),   # same part, exact KiCad name (0.6 mm stakes: distributor listing, GCT drawing not read: UNVERIFIED)
 }
 USB_TOP_TAIL_UNKNOWN = 1.0        # any other THT receptacle: assume 1.0 (conservative) until its drawing is read
-USB_CUTOUT_R = 0.7                # cutout corner radius: with USB_CLEARANCE 0.5 it still clears a SHARP-cornered shell box by 0.2 mm (check.py)
+USB_CUTOUT_R = 0.35               # cutout corner radius: R - sqrt(2) (R - USB_CLEARANCE) >= 0.2 keeps a SHARP-cornered shell box 0.2 clear (check.py); 0.35 with clearance 0.25
 USB_CHAMFER = 0.8                 # 45 degree lead-in chamfer on the outside of the cutout (helps a plug overmould find it)
 # Plug pocket: a stepped opening, a wide shallow pocket in the outer wall face in front of the receptacle cutout.  The USB4105 mouth sits
 # ~1.7 mm behind the case face and a fully mated plug keeps its overmould face >= USB_PLUG_FACE_MIN (GCT drawing, "1.85 Min") in FRONT of the
@@ -345,7 +345,10 @@ class Model:
         if not path or not os.path.exists(path):
             return []
         out = []
-        for ch in import_step(path).children:
+        kids = list(import_step(path).children)
+        for ch in kids:
+            ch.parent = None            # detach: Shape.moved() deep-copies the parent too, i.e. the whole board per part (7 GB)
+        for ch in kids:
             bb = ch.bounding_box()
             if bb.max.Z > 1.0 or ch.label.endswith("_PCB"):          # the board itself and everything on the top side
                 continue
