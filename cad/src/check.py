@@ -249,13 +249,14 @@ def pocket_checks(m, inst):
             d = box.distance_to(s_)
             other.append((d, g))
     dmin, gmin = min(other)
-    ok = skin >= M.USB_POCKET_SKIN - 1e-6 and plate_hit < VOL_EPS and dmin >= 0.2 and pk["z1"] <= L["wall_top"] + 1e-9 and \
+    dneed = {"usb": M.USB_POCKET_FLUSH_GAP if M.USB_POCKET_D == "flush" else 0.2}.get(gmin, 0.2)   # a flush pocket stops just short of the mouth
+    ok = skin >= M.USB_POCKET_SKIN - 1e-6 and plate_hit < VOL_EPS and dmin >= dneed - 1e-6 and pk["z1"] <= L["wall_top"] + 1e-9 and \
         (pk["open_bottom"] or pk["z0"] >= L["floor_bot"] + M.USB_POCKET_SKIN - 1e-6)
     rec("PASS" if ok else "FAIL", "USB-C plug pocket",
         "%.2f x %.2f x %.2f deep (X %.2f, Z %+.2f .. %+.2f%s); skin kept: back %.2f, top %.2f, floor %s (>= %.1f); plate overlap %.3f mm3, "
-        "nearest PCB / part / standoff / USB-C body %.2f mm (%s, >= 0.2)"
+        "nearest PCB / part / standoff / USB-C body %.2f mm (%s, >= %.2f)"
         % (pk["W"], pk["z1"] - pk["z0"], pk["D"], pk["X"], pk["z0"], pk["z1"], " open to the floor underside" if pk["open_bottom"] else "",
-           skin_back, skin_top, "open" if pk["open_bottom"] else "%.2f" % skin_bot, M.USB_POCKET_SKIN, plate_hit, dmin, gmin))
+           skin_back, skin_top, "open" if pk["open_bottom"] else "%.2f" % skin_bot, M.USB_POCKET_SKIN, plate_hit, dmin, gmin, dneed))
     # plug overmoulds: fits the pocket with clearance; mating depth: the mated overmould face sits USB_PLUG_FACE_MIN in front of the mouth
     need = max(0.0, recess - M.USB_PLUG_FACE_MIN)               # depth the overmould needs behind the wall face
     margin = M.USB_PLUG_FACE_MIN - recess                       # mated face stands this far outside the wall face (- = inside)
