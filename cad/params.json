@@ -115,18 +115,18 @@
    3.31
   ],
   "cutout": [
-   9.95,
-   4.31
+   9.64,
+   4.01
   ],
-  "cutout_radius": 1.2,
+  "cutout_radius": 0.7,
   "chamfer": 0.8,
-  "mouth_beyond_outer_face": -1.725,
+  "mouth_beyond_outer_face": -0.975,
   "receptacle_choice": "GCT USB4105-GF-A-060 (on the PCB; LCSC C3025063)",
   "pcb_footprint": "USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal",
-  "cutout_fixed": true,
+  "cutout_fixed": false,
   "cutout_auto": [
-   9.94,
-   4.31
+   9.64,
+   4.01
   ],
   "top_tails_signal_shell": [
    0.0,

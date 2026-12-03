@@ -427,7 +427,7 @@ def main():
     sym = out_a + out_c
     pb, cb = m.plate.bounding_box(), m.case.bounding_box()
     edge = max(abs(pb.min.X - cb.min.X), abs(pb.min.Y - cb.min.Y), abs(pb.max.X - cb.max.X), abs(pb.max.Y - cb.max.Y))
-    ring = m.case.intersect(Face.make_rect(1000, 1000, M.Plane.XY.offset(max(0.5, (m.usb_recess["z1"] + 0.05) if m.usb_recess else 0.5))))      # wall section above the USB opening / plug pocket
+    ring = m.case.intersect(Face.make_rect(1000, 1000, M.Plane.XY.offset(max(0.5, (m.usb_recess["z1"] + getattr(M, "USB_POCKET_RIM", 0) + 0.05) if m.usb_recess else 0.5))))      # wall section above the USB opening / plug pocket
     ring = max(ring.faces(), key=lambda f: f.area)
     wmin = ring.outer_wire().distance_to(ring.inner_wires()[0])
     rec("PASS" if sym < 0.01 and edge < 1e-3 else "FAIL", "plate flush with the case outer face",
