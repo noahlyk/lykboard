@@ -4,7 +4,7 @@ Last full re-verification: 2026-11-29 on commit `75dd99c` (later commits that on
 
 Run from the repository root unless a path says otherwise. `TMPDIR=~/.cache/tmp` keeps scratch off the RAM-backed `/tmp`.
 
-Each open item is listed once, in section 2 (hardware, with how to verify it) or section 3 (owner decisions). Other documents point here instead of repeating the numbers.
+Each open item is listed once, in section 2 (hardware, with how to verify it) or section 3 (owner decisions). Other documents point here instead of repeating the numbers. How the parts fit together and what is planned (two-chip steno, keymux tag-team, firmware roadmap): `docs/ARCHITECTURE.md`.
 
 ## 1. Done and verified
 
@@ -21,7 +21,7 @@ Each open item is listed once, in section 2 (hardware, with how to verify it) or
 | USB-C plug fits through the wall: mouth 1.72 mm behind the wall face, mated overmould face ends 0.125 mm outside the face, 9.95 x 4.31 opening, 12.6 x 5.75 x 1.4 plug pocket on by default | `make cad` (checks `USB-C opening clears the connector`, `USB-C plug pocket`, `USB-C plug mating depth`), `cad/ASSEMBLY.md` "USB-C plug fit" | pocket and opening PASS, mating depth WARN (margin 0.13 mm, under the 0.3 mm WARN line); compact 10 x 5, common 12 x 6.5 and spec-maximum 12.35 x 6.5 overmoulds all mate in the model. Open part: 2.1 |
 | Routing pipeline is reproducible | `pcb/tools/route_all.sh` (steps in `pcb/HANDOFF.md` 3); the committed board was produced by it | re-routed 2026-11-30 to `pcb/fab_spec.json` (`python3 pcb/tools/check_spec.py`: 0 violations); 3220 track segments and 766 vias, ratsnest 0 |
 | Fab pack | `make fabpack` after `make cad` | writes `cad/fab/` (git-ignored) with `MANIFEST.md` (SHA-256 of every file). The `MANIFEST.md` of a pack records the commit it was made from and says `+ uncommitted changes` if the tree was dirty: **regenerate on a clean tree at the commit you order from** |
-| Firmware host tests and lints | `cd firmware && cargo test && cargo clippy --all-targets -- -D warnings && cargo fw-clippy && cargo fmt --all --check` | 2026-11-29: `cargo test` 200 passed / 0 failed, host clippy and `cargo fw-clippy` clean, `cargo fmt --all --check` clean, release build of app (59,044 bytes) and bootloader (19,900 bytes) links |
+| Firmware host tests and lints | `cd firmware && cargo test && cargo clippy --all-targets -- -D warnings && cargo fw-clippy && cargo fmt --all --check` | 2026-12-02: `cargo test` 269 passed / 0 failed (2026-11-29: 200; mouse keys, binds, drift tracking added since), host clippy and `cargo fw-clippy` clean, `cargo fmt --all --check` clean, release build of app (59,044 bytes) and bootloader (19,900 bytes) links |
 | Firmware audit fixes (all host-tested) | `firmware/README.md` | Fn media key no longer freezes the keyboard reports, instruction cache on, boot-key read waits 500 us for the key's RC filter, remote wakeup, mux settle 1 us (scan about 48 us, calculated), ADC DMA buffer in SRAM1, `flash.sh` accepts only the 320 KB app region. Open firmware items: 2.5 |
 | Firmware features merged: live profiles (4 slots), SOCD (8 pairs per slot), measurement mode (protocol 3), `steno-bench`, bootloader asks for 500 mA, unused GPIOs parked in analog mode, recovery by SWD or the ROM UART bootloader | `firmware/README.md`, `firmware/docs/hid-profiles.md`, `firmware/docs/benchmarking.md`; `cargo run -p steno-bench -- --selftest` | host-tested against a simulated board only (`--selftest`: sweep, repeat, scan and rate PASS) |
 | First flash and recovery over a plain USB cable (the chip's ROM USB loader only listens on PA11/PA12, so FS+ / FS- test pads TP13 / TP14 carry them; the USB-C is on the HS pins PB14/PB15) | `firmware/README.md` "First time, over USB" | cut USB cable on TP1 (VBUS) / TP4 (GND) / TP13 (FS+, PA12, pin 71) / TP14 (FS-, PA11, pin 70) with PP1 (BOOT0 to 3V3) bridged, `dfu-util`; also SWD via J2 or the ROM UART loader (TP15 RX = PA10, TP16 TX = PA9; PP2 = NRST to GND). Pad names, nets and pins checked against `pcb/kicad/steno.kicad_pcb` and `tests/test_pcb_pads.py`; none run on a board |
@@ -110,7 +110,7 @@ None of these are verified live except the LCSC lines marked LIVE in `docs/shopp
 ## 4. Exact next commands
 
 ```
-# 1. Sample checks, no PCB needed: order the parts in docs/shopping-list.md "Quick answer", then follow docs/bringup.md section A.
+# 1. Sample checks, no PCB needed: order the parts in docs/shopping-list.md section 1 ("Buy first"), then follow docs/bringup.md section A.
 
 # 2. Re-verify everything on the commit you are about to send (from the repo root)
 TMPDIR=~/.cache/tmp make check
