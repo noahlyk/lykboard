@@ -58,7 +58,7 @@ class RealBoard(unittest.TestCase):
         """every plated hole >= 0.15 mm, every unplated >= 0.5 mm, none >= 6.3 mm, at most 10 tools (8 today: 0.3 via, 0.65, two slots, 1.7, 2.2, 5.2)"""
         prob, n_holes, n_tools = self.m.check_drills(self.b, self.s)
         self.assertEqual(prob, [])
-        self.assertEqual(n_holes, 1027)
+        self.assertEqual(n_holes, 1065)          # 1027 + 38 vias of the 19 trespass layer hops (tools/fix_trespass.py)
         self.assertLessEqual(n_tools, self.s["max_drill_sizes"])
 
     def test_plated_component_holes_keep_the_annular_ring(self):
@@ -138,7 +138,7 @@ class RealBoard(unittest.TestCase):
 
     def test_gerber_and_drill_export_is_complete_and_the_hit_count_matches(self):
         """kicad-cli writes 11 Gerber/drill-map files (4 copper, 2 mask, 2 silk, edge, ...) and the Excellon files have exactly
-        766 vias + 261 pad holes = 1027 hits"""
+        804 vias + 261 pad holes = 1065 hits"""
         need_kicad_cli()
         prob, n_gerbers, hits = self.m.export_and_count(self.b, os.path.join(KICAD, "steno.kicad_pcb"))
         self.assertEqual(prob, [])
