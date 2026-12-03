@@ -96,8 +96,8 @@ A countersink in the plate is possible but only barely (1.2 plate, head k 1.2): 
 | `TOP_SCREW_MODE`, `BOTTOM_SCREW_MODE` | button, countersunk | see "Thinner and flusher" |
 | `CSK_HEAD_D/K`, `CSK_SINK_D`, `CSK_RECESS` | 3.8, 1.2, 3.9, 0.04 | M2 flat head and 90 deg countersink |
 | `FOOT_H`, `FOOT_RECESS` | 1.0, 0.0 | pads (was 2.0) |
-| `USB_CUTOUT_W`, `USB_CUTOUT_H`, `USB_CLEARANCE`, `USB_CUTOUT_R` | None, None, 0.25, 0.35 | `None` = receptacle + 2 x `USB_CLEARANCE` = 9.44 x 3.81; check needs >= `USB_CLEARANCE_MIN` 0.2 and a sharp shell box 0.2 clear of the corner radius |
-| `USB_POCKET_W/H/D`, `USB_POCKET_FLUSH_GAP`, `USB_POCKET_CENTRED`, `USB_POCKET_R/RIM`, `USB_POCKET_SKIN`, `USB_POCKET_OPEN_BOTTOM` | 12.6, 5.35 (max), "flush", 0.1, True, 2.2 / 0.35, 0.8, False | pocket in the back wall face centred on the port, depth to 0.1 in front of the mouth; result 12.6 x 4.29 x 0.87 stadium (None = off, then the 0.8 chamfer is back); see "USB-C plug fit" |
+| `USB_CUTOUT_W`, `USB_CUTOUT_H`, `USB_CLEARANCE`, `USB_CUTOUT_R`, `USB_SHELL_FALLBACK` | None, None, 0.15, None, 8.94 x 3.16 R 1.28 | `None` = the shell outline (read from the receptacle's 3D model) grown by `USB_CLEARANCE`: 9.24 x 3.46, R 1.43; check needs >= `USB_CLEARANCE_MIN` 0.1 to the shell outline and to the real model |
+| `USB_POCKET_D`, `USB_POCKET_FLUSH_GAP`, `USB_POCKET_CENTRED`, `USB_POCKET_BORDER`, `USB_POCKET_RIM`, `USB_POCKET_SKIN`, `USB_POCKET_OPEN_BOTTOM` | "flush", 0.1, True, None, 0.35, 0.8, False | pocket = the shell outline grown evenly as far as the 0.8 skins allow (0.485), depth to 0.1 in front of the mouth: 9.91 x 4.13 x 0.87, R 1.77 (`USB_POCKET_W/H/R` only for the non-centred pocket); see "USB-C plug fit" |
 | `USB_PLUG_FACE_MIN`, `USB_PLUG_CLEAR`, `USB_PLUGS` | 1.85, 0.2, 10x5 / 12x6.5 / 12.35x6.5 | GCT drawing "1.85 Min" (mated overmould face to receptacle mouth); plug sizes the check tries |
 | `USB_RECEPTACLE`, `USB_TOP_TAILS` | USB4105-GF-A-060 (on the PCB); the USB4085 it replaced had 0.40 / 0.90, the USB4105 has 0 | leads out of the PCB top |
 | `TAPE_T`, `TAPE_INSET` | 0.15, 0.3 | |
@@ -109,7 +109,7 @@ A countersink in the plate is possible but only barely (1.2 plate, head k 1.2): 
 - WARN `switch peg / post fit`: the 1.70 pegs go into 1.70 holes (the drawing's value), line to line (question 3).
 - WARN `OPEN: upper spacer reading` (question 2).
 - PASS `USB-C plug mating depth`: the mouth is 0.97 mm behind the wall face, so a mated overmould face (1.85 min in front of the mouth) stands 0.88 mm outside the face. See "USB-C plug fit".
-- PASS `USB-C cutout parameter`: the opening is automatic (9.44 x 3.81 = shell + 0.25 each side).
+- PASS `USB-C cutout parameter`: the opening is automatic (9.24 x 3.46 = the shell outline + 0.15 each side).
 - The earlier FAILs (`no part overlaps`, `USB-C leads above the PCB`: the USB4085's through-hole tails under the R1C7 switch) are gone: J1 is now the USB4105-GF-A-060 and no lead or stake rises above the PCB.
 - INFO `plate edge vs screws`: the farthest plate-edge point is 40.2 mm from the nearest of the 22 screws; the edge is held by tape.
 
@@ -120,9 +120,10 @@ Numbers from the real model (`USB-C opening clears the connector`, `USB-C plug p
 | Item | mm |
 |---|---|
 | Mouth behind the outer wall face (wall 2.0, PCB edge 2.30 inside the face; J1 moved 0.75 toward the edge on 2026-12-02, mouth now 1.33 beyond the PCB edge) | 0.97 |
-| Opening in the wall | 9.44 x 3.81, corner R 0.35, centre Z -2.855 (receptacle centre) |
-| Pocket in the wall face | 12.6 x 4.29 stadium, 0.87 deep (port 0.10 behind its floor), Z -5.00 to -0.71, centred on the port; rim fillet 0.35 |
-| Skin left behind / above / below the pocket | 1.13 / 1.86 / 0.80 (minimum 0.8) |
+| Receptacle shell (from its 3D model, 0.5 behind the mouth) | 8.94 x 3.16, corner R 1.28, centre Z -2.935 |
+| Opening in the wall | the shell outline + 0.15 each side: 9.24 x 3.46, R 1.43 |
+| Pocket in the wall face | the shell outline + 0.485 each side: 9.91 x 4.13, R 1.77, 0.87 deep (port 0.10 behind its floor), Z -5.00 to -0.87; rim fillet 0.35 |
+| Skin left behind / above / below the pocket | 1.13 / 2.02 / 0.80 (minimum 0.8) |
 | Case wall: floor underside Z -5.80, wall top +1.15, plate underside +1.30 (plate flush, uncut) | 6.95 high |
 | Plug axis above the floor underside | 2.945 |
 | GCT drawing (usb4105.pdf, sheet 1, mating view): mated plug overmould face to receptacle front, **1.85 min**; overmould 6.5 max high | read from the drawing |
@@ -130,7 +131,7 @@ Numbers from the real model (`USB-C opening clears the connector`, `USB-C plug p
 What this means:
 
 - A fully mated plug keeps its overmould face at least 1.85 mm in front of the mouth. With the mouth 0.97 behind the face that face stands 0.88 mm outside the wall, so no overmould has to enter the wall: every spec plug mates.
-- The pocket is cosmetic: the port looks flush (0.10 behind the pocket floor) and the stadium is concentric with it. Its height is limited by the floor: the plug axis is 2.945 above the floor underside, so with a 0.8 skin the centred pocket can be 4.29 tall at most.
+- The opening and the pocket are the port's own outline grown evenly (0.15 and 0.485), so both follow its rounded ends. The pocket makes the port look flush (0.10 behind its floor); its border is limited by the floor (0.8 skin below the shell). FDM prints holes small: if the shell rubs, file the opening or raise `USB_CLEARANCE`. J1's stand-in for the checks is the body box behind the wall plus the real shell outline through it.
 - Footprint vs drawing: the KiCad footprint puts the board edge 2.025 in front of the shield stakes, GCT's drawing 2.60. If the real part sits 0.575 deeper, the mouth is 1.55 behind the face and plugs still mate (0.30 to spare). `pcb/tools/generate.py` `USB_EDGE_FROM_A_ROW` (6.78 mm) is the number to check against a real part.
 - `USB_POCKET_OPEN_BOTTOM = True` (off, uses the older top-anchored pocket): the pocket runs out through the floor underside for overmoulds up to 12.2 x 6.4; not needed now that plugs mate outside the wall.
 - Not verified: the USB-C spec overmould (12.35 x 6.5) and shell sizes come from memory, not the spec PDF (only the 6.5 and 1.85 are on the GCT drawing); real cables were not measured.

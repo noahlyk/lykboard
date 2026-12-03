@@ -13,7 +13,7 @@ samples arrive and re-run `make cad`.
 """
 import json, math, os
 
-from build123d import (Align, Axis, Box, Cone, Cylinder, Edge, Face, Kind, Location, Plane,
+from build123d import (Align, Axis, Box, GeomType, Cone, Cylinder, Edge, Face, Kind, Location, Plane,
                        RectangleRounded, RegularPolygon, Vector, Wire, extrude, fillet, import_step, offset)
 
 # =====================================================================================
@@ -149,8 +149,8 @@ GUIDE_T = 0.03
 TAPE_INSET = 0.3                  # tape strip kept this far from both wall faces (no ooze at the flush edge)
 BOSS_HOLE = 2.4                   # M2 clearance hole through the case floor (printed)
 USB_RECEPTACLE = "GCT USB4105-GF-A-060 (on the PCB; LCSC C3025063)"   # matches the PCB footprint: the cutout check below compares it
-USB_CLEARANCE = 0.25              # auto cutout: clearance round the receptacle shell on every side (less visible air round the port)
-USB_CLEARANCE_MIN = 0.2           # check: the cutout must leave at least this round the shell actually on the PCB
+USB_CLEARANCE = 0.15              # auto cutout: clearance round the receptacle shell on every side (snug, slightly loose; FDM prints holes small: file or raise if it rubs)
+USB_CLEARANCE_MIN = 0.1           # check: the cutout must leave at least this round the shell actually on the PCB
 USB_CUTOUT_W = None               # cutout width;  None = receptacle width (KiCad fab outline) + 2 * USB_CLEARANCE (= 9.95 for the USB4085)
 USB_CUTOUT_H = None               # cutout height; None = receptacle height (PART_HEIGHT) + 2 * USB_CLEARANCE (= 4.31)
                                   # check.py WARNs when a fixed number differs from the auto value (receptacle changed)
@@ -160,7 +160,9 @@ USB_TOP_TAILS = {                 # THT leads poking out of the PCB TOP (the rec
     "USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal": (0.0, 0.0),   # same part, exact KiCad name (0.6 mm stakes: distributor listing, GCT drawing not read: UNVERIFIED)
 }
 USB_TOP_TAIL_UNKNOWN = 1.0        # any other THT receptacle: assume 1.0 (conservative) until its drawing is read
-USB_CUTOUT_R = 0.35               # cutout corner radius: R - sqrt(2) (R - USB_CLEARANCE) >= 0.2 keeps a SHARP-cornered shell box 0.2 clear (check.py); 0.35 with clearance 0.25
+USB_CUTOUT_R = None               # cutout corner radius; None = the shell's own corner radius + USB_CLEARANCE, so the opening is the shell outline
+                                  # grown evenly (the shell profile is read from the receptacle's real 3D model, USB_SHELL_FALLBACK without one)
+USB_SHELL_FALLBACK = (8.94, 3.16, 1.28)   # shell W x H, corner R (USB4105 model: 8.94 x 3.16, R 1.28) when no real model is loaded
 USB_CHAMFER = 0.8                 # 45 degree lead-in chamfer on the outside of the cutout (helps a plug overmould find it)
 # Plug pocket: a stepped opening, a wide shallow pocket in the outer wall face in front of the receptacle cutout.  The USB4105 mouth sits
 # ~1.7 mm behind the case face and a fully mated plug keeps its overmould face >= USB_PLUG_FACE_MIN (GCT drawing, "1.85 Min") in FRONT of the
@@ -172,7 +174,8 @@ USB_POCKET_H = 5.35               # pocket height (Z); its TOP is USB_POCKET_SKI
 USB_POCKET_D = "flush"            # pocket depth into the wall: "flush" = down to USB_POCKET_FLUSH_GAP in front of the receptacle mouth (the port sits flush
                                   # with the pocket floor), capped at CASE_WALL - USB_POCKET_SKIN; or a number in mm
 USB_POCKET_FLUSH_GAP = 0.1        # pocket floor to receptacle mouth with USB_POCKET_D "flush"
-USB_POCKET_CENTRED = True         # pocket centred on the receptacle (X and Z), its height cut to what the skins above and below allow
+USB_POCKET_CENTRED = True         # pocket = the shell outline grown by USB_POCKET_BORDER, centred on the shell (same shape as the port)
+USB_POCKET_BORDER = None          # border of the centred pocket beyond the shell; None = as wide as the skins above and below allow
 USB_POCKET_R = 2.2                # pocket corner radius (the plug overmould is a rounded rectangle; 2.2 of the 2.875 half height is nearly a stadium)
 USB_POCKET_RIM = 0.35             # fillet on the pocket's outer rim (a soft edge instead of a knife edge in the printed wall face; 0 = off)
 USB_POCKET_SKIN = 0.8             # check: material kept above, below and behind the pocket (printed)
@@ -530,9 +533,18 @@ class Model:
                     Location((X0, Y0, L["pcb_bot"])))
                 self.add("J1", "usb", shape, "usb", ref="J1", height=h)
                 r = self.real_for(real_pool, 0, 0, label="USB_C_Receptacle")
+                sw, shh, sr = USB_SHELL_FALLBACK
+                self.usb_shell = dict(X=self.usb["X"], Z=self.usb["Zc"], W=sw, H=shh, R=sr, src="fallback")
                 if r:
                     self.parts[-1]["real"] = self.to_cad(r[2])
                     self.real_used += 1
+                    # the shell's cross-section 0.5 mm behind the mouth: outline, centre and outer corner radius
+                    sec = self.parts[-1]["real"] & Box(40, 0.02, 40).moved(Location((self.usb["X"], self.usb["Y_mouth"] - 0.5, self.usb["Zc"])))
+                    if sec.faces():
+                        sb = sec.bounding_box()
+                        arcs = [e.radius for e in sec.edges() if e.geom_type == GeomType.CIRCLE]
+                        self.usb_shell = dict(X=sb.center().X, Z=sb.center().Z, W=sb.size.X, H=sb.size.Z,
+                                              R=max(arcs) if arcs else sr, src="model")
                 # THT leads that come out of the PCB top (into the 1.30 gap under the plate / switch cases)
                 tht = [q for q in p["holes"] if not q.get("npth")]
                 t_sig, t_sh = USB_TOP_TAILS.get(p["fp"], (USB_TOP_TAIL_UNKNOWN,) * 2 if tht else (0.0, 0.0))
@@ -611,6 +623,15 @@ class Model:
         # case, tape, feet
         self.case = self.build_case()
         self.add("case", "case", self.case, "case")
+        # J1 stand-in: the body box only behind the wall, the shell's real rounded outline where it runs through the opening
+        j1 = next(p for p in self.parts if p["name"] == "J1")
+        s, u = self.usb_shell, self.usb
+        y_wall = self.case_box[3] - CASE_WALL - CASE_GAP                  # the PCB edge side of the wall gap
+        rear = Box(u["W"], y_wall - u["Y_in"], u["H"], align=(Align.CENTER, Align.MIN, Align.MAX)).moved(
+            Location((u["X"], u["Y_in"], L["pcb_bot"])))
+        front = extrude(RectangleRounded(s["W"], s["H"], s["R"]), amount=u["Y_mouth"] - u["Y_in"]).moved(
+            Location(Plane(origin=(s["X"], u["Y_in"], s["Z"]), x_dir=(1, 0, 0), z_dir=(0, 1, 0))))
+        j1["shape"] = rear + front
         if TAPE_T > 0:
             self.tape = self.build_tape()
             self.add("tape", "tape", self.tape, "tape")
@@ -741,17 +762,19 @@ class Model:
         # USB-C opening in the back wall: receptacle shell + clearance, centred on the connector, 45 degree lead-in
         u = self.usb
         yb = self.case_box[3]                                     # outer face of the back wall at the connector
-        W = USB_CUTOUT_W if USB_CUTOUT_W is not None else u["W"] + 2 * USB_CLEARANCE
-        Hh = USB_CUTOUT_H if USB_CUTOUT_H is not None else u["H"] + 2 * USB_CLEARANCE
-        pl = Plane(origin=(u["X"], yb, u["Zc"]), x_dir=(1, 0, 0), z_dir=(0, -1, 0))        # normal into the case, local y = +Z
+        s = self.usb_shell                                       # the shell outline: the opening and the pocket are it, grown evenly
+        W = USB_CUTOUT_W if USB_CUTOUT_W is not None else s["W"] + 2 * USB_CLEARANCE
+        Hh = USB_CUTOUT_H if USB_CUTOUT_H is not None else s["H"] + 2 * USB_CLEARANCE
+        cr = USB_CUTOUT_R if USB_CUTOUT_R is not None else min(s["R"] + USB_CLEARANCE, Hh / 2 - 0.01)
+        pl = Plane(origin=(s["X"], yb, s["Z"]), x_dir=(1, 0, 0), z_dir=(0, -1, 0))        # normal into the case, local y = +Z
         depth = CASE_WALL + CASE_GAP + 1.0
         pocket_on = None not in (USB_POCKET_W, USB_POCKET_H, USB_POCKET_D)
         chamfer = 0.0 if pocket_on else USB_CHAMFER                 # the pocket is the lead-in; a chamfer would break through the 0.6 skin
-        straight = extrude(RectangleRounded(W, Hh, USB_CUTOUT_R), amount=depth + 1).moved(Location((0, 0, -1))).moved(Location(pl))
+        straight = extrude(RectangleRounded(W, Hh, cr), amount=depth + 1).moved(Location((0, 0, -1))).moved(Location(pl))
         e = 0.2                                             # start the lead-in outside the wall, no coplanar skin
         case -= straight
         if not pocket_on:
-            lead = extrude(RectangleRounded(W + 2 * (chamfer + e), Hh + 2 * (chamfer + e), USB_CUTOUT_R + chamfer + e),
+            lead = extrude(RectangleRounded(W + 2 * (chamfer + e), Hh + 2 * (chamfer + e), cr + chamfer + e),
                            amount=chamfer + e, taper=45).moved(Location((0, 0, -e))).moved(Location(pl))
             case -= lead
         self.usb_recess = None
@@ -760,37 +783,45 @@ class Model:
                 pd = min(yb - u["Y_mouth"] - USB_POCKET_FLUSH_GAP, CASE_WALL - USB_POCKET_SKIN)
             else:
                 pd = USB_POCKET_D
-            if USB_POCKET_CENTRED and not USB_POCKET_OPEN_BOTTOM:   # concentric with the port: as tall as both skins allow
-                half = min(USB_POCKET_H / 2, L["wall_top"] - USB_POCKET_SKIN - u["Zc"], u["Zc"] - (L["floor_bot"] + USB_POCKET_SKIN))
-                z0, z1 = u["Zc"] - half, u["Zc"] + half
+            pw, px = USB_POCKET_W, u["X"]
+            if USB_POCKET_CENTRED and not USB_POCKET_OPEN_BOTTOM:   # the shell outline grown evenly: same shape as the port
+                room = min(L["wall_top"] - USB_POCKET_SKIN - (s["Z"] + s["H"] / 2), (s["Z"] - s["H"] / 2) - (L["floor_bot"] + USB_POCKET_SKIN))
+                bord = room if USB_POCKET_BORDER is None else min(USB_POCKET_BORDER, room)
+                z0, z1 = s["Z"] - s["H"] / 2 - bord, s["Z"] + s["H"] / 2 + bord
+                pw, px = s["W"] + 2 * bord, s["X"]
             else:
                 z1 = L["wall_top"] - USB_POCKET_SKIN
                 z0 = L["floor_bot"] - 1.0 if USB_POCKET_OPEN_BOTTOM else z1 - USB_POCKET_H
             # rounded pocket: a rounded rectangle (not a sharp box) extruded out through the wall face; when it runs out
             # through the floor underside the bottom corners are simply cut off by the floor
-            rr = min(USB_POCKET_R, (z1 - z0) / 2 - 0.05, USB_POCKET_W / 2 - 0.05)
-            ppl = Plane(origin=(u["X"], yb - pd, (z0 + z1) / 2), x_dir=(1, 0, 0), z_dir=(0, 1, 0))
-            case -= extrude(RectangleRounded(USB_POCKET_W, z1 - z0, rr), amount=pd + 1.0).moved(Location(ppl))
+            if USB_POCKET_CENTRED and not USB_POCKET_OPEN_BOTTOM:
+                rr = min(s["R"] + bord, (z1 - z0) / 2 - 0.01)
+            else:
+                rr = min(USB_POCKET_R, (z1 - z0) / 2 - 0.05, pw / 2 - 0.05)
+            ppl = Plane(origin=(px, yb - pd, (z0 + z1) / 2), x_dir=(1, 0, 0), z_dir=(0, 1, 0))
+            case -= extrude(RectangleRounded(pw, z1 - z0, rr), amount=pd + 1.0).moved(Location(ppl))
             if USB_POCKET_RIM > 0:
                 rim = [e for e in case.edges().filter_by_position(Axis.Y, yb - 0.02, yb + 0.02)
-                       if abs(e.center().X - u["X"]) < USB_POCKET_W / 2 + 0.1 and z0 - 0.1 < e.center().Z < z1 + 0.1
-                       and not (abs(e.center().X - u["X"]) < W / 2 + 0.1 and abs(e.center().Z - u["Zc"]) < Hh / 2 + 0.1 and e.length < 1e-6)]
-                rim = [e for e in rim if e.bounding_box().size.X < USB_POCKET_W + 0.3 and e.bounding_box().size.Z < (z1 - z0) + 0.3]
+                       if abs(e.center().X - px) < pw / 2 + 0.1 and z0 - 0.1 < e.center().Z < z1 + 0.1
+                       and not (abs(e.center().X - px) < W / 2 + 0.1 and abs(e.center().Z - s["Z"]) < Hh / 2 + 0.1 and e.length < 1e-6)]
+                rim = [e for e in rim if e.bounding_box().size.X < pw + 0.3 and e.bounding_box().size.Z < (z1 - z0) + 0.3]
                 try:
                     case = fillet(rim, USB_POCKET_RIM)
                 except Exception as ex:            # never fail the build over a cosmetic fillet; check.py reports it
                     print("USB pocket rim fillet skipped:", ex)
-            self.usb_recess = dict(X=u["X"], W=USB_POCKET_W, D=pd, R=rr, z0=z0, z1=z1, y_floor=yb - pd, open_bottom=USB_POCKET_OPEN_BOTTOM)
+            self.usb_recess = dict(X=px, W=pw, D=pd, R=rr, z0=z0, z1=z1, y_floor=yb - pd, open_bottom=USB_POCKET_OPEN_BOTTOM)
         self.usb_pocket = None
         if self.pocket_z is not None:                         # floor pocket under the receptacle, same floor level as the opening
+            s = self.usb_shell                                # the real shell may reach a hair lower than the box stand-in
+            self.pocket_z = min(self.pocket_z, s["Z"] - s["H"] / 2 - BOTTOM_CLEARANCE_MIN)
             px0, px1 = u["X"] - u["W"] / 2 - USB_POCKET_MARGIN, u["X"] + u["W"] / 2 + USB_POCKET_MARGIN
             py0, py1 = u["Y_in"] - USB_POCKET_MARGIN, yb - CASE_WALL
             dz = L["floor_top"] - self.pocket_z + 0.5
             case -= Box(px1 - px0, py1 - py0, dz, align=(Align.MIN, Align.MIN, Align.MIN)).moved(Location((px0, py0, self.pocket_z)))
             self.usb_pocket = dict(x0=px0, x1=px1, y0=py0, y1=py1, z=self.pocket_z)
-        self.usb_cut = dict(X=u["X"], Z=u["Zc"], W=W, H=Hh, R=USB_CUTOUT_R, chamfer=chamfer, y_outer=yb,
-                            half_x=max(W / 2 + chamfer, USB_POCKET_W / 2 if pocket_on else 0.0),
-                            W_auto=u["W"] + 2 * USB_CLEARANCE, H_auto=u["H"] + 2 * USB_CLEARANCE,
+        self.usb_cut = dict(X=s["X"], Z=s["Z"], W=W, H=Hh, R=cr, chamfer=chamfer, y_outer=yb, shell=s,
+                            half_x=max(W / 2 + chamfer, self.usb_recess["W"] / 2 if self.usb_recess else 0.0),
+                            W_auto=s["W"] + 2 * USB_CLEARANCE, H_auto=s["H"] + 2 * USB_CLEARANCE,
                             fixed=USB_CUTOUT_W is not None or USB_CUTOUT_H is not None)
         return case
 

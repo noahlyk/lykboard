@@ -101,7 +101,7 @@
   "plate_top_to_feet": 9.3,
   "foot_h": 1.0,
   "foot_recess": 0.0,
-  "usb_floor_pocket_z": -5.01
+  "usb_floor_pocket_z": -5.015
  },
  "tape": {
   "thickness": 0.15,
@@ -115,18 +115,18 @@
    3.31
   ],
   "cutout": [
-   9.44,
-   3.81
+   9.24,
+   3.46
   ],
-  "cutout_radius": 0.35,
+  "cutout_radius": null,
   "chamfer": 0.8,
   "mouth_beyond_outer_face": -0.975,
   "receptacle_choice": "GCT USB4105-GF-A-060 (on the PCB; LCSC C3025063)",
   "pcb_footprint": "USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal",
   "cutout_fixed": false,
   "cutout_auto": [
-   9.44,
-   3.81
+   9.24,
+   3.46
   ],
   "top_tails_signal_shell": [
    0.0,

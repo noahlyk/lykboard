@@ -11,7 +11,7 @@ SRC = os.path.dirname(os.path.abspath(__file__))
 HERE = os.path.dirname(SRC)                      # cad/ (params.json, step/, stl/, renders/, out/)
 sys.path.insert(0, SRC)
 import model as M                                    # noqa: E402
-from build123d import Align, Box, Face, GeomType, Location, Vector, extrude   # noqa: E402
+from build123d import Align, Box, Face, GeomType, Location, Plane, RectangleRounded, Vector, extrude   # noqa: E402
 from OCP.BRepAdaptor import BRepAdaptor_Surface                # noqa: E402
 
 VOL_EPS = 1e-3            # mm^3: anything smaller is a touching contact, not an overlap
@@ -532,23 +532,28 @@ def main():
     cx0, cy0, cx1, cy1 = m.case_box
     pk_d = m.usb_recess["D"] if m.usb_recess else 0.0
     ywall = uc["y_outer"] - (pk_d + M.CASE_WALL) / 2               # mid-depth of the straight part of the opening
-    r_ = M.USB_CUTOUT_R
+    r_ = uc["R"]
+    s_ = uc["shell"]
     empty = all(not m.case.is_inside(Vector(uc["X"] + sx * (uc["W"] / 2 - 0.2), ywall, uc["Z"] + sz * (uc["H"] / 2 - 0.2 - (r_ if sx else 0))))
                 for sx in (-1, 0, 1) for sz in (-1, 1))
     solid_out = all(m.case.is_inside(Vector(uc["X"] + sx * (uc["W"] / 2 + 0.3), ywall, uc["Z"])) for sx in (-1, 1)) and \
         m.case.is_inside(Vector(uc["X"], ywall, uc["Z"] - uc["H"] / 2 - 0.1)) and m.case.is_inside(Vector(uc["X"], ywall, uc["Z"] + uc["H"] / 2 + 0.1))
-    uw = Box(u["W"], u["Y_mouth"] - u["Y_in"], u["H"], align=(Align.CENTER, Align.MIN, Align.MAX)).moved(
-        Location((u["X"], u["Y_in"], L["pcb_bot"])))
+    # the shell as its real rounded outline (from the receptacle model), and the real model itself when it is loaded
+    uw = extrude(RectangleRounded(s_["W"], s_["H"], s_["R"]), amount=u["Y_mouth"] - u["Y_in"]).moved(
+        Location(Plane(origin=(s_["X"], u["Y_in"], s_["Z"]), x_dir=(1, 0, 0), z_dir=(0, 1, 0))))
     clr = uw.distance_to(m.case)
-    side_w, side_h = (uc["W"] - u["W"]) / 2, (uc["H"] - u["H"]) / 2
-    ok = abs(uc["X"] - jx) < 0.01 and abs(uc["X"] - u["X"]) < 0.01 and empty and solid_out and clr >= 0.2 - 1e-3 and \
-        min(side_w, side_h) >= M.USB_CLEARANCE_MIN - 1e-6
+    j1p = next((p for p in m.parts if p["name"] == "J1"), None)
+    clr_real = j1p["real"].distance_to(m.case) if j1p and "real" in j1p else None
+    side_w, side_h = (uc["W"] - s_["W"]) / 2, (uc["H"] - s_["H"]) / 2
+    ok = abs(uc["X"] - jx) < 0.01 and abs(uc["X"] - u["X"]) < 0.01 and empty and solid_out and clr >= M.USB_CLEARANCE_MIN - 1e-3 and \
+        (clr_real is None or clr_real >= M.USB_CLEARANCE_MIN - 1e-3) and min(side_w, side_h) >= M.USB_CLEARANCE_MIN - 1e-6
     rec("PASS" if ok else "FAIL", "USB-C opening clears the connector",
         "opening X %.3f, connector shell-pin centre X %.3f (dX %.4f), Z centre %.3f = shell centre; probes inside %s, "
-        "outside %s; %.2f x %.2f mm opening (shell %.2f x %.2f + %.2f / %.2f each side, >= %.1f; R %.1f), shell box (sharp corners) to case %.2f mm, "
-        "%.1f mm lead-in chamfer; receptacle mouth %.2f mm %s the outer wall face"
+        "outside %s; %.2f x %.2f mm opening R %.2f = shell %.2f x %.2f R %.2f (%s) + %.2f / %.2f each side (>= %.2f); shell outline to case %.2f mm, "
+        "real receptacle model to case %s; %.1f mm lead-in chamfer; receptacle mouth %.2f mm %s the outer wall face"
         % (uc["X"], jx, uc["X"] - jx, uc["Z"], "empty" if empty else "HIT", "solid" if solid_out else "EMPTY",
-           uc["W"], uc["H"], u["W"], u["H"], side_w, side_h, M.USB_CLEARANCE_MIN, M.USB_CUTOUT_R, clr, uc["chamfer"],
+           uc["W"], uc["H"], r_, s_["W"], s_["H"], s_["R"], s_["src"], side_w, side_h, M.USB_CLEARANCE_MIN, clr,
+           "%.2f mm" % clr_real if clr_real is not None else "n/a", uc["chamfer"],
            abs(u["Y_mouth"] - uc["y_outer"]), "beyond" if u["Y_mouth"] > uc["y_outer"] else "behind"))
     mouth = u["Y_mouth"] - uc["y_outer"]
     rec("INFO", "USB-C mouth position", "mouth %+.2f mm from the case outer face (+ = receptacle sticks out of the opening); "
