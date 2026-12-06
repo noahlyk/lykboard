@@ -4,6 +4,7 @@
 //! - [`link`]: the brain's side of the SPI link.
 //! - [`steno`]: strokes through keymux's translator and lyk's solver into what to type.
 //! - [`update`]: A/B images and data partitions written from link chunks.
+//! - [`ota`]: which app slot an image update writes and activates.
 //! - [`partitions`]: the flash layout.
 
 #![no_std]
@@ -21,6 +22,7 @@
 extern crate alloc;
 
 pub mod link;
+pub mod ota;
 pub mod partitions;
 pub mod steno;
 pub mod update;

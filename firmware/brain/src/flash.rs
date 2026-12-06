@@ -11,14 +11,20 @@
 //! - Reading flash above 16 MB through the cache needs the SPI0 cache in 32-bit address mode (ESP-IDF's
 //!   `BOOTLOADER_CACHE_32BIT_ADDR_QUAD_FLASH`, experimental for quad flash): the second-stage bootloader espflash
 //!   writes must be built with it, else the lexicon (at 16 MB) reads as the bottom of the flash.
+//! - The app slot an image update writes and the one it activates are the same by construction (`steno_brain_core::
+//!   ota`): the crate's `activate_next_partition` is not used, it picks the running slot when the OTA data is blank.
+//!   Nor is `OtaUpdater::new`, nor `PartitionEntry::partition_type` on a whole table: the crate `unwrap`s the
+//!   sub-type, which panics on this table's custom data sub-types (0x40 dict, 0x41 lexicon). Entries are read by
+//!   their raw type and sub-type, and only the OTA data partition goes through `as_flash_region`.
 //! - Writing above 16 MB needs 4-byte flash commands; whether esp-hal's flash driver sends them is not known, and a
 //!   3-byte write there would land at the bottom of the flash (the bootloader). So writes at or above 16 MB are
 //!   refused until [`FLASH_4BYTE_WRITES`] is set after a check on hardware; meanwhile the lexicon goes in with
 //!   `espflash write-bin` (its flasher stub handles large flash).
 
-use esp_bootloader_esp_idf::ota_updater::OtaUpdater;
-use esp_bootloader_esp_idf::partitions::{self, PARTITION_TABLE_MAX_LEN};
+use esp_bootloader_esp_idf::ota::Ota;
+use esp_bootloader_esp_idf::partitions::{self, AppPartitionSubType, PARTITION_TABLE_MAX_LEN};
 use esp_hal::flash::{Config, Flash};
+use steno_brain_core::ota;
 use steno_brain_core::partitions::{DICT_SUBTYPE, LEXICON_SUBTYPE};
 use steno_pages::{Mapper, PAGE, Window};
 use steno_protocol::link::Part;
@@ -43,6 +49,13 @@ unsafe extern "C" {
     /// ESP32-S3 ROM: drop the cached lines of `size` bytes at `addr` (after a remap they hold the old page).
     fn Cache_Invalidate_Addr(addr: u32, size: u32);
 }
+
+/// Partition types and sub-types (ESP-IDF partition table format).
+const APP: u8 = 0;
+const DATA: u8 = 1;
+const OTA_0: u8 = 0x10;
+const OTA_1: u8 = 0x11;
+const OTA_DATA: u8 = 0;
 
 /// Where a partition is: offset and size in flash.
 #[derive(Clone, Copy)]
@@ -102,6 +115,8 @@ pub struct Store {
     flash: Flash<'static>,
     dict: Option<Region>,
     lexicon: Option<Region>,
+    /// The two app slots (`ota_0`, `ota_1`) from the partition table
+    apps: [Option<Region>; 2],
     next_vaddr: u32,
     slot: u8,
 }
@@ -110,23 +125,26 @@ impl Store {
     pub fn new(flash: esp_hal::peripherals::FLASH<'static>) -> Self {
         let mut flash = Flash::new(flash, Config::default()).expect("the flash");
         let mut buf = [0u8; PARTITION_TABLE_MAX_LEN];
-        let (mut dict, mut lexicon) = (None, None);
+        let (mut dict, mut lexicon, mut apps) = (None, None, [None; 2]);
         let mut slot = 0;
         if let Ok(table) = partitions::read_partition_table(&mut flash, &mut buf) {
             for p in table.iter() {
-                let sub = alloc::format!("{:#04x}", p.raw_subtype());
+                // Raw type and sub-type: `partition_type()` panics on the custom sub-types of dict and lexicon
                 let region = Some(Region { offset: p.offset(), size: p.len() });
-                if sub == DICT_SUBTYPE {
-                    dict = region;
-                } else if sub == LEXICON_SUBTYPE {
-                    lexicon = region;
+                let sub = alloc::format!("{:#04x}", p.raw_subtype());
+                match (p.raw_type(), p.raw_subtype()) {
+                    (APP, OTA_0) => apps[0] = region,
+                    (APP, OTA_1) => apps[1] = region,
+                    (DATA, _) if sub == DICT_SUBTYPE => dict = region,
+                    (DATA, _) if sub == LEXICON_SUBTYPE => lexicon = region,
+                    _ => {}
                 }
             }
-            if let Ok(Some(booted)) = table.booted_partition() {
-                slot = u8::from(booted.offset() != 0x2_0000);
+            if let (Ok(Some(booted)), Some(first)) = (table.booted_partition(), apps[0]) {
+                slot = u8::from(booted.offset() != first.offset);
             }
         }
-        Self { flash, dict, lexicon, next_vaddr: WINDOW_START, slot }
+        Self { flash, dict, lexicon, apps, next_vaddr: WINDOW_START, slot }
     }
 
     /// The app slot running (0 or 1).
@@ -226,9 +244,14 @@ impl steno_brain_core::update::Flash for Store {
 
     fn capacity(&self, part: Part) -> u32 {
         match part {
-            Part::Image => 0x30_0000,
+            Part::Image => self.apps[usize::from(ota::target(self.slot))].map_or(0, |r| r.size),
             _ => self.region(part).map_or(0, |r| r.size),
         }
+    }
+
+    /// The lexicon lies above 16 MB: not writable until the flash driver is checked to use 4-byte commands there.
+    fn writable(&self, part: Part) -> bool {
+        part != Part::Lexicon || FLASH_4BYTE_WRITES
     }
 
     fn erase(&mut self, part: Part, offset: u32) -> Result<(), ()> {
@@ -277,9 +300,29 @@ impl steno_brain_core::update::Flash for Store {
     fn activate(&mut self, part: Part, _version: u32) -> Result<(), ()> {
         match part {
             Part::Image => {
+                // The slot that was written (`base`), selected explicitly: see `steno_brain_core::ota`
+                let want = ota::target(self.slot);
+                let app = |n: u8| if n == 0 { AppPartitionSubType::Ota0 } else { AppPartitionSubType::Ota1 };
                 let mut buf = [0u8; PARTITION_TABLE_MAX_LEN];
-                let mut ota = OtaUpdater::new(&mut self.flash, &mut buf).map_err(|_| ())?;
-                ota.activate_next_partition().map_err(|_| ())
+                let table = partitions::read_partition_table(&mut self.flash, &mut buf).map_err(|_| ())?;
+                let entry = table.iter().find(|p| p.raw_type() == DATA && p.raw_subtype() == OTA_DATA).ok_or(())?;
+                let mut data = Ota::new(entry.as_flash_region(&mut self.flash), 2).map_err(|_| ())?;
+                let selected = match data.current_app_partition().map_err(|_| ())? {
+                    AppPartitionSubType::Ota0 => ota::Selected::Slot(0),
+                    AppPartitionSubType::Ota1 => ota::Selected::Slot(1),
+                    _ => ota::Selected::Blank,
+                };
+                let (steps, n) = ota::activation(selected, want);
+                for &slot in &steps[..n] {
+                    data.set_current_app_partition(app(slot)).map_err(|_| ())?;
+                }
+                // Read back: the update is live only if the OTA data now selects the slot that was written
+                if data.current_app_partition().map_err(|_| ())? == app(want) {
+                    Ok(())
+                } else {
+                    log::error!("the OTA data does not select slot {want} after the update");
+                    Err(())
+                }
             }
             // Data partitions are opened (and checked) at the next boot
             _ => Ok(()),
@@ -288,10 +331,11 @@ impl steno_brain_core::update::Flash for Store {
 }
 
 impl Store {
-    /// The flash offset an update of `part` writes at: the app slot not running, or the data partition.
+    /// The flash offset an update of `part` writes at: the app slot not running (`ota::target`, the one `activate`
+    /// selects), or the data partition.
     fn base(&self, part: Part) -> Result<u32, ()> {
         match part {
-            Part::Image => Ok(if self.slot == 0 { 0x32_0000 } else { 0x2_0000 }),
+            Part::Image => self.apps[usize::from(ota::target(self.slot))].map(|r| r.offset).ok_or(()),
             _ => self.region(part).map(|r| r.offset).ok_or(()),
         }
     }
