@@ -309,12 +309,12 @@ impl<X: ExtraAction, const N: usize> Engine<X, N> {
                 match self.latched.get_mut(key as usize) {
                     // The key is down, so its release lets go of what was just pressed.
                     Some(Some(Held::Dt(pressed))) => *pressed = Some((sub, held)),
-                    _ => self.unemit_sub(held, sink),
+                    _ => self.unemit_sub(held, key, at, sink),
                 }
             }
             Due::Tap(key, sub) => {
                 let held = self.emit_sub(map, sub, key, at, sink);
-                self.unemit_sub(held, sink);
+                self.unemit_sub(held, key, at, sink);
             }
         }
     }
@@ -440,7 +440,7 @@ impl<X: ExtraAction, const N: usize> Engine<X, N> {
         }
     }
 
-    fn unemit_sub(&mut self, held: SubHeld, sink: &mut impl Sink<X>) {
+    fn unemit_sub(&mut self, held: SubHeld, key: u8, at: Ms, sink: &mut impl Sink<X>) {
         match held {
             SubHeld::Key(u) => sink.key(u, false, true),
             SubHeld::KeyMods(u, mods) => {
@@ -448,8 +448,15 @@ impl<X: ExtraAction, const N: usize> Engine<X, N> {
                 press_mods(mods, false, sink);
             }
             SubHeld::Layer(l) => self.layers.deactivate(l),
-            // A one-shot pressed by a tap-dance is let go by the dance key's release (below), not here.
-            SubHeld::Osm | SubHeld::Nothing => {}
+            // A one-shot decided once the dance key is up (a tap, or a hold settled late) is let go at once, as a
+            // tap of an OSM key: it arms for the next key and expires on its timeout. One the dance key holds is let
+            // go by that key's release (`unemit`, `Held::Dt`), which never comes here.
+            SubHeld::Osm => {
+                if let Some(m) = self.osm.on_release(key, at) {
+                    sink.key(m, false, true);
+                }
+            }
+            SubHeld::Nothing => {}
         }
     }
 
@@ -474,7 +481,7 @@ impl<X: ExtraAction, const N: usize> Engine<X, N> {
                             sink.key(m, false, true);
                         }
                     } else {
-                        self.unemit_sub(h, sink);
+                        self.unemit_sub(h, key, at, sink);
                     }
                 }
             }

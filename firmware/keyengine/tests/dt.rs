@@ -172,3 +172,42 @@ fn two_dances_at_once_each_keep_their_own_time() {
     assert_eq!(p.tick(t + 190), down(F1));
     assert_eq!(p.release(F1, t + 500), up(F1));
 }
+
+/// A tap-dance whose tap is a one-shot (`DT(OSM(LSFT), Key(C))`): a single tap, decided after the key came up, arms
+/// the one-shot like a tap of an `OSM` key: it applies to the next key and expires on its own timeout. It used to
+/// stay down for good (recorded as held by a key that was already up).
+#[test]
+fn a_dance_whose_tap_is_a_one_shot_arms_it_and_it_comes_up() {
+    let mk = || {
+        let mut m = Map::new(2);
+        m.set(0, B, Action::TapDance(Sub::OneShot(LSFT), Sub::Key(C)));
+        P::new(
+            m,
+            MtConfig {
+                tapping_term_ms: 130,
+                ..MtConfig::DEFAULT
+            },
+            Timing {
+                dance_window_ms: 250,
+                oneshot_timeout_ms: 500,
+            },
+        )
+    };
+    // Left alone: down when the window passes, up at the one-shot timeout
+    let mut p = mk();
+    let t = 1000;
+    assert_eq!(p.press(B, t), none());
+    assert_eq!(p.release(B, t + 50), none());
+    assert_eq!(p.tick(t + 300), down(LSFT));
+    assert!(!p.e.idle(), "armed");
+    assert_eq!(p.tick(t + 300 + 500), up(LSFT));
+    assert!(p.e.idle());
+    // Used: the next key goes under it, and it comes up with that key
+    let mut p = mk();
+    p.press(B, t);
+    p.release(B, t + 50);
+    assert_eq!(p.tick(t + 300), down(LSFT));
+    assert_eq!(p.press(A, t + 400), down(A));
+    assert_eq!(p.release(A, t + 450), vec![(A, false), (LSFT, false)]);
+    assert!(p.e.idle());
+}
