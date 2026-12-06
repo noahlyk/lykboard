@@ -7,8 +7,7 @@ use steno_protocol::link::{
     text_pieces,
 };
 use steno_protocol::tagteam::{
-    self, BrainUpdate, CmdKey, Heartbeat, Hello, Offload, ProfileEvent, ProfileReason, REPORT_LEN, RomLoader, RomOp,
-    UnicodeRequest, UpdateOp,
+    self, BrainUpdate, Hello, Offload, REPORT_LEN, RomLoader, RomOp, StenoCommand, UnicodeRequest, UpdateOp,
 };
 
 /// xorshift64*, enough for property-style tests without a crate.
@@ -224,12 +223,8 @@ fn tag_team_reports_round_trip() {
     let r = long.encode();
     assert!(std::str::from_utf8(Hello::decode(&r).unwrap().brain_fw).is_ok());
 
-    let hb = Heartbeat { uptime_ms: 5, brain: 1 };
-    assert_eq!(Heartbeat::decode(&hb.encode()).unwrap(), hb);
-    let key = CmdKey { id: 513, pressed: true };
-    assert_eq!(CmdKey::decode(&key.encode()).unwrap(), key);
-    let ev = ProfileEvent { slot: 2, reason: ProfileReason::OnBoard };
-    assert_eq!(ProfileEvent::decode(&ev.encode()).unwrap(), ev);
+    let c = StenoCommand { more: false, kind: 0, text: b"run:browser" };
+    assert_eq!(StenoCommand::decode(&c.encode().unwrap()).unwrap(), c);
     let u = UnicodeRequest { id: 9, more: false, text: "naïve “quotes”".as_bytes() };
     assert_eq!(UnicodeRequest::decode(&u.encode().unwrap()).unwrap(), u);
     let up = BrainUpdate { target: Part::Dict, op: UpdateOp::Chunk, offset: 1 << 20, data: &[9; 56] };
@@ -246,11 +241,9 @@ fn random_tag_team_reports_never_panic() {
     for _ in 0..100_000 {
         let mut r = [0u8; REPORT_LEN];
         r.copy_from_slice(&rng.bytes(REPORT_LEN));
-        r[0] = 0x70 + rng.below(9) as u8;
+        r[0] = 0x80 + rng.below(8) as u8;
         let _ = Hello::decode(&r);
-        let _ = Heartbeat::decode(&r);
-        let _ = CmdKey::decode(&r);
-        let _ = ProfileEvent::decode(&r);
+        let _ = StenoCommand::decode(&r);
         let _ = UnicodeRequest::decode(&r);
         let _ = BrainUpdate::decode(&r);
         let _ = RomLoader::decode(&r);
@@ -261,5 +254,6 @@ fn random_tag_team_reports_never_panic() {
 #[test]
 fn a_job_runs_only_when_both_sides_have_it() {
     use tagteam::caps::{CMD_KEYS, SOLVER_OFFLOAD, UNICODE};
+    assert!(tagteam::cmd::FIRST >= 0x80 && tagteam::cmd::STENO_COMMAND <= tagteam::cmd::LAST);
     assert_eq!(tagteam::agreed(CMD_KEYS | UNICODE, UNICODE | SOLVER_OFFLOAD), UNICODE);
 }

@@ -1,21 +1,20 @@
 //! Board <-> keymux messages on the vendor HID interface ("tag-team", ARCHITECTURE.md 6), as 64-byte reports in
 //! the vendor protocol's shape: byte 0 is the command, the rest its fields, unused bytes zero.
 //!
-//! Commands 0x70-0x7F are reserved here for the tag-team and the brain (proposed; the vendor protocol uses
-//! 0x01-0x60 so far, `firmware/docs/hid-profiles.md`). Both directions use the same command byte: a request from
-//! the host and the board's answer or event carry the same number.
+//! Commands 0x80-0xBF of vendor protocol 6 are the steno / tag-team range (protocol 5 reserved it,
+//! `common::protocol_keymap::cmd::STENO_FIRST`). Both directions use the same command byte: a request from the host
+//! and the board's answer or event carry the same number. The host heartbeat (0x62), `CMD` key events (0x71) and
+//! profile events (0x70) are protocol 5's own (`common::protocol_keymap`), not repeated here.
 //!
-//! - 0x70 [`Hello`]: the handshake of 6.1, each side's protocol version, capability bits, firmware versions
+//! - 0x80 [`Hello`]: the handshake of 6.1, each side's protocol version, capability bits, firmware versions
 //!   (board and brain), solver blob id, dictionary version. Each capability is agreed on its own: a job runs only
 //!   when both sides set its bit ([`agreed`]).
-//! - 0x71 heartbeat, about every second each way ([`Heartbeat`]). On loss the board stops shared jobs at once.
-//! - 0x72 `CMD` key: the board sends the id only; keymux maps id -> command.
-//! - 0x73 profile event: the active profile changed, and why.
-//! - 0x74 Unicode request: text the board cannot type as US QWERTY keycodes; keymux types it.
-//! - 0x75 solver offload: a miss the brain asks keymux to read too, and keymux's answer.
-//! - 0x76 brain update: image / dictionary / lexicon chunks from the host, passed on to the brain over SPI.
-//! - 0x77 brain status.
-//! - 0x78 ROM loader: recovery, the host streams an ESP32 image through the F723's UART into the ROM loader.
+//! - 0x81 Unicode request: text the board cannot type as US QWERTY keycodes; keymux types it.
+//! - 0x82 solver offload: a miss the brain asks keymux to read too, and keymux's answer.
+//! - 0x83 brain update: image / dictionary / lexicon chunks from the host, passed on to the brain over SPI.
+//! - 0x84 brain status.
+//! - 0x85 ROM loader: recovery, the host streams an ESP32 image through the F723's UART into the ROM loader.
+//! - 0x86 steno command: an engine command the brain's text made (`{:run:NAME}`, `{:lookup}`), for keymux to run.
 
 /// Report length (the vendor interface's).
 pub const REPORT_LEN: usize = 64;
@@ -23,15 +22,16 @@ pub const REPORT_LEN: usize = 64;
 pub const TAGTEAM_VERSION: u8 = 1;
 
 pub mod cmd {
-    pub const HELLO: u8 = 0x70;
-    pub const HEARTBEAT: u8 = 0x71;
-    pub const CMD_KEY: u8 = 0x72;
-    pub const PROFILE_EVENT: u8 = 0x73;
-    pub const UNICODE: u8 = 0x74;
-    pub const SOLVER_OFFLOAD: u8 = 0x75;
-    pub const BRAIN_UPDATE: u8 = 0x76;
-    pub const BRAIN_STATUS: u8 = 0x77;
-    pub const ROM_LOADER: u8 = 0x78;
+    pub const HELLO: u8 = 0x80;
+    pub const UNICODE: u8 = 0x81;
+    pub const SOLVER_OFFLOAD: u8 = 0x82;
+    pub const BRAIN_UPDATE: u8 = 0x83;
+    pub const BRAIN_STATUS: u8 = 0x84;
+    pub const ROM_LOADER: u8 = 0x85;
+    pub const STENO_COMMAND: u8 = 0x86;
+    /// The range this module owns.
+    pub const FIRST: u8 = 0x80;
+    pub const LAST: u8 = 0xBF;
 }
 
 /// Capability bits (6.1 step 2). A job runs only when both sides have its bit.
@@ -62,7 +62,7 @@ pub const MAX_FW: usize = 22;
 
 /// The handshake, either way.
 ///
-/// `[0] 0x70 [1] version [2..6] caps [6..14] solver blob id [14..18] dict version [18] board fw len
+/// `[0] 0x80 [1] version [2..6] caps [6..14] solver blob id [14..18] dict version [18] board fw len
 /// [19..41] board fw [41] brain fw len [42..64] brain fw`. The host sends its own version and caps (blob id,
 /// dict version and the brain fields zero, its own version string in the board field).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,103 +130,10 @@ impl<'a> Hello<'a> {
     }
 }
 
-/// `[0] 0x71 [1..5] sender's uptime in ms [5] brain state (`link::BrainState`, 0xFF none)`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Heartbeat {
-    pub uptime_ms: u32,
-    pub brain: u8,
-}
-
-impl Heartbeat {
-    pub fn encode(&self) -> [u8; REPORT_LEN] {
-        let mut r = [0u8; REPORT_LEN];
-        r[0] = cmd::HEARTBEAT;
-        r[1..5].copy_from_slice(&self.uptime_ms.to_le_bytes());
-        r[5] = self.brain;
-        r
-    }
-    pub const fn decode(r: &[u8; REPORT_LEN]) -> Result<Self, Error> {
-        if r[0] != cmd::HEARTBEAT {
-            return Err(Error::WrongCommand);
-        }
-        Ok(Self { uptime_ms: u32::from_le_bytes([r[1], r[2], r[3], r[4]]), brain: r[5] })
-    }
-}
-
-/// When the host counts the heartbeat as lost: three missed beats.
-pub const HEARTBEAT_TIMEOUT_MS: u32 = 3_000;
-
-/// `[0] 0x72 [1..3] id [3] 1 press, 0 release`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CmdKey {
-    pub id: u16,
-    pub pressed: bool,
-}
-
-impl CmdKey {
-    pub fn encode(&self) -> [u8; REPORT_LEN] {
-        let mut r = [0u8; REPORT_LEN];
-        r[0] = cmd::CMD_KEY;
-        r[1..3].copy_from_slice(&self.id.to_le_bytes());
-        r[3] = u8::from(self.pressed);
-        r
-    }
-    pub const fn decode(r: &[u8; REPORT_LEN]) -> Result<Self, Error> {
-        if r[0] != cmd::CMD_KEY {
-            return Err(Error::WrongCommand);
-        }
-        if r[3] > 1 {
-            return Err(Error::Malformed);
-        }
-        Ok(Self { id: u16::from_le_bytes([r[1], r[2]]), pressed: r[3] == 1 })
-    }
-}
-
-/// Why the profile changed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum ProfileReason {
-    /// The host asked (focus, game detection).
-    Host = 0,
-    /// The on-board toggle; it overrides the host until the next on-board toggle (roadmap item 4).
-    OnBoard = 1,
-    /// Heartbeat lost: back to the board's own choice.
-    HeartbeatLost = 2,
-}
-
-/// `[0] 0x73 [1] slot [2] reason`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ProfileEvent {
-    pub slot: u8,
-    pub reason: ProfileReason,
-}
-
-impl ProfileEvent {
-    pub const fn encode(&self) -> [u8; REPORT_LEN] {
-        let mut r = [0u8; REPORT_LEN];
-        r[0] = cmd::PROFILE_EVENT;
-        r[1] = self.slot;
-        r[2] = self.reason as u8;
-        r
-    }
-    pub const fn decode(r: &[u8; REPORT_LEN]) -> Result<Self, Error> {
-        if r[0] != cmd::PROFILE_EVENT {
-            return Err(Error::WrongCommand);
-        }
-        let reason = match r[2] {
-            0 => ProfileReason::Host,
-            1 => ProfileReason::OnBoard,
-            2 => ProfileReason::HeartbeatLost,
-            _ => return Err(Error::Malformed),
-        };
-        Ok(Self { slot: r[1], reason })
-    }
-}
-
 /// Text bytes in one Unicode request.
 pub const UNICODE_TEXT: usize = REPORT_LEN - 5;
 
-/// `[0] 0x74 [1..3] id (answers to one stroke share it) [3] 1 more pieces follow [4] len [5..] UTF-8`.
+/// `[0] 0x81 [1..3] id (answers to one stroke share it) [3] 1 more pieces follow [4] len [5..] UTF-8`.
 /// Backspaces before it were already typed by the board as keycodes, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnicodeRequest<'a> {
@@ -278,7 +185,7 @@ pub enum UpdateOp {
 /// Data bytes in one brain update report.
 pub const UPDATE_DATA: usize = REPORT_LEN - 8;
 
-/// `[0] 0x76 [1] target (`link::Part`) [2] op [3..7] offset [7] len [8..64] data`.
+/// `[0] 0x83 [1] target (`link::Part`) [2] op [3..7] offset [7] len [8..64] data`.
 /// The board answers each report with the same header and `[2]` set to the brain's `link::ack` code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BrainUpdate<'a> {
@@ -339,7 +246,7 @@ pub enum RomOp {
 /// Data bytes in one ROM loader report.
 pub const ROM_DATA: usize = REPORT_LEN - 7;
 
-/// `[0] 0x78 [1] op [2..6] baud (Enter) [6] len [7..64] data`.
+/// `[0] 0x85 [1] op [2..6] baud (Enter) [6] len [7..64] data`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RomLoader<'a> {
     pub op: RomOp,
@@ -379,7 +286,7 @@ impl<'a> RomLoader<'a> {
     }
 }
 
-/// Solver offload, both ways: `[0] 0x75 [1..3] id [3] 0 question / 1 answer [4] outline or answer len [5..]`
+/// Solver offload, both ways: `[0] 0x82 [1..3] id [3] 0 question / 1 answer [4] outline or answer len [5..]`
 /// outline (question) or answer text, UTF-8. The question's context (text before) is left out: keymux has its own
 /// screen text. An empty answer is "no reading".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -414,5 +321,42 @@ impl<'a> Offload<'a> {
             return Err(Error::Malformed);
         }
         Ok(Self { id: u16::from_le_bytes([r[1], r[2]]), answer: r[3] == 1, text: &r[5..5 + n] })
+    }
+}
+
+/// Text bytes in one steno command report.
+pub const COMMAND_TEXT: usize = REPORT_LEN - 4;
+
+/// `[0] 0x86 [1] 1 more pieces follow [2] kind (`link::CommandKind`) [3] len [4..]` UTF-8: an engine command the
+/// brain did not run itself, for keymux (board to host).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StenoCommand<'a> {
+    pub more: bool,
+    pub kind: u8,
+    pub text: &'a [u8],
+}
+
+impl<'a> StenoCommand<'a> {
+    pub fn encode(&self) -> Result<[u8; REPORT_LEN], Error> {
+        if self.text.len() > COMMAND_TEXT {
+            return Err(Error::Malformed);
+        }
+        let mut r = [0u8; REPORT_LEN];
+        r[0] = cmd::STENO_COMMAND;
+        r[1] = u8::from(self.more);
+        r[2] = self.kind;
+        r[3] = self.text.len() as u8;
+        r[4..4 + self.text.len()].copy_from_slice(self.text);
+        Ok(r)
+    }
+    pub fn decode(r: &'a [u8; REPORT_LEN]) -> Result<Self, Error> {
+        if r[0] != cmd::STENO_COMMAND {
+            return Err(Error::WrongCommand);
+        }
+        let n = r[3] as usize;
+        if n > COMMAND_TEXT || r[1] > 1 || core::str::from_utf8(&r[4..4 + n]).is_err() {
+            return Err(Error::Malformed);
+        }
+        Ok(Self { more: r[1] == 1, kind: r[2], text: &r[4..4 + n] })
     }
 }
