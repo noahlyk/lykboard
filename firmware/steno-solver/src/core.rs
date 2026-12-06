@@ -234,10 +234,9 @@ enum Tok {
 /// (`a e i o u y`, one bit each), and what skipping it costs with, in the top bit, whether it is a
 /// vowel. Children side by side, so stepping a position through them reads one stretch of memory.
 ///
-/// (Board: `repr(C)` in this field order, sixteen bytes with no hidden padding, so the flat image holds the nodes
-/// exactly as the decoder reads them, [`flat`].)
+/// (Board: the flat image holds each node in twelve bytes, [`PackedNode`]; the decoder reads it back into this
+/// struct, [`Node::unpack`], in registers.)
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
-#[repr(C)]
 pub(crate) struct Node {
     first: u32,
     lookahead: u32,
@@ -247,17 +246,56 @@ pub(crate) struct Node {
     letters: u8,
     flags: u8,
     below: u8,
-    pad: u8,
 }
 
-// SAFETY: `Node` is `repr(C)`, `Copy`, made of integers only, with no padding (4 + 4 + 2 + 2 + 1 + 1 + 1 + 1 = 16
-// bytes, alignment 4, checked by `node_is_sixteen_bytes`), so every bit pattern is a valid `Node`.
-#[allow(unsafe_code)]
-unsafe impl bytemuck::Zeroable for Node {}
-#[allow(unsafe_code)]
-unsafe impl bytemuck::Pod for Node {}
+/// (Board) A [`Node`] as the flat image holds it, three little-endian words (format 2; format 1 had the sixteen
+/// bytes of `Node` itself):
+///
+/// ```text
+/// word 0  first (bits 0-22: up to 8,388,607 nodes)  below (23-25)  letters (26-31)
+/// word 1  lookahead
+/// word 2  skip (bits 0-15)  flags (16-23)  class (24-31: up to 256 edge masks)
+/// ```
+pub(crate) type PackedNode = [u32; 3];
+
+/// (Board) [`PackedNode`]'s field widths.
+pub(crate) const FIRST_BITS: u32 = 23;
+const BELOW_BITS: u32 = 3;
+const LETTERS_BITS: u32 = 6;
 
 impl Node {
+    /// (Board) The node back from its twelve bytes.
+    #[inline]
+    pub(crate) const fn unpack(p: PackedNode) -> Self {
+        Self {
+            first: p[0] & ((1 << FIRST_BITS) - 1),
+            below: ((p[0] >> FIRST_BITS) & ((1 << BELOW_BITS) - 1)) as u8,
+            letters: (p[0] >> (FIRST_BITS + BELOW_BITS)) as u8,
+            lookahead: p[1],
+            skip: p[2] as u16,
+            flags: (p[2] >> 16) as u8,
+            class: (p[2] >> 24) as u16,
+        }
+    }
+
+    /// (Board) The node in twelve bytes, `None` when a field does not fit its width there.
+    pub(crate) const fn pack(self) -> Option<PackedNode> {
+        if self.first >= 1 << FIRST_BITS
+            || self.below as u32 >= 1 << BELOW_BITS
+            || self.letters as u32 >= 1 << LETTERS_BITS
+            || self.class > 0xFF
+        {
+            return None;
+        }
+        Some([
+            self.first
+                | (self.below as u32) << FIRST_BITS
+                | (self.letters as u32) << (FIRST_BITS + BELOW_BITS),
+            self.lookahead,
+            self.skip as u32 | (self.flags as u32) << 16 | (self.class as u32) << 24,
+        ])
+    }
+
     const fn drop(self) -> u32 {
         (self.flags & 0x7f) as u32
     }
@@ -639,7 +677,7 @@ pub struct Model<'a, S: Store<'a> = Mapped> {
     chord_morpheme: (Vec<bool>, Vec<bool>),
     /// The trie's nodes and one past the last, whose `first` ends the last node's children ([`Node`]);
     /// node `n`'s words are `ends[end_start[n]..end_start[n + 1]]`
-    nodes: S::Col<Node>,
+    nodes: S::Col<PackedNode>,
     end_start: S::Col<u32>,
     masks: S::Col<u64>,
     /// What ends at each node, `(word, extra)` in two columns
@@ -1552,14 +1590,25 @@ impl<'a, S: Store<'a>> Model<'a, S> {
 
     // --- The beam ---
 
+    /// (Board) Node `i`, unpacked.
+    #[inline]
+    fn node(&self, i: usize) -> Node {
+        Node::unpack(self.nodes.get(i))
+    }
+
     /// A node's children, each with its id.
     #[inline]
     fn children(&self, node: u32) -> impl Iterator<Item = (u32, Node)> + use<'_, 'a, S> {
         let (first, end) = (
-            self.nodes.get(node as usize).first,
-            self.nodes.get(node as usize + 1).first,
+            self.node(node as usize).first,
+            self.node(node as usize + 1).first,
         );
-        (first..end).zip(self.nodes.slice(first as usize..end as usize).iter())
+        (first..end).zip(
+            self.nodes
+                .slice(first as usize..end as usize)
+                .iter()
+                .map(Node::unpack),
+        )
     }
 
     /// The candidates as a beam: each trie position once, at its cheapest (the root keeps several,
@@ -1611,7 +1660,7 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                     if s.node == 0 && round > 0 {
                         continue;
                     }
-                    let node = self.nodes.get(s.node as usize);
+                    let node = self.node(s.node as usize);
                     // No child to skip into within the limit
                     if s.cost + u32::from(node.skip) > limit + node.lookahead {
                         continue;
@@ -1675,7 +1724,7 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                     ..*s
                 });
             }
-            let here = self.nodes.get(s.node as usize).lookahead;
+            let here = self.node(s.node as usize).lookahead;
             let may = self.may_follow_seen(arena, s.back, &mut seen);
             for (child, e) in self.children(s.node) {
                 if e.below & may == 0 {
@@ -1790,7 +1839,7 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                 out.push(St {
                     node: 0,
                     cost: s.cost + piece + self.word_cost.get(word as usize) + u32::from(extra)
-                        - self.nodes.get(s.node as usize).lookahead,
+                        - self.node(s.node as usize).lookahead,
                     back: (arena.len() - 1) as u32,
                     used: true,
                     trail: s.trail,
@@ -2367,7 +2416,7 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                         cost: root.cost
                             + later
                             + self.c.stem_enter
-                            + self.nodes.get(node as usize).lookahead,
+                            + self.node(node as usize).lookahead,
                         back: root.back,
                         used: true,
                         trail: root.trail,

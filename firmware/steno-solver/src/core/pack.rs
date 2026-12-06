@@ -305,7 +305,9 @@ pub fn flatten(blob: &[u8]) -> Option<Vec<u8>> {
             .map(|&p| u8::from(p))
             .collect::<Vec<_>>(),
     );
-    out.put(sec::NODES, bytemuck::cast_slice(&nodes));
+    // Board: twelve bytes a node; a blob whose nodes do not fit that is refused
+    let packed: Vec<super::PackedNode> = nodes.iter().map(|n| n.pack()).collect::<Option<_>>()?;
+    out.put_u32(sec::NODES, bytemuck::cast_slice(&packed));
     out.put_u32(sec::END_START, &end_start);
     out.put(sec::MASKS, bytemuck::cast_slice(&masks));
     out.put_u32(

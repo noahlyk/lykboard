@@ -14,13 +14,16 @@
 //!
 //! The image must start 8-aligned (flash pages are; on the host the caller copies it into `u64`s).
 
-use super::{Context, Costs, Lists, MAGIC, Model, Node, Reader, Table, Texts, VERSION, rel};
+use super::{
+    Context, Costs, Lists, MAGIC, Model, Node, PackedNode, Reader, Table, Texts, VERSION, rel,
+};
 use alloc::string::String;
 use alloc::vec::Vec;
 use steno_pages::{Col, Column, Mapped, Paged, Pages, Pool, Store};
 
 pub const FLAT_MAGIC: &[u8; 4] = b"LYKF";
-pub const FLAT_VERSION: u32 = 1;
+/// 2: trie nodes in twelve bytes ([`super::PackedNode`]); 1 had sixteen (repack: `steno-lexicon-pack`).
+pub const FLAT_VERSION: u32 = 2;
 pub(crate) const HEADER: usize = 64;
 
 /// The sections, in order.
@@ -460,7 +463,7 @@ impl<'a, S: Store<'a>> Model<'a, S> {
         {
             return Err(FlatError::Corrupt);
         }
-        let nodes: Col<'a, Node> = s.cast(sec::NODES)?;
+        let nodes: Col<'a, PackedNode> = s.cast(sec::NODES)?;
         let end_start: Col<'a, u32> = s.cast(sec::END_START)?;
         let masks: Col<'a, u64> = s.cast(sec::MASKS)?;
         let ends_word: Col<'a, u32> = s.cast(sec::ENDS_WORD)?;
@@ -472,7 +475,7 @@ impl<'a, S: Store<'a>> Model<'a, S> {
             || ends_word.len() != ends_extra.len()
             || end_start.get(n) as usize != ends_word.len()
             || (verify
-                && (nodes.iter().any(|node| {
+                && (nodes.iter().map(Node::unpack).any(|node| {
                     node.first as usize > n || node.class as usize >= masks.len().max(1)
                 }) || !ascending(end_start)
                     || ends_word.iter().any(|w| w as usize >= words.len())
@@ -637,4 +640,50 @@ fn shown(b: &[u8]) -> Result<Vec<(String, String)>, FlatError> {
         out.push((key, value));
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{FIRST_BITS, Node};
+
+    #[test]
+    fn a_node_packs_into_twelve_bytes_and_back() {
+        assert_eq!(size_of::<super::PackedNode>(), 12);
+        let nodes = [
+            Node::default(),
+            Node {
+                first: (1 << FIRST_BITS) - 1,
+                lookahead: u32::MAX / 4,
+                class: 0xFF,
+                skip: u16::MAX,
+                letters: 63,
+                flags: 0xFF,
+                below: 7,
+            },
+            Node {
+                first: 868_031,
+                lookahead: 13,
+                class: 53,
+                skip: 9,
+                letters: 0b10_0101,
+                flags: 0x83,
+                below: 5,
+            },
+        ];
+        for n in nodes {
+            assert_eq!(Node::unpack(n.pack().unwrap()), n);
+        }
+        let n = nodes[2];
+        for bad in [
+            Node {
+                first: 1 << FIRST_BITS,
+                ..n
+            },
+            Node { class: 256, ..n },
+            Node { letters: 64, ..n },
+            Node { below: 8, ..n },
+        ] {
+            assert_eq!(bad.pack(), None);
+        }
+    }
 }
