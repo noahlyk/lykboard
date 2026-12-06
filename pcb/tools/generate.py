@@ -1697,9 +1697,10 @@ SILK_T, SILK_LINE_MIN = 0.15, 0.15
 SILK_PAD_GAP, SILK_EDGE_GAP, SILK_TEXT_GAP = 0.15, 0.5, 0.35
 TP_LABEL = {"VBUS": "VBUS", "+3V3": "3V3", "+3V3A": "3V3A", "GND": "GND", "MUX_S0": "S0", "MUX_S1": "S1",
             "MUX_S2": "S2", "MUX0_OUT": "M0", "MUX9_OUT": "M9", "SCAN_STROBE": "STB", "USB_DP": "D+", "USB_DM": "D-",
-            "USB_FS_DP": "FS+", "USB_FS_DM": "FS-", "UART_RX": "RX", "UART_TX": "TX"}
+            "USB_FS_DP": "FS+", "USB_FS_DM": "FS-", "UART_RX": "RX", "UART_TX": "TX",
+            "BRAIN_USB_DP": "B+", "BRAIN_USB_DM": "B-"}
 SWD_LABEL = {"+3V3": "3V3", "SWDIO": "DIO", "SWCLK": "CLK", "NRST": "RST", "GND": "GND"}
-PP_LABEL = {"PP1": "BOOT0", "PP2": "RESET"}
+PP_LABEL = {"PP1": "BOOT0", "PP2": "RESET", "J400": "BRAIN"}
 
 
 def _git_rev():

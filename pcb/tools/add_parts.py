@@ -89,6 +89,20 @@ for ref in sorted(set(fg) - set(fr)):
 for fn in os.listdir(lib):
     os.remove(os.path.join(lib, fn))
 os.rmdir(lib)
+# the generator's bottom-silk labels of the new parts (test pad names): every text within 4 mm of an added part
+have = {d.GetText() for d in R.GetDrawings() if d.GetClass() == "PCB_TEXT"}
+new_fp = [R.FindFootprintByReference(r) for r in added]
+for d in G.GetDrawings():
+    if d.GetClass() != "PCB_TEXT" or d.GetLayer() != pcbnew.B_SilkS or d.GetText() in have:
+        continue
+    p = d.GetPosition()
+    if any((f.GetPosition() - p).EuclideanNorm() < 4e6 for f in new_fp):
+        t = pcbnew.PCB_TEXT(R)
+        t.SetText(d.GetText()); t.SetLayer(pcbnew.B_SilkS); t.SetMirrored(True)
+        t.SetTextSize(d.GetTextSize()); t.SetTextThickness(d.GetTextThickness()); t.SetTextAngle(d.GetTextAngle())
+        t.SetHorizJustify(d.GetHorizJustify()); t.SetVertJustify(d.GetVertJustify()); t.SetPosition(p)
+        R.Add(t)
+        print("label %s copied" % d.GetText())
 pcbnew.ZONE_FILLER(R).Fill(R.Zones())          # the old fill knows nothing of the new pads
 R.Save(a.out)
 new_nets = sorted({R.GetNetInfo().GetNetItem(i).GetNetname() for i in range(R.GetNetCount())} - old_nets)
