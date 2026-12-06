@@ -102,6 +102,40 @@ fn app_linker_script_matches() {
     assert!(x.contains("_stack_start = ORIGIN(SRAM) + LENGTH(SRAM);"));
 }
 
+/// The stack the app needs, measured in the release ELF (`objdump` of the `sub sp` prologues, deepest chain): the
+/// vendor task's poll frame 76 KB (the request handler is inlined in it) plus `save_pages` 13 KB and `Store::save`
+/// 13 KB, or `plan_keymap_save` 23 KB, about 102 KB; the main task 56 KB plus `KeymapSet::deserialize` 20 KB at boot.
+/// The link must fail when the statics leave less than that with some room for interrupts, not at the 64 KB the
+/// script used to promise (the real headroom is 179 KB, so this costs nothing today).
+const STACK_NEEDED: usize = 104 * 1024;
+
+#[test]
+fn the_linker_script_guarantees_the_stack_the_save_path_needs() {
+    let x = util::read(util::firmware_file("app/memory.x"));
+    let assert_line = x
+        .lines()
+        .find(|l| l.starts_with("ASSERT(_stack_start - __esram >="))
+        .expect("the stack ASSERT");
+    let n: usize = assert_line
+        .trim_start_matches("ASSERT(_stack_start - __esram >=")
+        .split(',')
+        .next()
+        .unwrap()
+        .trim()
+        .parse()
+        .expect("a number of bytes");
+    assert!(
+        n >= STACK_NEEDED + 16 * 1024,
+        "ASSERT guarantees only {n} bytes of stack, the save path needs {STACK_NEEDED}"
+    );
+    // The pages a save works with are what makes the frames big
+    assert_eq!(
+        steno_common::store::IMAGE_BYTES,
+        12720,
+        "a bigger store image is a bigger save frame: re-measure and raise STACK_NEEDED"
+    );
+}
+
 #[test]
 fn bootloader_linker_script_matches() {
     let x = util::read(util::firmware_file("bootloader/memory.x"));
