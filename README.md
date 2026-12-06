@@ -10,10 +10,11 @@ hardware yet.** State and open items: `docs/STATUS.md`. Design: `docs/ARCHITECTU
 |---|---|
 | Keys | 76, flat ortholinear, 19.29 mm pitch, 4 thumb keys tilted 20° |
 | Switches | Gateron LP Magnetic Jade (30 gf, 3.5 mm) + one SC4702 linear Hall sensor per key |
-| MCU | STM32F723VET6, internal USB HS PHY, 10 × 8:1 muxes into 3 ADCs, 48 µs scan (calculated) |
+| MCU | STM32F723VET6 ("hands"): internal USB HS PHY, 10 × 8:1 muxes into 3 ADCs, 48 µs scan (calculated) |
+| Steno brain | ESP32-S3R8 + 64 MB flash ("brain", rev B): dictionaries + solver over SPI; the F723 types the result (`docs/ARCHITECTURE.md` §5) |
 | PCB | 4 layers, 1.2 mm, about 254.8 × 132.8 mm, all parts on the underside, USB-C at the back |
 | Case | printed tray + 1.2 mm FR4 plate, 22 M2 posts, 20.05 mm tall with caps and feet |
-| Firmware | profiles, rapid trigger, SOCD, layers, mouse keys, analog WASD, depth binds, DFU (`firmware/README.md`) |
+| Firmware | profiles, rapid trigger, SOCD, runtime keymaps and layers, mod-tap, mouse keys, analog WASD, depth binds, steno link, DFU (`firmware/README.md`) |
 | License | GPL-3.0-or-later |
 
 ## Commands
@@ -31,8 +32,8 @@ cd firmware && cargo test && cargo fw-build && cargo fw-flash
 
 1. Samples first: 20 switches, 20 sensors, 5 caps, an STM32F723E-DISCO. Run `docs/bringup.md` section A.
 2. Only if they pass: order from `docs/shopping-list.md` (CSV per shop in `docs/order/`).
-3. Solder the underside: MCU (LQFP-100), USB-C (0.5 mm pitch) and the 10 muxes with paste + hot plate or hot air,
-   check bridges under magnification; then the power chain, crystal, USBLC6 and MCU decoupling; power up on a
+3. Solder the underside: MCU (LQFP-100), brain (QFN-56, 0.4 mm) and its flash (WSON-8), USB-C (0.5 mm pitch) and the 10 muxes with paste + hot plate or hot air,
+   check bridges under magnification; then the power chain, crystals, USBLC6 and decoupling (`docs/bringup.md` rev B order); power up on a
    current-limited supply and run `docs/bringup.md` B1-B5 **before** the 76 sensor stages (SOT-23 sensor, 2.2 k,
    22 nF, 100 nF each). Switches last, from the top, with the plate fitted.
 4. First flash: cut USB cable on TP1 (VBUS) / TP4 (GND) / TP13 (FS+) / TP14 (FS-) with PP1 bridged, `dfu-util`
