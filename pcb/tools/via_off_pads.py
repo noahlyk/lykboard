@@ -5,7 +5,7 @@
 
 tools/gnd_islands.py drops a via into a GND pour island that holds a GND pad but no via; around a small part that island
 is often just the pad's own pocket, so the via's drill lands on the pad edge (solder wicks down it; check_mfg.py
-"via hole near pad").  For each such unlocked via inside the box (rev A copper is locked by tools/route_delta.sh): try spots 0.75-2.0 mm from the pad centre (24 directions,
+"via hole near pad").  For each such unlocked via inside the box (rev A copper is locked by tools/route_delta.sh): try spots 0.75-2.0 mm from the pad centre (8 directions,
 nearest first) where the drill keeps 0.05 mm from every pad's copper, the via keeps 0.15 mm from other nets on both
 outer layers and 0.25 mm hole to hole, and a 0.25 mm stub from the pad centre to it keeps 0.15 mm from other nets;
 move the via there and add the stub.  Run tools/finalize.py afterwards (zone refill).
@@ -79,8 +79,8 @@ for v in [t for t in b.GetTracks() if t.Type() == pcbnew.PCB_VIA_T and t.GetNetC
     c = pad.GetPosition()
     cands = []
     for r in [0.75 + 0.05 * k for k in range(26)]:
-        for k in range(24):
-            ang = 2 * math.pi * k / 24
+        for k in range(8):                    # 45-degree steps only (route_quality counts odd angles)
+            ang = 2 * math.pi * k / 8
             cands.append((r, pcbnew.VECTOR2I(int(c.x + r * M * math.cos(ang)), int(c.y + r * M * math.sin(ang)))))
     done = False
     for r, pos in cands:
