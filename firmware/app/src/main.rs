@@ -644,7 +644,9 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             kb.tick(map, ms);
             // Raw-mode keys go to the host while its heartbeat lasts; they change only with all keys up.
             let modes = map.modes;
-            match profiles.modes.update(&modes, ms, kb.all_up()) {
+            // "All keys up": no key past its actuation point (raw-mode keys included) and nothing latched.
+            let keys_up = !down.contains(&true) && kb.all_up();
+            match profiles.modes.update(&modes, ms, keys_up) {
                 Change::RawOn => push_event(Event::Raw { on: true }),
                 Change::RawOff => push_event(Event::Raw { on: false }),
                 Change::None => {}
@@ -670,7 +672,7 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
                 }
             }
             // A waiting profile switch happens once every key is up; the host hears of every switch.
-            profiles.on_scan(kb.all_up());
+            profiles.on_scan(!down.contains(&true) && kb.all_up());
             if let Some(e) = profiles.take_profile_event() {
                 push_event(Event::Profile(e));
             }
@@ -813,7 +815,8 @@ async fn vendor_task(
                 continue;
             }
             Either3::Third(e) => {
-                let _ = writer.write(&e.encode()).await;
+                // Never let a host that does not read the interface hold up the answers.
+                let _ = with_timeout(Duration::from_millis(20), writer.write(&e.encode())).await;
                 continue;
             }
         }
