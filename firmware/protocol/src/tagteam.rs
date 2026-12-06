@@ -168,7 +168,11 @@ impl<'a> UnicodeRequest<'a> {
         if core::str::from_utf8(text).is_err() {
             return Err(Error::Malformed);
         }
-        Ok(Self { id: u16::from_le_bytes([r[1], r[2]]), more: r[3] == 1, text })
+        Ok(Self {
+            id: u16::from_le_bytes([r[1], r[2]]),
+            more: r[3] == 1,
+            text,
+        })
     }
 }
 
@@ -226,7 +230,12 @@ impl<'a> BrainUpdate<'a> {
         if n > UPDATE_DATA {
             return Err(Error::Malformed);
         }
-        Ok(Self { target, op, offset: u32::from_le_bytes([r[3], r[4], r[5], r[6]]), data: &r[8..8 + n] })
+        Ok(Self {
+            target,
+            op,
+            offset: u32::from_le_bytes([r[3], r[4], r[5], r[6]]),
+            data: &r[8..8 + n],
+        })
     }
 }
 
@@ -283,7 +292,11 @@ impl<'a> RomLoader<'a> {
         if n > ROM_DATA {
             return Err(Error::Malformed);
         }
-        Ok(Self { op, baud: u32::from_le_bytes([r[2], r[3], r[4], r[5]]), data: &r[7..7 + n] })
+        Ok(Self {
+            op,
+            baud: u32::from_le_bytes([r[2], r[3], r[4], r[5]]),
+            data: &r[7..7 + n],
+        })
     }
 }
 
@@ -321,7 +334,11 @@ impl<'a> Offload<'a> {
         if n > OFFLOAD_TEXT || r[3] > 1 || core::str::from_utf8(&r[5..5 + n]).is_err() {
             return Err(Error::Malformed);
         }
-        Ok(Self { id: u16::from_le_bytes([r[1], r[2]]), answer: r[3] == 1, text: &r[5..5 + n] })
+        Ok(Self {
+            id: u16::from_le_bytes([r[1], r[2]]),
+            answer: r[3] == 1,
+            text: &r[5..5 + n],
+        })
     }
 }
 
@@ -358,6 +375,10 @@ impl<'a> StenoCommand<'a> {
         if n > COMMAND_TEXT || r[1] > 1 || core::str::from_utf8(&r[4..4 + n]).is_err() {
             return Err(Error::Malformed);
         }
-        Ok(Self { more: r[1] == 1, kind: r[2], text: &r[4..4 + n] })
+        Ok(Self {
+            more: r[1] == 1,
+            kind: r[2],
+            text: &r[4..4 + n],
+        })
     }
 }

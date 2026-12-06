@@ -42,7 +42,10 @@ pub mod overlay_control {
 
     pub fn is_in(text: &str) -> bool {
         let lower = text.to_ascii_lowercase();
-        lower.contains("{:lookup}") || NAMES.iter().any(|name| lower.contains(&format!("{{:{name}:")))
+        lower.contains("{:lookup}")
+            || NAMES
+                .iter()
+                .any(|name| lower.contains(&format!("{{:{name}:")))
     }
 
     fn known(name: &str, param: &str) -> bool {
@@ -175,7 +178,10 @@ pub fn is_only_commands(text: &str) -> bool {
         };
         if run_control::classify(&parsed.name, parsed.param) {
             commands += 1;
-        } else if !["firstup", "transparent"].iter().any(|marker| parsed.name.eq_ignore_ascii_case(marker)) {
+        } else if !["firstup", "transparent"]
+            .iter()
+            .any(|marker| parsed.name.eq_ignore_ascii_case(marker))
+        {
             return false;
         }
     }

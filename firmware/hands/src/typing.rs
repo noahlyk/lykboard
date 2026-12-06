@@ -130,7 +130,10 @@ pub const fn ascii_spelling(c: char) -> Option<&'static str> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
     /// Press these modifiers (bits of the report's modifier byte) and this usage, then release both.
-    Tap { mods: u8, usage: u8 },
+    Tap {
+        mods: u8,
+        usage: u8,
+    },
     /// Hold a usage down (a key combination's `name(`) until its [`Step::Up`].
     Down(u8),
     Up(u8),
@@ -205,15 +208,27 @@ impl Typer {
     /// Queue `n` backspaces.
     pub fn backspaces(&mut self, n: usize) -> Result<(), Full> {
         for _ in 0..n {
-            self.push(Step::Tap { mods: 0, usage: k::BACKSPACE })?;
+            self.push(Step::Tap {
+                mods: 0,
+                usage: k::BACKSPACE,
+            })?;
         }
         Ok(())
     }
 
     fn ascii(&mut self, c: u8) -> Result<bool, Full> {
-        let Some(u) = ascii_key(c) else { return Ok(false) };
-        let mods = if u & SHIFT != 0 { 1 << (k::LSHIFT - k::LCTRL) } else { 0 };
-        self.push(Step::Tap { mods, usage: u & !SHIFT })?;
+        let Some(u) = ascii_key(c) else {
+            return Ok(false);
+        };
+        let mods = if u & SHIFT != 0 {
+            1 << (k::LSHIFT - k::LCTRL)
+        } else {
+            0
+        };
+        self.push(Step::Tap {
+            mods,
+            usage: u & !SHIFT,
+        })?;
         Ok(true)
     }
 
@@ -228,7 +243,10 @@ impl Typer {
                 Unicode::CtrlShiftU => {
                     // Modifier bits: Left Ctrl is bit 0, Left Shift bit 1
                     let ctrl_shift = 1 | (1 << (k::LSHIFT - k::LCTRL));
-                    self.push(Step::Tap { mods: ctrl_shift, usage: k::U })?;
+                    self.push(Step::Tap {
+                        mods: ctrl_shift,
+                        usage: k::U,
+                    })?;
                     let mut digits = [0u8; 8];
                     let mut n = c as u32;
                     let mut len = 0;
@@ -243,7 +261,10 @@ impl Typer {
                     for &d in digits[..len].iter().rev() {
                         self.ascii(d)?;
                     }
-                    self.push(Step::Tap { mods: 0, usage: k::SPACE })?;
+                    self.push(Step::Tap {
+                        mods: 0,
+                        usage: k::SPACE,
+                    })?;
                 }
                 Unicode::Ascii => {
                     if let Some(spelled) = ascii_spelling(c) {
@@ -262,12 +283,18 @@ impl Typer {
     /// nothing queued) when a key name is not known.
     pub fn combo(&mut self, text: &str) -> Result<bool, Full> {
         let mut events = [(0u8, false); combo::MAX_EVENTS];
-        let Some(n) = combo::parse(text, &mut events) else { return Ok(false) };
+        let Some(n) = combo::parse(text, &mut events) else {
+            return Ok(false);
+        };
         if QUEUE - self.len < n {
             return Err(Full);
         }
         for &(usage, down) in &events[..n] {
-            self.push(if down { Step::Down(usage) } else { Step::Up(usage) })?;
+            self.push(if down {
+                Step::Down(usage)
+            } else {
+                Step::Up(usage)
+            })?;
         }
         Ok(true)
     }

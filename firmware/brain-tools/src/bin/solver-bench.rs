@@ -35,7 +35,10 @@ fn rows(text: &str) -> Vec<(String, String)> {
         .filter_map(|l| {
             let l = l.trim().trim_end_matches(',').strip_prefix('"')?;
             let at = l.find("\": \"")?;
-            Some((l[..at].to_string(), l[at + 4..].strip_suffix('"')?.to_lowercase()))
+            Some((
+                l[..at].to_string(),
+                l[at + 4..].strip_suffix('"')?.to_lowercase(),
+            ))
         })
         .collect()
 }
@@ -60,24 +63,32 @@ impl Times {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let (mut blob, mut dict, mut step, mut beams, mut compare) = (None, None, 400usize, vec![32, 64, 128, 512], false);
+    let (mut blob, mut dict, mut step, mut beams, mut compare) =
+        (None, None, 400usize, vec![32, 64, 128, 512], false);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--blob" => blob = args.next(),
             "--dict" => dict = args.next(),
             "--step" => step = args.next().and_then(|v| v.parse().ok()).unwrap_or(step),
             "--beams" => {
-                beams = args.next().map(|v| v.split(',').filter_map(|b| b.parse().ok()).collect()).unwrap_or(beams);
+                beams = args
+                    .next()
+                    .map(|v| v.split(',').filter_map(|b| b.parse().ok()).collect())
+                    .unwrap_or(beams);
             }
             "--compare" => compare = true,
             _ => {
-                eprintln!("solver-bench --blob FILE --dict DIR [--step N] [--beams 32,64,128,512] [--compare]");
+                eprintln!(
+                    "solver-bench --blob FILE --dict DIR [--step N] [--beams 32,64,128,512] [--compare]"
+                );
                 std::process::exit(2);
             }
         }
     }
     let (Some(blob), Some(dict)) = (blob, dict) else {
-        eprintln!("solver-bench --blob FILE --dict DIR [--step N] [--beams 32,64,128,512] [--compare]");
+        eprintln!(
+            "solver-bench --blob FILE --dict DIR [--step N] [--beams 32,64,128,512] [--compare]"
+        );
         std::process::exit(2)
     };
     let blob = std::fs::read(&blob).expect("the blob");
@@ -97,13 +108,22 @@ fn main() {
     let mut shadowed = HashSet::new();
     for entry in std::fs::read_dir(dir).expect("the dictionary folder") {
         let path = entry.expect("an entry").path();
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")) && (name.starts_with("02-") || name.starts_with("03-")) && !name.contains("backups") {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+            && (name.starts_with("02-") || name.starts_with("03-"))
+            && !name.contains("backups")
+        {
             let text = std::fs::read_to_string(&path).expect("a dictionary file");
             shadowed.extend(rows(&text).into_iter().map(|(o, _)| o));
         }
     }
-    let backups = std::fs::read_to_string(dir.join("02-lyk-backups.json")).expect("02-lyk-backups.json");
+    let backups =
+        std::fs::read_to_string(dir.join("02-lyk-backups.json")).expect("02-lyk-backups.json");
     let all = rows(&backups);
     let mut skipped = 0;
     let sample: Vec<(String, String, Vec<u32>)> = all
@@ -114,7 +134,10 @@ fn main() {
                 skipped += 1;
                 return None;
             }
-            let run: Vec<u32> = outline.split('/').map(parse_stroke).collect::<Option<_>>()?;
+            let run: Vec<u32> = outline
+                .split('/')
+                .map(parse_stroke)
+                .collect::<Option<_>>()?;
             Some((outline.clone(), word.clone(), run))
         })
         .collect();
@@ -137,7 +160,9 @@ fn main() {
             let t = Instant::now();
             let got = model.answer_with(&mut sc, outline);
             cold.0.push(t.elapsed());
-            right += usize::from(got.as_deref().map(str::to_lowercase).as_deref() == Some(word.as_str()));
+            right += usize::from(
+                got.as_deref().map(str::to_lowercase).as_deref() == Some(word.as_str()),
+            );
             let mut sc = model.scratch();
             let best = model.solve_with(&mut sc, run, 1);
             top1 += usize::from(best.first().is_some_and(|r| r.text.to_lowercase() == *word));
@@ -160,7 +185,11 @@ fn main() {
             per_word.0.push(total);
         }
         let n = sample.len().max(1) as f64;
-        println!("beam {beam:>4}: answer right {:5.1}%  top 1 {:5.1}%", 100.0 * right as f64 / n, 100.0 * top1 as f64 / n);
+        println!(
+            "beam {beam:>4}: answer right {:5.1}%  top 1 {:5.1}%",
+            100.0 * right as f64 / n,
+            100.0 * top1 as f64 / n
+        );
         println!("  cold, per miss:        {}", cold.line());
         println!("  per stroke:            {}", per_stroke.line());
         println!("  per miss, by strokes:  {}", per_word.line());
@@ -171,7 +200,12 @@ fn main() {
 }
 
 #[cfg(feature = "reference")]
-fn compare_with_lyk(blob: &[u8], model: &Model<'_>, sample: &[(String, String, Vec<u32>)], answers: &[Option<String>]) {
+fn compare_with_lyk(
+    blob: &[u8],
+    model: &Model<'_>,
+    sample: &[(String, String, Vec<u32>)],
+    answers: &[Option<String>],
+) {
     let lyk = reference::Model::load(blob).expect("lyk's decoder loads the blob");
     let (mut answer_diff, mut readings_diff) = (0usize, 0usize);
     let mut lyk_time = Times(Vec::new());
@@ -184,7 +218,10 @@ fn compare_with_lyk(blob: &[u8], model: &Model<'_>, sample: &[(String, String, V
         answer_diff += usize::from(theirs != *ours);
         let a = lyk.solve_with(&mut sc_lyk, run, 5);
         let b = model.solve_with(&mut sc, run, 5);
-        let same = a.len() == b.len() && a.iter().zip(&b).all(|(x, y)| x.text == y.text && x.cost == y.cost && x.pieces == y.pieces);
+        let same = a.len() == b.len()
+            && a.iter()
+                .zip(&b)
+                .all(|(x, y)| x.text == y.text && x.cost == y.cost && x.pieces == y.pieces);
         readings_diff += usize::from(!same);
     }
     println!(
@@ -195,6 +232,13 @@ fn compare_with_lyk(blob: &[u8], model: &Model<'_>, sample: &[(String, String, V
 }
 
 #[cfg(not(feature = "reference"))]
-fn compare_with_lyk(_: &[u8], _: &Model<'_>, _: &[(String, String, Vec<u32>)], _: &[Option<String>]) {
-    println!("  --compare needs the `reference` feature (LYK_SOLVER_CORE=.../core.rs at build time)");
+fn compare_with_lyk(
+    _: &[u8],
+    _: &Model<'_>,
+    _: &[(String, String, Vec<u32>)],
+    _: &[Option<String>],
+) {
+    println!(
+        "  --compare needs the `reference` feature (LYK_SOLVER_CORE=.../core.rs at build time)"
+    );
 }

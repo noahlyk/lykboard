@@ -65,7 +65,13 @@ pub struct AnswerCache {
 impl AnswerCache {
     #[must_use]
     pub const fn new() -> Self {
-        Self { outline: String::new(), context: String::new(), lane: false, answer: None, full: false }
+        Self {
+            outline: String::new(),
+            context: String::new(),
+            lane: false,
+            answer: None,
+            full: false,
+        }
     }
 
     /// The remembered answer when it is for exactly this run, context and lane.
@@ -73,7 +79,8 @@ impl AnswerCache {
     #[must_use]
     #[allow(clippy::option_option)]
     pub fn get(&self, outline: &str, context: &str, lane: bool) -> Option<Option<String>> {
-        (self.full && self.lane == lane && self.outline == outline && self.context == context).then(|| self.answer.clone())
+        (self.full && self.lane == lane && self.outline == outline && self.context == context)
+            .then(|| self.answer.clone())
     }
 
     pub fn put(&mut self, outline: &str, context: &str, lane: bool, answer: Option<String>) {
@@ -668,7 +675,9 @@ struct Context<'a> {
 
 impl Context<'_> {
     fn id(&self, word: &str) -> Option<u32> {
-        self.table.as_ref()?.get(spelling_hash(word), |id| &self.words[id as usize] == word)
+        self.table
+            .as_ref()?
+            .get(spelling_hash(word), |id| &self.words[id as usize] == word)
     }
 
     /// The pointwise mutual information of `prev` then `word`, in quarter bits: as listed, or for
@@ -681,8 +690,13 @@ impl Context<'_> {
             return 0;
         }
         let row = self.rows[prev as usize] as usize..self.rows[prev as usize + 1] as usize;
-        let unseen = || (self.unseen.cast_signed() - i32::from(self.left[prev as usize]) - i32::from(right)).min(0);
-        self.next[row.clone()].binary_search(&id).map_or_else(|_| unseen(), |at| i32::from(self.pmi[row.start + at]))
+        let unseen = || {
+            (self.unseen.cast_signed() - i32::from(self.left[prev as usize]) - i32::from(right))
+                .min(0)
+        };
+        self.next[row.clone()]
+            .binary_search(&id)
+            .map_or_else(|_| unseen(), |at| i32::from(self.pmi[row.start + at]))
     }
 }
 
@@ -758,7 +772,9 @@ impl core::ops::Index<usize> for Texts<'_> {
     type Output = str;
     #[inline]
     fn index(&self, at: usize) -> &str {
-        let start = at.checked_sub(1).map_or(0, |before| self.ends[before] as usize);
+        let start = at
+            .checked_sub(1)
+            .map_or(0, |before| self.ends[before] as usize);
         &self.pool[start..self.ends[at] as usize]
     }
 }
@@ -775,7 +791,9 @@ impl core::ops::Index<usize> for Lists<'_> {
     type Output = [u32];
     #[inline]
     fn index(&self, at: usize) -> &[u32] {
-        let start = at.checked_sub(1).map_or(0, |before| self.ends[before] as usize);
+        let start = at
+            .checked_sub(1)
+            .map_or(0, |before| self.ends[before] as usize);
         &self.items[start..self.ends[at] as usize]
     }
 }
@@ -811,7 +829,9 @@ impl Table<'_> {
 
 /// An outline's key in the table of known outlines (FNV-1a over its strokes).
 fn outline_hash(strokes: impl Iterator<Item = u32>) -> u64 {
-    strokes.fold(0xcbf2_9ce4_8422_2325, |h, s| (h ^ u64::from(s)).wrapping_mul(0x0100_0000_01b3))
+    strokes.fold(0xcbf2_9ce4_8422_2325, |h, s| {
+        (h ^ u64::from(s)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 /// The table of spellings is searched by the top this many bits of a spelling's hash first.
@@ -840,7 +860,9 @@ pub fn previous_word(context: &str) -> Option<String> {
     }
     let text = context.trim_end();
     let is_word = |c: char| c.is_alphanumeric() || c == '\'' || c == '\u{2019}';
-    let start = text.rfind(|c: char| !is_word(c)).map_or(0, |at| at + text[at..].chars().next().map_or(1, char::len_utf8));
+    let start = text.rfind(|c: char| !is_word(c)).map_or(0, |at| {
+        at + text[at..].chars().next().map_or(1, char::len_utf8)
+    });
     let word = &text[start..];
     if word.is_empty() || (start == 0 && context.len() >= CONTEXT_BYTES) {
         return None;
@@ -866,31 +888,61 @@ fn late_stars(run: &[u32]) -> Vec<u32> {
 /// Where the last lone `+` (the join key alone) is in `run`, after its first stroke: it locks in
 /// what the strokes before it type, and the strokes after it add to that.
 fn last_lock(run: &[u32]) -> Option<usize> {
-    run.iter().skip(1).rposition(|&s| s == JOIN).map(|at| at + 1)
+    run.iter()
+        .skip(1)
+        .rposition(|&s| s == JOIN)
+        .map(|at| at + 1)
 }
 
 /// A spelling's key in the table of real words past the lexicon (FNV-1a, 64 bits): the packer and
 /// the decoder hash alike, natively and in wasm.
 #[must_use]
 pub fn spelling_hash(text: &str) -> u64 {
-    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 impl<'a> Model<'a> {
     /// Whether word id `w` is a morpheme, and if so whether a prefix.
     fn morpheme(&self, w: u32) -> Option<bool> {
-        w.checked_sub(self.first_morpheme).map(|m| self.morpheme_prefix[m as usize])
+        w.checked_sub(self.first_morpheme)
+            .map(|m| self.morpheme_prefix[m as usize])
     }
 
     /// What the piece at `back` (in `arena`) lets follow it.
     #[inline]
     fn after(&self, arena: &[(u32, Piece)], back: u32) -> After {
-        let short = |len: usize| if len < MORPHEME_WORD_LETTERS { After::Short } else { After::Other };
+        let short = |len: usize| {
+            if len < MORPHEME_WORD_LETTERS {
+                After::Short
+            } else {
+                After::Other
+            }
+        };
         match arena.get(back as usize) {
             None => After::Start,
-            Some(&(_, Piece::Morpheme(w))) => if self.morpheme(w) == Some(true) { After::Prefix } else { After::Suffix },
-            Some(&(_, Piece::Suffix(s))) => if self.chord_morpheme.0[s as usize] { After::Suffix } else { After::Chord },
-            Some(&(_, Piece::TwoSuffix(s))) => if self.chord_morpheme.1[s as usize] { After::Suffix } else { After::Chord },
+            Some(&(_, Piece::Morpheme(w))) => {
+                if self.morpheme(w) == Some(true) {
+                    After::Prefix
+                } else {
+                    After::Suffix
+                }
+            }
+            Some(&(_, Piece::Suffix(s))) => {
+                if self.chord_morpheme.0[s as usize] {
+                    After::Suffix
+                } else {
+                    After::Chord
+                }
+            }
+            Some(&(_, Piece::TwoSuffix(s))) => {
+                if self.chord_morpheme.1[s as usize] {
+                    After::Suffix
+                } else {
+                    After::Chord
+                }
+            }
             Some(&(_, Piece::Word(w))) => short(self.words.len_of(w as usize)),
             Some(&(_, Piece::Stem(s) | Piece::Slip(s))) => short(self.stem_text.len_of(s as usize)),
             Some((_, Piece::Locked)) => After::Other,
@@ -911,7 +963,12 @@ impl<'a> Model<'a> {
     /// [`Self::may_follow`], remembering the last piece asked about in `seen`: a beam's positions
     /// mostly come in runs after the same piece.
     #[inline]
-    fn may_follow_seen(&self, arena: &[(u32, Piece)], back: u32, seen: &mut Option<(u32, u8)>) -> u8 {
+    fn may_follow_seen(
+        &self,
+        arena: &[(u32, Piece)],
+        back: u32,
+        seen: &mut Option<(u32, u8)>,
+    ) -> u8 {
         match *seen {
             Some((last, may)) if last == back => may,
             _ => {
@@ -937,19 +994,27 @@ impl<'a> Model<'a> {
     const fn morpheme_cost(&self, after: After, prefix: bool) -> Option<u32> {
         match (prefix, after) {
             (true, After::Start) => Some(0),
-            (true, After::Prefix) | (false, After::Other | After::Suffix) => Some(self.c.morpheme_piece),
+            (true, After::Prefix) | (false, After::Other | After::Suffix) => {
+                Some(self.c.morpheme_piece)
+            }
             _ => None,
         }
     }
 
     /// The word whose text is `text`, if the lexicon has it.
     fn known(&self, text: &str) -> Option<u32> {
-        self.known.get(spelling_hash(text), |id| &self.words[id as usize] == text)
+        self.known
+            .get(spelling_hash(text), |id| &self.words[id as usize] == text)
     }
 
     /// The known outline whose strokes (without the join key) are `strokes`, if there is one.
     fn stem(&self, strokes: &(impl Iterator<Item = u32> + Clone)) -> Option<u32> {
-        self.stems.get(outline_hash(strokes.clone()), |id| self.stem_outlines[id as usize].iter().copied().eq(strokes.clone()))
+        self.stems.get(outline_hash(strokes.clone()), |id| {
+            self.stem_outlines[id as usize]
+                .iter()
+                .copied()
+                .eq(strokes.clone())
+        })
     }
 
     /// A real word past the lexicon's rank, when `text` is one (the table of spellings).
@@ -958,7 +1023,9 @@ impl<'a> Model<'a> {
         let bucket = (hash >> (64 - SPELLING_BUCKET_BITS)) as usize;
         let start = self.spelling_buckets[bucket] as usize;
         let run = &self.spelling_hashes[start..self.spelling_buckets[bucket + 1] as usize];
-        run.binary_search(&hash).ok().map(|at| self.spelling_ranks[start + at])
+        run.binary_search(&hash)
+            .ok()
+            .map(|at| self.spelling_ranks[start + at])
     }
 }
 
@@ -987,13 +1054,16 @@ impl<'a> Model<'a> {
         let confusable = (0..n).map(|_| r.u64()).collect();
         let chords = |r: &mut Reader| -> (Vec<(u32, Vec<u8>)>, Vec<u32>) {
             let n = r.u32() as usize;
-            (0..n).map(|_| ((r.u32(), r.bytes()), u32::from(r.u8()))).unzip()
+            (0..n)
+                .map(|_| ((r.u32(), r.bytes()), u32::from(r.u8())))
+                .unzip()
         };
         let (onset, onset_cost) = chords(r);
         let (coda, coda_cost) = chords(r);
         let n = r.u32() as usize;
-        let (vowel_right, vowel_readings): (Vec<VowelReading>, Vec<VowelReading>) =
-            (0..n).map(|_| (r.u32(), r.u8(), r.u8())).partition(|v| v.0 & (RIGHT | STAR) != 0);
+        let (vowel_right, vowel_readings): (Vec<VowelReading>, Vec<VowelReading>) = (0..n)
+            .map(|_| (r.u32(), r.u8(), r.u8()))
+            .partition(|v| v.0 & (RIGHT | STAR) != 0);
         let mut heard = [0u64; 16];
         let mut spelled_any = [0u64; 16];
         let mut spelled = vec![Vec::new(); 16 * 64];
@@ -1009,9 +1079,12 @@ impl<'a> Model<'a> {
         let n = r.u32() as usize;
         let vowel_coda = (0..n).map(|_| (r.u32(), r.u8(), r.u8(), r.u8())).collect();
         let n = r.u32() as usize;
-        let suffixes: Vec<(u32, String, bool)> = (0..n).map(|_| (r.u32(), r.str(), r.u8() != 0)).collect();
+        let suffixes: Vec<(u32, String, bool)> =
+            (0..n).map(|_| (r.u32(), r.str(), r.u8() != 0)).collect();
         let n = r.u32() as usize;
-        let two_suffixes: Vec<(u32, u32, String, bool)> = (0..n).map(|_| (r.u32(), r.u32(), r.str(), r.u8() != 0)).collect();
+        let two_suffixes: Vec<(u32, u32, String, bool)> = (0..n)
+            .map(|_| (r.u32(), r.u32(), r.str(), r.u8() != 0))
+            .collect();
         let n = r.u32() as usize;
         let spelling = (0..n).map(|_| (r.u32(), r.str())).collect();
         let n = r.u32() as usize;
@@ -1019,7 +1092,18 @@ impl<'a> Model<'a> {
             .map(|_| {
                 let keys = r.u32();
                 let ways = (0..r.u8())
-                    .map(|_| (0..r.u8()).map(|_| (r.u8(), r.u8())).map(|(sound, vowel)| if vowel != 0 { Tok::S(sound, 0) } else { Tok::C(sound) }).collect())
+                    .map(|_| {
+                        (0..r.u8())
+                            .map(|_| (r.u8(), r.u8()))
+                            .map(|(sound, vowel)| {
+                                if vowel != 0 {
+                                    Tok::S(sound, 0)
+                                } else {
+                                    Tok::C(sound)
+                                }
+                            })
+                            .collect()
+                    })
                     .collect();
                 (keys, ways)
             })
@@ -1066,7 +1150,13 @@ impl<'a> Model<'a> {
     /// Every way to cover `bits` exactly with chords from `table`, each as the chords used in key
     /// order (a chord's place is its lowest key that is not the star).
     fn covers(bits: u32, table: &[(u32, Vec<u8>)], cap: usize) -> Vec<Vec<usize>> {
-        fn go(bits: u32, table: &[(u32, Vec<u8>)], cur: &mut Vec<usize>, out: &mut Vec<Vec<usize>>, cap: usize) {
+        fn go(
+            bits: u32,
+            table: &[(u32, Vec<u8>)],
+            cur: &mut Vec<usize>,
+            out: &mut Vec<Vec<usize>>,
+            cap: usize,
+        ) {
             if out.len() >= cap {
                 return;
             }
@@ -1105,12 +1195,21 @@ impl<'a> Model<'a> {
 
     /// [`Self::right_readings`], and with `groups` each reading's key groups beside it (the vowel
     /// keys and each chord of two keys or more, the star left out): only when tracing.
-    fn right_readings_grouped(&self, vowel_bits: u32, right_all: u32, mut groups: Option<&mut Vec<Vec<u32>>>) -> Vec<(Vec<Tok>, u32)> {
+    fn right_readings_grouped(
+        &self,
+        vowel_bits: u32,
+        right_all: u32,
+        mut groups: Option<&mut Vec<Vec<u32>>>,
+    ) -> Vec<(Vec<Tok>, u32)> {
         let mut out = Vec::new();
         let star = right_all & STAR != 0;
         let mut group = |chords: &mut dyn Iterator<Item = u32>| {
             if let Some(groups) = groups.as_deref_mut() {
-                let mut found: Vec<u32> = core::iter::once(vowel_bits).chain(chords).map(|k| k & !STAR).filter(|k| k.count_ones() >= 2).collect();
+                let mut found: Vec<u32> = core::iter::once(vowel_bits)
+                    .chain(chords)
+                    .map(|k| k & !STAR)
+                    .filter(|k| k.count_ones() >= 2)
+                    .collect();
                 found.dedup();
                 groups.push(found);
             }
@@ -1122,11 +1221,16 @@ impl<'a> Model<'a> {
             // A vowel and the consonant after it on the keys together (`AR`, `OPBG`)
             for &(combo, v, letters, c) in &self.vowel_coda {
                 let combo_right = combo & (RIGHT | STAR);
-                if combo & VOWELS == vowel_bits && vowel_bits != 0 && right & combo_right == combo_right {
+                if combo & VOWELS == vowel_bits
+                    && vowel_bits != 0
+                    && right & combo_right == combo_right
+                {
                     for cover in Self::covers(right & !combo_right, &self.coda, COVERS) {
                         let cost: u32 = cover.iter().map(|&i| self.coda_cost[i]).sum();
-                        let mut placed: Vec<(u32, Vec<u8>)> =
-                            cover.iter().map(|&i| (place(self.coda[i].0), self.coda[i].1.clone())).collect();
+                        let mut placed: Vec<(u32, Vec<u8>)> = cover
+                            .iter()
+                            .map(|&i| (place(self.coda[i].0), self.coda[i].1.clone()))
+                            .collect();
                         placed.push((place(combo_right), vec![c]));
                         placed.sort_by_key(|p| p.0);
                         let coda: Vec<u8> = placed.into_iter().flat_map(|p| p.1).collect();
@@ -1144,7 +1248,11 @@ impl<'a> Model<'a> {
                     for cover in Self::covers(right & !combo_right, &self.coda, COVERS) {
                         let cost: u32 = cover.iter().map(|&i| self.coda_cost[i]).sum();
                         let mut toks = vec![Tok::S(v, letters)];
-                        toks.extend(cover.iter().flat_map(|&i| self.coda[i].1.iter().map(|&s| Tok::C(s))));
+                        toks.extend(
+                            cover
+                                .iter()
+                                .flat_map(|&i| self.coda[i].1.iter().map(|&s| Tok::C(s))),
+                        );
                         out.push((toks, extra + cost));
                         group(&mut cover.iter().map(|&i| self.coda[i].0).chain([combo_right]));
                     }
@@ -1155,7 +1263,10 @@ impl<'a> Model<'a> {
             }
             for cover in Self::covers(right, &self.coda, COVERS) {
                 let cost: u32 = cover.iter().map(|&i| self.coda_cost[i]).sum();
-                let coda: Vec<u8> = cover.iter().flat_map(|&i| self.coda[i].1.iter().copied()).collect();
+                let coda: Vec<u8> = cover
+                    .iter()
+                    .flat_map(|&i| self.coda[i].1.iter().copied())
+                    .collect();
                 let mut toks = Vec::new();
                 if vowel_bits != 0 {
                     toks.push(Tok::V(vowel_bits));
@@ -1186,7 +1297,15 @@ impl<'a> Model<'a> {
         let cover_of = |left: u32| -> Vec<(Vec<Tok>, Vec<u32>)> {
             Self::covers(left, &self.onset, COVERS)
                 .into_iter()
-                .map(|cover| (cover.iter().flat_map(|&i| self.onset[i].1.iter().map(|&s| Tok::C(s))).collect(), cover.iter().map(|&i| self.onset[i].0).collect()))
+                .map(|cover| {
+                    (
+                        cover
+                            .iter()
+                            .flat_map(|&i| self.onset[i].1.iter().map(|&s| Tok::C(s)))
+                            .collect(),
+                        cover.iter().map(|&i| self.onset[i].0).collect(),
+                    )
+                })
                 .collect()
         };
         onsets.extend(cover_of(left));
@@ -1197,24 +1316,40 @@ impl<'a> Model<'a> {
                         for way in ways {
                             let mut t = way.clone();
                             t.extend_from_slice(&rest);
-                            onsets.push((t, core::iter::once(*keys).chain(chords.iter().copied()).collect()));
+                            onsets.push((
+                                t,
+                                core::iter::once(*keys)
+                                    .chain(chords.iter().copied())
+                                    .collect(),
+                            ));
                         }
                     }
                 }
             }
         }
         let mut rights = Vec::new();
-        let right_toks = self.right_readings_grouped(bits & VOWELS, bits & (RIGHT | STAR), Some(&mut rights));
+        let right_toks =
+            self.right_readings_grouped(bits & VOWELS, bits & (RIGHT | STAR), Some(&mut rights));
         // The consonants of a left-hand stroke after the first are in any order, the coda's too
         let loose = !first && bits & VOWELS == 0 && bits & (RIGHT | STAR) == 0;
         for (onset, chords) in &onsets {
             let n = onset.len();
-            if n > toks.len() || (if loose { sorted(&toks[..n]) != sorted(onset) } else { toks[..n] != onset[..] }) {
+            if n > toks.len()
+                || (if loose {
+                    sorted(&toks[..n]) != sorted(onset)
+                } else {
+                    toks[..n] != onset[..]
+                })
+            {
                 continue;
             }
             for ((right, _), right_groups) in right_toks.iter().zip(&rights) {
                 if sorted(&toks[n..]) == sorted(right) {
-                    let mut out: Vec<u32> = chords.iter().map(|k| k & !STAR).filter(|k| k.count_ones() >= 2).collect();
+                    let mut out: Vec<u32> = chords
+                        .iter()
+                        .map(|k| k & !STAR)
+                        .filter(|k| k.count_ones() >= 2)
+                        .collect();
                     out.extend(right_groups.iter().copied());
                     return Some(out);
                 }
@@ -1239,7 +1374,13 @@ impl<'a> Model<'a> {
                 .into_iter()
                 .map(|cover| {
                     let cost = cover.iter().map(|&i| self.onset_cost[i]).sum();
-                    (cover.iter().flat_map(|&i| self.onset[i].1.iter().map(|&s| Tok::C(s))).collect(), cost)
+                    (
+                        cover
+                            .iter()
+                            .flat_map(|&i| self.onset[i].1.iter().map(|&s| Tok::C(s)))
+                            .collect(),
+                        cost,
+                    )
                 })
                 .collect()
         };
@@ -1263,7 +1404,12 @@ impl<'a> Model<'a> {
         // left bank can strike in steno order only (`STKPWHR`, Z then L, for *curls*' L Z): any
         // order, free, since the keys' order says nothing there
         if !first && vowel_bits == 0 && right_all == 0 {
-            onsets = onsets.iter().flat_map(|(toks, cost)| self.orders(toks).into_iter().map(move |(t, _)| (t, *cost))).collect();
+            onsets = onsets
+                .iter()
+                .flat_map(|(toks, cost)| {
+                    self.orders(toks).into_iter().map(move |(t, _)| (t, *cost))
+                })
+                .collect();
         }
         let plain_onsets = if first { plain_onsets } else { onsets.len() };
         let rights = self.right_readings(vowel_bits, right_all);
@@ -1273,13 +1419,20 @@ impl<'a> Model<'a> {
             for (right, cost) in &rights {
                 // The consonants after the vowel in every order, a swap costing what the rules
                 // say it does: the keys are in steno order, the sounds need not be
-                let at = right.iter().position(|t| !matches!(t, Tok::C(_))).map_or(0, |p| p + 1);
+                let at = right
+                    .iter()
+                    .position(|t| !matches!(t, Tok::C(_)))
+                    .map_or(0, |p| p + 1);
                 for (coda, order_cost) in self.orders(&right[at..]) {
                     let mut toks: Vec<Tok> = onset.clone();
                     toks.extend_from_slice(&right[..at]);
                     toks.extend(coda);
                     if !toks.is_empty() {
-                        let into = if i < plain_onsets { &mut out } else { &mut with_prefix };
+                        let into = if i < plain_onsets {
+                            &mut out
+                        } else {
+                            &mut with_prefix
+                        };
                         into.push((toks, cost + order_cost + onset_cost));
                     }
                 }
@@ -1295,7 +1448,8 @@ impl<'a> Model<'a> {
         order(&mut with_prefix);
         // The prefix chord's best readings are kept past the cap on readings: a stroke with dozens
         // of free readings (`STKPAOER`) would otherwise cut *dis-* altogether
-        let kept: Vec<(Vec<Tok>, u32)> = with_prefix.iter().take(PREFIX_READINGS).cloned().collect();
+        let kept: Vec<(Vec<Tok>, u32)> =
+            with_prefix.iter().take(PREFIX_READINGS).cloned().collect();
         out.extend(with_prefix);
         order(&mut out);
         (out, kept)
@@ -1309,14 +1463,22 @@ impl<'a> Model<'a> {
             return out;
         }
         let n = coda.len();
-        let perms: &[&[usize]] = if n == 2 { &[&[1, 0]] } else { &[&[0, 2, 1], &[1, 0, 2], &[1, 2, 0], &[2, 0, 1], &[2, 1, 0]] };
+        let perms: &[&[usize]] = if n == 2 {
+            &[&[1, 0]]
+        } else {
+            &[&[0, 2, 1], &[1, 0, 2], &[1, 2, 0], &[2, 0, 1], &[2, 1, 0]]
+        };
         for p in perms {
             let mut cost = 0;
             for i in 0..n {
                 for j in i + 1..n {
                     if p[i] > p[j] {
                         let loose = |t: Tok| matches!(t, Tok::C(s) if self.loose & (1 << s) != 0);
-                        cost += if loose(coda[p[i]]) || loose(coda[p[j]]) { self.c.order_loose } else { self.c.order };
+                        cost += if loose(coda[p[i]]) || loose(coda[p[j]]) {
+                            self.c.order_loose
+                        } else {
+                            self.c.order
+                        };
                     }
                 }
             }
@@ -1332,7 +1494,8 @@ impl<'a> Model<'a> {
             Tok::C(s) => {
                 let mask = self.masks[e.class as usize];
                 if e.vowel() {
-                    (s == self.r_sound && mask & (1 << self.er_sound) != 0).then_some(self.c.r_for_er)
+                    (s == self.r_sound && mask & (1 << self.er_sound) != 0)
+                        .then_some(self.c.r_for_er)
                 } else if mask & (1 << s) != 0 {
                     Some(0)
                 } else if mask & self.confusable[s as usize] != 0 {
@@ -1370,7 +1533,11 @@ impl<'a> Model<'a> {
             self.c.swap_vowel
         } else if letters == 0 {
             0
-        } else if if letters.is_power_of_two() { letters == e.letters } else { letters & !e.letters == 0 } {
+        } else if if letters.is_power_of_two() {
+            letters == e.letters
+        } else {
+            letters & !e.letters == 0
+        } {
             // A single vowel letter only reads a vowel the word spells with that letter alone, as
             // the generator's own letter reading does (`said`'s `ai` is not an `i`)
             self.c.spelled_vowel
@@ -1384,7 +1551,10 @@ impl<'a> Model<'a> {
     /// A node's children, each with its id.
     #[inline]
     fn children(&self, node: u32) -> impl Iterator<Item = (u32, &Node)> {
-        let (first, end) = (self.nodes[node as usize].first, self.nodes[node as usize + 1].first);
+        let (first, end) = (
+            self.nodes[node as usize].first,
+            self.nodes[node as usize + 1].first,
+        );
         (first..end).zip(&self.nodes[first as usize..end as usize])
     }
 
@@ -1393,7 +1563,13 @@ impl<'a> Model<'a> {
     /// [`MAX_DELETES`] in a row (when `skips`),
     /// and only the [`BEAM`] best within [`REL`] of the leader. No sorting: a stamp per trie node
     /// says whether it is in the beam being built.
-    fn settle(&self, sc: &mut Scratch, arena: &[(u32, Piece)], cands: &[St], skips: bool) -> Vec<St> {
+    fn settle(
+        &self,
+        sc: &mut Scratch,
+        arena: &[(u32, Piece)],
+        cands: &[St],
+        skips: bool,
+    ) -> Vec<St> {
         sc.begin_beam();
         for c in cands {
             sc.candidate(*c);
@@ -1444,7 +1620,11 @@ impl<'a> Model<'a> {
                         }
                         let cost = s.cost + e.drop() + e.lookahead - here;
                         if cost <= limit {
-                            let skipped = St { node: child, cost, ..*s };
+                            let skipped = St {
+                                node: child,
+                                cost,
+                                ..*s
+                            };
                             if !matches!(sc.offer_new(skipped), Offer::Worse) {
                                 next.push(skipped);
                             }
@@ -1457,7 +1637,12 @@ impl<'a> Model<'a> {
                 core::mem::swap(&mut frontier, &mut next);
             }
         }
-        let mut out: Vec<St> = sc.beam.iter().filter(|s| s.cost <= limit).copied().collect();
+        let mut out: Vec<St> = sc
+            .beam
+            .iter()
+            .filter(|s| s.cost <= limit)
+            .copied()
+            .collect();
         if out.len() > self.beam {
             out.select_nth_unstable_by_key(self.beam - 1, |s| s.cost);
             out.truncate(self.beam);
@@ -1481,7 +1666,10 @@ impl<'a> Model<'a> {
             // A sound the word does not have; never before any word has started, or a stroke
             // could be skipped outright
             if s.node != 0 {
-                sc.candidate(St { cost: s.cost + self.c.insert, ..*s });
+                sc.candidate(St {
+                    cost: s.cost + self.c.insert,
+                    ..*s
+                });
             }
             let here = self.nodes[s.node as usize].lookahead;
             let may = self.may_follow_seen(arena, s.back, &mut seen);
@@ -1491,7 +1679,13 @@ impl<'a> Model<'a> {
                 }
                 if let Some(c) = self.match_cost(tok, e) {
                     let cost = s.cost + c + e.lookahead - here;
-                    sc.candidate(St { node: child, cost, back: s.back, used: true, trail: s.trail });
+                    sc.candidate(St {
+                        node: child,
+                        cost,
+                        back: s.back,
+                        used: true,
+                        trail: s.trail,
+                    });
                 }
             }
         }
@@ -1501,7 +1695,16 @@ impl<'a> Model<'a> {
     /// Push `states` through every reading of a stroke at once: readings that share a first few
     /// tokens share the work of matching them.
     #[allow(clippy::too_many_arguments)]
-    fn walk(&self, sc: &mut Scratch, arena: &[(u32, Piece)], alts: &[(Vec<Tok>, u32)], base: usize, depth: usize, states: &[St], out: &mut Vec<St>) {
+    fn walk(
+        &self,
+        sc: &mut Scratch,
+        arena: &[(u32, Piece)],
+        alts: &[(Vec<Tok>, u32)],
+        base: usize,
+        depth: usize,
+        states: &[St],
+        out: &mut Vec<St>,
+    ) {
         let mut i = 0;
         while i < alts.len() {
             if alts[i].0.len() == depth {
@@ -1509,10 +1712,17 @@ impl<'a> Model<'a> {
                 if sc.trace {
                     for s in states {
                         sc.trail.push((s.trail, sc.stroke_at, (base + i) as u32));
-                        out.push(St { cost: s.cost + cost, trail: (sc.trail.len() - 1) as u32, ..*s });
+                        out.push(St {
+                            cost: s.cost + cost,
+                            trail: (sc.trail.len() - 1) as u32,
+                            ..*s
+                        });
                     }
                 } else {
-                    out.extend(states.iter().map(|s| St { cost: s.cost + cost, ..*s }));
+                    out.extend(states.iter().map(|s| St {
+                        cost: s.cost + cost,
+                        ..*s
+                    }));
                 }
                 i += 1;
                 continue;
@@ -1527,12 +1737,17 @@ impl<'a> Model<'a> {
                 for (k, alt) in alts[i..j].iter().enumerate() {
                     for s in states {
                         let trail = if sc.trace {
-                            sc.trail.push((s.trail, sc.stroke_at, (base + i + k) as u32));
+                            sc.trail
+                                .push((s.trail, sc.stroke_at, (base + i + k) as u32));
                             (sc.trail.len() - 1) as u32
                         } else {
                             s.trail
                         };
-                        sc.folded.push(St { cost: s.cost + alt.1, trail, ..*s });
+                        sc.folded.push(St {
+                            cost: s.cost + alt.1,
+                            trail,
+                            ..*s
+                        });
                     }
                 }
                 i = j;
@@ -1552,15 +1767,26 @@ impl<'a> Model<'a> {
             let ends = self.end_start[n] as usize..self.end_start[n + 1] as usize;
             let after = self.after(arena, s.back);
             // The commonest words that end here, and every morpheme (they sort after the words)
-            let words = ends.clone().filter(|&e| self.ends_word[e] < self.first_morpheme).take(EMIT_PER_NODE);
+            let words = ends
+                .clone()
+                .filter(|&e| self.ends_word[e] < self.first_morpheme)
+                .take(EMIT_PER_NODE);
             for e in words.chain(ends.filter(|&e| self.ends_word[e] >= self.first_morpheme)) {
                 let (word, extra) = (self.ends_word[e], self.ends_extra[e]);
-                let piece = self.morpheme(word).map_or_else(|| self.join_cost(after, &self.words[word as usize]), |prefix| self.morpheme_cost(after, prefix));
+                let piece = self.morpheme(word).map_or_else(
+                    || self.join_cost(after, &self.words[word as usize]),
+                    |prefix| self.morpheme_cost(after, prefix),
+                );
                 let Some(piece) = piece else { continue };
-                arena.push((s.back, self.morpheme(word).map_or(Piece::Word(word), |_| Piece::Morpheme(word))));
+                arena.push((
+                    s.back,
+                    self.morpheme(word)
+                        .map_or(Piece::Word(word), |_| Piece::Morpheme(word)),
+                ));
                 out.push(St {
                     node: 0,
-                    cost: s.cost + piece + self.word_cost[word as usize] + u32::from(extra) - self.nodes[s.node as usize].lookahead,
+                    cost: s.cost + piece + self.word_cost[word as usize] + u32::from(extra)
+                        - self.nodes[s.node as usize].lookahead,
                     back: (arena.len() - 1) as u32,
                     used: true,
                     trail: s.trail,
@@ -1584,9 +1810,18 @@ impl<'a> Model<'a> {
     /// [`CONTEXT_WEIGHT_TENTHS`]). An empty context changes nothing. With `lane` set the run is a
     /// name, read by the names model alone and capitalized ([`in_name_lane`]); the run holds the
     /// name's strokes only, not the `#` before it.
-    pub fn solve_in(&self, sc: &mut Scratch, run: &[u32], keep: usize, context: &str, lane: bool) -> Vec<Reading> {
+    pub fn solve_in(
+        &self,
+        sc: &mut Scratch,
+        run: &[u32],
+        keep: usize,
+        context: &str,
+        lane: bool,
+    ) -> Vec<Reading> {
         if lane {
-            let Some(names) = self.names.as_deref() else { return Vec::new() };
+            let Some(names) = self.names.as_deref() else {
+                return Vec::new();
+            };
             let mut readings = names.solve_in(sc.names_scratch(), run, keep, context, false);
             for r in &mut readings {
                 r.text = self.name_text(&r.text);
@@ -1595,12 +1830,29 @@ impl<'a> Model<'a> {
         }
         let prev = self.context_word(context);
         let run = late_stars(run);
-        let Some(at) = last_lock(&run) else { return self.solve_locked(sc, &run, keep, None, prev) };
-        let Some(locked) = self.answer_run(sc, &run[..at], prev) else { return Vec::new() };
+        let Some(at) = last_lock(&run) else {
+            return self.solve_locked(sc, &run, keep, None, prev);
+        };
+        let Some(locked) = self.answer_run(sc, &run[..at], prev) else {
+            return Vec::new();
+        };
         let tail = &run[at + 1..];
         if tail.is_empty() {
             let pieces = vec![locked.clone()];
-            return vec![Reading { text: locked, cost: 0, pieces, rarity: 0, composed: false, exact: false, joins: 0, morphemic: false, built: false, open: false, context: 0, trail: NO_BACK }];
+            return vec![Reading {
+                text: locked,
+                cost: 0,
+                pieces,
+                rarity: 0,
+                composed: false,
+                exact: false,
+                joins: 0,
+                morphemic: false,
+                built: false,
+                open: false,
+                context: 0,
+                trail: NO_BACK,
+            }];
         }
         self.solve_locked(sc, tail, keep, Some(&locked), prev)
     }
@@ -1609,12 +1861,17 @@ impl<'a> Model<'a> {
     /// capital first letter.
     fn name_text(&self, text: &str) -> String {
         let lower = text.to_lowercase();
-        if let Ok(at) = self.shown.binary_search_by(|(key, _)| key.as_str().cmp(lower.as_str())) {
+        if let Ok(at) = self
+            .shown
+            .binary_search_by(|(key, _)| key.as_str().cmp(lower.as_str()))
+        {
             return self.shown[at].1.clone();
         }
         let mut letters = text.chars();
         // (board: `map_or_else(String::new, ..)` for `map_or_default`, which needs Rust 1.98; the workspace is 1.90)
-        letters.next().map_or_else(String::new, |c| c.to_uppercase().chain(letters).collect())
+        letters
+            .next()
+            .map_or_else(String::new, |c| c.to_uppercase().chain(letters).collect())
     }
 
     /// The id in the bigram table of the word `context` ends on ([`previous_word`]), when it is
@@ -1633,7 +1890,9 @@ impl<'a> Model<'a> {
         let Some(prev) = prev else { return 0 };
         let first = text.split(' ').next().unwrap_or(text);
         let first = first.split(['\'', '\u{2019}']).next().unwrap_or(first);
-        let first = first.trim_end_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+        let first = first
+            .trim_end_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase();
         // Quarter bits times tenths of a point a bit: fortieths of a point, rounded to tenths
         let scaled = self.context.pmi(prev, &first) * self.c.context_weight.cast_signed();
         let tenths = (scaled + scaled.signum() * 2) / 4;
@@ -1643,7 +1902,14 @@ impl<'a> Model<'a> {
 
     /// [`Self::solve_with`] for a run with no lock or late star in it, after `locked` (the text a
     /// lone `+` kept), if any.
-    fn solve_locked(&self, sc: &mut Scratch, run: &[u32], keep: usize, locked: Option<&str>, prev: Option<u32>) -> Vec<Reading> {
+    fn solve_locked(
+        &self,
+        sc: &mut Scratch,
+        run: &[u32],
+        keep: usize,
+        locked: Option<&str>,
+        prev: Option<u32>,
+    ) -> Vec<Reading> {
         let k = run.len().min(MAX_RUN);
         let run = &run[..k];
         if k == 0 {
@@ -1657,7 +1923,10 @@ impl<'a> Model<'a> {
         }
         let arena = &sc.runs[0].arena;
         let states = sc.runs[0].before[k].clone();
-        let ends: Vec<St> = states.into_iter().filter(|s| s.node == 0 && s.back != NO_BACK).collect();
+        let ends: Vec<St> = states
+            .into_iter()
+            .filter(|s| s.node == 0 && s.back != NO_BACK)
+            .collect();
         let mut out: Vec<Reading> = Vec::new();
         for s in ends {
             let mut reading = self.reading(arena, s, locked);
@@ -1670,20 +1939,31 @@ impl<'a> Model<'a> {
             // *parts*, no commoner than the word *parts* itself
             if reading.pieces.len() > 1 && !reading.exact {
                 match self.known(&reading.text.to_lowercase()) {
-                    Some(word) => reading.cost = reading.cost.saturating_sub(reading.rarity) + self.word_cost[word as usize].max(reading.rarity),
+                    Some(word) => {
+                        reading.cost = reading.cost.saturating_sub(reading.rarity)
+                            + self.word_cost[word as usize].max(reading.rarity)
+                    }
                     // Words joined that spell a real word the lexicon lacks: that word, its joins
                     // cheap. Only words joined to words (*look* + *up*): a stem and suffix chords
                     // must spell a lexicon word, since the list's long tail holds misspellings
                     // (*regreting*)
-                    None => match self.spelled_rank(&reading.text.to_lowercase()).filter(|_| reading.joins > 0) {
+                    None => match self
+                        .spelled_rank(&reading.text.to_lowercase())
+                        .filter(|_| reading.joins > 0)
+                    {
                         Some(rank) => {
-                            let refund = reading.joins * self.c.piece.saturating_sub(self.c.compound_piece);
-                            reading.cost = (reading.cost.saturating_sub(reading.rarity) + rank_cost(rank, self.c.rank_weight).max(reading.rarity)).saturating_sub(refund);
+                            let refund =
+                                reading.joins * self.c.piece.saturating_sub(self.c.compound_piece);
+                            reading.cost = (reading.cost.saturating_sub(reading.rarity)
+                                + rank_cost(rank, self.c.rank_weight).max(reading.rarity))
+                            .saturating_sub(refund);
                         }
                         // Prefixes, one word, suffixes: a word built as English builds them
                         None if reading.built => reading.cost += self.c.built,
                         // Built, but on a stem and chords that spell no word: both
-                        None if reading.morphemic && reading.joins == 0 => reading.cost += self.c.built + self.c.nonword,
+                        None if reading.morphemic && reading.joins == 0 => {
+                            reading.cost += self.c.built + self.c.nonword
+                        }
                         None => reading.cost += self.c.nonword,
                     },
                 }
@@ -1709,7 +1989,12 @@ impl<'a> Model<'a> {
         // Stable: readings equal in all of that stay in the order they were found, a fixed order
         out.sort_by_key(|r| {
             let id = self.known(&r.text.to_lowercase());
-            (!r.exact, !(r.composed && id.is_some()), 10 * i64::from(r.cost) - i64::from(r.context), id.unwrap_or(u32::MAX))
+            (
+                !r.exact,
+                !(r.composed && id.is_some()),
+                10 * i64::from(r.cost) - i64::from(r.context),
+                id.unwrap_or(u32::MAX),
+            )
         });
         out.truncate(keep);
         out
@@ -1719,9 +2004,18 @@ impl<'a> Model<'a> {
     /// as the two agree: keymux asks again on every stroke, so most calls read one stroke. After
     /// it, `sc.progress.before[run.len()]` is the beam at the run's end.
     fn advance(&self, sc: &mut Scratch, run: &[u32], locked: Option<&str>) {
-        let shared = |p: &Progress| if p.locked.as_deref() == locked { p.run.iter().zip(run).take_while(|(a, b)| a == b).count() } else { 0 };
+        let shared = |p: &Progress| {
+            if p.locked.as_deref() == locked {
+                p.run.iter().zip(run).take_while(|(a, b)| a == b).count()
+            } else {
+                0
+            }
+        };
         // The kept run that goes furthest along this one, the most recent of those that tie
-        let best = (0..sc.runs.len()).rev().max_by_key(|&at| shared(&sc.runs[at])).filter(|&at| shared(&sc.runs[at]) > 0);
+        let best = (0..sc.runs.len())
+            .rev()
+            .max_by_key(|&at| shared(&sc.runs[at]))
+            .filter(|&at| shared(&sc.runs[at]) > 0);
         // Taken when this run goes on from all of it; copied when it parts from it partway, so the
         // run kept is still there to go back to
         let mut p = match best {
@@ -1733,11 +2027,21 @@ impl<'a> Model<'a> {
         // The last stroke both share is read again only when it may start a hard two-stroke
         // suffix: that depends on the stroke after it, which has changed
         let from = match same.checked_sub(1) {
-            Some(last) if self.two_suffixes.iter().any(|&(a, _, _, hard)| hard && a == run[last]) => last,
+            Some(last)
+                if self
+                    .two_suffixes
+                    .iter()
+                    .any(|&(a, _, _, hard)| hard && a == run[last]) =>
+            {
+                last
+            }
             _ => same,
         };
         if from == 0 || p.before.is_empty() {
-            p = Progress { locked: locked.map(str::to_owned), ..Progress::default() };
+            p = Progress {
+                locked: locked.map(str::to_owned),
+                ..Progress::default()
+            };
             // A locked text is the run's first piece already: what follows goes on from it
             let back = if locked.is_some() {
                 p.arena.push((NO_BACK, Piece::Locked));
@@ -1745,7 +2049,18 @@ impl<'a> Model<'a> {
             } else {
                 NO_BACK
             };
-            p.before.push(self.settle(sc, &p.arena, &[St { node: 0, cost: 0, back, used: true, trail: NO_BACK }], true));
+            p.before.push(self.settle(
+                sc,
+                &p.arena,
+                &[St {
+                    node: 0,
+                    cost: 0,
+                    back,
+                    used: true,
+                    trail: NO_BACK,
+                }],
+                true,
+            ));
             p.arena_at.push(p.arena.len());
             p.hard_until_at.push(0);
         } else {
@@ -1786,7 +2101,11 @@ impl<'a> Model<'a> {
             // `+*R` (*er*) and a stroke after it
             if self.hard_pair_at(run, i) {
                 hard_until = i + 2;
-            } else if self.suffixes.iter().any(|&(s, _, hard)| hard && s == run[i]) {
+            } else if self
+                .suffixes
+                .iter()
+                .any(|&(s, _, hard)| hard && s == run[i])
+            {
                 hard_until = i + 1;
             }
         }
@@ -1801,7 +2120,13 @@ impl<'a> Model<'a> {
         let next = if Self::is_marker(run, i) {
             // A stroke of the star alone is the star ladder's marker (`+*`): it only tells a word
             // from one that sounds the same, so it is used, at a marker's cost, and reads as nothing
-            let mut next: Vec<St> = states.iter().map(|s| St { cost: s.cost + self.c.marker, ..*s }).collect();
+            let mut next: Vec<St> = states
+                .iter()
+                .map(|s| St {
+                    cost: s.cost + self.c.marker,
+                    ..*s
+                })
+                .collect();
             next.append(&mut arrived);
             next
         } else {
@@ -1866,13 +2191,25 @@ impl<'a> Model<'a> {
         };
         let plural = |toks: &[Tok]| match name(toks.last()) {
             "S" => true,
-            "Z" => !matches!(name(toks.get(toks.len().wrapping_sub(2))), "P" | "T" | "K" | "F" | "TH" | "S" | "SH" | "CH"),
+            "Z" => !matches!(
+                name(toks.get(toks.len().wrapping_sub(2))),
+                "P" | "T" | "K" | "F" | "TH" | "S" | "SH" | "CH"
+            ),
             _ => false,
         };
         let folds: Vec<StrokeReading> = alts
             .iter()
             .filter(|(toks, _)| toks.len() >= 2 && plural(toks))
-            .map(|(toks, cost)| (toks[..toks.len() - 1].iter().copied().chain([FOLD]).collect(), *cost))
+            .map(|(toks, cost)| {
+                (
+                    toks[..toks.len() - 1]
+                        .iter()
+                        .copied()
+                        .chain([FOLD])
+                        .collect(),
+                    *cost,
+                )
+            })
             .collect();
         for fold in folds {
             if !alts.contains(&fold) {
@@ -1884,8 +2221,20 @@ impl<'a> Model<'a> {
     /// The words that end where a stroke's folded plural starts, each with *-s* on (a suffix chord's
     /// piece, as `+-S` struck on its own is): a lexicon word's, never a morpheme's (a suffix
     /// morpheme has its plural its own).
-    fn fold_plurals(&self, sc: &mut Scratch, arena: &mut Vec<(u32, Piece)>, folded: &mut Vec<St>, next: &mut Vec<St>) {
-        let Some(plural) = self.suffixes.iter().position(|(_, text, hard)| text == "s" && !hard) else { return };
+    fn fold_plurals(
+        &self,
+        sc: &mut Scratch,
+        arena: &mut Vec<(u32, Piece)>,
+        folded: &mut Vec<St>,
+        next: &mut Vec<St>,
+    ) {
+        let Some(plural) = self
+            .suffixes
+            .iter()
+            .position(|(_, text, hard)| text == "s" && !hard)
+        else {
+            return;
+        };
         if self.c.must_use > 0 {
             folded.retain(|s| s.used);
         }
@@ -1895,7 +2244,13 @@ impl<'a> Model<'a> {
         for e in ends {
             if matches!(self.after(arena, e.back), After::Short | After::Other) {
                 arena.push((e.back, Piece::Suffix(plural as u32)));
-                next.push(St { node: 0, cost: e.cost + self.c.fold_plural, back: (arena.len() - 1) as u32, used: true, trail: e.trail });
+                next.push(St {
+                    node: 0,
+                    cost: e.cost + self.c.fold_plural,
+                    back: (arena.len() - 1) as u32,
+                    used: true,
+                    trail: e.trail,
+                });
             }
         }
     }
@@ -1907,7 +2262,11 @@ impl<'a> Model<'a> {
 
     /// Whether strokes `i` and `i + 1` of `run` are a hard two-stroke suffix chord (`+*R/+AOE`).
     fn hard_pair_at(&self, run: &[u32], i: usize) -> bool {
-        run.get(i + 1).is_some_and(|&next| self.two_suffixes.iter().any(|&(a, b, _, hard)| hard && a == run[i] && b == next))
+        run.get(i + 1).is_some_and(|&next| {
+            self.two_suffixes
+                .iter()
+                .any(|&(a, b, _, hard)| hard && a == run[i] && b == next)
+        })
     }
 
     /// The exact pieces that end with stroke `j`: a suffix chord, a two-stroke suffix, a known
@@ -1915,7 +2274,8 @@ impl<'a> Model<'a> {
     /// a piece had just finished, never on a marker, and a known outline never on a hard suffix's
     /// stroke.
     fn pieces_ending(&self, run: &[u32], j: usize, p: &mut Progress, out: &mut Vec<St>) {
-        let roots = |before: &[St]| -> Vec<St> { before.iter().filter(|s| s.node == 0).copied().collect() };
+        let roots =
+            |before: &[St]| -> Vec<St> { before.iter().filter(|s| s.node == 0).copied().collect() };
         // A suffix chord, and a two-stroke suffix ending here
         for (start, two) in [(Some(j), false), (j.checked_sub(1), true)] {
             let Some(start) = start else { continue };
@@ -1925,7 +2285,9 @@ impl<'a> Model<'a> {
             for root in roots(&p.before[start]) {
                 // Nor after a morpheme: a suffix morpheme has its plural its own (*-nesses*), and a
                 // prefix wants a word
-                if root.back == NO_BACK || matches!(p.arena[root.back as usize].1, Piece::Morpheme(_)) {
+                if root.back == NO_BACK
+                    || matches!(p.arena[root.back as usize].1, Piece::Morpheme(_))
+                {
                     continue;
                 }
                 let found = if two {
@@ -1937,7 +2299,9 @@ impl<'a> Model<'a> {
                     // Not the first stroke of a hard two-stroke chord that the run goes on to strike
                     self.suffixes
                         .iter()
-                        .position(|(s, _, hard)| *s == run[start] && !(*hard && self.hard_pair_at(run, start)))
+                        .position(|(s, _, hard)| {
+                            *s == run[start] && !(*hard && self.hard_pair_at(run, start))
+                        })
                         .map(|at| (Piece::Suffix(at as u32), self.suffixes[at].2))
                 };
                 if let Some((piece, hard)) = found {
@@ -1945,27 +2309,65 @@ impl<'a> Model<'a> {
                     // A hard suffix is fixed text; on a known outline (the stem the writer struck as
                     // it is) it is free, on a word read from sounds a unit dearer, so `run` + `ing`
                     // is *runing*, not the near-sounding *raining*
-                    let cost = if hard { u32::from(!matches!(p.arena[root.back as usize].1, Piece::Stem(_) | Piece::Suffix(_) | Piece::TwoSuffix(_))) } else { self.c.suffix };
-                    out.push(St { node: 0, cost: root.cost + cost, back: (p.arena.len() - 1) as u32, used: true, trail: root.trail });
+                    let cost = if hard {
+                        u32::from(!matches!(
+                            p.arena[root.back as usize].1,
+                            Piece::Stem(_) | Piece::Suffix(_) | Piece::TwoSuffix(_)
+                        ))
+                    } else {
+                        self.c.suffix
+                    };
+                    out.push(St {
+                        node: 0,
+                        cost: root.cost + cost,
+                        back: (p.arena.len() - 1) as u32,
+                        used: true,
+                        trail: root.trail,
+                    });
                 }
             }
         }
         // A known outline: one stroke, or several joined, ending here
         for start in (j + 1).saturating_sub(self.max_stem)..=j {
-            if p.hard[start] || Self::is_marker(run, start) || run[start + 1..=j].iter().any(|s| s & JOIN == 0) {
+            if p.hard[start]
+                || Self::is_marker(run, start)
+                || run[start + 1..=j].iter().any(|s| s & JOIN == 0)
+            {
                 continue;
             }
-            let Some(stem) = self.stem(&run[start..=j].iter().map(|s| s & !JOIN)) else { continue };
+            let Some(stem) = self.stem(&run[start..=j].iter().map(|s| s & !JOIN)) else {
+                continue;
+            };
             for root in roots(&p.before[start]) {
                 let first = root.back == NO_BACK;
-                let Some(piece) = self.join_cost(self.after(&p.arena, root.back), &self.stem_text[stem as usize]) else { continue };
+                let Some(piece) = self.join_cost(
+                    self.after(&p.arena, root.back),
+                    &self.stem_text[stem as usize],
+                ) else {
+                    continue;
+                };
                 let later = if first { 0 } else { self.c.stem_later };
                 p.arena.push((root.back, Piece::Stem(stem)));
-                out.push(St { node: 0, cost: root.cost + piece + self.stem_cost[stem as usize] + later, back: (p.arena.len() - 1) as u32, used: true, trail: root.trail });
+                out.push(St {
+                    node: 0,
+                    cost: root.cost + piece + self.stem_cost[stem as usize] + later,
+                    back: (p.arena.len() - 1) as u32,
+                    used: true,
+                    trail: root.trail,
+                });
                 // The same word's sounds, for the strokes after to carry on into a longer word:
                 // its rarity and its piece are charged when that word ends
                 for &node in &self.stem_nodes[stem as usize] {
-                    out.push(St { node, cost: root.cost + later + self.c.stem_enter + self.nodes[node as usize].lookahead, back: root.back, used: true, trail: root.trail });
+                    out.push(St {
+                        node,
+                        cost: root.cost
+                            + later
+                            + self.c.stem_enter
+                            + self.nodes[node as usize].lookahead,
+                        back: root.back,
+                        used: true,
+                        trail: root.trail,
+                    });
                 }
             }
         }
@@ -1982,8 +2384,18 @@ impl<'a> Model<'a> {
                 let piece = if first { 0 } else { self.c.piece };
                 for &stem in &near {
                     p.arena.push((root.back, Piece::Slip(stem)));
-                    let cost = root.cost + piece + self.c.slip + self.stem_cost[stem as usize] + if first { 0 } else { self.c.stem_later };
-                    out.push(St { node: 0, cost, back: (p.arena.len() - 1) as u32, used: true, trail: root.trail });
+                    let cost = root.cost
+                        + piece
+                        + self.c.slip
+                        + self.stem_cost[stem as usize]
+                        + if first { 0 } else { self.c.stem_later };
+                    out.push(St {
+                        node: 0,
+                        cost,
+                        back: (p.arena.len() - 1) as u32,
+                        used: true,
+                        trail: root.trail,
+                    });
                 }
             }
         }
@@ -2013,10 +2425,25 @@ impl<'a> Model<'a> {
                 }
                 let joins = self.joins(&pieces);
                 let built = self.built(&pieces, locked, &mut core);
-                let nonsense = pieces.len() > 1 && !built && self.known(&text).is_none() && (joins == 0 || self.spelled_rank(&text).is_none());
+                let nonsense = pieces.len() > 1
+                    && !built
+                    && self.known(&text).is_none()
+                    && (joins == 0 || self.spelled_rank(&text).is_none());
                 let unknown_built = built && self.known(&text).is_none();
                 let loose_built = nonsense && morphemic && joins == 0;
-                (s.cost + if loose_built { self.c.nonword + self.c.built } else if nonsense { self.c.nonword } else if unknown_built { self.c.built } else { 0 }, s)
+                (
+                    s.cost
+                        + if loose_built {
+                            self.c.nonword + self.c.built
+                        } else if nonsense {
+                            self.c.nonword
+                        } else if unknown_built {
+                            self.c.built
+                        } else {
+                            0
+                        },
+                    s,
+                )
             })
             .collect();
         if ends.len() <= KEEP_ENDS {
@@ -2055,15 +2482,20 @@ impl<'a> Model<'a> {
     /// ([`join_suffix`]); a hard suffix (the starred chord) is glued on exactly.
     fn write_text(&self, pieces: &[Piece], locked: Option<&str>, text: &mut String) {
         text.clear();
-        let suffix_morpheme = |p: &Piece| matches!(p, &Piece::Morpheme(w) if self.morpheme(w) == Some(false));
+        let suffix_morpheme =
+            |p: &Piece| matches!(p, &Piece::Morpheme(w) if self.morpheme(w) == Some(false));
         for (i, &piece) in pieces.iter().enumerate() {
             text.push_str(self.piece_text(piece, locked));
             match pieces.get(i + 1) {
                 // A hard (starred) suffix chord is exact: its ending is glued on as it is, no spelling
                 Some(&Piece::Suffix(s)) if self.suffixes[s as usize].2 => {}
                 Some(&Piece::TwoSuffix(s)) if self.two_suffixes[s as usize].3 => {}
-                Some(&next @ (Piece::Suffix(_) | Piece::TwoSuffix(_))) => join_suffix(text, self.piece_text(next, locked)),
-                Some(&next) if suffix_morpheme(&next) => join_suffix(text, self.piece_text(next, locked)),
+                Some(&next @ (Piece::Suffix(_) | Piece::TwoSuffix(_))) => {
+                    join_suffix(text, self.piece_text(next, locked))
+                }
+                Some(&next) if suffix_morpheme(&next) => {
+                    join_suffix(text, self.piece_text(next, locked))
+                }
                 _ => {}
             }
         }
@@ -2081,7 +2513,13 @@ impl<'a> Model<'a> {
     fn joins(&self, pieces: &[Piece]) -> u32 {
         pieces
             .windows(2)
-            .filter(|w| !self.is_prefix(w[0]) && !matches!(w[1], Piece::Suffix(_) | Piece::TwoSuffix(_) | Piece::Morpheme(_)))
+            .filter(|w| {
+                !self.is_prefix(w[0])
+                    && !matches!(
+                        w[1],
+                        Piece::Suffix(_) | Piece::TwoSuffix(_) | Piece::Morpheme(_)
+                    )
+            })
             .count() as u32
     }
 
@@ -2092,7 +2530,11 @@ impl<'a> Model<'a> {
     fn built(&self, pieces: &[Piece], locked: Option<&str>, core: &mut String) -> bool {
         // A plural *-s* ending it is English's own suffix too, on a word or a built one
         let (pieces, plural) = match pieces.split_last() {
-            Some((&Piece::Suffix(s), rest)) if self.suffixes[s as usize].1 == "s" && !rest.is_empty() => (rest, true),
+            Some((&Piece::Suffix(s), rest))
+                if self.suffixes[s as usize].1 == "s" && !rest.is_empty() =>
+            {
+                (rest, true)
+            }
             _ => (pieces, false),
         };
         // A chord that writes a suffix morpheme (`+EUFT`, *-ist*) is that morpheme here
@@ -2105,8 +2547,14 @@ impl<'a> Model<'a> {
         if !(plural || pieces.iter().any(morpheme)) || self.joins(pieces) != 0 {
             return false;
         }
-        let start = pieces.iter().position(|&p| !self.is_prefix(p)).unwrap_or(pieces.len());
-        let end = pieces[start..].iter().position(morpheme).map_or(pieces.len(), |at| start + at);
+        let start = pieces
+            .iter()
+            .position(|&p| !self.is_prefix(p))
+            .unwrap_or(pieces.len());
+        let end = pieces[start..]
+            .iter()
+            .position(morpheme)
+            .map_or(pieces.len(), |at| start + at);
         // After the word's suffixes, nothing but suffixes (*-ation* + *-est* builds nothing)
         if !pieces[end..].iter().all(morpheme) {
             return false;
@@ -2132,7 +2580,9 @@ impl<'a> Model<'a> {
         match pieces {
             [Piece::Stem(_)] => true,
             [Piece::Stem(_) | Piece::Locked, rest @ ..] => {
-                rest.iter().all(|p| matches!(p, Piece::Suffix(_) | Piece::TwoSuffix(_))) && rest.iter().any(hard)
+                rest.iter()
+                    .all(|p| matches!(p, Piece::Suffix(_) | Piece::TwoSuffix(_)))
+                    && rest.iter().any(hard)
             }
             _ => false,
         }
@@ -2153,15 +2603,33 @@ impl<'a> Model<'a> {
         self.write_text(&pieces, locked, &mut text);
         let composed = pieces.len() > 1
             && matches!(pieces[0], Piece::Stem(_) | Piece::Locked)
-            && pieces[1..].iter().all(|p| matches!(p, Piece::Suffix(_) | Piece::TwoSuffix(_)));
+            && pieces[1..]
+                .iter()
+                .all(|p| matches!(p, Piece::Suffix(_) | Piece::TwoSuffix(_)));
         let exact = self.fixed(&pieces);
         let joins = self.joins(&pieces);
         let morphemic = pieces.iter().any(|p| matches!(p, Piece::Morpheme(_)));
         let built = self.built(&pieces, locked, &mut String::new());
         // A prefix with nothing after it is no word yet
         let open = pieces.last().is_some_and(|&p| self.is_prefix(p));
-        let pieces = pieces.iter().map(|&p| self.piece_text(p, locked).to_owned()).collect();
-        Reading { text, cost: end.cost, pieces, rarity, composed, exact, joins, morphemic, built, open, context: 0, trail: end.trail }
+        let pieces = pieces
+            .iter()
+            .map(|&p| self.piece_text(p, locked).to_owned())
+            .collect();
+        Reading {
+            text,
+            cost: end.cost,
+            pieces,
+            rarity,
+            composed,
+            exact,
+            joins,
+            morphemic,
+            built,
+            open,
+            context: 0,
+            trail: end.trail,
+        }
     }
 
     // --- What the plugin answers ---
@@ -2172,19 +2640,36 @@ impl<'a> Model<'a> {
     }
 
     /// [`Self::answer_with`] after `context`, the text typed just before the run ([`Self::solve_in`]).
-    pub fn answer_in(&self, sc: &mut Scratch, outline: &str, context: &str, lane: bool) -> Option<String> {
-        let run: Vec<u32> = outline.split('/').map(parse_stroke).collect::<Option<_>>()?;
+    pub fn answer_in(
+        &self,
+        sc: &mut Scratch,
+        outline: &str,
+        context: &str,
+        lane: bool,
+    ) -> Option<String> {
+        let run: Vec<u32> = outline
+            .split('/')
+            .map(parse_stroke)
+            .collect::<Option<_>>()?;
         self.answer_bits(sc, &run, context, lane)
     }
 
     /// (board) [`Self::answer_in`] for a run already in stroke bits (the solver's, [`crate::from_host`]): what the
     /// brain asks, without writing the outline out and parsing it back.
-    pub fn answer_bits(&self, sc: &mut Scratch, run: &[u32], context: &str, lane: bool) -> Option<String> {
+    pub fn answer_bits(
+        &self,
+        sc: &mut Scratch,
+        run: &[u32],
+        context: &str,
+        lane: bool,
+    ) -> Option<String> {
         let run = run.to_vec();
         if lane {
             let names = self.names.as_deref()?;
             let prev = names.context_word(context);
-            return names.answer_run(sc.names_scratch(), &run, prev).map(|text| self.name_text(&text));
+            return names
+                .answer_run(sc.names_scratch(), &run, prev)
+                .map(|text| self.name_text(&text));
         }
         if run.first().is_some_and(|s| s & SPELL != 0) {
             return self.spelled(&run);
@@ -2196,7 +2681,9 @@ impl<'a> Model<'a> {
     /// what came before it.
     fn answer_run(&self, sc: &mut Scratch, run: &[u32], prev: Option<u32>) -> Option<String> {
         let run = late_stars(run);
-        let Some(at) = last_lock(&run) else { return self.answer_locked(sc, &run, None, prev) };
+        let Some(at) = last_lock(&run) else {
+            return self.answer_locked(sc, &run, None, prev);
+        };
         let locked = self.answer_run(sc, &run[..at], prev)?;
         let tail = &run[at + 1..];
         if tail.is_empty() {
@@ -2206,12 +2693,21 @@ impl<'a> Model<'a> {
     }
 
     /// What a run with no lock or late star in it types after `locked`.
-    fn answer_locked(&self, sc: &mut Scratch, run: &[u32], locked: Option<&str>, prev: Option<u32>) -> Option<String> {
+    fn answer_locked(
+        &self,
+        sc: &mut Scratch,
+        run: &[u32],
+        locked: Option<&str>,
+        prev: Option<u32>,
+    ) -> Option<String> {
         // A run past the solver's reach: its first [`MAX_RUN`] strokes read, the rest read back,
         // never dropped
         let (head, tail) = run.split_at(run.len().min(MAX_RUN));
         sc.done = head.len();
-        let best = self.solve_locked(sc, head, 1, locked, prev).into_iter().next();
+        let best = self
+            .solve_locked(sc, head, 1, locked, prev)
+            .into_iter()
+            .next();
         // Out of time: the strokes read so far as their best reading, the rest read back ([`Scratch::set_deadline`])
         let (head, cut) = head.split_at(sc.done.min(head.len()));
         let limit = THRESHOLD + THRESHOLD_PER_STROKE * head.len() as u32;
@@ -2242,8 +2738,15 @@ impl<'a> Model<'a> {
                 .into_iter()
                 .map(|cover| {
                     (
-                        cover.iter().flat_map(|&i| self.onset[i].1.iter().map(|&s| Tok::C(s))).collect(),
-                        cover.iter().map(|&i| self.onset[i].0 & !STAR).filter(big).collect(),
+                        cover
+                            .iter()
+                            .flat_map(|&i| self.onset[i].1.iter().map(|&s| Tok::C(s)))
+                            .collect(),
+                        cover
+                            .iter()
+                            .map(|&i| self.onset[i].0 & !STAR)
+                            .filter(big)
+                            .collect(),
                     )
                 })
                 .collect()
@@ -2256,21 +2759,31 @@ impl<'a> Model<'a> {
                         for way in ways {
                             let mut t = way.clone();
                             t.extend_from_slice(&rest);
-                            onsets.push((t, core::iter::once(*keys).filter(big).chain(chords.iter().copied()).collect()));
+                            onsets.push((
+                                t,
+                                core::iter::once(*keys)
+                                    .filter(big)
+                                    .chain(chords.iter().copied())
+                                    .collect(),
+                            ));
                         }
                     }
                 }
             }
         }
         let mut groups = Vec::new();
-        let rights = self.right_readings_grouped(bits & VOWELS, bits & (RIGHT | STAR), Some(&mut groups));
+        let rights =
+            self.right_readings_grouped(bits & VOWELS, bits & (RIGHT | STAR), Some(&mut groups));
         let mut out = Vec::new();
         for (onset, onset_groups) in &onsets {
             for ((right, _), right_groups) in rights.iter().zip(&groups) {
                 let mut toks = onset.clone();
                 toks.extend_from_slice(right);
                 if !toks.is_empty() {
-                    out.push((toks, onset_groups.iter().chain(right_groups).copied().collect()));
+                    out.push((
+                        toks,
+                        onset_groups.iter().chain(right_groups).copied().collect(),
+                    ));
                 }
             }
         }
@@ -2291,8 +2804,17 @@ impl<'a> Model<'a> {
         let ids: Vec<u8> = sounds
             .iter()
             .map(|s| {
-                let base: String = s.split('.').next().unwrap_or(s).chars().filter(char::is_ascii_alphabetic).collect();
-                self.sound_names.iter().position(|n| *n == base).and_then(|i| u8::try_from(i).ok())
+                let base: String = s
+                    .split('.')
+                    .next()
+                    .unwrap_or(s)
+                    .chars()
+                    .filter(char::is_ascii_alphabetic)
+                    .collect();
+                self.sound_names
+                    .iter()
+                    .position(|n| *n == base)
+                    .and_then(|i| u8::try_from(i).ok())
             })
             .collect::<Option<_>>()?;
         let n = ids.len();
@@ -2300,13 +2822,21 @@ impl<'a> Model<'a> {
         let skip = |s: u8| if vowel(s) { 1u32 } else { 4 };
         let matches = |tok: Tok, s: u8| match tok {
             Tok::C(c) => c == s || (c == self.r_sound && s == self.er_sound),
-            Tok::V(keys) => vowel(s) && (self.heard[vowel_index(keys)] | self.spelled_any[vowel_index(keys)]) & (1 << s) != 0,
+            Tok::V(keys) => {
+                vowel(s)
+                    && (self.heard[vowel_index(keys)] | self.spelled_any[vowel_index(keys)])
+                        & (1 << s)
+                        != 0
+            }
             Tok::S(v, _) => v == s,
         };
         // The cheapest way to match `toks` from `from`: in order up to the vowel, the rest in any
         // order (at most a few), each sound once; the end and the skips' cost
         let fit = |toks: &[Tok], from: usize| -> Option<(usize, u32)> {
-            let head = toks.iter().position(|t| !matches!(t, Tok::C(_))).map_or(toks.len(), |p| p + 1);
+            let head = toks
+                .iter()
+                .position(|t| !matches!(t, Tok::C(_)))
+                .map_or(toks.len(), |p| p + 1);
             let mut at = from;
             let mut cost = 0;
             for &tok in &toks[..head] {
@@ -2341,8 +2871,13 @@ impl<'a> Model<'a> {
                     best = Some((a, c));
                 }
                 // The next permutation
-                let Some(i) = (1..order.len()).rev().find(|&i| order[i - 1] < order[i]) else { break };
-                let j = (i..order.len()).rev().find(|&j| order[j] > order[i - 1]).unwrap_or(i);
+                let Some(i) = (1..order.len()).rev().find(|&i| order[i - 1] < order[i]) else {
+                    break;
+                };
+                let j = (i..order.len())
+                    .rev()
+                    .find(|&j| order[j] > order[i - 1])
+                    .unwrap_or(i);
                 order.swap(i - 1, j);
                 order[i..].reverse();
             }
@@ -2351,19 +2886,23 @@ impl<'a> Model<'a> {
         // best[j]: the cheapest way to have read the strokes so far ending at sound j (a `Way`)
         let mut best: Vec<Option<Way>> = vec![None; n + 1];
         best[0] = Some((0, Vec::new(), false));
-        let offer = |slot: &mut Option<Way>, cost: u32, groups: &Vec<Vec<u32>>, tie: bool| match slot {
-            Some((c, g, t)) if *c == cost => {
-                *t |= tie || g != groups;
-            }
-            Some((c, _, _)) if *c < cost => {}
-            _ => *slot = Some((cost, groups.clone(), tie)),
-        };
+        let offer =
+            |slot: &mut Option<Way>, cost: u32, groups: &Vec<Vec<u32>>, tie: bool| match slot {
+                Some((c, g, t)) if *c == cost => {
+                    *t |= tie || g != groups;
+                }
+                Some((c, _, _)) if *c < cost => {}
+                _ => *slot = Some((cost, groups.clone(), tie)),
+            };
         for (i, &stroke) in run.iter().enumerate() {
             let mut next: Vec<Option<Way>> = vec![None; n + 1];
             let alts = self.readings_grouped(stroke, i == 0);
-            let suffix = i > 0 && stroke & JOIN != 0 && self.suffixes.iter().any(|&(s, _, _)| s == stroke);
+            let suffix =
+                i > 0 && stroke & JOIN != 0 && self.suffixes.iter().any(|&(s, _, _)| s == stroke);
             for (j, way) in best.iter().enumerate() {
-                let Some((cost, groups, tie)) = way else { continue };
+                let Some((cost, groups, tie)) = way else {
+                    continue;
+                };
                 if Self::is_marker(run, i) {
                     let mut g = groups.clone();
                     g.push(Vec::new());
@@ -2381,7 +2920,11 @@ impl<'a> Model<'a> {
                     // The chord stands for an ending: whatever sounds are left from here on
                     let keys = stroke & RIGHT & !STAR;
                     let mut g = groups.clone();
-                    g.push(if keys.count_ones() >= 2 { vec![keys] } else { Vec::new() });
+                    g.push(if keys.count_ones() >= 2 {
+                        vec![keys]
+                    } else {
+                        Vec::new()
+                    });
                     for slot in &mut next[j..=n] {
                         offer(slot, cost + 2, &g, *tie);
                     }
@@ -2391,7 +2934,9 @@ impl<'a> Model<'a> {
         }
         let mut done: Option<Way> = None;
         for (j, way) in best.into_iter().enumerate() {
-            let Some((cost, groups, tie)) = way else { continue };
+            let Some((cost, groups, tie)) = way else {
+                continue;
+            };
             let rest: u32 = ids[j..].iter().map(|&s| skip(s)).sum();
             offer(&mut done, cost + rest, &groups, tie);
         }
@@ -2409,15 +2954,27 @@ impl<'a> Model<'a> {
     /// spelled run, a run with a lock or a late star in it. The run is read again, tracing which
     /// reading of each stroke the winner came through, so it costs nothing unless asked.
     pub fn groups_after(&self, outline: &str, context: &str, lane: bool) -> Option<Vec<Vec<u32>>> {
-        let run: Vec<u32> = outline.split('/').map(parse_stroke).collect::<Option<_>>()?;
-        if lane || run.first().is_some_and(|s| s & SPELL != 0) || late_stars(&run) != run || last_lock(&run).is_some() || run.len() > MAX_RUN {
+        let run: Vec<u32> = outline
+            .split('/')
+            .map(parse_stroke)
+            .collect::<Option<_>>()?;
+        if lane
+            || run.first().is_some_and(|s| s & SPELL != 0)
+            || late_stars(&run) != run
+            || last_lock(&run).is_some()
+            || run.len() > MAX_RUN
+        {
             return None;
         }
         let mut sc = Scratch::new(self.node_count());
         sc.trace = true;
         sc.done = run.len();
         let limit = THRESHOLD + THRESHOLD_PER_STROKE * run.len() as u32;
-        let best = self.solve_locked(&mut sc, &run, 1, None, self.context_word(context)).into_iter().next().filter(|r| r.cost <= limit)?;
+        let best = self
+            .solve_locked(&mut sc, &run, 1, None, self.context_word(context))
+            .into_iter()
+            .next()
+            .filter(|r| r.cost <= limit)?;
         let mut groups = vec![Vec::new(); run.len()];
         let mut traced = vec![false; run.len()];
         let mut at = best.trail;
@@ -2429,7 +2986,11 @@ impl<'a> Model<'a> {
             at = back;
         }
         // A stroke taken whole whose keys a table could group: its split is not known
-        let groupable = |s: u32| [LEFT, VOWELS, RIGHT].iter().any(|&part| (s & part).count_ones() >= 2);
+        let groupable = |s: u32| {
+            [LEFT, VOWELS, RIGHT]
+                .iter()
+                .any(|&part| (s & part).count_ones() >= 2)
+        };
         if run.iter().zip(&traced).any(|(&s, &t)| !t && groupable(s)) {
             return None;
         }
@@ -2450,7 +3011,11 @@ impl<'a> Model<'a> {
     pub fn read_back(&self, run: &[u32]) -> Option<String> {
         let mut text = String::new();
         for (i, &stroke) in run.iter().enumerate() {
-            if let Some((_, suffix, _)) = self.suffixes.iter().find(|(s, _, _)| i > 0 && stroke & JOIN != 0 && *s == stroke) {
+            if let Some((_, suffix, _)) = self
+                .suffixes
+                .iter()
+                .find(|(s, _, _)| i > 0 && stroke & JOIN != 0 && *s == stroke)
+            {
                 text.push_str(suffix);
                 continue;
             }
@@ -2458,7 +3023,13 @@ impl<'a> Model<'a> {
             for tok in toks {
                 let sound = match tok {
                     Tok::C(s) | Tok::S(s, _) => s,
-                    Tok::V(keys) => self.vowel_readings.iter().find(|r| r.0 == keys && r.2 == 0).or_else(|| self.vowel_readings.iter().find(|r| r.0 == keys))?.1,
+                    Tok::V(keys) => {
+                        self.vowel_readings
+                            .iter()
+                            .find(|r| r.0 == keys && r.2 == 0)
+                            .or_else(|| self.vowel_readings.iter().find(|r| r.0 == keys))?
+                            .1
+                    }
                 };
                 text.push_str(&self.sound_spelling[sound as usize]);
             }
@@ -2508,7 +3079,9 @@ fn join_suffix(text: &mut String, next: &str) {
     let vowel = |c: u8| matches!(c, b'a' | b'e' | b'i' | b'o' | b'u');
     let next_vowel = next.starts_with(['a', 'e', 'i', 'o', 'u', 'y']);
     let next_i = next.starts_with('i');
-    if next == "s" && (text.ends_with(['s', 'x', 'z']) || text.ends_with("ch") || text.ends_with("sh")) {
+    if next == "s"
+        && (text.ends_with(['s', 'x', 'z']) || text.ends_with("ch") || text.ends_with("sh"))
+    {
         // `climax` + `s` is *climaxes*
         text.push('e');
     } else if next == "logy" && n > 0 && b[n - 1] != b'o' {

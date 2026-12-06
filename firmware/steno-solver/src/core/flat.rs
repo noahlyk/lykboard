@@ -87,11 +87,16 @@ struct Sections<'a> {
 impl<'a> Sections<'a> {
     fn bytes(&self, i: usize) -> Result<&'a [u8], FlatError> {
         let at = HEADER + 8 * i;
-        let (off, len) = (u32_at(self.image, at) as usize, u32_at(self.image, at + 4) as usize);
+        let (off, len) = (
+            u32_at(self.image, at) as usize,
+            u32_at(self.image, at + 4) as usize,
+        );
         if !off.is_multiple_of(8) {
             return Err(FlatError::Section(i));
         }
-        self.image.get(off..off.checked_add(len).ok_or(FlatError::Section(i))?).ok_or(FlatError::Section(i))
+        self.image
+            .get(off..off.checked_add(len).ok_or(FlatError::Section(i))?)
+            .ok_or(FlatError::Section(i))
     }
     fn cast<T: bytemuck::Pod>(&self, i: usize) -> Result<&'a [T], FlatError> {
         bytemuck::try_cast_slice(self.bytes(i)?).map_err(|_| FlatError::Section(i))
@@ -173,16 +178,39 @@ impl<'a> Model<'a> {
         if small_bytes.len() < 10 || &small_bytes[..4] != MAGIC {
             return Err(FlatError::Section(sec::SMALL));
         }
-        let mut r = Reader { b: small_bytes, at: 8 };
-        let small = Self::small(&mut r, c).filter(|_| r.at == small_bytes.len()).ok_or(FlatError::Section(sec::SMALL))?;
+        let mut r = Reader {
+            b: small_bytes,
+            at: 8,
+        };
+        let small = Self::small(&mut r, c)
+            .filter(|_| r.at == small_bytes.len())
+            .ok_or(FlatError::Section(sec::SMALL))?;
 
-        let texts = |pool, ends| if verify { texts(pool, ends) } else { Ok(Texts { pool, ends }) };
-        let lists = |items, ends| if verify { lists(items, ends) } else { Ok(Lists { items, ends }) };
+        let texts = |pool, ends| {
+            if verify {
+                texts(pool, ends)
+            } else {
+                Ok(Texts { pool, ends })
+            }
+        };
+        let lists = |items, ends| {
+            if verify {
+                lists(items, ends)
+            } else {
+                Ok(Lists { items, ends })
+            }
+        };
         let words = texts(s.text(sec::WORD_TEXT)?, s.cast(sec::WORD_TEXT_ENDS)?)?;
         let word_cost: &[u32] = s.cast(sec::WORD_COST)?;
         let first_morpheme = u32_at(image, 36);
-        let morpheme_prefix: Vec<bool> = s.bytes(sec::MORPHEME_PREFIX)?.iter().map(|&b| b != 0).collect();
-        if word_cost.len() != words.len() || first_morpheme as usize + morpheme_prefix.len() != words.len() {
+        let morpheme_prefix: Vec<bool> = s
+            .bytes(sec::MORPHEME_PREFIX)?
+            .iter()
+            .map(|&b| b != 0)
+            .collect();
+        if word_cost.len() != words.len()
+            || first_morpheme as usize + morpheme_prefix.len() != words.len()
+        {
             return Err(FlatError::Corrupt);
         }
         let stem_outlines = lists(s.cast(sec::STEM_ITEMS)?, s.cast(sec::STEM_ENDS)?)?;
@@ -190,17 +218,28 @@ impl<'a> Model<'a> {
         let stem_cost: &[u32] = s.cast(sec::STEM_COST)?;
         let stem_nodes = lists(s.cast(sec::STEM_NODE_ITEMS)?, s.cast(sec::STEM_NODE_ENDS)?)?;
         let stems_n = stem_outlines.ends.len();
-        if stem_text.len() != stems_n || stem_cost.len() != stems_n || stem_nodes.ends.len() != stems_n {
+        if stem_text.len() != stems_n
+            || stem_cost.len() != stems_n
+            || stem_nodes.ends.len() != stems_n
+        {
             return Err(FlatError::Corrupt);
         }
         let stems = table(s.cast(sec::STEM_SLOTS)?, u32_at(image, 24), stems_n, verify)?;
-        let known = table(s.cast(sec::KNOWN_SLOTS)?, u32_at(image, 28), first_morpheme as usize, verify)?;
+        let known = table(
+            s.cast(sec::KNOWN_SLOTS)?,
+            u32_at(image, 28),
+            first_morpheme as usize,
+            verify,
+        )?;
         let spelling_hashes: &[u64] = s.cast(sec::SPELL_HASHES)?;
         let spelling_ranks: &[u32] = s.cast(sec::SPELL_RANKS)?;
         let spelling_buckets: &[u32] = s.cast(sec::SPELL_BUCKETS)?;
         if spelling_hashes.len() != spelling_ranks.len()
             || spelling_buckets.len() != (1 << super::SPELLING_BUCKET_BITS) + 1
-            || (verify && spelling_buckets.iter().any(|&b| b as usize > spelling_hashes.len()))
+            || (verify
+                && spelling_buckets
+                    .iter()
+                    .any(|&b| b as usize > spelling_hashes.len()))
         {
             return Err(FlatError::Corrupt);
         }
@@ -216,8 +255,9 @@ impl<'a> Model<'a> {
             || ends_word.len() != ends_extra.len()
             || end_start[n] as usize != ends_word.len()
             || (verify
-                && (nodes.iter().any(|node| node.first as usize > n || node.class as usize >= masks.len().max(1))
-                    || end_start.windows(2).any(|w| w[0] > w[1])
+                && (nodes.iter().any(|node| {
+                    node.first as usize > n || node.class as usize >= masks.len().max(1)
+                }) || end_start.windows(2).any(|w| w[0] > w[1])
                     || ends_word.iter().any(|&w| w as usize >= words.len())
                     || stem_nodes.items.iter().any(|&node| node as usize >= n)))
         {
@@ -241,7 +281,11 @@ impl<'a> Model<'a> {
         }
         let context = Context {
             words: ctx_words,
-            table: if ctx_shift == 0 { None } else { Some(table(ctx_slots, ctx_shift, ctx_words.len(), verify)?) },
+            table: if ctx_shift == 0 {
+                None
+            } else {
+                Some(table(ctx_slots, ctx_shift, ctx_words.len(), verify)?)
+            },
             left,
             right,
             rows,
@@ -251,11 +295,26 @@ impl<'a> Model<'a> {
         };
         let shown = shown(s.bytes(sec::SHOWN)?)?;
         let nested = s.bytes(sec::NAMES)?;
-        let names = if nested.is_empty() { None } else { Some(alloc::boxed::Box::new(Self::open(nested, verify)?)) };
-        let morpheme_text = |text: &str| (first_morpheme as usize..words.len()).any(|w| !morpheme_prefix[w - first_morpheme as usize] && &words[w] == text);
+        let names = if nested.is_empty() {
+            None
+        } else {
+            Some(alloc::boxed::Box::new(Self::open(nested, verify)?))
+        };
+        let morpheme_text = |text: &str| {
+            (first_morpheme as usize..words.len())
+                .any(|w| !morpheme_prefix[w - first_morpheme as usize] && &words[w] == text)
+        };
         let chord_morpheme = (
-            small.suffixes.iter().map(|(_, text, _)| morpheme_text(text)).collect(),
-            small.two_suffixes.iter().map(|(_, _, text, _)| morpheme_text(text)).collect(),
+            small
+                .suffixes
+                .iter()
+                .map(|(_, text, _)| morpheme_text(text))
+                .collect(),
+            small
+                .two_suffixes
+                .iter()
+                .map(|(_, _, text, _)| morpheme_text(text))
+                .collect(),
         );
         let super::Small {
             sound_names,
@@ -334,7 +393,8 @@ impl<'a> Model<'a> {
     /// The blob id the image was made from (FNV-1a of the LYKS blob), what the tag-team handshake reports.
     pub fn blob_id(image: &[u8]) -> Option<u64> {
         let b = image.get(16..24)?;
-        (image.get(..4)? == FLAT_MAGIC).then(|| u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]))
+        (image.get(..4)? == FLAT_MAGIC)
+            .then(|| u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]))
     }
 }
 

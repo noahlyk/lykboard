@@ -3,11 +3,12 @@
 #![allow(clippy::cast_possible_truncation)]
 
 use steno_protocol::link::{
-    BrainState, CommandKind, Error, FRAME_LEN, Header, MAX_CHUNK, MAX_PAYLOAD, MAX_TEXT, Message, Part, Seq, decode,
-    text_pieces,
+    BrainState, CommandKind, Error, FRAME_LEN, Header, MAX_CHUNK, MAX_PAYLOAD, MAX_TEXT, Message,
+    Part, Seq, decode, text_pieces,
 };
 use steno_protocol::tagteam::{
-    self, BrainUpdate, Hello, Offload, REPORT_LEN, RomLoader, RomOp, StenoCommand, UnicodeRequest, UpdateOp,
+    self, BrainUpdate, Hello, Offload, REPORT_LEN, RomLoader, RomOp, StenoCommand, UnicodeRequest,
+    UpdateOp,
 };
 
 /// xorshift64*, enough for property-style tests without a crate.
@@ -55,28 +56,85 @@ fn round_trip(m: &Message<'_>, h: Header) {
 
 #[test]
 fn every_message_round_trips() {
-    let h = Header { seq: 7, ack: 6, flags: 0 };
+    let h = Header {
+        seq: 7,
+        ack: 6,
+        flags: 0,
+    };
     let text = "Hello, wörld ✓";
     let data = [1u8, 2, 3, 4, 5];
     for m in [
         Message::Idle,
         Message::Heartbeat { uptime_ms: 123_456 },
-        Message::Ack { of_seq: 99, code: 3 },
-        Message::Hello { caps: 0xDEAD_BEEF, fw: b"0.1.0+45.g79dba2e.dirty" },
-        Message::Stroke { bits: 0x7F_FFFF, repeat: true, time_ms: 42 },
-        Message::Stroke { bits: 1, repeat: false, time_ms: u32::MAX },
+        Message::Ack {
+            of_seq: 99,
+            code: 3,
+        },
+        Message::Hello {
+            caps: 0xDEAD_BEEF,
+            fw: b"0.1.0+45.g79dba2e.dirty",
+        },
+        Message::Stroke {
+            bits: 0x7F_FFFF,
+            repeat: true,
+            time_ms: 42,
+        },
+        Message::Stroke {
+            bits: 1,
+            repeat: false,
+            time_ms: u32::MAX,
+        },
         Message::ResetContext,
-        Message::Options { spaces_after: true, start_attached: false, start_capitalized: true },
-        Message::PartBegin { part: Part::Lexicon, size: 28_253_768, crc: 0x1234_5678, version: 12 },
-        Message::PartChunk { part: Part::Image, offset: 4096, data: &data },
+        Message::Options {
+            spaces_after: true,
+            start_attached: false,
+            start_capitalized: true,
+        },
+        Message::PartBegin {
+            part: Part::Lexicon,
+            size: 28_253_768,
+            crc: 0x1234_5678,
+            version: 12,
+        },
+        Message::PartChunk {
+            part: Part::Image,
+            offset: 4096,
+            data: &data,
+        },
         Message::PartCommit { part: Part::Dict },
         Message::PartAbort { part: Part::Image },
-        Message::OffloadAnswer { for_seq: 5, text: b"computer" },
-        Message::HelloReply { caps: 3, slot: 1, blob_id: 0x28e9_88aa_5b57_e14a, dict_version: 9, fw: b"brain 0.1.0" },
-        Message::Output { stroke_seq: 12, backspaces: 3, text: text.as_bytes() },
-        Message::Command { stroke_seq: 12, kind: CommandKind::KeyCombo, text: b"Control_L(BackSpace)" },
-        Message::Status { state: BrainState::Updating, slot: 0, detail: 7, uptime_ms: 1 },
-        Message::SolverOffload { stroke_seq: 3, outline: b"KOPL/+PU/+TER", context: b"the " },
+        Message::OffloadAnswer {
+            for_seq: 5,
+            text: b"computer",
+        },
+        Message::HelloReply {
+            caps: 3,
+            slot: 1,
+            blob_id: 0x28e9_88aa_5b57_e14a,
+            dict_version: 9,
+            fw: b"brain 0.1.0",
+        },
+        Message::Output {
+            stroke_seq: 12,
+            backspaces: 3,
+            text: text.as_bytes(),
+        },
+        Message::Command {
+            stroke_seq: 12,
+            kind: CommandKind::KeyCombo,
+            text: b"Control_L(BackSpace)",
+        },
+        Message::Status {
+            state: BrainState::Updating,
+            slot: 0,
+            detail: 7,
+            uptime_ms: 1,
+        },
+        Message::SolverOffload {
+            stroke_seq: 3,
+            outline: b"KOPL/+PU/+TER",
+            context: b"the ",
+        },
     ] {
         round_trip(&m, h);
     }
@@ -84,19 +142,50 @@ fn every_message_round_trips() {
 
 #[test]
 fn the_largest_payloads_fit_and_one_more_byte_does_not() {
-    let h = Header { seq: 1, ack: 0, flags: 0 };
+    let h = Header {
+        seq: 1,
+        ack: 0,
+        flags: 0,
+    };
     let text = "a".repeat(MAX_TEXT);
-    round_trip(&Message::Output { stroke_seq: 1, backspaces: 0, text: text.as_bytes() }, h);
+    round_trip(
+        &Message::Output {
+            stroke_seq: 1,
+            backspaces: 0,
+            text: text.as_bytes(),
+        },
+        h,
+    );
     let data = vec![0xAB; MAX_CHUNK];
-    round_trip(&Message::PartChunk { part: Part::Dict, offset: 0, data: &data }, h);
+    round_trip(
+        &Message::PartChunk {
+            part: Part::Dict,
+            offset: 0,
+            data: &data,
+        },
+        h,
+    );
     let mut frame = [0u8; FRAME_LEN];
     let long = "a".repeat(MAX_TEXT + 1);
     assert_eq!(
-        Message::Output { stroke_seq: 1, backspaces: 0, text: long.as_bytes() }.encode(h, &mut frame),
+        Message::Output {
+            stroke_seq: 1,
+            backspaces: 0,
+            text: long.as_bytes()
+        }
+        .encode(h, &mut frame),
         Err(Error::TooLong)
     );
     let data = vec![0; MAX_CHUNK + 1];
-    assert_eq!(Message::PartChunk { part: Part::Dict, offset: 0, data: &data }.encode(h, &mut frame), Err(Error::TooLong));
+    assert_eq!(
+        Message::PartChunk {
+            part: Part::Dict,
+            offset: 0,
+            data: &data
+        }
+        .encode(h, &mut frame),
+        Err(Error::TooLong)
+    );
 }
 
 #[test]
@@ -104,15 +193,29 @@ fn an_idle_bus_and_a_corrupted_frame_read_as_nothing() {
     assert_eq!(decode(&[0u8; FRAME_LEN]).unwrap_err(), Error::NoFrame);
     assert_eq!(decode(&[0xFF; FRAME_LEN]).unwrap_err(), Error::NoFrame);
     let mut frame = [0u8; FRAME_LEN];
-    Message::Stroke { bits: 0x1234, repeat: false, time_ms: 9 }
-        .encode(Header { seq: 3, ack: 2, flags: 0 }, &mut frame)
-        .unwrap();
+    Message::Stroke {
+        bits: 0x1234,
+        repeat: false,
+        time_ms: 9,
+    }
+    .encode(
+        Header {
+            seq: 3,
+            ack: 2,
+            flags: 0,
+        },
+        &mut frame,
+    )
+    .unwrap();
     // Every single-bit flip is caught (magic, version or CRC)
     for byte in 0..FRAME_LEN {
         for bit in 0..8 {
             let mut bad = frame;
             bad[byte] ^= 1 << bit;
-            assert!(decode(&bad).is_err(), "flip at byte {byte} bit {bit} accepted");
+            assert!(
+                decode(&bad).is_err(),
+                "flip at byte {byte} bit {bit} accepted"
+            );
         }
     }
 }
@@ -120,7 +223,16 @@ fn an_idle_bus_and_a_corrupted_frame_read_as_nothing() {
 #[test]
 fn another_link_version_is_refused() {
     let mut frame = [0u8; FRAME_LEN];
-    Message::Idle.encode(Header { seq: 1, ack: 0, flags: 0 }, &mut frame).unwrap();
+    Message::Idle
+        .encode(
+            Header {
+                seq: 1,
+                ack: 0,
+                flags: 0,
+            },
+            &mut frame,
+        )
+        .unwrap();
     frame[1] = 2;
     assert_eq!(decode(&frame).unwrap_err(), Error::Version(2));
 }
@@ -134,17 +246,26 @@ fn random_frames_never_panic_and_accepted_ones_re_encode_identically() {
     for _ in 0..200_000 {
         let mut frame = [0u8; FRAME_LEN];
         // Mostly short payloads of small bytes, so well-formed ones turn up often
-        let len = if rng.below(2) == 0 { rng.below(16) } else { rng.below(MAX_PAYLOAD as u64 + 20) } as usize;
+        let len = if rng.below(2) == 0 {
+            rng.below(16)
+        } else {
+            rng.below(MAX_PAYLOAD as u64 + 20)
+        } as usize;
         frame[0] = 0xB7;
         frame[1] = 1;
-        frame[2] = [0x00, 0x01, 0x02, 0x10, 0x11, 0x12, 0x13, 0x20, 0x21, 0x22, 0x23, 0x24, 0x90, 0x91, 0x92, 0x93, 0x94, 0x55]
-            [rng.below(18) as usize];
+        frame[2] = [
+            0x00, 0x01, 0x02, 0x10, 0x11, 0x12, 0x13, 0x20, 0x21, 0x22, 0x23, 0x24, 0x90, 0x91,
+            0x92, 0x93, 0x94, 0x55,
+        ][rng.below(18) as usize];
         frame[3] = rng.below(4) as u8;
         frame[4..8].copy_from_slice(&rng.bytes(4));
         frame[8..10].copy_from_slice(&(len as u16).to_le_bytes());
         let small = rng.below(2) == 0;
-        let payload: Vec<u8> =
-            rng.bytes(len.min(MAX_PAYLOAD)).into_iter().map(|b| if small { b % 3 } else { b }).collect();
+        let payload: Vec<u8> = rng
+            .bytes(len.min(MAX_PAYLOAD))
+            .into_iter()
+            .map(|b| if small { b % 3 } else { b })
+            .collect();
         frame[10..10 + payload.len()].copy_from_slice(&payload);
         let crc = steno_protocol::crc::crc32(&frame[..FRAME_LEN - 4]);
         frame[FRAME_LEN - 4..].copy_from_slice(&crc.to_le_bytes());
@@ -155,7 +276,10 @@ fn random_frames_never_panic_and_accepted_ones_re_encode_identically() {
             assert_eq!(again[..], frame[..], "{m:?}");
         }
     }
-    assert!(accepted > 1000, "only {accepted} random frames were well formed");
+    assert!(
+        accepted > 1000,
+        "only {accepted} random frames were well formed"
+    );
 }
 
 #[test]
@@ -168,14 +292,47 @@ fn random_messages_round_trip() {
         let outline = rng.text(60);
         let context = rng.text(MAX_PAYLOAD - 3 - outline.len());
         let m = match rng.below(6) {
-            0 => Message::Output { stroke_seq: rng.next() as u16, backspaces: rng.next() as u16, text: text.as_bytes() },
-            1 => Message::PartChunk { part: Part::Lexicon, offset: rng.next() as u32, data: &data },
-            2 => Message::Stroke { bits: rng.next() as u32, repeat: rng.below(2) == 1, time_ms: rng.next() as u32 },
-            3 => Message::Command { stroke_seq: 1, kind: CommandKind::Engine, text: text.as_bytes() },
-            4 => Message::SolverOffload { stroke_seq: 2, outline: outline.as_bytes(), context: context.as_bytes() },
-            _ => Message::HelloReply { caps: rng.next() as u32, slot: 1, blob_id: rng.next(), dict_version: 3, fw: b"x" },
+            0 => Message::Output {
+                stroke_seq: rng.next() as u16,
+                backspaces: rng.next() as u16,
+                text: text.as_bytes(),
+            },
+            1 => Message::PartChunk {
+                part: Part::Lexicon,
+                offset: rng.next() as u32,
+                data: &data,
+            },
+            2 => Message::Stroke {
+                bits: rng.next() as u32,
+                repeat: rng.below(2) == 1,
+                time_ms: rng.next() as u32,
+            },
+            3 => Message::Command {
+                stroke_seq: 1,
+                kind: CommandKind::Engine,
+                text: text.as_bytes(),
+            },
+            4 => Message::SolverOffload {
+                stroke_seq: 2,
+                outline: outline.as_bytes(),
+                context: context.as_bytes(),
+            },
+            _ => Message::HelloReply {
+                caps: rng.next() as u32,
+                slot: 1,
+                blob_id: rng.next(),
+                dict_version: 3,
+                fw: b"x",
+            },
         };
-        round_trip(&m, Header { seq: rng.next() as u16, ack: rng.next() as u16, flags: rng.below(4) as u8 });
+        round_trip(
+            &m,
+            Header {
+                seq: rng.next() as u16,
+                ack: rng.next() as u16,
+                flags: rng.below(4) as u8,
+            },
+        );
     }
 }
 
@@ -219,19 +376,43 @@ fn tag_team_reports_round_trip() {
     assert_eq!(back.board_fw, hello.board_fw);
     // A version longer than 22 bytes is cut, on a character boundary
     assert_eq!(back.brain_fw, &hello.brain_fw[..22]);
-    let long = Hello { brain_fw: "0.1.0+ééééééééé".as_bytes(), ..hello };
+    let long = Hello {
+        brain_fw: "0.1.0+ééééééééé".as_bytes(),
+        ..hello
+    };
     let r = long.encode();
     assert!(std::str::from_utf8(Hello::decode(&r).unwrap().brain_fw).is_ok());
 
-    let c = StenoCommand { more: false, kind: 0, text: b"run:browser" };
+    let c = StenoCommand {
+        more: false,
+        kind: 0,
+        text: b"run:browser",
+    };
     assert_eq!(StenoCommand::decode(&c.encode().unwrap()).unwrap(), c);
-    let u = UnicodeRequest { id: 9, more: false, text: "naïve “quotes”".as_bytes() };
+    let u = UnicodeRequest {
+        id: 9,
+        more: false,
+        text: "naïve “quotes”".as_bytes(),
+    };
     assert_eq!(UnicodeRequest::decode(&u.encode().unwrap()).unwrap(), u);
-    let up = BrainUpdate { target: Part::Dict, op: UpdateOp::Chunk, offset: 1 << 20, data: &[9; 56] };
+    let up = BrainUpdate {
+        target: Part::Dict,
+        op: UpdateOp::Chunk,
+        offset: 1 << 20,
+        data: &[9; 56],
+    };
     assert_eq!(BrainUpdate::decode(&up.encode().unwrap()).unwrap(), up);
-    let rom = RomLoader { op: RomOp::Enter, baud: 115_200, data: &[] };
+    let rom = RomLoader {
+        op: RomOp::Enter,
+        baud: 115_200,
+        data: &[],
+    };
     assert_eq!(RomLoader::decode(&rom.encode().unwrap()).unwrap(), rom);
-    let off = Offload { id: 4, answer: true, text: b"computer" };
+    let off = Offload {
+        id: 4,
+        answer: true,
+        text: b"computer",
+    };
     assert_eq!(Offload::decode(&off.encode().unwrap()).unwrap(), off);
 }
 
@@ -255,5 +436,8 @@ fn random_tag_team_reports_never_panic() {
 fn a_job_runs_only_when_both_sides_have_it() {
     use tagteam::caps::{CMD_KEYS, SOLVER_OFFLOAD, UNICODE};
     const { assert!(tagteam::cmd::FIRST >= 0x80 && tagteam::cmd::STENO_COMMAND <= tagteam::cmd::LAST) };
-    assert_eq!(tagteam::agreed(CMD_KEYS | UNICODE, UNICODE | SOLVER_OFFLOAD), UNICODE);
+    assert_eq!(
+        tagteam::agreed(CMD_KEYS | UNICODE, UNICODE | SOLVER_OFFLOAD),
+        UNICODE
+    );
 }

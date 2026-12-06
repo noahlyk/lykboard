@@ -17,7 +17,9 @@ fn stroke(text: &str) -> u32 {
     if text == "*" {
         return UNDO_STROKE;
     }
-    Layout::plover().parse_stroke(text).unwrap_or_else(|| panic!("{text} is not a stroke"))
+    Layout::plover()
+        .parse_stroke(text)
+        .unwrap_or_else(|| panic!("{text} is not a stroke"))
 }
 
 /// The dictionaries of a set, highest priority first, packed.
@@ -25,11 +27,14 @@ fn packed(tables: &Value) -> Vec<u8> {
     let layout = Layout::plover();
     let mut builder = Builder::new();
     for table in tables.as_array().unwrap() {
-        let (entries, invalid) = steno_engine::dict::json::read(&table.to_string(), &layout).unwrap();
+        let (entries, invalid) =
+            steno_engine::dict::json::read(&table.to_string(), &layout).unwrap();
         assert_eq!(invalid, 0);
         builder.add_table(entries);
     }
-    builder.set_words(orthography::parse_wordlist(include_str!("data/plover_golden_words.txt")));
+    builder.set_words(orthography::parse_wordlist(include_str!(
+        "data/plover_golden_words.txt"
+    )));
     builder.finish(1)
 }
 
@@ -56,15 +61,22 @@ fn events(ops: &[Op]) -> Vec<Value> {
 #[test]
 fn every_reference_case_types_what_plover_types() {
     let data: Value = serde_json::from_str(include_str!("data/plover_golden.json")).unwrap();
-    let images: std::collections::HashMap<String, Vec<u8>> =
-        data["sets"].as_object().unwrap().iter().map(|(name, tables)| (name.clone(), packed(tables))).collect();
+    let images: std::collections::HashMap<String, Vec<u8>> = data["sets"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(name, tables)| (name.clone(), packed(tables)))
+        .collect();
     let mut failures = Vec::new();
     let cases = data["cases"].as_array().unwrap();
     for case in cases {
         let name = case["name"].as_str().unwrap();
         let dict = PackedDict::open(&images[case["set"].as_str().unwrap()], true).unwrap();
-        let mut translator =
-            Translator::with_reader(dict, steno_engine::translate::NoReader, options(&case["config"]));
+        let mut translator = Translator::with_reader(
+            dict,
+            steno_engine::translate::NoReader,
+            options(&case["config"]),
+        );
         // As keymux's test: Plover has no stroke classes, and its `*` reaches back past a cursor move
         translator.set_stroke_classes(false);
         translator.set_undo_stops_at_barrier(false);
@@ -91,10 +103,18 @@ fn every_reference_case_types_what_plover_types() {
         "{} of {} cases differ from Plover. The first ones:\n{}",
         failures.len(),
         cases.len(),
-        failures.iter().take(12).cloned().collect::<Vec<_>>().join("\n")
+        failures
+            .iter()
+            .take(12)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
     );
     assert_eq!(cases.len(), 4437);
-    let steps: usize = cases.iter().map(|c| c["strokes"].as_array().unwrap().len()).sum();
+    let steps: usize = cases
+        .iter()
+        .map(|c| c["strokes"].as_array().unwrap().len())
+        .sum();
     assert_eq!(steps, 18_881);
 }
 
@@ -104,15 +124,23 @@ fn suffixes_attach_exactly_as_plover_does() {
     let words = orthography::parse_wordlist(include_str!("data/orthography_words.txt"));
     assert!(words.has_words());
     let ortho = orthography::WithWords(words);
-    let cases: Vec<(String, String, String)> = serde_json::from_str(include_str!("data/orthography_golden.json")).unwrap();
+    let cases: Vec<(String, String, String)> =
+        serde_json::from_str(include_str!("data/orthography_golden.json")).unwrap();
     let wrong: Vec<String> = cases
         .iter()
         .filter_map(|(word, suffix, expected)| {
             let got = ortho.add_suffix(word, suffix);
-            (&got != expected).then(|| format!("{word} + {suffix}: Plover {expected:?}, port {got:?}"))
+            (&got != expected)
+                .then(|| format!("{word} + {suffix}: Plover {expected:?}, port {got:?}"))
         })
         .collect();
-    assert!(wrong.is_empty(), "{} of {} differ from Plover:\n{}", wrong.len(), cases.len(), wrong[..wrong.len().min(25)].join("\n"));
+    assert!(
+        wrong.is_empty(),
+        "{} of {} differ from Plover:\n{}",
+        wrong.len(),
+        cases.len(),
+        wrong[..wrong.len().min(25)].join("\n")
+    );
 }
 
 /// The same with the word list read from a packed image.
@@ -128,7 +156,8 @@ fn the_packed_word_list_spells_as_the_plain_one() {
         assert_eq!(dict.rank(word), Some(*rank), "{word}");
     }
     assert_eq!(dict.rank("notaword-xyz"), None);
-    let cases: Vec<(String, String, String)> = serde_json::from_str(include_str!("data/orthography_golden.json")).unwrap();
+    let cases: Vec<(String, String, String)> =
+        serde_json::from_str(include_str!("data/orthography_golden.json")).unwrap();
     for (word, suffix, expected) in cases.iter().step_by(7) {
         assert_eq!(&dict.add_suffix(word, suffix), expected);
     }

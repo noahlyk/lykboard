@@ -24,7 +24,10 @@ fn a_chord_of_board_keys_is_a_stroke_once_every_key_is_up() {
     }
     assert_eq!(c.release(key("T1")), (true, None));
     assert_eq!(c.release(key("R3C11")), (true, None));
-    assert_eq!(c.release(key("R4C3")), (true, Some(bit::K | bit::A | bit::RT)));
+    assert_eq!(
+        c.release(key("R4C3")),
+        (true, Some(bit::K | bit::A | bit::RT))
+    );
     assert!(c.idle());
 }
 
@@ -66,7 +69,10 @@ fn typed(reports: &[NkroReport]) -> String {
     for r in reports {
         let shift = r.contains(k::LSHIFT) || r.contains(k::RSHIFT);
         let ctrl = r.contains(k::LCTRL);
-        for u in r.usages().filter(|&u| !k::is_modifier(u) && !last.contains(u)) {
+        for u in r
+            .usages()
+            .filter(|&u| !k::is_modifier(u) && !last.contains(u))
+        {
             if u == k::BACKSPACE {
                 out.pop();
                 continue;
@@ -75,9 +81,8 @@ fn typed(reports: &[NkroReport]) -> String {
                 out.push_str(&format!("<C-{u:02x}>"));
                 continue;
             }
-            let c = (0u8..128).find(|&c| {
-                ascii_key(c).is_some_and(|x| x & 0x7F == u && (x & 0x80 != 0) == shift)
-            });
+            let c = (0u8..128)
+                .find(|&c| ascii_key(c).is_some_and(|x| x & 0x7F == u && (x & 0x80 != 0) == shift));
             out.push(c.map_or('?', char::from));
         }
         last = *r;
@@ -107,8 +112,16 @@ fn text_types_as_us_qwerty_keys_with_a_release_between_repeats() {
     let (reports, _) = drain(&mut t);
     assert_eq!(typed(&reports), "Hello, World! (aa) 42_{x}");
     // Every key goes up before the next goes down: the "aa" is two taps
-    assert!(reports.windows(2).all(|w| w[0].usages().count() == 0 || w[1].usages().count() == 0));
-    assert_eq!(reports.last().unwrap().usages().count(), 0, "ends with every key up");
+    assert!(
+        reports
+            .windows(2)
+            .all(|w| w[0].usages().count() == 0 || w[1].usages().count() == 0)
+    );
+    assert_eq!(
+        reports.last().unwrap().usages().count(),
+        0,
+        "ends with every key up"
+    );
 }
 
 #[test]
@@ -124,7 +137,8 @@ fn backspaces_come_first_and_erase() {
 #[test]
 fn characters_without_a_key_go_by_the_unicode_policy() {
     let mut t = Typer::new(Unicode::Ascii);
-    t.text("\u{201c}caf\u{e9}\u{201d}\u{2014}ok\u{2026}").unwrap();
+    t.text("\u{201c}caf\u{e9}\u{201d}\u{2014}ok\u{2026}")
+        .unwrap();
     assert_eq!(typed(&drain(&mut t).0), "\"cafe\"--ok...");
 
     let mut t = Typer::new(Unicode::Drop);
@@ -160,15 +174,51 @@ fn a_full_queue_says_so() {
 fn key_combinations_hold_and_release_in_order() {
     let mut ev = [(0u8, false); combo::MAX_EVENTS];
     let n = combo::parse("Control_L(BackSpace)", &mut ev).unwrap();
-    assert_eq!(&ev[..n], &[(k::LCTRL, true), (k::BACKSPACE, true), (k::BACKSPACE, false), (k::LCTRL, false)]);
+    assert_eq!(
+        &ev[..n],
+        &[
+            (k::LCTRL, true),
+            (k::BACKSPACE, true),
+            (k::BACKSPACE, false),
+            (k::LCTRL, false)
+        ]
+    );
     let n = combo::parse("super(l) Return", &mut ev).unwrap();
-    assert_eq!(&ev[..n], &[(k::LGUI, true), (k::L, true), (k::L, false), (k::LGUI, false), (k::ENTER, true), (k::ENTER, false)]);
+    assert_eq!(
+        &ev[..n],
+        &[
+            (k::LGUI, true),
+            (k::L, true),
+            (k::L, false),
+            (k::LGUI, false),
+            (k::ENTER, true),
+            (k::ENTER, false)
+        ]
+    );
     let n = combo::parse("control(z shift(z))", &mut ev).unwrap();
     assert_eq!(n, 8);
     let n = combo::parse("plus", &mut ev).unwrap();
-    assert_eq!(&ev[..n], &[(k::LSHIFT, true), (k::EQUAL, true), (k::EQUAL, false), (k::LSHIFT, false)]);
+    assert_eq!(
+        &ev[..n],
+        &[
+            (k::LSHIFT, true),
+            (k::EQUAL, true),
+            (k::EQUAL, false),
+            (k::LSHIFT, false)
+        ]
+    );
     let n = combo::parse("CONTROL_L(A) F5", &mut ev).unwrap();
-    assert_eq!(&ev[..n], &[(k::LCTRL, true), (k::A, true), (k::A, false), (k::LCTRL, false), (k::F1 + 4, true), (k::F1 + 4, false)]);
+    assert_eq!(
+        &ev[..n],
+        &[
+            (k::LCTRL, true),
+            (k::A, true),
+            (k::A, false),
+            (k::LCTRL, false),
+            (k::F1 + 4, true),
+            (k::F1 + 4, false)
+        ]
+    );
     assert_eq!(combo::parse("Control_L(BackSpace", &mut ev), None);
     assert_eq!(combo::parse("Hyper_L(x)", &mut ev), None);
     assert_eq!(combo::parse("", &mut ev), Some(0));
@@ -177,14 +227,22 @@ fn key_combinations_hold_and_release_in_order() {
     assert!(t.combo("Control_L(BackSpace)").unwrap());
     assert!(!t.combo("nonsense_key").unwrap());
     let (reports, _) = drain(&mut t);
-    assert!(reports.iter().any(|r| r.contains(k::LCTRL) && r.contains(k::BACKSPACE)));
+    assert!(
+        reports
+            .iter()
+            .any(|r| r.contains(k::LCTRL) && r.contains(k::BACKSPACE))
+    );
     assert_eq!(reports.last().unwrap().usages().count(), 0);
 }
 
 #[test]
 fn the_mode_changes_only_with_every_key_up() {
     let mut m = ModeSwitch::new();
-    assert_eq!(m.update(true, true, false), Mode::Plain, "not while a key is down");
+    assert_eq!(
+        m.update(true, true, false),
+        Mode::Plain,
+        "not while a key is down"
+    );
     assert_eq!(m.update(true, true, true), Mode::Steno);
     // The brain lost mid-stroke: steno until the keys are up
     assert_eq!(m.update(true, false, false), Mode::Steno);
@@ -208,25 +266,81 @@ fn the_link_says_hello_then_sends_strokes_once_acknowledged() {
     let (h, m) = decode(&out).unwrap();
     assert!(matches!(m, Message::Hello { .. }));
     assert!(!l.alive(0));
-    let r = reply(1, h.seq, &Message::HelloReply { caps: 3, slot: 0, blob_id: 7, dict_version: 2, fw: b"brain" });
-    assert!(matches!(l.on_frame(1, &r), Event::Up { caps: 3, fw: "brain", .. }));
+    let r = reply(
+        1,
+        h.seq,
+        &Message::HelloReply {
+            caps: 3,
+            slot: 0,
+            blob_id: 7,
+            dict_version: 2,
+            fw: b"brain",
+        },
+    );
+    assert!(matches!(
+        l.on_frame(1, &r),
+        Event::Up {
+            caps: 3,
+            fw: "brain",
+            ..
+        }
+    ));
     assert!(l.alive(1));
 
     assert!(l.stroke(0x1234, false, 5));
     l.next_frame(2, &mut out);
     let (h, m) = decode(&out).unwrap();
-    assert_eq!(m, Message::Stroke { bits: 0x1234, repeat: false, time_ms: 5 });
+    assert_eq!(
+        m,
+        Message::Stroke {
+            bits: 0x1234,
+            repeat: false,
+            time_ms: 5
+        }
+    );
     let stroke_seq = h.seq;
     // Not acknowledged: the same frame again after RESEND_MS
     l.next_frame(3, &mut out);
-    assert!(matches!(decode(&out).unwrap().1, Message::Heartbeat { .. } | Message::Idle));
+    assert!(matches!(
+        decode(&out).unwrap().1,
+        Message::Heartbeat { .. } | Message::Idle
+    ));
     l.next_frame(2 + RESEND_MS, &mut out);
     let (h2, m2) = decode(&out).unwrap();
-    assert_eq!((h2.seq, m2), (stroke_seq, Message::Stroke { bits: 0x1234, repeat: false, time_ms: 5 }));
+    assert_eq!(
+        (h2.seq, m2),
+        (
+            stroke_seq,
+            Message::Stroke {
+                bits: 0x1234,
+                repeat: false,
+                time_ms: 5
+            }
+        )
+    );
     // The ack arrives with an output; the output given once even when sent twice
-    let r = reply(2, stroke_seq, &Message::Output { stroke_seq, backspaces: 0, text: b"cat" });
-    assert_eq!(l.on_frame(40, &r), Event::Output { backspaces: 0, text: "cat", more: false });
-    assert_eq!(l.on_frame(41, &r), Event::None, "a frame sent again is dropped");
+    let r = reply(
+        2,
+        stroke_seq,
+        &Message::Output {
+            stroke_seq,
+            backspaces: 0,
+            text: b"cat",
+        },
+    );
+    assert_eq!(
+        l.on_frame(40, &r),
+        Event::Output {
+            backspaces: 0,
+            text: "cat",
+            more: false
+        }
+    );
+    assert_eq!(
+        l.on_frame(41, &r),
+        Event::None,
+        "a frame sent again is dropped"
+    );
     assert_eq!(l.pending(), 0);
 }
 
@@ -236,7 +350,20 @@ fn a_silent_brain_is_lost_and_unsent_strokes_come_back() {
     let mut out = [0u8; FRAME_LEN];
     l.next_frame(0, &mut out);
     let h = decode(&out).unwrap().0;
-    l.on_frame(0, &reply(1, h.seq, &Message::HelloReply { caps: 0, slot: 0, blob_id: 0, dict_version: 0, fw: b"" }));
+    l.on_frame(
+        0,
+        &reply(
+            1,
+            h.seq,
+            &Message::HelloReply {
+                caps: 0,
+                slot: 0,
+                blob_id: 0,
+                dict_version: 0,
+                fw: b"",
+            },
+        ),
+    );
     l.stroke(1, false, 0);
     l.stroke(2, false, 0);
     // The stroke goes out and is never acknowledged
@@ -253,7 +380,20 @@ fn a_silent_brain_is_lost_and_unsent_strokes_come_back() {
     let mut l = HandsLink::new(b"x", 0);
     l.next_frame(0, &mut out);
     let h = decode(&out).unwrap().0;
-    l.on_frame(0, &reply(1, h.seq, &Message::HelloReply { caps: 0, slot: 0, blob_id: 0, dict_version: 0, fw: b"" }));
+    l.on_frame(
+        0,
+        &reply(
+            1,
+            h.seq,
+            &Message::HelloReply {
+                caps: 0,
+                slot: 0,
+                blob_id: 0,
+                dict_version: 0,
+                fw: b"",
+            },
+        ),
+    );
     assert!(l.alive(LOST_MS - 1));
     assert!(!l.alive(LOST_MS));
 }

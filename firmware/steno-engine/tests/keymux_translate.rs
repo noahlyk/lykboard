@@ -3,7 +3,11 @@
 //! `SHOUT_PLUGIN` (the outline upper-cased, bit 23 a join key) is the [`Shout`] reader here. Key combinations are
 //! compared as Plover writes them (keymux compares the key events they become).
 
-#![allow(clippy::literal_string_with_formatting_args, clippy::too_many_lines, dead_code)]
+#![allow(
+    clippy::literal_string_with_formatting_args,
+    clippy::too_many_lines,
+    dead_code
+)]
 
 use steno_engine::dict::{Builder, PackedDict};
 use steno_engine::formatter::{Op, Options};
@@ -26,9 +30,13 @@ impl Reader for Shout {
     }
     fn read(&self, strokes: &[u32], before: &str, _: Option<u32>) -> Option<String> {
         if self.echo {
-            return Some(format!("({before}|{})", self.layout.render_strokes(strokes)));
+            return Some(format!(
+                "({before}|{})",
+                self.layout.render_strokes(strokes)
+            ));
         }
-        self.on.then(|| self.layout.render_strokes(strokes).to_uppercase())
+        self.on
+            .then(|| self.layout.render_strokes(strokes).to_uppercase())
     }
 }
 
@@ -40,8 +48,15 @@ fn render_stroke(bits: u32) -> String {
 fn with_context_plugin(json: &str, _name: &str) -> T {
     Translator::with_reader(
         packed(json, &Layout::plover(), &[]),
-        Shout { layout: Layout::plover(), on: false, echo: true },
-        Options { start_attached: true, ..Options::default() },
+        Shout {
+            layout: Layout::plover(),
+            on: false,
+            echo: true,
+        },
+        Options {
+            start_attached: true,
+            ..Options::default()
+        },
     )
 }
 
@@ -53,14 +68,18 @@ fn stroke(text: &str) -> u32 {
     if text == "*" {
         return UNDO_STROKE;
     }
-    Layout::plover().parse_stroke(text).unwrap_or_else(|| panic!("{text} is not a stroke"))
+    Layout::plover()
+        .parse_stroke(text)
+        .unwrap_or_else(|| panic!("{text} is not a stroke"))
 }
 
 fn joined_stroke(text: &str) -> u32 {
     if text == "*" {
         return UNDO_STROKE;
     }
-    plus().parse_stroke(text).unwrap_or_else(|| panic!("{text} is not a stroke"))
+    plus()
+        .parse_stroke(text)
+        .unwrap_or_else(|| panic!("{text} is not a stroke"))
 }
 
 fn packed(json: &str, layout: &Layout, extra: &[(Vec<u32>, &str)]) -> PackedDict<'static> {
@@ -77,8 +96,15 @@ fn packed(json: &str, layout: &Layout, extra: &[(Vec<u32>, &str)]) -> PackedDict
 fn translator(json: &str) -> T {
     Translator::with_reader(
         packed(json, &Layout::plover(), &[]),
-        Shout { layout: Layout::plover(), on: false, echo: false },
-        Options { start_attached: true, ..Options::default() },
+        Shout {
+            layout: Layout::plover(),
+            on: false,
+            echo: false,
+        },
+        Options {
+            start_attached: true,
+            ..Options::default()
+        },
     )
 }
 
@@ -86,8 +112,15 @@ fn translator(json: &str) -> T {
 fn class_translator(json: &str, _name: &str) -> T {
     let mut t = Translator::with_reader(
         packed(json, &plus(), &[]),
-        Shout { layout: plus(), on: true, echo: false },
-        Options { start_attached: true, ..Options::default() },
+        Shout {
+            layout: plus(),
+            on: true,
+            echo: false,
+        },
+        Options {
+            start_attached: true,
+            ..Options::default()
+        },
     );
     t.set_layout(plus());
     t
@@ -98,9 +131,20 @@ fn join_dict_translator() -> T {
     let kat = Layout::plover().parse_stroke("KAT").unwrap();
     let joined_g = Layout::plover().parse_stroke("-G").unwrap() | (1 << 23);
     Translator::with_reader(
-        packed(r#"{"KAT": "cat", "-G": "ging"}"#, &Layout::plover(), &[(vec![kat, joined_g], "catting")]),
-        Shout { layout: Layout::plover(), on: false, echo: false },
-        Options { start_attached: true, ..Options::default() },
+        packed(
+            r#"{"KAT": "cat", "-G": "ging"}"#,
+            &Layout::plover(),
+            &[(vec![kat, joined_g], "catting")],
+        ),
+        Shout {
+            layout: Layout::plover(),
+            on: false,
+            echo: false,
+        },
+        Options {
+            start_attached: true,
+            ..Options::default()
+        },
     )
 }
 
@@ -149,9 +193,7 @@ fn word_delete_keys() -> String {
     "control_l(backspace)".to_string()
 }
 
-
-const BACK_DICT: &str =
-    r#"{"KAT": "cat", "TKOG": "dog", "SPW": "{:back}", "PW-FP": "{:back:3}"}"#;
+const BACK_DICT: &str = r#"{"KAT": "cat", "TKOG": "dog", "SPW": "{:back}", "PW-FP": "{:back:3}"}"#;
 
 const HISTORY_DICT: &str = r#"{
     "KAT": "cat", "TKOG": "dog", "-G": "{^ing}", "PWEUPBG": "big",
@@ -192,7 +234,7 @@ const CONTROL_CLASS_JSON: &str = r#"{
     "SKWR": "{:overlay:toggle}", "SKWR*": "{:tape:clear}", "-FP": "{:lookup:toggle}"
 }"#;
 
-    #[test]
+#[test]
 fn back_erases_a_character_and_undo_types_it_again() {
     let mut t = translator(BACK_DICT);
     t.stroke(stroke("KAT"));
@@ -658,7 +700,8 @@ fn transparent_strokes_at_the_start_the_end_and_in_a_row_leave_no_trace() {
 
 #[test]
 fn a_transparent_stroke_does_not_disturb_capitals_or_attachment() {
-    let json = r#"{"KAT": "cat", "TKOG": "dog", "KP*": "{-|}", "STKPW": "{:transparent}{plover:focus}"}"#;
+    let json =
+        r#"{"KAT": "cat", "TKOG": "dog", "KP*": "{-|}", "STKPW": "{:transparent}{plover:focus}"}"#;
     let mut t = class_translator(json, "transparent-caps");
     assert_eq!(run(&mut t, &["KAT", "KP*", "STKPW", "TKOG"]), "cat Dog");
 }

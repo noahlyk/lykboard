@@ -101,10 +101,7 @@ const RULES: &[(&str, &str)] = &[
     // establish + s = establishes (sibilant pluralization)
     (r"^(.*(?:s|sh|x|z|zh)) \^ s$", r"\1es"),
     // speech + s = speeches (soft ch pluralization)
-    (
-        r"^(.*(?:oa|ea|i|ee|oo|au|ou|l|n|r|t)ch) \^ s$",
-        r"\1es",
-    ),
+    (r"^(.*(?:oa|ea|i|ee|oo|au|ou|l|n|r|t)ch) \^ s$", r"\1es"),
     // cherry + s = cherries (consonant + y pluralization)
     (r"^(.+[bcdfghjklmnpqrstvwxz])y \^ s$", r"\1ies"),
     // == y ==
@@ -223,7 +220,8 @@ fn rules() -> &'static [Regex] {
             RULES
                 .iter()
                 .map(|(pattern, _)| {
-                    Regex::new(&format!("(?i){pattern}")).unwrap_or_else(|| panic!("orthography rule {pattern}"))
+                    Regex::new(&format!("(?i){pattern}"))
+                        .unwrap_or_else(|| panic!("orthography rule {pattern}"))
                 })
                 .collect(),
         )
@@ -235,7 +233,10 @@ fn rules() -> &'static [Regex] {
 fn blocked_by_look_behind(stem: &str) -> bool {
     let chars: Vec<char> = stem.chars().flat_map(char::to_lowercase).collect();
     let n = chars.len();
-    n >= 5 && chars[n - 3..] == ['r', 'c', 'h'] && chars[n - 4] == 'a' && matches!(chars[n - 5], 'g' | 'i' | 'n')
+    n >= 5
+        && chars[n - 3..] == ['r', 'c', 'h']
+        && chars[n - 4] == 'a'
+        && matches!(chars[n - 5], 'g' | 'i' | 'n')
 }
 
 /// What `\1` and `\2` in a rule's replacement stand for.
@@ -246,7 +247,13 @@ fn expand(template: &str, captures: &[Option<&str>]) -> String {
         if c == '\\' {
             if let Some(digit) = chars.clone().next().and_then(|d| d.to_digit(10)) {
                 chars.next();
-                out.push_str(captures.get(digit as usize).copied().flatten().unwrap_or(""));
+                out.push_str(
+                    captures
+                        .get(digit as usize)
+                        .copied()
+                        .flatten()
+                        .unwrap_or(""),
+                );
                 continue;
             }
         }
@@ -264,7 +271,9 @@ fn candidates(word: &str, suffix: &str, check: &dyn Fn(&str) -> bool) -> Vec<Str
         .enumerate()
         .filter_map(|(i, (regex, (_, replacement)))| {
             let captures = regex.captures(&text)?;
-            if i == SOFT_CH_RULE && blocked_by_look_behind(captures.get(1).copied().flatten().unwrap_or("")) {
+            if i == SOFT_CH_RULE
+                && blocked_by_look_behind(captures.get(1).copied().flatten().unwrap_or(""))
+            {
                 return None;
             }
             let expanded = expand(replacement, &captures);
@@ -291,13 +300,18 @@ fn add_suffix_to_word(words: &dyn WordRank, word: &str, suffix: &str) -> String 
         return found.swap_remove(0);
     }
     // No word to go by: the first rule that matches
-    candidates(word, suffix, &|_| true).into_iter().next().unwrap_or(simple)
+    candidates(word, suffix, &|_| true)
+        .into_iter()
+        .next()
+        .unwrap_or(simple)
 }
 
 /// `suffix` attached to `word` the way English spells it, by `words`. Anything after a space in `suffix` is kept
 /// as it is.
 pub fn add_suffix(words: &dyn WordRank, word: &str, suffix: &str) -> String {
-    let (head, rest) = suffix.split_once(' ').map_or((suffix, None), |(h, r)| (h, Some(r)));
+    let (head, rest) = suffix
+        .split_once(' ')
+        .map_or((suffix, None), |(h, r)| (h, Some(r)));
     let mut out = add_suffix_to_word(words, word, head);
     if let Some(rest) = rest {
         out.push(' ');

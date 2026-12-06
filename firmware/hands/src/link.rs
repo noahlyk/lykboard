@@ -57,15 +57,36 @@ pub enum Event<'a> {
     /// Nothing for the caller (idle, heartbeat, an ack, a bad frame).
     None,
     /// The brain came up: its capabilities, running slot, solver blob id, dictionary version, firmware version.
-    Up { caps: u32, slot: u8, blob_id: u64, dict_version: u32, fw: &'a str },
+    Up {
+        caps: u32,
+        slot: u8,
+        blob_id: u64,
+        dict_version: u32,
+        fw: &'a str,
+    },
     /// Delete `backspaces` characters, then type `text`; `more` when another piece of the same answer follows.
-    Output { backspaces: u16, text: &'a str, more: bool },
+    Output {
+        backspaces: u16,
+        text: &'a str,
+        more: bool,
+    },
     /// A key combination to press or an engine command.
-    Command { kind: link::CommandKind, text: &'a str },
+    Command {
+        kind: link::CommandKind,
+        text: &'a str,
+    },
     /// The brain's state.
-    Status { state: link::BrainState, slot: u8, detail: u16 },
+    Status {
+        state: link::BrainState,
+        slot: u8,
+        detail: u16,
+    },
     /// Pass this solver miss to keymux when it is there.
-    Offload { stroke_seq: u16, outline: &'a str, context: &'a str },
+    Offload {
+        stroke_seq: u16,
+        outline: &'a str,
+        context: &'a str,
+    },
     /// Answer to an update step.
     Ack { of_seq: u16, code: u8 },
 }
@@ -95,11 +116,29 @@ pub struct HandsLink {
 #[derive(Clone, Copy, Debug)]
 pub enum Extra {
     ResetContext,
-    Options { spaces_after: bool, start_attached: bool, start_capitalized: bool },
-    PartBegin { part: link::Part, size: u32, crc: u32, version: u32 },
-    PartChunk { part: link::Part, offset: u32, len: u8, data: [u8; 64] },
-    PartCommit { part: link::Part },
-    PartAbort { part: link::Part },
+    Options {
+        spaces_after: bool,
+        start_attached: bool,
+        start_capitalized: bool,
+    },
+    PartBegin {
+        part: link::Part,
+        size: u32,
+        crc: u32,
+        version: u32,
+    },
+    PartChunk {
+        part: link::Part,
+        offset: u32,
+        len: u8,
+        data: [u8; 64],
+    },
+    PartCommit {
+        part: link::Part,
+    },
+    PartAbort {
+        part: link::Part,
+    },
 }
 
 impl HandsLink {
@@ -112,7 +151,11 @@ impl HandsLink {
             last_heard_ms: None,
             last_sent_ms: 0,
             hello_sent_ms: None,
-            queue: [Stroke { bits: 0, repeat: false, time_ms: 0 }; STROKES],
+            queue: [Stroke {
+                bits: 0,
+                repeat: false,
+                time_ms: 0,
+            }; STROKES],
             queue_head: 0,
             queue_len: 0,
             in_flight: None,
@@ -125,7 +168,10 @@ impl HandsLink {
 
     /// Whether the brain is up: it answered a Hello and has been heard within [`LOST_MS`].
     pub fn alive(&self, now_ms: u32) -> bool {
-        self.up && self.last_heard_ms.is_some_and(|t| now_ms.wrapping_sub(t) < LOST_MS)
+        self.up
+            && self
+                .last_heard_ms
+                .is_some_and(|t| now_ms.wrapping_sub(t) < LOST_MS)
     }
 
     /// Queue a finished stroke. False when the queue is full (the stroke is dropped).
@@ -133,7 +179,11 @@ impl HandsLink {
         if self.queue_len == STROKES {
             return false;
         }
-        self.queue[(self.queue_head + self.queue_len) % STROKES] = Stroke { bits, repeat, time_ms };
+        self.queue[(self.queue_head + self.queue_len) % STROKES] = Stroke {
+            bits,
+            repeat,
+            time_ms,
+        };
         self.queue_len += 1;
         true
     }
@@ -183,17 +233,25 @@ impl HandsLink {
     /// Whether a transfer is due now (besides the brain's IRQ line).
     pub fn wants_transfer(&self, now_ms: u32) -> bool {
         if !self.up {
-            return self.hello_sent_ms.is_none_or(|t| now_ms.wrapping_sub(t) >= HELLO_MS);
+            return self
+                .hello_sent_ms
+                .is_none_or(|t| now_ms.wrapping_sub(t) >= HELLO_MS);
         }
         self.extra.is_some()
             || (self.in_flight.is_none() && self.queue_len > 0)
-            || self.in_flight.is_some_and(|f| now_ms.wrapping_sub(f.sent_ms) >= RESEND_MS)
+            || self
+                .in_flight
+                .is_some_and(|f| now_ms.wrapping_sub(f.sent_ms) >= RESEND_MS)
             || now_ms.wrapping_sub(self.last_sent_ms) >= HEARTBEAT_MS
     }
 
     /// The frame to clock out next.
     pub fn next_frame(&mut self, now_ms: u32, frame: &mut [u8; FRAME_LEN]) {
-        if self.up && self.last_heard_ms.is_some_and(|t| now_ms.wrapping_sub(t) >= LOST_MS) {
+        if self.up
+            && self
+                .last_heard_ms
+                .is_some_and(|t| now_ms.wrapping_sub(t) >= LOST_MS)
+        {
             self.lose();
         }
         let header = |seq: u16, ack: u16| Header { seq, ack, flags: 0 };
@@ -202,19 +260,47 @@ impl HandsLink {
         let seq;
         if !self.up {
             seq = self.seq.next();
-            message = Message::Hello { caps: self.caps, fw: self.fw };
+            message = Message::Hello {
+                caps: self.caps,
+                fw: self.fw,
+            };
             self.hello_sent_ms = Some(now_ms);
         } else if let Some(extra) = self.extra.take() {
             seq = self.seq.next();
             message = match extra {
                 Extra::ResetContext => Message::ResetContext,
-                Extra::Options { spaces_after, start_attached, start_capitalized } => {
-                    Message::Options { spaces_after, start_attached, start_capitalized }
-                }
-                Extra::PartBegin { part, size, crc, version } => Message::PartBegin { part, size, crc, version },
-                Extra::PartChunk { part, offset, len, data: d } => {
+                Extra::Options {
+                    spaces_after,
+                    start_attached,
+                    start_capitalized,
+                } => Message::Options {
+                    spaces_after,
+                    start_attached,
+                    start_capitalized,
+                },
+                Extra::PartBegin {
+                    part,
+                    size,
+                    crc,
+                    version,
+                } => Message::PartBegin {
+                    part,
+                    size,
+                    crc,
+                    version,
+                },
+                Extra::PartChunk {
+                    part,
+                    offset,
+                    len,
+                    data: d,
+                } => {
                     data = d;
-                    Message::PartChunk { part, offset, data: &data[..len as usize] }
+                    Message::PartChunk {
+                        part,
+                        offset,
+                        data: &data[..len as usize],
+                    }
                 }
                 Extra::PartCommit { part } => Message::PartCommit { part },
                 Extra::PartAbort { part } => Message::PartAbort { part },
@@ -225,14 +311,21 @@ impl HandsLink {
                     self.errors += 1;
                     self.lose();
                     seq = self.seq.next();
-                    message = Message::Hello { caps: self.caps, fw: self.fw };
+                    message = Message::Hello {
+                        caps: self.caps,
+                        fw: self.fw,
+                    };
                     self.hello_sent_ms = Some(now_ms);
                 } else {
                     f.tries += 1;
                     f.sent_ms = now_ms;
                     self.in_flight = Some(f);
                     seq = f.seq;
-                    message = Message::Stroke { bits: f.stroke.bits, repeat: f.stroke.repeat, time_ms: f.stroke.time_ms };
+                    message = Message::Stroke {
+                        bits: f.stroke.bits,
+                        repeat: f.stroke.repeat,
+                        time_ms: f.stroke.time_ms,
+                    };
                 }
             } else {
                 seq = self.seq.next();
@@ -243,8 +336,17 @@ impl HandsLink {
             self.queue_head = (self.queue_head + 1) % STROKES;
             self.queue_len -= 1;
             seq = self.seq.next();
-            self.in_flight = Some(InFlight { stroke: s, seq, sent_ms: now_ms, tries: 1 });
-            message = Message::Stroke { bits: s.bits, repeat: s.repeat, time_ms: s.time_ms };
+            self.in_flight = Some(InFlight {
+                stroke: s,
+                seq,
+                sent_ms: now_ms,
+                tries: 1,
+            });
+            message = Message::Stroke {
+                bits: s.bits,
+                repeat: s.repeat,
+                time_ms: s.time_ms,
+            };
         } else {
             seq = self.seq.next();
             message = if now_ms.wrapping_sub(self.last_sent_ms) >= HEARTBEAT_MS {
@@ -286,20 +388,56 @@ impl HandsLink {
         }
         let text = |b: &'a [u8]| core::str::from_utf8(b).unwrap_or("");
         match message {
-            Message::HelloReply { caps, slot, blob_id, dict_version, fw } => {
+            Message::HelloReply {
+                caps,
+                slot,
+                blob_id,
+                dict_version,
+                fw,
+            } => {
                 self.up = true;
-                Event::Up { caps, slot, blob_id, dict_version, fw: text(fw) }
+                Event::Up {
+                    caps,
+                    slot,
+                    blob_id,
+                    dict_version,
+                    fw: text(fw),
+                }
             }
             // Anything but a hello reply before the brain is up: it restarted and must hear a Hello first
             _ if !self.up => Event::None,
-            Message::Output { backspaces, text: t, .. } => {
-                Event::Output { backspaces, text: text(t), more: header.flags & link::flags::MORE != 0 }
-            }
-            Message::Command { kind, text: t, .. } => Event::Command { kind, text: text(t) },
-            Message::Status { state, slot, detail, .. } => Event::Status { state, slot, detail },
-            Message::SolverOffload { stroke_seq, outline, context } => {
-                Event::Offload { stroke_seq, outline: text(outline), context: text(context) }
-            }
+            Message::Output {
+                backspaces,
+                text: t,
+                ..
+            } => Event::Output {
+                backspaces,
+                text: text(t),
+                more: header.flags & link::flags::MORE != 0,
+            },
+            Message::Command { kind, text: t, .. } => Event::Command {
+                kind,
+                text: text(t),
+            },
+            Message::Status {
+                state,
+                slot,
+                detail,
+                ..
+            } => Event::Status {
+                state,
+                slot,
+                detail,
+            },
+            Message::SolverOffload {
+                stroke_seq,
+                outline,
+                context,
+            } => Event::Offload {
+                stroke_seq,
+                outline: text(outline),
+                context: text(context),
+            },
             Message::Ack { of_seq, code } => Event::Ack { of_seq, code },
             _ => Event::None,
         }

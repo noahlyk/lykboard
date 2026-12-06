@@ -5,8 +5,8 @@
 //! earlier word, becomes the smallest change: so many backspaces, then some text.
 
 use crate::action::{
-    Action, Case, SPACE, Surround, apply_case, apply_mode, has_word_boundary, is_digits, last_text, last_word,
-    rightmost_word,
+    Action, Case, SPACE, Surround, apply_case, apply_mode, has_word_boundary, is_digits, last_text,
+    last_word, rightmost_word,
 };
 use crate::layout::Layout;
 use crate::meta::meta_to_action;
@@ -548,7 +548,8 @@ impl Formatter {
             for translation in do_.iter_mut() {
                 if !translation.origin.is_stroke() {
                     // Text typed or erased by hand is not translated: it is what it says
-                    let action = crate::translate::recorded_action(&translation.origin, &ctx.last_action);
+                    let action =
+                        crate::translate::recorded_action(&translation.origin, &ctx.last_action);
                     ctx.translated(action.clone());
                     translation.formatting = vec![action];
                     continue;
@@ -561,7 +562,11 @@ impl Formatter {
                     }
                     _ => {
                         let stroke = translation.strokes.first().copied().unwrap_or(0);
-                        raw_to_actions(&self.layout.render_stroke(stroke), &self.layout.render_raw_stroke(stroke), &mut ctx)
+                        raw_to_actions(
+                            &self.layout.render_stroke(stroke),
+                            &self.layout.render_raw_stroke(stroke),
+                            &mut ctx,
+                        )
                     }
                 };
                 if let Some(surround) = surround {

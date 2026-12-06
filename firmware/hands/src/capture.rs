@@ -42,22 +42,22 @@ pub mod bit {
 
 /// (key id, stroke bits) shared by both maps.
 const COMMON: &[(&str, u32)] = &[
-    ("R4C2", bit::S), // A
-    ("R3C2", bit::S), // Q
-    ("R3C3", bit::T), // W
-    ("R4C3", bit::K), // S
-    ("R3C4", bit::P), // E
-    ("R4C4", bit::W), // D
-    ("R3C5", bit::H), // R
-    ("R4C5", bit::R), // F
-    ("T1", bit::A),   // left thumb, outer (Space)
-    ("T2", bit::O),   // left thumb, inner (Enter)
-    ("T3", bit::E),   // right thumb, inner (Del)
-    ("T4", bit::U),   // right thumb, outer (Bksp)
-    ("R3C8", bit::RF), // U
-    ("R4C8", bit::RR), // J
-    ("R3C9", bit::RP), // I
-    ("R4C9", bit::RB), // K
+    ("R4C2", bit::S),   // A
+    ("R3C2", bit::S),   // Q
+    ("R3C3", bit::T),   // W
+    ("R4C3", bit::K),   // S
+    ("R3C4", bit::P),   // E
+    ("R4C4", bit::W),   // D
+    ("R3C5", bit::H),   // R
+    ("R4C5", bit::R),   // F
+    ("T1", bit::A),     // left thumb, outer (Space)
+    ("T2", bit::O),     // left thumb, inner (Enter)
+    ("T3", bit::E),     // right thumb, inner (Del)
+    ("T4", bit::U),     // right thumb, outer (Bksp)
+    ("R3C8", bit::RF),  // U
+    ("R4C8", bit::RR),  // J
+    ("R3C9", bit::RP),  // I
+    ("R4C9", bit::RB),  // K
     ("R3C10", bit::RL), // O
     ("R4C10", bit::RG), // L
     ("R3C11", bit::RT), // P
@@ -77,9 +77,18 @@ const COMMON: &[(&str, u32)] = &[
 ];
 
 /// keymux's default: the star on T, G, H and Y.
-const PLOVER_STAR: &[(&str, u32)] = &[("R3C6", bit::STAR), ("R4C6", bit::STAR), ("R4C7", bit::STAR), ("R3C7", bit::STAR)];
+const PLOVER_STAR: &[(&str, u32)] = &[
+    ("R3C6", bit::STAR),
+    ("R4C6", bit::STAR),
+    ("R4C7", bit::STAR),
+    ("R3C7", bit::STAR),
+];
 /// lyk's: the star on Y, the join key on T and G.
-const LYK_KEYS: &[(&str, u32)] = &[("R3C7", bit::STAR), ("R3C6", bit::JOIN), ("R4C6", bit::JOIN)];
+const LYK_KEYS: &[(&str, u32)] = &[
+    ("R3C7", bit::STAR),
+    ("R3C6", bit::JOIN),
+    ("R4C6", bit::JOIN),
+];
 
 /// Stroke bits by key index; 0 for a key that is not a steno key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,7 +136,11 @@ pub struct Capture {
 
 impl Capture {
     pub const fn new(map: StenoMap) -> Self {
-        Self { map, chord: ChordState::new(), down: [false; NUM_KEYS] }
+        Self {
+            map,
+            chord: ChordState::new(),
+            down: [false; NUM_KEYS],
+        }
     }
 
     pub const fn map(&self) -> &StenoMap {
@@ -164,7 +177,12 @@ impl Capture {
             return (bits != 0, None);
         }
         self.down[key] = false;
-        let still: u32 = self.down.iter().enumerate().filter(|(_, d)| **d).fold(0, |acc, (k, _)| acc | self.map.bits(k));
+        let still: u32 = self
+            .down
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| **d)
+            .fold(0, |acc, (k, _)| acc | self.map.bits(k));
         (true, self.chord.release(bits & !still))
     }
 

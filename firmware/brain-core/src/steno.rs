@@ -21,7 +21,16 @@ use steno_solver::{Deadline, Model, Scratch};
 pub const JOIN: u32 = 1 << 23;
 
 /// The slots that are digits with `#` (Plover's number keys).
-const DIGIT_SLOTS: u32 = (1 << 0) | (1 << 1) | (1 << 3) | (1 << 5) | (1 << 7) | (1 << 8) | (1 << 12) | (1 << 14) | (1 << 16) | (1 << 18);
+const DIGIT_SLOTS: u32 = (1 << 0)
+    | (1 << 1)
+    | (1 << 3)
+    | (1 << 5)
+    | (1 << 7)
+    | (1 << 8)
+    | (1 << 12)
+    | (1 << 14)
+    | (1 << 16)
+    | (1 << 18);
 
 /// The solver as the translator's [`Reader`].
 pub struct Solver<'a> {
@@ -36,7 +45,9 @@ pub struct Solver<'a> {
 
 impl<'a> Solver<'a> {
     pub fn new(model: Option<Model<'a>>) -> Self {
-        let scratch = model.as_ref().map_or_else(Scratch::new_empty, Model::scratch);
+        let scratch = model
+            .as_ref()
+            .map_or_else(Scratch::new_empty, Model::scratch);
         Self {
             model,
             scratch: RefCell::new(scratch),
@@ -59,14 +70,23 @@ impl Reader for Solver<'_> {
 
     fn read(&self, strokes: &[u32], before: &str, prev_stroke: Option<u32>) -> Option<String> {
         let model = self.model.as_ref()?;
-        if strokes.iter().any(|&s| s & NUMBER != 0 && s & DIGIT_SLOTS != 0) {
+        if strokes
+            .iter()
+            .any(|&s| s & NUMBER != 0 && s & DIGIT_SLOTS != 0)
+        {
             return None;
         }
-        let run: alloc::vec::Vec<u32> = strokes.iter().map(|&s| steno_solver::from_host(s)).collect();
+        let run: alloc::vec::Vec<u32> = strokes
+            .iter()
+            .map(|&s| steno_solver::from_host(s))
+            .collect();
         // `history_stroke(0)` is the stroke before the run, `#` alone opens the name lane
         let lane = prev_stroke == Some(NUMBER);
         let mut sc = self.scratch.borrow_mut();
-        sc.set_deadline(self.clock.map(|(now, budget)| Deadline { now, until: now().saturating_add(budget) }));
+        sc.set_deadline(self.clock.map(|(now, budget)| Deadline {
+            now,
+            until: now().saturating_add(budget),
+        }));
         self.asked.set(self.asked.get() + 1);
         let answer = model.answer_bits(&mut sc, &run, before, lane);
         if sc.expired() {
@@ -84,7 +104,14 @@ pub struct Brain<'a> {
 impl<'a> Brain<'a> {
     /// keymux's defaults: the first word attaches to what is there; lyk's layout (`+` is a key).
     pub fn new(dict: PackedDict<'a>, solver: Solver<'a>) -> Self {
-        let mut translator = Translator::with_reader(dict, solver, Options { start_attached: true, ..Options::default() });
+        let mut translator = Translator::with_reader(
+            dict,
+            solver,
+            Options {
+                start_attached: true,
+                ..Options::default()
+            },
+        );
         translator.set_layout(Layout::lyk());
         Self { translator }
     }
@@ -109,12 +136,20 @@ impl<'a> Brain<'a> {
                 OutputOp::Text(text) => flush(link, &mut backspaces, &text),
                 OutputOp::Combo(combo) => {
                     flush(link, &mut backspaces, "");
-                    link.send(Out::Command { stroke_seq: seq, kind: CommandKind::KeyCombo, text: combo });
+                    link.send(Out::Command {
+                        stroke_seq: seq,
+                        kind: CommandKind::KeyCombo,
+                        text: combo,
+                    });
                 }
                 OutputOp::Command(command) => {
                     flush(link, &mut backspaces, "");
                     if !self.run_command(&command) {
-                        link.send(Out::Command { stroke_seq: seq, kind: CommandKind::Engine, text: command });
+                        link.send(Out::Command {
+                            stroke_seq: seq,
+                            kind: CommandKind::Engine,
+                            text: command,
+                        });
                     }
                 }
             }
@@ -134,7 +169,9 @@ impl<'a> Brain<'a> {
                     match key.as_str() {
                         "start_attached" => options.start_attached = truth,
                         "start_capitalized" => options.start_capitalized = truth,
-                        "space_placement" => options.spaces_after = value.eq_ignore_ascii_case("After Output"),
+                        "space_placement" => {
+                            options.spaces_after = value.eq_ignore_ascii_case("After Output")
+                        }
                         _ => {}
                     }
                 }
@@ -160,7 +197,12 @@ impl<'a> Brain<'a> {
         self.translator.start_fresh();
     }
 
-    pub fn set_options(&mut self, spaces_after: bool, start_attached: bool, start_capitalized: bool) {
+    pub fn set_options(
+        &mut self,
+        spaces_after: bool,
+        start_attached: bool,
+        start_capitalized: bool,
+    ) {
         let mut options = self.translator.options();
         options.spaces_after = spaces_after;
         options.start_attached = start_attached;

@@ -88,11 +88,7 @@ impl ChordState {
             // Keys left over from a stroke sent early only count while they are still down
             self.stroke &= !bit;
         }
-        if self.held == 0 {
-            self.take()
-        } else {
-            None
-        }
+        if self.held == 0 { self.take() } else { None }
     }
 
     fn take(&mut self) -> Option<u32> {

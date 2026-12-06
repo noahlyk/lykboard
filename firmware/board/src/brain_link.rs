@@ -35,8 +35,23 @@ use embassy_stm32::usart::{self, Uart};
 macro_rules! brain_link_pins {
     ($p:ident) => {
         (
-            $p.SPI3, $p.PC10, $p.PC12, $p.PC11, $p.DMA1_CH5, $p.DMA1_CH0, $p.PA15, $p.PD12, $p.EXTI12, $p.PD13,
-            $p.PD14, $p.PD15, $p.USART3, $p.PB11, $p.PB10, $p.DMA1_CH3, $p.DMA1_CH1,
+            $p.SPI3,
+            $p.PC10,
+            $p.PC12,
+            $p.PC11,
+            $p.DMA1_CH5,
+            $p.DMA1_CH0,
+            $p.PA15,
+            $p.PD12,
+            $p.EXTI12,
+            $p.PD13,
+            $p.PD14,
+            $p.PD15,
+            $p.USART3,
+            $p.PB11,
+            $p.PB10,
+            $p.DMA1_CH3,
+            $p.DMA1_CH1,
         )
     };
 }
@@ -67,7 +82,14 @@ impl<'d> BrainLink<'d> {
         en: Output<'d>,
         boot: Output<'d>,
     ) -> Self {
-        Self { spi, cs, irq_in, irq_out, en, boot }
+        Self {
+            spi,
+            cs,
+            irq_in,
+            irq_out,
+            en,
+            boot,
+        }
     }
 
     /// The SPI configuration: mode 0, MSB first, [`SPI_HZ`].

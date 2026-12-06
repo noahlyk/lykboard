@@ -33,8 +33,8 @@
 )]
 
 pub mod boot_request;
-pub mod brain_link;
 pub mod bootkey;
+pub mod brain_link;
 pub mod clocks;
 pub mod pins;
 pub mod usb;

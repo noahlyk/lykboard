@@ -37,7 +37,11 @@ impl Regex {
         if !caps.is_match() {
             return None;
         }
-        Some((0..caps.group_len()).map(|i| caps.get_group(i).map(|span| &text[span.range()])).collect())
+        Some(
+            (0..caps.group_len())
+                .map(|i| caps.get_group(i).map(|span| &text[span.range()]))
+                .collect(),
+        )
     }
 }
 
@@ -49,13 +53,18 @@ pub struct Lazy {
 
 impl Lazy {
     pub const fn new(pattern: &'static str) -> Self {
-        Self { pattern, cell: once_cell::race::OnceBox::new() }
+        Self {
+            pattern,
+            cell: once_cell::race::OnceBox::new(),
+        }
     }
 
     /// The compiled pattern. The patterns given to `Lazy` are fixed and tested, so they compile.
     pub fn get(&self) -> &Regex {
         self.cell.get_or_init(|| {
-            alloc::boxed::Box::new(Regex::new(self.pattern).unwrap_or_else(|| panic!("pattern {}", self.pattern)))
+            alloc::boxed::Box::new(
+                Regex::new(self.pattern).unwrap_or_else(|| panic!("pattern {}", self.pattern)),
+            )
         })
     }
 }

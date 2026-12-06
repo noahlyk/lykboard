@@ -2,7 +2,10 @@
 //! the heap written out as the flat image's sections instead ([`super::flat`]).
 
 use super::flat::{FLAT_MAGIC, FLAT_VERSION, HEADER, sec};
-use super::{BELOW_PREFIX, BELOW_SUFFIX, BELOW_WORD, Costs, MAGIC, Model, Node, Reader, SPELLING_BUCKET_BITS, VERSION};
+use super::{
+    BELOW_PREFIX, BELOW_SUFFIX, BELOW_WORD, Costs, MAGIC, Model, Node, Reader,
+    SPELLING_BUCKET_BITS, VERSION,
+};
 use super::{le, outline_hash, rank_cost, spelling_hash};
 use alloc::string::String;
 use alloc::vec;
@@ -17,10 +20,16 @@ struct Slots {
 impl Slots {
     fn new(n: usize) -> Self {
         let bits = (2 * n).max(2).next_power_of_two().trailing_zeros();
-        Self { slots: vec![0; 1 << bits], shift: 64 - bits }
+        Self {
+            slots: vec![0; 1 << bits],
+            shift: 64 - bits,
+        }
     }
     fn find(&self, hash: u64, same: impl Fn(u32) -> bool) -> usize {
-        let t = super::Table { slots: &self.slots, shift: self.shift };
+        let t = super::Table {
+            slots: &self.slots,
+            shift: self.shift,
+        };
         t.find(hash, same)
     }
 }
@@ -65,7 +74,9 @@ impl ListsBuf {
 
 /// FNV-1a over the whole blob: the id the handshake reports.
 pub fn blob_id(blob: &[u8]) -> u64 {
-    blob.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+    blob.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 struct Out {
@@ -115,7 +126,9 @@ pub fn flatten(blob: &[u8]) -> Option<Vec<u8>> {
         let ends = r.u8();
         stem_nodes.push((0..ends).map(|_| r.u32()));
         let outline = stem_outlines.get(i).to_vec();
-        let at = stems.find(outline_hash(outline.iter().copied()), |id| stem_outlines.get(id as usize) == outline.as_slice());
+        let at = stems.find(outline_hash(outline.iter().copied()), |id| {
+            stem_outlines.get(id as usize) == outline.as_slice()
+        });
         if stems.slots[at] == 0 {
             stems.slots[at] = i as u32 + 1;
         }
@@ -128,7 +141,15 @@ pub fn flatten(blob: &[u8]) -> Option<Vec<u8>> {
         word_cost.push(rank_cost(r.u32(), c.rank_weight));
     }
     let n = r.u32() as usize;
-    let spellings: Vec<(u64, u32)> = r.rows(n, 12).map(|row| (u64::from_le_bytes(le(row, 0)), u32::from_le_bytes(le(row, 8)))).collect();
+    let spellings: Vec<(u64, u32)> = r
+        .rows(n, 12)
+        .map(|row| {
+            (
+                u64::from_le_bytes(le(row, 0)),
+                u32::from_le_bytes(le(row, 8)),
+            )
+        })
+        .collect();
     let mut spelling_buckets = vec![0u32; (1 << SPELLING_BUCKET_BITS) + 1];
     for &(hash, _) in &spellings {
         spelling_buckets[(hash >> (64 - SPELLING_BUCKET_BITS)) as usize + 1] += 1;
@@ -139,7 +160,9 @@ pub fn flatten(blob: &[u8]) -> Option<Vec<u8>> {
     let first_morpheme = words.len() as u32;
     let mut known = Slots::new(words.len());
     for i in 0..words.len() {
-        let at = known.find(spelling_hash(words.get(i)), |id| words.get(id as usize) == words.get(i));
+        let at = known.find(spelling_hash(words.get(i)), |id| {
+            words.get(id as usize) == words.get(i)
+        });
         known.slots[at] = i as u32 + 1;
     }
     let n = r.u32() as usize;
@@ -150,15 +173,27 @@ pub fn flatten(blob: &[u8]) -> Option<Vec<u8>> {
         morpheme_prefix.push(r.u8() != 0);
     }
     let n = r.u32() as usize;
-    let edge_start: Vec<u32> = r.rows(n + 1, 4).map(|row| u32::from_le_bytes(le(row, 0))).collect();
-    let end_start: Vec<u32> = r.rows(n + 1, 4).map(|row| u32::from_le_bytes(le(row, 0))).collect();
+    let edge_start: Vec<u32> = r
+        .rows(n + 1, 4)
+        .map(|row| u32::from_le_bytes(le(row, 0)))
+        .collect();
+    let end_start: Vec<u32> = r
+        .rows(n + 1, 4)
+        .map(|row| u32::from_le_bytes(le(row, 0)))
+        .collect();
     let m = r.u32() as usize;
     let masks: Vec<u64> = (0..m).map(|_| r.u64()).collect();
     let m = r.u32() as usize;
     if n == 0 || m + 1 != n || edge_start[n] as usize != m {
         return None;
     }
-    let mut nodes = vec![Node { lookahead: u32::MAX / 4, ..Node::default() }; n + 1];
+    let mut nodes = vec![
+        Node {
+            lookahead: u32::MAX / 4,
+            ..Node::default()
+        };
+        n + 1
+    ];
     for (at, node) in nodes.iter_mut().enumerate() {
         node.first = edge_start[at] + 1;
     }
@@ -169,7 +204,10 @@ pub fn flatten(blob: &[u8]) -> Option<Vec<u8>> {
         (node.class, node.letters, node.flags) = (u16::from_le_bytes(le(row, 4)), row[6], row[7]);
     }
     let m = r.u32() as usize;
-    let ends: Vec<(u32, u8)> = r.rows(m, 5).map(|row| (u32::from_le_bytes(le(row, 0)), row[4])).collect();
+    let ends: Vec<(u32, u8)> = r
+        .rows(m, 5)
+        .map(|row| (u32::from_le_bytes(le(row, 0)), row[4]))
+        .collect();
     for at in (0..n).rev() {
         let kids = nodes[at].first as usize..nodes[at + 1].first as usize;
         let mut below = 0;
@@ -181,7 +219,11 @@ pub fn flatten(blob: &[u8]) -> Option<Vec<u8>> {
                 Some(m) if morpheme_prefix[m as usize] => BELOW_PREFIX,
                 Some(_) => BELOW_SUFFIX,
             };
-            let cost = if w < first_morpheme { word_cost[w as usize] } else { word_cost[w as usize].max(c.morpheme_lookahead) };
+            let cost = if w < first_morpheme {
+                word_cost[w as usize]
+            } else {
+                word_cost[w as usize].max(c.morpheme_lookahead)
+            };
             best = best.min(cost + u32::from(extra));
         }
         for kid in &nodes[kids] {
@@ -204,11 +246,16 @@ pub fn flatten(blob: &[u8]) -> Option<Vec<u8>> {
         right.push(r.u8());
         let row = r.u32();
         rows.push(rows[i] + row);
-        let at = ctx_table.find(spelling_hash(ctx_words.get(i)), |id| ctx_words.get(id as usize) == ctx_words.get(i));
+        let at = ctx_table.find(spelling_hash(ctx_words.get(i)), |id| {
+            ctx_words.get(id as usize) == ctx_words.get(i)
+        });
         ctx_table.slots[at] = i as u32 + 1;
     }
     let m = *rows.last().unwrap_or(&0) as usize;
-    let (next, pmi): (Vec<u32>, Vec<i8>) = r.rows(m, 5).map(|row| (u32::from_le_bytes(le(row, 0)), row[4].cast_signed())).unzip();
+    let (next, pmi): (Vec<u32>, Vec<i8>) = r
+        .rows(m, 5)
+        .map(|row| (u32::from_le_bytes(le(row, 0)), row[4].cast_signed()))
+        .unzip();
     let nested = r.u32() as usize;
     let names = if nested == 0 {
         Vec::new()
@@ -228,7 +275,10 @@ pub fn flatten(blob: &[u8]) -> Option<Vec<u8>> {
     let _ = small;
 
     // --- write the sections ---
-    let mut out = Out { bytes: vec![0u8; HEADER + 8 * sec::COUNT], sections: [(0, 0); sec::COUNT] };
+    let mut out = Out {
+        bytes: vec![0u8; HEADER + 8 * sec::COUNT],
+        sections: [(0, 0); sec::COUNT],
+    };
     // The small tables keep the blob's own bytes, headed by its magic and version
     out.put(sec::SMALL, &blob[..small_end]);
     out.put_u32(sec::STEM_SLOTS, &stems.slots);
@@ -248,12 +298,24 @@ pub fn flatten(blob: &[u8]) -> Option<Vec<u8>> {
     out.put(sec::SPELL_HASHES, bytemuck::cast_slice(&hashes));
     out.put_u32(sec::SPELL_RANKS, &ranks);
     out.put_u32(sec::SPELL_BUCKETS, &spelling_buckets);
-    out.put(sec::MORPHEME_PREFIX, &morpheme_prefix.iter().map(|&p| u8::from(p)).collect::<Vec<_>>());
+    out.put(
+        sec::MORPHEME_PREFIX,
+        &morpheme_prefix
+            .iter()
+            .map(|&p| u8::from(p))
+            .collect::<Vec<_>>(),
+    );
     out.put(sec::NODES, bytemuck::cast_slice(&nodes));
     out.put_u32(sec::END_START, &end_start);
     out.put(sec::MASKS, bytemuck::cast_slice(&masks));
-    out.put_u32(sec::ENDS_WORD, &ends.iter().map(|e| e.0).collect::<Vec<_>>());
-    out.put(sec::ENDS_EXTRA, &ends.iter().map(|e| e.1).collect::<Vec<_>>());
+    out.put_u32(
+        sec::ENDS_WORD,
+        &ends.iter().map(|e| e.0).collect::<Vec<_>>(),
+    );
+    out.put(
+        sec::ENDS_EXTRA,
+        &ends.iter().map(|e| e.1).collect::<Vec<_>>(),
+    );
     out.put(sec::CTX_TEXT, ctx_words.pool.as_bytes());
     out.put_u32(sec::CTX_TEXT_ENDS, &ctx_words.ends);
     out.put_u32(sec::CTX_SLOTS, &ctx_table.slots);

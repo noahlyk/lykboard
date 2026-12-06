@@ -17,8 +17,20 @@ pub struct Partition {
     pub size: u32,
 }
 
-const fn p(name: &'static str, kind: &'static str, subtype: &'static str, offset: u32, size: u32) -> Partition {
-    Partition { name, kind, subtype, offset, size }
+const fn p(
+    name: &'static str,
+    kind: &'static str,
+    subtype: &'static str,
+    offset: u32,
+    size: u32,
+) -> Partition {
+    Partition {
+        name,
+        kind,
+        subtype,
+        offset,
+        size,
+    }
 }
 
 /// The data subtypes of the brain's own partitions (ESP-IDF leaves 0x40-0xFE to the application).

@@ -44,17 +44,33 @@ impl Updater {
         self.job.is_some()
     }
 
-    pub fn begin<F: Flash>(&mut self, flash: &F, part: Part, size: u32, crc: u32, version: u32) -> u8 {
+    pub fn begin<F: Flash>(
+        &mut self,
+        flash: &F,
+        part: Part,
+        size: u32,
+        crc: u32,
+        version: u32,
+    ) -> u8 {
         if size > flash.capacity(part) {
             self.job = None;
             return ack::TOO_BIG;
         }
-        self.job = Some(Job { part, size, crc, version, written: 0, erased: 0 });
+        self.job = Some(Job {
+            part,
+            size,
+            crc,
+            version,
+            written: 0,
+            erased: 0,
+        });
         ack::OK
     }
 
     pub fn chunk<F: Flash>(&mut self, flash: &mut F, part: Part, offset: u32, data: &[u8]) -> u8 {
-        let Some(job) = self.job.as_mut() else { return ack::OUT_OF_ORDER };
+        let Some(job) = self.job.as_mut() else {
+            return ack::OUT_OF_ORDER;
+        };
         if job.part != part || offset != job.written || offset + data.len() as u32 > job.size {
             return ack::OUT_OF_ORDER;
         }
@@ -73,7 +89,9 @@ impl Updater {
     }
 
     pub fn commit<F: Flash>(&mut self, flash: &mut F, part: Part) -> u8 {
-        let Some(job) = self.job.take() else { return ack::OUT_OF_ORDER };
+        let Some(job) = self.job.take() else {
+            return ack::OUT_OF_ORDER;
+        };
         if job.part != part || job.written != job.size {
             return ack::OUT_OF_ORDER;
         }

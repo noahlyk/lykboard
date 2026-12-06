@@ -30,12 +30,15 @@ pub const HEADER_LEN: usize = 18 * 4;
 
 /// Translations that hide an outline from the dictionaries after the one that has them.
 pub const fn is_deleted(translation: &str) -> bool {
-    translation.eq_ignore_ascii_case("{:deleted}") || translation.eq_ignore_ascii_case("{PLOVER:DELETED}")
+    translation.eq_ignore_ascii_case("{:deleted}")
+        || translation.eq_ignore_ascii_case("{PLOVER:DELETED}")
 }
 
 /// FNV-1a, 32 bits.
 fn fnv(bytes: impl Iterator<Item = u8>) -> u32 {
-    bytes.fold(0x811c_9dc5, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193))
+    bytes.fold(0x811c_9dc5, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    })
 }
 
 fn outline_hash(strokes: &[u32]) -> u32 {
@@ -73,15 +76,28 @@ const fn u32_at(b: &[u8], i: usize) -> u32 {
 impl Table<'_> {
     /// The record offsets whose hash is `hash`, in order.
     fn candidates(&self, hash: u32) -> impl Iterator<Item = u32> + '_ {
-        let bucket = if self.bits == 0 { 0 } else { (hash >> (32 - self.bits)) as usize };
-        let (lo, hi) = (u32_at(self.buckets, bucket) as usize, u32_at(self.buckets, bucket + 1) as usize);
+        let bucket = if self.bits == 0 {
+            0
+        } else {
+            (hash >> (32 - self.bits)) as usize
+        };
+        let (lo, hi) = (
+            u32_at(self.buckets, bucket) as usize,
+            u32_at(self.buckets, bucket + 1) as usize,
+        );
         // First hash >= `hash` in the bucket's run
         let (mut a, mut b) = (lo, hi);
         while a < b {
             let mid = a + (b - a) / 2;
-            if u32_at(self.hashes, mid) < hash { a = mid + 1 } else { b = mid }
+            if u32_at(self.hashes, mid) < hash {
+                a = mid + 1
+            } else {
+                b = mid
+            }
         }
-        (a..hi).take_while(move |&i| u32_at(self.hashes, i) == hash).map(move |i| u32_at(self.records, i))
+        (a..hi)
+            .take_while(move |&i| u32_at(self.hashes, i) == hash)
+            .map(move |i| u32_at(self.records, i))
     }
 }
 
@@ -119,7 +135,10 @@ impl<'a> PackedDict<'a> {
         }
         let slice = |off: u32, words: usize| -> Result<&'a [u8], Error> {
             let off = off as usize;
-            let end = words.checked_mul(4).and_then(|n| n.checked_add(off)).ok_or(Error::Bounds)?;
+            let end = words
+                .checked_mul(4)
+                .and_then(|n| n.checked_add(off))
+                .ok_or(Error::Bounds)?;
             image.get(off..end).ok_or(Error::Bounds)
         };
         let table = |count: u32, bits: u32, at: usize| -> Result<Table<'a>, Error> {
@@ -138,8 +157,16 @@ impl<'a> PackedDict<'a> {
         let entries = table(h(3), h(5), 6)?;
         let words = table(h(9), h(10), 11)?;
         let blob_off = h(14) as usize;
-        let blob = image.get(blob_off..blob_off + h(15) as usize).ok_or(Error::Bounds)?;
-        let dict = Self { version: h(2), max_len: h(4) as usize, entries, words, blob };
+        let blob = image
+            .get(blob_off..blob_off + h(15) as usize)
+            .ok_or(Error::Bounds)?;
+        let dict = Self {
+            version: h(2),
+            max_len: h(4) as usize,
+            entries,
+            words,
+            blob,
+        };
         // Bucket ends and record offsets stay in range, so lookups cannot index out of the image
         for t in [&dict.entries, &dict.words] {
             let last = u32_at(t.buckets, 1 << t.bits) as usize;
@@ -194,7 +221,15 @@ impl<'a> PackedDict<'a> {
     pub fn iter(&self) -> impl Iterator<Item = (Vec<u32>, &'a str)> + '_ {
         (0..self.entries.count).filter_map(move |i| {
             let (strokes, text) = self.entry(u32_at(self.entries.records, i))?;
-            Some((strokes.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect(), text))
+            Some((
+                strokes
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|c| u32::from_le_bytes(*c))
+                    .collect(),
+                text,
+            ))
         })
     }
 
@@ -205,12 +240,19 @@ impl<'a> PackedDict<'a> {
         }
         let same = |packed: &[u8]| {
             packed.len() == 4 * strokes.len()
-                && packed.as_chunks::<4>().0.iter().zip(strokes).all(|(c, &s)| u32::from_le_bytes(*c) == s)
+                && packed
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(strokes)
+                    .all(|(c, &s)| u32::from_le_bytes(*c) == s)
         };
-        self.entries.candidates(outline_hash(strokes)).find_map(|at| {
-            let (packed, text) = self.entry(at)?;
-            same(packed).then_some(text)
-        })
+        self.entries
+            .candidates(outline_hash(strokes))
+            .find_map(|at| {
+                let (packed, text) = self.entry(at)?;
+                same(packed).then_some(text)
+            })
     }
 }
 
@@ -268,7 +310,8 @@ impl Builder {
     /// One dictionary file's entries, after every higher-priority one. Within the file the last spelling of an
     /// outline wins.
     pub fn add_table(&mut self, entries: impl IntoIterator<Item = (Vec<u32>, String)>) {
-        let mut table: alloc::collections::BTreeMap<Vec<u32>, String> = alloc::collections::BTreeMap::new();
+        let mut table: alloc::collections::BTreeMap<Vec<u32>, String> =
+            alloc::collections::BTreeMap::new();
         for (strokes, text) in entries {
             self.max_len = self.max_len.max(strokes.len());
             table.insert(strokes, text);
@@ -320,12 +363,17 @@ impl Builder {
         // Stable: equal hashes keep the outline order, so the image is the same for the same input
         entries.sort_by_key(|e| e.0);
         words.sort_by_key(|e| e.0);
-        let bits = |n: usize| -> u32 { (n / 4).max(1).next_power_of_two().trailing_zeros().min(20) };
+        let bits =
+            |n: usize| -> u32 { (n / 4).max(1).next_power_of_two().trailing_zeros().min(20) };
         let (entry_bits, word_bits) = (bits(entries.len()), bits(words.len()));
         let buckets = |table: &[(u32, u32)], bits: u32| -> Vec<u32> {
             let mut b = alloc::vec![0u32; (1 << bits) + 1];
             for &(hash, _) in table {
-                let at = if bits == 0 { 0 } else { (hash >> (32 - bits)) as usize };
+                let at = if bits == 0 {
+                    0
+                } else {
+                    (hash >> (32 - bits)) as usize
+                };
                 b[at + 1] += 1;
             }
             for i in 1..b.len() {
@@ -390,7 +438,8 @@ pub mod json {
     /// The entries of a Plover JSON dictionary (outline -> translation), the outlines parsed with `layout`. Entries
     /// whose outline does not parse are counted in the second value.
     pub fn read(text: &str, layout: &Layout) -> Result<(Entries, usize), serde_json::Error> {
-        let map: serde_json::Map<String, serde_json::Value> = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
+        let map: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
         let mut out = Vec::with_capacity(map.len());
         let mut invalid = 0;
         for (key, value) in map {

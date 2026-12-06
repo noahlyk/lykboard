@@ -8,11 +8,23 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 /// The keys in bit order, the number key last.
-const KEYS: [char; 23] =
-    ['S', 'T', 'K', 'P', 'W', 'H', 'R', 'A', 'O', '*', 'E', 'U', 'F', 'R', 'P', 'B', 'L', 'G', 'T', 'S', 'D', 'Z', '#'];
+const KEYS: [char; 23] = [
+    'S', 'T', 'K', 'P', 'W', 'H', 'R', 'A', 'O', '*', 'E', 'U', 'F', 'R', 'P', 'B', 'L', 'G', 'T',
+    'S', 'D', 'Z', '#',
+];
 /// Slots that double as digits with the number key, and their digit.
-const NUMBER_KEYS: [(usize, char); 10] =
-    [(0, '1'), (1, '2'), (3, '3'), (5, '4'), (7, '5'), (8, '0'), (12, '6'), (14, '7'), (16, '8'), (18, '9')];
+const NUMBER_KEYS: [(usize, char); 10] = [
+    (0, '1'),
+    (1, '2'),
+    (3, '3'),
+    (5, '4'),
+    (7, '5'),
+    (8, '0'),
+    (12, '6'),
+    (14, '7'),
+    (16, '8'),
+    (18, '9'),
+];
 const LEFT_END: usize = 7;
 const STAR_SLOT: usize = 9;
 const AFTER_HYPHEN: usize = 10;
@@ -43,7 +55,9 @@ impl Layout {
 
     /// lyk's: the join key `+` (bit 23) and the spelling key `~` (bit 24).
     pub fn lyk() -> Self {
-        Self { extra: alloc::vec!['+', '~'] }
+        Self {
+            extra: alloc::vec!['+', '~'],
+        }
     }
 
     /// One stroke, or `None` when it is not one (or has no keys). Plover's notation: keys in steno order, `-` before
@@ -171,7 +185,10 @@ impl Layout {
     /// A stroke as typed when nothing translates it: left hand, `-`, star, right hand (`STPHA-UBGS`).
     pub fn render_raw_stroke(&self, bits: u32) -> String {
         let letters = |range: core::ops::Range<usize>| -> String {
-            range.filter(|i| bits & (1 << i) != 0).map(|i| KEYS[i]).collect()
+            range
+                .filter(|i| bits & (1 << i) != 0)
+                .map(|i| KEYS[i])
+                .collect()
         };
         let mut out: String = self
             .extra

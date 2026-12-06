@@ -1,5 +1,9 @@
 //! The port against lyk. The tests marked `ignore` need lyk's real blob (it is build output of lyk-steno-theory,
-#![allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::items_after_statements)]
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::items_after_statements
+)]
 //! 28 MB, not in this repo): `LYK_SOLVER_BLOB=~/code/noahlyk/lyk-steno-theory/out/lyk/05-lyk-solver.bin cargo test
 //! -p steno-solver --features std --release -- --ignored`. The full comparison with lyk's own decoder on thousands
 //! of runs is `solver-bench --compare` (`firmware/docs/solver-bench.md`).
@@ -10,10 +14,12 @@ use steno_solver::core::{Deadline, Model};
 fn model() -> &'static Model<'static> {
     static MODEL: std::sync::OnceLock<Model<'static>> = std::sync::OnceLock::new();
     MODEL.get_or_init(|| {
-        let path = std::env::var("LYK_SOLVER_BLOB").expect("set LYK_SOLVER_BLOB to lyk's 05-lyk-solver.bin");
+        let path = std::env::var("LYK_SOLVER_BLOB")
+            .expect("set LYK_SOLVER_BLOB to lyk's 05-lyk-solver.bin");
         let blob = std::fs::read(path).unwrap();
         let flat = steno_solver::flatten(&blob).expect("a LYKS v12 blob");
-        let image: &'static steno_solver::Aligned = Box::leak(Box::new(steno_solver::Aligned::from_bytes(&flat)));
+        let image: &'static steno_solver::Aligned =
+            Box::leak(Box::new(steno_solver::Aligned::from_bytes(&flat)));
         Model::open(image.bytes(), true).unwrap()
     })
 }
@@ -62,7 +68,10 @@ fn a_deadline_gives_the_best_so_far_and_the_next_call_goes_on() {
     fn late() -> u64 {
         10
     }
-    sc.set_deadline(Some(Deadline { now: late, until: 5 }));
+    sc.set_deadline(Some(Deadline {
+        now: late,
+        until: 5,
+    }));
     let read_back = m.answer_with(&mut sc, "TKE/+TER/+PHU/+TPHEUFPL").unwrap();
     assert_eq!(sc.strokes_done(), 0);
     assert_ne!(read_back, "");

@@ -138,12 +138,17 @@ mod task {
             STENO.lock(|s| {
                 let s = &mut *s.borrow_mut();
                 match s.link.on_frame(now, &rx) {
-                    Event::Output { backspaces, text, .. } => {
+                    Event::Output {
+                        backspaces, text, ..
+                    } => {
                         // A full queue cuts the text; the next stroke's answer types on
                         let _ = s.typer.backspaces(usize::from(backspaces));
                         let _ = s.typer.text(text);
                     }
-                    Event::Command { kind: CommandKind::KeyCombo, text } => {
+                    Event::Command {
+                        kind: CommandKind::KeyCombo,
+                        text,
+                    } => {
                         let _ = s.typer.combo(text);
                     }
                     Event::Command { .. } | Event::Offload { .. } => s.unrun += 1,

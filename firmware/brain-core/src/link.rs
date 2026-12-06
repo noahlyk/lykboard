@@ -9,17 +9,46 @@
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
-use steno_protocol::link::{self, BrainState, CommandKind, FRAME_LEN, Header, Message, Part, Seq, flags};
+use steno_protocol::link::{
+    self, BrainState, CommandKind, FRAME_LEN, Header, Message, Part, Seq, flags,
+};
 
 /// A message waiting to go out, owned.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Out {
-    HelloReply { caps: u32, slot: u8, blob_id: u64, dict_version: u32, fw: String },
-    Output { stroke_seq: u16, backspaces: u16, text: String, more: bool },
-    Command { stroke_seq: u16, kind: CommandKind, text: String },
-    Status { state: BrainState, slot: u8, detail: u16, uptime_ms: u32 },
-    Ack { of_seq: u16, code: u8 },
-    SolverOffload { stroke_seq: u16, outline: String, context: String },
+    HelloReply {
+        caps: u32,
+        slot: u8,
+        blob_id: u64,
+        dict_version: u32,
+        fw: String,
+    },
+    Output {
+        stroke_seq: u16,
+        backspaces: u16,
+        text: String,
+        more: bool,
+    },
+    Command {
+        stroke_seq: u16,
+        kind: CommandKind,
+        text: String,
+    },
+    Status {
+        state: BrainState,
+        slot: u8,
+        detail: u16,
+        uptime_ms: u32,
+    },
+    Ack {
+        of_seq: u16,
+        code: u8,
+    },
+    SolverOffload {
+        stroke_seq: u16,
+        outline: String,
+        context: String,
+    },
 }
 
 /// What an incoming frame asks of the brain.
@@ -27,15 +56,46 @@ pub enum Out {
 pub enum In<'a> {
     None,
     /// The F723 (re)started: answer with a hello reply, forget the text so far.
-    Hello { caps: u32, fw: &'a [u8] },
-    Stroke { seq: u16, bits: u32, repeat: bool },
+    Hello {
+        caps: u32,
+        fw: &'a [u8],
+    },
+    Stroke {
+        seq: u16,
+        bits: u32,
+        repeat: bool,
+    },
     ResetContext,
-    Options { spaces_after: bool, start_attached: bool, start_capitalized: bool },
-    PartBegin { seq: u16, part: Part, size: u32, crc: u32, version: u32 },
-    PartChunk { seq: u16, part: Part, offset: u32, data: &'a [u8] },
-    PartCommit { seq: u16, part: Part },
-    PartAbort { seq: u16, part: Part },
-    OffloadAnswer { for_seq: u16, text: &'a [u8] },
+    Options {
+        spaces_after: bool,
+        start_attached: bool,
+        start_capitalized: bool,
+    },
+    PartBegin {
+        seq: u16,
+        part: Part,
+        size: u32,
+        crc: u32,
+        version: u32,
+    },
+    PartChunk {
+        seq: u16,
+        part: Part,
+        offset: u32,
+        data: &'a [u8],
+    },
+    PartCommit {
+        seq: u16,
+        part: Part,
+    },
+    PartAbort {
+        seq: u16,
+        part: Part,
+    },
+    OffloadAnswer {
+        for_seq: u16,
+        text: &'a [u8],
+    },
 }
 
 #[derive(Default)]
@@ -69,13 +129,23 @@ impl BrainLink {
     pub fn send_output(&mut self, stroke_seq: u16, backspaces: u16, text: &str) {
         let pieces: Vec<&str> = link::text_pieces(text, link::MAX_TEXT).collect();
         if pieces.is_empty() {
-            self.send(Out::Output { stroke_seq, backspaces, text: String::new(), more: false });
+            self.send(Out::Output {
+                stroke_seq,
+                backspaces,
+                text: String::new(),
+                more: false,
+            });
             return;
         }
         let last = pieces.len() - 1;
         for (i, piece) in pieces.into_iter().enumerate() {
             let backspaces = if i == 0 { backspaces } else { 0 };
-            self.send(Out::Output { stroke_seq, backspaces, text: String::from(piece), more: i < last });
+            self.send(Out::Output {
+                stroke_seq,
+                backspaces,
+                text: String::from(piece),
+                more: i < last,
+            });
         }
     }
 
@@ -105,38 +175,95 @@ impl BrainLink {
         }
         let ack = self.heard.unwrap_or(0);
         let _ = match &self.unacked {
-            None => Message::Heartbeat { uptime_ms }.encode(Header { seq: self.seq.last(), ack, flags: 0 }, frame),
+            None => Message::Heartbeat { uptime_ms }.encode(
+                Header {
+                    seq: self.seq.last(),
+                    ack,
+                    flags: 0,
+                },
+                frame,
+            ),
             Some((seq, out)) => {
-                let mut fl = if self.queue.is_empty() { 0 } else { flags::PENDING };
+                let mut fl = if self.queue.is_empty() {
+                    0
+                } else {
+                    flags::PENDING
+                };
                 let message = match out {
-                    Out::HelloReply { caps, slot, blob_id, dict_version, fw } => Message::HelloReply {
+                    Out::HelloReply {
+                        caps,
+                        slot,
+                        blob_id,
+                        dict_version,
+                        fw,
+                    } => Message::HelloReply {
                         caps: *caps,
                         slot: *slot,
                         blob_id: *blob_id,
                         dict_version: *dict_version,
                         fw: fw.as_bytes(),
                     },
-                    Out::Output { stroke_seq, backspaces, text, more } => {
+                    Out::Output {
+                        stroke_seq,
+                        backspaces,
+                        text,
+                        more,
+                    } => {
                         if *more {
                             fl |= flags::MORE;
                         }
-                        Message::Output { stroke_seq: *stroke_seq, backspaces: *backspaces, text: text.as_bytes() }
+                        Message::Output {
+                            stroke_seq: *stroke_seq,
+                            backspaces: *backspaces,
+                            text: text.as_bytes(),
+                        }
                     }
-                    Out::Command { stroke_seq, kind, text } => {
-                        Message::Command { stroke_seq: *stroke_seq, kind: *kind, text: text.as_bytes() }
-                    }
-                    Out::Status { state, slot, detail, uptime_ms } => {
-                        Message::Status { state: *state, slot: *slot, detail: *detail, uptime_ms: *uptime_ms }
-                    }
-                    Out::Ack { of_seq, code } => Message::Ack { of_seq: *of_seq, code: *code },
-                    Out::SolverOffload { stroke_seq, outline, context } => Message::SolverOffload {
+                    Out::Command {
+                        stroke_seq,
+                        kind,
+                        text,
+                    } => Message::Command {
+                        stroke_seq: *stroke_seq,
+                        kind: *kind,
+                        text: text.as_bytes(),
+                    },
+                    Out::Status {
+                        state,
+                        slot,
+                        detail,
+                        uptime_ms,
+                    } => Message::Status {
+                        state: *state,
+                        slot: *slot,
+                        detail: *detail,
+                        uptime_ms: *uptime_ms,
+                    },
+                    Out::Ack { of_seq, code } => Message::Ack {
+                        of_seq: *of_seq,
+                        code: *code,
+                    },
+                    Out::SolverOffload {
+                        stroke_seq,
+                        outline,
+                        context,
+                    } => Message::SolverOffload {
                         stroke_seq: *stroke_seq,
                         outline: outline.as_bytes(),
                         // The context is cut to what fits beside the outline
-                        context: cut(context.as_bytes(), link::MAX_PAYLOAD - 3 - outline.len().min(255)),
+                        context: cut(
+                            context.as_bytes(),
+                            link::MAX_PAYLOAD - 3 - outline.len().min(255),
+                        ),
                     },
                 };
-                message.encode(Header { seq: *seq, ack, flags: fl }, frame)
+                message.encode(
+                    Header {
+                        seq: *seq,
+                        ack,
+                        flags: fl,
+                    },
+                    frame,
+                )
             }
         };
     }
@@ -175,11 +302,33 @@ impl BrainLink {
             }
             Message::Stroke { bits, repeat, .. } => In::Stroke { seq, bits, repeat },
             Message::ResetContext => In::ResetContext,
-            Message::Options { spaces_after, start_attached, start_capitalized } => {
-                In::Options { spaces_after, start_attached, start_capitalized }
-            }
-            Message::PartBegin { part, size, crc, version } => In::PartBegin { seq, part, size, crc, version },
-            Message::PartChunk { part, offset, data } => In::PartChunk { seq, part, offset, data },
+            Message::Options {
+                spaces_after,
+                start_attached,
+                start_capitalized,
+            } => In::Options {
+                spaces_after,
+                start_attached,
+                start_capitalized,
+            },
+            Message::PartBegin {
+                part,
+                size,
+                crc,
+                version,
+            } => In::PartBegin {
+                seq,
+                part,
+                size,
+                crc,
+                version,
+            },
+            Message::PartChunk { part, offset, data } => In::PartChunk {
+                seq,
+                part,
+                offset,
+                data,
+            },
             Message::PartCommit { part } => In::PartCommit { seq, part },
             Message::PartAbort { part } => In::PartAbort { seq, part },
             Message::OffloadAnswer { for_seq, text } => In::OffloadAnswer { for_seq, text },

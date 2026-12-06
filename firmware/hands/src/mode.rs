@@ -38,7 +38,11 @@ impl ModeSwitch {
     /// Called every scan: `steno_profile` the active profile is the steno one, `brain_alive` the link is up,
     /// `all_up` no key is down. Returns the mode for this scan.
     pub const fn update(&mut self, steno_profile: bool, brain_alive: bool, all_up: bool) -> Mode {
-        let want = if steno_profile && brain_alive { Mode::Steno } else { Mode::Plain };
+        let want = if steno_profile && brain_alive {
+            Mode::Steno
+        } else {
+            Mode::Plain
+        };
         if all_up {
             self.now = want;
         }

@@ -162,15 +162,32 @@ pub enum Message<'a> {
     Hello { caps: u32, fw: &'a [u8] },
     /// A finished stroke: keymux's stroke bits (`S-` bit 0 ... `-Z` bit 21, `#` bit 22, extra keys after),
     /// `repeat` when it is a hold-to-repeat of the last one, `time_ms` the F723's clock when the last key rose.
-    Stroke { bits: u32, repeat: bool, time_ms: u32 },
+    Stroke {
+        bits: u32,
+        repeat: bool,
+        time_ms: u32,
+    },
     /// Forget what was typed (focus moved, profile switched, a key that moves the caret): the next word starts fresh.
     ResetContext,
     /// Formatter options: spaces after words, start attached, start capitalized.
-    Options { spaces_after: bool, start_attached: bool, start_capitalized: bool },
+    Options {
+        spaces_after: bool,
+        start_attached: bool,
+        start_capitalized: bool,
+    },
     /// Start writing a partition: its total size, the CRC-32 of all of it, a version number.
-    PartBegin { part: Part, size: u32, crc: u32, version: u32 },
+    PartBegin {
+        part: Part,
+        size: u32,
+        crc: u32,
+        version: u32,
+    },
     /// One piece of the partition at `offset` (pieces in order, no gaps).
-    PartChunk { part: Part, offset: u32, data: &'a [u8] },
+    PartChunk {
+        part: Part,
+        offset: u32,
+        data: &'a [u8],
+    },
     /// All pieces sent: check the CRC and, for an image, make it the next boot slot.
     PartCommit { part: Part },
     /// Drop a partition write in progress.
@@ -181,18 +198,41 @@ pub enum Message<'a> {
     // --- Brain to F723 ---
     /// Answer to [`Message::Hello`]: capabilities, the brain's firmware version, the running slot, the solver blob
     /// id and the dictionary version.
-    HelloReply { caps: u32, slot: u8, blob_id: u64, dict_version: u32, fw: &'a [u8] },
+    HelloReply {
+        caps: u32,
+        slot: u8,
+        blob_id: u64,
+        dict_version: u32,
+        fw: &'a [u8],
+    },
     /// What a stroke does to the text: delete `backspaces` characters (Unicode scalar values), then type `text`.
     /// A long text comes in pieces, each but the last with `MORE`; only the first carries the backspaces.
     /// `stroke_seq` is the `seq` of the stroke frame it answers.
-    Output { stroke_seq: u16, backspaces: u16, text: &'a [u8] },
+    Output {
+        stroke_seq: u16,
+        backspaces: u16,
+        text: &'a [u8],
+    },
     /// An engine command or key combination the stroke made, in order with the output around it.
-    Command { stroke_seq: u16, kind: CommandKind, text: &'a [u8] },
+    Command {
+        stroke_seq: u16,
+        kind: CommandKind,
+        text: &'a [u8],
+    },
     /// The brain's state.
-    Status { state: BrainState, slot: u8, detail: u16, uptime_ms: u32 },
+    Status {
+        state: BrainState,
+        slot: u8,
+        detail: u16,
+        uptime_ms: u32,
+    },
     /// Ask keymux to read a solver miss too (`outline` in Plover notation, `context` the text before): the F723
     /// passes it on when keymux is there and answers with [`Message::OffloadAnswer`].
-    SolverOffload { stroke_seq: u16, outline: &'a [u8], context: &'a [u8] },
+    SolverOffload {
+        stroke_seq: u16,
+        outline: &'a [u8],
+        context: &'a [u8],
+    },
 }
 
 mod kind {
@@ -317,7 +357,11 @@ impl<'a> R<'a> {
         Part::from_u8(self.u8()?).ok_or(Error::Malformed)
     }
     const fn end(&self) -> Result<(), Error> {
-        if self.at == self.b.len() { Ok(()) } else { Err(Error::Malformed) }
+        if self.at == self.b.len() {
+            Ok(())
+        } else {
+            Err(Error::Malformed)
+        }
     }
 }
 
@@ -348,7 +392,10 @@ impl Message<'_> {
     /// bytes zeroed, CRC last).
     pub fn encode(&self, header: Header, frame: &mut [u8; FRAME_LEN]) -> Result<(), Error> {
         frame.fill(0);
-        let mut w = W { buf: frame, at: HEADER_LEN };
+        let mut w = W {
+            buf: frame,
+            at: HEADER_LEN,
+        };
         match *self {
             Self::Idle | Self::ResetContext => {}
             Self::Heartbeat { uptime_ms } => w.u32(uptime_ms)?,
@@ -360,15 +407,30 @@ impl Message<'_> {
                 w.u32(caps)?;
                 w.short(fw)?;
             }
-            Self::Stroke { bits, repeat, time_ms } => {
+            Self::Stroke {
+                bits,
+                repeat,
+                time_ms,
+            } => {
                 w.u32(bits)?;
                 w.u8(u8::from(repeat))?;
                 w.u32(time_ms)?;
             }
-            Self::Options { spaces_after, start_attached, start_capitalized } => {
-                w.u8(u8::from(spaces_after) | u8::from(start_attached) << 1 | u8::from(start_capitalized) << 2)?;
+            Self::Options {
+                spaces_after,
+                start_attached,
+                start_capitalized,
+            } => {
+                w.u8(u8::from(spaces_after)
+                    | u8::from(start_attached) << 1
+                    | u8::from(start_capitalized) << 2)?;
             }
-            Self::PartBegin { part, size, crc, version } => {
+            Self::PartBegin {
+                part,
+                size,
+                crc,
+                version,
+            } => {
                 w.u8(part as u8)?;
                 w.u32(size)?;
                 w.u32(crc)?;
@@ -384,31 +446,54 @@ impl Message<'_> {
                 w.u16(for_seq)?;
                 w.put(text)?;
             }
-            Self::HelloReply { caps, slot, blob_id, dict_version, fw } => {
+            Self::HelloReply {
+                caps,
+                slot,
+                blob_id,
+                dict_version,
+                fw,
+            } => {
                 w.u32(caps)?;
                 w.u8(slot)?;
                 w.u64(blob_id)?;
                 w.u32(dict_version)?;
                 w.short(fw)?;
             }
-            Self::Output { stroke_seq, backspaces, text } => {
+            Self::Output {
+                stroke_seq,
+                backspaces,
+                text,
+            } => {
                 w.u16(stroke_seq)?;
                 w.u16(backspaces)?;
                 w.u16(u16::try_from(text.len()).map_err(|_| Error::TooLong)?)?;
                 w.put(text)?;
             }
-            Self::Command { stroke_seq, kind, text } => {
+            Self::Command {
+                stroke_seq,
+                kind,
+                text,
+            } => {
                 w.u16(stroke_seq)?;
                 w.u8(kind as u8)?;
                 w.put(text)?;
             }
-            Self::Status { state, slot, detail, uptime_ms } => {
+            Self::Status {
+                state,
+                slot,
+                detail,
+                uptime_ms,
+            } => {
                 w.u8(state as u8)?;
                 w.u8(slot)?;
                 w.u16(detail)?;
                 w.u32(uptime_ms)?;
             }
-            Self::SolverOffload { stroke_seq, outline, context } => {
+            Self::SolverOffload {
+                stroke_seq,
+                outline,
+                context,
+            } => {
                 w.u16(stroke_seq)?;
                 w.short(outline)?;
                 w.put(context)?;
@@ -436,7 +521,12 @@ pub fn decode(frame: &[u8; FRAME_LEN]) -> Result<(Header, Message<'_>), Error> {
     if frame[1] != LINK_VERSION {
         return Err(Error::Version(frame[1]));
     }
-    let crc = u32::from_le_bytes([frame[FRAME_LEN - 4], frame[FRAME_LEN - 3], frame[FRAME_LEN - 2], frame[FRAME_LEN - 1]]);
+    let crc = u32::from_le_bytes([
+        frame[FRAME_LEN - 4],
+        frame[FRAME_LEN - 3],
+        frame[FRAME_LEN - 2],
+        frame[FRAME_LEN - 1],
+    ]);
     if crc32(&frame[..FRAME_LEN - 4]) != crc {
         return Err(Error::Crc);
     }
@@ -449,13 +539,24 @@ pub fn decode(frame: &[u8; FRAME_LEN]) -> Result<(Header, Message<'_>), Error> {
         seq: u16::from_le_bytes([frame[4], frame[5]]),
         ack: u16::from_le_bytes([frame[6], frame[7]]),
     };
-    let mut r = R { b: &frame[HEADER_LEN..HEADER_LEN + len], at: 0 };
+    let mut r = R {
+        b: &frame[HEADER_LEN..HEADER_LEN + len],
+        at: 0,
+    };
     let message = match frame[2] {
         kind::IDLE => Message::Idle,
         kind::RESET_CONTEXT => Message::ResetContext,
-        kind::HEARTBEAT => Message::Heartbeat { uptime_ms: r.u32()? },
-        kind::ACK => Message::Ack { of_seq: r.u16()?, code: r.u8()? },
-        kind::HELLO => Message::Hello { caps: r.u32()?, fw: r.short()? },
+        kind::HEARTBEAT => Message::Heartbeat {
+            uptime_ms: r.u32()?,
+        },
+        kind::ACK => Message::Ack {
+            of_seq: r.u16()?,
+            code: r.u8()?,
+        },
+        kind::HELLO => Message::Hello {
+            caps: r.u32()?,
+            fw: r.short()?,
+        },
         kind::STROKE => {
             let bits = r.u32()?;
             let repeat = match r.u8()? {
@@ -463,20 +564,40 @@ pub fn decode(frame: &[u8; FRAME_LEN]) -> Result<(Header, Message<'_>), Error> {
                 1 => true,
                 _ => return Err(Error::Malformed),
             };
-            Message::Stroke { bits, repeat, time_ms: r.u32()? }
+            Message::Stroke {
+                bits,
+                repeat,
+                time_ms: r.u32()?,
+            }
         }
         kind::OPTIONS => {
             let f = r.u8()?;
             if f & !0b111 != 0 {
                 return Err(Error::Malformed);
             }
-            Message::Options { spaces_after: f & 1 != 0, start_attached: f & 2 != 0, start_capitalized: f & 4 != 0 }
+            Message::Options {
+                spaces_after: f & 1 != 0,
+                start_attached: f & 2 != 0,
+                start_capitalized: f & 4 != 0,
+            }
         }
-        kind::PART_BEGIN => Message::PartBegin { part: r.part()?, size: r.u32()?, crc: r.u32()?, version: r.u32()? },
-        kind::PART_CHUNK => Message::PartChunk { part: r.part()?, offset: r.u32()?, data: r.rest() },
+        kind::PART_BEGIN => Message::PartBegin {
+            part: r.part()?,
+            size: r.u32()?,
+            crc: r.u32()?,
+            version: r.u32()?,
+        },
+        kind::PART_CHUNK => Message::PartChunk {
+            part: r.part()?,
+            offset: r.u32()?,
+            data: r.rest(),
+        },
         kind::PART_COMMIT => Message::PartCommit { part: r.part()? },
         kind::PART_ABORT => Message::PartAbort { part: r.part()? },
-        kind::OFFLOAD_ANSWER => Message::OffloadAnswer { for_seq: r.u16()?, text: r.rest() },
+        kind::OFFLOAD_ANSWER => Message::OffloadAnswer {
+            for_seq: r.u16()?,
+            text: r.rest(),
+        },
         kind::HELLO_REPLY => Message::HelloReply {
             caps: r.u32()?,
             slot: r.u8()?,
@@ -488,7 +609,11 @@ pub fn decode(frame: &[u8; FRAME_LEN]) -> Result<(Header, Message<'_>), Error> {
             let stroke_seq = r.u16()?;
             let backspaces = r.u16()?;
             let n = r.u16()? as usize;
-            Message::Output { stroke_seq, backspaces, text: r.take(n)? }
+            Message::Output {
+                stroke_seq,
+                backspaces,
+                text: r.take(n)?,
+            }
         }
         kind::COMMAND => Message::Command {
             stroke_seq: r.u16()?,
@@ -501,7 +626,11 @@ pub fn decode(frame: &[u8; FRAME_LEN]) -> Result<(Header, Message<'_>), Error> {
             detail: r.u16()?,
             uptime_ms: r.u32()?,
         },
-        kind::SOLVER_OFFLOAD => Message::SolverOffload { stroke_seq: r.u16()?, outline: r.short()?, context: r.rest() },
+        kind::SOLVER_OFFLOAD => Message::SolverOffload {
+            stroke_seq: r.u16()?,
+            outline: r.short()?,
+            context: r.rest(),
+        },
         _ => return Err(Error::Malformed),
     };
     r.end()?;
@@ -512,9 +641,9 @@ pub fn decode(frame: &[u8; FRAME_LEN]) -> Result<(Header, Message<'_>), Error> {
         | Message::OffloadAnswer { text, .. }
         | Message::Hello { fw: text, .. }
         | Message::HelloReply { fw: text, .. } => core::str::from_utf8(text).is_ok(),
-        Message::SolverOffload { outline, context, .. } => {
-            core::str::from_utf8(outline).is_ok() && core::str::from_utf8(context).is_ok()
-        }
+        Message::SolverOffload {
+            outline, context, ..
+        } => core::str::from_utf8(outline).is_ok() && core::str::from_utf8(context).is_ok(),
         _ => true,
     };
     if !text_ok {

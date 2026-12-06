@@ -18,8 +18,14 @@ use steno_engine::layout::Layout;
 use steno_engine::translate::Dictionary;
 
 fn priority(path: &str) -> (u32, String) {
-    let name = std::path::Path::new(path).file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
-    let number = name.split('-').next().and_then(|n| n.parse().ok()).unwrap_or(u32::MAX);
+    let name = std::path::Path::new(path)
+        .file_name()
+        .map_or(String::new(), |n| n.to_string_lossy().into_owned());
+    let number = name
+        .split('-')
+        .next()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(u32::MAX);
     (number, name.to_lowercase())
 }
 
@@ -37,11 +43,18 @@ fn main() {
                 }
             }
             "--words" => words = args.next(),
-            "--version" => version = args.next().and_then(|v| v.parse().ok()).unwrap_or_else(|| fail("--version N")),
+            "--version" => {
+                version = args
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or_else(|| fail("--version N"))
+            }
             "-o" | "--out" => out = args.next(),
             "--keymux-order" => keymux_order = true,
             "-h" | "--help" => {
-                println!("steno-dict-pack [--layout plover|lyk] [--words FILE] [--version N] [--keymux-order] -o OUT FILE.json...");
+                println!(
+                    "steno-dict-pack [--layout plover|lyk] [--words FILE] [--version N] [--keymux-order] -o OUT FILE.json..."
+                );
                 return;
             }
             _ => files.push(a),
@@ -57,7 +70,8 @@ fn main() {
     for f in &files {
         let text = std::fs::read_to_string(f).unwrap_or_else(|e| fail(&format!("{f}: {e}")));
         json_bytes += text.len();
-        let (table, bad) = steno_engine::dict::json::read(&text, &layout).unwrap_or_else(|e| fail(&format!("{f}: {e}")));
+        let (table, bad) = steno_engine::dict::json::read(&text, &layout)
+            .unwrap_or_else(|e| fail(&format!("{f}: {e}")));
         entries += table.len();
         invalid += bad;
         builder.add_table(table);
@@ -70,14 +84,19 @@ fn main() {
     let packed_in = t.elapsed();
     std::fs::write(&out, &image).unwrap_or_else(|e| fail(&format!("{out}: {e}")));
     let t = Instant::now();
-    let dict = PackedDict::open(&image, true).unwrap_or_else(|e| fail(&format!("the image does not open: {e:?}")));
+    let dict = PackedDict::open(&image, true)
+        .unwrap_or_else(|e| fail(&format!("the image does not open: {e:?}")));
     let opened = t.elapsed();
     // Every outline looked up once, timed
     let all: Vec<Vec<u32>> = dict.iter().map(|(s, _)| s).collect();
     let t = Instant::now();
     let found = all.iter().filter(|s| dict.lookup(s).is_some()).count();
     let per = t.elapsed() / u32::try_from(all.len().max(1)).unwrap_or(u32::MAX);
-    println!("files {}, JSON {:.1} MB, entries read {entries}, keys not parsed {invalid}", files.len(), json_bytes as f64 / 1e6);
+    println!(
+        "files {}, JSON {:.1} MB, entries read {entries}, keys not parsed {invalid}",
+        files.len(),
+        json_bytes as f64 / 1e6
+    );
     println!(
         "outlines {}, longest {} strokes, words {}, image {:.2} MB, packed in {:.0?}, opened + CRC in {:.0?}",
         dict.len(),
@@ -87,7 +106,10 @@ fn main() {
         packed_in,
         opened
     );
-    println!("lookups: {found} of {} found again, {per:.0?} per lookup (this machine)", all.len());
+    println!(
+        "lookups: {found} of {} found again, {per:.0?} per lookup (this machine)",
+        all.len()
+    );
 }
 
 fn fail(msg: &str) -> ! {

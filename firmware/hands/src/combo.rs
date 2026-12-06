@@ -22,7 +22,10 @@ fn keysym(name: &str) -> Option<(u8, bool)> {
         let c = name.as_bytes()[0].to_ascii_lowercase();
         return crate::typing::ascii_key(c).map(|u| (u & 0x7F, u & 0x80 != 0));
     }
-    if let Some(n) = name.strip_prefix(['F', 'f']).and_then(|d| d.parse::<u8>().ok()) {
+    if let Some(n) = name
+        .strip_prefix(['F', 'f'])
+        .and_then(|d| d.parse::<u8>().ok())
+    {
         return match n {
             1..=12 => Some((k::F1 + n - 1, false)),
             13..=24 => Some((k::F13 + n - 13, false)),
@@ -109,7 +112,10 @@ fn keysym(name: &str) -> Option<(u8, bool)> {
         ("parenleft", SHIFT_ON | k::N9 as u16),
         ("parenright", SHIFT_ON | k::N0 as u16),
     ];
-    TABLE.iter().find(|(n, _)| lower(n)).map(|&(_, u)| ((u & 0xFF) as u8, u & SHIFT_ON != 0))
+    TABLE
+        .iter()
+        .find(|(n, _)| lower(n))
+        .map(|&(_, u)| ((u & 0xFF) as u8, u & SHIFT_ON != 0))
 }
 
 /// The events of `text`, `(usage, pressed)` in order, into `out`; how many, or `None` when a name is unknown, the
@@ -141,7 +147,11 @@ pub fn parse(text: &str, out: &mut [(u8, bool); MAX_EVENTS]) -> Option<usize> {
             continue;
         }
         let start = i;
-        while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'(' && bytes[i] != b')' {
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && bytes[i] != b'('
+            && bytes[i] != b')'
+        {
             i += 1;
         }
         let name = &text[start..i];

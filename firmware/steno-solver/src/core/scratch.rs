@@ -35,7 +35,11 @@ fn spot(node: u32, mask: usize) -> usize {
 
 impl SlotMap {
     pub fn new(_nodes: usize) -> Self {
-        Self { entries: vec![Entry::default(); START], used: 0, generation: 0 }
+        Self {
+            entries: vec![Entry::default(); START],
+            used: 0,
+            generation: 0,
+        }
     }
 
     /// Forget every entry (the generation counter wrapped).
@@ -59,7 +63,11 @@ impl SlotMap {
         loop {
             let e = &mut self.entries[i];
             if e.stamp != generation {
-                *e = Entry { node, stamp: generation, at };
+                *e = Entry {
+                    node,
+                    stamp: generation,
+                    at,
+                };
                 self.used += 1;
                 return (at, true);
             }
@@ -74,7 +82,10 @@ impl SlotMap {
         let size = 2 * self.entries.len();
         let old = core::mem::replace(&mut self.entries, vec![Entry::default(); size]);
         let mask = self.entries.len() - 1;
-        for e in old.into_iter().filter(|e| e.stamp == self.generation && self.generation != 0) {
+        for e in old
+            .into_iter()
+            .filter(|e| e.stamp == self.generation && self.generation != 0)
+        {
             let mut i = spot(e.node, mask);
             while self.entries[i].stamp == self.generation {
                 i = (i + 1) & mask;

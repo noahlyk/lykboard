@@ -34,7 +34,9 @@ fn keys_for(stroke: u32, map: &StenoMap) -> Vec<usize> {
     let mut keys = Vec::new();
     for bit in 0..32 {
         if stroke & (1 << bit) != 0 {
-            let key = (0..steno_common::keytable::NUM_KEYS).find(|&k| map.bits(k) == 1 << bit).expect("a key for the bit");
+            let key = (0..steno_common::keytable::NUM_KEYS)
+                .find(|&k| map.bits(k) == 1 << bit)
+                .expect("a key for the bit");
             keys.push(key);
         }
     }
@@ -50,7 +52,10 @@ struct Screen {
 impl Screen {
     fn feed(&mut self, r: &NkroReport) {
         let shift = r.contains(k::LSHIFT);
-        for u in r.usages().filter(|&u| !k::is_modifier(u) && !self.last.contains(u)) {
+        for u in r
+            .usages()
+            .filter(|&u| !k::is_modifier(u) && !self.last.contains(u))
+        {
             if u == k::BACKSPACE {
                 if r.contains(k::LCTRL) {
                     self.text.push_str("<C-bs>");
@@ -60,7 +65,9 @@ impl Screen {
             } else if r.contains(k::LCTRL) {
                 self.text.push_str(&format!("<C-{u:02x}>"));
             } else {
-                let c = (0u8..128).find(|&c| ascii_key(c).is_some_and(|x| x & 0x7F == u && (x & 0x80 != 0) == shift));
+                let c = (0u8..128).find(|&c| {
+                    ascii_key(c).is_some_and(|x| x & 0x7F == u && (x & 0x80 != 0) == shift)
+                });
                 self.text.push(c.map_or('?', char::from));
             }
         }
@@ -79,10 +86,16 @@ fn run(strokes: &[&str], drop_every: usize) -> (String, u32) {
     let mut hands = HandsLink::new(b"test", 0);
     let mut capture = Capture::new(map);
     let mut typer = Typer::new(Unicode::Ascii);
-    let mut screen = Screen { text: String::new(), last: NkroReport::default() };
+    let mut screen = Screen {
+        text: String::new(),
+        last: NkroReport::default(),
+    };
     let mut brain_tx = [0u8; FRAME_LEN];
     let mut hands_tx = [0u8; FRAME_LEN];
-    let mut todo: std::collections::VecDeque<u32> = strokes.iter().map(|s| layout.parse_stroke(s).unwrap()).collect();
+    let mut todo: std::collections::VecDeque<u32> = strokes
+        .iter()
+        .map(|s| layout.parse_stroke(s).unwrap())
+        .collect();
     let mut now = 0u32;
     let mut rng = 0x9E37_79B9_7F4A_7C15u64 ^ drop_every as u64;
     let mut coin = || {
@@ -122,17 +135,28 @@ fn run(strokes: &[&str], drop_every: usize) -> (String, u32) {
         match blink.on_frame(now, &hands_tx) {
             In::Hello { .. } => {
                 brain.reset();
-                blink.send(Out::HelloReply { caps: steno_brain_core::caps(true, false), slot: 0, blob_id: 0, dict_version: 1, fw: "brain-test".into() });
+                blink.send(Out::HelloReply {
+                    caps: steno_brain_core::caps(true, false),
+                    slot: 0,
+                    blob_id: 0,
+                    dict_version: 1,
+                    fw: "brain-test".into(),
+                });
             }
             In::Stroke { seq, bits, .. } => brain.stroke(&mut blink, seq, bits),
             _ => {}
         }
         match hands.on_frame(now, &brain_tx) {
-            Event::Output { backspaces, text, .. } => {
+            Event::Output {
+                backspaces, text, ..
+            } => {
                 typer.backspaces(backspaces as usize).unwrap();
                 typer.text(text).unwrap();
             }
-            Event::Command { kind: CommandKind::KeyCombo, text } => {
+            Event::Command {
+                kind: CommandKind::KeyCombo,
+                text,
+            } => {
                 assert!(typer.combo(text).unwrap(), "{text}");
             }
             _ => {}
@@ -160,7 +184,14 @@ fn run(strokes: &[&str], drop_every: usize) -> (String, u32) {
 fn expected(strokes: &[&str]) -> String {
     let layout = Layout::lyk();
     let dict = PackedDict::open(image(), true).unwrap();
-    let mut t = Translator::with_reader(dict, NoReader, Options { start_attached: true, ..Options::default() });
+    let mut t = Translator::with_reader(
+        dict,
+        NoReader,
+        Options {
+            start_attached: true,
+            ..Options::default()
+        },
+    );
     t.set_layout(layout.clone());
     let mut text = String::new();
     for s in strokes {
@@ -172,11 +203,15 @@ fn expected(strokes: &[&str]) -> String {
                     }
                 }
                 steno_engine::translate::OutputOp::Text(s) => text.push_str(&s),
-                steno_engine::translate::OutputOp::Combo(c) if c == "Control_L(a)" => text.push_str("<C-04>"),
+                steno_engine::translate::OutputOp::Combo(c) if c == "Control_L(a)" => {
+                    text.push_str("<C-04>")
+                }
                 steno_engine::translate::OutputOp::Combo(c) if c == "BackSpace" => {
                     text.pop();
                 }
-                steno_engine::translate::OutputOp::Combo(c) if c == "Control_L(BackSpace)" => text.push_str("<C-bs>"),
+                steno_engine::translate::OutputOp::Combo(c) if c == "Control_L(BackSpace)" => {
+                    text.push_str("<C-bs>")
+                }
                 other => panic!("unexpected {other:?}"),
             }
         }
@@ -185,14 +220,17 @@ fn expected(strokes: &[&str]) -> String {
 }
 
 const SENTENCE: &[&str] = &[
-    "KAT", "HROG", "TKOG", "-G", "TP-PL", "HRAOEUBG", "-T", "TPHRAEUT", "KW-BG", "KAT", "*", "PWAUL", "SKWR", "TEFT",
-    "STKPW", "A*", "TKOG",
+    "KAT", "HROG", "TKOG", "-G", "TP-PL", "HRAOEUBG", "-T", "TPHRAEUT", "KW-BG", "KAT", "*",
+    "PWAUL", "SKWR", "TEFT", "STKPW", "A*", "TKOG",
 ];
 
 #[test]
 fn both_chips_type_what_the_translator_types() {
     let want = expected(SENTENCE);
-    assert_eq!(want, "catalog dogging. Like the flight, ball<C-04> test\nline STKPWdog");
+    assert_eq!(
+        want,
+        "catalog dogging. Like the flight, ball<C-04> test\nline STKPWdog"
+    );
     let (got, errors) = run(SENTENCE, 0);
     assert_eq!(got, want);
     assert_eq!(errors, 0);
@@ -225,13 +263,21 @@ fn the_partition_tables_match_the_csv_files() {
         let rows = parse(csv);
         assert_eq!(rows.len(), table.len());
         for (p, r) in table.iter().zip(rows) {
-            assert_eq!((p.name, p.kind, p.subtype, p.offset, p.size), (r.0.as_str(), r.1.as_str(), r.2.as_str(), r.3, r.4));
+            assert_eq!(
+                (p.name, p.kind, p.subtype, p.offset, p.size),
+                (r.0.as_str(), r.1.as_str(), r.2.as_str(), r.3, r.4)
+            );
         }
         // In order, without overlap, app slots 64 KB aligned
         for w in table.windows(2) {
             assert!(w[0].offset + w[0].size <= w[1].offset);
         }
-        assert!(table.iter().filter(|p| p.kind == "app").all(|p| p.offset % 0x1_0000 == 0));
+        assert!(
+            table
+                .iter()
+                .filter(|p| p.kind == "app")
+                .all(|p| p.offset % 0x1_0000 == 0)
+        );
     };
     same(FLASH_32MB, include_str!("../../brain/partitions.csv"));
     same(FLASH_64MB, include_str!("../../brain/partitions-64mb.csv"));
@@ -274,10 +320,17 @@ fn an_update_is_written_checked_and_only_then_made_live() {
     }
     let image: Vec<u8> = (0..10_000u32).map(|i| (i * 7) as u8).collect();
     let crc = steno_protocol::crc::crc32(&image);
-    let mut flash = Mem { data: vec![0; 16384], live: None, erased: Vec::new() };
+    let mut flash = Mem {
+        data: vec![0; 16384],
+        live: None,
+        erased: Vec::new(),
+    };
     let mut u = Updater::new();
     assert_eq!(u.begin(&flash, Part::Dict, 20_000, crc, 3), ack::TOO_BIG);
-    assert_eq!(u.begin(&flash, Part::Dict, image.len() as u32, crc, 3), ack::OK);
+    assert_eq!(
+        u.begin(&flash, Part::Dict, image.len() as u32, crc, 3),
+        ack::OK
+    );
     let mut at = 0;
     for piece in image.chunks(241) {
         assert_eq!(u.chunk(&mut flash, Part::Dict, at, piece), ack::OK);
@@ -288,13 +341,23 @@ fn an_update_is_written_checked_and_only_then_made_live() {
     assert_eq!(u.commit(&mut flash, Part::Dict), ack::OK);
     assert_eq!(flash.live, Some(3));
     // A bad CRC is never made live
-    let mut flash = Mem { data: vec![0; 16384], live: None, erased: Vec::new() };
-    assert_eq!(u.begin(&flash, Part::Image, image.len() as u32, crc ^ 1, 4), ack::OK);
+    let mut flash = Mem {
+        data: vec![0; 16384],
+        live: None,
+        erased: Vec::new(),
+    };
+    assert_eq!(
+        u.begin(&flash, Part::Image, image.len() as u32, crc ^ 1, 4),
+        ack::OK
+    );
     assert_eq!(u.chunk(&mut flash, Part::Image, 0, &image), ack::OK);
     assert_eq!(u.commit(&mut flash, Part::Image), ack::BAD_CRC);
     assert_eq!(flash.live, None);
     // Commit before every piece is in
-    assert_eq!(u.begin(&flash, Part::Image, image.len() as u32, crc, 4), ack::OK);
+    assert_eq!(
+        u.begin(&flash, Part::Image, image.len() as u32, crc, 4),
+        ack::OK
+    );
     assert_eq!(u.chunk(&mut flash, Part::Image, 0, &image[..100]), ack::OK);
     assert_eq!(u.commit(&mut flash, Part::Image), ack::OUT_OF_ORDER);
 }

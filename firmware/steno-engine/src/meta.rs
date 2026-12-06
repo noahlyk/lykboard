@@ -4,7 +4,9 @@
 //! `{^ing}` is the attach meta with `^ing`, `{-|}` the case meta with `cap_first_word`, and so on.
 //! The parser tries the shapes in Plover's order, and the first that fits the whole text wins.
 
-use crate::action::{Action, Case, SPACE, Surround, apply_case, has_word_boundary, is_space, rightmost_word};
+use crate::action::{
+    Action, Case, SPACE, Surround, apply_case, has_word_boundary, is_space, rightmost_word,
+};
 use crate::formatter::Context;
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
@@ -95,13 +97,13 @@ pub fn parse_meta(meta: &str) -> Option<Meta<'_>> {
             return Some(Meta {
                 name: "comma".into(),
                 param: meta,
-            })
+            });
         }
         "." | "!" | "?" => {
             return Some(Meta {
                 name: "stop".into(),
                 param: meta,
-            })
+            });
         }
         "-|" => return found("case", "cap_first_word"),
         ">" => return found("case", "lower_first_char"),
@@ -183,8 +185,6 @@ pub struct KnownMeta {
     pub whole_entry: bool,
 }
 
-
-
 fn nothing(ctx: &Context, _: &str) -> Action {
     ctx.new_action()
 }
@@ -235,15 +235,6 @@ fn run_normal(ctx: &Context, param: &str) -> Action {
     };
     action
 }
-
-
-
-
-
-
-
-
-
 
 /// The engine commands, as written after the legacy `{PLOVER:` and with the ones the native metas
 /// make. Which have a counterpart in keymux is [`StenoEngine`](super::StenoEngine)'s to say, and

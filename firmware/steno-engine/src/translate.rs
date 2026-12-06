@@ -84,7 +84,9 @@ impl Translation {
         }
         self.formatting.iter().any(|a| {
             let a = a.effective();
-            a.text.as_deref().is_some_and(|t| !t.is_empty()) || !a.prev_replace.is_empty() || a.surround_next.is_some()
+            a.text.as_deref().is_some_and(|t| !t.is_empty())
+                || !a.prev_replace.is_empty()
+                || a.surround_next.is_some()
         })
     }
 }
@@ -107,7 +109,13 @@ pub fn recorded_action(origin: &Origin, last: &Action) -> Action {
         }
         Origin::Erased(text) => {
             let state = last.copy_state();
-            action = Action { prev_attach: true, prev_replace: text.clone(), text: Some(String::new()), word: None, ..state };
+            action = Action {
+                prev_attach: true,
+                prev_replace: text.clone(),
+                text: Some(String::new()),
+                word: None,
+                ..state
+            };
         }
         Origin::Stroke => {}
     }
@@ -218,7 +226,11 @@ pub fn undo_or_combo(argument: &str) -> String {
 /// The macro a mapping stands for. Nothing mapped is the undo stroke's macro when the stroke is the undo stroke.
 pub(crate) fn mapping_to_macro(mapping: Option<&str>, stroke: u32) -> Option<Macro> {
     let Some(mapping) = mapping else {
-        return (stroke == UNDO_STROKE).then(|| Macro { name: "undo".into(), stroke, cmdline: String::new() });
+        return (stroke == UNDO_STROKE).then(|| Macro {
+            name: "undo".into(),
+            stroke,
+            cmdline: String::new(),
+        });
     };
     let legacy = match mapping {
         "{*}" => Some("retro_toggle_asterisk"),
@@ -228,27 +240,43 @@ pub(crate) fn mapping_to_macro(mapping: Option<&str>, stroke: u32) -> Option<Mac
         _ => None,
     };
     if let Some(name) = legacy {
-        return Some(Macro { name: name.into(), stroke, cmdline: String::new() });
+        return Some(Macro {
+            name: name.into(),
+            stroke,
+            cmdline: String::new(),
+        });
     }
-    if let Some(inner) = mapping.strip_prefix("{:").and_then(|rest| rest.strip_suffix('}')) {
+    if let Some(inner) = mapping
+        .strip_prefix("{:")
+        .and_then(|rest| rest.strip_suffix('}'))
+    {
         let (name, cmdline) = inner.split_once(':').unwrap_or((inner, ""));
         let (name, cmdline) = match name.strip_prefix("undo_or_") {
             Some(combo) if cmdline.is_empty() => ("undo_or", combo),
             _ => (name, cmdline),
         };
         if crate::meta::find_meta(name).is_some_and(|known| known.whole_entry) {
-            return Some(Macro { name: name.to_string(), stroke, cmdline: cmdline.to_string() });
+            return Some(Macro {
+                name: name.to_string(),
+                stroke,
+                cmdline: cmdline.to_string(),
+            });
         }
     }
     let rest = mapping.strip_prefix('=')?;
-    let name_len = rest.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(rest.len());
+    let name_len = rest
+        .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .unwrap_or(rest.len());
     if name_len == 0 || !(name_len == rest.len() || rest[name_len..].starts_with(':')) {
         return None;
     }
     Some(Macro {
         name: rest[..name_len].to_string(),
         stroke,
-        cmdline: rest[name_len..].strip_prefix(':').unwrap_or_default().to_string(),
+        cmdline: rest[name_len..]
+            .strip_prefix(':')
+            .unwrap_or_default()
+            .to_string(),
     })
 }
 
@@ -267,8 +295,20 @@ pub fn is_transparent_mapping(text: &str) -> bool {
 
 /// The keys that move the cursor or delete text around it: a key combination with one is a barrier.
 const CURSOR_KEYS: [&str; 14] = [
-    "left", "right", "up", "down", "home", "end", "page_up", "page_down", "prior", "next", "backspace", "delete",
-    "kp_home", "kp_end",
+    "left",
+    "right",
+    "up",
+    "down",
+    "home",
+    "end",
+    "page_up",
+    "page_down",
+    "prior",
+    "next",
+    "backspace",
+    "delete",
+    "kp_home",
+    "kp_end",
 ];
 
 /// Whether a translation ends the outline context.
@@ -347,7 +387,10 @@ impl History {
     /// Forget everything but the formatter's options.
     pub fn fence(&mut self) {
         let formatter = self.formatter.clone();
-        *self = Self { formatter, ..Self::default() };
+        *self = Self {
+            formatter,
+            ..Self::default()
+        };
     }
 }
 
@@ -367,7 +410,14 @@ pub struct Translator<D, R = NoReader> {
 impl<D: Dictionary> Translator<D, NoReader> {
     /// A translator over `dict` alone, keymux's defaults: the first word attaches to what is there.
     pub fn new(dict: D) -> Self {
-        Self::with_reader(dict, NoReader, Options { start_attached: true, ..Options::default() })
+        Self::with_reader(
+            dict,
+            NoReader,
+            Options {
+                start_attached: true,
+                ..Options::default()
+            },
+        )
     }
 }
 
@@ -376,7 +426,10 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
         Self {
             dict,
             reader,
-            hist: History { formatter: Formatter::new(options), ..History::default() },
+            hist: History {
+                formatter: Formatter::new(options),
+                ..History::default()
+            },
             unmatched: false,
             transparent: false,
             ran_macro: false,
@@ -465,7 +518,13 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
     /// Let go of a `{:surround:next:...}` armed for the next text.
     pub fn disarm_surround(&mut self) {
         self.hist.formatter.start_surround = None;
-        if let Some(action) = self.hist.state.translations.last_mut().and_then(|t| t.formatting.last_mut()) {
+        if let Some(action) = self
+            .hist
+            .state
+            .translations
+            .last_mut()
+            .and_then(|t| t.formatting.last_mut())
+        {
             action.surround_next = None;
         }
     }
@@ -534,7 +593,9 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
             };
             match (merged.last_mut(), op) {
                 (Some(OutputOp::Text(before)), OutputOp::Text(after)) => before.push_str(&after),
-                (Some(OutputOp::Backspaces(before)), OutputOp::Backspaces(after)) => *before += after,
+                (Some(OutputOp::Backspaces(before)), OutputOp::Backspaces(after)) => {
+                    *before += after
+                }
                 (_, op) => merged.push(op),
             }
         }
@@ -559,7 +620,10 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
             }
         }
         if let Some(found) = mapping_to_macro(mapping.as_deref(), stroke) {
-            let keeps_redo = matches!(found.name.as_str(), "undo" | "undo_word" | "undo_or" | "redo");
+            let keeps_redo = matches!(
+                found.name.as_str(),
+                "undo" | "undo_word" | "undo_or" | "redo"
+            );
             self.ran_macro = true;
             self.translate_macro(&found, ops);
             if !keeps_redo && self.hist.to_do > 0 {
@@ -577,8 +641,15 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
             .longest_match(split, &outlines, 2, &[])
             .or_else(|| mapping.map(|m| Translation::new(vec![stroke], Some(m))))
             .or_else(|| {
-                let suffixes = self.involved_suffixes(stroke, &SUFFIX_KEYS, Some(self.stroke_start), split + count);
-                (!suffixes.is_empty()).then(|| self.longest_match(split, &outlines, 1, &suffixes)).flatten()
+                let suffixes = self.involved_suffixes(
+                    stroke,
+                    &SUFFIX_KEYS,
+                    Some(self.stroke_start),
+                    split + count,
+                );
+                (!suffixes.is_empty())
+                    .then(|| self.longest_match(split, &outlines, 1, &suffixes))
+                    .flatten()
             })
             .unwrap_or_else(|| Translation::new(vec![stroke], None));
         if translation.english.is_none() {
@@ -602,7 +673,12 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
         let wall = translations
             .iter()
             .rposition(|t| t.begins.is_some_and(|at| at <= end) && is_barrier(t))
-            .map(|at| translations.get(at + 1).map_or(Some(self.stroke_start), |next| next.begins).unwrap_or(end))
+            .map(|at| {
+                translations
+                    .get(at + 1)
+                    .map_or(Some(self.stroke_start), |next| next.begins)
+                    .unwrap_or(end)
+            })
             .unwrap_or(0)
             .min(end);
         let mut start = end.saturating_sub(CONTEXT_BYTES).max(wall);
@@ -646,7 +722,13 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
             macro_name::AGAIN => self.macro_again(),
             macro_name::SWAP => self.macro_swap(),
             macro_name::REPEAT_LAST_STROKE => {
-                let Some(&stroke) = self.hist.state.translations.last().and_then(|t| t.strokes.last()) else {
+                let Some(&stroke) = self
+                    .hist
+                    .state
+                    .translations
+                    .last()
+                    .and_then(|t| t.strokes.last())
+                else {
                     return;
                 };
                 self.translate_stroke(stroke, ops);
@@ -665,7 +747,9 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
                 self.translate_stroke(stroke ^ STAR, ops);
             }
             macro_name::REPEAT_LAST_TRANSLATION => self.macro_repeat_translations(&found.cmdline),
-            macro_name::REPEAT_LAST_WORD | macro_name::REPEAT_LAST_FRAGMENT | macro_name::REPEAT_LAST_CHARACTER => {
+            macro_name::REPEAT_LAST_WORD
+            | macro_name::REPEAT_LAST_FRAGMENT
+            | macro_name::REPEAT_LAST_CHARACTER => {
                 self.macro_repeat_text(&found.name, &found.cmdline, found.stroke);
             }
             macro_name::RETRO_DELETE_SPACE | macro_name::RETROSPECTIVE_DELETE_SPACE => {
@@ -783,7 +867,15 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
     }
 
     fn macro_again(&mut self) {
-        let Some(last) = self.hist.state.translations.iter().rev().find(|t| t.has_undo()).cloned() else {
+        let Some(last) = self
+            .hist
+            .state
+            .translations
+            .iter()
+            .rev()
+            .find(|t| t.has_undo())
+            .cloned()
+        else {
             return;
         };
         let again = match &last.origin {
@@ -800,15 +892,23 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
 
     fn macro_swap(&mut self) {
         let translations = &self.hist.state.translations;
-        let Some([first, second]) = translations.len().checked_sub(2).map(|from| &translations[from..]) else {
+        let Some([first, second]) = translations
+            .len()
+            .checked_sub(2)
+            .map(|from| &translations[from..])
+        else {
             return;
         };
         let (first, second) = (first.clone(), second.clone());
         let swapped = match (&first.origin, &second.origin) {
-            (Origin::Stroke, Origin::Stroke) if !first.is_retrospective_command && !second.is_retrospective_command => [
-                Translation::new(second.strokes.clone(), second.english.clone()),
-                Translation::new(first.strokes.clone(), first.english.clone()),
-            ],
+            (Origin::Stroke, Origin::Stroke)
+                if !first.is_retrospective_command && !second.is_retrospective_command =>
+            {
+                [
+                    Translation::new(second.strokes.clone(), second.english.clone()),
+                    Translation::new(first.strokes.clone(), first.english.clone()),
+                ]
+            }
             (Origin::Typed(a), Origin::Typed(b)) => {
                 let split = |text: &str| {
                     let core = text.trim_end().len();
@@ -820,7 +920,10 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
                     translation.origin = Origin::Typed(text);
                     translation
                 };
-                [typed(format!("{b_word}{a_space}")), typed(format!("{a_word}{b_space}"))]
+                [
+                    typed(format!("{b_word}{a_space}")),
+                    typed(format!("{a_word}{b_space}")),
+                ]
             }
             _ => return,
         };
@@ -831,7 +934,11 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
     }
 
     fn repeat_count(cmdline: &str) -> usize {
-        cmdline.split(',').next().and_then(|n| n.trim().parse().ok()).unwrap_or(1)
+        cmdline
+            .split(',')
+            .next()
+            .and_then(|n| n.trim().parse().ok())
+            .unwrap_or(1)
     }
 
     fn macro_repeat_translations(&mut self, cmdline: &str) {
@@ -840,7 +947,11 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
             return;
         }
         let count = Self::repeat_count(cmdline);
-        let from = if count == 0 { 0 } else { translations.len().saturating_sub(count) };
+        let from = if count == 0 {
+            0
+        } else {
+            translations.len().saturating_sub(count)
+        };
         let again: Vec<Translation> = translations[from..]
             .iter()
             .filter(|t| t.origin.is_stroke())
@@ -856,8 +967,14 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
             return;
         }
         let count = Self::repeat_count(cmdline);
-        let actions: Vec<&Action> =
-            self.hist.state.translations.iter().rev().flat_map(|t| t.formatting.iter().rev()).collect();
+        let actions: Vec<&Action> = self
+            .hist
+            .state
+            .translations
+            .iter()
+            .rev()
+            .flat_map(|t| t.formatting.iter().rev())
+            .collect();
         let pieces: Vec<String> = match name {
             "repeat_last_word" => action::last_words(&actions, count),
             "repeat_last_fragment" => action::last_fragments_in_order(&actions, count),
@@ -932,14 +1049,20 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
 
     fn translate_translation(&mut self, mut translation: Translation) {
         if translation.begins.is_none() {
-            translation.begins = translation.replaced.first().map_or(Some(self.stroke_start), |t| t.begins);
+            translation.begins = translation
+                .replaced
+                .first()
+                .map_or(Some(self.stroke_start), |t| t.begins);
         }
         let replaced = translation.replaced.clone();
         self.exchange(&replaced, vec![translation]);
     }
 
     fn untranslate_translation(&mut self, translation: &Translation) {
-        self.exchange(core::slice::from_ref(translation), translation.replaced.clone());
+        self.exchange(
+            core::slice::from_ref(translation),
+            translation.replaced.clone(),
+        );
     }
 
     fn exchange(&mut self, removed: &[Translation], added: Vec<Translation>) {
@@ -986,7 +1109,10 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
         let end = window.len() + usize::from(!joined);
         (0..end)
             .map(|i| {
-                let mut strokes: Vec<u32> = window[i..].iter().flat_map(|t| t.strokes.iter().copied()).collect();
+                let mut strokes: Vec<u32> = window[i..]
+                    .iter()
+                    .flat_map(|t| t.strokes.iter().copied())
+                    .collect();
                 strokes.push(stroke);
                 (i, strokes)
             })
@@ -1004,29 +1130,39 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
     ) -> Option<Translation> {
         let max_len = self.dict.longest_key();
         let window = &self.hist.state.translations[split..];
-        outlines.iter().filter(|(_, strokes)| strokes.len() >= min_len).find_map(|(i, strokes)| {
-            let begins = window.get(*i).map_or(Some(self.stroke_start), |t| t.begins);
-            let mapping = self.lookup_with_prefix(
-                max_len,
-                &self.hist.state.translations[..split + *i],
-                strokes,
-                suffixes,
-                begins,
-                split + *i,
-            )?;
-            let mut translation = Translation::new(strokes.clone(), Some(mapping));
-            translation.replaced = window[*i..].to_vec();
-            Some(translation)
-        })
+        outlines
+            .iter()
+            .filter(|(_, strokes)| strokes.len() >= min_len)
+            .find_map(|(i, strokes)| {
+                let begins = window.get(*i).map_or(Some(self.stroke_start), |t| t.begins);
+                let mapping = self.lookup_with_prefix(
+                    max_len,
+                    &self.hist.state.translations[..split + *i],
+                    strokes,
+                    suffixes,
+                    begins,
+                    split + *i,
+                )?;
+                let mut translation = Translation::new(strokes.clone(), Some(mapping));
+                translation.replaced = window[*i..].to_vec();
+                Some(translation)
+            })
     }
 
     /// The dictionaries, then the reader for a run that is one word.
-    fn lookup_strokes(&self, strokes: &[u32], begins: Option<usize>, index: usize) -> Option<String> {
+    fn lookup_strokes(
+        &self,
+        strokes: &[u32],
+        begins: Option<usize>,
+        index: usize,
+    ) -> Option<String> {
         if let Some(found) = self.dict.lookup(strokes) {
             return Some(found.to_string());
         }
         if self.is_one_word(strokes) {
-            return self.reader.read(strokes, self.before(begins), self.stroke_before(index));
+            return self
+                .reader
+                .read(strokes, self.before(begins), self.stroke_before(index));
         }
         None
     }
@@ -1060,7 +1196,13 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
         None
     }
 
-    fn involved_suffixes(&self, stroke: u32, suffix_keys: &[u32], begins: Option<usize>, index: usize) -> Vec<(u32, String)> {
+    fn involved_suffixes(
+        &self,
+        stroke: u32,
+        suffix_keys: &[u32],
+        begins: Option<usize>,
+        index: usize,
+    ) -> Vec<(u32, String)> {
         suffix_keys
             .iter()
             .filter(|&&key| stroke & key == key)
@@ -1068,7 +1210,13 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
             .collect()
     }
 
-    fn lookup(&self, strokes: &[u32], suffix_keys: &[u32], begins: Option<usize>, index: usize) -> Option<String> {
+    fn lookup(
+        &self,
+        strokes: &[u32],
+        suffix_keys: &[u32],
+        begins: Option<usize>,
+        index: usize,
+    ) -> Option<String> {
         if let Some(found) = self.lookup_strokes(strokes, begins, index) {
             return Some(found);
         }
@@ -1080,7 +1228,9 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
     }
 
     fn previous_word_is_finished(last: &[Translation]) -> bool {
-        last.last().and_then(|t| t.formatting.last()).is_none_or(|action| action.effective().word_is_finished)
+        last.last()
+            .and_then(|t| t.formatting.last())
+            .is_none_or(|action| action.effective().word_is_finished)
     }
 
     fn is_join_continuation(&self, strokes: &[u32]) -> bool {
@@ -1132,7 +1282,9 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
             if let Some(extra) = extra.as_mut() {
                 doing.push(extra);
             }
-            self.hist.formatter.format(&undo, &mut doing, prev, self.dict.orthography())
+            self.hist
+                .formatter
+                .format(&undo, &mut doing, prev, self.dict.orthography())
         } else {
             Vec::new()
         };

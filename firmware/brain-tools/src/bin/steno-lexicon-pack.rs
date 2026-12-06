@@ -32,7 +32,8 @@ fn main() {
     let flattened = t.elapsed();
     let image = Aligned::from_bytes(&flat);
     let t = Instant::now();
-    let model = Model::open(image.bytes(), true).unwrap_or_else(|e| fail(&format!("the image does not open: {e:?}")));
+    let model = Model::open(image.bytes(), true)
+        .unwrap_or_else(|e| fail(&format!("the image does not open: {e:?}")));
     let verified = t.elapsed();
     let t = Instant::now();
     let _ = Model::open(image.bytes(), false).unwrap_or_else(|e| fail(&format!("{e:?}")));
