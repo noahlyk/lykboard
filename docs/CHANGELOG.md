@@ -2,6 +2,11 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits and from re-running the checks on 2026-11-29; current status and open items are in `STATUS.md`. Nothing has been ordered or built. The commits after `78e64fe` (2026-11-28) are local only; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-12-05 (branch `revb-cad`)
+
+- CAD rerun on rev B: `make cad` ALL CHECKS PASSED (0 FAIL, 2 WARN, the same two open questions as before). The 23 brain parts hang 0.60-1.80 mm under the PCB (U402 SOT-223 1.80 is the tallest, 1.20 mm of air to the floor; QFN-56 0.90, WSON-8 0.80, 0402 0.60, crystals now 1.0), so the case needed no change. Heights added to `PART_HEIGHT`; a footprint without one now FAILs (before, it was silently 2.0 mm); new check `rev B brain parts clear the case`. KiCad has no 3D model for the WSON-8 8 x 6: it stays a box.
+- `cad/step`, `cad/renders`, `pcb/kicad/3d` and `cad/steno-board.sc` regenerated (901 bodies, 76 sliders, 731 rigid joints, 0 errors); `make fabpack` rerun (PCB Gerbers drill 1163 hits, same as the rev B ratchet). `cad/stl` and `params.json` unchanged: the case is the same.
+
 ## 2026-12-05 (branch `revb-decoupling`)
 
 - Brain decoupling at the pins: 11 caps now 0402 (C1525 / C52923 / C15525 / C1555), placed from `placement.json` `brain.decap`, wired by `pcb/tools/brain_decap.py` (pin straight out, 45 degrees, GND via at each), re-routed as a delta (rev A copper unchanged, DRC 0 / 0). Distances 2.7-13.1 mm -> 1.1-2.6 mm; `pcb/tools/check_decap.py` in `make check` (2.0 mm for 0.1 uF / flash / 22 pF, 3.0 mm for bulk). `generate.py` now places J1 where the board has it (the 0.75 mm move).

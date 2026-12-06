@@ -11,7 +11,7 @@ Vendor facts below were looked up on **2026-11-28** (URLs per line). "not found"
 | Part | Send | Format | Notes |
 |---|---|---|---|
 | PCB | `pcb-gerbers.zip` | Gerber + Excellon (kicad-cli) | Same as `make fab`. The routed 4-layer board is final in the design (0 DRC / 0 unconnected), but `cad/fab/` is generated: **regenerate it on a clean tree at the commit you order from** (the silk label must name a real commit; `docs/STATUS.md` 2.3). |
-| PCB assembly (optional) | `pcb-gerbers.zip` + BOM + CPL | CSV | Not ready: see `BOM-CPL-NOTE.md`. All parts are on the bottom side. Owner decision (`docs/STATUS.md` 3): a hand-built first board is recommended. |
+| PCB assembly (optional) | `pcb-gerbers.zip` + BOM + CPL | CSV | Not ready: see `BOM-CPL-NOTE.md` (`make fabpack` writes no BOM/CPL; the BOM is `pcb/kicad/bom.csv`, 407 bottom parts on rev B incl. U400 / U401 / U402 / Y400, J400 and J2 not fitted). All parts are on the bottom side; U400 (QFN-56, 0.4 mm) and U401 (WSON-8) need hot air or a stencil, so an assembly service is more attractive for rev B than it was. Owner decision (`docs/STATUS.md` 3): a hand-built first board is recommended. |
 | Plate as FR4 | `plate-fr4-gerbers.zip` | Gerber + Excellon | 2 layers, no copper (pcb/tools/plate.py). |
 | Plate as metal (laser, waterjet) | `plate.dxf` | DXF, mm, 1:1, closed polylines | Layers `OUTLINE`, `WINDOWS` (76), `HOLES` (21 x dia 2.2). 259.370 x 137.364 mm. |
 | Plate as metal (CNC / STEP-only vendors) | `plate.step` (+ `plate.dxf` as the 2D drawing) | STEP, single solid, 1.2 mm | |
@@ -34,7 +34,7 @@ Format acceptance (looked up):
 
 ## 2. PCB
 
-- Spec to enter: 4 layers, 1.2 mm, size about 254.8 x 132.8 mm (`cad/params.json`), black mask (the design and the plate assume it), ENIG for the fine-pitch parts. Quantity 5 (usual minimum). Check controlled impedance for the USB pair against the vendor's stackup before ordering: not looked up.
+- Spec to enter: 4 layers, 1.2 mm, size about 254.8 x 132.8 mm (`cad/params.json`), black mask (the design and the plate assume it), ENIG for the fine-pitch parts (rev B adds the ESP32-S3 QFN-56 at 0.4 mm and a WSON-8 flash on the underside; a hand-built board needs stencil plus hot air or hot plate for those two, an iron alone is not enough). Quantity 5 (usual minimum). Check controlled impedance for the USB pair against the vendor's stackup before ordering: not looked up.
 - Ask the vendor to confirm: board thickness tolerance (JLCPCB: +-10 % at 1.0 mm and above, so 1.08 to 1.32 mm; https://jlcpcb.com/capabilities/Capabilities), NPTH peg holes: the board has 1.70 mm for 1.70 +-0.05 pegs (line to line, `cad/ASSEMBLY.md` open question 3). Test-fit a sample first (`docs/bringup.md` A3); if it is tight, change the footprint to 1.75 mm in `pcb/tools/generate.py` and regenerate, rather than asking the fab to override the Gerbers.
 - JLCPCB: black mask OK, board thickness 1.2 OK, routing +-0.2 mm (+-0.1 high precision), min NPTH 0.50. PCBWay: black / matte black OK, outline +-0.2 mm, NPTH +-0.05 mm (https://www.pcbway.com/capabilities.html).
 - Price: JLCPCB advertises 2 USD for 5 pcs, but only for 2-layer boards up to 100 x 100 mm. This board is about 255 x 133 mm and 4 layers: **price not found**. Lead time: JLCPCB lists 24 h for 2-layer 5 pcs (100 x 100 max) and 2 to 5 days for 4-layer, **for 1.6 mm boards** (https://jlcpcb.com/help/article/PCB-Fabrication-Services-and-Production-Time); 1.2 mm / this size: not found. Shipping extra, not found.
