@@ -161,6 +161,93 @@ fn characters_without_a_key_go_by_the_unicode_policy() {
     assert_eq!(typed(&reports[2..]), "e9 ");
 }
 
+/// The scan loop and a host that polls every `every` scans and reads the latest report only (the app's `REPORTS`
+/// is a latest-value signal): what the host sees. The typer is asked for the next report only when the last one it
+/// gave has been taken, as `steno::typing` does.
+fn through_a_slow_host(t: &mut Typer, every: usize) -> Vec<NkroReport> {
+    let (mut slot, mut last, mut seen) = (None, NkroReport::default(), Vec::new());
+    for scan in 0..200_000usize {
+        let r = t
+            .poll(slot.is_none())
+            .map_or(NkroReport::default(), |(r, _)| r);
+        if r != last {
+            slot = Some(r);
+            last = r;
+        }
+        if scan % every == 0 {
+            seen.extend(slot.take());
+        }
+        if t.idle() && slot.is_none() && scan % every == 0 {
+            break;
+        }
+    }
+    seen
+}
+
+#[test]
+fn a_host_that_polls_slower_than_the_scan_still_gets_every_character() {
+    let text = "the quick brown fox jumps over the lazy dog, aaa bbb 0011!";
+    for every in [1, 2, 8, 9, 16, 40] {
+        let mut t = Typer::new(Unicode::Ascii);
+        t.text(text).unwrap();
+        t.backspaces(3).unwrap();
+        t.text("xyz").unwrap();
+        let seen = through_a_slow_host(&mut t, every);
+        assert_eq!(
+            typed(&seen),
+            format!("{}xyz", &text[..text.len() - 3]),
+            "host polls every {every} scans"
+        );
+    }
+}
+
+#[test]
+fn a_host_that_never_polls_does_not_stall_the_typer_for_good() {
+    let mut t = Typer::new(Unicode::Ascii);
+    t.text("ab").unwrap();
+    // Nothing is ever taken: after a while the typer goes on (the text is lost, but the queue empties)
+    for _ in 0..100_000 {
+        let _ = t.poll(false);
+    }
+    assert!(t.idle());
+}
+
+#[test]
+fn backspaces_count_what_the_typer_put_on_screen() {
+    // Characters spelled out take several backspaces, dropped ones none (the brain counts characters)
+    let mut t = Typer::new(Unicode::Ascii);
+    t.text("a\u{2026}b\u{2014}c\u{a9}d").unwrap();
+    t.backspaces(3).unwrap(); // d, (c), c
+    t.text("!").unwrap();
+    assert_eq!(typed(&drain(&mut t).0), "a...b--!");
+
+    let mut t = Typer::new(Unicode::Ascii);
+    t.text("x\u{20ac}y").unwrap(); // no spelling for the euro sign: nothing typed
+    t.backspaces(2).unwrap(); // y and the euro sign
+    assert_eq!(typed(&drain(&mut t).0), "x");
+
+    let mut t = Typer::new(Unicode::Drop);
+    t.text("na\u{ef}ve").unwrap();
+    t.backspaces(3).unwrap(); // v, e, the dropped one
+    assert_eq!(typed(&drain(&mut t).0), "na");
+
+    // One character on screen each: keymux's and Ctrl+Shift+U's
+    let mut t = Typer::new(Unicode::Keymux);
+    t.text("a\u{e9}b").unwrap();
+    t.backspaces(2).unwrap();
+    let n = drain(&mut t)
+        .0
+        .iter()
+        .filter(|r| r.contains(k::BACKSPACE))
+        .count();
+    assert_eq!(n, 2, "one backspace each");
+
+    // Beyond what it remembers, one backspace each; a cleared typer forgets
+    let mut t = Typer::new(Unicode::Ascii);
+    t.backspaces(2).unwrap();
+    assert_eq!(t.queued(), 2);
+}
+
 #[test]
 fn a_full_queue_says_so() {
     let mut t = Typer::new(Unicode::Ascii);

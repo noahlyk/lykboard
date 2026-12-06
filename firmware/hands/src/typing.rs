@@ -4,8 +4,15 @@
 //! the [`Unicode`] policy says: to keymux (a Unicode request, when the tag-team agreed it), as GTK/IBus's
 //! `Ctrl+Shift+U` hex entry, as an ASCII spelling (`“` as `"`, `é` as `e`, `—` as `--`), or not at all.
 //!
-//! Everything is queued as steps; [`Typer::next_report`] gives one keyboard report per call (the scan task calls it
-//! once a scan, so a tap is two reports, 250 us at 8 kHz). The same key twice in a row gets its release in between.
+//! Everything is queued as steps; [`Typer::poll`] gives one keyboard report per call (the scan task calls it once a
+//! scan, so a tap is two reports, 250 us at 8 kHz) but only once the last report it gave has been taken by the USB
+//! side: the report the scan task hands over is a latest-value signal, and a host polling every millisecond would
+//! never see the presses and releases written over in between. The same key twice in a row gets its release in
+//! between.
+//!
+//! The brain counts the characters it asked to type; the screen gets what the typer spelled (`...` for `\u{2026}`,
+//! nothing for a character with no spelling), so the typer remembers how many characters each one made
+//! ([`HISTORY`] of them) and [`Typer::backspaces`] translates the brain's count.
 
 use crate::combo;
 use steno_common::hid::{NkroReport, key as k};
@@ -147,6 +154,12 @@ pub const QUEUE: usize = 1024;
 /// Reports of silence after a Unicode request (8 kHz: 160 = 20 ms), for keymux to type it in order.
 pub const UNICODE_PAUSE: u16 = 160;
 
+/// Characters whose width on screen the typer remembers, for the brain's backspaces.
+pub const HISTORY: usize = 256;
+/// Scans a report may wait to be taken before the typer goes on without (the host is not polling: suspended,
+/// unplugged): 2000 at 8 kHz is 250 ms.
+pub const STALL_SCANS: u16 = 2000;
+
 /// The queue was full: the text was cut.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Full;
@@ -164,6 +177,14 @@ pub struct Typer {
     releasing: bool,
     /// Reports left to wait (after a Unicode request)
     pause: u16,
+    /// A report was given and not yet seen taken (see [`Self::poll`])
+    unconfirmed: bool,
+    /// Scans it has waited
+    waited: u16,
+    /// How many characters on screen each of the last typed characters made, oldest first in a ring
+    widths: [u8; HISTORY],
+    w_head: usize,
+    w_len: usize,
     pub unicode: Unicode,
 }
 
@@ -183,6 +204,11 @@ impl Typer {
             last: NkroReport([0; steno_common::hid::NKRO_REPORT_LEN]),
             releasing: false,
             pause: 0,
+            unconfirmed: false,
+            waited: 0,
+            widths: [1; HISTORY],
+            w_head: 0,
+            w_len: 0,
             unicode,
         }
     }
@@ -205,13 +231,36 @@ impl Typer {
         Ok(())
     }
 
-    /// Queue `n` backspaces.
+    /// Remember that the character just typed made `width` characters on screen.
+    const fn remember(&mut self, width: u8) {
+        if self.w_len == HISTORY {
+            self.w_head = (self.w_head + 1) % HISTORY;
+            self.w_len -= 1;
+        }
+        self.widths[(self.w_head + self.w_len) % HISTORY] = width;
+        self.w_len += 1;
+    }
+
+    /// The width of the character typed last, forgotten (1 when it is not remembered).
+    const fn forget(&mut self) -> u8 {
+        if self.w_len == 0 {
+            return 1;
+        }
+        self.w_len -= 1;
+        self.widths[(self.w_head + self.w_len) % HISTORY]
+    }
+
+    /// Queue backspaces for the last `n` characters the brain asked to type: one per character on screen, which is
+    /// not `n` when a character was spelled out (`...`) or had no spelling (nothing). A character the typer does
+    /// not remember counts as one.
     pub fn backspaces(&mut self, n: usize) -> Result<(), Full> {
         for _ in 0..n {
-            self.push(Step::Tap {
-                mods: 0,
-                usage: k::BACKSPACE,
-            })?;
+            for _ in 0..self.forget() {
+                self.push(Step::Tap {
+                    mods: 0,
+                    usage: k::BACKSPACE,
+                })?;
+            }
         }
         Ok(())
     }
@@ -236,10 +285,15 @@ impl Typer {
     pub fn text(&mut self, text: &str) -> Result<(), Full> {
         for c in text.chars() {
             if c.is_ascii() && self.ascii(c as u8)? {
+                self.remember(1);
                 continue;
             }
+            let mut width = 0;
             match self.unicode {
-                Unicode::Keymux => self.push(Step::Unicode(c))?,
+                Unicode::Keymux => {
+                    self.push(Step::Unicode(c))?;
+                    width = 1;
+                }
                 Unicode::CtrlShiftU => {
                     // Modifier bits: Left Ctrl is bit 0, Left Shift bit 1
                     let ctrl_shift = 1 | (1 << (k::LSHIFT - k::LCTRL));
@@ -265,16 +319,21 @@ impl Typer {
                         mods: 0,
                         usage: k::SPACE,
                     })?;
+                    // The application turns the hex digits into the one character
+                    width = 1;
                 }
                 Unicode::Ascii => {
                     if let Some(spelled) = ascii_spelling(c) {
                         for b in spelled.bytes() {
-                            self.ascii(b)?;
+                            if self.ascii(b)? {
+                                width += 1;
+                            }
                         }
                     }
                 }
                 Unicode::Drop => {}
             }
+            self.remember(width);
         }
         Ok(())
     }
@@ -300,8 +359,33 @@ impl Typer {
     }
 
     /// The next keyboard report, and the character to send keymux when a Unicode request comes up. `None` when
-    /// nothing changes (idle).
+    /// nothing changes (idle). The same as [`Self::poll`] with the last report always taken.
     pub fn next_report(&mut self) -> Option<(NkroReport, Option<char>)> {
+        self.poll(true)
+    }
+
+    /// Like [`Self::next_report`], for a caller whose reports go through a latest-value signal: `delivered` says
+    /// the last report this gave has been taken. While it has not, the same report is given again (so the caller's
+    /// keyboard report stays the typer's and nothing is written over) and the queue does not move. After
+    /// [`STALL_SCANS`] without it the typer goes on regardless (a host that is not polling).
+    pub fn poll(&mut self, delivered: bool) -> Option<(NkroReport, Option<char>)> {
+        if delivered {
+            self.unconfirmed = false;
+        }
+        if self.unconfirmed && self.pause == 0 {
+            if self.waited < STALL_SCANS {
+                self.waited += 1;
+                return Some((self.last, None));
+            }
+            self.unconfirmed = false;
+        }
+        self.waited = 0;
+        let report = self.advance();
+        self.unconfirmed = report.is_some();
+        report
+    }
+
+    fn advance(&mut self) -> Option<(NkroReport, Option<char>)> {
         if self.pause > 0 {
             self.pause -= 1;
             return None;
@@ -353,6 +437,9 @@ impl Typer {
         self.len = 0;
         self.releasing = false;
         self.pause = 0;
+        self.unconfirmed = false;
+        // What was queued is not on screen: what is, is not known any more
+        self.w_len = 0;
         self.held = NkroReport([0; steno_common::hid::NKRO_REPORT_LEN]);
     }
 }

@@ -88,11 +88,13 @@ pub fn filter(slot: usize, mut down: [bool; NUM_KEYS], ms: u32) -> [bool; NUM_KE
     })
 }
 
-/// While the typer has something going, the keyboard report is its report.
-pub fn typing(report: &mut NkroReport, ms: u32) {
+/// While the typer has something going, the keyboard report is its report. `delivered`: the report it gave last has
+/// been taken by the USB task (the reports are a latest-value signal: a press and release written over before the
+/// host polls are never seen), so the typer moves on only then.
+pub fn typing(report: &mut NkroReport, ms: u32, delivered: bool) {
     STENO.lock(|s| {
         let s = &mut *s.borrow_mut();
-        if let Some((r, unicode)) = s.typer.next_report() {
+        if let Some((r, unicode)) = s.typer.poll(delivered) {
             *report = r;
             if let Some(c) = unicode {
                 s.tagteam.unicode_char(c, ms);

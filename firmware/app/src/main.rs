@@ -811,7 +811,7 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             }
             let mut r = held;
             r.keyboard.merge(&taps);
-            steno::typing(&mut r.keyboard, ms);
+            steno::typing(&mut r.keyboard, ms, !REPORTS.signaled());
             r
         };
         if !m.is_still() || m.buttons != last_buttons {
