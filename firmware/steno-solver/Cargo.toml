@@ -15,6 +15,7 @@ default = []
 std = []
 
 [dependencies]
+steno-pages = { path = "../pages" }
 libm = "0.2.16"
 bytemuck = { version = "1.25.0", default-features = false }
 

@@ -12,6 +12,7 @@ use steno_engine::formatter::{Op, Options};
 use steno_engine::layout::{Layout, UNDO_STROKE};
 use steno_engine::orthography::{self, Orthography, WordRank};
 use steno_engine::translate::Translator;
+use steno_pages::{MemMapper, Window};
 
 fn stroke(text: &str) -> u32 {
     if text == "*" {
@@ -67,11 +68,22 @@ fn every_reference_case_types_what_plover_types() {
         .iter()
         .map(|(name, tables)| (name.clone(), packed(tables)))
         .collect();
+    // Every case twice: the image mapped whole, and read through a two-page window (as the brain reads a
+    // dictionary bigger than it can map)
+    let windows: std::collections::HashMap<&String, Window<MemMapper<'_>>> = images
+        .iter()
+        .map(|(name, image)| (name, Window::new(MemMapper::new(image, 2))))
+        .collect();
     let mut failures = Vec::new();
     let cases = data["cases"].as_array().unwrap();
-    for case in cases {
+    for (case, paged) in cases.iter().flat_map(|c| [(c, false), (c, true)]) {
         let name = case["name"].as_str().unwrap();
-        let dict = PackedDict::open(&images[case["set"].as_str().unwrap()], true).unwrap();
+        let set = case["set"].as_str().unwrap();
+        let dict = if paged {
+            PackedDict::open_pages(&windows[&set.to_string()], true).unwrap()
+        } else {
+            PackedDict::open(&images[set], true).unwrap()
+        };
         let mut translator = Translator::with_reader(
             dict,
             steno_engine::translate::NoReader,
@@ -88,7 +100,7 @@ fn every_reference_case_types_what_plover_types() {
             if translator.text() != want_text || events(&ops) != *want_events {
                 let typed: Vec<&str> = strokes.iter().map(|s| s.as_str().unwrap()).collect();
                 failures.push(format!(
-                    "{name}: after stroke {} of {}\n    plover {want_text:?} {want_events:?}\n    port   {:?} {:?}",
+                    "{name} (paged {paged}): after stroke {} of {}\n    plover {want_text:?} {want_events:?}\n    port   {:?} {:?}",
                     step + 1,
                     typed.join(" "),
                     translator.text(),
@@ -156,6 +168,13 @@ fn the_packed_word_list_spells_as_the_plain_one() {
         assert_eq!(dict.rank(word), Some(*rank), "{word}");
     }
     assert_eq!(dict.rank("notaword-xyz"), None);
+    // Through a one-page window: the same ranks (`paged_dict.rs` has images of many pages)
+    let window = Window::new(MemMapper::new(&image, 1));
+    let paged = PackedDict::open_pages(&window, true).unwrap();
+    for (word, rank) in &words {
+        assert_eq!(paged.rank(word), Some(*rank), "{word}");
+    }
+    assert_eq!(paged.rank("notaword-xyz"), None);
     let cases: Vec<(String, String, String)> =
         serde_json::from_str(include_str!("data/orthography_golden.json")).unwrap();
     for (word, suffix, expected) in cases.iter().step_by(7) {

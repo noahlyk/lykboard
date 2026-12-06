@@ -27,7 +27,7 @@ impl Slots {
     }
     fn find(&self, hash: u64, same: impl Fn(u32) -> bool) -> usize {
         let t = super::Table {
-            slots: &self.slots,
+            slots: steno_pages::Col::Mem(&self.slots),
             shift: self.shift,
         };
         t.find(hash, same)

@@ -32,6 +32,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use steno_pages::{Col, Txt};
 
 pub const JOIN: u32 = 1 << 23;
 pub const SPELL: u32 = 1 << 24;
@@ -613,7 +614,7 @@ pub struct Model<'a> {
     stem_outlines: Lists<'a>,
     stem_text: Texts<'a>,
     /// A known outline's word's rarity, as a word's
-    stem_cost: &'a [u32],
+    stem_cost: Col<'a, u32>,
     /// Where a known outline's word's sounds end in the trie, to carry on into a longer word
     stem_nodes: Lists<'a>,
     max_stem: usize,
@@ -621,15 +622,15 @@ pub struct Model<'a> {
     r_sound: u8,
     er_sound: u8,
     words: Texts<'a>,
-    word_cost: &'a [u32],
+    word_cost: Col<'a, u32>,
     /// Every word's text, to tell a reading of several pieces that spells a real word from one that does not
     known: Table<'a>,
     /// Real words past the lexicon, as `(spelling_hash, rank)` sorted (two columns): what pieces may spell
-    spelling_hashes: &'a [u64],
-    spelling_ranks: &'a [u32],
+    spelling_hashes: Col<'a, u64>,
+    spelling_ranks: Col<'a, u32>,
     /// Where each run of spellings by a hash's top [`SPELLING_BUCKET_BITS`] bits starts in
     /// `spellings` (and one past the last): a lookup searches a handful, not the whole table
-    spelling_buckets: &'a [u32],
+    spelling_buckets: Col<'a, u32>,
     /// The morphemes are `words[first_morpheme..]`, each a prefix or a suffix
     first_morpheme: u32,
     morpheme_prefix: Vec<bool>,
@@ -638,12 +639,12 @@ pub struct Model<'a> {
     chord_morpheme: (Vec<bool>, Vec<bool>),
     /// The trie's nodes and one past the last, whose `first` ends the last node's children ([`Node`]);
     /// node `n`'s words are `ends[end_start[n]..end_start[n + 1]]`
-    nodes: &'a [Node],
-    end_start: &'a [u32],
-    masks: &'a [u64],
+    nodes: Col<'a, Node>,
+    end_start: Col<'a, u32>,
+    masks: Col<'a, u64>,
     /// What ends at each node, `(word, extra)` in two columns
-    ends_word: &'a [u32],
-    ends_extra: &'a [u8],
+    ends_word: Col<'a, u32>,
+    ends_extra: Col<'a, u8>,
     context: Context<'a>,
     /// The name lane's model (`#/` then a name's outline): a model of its own over the names alone,
     /// never consulted for any other run
@@ -664,20 +665,20 @@ pub struct Model<'a> {
 struct Context<'a> {
     words: Texts<'a>,
     table: Option<Table<'a>>,
-    left: &'a [u8],
-    right: &'a [u8],
-    rows: &'a [u32],
-    next: &'a [u32],
-    pmi: &'a [i8],
+    left: Col<'a, u8>,
+    right: Col<'a, u8>,
+    rows: Col<'a, u32>,
+    next: Col<'a, u32>,
+    pmi: Col<'a, i8>,
     /// log2(the count taken for a pair the list lacks, times every pair's count), in quarter bits
     unseen: u32,
 }
 
 impl Context<'_> {
     fn id(&self, word: &str) -> Option<u32> {
-        self.table
-            .as_ref()?
-            .get(spelling_hash(word), |id| &self.words[id as usize] == word)
+        self.table.as_ref()?.get(spelling_hash(word), |id| {
+            *self.words.get(id as usize) == *word
+        })
     }
 
     /// The pointwise mutual information of `prev` then `word`, in quarter bits: as listed, or for
@@ -685,18 +686,19 @@ impl Context<'_> {
     /// `word` is no pair's second word (too rare on the web to say).
     fn pmi(&self, prev: u32, word: &str) -> i32 {
         let Some(id) = self.id(word) else { return 0 };
-        let right = self.right[id as usize];
+        let right = self.right.get(id as usize);
         if right == 0 {
             return 0;
         }
-        let row = self.rows[prev as usize] as usize..self.rows[prev as usize + 1] as usize;
+        let row = self.rows.get(prev as usize) as usize..self.rows.get(prev as usize + 1) as usize;
         let unseen = || {
-            (self.unseen.cast_signed() - i32::from(self.left[prev as usize]) - i32::from(right))
+            (self.unseen.cast_signed() - i32::from(self.left.get(prev as usize)) - i32::from(right))
                 .min(0)
         };
-        self.next[row.clone()]
+        self.next
+            .slice(row.clone())
             .binary_search(&id)
-            .map_or_else(|_| unseen(), |at| i32::from(self.pmi[row.start + at]))
+            .map_or_else(|_| unseen(), |at| i32::from(self.pmi.get(row.start + at)))
     }
 }
 
@@ -751,31 +753,42 @@ fn le<const N: usize>(row: &[u8], at: usize) -> [u8; N] {
 
 /// Strings end to end in one buffer, each by its number: the words and the known outlines'
 /// words, without a heap allocation apiece.
+///
+/// (Board: the pool is a `&str` when the image is mapped whole, else read through a page window; a text comes out
+/// as a [`Txt`], borrowed or copied, never a reference into a page.)
 #[derive(Clone, Copy)]
 struct Texts<'a> {
-    pool: &'a str,
-    ends: &'a [u32],
+    pool: Pool<'a>,
+    ends: Col<'a, u32>,
 }
 
-impl Texts<'_> {
-    const fn len(&self) -> usize {
+/// [`Texts`]' pool.
+#[derive(Clone, Copy)]
+enum Pool<'a> {
+    Mem(&'a str),
+    Paged(Col<'a, u8>),
+}
+
+impl<'a> Texts<'a> {
+    fn len(&self) -> usize {
         self.ends.len()
     }
     /// The length of text `at`, in bytes.
     #[inline]
     fn len_of(&self, at: usize) -> usize {
-        (self.ends[at] - at.checked_sub(1).map_or(0, |before| self.ends[before])) as usize
+        (self.ends.get(at) - at.checked_sub(1).map_or(0, |before| self.ends.get(before))) as usize
     }
-}
-
-impl core::ops::Index<usize> for Texts<'_> {
-    type Output = str;
+    /// Text `at`.
     #[inline]
-    fn index(&self, at: usize) -> &str {
+    fn get(&self, at: usize) -> Txt<'a> {
         let start = at
             .checked_sub(1)
-            .map_or(0, |before| self.ends[before] as usize);
-        &self.pool[start..self.ends[at] as usize]
+            .map_or(0, |before| self.ends.get(before) as usize);
+        let end = self.ends.get(at) as usize;
+        match self.pool {
+            Pool::Mem(pool) => Txt::Borrowed(&pool[start..end]),
+            Pool::Paged(pool) => pool.text(start..end),
+        }
     }
 }
 
@@ -783,18 +796,17 @@ impl core::ops::Index<usize> for Texts<'_> {
 /// end in the trie.
 #[derive(Clone, Copy)]
 struct Lists<'a> {
-    items: &'a [u32],
-    ends: &'a [u32],
+    items: Col<'a, u32>,
+    ends: Col<'a, u32>,
 }
 
-impl core::ops::Index<usize> for Lists<'_> {
-    type Output = [u32];
+impl<'a> Lists<'a> {
     #[inline]
-    fn index(&self, at: usize) -> &[u32] {
+    fn get(&self, at: usize) -> Col<'a, u32> {
         let start = at
             .checked_sub(1)
-            .map_or(0, |before| self.ends[before] as usize);
-        &self.items[start..self.ends[at] as usize]
+            .map_or(0, |before| self.ends.get(before) as usize);
+        self.items.slice(start..self.ends.get(at) as usize)
     }
 }
 
@@ -803,7 +815,7 @@ impl core::ops::Index<usize> for Lists<'_> {
 /// on from there, and a lookup checks the key itself. Built once, never a heap allocation a key.
 #[derive(Clone, Copy)]
 struct Table<'a> {
-    slots: &'a [u32],
+    slots: Col<'a, u32>,
     shift: u32,
 }
 
@@ -815,7 +827,7 @@ impl Table<'_> {
         mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         let mut at = ((mixed ^ (mixed >> 31)) >> self.shift) as usize;
         loop {
-            match self.slots[at] {
+            match self.slots.get(at) {
                 0 => return at,
                 id if same(id - 1) => return at,
                 _ => at = (at + 1) & (self.slots.len() - 1),
@@ -823,7 +835,7 @@ impl Table<'_> {
         }
     }
     fn get(&self, hash: u64, same: impl Fn(u32) -> bool) -> Option<u32> {
-        self.slots[self.find(hash, same)].checked_sub(1)
+        self.slots.get(self.find(hash, same)).checked_sub(1)
     }
 }
 
@@ -1003,16 +1015,17 @@ impl<'a> Model<'a> {
 
     /// The word whose text is `text`, if the lexicon has it.
     fn known(&self, text: &str) -> Option<u32> {
-        self.known
-            .get(spelling_hash(text), |id| &self.words[id as usize] == text)
+        self.known.get(spelling_hash(text), |id| {
+            *self.words.get(id as usize) == *text
+        })
     }
 
     /// The known outline whose strokes (without the join key) are `strokes`, if there is one.
     fn stem(&self, strokes: &(impl Iterator<Item = u32> + Clone)) -> Option<u32> {
         self.stems.get(outline_hash(strokes.clone()), |id| {
-            self.stem_outlines[id as usize]
+            self.stem_outlines
+                .get(id as usize)
                 .iter()
-                .copied()
                 .eq(strokes.clone())
         })
     }
@@ -1021,11 +1034,13 @@ impl<'a> Model<'a> {
     fn spelled_rank(&self, text: &str) -> Option<u32> {
         let hash = spelling_hash(text);
         let bucket = (hash >> (64 - SPELLING_BUCKET_BITS)) as usize;
-        let start = self.spelling_buckets[bucket] as usize;
-        let run = &self.spelling_hashes[start..self.spelling_buckets[bucket + 1] as usize];
+        let start = self.spelling_buckets.get(bucket) as usize;
+        let run = self
+            .spelling_hashes
+            .slice(start..self.spelling_buckets.get(bucket + 1) as usize);
         run.binary_search(&hash)
             .ok()
-            .map(|at| self.spelling_ranks[start + at])
+            .map(|at| self.spelling_ranks.get(start + at))
     }
 }
 
@@ -1492,7 +1507,7 @@ impl<'a> Model<'a> {
     fn match_cost(&self, tok: Tok, e: &Node) -> Option<u32> {
         match tok {
             Tok::C(s) => {
-                let mask = self.masks[e.class as usize];
+                let mask = self.masks.get(e.class as usize);
                 if e.vowel() {
                     (s == self.r_sound && mask & (1 << self.er_sound) != 0)
                         .then_some(self.c.r_for_er)
@@ -1509,7 +1524,7 @@ impl<'a> Model<'a> {
                 if !e.vowel() {
                     return None;
                 }
-                let mask = self.masks[e.class as usize];
+                let mask = self.masks.get(e.class as usize);
                 let k = vowel_index(keys);
                 if mask & self.heard[k] != 0 {
                     return Some(0);
@@ -1529,7 +1544,7 @@ impl<'a> Model<'a> {
     }
 
     fn vowel_cost(&self, sound: u8, letters: u8, e: &Node) -> u32 {
-        if self.masks[e.class as usize] & (1 << sound) == 0 {
+        if self.masks.get(e.class as usize) & (1 << sound) == 0 {
             self.c.swap_vowel
         } else if letters == 0 {
             0
@@ -1550,12 +1565,12 @@ impl<'a> Model<'a> {
 
     /// A node's children, each with its id.
     #[inline]
-    fn children(&self, node: u32) -> impl Iterator<Item = (u32, &Node)> {
+    fn children(&self, node: u32) -> impl Iterator<Item = (u32, Node)> + use<'_, 'a> {
         let (first, end) = (
-            self.nodes[node as usize].first,
-            self.nodes[node as usize + 1].first,
+            self.nodes.get(node as usize).first,
+            self.nodes.get(node as usize + 1).first,
         );
-        (first..end).zip(&self.nodes[first as usize..end as usize])
+        (first..end).zip(self.nodes.slice(first as usize..end as usize).iter())
     }
 
     /// The candidates as a beam: each trie position once, at its cheapest (the root keeps several,
@@ -1607,7 +1622,7 @@ impl<'a> Model<'a> {
                     if s.node == 0 && round > 0 {
                         continue;
                     }
-                    let node = self.nodes[s.node as usize];
+                    let node = self.nodes.get(s.node as usize);
                     // No child to skip into within the limit
                     if s.cost + u32::from(node.skip) > limit + node.lookahead {
                         continue;
@@ -1671,13 +1686,13 @@ impl<'a> Model<'a> {
                     ..*s
                 });
             }
-            let here = self.nodes[s.node as usize].lookahead;
+            let here = self.nodes.get(s.node as usize).lookahead;
             let may = self.may_follow_seen(arena, s.back, &mut seen);
             for (child, e) in self.children(s.node) {
                 if e.below & may == 0 {
                     continue;
                 }
-                if let Some(c) = self.match_cost(tok, e) {
+                if let Some(c) = self.match_cost(tok, &e) {
                     let cost = s.cost + c + e.lookahead - here;
                     sc.candidate(St {
                         node: child,
@@ -1764,17 +1779,17 @@ impl<'a> Model<'a> {
     fn emit(&self, states: &[St], arena: &mut Vec<(u32, Piece)>, out: &mut Vec<St>) {
         for s in states {
             let n = s.node as usize;
-            let ends = self.end_start[n] as usize..self.end_start[n + 1] as usize;
+            let ends = self.end_start.get(n) as usize..self.end_start.get(n + 1) as usize;
             let after = self.after(arena, s.back);
             // The commonest words that end here, and every morpheme (they sort after the words)
             let words = ends
                 .clone()
-                .filter(|&e| self.ends_word[e] < self.first_morpheme)
+                .filter(|&e| self.ends_word.get(e) < self.first_morpheme)
                 .take(EMIT_PER_NODE);
-            for e in words.chain(ends.filter(|&e| self.ends_word[e] >= self.first_morpheme)) {
-                let (word, extra) = (self.ends_word[e], self.ends_extra[e]);
+            for e in words.chain(ends.filter(|&e| self.ends_word.get(e) >= self.first_morpheme)) {
+                let (word, extra) = (self.ends_word.get(e), self.ends_extra.get(e));
                 let piece = self.morpheme(word).map_or_else(
-                    || self.join_cost(after, &self.words[word as usize]),
+                    || self.join_cost(after, &self.words.get(word as usize)),
                     |prefix| self.morpheme_cost(after, prefix),
                 );
                 let Some(piece) = piece else { continue };
@@ -1785,8 +1800,8 @@ impl<'a> Model<'a> {
                 ));
                 out.push(St {
                     node: 0,
-                    cost: s.cost + piece + self.word_cost[word as usize] + u32::from(extra)
-                        - self.nodes[s.node as usize].lookahead,
+                    cost: s.cost + piece + self.word_cost.get(word as usize) + u32::from(extra)
+                        - self.nodes.get(s.node as usize).lookahead,
                     back: (arena.len() - 1) as u32,
                     used: true,
                     trail: s.trail,
@@ -1878,7 +1893,7 @@ impl<'a> Model<'a> {
     /// some pair's first word: else no context.
     fn context_word(&self, context: &str) -> Option<u32> {
         let id = self.context.id(&previous_word(context)?)?;
-        (self.context.left[id as usize] != 0).then_some(id)
+        (self.context.left.get(id as usize) != 0).then_some(id)
     }
 
     /// What the word before the run takes off a reading's cost, in tenths of a point (a negative
@@ -1941,7 +1956,7 @@ impl<'a> Model<'a> {
                 match self.known(&reading.text.to_lowercase()) {
                     Some(word) => {
                         reading.cost = reading.cost.saturating_sub(reading.rarity)
-                            + self.word_cost[word as usize].max(reading.rarity);
+                            + self.word_cost.get(word as usize).max(reading.rarity);
                     }
                     // Words joined that spell a real word the lexicon lacks: that word, its joins
                     // cheap. Only words joined to words (*look* + *up*): a stem and suffix chords
@@ -2342,7 +2357,7 @@ impl<'a> Model<'a> {
                 let first = root.back == NO_BACK;
                 let Some(piece) = self.join_cost(
                     self.after(&p.arena, root.back),
-                    &self.stem_text[stem as usize],
+                    &self.stem_text.get(stem as usize),
                 ) else {
                     continue;
                 };
@@ -2350,20 +2365,20 @@ impl<'a> Model<'a> {
                 p.arena.push((root.back, Piece::Stem(stem)));
                 out.push(St {
                     node: 0,
-                    cost: root.cost + piece + self.stem_cost[stem as usize] + later,
+                    cost: root.cost + piece + self.stem_cost.get(stem as usize) + later,
                     back: (p.arena.len() - 1) as u32,
                     used: true,
                     trail: root.trail,
                 });
                 // The same word's sounds, for the strokes after to carry on into a longer word:
                 // its rarity and its piece are charged when that word ends
-                for &node in &self.stem_nodes[stem as usize] {
+                for node in self.stem_nodes.get(stem as usize).iter() {
                     out.push(St {
                         node,
                         cost: root.cost
                             + later
                             + self.c.stem_enter
-                            + self.nodes[node as usize].lookahead,
+                            + self.nodes.get(node as usize).lookahead,
                         back: root.back,
                         used: true,
                         trail: root.trail,
@@ -2387,7 +2402,7 @@ impl<'a> Model<'a> {
                     let cost = root.cost
                         + piece
                         + self.c.slip
-                        + self.stem_cost[stem as usize]
+                        + self.stem_cost.get(stem as usize)
                         + if first { 0 } else { self.c.stem_later };
                     out.push(St {
                         node: 0,
@@ -2468,13 +2483,13 @@ impl<'a> Model<'a> {
     }
 
     /// A piece's text.
-    fn piece_text<'b>(&'b self, piece: Piece, locked: Option<&'b str>) -> &'b str {
+    fn piece_text<'b>(&'b self, piece: Piece, locked: Option<&'b str>) -> Txt<'b> {
         match piece {
-            Piece::Word(w) | Piece::Morpheme(w) => &self.words[w as usize],
-            Piece::Suffix(s) => &self.suffixes[s as usize].1,
-            Piece::TwoSuffix(s) => &self.two_suffixes[s as usize].2,
-            Piece::Stem(s) | Piece::Slip(s) => &self.stem_text[s as usize],
-            Piece::Locked => locked.unwrap_or_default(),
+            Piece::Word(w) | Piece::Morpheme(w) => self.words.get(w as usize),
+            Piece::Suffix(s) => Txt::Borrowed(&self.suffixes[s as usize].1),
+            Piece::TwoSuffix(s) => Txt::Borrowed(&self.two_suffixes[s as usize].2),
+            Piece::Stem(s) | Piece::Slip(s) => self.stem_text.get(s as usize),
+            Piece::Locked => Txt::Borrowed(locked.unwrap_or_default()),
         }
     }
 
@@ -2485,16 +2500,16 @@ impl<'a> Model<'a> {
         let suffix_morpheme =
             |p: &Piece| matches!(p, &Piece::Morpheme(w) if self.morpheme(w) == Some(false));
         for (i, &piece) in pieces.iter().enumerate() {
-            text.push_str(self.piece_text(piece, locked));
+            text.push_str(&self.piece_text(piece, locked));
             match pieces.get(i + 1) {
                 // A hard (starred) suffix chord is exact: its ending is glued on as it is, no spelling
                 Some(&Piece::Suffix(s)) if self.suffixes[s as usize].2 => {}
                 Some(&Piece::TwoSuffix(s)) if self.two_suffixes[s as usize].3 => {}
                 Some(&next @ (Piece::Suffix(_) | Piece::TwoSuffix(_))) => {
-                    join_suffix(text, self.piece_text(next, locked));
+                    join_suffix(text, &self.piece_text(next, locked));
                 }
                 Some(&next) if suffix_morpheme(&next) => {
-                    join_suffix(text, self.piece_text(next, locked));
+                    join_suffix(text, &self.piece_text(next, locked));
                 }
                 _ => {}
             }
@@ -2594,8 +2609,8 @@ impl<'a> Model<'a> {
         let rarity = pieces
             .iter()
             .map(|&piece| match piece {
-                Piece::Word(w) | Piece::Morpheme(w) => self.word_cost[w as usize],
-                Piece::Stem(s) | Piece::Slip(s) => self.stem_cost[s as usize],
+                Piece::Word(w) | Piece::Morpheme(w) => self.word_cost.get(w as usize),
+                Piece::Stem(s) | Piece::Slip(s) => self.stem_cost.get(s as usize),
                 Piece::Suffix(_) | Piece::TwoSuffix(_) | Piece::Locked => 0,
             })
             .sum();
@@ -2614,7 +2629,7 @@ impl<'a> Model<'a> {
         let open = pieces.last().is_some_and(|&p| self.is_prefix(p));
         let pieces = pieces
             .iter()
-            .map(|&p| self.piece_text(p, locked).to_owned())
+            .map(|&p| (*self.piece_text(p, locked)).to_owned())
             .collect();
         Reading {
             text,
@@ -3133,7 +3148,7 @@ mod flat;
 pub(crate) mod pack;
 mod scratch;
 
-pub use flat::{FLAT_MAGIC, FLAT_VERSION, FlatError};
+pub use flat::{FLAT_MAGIC, FLAT_VERSION, FlatError, HOT_SECTIONS, pin_plan};
 pub use scratch::Deadline;
 pub(crate) use scratch::SlotMap;
 

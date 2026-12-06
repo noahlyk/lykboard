@@ -1036,6 +1036,7 @@ name = "steno-brain-tools"
 version = "0.1.0"
 dependencies = [
  "steno-engine",
+ "steno-pages",
  "steno-solver",
 ]
 
@@ -1044,7 +1045,12 @@ name = "steno-calib"
 version = "0.1.0"
 dependencies = [
  "hidapi",
+ "steno-brain-core",
  "steno-common",
+ "steno-engine",
+ "steno-hands",
+ "steno-protocol",
+ "steno-solver",
 ]
 
 [[package]]
@@ -1053,6 +1059,7 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "steno-keyengine",
+ "steno-protocol",
 ]
 
 [[package]]
@@ -1062,6 +1069,7 @@ dependencies = [
  "once_cell",
  "regex-automata",
  "serde_json",
+ "steno-pages",
 ]
 
 [[package]]
@@ -1077,6 +1085,13 @@ name = "steno-keyengine"
 version = "0.1.0"
 
 [[package]]
+name = "steno-pages"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+]
+
+[[package]]
 name = "steno-protocol"
 version = "0.1.0"
 
@@ -1086,6 +1101,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "libm",
+ "steno-pages",
 ]
 
 [[package]]

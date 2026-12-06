@@ -23,6 +23,7 @@ use crate::orthography::{Orthography, WordRank};
 use crate::translate::Dictionary;
 use alloc::string::String;
 use alloc::vec::Vec;
+use steno_pages::{Col, Pages, Txt};
 
 pub const MAGIC: &[u8; 4] = b"SDCT";
 pub const FORMAT_VERSION: u32 = 1;
@@ -60,13 +61,16 @@ pub enum Error {
     Bounds,
 }
 
-#[derive(Clone, Copy, Debug)]
+/// The image's bytes: mapped whole, or read through a page window (`steno_pages`).
+type Bytes<'a> = Col<'a, u8>;
+
+#[derive(Clone, Copy)]
 struct Table<'a> {
     count: usize,
     bits: u32,
-    buckets: &'a [u8],
-    hashes: &'a [u8],
-    records: &'a [u8],
+    buckets: Bytes<'a>,
+    hashes: Bytes<'a>,
+    records: Bytes<'a>,
 }
 
 const fn u32_at(b: &[u8], i: usize) -> u32 {
@@ -82,46 +86,68 @@ impl Table<'_> {
             (hash >> (32 - self.bits)) as usize
         };
         let (lo, hi) = (
-            u32_at(self.buckets, bucket) as usize,
-            u32_at(self.buckets, bucket + 1) as usize,
+            self.buckets.u32_at(4 * bucket) as usize,
+            self.buckets.u32_at(4 * (bucket + 1)) as usize,
         );
         // First hash >= `hash` in the bucket's run
         let (mut a, mut b) = (lo, hi);
         while a < b {
             let mid = a + (b - a) / 2;
-            if u32_at(self.hashes, mid) < hash {
+            if self.hashes.u32_at(4 * mid) < hash {
                 a = mid + 1;
             } else {
                 b = mid;
             }
         }
         (a..hi)
-            .take_while(move |&i| u32_at(self.hashes, i) == hash)
-            .map(move |i| u32_at(self.records, i))
+            .take_while(move |&i| self.hashes.u32_at(4 * i) == hash)
+            .map(move |i| self.records.u32_at(4 * i))
     }
 }
 
-/// A packed dictionary, borrowed from its image.
-#[derive(Clone, Copy, Debug)]
+/// A packed dictionary, borrowed from its image (mapped whole, or read through a page window).
+#[derive(Clone, Copy)]
 pub struct PackedDict<'a> {
     version: u32,
     max_len: usize,
     entries: Table<'a>,
     words: Table<'a>,
-    blob: &'a [u8],
+    blob: Bytes<'a>,
+}
+
+impl core::fmt::Debug for PackedDict<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("PackedDict")
+            .field("version", &self.version)
+            .field("entries", &self.entries.count)
+            .field("words", &self.words.count)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'a> PackedDict<'a> {
     /// Open an image: check the header, the bounds of every table and (with `check_crc`) the CRC. Opening costs
     /// the header and, with the CRC, one pass over the image.
     pub fn open(image: &'a [u8], check_crc: bool) -> Result<Self, Error> {
+        Self::open_bytes(Col::Mem(image), check_crc)
+    }
+
+    /// Open an image read through `pages` (the brain's page window over the dictionary partition). Lookups give
+    /// the same answers as from [`Self::open`]; each reads the image a few bytes at a time.
+    pub fn open_pages(pages: &'a dyn Pages, check_crc: bool) -> Result<Self, Error> {
+        Self::open_bytes(Col::paged(pages, 0, pages.len()), check_crc)
+    }
+
+    fn open_bytes(image: Bytes<'a>, check_crc: bool) -> Result<Self, Error> {
         if image.len() < HEADER_LEN {
             return Err(Error::Truncated);
         }
-        if &image[..4] != MAGIC {
+        let mut head = [0u8; HEADER_LEN];
+        image.read(0, &mut head);
+        if &head[..4] != MAGIC {
             return Err(Error::Magic);
         }
-        let h = |i: usize| u32_at(image, i);
+        let h = |i: usize| u32_at(&head, i);
         if h(1) != FORMAT_VERSION {
             return Err(Error::Version(h(1)));
         }
@@ -129,17 +155,17 @@ impl<'a> PackedDict<'a> {
         if image.len() < total || total < HEADER_LEN {
             return Err(Error::Truncated);
         }
-        let image = &image[..total];
-        if check_crc && crate::crc32(&image[HEADER_LEN..]) != h(17) {
+        let image = image.slice(0..total);
+        if check_crc && steno_pages::crc32(&image, HEADER_LEN..total) != h(17) {
             return Err(Error::Crc);
         }
-        let slice = |off: u32, words: usize| -> Result<&'a [u8], Error> {
+        let slice = |off: u32, words: usize| -> Result<Bytes<'a>, Error> {
             let off = off as usize;
             let end = words
                 .checked_mul(4)
                 .and_then(|n| n.checked_add(off))
                 .ok_or(Error::Bounds)?;
-            image.get(off..end).ok_or(Error::Bounds)
+            image.try_slice(off..end).ok_or(Error::Bounds)
         };
         let table = |count: u32, bits: u32, at: usize| -> Result<Table<'a>, Error> {
             if bits > 24 {
@@ -158,7 +184,7 @@ impl<'a> PackedDict<'a> {
         let words = table(h(9), h(10), 11)?;
         let blob_off = h(14) as usize;
         let blob = image
-            .get(blob_off..blob_off + h(15) as usize)
+            .try_slice(blob_off..blob_off + h(15) as usize)
             .ok_or(Error::Bounds)?;
         let dict = Self {
             version: h(2),
@@ -167,21 +193,32 @@ impl<'a> PackedDict<'a> {
             words,
             blob,
         };
-        // Bucket ends and record offsets stay in range, so lookups cannot index out of the image
+        // Bucket ends and record offsets stay in range, so lookups cannot index out of the image. (A pass over the
+        // tables: about 2 MB of an 8 MB image, read once at boot.)
         for t in [&dict.entries, &dict.words] {
-            let last = u32_at(t.buckets, 1 << t.bits) as usize;
-            if last != t.count {
+            let (buckets, records) = (t.buckets.cast::<u32>(), t.records.cast::<u32>());
+            let (Some(buckets), Some(records)) = (buckets, records) else {
+                // Not 4-aligned in memory: read byte-wise
+                for i in 0..=(1usize << t.bits) {
+                    if t.buckets.u32_at(4 * i) as usize > t.count {
+                        return Err(Error::Bounds);
+                    }
+                }
+                for i in 0..t.count {
+                    if t.records.u32_at(4 * i) as usize >= dict.blob.len() {
+                        return Err(Error::Bounds);
+                    }
+                }
+                if t.buckets.u32_at(4 << t.bits) as usize != t.count {
+                    return Err(Error::Bounds);
+                }
+                continue;
+            };
+            if buckets.get(1 << t.bits) as usize != t.count
+                || buckets.iter().any(|b| b as usize > t.count)
+                || records.iter().any(|r| r as usize >= dict.blob.len())
+            {
                 return Err(Error::Bounds);
-            }
-            for i in 0..=(1usize << t.bits) {
-                if u32_at(t.buckets, i) as usize > t.count {
-                    return Err(Error::Bounds);
-                }
-            }
-            for i in 0..t.count {
-                if u32_at(t.records, i) as usize >= dict.blob.len() {
-                    return Err(Error::Bounds);
-                }
             }
         }
         Ok(dict)
@@ -206,58 +243,52 @@ impl<'a> PackedDict<'a> {
         self.words.count
     }
 
-    /// The entry record at `at`: its strokes (as a byte run, 4 bytes each) and its text.
-    fn entry(&self, at: u32) -> Option<(&'a [u8], &'a str)> {
-        let b = self.blob.get(at as usize..)?;
-        let n = *b.first()? as usize;
-        let strokes = b.get(1..1 + 4 * n)?;
-        let len_at = 1 + 4 * n;
-        let len = u16::from_le_bytes([*b.get(len_at)?, *b.get(len_at + 1)?]) as usize;
-        let text = b.get(len_at + 2..len_at + 2 + len)?;
-        Some((strokes, core::str::from_utf8(text).ok()?))
+    /// The entry record at `at`: where its strokes start in the blob and how many, and its text's range.
+    fn entry(&self, at: u32) -> Option<(usize, usize, core::ops::Range<usize>)> {
+        let at = at as usize;
+        let n = self.blob.try_get(at)? as usize;
+        let len_at = at + 1 + 4 * n;
+        let mut len = [0u8; 2];
+        if len_at + 2 > self.blob.len() {
+            return None;
+        }
+        self.blob.read(len_at, &mut len);
+        let text = len_at + 2..len_at + 2 + u16::from_le_bytes(len) as usize;
+        (text.end <= self.blob.len()).then_some((at + 1, n, text))
     }
 
     /// Every entry, in hash order: for checks and reverse lookups on the host.
-    pub fn iter(&self) -> impl Iterator<Item = (Vec<u32>, &'a str)> + '_ {
+    pub fn iter(&self) -> impl Iterator<Item = (Vec<u32>, Txt<'a>)> + '_ {
         (0..self.entries.count).filter_map(move |i| {
-            let (strokes, text) = self.entry(u32_at(self.entries.records, i))?;
+            let (strokes, n, text) = self.entry(self.entries.records.u32_at(4 * i))?;
             Some((
-                strokes
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .map(|c| u32::from_le_bytes(*c))
-                    .collect(),
-                text,
+                (0..n).map(|k| self.blob.u32_at(strokes + 4 * k)).collect(),
+                self.blob.text(text),
             ))
         })
     }
 
     /// The translation of `strokes`.
-    pub fn get(&self, strokes: &[u32]) -> Option<&'a str> {
+    pub fn get(&self, strokes: &[u32]) -> Option<Txt<'a>> {
         if strokes.is_empty() || strokes.len() > 255 {
             return None;
         }
-        let same = |packed: &[u8]| {
-            packed.len() == 4 * strokes.len()
-                && packed
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .zip(strokes)
-                    .all(|(c, &s)| u32::from_le_bytes(*c) == s)
-        };
         self.entries
             .candidates(outline_hash(strokes))
             .find_map(|at| {
-                let (packed, text) = self.entry(at)?;
-                same(packed).then_some(text)
+                let (at, n, text) = self.entry(at)?;
+                (n == strokes.len()
+                    && strokes
+                        .iter()
+                        .enumerate()
+                        .all(|(k, &s)| self.blob.u32_at(at + 4 * k) == s))
+                .then(|| self.blob.text(text))
             })
     }
 }
 
 impl Dictionary for PackedDict<'_> {
-    fn lookup(&self, strokes: &[u32]) -> Option<&str> {
+    fn lookup(&self, strokes: &[u32]) -> Option<Txt<'_>> {
         self.get(strokes)
     }
     fn longest_key(&self) -> usize {
@@ -271,13 +302,14 @@ impl Dictionary for PackedDict<'_> {
 impl WordRank for PackedDict<'_> {
     fn rank(&self, word: &str) -> Option<u32> {
         self.words.candidates(word_hash(word)).find_map(|at| {
-            let b = self.blob.get(at as usize..)?;
-            let n = *b.first()? as usize;
-            let text = b.get(1..1 + n)?;
-            (text == word.as_bytes()).then(|| {
-                let r = b.get(1 + n..5 + n)?;
-                Some(u32::from_le_bytes([r[0], r[1], r[2], r[3]]))
-            })?
+            let at = at as usize;
+            let n = self.blob.try_get(at)? as usize;
+            if at + 1 + n + 4 > self.blob.len() {
+                return None;
+            }
+            self.blob
+                .eq_at(at + 1, word.as_bytes())
+                .then(|| (n == word.len()).then(|| self.blob.u32_at(at + 1 + n)))?
         })
     }
     fn has_words(&self) -> bool {

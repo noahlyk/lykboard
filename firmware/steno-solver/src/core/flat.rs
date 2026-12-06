@@ -14,9 +14,10 @@
 //!
 //! The image must start 8-aligned (flash pages are; on the host the caller copies it into `u64`s).
 
-use super::{Context, Costs, Lists, MAGIC, Model, Node, Reader, Table, Texts, VERSION, rel};
+use super::{Context, Costs, Lists, MAGIC, Model, Node, Pool, Reader, Table, Texts, VERSION, rel};
 use alloc::string::String;
 use alloc::vec::Vec;
+use steno_pages::{Col, Pages};
 
 pub const FLAT_MAGIC: &[u8; 4] = b"LYKF";
 pub const FLAT_VERSION: u32 = 1;
@@ -76,42 +77,152 @@ pub enum FlatError {
     Alignment,
 }
 
+/// The sections hottest first: reads per stroke asked stroke by stroke at beam 512 (`solver-bench --sections`,
+/// 2026-12-05): the trie's nodes about 90,000, the edge masks 41,000, then the word texts and tables, a few hundred
+/// to 3,000 each; the rest less (the context tables are read once per answer, the name lane only after `#`).
+pub const HOT_SECTIONS: [usize; sec::COUNT] = [
+    sec::NODES,
+    sec::MASKS,
+    sec::WORD_TEXT_ENDS,
+    sec::KNOWN_SLOTS,
+    sec::WORD_TEXT,
+    sec::STEM_TEXT_ENDS,
+    sec::END_START,
+    sec::SPELL_BUCKETS,
+    sec::ENDS_WORD,
+    sec::SPELL_HASHES,
+    sec::STEM_TEXT,
+    sec::STEM_COST,
+    sec::WORD_COST,
+    sec::ENDS_EXTRA,
+    sec::STEM_SLOTS,
+    sec::STEM_ENDS,
+    sec::STEM_ITEMS,
+    sec::STEM_NODE_ITEMS,
+    sec::STEM_NODE_ENDS,
+    sec::SPELL_RANKS,
+    sec::CTX_SLOTS,
+    sec::CTX_TEXT,
+    sec::CTX_TEXT_ENDS,
+    sec::CTX_LEFT,
+    sec::CTX_RIGHT,
+    sec::CTX_ROWS,
+    sec::CTX_NEXT,
+    sec::CTX_PMI,
+    sec::MORPHEME_PREFIX,
+    sec::SMALL,
+    sec::SHOWN,
+    sec::NAMES,
+];
+
+/// Which sections of the image in `pages` to map whole within `budget` bytes of address space (64 KB pages each
+/// section's span takes), hottest first, as (offset, length) in the partition. A section that does not fit is
+/// skipped and smaller ones after it may still fit.
+pub fn pin_plan(pages: &dyn Pages, budget: u32) -> Vec<(u32, u32)> {
+    let mut head = [0u8; HEADER + 8 * sec::COUNT];
+    if (pages.len() as usize) < head.len() {
+        return Vec::new();
+    }
+    pages.read(0, &mut head);
+    if &head[..4] != FLAT_MAGIC {
+        return Vec::new();
+    }
+    let mut left = budget;
+    let mut plan = Vec::new();
+    for i in HOT_SECTIONS {
+        let (off, len) = (
+            u32_at(&head, HEADER + 8 * i),
+            u32_at(&head, HEADER + 8 * i + 4),
+        );
+        if len == 0 || off.checked_add(len).is_none_or(|e| e > pages.len()) {
+            continue;
+        }
+        let span = (off + len).div_ceil(steno_pages::PAGE) - off / steno_pages::PAGE;
+        let cost = span * steno_pages::PAGE;
+        if cost <= left {
+            left -= cost;
+            plan.push((off, len));
+        }
+    }
+    plan
+}
+
 fn u32_at(b: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
 }
 
-struct Sections<'a> {
-    image: &'a [u8],
+/// The image's bytes, mapped whole or through a page window (`steno_pages`).
+type Bytes<'a> = Col<'a, u8>;
+
+struct Sections<'a, 'p> {
+    image: Bytes<'a>,
+    /// The section table, read once
+    table: [u8; 8 * sec::COUNT],
+    /// Sections of a paged image mapped whole by the caller: (offset in the partition, the bytes)
+    pinned: &'p [(u32, &'a [u8])],
 }
 
-impl<'a> Sections<'a> {
-    fn bytes(&self, i: usize) -> Result<&'a [u8], FlatError> {
-        let at = HEADER + 8 * i;
+impl<'a> Sections<'a, '_> {
+    fn bytes(&self, i: usize) -> Result<Bytes<'a>, FlatError> {
         let (off, len) = (
-            u32_at(self.image, at) as usize,
-            u32_at(self.image, at + 4) as usize,
+            u32_at(&self.table, 8 * i) as usize,
+            u32_at(&self.table, 8 * i + 4) as usize,
         );
         if !off.is_multiple_of(8) {
             return Err(FlatError::Section(i));
         }
-        self.image
-            .get(off..off.checked_add(len).ok_or(FlatError::Section(i))?)
-            .ok_or(FlatError::Section(i))
+        let b = self
+            .image
+            .try_slice(off..off.checked_add(len).ok_or(FlatError::Section(i))?)
+            .ok_or(FlatError::Section(i))?;
+        if let Col::Paged { at, .. } = b
+            && let Some(&(_, whole)) = self.pinned.iter().find(|p| p.0 == at && p.1.len() == len)
+        {
+            return Ok(Col::Mem(whole));
+        }
+        Ok(b)
     }
-    fn cast<T: bytemuck::Pod>(&self, i: usize) -> Result<&'a [T], FlatError> {
-        bytemuck::try_cast_slice(self.bytes(i)?).map_err(|_| FlatError::Section(i))
+    fn cast<T: bytemuck::Pod>(&self, i: usize) -> Result<Col<'a, T>, FlatError> {
+        self.bytes(i)?.cast().ok_or(FlatError::Section(i))
     }
-    fn text(&self, i: usize) -> Result<&'a str, FlatError> {
-        core::str::from_utf8(self.bytes(i)?).map_err(|_| FlatError::Section(i))
+    /// A text pool: checked UTF-8 when mapped whole; when paged, checked only with `verify` (a pass over it).
+    fn text(&self, i: usize, verify: bool) -> Result<Pool<'a>, FlatError> {
+        let b = self.bytes(i)?;
+        if let Some(m) = b.as_mem() {
+            return core::str::from_utf8(m)
+                .map(Pool::Mem)
+                .map_err(|_| FlatError::Section(i));
+        }
+        if verify && String::from_utf8(b.to_vec(0..b.len())).is_err() {
+            return Err(FlatError::Section(i));
+        }
+        Ok(Pool::Paged(b))
     }
 }
 
+/// The bytes of a small section, borrowed when mapped whole, else copied out.
+fn owned_or_mem<'a>(b: Bytes<'a>, copy: &'a mut Vec<u8>) -> &'a [u8] {
+    if let Some(m) = b.as_mem() {
+        return m;
+    }
+    *copy = b.to_vec(0..b.len());
+    copy
+}
+
 /// Texts end to end: every end within the pool, ascending, on a character boundary.
-fn texts<'a>(pool: &'a str, ends: &'a [u32]) -> Result<Texts<'a>, FlatError> {
+fn texts<'a>(pool: Pool<'a>, ends: Col<'a, u32>) -> Result<Texts<'a>, FlatError> {
+    let copy;
+    let text: &str = match pool {
+        Pool::Mem(p) => p,
+        Pool::Paged(b) => {
+            copy = String::from_utf8(b.to_vec(0..b.len())).map_err(|_| FlatError::Corrupt)?;
+            &copy
+        }
+    };
     let mut last = 0;
-    for &e in ends {
+    for e in ends.iter() {
         let e = e as usize;
-        if e < last || e > pool.len() || !pool.is_char_boundary(e) {
+        if e < last || e > text.len() || !text.is_char_boundary(e) {
             return Err(FlatError::Corrupt);
         }
         last = e;
@@ -119,9 +230,9 @@ fn texts<'a>(pool: &'a str, ends: &'a [u32]) -> Result<Texts<'a>, FlatError> {
     Ok(Texts { pool, ends })
 }
 
-fn lists<'a>(items: &'a [u32], ends: &'a [u32]) -> Result<Lists<'a>, FlatError> {
+fn lists<'a>(items: Col<'a, u32>, ends: Col<'a, u32>) -> Result<Lists<'a>, FlatError> {
     let mut last = 0;
-    for &e in ends {
+    for e in ends.iter() {
         let e = e as usize;
         if e < last || e > items.len() {
             return Err(FlatError::Corrupt);
@@ -131,10 +242,25 @@ fn lists<'a>(items: &'a [u32], ends: &'a [u32]) -> Result<Lists<'a>, FlatError> 
     Ok(Lists { items, ends })
 }
 
-fn table(slots: &[u32], shift: u32, ids: usize, verify: bool) -> Result<Table<'_>, FlatError> {
+/// Whether a column never goes down.
+fn ascending(col: Col<'_, u32>) -> bool {
+    let mut last = 0;
+    col.iter().all(|v| {
+        let ok = v >= last;
+        last = v;
+        ok
+    })
+}
+
+fn table(
+    slots: Col<'_, u32>,
+    shift: u32,
+    ids: usize,
+    verify: bool,
+) -> Result<Table<'_>, FlatError> {
     if !slots.len().is_power_of_two()
         || 64 - shift != slots.len().trailing_zeros()
-        || (verify && slots.iter().any(|&s| s as usize > ids))
+        || (verify && slots.iter().any(|s| s as usize > ids))
     {
         return Err(FlatError::Corrupt);
     }
@@ -146,35 +272,69 @@ impl<'a> Model<'a> {
     /// with `verify` also the CRC and every index in the tables (passes over the whole image: about 30 MB of flash,
     /// so the brain verifies when the partition is written and opens without it at boot).
     pub fn open(image: &'a [u8], verify: bool) -> Result<Self, FlatError> {
-        if !(image.as_ptr() as usize).is_multiple_of(8) {
+        Self::open_bytes(Col::Mem(image), verify, &[])
+    }
+
+    /// Open a flat image read through `pages` (a partition bigger than the brain can map at once, read through a
+    /// window of MMU pages, `steno_pages::Window`). Answers are the same as from [`Self::open`]; every read of the
+    /// image is a copy out of a page (and a remap on a miss).
+    pub fn open_pages(pages: &'a dyn Pages, verify: bool) -> Result<Self, FlatError> {
+        Self::open_bytes(Col::paged(pages, 0, pages.len()), verify, &[])
+    }
+
+    /// [`Self::open_pages`] with some sections mapped whole by the caller (`pinned`: offset in the partition and
+    /// its bytes, as [`pin_plan`] chose them): those are read as slices, the fast path, the rest through `pages`.
+    pub fn open_pages_pinned(
+        pages: &'a dyn Pages,
+        pinned: &[(u32, &'a [u8])],
+        verify: bool,
+    ) -> Result<Self, FlatError> {
+        Self::open_bytes(Col::paged(pages, 0, pages.len()), verify, pinned)
+    }
+
+    fn open_bytes(
+        image: Bytes<'a>,
+        verify: bool,
+        pinned: &[(u32, &'a [u8])],
+    ) -> Result<Self, FlatError> {
+        if !image.start().is_multiple_of(8) {
             return Err(FlatError::Alignment);
         }
         if image.len() < HEADER + 8 * sec::COUNT {
             return Err(FlatError::Truncated);
         }
-        if &image[..4] != FLAT_MAGIC {
+        let mut head = [0u8; HEADER];
+        image.read(0, &mut head);
+        if &head[..4] != FLAT_MAGIC {
             return Err(FlatError::Magic);
         }
-        if u32_at(image, 4) != FLAT_VERSION {
-            return Err(FlatError::Version(u32_at(image, 4)));
+        if u32_at(&head, 4) != FLAT_VERSION {
+            return Err(FlatError::Version(u32_at(&head, 4)));
         }
-        if u32_at(image, 8) != VERSION {
-            return Err(FlatError::LyksVersion(u32_at(image, 8)));
+        if u32_at(&head, 8) != VERSION {
+            return Err(FlatError::LyksVersion(u32_at(&head, 8)));
         }
-        let total = u32_at(image, 56) as usize;
+        let total = u32_at(&head, 56) as usize;
         if total > image.len() || total < HEADER {
             return Err(FlatError::Truncated);
         }
-        let image = &image[..total];
-        if u32_at(image, 48) as usize != sec::COUNT {
+        let image = image.slice(0..total);
+        if u32_at(&head, 48) as usize != sec::COUNT {
             return Err(FlatError::Corrupt);
         }
-        if verify && crate::crc32(&image[HEADER..]) != u32_at(image, 52) {
+        if verify && steno_pages::crc32(&image, HEADER..total) != u32_at(&head, 52) {
             return Err(FlatError::Crc);
         }
-        let s = Sections { image };
+        let mut sections = [0u8; 8 * sec::COUNT];
+        image.read(HEADER, &mut sections);
+        let s = Sections {
+            image,
+            table: sections,
+            pinned,
+        };
         let c = Costs::new();
-        let small_bytes = s.bytes(sec::SMALL)?;
+        let mut copy = Vec::new();
+        let small_bytes = owned_or_mem(s.bytes(sec::SMALL)?, &mut copy);
         if small_bytes.len() < 10 || &small_bytes[..4] != MAGIC {
             return Err(FlatError::Section(sec::SMALL));
         }
@@ -200,13 +360,16 @@ impl<'a> Model<'a> {
                 Ok(Lists { items, ends })
             }
         };
-        let words = texts(s.text(sec::WORD_TEXT)?, s.cast(sec::WORD_TEXT_ENDS)?)?;
-        let word_cost: &[u32] = s.cast(sec::WORD_COST)?;
-        let first_morpheme = u32_at(image, 36);
+        let words = texts(
+            s.text(sec::WORD_TEXT, verify)?,
+            s.cast(sec::WORD_TEXT_ENDS)?,
+        )?;
+        let word_cost: Col<'a, u32> = s.cast(sec::WORD_COST)?;
+        let first_morpheme = u32_at(&head, 36);
         let morpheme_prefix: Vec<bool> = s
             .bytes(sec::MORPHEME_PREFIX)?
             .iter()
-            .map(|&b| b != 0)
+            .map(|b| b != 0)
             .collect();
         if word_cost.len() != words.len()
             || first_morpheme as usize + morpheme_prefix.len() != words.len()
@@ -214,8 +377,11 @@ impl<'a> Model<'a> {
             return Err(FlatError::Corrupt);
         }
         let stem_outlines = lists(s.cast(sec::STEM_ITEMS)?, s.cast(sec::STEM_ENDS)?)?;
-        let stem_text = texts(s.text(sec::STEM_TEXT)?, s.cast(sec::STEM_TEXT_ENDS)?)?;
-        let stem_cost: &[u32] = s.cast(sec::STEM_COST)?;
+        let stem_text = texts(
+            s.text(sec::STEM_TEXT, verify)?,
+            s.cast(sec::STEM_TEXT_ENDS)?,
+        )?;
+        let stem_cost: Col<'a, u32> = s.cast(sec::STEM_COST)?;
         let stem_nodes = lists(s.cast(sec::STEM_NODE_ITEMS)?, s.cast(sec::STEM_NODE_ENDS)?)?;
         let stems_n = stem_outlines.ends.len();
         if stem_text.len() != stems_n
@@ -224,58 +390,61 @@ impl<'a> Model<'a> {
         {
             return Err(FlatError::Corrupt);
         }
-        let stems = table(s.cast(sec::STEM_SLOTS)?, u32_at(image, 24), stems_n, verify)?;
+        let stems = table(s.cast(sec::STEM_SLOTS)?, u32_at(&head, 24), stems_n, verify)?;
         let known = table(
             s.cast(sec::KNOWN_SLOTS)?,
-            u32_at(image, 28),
+            u32_at(&head, 28),
             first_morpheme as usize,
             verify,
         )?;
-        let spelling_hashes: &[u64] = s.cast(sec::SPELL_HASHES)?;
-        let spelling_ranks: &[u32] = s.cast(sec::SPELL_RANKS)?;
-        let spelling_buckets: &[u32] = s.cast(sec::SPELL_BUCKETS)?;
+        let spelling_hashes: Col<'a, u64> = s.cast(sec::SPELL_HASHES)?;
+        let spelling_ranks: Col<'a, u32> = s.cast(sec::SPELL_RANKS)?;
+        let spelling_buckets: Col<'a, u32> = s.cast(sec::SPELL_BUCKETS)?;
         if spelling_hashes.len() != spelling_ranks.len()
             || spelling_buckets.len() != (1 << super::SPELLING_BUCKET_BITS) + 1
             || (verify
                 && spelling_buckets
                     .iter()
-                    .any(|&b| b as usize > spelling_hashes.len()))
+                    .any(|b| b as usize > spelling_hashes.len()))
         {
             return Err(FlatError::Corrupt);
         }
-        let nodes: &[Node] = s.cast(sec::NODES)?;
-        let end_start: &[u32] = s.cast(sec::END_START)?;
-        let masks: &[u64] = s.cast(sec::MASKS)?;
-        let ends_word: &[u32] = s.cast(sec::ENDS_WORD)?;
-        let ends_extra: &[u8] = s.bytes(sec::ENDS_EXTRA)?;
+        let nodes: Col<'a, Node> = s.cast(sec::NODES)?;
+        let end_start: Col<'a, u32> = s.cast(sec::END_START)?;
+        let masks: Col<'a, u64> = s.cast(sec::MASKS)?;
+        let ends_word: Col<'a, u32> = s.cast(sec::ENDS_WORD)?;
+        let ends_extra: Col<'a, u8> = s.bytes(sec::ENDS_EXTRA)?;
         // `nodes` has one past the last node, whose `first` ends the last node's children
         let n = nodes.len().checked_sub(1).ok_or(FlatError::Corrupt)?;
         if n == 0
             || end_start.len() != n + 1
             || ends_word.len() != ends_extra.len()
-            || end_start[n] as usize != ends_word.len()
+            || end_start.get(n) as usize != ends_word.len()
             || (verify
                 && (nodes.iter().any(|node| {
                     node.first as usize > n || node.class as usize >= masks.len().max(1)
-                }) || end_start.windows(2).any(|w| w[0] > w[1])
-                    || ends_word.iter().any(|&w| w as usize >= words.len())
-                    || stem_nodes.items.iter().any(|&node| node as usize >= n)))
+                }) || !ascending(end_start)
+                    || ends_word.iter().any(|w| w as usize >= words.len())
+                    || stem_nodes.items.iter().any(|node| node as usize >= n)))
         {
             return Err(FlatError::Corrupt);
         }
-        let ctx_words = texts(s.text(sec::CTX_TEXT)?, s.cast(sec::CTX_TEXT_ENDS)?)?;
-        let ctx_shift = u32_at(image, 32);
-        let ctx_slots: &[u32] = s.cast(sec::CTX_SLOTS)?;
-        let rows: &[u32] = s.cast(sec::CTX_ROWS)?;
-        let next: &[u32] = s.cast(sec::CTX_NEXT)?;
-        let pmi: &[i8] = s.cast(sec::CTX_PMI)?;
+        let ctx_words = texts(s.text(sec::CTX_TEXT, verify)?, s.cast(sec::CTX_TEXT_ENDS)?)?;
+        let ctx_shift = u32_at(&head, 32);
+        let ctx_slots: Col<'a, u32> = s.cast(sec::CTX_SLOTS)?;
+        let rows: Col<'a, u32> = s.cast(sec::CTX_ROWS)?;
+        let next: Col<'a, u32> = s.cast(sec::CTX_NEXT)?;
+        let pmi: Col<'a, i8> = s.cast(sec::CTX_PMI)?;
         let (left, right) = (s.bytes(sec::CTX_LEFT)?, s.bytes(sec::CTX_RIGHT)?);
         if left.len() != ctx_words.len()
             || right.len() != ctx_words.len()
             || rows.len() != ctx_words.len() + 1
             || next.len() != pmi.len()
-            || rows.last().is_some_and(|&m| m as usize != next.len())
-            || (verify && rows.windows(2).any(|w| w[0] > w[1]))
+            || rows
+                .len()
+                .checked_sub(1)
+                .is_some_and(|last| rows.get(last) as usize != next.len())
+            || (verify && !ascending(rows))
         {
             return Err(FlatError::Corrupt);
         }
@@ -291,18 +460,21 @@ impl<'a> Model<'a> {
             rows,
             next,
             pmi,
-            unseen: u32_at(image, 44),
+            unseen: u32_at(&head, 44),
         };
-        let shown = shown(s.bytes(sec::SHOWN)?)?;
+        let mut copy = Vec::new();
+        let shown = shown(owned_or_mem(s.bytes(sec::SHOWN)?, &mut copy))?;
         let nested = s.bytes(sec::NAMES)?;
         let names = if nested.is_empty() {
             None
         } else {
-            Some(alloc::boxed::Box::new(Self::open(nested, verify)?))
+            Some(alloc::boxed::Box::new(Self::open_bytes(
+                nested, verify, pinned,
+            )?))
         };
         let morpheme_text = |text: &str| {
             (first_morpheme as usize..words.len())
-                .any(|w| !morpheme_prefix[w - first_morpheme as usize] && &words[w] == text)
+                .any(|w| !morpheme_prefix[w - first_morpheme as usize] && *words.get(w) == *text)
         };
         let chord_morpheme = (
             small
@@ -364,7 +536,7 @@ impl<'a> Model<'a> {
             stem_text,
             stem_cost,
             stem_nodes,
-            max_stem: u32_at(image, 40) as usize,
+            max_stem: u32_at(&head, 40) as usize,
             r_sound,
             er_sound,
             known,
@@ -388,6 +560,16 @@ impl<'a> Model<'a> {
             beam: super::BEAM,
             c,
         })
+    }
+
+    /// [`Self::blob_id`] of an image read through pages.
+    pub fn blob_id_pages(pages: &dyn Pages) -> Option<u64> {
+        if pages.len() < 24 {
+            return None;
+        }
+        let mut b = [0u8; 24];
+        pages.read(0, &mut b);
+        Self::blob_id(&b)
     }
 
     /// The blob id the image was made from (FNV-1a of the LYKS blob), what the tag-team handshake reports.

@@ -1,0 +1,13 @@
+[package]
+name = "steno-pages"
+description = "Read a flash partition bigger than the ESP32-S3 can map at once: a window of 64 KB MMU pages mapped on demand (LRU), and the columns the dictionary and the solver read through it or through a whole mapping"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "steno_pages"
+
+[dependencies]
+bytemuck = { version = "1.25.0", default-features = false }

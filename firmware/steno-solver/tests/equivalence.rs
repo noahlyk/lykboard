@@ -8,26 +8,80 @@
 //! -p steno-solver --features std --release -- --ignored`. The full comparison with lyk's own decoder on thousands
 //! of runs is `solver-bench --compare` (`firmware/docs/solver-bench.md`).
 
+use steno_pages::{MemMapper, Window};
 use steno_solver::core::{Deadline, Model};
 
 /// The real model, flattened once and kept 8-aligned.
 fn model() -> &'static Model<'static> {
-    static MODEL: std::sync::OnceLock<Model<'static>> = std::sync::OnceLock::new();
-    MODEL.get_or_init(|| {
-        let path = std::env::var("LYK_SOLVER_BLOB")
-            .expect("set LYK_SOLVER_BLOB to lyk's 05-lyk-solver.bin");
-        let blob = std::fs::read(path).unwrap();
-        let flat = steno_solver::flatten(&blob).expect("a LYKS v12 blob");
-        let image: &'static steno_solver::Aligned =
-            Box::leak(Box::new(steno_solver::Aligned::from_bytes(&flat)));
-        Model::open(image.bytes(), true).unwrap()
-    })
+    thread_local! {
+        static MODEL: &'static Model<'static> = {
+            let path = std::env::var("LYK_SOLVER_BLOB")
+                .expect("set LYK_SOLVER_BLOB to lyk's 05-lyk-solver.bin");
+            let blob = std::fs::read(path).unwrap();
+            let flat = steno_solver::flatten(&blob).expect("a LYKS v12 blob");
+            let image: &'static steno_solver::Aligned =
+                Box::leak(Box::new(steno_solver::Aligned::from_bytes(&flat)));
+            Box::leak(Box::new(Model::open(image.bytes(), true).unwrap()))
+        };
+    }
+    MODEL.with(|m| *m)
+}
+
+/// The same image read through a window of 24 pages of 64 KB (1.5 MB of a 37.7 MB image), as the brain reads it
+/// (one per test thread: a window is single-threaded).
+fn paged() -> &'static Model<'static> {
+    thread_local! {
+        static MODEL: &'static Model<'static> = {
+            let path = std::env::var("LYK_SOLVER_BLOB")
+                .expect("set LYK_SOLVER_BLOB to lyk's 05-lyk-solver.bin");
+            let blob = std::fs::read(path).unwrap();
+            let flat: &'static [u8] =
+                Box::leak(steno_solver::flatten(&blob).unwrap().into_boxed_slice());
+            let window: &'static Window<MemMapper<'static>> =
+                Box::leak(Box::new(Window::new(MemMapper::new(flat, 24))));
+            Box::leak(Box::new(Model::open_pages(window, true).unwrap()))
+        };
+    }
+    MODEL.with(|m| *m)
+}
+
+/// As the brain reads it when the image does not fit: the hot sections mapped whole in 16 MB, the rest through 16
+/// pages.
+fn pinned() -> &'static Model<'static> {
+    thread_local! {
+        static MODEL: &'static Model<'static> = {
+            let path = std::env::var("LYK_SOLVER_BLOB")
+                .expect("set LYK_SOLVER_BLOB to lyk's 05-lyk-solver.bin");
+            let blob = std::fs::read(path).unwrap();
+            let image: &'static steno_solver::Aligned = Box::leak(Box::new(
+                steno_solver::Aligned::from_bytes(&steno_solver::flatten(&blob).unwrap()),
+            ));
+            let flat = image.bytes();
+            let window: &'static Window<MemMapper<'static>> =
+                Box::leak(Box::new(Window::new(MemMapper::new(flat, 16))));
+            let plan = steno_solver::pin_plan(window, 16 << 20);
+            assert!(plan.len() >= 3, "{plan:?}");
+            let pinned: Vec<(u32, &'static [u8])> = plan
+                .iter()
+                .map(|&(off, len)| (off, &flat[off as usize..(off + len) as usize]))
+                .collect();
+            Box::leak(Box::new(Model::open_pages_pinned(window, &pinned, true).unwrap()))
+        };
+    }
+    MODEL.with(|m| *m)
 }
 
 fn answer(outline: &str) -> Option<String> {
     let m = model();
     let mut sc = m.scratch();
-    m.answer_with(&mut sc, outline)
+    let whole = m.answer_with(&mut sc, outline);
+    let p = paged();
+    let mut sc = p.scratch();
+    assert_eq!(p.answer_with(&mut sc, outline), whole, "paged: {outline}");
+    let p = pinned();
+    let mut sc = p.scratch();
+    assert_eq!(p.answer_with(&mut sc, outline), whole, "pinned: {outline}");
+    whole
 }
 
 /// lyk's own `a_run_reads_as_the_word_its_keys_sound_like` (src/rules/solve/mod.rs), on the real blob.

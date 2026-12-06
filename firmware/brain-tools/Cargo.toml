@@ -12,5 +12,6 @@ rust-version.workspace = true
 reference = []
 
 [dependencies]
+steno-pages = { path = "../pages" }
 steno-engine = { path = "../steno-engine", features = ["std"] }
 steno-solver = { path = "../steno-solver", features = ["std"] }

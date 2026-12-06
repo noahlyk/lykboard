@@ -2,15 +2,23 @@
 //!
 //! ```text
 //! steno-dict-pack [--layout plover|lyk] [--words american_english_words.txt] [--version N] [--keymux-order]
-//!                 -o dict.bin FILE.json...
+//!                 [--window SLOTS,...] -o dict.bin FILE.json...
 //! ```
 //!
 //! Files are in priority order, the first highest, as keymux loads them; `--keymux-order` sorts them as keymux sorts a
 //! steno folder (a numbered name before a plain one, lowest number first, then alphabetical ignoring case). Keys are
-//! read in raw steno (`lyk build --raw` for lyk; lyk's alias notation is keymux's `notation.rs`, not ported). Prints
-//! aggregates only: counts, sizes, times.
+//! read in raw steno: for lyk, **`lyk build --raw --out DIR`** and pack `DIR` (lyk's default output is its alias
+//! notation, `NAEM` for `TPHAEPL`, which keymux reads through `notation.rs`; that reader is not ported, so the packer
+//! refuses such files and says so). Prints aggregates only: counts, sizes, times.
+//!
+//! `--window SLOTS,...`: the image read through the brain's page window (`steno_pages`, 64 KB pages, LRU) of that
+//! many pages: page misses per lookup over 20,000 outlines of the image in a random order, and as many misses.
 
-#![allow(clippy::cast_precision_loss, clippy::too_many_lines)]
+#![allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::too_many_lines
+)]
 
 use std::time::Instant;
 use steno_engine::dict::{Builder, PackedDict};
@@ -33,6 +41,7 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let (mut layout, mut words, mut version, mut out, mut files, mut keymux_order) =
         (Layout::plover(), None, 0u32, None, Vec::new(), false);
+    let mut windows: Vec<usize> = Vec::new();
     while let Some(a) = args.next() {
         match a.as_str() {
             "--layout" => {
@@ -51,6 +60,12 @@ fn main() {
             }
             "-o" | "--out" => out = args.next(),
             "--keymux-order" => keymux_order = true,
+            "--window" => {
+                windows = args
+                    .next()
+                    .map(|v| v.split(',').filter_map(|b| b.parse().ok()).collect())
+                    .unwrap_or_default();
+            }
             "-h" | "--help" => {
                 println!(
                     "steno-dict-pack [--layout plover|lyk] [--words FILE] [--version N] [--keymux-order] -o OUT FILE.json..."
@@ -72,6 +87,22 @@ fn main() {
         json_bytes += text.len();
         let (table, bad) = steno_engine::dict::json::read(&text, &layout)
             .unwrap_or_else(|e| fail(&format!("{f}: {e}")));
+        // Most keys not in raw steno: lyk's alias notation (its default output), which this packer does not read
+        if bad > 0 && bad * 10 > table.len() + bad {
+            let notation = std::path::Path::new(f)
+                .parent()
+                .is_some_and(|d| d.join(".keymux-notation.json").exists());
+            fail(&format!(
+                "{f}: {bad} of {} keys are not raw steno{}. The packer reads raw steno only: run `lyk build --raw \
+                 --out DIR` and pack the files in DIR.",
+                table.len() + bad,
+                if notation {
+                    " (a .keymux-notation.json beside it: lyk's alias notation)"
+                } else {
+                    ""
+                }
+            ));
+        }
         entries += table.len();
         invalid += bad;
         builder.add_table(table);
@@ -109,6 +140,40 @@ fn main() {
     println!(
         "lookups: {found} of {} found again, {per:.0?} per lookup (this machine)",
         all.len()
+    );
+    for &slots in &windows {
+        window(&image, &dict, &all, slots);
+    }
+}
+
+/// Page misses per lookup through a window of `slots` pages: 20,000 outlines of the image in a random order, each
+/// looked up, and the same outline with one stroke more (a miss, as the translator's longer tries mostly are).
+fn window(image: &[u8], whole: &PackedDict<'_>, all: &[Vec<u32>], slots: usize) {
+    let win = steno_pages::Window::new(steno_pages::MemMapper::new(image, slots));
+    let paged = PackedDict::open_pages(&win, false).unwrap_or_else(|e| fail(&format!("{e:?}")));
+    win.reset_stats();
+    let mut rng = 0x2545_F491_4F6C_DD1Du64;
+    let (mut lookups, mut differ) = (0u64, 0usize);
+    for _ in 0..20_000 {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        let Some(strokes) = all.get((rng % all.len().max(1) as u64) as usize) else {
+            break;
+        };
+        let longer: Vec<u32> = strokes.iter().copied().chain([0x1234]).collect();
+        for s in [strokes, &longer] {
+            lookups += 1;
+            differ += usize::from(paged.lookup(s).as_deref() != whole.lookup(s).as_deref());
+        }
+    }
+    let st = win.stats();
+    println!(
+        "window {slots:>4} pages ({:.1} MB of {:.1} MB): {:.2} page misses per lookup, {:.1} reads per lookup, {differ} answers differ",
+        slots as f64 * 65536.0 / 1e6,
+        image.len() as f64 / 1e6,
+        st.misses as f64 / lookups as f64,
+        st.reads as f64 / lookups as f64
     );
 }
 

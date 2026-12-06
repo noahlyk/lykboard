@@ -3,6 +3,7 @@
 //!
 //! ```text
 //! solver-bench --blob 05-lyk-solver.bin --dict DIR [--step N] [--beams 32,64,128,512] [--compare]
+//!              [--window 16,64,256]
 //! ```
 //!
 //! `DIR` holds lyk's dictionary files in raw keys (`lyk build --raw --out DIR`): the misses are its backups
@@ -16,8 +17,19 @@
 //!
 //! `--compare` (feature `reference`, `LYK_SOLVER_CORE` set at build time) also runs lyk's own decoder on every
 //! sample at beam 512 and counts the answers and the five best readings that differ.
+//!
+//! `--window SLOTS,...`: the brain's page window (`steno_pages::Window`, 64 KB pages, LRU), at each beam and each
+//! window size: the model opened through it, asked stroke by stroke as above; page misses (remaps) per stroke and
+//! per miss, pages touched, and the answers that differ from the model mapped whole (must be 0). With `--pin MB`
+//! the hottest sections (`steno_solver::pin_plan`) are mapped whole within MB and only the rest is windowed.
+//! `--sections`: reads of each section per stroke.
 
-#![allow(clippy::cast_precision_loss, clippy::too_many_lines)]
+#![allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::items_after_statements,
+    clippy::too_many_lines
+)]
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -65,6 +77,9 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let (mut blob, mut dict, mut step, mut beams, mut compare) =
         (None, None, 400usize, vec![32, 64, 128, 512], false);
+    let mut windows: Vec<usize> = Vec::new();
+    let mut sections = false;
+    let mut pin_mb = 0u32;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--blob" => blob = args.next(),
@@ -77,6 +92,14 @@ fn main() {
                     .unwrap_or(beams);
             }
             "--compare" => compare = true,
+            "--sections" => sections = true,
+            "--pin" => pin_mb = args.next().and_then(|v| v.parse().ok()).unwrap_or(0),
+            "--window" => {
+                windows = args
+                    .next()
+                    .map(|v| v.split(',').filter_map(|b| b.parse().ok()).collect())
+                    .unwrap_or_default();
+            }
             _ => {
                 eprintln!(
                     "solver-bench --blob FILE --dict DIR [--step N] [--beams 32,64,128,512] [--compare]"
@@ -196,7 +219,82 @@ fn main() {
         if beam == 512 && compare {
             compare_with_lyk(&blob, &model, &sample, &answers);
         }
+        for &slots in &windows {
+            window(image.bytes(), beam, slots, pin_mb, &model, &sample);
+        }
+        if sections {
+            section_reads(image.bytes(), beam, &sample);
+        }
     }
+}
+
+/// The model through a window of `slots` pages, asked stroke by stroke as the brain asks: page misses and answers
+/// against the model mapped whole.
+fn window(
+    image: &[u8],
+    beam: usize,
+    slots: usize,
+    pin_mb: u32,
+    whole: &Model<'_>,
+    sample: &[(String, String, Vec<u32>)],
+) {
+    let win = steno_pages::Window::new(steno_pages::MemMapper::new(image, slots));
+    // The hottest sections mapped whole within `pin_mb` (the brain maps them once; here they are slices)
+    let plan = steno_solver::pin_plan(&win, pin_mb << 20);
+    let pinned: Vec<(u32, &[u8])> = plan
+        .iter()
+        .map(|&(off, len)| (off, &image[off as usize..(off + len) as usize]))
+        .collect();
+    let pinned_mb = plan
+        .iter()
+        .map(|&(off, len)| f64::from(((off + len).div_ceil(65536) - off / 65536) * 65536))
+        .sum::<f64>()
+        / 1e6;
+    let mut paged =
+        Model::open_pages_pinned(&win, &pinned, false).expect("the image opens through the window");
+    paged.set_beam(beam);
+    win.reset_stats();
+    let (mut per_stroke, mut per_word, mut reads) = (Vec::new(), Vec::new(), 0u64);
+    let mut differ = 0usize;
+    let mut time = Times(Vec::new());
+    for (outline, _, _) in sample {
+        let (mut sc, mut sc_whole) = (paged.scratch(), whole.scratch());
+        let parts: Vec<&str> = outline.split('/').collect();
+        let mut word = 0u64;
+        for k in 1..=parts.len() {
+            let so_far = parts[..k].join("/");
+            let before = win.stats();
+            let t = Instant::now();
+            let got = paged.answer_with(&mut sc, &so_far);
+            time.0.push(t.elapsed());
+            let after = win.stats();
+            per_stroke.push(after.misses - before.misses);
+            reads += after.reads - before.reads;
+            word += after.misses - before.misses;
+            differ += usize::from(got != whole.answer_with(&mut sc_whole, &so_far));
+        }
+        per_word.push(word);
+    }
+    let line = |v: &mut Vec<u64>| {
+        v.sort_unstable();
+        let n = v.len().max(1);
+        let mean = v.iter().sum::<u64>() as f64 / n as f64;
+        format!(
+            "mean {mean:6.1}  p50 {:4}  p99 {:4}  max {:4}",
+            v[(n - 1) / 2],
+            v[(n - 1) * 99 / 100],
+            v[n - 1]
+        )
+    };
+    println!(
+        "  window {slots:>4} pages ({:>5.1} MB) + {pinned_mb:.1} MB mapped whole ({} sections): misses per stroke {}; per miss {}; reads per stroke {:.0}; answers differing from whole {differ}; time per stroke {}",
+        slots as f64 * f64::from(steno_pages::PAGE) / 1e6,
+        plan.len(),
+        line(&mut per_stroke),
+        line(&mut per_word),
+        reads as f64 / per_stroke.len().max(1) as f64,
+        time.line()
+    );
 }
 
 #[cfg(feature = "reference")]
@@ -241,4 +339,122 @@ fn compare_with_lyk(
     println!(
         "  --compare needs the `reference` feature (LYK_SOLVER_CORE=.../core.rs at build time)"
     );
+}
+
+/// Reads of each section of the flat image per stroke (asked stroke by stroke), and the bytes it spans: which
+/// sections are hot, to map those whole on the brain and window the rest.
+fn section_reads(image: &[u8], beam: usize, sample: &[(String, String, Vec<u32>)]) {
+    struct Counting<'a> {
+        image: &'a [u8],
+        /// Section starts, ends and names, sorted by start
+        spans: Vec<(u32, u32, usize)>,
+        reads: std::cell::RefCell<Vec<u64>>,
+        pages: std::cell::RefCell<Vec<std::collections::HashSet<u32>>>,
+    }
+    impl steno_pages::Pages for Counting<'_> {
+        fn len(&self) -> u32 {
+            self.image.len() as u32
+        }
+        fn read(&self, offset: u32, out: &mut [u8]) {
+            let at = self.spans.partition_point(|s| s.0 <= offset);
+            if let Some(&(start, end, i)) = at.checked_sub(1).map(|k| &self.spans[k])
+                && offset < end
+                && offset >= start
+            {
+                self.reads.borrow_mut()[i] += 1;
+                self.pages.borrow_mut()[i].insert(offset >> 16);
+            }
+            out.copy_from_slice(&self.image[offset as usize..offset as usize + out.len()]);
+        }
+    }
+    let u32_at = |at: usize| u32::from_le_bytes(image[at..at + 4].try_into().unwrap_or([0; 4]));
+    const NAMES: [&str; 32] = [
+        "small",
+        "stem slots",
+        "stem items",
+        "stem ends",
+        "stem text",
+        "stem text ends",
+        "stem cost",
+        "stem node items",
+        "stem node ends",
+        "word text",
+        "word text ends",
+        "word cost",
+        "known slots",
+        "spell hashes",
+        "spell ranks",
+        "spell buckets",
+        "morpheme prefix",
+        "nodes",
+        "end start",
+        "masks",
+        "ends word",
+        "ends extra",
+        "ctx text",
+        "ctx text ends",
+        "ctx slots",
+        "ctx left",
+        "ctx right",
+        "ctx rows",
+        "ctx next",
+        "ctx pmi",
+        "shown",
+        "names lane",
+    ];
+    let mut spans: Vec<(u32, u32, usize)> = (0..32)
+        .map(|i| {
+            let (off, len) = (u32_at(64 + 8 * i), u32_at(68 + 8 * i));
+            (off, off + len, i)
+        })
+        .collect();
+    spans.sort_unstable();
+    let c = Counting {
+        image,
+        spans: spans.clone(),
+        reads: std::cell::RefCell::new(vec![0; 32]),
+        pages: std::cell::RefCell::new(vec![std::collections::HashSet::new(); 32]),
+    };
+    let mut m = Model::open_pages(&c, false).expect("opens");
+    m.set_beam(beam);
+    c.reads.borrow_mut().fill(0);
+    c.pages
+        .borrow_mut()
+        .iter_mut()
+        .for_each(std::collections::HashSet::clear);
+    let mut strokes = 0u64;
+    let mut touched = vec![0u64; 32];
+    let mut all_pages: Vec<std::collections::HashSet<u32>> =
+        vec![std::collections::HashSet::new(); 32];
+    for (outline, _, _) in sample {
+        let mut sc = m.scratch();
+        let parts: Vec<&str> = outline.split('/').collect();
+        for k in 1..=parts.len() {
+            let _ = m.answer_with(&mut sc, &parts[..k].join("/"));
+            strokes += 1;
+            // Distinct pages of each section this stroke touched
+            for (i, set) in c.pages.borrow_mut().iter_mut().enumerate() {
+                touched[i] += set.len() as u64;
+                all_pages[i].extend(set.drain());
+            }
+        }
+    }
+    let reads = c.reads.borrow();
+    let pages = all_pages;
+    let mut order: Vec<usize> = (0..32).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(reads[i]));
+    println!(
+        "  sections by reads per stroke (beam {beam}): name, reads, MB, pages touched over the run, distinct pages a stroke"
+    );
+    for i in order.into_iter().filter(|&i| reads[i] > 0) {
+        let (s, e, _) = spans.iter().find(|s| s.2 == i).copied().unwrap_or_default();
+        println!(
+            "    {:<16} {:>9.0} {:>6.2} {:>5} {:>7.1}",
+            NAMES[i],
+            reads[i] as f64 / strokes as f64,
+            f64::from(e - s) / 1e6,
+            pages[i].len(),
+            touched[i] as f64 / strokes as f64
+        );
+    }
 }

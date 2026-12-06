@@ -47,7 +47,7 @@ extern crate alloc;
 
 pub mod core;
 
-pub use crate::core::{Deadline, FlatError, Model, Reading, Scratch, parse_stroke};
+pub use crate::core::{Deadline, FlatError, Model, Reading, Scratch, parse_stroke, pin_plan};
 
 #[cfg(feature = "std")]
 pub use crate::core::pack::{blob_id, flatten};

@@ -138,7 +138,8 @@ pub enum OutputOp {
 /// The dictionaries, as the translator reads them.
 pub trait Dictionary {
     /// The translation of an exact outline, `None` if there is none or it was deleted.
-    fn lookup(&self, strokes: &[u32]) -> Option<&str>;
+    /// (A [`steno_pages::Txt`]: borrowed from a dictionary mapped whole, copied out of a page window.)
+    fn lookup(&self, strokes: &[u32]) -> Option<steno_pages::Txt<'_>>;
     /// The length in strokes of the longest outline (deletions included).
     fn longest_key(&self) -> usize;
     /// How suffixes are spelled.
@@ -492,6 +493,12 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
 
     pub const fn history(&self) -> &History {
         &self.hist
+    }
+
+    /// Put back a history taken with [`Self::history`] before a stroke: that stroke and what it typed are as if
+    /// never struck (the brain does this to type keymux's reading of a solver miss instead of its own).
+    pub fn restore_history(&mut self, hist: History) {
+        self.hist = hist;
     }
 
     /// Forget what was typed: the next word starts a sentence.
