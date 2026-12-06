@@ -1,0 +1,201 @@
+//! The brain's side of the SPI link (`steno_protocol::link`), without the hardware.
+//!
+//! The brain is the SPI slave: it must have its next frame ready before the F723 clocks. [`BrainLink::next_frame`]
+//! fills it, [`BrainLink::on_frame`] reads what came in. Frames that need an ack (everything but `Idle` and
+//! `Heartbeat`) go one at a time and are sent again until the F723's `ack` covers them; frames from the F723 whose
+//! `seq` was already acknowledged are dropped, so a stroke is never read twice. [`BrainLink::wants_irq`] is the
+//! IRQ line to the F723: high while something waits to go out.
+
+use alloc::collections::VecDeque;
+use alloc::string::String;
+use alloc::vec::Vec;
+use steno_protocol::link::{self, BrainState, CommandKind, FRAME_LEN, Header, Message, Part, Seq, flags};
+
+/// A message waiting to go out, owned.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Out {
+    HelloReply { caps: u32, slot: u8, blob_id: u64, dict_version: u32, fw: String },
+    Output { stroke_seq: u16, backspaces: u16, text: String, more: bool },
+    Command { stroke_seq: u16, kind: CommandKind, text: String },
+    Status { state: BrainState, slot: u8, detail: u16, uptime_ms: u32 },
+    Ack { of_seq: u16, code: u8 },
+    SolverOffload { stroke_seq: u16, outline: String, context: String },
+}
+
+/// What an incoming frame asks of the brain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum In<'a> {
+    None,
+    /// The F723 (re)started: answer with a hello reply, forget the text so far.
+    Hello { caps: u32, fw: &'a [u8] },
+    Stroke { seq: u16, bits: u32, repeat: bool },
+    ResetContext,
+    Options { spaces_after: bool, start_attached: bool, start_capitalized: bool },
+    PartBegin { seq: u16, part: Part, size: u32, crc: u32, version: u32 },
+    PartChunk { seq: u16, part: Part, offset: u32, data: &'a [u8] },
+    PartCommit { seq: u16, part: Part },
+    PartAbort { seq: u16, part: Part },
+    OffloadAnswer { for_seq: u16, text: &'a [u8] },
+}
+
+#[derive(Default)]
+pub struct BrainLink {
+    seq: Seq,
+    /// The last `seq` that needed an ack received from the F723
+    heard: Option<u16>,
+    /// The frame sent and not yet acknowledged: its seq and message
+    unacked: Option<(u16, Out)>,
+    queue: VecDeque<Out>,
+    pub errors: u32,
+    pub last_heard_ms: u32,
+}
+
+/// Is `a` at or after `b` in wrapping sequence order?
+const fn covers(a: u16, b: u16) -> bool {
+    a.wrapping_sub(b) < 0x8000
+}
+
+impl BrainLink {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Queue a message.
+    pub fn send(&mut self, out: Out) {
+        self.queue.push_back(out);
+    }
+
+    /// Queue the text an answer types: `backspaces` then `text`, in pieces that fit a frame.
+    pub fn send_output(&mut self, stroke_seq: u16, backspaces: u16, text: &str) {
+        let pieces: Vec<&str> = link::text_pieces(text, link::MAX_TEXT).collect();
+        if pieces.is_empty() {
+            self.send(Out::Output { stroke_seq, backspaces, text: String::new(), more: false });
+            return;
+        }
+        let last = pieces.len() - 1;
+        for (i, piece) in pieces.into_iter().enumerate() {
+            let backspaces = if i == 0 { backspaces } else { 0 };
+            self.send(Out::Output { stroke_seq, backspaces, text: String::from(piece), more: i < last });
+        }
+    }
+
+    /// Something waits to go out: the IRQ line to the F723.
+    pub fn wants_irq(&self) -> bool {
+        self.unacked.is_some() || !self.queue.is_empty()
+    }
+
+    /// Messages waiting (the one unacknowledged included).
+    pub fn pending(&self) -> usize {
+        self.queue.len() + usize::from(self.unacked.is_some())
+    }
+
+    /// Drop everything waiting (the F723 restarted).
+    pub fn clear(&mut self) {
+        self.queue.clear();
+        self.unacked = None;
+    }
+
+    /// The frame to have ready for the next transfer.
+    pub fn next_frame(&mut self, uptime_ms: u32, frame: &mut [u8; FRAME_LEN]) {
+        if self.unacked.is_none()
+            && let Some(out) = self.queue.pop_front()
+        {
+            let seq = self.seq.next();
+            self.unacked = Some((seq, out));
+        }
+        let ack = self.heard.unwrap_or(0);
+        let _ = match &self.unacked {
+            None => Message::Heartbeat { uptime_ms }.encode(Header { seq: self.seq.last(), ack, flags: 0 }, frame),
+            Some((seq, out)) => {
+                let mut fl = if self.queue.is_empty() { 0 } else { flags::PENDING };
+                let message = match out {
+                    Out::HelloReply { caps, slot, blob_id, dict_version, fw } => Message::HelloReply {
+                        caps: *caps,
+                        slot: *slot,
+                        blob_id: *blob_id,
+                        dict_version: *dict_version,
+                        fw: fw.as_bytes(),
+                    },
+                    Out::Output { stroke_seq, backspaces, text, more } => {
+                        if *more {
+                            fl |= flags::MORE;
+                        }
+                        Message::Output { stroke_seq: *stroke_seq, backspaces: *backspaces, text: text.as_bytes() }
+                    }
+                    Out::Command { stroke_seq, kind, text } => {
+                        Message::Command { stroke_seq: *stroke_seq, kind: *kind, text: text.as_bytes() }
+                    }
+                    Out::Status { state, slot, detail, uptime_ms } => {
+                        Message::Status { state: *state, slot: *slot, detail: *detail, uptime_ms: *uptime_ms }
+                    }
+                    Out::Ack { of_seq, code } => Message::Ack { of_seq: *of_seq, code: *code },
+                    Out::SolverOffload { stroke_seq, outline, context } => Message::SolverOffload {
+                        stroke_seq: *stroke_seq,
+                        outline: outline.as_bytes(),
+                        // The context is cut to what fits beside the outline
+                        context: cut(context.as_bytes(), link::MAX_PAYLOAD - 3 - outline.len().min(255)),
+                    },
+                };
+                message.encode(Header { seq: *seq, ack, flags: fl }, frame)
+            }
+        };
+    }
+
+    /// A frame clocked in from the F723.
+    pub fn on_frame<'a>(&mut self, now_ms: u32, frame: &'a [u8; FRAME_LEN]) -> In<'a> {
+        let (header, message) = match link::decode(frame) {
+            Ok(x) => x,
+            Err(link::Error::NoFrame) => return In::None,
+            Err(_) => {
+                self.errors += 1;
+                return In::None;
+            }
+        };
+        self.last_heard_ms = now_ms;
+        if let Some((seq, _)) = &self.unacked
+            && header.ack != 0
+            && covers(header.ack, *seq)
+        {
+            self.unacked = None;
+        }
+        let needs_ack = !matches!(message, Message::Idle | Message::Heartbeat { .. });
+        if needs_ack {
+            let hello = matches!(message, Message::Hello { .. });
+            if !hello && self.heard == Some(header.seq) {
+                return In::None;
+            }
+            self.heard = Some(header.seq);
+        }
+        let seq = header.seq;
+        match message {
+            Message::Hello { caps, fw } => {
+                // A new session: what was waiting was for the old one
+                self.clear();
+                In::Hello { caps, fw }
+            }
+            Message::Stroke { bits, repeat, .. } => In::Stroke { seq, bits, repeat },
+            Message::ResetContext => In::ResetContext,
+            Message::Options { spaces_after, start_attached, start_capitalized } => {
+                In::Options { spaces_after, start_attached, start_capitalized }
+            }
+            Message::PartBegin { part, size, crc, version } => In::PartBegin { seq, part, size, crc, version },
+            Message::PartChunk { part, offset, data } => In::PartChunk { seq, part, offset, data },
+            Message::PartCommit { part } => In::PartCommit { seq, part },
+            Message::PartAbort { part } => In::PartAbort { seq, part },
+            Message::OffloadAnswer { for_seq, text } => In::OffloadAnswer { for_seq, text },
+            _ => In::None,
+        }
+    }
+}
+
+fn cut(s: &[u8], max: usize) -> &[u8] {
+    if s.len() <= max {
+        return s;
+    }
+    // The end of the context matters (the word before the run): keep the tail, on a character boundary
+    let mut start = s.len() - max;
+    while start < s.len() && (s[start] & 0xC0) == 0x80 {
+        start += 1;
+    }
+    &s[start..]
+}

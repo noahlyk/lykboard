@@ -92,6 +92,11 @@ pub struct Deadline {
 }
 
 impl Scratch {
+    /// Working memory for any model (the slot table grows as it needs).
+    pub fn new_empty() -> Self {
+        Self::new(0)
+    }
+
     /// Read the next runs against `deadline` (`None`: no deadline, lyk's behaviour). When it passes, the stroke
     /// being read is dropped and the answer is the best reading of the strokes before it with the rest read back
     /// as keys ([`Model::answer_in`]); the next call goes on from there, so no work is lost.

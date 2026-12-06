@@ -1,0 +1,9 @@
+# steno-board brain, 32 MB flash (W25Q256 class). Same as steno-brain-core's partitions::FLASH_32MB (a test checks).
+# The bootloader is at 0x0 and this table at 0x8000, as ESP-IDF places them. App slots are 64 KB aligned.
+# Name,    Type, SubType, Offset,    Size
+nvs,       data, nvs,     0x9000,    0x6000
+otadata,   data, ota,     0xF000,    0x2000
+ota_0,     app,  ota_0,   0x20000,   0x300000
+ota_1,     app,  ota_1,   0x320000,  0x300000
+dict,      data, 0x40,    0x620000,  0x900000
+lexicon,   data, 0x41,    0xF20000,  0x10E0000

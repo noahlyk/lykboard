@@ -13,7 +13,8 @@
     clippy::cast_possible_truncation,
     clippy::missing_errors_doc,
     clippy::must_use_candidate,
-    clippy::doc_markdown
+    clippy::doc_markdown,
+    clippy::too_long_first_doc_paragraph
 )]
 
 pub mod crc;

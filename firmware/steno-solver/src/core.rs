@@ -2174,6 +2174,13 @@ impl<'a> Model<'a> {
     /// [`Self::answer_with`] after `context`, the text typed just before the run ([`Self::solve_in`]).
     pub fn answer_in(&self, sc: &mut Scratch, outline: &str, context: &str, lane: bool) -> Option<String> {
         let run: Vec<u32> = outline.split('/').map(parse_stroke).collect::<Option<_>>()?;
+        self.answer_bits(sc, &run, context, lane)
+    }
+
+    /// (board) [`Self::answer_in`] for a run already in stroke bits (the solver's, [`crate::from_host`]): what the
+    /// brain asks, without writing the outline out and parsing it back.
+    pub fn answer_bits(&self, sc: &mut Scratch, run: &[u32], context: &str, lane: bool) -> Option<String> {
+        let run = run.to_vec();
         if lane {
             let names = self.names.as_deref()?;
             let prev = names.context_word(context);

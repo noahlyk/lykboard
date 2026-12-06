@@ -1019,6 +1019,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "steno-brain-core"
+version = "0.1.0"
+dependencies = [
+ "steno-common",
+ "steno-engine",
+ "steno-hands",
+ "steno-protocol",
+ "steno-solver",
+]
+
+[[package]]
 name = "steno-brain-tools"
 version = "0.1.0"
 dependencies = [
@@ -1049,6 +1060,14 @@ dependencies = [
  "once_cell",
  "regex-automata",
  "serde_json",
+]
+
+[[package]]
+name = "steno-hands"
+version = "0.1.0"
+dependencies = [
+ "steno-common",
+ "steno-protocol",
 ]
 
 [[package]]

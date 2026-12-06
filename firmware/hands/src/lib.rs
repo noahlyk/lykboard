@@ -1,0 +1,28 @@
+//! The STM32F723's ("hands") side of the two-chip steno (ARCHITECTURE.md 5): everything that needs no hardware, so
+//! it is tested on the host.
+//!
+//! - [`capture`]: which keys are steno keys, and the stroke a chord of them makes (keymux's `ChordState`, [`chord`]).
+//! - [`link`]: the SPI link's state: hello, heartbeat, strokes in flight and resent, the brain alive or lost.
+//! - [`typing`]: the brain's text as US QWERTY keyboard reports, backspaces, Unicode by policy; [`combo`]: Plover's
+//!   key combinations.
+//! - [`mode`]: steno on the board, or plain keys (keymux does steno) when the brain is absent: switched only with
+//!   every key up.
+
+#![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::doc_markdown,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::too_many_lines,
+    clippy::items_after_statements
+)]
+
+pub mod capture;
+pub mod chord;
+pub mod combo;
+pub mod link;
+pub mod mode;
+pub mod typing;

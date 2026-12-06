@@ -1,0 +1,39 @@
+//! The ESP32-S3 brain's logic, chip-independent and tested on the host. The `brain` crate (esp-hal + embassy) adds
+//! the SPI slave, the IRQ line, flash mapping and the partitions around it.
+//!
+//! - [`link`]: the brain's side of the SPI link.
+//! - [`steno`]: strokes through keymux's translator and lyk's solver into what to type.
+//! - [`update`]: A/B images and data partitions written from link chunks.
+//! - [`partitions`]: the flash layout.
+
+#![no_std]
+#![forbid(unsafe_code)]
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::missing_errors_doc,
+    clippy::must_use_candidate,
+    clippy::doc_markdown,
+    clippy::too_long_first_doc_paragraph,
+    // `Flash` is the brain glue's: what failed is in its log, the link only says "flash error"
+    clippy::result_unit_err
+)]
+
+extern crate alloc;
+
+pub mod link;
+pub mod partitions;
+pub mod steno;
+pub mod update;
+
+/// Capabilities the brain reports, from what it has loaded.
+pub const fn caps(dictionary: bool, solver: bool) -> u32 {
+    use steno_protocol::link::caps;
+    let mut c = caps::IMAGE_UPDATE | caps::PART_UPDATE;
+    if dictionary {
+        c |= caps::ENGINE;
+    }
+    if solver {
+        c |= caps::SOLVER;
+    }
+    c
+}

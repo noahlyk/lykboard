@@ -1,5 +1,7 @@
 //! Round trips and fuzz-style checks of the SPI frames and the tag-team reports.
 
+#![allow(clippy::cast_possible_truncation)]
+
 use steno_protocol::link::{
     BrainState, CommandKind, Error, FRAME_LEN, Header, MAX_CHUNK, MAX_PAYLOAD, MAX_TEXT, Message, Part, Seq, decode,
     text_pieces,
@@ -12,7 +14,7 @@ use steno_protocol::tagteam::{
 /// xorshift64*, enough for property-style tests without a crate.
 struct Rng(u64);
 impl Rng {
-    fn next(&mut self) -> u64 {
+    const fn next(&mut self) -> u64 {
         let mut x = self.0;
         x ^= x >> 12;
         x ^= x << 25;

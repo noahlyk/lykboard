@@ -202,7 +202,7 @@ pub struct ProfileEvent {
 }
 
 impl ProfileEvent {
-    pub fn encode(&self) -> [u8; REPORT_LEN] {
+    pub const fn encode(&self) -> [u8; REPORT_LEN] {
         let mut r = [0u8; REPORT_LEN];
         r[0] = cmd::PROFILE_EVENT;
         r[1] = self.slot;

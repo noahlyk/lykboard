@@ -316,7 +316,7 @@ impl<'a> R<'a> {
     fn part(&mut self) -> Result<Part, Error> {
         Part::from_u8(self.u8()?).ok_or(Error::Malformed)
     }
-    fn end(&self) -> Result<(), Error> {
+    const fn end(&self) -> Result<(), Error> {
         if self.at == self.b.len() { Ok(()) } else { Err(Error::Malformed) }
     }
 }

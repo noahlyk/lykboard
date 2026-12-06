@@ -1,0 +1,14 @@
+[package]
+name = "steno-hands"
+description = "The STM32F723's side of the two-chip steno: chord capture, the brain link's state machine, typing the brain's text as US QWERTY keycodes, Plover key combinations"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "steno_hands"
+
+[dependencies]
+steno-common = { workspace = true }
+steno-protocol = { workspace = true }

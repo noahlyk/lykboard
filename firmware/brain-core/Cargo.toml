@@ -1,0 +1,20 @@
+[package]
+name = "steno-brain-core"
+description = "The ESP32-S3 brain's logic without the chip: the SPI link's brain side, the steno engine and solver wired to strokes, A/B image and partition updates"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "steno_brain_core"
+
+[dependencies]
+steno-protocol = { workspace = true }
+steno-engine = { path = "../steno-engine" }
+steno-solver = { path = "../steno-solver" }
+
+[dev-dependencies]
+steno-engine = { path = "../steno-engine", features = ["std"] }
+steno-hands = { workspace = true }
+steno-common = { workspace = true }

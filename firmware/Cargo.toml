@@ -5,8 +5,10 @@
 # built through the aliases in .cargo/config.toml (`cargo fw-build`, `cargo fw-clippy`, `cargo fw-flash`).
 [workspace]
 resolver = "3"
-members = ["keyengine", "common", "calib", "bench", "board", "app", "bootloader", "protocol", "steno-engine", "steno-solver", "brain-tools"]
-default-members = ["keyengine", "common", "calib", "bench", "protocol", "steno-engine", "steno-solver", "brain-tools"]
+members = ["keyengine", "common", "calib", "bench", "board", "app", "bootloader", "protocol", "steno-engine", "steno-solver", "brain-tools", "hands", "brain-core"]
+default-members = ["keyengine", "common", "calib", "bench", "protocol", "steno-engine", "steno-solver", "brain-tools", "hands", "brain-core"]
+# `brain` (ESP32-S3, esp-hal) is its own workspace: it needs the Xtensa toolchain (`espup`), see brain/README.md.
+exclude = ["brain"]
 
 [workspace.package]
 version = "0.1.0"
@@ -19,6 +21,7 @@ steno-common = { path = "common" }
 steno-keyengine = { path = "keyengine" }
 steno-board = { path = "board" }
 steno-protocol = { path = "protocol" }
+steno-hands = { path = "hands" }
 embassy-stm32 = { version = "0.6.0", default-features = false, features = ["rt", "stm32f723ve", "unstable-pac", "time-driver-any"] }
 embassy-executor = { version = "0.10.0", features = ["platform-cortex-m", "executor-thread"] }
 embassy-time = { version = "0.5.1", features = ["tick-hz-1_000_000"] }
