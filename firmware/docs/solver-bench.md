@@ -17,10 +17,13 @@ runs, 18,336 strokes, 3.64 strokes a run. "Right" = the solver's answer (what th
 
 | Beam | Right | Top 1 | Per stroke mean / p50 / p99 | Per miss (all its strokes) mean / p50 / p99 | Cold, whole run at once, mean / p99 |
 |---|---|---|---|---|---|
-| 32 | 67.4 % | 67.4 % | 168 / 111 / 834 us | 612 / 537 us / 1 ms | 629 us / 2 ms |
-| 64 | 69.8 % | 69.8 % | 219 / 133 us / 1 ms | 797 / 689 us / 2 ms | 828 us / 2 ms |
-| 128 | 71.3 % | 71.3 % | 289 / 162 us / 2 ms | 1 ms / 891 us / 3 ms | 1 ms / 3 ms |
-| 512 (lyk) | 72.0 % | 72.0 % | 510 / 255 us / 3 ms | 2 / 2 / 5 ms | 2 ms / 5 ms |
+| 32 | 67.4 % | 67.4 % | 165 / 109 / 821 us | 600 / 528 us / 1 ms | 585 us / 1 ms |
+| 64 | 69.8 % | 69.8 % | 215 / 131 us / 1 ms | 782 / 676 us / 2 ms | 768 us / 2 ms |
+| 128 | 71.3 % | 71.3 % | 289 / 162 us / 2 ms | 1 ms / 896 us / 3 ms | 1 ms / 3 ms |
+| 512 (lyk) | 72.0 % | 72.0 % | 510 / 257 us / 3 ms | 2 / 2 / 5 ms | 2 ms / 5 ms |
+
+(Re-run after the polish pass, flat format 2 and the model generic over its storage, 2026-12-05 evening; the first
+run, format 1 before the page window, was within 1-3 % of it.)
 
 Max per call 16-20 ms at every beam (the first calls, cold caches).
 
@@ -30,7 +33,7 @@ lyk's own decoder; lyk's time per miss on the same machine was mean 2 ms, p99 4 
 ## What it says about the ESP32-S3 (estimate, not measured)
 
 A Zen 3 core at about 4.5 GHz does very roughly 50-70 times the integer work of one ESP32-S3 core at 240 MHz
-(CoreMark per core, published figures), before the flash cache: the solver walks a 14 MB trie, so many reads miss
+(CoreMark per core, published figures), before the flash cache: the solver walks a 10 MB trie (14 MB in format 1), so many reads miss
 the 64 KB cache and go to QSPI flash. Scaled, beam 512 is tens of ms per stroke (far from the 2-5 ms target),
 beam 32-64 about 8-15 ms plus cache misses. Accuracy costs 4.6 points from 512 down to 32. So: the hard deadline
 (`Scratch::set_deadline`, best-so-far, resumes on the next stroke) is needed on the brain, beam 32-64 is the
@@ -41,7 +44,7 @@ starting point, keymux offload stays useful, and check 5 (a dev board reading th
 | Image | Size |
 |---|---|
 | lyk blob (LYKS) | 28.3 MB |
-| flat lexicon (read in place) | 37.7 MB (nodes 13.9, end index 3.5, stems 9.0, names lane 3.8, spellings 1.9, rest) |
+| flat lexicon (read in place, format 2) | 33.7 MB (nodes 10.4, end index 3.5, stems 9.0, names lane 3.2, spellings 1.9, rest); format 1 (sixteen-byte nodes) was 37.7 |
 | packed dictionaries (lyk raw, 264,744 outlines, no word list) | 8.0 MB |
 
 - Flash is 64 MB (W25Q512JV, rev B; `brain/partitions-64mb.csv`): two 3 MB app slots and `dict` (9.9 MB) below
@@ -64,13 +67,30 @@ steno-dict-pack --layout lyk --keymux-order --window 16,32,48 -o dict.bin $(ls D
 
 **Answers**: through every window size, pinned or not, 0 of 18,336 per-stroke answers differ from the model mapped
 whole, at beams 32, 64 and 512; at beam 512 the whole model still matches lyk's own decoder on all 5,034 answers and
-five-best lists. Plover's 4,437 cases pass through a two-page dictionary window.
+five-best lists (re-checked with format 2: 64 and 128 pages, pinned and not, beams 32 and 512). Plover's 4,437 cases
+pass through a two-page dictionary window.
 
 **Reads**: a stroke reads the lexicon about 44,000 times at beam 32 and 141,000 at beam 512 (`--sections`): the
 trie's nodes 29,000 / 90,000 and the edge masks 11,000 / 41,000; every other section a few hundred to 3,000. The
 random-access tables (stem and word hash tables, spellings) touch 5-17 different pages each per stroke.
 
-Page misses per stroke (mean / p99), lexicon only:
+**Twelve-byte nodes (flat format 2, 2026-12-05):** a trie node is three words in the image (`PackedNode`: first child
+23 bits, below 3, letters 6; lookahead; skip 16, flags 8, edge class 8), unpacked in registers; the packer refuses a
+blob whose nodes do not fit (868,031 nodes of 8.4 M, 54 edge classes of 256). Nodes 13.9 -> 10.4 MB, the image 37.7
+-> 33.7 MB, so the brain's 14 MB of pinned sections now hold the nodes and the next nine hottest tables (10 sections,
+was 4): 98.5 % of the reads instead of 97 %. Page misses per stroke (mean / p99), lexicon only, format 1 -> 2:
+
+| Window | Beam 32 | Beam 512 | Reads through the window a stroke |
+|---|---|---|---|
+| 64 pages, nothing pinned | 140 / 206 -> 136 / 198 | 234 / 824 -> 204 / 467 | all (44k / 141k) |
+| 128 pages, nothing pinned | 80 / 147 -> 75 / 137 | 137 / 256 -> 127 / 230 | all |
+| 14 MB pinned + 64 pages, the default | 96 / 130 -> **44 / 74** | 115 / 157 -> **69 / 105** | 2,500 / 5,250 -> 680 / 2,020 |
+| 14 MB pinned + 128 pages | 31 / 63 -> **4.6 / 18** | 55 / 115 -> **14 / 36** | as above |
+
+At 10 us a miss (estimate below) the default goes from about 1 ms of misses a stroke to 0.4 ms at beam 32, and with
+4 MB more virtual space (128 pages) to 0.05 ms.
+
+Format 1, page misses per stroke (mean / p99), lexicon only:
 
 | Window | Beam 32 | Beam 512 | Reads through the window a stroke |
 |---|---|---|---|
@@ -94,17 +114,29 @@ host about 9 ns, so perhaps 30-60 cycles (0.15-0.25 us) on a 240 MHz core. So:
 
 - everything through a 320-page window: about 30 / 100 us of misses but 44k / 141k windowed reads, 7-10 / 20-35 ms
   a stroke: too slow;
-- the hot sections (the nodes, 13.9 MB, and the masks and word tables: 97 % of the reads) mapped whole and the rest
-  through 64 pages: about 1-1.3 ms of misses and 0.4-1.3 ms of windowed reads a stroke at beam 32. This is the
-  brain's default (`brain/src/main.rs`: 14 MB pinned + 64 pages for the lexicon, 32 pages for the dictionary, 320
-  pages = 20 MB of virtual space above rodata and the 8 MB of PSRAM);
-- more virtual space lowers the misses fast (128 pages: 31): not mapping PSRAM (the solver's working memory is a few
-  hundred KB) would give 8 MB more.
+- the hot sections mapped whole and the rest through 64 pages, the brain's default (`brain/src/main.rs`: 14 MB
+  pinned + 64 pages for the lexicon, 32 pages for the dictionary, 320 pages = 20 MB of virtual space above rodata
+  and the 8 MB of PSRAM): with format 2 (the nodes, 10.4 MB, and nine more tables, 98.5 % of the reads) about
+  0.45 / 0.7 ms of misses and 0.15 / 0.4 ms of windowed reads a stroke at beam 32 / 512 (format 1, the nodes,
+  13.9 MB, and three tables, 97 %: about 1-1.3 ms of misses and 0.4-1.3 ms of windowed reads at beam 32);
+- more virtual space lowers the misses fast (128 pages: 4.6 at beam 32): not mapping PSRAM (the solver's working
+  memory is a few hundred KB) would give 8 MB more.
 
-**Cost of the abstraction on the fast path (measured, host):** the model mapped whole now reads through `Col`
-(an enum: slice or pages) instead of plain slices: per stroke 162 -> 210-217 us at beam 32 and 510 -> 702-710 us at
-beam 512 (+30-38 %, same machine, two back-to-back runs each, `--step 2000`). Answers unchanged. Making the model
-generic over its storage (one copy compiled per kind) would remove it; not done yet.
+**Cost of the abstraction on the fast path (measured, host):** reading the whole-mapped model through `Col` (an
+enum: slice or pages) cost 30-38 % a stroke. The model is now generic over its storage (`Model<'a, S>`, `Mapped`:
+plain slices and `&str`, every call a slice's own; `Paged`: `Col` through the window or pinned sections), compiled
+once per kind, and the brain holds the paged kind. Per stroke, same machine, back to back, `--step 2000` (5,034 /
+2 = 2,517 misses), two runs each:
 
-Check 5 measures the real miss cost and per-read cost on a dev board. A smaller lexicon helps directly: the nodes as
-12 bytes instead of 16 (3.5 MB less to pin), the stem tables at a higher load.
+| Build | Beam 32 | Beam 512 |
+|---|---|---|
+| before the page window (`c87e67a^`) | 158-163 us | 500-516 us |
+| page window, `Col` everywhere (`bf34eb8`) | 212-213 us | 691-714 us |
+| generic, sixteen-byte nodes | 159-160 us | 508-521 us |
+| generic, twelve-byte nodes (now) | 163-166 us | 504-520 us |
+
+The unpacking of a twelve-byte node costs about 2 % at beam 32 on the desktop (none measurable at 512); on the brain,
+where the nodes come through the flash cache, the smaller trie should more than pay for it (check 5).
+
+Check 5 measures the real miss cost and per-read cost on a dev board. The lexicon could shrink further: the stem
+tables at a higher load.

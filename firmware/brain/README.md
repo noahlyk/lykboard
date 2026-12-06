@@ -39,12 +39,12 @@ espflash write-bin 0x1000000 lexicon.bin
 
 ## Reading the partitions (`src/flash.rs`, UNVERIFIED on the chip)
 
-The MMU maps about 32 MB of data-bus address space for rodata, PSRAM and everything else; the lexicon (37.7 MB) and
+The MMU maps about 32 MB of data-bus address space for rodata, PSRAM and everything else; the lexicon (33.7 MB) and
 the dictionary (8 MB) do not fit at once. The brain takes a 20 MB virtual range (0x3CC0_0000-0x3DFF_FFFF, above
 rodata and the 8 MB of PSRAM: check on the chip) and maps:
 
-- the lexicon's hottest sections whole (`steno_solver::pin_plan`, 14 MB: the trie's nodes and the small hot
-  tables, 97 % of its reads), read as slices;
+- the lexicon's hottest sections whole (`steno_solver::pin_plan`, 14 MB: the trie's nodes, 10.4 MB, and the
+  hottest tables after them, 98.5 % of its reads), read as slices;
 - the rest of the lexicon through a window of 64 pages of 64 KB, the dictionary through 32 (`steno_pages::Window`,
   least recently used page remapped: ROM `Cache_Dbus_MMU_Set` + `Cache_Invalidate_Addr`).
 

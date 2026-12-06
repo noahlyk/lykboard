@@ -93,7 +93,7 @@ firmware/
 |---|---|---|---|
 | 0-1 | 0x0800_0000-0x0800_7FFF | 32 KB | bootloader (19.8 KB) |
 | 2-3 | 0x0800_8000-0x0800_FFFF | 2 x 16 KB | settings store A / B (calibration + profiles + keymaps, 12.7 KB image) |
-| 4-7 | 0x0801_0000-0x0807_FFFF | 448 KB | app (82 KB flash; 52 KB static RAM + stack) |
+| 4-7 | 0x0801_0000-0x0807_FFFF | 448 KB | app (105 KB, 124 KB with `brain`; RAM: 52 KB in the DTCM, 13 KB + the stack in SRAM) |
 
 Layout 3 (2026-12-05). Trade-off chosen: the bootloader gave up 16 KB (12 KB headroom left; at 16 KB it does not fit,
 19.7 KB even at opt-level z), so the two 16 KB sectors give a true A/B store and the 2 s stall is gone. Calibration
@@ -264,7 +264,7 @@ Host-tested only; nothing of it has run on a chip. Map: `../docs/ARCHITECTURE.md
 | `protocol` | SPI frames F723 <-> ESP32-S3 (link v2: strokes, text, acks and resends, host caps, offload, updates), tag-team reports 0x80-0x86 (vendor protocol 6), the ESP32 ROM loader's serial protocol (`esp_rom`) | round trips, every bit flip caught, 200k random frames, SLIP framing |
 | `pages` | reading a partition bigger than the MMU maps: a window of 64 KB pages mapped on demand (LRU), columns read mapped whole (fast path) or through it | window, LRU, columns paged = mapped |
 | `steno-engine` | keymux's translator, formatter, orthography, metas (`no_std` + `alloc`); packed dictionary read in place, whole or through the window | keymux's 4,437 Plover cases (whole and through a two-page window), 7,800 orthography cases, 57 translator tests |
-| `steno-solver` | lyk's solver; flat lexicon read in place, whole, through the window, or hot sections whole and the rest windowed; deadline with best-so-far | lyk's vectors on the real blob in all three ways (`LYK_SOLVER_BLOB`, ignored by default); `solver-bench --compare --window --pin` |
+| `steno-solver` | lyk's solver; flat lexicon (format 2, twelve-byte trie nodes) read in place, whole, through the window, or hot sections whole and the rest windowed, the model generic over its storage (`Mapped` slices, `Paged` window); deadline with best-so-far | lyk's vectors on the real blob in all three ways (`LYK_SOLVER_BLOB`, ignored by default); `solver-bench --compare --window --pin` |
 | `brain-core` | the brain's link side, engine + solver on strokes, solver offload to keymux raced against 30 ms, A/B and partition updates, partition table | both chips end to end with corrupted frames; offload, engine commands, Unicode with and without keymux |
 | `hands` | F723 chord capture, link state (strokes and extras resent until acked), US QWERTY typing, Plover key combos, the tag-team handler (`tagteam`) | 19, and through `brain-core` and `calib` |
 | `brain-tools` | `steno-dict-pack` (raw steno only: `lyk build --raw`), `steno-lexicon-pack`, `solver-bench` | |
@@ -279,10 +279,12 @@ cargo build --release --target thumbv7em-none-eabihf -p steno-app --features bra
 ```
 
 Flash / RAM (2026-12-05, `size -A` of the release ELF): without `brain` flash 105.1 KB of 448 (text 83.8 + rodata
-8.3 + data 12.5 + vectors 0.5), RAM data + bss 64,260 bytes + `.dma` 192; with `brain` flash 123.9 KB (text 100.9 +
-rodata 10.0 + data 12.5 + vectors 0.5), RAM data + bss 65,048 bytes + `.dma` 1,024. Data and bss must end below
-`.dma` at 0x2001_0000 (the 64 KB DTCM): 1,276 bytes spare without `brain`, **488 with it** (the stack is at the top
-of SRAM, not counted).
+8.3 + data 12.5 + vectors 0.5), DTCM data + bss 51,572 bytes, SRAM `.dma` 192 + `.sram` 12,688; with `brain` flash
+123.9 KB (text 100.9 + rodata 10.0 + data 12.5 + vectors 0.5), DTCM 52,360 bytes, SRAM `.dma` 1,024 + `.sram`
+12,688. `app/memory.x`: RAM is the 64 KB DTCM (data and bss, the hot state; the link fails past it): **13,964 bytes
+spare without `brain`, 13,176 with it**. SRAM (SRAM1 + SRAM2) holds `.dma` (DMA1 cannot reach the DTCM), `.sram`
+(the 12.7 KB of settings pages read at boot) and the stack from the top (at least 64 KB, asserted at link; 179 KB
+now).
 
 Host side (`steno-calib`, vendor protocol 6, `docs/hid-profiles.md`):
 

@@ -2,6 +2,12 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits and from re-running the checks on 2026-11-29; current status and open items are in `STATUS.md`. Nothing has been ordered or built. The commits after `78e64fe` (2026-11-28) are local only; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-12-05 (branch `fw-polish`)
+
+- Solver model generic over its storage (`Mapped` slices for an image mapped whole, `Paged` for the page window): the whole mapping costs nothing again, per stroke 213 -> 165 us at beam 32 and 700 -> 510 us at 512 (before the page window 160 / 510). Answers unchanged (0 diffs against lyk at 512, windowed == whole on all 18,336 benchmark strokes).
+- Flat lexicon **format 2**: trie nodes in 12 bytes (were 16), nodes 13.9 -> 10.4 MB, image 37.7 -> 33.7 MB; format 1 images are refused, repack with `steno-lexicon-pack`. The brain's 14 MB pin now holds 10 sections: page misses a stroke at beam 32 through 64 pages 96 -> 44, through 128 pages 31 -> 4.6 (`firmware/docs/solver-bench.md`).
+- F723 RAM: the DTCM holds only data + bss (the link fails past 64 KB); DMA buffers, the 12.7 KB of settings pages read at boot and the stack moved to SRAM. DTCM spare 488 -> 13,176 bytes with `brain`, 1,276 -> 13,964 without.
+
 ## 2026-12-05 (branch `brain-wiring`)
 
 - Two-chip steno wired end to end, host-tested only. **Vendor protocol 6** answers 0x80-0x86 on the F723 (`hands::tagteam`, `app/src/steno.rs`): keymux's hello and agreed capabilities, brain updates relayed over SPI (image to the other A/B slot, dictionary, lexicon; chunks gathered into 224-byte frames), brain status, ROM-loader recovery through USART3 (EN / GPIO0, Espressif's serial protocol, `protocol::esp_rom`), Unicode and engine commands to keymux, solver offload raced against 30 ms on the brain; statuses 15-18; SPI link v2 (host caps, name-lane flag; extras resent until acked, one frame in flight). Works with no brain and no keymux. `steno-calib brain status | flash | recover`, `dict push`, `lexicon push`, tested against the board's handler, a corrupted SPI link, the brain's updater and a simulated ROM loader.

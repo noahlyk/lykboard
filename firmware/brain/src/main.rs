@@ -44,8 +44,9 @@ const VERSION: &str = match option_env!("STENO_FW_VERSION") {
 const SOLVER_BUDGET_US: u64 = 5_000;
 
 /// The virtual range's 320 pages (20 MB, `flash.rs`), shared out (`docs/solver-bench.md`, "Page window"): the
-/// lexicon's hottest sections mapped whole in 14 MB (the trie's nodes, 13.9 MB, and the small hot tables:
-/// `steno_solver::pin_plan`, 97 % of its reads), the rest of it through a window of 64 pages (4 MB); the dictionary
+/// lexicon's hottest sections mapped whole in 14 MB (the trie's nodes, 10.4 MB, and the hottest tables after them,
+/// 10 sections: `steno_solver::pin_plan`, 98.5 % of its reads), the rest of it through a window of 64 pages (4 MB,
+/// 44 page misses a stroke at beam 32); the dictionary
 /// through 32 pages (2 MB of 8 MB, 1.2 page misses a lookup). Either is mapped whole instead when its image
 /// fits its pages.
 const LEXICON_PIN: u32 = 14 << 20;
