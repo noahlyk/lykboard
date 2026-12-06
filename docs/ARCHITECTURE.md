@@ -108,24 +108,28 @@ Items 1-10 exist and are host-tested only (branch `fw-roadmap`, 2026-12-05); not
 
 ## 5. Two-chip steno (rev B; firmware host-tested only)
 
-Crates (`firmware/`): `protocol` (SPI frames, tag-team reports), `steno-engine` (keymux's translator, formatter,
-orthography, metas, packed dictionary), `steno-solver` (lyk's solver, flat lexicon read in place, deadline),
-`brain-core` (brain link, engine + solver on strokes, updates, partitions), `hands` (F723 chord capture, link state,
-typing), `brain-tools` (packers, `solver-bench`), `brain` (ESP32-S3 glue, not compiled), `board::brain_link`
-(F723 SPI3 / IRQ / EN / UART). Gates: keymux's 4,437 Plover-parity cases and 57 translator tests on the port; lyk's
-answers identical on 5,034 sampled misses. Build and flash: `firmware/brain/README.md`.
+Crates (`firmware/`): `protocol` (SPI frames, tag-team reports, the ESP32 ROM loader's protocol), `pages` (the MMU
+page window), `steno-engine` (keymux's translator, formatter, orthography, metas, packed dictionary),
+`steno-solver` (lyk's solver, flat lexicon read in place or through the window, deadline), `brain-core` (brain link,
+engine + solver on strokes, offload race, updates, partitions), `hands` (F723 chord capture, link state, typing,
+the tag-team handler), `brain-tools` (packers, `solver-bench`), `brain` (ESP32-S3 glue, not compiled),
+`board::brain_link` (F723 SPI3 / IRQ / EN / UART), `steno-calib brain` (host). Gates: keymux's 4,437
+Plover-parity cases and 57 translator tests on the port (the dictionary read whole and through a two-page window);
+lyk's answers identical on 5,034 sampled misses (0 diffs at beam 512, and the windowed model identical to the
+whole one at every beam and window size). Build and flash: `firmware/brain/README.md`.
 
 ### 5.1 Why
 
 Full lyk theory **with the solver** on the board, so steno works on any machine. Dictionaries: 268,857 entries, about
 5 MB; solver lexicon: 28 MB blob, decoded to a heap today (keymux RSS about 288 MB). Neither fits the F723.
+On the brain: packed dictionary 8.0 MB, flat lexicon 37.7 MB, read in place from a 64 MB flash.
 
 ### 5.2 Parts (estimates, about $8-13)
 
 | Block | Part | Height |
 |---|---|---|
 | Brain | ESP32-S3R8, QFN-56 7×7, 8 MB PSRAM in package (the module is 3.2 mm: too tall) | 0.9 mm |
-| Flash | 32 MB QSPI (W25Q256 class, WSON-8) | 0.8 mm |
+| Flash | 64 MB QSPI (W25Q512JV, 4-byte addresses, WSON-8) | 0.8 mm |
 | Clock | 40 MHz crystal 3225 | 0.8 mm |
 | Power | buck 5 V → 3V3 + separate low-noise LDO for 3V3A | ≤ 2.5 mm; keep the buck away from sensors and ADC inputs |
 
@@ -136,18 +140,23 @@ the brain's USB and UART.
 
 F723 detects stroke end (every steno key up, keymux's `ChordState`) → 4 bytes over SPI → dictionary hit: text back in well under 1 ms (estimate) → miss: solver
 with a hard deadline (best-so-far), optionally racing keymux → F723 types the text. Typing as HID keycodes assumes
-the host layout (US QWERTY); non-ASCII needs keymux, or Ctrl+Shift+U (GTK/IBus apps only), or an ASCII spelling. Exists, host-tested only
-(`hands::typing`; the app uses the ASCII spelling until the Unicode report to keymux is wired). The deadline
-exists: out of time, the solver answers the strokes it read and types the rest as keys, and goes on from there on
-the next stroke (`steno-solver`).
+the host layout (US QWERTY); non-ASCII goes to keymux as a Unicode report (0x81) when keymux agreed, else Ctrl+Shift+U
+(GTK/IBus apps only) or an ASCII spelling. Exists, host-tested only (`hands::typing`, `hands::tagteam`). The
+deadline exists: out of time, the solver answers the strokes it read and types the rest as keys, and goes on from
+there on the next stroke (`steno-solver`). Offload exists: with keymux there, a miss the solver read is held up to
+30 ms for keymux's reading (0x82), which wins when it comes in time (`brain-core`, `tests/offload.rs`).
 
 ### 5.4 Images and flashing
 
 - One bundle: F723 image + brain image + versions. The F723 has no room for the brain image (512 KB flash), so the
-  **brain keeps A/B images in its own 32 MB flash**; updates stream from the host through the F723 (DFU → SPI).
-- Recovery: F723 drives `EN`/`GPIO0` into the ESP32 ROM loader and streams an image from the host over UART. The
-  ROM loader is mask ROM: the brain cannot be bricked.
-- Dictionaries and lexicon are their own partition, updated by `lyk deploy` → HID → F723 → brain.
+  **brain keeps A/B images in its own 64 MB flash** (`brain/partitions-64mb.csv`); updates stream from the host
+  through the F723 (vendor HID 0x83 → SPI): `steno-calib brain flash IMAGE`. Exists, host-tested only.
+- Recovery: F723 drives `EN`/`GPIO0` into the ESP32 ROM loader and streams an image from the host over UART (0x85,
+  Espressif's serial protocol): `steno-calib brain recover IMAGE`. The ROM loader is mask ROM: the brain cannot be
+  bricked. It reaches the first 16 MB, where everything but the lexicon lies. Exists, host-tested only (a simulated
+  ROM loader).
+- Dictionaries and lexicon are their own partitions, updated by `lyk deploy` → HID → F723 → brain (`steno-calib
+  dict push`, `lexicon push`; keymux's side not written).
 
 ### 5.5 Open checks, in order
 
@@ -155,7 +164,7 @@ the next stroke (`steno-solver`).
 |---|---|---|
 | 1 | Paper: free F723 pins for SPI + IRQ + UART + EN/BOOT, SPI/DMA conflicts with the ADCs | no pins |
 | 2 | Paper: underside space for about 4 ICs + passives | no room |
-| 3 | Paper: ESP32-S3 external memory map (flash > 16 MB, flash + PSRAM mapped at once), esp-hal memory-mapped flash | blob cannot be mapped. **Looks failed as planned** (2026-12-05, not yet confirmed on the TRM for this use): the flat lexicon is 37.7 MB and the MMU maps 32 MB for code, rodata and PSRAM together; 32 MB flash cannot hold lexicon + dictionary + A/B. Options: `firmware/docs/solver-bench.md` |
+| 3 | Paper: ESP32-S3 external memory map (flash > 16 MB, flash + PSRAM mapped at once), esp-hal memory-mapped flash | blob cannot be mapped. **Resolved in software, host-tested** (2026-12-05): the 37.7 MB lexicon and 8 MB dictionary do not map at once (the MMU maps about 32 MB for rodata, PSRAM and data together), so the brain maps the lexicon's hottest sections whole (the trie's nodes, 14.7 MB: 97 % of its reads) and reads the rest, and the dictionary, through a window of 64 KB pages remapped on demand (`firmware/pages`, LRU). Answers identical to the whole mapping. Page misses a stroke at beam 32: about 96 with the default 4 MB lexicon window, 31 with 8 MB (estimate 10 µs each, about 1 ms / 0.3 ms); the dictionary about 1.2 a lookup through 2 MB. 64 MB flash (W25Q512JV) holds A/B + dictionary + lexicon. Still to check on the chip: the ROM MMU calls, the window's address range next to PSRAM, cache 32-bit addressing above 16 MB, 4-byte writes there. `firmware/docs/solver-bench.md` |
 | 4 | Desktop solver benchmark: time per stroke and per miss, accuracy at beam 32 / 64 / 128 / 512 | far from 2-5 ms. **Done 2026-12-05** (Ryzen 5900X, 5,034 misses): per stroke mean 168 / 219 / 289 / 510 us, p99 0.8 / 1 / 2 / 3 ms; per miss mean 0.6 / 0.8 / 1 / 2 ms; answer right 67.4 / 69.8 / 71.3 / 72.0 % at beam 32 / 64 / 128 / 512; identical to lyk at 512. Scaled to one ESP32-S3 core (estimate, 50-70x): tens of ms at 512, about 8-15 ms at 32-64 before cache misses: deadline + small beam + offload. `firmware/docs/solver-bench.md` |
 | 5 | ESP32-S3 dev board wired to the F723E-DISCO: SPI latency, solver from mapped flash (cache misses) | far from 2-5 ms |
 | 6 | Power with the brain at 240 MHz, radio off; buck noise on the ADC readings | over budget or noisy |
@@ -166,13 +175,13 @@ a 16 MB QSPI flash (about $1-2), no brain.
 **De-risk path (recommended):** keep rev A as is, plus a header or test pads for SPI + IRQ + EN/BOOT/UART. Wire an
 ESP32-S3 dev board to it and prove the whole chain on the real board before the brain goes onto rev B.
 
-## 6. Board ↔ keymux ("tag-team"; messages exist, host-tested only)
+## 6. Board ↔ keymux ("tag-team"; board side exists, host-tested only; keymux side not written)
 
 ### 6.1 Handshake
 
-Reports: protocol 5's reserved range 0x80-0xBF (`protocol/src/tagteam.rs`: hello, Unicode, solver offload, brain
-update, brain status, ROM loader, steno command); heartbeat, `CMD` and profile events are protocol 5's. keymux's side
-and the F723's vendor handler for them are not written; the protocol goes to version 6 when the board answers them.
+Reports: vendor protocol 6, 0x80-0x86 (`protocol/src/tagteam.rs`: hello, Unicode, solver offload, brain update,
+brain status, ROM loader, steno command; `firmware/docs/hid-profiles.md`); heartbeat, `CMD` and profile events are
+protocol 5's. The board answers them (`hands::tagteam`, host-tested); keymux's side is not written.
 
 1. keymux sees the board (hotplug, bound to its USB serial) and opens the vendor interface.
 2. Both sides send protocol version, capability bits, firmware versions, solver blob id, dictionary version.

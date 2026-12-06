@@ -1,9 +1,10 @@
 # Live profiles and SOCD over HID
 
-Protocol version 5 of the vendor HID interface (USB interface 2, 64-byte reports, no report ID; the host tool
+Protocol version 6 of the vendor HID interface (USB interface 2, 64-byte reports, no report ID; the host tool
 `steno-calib` and keymux use the same channel). Version 2 added profiles and SOCD, version 3 the read-only measurement
 commands 0x50-0x52 (`benchmarking.md`), version 4 analog WASD, depth binds and the depth stream (0x48-0x4C, 0x60),
-version 5 keymaps, events and the stream filter (0x61-0x7F, "Protocol 5" below).
+version 5 keymaps, events and the stream filter (0x61-0x7F, "Protocol 5" below), version 6 the steno / tag-team
+range 0x80-0x86 and statuses 15-18 ("Protocol 6" below).
 
 | ids | use |
 |---|---|
@@ -12,7 +13,10 @@ version 5 keymaps, events and the stream filter (0x61-0x7F, "Protocol 5" below).
 | 0x50-0x52 | measurement |
 | 0x60-0x6C | stream, stream filter, heartbeat, keymaps (protocol 5) |
 | 0x70-0x7F | events: board to host, unasked (protocol 5) |
-| **0x80-0xBF** | **reserved for the steno / tag-team messages** (two-chip link, keymux handshake): 0x80 hello, 0x81 Unicode, 0x82 solver offload, 0x83 brain update, 0x84 brain status, 0x85 ROM loader, 0x86 steno command, defined in `protocol/src/tagteam.rs`, not answered by the board yet | Written and tested on the host only (`common/tests/protocol_profiles.rs`,
+| 0x80-0x86 | steno / tag-team (protocol 6): hello, Unicode, solver offload, brain update, brain status, ROM loader, steno command |
+| 0x87-0xBF | reserved for steno / tag-team; answered `UnknownCommand` |
+
+Written and tested on the host only (`common/tests/protocol_profiles.rs`,
 `common/tests/service.rs`, `calib/src/profiles.rs`); **never run on hardware**.
 
 All integers are little endian. A request is one 64-byte report, byte 0 = command, unused bytes 0. The answer is one
@@ -122,6 +126,10 @@ An ack is `[cmd, 0, detail lo, detail hi, 0...]`.
 | 12 | Overridden | `ActivateProfile` while the on-board override is on; detail = active slot |
 | 13 | BadAction | a keymap action that does not decode or validate; detail = its index in the request |
 | 14 | BadLayer | layer index 6 or higher (or layer 0 where its priority would change) |
+| 15 | NoBrain | protocol 6: no brain fitted (firmware without `brain`), or it is not answering |
+| 16 | Busy | protocol 6: a buffer is full or a step is in flight; send the same report again |
+| 17 | BrainRefused | protocol 6: the brain refused an update step; its `link::ack` code is byte 2 |
+| 18 | Timeout | protocol 6: the brain did not answer an update step in time |
 
 (2 and 3 are calibration statuses.) Malformed input always gets one of these; the firmware never panics on it.
 
@@ -354,3 +362,49 @@ moved more than the deadband or changed state since the last frame, or the heart
 
 **Recovery**: R2C1 + R2C13 held at plug-in: every profile and keymap back to its default and saved (calibration kept),
 event 0x70 with source 2.
+
+## Protocol 6: steno and tag-team (`protocol/src/tagteam.rs`, `hands/src/tagteam.rs`)
+
+Host-tested only (`protocol/tests/link.rs`, `brain-core/tests/{two_chips,offload}.rs`, `calib/src/brain.rs`: the
+host tool against the board's handler, the SPI link with corrupted frames, the brain's updater and a simulated ESP32
+ROM loader). Requests get one answer `[cmd, status, ...]`; the board's unasked reports (0x81, an 0x82 question,
+0x86) and the host's 0x82 answer get none. A host waiting for an answer skips reports with another command byte.
+Without a brain (firmware built without `brain`) the board still answers: hello (its own caps), status (not
+fitted), `NoBrain` (15) to updates and the ROM loader. Without keymux nothing waits on it.
+
+| code | name | request (after byte 0) | answer |
+|---|---|---|---|
+| 0x80 | Hello | `[1]` version (2) `[2..6]` caps `[6..14]` 0 `[14..18]` 0 `[18]` len `[19..41]` host version | the board's hello: `[1]` version `[2..6]` caps `[6..14]` solver blob id `[14..18]` dictionary version `[18]` len `[19..41]` board fw `[41]` len `[42..64]` brain fw |
+| 0x81 | Unicode | (board to host) `[1..3]` id `[3]` more `[4]` len `[5..]` UTF-8 | none |
+| 0x82 | Offload | question (board to host): `[1..3]` id `[3]` 0 `[4]` bit 0 name lane `[5]` outline len `[6]` context len `[7..]` outline, context; answer (host to board): `[1..3]` id `[3]` 1 `[4]` len `[5..]` UTF-8 (empty: none) | none |
+| 0x83 | BrainUpdate | `[1]` part (0 image, 1 dict, 2 lexicon) `[2]` op (0 begin, 1 chunk, 2 commit, 3 abort) `[3..7]` offset (begin: total size) `[7]` len `[8..64]` data (begin: CRC-32, version) | `[2]` brain ack code `[3]` part `[4]` op `[5..9]` bytes taken |
+| 0x84 | BrainStatus | none | `[2]` flags (bit 0 fitted, 1 up, 2 in ROM loader, 3 updating) `[3]` state `[4]` app slot `[5..7]` detail `[7..11]` brain caps `[11..19]` blob id `[19..23]` dict version `[23..27]` link errors `[27..31]` strokes dropped `[31..35]` caps agreed with the host `[35]` len `[36..58]` brain fw |
+| 0x85 | RomLoader | `[1]` op (0 enter, 1 data, 2 read, 3 exit, 4 baud) `[2..6]` baud `[6]` len `[7..64]` data | `[2]` op `[3]` len `[4..64]` data (read) |
+| 0x86 | StenoCommand | (board to host) `[1]` more `[2]` kind (0 engine) `[3]` len `[4..]` UTF-8 (`run:browser`) | none |
+
+**Capabilities** (hello `[2..6]`; a job runs only when both sides set its bit): bit 0 `CMD` keys, 1 profile
+events, 2 Unicode, 3 steno on the board (the brain is up with a dictionary: keymux passes the board's keys
+through), 4 solver offload, 5 brain update, 6 ROM loader. keymux counts as there for 3 s after any request or
+heartbeat (0x62); then the agreed set is 0 and the brain is told so.
+
+**Updates** (0x83): begin, then chunks of up to 56 bytes in order (`offset` = bytes sent before), then commit. The
+board gathers four chunks into one SPI frame of 224 bytes: three of four are answered at once, the fourth when the
+brain has written the frame; begin when the brain accepted the size, commit when it has read the whole partition
+back for its CRC and made it live (an image: the next boot slot; the brain restarts). Status `Busy` (16): send the
+same report again; `WrongPhase` (2) with `[5..9]` = the offset the board expects; `BrainRefused` (17) with `[2]` the
+reason (3 CRC, 4 flash, 5 too big, 6 rejected). `steno-calib brain flash IMAGE`, `dict push DICT`, `lexicon push
+FILE`.
+
+**Solver offload** (0x82): the brain asks for every miss its solver reads while keymux agreed to offload, holds that
+stroke (and those after it) and waits up to 30 ms (`brain-core` `OFFLOAD_WAIT_MS`); keymux's answer, when it comes
+in time and differs, is typed instead of the brain's (the stroke is struck again from the history before it); else
+the brain's own. keymux reads the question as its lyk plugin would: the outline in lyk's notation, the context
+(the end of the text before, cut to fit), the name lane flag.
+
+**ROM loader** (0x85, recovery): enter (the board stops the SPI link, holds GPIO0 low and pulses EN: the brain starts
+its mask-ROM loader; USART3 opens at `baud`), data (bytes for the UART as they are; `Busy` when its 512-byte buffer
+has no room), read (what the loader sent since the last read, up to 60 bytes), baud (the board's UART follows the
+loader after `CHANGE_BAUDRATE`), exit (GPIO0 high, pulse EN: a normal boot, the SPI link starts again). The host
+speaks Espressif's serial protocol through it (`protocol/src/esp_rom.rs`: SLIP, `SYNC`, `SPI_ATTACH`,
+`SPI_SET_PARAMS`, `FLASH_BEGIN` / `DATA` / `END`): `steno-calib brain recover IMAGE` writes a merged image
+(bootloader, partition table, app) at 0 and erases `otadata`. The ROM loader reaches the first 16 MB only.

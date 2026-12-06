@@ -44,11 +44,67 @@ starting point, keymux offload stays useful, and check 5 (a dev board reading th
 | flat lexicon (read in place) | 37.7 MB (nodes 13.9, end index 3.5, stems 9.0, names lane 3.8, spellings 1.9, rest) |
 | packed dictionaries (lyk raw, 264,744 outlines, no word list) | 8.0 MB |
 
-- The flat lexicon, the dictionary and two 3 MB app slots do not fit the 32 MB flash: `brain/partitions.csv` gives
-  the lexicon 17 MB. `partitions-64mb.csv` (W25Q512 class) fits.
-- The ESP32-S3's MMU maps 512 pages of 64 KB (32 MB) for code, rodata and PSRAM together (TRM, to be confirmed for
-  this use): with 8 MB of PSRAM mapped, 8 MB of dictionary and 30+ MB of lexicon cannot be mapped at once. Check 3
-  of 5.5 is not met as planned. Ways out: map pages on demand (a small window cache over 64 KB pages), not map
-  PSRAM (the solver's working memory is now a few hundred KB, not 7 MB), and shrink the lexicon (node index packed
-  into the node, 16 -> 12 bytes; tables at a higher load; names lane optional): about 30 MB, still too much for
-  one window with the dictionary.
+- Flash is 64 MB (W25Q512JV, rev B; `brain/partitions-64mb.csv`): two 3 MB app slots and `dict` (9.9 MB) below
+  16 MB, `lexicon` (48 MB) above. The 32 MB table is gone.
+- The ESP32-S3's MMU maps 512 pages of 64 KB (32 MB) of data-bus space for rodata, PSRAM and everything else: the
+  dictionary and the lexicon cannot be mapped at once. They are read through a page window instead (next section).
+
+## Page window (check 3 of 5.5, 2026-12-05)
+
+`firmware/pages`: a partition is read through a window of 64 KB slots, each showing one page of it, the least
+recently used remapped on a miss (on the brain: ROM `Cache_Dbus_MMU_Set` + `Cache_Invalidate_Addr`; on the host a
+copy, `MemMapper`). The dictionary and the solver read through it value by value (copies, never references into a
+page), or, the fast path, from a slice when the image (or a section of it) is mapped whole. Same blob and sample as
+above (5,034 misses, 18,336 strokes, asked stroke by stroke):
+
+```
+solver-bench --blob 05-lyk-solver.bin --dict DIR --step 1000 --beams 32,512 --window 64,128,256 [--pin 14] [--compare]
+steno-dict-pack --layout lyk --keymux-order --window 16,32,48 -o dict.bin $(ls DIR/0[23]-*.json | grep -v backups)
+```
+
+**Answers**: through every window size, pinned or not, 0 of 18,336 per-stroke answers differ from the model mapped
+whole, at beams 32, 64 and 512; at beam 512 the whole model still matches lyk's own decoder on all 5,034 answers and
+five-best lists. Plover's 4,437 cases pass through a two-page dictionary window.
+
+**Reads**: a stroke reads the lexicon about 44,000 times at beam 32 and 141,000 at beam 512 (`--sections`): the
+trie's nodes 29,000 / 90,000 and the edge masks 11,000 / 41,000; every other section a few hundred to 3,000. The
+random-access tables (stem and word hash tables, spellings) touch 5-17 different pages each per stroke.
+
+Page misses per stroke (mean / p99), lexicon only:
+
+| Window | Beam 32 | Beam 512 | Reads through the window a stroke |
+|---|---|---|---|
+| 64 pages (4.2 MB) | 140 / 206 | 234 / 824 | all (44k / 141k) |
+| 128 pages (8.4 MB) | 80 / 147 | 137 / 256 | all |
+| 192 pages (12.6 MB) | 27 / 80 | 75 / 195 | all |
+| 256 pages (16.8 MB) | 7 / 38 | 29 / 118 | all |
+| 320 pages (21.0 MB) | 3 / 21 | 10 / 60 | all |
+| 14.7 MB hot sections mapped whole + 64 pages (18.9 MB), the default | 96 / 130 | 115 / 157 | 2,500 / 5,250 |
+| 14.7 MB whole + 96 pages (21.0 MB) | 67 / 110 | 91 / 143 | 2,500 / 5,250 |
+| 14.7 MB whole + 128 pages (23.1 MB) | 31 / 63 | 55 / 115 | 2,500 / 5,250 |
+| 21.0 MB whole + 64 pages (25.2 MB) | 57 / 87 | 67 / 100 | 840 / 1,580 |
+
+Dictionary (8.0 MB), 20,000 lookups of its outlines in a random order and as many misses: 2.5 page misses a lookup
+through 8 pages, 2.0 through 16, 1.2 through 32, 0.7 through 48, none through 128 (the whole image).
+
+**Cost on the brain (estimates, not measured):** a miss is one MMU entry written and the old page's lines
+invalidated in the data cache, then the usual cache refills from flash: say 10 us (the invalidate walks 64 KB of
+tags; unmeasured). A read through the window instead of a slice costs a call, a page-table lookup and a copy: on the
+host about 9 ns, so perhaps 30-60 cycles (0.15-0.25 us) on a 240 MHz core. So:
+
+- everything through a 320-page window: about 30 / 100 us of misses but 44k / 141k windowed reads, 7-10 / 20-35 ms
+  a stroke: too slow;
+- the hot sections (the nodes, 13.9 MB, and the masks and word tables: 97 % of the reads) mapped whole and the rest
+  through 64 pages: about 1-1.3 ms of misses and 0.4-1.3 ms of windowed reads a stroke at beam 32. This is the
+  brain's default (`brain/src/main.rs`: 14 MB pinned + 64 pages for the lexicon, 32 pages for the dictionary, 320
+  pages = 20 MB of virtual space above rodata and the 8 MB of PSRAM);
+- more virtual space lowers the misses fast (128 pages: 31): not mapping PSRAM (the solver's working memory is a few
+  hundred KB) would give 8 MB more.
+
+**Cost of the abstraction on the fast path (measured, host):** the model mapped whole now reads through `Col`
+(an enum: slice or pages) instead of plain slices: per stroke 162 -> 210-217 us at beam 32 and 510 -> 702-710 us at
+beam 512 (+30-38 %, same machine, two back-to-back runs each, `--step 2000`). Answers unchanged. Making the model
+generic over its storage (one copy compiled per kind) would remove it; not done yet.
+
+Check 5 measures the real miss cost and per-read cost on a dev board. A smaller lexicon helps directly: the nodes as
+12 bytes instead of 16 (3.5 MB less to pin), the stem tables at a higher load.

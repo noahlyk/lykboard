@@ -18,9 +18,11 @@ firmware/
   app/                keyboard (embassy): scan, filter, rapid trigger, NKRO at 8 kHz, vendor HID, DFU runtime
   bootloader/         direct-write USB DFU bootloader
   calib/              host CLI steno-calib (hidapi): info, status, calibrate, reset, bootloader, profile, socd, wasd, bind,
-                      keymap, layer, modtap, mode, taps, heartbeat, stream
+                      keymap, layer, modtap, mode, taps, heartbeat, stream; brain, dict push, lexicon push
+  protocol/ pages/ steno-engine/ steno-solver/ brain-core/ hands/ brain-tools/ brain/
+                      two-chip steno (rev B), "Brain" below
   bench/              host CLI steno-bench (hidapi): rate, noise, sweep, repeat, scan, --selftest on a simulated board
-  docs/               hid-profiles.md (protocol), benchmarking.md (measurements)
+  docs/               hid-profiles.md (protocol), benchmarking.md (measurements), solver-bench.md (solver, page window)
   tools/flash.sh      cargo runner: ELF -> .bin -> dfu-util
   tools/50-steno-board.rules  udev rule for hidraw + DFU (install by hand, needs root)
 ```
@@ -259,23 +261,41 @@ Host-tested only; nothing of it has run on a chip. Map: `../docs/ARCHITECTURE.md
 
 | Crate | What | Tests |
 |---|---|---|
-| `protocol` | SPI frames F723 <-> ESP32-S3 (strokes, text, acks and resends, status, updates), tag-team reports 0x80-0xBF | round trips, every bit flip caught, 200k random frames |
-| `steno-engine` | keymux's translator, formatter, orthography, metas (`no_std` + `alloc`); packed dictionary read in place | keymux's 4,437 Plover cases, 7,800 orthography cases, 57 translator tests |
-| `steno-solver` | lyk's solver; flat lexicon read in place; deadline with best-so-far | lyk's vectors on the real blob (`LYK_SOLVER_BLOB`, ignored by default); `solver-bench --compare` |
-| `brain-core` | the brain's link side, engine + solver on strokes, A/B and partition updates, partition table | both chips end to end with corrupted frames |
-| `hands` | F723 chord capture (keymux's `ChordState`), link state, US QWERTY typing, Plover key combos | 19 |
-| `brain-tools` | `steno-dict-pack`, `steno-lexicon-pack`, `solver-bench` | |
+| `protocol` | SPI frames F723 <-> ESP32-S3 (link v2: strokes, text, acks and resends, host caps, offload, updates), tag-team reports 0x80-0x86 (vendor protocol 6), the ESP32 ROM loader's serial protocol (`esp_rom`) | round trips, every bit flip caught, 200k random frames, SLIP framing |
+| `pages` | reading a partition bigger than the MMU maps: a window of 64 KB pages mapped on demand (LRU), columns read mapped whole (fast path) or through it | window, LRU, columns paged = mapped |
+| `steno-engine` | keymux's translator, formatter, orthography, metas (`no_std` + `alloc`); packed dictionary read in place, whole or through the window | keymux's 4,437 Plover cases (whole and through a two-page window), 7,800 orthography cases, 57 translator tests |
+| `steno-solver` | lyk's solver; flat lexicon read in place, whole, through the window, or hot sections whole and the rest windowed; deadline with best-so-far | lyk's vectors on the real blob in all three ways (`LYK_SOLVER_BLOB`, ignored by default); `solver-bench --compare --window --pin` |
+| `brain-core` | the brain's link side, engine + solver on strokes, solver offload to keymux raced against 30 ms, A/B and partition updates, partition table | both chips end to end with corrupted frames; offload, engine commands, Unicode with and without keymux |
+| `hands` | F723 chord capture, link state (strokes and extras resent until acked), US QWERTY typing, Plover key combos, the tag-team handler (`tagteam`) | 19, and through `brain-core` and `calib` |
+| `brain-tools` | `steno-dict-pack` (raw steno only: `lyk build --raw`), `steno-lexicon-pack`, `solver-bench` | |
 | `brain` | ESP32-S3 glue (esp-hal, esp-rtos): **excluded, not compiled**, `brain/README.md` | |
 
-F723 side: `board/src/brain_link.rs` (SPI3 + DMA, IRQ lines, EN/GPIO0, ROM-loader UART; pin map assumed until
-`pcb/brain-pins.md`) and `app/src/steno.rs` (two hooks in the scan task; the link task behind feature `brain`):
+F723 side: `board/src/brain_link.rs` (SPI3 + DMA, IRQ lines, EN/GPIO0, ROM-loader USART3; pin map assumed until
+`pcb/brain-pins.md`) and `app/src/steno.rs` (two hooks in the scan task, the tag-team range in the vendor task; the
+link task and the ROM loader behind feature `brain`, its DMA buffers in SRAM1 since DMA1 cannot reach DTCM):
 
 ```
 cargo build --release --target thumbv7em-none-eabihf -p steno-app --features brain
 ```
 
+Flash / RAM (2026-12-05, `size -A` of the release ELF): without `brain` flash 105.1 KB of 448 (text 83.8 + rodata
+8.3 + data 12.5 + vectors 0.5), RAM data + bss 64,260 bytes + `.dma` 192; with `brain` flash 123.9 KB (text 100.9 +
+rodata 10.0 + data 12.5 + vectors 0.5), RAM data + bss 65,048 bytes + `.dma` 1,024. Data and bss must end below
+`.dma` at 0x2001_0000 (the 64 KB DTCM): 1,276 bytes spare without `brain`, **488 with it** (the stack is at the top
+of SRAM, not counted).
+
+Host side (`steno-calib`, vendor protocol 6, `docs/hid-profiles.md`):
+
+```
+steno-calib brain status                  # up, state, slot, versions, link errors, what keymux agreed to
+steno-calib brain flash IMAGE             # espflash save-image output -> the other A/B slot
+steno-calib dict push dict.bin            # steno-dict-pack output -> dict partition
+steno-calib lexicon push 05-lyk-solver.bin   # or steno-lexicon-pack output -> lexicon partition
+steno-calib brain recover merged.bin      # ROM loader through the board: bootloader + table + app at 0
+```
+
 Brain toolchain, build, flash and recovery: `brain/README.md` (`espup install`, `cargo +esp build --release`).
-Solver numbers: `docs/solver-bench.md`.
+Solver and page-window numbers: `docs/solver-bench.md`.
 
 ## Hardware gate: nothing below has been tested
 
