@@ -43,16 +43,22 @@ pub mod frontend;
 pub mod gamepad;
 pub mod hid;
 pub mod keymap;
+pub mod keymaps;
 pub mod keytable;
+pub mod modes;
 pub mod mouse;
 pub mod profile;
 pub mod protocol;
+pub mod protocol_keymap;
+pub mod recovery;
 pub mod rt;
 pub mod scan;
 pub mod service;
 pub mod settings;
 pub mod socd;
+pub mod store;
 pub mod stream;
+pub mod switch;
 pub mod timing;
 
 /// USB identity. 0x1209 is pid.codes; 0x0001-0x0002 are pid.codes test PIDs (fine on one's own desk, not for

@@ -5,12 +5,16 @@
 //! 384 KB with 128 KB erase size, write size 16), which is generated from ST's device data. It matches RM0431's
 //! "Flash memory organization" table as far as I remember it; the RM PDF was not re-read for this file.
 //!
-//! | sectors | range                       | size   | use                                   |
-//! |---------|-----------------------------|--------|---------------------------------------|
-//! | 0-2     | 0x0800_0000 .. 0x0800_C000  | 48 KB  | DFU bootloader (never written by DFU) |
-//! | 3       | 0x0800_C000 .. 0x0801_0000  | 16 KB  | calibration page (never written by DFU) |
-//! | 4-6     | 0x0801_0000 .. 0x0806_0000  | 320 KB | application                           |
-//! | 7       | 0x0806_0000 .. 0x0808_0000  | 128 KB | profile page (never written by DFU)   |
+//! | sectors | range                       | size   | use                                                    |
+//! |---------|-----------------------------|--------|--------------------------------------------------------|
+//! | 0-1     | 0x0800_0000 .. 0x0800_8000  | 32 KB  | DFU bootloader (about 20 KB; never written by DFU)      |
+//! | 2-3     | 0x0800_8000 .. 0x0801_0000  | 2 x 16 KB | settings store A / B: calibration, profiles, keymaps (`store`; never written by DFU) |
+//! | 4-7     | 0x0801_0000 .. 0x0808_0000  | 448 KB | application                                            |
+//!
+//! The store is two 16 KB sectors used in turn, so a save erases 16 KB (a few hundred ms) instead of 128 KB (up to
+//! about 2 s), and the previous image survives until the new one is written and verified. Layout 2 (until
+//! 2026-12-05) was bootloader 48 KB, calibration sector 3, app 320 KB and a 128 KB profile sector 7; nothing was ever
+//! written on a real board.
 //!
 //! `app/memory.x` and `bootloader/memory.x` must agree with this; a test parses both files and checks.
 
@@ -51,22 +55,24 @@ impl Region {
 
 pub const BOOTLOADER: Region = Region {
     start: 0x0800_0000,
+    end: 0x0800_8000,
+};
+/// Settings store, copy A (sector 2) and copy B (sector 3): see `store`.
+pub const STORE_A: Region = Region {
+    start: 0x0800_8000,
     end: 0x0800_C000,
 };
-pub const CALIBRATION: Region = Region {
+pub const STORE_B: Region = Region {
     start: 0x0800_C000,
     end: 0x0801_0000,
 };
+/// Both store sectors.
+pub const STORE: Region = Region {
+    start: STORE_A.start,
+    end: STORE_B.end,
+};
 pub const APP: Region = Region {
     start: 0x0801_0000,
-    end: 0x0806_0000,
-};
-/// Sensitivity profiles and SOCD (`profile::ProfileSet`).
-///
-/// Sector 7 is the last 128 KB erase unit; the app gave up its last sector for it (the app is about 35 KB of the
-/// 320 KB left). Erasing 128 KB stalls the CPU for up to about 2 s, which only happens on `SaveProfile`.
-pub const PROFILES: Region = Region {
-    start: 0x0806_0000,
     end: FLASH_BASE + FLASH_SIZE,
 };
 
@@ -127,25 +133,23 @@ pub const fn app_vectors_valid(initial_sp: u32, reset_vector: u32) -> bool {
 const _: () = {
     assert!(
         sector_aligned(&BOOTLOADER)
-            && sector_aligned(&CALIBRATION)
+            && sector_aligned(&STORE_A)
+            && sector_aligned(&STORE_B)
             && sector_aligned(&APP)
-            && sector_aligned(&PROFILES)
     );
     assert!(
-        !BOOTLOADER.overlaps(&CALIBRATION)
+        !BOOTLOADER.overlaps(&STORE)
             && !BOOTLOADER.overlaps(&APP)
-            && !CALIBRATION.overlaps(&APP)
-            && !PROFILES.overlaps(&BOOTLOADER)
-            && !PROFILES.overlaps(&CALIBRATION)
-            && !PROFILES.overlaps(&APP)
+            && !STORE.overlaps(&APP)
+            && !STORE_A.overlaps(&STORE_B)
     );
     assert!(
         BOOTLOADER.start == FLASH_BASE
-            && BOOTLOADER.end == CALIBRATION.start
-            && CALIBRATION.end == APP.start
-            && APP.end == PROFILES.start
-            && PROFILES.end == FLASH_BASE + FLASH_SIZE
+            && BOOTLOADER.end == STORE_A.start
+            && STORE_A.end == STORE_B.start
+            && STORE_B.end == APP.start
+            && APP.end == FLASH_BASE + FLASH_SIZE
     );
-    assert!(crate::calib::PAGE_BYTES as u32 <= CALIBRATION.end - CALIBRATION.start);
-    assert!(crate::profile::PAGE_BYTES as u32 <= PROFILES.end - PROFILES.start);
+    assert!(STORE_A.size() == STORE_B.size());
+    assert!(crate::store::IMAGE_BYTES as u32 <= STORE_A.size());
 };

@@ -31,17 +31,33 @@ struct Ev {
     ordered: bool,
 }
 
+type Bits = [u32; 8];
+
+const fn bit(m: &Bits, u: u8) -> bool {
+    m[(u / 32) as usize] & (1 << (u % 32)) != 0
+}
+
+const fn set_bit(m: &mut Bits, u: u8, on: bool) {
+    if on {
+        m[(u / 32) as usize] |= 1 << (u % 32);
+    } else {
+        m[(u / 32) as usize] &= !(1 << (u % 32));
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct OutQueue {
     counts: [u8; 256],
-    bits: [u32; 8],
+    /// Usages down in what the host is shown.
+    bits: Bits,
     pending: Buf<Ev, QUEUE_LEN>,
     /// Scans before the next step may start.
     wait: u8,
     tap_scans: u8,
-    /// Usages changed in the step shown this scan.
-    touched: Buf<u8, QUEUE_LEN>,
-    /// A non-modifier went down in this scan's step.
+    /// Usages changed in this scan's step, and those changed by engine-made events.
+    touched: Bits,
+    touched_ordered: Bits,
+    /// A non-modifier went down in this scan's step ...
     key_pressed: bool,
     /// ... and one of those was made up by the engine.
     ordered_pressed: bool,
@@ -61,7 +77,8 @@ impl OutQueue {
             pending: Buf::new(),
             wait: 0,
             tap_scans: DEFAULT_TAP_SCANS,
-            touched: Buf::new(),
+            touched: [0; 8],
+            touched_ordered: [0; 8],
             key_pressed: false,
             ordered_pressed: false,
         }
@@ -78,7 +95,7 @@ impl OutQueue {
 
     /// Usage `u` is down in what the host is shown.
     pub const fn is_down(&self, u: u8) -> bool {
-        self.bits[(u / 32) as usize] & (1 << (u % 32)) != 0
+        bit(&self.bits, u)
     }
 
     /// Every usage down now, in usage order.
@@ -137,7 +154,8 @@ impl OutQueue {
 
     /// Once per scan, before the scan's events: a new report, so a new step.
     pub fn tick(&mut self) {
-        self.touched.clear();
+        self.touched = [0; 8];
+        self.touched_ordered = [0; 8];
         self.key_pressed = false;
         self.ordered_pressed = false;
         if self.wait > 0 {
@@ -158,32 +176,37 @@ impl OutQueue {
 
     /// Everything up, nothing pending.
     pub const fn clear(&mut self) {
-        self.pending.clear();
-        self.counts = [0; 256];
-        self.bits = [0; 8];
-        self.wait = 0;
-        self.touched.clear();
-        self.key_pressed = false;
-        self.ordered_pressed = false;
+        *self = Self {
+            tap_scans: self.tap_scans,
+            ..Self::new()
+        };
     }
 
     /// Shows pending events in order while they fit this scan's step.
     fn drain(&mut self) {
         while let Some(&ev) = self.pending.first() {
-            let fresh = self.touched.is_empty();
-            let conflict = (!fresh && ev.gap > 0)
-                || self.touched.iter().any(|&u| u == ev.usage)
-                || (ev.down
-                    && !is_modifier(ev.usage)
-                    && self.key_pressed
-                    && (ev.ordered || self.ordered_pressed));
-            if conflict {
+            let fresh = self.touched.iter().all(|&w| w == 0);
+            // A usage changed twice in one report would vanish. Real key edges never do that (one edge per key per
+            // scan), so only engine-made events are checked against it.
+            let twice = if ev.ordered {
+                bit(&self.touched, ev.usage)
+            } else {
+                bit(&self.touched_ordered, ev.usage)
+            };
+            let overtakes = ev.down
+                && !is_modifier(ev.usage)
+                && self.key_pressed
+                && (ev.ordered || self.ordered_pressed);
+            if (!fresh && ev.gap > 0) || twice || overtakes {
                 self.wait = ev.gap.max(1);
                 return;
             }
             self.pending.remove(0);
             self.apply(ev);
-            self.touched.push(ev.usage);
+            set_bit(&mut self.touched, ev.usage, true);
+            if ev.ordered {
+                set_bit(&mut self.touched_ordered, ev.usage, true);
+            }
             if ev.down && !is_modifier(ev.usage) {
                 self.key_pressed = true;
                 self.ordered_pressed |= ev.ordered;
@@ -198,11 +221,7 @@ impl OutQueue {
         } else {
             c.saturating_sub(1)
         };
-        let (w, b) = ((ev.usage / 32) as usize, ev.usage % 32);
-        if *c > 0 {
-            self.bits[w] |= 1 << b;
-        } else {
-            self.bits[w] &= !(1 << b);
-        }
+        let on = *c > 0;
+        set_bit(&mut self.bits, ev.usage, on);
     }
 }

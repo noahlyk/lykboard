@@ -31,13 +31,13 @@ bin="${elf%.elf}.bin"
 # anything else, but refusing here gives a clearer message (e.g. when handed the bootloader ELF).
 read -r sp rv < <(od -An -tx4 -N8 "$bin")
 sp=$((16#$sp)); rv=$((16#$rv))
-if (( sp < 0x20000000 || sp > 0x2003FFF0 || (rv & 1) == 0 || rv < 0x08010000 || rv >= 0x08060000 )); then
+if (( sp < 0x20000000 || sp > 0x2003FFF0 || (rv & 1) == 0 || rv < 0x08010000 || rv >= 0x08080000 )); then
   printf 'flash.sh: %s is not an app image for 0x08010000 (sp 0x%08x, reset 0x%08x)\n' "$elf" "$sp" "$rv" >&2
   echo "flash.sh: the bootloader itself is flashed over the FS+ / FS- pads with the ROM DFU loader (or SWD), see firmware/README.md "First time, over USB"" >&2
   exit 1
 fi
 size=$(stat -c %s "$bin")
-(( size <= 327680 )) || { echo "flash.sh: image is $size bytes, the app slot is 320 KB (sectors 4-6; sector 7 holds the profile page)" >&2; exit 1; }
+(( size <= 458752 )) || { echo "flash.sh: image is $size bytes, the app slot is 448 KB (sectors 4-7)" >&2; exit 1; }
 
 dfu="${DFU_UTIL:-dfu-util}"
 cmd=("$dfu" -d 1209:0001,1209:0002 -w -D "$bin")

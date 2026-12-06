@@ -530,12 +530,16 @@ fn status_codes_are_stable() {
         (9, Status::BadPair),
         (10, Status::BadSocd),
         (11, Status::BadExtras),
+        // protocol 5
+        (12, Status::Overridden),
+        (13, Status::BadAction),
+        (14, Status::BadLayer),
     ] {
         assert_eq!(Status::from_u8(v), Some(s));
         assert_eq!(s as u8, v);
     }
-    assert_eq!(Status::from_u8(12), None);
-    assert_eq!(PROTOCOL_VERSION, 4);
+    assert_eq!(Status::from_u8(15), None);
+    assert_eq!(PROTOCOL_VERSION, 5);
 }
 
 #[test]

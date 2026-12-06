@@ -989,6 +989,7 @@ name = "steno-common"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "steno-keyengine",
 ]
 
 [[package]]

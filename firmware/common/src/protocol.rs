@@ -19,7 +19,11 @@ pub const REPORT_LEN: usize = crate::hid::VENDOR_REPORT_LEN;
 /// Version 2 added the profile and SOCD commands (0x40-0x47, `docs/hid-profiles.md`), version 3 the read-only debug
 /// and measurement commands (0x50-0x52, `docs/benchmarking.md`); the calibration commands and the `Info` layout are
 /// unchanged from version 1. Version 4 added analog WASD and depth binds (0x48-0x4C) and the depth stream (0x60).
-pub const PROTOCOL_VERSION: u8 = 4;
+/// Version 5 added keymaps, layers, mod-tap, key modes, tap statistics, the stream filter and the host heartbeat
+/// (0x61-0x6C), events the board sends unasked (0x70-0x7F) and statuses 12-14 (`protocol_keymap`), a timestamp on
+/// stream frames, and `SaveProfile` saving the slot's keymap too. **0x80-0xBF are reserved for the steno /
+/// tag-team messages.**
+pub const PROTOCOL_VERSION: u8 = 5;
 /// Key statuses per `KeyStatus` response.
 pub const KEYS_PER_STATUS: usize = 5;
 pub const KEY_STATUS_ENTRY: usize = 12;
@@ -75,6 +79,12 @@ pub enum Status {
     BadSocd = 10,
     /// WASD keys or a depth bind do not validate.
     BadExtras = 11,
+    /// A host profile switch while the on-board override is on (detail = the active slot).
+    Overridden = 12,
+    /// A keymap action that does not decode or validate (detail = its index in the request).
+    BadAction = 13,
+    /// Layer index beyond the layer count (or the base layer where it cannot be changed).
+    BadLayer = 14,
 }
 
 impl Status {
@@ -92,6 +102,9 @@ impl Status {
             9 => Self::BadPair,
             10 => Self::BadSocd,
             11 => Self::BadExtras,
+            12 => Self::Overridden,
+            13 => Self::BadAction,
+            14 => Self::BadLayer,
             _ => return None,
         })
     }

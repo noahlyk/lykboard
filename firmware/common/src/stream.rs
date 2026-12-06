@@ -12,9 +12,17 @@
 //! | 6      | 1    | active profile slot                                                            |
 //! | 7      | 1    | 0                                                                              |
 //! | 8      | 2 x n | calibrated depth of every key, 0 = rest, 1000 = bottom                         |
-//! | 8 + 2n | n / 8 | bitmap of the keys the firmware reports as pressed (after rapid trigger, SOCD) |
+//! | 8 + 2n | n / 8 | bitmap of the keys down after rapid trigger and SOCD (raw-mode keys included)   |
+//! | 18 + 2n | 4    | board time of the scan, microseconds (wraps every 71 minutes)                   |
+//! | 22 + 2n | 1    | why this frame: bit 0 = activity (or the filter is off), bit 1 = heartbeat       |
+//! | 23 + 2n | 3    | 0                                                                              |
 //!
-//! Rate: the host picks a divider (`every` scans, 1 = every scan = 8 kHz). A full-rate frame is 170 bytes, so
+//! **Activity filter** (`Filter`, off at power-up): with a deadband, a paced scan becomes a frame only if a
+//! watched key moved by more than the deadband since the last frame or changed its pressed state, or if
+//! `heartbeat` passed without a frame (100 ms by default), so the host can tell "idle" from "gone". Watched keys are
+//! those in `stream` or `raw` mode (`keymaps::KeyMode`), or every key if none is.
+//!
+//! Rate: the host picks a divider (`every` scans, 1 = every scan = 8 kHz). A full-rate frame is 178 bytes, so
 //! 1.4 MB/s of the 60 MB/s a high-speed bus carries, 8000 reports a second on an interrupt endpoint polled every
 //! microframe. The stream is off at power-up and stops when the host sends `Stream { every: 0 }`; it never delays a
 //! keyboard report (the scan task only publishes the latest frame; a slow reader skips frames).
@@ -23,11 +31,20 @@ use crate::keytable::NUM_KEYS;
 
 pub const HEADER_LEN: usize = 8;
 pub const BITMAP_LEN: usize = NUM_KEYS.div_ceil(8);
-pub const STREAM_REPORT_LEN: usize = HEADER_LEN + NUM_KEYS * 2 + BITMAP_LEN;
+pub const TRAILER_LEN: usize = 8;
+pub const STREAM_REPORT_LEN: usize = HEADER_LEN + NUM_KEYS * 2 + BITMAP_LEN + TRAILER_LEN;
+/// Default heartbeat of the activity filter.
+pub const DEFAULT_HEARTBEAT_MS: u16 = 100;
 
 pub mod flag {
     pub const ANALOG_WASD: u8 = 1 << 0;
     pub const MOUSE_LAYER: u8 = 1 << 1;
+}
+
+/// Why a frame was sent (`Frame::why`).
+pub mod why {
+    pub const ACTIVITY: u8 = 1 << 0;
+    pub const HEARTBEAT: u8 = 1 << 1;
 }
 
 /// Input-only vendor interface, usage page 0xFF01.
@@ -52,6 +69,9 @@ pub struct Frame {
     pub slot: u8,
     pub depths: [u16; NUM_KEYS],
     pub down: [bool; NUM_KEYS],
+    /// Board time of the scan, microseconds.
+    pub time_us: u32,
+    pub why: u8,
 }
 
 impl Frame {
@@ -68,12 +88,17 @@ impl Frame {
         for (i, &down) in self.down.iter().enumerate() {
             b[bm + i / 8] |= u8::from(down) << (i % 8);
         }
+        let t = bm + BITMAP_LEN;
+        b[t..t + 4].copy_from_slice(&self.time_us.to_le_bytes());
+        b[t + 4] = self.why;
         b
     }
 
     pub fn decode(b: &[u8]) -> Option<Self> {
         let b = b.get(..STREAM_REPORT_LEN)?;
-        if b[4] as usize != NUM_KEYS || b[7] != 0 {
+        let bm = HEADER_LEN + NUM_KEYS * 2;
+        let t = bm + BITMAP_LEN;
+        if b[4] as usize != NUM_KEYS || b[7] != 0 || b[t + 5..t + 8].iter().any(|&x| x != 0) {
             return None;
         }
         let mut f = Self {
@@ -82,8 +107,9 @@ impl Frame {
             slot: b[6],
             depths: [0; NUM_KEYS],
             down: [false; NUM_KEYS],
+            time_us: u32::from_le_bytes([b[t], b[t + 1], b[t + 2], b[t + 3]]),
+            why: b[t + 4],
         };
-        let bm = HEADER_LEN + NUM_KEYS * 2;
         for i in 0..NUM_KEYS {
             f.depths[i] = u16::from_le_bytes([b[HEADER_LEN + 2 * i], b[HEADER_LEN + 2 * i + 1]]);
             f.down[i] = b[bm + i / 8] >> (i % 8) & 1 != 0;
@@ -128,6 +154,93 @@ impl Pacer {
     }
 }
 
+/// The activity filter (see the module comment). `deadband` 0 = off: every paced scan is a frame.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Filter {
+    deadband: u16,
+    heartbeat_us: u32,
+    last_depths: [u16; NUM_KEYS],
+    last_down: [bool; NUM_KEYS],
+    last_time: Option<u32>,
+}
+
+impl Default for Filter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Filter {
+    pub const fn new() -> Self {
+        Self {
+            deadband: 0,
+            heartbeat_us: DEFAULT_HEARTBEAT_MS as u32 * 1000,
+            last_depths: [0; NUM_KEYS],
+            last_down: [false; NUM_KEYS],
+            last_time: None,
+        }
+    }
+
+    /// `deadband` in travel units (0 = filter off), `heartbeat_ms` 0 = no heartbeat.
+    pub const fn set(&mut self, deadband: u16, heartbeat_ms: u16) {
+        self.deadband = deadband;
+        self.heartbeat_us = heartbeat_ms as u32 * 1000;
+        self.last_time = None;
+    }
+
+    pub const fn deadband(&self) -> u16 {
+        self.deadband
+    }
+
+    pub const fn heartbeat_ms(&self) -> u16 {
+        (self.heartbeat_us / 1000) as u16
+    }
+
+    /// For a paced scan at `now_us`: `Some(why)` if it becomes a frame. `watch` = keys whose activity counts
+    /// (`None`: every key).
+    pub fn check(
+        &mut self,
+        now_us: u32,
+        depths: &[u16; NUM_KEYS],
+        down: &[bool; NUM_KEYS],
+        watch: Option<&[bool; NUM_KEYS]>,
+    ) -> Option<u8> {
+        if self.deadband == 0 {
+            return Some(why::ACTIVITY);
+        }
+        let mut activity = false;
+        for i in 0..NUM_KEYS {
+            if watch.is_some_and(|w| !w[i]) {
+                continue;
+            }
+            if depths[i].abs_diff(self.last_depths[i]) > self.deadband
+                || down[i] != self.last_down[i]
+            {
+                activity = true;
+                break;
+            }
+        }
+        let heartbeat = self.heartbeat_us > 0
+            && self
+                .last_time
+                .is_none_or(|t| now_us.wrapping_sub(t) >= self.heartbeat_us);
+        if !activity && !heartbeat {
+            return None;
+        }
+        self.last_depths = *depths;
+        self.last_down = *down;
+        self.last_time = Some(now_us);
+        let mut w = 0;
+        if activity {
+            w |= why::ACTIVITY;
+        }
+        if heartbeat {
+            w |= why::HEARTBEAT;
+        }
+        Some(w)
+    }
+}
+
 const _: () = assert!(
     STREAM_REPORT_LEN <= 255,
     "the descriptor's report count is one byte"
@@ -140,7 +253,7 @@ mod tests {
     #[test]
     fn size_is_what_the_doc_says() {
         assert_eq!(NUM_KEYS, 76);
-        assert_eq!(STREAM_REPORT_LEN, 8 + 152 + 10);
+        assert_eq!(STREAM_REPORT_LEN, 8 + 152 + 10 + 8);
     }
 
     #[test]
@@ -151,6 +264,8 @@ mod tests {
             slot: 2,
             depths: [0; NUM_KEYS],
             down: [false; NUM_KEYS],
+            time_us: 123_456_789,
+            why: why::HEARTBEAT,
         };
         for i in 0..NUM_KEYS {
             f.depths[i] = (i * 13 % 1001) as u16;

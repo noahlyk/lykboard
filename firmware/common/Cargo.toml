@@ -10,6 +10,9 @@ build = "build.rs"
 [lib]
 name = "steno_common"
 
+[dependencies]
+steno-keyengine = { workspace = true }
+
 [build-dependencies]
 serde_json = "1.0.145"
 

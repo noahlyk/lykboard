@@ -1,22 +1,32 @@
-//! The locked keymap from `layout/layout.html`: a QWERTY base layer and a small Fn layer.
+//! The keymap: the default tables from the locked layout (`layout/layout.html`, a QWERTY base layer, a small Fn
+//! layer and the mouse layer) and the `Keyboard` that runs a key's action.
 //!
-//! Rules (from the layout page): every key is a plain key (no tap-hold, double-tap or tap-dance; `Action` has no
-//! variant that could express one), Fn is a flat key held by the right pinky, and the Fn layer holds only things the
-//! board has no key for, with one deliberate exception: modifiers. A S D F are Super, Alt, Ctrl, Shift and `;` is
-//! Super on the Fn layer (the keymux home-row order), so any misc key can take any modifier from either hand. They
-//! are plain modifiers while Fn is held, with no tap role, so they are not dual-role keys. Keys without an Fn binding
-//! fall through to their base action, so the physical Ctrl/Shift/Alt/Super keys still work while Fn is held. The action is latched when a key goes down: releasing Fn before H sends the release of Left,
-//! never a stray H.
-//!
-//! Bindings are written by key id, not by index, and resolved against the generated key table at compile time: an
-//! unknown id, a duplicate or a key left unbound is a build error. The tests compare every binding with the legends
+//! The **defaults** follow the layout page's rules: every key is a plain key (no tap-hold, double-tap or
+//! tap-dance), Fn is a flat key held by the right pinky, and the Fn layer holds only things the board has no key
+//! for, with one deliberate exception: modifiers. A S D F are Super, Alt, Ctrl, Shift and `;` is Super on the Fn
+//! layer (the keymux home-row order), plain modifiers while Fn is held. Keys without an Fn binding fall through to
+//! their base action. Bindings are written by key id, resolved against the generated key table at compile time (an
+//! unknown id, a duplicate or a key left unbound is a build error); the tests compare every binding with the legends
 //! in `pcb/layout.json`.
+//!
+//! At run time each profile slot has its own `keymaps::Keymap` (6 layers, editable over HID and saved in flash),
+//! which starts as these tables: layer 0 = `BASE`, 1 = `FN_LAYER`, 2 = `MOUSE_LAYER`, 3-5 empty. Those keymaps may use
+//! everything keymux has (MO / TG / TO with priorities, mod-tap, tap-dance, one-shot modifiers, keys with
+//! modifiers), run by `keyengine`. **The action is latched when a key goes down**: releasing Fn before H sends the
+//! release of Left, never a stray H, and a layer change never changes a key that is already down.
 
 use crate::hid::{ConsumerReport, NkroReport, consumer as c, key as k};
+use crate::keymaps::{Extra, Keymap};
 use crate::keytable::{NUM_KEYS, key_index};
 use crate::mouse::{MouseAction, MouseInput};
+use keyengine::Ms as Millis;
+use keyengine::buf::Buf;
+pub use keyengine::engine::Sub;
+use keyengine::engine::{Engine, Sink};
+use keyengine::queue::OutQueue;
 
-/// What a key does. Deliberately has no dual-role variant.
+/// What a key does on one layer. The default tables use only the first group (no dual-role keys); the rest are
+/// for keymaps edited at run time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     /// Keyboard page usage (modifiers included, 0xE0-0xE7).
@@ -34,6 +44,29 @@ pub enum Action {
     MouseLayer,
     /// A mouse key: pointer, wheel or button (`mouse`). Pointer and wheel speed follow the key's depth.
     Mouse(MouseAction),
+    /// Fall through to the layer below (the base layer: nothing).
+    Transparent,
+    /// Nothing.
+    NoOp,
+    /// A keyboard usage with modifiers (HID modifier byte: bit 0 Left Ctrl .. bit 7 Right GUI), e.g. Ctrl+C.
+    KeyMods(u8, u8),
+    /// Layer on while held.
+    Mo(u8),
+    /// Layer toggled at key-down.
+    Tg(u8),
+    /// Every other layer off, this one on (`To(0)`: back to base).
+    To(u8),
+    /// Tap usage, hold usage (keymux `MT`).
+    ModTap(u8, u8),
+    /// Tap (or hold past the term), double tap (keymux `DT`).
+    TapDance(Sub, Sub),
+    /// One-shot modifier usage (keymux `OSM`).
+    OneShot(u8),
+    /// Sends command id to the host (keymux maps the id to a command); nothing else.
+    Cmd(u16),
+    /// On-board profile toggle: switch to the slot (when all keys are up) and keep the host from switching until
+    /// the next on-board toggle.
+    Profile(u8),
 }
 
 use Action::{
@@ -261,7 +294,17 @@ pub const fn legend(a: Action) -> &'static str {
             c::AL_TASK_MANAGER => "Tasks",
             _ => "?",
         },
-        Action::Key(u) => key_legend(u),
+        Action::Key(u) | Action::KeyMods(u, _) => key_legend(u),
+        Action::Transparent => "",
+        Action::NoOp => "-",
+        Action::Mo(_) => "MO",
+        Action::Tg(_) => "TG",
+        Action::To(_) => "TO",
+        Action::ModTap(t, _) => key_legend(t),
+        Action::TapDance(..) => "DT",
+        Action::OneShot(_) => "OSM",
+        Action::Cmd(_) => "Cmd",
+        Action::Profile(_) => "Prof",
     }
 }
 
@@ -331,14 +374,74 @@ pub struct Reports {
     pub bootloader: bool,
 }
 
-/// Pressed keys and the action each one latched when it went down.
+/// Something a key asks of the board or the host, besides keyboard output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoardEvent {
+    /// A `Cmd` key went down or up.
+    Cmd { id: u16, down: bool },
+    /// A `Profile` key went down.
+    Profile(u8),
+}
+
+/// The default keymap (slot 1's), for `Keyboard::press` and tests.
+pub static DEFAULT_KEYMAP: Keymap = Keymap::default_for_slot(1);
+
+/// Board actions held per key, the WASD toggle and the events for the board: the engine's `Sink`.
+#[derive(Clone, Debug)]
+struct Out {
+    queue: OutQueue,
+    extras: [Option<Extra>; NUM_KEYS],
+    toggle: bool,
+    mouse_held: u8,
+    events: Buf<BoardEvent, 16>,
+}
+
+impl Sink<Extra> for Out {
+    fn key(&mut self, usage: u8, down: bool, ordered: bool) {
+        self.queue.event(usage, down, ordered);
+    }
+
+    fn tap(&mut self, usage: u8) {
+        self.queue.tap(usage);
+    }
+
+    fn extra(&mut self, key: u8, x: Extra, down: bool) {
+        let k = key as usize;
+        if k >= NUM_KEYS {
+            return;
+        }
+        if down {
+            self.extras[k] = Some(x);
+            match x {
+                Extra::ToggleWasd => self.toggle = true,
+                Extra::Mouse(_) => self.mouse_held += 1,
+                Extra::Cmd(id) => {
+                    self.events.push(BoardEvent::Cmd { id, down: true });
+                }
+                Extra::Profile(slot) => {
+                    self.events.push(BoardEvent::Profile(slot));
+                }
+                Extra::Consumer(_) | Extra::Bootloader => {}
+            }
+        } else {
+            self.extras[k] = None;
+            match x {
+                Extra::Mouse(_) => self.mouse_held = self.mouse_held.saturating_sub(1),
+                Extra::Cmd(id) => {
+                    self.events.push(BoardEvent::Cmd { id, down: false });
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Pressed keys and what each latched when it went down, run through `keyengine` on the active keymap.
 #[derive(Clone, Debug)]
 pub struct Keyboard {
-    latched: [Option<Action>; NUM_KEYS],
-    /// A `ToggleWasd` key went down since `take_toggle` last ran.
-    toggle: bool,
-    /// Keys down with a `Mouse` action latched; 0 = the mouse costs nothing this scan.
-    mouse_held: u8,
+    engine: Engine<Extra, NUM_KEYS>,
+    out: Out,
+    now: Millis,
 }
 
 impl Default for Keyboard {
@@ -348,92 +451,163 @@ impl Default for Keyboard {
 }
 
 impl Keyboard {
-    pub const fn new() -> Self {
+    /// Set up for the default keymap; `configure` for another.
+    pub fn new() -> Self {
+        let m = &DEFAULT_KEYMAP;
+        let mut engine = Engine::new(
+            crate::keymaps::NUM_LAYERS,
+            m.engine_priorities(),
+            m.mt.engine(),
+            m.mt.timing(),
+        );
+        engine.set_learning(m.mt.learn);
+        let mut queue = OutQueue::new();
+        queue.set_tap_scans(m.mt.tap_scans);
         Self {
-            latched: [None; NUM_KEYS],
-            toggle: false,
-            mouse_held: 0,
+            engine,
+            out: Out {
+                queue,
+                extras: [None; NUM_KEYS],
+                toggle: false,
+                mouse_held: 0,
+                events: Buf::new(),
+            },
+            now: 0,
         }
+    }
+
+    /// Takes over the settings of `map` (a profile switch or an edit): layer priorities, mod-tap and tap-dance
+    /// timing, learning. Keys that are down keep what they latched.
+    pub fn configure(&mut self, map: &Keymap) {
+        self.engine.configure(
+            crate::keymaps::NUM_LAYERS,
+            map.engine_priorities(),
+            map.mt.engine(),
+            map.mt.timing(),
+        );
+        self.engine.set_learning(map.mt.learn);
+        self.out.queue.set_tap_scans(map.mt.tap_scans);
+    }
+
+    /// Once per scan, before its presses and releases: the time (milliseconds), the next report step, and what time
+    /// decides (tap-dance terms and windows, one-shot timeouts).
+    pub fn tick(&mut self, map: &Keymap, now: Millis) {
+        self.now = now;
+        self.out.queue.tick();
+        self.engine.tick(map, now, &mut self.out);
+    }
+
+    /// Key went down: latch its action from `map` through the layers that are on now.
+    pub fn press_in(&mut self, map: &Keymap, key: usize) {
+        if key < NUM_KEYS {
+            self.engine.press(map, key as u8, self.now, &mut self.out);
+        }
+    }
+
+    pub fn release_in(&mut self, map: &Keymap, key: usize) {
+        if key < NUM_KEYS {
+            self.engine.release(map, key as u8, self.now, &mut self.out);
+        }
+    }
+
+    /// `press_in` on the default keymap.
+    pub fn press(&mut self, key: usize) {
+        self.press_in(&DEFAULT_KEYMAP, key);
+    }
+
+    /// `release_in` on the default keymap.
+    pub fn release(&mut self, key: usize) {
+        self.release_in(&DEFAULT_KEYMAP, key);
     }
 
     /// True once per press of a `ToggleWasd` key (the action happens at key-down, never on release).
     pub const fn take_toggle(&mut self) -> bool {
-        let t = self.toggle;
-        self.toggle = false;
+        let t = self.out.toggle;
+        self.out.toggle = false;
         t
+    }
+
+    /// The next event for the board (command keys, profile keys), oldest first.
+    pub fn take_event(&mut self) -> Option<BoardEvent> {
+        self.out.events.remove(0)
     }
 
     /// The mouse layer is on.
     pub fn mouse_layer(&self) -> bool {
-        self.latched.contains(&Some(Action::MouseLayer))
+        self.engine.layers().is_on(crate::keymaps::LAYER_MOUSE)
+    }
+
+    /// The Fn layer is on.
+    pub fn fn_held(&self) -> bool {
+        self.engine.layers().is_on(crate::keymaps::LAYER_FN)
     }
 
     /// A mouse key is down.
     pub const fn mouse_active(&self) -> bool {
-        self.mouse_held > 0
+        self.out.mouse_held > 0
     }
 
     /// What the held mouse keys ask for, from each key's scaled depth. Call only when `mouse_active`.
     pub fn mouse_input(&self, scaled: &[u16; NUM_KEYS]) -> MouseInput {
         let mut input = MouseInput::default();
-        for (a, &d) in self.latched.iter().zip(scaled) {
-            if let Some(Action::Mouse(m)) = *a {
+        for (x, &d) in self.out.extras.iter().zip(scaled) {
+            if let Some(Extra::Mouse(m)) = *x {
                 input.add(m, d);
             }
         }
         input
     }
 
-    pub fn fn_held(&self) -> bool {
-        self.latched.contains(&Some(Action::Fn))
+    pub fn is_pressed(&self, key: usize) -> bool {
+        self.engine.is_down(key)
     }
 
-    pub const fn is_pressed(&self, key: usize) -> bool {
-        self.latched[key].is_some()
+    /// No key is down.
+    pub const fn all_up(&self) -> bool {
+        self.engine.all_up()
     }
 
-    /// Key went down: latch its action for the current layer. Repeated presses without a release are ignored.
-    pub fn press(&mut self, key: usize) {
-        if self.latched[key].is_none() {
-            let a = resolve_layers(key, self.fn_held(), self.mouse_layer());
-            match a {
-                Action::ToggleWasd => self.toggle = true,
-                Action::Mouse(_) => self.mouse_held += 1,
-                _ => {}
-            }
-            self.latched[key] = Some(a);
-        }
+    /// Something is still to be shown (taps, ordered events): reports may change without a key edge.
+    pub const fn busy(&self) -> bool {
+        self.out.queue.busy()
     }
 
-    pub const fn release(&mut self, key: usize) {
-        if let Some(Action::Mouse(_)) = self.latched[key] {
-            self.mouse_held -= 1;
-        }
-        self.latched[key] = None;
+    /// When time next decides something (tap-dance, one-shot), if anything waits on it.
+    pub fn next_deadline(&self) -> Option<Millis> {
+        self.engine.next_deadline()
     }
 
+    /// The layers that are on, bottom first.
+    pub fn layers(&self) -> &[u8] {
+        self.engine.layers().layers()
+    }
+
+    pub const fn engine(&self) -> &Engine<Extra, NUM_KEYS> {
+        &self.engine
+    }
+
+    /// Every key up, layers back to base, nothing pending (calibration, a reset).
     pub const fn release_all(&mut self) {
-        self.latched = [None; NUM_KEYS];
-        self.mouse_held = 0;
+        self.engine.reset();
+        self.out.queue.clear();
+        self.out.extras = [None; NUM_KEYS];
+        self.out.mouse_held = 0;
+        self.out.toggle = false;
     }
 
     pub fn reports(&self) -> Reports {
         let mut r = Reports::default();
-        for a in self.latched.iter().flatten() {
-            match *a {
-                Action::Key(u) => {
-                    r.keyboard.set(u);
-                }
+        for u in self.out.queue.down() {
+            r.keyboard.set(u);
+        }
+        for x in self.out.extras.iter().flatten() {
+            match *x {
                 // Lowest key index wins if several consumer keys are held (the report carries one usage).
-                Action::Consumer(u) if r.consumer.usage() == 0 => {
+                Extra::Consumer(u) if r.consumer.usage() == 0 => {
                     r.consumer = ConsumerReport::new(u);
                 }
-                Action::Consumer(_)
-                | Action::Fn
-                | Action::ToggleWasd
-                | Action::MouseLayer
-                | Action::Mouse(_) => {}
-                Action::Bootloader => r.bootloader = true,
+                Extra::Bootloader => r.bootloader = true,
+                _ => {}
             }
         }
         r

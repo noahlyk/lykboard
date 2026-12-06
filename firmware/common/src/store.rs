@@ -1,0 +1,297 @@
+//! Settings store: the calibration page, the profile page and the keymap page in one image, kept in flash sectors
+//! 2 and 3 (`flash_layout::STORE_A`, `STORE_B`) and written alternately.
+//!
+//! Each sector holds `SLOTS_PER_SECTOR` image slots (one with today's sizes). A save writes the next free slot after
+//! the newest image if there is one in the same sector (no erase), otherwise erases the other sector and writes its
+//! first slot. The newest valid image is never erased by a save, so a power cut at any point leaves either the old
+//! or the new image readable; at boot the valid image with the highest sequence number wins. A save whose content
+//! equals the newest image writes nothing.
+//!
+//! Wear: one 16 KB erase per save, alternating between the two sectors (F7 flash: 10 000 erase cycles per sector,
+//! datasheet class figure), so about 20 000 saves. The stall per save is one 16 KB erase (about 0.25-0.5 s, not
+//! measured) instead of the old 128 KB sector (up to about 2 s).
+//!
+//! Image (little endian, `IMAGE_BYTES` long, padded with 0xFF to the 16-byte row):
+//!
+//! | offset | size | field                                                            |
+//! |--------|------|------------------------------------------------------------------|
+//! | 0      | 4    | magic `"STIM"`                                                    |
+//! | 4      | 2    | version (`IMAGE_VERSION`)                                         |
+//! | 6      | 2    | header length (32)                                               |
+//! | 8      | 4    | sequence number (wrapping; the newer of two is the one ahead)     |
+//! | 12     | 2    | calibration page length                                          |
+//! | 14     | 2    | profile page length                                              |
+//! | 16     | 2    | keymap page length                                               |
+//! | 18     | 6    | reserved, 0                                                      |
+//! | 24     | 4    | CRC-32 of the body (the three pages)                             |
+//! | 28     | 4    | CRC-32 of bytes 0..28                                            |
+//! | 32     | ...  | calibration page, profile page, keymap page, each as their module writes it (with its own CRC) |
+//!
+//! The pages keep their own formats and checks: a page this firmware does not accept (another version, another
+//! board revision, or "nothing", all 0xFF) falls back to its defaults on its own, without touching the others.
+//! The bootloader reads only the calibration page out of the newest image (the R1C1 threshold).
+
+use crate::crc::Crc32;
+
+pub const IMAGE_MAGIC: u32 = u32::from_le_bytes(*b"STIM");
+pub const IMAGE_VERSION: u16 = 1;
+pub const HEADER_LEN: usize = 32;
+pub const CAL_LEN: usize = crate::calib::PAGE_BYTES;
+pub const PROFILE_LEN: usize = crate::profile::PAGE_BYTES;
+pub const KEYMAP_LEN: usize = crate::keymaps::PAGE_BYTES;
+pub const BODY_LEN: usize = CAL_LEN + PROFILE_LEN + KEYMAP_LEN;
+pub const IMAGE_LEN: usize = HEADER_LEN + BODY_LEN;
+/// `IMAGE_LEN` rounded up to the 16-byte flash programming row.
+pub const IMAGE_BYTES: usize = IMAGE_LEN.div_ceil(16) * 16;
+pub const SECTOR_BYTES: usize = crate::flash_layout::STORE_A.size() as usize;
+pub const SLOTS_PER_SECTOR: usize = SECTOR_BYTES / IMAGE_BYTES;
+
+/// One valid image, borrowed from the flash bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Image<'a> {
+    pub seq: u32,
+    pub cal: &'a [u8],
+    pub profiles: &'a [u8],
+    pub keymaps: &'a [u8],
+}
+
+/// Where an image lies: sector 0 (A) or 1 (B), slot within the sector.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Located<'a> {
+    pub sector: usize,
+    pub slot: usize,
+    pub image: Image<'a>,
+}
+
+/// What a save has to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Plan {
+    pub sector: usize,
+    /// Byte offset of the slot inside the sector.
+    pub offset: usize,
+    /// Erase the sector first.
+    pub erase: bool,
+    pub seq: u32,
+}
+
+const fn u16_at(b: &[u8], o: usize) -> u16 {
+    u16::from_le_bytes([b[o], b[o + 1]])
+}
+
+const fn u32_at(b: &[u8], o: usize) -> u32 {
+    u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
+}
+
+fn crc(b: &[u8]) -> u32 {
+    let mut c = Crc32::new();
+    c.update(b);
+    c.finish()
+}
+
+/// The image at the start of `b`, if it is a complete, valid one.
+pub fn parse(b: &[u8]) -> Option<Image<'_>> {
+    let h = b.get(..HEADER_LEN)?;
+    if u32_at(h, 0) != IMAGE_MAGIC
+        || u16_at(h, 4) != IMAGE_VERSION
+        || u16_at(h, 6) as usize != HEADER_LEN
+        || crc(&h[..28]) != u32_at(h, 28)
+    {
+        return None;
+    }
+    let (cl, pl, kl) = (
+        u16_at(h, 12) as usize,
+        u16_at(h, 14) as usize,
+        u16_at(h, 16) as usize,
+    );
+    let body = b.get(HEADER_LEN..HEADER_LEN + cl + pl + kl)?;
+    if crc(body) != u32_at(h, 24) {
+        return None;
+    }
+    Some(Image {
+        seq: u32_at(h, 8),
+        cal: &body[..cl],
+        profiles: &body[cl..cl + pl],
+        keymaps: &body[cl + pl..],
+    })
+}
+
+/// `a` was written after `b` (wrapping sequence numbers).
+pub const fn newer(a: u32, b: u32) -> bool {
+    (a.wrapping_sub(b) as i32) > 0
+}
+
+/// The newest valid image in the two sectors.
+pub fn newest<'a>(sectors: [&'a [u8]; 2]) -> Option<Located<'a>> {
+    let mut best: Option<Located<'a>> = None;
+    for (sector, bytes) in sectors.iter().enumerate() {
+        for slot in 0..SLOTS_PER_SECTOR {
+            let Some(img) = bytes.get(slot * IMAGE_BYTES..).and_then(parse) else {
+                continue;
+            };
+            if best.is_none_or(|b| newer(img.seq, b.image.seq)) {
+                best = Some(Located {
+                    sector,
+                    slot,
+                    image: img,
+                });
+            }
+        }
+    }
+    best
+}
+
+/// The calibration page of the newest image (empty if there is none): what the bootloader reads.
+pub fn newest_calibration(sectors: [&[u8]; 2]) -> &[u8] {
+    newest(sectors).map_or(&[], |l| l.image.cal)
+}
+
+fn erased(b: &[u8]) -> bool {
+    b.iter().all(|&x| x == 0xFF)
+}
+
+/// Where the next image goes (see the module comment).
+pub fn plan(sectors: [&[u8]; 2]) -> Plan {
+    let Some(cur) = newest(sectors) else {
+        // Nothing valid: sector A, erased first unless it already is.
+        return Plan {
+            sector: 0,
+            offset: 0,
+            erase: !erased(sectors[0]),
+            seq: 1,
+        };
+    };
+    let seq = cur.image.seq.wrapping_add(1);
+    let next = cur.slot + 1;
+    if next < SLOTS_PER_SECTOR {
+        let o = next * IMAGE_BYTES;
+        if sectors[cur.sector]
+            .get(o..o + IMAGE_BYTES)
+            .is_some_and(erased)
+        {
+            return Plan {
+                sector: cur.sector,
+                offset: o,
+                erase: false,
+                seq,
+            };
+        }
+    }
+    let other = 1 - cur.sector;
+    Plan {
+        sector: other,
+        offset: 0,
+        erase: !erased(sectors[other]),
+        seq,
+    }
+}
+
+/// Writes an image with these pages into `out` (at least `HEADER_LEN` + the pages, rounded to 16; the rest of
+/// `out` up to `IMAGE_BYTES` is 0xFF). Returns the number of bytes to program.
+pub fn build(seq: u32, cal: &[u8], profiles: &[u8], keymaps: &[u8], out: &mut [u8]) -> usize {
+    let len = HEADER_LEN + cal.len() + profiles.len() + keymaps.len();
+    let total = len.div_ceil(16) * 16;
+    out[..total].fill(0xFF);
+    let mut o = HEADER_LEN;
+    for p in [cal, profiles, keymaps] {
+        out[o..o + p.len()].copy_from_slice(p);
+        o += p.len();
+    }
+    out[0..4].copy_from_slice(&IMAGE_MAGIC.to_le_bytes());
+    out[4..6].copy_from_slice(&IMAGE_VERSION.to_le_bytes());
+    out[6..8].copy_from_slice(&(HEADER_LEN as u16).to_le_bytes());
+    out[8..12].copy_from_slice(&seq.to_le_bytes());
+    out[12..14].copy_from_slice(&(cal.len() as u16).to_le_bytes());
+    out[14..16].copy_from_slice(&(profiles.len() as u16).to_le_bytes());
+    out[16..18].copy_from_slice(&(keymaps.len() as u16).to_le_bytes());
+    out[18..24].fill(0);
+    let body = crc(&out[HEADER_LEN..len]);
+    out[24..28].copy_from_slice(&body.to_le_bytes());
+    let head = crc(&out[..28]);
+    out[28..32].copy_from_slice(&head.to_le_bytes());
+    total
+}
+
+/// True if `img` already holds exactly these pages (a save can be skipped).
+pub fn same(img: &Image<'_>, cal: &[u8], profiles: &[u8], keymaps: &[u8]) -> bool {
+    img.cal == cal && img.profiles == profiles && img.keymaps == keymaps
+}
+
+const _: () = {
+    assert!(SLOTS_PER_SECTOR >= 1, "an image must fit a store sector");
+    assert!(IMAGE_BYTES <= SECTOR_BYTES);
+    assert!(
+        CAL_LEN.is_multiple_of(16)
+            && PROFILE_LEN.is_multiple_of(16)
+            && KEYMAP_LEN.is_multiple_of(16)
+    );
+};
+
+/// An erase or program that failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FlashFault;
+
+/// The flash operations a save needs (the app implements them on the F7 flash, tests on RAM).
+pub trait Flash {
+    /// The current bytes of store sector `i` (0 = A, 1 = B), `SECTOR_BYTES` long.
+    fn sector(&self, i: usize) -> &[u8];
+    fn erase(&mut self, i: usize) -> Result<(), FlashFault>;
+    /// Programs `data` (a multiple of 16 bytes) at `offset` in sector `i`.
+    fn program(&mut self, i: usize, offset: usize, data: &[u8]) -> Result<(), FlashFault>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveError {
+    /// Erase or program failed.
+    Flash,
+    /// Written, but it does not read back as the image meant.
+    Verify,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Saved {
+    Written {
+        sector: usize,
+        offset: usize,
+        seq: u32,
+    },
+    /// The newest image already holds exactly these pages: nothing written.
+    Unchanged,
+}
+
+/// Saves these pages as the newest image (see the module comment for the order that keeps the old one safe).
+/// `buf` is scratch for the image.
+pub fn save(
+    f: &mut impl Flash,
+    cal: &[u8],
+    profiles: &[u8],
+    keymaps: &[u8],
+    buf: &mut [u8; IMAGE_BYTES],
+) -> Result<Saved, SaveError> {
+    let sectors = [f.sector(0), f.sector(1)];
+    if let Some(cur) = newest(sectors)
+        && same(&cur.image, cal, profiles, keymaps)
+    {
+        return Ok(Saved::Unchanged);
+    }
+    let p = plan(sectors);
+    let n = build(p.seq, cal, profiles, keymaps, buf);
+    if p.erase {
+        f.erase(p.sector).map_err(|FlashFault| SaveError::Flash)?;
+    }
+    f.program(p.sector, p.offset, &buf[..n])
+        .map_err(|FlashFault| SaveError::Flash)?;
+    let back = f.sector(p.sector).get(p.offset..).and_then(parse);
+    match back {
+        Some(img) if img.seq == p.seq && same(&img, cal, profiles, keymaps) => Ok(Saved::Written {
+            sector: p.sector,
+            offset: p.offset,
+            seq: p.seq,
+        }),
+        _ => Err(SaveError::Verify),
+    }
+}
+
+/// The pages of the newest image, or "nothing stored" (empty slices) for each.
+pub fn load<F: Flash + ?Sized>(f: &F) -> Option<Image<'_>> {
+    newest([f.sector(0), f.sector(1)]).map(|l| l.image)
+}

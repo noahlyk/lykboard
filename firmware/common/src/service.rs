@@ -8,15 +8,27 @@
 //! 2. The app reads the stored page and calls `plan_save` with what it parsed (or `None` for no valid page), which
 //!    yields the page to write.
 //! 3. The app writes it and calls `commit_save` (or answers `flash_error` if the write failed).
+//!
+//! The slot's keymap is saved with it (`plan_keymap_save`, `commit_keymap_save`): both go into one store image.
+//!
+//! Profile switches go through `switch::Switcher`: they happen only when all keys are up (`on_scan`), and an
+//! on-board profile key (`board_toggle`) overrides host requests until the next on-board toggle. The keymap
+//! commands of protocol 5 are `handle_keymap`.
 
 use crate::engine::{Engine, KeyTarget};
+use crate::keymap::Keyboard;
+use crate::keymaps::{self, Keymap, KeymapSet};
 use crate::keytable::NUM_KEYS;
+use crate::modes::Modes;
 use crate::profile::{self, KEY_PARAMS_LEN, KeyParams, NUM_SLOTS, ProfileSet, page_error_code};
 use crate::protocol::{
     KEYS_PER_PROFILE_READ, PROTOCOL_VERSION, ProfileInfo, Request, Response, Status, cmd,
     profile_error_status,
 };
+use crate::protocol_keymap::{self as pk, ACTIONS_PER_REPORT, SwitchState};
 use crate::socd::MAX_SOCD_PAIRS;
+use crate::stream;
+use crate::switch::{Event, Refused, Source, Switcher};
 
 /// What `handle` decided.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +47,17 @@ pub struct ProfileService {
     pub engine: Engine,
     boot_slot: u8,
     page_error: u8,
+    /// Every slot's keymap (RAM; `SaveProfile` stores the slot's).
+    keymaps: [Keymap; NUM_SLOTS],
+    keymap_page: u8,
+    /// Bumped whenever the running keymap's settings may have changed (edit of the active slot, a switch), so the
+    /// scan reconfigures its `Keyboard`.
+    keymap_gen: u32,
+    pub switch: Switcher,
+    /// Per-key modes in force and the host heartbeat.
+    pub modes: Modes,
+    /// The depth stream's activity filter.
+    pub stream_filter: stream::Filter,
 }
 
 const fn ack(c: u8, status: Status, detail: u16) -> Response {
@@ -60,11 +83,246 @@ impl ProfileService {
     }
 
     pub fn from_set(set: ProfileSet, page_error: u8) -> Self {
+        Self::from_sets(
+            set,
+            page_error,
+            KeymapSet::defaults(),
+            keymaps::page_error_code(Some(keymaps::PageError::Erased)),
+        )
+    }
+
+    /// From the stored profile and keymap pages (each falls back to its defaults on its own).
+    pub fn from_pages(profile_page: &[u8], keymap_page: &[u8]) -> Self {
+        let (set, pe) = match ProfileSet::deserialize(profile_page) {
+            Ok(set) => (set, page_error_code(None)),
+            Err(e) => (ProfileSet::defaults(), page_error_code(Some(e))),
+        };
+        let (km, ke) = match KeymapSet::deserialize(keymap_page) {
+            Ok(k) => (k, keymaps::page_error_code(None)),
+            Err(e) => (KeymapSet::defaults(), keymaps::page_error_code(Some(e))),
+        };
+        Self::from_sets(set, pe, km, ke)
+    }
+
+    pub fn from_sets(set: ProfileSet, page_error: u8, keymaps: KeymapSet, keymap_page: u8) -> Self {
         Self {
             boot_slot: set.boot_slot,
             engine: Engine::new(set),
             page_error,
+            keymaps: keymaps.slots,
+            keymap_page,
+            keymap_gen: 0,
+            switch: Switcher::new(),
+            modes: Modes::new(),
+            stream_filter: stream::Filter::new(),
         }
+    }
+
+    pub fn keymap(&self, slot: usize) -> Option<&Keymap> {
+        self.keymaps.get(slot)
+    }
+
+    /// The keymap of the slot that runs (or will at the next scan).
+    pub fn active_keymap(&self) -> &Keymap {
+        &self.keymaps[self.engine.active_slot().min(NUM_SLOTS - 1)]
+    }
+
+    pub const fn keymap_gen(&self) -> u32 {
+        self.keymap_gen
+    }
+
+    pub const fn keymap_page(&self) -> u8 {
+        self.keymap_page
+    }
+
+    /// Once per scan: whether any key is down; applies a waiting profile switch when none is.
+    pub fn on_scan(&mut self, all_up: bool) {
+        self.switch.set_keys_down(!all_up);
+        self.apply_switch();
+    }
+
+    fn apply_switch(&mut self) {
+        if let Some(slot) = self.switch.poll(self.engine.active_slot() as u8) {
+            let _ = self.engine.activate(slot as usize);
+            self.keymap_gen = self.keymap_gen.wrapping_add(1);
+        }
+    }
+
+    /// An on-board profile key for `slot` (see `switch`).
+    pub fn board_toggle(&mut self, slot: u8) {
+        if (slot as usize) < NUM_SLOTS {
+            self.switch
+                .board_toggle(slot, self.engine.active_slot() as u8);
+            self.apply_switch();
+        }
+    }
+
+    /// The last profile switch, once (for the event the board pushes to the host).
+    pub const fn take_profile_event(&mut self) -> Option<Event> {
+        self.switch.take_event()
+    }
+
+    /// Recovery combo: every slot and keymap back to its default (RAM; the app saves it), boot slot as with an
+    /// empty page, override off.
+    pub fn recover(&mut self) {
+        let keep = self.switch.keys_down();
+        for n in 0..NUM_SLOTS {
+            let _ = self.engine.load_defaults(n);
+        }
+        self.keymaps = KeymapSet::defaults().slots;
+        self.boot_slot = profile::DEFAULT_BOOT_SLOT as u8;
+        self.switch = Switcher::new();
+        self.switch.set_keys_down(keep);
+        self.switch
+            .force(profile::DEFAULT_BOOT_SLOT as u8, Source::Recovery);
+        self.apply_switch();
+        self.keymap_gen = self.keymap_gen.wrapping_add(1);
+    }
+
+    fn keymap_touched(&mut self, slot: usize) {
+        if slot == self.engine.active_slot() {
+            self.keymap_gen = self.keymap_gen.wrapping_add(1);
+        }
+    }
+
+    /// The switch state, as the heartbeat answers it.
+    pub fn switch_state(&self) -> SwitchState {
+        SwitchState {
+            active: self.engine.active_slot() as u8,
+            override_on: self.switch.override_on(),
+            raw_on: self.modes.any_raw(),
+            pending: self.switch.pending(),
+            keymap_page: self.keymap_page,
+        }
+    }
+
+    /// Protocol 5 keymap commands. `kb` is read for live state (layers on, tap statistics); `now` in ms.
+    pub fn handle_keymap(
+        &mut self,
+        req: &pk::Request,
+        kb: &Keyboard,
+        now: keyengine::Ms,
+    ) -> pk::Response {
+        use pk::{Request as R, Response as A, cmd as c};
+        let ack = |cmd: u8, status: Status, detail: u16| A::Ack {
+            cmd,
+            status,
+            detail,
+        };
+        match *req {
+            R::StreamFilter {
+                deadband,
+                heartbeat_ms,
+            } => {
+                self.stream_filter.set(deadband, heartbeat_ms);
+                ack(c::STREAM_FILTER, Status::Ok, deadband)
+            }
+            R::HostHeartbeat => {
+                self.modes.heartbeat(now);
+                A::Switch(self.switch_state())
+            }
+            R::GetKeymap { slot, layer, first } => {
+                let k = &self.keymaps[slot as usize];
+                let f = first as usize;
+                let count = (NUM_KEYS - f).min(ACTIONS_PER_REPORT);
+                let mut actions = [crate::keymap::Action::Transparent; ACTIONS_PER_REPORT];
+                actions[..count].copy_from_slice(&k.layers[layer as usize][f..f + count]);
+                A::Keymap {
+                    slot,
+                    layer,
+                    first,
+                    count: count as u8,
+                    actions,
+                }
+            }
+            R::SetKeymap {
+                slot,
+                layer,
+                first,
+                count,
+                actions,
+            } => {
+                let n = count as usize;
+                for (i, a) in actions[..n].iter().enumerate() {
+                    if a.validate().is_err() || a.encode().is_none() {
+                        return ack(c::SET_KEYMAP, Status::BadAction, i as u16);
+                    }
+                }
+                let f = first as usize;
+                self.keymaps[slot as usize].layers[layer as usize][f..f + n]
+                    .copy_from_slice(&actions[..n]);
+                self.keymap_touched(slot as usize);
+                ack(c::SET_KEYMAP, Status::Ok, count as u16)
+            }
+            R::GetLayers { slot } => {
+                let on = if slot as usize == self.engine.active_slot() {
+                    kb.layers().iter().fold(0u8, |m, &l| m | 1 << l)
+                } else {
+                    0
+                };
+                A::Layers {
+                    slot,
+                    priority: self.keymaps[slot as usize].priority,
+                    on,
+                }
+            }
+            R::SetLayer {
+                slot,
+                layer,
+                priority,
+            } => {
+                self.keymaps[slot as usize].priority[layer as usize] = priority;
+                self.keymap_touched(slot as usize);
+                ack(c::SET_LAYER, Status::Ok, 0)
+            }
+            R::GetModTap { slot } => A::ModTap {
+                slot,
+                settings: self.keymaps[slot as usize].mt,
+            },
+            R::SetModTap { slot, settings } => {
+                self.keymaps[slot as usize].mt = settings;
+                self.keymap_touched(slot as usize);
+                ack(c::SET_MOD_TAP, Status::Ok, 0)
+            }
+            R::GetKeyModes { slot } => A::KeyModes {
+                slot,
+                modes: self.keymaps[slot as usize].modes,
+            },
+            R::SetKeyModes { slot, mode, target } => {
+                let mut idx = [0usize; NUM_KEYS];
+                let n = target.indices(&mut idx);
+                for &k in &idx[..n] {
+                    self.keymaps[slot as usize].modes[k] = mode;
+                }
+                ack(c::SET_KEY_MODES, Status::Ok, n as u16)
+            }
+            R::GetTapStats { first } => pk::tap_stats(kb, first),
+            R::KeymapDefaults { slot } => {
+                self.keymaps[slot as usize] = Keymap::default_for_slot(slot as usize);
+                self.keymap_touched(slot as usize);
+                ack(c::KEYMAP_DEFAULTS, Status::Ok, 0)
+            }
+        }
+    }
+
+    /// The keymap page to write when saving `slot`: `base` (stored now, `None` = defaults) with the slot's RAM
+    /// keymap.
+    pub fn plan_keymap_save(
+        &self,
+        slot: usize,
+        base: Option<KeymapSet>,
+    ) -> Result<KeymapSet, Response> {
+        let k = self
+            .keymaps
+            .get(slot)
+            .ok_or_else(|| ack(cmd::SAVE_PROFILE, Status::BadSlot, 0))?;
+        KeymapSet::saved(base.unwrap_or_default(), slot, k)
+            .map_err(|_| ack(cmd::SAVE_PROFILE, Status::BadArgument, 0))
+    }
+
+    /// Records a keymap page that was written and read back correctly.
+    pub const fn commit_keymap_save(&mut self) {
+        self.keymap_page = 0;
     }
 
     pub const fn boot_slot(&self) -> u8 {
@@ -87,10 +345,26 @@ impl ProfileService {
                 page_error: self.page_error,
                 key_params_len: KEY_PARAMS_LEN as u8,
             }),
-            Request::ActivateProfile { slot } => match self.engine.activate(slot as usize) {
-                Ok(()) => ack(cmd::ACTIVATE_PROFILE, Status::Ok, 0),
-                Err(e) => refused(cmd::ACTIVATE_PROFILE, e),
-            },
+            Request::ActivateProfile { slot } => {
+                if slot as usize >= NUM_SLOTS {
+                    return Handled::Reply(refused(
+                        cmd::ACTIVATE_PROFILE,
+                        profile::ProfileError::BadSlot,
+                    ));
+                }
+                match self.switch.host_request(slot) {
+                    // Applied now if no key is down, else as soon as all keys are up.
+                    Ok(()) => {
+                        self.apply_switch();
+                        ack(cmd::ACTIVATE_PROFILE, Status::Ok, 0)
+                    }
+                    Err(Refused::Overridden) => ack(
+                        cmd::ACTIVATE_PROFILE,
+                        Status::Overridden,
+                        self.engine.active_slot() as u16,
+                    ),
+                }
+            }
             Request::GetProfile { slot, first } => {
                 let Some(p) = self.engine.slot(slot as usize) else {
                     return Handled::Reply(ack(cmd::GET_PROFILE, Status::BadSlot, 0));

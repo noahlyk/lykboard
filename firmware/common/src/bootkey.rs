@@ -14,8 +14,17 @@ pub const HELD_DISTANCE: u16 = TRAVEL_FULL / 2;
 pub const FALLBACK_DELTA: u16 = 600;
 
 pub fn held(raw: u16, page_bytes: &[u8]) -> bool {
+    key_held(raw, page_bytes, BOOT_KEY)
+}
+
+/// The same rule for any key (the recovery combo uses it).
+pub fn key_held(raw: u16, page_bytes: &[u8], key: usize) -> bool {
     CalPage::deserialize(page_bytes).map_or_else(
         |_| raw.abs_diff(2048) > FALLBACK_DELTA,
-        |p| p.keys[BOOT_KEY].distance(raw) >= HELD_DISTANCE,
+        |p| {
+            p.keys
+                .get(key)
+                .is_some_and(|k| k.distance(raw) >= HELD_DISTANCE)
+        },
     )
 }
