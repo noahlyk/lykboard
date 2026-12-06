@@ -17,7 +17,6 @@ extern crate alloc;
 
 mod flash;
 
-use core::cell::RefCell;
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Instant, Timer};
 use esp_backtrace as _;
@@ -27,10 +26,9 @@ use esp_hal::spi::Mode;
 use esp_hal::spi::slave::Spi;
 use esp_hal::timer::timg::TimerGroup;
 use flash::Source;
-use steno_brain_core::link::{BrainLink, In, Out};
+use steno_brain_core::session::{Identity, Session};
 use steno_brain_core::steno::{Brain, Solver};
-use steno_brain_core::update::Updater;
-use steno_protocol::link::{BrainState, FRAME_LEN};
+use steno_protocol::link::FRAME_LEN;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -110,9 +108,8 @@ async fn main(_spawner: Spawner) {
         let image = alloc::boxed::Box::leak(steno_engine::dict::Builder::new().finish(0).into_boxed_slice());
         steno_engine::dict::PackedDict::open(image, true).expect("an empty dictionary")
     });
-    let brain = RefCell::new(Brain::new(dict, solver));
-    let mut link = BrainLink::new();
-    let mut updater = Updater::new();
+    let mut brain = Brain::new(dict, solver);
+    let mut session = Session::new();
 
     // The link: SPI slave with DMA, full duplex, one FRAME_LEN frame each way per transfer
     let (rx_buffer, rx_descriptors, tx_buffer, tx_descriptors) = dma_buffers!(FRAME_LEN);
@@ -125,19 +122,32 @@ async fn main(_spawner: Spawner) {
         .with_cs(peripherals.GPIO10)
         .with_dma(peripherals.DMA_CH0);
     let mut irq_out = Output::new(peripherals.GPIO9, Level::High, OutputConfig::default());
+    // The F723's line: low from just before it clocks a frame until the frame is done
     let f723_irq = Input::new(peripherals.GPIO14, InputConfig::default().with_pull(Pull::Up));
-    let _ = &f723_irq;
 
-    let caps = steno_brain_core::caps(have_dict, have_solver);
+    let mut caps = steno_brain_core::caps(have_dict, have_solver);
+    if flash::FLASH_4BYTE_WRITES {
+        caps |= steno_protocol::link::caps::LEXICON_UPDATE;
+    }
+    let identity = Identity {
+        caps,
+        slot: store.running_slot(),
+        blob_id,
+        dict_version,
+        fw: VERSION,
+        have_dict,
+    };
     let mut frame = [0u8; FRAME_LEN];
     loop {
-        // Have the next frame ready before the F723 clocks, then raise the IRQ line if it carries something
-        link.next_frame(now_ms(), &mut frame);
+        // Have the next frame ready before the F723 clocks
+        session.link.next_frame(now_ms(), &mut frame);
         tx.as_mut_slice()[..FRAME_LEN].copy_from_slice(&frame);
-        if link.wants_irq() {
-            irq_out.set_low();
-        } else {
-            irq_out.set_high();
+        // The F723 is in the middle of a transfer (its line is low): arming now would catch the end of it. Let it
+        // finish (a transfer is about 150 us; do not wait for ever on a stuck line).
+        let mut waited = 0;
+        while f723_irq.is_low() && waited < 40 {
+            Timer::after(Duration::from_micros(25)).await;
+            waited += 1;
         }
         let transfer = match spi.transfer(FRAME_LEN, rx, FRAME_LEN, tx) {
             Ok(t) => t,
@@ -149,61 +159,31 @@ async fn main(_spawner: Spawner) {
                 continue;
             }
         };
-        // The master decides when: poll the DMA without blocking the executor
+        // Only now, with the slave armed, tell the F723 that a frame waits (an IRQ before this would have it clock
+        // into a slave that is not listening)
+        if session.link.wants_irq() {
+            irq_out.set_low();
+        } else {
+            irq_out.set_high();
+        }
+        // The master decides when: poll the DMA without blocking the executor, and use the time: the next piece of
+        // a commit's CRC pass, a silent F723 ending an update, the restart once a committed update's ack is out
         while !transfer.is_done() {
             Timer::after(Duration::from_micros(50)).await;
+            let now = now_ms();
+            session.service(&mut store, &identity, now);
+            if session.reboot_due(now) {
+                esp_hal::system::software_reset();
+            }
+            if session.link.wants_irq() {
+                irq_out.set_low();
+            }
         }
         let (s, (r, t)) = transfer.wait();
         (spi, rx, tx) = (s, r, t);
         irq_out.set_high();
         let mut incoming = [0u8; FRAME_LEN];
         incoming.copy_from_slice(&rx.as_slice()[..FRAME_LEN]);
-        let now = now_ms();
-        // A stroke held for keymux past its deadline types the brain's own reading
-        brain.borrow_mut().poll(&mut link, now);
-        match link.on_frame(now, &incoming) {
-            In::None => {}
-            In::Hello { .. } => {
-                brain.borrow_mut().reset();
-                link.send(Out::HelloReply { caps, slot: store.running_slot(), blob_id, dict_version, fw: VERSION.into() });
-                let state = if have_dict { BrainState::Ready } else { BrainState::NoDictionary };
-                link.send(Out::Status { state, slot: store.running_slot(), detail: 0, uptime_ms: now });
-            }
-            // A data partition being rewritten is not read: steno pauses until the update's reboot
-            In::Stroke { .. } if updater.busy() => {}
-            In::Stroke { seq, bits, .. } => brain.borrow_mut().stroke(&mut link, seq, bits, now),
-            In::ResetContext => brain.borrow_mut().reset(),
-            // What keymux agreed to: solver misses are offloaded while it reads them too
-            In::Host { caps } => brain.borrow_mut().set_host(&mut link, caps, now),
-            In::Options { spaces_after, start_attached, start_capitalized } => {
-                brain.borrow_mut().set_options(spaces_after, start_attached, start_capitalized);
-            }
-            In::PartBegin { seq, part, size, crc, version } => {
-                let code = updater.begin(&store, part, size, crc, version);
-                link.send(Out::Ack { of_seq: seq, code });
-            }
-            In::PartChunk { seq, part, offset, data } => {
-                let code = updater.chunk(&mut store, part, offset, data);
-                link.send(Out::Ack { of_seq: seq, code });
-            }
-            In::PartCommit { seq, part } => {
-                // A new dictionary or lexicon is opened at the next boot: the running engine keeps reading the old
-                // mapping until then (the partition was rewritten under it, so the brain restarts right away)
-                let code = updater.commit(&mut store, part);
-                link.send(Out::Ack { of_seq: seq, code });
-                if code == steno_protocol::link::ack::OK {
-                    Timer::after(Duration::from_millis(20)).await;
-                    esp_hal::system::software_reset();
-                }
-            }
-            In::PartAbort { seq, part } => {
-                let code = updater.abort(part);
-                link.send(Out::Ack { of_seq: seq, code });
-            }
-            In::OffloadAnswer { for_seq, text } => {
-                let text = core::str::from_utf8(text).unwrap_or("");
-                brain.borrow_mut().offload_answer(&mut link, for_seq, text, now);
-            }
-        }
+        session.on_frame(&mut brain, &mut store, &identity, now_ms(), &incoming);
     }
 }

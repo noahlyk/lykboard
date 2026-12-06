@@ -1,0 +1,203 @@
+//! What the brain does with each frame the F723 clocks in: the loop of `brain/src/main.rs` without the chip, so the
+//! host tests (and the board simulation in `steno-calib`) run the same code the brain does.
+//!
+//! The glue owns the hardware and the engine's data; each pass of its loop is
+//! `session.link.next_frame(..)` (the frame to arm), the transfer (with [`Session::service`] called while it
+//! waits), then [`Session::on_frame`] with what came in, and a restart when [`Session::reboot_due`].
+//!
+//! - **Strokes are never dropped while an update runs.** An image update does not touch what the engine reads: strokes
+//!   are answered as ever. A lexicon update pauses the solver (the dictionary still answers). A dictionary update
+//!   leaves nothing to translate with: the stroke is typed as its keys, like a brain without a dictionary.
+//! - **An update never outlives its use**: a failed chunk, an abort, a new hello and a F723 that went silent
+//!   ([`LINK_SILENT_MS`]) all end it.
+//! - **The commit's CRC pass is done in pieces** ([`VERIFY_BYTES`] per [`Session::service`]), so the link goes on
+//!   (heartbeats, the F723's resends acknowledged) while up to 37.7 MB are read back. Its ack comes when the pass
+//!   ends.
+//! - **The restart after a committed update waits** until that ack (and everything else queued) has been delivered,
+//!   or [`REBOOT_GRACE_MS`] has passed ([`Session::reboot_due`]).
+
+use crate::link::{BrainLink, In, Out};
+use crate::steno::Brain;
+use crate::update::{Flash, Updater, Verify};
+use steno_protocol::link::{BrainState, FRAME_LEN, Part, ack};
+
+/// The F723 not heard for this long: an update in progress is dropped (it sends a heartbeat every 100 ms).
+pub const LINK_SILENT_MS: u32 = 3_000;
+/// After a successful commit the brain restarts once everything queued is delivered, or after this long.
+pub const REBOOT_GRACE_MS: u32 = 1_000;
+/// Bytes of a commit's CRC pass read per [`Session::service`] call (about a millisecond of flash).
+pub const VERIFY_BYTES: u32 = 16 << 10;
+
+/// What the brain knows about itself, for its hello reply.
+#[derive(Clone, Copy, Debug)]
+pub struct Identity<'a> {
+    pub caps: u32,
+    pub slot: u8,
+    pub blob_id: u64,
+    pub dict_version: u32,
+    pub fw: &'a str,
+    /// A dictionary is loaded (else the state is `NoDictionary`)
+    pub have_dict: bool,
+}
+
+/// The brain's link and update state.
+#[derive(Default)]
+pub struct Session {
+    pub link: BrainLink,
+    pub updater: Updater,
+    /// The commit whose CRC pass is running: the frame to acknowledge when it ends
+    commit_seq: Option<u16>,
+    /// A commit went through: restart once its ack is out (since when)
+    reboot_since: Option<u32>,
+}
+
+impl Session {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A committed update waits for its ack to go out, then a restart.
+    pub const fn rebooting(&self) -> bool {
+        self.reboot_since.is_some()
+    }
+
+    /// Whether the brain restarts now: its last ack is delivered, or the grace time is over.
+    pub fn reboot_due(&self, now: u32) -> bool {
+        self.reboot_since
+            .is_some_and(|t| self.link.pending() == 0 || now.wrapping_sub(t) >= REBOOT_GRACE_MS)
+    }
+
+    const fn state(&self, id: &Identity<'_>) -> BrainState {
+        if self.updater.busy() {
+            BrainState::Updating
+        } else if id.have_dict {
+            BrainState::Ready
+        } else {
+            BrainState::NoDictionary
+        }
+    }
+
+    fn status(&mut self, id: &Identity<'_>, now: u32) {
+        let state = self.state(id);
+        self.link.send(Out::Status {
+            state,
+            slot: id.slot,
+            detail: 0,
+            uptime_ms: now,
+        });
+    }
+
+    /// Between transfers (the glue calls it while it waits for the F723 to clock): the next piece of a commit's CRC
+    /// pass, and a F723 gone silent ends an update.
+    pub fn service<F: Flash>(&mut self, flash: &mut F, id: &Identity<'_>, now: u32) {
+        if self.updater.busy() && now.wrapping_sub(self.link.last_heard_ms) >= LINK_SILENT_MS {
+            self.updater.reset();
+            self.commit_seq = None;
+            self.status(id, now);
+            return;
+        }
+        if !self.updater.verifying() {
+            return;
+        }
+        if let Verify::Done(code) = self.updater.verify_step(flash, VERIFY_BYTES) {
+            if let Some(seq) = self.commit_seq.take() {
+                self.link.send(Out::Ack { of_seq: seq, code });
+                // A new dictionary or lexicon is opened at the next boot (the partition was rewritten under the
+                // running engine) and an image is the next boot slot: restart, once the ack is out
+                if code == ack::OK {
+                    self.reboot_since = Some(now);
+                }
+            }
+            self.status(id, now);
+        }
+    }
+
+    /// A frame clocked in from the F723 at `now` ms.
+    pub fn on_frame<F: Flash>(
+        &mut self,
+        brain: &mut Brain<'_>,
+        flash: &mut F,
+        id: &Identity<'_>,
+        now: u32,
+        frame: &[u8; FRAME_LEN],
+    ) {
+        // A stroke held for keymux past its deadline types the brain's own reading
+        brain.poll(&mut self.link, now);
+        let busy = self.updater.busy();
+        match self.link.on_frame(now, frame) {
+            In::None => {}
+            In::Hello { .. } => {
+                // A new session: an update of the old one is over (its host is gone or starting again)
+                self.updater.reset();
+                self.commit_seq = None;
+                brain.reset();
+                self.link.send(Out::HelloReply {
+                    caps: id.caps,
+                    slot: id.slot,
+                    blob_id: id.blob_id,
+                    dict_version: id.dict_version,
+                    fw: id.fw.into(),
+                });
+                self.status(id, now);
+            }
+            In::Stroke { seq, bits, .. } => match self.updater.part() {
+                // The dictionary's partition is being rewritten: it is not read
+                Some(Part::Dict) => brain.stroke_unavailable(&mut self.link, seq, bits),
+                part => {
+                    brain.set_solver_paused(part == Some(Part::Lexicon));
+                    brain.stroke(&mut self.link, seq, bits, now);
+                }
+            },
+            In::ResetContext => brain.reset(),
+            // What keymux agreed to: solver misses are offloaded while it reads them too
+            In::Host { caps } => brain.set_host(&mut self.link, caps, now),
+            In::Options {
+                spaces_after,
+                start_attached,
+                start_capitalized,
+            } => brain.set_options(spaces_after, start_attached, start_capitalized),
+            In::PartBegin {
+                seq,
+                part,
+                size,
+                crc,
+                version,
+            } => {
+                self.commit_seq = None;
+                let code = self.updater.begin(flash, part, size, crc, version);
+                if code == ack::OK && part == Part::Dict {
+                    // Nothing held for keymux may be translated from the old dictionary any more
+                    brain.reset();
+                }
+                self.link.send(Out::Ack { of_seq: seq, code });
+            }
+            In::PartChunk {
+                seq,
+                part,
+                offset,
+                data,
+            } => {
+                let code = self.updater.chunk(flash, part, offset, data);
+                self.link.send(Out::Ack { of_seq: seq, code });
+            }
+            In::PartCommit { seq, part } => match self.updater.commit_begin(part) {
+                // Refused: the ack says so now
+                Some(code) => self.link.send(Out::Ack { of_seq: seq, code }),
+                // The CRC pass runs between transfers (`service`); its ack comes at the end
+                None => self.commit_seq = Some(seq),
+            },
+            In::PartAbort { seq, part } => {
+                let code = self.updater.abort(part);
+                self.commit_seq = None;
+                self.link.send(Out::Ack { of_seq: seq, code });
+            }
+            In::OffloadAnswer { for_seq, text } => {
+                let text = core::str::from_utf8(text).unwrap_or("");
+                brain.offload_answer(&mut self.link, for_seq, text, now);
+            }
+        }
+        if busy != self.updater.busy() {
+            self.status(id, now);
+        }
+    }
+}

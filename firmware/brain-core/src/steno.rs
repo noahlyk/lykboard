@@ -69,6 +69,8 @@ pub struct Solver<'a> {
     question: RefCell<Option<Question>>,
     /// An answer to give for one run instead of reading it (keymux's)
     preset: RefCell<Option<(Vec<u32>, String)>>,
+    /// The lexicon is being rewritten: it is not read
+    paused: core::cell::Cell<bool>,
 }
 
 impl<'a> Solver<'a> {
@@ -84,7 +86,13 @@ impl<'a> Solver<'a> {
             late: core::cell::Cell::new(0),
             question: RefCell::new(None),
             preset: RefCell::new(None),
+            paused: core::cell::Cell::new(false),
         }
+    }
+
+    /// Stop reading the lexicon (its partition is being rewritten) or go on.
+    pub fn set_paused(&self, on: bool) {
+        self.paused.set(on);
     }
 
     /// The run read since the last call, if any.
@@ -125,7 +133,8 @@ impl Reader for Solver<'_> {
             return Some(text.clone());
         }
         let lane = prev_stroke == Some(NUMBER);
-        let answer = self.model.as_ref().and_then(|model| {
+        let model = self.model.as_ref().filter(|_| !self.paused.get());
+        let answer = model.and_then(|model| {
             let run: alloc::vec::Vec<u32> = strokes
                 .iter()
                 .map(|&s| steno_solver::from_host(s))
@@ -209,6 +218,21 @@ impl<'a> Brain<'a> {
         {
             self.queue_ops(link, p.seq, p.ops);
             self.release_held(link, now_ms);
+        }
+    }
+
+    /// The lexicon is being rewritten: the solver is not asked until it is not.
+    pub fn set_solver_paused(&self, on: bool) {
+        self.translator.reader().set_paused(on);
+    }
+
+    /// A stroke while the dictionary's partition is being rewritten (it must not be read): typed as its keys, as a
+    /// brain without a dictionary does, so the steno keys are never silent.
+    pub fn stroke_unavailable(&mut self, link: &mut BrainLink, seq: u16, bits: u32) {
+        let mut raw = Layout::lyk().render_raw_stroke(bits);
+        if !raw.is_empty() {
+            raw.push(' ');
+            link.send_output(seq, 0, &raw);
         }
     }
 

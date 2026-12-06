@@ -55,6 +55,9 @@ pub mod caps {
     pub const PART_UPDATE: u32 = 1 << 3;
     /// The brain asks keymux (through the F723) to race the solver on a miss.
     pub const SOLVER_OFFLOAD: u32 = 1 << 4;
+    /// The lexicon partition (above 16 MB of flash) can be written over the link: set only when the brain's flash
+    /// driver uses 4-byte commands there. Without it `lexicon push` is refused before anything is sent.
+    pub const LEXICON_UPDATE: u32 = 1 << 5;
 }
 
 /// The partitions a [`Message::PartBegin`] can write.
@@ -145,6 +148,9 @@ pub mod ack {
     pub const TOO_BIG: u8 = 5;
     /// The committed image or partition did not pass its own checks (magic, version).
     pub const REJECTED: u8 = 6;
+    /// This brain firmware cannot write that partition (the lexicon lies above 16 MB, which needs 4-byte flash
+    /// commands: [`super::caps::LEXICON_UPDATE`]).
+    pub const UNSUPPORTED: u8 = 7;
 }
 
 /// One message, borrowing its text and data from the frame it was decoded from.

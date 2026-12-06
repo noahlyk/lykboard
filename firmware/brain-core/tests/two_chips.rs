@@ -343,9 +343,18 @@ fn an_update_is_written_checked_and_only_then_made_live() {
         at += piece.len() as u32;
     }
     assert_eq!(flash.erased, [0, 4096, 8192]);
-    assert_eq!(u.chunk(&mut flash, Part::Dict, 5, &[1]), ack::OUT_OF_ORDER);
     assert_eq!(u.commit(&mut flash, Part::Dict), ack::OK);
     assert_eq!(flash.live, Some(3));
+    assert!(!u.busy(), "a committed job is over");
+    // A failed step ends the job (the F723 gives up on it): the brain is not left updating
+    assert_eq!(
+        u.begin(&flash, Part::Dict, image.len() as u32, crc, 3),
+        ack::OK
+    );
+    assert!(u.busy());
+    assert_eq!(u.chunk(&mut flash, Part::Dict, 5, &[1]), ack::OUT_OF_ORDER);
+    assert!(!u.busy());
+    assert_eq!(u.commit(&mut flash, Part::Dict), ack::OUT_OF_ORDER);
     // A bad CRC is never made live
     let mut flash = Mem {
         data: vec![0; 16384],
