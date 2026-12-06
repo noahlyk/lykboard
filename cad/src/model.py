@@ -124,8 +124,13 @@ PART_HEIGHT = {
     "SOT-23-6": 1.45, "SOT-23": 1.2, "C_0805_2012Metric": 1.45, "R_0805_2012Metric": 0.7,
     "L_0805_2012Metric": 1.25, "C_0603_1608Metric": 0.95, "R_0603_1608Metric": 0.6,
     "Fuse_1206_3216Metric_Pad1.42x1.75mm_HandSolder": 1.1, "D_SOD-123F": 1.1,
-    "Crystal_SMD_3225-4Pin_3.2x2.5mm_ExtPads": 0.9,
+    "Crystal_SMD_3225-4Pin_3.2x2.5mm_ExtPads": 1.0,    # Y1 25 MHz and Y400 40 MHz (YXC X322540MPB4SI): 3225 bodies 0.8-1.0, take 1.0
+    # rev B brain (underside): datasheet maxima
+    "QFN-56-1EP_7x7mm_P0.4mm_EP4x4mm_HandSolder_Vias": 0.9,   # U400 ESP32-S3R8, QFN-56 7 x 7 x 0.90 max (datasheet v2.2 package outline)
+    "WSON-8-1EP_8x6mm_P1.27mm_EP3.4x4.3mm": 0.8,       # U401 W25Q512JV WSON-8 8 x 6, 0.80 max; KiCad has no 3D model for it: box stand-in
+    "C_0402_1005Metric": 0.6,                          # 0402 MLCC 0.50 +-0.05, up to 0.6 for 1-10 uF
     "TestPoint_Pad_D1.0mm": 0.1, "TestPoint_OnTrace": 0.1, "PadPair_P2.54mm": 0.1,
+    "PadRow_1x10_P1.20mm": 0.1,                        # J400 brain link pads, not fitted (pads only)
 }
 DNP_NOTE = "J2 (1x5 1.27 mm SWD header) is DNP: pads only; a fitted header would need about 4 mm under the PCB"
 REAL_SEAT = 0.08                  # KiCad exports the underside parts 0.08 mm below its board face (copper + mask); seat them on the face

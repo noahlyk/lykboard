@@ -5,7 +5,7 @@
 
 Writes the report to cad/out/check-report.txt as well.
 """
-import itertools, json, math, os, sys, time
+import itertools, json, math, os, re, sys, time
 
 SRC = os.path.dirname(os.path.abspath(__file__))
 HERE = os.path.dirname(SRC)                      # cad/ (params.json, step/, stl/, renders/, out/)
@@ -412,6 +412,10 @@ def main():
            "" if m.pocket_z is None else " (the USB-C %.2f is excluded: it stands in the floor pocket, checked below)" % m.tallest[1],
            ", ".join("%s %.2f" % (n, h) for n, h in sorted(((n, h) for n, h in m.bottom_heights.items()
                                                             if m.pocket_z is None or n != m.tallest[0].split()[-1]), key=lambda x: -x[1])[1:4])))
+    unk = sorted(m.unknown_heights)
+    rec("FAIL" if unk else "PASS", "bottom part heights known",
+        ("no PART_HEIGHT for %s (modelled 2.0 mm; add the datasheet maximum to model.PART_HEIGHT)" % ", ".join(unk)) if unk else
+        "every fitted underside footprint has a datasheet height in PART_HEIGHT (%d footprints)" % len(m.bottom_heights))
     bo = M.SW_CAP_SEAT - M.SW_TRAVEL
     rec("PASS" if bo > 0 else "FAIL", "cap clears housing at bottom-out",
         "%.2f mm (cap seat %.2f - travel %.2f; cap seat scaled off the Gateron drawing, F5 cap UNVERIFIED)" % (bo, M.SW_CAP_SEAT, M.SW_TRAVEL))
@@ -599,6 +603,21 @@ def main():
         "tallest %s %.2f mm; lowest part Z %.2f, floor top %.2f: %.2f mm air (>= %.1f); nearest any case surface %.2f mm; "
         "PCB to case %.2f mm, overlap %.3f mm3; %s" % (m.tallest_open[0], m.tallest_open[1], lowest, L["floor_top"], dfloor,
                                                     M.BOTTOM_CLEARANCE_MIN, dcase, dpcbcase, ipcb, M.DNP_NOTE))
+
+    # rev B brain on the underside (refs 400-499 and its test pads): clearance of each part to the floor top and to any case surface / post
+    brain = [(r, s) for n, g, s, c, r, p in inst if g == "part" and (re.fullmatch(r"[A-Z]+4\d\d", r) or r in ("TP17", "TP18"))]
+    if brain:
+        posts = [s for n, g, s, c, r, p in inst if g in ("standoff", "screw_bottom")]
+        brows = []
+        for r, s in brain:
+            bb = s.bounding_box()
+            brows.append((bb.min.Z - L["floor_top"], min([s.distance_to(m.case)] + [s.distance_to(q) for q in posts]), r, bb.max.Z - bb.min.Z))
+        worst = min(brows)
+        big = sorted((x for x in brows if x[3] > 0.7), key=lambda x: x[2])
+        rec("PASS" if worst[0] >= M.BOTTOM_CLEARANCE_MIN - 1e-6 and min(x[1] for x in brows) > 0 else "FAIL", "rev B brain parts clear the case",
+            "%d parts; least air to the floor top %.2f mm (%s, %.2f tall); nearest case surface or post %.2f mm (%s); %s"
+            % (len(brows), worst[0], worst[2], worst[3], min(x[1] for x in brows), min(brows, key=lambda x: x[1])[2],
+               ", ".join("%s %.2f tall %.2f air" % (r, h, a) for a, d, r, h in big)))
 
     # ---------- 9. screws ----------
     th = M.STANDOFF_LOW_H
