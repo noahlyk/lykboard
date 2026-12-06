@@ -2,8 +2,10 @@
 //!
 //! The brain is the SPI slave: it must have its next frame ready before the F723 clocks. [`BrainLink::next_frame`]
 //! fills it, [`BrainLink::on_frame`] reads what came in. Frames that need an ack (everything but `Idle` and
-//! `Heartbeat`) go one at a time and are sent again until the F723's `ack` covers them; frames from the F723 whose
-//! `seq` was already acknowledged are dropped, so a stroke is never read twice. [`BrainLink::wants_irq`] is the
+//! `Heartbeat`) go one at a time and are sent again until the F723's `ack` is their `seq`; frames from the F723 whose
+//! `seq` was already acknowledged are dropped, so a stroke is never read twice. Heartbeats carry the last `seq`
+//! used and use none up (the F723's side does the same), so the numbers of the frames that need an ack run one by
+//! one. [`BrainLink::wants_irq`] is the
 //! IRQ line to the F723: high while something waits to go out.
 
 use alloc::collections::VecDeque;
@@ -113,11 +115,6 @@ pub struct BrainLink {
     queue: VecDeque<Out>,
     pub errors: u32,
     pub last_heard_ms: u32,
-}
-
-/// Is `a` at or after `b` in wrapping sequence order?
-const fn covers(a: u16, b: u16) -> bool {
-    a.wrapping_sub(b) < 0x8000
 }
 
 impl BrainLink {
@@ -286,9 +283,9 @@ impl BrainLink {
             }
         };
         self.last_heard_ms = now_ms;
+        // Acknowledged by exactly its own `seq` (frames go one at a time; a stale ack must not match a later frame)
         if let Some((seq, _)) = &self.unacked
-            && header.ack != 0
-            && covers(header.ack, *seq)
+            && header.ack == *seq
         {
             self.unacked = None;
         }

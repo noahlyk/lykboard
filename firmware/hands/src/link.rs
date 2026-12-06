@@ -13,8 +13,11 @@
 //!   is due (the brain's IRQ line asks for one too).
 //! - `ack` (both ways) is the `seq` of the last frame *that needs one* received intact: everything but `Idle` and
 //!   `Heartbeat`. Each side sends such frames one at a time and sends the same frame (same `seq`) again until the
-//!   other's `ack` covers it, and drops a frame whose `seq` it already acknowledged, so a stroke or a piece of text
-//!   is never lost to a bad CRC and never taken twice.
+//!   other's `ack` is exactly its `seq`, and drops a frame whose `seq` it already acknowledged, so a stroke or a
+//!   piece of text is never lost to a bad CRC and never taken twice. Only those frames use up sequence numbers
+//!   (`Idle` and `Heartbeat` carry the last one used and are never looked at): the numbers advance one by one, so
+//!   an old ack can never equal a new frame's `seq` and a new frame never carries the last one's number, however
+//!   long the link sat idle.
 //!
 //! Times are the caller's milliseconds (wrapping `u32`).
 
@@ -32,11 +35,6 @@ pub const TRIES: u8 = 4;
 pub const STROKES: usize = 16;
 /// Hello again after this long without a reply.
 pub const HELLO_MS: u32 = 200;
-
-/// Is `a` at or after `b` in wrapping sequence order?
-const fn seq_covers(a: u16, b: u16) -> bool {
-    a.wrapping_sub(b) < 0x8000
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Stroke {
@@ -347,7 +345,7 @@ impl HandsLink {
         {
             self.lose();
         }
-        let mut seq;
+        let seq;
         let mut what = None;
         if !self.up {
             seq = self.seq.next();
@@ -367,10 +365,10 @@ impl HandsLink {
                     what = Some(f.what);
                 }
             } else {
-                seq = self.seq.next();
+                // A heartbeat: the last number used, none of its own
+                seq = self.seq.last();
             }
         } else {
-            seq = 0;
             let next = self.take_extra().map(Carried::Extra).or_else(|| {
                 (self.queue_len > 0).then(|| {
                     let s = self.queue[self.queue_head];
@@ -388,9 +386,8 @@ impl HandsLink {
                     tries: 1,
                 });
                 what = Some(w);
-            }
-            if seq == 0 {
-                seq = self.seq.next();
+            } else {
+                seq = self.seq.last();
             }
         }
         let header = Header {
@@ -448,9 +445,10 @@ impl HandsLink {
             }
             self.heard_seq = Some(header.seq);
         }
+        // Exactly its own number: frames go one at a time, so nothing else can be acknowledged, and a stale ack
+        // must never match a frame sent much later
         if let Some(f) = self.in_flight
-            && header.ack != 0
-            && seq_covers(header.ack, f.seq)
+            && header.ack == f.seq
         {
             self.in_flight = None;
         }
