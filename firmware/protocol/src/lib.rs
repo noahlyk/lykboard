@@ -1,0 +1,21 @@
+//! Messages of the two-chip steno-board (ARCHITECTURE.md 5 and 6.4).
+//!
+//! - [`link`]: the SPI frames between the STM32F723 ("hands") and the ESP32-S3 ("brain"): strokes in, text and
+//!   backspaces out, status, heartbeat, versions and capabilities, A/B image and partition updates.
+//! - [`tagteam`]: the vendor HID reports between the board and keymux: handshake, heartbeat, `CMD` ids, profile
+//!   events, Unicode requests, solver offload, brain updates and ROM-loader recovery.
+//!
+//! `no_std`, no allocation, no dependencies: both chips and the host tools build it.
+
+#![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::missing_errors_doc,
+    clippy::must_use_candidate,
+    clippy::doc_markdown
+)]
+
+pub mod crc;
+pub mod link;
+pub mod tagteam;
