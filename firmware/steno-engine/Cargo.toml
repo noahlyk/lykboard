@@ -21,3 +21,13 @@ serde_json = { version = "1.0.140", optional = true, features = ["preserve_order
 
 [dev-dependencies]
 serde_json = { version = "1.0.140", features = ["preserve_order"] }
+
+# The reference tests read JSON dictionaries (feature `std`); `cargo test` in the workspace turns it on through
+# steno-brain-tools.
+[[test]]
+name = "plover_golden"
+required-features = ["std"]
+
+[[test]]
+name = "keymux_translate"
+required-features = ["std"]

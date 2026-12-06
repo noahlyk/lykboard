@@ -1,0 +1,26 @@
+[package]
+name = "steno-solver"
+description = "lyk's solver (lyk-steno-theory) as no_std + alloc: reads a run of strokes the dictionaries missed as the word it most likely meant, from a flat lexicon image read in place, with a hard deadline"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "steno_solver"
+
+[features]
+default = []
+# The LYKS -> flat packer (host tools, tests).
+std = []
+
+[dependencies]
+libm = "0.2.16"
+bytemuck = { version = "1.25.0", default-features = false }
+
+[dev-dependencies]
+libm = "0.2.16"
+
+[[test]]
+name = "equivalence"
+required-features = ["std"]

@@ -119,7 +119,7 @@ fn run(t: &mut T, strokes: &[&str]) -> String {
     t.text().to_string()
 }
 
-fn history_len(t: &T) -> usize {
+const fn history_len(t: &T) -> usize {
     t.history().state.translations.len()
 }
 

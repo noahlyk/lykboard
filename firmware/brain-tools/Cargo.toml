@@ -1,0 +1,16 @@
+[package]
+name = "steno-brain-tools"
+description = "Host tools for the steno-board's brain: pack dictionaries and the solver lexicon into the images the brain reads in place, and benchmark the solver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+# `solver-bench --compare`: lyk's own decoder side by side. Build with
+# LYK_SOLVER_CORE=/path/to/lyk-steno-theory/src/rules/solve/core.rs.
+reference = []
+
+[dependencies]
+steno-engine = { path = "../steno-engine", features = ["std"] }
+steno-solver = { path = "../steno-solver", features = ["std"] }

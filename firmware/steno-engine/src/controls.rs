@@ -6,10 +6,9 @@ use crate::action::Action;
 use crate::formatter::{Context, atom_regex, get_meta, unescape_atom};
 use crate::meta::parse_meta;
 use alloc::format;
-use alloc::string::ToString;
 
 pub mod engine_control {
-    use super::{Action, Context, ToString};
+    use super::{Action, Context};
 
     pub const COMMAND: &str = "engine_control";
     pub const NAME: &str = "engine";
@@ -26,7 +25,7 @@ pub mod engine_control {
         let verb = param.trim().to_ascii_lowercase();
         let command = match verb.as_str() {
             "unload" => alloc::format!("{COMMAND}:{NAME}:unload"),
-            "suspend" | "toggle" => verb.to_string(),
+            "suspend" | "toggle" => verb,
             _ => return ctx.new_action(),
         };
         let mut action = ctx.copy_last_action();

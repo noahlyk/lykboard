@@ -470,7 +470,7 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
         }
     }
 
-    fn begin_stroke(&mut self) {
+    const fn begin_stroke(&mut self) {
         self.unmatched = false;
         self.transparent = false;
         self.ran_macro = false;

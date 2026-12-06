@@ -29,7 +29,7 @@ pub const FORMAT_VERSION: u32 = 1;
 pub const HEADER_LEN: usize = 18 * 4;
 
 /// Translations that hide an outline from the dictionaries after the one that has them.
-pub fn is_deleted(translation: &str) -> bool {
+pub const fn is_deleted(translation: &str) -> bool {
     translation.eq_ignore_ascii_case("{:deleted}") || translation.eq_ignore_ascii_case("{PLOVER:DELETED}")
 }
 
@@ -66,7 +66,7 @@ struct Table<'a> {
     records: &'a [u8],
 }
 
-fn u32_at(b: &[u8], i: usize) -> u32 {
+const fn u32_at(b: &[u8], i: usize) -> u32 {
     u32::from_le_bytes([b[4 * i], b[4 * i + 1], b[4 * i + 2], b[4 * i + 3]])
 }
 
@@ -194,7 +194,7 @@ impl<'a> PackedDict<'a> {
     pub fn iter(&self) -> impl Iterator<Item = (Vec<u32>, &'a str)> + '_ {
         (0..self.entries.count).filter_map(move |i| {
             let (strokes, text) = self.entry(u32_at(self.entries.records, i))?;
-            Some((strokes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect(), text))
+            Some((strokes.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect(), text))
         })
     }
 
@@ -205,7 +205,7 @@ impl<'a> PackedDict<'a> {
         }
         let same = |packed: &[u8]| {
             packed.len() == 4 * strokes.len()
-                && packed.chunks_exact(4).zip(strokes).all(|(c, &s)| u32::from_le_bytes([c[0], c[1], c[2], c[3]]) == s)
+                && packed.as_chunks::<4>().0.iter().zip(strokes).all(|(c, &s)| u32::from_le_bytes(*c) == s)
         };
         self.entries.candidates(outline_hash(strokes)).find_map(|at| {
             let (packed, text) = self.entry(at)?;
@@ -384,9 +384,12 @@ pub mod json {
     use alloc::string::{String, ToString};
     use alloc::vec::Vec;
 
+    /// Outlines and their translations.
+    pub type Entries = Vec<(Vec<u32>, String)>;
+
     /// The entries of a Plover JSON dictionary (outline -> translation), the outlines parsed with `layout`. Entries
     /// whose outline does not parse are counted in the second value.
-    pub fn read(text: &str, layout: &Layout) -> Result<(Vec<(Vec<u32>, String)>, usize), serde_json::Error> {
+    pub fn read(text: &str, layout: &Layout) -> Result<(Entries, usize), serde_json::Error> {
         let map: serde_json::Map<String, serde_json::Value> = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
         let mut out = Vec::with_capacity(map.len());
         let mut invalid = 0;

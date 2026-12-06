@@ -5,8 +5,8 @@
 # built through the aliases in .cargo/config.toml (`cargo fw-build`, `cargo fw-clippy`, `cargo fw-flash`).
 [workspace]
 resolver = "3"
-members = ["keyengine", "common", "calib", "bench", "board", "app", "bootloader", "protocol", "steno-engine"]
-default-members = ["keyengine", "common", "calib", "bench", "protocol", "steno-engine"]
+members = ["keyengine", "common", "calib", "bench", "board", "app", "bootloader", "protocol", "steno-engine", "steno-solver", "brain-tools"]
+default-members = ["keyengine", "common", "calib", "bench", "protocol", "steno-engine", "steno-solver", "brain-tools"]
 
 [workspace.package]
 version = "0.1.0"
