@@ -2,6 +2,10 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits and from re-running the checks on 2026-11-29; current status and open items are in `STATUS.md`. Nothing has been ordered or built. The commits after `78e64fe` (2026-11-28) are local only; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-12-06 (branch `rename-lykboard`)
+
+- The project is now **lykboard** (was steno-board). Crates `steno-board/app/bootloader/calib/bench` became `lykboard-board/app/bootloader/calib/bench` (binaries too), the USB strings are `lykboard` / `lykboard DFU` (VID/PID unchanged), the udev rule is `50-lykboard.rules`, the CAD files are `cad/lykboard.sc` and `cad/step/lykboard-assembly.step`, the silk label reads `lykboard rev 2 g<hash>` (text only, copper untouched). Entries below keep the old names as they were written.
+
 ## 2026-12-05 (branch `revb-cad`)
 
 - CAD rerun on rev B: `make cad` ALL CHECKS PASSED (0 FAIL, 2 WARN, the same two open questions as before). The 23 brain parts hang 0.60-1.80 mm under the PCB (U402 SOT-223 1.80 is the tallest, 1.20 mm of air to the floor; QFN-56 0.90, WSON-8 0.80, 0402 0.60, crystals now 1.0), so the case needed no change. Heights added to `PART_HEIGHT`; a footprint without one now FAILs (before, it was silently 2.0 mm); new check `rev B brain parts clear the case`. KiCad has no 3D model for the WSON-8 8 x 6: it stays a box.

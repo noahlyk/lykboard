@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="279.4mm" height="215.9mm" viewBox="0 0 279.4 215.9">
 <rect width="100%" height="100%" fill="white"/>
 <g font-family="DejaVu Sans, Arial, sans-serif" text-anchor="middle" fill="#111">
-<text x="139.7" y="10" font-size="5" font-weight="bold">Steno board layout, actual size</text>
+<text x="139.7" y="10" font-size="5" font-weight="bold">lykboard layout, actual size</text>
 <text x="139.7" y="15.5" font-size="3.1" fill="#444">Print at 100% (Actual size, not Fit to page). Check the 100 mm bar below with a ruler. Pitch 19.29 mm, keycaps drawn 18.29 mm, gap 1 mm.</text>
 <g transform="translate(23.960 35.645) rotate(0)"><rect x="-9.145" y="-9.145" width="18.29" height="18.29" rx="1.2" fill="none" stroke="#111" stroke-width="0.25"/><path d="M-1 0H1M0 -1V1" stroke="#999" stroke-width="0.15"/><text y="0.91" font-size="2.6" fill="#333">Caps</text></g>
 <g transform="translate(43.250 35.645) rotate(0)"><rect x="-9.145" y="-9.145" width="18.29" height="18.29" rx="1.2" fill="none" stroke="#111" stroke-width="0.25"/><path d="M-1 0H1M0 -1V1" stroke="#999" stroke-width="0.15"/><text y="1.26" font-size="3.6" fill="#333">F1</text></g>

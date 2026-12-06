@@ -22,7 +22,7 @@ def a(s): o.append(s)
 a(f'<svg xmlns="http://www.w3.org/2000/svg" width="{PAGE_W}mm" height="{PAGE_H}mm" viewBox="0 0 {PAGE_W} {PAGE_H}">')
 a('<rect width="100%" height="100%" fill="white"/>')
 a(f'<g font-family="DejaVu Sans, Arial, sans-serif" text-anchor="middle" fill="#111">')
-a(f'<text x="{PAGE_W/2}" y="10" font-size="5" font-weight="bold">Steno board layout, actual size</text>')
+a(f'<text x="{PAGE_W/2}" y="10" font-size="5" font-weight="bold">lykboard layout, actual size</text>')
 a(f'<text x="{PAGE_W/2}" y="15.5" font-size="3.1" fill="#444">Print at 100% (Actual size, not Fit to page). Check the 100 mm bar below with a ruler. Pitch {PITCH:g} mm, keycaps drawn {CAP:g} mm, gap {PITCH-CAP:g} mm.</text>')
 
 def key_group(k):

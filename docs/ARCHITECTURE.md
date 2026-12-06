@@ -11,7 +11,7 @@ the map.
 | **STM32F723 ("hands")** | Hall scan, calibration, rapid trigger, drift; layers, binds, mod-tap, SOCD, profiles, mouse keys, analog WASD; all USB (HS, 8 kHz); steno chord capture and typing the text the brain returns | exists (steno capture, link and typing: host-tested only, `hands`, `app` feature `brain`) |
 | **ESP32-S3R8 ("brain")** | Steno engine only: dictionaries, orthography, capitalisation, undo, the lyk solver. Talks only to the F723 (SPI), never USB | engine, solver and link logic exist, host-tested only; chip glue written, not compiled (`firmware/brain`); hardware rev B routed (`pcb/brain-pins.md`) |
 | **keymux on the PC** | Only what needs the OS: `CMD()` keys, window / game detection → profile switch, overlay, tape file, Unicode typing, optional solver help | exists as a daemon; board protocol planned |
-| **Host tools** | `steno-calib` (calibration, profiles, SOCD, WASD, stream), `steno-bench` (measurements) | exist |
+| **Host tools** | `lykboard-calib` (calibration, profiles, SOCD, WASD, stream), `lykboard-bench` (measurements) | exist |
 
 Rule (owner): **the board is as capable as keymux, except what needs the OS**; OS-bound jobs are HID messages keymux
 serves when present. The board never needs keymux to be usable.
@@ -67,7 +67,7 @@ mux select (BSRR) → 1 µs settle → ADC1/2/3 scan + DMA → frontend: filter,
 | Depth binds (down / up / held, multi-point, mute) | `extras.rs` | exists |
 | Rest-drift tracking (about 5 s slow, 0.15 s fast, limited to span/8) | `frontend.rs` | exists |
 | Depth stream (all 76 depths per frame, up to 8 kHz; activity filter with deadband, 100 ms heartbeat, us timestamps) | `stream.rs` | exists (filter host-tested only) |
-| Measurement mode, `steno-bench` | `firmware/docs/benchmarking.md` | exists |
+| Measurement mode, `lykboard-bench` | `firmware/docs/benchmarking.md` | exists |
 | Boot key (R1C1 at power-up → DFU) | `bootloader` | exists |
 
 ### 3.3 USB interfaces
@@ -105,7 +105,7 @@ Items 1-10 exist and are host-tested only (branch `fw-roadmap`, 2026-12-05); not
 | 7 | Per-key modes `normal`, `stream`, `raw`; raw falls back to normal on heartbeat loss | exists (switches with all keys up) |
 | 8 | `CMD` keys send a command id only | exists: event 0x71 |
 | 9 | Recovery combo at plug-in | exists: R2C1 + R2C13 (R1C1 stays the DFU key) |
-| 10 | Editor | `steno-calib keymap / layer / modtap / mode / taps / heartbeat`; WebHID page not done |
+| 10 | Editor | `lykboard-calib keymap / layer / modtap / mode / taps / heartbeat`; WebHID page not done |
 
 ## 5. Two-chip steno (rev B; firmware host-tested only)
 
@@ -114,7 +114,7 @@ page window), `steno-engine` (keymux's translator, formatter, orthography, metas
 `steno-solver` (lyk's solver, flat lexicon read in place or through the window, deadline), `brain-core` (brain link,
 engine + solver on strokes, offload race, updates, partitions), `hands` (F723 chord capture, link state, typing,
 the tag-team handler), `brain-tools` (packers, `solver-bench`), `brain` (ESP32-S3 glue, not compiled),
-`board::brain_link` (F723 SPI3 / IRQ / EN / UART), `steno-calib brain` (host). Gates: keymux's 4,437
+`board::brain_link` (F723 SPI3 / IRQ / EN / UART), `lykboard-calib brain` (host). Gates: keymux's 4,437
 Plover-parity cases and 57 translator tests on the port (the dictionary read whole and through a two-page window);
 lyk's answers identical on 5,034 sampled misses (0 diffs at beam 512, and the windowed model identical to the
 whole one at every beam and window size). Build and flash: `firmware/brain/README.md`.
@@ -152,12 +152,12 @@ there on the next stroke (`steno-solver`). Offload exists: with keymux there, a 
 
 - One bundle: F723 image + brain image + versions. The F723 has no room for the brain image (512 KB flash), so the
   **brain keeps A/B images in its own 64 MB flash** (`brain/partitions-64mb.csv`); updates stream from the host
-  through the F723 (vendor HID 0x83 → SPI): `steno-calib brain flash IMAGE`. Exists, host-tested only.
+  through the F723 (vendor HID 0x83 → SPI): `lykboard-calib brain flash IMAGE`. Exists, host-tested only.
 - Recovery: F723 drives `EN`/`GPIO0` into the ESP32 ROM loader and streams an image from the host over UART (0x85,
-  Espressif's serial protocol): `steno-calib brain recover IMAGE`. The ROM loader is mask ROM: the brain cannot be
+  Espressif's serial protocol): `lykboard-calib brain recover IMAGE`. The ROM loader is mask ROM: the brain cannot be
   bricked. It reaches the first 16 MB, where everything but the lexicon lies. Exists, host-tested only (a simulated
   ROM loader).
-- Dictionaries and lexicon are their own partitions, updated by `lyk deploy` → HID → F723 → brain (`steno-calib
+- Dictionaries and lexicon are their own partitions, updated by `lyk deploy` → HID → F723 → brain (`lykboard-calib
   dict push`, `lexicon push`; keymux's side not written).
 
 ### 5.5 Open checks, in order

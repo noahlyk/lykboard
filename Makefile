@@ -1,4 +1,4 @@
-# steno-board: reproduce and check the whole design.  See docs/SETUP.md for the tools.
+# lykboard: reproduce and check the whole design.  See docs/SETUP.md for the tools.
 PCB := pcb/kicad
 .PHONY: help layout pcb check fab plate print outline clean cad fabpack test test-all models3d showcase
 

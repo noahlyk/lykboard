@@ -1,4 +1,4 @@
-# steno-board
+# lykboard
 
 76-key Hall-effect ortholinear keyboard for steno and gaming. Rust firmware, USB High-Speed (8 kHz target). Layout,
 PCB, firmware and case are all generated and checked from this repo. **Nothing has been ordered, built or run on
@@ -38,7 +38,7 @@ cd firmware && cargo test && cargo fw-build && cargo fw-flash
    22 nF, 100 nF each). Switches last, from the top, with the plate fitted.
 4. First flash: cut USB cable on TP1 (VBUS) / TP4 (GND) / TP13 (FS+) / TP14 (FS-) with PP1 bridged, `dfu-util`
    (`firmware/README.md`; SWD on J2 also works), then `cargo fw-flash` over the USB-C.
-5. `steno-calib info`, `calibrate`, `status` (clipping margin near 0 = the sensor saturates).
+5. `lykboard-calib info`, `calibrate`, `status` (clipping margin near 0 = the sensor saturates).
 6. Case: print the two halves (`cad/stl/`), glue the lap joint, posts and screws per `cad/ASSEMBLY.md`, plate on
    0.15 mm film tape, 1.0 mm feet.
 

@@ -16,7 +16,7 @@ Everything here runs on Linux (Arch). Nothing needs a cloud service.
 | `python-numpy` | field solver (`pcb/tools/diffpair.py`) and its tests | `pacman -S python-numpy` |
 | `arm-none-eabi-objcopy` (or `llvm-objcopy`) | `cargo fw-flash` and the first-flash commands | `tools/flash.sh` picks the first one it finds |
 | `stm32flash`, `tshark` + `usbmon` | optional: ROM UART recovery; polling measurement (`firmware/docs/benchmarking.md`) | not installed here |
-| udev rule `firmware/tools/50-steno-board.rules` | non-root access to the calibration tool and DFU | install by hand (root) |
+| udev rule `firmware/tools/50-lykboard.rules` | non-root access to the calibration tool and DFU | install by hand (root) |
 
 ## Common commands
 

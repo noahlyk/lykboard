@@ -1,4 +1,4 @@
-"""Shared helpers for the steno-board test suite: repo paths, lazy pcbnew, cached file loads.
+"""Shared helpers for the lykboard test suite: repo paths, lazy pcbnew, cached file loads.
 
 Standard library only (unittest).  pcbnew (KiCad 10 python), numpy (diffpair) and the CAD venv are
 optional: tests that need them skip with a message instead of failing.
