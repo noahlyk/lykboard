@@ -1,0 +1,23 @@
+[package]
+name = "steno-engine"
+description = "The steno engine of keymux (Plover's translator, formatter, orthography, undo, meta commands) as a no_std + alloc crate, with a packed zero-copy dictionary"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "steno_engine"
+
+[features]
+default = []
+# The JSON reader and the packer (host tools, tests): std and serde_json.
+std = ["dep:serde_json"]
+
+[dependencies]
+regex-automata = { version = "0.4.14", default-features = false, features = ["alloc", "syntax", "meta", "nfa-pikevm", "nfa-backtrack", "hybrid", "dfa-onepass", "unicode", "perf-literal-substring"] }
+once_cell = { version = "1.21.3", default-features = false, features = ["race", "alloc"] }
+serde_json = { version = "1.0.140", optional = true, features = ["preserve_order"] }
+
+[dev-dependencies]
+serde_json = { version = "1.0.140", features = ["preserve_order"] }
