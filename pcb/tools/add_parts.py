@@ -6,8 +6,8 @@ and give existing pads the nets the generator now assigns (rev B: the ESP32-S3 b
 
 Why: Freerouting is not deterministic and the committed board carries post-route work (trespass hops, width pass, J1
 move), so a change that only adds parts in free board area is applied to the routed board instead of re-routing it
-(pcb/README.md 3).  Every rev A part must sit where the generator puts it (J1 is the one documented exception: moved 0.75 mm
-on the board in 07b4c24, not in generate.py); a part that moved is an error.  The new nets are then routed with the Rust
+(pcb/README.md 3).  Every rev A part must sit where the generator puts it (J1's 0.75 mm move of 07b4c24 is in generate.py
+since rev B's decoupling rework); a part that moved is an error.  The new nets are then routed with the Rust
 router (router/route.sh --nets ...).  Prints the new nets, comma separated, on its last line.
 """
 import argparse
@@ -21,7 +21,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--routed", required=True)
 ap.add_argument("--gen", required=True)
 ap.add_argument("--out", required=True)
-ap.add_argument("--moved-ok", default="J1", help="refs allowed to differ in position (comma separated)")
+ap.add_argument("--moved-ok", default="", help="refs allowed to differ in position (comma separated)")
 a = ap.parse_args()
 
 R = pcbnew.LoadBoard(a.routed)
@@ -30,7 +30,7 @@ fr = {f.GetReference(): f for f in R.GetFootprints()}
 fg = {f.GetReference(): f for f in G.GetFootprints()}
 gone = sorted(set(fr) - set(fg))
 assert not gone, "parts on the routed board that the generator no longer makes: %s" % gone
-ok_moved = set(a.moved_ok.split(","))
+ok_moved = set(filter(None, a.moved_ok.split(",")))
 for ref in sorted(set(fr) & set(fg)):
     p, q = fr[ref].GetPosition(), fg[ref].GetPosition()
     if ref not in ok_moved and (abs(p.x - q.x) > 1000 or abs(p.y - q.y) > 1000 or

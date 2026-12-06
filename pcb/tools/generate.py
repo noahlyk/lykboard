@@ -464,7 +464,10 @@ FLASH_PINS = {"1": ("/CS", "QSPI_CS"), "2": ("DO/IO1", "QSPI_IO1"), "3": ("/WP/I
 # top side under the column-7 switch (the old all-through-hole USB4085 did).  KiCad footprint
 # USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal.
 USB_FOOTPRINT = ("Connector_USB", "USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal")
-USB_EDGE_FROM_A_ROW = 6.78       # KiCad footprint: contact row at y -3.68, "PCB Edge" mark at y +3.1 (GCT drawing not read: UNVERIFIED)
+USB_EDGE_FROM_A_ROW = 6.03       # A contact row to the back edge.  KiCad footprint: contact row at y -3.68, "PCB Edge" mark
+                                 # at y +3.1 = 6.78; J1 sits 0.75 mm further out (07b4c24, 2026-12-02: the port flush with the
+                                 # case wall; cad/ depends on it), shell pads 0.375 mm from the edge.  GCT drawing: 2.60 mm
+                                 # stakes to edge vs the footprint's 2.025 (UNVERIFIED, docs/STATUS.md 2.1)
 USB_SUPPORT = [  # (ref, value, footprint, anchor dx from USB_X, dy from the back edge, rotations, nets): satellite search
     # ST USBLC6-2: 1/6 = I/O1, 3/4 = I/O2, 2 = GND, 5 = VBUS (KiCad Power_Protection symbol)
     ("U303", "USBLC6-2SC6", ("Package_TO_SOT_SMD", "SOT-23-6"), 8.5, 6.0, (0,),
