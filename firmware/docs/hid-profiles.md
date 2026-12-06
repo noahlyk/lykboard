@@ -12,7 +12,7 @@ version 5 keymaps, events and the stream filter (0x61-0x7F, "Protocol 5" below).
 | 0x50-0x52 | measurement |
 | 0x60-0x6C | stream, stream filter, heartbeat, keymaps (protocol 5) |
 | 0x70-0x7F | events: board to host, unasked (protocol 5) |
-| **0x80-0xBF** | **reserved for the steno / tag-team messages** (two-chip link, keymux handshake) | Written and tested on the host only (`common/tests/protocol_profiles.rs`,
+| **0x80-0xBF** | **reserved for the steno / tag-team messages** (two-chip link, keymux handshake): 0x80 hello, 0x81 Unicode, 0x82 solver offload, 0x83 brain update, 0x84 brain status, 0x85 ROM loader, 0x86 steno command, defined in `protocol/src/tagteam.rs`, not answered by the board yet | Written and tested on the host only (`common/tests/protocol_profiles.rs`,
 `common/tests/service.rs`, `calib/src/profiles.rs`); **never run on hardware**.
 
 All integers are little endian. A request is one 64-byte report, byte 0 = command, unused bytes 0. The answer is one

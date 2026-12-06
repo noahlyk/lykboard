@@ -9,7 +9,7 @@
 //! - `brain_task` (feature `brain`): the SPI link. A transfer when the brain's IRQ line asks or the link has
 //!   something due (a stroke, a resend, the heartbeat), at most one a millisecond while idle.
 //!
-//! Not wired yet: engine commands and Unicode requests to keymux (protocol 6 has the reports, `steno_protocol::
+//! Not wired yet: engine commands and Unicode requests to keymux (the reports are defined, `steno_protocol::
 //! tagteam`; the vendor task does not send them), brain updates and ROM-loader recovery over HID (the board side is
 //! `steno_board::brain_link`). Non-ASCII text is typed as its ASCII spelling meanwhile.
 

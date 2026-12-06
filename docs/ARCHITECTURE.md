@@ -8,8 +8,8 @@ the map.
 
 | Part | Role | Status |
 |---|---|---|
-| **STM32F723 ("hands")** | Hall scan, calibration, rapid trigger, drift; layers, binds, mod-tap, SOCD, profiles, mouse keys, analog WASD; all USB (HS, 8 kHz); steno chord capture and typing the text the brain returns | exists (steno parts planned) |
-| **ESP32-S3R8 ("brain")** | Steno engine only: dictionaries, orthography, capitalisation, undo, the lyk solver. Talks only to the F723 (SPI), never USB | planned (rev B) |
+| **STM32F723 ("hands")** | Hall scan, calibration, rapid trigger, drift; layers, binds, mod-tap, SOCD, profiles, mouse keys, analog WASD; all USB (HS, 8 kHz); steno chord capture and typing the text the brain returns | exists (steno capture, link and typing: host-tested only, `hands`, `app` feature `brain`) |
+| **ESP32-S3R8 ("brain")** | Steno engine only: dictionaries, orthography, capitalisation, undo, the lyk solver. Talks only to the F723 (SPI), never USB | engine, solver and link logic exist, host-tested only; chip glue written, not compiled (`firmware/brain`); hardware rev B |
 | **keymux on the PC** | Only what needs the OS: `CMD()` keys, window / game detection → profile switch, overlay, tape file, Unicode typing, optional solver help | exists as a daemon; board protocol planned |
 | **Host tools** | `steno-calib` (calibration, profiles, SOCD, WASD, stream), `steno-bench` (measurements) | exist |
 
@@ -106,7 +106,14 @@ Items 1-10 exist and are host-tested only (branch `fw-roadmap`, 2026-12-05); not
 | 9 | Recovery combo at plug-in | exists: R2C1 + R2C13 (R1C1 stays the DFU key) |
 | 10 | Editor | `steno-calib keymap / layer / modtap / mode / taps / heartbeat`; WebHID page not done |
 
-## 5. Two-chip steno (planned, rev B)
+## 5. Two-chip steno (rev B; firmware host-tested only)
+
+Crates (`firmware/`): `protocol` (SPI frames, tag-team reports), `steno-engine` (keymux's translator, formatter,
+orthography, metas, packed dictionary), `steno-solver` (lyk's solver, flat lexicon read in place, deadline),
+`brain-core` (brain link, engine + solver on strokes, updates, partitions), `hands` (F723 chord capture, link state,
+typing), `brain-tools` (packers, `solver-bench`), `brain` (ESP32-S3 glue, not compiled), `board::brain_link`
+(F723 SPI3 / IRQ / EN / UART). Gates: keymux's 4,437 Plover-parity cases and 57 translator tests on the port; lyk's
+answers identical on 5,034 sampled misses. Build and flash: `firmware/brain/README.md`.
 
 ### 5.1 Why
 
@@ -127,9 +134,12 @@ the brain's USB and UART.
 
 ### 5.3 Stroke path
 
-F723 detects stroke end → 4 bytes over SPI → dictionary hit: text back in well under 1 ms (estimate) → miss: solver
+F723 detects stroke end (every steno key up, keymux's `ChordState`) → 4 bytes over SPI → dictionary hit: text back in well under 1 ms (estimate) → miss: solver
 with a hard deadline (best-so-far), optionally racing keymux → F723 types the text. Typing as HID keycodes assumes
-the host layout (US QWERTY); non-ASCII needs keymux, or Ctrl+Shift+U (GTK/IBus apps only), or an ASCII spelling.
+the host layout (US QWERTY); non-ASCII needs keymux, or Ctrl+Shift+U (GTK/IBus apps only), or an ASCII spelling. Exists, host-tested only
+(`hands::typing`; the app uses the ASCII spelling until the Unicode report to keymux is wired). The deadline
+exists: out of time, the solver answers the strokes it read and types the rest as keys, and goes on from there on
+the next stroke (`steno-solver`).
 
 ### 5.4 Images and flashing
 
@@ -145,8 +155,8 @@ the host layout (US QWERTY); non-ASCII needs keymux, or Ctrl+Shift+U (GTK/IBus a
 |---|---|---|
 | 1 | Paper: free F723 pins for SPI + IRQ + UART + EN/BOOT, SPI/DMA conflicts with the ADCs | no pins |
 | 2 | Paper: underside space for about 4 ICs + passives | no room |
-| 3 | Paper: ESP32-S3 external memory map (flash > 16 MB, flash + PSRAM mapped at once), esp-hal memory-mapped flash | blob cannot be mapped |
-| 4 | Desktop solver benchmark: time per stroke and per miss, accuracy at beam 32 / 64 / 128 / 512 | far from 2-5 ms |
+| 3 | Paper: ESP32-S3 external memory map (flash > 16 MB, flash + PSRAM mapped at once), esp-hal memory-mapped flash | blob cannot be mapped. **Looks failed as planned** (2026-12-05, not yet confirmed on the TRM for this use): the flat lexicon is 37.7 MB and the MMU maps 32 MB for code, rodata and PSRAM together; 32 MB flash cannot hold lexicon + dictionary + A/B. Options: `firmware/docs/solver-bench.md` |
+| 4 | Desktop solver benchmark: time per stroke and per miss, accuracy at beam 32 / 64 / 128 / 512 | far from 2-5 ms. **Done 2026-12-05** (Ryzen 5900X, 5,034 misses): per stroke mean 168 / 219 / 289 / 510 us, p99 0.8 / 1 / 2 / 3 ms; per miss mean 0.6 / 0.8 / 1 / 2 ms; answer right 67.4 / 69.8 / 71.3 / 72.0 % at beam 32 / 64 / 128 / 512; identical to lyk at 512. Scaled to one ESP32-S3 core (estimate, 50-70x): tens of ms at 512, about 8-15 ms at 32-64 before cache misses: deadline + small beam + offload. `firmware/docs/solver-bench.md` |
 | 5 | ESP32-S3 dev board wired to the F723E-DISCO: SPI latency, solver from mapped flash (cache misses) | far from 2-5 ms |
 | 6 | Power with the brain at 240 MHz, radio off; buck noise on the ADC readings | over budget or noisy |
 
@@ -156,9 +166,13 @@ a 16 MB QSPI flash (about $1-2), no brain.
 **De-risk path (recommended):** keep rev A as is, plus a header or test pads for SPI + IRQ + EN/BOOT/UART. Wire an
 ESP32-S3 dev board to it and prove the whole chain on the real board before the brain goes onto rev B.
 
-## 6. Board ↔ keymux ("tag-team", planned)
+## 6. Board ↔ keymux ("tag-team"; messages exist, host-tested only)
 
 ### 6.1 Handshake
+
+Reports: protocol 5's reserved range 0x80-0xBF (`protocol/src/tagteam.rs`: hello, Unicode, solver offload, brain
+update, brain status, ROM loader, steno command); heartbeat, `CMD` and profile events are protocol 5's. keymux's side
+and the F723's vendor handler for them are not written; the protocol goes to version 6 when the board answers them.
 
 1. keymux sees the board (hotplug, bound to its USB serial) and opens the vendor interface.
 2. Both sides send protocol version, capability bits, firmware versions, solver blob id, dictionary version.
@@ -180,7 +194,7 @@ ESP32-S3 dev board to it and prove the whole chain on the real board before the 
 | keymux feature | Lives on |
 |---|---|
 | Remaps, layers, mod-tap, adaptive timing, double-tap, one-shot mods, SOCD, tap statistics | board (F723): exists, host-tested only (`keyengine`, `keymaps.rs`) |
-| Steno engine (dictionaries, orthography, formatter, undo, meta commands), solver, plugins `06`/`07`, lookup / reverse lookup | board (brain); without a brain: keymux |
+| Steno engine (dictionaries, orthography, formatter, undo, meta commands), solver, plugins `06`/`07`, lookup / reverse lookup | board (brain): ported, host-tested only (`steno-engine`, `steno-solver`; no lookup / reverse lookup, plugins `06`/`07`, held-run repeats, send-early / first-up); without a brain: keymux |
 | Overlay, tape file, notifications, stats UI | keymux (board streams the state) |
 | `CMD()`, `{:run:}`, `{:shell:}`, window / focus watching, game detection, Unicode typing | keymux |
 | Dictionary conversion, validation, deploy | keymux / lyk, then a packed image over HID |
@@ -190,13 +204,15 @@ ESP32-S3 dev board to it and prove the whole chain on the real board before the 
 board's flash is master, edited by keymux or the editor, with an import from `config.ron`. (b) keeps the promise that
 the board works on any machine.
 
-### 6.4 Shared code (planned)
+### 6.4 Shared code
 
-- `no_std` engine crate(s) split out of keymux (steno, layers, mod-tap, SOCD), used by keymux, lyk and the firmware;
-  staged, with keymux's tests as the gate (it is the owner's daily driver).
-- Zero-copy solver blob read in place from mapped flash (also cuts keymux RAM and start time).
-- `no_std` protocol crate: inter-chip SPI messages and the tag-team HID messages.
-- Brain firmware: `esp-hal` + embassy, Xtensa toolchain via `espup`.
+- `no_std` steno engine: exists as a port in this repo (`firmware/steno-engine`), host-tested only, keymux's tests as
+  the gate. keymux itself does not use it yet (still planned: split out of keymux so both share one copy).
+- Zero-copy solver read in place: exists (`firmware/steno-solver`, flat image from lyk's blob; working memory a few
+  hundred KB instead of 7 MB of slots), host-tested only; lyk and keymux do not use it yet.
+- `no_std` protocol crate: exists (`firmware/protocol`), host-tested only.
+- Brain firmware: written for `esp-hal` + embassy (esp-rtos), not compiled; Xtensa toolchain via `espup`
+  (`firmware/brain/README.md`).
 
 ## 7. Rejected
 

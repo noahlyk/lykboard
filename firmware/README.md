@@ -253,6 +253,30 @@ No 64-bit division left in the scan task (checked in the release disassembly; sc
 normalisation 32-bit). Unused mouse keys and binds cost a counter and a count check. Not done (needs the board):
 starting the scan from USB start-of-frame (today up to 125 us extra latency).
 
+## Brain (two-chip steno, rev B)
+
+Host-tested only; nothing of it has run on a chip. Map: `../docs/ARCHITECTURE.md` 5.
+
+| Crate | What | Tests |
+|---|---|---|
+| `protocol` | SPI frames F723 <-> ESP32-S3 (strokes, text, acks and resends, status, updates), tag-team reports 0x80-0xBF | round trips, every bit flip caught, 200k random frames |
+| `steno-engine` | keymux's translator, formatter, orthography, metas (`no_std` + `alloc`); packed dictionary read in place | keymux's 4,437 Plover cases, 7,800 orthography cases, 57 translator tests |
+| `steno-solver` | lyk's solver; flat lexicon read in place; deadline with best-so-far | lyk's vectors on the real blob (`LYK_SOLVER_BLOB`, ignored by default); `solver-bench --compare` |
+| `brain-core` | the brain's link side, engine + solver on strokes, A/B and partition updates, partition table | both chips end to end with corrupted frames |
+| `hands` | F723 chord capture (keymux's `ChordState`), link state, US QWERTY typing, Plover key combos | 19 |
+| `brain-tools` | `steno-dict-pack`, `steno-lexicon-pack`, `solver-bench` | |
+| `brain` | ESP32-S3 glue (esp-hal, esp-rtos): **excluded, not compiled**, `brain/README.md` | |
+
+F723 side: `board/src/brain_link.rs` (SPI3 + DMA, IRQ lines, EN/GPIO0, ROM-loader UART; pin map assumed until
+`pcb/brain-pins.md`) and `app/src/steno.rs` (two hooks in the scan task; the link task behind feature `brain`):
+
+```
+cargo build --release --target thumbv7em-none-eabihf -p steno-app --features brain
+```
+
+Brain toolchain, build, flash and recovery: `brain/README.md` (`espup install`, `cargo +esp build --release`).
+Solver numbers: `docs/solver-bench.md`.
+
 ## Hardware gate: nothing below has been tested
 
 Order matters: 1 decides whether the MCU stays.

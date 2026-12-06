@@ -1,9 +1,10 @@
 //! Board <-> keymux messages on the vendor HID interface ("tag-team", ARCHITECTURE.md 6), as 64-byte reports in
 //! the vendor protocol's shape: byte 0 is the command, the rest its fields, unused bytes zero.
 //!
-//! Commands 0x80-0xBF of vendor protocol 6 are the steno / tag-team range (protocol 5 reserved it,
-//! `common::protocol_keymap::cmd::STENO_FIRST`). Both directions use the same command byte: a request from the host
-//! and the board's answer or event carry the same number. The host heartbeat (0x62), `CMD` key events (0x71) and
+//! Commands 0x80-0xBF are the steno / tag-team range vendor protocol 5 reserves
+//! (`common::protocol_keymap::cmd::STENO_FIRST`); the protocol becomes version 6 when the board answers them. Both
+//! directions use the same command byte: a request from the host and the board's answer or event carry the same
+//! number. The host heartbeat (0x62), `CMD` key events (0x71) and
 //! profile events (0x70) are protocol 5's own (`common::protocol_keymap`), not repeated here.
 //!
 //! - 0x80 [`Hello`]: the handshake of 6.1, each side's protocol version, capability bits, firmware versions
