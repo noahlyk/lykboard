@@ -1,28 +1,47 @@
-//! The brain's flash: the partition table (ESP-IDF format, `partitions.csv`), the A/B app slots through
-//! `esp-bootloader-esp-idf`'s OTA data, and the two data partitions mapped into the data address space so the
-//! engine and the solver read them in place.
+//! The brain's flash: the partition table (ESP-IDF format, `partitions-64mb.csv`), the A/B app slots through
+//! `esp-bootloader-esp-idf`'s OTA data, and the two data partitions the engine and the solver read in place, mapped
+//! whole when they fit their share of the virtual window, else through a window of 64 KB MMU pages mapped on demand
+//! (`steno_pages::Window`, LRU; host-tested, `firmware/docs/solver-bench.md` has the page-miss counts).
 //!
-//! NOT COMPILED, and the mapping is the riskiest part: it uses the ROM's `Cache_Dbus_MMU_Set` (ESP-IDF
-//! `rom/cache.h`, ESP32-S3) on a virtual range esp-hal does not use for rodata or PSRAM. The ESP32-S3's MMU has
-//! 512 pages of 64 KB for code, rodata and PSRAM together (32 MB); with 8 MB of PSRAM mapped there is not room
-//! for the 8 MB dictionary and a 30+ MB lexicon at once (firmware/docs/solver-bench.md, "Flash and address
-//! space"). `map` maps what fits and returns `None` for the rest.
+//! NOT COMPILED. The riskiest calls, all marked UNVERIFIED below:
+//!
+//! - ROM `Cache_Dbus_MMU_Set` / `Cache_Invalidate_Addr` (ESP-IDF `components/esp_rom/esp32s3/include/esp32s3/rom/
+//!   cache.h`) on a virtual range esp-hal does not use for rodata or PSRAM (0x3D00_0000-0x3DFF_FFFF, to be checked
+//!   against the linker script and `esp_hal::psram`'s mapping).
+//! - Reading flash above 16 MB through the cache needs the SPI0 cache in 32-bit address mode (ESP-IDF's
+//!   `BOOTLOADER_CACHE_32BIT_ADDR_QUAD_FLASH`, experimental for quad flash): the second-stage bootloader espflash
+//!   writes must be built with it, else the lexicon (at 16 MB) reads as the bottom of the flash.
+//! - Writing above 16 MB needs 4-byte flash commands; whether esp-hal's flash driver sends them is not known, and a
+//!   3-byte write there would land at the bottom of the flash (the bootloader). So writes at or above 16 MB are
+//!   refused until [`FLASH_4BYTE_WRITES`] is set after a check on hardware; meanwhile the lexicon goes in with
+//!   `espflash write-bin` (its flasher stub handles large flash).
 
 use esp_bootloader_esp_idf::ota_updater::OtaUpdater;
 use esp_bootloader_esp_idf::partitions::{self, PARTITION_TABLE_MAX_LEN};
 use esp_hal::flash::{Config, Flash};
 use steno_brain_core::partitions::{DICT_SUBTYPE, LEXICON_SUBTYPE};
+use steno_pages::{Mapper, PAGE, Window};
 use steno_protocol::link::Part;
 
-/// First virtual address the data partitions are mapped at, and the end of the window (64 KB pages). Above
-/// esp-hal's rodata and PSRAM mappings: to be checked against the linker script and `esp_hal::psram` on hardware.
-const VADDR_START: u32 = 0x3D00_0000;
-const VADDR_END: u32 = 0x3E00_0000;
-const PAGE: u32 = 0x1_0000;
+/// The virtual range the data partitions are mapped into (64 KB pages, 320 of them, 20 MB): the top of the data
+/// bus's 32 MB, above esp-hal's rodata (from 0x3C00_0000, about 1-2 MB) and the 8 MB of PSRAM it maps after them.
+/// UNVERIFIED: check against the linker script and `esp_hal::psram`'s mapping on hardware.
+const WINDOW_START: u32 = 0x3CC0_0000;
+const WINDOW_END: u32 = 0x3E00_0000;
+
+/// Set once writes at or above 16 MB are checked to use 4-byte addresses (see the module doc).
+pub const FLASH_4BYTE_WRITES: bool = false;
+const SIXTEEN_MB: u32 = 16 << 20;
+
+/// ESP-IDF `SOC_MMU_ACCESS_FLASH` on the ESP32-S3 (`SOC_MMU_ACCESS_SPIRAM` is bit 15).
+const MMU_ACCESS_FLASH: u32 = 0;
 
 unsafe extern "C" {
-    /// ESP32-S3 ROM: map `num` pages of `psize` bytes from physical flash `paddr` at virtual `vaddr` on the data bus.
+    /// ESP32-S3 ROM: map `num` pages of `psize` KB (64) from physical flash `paddr` at virtual `vaddr` on the data
+    /// bus; 0 on success.
     fn Cache_Dbus_MMU_Set(ext_ram: u32, vaddr: u32, paddr: u32, psize: u32, num: u32, fixed: u32) -> i32;
+    /// ESP32-S3 ROM: drop the cached lines of `size` bytes at `addr` (after a remap they hold the old page).
+    fn Cache_Invalidate_Addr(addr: u32, size: u32);
 }
 
 /// Where a partition is: offset and size in flash.
@@ -30,6 +49,53 @@ unsafe extern "C" {
 struct Region {
     offset: u32,
     size: u32,
+}
+
+/// A data partition as the engine or the solver reads it.
+#[derive(Clone, Copy)]
+pub enum Source {
+    /// Mapped whole: read as a slice (the fast path).
+    Whole(&'static [u8]),
+    /// Read through a page window.
+    Paged(&'static Window<MmuMapper>),
+}
+
+/// [`Mapper`] over the MMU: `slots` pages of virtual space from `vaddr`, showing pages of the partition at flash
+/// offset `paddr`.
+pub struct MmuMapper {
+    vaddr: u32,
+    slots: usize,
+    paddr: u32,
+    len: u32,
+}
+
+impl Mapper for MmuMapper {
+    fn slots(&self) -> usize {
+        self.slots
+    }
+
+    fn len(&self) -> u32 {
+        self.len
+    }
+
+    fn map(&mut self, slot: usize, page: u32) {
+        let v = self.vaddr + slot as u32 * PAGE;
+        // SAFETY (UNVERIFIED on hardware): `v` is one of this window's own pages, which nothing else maps or reads
+        // while the window's lock is held (the caller holds it); the physical page is inside the partition. The
+        // stale lines of the old page are dropped before the slot is read.
+        unsafe {
+            let _ = Cache_Dbus_MMU_Set(MMU_ACCESS_FLASH, v, self.paddr + page * PAGE, 64, 1, 0);
+            Cache_Invalidate_Addr(v, PAGE);
+        }
+    }
+
+    fn slot(&self, slot: usize) -> &[u8] {
+        // SAFETY: the slot's 64 KB are mapped (by `map`, before the window reads a slot) to flash, read-only, for
+        // as long as the window lives (the program).
+        unsafe {
+            core::slice::from_raw_parts((self.vaddr + slot as u32 * PAGE) as *const u8, PAGE as usize)
+        }
+    }
 }
 
 pub struct Store {
@@ -60,7 +126,7 @@ impl Store {
                 slot = u8::from(booted.offset() != 0x2_0000);
             }
         }
-        Self { flash, dict, lexicon, next_vaddr: VADDR_START, slot }
+        Self { flash, dict, lexicon, next_vaddr: WINDOW_START, slot }
     }
 
     /// The app slot running (0 or 1).
@@ -76,23 +142,82 @@ impl Store {
         }
     }
 
-    /// Map a data partition read-only and return it as bytes; `None` when it is absent or does not fit the window.
-    pub fn map(&mut self, part: Part) -> Option<&'static [u8]> {
+    /// The length of the image in a data partition, from its header (`SDCT` total at byte 64, `LYKF` at byte 56),
+    /// `None` when the partition is empty or holds something else.
+    fn image_len(&self, part: Part) -> Option<u32> {
         let r = self.region(part)?;
-        let pages = r.size.div_ceil(PAGE);
+        let mut words = [0u32; 18];
+        self.flash.read(r.offset, &mut words).ok()?;
+        let len = match (part, words[0].to_le_bytes()) {
+            (Part::Dict, m) if &m == b"SDCT" => words[16],
+            (Part::Lexicon, m) if &m == b"LYKF" => words[14],
+            _ => return None,
+        };
+        (len > 0 && len <= r.size).then_some(len)
+    }
+
+    /// Open a data partition for reading: mapped whole if its image fits `slots` pages of the virtual window, else
+    /// through a window of `slots` pages. `None` when it is absent, empty, or the window is used up.
+    pub fn open(&mut self, part: Part, slots: usize) -> Option<Source> {
+        let r = self.region(part)?;
+        let len = self.image_len(part)?;
         let vaddr = self.next_vaddr;
-        if vaddr + pages * PAGE > VADDR_END {
+        if vaddr + slots as u32 * PAGE > WINDOW_END {
             return None;
         }
-        // SAFETY: the virtual range is reserved for these mappings (see VADDR_START), the physical range is a whole
-        // partition, and nothing writes it while mapped (an update reboots after it commits).
-        let ok = unsafe { Cache_Dbus_MMU_Set(0, vaddr, r.offset, 64, pages, 0) } == 0;
+        self.next_vaddr += slots as u32 * PAGE;
+        let pages = len.div_ceil(PAGE);
+        if pages as usize <= slots {
+            // SAFETY (UNVERIFIED on hardware): the virtual range is this partition's share of the window, the
+            // physical range is inside the partition, and nothing writes it while mapped (an update reboots after
+            // it commits).
+            let ok = unsafe {
+                let ok = Cache_Dbus_MMU_Set(MMU_ACCESS_FLASH, vaddr, r.offset, 64, pages, 0) == 0;
+                Cache_Invalidate_Addr(vaddr, pages * PAGE);
+                ok
+            };
+            if !ok {
+                return None;
+            }
+            // SAFETY: just mapped, `len` bytes, read-only flash, for the rest of the program.
+            return Some(Source::Whole(unsafe { core::slice::from_raw_parts(vaddr as *const u8, len as usize) }));
+        }
+        let window = alloc::boxed::Box::leak(alloc::boxed::Box::new(Window::new(MmuMapper {
+            vaddr,
+            slots,
+            paddr: r.offset,
+            len,
+        })));
+        Some(Source::Paged(window))
+    }
+
+    /// Map `len` bytes at offset `off` of a data partition whole (the hot sections of the lexicon,
+    /// `steno_solver::pin_plan`), into the next free pages of the virtual range; `None` when they do not fit.
+    pub fn map_range(&mut self, part: Part, off: u32, len: u32) -> Option<&'static [u8]> {
+        let r = self.region(part)?;
+        if off.checked_add(len)? > r.size {
+            return None;
+        }
+        let first = off / PAGE;
+        let pages = (off + len).div_ceil(PAGE) - first;
+        let vaddr = self.next_vaddr;
+        if vaddr + pages * PAGE > WINDOW_END {
+            return None;
+        }
+        // SAFETY (UNVERIFIED on hardware): as in `open`: our own share of the virtual range, inside the partition,
+        // never written while mapped.
+        let ok = unsafe {
+            let ok =
+                Cache_Dbus_MMU_Set(MMU_ACCESS_FLASH, vaddr, r.offset + first * PAGE, 64, pages, 0) == 0;
+            Cache_Invalidate_Addr(vaddr, pages * PAGE);
+            ok
+        };
         if !ok {
             return None;
         }
         self.next_vaddr += pages * PAGE;
-        // SAFETY: just mapped, `r.size` bytes, read-only flash, for the rest of the program.
-        Some(unsafe { core::slice::from_raw_parts(vaddr as *const u8, r.size as usize) })
+        // SAFETY: just mapped, read-only flash, for the rest of the program; `off % PAGE + len` is within the pages.
+        Some(unsafe { core::slice::from_raw_parts((vaddr + off % PAGE) as *const u8, len as usize) })
     }
 }
 
@@ -107,13 +232,21 @@ impl steno_brain_core::update::Flash for Store {
     }
 
     fn erase(&mut self, part: Part, offset: u32) -> Result<(), ()> {
-        let base = self.base(part)?;
-        self.flash.erase(base + offset, base + offset + Self::SECTOR).map_err(|_| ())
+        let at = self.base(part)? + offset;
+        if at + Self::SECTOR > SIXTEEN_MB && !FLASH_4BYTE_WRITES {
+            log::error!("erase at {at:#x}: above 16 MB needs 4-byte flash commands (FLASH_4BYTE_WRITES)");
+            return Err(());
+        }
+        self.flash.erase(at, at + Self::SECTOR).map_err(|_| ())
     }
 
     fn write(&mut self, part: Part, offset: u32, data: &[u8]) -> Result<(), ()> {
         // The driver writes words from DRAM at 4-byte aligned offsets: pad the last word with erased bytes
         let base = self.base(part)?;
+        if base + offset + data.len() as u32 > SIXTEEN_MB && !FLASH_4BYTE_WRITES {
+            log::error!("write at {:#x}: above 16 MB needs 4-byte flash commands", base + offset);
+            return Err(());
+        }
         let mut words = [0xFFFF_FFFFu32; 64];
         for (i, chunk) in data.chunks(256).enumerate() {
             let n = chunk.len().div_ceil(4);

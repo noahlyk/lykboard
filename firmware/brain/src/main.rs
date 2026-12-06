@@ -26,6 +26,7 @@ use esp_hal::gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull};
 use esp_hal::spi::Mode;
 use esp_hal::spi::slave::Spi;
 use esp_hal::timer::timg::TimerGroup;
+use flash::Source;
 use steno_brain_core::link::{BrainLink, In, Out};
 use steno_brain_core::steno::{Brain, Solver};
 use steno_brain_core::update::Updater;
@@ -41,6 +42,15 @@ const VERSION: &str = match option_env!("STENO_FW_VERSION") {
 
 /// The solver's deadline per question, in microseconds (ARCHITECTURE.md 5.3: 2-5 ms).
 const SOLVER_BUDGET_US: u64 = 5_000;
+
+/// The virtual range's 320 pages (20 MB, `flash.rs`), shared out (`docs/solver-bench.md`, "Page window"): the
+/// lexicon's hottest sections mapped whole in 14 MB (the trie's nodes, 13.9 MB, and the small hot tables:
+/// `steno_solver::pin_plan`, 97 % of its reads), the rest of it through a window of 64 pages (4 MB); the dictionary
+/// through 32 pages (2 MB of 8 MB, 1.2 page misses a lookup). Either is mapped whole instead when its image
+/// fits its pages.
+const LEXICON_PIN: u32 = 14 << 20;
+const LEXICON_SLOTS: usize = 64;
+const DICT_SLOTS: usize = 32;
 
 fn now_us() -> u64 {
     Instant::now().as_micros()
@@ -61,14 +71,35 @@ async fn main(_spawner: Spawner) {
     esp_rtos::start(timg0.timer0);
     log::info!("steno-brain {VERSION}");
 
-    // Partitions: the dictionary and the lexicon mapped into the data address space and read in place
+    // Partitions: the dictionary and the lexicon read in place, mapped whole or through the page window
     let mut store = flash::Store::new(peripherals.FLASH);
-    let dict_image = store.map(steno_protocol::link::Part::Dict);
-    let lexicon_image = store.map(steno_protocol::link::Part::Lexicon);
-    let dict = dict_image.and_then(|image| steno_engine::dict::PackedDict::open(image, false).ok());
-    let model = lexicon_image.and_then(|image| steno_solver::Model::open(image, false).ok());
+    let dict_src = store.open(steno_protocol::link::Part::Dict, DICT_SLOTS);
+    let lexicon_src = store.open(steno_protocol::link::Part::Lexicon, LEXICON_SLOTS);
+    let dict = dict_src.and_then(|src| match src {
+        Source::Whole(image) => steno_engine::dict::PackedDict::open(image, false).ok(),
+        Source::Paged(window) => steno_engine::dict::PackedDict::open_pages(window, false).ok(),
+    });
+    let model = lexicon_src.and_then(|src| match src {
+        Source::Whole(image) => steno_solver::Model::open(image, false).ok(),
+        Source::Paged(window) => {
+            // The hot sections mapped whole (read as slices), the rest through the window
+            let pinned: alloc::vec::Vec<(u32, &'static [u8])> = steno_solver::pin_plan(window, LEXICON_PIN)
+                .into_iter()
+                .filter_map(|(off, len)| {
+                    store.map_range(steno_protocol::link::Part::Lexicon, off, len).map(|bytes| (off, bytes))
+                })
+                .collect();
+            log::info!("lexicon: {} sections mapped whole, the rest through {LEXICON_SLOTS} pages", pinned.len());
+            steno_solver::Model::open_pages_pinned(window, &pinned, false).ok()
+        }
+    });
     let (have_dict, have_solver) = (dict.is_some(), model.is_some());
-    let blob_id = lexicon_image.and_then(steno_solver::Model::blob_id).unwrap_or(0);
+    let blob_id = lexicon_src
+        .and_then(|src| match src {
+            Source::Whole(image) => steno_solver::Model::blob_id(image),
+            Source::Paged(window) => steno_solver::Model::blob_id_pages(window),
+        })
+        .unwrap_or(0);
     let dict_version = dict.as_ref().map_or(0, steno_engine::dict::PackedDict::version);
     log::info!("dictionary {have_dict}, solver {have_solver}");
     let mut solver = Solver::new(model);
@@ -127,6 +158,8 @@ async fn main(_spawner: Spawner) {
         let mut incoming = [0u8; FRAME_LEN];
         incoming.copy_from_slice(&rx.as_slice()[..FRAME_LEN]);
         let now = now_ms();
+        // A stroke held for keymux past its deadline types the brain's own reading
+        brain.borrow_mut().poll(&mut link, now);
         match link.on_frame(now, &incoming) {
             In::None => {}
             In::Hello { .. } => {
@@ -137,8 +170,10 @@ async fn main(_spawner: Spawner) {
             }
             // A data partition being rewritten is not read: steno pauses until the update's reboot
             In::Stroke { .. } if updater.busy() => {}
-            In::Stroke { seq, bits, .. } => brain.borrow_mut().stroke(&mut link, seq, bits),
+            In::Stroke { seq, bits, .. } => brain.borrow_mut().stroke(&mut link, seq, bits, now),
             In::ResetContext => brain.borrow_mut().reset(),
+            // What keymux agreed to: solver misses are offloaded while it reads them too
+            In::Host { caps } => brain.borrow_mut().set_host(&mut link, caps, now),
             In::Options { spaces_after, start_attached, start_capitalized } => {
                 brain.borrow_mut().set_options(spaces_after, start_attached, start_capitalized);
             }
@@ -164,7 +199,10 @@ async fn main(_spawner: Spawner) {
                 let code = updater.abort(part);
                 link.send(Out::Ack { of_seq: seq, code });
             }
-            In::OffloadAnswer { .. } => {}
+            In::OffloadAnswer { for_seq, text } => {
+                let text = core::str::from_utf8(text).unwrap_or("");
+                brain.borrow_mut().offload_answer(&mut link, for_seq, text, now);
+            }
         }
     }
 }

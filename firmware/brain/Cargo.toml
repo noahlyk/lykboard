@@ -19,6 +19,7 @@ steno-protocol = { path = "../protocol" }
 steno-engine = { path = "../steno-engine" }
 steno-solver = { path = "../steno-solver" }
 steno-brain-core = { path = "../brain-core" }
+steno-pages = { path = "../pages" }
 esp-hal = { version = "1.2", features = ["esp32s3", "unstable", "psram"] }
 esp-rtos = { version = "0.4", features = ["esp32s3", "embassy"] }
 esp-bootloader-esp-idf = { version = "0.6", features = ["esp32s3"] }
