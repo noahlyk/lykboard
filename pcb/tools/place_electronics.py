@@ -186,6 +186,9 @@ out = {
     "mux": [{"x": sites[m][0], "y": sites[m][1]} for m in order],                 # list index = mux number = ADC pin index
     "key_mux": {KEYS[i]["id"]: remap[key_mux[i]] for i in range(len(KEYS))},
 }
+_old = os.path.join(HERE, "placement.json")
+if os.path.exists(_old) and "brain" in json.load(open(_old)):       # rev B brain patch: hand-set, kept as it is
+    out["brain"] = json.load(open(_old))["brain"]
 json.dump(out, open(os.path.join(HERE, "placement.json"), "w"), indent=1)
 print("mux sites (index order):", [(s["x"], s["y"]) for s in out["mux"]])
 print("keys per mux:", [sum(1 for v in out["key_mux"].values() if v == m) for m in range(N_MUX)])

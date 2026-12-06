@@ -228,6 +228,18 @@ MCU_PINS = {
     "68": ("PA9", "UART_TX"), "69": ("PA10", "UART_RX"),     # USART1 TX / RX: console + ROM UART recovery
     "70": ("PA11/OTG_FS_DM", "USB_FS_DM"), "71": ("PA12/OTG_FS_DP", "USB_FS_DP"),   # full speed: the chip's ROM USB DFU loader listens ONLY here (first flash with a USB cable on the pads)
     "40": ("PE10", "SCAN_STROBE"),  # spare GPIO to a test pad: scope the scan rate
+    # Rev B: link to the ESP32-S3 brain (pcb/brain-pins.md): SPI and UART on the MCU's south edge (pins 77-80, 86-87),
+    # IRQs / EN / BOOT on its east edge (59-62); both face the brain.  SPI3 (AF6, APB1 54 MHz -> 27 MHz SCK) because its DMA is on DMA1 (RX stream 0 ch 0,
+    # TX stream 7 ch 0), clear of the ADCs' DMA2 streams 0 / 2 / 4; SPI1's RX can only use DMA2 streams 0 or 2 (both ADC).
+    # USART2 PD5 / PD6 (AF7, DMA1 streams 6 / 5 ch 4) to the brain's UART0 for the ROM-loader recovery.
+    # (stm32-metapac 21 STM32F723VE data: AF numbers and DMA request mapping.)
+    "77": ("PA15", "BRAIN_CS"), "78": ("PC10", "BRAIN_SCK"), "79": ("PC11", "BRAIN_MISO"), "80": ("PC12", "BRAIN_MOSI"),
+    "59": ("PD12", "BRAIN_IRQ"),    # brain -> F723 "data ready", EXTI12 (EXTI15_10 vector); east side, facing the brain
+    "60": ("PD13", "HOST_IRQ"),     # F723 -> brain
+    "61": ("PD14", "BRAIN_EN"),     # brain CHIP_PU (R400 100 k pull-down holds the brain in reset)
+    "62": ("PD15", "BRAIN_BOOT"),   # brain GPIO0 strap (10 k pull-up; low at EN release = ROM download mode)
+    "86": ("PD5", "BRAIN_RXD"),     # USART2 TX -> brain U0RXD
+    "87": ("PD6", "BRAIN_TXD"),     # USART2 RX <- brain U0TXD
 }
 for m, (pad, name) in enumerate(MUX_INPUT_PINS):
     MCU_PINS[pad] = (name, "MUX%d_OUT" % m)
@@ -399,6 +411,53 @@ POWER_PARTS = [  # (ref, value, footprint, anchor (key-area mm), rotations to tr
     ("C305", "100n", C0805, (LDO_AT[0] - 29.0, LDO_AT[1]), (0, 90), [("1", "+3V3A"), ("2", "GND")]),
 ]
 
+# --- Rev B brain: ESP32-S3R8 (QFN-56 7 x 7, 8 MB octal PSRAM in the package, 3.3 V VDD_SPI) + 64 MB QSPI flash, all in
+# the free patch east of the MCU between R5C9, T4 and R6C10 (no copper of rev A there; placement.json "brain").
+# Sources: ESP32-S3 Series Datasheet v2.2 (Table 2-1 pins, 2-14 flash pins, 3-3 boot, 3-4 VDD_SPI, 5-2 / 5-3, Fig. 7-1
+# package), Espressif ESP32-S3 Hardware Design Guidelines "Schematic Checklist" (read 2026-12-05).  pcb/brain-pins.md.
+# Power (pcb/README.md 5.4): the F723 stays on U301 with its VDDA (DS11853 Rev 10 Table 17 note 6: VDD and VDDA from the
+# same source, at most 300 mV apart during ramps, so a separate buck for the F723 digital rail is out); the brain gets
+# its own AP2114H (U402, +3V3B) beside it: about 100 mA typ / 140 mA planning, 0.27 W at 5.25 V, no switching node next
+# to the Hall sensors.
+BRAIN = PLACEMENT["brain"]             # {"x", "y"}: ESP32-S3 centre, key-area mm; "region": free rectangles for the parts
+ESP_PART, FLASH_PART = "ESP32-S3R8", "W25Q512JVEIQ"
+ESP_FP_NAME = "QFN-56-1EP_7x7mm_P0.4mm_EP4x4mm_HandSolder_Vias"
+ESP_TOE_EXTRA = 0.3                    # QFN pads lengthened outward (drag soldering), like the MCU
+ESP_EP_VIAS = 1.3                      # 3 x 3 thermal / ground vias in the 4 x 4 exposed pad, this pitch, 0.3 / 0.6 mm (house
+                                       # via); the EP is the ESP32-S3's only GND pin (pin 57)
+XTAL40_CAP = "22p"                     # YXC X322540MPB4SI CL 15 pF: 22 / 2 + ~4 pF stray (estimate; tune on board 1)
+# pad -> (pin name, net); pins not listed are NC (LNA_IN 1: radio unused, "the RF pin can be left floating" (HW guide,
+# RF note); SPICS1 28 and GPIO33-37 38-42: the in-package octal PSRAM; the rest spare)
+ESP_PIN_NAMES = dict(enumerate((
+    "LNA_IN VDD3P3 VDD3P3 CHIP_PU GPIO0 GPIO1 GPIO2 GPIO3 GPIO4 GPIO5 GPIO6 GPIO7 GPIO8 GPIO9 GPIO10 GPIO11 GPIO12 "
+    "GPIO13 GPIO14 VDD3P3_RTC XTAL_32K_P XTAL_32K_N GPIO17 GPIO18 GPIO19 GPIO20 GPIO21 SPICS1 VDD_SPI SPIHD SPIWP "
+    "SPICS0 SPICLK SPIQ SPID SPICLK_N SPICLK_P GPIO33 GPIO34 GPIO35 GPIO36 GPIO37 GPIO38 MTCK MTDO VDD3P3_CPU MTDI "
+    "MTMS U0TXD U0RXD GPIO45 GPIO46 XTAL_N XTAL_P VDDA VDDA GND").split(), start=1))
+assert len(ESP_PIN_NAMES) == 57
+ESP_PINS = {
+    "2": "+3V3B", "3": "+3V3B", "20": "+3V3B", "46": "+3V3B", "55": "+3V3B", "56": "+3V3B", "57": "GND",
+    "29": "BRAIN_VSPI",                # VDD_SPI out (3.3 V from VDD3P3_RTC through 14 ohm) -> flash VCC
+    "4": "BRAIN_EN",                   # CHIP_PU: driven by the F723 (PD14), R400 100 k to GND
+    "5": "BRAIN_BOOT",                 # GPIO0 strap, 10 k pull-up
+    "14": "BRAIN_IRQ",                 # GPIO9 out
+    "15": "BRAIN_CS", "16": "BRAIN_MOSI", "17": "BRAIN_SCK", "18": "BRAIN_MISO",   # GPIO10-13 = FSPICS0 / FSPID /
+                                       # FSPICLK / FSPIQ on the IO MUX (GP-SPI2 slave without the GPIO matrix)
+    "19": "HOST_IRQ",                  # GPIO14 in
+    "25": "BRAIN_USB_DM", "26": "BRAIN_USB_DP",   # GPIO19 / 20 USB Serial/JTAG: test pads only
+    "49": "BRAIN_TXD", "50": "BRAIN_RXD",         # UART0 (ROM loader)
+    "51": "BRAIN_GPIO45",              # strap: 10 k to GND -> VDD_SPI 3.3 V (Table 3-4); 1.8 V would starve flash and PSRAM
+    "53": "BRAIN_XN", "54": "BRAIN_XP",
+    "30": "QSPI_IO3", "31": "QSPI_IO2", "32": "QSPI_CS", "33": "QSPI_CLK", "34": "QSPI_IO1", "35": "QSPI_IO0",
+}
+for _p in ESP_PINS:
+    assert _p in {str(k) for k in ESP_PIN_NAMES}, _p
+# Winbond W25Q512JV, 64 MB (lexicon 37.7 MB + dictionary 8.0 MB + A/B app images do not fit 32 MB), WSON-8 8 x 6, same
+# pinout as SOIC-8 and the W25Q256JV: 1 /CS, 2 DO (IO1), 3 /WP (IO2), 4 GND, 5 DI (IO0), 6 CLK,
+# 7 /HOLD (IO3), 8 VCC; the -IQ part ships with QE = 1 (quad); exposed pad 9 tied to GND
+FLASH_PINS = {"1": ("/CS", "QSPI_CS"), "2": ("DO/IO1", "QSPI_IO1"), "3": ("/WP/IO2", "QSPI_IO2"), "4": ("GND", "GND"),
+              "5": ("DI/IO0", "QSPI_IO0"), "6": ("CLK", "QSPI_CLK"), "7": ("/HOLD/IO3", "QSPI_IO3"),
+              "8": ("VCC", "BRAIN_VSPI"), "9": ("EP", "GND")}
+
 # --- USB-C on the BACK edge, centred on USB_X, bottom side, mouth pointing straight out of the
 # board: GCT USB4105-GF-A-060, USB 2.0, 16 SMT contacts in ONE row on the bottom side (0.5 mm pitch for the
 # CC / data pads) + 4 through-hole shell stakes that end inside the 1.2 mm board, so nothing sticks out of the
@@ -440,6 +499,10 @@ LCSC = {
     ("USB4105-GF-A-060", "USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal"): "C3025063",   # LCSC; -060 = 0.6 mm shell stakes (distributor listing, GCT drawing not read: UNVERIFIED)
     ("SWD pads 1x5 (SWDIO SWCLK NRST 3V3 GND)", "PinHeader_1x05_P1.27mm_Vertical"): "(any 1x5 1.27 mm header; not fitted)",
     (SENSOR_PART["value"], "SOT-23"): SENSOR_PART["lcsc"],
+    # rev B brain (JLC parts API 2026-12-05: stock and unit price in the BOM notes)
+    (ESP_PART, ESP_FP_NAME): "C2913194", (FLASH_PART, "WSON-8-1EP_8x6mm_P1.27mm_EP3.4x4.3mm"): "C7389628",
+    ("40 MHz", XTAL_FP_NAME): "C9010", ("22p", "C_0603_1608Metric"): "C1653", ("10k", "R_0603_1608Metric"): "C25804",
+    ("brain link pads (not fitted)", "PadRow_1x10_P1.20mm"): "(pads only; not fitted)",
 }
 # Extra BOM text per (value, footprint)
 BOM_NOTES = {
@@ -457,6 +520,16 @@ BOM_NOTES = {
         "6 V rated: do not use above 6 V. 1206 like the old part (the 1812 MF-MSMF075-2 is too tall for the 2.3 mm power row)",
     ("3k 0.1%", "R_0603_1608Metric"): "OTG_HS_REXT, 2.97-3.03 kohm required (DS11853 Table 51): 0.1 % 25 ppm thin film "
         "(Yageo RT0603BRD073KL)",
+    (ESP_PART, ESP_FP_NAME): "Espressif ESP32-S3R8, 8 MB octal PSRAM in package, VDD_SPI 3.3 V (datasheet v2.2 Table 1-1); "
+        "LCSC 16.8k pcs, $3.08 (2026-12-05). QFN-56 0.4 mm: hot air or stencil; pads lengthened 0.3 mm for drag soldering, "
+        "exposed pad = GND through 9 vias (solder from the top through them if no hot air)",
+    (FLASH_PART, "WSON-8-1EP_8x6mm_P1.27mm_EP3.4x4.3mm"): "Winbond 64 MB quad SPI NOR, 3.3 V, 133 MHz, WSON-8 8 x 6, "
+        "0.8 mm max (LCSC 3.4k pcs, $9.34, 2026-12-05); powered from the brain's VDD_SPI. Over 16 MB it needs 4-byte "
+        "addressing (the ESP32-S3 supports it; its MMU maps the flash in windows). Fallback: C97522 W25Q256JVEIQ, 32 MB, "
+        "same footprint",
+    ("40 MHz", XTAL_FP_NAME): "YXC X322540MPB4SI, 40 MHz +-10 ppm, CL 15 pF, ESR 40 ohm, 3225 (LCSC 29.5k pcs, $0.11, "
+        "2026-12-05); the ESP32-S3 firmware supports only 40 MHz, +-10 ppm (HW guide). Pads 1/3 = crystal",
+    ("22p", "C_0603_1608Metric"): "C0G 5 %; 40 MHz load caps (CL 15 pF = 22 / 2 + ~4 pF stray, estimate): tune on board 1",
 }
 
 # ================================================================ HELPERS
@@ -943,12 +1016,13 @@ def fp_rect(fp):
 _OFFS = sorted(((dx * 0.5, dy * 0.5) for dx in range(-90, 91) for dy in range(-90, 91)), key=lambda o: o[0] ** 2 + o[1] ** 2)
 
 
-def sat(spec, ref, value, anchor, nets, rots=(0, 90), symbol=None, hide=True, margin=0.45, side="B", reach=45.0, occ=None):
+def sat(spec, ref, value, anchor, nets, rots=(0, 90), symbol=None, hide=True, margin=0.45, side="B", reach=45.0, occ=None,
+        inner=None):
     """Place a part at the free spot nearest `anchor` (key-area mm) on the bottom side, trying every rotation in `rots`
     (clockwise degrees); mark it occupied.  spec = (lib, footprint name) or a ready FOOTPRINT."""
     fp = spec if not isinstance(spec, tuple) else load(*spec)
     place(fp, anchor[0], anchor[1], rots[0], side, ref, value, hide)
-    free = UK.Free((OCC if occ is None else occ) | ~INNER)
+    free = UK.Free((OCC if occ is None else occ) | ~(INNER if inner is None else inner))
     best = None
     for r in rots:
         fp.SetOrientationDegrees(-r)
@@ -1280,6 +1354,205 @@ for n_, anchor in _pads:
 for n_, pin in (("USB_FS_DP", "71"), ("USB_FS_DM", "70"), ("UART_RX", "69"), ("UART_TX", "68")):    # FS pads: first flash over USB (ROM DFU); RX / TX: ROM UART loader
     tp_n += 1
     test_pad("TP%d" % tp_n, n_, _near_pin(pin, (1, 0), 3.5))
+
+# ================================================================ REV B: ESP32-S3 BRAIN (bottom side, east of the MCU)
+# Placed last so every rev A part keeps its position (the routed board gets the brain as a delta: tools/add_brain.py).
+# The parts stay inside BRAIN["region"] (rectangles free of rev A copper, measured on the routed board).
+_bx = UK.X0 + (np.arange(UK.NX) + 0.5) * UK.RES
+_by = UK.Y0 + (np.arange(UK.NY) + 0.5) * UK.RES
+_inreg = np.zeros((UK.NY, UK.NX), bool)
+for _x0, _y0, _x1, _y1 in BRAIN["region"]:
+    _inreg |= (_by[:, None] >= _y0) & (_by[:, None] <= _y1) & (_bx[None, :] >= _x0) & (_bx[None, :] <= _x1)
+OCC_BRAIN = OCC | ~_inreg            # (OCC already holds every rev A part placed above)
+# INNER treats the pocket between T4 and R6C10 as outside (underkeys.board_mask), but the outline fills it (POCKETS):
+# inside the brain region the real outline, 1.2 mm in, decides
+INNER_BRAIN = INNER.copy()
+_in12 = _grow(OUTLINE, -2.0)        # 2.0: the courtyards stay 0.9 mm clear of the rim stitching vias (they keep their places)
+for _i, _j in zip(*np.nonzero(_inreg)):
+    INNER_BRAIN[_i, _j] = _in12.Contains(P(float(_bx[_j]), float(_by[_i])))
+
+
+def esp_footprint():
+    """KiCad QFN-56 7 x 7 / EP 4 x 4 (= Espressif Fig. 7-1 land: e 0.4, b 0.2, D2 = E2 4.0) with the 56 pads lengthened
+    ESP_TOE_EXTRA outward and a 3 x 3 grid of house vias (0.3 / 0.6 mm, PTH pads numbered 57) in the exposed pad."""
+    fp = load("Package_DFN_QFN", "QFN-56-1EP_7x7mm_P0.4mm_EP4x4mm")
+    e = mm(ESP_TOE_EXTRA)
+    for pad in fp.Pads():
+        if pad.GetNumber() in ("", "57"):
+            continue
+        pos, size = pad.GetPosition(), pad.GetSize()
+        if size.x > size.y:
+            pad.SetSize(VECTOR2I(size.x + e, size.y))
+            pad.SetPosition(VECTOR2I(pos.x + int(math.copysign(e / 2, pos.x)), pos.y))
+        else:
+            pad.SetSize(VECTOR2I(size.x, size.y + e))
+            pad.SetPosition(VECTOR2I(pos.x, pos.y + int(math.copysign(e / 2, pos.y))))
+    for i in (-1, 0, 1):
+        for j in (-1, 0, 1):
+            v = pcbnew.PAD(fp)
+            v.SetAttribute(pcbnew.PAD_ATTRIB_PTH)
+            v.SetShape(pcbnew.PAD_SHAPE_CIRCLE)
+            v.SetSize(VECTOR2I(mm(0.6), mm(0.6)))
+            v.SetDrillSize(VECTOR2I(mm(0.3), mm(0.3)))
+            v.SetLayerSet(pcbnew.PAD.PTHMask())
+            v.SetPosition(VECTOR2I(mm(i * ESP_EP_VIAS), mm(j * ESP_EP_VIAS)))
+            v.SetNumber("57")
+            fp.Add(v)
+    for g in list(fp.GraphicalItems()):
+        if g.GetLayer() == pcbnew.F_CrtYd:
+            fp.Remove(g)
+    reach = max(max(abs(p.GetPosition().x) + p.GetSize().x / 2, abs(p.GetPosition().y) + p.GetSize().y / 2)
+                for p in fp.Pads()) + mm(0.25)
+    cy = pcbnew.PCB_SHAPE(fp)
+    cy.SetShape(pcbnew.SHAPE_T_RECT)
+    cy.SetStart(VECTOR2I(-int(reach), -int(reach))); cy.SetEnd(VECTOR2I(int(reach), int(reach)))
+    cy.SetLayer(pcbnew.F_CrtYd); cy.SetWidth(mm(0.05))
+    fp.Add(cy)
+    fp.SetFPID(pcbnew.LIB_ID("steno_fp", ESP_FP_NAME))
+    return fp
+
+
+ESP_SYMBOL = {str(k): (n_, "power_in" if n_.startswith(("VDD", "GND")) else
+                       "passive" if n_ in ("LNA_IN", "XTAL_N", "XTAL_P") else
+                       "input" if n_ == "CHIP_PU" else "bidirectional") for k, n_ in ESP_PIN_NAMES.items()}
+ESP_SYMBOL["29"] = ("VDD_SPI", "power_out")
+esp = None
+for _r in (0, 90, 180, 270):          # sides: CHIP_PU / GPIO0 west (to the MCU), SPI slave north, flash east, crystal south
+    esp = esp_footprint()
+    place(esp, BRAIN["x"], BRAIN["y"], _r, "B", "U400", ESP_PART, True)
+    _c = (BRAIN["x"], BRAIN["y"])
+    if pad_xy(esp, "4")[0] < _c[0] - 3 and pad_xy(esp, "17")[1] < _c[1] - 3 and pad_xy(esp, "33")[0] > _c[0] + 3 \
+            and pad_xy(esp, "53")[1] > _c[1] + 3:
+        break
+    board.Remove(esp)
+else:
+    raise AssertionError("ESP32-S3 orientation search failed")
+register(esp, ESP_SYMBOL)
+for _p, _n in ESP_PINS.items():
+    conn(esp, _p, _n)
+mark_fp(esp, 2.5)                     # a 2.5 mm ring stays free for the pin fan-out (tools/qfn_fanout.py: up to 2.3 mm)
+OCC_BRAIN |= OCC
+
+
+def _brain_sat(spec, ref, value, anchor, nets, rots=(0, 90), margin=0.3, symbol=None, reach=20.0):
+    global OCC_BRAIN
+    if os.environ.get("BRAIN_DEBUG"):
+        np.save(os.path.expanduser("~/.cache/tmp/occ_brain.npy"), OCC_BRAIN | ~INNER_BRAIN)
+    fp = sat(spec, ref, value, anchor, nets, rots=rots, margin=margin, symbol=symbol, reach=reach, occ=OCC_BRAIN,
+             inner=INNER_BRAIN)
+    OCC_BRAIN = OCC_BRAIN | OCC
+    return fp
+
+
+def _out(pin, d, fp=None):
+    """anchor d mm outward (away from the part centre) from pad `pin` of fp (default the ESP32-S3)"""
+    fp = fp or esp
+    x, y = pad_xy(fp, pin)
+    c = (pcbnew.ToMM(fp.GetPosition().x) - KX0, pcbnew.ToMM(fp.GetPosition().y) - KY0)
+    dx, dy = x - c[0], y - c[1]
+    if abs(dx) > abs(dy):
+        return (x + math.copysign(d, dx), y)
+    return (x, y + math.copysign(d, dy))
+
+
+# flash south-east of the ESP (the 8.7 x 6.5 mm courtyard fits the band above the board edge there), the orientation
+# with the shorter QSPI lines
+flash = None
+_best = None
+for _r in (0, 180):
+    _f = load("Package_SON", "WSON-8-1EP_8x6mm_P1.27mm_EP3.4x4.3mm")
+    place(_f, *BRAIN["flash"], _r, "B", "U401", FLASH_PART, True)
+    _L = sum(dist(pad_xy(_f, fp_), pad_xy(esp, ep_)) for fp_, ep_ in (("1", "32"), ("2", "34"), ("3", "31"), ("5", "35"),
+                                                                      ("6", "33"), ("7", "30"), ("8", "29")))
+    board.Remove(_f)
+    if _best is None or _L < _best[0] - 1e-6:
+        _best = (_L, _r)
+flash = add(("Package_SON", "WSON-8-1EP_8x6mm_P1.27mm_EP3.4x4.3mm"), "U401", FLASH_PART, *BRAIN["flash"], _best[1], "B", [],
+            {p: (n_, "power_in" if n_ in ("VCC", "GND", "EP") else "bidirectional") for p, (n_, _) in FLASH_PINS.items()})
+for _p, (_, _n) in FLASH_PINS.items():
+    conn(flash, _p, _n)
+mark_fp(flash, 0.3)
+OCC_BRAIN |= OCC
+# 40 MHz crystal south of the ESP at XTAL_N / XTAL_P (pins 53 / 54), its load caps beside it
+_xa = ((pad_xy(esp, "53")[0] + pad_xy(esp, "54")[0]) / 2, pad_xy(esp, "53")[1] + 5.4)   # beyond the fan-out ring
+xtal40 = None
+for _r in (0, 180, 90, 270):
+    xtal40 = xtal_footprint()
+    place(xtal40, *_xa, _r, "B", "Y400", "40 MHz", True)
+    if dist(pad_xy(xtal40, "1"), pad_xy(esp, "53")) + dist(pad_xy(xtal40, "3"), pad_xy(esp, "54")) < \
+            dist(pad_xy(xtal40, "3"), pad_xy(esp, "53")) + dist(pad_xy(xtal40, "1"), pad_xy(esp, "54")):
+        break
+    board.Remove(xtal40)
+register(xtal40)
+for _p, _n in (("1", "BRAIN_XN"), ("3", "BRAIN_XP"), ("2", "GND"), ("4", "GND")):
+    conn(xtal40, _p, _n)
+mark_fp(xtal40, 0.25)
+OCC_BRAIN |= OCC
+# brain LDO U402 (same part as U301) east of the ESP: VBUS -> +3V3B, 1 uF in (the USB limit of
+# 10 uF on VBUS: 1 + 4.7 + 1 = 6.7 uF), 10 uF out
+_brain_sat(LDO_FP, "U402", LDO_PART, tuple(BRAIN["ldo"]), [("1", "GND"), ("2", "+3V3B"), ("3", "VBUS")],
+           rots=(0, 90, 180, 270), margin=0.1, symbol=LDO_SYMBOL, reach=6.0)
+_u402 = board.FindFootprintByReference("U402")
+_brain_sat(C0805, "C420", "1u", _out("3", 1.8, _u402), [("1", "VBUS"), ("2", "GND")], rots=(0, 90, 180, 270))
+_brain_sat(C0805, "C421", "10u", _out("2", 2.0, _u402), [("1", "+3V3B"), ("2", "GND")], rots=(0, 90, 180, 270))
+# Link pad row J400 (not fitted, pads only): the ten link nets pass through it in a column between the LDO and the ESP, so
+# every pad is in line (the F723 reaches its west end, the ESP its east end); an ESP32-S3 dev board can be wired here
+# instead of U400 (de-risk path).  Order north to south: the ESP's north pins east to west, its west pins, UART.
+BRAIN_LINK = ["HOST_IRQ", "BRAIN_MISO", "BRAIN_SCK", "BRAIN_MOSI", "BRAIN_CS", "BRAIN_IRQ", "BRAIN_BOOT", "BRAIN_EN",
+              "BRAIN_RXD", "BRAIN_TXD"]       # top pads go to the ESP's eastmost north pins (no crossings)
+LINK_PITCH = 1.2
+
+
+def pad_row(ref, n, pitch=LINK_PITCH):
+    """n SMD oval pads 1.6 x 0.8 mm in a column, `pitch` apart (0.4 mm gaps), pad 1 north"""
+    fp = pcbnew.FOOTPRINT(board)
+    fp.SetFPID(pcbnew.LIB_ID("steno_fp", "PadRow_1x%02d_P%.2fmm" % (n, pitch)))
+    fp.SetReference(ref)
+    for k in range(n):
+        pad = pcbnew.PAD(fp)
+        pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+        pad.SetShape(pcbnew.PAD_SHAPE_OVAL)
+        pad.SetSize(VECTOR2I(mm(1.6), mm(0.8)))
+        pad.SetLayerSet(pcbnew.PAD.SMDMask())
+        pad.SetPosition(VECTOR2I(0, mm((k - (n - 1) / 2) * pitch)))
+        pad.SetNumber(str(k + 1))
+        fp.Add(pad)
+    h = (n - 1) / 2 * pitch + 0.4 + 0.1
+    cy = pcbnew.PCB_SHAPE(fp)
+    cy.SetShape(pcbnew.SHAPE_T_RECT)
+    cy.SetStart(VECTOR2I(mm(-1.05), mm(-h))); cy.SetEnd(VECTOR2I(mm(1.05), mm(h)))
+    cy.SetLayer(pcbnew.F_CrtYd); cy.SetWidth(mm(0.05))
+    fp.Add(cy)
+    return fp
+
+
+_jl = sat(pad_row("J400", len(BRAIN_LINK)), "J400", "brain link pads (not fitted)", tuple(BRAIN["link"]),
+          [(str(k + 1), n_) for k, n_ in enumerate(BRAIN_LINK)], rots=(0,), margin=0.05, reach=3.0, occ=OCC_BRAIN,
+          inner=INNER_BRAIN)
+_jl.SetDNP(True)
+OCC_BRAIN |= OCC
+# test pads for the brain's USB (GPIO19 / 20) south-east of the ESP.  +3V3B: probe C421.
+for _k, _n in enumerate(["BRAIN_USB_DM", "BRAIN_USB_DP"]):
+    tp_n += 1
+    sat(("TestPoint", "TestPoint_Pad_D1.0mm"), "TP%d" % tp_n, _n, (BRAIN["usb_tp"][0] + 2.54 * _k, BRAIN["usb_tp"][1]),
+        [("1", _n)], rots=(0,), margin=0.0, reach=4.0, occ=OCC_BRAIN, inner=INNER_BRAIN)
+    OCC_BRAIN |= OCC
+for _ref, _n, _pad in (("C430", "BRAIN_XN", "1"), ("C431", "BRAIN_XP", "3")):
+    _brain_sat(C0603, _ref, XTAL40_CAP, _out(_pad, 1.6, xtal40), [("1", _n), ("2", "GND")], rots=(0, 90, 180, 270))
+# decoupling (HW guide: 0.1 uF at each digital supply pin, 1 uF + 0.1 uF at VDD_SPI, 10 uF on VDD3P3; radio off, so the
+# LC filter on VDD3P3 is left out)
+for _ref, _val, _fpx, _pin, _n in (("C401", "100n", C0603, "2", "+3V3B"), ("C400", "10u", C0805, "3", "+3V3B"),
+                                    ("C402", "100n", C0603, "20", "+3V3B"), ("C404", "100n", C0603, "29", "BRAIN_VSPI"),
+                                    ("C403", "1u", C0603, "29", "BRAIN_VSPI"), ("C405", "100n", C0603, "46", "+3V3B"),
+                                    ("C407", "100n", C0603, "55", "+3V3B"), ("C406", "1u", C0603, "56", "+3V3B")):
+    _brain_sat(_fpx, _ref, _val, _out(_pin, 2.0), [("1", _n), ("2", "GND")], rots=(0, 90, 180, 270))
+_brain_sat(C0603, "C410", "100n", _out("8", 1.6, flash), [("1", "BRAIN_VSPI"), ("2", "GND")], rots=(0, 90, 180, 270))
+# CHIP_PU: held low by R400 until the F723 drives BRAIN_EN high (no auto-start before USB enumeration; the F723 sets the
+# power-up and reset timing, so the HW guide's RC delay is not needed: CHIP_PU is never floating).  GPIO0 pull-up,
+# GPIO45 pull-down.  R400 / R402 sit at the ESP's south-west corner, out of the link's way.
+_brain_sat(R0603, "R400", "100k", tuple(BRAIN["pulls"][0]), [("1", "BRAIN_EN"), ("2", "GND")], rots=(0, 90, 180, 270))
+_brain_sat(R0603, "R402", "10k", tuple(BRAIN["pulls"][1]), [("1", "BRAIN_BOOT"), ("2", "+3V3B")], rots=(0, 90, 180, 270))
+_brain_sat(R0603, "R403", "10k", _out("51", 2.0), [("1", "BRAIN_GPIO45"), ("2", "GND")], rots=(0, 90, 180, 270), reach=30.0)
 
 # ================================================================ STANDOFF HOLES
 def standoff(ref):
@@ -1772,7 +2045,8 @@ with open(os.path.join(OUT, "bom.csv"), "w") as f:
 lib_dir = os.path.join(OUT, "steno_fp.pretty")
 os.makedirs(lib_dir, exist_ok=True)
 sexp_io = pcbnew.PCB_IO_MGR.FindPlugin(pcbnew.PCB_IO_MGR.KICAD_SEXP)
-for fp in (switch_placeholder("REF**", "lib"), standoff("REF**"), pad_pair("REF**"), mcu_footprint(),
+for fp in (switch_placeholder("REF**", "lib"), standoff("REF**"), pad_pair("REF**"), pad_row("REF**", len(BRAIN_LINK)),
+           esp_footprint(), mcu_footprint(),
            xtal_footprint()):
     fp.SetValue(str(fp.GetFPID().GetLibItemName()))
     sexp_io.FootprintSave(lib_dir, fp)

@@ -18,6 +18,7 @@ y = back strip) unless noted.
 | 4f | 2026-11-27 | LDO heat copper restored, thermal model |
 | 4g | 2026-11-28 | outline = true offset of the keys, 3.5 mm to every cap |
 | now | 2026-11-29 on | 4 layers, electronics under the keys, 2.5 mm to the caps, USB4105-GF-A-060, 21 then 22 standoffs (`README.md`) |
+| rev B | 2026-12-05 | + ESP32-S3R8 brain, 64 MB flash, own LDO, J400 link pads, routed as a delta on rev A (section 8) |
 
 What still holds from the phase-4 design record (part numbers, datasheet sources, power budget, electrical reasoning)
 moved to `README.md` section 5.
@@ -355,3 +356,19 @@ check_usb, ERC, plate, renders not run. Applied at 19.29 mm in phase 4e.
   TP10 in front of pin 40; strip GND-via search y <= 7. (8) Silk keepout = courtyard - 0.4 mm; TP12 at (124.0, 1.5).
 - Cost: LDO vias 26 -> 17, island 0.5 mm shorter (+1-2 C estimate); F.Cu GND cut by the rail. Advice for a wider pitch:
   re-apply the ideas, not the constants; expect about -2 mm (15.74 -> 13.7).
+
+## 8. Rev B brain (2026-12-05)
+
+- **Placement**: the only free patch big enough was east of the MCU between R5C9, T4 and R6C10 (about 37 x 12 + 23 x 22
+  mm with no rev A copper on either outer layer, measured on the routed board). A 2.5 mm ring around the QFN is kept free
+  for the fan-out.
+- **Routing**: a full re-route was not attempted (Freerouting changes every net, and rev A carries post-route work).
+  The delta: rev A copper locked, comb fan-out (`qfn_fanout.py`), Rust router in locked stages. What failed on the way:
+  routing everything at once (the router walls in late nets); a 2-row test-pad block on the link (inner pads walled
+  in: replaced by the in-line pad row J400); finalize between stages (it strips unrouted fan-out stubs); stale zone fill
+  (refill after adding parts); grid ends short of off-grid pads (`join_gaps.py`); the HW guide's RC on CHIP_PU (dropped:
+  the F723 drives EN, R400 keeps it low).
+- **Pins**: F723 IRQ / EN / BOOT moved from the south edge (PD0-PD4) to PD12-PD15 on the east edge (the firmware
+  agent's choice); the south group alone could not be fanned out next to the existing MCU escape.
+- **Power**: buck rejected (VDD / VDDA must share a source; the brain alone does not need it); SOT-223 kept for U402.
+- **Flash**: 32 MB W25Q256JV changed to 64 MB W25Q512JV (lexicon 37.7 MB + dictionary 8.0 MB + A/B images).

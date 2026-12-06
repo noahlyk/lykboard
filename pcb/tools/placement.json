@@ -124,5 +124,62 @@
   "R6C11": 4,
   "R6C12": 4,
   "R6C13": 4
+ },
+ "brain": {
+  "x": 161.0,
+  "y": 103.0,
+  "flash": [
+   173.0,
+   111.7
+  ],
+  "ldo": [
+   171.3,
+   103.6
+  ],
+  "region": [
+   [
+    137.5,
+    95.0,
+    180.0,
+    103.0
+   ],
+   [
+    155.0,
+    95.0,
+    177.0,
+    116.5
+   ],
+   [
+    176.5,
+    108.0,
+    186.0,
+    116.5
+   ],
+   [
+    137.5,
+    103.0,
+    156.0,
+    107.2
+   ]
+  ],
+  "why": "rev B brain patch: no rev A copper on either outer layer (measured on the routed board 2026-12-05), between R5C9, T4 and R6C10; hand-set, kept by place_electronics.py",
+  "usb_tp": [
+   179.0,
+   111.5
+  ],
+  "link": [
+   140.5,
+   101.0
+  ],
+  "pulls": [
+   [
+    155.0,
+    108.6
+   ],
+   [
+    155.0,
+    110.6
+   ]
+  ]
  }
 }
