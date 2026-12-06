@@ -32,7 +32,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use steno_pages::{Col, Txt};
+use steno_pages::{Column, Mapped, Store, Txt};
 
 pub const JOIN: u32 = 1 << 23;
 pub const SPELL: u32 = 1 << 24;
@@ -578,7 +578,7 @@ pub struct Reading {
     trail: u32,
 }
 
-pub struct Model<'a> {
+pub struct Model<'a, S: Store<'a> = Mapped> {
     sound_names: Vec<String>,
     sound_spelling: Vec<String>,
     /// Whether each sound is a vowel
@@ -610,27 +610,27 @@ pub struct Model<'a> {
     two_suffixes: Vec<(u32, u32, String, bool)>,
     spelling: Vec<(u32, String)>,
     /// The known outlines by their strokes (without the join key), each the first of its strokes
-    stems: Table<'a>,
-    stem_outlines: Lists<'a>,
-    stem_text: Texts<'a>,
+    stems: Table<'a, S>,
+    stem_outlines: Lists<'a, S>,
+    stem_text: Texts<'a, S>,
     /// A known outline's word's rarity, as a word's
-    stem_cost: Col<'a, u32>,
+    stem_cost: S::Col<u32>,
     /// Where a known outline's word's sounds end in the trie, to carry on into a longer word
-    stem_nodes: Lists<'a>,
+    stem_nodes: Lists<'a, S>,
     max_stem: usize,
     /// `R` and `ER`: an R-coloured vowel is often struck as the `-R` key (`PHART`, *mat-er-*)
     r_sound: u8,
     er_sound: u8,
-    words: Texts<'a>,
-    word_cost: Col<'a, u32>,
+    words: Texts<'a, S>,
+    word_cost: S::Col<u32>,
     /// Every word's text, to tell a reading of several pieces that spells a real word from one that does not
-    known: Table<'a>,
+    known: Table<'a, S>,
     /// Real words past the lexicon, as `(spelling_hash, rank)` sorted (two columns): what pieces may spell
-    spelling_hashes: Col<'a, u64>,
-    spelling_ranks: Col<'a, u32>,
+    spelling_hashes: S::Col<u64>,
+    spelling_ranks: S::Col<u32>,
     /// Where each run of spellings by a hash's top [`SPELLING_BUCKET_BITS`] bits starts in
     /// `spellings` (and one past the last): a lookup searches a handful, not the whole table
-    spelling_buckets: Col<'a, u32>,
+    spelling_buckets: S::Col<u32>,
     /// The morphemes are `words[first_morpheme..]`, each a prefix or a suffix
     first_morpheme: u32,
     morpheme_prefix: Vec<bool>,
@@ -639,13 +639,13 @@ pub struct Model<'a> {
     chord_morpheme: (Vec<bool>, Vec<bool>),
     /// The trie's nodes and one past the last, whose `first` ends the last node's children ([`Node`]);
     /// node `n`'s words are `ends[end_start[n]..end_start[n + 1]]`
-    nodes: Col<'a, Node>,
-    end_start: Col<'a, u32>,
-    masks: Col<'a, u64>,
+    nodes: S::Col<Node>,
+    end_start: S::Col<u32>,
+    masks: S::Col<u64>,
     /// What ends at each node, `(word, extra)` in two columns
-    ends_word: Col<'a, u32>,
-    ends_extra: Col<'a, u8>,
-    context: Context<'a>,
+    ends_word: S::Col<u32>,
+    ends_extra: S::Col<u8>,
+    context: Context<'a, S>,
     /// The name lane's model (`#/` then a name's outline): a model of its own over the names alone,
     /// never consulted for any other run
     names: Option<Box<Self>>,
@@ -662,19 +662,19 @@ pub struct Model<'a> {
 /// and each first word's pairs (`rows`, by the second word's id, sorted) with their pointwise
 /// mutual information in quarter bits. Everything is worked out by the packer: the decoder adds
 /// and compares whole numbers only, so a plugin answers exactly as lyk does.
-struct Context<'a> {
-    words: Texts<'a>,
-    table: Option<Table<'a>>,
-    left: Col<'a, u8>,
-    right: Col<'a, u8>,
-    rows: Col<'a, u32>,
-    next: Col<'a, u32>,
-    pmi: Col<'a, i8>,
+struct Context<'a, S: Store<'a>> {
+    words: Texts<'a, S>,
+    table: Option<Table<'a, S>>,
+    left: S::Col<u8>,
+    right: S::Col<u8>,
+    rows: S::Col<u32>,
+    next: S::Col<u32>,
+    pmi: S::Col<i8>,
     /// log2(the count taken for a pair the list lacks, times every pair's count), in quarter bits
     unseen: u32,
 }
 
-impl Context<'_> {
+impl<'a, S: Store<'a>> Context<'a, S> {
     fn id(&self, word: &str) -> Option<u32> {
         self.table.as_ref()?.get(spelling_hash(word), |id| {
             *self.words.get(id as usize) == *word
@@ -754,22 +754,15 @@ fn le<const N: usize>(row: &[u8], at: usize) -> [u8; N] {
 /// Strings end to end in one buffer, each by its number: the words and the known outlines'
 /// words, without a heap allocation apiece.
 ///
-/// (Board: the pool is a `&str` when the image is mapped whole, else read through a page window; a text comes out
-/// as a [`Txt`], borrowed or copied, never a reference into a page.)
+/// (Board: the pool is a `&str` when the image is mapped whole ([`Mapped`]), else read through a page window and a
+/// text comes out as a [`Txt`], borrowed or copied, never a reference into a page.)
 #[derive(Clone, Copy)]
-struct Texts<'a> {
-    pool: Pool<'a>,
-    ends: Col<'a, u32>,
+struct Texts<'a, S: Store<'a>> {
+    pool: S::Pool,
+    ends: S::Col<u32>,
 }
 
-/// [`Texts`]' pool.
-#[derive(Clone, Copy)]
-enum Pool<'a> {
-    Mem(&'a str),
-    Paged(Col<'a, u8>),
-}
-
-impl<'a> Texts<'a> {
+impl<'a, S: Store<'a>> Texts<'a, S> {
     fn len(&self) -> usize {
         self.ends.len()
     }
@@ -780,29 +773,25 @@ impl<'a> Texts<'a> {
     }
     /// Text `at`.
     #[inline]
-    fn get(&self, at: usize) -> Txt<'a> {
+    fn get(&self, at: usize) -> S::Text {
         let start = at
             .checked_sub(1)
             .map_or(0, |before| self.ends.get(before) as usize);
-        let end = self.ends.get(at) as usize;
-        match self.pool {
-            Pool::Mem(pool) => Txt::Borrowed(&pool[start..end]),
-            Pool::Paged(pool) => pool.text(start..end),
-        }
+        S::text(self.pool, start..self.ends.get(at) as usize)
     }
 }
 
 /// Lists end to end in one buffer, each by its number: the known outlines and where their words
 /// end in the trie.
 #[derive(Clone, Copy)]
-struct Lists<'a> {
-    items: Col<'a, u32>,
-    ends: Col<'a, u32>,
+struct Lists<'a, S: Store<'a>> {
+    items: S::Col<u32>,
+    ends: S::Col<u32>,
 }
 
-impl<'a> Lists<'a> {
+impl<'a, S: Store<'a>> Lists<'a, S> {
     #[inline]
-    fn get(&self, at: usize) -> Col<'a, u32> {
+    fn get(&self, at: usize) -> S::Col<u32> {
         let start = at
             .checked_sub(1)
             .map_or(0, |before| self.ends.get(before) as usize);
@@ -814,12 +803,12 @@ impl<'a> Lists<'a> {
 /// slot holds an id plus one (0 is empty), placed by the top bits of its key's hash and probed
 /// on from there, and a lookup checks the key itself. Built once, never a heap allocation a key.
 #[derive(Clone, Copy)]
-struct Table<'a> {
-    slots: Col<'a, u32>,
+struct Table<'a, S: Store<'a>> {
+    slots: S::Col<u32>,
     shift: u32,
 }
 
-impl Table<'_> {
+impl<'a, S: Store<'a>> Table<'a, S> {
     /// The slot of the id whose key `same` says it is, or the empty one where it would go.
     fn find(&self, hash: u64, same: impl Fn(u32) -> bool) -> usize {
         // Mixed first (SplitMix64's finish), so every bit of the hash moves the slot
@@ -915,7 +904,7 @@ pub fn spelling_hash(text: &str) -> u64 {
     })
 }
 
-impl<'a> Model<'a> {
+impl<'a, S: Store<'a>> Model<'a, S> {
     /// Whether word id `w` is a morpheme, and if so whether a prefix.
     fn morpheme(&self, w: u32) -> Option<bool> {
         w.checked_sub(self.first_morpheme)
@@ -1050,7 +1039,7 @@ fn rank_cost(rank: u32, weight: u32) -> u32 {
     libm::round(log2 * f64::from(weight) / 10.0) as u32
 }
 
-impl<'a> Model<'a> {
+impl<'a, S: Store<'a>> Model<'a, S> {
     /// The small tables at the start of a LYKS blob (sounds, chord tables, vowels, suffixes, spelling, prefixes),
     /// read as `Model::load` reads them; `r.at` ends where the known outlines start.
     pub(crate) fn small(r: &mut Reader<'_>, c: Costs) -> Option<Small> {
@@ -1152,11 +1141,11 @@ impl<'a> Model<'a> {
     pub const fn word_count(&self) -> usize {
         self.first_morpheme as usize
     }
-    pub const fn node_count(&self) -> usize {
+    pub fn node_count(&self) -> usize {
         self.nodes.len() - 1
     }
     /// A trie's edges, one into each node but the root.
-    pub const fn edge_count(&self) -> usize {
+    pub fn edge_count(&self) -> usize {
         self.nodes.len() - 2
     }
 
@@ -1565,7 +1554,7 @@ impl<'a> Model<'a> {
 
     /// A node's children, each with its id.
     #[inline]
-    fn children(&self, node: u32) -> impl Iterator<Item = (u32, Node)> + use<'_, 'a> {
+    fn children(&self, node: u32) -> impl Iterator<Item = (u32, Node)> + use<'_, 'a, S> {
         let (first, end) = (
             self.nodes.get(node as usize).first,
             self.nodes.get(node as usize + 1).first,
@@ -2485,10 +2474,10 @@ impl<'a> Model<'a> {
     /// A piece's text.
     fn piece_text<'b>(&'b self, piece: Piece, locked: Option<&'b str>) -> Txt<'b> {
         match piece {
-            Piece::Word(w) | Piece::Morpheme(w) => self.words.get(w as usize),
+            Piece::Word(w) | Piece::Morpheme(w) => S::txt(self.words.get(w as usize)),
             Piece::Suffix(s) => Txt::Borrowed(&self.suffixes[s as usize].1),
             Piece::TwoSuffix(s) => Txt::Borrowed(&self.two_suffixes[s as usize].2),
-            Piece::Stem(s) | Piece::Slip(s) => self.stem_text.get(s as usize),
+            Piece::Stem(s) | Piece::Slip(s) => S::txt(self.stem_text.get(s as usize)),
             Piece::Locked => Txt::Borrowed(locked.unwrap_or_default()),
         }
     }

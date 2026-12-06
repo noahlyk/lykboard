@@ -14,10 +14,10 @@
 //!
 //! The image must start 8-aligned (flash pages are; on the host the caller copies it into `u64`s).
 
-use super::{Context, Costs, Lists, MAGIC, Model, Node, Pool, Reader, Table, Texts, VERSION, rel};
+use super::{Context, Costs, Lists, MAGIC, Model, Node, Reader, Table, Texts, VERSION, rel};
 use alloc::string::String;
 use alloc::vec::Vec;
-use steno_pages::{Col, Pages};
+use steno_pages::{Col, Column, Mapped, Paged, Pages, Pool, Store};
 
 pub const FLAT_MAGIC: &[u8; 4] = b"LYKF";
 pub const FLAT_VERSION: u32 = 1;
@@ -209,8 +209,41 @@ fn owned_or_mem<'a>(b: Bytes<'a>, copy: &'a mut Vec<u8>) -> &'a [u8] {
     copy
 }
 
+/// A column as the model's kind of storage holds it.
+fn col<'a, S: Store<'a>, T: bytemuck::Pod>(c: Col<'a, T>) -> Result<S::Col<T>, FlatError> {
+    S::col(c).ok_or(FlatError::Corrupt)
+}
+
+fn texts_of<'a, S: Store<'a>>(
+    pool: Pool<'a>,
+    ends: Col<'a, u32>,
+    verify: bool,
+) -> Result<Texts<'a, S>, FlatError> {
+    if verify {
+        texts(pool, ends)?;
+    }
+    Ok(Texts {
+        pool: S::pool(pool).ok_or(FlatError::Corrupt)?,
+        ends: col::<S, _>(ends)?,
+    })
+}
+
+fn lists_of<'a, S: Store<'a>>(
+    items: Col<'a, u32>,
+    ends: Col<'a, u32>,
+    verify: bool,
+) -> Result<Lists<'a, S>, FlatError> {
+    if verify {
+        lists(items, ends)?;
+    }
+    Ok(Lists {
+        items: col::<S, _>(items)?,
+        ends: col::<S, _>(ends)?,
+    })
+}
+
 /// Texts end to end: every end within the pool, ascending, on a character boundary.
-fn texts<'a>(pool: Pool<'a>, ends: Col<'a, u32>) -> Result<Texts<'a>, FlatError> {
+fn texts<'a>(pool: Pool<'a>, ends: Col<'a, u32>) -> Result<(), FlatError> {
     let copy;
     let text: &str = match pool {
         Pool::Mem(p) => p,
@@ -227,10 +260,10 @@ fn texts<'a>(pool: Pool<'a>, ends: Col<'a, u32>) -> Result<Texts<'a>, FlatError>
         }
         last = e;
     }
-    Ok(Texts { pool, ends })
+    Ok(())
 }
 
-fn lists<'a>(items: Col<'a, u32>, ends: Col<'a, u32>) -> Result<Lists<'a>, FlatError> {
+fn lists<'a>(items: Col<'a, u32>, ends: Col<'a, u32>) -> Result<(), FlatError> {
     let mut last = 0;
     for e in ends.iter() {
         let e = e as usize;
@@ -239,7 +272,7 @@ fn lists<'a>(items: Col<'a, u32>, ends: Col<'a, u32>) -> Result<Lists<'a>, FlatE
         }
         last = e;
     }
-    Ok(Lists { items, ends })
+    Ok(())
 }
 
 /// Whether a column never goes down.
@@ -252,26 +285,54 @@ fn ascending(col: Col<'_, u32>) -> bool {
     })
 }
 
-fn table(
-    slots: Col<'_, u32>,
+fn table<'a, S: Store<'a>>(
+    slots: Col<'a, u32>,
     shift: u32,
     ids: usize,
     verify: bool,
-) -> Result<Table<'_>, FlatError> {
+) -> Result<Table<'a, S>, FlatError> {
     if !slots.len().is_power_of_two()
         || 64 - shift != slots.len().trailing_zeros()
         || (verify && slots.iter().any(|s| s as usize > ids))
     {
         return Err(FlatError::Corrupt);
     }
-    Ok(Table { slots, shift })
+    Ok(Table {
+        slots: col::<S, _>(slots)?,
+        shift,
+    })
 }
 
-impl<'a> Model<'a> {
+impl<'a> Model<'a, Mapped> {
     /// Open a flat image in place. Opening always checks the header, every section's bounds, lengths and alignment;
     /// with `verify` also the CRC and every index in the tables (passes over the whole image: about 30 MB of flash,
     /// so the brain verifies when the partition is written and opens without it at boot).
     pub fn open(image: &'a [u8], verify: bool) -> Result<Self, FlatError> {
+        Self::open_bytes(Col::Mem(image), verify, &[])
+    }
+
+    /// [`Self::blob_id`] of an image read through pages.
+    pub fn blob_id_pages(pages: &dyn Pages) -> Option<u64> {
+        if pages.len() < 24 {
+            return None;
+        }
+        let mut b = [0u8; 24];
+        pages.read(0, &mut b);
+        Self::blob_id(&b)
+    }
+
+    /// The blob id the image was made from (FNV-1a of the LYKS blob), what the tag-team handshake reports.
+    pub fn blob_id(image: &[u8]) -> Option<u64> {
+        let b = image.get(16..24)?;
+        (image.get(..4)? == FLAT_MAGIC)
+            .then(|| u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]))
+    }
+}
+
+impl<'a> Model<'a, Paged> {
+    /// An image mapped whole, opened as the paged kind of model (the type [`Self::open_pages`] gives), for a caller
+    /// that holds either in one place (the brain). [`Model::open`] is the faster kind for a whole image.
+    pub fn open_whole(image: &'a [u8], verify: bool) -> Result<Self, FlatError> {
         Self::open_bytes(Col::Mem(image), verify, &[])
     }
 
@@ -291,7 +352,9 @@ impl<'a> Model<'a> {
     ) -> Result<Self, FlatError> {
         Self::open_bytes(Col::paged(pages, 0, pages.len()), verify, pinned)
     }
+}
 
+impl<'a, S: Store<'a>> Model<'a, S> {
     fn open_bytes(
         image: Bytes<'a>,
         verify: bool,
@@ -346,20 +409,8 @@ impl<'a> Model<'a> {
             .filter(|_| r.at == small_bytes.len())
             .ok_or(FlatError::Section(sec::SMALL))?;
 
-        let texts = |pool, ends| {
-            if verify {
-                texts(pool, ends)
-            } else {
-                Ok(Texts { pool, ends })
-            }
-        };
-        let lists = |items, ends| {
-            if verify {
-                lists(items, ends)
-            } else {
-                Ok(Lists { items, ends })
-            }
-        };
+        let texts = |pool, ends| texts_of::<S>(pool, ends, verify);
+        let lists = |items, ends| lists_of::<S>(items, ends, verify);
         let words = texts(
             s.text(sec::WORD_TEXT, verify)?,
             s.cast(sec::WORD_TEXT_ENDS)?,
@@ -455,11 +506,11 @@ impl<'a> Model<'a> {
             } else {
                 Some(table(ctx_slots, ctx_shift, ctx_words.len(), verify)?)
             },
-            left,
-            right,
-            rows,
-            next,
-            pmi,
+            left: col::<S, _>(left)?,
+            right: col::<S, _>(right)?,
+            rows: col::<S, _>(rows)?,
+            next: col::<S, _>(next)?,
+            pmi: col::<S, _>(pmi)?,
             unseen: u32_at(&head, 44),
         };
         let mut copy = Vec::new();
@@ -534,25 +585,25 @@ impl<'a> Model<'a> {
             stems,
             stem_outlines,
             stem_text,
-            stem_cost,
+            stem_cost: col::<S, _>(stem_cost)?,
             stem_nodes,
             max_stem: u32_at(&head, 40) as usize,
             r_sound,
             er_sound,
             known,
-            spelling_hashes,
-            spelling_ranks,
-            spelling_buckets,
+            spelling_hashes: col::<S, _>(spelling_hashes)?,
+            spelling_ranks: col::<S, _>(spelling_ranks)?,
+            spelling_buckets: col::<S, _>(spelling_buckets)?,
             first_morpheme,
             morpheme_prefix,
             chord_morpheme,
             words,
-            word_cost,
-            nodes,
-            end_start,
-            masks,
-            ends_word,
-            ends_extra,
+            word_cost: col::<S, _>(word_cost)?,
+            nodes: col::<S, _>(nodes)?,
+            end_start: col::<S, _>(end_start)?,
+            masks: col::<S, _>(masks)?,
+            ends_word: col::<S, _>(ends_word)?,
+            ends_extra: col::<S, _>(ends_extra)?,
             context,
             names,
             shown,
@@ -560,23 +611,6 @@ impl<'a> Model<'a> {
             beam: super::BEAM,
             c,
         })
-    }
-
-    /// [`Self::blob_id`] of an image read through pages.
-    pub fn blob_id_pages(pages: &dyn Pages) -> Option<u64> {
-        if pages.len() < 24 {
-            return None;
-        }
-        let mut b = [0u8; 24];
-        pages.read(0, &mut b);
-        Self::blob_id(&b)
-    }
-
-    /// The blob id the image was made from (FNV-1a of the LYKS blob), what the tag-team handshake reports.
-    pub fn blob_id(image: &[u8]) -> Option<u64> {
-        let b = image.get(16..24)?;
-        (image.get(..4)? == FLAT_MAGIC)
-            .then(|| u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]))
     }
 }
 

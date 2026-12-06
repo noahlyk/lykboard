@@ -11,6 +11,8 @@
 //! - The model is opened in place from a flat image ([`core::Model::open`], made by [`flatten`] from lyk's
 //!   `05-lyk-solver.bin`) instead of decoded into a heap: 28 MB of heap in keymux, a few KB here.
 //! - The working memory's slot per trie node (7 MB) is a small hash table ([`core::SlotMap`]).
+//! - Generic over its storage (`Model<'a, S>`, [`Mapped`] or [`Paged`]), compiled once per kind: the image mapped
+//!   whole reads plain slices, one read through the page window reads columns that may be paged.
 //! - A beam width other than 512 ([`core::Model::set_beam`]), for the benchmark.
 //! - A hard deadline with best-so-far ([`core::Scratch::set_deadline`]): out of time inside a stroke, the answer is
 //!   the best reading of the strokes before it with the rest read back as keys, and the next call goes on from
@@ -48,6 +50,9 @@ extern crate alloc;
 pub mod core;
 
 pub use crate::core::{Deadline, FlatError, Model, Reading, Scratch, parse_stroke, pin_plan};
+/// The model's storage kinds: [`Model::open`] gives a [`Mapped`] one (plain slices, the fast path), the page window
+/// a [`Paged`] one.
+pub use steno_pages::{Mapped, Paged};
 
 #[cfg(feature = "std")]
 pub use crate::core::pack::{blob_id, flatten};

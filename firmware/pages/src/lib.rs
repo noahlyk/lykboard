@@ -13,6 +13,8 @@
 //!   (`Mem`, the fast path: the host, or a partition small enough to map) or read through [`Pages`] (`Paged`).
 //!   Values come out by value, never as references into a page that a later read could unmap.
 //! - [`Txt`]: a text read out of a column: borrowed when mapped whole, copied when paged.
+//! - [`Store`]: what a reader of columns is generic over, so each kind is compiled on its own: [`Mapped`] (plain
+//!   slices ([`Slice`]) and `&str`, no abstraction left on the fast path) or [`Paged`] ([`Col`], [`Pool`], [`Txt`]).
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -24,7 +26,10 @@
     clippy::len_without_is_empty,
     clippy::missing_errors_doc,
     clippy::return_self_not_must_use,
-    clippy::iter_without_into_iter
+    clippy::iter_without_into_iter,
+    // The whole-mapped columns must cost what a slice costs; the release profile is opt-level "s", whose inliner
+    // does not always see that by itself (solver-bench, docs/solver-bench.md)
+    clippy::inline_always
 )]
 
 extern crate alloc;
@@ -588,6 +593,180 @@ impl PartialEq<str> for Txt<'_> {
 impl PartialEq<&str> for Txt<'_> {
     fn eq(&self, other: &&str) -> bool {
         **self == **other
+    }
+}
+
+/// What [`Store::Col`] is: a column of plain values read by index. Plain slices are one (the whole-mapped fast
+/// path, every call a slice's own), [`Col`] the other.
+pub trait Column<T>: Copy {
+    type Iter: DoubleEndedIterator<Item = T> + ExactSizeIterator;
+    fn len(&self) -> usize;
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    /// Value `i`. Panics past the end.
+    fn get(&self, i: usize) -> T;
+    /// The values `r`. Panics when `r` is not within the column.
+    fn slice(&self, r: Range<usize>) -> Self;
+    fn iter(&self) -> Self::Iter;
+    /// As `slice::binary_search`.
+    fn binary_search(&self, x: &T) -> Result<usize, usize>
+    where
+        T: Ord;
+}
+
+/// A slice as a [`Column`] (a newtype, so slices elsewhere keep their own `get` and `iter`): what [`Mapped`] reads,
+/// every call inlined to the slice's own.
+pub struct Slice<'a, T>(pub &'a [T]);
+
+impl<T> Clone for Slice<'_, T> {
+    #[inline(always)]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T> Copy for Slice<'_, T> {}
+
+impl<'a, T: bytemuck::Pod> Column<T> for Slice<'a, T> {
+    type Iter = core::iter::Copied<core::slice::Iter<'a, T>>;
+    #[inline(always)]
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+    #[inline(always)]
+    fn get(&self, i: usize) -> T {
+        self.0[i]
+    }
+    #[inline(always)]
+    fn slice(&self, r: Range<usize>) -> Self {
+        Slice(&self.0[r])
+    }
+    #[inline(always)]
+    fn iter(&self) -> Self::Iter {
+        self.0.iter().copied()
+    }
+    #[inline]
+    fn binary_search(&self, x: &T) -> Result<usize, usize>
+    where
+        T: Ord,
+    {
+        self.0.binary_search(x)
+    }
+}
+
+impl<'a, T: bytemuck::Pod> Column<T> for Col<'a, T> {
+    type Iter = Iter<'a, T>;
+    #[inline]
+    fn len(&self) -> usize {
+        Col::len(self)
+    }
+    #[inline]
+    fn get(&self, i: usize) -> T {
+        Col::get(self, i)
+    }
+    #[inline]
+    fn slice(&self, r: Range<usize>) -> Self {
+        Col::slice(self, r)
+    }
+    #[inline]
+    fn iter(&self) -> Self::Iter {
+        Col::iter(self)
+    }
+    fn binary_search(&self, x: &T) -> Result<usize, usize>
+    where
+        T: Ord,
+    {
+        Col::binary_search(self, x)
+    }
+}
+
+/// A pool of UTF-8 texts end to end: a `&str` when mapped whole, else bytes read through pages.
+#[derive(Clone, Copy)]
+pub enum Pool<'a> {
+    Mem(&'a str),
+    Paged(Col<'a, u8>),
+}
+
+impl<'a> Pool<'a> {
+    /// The text in bytes `r`.
+    #[inline]
+    pub fn text(&self, r: Range<usize>) -> Txt<'a> {
+        match self {
+            Self::Mem(pool) => Txt::Borrowed(&pool[r]),
+            Self::Paged(pool) => pool.text(r),
+        }
+    }
+}
+
+/// How a reader's columns are stored, chosen once at its type.
+///
+/// The reader is compiled once per kind, so the whole-mapped kind ([`Mapped`]) reads plain slices with no dispatch at all and the paged kind ([`Paged`]) goes
+/// through [`Col`] (which still reads a section mapped whole, a pinned one, as a slice).
+pub trait Store<'a>: Copy + 'a {
+    /// A column of `T`.
+    type Col<T: bytemuck::Pod>: Column<T>;
+    /// A text pool.
+    type Pool: Copy;
+    /// A text read from a pool.
+    type Text: Deref<Target = str>;
+    /// A column as this kind holds it, `None` when it cannot (a paged column for [`Mapped`]).
+    fn col<T: bytemuck::Pod>(col: Col<'a, T>) -> Option<Self::Col<T>>;
+    /// A pool as this kind holds it.
+    fn pool(pool: Pool<'a>) -> Option<Self::Pool>;
+    /// The text in bytes `r` of `pool`.
+    fn text(pool: Self::Pool, r: Range<usize>) -> Self::Text;
+    /// A text as a [`Txt`].
+    fn txt(text: Self::Text) -> Txt<'a>;
+}
+
+/// Mapped whole: slices and `&str`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Mapped;
+
+/// Read through pages (or pinned sections mapped whole): [`Col`], [`Pool`], [`Txt`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Paged;
+
+impl<'a> Store<'a> for Mapped {
+    type Col<T: bytemuck::Pod> = Slice<'a, T>;
+    type Pool = &'a str;
+    type Text = &'a str;
+    fn col<T: bytemuck::Pod>(col: Col<'a, T>) -> Option<Slice<'a, T>> {
+        col.as_mem().map(Slice)
+    }
+    fn pool(pool: Pool<'a>) -> Option<&'a str> {
+        match pool {
+            Pool::Mem(s) => Some(s),
+            Pool::Paged(b) => core::str::from_utf8(b.as_mem()?).ok(),
+        }
+    }
+    #[inline(always)]
+    fn text(pool: &'a str, r: Range<usize>) -> &'a str {
+        &pool[r]
+    }
+    #[inline(always)]
+    fn txt(text: &'a str) -> Txt<'a> {
+        Txt::Borrowed(text)
+    }
+}
+
+impl<'a> Store<'a> for Paged {
+    type Col<T: bytemuck::Pod> = Col<'a, T>;
+    type Pool = Pool<'a>;
+    type Text = Txt<'a>;
+    fn col<T: bytemuck::Pod>(col: Col<'a, T>) -> Option<Col<'a, T>> {
+        Some(col)
+    }
+    fn pool(pool: Pool<'a>) -> Option<Pool<'a>> {
+        Some(pool)
+    }
+    #[inline]
+    fn text(pool: Pool<'a>, r: Range<usize>) -> Txt<'a> {
+        pool.text(r)
+    }
+    #[inline]
+    fn txt(text: Txt<'a>) -> Txt<'a> {
+        text
     }
 }
 

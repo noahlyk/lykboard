@@ -50,6 +50,7 @@ impl SlotMap {
 
     /// `node`'s place in the beam of `generation`: `(its index, false)` when it is there, else it is put at `at`
     /// and `(at, true)`.
+    #[inline]
     pub fn find_or_insert(&mut self, node: u32, generation: u32, at: u32) -> (u32, bool) {
         if generation != self.generation {
             self.generation = generation;
@@ -78,6 +79,8 @@ impl SlotMap {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn grow(&mut self) {
         let size = 2 * self.entries.len();
         let old = core::mem::replace(&mut self.entries, vec![Entry::default(); size]);
@@ -163,7 +166,7 @@ impl Scratch {
     }
 }
 
-impl Model<'_> {
+impl<'a, S: steno_pages::Store<'a>> Model<'a, S> {
     /// Keep `beam` positions per step instead of [`super::BEAM`] (512): a narrower beam is faster and may miss.
     pub const fn set_beam(&mut self, beam: usize) {
         self.beam = if beam == 0 { 1 } else { beam };

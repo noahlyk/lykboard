@@ -26,8 +26,8 @@ impl Slots {
         }
     }
     fn find(&self, hash: u64, same: impl Fn(u32) -> bool) -> usize {
-        let t = super::Table {
-            slots: steno_pages::Col::Mem(&self.slots),
+        let t = super::Table::<steno_pages::Mapped> {
+            slots: steno_pages::Slice(&self.slots),
             shift: self.shift,
         };
         t.find(hash, same)
@@ -107,7 +107,7 @@ pub fn flatten(blob: &[u8]) -> Option<Vec<u8>> {
     if r.u32() != VERSION {
         return None;
     }
-    let small = Model::small(&mut r, c)?;
+    let small = <Model>::small(&mut r, c)?;
     let small_end = r.at;
     // --- the rest of `Model::load`, as lyk has it ---
     let n = r.u32() as usize;

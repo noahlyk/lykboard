@@ -80,7 +80,7 @@ async fn main(_spawner: Spawner) {
         Source::Paged(window) => steno_engine::dict::PackedDict::open_pages(window, false).ok(),
     });
     let model = lexicon_src.and_then(|src| match src {
-        Source::Whole(image) => steno_solver::Model::open(image, false).ok(),
+        Source::Whole(image) => steno_solver::Model::open_whole(image, false).ok(),
         Source::Paged(window) => {
             // The hot sections mapped whole (read as slices), the rest through the window
             let pinned: alloc::vec::Vec<(u32, &'static [u8])> = steno_solver::pin_plan(window, LEXICON_PIN)

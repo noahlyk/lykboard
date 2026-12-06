@@ -9,6 +9,7 @@
 //! of runs is `solver-bench --compare` (`firmware/docs/solver-bench.md`).
 
 use steno_pages::{MemMapper, Window};
+use steno_solver::Paged;
 use steno_solver::core::{Deadline, Model};
 
 /// The real model, flattened once and kept 8-aligned.
@@ -29,9 +30,9 @@ fn model() -> &'static Model<'static> {
 
 /// The same image read through a window of 24 pages of 64 KB (1.5 MB of a 37.7 MB image), as the brain reads it
 /// (one per test thread: a window is single-threaded).
-fn paged() -> &'static Model<'static> {
+fn paged() -> &'static Model<'static, Paged> {
     thread_local! {
-        static MODEL: &'static Model<'static> = {
+        static MODEL: &'static Model<'static, Paged> = {
             let path = std::env::var("LYK_SOLVER_BLOB")
                 .expect("set LYK_SOLVER_BLOB to lyk's 05-lyk-solver.bin");
             let blob = std::fs::read(path).unwrap();
@@ -47,9 +48,9 @@ fn paged() -> &'static Model<'static> {
 
 /// As the brain reads it when the image does not fit: the hot sections mapped whole in 16 MB, the rest through 16
 /// pages.
-fn pinned() -> &'static Model<'static> {
+fn pinned() -> &'static Model<'static, Paged> {
     thread_local! {
-        static MODEL: &'static Model<'static> = {
+        static MODEL: &'static Model<'static, Paged> = {
             let path = std::env::var("LYK_SOLVER_BLOB")
                 .expect("set LYK_SOLVER_BLOB to lyk's 05-lyk-solver.bin");
             let blob = std::fs::read(path).unwrap();

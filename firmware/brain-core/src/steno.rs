@@ -22,7 +22,7 @@ use steno_engine::formatter::Options;
 use steno_engine::layout::{Layout, NUMBER};
 use steno_engine::translate::{History, OutputOp, Reader, Translator};
 use steno_protocol::link::CommandKind;
-use steno_solver::{Deadline, Model, Scratch};
+use steno_solver::{Deadline, Model, Paged, Scratch};
 
 /// lyk's join key in keymux's stroke bits.
 pub const JOIN: u32 = 1 << 23;
@@ -55,9 +55,10 @@ pub struct Question {
     pub answer: Option<String>,
 }
 
-/// The solver as the translator's [`Reader`].
+/// The solver as the translator's [`Reader`]. Its model is the paged kind (the brain reads the lexicon through the
+/// page window; an image mapped whole opens as that kind too, `Model::open_whole`).
 pub struct Solver<'a> {
-    model: Option<Model<'a>>,
+    model: Option<Model<'a, Paged>>,
     scratch: RefCell<Scratch>,
     /// The hard deadline per question (`None`: none): a clock and how long a question may take in its unit
     pub clock: Option<(fn() -> u64, u64)>,
@@ -71,7 +72,7 @@ pub struct Solver<'a> {
 }
 
 impl<'a> Solver<'a> {
-    pub fn new(model: Option<Model<'a>>) -> Self {
+    pub fn new(model: Option<Model<'a, Paged>>) -> Self {
         let scratch = model
             .as_ref()
             .map_or_else(Scratch::new_empty, Model::scratch);
@@ -100,7 +101,7 @@ impl<'a> Solver<'a> {
         *self.preset.borrow_mut() = None;
     }
 
-    pub const fn model(&self) -> Option<&Model<'a>> {
+    pub const fn model(&self) -> Option<&Model<'a, Paged>> {
         self.model.as_ref()
     }
 }
