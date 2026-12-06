@@ -180,6 +180,176 @@
     155.0,
     110.6
    ]
-  ]
+  ],
+  "decap": [
+   {
+    "ref": "C401",
+    "value": "100n",
+    "net": "+3V3B",
+    "pin": "U400:2",
+    "to": [
+     "U400:2",
+     "U400:3"
+    ],
+    "at": [
+     -1.83,
+     -0.15
+    ],
+    "axis": "x",
+    "max": 2.0
+   },
+   {
+    "ref": "C400",
+    "value": "10u",
+    "net": "+3V3B",
+    "pin": "U400:2",
+    "to": [
+     "C401"
+    ],
+    "at": [
+     -1.83,
+     0.95
+    ],
+    "axis": "x",
+    "max": 3.0
+   },
+   {
+    "ref": "C407",
+    "value": "100n",
+    "net": "+3V3B",
+    "pin": "U400:56",
+    "to": [
+     "U400:56",
+     "U400:55"
+    ],
+    "at": [
+     -1.33,
+     1.4
+    ],
+    "axis": "x",
+    "max": 2.0
+   },
+   {
+    "ref": "C406",
+    "value": "1u",
+    "net": "+3V3B",
+    "pin": "U400:56",
+    "to": [
+     "C407"
+    ],
+    "at": [
+     -1.33,
+     2.45
+    ],
+    "axis": "x",
+    "max": 3.0
+   },
+   {
+    "ref": "C402",
+    "value": "100n",
+    "net": "+3V3B",
+    "pin": "U400:20",
+    "to": [
+     "U400:20"
+    ],
+    "at": [
+     0.8,
+     -1.83
+    ],
+    "axis": "y",
+    "max": 2.0
+   },
+   {
+    "ref": "C404",
+    "value": "100n",
+    "net": "BRAIN_VSPI",
+    "pin": "U400:29",
+    "to": [
+     "U400:29"
+    ],
+    "at": [
+     1.83,
+     -0.2
+    ],
+    "axis": "x",
+    "max": 2.0
+   },
+   {
+    "ref": "C403",
+    "value": "1u",
+    "net": "BRAIN_VSPI",
+    "pin": "U400:29",
+    "to": [
+     "C404"
+    ],
+    "at": [
+     1.83,
+     -1.25
+    ],
+    "axis": "x",
+    "max": 3.0
+   },
+   {
+    "ref": "C405",
+    "value": "100n",
+    "net": "+3V3B",
+    "pin": "U400:46",
+    "to": [
+     "U400:46"
+    ],
+    "at": [
+     1.08,
+     1.4
+    ],
+    "axis": "x",
+    "max": 2.0
+   },
+   {
+    "ref": "C410",
+    "value": "100n",
+    "net": "BRAIN_VSPI",
+    "pin": "U401:8",
+    "to": [
+     "U401:8"
+    ],
+    "at": [
+     -1.61,
+     0.0
+    ],
+    "axis": "x",
+    "max": 2.0
+   },
+   {
+    "ref": "C430",
+    "value": "22p",
+    "net": "BRAIN_XN",
+    "pin": "Y400:1",
+    "to": [
+     "Y400:1"
+    ],
+    "at": [
+     2.155,
+     0.0
+    ],
+    "axis": "x",
+    "max": 2.0
+   },
+   {
+    "ref": "C431",
+    "value": "22p",
+    "net": "BRAIN_XP",
+    "pin": "Y400:3",
+    "to": [
+     "Y400:3"
+    ],
+    "at": [
+     -2.155,
+     0.0
+    ],
+    "axis": "x",
+    "max": 2.0
+   }
+  ],
+  "decap_why": "0402 decoupling at the brain's supply pins (Espressif ESP32-S3 HW design guidelines: 0.1 uF close to each digital supply pin, 0.1 + 1 uF close to VDD_SPI, 10 uF on VDD3P3 2/3, GND via close to each cap's GND pad; load caps on the two sides of the crystal at the end of the clock trace). 'at' = cap centre minus the centre of pad 'pin' (mm, key-area axes); 'axis' = the line of its pads; pad 1 (= 'net') faces the pin. 'to' = what tools/brain_decap.py wires pad 1 to (pins straight out then 45 degrees, or the previous cap's pad 1). 'max' = limit of tools/check_decap.py (pad centre to pad centre)."
  }
 }

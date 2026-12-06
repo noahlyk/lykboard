@@ -283,6 +283,7 @@ MUX_CAP_DX, MUX_CAP_DY, MUX_CAP_ROT = 7.4, 0.0, 90   # 100 nF east of the mux, h
 C0603 = ("Capacitor_SMD", "C_0603_1608Metric")
 R0603 = ("Resistor_SMD", "R_0603_1608Metric")
 C0805 = ("Capacitor_SMD", "C_0805_2012Metric")
+C0402 = ("Capacitor_SMD", "C_0402_1005Metric")       # rev B brain decoupling (placement.json brain.decap)
 R0805 = ("Resistor_SMD", "R_0805_2012Metric")
 MCU_TOE_EXTRA = 0.3              # LQFP pads lengthened outward by this much (mm) for drag soldering (0.3 is enough
                                  # for an iron tip; 0.5 cost 0.4 mm of strip depth)
@@ -504,7 +505,11 @@ LCSC = {
     (SENSOR_PART["value"], "SOT-23"): SENSOR_PART["lcsc"],
     # rev B brain (JLC parts API 2026-12-05: stock and unit price in the BOM notes)
     (ESP_PART, ESP_FP_NAME): "C2913194", (FLASH_PART, "WSON-8-1EP_8x6mm_P1.27mm_EP3.4x4.3mm"): "C7389628",
-    ("40 MHz", XTAL_FP_NAME): "C9010", ("22p", "C_0603_1608Metric"): "C1653", ("10k", "R_0603_1608Metric"): "C25804",
+    ("40 MHz", XTAL_FP_NAME): "C9010", ("10k", "R_0603_1608Metric"): "C25804",
+    # brain decoupling, 0402 (JLC parts API 2026-12-05, all JLC basic parts): Samsung CL05B104KO5NNNC 100 nF X7R 16 V
+    # (34.9M pcs), CL05A105KA5NQNC 1 uF X5R 25 V (9.3M), CL05A106MQ5NUNC 10 uF X5R 6.3 V (8.4M), FH 0402CG220J500NT 22 pF C0G (2.3M)
+    ("100n", "C_0402_1005Metric"): "C1525", ("1u", "C_0402_1005Metric"): "C52923",
+    ("10u", "C_0402_1005Metric"): "C15525", ("22p", "C_0402_1005Metric"): "C1555",
     ("brain link pads (not fitted)", "PadRow_1x10_P1.20mm"): "(pads only; not fitted)",
 }
 # Extra BOM text per (value, footprint)
@@ -532,7 +537,9 @@ BOM_NOTES = {
         "same footprint",
     ("40 MHz", XTAL_FP_NAME): "YXC X322540MPB4SI, 40 MHz +-10 ppm, CL 15 pF, ESR 40 ohm, 3225 (LCSC 29.5k pcs, $0.11, "
         "2026-12-05); the ESP32-S3 firmware supports only 40 MHz, +-10 ppm (HW guide). Pads 1/3 = crystal",
-    ("22p", "C_0603_1608Metric"): "C0G 5 %; 40 MHz load caps (CL 15 pF = 22 / 2 + ~4 pF stray, estimate): tune on board 1",
+    ("22p", "C_0402_1005Metric"): "C0G 5 %; 40 MHz load caps (CL 15 pF = 22 / 2 + ~4 pF stray, estimate): tune on board 1",
+    ("10u", "C_0402_1005Metric"): "X5R 6.3 V, 20 %: at the ESP32-S3's VDD3P3 (HW guide: 10 uF there); an 0402 X5R keeps roughly "
+        "half its capacitance at 3.3 V (DC bias, typical, not checked against the Samsung curve); C421 10 uF 0805 sits at U402",
 }
 
 # ================================================================ HELPERS
@@ -1491,6 +1498,33 @@ for _p, _n in (("1", "BRAIN_XN"), ("3", "BRAIN_XP"), ("2", "GND"), ("4", "GND"))
     conn(xtal40, _p, _n)
 mark_fp(xtal40, 0.25)
 OCC_BRAIN |= OCC
+# Decoupling and crystal load caps, 0402, at fixed spots next to their pins (placement.json brain.decap; Espressif ESP32-S3
+# HW design guidelines: 0.1 uF close to each digital supply pin, 0.1 + 1 uF close to VDD_SPI, 10 uF on VDD3P3 (pins 2 / 3),
+# a GND via close to each cap's GND pad, load caps on the two sides of the crystal; radio off, so the LC filter on VDD3P3
+# is left out).  They sit just outside the ESP's courtyard, inside the fan-out ring: tools/brain_decap.py wires each one
+# (pin straight out, then 45 degrees; GND via beside the GND pad) before tools/qfn_fanout.py combs the signal pins around
+# them; tools/check_decap.py holds the distances.  Placed before the other brain parts so those keep out of the way.
+def _decap(d):
+    global OCC_BRAIN
+    ic, pin = d["pin"].split(":")
+    px, py = pad_xy(board.FindFootprintByReference(ic), pin)
+    x, y = px + d["at"][0], py + d["at"][1]
+    for r in ((0, 180) if d["axis"] == "x" else (90, 270)):     # pad 1 (the supply / clock net) toward the pin
+        t = load(*C0402)
+        place(t, x, y, r, "B")
+        near = dist(pad_xy(t, "1"), (px, py)) < dist(pad_xy(t, "2"), (px, py))
+        board.Remove(t)
+        if near:
+            break
+    fp = add(C0402, d["ref"], d["value"], x, y, r, "B", [("1", d["net"]), ("2", "GND")])
+    assert d["net"] == board.FindFootprintByReference(ic).FindPadByNumber(pin).GetNetname(), d
+    assert dist(pad_xy(fp, "1"), (px, py)) <= d["max"], (d["ref"], dist(pad_xy(fp, "1"), (px, py)))
+    mark_fp(fp, 0.0)
+    OCC_BRAIN |= OCC
+
+
+for _d in BRAIN["decap"]:
+    _decap(_d)
 # brain LDO U402 (same part as U301) east of the ESP: VBUS -> +3V3B, 1 uF in (the USB limit of
 # 10 uF on VBUS: 1 + 4.7 + 1 = 6.7 uF), 10 uF out
 _brain_sat(LDO_FP, "U402", LDO_PART, tuple(BRAIN["ldo"]), [("1", "GND"), ("2", "+3V3B"), ("3", "VBUS")],
@@ -1540,16 +1574,6 @@ for _k, _n in enumerate(["BRAIN_USB_DM", "BRAIN_USB_DP"]):
     sat(("TestPoint", "TestPoint_Pad_D1.0mm"), "TP%d" % tp_n, _n, (BRAIN["usb_tp"][0] + 2.54 * _k, BRAIN["usb_tp"][1]),
         [("1", _n)], rots=(0,), margin=0.0, reach=4.0, occ=OCC_BRAIN, inner=INNER_BRAIN)
     OCC_BRAIN |= OCC
-for _ref, _n, _pad in (("C430", "BRAIN_XN", "1"), ("C431", "BRAIN_XP", "3")):
-    _brain_sat(C0603, _ref, XTAL40_CAP, _out(_pad, 1.6, xtal40), [("1", _n), ("2", "GND")], rots=(0, 90, 180, 270))
-# decoupling (HW guide: 0.1 uF at each digital supply pin, 1 uF + 0.1 uF at VDD_SPI, 10 uF on VDD3P3; radio off, so the
-# LC filter on VDD3P3 is left out)
-for _ref, _val, _fpx, _pin, _n in (("C401", "100n", C0603, "2", "+3V3B"), ("C400", "10u", C0805, "3", "+3V3B"),
-                                    ("C402", "100n", C0603, "20", "+3V3B"), ("C404", "100n", C0603, "29", "BRAIN_VSPI"),
-                                    ("C403", "1u", C0603, "29", "BRAIN_VSPI"), ("C405", "100n", C0603, "46", "+3V3B"),
-                                    ("C407", "100n", C0603, "55", "+3V3B"), ("C406", "1u", C0603, "56", "+3V3B")):
-    _brain_sat(_fpx, _ref, _val, _out(_pin, 2.0), [("1", _n), ("2", "GND")], rots=(0, 90, 180, 270))
-_brain_sat(C0603, "C410", "100n", _out("8", 1.6, flash), [("1", "BRAIN_VSPI"), ("2", "GND")], rots=(0, 90, 180, 270))
 # CHIP_PU: held low by R400 until the F723 drives BRAIN_EN high (no auto-start before USB enumeration; the F723 sets the
 # power-up and reset timing, so the HW guide's RC delay is not needed: CHIP_PU is never floating).  GPIO0 pull-up,
 # GPIO45 pull-down.  R400 / R402 sit at the ESP's south-west corner, out of the link's way.

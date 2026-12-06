@@ -10,7 +10,8 @@ At 0.4 mm pitch the Rust router's halo (clearance 0.16 + half width + 0.07) clos
 cannot leave a pad.  Each run of neighbouring used pins on a side is fanned like a comb: a 0.15 mm stub leaves each pad
 straight, turns 45 degrees away from the middle of the run at a depth chosen so that neighbouring diagonals stay 0.4 mm
 apart (centre to centre, 0.25 mm gap: the house spec is 0.15), and ends straight at 0.8 mm pitch, 0.3 mm beyond the
-deepest bend.  Pins of GND (the exposed pad and its vias carry it) and NC pins are skipped.  A stub that would come
+deepest bend.  If a run's comb would hit copper already there (rev B: the decoupling caps tools/brain_decap.py wired
+next to the supply pins), the end pin beside it stays straight and the run spreads away from it.  Pins of GND (the exposed pad and its vias carry it), NC pins and pins that already have copper are skipped.  A stub that would come
 within 0.15 mm of other-net copper is left out (reported).  Stubs are locked (the router's rip-up keeps them).
 """
 import sys
@@ -87,21 +88,43 @@ for spec in refs:
                 runs.append(cur); cur = [t]
         runs.append(cur)
         for run in runs:
-            c0 = (run[0][0] + run[-1][0]) / 2
-            smax = max(abs(t[0] - c0) for t in run) * f
-            for k, (lat, p, x, y, half) in enumerate(run):
-                s = (lat - c0) * f                     # lateral shift of this pin's end
-                a = smax - abs(s) + LEAD               # depth (beyond the pad end) where the 45-degree part starts
-                end_depth = smax + LEAD + OUT
-                ex, ey = x + d[0] * half, y + d[1] * half              # outer end of the pad
-                ux, uy = d                                             # outward
-                vx, vy = (0, 1) if d[0] else (1, 0)                    # lateral axis
-                pts = [(x, y), (ex + ux * a, ey + uy * a),
-                       (ex + ux * (a + abs(s)) + vx * s, ey + uy * (a + abs(s)) + vy * s),
-                       (ex + ux * end_depth + vx * s, ey + uy * end_depth + vy * s)]
-                if with_via and k % 2:
-                    pts.append((ex + ux * (end_depth + 0.9) + vx * s, ey + uy * (end_depth + 0.9) + vy * s))
-                pts = [q for i, q in enumerate(pts) if i == 0 or abs(q[0] - pts[i - 1][0]) + abs(q[1] - pts[i - 1][1]) > 1e-6]
+            def combs(c):
+                """per pin of the run: (pad, comb points) with the ends spread about lateral position c"""
+                smax = max(abs(t[0] - c) for t in run) * f
+                out = []
+                for k, (lat, p, x, y, half) in enumerate(run):
+                    s = (lat - c) * f                      # lateral shift of this pin's end
+                    a = smax - abs(s) + LEAD               # depth (beyond the pad end) where the 45-degree part starts
+                    end_depth = smax + LEAD + OUT
+                    ex, ey = x + d[0] * half, y + d[1] * half              # outer end of the pad
+                    ux, uy = d                                             # outward
+                    vx, vy = (0, 1) if d[0] else (1, 0)                    # lateral axis
+                    pts = [(x, y), (ex + ux * a, ey + uy * a),
+                           (ex + ux * (a + abs(s)) + vx * s, ey + uy * (a + abs(s)) + vy * s),
+                           (ex + ux * end_depth + vx * s, ey + uy * end_depth + vy * s)]
+                    if with_via and k % 2:
+                        pts.append((ex + ux * (end_depth + 0.9) + vx * s, ey + uy * (end_depth + 0.9) + vy * s))
+                    pts = [q for i, q in enumerate(pts) if i == 0 or abs(q[0] - pts[i - 1][0]) + abs(q[1] - pts[i - 1][1]) > 1e-6]
+                    out.append((p, x, y, ex, ey, ux, uy, pts))
+                return out
+
+            def clear(pts, code):
+                return not any(blocked(pcbnew.SHAPE_SEGMENT(P(*q0), P(*q1), int(W * M)), layer, code)
+                               for q0, q1 in zip(pts, pts[1:]))
+            # spread about the middle of the run; if that hits copper already there (rev B: the decoupling caps wired by
+            # tools/brain_decap.py next to the supply pins), keep the end pin next to it straight and spread away from it
+            plan = None
+            for c in ((run[0][0] + run[-1][0]) / 2, run[-1][0], run[0][0]):
+                cand = combs(c)
+                if all(clear(q[-1], q[0].GetNetCode()) for q in cand):
+                    plan = cand
+                    break
+            if plan is None:
+                plan = combs((run[0][0] + run[-1][0]) / 2)
+            elif len(run) > 1 and c != (run[0][0] + run[-1][0]) / 2:
+                print("  %s pins %s: comb anchored at pin %s" % (ref, "-".join(t[1].GetNumber() for t in (run[0], run[-1])),
+                                                                 (run[-1] if c == run[-1][0] else run[0])[1].GetNumber()))
+            for p, x, y, ex, ey, ux, uy, pts in plan:
                 ok = False
                 for cand in (pts, [(x, y), (ex + ux * OUT, ey + uy * OUT)]):   # the comb, else a short straight stub
                     segs = []

@@ -7,7 +7,8 @@
 # Steps:
 #  1. generate.py into WORKDIR/gen (unrouted, with the brain);  2. add_parts.py: copy the new parts and the new U300 pad
 #     nets onto the routed board, refill;  3. lock every rev A track and via (the router's rip-up may not move them);
-#  4. qfn_fanout.py: comb stubs out of the ESP32-S3 (0.4 mm) and the new U300 pins (0.5 mm);
+#  3b. brain_decap.py: the 0402 decoupling / load caps wired straight to their pins, a GND via at each (locked);
+#  4. qfn_fanout.py: comb stubs out of the ESP32-S3 (0.4 mm) and the new U300 pins (0.5 mm), around those caps;
 #  5. the Rust router in stages, each stage's copper locked before the next (later nets must not rip it up):
 #     QSPI + crystal + VDD_SPI, the GPIO45 strap, +3V3B / VBUS, the brain's USB pads, then the ten link nets twice:
 #     first F723 -> J400 with the ESP pins hidden, then J400 -> ESP, then two open passes;
@@ -24,7 +25,7 @@ pro() { for s in "$@"; do cp kicad/steno.kicad_pro "$W/$s.kicad_pro"; cp kicad/s
 if [ -n "${IN:-}" ]; then cp "$IN" "$W/reva.kicad_pcb"; else git show "$REVA:pcb/kicad/steno.kicad_pcb" > "$W/reva.kicad_pcb"; fi
 # every board gets the project's rules beside it (without them pcbnew writes a default .kicad_pro: other net classes,
 # other clearances, a different route)
-pro reva merged fan s1 s2 s3 s4 s5 s5-hidden s6 s7 s8
+pro reva merged decap fan s1 s2 s3 s4 s5 s5-hidden s6 s7 s8
 cp fab_spec.json "$W/"
 STENO_OUT="$W/gen" nice -n 10 python3 tools/generate.py > "$W/gen.log" 2>&1 || { tail "$W/gen.log"; exit 1; }
 python3 tools/add_parts.py --routed "$W/reva.kicad_pcb" --gen "$W/gen/steno.kicad_pcb" --out "$W/merged.kicad_pcb" > "$W/add.log" 2>&1 || { cat "$W/add.log"; exit 1; }
@@ -36,7 +37,8 @@ for t in b.GetTracks():
         t.SetLocked(True); n += 1
 b.Save(sys.argv[1]); print("rev A copper locked:", n)
 PY
-python3 tools/qfn_fanout.py "$W/merged.kicad_pcb" "$W/fan.kicad_pcb" U400 U300+via:BRAIN_,HOST_IRQ > "$W/fan.log" 2>&1
+python3 tools/brain_decap.py "$W/merged.kicad_pcb" "$W/decap.kicad_pcb" > "$W/decap.log" 2>&1 || { cat "$W/decap.log"; exit 1; }
+python3 tools/qfn_fanout.py "$W/decap.kicad_pcb" "$W/fan.kicad_pcb" U400 U300+via:BRAIN_,HOST_IRQ > "$W/fan.log" 2>&1
 LINK=BRAIN_SCK,BRAIN_MOSI,BRAIN_MISO,BRAIN_CS,BRAIN_TXD,BRAIN_RXD,BRAIN_EN,BRAIN_IRQ,HOST_IRQ,BRAIN_BOOT
 prev="$W/fan.kicad_pcb"; i=0
 for nets in "QSPI_CLK,QSPI_CS,QSPI_IO0,QSPI_IO1,QSPI_IO2,QSPI_IO3,BRAIN_XN,BRAIN_XP,BRAIN_VSPI" "BRAIN_GPIO45" "+3V3B,VBUS" \
