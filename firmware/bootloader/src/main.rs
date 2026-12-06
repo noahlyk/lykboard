@@ -10,7 +10,7 @@
 //! app region. Otherwise it jumps to the app at 0x0801_0000.
 //!
 //! Safety of the update: it only ever erases and programs the app sectors (`flash_layout::dfu_write_allowed`), never
-//! itself (sectors 0-2) or the calibration page (sector 3). The first 16 bytes of the image (stack pointer and reset
+//! itself (sectors 0-1) or the settings store (sectors 2-3: calibration, profiles, keymaps). The first 16 bytes of the image (stack pointer and reset
 //! vector) are held back and written last, after everything else is in flash, so an interrupted download leaves an
 //! erased vector table, which the check above rejects: the board stays in DFU mode and the same `dfu-util` command
 //! can be run again. There is no rollback and no image CRC (pcb/../firmware/rust-feasibility.md section 3).
@@ -55,9 +55,8 @@ use panic_halt as _;
 use static_cell::StaticCell;
 use steno_board::usb::{Driver, InterruptHandler};
 use steno_board::{boot_request, bootkey};
-use steno_common::calib::PAGE_BYTES;
 use steno_common::flash_layout::{
-    APP, CALIBRATION, FLASH_BASE, SECTORS, WRITE_SIZE, app_vectors_valid, dfu_write_allowed,
+    APP, FLASH_BASE, SECTORS, STORE_A, STORE_B, WRITE_SIZE, app_vectors_valid, dfu_write_allowed,
     sector_of,
 };
 use steno_common::usb_ids;
@@ -81,9 +80,16 @@ fn app_valid() -> bool {
     app_vectors_valid(read_word(APP.start), read_word(APP.start + 4))
 }
 
-const fn calibration_page() -> &'static [u8] {
-    // SAFETY: the calibration sector is plain memory-mapped flash, never written while the bootloader runs.
-    unsafe { core::slice::from_raw_parts(CALIBRATION.start as *const u8, PAGE_BYTES) }
+/// The calibration page of the newest settings image (empty if there is none: the uncalibrated rule applies).
+fn calibration_page() -> &'static [u8] {
+    // SAFETY: the store sectors are plain memory-mapped flash, never written while the bootloader runs.
+    let sector = |start: u32, size: u32| unsafe {
+        core::slice::from_raw_parts(start as *const u8, size as usize)
+    };
+    steno_common::store::newest_calibration([
+        sector(STORE_A.start, STORE_A.size()),
+        sector(STORE_B.start, STORE_B.size()),
+    ])
 }
 
 fn jump_to_app() -> ! {

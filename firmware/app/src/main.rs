@@ -7,7 +7,8 @@
 //! - `hid_task`: sends the NKRO (or boot-protocol) keyboard report over USB HS (bInterval 1 = 125 us = 8 kHz);
 //!   `consumer_task` sends the consumer report on its own interface, so a host that never polls it cannot stall keys.
 //! - `vendor_task`: answers the `calib` host tool (and keymux) on the vendor HID interface: calibration, status, reset,
-//!   profiles and SOCD (RAM only, except `SaveProfile`, which writes the profile page in flash sector 7).
+//!   profiles, SOCD, keymaps (RAM only, except `SaveProfile`, `CalSave` and `CalReset`, which write the settings
+//!   store in flash sectors 2-3), and sends the board's events (profile switches, command keys, raw-key handover).
 //! - `usb_task`: runs the USB device, which also carries a DFU runtime interface: `dfu-util -e` (or the Fn+B key)
 //!   reboots into the DFU bootloader. While the bus is suspended a key press requests a remote wakeup.
 //!
@@ -49,12 +50,14 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either, select};
+use embassy_futures::select::{Either3, select3};
 use embassy_stm32::bind_interrupts;
 use embassy_stm32::flash::Flash;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
+use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
-use embassy_time::{Duration, Ticker, Timer, with_timeout};
+use embassy_time::{Duration, Instant, Ticker, Timer, with_timeout};
 use embassy_usb::class::dfu::app_mode::{self, DfuState};
 use embassy_usb::class::dfu::consts::DfuAttributes;
 use embassy_usb::class::hid::{
@@ -68,7 +71,7 @@ use static_cell::StaticCell;
 use steno_board::boot_request::reboot_into_bootloader;
 use steno_board::usb::{Driver, InterruptHandler};
 use steno_common::calib::{
-    CalError, CalPage, Calibration, Calibrator, KeyCalibration, PAGE_BYTES, PageError, Phase,
+    CalError, CalPage, Calibration, Calibrator, KeyCalibration, PageError, Phase,
 };
 use steno_common::debug::DebugState;
 use steno_common::extras::WasdMode;
@@ -78,13 +81,17 @@ use steno_common::hid::{
     CONSUMER_REPORT_DESCRIPTOR, CONSUMER_REPORT_LEN, ConsumerReport, NKRO_REPORT_DESCRIPTOR,
     NKRO_REPORT_LEN, NkroReport, VENDOR_REPORT_DESCRIPTOR, VENDOR_REPORT_LEN,
 };
-use steno_common::keymap::{Keyboard, Reports};
+use steno_common::keymap::{BoardEvent, Keyboard, Reports};
+use steno_common::keymaps::KeymapSet;
 use steno_common::keytable::{MUX_CHANNELS, NUM_KEYS, NUM_MUX, TABLE_HASH};
+use steno_common::modes::Change;
 use steno_common::mouse::{MOUSE_REPORT_DESCRIPTOR, MOUSE_REPORT_LEN, MouseKeys, MouseReport};
-use steno_common::profile::{KeyParams, PAGE_BYTES as PROFILE_PAGE_BYTES, ProfileSet};
+use steno_common::profile::{KeyParams, ProfileSet};
 use steno_common::protocol::{
     self, Info, KEYS_PER_STATUS, KeyStatus, Progress, Request, Response, Status, flag,
 };
+use steno_common::protocol_keymap::{self as pk, Event};
+use steno_common::recovery::Detector;
 use steno_common::scan::{Grid, keys_from_grid};
 use steno_common::service::{Handled, ProfileService};
 use steno_common::settings::{BOOT_REST_SAMPLES, CAL_REST_SAMPLES, CROSSTALK_K_Q16};
@@ -117,13 +124,18 @@ struct Shared {
     /// Depth stream (off at power-up): which scans become frames, and the frame counter.
     stream: stream::Pacer,
     stream_seq: u32,
+    /// Keys down and what each latched, run on the active slot's keymap (`keyengine`).
+    kb: Keyboard,
 }
 
 // Every task runs on the one thread-mode executor and no interrupt handler touches these, so thread-mode mutexes
 // are enough: unlike a critical section they never mask interrupts (a scan's worth of engine work under a critical
 // section would hold off the USB interrupt and the scan timer by tens of microseconds). They panic if ever used
 // from an interrupt, which would be a bug.
-static SHARED: Mutex<ThreadModeRawMutex, RefCell<Option<Shared>>> = Mutex::new(RefCell::new(None));
+// The state itself lives in a `StaticCell` (zero-initialised RAM); an `Option<Shared>` here would be a 34 KB
+// initialised static, copied from flash at every boot.
+static SHARED: Mutex<ThreadModeRawMutex, RefCell<Option<&'static mut Shared>>> =
+    Mutex::new(RefCell::new(None));
 /// Latest keyboard report (latest wins: a host poll sees the state, not the history).
 static REPORTS: Signal<ThreadModeRawMutex, Reports> = Signal::new();
 /// Latest consumer usage; its own task so a host that never polls that interface cannot block key reports.
@@ -137,6 +149,9 @@ static STREAM: Signal<ThreadModeRawMutex, [u8; STREAM_REPORT_LEN]> = Signal::new
 static MOUSE_PENDING: Mutex<ThreadModeRawMutex, Cell<MouseReport>> =
     Mutex::new(Cell::new(MouseReport::ZERO));
 static MOUSE_WAKE: Signal<ThreadModeRawMutex, ()> = Signal::new();
+/// Events for the host (vendor interface, sent unasked). A full queue drops the newest: they are hints, the host can
+/// always ask for the state.
+static EVENTS: Channel<ThreadModeRawMutex, Event, 8> = Channel::new();
 /// A key changed while the bus is suspended: ask the host to wake up (remote wakeup).
 static WAKE: Signal<ThreadModeRawMutex, ()> = Signal::new();
 static SUSPENDED: AtomicBool = AtomicBool::new(false);
@@ -149,10 +164,23 @@ static DEBUG_ON: AtomicBool = AtomicBool::new(false);
 static REPORT_SEQ: AtomicU32 = AtomicU32::new(0);
 static REPORT_END: AtomicU32 = AtomicU32::new(0);
 
+fn push_event(e: Event) {
+    let _ = EVENTS.try_send(e);
+}
+
+/// Board time in milliseconds and microseconds (embassy ticks are microseconds; both wrap).
+fn now_ms() -> u32 {
+    Instant::now().as_millis() as u32
+}
+
+fn now_us() -> u32 {
+    Instant::now().as_micros() as u32
+}
+
 fn with_shared<R>(f: impl FnOnce(&mut Shared) -> R) -> R {
     SHARED.lock(|s| {
         f(s.borrow_mut()
-            .as_mut()
+            .as_deref_mut()
             .expect("shared state initialised in main"))
     })
 }
@@ -176,12 +204,18 @@ async fn main(spawner: Spawner) {
 
     let mut scanner = scan::Scanner::new(p.ADC1, p.ADC2, p.ADC3, p.DMA2);
     let mut store = store::Store::new(Flash::new_blocking(p.FLASH));
+    // The newest settings image (calibration, profiles, keymaps); each page falls back to its defaults on its own.
+    static PAGES: StaticCell<store::Pages> = StaticCell::new();
+    let pages = PAGES.init(store::Pages::empty());
+    store.read(pages);
 
-    // Rest levels at power-up (keys untouched), used when there is no valid calibration page.
+    // Rest levels at power-up (keys untouched), used when there is no valid calibration page. The same samples
+    // tell whether the recovery combo is held.
     let mut sum = [0u32; NUM_KEYS];
     let mut keys = [0u16; NUM_KEYS];
     let mut good = 0u32;
     let mut grid: Grid = [[0; MUX_CHANNELS]; NUM_MUX];
+    let mut combo = Detector::new();
     for _ in 0..BOOT_REST_SAMPLES {
         Timer::after_micros(125).await;
         match scanner.scan(&mut grid) {
@@ -191,6 +225,7 @@ async fn main(spawner: Spawner) {
                     .zip(keys.iter())
                     .for_each(|(s, &k)| *s += k as u32);
                 good += 1;
+                combo.sample(&keys, &pages.cal);
             }
             Err(_) => scanner.recover(),
         }
@@ -198,32 +233,39 @@ async fn main(spawner: Spawner) {
     let boot_rest: [u16; NUM_KEYS] =
         core::array::from_fn(|i| sum[i].checked_div(good).map_or(2048, |v| v as u16));
 
-    let mut page = [0u8; PAGE_BYTES];
-    store.read(&mut page);
-    let cal = Calibration::load(&page, &boot_rest);
+    let cal = Calibration::load(&pages.cal, &boot_rest);
 
-    // Profiles: the saved page if it is valid, otherwise the typing defaults (every slot at its named default).
-    let mut profile_page = [0u8; PROFILE_PAGE_BYTES];
-    store.read_profiles(&mut profile_page);
-    let profiles = ProfileService::from_page(&profile_page);
-    SHARED.lock(|s| {
-        s.replace(Some(Shared {
-            front: Frontend::new(&cal, Some(&boot_rest)),
-            cal,
-            calibrator: Calibrator::new(),
-            boot_rest,
-            raw: boot_rest,
-            distance: [0; NUM_KEYS],
-            pressed: [false; NUM_KEYS],
-            profiles,
-            debug: DebugState::new(
-                clocks::SYSCLK_HZ,
-                (clocks::SYSCLK_HZ as u64 * REPORT_PERIOD_NS as u64 / 1_000_000_000) as u32,
-            ),
-            stream: stream::Pacer::new(),
-            stream_seq: 0,
-        }))
+    // Profiles and keymaps: the saved pages if valid, otherwise the defaults (every slot at its named default).
+    let mut profiles = ProfileService::from_pages(&pages.profiles, &pages.keymaps);
+    if combo.requested() {
+        // Recovery combo: every profile and keymap back to its default, saved (calibration kept). A failed save
+        // still runs the defaults now.
+        profiles.recover();
+        pages.profiles = ProfileSet::defaults().serialize();
+        pages.keymaps = KeymapSet::defaults().serialize();
+        let _ = store.save(pages);
+    }
+    let mut kb = Keyboard::new();
+    kb.switch_to(profiles.active_keymap());
+    static SHARED_CELL: StaticCell<Shared> = StaticCell::new();
+    let shared = SHARED_CELL.init(Shared {
+        front: Frontend::new(&cal, Some(&boot_rest)),
+        cal,
+        calibrator: Calibrator::new(),
+        boot_rest,
+        raw: boot_rest,
+        distance: [0; NUM_KEYS],
+        pressed: [false; NUM_KEYS],
+        profiles,
+        debug: DebugState::new(
+            clocks::SYSCLK_HZ,
+            (clocks::SYSCLK_HZ as u64 * REPORT_PERIOD_NS as u64 / 1_000_000_000) as u32,
+        ),
+        stream: stream::Pacer::new(),
+        stream_seq: 0,
+        kb,
     });
+    SHARED.lock(|s| s.replace(Some(shared)));
 
     // USB: keyboard (boot subclass, NKRO report protocol), consumer control, vendor HID, DFU runtime.
     static EP_OUT_BUF: StaticCell<[u8; 256]> = StaticCell::new();
@@ -532,15 +574,18 @@ async fn stream_task(mut out: HidWriter<'static, UsbDriver, STREAM_REPORT_LEN>) 
 
 #[embassy_executor::task]
 async fn scan_task(mut scanner: scan::Scanner) -> ! {
-    let mut kb = Keyboard::new();
     let mut keys = [0u16; NUM_KEYS];
     let mut grid: Grid = [[0; MUX_CHANNELS]; NUM_MUX];
     let mut last = Reports::default();
-    // What the held keys send, rebuilt only on a scan where a key went down or up.
+    // What the keys send, rebuilt only on a scan where something can have changed (a key edge, output still
+    // stepping, or a tap-dance / one-shot waiting on time).
     let mut held = Reports::default();
+    let mut was_busy = false;
     let mut last_pad = GamepadReport::ZERO;
     let mut mouse = MouseKeys::new();
     let mut last_buttons = 0u8;
+    let mut keymap_gen = u32::MAX;
+    let mut running_slot = usize::MAX;
     let mut ticker = Ticker::every(Duration::from_micros((REPORT_PERIOD_NS / 1000) as u64));
     loop {
         ticker.next().await;
@@ -561,6 +606,7 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
         let cycles = cortex_m::peripheral::DWT::cycle_count().wrapping_sub(t0);
         // Stored as cycles: turning them into nanoseconds is a 64-bit division, which belongs to whoever asks.
         SCAN_CYCLES.store(cycles, Ordering::Relaxed);
+        let (ms, us) = (now_ms(), now_us());
 
         let mut dbg_scan = None;
         let mut frame = None;
@@ -568,7 +614,7 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
         let mut taps = NkroReport::default();
         let mut edges = false;
         let mut mouse_input = None;
-        let calibrating = with_shared(|s| {
+        let (calibrating, reports) = with_shared(|s| {
             s.calibrator.feed(&keys);
             let calibrating = matches!(
                 s.calibrator.phase(),
@@ -581,24 +627,64 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             s.raw = keys;
             // Pending profile switches and live edits take effect here, between scans, never in the middle of one;
             // then rapid trigger per key and SOCD per pair give the keys that are down.
-            let down = s.profiles.engine.process(&s.distance);
+            let down = *s.profiles.engine.process(&s.distance);
+            let slot = s.profiles.engine.active_slot();
+            let Shared { kb, profiles, .. } = s;
+            let map = profiles.active_keymap();
+            // A switch (only ever with all keys up) or a keymap edit: take over the keymap's settings.
+            if profiles.keymap_gen() != keymap_gen {
+                keymap_gen = profiles.keymap_gen();
+                if slot == running_slot {
+                    kb.configure(map);
+                } else {
+                    kb.switch_to(map);
+                    running_slot = slot;
+                }
+            }
+            kb.tick(map, ms);
+            // Raw-mode keys go to the host while its heartbeat lasts; they change only with all keys up.
+            let modes = map.modes;
+            match profiles.modes.update(&modes, ms, kb.all_up()) {
+                Change::RawOn => push_event(Event::Raw { on: true }),
+                Change::RawOff => push_event(Event::Raw { on: false }),
+                Change::None => {}
+            }
+            let raw = *profiles.modes.raw();
+            let map = profiles.active_keymap();
             for (i, &d) in down.iter().enumerate() {
+                let d = d && !raw[i];
                 if d != kb.is_pressed(i) {
                     edges = true;
                     if d {
-                        kb.press(i);
+                        kb.press_in(map, i);
                     } else {
-                        kb.release(i);
+                        kb.release_in(map, i);
                     }
                 }
             }
-            if edges {
-                for (i, p) in s.pressed.iter_mut().enumerate() {
-                    *p = kb.is_pressed(i);
+            // Command keys and on-board profile keys.
+            while let Some(e) = kb.take_event() {
+                match e {
+                    BoardEvent::Cmd { id, down } => push_event(Event::Cmd { id, down }),
+                    BoardEvent::Profile(slot) => profiles.board_toggle(slot),
                 }
             }
-            if kb.mouse_active() {
-                mouse_input = Some(kb.mouse_input(s.profiles.engine.scaled()));
+            // A waiting profile switch happens once every key is up; the host hears of every switch.
+            profiles.on_scan(kb.all_up());
+            if let Some(e) = profiles.take_profile_event() {
+                push_event(Event::Profile(e));
+            }
+            let busy = kb.busy();
+            let rebuild = edges || busy || was_busy || kb.next_deadline().is_some();
+            was_busy = busy;
+            let reports = rebuild.then(|| kb.reports());
+            if edges {
+                for (i, p) in s.pressed.iter_mut().enumerate() {
+                    *p = s.kb.is_pressed(i);
+                }
+            }
+            if s.kb.mouse_active() {
+                mouse_input = Some(s.kb.mouse_input(s.profiles.engine.scaled()));
             }
             // Measurement mode: read-only, after everything above has run; one load and branch when it is off.
             if DEBUG_ON.load(Ordering::Relaxed) {
@@ -608,40 +694,50 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
                 dbg_scan = Some((seq, end));
             }
             // Fn + G: analog WASD on or off, once, at key-down. The engine applies it at the start of the next scan.
-            if kb.take_toggle() {
+            if s.kb.take_toggle() {
                 s.profiles.engine.toggle_wasd();
             }
             if s.stream.tick() {
-                let mut flags = 0;
-                if s.profiles.engine.wasd_mode() == WasdMode::Analog {
-                    flags |= stream::flag::ANALOG_WASD;
-                }
-                if kb.mouse_layer() {
-                    flags |= stream::flag::MOUSE_LAYER;
-                }
-                s.stream_seq = s.stream_seq.wrapping_add(1);
-                frame = Some(
-                    stream::Frame {
-                        seq: s.stream_seq,
-                        flags,
-                        slot: s.profiles.engine.active_slot() as u8,
-                        depths: s.distance,
-                        down: s.pressed,
+                let outputs = s.profiles.engine.outputs();
+                let watch = pk::watched(s.profiles.active_keymap());
+                if let Some(why) =
+                    s.profiles
+                        .stream_filter
+                        .check(us, &s.distance, outputs, watch.as_ref())
+                {
+                    let mut flags = 0;
+                    if s.profiles.engine.wasd_mode() == WasdMode::Analog {
+                        flags |= stream::flag::ANALOG_WASD;
                     }
-                    .encode(),
-                );
+                    if s.kb.mouse_layer() {
+                        flags |= stream::flag::MOUSE_LAYER;
+                    }
+                    s.stream_seq = s.stream_seq.wrapping_add(1);
+                    frame = Some(
+                        stream::Frame {
+                            seq: s.stream_seq,
+                            flags,
+                            slot: s.profiles.engine.active_slot() as u8,
+                            depths: s.distance,
+                            down: *outputs,
+                            time_us: us,
+                            why,
+                        }
+                        .encode(),
+                    );
+                }
             }
             pad = s.profiles.engine.gamepad();
             taps = *s.profiles.engine.taps();
-            calibrating
+            (calibrating, reports)
         });
         if let Some(f) = frame {
             STREAM.signal(f);
         }
 
         // Calibration presses every key: type nothing while it runs.
-        if edges {
-            held = kb.reports();
+        if let Some(r) = reports {
+            held = r;
         }
         let mut m = MouseReport::ZERO;
         let r = if calibrating {
@@ -694,14 +790,21 @@ async fn vendor_task(
     let mut buf = [0u8; VENDOR_REPORT_LEN];
     loop {
         // The calib tool polls every few hundred ms while calibrating. If it goes quiet (killed, unplugged
-        // cable), abort, so the board does not stay mute (it types nothing during calibration).
-        match select(reader.read(&mut buf), Timer::after(CAL_IDLE_TIMEOUT)).await {
-            Either::First(Ok(n)) if n > 0 => {}
-            Either::First(_) => {
+        // cable), abort, so the board does not stay mute (it types nothing during calibration). Events for the host
+        // go out in between requests.
+        match select3(
+            reader.read(&mut buf),
+            Timer::after(CAL_IDLE_TIMEOUT),
+            EVENTS.receive(),
+        )
+        .await
+        {
+            Either3::First(Ok(n)) if n > 0 => {}
+            Either3::First(_) => {
                 reader.ready().await;
                 continue;
             }
-            Either::Second(()) => {
+            Either3::Second(()) => {
                 with_shared(|s| {
                     if s.calibrator.phase() != Phase::Idle {
                         s.calibrator.abort();
@@ -709,20 +812,38 @@ async fn vendor_task(
                 });
                 continue;
             }
-        }
-        let req = match Request::decode_checked(&buf) {
-            Ok(req) => req,
-            Err(status) => {
-                let _ = writer.write(&ack(buf[0], status, 0).encode()).await;
+            Either3::Third(e) => {
+                let _ = writer.write(&e.encode()).await;
                 continue;
             }
-        };
-        let resp = handle(req, &mut store);
-        let _ = writer.write(&resp.encode()).await;
-        if req == Request::Bootloader {
-            Timer::after_millis(50).await;
-            reboot_into_bootloader();
         }
+        let answer = match Request::decode_checked(&buf) {
+            Ok(req) => {
+                let resp = handle(req, &mut store);
+                let a = resp.encode();
+                let _ = writer.write(&a).await;
+                if req == Request::Bootloader {
+                    Timer::after_millis(50).await;
+                    reboot_into_bootloader();
+                }
+                continue;
+            }
+            // Protocol 5 commands live in their own module.
+            Err(Status::UnknownCommand) => match pk::Request::decode_checked(&buf) {
+                Ok(req) => {
+                    let now = now_ms();
+                    with_shared(|s| s.profiles.handle_keymap(&req, &s.kb, now)).encode()
+                }
+                Err((status, detail)) => pk::Response::Ack {
+                    cmd: buf[0],
+                    status,
+                    detail,
+                }
+                .encode(),
+            },
+            Err(status) => ack(buf[0], status, 0).encode(),
+        };
+        let _ = writer.write(&answer).await;
     }
 }
 
@@ -852,7 +973,7 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                     ack(cmd::CAL_SAVE, Status::KeysMissing, first as u16)
                 }
                 Ok(page) => {
-                    let stored = store.write(&page).is_ok();
+                    let stored = save_pages(store, |p| p.cal = page.serialize());
                     with_shared(|s| {
                         if stored {
                             s.cal = Calibration::from_page(&page);
@@ -876,17 +997,18 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
             with_shared(|s| s.calibrator.abort());
             ack(cmd::CAL_ABORT, Status::Ok, 0)
         }
-        Request::CalReset => match store.erase() {
-            Ok(()) => {
+        Request::CalReset => {
+            if save_pages(store, |p| p.cal.fill(0xFF)) {
                 with_shared(|s| {
                     s.cal = Calibration::fallback(&s.boot_rest, PageError::Erased);
                     s.front.set_calibration(&s.cal);
                     s.calibrator.abort();
                 });
                 ack(cmd::CAL_RESET, Status::Ok, 0)
+            } else {
+                ack(cmd::CAL_RESET, Status::FlashError, 0)
             }
-            Err(_) => ack(cmd::CAL_RESET, Status::FlashError, 0),
-        },
+        }
         Request::Stream { every } => {
             with_shared(|s| s.stream.set(every));
             ack(cmd::STREAM, Status::Ok, every)
@@ -912,19 +1034,39 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
     }
 }
 
-/// The only place the profile page is written (see `ProfileService` for what is saved): reads the stored page,
-/// merges the slot's RAM contents into it, erases and writes the sector (the keyboard stalls for up to about 2 s
-/// while it erases) and reads it back.
+/// Reads the stored pages, lets `change` edit them, and saves a new store image (the old one stays until the new
+/// one is verified; nothing is written if nothing changed). True when the pages are in flash.
+fn save_pages(store: &mut store::Store, change: impl FnOnce(&mut store::Pages)) -> bool {
+    let mut pages = store::Pages::empty();
+    store.read(&mut pages);
+    change(&mut pages);
+    store.save(&pages).is_ok()
+}
+
+/// `SaveProfile`: the slot's profile and keymap from RAM go into the stored pages (other slots as stored, see
+/// `ProfileService`), then one store image is written (the keyboard stalls for one 16 KB erase) and read back.
 fn save_profile(slot: usize, store: &mut store::Store) -> Response {
-    let mut page = [0u8; PROFILE_PAGE_BYTES];
-    store.read_profiles(&mut page);
-    let base = ProfileSet::deserialize(&page).ok();
-    let set = match with_shared(|s| s.profiles.plan_save(slot, base)) {
-        Ok(set) => set,
+    let mut pages = store::Pages::empty();
+    store.read(&mut pages);
+    let base = ProfileSet::deserialize(&pages.profiles).ok();
+    let base_keymaps = KeymapSet::deserialize(&pages.keymaps).ok();
+    let planned = with_shared(|s| {
+        Ok::<_, Response>((
+            s.profiles.plan_save(slot, base)?,
+            s.profiles.plan_keymap_save(slot, base_keymaps)?,
+        ))
+    });
+    let (set, keymaps) = match planned {
+        Ok(p) => p,
         Err(r) => return r,
     };
-    if store.write_profiles(&set).is_err() {
+    pages.profiles = set.serialize();
+    pages.keymaps = keymaps.serialize();
+    if store.save(&pages).is_err() {
         return ProfileService::flash_error();
     }
-    with_shared(|s| s.profiles.commit_save(&set))
+    with_shared(|s| {
+        s.profiles.commit_keymap_save();
+        s.profiles.commit_save(&set)
+    })
 }

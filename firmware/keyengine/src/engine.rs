@@ -203,6 +203,11 @@ impl<X: ExtraAction, const N: usize> Engine<X, N> {
         }
     }
 
+    /// Every layer off but the base (a profile switch, with all keys up).
+    pub const fn leave_to_base(&mut self) {
+        self.layers.leave_to_base();
+    }
+
     /// Everything back to rest: layers to base, every key forgotten. The caller drops what its output holds.
     pub const fn reset(&mut self) {
         self.latched = [None; N];

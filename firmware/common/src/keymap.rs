@@ -489,6 +489,12 @@ impl Keyboard {
         self.out.queue.set_tap_scans(map.mt.tap_scans);
     }
 
+    /// A profile switch (all keys up): `map`'s settings, and every layer off but the base.
+    pub fn switch_to(&mut self, map: &Keymap) {
+        self.configure(map);
+        self.engine.leave_to_base();
+    }
+
     /// Once per scan, before its presses and releases: the time (milliseconds), the next report step, and what time
     /// decides (tap-dance terms and windows, one-shot timeouts).
     pub fn tick(&mut self, map: &Keymap, now: Millis) {

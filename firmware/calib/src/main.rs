@@ -37,6 +37,7 @@
     clippy::unused_self
 )]
 
+mod keymaps;
 mod profiles;
 
 use std::fmt::Write as _;
@@ -52,6 +53,7 @@ use steno_common::keytable::{KEY_IDS, NUM_KEYS, TABLE_HASH};
 use steno_common::protocol::{
     self, Info, KEYS_PER_STATUS, KeyStatus, REPORT_LEN, Request, Response, Status, flag,
 };
+use steno_common::protocol_keymap as pk;
 use steno_common::usb_ids;
 
 const USAGE: &str = "\
@@ -64,7 +66,10 @@ commands:
   reset        erase the stored calibration (asks first unless --yes)
   bootloader   reboot the board into its DFU bootloader
   profile ...  live sensitivity profiles, socd ...  SOCD pairs, wasd ...  analog WASD, bind ...  depth binds (below)
+  keymap ...   keymaps, layer ...  layer priorities, modtap ...  mod-tap settings, mode ...  key modes,
+  taps         tap statistics, heartbeat  host heartbeat and switch state (below)
   stream       print the live depth stream (analog data for a host program)
+               [--every N] [--seconds S] [--csv] [--deadband N --heartbeat MS: activity filter]
 
 The board must run the steno-board app firmware (USB 1209:0001). On Linux the hidraw node needs a udev rule,
 see firmware/tools/50-steno-board.rules.";
@@ -74,10 +79,25 @@ enum Command {
     Info,
     Status,
     Calibrate,
-    Reset { yes: bool },
+    Reset {
+        yes: bool,
+    },
     Bootloader,
-    Profiles { cmd: profiles::Cmd, json: bool },
-    Stream { every: u16, millis: u32, csv: bool },
+    Profiles {
+        cmd: profiles::Cmd,
+        json: bool,
+    },
+    Keymaps {
+        cmd: keymaps::Cmd,
+        json: bool,
+    },
+    Stream {
+        every: u16,
+        millis: u32,
+        csv: bool,
+        deadband: u16,
+        heartbeat: u16,
+    },
     Help,
 }
 
@@ -88,12 +108,33 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             json: args.iter().any(|a| a == "--json"),
         });
     }
+    if let Some(group @ ("keymap" | "layer" | "modtap" | "mode" | "taps" | "heartbeat")) =
+        args.first().map(String::as_str)
+    {
+        return Ok(Command::Keymaps {
+            cmd: keymaps::parse(group, &args[1..])?,
+            json: args.iter().any(|a| a == "--json"),
+        });
+    }
     if args.first().map(String::as_str) == Some("stream") {
         let (mut every, mut seconds, mut csv) = (1u16, 5.0f32, false);
+        let (mut deadband, mut heartbeat) = (0u16, steno_common::stream::DEFAULT_HEARTBEAT_MS);
         let mut it = args[1..].iter();
         while let Some(a) = it.next() {
             match a.as_str() {
                 "--csv" => csv = true,
+                "--deadband" => {
+                    deadband = it
+                        .next()
+                        .and_then(|v| v.parse().ok())
+                        .ok_or("--deadband needs a travel (0-1000)")?;
+                }
+                "--heartbeat" => {
+                    heartbeat = it
+                        .next()
+                        .and_then(|v| v.parse().ok())
+                        .ok_or("--heartbeat needs milliseconds")?;
+                }
                 "--every" => {
                     every = it
                         .next()
@@ -115,6 +156,8 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             every,
             millis: (seconds * 1000.0) as u32,
             csv,
+            deadband,
+            heartbeat,
         });
     }
     let yes = args.iter().any(|a| a == "--yes" || a == "-y");
@@ -141,6 +184,14 @@ struct Board {
 impl profiles::Link for Board {
     fn call(&self, req: Request) -> Result<Response, String> {
         Self::call(self, req)
+    }
+}
+
+impl keymaps::KeyLink for Board {
+    fn call5(&self, req: pk::Request) -> Result<pk::Response, String> {
+        let body = req.encode();
+        let buf = self.exchange(&body)?;
+        pk::Response::decode(body[0], &buf).ok_or_else(|| "bad answer".into())
     }
 }
 
@@ -172,8 +223,15 @@ impl Board {
     /// Sends a request and waits for the matching response.
     fn call(&self, req: Request) -> Result<Response, String> {
         let body = req.encode();
+        let buf = self.exchange(&body)?;
+        Response::decode(body[0], &buf).ok_or_else(|| "bad answer".into())
+    }
+
+    /// Writes one report and returns the first report that answers it (same command byte). Events the board sends
+    /// on its own (protocol 5, 0x70-0x7F) and stale answers are skipped.
+    fn exchange(&self, body: &[u8; REPORT_LEN]) -> Result<[u8; REPORT_LEN], String> {
         let mut out = [0u8; REPORT_LEN + 1]; // byte 0: report ID 0 (the interface has none)
-        out[1..].copy_from_slice(&body);
+        out[1..].copy_from_slice(body);
         self.dev.write(&out).map_err(|e| format!("write: {e}"))?;
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut buf = [0u8; REPORT_LEN];
@@ -182,10 +240,8 @@ impl Board {
                 .dev
                 .read_timeout(&mut buf, 500)
                 .map_err(|e| format!("read: {e}"))?;
-            if n == REPORT_LEN
-                && let Some(r) = Response::decode(body[0], &buf)
-            {
-                return Ok(r);
+            if n == REPORT_LEN && buf[0] == body[0] && !pk::Event::is_event(&buf) {
+                return Ok(buf);
             }
         }
         Err("no answer from the board within 5 s".into())
@@ -436,7 +492,7 @@ fn calibrate(b: &Board) -> Result<(), String> {
 
 fn run(cmd_: Command) -> Result<(), String> {
     if cmd_ == Command::Help {
-        println!("{USAGE}\n\n{}", profiles::USAGE);
+        println!("{USAGE}\n\n{}\n\n{}", profiles::USAGE, keymaps::USAGE);
         return Ok(());
     }
     let b = Board::open()?;
@@ -475,14 +531,40 @@ fn run(cmd_: Command) -> Result<(), String> {
                 return Err(e);
             }
         },
-        Command::Stream { every, millis, csv } => stream(&b, every, millis as f32 / 1000.0, csv)?,
+        Command::Keymaps { cmd, json } => match keymaps::run(&b, &cmd, json) {
+            Ok(out) => print!("{out}"),
+            Err(e) => {
+                if json {
+                    print!("{}", profiles::error_json(&e));
+                }
+                return Err(e);
+            }
+        },
+        Command::Stream {
+            every,
+            millis,
+            csv,
+            deadband,
+            heartbeat,
+        } => {
+            if deadband > 0 {
+                keymaps::KeyLink::call5(
+                    &b,
+                    pk::Request::StreamFilter {
+                        deadband,
+                        heartbeat_ms: heartbeat,
+                    },
+                )?;
+            }
+            stream(&b, every, millis as f32 / 1000.0, csv)?;
+        }
         Command::Help => unreachable!(),
     }
     Ok(())
 }
 
 /// Turns the depth stream on, reads it for `seconds`, turns it off. One line per frame with `--csv`
-/// (`seq,slot,flags,depth0..depth75`), otherwise the keys that are down about ten times a second plus a summary.
+/// (`seq,time_us,slot,flags,depth0..depth75`), otherwise the keys that are down about ten times a second plus a summary.
 fn stream(b: &Board, every: u16, seconds: f32, csv: bool) -> Result<(), String> {
     use steno_common::stream::{Frame, STREAM_REPORT_LEN};
     let api = HidApi::new().map_err(|e| format!("hidapi: {e}"))?;
@@ -522,7 +604,14 @@ fn stream(b: &Board, every: u16, seconds: f32, csv: bool) -> Result<(), String> 
         prev = Some(f.seq);
         if csv {
             let d: Vec<String> = f.depths.iter().map(u16::to_string).collect();
-            println!("{},{},{},{}", f.seq, f.slot, f.flags, d.join(","));
+            println!(
+                "{},{},{},{},{}",
+                f.seq,
+                f.time_us,
+                f.slot,
+                f.flags,
+                d.join(",")
+            );
         } else if last_print.elapsed() >= Duration::from_millis(100) {
             last_print = Instant::now();
             let held: Vec<String> = (0..NUM_KEYS)
@@ -546,6 +635,13 @@ fn stream(b: &Board, every: u16, seconds: f32, csv: bool) -> Result<(), String> 
         }
     };
     let _ = b.expect_ok(Request::Stream { every: 0 });
+    let _ = keymaps::KeyLink::call5(
+        b,
+        pk::Request::StreamFilter {
+            deadband: 0,
+            heartbeat_ms: steno_common::stream::DEFAULT_HEARTBEAT_MS,
+        },
+    );
     result?;
     let secs = start.elapsed().as_secs_f64();
     eprintln!(
