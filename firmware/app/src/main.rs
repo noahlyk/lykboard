@@ -207,8 +207,7 @@ async fn main(spawner: Spawner) {
     let mut scanner = scan::Scanner::new(p.ADC1, p.ADC2, p.ADC3, p.DMA2);
     let mut store = store::Store::new(Flash::new_blocking(p.FLASH));
     // The newest settings image (calibration, profiles, keymaps); each page falls back to its defaults on its own.
-    static PAGES: StaticCell<store::Pages> = StaticCell::new();
-    let pages = PAGES.init(store::Pages::empty());
+    let pages = store::boot_pages();
     store.read(pages);
 
     // Rest levels at power-up (keys untouched), used when there is no valid calibration page. The same samples

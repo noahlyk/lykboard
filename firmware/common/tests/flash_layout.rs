@@ -85,14 +85,21 @@ fn regions() {
     assert_eq!(sector_of(0x0808_0000), None);
 }
 
+/// The app's RAM is the DTCM (.data, .bss: the link fails when they outgrow it); SRAM1 + SRAM2 up to the boot
+/// request word hold the DMA buffers, the big rarely used buffers and the stack.
 #[test]
 fn app_linker_script_matches() {
     let x = util::read(util::firmware_file("app/memory.x"));
     assert_eq!(region(&x, "FLASH"), (APP.start, APP.size()));
+    assert_eq!(region(&x, "RAM"), (RAM_START, 64 * 1024));
     assert_eq!(
-        region(&x, "RAM"),
-        (RAM_START, BOOT_REQUEST_ADDR - RAM_START)
+        region(&x, "SRAM"),
+        (
+            RAM_START + 64 * 1024,
+            BOOT_REQUEST_ADDR - RAM_START - 64 * 1024
+        )
     );
+    assert!(x.contains("_stack_start = ORIGIN(SRAM) + LENGTH(SRAM);"));
 }
 
 #[test]
@@ -176,25 +183,37 @@ fn flash_script_limits_are_the_app_region() {
     assert!(!APP.overlaps(&STORE));
 }
 
-/// The ADC DMA buffer must not sit in DTCM (0x2000_0000..0x2001_0000, CPU-only on the F7 as far as DMA1 goes and
-/// unproven for DMA2): memory.x puts section `.dma` into SRAM1, and scan.rs puts the buffer in that section.
+/// The DMA buffers must not sit in DTCM (0x2000_0000..0x2001_0000, CPU-only on the F7 as far as DMA1 goes and
+/// unproven for DMA2): memory.x puts section `.dma` into SRAM (from SRAM1's start), and scan.rs (ADC) and steno.rs
+/// (the brain's SPI and UART) put their buffers in that section.
 #[test]
 fn dma_buffer_is_placed_in_sram1_not_dtcm() {
     const SRAM1_START: u32 = 0x2001_0000;
     let x = util::read(util::firmware_file("app/memory.x"));
-    let (origin, len) = region(&x, "SRAM1");
+    let (origin, len) = region(&x, "SRAM");
     assert_eq!(origin, SRAM1_START);
     assert!(origin >= RAM_START + 64 * 1024, "SRAM1 starts above DTCM");
     assert!(
         origin + len <= BOOT_REQUEST_ADDR,
-        "SRAM1 stays below the boot request word"
+        "SRAM stays below the boot request word"
     );
-    assert!(x.contains("*(.dma .dma.*)") && x.contains("} > SRAM1"));
-    let s = util::read(util::firmware_file("app/src/scan.rs"));
-    let at = s.find("static mut DMA_BUF").expect("DMA_BUF");
+    let dma = x.find("*(.dma .dma.*)").expect(".dma");
     assert!(
-        s[..at]
-            .trim_end()
-            .ends_with("#[unsafe(link_section = \".dma\")]")
+        x[dma..]
+            .trim_start_matches(|c| c != '}')
+            .starts_with("} > SRAM")
     );
+    for (file, name) in [
+        ("app/src/scan.rs", "static mut DMA_BUF"),
+        ("app/src/steno.rs", "static mut BRAIN_BUFS"),
+    ] {
+        let s = util::read(util::firmware_file(file));
+        let at = s.find(name).expect(name);
+        assert!(
+            s[..at]
+                .trim_end()
+                .ends_with("#[unsafe(link_section = \".dma\")]"),
+            "{name}"
+        );
+    }
 }

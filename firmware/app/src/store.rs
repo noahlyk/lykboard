@@ -58,6 +58,22 @@ impl Pages {
     }
 }
 
+/// The pages read at boot: 12.7 KB in SRAM (section `.sram`, memory.x), not in the DTCM, which keeps the hot state.
+#[unsafe(link_section = ".sram")]
+static mut BOOT_PAGES: core::mem::MaybeUninit<Pages> = core::mem::MaybeUninit::uninit();
+
+/// [`BOOT_PAGES`], all 0xFF. Call once (from `main`, at boot).
+#[allow(unsafe_code)]
+pub fn boot_pages() -> &'static mut Pages {
+    // SAFETY: called once, so this is the only reference; nothing else names BOOT_PAGES. `.sram` is not initialised
+    // by the loader, hence the write before the reference is made.
+    unsafe {
+        let p = core::ptr::addr_of_mut!(BOOT_PAGES);
+        p.write(core::mem::MaybeUninit::new(Pages::empty()));
+        (*p).assume_init_mut()
+    }
+}
+
 fn copy(dst: &mut [u8], src: &[u8]) {
     dst.fill(0xFF);
     let n = dst.len().min(src.len());

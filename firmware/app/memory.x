@@ -1,16 +1,22 @@
 /* STM32F723VE, application image. Must match common/src/flash_layout.rs (checked by common/tests/flash_layout.rs).
  * Flash: sectors 4-7 (0x0801_0000, 448 KB); sectors 0-1 hold the bootloader, sectors 2-3 the settings store
  * (calibration, profiles, keymaps; two copies).
- * RAM: DTCM 64 KB + SRAM1/SRAM2 192 KB, contiguous from 0x2000_0000; the top 16 bytes carry the boot request word
- * across a reset and are left out here. */
+ * RAM: DTCM 64 KB at 0x2000_0000 then SRAM1 + SRAM2 192 KB, contiguous; the top 16 bytes carry the boot request
+ * word across a reset and are left out here.
+ *
+ * - RAM (the DTCM, CPU only, zero wait states): .data and .bss, the hot state. The link fails if they outgrow it.
+ * - SRAM (SRAM1 + SRAM2): .dma first (what DMA1 and DMA2 move: the ADC buffer, the brain's SPI and UART buffers;
+ *   DMA1 cannot reach the DTCM), then .sram (big buffers used rarely, the settings pages read at boot), then the
+ *   stack, from the top down. Both sections are NOLOAD: their statics are `MaybeUninit`, written before use. */
 MEMORY
 {
   FLASH : ORIGIN = 0x08010000, LENGTH = 458752
-  RAM   : ORIGIN = 0x20000000, LENGTH = 262128
-  /* SRAM1 (176 KB from 0x2001_0000, RM0431 memory map). Overlaps RAM on purpose: only .dma goes here, which the
-   * ADC DMA buffer needs outside the CPU-only DTCM (0x2000_0000-0x2000_FFFF). */
-  SRAM1 : ORIGIN = 0x20010000, LENGTH = 180224
+  RAM   : ORIGIN = 0x20000000, LENGTH = 65536
+  SRAM  : ORIGIN = 0x20010000, LENGTH = 196592
 }
+
+/* The stack at the top of SRAM (cortex-m-rt would put it at the end of RAM, the DTCM). */
+_stack_start = ORIGIN(SRAM) + LENGTH(SRAM);
 
 SECTIONS
 {
@@ -18,5 +24,14 @@ SECTIONS
   {
     *(.dma .dma.*)
     . = ALIGN(4);
-  } > SRAM1
-} INSERT AFTER .bss;
+  } > SRAM
+  .sram (NOLOAD) : ALIGN(4)
+  {
+    *(.sram .sram.*)
+    . = ALIGN(4);
+    __esram = .;
+  } > SRAM
+} INSERT AFTER .uninit;
+
+/* At least 64 KB of stack between the SRAM statics and the top. */
+ASSERT(_stack_start - __esram >= 65536, "steno-app: less than 64 KB of stack left in SRAM");
