@@ -2,6 +2,10 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits and from re-running the checks on 2026-11-29; current status and open items are in `STATUS.md`. Nothing has been ordered or built. The commits after `78e64fe` (2026-11-28) are local only; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-12-05 (branch `fw-pins`)
+
+- F723 brain pins reconciled with the routed rev B board (`pcb/brain-pins.md`): ROM-loader UART is **USART2 on PD5 / PD6** (DMA1 streams 6 / 5, channel 4), not USART3 PB10 / PB11; SPI3 TX moved to **DMA1 stream 7** (stream 5 is USART2 RX); GPIO0 strap open-drain (R402 pulls it up). SPI3 PA15 / PC10-12, PD12-15 and the brain's GPIO9-14 / UART0 checked unchanged; no pin shared with the scan, USB, SWD or HSE.
+
 ## 2026-12-05 (branch `fw-polish`)
 
 - Solver model generic over its storage (`Mapped` slices for an image mapped whole, `Paged` for the page window): the whole mapping costs nothing again, per stroke 213 -> 165 us at beam 32 and 700 -> 510 us at 512 (before the page window 160 / 510). Answers unchanged (0 diffs against lyk at 512, windowed == whole on all 18,336 benchmark strokes).

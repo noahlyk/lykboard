@@ -270,8 +270,8 @@ Host-tested only; nothing of it has run on a chip. Map: `../docs/ARCHITECTURE.md
 | `brain-tools` | `steno-dict-pack` (raw steno only: `lyk build --raw`), `steno-lexicon-pack`, `solver-bench` | |
 | `brain` | ESP32-S3 glue (esp-hal, esp-rtos): **excluded, not compiled**, `brain/README.md` | |
 
-F723 side: `board/src/brain_link.rs` (SPI3 + DMA, IRQ lines, EN/GPIO0, ROM-loader USART3; pin map assumed until
-`pcb/brain-pins.md`) and `app/src/steno.rs` (two hooks in the scan task, the tag-team range in the vendor task; the
+F723 side: `board/src/brain_link.rs` (SPI3 + DMA, IRQ lines, EN/GPIO0, ROM-loader USART2; pins and DMA streams
+match the routed rev B board, `pcb/brain-pins.md`) and `app/src/steno.rs` (two hooks in the scan task, the tag-team range in the vendor task; the
 link task and the ROM loader behind feature `brain`, its DMA buffers in SRAM1 since DMA1 cannot reach DTCM):
 
 ```

@@ -134,7 +134,7 @@ On the brain: packed dictionary 8.0 MB, flat lexicon 33.7 MB, read in place from
 | Clock | 40 MHz crystal 3225 | 0.8 mm |
 | Power | own LDO for the brain (AP2114H, VBUS → +3V3B); F723 and sensors stay on U301 (no buck: see 5.5 #6) | 1.8 mm |
 
-Links to the F723 (routed on rev B, `pcb/brain-pins.md`): SPI3 (27 MHz, DMA1), IRQ each way, USART2 to UART0, brain
+Links to the F723 (routed on rev B, `pcb/brain-pins.md`): SPI3 (27 MHz max, 13.5 MHz in the firmware; DMA1), IRQ each way, USART2 to UART0, brain
 `EN` and `GPIO0`; pad row J400 on all ten link nets (a dev board can be wired there instead), test pads for the brain's
 USB.
 

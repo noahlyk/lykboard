@@ -402,7 +402,7 @@ the brain's own. keymux reads the question as its lyk plugin would: the outline 
 (the end of the text before, cut to fit), the name lane flag.
 
 **ROM loader** (0x85, recovery): enter (the board stops the SPI link, holds GPIO0 low and pulses EN: the brain starts
-its mask-ROM loader; USART3 opens at `baud`), data (bytes for the UART as they are; `Busy` when its 512-byte buffer
+its mask-ROM loader; USART2 opens at `baud`), data (bytes for the UART as they are; `Busy` when its 512-byte buffer
 has no room), read (what the loader sent since the last read, up to 60 bytes), baud (the board's UART follows the
 loader after `CHANGE_BAUDRATE`), exit (GPIO0 high, pulse EN: a normal boot, the SPI link starts again). The host
 speaks Espressif's serial protocol through it (`protocol/src/esp_rom.rs`: SLIP, `SYNC`, `SPI_ATTACH`,

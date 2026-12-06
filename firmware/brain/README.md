@@ -64,7 +64,7 @@ until it is checked; `espflash write-bin` meanwhile).
 - Solver offload: with keymux there and agreed (`In::Host`), a miss the solver read is held up to 30 ms for keymux's
   reading (`In::OffloadAnswer`); keymux's wins when it comes in time.
 - Recovery: the F723 holds GPIO0 low and pulses EN (`steno_board::brain_link`), the brain starts in its mask-ROM
-  loader, and the host streams an image through the F723's USART3 (vendor HID 0x85, `steno-calib brain recover
-  merged.bin`: SLIP, sync, optional baud change, flash begin / data / end, `otadata` erased so it boots the first
+  loader, and the host streams an image through the F723's USART2 on PD5 / PD6 (vendor HID 0x85, `steno-calib
+  brain recover merged.bin`: SLIP, sync, optional baud change, flash begin / data / end, `otadata` erased so it boots the first
   slot). The ROM loader cannot be erased, so the brain cannot be bricked. A merged image: `espflash save-image
   --chip esp32s3 --merge --flash-size 64mb --partition-table partitions-64mb.csv ELF merged.bin`.
