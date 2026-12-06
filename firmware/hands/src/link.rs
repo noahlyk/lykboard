@@ -19,6 +19,9 @@
 //!   an old ack can never equal a new frame's `seq` and a new frame never carries the last one's number, however
 //!   long the link sat idle.
 //!
+//! - While an update runs the caller sets the link *patient* ([`HandsLink::set_patient`]): the brain erases and
+//!   writes flash for up to a few hundred milliseconds at a time without answering, which is not a lost brain.
+//!
 //! Times are the caller's milliseconds (wrapping `u32`).
 
 use steno_protocol::link::{self, FRAME_LEN, Header, Message, Seq};
@@ -35,6 +38,13 @@ pub const TRIES: u8 = 4;
 pub const STROKES: usize = 16;
 /// Hello again after this long without a reply.
 pub const HELLO_MS: u32 = 200;
+/// While an update runs ([`HandsLink::set_patient`]) the brain may be busy erasing a flash sector (up to 400 ms) or
+/// writing, and answers nothing meanwhile: a frame is sent again after this long ...
+pub const PATIENT_RESEND_MS: u32 = 100;
+/// ... up to this many sends (2 s) ...
+pub const PATIENT_TRIES: u8 = 20;
+/// ... and the brain is lost after this long without a valid frame.
+pub const PATIENT_LOST_MS: u32 = 3_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Stroke {
@@ -126,6 +136,10 @@ pub struct HandsLink {
     extras: [Option<Extra>; EXTRAS],
     extras_head: usize,
     extras_len: usize,
+    /// An update runs: longer timeouts
+    patient: bool,
+    /// The brain's uptime in its last heartbeat: a smaller one means it restarted
+    last_uptime: Option<u32>,
 }
 
 /// One of the less frequent messages, owned (an update chunk's data is copied in).
@@ -208,6 +222,33 @@ impl HandsLink {
             extras: [None; EXTRAS],
             extras_head: 0,
             extras_len: 0,
+            patient: false,
+            last_uptime: None,
+        }
+    }
+
+    /// Longer timeouts while the brain is writing flash (an update runs): see [`PATIENT_RESEND_MS`].
+    pub const fn set_patient(&mut self, on: bool) {
+        self.patient = on;
+    }
+
+    const fn resend_ms(&self) -> u32 {
+        if self.patient {
+            PATIENT_RESEND_MS
+        } else {
+            RESEND_MS
+        }
+    }
+
+    const fn tries(&self) -> u8 {
+        if self.patient { PATIENT_TRIES } else { TRIES }
+    }
+
+    const fn lost_ms(&self) -> u32 {
+        if self.patient {
+            PATIENT_LOST_MS
+        } else {
+            LOST_MS
         }
     }
 
@@ -216,7 +257,7 @@ impl HandsLink {
         self.up
             && self
                 .last_heard_ms
-                .is_some_and(|t| now_ms.wrapping_sub(t) < LOST_MS)
+                .is_some_and(|t| now_ms.wrapping_sub(t) < self.lost_ms())
     }
 
     /// Queue a finished stroke. False when the queue is full (the stroke is dropped).
@@ -293,6 +334,7 @@ impl HandsLink {
 
     fn lose(&mut self) {
         self.up = false;
+        self.last_uptime = None;
         self.hello_sent_ms = None;
         self.heard_seq = None;
         if let Some(InFlight {
@@ -332,7 +374,7 @@ impl HandsLink {
         (self.in_flight.is_none() && (self.extras_len > 0 || self.queue_len > 0))
             || self
                 .in_flight
-                .is_some_and(|f| now_ms.wrapping_sub(f.sent_ms) >= RESEND_MS)
+                .is_some_and(|f| now_ms.wrapping_sub(f.sent_ms) >= self.resend_ms())
             || now_ms.wrapping_sub(self.last_sent_ms) >= HEARTBEAT_MS
     }
 
@@ -341,7 +383,7 @@ impl HandsLink {
         if self.up
             && self
                 .last_heard_ms
-                .is_some_and(|t| now_ms.wrapping_sub(t) >= LOST_MS)
+                .is_some_and(|t| now_ms.wrapping_sub(t) >= self.lost_ms())
         {
             self.lose();
         }
@@ -351,8 +393,8 @@ impl HandsLink {
             seq = self.seq.next();
             self.hello_sent_ms = Some(now_ms);
         } else if let Some(mut f) = self.in_flight {
-            if now_ms.wrapping_sub(f.sent_ms) >= RESEND_MS {
-                if f.tries >= TRIES {
+            if now_ms.wrapping_sub(f.sent_ms) >= self.resend_ms() {
+                if f.tries >= self.tries() {
                     self.errors += 1;
                     self.lose();
                     seq = self.seq.next();
@@ -436,6 +478,15 @@ impl HandsLink {
             }
         };
         self.last_heard_ms = Some(now_ms);
+        // A heartbeat's uptime that went back: the brain restarted (a committed update, a crash) inside the time
+        // it takes to be called lost, so it has not heard our Hello: say it again
+        if let Message::Heartbeat { uptime_ms } = message {
+            if self.up && self.last_uptime.is_some_and(|last| uptime_ms < last) {
+                self.lose();
+                return Event::None;
+            }
+            self.last_uptime = Some(uptime_ms);
+        }
         let needs_ack = !matches!(message, Message::Idle | Message::Heartbeat { .. });
         if needs_ack {
             let fresh = matches!(message, Message::HelloReply { .. });

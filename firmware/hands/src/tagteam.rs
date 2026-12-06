@@ -27,6 +27,8 @@ pub const HOST_LOST_MS: u32 = 3_000;
 pub const STEP_MS: u32 = 3_000;
 /// A commit: the brain reads the whole partition back for its CRC (the lexicon: 37.7 MB) before it answers.
 pub const COMMIT_MS: u32 = 60_000;
+/// After a commit the brain restarts: how long to wait for it to come back (its new version is the answer).
+pub const RECONNECT_MS: u32 = 20_000;
 /// Host chunks are gathered into one link frame until more than this many bytes wait (4 x 56 = 224 of 237).
 pub const GATHER: usize = MAX_CHUNK - UPDATE_DATA;
 /// Bytes buffered each way between the host and the ROM loader's UART.
@@ -105,7 +107,12 @@ enum Wait {
     Chunk,
     /// The last gathered bytes, then the commit
     Flush,
+    /// The last bytes are in; the commit waits for room in the link's queue (sent by [`TagTeam::poll`])
+    SendCommit,
     Commit,
+    /// The commit was sent and the brain went away (it restarts into what it just checked): its coming back with
+    /// the new version is the answer
+    Reconnect,
 }
 
 #[derive(Clone, Copy)]
@@ -114,6 +121,10 @@ struct Update {
     size: u32,
     /// Bytes taken from the host
     taken: u32,
+    /// What the brain reported before this update (the running slot), and the version it is given: how a
+    /// restart into it is recognised
+    slot: u8,
+    version: u32,
     /// Bytes passed to the brain (and acknowledged)
     sent: u32,
     gather: [u8; MAX_CHUNK],
@@ -142,6 +153,8 @@ pub struct TagTeam {
     brain: BrainInfo,
     up: bool,
     update: Option<Update>,
+    /// A `PartAbort` the link had no room for yet: the brain's half of a failed or abandoned update
+    abort: Option<Part>,
     rom: bool,
     rom_cmds: [Option<RomCmd>; 4],
     pub rom_tx: Ring<ROM_BUF>,
@@ -182,6 +195,7 @@ impl TagTeam {
             },
             up: false,
             update: None,
+            abort: None,
             rom: false,
             rom_cmds: [None; 4],
             rom_tx: Ring::new(),
@@ -447,6 +461,13 @@ impl TagTeam {
         }
     }
 
+    /// Tell the brain to drop its half of an update; if the link has no room now, [`Self::poll`] does it later.
+    const fn send_abort(&mut self, link: &mut HandsLink, part: Part) {
+        if !link.send(Extra::PartAbort { part }) {
+            self.abort = Some(part);
+        }
+    }
+
     fn update_reply(&mut self, st: u8, code: u8, part: Part, op: UpdateOp, taken: u32) {
         self.push(
             UpdateReply {
@@ -492,6 +513,19 @@ impl TagTeam {
                 if req.data.len() < 8 {
                     return answer(status::BAD_ARGUMENT, 0);
                 }
+                // Refused here when the brain says it cannot write that partition: nothing is sent for nothing
+                if req.target == Part::Lexicon && self.brain.caps & sl::caps::LEXICON_UPDATE == 0 {
+                    return Some(
+                        UpdateReply {
+                            status: status::BRAIN,
+                            code: ack::UNSUPPORTED,
+                            target: req.target,
+                            op: req.op,
+                            taken: 0,
+                        }
+                        .encode(),
+                    );
+                }
                 if link.extras_free() < 2 {
                     return answer(status::BUSY, 0);
                 }
@@ -499,7 +533,7 @@ impl TagTeam {
                 let version =
                     u32::from_le_bytes([req.data[4], req.data[5], req.data[6], req.data[7]]);
                 if let Some(old) = self.update.take() {
-                    let _ = link.send(Extra::PartAbort { part: old.part });
+                    self.send_abort(link, old.part);
                 }
                 let _ = link.send(Extra::PartBegin {
                     part: req.target,
@@ -511,6 +545,8 @@ impl TagTeam {
                     part: req.target,
                     size: req.offset,
                     taken: 0,
+                    slot: self.brain.slot,
+                    version,
                     sent: 0,
                     gather: [0; MAX_CHUNK],
                     gathered: 0,
@@ -559,9 +595,9 @@ impl TagTeam {
                 None
             }
             UpdateOp::Abort => {
-                if let Some(u) = self.update.take() {
-                    let _ = link.send(Extra::PartAbort { part: u.part });
-                }
+                // Always passed on: the brain may hold a job this side has already forgotten (a step that failed)
+                self.update = None;
+                self.send_abort(link, req.target);
                 answer(status::OK, 0)
             }
         }
@@ -588,6 +624,8 @@ impl TagTeam {
                 dict_version,
                 fw,
             } => {
+                // An update's commit makes the brain restart: coming back with what it was given is the answer
+                self.resolve_commit_on_up(slot, blob_id, dict_version);
                 let n = fw.len().min(tt::STATUS_FW);
                 let mut n2 = n;
                 while !fw.is_char_boundary(n2) {
@@ -601,8 +639,7 @@ impl TagTeam {
                 self.brain.dict_version = dict_version;
                 self.up = true;
                 self.told = None;
-                // The brain restarted: an update step in flight died with its old session
-                self.fail_update(status::NO_BRAIN);
+                self.abort = None;
                 self.poll(link, now_ms);
             }
             Event::Status {
@@ -664,65 +701,123 @@ impl TagTeam {
         }
     }
 
+    const fn wait_op(w: Wait) -> UpdateOp {
+        match w {
+            Wait::Begin => UpdateOp::Begin,
+            Wait::Chunk => UpdateOp::Chunk,
+            Wait::Flush | Wait::SendCommit | Wait::Commit | Wait::Reconnect => UpdateOp::Commit,
+        }
+    }
+
     fn fail_update(&mut self, st: u8) {
         if let Some(u) = self.update.take()
             && let Some((w, _)) = u.waiting
         {
-            let op = match w {
-                Wait::Begin => UpdateOp::Begin,
-                Wait::Chunk => UpdateOp::Chunk,
-                Wait::Flush | Wait::Commit => UpdateOp::Commit,
-            };
-            self.update_reply(st, ack::OK, u.part, op, u.taken);
+            self.update_reply(st, ack::OK, u.part, Self::wait_op(w), u.taken);
         }
+    }
+
+    /// The brain (re)started with this slot, solver blob and dictionary version. An update waiting for its
+    /// commit's answer (it never came, or the brain is already gone) is a success when the brain now runs what was
+    /// written: the new slot, the dictionary or lexicon version given. Any other update step died with the old
+    /// session.
+    fn resolve_commit_on_up(&mut self, slot: u8, blob_id: u64, dict_version: u32) {
+        let Some(u) = self.update else { return };
+        if matches!(u.waiting, Some((Wait::Commit | Wait::Reconnect, _))) {
+            let now_running = match u.part {
+                Part::Image => slot != u.slot,
+                Part::Dict => dict_version == u.version,
+                // The version of a lexicon is the low half of its blob id
+                Part::Lexicon => blob_id as u32 == u.version,
+            };
+            if now_running {
+                self.update = None;
+                self.update_reply(status::OK, ack::OK, u.part, UpdateOp::Commit, u.taken);
+                return;
+            }
+        }
+        self.fail_update(status::NO_BRAIN);
     }
 
     fn on_ack(&mut self, link: &mut HandsLink, code: u8, now_ms: u32) {
         let Some(mut u) = self.update else { return };
         let Some((w, _)) = u.waiting else { return };
+        // Not an answer to anything sent: the commit has not gone out yet, or the brain is restarting
+        if matches!(w, Wait::SendCommit | Wait::Reconnect) {
+            return;
+        }
         u.waiting = None;
-        let st = if code == ack::OK {
-            status::OK
-        } else {
-            status::BRAIN
-        };
-        let op = match w {
-            Wait::Begin => UpdateOp::Begin,
-            Wait::Chunk => UpdateOp::Chunk,
-            Wait::Flush | Wait::Commit => UpdateOp::Commit,
-        };
-        if matches!(w, Wait::Chunk | Wait::Flush) && code == ack::OK {
-            u.sent += u.gathered as u32;
-            u.gathered = 0;
+        let op = Self::wait_op(w);
+        if code != ack::OK {
+            // The step failed: the update is over here, and the brain is told to drop its half
+            self.update = None;
+            self.send_abort(link, u.part);
+            self.update_reply(status::BRAIN, code, u.part, op, u.taken);
+            return;
         }
-        if w == Wait::Flush && code == ack::OK {
-            // The last bytes are in: now the commit (the extra queue had room for this when the commit came)
-            if link.send(Extra::PartCommit { part: u.part }) {
-                u.waiting = Some((Wait::Commit, now_ms));
+        match w {
+            Wait::Begin => self.update = Some(u),
+            Wait::Chunk | Wait::Flush => {
+                u.sent += u.gathered as u32;
+                u.gathered = 0;
+                if w == Wait::Flush {
+                    // The last bytes are in: now the commit. If the link has no room for it yet, it waits (`poll`):
+                    // the host is not told OK for a commit that was never sent.
+                    u.waiting = Some((
+                        if link.send(Extra::PartCommit { part: u.part }) {
+                            Wait::Commit
+                        } else {
+                            Wait::SendCommit
+                        },
+                        now_ms,
+                    ));
+                    self.update = Some(u);
+                    return;
+                }
                 self.update = Some(u);
-                return;
             }
+            Wait::Commit => self.update = None,
+            Wait::SendCommit | Wait::Reconnect => return,
         }
-        self.update = (code == ack::OK && w != Wait::Commit).then_some(u);
-        self.update_reply(st, code, u.part, op, u.taken);
+        self.update_reply(status::OK, code, u.part, op, u.taken);
     }
 
     /// Time passing: update steps that timed out, keymux gone, the brain told what keymux agreed to.
     pub fn poll(&mut self, link: &mut HandsLink, now_ms: u32) {
         let alive = link.alive(now_ms);
-        if let Some(u) = self.update
+        // The brain erases and writes flash for a while without answering while an update runs
+        link.set_patient(self.update.is_some());
+        if let Some(part) = self.abort
+            && alive
+            && link.send(Extra::PartAbort { part })
+        {
+            self.abort = None;
+        }
+        if let Some(mut u) = self.update
             && let Some((w, since)) = u.waiting
         {
-            let limit = if matches!(w, Wait::Commit) {
-                COMMIT_MS
-            } else {
-                STEP_MS
-            };
-            if !alive {
-                self.fail_update(status::NO_BRAIN);
-            } else if now_ms.wrapping_sub(since) >= limit {
-                self.fail_update(status::TIMEOUT);
-                let _ = link.send(Extra::PartAbort { part: u.part });
+            let waited = now_ms.wrapping_sub(since);
+            match w {
+                Wait::Commit if !alive => {
+                    // The brain restarts into what it checked: wait for it to say so
+                    u.waiting = Some((Wait::Reconnect, now_ms));
+                    self.update = Some(u);
+                }
+                Wait::Reconnect if waited >= RECONNECT_MS => self.fail_update(status::NO_BRAIN),
+                Wait::Reconnect => {}
+                _ if !alive => self.fail_update(status::NO_BRAIN),
+                Wait::SendCommit if waited < STEP_MS => {
+                    if link.send(Extra::PartCommit { part: u.part }) {
+                        u.waiting = Some((Wait::Commit, now_ms));
+                        self.update = Some(u);
+                    }
+                }
+                Wait::Commit if waited < COMMIT_MS => {}
+                _ if waited < STEP_MS => {}
+                _ => {
+                    self.fail_update(status::TIMEOUT);
+                    self.send_abort(link, u.part);
+                }
             }
         }
         if !alive {

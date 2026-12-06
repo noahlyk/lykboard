@@ -649,6 +649,8 @@ fn run_brain(b: &Board, cmd: brain::Cmd) -> Result<(), String> {
         }
         brain::Cmd::LexiconPush { file } => {
             let (flat, version) = brain::lexicon_image(&read_file(&file)?)?;
+            // Refused before the first byte when the brain cannot write it (4-byte flash writes are off)
+            brain::require_lexicon_update(b)?;
             brain::push(
                 b,
                 Part::Lexicon,

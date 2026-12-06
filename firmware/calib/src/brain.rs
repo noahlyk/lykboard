@@ -156,6 +156,10 @@ const fn ack_name(code: u8) -> &'static str {
         ack::FLASH_ERROR => "flash erase or write failed",
         ack::TOO_BIG => "does not fit the partition",
         ack::REJECTED => "rejected after the write (not a valid image)",
+        ack::UNSUPPORTED => {
+            "not supported by this brain firmware (the lexicon partition lies above 16 MB, which needs 4-byte flash \
+             commands: write it with `espflash write-bin 0x1000000 FILE` meanwhile)"
+        }
         _ => "unknown",
     }
 }
@@ -214,6 +218,30 @@ pub fn status_text(w: &dyn Wire) -> Result<String, String> {
     }
     let _ = writeln!(out, "agreed with keymux: {:#x}", s.agreed);
     Ok(out)
+}
+
+/// Before a lexicon push: does the brain say it can write the lexicon partition? Without it every write above
+/// 16 MB is refused (3-byte flash commands would land at the bottom of the flash), so the push would only fail
+/// after the first chunk: refused up front with the way round it.
+pub fn require_lexicon_update(w: &dyn Wire) -> Result<(), String> {
+    let mut r = [0u8; REPORT_LEN];
+    r[0] = cmd::BRAIN_STATUS;
+    let a = w.exchange(&r, Duration::from_secs(5))?;
+    if a[1] != status::OK {
+        return Err(format!("board: {}", status_name(a[1])));
+    }
+    let s = BrainStatus::decode(&a).map_err(|e| format!("bad answer: {e:?}"))?;
+    if s.flags & tagteam::status_flags::UP != 0
+        && s.caps & steno_protocol::link::caps::LEXICON_UPDATE == 0
+    {
+        return Err(
+            "this brain firmware cannot write the lexicon over the link yet: the lexicon partition lies above \
+             16 MB, which needs 4-byte flash commands (FLASH_4BYTE_WRITES in brain/src/flash.rs, not checked on \
+             hardware). Write it with espflash instead: `espflash write-bin 0x1000000 FILE` (brain/README.md)"
+                .into(),
+        );
+    }
+    Ok(())
 }
 
 /// Send `bytes` into partition `part` of the brain: begin, 56-byte chunks, commit. `progress` gets bytes sent.
@@ -526,16 +554,40 @@ mod tests {
     //! the SPI link with corrupted frames -> the brain's link and updater (`steno_brain_core`) -> a flash in RAM;
     //! and the ROM loader through the board's UART buffers into a simulated ESP32-S3 ROM loader.
     use super::*;
+    use std::cell::Cell;
     use std::cell::RefCell;
-    use steno_brain_core::link::{BrainLink, In, Out};
-    use steno_brain_core::update::{Flash, Updater};
-    use steno_hands::link::HandsLink;
+    use steno_brain_core::session::{Identity, Session};
+    use steno_brain_core::steno::{Brain, Solver};
+    use steno_brain_core::update::Flash;
+    use steno_hands::link::{Event, HandsLink};
     use steno_hands::tagteam::{RomCmd, TagTeam};
     use steno_protocol::link::FRAME_LEN;
 
     struct Mem {
         parts: [Vec<u8>; 3],
         live: [Option<u32>; 3],
+        /// Writes at or after this offset (of any partition) fail
+        fail_write_from: Option<u32>,
+        /// What the chip's operations cost the brain's loop, in ms of not answering the link
+        erase_ms: u32,
+        read_ms_per_kb: u32,
+        /// Microseconds the brain's loop has been held up since the sim last looked
+        blocked: Cell<u64>,
+        lexicon_writable: bool,
+    }
+
+    impl Mem {
+        fn new() -> Self {
+            Self {
+                parts: [vec![0; 0x30_0000], vec![0; 1 << 20], vec![0; 1 << 20]],
+                live: [None; 3],
+                fail_write_from: None,
+                erase_ms: 0,
+                read_ms_per_kb: 0,
+                blocked: Cell::new(0),
+                lexicon_writable: true,
+            }
+        }
     }
 
     impl Flash for Mem {
@@ -543,18 +595,29 @@ mod tests {
         fn capacity(&self, part: Part) -> u32 {
             self.parts[part as usize].len() as u32
         }
+        fn writable(&self, part: Part) -> bool {
+            part != Part::Lexicon || self.lexicon_writable
+        }
         fn erase(&mut self, part: Part, offset: u32) -> Result<(), ()> {
+            self.blocked
+                .set(self.blocked.get() + u64::from(self.erase_ms) * 1000);
             let p = &mut self.parts[part as usize];
             let end = (offset as usize + 4096).min(p.len());
             p[offset as usize..end].fill(0xFF);
             Ok(())
         }
         fn write(&mut self, part: Part, offset: u32, data: &[u8]) -> Result<(), ()> {
+            if self.fail_write_from.is_some_and(|f| offset >= f) {
+                return Err(());
+            }
             self.parts[part as usize][offset as usize..offset as usize + data.len()]
                 .copy_from_slice(data);
             Ok(())
         }
         fn read(&self, part: Part, offset: u32, out: &mut [u8]) -> Result<(), ()> {
+            // Reading costs time too
+            self.blocked
+                .set(self.blocked.get() + u64::from(self.read_ms_per_kb) * out.len() as u64);
             out.copy_from_slice(
                 &self.parts[part as usize][offset as usize..offset as usize + out.len()],
             );
@@ -634,12 +697,25 @@ mod tests {
         }
     }
 
+    const DICT_JSON: &str = r#"{"KAT": "cat", "TKOG": "dog"}"#;
+
+    /// A small packed dictionary for the brain's engine.
+    fn dict_image() -> &'static [u8] {
+        let (entries, bad) =
+            steno_engine::dict::json::read(DICT_JSON, &steno_engine::layout::Layout::lyk())
+                .unwrap();
+        assert_eq!(bad, 0);
+        let mut b = steno_engine::dict::Builder::new();
+        b.add_table(entries);
+        Box::leak(b.finish(1).into_boxed_slice())
+    }
+
     /// The board (tag-team handler and link state) and the brain, both on the host.
     struct Sim {
         tt: RefCell<TagTeam>,
         hands: RefCell<HandsLink>,
-        brain: RefCell<BrainLink>,
-        updater: RefCell<Updater>,
+        session: RefCell<Session>,
+        brain: RefCell<Brain<'static>>,
         flash: RefCell<Mem>,
         rom: RefCell<FakeRom>,
         /// The board's UART rate (bytes arrive garbled if it is not the ROM's)
@@ -649,6 +725,19 @@ mod tests {
         rng: RefCell<u64>,
         corrupt_every: u64,
         frames: RefCell<u32>,
+        /// The brain does not answer before this time (restarting, or held up by a flash operation)
+        off_until: Cell<u32>,
+        /// Microseconds of flash time not yet charged to the clock
+        carry_us: Cell<u64>,
+        reboots: Cell<u32>,
+        /// When the brain last started: its clock (uptime) counts from there
+        boot_at: Cell<u32>,
+        /// Restart the brain the moment a data partition goes live, before its ack can leave (a lost ack)
+        reboot_early: Cell<bool>,
+        /// What the F723 typed for the brain's answers
+        typed: RefCell<String>,
+        /// What the brain says about itself
+        caps: Cell<u32>,
     }
 
     impl Sim {
@@ -656,12 +745,12 @@ mod tests {
             Self {
                 tt: RefCell::new(TagTeam::new(fitted)),
                 hands: RefCell::new(HandsLink::new(b"test", 0)),
-                brain: RefCell::new(BrainLink::new()),
-                updater: RefCell::new(Updater::new()),
-                flash: RefCell::new(Mem {
-                    parts: [vec![0; 0x30_0000], vec![0; 1 << 20], vec![0; 1 << 20]],
-                    live: [None; 3],
-                }),
+                session: RefCell::new(Session::new()),
+                brain: RefCell::new(Brain::new(
+                    steno_engine::dict::PackedDict::open(dict_image(), true).unwrap(),
+                    Solver::new(None),
+                )),
+                flash: RefCell::new(Mem::new()),
                 rom: RefCell::new(FakeRom {
                     slip: Slip::new(),
                     baud: ROM_BAUD,
@@ -677,6 +766,34 @@ mod tests {
                 rng: RefCell::new(0x1234_5678 ^ corrupt_every),
                 corrupt_every,
                 frames: RefCell::new(0),
+                off_until: Cell::new(0),
+                carry_us: Cell::new(0),
+                reboots: Cell::new(0),
+                boot_at: Cell::new(0),
+                reboot_early: Cell::new(false),
+                typed: RefCell::new(String::new()),
+                caps: Cell::new(
+                    steno_brain_core::caps(true, true) | steno_protocol::link::caps::LEXICON_UPDATE,
+                ),
+            }
+        }
+
+        /// The brain restarts: its link and update state are gone, the flash stays; it is silent for a while.
+        fn reboot(&self, now: u32) {
+            self.reboots.set(self.reboots.get() + 1);
+            *self.session.borrow_mut() = Session::new();
+            self.brain.borrow_mut().reset();
+            self.off_until.set(now + 1200);
+            self.boot_at.set(now + 1200);
+        }
+
+        /// Charge the flash time the brain's last work took to the clock: it answers nothing meanwhile.
+        fn charge(&self, now: u32) {
+            let us = self.flash.borrow().blocked.replace(0) + self.carry_us.get();
+            self.carry_us.set(us % 1000);
+            if us >= 1000 {
+                self.off_until
+                    .set(self.off_until.get().max(now) + (us / 1000) as u32);
             }
         }
 
@@ -726,7 +843,13 @@ mod tests {
                 return;
             }
             let (mut btx, mut htx) = ([0u8; FRAME_LEN], [0u8; FRAME_LEN]);
-            self.brain.borrow_mut().next_frame(now, &mut btx);
+            let brain_on = now >= self.off_until.get();
+            let mut session = self.session.borrow_mut();
+            // The brain's own clock: ms since it started
+            let up = now.wrapping_sub(self.boot_at.get());
+            if brain_on {
+                session.link.next_frame(up, &mut btx);
+            }
             hands.next_frame(now, &mut htx);
             *self.frames.borrow_mut() += 1;
             if self.coin() {
@@ -735,49 +858,46 @@ mod tests {
             if self.coin() {
                 htx[30] ^= 0x10;
             }
-            let mut brain = self.brain.borrow_mut();
-            let mut flash = self.flash.borrow_mut();
-            let mut up = self.updater.borrow_mut();
-            match brain.on_frame(now, &htx) {
-                In::Hello { .. } => brain.send(Out::HelloReply {
-                    caps: steno_brain_core::caps(true, true),
-                    slot: 0,
-                    blob_id: 7,
-                    dict_version: 3,
-                    fw: "brain-sim".into(),
-                }),
-                In::PartBegin {
-                    seq,
-                    part,
-                    size,
-                    crc,
-                    version,
-                } => {
-                    let code = up.begin(&*flash, part, size, crc, version);
-                    brain.send(Out::Ack { of_seq: seq, code });
+            if brain_on {
+                let mut flash = self.flash.borrow_mut();
+                // What it reports after a restart: the slot and versions it was last given
+                let id = Identity {
+                    caps: self.caps.get(),
+                    slot: u8::from(flash.live[Part::Image as usize].is_some()),
+                    blob_id: u64::from(flash.live[Part::Lexicon as usize].unwrap_or(7)),
+                    dict_version: flash.live[Part::Dict as usize].unwrap_or(3),
+                    fw: "brain-sim",
+                    have_dict: true,
+                };
+                session.on_frame(&mut self.brain.borrow_mut(), &mut *flash, &id, up, &htx);
+                session.service(&mut *flash, &id, up);
+                let early = self.reboot_early.get()
+                    && flash.live.iter().any(Option::is_some)
+                    && self.reboots.get() == 0;
+                drop(flash);
+                self.charge(now);
+                if early || session.reboot_due(up) {
+                    drop(session);
+                    self.reboot(now);
+                    session = self.session.borrow_mut();
                 }
-                In::PartChunk {
-                    seq,
-                    part,
-                    offset,
-                    data,
-                } => {
-                    let code = up.chunk(&mut *flash, part, offset, data);
-                    brain.send(Out::Ack { of_seq: seq, code });
-                }
-                In::PartCommit { seq, part } => {
-                    let code = up.commit(&mut *flash, part);
-                    brain.send(Out::Ack { of_seq: seq, code });
-                }
-                In::PartAbort { seq, part } => {
-                    let code = up.abort(part);
-                    brain.send(Out::Ack { of_seq: seq, code });
-                }
-                _ => {}
             }
+            drop(session);
             let ev = hands.on_frame(now, &btx);
+            if let Event::Output { text, .. } = ev {
+                self.typed.borrow_mut().push_str(text);
+            }
             tt.on_event(&mut hands, &ev, now);
             tt.poll(&mut hands, now);
+        }
+
+        /// After a restart: until the brain answers again.
+        fn run_until_up_again(&self) {
+            self.settle(1500);
+            assert!(
+                self.hands.borrow().alive(*self.now.borrow()),
+                "the brain never came back"
+            );
         }
 
         fn run_until_up(&self) {
@@ -808,7 +928,7 @@ mod tests {
             if let Some(a) = answer {
                 return Ok(a);
             }
-            let steps = timeout.as_millis().min(200_000) as u32;
+            let steps = timeout.as_millis().min(300_000) as u32;
             for _ in 0..steps {
                 self.step();
                 let mut tt = self.tt.borrow_mut();
@@ -1003,5 +1123,161 @@ mod tests {
         assert!(parse("lexicon", &a("push")).is_err());
         assert!(check_app(&[0xE9, 0]).is_ok());
         assert!(check_app(&[0x7F, b'E']).is_err());
+    }
+
+    impl Sim {
+        /// Run `ms` milliseconds of nothing.
+        fn settle(&self, ms: u32) {
+            for _ in 0..ms {
+                self.step();
+            }
+        }
+
+        /// Press one stroke on the F723 and run until the brain's answer was typed; what was typed.
+        fn type_stroke(&self, stroke: &str) -> String {
+            let bits = steno_engine::layout::Layout::lyk()
+                .parse_stroke(stroke)
+                .unwrap();
+            let before = self.typed.borrow().len();
+            assert!(
+                self.hands
+                    .borrow_mut()
+                    .stroke(bits, false, *self.now.borrow())
+            );
+            for _ in 0..3000 {
+                self.step();
+                if self.hands.borrow().pending() == 0 && self.typed.borrow().len() > before {
+                    break;
+                }
+            }
+            self.typed.borrow()[before..].to_string()
+        }
+    }
+
+    #[test]
+    fn a_failed_chunk_ends_the_job_and_steno_goes_on() {
+        let sim = Sim::new(true, 0);
+        sim.run_until_up();
+        sim.flash.borrow_mut().fail_write_from = Some(8192);
+        let e = push(&sim, Part::Dict, &image(50_000, 9), 1, &mut |_| {}).unwrap_err();
+        assert!(e.contains("flash"), "{e}");
+        sim.settle(300);
+        assert!(
+            !sim.session.borrow().updater.busy(),
+            "the failed job is gone"
+        );
+        assert_eq!(
+            sim.type_stroke("KAT"),
+            "cat",
+            "strokes are typed, not dropped"
+        );
+    }
+
+    #[test]
+    fn strokes_are_typed_while_an_update_runs() {
+        let sim = Sim::new(true, 0);
+        sim.run_until_up();
+        let rep = |op, offset: u32, d: &[u8]| {
+            let r = BrainUpdate {
+                target: Part::Image,
+                op,
+                offset,
+                data: d,
+            }
+            .encode()
+            .unwrap();
+            UpdateReply::decode(&sim.exchange(&r, Duration::from_secs(5)).unwrap()).unwrap()
+        };
+        let data = image(5000, 2);
+        let mut head = [0u8; 8];
+        head[..4].copy_from_slice(&steno_protocol::crc::crc32(&data).to_le_bytes());
+        assert_eq!(rep(UpdateOp::Begin, 5000, &head).status, status::OK);
+        assert!(sim.session.borrow().updater.busy());
+        // An image is not what the engine reads: the stroke is answered as ever
+        assert_eq!(sim.type_stroke("TKOG"), "dog");
+        assert_eq!(rep(UpdateOp::Abort, 0, &[]).status, status::OK);
+    }
+
+    #[test]
+    fn a_long_verification_does_not_make_the_link_look_lost() {
+        let sim = Sim::new(true, 0);
+        sim.run_until_up();
+        // 300 KB at 2 ms per KB: 600 ms of reading, far more than the link's patience if done in one go
+        sim.flash.borrow_mut().read_ms_per_kb = 2;
+        let data = image(300_000, 5);
+        push(&sim, Part::Dict, &data, 9, &mut |_| {}).unwrap();
+        assert_eq!(sim.flash.borrow().live[Part::Dict as usize], Some(9));
+        assert_eq!(
+            sim.hands.borrow().errors,
+            0,
+            "the brain was never taken for lost"
+        );
+    }
+
+    #[test]
+    fn a_slow_erase_does_not_make_the_link_look_lost() {
+        let sim = Sim::new(true, 0);
+        sim.run_until_up();
+        sim.flash.borrow_mut().erase_ms = 400;
+        let data = image(30_000, 6);
+        push(&sim, Part::Dict, &data, 8, &mut |_| {}).unwrap();
+        assert_eq!(
+            &sim.flash.borrow().parts[Part::Dict as usize][..data.len()],
+            &data[..]
+        );
+        assert_eq!(
+            sim.hands.borrow().errors,
+            0,
+            "the brain was never taken for lost"
+        );
+    }
+
+    #[test]
+    fn the_commit_is_acknowledged_before_the_brain_restarts() {
+        for corrupt in [0, 7] {
+            let sim = Sim::new(true, corrupt);
+            sim.run_until_up();
+            push(&sim, Part::Dict, &image(20_000, 4), 3, &mut |_| {}).unwrap();
+            sim.settle(3000);
+            assert_eq!(sim.reboots.get(), 1, "restarted once, after the ack");
+            assert!(sim.hands.borrow().alive(*sim.now.borrow()), "and came back");
+            assert_eq!(sim.type_stroke("KAT"), "cat");
+        }
+    }
+
+    #[test]
+    fn a_lost_commit_ack_is_no_failure_when_the_brain_comes_back_with_the_new_version() {
+        for (part, version) in [(Part::Dict, 11u32), (Part::Image, 1), (Part::Lexicon, 12)] {
+            let sim = Sim::new(true, 0);
+            sim.run_until_up();
+            sim.reboot_early.set(true);
+            let data = image(20_000, 4);
+            push(&sim, part, &data, version, &mut |_| {})
+                .unwrap_or_else(|e| panic!("{part:?}: {e}"));
+            assert_eq!(sim.reboots.get(), 1, "{part:?}");
+        }
+    }
+
+    #[test]
+    fn lexicon_push_is_refused_before_anything_is_sent_without_4_byte_writes() {
+        let sim = Sim::new(true, 0);
+        sim.caps.set(steno_brain_core::caps(true, true));
+        sim.run_until_up();
+        let e = require_lexicon_update(&sim).unwrap_err();
+        assert!(e.contains("4-byte"), "{e}");
+        // Asked anyway, the board refuses at the begin
+        let e = push(&sim, Part::Lexicon, &[1; 100], 1, &mut |_| {}).unwrap_err();
+        assert!(e.contains("not supported"), "{e}");
+        assert!(!sim.session.borrow().updater.busy());
+        // A brain that says it can
+        sim.caps
+            .set(steno_brain_core::caps(true, true) | steno_protocol::link::caps::LEXICON_UPDATE);
+        sim.reboot(*sim.now.borrow());
+        sim.run_until_up_again();
+        assert!(require_lexicon_update(&sim).is_ok());
+        // ... but whose flash will not take it: its own refusal says so
+        sim.flash.borrow_mut().lexicon_writable = false;
+        let e = push(&sim, Part::Lexicon, &[1; 100], 1, &mut |_| {}).unwrap_err();
+        assert!(e.contains("not supported"), "{e}");
     }
 }

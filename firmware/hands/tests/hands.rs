@@ -169,7 +169,7 @@ fn through_a_slow_host(t: &mut Typer, every: usize) -> Vec<NkroReport> {
     for scan in 0..200_000usize {
         let r = t
             .poll(slot.is_none())
-            .map_or(NkroReport::default(), |(r, _)| r);
+            .map_or_else(NkroReport::default, |(r, _)| r);
         if r != last {
             slot = Some(r);
             last = r;

@@ -18,5 +18,6 @@ steno-solver = { path = "../steno-solver", features = ["std"] }
 hidapi = "2.6.7"
 
 [dev-dependencies]
+steno-engine = { path = "../steno-engine", features = ["std"] }
 steno-hands = { workspace = true }
 steno-brain-core = { path = "../brain-core" }

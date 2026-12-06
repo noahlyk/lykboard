@@ -15,6 +15,9 @@ struct Pair {
     got: Vec<u32>,
     /// Corrupt the next frame the F723 clocks out
     corrupt_hands: bool,
+    /// When the brain last started (its clock is its uptime) and how many hellos it has answered since it did
+    boot_at: u32,
+    hellos: u32,
 }
 
 impl Pair {
@@ -25,6 +28,8 @@ impl Pair {
             now: 1,
             got: Vec::new(),
             corrupt_hands: false,
+            boot_at: 0,
+            hellos: 0,
         };
         for _ in 0..50 {
             p.step(1);
@@ -39,19 +44,24 @@ impl Pair {
     fn step(&mut self, ms: u32) {
         self.now = self.now.wrapping_add(ms);
         let (mut btx, mut htx) = ([0u8; FRAME_LEN], [0u8; FRAME_LEN]);
-        self.brain.next_frame(self.now, &mut btx);
+        // The brain's own clock: ms since it started
+        let up = self.now.wrapping_sub(self.boot_at);
+        self.brain.next_frame(up, &mut btx);
         self.hands.next_frame(self.now, &mut htx);
         if std::mem::take(&mut self.corrupt_hands) {
             htx[30] ^= 0x10;
         }
-        match self.brain.on_frame(self.now, &htx) {
-            In::Hello { .. } => self.brain.send(Out::HelloReply {
-                caps: 0,
-                slot: 0,
-                blob_id: 0,
-                dict_version: 0,
-                fw: "brain".into(),
-            }),
+        match self.brain.on_frame(up, &htx) {
+            In::Hello { .. } => {
+                self.hellos += 1;
+                self.brain.send(Out::HelloReply {
+                    caps: 0,
+                    slot: 0,
+                    blob_id: 0,
+                    dict_version: 0,
+                    fw: "brain".into(),
+                });
+            }
             In::Stroke { bits, .. } => self.got.push(bits),
             _ => {}
         }
@@ -119,4 +129,22 @@ fn a_resend_is_still_taken_once() {
         p.send(bits, bits % 3 == 0);
     }
     assert_eq!(p.got, (1..=40).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_brain_that_restarts_within_the_timeout_is_greeted_again() {
+    let mut p = Pair::new();
+    p.idle(30);
+    p.send(0x11, false);
+    let greeted = p.hellos;
+    // The brain restarts (a committed update, a crash) and is back in 300 ms, before the F723 would call it lost:
+    // its clock starts over, which is how the F723 knows
+    p.brain = BrainLink::new();
+    p.boot_at = p.now;
+    for _ in 0..30 {
+        p.step(10);
+    }
+    assert!(p.hellos > greeted, "the new brain heard a hello");
+    p.send(0x22, false);
+    assert_eq!(p.got, [0x11, 0x22]);
 }
