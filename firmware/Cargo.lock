@@ -979,6 +979,8 @@ dependencies = [
  "static_cell",
  "steno-board",
  "steno-common",
+ "steno-hands",
+ "steno-protocol",
 ]
 
 [[package]]

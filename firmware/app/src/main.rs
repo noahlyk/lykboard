@@ -43,6 +43,7 @@
 )]
 
 mod scan;
+mod steno;
 mod store;
 
 use core::cell::{Cell, RefCell};
@@ -405,6 +406,26 @@ async fn main(spawner: Spawner) {
     spawner.spawn(mouse_task(mouse).unwrap());
     spawner.spawn(vendor_task(vendor, store).unwrap());
     spawner.spawn(scan_task(scanner).unwrap());
+    #[cfg(feature = "brain")]
+    {
+        use embassy_stm32::{exti::ExtiInput, gpio::Pull, spi::Spi};
+        let (spi, sck, mosi, miso, tx_dma, rx_dma, cs, irq_in, exti_ch, irq_out, en, boot, ..) =
+            steno_board::brain_link_pins!(p);
+        let spi = Spi::new(
+            spi,
+            sck,
+            mosi,
+            miso,
+            tx_dma,
+            rx_dma,
+            steno::BrainIrqs,
+            steno_board::brain_link::BrainLink::spi_config(),
+        );
+        let irq_in = ExtiInput::new(irq_in, exti_ch, Pull::Up, steno::BrainIrqs);
+        let (cs, irq_out, en, boot) = steno_board::brain_link::outputs(cs, irq_out, en, boot);
+        let link = steno_board::brain_link::BrainLink::new(spi, cs, irq_in, irq_out, en, boot);
+        spawner.spawn(steno::brain_task(link).unwrap());
+    }
 }
 
 /// DFU runtime: on DETACH, reboot into the bootloader (bitWillDetach: no USB reset needed from the host).
@@ -627,8 +648,9 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             s.raw = keys;
             // Pending profile switches and live edits take effect here, between scans, never in the middle of one;
             // then rapid trigger per key and SOCD per pair give the keys that are down.
-            let down = *s.profiles.engine.process(&s.distance);
             let slot = s.profiles.engine.active_slot();
+            // Steno with the brain takes its keys out first (`steno.rs`); without a brain this changes nothing.
+            let down = steno::filter(slot, *s.profiles.engine.process(&s.distance), ms);
             let Shared { kb, profiles, .. } = s;
             let map = profiles.active_keymap();
             // A switch (only ever with all keys up) or a keymap edit: take over the keymap's settings.
@@ -753,6 +775,7 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             }
             let mut r = held;
             r.keyboard.merge(&taps);
+            steno::typing(&mut r.keyboard);
             r
         };
         if !m.is_still() || m.buttons != last_buttons {

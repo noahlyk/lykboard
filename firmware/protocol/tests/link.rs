@@ -254,6 +254,6 @@ fn random_tag_team_reports_never_panic() {
 #[test]
 fn a_job_runs_only_when_both_sides_have_it() {
     use tagteam::caps::{CMD_KEYS, SOLVER_OFFLOAD, UNICODE};
-    assert!(tagteam::cmd::FIRST >= 0x80 && tagteam::cmd::STENO_COMMAND <= tagteam::cmd::LAST);
+    const { assert!(tagteam::cmd::FIRST >= 0x80 && tagteam::cmd::STENO_COMMAND <= tagteam::cmd::LAST) };
     assert_eq!(tagteam::agreed(CMD_KEYS | UNICODE, UNICODE | SOLVER_OFFLOAD), UNICODE);
 }

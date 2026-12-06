@@ -8,7 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 steno-common = { workspace = true }
-embassy-stm32 = { workspace = true }
+embassy-stm32 = { workspace = true, features = ["exti"] }
 embassy-usb-driver = { workspace = true }
 embassy-usb-synopsys-otg = { workspace = true }
 cortex-m = { workspace = true }
