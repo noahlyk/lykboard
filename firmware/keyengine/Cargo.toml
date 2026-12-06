@@ -1,0 +1,10 @@
+[package]
+name = "steno-keyengine"
+description = "no_std key engine ported from keymux: layer stack with priorities, mod-tap, tap-dance, one-shot modifiers, tap statistics, ordered HID output"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "keyengine"
