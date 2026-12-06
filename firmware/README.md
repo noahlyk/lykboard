@@ -17,14 +17,14 @@ firmware/
   board/              F723 glue for app and bootloader: clocks, USB HS PHY driver, boot key, boot request
   app/                keyboard (embassy): scan, filter, rapid trigger, NKRO at 8 kHz, vendor HID, DFU runtime
   bootloader/         direct-write USB DFU bootloader
-  calib/              host CLI steno-calib (hidapi): info, status, calibrate, reset, bootloader, profile, socd, wasd, bind,
+  calib/              host CLI lykboard-calib (hidapi): info, status, calibrate, reset, bootloader, profile, socd, wasd, bind,
                       keymap, layer, modtap, mode, taps, heartbeat, stream; brain, dict push, lexicon push
   protocol/ pages/ steno-engine/ steno-solver/ brain-core/ hands/ brain-tools/ brain/
                       two-chip steno (rev B), "Brain" below
-  bench/              host CLI steno-bench (hidapi): rate, noise, sweep, repeat, scan, --selftest on a simulated board
+  bench/              host CLI lykboard-bench (hidapi): rate, noise, sweep, repeat, scan, --selftest on a simulated board
   docs/               hid-profiles.md (protocol), benchmarking.md (measurements), solver-bench.md (solver, page window)
   tools/flash.sh      cargo runner: ELF -> .bin -> dfu-util
-  tools/50-steno-board.rules  udev rule for hidraw + DFU (install by hand, needs root)
+  tools/50-lykboard.rules  udev rule for hidraw + DFU (install by hand, needs root)
 ```
 
 ## What each part does
@@ -35,7 +35,7 @@ firmware/
   its mux and the MCU is an F723. Override with `STENO_ANALOG_JSON` / `STENO_LAYOUT_JSON`. `TABLE_HASH` goes into the
   calibration page, so a page from another board revision is rejected.
 - **Keymaps** (`common/src/{keymap,keymaps}.rs`, `keyengine/`): per slot 6 layers (base, fn, mouse, l3-l5) with
-  priorities, mod-tap settings and a mode per key, editable over HID (`steno-calib keymap ...`) and saved with the
+  priorities, mod-tap settings and a mode per key, editable over HID (`lykboard-calib keymap ...`) and saved with the
   slot. Actions: keys (with modifiers), MO / TG / TO, mod-tap (keymux: permissive hold, roll / chord, multi-mod,
   double-tap hold, cross-hand unwrap, adaptive timing), tap-dance, one-shot, `CMD` id, profile toggle, board keys.
   Latched at key-down. Engine-made events go out in order, one report step per scan, taps held 8 scans (1 ms).
@@ -82,7 +82,7 @@ firmware/
   own tasks, so a host that never polls one cannot stall key reports or the Fn+B reboot (empty-report write times out
   at 20 ms). Bus reset returns to report protocol. Remote wakeup on (the board cannot meet the 2.5 mA suspend limit).
 - **Bootloader** (`bootloader/src/main.rs`): stays in DFU if the app asked (RAM word set by DFU DETACH, Fn+B or
-  `steno-calib bootloader`), if R1C1 is held at power-up (read once on PA0 after 500 us for the 2.2 k / 22 nF filter),
+  `lykboard-calib bootloader`), if R1C1 is held at power-up (read once on PA0 after 500 us for the 2.2 k / 22 nF filter),
   or if the app's vector table is invalid; else jumps to 0x0801_0000. The R1C1 threshold comes from the calibration
   page of the newest store image. Writes only app sectors, the first 16 bytes
   (stack pointer, reset vector) last, so an interrupted download stays in DFU. No rollback, no image CRC.
@@ -118,7 +118,7 @@ cargo fmt --all --check
 - Clippy is clean with the user's global `RUSTFLAGS` (pedantic + nursery as warnings), same per-crate opt-outs as
   keymux. A `RUSTFLAGS` variable replaces config rustflags, so the linker scripts come from `app/build.rs` and
   `bootloader/build.rs`, not `.cargo/config.toml`.
-- Version (`steno-calib info`, USB serial): `0.1.0+g<hash>`, `.dirty` with uncommitted changes, `STENO_FW_VERSION`
+- Version (`lykboard-calib info`, USB serial): `0.1.0+g<hash>`, `.dirty` with uncommitted changes, `STENO_FW_VERSION`
   overrides. Computed when the build script reruns (HEAD, index or tags change), so a tree dirtied later can still
   show a clean-looking version.
 
@@ -132,8 +132,8 @@ Those pins are the pads FS+ (TP13, PA12) and FS- (TP14, PA11):
 3. `dfu-util -l` shows `0483:df11` STM32 BOOTLOADER. Flash the bootloader (from the tools' docs, not run here):
 
 ```
-arm-none-eabi-objcopy -O binary target/thumbv7em-none-eabihf/release/steno-bootloader steno-bootloader.bin
-dfu-util -a 0 -s 0x08000000 -D steno-bootloader.bin
+arm-none-eabi-objcopy -O binary target/thumbv7em-none-eabihf/release/lykboard-bootloader lykboard-bootloader.bin
+dfu-util -a 0 -s 0x08000000 -D lykboard-bootloader.bin
 ```
 
 4. Unplug, remove the bridge and cable, hold R1C1 while plugging in the USB-C, `cargo fw-flash`. From then on
@@ -144,8 +144,8 @@ commands from its docs, not run; chip name unverified, check `probe-rs chip list
 
 ```
 probe-rs erase --chip STM32F723VETx
-probe-rs download --chip STM32F723VETx target/thumbv7em-none-eabihf/release/steno-bootloader
-probe-rs download --chip STM32F723VETx target/thumbv7em-none-eabihf/release/steno-app
+probe-rs download --chip STM32F723VETx target/thumbv7em-none-eabihf/release/lykboard-bootloader
+probe-rs download --chip STM32F723VETx target/thumbv7em-none-eabihf/release/lykboard-app
 probe-rs reset --chip STM32F723VETx
 ```
 
@@ -160,29 +160,29 @@ The ELFs carry their addresses; `download` erases only what it writes (calibrati
    run; pad names from `pcb/tools/generate.py`):
 
 ```
-stm32flash -w steno-bootloader.bin -v -S 0x08000000 /dev/ttyUSB0
+stm32flash -w lykboard-bootloader.bin -v -S 0x08000000 /dev/ttyUSB0
 ```
 
 **Normal update, one command:**
 
 ```
-cargo fw-flash        # = cargo run --release --target thumbv7em-none-eabihf -p steno-app
+cargo fw-flash        # = cargo run --release --target thumbv7em-none-eabihf -p lykboard-app
 ```
 
 `tools/flash.sh` converts the ELF to .bin, refuses anything not linked for 0x0801_0000 or larger than the 448 KB app
-region, then runs `dfu-util -d 1209:0001,1209:0002 -w -D steno-app.bin`: DETACH reboots the app into the bootloader,
+region, then runs `dfu-util -d 1209:0001,1209:0002 -w -D lykboard-app.bin`: DETACH reboots the app into the bootloader,
 dfu-util waits and downloads, the bootloader restarts into the new app. Works also when already in the bootloader
 (R1C1, Fn+B, no valid app). `FLASH_DRY_RUN=1 cargo fw-flash` prints the command (tested). The bootloader itself is
 updated only through the ROM loader (FS pads or UART) or SWD. USB IDs are pid.codes test IDs (1209:0001 app,
-1209:0002 bootloader): get real ones before sharing. Non-root access: install `tools/50-steno-board.rules` (not done).
+1209:0002 bootloader): get real ones before sharing. Non-root access: install `tools/50-lykboard.rules` (not done).
 
 ## Calibrate
 
 ```
-cargo run -p steno-calib -- info        # firmware version, calibration state, measured vs calculated scan time
-cargo run -p steno-calib -- calibrate   # hands off for ~4 s, then press every key to the bottom once
-cargo run -p steno-calib -- status      # per key: raw, rest, bottom, span, noise, clipping margin, flags
-cargo run -p steno-calib -- reset       # erase the stored page
+cargo run -p lykboard-calib -- info        # firmware version, calibration state, measured vs calculated scan time
+cargo run -p lykboard-calib -- calibrate   # hands off for ~4 s, then press every key to the bottom once
+cargo run -p lykboard-calib -- status      # per key: raw, rest, bottom, span, noise, clipping margin, flags
+cargo run -p lykboard-calib -- reset       # erase the stored page
 ```
 
 The board types nothing while calibrating and abandons it after 30 s of silence from the tool. `status` answers the
@@ -191,12 +191,12 @@ SC4702 range question: a clipping margin near 0 = the sensor saturates before bo
 ## Profiles and SOCD
 
 ```
-cargo run -p steno-calib -- profile list                          # slots, active, boot
-cargo run -p steno-calib -- profile activate gaming               # live, RAM only
-cargo run -p steno-calib -- profile set gaming --keys R3C4,R3C5 --actuation 200 --release-point 160
-cargo run -p steno-calib -- socd set gaming 0 R3C4 R3C5 last      # SOCD on one pair
-cargo run -p steno-calib -- profile save                          # the only flash write; boots into the active slot
-cargo run -p steno-calib -- profile get gaming --json             # machine readable (any command takes --json)
+cargo run -p lykboard-calib -- profile list                          # slots, active, boot
+cargo run -p lykboard-calib -- profile activate gaming               # live, RAM only
+cargo run -p lykboard-calib -- profile set gaming --keys R3C4,R3C5 --actuation 200 --release-point 160
+cargo run -p lykboard-calib -- socd set gaming 0 R3C4 R3C5 last      # SOCD on one pair
+cargo run -p lykboard-calib -- profile save                          # the only flash write; boots into the active slot
+cargo run -p lykboard-calib -- profile get gaming --json             # machine readable (any command takes --json)
 ```
 
 Boots into the last saved active profile, or `typing` when nothing valid is saved. Bytes, defaults, error codes and
@@ -205,21 +205,21 @@ semantics: `docs/hid-profiles.md`.
 ## Keymaps
 
 ```
-cargo run -p steno-calib -- keymap set typing base R4C5 mt:f/lshift  # home-row Shift on F (RAM)
-cargo run -p steno-calib -- keymap get typing --layer base
-cargo run -p steno-calib -- modtap set typing --adaptive on --term 150
-cargo run -p steno-calib -- mode set typing raw --keys R3C3,R3C4      # host processes these (needs its heartbeat)
-cargo run -p steno-calib -- profile save typing                       # profile and keymap to flash
+cargo run -p lykboard-calib -- keymap set typing base R4C5 mt:f/lshift  # home-row Shift on F (RAM)
+cargo run -p lykboard-calib -- keymap get typing --layer base
+cargo run -p lykboard-calib -- modtap set typing --adaptive on --term 150
+cargo run -p lykboard-calib -- mode set typing raw --keys R3C3,R3C4      # host processes these (needs its heartbeat)
+cargo run -p lykboard-calib -- profile save typing                       # profile and keymap to flash
 ```
 
-Action syntax and every command: `steno-calib help`, `docs/hid-profiles.md` (protocol 5). Locked out by a keymap: hold
+Action syntax and every command: `lykboard-calib help`, `docs/hid-profiles.md` (protocol 5). Locked out by a keymap: hold
 R2C1 + R2C13 while plugging in.
 
 ## Measuring
 
 ```
-cargo run -p steno-bench -- --selftest                 # every analysis against a simulated board (no hardware)
-cargo run -p steno-bench -- noise --key R3C4 --json    # rest noise; also sweep, repeat, scan, rate
+cargo run -p lykboard-bench -- --selftest                 # every analysis against a simulated board (no hardware)
+cargo run -p lykboard-bench -- noise --key R3C4 --json    # rest noise; also sweep, repeat, scan, rate
 ```
 
 Read-only measurement mode, off at power-up (one flag test per scan when off): `docs/benchmarking.md`.
@@ -275,7 +275,7 @@ match the routed rev B board, `pcb/brain-pins.md`) and `app/src/steno.rs` (two h
 link task and the ROM loader behind feature `brain`, its DMA buffers in SRAM1 since DMA1 cannot reach DTCM):
 
 ```
-cargo build --release --target thumbv7em-none-eabihf -p steno-app --features brain
+cargo build --release --target thumbv7em-none-eabihf -p lykboard-app --features brain
 ```
 
 Flash / RAM (2026-12-05, `size -A` of the release ELF): without `brain` flash 105.1 KB of 448 (text 83.8 + rodata
@@ -286,14 +286,14 @@ spare without `brain`, 13,176 with it**. SRAM (SRAM1 + SRAM2) holds `.dma` (DMA1
 (the 12.7 KB of settings pages read at boot) and the stack from the top (at least 128 KB, asserted at link; the save path
 needs about 102 KB, headroom 179 KB now).
 
-Host side (`steno-calib`, vendor protocol 6, `docs/hid-profiles.md`):
+Host side (`lykboard-calib`, vendor protocol 6, `docs/hid-profiles.md`):
 
 ```
-steno-calib brain status                  # up, state, slot, versions, link errors, what keymux agreed to
-steno-calib brain flash IMAGE             # espflash save-image output -> the other A/B slot
-steno-calib dict push dict.bin            # steno-dict-pack output -> dict partition
-steno-calib lexicon push 05-lyk-solver.bin   # or steno-lexicon-pack output -> lexicon partition
-steno-calib brain recover merged.bin      # ROM loader through the board: bootloader + table + app at 0
+lykboard-calib brain status                  # up, state, slot, versions, link errors, what keymux agreed to
+lykboard-calib brain flash IMAGE             # espflash save-image output -> the other A/B slot
+lykboard-calib dict push dict.bin            # steno-dict-pack output -> dict partition
+lykboard-calib lexicon push 05-lyk-solver.bin   # or steno-lexicon-pack output -> lexicon partition
+lykboard-calib brain recover merged.bin      # ROM loader through the board: bootloader + table + app at 0
 ```
 
 Brain toolchain, build, flash and recovery: `brain/README.md` (`espup install`, `cargo +esp build --release`).
@@ -308,7 +308,7 @@ Order matters: 1 decides whether the MCU stays.
    device-qualifier. On a full-speed fallback bInterval 1 means 1 ms.
 2. **8 kHz**: host polls every 125 us (usbmon or an evhz-style tool), reports keep up (`hid_task` waits on each IN).
 3. **Clocks**: 25 MHz crystal starts (load caps estimated), PLL 216 MHz with overdrive, 48 MHz PLLQ.
-4. **Scan time and settling**: PE10 and `steno-calib info`; 48 us assumes a guessed 1 us per-step overhead; the 1 us
+4. **Scan time and settling**: PE10 and `lykboard-calib info`; 48 us assumes a guessed 1 us per-step overhead; the 1 us
    settle (need about 150 ns), DMA NDTR polling, ADC/DMA recovery, crosstalk (off until measured on the spares), and
    whether the busy-wait scan (48 of every 125 us in thread mode) starves USB.
 5. **ADC levels**: rest level and swing, `MIN_SPAN` (200 LSB), clipping and rest-noise thresholds, filter shift,
@@ -325,15 +325,15 @@ Order matters: 1 decides whether the MCU stays.
 10. **Power**: board declares 500 mA; real draw unmeasured.
 11. **Profiles, SOCD, keymaps (protocol 5)**: commands 0x40-0x4C and 0x61-0x6C on the real interface; the save
     stall (one 16 KB erase) and whether host and USB survive it; added per-scan time (keymap tick every scan,
-    `steno-calib info`); default gaming/steno values; SOCD and mod-tap feel; events (0x70-0x72) reaching keymux;
+    `lykboard-calib info`); default gaming/steno values; SOCD and mod-tap feel; events (0x70-0x72) reaching keymux;
     the recovery combo; keymux driving the protocol. Device side host-tested only (`common/tests/{service,
     switching,keyboard,keymaps,store}.rs`, `keyengine/tests`).
 12. **Scan vs USB, suspend, bring-up** (2026-11-29 audit): measure `report_latency_us` and start jitter before
     aligning the scan to SOF; the 2.5 mA suspend limit cannot be met (sensors about 53 mA): check the port stays
     powered and remote wakeup works; scope PE10 (TP11) for a steady 125 us period and an about 48 us pulse, none
-    missing or stretched (a timed-out step restarts ADC and DMA silently, no counter yet); `steno-bench scan` shows
+    missing or stretched (a timed-out step restarts ADC and DMA silently, no counter yet); `lykboard-bench scan` shows
     `missed_scans` 0; read the OTG core ID at start-up (not implemented) to prove the core and PHY clock are alive.
-13. **Measurement mode and `steno-bench`** (`docs/benchmarking.md`): commands 0x50-0x52 on the real interface, the
+13. **Measurement mode and `lykboard-bench`** (`docs/benchmarking.md`): commands 0x50-0x52 on the real interface, the
     drain rate the USB round trip allows (how low `--decimate` can go), the enabled mode's scan cost, the DWT counter
     as time base, and every test protocol there (noise, sweep, repeatability, polling, latency with the jig).
     Analyses tested against a simulated board only (`--selftest`).

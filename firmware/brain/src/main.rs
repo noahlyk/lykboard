@@ -1,4 +1,4 @@
-//! The steno-board brain (ESP32-S3R8, rev B): keymux's steno engine and lyk's solver behind an SPI slave link to
+//! The lykboard brain (ESP32-S3R8, rev B): keymux's steno engine and lyk's solver behind an SPI slave link to
 //! the STM32F723 (ARCHITECTURE.md 5). Everything that is not the chip is `steno-brain-core` and is tested on the
 //! host; this file is the glue: clocks, heap, SPI slave with DMA, the IRQ line, the flash partitions.
 //!

@@ -1,4 +1,4 @@
-//! Board-independent logic of the steno-board firmware.
+//! Board-independent logic of the lykboard firmware.
 //!
 //! Everything here is `no_std`, free of hardware access and unit-tested on the host (`cargo test` in `firmware/`).
 //! The `app` and `bootloader` crates add the STM32F723 side.
@@ -67,9 +67,9 @@ pub mod usb_ids {
     pub const VID: u16 = 0x1209;
     pub const PID_APP: u16 = 0x0001;
     pub const PID_BOOTLOADER: u16 = 0x0002;
-    pub const MANUFACTURER: &str = "steno-board";
-    pub const PRODUCT_APP: &str = "steno-board";
-    pub const PRODUCT_BOOTLOADER: &str = "steno-board DFU";
+    pub const MANUFACTURER: &str = "lykboard";
+    pub const PRODUCT_APP: &str = "lykboard";
+    pub const PRODUCT_BOOTLOADER: &str = "lykboard DFU";
     /// USB interface numbers of the app, in the order the app registers them.
     pub const IF_KEYBOARD: u8 = 0;
     pub const IF_CONSUMER: u8 = 1;

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Flash the steno-board app over USB DFU. Used as the cargo runner (firmware/.cargo/config.toml), so
-#   cargo fw-flash                 (= cargo run --release --target thumbv7em-none-eabihf -p steno-app)
-# builds the app and ends up here with the ELF path. It can also be run by hand: tools/flash.sh path/to/steno-app
+# Flash the lykboard app over USB DFU. Used as the cargo runner (firmware/.cargo/config.toml), so
+#   cargo fw-flash                 (= cargo run --release --target thumbv7em-none-eabihf -p lykboard-app)
+# builds the app and ends up here with the ELF path. It can also be run by hand: tools/flash.sh path/to/lykboard-app
 #
 # Steps: ELF -> raw .bin (objcopy), check the image is linked for the app slot (0x0801_0000), then
 #   dfu-util -d 1209:0001,1209:0002 -w -D app.bin

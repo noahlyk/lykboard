@@ -143,7 +143,7 @@ mod task {
     use embassy_stm32::usart::{RingBufferedUartRx, UartTx};
     use embassy_stm32::{bind_interrupts, dma, exti, interrupt, mode::Async, peripherals, usart};
     use embassy_time::{Duration, Timer, with_timeout};
-    use steno_board::brain_link::{BrainLink, ROM_BAUD};
+    use lykboard_board::brain_link::{BrainLink, ROM_BAUD};
     use steno_hands::link::Event;
     use steno_hands::tagteam::RomCmd;
     use steno_protocol::link::{CommandKind, FRAME_LEN};

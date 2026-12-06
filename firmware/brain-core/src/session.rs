@@ -1,5 +1,5 @@
 //! What the brain does with each frame the F723 clocks in: the loop of `brain/src/main.rs` without the chip, so the
-//! host tests (and the board simulation in `steno-calib`) run the same code the brain does.
+//! host tests (and the board simulation in `lykboard-calib`) run the same code the brain does.
 //!
 //! The glue owns the hardware and the engine's data; each pass of its loop is
 //! `session.link.next_frame(..)` (the frame to arm), the transfer (with [`Session::service`] called while it

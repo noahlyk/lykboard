@@ -1,13 +1,13 @@
 [package]
-name = "steno-bench"
-description = "Host measurement tool for the steno-board: polling rate, ADC noise, travel sweep, actuation repeatability, scan time and jitter"
+name = "lykboard-bench"
+description = "Host measurement tool for the lykboard: polling rate, ADC noise, travel sweep, actuation repeatability, scan time and jitter"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
 [[bin]]
-name = "steno-bench"
+name = "lykboard-bench"
 path = "src/main.rs"
 
 [dependencies]

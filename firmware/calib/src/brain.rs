@@ -1,4 +1,4 @@
-//! `steno-calib brain ...`, `dict push`, `lexicon push`: the brain (rev B) through the board, over the tag-team
+//! `lykboard-calib brain ...`, `dict push`, `lexicon push`: the brain (rev B) through the board, over the tag-team
 //! reports of vendor protocol 6 (`steno_protocol::tagteam`, `firmware/docs/hid-profiles.md`).
 //!
 //! - `brain status`: the brain's state, versions, link counters, what keymux agreed to.

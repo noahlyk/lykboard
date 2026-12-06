@@ -186,7 +186,7 @@ impl Scanner {
                 w.set_adon(true);
             });
         }
-        steno_board::delay_us(5, SYSCLK_HZ); // ADC stabilisation (tSTAB)
+        lykboard_board::delay_us(5, SYSCLK_HZ); // ADC stabilisation (tSTAB)
     }
 
     fn init_dma(&self) {

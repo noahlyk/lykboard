@@ -1,4 +1,4 @@
-# steno-board firmware workspace.
+# lykboard firmware workspace.
 #
 # Host crates (common, calib, bench) are the default members, so `cargo test`, `cargo clippy` and `cargo build` at this
 # level run on the host. The target crates (board, app, bootloader) need the thumbv7em-none-eabihf target and are
@@ -19,7 +19,7 @@ rust-version = "1.90"
 [workspace.dependencies]
 steno-common = { path = "common" }
 steno-keyengine = { path = "keyengine" }
-steno-board = { path = "board" }
+lykboard-board = { path = "board" }
 steno-protocol = { path = "protocol" }
 steno-hands = { path = "hands" }
 embassy-stm32 = { version = "0.6.0", default-features = false, features = ["rt", "stm32f723ve", "unstable-pac", "time-driver-any"] }

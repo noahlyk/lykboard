@@ -18,7 +18,7 @@
 //!   brain over SPI.
 //! - 0x84 brain status: [`BrainStatus`].
 //! - 0x85 [`RomLoader`] / [`RomReply`]: recovery, the host streams an ESP32 image through the F723's UART into
-//!   the brain's ROM loader (the host tool speaks the ROM loader's protocol, `steno-calib`'s `esp_rom`).
+//!   the brain's ROM loader (the host tool speaks the ROM loader's protocol, `lykboard-calib`'s `esp_rom`).
 //! - 0x86 [`StenoCommand`]: an engine command the brain's text made (`{:run:NAME}`, `{:lookup}`), for keymux to run.
 
 /// Report length (the vendor interface's).

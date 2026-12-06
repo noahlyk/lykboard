@@ -1,4 +1,4 @@
-//! `steno-calib profile ...` and `steno-calib socd ...`: the live profile and SOCD commands, over any `Link` (the
+//! `lykboard-calib profile ...` and `lykboard-calib socd ...`: the live profile and SOCD commands, over any `Link` (the
 //! real board, or a fake in the tests). Output is plain text, or one JSON object per command with `--json`
 //! (`{"ok":true,...}`, or `{"ok":false,"error":"..."}` on failure), so other programs can drive and check it.
 //!

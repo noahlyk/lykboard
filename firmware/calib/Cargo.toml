@@ -1,13 +1,13 @@
 [package]
-name = "steno-calib"
-description = "Host tool for the steno-board: per-key calibration, sensor status, profiles and keymaps, and the brain (status, updates, ROM-loader recovery) over the vendor HID interface"
+name = "lykboard-calib"
+description = "Host tool for the lykboard: per-key calibration, sensor status, profiles and keymaps, and the brain (status, updates, ROM-loader recovery) over the vendor HID interface"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
 [[bin]]
-name = "steno-calib"
+name = "lykboard-calib"
 path = "src/main.rs"
 
 [dependencies]

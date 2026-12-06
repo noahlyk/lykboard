@@ -1,10 +1,10 @@
-# Benchmarking the steno-board
+# Benchmarking the lykboard
 
 How to measure the board so that every number can be repeated, and compared with another keyboard under the
-same conditions. The firmware side is a read-only measurement mode; the host side is `steno-bench`.
+same conditions. The firmware side is a read-only measurement mode; the host side is `lykboard-bench`.
 
 **Everything on this page that needs the board, a jig or an instrument is a hardware gate: none of it has been run.**
-What has run: the recorder, the protocol and every analysis, against a simulated board (`steno-bench --selftest`,
+What has run: the recorder, the protocol and every analysis, against a simulated board (`lykboard-bench --selftest`,
 `cargo test`). The simulation has exact ground truth and says nothing about the real sensor, the real USB timing or
 another keyboard.
 
@@ -13,7 +13,7 @@ another keyboard.
 ### Firmware: measurement mode (`common/src/debug.rs`, protocol 3)
 
 Off at power-up, read-only (it never changes what a key does: it runs after the engine and only reads), switched on and
-off over the vendor HID channel, and left off when `steno-bench` ends. It records:
+off over the vendor HID channel, and left off when `lykboard-bench` ends. It records:
 
 | what | detail |
 |---|---|
@@ -31,7 +31,7 @@ the newest record when full, counting it. The usable stream rate is limited by t
 at most 8 samples or 5 stamps per drain, one drain = one request/answer round trip (1 to 2 ms): one key at the full 8 kHz
 does not fit, use `--decimate 2` to `4` (2 to 4 kHz). The counters are exact whatever the stream does.
 
-Not measured on the chip: what the enabled mode adds to the scan time (hardware gate; run `steno-bench scan` with
+Not measured on the chip: what the enabled mode adds to the scan time (hardware gate; run `lykboard-bench scan` with
 and without it: with it on, the board's own `scan_time_us` includes it).
 
 ### Protocol 3 (commands 0x50-0x52, same framing as `hid-profiles.md`)
@@ -45,16 +45,16 @@ and without it: with it on, the board's own `scan_time_us` includes it).
 Cycle values are `u32` and wrap in about 20 s at 216 MHz; the host unwraps with wrapping subtraction. A missed scan
 slot is counted when the start-to-start period exceeds 1.5 nominal periods: `round(period / 125 us) - 1` per late scan.
 
-### Host: `steno-bench`
+### Host: `lykboard-bench`
 
 ```
-steno-bench rate   [--seconds 300] [--evdev /dev/input/eventN] [--gaps FILE]
-steno-bench noise  --key K [--samples 20000] [--decimate 4]
-steno-bench sweep  [--key K | --key all] [--seconds 10] [--decimate N]
-steno-bench repeat --key K [--presses 50] [--seconds 120] [--decimate 1]
-steno-bench scan   [--seconds 10] [--decimate 8]
+lykboard-bench rate   [--seconds 300] [--evdev /dev/input/eventN] [--gaps FILE]
+lykboard-bench noise  --key K [--samples 20000] [--decimate 4]
+lykboard-bench sweep  [--key K | --key all] [--seconds 10] [--decimate N]
+lykboard-bench repeat --key K [--presses 50] [--seconds 120] [--decimate 1]
+lykboard-bench scan   [--seconds 10] [--decimate 8]
 common: --json (summary as JSON; errors as {"ok":false,"error":...}), --csv FILE (the data behind it), --selftest
-steno-bench --selftest        # every analysis against the simulated board, checked against its known truth
+lykboard-bench --selftest        # every analysis against the simulated board, checked against its known truth
 ```
 
 | command | what it reports | CSV |
@@ -84,7 +84,7 @@ Definitions (so the numbers mean one thing):
   interval itself, drive the keys at a steady fast rate (Test 4) or watch the bus (usbmon).
   `rate --evdev` works on any keyboard, which is what makes comparison with another keyboard possible.
 
-`--selftest` against the simulation, `cargo test -p steno-bench`: see the sections below; the hardware numbers need the
+`--selftest` against the simulation, `cargo test -p lykboard-bench`: see the sections below; the hardware numbers need the
 protocols that follow.
 
 ## Test protocols
@@ -93,10 +93,10 @@ Common rules, for every test below:
 
 1. Same host, same cable, same port (no hub unless it is part of the question), same USB power; note OS and kernel,
    desktop session (use a console or a bare session), CPU governor (`performance`), and run with no other
-   load. Note the board's firmware version (`steno-calib info`), and the room temperature.
+   load. Note the board's firmware version (`lykboard-calib info`), and the room temperature.
 2. Warm up: board powered 30 minutes before any noise or drift number.
-3. Calibrate first (`steno-calib calibrate`), check `steno-calib status` (no clipping, no noisy flag), and keep
-   the calibration for the whole series. Save the output of `steno-calib info` and `status` with the results.
+3. Calibrate first (`lykboard-calib calibrate`), check `lykboard-calib status` (no clipping, no noisy flag), and keep
+   the calibration for the whole series. Save the output of `lykboard-calib info` and `status` with the results.
 4. Always use `--json` and `--csv` and keep the files: the CSV is the raw data, the JSON the summary. Name them
    `<date>-<test>-<key>-<fw version>.{json,csv}`.
 5. Repeat a series on three different days before quoting a number; report the spread between the days too.
@@ -108,7 +108,7 @@ or stabilised if the test is of the sensor rather than of the switch.
 
 ```
 for k in R1C1 R3C4 ...; do
-  steno-bench noise --key $k --samples 40000 --decimate 2 --json --csv noise-$k.csv > noise-$k.json
+  lykboard-bench noise --key $k --samples 40000 --decimate 2 --json --csv noise-$k.csv > noise-$k.json
 done
 ```
 
@@ -125,7 +125,7 @@ logged (encoder or step count) or at least start and end marked on the logic ana
 slip clutch or a load cell so the switch is not damaged at the bottom.
 
 ```
-steno-bench sweep --key R3C4 --seconds 12 --decimate 2 --json --csv sweep.csv > sweep.json   # then run the stage
+lykboard-bench sweep --key R3C4 --seconds 12 --decimate 2 --json --csv sweep.csv > sweep.json   # then run the stage
 ```
 
 Start the command, wait one second, run the stage (down, hold at the bottom 1 s, up). Per key: span, linearity (max
@@ -139,7 +139,7 @@ Jig: the same stage or a solenoid / voice-coil presser with a fixed stroke, fixe
 (spring-loaded plunger or a calibrated mass dropped at the same height), pressing at 4 Hz.
 
 ```
-steno-bench repeat --key R3C4 --presses 1000 --seconds 600 --decimate 2 --json --csv repeat.csv > repeat.json
+lykboard-bench repeat --key R3C4 --presses 1000 --seconds 600 --decimate 2 --json --csv repeat.csv > repeat.json
 ```
 
 Report mean, std, min, max and range of the actuation point (thousandths of the travel, and counts), and of the
@@ -159,16 +159,16 @@ sensor sees an alternating field larger than the actuation depth; the key change
 parts). Then, on the host:
 
 ```
-steno-bench rate --seconds 300 --json --csv rate-hist.csv --gaps rate-gaps.csv > rate.json           # hidraw
-steno-bench rate --evdev /dev/input/eventN --seconds 300 --json --csv ... > rate-evdev.json         # kernel timestamps
+lykboard-bench rate --seconds 300 --json --csv rate-hist.csv --gaps rate-gaps.csv > rate.json           # hidraw
+lykboard-bench rate --evdev /dev/input/eventN --seconds 300 --json --csv ... > rate-evdev.json         # kernel timestamps
 ```
 
 Report mean rate, std and worst gap and the histogram for both; the evdev numbers exclude this program's scheduling.
-For the other keyboard use `--evdev` only (the hidraw mode opens the steno-board). 300 s at 1 kHz is 300000 events; the tool keeps
+For the other keyboard use `--evdev` only (the hidraw mode opens the lykboard). 300 s at 1 kHz is 300000 events; the tool keeps
 only running statistics, so hours work. The generator frequency and the coil drive amplitude go in the record: if the
 gaps follow the generator, the host path is clean; extra long gaps are host or USB stalls.
 The scan is not locked to the USB frame (it runs on its own 125 us ticker), so the time from a scan to the IN slot that carries its report has a spread of up to one period; `report_latency_us` shows it.
-Device side of the same thing, from the board's own timer: `steno-bench scan --seconds 300` (`scan_time_us`,
+Device side of the same thing, from the board's own timer: `lykboard-bench scan --seconds 300` (`scan_time_us`,
 `start_jitter_us`, `missed_scans`, `report_latency_us`, `reports_overwritten`). Missed scans or overwritten reports
 during the run are failures of the firmware's timing, not of the host.
 
@@ -190,7 +190,7 @@ point, so the stimulus edge is a known distance before actuation. Capture simult
 
 Latency = time from channel 0 (stimulus) to the report packet on the bus. Decompose with the strobe: stimulus to the next
 scan start (uniform 0..125 us), scan duration (48 us calculated), scan end to report in the IN slot (`report_latency_us`
-from `steno-bench scan`). Run 1000 presses at random phase relative to the scan clock (jitter the stimulus with
+from `lykboard-bench scan`). Run 1000 presses at random phase relative to the scan clock (jitter the stimulus with
 random delays), report median, 99th percentile and maximum, not the mean alone.
 
 **B. Press to photon.** Same stimulus; a photodiode on a screen square that a small test program (reading evdev, writing

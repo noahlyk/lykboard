@@ -37,4 +37,4 @@ SECTIONS
  * about 102 KB (the vendor task's poll frame, 76 KB with the request handler inlined, plus save_pages and
  * Store::save at 13 KB each, or plan_keymap_save at 23 KB); the headroom is 179 KB today. common/tests/flash_layout.rs
  * checks this number against that measurement. */
-ASSERT(_stack_start - __esram >= 131072, "steno-app: less than 128 KB of stack left in SRAM");
+ASSERT(_stack_start - __esram >= 131072, "lykboard-app: less than 128 KB of stack left in SRAM");

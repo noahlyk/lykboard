@@ -1,7 +1,7 @@
 # Live profiles and SOCD over HID
 
 Protocol version 6 of the vendor HID interface (USB interface 2, 64-byte reports, no report ID; the host tool
-`steno-calib` and keymux use the same channel). Version 2 added profiles and SOCD, version 3 the read-only measurement
+`lykboard-calib` and keymux use the same channel). Version 2 added profiles and SOCD, version 3 the read-only measurement
 commands 0x50-0x52 (`benchmarking.md`), version 4 analog WASD, depth binds and the depth stream (0x48-0x4C, 0x60),
 version 5 keymaps, events and the stream filter (0x61-0x7F, "Protocol 5" below), version 6 the steno / tag-team
 range 0x80-0x86 and statuses 15-18 ("Protocol 6" below).
@@ -37,7 +37,7 @@ not measured, so there are no millimetres.
 - **Applied between scans**: `ActivateProfile`, an edit of the active slot and `LoadDefaults` on the active slot are
   picked up at the start of the next scan, never in the middle of one. The firmware precomputes every key's thresholds
   then; the scan loop itself only compares integers.
-- **Keys** are indices 0..75 (position in `pcb/layout.json`; `steno-calib` also takes ids such as `R3C4`).
+- **Keys** are indices 0..75 (position in `pcb/layout.json`; `lykboard-calib` also takes ids such as `R3C4`).
 
 ### KeyParams (13 bytes)
 
@@ -136,12 +136,12 @@ An ack is `[cmd, 0, detail lo, detail hi, 0...]`.
 ## Example session
 
 ```
-steno-calib profile list                                   # which slot is active, which is boot
-steno-calib profile activate gaming                        # now, RAM only
-steno-calib profile set gaming --keys R3C4,R3C5 --actuation 200 --release-point 160
-steno-calib socd set gaming 0 R3C4 R3C5 last               # SOCD on one pair, this slot
-steno-calib profile save                                   # active slot to flash; boots into gaming
-steno-calib profile get gaming --json                      # everything, machine readable
+lykboard-calib profile list                                   # which slot is active, which is boot
+lykboard-calib profile activate gaming                        # now, RAM only
+lykboard-calib profile set gaming --keys R3C4,R3C5 --actuation 200 --release-point 160
+lykboard-calib socd set gaming 0 R3C4 R3C5 last               # SOCD on one pair, this slot
+lykboard-calib profile save                                   # active slot to flash; boots into gaming
+lykboard-calib profile get gaming --json                      # everything, machine readable
 ```
 
 On the wire, the first three, as 64-byte reports (shown without the trailing zeros):
@@ -226,7 +226,7 @@ and the **depth stream** (interface 5, below); interfaces 0 to 3 are unchanged. 
   flips the mode of the active slot in RAM; `profile save` keeps it. The change is applied between scans. Going analog
   drops the key output at once; going digital keeps a key that is still held silent until it is released, so the switch
   itself never types a stray press. Changing profile changes the mode with it (a stick held at the moment of the switch
-  returns to neutral). The board has no LEDs: `steno-calib wasd get <slot>` or the stream's `analog` flag shows the mode.
+  returns to neutral). The board has no LEDs: `lykboard-calib wasd get <slot>` or the stream's `analog` flag shows the mode.
 
 ### Depth binds
 
@@ -238,7 +238,7 @@ report. Flag bit 0 = enabled, bit 1 = **mute key**: the key's own press sends no
 "5 E in one stroke" is five binds on E (20/40/60/80/100 %) with mute on. This is depth, not time: nothing changes
 meaning by how long a key is held, so it is not a dual-role key. Keep it to the gaming slot; the steno slot has none.
 
-Two more flag bits pick what a bind does at its depth (`steno-calib bind set ... --when down|up|held`):
+Two more flag bits pick what a bind does at its depth (`lykboard-calib bind set ... --when down|up|held`):
 
 | flags | `--when` | behaviour |
 |---|---|---|
@@ -256,7 +256,7 @@ past a shallow depth, down past a deep one, up past the deep one, up past the sh
 key count, flags (bit 0 = analog WASD, bit 1 = mouse layer on), active slot, then the calibrated depth of every key (u16, 0..1000, 76 of them)
 and a 10-byte bitmap of the keys the firmware reports as pressed. Off at power-up; a host that reads slowly skips frames
 (the board keeps the newest), it never delays a keyboard report. Full rate is 1.4 MB/s of a 60 MB/s bus. Layout:
-`common/src/stream.rs`. `steno-calib stream [--every N] [--seconds S] [--csv]` prints it.
+`common/src/stream.rs`. `lykboard-calib stream [--every N] [--seconds S] [--csv]` prints it.
 
 Typical split: leave the firmware's keyboard and gamepad as they are for games, and let a host program read the stream
 (hidraw, `usage page 0xFF01`) for anything cleverer: its own analog axes through uinput, logging, plots, bind tables
@@ -264,7 +264,7 @@ that change without a flash write.
 
 Untested on hardware: the USB endpoint and FIFO budget of the two new interfaces on the OTG_HS core (5 IN endpoints
 used, the driver is set up for 9; FIFO RAM is 4 KB for all of them), the 8 kHz stream rate, and how each game reads the
-pad. The first bring-up checks are `steno-calib wasd toggle`, `steno-calib stream --seconds 2` and `evtest` on the pad.
+pad. The first bring-up checks are `lykboard-calib wasd toggle`, `lykboard-calib stream --seconds 2` and `evtest` on the pad.
 
 ## Mouse keys
 
@@ -295,7 +295,7 @@ The rest level of every key follows slow drift (temperature) instead of staying 
 can be, is followed in about 0.15 s; a pressed key (more than 3 % of travel) holds its rest level still, and the
 correction is limited to 12.5 % of the key's span either way. The span is kept. Tracking pauses during `calib`.
 `DRIFT_*` in `settings.rs`; `DRIFT_TRACKING = false` turns it off. The constants are starting points: measure the
-warm-up drift on the bench (`steno-bench noise` cold and warm) before trusting them.
+warm-up drift on the bench (`lykboard-bench noise` cold and warm) before trusting them.
 
 ## Protocol 5: keymaps, layers, mod-tap, key modes, events (`common/src/protocol_keymap.rs`)
 
@@ -398,7 +398,7 @@ Status `Busy` (16): send the same report again; `WrongPhase` (2) with `[5..9]` =
 the brain's caps lack `LEXICON_UPDATE`, link bit 5: its flash driver does not write above 16 MB yet, so `lexicon push`
 is refused before any data is sent). A step the brain refuses ends the update on both sides (the board tells the brain
 to drop its half); an abort is always passed on. While an update runs the brain still types strokes (an image
-update), without the solver (a lexicon update) or as raw keys (a dictionary update). `steno-calib brain flash IMAGE`,
+update), without the solver (a lexicon update) or as raw keys (a dictionary update). `lykboard-calib brain flash IMAGE`,
 `dict push DICT`, `lexicon push FILE`.
 
 **Solver offload** (0x82): the brain asks for every miss its solver reads while keymux agreed to offload, holds that
@@ -412,5 +412,5 @@ its mask-ROM loader; USART2 opens at `baud`), data (bytes for the UART as they a
 has no room), read (what the loader sent since the last read, up to 60 bytes), baud (the board's UART follows the
 loader after `CHANGE_BAUDRATE`), exit (GPIO0 high, pulse EN: a normal boot, the SPI link starts again). The host
 speaks Espressif's serial protocol through it (`protocol/src/esp_rom.rs`: SLIP, `SYNC`, `SPI_ATTACH`,
-`SPI_SET_PARAMS`, `FLASH_BEGIN` / `DATA` / `END`): `steno-calib brain recover IMAGE` writes a merged image
+`SPI_SET_PARAMS`, `FLASH_BEGIN` / `DATA` / `END`): `lykboard-calib brain recover IMAGE` writes a merged image
 (bootloader, partition table, app) at 0 and erases `otadata`. The ROM loader reaches the first 16 MB only.

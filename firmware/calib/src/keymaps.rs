@@ -1,7 +1,7 @@
-//! `steno-calib keymap | layer | modtap | mode | taps | heartbeat`: the run-time keymap editor (protocol 5), over
+//! `lykboard-calib keymap | layer | modtap | mode | taps | heartbeat`: the run-time keymap editor (protocol 5), over
 //! any `KeyLink` (the real board, or the device logic itself in the tests). Text, or one JSON object with `--json`.
 //!
-//! Edits are RAM only until `steno-calib profile save <slot>`, which stores the slot's keymap with its profile.
+//! Edits are RAM only until `lykboard-calib profile save <slot>`, which stores the slot's keymap with its profile.
 //!
 //! Action syntax (`keymap set`, and how `keymap get` prints them):
 //!

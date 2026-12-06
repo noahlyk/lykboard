@@ -1,4 +1,4 @@
-//! steno-board keyboard firmware (STM32F723VE, embassy).
+//! lykboard keyboard firmware (STM32F723VE, embassy).
 //!
 //! Tasks:
 //! - `scan_task`: every 125 us, scan all keys (ADC1-3 + DMA, see `scan`), filter, calibrate, run the profile engine
@@ -68,10 +68,10 @@ use embassy_usb::class::hid::{
 };
 use embassy_usb::control::OutResponse;
 use embassy_usb::{Builder, Handler, UsbDevice};
+use lykboard_board::boot_request::reboot_into_bootloader;
+use lykboard_board::usb::{Driver, InterruptHandler};
 use panic_halt as _;
 use static_cell::StaticCell;
-use steno_board::boot_request::reboot_into_bootloader;
-use steno_board::usb::{Driver, InterruptHandler};
 use steno_common::calib::{
     CalError, CalPage, Calibration, Calibrator, KeyCalibration, PageError, Phase,
 };
@@ -191,8 +191,8 @@ type UsbDriver = Driver<'static>;
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
-    let p = embassy_stm32::init(steno_board::clocks::config());
-    steno_board::pins::park_unused();
+    let p = embassy_stm32::init(lykboard_board::clocks::config());
+    lykboard_board::pins::park_unused();
 
     // Cycle counter for measuring the scan time (reported by `calib info`).
     let mut cp = cortex_m::Peripherals::take().expect("core peripherals");
@@ -427,7 +427,7 @@ async fn main(spawner: Spawner) {
             uart_tx,
             uart_tx_dma,
             uart_rx_dma,
-        ) = steno_board::brain_link_pins!(p);
+        ) = lykboard_board::brain_link_pins!(p);
         let spi = Spi::new(
             spi,
             sck,
@@ -436,11 +436,11 @@ async fn main(spawner: Spawner) {
             tx_dma,
             rx_dma,
             steno::BrainIrqs,
-            steno_board::brain_link::BrainLink::spi_config(),
+            lykboard_board::brain_link::BrainLink::spi_config(),
         );
         let irq_in = ExtiInput::new(irq_in, exti_ch, Pull::Up, steno::BrainIrqs);
-        let (cs, irq_out, en, boot) = steno_board::brain_link::outputs(cs, irq_out, en, boot);
-        let link = steno_board::brain_link::BrainLink::new(spi, cs, irq_in, irq_out, en, boot);
+        let (cs, irq_out, en, boot) = lykboard_board::brain_link::outputs(cs, irq_out, en, boot);
+        let link = lykboard_board::brain_link::BrainLink::new(spi, cs, irq_in, irq_out, en, boot);
         // The ROM loader's UART (recovery): DMA both ways, reception into a ring the DMA keeps filling
         let uart = embassy_stm32::usart::Uart::new(
             usart,
@@ -449,7 +449,7 @@ async fn main(spawner: Spawner) {
             uart_tx_dma,
             uart_rx_dma,
             steno::BrainIrqs,
-            steno_board::brain_link::BrainLink::uart_config(),
+            lykboard_board::brain_link::BrainLink::uart_config(),
         )
         .expect("USART2 at the ROM loader's rate");
         let (uart_tx, uart_rx) = uart.split();
@@ -960,7 +960,7 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
             let n = v.len().min(version.len());
             version[..n].copy_from_slice(&v[..n]);
             // The per-key settings are in the profile; show key 0 of the active slot (all keys are equal unless
-            // edited, and `steno-calib profile get` shows every key).
+            // edited, and `lykboard-calib profile get` shows every key).
             let (page_error, k0) = with_shared(|s| {
                 (
                     protocol::page_error_code(s.cal.page_error),

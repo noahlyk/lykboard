@@ -3178,7 +3178,7 @@ pub fn parse_stroke(text: &str) -> Option<u32> {
     (bits & !(JOIN | SPELL) != 0 || bits == JOIN).then_some(bits)
 }
 
-// --- The board's additions (steno-board `firmware/steno-solver`): the flat image read in place, a working memory
+// --- The board's additions (lykboard `firmware/steno-solver`): the flat image read in place, a working memory
 // without a slot per trie node, and a hard deadline. ---
 
 mod flat;

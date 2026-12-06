@@ -1,14 +1,14 @@
-//! steno-calib: per-key calibration and sensor status for the steno-board, over its vendor HID interface.
+//! lykboard-calib: per-key calibration and sensor status for the lykboard, over its vendor HID interface.
 //!
 //! ```text
-//! steno-calib info         board, firmware version, calibration state, scan time
-//! steno-calib status       per key: raw, rest, bottom, span, rest noise, clipping margin
-//! steno-calib calibrate    rest (hands off), then press every key to the bottom once; stores the page in flash
-//! steno-calib reset        erase the stored calibration
-//! steno-calib bootloader   reboot the board into its DFU bootloader
-//! steno-calib profile ...  live sensitivity profiles (list, get, set, activate, save, defaults)
-//! steno-calib socd ...     SOCD pairs (get, set); see `profile` and `socd` in the usage text
-//! steno-calib brain ...    the brain (rev B): status, flash, recover; `dict push`, `lexicon push` (brain.rs)
+//! lykboard-calib info         board, firmware version, calibration state, scan time
+//! lykboard-calib status       per key: raw, rest, bottom, span, rest noise, clipping margin
+//! lykboard-calib calibrate    rest (hands off), then press every key to the bottom once; stores the page in flash
+//! lykboard-calib reset        erase the stored calibration
+//! lykboard-calib bootloader   reboot the board into its DFU bootloader
+//! lykboard-calib profile ...  live sensitivity profiles (list, get, set, activate, save, defaults)
+//! lykboard-calib socd ...     SOCD pairs (get, set); see `profile` and `socd` in the usage text
+//! lykboard-calib brain ...    the brain (rev B): status, flash, recover; `dict push`, `lexicon push` (brain.rs)
 //! ```
 //!
 //! Key names come from the same generated key table as the firmware; `info` warns when the board was built from a
@@ -59,7 +59,7 @@ use steno_common::protocol_keymap as pk;
 use steno_common::usb_ids;
 
 const USAGE: &str = "\
-usage: steno-calib <command> [--yes]
+usage: lykboard-calib <command> [--yes]
 
 commands:
   info         board, firmware version, calibration state, scan time
@@ -74,8 +74,8 @@ commands:
   stream       print the live depth stream (analog data for a host program)
                [--every N] [--seconds S] [--csv] [--deadband N --heartbeat MS: activity filter]
 
-The board must run the steno-board app firmware (USB 1209:0001). On Linux the hidraw node needs a udev rule,
-see firmware/tools/50-steno-board.rules.";
+The board must run the lykboard app firmware (USB 1209:0001). On Linux the hidraw node needs a udev rule,
+see firmware/tools/50-lykboard.rules.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Command {
@@ -225,8 +225,8 @@ impl Board {
             })
             .ok_or_else(|| {
                 format!(
-                    "no steno-board found (USB {:04x}:{:04x}, vendor interface). Is the app running, and can you \
-                     read its hidraw node (firmware/tools/50-steno-board.rules)?",
+                    "no lykboard found (USB {:04x}:{:04x}, vendor interface). Is the app running, and can you \
+                     read its hidraw node (firmware/tools/50-lykboard.rules)?",
                     usb_ids::VID,
                     usb_ids::PID_APP
                 )
@@ -336,7 +336,7 @@ fn format_info(i: &Info) -> String {
         if i.table_hash == TABLE_HASH && i.num_keys as usize == NUM_KEYS {
             ""
         } else {
-            "  (DIFFERS from this tool's table: rebuild steno-calib from the same checkout)"
+            "  (DIFFERS from this tool's table: rebuild lykboard-calib from the same checkout)"
         }
     );
     let _ = writeln!(
@@ -704,7 +704,7 @@ fn stream(b: &Board, every: u16, seconds: f32, csv: bool) -> Result<(), String> 
                 && (d.usage_page() == 0xFF01
                     || d.interface_number() == i32::from(usb_ids::IF_STREAM))
         })
-        .ok_or("no depth stream interface (is the firmware new enough? `steno-calib info`)")?;
+        .ok_or("no depth stream interface (is the firmware new enough? `lykboard-calib info`)")?;
     let dev = info
         .open_device(&api)
         .map_err(|e| format!("open {}: {e}", info.path().to_string_lossy()))?;
@@ -792,7 +792,7 @@ fn main() -> ExitCode {
     match run(command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("steno-calib: {e}");
+            eprintln!("lykboard-calib: {e}");
             ExitCode::FAILURE
         }
     }

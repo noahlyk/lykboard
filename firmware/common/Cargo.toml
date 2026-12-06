@@ -1,6 +1,6 @@
 [package]
 name = "steno-common"
-description = "Board-independent logic for the steno-board firmware: key table, keymap, calibration, rapid trigger, HID reports"
+description = "Board-independent logic for the lykboard firmware: key table, keymap, calibration, rapid trigger, HID reports"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

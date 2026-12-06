@@ -29,8 +29,8 @@ pub fn open_interface(
         .find(|d| d.vendor_id() == usb_ids::VID && d.product_id() == usb_ids::PID_APP && pick(d))
         .ok_or_else(|| {
             format!(
-                "no steno-board found (USB {:04x}:{:04x}). Is the app running, and can you read its hidraw node \
-                 (firmware/tools/50-steno-board.rules)?",
+                "no lykboard found (USB {:04x}:{:04x}). Is the app running, and can you read its hidraw node \
+                 (firmware/tools/50-lykboard.rules)?",
                 usb_ids::VID,
                 usb_ids::PID_APP
             )

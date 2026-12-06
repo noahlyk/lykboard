@@ -1,11 +1,11 @@
-//! steno-bench: measurement tool for the steno-board (see firmware/docs/benchmarking.md for the test protocols).
+//! lykboard-bench: measurement tool for the lykboard (see firmware/docs/benchmarking.md for the test protocols).
 //!
 //! ```text
-//! steno-bench rate    host-side report timing: polling rate, gaps, histogram (hidraw or evdev)
-//! steno-bench noise   ADC noise of one key at rest: mean, RMS, peak-to-peak, effective bits
-//! steno-bench sweep   raw reading against time during a slow press, linearity against a straight line
-//! steno-bench repeat  N presses: statistics of the actuation point
-//! steno-bench scan    scan time, period jitter, report latency and counters from the board's own timers
+//! lykboard-bench rate    host-side report timing: polling rate, gaps, histogram (hidraw or evdev)
+//! lykboard-bench noise   ADC noise of one key at rest: mean, RMS, peak-to-peak, effective bits
+//! lykboard-bench sweep   raw reading against time during a slow press, linearity against a straight line
+//! lykboard-bench repeat  N presses: statistics of the actuation point
+//! lykboard-bench scan    scan time, period jitter, report latency and counters from the board's own timers
 //! ```
 //!
 //! Everything but `rate` uses the board's read-only measurement mode over the vendor HID interface (protocol 3);
@@ -59,7 +59,7 @@ use steno_common::keytable::{KEY_IDS, NUM_KEYS};
 use json::Analysis;
 
 const USAGE: &str = "\
-usage: steno-bench <command> [options] [--json] [--csv FILE] [--selftest]
+usage: lykboard-bench <command> [options] [--json] [--csv FILE] [--selftest]
 
 commands:
   rate    [--seconds 300] [--evdev /dev/input/eventN] [--gaps FILE]
@@ -358,7 +358,7 @@ fn main() -> ExitCode {
     let args = match parse(&argv) {
         Ok(a) => a,
         Err(e) => {
-            eprintln!("steno-bench: {e}\n\n{USAGE}");
+            eprintln!("lykboard-bench: {e}\n\n{USAGE}");
             return ExitCode::from(2);
         }
     };
@@ -371,7 +371,7 @@ fn main() -> ExitCode {
                     json::obj([("ok", json::J::Bool(false)), ("error", json::s(&e))]).render()
                 );
             }
-            eprintln!("steno-bench: {e}");
+            eprintln!("lykboard-bench: {e}");
             ExitCode::FAILURE
         }
     }

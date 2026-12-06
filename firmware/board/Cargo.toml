@@ -1,6 +1,6 @@
 [package]
-name = "steno-board"
-description = "STM32F723 support shared by the steno-board app and bootloader: clocks, USB HS PHY glue, boot key, boot request"
+name = "lykboard-board"
+description = "STM32F723 support shared by the lykboard app and bootloader: clocks, USB HS PHY glue, boot key, boot request"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

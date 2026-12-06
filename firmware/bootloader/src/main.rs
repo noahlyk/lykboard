@@ -1,9 +1,9 @@
-//! steno-board DFU bootloader: small, direct-write, USB HS.
+//! lykboard DFU bootloader: small, direct-write, USB HS.
 //!
 //! At reset (before any clock or USB set-up) it decides:
-//! - the app asked for DFU (RAM request word, set by the app's DFU runtime DETACH, Fn+B or `steno-calib
+//! - the app asked for DFU (RAM request word, set by the app's DFU runtime DETACH, Fn+B or `lykboard-calib
 //!   bootloader`), or
-//! - the bootloader key R1C1 is held (read once on its mux output, see steno_board::bootkey), or
+//! - the bootloader key R1C1 is held (read once on its mux output, see lykboard_board::bootkey), or
 //! - there is no valid app (stack pointer / reset vector check),
 //!
 //! then it enumerates as a DFU 1.1 device (VID:PID 1209:0002) and writes what `dfu-util -D` sends straight into the
@@ -51,10 +51,10 @@ use embassy_stm32::flash::{Blocking, Flash};
 use embassy_usb::Builder;
 use embassy_usb::class::dfu::consts::{DfuAttributes, Status};
 use embassy_usb::class::dfu::dfu_mode::{self, DfuState};
+use lykboard_board::usb::{Driver, InterruptHandler};
+use lykboard_board::{boot_request, bootkey};
 use panic_halt as _;
 use static_cell::StaticCell;
-use steno_board::usb::{Driver, InterruptHandler};
-use steno_board::{boot_request, bootkey};
 use steno_common::flash_layout::{
     APP, FLASH_BASE, SECTORS, STORE_A, STORE_B, WRITE_SIZE, app_vectors_valid, dfu_write_allowed,
     sector_of,
@@ -113,8 +113,8 @@ async fn main(spawner: Spawner) {
         jump_to_app();
     }
 
-    let p = embassy_stm32::init(steno_board::clocks::config());
-    steno_board::pins::park_unused();
+    let p = embassy_stm32::init(lykboard_board::clocks::config());
+    lykboard_board::pins::park_unused();
 
     static EP_OUT_BUF: StaticCell<[u8; 128]> = StaticCell::new();
     let driver = Driver::new(p.USB_OTG_HS, Irqs, EP_OUT_BUF.init([0; 128]));

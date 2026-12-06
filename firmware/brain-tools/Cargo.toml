@@ -1,6 +1,6 @@
 [package]
 name = "steno-brain-tools"
-description = "Host tools for the steno-board's brain: pack dictionaries and the solver lexicon into the images the brain reads in place, and benchmark the solver"
+description = "Host tools for the lykboard's brain: pack dictionaries and the solver lexicon into the images the brain reads in place, and benchmark the solver"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

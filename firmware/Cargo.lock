@@ -698,6 +698,77 @@ dependencies = [
 ]
 
 [[package]]
+name = "lykboard-app"
+version = "0.1.0"
+dependencies = [
+ "cortex-m",
+ "cortex-m-rt",
+ "critical-section",
+ "embassy-executor",
+ "embassy-futures",
+ "embassy-stm32",
+ "embassy-sync",
+ "embassy-time",
+ "embassy-usb",
+ "lykboard-board",
+ "panic-halt",
+ "static_cell",
+ "steno-common",
+ "steno-hands",
+ "steno-protocol",
+]
+
+[[package]]
+name = "lykboard-bench"
+version = "0.1.0"
+dependencies = [
+ "hidapi",
+ "steno-common",
+]
+
+[[package]]
+name = "lykboard-board"
+version = "0.1.0"
+dependencies = [
+ "cortex-m",
+ "critical-section",
+ "embassy-stm32",
+ "embassy-usb-driver",
+ "embassy-usb-synopsys-otg",
+ "steno-common",
+]
+
+[[package]]
+name = "lykboard-bootloader"
+version = "0.1.0"
+dependencies = [
+ "cortex-m",
+ "cortex-m-rt",
+ "critical-section",
+ "embassy-executor",
+ "embassy-stm32",
+ "embassy-time",
+ "embassy-usb",
+ "lykboard-board",
+ "panic-halt",
+ "static_cell",
+ "steno-common",
+]
+
+[[package]]
+name = "lykboard-calib"
+version = "0.1.0"
+dependencies = [
+ "hidapi",
+ "steno-brain-core",
+ "steno-common",
+ "steno-engine",
+ "steno-hands",
+ "steno-protocol",
+ "steno-solver",
+]
+
+[[package]]
 name = "matchers"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -963,64 +1034,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "steno-app"
-version = "0.1.0"
-dependencies = [
- "cortex-m",
- "cortex-m-rt",
- "critical-section",
- "embassy-executor",
- "embassy-futures",
- "embassy-stm32",
- "embassy-sync",
- "embassy-time",
- "embassy-usb",
- "panic-halt",
- "static_cell",
- "steno-board",
- "steno-common",
- "steno-hands",
- "steno-protocol",
-]
-
-[[package]]
-name = "steno-bench"
-version = "0.1.0"
-dependencies = [
- "hidapi",
- "steno-common",
-]
-
-[[package]]
-name = "steno-board"
-version = "0.1.0"
-dependencies = [
- "cortex-m",
- "critical-section",
- "embassy-stm32",
- "embassy-usb-driver",
- "embassy-usb-synopsys-otg",
- "steno-common",
-]
-
-[[package]]
-name = "steno-bootloader"
-version = "0.1.0"
-dependencies = [
- "cortex-m",
- "cortex-m-rt",
- "critical-section",
- "embassy-executor",
- "embassy-stm32",
- "embassy-time",
- "embassy-usb",
- "panic-halt",
- "static_cell",
- "steno-board",
- "steno-common",
-]
-
-[[package]]
 name = "steno-brain-core"
 version = "0.1.0"
 dependencies = [
@@ -1037,19 +1050,6 @@ version = "0.1.0"
 dependencies = [
  "steno-engine",
  "steno-pages",
- "steno-solver",
-]
-
-[[package]]
-name = "steno-calib"
-version = "0.1.0"
-dependencies = [
- "hidapi",
- "steno-brain-core",
- "steno-common",
- "steno-engine",
- "steno-hands",
- "steno-protocol",
  "steno-solver",
 ]
 

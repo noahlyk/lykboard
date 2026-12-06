@@ -1,4 +1,4 @@
-//! Messages of the two-chip steno-board (ARCHITECTURE.md 5 and 6.4).
+//! Messages of the two-chip lykboard (ARCHITECTURE.md 5 and 6.4).
 //!
 //! - [`link`]: the SPI frames between the STM32F723 ("hands") and the ESP32-S3 ("brain"): strokes in, text and
 //!   backspaces out, status, heartbeat, versions and capabilities, A/B image and partition updates.

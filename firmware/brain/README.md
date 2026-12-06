@@ -56,7 +56,7 @@ until it is checked; `espflash write-bin` meanwhile).
 
 ## On the board
 
-- Updates: the host sends image / dictionary / lexicon chunks to the F723 (vendor HID 0x83, `steno-calib brain
+- Updates: the host sends image / dictionary / lexicon chunks to the F723 (vendor HID 0x83, `lykboard-calib brain
   flash`, `dict push`, `lexicon push`), which gathers them into SPI frames; the brain writes the app slot it is not
   running (A/B, `otadata`; the slot written is the slot selected, `brain-core/src/ota.rs`) or the data partition,
   checks the CRC (in pieces, between SPI transfers) and reboots into it once its ack is out. Strokes keep being typed
@@ -64,8 +64,8 @@ until it is checked; `espflash write-bin` meanwhile).
   in about 1.5 min, the lexicon in about 6 (estimate).
 - Solver offload: with keymux there and agreed (`In::Host`), a miss the solver read is held up to 30 ms for keymux's
   reading (`In::OffloadAnswer`); keymux's wins when it comes in time.
-- Recovery: the F723 holds GPIO0 low and pulses EN (`steno_board::brain_link`), the brain starts in its mask-ROM
-  loader, and the host streams an image through the F723's USART2 on PD5 / PD6 (vendor HID 0x85, `steno-calib
+- Recovery: the F723 holds GPIO0 low and pulses EN (`lykboard_board::brain_link`), the brain starts in its mask-ROM
+  loader, and the host streams an image through the F723's USART2 on PD5 / PD6 (vendor HID 0x85, `lykboard-calib
   brain recover merged.bin`: SLIP, sync, optional baud change, flash begin / data / end, `otadata` erased so it boots the first
   slot). The ROM loader cannot be erased, so the brain cannot be bricked. A merged image: `espflash save-image
   --chip esp32s3 --merge --flash-size 64mb --partition-table partitions-64mb.csv ELF merged.bin`.

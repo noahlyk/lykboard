@@ -1,4 +1,4 @@
-# steno-board brain, 64 MB flash (W25Q512JV, rev B). Same as steno-brain-core's partitions::FLASH_64MB (a test checks).
+# lykboard brain, 64 MB flash (W25Q512JV, rev B). Same as steno-brain-core's partitions::FLASH_64MB (a test checks).
 # The bootloader is at 0x0 and this table at 0x8000, as ESP-IDF places them. App slots are 64 KB aligned.
 # Everything but the lexicon is below 16 MB: the ROM loader (recovery) and 3-byte flash commands reach it.
 # Name,    Type, SubType, Offset,    Size

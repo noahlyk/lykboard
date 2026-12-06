@@ -1,6 +1,6 @@
 [package]
 name = "steno-protocol"
-description = "Messages between the steno-board's two chips (F723 hands, ESP32-S3 brain, SPI) and between the board and keymux (vendor HID tag-team)"
+description = "Messages between the lykboard's two chips (F723 hands, ESP32-S3 brain, SPI) and between the board and keymux (vendor HID tag-team)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

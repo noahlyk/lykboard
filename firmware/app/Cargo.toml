@@ -1,20 +1,20 @@
 [package]
-name = "steno-app"
-description = "steno-board keyboard firmware (STM32F723VE, embassy): analog scan, rapid trigger, NKRO over USB HS"
+name = "lykboard-app"
+description = "lykboard keyboard firmware (STM32F723VE, embassy): analog scan, rapid trigger, NKRO over USB HS"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
 [[bin]]
-name = "steno-app"
+name = "lykboard-app"
 path = "src/main.rs"
 test = false
 bench = false
 
 [dependencies]
 steno-common = { workspace = true }
-steno-board = { workspace = true }
+lykboard-board = { workspace = true }
 embassy-stm32 = { workspace = true }
 embassy-executor = { workspace = true }
 embassy-time = { workspace = true }
