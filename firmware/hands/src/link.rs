@@ -7,6 +7,8 @@
 //! - Strokes queue ([`STROKES`] at most) and go one at a time: the next only once the brain's `ack` covers the last
 //!   (it acks a stroke when it has read it, before its answer), else it is sent again after [`RESEND_MS`], up to
 //!   [`TRIES`] times, then the brain counts as lost.
+//! - Extras ([`Extra`]: options, host caps, update steps, offload answers) go the same way, before strokes: one
+//!   frame that needs an ack in flight at a time, whichever it carries.
 //! - With nothing to send, a heartbeat every [`HEARTBEAT_MS`]; [`HandsLink::wants_transfer`] says when a transfer
 //!   is due (the brain's IRQ line asks for one too).
 //! - `ack` (both ways) is the `seq` of the last frame *that needs one* received intact: everything but `Idle` and
@@ -43,9 +45,17 @@ struct Stroke {
     time_ms: u32,
 }
 
+/// What a frame in flight carries. (One of it, in the link's static state: the size of an extra is fine.)
+#[derive(Clone, Copy, Debug)]
+#[allow(clippy::large_enum_variant)]
+enum Carried {
+    Stroke(Stroke),
+    Extra(Extra),
+}
+
 #[derive(Clone, Copy, Debug)]
 struct InFlight {
-    stroke: Stroke,
+    what: Carried,
     seq: u16,
     sent_ms: u32,
     tries: u8,
@@ -81,15 +91,19 @@ pub enum Event<'a> {
         slot: u8,
         detail: u16,
     },
-    /// Pass this solver miss to keymux when it is there.
+    /// Pass this solver miss to keymux when it is there (answer with [`Extra::OffloadAnswer`] either way).
     Offload {
         stroke_seq: u16,
+        lane: bool,
         outline: &'a str,
         context: &'a str,
     },
     /// Answer to an update step.
     Ack { of_seq: u16, code: u8 },
 }
+
+/// Extras queued at most (update steps, offload answers, options, host caps).
+pub const EXTRAS: usize = 4;
 
 /// The link's state.
 pub struct HandsLink {
@@ -103,16 +117,20 @@ pub struct HandsLink {
     queue: [Stroke; STROKES],
     queue_head: usize,
     queue_len: usize,
+    /// The one frame that needs an ack and has not had it: a stroke or an extra. One at a time, so the brain's
+    /// "already heard" check (the last `seq`) is enough to drop a resent frame.
     in_flight: Option<InFlight>,
     /// Frames lost or bad, for the status
     pub errors: u32,
     fw: &'static [u8],
     caps: u32,
-    /// An extra message the caller asked to send (options, reset, update steps), sent before strokes
-    extra: Option<Extra>,
+    /// The less frequent messages the caller asked to send (options, reset, update steps), before strokes
+    extras: [Option<Extra>; EXTRAS],
+    extras_head: usize,
+    extras_len: usize,
 }
 
-/// One of the less frequent messages, owned (the update chunk's data is copied in).
+/// One of the less frequent messages, owned (an update chunk's data is copied in).
 #[derive(Clone, Copy, Debug)]
 pub enum Extra {
     ResetContext,
@@ -120,6 +138,10 @@ pub enum Extra {
         spaces_after: bool,
         start_attached: bool,
         start_capitalized: bool,
+    },
+    /// What keymux agreed to (`tagteam::caps`).
+    Host {
+        caps: u32,
     },
     PartBegin {
         part: link::Part,
@@ -131,7 +153,7 @@ pub enum Extra {
         part: link::Part,
         offset: u32,
         len: u8,
-        data: [u8; 64],
+        data: [u8; link::MAX_CHUNK],
     },
     PartCommit {
         part: link::Part,
@@ -139,6 +161,29 @@ pub enum Extra {
     PartAbort {
         part: link::Part,
     },
+    /// keymux's answer to an offload question (empty: none, or keymux is not there).
+    OffloadAnswer {
+        for_seq: u16,
+        len: u8,
+        text: [u8; steno_protocol::tagteam::OFFLOAD_TEXT],
+    },
+}
+
+impl Extra {
+    /// An offload answer, `text` cut to what a report carries (on a character boundary).
+    pub fn offload_answer(for_seq: u16, text: &str) -> Self {
+        let mut t = [0u8; steno_protocol::tagteam::OFFLOAD_TEXT];
+        let mut n = text.len().min(t.len());
+        while !text.is_char_boundary(n) {
+            n -= 1;
+        }
+        t[..n].copy_from_slice(&text.as_bytes()[..n]);
+        Self::OffloadAnswer {
+            for_seq,
+            len: n as u8,
+            text: t,
+        }
+    }
 }
 
 impl HandsLink {
@@ -162,7 +207,9 @@ impl HandsLink {
             errors: 0,
             fw,
             caps,
-            extra: None,
+            extras: [None; EXTRAS],
+            extras_head: 0,
+            extras_len: 0,
         }
     }
 
@@ -190,44 +237,91 @@ impl HandsLink {
 
     /// Strokes waiting or in flight.
     pub const fn pending(&self) -> usize {
-        self.queue_len + if self.in_flight.is_some() { 1 } else { 0 }
+        self.queue_len
+            + if matches!(
+                self.in_flight,
+                Some(InFlight {
+                    what: Carried::Stroke(_),
+                    ..
+                })
+            ) {
+                1
+            } else {
+                0
+            }
     }
 
-    /// Send `extra` with the next transfer. False when one is already waiting.
+    /// Queue `extra` (sent before strokes, one frame at a time, resent until acknowledged). False when
+    /// [`EXTRAS`] are already waiting.
     pub const fn send(&mut self, extra: Extra) -> bool {
-        if self.extra.is_some() {
+        if self.extras_len == EXTRAS {
             return false;
         }
-        self.extra = Some(extra);
+        self.extras[(self.extras_head + self.extras_len) % EXTRAS] = Some(extra);
+        self.extras_len += 1;
         true
+    }
+
+    /// Room for this many more extras.
+    pub const fn extras_free(&self) -> usize {
+        EXTRAS - self.extras_len
+    }
+
+    /// Extras waiting or in flight.
+    pub const fn extras_pending(&self) -> usize {
+        self.extras_len
+            + if matches!(
+                self.in_flight,
+                Some(InFlight {
+                    what: Carried::Extra(_),
+                    ..
+                })
+            ) {
+                1
+            } else {
+                0
+            }
+    }
+
+    const fn take_extra(&mut self) -> Option<Extra> {
+        if self.extras_len == 0 {
+            return None;
+        }
+        let e = self.extras[self.extras_head].take();
+        self.extras_head = (self.extras_head + 1) % EXTRAS;
+        self.extras_len -= 1;
+        e
     }
 
     fn lose(&mut self) {
         self.up = false;
         self.hello_sent_ms = None;
         self.heard_seq = None;
-        if let Some(f) = self.in_flight.take() {
+        if let Some(InFlight {
+            what: Carried::Stroke(stroke),
+            ..
+        }) = self.in_flight.take()
+        {
             // The stroke goes back to the front, for when the brain is back (or the caller's fallback)
             self.queue_head = (self.queue_head + STROKES - 1) % STROKES;
-            self.queue[self.queue_head] = f.stroke;
+            self.queue[self.queue_head] = stroke;
             self.queue_len = (self.queue_len + 1).min(STROKES);
         }
+        // Extras belonged to the brain's old session (an update job, an answer): the caller starts again
+        self.extras = [None; EXTRAS];
+        self.extras_len = 0;
     }
 
     /// Strokes the brain never got, oldest first, taken out of the queue: for the caller to type another way when
     /// the brain is lost.
     pub const fn take_unsent(&mut self) -> Option<u32> {
-        if self.alive_flag() || self.queue_len == 0 {
+        if self.up || self.queue_len == 0 {
             return None;
         }
         let s = self.queue[self.queue_head];
         self.queue_head = (self.queue_head + 1) % STROKES;
         self.queue_len -= 1;
         Some(s.bits)
-    }
-
-    const fn alive_flag(&self) -> bool {
-        self.up
     }
 
     /// Whether a transfer is due now (besides the brain's IRQ line).
@@ -237,8 +331,7 @@ impl HandsLink {
                 .hello_sent_ms
                 .is_none_or(|t| now_ms.wrapping_sub(t) >= HELLO_MS);
         }
-        self.extra.is_some()
-            || (self.in_flight.is_none() && self.queue_len > 0)
+        (self.in_flight.is_none() && (self.extras_len > 0 || self.queue_len > 0))
             || self
                 .in_flight
                 .is_some_and(|f| now_ms.wrapping_sub(f.sent_ms) >= RESEND_MS)
@@ -254,110 +347,85 @@ impl HandsLink {
         {
             self.lose();
         }
-        let header = |seq: u16, ack: u16| Header { seq, ack, flags: 0 };
-        let message: Message<'_>;
-        let data;
-        let seq;
+        let mut seq;
+        let mut what = None;
         if !self.up {
             seq = self.seq.next();
-            message = Message::Hello {
-                caps: self.caps,
-                fw: self.fw,
-            };
             self.hello_sent_ms = Some(now_ms);
-        } else if let Some(extra) = self.extra.take() {
-            seq = self.seq.next();
-            message = match extra {
-                Extra::ResetContext => Message::ResetContext,
-                Extra::Options {
-                    spaces_after,
-                    start_attached,
-                    start_capitalized,
-                } => Message::Options {
-                    spaces_after,
-                    start_attached,
-                    start_capitalized,
-                },
-                Extra::PartBegin {
-                    part,
-                    size,
-                    crc,
-                    version,
-                } => Message::PartBegin {
-                    part,
-                    size,
-                    crc,
-                    version,
-                },
-                Extra::PartChunk {
-                    part,
-                    offset,
-                    len,
-                    data: d,
-                } => {
-                    data = d;
-                    Message::PartChunk {
-                        part,
-                        offset,
-                        data: &data[..len as usize],
-                    }
-                }
-                Extra::PartCommit { part } => Message::PartCommit { part },
-                Extra::PartAbort { part } => Message::PartAbort { part },
-            };
         } else if let Some(mut f) = self.in_flight {
             if now_ms.wrapping_sub(f.sent_ms) >= RESEND_MS {
                 if f.tries >= TRIES {
                     self.errors += 1;
                     self.lose();
                     seq = self.seq.next();
-                    message = Message::Hello {
-                        caps: self.caps,
-                        fw: self.fw,
-                    };
                     self.hello_sent_ms = Some(now_ms);
                 } else {
                     f.tries += 1;
                     f.sent_ms = now_ms;
                     self.in_flight = Some(f);
                     seq = f.seq;
-                    message = Message::Stroke {
-                        bits: f.stroke.bits,
-                        repeat: f.stroke.repeat,
-                        time_ms: f.stroke.time_ms,
-                    };
+                    what = Some(f.what);
                 }
             } else {
                 seq = self.seq.next();
-                message = Message::Heartbeat { uptime_ms: now_ms };
             }
-        } else if self.queue_len > 0 {
-            let s = self.queue[self.queue_head];
-            self.queue_head = (self.queue_head + 1) % STROKES;
-            self.queue_len -= 1;
-            seq = self.seq.next();
-            self.in_flight = Some(InFlight {
-                stroke: s,
-                seq,
-                sent_ms: now_ms,
-                tries: 1,
+        } else {
+            seq = 0;
+            let next = self.take_extra().map(Carried::Extra).or_else(|| {
+                (self.queue_len > 0).then(|| {
+                    let s = self.queue[self.queue_head];
+                    self.queue_head = (self.queue_head + 1) % STROKES;
+                    self.queue_len -= 1;
+                    Carried::Stroke(s)
+                })
             });
-            message = Message::Stroke {
+            if let Some(w) = next {
+                seq = self.seq.next();
+                self.in_flight = Some(InFlight {
+                    what: w,
+                    seq,
+                    sent_ms: now_ms,
+                    tries: 1,
+                });
+                what = Some(w);
+            }
+            if seq == 0 {
+                seq = self.seq.next();
+            }
+        }
+        let header = Header {
+            seq,
+            ack: self.heard_seq.unwrap_or(0),
+            flags: 0,
+        };
+        let data;
+        let message = match what {
+            None if !self.up => Message::Hello {
+                caps: self.caps,
+                fw: self.fw,
+            },
+            None => {
+                if now_ms.wrapping_sub(self.last_sent_ms) >= HEARTBEAT_MS
+                    || self.in_flight.is_some()
+                {
+                    Message::Heartbeat { uptime_ms: now_ms }
+                } else {
+                    Message::Idle
+                }
+            }
+            Some(Carried::Stroke(s)) => Message::Stroke {
                 bits: s.bits,
                 repeat: s.repeat,
                 time_ms: s.time_ms,
-            };
-        } else {
-            seq = self.seq.next();
-            message = if now_ms.wrapping_sub(self.last_sent_ms) >= HEARTBEAT_MS {
-                Message::Heartbeat { uptime_ms: now_ms }
-            } else {
-                Message::Idle
-            };
-        }
+            },
+            Some(Carried::Extra(e)) => {
+                data = e;
+                extra_message(&data)
+            }
+        };
         self.last_sent_ms = now_ms;
         // Every message here fits a frame
-        let _ = message.encode(header(seq, self.heard_seq.unwrap_or(0)), frame);
+        let _ = message.encode(header, frame);
     }
 
     /// A frame clocked in from the brain.
@@ -388,6 +456,8 @@ impl HandsLink {
         }
         let text = |b: &'a [u8]| core::str::from_utf8(b).unwrap_or("");
         match message {
+            // A reply to an older hello (several went out before the first answer): the session is the same
+            Message::HelloReply { .. } if self.up => Event::None,
             Message::HelloReply {
                 caps,
                 slot,
@@ -431,15 +501,60 @@ impl HandsLink {
             },
             Message::SolverOffload {
                 stroke_seq,
+                lane,
                 outline,
                 context,
             } => Event::Offload {
                 stroke_seq,
+                lane,
                 outline: text(outline),
                 context: text(context),
             },
             Message::Ack { of_seq, code } => Event::Ack { of_seq, code },
             _ => Event::None,
         }
+    }
+}
+
+fn extra_message(e: &Extra) -> Message<'_> {
+    match e {
+        Extra::ResetContext => Message::ResetContext,
+        Extra::Options {
+            spaces_after,
+            start_attached,
+            start_capitalized,
+        } => Message::Options {
+            spaces_after: *spaces_after,
+            start_attached: *start_attached,
+            start_capitalized: *start_capitalized,
+        },
+        Extra::Host { caps } => Message::Host { caps: *caps },
+        Extra::PartBegin {
+            part,
+            size,
+            crc,
+            version,
+        } => Message::PartBegin {
+            part: *part,
+            size: *size,
+            crc: *crc,
+            version: *version,
+        },
+        Extra::PartChunk {
+            part,
+            offset,
+            len,
+            data,
+        } => Message::PartChunk {
+            part: *part,
+            offset: *offset,
+            data: &data[..*len as usize],
+        },
+        Extra::PartCommit { part } => Message::PartCommit { part: *part },
+        Extra::PartAbort { part } => Message::PartAbort { part: *part },
+        Extra::OffloadAnswer { for_seq, len, text } => Message::OffloadAnswer {
+            for_seq: *for_seq,
+            text: &text[..*len as usize],
+        },
     }
 }

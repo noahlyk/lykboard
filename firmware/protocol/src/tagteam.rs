@@ -1,26 +1,30 @@
 //! Board <-> keymux messages on the vendor HID interface ("tag-team", ARCHITECTURE.md 6), as 64-byte reports in
-//! the vendor protocol's shape: byte 0 is the command, the rest its fields, unused bytes zero.
+//! the vendor protocol's shape: byte 0 is the command, the rest its fields, unused bytes zero. Vendor protocol 6
+//! (`firmware/docs/hid-profiles.md`, "Protocol 6").
 //!
-//! Commands 0x80-0xBF are the steno / tag-team range vendor protocol 5 reserves
-//! (`common::protocol_keymap::cmd::STENO_FIRST`); the protocol becomes version 6 when the board answers them. Both
-//! directions use the same command byte: a request from the host and the board's answer or event carry the same
-//! number. The host heartbeat (0x62), `CMD` key events (0x71) and
-//! profile events (0x70) are protocol 5's own (`common::protocol_keymap`), not repeated here.
+//! Commands 0x80-0xBF are the steno / tag-team range (`common::protocol_keymap::cmd::STENO_FIRST`). Both directions
+//! use the same command byte. A host request gets one answer, `[0] cmd [1] status` then the fields below; reports
+//! the board sends unasked (0x81, a 0x82 question, 0x86) and the host's 0x82 answer get none. The host heartbeat
+//! (0x62), `CMD` key events (0x71) and profile events (0x70) are protocol 5's own (`common::protocol_keymap`).
 //!
-//! - 0x80 [`Hello`]: the handshake of 6.1, each side's protocol version, capability bits, firmware versions
-//!   (board and brain), solver blob id, dictionary version. Each capability is agreed on its own: a job runs only
-//!   when both sides set its bit ([`agreed`]).
-//! - 0x81 Unicode request: text the board cannot type as US QWERTY keycodes; keymux types it.
-//! - 0x82 solver offload: a miss the brain asks keymux to read too, and keymux's answer.
-//! - 0x83 brain update: image / dictionary / lexicon chunks from the host, passed on to the brain over SPI.
-//! - 0x84 brain status.
-//! - 0x85 ROM loader: recovery, the host streams an ESP32 image through the F723's UART into the ROM loader.
-//! - 0x86 steno command: an engine command the brain's text made (`{:run:NAME}`, `{:lookup}`), for keymux to run.
+//! - 0x80 [`Hello`]: the handshake of 6.1, each side's version, capability bits, firmware versions (board and
+//!   brain), solver blob id, dictionary version. Each capability is agreed on its own: a job runs only when both
+//!   sides set its bit ([`agreed`]). The board answers the host's hello with its own (no status byte: the version
+//!   is there).
+//! - 0x81 [`UnicodeRequest`]: text the board cannot type as US QWERTY keycodes; keymux types it.
+//! - 0x82 [`Offload`]: a solver miss the brain asks keymux to read too (question, board to host), and keymux's
+//!   answer (host to board). The brain waits for it until its deadline, then types its own reading.
+//! - 0x83 [`BrainUpdate`] / [`UpdateReply`]: image / dictionary / lexicon chunks from the host, passed on to the
+//!   brain over SPI.
+//! - 0x84 brain status: [`BrainStatus`].
+//! - 0x85 [`RomLoader`] / [`RomReply`]: recovery, the host streams an ESP32 image through the F723's UART into
+//!   the brain's ROM loader (the host tool speaks the ROM loader's protocol, `steno-calib`'s `esp_rom`).
+//! - 0x86 [`StenoCommand`]: an engine command the brain's text made (`{:run:NAME}`, `{:lookup}`), for keymux to run.
 
 /// Report length (the vendor interface's).
 pub const REPORT_LEN: usize = 64;
 /// Version of the tag-team messages.
-pub const TAGTEAM_VERSION: u8 = 1;
+pub const TAGTEAM_VERSION: u8 = 2;
 
 pub mod cmd {
     pub const HELLO: u8 = 0x80;
@@ -33,6 +37,23 @@ pub mod cmd {
     /// The range this module owns.
     pub const FIRST: u8 = 0x80;
     pub const LAST: u8 = 0xBF;
+}
+
+/// Status bytes of the board's answers (the vendor protocol's `Status`; `common::protocol` has the same numbers).
+pub mod status {
+    pub const OK: u8 = 0;
+    pub const UNKNOWN_COMMAND: u8 = 1;
+    /// Out of order: an update step before its begin, a chunk at the wrong offset, a ROM op outside the loader.
+    pub const WRONG_PHASE: u8 = 2;
+    pub const BAD_ARGUMENT: u8 = 5;
+    /// No brain fitted (firmware without `brain`), or the brain is not answering.
+    pub const NO_BRAIN: u8 = 15;
+    /// Not now: the buffer is full or another step is in flight; send the same report again.
+    pub const BUSY: u8 = 16;
+    /// The brain refused the step; byte 2 is its `link::ack` code.
+    pub const BRAIN: u8 = 17;
+    /// The brain did not answer the step in time.
+    pub const TIMEOUT: u8 = 18;
 }
 
 /// Capability bits (6.1 step 2). A job runs only when both sides have its bit.
@@ -190,8 +211,10 @@ pub enum UpdateOp {
 /// Data bytes in one brain update report.
 pub const UPDATE_DATA: usize = REPORT_LEN - 8;
 
-/// `[0] 0x83 [1] target (`link::Part`) [2] op [3..7] offset [7] len [8..64] data`.
-/// The board answers each report with the same header and `[2]` set to the brain's `link::ack` code.
+/// `[0] 0x83 [1] target (`link::Part`) [2] op [3..7] offset [7] len [8..64] data`; answered with an
+/// [`UpdateReply`]. Begin: `offset` = total size, `data[0..8]` = CRC-32 of the whole, then its version. Chunks in
+/// order without gaps (`offset` = bytes sent before). Commit: the brain checks the CRC and makes it live (an image:
+/// the next boot slot; the brain restarts). Abort: drop it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BrainUpdate<'a> {
     pub target: crate::link::Part,
@@ -219,13 +242,7 @@ impl<'a> BrainUpdate<'a> {
             return Err(Error::WrongCommand);
         }
         let target = crate::link::Part::from_u8(r[1]).ok_or(Error::Malformed)?;
-        let op = match r[2] {
-            0 => UpdateOp::Begin,
-            1 => UpdateOp::Chunk,
-            2 => UpdateOp::Commit,
-            3 => UpdateOp::Abort,
-            _ => return Err(Error::Malformed),
-        };
+        let op = update_op(r[2])?;
         let n = r[7] as usize;
         if n > UPDATE_DATA {
             return Err(Error::Malformed);
@@ -235,6 +252,136 @@ impl<'a> BrainUpdate<'a> {
             op,
             offset: u32::from_le_bytes([r[3], r[4], r[5], r[6]]),
             data: &r[8..8 + n],
+        })
+    }
+}
+
+/// The board's answer to a [`BrainUpdate`]: `[0] 0x83 [1] status [2] the brain's `link::ack` code [3] target [4] op
+/// [5..9] bytes of the partition taken so far` (the next chunk's offset).
+///
+/// The board gathers chunks into SPI frames of about 224 bytes: three of four chunks are answered at once, the
+/// fourth when the brain has written the frame; a commit when the brain has checked the CRC of the whole
+/// partition (seconds for the lexicon).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UpdateReply {
+    pub status: u8,
+    pub code: u8,
+    pub target: crate::link::Part,
+    pub op: UpdateOp,
+    pub taken: u32,
+}
+
+impl UpdateReply {
+    pub fn encode(&self) -> [u8; REPORT_LEN] {
+        let mut r = [0u8; REPORT_LEN];
+        r[0] = cmd::BRAIN_UPDATE;
+        r[1] = self.status;
+        r[2] = self.code;
+        r[3] = self.target as u8;
+        r[4] = self.op as u8;
+        r[5..9].copy_from_slice(&self.taken.to_le_bytes());
+        r
+    }
+    pub fn decode(r: &[u8; REPORT_LEN]) -> Result<Self, Error> {
+        if r[0] != cmd::BRAIN_UPDATE {
+            return Err(Error::WrongCommand);
+        }
+        Ok(Self {
+            status: r[1],
+            code: r[2],
+            target: crate::link::Part::from_u8(r[3]).ok_or(Error::Malformed)?,
+            op: update_op(r[4])?,
+            taken: u32::from_le_bytes([r[5], r[6], r[7], r[8]]),
+        })
+    }
+}
+
+const fn update_op(v: u8) -> Result<UpdateOp, Error> {
+    Ok(match v {
+        0 => UpdateOp::Begin,
+        1 => UpdateOp::Chunk,
+        2 => UpdateOp::Commit,
+        3 => UpdateOp::Abort,
+        _ => return Err(Error::Malformed),
+    })
+}
+
+/// Bit of [`BrainStatus::flags`].
+pub mod status_flags {
+    /// The firmware drives a brain (built with `brain`).
+    pub const FITTED: u8 = 1 << 0;
+    /// The brain answered the link's hello and is heard.
+    pub const UP: u8 = 1 << 1;
+    /// The board is in the brain's ROM loader (recovery).
+    pub const ROM: u8 = 1 << 2;
+    /// A partition update is in progress.
+    pub const UPDATING: u8 = 1 << 3;
+}
+
+/// Longest brain firmware version in a [`BrainStatus`].
+pub const STATUS_FW: usize = 22;
+
+/// Answer to 0x84 (the request has no fields): `[0] 0x84 [1] status [2] flags ([`status_flags`]) [3] brain state
+/// (`link::BrainState`) [4] running slot [5..7] detail [7..11] brain caps (`link::caps`) [11..19] solver blob id
+/// [19..23] dictionary version [23..27] link errors [27..31] strokes dropped [31..35] caps agreed with the host
+/// [35] fw len [36..58] brain fw`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BrainStatus<'a> {
+    pub flags: u8,
+    pub state: u8,
+    pub slot: u8,
+    pub detail: u16,
+    pub caps: u32,
+    pub blob_id: u64,
+    pub dict_version: u32,
+    pub errors: u32,
+    pub dropped: u32,
+    pub agreed: u32,
+    pub fw: &'a [u8],
+}
+
+impl<'a> BrainStatus<'a> {
+    pub fn encode(&self) -> [u8; REPORT_LEN] {
+        let mut r = [0u8; REPORT_LEN];
+        r[0] = cmd::BRAIN_STATUS;
+        r[2] = self.flags;
+        r[3] = self.state;
+        r[4] = self.slot;
+        r[5..7].copy_from_slice(&self.detail.to_le_bytes());
+        r[7..11].copy_from_slice(&self.caps.to_le_bytes());
+        r[11..19].copy_from_slice(&self.blob_id.to_le_bytes());
+        r[19..23].copy_from_slice(&self.dict_version.to_le_bytes());
+        r[23..27].copy_from_slice(&self.errors.to_le_bytes());
+        r[27..31].copy_from_slice(&self.dropped.to_le_bytes());
+        r[31..35].copy_from_slice(&self.agreed.to_le_bytes());
+        let fw = cut(self.fw, STATUS_FW);
+        r[35] = fw.len() as u8;
+        r[36..36 + fw.len()].copy_from_slice(fw);
+        r
+    }
+    pub fn decode(r: &'a [u8; REPORT_LEN]) -> Result<Self, Error> {
+        if r[0] != cmd::BRAIN_STATUS {
+            return Err(Error::WrongCommand);
+        }
+        let n = r[35] as usize;
+        if n > STATUS_FW {
+            return Err(Error::Malformed);
+        }
+        let u32_at = |at: usize| u32::from_le_bytes([r[at], r[at + 1], r[at + 2], r[at + 3]]);
+        let mut id = [0u8; 8];
+        id.copy_from_slice(&r[11..19]);
+        Ok(Self {
+            flags: r[2],
+            state: r[3],
+            slot: r[4],
+            detail: u16::from_le_bytes([r[5], r[6]]),
+            caps: u32_at(7),
+            blob_id: u64::from_le_bytes(id),
+            dict_version: u32_at(19),
+            errors: u32_at(23),
+            dropped: u32_at(27),
+            agreed: u32_at(31),
+            fw: &r[36..36 + n],
         })
     }
 }
@@ -251,6 +398,8 @@ pub enum RomOp {
     Read = 2,
     /// Release GPIO0, pulse EN: the brain boots normally.
     Exit = 3,
+    /// The F723's UART changes to `baud` (after the host told the ROM loader to change its own).
+    Baud = 4,
 }
 
 /// Data bytes in one ROM loader report.
@@ -286,6 +435,7 @@ impl<'a> RomLoader<'a> {
             1 => RomOp::Data,
             2 => RomOp::Read,
             3 => RomOp::Exit,
+            4 => RomOp::Baud,
             _ => return Err(Error::Malformed),
         };
         let n = r[6] as usize;
@@ -300,45 +450,179 @@ impl<'a> RomLoader<'a> {
     }
 }
 
-/// Solver offload, both ways: `[0] 0x82 [1..3] id [3] 0 question / 1 answer [4] outline or answer len [5..]`
-/// outline (question) or answer text, UTF-8. The question's context (text before) is left out: keymux has its own
-/// screen text. An empty answer is "no reading".
+/// Data bytes in one [`RomReply`].
+pub const ROM_REPLY_DATA: usize = REPORT_LEN - 4;
+
+/// The board's answer to a [`RomLoader`] report: `[0] 0x85 [1] status [2] op [3] len [4..64] data` (a read: what
+/// the ROM loader sent since the last read; a data report: busy when the UART's buffer has no room for it, send it
+/// again).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Offload<'a> {
-    pub id: u16,
-    pub answer: bool,
-    pub text: &'a [u8],
+pub struct RomReply<'a> {
+    pub status: u8,
+    pub op: RomOp,
+    pub data: &'a [u8],
 }
 
-/// Text bytes in one offload report.
-pub const OFFLOAD_TEXT: usize = REPORT_LEN - 5;
-
-impl<'a> Offload<'a> {
+impl<'a> RomReply<'a> {
     pub fn encode(&self) -> Result<[u8; REPORT_LEN], Error> {
-        if self.text.len() > OFFLOAD_TEXT {
+        if self.data.len() > ROM_REPLY_DATA {
             return Err(Error::Malformed);
         }
         let mut r = [0u8; REPORT_LEN];
-        r[0] = cmd::SOLVER_OFFLOAD;
-        r[1..3].copy_from_slice(&self.id.to_le_bytes());
-        r[3] = u8::from(self.answer);
-        r[4] = self.text.len() as u8;
-        r[5..5 + self.text.len()].copy_from_slice(self.text);
+        r[0] = cmd::ROM_LOADER;
+        r[1] = self.status;
+        r[2] = self.op as u8;
+        r[3] = self.data.len() as u8;
+        r[4..4 + self.data.len()].copy_from_slice(self.data);
         Ok(r)
     }
+    pub fn decode(r: &'a [u8; REPORT_LEN]) -> Result<Self, Error> {
+        if r[0] != cmd::ROM_LOADER {
+            return Err(Error::WrongCommand);
+        }
+        let n = r[3] as usize;
+        if n > ROM_REPLY_DATA {
+            return Err(Error::Malformed);
+        }
+        let op = match r[2] {
+            0 => RomOp::Enter,
+            1 => RomOp::Data,
+            2 => RomOp::Read,
+            3 => RomOp::Exit,
+            4 => RomOp::Baud,
+            _ => return Err(Error::Malformed),
+        };
+        Ok(Self {
+            status: r[1],
+            op,
+            data: &r[4..4 + n],
+        })
+    }
+}
+
+/// Text bytes in an offload answer.
+pub const OFFLOAD_TEXT: usize = REPORT_LEN - 5;
+/// Outline and context bytes together in an offload question.
+pub const OFFLOAD_QUESTION: usize = REPORT_LEN - 7;
+
+/// Solver offload (`id` is the brain's stroke frame number; answers carry it back).
+///
+/// - question, board to host: `[0] 0x82 [1..3] id [3] 0 [4] flags (bit 0: name lane) [5] outline len [6] context
+///   len [7..] outline, then context`: the run in lyk's notation (`KOPL/+PU/+TER`), the text before it (its end,
+///   cut to fit). keymux reads it as its lyk plugin would, with that context.
+/// - answer, host to board: `[0] 0x82 [1..3] id [3] 1 [4] len [5..]` UTF-8, empty for "no reading". No reply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offload<'a> {
+    Question {
+        id: u16,
+        lane: bool,
+        outline: &'a [u8],
+        context: &'a [u8],
+    },
+    Answer {
+        id: u16,
+        text: &'a [u8],
+    },
+}
+
+impl<'a> Offload<'a> {
+    pub const fn id(&self) -> u16 {
+        match self {
+            Self::Question { id, .. } | Self::Answer { id, .. } => *id,
+        }
+    }
+
+    /// A question with as much of the context's end as fits beside the outline. `Err` when the outline alone does
+    /// not fit.
+    pub fn question(
+        id: u16,
+        lane: bool,
+        outline: &'a [u8],
+        context: &'a [u8],
+    ) -> Result<Self, Error> {
+        if outline.len() > OFFLOAD_QUESTION {
+            return Err(Error::Malformed);
+        }
+        let room = OFFLOAD_QUESTION - outline.len();
+        let mut start = context.len().saturating_sub(room);
+        while start < context.len() && (context[start] & 0xC0) == 0x80 {
+            start += 1;
+        }
+        Ok(Self::Question {
+            id,
+            lane,
+            outline,
+            context: &context[start..],
+        })
+    }
+
+    pub fn encode(&self) -> Result<[u8; REPORT_LEN], Error> {
+        let mut r = [0u8; REPORT_LEN];
+        r[0] = cmd::SOLVER_OFFLOAD;
+        r[1..3].copy_from_slice(&self.id().to_le_bytes());
+        match *self {
+            Self::Question {
+                lane,
+                outline,
+                context,
+                ..
+            } => {
+                if outline.len() + context.len() > OFFLOAD_QUESTION {
+                    return Err(Error::Malformed);
+                }
+                r[4] = u8::from(lane);
+                r[5] = outline.len() as u8;
+                r[6] = context.len() as u8;
+                r[7..7 + outline.len()].copy_from_slice(outline);
+                r[7 + outline.len()..7 + outline.len() + context.len()].copy_from_slice(context);
+            }
+            Self::Answer { text, .. } => {
+                if text.len() > OFFLOAD_TEXT {
+                    return Err(Error::Malformed);
+                }
+                r[3] = 1;
+                r[4] = text.len() as u8;
+                r[5..5 + text.len()].copy_from_slice(text);
+            }
+        }
+        Ok(r)
+    }
+
     pub fn decode(r: &'a [u8; REPORT_LEN]) -> Result<Self, Error> {
         if r[0] != cmd::SOLVER_OFFLOAD {
             return Err(Error::WrongCommand);
         }
-        let n = r[4] as usize;
-        if n > OFFLOAD_TEXT || r[3] > 1 || core::str::from_utf8(&r[5..5 + n]).is_err() {
-            return Err(Error::Malformed);
+        let id = u16::from_le_bytes([r[1], r[2]]);
+        let utf8 = |b: &[u8]| core::str::from_utf8(b).is_ok();
+        match r[3] {
+            0 => {
+                let (no, nc) = (r[5] as usize, r[6] as usize);
+                if r[4] > 1 || no + nc > OFFLOAD_QUESTION {
+                    return Err(Error::Malformed);
+                }
+                let (outline, context) = (&r[7..7 + no], &r[7 + no..7 + no + nc]);
+                if !utf8(outline) || !utf8(context) {
+                    return Err(Error::Malformed);
+                }
+                Ok(Self::Question {
+                    id,
+                    lane: r[4] == 1,
+                    outline,
+                    context,
+                })
+            }
+            1 => {
+                let n = r[4] as usize;
+                if n > OFFLOAD_TEXT || !utf8(&r[5..5 + n]) {
+                    return Err(Error::Malformed);
+                }
+                Ok(Self::Answer {
+                    id,
+                    text: &r[5..5 + n],
+                })
+            }
+            _ => Err(Error::Malformed),
         }
-        Ok(Self {
-            id: u16::from_le_bytes([r[1], r[2]]),
-            answer: r[3] == 1,
-            text: &r[5..5 + n],
-        })
     }
 }
 

@@ -534,12 +534,30 @@ fn status_codes_are_stable() {
         (12, Status::Overridden),
         (13, Status::BadAction),
         (14, Status::BadLayer),
+        (15, Status::NoBrain),
+        (16, Status::Busy),
+        (17, Status::BrainRefused),
+        (18, Status::Timeout),
     ] {
         assert_eq!(Status::from_u8(v), Some(s));
         assert_eq!(s as u8, v);
     }
-    assert_eq!(Status::from_u8(15), None);
-    assert_eq!(PROTOCOL_VERSION, 5);
+    assert_eq!(Status::from_u8(19), None);
+    assert_eq!(PROTOCOL_VERSION, 6);
+    // The tag-team statuses are these numbers
+    use steno_protocol::tagteam::status as tt;
+    for (s, v) in [
+        (Status::Ok, tt::OK),
+        (Status::UnknownCommand, tt::UNKNOWN_COMMAND),
+        (Status::WrongPhase, tt::WRONG_PHASE),
+        (Status::BadArgument, tt::BAD_ARGUMENT),
+        (Status::NoBrain, tt::NO_BRAIN),
+        (Status::Busy, tt::BUSY),
+        (Status::BrainRefused, tt::BRAIN),
+        (Status::Timeout, tt::TIMEOUT),
+    ] {
+        assert_eq!(s as u8, v);
+    }
 }
 
 #[test]

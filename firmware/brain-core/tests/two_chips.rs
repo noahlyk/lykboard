@@ -143,7 +143,7 @@ fn run(strokes: &[&str], drop_every: usize) -> (String, u32) {
                     fw: "brain-test".into(),
                 });
             }
-            In::Stroke { seq, bits, .. } => brain.stroke(&mut blink, seq, bits),
+            In::Stroke { seq, bits, .. } => brain.stroke(&mut blink, seq, bits, now),
             _ => {}
         }
         match hands.on_frame(now, &brain_tx) {
@@ -248,7 +248,7 @@ fn lost_and_corrupted_frames_change_nothing() {
 
 #[test]
 fn the_partition_tables_match_the_csv_files() {
-    use steno_brain_core::partitions::{FLASH_32MB, FLASH_64MB, Partition};
+    use steno_brain_core::partitions::{FLASH_64MB, Partition};
     let parse = |csv: &str| -> Vec<(String, String, String, u32, u32)> {
         csv.lines()
             .filter(|l| !l.trim_start().starts_with('#') && !l.trim().is_empty())
@@ -279,11 +279,17 @@ fn the_partition_tables_match_the_csv_files() {
                 .all(|p| p.offset % 0x1_0000 == 0)
         );
     };
-    same(FLASH_32MB, include_str!("../../brain/partitions.csv"));
     same(FLASH_64MB, include_str!("../../brain/partitions-64mb.csv"));
     let end = |t: &[Partition]| t.last().map(|p| p.offset + p.size).unwrap();
-    assert_eq!(end(FLASH_32MB), 32 << 20);
     assert_eq!(end(FLASH_64MB), 64 << 20);
+    // All but the lexicon below 16 MB (ROM loader, 3-byte commands); the lexicon holds the 37.7 MB flat image
+    for p in FLASH_64MB.iter().filter(|p| p.name != "lexicon") {
+        assert!(p.offset + p.size <= 16 << 20, "{}", p.name);
+    }
+    let lexicon = steno_brain_core::partitions::find(FLASH_64MB, "lexicon").unwrap();
+    assert!(lexicon.size >= 38 << 20);
+    let dict = steno_brain_core::partitions::find(FLASH_64MB, "dict").unwrap();
+    assert!(dict.size >= 9 << 20);
 }
 
 #[test]

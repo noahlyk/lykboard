@@ -21,9 +21,10 @@ pub const REPORT_LEN: usize = crate::hid::VENDOR_REPORT_LEN;
 /// unchanged from version 1. Version 4 added analog WASD and depth binds (0x48-0x4C) and the depth stream (0x60).
 /// Version 5 added keymaps, layers, mod-tap, key modes, tap statistics, the stream filter and the host heartbeat
 /// (0x61-0x6C), events the board sends unasked (0x70-0x7F) and statuses 12-14 (`protocol_keymap`), a timestamp on
-/// stream frames, and `SaveProfile` saving the slot's keymap too. **0x80-0xBF are reserved for the steno /
-/// tag-team messages.**
-pub const PROTOCOL_VERSION: u8 = 5;
+/// stream frames, and `SaveProfile` saving the slot's keymap too. Version 6 answers the steno / tag-team range
+/// 0x80-0xBF (`steno_protocol::tagteam`: keymux's handshake, brain updates and status, ROM-loader recovery, Unicode,
+/// solver offload, engine commands) and adds statuses 15-18.
+pub const PROTOCOL_VERSION: u8 = 6;
 /// Key statuses per `KeyStatus` response.
 pub const KEYS_PER_STATUS: usize = 5;
 pub const KEY_STATUS_ENTRY: usize = 12;
@@ -85,6 +86,14 @@ pub enum Status {
     BadAction = 13,
     /// Layer index beyond the layer count (or the base layer where it cannot be changed).
     BadLayer = 14,
+    /// Protocol 6, the brain: none fitted (firmware without `brain`), or it is not answering.
+    NoBrain = 15,
+    /// Not now (a buffer full, a step in flight): send the same report again.
+    Busy = 16,
+    /// The brain refused the step (its `link::ack` code follows the status).
+    BrainRefused = 17,
+    /// The brain did not answer in time.
+    Timeout = 18,
 }
 
 impl Status {
@@ -105,6 +114,10 @@ impl Status {
             12 => Self::Overridden,
             13 => Self::BadAction,
             14 => Self::BadLayer,
+            15 => Self::NoBrain,
+            16 => Self::Busy,
+            17 => Self::BrainRefused,
+            18 => Self::Timeout,
             _ => return None,
         })
     }

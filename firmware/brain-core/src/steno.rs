@@ -6,14 +6,21 @@
 //! the run as its context and the name lane open when the stroke just before the run was `#` alone. A stroke
 //! keymux would write with digits (`#` and a number key) reaches the plugin as digits, which lyk's parser refuses,
 //! so it gets no reading here either.
+//!
+//! **Offload** (keymux there and agreed, `tagteam::caps::SOLVER_OFFLOAD`): a stroke the solver read is held, its
+//! question goes to keymux through the F723, and the brain waits up to [`OFFLOAD_WAIT_MS`]: keymux's answer, when
+//! it comes in time and differs, replaces the brain's (the stroke is struck again from the history before it, with
+//! keymux's reading given for that run); else the brain's own is typed. Strokes after it wait behind it, in order.
 
 use crate::link::{BrainLink, Out};
+use alloc::collections::VecDeque;
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::cell::RefCell;
 use steno_engine::dict::PackedDict;
 use steno_engine::formatter::Options;
 use steno_engine::layout::{Layout, NUMBER};
-use steno_engine::translate::{OutputOp, Reader, Translator};
+use steno_engine::translate::{History, OutputOp, Reader, Translator};
 use steno_protocol::link::CommandKind;
 use steno_solver::{Deadline, Model, Scratch};
 
@@ -32,6 +39,22 @@ const DIGIT_SLOTS: u32 = (1 << 0)
     | (1 << 16)
     | (1 << 18);
 
+/// How long a held stroke waits for keymux's answer to its solver question.
+pub const OFFLOAD_WAIT_MS: u32 = 30;
+
+/// A run the solver was asked to read: what an offload question carries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Question {
+    /// The run's strokes (keymux's bits)
+    pub run: Vec<u32>,
+    /// The text before it
+    pub before: String,
+    /// The name lane was open
+    pub lane: bool,
+    /// The brain's own answer
+    pub answer: Option<String>,
+}
+
 /// The solver as the translator's [`Reader`].
 pub struct Solver<'a> {
     model: Option<Model<'a>>,
@@ -41,6 +64,10 @@ pub struct Solver<'a> {
     /// Questions asked and answered, and how many ran out of time
     pub asked: core::cell::Cell<u32>,
     pub late: core::cell::Cell<u32>,
+    /// The last run read (for an offload question)
+    question: RefCell<Option<Question>>,
+    /// An answer to give for one run instead of reading it (keymux's)
+    preset: RefCell<Option<(Vec<u32>, String)>>,
 }
 
 impl<'a> Solver<'a> {
@@ -54,7 +81,23 @@ impl<'a> Solver<'a> {
             clock: None,
             asked: core::cell::Cell::new(0),
             late: core::cell::Cell::new(0),
+            question: RefCell::new(None),
+            preset: RefCell::new(None),
         }
+    }
+
+    /// The run read since the last call, if any.
+    pub fn take_question(&self) -> Option<Question> {
+        self.question.borrow_mut().take()
+    }
+
+    /// Answer `text` for `run` instead of reading it, until [`Self::clear_preset`].
+    pub fn preset(&self, run: Vec<u32>, text: String) {
+        *self.preset.borrow_mut() = Some((run, text));
+    }
+
+    pub fn clear_preset(&self) {
+        *self.preset.borrow_mut() = None;
     }
 
     pub const fn model(&self) -> Option<&Model<'a>> {
@@ -69,36 +112,69 @@ impl Reader for Solver<'_> {
     }
 
     fn read(&self, strokes: &[u32], before: &str, prev_stroke: Option<u32>) -> Option<String> {
-        let model = self.model.as_ref()?;
         if strokes
             .iter()
             .any(|&s| s & NUMBER != 0 && s & DIGIT_SLOTS != 0)
         {
             return None;
         }
-        let run: alloc::vec::Vec<u32> = strokes
-            .iter()
-            .map(|&s| steno_solver::from_host(s))
-            .collect();
-        // `history_stroke(0)` is the stroke before the run, `#` alone opens the name lane
-        let lane = prev_stroke == Some(NUMBER);
-        let mut sc = self.scratch.borrow_mut();
-        sc.set_deadline(self.clock.map(|(now, budget)| Deadline {
-            now,
-            until: now().saturating_add(budget),
-        }));
-        self.asked.set(self.asked.get() + 1);
-        let answer = model.answer_bits(&mut sc, &run, before, lane);
-        if sc.expired() {
-            self.late.set(self.late.get() + 1);
+        if let Some((run, text)) = self.preset.borrow().as_ref()
+            && run.as_slice() == strokes
+        {
+            return Some(text.clone());
         }
+        let lane = prev_stroke == Some(NUMBER);
+        let answer = self.model.as_ref().and_then(|model| {
+            let run: alloc::vec::Vec<u32> = strokes
+                .iter()
+                .map(|&s| steno_solver::from_host(s))
+                .collect();
+            let mut sc = self.scratch.borrow_mut();
+            sc.set_deadline(self.clock.map(|(now, budget)| Deadline {
+                now,
+                until: now().saturating_add(budget),
+            }));
+            self.asked.set(self.asked.get() + 1);
+            let answer = model.answer_bits(&mut sc, &run, before, lane);
+            if sc.expired() {
+                self.late.set(self.late.get() + 1);
+            }
+            answer
+        });
+        *self.question.borrow_mut() = Some(Question {
+            run: strokes.to_vec(),
+            before: String::from(before),
+            lane,
+            answer: answer.clone(),
+        });
         answer
     }
+}
+
+/// A stroke held for keymux's answer.
+struct Pending {
+    seq: u16,
+    bits: u32,
+    /// The translator's history before the stroke
+    before: History,
+    /// What the stroke types with the brain's own reading
+    ops: Vec<OutputOp>,
+    question: Question,
+    since_ms: u32,
 }
 
 /// The engine on the brain.
 pub struct Brain<'a> {
     pub translator: Translator<PackedDict<'a>, Solver<'a>>,
+    /// keymux agreed to read solver misses too
+    offload: bool,
+    pending: Option<Pending>,
+    /// Strokes after a held one, in order
+    held: VecDeque<(u16, u32)>,
+    /// Questions sent to keymux, answers of keymux's typed, questions keymux did not answer in time
+    pub offloaded: u32,
+    pub keymux_won: u32,
+    pub offload_late: u32,
 }
 
 impl<'a> Brain<'a> {
@@ -113,13 +189,108 @@ impl<'a> Brain<'a> {
             },
         );
         translator.set_layout(Layout::lyk());
-        Self { translator }
+        Self {
+            translator,
+            offload: false,
+            pending: None,
+            held: VecDeque::new(),
+            offloaded: 0,
+            keymux_won: 0,
+            offload_late: 0,
+        }
     }
 
-    /// A stroke from the F723 (frame `seq`): translate it and queue what it types.
-    pub fn stroke(&mut self, link: &mut BrainLink, seq: u16, bits: u32) {
+    /// What keymux agreed to (`tagteam::caps`; the F723 sends it, 0 when keymux is not there).
+    pub fn set_host(&mut self, link: &mut BrainLink, caps: u32, now_ms: u32) {
+        self.offload = caps & steno_protocol::tagteam::caps::SOLVER_OFFLOAD != 0;
+        if !self.offload
+            && let Some(p) = self.pending.take()
+        {
+            self.queue_ops(link, p.seq, p.ops);
+            self.release_held(link, now_ms);
+        }
+    }
+
+    /// Whether a stroke is held for keymux.
+    pub const fn waiting(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// A stroke from the F723 (frame `seq`): translate it and queue what it types (held behind a stroke that waits
+    /// for keymux).
+    pub fn stroke(&mut self, link: &mut BrainLink, seq: u16, bits: u32, now_ms: u32) {
+        if self.pending.is_some() {
+            self.held.push_back((seq, bits));
+            return;
+        }
+        self.run_stroke(link, seq, bits, now_ms);
+    }
+
+    fn run_stroke(&mut self, link: &mut BrainLink, seq: u16, bits: u32, now_ms: u32) {
+        let before = self.offload.then(|| self.translator.history().clone());
+        let _ = self.translator.reader().take_question();
         let ops = self.translator.stroke(bits);
+        let question = self.translator.reader().take_question();
+        if let (Some(before), Some(question)) = (before, question) {
+            link.send(Out::SolverOffload {
+                stroke_seq: seq,
+                lane: question.lane,
+                outline: Layout::lyk().render_strokes(&question.run),
+                context: question.before.clone(),
+            });
+            self.offloaded += 1;
+            self.pending = Some(Pending {
+                seq,
+                bits,
+                before,
+                ops,
+                question,
+                since_ms: now_ms,
+            });
+            return;
+        }
         self.queue_ops(link, seq, ops);
+    }
+
+    /// keymux's answer to the question of stroke `for_seq` (empty: no reading). Late or unasked: ignored.
+    pub fn offload_answer(&mut self, link: &mut BrainLink, for_seq: u16, text: &str, now_ms: u32) {
+        let Some(p) = self.pending.take_if(|p| p.seq == for_seq) else {
+            return;
+        };
+        if text.is_empty() || p.question.answer.as_deref() == Some(text) {
+            self.queue_ops(link, p.seq, p.ops);
+        } else {
+            self.translator.restore_history(p.before);
+            let reader = self.translator.reader();
+            reader.preset(p.question.run, String::from(text));
+            let ops = self.translator.stroke(p.bits);
+            let reader = self.translator.reader();
+            reader.clear_preset();
+            let _ = reader.take_question();
+            self.keymux_won += 1;
+            self.queue_ops(link, p.seq, ops);
+        }
+        self.release_held(link, now_ms);
+    }
+
+    /// Time passing: a held stroke past [`OFFLOAD_WAIT_MS`] types the brain's own reading.
+    pub fn poll(&mut self, link: &mut BrainLink, now_ms: u32) {
+        if let Some(p) = self
+            .pending
+            .take_if(|p| now_ms.wrapping_sub(p.since_ms) >= OFFLOAD_WAIT_MS)
+        {
+            self.offload_late += 1;
+            self.queue_ops(link, p.seq, p.ops);
+            self.release_held(link, now_ms);
+        }
+    }
+
+    fn release_held(&mut self, link: &mut BrainLink, now_ms: u32) {
+        while self.pending.is_none()
+            && let Some((seq, bits)) = self.held.pop_front()
+        {
+            self.run_stroke(link, seq, bits, now_ms);
+        }
     }
 
     fn queue_ops(&mut self, link: &mut BrainLink, seq: u16, ops: alloc::vec::Vec<OutputOp>) {
@@ -192,8 +363,11 @@ impl<'a> Brain<'a> {
         }
     }
 
-    /// Forget the text so far: focus moved, the F723 restarted.
+    /// Forget the text so far: focus moved, the F723 restarted. A held stroke and those behind it are dropped (the
+    /// F723 restarted: nothing waits for them; focus moved: they belong to the old place).
     pub fn reset(&mut self) {
+        self.pending = None;
+        self.held.clear();
         self.translator.start_fresh();
     }
 

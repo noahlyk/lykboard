@@ -8,7 +8,8 @@
 //!   `consumer_task` sends the consumer report on its own interface, so a host that never polls it cannot stall keys.
 //! - `vendor_task`: answers the `calib` host tool (and keymux) on the vendor HID interface: calibration, status, reset,
 //!   profiles, SOCD, keymaps (RAM only, except `SaveProfile`, `CalSave` and `CalReset`, which write the settings
-//!   store in flash sectors 2-3), and sends the board's events (profile switches, command keys, raw-key handover).
+//!   store in flash sectors 2-3), and sends the board's events (profile switches, command keys, raw-key handover);
+//!   the steno / tag-team range 0x80-0xBF (protocol 6) goes to `steno.rs`.
 //! - `usb_task`: runs the USB device, which also carries a DFU runtime interface: `dfu-util -e` (or the Fn+B key)
 //!   reboots into the DFU bootloader. While the bus is suspended a key press requests a remote wakeup.
 //!
@@ -51,7 +52,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either, select};
-use embassy_futures::select::{Either3, select3};
+use embassy_futures::select::{Either4, select4};
 use embassy_stm32::bind_interrupts;
 use embassy_stm32::flash::Flash;
 use embassy_sync::blocking_mutex::Mutex;
@@ -409,8 +410,25 @@ async fn main(spawner: Spawner) {
     #[cfg(feature = "brain")]
     {
         use embassy_stm32::{exti::ExtiInput, gpio::Pull, spi::Spi};
-        let (spi, sck, mosi, miso, tx_dma, rx_dma, cs, irq_in, exti_ch, irq_out, en, boot, ..) =
-            steno_board::brain_link_pins!(p);
+        let (
+            spi,
+            sck,
+            mosi,
+            miso,
+            tx_dma,
+            rx_dma,
+            cs,
+            irq_in,
+            exti_ch,
+            irq_out,
+            en,
+            boot,
+            usart,
+            uart_rx,
+            uart_tx,
+            uart_tx_dma,
+            uart_rx_dma,
+        ) = steno_board::brain_link_pins!(p);
         let spi = Spi::new(
             spi,
             sck,
@@ -424,7 +442,26 @@ async fn main(spawner: Spawner) {
         let irq_in = ExtiInput::new(irq_in, exti_ch, Pull::Up, steno::BrainIrqs);
         let (cs, irq_out, en, boot) = steno_board::brain_link::outputs(cs, irq_out, en, boot);
         let link = steno_board::brain_link::BrainLink::new(spi, cs, irq_in, irq_out, en, boot);
-        spawner.spawn(steno::brain_task(link).unwrap());
+        // The ROM loader's UART (recovery): DMA both ways, reception into a ring the DMA keeps filling
+        let uart = embassy_stm32::usart::Uart::new(
+            usart,
+            uart_rx,
+            uart_tx,
+            uart_tx_dma,
+            uart_rx_dma,
+            steno::BrainIrqs,
+            steno_board::brain_link::BrainLink::uart_config(),
+        )
+        .expect("USART3 at the ROM loader's rate");
+        let (uart_tx, uart_rx) = uart.split();
+        let steno::BrainBufs {
+            tx,
+            rx,
+            uart_tx: out,
+            uart_rx: ring,
+        } = steno::brain_bufs();
+        let uart_rx = uart_rx.into_ring_buffered(ring);
+        spawner.spawn(steno::brain_task(link, uart_tx, uart_rx, tx, rx, out).unwrap());
     }
 }
 
@@ -775,7 +812,7 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             }
             let mut r = held;
             r.keyboard.merge(&taps);
-            steno::typing(&mut r.keyboard);
+            steno::typing(&mut r.keyboard, ms);
             r
         };
         if !m.is_still() || m.buttons != last_buttons {
@@ -817,19 +854,27 @@ async fn vendor_task(
         // The calib tool polls every few hundred ms while calibrating. If it goes quiet (killed, unplugged
         // cable), abort, so the board does not stay mute (it types nothing during calibration). Events for the host
         // go out in between requests.
-        match select3(
+        match select4(
             reader.read(&mut buf),
             Timer::after(CAL_IDLE_TIMEOUT),
             EVENTS.receive(),
+            steno::OUT.wait(),
         )
         .await
         {
-            Either3::First(Ok(n)) if n > 0 => {}
-            Either3::First(_) => {
+            Either4::First(Ok(n)) if n > 0 => {}
+            Either4::First(_) => {
                 reader.ready().await;
                 continue;
             }
-            Either3::Second(()) => {
+            Either4::Fourth(()) => {
+                // Tag-team reports: update answers the brain gave, Unicode, offload questions, engine commands
+                while let Some(r) = steno::take_report() {
+                    let _ = with_timeout(Duration::from_millis(20), writer.write(&r)).await;
+                }
+                continue;
+            }
+            Either4::Second(()) => {
                 with_shared(|s| {
                     if s.calibrator.phase() != Phase::Idle {
                         s.calibrator.abort();
@@ -837,11 +882,25 @@ async fn vendor_task(
                 });
                 continue;
             }
-            Either3::Third(e) => {
+            Either4::Third(e) => {
                 // Never let a host that does not read the interface hold up the answers.
                 let _ = with_timeout(Duration::from_millis(20), writer.write(&e.encode())).await;
                 continue;
             }
+        }
+        // Protocol 6: the steno / tag-team range (`steno.rs`, `steno_hands::tagteam`). Some answers come later,
+        // through the outbox; some reports get none.
+        if (pk::cmd::STENO_FIRST..=pk::cmd::STENO_LAST).contains(&buf[0]) {
+            if let Some(a) = steno::vendor_request(&buf, now_ms()) {
+                let _ = writer.write(&a).await;
+            }
+            while let Some(r) = steno::take_report() {
+                let _ = with_timeout(Duration::from_millis(20), writer.write(&r)).await;
+            }
+            continue;
+        }
+        if buf[0] == pk::cmd::HOST_HEARTBEAT {
+            steno::host_seen(now_ms());
         }
         let answer = match Request::decode_checked(&buf) {
             Ok(req) => {

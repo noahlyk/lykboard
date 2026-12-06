@@ -46,6 +46,7 @@ pub enum Out {
     },
     SolverOffload {
         stroke_seq: u16,
+        lane: bool,
         outline: String,
         context: String,
     },
@@ -66,6 +67,10 @@ pub enum In<'a> {
         repeat: bool,
     },
     ResetContext,
+    /// What keymux agreed to (`tagteam::caps`), 0 without keymux.
+    Host {
+        caps: u32,
+    },
     Options {
         spaces_after: bool,
         start_attached: bool,
@@ -244,15 +249,17 @@ impl BrainLink {
                     },
                     Out::SolverOffload {
                         stroke_seq,
+                        lane,
                         outline,
                         context,
                     } => Message::SolverOffload {
                         stroke_seq: *stroke_seq,
+                        lane: *lane,
                         outline: outline.as_bytes(),
                         // The context is cut to what fits beside the outline
                         context: cut(
                             context.as_bytes(),
-                            link::MAX_PAYLOAD - 3 - outline.len().min(255),
+                            link::MAX_PAYLOAD - 4 - outline.len().min(255),
                         ),
                     },
                 };
@@ -302,6 +309,7 @@ impl BrainLink {
             }
             Message::Stroke { bits, repeat, .. } => In::Stroke { seq, bits, repeat },
             Message::ResetContext => In::ResetContext,
+            Message::Host { caps } => In::Host { caps },
             Message::Options {
                 spaces_after,
                 start_attached,

@@ -1,14 +1,14 @@
 //! Round trips and fuzz-style checks of the SPI frames and the tag-team reports.
 
-#![allow(clippy::cast_possible_truncation)]
+#![allow(clippy::cast_possible_truncation, clippy::too_many_lines)]
 
 use steno_protocol::link::{
     BrainState, CommandKind, Error, FRAME_LEN, Header, MAX_CHUNK, MAX_PAYLOAD, MAX_TEXT, Message,
     Part, Seq, decode, text_pieces,
 };
 use steno_protocol::tagteam::{
-    self, BrainUpdate, Hello, Offload, REPORT_LEN, RomLoader, RomOp, StenoCommand, UnicodeRequest,
-    UpdateOp,
+    self, BrainStatus, BrainUpdate, Hello, Offload, REPORT_LEN, RomLoader, RomOp, RomReply,
+    StenoCommand, UnicodeRequest, UpdateOp, UpdateReply,
 };
 
 /// xorshift64*, enough for property-style tests without a crate.
@@ -130,8 +130,12 @@ fn every_message_round_trips() {
             detail: 7,
             uptime_ms: 1,
         },
+        Message::Host {
+            caps: tagteam::caps::SOLVER_OFFLOAD,
+        },
         Message::SolverOffload {
             stroke_seq: 3,
+            lane: true,
             outline: b"KOPL/+PU/+TER",
             context: b"the ",
         },
@@ -233,8 +237,8 @@ fn another_link_version_is_refused() {
             &mut frame,
         )
         .unwrap();
-    frame[1] = 2;
-    assert_eq!(decode(&frame).unwrap_err(), Error::Version(2));
+    frame[1] = 1;
+    assert_eq!(decode(&frame).unwrap_err(), Error::Version(1));
 }
 
 /// Random bytes with a valid magic, version and CRC: decoding never panics and anything accepted re-encodes to the
@@ -252,11 +256,11 @@ fn random_frames_never_panic_and_accepted_ones_re_encode_identically() {
             rng.below(MAX_PAYLOAD as u64 + 20)
         } as usize;
         frame[0] = 0xB7;
-        frame[1] = 1;
+        frame[1] = steno_protocol::link::LINK_VERSION;
         frame[2] = [
-            0x00, 0x01, 0x02, 0x10, 0x11, 0x12, 0x13, 0x20, 0x21, 0x22, 0x23, 0x24, 0x90, 0x91,
-            0x92, 0x93, 0x94, 0x55,
-        ][rng.below(18) as usize];
+            0x00, 0x01, 0x02, 0x10, 0x11, 0x12, 0x13, 0x14, 0x20, 0x21, 0x22, 0x23, 0x24, 0x90,
+            0x91, 0x92, 0x93, 0x94, 0x55,
+        ][rng.below(19) as usize];
         frame[3] = rng.below(4) as u8;
         frame[4..8].copy_from_slice(&rng.bytes(4));
         frame[8..10].copy_from_slice(&(len as u16).to_le_bytes());
@@ -290,7 +294,7 @@ fn random_messages_round_trip() {
         let n = rng.below(MAX_CHUNK as u64 + 1) as usize;
         let data = rng.bytes(n);
         let outline = rng.text(60);
-        let context = rng.text(MAX_PAYLOAD - 3 - outline.len());
+        let context = rng.text(MAX_PAYLOAD - 4 - outline.len());
         let m = match rng.below(6) {
             0 => Message::Output {
                 stroke_seq: rng.next() as u16,
@@ -314,6 +318,7 @@ fn random_messages_round_trip() {
             },
             4 => Message::SolverOffload {
                 stroke_seq: 2,
+                lane: rng.below(2) == 1,
                 outline: outline.as_bytes(),
                 context: context.as_bytes(),
             },
@@ -408,12 +413,70 @@ fn tag_team_reports_round_trip() {
         data: &[],
     };
     assert_eq!(RomLoader::decode(&rom.encode().unwrap()).unwrap(), rom);
-    let off = Offload {
+    let off = Offload::Answer {
         id: 4,
-        answer: true,
         text: b"computer",
     };
     assert_eq!(Offload::decode(&off.encode().unwrap()).unwrap(), off);
+    // A question keeps the outline whole and the end of the context, cut on a character boundary
+    let context = "é".repeat(40);
+    let q = Offload::question(7, true, b"KOPL/+PU/+TER", context.as_bytes()).unwrap();
+    let qr = q.encode().unwrap();
+    let Offload::Question {
+        id,
+        lane,
+        outline,
+        context: kept,
+    } = Offload::decode(&qr).unwrap()
+    else {
+        panic!("a question")
+    };
+    assert_eq!((id, lane, outline), (7, true, &b"KOPL/+PU/+TER"[..]));
+    assert!(kept.len() <= tagteam::OFFLOAD_QUESTION - outline.len());
+    assert!(context.ends_with(std::str::from_utf8(kept).unwrap()));
+    assert!(Offload::question(1, false, &[b'S'; 58], b"").is_err());
+    let reply = UpdateReply {
+        status: tagteam::status::BRAIN,
+        code: steno_protocol::link::ack::BAD_CRC,
+        target: Part::Lexicon,
+        op: UpdateOp::Commit,
+        taken: 37_700_000,
+    };
+    assert_eq!(UpdateReply::decode(&reply.encode()).unwrap(), reply);
+    let st = BrainStatus {
+        flags: tagteam::status_flags::FITTED | tagteam::status_flags::UP,
+        state: 1,
+        slot: 1,
+        detail: 0,
+        caps: 0x1F,
+        blob_id: 0x28e9_88aa_5b57_e14a,
+        dict_version: 3,
+        errors: 2,
+        dropped: 0,
+        agreed: tagteam::caps::UNICODE,
+        fw: b"0.1.0+3.g0123456",
+    };
+    assert_eq!(BrainStatus::decode(&st.encode()).unwrap(), st);
+    let rr = RomReply {
+        status: 0,
+        op: RomOp::Read,
+        data: &[0xC0; 60],
+    };
+    assert_eq!(RomReply::decode(&rr.encode().unwrap()).unwrap(), rr);
+    assert_eq!(
+        RomLoader::decode(
+            &RomLoader {
+                op: RomOp::Baud,
+                baud: 921_600,
+                data: &[]
+            }
+            .encode()
+            .unwrap()
+        )
+        .unwrap()
+        .op,
+        RomOp::Baud
+    );
 }
 
 #[test]
@@ -429,6 +492,9 @@ fn random_tag_team_reports_never_panic() {
         let _ = BrainUpdate::decode(&r);
         let _ = RomLoader::decode(&r);
         let _ = Offload::decode(&r);
+        let _ = UpdateReply::decode(&r);
+        let _ = BrainStatus::decode(&r);
+        let _ = RomReply::decode(&r);
     }
 }
 
@@ -440,4 +506,75 @@ fn a_job_runs_only_when_both_sides_have_it() {
         tagteam::agreed(CMD_KEYS | UNICODE, UNICODE | SOLVER_OFFLOAD),
         UNICODE
     );
+}
+
+/// The ROM loader's framing: SLIP round trips with every byte that needs escaping, a banner before the first
+/// frame is ignored, packets come out as `esptool` writes them.
+#[test]
+fn esp_rom_packets_frame_and_parse() {
+    use steno_protocol::esp_rom::{self, Response, Slip, op};
+    let mut out = Vec::new();
+    esp_rom::sync(&mut |b| out.push(b));
+    assert_eq!(out.first(), Some(&0xC0));
+    assert_eq!(out.last(), Some(&0xC0));
+    let mut slip = Slip::<4096>::new();
+    let mut banner: Vec<u8> = b"ESP-ROM:esp32s3-20210327\r\nwaiting for download\r\n".to_vec();
+    banner.extend_from_slice(&out);
+    let frames: Vec<Vec<u8>> = banner
+        .iter()
+        .filter_map(|&b| slip.feed(b).map(<[u8]>::to_vec))
+        .collect();
+    assert_eq!(frames.len(), 1);
+    let (code, sum, data) = esp_rom::parse_command(&frames[0]).unwrap();
+    assert_eq!((code, sum, data.len()), (op::SYNC, 0, 36));
+    assert_eq!(&data[..4], &[0x07, 0x07, 0x12, 0x20]);
+    // A data block full of bytes that need escaping
+    let block: Vec<u8> = (0..esp_rom::FLASH_BLOCK)
+        .map(|i| [0xC0, 0xDB, 7][i % 3])
+        .collect();
+    let mut out = Vec::new();
+    esp_rom::flash_data(3, &block, &mut |b| out.push(b));
+    assert!(out[1..out.len() - 1].iter().all(|&b| b != 0xC0));
+    let frame = out
+        .iter()
+        .find_map(|&b| slip.feed(b).map(<[u8]>::to_vec))
+        .unwrap();
+    let (code, sum, data) = esp_rom::parse_command(&frame).unwrap();
+    assert_eq!(code, op::FLASH_DATA);
+    assert_eq!(sum, esp_rom::checksum(&data[16..]));
+    assert_eq!(u32::from_le_bytes(data[4..8].try_into().unwrap()), 3);
+    assert_eq!(&data[16..], &block[..]);
+    // A short last block is padded with 0xFF
+    let mut out = Vec::new();
+    esp_rom::flash_data(0, &[1, 2, 3], &mut |b| out.push(b));
+    let frame = out
+        .iter()
+        .find_map(|&b| slip.feed(b).map(<[u8]>::to_vec))
+        .unwrap();
+    let (_, _, data) = esp_rom::parse_command(&frame).unwrap();
+    assert_eq!(data.len(), 16 + esp_rom::FLASH_BLOCK);
+    assert!(data[19..].iter().all(|&b| b == 0xFF));
+    // FLASH_BEGIN: five words on the S3 ROM
+    let mut out = Vec::new();
+    esp_rom::flash_begin(5000, 0x2_0000, &mut |b| out.push(b));
+    let frame = out
+        .iter()
+        .find_map(|&b| slip.feed(b).map(<[u8]>::to_vec))
+        .unwrap();
+    let (code, _, data) = esp_rom::parse_command(&frame).unwrap();
+    assert_eq!((code, data.len()), (op::FLASH_BEGIN, 20));
+    assert_eq!(u32::from_le_bytes(data[4..8].try_into().unwrap()), 5);
+    // Responses, two status bytes (S3) or four (ESP32): status and error read the same
+    let mut out = Vec::new();
+    esp_rom::response(op::FLASH_END, 0, 1, 0x05, &mut |b| out.push(b));
+    let frame = out
+        .iter()
+        .find_map(|&b| slip.feed(b).map(<[u8]>::to_vec))
+        .unwrap();
+    let r = Response::parse(&frame).unwrap();
+    assert_eq!((r.op, r.ok(), r.error), (op::FLASH_END, false, 5));
+    let four = [1, op::SYNC, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    assert!(Response::parse(&four).unwrap().ok());
+    assert!(Response::parse(&[1, 8, 0, 0]).is_none());
+    assert_eq!(esp_rom::checksum(&[]), 0xEF);
 }

@@ -23,8 +23,9 @@ use crate::crc::crc32;
 pub const FRAME_LEN: usize = 256;
 /// First byte of every frame.
 pub const MAGIC: u8 = 0xB7;
-/// Version of this frame format and its messages. Both chips refuse frames of another version.
-pub const LINK_VERSION: u8 = 1;
+/// Version of this frame format and its messages. Both chips refuse frames of another version. 2: [`Message::Host`],
+/// the name-lane flag in [`Message::SolverOffload`].
+pub const LINK_VERSION: u8 = 2;
 /// Header bytes before the payload.
 pub const HEADER_LEN: usize = 10;
 /// Largest payload.
@@ -169,6 +170,9 @@ pub enum Message<'a> {
     },
     /// Forget what was typed (focus moved, profile switched, a key that moves the caret): the next word starts fresh.
     ResetContext,
+    /// What keymux agreed to (`tagteam::caps`, 0 when keymux is not there): the brain offloads solver misses only
+    /// while [`crate::tagteam::caps::SOLVER_OFFLOAD`] is set. Sent after the hello and on every change.
+    Host { caps: u32 },
     /// Formatter options: spaces after words, start attached, start capitalized.
     Options {
         spaces_after: bool,
@@ -226,10 +230,12 @@ pub enum Message<'a> {
         detail: u16,
         uptime_ms: u32,
     },
-    /// Ask keymux to read a solver miss too (`outline` in Plover notation, `context` the text before): the F723
-    /// passes it on when keymux is there and answers with [`Message::OffloadAnswer`].
+    /// Ask keymux to read a solver miss too (`outline` in lyk's notation, `context` the text before, `lane` the
+    /// name lane open: the stroke before the run was `#` alone): the F723 passes it on when keymux is there and
+    /// answers with [`Message::OffloadAnswer`] (empty when keymux is not there or has no reading).
     SolverOffload {
         stroke_seq: u16,
+        lane: bool,
         outline: &'a [u8],
         context: &'a [u8],
     },
@@ -243,6 +249,7 @@ mod kind {
     pub const STROKE: u8 = 0x11;
     pub const RESET_CONTEXT: u8 = 0x12;
     pub const OPTIONS: u8 = 0x13;
+    pub const HOST: u8 = 0x14;
     pub const PART_BEGIN: u8 = 0x20;
     pub const PART_CHUNK: u8 = 0x21;
     pub const PART_COMMIT: u8 = 0x22;
@@ -375,6 +382,7 @@ impl Message<'_> {
             Self::Stroke { .. } => kind::STROKE,
             Self::ResetContext => kind::RESET_CONTEXT,
             Self::Options { .. } => kind::OPTIONS,
+            Self::Host { .. } => kind::HOST,
             Self::PartBegin { .. } => kind::PART_BEGIN,
             Self::PartChunk { .. } => kind::PART_CHUNK,
             Self::PartCommit { .. } => kind::PART_COMMIT,
@@ -399,6 +407,7 @@ impl Message<'_> {
         match *self {
             Self::Idle | Self::ResetContext => {}
             Self::Heartbeat { uptime_ms } => w.u32(uptime_ms)?,
+            Self::Host { caps } => w.u32(caps)?,
             Self::Ack { of_seq, code } => {
                 w.u16(of_seq)?;
                 w.u8(code)?;
@@ -491,10 +500,12 @@ impl Message<'_> {
             }
             Self::SolverOffload {
                 stroke_seq,
+                lane,
                 outline,
                 context,
             } => {
                 w.u16(stroke_seq)?;
+                w.u8(u8::from(lane))?;
                 w.short(outline)?;
                 w.put(context)?;
             }
@@ -553,6 +564,7 @@ pub fn decode(frame: &[u8; FRAME_LEN]) -> Result<(Header, Message<'_>), Error> {
             of_seq: r.u16()?,
             code: r.u8()?,
         },
+        kind::HOST => Message::Host { caps: r.u32()? },
         kind::HELLO => Message::Hello {
             caps: r.u32()?,
             fw: r.short()?,
@@ -628,6 +640,11 @@ pub fn decode(frame: &[u8; FRAME_LEN]) -> Result<(Header, Message<'_>), Error> {
         },
         kind::SOLVER_OFFLOAD => Message::SolverOffload {
             stroke_seq: r.u16()?,
+            lane: match r.u8()? {
+                0 => false,
+                1 => true,
+                _ => return Err(Error::Malformed),
+            },
             outline: r.short()?,
             context: r.rest(),
         },
