@@ -58,8 +58,9 @@ until it is checked; `espflash write-bin` meanwhile).
 
 - Updates: the host sends image / dictionary / lexicon chunks to the F723 (vendor HID 0x83, `steno-calib brain
   flash`, `dict push`, `lexicon push`), which gathers them into SPI frames; the brain writes the app slot it is not
-  running (A/B, `otadata`) or the data partition, checks the CRC and reboots into it. Steno pauses while a data
-  partition is rewritten. About 100 KB/s (one USB round trip per 56 bytes, one SPI frame per 224): the dictionary
+  running (A/B, `otadata`; the slot written is the slot selected, `brain-core/src/ota.rs`) or the data partition,
+  checks the CRC (in pieces, between SPI transfers) and reboots into it once its ack is out. Strokes keep being typed
+  during an update (raw keys while the dictionary is rewritten). About 100 KB/s (one USB round trip per 56 bytes, one SPI frame per 224): the dictionary
   in about 1.5 min, the lexicon in about 6 (estimate).
 - Solver offload: with keymux there and agreed (`In::Host`), a miss the solver read is held up to 30 ms for keymux's
   reading (`In::OffloadAnswer`); keymux's wins when it comes in time.

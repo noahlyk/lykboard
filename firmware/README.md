@@ -283,8 +283,8 @@ Flash / RAM (2026-12-05, `size -A` of the release ELF): without `brain` flash 10
 123.9 KB (text 100.9 + rodata 10.0 + data 12.5 + vectors 0.5), DTCM 52,360 bytes, SRAM `.dma` 1,024 + `.sram`
 12,688. `app/memory.x`: RAM is the 64 KB DTCM (data and bss, the hot state; the link fails past it): **13,964 bytes
 spare without `brain`, 13,176 with it**. SRAM (SRAM1 + SRAM2) holds `.dma` (DMA1 cannot reach the DTCM), `.sram`
-(the 12.7 KB of settings pages read at boot) and the stack from the top (at least 64 KB, asserted at link; 179 KB
-now).
+(the 12.7 KB of settings pages read at boot) and the stack from the top (at least 128 KB, asserted at link; the save path
+needs about 102 KB, headroom 179 KB now).
 
 Host side (`steno-calib`, vendor protocol 6, `docs/hid-profiles.md`):
 

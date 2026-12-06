@@ -390,10 +390,16 @@ heartbeat (0x62); then the agreed set is 0 and the brain is told so.
 **Updates** (0x83): begin, then chunks of up to 56 bytes in order (`offset` = bytes sent before), then commit. The
 board gathers four chunks into one SPI frame of 224 bytes: three of four are answered at once, the fourth when the
 brain has written the frame; begin when the brain accepted the size, commit when it has read the whole partition
-back for its CRC and made it live (an image: the next boot slot; the brain restarts). Status `Busy` (16): send the
-same report again; `WrongPhase` (2) with `[5..9]` = the offset the board expects; `BrainRefused` (17) with `[2]` the
-reason (3 CRC, 4 flash, 5 too big, 6 rejected). `steno-calib brain flash IMAGE`, `dict push DICT`, `lexicon push
-FILE`.
+back for its CRC (in pieces between SPI transfers, so the link stays up) and made it live (an image: the slot just
+written becomes the next boot slot; the brain restarts once the commit's ack is delivered). If that ack is lost, the
+brain coming back with the new version (new slot, the dictionary's version, the lexicon's blob id) is the answer: OK.
+Status `Busy` (16): send the same report again; `WrongPhase` (2) with `[5..9]` = the offset the board expects;
+`BrainRefused` (17) with `[2]` the reason (3 CRC, 4 flash, 5 too big, 6 rejected, 7 not supported: the lexicon, while
+the brain's caps lack `LEXICON_UPDATE`, link bit 5: its flash driver does not write above 16 MB yet, so `lexicon push`
+is refused before any data is sent). A step the brain refuses ends the update on both sides (the board tells the brain
+to drop its half); an abort is always passed on. While an update runs the brain still types strokes (an image
+update), without the solver (a lexicon update) or as raw keys (a dictionary update). `steno-calib brain flash IMAGE`,
+`dict push DICT`, `lexicon push FILE`.
 
 **Solver offload** (0x82): the brain asks for every miss its solver reads while keymux agreed to offload, holds that
 stroke (and those after it) and waits up to 30 ms (`brain-core` `OFFLOAD_WAIT_MS`); keymux's answer, when it comes
