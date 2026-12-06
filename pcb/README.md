@@ -1,6 +1,6 @@
 # PCB
 
-**4 copper layers, 1.2 mm, about 254.8 x 132.8 mm, routed, 0 DRC violations / 0 unconnected, ERC 0, all checks pass
+**4 copper layers, 1.2 mm, about 254.8 x 132.8 mm, routed (rev B: + the brain, 2b), 0 DRC violations / 0 unconnected, ERC 0, all checks pass
 (`make check`). Nothing is ordered or built.** Verified results, open items and owner decisions: `../docs/STATUS.md`
 (owns those numbers; this file points there). Superseded phases, the two design reviews, sensor alternatives and the
 flush-back study: `HISTORY.md`. The Rust router: `router/README.md`.
@@ -75,9 +75,12 @@ ESP32-S3R8 (U400) + W25Q512JV 64 MB QSPI flash (U401) + 40 MHz crystal (Y400) + 
 Pins, DMA, straps, boot: `brain-pins.md`. Placement: `tools/generate.py` (section "REV B"), anchors and the free
 rectangles in `tools/placement.json` `brain`. Heights: QFN 0.9, WSON 0.8, crystal 0.8, SOT-223 1.8 mm (case limit 2.5).
 
-- **Routed as a delta, rev A untouched**: `nice -n 10 pcb/tools/route_delta.sh ~/.cache/steno-delta` (generate →
-  `add_parts.py` → lock rev A copper → `qfn_fanout.py` → Rust router in locked stages → `join_gaps.py` → the
-  route_all clean-up). Copy `final.kicad_pcb` when `drc.log` says 0 / 0, then `relabel.py`, `make check`.
+- **Routed as a delta, rev A copper untouched** (locked): `nice -n 10 pcb/tools/route_delta.sh ~/.cache/steno-delta`
+  (about 4 min: generate → `add_parts.py` → lock rev A → `qfn_fanout.py` comb stubs → Rust router in locked stages,
+  the F723 → J400 legs first → `join_gaps.py` → the route_all clean-up with `via_off_pads.py`). It ends at DRC 0 / 0,
+  fab spec 0. Then three hand edits on the committed board (2026-12-05): one +3V3B junction squared (acid trap), three
+  GND via stubs turned to 45 degrees (`via_off_pads.py` now uses 45-degree steps), silk labels for TP17 / TP18 / J400
+  (`add_parts.py` now copies them). Copy `final.kicad_pcb`, `relabel.py`, `make check`.
 - **Why no buck**: DS11853 Rev 10 Table 17 note 6: VDD and VDDA from the same source (300 mV apart at most while
   ramping), so the F723 stays on U301 with its sensors; the brain alone (about 100 mA typ, 140 mA planning) on U402 is
   0.27 W planning, and no switching node or inductor sits 10 mm from a Hall sensor. VBUS budget: about 330 mA typ,

@@ -33,6 +33,8 @@ def spares(qty, value, fp):
         return qty                                        # no spare: $17 part
     if value.startswith("SN74"):
         return qty                                        # no spare on the muxes
+    if value.startswith(("ESP32", "W25Q")):
+        return qty                                        # no spare on the brain chips ($3 / $9; no backups)
     if value.startswith("SC47"):
         return qty + 4                                    # 80 sensors for 76 keys (cheap: 4 spares)
     if fp.startswith(("SOIC", "SOT", "LQFP", "USB", "Crystal")) or "USB4105" in value or "AP2114" in value:
