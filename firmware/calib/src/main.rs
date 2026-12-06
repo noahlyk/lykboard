@@ -8,6 +8,7 @@
 //! steno-calib bootloader   reboot the board into its DFU bootloader
 //! steno-calib profile ...  live sensitivity profiles (list, get, set, activate, save, defaults)
 //! steno-calib socd ...     SOCD pairs (get, set); see `profile` and `socd` in the usage text
+//! steno-calib brain ...    the brain (rev B): status, flash, recover; `dict push`, `lexicon push` (brain.rs)
 //! ```
 //!
 //! Key names come from the same generated key table as the firmware; `info` warns when the board was built from a
@@ -37,6 +38,7 @@
     clippy::unused_self
 )]
 
+mod brain;
 mod keymaps;
 mod profiles;
 
@@ -68,6 +70,7 @@ commands:
   profile ...  live sensitivity profiles, socd ...  SOCD pairs, wasd ...  analog WASD, bind ...  depth binds (below)
   keymap ...   keymaps, layer ...  layer priorities, modtap ...  mod-tap settings, mode ...  key modes,
   taps         tap statistics, heartbeat  host heartbeat and switch state (below)
+  brain ...    the brain (rev B): status, flash, recover; dict push, lexicon push (below)
   stream       print the live depth stream (analog data for a host program)
                [--every N] [--seconds S] [--csv] [--deadband N --heartbeat MS: activity filter]
 
@@ -91,6 +94,7 @@ enum Command {
         cmd: keymaps::Cmd,
         json: bool,
     },
+    Brain(brain::Cmd),
     Stream {
         every: u16,
         millis: u32,
@@ -115,6 +119,9 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             cmd: keymaps::parse(group, &args[1..])?,
             json: args.iter().any(|a| a == "--json"),
         });
+    }
+    if let Some(group @ ("brain" | "dict" | "lexicon")) = args.first().map(String::as_str) {
+        return brain::parse(group, &args[1..]).map(Command::Brain);
     }
     if args.first().map(String::as_str) == Some("stream") {
         let (mut every, mut seconds, mut csv) = (1u16, 5.0f32, false);
@@ -195,6 +202,16 @@ impl keymaps::KeyLink for Board {
     }
 }
 
+impl brain::Wire for Board {
+    fn exchange(
+        &self,
+        body: &[u8; REPORT_LEN],
+        timeout: Duration,
+    ) -> Result<[u8; REPORT_LEN], String> {
+        self.exchange_within(body, timeout)
+    }
+}
+
 impl Board {
     fn open() -> Result<Self, String> {
         let api = HidApi::new().map_err(|e| format!("hidapi: {e}"))?;
@@ -230,10 +247,18 @@ impl Board {
     /// Writes one report and returns the first report that answers it (same command byte). Events the board sends
     /// on its own (protocol 5, 0x70-0x7F) and stale answers are skipped.
     fn exchange(&self, body: &[u8; REPORT_LEN]) -> Result<[u8; REPORT_LEN], String> {
+        self.exchange_within(body, Duration::from_secs(5))
+    }
+
+    fn exchange_within(
+        &self,
+        body: &[u8; REPORT_LEN],
+        timeout: Duration,
+    ) -> Result<[u8; REPORT_LEN], String> {
         let mut out = [0u8; REPORT_LEN + 1]; // byte 0: report ID 0 (the interface has none)
         out[1..].copy_from_slice(body);
         self.dev.write(&out).map_err(|e| format!("write: {e}"))?;
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + timeout;
         let mut buf = [0u8; REPORT_LEN];
         while Instant::now() < deadline {
             let n = self
@@ -244,7 +269,10 @@ impl Board {
                 return Ok(buf);
             }
         }
-        Err("no answer from the board within 5 s".into())
+        Err(format!(
+            "no answer from the board within {} s",
+            timeout.as_secs()
+        ))
     }
 
     fn expect_ok(&self, req: Request) -> Result<u16, String> {
@@ -492,7 +520,12 @@ fn calibrate(b: &Board) -> Result<(), String> {
 
 fn run(cmd_: Command) -> Result<(), String> {
     if cmd_ == Command::Help {
-        println!("{USAGE}\n\n{}\n\n{}", profiles::USAGE, keymaps::USAGE);
+        println!(
+            "{USAGE}\n\n{}\n\n{}\n\n{}",
+            profiles::USAGE,
+            keymaps::USAGE,
+            brain::USAGE
+        );
         return Ok(());
     }
     let b = Board::open()?;
@@ -558,7 +591,100 @@ fn run(cmd_: Command) -> Result<(), String> {
             }
             stream(&b, every, millis as f32 / 1000.0, csv)?;
         }
+        Command::Brain(cmd) => run_brain(&b, cmd)?,
         Command::Help => unreachable!(),
+    }
+    Ok(())
+}
+
+fn read_file(path: &str) -> Result<Vec<u8>, String> {
+    std::fs::read(path).map_err(|e| format!("{path}: {e}"))
+}
+
+/// A progress line on stderr, about every 2 %.
+fn progress(what: &str, total: usize) -> impl FnMut(usize) {
+    let what = what.to_string();
+    let start = Instant::now();
+    let mut shown = 0usize;
+    move |done| {
+        if done * 50 / total.max(1) > shown * 50 / total.max(1) || done >= total {
+            shown = done;
+            let secs = start.elapsed().as_secs_f64().max(0.001);
+            eprint!(
+                "\r{what}: {:5.1} %  {:.0} KB/s ",
+                100.0 * done.min(total) as f64 / total.max(1) as f64,
+                done as f64 / secs / 1000.0
+            );
+            if done >= total {
+                eprintln!();
+            }
+        }
+    }
+}
+
+fn run_brain(b: &Board, cmd: brain::Cmd) -> Result<(), String> {
+    use steno_protocol::link::Part;
+    match cmd {
+        brain::Cmd::Status => print!("{}", brain::status_text(b)?),
+        brain::Cmd::Flash { image } => {
+            let data = read_file(&image)?;
+            brain::check_app(&data)?;
+            brain::push(b, Part::Image, &data, 0, &mut progress("image", data.len()))?;
+            println!("Image written and checked; the brain restarts into it.");
+        }
+        brain::Cmd::DictPush { file, version } => {
+            let data = read_file(&file)?;
+            let own = brain::check_dict(&data)?;
+            let version = version.unwrap_or(own);
+            brain::push(
+                b,
+                Part::Dict,
+                &data,
+                version,
+                &mut progress("dictionary", data.len()),
+            )?;
+            println!(
+                "Dictionary version {version} written and checked; the brain restarts to open it."
+            );
+        }
+        brain::Cmd::LexiconPush { file } => {
+            let (flat, version) = brain::lexicon_image(&read_file(&file)?)?;
+            brain::push(
+                b,
+                Part::Lexicon,
+                &flat,
+                version,
+                &mut progress("lexicon", flat.len()),
+            )?;
+            println!(
+                "Lexicon ({:.1} MB) written and checked; the brain restarts to open it.",
+                flat.len() as f64 / 1e6
+            );
+        }
+        brain::Cmd::Recover {
+            image,
+            offset,
+            baud,
+            keep_otadata,
+            flash_mb,
+        } => {
+            let data = read_file(&image)?;
+            let mut bar = progress("ROM loader", data.len());
+            brain::recover(
+                b,
+                &data,
+                offset,
+                baud,
+                keep_otadata,
+                flash_mb,
+                &mut |what, n| {
+                    if what == "image" {
+                        bar(n);
+                    }
+                },
+            )?;
+            println!("Recovery image written at {offset:#x}; the brain restarts.");
+        }
     }
     Ok(())
 }

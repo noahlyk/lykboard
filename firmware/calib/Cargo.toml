@@ -1,6 +1,6 @@
 [package]
 name = "steno-calib"
-description = "Host tool for the steno-board: per-key calibration and sensor status over the vendor HID interface"
+description = "Host tool for the steno-board: per-key calibration, sensor status, profiles and keymaps, and the brain (status, updates, ROM-loader recovery) over the vendor HID interface"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,4 +12,11 @@ path = "src/main.rs"
 
 [dependencies]
 steno-common = { workspace = true }
+steno-protocol = { workspace = true }
+steno-engine = { path = "../steno-engine" }
+steno-solver = { path = "../steno-solver", features = ["std"] }
 hidapi = "2.6.7"
+
+[dev-dependencies]
+steno-hands = { workspace = true }
+steno-brain-core = { path = "../brain-core" }

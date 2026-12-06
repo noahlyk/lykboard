@@ -1,0 +1,1007 @@
+//! `steno-calib brain ...`, `dict push`, `lexicon push`: the brain (rev B) through the board, over the tag-team
+//! reports of vendor protocol 6 (`steno_protocol::tagteam`, `firmware/docs/hid-profiles.md`).
+//!
+//! - `brain status`: the brain's state, versions, link counters, what keymux agreed to.
+//! - `brain flash IMAGE`: an ESP32-S3 app image (`espflash save-image`, starts with 0xE9) into the brain's other
+//!   app slot; the brain checks the CRC, makes it the next boot slot and restarts.
+//! - `dict push DICT`: a packed dictionary (`steno-dict-pack`) into the `dict` partition.
+//! - `lexicon push FILE`: the solver lexicon into the `lexicon` partition: a flat image (`steno-lexicon-pack`) or
+//!   lyk's `05-lyk-solver.bin`, flattened here first.
+//! - `brain recover IMAGE`: the brain's ROM loader through the board's UART (the brain cannot be bricked): IMAGE is a
+//!   merged flash image (bootloader, partition table, app: `espflash save-image --merge`) written at `--offset`
+//!   (default 0); `otadata` is erased so the brain boots the first app slot (`--keep-otadata` keeps it).
+//!
+//! Every image is checked here before it is sent (the dictionary and the lexicon open with their CRC).
+
+use std::time::{Duration, Instant};
+use steno_protocol::esp_rom::{self, Response, Slip};
+use steno_protocol::link::{BrainState, Part, ack};
+use steno_protocol::tagteam::{
+    self, BrainStatus, BrainUpdate, REPORT_LEN, RomLoader, RomOp, RomReply, UPDATE_DATA, UpdateOp,
+    UpdateReply, cmd, status,
+};
+
+pub const USAGE: &str = "\
+brain (rev B, through the board; vendor protocol 6):
+  brain status                 the brain: up, state, slot, versions, link errors, what keymux agreed to
+  brain flash IMAGE            app image (espflash save-image) into the other A/B slot; the brain restarts into it
+  brain recover IMAGE [--offset 0x0] [--baud 921600] [--keep-otadata] [--flash-mb 64]
+                               through the brain's ROM loader: a merged image (bootloader + table + app) at OFFSET
+  dict push DICT [--version N] packed dictionary (steno-dict-pack) into the dict partition
+  lexicon push FILE            solver lexicon: a flat image (steno-lexicon-pack) or lyk's 05-lyk-solver.bin";
+
+/// The ESP32-S3 ROM loader's own rate, before a change.
+pub const ROM_BAUD: u32 = 115_200;
+/// Where `otadata` is (`brain/partitions-64mb.csv`) and how long.
+pub const OTADATA: (u32, u32) = (0xF000, 0x2000);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cmd {
+    Status,
+    Flash {
+        image: String,
+    },
+    Recover {
+        image: String,
+        offset: u32,
+        baud: u32,
+        keep_otadata: bool,
+        flash_mb: u32,
+    },
+    DictPush {
+        file: String,
+        version: Option<u32>,
+    },
+    LexiconPush {
+        file: String,
+    },
+}
+
+fn number(s: &str) -> Result<u32, String> {
+    let s = s.trim();
+    let v = s
+        .strip_prefix("0x")
+        .or_else(|| s.strip_prefix("0X"))
+        .map_or_else(
+            || s.replace('_', "").parse(),
+            |hex| u32::from_str_radix(&hex.replace('_', ""), 16),
+        );
+    v.map_err(|_| format!("not a number: {s}"))
+}
+
+pub fn parse(group: &str, args: &[String]) -> Result<Cmd, String> {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let flag = |name: &str| -> Result<Option<u32>, String> {
+        words
+            .iter()
+            .position(|w| *w == name)
+            .map(|i| {
+                words
+                    .get(i + 1)
+                    .ok_or_else(|| format!("{name} needs a value"))
+                    .and_then(|v| number(v))
+            })
+            .transpose()
+    };
+    // The positional argument: the first word that is not a flag or a flag's value
+    let mut positional = None;
+    let mut i = 1;
+    while i < words.len() {
+        if matches!(words[i], "--offset" | "--baud" | "--version" | "--flash-mb") {
+            i += 2;
+            continue;
+        }
+        if !words[i].starts_with("--") && positional.is_none() {
+            positional = Some(words[i].to_string());
+        }
+        i += 1;
+    }
+    let need = |p: Option<String>| p.ok_or_else(|| "a file is needed".to_string());
+    match (group, words.first().copied()) {
+        ("brain", Some("status")) => Ok(Cmd::Status),
+        ("brain", Some("flash")) => Ok(Cmd::Flash {
+            image: need(positional)?,
+        }),
+        ("brain", Some("recover")) => Ok(Cmd::Recover {
+            image: need(positional)?,
+            offset: flag("--offset")?.unwrap_or(0),
+            baud: flag("--baud")?.unwrap_or(921_600),
+            keep_otadata: words.contains(&"--keep-otadata"),
+            flash_mb: flag("--flash-mb")?.unwrap_or(64),
+        }),
+        ("dict", Some("push")) => Ok(Cmd::DictPush {
+            file: need(positional)?,
+            version: flag("--version")?,
+        }),
+        ("lexicon", Some("push")) => Ok(Cmd::LexiconPush {
+            file: need(positional)?,
+        }),
+        _ => Err(format!(
+            "unknown command: {group} {}\n\n{USAGE}",
+            words.join(" ")
+        )),
+    }
+}
+
+/// The vendor interface, as this module needs it.
+pub trait Wire {
+    /// Write `body`, return the first report with the same command byte, waiting up to `timeout`.
+    fn exchange(
+        &self,
+        body: &[u8; REPORT_LEN],
+        timeout: Duration,
+    ) -> Result<[u8; REPORT_LEN], String>;
+}
+
+const fn status_name(st: u8) -> &'static str {
+    match st {
+        status::OK => "ok",
+        status::UNKNOWN_COMMAND => "unknown command (firmware older than protocol 6?)",
+        status::WRONG_PHASE => "out of order",
+        status::BAD_ARGUMENT => "bad argument",
+        status::NO_BRAIN => "no brain (not fitted, or not answering)",
+        status::BUSY => "busy",
+        status::BRAIN => "the brain refused",
+        status::TIMEOUT => "the brain did not answer in time",
+        _ => "unknown status",
+    }
+}
+
+const fn ack_name(code: u8) -> &'static str {
+    match code {
+        ack::OK => "ok",
+        ack::BAD_MESSAGE => "bad message",
+        ack::OUT_OF_ORDER => "out of order",
+        ack::BAD_CRC => "CRC mismatch",
+        ack::FLASH_ERROR => "flash erase or write failed",
+        ack::TOO_BIG => "does not fit the partition",
+        ack::REJECTED => "rejected after the write (not a valid image)",
+        _ => "unknown",
+    }
+}
+
+pub fn status_text(w: &dyn Wire) -> Result<String, String> {
+    let mut r = [0u8; REPORT_LEN];
+    r[0] = cmd::BRAIN_STATUS;
+    let a = w.exchange(&r, Duration::from_secs(5))?;
+    if a[1] != status::OK {
+        return Err(format!("board: {}", status_name(a[1])));
+    }
+    let s = BrainStatus::decode(&a).map_err(|e| format!("bad answer: {e:?}"))?;
+    let f = |bit: u8| s.flags & bit != 0;
+    let mut out = String::new();
+    use std::fmt::Write as _;
+    if f(tagteam::status_flags::FITTED) {
+        let state = BrainState::from_u8(s.state).map_or_else(|| "?".into(), |st| format!("{st:?}"));
+        let _ = writeln!(
+            out,
+            "brain: {}{}{}",
+            if f(tagteam::status_flags::UP) {
+                "up"
+            } else {
+                "not answering"
+            },
+            if f(tagteam::status_flags::ROM) {
+                ", in its ROM loader"
+            } else {
+                ""
+            },
+            if f(tagteam::status_flags::UPDATING) {
+                ", update in progress"
+            } else {
+                ""
+            }
+        );
+        let _ = writeln!(
+            out,
+            "state {state} (detail {}), app slot {}, firmware {}",
+            s.detail,
+            s.slot,
+            String::from_utf8_lossy(s.fw)
+        );
+        let _ = writeln!(
+            out,
+            "dictionary version {}, solver blob {:016x}, brain caps {:#x}",
+            s.dict_version, s.blob_id, s.caps
+        );
+        let _ = writeln!(
+            out,
+            "link errors {}, strokes dropped {}",
+            s.errors, s.dropped
+        );
+    } else {
+        out.push_str("brain: not fitted (firmware built without `brain`)\n");
+    }
+    let _ = writeln!(out, "agreed with keymux: {:#x}", s.agreed);
+    Ok(out)
+}
+
+/// Send `bytes` into partition `part` of the brain: begin, 56-byte chunks, commit. `progress` gets bytes sent.
+pub fn push(
+    w: &dyn Wire,
+    part: Part,
+    bytes: &[u8],
+    version: u32,
+    progress: &mut dyn FnMut(usize),
+) -> Result<(), String> {
+    let size = u32::try_from(bytes.len()).map_err(|_| "image too big".to_string())?;
+    let crc = steno_protocol::crc::crc32(bytes);
+    let mut head = [0u8; 8];
+    head[..4].copy_from_slice(&crc.to_le_bytes());
+    head[4..].copy_from_slice(&version.to_le_bytes());
+    let step = |op: UpdateOp,
+                offset: u32,
+                data: &[u8],
+                timeout: Duration|
+     -> Result<UpdateReply, String> {
+        let report = BrainUpdate {
+            target: part,
+            op,
+            offset,
+            data,
+        }
+        .encode()
+        .map_err(|e| format!("{e:?}"))?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let a = w.exchange(&report, timeout)?;
+            let r = UpdateReply::decode(&a).map_err(|e| format!("bad answer: {e:?}"))?;
+            match r.status {
+                status::OK => return Ok(r),
+                status::BUSY if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                status::BRAIN => {
+                    return Err(format!(
+                        "{op:?} at {offset}: the brain refused: {}",
+                        ack_name(r.code)
+                    ));
+                }
+                st => {
+                    return Err(format!(
+                        "{op:?} at {offset}: {} (the board took {} bytes)",
+                        status_name(st),
+                        r.taken
+                    ));
+                }
+            }
+        }
+    };
+    let abort = || {
+        let _ = step(UpdateOp::Abort, 0, &[], Duration::from_secs(2));
+    };
+    step(UpdateOp::Begin, size, &head, Duration::from_secs(10))?;
+    let mut at = 0usize;
+    for chunk in bytes.chunks(UPDATE_DATA) {
+        if let Err(e) = step(UpdateOp::Chunk, at as u32, chunk, Duration::from_secs(10)) {
+            abort();
+            return Err(e);
+        }
+        at += chunk.len();
+        progress(at);
+    }
+    // The brain reads the whole partition back for its CRC before it answers
+    if let Err(e) = step(UpdateOp::Commit, size, &[], Duration::from_secs(120)) {
+        abort();
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Checks an app image before it goes to the brain: the ESP image magic.
+pub fn check_app(image: &[u8]) -> Result<(), String> {
+    if image.first() != Some(&0xE9) {
+        return Err("not an ESP32 app image (first byte is not 0xE9): make one with `espflash save-image --chip \
+                    esp32s3` from the brain's ELF (firmware/brain/README.md)"
+            .into());
+    }
+    if image.len() > 0x30_0000 {
+        return Err(format!(
+            "{} bytes: an app slot holds 3 MB (brain/partitions-64mb.csv)",
+            image.len()
+        ));
+    }
+    Ok(())
+}
+
+/// A dictionary image: opens with its CRC; its version.
+pub fn check_dict(image: &[u8]) -> Result<u32, String> {
+    let d = steno_engine::dict::PackedDict::open(image, true).map_err(|e| {
+        format!("not a packed dictionary ({e:?}): make one with steno-dict-pack (from `lyk build --raw` output)")
+    })?;
+    Ok(d.version())
+}
+
+/// A lexicon: a flat image that opens and checks, or lyk's blob flattened. The image and its version word (the
+/// low half of its blob id).
+pub fn lexicon_image(file: &[u8]) -> Result<(Vec<u8>, u32), String> {
+    let flat = if file.starts_with(b"LYKS") {
+        steno_solver::flatten(file)
+            .ok_or_else(|| "lyk's blob does not flatten (another LYKS version?)".to_string())?
+    } else {
+        file.to_vec()
+    };
+    let aligned = steno_solver::Aligned::from_bytes(&flat);
+    steno_solver::Model::open(aligned.bytes(), true).map_err(|e| {
+        format!("not a solver lexicon ({e:?}): give lyk's 05-lyk-solver.bin or steno-lexicon-pack's output")
+    })?;
+    let id = steno_solver::Model::blob_id(&flat).unwrap_or(0);
+    Ok((flat, id as u32))
+}
+
+/// A ROM loader session through the board.
+struct Rom<'a> {
+    w: &'a dyn Wire,
+    slip: Slip<4096>,
+    /// Responses read but not yet asked for
+    responses: std::collections::VecDeque<Response>,
+}
+
+impl Rom<'_> {
+    fn call(&self, op: RomOp, baud: u32, data: &[u8]) -> Result<Vec<u8>, String> {
+        let report = RomLoader { op, baud, data }
+            .encode()
+            .map_err(|e| format!("{e:?}"))?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let a = self.w.exchange(&report, Duration::from_secs(5))?;
+            let r = RomReply::decode(&a).map_err(|e| format!("bad answer: {e:?}"))?;
+            match r.status {
+                status::OK => return Ok(r.data.to_vec()),
+                status::BUSY if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                st => return Err(format!("ROM loader {op:?}: {}", status_name(st))),
+            }
+        }
+    }
+
+    /// Send a packet's bytes, in reports.
+    fn send(&self, bytes: &[u8]) -> Result<(), String> {
+        for piece in bytes.chunks(tagteam::ROM_DATA) {
+            self.call(RomOp::Data, 0, piece)?;
+        }
+        Ok(())
+    }
+
+    /// Read until a response to `op` comes (others are dropped), or `timeout`.
+    fn response(&mut self, op: u8, timeout: Duration) -> Result<Response, String> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            while let Some(r) = self.responses.pop_front() {
+                if r.op == op {
+                    return Ok(r);
+                }
+            }
+            let data = self.call(RomOp::Read, 0, &[])?;
+            for b in data.iter().copied() {
+                if let Some(frame) = self.slip.feed(b)
+                    && let Some(r) = Response::parse(frame)
+                {
+                    self.responses.push_back(r);
+                }
+            }
+            if self.responses.is_empty() {
+                if Instant::now() >= deadline {
+                    return Err(format!(
+                        "no answer from the ROM loader to command {op:#04x}"
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+    }
+
+    fn command(
+        &mut self,
+        op: u8,
+        build: impl FnOnce(&mut dyn FnMut(u8)),
+        timeout: Duration,
+    ) -> Result<(), String> {
+        let mut bytes = Vec::new();
+        build(&mut |b| bytes.push(b));
+        self.send(&bytes)?;
+        let r = self.response(op, timeout)?;
+        if r.ok() {
+            Ok(())
+        } else {
+            Err(format!(
+                "ROM loader refused command {op:#04x} (error {:#04x})",
+                r.error
+            ))
+        }
+    }
+
+    fn write(
+        &mut self,
+        offset: u32,
+        data: &[u8],
+        progress: &mut dyn FnMut(usize),
+    ) -> Result<(), String> {
+        let size = u32::try_from(data.len()).map_err(|_| "too big".to_string())?;
+        // Erasing takes about 50 ms a 4 KB sector at worst before the answer
+        let erase =
+            Duration::from_secs(5) + Duration::from_millis(60) * size.div_ceil(esp_rom::SECTOR);
+        self.command(
+            esp_rom::op::FLASH_BEGIN,
+            |out| esp_rom::flash_begin(size, offset, &mut |b| out(b)),
+            erase,
+        )?;
+        for (seq, block) in data.chunks(esp_rom::FLASH_BLOCK).enumerate() {
+            self.command(
+                esp_rom::op::FLASH_DATA,
+                |out| esp_rom::flash_data(seq as u32, block, &mut |b| out(b)),
+                Duration::from_secs(5),
+            )?;
+            progress((seq + 1) * esp_rom::FLASH_BLOCK);
+        }
+        Ok(())
+    }
+}
+
+/// Recovery through the ROM loader: enter, sync, (faster baud), attach the flash, write the image at `offset`,
+/// erase `otadata` unless kept, leave (the brain restarts).
+pub fn recover(
+    w: &dyn Wire,
+    image: &[u8],
+    offset: u32,
+    baud: u32,
+    keep_otadata: bool,
+    flash_mb: u32,
+    progress: &mut dyn FnMut(&str, usize),
+) -> Result<(), String> {
+    if u64::from(offset) + image.len() as u64 > 16 << 20 {
+        return Err("the ROM loader writes the first 16 MB only (3-byte addresses): bootloader, partition table and \
+                    the first app slot are all there"
+            .into());
+    }
+    let mut rom = Rom {
+        w,
+        slip: Slip::new(),
+        responses: std::collections::VecDeque::new(),
+    };
+    rom.call(RomOp::Enter, ROM_BAUD, &[])?;
+    let result = (|| -> Result<(), String> {
+        // The ROM prints its banner first; sync until it answers
+        let mut synced = false;
+        for _ in 0..20 {
+            let mut bytes = Vec::new();
+            esp_rom::sync(&mut |b| bytes.push(b));
+            rom.send(&bytes)?;
+            if rom
+                .response(esp_rom::op::SYNC, Duration::from_millis(150))
+                .is_ok_and(|r| r.ok())
+            {
+                synced = true;
+                break;
+            }
+        }
+        if !synced {
+            return Err("the ROM loader does not answer (EN / GPIO0 / UART wiring?)".into());
+        }
+        // It answers a sync several times: let the rest come and drop them
+        std::thread::sleep(Duration::from_millis(50));
+        let _ = rom.call(RomOp::Read, 0, &[]);
+        rom.responses.clear();
+        if baud != ROM_BAUD {
+            rom.command(
+                esp_rom::op::CHANGE_BAUDRATE,
+                |out| esp_rom::change_baud(baud, &mut |b| out(b)),
+                Duration::from_secs(2),
+            )?;
+            rom.call(RomOp::Baud, baud, &[])?;
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        rom.command(
+            esp_rom::op::SPI_ATTACH,
+            |out| esp_rom::spi_attach(&mut |b| out(b)),
+            Duration::from_secs(2),
+        )?;
+        rom.command(
+            esp_rom::op::SPI_SET_PARAMS,
+            |out| esp_rom::spi_set_params(flash_mb << 20, &mut |b| out(b)),
+            Duration::from_secs(2),
+        )?;
+        rom.write(offset, image, &mut |n| progress("image", n))?;
+        if !keep_otadata {
+            let blank = vec![0xFFu8; OTADATA.1 as usize];
+            rom.write(OTADATA.0, &blank, &mut |n| progress("otadata", n))?;
+        }
+        rom.command(
+            esp_rom::op::FLASH_END,
+            |out| esp_rom::flash_end(false, &mut |b| out(b)),
+            Duration::from_secs(2),
+        )?;
+        Ok(())
+    })();
+    // Always let the brain go back to a normal boot
+    let exit = rom.call(RomOp::Exit, 0, &[]);
+    result?;
+    exit.map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    //! The whole path on the host: this module's commands -> the board's tag-team handler (`steno_hands`) ->
+    //! the SPI link with corrupted frames -> the brain's link and updater (`steno_brain_core`) -> a flash in RAM;
+    //! and the ROM loader through the board's UART buffers into a simulated ESP32-S3 ROM loader.
+    use super::*;
+    use std::cell::RefCell;
+    use steno_brain_core::link::{BrainLink, In, Out};
+    use steno_brain_core::update::{Flash, Updater};
+    use steno_hands::link::HandsLink;
+    use steno_hands::tagteam::{RomCmd, TagTeam};
+    use steno_protocol::link::FRAME_LEN;
+
+    struct Mem {
+        parts: [Vec<u8>; 3],
+        live: [Option<u32>; 3],
+    }
+
+    impl Flash for Mem {
+        const SECTOR: u32 = 4096;
+        fn capacity(&self, part: Part) -> u32 {
+            self.parts[part as usize].len() as u32
+        }
+        fn erase(&mut self, part: Part, offset: u32) -> Result<(), ()> {
+            let p = &mut self.parts[part as usize];
+            let end = (offset as usize + 4096).min(p.len());
+            p[offset as usize..end].fill(0xFF);
+            Ok(())
+        }
+        fn write(&mut self, part: Part, offset: u32, data: &[u8]) -> Result<(), ()> {
+            self.parts[part as usize][offset as usize..offset as usize + data.len()]
+                .copy_from_slice(data);
+            Ok(())
+        }
+        fn read(&self, part: Part, offset: u32, out: &mut [u8]) -> Result<(), ()> {
+            out.copy_from_slice(
+                &self.parts[part as usize][offset as usize..offset as usize + out.len()],
+            );
+            Ok(())
+        }
+        fn activate(&mut self, part: Part, version: u32) -> Result<(), ()> {
+            self.live[part as usize] = Some(version);
+            Ok(())
+        }
+    }
+
+    /// A simulated ESP32-S3 ROM loader on the board's UART.
+    struct FakeRom {
+        slip: Slip<8192>,
+        baud: u32,
+        flash: Vec<u8>,
+        attached: bool,
+        writing: Option<(u32, u32, u32)>,
+        out: Vec<u8>,
+        ended: bool,
+    }
+
+    impl FakeRom {
+        fn feed(&mut self, bytes: &[u8]) {
+            for &b in bytes {
+                let Some(frame) = self.slip.feed(b) else {
+                    continue;
+                };
+                let frame = frame.to_vec();
+                let Some((op, sum, data)) = esp_rom::parse_command(&frame) else {
+                    continue;
+                };
+                let word =
+                    |i: usize| u32::from_le_bytes(data[4 * i..4 * i + 4].try_into().unwrap());
+                let mut ok = true;
+                let mut after_baud = None;
+                match op {
+                    esp_rom::op::SYNC => {
+                        // The ROM answers a sync eight times
+                        for _ in 0..7 {
+                            esp_rom::response(op, 0, 0, 0, &mut |b| self.out.push(b));
+                        }
+                    }
+                    esp_rom::op::CHANGE_BAUDRATE => after_baud = Some(word(0)),
+                    esp_rom::op::SPI_ATTACH => self.attached = true,
+                    esp_rom::op::SPI_SET_PARAMS => ok = word(1) == 64 << 20,
+                    esp_rom::op::FLASH_BEGIN => {
+                        ok = self.attached && data.len() == 20;
+                        let (size, offset) = (word(0), word(3));
+                        let end = (offset + size).div_ceil(esp_rom::SECTOR) * esp_rom::SECTOR;
+                        self.flash[offset as usize..end as usize].fill(0xFF);
+                        self.writing = Some((offset, 0, word(1)));
+                    }
+                    esp_rom::op::FLASH_DATA => {
+                        let payload = &data[16..];
+                        match self.writing.as_mut() {
+                            Some((offset, seq, _))
+                                if *seq == word(1) && sum == esp_rom::checksum(payload) =>
+                            {
+                                let at = (*offset + *seq * esp_rom::FLASH_BLOCK as u32) as usize;
+                                self.flash[at..at + payload.len()].copy_from_slice(payload);
+                                *seq += 1;
+                            }
+                            _ => ok = false,
+                        }
+                    }
+                    esp_rom::op::FLASH_END => self.ended = true,
+                    _ => ok = false,
+                }
+                esp_rom::response(op, 0, u8::from(!ok), u8::from(!ok) * 5, &mut |b| {
+                    self.out.push(b);
+                });
+                if let Some(baud) = after_baud {
+                    self.baud = baud;
+                }
+            }
+        }
+    }
+
+    /// The board (tag-team handler and link state) and the brain, both on the host.
+    struct Sim {
+        tt: RefCell<TagTeam>,
+        hands: RefCell<HandsLink>,
+        brain: RefCell<BrainLink>,
+        updater: RefCell<Updater>,
+        flash: RefCell<Mem>,
+        rom: RefCell<FakeRom>,
+        /// The board's UART rate (bytes arrive garbled if it is not the ROM's)
+        uart_baud: RefCell<u32>,
+        in_rom: RefCell<bool>,
+        now: RefCell<u32>,
+        rng: RefCell<u64>,
+        corrupt_every: u64,
+        frames: RefCell<u32>,
+    }
+
+    impl Sim {
+        fn new(fitted: bool, corrupt_every: u64) -> Self {
+            Self {
+                tt: RefCell::new(TagTeam::new(fitted)),
+                hands: RefCell::new(HandsLink::new(b"test", 0)),
+                brain: RefCell::new(BrainLink::new()),
+                updater: RefCell::new(Updater::new()),
+                flash: RefCell::new(Mem {
+                    parts: [vec![0; 0x30_0000], vec![0; 1 << 20], vec![0; 1 << 20]],
+                    live: [None; 3],
+                }),
+                rom: RefCell::new(FakeRom {
+                    slip: Slip::new(),
+                    baud: ROM_BAUD,
+                    flash: vec![0; 1 << 20],
+                    attached: false,
+                    writing: None,
+                    out: Vec::new(),
+                    ended: false,
+                }),
+                uart_baud: RefCell::new(0),
+                in_rom: RefCell::new(false),
+                now: RefCell::new(0),
+                rng: RefCell::new(0x1234_5678 ^ corrupt_every),
+                corrupt_every,
+                frames: RefCell::new(0),
+            }
+        }
+
+        fn coin(&self) -> bool {
+            let mut r = self.rng.borrow_mut();
+            *r ^= *r << 13;
+            *r ^= *r >> 7;
+            *r ^= *r << 17;
+            self.corrupt_every > 0 && r.is_multiple_of(self.corrupt_every)
+        }
+
+        /// One millisecond of the board's link task and the brain's loop.
+        fn step(&self) {
+            let now = {
+                let mut n = self.now.borrow_mut();
+                *n += 1;
+                *n
+            };
+            let mut tt = self.tt.borrow_mut();
+            let mut hands = self.hands.borrow_mut();
+            while let Some(c) = tt.take_rom_cmd() {
+                match c {
+                    RomCmd::Enter { baud } => {
+                        *self.in_rom.borrow_mut() = true;
+                        *self.uart_baud.borrow_mut() = baud;
+                        let mut rom = self.rom.borrow_mut();
+                        rom.baud = ROM_BAUD;
+                        rom.out.extend_from_slice(b"ESP-ROM:esp32s3-20210327\r\n");
+                    }
+                    RomCmd::Baud { baud } => *self.uart_baud.borrow_mut() = baud,
+                    RomCmd::Exit => *self.in_rom.borrow_mut() = false,
+                }
+            }
+            if *self.in_rom.borrow() {
+                let mut buf = [0u8; 256];
+                let n = tt.rom_tx.pop(&mut buf);
+                let mut rom = self.rom.borrow_mut();
+                let same = *self.uart_baud.borrow() == rom.baud;
+                let bytes: Vec<u8> = buf[..n]
+                    .iter()
+                    .map(|&b| if same { b } else { b ^ 0x5A })
+                    .collect();
+                rom.feed(&bytes);
+                let out: Vec<u8> = std::mem::take(&mut rom.out);
+                let pushed = tt.rom_rx_push(&out);
+                assert_eq!(pushed, out.len(), "the board's ROM buffer overflowed");
+                return;
+            }
+            let (mut btx, mut htx) = ([0u8; FRAME_LEN], [0u8; FRAME_LEN]);
+            self.brain.borrow_mut().next_frame(now, &mut btx);
+            hands.next_frame(now, &mut htx);
+            *self.frames.borrow_mut() += 1;
+            if self.coin() {
+                btx[40] ^= 0x10;
+            }
+            if self.coin() {
+                htx[30] ^= 0x10;
+            }
+            let mut brain = self.brain.borrow_mut();
+            let mut flash = self.flash.borrow_mut();
+            let mut up = self.updater.borrow_mut();
+            match brain.on_frame(now, &htx) {
+                In::Hello { .. } => brain.send(Out::HelloReply {
+                    caps: steno_brain_core::caps(true, true),
+                    slot: 0,
+                    blob_id: 7,
+                    dict_version: 3,
+                    fw: "brain-sim".into(),
+                }),
+                In::PartBegin {
+                    seq,
+                    part,
+                    size,
+                    crc,
+                    version,
+                } => {
+                    let code = up.begin(&*flash, part, size, crc, version);
+                    brain.send(Out::Ack { of_seq: seq, code });
+                }
+                In::PartChunk {
+                    seq,
+                    part,
+                    offset,
+                    data,
+                } => {
+                    let code = up.chunk(&mut *flash, part, offset, data);
+                    brain.send(Out::Ack { of_seq: seq, code });
+                }
+                In::PartCommit { seq, part } => {
+                    let code = up.commit(&mut *flash, part);
+                    brain.send(Out::Ack { of_seq: seq, code });
+                }
+                In::PartAbort { seq, part } => {
+                    let code = up.abort(part);
+                    brain.send(Out::Ack { of_seq: seq, code });
+                }
+                _ => {}
+            }
+            let ev = hands.on_frame(now, &btx);
+            tt.on_event(&mut hands, &ev, now);
+            tt.poll(&mut hands, now);
+        }
+
+        fn run_until_up(&self) {
+            for _ in 0..2000 {
+                self.step();
+                if self.hands.borrow().alive(*self.now.borrow()) {
+                    return;
+                }
+            }
+            panic!("the brain never came up");
+        }
+    }
+
+    impl Wire for Sim {
+        fn exchange(
+            &self,
+            body: &[u8; REPORT_LEN],
+            timeout: Duration,
+        ) -> Result<[u8; REPORT_LEN], String> {
+            // The host's own pace: a millisecond of the board between reports
+            self.step();
+            let now = *self.now.borrow();
+            let answer = {
+                let mut tt = self.tt.borrow_mut();
+                let mut hands = self.hands.borrow_mut();
+                tt.request(&mut hands, body, b"board-test", 0, now)
+            };
+            if let Some(a) = answer {
+                return Ok(a);
+            }
+            let steps = timeout.as_millis().min(200_000) as u32;
+            for _ in 0..steps {
+                self.step();
+                let mut tt = self.tt.borrow_mut();
+                while let Some(r) = tt.take_report() {
+                    if r[0] == body[0] {
+                        return Ok(r);
+                    }
+                }
+            }
+            Err("no answer".into())
+        }
+    }
+
+    fn image(n: usize, seed: u32) -> Vec<u8> {
+        (0..n as u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) ^ seed) as u8)
+            .collect()
+    }
+
+    #[test]
+    fn a_dictionary_push_is_written_checked_and_made_live() {
+        for corrupt in [0, 5] {
+            let sim = Sim::new(true, corrupt);
+            sim.run_until_up();
+            let data = image(50_000, 9);
+            let mut last = 0;
+            push(&sim, Part::Dict, &data, 42, &mut |n| last = n).unwrap();
+            assert_eq!(last, data.len());
+            let flash = sim.flash.borrow();
+            assert_eq!(&flash.parts[Part::Dict as usize][..data.len()], &data[..]);
+            assert_eq!(flash.live[Part::Dict as usize], Some(42));
+            // About one link frame per four chunks (gathered), plus a few
+            let chunks = data.len().div_ceil(UPDATE_DATA);
+            assert!(*sim.frames.borrow() > (chunks / 4) as u32);
+        }
+    }
+
+    #[test]
+    fn an_image_too_big_or_corrupted_is_refused_and_not_made_live() {
+        let sim = Sim::new(true, 0);
+        sim.run_until_up();
+        let big = vec![1u8; (1 << 20) + 1];
+        let e = push(&sim, Part::Lexicon, &big, 1, &mut |_| {}).unwrap_err();
+        assert!(e.contains("does not fit"), "{e}");
+        // A chunk lost on the way (simulated: the host skips one): the board refuses it out of order
+        let data = image(5000, 1);
+        let mut r = [0u8; REPORT_LEN];
+        let mut head = [0u8; 8];
+        head[..4].copy_from_slice(&steno_protocol::crc::crc32(&data).to_le_bytes());
+        let begin = BrainUpdate {
+            target: Part::Dict,
+            op: UpdateOp::Begin,
+            offset: 5000,
+            data: &head,
+        };
+        r.copy_from_slice(&begin.encode().unwrap());
+        let a = UpdateReply::decode(&sim.exchange(&r, Duration::from_secs(5)).unwrap()).unwrap();
+        assert_eq!(a.status, status::OK);
+        let skip = BrainUpdate {
+            target: Part::Dict,
+            op: UpdateOp::Chunk,
+            offset: 56,
+            data: &data[56..112],
+        };
+        let a = UpdateReply::decode(
+            &sim.exchange(&skip.encode().unwrap(), Duration::from_secs(5))
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!((a.status, a.taken), (status::WRONG_PHASE, 0));
+        // A CRC that does not match: the brain says so at commit, nothing goes live
+        let mut wrong = data.clone();
+        let crc = steno_protocol::crc::crc32(&data);
+        wrong[100] ^= 1;
+        let mut head = [0u8; 8];
+        head[..4].copy_from_slice(&crc.to_le_bytes());
+        let send = |op, offset: u32, d: &[u8]| {
+            let rep = BrainUpdate {
+                target: Part::Dict,
+                op,
+                offset,
+                data: d,
+            }
+            .encode()
+            .unwrap();
+            UpdateReply::decode(&sim.exchange(&rep, Duration::from_secs(60)).unwrap()).unwrap()
+        };
+        assert_eq!(send(UpdateOp::Begin, 5000, &head).status, status::OK);
+        for (i, c) in wrong.chunks(UPDATE_DATA).enumerate() {
+            assert_eq!(
+                send(UpdateOp::Chunk, (i * UPDATE_DATA) as u32, c).status,
+                status::OK
+            );
+        }
+        let a = send(UpdateOp::Commit, 5000, &[]);
+        assert_eq!((a.status, a.code), (status::BRAIN, ack::BAD_CRC));
+        assert_eq!(sim.flash.borrow().live[Part::Dict as usize], None);
+    }
+
+    #[test]
+    fn without_a_brain_the_board_says_so_and_still_shakes_hands() {
+        let sim = Sim::new(false, 0);
+        let e = push(&sim, Part::Dict, &[1, 2, 3], 1, &mut |_| {}).unwrap_err();
+        assert!(e.contains("no brain"), "{e}");
+        let text = status_text(&sim).unwrap();
+        assert!(text.contains("not fitted"), "{text}");
+        let hello = tagteam::Hello {
+            version: tagteam::TAGTEAM_VERSION,
+            caps: tagteam::caps::UNICODE | tagteam::caps::BRAIN_UPDATE,
+            blob_id: 0,
+            dict_version: 0,
+            board_fw: b"keymux 1.0",
+            brain_fw: &[],
+        };
+        let a = sim
+            .exchange(&hello.encode(), Duration::from_secs(1))
+            .unwrap();
+        let back = tagteam::Hello::decode(&a).unwrap();
+        assert_eq!(back.board_fw, b"board-test");
+        assert_eq!(back.caps & tagteam::caps::BRAIN_UPDATE, 0);
+        assert_ne!(back.caps & tagteam::caps::UNICODE, 0);
+        let e = recover(&sim, &[0xE9; 10], 0, ROM_BAUD, false, 64, &mut |_, _| {}).unwrap_err();
+        assert!(e.contains("no brain"), "{e}");
+    }
+
+    #[test]
+    fn status_shows_the_brain() {
+        let sim = Sim::new(true, 0);
+        sim.run_until_up();
+        let text = status_text(&sim).unwrap();
+        assert!(text.contains("brain: up"), "{text}");
+        assert!(text.contains("brain-sim"), "{text}");
+        assert!(text.contains("dictionary version 3"), "{text}");
+    }
+
+    #[test]
+    fn recovery_writes_the_image_through_the_rom_loader_at_any_baud() {
+        for baud in [ROM_BAUD, 921_600] {
+            let sim = Sim::new(true, 0);
+            sim.run_until_up();
+            sim.rom.borrow_mut().flash[OTADATA.0 as usize..(OTADATA.0 + OTADATA.1) as usize]
+                .fill(0x12);
+            let img = image(70_000, 3);
+            let mut seen = 0;
+            recover(&sim, &img, 0x2_0000, baud, false, 64, &mut |_, n| {
+                seen = seen.max(n);
+            })
+            .unwrap();
+            let rom = sim.rom.borrow();
+            assert_eq!(&rom.flash[0x2_0000..0x2_0000 + img.len()], &img[..]);
+            // The rest of the last block is padding (0xFF), otadata erased
+            assert!(
+                rom.flash[0x2_0000 + img.len()..0x2_0000 + img.len().next_multiple_of(1024)]
+                    .iter()
+                    .all(|&b| b == 0xFF)
+            );
+            assert!(
+                rom.flash[OTADATA.0 as usize..(OTADATA.0 + OTADATA.1) as usize]
+                    .iter()
+                    .all(|&b| b == 0xFF)
+            );
+            assert!(rom.ended);
+            assert_eq!(rom.baud, baud);
+            assert!(!sim.tt.borrow().rom_active());
+        }
+    }
+
+    #[test]
+    fn commands_parse() {
+        let a = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
+        assert_eq!(parse("brain", &a("status")), Ok(Cmd::Status));
+        assert_eq!(
+            parse(
+                "brain",
+                &a("recover img.bin --offset 0x10000 --keep-otadata")
+            ),
+            Ok(Cmd::Recover {
+                image: "img.bin".into(),
+                offset: 0x1_0000,
+                baud: 921_600,
+                keep_otadata: true,
+                flash_mb: 64
+            })
+        );
+        assert_eq!(
+            parse("dict", &a("push d.bin --version 7")),
+            Ok(Cmd::DictPush {
+                file: "d.bin".into(),
+                version: Some(7)
+            })
+        );
+        assert!(parse("lexicon", &a("push")).is_err());
+        assert!(check_app(&[0xE9, 0]).is_ok());
+        assert!(check_app(&[0x7F, b'E']).is_err());
+    }
+}
