@@ -2,6 +2,10 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits and from re-running the checks on 2026-11-29; current status and open items are in `STATUS.md`. Nothing has been ordered or built. The commits after `78e64fe` (2026-11-28) are local only; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-12-05 (branch `revb-decoupling`)
+
+- Brain decoupling at the pins: 11 caps now 0402 (C1525 / C52923 / C15525 / C1555), placed from `placement.json` `brain.decap`, wired by `pcb/tools/brain_decap.py` (pin straight out, 45 degrees, GND via at each), re-routed as a delta (rev A copper unchanged, DRC 0 / 0). Distances 2.7-13.1 mm -> 1.1-2.6 mm; `pcb/tools/check_decap.py` in `make check` (2.0 mm for 0.1 uF / flash / 22 pF, 3.0 mm for bulk). `generate.py` now places J1 where the board has it (the 0.75 mm move).
+
 ## 2026-12-05 (branch `fw-pins`)
 
 - F723 brain pins reconciled with the routed rev B board (`pcb/brain-pins.md`): ROM-loader UART is **USART2 on PD5 / PD6** (DMA1 streams 6 / 5, channel 4), not USART3 PB10 / PB11; SPI3 TX moved to **DMA1 stream 7** (stream 5 is USART2 RX); GPIO0 strap open-drain (R402 pulls it up). SPI3 PA15 / PC10-12, PD12-15 and the brain's GPIO9-14 / UART0 checked unchanged; no pin shared with the scan, USB, SWD or HSE.

@@ -372,3 +372,7 @@ check_usb, ERC, plate, renders not run. Applied at 19.29 mm in phase 4e.
   agent's choice); the south group alone could not be fanned out next to the existing MCU escape.
 - **Power**: buck rejected (VDD / VDDA must share a source; the brain alone does not need it); SOT-223 kept for U402.
 - **Flash**: 32 MB W25Q256JV changed to 64 MB W25Q512JV (lexicon 37.7 MB + dictionary 8.0 MB + A/B images).
+- **Decoupling rework** (same day): the first rev B board kept the 2.5 mm fan-out ring free, so the caps landed 2.7-13.1 mm
+  from their pins (C406 12.2, C404 13.1, flash C410 10.4, crystal C431 8.8). Now 0402 just outside the QFN courtyard,
+  wired before the comb fan-out; a comb that would hit a cap spreads one-sided. First tries: a 45-degree branch off the
+  VDD3P3 pin bar (acid trap) and EN 0.19 mm from C401 (trespass); fixed by a 90-degree tee and C401 0.05 mm south.

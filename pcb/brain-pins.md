@@ -15,14 +15,14 @@ Espressif ESP32-S3 Hardware Design Guidelines (schematic checklist), Winbond W25
 | Brain → F723 data ready | 59 PD12 | input, EXTI12 (vector `EXTI15_10`) | `BRAIN_IRQ` | 14 GPIO9 | output | 6 |
 | F723 → brain | 60 PD13 | output | `HOST_IRQ` | 19 GPIO14 | input | 1 |
 | Brain enable | 61 PD14 | output, push-pull (high = run) | `BRAIN_EN` | 4 CHIP_PU | R400 100 k to GND | 8 |
-| Brain boot strap | 62 PD15 | output, open-drain recommended | `BRAIN_BOOT` | 5 GPIO0 | R402 10 k to +3V3B | 7 |
+| Brain boot strap | 62 PD15 | output, open-drain (firmware; R402 pulls up) | `BRAIN_BOOT` | 5 GPIO0 | R402 10 k to +3V3B | 7 |
 | F723 TX → brain RX | 86 PD5 | USART2_TX, AF7 | `BRAIN_RXD` | 50 U0RXD (GPIO44) | UART0 (ROM loader) | 9 |
 | Brain TX → F723 RX | 87 PD6 | USART2_RX, AF7 | `BRAIN_TXD` | 49 U0TXD (GPIO43) | UART0 (ROM loader) | 10 |
 
-- **Pins vs the firmware agent's assumption** (SPI3 PC10/PC11/PC12 + PA15, IRQ in PD12, IRQ out PD13, EN PD14, GPIO0
-  PD15, USART3 PB10/PB11; brain IRQ out GPIO9, IRQ in GPIO14): all the same **except the UART: USART2 PD5 / PD6 (AF7,
-  pins 86 / 87), not USART3 PB10 / PB11**. PB10/PB11 sit on the MCU's north edge among the ADC and mux-select lines; PD5 /
-  PD6 are on the south edge next to the SPI, on the way to the brain.
+- **Firmware matches this map** (`firmware/board/src/brain_link.rs`, `tests/test_brain_pins.py` cross-checks it with
+  this file and the netlist): SPI3 PC10/PC11/PC12 + PA15, IRQs PD12 / PD13, EN PD14, GPIO0 PD15 open-drain, UART
+  **USART2 PD5 / PD6** (AF7, pins 86 / 87; the earlier USART3 PB10 / PB11 sat on the MCU's north edge among the ADC and
+  mux-select lines).
 - **SPI3** on APB1 (54 MHz at 216 MHz SYSCLK): prescaler 2 = **27 MHz** SCK maximum. F723 is master, brain is GP-SPI2
   slave on its IO MUX pins (no GPIO matrix in the path). Routing: about 50 to 65 mm including the J400 pad row, 0.15 to
   0.2 mm tracks over the In1 GND plane, no series resistors; check edges on board 1.
@@ -32,7 +32,9 @@ Espressif ESP32-S3 Hardware Design Guidelines (schematic checklist), Winbond W25
   SPI3_TX on DMA1 stream 5 (USART2_RX).
 - **EXTI**: `BRAIN_IRQ` on EXTI line 12 (PD12, SYSCFG_EXTICR4 EXTI12 = port D), shared vector `EXTI15_10`; no other
   EXTI 10-15 line is used today.
-- **F723 pins now in use**: 59-62, 77-80, 86-87. `firmware/board/src/pins.rs` `park_unused()` must keep them.
+- **F723 pins now in use**: 59-62, 77-80, 86-87. `park_unused()` (`firmware/board/src/pins.rs`) parks them like every
+  free pin; the app's `brain` feature then configures them (`firmware/board/src/brain_link.rs`). Without `brain` they
+  stay parked and R400 holds EN low: the brain stays off.
 
 ## Reset, boot and recovery (F723 side)
 
@@ -68,7 +70,7 @@ requires). Keep the GPIO speed low on PD14.
 | 35 SPID | `QSPI_IO0` | 5 DI (IO0) |
 | 33 SPICLK | `QSPI_CLK` | 6 CLK |
 | 30 SPIHD | `QSPI_IO3` | 7 /HOLD (IO3) |
-| 29 VDD_SPI | `BRAIN_VSPI` (1 µF + 100 nF, C410 at the flash) | 8 VCC |
+| 29 VDD_SPI | `BRAIN_VSPI` (C404 100 nF + C403 1 µF at pin 29, C410 100 nF 1.1 mm from flash pin 8) | 8 VCC |
 
 64 MB because the lexicon (37.7 MB flat) + packed dictionary (8.0 MB) + A/B app images do not fit 32 MB. **Over 16 MB
 the flash needs 4-byte addressing** (the ESP32-S3 supports it; the MMU maps the flash into the address space in windows,

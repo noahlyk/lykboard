@@ -25,30 +25,38 @@ Then `docs/bringup.md` section A. Order the rest only if it passes.
 | USB4105-GF-A-060 USB-C (J1) | 1 (+2) | $1.01 | [Mouser](https://www.mouser.com/c/?q=USB4105-GF-A-060) (0 stock at LCSC) |
 | SN74LV4051ADR mux (U201-U210) | 10 (+2) | $0.93 | [LCSC C128414](https://www.lcsc.com/product-detail/C128414.html) or DigiKey |
 | SC4702SO-N-TR Hall sensors | 80 | $0.13 | [LCSC C52993621](https://www.lcsc.com/product-detail/C52993621.html) |
-| AP2114H-3.3 LDO (U301) | 1 (+4) | $0.25 | LCSC C150716 |
+| AP2114H-3.3 LDO (U301, rev B U402) | 2 (+2) | $0.25 | LCSC C150716 |
+| Rev B: ESP32-S3R8 (U400) | 1 | $3.08 | LCSC C2913194 |
+| Rev B: W25Q512JVEIQ 64 MB flash (U401) | 1 | $9.34 | LCSC C7389628 (fallback W25Q256JVEIQ C97522, 32 MB) |
+| Rev B: 40 MHz crystal X322540MPB4SI (Y400) | 1 (min 3) | $0.11 | LCSC C9010 |
 | USBLC6-2SC6 ESD (U303) | 1 (+4) | $0.15 | LCSC C7519 |
 | SMF5.0A TVS (D300) | 1 (+4) | $0.12 | LCSC C151296 |
 | MF-NSMF075-2 PTC 0.75 A (F1) | 1 (min 20) | about $0.05 | [LCSC C89653](https://www.lcsc.com/product-detail/C89653.html) |
 | 25 MHz crystal 3S25000068 (Y1) | 1 (min 5) | about $0.09 | [LCSC C516567](https://www.lcsc.com/product-detail/C516567.html) |
 | Ferrite 600 Ω 0805 (FB1) | 1 | about $0.01 | LCSC C1017 |
-| Passives (0603/0805 caps and resistors) | per `lcsc.csv` | $9.22 | LCSC |
+| Passives (0402/0603/0805 caps and resistors) | per `lcsc.csv` | $9.22 + about $1 rev B | LCSC |
 
 Passives (LCSC, quantities rounded up to LCSC minimums; also in `docs/order/lcsc.csv`):
 
 | Value | LCSC | Need | Buy | Line |
 |---|---|---|---|---|
+| Rev B 100 nF 0402 X7R | C1525 | 6 | 100 | about $0.21 (JLC price 2026-12-05) |
+| Rev B 1 uF 0402 X5R | C52923 | 2 | 100 | about $0.56 (JLC) |
+| Rev B 10 uF 0402 X5R 6.3 V | C15525 | 1 | 100 | about $1.90 (JLC) |
+| Rev B 22 pF C0G 0402 | C1555 | 2 | 100 | about $0.17 (JLC) |
 | 100 nF 0603 | C14663 | 9 | 100 | $0.48 |
 | 12 pF C0G 0603 | C1642 | 2 | 100 | $0.66 |
 | 1 uF 0603 | C15849 | 3 | 50 | $0.69 |
 | 2.2 uF 0603 | C23630 | 3 | 50 | $0.40 |
 | 4.7 uF 0603 10 V | C1705 | 1 | 10 | not priced (C19666 was out of stock) |
 | 100 nF 0805 | C49678 | 87 | 100 | $1.39 |
-| 10 uF 0805 | C15850 | 2 | 20 | $0.62 |
-| 1 uF 0805 | C91186 | 1 | 20 | $1.11 |
+| 10 uF 0805 | C15850 | 3 | 20 | $0.62 |
+| 1 uF 0805 | C91186 | 2 | 20 | $1.11 |
 | 22 nF X7R 0805 | C107147 | 76 | 100 | $0.62 |
 | 4.7 uF 0805 | C1779 | 2 | 20 | $0.45 |
 | 2.2 k 0805 | C17520 | 76 | 100 | $0.50 |
-| 100 k 0603 | C25803 | 3 | 100 | $0.26 |
+| 100 k 0603 | C25803 | 4 | 100 | $0.26 |
+| Rev B 10 k 0603 (R402, R403) | C25804 | 2 | 100 | not priced |
 | 3 k 0.1 % 0603 | C136963 | 1 | 20 | $0.66 |
 | 470 R 0603 | C23179 | 1 | 100 | $0.19 |
 | 5.1 k 0603 (R301, R302, R331) | C23186 | 3 | 100 | $0.15 |
