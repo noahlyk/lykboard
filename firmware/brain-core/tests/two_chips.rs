@@ -204,13 +204,13 @@ fn expected(strokes: &[&str]) -> String {
                 }
                 steno_engine::translate::OutputOp::Text(s) => text.push_str(&s),
                 steno_engine::translate::OutputOp::Combo(c) if c == "Control_L(a)" => {
-                    text.push_str("<C-04>")
+                    text.push_str("<C-04>");
                 }
                 steno_engine::translate::OutputOp::Combo(c) if c == "BackSpace" => {
                     text.pop();
                 }
                 steno_engine::translate::OutputOp::Combo(c) if c == "Control_L(BackSpace)" => {
-                    text.push_str("<C-bs>")
+                    text.push_str("<C-bs>");
                 }
                 other => panic!("unexpected {other:?}"),
             }

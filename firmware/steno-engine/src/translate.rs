@@ -594,7 +594,7 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
             match (merged.last_mut(), op) {
                 (Some(OutputOp::Text(before)), OutputOp::Text(after)) => before.push_str(&after),
                 (Some(OutputOp::Backspaces(before)), OutputOp::Backspaces(after)) => {
-                    *before += after
+                    *before += after;
                 }
                 (_, op) => merged.push(op),
             }

@@ -90,9 +90,9 @@ impl Table<'_> {
         while a < b {
             let mid = a + (b - a) / 2;
             if u32_at(self.hashes, mid) < hash {
-                a = mid + 1
+                a = mid + 1;
             } else {
-                b = mid
+                b = mid;
             }
         }
         (a..hi)

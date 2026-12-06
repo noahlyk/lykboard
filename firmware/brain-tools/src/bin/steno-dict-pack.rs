@@ -47,7 +47,7 @@ fn main() {
                 version = args
                     .next()
                     .and_then(|v| v.parse().ok())
-                    .unwrap_or_else(|| fail("--version N"))
+                    .unwrap_or_else(|| fail("--version N"));
             }
             "-o" | "--out" => out = args.next(),
             "--keymux-order" => keymux_order = true,

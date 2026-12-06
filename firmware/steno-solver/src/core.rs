@@ -1941,7 +1941,7 @@ impl<'a> Model<'a> {
                 match self.known(&reading.text.to_lowercase()) {
                     Some(word) => {
                         reading.cost = reading.cost.saturating_sub(reading.rarity)
-                            + self.word_cost[word as usize].max(reading.rarity)
+                            + self.word_cost[word as usize].max(reading.rarity);
                     }
                     // Words joined that spell a real word the lexicon lacks: that word, its joins
                     // cheap. Only words joined to words (*look* + *up*): a stem and suffix chords
@@ -1962,7 +1962,7 @@ impl<'a> Model<'a> {
                         None if reading.built => reading.cost += self.c.built,
                         // Built, but on a stem and chords that spell no word: both
                         None if reading.morphemic && reading.joins == 0 => {
-                            reading.cost += self.c.built + self.c.nonword
+                            reading.cost += self.c.built + self.c.nonword;
                         }
                         None => reading.cost += self.c.nonword,
                     },
@@ -2491,10 +2491,10 @@ impl<'a> Model<'a> {
                 Some(&Piece::Suffix(s)) if self.suffixes[s as usize].2 => {}
                 Some(&Piece::TwoSuffix(s)) if self.two_suffixes[s as usize].3 => {}
                 Some(&next @ (Piece::Suffix(_) | Piece::TwoSuffix(_))) => {
-                    join_suffix(text, self.piece_text(next, locked))
+                    join_suffix(text, self.piece_text(next, locked));
                 }
                 Some(&next) if suffix_morpheme(&next) => {
-                    join_suffix(text, self.piece_text(next, locked))
+                    join_suffix(text, self.piece_text(next, locked));
                 }
                 _ => {}
             }

@@ -170,7 +170,7 @@ impl<'a> Brain<'a> {
                         "start_attached" => options.start_attached = truth,
                         "start_capitalized" => options.start_capitalized = truth,
                         "space_placement" => {
-                            options.spaces_after = value.eq_ignore_ascii_case("After Output")
+                            options.spaces_after = value.eq_ignore_ascii_case("After Output");
                         }
                         _ => {}
                     }

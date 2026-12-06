@@ -14,7 +14,8 @@
     clippy::missing_errors_doc,
     clippy::must_use_candidate,
     clippy::doc_markdown,
-    clippy::too_long_first_doc_paragraph
+    clippy::too_long_first_doc_paragraph,
+    clippy::too_many_lines
 )]
 
 pub mod crc;
