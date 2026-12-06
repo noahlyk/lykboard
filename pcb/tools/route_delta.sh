@@ -12,7 +12,7 @@
 #     QSPI + crystal + VDD_SPI, the GPIO45 strap, +3V3B / VBUS, the brain's USB pads, then the ten link nets twice:
 #     first F723 -> J400 with the ESP pins hidden, then J400 -> ESP, then two open passes;
 #  6. join_gaps.py (twice: grid ends a hair short of off-grid pads), finalize, gnd_islands (minus vias on the ESP's
-#     exposed-pad vias), upsize_small_vias, spec_fix, route_polish (each + finalize), 3D models, silk, check_spec,
+#     exposed-pad vias, via_off_pads.py for drills on pad edges), upsize_small_vias, spec_fix, route_polish (each + finalize), 3D models, silk, check_spec,
 #     a re-stub of bare ESP pins + one router pass, check_drc.  Copy WORKDIR/final.kicad_pcb to pcb/kicad/ only when drc.log shows 0 violations / 0 unconnected.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); P=$(dirname "$HERE"); cd "$P"
@@ -89,7 +89,7 @@ PY
   echo "stage $i: $(grep -E 'failed nets' "$W/s$i.log" | tail -1 | sed 's/.*failed nets/failed nets/')"
   prev="$out"
 done
-pro j1 j2 p1 p2 p2b p3 p4 p4f p5 p5f p6 p7 p8 final
+pro j1 j2 p1 p2 p2b p2c p3 p4 p4f p5 p5f p6 p7 p8 final
 python3 tools/join_gaps.py "$prev" "$W/j1.kicad_pcb" > "$W/post.log" 2>&1
 python3 tools/join_gaps.py "$W/j1.kicad_pcb" "$W/j2.kicad_pcb" >> "$W/post.log" 2>&1
 python3 tools/finalize.py --in "$W/j2.kicad_pcb" --out "$W/p1.kicad_pcb" >> "$W/post.log" 2>&1
@@ -104,7 +104,8 @@ for v in kill:
     b.Remove(v)
 b.Save(sys.argv[2]); print("removed %d vias on the ESP32-S3 exposed-pad vias" % len(kill))
 PY
-python3 tools/finalize.py --in "$W/p2b.kicad_pcb" --out "$W/p3.kicad_pcb" >> "$W/post.log" 2>&1
+python3 tools/via_off_pads.py "$W/p2b.kicad_pcb" "$W/p2c.kicad_pcb" >> "$W/post.log" 2>&1
+python3 tools/finalize.py --in "$W/p2c.kicad_pcb" --out "$W/p3.kicad_pcb" >> "$W/post.log" 2>&1
 python3 tools/upsize_small_vias.py "$W/p3.kicad_pcb" "$W/p4.kicad_pcb" >> "$W/post.log" 2>&1 && python3 tools/finalize.py --in "$W/p4.kicad_pcb" --out "$W/p4f.kicad_pcb" >> "$W/post.log" 2>&1
 python3 tools/spec_fix.py --in "$W/p4f.kicad_pcb" --out "$W/p5.kicad_pcb" >> "$W/post.log" 2>&1 && python3 tools/finalize.py --in "$W/p5.kicad_pcb" --out "$W/p5f.kicad_pcb" >> "$W/post.log" 2>&1
 python3 tools/route_polish.py --in "$W/p5f.kicad_pcb" --out "$W/p6.kicad_pcb" >> "$W/post.log" 2>&1 && python3 tools/finalize.py --in "$W/p6.kicad_pcb" --out "$W/p7.kicad_pcb" >> "$W/post.log" 2>&1

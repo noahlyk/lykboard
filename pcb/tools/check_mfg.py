@@ -187,7 +187,7 @@ def via_holes_near_pads(b, min_gap):
 
 # plated through-hole pads that stay solid on purpose: the USB-C shield stakes (generate.py: "a thermal relief starves
 # there": the 0.6 x 1.4 mm stake slot leaves no room for two spokes; the shell is soldered on the pad ring by the maker's reflow)
-SOLID_PTH_OK = {("J1", "SH")}
+SOLID_PTH_OK = {("J1", "SH"), ("U400", "57")}     # U400 57: the ESP32-S3 exposed pad's 9 vias (its only GND, and its heat path): solid on purpose
 
 
 def solid_pads(b):

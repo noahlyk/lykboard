@@ -65,7 +65,7 @@ added = []
 for ref in sorted(set(fg) - set(fr)):
     g = fg[ref]
     name = "copy_" + ref
-    fpid = g.GetFPID()
+    fpid = pcbnew.LIB_ID(str(g.GetFPID().GetLibNickname()), str(g.GetFPID().GetLibItemName()))   # a copy: GetFPID() is live
     g.SetFPID(pcbnew.LIB_ID("tmp", name))
     io.FootprintSave(lib, g)
     g.SetFPID(fpid)
