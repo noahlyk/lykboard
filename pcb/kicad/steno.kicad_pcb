@@ -96811,7 +96811,7 @@
 			(justify mirror)
 		)
 	)
-	(gr_text "steno-board rev 2 ga924148"
+	(gr_text "steno-board rev 2 gaca32de"
 		(at 198.385 41.9 0)
 		(layer "B.SilkS")
 		(uuid "a04f5c13-9d79-4f10-a6eb-159315724332")
