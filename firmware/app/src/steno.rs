@@ -12,7 +12,7 @@
 //!   unasked (Unicode, solver offload questions, engine commands) wait in its outbox, [`OUT`] wakes the vendor task.
 //! - `brain_task` (feature `brain`): the SPI link (a transfer when the brain's IRQ line asks or the link has
 //!   something due, at most one a millisecond while idle), every link event through the tag-team handler, and the
-//!   ROM loader (EN / GPIO0 and USART3) when the host asks for recovery.
+//!   ROM loader (EN / GPIO0 and USART2) when the host asks for recovery.
 //!
 //! Without the feature nothing drives the brain's pins; the tag-team handler still answers (no brain fitted).
 
@@ -172,11 +172,11 @@ mod task {
 
     bind_interrupts!(pub struct BrainIrqs {
         DMA1_STREAM0 => dma::InterruptHandler<peripherals::DMA1_CH0>;
+        DMA1_STREAM7 => dma::InterruptHandler<peripherals::DMA1_CH7>;
         DMA1_STREAM5 => dma::InterruptHandler<peripherals::DMA1_CH5>;
-        DMA1_STREAM1 => dma::InterruptHandler<peripherals::DMA1_CH1>;
-        DMA1_STREAM3 => dma::InterruptHandler<peripherals::DMA1_CH3>;
+        DMA1_STREAM6 => dma::InterruptHandler<peripherals::DMA1_CH6>;
         EXTI15_10 => exti::InterruptHandler<interrupt::typelevel::EXTI15_10>;
-        USART3 => usart::InterruptHandler<peripherals::USART3>;
+        USART2 => usart::InterruptHandler<peripherals::USART2>;
     });
 
     /// Reset the brain (EN low 10 ms) and start it, in its ROM loader or its application.

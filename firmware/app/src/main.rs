@@ -451,7 +451,7 @@ async fn main(spawner: Spawner) {
             steno::BrainIrqs,
             steno_board::brain_link::BrainLink::uart_config(),
         )
-        .expect("USART3 at the ROM loader's rate");
+        .expect("USART2 at the ROM loader's rate");
         let (uart_tx, uart_rx) = uart.split();
         let steno::BrainBufs {
             tx,

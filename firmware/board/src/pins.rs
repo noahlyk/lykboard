@@ -13,7 +13,10 @@ const OTHER_USED: [(u8, u8); 5] = [(b'E', 10), (b'B', 14), (b'B', 15), (b'A', 13
 const MODER_ANALOG: u32 = 0b11;
 
 /// Switches every pin of ports A-E that the scan, USB or SWD does not use to analog mode.
-/// Call after `embassy_stm32::init`; the scanner and the USB driver set up their own pins afterwards.
+///
+/// Call after `embassy_stm32::init`; the scanner, the USB driver and the brain link (feature `brain`, its pins in
+/// `brain_link`) set up their own pins afterwards. Without `brain` its pins stay parked: R400 holds the brain's EN
+/// low, so the brain stays off.
 pub fn park_unused() {
     // Bit per pin that stays as it is, per port A-E.
     let mut keep = [0u16; 5];

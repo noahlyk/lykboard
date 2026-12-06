@@ -8,7 +8,7 @@
 //!
 //! Pins (brain side; must match pcb/brain-pins.md): SPI2 (FSPI) slave on GPIO12 SCK, GPIO11 MOSI (from the F723),
 //! GPIO13 MISO, GPIO10 CS; GPIO9 IRQ out (low: a frame waits), GPIO14 IRQ in from the F723. GPIO0 and EN are the
-//! F723's (boot strap and reset). U0TXD/U0RXD (GPIO43/44) go to the F723's USART3 for the ROM loader.
+//! F723's (boot strap and reset). U0TXD/U0RXD (GPIO43/44) go to the F723's USART2 (PD5 / PD6) for the ROM loader.
 
 #![no_std]
 #![no_main]

@@ -1,36 +1,36 @@
 //! The F723's wires to the ESP32-S3 brain (rev B, ARCHITECTURE.md 5): SPI master with DMA, the two IRQ lines, the
 //! brain's `EN` and `GPIO0` (boot strap), and a UART to its ROM loader for recovery.
 //!
-//! The protocol and its state are in `steno-protocol` and `steno-hands`; this is only the hardware. Not run on
-//! hardware: the pins are not routed yet.
+//! The protocol and its state are in `steno-protocol` and `steno-hands`; this is only the hardware. Pins match the
+//! routed rev B board; not run on hardware yet.
 
 use embassy_stm32::exti::ExtiInput;
-use embassy_stm32::gpio::{Level, Output, Speed};
+use embassy_stm32::gpio::{Level, Output, OutputOpenDrain, Speed};
 use embassy_stm32::mode::Async;
 use embassy_stm32::spi::{self, Spi, mode::Master};
 use embassy_stm32::time::Hertz;
 use embassy_stm32::usart::{self, Uart};
 
-/// PIN MAP: must match pcb/brain-pins.md (written on branch `revb-pcb`; not seen yet, reconcile there).
+/// PIN MAP: must match pcb/brain-pins.md (rev B, routed; nets in pcb/kicad/netlist.md).
 ///
-/// Chosen from the pins rev A leaves free (`pcb/README.md` 5): not the ADC inputs (PA0-3, PA6-7, PB0-1, PC4-5), the
-/// mux selects and strobe (PE7-10), USB HS (PB14/15), SWD (PA13/14), the ROM-loader pads (PA9/10 USART1, PA11/12
-/// FS). SPI3 and USART3 use DMA1 only (the scan uses DMA2). Signals per STM32F723VE in stm32-metapac 21.0.0, which
-/// has no PD8-PD10 for this part (USART3 is on PB10/PB11 there).
+/// None of these is used elsewhere: not the ADC inputs (PA0-3, PA6-7, PB0-1, PC4-5), the mux selects and strobe
+/// (PE7-10), USB HS (PB14/15), SWD (PA13/14), the ROM-loader pads (PA9/10 USART1, PA11/12 FS), HSE (PH0/1).
+/// DMA1 only (the scan uses DMA2 streams 0 / 2 / 4); streams and request channels per RM0431 (DMA1 request mapping) and
+/// stm32-metapac 21.0.0 (`STM32F723VE`), which embassy checks at compile time.
 ///
-/// | Signal | Pin | Use |
-/// |---|---|---|
-/// | SPI3_SCK | PC10 (AF6) | SPI clock, F723 master |
-/// | SPI3_MISO | PC11 (AF6) | brain to F723 |
-/// | SPI3_MOSI | PC12 (AF6) | F723 to brain |
-/// | CS | PA15 (GPIO out) | chip select, low during a frame |
-/// | IRQ in | PD12 (EXTI12) | brain asks for a transfer, active low |
-/// | IRQ out | PD13 (GPIO out) | F723 has a frame coming, active low |
-/// | EN | PD14 (GPIO out) | brain enable / reset, high = run |
-/// | GPIO0 | PD15 (GPIO out) | brain boot strap, low at reset = ROM loader |
-/// | USART3_TX | PB10 (AF7) | to the brain's U0RXD (ROM loader) |
-/// | USART3_RX | PB11 (AF7) | from the brain's U0TXD |
-/// | DMA | DMA1 CH5 / CH0 (SPI3 TX / RX), CH3 / CH1 (USART3 TX / RX) | |
+/// | Signal | Pin | Net | Brain | Use |
+/// |---|---|---|---|---|
+/// | SPI3_SCK | PC10 (AF6) | `BRAIN_SCK` | GPIO12 | SPI clock, F723 master |
+/// | SPI3_MISO | PC11 (AF6) | `BRAIN_MISO` | GPIO13 | brain to F723 |
+/// | SPI3_MOSI | PC12 (AF6) | `BRAIN_MOSI` | GPIO11 | F723 to brain |
+/// | CS | PA15 (GPIO out) | `BRAIN_CS` | GPIO10 | chip select, low during a frame |
+/// | IRQ in | PD12 (EXTI12, pull-up) | `BRAIN_IRQ` | GPIO9 | brain asks for a transfer, active low |
+/// | IRQ out | PD13 (GPIO out) | `HOST_IRQ` | GPIO14 | F723 has a frame coming, active low |
+/// | EN | PD14 (push-pull, slow) | `BRAIN_EN` | CHIP_PU | high = run; R400 100 k to GND: off until driven |
+/// | GPIO0 | PD15 (open-drain) | `BRAIN_BOOT` | GPIO0 | boot strap, low at reset = ROM loader; R402 10 k up |
+/// | USART2_TX | PD5 (AF7) | `BRAIN_RXD` | U0RXD (GPIO44) | ROM loader |
+/// | USART2_RX | PD6 (AF7) | `BRAIN_TXD` | U0TXD (GPIO43) | ROM loader |
+/// | DMA | DMA1 stream 7 / 0 ch 0 (SPI3 TX / RX), 6 / 5 ch 4 (USART2 TX / RX) | | | |
 #[macro_export]
 macro_rules! brain_link_pins {
     ($p:ident) => {
@@ -39,7 +39,7 @@ macro_rules! brain_link_pins {
             $p.PC10,
             $p.PC12,
             $p.PC11,
-            $p.DMA1_CH5,
+            $p.DMA1_CH7,
             $p.DMA1_CH0,
             $p.PA15,
             $p.PD12,
@@ -47,11 +47,11 @@ macro_rules! brain_link_pins {
             $p.PD13,
             $p.PD14,
             $p.PD15,
-            $p.USART3,
-            $p.PB11,
-            $p.PB10,
-            $p.DMA1_CH3,
-            $p.DMA1_CH1,
+            $p.USART2,
+            $p.PD6,
+            $p.PD5,
+            $p.DMA1_CH6,
+            $p.DMA1_CH5,
         )
     };
 }
@@ -69,7 +69,7 @@ pub struct BrainLink<'d> {
     irq_in: ExtiInput<'d, Async>,
     irq_out: Output<'d>,
     en: Output<'d>,
-    boot: Output<'d>,
+    boot: OutputOpenDrain<'d>,
 }
 
 impl<'d> BrainLink<'d> {
@@ -80,7 +80,7 @@ impl<'d> BrainLink<'d> {
         irq_in: ExtiInput<'d, Async>,
         irq_out: Output<'d>,
         en: Output<'d>,
-        boot: Output<'d>,
+        boot: OutputOpenDrain<'d>,
     ) -> Self {
         Self {
             spi,
@@ -136,7 +136,8 @@ impl<'d> BrainLink<'d> {
     }
 
     /// Release reset with the boot strap set: `rom` true starts the brain's ROM loader (GPIO0 low), false the
-    /// application. The caller holds reset at least 1 ms before ([`Self::hold_reset`]).
+    /// application (GPIO0 released to R402). The caller holds reset at least 50 us before ([`Self::hold_reset`],
+    /// ESP32-S3 tRST) and keeps the strap 3 ms after (tH) before [`Self::release_strap`].
     pub fn run(&mut self, rom: bool) {
         if rom {
             self.boot.set_low();
@@ -152,18 +153,19 @@ impl<'d> BrainLink<'d> {
     }
 }
 
-/// The GPIO outputs in their reset state: CS and IRQ out high (idle), EN low (brain in reset), GPIO0 high.
+/// The GPIO outputs in their reset state: CS and IRQ out high (idle), EN low (brain in reset), GPIO0 released
+/// (open-drain, R402 pulls it up: the F723 never drives the brain's strap high).
 pub fn outputs<'d>(
     cs: embassy_stm32::Peri<'d, impl embassy_stm32::gpio::Pin>,
     irq_out: embassy_stm32::Peri<'d, impl embassy_stm32::gpio::Pin>,
     en: embassy_stm32::Peri<'d, impl embassy_stm32::gpio::Pin>,
     boot: embassy_stm32::Peri<'d, impl embassy_stm32::gpio::Pin>,
-) -> (Output<'d>, Output<'d>, Output<'d>, Output<'d>) {
+) -> (Output<'d>, Output<'d>, Output<'d>, OutputOpenDrain<'d>) {
     (
         Output::new(cs, Level::High, Speed::VeryHigh),
         Output::new(irq_out, Level::High, Speed::Low),
         Output::new(en, Level::Low, Speed::Low),
-        Output::new(boot, Level::High, Speed::Low),
+        OutputOpenDrain::new(boot, Level::High, Speed::Low),
     )
 }
 
