@@ -133,8 +133,8 @@ def main():
         os.makedirs(os.path.join(HERE, d), exist_ok=True)
     step = lambda n: os.path.join(HERE, "step", n)       # noqa: E731
     stl = lambda n: os.path.join(HERE, "stl", n)         # noqa: E731
-    stepasm.write_assembly(m, step("steno-board-assembly.step"))
-    stepasm.fix_timestamp(step("steno-board-assembly.step"))
+    stepasm.write_assembly(m, step("lykboard-assembly.step"))
+    stepasm.fix_timestamp(step("lykboard-assembly.step"))
     for name, shp in (("pcb", m.pcb), ("plate", m.plate), ("case", m.case), ("case-left", m.case_left),
                       ("case-right", m.case_right)):
         shp.label = name

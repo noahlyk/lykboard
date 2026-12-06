@@ -1,4 +1,4 @@
-"""steno-board parametric CAD: PCB, plate, switches, caps, standoffs, screws, case.
+"""lykboard parametric CAD: PCB, plate, switches, caps, standoffs, screws, case.
 
 Geometry of the PCB and the plate comes from the KiCad files (pcb/kicad/*.kicad_pcb, through
 extract.py and kicad-cli, plus pcb/kicad/plate-outline.json for the case); everything else is built here from the PARAMETERS block below.

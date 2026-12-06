@@ -199,7 +199,7 @@ index 432d51c..209323b 100644
  _strip = {r: f for r, f in FPS.items() if r not in key_refs and not r.startswith(("SW", "TP", "PP"))}
 @@ -1372,7 +1393,7 @@ for ref in sorted((r for r in _strip if r not in _big), key=lambda r: (_crowd(r)
      _ref(ref, _strip[ref])
- BOARD_LABEL = "steno-board rev %s %s" % (BOARD_REV, _git_rev())
+ BOARD_LABEL = "lykboard rev %s %s" % (BOARD_REV, _git_rev())
  t = free_text(BOARD_LABEL, (1.2, 1.0))
 -if _try(t, [(x, y, 0) for y in (-11.9, -13.6, -12.6) for x in [28.5 + 2.5 * i for i in range(-8, 12)] + [190.0, 200.0]]):
 +if _try(t, [(x, y, 0) for y in (BY + 1.9, BY + 1.2, BY + 2.6) for x in [28.5 + 2.5 * i for i in range(-8, 12)] + [190.0, 200.0]]):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Freerouting round trip for the steno board (system python with pcbnew; Java 25 for the jar).
+"""Freerouting round trip for the lykboard (system python with pcbnew; Java 25 for the jar).
 
     python3 tools/fr_roundtrip.py [--in kicad/steno.kicad_pcb] [--out ~/.cache/steno-fr/routed.kicad_pcb]
                                   [--passes 5] [--threads 4] [--keep-tracks] [--work DIR]

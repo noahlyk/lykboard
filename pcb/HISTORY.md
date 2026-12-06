@@ -127,7 +127,7 @@ Phase 4 (unrouted, 2-layer 1.2 mm; `kicad-cli pcb drc --severity-all`, `unconnec
 
 | Item | Change | Result |
 |---|---|---|
-| S1 silk | 410 bottom texts (refs, BOOT0 / RESET, SWD per-pin names, test pads by net `VBUS 3V3 3V3A GND S0-S2 M0 M9 STB D+ D- FS+ FS- RX TX`, label `steno-board rev 2 g<hash>`, `BOARD_REV`), 0.9/0.8 mm text, 0.15 mm stroke; `steno.kicad_dru` rule; `kicad/assembly-bottom.pdf` | 0 refs hidden; later raised to 1.0 mm (`silk.py`) |
+| S1 silk | 410 bottom texts (refs, BOOT0 / RESET, SWD per-pin names, test pads by net `VBUS 3V3 3V3A GND S0-S2 M0 M9 STB D+ D- FS+ FS- RX TX`, label `lykboard rev 2 g<hash>`, `BOARD_REV`), 0.9/0.8 mm text, 0.15 mm stroke; `steno.kicad_dru` rule; `kicad/assembly-bottom.pdf` | 0 refs hidden; later raised to 1.0 mm (`silk.py`) |
 | S2 REXT | R330 3.0 k 0.1 % 25 ppm (Yageo RT0603BRD073KL, C136963), 2.0 mm west of pin 53 | 2.0 mm, 0 vias (was 12.9 mm, 2 vias) |
 | S3 crystal | Yajingxin TAXM25M4RDBCCT2T (C403946, $0.08): CL 10 pF, ESR 30 ohm (LCSC says 40), C0 3 pF, 100 uW; against pins 12/13; pads lengthened 0.35 mm (`XTAL_PAD_EXT`, `Crystal_SMD_3225-4Pin_3.2x2.5mm_ExtPads`; KiCad's 2.1 x 1.8 `_HandSoldering` pads did not fit) | gm_crit 0.50 mA/V (old YXC: ESR 50, 0.83, margin 1.2); HSE_IN / OUT 6.5 / 8.1 mm (was 9.1 / 10.5). Later replaced by YL 3S25000068 (`STATUS.md`) |
 | S4 LDO heat | `LDO_HEAT_B` about 0.85 cm2 + `LDO_HEAT_F` about 0.45 cm2, 26 thermal vias | estimate: min pad 128 C/W -> +83 C; with this copper about 70-90 C/W -> +45-60 C at 0.65 W, +27-35 C at 0.39 W, Tj about 95-110 C at 50 C ambient; superseded by the 4f model |

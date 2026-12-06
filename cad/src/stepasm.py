@@ -29,7 +29,7 @@ TREE = {
 }
 
 
-def write_assembly(model, path, name="steno-board"):
+def write_assembly(model, path, name="lykboard"):
     doc = TDocStd_Document(TCollection_ExtendedString("XmlOcaf"))
     st = XCAFDoc_DocumentTool.ShapeTool_s(doc.Main())
     ct = XCAFDoc_DocumentTool.ColorTool_s(doc.Main())

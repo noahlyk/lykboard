@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Make the SolidCraft batch files that turn the imported assembly STEP into the project cad/steno-board.sc.
+"""Make the SolidCraft batch files that turn the imported assembly STEP into the project cad/lykboard.sc.
 
     python3 cad/src/sc_build.py COMPONENT_LIST.json OUTDIR
 
 COMPONENT_LIST.json is the reply of `component.list {"compact": true}` run in SolidCraft on a fresh import of
-cad/step/steno-board-assembly.step (the tool saves a reply that large to a file).  OUTDIR gets three files for the
+cad/step/lykboard-assembly.step (the tool saves a reply that large to a file).  OUTDIR gets three files for the
 `batch` tool (`path`): step1.json (unlock the import, ground the case, one rigid group for everything that does not
 move), step2.json (a slider joint "Travel <key>" from each switch base to its stem, 0 to -travel along Z, and a rigid
 joint from the stem to its cap), step3.json (readable component names, the colours of the real parts, the motion study
@@ -83,7 +83,7 @@ def main(lst, out):
         step3.append({"command": "component.rename", "params": {"component": c["id"], "name": new}})
         if colour:
             paint[colour].append(new)
-    name(byid[root], "Steno board assembly")
+    name(byid[root], "lykboard assembly")
     name(top_c, "Switch top (clear)", "switch_top")
     name(base_c, "Switch base (teal)", "switch")
     name(st[0], "Stem", "stem")

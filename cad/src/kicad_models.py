@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Coloured 3D models for KiCad's 3D viewer, written into pcb/kicad/3d/ from the same CAD model as the assembly STEP.
 
-    python3 cad/src/kicad_models.py          (needs the build123d venv, see cad/README.md; reads cad/step/steno-board-assembly.step, so run
+    python3 cad/src/kicad_models.py          (needs the build123d venv, see cad/README.md; reads cad/step/lykboard-assembly.step, so run
                                               `make cad` first; about 20 s, 1 GB)
 
 Per-switch models sit in the switch's own frame (KiCad places them with the footprint, turned like the footprint):
@@ -28,7 +28,7 @@ import model as M  # noqa: E402            (only its COLORS: the model itself is
 OUT = os.path.join(ROOT, "pcb", "kicad", "3d")
 
 
-ASSEMBLY = os.path.join(ROOT, "cad", "step", "steno-board-assembly.step")
+ASSEMBLY = os.path.join(ROOT, "cad", "step", "lykboard-assembly.step")
 
 
 def write(path, kids, name):

@@ -9,7 +9,7 @@ cad/
   README.md  ASSEMBLY.md   this file; stack-up table, parameters, open questions
   params.json              generated parameters (read by other tools)
   src/                     the scripts (model, extract, build, check, render, stepasm, export_fab)
-  step/                    STEP: steno-board-assembly.step (everything), case, plate, pcb
+  step/                    STEP: lykboard-assembly.step (everything), case, plate, pcb
   stl/                     meshes for printing / quick viewing
   renders/                 PNG views and sections
   out/                     scratch from the last build (git-ignored)
@@ -40,8 +40,8 @@ make cad          # = build.py (about 45 s) then check.py (about 70 s); exit 1 o
 | `src/export_fab.py` | `make fabpack`: writes `fab/` (plate DXF/SVG/STEP, case STEP/STL halves, PCB and FR4-plate Gerber zips, `MANIFEST.md` with SHA-256, `BOM-CPL-NOTE.md`); never uploads anything |
 | `params.json` | shared parameters (wall, gap, floor, standoffs, tallest bottom part, screws, tape, USB, Z levels), generated |
 | `src/render.py`, `src/stepasm.py` | matplotlib renderer (no OpenGL), STEP assembly writer with instancing |
-| `step/steno-board-assembly.step` | everything, named and coloured, switches / caps / screws as instances |
-| `steno-board.sc` | the SolidCraft project: the whole assembly in named components (case, plate, PCB, 76 switches, stems, caps, standoffs, spacers, screws, feet, every underside part), the structure grounded to the case, and a slider joint `Travel R1C1` ... `Travel T4` on every key (limits -3.5 to 0 mm along Z, `SW_TRAVEL`) with its cap fixed to its stem; colours as ordered (green PCB, black plate / case / caps / standoffs / screws / spacers, clear switch top over a teal base, white stems, a white glue guide line on the plate underside); motion study `Press all keys` (0 to 3.5 mm). The joint glyphs are hidden (browser folder `joints`; show them again with `browser.visibility {"folder":"joints","visible":true}`). Open it in SolidCraft, drive any `Travel` joint or play the study. It was made from `step/steno-board-assembly.step` (see below); rebuild after a model change by repeating those steps |
+| `step/lykboard-assembly.step` | everything, named and coloured, switches / caps / screws as instances |
+| `lykboard.sc` | the SolidCraft project: the whole assembly in named components (case, plate, PCB, 76 switches, stems, caps, standoffs, spacers, screws, feet, every underside part), the structure grounded to the case, and a slider joint `Travel R1C1` ... `Travel T4` on every key (limits -3.5 to 0 mm along Z, `SW_TRAVEL`) with its cap fixed to its stem; colours as ordered (green PCB, black plate / case / caps / standoffs / screws / spacers, clear switch top over a teal base, white stems, a white glue guide line on the plate underside); motion study `Press all keys` (0 to 3.5 mm). The joint glyphs are hidden (browser folder `joints`; show them again with `browser.visibility {"folder":"joints","visible":true}`). Open it in SolidCraft, drive any `Travel` joint or play the study. It was made from `step/lykboard-assembly.step` (see below); rebuild after a model change by repeating those steps |
 | `step/parts/*.step` | one STEP per distinct part (switch, stem, cap, standoff, spacer, screws, foot, tape, USB-C, each underside footprint), written by `make cad` |
 | `step/pcb.step`, `step/plate.step` | boards at full 1.2 mm thickness (kicad-cli exports only the dielectric, so the body face is re-extruded) |
 | `step/case.step`, `stl/case.stl` | one-piece tray |

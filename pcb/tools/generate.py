@@ -1968,7 +1968,7 @@ def kxy_fp(g):
 
 for ref in sorted((r for r in _strip if r not in _big), key=lambda r: (_crowd(r), r)):
     _ref(ref, _strip[ref])
-BOARD_LABEL = "steno-board rev %s %s" % (BOARD_REV, _git_rev())
+BOARD_LABEL = "lykboard rev %s %s" % (BOARD_REV, _git_rev())
 t = free_text(BOARD_LABEL, (1.2, 1.0))
 if _try(t, [(x, y, 0) for y in (BY + 1.9, BY + 1.2, BY + 2.6) for x in [USB_X + 20.0 + 2.5 * i for i in range(0, 45)] + [col(2) - 0.075 + 2.5 * i for i in range(-8, 30)]]):
     board.Add(t)
@@ -2158,6 +2158,6 @@ with open(os.path.join(OUT, "netlist.md"), "w") as f:
         f.write("| %s | %s |\n" % (n_, ", ".join(pins_)))
 
 schematic.write(os.path.join(OUT, "steno.kicad_sch"), parts,
-                title="steno-board 76-key analog keyboard", power_flags=["VBUS_RAW", "VBUS", "GND", "+3V3A"])
+                title="lykboard 76-key analog keyboard", power_flags=["VBUS_RAW", "VBUS", "GND", "+3V3A"])
 print("wrote", pcb_path, "layers", COPPER_LAYERS, "%.1f mm" % BOARD_THICKNESS, "board %.1f x %.1f" % (BOARD_W, BOARD_H), "keys", len(KEYS),
       "nets", len(nets), "parts", len(parts), "rim vias", RIM_VIAS, "usb pair w %.2f s %.2f z %.1f" % (USB_PAIR_WIDTH, USB_PAIR_GAP, USB_PAIR_ZDIFF))
