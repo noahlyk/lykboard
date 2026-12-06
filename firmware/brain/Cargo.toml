@@ -1,0 +1,37 @@
+# The ESP32-S3 brain (rev B). Its own workspace: it needs the Xtensa toolchain (`espup`, channel `esp`), which the
+# main firmware workspace does not. Written against esp-hal 1.2 / the esp-hal main branch (2026-12) and esp-rtos
+# 0.4, NOT COMPILED here (no Xtensa toolchain on the machine it was written on): README.md says how.
+[package]
+name = "steno-brain"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+rust-version = "1.90"
+
+[[bin]]
+name = "steno-brain"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+steno-protocol = { path = "../protocol" }
+steno-engine = { path = "../steno-engine" }
+steno-solver = { path = "../steno-solver" }
+steno-brain-core = { path = "../brain-core" }
+esp-hal = { version = "1.2", features = ["esp32s3", "unstable", "psram"] }
+esp-rtos = { version = "0.4", features = ["esp32s3", "embassy"] }
+esp-bootloader-esp-idf = { version = "0.6", features = ["esp32s3"] }
+esp-alloc = "0.10"
+esp-backtrace = { version = "0.19", features = ["esp32s3", "panic-handler", "println"] }
+esp-println = { version = "0.17", features = ["esp32s3", "log-04"] }
+embassy-executor = "0.10"
+embassy-time = "0.5"
+embassy-futures = "0.1"
+log = "0.4"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+debug = 2

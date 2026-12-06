@@ -13,6 +13,7 @@ __pycache__/
 pcb/fab/
 # firmware build output
 firmware/target/
+firmware/brain/target/
 cad/out/
 # competitor research and other private notes: never tracked, never published
 notes-private/
