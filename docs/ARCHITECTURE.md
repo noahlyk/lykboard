@@ -35,15 +35,17 @@ serves when present. The board never needs keymux to be usable.
 
 ## 3. Firmware today (`firmware/`)
 
-Rust, embassy, edition 2024. Crates: `common` (all logic, host-tested), `board` (F723 glue, USB HS PHY), `app`,
-`bootloader` (USB DFU), `calib`, `bench`. Build and flash: `firmware/README.md`.
+Rust, embassy, edition 2024. Crates: `keyengine` (keymux's layer / mod-tap / tap-dance / one-shot logic, `no_std`),
+`common` (all board logic, host-tested), `board` (F723 glue, USB HS PHY), `app`, `bootloader` (USB DFU), `calib`,
+`bench`. Build and flash: `firmware/README.md`.
 
 ### 3.1 Scan path (every 125 µs)
 
 ```
 mux select (BSRR) → 1 µs settle → ADC1/2/3 scan + DMA → frontend: filter, calibrated depth, rest drift
-  → rt: per-key rapid trigger → keymap: layer resolved at key-down → engine: SOCD, binds, WASD, mouse
-  → HID reports (keyboard NKRO, consumer, gamepad, mouse, depth stream)
+  → rt: per-key rapid trigger → engine: SOCD, binds, WASD → raw-mode keys to the host
+  → keymap (keyengine): action latched at key-down, mod-tap / tap-dance / one-shot, ordered output, mouse
+  → HID reports (keyboard NKRO, consumer, gamepad, mouse, depth stream) + vendor events
 ```
 
 ### 3.2 Features
@@ -51,15 +53,19 @@ mux select (BSRR) → 1 µs settle → ADC1/2/3 scan + DMA → frontend: filter,
 | Feature | Where | Status |
 |---|---|---|
 | Per-key actuation, release point, rapid trigger, dead zones | `rt.rs`, `settings.rs` | exists |
-| 4 profiles (gaming, typing, steno, spare), live edits in RAM, `SaveProfile` to flash | `profile.rs`, `service.rs` | exists; a save stalls up to about 2 s (128 KB sector 7) |
+| 4 profiles (gaming, typing, steno, spare), live edits in RAM, `SaveProfile` to flash | `profile.rs`, `service.rs` | exists; a save erases one 16 KB store sector (about 0.25-0.5 s, not measured) |
 | SOCD per key pair (neutral, last, first, depth wins) | `socd.rs` | exists |
 | **Layers latched at key-down**: a held key keeps its layer until released | `keymap.rs` | exists; **reference behaviour**, any shared engine must keep it |
-| Fn layer (media, F13-F24, navigation, modifiers on the home row) | `keymap.rs` | exists, compile-time tables |
+| Fn layer (media, F13-F24, navigation, modifiers on the home row) | `keymap.rs` | exists; compile-time tables are the defaults of the run-time keymaps |
+| Run-time keymaps: 6 layers per slot, MO / TG / TO with priorities, mod-tap (keymux set), tap-dance, one-shot, keys with modifiers, tap statistics | `keyengine`, `keymaps.rs`, `keymap.rs` | exists, host-tested only |
+| Profile switch with all keys up, on-board override, switch / `CMD` / raw events to the host | `switch.rs`, `protocol_keymap.rs` | exists, host-tested only |
+| Per-key modes normal / stream / raw (raw falls back on heartbeat loss) | `modes.rs` | exists, host-tested only |
+| Recovery combo R2C1 + R2C13 at plug-in: profiles and keymaps to defaults | `recovery.rs` | exists, host-tested only |
 | Mouse layer on held Tab: H J K L pointer, Y U I O wheel/pan, F D S buttons, A G back/forward, depth sets speed | `mouse.rs` | exists |
 | Analog WASD → gamepad left stick (Fn+G) | `extras.rs`, `gamepad.rs` | exists |
 | Depth binds (down / up / held, multi-point, mute) | `extras.rs` | exists |
 | Rest-drift tracking (about 5 s slow, 0.15 s fast, limited to span/8) | `frontend.rs` | exists |
-| Depth stream (all 76 depths per frame, up to 8 kHz) | `stream.rs` | exists |
+| Depth stream (all 76 depths per frame, up to 8 kHz; activity filter with deadband, 100 ms heartbeat, us timestamps) | `stream.rs` | exists (filter host-tested only) |
 | Measurement mode, `steno-bench` | `firmware/docs/benchmarking.md` | exists |
 | Boot key (R1C1 at power-up → DFU) | `bootloader` | exists |
 
@@ -69,7 +75,7 @@ mux select (BSRR) → 1 µs settle → ADC1/2/3 scan + DMA → frontend: filter,
 |---|---|---|
 | 0 | keyboard | boot subclass, 29-byte NKRO |
 | 1 | consumer | own task |
-| 2 | vendor HID | 64-byte commands, protocol v4: `firmware/docs/hid-profiles.md` |
+| 2 | vendor HID | 64-byte commands, protocol v5 (0x80-0xBF reserved for steno / tag-team): `firmware/docs/hid-profiles.md` |
 | 3 | DFU runtime | |
 | 4 | gamepad | analog WASD |
 | 5 | depth stream | input only, off until asked |
@@ -79,27 +85,26 @@ mux select (BSRR) → 1 µs settle → ADC1/2/3 scan + DMA → frontend: filter,
 
 | Sectors | Size | Use |
 |---|---|---|
-| 0-2 | 48 KB | bootloader |
-| 3 | 16 KB | calibration page |
-| 4-6 | 320 KB | app |
-| 7 | 128 KB | profile page (4 KB used) |
+| 0-1 | 32 KB | bootloader (about 20 KB) |
+| 2-3 | 2 x 16 KB | settings store A / B: one image of calibration + profiles + keymaps (12.7 KB), newest valid copy wins |
+| 4-7 | 448 KB | app (about 82 KB) |
 
 ## 4. Firmware roadmap (no new hardware needed)
 
-All host-testable in `firmware/common` now. Order matters where noted.
+Items 1-10 exist and are host-tested only (branch `fw-roadmap`, 2026-12-05); nothing has run on hardware.
 
-| # | Item | Status / depends on |
+| # | Item | Status |
 |---|---|---|
-| 1 | **Profile page in a 16 KB sector** (removes the 2 s stall) | open owner decision; **before** item 2 |
-| 2 | **Runtime keymap and layers** in flash (two copies + CRC), get / set / save over HID, inside profiles | missing: `BASE`, `FN_LAYER`, `MOUSE_LAYER` are `const` today |
-| 3 | keymux layer actions (`MO`, `TG`, `TO`, priority) and mod-tap (permissive hold, chord / roll detection, double-tap hold, cross-hand unwrap, adaptive EMA timing), double-tap, one-shot mods | missing; port into a shared `no_std` engine crate; firmware semantics (key-down latching) win, `firmware/common/tests` must stay green |
-| 4 | Profile switch only when all keys are up; an on-board toggle that overrides the host **until the next on-board toggle** | partly (switches apply between scans) |
-| 5 | Profile-change event pushed to the host | missing (poll only) |
-| 6 | Depth stream: activity filter with deadband, 100 ms heartbeat, µs timestamps | missing |
-| 7 | Per-key modes: `normal`, `stream`, `raw/offload` (host processes the key); raw keys fall back to `normal` on heartbeat loss | partly (WASD slots only) |
-| 8 | `CMD` keys: board sends a command **id** only; keymux maps id → command | missing |
-| 9 | Recovery: key combo at plug-in resets profiles / keymap to defaults | check `bootkey.rs`, then add |
-| 10 | Editor: `steno-calib` / keymux first; a WebHID page as an extra (WebHID needs Chromium, not Firefox) | missing |
+| 1 | Profile page in a 16 KB sector | exists: bootloader shrunk to 32 KB, store A/B in sectors 2-3 (§3.4) |
+| 2 | Runtime keymap and layers in flash (two copies + CRC), get / set / save over HID, per profile | exists: `keymaps.rs`, `store.rs`, protocol 0x63-0x6C |
+| 3 | keymux layer actions, mod-tap (full set), double-tap, one-shot, tap statistics | exists: `firmware/keyengine` (keymux tests ported), key-down latching kept |
+| 4 | Profile switch only when all keys are up; on-board toggle overrides the host until the next one | exists (no default key bound; `Profile(n)` action) |
+| 5 | Profile-change event pushed to the host | exists: event 0x70 |
+| 6 | Depth stream: activity filter, 100 ms heartbeat, us timestamps | exists |
+| 7 | Per-key modes `normal`, `stream`, `raw`; raw falls back to normal on heartbeat loss | exists (switches with all keys up) |
+| 8 | `CMD` keys send a command id only | exists: event 0x71 |
+| 9 | Recovery combo at plug-in | exists: R2C1 + R2C13 (R1C1 stays the DFU key) |
+| 10 | Editor | `steno-calib keymap / layer / modtap / mode / taps / heartbeat`; WebHID page not done |
 
 ## 5. Two-chip steno (planned, rev B)
 
@@ -174,7 +179,7 @@ ESP32-S3 dev board to it and prove the whole chain on the real board before the 
 
 | keymux feature | Lives on |
 |---|---|
-| Remaps, layers, mod-tap, adaptive timing, double-tap, one-shot mods, SOCD, tap statistics | board (F723) |
+| Remaps, layers, mod-tap, adaptive timing, double-tap, one-shot mods, SOCD, tap statistics | board (F723): exists, host-tested only (`keyengine`, `keymaps.rs`) |
 | Steno engine (dictionaries, orthography, formatter, undo, meta commands), solver, plugins `06`/`07`, lookup / reverse lookup | board (brain); without a brain: keymux |
 | Overlay, tape file, notifications, stats UI | keymux (board streams the state) |
 | `CMD()`, `{:run:}`, `{:shell:}`, window / focus watching, game detection, Unicode typing | keymux |

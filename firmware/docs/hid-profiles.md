@@ -1,8 +1,18 @@
 # Live profiles and SOCD over HID
 
-Protocol version 4 of the vendor HID interface (USB interface 2, 64-byte reports, no report ID; the host tool
+Protocol version 5 of the vendor HID interface (USB interface 2, 64-byte reports, no report ID; the host tool
 `steno-calib` and keymux use the same channel). Version 2 added profiles and SOCD, version 3 the read-only measurement
-commands 0x50-0x52 (`benchmarking.md`), version 4 analog WASD, depth binds and the depth stream (0x48-0x4C, 0x60; the last section). Written and tested on the host only (`common/tests/protocol_profiles.rs`,
+commands 0x50-0x52 (`benchmarking.md`), version 4 analog WASD, depth binds and the depth stream (0x48-0x4C, 0x60),
+version 5 keymaps, events and the stream filter (0x61-0x7F, "Protocol 5" below).
+
+| ids | use |
+|---|---|
+| 0x01-0x30 | calibration, info, bootloader |
+| 0x40-0x4C | profiles, SOCD, WASD, binds |
+| 0x50-0x52 | measurement |
+| 0x60-0x6C | stream, stream filter, heartbeat, keymaps (protocol 5) |
+| 0x70-0x7F | events: board to host, unasked (protocol 5) |
+| **0x80-0xBF** | **reserved for the steno / tag-team messages** (two-chip link, keymux handshake) | Written and tested on the host only (`common/tests/protocol_profiles.rs`,
 `common/tests/service.rs`, `calib/src/profiles.rs`); **never run on hardware**.
 
 All integers are little endian. A request is one 64-byte report, byte 0 = command, unused bytes 0. The answer is one
@@ -87,7 +97,9 @@ An ack is `[cmd, 0, detail lo, detail hi, 0...]`.
 - **SetSocd**: `mode` 0 off, 1 neutral, 2 last input wins, 3 first input wins, 4 depth wins. `hysteresis` (0..1000) is
   used by depth wins only. A pair needs two different keys (an off pair may be anything valid); a key may be in at most
   one pair that is not off, per slot. Turning a pair off frees its keys.
-- **SaveProfile**: writes slot `slot` as it is in RAM into the stored page, keeps the other slots as they are stored
+- **ActivateProfile** (protocol 5): applied when every key is up (at once if none is down); refused with status 12
+  while an on-board profile key holds the override. The switch is reported as event 0x70.
+- **SaveProfile**: writes slot `slot` **and its keymap** as they are in RAM into the store, keeps the other slots as they are stored
   (or their defaults if no valid page is stored; unsaved live edits to other slots are not written), and records the
   slot that is **active at that moment** as the boot slot. To make slot 2 the boot profile: `ActivateProfile 2`, then
   `SaveProfile 2`.
@@ -107,6 +119,9 @@ An ack is `[cmd, 0, detail lo, detail hi, 0...]`.
 | 9 | BadPair | pair index 8 or higher |
 | 10 | BadSocd | invalid pair (same key twice, hysteresis above 1000), or a key already in another active pair |
 | 11 | BadExtras | the four WASD keys are not four different keys, tap length not 1..4000, or a bind that does not validate (key, depth 1..1000, keyboard usage) |
+| 12 | Overridden | `ActivateProfile` while the on-board override is on; detail = active slot |
+| 13 | BadAction | a keymap action that does not decode or validate; detail = its index in the request |
+| 14 | BadLayer | layer index 6 or higher (or layer 0 where its priority would change) |
 
 (2 and 3 are calibration statuses.) Malformed input always gets one of these; the firmware never panics on it.
 
@@ -174,13 +189,14 @@ configuration changed restart from scratch (both keys on at once count as presse
 
 ## Flash and save
 
-The page lives in flash sector 7 (0x0806_0000, 128 KB, `common/src/flash_layout.rs`), taken from the end of the app
-region (320 KB left for the app, which is about 58 KB). Layout (`common/src/profile.rs`): magic `STPF`, version 2 (version 1 pages are refused: nothing was ever written on a real board),
-key count, key table hash, slot count, boot slot, per slot 76 x KeyParams, 8 x pair (key A, key B, mode, 0,
-hysteresis), then the 68-byte extras block (mode, 4 WASD keys, tap length, 12 x bind), CRC-32. A page from another board revision (table hash), another version or key/slot count, a bad CRC, or
-a value that does not validate is rejected whole and the defaults are used. The calibration page (sector 3) is not
-touched. Erasing a 128 KB sector stalls the CPU for up to about 2 s (single bank): the keyboard and USB are
-unresponsive for that long while `SaveProfile` runs. Nothing else writes this sector. The page is only 4,164 bytes, so moving it to a 16 KB sector would shorten the stall a great deal; that needs a flash-layout change and is an owner decision (`docs/STATUS.md` section 3).
+Profiles live in the settings store (flash sectors 2-3, `common/src/store.rs`): one image holds the calibration
+page, the profile page and the keymap page; the two sectors are written in turn and the newest valid image wins, so a
+power cut during a save keeps the previous settings. A save erases one 16 KB sector (the CPU stalls a few hundred ms,
+not measured); a save that changes nothing writes nothing. Profile page (`common/src/profile.rs`): magic `STPF`,
+version 2, key count, key table hash, slot count, boot slot, per slot 76 x KeyParams, 8 x pair (key A, key B, mode, 0,
+hysteresis), the 68-byte extras block (mode, 4 WASD keys, tap length, 12 x bind), CRC-32. A page from another board
+revision, another version or key/slot count, a bad CRC, or a value that does not validate is rejected whole and the
+defaults are used; each page of the image falls back on its own.
 
 ## Analog WASD, depth binds and the depth stream (protocol 4)
 
@@ -228,7 +244,7 @@ past a shallow depth, down past a deep one, up past the deep one, up past the sh
 ### Depth stream (for a Linux host program)
 
 `Stream { every }` turns on a stream on its own input-only HID interface (usage page 0xFF01, interface 5): every
-`every`-th scan (1 = every scan, up to 8 kHz) becomes one 170-byte frame: frame number (u32; a gap is a skipped frame),
+`every`-th scan (1 = every scan, up to 8 kHz) becomes one 178-byte frame (protocol 5: + timestamp, below): frame number (u32; a gap is a skipped frame),
 key count, flags (bit 0 = analog WASD, bit 1 = mouse layer on), active slot, then the calibrated depth of every key (u16, 0..1000, 76 of them)
 and a 10-byte bitmap of the keys the firmware reports as pressed. Off at power-up; a host that reads slowly skips frames
 (the board keeps the newest), it never delays a keyboard report. Full rate is 1.4 MB/s of a 60 MB/s bus. Layout:
@@ -272,3 +288,69 @@ can be, is followed in about 0.15 s; a pressed key (more than 3 % of travel) hol
 correction is limited to 12.5 % of the key's span either way. The span is kept. Tracking pauses during `calib`.
 `DRIFT_*` in `settings.rs`; `DRIFT_TRACKING = false` turns it off. The constants are starting points: measure the
 warm-up drift on the bench (`steno-bench noise` cold and warm) before trusting them.
+
+## Protocol 5: keymaps, layers, mod-tap, key modes, events (`common/src/protocol_keymap.rs`)
+
+Host-tested only (`common/tests/{switching,keyboard,keymaps}.rs`, `keyengine/tests`, `calib/src/keymaps.rs`). A
+report the old decoder does not know is tried here. Slots 0-3, layers 0-5 (base, fn, mouse, l3, l4, l5), keys 0-75.
+
+| code | name | request (after byte 0) | answer |
+|---|---|---|---|
+| 0x61 | StreamFilter | `[1..2]` deadband (0 = filter off), `[3..4]` heartbeat ms (0 = none) | ack |
+| 0x62 | HostHeartbeat | none | `[2]` active slot, `[3]` bit 0 override, bit 1 raw keys with host, bit 2 switch pending, `[4]` pending slot (0xFF), `[5]` keymap page status |
+| 0x63 | GetKeymap | `[1]` slot, `[2]` layer, `[3]` first key | `[2]` slot, `[3]` layer, `[4]` first, `[5]` count (1..14), `[6..]` count x action |
+| 0x64 | SetKeymap | `[1]` slot, `[2]` layer, `[3]` first, `[4]` count (1..14), `[5..]` count x action | ack, detail = count; all or nothing |
+| 0x65 | GetLayers | `[1]` slot | `[2]` slot, `[3]` layer count (6), `[4..9]` priorities, `[10]` layers on now (bitmap, active slot only) |
+| 0x66 | SetLayer | `[1]` slot, `[2]` layer 1-5, `[3]` priority | ack |
+| 0x67 | GetModTap | `[1]` slot | `[2]` slot, `[3..26]` settings |
+| 0x68 | SetModTap | `[1]` slot, `[2..25]` settings | ack (status 8 if a value does not validate) |
+| 0x69 | GetKeyModes | `[1]` slot | `[2]` slot, `[3..21]` 2 bits per key (0 normal, 1 stream, 2 raw) |
+| 0x6A | SetKeyModes | `[1]` slot, `[2]` mode, `[3..12]` key bitmap | ack, detail = keys |
+| 0x6B | GetTapStats | `[1]` first key | `[2]` first, `[3]` count (1..7), per key 4 x u16: average tap (0.1 ms), samples, threshold ms, mod-tap threshold ms |
+| 0x6C | KeymapDefaults | `[1]` slot | ack (RAM only) |
+
+Everything is RAM only until `SaveProfile`. A keymap edit applies to keys pressed afterwards (held keys keep what
+they latched).
+
+**Action** (4 bytes: kind, 3 argument bytes, unused bytes 0): 0 transparent, 1 nothing, 2 key `[usage]`, 3 key with
+modifiers `[usage, HID modifier byte]`, 4 consumer `[u16]`, 5 Fn (= MO 1), 6 mouse layer (= MO 2), 7 bootloader, 8
+WASD toggle, 9 mouse `[code: 0-7 left right up down wheel-up wheel-down pan-left pan-right, 0x11-0x15 buttons]`, 10 MO
+`[layer]`, 11 TG, 12 TO, 13 mod-tap `[tap usage, hold usage]`, 14 tap-dance (two 12-bit parts: kind 0 key, 1 MO, 2
+TG, 3 TO, 4 one-shot; 8-bit argument), 15 one-shot `[modifier usage]`, 16 `CMD` `[u16 id]`, 17 profile toggle
+`[slot]`.
+
+**Mod-tap settings** (24 bytes): u16 tapping term, roll window, chord window, double-tap window, adaptive margin,
+tap-dance window, one-shot timeout; u8 multi-mod threshold; flags (bit 0 permissive hold, 1 same-hand roll, 2
+opposite-hand chord, 3 multi-mod, 4 adaptive, 5 predictive, 6 double-tap hold, 7 cross-hand unwrap); flags (bit 0 a
+hold that did nothing types the tap, bit 1 learn); u8 tap length in scans; 6 bytes 0. Defaults are keymux's (term
+130 ms, windows 150 / 50 / 300 ms, margin 30, tap-dance 250 ms, one-shot 5 s); learning is off in the gaming slot.
+
+**Semantics** (keymux, `keyengine`): layers stack by priority (base 0, Fn 2, the rest 1; equal priority: newest on
+top); a key's action is looked up when it goes **down** and kept until it comes up. Mod-tap: permissive hold, same-hand
+roll = tap, opposite-hand chord = hold, multi-mod, hold that did nothing = tap, double-tap then hold, cross-hand
+unwrap, adaptive threshold (EMA of the key's taps + margin, 50-500 ms). Tap-dance: tap after the window, hold past the
+term, second action on a double tap; another key decides it at once. One-shot: tapped = armed for the next key (5 s),
+held or used = plain modifier. Engine-made events are sent in order, one report step per scan, a tap held 8 scans.
+
+**Switching**: a profile switch (host or board) happens only when no key is down. An on-board `profile:N` key switches
+and sets the override (host `ActivateProfile` refused, status 12); the next on-board toggle of the overriding slot
+hands control back without switching, another slot's key switches and keeps it.
+
+**Key modes**: `stream` keys (and `raw` keys) drive the stream's activity filter; `raw` keys send nothing from the
+board while the host's heartbeat (0x62) came within 3 s, and act as normal keys again once it stops. Either change
+waits until all keys are up.
+
+**Events** (board to host, unasked, byte 1 = 0; a host waiting for an answer skips them):
+
+| code | event | bytes |
+|---|---|---|
+| 0x70 | profile switched | `[2]` slot, `[3]` source (0 host, 1 board key, 2 recovery), `[4]` override on |
+| 0x71 | `CMD` key | `[2..3]` id, `[4]` 1 down / 0 up |
+| 0x72 | raw keys | `[2]` 1 = with the host, 0 = back to the board |
+
+**Depth stream frame** (protocol 5): 178 bytes, the 170 of protocol 4 plus `[170..173]` board time in us, `[174]` why
+(bit 0 activity, bit 1 heartbeat), 3 bytes 0. With a deadband, a paced scan becomes a frame only if a watched key
+moved more than the deadband or changed state since the last frame, or the heartbeat (100 ms default) passed.
+
+**Recovery**: R2C1 + R2C13 held at plug-in: every profile and keymap back to its default and saved (calibration kept),
+event 0x70 with source 2.

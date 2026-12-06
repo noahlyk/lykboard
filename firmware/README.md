@@ -11,12 +11,14 @@ stream, mouse keys, rest tracking: `docs/hid-profiles.md`. Measurement mode and 
 firmware/
   Cargo.toml          workspace; host crates (common, calib) are the default members
   .cargo/config.toml  target dir, DFU runner, aliases fw-build / fw-clippy / fw-flash
-  common/             no_std, host-tested: key table, keymap, calibration, rapid trigger, HID reports, protocol
+  keyengine/          no_std, host-tested: keymux's layers, mod-tap, tap-dance, one-shot, tap stats (keymux tests ported)
+  common/             no_std, host-tested: key table, keymaps, calibration, rapid trigger, HID reports, protocol, store
     build.rs, keygen.rs  key table from pcb/kicad/libhmk-analog.json + pcb/layout.json
   board/              F723 glue for app and bootloader: clocks, USB HS PHY driver, boot key, boot request
   app/                keyboard (embassy): scan, filter, rapid trigger, NKRO at 8 kHz, vendor HID, DFU runtime
   bootloader/         direct-write USB DFU bootloader
-  calib/              host CLI steno-calib (hidapi): info, status, calibrate, reset, bootloader, profile, socd, wasd, bind, stream
+  calib/              host CLI steno-calib (hidapi): info, status, calibrate, reset, bootloader, profile, socd, wasd, bind,
+                      keymap, layer, modtap, mode, taps, heartbeat, stream
   bench/              host CLI steno-bench (hidapi): rate, noise, sweep, repeat, scan, --selftest on a simulated board
   docs/               hid-profiles.md (protocol), benchmarking.md (measurements)
   tools/flash.sh      cargo runner: ELF -> .bin -> dfu-util
@@ -30,8 +32,15 @@ firmware/
   channels on LQFP-100 (ADC3 only on PA0-3 / PC0-3), the selects share one port, the bootloader key is channel 0 of
   its mux and the MCU is an F723. Override with `STENO_ANALOG_JSON` / `STENO_LAYOUT_JSON`. `TABLE_HASH` goes into the
   calibration page, so a page from another board revision is rejected.
-- **Keymap** (`common/src/keymap.rs`): the locked layout by key id, resolved at compile time (unknown, duplicate or
-  unbound key = build error). Fn layer transparent, action latched at key-down, no dual-role keys. Fn groups: F row
+- **Keymaps** (`common/src/{keymap,keymaps}.rs`, `keyengine/`): per slot 6 layers (base, fn, mouse, l3-l5) with
+  priorities, mod-tap settings and a mode per key, editable over HID (`steno-calib keymap ...`) and saved with the
+  slot. Actions: keys (with modifiers), MO / TG / TO, mod-tap (keymux: permissive hold, roll / chord, multi-mod,
+  double-tap hold, cross-hand unwrap, adaptive timing), tap-dance, one-shot, `CMD` id, profile toggle, board keys.
+  Latched at key-down. Engine-made events go out in order, one report step per scan, taps held 8 scans (1 ms).
+  Differences from keymux: hands by key position, undecided mod-taps resolved in press order, a rolled mod-tap's tap
+  key is released with the key (keymux leaves it down). Tap statistics are RAM only.
+- **Defaults** (`common/src/keymap.rs`): the locked layout by key id, resolved at compile time (unknown, duplicate or
+  unbound key = build error). Fn layer transparent, no dual-role keys. Fn groups: F row
   media, number row F13-F24, right-hand navigation with the browser toolbar under the arrows, transport on Q-T, apps on
   Z-V; `A S D F` = Super Alt Ctrl Shift and `;` = Super are plain modifiers while Fn is held (keymux home-row order).
   Right Alt sends Right Alt (AltGr on some layouts). Media and launch keys are consumer usages (Mute, Vol,
@@ -42,12 +51,17 @@ firmware/
   mm. Dead zones are stretched, not clipped (edges cannot turn noise into chatter). Typing defaults in
   `common/src/settings.rs`: actuation 40 %, rapid trigger 6 % / 6 %, release hysteresis 5 %, dead zones 4 % top and
   bottom.
-- **Profiles and SOCD** (`common/src/{profile,socd,engine,service}.rs`, `protocol.rs`; host side
-  `calib/src/profiles.rs`): 4 slots, 8 SOCD pairs each, live over vendor HID, `SaveProfile` the only flash write.
-  Spec: `docs/hid-profiles.md`.
+- **Profiles and SOCD** (`common/src/{profile,socd,engine,service,switch}.rs`, `protocol.rs`; host side
+  `calib/src/profiles.rs`): 4 slots, 8 SOCD pairs each, live over vendor HID. A switch waits until all keys are up; an
+  on-board `profile:N` key overrides the host until the next on-board toggle. Spec: `docs/hid-profiles.md`.
+- **Store** (`common/src/store.rs`, `app/src/store.rs`): calibration, profile and keymap pages in one 12.7 KB image,
+  sectors 2 and 3 written in turn; the newest valid image wins, a power cut keeps the previous one, an unchanged save
+  writes nothing. Written only by `SaveProfile`, `CalSave`, `CalReset` and the recovery combo.
+- **Recovery** (`common/src/recovery.rs`): R2C1 + R2C13 held at plug-in resets every profile and keymap to its
+  default and saves it; calibration kept. R1C1 at plug-in is still the DFU key.
 - **Calibration** (`common/src/calib.rs`): rest (1 s average + peak-to-peak noise), then each key to the bottom once;
   either sensor direction. Page: magic, version, key count, table hash, 6 bytes per key, CRC-32; anything wrong falls
-  back to power-up rest levels with a guessed span. Flash sector 3, which DFU never touches.
+  back to power-up rest levels with a guessed span. Lives in the store (sectors 2-3), which DFU never touches.
 - **Scan** (`app/src/scan.rs`): per step one BSRR write to PE7-PE9, cycle-counted 1 us settle, ADC1/2/3 convert 4/3/3
   inputs in scan mode, DMA2 streams 4/2/0 append to per-ADC buffers; 8 steps per scan, started every 125 us by an
   embassy `Ticker` (not tied to USB start-of-frame: phase arbitrary). PE10 (TP11) high during a scan. 48 us calculated
@@ -67,17 +81,22 @@ firmware/
   at 20 ms). Bus reset returns to report protocol. Remote wakeup on (the board cannot meet the 2.5 mA suspend limit).
 - **Bootloader** (`bootloader/src/main.rs`): stays in DFU if the app asked (RAM word set by DFU DETACH, Fn+B or
   `steno-calib bootloader`), if R1C1 is held at power-up (read once on PA0 after 500 us for the 2.2 k / 22 nF filter),
-  or if the app's vector table is invalid; else jumps to 0x0801_0000. Writes only app sectors, the first 16 bytes
+  or if the app's vector table is invalid; else jumps to 0x0801_0000. The R1C1 threshold comes from the calibration
+  page of the newest store image. Writes only app sectors, the first 16 bytes
   (stack pointer, reset vector) last, so an interrupted download stays in DFU. No rollback, no image CRC.
 
 ### Flash map (`common/src/flash_layout.rs`; `memory.x` files tested against it)
 
 | Sectors | Range | Size | Use |
 |---|---|---|---|
-| 0-2 | 0x0800_0000-0x0800_BFFF | 48 KB | bootloader (about 20 KB) |
-| 3 | 0x0800_C000-0x0800_FFFF | 16 KB | calibration page |
-| 4-6 | 0x0801_0000-0x0805_FFFF | 320 KB | app (about 58 KB) |
-| 7 | 0x0806_0000-0x0807_FFFF | 128 KB | profile page (4,164 bytes; a 16 KB sector would do, gate 11) |
+| 0-1 | 0x0800_0000-0x0800_7FFF | 32 KB | bootloader (19.8 KB) |
+| 2-3 | 0x0800_8000-0x0800_FFFF | 2 x 16 KB | settings store A / B (calibration + profiles + keymaps, 12.7 KB image) |
+| 4-7 | 0x0801_0000-0x0807_FFFF | 448 KB | app (82 KB flash; 52 KB static RAM + stack) |
+
+Layout 3 (2026-12-05). Trade-off chosen: the bootloader gave up 16 KB (12 KB headroom left; at 16 KB it does not fit,
+19.7 KB even at opt-level z), so the two 16 KB sectors give a true A/B store and the 2 s stall is gone. Calibration
+moved into the store (rewritten on every save, but always with the previous copy intact); the bootloader reads it
+from the newest image.
 
 Sector sizes (4 x 16, 64, 3 x 128 KB) from the STM32F723VE regions in stm32-metapac 21.0.0, **not re-checked against
 RM0431**. RAM 256 KB from 0x2000_0000 (DTCM 64 KB + SRAM 192 KB); the top 16 bytes hold the boot request and are left
@@ -148,7 +167,7 @@ stm32flash -w steno-bootloader.bin -v -S 0x08000000 /dev/ttyUSB0
 cargo fw-flash        # = cargo run --release --target thumbv7em-none-eabihf -p steno-app
 ```
 
-`tools/flash.sh` converts the ELF to .bin, refuses anything not linked for 0x0801_0000 or larger than the 320 KB app
+`tools/flash.sh` converts the ELF to .bin, refuses anything not linked for 0x0801_0000 or larger than the 448 KB app
 region, then runs `dfu-util -d 1209:0001,1209:0002 -w -D steno-app.bin`: DETACH reboots the app into the bootloader,
 dfu-util waits and downloads, the bootloader restarts into the new app. Works also when already in the bootloader
 (R1C1, Fn+B, no valid app). `FLASH_DRY_RUN=1 cargo fw-flash` prints the command (tested). The bootloader itself is
@@ -180,6 +199,19 @@ cargo run -p steno-calib -- profile get gaming --json             # machine read
 
 Boots into the last saved active profile, or `typing` when nothing valid is saved. Bytes, defaults, error codes and
 semantics: `docs/hid-profiles.md`.
+
+## Keymaps
+
+```
+cargo run -p steno-calib -- keymap set typing base R4C5 mt:f/lshift  # home-row Shift on F (RAM)
+cargo run -p steno-calib -- keymap get typing --layer base
+cargo run -p steno-calib -- modtap set typing --adaptive on --term 150
+cargo run -p steno-calib -- mode set typing raw --keys R3C3,R3C4      # host processes these (needs its heartbeat)
+cargo run -p steno-calib -- profile save typing                       # profile and keymap to flash
+```
+
+Action syntax and every command: `steno-calib help`, `docs/hid-profiles.md` (protocol 5). Locked out by a keymap: hold
+R2C1 + R2C13 while plugging in.
 
 ## Measuring
 
@@ -235,21 +267,21 @@ Order matters: 1 decides whether the MCU stays.
    whether the busy-wait scan (48 of every 125 us in thread mode) starves USB.
 5. **ADC levels**: rest level and swing, `MIN_SPAN` (200 LSB), clipping and rest-noise thresholds, filter shift,
    rapid trigger settings: all starting values.
-6. **Flash**: sector map (stm32-metapac, not the RM), embassy F7 erase/write on sector 3, CPU stall during erase,
-   calibration surviving a DFU update.
+6. **Flash**: sector map (stm32-metapac, not the RM), embassy F7 erase/write on sectors 2-3, CPU stall during a
+   16 KB erase (time it), the store surviving a DFU update, power cut during a save (host-simulated only).
 7. **DFU**: DETACH -> reboot -> bootloader, dfu-util download, deferred vector-table write, self-reset after
-   manifestation, sector erases (up to about 2 s for 128 KB) inside a DNLOAD transfer under dfu-util's timeout.
+   manifestation, sector erases (up to about 2 s for 128 KB, sectors 5-7) inside a DNLOAD transfer under dfu-util's
+   timeout.
 8. **Bootloader entry**: RAM request word surviving a system reset, R1C1 read at reset with floating selects
    (pull-downs), thresholds (calibrated 50 % travel; uncalibrated > 600 LSB from mid-scale, a guess), jump into the
    app (VTOR, stack, peripherals in reset state).
 9. **HID**: boot protocol in BIOS/UEFI, NKRO descriptor on Linux/Windows/macOS, consumer keys on the desktop.
 10. **Power**: board declares 500 mA; real draw unmeasured.
-11. **Profiles and SOCD**: commands 0x40-0x47 on the real interface; the sector-7 page (embassy F7 erase/write on 128
-    KB, the up to 2 s stall during `SaveProfile` and whether host and USB survive it, the page surviving DFU, the app
-    fitting the 320 KB region); added per-scan time (`steno-calib info`); default gaming/steno values; SOCD feel;
-    keymux driving the protocol. Device side host-tested only (`common/tests/service.rs`). Owner decision
-    (`../docs/STATUS.md` 3): move the page to a 16 KB sector (`flash_layout.rs`, both linker scripts, the DFU range
-    check).
+11. **Profiles, SOCD, keymaps (protocol 5)**: commands 0x40-0x4C and 0x61-0x6C on the real interface; the save
+    stall (one 16 KB erase) and whether host and USB survive it; added per-scan time (keymap tick every scan,
+    `steno-calib info`); default gaming/steno values; SOCD and mod-tap feel; events (0x70-0x72) reaching keymux;
+    the recovery combo; keymux driving the protocol. Device side host-tested only (`common/tests/{service,
+    switching,keyboard,keymaps,store}.rs`, `keyengine/tests`).
 12. **Scan vs USB, suspend, bring-up** (2026-11-29 audit): measure `report_latency_us` and start jitter before
     aligning the scan to SOF; the 2.5 mA suspend limit cannot be met (sensors about 53 mA): check the port stays
     powered and remote wakeup works; scope PE10 (TP11) for a steady 125 us period and an about 48 us pulse, none

@@ -2,6 +2,10 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits and from re-running the checks on 2026-11-29; current status and open items are in `STATUS.md`. Nothing has been ordered or built. The commits after `78e64fe` (2026-11-28) are local only; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-12-05 (branch `fw-roadmap`)
+
+- Firmware roadmap items 1-10 (`docs/ARCHITECTURE.md` 4), host-tested only: flash layout 3 (bootloader 32 KB, A/B settings store in sectors 2-3, app 448 KB; no 2 s save stall), run-time keymaps per slot (6 layers, priorities, mod-tap, tap-dance, one-shot, keys with modifiers) on the new `firmware/keyengine` crate ported from keymux with its tests, tap statistics, profile switches only with all keys up and an on-board override, events to the host (profile, `CMD`, raw keys), per-key modes with heartbeat fallback, stream activity filter and timestamps, recovery combo R2C1 + R2C13, vendor protocol 5 (0x80-0xBF reserved for steno), `steno-calib keymap / layer / modtap / mode / taps / heartbeat`. 364 host tests; `cargo fw-clippy` and `cargo fw-build` pass (app 82 KB, bootloader 19.8 KB); **not run on hardware**.
+
 ## 2026-12-03
 
 - CAD: USB-C cable relief centred on the port and the same shape as it (12.74 x 6.96, notches the case bottom; was a 12.6 box 0.5 mm high) and flush (port 0.10 behind the pocket floor, was 0.22), opening 9.24 x 3.46, the shell's own rounded outline + 0.15 each side (was a 0.35-corner rectangle with 0.35). `make cad` peak memory 7+ GB -> 1.1 GB (imported part models were deep-copied with the whole board). `cad/steno-board.sc` regenerated.
