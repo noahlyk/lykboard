@@ -2,7 +2,7 @@
 
 Source of truth: `tools/generate.py` (`MCU_PINS`, `ESP_PINS`, `FLASH_PINS`); this file is for the firmware. Sources:
 ST DS11853 Rev 10, stm32-metapac 21 (`STM32F723VE`: AF numbers, DMA request map), ESP32-S3 Series Datasheet v2.2,
-Espressif ESP32-S3 Hardware Design Guidelines (schematic checklist), Winbond W25Q512JV / W25Q256JV (same WSON-8 pinout).
+Espressif ESP32-S3 Hardware Design Guidelines (schematic checklist), Winbond W25Q01JV / W25Q512JV (same WSON-8 pinout).
 
 ## Link
 
@@ -52,7 +52,7 @@ requires). Keep the GPIO speed low on PD14.
 
 | ESP32-S3 pin | Net / part | Why |
 |---|---|---|
-| 51 GPIO45 | R403 10 k to GND | VDD_SPI = 3.3 V (datasheet Table 3-4): the R8's octal PSRAM and the W25Q512JV are 3.3 V parts |
+| 51 GPIO45 | R403 10 k to GND | VDD_SPI = 3.3 V (datasheet Table 3-4): the R8's octal PSRAM and the flash are 3.3 V parts, and pin 29 is tied to +3V3B (below). **Never strap or eFuse VDD_SPI to 1.8 V**: the 1.8 V regulator would drive into the 3.3 V rail |
 | 52 GPIO46 | NC (internal pull-down) | 0 with GPIO0 = 0 → joint download boot (Table 3-3) |
 | 8 GPIO3 | NC | JTAG source strap, only read with an eFuse set |
 | 28 SPICS1, 38-42 GPIO33-37 | NC | used inside the package by the octal PSRAM |
@@ -60,7 +60,7 @@ requires). Keep the GPIO speed low on PD14.
 | 25 / 26 GPIO19 / 20 | `BRAIN_USB_DM` / `BRAIN_USB_DP`, test pads only | USB Serial/JTAG for bring-up with a cut cable |
 | 53 / 54 XTAL_N / XTAL_P | Y400 40 MHz ±10 ppm, C430 / C431 22 pF | the ESP32-S3 firmware supports only 40 MHz |
 
-## QSPI flash U401 (W25Q512JVEIQ, 64 MB, 3.3 V)
+## QSPI flash U401 (W25Q01JVZEIQ, 128 MB, 3.3 V)
 
 | ESP32-S3 pin | Net | Flash pin |
 |---|---|---|
@@ -70,11 +70,19 @@ requires). Keep the GPIO speed low on PD14.
 | 35 SPID | `QSPI_IO0` | 5 DI (IO0) |
 | 33 SPICLK | `QSPI_CLK` | 6 CLK |
 | 30 SPIHD | `QSPI_IO3` | 7 /HOLD (IO3) |
-| 29 VDD_SPI | `BRAIN_VSPI` (C404 100 nF + C403 1 µF at pin 29, C410 100 nF 1.1 mm from flash pin 8) | 8 VCC |
+| 29 VDD_SPI | `+3V3B` (C404 100 nF + C403 1 µF at pin 29, C410 100 nF 1.1 mm from flash pin 8) | 8 VCC |
 
-64 MB because the lexicon (37.7 MB flat) + packed dictionary (8.0 MB) + A/B app images do not fit 32 MB. **Over 16 MB
-the flash needs 4-byte addressing** (the ESP32-S3 supports it; the MMU maps the flash into the address space in windows,
-not all 64 MB at once: ARCHITECTURE 5.5 check #3). Same footprint and pinout as the W25Q256JV (fallback, 32 MB).
+**Flash power.** VCC comes from `+3V3B` by copper, not through the chip's VDD_SPI switch: that is 14 ohm (datasheet v2.2
+Table 5-3), so a flash reading at 40 mA gets 2.74 V and at 80 mA 2.18 V (it needs 2.7 V). The switch (GPIO45 low) shorts
+VDD_SPI to VDD3P3_RTC, which is the same rail, so it only parallels the copper (TRM 1.8 section 10.3, p.574). Feeding
+VDD_SPI from outside is allowed: datasheet Table 5-2 "VDD_SPI (as input)" 1.8-3.6 V; HW design guidelines (release
+master of 2026-12-04) p.7 "VDD_SPI can also be driven by an external power supply" (they recommend the output; they do
+not forbid this), with all supplies coming up together (same page), which one LDO does.
+
+The images need over 32 MB (lexicon 37.7 MB flat + packed dictionary 8.0 MB + A/B app images). **Over 16 MB the flash
+needs 4-byte addressing** (the ESP32-S3 supports it; the MMU maps the flash into the address space in windows, not all of
+it at once: ARCHITECTURE 5.5 check #3). Partition tables: `firmware/brain/README.md` (128 MB default, 64 MB for the fallback). Fallback: W25Q512JVEIQ (64 MB), same
+land (its exposed pad is larger: check).
 
 ## Power
 

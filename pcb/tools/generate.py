@@ -415,7 +415,7 @@ POWER_PARTS = [  # (ref, value, footprint, anchor (key-area mm), rotations to tr
     ("C305", "100n", C0805, (LDO_AT[0] - 29.0, LDO_AT[1]), (0, 90), [("1", "+3V3A"), ("2", "GND")]),
 ]
 
-# --- Rev B brain: ESP32-S3R8 (QFN-56 7 x 7, 8 MB octal PSRAM in the package, 3.3 V VDD_SPI) + 64 MB QSPI flash, all in
+# --- Rev B brain: ESP32-S3R8 (QFN-56 7 x 7, 8 MB octal PSRAM in the package, 3.3 V VDD_SPI) + 128 MB QSPI flash, all in
 # the free patch east of the MCU between R5C9, T4 and R6C10 (no copper of rev A there; placement.json "brain").
 # Sources: ESP32-S3 Series Datasheet v2.2 (Table 2-1 pins, 2-14 flash pins, 3-3 boot, 3-4 VDD_SPI, 5-2 / 5-3, Fig. 7-1
 # package), Espressif ESP32-S3 Hardware Design Guidelines "Schematic Checklist" (read 2026-12-05).  pcb/brain-pins.md.
@@ -424,7 +424,7 @@ POWER_PARTS = [  # (ref, value, footprint, anchor (key-area mm), rotations to tr
 # its own AP2114H (U402, +3V3B) beside it: about 100 mA typ / 140 mA planning, 0.27 W at 5.25 V, no switching node next
 # to the Hall sensors.
 BRAIN = PLACEMENT["brain"]             # {"x", "y"}: ESP32-S3 centre, key-area mm; "region": free rectangles for the parts
-ESP_PART, FLASH_PART = "ESP32-S3R8", "W25Q512JVEIQ"
+ESP_PART, FLASH_PART = "ESP32-S3R8", "W25Q01JVZEIQ"
 ESP_FP_NAME = "QFN-56-1EP_7x7mm_P0.4mm_EP4x4mm_HandSolder_Vias"
 ESP_TOE_EXTRA = 0.3                    # QFN pads lengthened outward (drag soldering), like the MCU
 ESP_EP_VIAS = 1.3                      # 3 x 3 thermal / ground vias in the 4 x 4 exposed pad, this pitch, 0.3 / 0.6 mm (house
@@ -440,7 +440,10 @@ ESP_PIN_NAMES = dict(enumerate((
 assert len(ESP_PIN_NAMES) == 57
 ESP_PINS = {
     "2": "+3V3B", "3": "+3V3B", "20": "+3V3B", "46": "+3V3B", "55": "+3V3B", "56": "+3V3B", "57": "GND",
-    "29": "BRAIN_VSPI",                # VDD_SPI out (3.3 V from VDD3P3_RTC through 14 ohm) -> flash VCC
+    "29": "+3V3B",                     # VDD_SPI tied to +3V3B, which feeds the flash (and the in-package PSRAM): the internal
+                                       # 14 ohm switch (3.3 V -> 2.2 V at 80 mA) cannot.  DS v2.2 Table 5-2 "VDD_SPI (as input)",
+                                       # HW design guidelines p.7 "VDD_SPI can also be driven by an external power supply";
+                                       # GPIO45 stays low (3.3 V): the switch then only parallels this copper (TRM 1.8 p.574)
     "4": "BRAIN_EN",                   # CHIP_PU: driven by the F723 (PD14), R400 100 k to GND
     "5": "BRAIN_BOOT",                 # GPIO0 strap, 10 k pull-up
     "14": "BRAIN_IRQ",                 # GPIO9 out
@@ -455,12 +458,12 @@ ESP_PINS = {
 }
 for _p in ESP_PINS:
     assert _p in {str(k) for k in ESP_PIN_NAMES}, _p
-# Winbond W25Q512JV, 64 MB (lexicon 37.7 MB + dictionary 8.0 MB + A/B app images do not fit 32 MB), WSON-8 8 x 6, same
+# Winbond W25Q01JV, 128 MB (the images need over 32 MB: lexicon 37.7 MB + dictionary 8.0 MB + A/B app images do not fit 32 MB), WSON-8 8 x 6, same
 # pinout as SOIC-8 and the W25Q256JV: 1 /CS, 2 DO (IO1), 3 /WP (IO2), 4 GND, 5 DI (IO0), 6 CLK,
 # 7 /HOLD (IO3), 8 VCC; the -IQ part ships with QE = 1 (quad); exposed pad 9 tied to GND
 FLASH_PINS = {"1": ("/CS", "QSPI_CS"), "2": ("DO/IO1", "QSPI_IO1"), "3": ("/WP/IO2", "QSPI_IO2"), "4": ("GND", "GND"),
               "5": ("DI/IO0", "QSPI_IO0"), "6": ("CLK", "QSPI_CLK"), "7": ("/HOLD/IO3", "QSPI_IO3"),
-              "8": ("VCC", "BRAIN_VSPI"), "9": ("EP", "GND")}
+              "8": ("VCC", "+3V3B"), "9": ("EP", "GND")}
 
 # --- USB-C on the BACK edge, centred on USB_X, bottom side, mouth pointing straight out of the
 # board: GCT USB4105-GF-A-060, USB 2.0, 16 SMT contacts in ONE row on the bottom side (0.5 mm pitch for the
@@ -507,7 +510,7 @@ LCSC = {
     ("SWD pads 1x5 (SWDIO SWCLK NRST 3V3 GND)", "PinHeader_1x05_P1.27mm_Vertical"): "(any 1x5 1.27 mm header; not fitted)",
     (SENSOR_PART["value"], "SOT-23"): SENSOR_PART["lcsc"],
     # rev B brain (JLC parts API 2026-12-05: stock and unit price in the BOM notes)
-    (ESP_PART, ESP_FP_NAME): "C2913194", (FLASH_PART, WSON_FP_NAME): "C7389628",
+    (ESP_PART, ESP_FP_NAME): "C2913194", (FLASH_PART, WSON_FP_NAME): "(not LCSC: Mouser W25Q01JVZEIQ)",
     ("40 MHz", XTAL_FP_NAME): "C5444549", ("10k", "R_0603_1608Metric"): "C98220",
     # brain decoupling, 0402 (JLC parts API 2026-12-05, all JLC basic parts): Samsung CL05B104KO5NNNC 100 nF X7R 16 V
     # (34.9M pcs), CL05A105KA5NQNC 1 uF X5R 25 V (9.3M), CL05A106MQ5NUNC 10 uF X5R 6.3 V (8.4M), FH 0402CG220J500NT 22 pF C0G (2.3M)
@@ -537,10 +540,8 @@ BOM_NOTES = {
     (ESP_PART, ESP_FP_NAME): "Espressif ESP32-S3R8, 8 MB octal PSRAM in package, VDD_SPI 3.3 V (datasheet v2.2 Table 1-1); "
         "LCSC 16.8k pcs, $3.08 (2026-12-05). QFN-56 0.4 mm: hot air or stencil; pads lengthened 0.3 mm for drag soldering, "
         "exposed pad = GND through 9 vias (solder from the top through them if no hot air)",
-    (FLASH_PART, WSON_FP_NAME): "Winbond 64 MB quad SPI NOR, 3.3 V, 133 MHz, WSON-8 8 x 6, "
-        "0.8 mm max (LCSC 3.4k pcs, $9.34, 2026-12-05); powered from the brain's VDD_SPI. Over 16 MB it needs 4-byte "
-        "addressing (the ESP32-S3 supports it; its MMU maps the flash in windows). Fallback: C97522 W25Q256JVEIQ, 32 MB, "
-        "same footprint",
+    (FLASH_PART, WSON_FP_NAME): "Winbond 128 MB (1 Gbit) quad SPI NOR, 3.3 V, WSON-8 8x6; up to 100 mA reading, so VCC comes from +3V3B, "
+        "not through the ESP32-S3 VDD_SPI switch. Fallback W25Q512JVEIQ (64 MB), same land (its EP is larger: check)",
     ("40 MHz", XTAL_FP_NAME): "XL2EL89CPI-111YLC-40M, 40 MHz +-10 ppm, CL 15 pF, ESR 40 ohm, 3225 (LCSC C5444549; same specs as the "
         "YXC X322540MPB4SI, C9010, of which LCSC had 55 left on 2026-12-07); the ESP32-S3 firmware supports only 40 MHz, +-10 ppm "
         "(HW guide). Pads 1/3 = crystal",
@@ -1433,7 +1434,7 @@ def esp_footprint():
 ESP_SYMBOL = {str(k): (n_, "power_in" if n_.startswith(("VDD", "GND")) else
                        "passive" if n_ in ("LNA_IN", "XTAL_N", "XTAL_P") else
                        "input" if n_ == "CHIP_PU" else "bidirectional") for k, n_ in ESP_PIN_NAMES.items()}
-ESP_SYMBOL["29"] = ("VDD_SPI", "power_out")
+ESP_SYMBOL["29"] = ("VDD_SPI", "power_in")      # fed from +3V3B, see ESP_PINS
 esp = None
 for _r in (0, 90, 180, 270):          # sides: CHIP_PU / GPIO0 west (to the MCU), SPI slave north, flash east, crystal south
     esp = esp_footprint()

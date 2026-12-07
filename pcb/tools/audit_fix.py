@@ -15,6 +15,8 @@ Steps (each is idempotent and prints what it changed):
   u401          (datasheet audit) copper around U401 for the longer pads: C410 0.4 mm west, the QSPI_IO0 via out of the pads'
                 way, the QSPI_IO1 via from under the package to beside pad 2
   u401-pads     U401's pin pads 0.5 mm past the body (tools/footprints.py); run after u401, in its own process
+  vspi          the flash cannot run through the ESP32-S3's 14 ohm VDD_SPI switch: net BRAIN_VSPI becomes +3V3B, joined by a
+                2.2 mm 0.4 mm F.Cu tie beside U400 pin 29 (schematic: generate.py)
   u400-silk     U400's small library pin-1 triangle goes: tools/silk.py draws the big dot in that spot
 After a run: kicad-cli DRC, tools/check_spec.py, check_usb.py and the tests have to stay green (the caller runs them).
 Needs python pcbnew; `git checkout kicad/steno.kicad_pro` after KiCad tools ran."""
@@ -165,12 +167,13 @@ def u401(b):
         return "U401 surroundings: already done"
     assert abs(x - 209.64) < 0.01 and abs(y - 151.795) < 0.01, (x, y)
     gone = _pick(b, "GND", (208.3, 151.7, 209.3, 151.9))                          # C410's GND stub and via
-    gone += _pick(b, "BRAIN_VSPI", (210.0, 151.7, 211.3, 151.9), both=True)
+    vcc = cap.FindPadByNumber("1").GetNetname()            # BRAIN_VSPI then, +3V3B since the vspi step
+    gone += _pick(b, vcc, (210.0, 151.7, 211.3, 151.9), both=True)
     gone += [t for t in _pick(b, "QSPI_IO0", (210.4, 154.7, 211.1, 155.6)) if max(p[1] for p in _ends(t)) > 154.9]
     gone += _pick(b, "QSPI_IO1", (217.3, 153.1, 217.6, 153.4))
     cap.SetPosition(_pt(209.24, 151.795))
-    _path(b, "BRAIN_VSPI", [(211.25, 151.795), (209.72, 151.795)], 0.2)
-    _path(b, "BRAIN_VSPI", [(209.95, 151.55), (209.72, 151.78), (209.72, 151.795)], 0.25)
+    _path(b, vcc, [(211.25, 151.795), (209.72, 151.795)], 0.2)
+    _path(b, vcc, [(209.95, 151.55), (209.72, 151.78), (209.72, 151.795)], 0.25)
     _path(b, "GND", [(208.76, 151.795), (208.76, 151.46), (208.3, 151.0)], 0.3)
     _via(b, "GND", 208.3, 151.0)
     _path(b, "QSPI_IO0", [(210.65, 148.05), (210.65, 154.4), (210.35, 154.7), (210.05, 154.7)], 0.25, "F.Cu")
@@ -196,16 +199,41 @@ def u400_silk(b):
     return "U400: library pin-1 triangle removed"
 
 
+def vspi(b):
+    b.FindFootprintByReference("U401").SetValue("W25Q01JVZEIQ")      # the 128 MB part (generate.py FLASH_PART)
+    old = b.FindNet("BRAIN_VSPI")
+    if old is None or not any(p.GetNetname() == "BRAIN_VSPI" for f in b.GetFootprints() for p in f.Pads()):
+        return "BRAIN_VSPI: already part of +3V3B"
+    new = b.FindNet("+3V3B")
+    n = 0
+    for it in [p for f in b.GetFootprints() for p in f.Pads()] + list(b.GetTracks()):
+        if it.GetNetname() == "BRAIN_VSPI":
+            it.SetNet(new)
+            n += 1
+    # the tie: from the +3V3B column at x 205.05 to the former VDD_SPI column at x 207.25, both split at the junction
+    y, gone = 144.5, []
+    for x in (205.05, 207.25):
+        t = next(t for t in b.GetTracks() if t.GetClass() == "PCB_TRACK" and t.GetLayerName() == "F.Cu"
+                 and all(abs(p[0] - x) < 0.001 for p in _ends(t)) and min(p[1] for p in _ends(t)) < y < max(p[1] for p in _ends(t)))
+        a, c = _ends(t)
+        _path(b, "+3V3B", [a, (x, y), c], t.GetWidth() / M, "F.Cu")
+        gone.append(t)
+    _path(b, "+3V3B", [(205.05, y), (207.25, y)], 0.4, "F.Cu")
+    for t in gone:
+        b.Remove(t)
+    return "BRAIN_VSPI -> +3V3B: %d pads / tracks / vias, 2.2 mm tie at y %.1f" % (n, y)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--pcb", default=pcbq.DEFAULT_PCB)
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("steps", nargs="+", choices=["j2-relief", "vias-off-pads", "dedupe-stacked", "c314", "u401", "u401-pads", "u400-silk"])
+    ap.add_argument("steps", nargs="+", choices=["j2-relief", "vias-off-pads", "dedupe-stacked", "c314", "u401", "u401-pads", "u400-silk", "vspi"])
     a = ap.parse_args()
     b = pcbq.load(a.pcb)
     for s in a.steps:
-        if s in ("c314", "u401", "u401-pads", "u400-silk"):
-            print({"c314": c314, "u401": u401, "u401-pads": u401_pads, "u400-silk": u400_silk}[s](b))
+        if s in ("c314", "u401", "u401-pads", "u400-silk", "vspi"):
+            print({"c314": c314, "u401": u401, "u401-pads": u401_pads, "u400-silk": u400_silk, "vspi": vspi}[s](b))
         elif s == "j2-relief":
             print(j2_relief(b))
         elif s == "dedupe-stacked":

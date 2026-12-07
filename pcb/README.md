@@ -71,7 +71,7 @@ After `generate.py`: `git checkout kicad/steno_fp.pretty` (only UUIDs change the
 
 ## 2b. Rev B: the brain
 
-ESP32-S3R8 (U400) + W25Q512JV 64 MB QSPI flash (U401) + 40 MHz crystal (Y400) + its own AP2114H LDO (U402, VBUS →
+ESP32-S3R8 (U400) + W25Q01JV 128 MB QSPI flash (U401, VCC from +3V3B: `brain-pins.md`) + 40 MHz crystal (Y400) + its own AP2114H LDO (U402, VBUS →
 +3V3B) + 13 passives (11 decoupling / load caps 0402), J400, TP17-18, in the patch east of the MCU between R5C9, T4 and R6C10 (no rev A copper there).
 Pins, DMA, straps, boot: `brain-pins.md`. Placement: `tools/generate.py` (section "REV B"), anchors and the free
 rectangles in `tools/placement.json` `brain`. Heights: QFN 0.9, WSON 0.8, crystal 0.8, SOT-223 1.8 mm (case limit 2.5).
@@ -88,9 +88,9 @@ rectangles in `tools/placement.json` `brain`. Heights: QFN 0.9, WSON 0.8, crysta
   rework (2026-12-05: the earlier hand edits are automated or no longer needed). Copy `final.kicad_pcb`, commit,
   `relabel.py`, `make check`.
 - **Why no buck**: DS11853 Rev 10 Table 17 note 6: VDD and VDDA from the same source (300 mV apart at most while
-  ramping), so the F723 stays on U301 with its sensors; the brain alone (about 100 mA typ, 140 mA planning) on U402 is
-  0.27 W planning, and no switching node or inductor sits 10 mm from a Hall sensor. VBUS budget: about 330 mA typ,
-  470 mA planning (under 500); VBUS capacitance 6.7 µF (C420 1 µF added).
+  ramping), so the F723 stays on U301 with its sensors; the brain alone (about 100 mA typ, 200 mA worst case) on U402 is
+  0.39 W at most, and no switching node or inductor sits 10 mm from a Hall sensor. VBUS budget: about 330 mA typ,
+  530 mA worst case with the flash at its 100 mA read maximum (section 5.4); VBUS capacitance 6.7 µF (C420 1 µF added).
 
 ## 3. Regenerate and re-route
 
@@ -271,8 +271,8 @@ fallback. DRV5055/56 are not a preset: 6 mA typ each (456 mA, up to 760 mA for 7
 | VDDA + VREF+, 3 ADCs | 5.1 mA | 5.9 mA | Table 67 (1.6 / 1.8 mA per ADC + IVREF 0.3 / 0.5) |
 | 10 muxes, LDO Iq, ESD | < 1 mA | < 1 mA | SCLS428K, LDO datasheet |
 | **Total** | **about 229 mA** | **about 333 mA** | headroom to 500 mA: 271 / 167 mA |
-| Rev B brain on U402 (ESP32-S3 240 MHz dual core, radio off, PSRAM + flash active) | about 100 mA | 140 mA | ESP32-S3 datasheet v2.2 Table 5-9 (81 mA typ, all peripherals) + memory (estimate) |
-| **Total with the brain (VBUS)** | **about 330 mA** | **about 470 mA** | headroom to 500 mA: 170 / 30 mA; the brain stays in reset until the F723 releases `BRAIN_EN` |
+| Rev B brain on U402 (ESP32-S3 240 MHz dual core, radio off, PSRAM + flash active) | about 100 mA | 200 mA | ESP32-S3 datasheet v2.2 Table 5-9 (81 mA typ, all peripherals) + PSRAM (about 20 mA, estimate) + flash up to 100 mA reading (W25Q01JV) |
+| **Total with the brain (VBUS)** | **about 330 mA** | **about 530 mA** | typ headroom 170 mA; the worst case is about 30 mA over USB 2.0's 500 mA (every maximum at once): measure (`docs/bringup.md` step 6). U402 (1 A) at 200 mA: 0.39 W at 5.25 V in, fine; the brain stays in reset until the F723 releases `BRAIN_EN` |
 
 Before enumeration USB 2.0 allows 100 mA; the board draws more from the first millisecond (`STATUS.md` 2.2).
 

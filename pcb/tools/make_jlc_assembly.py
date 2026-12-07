@@ -103,6 +103,8 @@ def collect(pcb_path, bom_path, exclude=(), basic_only=False, origin="pads"):
         for ref in r["refs"].split():
             if r["populate"].strip().lower() != "yes":
                 left.append((ref, pn, "DNP in bom.csv"))
+            elif not re.match(r"C\d+$", pn):
+                left.append((ref, "", "no LCSC number: the owner buys and solders it (bom.csv note)"))
             elif ref in exclude or pn in exclude:
                 left.append((ref, pn, "hand-soldered by the owner (--exclude)"))
             elif basic_only and not (parts.get(pn) and parts[pn]["type"] == "base"):

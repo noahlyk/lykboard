@@ -51,7 +51,7 @@ table from the flash and cuts it to the size in the chip's JEDEC id. Over the li
 subtypes 0x01 and 0x02), not `data` with a custom subtype: `espflash` (esp-idf-part 0.6) panics on the latter, as does
 `esp-bootloader-esp-idf`'s `partition_type()`.
 
-**W25Q01JV needs VDD_SPI fed from +3V3B** (board change): it may draw 80 mA reading (datasheet Rev F p76), which
+**W25Q01JV needs VDD_SPI fed from +3V3B** (done on the board: `pcb/brain-pins.md`): it may draw 80 mA reading (datasheet Rev F p76), which
 through the ESP32-S3's 14 ohm VDD_SPI switch leaves 2.2 V, below its 2.7 V minimum.
 
 Data partitions:

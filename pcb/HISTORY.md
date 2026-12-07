@@ -402,3 +402,9 @@ Delta on the committed board (`tools/audit_fix.py c314 u401 u401-pads u400-silk`
 - Board silk lines broke the text parsers of the outline (`check_outline.py`, `plate.py`, `render_outline.py`): fixed.
 - `route_delta.sh` now applies the C314 move to the rev A board first; the whole pipeline was not rerun.
 
+## 11. Flash power (2026-12-07)
+
+- The flash hung on the ESP32-S3's VDD_SPI pin, a 14 ohm switch: 2.74 V at 40 mA, 2.18 V at 80 mA, against 2.7 V needed.
+- `tools/audit_fix.py vspi`: net `BRAIN_VSPI` became `+3V3B`, joined by a 2.2 mm, 0.4 mm F.Cu tie beside pin 29. No 0R:
+  nothing to solder, and no other wiring is wanted. U401 became the 128 MB W25Q01JVZEIQ (same land).
+

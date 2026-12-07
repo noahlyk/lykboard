@@ -7,7 +7,7 @@ What is measured (table: placement.json brain.decap, the same table generate.py 
  * distance = centre of the cap's pad 1 (supply or clock net) to the centre of its pin's pad ("pin"), and to every other pin
    it serves ("to"), straight line; fails above the entry's "max";
  * a GND via whose centre is within 1.0 mm of the centre of the cap's pad 2 (GND);
- * every capacitor on +3V3B, BRAIN_VSPI, BRAIN_XN or BRAIN_XP is in the table, except C421 (U402's output cap, at the LDO).
+ * every capacitor on +3V3B, BRAIN_XN or BRAIN_XP is in the table, except C421 (U402's output cap, at the LDO).
 
 Why these limits (pad centre to pad centre):
  * The floor: an 0402's courtyard must stay outside the QFN's (pads + 0.25 mm), so the nearest legal cap pad is about
@@ -33,7 +33,7 @@ from pcbq import pcbnew  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 VIA_REACH = 1.0
-NETS = ("+3V3B", "BRAIN_VSPI", "BRAIN_XN", "BRAIN_XP")
+NETS = ("+3V3B", "BRAIN_XN", "BRAIN_XP")
 NOT_DECAP = {"C421"}
 
 ap = argparse.ArgumentParser()

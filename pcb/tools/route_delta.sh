@@ -43,7 +43,7 @@ python3 tools/brain_decap.py "$W/merged.kicad_pcb" "$W/decap.kicad_pcb" > "$W/de
 python3 tools/qfn_fanout.py "$W/decap.kicad_pcb" "$W/fan.kicad_pcb" U400 U300+via:BRAIN_,HOST_IRQ > "$W/fan.log" 2>&1
 LINK=BRAIN_SCK,BRAIN_MOSI,BRAIN_MISO,BRAIN_CS,BRAIN_TXD,BRAIN_RXD,BRAIN_EN,BRAIN_IRQ,HOST_IRQ,BRAIN_BOOT
 prev="$W/fan.kicad_pcb"; i=0
-for nets in "QSPI_CLK,QSPI_CS,QSPI_IO0,QSPI_IO1,QSPI_IO2,QSPI_IO3,BRAIN_XN,BRAIN_XP,BRAIN_VSPI" "BRAIN_GPIO45" "+3V3B,VBUS" \
+for nets in "QSPI_CLK,QSPI_CS,QSPI_IO0,QSPI_IO1,QSPI_IO2,QSPI_IO3,BRAIN_XN,BRAIN_XP" "BRAIN_GPIO45" "+3V3B,VBUS" \
             "BRAIN_USB_DP,BRAIN_USB_DM" "HIDE:U400:$LINK" "$LINK" "" ""; do
   i=$((i+1)); out="$W/s$i.kicad_pcb"; src="$prev"; : > "$W/s$i.log"
   case "$nets" in HIDE:*)

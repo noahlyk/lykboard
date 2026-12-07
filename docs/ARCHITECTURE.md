@@ -130,7 +130,7 @@ On the brain: packed dictionary 8.0 MB, flat lexicon 33.7 MB, read in place from
 | Block | Part | Height |
 |---|---|---|
 | Brain | ESP32-S3R8, QFN-56 7×7, 8 MB PSRAM in package (the module is 3.2 mm: too tall) | 0.9 mm |
-| Flash | 128 MB QSPI W25Q01JVZEIQ (WSON-8 8×6, same land as before; VDD_SPI must be fed from +3V3B). 64 MB W25Q512JVEIQ also works | 0.8 mm |
+| Flash | 128 MB QSPI W25Q01JVZEIQ (WSON-8 8×6, same land as before; VCC and VDD_SPI on +3V3B: `pcb/brain-pins.md`). 64 MB W25Q512JVEIQ also works | 0.8 mm |
 | Clock | 40 MHz crystal 3225 | 0.8 mm |
 | Power | own LDO for the brain (AP2114H, VBUS → +3V3B); F723 and sensors stay on U301 (no buck: see 5.5 #6) | 1.8 mm |
 
@@ -169,7 +169,7 @@ there on the next stroke (`steno-solver`). Offload exists: with keymux there, a 
 | 3 | Paper: ESP32-S3 external memory map (flash > 16 MB, flash + PSRAM mapped at once), esp-hal memory-mapped flash | blob cannot be mapped | **Resolved in software, host-tested** (2026-12-05): the 33.7 MB lexicon and 8 MB dictionary do not map at once (the MMU maps about 32 MB for rodata, PSRAM and data together), so the brain maps the lexicon's hottest sections whole (14 MB: the trie's nodes, 10.4 MB at twelve bytes a node, and the hottest tables after them; 98.5 % of its reads) and reads the rest, and the dictionary, through a window of 64 KB pages remapped on demand (`firmware/pages`, LRU). Answers identical to the whole mapping. Page misses a stroke at beam 32: about 44 with the default 4 MB lexicon window, 5 with 8 MB (estimate 10 µs each, about 0.4 / 0.05 ms); the dictionary about 1.2 a lookup through 2 MB. 128 MB flash (W25Q01JV; or 64 MB W25Q512JV) holds A/B + dictionary + lexicon. Still to check on the chip: the ROM MMU calls, the window's address range next to PSRAM, cache 32-bit addressing above 16 MB, 4-byte writes there. `firmware/docs/solver-bench.md` |
 | 4 | Desktop solver benchmark: time per stroke and per miss, accuracy at beam 32 / 64 / 128 / 512 | far from 2-5 ms | **Done 2026-12-05** (Ryzen 5900X, 5,034 misses): per stroke mean 165 / 215 / 289 / 510 us (re-run after the page window, flat format 2), p99 0.8 / 1 / 2 / 3 ms; per miss mean 0.6 / 0.8 / 1 / 2 ms; answer right 67.4 / 69.8 / 71.3 / 72.0 % at beam 32 / 64 / 128 / 512; identical to lyk at 512. Scaled to one ESP32-S3 core (estimate, 50-70x): tens of ms at 512, about 8-15 ms at 32-64 before cache misses: deadline + small beam + offload. `firmware/docs/solver-bench.md` |
 | 5 | ESP32-S3 dev board wired to the F723E-DISCO: SPI latency, solver from mapped flash (cache misses) | far from 2-5 ms | open |
-| 6 | Power with the brain at 240 MHz, radio off; buck noise on the ADC readings | over budget or noisy | paper: brain about 100 mA typ / 140 mA planning (datasheet Table 5-9 + memory); VBUS about 330 / 470 mA (under 500); no buck (DS11853: VDD and VDDA from one source, so the F723 stays on U301; the brain's own LDO U402 burns 0.27 W planning). Measure on board 1 |
+| 6 | Power with the brain at 240 MHz, radio off; buck noise on the ADC readings | over budget or noisy | paper: brain about 100 mA typ / 200 mA worst case (datasheet Table 5-9 + PSRAM + flash reading); VBUS about 330 / 530 mA (worst case 30 over 500); no buck (DS11853: VDD and VDDA from one source, so the F723 stays on U301; the brain's own LDO U402 burns 0.39 W at most). Measure on board 1 |
 
 If 4-5 fail: solver offload to keymux becomes the default, and the cheaper option is dictionaries only on the F723 with
 a 16 MB QSPI flash (about $1-2), no brain.

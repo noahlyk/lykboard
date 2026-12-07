@@ -87,7 +87,7 @@ The rev B parts all hang below the PCB bottom (Z -1.20); the floor top is at -4.
 | Part | Footprint | Height used (datasheet max) | Air to the floor | 3D model |
 |---|---|---|---|---|
 | U400 ESP32-S3R8 | QFN-56 7 x 7, 0.4 mm | 0.90 | 2.10 | KiCad `QFN-56-1EP_7x7mm_P0.4mm_EP4x4mm` |
-| U401 W25Q512JV | WSON-8 8 x 6 | 0.80 | 2.20 | none in KiCad's library: box stand-in (courtyard - 0.25 x 0.80) |
+| U401 W25Q01JV | WSON-8 8 x 6 | 0.80 | 2.20 | none in KiCad's library: box stand-in (courtyard - 0.25 x 0.80) |
 | Y400 40 MHz | 3225 | 1.00 (was 0.9, shared with Y1) | 2.00 | KiCad 3225 |
 | U402 AP2114H | SOT-223 | 1.80 (tallest new part) | 1.20 | KiCad `SOT-223` |
 | C420, C421 | 0805 | 1.45 | 1.55 | KiCad |
@@ -163,4 +163,4 @@ What this means:
 5. **"Flush" interpretation**: modelled as the plate lying on the wall tops, with its edge in one plane with the outer wall face (plate outline = PCB + 2.3 = case outer outline). The rim sits under the plate, and a 0.15 tape line shows at Z +1.15 (tape inset 0.3). If "sits in the case walls" means the plate drops inside the walls with its top level with the rim, the plate outline would have to be about PCB + 0.3, which contradicts `plate-outline.json`.
 6. **Bottom-out margin**: cap seat 3.6 (+-0.2, scaled) minus travel 3.5 leaves only 0.10. It could be negative. Measure the stem height on a sample. SolidCraft sweep of `Travel R1C1` (`cad/lykboard.sc`, `joint.sweep`, 2026-11-29): the full 3.5 mm runs with no contact (cap and stem against the switch and the plate); the closest approach at the bottom is the cap skirt to the switch housing, 0.14 mm (mesh method, tolerance 0.29 mm, so read it as 0.1 to 0.2), stem to housing 0.20 mm, cap to plate 3.45 mm. Travel itself is the spec figure, 3.5 +-0.2 mm (`docs/research-hardware-gates.md`); the model's rest height is scaled off the drawing, so a sample is still needed.
 7. **Plate edge fixing**: tape only. The farthest edge point is 40.2 mm from a screw.
-8. Unverified numbers: bottom part heights (datasheet maxima, USB-C 3.31; rev B: ESP32-S3 0.90, W25Q512JV 0.80, 0402 0.60 read from datasheets / listings, not measured), standoff hex AF 3.5 and its fit against the pads (courtyard minus 0.25 is a guess at body + pads; H20 is the tight one: 0.43 mm to PP1), cap geometry, feet, tape product and bond, the real switch on plate and PCB (sample needed), printing the lap joint.
+8. Unverified numbers: bottom part heights (datasheet maxima, USB-C 3.31; rev B: ESP32-S3 0.90, W25Q01JV 0.80, 0402 0.60 read from datasheets / listings, not measured), standoff hex AF 3.5 and its fit against the pads (courtyard minus 0.25 is a guess at body + pads; H20 is the tight one: 0.43 mm to PP1), cap geometry, feet, tape product and bond, the real switch on plate and PCB (sample needed), printing the lap joint.

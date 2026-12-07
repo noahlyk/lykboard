@@ -41,7 +41,7 @@ ALTERNATES = ["C1729", "C28323", "C19666", "C38523", "C9006"]
 
 
 def bom_pns():
-    return sorted({(r["supplier_pn"].split() or [""])[0] for r in csv.DictReader(open(BOM)) if r["populate"] == "yes"}
+    return sorted({(r["supplier_pn"].split() or [""])[0] for r in csv.DictReader(open(BOM)) if r["populate"] == "yes" and r["supplier_pn"].startswith("C")}
                   | set(ALTERNATES))
 
 

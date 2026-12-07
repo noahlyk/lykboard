@@ -9,6 +9,11 @@ From the first routed board (2026-11-27) to now, by day, newest first. Numbers a
 - **Parts that could not be bought**: Y1 C403946 (ESR 40 ohm: gm_crit 0.67 mA/V, limit 1), Y400 C5444549, FB1 C85837, R402 / R403 C98220; U401 from Mouser (LCSC sells tens), 2 USB-C. FB1, R402 / R403 are Extended at JLC (+$6 per assembly order).
 - Version label, `make check`, `make cad`, `make test` rerun.
 
+## 2026-12-07 (branch `flash-power`)
+
+- **Flash VCC from +3V3B** (the board change `flash-128` asked for): a 2.2 mm copper tie, no new part; GPIO45 stays low.
+- **BOM: U401 W25Q01JVZEIQ**, same footprint; Mouser (no LCSC number, so left out of the JLC files). Worst-case VBUS about 530 mA with the flash reading (typ unchanged): measure.
+
 ## 2026-12-07 (branch `flash-128`)
 
 - **Brain flash 128 MB (W25Q01JVZEIQ)**: new default table `partitions-128mb.csv` (`dict` 41.9 MB, `lexicon` 80 MB at 0x3000000; apps unchanged, below 16 MB). One firmware for 128 and 64 MB (tables cut to the JEDEC size); `make brain-image FLASH_MB=64`. Over the link a dictionary past 16 MB is now refused before the first erase. Package, pinout and land match (datasheet Rev F). **Board change needed**: VDD_SPI from +3V3B (80 mA max read through the 14 ohm switch leaves 2.2 V). Not run on hardware.

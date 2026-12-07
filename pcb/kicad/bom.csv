@@ -32,6 +32,6 @@ qty,value,footprint,supplier_pn,populate,refs,note
 76,"SC4702SO-N-TR",SOT-23,"C52993621",yes,"U1 U2 U3 U4 U5 U6 U7 U8 U9 U10 U11 U12 U13 U14 U15 U16 U17 U18 U19 U20 U21 U22 U23 U24 U25 U26 U27 U28 U29 U30 U31 U32 U33 U34 U35 U36 U37 U38 U39 U40 U41 U42 U43 U44 U45 U46 U47 U48 U49 U50 U51 U52 U53 U54 U55 U56 U57 U58 U59 U60 U61 U62 U63 U64 U65 U66 U67 U68 U69 U70 U71 U72 U73 U74 U75 U76","Semiment linear Hall, 2.0 mV/G at 3.3 V, +-725 G; pins p.3 Fig.2 (1 VDD, 2 OUT, 3 GND)"
 1,"USBLC6-2SC6",SOT-23-6,"C7519",yes,"U303",""
 1,"USB4105-GF-A-060",USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal,"C3025063",yes,"J1",""
-1,"W25Q512JVEIQ",WSON-8-1EP_8x6mm_P1.27mm_EP3.4x4.3mm_HandSolder,"C7389628",yes,"U401","Winbond 64 MB quad SPI NOR, 3.3 V, 133 MHz, WSON-8 8 x 6, 0.8 mm max (LCSC 3.4k pcs, $9.34, 2026-12-05); powered from the brain's VDD_SPI. Over 16 MB it needs 4-byte addressing (the ESP32-S3 supports it; its MMU maps the flash in windows). Fallback: C97522 W25Q256JVEIQ, 32 MB, same footprint"
+1,"W25Q01JVZEIQ",WSON-8-1EP_8x6mm_P1.27mm_EP3.4x4.3mm_HandSolder,"(not LCSC: Mouser W25Q01JVZEIQ)",yes,"U401","Winbond 128 MB (1 Gbit) quad SPI NOR, 3.3 V, WSON-8 8x6; up to 100 mA reading, so VCC comes from +3V3B, not through the ESP32-S3 VDD_SPI switch. Fallback W25Q512JVEIQ (64 MB), same land (its EP is larger: check)"
 1,"brain link pads (not fitted)",PadRow_1x10_P1.20mm,"(pads only; not fitted)",DNP,"J400",""
 1,"SWD pads 1x5 (SWDIO SWCLK NRST 3V3 GND)",PinHeader_1x05_P1.27mm_Vertical,"(any 1x5 1.27 mm header; not fitted)",DNP,"J2",""

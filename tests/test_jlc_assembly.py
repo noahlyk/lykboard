@@ -47,7 +47,8 @@ class JlcAssembly(unittest.TestCase):
 
     def test_cpl_covers_every_populated_part_and_nothing_else(self):
         bom = list(csv.DictReader(open(os.path.join(KICAD, "bom.csv"))))
-        want = {ref for r in bom if r["populate"] == "yes" for ref in r["refs"].split()}
+        want = {ref for r in bom if r["populate"] == "yes" and r["supplier_pn"].startswith("C") for ref in r["refs"].split()}
+        self.assertEqual([r["refs"] for r in bom if r["populate"] == "yes" and not r["supplier_pn"].startswith("C")], ["U401"], "the only part bought outside LCSC")
         cpl = rd(self.d, "cpl-jlcpcb.csv")
         got = [r["Designator"] for r in cpl]
         self.assertEqual(len(got), len(set(got)))
@@ -69,7 +70,7 @@ class JlcAssembly(unittest.TestCase):
         p = pcbnew()
         b = p.LoadBoard(os.path.join(KICAD, "steno.kicad_pcb"))
         cpl = {r["Designator"]: r for r in rd(self.d, "cpl-jlcpcb.csv")}
-        for ref in ("R1", "C1", "U1", "U201", "U300", "U400", "U401", "J1"):
+        for ref in ("R1", "C1", "U1", "U201", "U300", "U400", "J1"):
             f = b.FindFootprintByReference(ref)
             fix, _ = m.rot_fix(str(f.GetFPID().GetLibItemName()))
             self.assertAlmostEqual(float(cpl[ref]["Rotation"]), (180 - f.GetOrientationDegrees() + fix) % 360, places=3, msg=ref)
@@ -91,7 +92,7 @@ class JlcAssembly(unittest.TestCase):
     def test_parts_snapshot_covers_the_bom(self):
         snap = jload(os.path.join(PCB, "jlc_parts.json"))["parts"]
         pns = {(r["supplier_pn"].split() or [""])[0] for r in csv.DictReader(open(os.path.join(KICAD, "bom.csv")))
-               if r["populate"] == "yes"}
+               if r["populate"] == "yes" and r["supplier_pn"].startswith("C")}
         self.assertEqual(pns - set(snap), set())
         self.assertEqual({p: snap[p]["type"] for p in ("C1729", "C28323", "C19666", "C38523")}, {p: "base" for p in ("C1729", "C28323", "C19666", "C38523")})
         self.assertTrue(all(snap[p] for p in pns | {"C1729"}), "every BOM part is in JLC's library")

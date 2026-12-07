@@ -27,7 +27,7 @@ Then `docs/bringup.md` section A. Order the rest only if it passes.
 | SC4702SO-N-TR Hall sensors | 80 | $0.13 | [LCSC C52993621](https://www.lcsc.com/product-detail/C52993621.html) |
 | AP2114H-3.3 LDO (U301, rev B U402) | 2 (+2) | $0.25 | LCSC C150716 |
 | Rev B: ESP32-S3R8 (U400) | 1 | $3.08 | LCSC C2913194 |
-| Rev B: W25Q512JVEIQ 64 MB flash (U401) | 1 | $9.34 | [Mouser](https://www.mouser.com/c/?q=W25Q512JVEIQ) (`mouser.csv`: LCSC C7389628 sells tens only; JLC assembly uses that number; fallback W25Q256JVEIQ C97522, 32 MB) |
+| Rev B: W25Q01JVZEIQ 128 MB flash (U401) | 1 | not checked | [Mouser](https://www.mouser.com/c/?q=W25Q01JVZEIQ) (`mouser.csv`; no LCSC number, so JLC does not place it; fallback W25Q512JVEIQ, 64 MB, same land) |
 | Rev B: 40 MHz crystal XL2EL89CPI-111YLC-40M (Y400) | 1 (min 3) | about $0.09 | LCSC C5444549 |
 | USBLC6-2SC6 ESD (U303) | 1 (+4) | $0.15 | LCSC C7519 |
 | SMF5.0A TVS (D300) | 1 (+4) | $0.12 | LCSC C151296 |
@@ -131,17 +131,17 @@ Part status: `pcb/jlc_parts.json` (refresh: `pcb/tools/jlc_parts_lookup.py`).
 | Setup / stencil | $8.18 / $1.53 | $25.56 / $8.21 (+ fixtures $16.42) |
 | Extended part | $3.07 each (Preferred exempt) | $1.53 loading for every unique part |
 | SMT joint | $0.0016 | $0.0016 |
-| Optional | X-ray $1.64/pc (1-10 pcs): U400 + U401 on 2 boards = 4 pcs = $6.56 | same |
+| Optional | X-ray $1.64/pc (1-10 pcs): U400 on 2 boards = 2 pcs = $3.28 | same |
 
-Economic wins (Standard A, 2 boards: $200 vs $166). Stencil size surcharge, shipping, tax: not found / not included. The PCB order is unchanged ($45.90, 5 pcs; assemble 2 of them).
+Economic wins (Standard A, 2 boards: $179 vs $145). The flash (U401) is not in these figures: the owner buys it at Mouser and solders it. Stencil size surcharge, shipping, tax: not found / not included. The PCB order is unchanged ($45.90, 5 pcs; assemble 2 of them).
 
-**Parts (34 LCSC numbers: 14 Basic, 20 Extended, 0 Preferred; part swaps of 2026-12-07 included). Extended ones:**
+**Parts (33 LCSC numbers: 14 Basic, 19 Extended, 0 Preferred; part swaps of 2026-12-07 included). Extended ones:**
 
 | LCSC | Part | JLC stock | Swap to Basic (saves $3.07) |
 |---|---|---|---|
 | C5270022 | STM32F723VET6 | **0** (C6103859 also 0) | none |
 | C403946 | 25 MHz crystal Y1 | 15824 | C9006 (CL 12 pF, ESR 50 ohm: not a drop-in) |
-| C2913194 / C7389628 | ESP32-S3R8 / W25Q512JV | 16680 / 3372 | none |
+| C2913194 | ESP32-S3R8 | 16680 | none |
 | C3025063 | USB4105-GF-A-060 | 3199 | none |
 | C128414 | SN74LV4051 (x10) | 800 | none |
 | C52993621 | SC4702 sensor (x76) | 2001 (5 boards = 380) | none |
@@ -161,15 +161,15 @@ Not sourceable from JLC stock: **STM32F723VET6** (stock moves daily). Options: J
 
 | | JLC places | Owner solders | Difficulty | Fees, 2 boards | Total 2 / 3 / 5 boards |
 |---|---|---|---|---|---|
-| A | all it can source | U300 | iron only | $78.17 (19 ext) | $166 / $199 / $271 |
-| A2 | A + 4 Basic swaps | U300 | iron only | $66.06 (15 ext) | $155 / $188 / $260 |
-| B | A2 minus USB-C | U300, J1 | iron only (J1 0.5 mm pitch) | $62.93 (14 ext) | $153 / $185 / $254 |
-| E | passives, 76 sensors, 10 muxes | U400, U401, U300, J1, U301, U402, U303, D300, F1, Y1, Y400, R330, R333 | hot air or hot plate (QFN, WSON) | $21.64 (2 ext) | $101 / $119 / $161 |
-| C | Basic passives only (+4 swaps) | all ICs including 76 SOT-23, sensors | hot air + a long day | $14.25 (0 ext) | $77 / $79 / $84 (only 1 board gets parts) |
-| D | nothing | everything | hot air or hot plate | - | $61 (1 board) |
+| A | all it can source | U300, U401 | iron + hot air for U401 | $75.08 (18 ext) | $145 / $168 / $221 |
+| A2 | A + 4 Basic swaps | U300, U401 | iron + hot air for U401 | $62.96 (14 ext) | $133 / $157 / $210 |
+| B | A2 minus USB-C | U300, U401, J1 | iron + hot air for U401 (J1 0.5 mm pitch) | $59.83 (13 ext) | $132 / $154 / $204 |
+| E | passives, 76 sensors, 10 muxes | U400, U401, U300, J1, U301, U402, U303, D300, F1, Y1, Y400, R330, R333 | hot air or hot plate (QFN, WSON) | $21.64 (2 ext) | $92 / $110 / $152 |
+| C | Basic passives only (+4 swaps) | all ICs including 76 SOT-23, sensors | hot air + a long day | $14.25 (0 ext) | $67 / $69 / $75 (only 1 board gets parts) |
+| D | nothing | everything | hot air or hot plate | - | $52 (1 board, flash not included) |
 
 "Fees" = setup + stencil + extended fees + joints + JLC's extra parts (overage). Totals = fees + parts JLC buys for all boards + what the owner buys for the rest, electronics only, no shipping, no PCB. The second assembled board costs about $33 more (parts + joints) and is a spare.
-Premium of A2 over hand-soldering, 2 boards: **+$94** ($66 fees + $28 for the second board's parts); E: +$40.
+Premium of A2 over hand-soldering, 2 boards: **+$82** ($63 fees + $19 for the second board's parts); E: +$40.
 
 **Itemised, A2 (Economic):**
 
@@ -177,16 +177,16 @@ Premium of A2 over hand-soldering, 2 boards: **+$94** ($66 fees + $28 for the se
 |---|---|---|---|---|
 | Setup | 8.18 | 8.18 | 8.18 | published |
 | Stencil | 1.53 | 1.53 | 1.53 | published (size surcharge unknown) |
-| 15 Extended parts x 3.07 | 46.05 | 46.05 | 46.05 | published |
-| SMT joints (1077 per board x 0.0016) | 3.45 | 5.17 | 8.62 | published rate, joints counted from footprints |
-| Parts JLC buys (incl. overage 6.86 / 6.11 / 5.51) | 79.09 | 110.21 | 179.02 | estimate: need + loss as the parts API reports, list prices |
+| 14 Extended parts x 3.07 | 42.98 | 42.98 | 42.98 | published |
+| SMT joints (1068 per board x 0.0016) | 3.42 | 5.13 | 8.54 | published rate, joints counted from footprints |
+| Parts JLC buys (incl. overage 6.86 / 6.11 / 5.51) | 60.41 | 82.19 | 132.31 | estimate: need + loss as the parts API reports, list prices |
 | Owner buys U300 (1 board) | 16.68 | 16.68 | 16.68 | STM32 at the Mouser price above |
-| **Total** | **154.98** | **187.82** | **260.07** | |
+| **Total** | **133.20** | **156.68** | **210.23** | |
 
-Overage rule is an estimate (min qty and loss count per part from JLC's parts API; JLC's rule page was not found). Joint count: 1177 per board if all parts are placed; 4 through-hole shield stakes of J1 may be billed as manual joints.
+Overage rule is an estimate (min qty and loss count per part from JLC's parts API; JLC's rule page was not found). Joint count: 1168 per board if every part with an LCSC number is placed; 4 through-hole shield stakes of J1 may be billed as manual joints.
 
 **Still the owner's (as in section 3):** switches, caps, standoffs, spacers, screws, plate, case, feet. JLC does not place the switches (not in the BOM). J400 and J2 are not fitted.
 
 **Check before paying:** the rotation of each footprint family in JLC's 3D viewer (`CPL-CHECK.md`: QFN-56, WSON-8, SOT-23 x76, SOT-223, LQFP-100, SOIC-16, USB-C, crystals). The community rotation tables disagree on QFN-56 and SOT-23; a wrong SOT-23 turn would swap VDD and GND on all 76 sensors.
 
-Recommendation (reasoning above): A2 if the owner would rather not use hot air on the QFN and WSON (+$54 over E for 2 boards); E if hot air is fine and the aim is the lowest cost. Needs the owner's say on the 4 Basic swaps (A2).
+Recommendation (reasoning above): A2 if the owner would rather not use hot air on the QFN (+$41 over E for 2 boards; the WSON flash needs it either way); E if hot air is fine and the aim is the lowest cost. Needs the owner's say on the 4 Basic swaps (A2).

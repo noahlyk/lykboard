@@ -27,7 +27,6 @@ MIN_ORDER = {"C403946": 10, "C85837": 10, "C98220": 100}
 NOT_AT_LCSC = {
     "C5270022": ("STM32F723VET6", "Mouser 511-STM32F723VET6", 1),
     "C3025063": ("USB4105-GF-A-060", "Mouser 640-USB4105-GF-A-060 (from the shopping list; 0 stock at LCSC on 2026-11-28)", 2),
-    "C7389628": ("W25Q512JVEIQ", "Mouser (LCSC minimum order is 10, 2026-12-07)", 1),
 }
 
 
@@ -56,7 +55,7 @@ for r in rows:
     if pn in NOT_AT_LCSC:
         name, where, buy = NOT_AT_LCSC[pn]
         other.append([name, qty, max(buy, n), where, r["refs"]])
-    elif pn:
+    elif pn.startswith("C"):                              # an LCSC number; anything else is bought elsewhere (MPN_ROWS)
         lcsc.append([pn, max(n, MIN_ORDER.get(pn, 0)), comment[:120]])
     else:
         other.append([r["value"], qty, n, "no supplier number in bom.csv: choose a part", r["refs"]])
@@ -77,7 +76,7 @@ MPN_HDR = ["Manufacturer Part Number", "Quantity", "Customer Part Number", "Desc
 MPN_ROWS = [
     ["STM32F723VET6", 1, "U300 MCU", "STM32F723VET6 MCU, LQFP-100", "%s"],
     ["USB4105-GF-A-060", 2, "J1 USB-C", "GCT USB-C receptacle (1 spare); 0 stock at LCSC on 2026-11-28", "%s"],
-    ["W25Q512JVEIQ", 1, "U401 flash (brain only)", "64 MB QSPI flash; LCSC sells it in tens only (2026-12-07)", "%s"],
+    ["W25Q01JVZEIQ", 1, "U401 flash (brain only)", "128 MB QSPI flash", "%s"],
 ]
 write("mouser.csv", MPN_HDR[:3], [r[:3] for r in MPN_ROWS])       # the mux is NOT here: Mouser shows no stock and a 26-week lead time (2026-11-29)             # 3 columns only: nothing extra to map in the importer
 write("maxgaming.csv", HDR, [
