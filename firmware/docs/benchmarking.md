@@ -10,7 +10,7 @@ another keyboard.
 
 ## What is built
 
-### Firmware: measurement mode (`common/src/debug.rs`, protocol 3)
+### Firmware: measurement mode (`common/src/debug.rs`, added in protocol 3)
 
 Off at power-up, read-only (it never changes what a key does: it runs after the engine and only reads), switched on and
 off over the vendor HID channel, and left off when `lykboard-bench` ends. It records:

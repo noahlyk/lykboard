@@ -9,8 +9,8 @@ the map.
 | Part | Role | Status |
 |---|---|---|
 | **STM32F723 ("hands")** | Hall scan, calibration, rapid trigger, drift; layers, binds, mod-tap, SOCD, profiles, mouse keys, analog WASD; all USB (HS, 8 kHz); steno chord capture and typing the text the brain returns | exists (steno capture, link and typing: host-tested only, `hands`, `app` feature `brain`) |
-| **ESP32-S3R8 ("brain")** | Steno engine only: dictionaries, orthography, capitalisation, undo, the lyk solver. Talks only to the F723 (SPI), never USB | engine, solver and link logic exist, host-tested only; chip glue written, not compiled (`firmware/brain`); hardware rev B routed (`pcb/brain-pins.md`) |
-| **keymux on the PC** | Only what needs the OS: `CMD()` keys, window / game detection → profile switch, overlay, tape file, Unicode typing, optional solver help | exists as a daemon; board protocol planned |
+| **ESP32-S3R8 ("brain")** | Steno engine only: dictionaries, orthography, capitalisation, undo, the lyk solver. Talks only to the F723 (SPI), never USB | engine, solver and link logic exist, host-tested only; chip glue compiled, boots in QEMU, not run on a chip (`firmware/brain`); hardware rev B routed (`pcb/brain-pins.md`) |
+| **keymux on the PC** | Only what needs the OS: `CMD()` keys, window / game detection → profile switch, overlay, tape file, Unicode typing, optional solver help | exists as a daemon; the board protocol side is on an experimental keymux branch (`lykboard-experimental`, not merged) |
 | **Host tools** | `lykboard-calib` (calibration, profiles, SOCD, WASD, stream), `lykboard-bench` (measurements) | exist |
 
 Rule (owner): **the board is as capable as keymux, except what needs the OS**; OS-bound jobs are HID messages keymux
@@ -76,7 +76,7 @@ mux select (BSRR) → 1 µs settle → ADC1/2/3 scan + DMA → frontend: filter,
 |---|---|---|
 | 0 | keyboard | boot subclass, 29-byte NKRO |
 | 1 | consumer | own task |
-| 2 | vendor HID | 64-byte commands, protocol v5 (0x80-0xBF reserved for steno / tag-team): `firmware/docs/hid-profiles.md` |
+| 2 | vendor HID | 64-byte commands, protocol v6 (0x80-0xBF: steno / tag-team): `firmware/docs/hid-profiles.md` |
 | 3 | DFU runtime | |
 | 4 | gamepad | analog WASD |
 | 5 | depth stream | input only, off until asked |
@@ -88,7 +88,7 @@ mux select (BSRR) → 1 µs settle → ADC1/2/3 scan + DMA → frontend: filter,
 |---|---|---|
 | 0-1 | 32 KB | bootloader (about 20 KB) |
 | 2-3 | 2 x 16 KB | settings store A / B: one image of calibration + profiles + keymaps (12.7 KB), newest valid copy wins |
-| 4-7 | 448 KB | app (about 82 KB) |
+| 4-7 | 448 KB | app (about 125 KB; 106 KB without `brain`) |
 
 ## 4. Firmware roadmap (no new hardware needed)
 
@@ -142,8 +142,8 @@ USB.
 
 F723 detects stroke end (every steno key up, keymux's `ChordState`) → 4 bytes over SPI → dictionary hit: text back in well under 1 ms (estimate) → miss: solver
 with a hard deadline (best-so-far), optionally racing keymux → F723 types the text. Typing as HID keycodes assumes
-the host layout (US QWERTY); non-ASCII goes to keymux as a Unicode report (0x81) when keymux agreed, else Ctrl+Shift+U
-(GTK/IBus apps only) or an ASCII spelling. Exists, host-tested only (`hands::typing`, `hands::tagteam`). The
+the host layout (US QWERTY); non-ASCII goes to keymux as a Unicode report (0x81) when keymux agreed, else it is typed as an
+ASCII spelling. Exists, host-tested only (`hands::typing`, `hands::tagteam`). The
 deadline exists: out of time, the solver answers the strokes it read and types the rest as keys, and goes on from
 there on the next stroke (`steno-solver`). Offload exists: with keymux there, a miss the solver read is held up to
 30 ms for keymux's reading (0x82), which wins when it comes in time (`brain-core`, `tests/offload.rs`).
@@ -157,8 +157,9 @@ there on the next stroke (`steno-solver`). Offload exists: with keymux there, a 
   Espressif's serial protocol): `lykboard-calib brain recover IMAGE`. The ROM loader is mask ROM: the brain cannot be
   bricked. It reaches the first 16 MB, where the bootloader, table and both app slots lie. Exists, host-tested only (a simulated
   ROM loader).
-- Dictionaries and lexicon are their own partitions, updated by `lyk deploy` → HID → F723 → brain (`lykboard-calib
-  dict push`, `lexicon push`; keymux's side not written).
+- Dictionaries and lexicon are their own partitions, updated over HID → F723 → brain with `lykboard-calib dict push`
+  and `lexicon push` (refused today: link writes above 16 MB are off, use `espflash write-bin`). Having `lyk deploy` do
+  it is not written.
 
 ### 5.5 Open checks, in order
 
@@ -174,16 +175,17 @@ there on the next stroke (`steno-solver`). Offload exists: with keymux there, a 
 If 4-5 fail: solver offload to keymux becomes the default, and the cheaper option is dictionaries only on the F723 with
 a 16 MB QSPI flash (about $1-2), no brain.
 
-**De-risk path (recommended):** keep rev A as is, plus a header or test pads for SPI + IRQ + EN/BOOT/UART. Wire an
-ESP32-S3 dev board to it and prove the whole chain on the real board before the brain goes onto rev B.
+**Fallback:** J400 carries every link net, so an ESP32-S3 dev board can stand in for U400 on the routed board
+(`pcb/brain-pins.md`).
 
-## 6. Board ↔ keymux ("tag-team"; board side exists, host-tested only; keymux side not written)
+## 6. Board ↔ keymux ("tag-team"; host-tested only; keymux side on an experimental branch)
 
 ### 6.1 Handshake
 
 Reports: vendor protocol 6, 0x80-0x86 (`protocol/src/tagteam.rs`: hello, Unicode, solver offload, brain update,
 brain status, ROM loader, steno command; `firmware/docs/hid-profiles.md`); heartbeat, `CMD` and profile events are
-protocol 5's. The board answers them (`hands::tagteam`, host-tested); keymux's side is not written.
+protocol 5's. The board answers them (`hands::tagteam`, host-tested); keymux's side is on its `lykboard-experimental` branch, not
+merged and never run against a board.
 
 1. keymux sees the board (hotplug, bound to its USB serial) and opens the vendor interface.
 2. Both sides send protocol version, capability bits, firmware versions, solver blob id, dictionary version.
@@ -196,7 +198,7 @@ protocol 5's. The board answers them (`hands::tagteam`, host-tested); keymux's s
 | Situation | Board | keymux |
 |---|---|---|
 | Tag-team | all keyboard and steno work; sends `CMD` ids, profile events, Unicode requests; may offload solver misses | passes the board's keys through untouched; runs `CMD`s, focus / game → profile, overlay, tape, Unicode, optional solver |
-| Board alone | everything from its saved profiles; `CMD` keys inert; Unicode fallback | - |
+| Board alone | everything from its saved profiles; `CMD` keys inert; ASCII spelling for Unicode | - |
 | Old firmware | plain keyboard | remaps it from `config.ron` as today |
 | Other keyboards | - | unchanged |
 

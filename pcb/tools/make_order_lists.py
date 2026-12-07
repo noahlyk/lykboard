@@ -91,7 +91,7 @@ write("maxgaming.csv", HDR, [
     ["Gateron Low Profile Magnetic Jade (30 gf)", 76, "76 keys, no spares; buy 10 to 20 first to measure (minimum 10)", "https://us.maxgaming.com/us/switches/jade-low-profile-switch"],
 ])
 write("spkeyboards.csv", HDR, [
-    ["F15 profile flat keycaps, blank, 1u", 76, "76 keys, no spares; buy 5 to 10 first to check the fit", "https://spkeyboards.com/products/f15-profile-flat-keycaps"],
+    ["F5 profile flat keycaps, blank, 1u (the shop's URL says f15)", 76, "76 keys, no spares; buy 5 to 10 first to check the fit", "https://spkeyboards.com/products/f15-profile-flat-keycaps"],
 ])
 write("st.csv", HDR, [
     ["STM32F723E-DISCO", 1, "USB High-Speed test board: run before ordering the PCB (docs/bringup.md)", "https://estore.st.com"],

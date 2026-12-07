@@ -74,11 +74,11 @@ A countersink in the plate is possible but only barely (1.2 plate, head k 1.2): 
 | Keycaps + stems | 76 + 76 | F5 flat 18.29, 1.0 gaps | `cap gap`, `caps at bottom-out` |
 | Lower standoffs / upper spacers | 22 / 22 | hex AF 3.5, 3.0 / 1.30 | `standoff reach`, `lower standoffs vs bottom parts`, `upper spacers vs switch housings` |
 | Screws | 22 + 22 | top ISO 7380 M2x5; bottom M2 flat head M2x3 in a floor countersink | `screw lengths / thread`, `bottom screw heads vs the floor underside`, `top screw heads vs the plate top` |
-| Bottom parts | 405 modelled (J1 + 404; the board has 407 footprints on the bottom, J2 and J400 are not-fitted pad rows). Rev B adds 23 brain parts | courtyard - 0.25 x datasheet height (`PART_HEIGHT`; a footprint with no height FAILs `bottom part heights known`) | `PCB and bottom parts clear the case`, `rev B brain parts clear the case`, `bottom part heights known`, `no part overlaps` |
+| Bottom parts | 407 modelled (J1 + 406; the board has 409 footprints on the bottom, J2 and J400 are not-fitted pad rows) | courtyard - 0.25 x datasheet height (`PART_HEIGHT`; a footprint with no height FAILs `bottom part heights known`) | `PCB and bottom parts clear the case`, `rev B brain parts clear the case`, `bottom part heights known`, `no part overlaps` |
 | USB-C J1 | 1 | fab outline x 3.31; THT leads above the PCB per footprint (`USB_TOP_TAILS`) | `USB-C on the back edge centre`, `USB-C opening clears the connector`, `USB-C cutout parameter`, `USB-C leads above the PCB` |
 | Tape, feet | 1, 6 | 0.15 film on the wall tops; 6 adhesive pads, 1.0 mm high | `plate sits on the wall tops`, `feet clear of screw heads` |
 
-`no part overlaps` intersects every pair of the 705 solids whose bounding boxes overlap. The only intended overlap is the screw thread in the standoff bore.
+`no part overlaps` intersects every pair of the 734 solids whose bounding boxes overlap. The only intended overlap is the screw thread in the standoff bore.
 
 ### Rev B brain parts under the PCB (checked by `make cad`, 2026-12-05)
 
@@ -121,7 +121,7 @@ Nearest case surface, post or screw to any brain part: 1.20 mm (the floor under 
 
 ## Current result (final routed 4-layer PCB, `cad/out/check-report.txt`, 2026-11-29)
 
-**0 FAIL, 2 WARN** (2026-12-03). The 2 WARN:
+**0 FAIL, 2 WARN** (2026-12-07). The 2 WARN:
 
 - WARN `switch peg / post fit`: the 1.70 pegs go into 1.70 holes (the drawing's value), line to line (question 3).
 - WARN `OPEN: upper spacer reading` (question 2).

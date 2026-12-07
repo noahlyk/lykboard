@@ -70,13 +70,13 @@ All SOCD pairs off. These are starting points to tune on the bench, like everyth
 
 | code | name | request bytes (after byte 0) | answer |
 |---|---|---|---|
-| 0x40 | GetInfo | none | `[1]=0, [2] protocol (3), [3] slot count (4), [4] active slot, [5] boot slot, [6] key count (76), [7] max SOCD pairs (8), [8] page status, [9] KeyParams length (13)` |
+| 0x40 | GetInfo | none | `[1]=0, [2] protocol (6), [3] slot count (4), [4] active slot, [5] boot slot, [6] key count (76), [7] max SOCD pairs (8), [8] page status, [9] KeyParams length (13)` |
 | 0x41 | ActivateProfile | `[1] slot` | ack |
 | 0x42 | GetProfile | `[1] slot, [2] first key` | `[2] slot, [3] first, [4] count (1..4), [5..] count x KeyParams` (rest zero) |
 | 0x43 | GetSocd | `[1] slot, [2] pair` | `[2] slot, [3] pair, [4] key A, [5] key B, [6] mode, [7] 0, [8..9] hysteresis` |
 | 0x44 | SetKeyParams | `[1] slot, [2] field mask, [3..15] KeyParams, [16..25] key bitmap` | ack, detail = number of keys changed |
 | 0x45 | SetSocd | `[1] slot, [2] pair, [3] key A, [4] key B, [5] mode, [6..7] hysteresis` | ack |
-| 0x46 | SaveProfile | `[1] slot` | ack (after the flash write; the board stalls up to about 2 s) |
+| 0x46 | SaveProfile | `[1] slot` | ack (after the flash write: one 16 KB erase, the board stalls a few hundred ms, not measured) |
 | 0x47 | LoadDefaults | `[1] slot` | ack |
 | 0x48 | GetExtras | `[1] slot` | `[2] slot, [3] WASD mode (0 digital, 1 analog), [4..7] W A S D key indices, [8..9] tap length in scans, [10] bind count (12)` |
 | 0x49 | SetExtras | `[1] slot, [2] mode, [3..6] W A S D keys, [7..8] tap length` | ack |
@@ -148,14 +148,14 @@ On the wire, the first three, as 64-byte reports (shown without the trailing zer
 
 ```
 -> 40                                  GetInfo
-<- 40 00 03 04 01 01 4c 08 02 0d       protocol 3, 4 slots, active 1, boot 1, 76 keys, 8 pairs, no page, 13 bytes
+<- 40 00 06 04 01 01 4c 08 02 0d       protocol 6, 4 slots, active 1, boot 1, 76 keys, 8 pairs, no page, 13 bytes
 -> 41 00                               ActivateProfile 0
 <- 41 00 00 00                         ok
 -> 45 00 00 1e 1f 02 00 00             SetSocd slot 0, pair 0, keys 30 and 31, last input wins, hysteresis 0
 <- 45 00 00 00                         ok
 ```
 
-JSON output (`--json`) of `profile list`: `{"ok":true,"protocol":3,"active":0,"boot":1,"num_keys":76,"max_pairs":8,
+JSON output (`--json`) of `profile list`: `{"ok":true,"protocol":6,"active":0,"boot":1,"num_keys":76,"max_pairs":8,
 "page":"no profiles saved (defaults in use)","slots":[{"slot":0,"name":"gaming","active":true,"boot":false},...]}`.
 Failures print `{"ok":false,"error":"..."}` and exit 1. `profile get --json` has `keys` (index, id, all parameters)
 and `socd` (pair, key_a, key_b, mode `off|neutral|last|first|depth`, hysteresis).

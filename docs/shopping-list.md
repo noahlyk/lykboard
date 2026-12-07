@@ -11,7 +11,7 @@ Ready-to-import files per shop: `docs/order/`. Nothing is ordered for you.
 | SC4702SO-N-TR Hall sensors | 20 | $3.40 | [LCSC C52993621](https://www.lcsc.com/product-detail/C52993621.html) |
 | SP Keyboards F5 flat caps (sample) | 5 | $7.50 | [SP Keyboards](https://spkeyboards.com/products/f15-profile-flat-keycaps) |
 | STM32F723E-DISCO (proves USB HS) | 1 | $39.46 | [ST estore](https://estore.st.com) |
-| Old USB cable to cut (first flash) | 1 | $0 | - |
+| Old USB cable to cut (brain USB on TP17/18; flash fallback) | 1 | $0 | - |
 
 Then `docs/bringup.md` section A. Order the rest only if it passes.
 
@@ -23,15 +23,15 @@ Then `docs/bringup.md` section A. Order the rest only if it passes.
 | Plate, FR4 1.2 mm, black, no copper | 5 | $21.20 | JLCPCB, same cart, `cad/fab/plate-fr4-gerbers.zip` |
 | STM32F723VET6 (U300) | 1 | $16.68 | [Mouser](https://www.mouser.com/c/?q=STM32F723VET6) (0 stock at LCSC) |
 | USB4105-GF-A-060 USB-C (J1) | 1 (+1) | $1.01 | [Mouser](https://www.mouser.com/c/?q=USB4105-GF-A-060) (0 stock at LCSC) |
-| SN74LV4051ADR mux (U201-U210) | 10 (+2) | $0.93 | [LCSC C128414](https://www.lcsc.com/product-detail/C128414.html) or DigiKey |
+| SN74LV4051ADR mux (U201-U210) | 10 | $0.93 | [LCSC C128414](https://www.lcsc.com/product-detail/C128414.html) or DigiKey |
 | SC4702SO-N-TR Hall sensors | 80 | $0.13 | [LCSC C52993621](https://www.lcsc.com/product-detail/C52993621.html) |
-| AP2114H-3.3 LDO (U301, rev B U402) | 2 (+2) | $0.25 | LCSC C150716 |
+| AP2114H-3.3 LDO (U301, rev B U402) | 2 (+3) | $0.25 | LCSC C150716 |
 | Rev B: ESP32-S3R8 (U400) | 1 | $3.08 | LCSC C2913194 |
 | Rev B: W25Q01JVZEIQ 128 MB flash (U401) | 1 | not checked | [Mouser](https://www.mouser.com/c/?q=W25Q01JVZEIQ) (`mouser.csv`; no LCSC number, so JLC does not place it; fallback W25Q512JVEIQ, 64 MB, same land) |
-| Rev B: 40 MHz crystal XL2EL89CPI-111YLC-40M (Y400) | 1 (min 3) | about $0.09 | LCSC C5444549 |
+| Rev B: 40 MHz crystal XL2EL89CPI-111YLC-40M (Y400) | 1 (min 5) | about $0.09 | LCSC C5444549 |
 | USBLC6-2SC6 ESD (U303) | 1 (+4) | $0.15 | LCSC C7519 |
 | FSUSB42MUX USB switch (U304) | 1 (+1) | about $0.80 (distributor listing, not a quote) | [Mouser 512-FSUSB42MUX](https://www.mouser.com/c/?q=FSUSB42MUX) (`mouser.csv`; no LCSC stock) |
-| SMF5.0A TVS (D300) | 1 (+4) | $0.12 | LCSC C151296 |
+| SMF5.0A TVS (D300) | 1 (+9) | $0.12 | LCSC C151296 |
 | MF-NSMF075-2 PTC 0.75 A (F1) | 1 (min 20) | about $0.05 | [LCSC C89653](https://www.lcsc.com/product-detail/C89653.html) |
 | 25 MHz crystal TAXM25M4RDBCCT2T (Y1) | 1 (min 10) | about $0.08 | [LCSC C403946](https://www.lcsc.com/product-detail/C403946.html) |
 | Ferrite 600 Ω 0805 BLM21AG601SN1D (FB1) | 1 (min 10) | about $0.07 | LCSC C85837 |
@@ -45,12 +45,12 @@ Passives (LCSC, quantities rounded up to LCSC minimums; also in `docs/order/lcsc
 | Rev B 1 uF 0402 X5R | C52923 | 2 | 100 | about $0.56 (JLC) |
 | Rev B 10 uF 0402 X5R 6.3 V | C15525 | 1 | 100 | about $1.90 (JLC) |
 | Rev B 22 pF C0G 0402 | C1555 | 2 | 100 | about $0.17 (JLC) |
-| 100 nF 0603 | C14663 | 9 | 100 | $0.48 |
+| 100 nF 0603 | C14663 | 10 | 100 | $0.48 |
 | 12 pF C0G 0603 | C1642 | 2 | 100 | $0.66 |
 | 1 uF 0603 | C15849 | 3 | 50 | $0.69 |
 | 2.2 uF 0603 | C23630 | 3 | 50 | $0.40 |
-| 4.7 uF 0603 10 V | C1705 | 1 | 10 | not priced (C19666 was out of stock) |
-| 100 nF 0805 | C49678 | 87 | 100 | $1.39 |
+| 4.7 uF 0603 10 V | C1705 | 1 | 50 | not priced (C19666 was out of stock) |
+| 100 nF 0805 | C49678 | 87 | 120 | $1.39 |
 | 10 uF 0805 | C15850 | 3 | 20 | $0.62 |
 | 1 uF 0805 | C91186 | 2 | 20 | $1.11 |
 | 22 nF X7R 0805 | C107147 | 76 | 100 | $0.62 |
@@ -72,7 +72,7 @@ Passives (LCSC, quantities rounded up to LCSC minimums; also in `docs/order/lcsc
 - **Mux:** DigiKey about $0.38; Nexperia 74LV4051D is the same function (not checked).
 - **USB-C:** XKB U262-161N-4BVC11 (LCSC C319148, $0.41, in stock) has the same footprint, stake length unknown. The
   older through-hole USB4085 is out: its legs poke through under a switch.
-- **PTC:** rated 6 V; the old 0.5 A part derates to 0.35 A at 60 °C against about 250 mA load. **Crystal:** ESR 30 Ω,
+- **PTC:** rated 6 V; the old 0.5 A part derates to 0.35 A at 60 °C against about 250 mA load. **Crystal:** ESR 40 Ω on the listing (30 in the datasheet),
   -20 to 70 °C; load caps (12 pF) are estimates. **R331 (BOOT0):** now 5.1 k, same part as the CC resistors.
 - **Switches:** buy 20 first (the shop showed "20+ left"); Jade Pro (40 gf) only if 30 gf is too light.
 - **Keycaps:** no small blank sets (too few matching 1u). F10 flat (18.16 mm, 8.4 mm tall, about $1.25-2) also fits.
@@ -81,7 +81,7 @@ Passives (LCSC, quantities rounded up to LCSC minimums; also in `docs/order/lcsc
   Aluminium is stiffer but unpriced and untested near the sensors; **no steel** (magnetic).
 - **Case:** home FDM (two halves fit a 180 mm bed), MJF nylon about $16.50 (ask for 100 % solid; thin lap joint), CNC
   aluminium unpriced and would need a CAD review.
-- **Assembly:** hand-solder is the default (about a day). JLC assembly is priced in section 6 (files: `make jlcasm`).
+- **Assembly:** by hand (iron + hot air). JLC assembly is not planned (section 6 keeps the numbers).
 - **Standoffs:** the M2 kits found carry no 3.0 mm female-female part: buy those separately (hex 3.5 mm across flats
   assumed by the CAD).
 
@@ -89,13 +89,13 @@ Passives (LCSC, quantities rounded up to LCSC minimums; also in `docs/order/lcsc
 
 | Item | Qty | Price | Where |
 |---|---|---|---|
-| Jade switches (rest of the set) | 60 (80 total) | $0.89 each | Max Gaming |
+| Jade switches (rest of the set) | 56 (76 total, no spares) | $0.89 each | Max Gaming |
 | Flat 1u caps, MX stem, ≤ 18.29 mm | 76 | $1.50 each | SP Keyboards F5, or reuse / print (`docs/keycaps.md`) |
 | Case tray (2 halves) | 1 | about $16.50 MJF, or home FDM | `cad/stl/` |
 | M2 female-female hex standoff, 3.0 mm | 22 (+3) | - | any; not priced |
 | Spacer 1.30 mm, M2 | 22 | - | washers or printed |
-| M2x5 button head screws (top) | 22 | $9.99 kit | any M2 kit |
-| M2x3 countersunk screws (bottom) | 22 | - | not in the kit, buy separately |
+| M2x5 button head screws (top) | 22 (+3) | $9.99 kit | any M2 kit |
+| M2x3 countersunk screws (bottom) | 22 (+3) | - | not in the kit, buy separately |
 | Film tape 0.15 mm (plate edge) | about 0.7 m | - | any |
 | Adhesive feet, 1.0 mm | 6 | - | any |
 
@@ -118,7 +118,9 @@ paste stencil, multimeter, oscilloscope (VDD/VDDA check), calipers. SWD probe op
 Not priced: LCSC / Mouser / Max Gaming shipping, standoffs, spacers, bottom screws, tape, feet. SWD probe optional
 (+$13).
 
-## 6. JLC assembly option (checked 2026-12-06; nothing uploaded or ordered)
+## 6. JLC assembly (**not planned**: the owner hand-builds)
+
+Kept as a reference, checked 2026-12-06 (before the USB switch and R331 changes: figures not rechecked); nothing uploaded or ordered.
 
 Files: `make jlcasm` (also in `make fabpack`) writes `cad/fab/jlc/bom-jlcpcb.csv`, `cpl-jlcpcb.csv`, `CPL-CHECK.md`. Numbers: `python3 pcb/tools/jlc_cost.py`.
 Part status: `pcb/jlc_parts.json` (refresh: `pcb/tools/jlc_parts_lookup.py`).
@@ -189,5 +191,3 @@ Overage rule is an estimate (min qty and loss count per part from JLC's parts AP
 **Still the owner's (as in section 3):** switches, caps, standoffs, spacers, screws, plate, case, feet. JLC does not place the switches (not in the BOM). J400 and J2 are not fitted.
 
 **Check before paying:** the rotation of each footprint family in JLC's 3D viewer (`CPL-CHECK.md`: QFN-56, WSON-8, SOT-23 x76, SOT-223, LQFP-100, SOIC-16, USB-C, crystals). The community rotation tables disagree on QFN-56 and SOT-23; a wrong SOT-23 turn would swap VDD and GND on all 76 sensors.
-
-Recommendation (reasoning above): A2 if the owner would rather not use hot air on the QFN (+$41 over E for 2 boards; the WSON flash needs it either way); E if hot air is fine and the aim is the lowest cost. Needs the owner's say on the 4 Basic swaps (A2).

@@ -375,8 +375,8 @@ Files in `jlc/` (made by `pcb/tools/make_jlc_assembly.py` from the routed board 
   disagree in places: check every CHECK family in JLC's viewer before paying.
 
 Upload set for assembly: `pcb-gerbers.zip` + `jlc/bom-jlcpcb.csv` + `jlc/cpl-jlcpcb.csv`.
-Parts JLC cannot source from stock (STM32F723VET6, the 25 MHz crystal) and the hybrid options: docs/shopping-list.md section 6.
-For a hybrid order (some parts hand-soldered) regenerate with `make jlcasm JLC_ARGS="--exclude U300 Y1"`.
+JLC assembly is not planned (the owner hand-builds); kept as an option: docs/shopping-list.md section 6.
+Not in JLC stock when last checked: STM32F723VET6. For a hybrid order regenerate with `make jlcasm JLC_ARGS="--exclude U300"`.
 
 Owner confirmation is required before any BOM/CPL/Gerber upload (docs/manufacturing.md). Nothing was uploaded.
 """ % (n_bom, n_cpl))

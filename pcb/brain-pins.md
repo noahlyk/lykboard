@@ -79,7 +79,7 @@ VDD_SPI from outside is allowed: datasheet Table 5-2 "VDD_SPI (as input)" 1.8-3.
 master of 2026-12-04) p.7 "VDD_SPI can also be driven by an external power supply" (they recommend the output; they do
 not forbid this), with all supplies coming up together (same page), which one LDO does.
 
-The images need over 32 MB (lexicon 37.7 MB flat + packed dictionary 8.0 MB + A/B app images). **Over 16 MB the flash
+The images need over 32 MB (lexicon 33.7 MB flat + packed dictionary 8.0 MB + A/B app images). **Over 16 MB the flash
 needs 4-byte addressing** (the ESP32-S3 supports it; the MMU maps the flash into the address space in windows, not all of
 it at once: ARCHITECTURE 5.5 check #3). Partition tables: `firmware/brain/README.md` (128 MB default, 64 MB for the fallback). Fallback: W25Q512JVEIQ (64 MB), same
 land (its exposed pad is larger: check).
@@ -93,7 +93,8 @@ the F723 firmware starts, which is milliseconds after both rails are up.
 ## Test access (bottom side)
 
 - **J400** (not fitted, pads only): a column of 10 SMD pads, 1.2 mm pitch, west of the ESP32-S3, that every link net
-  passes through (pad order in the table above, pad 1 north). De-risk path: leave U400 (and U401, U402) unfitted and
-  wire an ESP32-S3 dev board to J400 plus a GND pad (TP4, TP5 or TP12).
+  passes through (pad order in the table above, pad 1 north). Fallback if the brain is dead: remove U400 and wire an
+  ESP32-S3 dev board to J400 plus a GND pad (TP4, TP5 or TP12). Driving these pads by hand needs the F723 built
+  `--no-default-features`; R400 only pulls EN down.
 - **TP17 / TP18**: `BRAIN_USB_DM` / `BRAIN_USB_DP` (GPIO19 / 20, USB Serial/JTAG) south-east of the ESP.
 - **+3V3B**: probe C421 (LDO output cap).

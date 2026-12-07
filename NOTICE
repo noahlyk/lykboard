@@ -6,6 +6,8 @@ LICENSE).
 
 Derived code (same author, GPL-3.0-or-later):
 
+- firmware/keyengine is ported from keymux (src/event_processor: layer stack, layer / mod-tap / tap-dance / one-shot
+  actions, adaptive timing); the tests in firmware/keyengine/tests are keymux's, translated.
 - firmware/steno-engine and firmware/hands/src/chord.rs are ported from keymux (https://github.com/noahlyk/keymux,
   src/steno: translate, formatter, action, meta, orthography, the control metas, chord), which ports Plover's
   translator, formatter, orthography rules and meta plugins (https://github.com/openstenoproject/plover,
@@ -17,4 +19,12 @@ Derived code (same author, GPL-3.0-or-later):
 
 Crates used by the firmware are listed in firmware/Cargo.lock with their licenses on crates.io.
 
-Datasheets and web pages read while designing are linked from the docs and are not redistributed here. If KiCad library footprints or symbols are added to the repository, they will be listed here with their licenses.
+KiCad library material (https://www.kicad.org/libraries/license/: CC-BY-SA 4.0 with an exception for use in designs):
+
+- footprints in pcb/kicad/steno_fp.pretty modified from KiCad's libraries: LQFP-100_14x14mm_P0.5mm_HandSolder,
+  QFN-56-1EP_7x7mm_P0.4mm_EP4x4mm_HandSolder_Vias, WSON-8-1EP_8x6mm_P1.27mm_EP3.4x4.3mm_HandSolder,
+  Crystal_SMD_3225-4Pin_3.2x2.5mm_ExtPads;
+- library footprints embedded in pcb/kicad/steno.kicad_pcb, and KiCad 3D models of the electronic parts inside
+  cad/step.
+
+Datasheets and web pages read while designing are linked from the docs and are not redistributed here.
