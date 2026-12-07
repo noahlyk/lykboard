@@ -58,7 +58,7 @@ class RealBoard(unittest.TestCase):
         """every plated hole >= 0.15 mm, every unplated >= 0.5 mm, none >= 6.3 mm, at most 10 tools (8 today: 0.3 via, 0.65, two slots, 1.7, 2.2, 5.2)"""
         prob, n_holes, n_tools = self.m.check_drills(self.b, self.s)
         self.assertEqual(prob, [])
-        self.assertEqual(n_holes, 1163)          # 1027 + 38 vias of the 19 trespass layer hops (tools/fix_trespass.py) + rev B brain: 89 vias (11 of them the decoupling caps' GND vias) + the 9 exposed-pad vias of U400
+        self.assertEqual(n_holes, 1164)          # 1027 + 38 vias of the 19 trespass layer hops (tools/fix_trespass.py) + rev B brain: 89 vias (11 of them the decoupling caps' GND vias) + the 9 exposed-pad vias of U400 + 1 (a GND via shared by C317 / C318 became one per pad, tools/via_off_pads.py)
         self.assertLessEqual(n_tools, self.s["max_drill_sizes"])
 
     def test_plated_component_holes_keep_the_annular_ring(self):
@@ -101,17 +101,17 @@ class RealBoard(unittest.TestCase):
         self.assertEqual([x for x in self.m.solid_pads(self.b) if not x[4]], [])
 
     def test_the_known_acid_traps_are_pinned(self):
-        """9 junctions of two same-net segments at 45 degrees today (3 SENSE_* forks at a 2.2 k pad, 6 +3V3 / +3V3A joints in the MCU
-        cluster); a tenth fails this test"""
+        """8 junctions of two same-net segments at 45 degrees today (3 SENSE_* forks at a 2.2 k pad, 5 +3V3 / +3V3A joints in the MCU
+        cluster); a ninth fails this test"""
         at = self.m.acid_traps(self.b, self.s["min_junction_angle"])
-        self.assertLessEqual(len(at), 9, at)
+        self.assertLessEqual(len(at), 8, at)
         self.assertEqual({round(a) for n, l, x, y, a, k in at}, {45})
 
     @unittest.expectedFailure
     def test_no_acid_trap_between_segments_of_one_net(self):
-        """OPEN FINDING (house rule, not a fab rejection): 9 wedges of copper at 45 degrees. SENSE_R1C10 (228.34, 47.35), SENSE_R1C13
+        """OPEN FINDING (house rule, not a fab rejection): 8 wedges of copper at 45 degrees. SENSE_R1C10 (228.34, 47.35), SENSE_R1C13
         (286.21, 47.35), SENSE_R6C3 (93.31, 143.80): two tracks leave the 2.2 k pad centre 45 degrees apart (to the mux and to the 22 nF),
-        leaving a 0.14 mm slot at the pad edge. +3V3 at (146.98, 152.33), (147.15, 141.95), (168.25, 138.35), (169.75, 138.65)
+        leaving a 0.14 mm slot at the pad edge. +3V3 at (146.98, 152.33), (147.15, 141.95), (169.75, 138.65) x2
         and +3V3A at (148.90, 141.73): MCU-cluster joints. Fix: leave the pad on one track and branch 1 mm out at 90 degrees"""
         self.assertEqual(self.m.acid_traps(self.b, self.s["min_junction_angle"]), [])
 
@@ -119,21 +119,17 @@ class RealBoard(unittest.TestCase):
         """0 doubled segments (13 were stacked until the dedupe-stacked fix: 0.37 mm GND bars on the 1.64 mm mux-pin bars)"""
         self.assertEqual(self.m.stacked(self.b), [])
 
-    KNOWN_OPEN_VIA_HOLES = {("J1", "SH"), ("U300", "26"), ("Y1", "2"), ("Y1", "4"), ("PP2", "2"), ("U203", "7"), ("U203", "11"), ("U202", "10")}
+    KNOWN_OPEN_VIA_HOLES = {("J1", "SH")}
 
     def test_the_known_via_holes_in_pads_are_pinned(self):
-        """9 vias whose hole breaks into a pad remain after the scripted nudge of 9 (audit_fix.py vias-off-pads); a new one fails"""
+        """only the USB-C shield stake (through-hole) keeps a via hole in its copper; SMD pads have none (check_via_pad.py)"""
         got = {(r, p) for n, x, y, r, p, g in self.m.via_holes_near_pads(self.b, self.s["min_via_hole_to_pad"])}
         self.assertLessEqual(got, self.KNOWN_OPEN_VIA_HOLES)
 
     @unittest.expectedFailure
     def test_no_via_hole_breaks_into_a_pad(self):
-        """OPEN FINDING (house rule, hand soldering): the drilled hole of 9 GND / signal vias is inside a pad's copper (solder from a
-        hand-soldered joint wicks down it): J1 shield pad SH x2 (171.49, 46.81) and (171.93, 46.27), hole 0.15 inside; U300 pad 26
-        (150.84, 138.56) 0.14; Y1 pads 2 and 4 (144.70, 148.02) and (147.25, 146.32) 0.125, PP2 pad 2 (138.08, 146.27) 0.145: all in the
-        MCU / crystal fan-out, where the scripted 0.1 mm nudge shorts into the neighbouring fan-out; U203 pad 7 (252.81, 95.53) 0.075
-        and pad 11 MUX_S0 via (252.25, 100.44) 0.1: beside the MUX_S0 column at x 252.25 (nudge breaks the 0.15 mm clearance).
-        U202 pad 10 MUX_S1 via (215.55, 62.66) 0.07: the nudge turns a 45 degree jog into an odd angle. Fix: re-route those fan-outs with the via one pad pitch away"""
+        """OPEN FINDING (house rule, hand soldering): J1 shield pad SH, a plated through-hole stake, has GND via holes 0.15 mm
+        inside its copper at (171.49, 46.81) / (171.93, 46.27).  Not an SMD pad, so outside the via-to-pad rule."""
         self.assertEqual(self.m.via_holes_near_pads(self.b, self.s["min_via_hole_to_pad"]), [])
 
     def test_gerber_and_drill_export_is_complete_and_the_hit_count_matches(self):

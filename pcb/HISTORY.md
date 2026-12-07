@@ -376,3 +376,14 @@ check_usb, ERC, plate, renders not run. Applied at 19.29 mm in phase 4e.
   from their pins (C406 12.2, C404 13.1, flash C410 10.4, crystal C431 8.8). Now 0402 just outside the QFN courtyard,
   wired before the comb fan-out; a comb that would hit a cap spreads one-sided. First tries: a 45-degree branch off the
   VDD3P3 pin bar (acid trap) and EN 0.19 mm from C401 (trespass); fixed by a 90-degree tee and C401 0.05 mm south.
+
+## 9. Vias off the pads (2026-12-06)
+
+- The board had been checked for "no via centred in a pad" only: 520 of 893 rings were within 0.15 mm of a pad (plane
+  fan-out vias placed right against it), so mask expansion 0 left no dam. `check_mfg.py` counted only holes breaking in.
+- Applied as a delta on the committed board with `via_off_pads.py`. What the simple outward stub could not do: shared
+  GND via between two cap pads (one via per pad), MCU pad 49 and U208 pad 7 walled in by a track (track jogged),
+  several joints that only held because two track widths overlapped inside the via (now joined end to end).
+- A `route_delta.sh` rerun passes the checks but is not copper-identical to the committed board (its early drill-on-pad
+  nudge is gone; 897 vias). Placing `brain_decap.py`'s vias at the dam from the start was tried and dropped: the rerun
+  then starved a thermal on J2 pad 5. `route_all.sh` has the step but was not rerun.

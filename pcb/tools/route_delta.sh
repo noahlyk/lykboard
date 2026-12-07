@@ -1,6 +1,6 @@
 #!/bin/bash
 # Rev B: add the parts the generator has and the routed board lacks (the ESP32-S3 brain block), route only their nets,
-# clean up and check, without touching rev A copper.  The routed rev A board stays as it is (Freerouting is not
+# clean up and check, without re-routing rev A copper (the last step moves the vias that sit against SMD pads).  The routed rev A board stays as it is (Freerouting is not
 # deterministic and the committed board carries post-route work: pcb/README.md 3).
 #   pcb/tools/route_delta.sh [WORKDIR]        (default ~/.cache/steno-delta; result WORKDIR/final.kicad_pcb, DRC in drc.log)
 # IN: the routed rev A board (default: git show <REVA>:pcb/kicad/steno.kicad_pcb, REVA=1b624d9, the last rev A commit).
@@ -13,8 +13,8 @@
 #     QSPI + crystal + VDD_SPI, the GPIO45 strap, +3V3B / VBUS, the brain's USB pads, then the ten link nets twice:
 #     first F723 -> J400 with the ESP pins hidden, then J400 -> ESP, then two open passes;
 #  6. join_gaps.py (twice: grid ends a hair short of off-grid pads), finalize, gnd_islands (minus vias on the ESP's
-#     exposed-pad vias, via_off_pads.py for drills on pad edges), upsize_small_vias, spec_fix, route_polish (each + finalize), 3D models, silk, check_spec,
-#     a re-stub of bare ESP pins + one router pass, check_drc.  Copy WORKDIR/final.kicad_pcb to pcb/kicad/ only when drc.log shows 0 violations / 0 unconnected.
+#     exposed-pad vias), upsize_small_vias, spec_fix, route_polish (each + finalize), 3D models, silk, check_spec,
+#     a re-stub of bare ESP pins + one router pass, via_off_pads.py (mask dam) + finalize, check_drc.  Copy WORKDIR/final.kicad_pcb to pcb/kicad/ only when drc.log shows 0 violations / 0 unconnected.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); P=$(dirname "$HERE"); cd "$P"
 W="${1:-$HOME/.cache/steno-delta}"; mkdir -p "$W/gen"
@@ -91,7 +91,7 @@ PY
   echo "stage $i: $(grep -E 'failed nets' "$W/s$i.log" | tail -1 | sed 's/.*failed nets/failed nets/')"
   prev="$out"
 done
-pro j1 j2 p1 p2 p2b p2c p3 p4 p4f p5 p5f p6 p7 p8 final
+pro j1 j2 p1 p2 p2b p3 p4 p4f p5 p5f p6 p7 p8 p9 p10 final
 python3 tools/join_gaps.py "$prev" "$W/j1.kicad_pcb" > "$W/post.log" 2>&1
 python3 tools/join_gaps.py "$W/j1.kicad_pcb" "$W/j2.kicad_pcb" >> "$W/post.log" 2>&1
 python3 tools/finalize.py --in "$W/j2.kicad_pcb" --out "$W/p1.kicad_pcb" >> "$W/post.log" 2>&1
@@ -106,14 +106,17 @@ for v in kill:
     b.Remove(v)
 b.Save(sys.argv[2]); print("removed %d vias on the ESP32-S3 exposed-pad vias" % len(kill))
 PY
-python3 tools/via_off_pads.py "$W/p2b.kicad_pcb" "$W/p2c.kicad_pcb" >> "$W/post.log" 2>&1
-python3 tools/finalize.py --in "$W/p2c.kicad_pcb" --out "$W/p3.kicad_pcb" >> "$W/post.log" 2>&1
+python3 tools/finalize.py --in "$W/p2b.kicad_pcb" --out "$W/p3.kicad_pcb" >> "$W/post.log" 2>&1
 python3 tools/upsize_small_vias.py "$W/p3.kicad_pcb" "$W/p4.kicad_pcb" >> "$W/post.log" 2>&1 && python3 tools/finalize.py --in "$W/p4.kicad_pcb" --out "$W/p4f.kicad_pcb" >> "$W/post.log" 2>&1
 python3 tools/spec_fix.py --in "$W/p4f.kicad_pcb" --out "$W/p5.kicad_pcb" >> "$W/post.log" 2>&1 && python3 tools/finalize.py --in "$W/p5.kicad_pcb" --out "$W/p5f.kicad_pcb" >> "$W/post.log" 2>&1
 python3 tools/route_polish.py --in "$W/p5f.kicad_pcb" --out "$W/p6.kicad_pcb" >> "$W/post.log" 2>&1 && python3 tools/finalize.py --in "$W/p6.kicad_pcb" --out "$W/p7.kicad_pcb" >> "$W/post.log" 2>&1
 # a clean-up can cut a stub whose route left on the other layer without a via: stub the bare ESP pins again, route what is open
 python3 tools/qfn_fanout.py "$W/p7.kicad_pcb" "$W/p8.kicad_pcb" U400 >> "$W/post.log" 2>&1
-ROUTER_BIN="$BIN" nice -n 10 router/route.sh "$W/p8.kicad_pcb" "$W/final.kicad_pcb" >> "$W/post.log" 2>&1
+ROUTER_BIN="$BIN" nice -n 10 router/route.sh "$W/p8.kicad_pcb" "$W/p9.kicad_pcb" >> "$W/post.log" 2>&1
+# last: every via out to the solder-mask dam from every SMD pad, rev A's too (fab_spec "via_pad"; check_via_pad.py)
+python3 tools/via_off_pads.py "$W/p9.kicad_pcb" "$W/p10.kicad_pcb" >> "$W/post.log" 2>&1 || { tail "$W/post.log"; exit 1; }
+python3 tools/finalize.py --in "$W/p10.kicad_pcb" --out "$W/final.kicad_pcb" >> "$W/post.log" 2>&1
+pro final
 python3 tools/attach_3d_models.py --in "$W/final.kicad_pcb" >> "$W/post.log" 2>&1 || true
 python3 tools/silk.py --pcb "$W/final.kicad_pcb" > "$W/silk.log" 2>&1 || true
 python3 tools/check_spec.py --pcb "$W/final.kicad_pcb" > "$W/spec.log" 2>&1 || true

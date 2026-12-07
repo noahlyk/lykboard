@@ -2,6 +2,12 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits and from re-running the checks on 2026-11-29; current status and open items are in `STATUS.md`. Nothing has been ordered or built. The commits after `78e64fe` (2026-11-28) are local only; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-12-06 (branch `via-clearance`)
+
+- **Vias moved off the SMD pads** (owner: solder could bridge onto them). Rule: every via ring >= 0.15 mm from every SMD pad, same net or not (hole >= 0.25 mm). Before: 520 of 893 vias closer (202 rings overlapping a pad, 156 at 0-0.10, 162 at 0.10-0.15 mm; 7 holes breaking into one). After: 0 of 894; only exception the ESP32-S3 exposed-pad vias.
+- 519 vias moved (median 0.30, max 2.0 mm), 25 of them also shrunk to 0.5 / 0.3, one shared GND via split in two; three tracks near them pushed or re-routed locally (`MUX3_OUT` 0.15 mm, `SENSE_R4C3` 0.55 mm). No other re-routing; +191 mm of short B.Cu stubs and bends, 2783 -> 3089 segments. One known trespass (C314) went away.
+- New `pcb/tools/check_via_pad.py` (in `make check`); `via_off_pads.py` rewritten and run last in `route_delta.sh` / `route_all.sh`. Ratchets moved: segments 2830 -> 3095, short segments 165 -> 180, spots under 0.2 mm 213 -> 243, drill hits 1163 -> 1164; acid traps 9 -> 8.
+
 ## 2026-12-06 (branch `jlc-assembly`)
 
 - **JLCPCB assembly files**: `make jlcasm` (and `make fabpack`) write `cad/fab/jlc/` BOM + CPL + rotation check list; rotation corrections are unverified (JLC 3D viewer). Parts status snapshot `pcb/jlc_parts.json`, cost estimate `pcb/tools/jlc_cost.py`, options in `docs/shopping-list.md` section 6. Minimum assembled quantity is 2; STM32F723VET6 and the 25 MHz crystal have no JLC stock. Nothing uploaded or ordered.

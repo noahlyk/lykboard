@@ -4,7 +4,7 @@
 #   -> Rust router on the delicate local MCU nets first (crystal, reset, reference resistor, VCAP ...), locked
 #   -> route.py --resume --lock-existing (Freerouting for the bulk around them, ~3-5 min, then clean-up)
 #   -> router/route.sh (Rust maze router with rip-up + finalize: seconds)
-#   -> repair.py (clearance repair loop) -> planefix.py -> spec_fix.py (house spec nudges) -> route_polish.py (odd angles, stubs, duplicates, vias out of pads) -> check_spec.py + check_drc.py.
+#   -> repair.py (clearance repair loop) -> planefix.py -> spec_fix.py (house spec nudges) -> route_polish.py (odd angles, stubs, duplicates, vias out of pads) -> via_off_pads.py (mask dam between vias and SMD pads) -> check_spec.py + check_drc.py.
 # Usage: [IN=unrouted.kicad_pcb] pcb/tools/route_all.sh [WORKDIR]      (default ~/.cache/steno-route; the result is WORKDIR/final.kicad_pcb)
 # IN: the UNROUTED board to start from (default pcb/kicad/steno.kicad_pcb, which is the routed board once committed: then generate an unrouted one first, e.g.
 #     mkdir -p ~/.cache/steno-gen && cp pcb/fab_spec.json ~/.cache/steno-gen/ && STENO_OUT=~/.cache/steno-gen/kicad python3 pcb/tools/generate.py && IN=~/.cache/steno-gen/kicad/steno.kicad_pcb pcb/tools/route_all.sh)
@@ -63,6 +63,9 @@ cp "$W/final.kicad_pro" "$W/sf.kicad_pro" 2>/dev/null || true; cp "$W/final.kica
 python3 tools/spec_fix.py --in "$W/final.kicad_pcb" --out "$W/sf.kicad_pcb" > "$W/spec_fix.log" 2>&1 && python3 tools/finalize.py --in "$W/sf.kicad_pcb" --out "$W/final.kicad_pcb" >> "$W/spec_fix.log" 2>&1
 cp "$W/final.kicad_dru" "$W/pol.kicad_dru" 2>/dev/null || true; cp "$W/final.kicad_pro" "$W/pol.kicad_pro" 2>/dev/null || true
 python3 tools/route_polish.py --in "$W/final.kicad_pcb" --out "$W/pol.kicad_pcb" > "$W/polish.log" 2>&1 && python3 tools/finalize.py --in "$W/pol.kicad_pcb" --out "$W/final.kicad_pcb" >> "$W/polish.log" 2>&1
+# the solder-mask dam: every via out of reach of every SMD pad (fab_spec "via_pad"; check_via_pad.py), refill
+cp "$W/final.kicad_pro" "$W/vp.kicad_pro" 2>/dev/null || true; cp "$W/final.kicad_dru" "$W/vp.kicad_dru" 2>/dev/null || true
+python3 tools/via_off_pads.py "$W/final.kicad_pcb" "$W/vp.kicad_pcb" > "$W/via_pad.log" 2>&1 && python3 tools/finalize.py --in "$W/vp.kicad_pcb" --out "$W/final.kicad_pcb" >> "$W/via_pad.log" 2>&1
 python3 tools/attach_3d_models.py --in "$W/final.kicad_pcb" > "$W/attach.log" 2>&1 || true      # 3D models for the switch / standoff footprints (KiCad 3D viewer, CAD)
 python3 tools/silk.py --pcb "$W/final.kicad_pcb" > "$W/silk.log" 2>&1 || true            # bottom silk: printable size, next to its part, key names (see pcb/fab_spec.json)
 python3 tools/check_spec.py --pcb "$W/final.kicad_pcb" > "$W/spec.log" 2>&1 || true

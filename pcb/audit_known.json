@@ -1,16 +1,9 @@
 {
   "note": "Open findings of the board audit that are known, measured and not fixed (each is explained in the matching expectedFailure test in tests/test_pcb_*.py). The checkers in tools/ (check_mfg.py, check_power.py, check_si.py) fail only on findings BEYOND this list, so a new fault is caught while the known ones are carried; --strict ignores the list. Shrink this file when a finding is fixed, never grow it to make a check pass without a written reason.",
   "mfg": {
-    "acid_traps_max": 9,
+    "acid_traps_max": 8,
     "via_hole_in_pad": [
-      "J1 SH",
-      "U300 26",
-      "Y1 2",
-      "Y1 4",
-      "PP2 2",
-      "U203 7",
-      "U203 11",
-      "U202 10"
+      "J1 SH"
     ]
   },
   "power": {
@@ -35,7 +28,6 @@
       "C158 MUX9_OUT",
       "C209 SENSE_R2C4",
       "C21 MUX_S1",
-      "C314 +3V3",
       "C55 SENSE_R4C3",
       "R17 MUX8_OUT",
       "R32 MUX9_OUT",
