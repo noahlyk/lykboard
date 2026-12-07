@@ -12,7 +12,8 @@
 //!   unasked (Unicode, solver offload questions, engine commands) wait in its outbox, [`OUT`] wakes the vendor task.
 //! - `brain_task` (feature `brain`): the SPI link (a transfer when the brain's IRQ line asks or the link has
 //!   something due, at most one a millisecond while idle), every link event through the tag-team handler, and the
-//!   ROM loader (EN / GPIO0 and USART2) when the host asks for recovery.
+//!   ROM loader (EN / GPIO0 and USART2) when the host asks for recovery. A brain that stops answering is reset
+//!   (`steno_hands::watch`).
 //!
 //! Without the feature nothing drives the brain's pins; the tag-team handler still answers (no brain fitted).
 
@@ -156,6 +157,7 @@ mod task {
     use lykboard_board::brain_link::{BrainLink, ROM_BAUD};
     use steno_hands::link::Event;
     use steno_hands::tagteam::RomCmd;
+    use steno_hands::watch::BrainWatch;
     use steno_protocol::link::{CommandKind, FRAME_LEN};
 
     /// What DMA1 moves for the brain: SPI frames both ways, the ROM loader's UART out and its receive ring. In
@@ -210,7 +212,18 @@ mod task {
         out: &'static mut [u8; 64],
     ) -> ! {
         restart(&mut link, false).await;
+        let mut watch = BrainWatch::new();
         loop {
+            // A brain that stopped answering is reset (bounded, and never during an update or recovery)
+            let now = super::super::now_ms();
+            let (alive, busy) = STENO.lock(|s| {
+                let s = s.borrow();
+                (s.link.alive(now), s.tagteam.busy())
+            });
+            if watch.poll(now, alive, busy) {
+                restart(&mut link, false).await;
+                continue;
+            }
             // ROM loader (recovery): the host's bytes to the UART and back, the SPI link stopped
             let cmd = STENO.lock(|s| s.borrow_mut().tagteam.take_rom_cmd());
             if let Some(cmd) = cmd {

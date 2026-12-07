@@ -256,6 +256,11 @@ impl TagTeam {
         self.rom
     }
 
+    /// An update or the ROM loader runs: the brain may be silent on purpose.
+    pub const fn busy(&self) -> bool {
+        self.rom || self.update.is_some()
+    }
+
     /// The next thing the link task must do for the ROM loader.
     pub fn take_rom_cmd(&mut self) -> Option<RomCmd> {
         let c = self.rom_cmds[0].take();
