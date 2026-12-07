@@ -3,6 +3,7 @@ and the committed parts snapshot (pcb/jlc_parts.json) covers every LCSC number o
 import csv
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -11,11 +12,17 @@ import unittest
 from common import KICAD, PCB, ROOT, TOOLS, jload, pcbnew
 
 sys.path.insert(0, TOOLS)
-OUT = {}
+MADE = []
+
+
+def tearDownModule():
+    for d in MADE:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def run(*args):
     d = tempfile.mkdtemp(prefix="jlcasm-")
+    MADE.append(d)
     r = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "make_jlc_assembly.py"), "--out", d, *args],
                        capture_output=True, text=True)
     assert r.returncode == 0, r.stderr[-400:]
