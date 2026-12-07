@@ -47,8 +47,8 @@ starting point, keymux offload stays useful, and check 5 (a dev board reading th
 | flat lexicon (read in place, format 2) | 33.7 MB (nodes 10.4, end index 3.5, stems 9.0, names lane 3.2, spellings 1.9, rest); format 1 (sixteen-byte nodes) was 37.7 |
 | packed dictionaries (lyk raw, 264,744 outlines, no word list) | 8.0 MB |
 
-- Flash is 64 MB (W25Q512JV, rev B; `brain/partitions-64mb.csv`): two 3 MB app slots and `dict` (9.9 MB) below
-  16 MB, `lexicon` (48 MB) above. The 32 MB table is gone.
+- Flash is 128 MB (W25Q01JV; `brain/partitions-128mb.csv`): two 3 MB app slots below 16 MB, `dict` (41.9 MB),
+  `lexicon` (80 MB). The 64 MB table (`dict` 9.9 MB, `lexicon` 48 MB) still works.
 - The ESP32-S3's MMU maps 512 pages of 64 KB (32 MB) of data-bus space for rodata, PSRAM and everything else: the
   dictionary and the lexicon cannot be mapped at once. They are read through a page window instead (next section).
 

@@ -9,6 +9,10 @@ From the first routed board (2026-11-27) to now, by day, newest first. Numbers a
 - **Parts that could not be bought**: Y1 C403946 (ESR 40 ohm: gm_crit 0.67 mA/V, limit 1), Y400 C5444549, FB1 C85837, R402 / R403 C98220; U401 from Mouser (LCSC sells tens), 2 USB-C. FB1, R402 / R403 are Extended at JLC (+$6 per assembly order).
 - Version label, `make check`, `make cad`, `make test` rerun.
 
+## 2026-12-07 (branch `flash-128`)
+
+- **Brain flash 128 MB (W25Q01JVZEIQ)**: new default table `partitions-128mb.csv` (`dict` 41.9 MB, `lexicon` 80 MB at 0x3000000; apps unchanged, below 16 MB). One firmware for 128 and 64 MB (tables cut to the JEDEC size); `make brain-image FLASH_MB=64`. Over the link a dictionary past 16 MB is now refused before the first erase. Package, pinout and land match (datasheet Rev F). **Board change needed**: VDD_SPI from +3V3B (80 mA max read through the 14 ohm switch leaves 2.2 V). Not run on hardware.
+
 ## 2026-12-06 (branch `via-clearance`)
 
 - **Vias moved off the SMD pads** (owner: solder could bridge onto them). Rule: every via ring >= 0.15 mm from every SMD pad, same net or not (hole >= 0.25 mm). Before: 520 of 893 vias closer (202 rings overlapping a pad, 156 at 0-0.10, 162 at 0.10-0.15 mm; 7 holes breaking into one). After: 0 of 894; only exception the ESP32-S3 exposed-pad vias.

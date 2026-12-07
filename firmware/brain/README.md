@@ -28,22 +28,32 @@ and that needs Rust 1.95.
 ```
 make brain-build        # cargo +esp build --release --locked   (under 1 min with the dependencies built)
 make brain-clippy       # clippy -D warnings, +esp
-make brain-image        # firmware/brain/target/brain-merged.bin: bootloader + table + app, no 64 MB padding; prints sizes
+make brain-image        # firmware/brain/target/brain-merged.bin: bootloader + table + app, no padding; prints sizes (`FLASH_MB=64` for a 64 MB chip)
 ```
 
 Flash it either as the merged image (`espflash write-bin 0x0 firmware/brain/target/brain-merged.bin`) or straight from
 the ELF with the monitor (`cd firmware/brain && . ~/export-esp.sh && cargo +esp run --release`: `espflash flash --monitor`
-with the 64 MB table, from `.cargo/config.toml`).
+with the 128 MB table, from `.cargo/config.toml`; on a 64 MB chip pass the `-64mb` table and size).
 
-The image by hand: `espflash save-image --chip esp32s3 --merge --skip-padding --flash-size 64mb --partition-table
-partitions-64mb.csv target/xtensa-esp32s3-none-elf/release/steno-brain merged.bin` (without `--skip-padding` it is padded
-to 64 MB with 0xFF; `lykboard-calib brain recover` wants the short one). `espflash partition-table partitions-64mb.csv`
-checks the table (it is the checker that rejected `data` partitions with a custom subtype: see below).
+The image by hand: `espflash save-image --chip esp32s3 --merge --skip-padding --flash-size 128mb --partition-table
+partitions-128mb.csv target/xtensa-esp32s3-none-elf/release/steno-brain merged.bin` (without `--skip-padding` it is
+padded to the flash size with 0xFF; `lykboard-calib brain recover` wants the short one). `espflash partition-table FILE`
+checks a table (it is the checker that rejected `data` partitions with a custom subtype: see below).
 
-`partitions-64mb.csv` (W25Q512JV, 64 MB) is the only table: two 3 MB app slots, `dict` (9.9 MB, ends at 16 MB),
-`lexicon` (48 MB, from 16 MB). Everything but the lexicon is below 16 MB, where the ROM loader and 3-byte flash
-commands reach. `dict` and `lexicon` are a custom partition type (0x40, subtypes 0x01 and 0x02), not `data` with a custom
-subtype: `espflash` (esp-idf-part 0.6) panics on the latter, as does `esp-bootloader-esp-idf`'s `partition_type()`.
+| Table | Chip | `dict` (from 0x620000) | `lexicon` |
+|---|---|---|---|
+| `partitions-128mb.csv` (default) | W25Q01JVZEIQ | 41.9 MB | 80 MB from 0x3000000 |
+| `partitions-64mb.csv` | W25Q512JVEIQ | 9.9 MB | 48 MB from 0x1000000 |
+
+Both: two 3 MB app slots below 16 MB (ROM loader, 3-byte flash commands). One firmware runs on both: it reads the
+table from the flash and cuts it to the size in the chip's JEDEC id. Over the link a dictionary must end below 16 MB
+(9.9 MB, either table) until `FLASH_4BYTE_WRITES` is on. `dict` and `lexicon` are a custom partition type (0x40,
+subtypes 0x01 and 0x02), not `data` with a custom subtype: `espflash` (esp-idf-part 0.6) panics on the latter, as does
+`esp-bootloader-esp-idf`'s `partition_type()`.
+
+**W25Q01JV needs VDD_SPI fed from +3V3B** (board change): it may draw 80 mA reading (datasheet Rev F p76), which
+through the ESP32-S3's 14 ohm VDD_SPI switch leaves 2.2 V, below its 2.7 V minimum.
+
 Data partitions:
 
 ```
@@ -52,7 +62,7 @@ cargo run --release -p steno-brain-tools --bin steno-dict-pack -- --layout lyk -
   $(ls DIR/0[23]-*.json | grep -v backups)
 cargo run --release -p steno-brain-tools --bin steno-lexicon-pack -- DIR/05-lyk-solver.bin -o lexicon.bin
 espflash write-bin 0x620000 dict.bin
-espflash write-bin 0x1000000 lexicon.bin
+espflash write-bin 0x3000000 lexicon.bin    # 0x1000000 on the 64 MB table
 ```
 
 ## Sizes (release, 2026-12-06, `size -A`)
@@ -73,7 +83,7 @@ The big working memory (history, solver) goes to the 8 MB PSRAM through `esp_all
 
 Espressif's QEMU fork has an `esp32s3` machine (prebuilt: `gh release download -R espressif/qemu`, the
 `qemu-xtensa-softmmu-...-x86_64-linux-gnu.tar.xz`; it needs the system `libslirp`). It only takes 2-16 MB flash images,
-so the 64 MB table is cut to 16 MB (the lexicon partition then lies outside the emulated flash: the brain starts
+so the image is cut to 16 MB (the lexicon partition then lies outside the emulated flash: the brain starts
 without dictionary or solver, which is also what a blank board does):
 
 ```
@@ -118,7 +128,7 @@ until it is checked; `espflash write-bin` meanwhile).
   loader, and the host streams an image through the F723's USART2 on PD5 / PD6 (vendor HID 0x85, `lykboard-calib
   brain recover merged.bin`: SLIP, sync, optional baud change, flash begin / data / end, `otadata` erased so it boots the first
   slot). The ROM loader cannot be erased, so the brain cannot be bricked. A merged image: `espflash save-image
-  --chip esp32s3 --merge --flash-size 64mb --partition-table partitions-64mb.csv ELF merged.bin`.
+  --chip esp32s3 --merge --flash-size 128mb --partition-table partitions-128mb.csv ELF merged.bin`.
 
 ## Still unverified (reading the crate sources settled the API, not the behaviour)
 
@@ -126,7 +136,7 @@ until it is checked; `espflash write-bin` meanwhile).
   the signatures are ESP-IDF's) on the 0x3CC0_0000-0x3DFF_FFFF range: that it does not collide with rodata or the PSRAM
   mapping, and that `booted_partition()` (which reads MMU entry 0) is untouched.
 - The SPI0 cache in 32-bit address mode for the lexicon above 16 MB (the bootloader espflash writes is the plain ESP-IDF
-  one: its `SPI Flash Size : 64MB` line is printed, 32-bit cache addressing is not known to be on).
+  one: its `SPI Flash Size` line follows the image header, 32-bit cache addressing is not known to be on).
 - 4-byte flash commands: `esp-storage` calls the ROM `esp_rom_spiflash_*` routines, which very likely use 24-bit
   addresses; `FLASH_4BYTE_WRITES` stays off, a lexicon update over the link is refused, `espflash write-bin` meanwhile.
 - OTA: `Ota::set_current_app_partition` on this table and the bootloader's A/B choice (host-tested logic in

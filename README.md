@@ -11,7 +11,7 @@ hardware yet.** State and open items: `docs/STATUS.md`. Design: `docs/ARCHITECTU
 | Keys | 76, flat ortholinear, 19.29 mm pitch, 4 thumb keys tilted 20° |
 | Switches | Gateron LP Magnetic Jade (30 gf, 3.5 mm) + one SC4702 linear Hall sensor per key |
 | MCU | STM32F723VET6 ("hands"): internal USB HS PHY, 10 × 8:1 muxes into 3 ADCs, 48 µs scan (calculated) |
-| Steno brain | ESP32-S3R8 + 64 MB flash ("brain", rev B): dictionaries + solver over SPI; the F723 types the result (`docs/ARCHITECTURE.md` §5) |
+| Steno brain | ESP32-S3R8 + 128 MB flash (64 MB works too) ("brain", rev B): dictionaries + solver over SPI; the F723 types the result (`docs/ARCHITECTURE.md` §5) |
 | PCB | 4 layers, 1.2 mm, about 254.8 × 132.8 mm, all parts on the underside, USB-C at the back |
 | Case | printed tray + 1.2 mm FR4 plate, 22 M2 posts, 20.05 mm tall with caps and feet |
 | Firmware | profiles, rapid trigger, SOCD, runtime keymaps and layers, mod-tap, mouse keys, analog WASD, depth binds, steno link, DFU (`firmware/README.md`) |
