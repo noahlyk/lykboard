@@ -33,9 +33,9 @@ def compare(b):
 
 class Parity(unittest.TestCase):
     def test_the_board_matches_the_schematic_netlist(self):
-        """407 components, 1208 schematic pins: 0 differences"""
+        """409 components, 1220 schematic pins: 0 differences"""
         comps, pins = netlist()
-        self.assertEqual((len(comps), len(pins)), (407, 1208))     # rev B brain: +23 parts, +117 pins
+        self.assertEqual((len(comps), len(pins)), (409, 1220))     # rev B brain: +23 parts, +117 pins; USB switch U304 + C331: +2, +12
         self.assertEqual(compare(fresh()), [])
 
     def test_a_pad_on_the_wrong_net_is_reported(self):

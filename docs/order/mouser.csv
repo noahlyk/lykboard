@@ -2,3 +2,4 @@ Manufacturer Part Number,Quantity,Customer Part Number
 STM32F723VET6,1,U300 MCU
 USB4105-GF-A-060,2,J1 USB-C
 W25Q01JVZEIQ,1,U401 flash (brain only)
+FSUSB42MUX,2,U304 USB switch
