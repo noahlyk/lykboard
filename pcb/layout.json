@@ -336,7 +336,7 @@
    "base": "-",
    "shifted": "_",
    "fn": "F23",
-   "steno": "#"
+   "steno": ""
   },
   {
    "id": "R2C13",
@@ -427,7 +427,7 @@
    "base": "T",
    "shifted": "",
    "fn": "Rec",
-   "steno": "*"
+   "steno": "+"
   },
   {
    "id": "R3C7",
@@ -596,7 +596,7 @@
    "base": "G",
    "shifted": "",
    "fn": "Wasd",
-   "steno": "*"
+   "steno": "+"
   },
   {
    "id": "R4C7",
@@ -609,7 +609,7 @@
    "base": "H",
    "shifted": "",
    "fn": "←",
-   "steno": "*"
+   "steno": ""
   },
   {
    "id": "R4C8",

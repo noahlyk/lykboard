@@ -44,13 +44,14 @@ def key_group(k):
 for k in keys:
     a(key_group(k))
 
-# steno areas: the number bar with the two steno rows (R2 to R4, C2 to C12) and a box around each thumb pair
+# steno areas: the number bar with the two steno rows (R2 to R4; - and H are notched out) and a box around each thumb pair
 by_id = {k['id']: k for k in keys}
-x0 = OX + by_id['R2C2']['x'] - PITCH / 2
-x1 = OX + by_id['R2C12']['x'] + PITCH / 2
-y0 = OY + by_id['R2C2']['y'] - PITCH / 2
-y1 = OY + by_id['R4C2']['y'] + PITCH / 2
-a(f'<rect x="{x0:.3f}" y="{y0:.3f}" width="{x1-x0:.3f}" height="{y1-y0:.3f}" fill="none" stroke="{PURPLE}" stroke-width="0.6"/>')
+def edge(kid, axis, side):
+    return (OX if axis == 'x' else OY) + by_id[kid][axis] + side * PITCH / 2
+x0, x11, x12 = edge('R2C2', 'x', -1), edge('R2C11', 'x', 1), edge('R2C12', 'x', 1)
+y0, y3, y4, y1 = edge('R2C2', 'y', -1), edge('R3C2', 'y', -1), edge('R4C2', 'y', -1), edge('R4C2', 'y', 1)
+hl, hr = edge('R4C7', 'x', -1), edge('R4C7', 'x', 1)
+a(f'<path d="M{x0:.3f} {y0:.3f}H{x11:.3f}V{y3:.3f}H{x12:.3f}V{y1:.3f}H{hr:.3f}V{y4:.3f}H{hl:.3f}V{y1:.3f}H{x0:.3f}Z" fill="none" stroke="{PURPLE}" stroke-width="0.6"/>')
 for p, q in (('T1', 'T2'), ('T3', 'T4')):
     ka, kb = by_id[p], by_id[q]
     cx, cy = OX + (ka['x'] + kb['x']) / 2, OY + (ka['y'] + kb['y']) / 2

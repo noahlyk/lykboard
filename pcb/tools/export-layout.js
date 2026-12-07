@@ -7,9 +7,10 @@ const pure = js.slice(js.indexOf('var rows = ['), js.indexOf('// ---- end solver
 const L = new Function(pure + '; return { rows: rows, solve: solve, mL: mL, mT: mT, PC: PC, CAP: CAP, COLS: COLS, ROWS: ROWS, colX: colX, slotY: slotY };')();
 const TILT = 20, FLAT = 3, SEMI = 0, SPLIT = 0;
 const res = L.solve(TILT, FLAT, SEMI, SPLIT);
-const STENO_TOP = ['S','T','P','H','*','*','F','P','L','T','D'], STENO_BOT = ['S','K','W','R','*','*','R','B','G','S','Z'];
+// same tables as layout.html (firmware/hands/src/capture.rs StenoMap::LYK): + is the join key, H types normally
+const STENO_TOP = ['S','T','P','H','+','*','F','P','L','T','D'], STENO_BOT = ['S','K','W','R','+','','R','B','G','S','Z'];
 function steno(r, c) {
-  if (r === 2 && c >= 2 && c <= 12) return '#';
+  if (r === 2 && c >= 2 && c <= 11) return '#';
   if (r === 3 && c >= 2 && c <= 12) return STENO_TOP[c - 2];
   if (r === 4 && c >= 2 && c <= 12) return STENO_BOT[c - 2];
   return '';

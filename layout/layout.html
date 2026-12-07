@@ -128,7 +128,7 @@ figcaption { font-size: 12px; color: var(--muted); margin-top: 8px; max-width: 8
 
   <figure>
     <div class="board"><svg id="svg" role="img" aria-label="Ortholinear board, 13 columns by 6 rows. The letter block and the outer keys are on a straight grid. In the bottom row, two tilted pairs of thumb keys, one per hand, mirrored, mirrored around the centre line with no gap, with one pair of tilted thumb keys per hand."></svg></div>
-    <figcaption>Purple outlines mark the three steno areas: the number bar (1 to 0 and -) with the two steno rows (WSI layout: # bar of 11 keys, S T P H * | * F P L T D over S K W R * | * R B G S Z), and a vowel pair under each thumb (A O left, E U right). The four tilted thumb keys are the only keys off the grid. Dashed line = split between the hands (between T and Y). In the Steno view the four vowels are A, O, E, U. Grey small legend = shifted symbol; orange = Fn layer.</figcaption>
+    <figcaption>Purple outlines mark the three steno areas: the number bar (1 to 0) with the two steno rows (lyk: Q and A are S-, then T P H over K W R; + (join) on T and G; * on Y only; -F -P -L -T -D over -R -B -G -S -Z; H and - type normally), and a vowel pair under each thumb (A O left, E U right). Steno runs only in the steno profile with the brain (docs/USAGE.md). The four tilted thumb keys are the only keys off the grid. Dashed line = split between the hands (between T and Y). In the Steno view the four vowels are A, O, E, U. Grey small legend = shifted symbol; orange = Fn layer.</figcaption>
   </figure>
 
   <div class="stats" id="stats"></div>
@@ -143,7 +143,7 @@ figcaption { font-size: 12px; color: var(--muted); margin-top: 8px; max-width: 8
         <li><b>13 columns, 6 rows, 19.29 x 19.29 mm, flat.</b> Straight columns everywhere except the four tilted thumb keys.</li>
         <li><b>3 flat keys per side</b> on the bottom row, then one tilted 20 degree pair per hand, mirrored, no centre split.</li>
         <li><b>Left to right:</b> Ctrl, Super, Alt | Space, Enter | Del, Bksp | Alt, Fn, Ctrl, PgDn. No right Super.</li>
-        <li><b>Every key is a plain key.</b> Fn is a flat key at C11 (hold it, no tap function). There is no tap-hold, double-tap or tap-dance anywhere.</li>
+        <li><b>Every key is a plain key by default.</b> Fn is a flat key at C11 (hold it, no tap function). The default keymap has no tap-hold, double-tap or tap-dance; each profile can be rebound over USB.</li>
         <li><b>Steno</b> is A O (left pair) and E U (right pair).</li>
       </ul>
     </div>
@@ -157,14 +157,15 @@ figcaption { font-size: 12px; color: var(--muted); margin-top: 8px; max-width: 8
         <li><b>Transport (left hand, top row):</b> <code>Q W E R T</code> Rewind, Stop, Fast-forward, Eject, Record. Prev, Play and Next are on the F row.</li>
         <li><b>Apps (left hand, bottom row):</b> <code>Z X C V</code> Mail, Files, Calculator, Task manager; <code>B</code> bootloader; <code>\</code> Lock screen.</li>
         <li><b>Modifiers (left hand, home row):</b> <code>A S D F</code> = Super, Alt, Ctrl, Shift and <code>;</code> = Super, the keymux home-row order. The one exception to "nothing duplicated": they are plain modifiers while Fn is held and have no tap role, so they are not dual-role keys. With the physical Right Shift, Right Ctrl and Right Alt next to Fn, every misc key can take any modifier from either hand.</li>
-        <li><b>Left transparent on purpose:</b> Tab, Esc, Caps, the backtick, G, U, I, the apostrophe, Space, Enter, Del, Bksp and the physical modifiers, so combinations such as Alt+Tab keep working under Fn.</li>
+        <li><b>Left transparent on purpose:</b> Esc, Caps, the backtick, U, I, the apostrophe, PgUp, PgDn, Space, Enter, Del, Bksp and the physical modifiers.</li>
+        <li><b>Tab is Fn + the key left of Q</b> (hold Fn first); <code>G</code> toggles analog WASD.</li>
       </ul>
     </div>
     <div>
-      <h2>Board settings are not on the layer</h2>
+      <h2>Mouse layer and settings</h2>
       <ul>
-        <li><b>Static, in firmware.</b> Actuation depth, rapid trigger, polling rate, game-mode behaviour, calibration and profiles are fixed in the firmware at build time. No keys for them.</li>
-        <li><b>One exception:</b> <code>B</code> = bootloader, so the firmware can be flashed without opening the case.</li>
+        <li><b>Hold the key left of Q:</b> <code>H J K L</code> pointer, <code>Y U I O</code> pan left, scroll down, scroll up, pan right, <code>F D S</code> left, right, middle button, <code>A G</code> back, forward. Speed follows key depth.</li>
+        <li><b>Settings are live over USB</b> (<code>lykboard-calib</code>: actuation, rapid trigger, SOCD, profiles, keymaps, calibration), saved to flash. The only default keys for board functions are Fn + <code>B</code> (bootloader) and Fn + <code>G</code> (analog WASD).</li>
       </ul>
     </div>
     <div>
@@ -173,7 +174,7 @@ figcaption { font-size: 12px; color: var(--muted); margin-top: 8px; max-width: 8
         <li><b>Nothing duplicated.</b> Copy, paste, undo, select all, save, find, Alt+Tab, word jumps and Ctrl+Home/End are all Ctrl or Alt plus a key you already have, so they are not on the layer. You get word jumps and selection by holding Ctrl and Shift on top of Fn+H, J, K, L.</li>
         <li><b>Fn is held by the right pinky,</b> so the other right fingers stay on H J K L for the arrows. The left hand is free to hold Shift or Ctrl while you move.</li>
         <li><b>Fn is a plain flat key.</b> No tap function, no timing, nothing to misfire.</li>
-        <li><b>Left out on purpose:</b> mouse keys, a numpad layer, macros and the steno layer. Each is its own layer and can be added later.</li>
+        <li><b>Left out on purpose:</b> a numpad layer and macros. Three keymap layers (l3 to l5) are free.</li>
       </ul>
     </div>
     <div>
@@ -182,7 +183,7 @@ figcaption { font-size: 12px; color: var(--muted); margin-top: 8px; max-width: 8
         <li><b>Space is on the outer left thumb key</b> and Enter on the inner one, as you listed. Say if you would rather have Space on the inner key.</li>
         <li><b>Fn with the pinky.</b> It sits at C11 under the right pinky column; the layer is then used by the other right fingers and the left hand. Say if you would rather it sit at C10.</li>
         <li><b>Tilt angle.</b> Locked at 20 degrees.</li>
-        <li><b>Switch.</b> Gateron Low Profile Magnetic Jade (30 gf) is the lead. Footprint, stem and which TMR sensor reads it are unchecked.</li>
+        <li><b>Switch.</b> Gateron Low Profile Magnetic Jade (30 gf) over an SC4702 Hall sensor. Not measured on a sample (docs/STATUS.md).</li>
       </ul>
     </div>
   </div>
@@ -352,12 +353,13 @@ figcaption { font-size: 12px; color: var(--muted); margin-top: 8px; max-width: 8
     return 'pinky';
   }
 
-  // The standard 22-key steno layout (WSI order: STKPWHR AO* EUFRPBLGTSDZ) on this board:
-  // number bar on R2 (C2 to C12, 1 to 0 and -), the two steno rows on R3 and R4 (C2 to C12), vowels on the four tilted thumb keys.
-  var STENO_TOP = ['S','T','P','H','*','*','F','P','L','T','D'];      // R3, C2 to C12
-  var STENO_BOT = ['S','K','W','R','*','*','R','B','G','S','Z'];      // R4, C2 to C12
+  // lyk's steno layout as the firmware implements it (firmware/hands/src/capture.rs, StenoMap::LYK):
+  // number bar on R2 (C2 to C11, 1 to 0), the two steno rows on R3 and R4 (C2 to C12), * on Y only, + (join) on T and G,
+  // vowels on the four tilted thumb keys.
+  var STENO_TOP = ['S','T','P','H','+','*','F','P','L','T','D'];      // R3, C2 to C12
+  var STENO_BOT = ['S','K','W','R','+','','R','B','G','S','Z'];       // R4, C2 to C12 (H types normally)
   function stenoText(r, c) {
-    if (r === 2 && c >= 2 && c <= 12) return '#';
+    if (r === 2 && c >= 2 && c <= 11) return '#';
     if (r === 3 && c >= 2 && c <= 12) return STENO_TOP[c - 2];
     if (r === 4 && c >= 2 && c <= 12) return STENO_BOT[c - 2];
     return '';
@@ -456,9 +458,11 @@ figcaption { font-size: 12px; color: var(--muted); margin-top: 8px; max-width: 8
 
     if (state.steno === 'on' && state.layer === 'base') {
       // outline the outside of each steno area, on the cell edges
-      var h = PC / 2, xl = colX(2, D) - h, x12 = colX(12, D) + h;
-      var y2t = slotY(2) - h, y3t = slotY(3) - h, y4b = slotY(4) + h;
-      el('path', { 'class': 'region', d: 'M' + xl + ' ' + y2t + 'H' + x12 + 'V' + y4b + 'H' + xl + 'Z' }, svg);
+      var h = PC / 2, xl = colX(2, D) - h, x11 = colX(11, D) + h, x12 = colX(12, D) + h;
+      var y2t = slotY(2) - h, y3t = slotY(3) - h, y4t = slotY(4) - h, y4b = slotY(4) + h;
+      // notches: - (R2C12) and H (R4C7) are not steno keys
+      el('path', { 'class': 'region', d: 'M' + xl + ' ' + y2t + 'H' + x11 + 'V' + y3t + 'H' + x12 + 'V' + y4b +
+        'H' + (colX(7, D) + h) + 'V' + y4t + 'H' + (colX(7, D) - h) + 'V' + y4b + 'H' + xl + 'Z' }, svg);
       [res.placed.slice(0, 2), res.placed.slice(2, 4)].forEach(function (pr) {
         var cxm = (pr[0].cx + pr[1].cx) / 2, cym = (pr[0].cy + pr[1].cy) / 2;
         var rr = el('rect', { 'class': 'region', x: cxm - PC, y: cym - h, width: 2 * PC, height: PC, rx: 1.4, transform: 'rotate(' + pr[0].rot + ' ' + cxm + ' ' + cym + ')' }, svg);
