@@ -9,6 +9,10 @@ From the first routed board (2026-11-27) to now, by day, newest first. Numbers a
 - **Parts that could not be bought**: Y1 C403946 (ESR 40 ohm: gm_crit 0.67 mA/V, limit 1), Y400 C5444549, FB1 C85837, R402 / R403 C98220; U401 from Mouser (LCSC sells tens), 2 USB-C. FB1, R402 / R403 are Extended at JLC (+$6 per assembly order).
 - Version label, `make check`, `make cad`, `make test` rerun.
 
+## 2026-12-07 (branch `usb-c-flash`, vias)
+
+- **13 needless via hops removed** (26 vias; `SENSE_R3C8` at C147 now runs straight between its pads on one layer), 12 vias slid further from foreign pads. Tracks may pass a passive with >= 0.2 mm to its pads (`check_trespass.py`; 3 known left). Vias 922 -> 896; drill hits 1192 -> 1166; segments 3160 -> 3173.
+
 ## 2026-12-07 (branch `usb-c-flash`)
 
 - **First flash over the board's own USB-C**: bridge PP1, plug in, `dfu-util`. A USB 2.0 HS switch (U304, FSUSB42MUX) in the pair sends the connector to the ROM loader's pins while BOOT0 is high; TP13 / TP14, SWD and UART stay. Order line: `docs/order/mouser.csv`. HS through the switch is checked on paper only.

@@ -415,3 +415,11 @@ Delta on the committed board (`tools/audit_fix.py c314 u401 u401-pads u400-silk`
 - Chosen for MSOP-10 (iron), 3.7 pF and power-off tolerant pins. Rejected: UQFN parts (0.4 mm), clones with LCSC stock.
 - `route_all.sh` / `route_delta.sh` were not taught the switch: run `usb_switch.py` and the router after them.
 
+## 13. Needless via hops out (2026-12-07)
+
+- Owner: tracks may pass under passives. `check_trespass.py` now objects to a foreign via between a passive's pads, a
+  track within 0.2 mm of a pad, or the USB / QSPI / crystal nets between pads.
+- `tools/unhop.py` removed 13 hops (26 vias), most from `fix_trespass.py` (do not run that one again: it would put them
+  back), then slid 12 vias further from foreign hand-soldered pads. 350 vias remain under 0.5 mm from one (floor 0.15):
+  they hang on bent copper that would have to be re-routed.
+

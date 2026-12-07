@@ -54,11 +54,23 @@ class Definition(unittest.TestCase):
 
 
 class NegativeControls(unittest.TestCase):
-    def test_a_track_threading_the_two_pads_fails(self):
+    def test_a_track_between_the_two_pads_with_clearance_is_allowed(self):
         s = Synth(size=60)
         part(s)
-        s.track("X", "B.Cu", (30, 20), (30, 40), 0.2)
-        self.assertEqual(found(s), [("C1", "X", "track", "core")])
+        s.track("X", "B.Cu", (30, 20), (30, 40), 0.2)              # 0.3 mm to either pad
+        self.assertEqual(found(s), [])
+
+    def test_a_track_between_the_pads_but_too_close_to_one_fails(self):
+        s = Synth(size=60)
+        part(s)
+        s.track("X", "B.Cu", (30.15, 20), (30.15, 40), 0.2)        # 0.15 mm to pad 2
+        self.assertEqual(found(s), [("C1", "X", "track", "ring")])
+
+    def test_a_sensitive_net_between_the_pads_fails(self):
+        s = Synth(size=60)
+        part(s)
+        s.track("QSPI_CLK", "B.Cu", (30, 20), (30, 40), 0.2)
+        self.assertEqual(found(s), [("C1", "QSPI_CLK", "track", "core")])
 
     def test_the_same_track_on_the_other_side_of_the_part_passes(self):
         s = Synth(size=60)
@@ -134,13 +146,15 @@ class Exceptions(unittest.TestCase):
         s.track("Y", "B.Cu", (32.5, 30.95), (36, 30.95), 0.2)      # the same lane, but it only passes by (copper edge 0.375 .. ring)
         s.track("Y", "B.Cu", (24, 30.9), (28.5, 30.9), 0.2)
         self.assertEqual(found(s), [], "outside the margin: passes")
-        s.track("Y", "B.Cu", (24, 30.7), (36, 30.7), 0.2)          # 0.125 mm of copper edge to the hull, no end in a Y pad
+        s.track("Y", "B.Cu", (24, 30.7), (36, 30.7), 0.2)          # 0.125 mm of copper edge to the pads, no end in a Y pad
         self.assertEqual([g[3] for g in found(s)], ["ring"])
 
-    def test_an_escape_track_never_gets_to_touch_the_core(self):
+    def test_an_escape_track_may_run_through_the_gap_but_never_onto_a_pad(self):
         s = self.board()
-        s.track("Y", "B.Cu", (30, 31.3), (30, 20), 0.2)            # starts in its pad but runs up through the gap of C1
-        self.assertEqual(found(s), [("C1", "Y", "track", "core")])
+        s.track("Y", "B.Cu", (30, 31.3), (30, 20), 0.2)            # starts in its pad and runs up through the gap of C1
+        self.assertEqual(found(s), [])
+        s.track("Y", "B.Cu", (30, 31.3), (30.8, 30), 0.2)          # onto C1's pad 2
+        self.assertEqual([g[3] for g in found(s)], ["core"])
 
     def test_a_net_may_enter_the_keepout_of_a_part_it_connects_to(self):
         s = self.board()
@@ -176,7 +190,7 @@ class Script(unittest.TestCase):
     def test_exit_code_and_one_line_summary(self):
         bad = Synth(size=60)
         part(bad)
-        bad.track("X", "B.Cu", (30, 20), (30, 40), 0.2)
+        bad.track("X", "B.Cu", (30.15, 20), (30.15, 40), 0.2)
         r = self.run_script(bad)
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertRegex(r.stdout.strip().splitlines()[-1], r"^trespass: 1 trespassers \(\d+ keepouts, margin 0\.20 mm, 0 known\)$")

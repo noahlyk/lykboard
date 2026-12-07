@@ -1,31 +1,22 @@
 #!/usr/bin/env python3
-"""No-trespassing audit: copper of a net must not run between or under the pads of a part it does not belong to.
+"""No-trespassing audit: what may pass a 2-pad part it does not belong to.
 
     python3 tools/check_trespass.py [--pcb kicad/steno.kicad_pcb] [--list] [--strict]
 
-Why: a track "threading the needle" between the two pads of a 0402 / 0603 part leaves 0.2 to 0.4 mm of solder mask between
-it and each pad: a solder bridge when the part is hand soldered or reworked, and a digital line couples into whatever
-analog node the pad belongs to.  DRC clearance alone does not see it (the gap is legal), so this is a separate rule.
-
-Definition (numbers in pcb/fab_spec.json "house": part_keepout_margin, part_keepout_refs, part_keepout_groups,
-part_keepout_group_gap; the Rust router's exporter reads the same function, `keepouts()`):
- * Keepout of a part, per copper layer it has pads on: the CONVEX HULL of its pad copper on that layer (the whole area
-   between and around its pads, correct for rotated parts where an axis-aligned box over-covers), grown by the margin
-   `part_keepout_margin` (0.2 mm).  Why 0.2: the house clearance is 0.15 mm, so a track beside a pad keeps 0.15 anyway; 0.2 mm
-   from the pad group's hull to the track's copper edge is the least that still leaves a mask web (0.13 mm minimum) plus a wetting
-   margin for the solder fillet, and it is the 0.2 mm "comfortable" spacing of tools/route_quality.py.
- * Which parts: only 2-pad passives, i.e. footprints whose reference letters are in `part_keepout_refs` (R, C, D, LED, FB, F,
-   L, PP, JP) and that have 2 or more pads on the layer, plus GROUPS of single-pad test pads (`part_keepout_groups`, TP): test pads
-   whose copper is within `part_keepout_group_gap` (1.0 mm) of each other form one group with one hull (a lone test pad has no gap
-   to thread, so it is skipped).  Parts of 3 or more pads (ICs, connectors, switches, crystals) are NOT covered on purpose: the
-   gaps between their pads of different nets are already policed by DRC clearance (pitch 0.5 to 2.54 mm), and their fan-out must
-   cross the hull.
- * Foreign copper = a track segment or a via whose net is not one of the part's pad nets (vias are on both outer layers).  The
-   part's own nets may enter its keepout (that is how it is connected).  Copper may not touch the hull ("core") and its edge
-   (width / 2 from the centre line, via radius) may not come closer than the margin ("ring").
- * Exception (ring only): a track segment that has an end inside a pad of its own net on that layer (a pad of a different part)
-   is escaping that pad, not threading this part: it may sit in the ring of the neighbour.  It may never touch the core.
-   A net never trespasses on a part whose pads it connects to.  Copper on a layer where the part has no pads is not covered.
+A mask-covered track MAY run between or beside the pads of a passive (owner, 2026-12-07: a via hop to avoid it is worse than
+the hop's absence).  What is still a finding (numbers in pcb/fab_spec.json "house": part_keepout_margin, part_keepout_refs,
+part_keepout_groups, part_keepout_group_gap):
+ * Tracks: a foreign track whose copper edge comes closer than `part_keepout_margin` (0.2 mm) to any pad of the part on that
+   layer (house clearance is 0.15; 0.2 leaves a mask web and room for the solder fillet).
+ * Sensitive nets (SENSITIVE: the USB pair, the QSPI bus, the crystals) may not run between the pads at all: for them the
+   keepout is the CONVEX HULL of the part's pad copper grown by the margin.
+ * Vias: no foreign via inside that grown hull (a via between the pads sits under the part, next to both joints).
+ * Groups of single-pad test pads (copper within `part_keepout_group_gap`, 1.0 mm): one hull, tracks kept out as before
+   (their gaps are probed and soldered by hand).
+Which parts: footprints whose reference letters are in `part_keepout_refs` (R, C, D, LED, FB, F, L, PP, JP) with 2 or more
+pads on the layer.  Parts of 3 or more pads are left to DRC.  The part's own nets may enter; the other copper layer is not
+covered.  Exception (not for the hull core): a track segment with an end inside a pad of its own net on that layer is
+escaping that pad.  The Rust router (router/export_board.py, `keepouts()`) still keeps whole hulls clear: it is stricter.
 Findings are grouped per (part, layer, net, kind).  Exit 1 on any finding; one summary line.  --list prints every finding
 with coordinates; the optional pcb/audit_known.json key "trespass" lists known ones as "REF NET" (they do not fail unless --strict)."""
 import argparse
@@ -40,6 +31,7 @@ import pcbq  # noqa: E402
 from pcbq import pcbnew, M  # noqa: E402
 
 LAYERS = ("F.Cu", "B.Cu")
+SENSITIVE = re.compile(r"^(USB_D|QSPI_|HSE|BRAIN_X)")     # these never pass between the pads of a foreign part
 
 
 def house(path=None):
@@ -138,6 +130,11 @@ def _pad_points(p, layer):
     return pts
 
 
+def pad_gap(a, c, pads):
+    """distance (mm) from the segment a-c to the nearest of the pad polygons"""
+    return min(seg_hull_dist(a, c, p) for p in pads)
+
+
 def keepouts(b, h=None):
     """[{ref, layer, nets, codes, hull}] one per part / test-pad group and copper layer; hull = convex hull of the pad copper, mm
     (the keepout is that hull grown by h["part_keepout_margin"]); `nets` / `codes` = names / net codes of the pads' nets (unnamed dropped)"""
@@ -153,7 +150,8 @@ def keepouts(b, h=None):
             if pre in refs and len(pads) >= 2:
                 pts = [q for p in pads for q in _pad_points(p, layer)]
                 out.append({"ref": f.GetReference(), "layer": lname, "nets": sorted({p.GetNetname() for p in pads if p.GetNetname()}),
-                            "codes": sorted({p.GetNetCode() for p in pads if p.GetNetCode()}), "hull": hull(pts)})
+                            "codes": sorted({p.GetNetCode() for p in pads if p.GetNetCode()}), "hull": hull(pts),
+                            "pads": [hull(_pad_points(p, layer)) for p in pads]})
             elif pre in groups and pads:
                 singles[lname].append((f.GetReference(), pads))
     gap = h["part_keepout_group_gap"]
@@ -220,6 +218,12 @@ def scan(b, h=None, kos=None):
                 continue
             gap = seg_hull_dist(a, c, poly) - hw
             if gap >= margin - 1e-6:
+                continue
+            if "pads" in ko and not SENSITIVE.match(t.GetNetname()):         # a passive: only closeness to a pad counts
+                gap = pad_gap(a, c, ko["pads"]) - hw
+                if gap >= margin - 1e-6 or (gap > 1e-6 and _escapes(t, pads_by_net, layer)):
+                    continue
+                yield ko, t, "track", "core" if gap <= 1e-6 else "ring", max(gap, 0.0), nearest_on_hull(a, c, poly)
                 continue
             core = gap <= 1e-6
             if not core and _escapes(t, pads_by_net, layer):

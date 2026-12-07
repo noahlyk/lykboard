@@ -23,19 +23,10 @@
   },
   "trespass": {
     "findings": [
-      "C125 SENSE_R3C12",
-      "C128 MUX_S2",
-      "C158 MUX9_OUT",
       "C209 SENSE_R2C4",
       "C21 MUX_S1",
-      "C55 SENSE_R4C3",
-      "R17 MUX8_OUT",
-      "R32 MUX9_OUT",
-      "R330 +3V3",
-      "R333 SENSE_R1C5",
-      "R340 MUX9_OUT",
-      "R58 MUX8_OUT"
+      "C55 SENSE_R4C3"
     ],
-    "why": "35 findings (32 part+net pairs) found threading or running under 2-pad parts by the first run of check_trespass; pinned so a NEW trespasser fails. Re-routing them through the pcbnew import path left unrouted nets (DRC 11 violations, 8 unconnected) and crashed KiCad's Python (exit -11); fix them one net at a time and remove them from this list."
+    "why": "Since 2026-12-07 a mask-covered track may pass a passive with >= 0.2 mm to its pads. Left: two tracks 0.163 / 0.171 mm from a pad (over the 0.15 mm house clearance) and one via 0.12 mm inside C55's keepout; each needs a local re-route for no real gain."
   }
 }

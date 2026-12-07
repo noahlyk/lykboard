@@ -1,7 +1,7 @@
 #!/bin/sh
 # Run every PCB check on the committed board in pcb/kicad/ and print one summary (DRC, fab spec (house spacing / ring / edge rules), ERC, plate DRC, USB pair,
 # bottom-side holes, standoffs, outline margin to the keycaps, BOM, connectivity, schematic parity, manufacturability
-# (drills, rings, mask web, acid traps, export), power integrity, signal integrity, no trespassing (foreign copper between the pads of 2-pad parts), brain decoupling
+# (drills, rings, mask web, acid traps, export), power integrity, signal integrity, no trespassing (vias between, or tracks within 0.2 mm of, the pads of foreign passives), brain decoupling
 # (rev B caps within 2 / 3 mm of their pins, GND via at each), via to pad (mask dam between every via and every SMD pad)).
 # Usage: pcb/tools/check_all.sh   (needs kicad-cli, python3 with pcbnew; scratch goes to $TMPDIR, default ~/.cache/tmp; /tmp is RAM-backed on the dev machine)
 set -u

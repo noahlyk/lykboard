@@ -123,11 +123,11 @@ class RealBoard(unittest.TestCase):
         self.assertEqual(q["duplicate_segments"], 0)
         self.assertLessEqual(q["acute_bends_off_pads"], 1)
         self.assertLessEqual(q["jogs_under_0.05mm_off_pads"], 14, "tiny jogs left by the router (the polish collapses what it safely can)")
-        self.assertLessEqual(sum(q["tracks"].values()), 3160, "segment count: every extra segment is a bend (was 3260 before the chain re-router, 2769 before it learned to pass its own tight segments; rev A 2394, + 431 for the rev B brain, + 306 for the stubs and bends of the 519 vias moved off the SMD pads, tools/via_off_pads.py)")
+        self.assertLessEqual(sum(q["tracks"].values()), 3173, "segment count: every extra segment is a bend (was 3260 before the chain re-router, 2769 before it learned to pass its own tight segments; rev A 2394, + 431 for the rev B brain, + 306 for the stubs and bends of the 519 vias moved off the SMD pads, tools/via_off_pads.py)")
         self.assertLessEqual(q["length_under_0.2mm_wide_non_usb_mm"], 208, "copper thinner than 0.2 mm (the pad-escape squeezes; was 1171 mm at 0.15 before the width pass; rev B adds the 0.15 mm comb stubs of the ESP32-S3, longer since the combs beside the decoupling caps spread one-sided: 177 -> 184; + 6 for C314 beside pin 55: VDD12OTGHS 0.16 and the pin 54 +3V3 0.18 between R330 and USB_DM; + 17 on the routed runs of the USB switch)")
         self.assertGreaterEqual(q["power_length_at_0.4mm"], 370, "power (+3V3, VBUS) runs at 0.4 mm wherever there is room")
         self.assertLessEqual(q["segments_0.01_to_0.2mm"], 180, "tiny segments (the rest are pad-to-via stubs and dodges around other copper; was 359; 140 on rev A, + the rev B comb stubs; 157 -> 179 with the short extensions to the moved vias)")
-        self.assertLessEqual(q["clearance_under_0.2mm"], 265, "spots closer than 0.2 mm (ratchet: it only goes down; 207 -> 243 once, when the vias left the SMD pads for the room between tracks, all still >= the house 0.15; + 6 for the tight spots at C314 / R330 beside U300 pin 55 and the vias moved at U401; + 16 for the USB switch runs)")
+        self.assertLessEqual(q["clearance_under_0.2mm"], 258, "spots closer than 0.2 mm (ratchet: it only goes down; 207 -> 243 once, when the vias left the SMD pads for the room between tracks, all still >= the house 0.15; + 6 for the tight spots at C314 / R330 beside U300 pin 55 and the vias moved at U401; + 16 for the USB switch runs)")
 
 
 if __name__ == "__main__":
