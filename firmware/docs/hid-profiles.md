@@ -24,6 +24,11 @@ All integers are little endian. A request is one 64-byte report, byte 0 = comman
 the short form `[cmd, status, detail lo, detail hi, 0...]`. The calibration commands (0x01-0x30) are unchanged from
 version 1; `GetInfo` below is the new command `0x40`, the old `0x01` info is untouched.
 
+Additions still within protocol 6 (rebuild `lykboard-calib` with the firmware): old `Info` (0x01) bytes 25..29 = scan
+errors, u32 LE (0 is healthy). `CalSave` byte 1: 0 = every key required, 1 = save missing keys as disabled (the
+answer's detail = number disabled). `KeyStatus` flag bit 4 = disabled. In the calibration page a disabled key is
+stored as rest = bottom = 0xFFFF. A successful `dfu-util` download exits 0 and the board restarts by itself.
+
 Travel values are **thousandths of the calibrated travel** (0 = rest, 1000 = bottom-out). The real switch travel is
 not measured, so there are no millimetres.
 

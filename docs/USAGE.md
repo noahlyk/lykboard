@@ -213,3 +213,8 @@ Full syntax: `calib help`, `firmware/docs/hid-profiles.md`.
 
 A crash or hang resets the board (watchdog); three in a row and it waits in the bootloader until the next replug. A
 brain that stops answering is reset up to three times.
+
+## If keys stop working
+
+`cargo run -p lykboard-calib -- info` shows `scan errors` (0 is healthy). A scan that keeps failing releases every key and
+keeps USB up.

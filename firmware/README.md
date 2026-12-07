@@ -137,12 +137,12 @@ USB-C there while BOOT0 is high. Needs U304 and the 25 MHz crystal Y1 soldered.
 
 1. `cargo fw-build`
 2. Bridge PP1 (BOOT0 to 3V3; a solder blob, so it cannot slip) for the **whole** flash. Plug in the USB-C.
-3. Flash the bootloader. The rule above does not cover the ROM loader (`0483:df11`), hence `sudo`:
+3. Flash the bootloader. The rule above covers the ROM loader (`0483:df11`) too:
 
 ```
 arm-none-eabi-objcopy -O binary target/thumbv7em-none-eabihf/release/lykboard-bootloader lykboard-bootloader.bin
-sudo dfu-util -d 0483:df11 -l
-sudo dfu-util -d 0483:df11 -a 0 -s 0x08000000 -D lykboard-bootloader.bin
+dfu-util -d 0483:df11 -l
+dfu-util -d 0483:df11 -a 0 -s 0x08000000 -D lykboard-bootloader.bin
 ```
 
 4. Unplug, remove the bridge, plug in: no app yet, so the bootloader waits (`1209:0002`). `cargo fw-flash`.

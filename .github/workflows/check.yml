@@ -1,4 +1,4 @@
-# Local-only: the repo is private and nothing is pushed.  Kept ready for when it is.
+# Runs on pull requests, manual runs and pushes to branches other than main (main pushes do not trigger it).
 #
 # Jobs:
 #   test      fast Python tests (make test), no CAD venv: the CAD tests skip, as documented in tests/README.md
