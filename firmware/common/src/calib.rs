@@ -16,6 +16,9 @@
 //! | 16 + 6 i          | 6    | key i: rest u16, bottom u16, noise u16                   |
 //! | 16 + 6 n          | 4    | CRC-32 of everything before it                           |
 //!
+//! A key that never registered during calibration (a dead or unsoldered sensor) is stored as `KeyCal::DISABLED`
+//! (rest and bottom 0xFFFF) and never types.
+//!
 //! Anything wrong (erased, other version, other key table, CRC, an implausible key) rejects the whole page and the
 //! firmware falls back to `Calibration::fallback`, which still types (with a guessed span) so the board is usable
 //! for running the calibration tool.
@@ -56,6 +59,17 @@ pub struct KeyCal {
 }
 
 impl KeyCal {
+    /// The page entry of a key without a working sensor.
+    pub const DISABLED: Self = Self {
+        rest: u16::MAX,
+        bottom: u16::MAX,
+        noise: 0,
+    };
+
+    pub const fn disabled(&self) -> bool {
+        self.rest == u16::MAX && self.bottom == u16::MAX
+    }
+
     pub const fn span(&self) -> u16 {
         self.rest.abs_diff(self.bottom)
     }
@@ -104,6 +118,8 @@ pub enum KeyCalibration {
     Fallback {
         rest: u16,
     },
+    /// No working sensor found at calibration: the key never types.
+    Disabled,
 }
 
 impl KeyCalibration {
@@ -114,6 +130,7 @@ impl KeyCalibration {
                 let moved = raw.abs_diff(*rest) as u32;
                 ((moved * TRAVEL_FULL as u32) / FALLBACK_SPAN as u32).min(TRAVEL_FULL as u32) as u16
             }
+            Self::Disabled => 0,
         }
     }
 
@@ -121,6 +138,7 @@ impl KeyCalibration {
         match self {
             Self::Calibrated(c) => c.rest,
             Self::Fallback { rest } => *rest,
+            Self::Disabled => 0,
         }
     }
 }
@@ -200,7 +218,7 @@ impl CalPage {
                 bottom: u16_at(o + 2),
                 noise: u16_at(o + 4),
             };
-            if !k.plausible() {
+            if !k.plausible() && !k.disabled() {
                 return Err(PageError::BadEntry(i));
             }
         }
@@ -220,7 +238,11 @@ impl Calibration {
     pub fn from_page(p: &CalPage) -> Self {
         let mut keys = [KeyCalibration::Fallback { rest: 0 }; NUM_KEYS];
         for (k, c) in keys.iter_mut().zip(p.keys.iter()) {
-            *k = KeyCalibration::Calibrated(*c);
+            *k = if c.disabled() {
+                KeyCalibration::Disabled
+            } else {
+                KeyCalibration::Calibrated(*c)
+            };
         }
         Self {
             keys,
@@ -398,18 +420,32 @@ impl Calibrator {
 
     /// Builds the page once every key has been pressed.
     pub fn finish(&mut self) -> Result<CalPage, CalError> {
+        self.build(0)
+    }
+
+    /// Builds the page from the keys that registered, the others disabled. Refused (`KeysMissing`) while more than
+    /// half are missing: that is not a few dead sensors.
+    pub fn finish_partial(&mut self) -> Result<CalPage, CalError> {
+        self.build(NUM_KEYS / 2)
+    }
+
+    fn build(&mut self, allowed_missing: usize) -> Result<CalPage, CalError> {
         if self.phase != Phase::Press {
             return Err(CalError::WrongPhase);
         }
         let missing = (0..NUM_KEYS).filter(|&k| !self.key_done(k));
         if let Some(first) = missing.clone().next() {
-            return Err(CalError::KeysMissing {
-                count: missing.count(),
-                first,
-            });
+            let count = missing.count();
+            if count > allowed_missing {
+                return Err(CalError::KeysMissing { count, first });
+            }
         }
         let mut keys = [KeyCal::default(); NUM_KEYS];
         for (i, k) in keys.iter_mut().enumerate() {
+            if !self.key_done(i) {
+                *k = KeyCal::DISABLED;
+                continue;
+            }
             let (rest, noise) = self.rest_of(i);
             *k = KeyCal {
                 rest,

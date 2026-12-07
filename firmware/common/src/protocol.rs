@@ -170,8 +170,11 @@ pub enum Request {
     /// Start the press phase (press every key to the bottom once).
     CalPress,
     CalProgress,
-    /// Finish and write the page to flash.
-    CalSave,
+    /// Finish and write the page to flash. `partial`: keys that never registered are stored as disabled instead of
+    /// refusing the page (`detail` of the answer = how many).
+    CalSave {
+        partial: bool,
+    },
     CalAbort,
     /// Erase the stored calibration (the board falls back to power-up rest levels).
     CalReset,
@@ -270,7 +273,10 @@ impl Request {
             Self::CalRest => cmd::CAL_REST,
             Self::CalPress => cmd::CAL_PRESS,
             Self::CalProgress => cmd::CAL_PROGRESS,
-            Self::CalSave => cmd::CAL_SAVE,
+            Self::CalSave { partial } => {
+                b[1] = u8::from(partial);
+                cmd::CAL_SAVE
+            }
             Self::CalAbort => cmd::CAL_ABORT,
             Self::CalReset => cmd::CAL_RESET,
             Self::Bootloader => cmd::BOOTLOADER,
@@ -415,7 +421,13 @@ impl Request {
             cmd::CAL_REST => Self::CalRest,
             cmd::CAL_PRESS => Self::CalPress,
             cmd::CAL_PROGRESS => Self::CalProgress,
-            cmd::CAL_SAVE => Self::CalSave,
+            cmd::CAL_SAVE => Self::CalSave {
+                partial: match b.get(1) {
+                    None | Some(0) => false,
+                    Some(1) => true,
+                    Some(_) => return Err(Status::BadArgument),
+                },
+            },
             cmd::CAL_ABORT => Self::CalAbort,
             cmd::CAL_RESET => Self::CalReset,
             cmd::BOOTLOADER => Self::Bootloader,
@@ -580,6 +592,8 @@ pub mod flag {
     pub const CALIBRATED: u8 = 1 << 1;
     pub const CLIPPING: u8 = 1 << 2;
     pub const NOISY: u8 = 1 << 3;
+    /// Calibrated as having no working sensor: never types.
+    pub const DISABLED: u8 = 1 << 4;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

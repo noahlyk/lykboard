@@ -103,6 +103,8 @@ impl KeyFront {
                 },
             ),
             KeyCalibration::Fallback { rest } => (rest, FALLBACK_SPAN, Dir::Either),
+            // span 0: depth 0 whatever the reading
+            KeyCalibration::Disabled => (0, 0, Dir::Either),
         };
         let window = span / WINDOW_DIV;
         Self {

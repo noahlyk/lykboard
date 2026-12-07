@@ -1064,6 +1064,10 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                             }
                             (c.rest, c.bottom, c.noise)
                         }
+                        KeyCalibration::Disabled => {
+                            flags |= flag::DISABLED;
+                            (0, 0, 0)
+                        }
                         // The rest level in use, which may have moved since power-up
                         KeyCalibration::Fallback { .. } => (s.front.rest(i), 0, 0),
                     };
@@ -1106,8 +1110,14 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                 done,
             })
         }),
-        Request::CalSave => {
-            let page: Result<CalPage, CalError> = with_shared(|s| s.calibrator.finish());
+        Request::CalSave { partial } => {
+            let page: Result<CalPage, CalError> = with_shared(|s| {
+                if partial {
+                    s.calibrator.finish_partial()
+                } else {
+                    s.calibrator.finish()
+                }
+            });
             match page {
                 Err(CalError::WrongPhase) => ack(cmd::CAL_SAVE, Status::WrongPhase, 0),
                 Err(CalError::KeysMissing { first, .. }) => {
@@ -1122,6 +1132,7 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                         }
                         s.calibrator.abort();
                     });
+                    let disabled = page.keys.iter().filter(|k| k.disabled()).count();
                     ack(
                         cmd::CAL_SAVE,
                         if stored {
@@ -1129,7 +1140,7 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                         } else {
                             Status::FlashError
                         },
-                        0,
+                        disabled as u16,
                     )
                 }
             }

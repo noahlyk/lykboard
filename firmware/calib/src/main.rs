@@ -378,7 +378,9 @@ fn format_status(keys: &[KeyStatus]) -> String {
         if k.flags & flag::PRESSED != 0 {
             flags.push_str("down ");
         }
-        if !cal {
+        if k.flags & flag::DISABLED != 0 {
+            flags.push_str("DISABLED ");
+        } else if !cal {
             flags.push_str("uncalibrated ");
             uncal += 1;
         }
@@ -451,6 +453,44 @@ fn confirm(question: &str) -> bool {
     std::io::stdin().lock().read_line(&mut line).is_ok() && line.trim().eq_ignore_ascii_case("y")
 }
 
+/// Keys that may be left out of a calibration without asking for it: a few dead sensors, not a forgotten row.
+const MAX_SKIPPED: usize = 8;
+/// ... after this long without a new key registering (the board is mute, so there is no key to confirm with) ...
+const SKIP_AFTER: Duration = Duration::from_secs(30);
+/// ... and with more than that left, the run is given up after this long.
+const GIVE_UP_AFTER: Duration = Duration::from_secs(120);
+
+#[derive(Debug, PartialEq, Eq)]
+enum PressWait {
+    Wait,
+    SaveWithout,
+    GiveUp,
+}
+
+/// What to do in the press phase with `left` keys still missing and no new one for `idle`.
+fn press_wait(left: usize, idle: Duration) -> PressWait {
+    if left <= MAX_SKIPPED && idle >= SKIP_AFTER {
+        PressWait::SaveWithout
+    } else if idle >= GIVE_UP_AFTER {
+        PressWait::GiveUp
+    } else {
+        PressWait::Wait
+    }
+}
+
+fn names_of(keys: &[usize]) -> String {
+    keys.iter()
+        .map(|&k| key_name(k))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn disabled_keys(statuses: &[KeyStatus]) -> Vec<usize> {
+    (0..statuses.len())
+        .filter(|&k| statuses[k].flags & flag::DISABLED != 0)
+        .collect()
+}
+
 fn calibrate(b: &Board) -> Result<(), String> {
     let info = b.info()?;
     if info.table_hash != TABLE_HASH {
@@ -476,8 +516,14 @@ fn calibrate(b: &Board) -> Result<(), String> {
     println!("     rest done.");
     b.expect_ok(Request::CalPress)?;
     println!("2/2  Press every key to the bottom, one at a time (any order).");
+    println!(
+        "     A key with a dead or unsoldered sensor never registers: with {MAX_SKIPPED} or fewer left and no new key \
+         for {} s, the rest is saved and those keys are disabled.",
+        SKIP_AFTER.as_secs()
+    );
     let mut shown = usize::MAX;
-    loop {
+    let mut last_new = Instant::now();
+    let partial = loop {
         let p = b.progress()?;
         if p.phase != Phase::Press {
             return Err(format!("calibration stopped ({:?}); run it again", p.phase));
@@ -485,8 +531,9 @@ fn calibrate(b: &Board) -> Result<(), String> {
         let left: Vec<usize> = (0..NUM_KEYS).filter(|&k| !p.is_done(k)).collect();
         if left.len() != shown {
             shown = left.len();
+            last_new = Instant::now();
             if left.is_empty() {
-                break;
+                break false;
             }
             let names: Vec<String> = left.iter().take(12).map(|&k| key_name(k)).collect();
             println!(
@@ -496,9 +543,19 @@ fn calibrate(b: &Board) -> Result<(), String> {
                 if left.len() > 12 { ", ..." } else { "" }
             );
         }
-        sleep(Duration::from_millis(100));
-    }
-    match b.call(Request::CalSave)? {
+        match press_wait(left.len(), last_new.elapsed()) {
+            PressWait::Wait => sleep(Duration::from_millis(100)),
+            PressWait::SaveWithout => break true,
+            PressWait::GiveUp => {
+                return Err(format!(
+                    "{} keys never registered ({}): nothing saved",
+                    left.len(),
+                    names_of(&left)
+                ));
+            }
+        }
+    };
+    match b.call(Request::CalSave { partial })? {
         Response::Ack {
             status: Status::Ok, ..
         } => {}
@@ -515,7 +572,16 @@ fn calibrate(b: &Board) -> Result<(), String> {
         other => return Err(format!("saving failed: {other:?}")),
     }
     println!("Saved to flash.\n");
-    print!("{}", format_status(&b.statuses()?));
+    let statuses = b.statuses()?;
+    print!("{}", format_status(&statuses));
+    let disabled = disabled_keys(&statuses);
+    if !disabled.is_empty() {
+        println!(
+            "\nDISABLED, no working sensor found: {}\nThese keys type nothing. Check their sensor and solder, then \
+             calibrate again.",
+            names_of(&disabled)
+        );
+    }
     Ok(())
 }
 
@@ -801,6 +867,20 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_calibration_with_dead_keys_ends_by_itself() {
+        use super::{GIVE_UP_AFTER, MAX_SKIPPED, PressWait, SKIP_AFTER, press_wait};
+        let s = std::time::Duration::from_secs(1);
+        assert_eq!(press_wait(1, SKIP_AFTER.saturating_sub(s)), PressWait::Wait);
+        assert_eq!(press_wait(1, SKIP_AFTER), PressWait::SaveWithout);
+        assert_eq!(press_wait(MAX_SKIPPED, SKIP_AFTER), PressWait::SaveWithout);
+        assert_eq!(press_wait(MAX_SKIPPED + 1, SKIP_AFTER), PressWait::Wait);
+        assert_eq!(
+            press_wait(MAX_SKIPPED + 1, GIVE_UP_AFTER),
+            PressWait::GiveUp
+        );
+    }
+
     use super::*;
 
     fn args(s: &str) -> Vec<String> {

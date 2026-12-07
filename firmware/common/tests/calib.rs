@@ -343,3 +343,58 @@ fn calibrator_reports_missing_keys() {
     cal.abort();
     assert_eq!(cal.phase(), Phase::Idle);
 }
+
+/// A calibration run in which every key but `dead` is pressed.
+fn run_without(dead: &[usize]) -> Calibrator {
+    let mut c = Calibrator::new();
+    c.start_rest(4);
+    let mut rest = [2000u16; NUM_KEYS];
+    for &k in dead {
+        rest[k] = 3; // an unsoldered sensor
+    }
+    for _ in 0..4 {
+        c.feed(&rest);
+    }
+    c.start_press().unwrap();
+    let mut pressed = [500u16; NUM_KEYS];
+    for &k in dead {
+        pressed[k] = 3;
+    }
+    c.feed(&pressed);
+    c
+}
+
+#[test]
+fn a_dead_sensor_does_not_cost_the_other_keys_their_calibration() {
+    let mut c = run_without(&[7, 40]);
+    assert_eq!(
+        c.finish(),
+        Err(CalError::KeysMissing { count: 2, first: 7 })
+    );
+    let page = c.finish_partial().unwrap();
+    let back = CalPage::deserialize(&page.serialize()).unwrap();
+    assert_eq!(back, page);
+    let cal = Calibration::from_page(&back);
+    assert!(cal.is_calibrated());
+    for (k, key) in cal.keys.iter().enumerate() {
+        if k == 7 || k == 40 {
+            assert_eq!(*key, KeyCalibration::Disabled);
+            for raw in [0, 3, 2000, 4095] {
+                assert_eq!(key.distance(raw), 0, "a disabled key never types");
+            }
+        } else {
+            assert_eq!(key.distance(500), TRAVEL_FULL);
+        }
+    }
+}
+
+#[test]
+fn most_keys_missing_is_not_a_calibration() {
+    let dead: Vec<usize> = (0..=NUM_KEYS / 2).collect();
+    let mut c = run_without(&dead);
+    assert!(matches!(
+        c.finish_partial(),
+        Err(CalError::KeysMissing { .. })
+    ));
+    assert_eq!(c.phase(), Phase::Press, "the run goes on");
+}
