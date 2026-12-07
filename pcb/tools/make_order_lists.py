@@ -21,8 +21,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BOM = os.path.join(ROOT, "pcb", "kicad", "bom.csv")
 OUT = os.path.join(ROOT, "docs", "order")
-# LCSC minimum order quantities above what spares() asks for (checked on LCSC 2026-12-07)
-MIN_ORDER = {"C403946": 10, "C85837": 10, "C98220": 100}
+# LCSC sells in packs: minimum order = pack step (checked on LCSC 2026-12-07); a quantity is rounded up to it
+PACK = {
+    "C1525": 100, "C15525": 100, "C52923": 100, "C1555": 100, "C14663": 100, "C1642": 100,
+    "C15849": 50, "C23630": 50, "C1705": 50, "C49678": 20, "C15850": 20, "C91186": 20,
+    "C107147": 100, "C1779": 20, "C403946": 10, "C5444549": 5, "C151296": 5, "C89653": 20,
+    "C85837": 10, "C25803": 100, "C98220": 100, "C136963": 20, "C23179": 100, "C23186": 100,
+    "C25040": 100, "C150716": 5, "C52993621": 5, "C17520": 100, "C7519": 5,
+}
 # LCSC numbers that were out of stock / empty (or sold only in tens) when last checked (docs/shopping-list.md); these go to the other-vendors list
 NOT_AT_LCSC = {
     "C5270022": ("STM32F723VET6", "Mouser 511-STM32F723VET6", 1),
@@ -56,7 +62,8 @@ for r in rows:
         name, where, buy = NOT_AT_LCSC[pn]
         other.append([name, qty, max(buy, n), where, r["refs"]])
     elif pn.startswith("C"):                              # an LCSC number; anything else is bought elsewhere (MPN_ROWS)
-        lcsc.append([pn, max(n, MIN_ORDER.get(pn, 0)), comment[:120]])
+        step = PACK.get(pn, 1)
+        lcsc.append([pn, math.ceil(n / step) * step, comment[:120]])
     else:
         other.append([r["value"], qty, n, "no supplier number in bom.csv: choose a part", r["refs"]])
 def write(name, header, rows_):
