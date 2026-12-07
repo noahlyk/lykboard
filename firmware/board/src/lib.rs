@@ -6,6 +6,7 @@
 //! - `bootkey`: reads the bootloader key once, straight after reset, before any HAL set-up.
 //! - `pins`: unused pins to analog mode.
 //! - `boot_request`: the RAM word that asks the bootloader to stay in DFU mode after a reset.
+//! - `watchdog`: the independent watchdog and the crash counter.
 
 #![no_std]
 // Same pedantic opt-outs as common/src/lib.rs.
@@ -38,6 +39,7 @@ pub mod brain_link;
 pub mod clocks;
 pub mod pins;
 pub mod usb;
+pub mod watchdog;
 
 /// Busy-waits `us` microseconds at `cpu_hz` (approximate: cortex_m::asm::delay counts at least that many cycles).
 pub fn delay_us(us: u32, cpu_hz: u32) {

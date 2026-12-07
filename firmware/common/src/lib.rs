@@ -33,6 +33,7 @@
 pub mod bootkey;
 pub mod calib;
 pub mod clocks;
+pub mod crash;
 pub mod crc;
 pub mod debug;
 pub mod engine;

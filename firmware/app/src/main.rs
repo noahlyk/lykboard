@@ -70,11 +70,12 @@ use embassy_usb::control::OutResponse;
 use embassy_usb::{Builder, Handler, UsbDevice};
 use lykboard_board::boot_request::reboot_into_bootloader;
 use lykboard_board::usb::{Driver, InterruptHandler};
-use panic_halt as _;
+use lykboard_board::watchdog;
 use static_cell::StaticCell;
 use steno_common::calib::{
     CalError, CalPage, Calibration, Calibrator, KeyCalibration, PageError, Phase,
 };
+use steno_common::crash::HEALTHY_MS;
 use steno_common::debug::DebugState;
 use steno_common::extras::WasdMode;
 use steno_common::frontend::Frontend;
@@ -166,6 +167,18 @@ static DEBUG_ON: AtomicBool = AtomicBool::new(false);
 static REPORT_SEQ: AtomicU32 = AtomicU32::new(0);
 static REPORT_END: AtomicU32 = AtomicU32::new(0);
 
+/// A panic or a fault must not leave the keyboard frozen with keys held: count it and reset (the host sees the
+/// device go and releases everything). After several in a row the bootloader stays in DFU mode.
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
+    watchdog::crash_reset()
+}
+
+#[cortex_m_rt::exception]
+unsafe fn HardFault(_: &cortex_m_rt::ExceptionFrame) -> ! {
+    watchdog::crash_reset()
+}
+
 fn push_event(e: Event) {
     let _ = EVENTS.try_send(e);
 }
@@ -192,6 +205,8 @@ type UsbDriver = Driver<'static>;
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
     let p = embassy_stm32::init(lykboard_board::clocks::config());
+    // From here on a hang resets the board. The scan task feeds it; so does every flash erase.
+    watchdog::start(p.IWDG);
     lykboard_board::pins::park_unused();
 
     // Cycle counter for measuring the scan time (reported by `calib info`).
@@ -644,8 +659,14 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
     let mut keymap_gen = u32::MAX;
     let mut running_slot = usize::MAX;
     let mut ticker = Ticker::every(Duration::from_micros((REPORT_PERIOD_NS / 1000) as u64));
+    let mut healthy = false;
     loop {
         ticker.next().await;
+        watchdog::pet();
+        if !healthy && now_ms() >= HEALTHY_MS {
+            healthy = true;
+            watchdog::healthy();
+        }
         let t0 = cortex_m::peripheral::DWT::cycle_count();
         // Without crosstalk correction the readings come straight out of the DMA buffers, one lookup per key.
         let scanned = if CROSSTALK_K_Q16 == 0 {

@@ -1,0 +1,63 @@
+//! The independent watchdog and the crash counter (`steno_common::crash`).
+//!
+//! The watchdog runs from its own LSI clock and, once started, stops only at a reset, so the bootloader (which is
+//! always entered through a reset) never runs with it.
+
+use embassy_stm32::pac;
+use embassy_stm32::peripherals::IWDG;
+use embassy_stm32::wdg::IndependentWatchdog;
+use steno_common::crash::{self, ResetCause, WATCHDOG_TIMEOUT_US};
+use steno_common::flash_layout::CRASH_COUNT_ADDR;
+
+const fn word() -> *mut u32 {
+    CRASH_COUNT_ADDR as *mut u32
+}
+
+fn read() -> u32 {
+    // SAFETY: a word-aligned RAM word excluded from both memory.x files, used by this module only.
+    unsafe { core::ptr::read_volatile(word()) }
+}
+
+fn write(v: u32) {
+    // SAFETY: as in `read`.
+    unsafe { core::ptr::write_volatile(word(), v) };
+    cortex_m::asm::dsb();
+}
+
+/// Starts the watchdog (app). It stands still while a debugger halts the core.
+pub fn start(iwdg: embassy_stm32::Peri<'static, IWDG>) {
+    pac::DBGMCU.apb1fzr().modify(|w| w.set_iwdg(true));
+    IndependentWatchdog::new(iwdg, WATCHDOG_TIMEOUT_US).unleash();
+}
+
+/// Feeds the watchdog (does nothing when it was never started).
+pub fn pet() {
+    pac::IWDG
+        .kr()
+        .write(|w| w.set_key(pac::iwdg::vals::Key::RESET));
+}
+
+/// A panic or a fault: count it and reset. Never returns.
+pub fn crash_reset() -> ! {
+    write(crash::record(read()));
+    cortex_m::peripheral::SCB::sys_reset()
+}
+
+/// The app has run long enough: earlier crashes no longer add up.
+pub fn healthy() {
+    write(0);
+}
+
+/// Bootloader, once per reset: reads and clears the reset flags; true when the app has crashed so often that the
+/// bootloader should stay in DFU mode.
+pub fn crash_loop_at_boot() -> bool {
+    let csr = pac::RCC.csr().read();
+    pac::RCC.csr().modify(|w| w.set_rmvf(true));
+    let cause = ResetCause {
+        power_on: csr.porrstf() || csr.borrstf(),
+        watchdog: csr.wdgrstf(),
+    };
+    let (next, stay) = crash::at_boot(read(), cause);
+    write(next);
+    stay
+}

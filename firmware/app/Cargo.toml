@@ -24,7 +24,6 @@ embassy-usb = { workspace = true }
 cortex-m = { workspace = true }
 cortex-m-rt = { workspace = true }
 critical-section = { workspace = true }
-panic-halt = { workspace = true }
 static_cell = { workspace = true }
 steno-hands = { workspace = true }
 steno-protocol = { workspace = true }

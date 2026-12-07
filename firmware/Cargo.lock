@@ -711,7 +711,6 @@ dependencies = [
  "embassy-time",
  "embassy-usb",
  "lykboard-board",
- "panic-halt",
  "static_cell",
  "steno-common",
  "steno-hands",

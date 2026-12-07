@@ -85,6 +85,8 @@ pub const RAM_SIZE: u32 = 256 * 1024;
 /// They are kept out of both linker scripts and carry the "enter DFU" request from the app to the bootloader across a software reset (SRAM keeps its contents over a system reset, not over power loss).
 pub const BOOT_REQUEST_ADDR: u32 = RAM_START + RAM_SIZE - 16;
 pub const BOOT_REQUEST_MAGIC: u32 = 0xB007_DF11;
+/// The crash counter (`crash`), in the same 16 reserved bytes.
+pub const CRASH_COUNT_ADDR: u32 = BOOT_REQUEST_ADDR + 4;
 
 /// Index of the sector that starts at `addr`, if any.
 pub const fn sector_starting_at(addr: u32) -> Option<usize> {

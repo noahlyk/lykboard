@@ -4,6 +4,7 @@
 //! - the app asked for DFU (RAM request word, set by the app's DFU runtime DETACH, Fn+B or `lykboard-calib
 //!   bootloader`), or
 //! - the bootloader key R1C1 is held (read once on its mux output, see lykboard_board::bootkey), or
+//! - the app has crashed (panic, fault, watchdog) several times in a row (`steno_common::crash`), or
 //! - there is no valid app (stack pointer / reset vector check),
 //!
 //! then it enumerates as a DFU 1.1 device (VID:PID 1209:0002) and writes what `dfu-util -D` sends straight into the
@@ -52,7 +53,7 @@ use embassy_usb::Builder;
 use embassy_usb::class::dfu::consts::{DfuAttributes, Status};
 use embassy_usb::class::dfu::dfu_mode::{self, DfuState};
 use lykboard_board::usb::{Driver, InterruptHandler};
-use lykboard_board::{boot_request, bootkey};
+use lykboard_board::{boot_request, bootkey, watchdog};
 use panic_halt as _;
 use static_cell::StaticCell;
 use steno_common::flash_layout::{
@@ -108,8 +109,9 @@ fn jump_to_app() -> ! {
 async fn main(spawner: Spawner) {
     let _ = spawner; // nothing to spawn: the USB device runs in main
     let requested = boot_request::take();
+    let crash_loop = watchdog::crash_loop_at_boot();
     let key_held = steno_common::bootkey::held(bootkey::read_raw(), calibration_page());
-    if !requested && !key_held && app_valid() {
+    if !requested && !crash_loop && !key_held && app_valid() {
         jump_to_app();
     }
 

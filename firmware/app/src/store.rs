@@ -30,6 +30,8 @@ impl store::Flash for Store {
     fn erase(&mut self, i: usize) -> Result<(), FlashFault> {
         let (start, size) = SECTORS[i];
         let o = start - FLASH_BASE;
+        // The CPU stalls through the erase: give the watchdog its whole period for it
+        lykboard_board::watchdog::pet();
         self.flash
             .blocking_erase(o, o + size)
             .map_err(|_| FlashFault)
