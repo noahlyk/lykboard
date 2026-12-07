@@ -9,6 +9,7 @@
 //!   link, the brain's status, the ROM loader's byte streams, Unicode / offload / engine command reports.
 //! - [`mode`]: steno on the board, or plain keys (keymux does steno) when the brain is absent: switched only with
 //!   every key up.
+//! - [`scankeys`]: one scan's keys through steno and the calibration mute.
 //! - [`watch`]: when to reset a brain that stopped answering.
 
 #![cfg_attr(not(test), no_std)]
@@ -28,6 +29,7 @@ pub mod chord;
 pub mod combo;
 pub mod link;
 pub mod mode;
+pub mod scankeys;
 pub mod tagteam;
 pub mod typing;
 pub mod watch;

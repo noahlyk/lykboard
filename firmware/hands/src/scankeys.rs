@@ -1,0 +1,96 @@
+//! One scan's keys on their way to the keymap (every scan, after the rapid-trigger engine).
+//!
+//! In the steno profile with the brain alive the steno keys are taken out and make strokes (`capture`, `mode`).
+//! While the calibration procedure runs every key is taken out: nothing is typed, stroked or switched, and keys
+//! still held when it ends stay out until all are let go. [`Scan::any_down`] is about the fingers, whatever was
+//! taken: profile and mode switches wait for it.
+
+use crate::capture::{Capture, StenoMap};
+use crate::link::HandsLink;
+use crate::mode::{Mode, ModeSwitch};
+use steno_common::keytable::NUM_KEYS;
+
+/// A scan after the filter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Scan {
+    /// The keys for the keymap.
+    pub keys: [bool; NUM_KEYS],
+    /// Some key is down, taken or not.
+    pub any_down: bool,
+}
+
+pub struct ScanKeys {
+    mode: ModeSwitch,
+    capture: Capture,
+    /// The steno keys' state last scan
+    down: [bool; NUM_KEYS],
+    /// Calibration ran and keys may still be down from it
+    muted: bool,
+    /// Strokes the brain never got
+    pub dropped: u32,
+}
+
+impl Default for ScanKeys {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ScanKeys {
+    pub const fn new() -> Self {
+        Self {
+            mode: ModeSwitch::new(),
+            capture: Capture::new(StenoMap::LYK),
+            down: [false; NUM_KEYS],
+            muted: false,
+            dropped: 0,
+        }
+    }
+
+    /// Forgets the chord being held.
+    pub const fn clear(&mut self) {
+        self.capture.clear();
+        self.down = [false; NUM_KEYS];
+    }
+
+    pub fn scan(
+        &mut self,
+        link: &mut HandsLink,
+        steno_profile: bool,
+        calibrating: bool,
+        mut keys: [bool; NUM_KEYS],
+        ms: u32,
+    ) -> Scan {
+        let any_down = keys.contains(&true);
+        if calibrating || (self.muted && any_down) {
+            self.muted = true;
+            self.clear();
+            return Scan {
+                keys: [false; NUM_KEYS],
+                any_down,
+            };
+        }
+        self.muted = false;
+        if self.mode.update(steno_profile, link.alive(ms), !any_down) == Mode::Plain {
+            self.clear();
+            return Scan { keys, any_down };
+        }
+        for (i, d) in keys.iter_mut().enumerate() {
+            if !self.capture.map().is_steno(i) {
+                continue;
+            }
+            if *d != self.down[i] {
+                self.down[i] = *d;
+                if *d {
+                    self.capture.press(i);
+                } else if let (_, Some(stroke)) = self.capture.release(i)
+                    && !link.stroke(stroke, false, ms)
+                {
+                    self.dropped += 1;
+                }
+            }
+            *d = false;
+        }
+        Scan { keys, any_down }
+    }
+}

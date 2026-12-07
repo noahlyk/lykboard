@@ -23,9 +23,9 @@ use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
 use embassy_sync::signal::Signal;
 use steno_common::hid::NkroReport;
 use steno_common::keytable::NUM_KEYS;
-use steno_hands::capture::{Capture, StenoMap};
 use steno_hands::link::HandsLink;
-use steno_hands::mode::{Mode, ModeSwitch};
+pub use steno_hands::scankeys::Scan;
+use steno_hands::scankeys::ScanKeys;
 use steno_hands::tagteam::TagTeam;
 use steno_hands::typing::{Typer, Unicode};
 use steno_protocol::tagteam::REPORT_LEN;
@@ -34,58 +34,30 @@ use steno_protocol::tagteam::REPORT_LEN;
 pub const STENO_SLOT: usize = 2;
 
 pub struct Steno {
-    pub mode: ModeSwitch,
-    pub capture: Capture,
+    pub keys: ScanKeys,
     pub link: HandsLink,
     pub typer: Typer,
     pub tagteam: TagTeam,
-    /// The steno keys' state last scan
-    down: [bool; NUM_KEYS],
-    /// Strokes the brain never got (it was lost), dropped
-    pub dropped: u32,
 }
 
 pub static STENO: Mutex<ThreadModeRawMutex, RefCell<Steno>> = Mutex::new(RefCell::new(Steno {
-    mode: ModeSwitch::new(),
-    capture: Capture::new(StenoMap::LYK),
+    keys: ScanKeys::new(),
     link: HandsLink::new(env!("STENO_FW_VERSION").as_bytes(), 0),
     typer: Typer::new(Unicode::Ascii),
     tagteam: TagTeam::new(cfg!(feature = "brain")),
-    down: [false; NUM_KEYS],
-    dropped: 0,
 }));
 
 /// A tag-team report waits in the outbox: the vendor task sends it.
 pub static OUT: Signal<ThreadModeRawMutex, ()> = Signal::new();
 
-/// The scan's keys with the steno keys taken out while steno runs. `slot` is the active profile, `ms` the clock.
-pub fn filter(slot: usize, mut down: [bool; NUM_KEYS], ms: u32) -> [bool; NUM_KEYS] {
+/// The scan's keys with the steno keys taken out while steno runs, and every key while calibrating
+/// (`steno_hands::scankeys`). `slot` is the active profile, `ms` the clock.
+pub fn filter(slot: usize, calibrating: bool, down: [bool; NUM_KEYS], ms: u32) -> Scan {
     STENO.lock(|s| {
         let s = &mut *s.borrow_mut();
         s.typer.unicode = s.tagteam.unicode_policy(ms);
-        let all_up = !down.contains(&true);
-        if s.mode.update(slot == STENO_SLOT, s.link.alive(ms), all_up) == Mode::Plain {
-            s.capture.clear();
-            s.down = [false; NUM_KEYS];
-            return down;
-        }
-        for (i, d) in down.iter_mut().enumerate() {
-            if !s.capture.map().is_steno(i) {
-                continue;
-            }
-            if *d != s.down[i] {
-                s.down[i] = *d;
-                if *d {
-                    s.capture.press(i);
-                } else if let (_, Some(stroke)) = s.capture.release(i)
-                    && !s.link.stroke(stroke, false, ms)
-                {
-                    s.dropped += 1;
-                }
-            }
-            *d = false;
-        }
-        down
+        s.keys
+            .scan(&mut s.link, slot == STENO_SLOT, calibrating, down, ms)
     })
 }
 
@@ -93,8 +65,7 @@ pub fn filter(slot: usize, mut down: [bool; NUM_KEYS], ms: u32) -> [bool; NUM_KE
 pub fn release_all() {
     STENO.lock(|s| {
         let s = &mut *s.borrow_mut();
-        s.capture.clear();
-        s.down = [false; NUM_KEYS];
+        s.keys.clear();
         s.typer = Typer::new(Unicode::Ascii);
     });
 }
@@ -125,10 +96,16 @@ pub fn vendor_request(buf: &[u8; REPORT_LEN], ms: u32) -> Option<[u8; REPORT_LEN
         let Steno {
             link,
             tagteam,
-            dropped,
+            keys,
             ..
         } = s;
-        let answer = tagteam.request(link, buf, env!("STENO_FW_VERSION").as_bytes(), *dropped, ms);
+        let answer = tagteam.request(
+            link,
+            buf,
+            env!("STENO_FW_VERSION").as_bytes(),
+            keys.dropped,
+            ms,
+        );
         tagteam.poll(link, ms);
         answer
     })
@@ -284,8 +261,7 @@ mod task {
                     link: hands,
                     typer,
                     tagteam,
-                    dropped,
-                    ..
+                    keys,
                 } = &mut *s.borrow_mut();
                 let ev = hands.on_frame(now, rx);
                 match ev {
@@ -312,7 +288,7 @@ mod task {
                 while !hands.alive(now)
                     && let Some(_) = hands.take_unsent()
                 {
-                    *dropped += 1;
+                    keys.dropped += 1;
                 }
             });
         }

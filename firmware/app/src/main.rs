@@ -724,8 +724,13 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             // Pending profile switches and live edits take effect here, between scans, never in the middle of one;
             // then rapid trigger per key and SOCD per pair give the keys that are down.
             let slot = s.profiles.engine.active_slot();
-            // Steno with the brain takes its keys out first (`steno.rs`); without a brain this changes nothing.
-            let down = steno::filter(slot, *s.profiles.engine.process(&s.distance), ms);
+            // Steno with the brain takes its keys out first (`steno.rs`); calibration takes every key. `any_down`
+            // is about the fingers, whatever was taken.
+            let scanned = *s.profiles.engine.process(&s.distance);
+            let steno::Scan {
+                keys: down,
+                any_down,
+            } = steno::filter(slot, calibrating, scanned, ms);
             let Shared { kb, profiles, .. } = s;
             let map = profiles.active_keymap();
             // A switch (only ever with all keys up) or a keymap edit: take over the keymap's settings.
@@ -742,7 +747,7 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             // Raw-mode keys go to the host while its heartbeat lasts; they change only with all keys up.
             let modes = map.modes;
             // "All keys up": no key past its actuation point (raw-mode keys included) and nothing latched.
-            let keys_up = !down.contains(&true) && kb.all_up();
+            let keys_up = !any_down && kb.all_up();
             match profiles.modes.update(&modes, ms, keys_up) {
                 Change::RawOn => push_event(Event::Raw { on: true }),
                 Change::RawOff => push_event(Event::Raw { on: false }),
@@ -769,7 +774,7 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
                 }
             }
             // A waiting profile switch happens once every key is up; the host hears of every switch.
-            profiles.on_scan(!down.contains(&true) && kb.all_up());
+            profiles.on_scan(!any_down && kb.all_up());
             if let Some(e) = profiles.take_profile_event() {
                 push_event(Event::Profile(e));
             }
