@@ -147,8 +147,8 @@ sudo dfu-util -d 0483:df11 -a 0 -s 0x08000000 -D lykboard-bootloader.bin
 
 4. Unplug, remove the bridge, plug in: no app yet, so the bootloader waits (`1209:0002`). `cargo fw-flash`.
 
-Still `1209:0002` after that: R1C1 reads as held. Check its sensor chain (U1, C1, R1, C101, U201): without it the
-board never leaves the bootloader. The uncalibrated threshold is a guess.
+Still `1209:0002` after that: R1C1 reads as held (check its chain: U1, C1, R1, C101, U201; a reading at an ADC rail is
+ignored; the uncalibrated threshold is a guess), or the app crashed three times in a row (the next replug tries again).
 
 No `0483:df11`: check PP1, Y1, then U304. To bypass U304 (fallback only): a cut USB cable on TP1 (5 V), TP4 (GND),
 TP13 (D+, PA12), TP14 (D-, PA11), PP1 bridged, **USB-C unplugged** (with PP1 bridged they are the same wires).

@@ -48,6 +48,7 @@ espflash save-image --chip esp32s3 --flash-size 128mb target/xtensa-esp32s3-none
 
 **Never leave out `--skip-padding`:** the merged image is then padded with 0xFF to the flash size. `lykboard-calib brain
 recover` refuses it, and `espflash write-bin 0x0` of it **erases the dictionary and lexicon**.
+`lykboard-calib brain flash` refuses a merged image; `brain recover` checks what it wrote against the ROM's MD5.
 `espflash partition-table FILE` checks a table (it is the checker that rejected `data` partitions with a custom subtype: see below).
 
 | Table | Chip | `dict` (from 0x620000) | `lexicon` |

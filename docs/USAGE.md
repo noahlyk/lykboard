@@ -171,6 +171,9 @@ calib status        # per key; a clipping margin near 0 = sensor saturates
 calib reset         # erase the calibration
 ```
 
+A dead sensor does not block calibration: after 30 s without a new key (8 or fewer left, `calib calibrate` names
+them) the rest is saved and those keys are disabled. Keys stay silent while calibrating.
+
 ## Everything else
 
 Edits are RAM only until `calib profile save <slot>`. Key ids are `R<row>C<column>`, thumbs `T1`-`T4`.
@@ -207,3 +210,6 @@ Full syntax: `calib help`, `firmware/docs/hid-profiles.md`.
 | Update the brain | `calib brain flash brain-app.bin` (how to make it: `firmware/brain/README.md`) |
 | Brain dead | `calib brain recover brain/target/brain-merged.bin` |
 | Brain state | `calib brain status` |
+
+A crash or hang resets the board (watchdog); three in a row and it waits in the bootloader until the next replug. A
+brain that stops answering is reset up to three times.
