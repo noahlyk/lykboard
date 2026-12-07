@@ -88,6 +88,16 @@ pub fn filter(slot: usize, mut down: [bool; NUM_KEYS], ms: u32) -> [bool; NUM_KE
     })
 }
 
+/// Forgets the chord being held and any text being typed (the scan failed).
+pub fn release_all() {
+    STENO.lock(|s| {
+        let s = &mut *s.borrow_mut();
+        s.capture.clear();
+        s.down = [false; NUM_KEYS];
+        s.typer = Typer::new(Unicode::Ascii);
+    });
+}
+
 /// While the typer has something going, the keyboard report is its report. `delivered`: the report it gave last has
 /// been taken by the USB task (the reports are a latest-value signal: a press and release written over before the
 /// host polls are never seen), so the typer moves on only then.

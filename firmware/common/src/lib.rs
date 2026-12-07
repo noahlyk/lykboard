@@ -42,6 +42,7 @@ pub mod filter;
 pub mod flash_layout;
 pub mod frontend;
 pub mod gamepad;
+pub mod health;
 pub mod hid;
 pub mod keymap;
 pub mod keymaps;

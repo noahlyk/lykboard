@@ -59,7 +59,7 @@ use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
-use embassy_time::{Duration, Instant, Ticker, Timer, with_timeout};
+use embassy_time::{Duration, Instant, Timer, with_timeout};
 use embassy_usb::class::dfu::app_mode::{self, DfuState};
 use embassy_usb::class::dfu::consts::DfuAttributes;
 use embassy_usb::class::hid::{
@@ -80,6 +80,7 @@ use steno_common::debug::DebugState;
 use steno_common::extras::WasdMode;
 use steno_common::frontend::Frontend;
 use steno_common::gamepad::{GAMEPAD_REPORT_DESCRIPTOR, GAMEPAD_REPORT_LEN, GamepadReport};
+use steno_common::health::{ScanHealth, ScanStep};
 use steno_common::hid::{
     CONSUMER_REPORT_DESCRIPTOR, CONSUMER_REPORT_LEN, ConsumerReport, NKRO_REPORT_DESCRIPTOR,
     NKRO_REPORT_LEN, NkroReport, VENDOR_REPORT_DESCRIPTOR, VENDOR_REPORT_LEN,
@@ -658,10 +659,14 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
     let mut last_buttons = 0u8;
     let mut keymap_gen = u32::MAX;
     let mut running_slot = usize::MAX;
-    let mut ticker = Ticker::every(Duration::from_micros((REPORT_PERIOD_NS / 1000) as u64));
+    // Not a `Ticker`: behind schedule it would run scan after scan without yielding to USB (`health`)
+    let period = (REPORT_PERIOD_NS / 1000) as u64;
+    let mut deadline = Instant::now().as_micros();
+    let mut health = ScanHealth::new();
     let mut healthy = false;
     loop {
-        ticker.next().await;
+        deadline = health.next_deadline(deadline, Instant::now().as_micros(), period);
+        Timer::at(Instant::from_micros(deadline)).await;
         watchdog::pet();
         if !healthy && now_ms() >= HEALTHY_MS {
             healthy = true;
@@ -679,7 +684,20 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
         if scanned.is_err() {
             SCAN_ERRORS.fetch_add(1, Ordering::Relaxed);
             scanner.recover();
-            continue;
+        }
+        match health.on_scan(scanned.is_ok()) {
+            ScanStep::Use => {}
+            ScanStep::Skip => continue,
+            ScanStep::ReleaseAll => {
+                release_all();
+                held = Reports::default();
+                last = Reports::default();
+                was_busy = false;
+                mouse.reset();
+                last_buttons = 0;
+                last_pad = GamepadReport::ZERO;
+                continue;
+            }
         }
         let cycles = cortex_m::peripheral::DWT::cycle_count().wrapping_sub(t0);
         // Stored as cycles: turning them into nanoseconds is a 64-bit division, which belongs to whoever asks.
@@ -863,6 +881,22 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
     }
 }
 
+/// Every output up and the keyboard state forgotten: the scan stopped working, so nothing may stay held. USB
+/// carries on (status, DFU, calibration commands).
+fn release_all() {
+    with_shared(|s| {
+        s.kb = Keyboard::new();
+        s.kb.switch_to(s.profiles.active_keymap());
+        s.pressed = [false; NUM_KEYS];
+        s.distance = [0; NUM_KEYS];
+    });
+    steno::release_all();
+    REPORTS.signal(Reports::default());
+    CONSUMER.signal(ConsumerReport::default());
+    GAMEPAD.signal(GamepadReport::ZERO);
+    queue_mouse(MouseReport::ZERO);
+}
+
 #[embassy_executor::task]
 async fn vendor_task(
     rw: HidReaderWriter<'static, UsbDriver, VENDOR_REPORT_LEN, VENDOR_REPORT_LEN>,
@@ -1000,6 +1034,7 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                 scan_ns_calc: full_scan_ns(),
                 scan_ns_measured: (SCAN_CYCLES.load(Ordering::Relaxed) as u64 * 1_000_000_000
                     / clocks::SYSCLK_HZ as u64) as u32,
+                scan_errors: SCAN_ERRORS.load(Ordering::Relaxed),
                 actuation: k0.actuation,
                 rt_press: k0.rt_press,
                 rt_release: k0.rt_release,

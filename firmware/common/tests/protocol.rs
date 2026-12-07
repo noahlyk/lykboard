@@ -61,6 +61,7 @@ fn responses_round_trip() {
         page_error: 2,
         scan_ns_calc: 64_000,
         scan_ns_measured: 61_234,
+        scan_errors: 0x0102_0304,
         actuation: 400,
         rt_press: 60,
         rt_release: 60,

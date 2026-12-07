@@ -350,6 +350,7 @@ fn format_info(i: &Info) -> String {
         i.scan_ns_measured as f64 / 1000.0,
         i.scan_ns_calc as f64 / 1000.0
     );
+    let _ = writeln!(s, "scan errors   {} since power-up", i.scan_errors);
     let _ = writeln!(
         s,
         "actuation     {:.1} % of travel, rapid trigger {} ({:.1} % press / {:.1} % release)",
@@ -863,6 +864,7 @@ mod tests {
             page_error: 0,
             scan_ns_calc: 64_000,
             scan_ns_measured: 0,
+            scan_errors: 0,
             actuation: 400,
             rt_press: 60,
             rt_release: 60,

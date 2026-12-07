@@ -554,6 +554,8 @@ pub struct Info {
     pub scan_ns_calc: u32,
     /// Measured duration of the last scan (ns), from the cycle counter.
     pub scan_ns_measured: u32,
+    /// Scans that timed out since power-up (0 on a healthy board).
+    pub scan_errors: u32,
     pub actuation: u16,
     pub rt_press: u16,
     pub rt_release: u16,
@@ -733,6 +735,7 @@ impl Response {
                 put16(&mut b, 20, i.rt_press);
                 put16(&mut b, 22, i.rt_release);
                 b[24] = i.rapid_trigger as u8;
+                put32(&mut b, 25, i.scan_errors);
                 b[32..56].copy_from_slice(&i.version);
             }
             Self::KeyStatus { first, count, keys } => {
@@ -913,6 +916,7 @@ impl Response {
                     rt_press: get16(b, 20),
                     rt_release: get16(b, 22),
                     rapid_trigger: b[24] != 0,
+                    scan_errors: get32(b, 25),
                     version,
                 })
             }
