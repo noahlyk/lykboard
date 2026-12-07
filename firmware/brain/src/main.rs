@@ -2,9 +2,8 @@
 //! the STM32F723 (ARCHITECTURE.md 5). Everything that is not the chip is `steno-brain-core` and is tested on the
 //! host; this file is the glue: clocks, heap, SPI slave with DMA, the IRQ line, the flash partitions.
 //!
-//! NOT COMPILED: written without the Xtensa toolchain, against esp-hal 1.2 (docs.rs) and the esp-hal main branch's
-//! examples (2026-12: `esp_rtos::start`, `esp_hal::flash::Flash`, `esp_bootloader_esp_idf::{partitions,
-//! ota_updater}`). Expect small API fixes on the first `cargo +esp build`. README.md: build, flash, recovery.
+//! COMPILED, NOT RUN (2026-12-06: esp-hal 1.2.3, esp-rtos 0.4, esp-storage 0.10, esp-bootloader-esp-idf 0.6, Xtensa
+//! toolchain from `espup`): `make brain-build`. Nothing here has run on a chip: README.md lists what is unverified.
 //!
 //! Pins (brain side; must match pcb/brain-pins.md): SPI2 (FSPI) slave on GPIO12 SCK, GPIO11 MOSI (from the F723),
 //! GPIO13 MISO, GPIO10 CS; GPIO9 IRQ out (low: a frame waits), GPIO14 IRQ in from the F723. GPIO0 and EN are the
@@ -20,11 +19,11 @@ mod flash;
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Instant, Timer};
 use esp_backtrace as _;
-use esp_hal::dma_buffers;
 use esp_hal::gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull};
 use esp_hal::spi::Mode;
 use esp_hal::spi::slave::Spi;
 use esp_hal::timer::timg::TimerGroup;
+use esp_hal::{dma_rx_buffer, dma_tx_buffer};
 use flash::Source;
 use steno_brain_core::session::{Identity, Session};
 use steno_brain_core::steno::{Brain, Solver};
@@ -61,6 +60,7 @@ fn now_ms() -> u32 {
 
 #[esp_hal::main]
 async fn main(_spawner: Spawner) {
+    esp_println::logger::init_logger_from_env();
     let peripherals =
         esp_hal::init(esp_hal::Config::default().with_cpu_clock(esp_hal::clock::CpuClock::max()));
     // Heap: internal RAM for the engine's small allocations, PSRAM for the rest (translation history, solver
@@ -68,7 +68,7 @@ async fn main(_spawner: Spawner) {
     esp_alloc::heap_allocator!(size: 160 * 1024);
     esp_alloc::psram_allocator!(peripherals.PSRAM, esp_hal::psram);
     let timg0 = TimerGroup::new(peripherals.TIMG0);
-    esp_rtos::start(timg0.timer0);
+    esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
     log::info!("steno-brain {VERSION}");
 
     // Partitions: the dictionary and the lexicon read in place, mapped whole or through the page window
@@ -125,9 +125,8 @@ async fn main(_spawner: Spawner) {
     let mut session = Session::new();
 
     // The link: SPI slave with DMA, full duplex, one FRAME_LEN frame each way per transfer
-    let (rx_buffer, rx_descriptors, tx_buffer, tx_descriptors) = dma_buffers!(FRAME_LEN);
-    let mut rx = esp_hal::dma::DmaRxBuf::new(rx_descriptors, rx_buffer).expect("rx buffer");
-    let mut tx = esp_hal::dma::DmaTxBuf::new(tx_descriptors, tx_buffer).expect("tx buffer");
+    let mut rx = dma_rx_buffer!(FRAME_LEN).expect("rx buffer");
+    let mut tx = dma_tx_buffer!(FRAME_LEN).expect("tx buffer");
     let mut spi = Spi::new(peripherals.SPI2, Mode::_0)
         .with_sck(peripherals.GPIO12)
         .with_mosi(peripherals.GPIO11)

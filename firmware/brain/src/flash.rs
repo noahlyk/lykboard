@@ -3,27 +3,33 @@
 //! whole when they fit their share of the virtual window, else through a window of 64 KB MMU pages mapped on demand
 //! (`steno_pages::Window`, LRU; host-tested, `firmware/docs/solver-bench.md` has the page-miss counts).
 //!
-//! NOT COMPILED. The riskiest calls, all marked UNVERIFIED below:
+//! COMPILED, NOT RUN. Flash access is `esp_storage::FlashStorage` (the ROM `esp_rom_spiflash_*` routines;
+//! `esp_hal` 1.x has no flash driver of its own). The riskiest calls, all marked UNVERIFIED below:
 //!
 //! - ROM `Cache_Dbus_MMU_Set` / `Cache_Invalidate_Addr` (ESP-IDF `components/esp_rom/esp32s3/include/esp32s3/rom/
-//!   cache.h`) on a virtual range esp-hal does not use for rodata or PSRAM (0x3D00_0000-0x3DFF_FFFF, to be checked
-//!   against the linker script and `esp_hal::psram`'s mapping).
+//!   cache.h`; both symbols exist in `esp-rom-sys`'s `esp32s3.rom.ld`, the C signatures are from ESP-IDF) on a
+//!   virtual range esp-hal does not use for rodata or PSRAM (0x3CC0_0000-0x3DFF_FFFF, to be checked against the
+//!   linker script and `esp_hal::psram`'s mapping).
 //! - Reading flash above 16 MB through the cache needs the SPI0 cache in 32-bit address mode (ESP-IDF's
 //!   `BOOTLOADER_CACHE_32BIT_ADDR_QUAD_FLASH`, experimental for quad flash): the second-stage bootloader espflash
 //!   writes must be built with it, else the lexicon (at 16 MB) reads as the bottom of the flash.
 //! - The app slot an image update writes and the one it activates are the same by construction (`steno_brain_core::
 //!   ota`): the crate's `activate_next_partition` is not used, it picks the running slot when the OTA data is blank.
 //!   Nor is `OtaUpdater::new`, nor `PartitionEntry::partition_type` on a whole table: the crate `unwrap`s the
-//!   sub-type, which panics on this table's custom data sub-types (0x40 dict, 0x41 lexicon). Entries are read by
+//!   sub-type, which panics on this table's custom partition type (0x40: dict, lexicon). Entries are read by
 //!   their raw type and sub-type, and only the OTA data partition goes through `as_flash_region`.
-//! - Writing above 16 MB needs 4-byte flash commands; whether esp-hal's flash driver sends them is not known, and a
-//!   3-byte write there would land at the bottom of the flash (the bootloader). So writes at or above 16 MB are
+//! - Writing above 16 MB needs 4-byte flash commands; `esp-storage` calls the ROM routines (`esp_rom_spiflash_write`,
+//!   `_erase_sector`, `_erase_block`), whose 4-byte support is not documented and probably absent (the ROM's
+//!   command builder is 24-bit), and a 3-byte write there would land at the bottom of the flash (the bootloader). So writes at or above 16 MB are
 //!   refused until [`FLASH_4BYTE_WRITES`] is set after a check on hardware; meanwhile the lexicon goes in with
 //!   `espflash write-bin` (its flasher stub handles large flash).
+//! - `booted_partition` (esp-bootloader-esp-idf) reads MMU entry 0, masked to 8 bits (16 MB): fine for the app
+//!   slots, which are below 16 MB; UNVERIFIED that the pages mapped here never touch entry 0.
 
+use core::cell::RefCell;
 use esp_bootloader_esp_idf::ota::Ota;
 use esp_bootloader_esp_idf::partitions::{self, AppPartitionSubType, PARTITION_TABLE_MAX_LEN};
-use esp_hal::flash::{Config, Flash};
+use esp_storage::FlashStorage;
 use steno_brain_core::ota;
 use steno_brain_core::partitions::{DICT_SUBTYPE, LEXICON_SUBTYPE};
 use steno_pages::{Mapper, PAGE, Window};
@@ -60,6 +66,8 @@ unsafe extern "C" {
 /// Partition types and sub-types (ESP-IDF partition table format).
 const APP: u8 = 0;
 const DATA: u8 = 1;
+/// [`DATA_TYPE`] as a number (the table is read by raw type: `partition_type()` panics on it).
+const LYK_DATA: u8 = 0x40;
 const OTA_0: u8 = 0x10;
 const OTA_1: u8 = 0x11;
 const OTA_DATA: u8 = 0;
@@ -121,8 +129,13 @@ impl Mapper for MmuMapper {
     }
 }
 
+/// A word-aligned scratch buffer: `esp-storage` copies through a 4 KB stack buffer for an unaligned slice.
+#[repr(align(4))]
+struct Aligned<const N: usize>([u8; N]);
+
 pub struct Store {
-    flash: Flash<'static>,
+    /// In a `RefCell`: the update trait reads through `&self`, the flash driver needs `&mut`.
+    flash: RefCell<FlashStorage<'static>>,
     dict: Option<Region>,
     lexicon: Option<Region>,
     /// The two app slots (`ota_0`, `ota_1`) from the partition table
@@ -133,13 +146,13 @@ pub struct Store {
 
 impl Store {
     pub fn new(flash: esp_hal::peripherals::FLASH<'static>) -> Self {
-        let mut flash = Flash::new(flash, Config::default()).expect("the flash");
+        let mut flash = FlashStorage::new(flash);
         let mut buf = [0u8; PARTITION_TABLE_MAX_LEN];
         let (mut dict, mut lexicon, mut apps) = (None, None, [None; 2]);
         let mut slot = 0;
         if let Ok(table) = partitions::read_partition_table(&mut flash, &mut buf) {
             for p in table.iter() {
-                // Raw type and sub-type: `partition_type()` panics on the custom sub-types of dict and lexicon
+                // Raw type and sub-type: `partition_type()` panics on the custom type of dict and lexicon
                 let region = Some(Region {
                     offset: p.offset(),
                     size: p.len(),
@@ -148,8 +161,8 @@ impl Store {
                 match (p.raw_type(), p.raw_subtype()) {
                     (APP, OTA_0) => apps[0] = region,
                     (APP, OTA_1) => apps[1] = region,
-                    (DATA, _) if sub == DICT_SUBTYPE => dict = region,
-                    (DATA, _) if sub == LEXICON_SUBTYPE => lexicon = region,
+                    (LYK_DATA, _) if sub == DICT_SUBTYPE => dict = region,
+                    (LYK_DATA, _) if sub == LEXICON_SUBTYPE => lexicon = region,
                     _ => {}
                 }
             }
@@ -158,7 +171,7 @@ impl Store {
             }
         }
         Self {
-            flash,
+            flash: RefCell::new(flash),
             dict,
             lexicon,
             apps,
@@ -184,11 +197,22 @@ impl Store {
     /// `None` when the partition is empty or holds something else.
     fn image_len(&self, part: Part) -> Option<u32> {
         let r = self.region(part)?;
-        let mut words = [0u32; 18];
-        self.flash.read(r.offset, &mut words).ok()?;
-        let len = match (part, words[0].to_le_bytes()) {
-            (Part::Dict, m) if &m == b"SDCT" => words[16],
-            (Part::Lexicon, m) if &m == b"LYKF" => words[14],
+        let mut head = Aligned([0u8; 72]);
+        self.flash
+            .borrow_mut()
+            .read_nor(r.offset, &mut head.0)
+            .ok()?;
+        let word = |i: usize| {
+            u32::from_le_bytes([
+                head.0[i * 4],
+                head.0[i * 4 + 1],
+                head.0[i * 4 + 2],
+                head.0[i * 4 + 3],
+            ])
+        };
+        let len = match (part, &head.0[..4]) {
+            (Part::Dict, b"SDCT") => word(16),
+            (Part::Lexicon, b"LYKF") => word(14),
             _ => return None,
         };
         (len > 0 && len <= r.size).then_some(len)
@@ -292,7 +316,10 @@ impl steno_brain_core::update::Flash for Store {
             );
             return Err(());
         }
-        self.flash.erase(at, at + Self::SECTOR).map_err(|_| ())
+        self.flash
+            .get_mut()
+            .erase(at, at + Self::SECTOR)
+            .map_err(|_| ())
     }
 
     fn write(&mut self, part: Part, offset: u32, data: &[u8]) -> Result<(), ()> {
@@ -305,17 +332,14 @@ impl steno_brain_core::update::Flash for Store {
             );
             return Err(());
         }
-        let mut words = [0xFFFF_FFFFu32; 64];
+        let mut buf = Aligned([0xFFu8; 256]);
         for (i, chunk) in data.chunks(256).enumerate() {
-            let n = chunk.len().div_ceil(4);
-            words[..n].fill(0xFFFF_FFFF);
-            for (w, b) in words.iter_mut().zip(chunk.chunks(4)) {
-                let mut bytes = [0xFF; 4];
-                bytes[..b.len()].copy_from_slice(b);
-                *w = u32::from_le_bytes(bytes);
-            }
+            let n = chunk.len().div_ceil(4) * 4;
+            buf.0[..n].fill(0xFF);
+            buf.0[..chunk.len()].copy_from_slice(chunk);
             self.flash
-                .write(base + offset + (i * 256) as u32, &words[..n])
+                .get_mut()
+                .write_nor(base + offset + (i * 256) as u32, &buf.0[..n])
                 .map_err(|_| ())?;
         }
         Ok(())
@@ -323,15 +347,14 @@ impl steno_brain_core::update::Flash for Store {
 
     fn read(&self, part: Part, offset: u32, out: &mut [u8]) -> Result<(), ()> {
         let base = self.base(part)?;
-        let mut words = [0u32; 64];
+        let mut buf = Aligned([0u8; 256]);
+        let mut flash = self.flash.borrow_mut();
         for (i, chunk) in out.chunks_mut(256).enumerate() {
-            let n = chunk.len().div_ceil(4);
-            self.flash
-                .read(base + offset + (i * 256) as u32, &mut words[..n])
+            let n = chunk.len().div_ceil(4) * 4;
+            flash
+                .read_nor(base + offset + (i * 256) as u32, &mut buf.0[..n])
                 .map_err(|_| ())?;
-            for (b, w) in chunk.chunks_mut(4).zip(&words[..n]) {
-                b.copy_from_slice(&w.to_le_bytes()[..b.len()]);
-            }
+            chunk.copy_from_slice(&buf.0[..chunk.len()]);
         }
         Ok(())
     }
@@ -349,14 +372,14 @@ impl steno_brain_core::update::Flash for Store {
                     }
                 };
                 let mut buf = [0u8; PARTITION_TABLE_MAX_LEN];
+                let mut flash = self.flash.borrow_mut();
                 let table =
-                    partitions::read_partition_table(&mut self.flash, &mut buf).map_err(|_| ())?;
+                    partitions::read_partition_table(&mut flash, &mut buf).map_err(|_| ())?;
                 let entry = table
                     .iter()
                     .find(|p| p.raw_type() == DATA && p.raw_subtype() == OTA_DATA)
                     .ok_or(())?;
-                let mut data =
-                    Ota::new(entry.as_flash_region(&mut self.flash), 2).map_err(|_| ())?;
+                let mut data = Ota::new(entry.as_flash_region(&mut flash), 2).map_err(|_| ())?;
                 let selected = match data.current_app_partition().map_err(|_| ())? {
                     AppPartitionSubType::Ota0 => ota::Selected::Slot(0),
                     AppPartitionSubType::Ota1 => ota::Selected::Slot(1),
