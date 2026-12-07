@@ -297,7 +297,10 @@ impl Bus<'_> {
             });
             rcc.ahb1lpenr().modify(|w| {
                 w.set_usb_otg_hslpen(true);
-                w.set_usb_otg_hsulpilpen(true);
+                // Set out of reset. No ULPI PHY clocks this part, and with the bit set the core waits for that clock
+                // while the executor sleeps (WFE), which breaks USB: embassy-stm32's driver clears it for internal
+                // PHYs too (usb/otg.rs).
+                w.set_usb_otg_hsulpilpen(false);
             });
             rcc.apb2enr().modify(|w| w.0 |= RCC_APB2ENR_OTGPHYCEN);
             cortex_m::asm::dsb();
