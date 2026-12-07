@@ -1,0 +1,62 @@
+//! The bootloader key (R1C1) and the recovery combo: a real hold counts, a dead or unfitted sensor does not.
+
+use steno_common::bootkey::held;
+use steno_common::calib::{CalPage, KeyCal, PAGE_BYTES};
+use steno_common::keytable::{BOOT_KEY, NUM_KEYS};
+
+const ERASED: [u8; PAGE_BYTES] = [0xFF; PAGE_BYTES];
+
+fn page(boot_key: KeyCal) -> [u8; PAGE_BYTES] {
+    let mut keys = [KeyCal {
+        rest: 2100,
+        bottom: 450,
+        noise: 4,
+    }; NUM_KEYS];
+    keys[BOOT_KEY] = boot_key;
+    CalPage { keys }.serialize()
+}
+
+const fn cal(rest: u16, bottom: u16) -> KeyCal {
+    KeyCal {
+        rest,
+        bottom,
+        noise: 4,
+    }
+}
+
+#[test]
+fn an_unfitted_sensor_does_not_force_the_bootloader() {
+    for raw in [0, 3, 60, 4040, 4095] {
+        assert!(!held(raw, &ERASED), "uncalibrated, reading {raw}");
+        assert!(
+            !held(raw, &page(KeyCal::DISABLED)),
+            "disabled, reading {raw}"
+        );
+    }
+    // calibrated, then the sensor died
+    for raw in [0, 3] {
+        assert!(!held(raw, &page(cal(2100, 450))), "falling, reading {raw}");
+    }
+    for raw in [4095, 4090] {
+        assert!(!held(raw, &page(cal(2000, 3700))), "rising, reading {raw}");
+    }
+}
+
+#[test]
+fn a_real_hold_still_counts() {
+    // SC4702 swing: about 1700 codes either way from mid-scale, whichever the magnet's polarity
+    for raw in [450, 3800] {
+        assert!(held(raw, &ERASED));
+        assert!(held(raw, &page(KeyCal::DISABLED)));
+    }
+    assert!(held(450, &page(cal(2100, 450))));
+    assert!(
+        held(300, &page(cal(2100, 450))),
+        "pushed past the calibrated bottom"
+    );
+    assert!(held(3700, &page(cal(2000, 3700))));
+    // a sensor that clips at the rail at bottom-out
+    assert!(held(2, &page(cal(2100, 20))));
+    assert!(held(4095, &page(cal(2000, 4090))));
+    assert!(!held(2100, &page(cal(2100, 450))), "at rest");
+}
