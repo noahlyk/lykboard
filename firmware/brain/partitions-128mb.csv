@@ -1,0 +1,11 @@
+# lykboard brain, 128 MB flash (W25Q01JV): the default. Same as steno-brain-core's partitions::FLASH_128MB (a test
+# checks). The bootloader is at 0x0 and this table at 0x8000, as ESP-IDF places them. App slots are 64 KB aligned.
+# Bootloader, table and apps are below 16 MB (ROM loader, 3-byte flash commands); so are the first 9.9 MB of dict.
+# dict and lexicon are a custom partition type (0x40), not `data` with a custom subtype: espflash panics on that.
+# Name,    Type, SubType, Offset,    Size
+nvs,       data, nvs,     0x9000,    0x6000
+otadata,   data, ota,     0xF000,    0x2000
+ota_0,     app,  ota_0,   0x20000,   0x300000
+ota_1,     app,  ota_1,   0x320000,  0x300000
+dict,      0x40, 0x01,    0x620000,  0x29E0000
+lexicon,   0x40, 0x02,    0x3000000, 0x5000000

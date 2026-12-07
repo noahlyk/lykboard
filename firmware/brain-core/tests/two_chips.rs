@@ -248,7 +248,7 @@ fn lost_and_corrupted_frames_change_nothing() {
 
 #[test]
 fn the_partition_tables_match_the_csv_files() {
-    use steno_brain_core::partitions::{FLASH_64MB, Partition};
+    use steno_brain_core::partitions::{FLASH_64MB, FLASH_128MB, Partition, TABLE, find};
     let parse = |csv: &str| -> Vec<(String, String, String, u32, u32)> {
         csv.lines()
             .filter(|l| !l.trim_start().starts_with('#') && !l.trim().is_empty())
@@ -280,16 +280,38 @@ fn the_partition_tables_match_the_csv_files() {
         );
     };
     same(FLASH_64MB, include_str!("../../brain/partitions-64mb.csv"));
+    same(
+        FLASH_128MB,
+        include_str!("../../brain/partitions-128mb.csv"),
+    );
+    assert_eq!(TABLE, FLASH_128MB);
     let end = |t: &[Partition]| t.last().map(|p| p.offset + p.size).unwrap();
-    assert_eq!(end(FLASH_64MB), 64 << 20);
-    // All but the lexicon below 16 MB (ROM loader, 3-byte commands); the lexicon holds the 37.7 MB flat image
-    for p in FLASH_64MB.iter().filter(|p| p.name != "lexicon") {
-        assert!(p.offset + p.size <= 16 << 20, "{}", p.name);
+    // (table, chip size, smallest dict, smallest lexicon), in MB
+    for (table, flash, dict, lexicon) in [(FLASH_64MB, 64, 9, 38), (FLASH_128MB, 128, 32, 64)] {
+        assert_eq!(end(table), flash << 20);
+        // Boot and app slots below 16 MB (ROM loader, 3-byte commands); dict starts there
+        for p in table.iter().filter(|p| p.kind != "0x40") {
+            assert!(p.offset + p.size <= 16 << 20, "{}", p.name);
+        }
+        let d = find(table, "dict").unwrap();
+        assert!(d.size >= dict << 20 && d.offset + (9 << 20) <= 16 << 20);
+        assert!(find(table, "lexicon").unwrap().size >= lexicon << 20);
     }
-    let lexicon = steno_brain_core::partitions::find(FLASH_64MB, "lexicon").unwrap();
-    assert!(lexicon.size >= 38 << 20);
-    let dict = steno_brain_core::partitions::find(FLASH_64MB, "dict").unwrap();
-    assert!(dict.size >= 9 << 20);
+}
+
+#[test]
+fn partitions_are_cut_to_the_chip_and_to_what_can_be_written() {
+    use steno_brain_core::partitions::{FLASH_128MB, find, fitted, writable_len};
+    let dict = find(FLASH_128MB, "dict").unwrap();
+    let lexicon = find(FLASH_128MB, "lexicon").unwrap();
+    // The 128 MB table on a 64 MB chip: dict whole, the lexicon cut
+    assert_eq!(fitted(dict.offset, dict.size, 64 << 20), dict.size);
+    assert_eq!(fitted(lexicon.offset, lexicon.size, 64 << 20), 16 << 20);
+    assert_eq!(fitted(lexicon.offset, lexicon.size, 32 << 20), 0);
+    // Without 4-byte writes an update must end at 16 MB
+    assert_eq!(writable_len(dict.offset, dict.size, false), 0x9E_0000);
+    assert_eq!(writable_len(dict.offset, dict.size, true), dict.size);
+    assert_eq!(writable_len(lexicon.offset, lexicon.size, false), 0);
 }
 
 #[test]

@@ -16,7 +16,7 @@ help:
 	@echo "make test-all everything: fast tests plus check_all.sh, make cad and firmware cargo test (STENO_SLOW=1, many minutes)"
 	@echo "make brain-build   ESP32-S3 brain firmware (needs espup: firmware/brain/README.md): cargo +esp build --release"
 	@echo "make brain-clippy  clippy -D warnings on the brain crate (+esp)"
-	@echo "make brain-image   flashable merged image firmware/brain/target/brain-merged.bin (espflash, 64 MB table), prints the sizes"
+	@echo "make brain-image   flashable merged image firmware/brain/target/brain-merged.bin (espflash; FLASH_MB=128, or 64), prints the sizes"
 	@echo "make clean    remove pcb/fab/ and pcb/tools/__pycache__"
 	@echo "make cad      3D CAD of the whole keyboard + case: cad/step, cad/stl, cad/renders, then cad/src/check.py (venv: cad/README.md)"
 
@@ -85,11 +85,13 @@ brain-build:
 brain-clippy:
 	cd firmware/brain && . $(ESP_ENV) && env -u RUSTFLAGS nice -n 10 cargo +esp clippy --release --locked -- -D warnings
 
-# --skip-padding: the merged image without the 0xFF tail up to 64 MB (what `lykboard-calib brain recover` streams)
+# FLASH_MB: 128 (W25Q01JV) or 64 (W25Q512JV), picks the partition table and the image header's size
+FLASH_MB ?= 128
+# --skip-padding: the merged image without the 0xFF tail up to the flash size (what `lykboard-calib brain recover` streams)
 brain-image: brain-build
-	cd firmware/brain && . $(ESP_ENV) && espflash save-image --chip esp32s3 --merge --skip-padding --flash-size 64mb \
-	  --partition-table partitions-64mb.csv ../../$(BRAIN_ELF) target/brain-merged.bin
-	cd firmware/brain && . $(ESP_ENV) && espflash partition-table partitions-64mb.csv
+	cd firmware/brain && . $(ESP_ENV) && espflash save-image --chip esp32s3 --merge --skip-padding --flash-size $(FLASH_MB)mb \
+	  --partition-table partitions-$(FLASH_MB)mb.csv ../../$(BRAIN_ELF) target/brain-merged.bin
+	cd firmware/brain && . $(ESP_ENV) && espflash partition-table partitions-$(FLASH_MB)mb.csv
 	cd firmware/brain && . $(ESP_ENV) && xtensa-esp32s3-elf-size -A ../../$(BRAIN_ELF) | grep -E '^\.(text|rodata|rwtext|data|bss|stack|vectors) ' ; ls -l target/brain-merged.bin
 
 clean:

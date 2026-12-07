@@ -25,14 +25,14 @@ pub const USAGE: &str = "\
 brain (rev B, through the board; vendor protocol 6):
   brain status                 the brain: up, state, slot, versions, link errors, what keymux agreed to
   brain flash IMAGE            app image (espflash save-image) into the other A/B slot; the brain restarts into it
-  brain recover IMAGE [--offset 0x0] [--baud 921600] [--keep-otadata] [--flash-mb 64]
+  brain recover IMAGE [--offset 0x0] [--baud 921600] [--keep-otadata] [--flash-mb 128]
                                through the brain's ROM loader: a merged image (bootloader + table + app) at OFFSET
   dict push DICT [--version N] packed dictionary (steno-dict-pack) into the dict partition
   lexicon push FILE            solver lexicon: a flat image (steno-lexicon-pack) or lyk's 05-lyk-solver.bin";
 
 /// The ESP32-S3 ROM loader's own rate, before a change.
 pub const ROM_BAUD: u32 = 115_200;
-/// Where `otadata` is (`brain/partitions-64mb.csv`) and how long.
+/// Where `otadata` is (both tables in `brain/`) and how long.
 pub const OTADATA: (u32, u32) = (0xF000, 0x2000);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,7 +107,7 @@ pub fn parse(group: &str, args: &[String]) -> Result<Cmd, String> {
             offset: flag("--offset")?.unwrap_or(0),
             baud: flag("--baud")?.unwrap_or(921_600),
             keep_otadata: words.contains(&"--keep-otadata"),
-            flash_mb: flag("--flash-mb")?.unwrap_or(64),
+            flash_mb: flag("--flash-mb")?.unwrap_or(128),
         }),
         ("dict", Some("push")) => Ok(Cmd::DictPush {
             file: need(positional)?,
@@ -154,11 +154,13 @@ const fn ack_name(code: u8) -> &'static str {
         ack::OUT_OF_ORDER => "out of order",
         ack::BAD_CRC => "CRC mismatch",
         ack::FLASH_ERROR => "flash erase or write failed",
-        ack::TOO_BIG => "does not fit the partition",
+        ack::TOO_BIG => {
+            "does not fit the partition (over the link a dictionary must end below 16 MB: 9.9 MB)"
+        }
         ack::REJECTED => "rejected after the write (not a valid image)",
         ack::UNSUPPORTED => {
             "not supported by this brain firmware (the lexicon partition lies above 16 MB, which needs 4-byte flash \
-             commands: write it with `espflash write-bin 0x1000000 FILE` meanwhile)"
+             commands: write it with `espflash write-bin 0x3000000 FILE` meanwhile; 0x1000000 on the 64 MB table)"
         }
         _ => "unknown",
     }
@@ -237,7 +239,8 @@ pub fn require_lexicon_update(w: &dyn Wire) -> Result<(), String> {
         return Err(
             "this brain firmware cannot write the lexicon over the link yet: the lexicon partition lies above \
              16 MB, which needs 4-byte flash commands (FLASH_4BYTE_WRITES in brain/src/flash.rs, not checked on \
-             hardware). Write it with espflash instead: `espflash write-bin 0x1000000 FILE` (brain/README.md)"
+             hardware). Write it with espflash instead: `espflash write-bin 0x3000000 FILE`, 0x1000000 on the 64 MB table \
+             (brain/README.md)"
                 .into(),
         );
     }
@@ -325,7 +328,7 @@ pub fn check_app(image: &[u8]) -> Result<(), String> {
     }
     if image.len() > 0x30_0000 {
         return Err(format!(
-            "{} bytes: an app slot holds 3 MB (brain/partitions-64mb.csv)",
+            "{} bytes: an app slot holds 3 MB (brain/partitions-128mb.csv)",
             image.len()
         ));
     }
@@ -663,7 +666,7 @@ mod tests {
                     }
                     esp_rom::op::CHANGE_BAUDRATE => after_baud = Some(word(0)),
                     esp_rom::op::SPI_ATTACH => self.attached = true,
-                    esp_rom::op::SPI_SET_PARAMS => ok = word(1) == 64 << 20,
+                    esp_rom::op::SPI_SET_PARAMS => ok = word(1) == 128 << 20,
                     esp_rom::op::FLASH_BEGIN => {
                         ok = self.attached && data.len() == 20;
                         let (size, offset) = (word(0), word(3));
@@ -1050,7 +1053,7 @@ mod tests {
         assert_eq!(back.board_fw, b"board-test");
         assert_eq!(back.caps & tagteam::caps::BRAIN_UPDATE, 0);
         assert_ne!(back.caps & tagteam::caps::UNICODE, 0);
-        let e = recover(&sim, &[0xE9; 10], 0, ROM_BAUD, false, 64, &mut |_, _| {}).unwrap_err();
+        let e = recover(&sim, &[0xE9; 10], 0, ROM_BAUD, false, 128, &mut |_, _| {}).unwrap_err();
         assert!(e.contains("no brain"), "{e}");
     }
 
@@ -1073,7 +1076,7 @@ mod tests {
                 .fill(0x12);
             let img = image(70_000, 3);
             let mut seen = 0;
-            recover(&sim, &img, 0x2_0000, baud, false, 64, &mut |_, n| {
+            recover(&sim, &img, 0x2_0000, baud, false, 128, &mut |_, n| {
                 seen = seen.max(n);
             })
             .unwrap();
@@ -1110,7 +1113,7 @@ mod tests {
                 offset: 0x1_0000,
                 baud: 921_600,
                 keep_otadata: true,
-                flash_mb: 64
+                flash_mb: 128
             })
         );
         assert_eq!(

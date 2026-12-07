@@ -3,7 +3,7 @@ target = "xtensa-esp32s3-none-elf"
 target-dir = "target"
 
 [target.xtensa-esp32s3-none-elf]
-runner = "espflash flash --monitor --chip esp32s3 --partition-table partitions-64mb.csv --flash-size 64mb"
+runner = "espflash flash --monitor --chip esp32s3 --partition-table partitions-128mb.csv --flash-size 128mb"
 
 [unstable]
 build-std = ["alloc", "core"]

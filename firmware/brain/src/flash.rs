@@ -1,4 +1,4 @@
-//! The brain's flash: the partition table (ESP-IDF format, `partitions-64mb.csv`), the A/B app slots through
+//! The brain's flash: the partition table (ESP-IDF format, `partitions-128mb.csv` or `-64mb.csv`), the A/B app slots through
 //! `esp-bootloader-esp-idf`'s OTA data, and the two data partitions the engine and the solver read in place, mapped
 //! whole when they fit their share of the virtual window, else through a window of 64 KB MMU pages mapped on demand
 //! (`steno_pages::Window`, LRU; host-tested, `firmware/docs/solver-bench.md` has the page-miss counts).
@@ -12,7 +12,7 @@
 //!   linker script and `esp_hal::psram`'s mapping).
 //! - Reading flash above 16 MB through the cache needs the SPI0 cache in 32-bit address mode (ESP-IDF's
 //!   `BOOTLOADER_CACHE_32BIT_ADDR_QUAD_FLASH`, experimental for quad flash): the second-stage bootloader espflash
-//!   writes must be built with it, else the lexicon (at 16 MB) reads as the bottom of the flash.
+//!   writes must be built with it, else the lexicon (and a dictionary past 9.9 MB) reads as lower flash.
 //! - The app slot an image update writes and the one it activates are the same by construction (`steno_brain_core::
 //!   ota`): the crate's `activate_next_partition` is not used, it picks the running slot when the OTA data is blank.
 //!   Nor is `OtaUpdater::new`, nor `PartitionEntry::partition_type` on a whole table: the crate `unwrap`s the
@@ -31,7 +31,9 @@ use esp_bootloader_esp_idf::ota::Ota;
 use esp_bootloader_esp_idf::partitions::{self, AppPartitionSubType, PARTITION_TABLE_MAX_LEN};
 use esp_storage::FlashStorage;
 use steno_brain_core::ota;
-use steno_brain_core::partitions::{DICT_SUBTYPE, LEXICON_SUBTYPE};
+use steno_brain_core::partitions::{
+    DICT_SUBTYPE, LEXICON_SUBTYPE, THREE_BYTE_LIMIT, fitted, writable_len,
+};
 use steno_pages::{Mapper, PAGE, Window};
 use steno_protocol::link::Part;
 
@@ -43,7 +45,6 @@ const WINDOW_END: u32 = 0x3E00_0000;
 
 /// Set once writes at or above 16 MB are checked to use 4-byte addresses (see the module doc).
 pub const FLASH_4BYTE_WRITES: bool = false;
-const SIXTEEN_MB: u32 = 16 << 20;
 
 /// ESP-IDF `SOC_MMU_ACCESS_FLASH` on the ESP32-S3 (`SOC_MMU_ACCESS_SPIRAM` is bit 15).
 const MMU_ACCESS_FLASH: u32 = 0;
@@ -147,6 +148,9 @@ pub struct Store {
 impl Store {
     pub fn new(flash: esp_hal::peripherals::FLASH<'static>) -> Self {
         let mut flash = FlashStorage::new(flash);
+        // From the chip's JEDEC id (64 or 128 MB): a table for a bigger chip is cut to what is there
+        let capacity = flash.capacity() as u32;
+        log::info!("flash {} MB", capacity >> 20);
         let mut buf = [0u8; PARTITION_TABLE_MAX_LEN];
         let (mut dict, mut lexicon, mut apps) = (None, None, [None; 2]);
         let mut slot = 0;
@@ -155,7 +159,7 @@ impl Store {
                 // Raw type and sub-type: `partition_type()` panics on the custom type of dict and lexicon
                 let region = Some(Region {
                     offset: p.offset(),
-                    size: p.len(),
+                    size: fitted(p.offset(), p.len(), capacity),
                 });
                 let sub = alloc::format!("{:#04x}", p.raw_subtype());
                 match (p.raw_type(), p.raw_subtype()) {
@@ -299,7 +303,10 @@ impl steno_brain_core::update::Flash for Store {
     fn capacity(&self, part: Part) -> u32 {
         match part {
             Part::Image => self.apps[usize::from(ota::target(self.slot))].map_or(0, |r| r.size),
-            _ => self.region(part).map_or(0, |r| r.size),
+            // A dictionary may be longer than what can be written: refused before anything is erased
+            _ => self
+                .region(part)
+                .map_or(0, |r| writable_len(r.offset, r.size, FLASH_4BYTE_WRITES)),
         }
     }
 
@@ -310,7 +317,7 @@ impl steno_brain_core::update::Flash for Store {
 
     fn erase(&mut self, part: Part, offset: u32) -> Result<(), ()> {
         let at = self.base(part)? + offset;
-        if at + Self::SECTOR > SIXTEEN_MB && !FLASH_4BYTE_WRITES {
+        if at + Self::SECTOR > THREE_BYTE_LIMIT && !FLASH_4BYTE_WRITES {
             log::error!(
                 "erase at {at:#x}: above 16 MB needs 4-byte flash commands (FLASH_4BYTE_WRITES)"
             );
@@ -325,7 +332,7 @@ impl steno_brain_core::update::Flash for Store {
     fn write(&mut self, part: Part, offset: u32, data: &[u8]) -> Result<(), ()> {
         // The driver writes words from DRAM at 4-byte aligned offsets: pad the last word with erased bytes
         let base = self.base(part)?;
-        if base + offset + data.len() as u32 > SIXTEEN_MB && !FLASH_4BYTE_WRITES {
+        if base + offset + data.len() as u32 > THREE_BYTE_LIMIT && !FLASH_4BYTE_WRITES {
             log::error!(
                 "write at {:#x}: above 16 MB needs 4-byte flash commands",
                 base + offset
