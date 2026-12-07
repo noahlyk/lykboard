@@ -74,10 +74,10 @@ fabpack:
 ESP_ENV ?= $(HOME)/export-esp.sh
 BRAIN_ELF := firmware/brain/target/xtensa-esp32s3-none-elf/release/steno-brain
 brain-build:
-	cd firmware/brain && . $(ESP_ENV) && nice -n 10 cargo +esp build --release --locked
+	cd firmware/brain && . $(ESP_ENV) && env -u RUSTFLAGS nice -n 10 cargo +esp build --release --locked
 
 brain-clippy:
-	cd firmware/brain && . $(ESP_ENV) && nice -n 10 cargo +esp clippy --release --locked -- -D warnings
+	cd firmware/brain && . $(ESP_ENV) && env -u RUSTFLAGS nice -n 10 cargo +esp clippy --release --locked -- -D warnings
 
 # --skip-padding: the merged image without the 0xFF tail up to 64 MB (what `lykboard-calib brain recover` streams)
 brain-image: brain-build
