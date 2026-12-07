@@ -61,7 +61,8 @@ fn now_ms() -> u32 {
 
 #[esp_hal::main]
 async fn main(_spawner: Spawner) {
-    let peripherals = esp_hal::init(esp_hal::Config::default().with_cpu_clock(esp_hal::clock::CpuClock::max()));
+    let peripherals =
+        esp_hal::init(esp_hal::Config::default().with_cpu_clock(esp_hal::clock::CpuClock::max()));
     // Heap: internal RAM for the engine's small allocations, PSRAM for the rest (translation history, solver
     // working memory: a few hundred KB, ARCHITECTURE.md 5.5 row 4)
     esp_alloc::heap_allocator!(size: 160 * 1024);
@@ -82,13 +83,19 @@ async fn main(_spawner: Spawner) {
         Source::Whole(image) => steno_solver::Model::open_whole(image, false).ok(),
         Source::Paged(window) => {
             // The hot sections mapped whole (read as slices), the rest through the window
-            let pinned: alloc::vec::Vec<(u32, &'static [u8])> = steno_solver::pin_plan(window, LEXICON_PIN)
-                .into_iter()
-                .filter_map(|(off, len)| {
-                    store.map_range(steno_protocol::link::Part::Lexicon, off, len).map(|bytes| (off, bytes))
-                })
-                .collect();
-            log::info!("lexicon: {} sections mapped whole, the rest through {LEXICON_SLOTS} pages", pinned.len());
+            let pinned: alloc::vec::Vec<(u32, &'static [u8])> =
+                steno_solver::pin_plan(window, LEXICON_PIN)
+                    .into_iter()
+                    .filter_map(|(off, len)| {
+                        store
+                            .map_range(steno_protocol::link::Part::Lexicon, off, len)
+                            .map(|bytes| (off, bytes))
+                    })
+                    .collect();
+            log::info!(
+                "lexicon: {} sections mapped whole, the rest through {LEXICON_SLOTS} pages",
+                pinned.len()
+            );
             steno_solver::Model::open_pages_pinned(window, &pinned, false).ok()
         }
     });
@@ -99,13 +106,19 @@ async fn main(_spawner: Spawner) {
             Source::Paged(window) => steno_solver::Model::blob_id_pages(window),
         })
         .unwrap_or(0);
-    let dict_version = dict.as_ref().map_or(0, steno_engine::dict::PackedDict::version);
+    let dict_version = dict
+        .as_ref()
+        .map_or(0, steno_engine::dict::PackedDict::version);
     log::info!("dictionary {have_dict}, solver {have_solver}");
     let mut solver = Solver::new(model);
     solver.clock = Some((now_us, SOLVER_BUDGET_US));
     // Without a dictionary the brain still answers: an empty one types every stroke as its keys
     let dict = dict.unwrap_or_else(|| {
-        let image = alloc::boxed::Box::leak(steno_engine::dict::Builder::new().finish(0).into_boxed_slice());
+        let image = alloc::boxed::Box::leak(
+            steno_engine::dict::Builder::new()
+                .finish(0)
+                .into_boxed_slice(),
+        );
         steno_engine::dict::PackedDict::open(image, true).expect("an empty dictionary")
     });
     let mut brain = Brain::new(dict, solver);
@@ -123,7 +136,10 @@ async fn main(_spawner: Spawner) {
         .with_dma(peripherals.DMA_CH0);
     let mut irq_out = Output::new(peripherals.GPIO9, Level::High, OutputConfig::default());
     // The F723's line: low from just before it clocks a frame until the frame is done
-    let f723_irq = Input::new(peripherals.GPIO14, InputConfig::default().with_pull(Pull::Up));
+    let f723_irq = Input::new(
+        peripherals.GPIO14,
+        InputConfig::default().with_pull(Pull::Up),
+    );
 
     let mut caps = steno_brain_core::caps(have_dict, have_solver);
     if flash::FLASH_4BYTE_WRITES {

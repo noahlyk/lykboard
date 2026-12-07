@@ -45,7 +45,14 @@ const MMU_ACCESS_FLASH: u32 = 0;
 unsafe extern "C" {
     /// ESP32-S3 ROM: map `num` pages of `psize` KB (64) from physical flash `paddr` at virtual `vaddr` on the data
     /// bus; 0 on success.
-    fn Cache_Dbus_MMU_Set(ext_ram: u32, vaddr: u32, paddr: u32, psize: u32, num: u32, fixed: u32) -> i32;
+    fn Cache_Dbus_MMU_Set(
+        ext_ram: u32,
+        vaddr: u32,
+        paddr: u32,
+        psize: u32,
+        num: u32,
+        fixed: u32,
+    ) -> i32;
     /// ESP32-S3 ROM: drop the cached lines of `size` bytes at `addr` (after a remap they hold the old page).
     fn Cache_Invalidate_Addr(addr: u32, size: u32);
 }
@@ -106,7 +113,10 @@ impl Mapper for MmuMapper {
         // SAFETY: the slot's 64 KB are mapped (by `map`, before the window reads a slot) to flash, read-only, for
         // as long as the window lives (the program).
         unsafe {
-            core::slice::from_raw_parts((self.vaddr + slot as u32 * PAGE) as *const u8, PAGE as usize)
+            core::slice::from_raw_parts(
+                (self.vaddr + slot as u32 * PAGE) as *const u8,
+                PAGE as usize,
+            )
         }
     }
 }
@@ -130,7 +140,10 @@ impl Store {
         if let Ok(table) = partitions::read_partition_table(&mut flash, &mut buf) {
             for p in table.iter() {
                 // Raw type and sub-type: `partition_type()` panics on the custom sub-types of dict and lexicon
-                let region = Some(Region { offset: p.offset(), size: p.len() });
+                let region = Some(Region {
+                    offset: p.offset(),
+                    size: p.len(),
+                });
                 let sub = alloc::format!("{:#04x}", p.raw_subtype());
                 match (p.raw_type(), p.raw_subtype()) {
                     (APP, OTA_0) => apps[0] = region,
@@ -144,7 +157,14 @@ impl Store {
                 slot = u8::from(booted.offset() != first.offset);
             }
         }
-        Self { flash, dict, lexicon, apps, next_vaddr: WINDOW_START, slot }
+        Self {
+            flash,
+            dict,
+            lexicon,
+            apps,
+            next_vaddr: WINDOW_START,
+            slot,
+        }
     }
 
     /// The app slot running (0 or 1).
@@ -198,7 +218,9 @@ impl Store {
                 return None;
             }
             // SAFETY: just mapped, `len` bytes, read-only flash, for the rest of the program.
-            return Some(Source::Whole(unsafe { core::slice::from_raw_parts(vaddr as *const u8, len as usize) }));
+            return Some(Source::Whole(unsafe {
+                core::slice::from_raw_parts(vaddr as *const u8, len as usize)
+            }));
         }
         let window = alloc::boxed::Box::leak(alloc::boxed::Box::new(Window::new(MmuMapper {
             vaddr,
@@ -225,8 +247,14 @@ impl Store {
         // SAFETY (UNVERIFIED on hardware): as in `open`: our own share of the virtual range, inside the partition,
         // never written while mapped.
         let ok = unsafe {
-            let ok =
-                Cache_Dbus_MMU_Set(MMU_ACCESS_FLASH, vaddr, r.offset + first * PAGE, 64, pages, 0) == 0;
+            let ok = Cache_Dbus_MMU_Set(
+                MMU_ACCESS_FLASH,
+                vaddr,
+                r.offset + first * PAGE,
+                64,
+                pages,
+                0,
+            ) == 0;
             Cache_Invalidate_Addr(vaddr, pages * PAGE);
             ok
         };
@@ -235,7 +263,9 @@ impl Store {
         }
         self.next_vaddr += pages * PAGE;
         // SAFETY: just mapped, read-only flash, for the rest of the program; `off % PAGE + len` is within the pages.
-        Some(unsafe { core::slice::from_raw_parts((vaddr + off % PAGE) as *const u8, len as usize) })
+        Some(unsafe {
+            core::slice::from_raw_parts((vaddr + off % PAGE) as *const u8, len as usize)
+        })
     }
 }
 
@@ -257,7 +287,9 @@ impl steno_brain_core::update::Flash for Store {
     fn erase(&mut self, part: Part, offset: u32) -> Result<(), ()> {
         let at = self.base(part)? + offset;
         if at + Self::SECTOR > SIXTEEN_MB && !FLASH_4BYTE_WRITES {
-            log::error!("erase at {at:#x}: above 16 MB needs 4-byte flash commands (FLASH_4BYTE_WRITES)");
+            log::error!(
+                "erase at {at:#x}: above 16 MB needs 4-byte flash commands (FLASH_4BYTE_WRITES)"
+            );
             return Err(());
         }
         self.flash.erase(at, at + Self::SECTOR).map_err(|_| ())
@@ -267,7 +299,10 @@ impl steno_brain_core::update::Flash for Store {
         // The driver writes words from DRAM at 4-byte aligned offsets: pad the last word with erased bytes
         let base = self.base(part)?;
         if base + offset + data.len() as u32 > SIXTEEN_MB && !FLASH_4BYTE_WRITES {
-            log::error!("write at {:#x}: above 16 MB needs 4-byte flash commands", base + offset);
+            log::error!(
+                "write at {:#x}: above 16 MB needs 4-byte flash commands",
+                base + offset
+            );
             return Err(());
         }
         let mut words = [0xFFFF_FFFFu32; 64];
@@ -279,7 +314,9 @@ impl steno_brain_core::update::Flash for Store {
                 bytes[..b.len()].copy_from_slice(b);
                 *w = u32::from_le_bytes(bytes);
             }
-            self.flash.write(base + offset + (i * 256) as u32, &words[..n]).map_err(|_| ())?;
+            self.flash
+                .write(base + offset + (i * 256) as u32, &words[..n])
+                .map_err(|_| ())?;
         }
         Ok(())
     }
@@ -289,7 +326,9 @@ impl steno_brain_core::update::Flash for Store {
         let mut words = [0u32; 64];
         for (i, chunk) in out.chunks_mut(256).enumerate() {
             let n = chunk.len().div_ceil(4);
-            self.flash.read(base + offset + (i * 256) as u32, &mut words[..n]).map_err(|_| ())?;
+            self.flash
+                .read(base + offset + (i * 256) as u32, &mut words[..n])
+                .map_err(|_| ())?;
             for (b, w) in chunk.chunks_mut(4).zip(&words[..n]) {
                 b.copy_from_slice(&w.to_le_bytes()[..b.len()]);
             }
@@ -302,11 +341,22 @@ impl steno_brain_core::update::Flash for Store {
             Part::Image => {
                 // The slot that was written (`base`), selected explicitly: see `steno_brain_core::ota`
                 let want = ota::target(self.slot);
-                let app = |n: u8| if n == 0 { AppPartitionSubType::Ota0 } else { AppPartitionSubType::Ota1 };
+                let app = |n: u8| {
+                    if n == 0 {
+                        AppPartitionSubType::Ota0
+                    } else {
+                        AppPartitionSubType::Ota1
+                    }
+                };
                 let mut buf = [0u8; PARTITION_TABLE_MAX_LEN];
-                let table = partitions::read_partition_table(&mut self.flash, &mut buf).map_err(|_| ())?;
-                let entry = table.iter().find(|p| p.raw_type() == DATA && p.raw_subtype() == OTA_DATA).ok_or(())?;
-                let mut data = Ota::new(entry.as_flash_region(&mut self.flash), 2).map_err(|_| ())?;
+                let table =
+                    partitions::read_partition_table(&mut self.flash, &mut buf).map_err(|_| ())?;
+                let entry = table
+                    .iter()
+                    .find(|p| p.raw_type() == DATA && p.raw_subtype() == OTA_DATA)
+                    .ok_or(())?;
+                let mut data =
+                    Ota::new(entry.as_flash_region(&mut self.flash), 2).map_err(|_| ())?;
                 let selected = match data.current_app_partition().map_err(|_| ())? {
                     AppPartitionSubType::Ota0 => ota::Selected::Slot(0),
                     AppPartitionSubType::Ota1 => ota::Selected::Slot(1),
@@ -335,7 +385,9 @@ impl Store {
     /// selects), or the data partition.
     fn base(&self, part: Part) -> Result<u32, ()> {
         match part {
-            Part::Image => self.apps[usize::from(ota::target(self.slot))].map(|r| r.offset).ok_or(()),
+            Part::Image => self.apps[usize::from(ota::target(self.slot))]
+                .map(|r| r.offset)
+                .ok_or(()),
             _ => self.region(part).map(|r| r.offset).ok_or(()),
         }
     }
