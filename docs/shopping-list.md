@@ -80,8 +80,7 @@ Passives (LCSC, quantities rounded up to LCSC minimums; also in `docs/order/lcsc
   Aluminium is stiffer but unpriced and untested near the sensors; **no steel** (magnetic).
 - **Case:** home FDM (two halves fit a 180 mm bed), MJF nylon about $16.50 (ask for 100 % solid; thin lap joint), CNC
   aluminium unpriced and would need a CAD review.
-- **Assembly:** hand-solder is the default (about a day). JLC partial assembly of the 76 sensors and passives is
-  possible, but the MCU, muxes and USB-C are 0 stock at LCSC and would have to be consigned; fees not checked.
+- **Assembly:** hand-solder is the default (about a day). JLC assembly is priced in section 6 (files: `make jlcasm`).
 - **Standoffs:** the M2 kits found carry no 3.0 mm female-female part: buy those separately (hex 3.5 mm across flats
   assumed by the CAD).
 
@@ -117,3 +116,76 @@ paste stencil, multimeter, oscilloscope (VDD/VDDA check), calipers. SWD probe op
 
 Not priced: LCSC / Mouser / Max Gaming shipping, standoffs, spacers, bottom screws, tape, feet. SWD probe optional
 (+$13).
+
+## 6. JLC assembly option (checked 2026-12-06; nothing uploaded or ordered)
+
+Files: `make jlcasm` (also in `make fabpack`) writes `cad/fab/jlc/bom-jlcpcb.csv`, `cpl-jlcpcb.csv`, `CPL-CHECK.md`. Numbers: `python3 pcb/tools/jlc_cost.py`.
+Part status: `pcb/jlc_parts.json` (refresh: `pcb/tools/jlc_parts_lookup.py`).
+
+**Facts (published, jlcpcb.com assembly price + capabilities pages):**
+
+| | Economic | Standard |
+|---|---|---|
+| Boards per order | **2 to 50: one board is not possible** | 2 to 80000 |
+| Limits met | 4 layers, 1.2 mm (0.8-1.6), one side, 0.4 mm pitch, single board up to 470 x 500 (ours 254.8 x 132.8; panel limit 250 x 250 is stated for panels: confirm in the quote) | all |
+| Setup / stencil | $8.18 / $1.53 | $25.56 / $8.21 (+ fixtures $16.42) |
+| Extended part | $3.07 each (Preferred exempt) | $1.53 loading for every unique part |
+| SMT joint | $0.0016 | $0.0016 |
+| Optional | X-ray $1.64/pc (1-10 pcs): U400 + U401 on 2 boards = 4 pcs = $6.56 | same |
+
+Economic wins (Standard A, 2 boards: $197 vs $156). Stencil size surcharge, shipping, tax: not found / not included. The PCB order is unchanged ($45.90, 5 pcs; assemble 2 of them).
+
+**Parts (34 LCSC numbers: 16 Basic, 18 Extended, 0 Preferred). Extended ones:**
+
+| LCSC | Part | JLC stock | Swap to Basic (saves $3.07) |
+|---|---|---|---|
+| C5270022 | STM32F723VET6 | **0** (C6103859 also 0) | none |
+| C516567 | 25 MHz crystal Y1 | **3** (min 5) | C9006 (CL 12 pF, ESR 50 ohm: not a drop-in) |
+| C2913194 / C7389628 | ESP32-S3R8 / W25Q512JV | 16680 / 3372 | none |
+| C3025063 | USB4105-GF-A-060 | 3199 | none |
+| C128414 | SN74LV4051 (x10) | 800 | none |
+| C52993621 | SC4702 sensor (x76) | 2001 (5 boards = 380) | none |
+| C150716 / C7519 / C151296 / C89653 | AP2114 / USBLC6 / SMF5.0A / PTC | 17k / 24k / 95k / 5k | none found |
+| C9010 | 40 MHz crystal | 29k | none |
+| C136963 / C25040 | 3k 0.1 % / 0.47 R | 247k / 10.5k | none |
+| C107147 | 22 nF 0805 (x76) | 306k | **C1729** (50 V X7R) |
+| C91186 | 1 uF 0805 | 55k | **C28323** (50 V X7R) |
+| C1705 | 4.7 uF 0603 | 766k | **C19666** (16 V) |
+| C1642 | 12 pF 0603 C0G | 157k | **C38523** (50 V C0G) |
+
+Basic (no fee): all other caps, resistors and the ferrite. The 4 swaps change the bom.csv part numbers (same value and package); the owner decides.
+Not sourceable from JLC stock: **STM32F723VET6** and **Y1** (numbers above, stock moves daily). Options for each: JLC global sourcing (no price or availability found without a quote), consignment (owner ships the part; fee not found), or the owner solders it afterwards. STM32: iron drag soldering, LQFP-100 0.5 mm. Y1: 3225, 4 pads, iron + flux or hot air.
+
+**Options (Economic; all boards the JLC placed; the owner hand-solders one board's worth of the rest, bought with spares):**
+
+| | JLC places | Owner solders | Difficulty | Fees, 2 boards | Total 2 / 3 / 5 boards |
+|---|---|---|---|---|---|
+| A | all it can source | U300, Y1 | iron only | $67.78 (16 ext) | $156 / $189 / $260 |
+| A2 | A + 4 Basic swaps | U300, Y1 | iron only | $55.67 (12 ext) | $145 / $177 / $250 |
+| B | A2 minus USB-C | U300, Y1, J1 | iron only (J1 0.5 mm pitch) | $52.54 (11 ext) | $143 / $174 / $243 |
+| E | passives, 76 sensors, 10 muxes | U400, U401, U300, J1, U301, U402, U303, D300, F1, Y1, Y400, R330, R333 | hot air or hot plate (QFN, WSON) | $21.94 (2 ext) | $101 / $119 / $161 |
+| C | Basic passives only (+4 swaps) | all ICs including 76 SOT-23, sensors | hot air + a long day | $14.56 (0 ext) | $77 / $79 / $84 (only 1 board gets parts) |
+| D | nothing | everything | hot air or hot plate | - | $61 (1 board) |
+
+"Fees" = setup + stencil + extended fees + joints + JLC's extra parts (overage). Totals = fees + parts JLC buys for all boards + what the owner buys for the rest, electronics only, no shipping, no PCB. The second assembled board costs about $33 more (parts + joints) and is a spare.
+Premium of A2 over hand-soldering, 2 boards: **+$84** ($56 fees + $28 for the second board's parts); E: +$40.
+
+**Itemised, A2 (Economic):**
+
+| | 2 boards | 3 | 5 | Kind |
+|---|---|---|---|---|
+| Setup | 8.18 | 8.18 | 8.18 | published |
+| Stencil | 1.53 | 1.53 | 1.53 | published (size surcharge unknown) |
+| 12 Extended parts x 3.07 | 36.84 | 36.84 | 36.84 | published |
+| SMT joints (1053 per board x 0.0016) | 3.43 | 5.15 | 8.58 | published rate, joints counted from footprints |
+| Parts JLC buys (incl. overage 5.69 / 4.99 / 4.49) | 77.70 | 108.76 | 177.45 | estimate: need + loss as the parts API reports, list prices |
+| Owner buys U300 + Y1 (1 board, spares) | 16.98 | 16.98 | 16.98 | STM32 at the Mouser price above |
+| **Total** | **144.67** | **177.45** | **249.57** | |
+
+Overage rule is an estimate (min qty and loss count per part from JLC's parts API; JLC's rule page was not found). Joint count: 1177 per board if all parts are placed; 4 through-hole shield stakes of J1 may be billed as manual joints.
+
+**Still the owner's (as in section 3):** switches, caps, standoffs, spacers, screws, plate, case, feet. JLC does not place the switches (not in the BOM). J400 and J2 are not fitted.
+
+**Check before paying:** the rotation of each footprint family in JLC's 3D viewer (`CPL-CHECK.md`: QFN-56, WSON-8, SOT-23 x76, SOT-223, LQFP-100, SOIC-16, USB-C, crystals). The community rotation tables disagree on QFN-56 and SOT-23; a wrong SOT-23 turn would swap VDD and GND on all 76 sensors.
+
+Recommendation (reasoning above): A2 if the owner would rather not use hot air on the QFN and WSON (+$44 over E for 2 boards); E if hot air is fine and the aim is the lowest cost. Needs the owner's say on the 4 Basic swaps (A2) and on the crystal.

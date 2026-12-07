@@ -2,6 +2,10 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits and from re-running the checks on 2026-11-29; current status and open items are in `STATUS.md`. Nothing has been ordered or built. The commits after `78e64fe` (2026-11-28) are local only; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-12-06 (branch `jlc-assembly`)
+
+- **JLCPCB assembly files**: `make jlcasm` (and `make fabpack`) write `cad/fab/jlc/` BOM + CPL + rotation check list; rotation corrections are unverified (JLC 3D viewer). Parts status snapshot `pcb/jlc_parts.json`, cost estimate `pcb/tools/jlc_cost.py`, options in `docs/shopping-list.md` section 6. Minimum assembled quantity is 2; STM32F723VET6 and the 25 MHz crystal have no JLC stock. Nothing uploaded or ordered.
+
 ## 2026-12-06 (branch `brain-first-build`)
 
 - **The brain firmware compiles** (first build, Xtensa toolchain via `espup`): `make brain-build`, `brain-clippy` (`-D warnings`, clean) and `brain-image` (merged image via `espflash save-image --merge --skip-padding`). Release: app 1,289,392 B of the 3 MB slot (41 %), merged image 1,420,464 B, static DRAM 203 KB (160 KB the heap array) with a 138 KB stack, IRAM 14.7 KB. It boots to `steno-brain 0.1.0` in Espressif's QEMU (`esp32s3` machine, 16 MB flash); not run on a chip. Host side unchanged: 522 tests, clippy, fmt, `fw-build`, `--features brain` and `make test` pass.
