@@ -33,7 +33,7 @@ read -r sp rv < <(od -An -tx4 -N8 "$bin")
 sp=$((16#$sp)); rv=$((16#$rv))
 if (( sp < 0x20000000 || sp > 0x2003FFF0 || (rv & 1) == 0 || rv < 0x08010000 || rv >= 0x08080000 )); then
   printf 'flash.sh: %s is not an app image for 0x08010000 (sp 0x%08x, reset 0x%08x)\n' "$elf" "$sp" "$rv" >&2
-  echo "flash.sh: the bootloader itself is flashed over the FS+ / FS- pads with the ROM DFU loader (or SWD), see firmware/README.md "First time, over USB"" >&2
+  echo 'flash.sh: the bootloader goes in through the ROM loader (bridge PP1, USB-C, dfu-util -d 0483:df11) or SWD: firmware/README.md "Flash"' >&2
   exit 1
 fi
 size=$(stat -c %s "$bin")
@@ -46,4 +46,5 @@ if [[ "${FLASH_DRY_RUN:-0}" == 1 ]]; then
   echo "flash.sh: dry run, not flashing"
   exit 0
 fi
+echo 'flash.sh: waiting for the board; if it never appears, install firmware/tools/50-lykboard.rules'
 exec "${cmd[@]}"

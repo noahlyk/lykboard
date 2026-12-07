@@ -91,9 +91,9 @@ firmware/
 
 | Sectors | Range | Size | Use |
 |---|---|---|---|
-| 0-1 | 0x0800_0000-0x0800_7FFF | 32 KB | bootloader (19.8 KB) |
+| 0-1 | 0x0800_0000-0x0800_7FFF | 32 KB | bootloader (20.6 KB) |
 | 2-3 | 0x0800_8000-0x0800_FFFF | 2 x 16 KB | settings store A / B (calibration + profiles + keymaps, 12.7 KB image) |
-| 4-7 | 0x0801_0000-0x0807_FFFF | 448 KB | app (105 KB, 124 KB with `brain`; RAM: 52 KB in the DTCM, 13 KB + the stack in SRAM) |
+| 4-7 | 0x0801_0000-0x0807_FFFF | 448 KB | app (125 KB, 106 KB without `brain`; RAM: 53 KB in the DTCM, 14 KB + the stack in SRAM) |
 
 Layout 3 (2026-12-05). Trade-off chosen: the bootloader gave up 16 KB (12 KB headroom left; at 16 KB it does not fit,
 19.7 KB even at opt-level z), so the two 16 KB sectors give a true A/B store and the 2 s stall is gone. Calibration
@@ -108,7 +108,7 @@ out of both linker scripts.
 
 ```
 rustup target add thumbv7em-none-eabihf      # once
-cargo test                                   # host: common + calib + bench (count: ../docs/STATUS.md)
+cargo test                                   # all host crates
 cargo clippy --all-targets -- -D warnings    # host crates
 cargo fw-build                               # app + bootloader, release, thumbv7em-none-eabihf
 cargo fw-clippy                              # board + app + bootloader, -D warnings
@@ -124,25 +124,60 @@ cargo fmt --all --check
 
 ## Flash
 
-**First time, over USB (no probe).** The ROM USB loader listens only on PA11/PA12; the USB switch U304 puts the
-USB-C on those pins while BOOT0 is high:
+Using the board: `../docs/USAGE.md`. All commands from `firmware/`. None has run on a board.
 
-1. Bridge PP1 (BOOT0 to 3V3) and plug in the USB-C (keep PP1 bridged).
-2. `dfu-util -l` shows `0483:df11` STM32 BOOTLOADER. Flash the bootloader (from the tools' docs, not run here):
+**0. Once per PC:** the udev rule. Without it `cargo fw-flash` waits for ever.
+
+```
+sudo cp tools/50-lykboard.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
+```
+
+**1. First flash, over the board's own USB-C.** The ROM USB loader listens only on PA11/PA12; the switch U304 puts the
+USB-C there while BOOT0 is high. Needs U304 and the 25 MHz crystal Y1 soldered.
+
+1. `cargo fw-build`
+2. Bridge PP1 (BOOT0 to 3V3; a solder blob, so it cannot slip) for the **whole** flash. Plug in the USB-C.
+3. Flash the bootloader. The rule above does not cover the ROM loader (`0483:df11`), hence `sudo`:
 
 ```
 arm-none-eabi-objcopy -O binary target/thumbv7em-none-eabihf/release/lykboard-bootloader lykboard-bootloader.bin
-dfu-util -a 0 -s 0x08000000 -D lykboard-bootloader.bin
+sudo dfu-util -d 0483:df11 -l
+sudo dfu-util -d 0483:df11 -a 0 -s 0x08000000 -D lykboard-bootloader.bin
 ```
 
-3. Unplug, remove the bridge (the switch goes back to the HS pins), hold R1C1 while plugging in, `cargo fw-flash`.
+4. Unplug, remove the bridge, plug in: no app yet, so the bootloader waits (`1209:0002`). `cargo fw-flash`.
 
-If the ROM loader does not appear: U304 is the first suspect, so go around it with a cut USB cable on TP1 (5 V), TP4
-(GND), TP13 (D+, PA12) and TP14 (D-, PA11), PP1 bridged and the USB-C unplugged (with PP1 bridged the pads and the
-connector are the same wires: never both at once; with PP1 open the pads are cut off from the connector).
+Still `1209:0002` after that: R1C1 reads as held. Check its sensor chain (U1, C1, R1, C101, U201): without it the
+board never leaves the bootloader. The uncalibrated threshold is a guess.
 
-**SWD alternative**: 1.27 mm header in J2 (`3V3 DIO CLK RST GND`), CMSIS-DAP or ST-Link. probe-rs (not installed,
-commands from its docs, not run; chip name unverified, check `probe-rs chip list | grep F723`):
+No `0483:df11`: check PP1, Y1, then U304. To bypass U304 (fallback only): a cut USB cable on TP1 (5 V), TP4 (GND),
+TP13 (D+, PA12), TP14 (D-, PA11), PP1 bridged, **USB-C unplugged** (with PP1 bridged they are the same wires).
+
+**Updates:**
+
+```
+cargo fw-flash                          # = cargo run --release --target thumbv7em-none-eabihf -p lykboard-app
+cargo fw-flash --no-default-features    # without the brain link
+```
+
+The `brain` feature is on by default. **Use `--no-default-features` before wiring a UART adapter to J400 or driving
+the brain's pins by hand**: otherwise the F723 drives them too.
+
+`tools/flash.sh` converts the ELF to .bin, refuses anything not linked for 0x0801_0000 or larger than the 448 KB app
+region, then runs `dfu-util -d 1209:0001,1209:0002 -w -D lykboard-app.bin`: DETACH reboots the app into the bootloader,
+dfu-util waits and downloads, the bootloader restarts into the new app. Works also from the bootloader (R1C1, Fn+B, no
+valid app). `FLASH_DRY_RUN=1 cargo fw-flash` prints the command. USB IDs are pid.codes test IDs (1209:0001 app,
+1209:0002 bootloader): get real ones before sharing.
+
+**Recovery**, in order of effort:
+
+1. Bootloader intact: hold R1C1 while plugging in, `cargo fw-flash`.
+2. Bootloader damaged: the first flash again (the ROM loader cannot be erased). The bootloader is updated only through
+   the ROM loader or SWD.
+3. SWD or ROM UART. Both work without the crystal.
+
+**SWD**: 1.27 mm header in J2 (`3V3 DIO CLK RST GND`), CMSIS-DAP or ST-Link. probe-rs (not installed, commands from
+its docs; chip name unverified, `probe-rs chip list | grep F723`):
 
 ```
 probe-rs erase --chip STM32F723VETx
@@ -151,32 +186,15 @@ probe-rs download --chip STM32F723VETx target/thumbv7em-none-eabihf/release/lykb
 probe-rs reset --chip STM32F723VETx
 ```
 
-The ELFs carry their addresses; `download` erases only what it writes (calibration survives unless `erase` runs).
+`download` erases only what it writes (calibration survives unless `erase` runs).
 
-**Recovery**, in order of effort:
-1. Bootloader intact: hold R1C1 while plugging in, `cargo fw-flash`.
-2. Bootloader damaged: repeat "First time, over USB" (the ROM loader cannot be erased).
-3. SWD as above, or the ROM UART loader on USART1 (PA9 TX, PA10 RX): 3.3 V USB-UART adapter on TP15 (RX) / TP16 (TX)
-   and GND (adapter TX to board RX), bridge PP1, plug in or bridge PP2 (NRST to GND); remove PP1 afterwards. Flash the
-   `.bin` with `stm32flash` or STM32CubeProgrammer (UART, 8E1), bootloader at `0x08000000` (from the tools' docs, not
-   run; pad names from `pcb/tools/generate.py`):
+**ROM UART** (USART1): 3.3 V adapter on TP15 (board RX, PA10), TP16 (board TX, PA9) and GND, PP1 bridged. Power the
+board **without a USB data host** (charger, bench supply on TP1/TP4, or a charge-only cable): with a host on USB the
+ROM picks USB DFU instead. Reset by re-plugging power or shorting PP2. Remove PP1 afterwards.
 
 ```
 stm32flash -w lykboard-bootloader.bin -v -S 0x08000000 /dev/ttyUSB0
 ```
-
-**Normal update, one command:**
-
-```
-cargo fw-flash        # = cargo run --release --target thumbv7em-none-eabihf -p lykboard-app
-```
-
-`tools/flash.sh` converts the ELF to .bin, refuses anything not linked for 0x0801_0000 or larger than the 448 KB app
-region, then runs `dfu-util -d 1209:0001,1209:0002 -w -D lykboard-app.bin`: DETACH reboots the app into the bootloader,
-dfu-util waits and downloads, the bootloader restarts into the new app. Works also when already in the bootloader
-(R1C1, Fn+B, no valid app). `FLASH_DRY_RUN=1 cargo fw-flash` prints the command (tested). The bootloader itself is
-updated only through the ROM loader (FS pads or UART) or SWD. USB IDs are pid.codes test IDs (1209:0001 app,
-1209:0002 bootloader): get real ones before sharing. Non-root access: install `tools/50-lykboard.rules` (not done).
 
 ## Calibrate
 
@@ -214,7 +232,7 @@ cargo run -p lykboard-calib -- mode set typing raw --keys R3C3,R3C4      # host 
 cargo run -p lykboard-calib -- profile save typing                       # profile and keymap to flash
 ```
 
-Action syntax and every command: `lykboard-calib help`, `docs/hid-profiles.md` (protocol 5). Locked out by a keymap: hold
+Action syntax and every command: `lykboard-calib help`, `docs/hid-profiles.md` (protocol 6). Locked out by a keymap: hold
 R2C1 + R2C13 while plugging in.
 
 ## Measuring
@@ -274,28 +292,27 @@ Host-tested only; nothing of it has run on a chip. Map: `../docs/ARCHITECTURE.md
 
 F723 side: `board/src/brain_link.rs` (SPI3 + DMA, IRQ lines, EN/GPIO0, ROM-loader USART2; pins and DMA streams
 match the routed rev B board, `pcb/brain-pins.md`) and `app/src/steno.rs` (two hooks in the scan task, the tag-team range in the vendor task; the
-link task and the ROM loader behind feature `brain`, its DMA buffers in SRAM1 since DMA1 cannot reach DTCM):
+link task and the ROM loader behind feature `brain`, on by default; its DMA buffers in SRAM1 since DMA1 cannot reach DTCM):
 
 ```
-cargo build --release --target thumbv7em-none-eabihf -p lykboard-app --features brain
+cargo fw-build                                                                                    # with `brain`
+cargo build --release --target thumbv7em-none-eabihf -p lykboard-app --no-default-features       # without
 ```
 
-Flash / RAM (2026-12-05, `size -A` of the release ELF): without `brain` flash 105.1 KB of 448 (text 83.8 + rodata
-8.3 + data 12.5 + vectors 0.5), DTCM data + bss 51,572 bytes, SRAM `.dma` 192 + `.sram` 12,688; with `brain` flash
-123.9 KB (text 100.9 + rodata 10.0 + data 12.5 + vectors 0.5), DTCM 52,360 bytes, SRAM `.dma` 1,024 + `.sram`
-12,688. `app/memory.x`: RAM is the 64 KB DTCM (data and bss, the hot state; the link fails past it): **13,964 bytes
-spare without `brain`, 13,176 with it**. SRAM (SRAM1 + SRAM2) holds `.dma` (DMA1 cannot reach the DTCM), `.sram`
-(the 12.7 KB of settings pages read at boot) and the stack from the top (at least 128 KB, asserted at link; the save path
-needs about 102 KB, headroom 179 KB now).
+Flash / RAM (2026-12-07, `size -A` of the release ELF): with `brain` flash 125.3 KB of 448 (text 102.1 + rodata 10.0 +
+data 12.7 + vectors 0.5), DTCM data + bss 52,632 bytes, SRAM `.dma` 1,024 + `.sram` 12,688; without, 105.9 KB, DTCM
+51,844, `.dma` 192. `app/memory.x`: RAM is the 64 KB DTCM (data and bss, the hot state; the link fails past it):
+about 12.9 KB spare with `brain`. SRAM (SRAM1 + SRAM2) holds `.dma` (DMA1 cannot reach the DTCM), `.sram` (the 12.7 KB
+of settings pages read at boot) and the stack from the top (at least 128 KB, asserted at link).
 
 Host side (`lykboard-calib`, vendor protocol 6, `docs/hid-profiles.md`):
 
 ```
 lykboard-calib brain status                  # up, state, slot, versions, link errors, what keymux agreed to
-lykboard-calib brain flash IMAGE             # espflash save-image output -> the other A/B slot
+lykboard-calib brain flash brain-app.bin     # app-only image (brain/README.md) -> the other A/B slot
 lykboard-calib dict push dict.bin            # steno-dict-pack output -> dict partition
 lykboard-calib lexicon push 05-lyk-solver.bin   # or steno-lexicon-pack output -> lexicon partition
-lykboard-calib brain recover merged.bin      # ROM loader through the board: bootloader + table + app at 0
+lykboard-calib brain recover brain/target/brain-merged.bin   # `make brain-image`; ROM loader through the board
 ```
 
 Brain toolchain, build, flash and recovery: `brain/README.md` (`espup install`, then `make brain-build`, `make brain-clippy`,

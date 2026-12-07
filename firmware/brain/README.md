@@ -31,14 +31,24 @@ make brain-clippy       # clippy -D warnings, +esp
 make brain-image        # firmware/brain/target/brain-merged.bin: bootloader + table + app, no padding; prints sizes (`FLASH_MB=64` for a 64 MB chip)
 ```
 
-Flash it either as the merged image (`espflash write-bin 0x0 firmware/brain/target/brain-merged.bin`) or straight from
+Flash it either as the merged image (`espflash write-bin 0x0 firmware/brain/target/brain-merged.bin`; no padding, so
+`dict` and `lexicon` survive) or straight from
 the ELF with the monitor (`cd firmware/brain && . ~/export-esp.sh && cargo +esp run --release`: `espflash flash --monitor`
 with the 128 MB table, from `.cargo/config.toml`; on a 64 MB chip pass the `-64mb` table and size).
 
-The image by hand: `espflash save-image --chip esp32s3 --merge --skip-padding --flash-size 128mb --partition-table
-partitions-128mb.csv target/xtensa-esp32s3-none-elf/release/steno-brain merged.bin` (without `--skip-padding` it is
-padded to the flash size with 0xFF; `lykboard-calib brain recover` wants the short one). `espflash partition-table FILE`
-checks a table (it is the checker that rejected `data` partitions with a custom subtype: see below).
+**Two images, do not mix them up** (by hand, in `firmware/brain`, after `. ~/export-esp.sh`):
+
+```
+# recovery (bootloader + table + app), what `make brain-image` writes:
+espflash save-image --chip esp32s3 --merge --skip-padding --flash-size 128mb --partition-table partitions-128mb.csv \
+  target/xtensa-esp32s3-none-elf/release/steno-brain target/brain-merged.bin
+# app only, for `lykboard-calib brain flash`: no --merge
+espflash save-image --chip esp32s3 --flash-size 128mb target/xtensa-esp32s3-none-elf/release/steno-brain brain-app.bin
+```
+
+**Never leave out `--skip-padding`:** the merged image is then padded with 0xFF to the flash size. `lykboard-calib brain
+recover` refuses it, and `espflash write-bin 0x0` of it **erases the dictionary and lexicon**.
+`espflash partition-table FILE` checks a table (it is the checker that rejected `data` partitions with a custom subtype: see below).
 
 | Table | Chip | `dict` (from 0x620000) | `lexicon` |
 |---|---|---|---|
@@ -126,9 +136,12 @@ until it is checked; `espflash write-bin` meanwhile).
   reading (`In::OffloadAnswer`); keymux's wins when it comes in time.
 - Recovery: the F723 holds GPIO0 low and pulses EN (`lykboard_board::brain_link`), the brain starts in its mask-ROM
   loader, and the host streams an image through the F723's USART2 on PD5 / PD6 (vendor HID 0x85, `lykboard-calib
-  brain recover merged.bin`: SLIP, sync, optional baud change, flash begin / data / end, `otadata` erased so it boots the first
-  slot). The ROM loader cannot be erased, so the brain cannot be bricked. A merged image: `espflash save-image
-  --chip esp32s3 --merge --flash-size 128mb --partition-table partitions-128mb.csv ELF merged.bin`.
+  brain recover target/brain-merged.bin`: SLIP, sync, optional baud change, flash begin / data / end, `otadata` erased so it
+  boots the first slot). The ROM loader cannot be erased, so the brain cannot be bricked. Image: `make brain-image`.
+- Manual ROM loader (adapter on J400 pads 9 / 10): F723 built `--no-default-features`, hold J400 pad 7 (`BRAIN_BOOT`) to
+  GND, then connect pad 8 (`BRAIN_EN`) to +3V3B (C421). R400 only pulls EN **down**: remove the wire to reset. Never
+  tie pad 8 high while the F723 (PD14) drives it.
+- The brain's own USB (TP17 D-, TP18 D+, GND): leave the cable's 5 V unconnected when the board is powered.
 
 ## Still unverified (reading the crate sources settled the API, not the behaviour)
 

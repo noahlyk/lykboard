@@ -1,5 +1,7 @@
 # lykboard
 
+**How to use it (keys, profiles, steno, updates): [`docs/USAGE.md`](docs/USAGE.md).**
+
 76-key Hall-effect ortholinear keyboard for steno and gaming. Rust firmware, USB High-Speed (8 kHz target). Layout,
 PCB, firmware and case are all generated and checked from this repo. **Nothing has been ordered, built or run on
 hardware yet.** State and open items: `docs/STATUS.md`. Design: `docs/ARCHITECTURE.md`.
@@ -32,12 +34,13 @@ cd firmware && cargo test && cargo fw-build && cargo fw-flash
 
 1. Samples first: 20 switches, 20 sensors, 5 caps, an STM32F723E-DISCO. Run `docs/bringup.md` section A.
 2. Only if they pass: order from `docs/shopping-list.md` (CSV per shop in `docs/order/`).
-3. Solder the underside: MCU (LQFP-100), brain (QFN-56, 0.4 mm) and its flash (WSON-8), USB-C (0.5 mm pitch) and the 10 muxes with paste + hot plate or hot air,
-   check bridges under magnification; then the power chain, crystals, USBLC6 and decoupling (`docs/bringup.md` rev B order); power up on a
-   current-limited supply and run `docs/bringup.md` B1-B5 **before** the 76 sensor stages (SOT-23 sensor, 2.2 k,
-   22 nF, 100 nF each). Switches last, from the top, with the plate fitted.
-4. First flash: bridge PP1, plug in the USB-C, `dfu-util`, remove the bridge
-   (`firmware/README.md`; SWD on J2 and the TP13 / TP14 pads also work), then `cargo fw-flash` over the USB-C.
+3. Solder the underside, hot air for the fine parts, in this order (`docs/bringup.md` B1): the brain chips U400 (QFN-56,
+   0.4 mm) and U401 (WSON-8) with their 0402s while the board is bare; then the STM32 (LQFP-100), USB-C, the USB switch
+   U304 and ESD part, crystals, power chain, muxes, decoupling and the R1C1 sensor stage. Check bridges under
+   magnification, power up on a current-limited supply, run `docs/bringup.md` B2-B4 **before** the other 75 sensor
+   stages (SOT-23 sensor, 2.2 k, 22 nF, 100 nF each). Switches last, from the top, with the plate fitted.
+4. First flash (`firmware/README.md` "Flash"): install the udev rule, bridge PP1, plug in the USB-C, `dfu-util` the
+   bootloader, remove the bridge, `cargo fw-flash`. Needs Y1 and U304; SWD (J2) and the ROM UART are the fallbacks.
 5. `lykboard-calib info`, `calibrate`, `status` (clipping margin near 0 = the sensor saturates).
 6. Case: print the two halves (`cad/stl/`), glue the lap joint, posts and screws per `cad/ASSEMBLY.md`, plate on
    0.15 mm film tape, 1.0 mm feet.
@@ -50,5 +53,5 @@ cd firmware && cargo test && cargo fw-build && cargo fw-flash
 | `pcb/` | KiCad project (`kicad/`), generator, routing and checks (`tools/`), Rust router (`router/`); start at `README.md` (history: `HISTORY.md`) |
 | `firmware/` | Rust workspace; `docs/hid-profiles.md` (vendor protocol), `docs/benchmarking.md` |
 | `cad/` | build123d model, STEP / STL / renders; `ASSEMBLY.md` for the stack-up |
-| `docs/` | `STATUS.md`, `ARCHITECTURE.md`, `shopping-list.md`, `bringup.md`, `manufacturing.md`, `CHANGELOG.md`, `SETUP.md`, `keycaps.md`, `research-hardware-gates.md` |
+| `docs/` | `USAGE.md`, `STATUS.md`, `ARCHITECTURE.md`, `shopping-list.md`, `bringup.md`, `manufacturing.md`, `CHANGELOG.md`, `SETUP.md`, `keycaps.md`, `research-hardware-gates.md` |
 | `tests/` | repo-level tests tying PCB, CAD and firmware together (`tests/README.md`) |
