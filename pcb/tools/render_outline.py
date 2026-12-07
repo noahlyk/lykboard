@@ -23,7 +23,7 @@ txt = open(a.pcb).read()
 layout = json.load(open(os.path.join(ROOT, "layout.json")))
 edges = []                                     # (kind, start, mid or None, end), sheet mm
 for m in re.finditer(r'\(gr_(line|arc)\s+\(start ([-\d.]+) ([-\d.]+)\)\s+(?:\(mid ([-\d.]+) ([-\d.]+)\)\s+)?'
-                     r'\(end ([-\d.]+) ([-\d.]+)\)(.*?)\(layer "Edge\.Cuts"\)', txt, re.S):
+                     r'\(end ([-\d.]+) ([-\d.]+)\)((?:(?!\(gr_).)*?)\(layer "Edge\.Cuts"\)', txt, re.S):
     if "(gr_" in m.group(8):
         continue
     f = lambda i: float(m.group(i))

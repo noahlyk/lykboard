@@ -91,6 +91,20 @@ class NegativeControls(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("too near the board edge", out)
 
+    def test_a_pin_name_over_the_wrong_pad_is_caught(self):
+        code, out = self.broken("ls=[d for d in b.GetDrawings() if d.GetClass()=='PCB_SHAPE' and d.GetLayerName()=='B.Silkscreen' and d.GetShape()==pcbnew.SHAPE_T_SEGMENT]\n"
+                                "p5=next(p for p in ref('J2').Pads() if p.GetNumber()=='5').GetPosition()\n"
+                                "rst=next(p for p in ref('J2').Pads() if p.GetNumber()=='4').GetPosition()\n"
+                                "for l in ls:\n    e=l.GetEnd()\n    if abs(e.x-rst.x)<0.1*M: l.SetEnd(V(p5.x, e.y))")
+        self.assertEqual(code, 1)
+        self.assertIn("'RST': nearest named pad is J2.5", out)
+
+    def test_a_missing_pin_1_dot_is_caught(self):
+        code, out = self.broken("one=next(p for p in ref('U201').Pads() if p.GetNumber()=='1').GetPosition()\n"
+                                "[b.Remove(d) for d in list(b.GetDrawings()) if d.GetClass()=='PCB_SHAPE' and d.GetShape()==pcbnew.SHAPE_T_CIRCLE and abs(d.GetCenter().x-one.x)+abs(d.GetCenter().y-one.y)<4*M]")
+        self.assertEqual(code, 1)
+        self.assertIn("U201: no single pin-1 dot", out)
+
     def test_the_layout_step_repairs_all_of_it(self):
         self.broken("ref('U13').Reference().SetTextSize(V(int(0.8*M), int(0.8*M)))\nref('U14').Reference().SetTextThickness(int(0.10*M))")
         r = subprocess.run([sys.executable, "-I", SILK, "--pcb", self.path], capture_output=True, text=True)

@@ -28,6 +28,7 @@ FPLIB = "/usr/share/kicad/footprints"
 sys.path.insert(0, HERE)
 import schematic  # noqa: E402
 import underkeys as UK  # noqa: E402            (switch orientation: UK.sensor_rot(key))
+from footprints import WSON_FP, WSON_FP_NAME, drop_pin1_triangle, wson_hand_solder  # noqa: E402
 
 # ================================================================ LAYOUT (pitch, keycap, key area)
 # Everything in the key area and every strip position tied to a key column derives from layout.json (pitch and
@@ -342,7 +343,8 @@ MCU_SUPPORT = [
     # west: VDD 75 + VCAP_2 at the NW corner, the HS PHY parts and VDD 50 / VCAP_1 at the SW corner
     ("C310", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _W1, -6.6, 0),       # VDD 75 / VSS 74
     ("C315", "2.2u", C0603, [("1", "VCAP2"), ("2", "GND")], _W1, -5.0, 180),    # VCAP_2 73 (VCAP2 pad toward the pin)
-    ("C314", "2.2u", C0603, [("1", "VDD12OTGHS"), ("2", "GND")], _W2, 4.9, 0),  # VDD12OTGHS 55 (pin 55 runs west under R330)
+    ("C314", "2.2u", C0603, [("1", "VDD12OTGHS"), ("2", "GND")], -13.65, 4.32, 180),  # VDD12OTGHS 55: pad 1 straight west
+                                                                          # of the pin, under R330 (no via, DS11853 3.14)
     ("R330", "3k 0.1%", R0603, [("1", "USB_REXT"), ("2", "GND")], -10.6, 4.95, 180),  # OTG_HS_REXT 53: pad 1 straight
                                                                                   # west of the pin (review S2)
     ("C313", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _W1, 6.5, 0),        # VDDPHYHS 54
@@ -354,10 +356,11 @@ MCU_SUPPORT = [
                                                                                  # front of the MCU (no sense line there)
 ]
 PLACEMENT_CLUSTER_REFS |= {r[0] for r in MCU_SUPPORT}
-# 25 MHz crystal, 4-pad 3225: Yajingxin TAXM25M4RDBCCT2T (LCSC C403946; its datasheet: CL 10 pF, +-10 ppm, ESR
-# 30 ohm max, C0 3 pF max, 100 uW max; pads 1/3 = crystal, 2/4 = lid).  Was YXC X322525MMB4SI (C70582): ESR 50 ohm.
-# Oscillator margin: crystal gm_crit = 4 ESR (2 pi f)^2 (C0 + CL)^2 = 4 x 30 x (2 pi 25 MHz)^2 x (13 pF)^2
-# = 0.50 mA/V against Gm_crit_max 1 mA/V (DS11853 Table 40 p.133): 2.0x (the YXC part was 0.83, 1.2x).
+# 25 MHz crystal, 4-pad 3225: Yajingxin TAXM25M4RDBCCT2T (LCSC C403946; CL 10 pF, +-10 ppm, ESR 40 ohm on the listing
+# (its datasheet says 30 max: the larger one is used), C0 3 pF max, 100 uW max; pads 1/3 = crystal, 2/4 = lid).
+# Oscillator margin: crystal gm_crit = 4 ESR (2 pi f)^2 (C0 + CL)^2 = 4 x 40 x (2 pi 25 MHz)^2 x (13 pF)^2
+# = 0.67 mA/V against Gm_crit_max 1 mA/V (DS11853 Table 40 p.133): 1.5x.  (The YL 3S25000068, C516567, ESR 30 ohm,
+# 0.50 mA/V, had 0 stock on 2026-12-07.)
 # Placement (review S3): right at PH0/PH1 (pins 12/13), north of the NRST cap: pin 12 climbs 2 mm into pad 1 (NW),
 # pin 13 runs east under the crystal (between its pads and the NRST cap) into pad 3 (SE); each load cap sits
 # against its crystal pad (C328 north of pad 1, C327 east of pad 3).  (Turned 90 degrees on the bottom side, pads
@@ -426,7 +429,7 @@ ESP_FP_NAME = "QFN-56-1EP_7x7mm_P0.4mm_EP4x4mm_HandSolder_Vias"
 ESP_TOE_EXTRA = 0.3                    # QFN pads lengthened outward (drag soldering), like the MCU
 ESP_EP_VIAS = 1.3                      # 3 x 3 thermal / ground vias in the 4 x 4 exposed pad, this pitch, 0.3 / 0.6 mm (house
                                        # via); the EP is the ESP32-S3's only GND pin (pin 57)
-XTAL40_CAP = "22p"                     # YXC X322540MPB4SI CL 15 pF: 22 / 2 + ~4 pF stray (estimate; tune on board 1)
+XTAL40_CAP = "22p"                     # XL2EL89CPI-111YLC-40M CL 15 pF: 22 / 2 + ~4 pF stray (estimate; tune on board 1)
 # pad -> (pin name, net); pins not listed are NC (LNA_IN 1: radio unused, "the RF pin can be left floating" (HW guide,
 # RF note); SPICS1 28 and GPIO33-37 38-42: the in-package octal PSRAM; the rest spare)
 ESP_PIN_NAMES = dict(enumerate((
@@ -494,18 +497,18 @@ LCSC = {
     ("2.2u", "C_0603_1608Metric"): "C23630", ("4.7u", "C_0603_1608Metric"): "C1705",
     ("470R", "R_0603_1608Metric"): "C23179", ("100k", "R_0603_1608Metric"): "C25803",
     ("3k 0.1%", "R_0603_1608Metric"): "C136963", ("5.1k", "R_0603_1608Metric"): "C23186",
-    ("600R@100MHz", "L_0805_2012Metric"): "C1017",
+    ("600R@100MHz", "L_0805_2012Metric"): "C85837",
     ("MF-NSMF075-2", "Fuse_1206_3216Metric_Pad1.42x1.75mm_HandSolder"): "C89653",
     ("SMF5.0A", "D_SOD-123F"): "C151296",
     ("STM32F723VET6", "LQFP-100_14x14mm_P0.5mm_HandSolder"): "C5270022 (see note)",
     ("SN74LV4051ADR", "SOIC-16_3.9x9.9mm_P1.27mm"): "C128414", (LDO_PART, "SOT-223-3_TabPin2"): "C150716",
-    ("25 MHz", XTAL_FP_NAME): "C516567", ("USBLC6-2SC6", "SOT-23-6"): "C7519",
+    ("25 MHz", XTAL_FP_NAME): "C403946", ("USBLC6-2SC6", "SOT-23-6"): "C7519",
     ("USB4105-GF-A-060", "USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal"): "C3025063",   # LCSC; -060 = 0.6 mm shell stakes (distributor listing, GCT drawing not read: UNVERIFIED)
     ("SWD pads 1x5 (SWDIO SWCLK NRST 3V3 GND)", "PinHeader_1x05_P1.27mm_Vertical"): "(any 1x5 1.27 mm header; not fitted)",
     (SENSOR_PART["value"], "SOT-23"): SENSOR_PART["lcsc"],
     # rev B brain (JLC parts API 2026-12-05: stock and unit price in the BOM notes)
-    (ESP_PART, ESP_FP_NAME): "C2913194", (FLASH_PART, "WSON-8-1EP_8x6mm_P1.27mm_EP3.4x4.3mm"): "C7389628",
-    ("40 MHz", XTAL_FP_NAME): "C9010", ("10k", "R_0603_1608Metric"): "C25804",
+    (ESP_PART, ESP_FP_NAME): "C2913194", (FLASH_PART, WSON_FP_NAME): "C7389628",
+    ("40 MHz", XTAL_FP_NAME): "C5444549", ("10k", "R_0603_1608Metric"): "C98220",
     # brain decoupling, 0402 (JLC parts API 2026-12-05, all JLC basic parts): Samsung CL05B104KO5NNNC 100 nF X7R 16 V
     # (34.9M pcs), CL05A105KA5NQNC 1 uF X5R 25 V (9.3M), CL05A106MQ5NUNC 10 uF X5R 6.3 V (8.4M), FH 0402CG220J500NT 22 pF C0G (2.3M)
     ("100n", "C_0402_1005Metric"): "C1525", ("1u", "C_0402_1005Metric"): "C52923",
@@ -519,9 +522,12 @@ BOM_NOTES = {
     (SENSOR_PART["value"], "SOT-23"): SENSOR_PART["note"],
     ("STM32F723VET6", "LQFP-100_14x14mm_P0.5mm_HandSolder"): "JLC/LCSC 2026-11-25: C5270022 0 in stock ($23.06 list); "
         "C6103859 'STM32F723VE' 0 in stock: source from ST distributors (stock not checked)",
-    ("25 MHz", XTAL_FP_NAME): "YL (Failong) 3S25000068, 25 MHz, CL 10 pF, +-10 ppm, ESR 30 ohm, 3225 4-pad, -20..70 C (LCSC C516567: "
-        "ESR 30 ohm on the listing, replaces the Yajingxin C403946 whose datasheet and listing disagreed 30 / 40 ohm): gm_crit 0.50 mA/V "
-        "vs Gm_crit_max 1 mA/V. Pads 1/3 = crystal. HS PHY PLL1 needs 12/12.5/16/24/25 MHz (DS11853 Table 48)",
+    ("25 MHz", XTAL_FP_NAME): "Yajingxin TAXM25M4RDBCCT2T, 25 MHz, CL 10 pF, +-10 ppm, ESR 40 ohm on the listing (datasheet 30), 3225 "
+        "4-pad (LCSC C403946; replaces the YL 3S25000068, C516567, 0 stock on 2026-12-07): gm_crit 0.67 mA/V vs Gm_crit_max 1 mA/V. "
+        "Pads 1/3 = crystal. HS PHY PLL1 needs 12/12.5/16/24/25 MHz (DS11853 Table 48)",
+    ("600R@100MHz", "L_0805_2012Metric"): "Murata BLM21AG601SN1D, 600 ohm at 100 MHz, DCR 0.21 ohm, 700 mA (LCSC C85837; replaces the "
+        "delisted Sunlord GZ2012D601TF, C1017)",
+    ("10k", "R_0603_1608Metric"): "Yageo RC0603FR-0710KL, 1 % (LCSC C98220; C25804 was in a supply crunch on 2026-12-07)",
     ("12p", "C_0603_1608Metric"): "C0G; HSE load caps, tune 8-15 pF on the first board",
     ("MF-NSMF075-2", "Fuse_1206_3216Metric_Pad1.42x1.75mm_HandSolder"): "Bourns 1206 PTC, 0.75 A hold / 1.5 A trip, 6 V (USB 5.25 V max), "
         "LCSC C89653. Replaced the 0.5 A MF-NSMF050-2 (C75464): that one derates to 0.35 A at 60 C against a ~250 mA load. "
@@ -531,12 +537,13 @@ BOM_NOTES = {
     (ESP_PART, ESP_FP_NAME): "Espressif ESP32-S3R8, 8 MB octal PSRAM in package, VDD_SPI 3.3 V (datasheet v2.2 Table 1-1); "
         "LCSC 16.8k pcs, $3.08 (2026-12-05). QFN-56 0.4 mm: hot air or stencil; pads lengthened 0.3 mm for drag soldering, "
         "exposed pad = GND through 9 vias (solder from the top through them if no hot air)",
-    (FLASH_PART, "WSON-8-1EP_8x6mm_P1.27mm_EP3.4x4.3mm"): "Winbond 64 MB quad SPI NOR, 3.3 V, 133 MHz, WSON-8 8 x 6, "
+    (FLASH_PART, WSON_FP_NAME): "Winbond 64 MB quad SPI NOR, 3.3 V, 133 MHz, WSON-8 8 x 6, "
         "0.8 mm max (LCSC 3.4k pcs, $9.34, 2026-12-05); powered from the brain's VDD_SPI. Over 16 MB it needs 4-byte "
         "addressing (the ESP32-S3 supports it; its MMU maps the flash in windows). Fallback: C97522 W25Q256JVEIQ, 32 MB, "
         "same footprint",
-    ("40 MHz", XTAL_FP_NAME): "YXC X322540MPB4SI, 40 MHz +-10 ppm, CL 15 pF, ESR 40 ohm, 3225 (LCSC 29.5k pcs, $0.11, "
-        "2026-12-05); the ESP32-S3 firmware supports only 40 MHz, +-10 ppm (HW guide). Pads 1/3 = crystal",
+    ("40 MHz", XTAL_FP_NAME): "XL2EL89CPI-111YLC-40M, 40 MHz +-10 ppm, CL 15 pF, ESR 40 ohm, 3225 (LCSC C5444549; same specs as the "
+        "YXC X322540MPB4SI, C9010, of which LCSC had 55 left on 2026-12-07); the ESP32-S3 firmware supports only 40 MHz, +-10 ppm "
+        "(HW guide). Pads 1/3 = crystal",
     ("22p", "C_0402_1005Metric"): "C0G 5 %; 40 MHz load caps (CL 15 pF = 22 / 2 + ~4 pF stray, estimate): tune on board 1",
     ("10u", "C_0402_1005Metric"): "X5R 6.3 V, 20 %: at the ESP32-S3's VDD3P3 (HW guide: 10 uF there); an 0402 X5R keeps roughly "
         "half its capacitance at 3.3 V (DC bias, typical, not checked against the Samsung curve); C421 10 uF 0805 sits at U402",
@@ -1418,6 +1425,7 @@ def esp_footprint():
     cy.SetStart(VECTOR2I(-int(reach), -int(reach))); cy.SetEnd(VECTOR2I(int(reach), int(reach)))
     cy.SetLayer(pcbnew.F_CrtYd); cy.SetWidth(mm(0.05))
     fp.Add(cy)
+    drop_pin1_triangle(fp)             # tools/silk.py draws a 0.9 mm dot there instead
     fp.SetFPID(pcbnew.LIB_ID("steno_fp", ESP_FP_NAME))
     return fp
 
@@ -1467,18 +1475,25 @@ def _out(pin, d, fp=None):
 
 # flash south-east of the ESP (the 8.7 x 6.5 mm courtyard fits the band above the board edge there), the orientation
 # with the shorter QSPI lines
+def flash_footprint():
+    fp = load(*WSON_FP)
+    wson_hand_solder(fp)               # toes 0.5 mm past the body: solderable with an iron (tools/footprints.py)
+    return fp
+
+
 flash = None
 _best = None
 for _r in (0, 180):
-    _f = load("Package_SON", "WSON-8-1EP_8x6mm_P1.27mm_EP3.4x4.3mm")
+    _f = flash_footprint()
     place(_f, *BRAIN["flash"], _r, "B", "U401", FLASH_PART, True)
     _L = sum(dist(pad_xy(_f, fp_), pad_xy(esp, ep_)) for fp_, ep_ in (("1", "32"), ("2", "34"), ("3", "31"), ("5", "35"),
                                                                       ("6", "33"), ("7", "30"), ("8", "29")))
     board.Remove(_f)
     if _best is None or _L < _best[0] - 1e-6:
         _best = (_L, _r)
-flash = add(("Package_SON", "WSON-8-1EP_8x6mm_P1.27mm_EP3.4x4.3mm"), "U401", FLASH_PART, *BRAIN["flash"], _best[1], "B", [],
-            {p: (n_, "power_in" if n_ in ("VCC", "GND", "EP") else "bidirectional") for p, (n_, _) in FLASH_PINS.items()})
+flash = flash_footprint()
+place(flash, *BRAIN["flash"], _best[1], "B", "U401", FLASH_PART, True)
+register(flash, {p: (n_, "power_in" if n_ in ("VCC", "GND", "EP") else "bidirectional") for p, (n_, _) in FLASH_PINS.items()})
 for _p, (_, _n) in FLASH_PINS.items():
     conn(flash, _p, _n)
 mark_fp(flash, 0.3)
@@ -1722,12 +1737,7 @@ SILK_REF = (0.9, 0.8)                    # strip references and labels: text hei
 SILK_KEY = (0.8, 0.65)                   # per-key cells (3.2 mm part pitch)
 SILK_T, SILK_LINE_MIN = 0.15, 0.15
 SILK_PAD_GAP, SILK_EDGE_GAP, SILK_TEXT_GAP = 0.15, 0.5, 0.35
-TP_LABEL = {"VBUS": "VBUS", "+3V3": "3V3", "+3V3A": "3V3A", "GND": "GND", "MUX_S0": "S0", "MUX_S1": "S1",
-            "MUX_S2": "S2", "MUX0_OUT": "M0", "MUX9_OUT": "M9", "SCAN_STROBE": "STB", "USB_DP": "D+", "USB_DM": "D-",
-            "USB_FS_DP": "FS+", "USB_FS_DM": "FS-", "UART_RX": "RX", "UART_TX": "TX",
-            "BRAIN_USB_DP": "B+", "BRAIN_USB_DM": "B-"}
-SWD_LABEL = {"+3V3": "3V3", "SWDIO": "DIO", "SWCLK": "CLK", "NRST": "RST", "GND": "GND"}
-PP_LABEL = {"PP1": "BOOT0", "PP2": "RESET", "J400": "BRAIN"}
+from silk import TP_LABEL, SWD_LABEL, GROUP_LABEL as PP_LABEL  # noqa: E402  (tools/silk.py owns the pad names and places them)
 
 
 def _git_rev():
@@ -1889,29 +1899,7 @@ for i, key in enumerate(KEYS):
         x, y = local(dict(key, rot=UK.sensor_rot(key)), SENSOR_OFFSET[0] + lx, SENSOR_OFFSET[1] + ly)
         if not _try(t, [(x, y, -UK.sensor_rot(key))]) and not _try(t, _around(_kbb(FPS[ref]), t)):
             t.SetVisible(False); silk_missing.append(ref)
-# SWD pin names first (they need a whole side of the pad row)
-_swd = FPS["J2"]
-_sp = sorted(_swd.Pads(), key=lambda p: p.GetPosition().x)
-_ok = False
-for _side in (1, -1):                            # one vertical label per pin, all on the same side of the row
-    ts = []
-    for p in _sp:
-        t = free_text(SWD_LABEL[p.GetNetname()])
-        px, py = pcbnew.ToMM(p.GetPosition().x) - KX0, pcbnew.ToMM(p.GetPosition().y) - KY0
-        t.SetTextAngleDegrees(90)
-        h = pcbnew.ToMM(t.GetEffectiveShape(pcbnew.B_SilkS).BBox().GetHeight())
-        _cb = _kbb(_swd)                         # outside the header's courtyard (its silk outline is inside)
-        t.SetPosition(P(px, (_cb[3] + 0.1 + h / 2) if _side > 0 else (_cb[1] - 0.1 - h / 2)))
-        ts.append(t)
-    if all(_free(t) for t in ts):
-        for t in ts:
-            _commit(t); board.Add(t)
-        _ok = True
-        break
-if not _ok:
-    silk_missing.append("J2 pin labels")
-    if os.environ.get("SILK_DEBUG"):
-        print("J2", _why[-12:])
+# SWD pin names, test pad and pad pair names: placed (again) and checked by tools/silk.py, which route_all.sh / route_delta.sh run
 # strip parts and standoffs: reference near (or, for the big bodies, on) each part.  Order: the big parts, then the
 # labels (test pads, pad pairs, SWD), then the small parts, most crowded first (they have the fewest free spots).
 INSIDE = ("U20", "U21", "U300", "U301", "J1")    # muxes, MCU, LDO, USB-C: ref on the body between the pads
@@ -1938,14 +1926,12 @@ _strip = {r: f for r, f in FPS.items() if r not in key_refs and not r.startswith
 _big = [r for r, f in _strip.items() if len(list(f.Pads())) > 4 or r.startswith(("H", "J", "Y"))]
 for ref in sorted(_big, key=lambda r: (-len(list(_strip[r].Pads())), r)):
     _ref(ref, _strip[ref])
-# labels: test pads (net name), on-trace USB probe pads, pad pairs, SWD
+# labels: test pads (net name), pad pairs, SWD (reserve room; tools/silk.py lays them out for good)
 for ref, f in sorted(FPS.items()):
     if ref.startswith("TP"):
         lab = TP_LABEL.get(f.Pads()[0].GetNetname(), f.Pads()[0].GetNetname())
     elif ref in PP_LABEL:
         lab = PP_LABEL[ref]
-    elif ref == "J2":
-        lab = "SWD"
     else:
         continue
     t = free_text(lab)
@@ -2074,7 +2060,7 @@ lib_dir = os.path.join(OUT, "steno_fp.pretty")
 os.makedirs(lib_dir, exist_ok=True)
 sexp_io = pcbnew.PCB_IO_MGR.FindPlugin(pcbnew.PCB_IO_MGR.KICAD_SEXP)
 for fp in (switch_placeholder("REF**", "lib"), standoff("REF**"), pad_pair("REF**"), pad_row("REF**", len(BRAIN_LINK)),
-           esp_footprint(), mcu_footprint(),
+           esp_footprint(), mcu_footprint(), flash_footprint(),
            xtal_footprint()):
     fp.SetValue(str(fp.GetFPID().GetLibItemName()))
     sexp_io.FootprintSave(lib_dir, fp)
@@ -2147,9 +2133,9 @@ with open(os.path.join(OUT, "netlist.md"), "w") as f:
             "`kicad/libhmk-analog.json` is the mux table in libhmk keyboard.json `analog.mux` layout plus ADC channels and the bootloader key "
             "(matrix is [mux input][select state], value = key number, 0 = spare channel tied to GND).\n\n"
             "| key # | id | ref | mux | channel | MCU pin |\n|---|---|---|---|---|---|\n")
-    for i, key in enumerate(KEYS):
+    for i, key in sorted(enumerate(KEYS), key=lambda ik: _KEYNUM[ik[1]["id"]]):   # key # = libhmk's (layout.json order)
         m, ch = mux_slot[i]
-        f.write("| %d | %s | U%d | U%d | Y%d | %s |\n" % (i + 1, key["id"], i + 1, 201 + m, ch,
+        f.write("| %d | %s | U%d | U%d | Y%d | %s |\n" % (_KEYNUM[key["id"]], key["id"], i + 1, 201 + m, ch,
                                                       MUX_INPUT_PINS[m][1]))
     f.write("\n## Nets\n\n| net | pins |\n|---|---|\n")
     for n_, pins_ in sorted(netlist.items()):

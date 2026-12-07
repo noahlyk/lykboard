@@ -2,6 +2,13 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits and from re-running the checks on 2026-11-29; current status and open items are in `STATUS.md`. Nothing has been ordered or built. The commits after `78e64fe` (2026-11-28) are local only; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-12-07 (branch `audit-fixes`)
+
+- **Pre-order audit fixes** (no re-route): J2 SWD names now on leaders to their own pads; C314 beside U300 pin 55 (5 mm, no via; was 13 mm + 2 vias); U401 pads 0.5 mm past the body for the iron, a QSPI via moved out from under it; `netlist.md` key numbers match `libhmk-analog.json`.
+- **Silk for hand soldering**: 1 mm pin-1 dots (0.9 at U400) on U300, U400, U401, U201-U210, U303, U301; bar and `K` at D300. `silk.py --check` verifies pad names, dots and the cathode mark.
+- **Parts that could not be bought**: Y1 C403946 (ESR 40 ohm: gm_crit 0.67 mA/V, limit 1), Y400 C5444549, FB1 C85837, R402 / R403 C98220; U401 from Mouser (LCSC sells tens), 2 USB-C. FB1, R402 / R403 are Extended at JLC (+$6 per assembly order).
+- Version label, `make check`, `make cad`, `make test` rerun.
+
 ## 2026-12-06 (branch `via-clearance`)
 
 - **Vias moved off the SMD pads** (owner: solder could bridge onto them). Rule: every via ring >= 0.15 mm from every SMD pad, same net or not (hole >= 0.25 mm). Before: 520 of 893 vias closer (202 rings overlapping a pad, 156 at 0-0.10, 162 at 0.10-0.15 mm; 7 holes breaking into one). After: 0 of 894; only exception the ESP32-S3 exposed-pad vias.

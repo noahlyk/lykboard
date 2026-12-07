@@ -3998,7 +3998,7 @@
 (symbol (lib_id "steno:W25Q512JVEIQ_9p") (at 111.76 1176.02 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "190775e6-c99a-5bda-99cf-f9f0e2a481e0")
 (property "Reference" "U401" (at 111.76 1165.86 0) (effects (font (size 1.27 1.27))))
 (property "Value" "W25Q512JVEIQ" (at 111.76 1186.18 0) (effects (font (size 1.27 1.27))))
-(property "Footprint" "Package_SON:WSON-8-1EP_8x6mm_P1.27mm_EP3.4x4.3mm" (at 111.76 1176.02 0) (hide yes) (effects (font (size 1.27 1.27))))
+(property "Footprint" "steno_fp:WSON-8-1EP_8x6mm_P1.27mm_EP3.4x4.3mm_HandSolder" (at 111.76 1176.02 0) (hide yes) (effects (font (size 1.27 1.27))))
 (property "Datasheet" "" (at 111.76 1176.02 0) (hide yes) (effects (font (size 1.27 1.27))))
 (pin "1" (uuid "57ed369a-e18e-56ff-b62b-b54b2a8712da"))
 (pin "2" (uuid "b0a1a9fd-4d79-551c-8e7c-eae957b1529a"))

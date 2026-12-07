@@ -27,6 +27,8 @@ if [ -n "${IN:-}" ]; then cp "$IN" "$W/reva.kicad_pcb"; else git show "$REVA:pcb
 # other clearances, a different route)
 pro reva merged decap fan s1 s2 s3 s4 s5 s5-hidden s6 s7 s8
 cp fab_spec.json "$W/"
+# generate.py has C314 beside U300 pin 55 (datasheet audit 2026-12-07): the same move on the rev A copper
+python3 tools/audit_fix.py --pcb "$W/reva.kicad_pcb" c314 > "$W/c314.log" 2>&1 || { cat "$W/c314.log"; exit 1; }
 STENO_OUT="$W/gen" nice -n 10 python3 tools/generate.py > "$W/gen.log" 2>&1 || { tail "$W/gen.log"; exit 1; }
 python3 tools/add_parts.py --routed "$W/reva.kicad_pcb" --gen "$W/gen/steno.kicad_pcb" --out "$W/merged.kicad_pcb" > "$W/add.log" 2>&1 || { cat "$W/add.log"; exit 1; }
 python3 - "$W/merged.kicad_pcb" >> "$W/add.log" 2>&1 <<'PY'

@@ -1,42 +1,6 @@
 {
  "date": "2026-12-06",
  "parts": {
-  "C1017": {
-   "describe": "-55\u2103~+125\u2103 1 300m\u03a9 500mA 600\u03a9@100MHz \u00b125% 0805 Ferrite Beads ROHS",
-   "least": 20,
-   "loss": 10,
-   "model": "GZ2012D601TF",
-   "package": "0805",
-   "preferred": false,
-   "prices": [
-    [
-     1,
-     0.0146
-    ],
-    [
-     200,
-     0.0106
-    ],
-    [
-     600,
-     0.0088
-    ],
-    [
-     4000,
-     0.0075
-    ],
-    [
-     8000,
-     0.007
-    ],
-    [
-     20000,
-     0.0066
-    ]
-   ],
-   "stock": 571889,
-   "type": "base"
-  },
   "C107147": {
    "describe": "22nF 50V X7R \u00b110% 0805 Multilayer Ceramic Capacitors MLCC - SMD/SMT ROHS",
    "least": 20,
@@ -829,42 +793,6 @@
    "stock": 15310717,
    "type": "base"
   },
-  "C25804": {
-   "describe": "-55\u2103~+155\u2103 100mW 10k\u03a9 75V Thick Film Resistor \u00b11% \u00b1100ppm/\u2103 0603 Chip Resistor - Surface Mount ROHS",
-   "least": 20,
-   "loss": 10,
-   "model": "0603WAF1002T5E",
-   "package": "0603",
-   "preferred": false,
-   "prices": [
-    [
-     1,
-     0.0017
-    ],
-    [
-     1000,
-     0.0013
-    ],
-    [
-     5000,
-     0.0012
-    ],
-    [
-     10000,
-     0.0011
-    ],
-    [
-     50000,
-     0.001
-    ],
-    [
-     50200,
-     0.001
-    ]
-   ],
-   "stock": 49363630,
-   "type": "base"
-  },
   "C28323": {
    "describe": "1uF 50V X7R \u00b110% 0805 Multilayer Ceramic Capacitors MLCC - SMD/SMT ROHS",
    "least": 20,
@@ -1009,6 +937,42 @@
    "stock": 801148,
    "type": "base"
   },
+  "C403946": {
+   "describe": "-40\u2103~+85\u2103 10pF 25MHz 40\u03a9 SMD crystal oscillator \u00b110ppm \u00b120ppm SMD3225-4P Crystals ROHS",
+   "least": 5,
+   "loss": 4,
+   "model": "TAXM25M4RDBCCT2T",
+   "package": "SMD3225-4P",
+   "preferred": false,
+   "prices": [
+    [
+     1,
+     0.0818
+    ],
+    [
+     100,
+     0.0643
+    ],
+    [
+     300,
+     0.0556
+    ],
+    [
+     3000,
+     0.0423
+    ],
+    [
+     6000,
+     0.0371
+    ],
+    [
+     9000,
+     0.0345
+    ]
+   ],
+   "stock": 15824,
+   "type": "expand"
+  },
   "C49678": {
    "describe": "100nF 50V X7R \u00b110% 0805 Multilayer Ceramic Capacitors MLCC - SMD/SMT ROHS",
    "least": 20,
@@ -1044,42 +1008,6 @@
    ],
    "stock": 17208673,
    "type": "base"
-  },
-  "C516567": {
-   "describe": "-20\u2103~+70\u2103 10pF 25MHz 30\u03a9 Crystal Oscillator \u00b110ppm \u00b110ppm SMD3225-4P Crystals ROHS",
-   "least": 5,
-   "loss": 2,
-   "model": "3S25000068",
-   "package": "SMD3225-4P",
-   "preferred": false,
-   "prices": [
-    [
-     1,
-     0.1015
-    ],
-    [
-     50,
-     0.081
-    ],
-    [
-     150,
-     0.0708
-    ],
-    [
-     500,
-     0.0631
-    ],
-    [
-     3000,
-     0.05
-    ],
-    [
-     6000,
-     0.0469
-    ]
-   ],
-   "stock": 3,
-   "type": "expand"
   },
   "C5270022": {
    "describe": "ARM Cortex-M7 LQFP-100(14x14) Microcontrollers (MCU/MPU/SOC) ROHS",
@@ -1189,6 +1117,42 @@
    "stock": 2001,
    "type": "expand"
   },
+  "C5444549": {
+   "describe": "-40\u2103~+85\u2103 15pF 40MHz 40\u03a9 Crystal Oscillator \u00b110ppm \u00b120ppm SMD3225-4P Crystals ROHS",
+   "least": 5,
+   "loss": 4,
+   "model": "XL2EL89CPI-111YLC-40M",
+   "package": "SMD3225-4P",
+   "preferred": false,
+   "prices": [
+    [
+     1,
+     0.081
+    ],
+    [
+     50,
+     0.0644
+    ],
+    [
+     150,
+     0.0562
+    ],
+    [
+     500,
+     0.05
+    ],
+    [
+     3000,
+     0.0444
+    ],
+    [
+     6000,
+     0.0418
+    ]
+   ],
+   "stock": 248124,
+   "type": "expand"
+  },
   "C7389628": {
    "describe": "-40\u2103~+85\u2103 100,000 cycles 133MHz 2.7V~3.6V 20 Years 512Mbit Power-on reset\u3001Hardware write protection\u3001Software write protection\u3001Write enable latch\u3001Absolute write protection\u3001Power lock protection SPI WSON-8(6x8) NOR FLASH ROHS",
    "least": 0,
@@ -1259,6 +1223,42 @@
     ]
    ],
    "stock": 23548,
+   "type": "expand"
+  },
+  "C85837": {
+   "describe": "-55\u2103~+125\u2103 1 210m\u03a9 600\u03a9@100MHz 700mA \u00b125% 0805 Ferrite Beads ROHS",
+   "least": 20,
+   "loss": 8,
+   "model": "BLM21AG601SN1D",
+   "package": "0805",
+   "preferred": false,
+   "prices": [
+    [
+     1,
+     0.0666
+    ],
+    [
+     100,
+     0.0556
+    ],
+    [
+     300,
+     0.0502
+    ],
+    [
+     1000,
+     0.0461
+    ],
+    [
+     4000,
+     0.0426
+    ],
+    [
+     8000,
+     0.041
+    ]
+   ],
+   "stock": 67944,
    "type": "expand"
   },
   "C89653": {
@@ -1333,42 +1333,6 @@
    "stock": 339478,
    "type": "base"
   },
-  "C9010": {
-   "describe": "-40\u2103~+85\u2103 15pF 40MHz 40\u03a9 Crystal Oscillator \u00b110ppm \u00b120ppm SMD3225-4P Crystals ROHS",
-   "least": 5,
-   "loss": 4,
-   "model": "X322540MPB4SI",
-   "package": "SMD3225-4P",
-   "preferred": false,
-   "prices": [
-    [
-     1,
-     0.1069
-    ],
-    [
-     50,
-     0.0847
-    ],
-    [
-     150,
-     0.0734
-    ],
-    [
-     500,
-     0.0641
-    ],
-    [
-     3000,
-     0.0546
-    ],
-    [
-     6000,
-     0.0523
-    ]
-   ],
-   "stock": 29357,
-   "type": "expand"
-  },
   "C91186": {
    "describe": "1uF 25V X7R \u00b110% 0805 Multilayer Ceramic Capacitors MLCC - SMD/SMT ROHS",
    "least": 5,
@@ -1403,6 +1367,42 @@
     ]
    ],
    "stock": 55387,
+   "type": "expand"
+  },
+  "C98220": {
+   "describe": "-55\u2103~+155\u2103 100mW 10k\u03a9 75V Thick Film Resistor \u00b11% \u00b1100ppm/\u2103 0603 Chip Resistor - Surface Mount ROHS",
+   "least": 20,
+   "loss": 15,
+   "model": "RC0603FR-0710KL",
+   "package": "0603",
+   "preferred": false,
+   "prices": [
+    [
+     1,
+     0.0023
+    ],
+    [
+     1000,
+     0.0017
+    ],
+    [
+     5000,
+     0.0015
+    ],
+    [
+     10000,
+     0.0013
+    ],
+    [
+     50000,
+     0.0011
+    ],
+    [
+     50200,
+     0.0011
+    ]
+   ],
+   "stock": 9607217,
    "type": "expand"
   }
  },

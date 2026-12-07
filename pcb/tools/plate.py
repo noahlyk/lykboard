@@ -87,7 +87,7 @@ def main_board():
     txt = open(MAIN_PCB).read()
     edges = []
     for m in re.finditer(r'\(gr_(line|arc)\s+\(start ([-\d.]+) ([-\d.]+)\)\s+(?:\(mid ([-\d.]+) ([-\d.]+)\)\s+)?'
-                         r'\(end ([-\d.]+) ([-\d.]+)\)(.*?)\(layer "Edge\.Cuts"\)', txt, re.S):
+                         r'\(end ([-\d.]+) ([-\d.]+)\)((?:(?!\(gr_).)*?)\(layer "Edge\.Cuts"\)', txt, re.S):
         kind = m.group(1)
         if "(gr_" in m.group(8):       # matched across into another item: not an Edge.Cuts shape
             continue

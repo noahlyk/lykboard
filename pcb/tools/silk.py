@@ -8,7 +8,9 @@ The limits are the fab's (pcb/fab_spec.json "silkscreen"): text at least 1.0 mm 
 characters are "unidentifiable"), silk at least 0.15 mm from pads.  The house numbers are 1.0 mm / 0.16 mm, 0.2 mm from pads, 0.2 mm from holes and 0.5 mm from the
 board edge.  The board lives under a plate and in a case, so the labels that matter are on the BOTTOM silk (what you see with the case
 open): every reference designator, the key name (R3C8, T1 ...) of every switch next to its sensor, the net names of the test pads, the SWD
-pin names, the USB-C and the board name / revision.
+pin names, the USB-C and the board name / revision.  A name beside a bare pad (test pad, J2 pin, pad pair) must be nearer to
+its own pad than to any other named pad, and a J2 pin name square to its pad; both are laid out and checked here.  So are the
+big pin-1 dots of the ICs (PIN1) and the cathode bar and "K" of D300, for hand soldering: outside every courtyard, nearest to pad 1.
 
 What the layout step does: sizes every bottom label to the house size, then re-places each one on the nearest free spot (never on a pad,
 a hole, a part outline, the board edge or another label) within a few mm of the part it names; adds the key labels; hides what cannot
@@ -32,6 +34,24 @@ M = 1e6
 V = pcbnew.VECTOR2I
 KEY_ID = re.compile(r"^(R\d+C\d+|T\d+)$")
 CELL = 2.0
+# what is printed beside bare pads (generate.py imports these): test pads by net, J2 by pin, one name per pad pair / row
+TP_LABEL = {"VBUS": "VBUS", "+3V3": "3V3", "+3V3A": "3V3A", "GND": "GND", "MUX_S0": "S0", "MUX_S1": "S1",
+            "MUX_S2": "S2", "MUX0_OUT": "M0", "MUX9_OUT": "M9", "SCAN_STROBE": "STB", "USB_DP": "D+", "USB_DM": "D-",
+            "USB_FS_DP": "FS+", "USB_FS_DM": "FS-", "UART_RX": "RX", "UART_TX": "TX",
+            "BRAIN_USB_DP": "B+", "BRAIN_USB_DM": "B-"}
+SWD_LABEL = {"+3V3": "3V3", "SWDIO": "DIO", "SWCLK": "CLK", "NRST": "RST", "GND": "GND"}
+GROUP_LABEL = {"PP1": "BOOT0", "PP2": "RESET", "J400": "BRAIN", "J2": "SWD"}
+PIN_ALIGN = 0.2          # mm a pin name (or its leader's end) may sit off its pad along the row
+FAN_PITCH = 1.75         # mm between J2's pin names
+LEADER_SLOPE = 1.0       # a leader runs at most this far along the row per mm toward it (45 degrees): flatter ones merge into one line
+LEADER_END = 1.55        # mm from J2's pad centres to the end of a leader (outside the header's outline)
+
+
+PIN1 = ["U300", "U301", "U303", "U400", "U401"] + ["U%d" % n for n in range(201, 211)]    # sensors and U402 (no room: the
+                                                                                          # SOT-223 tab) only fit one way
+CATHODE = ["D300"]       # pad 1 = cathode: a bar and "K"
+DOT, DOT_TIGHT = 1.0, 0.9   # mm diameter of a pin-1 dot (never under the body: still visible with the part soldered on)
+BAR = (0.5, 1.6)         # mm cathode bar: along the diode, across it
 
 
 def mm(x):
@@ -121,11 +141,346 @@ class Silk:
                 return True
         return False
 
+    # ---- names of bare pads --------------------------------------------------------------------------------------
+    def pad_names(self):
+        """[(ref, pad number, x, y, pin name or None, group name or None)] for every pad that is named on the silk"""
+        out = []
+        for f in self.b.GetFootprints():
+            ref = f.GetReference()
+            if not (ref in GROUP_LABEL or ref.startswith("TP")):
+                continue
+            for p in f.Pads():
+                pin = None
+                if ref == "J2":
+                    pin = SWD_LABEL[p.GetNetname()]
+                elif ref.startswith("TP"):
+                    pin = TP_LABEL.get(p.GetNetname(), p.GetNetname())
+                out.append((ref, p.GetNumber(), p.GetPosition().x / M, p.GetPosition().y / M, pin, GROUP_LABEL.get(ref)))
+        return out
+
+    @staticmethod
+    def points_at(pads, x, y):
+        """the named pad a label centred at (x, y) reads as belonging to: the nearest one"""
+        return min(pads, key=lambda q: math.hypot(q[2] - x, q[3] - y))
+
+    @staticmethod
+    def row_axis(pads, ref):
+        r = [q for q in pads if q[0] == ref]
+        return 0 if max(q[2] for q in r) - min(q[2] for q in r) >= max(q[3] for q in r) - min(q[3] for q in r) else 1
+
+    def leaders(self):
+        """leader lines on the bottom silk (board drawings; footprint outlines are not meant)"""
+        return [d for d in self.b.GetDrawings() if d.GetClass() == "PCB_SHAPE" and d.GetLayer() == self.BS
+                and d.GetShape() == pcbnew.SHAPE_T_SEGMENT]
+
+    def marks(self):
+        """pin-1 dots (filled circles) and cathode bars (filled rectangles) on the bottom silk"""
+        return [d for d in self.b.GetDrawings() if d.GetClass() == "PCB_SHAPE" and d.GetLayer() == self.BS
+                and d.GetShape() in (pcbnew.SHAPE_T_CIRCLE, pcbnew.SHAPE_T_RECT)]
+
+    def courtyards(self, own=None):
+        """every part's courtyard; for `own` its body (the Fab outline) instead: where a mark of that part would be hidden"""
+        g = Grid()
+        for f in self.b.GetFootprints():
+            if own is not None and f.GetReference() == own:
+                body = [rect(d.GetBoundingBox()) for d in f.GraphicalItems() if d.GetLayer() == pcbnew.B_Fab and d.GetClass() == "PCB_SHAPE"]
+                if body:
+                    g.add((min(r[0] for r in body), min(r[1] for r in body), max(r[2] for r in body), max(r[3] for r in body)))
+                    continue
+            c = f.GetCourtyard(pcbnew.B_CrtYd)
+            if c.OutlineCount():
+                bb = c.BBox()
+                g.add(rect(bb))
+        return g
+
+    def all_pads(self):
+        return [(f.GetReference(), p.GetNumber(), p.GetPosition().x / M, p.GetPosition().y / M)
+                for f in self.b.GetFootprints() for p in f.Pads() if p.GetNumber() and p.IsOnLayer(pcbnew.B_Cu)]
+
+    def mark_spot(self, ref, size, taken, pads):
+        """centre nearest to ref's pad 1, within 5 mm, for a mark of size(x, y): off pads and other silk, nearest to pad 1, and outside
+        every courtyard; where its own courtyard leaves no room (LQFP, QFN corners), at least outside its own body"""
+        one = next(q for q in pads if q[0] == ref and q[1] == "1")
+        near = [q for q in pads if math.hypot(q[2] - one[2], q[3] - one[3]) < 12]
+        cand = sorted((math.hypot(i, j), one[2] + i * 0.1, one[3] + j * 0.1) for i in range(-50, 51) for j in range(-50, 51))
+        free = self.fixed()
+        for court in (self.courtyards(), self.courtyards(own=ref)):
+            for _, x, y in cand:
+                r = (x - size[0] / 2, y - size[1] / 2, x + size[0] / 2, y + size[1] / 2)
+                if court.hit(r) or free.hit(r) or taken.hit(r) or not self.inner.Contains(V(mm(x), mm(y))):
+                    continue
+                mine = math.hypot(x - one[2], y - one[3])
+                if all(q is one or math.hypot(x - q[2], y - q[3]) > mine + 0.04 for q in near):
+                    taken.add(r)
+                    return x, y
+        return None
+
+    def place_marks(self, grid, taken, report):
+        """taken: boxes of the silk already laid out (not pads); each mark goes into it and into grid"""
+        b = self.b
+        pads = self.all_pads()
+        t_ = self.s["t"]
+        for ref in PIN1 + CATHODE:
+            f = b.FindFootprintByReference(ref)
+            if f is None:
+                continue
+            sh = pcbnew.PCB_SHAPE(b)
+            sh.SetLayer(self.BS)
+            sh.SetFilled(True)
+            if ref in CATHODE:
+                other = next(q for q in pads if q[0] == ref and q[1] == "2")
+                one = next(q for q in pads if q[0] == ref and q[1] == "1")
+                size = BAR if abs(other[2] - one[2]) >= abs(other[3] - one[3]) else BAR[::-1]
+            else:
+                size = (DOT, DOT)
+            at = self.mark_spot(ref, size, taken, pads)
+            dia = DOT
+            if at is None and ref not in CATHODE:
+                dia, size = DOT_TIGHT, (DOT_TIGHT, DOT_TIGHT)
+                at = self.mark_spot(ref, size, taken, pads)
+            if at is None:
+                report["hidden"].append("pin-1 mark " + ref)
+                continue
+            x, y = at
+            grid.add((x - size[0] / 2, y - size[1] / 2, x + size[0] / 2, y + size[1] / 2))
+            if ref in CATHODE:
+                sh.SetShape(pcbnew.SHAPE_T_RECT)
+                sh.SetStart(V(mm(x - (size[0] - t_) / 2), mm(y - (size[1] - t_) / 2)))
+                sh.SetEnd(V(mm(x + (size[0] - t_) / 2), mm(y + (size[1] - t_) / 2)))
+            else:
+                sh.SetShape(pcbnew.SHAPE_T_CIRCLE)
+                sh.SetCenter(V(mm(x), mm(y)))
+                sh.SetEnd(V(mm(x + (dia - t_) / 2), mm(y)))
+            sh.SetWidth(mm(t_))
+            b.Add(sh)
+            report["marks"] += 1
+            if ref in CATHODE:
+                k = pcbnew.PCB_TEXT(b)
+                k.SetText("K")
+                k.SetLayer(self.BS)
+                k.SetMirrored(True)
+                self.style(k)
+                court, free = self.courtyards(own=ref), self.fixed()
+                cand = sorted((math.hypot(i, j), x + i * 0.1, y + j * 0.1) for i in range(-60, 61) for j in range(-60, 61))
+                for _, u, v in cand:
+                    k.SetPosition(V(mm(u), mm(v)))
+                    bb = k.GetBoundingBox()
+                    r = rect(bb)
+                    q = self.points_at(pads, u, v)
+                    if not (court.hit(r) or free.hit(r) or taken.hit(r)) and self.inside(bb) and (q[0], q[1]) == (ref, "1"):
+                        grid.add(r)
+                        taken.add(r)
+                        b.Add(k)
+                        break
+                else:
+                    report["hidden"].append("K of " + ref)
+
+    def check_marks(self, texts):
+        b, bad = self.b, []
+        pads = self.all_pads()
+        have = collections.Counter()
+        for d in self.marks():
+            bb = d.GetBoundingBox()
+            r = rect(bb, -0.02)
+            x, y = (r[0] + r[2]) / 2, (r[1] + r[3]) / 2
+            q = self.points_at(pads, x, y)
+            name = "pin-1 mark at (%.2f, %.2f)" % (x, y)
+            have[(q[0], q[1], d.GetShape() == pcbnew.SHAPE_T_RECT)] += 1
+            if not d.IsSolidFill() or min(bb.GetWidth(), bb.GetHeight()) / M < (BAR[0] if d.GetShape() == pcbnew.SHAPE_T_RECT else 0.8) - 0.01:
+                bad.append(name + ": not a filled mark of the minimum size")
+            if self.fixed().hit(r):
+                bad.append(name + ": over a pad, hole or part outline")
+            if self.courtyards(own=q[0]).hit(r):
+                bad.append(name + ": under its part's body or inside another part's courtyard (hidden once the part is on)")
+            for t in texts:
+                tb = t.GetBoundingBox()
+                o = rect(tb, -0.02)
+                if o[0] < r[2] and r[0] < o[2] and o[1] < r[3] and r[1] < o[3]:
+                    bad.append("%s: under the label '%s'" % (name, t.GetText()))
+        for ref in PIN1 + CATHODE:
+            if b.FindFootprintByReference(ref) is not None and have[(ref, "1", ref in CATHODE)] != 1:
+                bad.append("%s: %s whose nearest pad is %s.1" % (ref, "no single cathode bar" if ref in CATHODE else "no single pin-1 dot", ref))
+            if ref in CATHODE and b.FindFootprintByReference(ref) is not None and not any(
+                    t.GetText() == "K" and self.points_at(pads, t.GetPosition().x / M, t.GetPosition().y / M)[:2] == (ref, "1") for t in texts):
+                bad.append("%s: no 'K' beside its cathode" % ref)
+        return bad
+
+    def leaders_and_marks(self):
+        return self.leaders() + self.marks()
+
+    @staticmethod
+    def along(a, c, half):
+        """small boxes covering the segment a - c (mm)"""
+        n = max(1, int(math.hypot(c[0] - a[0], c[1] - a[1]) / 0.1))
+        for i in range(n + 1):
+            x, y = a[0] + (c[0] - a[0]) * i / n, a[1] + (c[1] - a[1]) * i / n
+            yield (x - half, y - half, x + half, y + half)
+
+    def fan_out(self, row, grid):
+        """J2: 1.0 mm names cannot stand side by side at 1.27 mm pitch, so they stand FAN_PITCH apart on one side of the row, each
+        with a leader that ends square to its own pad.  Returns [(pad, (text x, text y, leader from, leader to))] or None."""
+        probe = pcbnew.PCB_TEXT(self.b)
+        probe.SetLayer(self.BS)
+        probe.SetMirrored(True)
+        self.style(probe)
+        probe.SetTextAngleDegrees(90)
+        sizes = []
+        for q in row:
+            probe.SetText(q[4])
+            probe.SetPosition(V(0, 0))
+            bb = probe.GetBoundingBox()
+            sizes.append((bb.GetWidth() / M, bb.GetHeight() / M))
+        mid, half = (row[0][2] + row[-1][2]) / 2, self.s["t"] / 2
+        shifts = sorted((0.1 * i for i in range(-60, 61)), key=abs)
+        for dist in (0.1 * i for i in range(28, 80)):
+            for shift in shifts:
+                for side in (-1, 1):
+                    out, boxes, lines = [], [], []
+                    for i, (q, (w, h)) in enumerate(zip(row, sizes)):
+                        x, y = mid + shift + (i - (len(row) - 1) / 2) * FAN_PITCH, q[3] + side * dist
+                        r = (x - w / 2 - self.s["gap"], y - h / 2 - self.s["gap"], x + w / 2 + self.s["gap"], y + h / 2 + self.s["gap"])
+                        a, c = (x, y - side * (h / 2 + 0.05)), (q[2], q[3] + side * LEADER_END)
+                        segs = list(self.along(a, c, half))
+                        if abs(a[0] - c[0]) > (a[1] - c[1]) * side * LEADER_SLOPE or grid.hit(r) or any(grid.hit(k) for k in segs) or not all(
+                                self.inner.Contains(V(mm(u), mm(v))) for u, v in ((r[0], r[1]), (r[2], r[3]), (r[0], r[3]), (r[2], r[1]))):
+                            break
+                        boxes.append(r)
+                        lines += segs
+                        out.append((q, (x, y, a, c)))
+                    else:
+                        for r in boxes + lines:
+                            grid.add(r)
+                        return out
+        return None
+
+    def anchor(self, text):
+        """where a label points: the far end of the leader that starts at it, else its own centre"""
+        bb = text.GetBoundingBox()
+        r = rect(bb, 0.1)
+        for d in self.leaders():
+            ends = [(p.x / M, p.y / M) for p in (d.GetStart(), d.GetEnd())]
+            for i in (0, 1):
+                if r[0] <= ends[i][0] <= r[2] and r[1] <= ends[i][1] <= r[3]:
+                    return ends[1 - i]
+        return text.GetPosition().x / M, text.GetPosition().y / M
+
+    def place_pad_names(self, grid, report):
+        """re-make every pad name so that its nearest named pad is its own; J2's pin names sit square to their pad,
+        alternating sides of the row (1.0 mm text does not fit side by side at 1.27 mm pitch)"""
+        b = self.b
+        pads = self.pad_names()
+        vocab = {q[4] for q in pads} | {q[5] for q in pads}
+        drop = []                                # removed last: pcbnew's python objects go bad after a Remove
+        old, spare = collections.defaultdict(list), collections.defaultdict(list)
+        for d in list(b.GetDrawings()):          # the old text objects are reused (same ids), the left-overs removed at the end
+            if d.GetClass() == "PCB_TEXT" and d.GetLayer() == self.BS and d.GetText() in vocab:
+                old[d.GetText()].append((d.GetPosition().x / M, d.GetPosition().y / M, d.GetTextAngleDegrees() % 180))
+                spare[d.GetText()].append(d)
+
+        def new(text):
+            if spare[text]:
+                t, fresh = spare[text].pop(), False
+            else:
+                t, fresh = pcbnew.PCB_TEXT(b), True
+                t.SetText(text)
+                t.SetLayer(self.BS)
+                t.SetMirrored(True)
+            self.style(t)
+            if fresh:
+                b.Add(t)
+            return t
+
+        def put(t, x, y, ang):
+            t.SetTextAngleDegrees(ang)
+            t.SetPosition(V(mm(x), mm(y)))
+            bb = t.GetBoundingBox()
+            r = rect(bb, self.s["gap"])
+            if grid.hit(r) or not self.inside(bb):
+                return False
+            grid.add(r)
+            report["labels"] += 1
+            return True
+
+        # J2 pin names first: they have the least freedom
+        drop += self.leaders_and_marks() + [d for d in b.GetDrawings() if d.GetClass() == "PCB_TEXT" and d.GetLayer() == self.BS and d.GetText() == "K"]
+        fan = self.fan_out(sorted((q for q in pads if q[0] == "J2"), key=lambda q: q[2]), grid)
+        if fan is None:
+            report["hidden"] += ["label J2 " + q[4] for q in pads if q[0] == "J2"]
+        else:
+            for q, (x, y, a, c) in fan:
+                t = new(q[4])
+                t.SetTextAngleDegrees(90)
+                t.SetPosition(V(mm(x), mm(y)))
+                report["labels"] += 1
+                line = pcbnew.PCB_SHAPE(b)
+                line.SetShape(pcbnew.SHAPE_T_SEGMENT)
+                line.SetLayer(self.BS)
+                line.SetStart(V(mm(a[0]), mm(a[1])))
+                line.SetEnd(V(mm(c[0]), mm(c[1])))
+                line.SetWidth(mm(self.s["t"]))
+                b.Add(line)
+        taken = Grid()
+        for d in self.b.GetDrawings():          # the J2 names and leaders just laid out
+            if d.GetClass() == "PCB_TEXT" and d.GetLayer() == self.BS and fan and d.GetText() in [q[4] for q, _ in fan] and any(
+                    abs(d.GetPosition().x / M - at[0]) < 0.01 for _, at in fan):
+                bb = d.GetBoundingBox()
+                taken.add(rect(bb, self.s["gap"]))
+        for _, at in fan or []:
+            for r in self.along(at[2], at[3], self.s["t"] / 2):
+                taken.add(r)
+        self.place_marks(grid, taken, report)
+        # then one name per test pad and per pad pair / row: keep a good old spot, else the nearest free one
+        wanted = [(q[0], q[4], [q]) for q in pads if q[0].startswith("TP")]
+        wanted += [(ref, name, [q for q in pads if q[0] == ref]) for ref, name in GROUP_LABEL.items() if any(q[0] == ref for q in pads)]
+        for ref, name, own in sorted(wanted):
+            t = new(name)
+            keep = [(x, y, a) for x, y, a in old[name] if self.points_at(pads, x, y)[0] == ref]
+            if any(put(t, x, y, a) for x, y, a in keep):
+                continue
+            cand = []
+            for q in own:
+                for i in range(-16, 17):
+                    for j in range(-16, 17):
+                        x, y = q[2] + 0.25 * i, q[3] + 0.25 * j
+                        if self.points_at(pads, x, y)[0] == ref:
+                            cand.append((math.hypot(x - q[2], y - q[3]), x, y))
+            cand.sort()
+            if not any(put(t, x, y, a) for _, x, y in cand for a in (0, 90)):
+                report["hidden"].append("label %s %s" % (ref, name))
+                drop.append(t)
+        return vocab, drop + [d for ds in spare.values() for d in ds]
+
+    def check_pad_names(self, texts):
+        pads = self.pad_names()
+        vocab = {q[4] for q in pads} | {q[5] for q in pads}
+        bad, have = [], set()
+        for d in texts:
+            name = d.GetText()
+            if name not in vocab:
+                continue
+            x, y = self.anchor(d)
+            q = self.points_at(pads, x, y)
+            if name == q[5]:
+                have.add((q[0], None))
+            elif name == q[4]:
+                if q[0] == "J2" and abs((x, y)[self.row_axis(pads, "J2")] - (q[2], q[3])[self.row_axis(pads, "J2")]) > PIN_ALIGN:
+                    bad.append("'%s': not square to J2 pad %s (more than %.1f mm off along the row)" % (name, q[1], PIN_ALIGN))
+                have.add((q[0], q[1]))
+            else:
+                bad.append("'%s': nearest named pad is %s.%s, which is not what it names" % (name, q[0], q[1]))
+        for q in pads:
+            if q[4] and (q[0], q[1]) not in have:
+                bad.append("pad %s.%s has no '%s' label nearest to it" % (q[0], q[1], q[4]))
+        for ref in GROUP_LABEL:
+            if any(q[0] == ref for q in pads) and (ref, None) not in have:
+                bad.append("%s has no '%s' label nearest to it" % (ref, GROUP_LABEL[ref]))
+        return bad
+
     # ---- the layout ----------------------------------------------------------------------------------------------
     def layout(self):
         b, s = self.b, self.s
         grid = self.fixed()
-        report = {"hidden": [], "keys": 0, "moved": 0, "labels": 0}
+        report = {"hidden": [], "keys": 0, "moved": 0, "labels": 0, "marks": 0}
         # top silk is under the plate and the switches: nothing is printed there
         for f in b.GetFootprints():
             if f.Reference().GetLayer() == self.FS:
@@ -135,17 +490,13 @@ class Silk:
         old = [d for d in b.GetDrawings() if d.GetClass() == "PCB_TEXT" and d.GetLayer() == self.BS and KEY_ID.match(d.GetText())]
         for d in old:
             b.Remove(d)
-        # board labels (test pad names, SWD pins, board name): keep where they are if the spot is free, else move close by
-        labels = [d for d in b.GetDrawings() if d.GetClass() == "PCB_TEXT" and d.GetLayer() == self.BS]
+        vocab, drop = self.place_pad_names(grid, report)
+        # the other board labels (board name): keep where they are if the spot is free, else move close by
+        labels = [d for d in b.GetDrawings() if d.GetClass() == "PCB_TEXT" and d.GetLayer() == self.BS and d.GetText() not in vocab and d.GetText() != "K"]
         for d in sorted(labels, key=lambda d: -len(d.GetText())):
             self.style(d, s["h"] if len(d.GetText()) < 12 else 1.2)
             p = d.GetPosition()
-            tps = [f.GetPosition() for f in b.GetFootprints() if str(f.GetFPID().GetLibItemName()) == "TestPoint_Pad_D1.0mm"
-                   and math.hypot(f.GetPosition().x - p.x, f.GetPosition().y - p.y) / M < 2.5]
-            if tps:                                  # a test pad's name stays by its pad
-                p = min(tps, key=lambda q: math.hypot(q.x - p.x, q.y - p.y))
             if not self.place(d, p.x / M, p.y / M, 3.5, grid, angles=(d.GetTextAngleDegrees() % 180, 90 if d.GetTextAngleDegrees() % 180 == 0 else 0)):
-                d.SetText(d.GetText())
                 report["hidden"].append("label " + d.GetText())
                 b.Remove(d)
             else:
@@ -186,6 +537,8 @@ class Silk:
                 report["keys"] += 1
             else:
                 report["hidden"].append("key " + key)
+        for d in drop:
+            b.Remove(d)
         return report
 
     # ---- the checks ----------------------------------------------------------------------------------------------
@@ -201,7 +554,6 @@ class Silk:
             if r.IsVisible() and r.GetLayer() == self.FS:
                 bad.append("%s: top silk (hidden under the plate)" % f.GetReference())
         keys = collections.Counter()
-        tp_nets = set()
         for d in b.GetDrawings():
             if d.GetClass() == "PCB_TEXT" and d.GetLayer() == self.BS:
                 texts.append(("'%s'" % d.GetText(), d))
@@ -226,12 +578,12 @@ class Silk:
         for k in sorted(wanted):
             if keys[k] != 1:
                 bad.append("key %s has %d labels (want 1)" % (k, keys[k]))
-        for f in b.GetFootprints():
-            if str(f.GetFPID().GetLibItemName()) == "TestPoint_Pad_D1.0mm":
-                pos = f.GetPosition()
-                if not any(d.GetClass() == "PCB_TEXT" and d.GetLayer() == self.BS and math.hypot(d.GetPosition().x - pos.x, d.GetPosition().y - pos.y) / M < 4.0
-                           for d in b.GetDrawings()):
-                    bad.append("test pad %s has no label within 4 mm" % f.GetReference())
+        for d in self.leaders():
+            a, c = ((p.x / M, p.y / M) for p in (d.GetStart(), d.GetEnd()))
+            if any(grid.hit(k) for k in self.along(a, c, d.GetWidth() / M / 2 - 0.02)):
+                bad.append("leader line at (%.2f, %.2f): over a pad, hole or part outline" % a)
+        bad += self.check_marks([t for _, t in texts])
+        bad += self.check_pad_names([d for d in b.GetDrawings() if d.GetClass() == "PCB_TEXT" and d.GetLayer() == self.BS])
         return bad, len(texts), len(wanted)
 
 

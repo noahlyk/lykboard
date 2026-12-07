@@ -387,3 +387,18 @@ check_usb, ERC, plate, renders not run. Applied at 19.29 mm in phase 4e.
 - A `route_delta.sh` rerun passes the checks but is not copper-identical to the committed board (its early drill-on-pad
   nudge is gone; 897 vias). Placing `brain_decap.py`'s vias at the dam from the start was tried and dropped: the rerun
   then starved a thermal on J2 pad 5. `route_all.sh` has the step but was not rerun.
+
+## 10. Pre-order datasheet audit fixes (2026-12-07)
+
+Delta on the committed board (`tools/audit_fix.py c314 u401 u401-pads u400-silk`, `tools/silk.py`); no re-route.
+
+- J2's pin names had drifted (`RST` over the GND pad): `silk.py` moved each label on its own. It now owns all pad names and
+  checks that each points at its pad; J2's names stand fanned out with leaders (1 mm text does not fit at 1.27 mm).
+- C314 13 mm of track + 2 vias -> 5 mm, no via. Closer would need R330, C313 and C311 re-laid: pin 54's +3V3 runs where
+  the cap's pad would go. It sits between that stub and USB_DM, hence 0.18 / 0.16 mm tracks there.
+- U401 pads 0.5 mm past the body (`tools/footprints.py`); C410 and the QSPI_IO0 via moved out of their way, the QSPI_IO1
+  via from under the package to beside pad 2.
+- Pin-1 dots and D300's cathode mark added for hand soldering; U402 has no room (its SOT-223 tab only fits one way).
+- Board silk lines broke the text parsers of the outline (`check_outline.py`, `plate.py`, `render_outline.py`): fixed.
+- `route_delta.sh` now applies the C314 move to the rev A board first; the whole pipeline was not rerun.
+

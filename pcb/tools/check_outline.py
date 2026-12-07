@@ -32,7 +32,7 @@ GAP = (L["pitch"] - L["keycap"]) / 2
 txt = open(a.pcb).read()
 edges = []
 for m in re.finditer(r'\(gr_(line|arc)\s+\(start ([-\d.]+) ([-\d.]+)\)\s+(?:\(mid ([-\d.]+) ([-\d.]+)\)\s+)?'
-                     r'\(end ([-\d.]+) ([-\d.]+)\)(.*?)\(layer "Edge\.Cuts"\)', txt, re.S):
+                     r'\(end ([-\d.]+) ([-\d.]+)\)((?:(?!\(gr_).)*?)\(layer "Edge\.Cuts"\)', txt, re.S):
     if "(gr_" in m.group(8):
         continue
     f = lambda i: float(m.group(i))

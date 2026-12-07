@@ -29,7 +29,7 @@ AREA_CM2 = 25.48 * 13.29
 MOUSER = {"C5270022": 16.68}                    # docs/shopping-list.md
 # same-function Basic swaps (value, dielectric and voltage as good or better; check the datasheet before ordering)
 SWAPS = {"C107147": "C1729", "C91186": "C28323", "C1705": "C19666", "C1642": "C38523"}
-UNSOURCEABLE = {"C5270022": "0 in stock", "C516567": "3 in stock, min 5"}
+UNSOURCEABLE = {"C5270022": "0 in stock"}
 
 
 def price(pn, qty):
@@ -151,7 +151,7 @@ def main():
     print("| LCSC | Part | Fee | Swap to Basic | Saves |")
     print("|---|---|---|---|---|")
     for pn in ext:
-        print("| %s | %s | $%.2f | %s | %s |" % (pn, info[pn]["value"], ECON["ext"], SWAPS.get(pn, "C9006 (Basic, CL 12 pF, ESR 50 ohm: not a drop-in, redo the crystal analysis)" if pn == "C516567" else "none found"),
+        print("| %s | %s | $%.2f | %s | %s |" % (pn, info[pn]["value"], ECON["ext"], SWAPS.get(pn, "C9006 (Basic, CL 12 pF, ESR 50 ohm: not a drop-in, redo the crystal analysis)" if pn == "C403946" else "none found"),
                                                   "$%.2f" % ECON["ext"] if pn in SWAPS else "-"))
 
 

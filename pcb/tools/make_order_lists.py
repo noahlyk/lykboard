@@ -4,7 +4,7 @@
     python3 pcb/tools/make_order_lists.py
 
   lcsc.csv         "LCSC Part Number,Quantity,Comment": upload to LCSC's BOM tool; everything from the board BOM that LCSC stocks
-  mouser.csv       "Manufacturer Part Number,Quantity,Customer Part Number,...": the parts LCSC cannot supply (MCU, muxes, USB-C); header on row 1
+  mouser.csv       "Manufacturer Part Number,Quantity,Customer Part Number,...": the parts LCSC cannot supply in ones (MCU, USB-C, flash); header on row 1
   maxgaming.csv    switches (loose) and the cheap placeholder keycap set
   spkeyboards.csv  keycaps
   st.csv           the STM32F723E-DISCO test board
@@ -21,10 +21,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BOM = os.path.join(ROOT, "pcb", "kicad", "bom.csv")
 OUT = os.path.join(ROOT, "docs", "order")
-# LCSC numbers that were out of stock / empty when last checked (docs/shopping-list.md); these go to the other-vendors list
+# LCSC minimum order quantities above what spares() asks for (checked on LCSC 2026-12-07)
+MIN_ORDER = {"C403946": 10, "C85837": 10, "C98220": 100}
+# LCSC numbers that were out of stock / empty (or sold only in tens) when last checked (docs/shopping-list.md); these go to the other-vendors list
 NOT_AT_LCSC = {
     "C5270022": ("STM32F723VET6", "Mouser 511-STM32F723VET6", 1),
     "C3025063": ("USB4105-GF-A-060", "Mouser 640-USB4105-GF-A-060 (from the shopping list; 0 stock at LCSC on 2026-11-28)", 2),
+    "C7389628": ("W25Q512JVEIQ", "Mouser (LCSC minimum order is 10, 2026-12-07)", 1),
 }
 
 
@@ -54,7 +57,7 @@ for r in rows:
         name, where, buy = NOT_AT_LCSC[pn]
         other.append([name, qty, max(buy, n), where, r["refs"]])
     elif pn:
-        lcsc.append([pn, n, comment[:120]])
+        lcsc.append([pn, max(n, MIN_ORDER.get(pn, 0)), comment[:120]])
     else:
         other.append([r["value"], qty, n, "no supplier number in bom.csv: choose a part", r["refs"]])
 def write(name, header, rows_):
@@ -73,7 +76,8 @@ HDR = ["Part Number", "Quantity", "Description", "Link"]
 MPN_HDR = ["Manufacturer Part Number", "Quantity", "Customer Part Number", "Description", "Link"]
 MPN_ROWS = [
     ["STM32F723VET6", 1, "U300 MCU", "STM32F723VET6 MCU, LQFP-100", "%s"],
-    ["USB4105-GF-A-060", 1, "J1 USB-C", "GCT USB-C receptacle; 0 stock at LCSC on 2026-11-28", "%s"],
+    ["USB4105-GF-A-060", 2, "J1 USB-C", "GCT USB-C receptacle (1 spare); 0 stock at LCSC on 2026-11-28", "%s"],
+    ["W25Q512JVEIQ", 1, "U401 flash (brain only)", "64 MB QSPI flash; LCSC sells it in tens only (2026-12-07)", "%s"],
 ]
 write("mouser.csv", MPN_HDR[:3], [r[:3] for r in MPN_ROWS])       # the mux is NOT here: Mouser shows no stock and a 26-week lead time (2026-11-29)             # 3 columns only: nothing extra to map in the importer
 write("maxgaming.csv", HDR, [
