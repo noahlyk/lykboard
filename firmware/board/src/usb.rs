@@ -13,11 +13,16 @@
 //! "LDO_DISABLE", which ST's driver sets to *enable* the LDO); RCC_APB2ENR.OTGPHYCEN bit 31; RCC_AHB1ENR.OTGHSULPIEN
 //! bit 30; OTG GCCFG.PHYHSEN bit 23.
 //!
+//! At full speed the driver also makes the oversize depth-stream endpoint valid (`steno_common::usbfs`).
+//!
 //! None of this has run on hardware. It is milestone 1 in firmware/README.md (prove HS on an STM32F723E-DISCO).
 
 use embassy_stm32::interrupt::typelevel::{Binding, Handler, Interrupt, OTG_HS};
 use embassy_stm32::{Peri, pac, peripherals};
-use embassy_usb_driver::{EndpointAddress, EndpointAllocError, EndpointType, Event, Unsupported};
+use embassy_usb_driver::{
+    Endpoint as _, EndpointAddress, EndpointAllocError, EndpointError, EndpointInfo, EndpointType,
+    Event, Unsupported,
+};
 use embassy_usb_synopsys_otg::otg_v1::Otg;
 use embassy_usb_synopsys_otg::otg_v1::vals::Dspd;
 use embassy_usb_synopsys_otg::{
@@ -26,6 +31,7 @@ use embassy_usb_synopsys_otg::{
 };
 use steno_common::clocks::{SYSCLK_HZ, usb_phyc_pllsel};
 use steno_common::keytable::HSE_HZ;
+use steno_common::usbfs::{FS_MAX_PACKET, FsClamp};
 
 /// Endpoints of the F7 OTG_HS core (embassy-stm32 uses 9 for this core on stm32f7).
 const EP_COUNT: usize = 9;
@@ -102,9 +108,16 @@ fn phyc_init() {
     crate::delay_us(2_000, SYSCLK_HZ); // ST: "2ms Delay required to get internal phy clock stable"
 }
 
+/// The bus enumerated at full speed (a full-speed hub or port), see `steno_common::usbfs`.
+fn full_speed() -> bool {
+    regs().dsts().read().enumspd() != Dspd::HIGH_SPEED
+}
+
 /// USB driver for OTG_HS with the internal HS PHY.
 pub struct Driver<'d> {
     inner: OtgDriver<'d, EP_COUNT>,
+    /// Bit n: IN endpoint n is larger than a full-speed packet.
+    big_in: u16,
 }
 
 impl<'d> Driver<'d> {
@@ -128,14 +141,15 @@ impl<'d> Driver<'d> {
         config.vbus_detection = false;
         Self {
             inner: OtgDriver::new(ep_out_buffer, instance, config),
+            big_in: 0,
         }
     }
 }
 
 impl<'d> embassy_usb_driver::Driver<'d> for Driver<'d> {
     type EndpointOut = Endpoint<'d, Out>;
-    type EndpointIn = Endpoint<'d, In>;
-    type ControlPipe = ControlPipe<'d>;
+    type EndpointIn = EndpointIn<'d>;
+    type ControlPipe = Control<'d>;
     type Bus = Bus<'d>;
 
     fn alloc_endpoint_in(
@@ -145,8 +159,13 @@ impl<'d> embassy_usb_driver::Driver<'d> for Driver<'d> {
         max_packet_size: u16,
         interval_ms: u8,
     ) -> Result<Self::EndpointIn, EndpointAllocError> {
-        self.inner
-            .alloc_endpoint_in(ep_type, ep_addr, max_packet_size, interval_ms)
+        let inner = self
+            .inner
+            .alloc_endpoint_in(ep_type, ep_addr, max_packet_size, interval_ms)?;
+        if max_packet_size > FS_MAX_PACKET {
+            self.big_in |= 1 << inner.info().addr.index();
+        }
+        Ok(EndpointIn { inner })
     }
 
     fn alloc_endpoint_out(
@@ -167,8 +186,98 @@ impl<'d> embassy_usb_driver::Driver<'d> for Driver<'d> {
                 inner: bus,
                 inited: false,
             },
-            cp,
+            Control {
+                inner: cp,
+                clamp: FsClamp::new(self.big_in),
+                big_in: self.big_in,
+                configuration: false,
+            },
         )
+    }
+}
+
+/// IN endpoint: at full speed a report longer than a packet goes out in several.
+pub struct EndpointIn<'d> {
+    inner: Endpoint<'d, In>,
+}
+
+impl embassy_usb_driver::Endpoint for EndpointIn<'_> {
+    fn info(&self) -> &EndpointInfo {
+        self.inner.info()
+    }
+
+    async fn wait_enabled(&mut self) {
+        self.inner.wait_enabled().await;
+    }
+}
+
+impl embassy_usb_driver::EndpointIn for EndpointIn<'_> {
+    async fn write(&mut self, buf: &[u8]) -> Result<(), EndpointError> {
+        let max = usize::from(FS_MAX_PACKET);
+        if buf.len() <= max || !full_speed() {
+            return self.inner.write(buf).await;
+        }
+        for piece in buf.chunks(max) {
+            self.inner.write(piece).await?;
+        }
+        Ok(())
+    }
+}
+
+/// The control pipe, rewriting the configuration descriptor at full speed.
+pub struct Control<'d> {
+    inner: ControlPipe<'d>,
+    clamp: FsClamp,
+    big_in: u16,
+    /// The request being answered is GET_DESCRIPTOR(configuration).
+    configuration: bool,
+}
+
+impl embassy_usb_driver::ControlPipe for Control<'_> {
+    fn max_packet_size(&self) -> usize {
+        self.inner.max_packet_size()
+    }
+
+    async fn setup(&mut self) -> [u8; 8] {
+        let s = self.inner.setup().await;
+        // bmRequestType device-to-host standard device, GET_DESCRIPTOR, descriptor type 2
+        self.configuration = s[0] == 0x80 && s[1] == 6 && s[3] == 2;
+        s
+    }
+
+    async fn data_out(
+        &mut self,
+        buf: &mut [u8],
+        first: bool,
+        last: bool,
+    ) -> Result<usize, EndpointError> {
+        self.inner.data_out(buf, first, last).await
+    }
+
+    async fn data_in(&mut self, data: &[u8], first: bool, last: bool) -> Result<(), EndpointError> {
+        if first {
+            self.clamp = FsClamp::new(self.big_in);
+        }
+        if !self.configuration || !full_speed() {
+            return self.inner.data_in(data, first, last).await;
+        }
+        let mut piece = [0u8; FS_MAX_PACKET as usize];
+        let n = data.len().min(piece.len());
+        piece[..n].copy_from_slice(&data[..n]);
+        self.clamp.feed(&mut piece[..n]);
+        self.inner.data_in(&piece[..n], first, last).await
+    }
+
+    async fn accept(&mut self) {
+        self.inner.accept().await;
+    }
+
+    async fn reject(&mut self) {
+        self.inner.reject().await;
+    }
+
+    async fn accept_set_address(&mut self, addr: u8) {
+        self.inner.accept_set_address(addr).await;
     }
 }
 

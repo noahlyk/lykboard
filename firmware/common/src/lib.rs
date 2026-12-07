@@ -63,6 +63,7 @@ pub mod store;
 pub mod stream;
 pub mod switch;
 pub mod timing;
+pub mod usbfs;
 
 /// USB identity. 0x1209 is pid.codes; 0x0001-0x0002 are pid.codes test PIDs (fine on one's own desk, not for
 /// distribution). Get a real PID from pid.codes before sharing the firmware.
