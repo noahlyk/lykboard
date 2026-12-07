@@ -1,6 +1,6 @@
 # lykboard: reproduce and check the whole design.  See docs/SETUP.md for the tools.
 PCB := pcb/kicad
-.PHONY: help layout pcb check fab plate print outline clean cad fabpack test test-all models3d showcase brain-build brain-clippy brain-image
+.PHONY: help layout pcb check fab jlcasm plate print outline clean cad fabpack test test-all models3d showcase brain-build brain-clippy brain-image
 
 help:
 	@echo "make layout   regenerate pcb/layout.json from layout/layout.html (node)"
@@ -10,6 +10,7 @@ help:
 	@echo "make fab      write Gerbers and drill files to pcb/fab/ (not committed)"
 	@echo "make print    1:1 layout print PDF (layout/print/)"
 	@echo "make outline  outline drawing pcb/kicad/renders/outline.png"
+	@echo "make jlcasm   JLCPCB assembly BOM + CPL into cad/fab/jlc/ (no CAD needed; JLC_ARGS=\"--exclude U300 Y1\" for hybrid orders; docs/shopping-list.md section 6)"
 	@echo "make fabpack  write the ready-to-send folder cad/fab/ (needs make cad first; docs/manufacturing.md)"
 	@echo "make test     fast tests (unit, consistency, CAD report, negative checks), about 30 s; see tests/README.md"
 	@echo "make test-all everything: fast tests plus check_all.sh, make cad and firmware cargo test (STENO_SLOW=1, many minutes)"
@@ -69,6 +70,11 @@ showcase: models3d
 # Ready-to-send manufacturing folder cad/fab/ (plate DXF/SVG, case STEP/STL, PCB Gerbers, MANIFEST).  Needs `make cad` outputs.  Never uploads anything; see docs/manufacturing.md.
 fabpack:
 	nice -n 10 $(CAD_PY) cad/src/export_fab.py
+
+# JLCPCB assembly upload files (BOM + CPL, bottom side) from the board and pcb/kicad/bom.csv; make fabpack also writes them.  Uploads nothing.
+JLC_ARGS ?=
+jlcasm:
+	nice -n 10 python3 -I pcb/tools/make_jlc_assembly.py $(JLC_ARGS)
 
 # ---- ESP32-S3 brain (firmware/brain, its own workspace; Xtensa toolchain from `espup install`) ----
 ESP_ENV ?= $(HOME)/export-esp.sh
