@@ -23,8 +23,18 @@
 //! is visited per scan, round robin (each key every 76 scans = 9.5 ms), so tracking costs the hot path a constant
 //! handful of instructions, not a pass over the keys. At power-up the offset starts from the rest reading taken
 //! during boot when that is within the limit. Every constant here is a starting point to tune on the bench.
+//!
+//! # A key held at plug-in, without a calibration
+//!
+//! Uncalibrated keys take their rest level from the power-up reading and count travel in either direction, so a key
+//! held at plug-in would read fully pressed from the moment it is let go. The sensors are all alike: a key whose
+//! power-up reading is more than `SETTLE_BAND` from the median of all of them is not trusted. It sends nothing until
+//! its reading has come back near the median and stayed there (it was let go), which then is its rest level. A key
+//! that only rests a little off the others (within `bootkey::FALLBACK_DELTA`) is also settled by its first full
+//! press, which goes further from the median than where it rested.
 
-use crate::calib::{Calibration, FALLBACK_SPAN, KeyCalibration};
+use crate::bootkey::FALLBACK_DELTA;
+use crate::calib::{Calibration, FALLBACK_SPAN, KeyCalibration, MIN_SPAN};
 use crate::keytable::NUM_KEYS;
 use crate::settings::{
     DRIFT_FAST_SHIFT, DRIFT_SLOW_SHIFT, DRIFT_TRACKING, FILTER_SHIFT, TRAVEL_FULL,
@@ -39,6 +49,11 @@ const WINDOW_DIV: u16 = 32;
 const MIN_WINDOW: u16 = 3;
 /// The correction is limited to the span divided by this (12.5 % of travel).
 const LIMIT_DIV: u16 = 8;
+/// Uncalibrated: a power-up reading this far from the median is not taken as rest. Below the default actuation
+/// point in fallback travel (40 % of `FALLBACK_SPAN`), so a trusted rest can never read as a press.
+const SETTLE_BAND: u16 = 150;
+/// Visits (9.5 ms each) a reading must hold still to count as a release.
+const SETTLE_VISITS: u8 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Dir {
@@ -64,6 +79,15 @@ struct KeyFront {
     offset: i32,
     window: u16,
     limit: u16,
+    /// `Some` while the rest level is not trusted: the key sends nothing.
+    unsettled: Option<Unsettled>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Unsettled {
+    median: u16,
+    last: u16,
+    still: u8,
 }
 
 impl KeyFront {
@@ -99,6 +123,46 @@ impl KeyFront {
                 window
             },
             limit: span / LIMIT_DIV,
+            unsettled: None,
+        }
+    }
+
+    /// Holds the key silent if its (uncalibrated) rest is far from the median of all of them.
+    const fn distrust(&mut self, median: u16) {
+        if self.rest0.abs_diff(median) > SETTLE_BAND {
+            self.recip = 0;
+            self.unsettled = Some(Unsettled {
+                median,
+                last: self.rest0,
+                still: 0,
+            });
+        }
+    }
+
+    /// One visit of an unsettled key: has it been let go?
+    const fn settle(&mut self) {
+        let now = self.filtered();
+        let Some(u) = self.unsettled.as_mut() else {
+            return;
+        };
+        u.still = if now.abs_diff(u.last) <= self.window {
+            u.still.saturating_add(1)
+        } else {
+            0
+        };
+        u.last = now;
+        let (off, boot_off) = (now.abs_diff(u.median), self.rest0.abs_diff(u.median));
+        let released = off <= SETTLE_BAND && u.still >= SETTLE_VISITS;
+        // pressed from where it rested at power-up, so that was rest after all
+        let pressed = boot_off <= FALLBACK_DELTA && off >= boot_off + MIN_SPAN;
+        if released || pressed {
+            if released {
+                self.rest0 = now;
+                self.rest = now;
+                self.offset = 0;
+            }
+            self.recip = ((TRAVEL_FULL as u64) << 32).div_ceil(FALLBACK_SPAN as u64);
+            self.unsettled = None;
         }
     }
 
@@ -176,11 +240,35 @@ impl Frontend {
                 k.seed(r[i]);
             }
         }
-        Self {
+        let mut s = Self {
             keys,
             primed: false,
             cursor: 0,
             tracking: DRIFT_TRACKING,
+        };
+        s.distrust_outliers(cal);
+        s
+    }
+
+    /// Uncalibrated keys whose rest level cannot be right (see the module comment).
+    fn distrust_outliers(&mut self, cal: &Calibration) {
+        let mut rests = [0u16; NUM_KEYS];
+        let mut n = 0;
+        for k in &cal.keys {
+            if let KeyCalibration::Fallback { rest } = k {
+                rests[n] = *rest;
+                n += 1;
+            }
+        }
+        if n == 0 {
+            return;
+        }
+        rests[..n].sort_unstable();
+        let median = rests[n / 2];
+        for (k, c) in self.keys.iter_mut().zip(&cal.keys) {
+            if matches!(c, KeyCalibration::Fallback { .. }) {
+                k.distrust(median);
+            }
         }
     }
 
@@ -192,6 +280,7 @@ impl Frontend {
             *k = KeyFront::new(cal.keys[i]);
             k.acc = acc;
         }
+        self.distrust_outliers(cal);
     }
 
     /// Rest tracking on or off (off while the calibration procedure runs: it measures the rest itself).
@@ -213,11 +302,14 @@ impl Frontend {
             k.acc += (((r as i32) << FRAC) - k.acc) >> FILTER_SHIFT;
             *d = k.depth(k.filtered());
         }
-        if self.tracking {
-            let c = self.cursor as usize;
+        // One key a scan, round robin
+        let c = self.cursor as usize;
+        if self.keys[c].unsettled.is_some() {
+            self.keys[c].settle();
+        } else if self.tracking {
             self.keys[c].track();
-            self.cursor = if c + 1 == NUM_KEYS { 0 } else { c as u8 + 1 };
         }
+        self.cursor = if c + 1 == NUM_KEYS { 0 } else { c as u8 + 1 };
     }
 
     /// Filtered reading of a key (what the depth was computed from).
@@ -443,5 +535,79 @@ mod tests {
         fe.set_calibration(&cal_with(|_| calibrated(2030, 3630)));
         assert_eq!(fe.drift(0), 0);
         assert_eq!(fe.filtered(0), 2030);
+    }
+
+    /// Uncalibrated board with key 3 (and 20) held at plug-in: they read 1700 LSB from where the others rest.
+    fn held_at_boot() -> Frontend {
+        let mut boot = [2100u16; NUM_KEYS];
+        for (i, b) in boot.iter_mut().enumerate() {
+            *b += (i % 7) as u16 * 20; // sensor to sensor spread
+        }
+        boot[3] = 400;
+        boot[20] = 400;
+        Frontend::new(
+            &Calibration::fallback(&boot, PageError::Erased),
+            Some(&boot),
+        )
+    }
+
+    fn rest_level(i: usize) -> u16 {
+        2100 + (i % 7) as u16 * 20
+    }
+
+    #[test]
+    fn a_key_held_at_plug_in_never_reads_pressed_after_it_is_let_go() {
+        let mut fe = held_at_boot();
+        let held = |i| {
+            if i == 3 || i == 20 {
+                400
+            } else {
+                rest_level(i)
+            }
+        };
+        assert_eq!(run(&mut fe, SECOND, held), [0; NUM_KEYS], "held: silent");
+        assert_eq!(run(&mut fe, 8, rest_level)[3], 0, "just let go: silent");
+        assert_eq!(run(&mut fe, SECOND, rest_level), [0; NUM_KEYS]);
+        // and from then on it is a key like any other
+        let d = run(&mut fe, 800, |i| if i == 3 { 400 } else { rest_level(i) });
+        assert_eq!((d[3], d[20]), (TRAVEL_FULL, 0));
+        assert_eq!(run(&mut fe, 800, rest_level), [0; NUM_KEYS]);
+    }
+
+    #[test]
+    fn a_held_key_that_is_only_wiggled_stays_silent() {
+        let mut fe = held_at_boot();
+        for level in [900, 400, 1200, 400] {
+            let d = run(
+                &mut fe,
+                SECOND,
+                |i| if i == 3 { level } else { rest_level(i) },
+            );
+            assert_eq!(d[3], 0, "at {level}");
+        }
+    }
+
+    /// A key that merely rests a little off the others (not held) must not be dead: its first press counts.
+    #[test]
+    fn an_odd_rest_level_works_from_the_first_press() {
+        let mut boot = [2100u16; NUM_KEYS];
+        boot[5] = 2400;
+        for pressed in [700, 4000] {
+            let cal = Calibration::fallback(&boot, PageError::Erased);
+            let mut fe = Frontend::new(&cal, Some(&boot));
+            let d = run(&mut fe, 800, |i| if i == 5 { pressed } else { 2100 });
+            assert_eq!(d[5], TRAVEL_FULL, "pressed to {pressed}");
+            let d = run(&mut fe, 800, |i| if i == 5 { 2400 } else { 2100 });
+            assert_eq!(d[5], 0);
+        }
+    }
+
+    #[test]
+    fn resetting_the_calibration_with_a_key_down_does_not_latch_it() {
+        let mut fe = Frontend::new(&cal_with(|_| calibrated(2100, 400)), None);
+        let mut boot = [2100u16; NUM_KEYS];
+        boot[3] = 400;
+        fe.set_calibration(&Calibration::fallback(&boot, PageError::Erased));
+        assert_eq!(run(&mut fe, SECOND, |_| 2100), [0; NUM_KEYS]);
     }
 }

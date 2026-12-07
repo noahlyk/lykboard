@@ -1064,7 +1064,8 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                             }
                             (c.rest, c.bottom, c.noise)
                         }
-                        KeyCalibration::Fallback { rest } => (rest, 0, 0),
+                        // The rest level in use, which may have moved since power-up
+                        KeyCalibration::Fallback { .. } => (s.front.rest(i), 0, 0),
                     };
                     *k = KeyStatus {
                         raw: s.raw[i],
