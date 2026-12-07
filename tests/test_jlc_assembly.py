@@ -48,7 +48,7 @@ class JlcAssembly(unittest.TestCase):
     def test_cpl_covers_every_populated_part_and_nothing_else(self):
         bom = list(csv.DictReader(open(os.path.join(KICAD, "bom.csv"))))
         want = {ref for r in bom if r["populate"] == "yes" and r["supplier_pn"].startswith("C") for ref in r["refs"].split()}
-        self.assertEqual([r["refs"] for r in bom if r["populate"] == "yes" and not r["supplier_pn"].startswith("C")], ["U401"], "the only part bought outside LCSC")
+        self.assertEqual([r["refs"] for r in bom if r["populate"] == "yes" and not r["supplier_pn"].startswith("C")], ["U304", "U401"], "the parts bought outside LCSC")
         cpl = rd(self.d, "cpl-jlcpcb.csv")
         got = [r["Designator"] for r in cpl]
         self.assertEqual(len(got), len(set(got)))

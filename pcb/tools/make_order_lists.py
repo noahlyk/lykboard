@@ -84,6 +84,7 @@ MPN_ROWS = [
     ["STM32F723VET6", 1, "U300 MCU", "STM32F723VET6 MCU, LQFP-100", "%s"],
     ["USB4105-GF-A-060", 2, "J1 USB-C", "GCT USB-C receptacle (1 spare); 0 stock at LCSC on 2026-11-28", "%s"],
     ["W25Q01JVZEIQ", 1, "U401 flash (brain only)", "128 MB QSPI flash", "%s"],
+    ["FSUSB42MUX", 2, "U304 USB switch", "onsemi USB 2.0 HS switch, MSOP-10 (1 spare)", "%s"],
 ]
 write("mouser.csv", MPN_HDR[:3], [r[:3] for r in MPN_ROWS])       # the mux is NOT here: Mouser shows no stock and a 26-week lead time (2026-11-29)             # 3 columns only: nothing extra to map in the importer
 write("maxgaming.csv", HDR, [

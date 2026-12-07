@@ -36,8 +36,8 @@ cd firmware && cargo test && cargo fw-build && cargo fw-flash
    check bridges under magnification; then the power chain, crystals, USBLC6 and decoupling (`docs/bringup.md` rev B order); power up on a
    current-limited supply and run `docs/bringup.md` B1-B5 **before** the 76 sensor stages (SOT-23 sensor, 2.2 k,
    22 nF, 100 nF each). Switches last, from the top, with the plate fitted.
-4. First flash: cut USB cable on TP1 (VBUS) / TP4 (GND) / TP13 (FS+) / TP14 (FS-) with PP1 bridged, `dfu-util`
-   (`firmware/README.md`; SWD on J2 also works), then `cargo fw-flash` over the USB-C.
+4. First flash: bridge PP1, plug in the USB-C, `dfu-util`, remove the bridge
+   (`firmware/README.md`; SWD on J2 and the TP13 / TP14 pads also work), then `cargo fw-flash` over the USB-C.
 5. `lykboard-calib info`, `calibrate`, `status` (clipping margin near 0 = the sensor saturates).
 6. Case: print the two halves (`cad/stl/`), glue the lap joint, posts and screws per `cad/ASSEMBLY.md`, plate on
    0.15 mm film tape, 1.0 mm feet.

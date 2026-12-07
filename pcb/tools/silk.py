@@ -47,7 +47,7 @@ LEADER_SLOPE = 1.0       # a leader runs at most this far along the row per mm t
 LEADER_END = 1.55        # mm from J2's pad centres to the end of a leader (outside the header's outline)
 
 
-PIN1 = ["U300", "U301", "U303", "U400", "U401"] + ["U%d" % n for n in range(201, 211)]    # sensors and U402 (no room: the
+PIN1 = ["U300", "U301", "U303", "U304", "U400", "U401"] + ["U%d" % n for n in range(201, 211)]    # sensors and U402 (no room: the
                                                                                           # SOT-223 tab) only fit one way
 CATHODE = ["D300"]       # pad 1 = cathode: a bar and "K"
 DOT, DOT_TIGHT = 1.0, 0.9   # mm diameter of a pin-1 dot (never under the body: still visible with the part soldered on)

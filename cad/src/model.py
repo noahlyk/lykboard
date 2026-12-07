@@ -127,6 +127,7 @@ PART_HEIGHT = {
     "Crystal_SMD_3225-4Pin_3.2x2.5mm_ExtPads": 1.0,    # Y1 25 MHz and Y400 40 MHz (YXC X322540MPB4SI): 3225 bodies 0.8-1.0, take 1.0
     # rev B brain (underside): datasheet maxima
     "QFN-56-1EP_7x7mm_P0.4mm_EP4x4mm_HandSolder_Vias": 0.9,   # U400 ESP32-S3R8, QFN-56 7 x 7 x 0.90 max (datasheet v2.2 package outline)
+    "MSOP-10_3x3mm_P0.5mm": 1.1,                       # U304 FSUSB42MUX, MSOP-10, 1.10 max
     "WSON-8-1EP_8x6mm_P1.27mm_EP3.4x4.3mm_HandSolder": 0.8,       # U401 W25Q01JV WSON-8 8 x 6, 0.80 max; KiCad has no 3D model for it: box stand-in
     "C_0402_1005Metric": 0.6,                          # 0402 MLCC 0.50 +-0.05, up to 0.6 for 1-10 uF
     "TestPoint_Pad_D1.0mm": 0.1, "TestPoint_OnTrace": 0.1, "PadPair_P2.54mm": 0.1,

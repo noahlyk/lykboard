@@ -478,7 +478,7 @@ USB_EDGE_FROM_A_ROW = 6.03       # A contact row to the back edge.  KiCad footpr
 USB_SUPPORT = [  # (ref, value, footprint, anchor dx from USB_X, dy from the back edge, rotations, nets): satellite search
     # ST USBLC6-2: 1/6 = I/O1, 3/4 = I/O2, 2 = GND, 5 = VBUS (KiCad Power_Protection symbol)
     ("U303", "USBLC6-2SC6", ("Package_TO_SOT_SMD", "SOT-23-6"), 8.5, 6.0, (0,),
-     [("1", "USB_DM"), ("6", "USB_DM"), ("3", "USB_DP"), ("4", "USB_DP"), ("2", "GND"), ("5", "VBUS_RAW")]),
+     [("1", "USB_DM_J"), ("6", "USB_DM_J"), ("3", "USB_DP_J"), ("4", "USB_DP_J"), ("2", "GND"), ("5", "VBUS_RAW")]),
     ("R301", "5.1k", R0603, -7.5, 5.0, (0, 90), [("1", "CC1"), ("2", "GND")]),
     ("R302", "5.1k", R0603, -9.5, 3.0, (0, 90), [("1", "CC2"), ("2", "GND")]),
 ]
@@ -511,6 +511,7 @@ LCSC = {
     (SENSOR_PART["value"], "SOT-23"): SENSOR_PART["lcsc"],
     # rev B brain (JLC parts API 2026-12-05: stock and unit price in the BOM notes)
     (ESP_PART, ESP_FP_NAME): "C2913194", (FLASH_PART, WSON_FP_NAME): "(not LCSC: Mouser W25Q01JVZEIQ)",
+    ("FSUSB42MUX", "MSOP-10_3x3mm_P0.5mm"): "(not LCSC: Mouser 512-FSUSB42MUX)",
     ("40 MHz", XTAL_FP_NAME): "C5444549", ("10k", "R_0603_1608Metric"): "C98220",
     # brain decoupling, 0402 (JLC parts API 2026-12-05, all JLC basic parts): Samsung CL05B104KO5NNNC 100 nF X7R 16 V
     # (34.9M pcs), CL05A105KA5NQNC 1 uF X5R 25 V (9.3M), CL05A106MQ5NUNC 10 uF X5R 6.3 V (8.4M), FH 0402CG220J500NT 22 pF C0G (2.3M)
@@ -542,6 +543,8 @@ BOM_NOTES = {
         "exposed pad = GND through 9 vias (solder from the top through them if no hot air)",
     (FLASH_PART, WSON_FP_NAME): "Winbond 128 MB (1 Gbit) quad SPI NOR, 3.3 V, WSON-8 8x6; up to 100 mA reading, so VCC comes from +3V3B, "
         "not through the ESP32-S3 VDD_SPI switch. Fallback W25Q512JVEIQ (64 MB), same land (its EP is larger: check)",
+    ("FSUSB42MUX", "MSOP-10_3x3mm_P0.5mm"): "onsemi USB 2.0 HS 2:1 switch, MSOP-10 (solders with an iron). BOOT0 low: USB-C to the HS PHY; "
+        "PP1 bridged: to PA11 / PA12 for the ROM DFU. LCSC had no stock of the onsemi part on 2026-12-07 (clones: not used)",
     ("40 MHz", XTAL_FP_NAME): "XL2EL89CPI-111YLC-40M, 40 MHz +-10 ppm, CL 15 pF, ESR 40 ohm, 3225 (LCSC C5444549; same specs as the "
         "YXC X322540MPB4SI, C9010, of which LCSC had 55 left on 2026-12-07); the ESP32-S3 firmware supports only 40 MHz, +-10 ppm "
         "(HW guide). Pads 1/3 = crystal",
@@ -1268,10 +1271,10 @@ for p_ in usb.Pads():                     # contacts solid to the pours; the shi
         p_.SetLocalZoneConnection(pcbnew.ZONE_CONNECTION_FULL)
     elif p_.GetNumber() == "SH":                  # thermal relief here is "starved" (no room for two spokes): stays solid
         p_.SetLocalZoneConnection(pcbnew.ZONE_CONNECTION_FULL)
-for pad in ("A6", "B6"):
-    conn(usb, pad, "USB_DP")
+for pad in ("A6", "B6"):                 # _J: connector side of the USB switch U304; USB_DP / DM go on to the MCU
+    conn(usb, pad, "USB_DP_J")
 for pad in ("A7", "B7"):
-    conn(usb, pad, "USB_DM")
+    conn(usb, pad, "USB_DM_J")
 conn(usb, "A5", "CC1"); conn(usb, "B5", "CC2")
 mark_fp(usb, 0.4)
 for ref, val, lib_fp, dx, dy, rots, pn in USB_SUPPORT:
@@ -1725,6 +1728,24 @@ for x, y in pts:
 RIM_VIAS = len(pts)
 filler = pcbnew.ZONE_FILLER(board)
 filler.Fill(board.Zones())
+
+# ================================================================ USB SWITCH (first flash over the USB-C)
+# The F723's ROM USB loader only listens on PA11 / PA12; the connector goes to the HS PHY (PB14 / PB15).  U304 onsemi
+# FSUSB42MUX (MSOP-10; datasheet FSUSB42/D rev 3: -3 dB 720 MHz, CON 3.7 pF, RON 3.9 ohm typ, USB pins 5.25 V tolerant
+# with VCC off, VIH 1.3 V / VIL 0.5 V, SEL <= VCC and never floating) sits inline behind the ESD part.  SEL = BOOT0
+# (10 k R331 holds it low: HS pins; PP1 bridged: 3.15 V, FS pins and TP13 / TP14); /OE to GND.  AN2606 rev 71 section 44:
+# the ROM DFU needs PA11 / PA12 and an HSE of 4-26 MHz (25 MHz here), no VBUS sensing and no external pull-up.
+# The two channels are alike: D- uses channel "+" and D+ channel "-", so the pair passes without a crossing.
+# Fixed place on the pair's vertical run (tools/usb_switch.py draws the copper; placed last so nothing else moves).
+_sw = load("Package_SO", "MSOP-10_3x3mm_P0.5mm")
+place(_sw, 179.7 - KX0, 58.0 - KY0, 90, "B", "U304", "FSUSB42MUX", True)
+register(_sw, {"1": ("VCC", "power_in"), "2": ("SEL", "input"), "3": ("D+", "passive"), "4": ("D-", "passive"),
+               "5": ("GND", "power_in"), "6": ("HSD1-", "passive"), "7": ("HSD1+", "passive"), "8": ("HSD2-", "passive"),
+               "9": ("HSD2+", "passive"), "10": ("~{OE}", "input")})
+for _p, _n in (("1", "+3V3"), ("2", "BOOT0"), ("3", "USB_DM_J"), ("4", "USB_DP_J"), ("5", "GND"), ("6", "USB_DP"),
+               ("7", "USB_DM"), ("8", "USB_FS_DP"), ("9", "USB_FS_DM"), ("10", "GND")):
+    conn(_sw, _p, _n)
+add(C0603, "C331", "100n", 176.4 - KX0, 55.9 - KY0, 180, "B", [("1", "+3V3"), ("2", "GND")])
 
 # ================================================================ SILKSCREEN (review S1)
 # Bottom silk for hand assembly: every reference designator (per-key cells: fixed spots under each part; the strip:

@@ -408,3 +408,10 @@ Delta on the committed board (`tools/audit_fix.py c314 u401 u401-pads u400-silk`
 - `tools/audit_fix.py vspi`: net `BRAIN_VSPI` became `+3V3B`, joined by a 2.2 mm, 0.4 mm F.Cu tie beside pin 29. No 0R:
   nothing to solder, and no other wiring is wanted. U401 became the 128 MB W25Q01JVZEIQ (same land).
 
+## 12. USB switch for the first flash (2026-12-07)
+
+- U304 FSUSB42MUX inline in the HS pair at sheet (179.7, 58), SEL = BOOT0. `tools/usb_switch.py` draws the pair through
+  it; the Rust router did the FS pair, SEL and +3V3 in stages (everything else locked); `route_polish.py` tidied.
+- Chosen for MSOP-10 (iron), 3.7 pF and power-off tolerant pins. Rejected: UQFN parts (0.4 mm), clones with LCSC stock.
+- `route_all.sh` / `route_delta.sh` were not taught the switch: run `usb_switch.py` and the router after them.
+

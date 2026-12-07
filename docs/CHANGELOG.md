@@ -9,6 +9,11 @@ From the first routed board (2026-11-27) to now, by day, newest first. Numbers a
 - **Parts that could not be bought**: Y1 C403946 (ESR 40 ohm: gm_crit 0.67 mA/V, limit 1), Y400 C5444549, FB1 C85837, R402 / R403 C98220; U401 from Mouser (LCSC sells tens), 2 USB-C. FB1, R402 / R403 are Extended at JLC (+$6 per assembly order).
 - Version label, `make check`, `make cad`, `make test` rerun.
 
+## 2026-12-07 (branch `usb-c-flash`)
+
+- **First flash over the board's own USB-C**: bridge PP1, plug in, `dfu-util`. A USB 2.0 HS switch (U304, FSUSB42MUX) in the pair sends the connector to the ROM loader's pins while BOOT0 is high; TP13 / TP14, SWD and UART stay. Order line: `docs/order/mouser.csv`. HS through the switch is checked on paper only.
+- `check_usb.py` follows the pair through the switch. Ratchets: drill hits 1163 -> 1192, copper under 0.2 mm 191 -> 208 mm, spots under 0.2 mm 249 -> 265, segments 3095 -> 3160.
+
 ## 2026-12-07 (branch `flash-power`)
 
 - **Flash VCC from +3V3B** (the board change `flash-128` asked for): a 2.2 mm copper tie, no new part; GPIO45 stays low.

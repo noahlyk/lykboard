@@ -30,6 +30,7 @@ Then `docs/bringup.md` section A. Order the rest only if it passes.
 | Rev B: W25Q01JVZEIQ 128 MB flash (U401) | 1 | not checked | [Mouser](https://www.mouser.com/c/?q=W25Q01JVZEIQ) (`mouser.csv`; no LCSC number, so JLC does not place it; fallback W25Q512JVEIQ, 64 MB, same land) |
 | Rev B: 40 MHz crystal XL2EL89CPI-111YLC-40M (Y400) | 1 (min 3) | about $0.09 | LCSC C5444549 |
 | USBLC6-2SC6 ESD (U303) | 1 (+4) | $0.15 | LCSC C7519 |
+| FSUSB42MUX USB switch (U304) | 1 (+1) | about $0.80 (distributor listing, not a quote) | [Mouser 512-FSUSB42MUX](https://www.mouser.com/c/?q=FSUSB42MUX) (`mouser.csv`; no LCSC stock) |
 | SMF5.0A TVS (D300) | 1 (+4) | $0.12 | LCSC C151296 |
 | MF-NSMF075-2 PTC 0.75 A (F1) | 1 (min 20) | about $0.05 | [LCSC C89653](https://www.lcsc.com/product-detail/C89653.html) |
 | 25 MHz crystal TAXM25M4RDBCCT2T (Y1) | 1 (min 10) | about $0.08 | [LCSC C403946](https://www.lcsc.com/product-detail/C403946.html) |

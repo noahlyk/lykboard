@@ -124,20 +124,22 @@ cargo fmt --all --check
 
 ## Flash
 
-**First time, over USB (no probe).** The ROM USB loader listens only on PA11/PA12, not on the USB-C (PB14/PB15).
-Those pins are the pads FS+ (TP13, PA12) and FS- (TP14, PA11):
+**First time, over USB (no probe).** The ROM USB loader listens only on PA11/PA12; the USB switch U304 puts the
+USB-C on those pins while BOOT0 is high:
 
-1. Cut a spare USB cable (an old USB-A cable is fine): red 5 V to TP1 (VBUS), black GND to TP4, green D+ to TP13 (FS+), white D- to TP14 (FS-).
-2. Bridge PP1 (BOOT0 to 3V3), plug into the PC: the board starts in the ROM loader.
-3. `dfu-util -l` shows `0483:df11` STM32 BOOTLOADER. Flash the bootloader (from the tools' docs, not run here):
+1. Bridge PP1 (BOOT0 to 3V3) and plug in the USB-C (keep PP1 bridged).
+2. `dfu-util -l` shows `0483:df11` STM32 BOOTLOADER. Flash the bootloader (from the tools' docs, not run here):
 
 ```
 arm-none-eabi-objcopy -O binary target/thumbv7em-none-eabihf/release/lykboard-bootloader lykboard-bootloader.bin
 dfu-util -a 0 -s 0x08000000 -D lykboard-bootloader.bin
 ```
 
-4. Unplug, remove the bridge and cable, hold R1C1 while plugging in the USB-C, `cargo fw-flash`. From then on
-   everything goes over the USB-C.
+3. Unplug, remove the bridge (the switch goes back to the HS pins), hold R1C1 while plugging in, `cargo fw-flash`.
+
+If the ROM loader does not appear: U304 is the first suspect, so go around it with a cut USB cable on TP1 (5 V), TP4
+(GND), TP13 (D+, PA12) and TP14 (D-, PA11), PP1 bridged and the USB-C unplugged (with PP1 bridged the pads and the
+connector are the same wires: never both at once; with PP1 open the pads are cut off from the connector).
 
 **SWD alternative**: 1.27 mm header in J2 (`3V3 DIO CLK RST GND`), CMSIS-DAP or ST-Link. probe-rs (not installed,
 commands from its docs, not run; chip name unverified, check `probe-rs chip list | grep F723`):
