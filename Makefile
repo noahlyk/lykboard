@@ -16,7 +16,7 @@ help:
 	@echo "make test-all everything: fast tests plus check_all.sh, make cad and firmware cargo test (STENO_SLOW=1, many minutes)"
 	@echo "make brain-build   ESP32-S3 brain firmware (needs espup: firmware/brain/README.md): cargo +esp build --release"
 	@echo "make brain-clippy  clippy -D warnings on the brain crate (+esp)"
-	@echo "make brain-image   flashable merged image firmware/brain/target/brain-merged.bin (espflash; FLASH_MB=128, or 64), prints the sizes"
+	@echo "make brain-image   flashable merged image firmware/brain/target/brain-merged.bin (or $$CARGO_TARGET_DIR/brain-merged.bin) (espflash; FLASH_MB=128, or 64), prints the sizes"
 	@echo "make clean    remove pcb/fab/ and pcb/tools/__pycache__"
 	@echo "make cad      3D CAD of the whole keyboard + case: cad/step, cad/stl, cad/renders, then cad/src/check.py (venv: cad/README.md)"
 
@@ -78,21 +78,33 @@ jlcasm:
 
 # ---- ESP32-S3 brain (firmware/brain, its own workspace; Xtensa toolchain from `espup install`) ----
 ESP_ENV ?= $(HOME)/export-esp.sh
-BRAIN_ELF := firmware/brain/target/xtensa-esp32s3-none-elf/release/steno-brain
+# Cargo's target directory for the brain: CARGO_TARGET_DIR if set (relative ones are relative to firmware/brain, where
+# cargo runs), else firmware/brain/target
+BRAIN_TARGET = $(abspath $(if $(CARGO_TARGET_DIR),$(if $(filter /%,$(CARGO_TARGET_DIR)),,firmware/brain/)$(CARGO_TARGET_DIR),firmware/brain/target))
+BRAIN_ELF = $(BRAIN_TARGET)/xtensa-esp32s3-none-elf/release/steno-brain
+# STENO_FW_VERSION for the brain, as PKGBUILD pkgver() would give it: `1.2.3+45.gabcdef0`, `0.1.0+gabcdef0` before the
+# first tag, `.dirty` with uncommitted changes. Empty without git (brain/build.rs then uses the Cargo version).
+BRAIN_VERSION = $(or $(STENO_FW_VERSION),$(shell h=$$(git rev-parse --short=7 HEAD 2>/dev/null) || exit 0; \
+  d=; test -z "$$(git status --porcelain --untracked-files=no)" || d=.dirty; \
+  if t=$$(git describe --tags --long --match 'v[0-9]*' 2>/dev/null); then \
+    g=$${t##*-}; t=$${t%-*}; n=$${t##*-}; t=$${t%-*}; t=$${t#v}; \
+    if test $$n = 0 && test -z "$$d"; then echo $$t; else echo $$t+$$n.$$g$$d; fi; \
+  else v=$$(sed -n 's/^version = "\(.*\)"/\1/p' firmware/brain/Cargo.toml); echo $$v+g$$h$$d; fi))
+BRAIN_CARGO = cd firmware/brain && . $(ESP_ENV) && env -u RUSTFLAGS STENO_FW_VERSION="$(BRAIN_VERSION)" nice -n 10 cargo +esp
 brain-build:
-	cd firmware/brain && . $(ESP_ENV) && env -u RUSTFLAGS nice -n 10 cargo +esp build --release --locked
+	$(BRAIN_CARGO) build --release --locked
 
 brain-clippy:
-	cd firmware/brain && . $(ESP_ENV) && env -u RUSTFLAGS nice -n 10 cargo +esp clippy --release --locked -- -D warnings
+	$(BRAIN_CARGO) clippy --release --locked -- -D warnings
 
 # FLASH_MB: 128 (W25Q01JV) or 64 (W25Q512JV), picks the partition table and the image header's size
 FLASH_MB ?= 128
 # --skip-padding: the merged image without the 0xFF tail up to the flash size (what `lykboard-calib brain recover` streams)
 brain-image: brain-build
 	cd firmware/brain && . $(ESP_ENV) && espflash save-image --chip esp32s3 --merge --skip-padding --flash-size $(FLASH_MB)mb \
-	  --partition-table partitions-$(FLASH_MB)mb.csv ../../$(BRAIN_ELF) target/brain-merged.bin
+	  --partition-table partitions-$(FLASH_MB)mb.csv $(BRAIN_ELF) $(BRAIN_TARGET)/brain-merged.bin
 	cd firmware/brain && . $(ESP_ENV) && espflash partition-table partitions-$(FLASH_MB)mb.csv
-	cd firmware/brain && . $(ESP_ENV) && xtensa-esp32s3-elf-size -A ../../$(BRAIN_ELF) | grep -E '^\.(text|rodata|rwtext|data|bss|stack|vectors) ' ; ls -l target/brain-merged.bin
+	cd firmware/brain && . $(ESP_ENV) && xtensa-esp32s3-elf-size -A $(BRAIN_ELF) | grep -E '^\.(text|rodata|rwtext|data|bss|stack|vectors) ' ; ls -l $(BRAIN_TARGET)/brain-merged.bin
 
 clean:
 	rm -rf pcb/fab pcb/tools/__pycache__

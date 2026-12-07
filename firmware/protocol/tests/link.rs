@@ -576,5 +576,17 @@ fn esp_rom_packets_frame_and_parse() {
     let four = [1, op::SYNC, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     assert!(Response::parse(&four).unwrap().ok());
     assert!(Response::parse(&[1, 8, 0, 0]).is_none());
+    // SPI_FLASH_MD5: the digits before the status (two or four status bytes); a refusal has the status alone
+    for status_len in [2u8, 4] {
+        let mut f = vec![1, op::SPI_FLASH_MD5, 32 + status_len, 0, 0, 0, 0, 0];
+        f.extend_from_slice(&[b'a'; 32]);
+        f.extend(vec![0; usize::from(status_len)]);
+        let r = Response::parse(&f).unwrap();
+        assert!(r.ok());
+        assert_eq!(r.md5, Some([b'a'; 32]));
+    }
+    let refused = [1, op::SPI_FLASH_MD5, 2, 0, 0, 0, 0, 0, 1, 5];
+    let r = Response::parse(&refused).unwrap();
+    assert_eq!((r.ok(), r.error, r.md5), (false, 5, None));
     assert_eq!(esp_rom::checksum(&[]), 0xEF);
 }

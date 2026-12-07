@@ -752,7 +752,7 @@ fn run_brain(b: &Board, cmd: brain::Cmd) -> Result<(), String> {
                     }
                 },
             )?;
-            println!("Recovery image written at {offset:#x}; the brain restarts.");
+            println!("Recovery image written at {offset:#x} and verified; the brain restarts.");
         }
     }
     Ok(())

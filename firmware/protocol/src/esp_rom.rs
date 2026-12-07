@@ -28,6 +28,7 @@ pub mod op {
     pub const SPI_SET_PARAMS: u8 = 0x0B;
     pub const SPI_ATTACH: u8 = 0x0D;
     pub const CHANGE_BAUDRATE: u8 = 0x0F;
+    pub const SPI_FLASH_MD5: u8 = 0x13;
 }
 
 /// Data bytes per `FLASH_DATA` packet the ROM loader takes (esptool's `FLASH_WRITE_SIZE` for a ROM).
@@ -132,6 +133,32 @@ pub fn flash_end(reboot: bool, out: &mut impl FnMut(u8)) {
     command(op::FLASH_END, &[&u32::from(!reboot).to_le_bytes()], 0, out);
 }
 
+/// `SPI_FLASH_MD5` of `size` bytes at `offset`. The ROM answers 32 hex digits before the status bytes
+/// ([`Response::md5`]).
+pub fn flash_md5(offset: u32, size: u32, out: &mut impl FnMut(u8)) {
+    let w: [u8; 16] = words(&[offset, size, 0, 0]);
+    command(op::SPI_FLASH_MD5, &[&w], 0, out);
+}
+
+/// The ROM's answer to [`flash_md5`], for simulators.
+pub fn md5_response(digest: &[u8; 16], out: &mut impl FnMut(u8)) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut p = [0u8; 8 + MD5_HEX + 2];
+    p[0] = 0x01;
+    p[1] = op::SPI_FLASH_MD5;
+    p[2..4].copy_from_slice(&((MD5_HEX + 2) as u16).to_le_bytes());
+    for (i, b) in digest.iter().enumerate() {
+        p[8 + 2 * i] = HEX[usize::from(b >> 4)];
+        p[9 + 2 * i] = HEX[usize::from(b & 15)];
+    }
+    out(END);
+    slip_bytes(&p, out);
+    out(END);
+}
+
+/// Hex digits of an MD5 in the ROM's answer.
+pub const MD5_HEX: usize = 32;
+
 /// A SLIP decoder: bytes in, whole frames out. Bytes outside a frame (the ROM's boot banner) are dropped.
 pub struct Slip<const N: usize> {
     buf: [u8; N],
@@ -204,6 +231,8 @@ pub struct Response {
     /// 0 = ok
     pub status: u8,
     pub error: u8,
+    /// The digits of a successful `SPI_FLASH_MD5`.
+    pub md5: Option<[u8; MD5_HEX]>,
 }
 
 impl Response {
@@ -216,11 +245,25 @@ impl Response {
         if frame.len() < 8 + len || len < 2 {
             return None;
         }
+        let mut md5 = None;
+        let mut at = 8;
+        // The digest comes first, the status after it; a refused command carries the status alone
+        if frame[1] == op::SPI_FLASH_MD5 && len >= MD5_HEX + 2 {
+            let mut d = [0u8; MD5_HEX];
+            let mut i = 0;
+            while i < MD5_HEX {
+                d[i] = frame[8 + i];
+                i += 1;
+            }
+            md5 = Some(d);
+            at += MD5_HEX;
+        }
         Some(Self {
             op: frame[1],
             value: u32::from_le_bytes([frame[4], frame[5], frame[6], frame[7]]),
-            status: frame[8],
-            error: frame[9],
+            status: frame[at],
+            error: frame[at + 1],
+            md5,
         })
     }
 

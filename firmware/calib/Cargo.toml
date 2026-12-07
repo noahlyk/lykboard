@@ -16,6 +16,7 @@ steno-protocol = { workspace = true }
 steno-engine = { path = "../steno-engine" }
 steno-solver = { path = "../steno-solver", features = ["std"] }
 hidapi = "2.6.7"
+md-5 = "0.10.6"
 
 [dev-dependencies]
 steno-engine = { path = "../steno-engine", features = ["std"] }

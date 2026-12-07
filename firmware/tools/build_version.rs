@@ -16,7 +16,9 @@ fn git(args: &[&str]) -> Option<String> {
 
 pub fn firmware_version() -> String {
     println!("cargo:rerun-if-env-changed=STENO_FW_VERSION");
-    if let Ok(v) = std::env::var("STENO_FW_VERSION") {
+    if let Ok(v) = std::env::var("STENO_FW_VERSION")
+        && !v.is_empty()
+    {
         return v;
     }
     let pkg = std::env::var("CARGO_PKG_VERSION").unwrap();

@@ -31,11 +31,8 @@ use steno_protocol::link::FRAME_LEN;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
-/// The firmware version (`STENO_FW_VERSION` from the build, like the F723's).
-const VERSION: &str = match option_env!("STENO_FW_VERSION") {
-    Some(v) => v,
-    None => env!("CARGO_PKG_VERSION"),
-};
+/// The firmware version, stamped by `build.rs` like the F723's (`x+g<hash>[.dirty]`; `STENO_FW_VERSION` wins).
+const VERSION: &str = env!("STENO_FW_VERSION");
 
 /// The solver's deadline per question, in microseconds (ARCHITECTURE.md 5.3: 2-5 ms).
 const SOLVER_BUDGET_US: u64 = 5_000;
@@ -66,7 +63,12 @@ async fn main(_spawner: Spawner) {
     // Heap: internal RAM for the engine's small allocations, PSRAM for the rest (translation history, solver
     // working memory: a few hundred KB, ARCHITECTURE.md 5.5 row 4)
     esp_alloc::heap_allocator!(size: 160 * 1024);
-    esp_alloc::psram_allocator!(peripherals.PSRAM, esp_hal::psram);
+    // The R8 in ESP32-S3R8: 8 MB octal PSRAM in the package. Named, not detected.
+    let psram = esp_hal::psram::PsramConfig {
+        mode: esp_hal::psram::PsramMode::OctalSpi,
+        ..Default::default()
+    };
+    esp_alloc::psram_allocator!(peripherals.PSRAM, esp_hal::psram, psram);
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
     log::info!("steno-brain {VERSION}");

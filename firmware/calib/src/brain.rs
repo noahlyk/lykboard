@@ -9,7 +9,8 @@
 //!   lyk's `05-lyk-solver.bin`, flattened here first.
 //! - `brain recover IMAGE`: the brain's ROM loader through the board's UART (the brain cannot be bricked): IMAGE is a
 //!   merged flash image (bootloader, partition table, app: `espflash save-image --merge`) written at `--offset`
-//!   (default 0); `otadata` is erased so the brain boots the first app slot (`--keep-otadata` keeps it).
+//!   (default 0); `otadata` is erased so the brain boots the first app slot (`--keep-otadata` keeps it). Both are
+//!   read back as an MD5 by the ROM and compared.
 //!
 //! Every image is checked here before it is sent (the dictionary and the lexicon open with their CRC).
 
@@ -319,11 +320,25 @@ pub fn push(
     Ok(())
 }
 
-/// Checks an app image before it goes to the brain: the ESP image magic.
+/// Where the partition table sits in a merged image, and the size of one entry.
+const PARTITION_TABLE: (usize, usize) = (0x8000, 32);
+
+/// Checks an app image before it goes to the brain: the ESP image magic, and not a merged flash image (which starts
+/// with the same magic: the bootloader's).
 pub fn check_app(image: &[u8]) -> Result<(), String> {
     if image.first() != Some(&0xE9) {
         return Err("not an ESP32 app image (first byte is not 0xE9): make one with `espflash save-image --chip \
                     esp32s3` from the brain's ELF (firmware/brain/README.md)"
+            .into());
+    }
+    let entry = |n: usize| {
+        let at = PARTITION_TABLE.0 + n * PARTITION_TABLE.1;
+        image.get(at..at + 2) == Some(&[0xAA, 0x50])
+    };
+    if entry(0) && entry(1) {
+        return Err("this is a merged flash image (it has a partition table at 0x8000), not an app image: flash it \
+                    with `brain recover`, or make the app image with `espflash save-image --chip esp32s3` without \
+                    `--merge`"
             .into());
     }
     if image.len() > 0x30_0000 {
@@ -443,6 +458,32 @@ impl Rom<'_> {
         }
     }
 
+    /// Asks the ROM for the MD5 of what the flash now holds at `offset` and compares it with `data`'s.
+    fn verify(&mut self, offset: u32, data: &[u8]) -> Result<(), String> {
+        use md5::Digest as _;
+        let size = u32::try_from(data.len()).map_err(|_| "too big".to_string())?;
+        let mut bytes = Vec::new();
+        esp_rom::flash_md5(offset, size, &mut |b| bytes.push(b));
+        self.send(&bytes)?;
+        let timeout = Duration::from_secs(5) + Duration::from_secs(8) * size.div_ceil(1 << 20);
+        let r = self.response(esp_rom::op::SPI_FLASH_MD5, timeout)?;
+        let want = format!(
+            "{:032x}",
+            u128::from_be_bytes(md5::Md5::digest(data).into())
+        );
+        match r.md5 {
+            Some(got) if r.ok() && got.eq_ignore_ascii_case(want.as_bytes()) => Ok(()),
+            Some(_) if r.ok() => Err(format!(
+                "MD5 mismatch at {offset:#x} ({size} bytes): the flash does not hold what was sent; run the recovery \
+                 again, at a lower --baud"
+            )),
+            _ => Err(format!(
+                "ROM loader refused the MD5 check (error {:#04x})",
+                r.error
+            )),
+        }
+    }
+
     fn write(
         &mut self,
         offset: u32,
@@ -534,9 +575,12 @@ pub fn recover(
             Duration::from_secs(2),
         )?;
         rom.write(offset, image, &mut |n| progress("image", n))?;
+        // Before otadata: a merged image covers it
+        rom.verify(offset, image)?;
         if !keep_otadata {
             let blank = vec![0xFFu8; OTADATA.1 as usize];
             rom.write(OTADATA.0, &blank, &mut |n| progress("otadata", n))?;
+            rom.verify(OTADATA.0, &blank)?;
         }
         rom.command(
             esp_rom::op::FLASH_END,
@@ -557,6 +601,7 @@ mod tests {
     //! the SPI link with corrupted frames -> the brain's link and updater (`steno_brain_core`) -> a flash in RAM;
     //! and the ROM loader through the board's UART buffers into a simulated ESP32-S3 ROM loader.
     use super::*;
+    use md5::Digest as _;
     use std::cell::Cell;
     use std::cell::RefCell;
     use steno_brain_core::session::{Identity, Session};
@@ -641,6 +686,8 @@ mod tests {
         writing: Option<(u32, u32, u32)>,
         out: Vec<u8>,
         ended: bool,
+        /// A flash cell that does not take its write
+        bad_bit_at: Option<usize>,
     }
 
     impl FakeRom {
@@ -682,12 +729,23 @@ mod tests {
                             {
                                 let at = (*offset + *seq * esp_rom::FLASH_BLOCK as u32) as usize;
                                 self.flash[at..at + payload.len()].copy_from_slice(payload);
+                                if let Some(bad) = self.bad_bit_at
+                                    && (at..at + payload.len()).contains(&bad)
+                                {
+                                    self.flash[bad] ^= 0x04;
+                                }
                                 *seq += 1;
                             }
                             _ => ok = false,
                         }
                     }
                     esp_rom::op::FLASH_END => self.ended = true,
+                    esp_rom::op::SPI_FLASH_MD5 => {
+                        let (at, n) = (word(0) as usize, word(1) as usize);
+                        let digest: [u8; 16] = md5::Md5::digest(&self.flash[at..at + n]).into();
+                        esp_rom::md5_response(&digest, &mut |b| self.out.push(b));
+                        continue;
+                    }
                     _ => ok = false,
                 }
                 esp_rom::response(op, 0, u8::from(!ok), u8::from(!ok) * 5, &mut |b| {
@@ -762,6 +820,7 @@ mod tests {
                     writing: None,
                     out: Vec::new(),
                     ended: false,
+                    bad_bit_at: None,
                 }),
                 uart_baud: RefCell::new(0),
                 in_rom: RefCell::new(false),
@@ -1126,6 +1185,38 @@ mod tests {
         assert!(parse("lexicon", &a("push")).is_err());
         assert!(check_app(&[0xE9, 0]).is_ok());
         assert!(check_app(&[0x7F, b'E']).is_err());
+    }
+
+    #[test]
+    fn a_merged_image_is_not_an_app_image() {
+        let mut merged = vec![0xFFu8; 0x2_0000];
+        merged[0] = 0xE9; // the bootloader's header
+        merged[0x8000..0x8003].copy_from_slice(&[0xAA, 0x50, 0x01]);
+        merged[0x8020..0x8023].copy_from_slice(&[0xAA, 0x50, 0x00]);
+        let e = check_app(&merged).unwrap_err();
+        assert!(e.contains("merged") && e.contains("brain recover"), "{e}");
+        let mut app = vec![0x11u8; 0x2_0000];
+        app[0] = 0xE9;
+        assert!(check_app(&app).is_ok());
+    }
+
+    #[test]
+    fn recovery_fails_when_the_flash_does_not_hold_what_was_written() {
+        let sim = Sim::new(true, 0);
+        sim.run_until_up();
+        sim.rom.borrow_mut().bad_bit_at = Some(0x2_0000 + 1234);
+        let e = recover(
+            &sim,
+            &image(5000, 3),
+            0x2_0000,
+            ROM_BAUD,
+            true,
+            128,
+            &mut |_, _| {},
+        )
+        .unwrap_err();
+        assert!(e.contains("MD5"), "{e}");
+        assert!(!sim.tt.borrow().rom_active(), "the brain is let go anyway");
     }
 
     impl Sim {
