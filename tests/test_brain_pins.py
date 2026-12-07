@@ -94,7 +94,7 @@ class BrainPins(unittest.TestCase):
             if what.startswith("with_"):
                 self.assertRegex(src, r"\.%s\(peripherals\.%s\)" % (what, gpio), name)
             else:
-                self.assertRegex(src, r"let (mut )?%s = \w+::new\(peripherals\.%s," % (what, gpio), name)
+                self.assertRegex(src, r"let (mut )?%s = \w+::new\(\s*peripherals\.%s," % (what, gpio), name)
 
     def test_dma(self):
         slots = macro_slots()

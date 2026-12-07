@@ -11,7 +11,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Partition {
     pub name: &'static str,
-    /// `app` or `data`
+    /// `app`, `data`, or [`DATA_TYPE`]
     pub kind: &'static str,
     pub subtype: &'static str,
     pub offset: u32,
@@ -34,9 +34,14 @@ const fn p(
     }
 }
 
-/// The data subtypes of the brain's own partitions (ESP-IDF leaves 0x40-0xFE to the application).
-pub const DICT_SUBTYPE: &str = "0x40";
-pub const LEXICON_SUBTYPE: &str = "0x41";
+/// The partition type of the brain's own data partitions: a custom type (ESP-IDF leaves 0x40-0xFE to the
+/// application), not `data` with a custom subtype: `espflash` (esp-idf-part 0.6) panics on a `data` partition whose
+/// subtype is not in its list (found compiling the brain, 2026-12), and so does `esp-bootloader-esp-idf`'s
+/// `partition_type()`.
+pub const DATA_TYPE: &str = "0x40";
+/// The subtypes under [`DATA_TYPE`].
+pub const DICT_SUBTYPE: &str = "0x01";
+pub const LEXICON_SUBTYPE: &str = "0x02";
 
 /// 64 MB flash (W25Q512JV).
 pub const FLASH_64MB: &[Partition] = &[
@@ -44,8 +49,14 @@ pub const FLASH_64MB: &[Partition] = &[
     p("otadata", "data", "ota", 0xF000, 0x2000),
     p("ota_0", "app", "ota_0", 0x2_0000, 0x30_0000),
     p("ota_1", "app", "ota_1", 0x32_0000, 0x30_0000),
-    p("dict", "data", DICT_SUBTYPE, 0x62_0000, 0x9E_0000),
-    p("lexicon", "data", LEXICON_SUBTYPE, 0x100_0000, 0x300_0000),
+    p("dict", DATA_TYPE, DICT_SUBTYPE, 0x62_0000, 0x9E_0000),
+    p(
+        "lexicon",
+        DATA_TYPE,
+        LEXICON_SUBTYPE,
+        0x100_0000,
+        0x300_0000,
+    ),
 ];
 
 /// The table the brain is built for.

@@ -71,13 +71,12 @@ fn blank_ota_data_is_never_given_sequence_number_zero() {
 }
 
 #[test]
-fn the_tables_custom_data_subtypes_are_unknown_to_the_crate() {
-    // esp-bootloader-esp-idf's `PartitionEntry::partition_type` panics on a data sub-type outside its enum (0 to 6,
-    // 0x81 to 0x83): the brain must read the table by raw type and never ask the crate for the type of dict or
-    // lexicon (`brain/src/flash.rs`, which is why it does not use `OtaUpdater::new` either)
-    use steno_brain_core::partitions::{DICT_SUBTYPE, LEXICON_SUBTYPE};
-    for sub in [DICT_SUBTYPE, LEXICON_SUBTYPE] {
-        let v = u8::from_str_radix(sub.trim_start_matches("0x"), 16).unwrap();
-        assert!(v > 6 && !(0x81..=0x83).contains(&v), "{sub}");
-    }
+fn the_tables_own_data_partitions_use_a_custom_type() {
+    // `espflash` (esp-idf-part 0.6) panics on a `data` partition with a sub-type outside its list, and
+    // esp-bootloader-esp-idf's `partition_type()` on an unknown type or sub-type: dict and lexicon are a custom
+    // partition type (0x40-0xFE), read by raw type and sub-type in `brain/src/flash.rs`
+    use steno_brain_core::partitions::{DATA_TYPE, DICT_SUBTYPE, LEXICON_SUBTYPE};
+    let ty = u8::from_str_radix(DATA_TYPE.trim_start_matches("0x"), 16).unwrap();
+    assert!((0x40..=0xFE).contains(&ty));
+    assert_ne!(DICT_SUBTYPE, LEXICON_SUBTYPE);
 }
