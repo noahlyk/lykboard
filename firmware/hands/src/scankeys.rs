@@ -1,8 +1,8 @@
 //! One scan's keys on their way to the keymap (every scan, after the rapid-trigger engine).
 //!
 //! In the steno profile with the brain alive the steno keys are taken out and make strokes (`capture`, `mode`).
-//! While the calibration procedure runs every key is taken out: nothing is typed, stroked or switched, and keys
-//! still held when it ends stay out until all are let go. [`Scan::any_down`] is about the fingers, whatever was
+//! While the calibration procedure runs every key is taken out: nothing is typed, stroked or switched, and a key
+//! still held when it ends stays out until it is let go. [`Scan::any_down`] is about the fingers, whatever was
 //! taken: profile and mode switches wait for it.
 
 use crate::capture::{Capture, StenoMap};
@@ -24,8 +24,8 @@ pub struct ScanKeys {
     capture: Capture,
     /// The steno keys' state last scan
     down: [bool; NUM_KEYS],
-    /// Calibration ran and keys may still be down from it
-    muted: bool,
+    /// Keys down since calibration ran
+    muted: [bool; NUM_KEYS],
     /// Strokes the brain never got
     pub dropped: u32,
 }
@@ -42,7 +42,7 @@ impl ScanKeys {
             mode: ModeSwitch::new(),
             capture: Capture::new(StenoMap::LYK),
             down: [false; NUM_KEYS],
-            muted: false,
+            muted: [false; NUM_KEYS],
             dropped: 0,
         }
     }
@@ -62,15 +62,18 @@ impl ScanKeys {
         ms: u32,
     ) -> Scan {
         let any_down = keys.contains(&true);
-        if calibrating || (self.muted && any_down) {
-            self.muted = true;
+        if calibrating {
+            self.muted = keys;
             self.clear();
             return Scan {
                 keys: [false; NUM_KEYS],
                 any_down,
             };
         }
-        self.muted = false;
+        for (k, m) in keys.iter_mut().zip(self.muted.iter_mut()) {
+            *m &= *k;
+            *k &= !*m;
+        }
         if self.mode.update(steno_profile, link.alive(ms), !any_down) == Mode::Plain {
             self.clear();
             return Scan { keys, any_down };

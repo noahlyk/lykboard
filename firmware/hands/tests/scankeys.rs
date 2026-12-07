@@ -77,3 +77,11 @@ fn keys_still_held_when_calibration_ends_stay_silent_until_let_go() {
     let s = keys.scan(&mut link, false, false, down(&["R3C2"]), 4);
     assert_eq!(s.keys, down(&["R3C2"]));
 }
+
+#[test]
+fn a_key_stuck_down_after_calibration_does_not_mute_the_others() {
+    let (mut link, mut keys) = (live_link(), ScanKeys::new());
+    keys.scan(&mut link, false, true, down(&["R3C2"]), 1);
+    let s = keys.scan(&mut link, false, false, down(&["R3C2", "R3C3"]), 2);
+    assert_eq!(s.keys, down(&["R3C3"]));
+}
