@@ -189,7 +189,7 @@ Table 10 (pp.62-82) by script for all 100 pins (0 mismatches; `generate.py` asse
 | VCAP_1 / VCAP_2 | 48 / 73 | 2.2 uF each, ESR < 2 ohm | 3.16 p.32 |
 | PH0 / PH1 (OSC) | 12 / 13 | 25 MHz crystal + 2 x 12 pF | Table 10 p.65, Tables 40/48 |
 | NRST | 14 | 100 nF at the pin, PP2, SWD pad 4 | Table 10 p.65, Fig. 47 p.154 |
-| BOOT0 | 94 | 10 k (R331) to GND at the pin, 470 ohm (R332) to PP1 | Table 10 p.82, levels Table 61 p.148 |
+| BOOT0 | 94 | 5.1 k (R331) to GND at the pin, 470 ohm (R332) to PP1 | Table 10 p.82, levels Table 61 p.148 |
 | OTG_HS_REXT | 53 | 3.0 k 0.1 % 25 ppm to GND (R330, C136963), 2.0 mm from the pin | Table 10 p.72, Table 51 p.143 |
 | VDDPHYHS | 54 | +3V3, 100 nF + 1 uF | Table 10 p.72, 3.14 p.30, Table 16 p.105 |
 | VDD12OTGHS | 55 | 2.2 uF (PHY regulator output; Table 50: 1.1-3.3 uF), C314 5 mm from the pin on B.Cu, no via | Table 10 p.72, Table 50 p.142 |
