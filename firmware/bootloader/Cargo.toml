@@ -18,6 +18,8 @@ lykboard-board = { workspace = true }
 embassy-stm32 = { workspace = true }
 embassy-executor = { workspace = true }
 embassy-time = { workspace = true }
+embassy-sync = { workspace = true }
+embassy-futures = { workspace = true }
 embassy-usb = { workspace = true }
 cortex-m = { workspace = true }
 cortex-m-rt = { workspace = true }

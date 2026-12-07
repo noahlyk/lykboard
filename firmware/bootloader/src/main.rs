@@ -47,8 +47,12 @@
 )]
 
 use embassy_executor::Spawner;
+use embassy_futures::select::select;
 use embassy_stm32::bind_interrupts;
 use embassy_stm32::flash::{Blocking, Flash};
+use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
+use embassy_sync::signal::Signal;
+use embassy_time::Timer;
 use embassy_usb::Builder;
 use embassy_usb::class::dfu::consts::{DfuAttributes, Status};
 use embassy_usb::class::dfu::dfu_mode::{self, DfuState};
@@ -60,7 +64,7 @@ use steno_common::flash_layout::{
     APP, FLASH_BASE, SECTORS, STORE_A, STORE_B, WRITE_SIZE, app_vectors_valid, dfu_write_allowed,
     sector_of,
 };
-use steno_common::usb_ids;
+use steno_common::{dfu, usb_ids};
 
 bind_interrupts!(struct Irqs {
     OTG_HS => InterruptHandler;
@@ -71,6 +75,9 @@ const VERSION: &str = env!("STENO_FW_VERSION");
 const TRANSFER_SIZE: usize = 2048;
 const ROW: usize = WRITE_SIZE as usize;
 const _: () = assert!(TRANSFER_SIZE.is_multiple_of(ROW));
+
+/// The new image is in flash and checked.
+static DOWNLOADED: Signal<ThreadModeRawMutex, ()> = Signal::new();
 
 fn read_word(addr: u32) -> u32 {
     // SAFETY: addr is inside on-chip flash, which is always readable.
@@ -150,7 +157,7 @@ async fn main(spawner: Spawner) {
     let writer = AppWriter::new(Flash::new_blocking(p.FLASH));
     let state = STATE.init(DfuState::new(
         writer,
-        DfuAttributes::CAN_DOWNLOAD | DfuAttributes::WILL_DETACH,
+        DfuAttributes::from_bits_truncate(dfu::ATTRIBUTES),
     ));
     if !app_valid() {
         // Tell the host why we are here (dfu-util shows the status).
@@ -159,7 +166,13 @@ async fn main(spawner: Spawner) {
     dfu_mode::usb_dfu(&mut builder, state, TRANSFER_SIZE, |_| {});
 
     let mut usb = builder.build();
-    usb.run().await;
+    // After a download the host still has to be told it worked (`steno_common::dfu`): restart a little later
+    select(usb.run(), async {
+        DOWNLOADED.wait().await;
+        Timer::after_millis(dfu::RESET_AFTER_MS).await;
+    })
+    .await;
+    cortex_m::peripheral::SCB::sys_reset();
 }
 
 /// Writes the downloaded image into the app region, erasing each sector just before its first row is written.
@@ -268,6 +281,7 @@ impl dfu_mode::Handler for AppWriter {
         if !app_valid() {
             return Err(Status::ErrVerify);
         }
+        DOWNLOADED.signal(());
         Ok(())
     }
 

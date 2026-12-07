@@ -745,7 +745,9 @@ dependencies = [
  "cortex-m-rt",
  "critical-section",
  "embassy-executor",
+ "embassy-futures",
  "embassy-stm32",
+ "embassy-sync",
  "embassy-time",
  "embassy-usb",
  "lykboard-board",
@@ -1056,6 +1058,8 @@ dependencies = [
 name = "steno-common"
 version = "0.1.0"
 dependencies = [
+ "embassy-usb",
+ "embassy-usb-driver",
  "serde_json",
  "steno-keyengine",
  "steno-protocol",
