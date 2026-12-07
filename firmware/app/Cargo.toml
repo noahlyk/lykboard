@@ -29,6 +29,8 @@ steno-hands = { workspace = true }
 steno-protocol = { workspace = true }
 
 [features]
-# The ESP32-S3 brain's SPI link task (rev B). Off: the steno hooks stay inert (no brain is ever alive) and the
-# brain's pins are not driven.
+default = ["brain"]
+# The ESP32-S3 brain's SPI link task (rev B). The board works without a brain fitted (steno keys are then plain
+# keys). Off (`--no-default-features`, `cargo fw-build-nobrain`): the brain's pins are not driven at all, for manual
+# work on the ESP32 through its ROM loader.
 brain = []

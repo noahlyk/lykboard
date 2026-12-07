@@ -4,7 +4,8 @@
 #   test      fast Python tests (make test), no CAD venv: the CAD tests skip, as documented in tests/README.md
 #   pcb       make check: KiCad DRC, ERC, plate DRC, USB pair, holes, standoffs, outline, BOM (needs kicad-cli)
 #   cad       CAD venv with uv (Python 3.12, build123d) + cad/src/build.py --no-renders + cad/src/check.py
-#   firmware  fmt, clippy (host and thumbv7em-none-eabihf), host tests, release build of app and bootloader
+#   firmware  fmt, clippy (host and thumbv7em-none-eabihf), host tests, release build of app (with and without the
+#             `brain` feature) and bootloader
 #   slow      STENO_SLOW=1 make test (= make test-all: check_all.sh, full CAD rebuild, firmware cargo test); only on
 #             push and manual runs.  Not yet run on a real runner: the full CAD rebuild with renders may need extra
 #             system packages (OpenGL / offscreen rendering); trim or fix it on the first run.
@@ -72,8 +73,13 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Clippy (target crates)
         run: cargo fw-clippy
+      - name: Clippy (app without the brain)
+        run: cargo fw-clippy-nobrain
       - name: Host tests
         run: cargo test --locked -- --test-threads=4
+      # Without the brain first: the full build comes last, so its app is the one left in target/
+      - name: Build the app without the brain
+        run: cargo fw-build-nobrain --locked
       - name: Build firmware (app + bootloader, release)
         run: cargo fw-build --locked
 
