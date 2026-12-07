@@ -2,6 +2,14 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits and from re-running the checks on 2026-11-29; current status and open items are in `STATUS.md`. Nothing has been ordered or built. The commits after `78e64fe` (2026-11-28) are local only; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-12-06 (branch `brain-first-build`)
+
+- **The brain firmware compiles** (first build, Xtensa toolchain via `espup`): `make brain-build`, `brain-clippy` (`-D warnings`, clean) and `brain-image` (merged image via `espflash save-image --merge --skip-padding`). Release: app 1,289,392 B of the 3 MB slot (41 %), merged image 1,420,464 B, static DRAM 203 KB (160 KB the heap array) with a 138 KB stack, IRAM 14.7 KB. It boots to `steno-brain 0.1.0` in Espressif's QEMU (`esp32s3` machine, 16 MB flash); not run on a chip. Host side unchanged: 522 tests, clippy, fmt, `fw-build`, `--features brain` and `make test` pass.
+- API fixes: `esp_rtos::start` takes `FROM_CPU_INTR0`; `esp_hal` 1.x has no flash driver, so flash goes through `esp-storage` (`FlashStorage`, `read_nor` / `write_nor` / `erase`); DMA buffers via `dma_rx_buffer!` / `dma_tx_buffer!`; no `psram` feature (the module is unconditional); the logger is initialised (`esp_println::logger`); `esp-rom-sys` 0.1.5 pinned in `Cargo.lock` (esp-storage 0.10 does not link against 0.1.4); `rust-version` 1.95.
+- **Partition table changed**: `dict` and `lexicon` are custom partition type 0x40 (subtypes 0x01, 0x02), not `data` with subtypes 0x40 / 0x41: `espflash` (esp-idf-part 0.6) panics on the latter, so the table could not be flashed or merged. The ESP-IDF bootloader reads the new table in QEMU. Offsets and sizes unchanged.
+- Linker arguments moved from `rustflags` to `build.rs`: a `RUSTFLAGS` in the environment replaces the config's and the link failed.
+- Still unverified (`firmware/brain/README.md`): the MMU window ROM calls, the 32-bit flash address cache for the lexicon above 16 MB, 4-byte flash writes (esp-storage uses the ROM routines, likely 24-bit), OTA on the real bootloader, the SPI slave link. `docs/bringup.md` step 3 runs the first of them.
+
 ## 2026-12-06 (branch `rename-lykboard`)
 
 - The project is now **lykboard** (was steno-board). Crates `steno-board/app/bootloader/calib/bench` became `lykboard-board/app/bootloader/calib/bench` (binaries too), the USB strings are `lykboard` / `lykboard DFU` (VID/PID unchanged), the udev rule is `50-lykboard.rules`, the CAD files are `cad/lykboard.sc` and `cad/step/lykboard-assembly.step`, the silk label reads `lykboard rev 2 g<hash>` (text only, copper untouched). Entries below keep the old names as they were written.

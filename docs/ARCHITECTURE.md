@@ -107,13 +107,13 @@ Items 1-10 exist and are host-tested only (branch `fw-roadmap`, 2026-12-05); not
 | 9 | Recovery combo at plug-in | exists: R2C1 + R2C13 (R1C1 stays the DFU key) |
 | 10 | Editor | `lykboard-calib keymap / layer / modtap / mode / taps / heartbeat`; WebHID page not done |
 
-## 5. Two-chip steno (rev B; firmware host-tested only)
+## 5. Two-chip steno (rev B; brain firmware compiled, not run; the rest host-tested)
 
 Crates (`firmware/`): `protocol` (SPI frames, tag-team reports, the ESP32 ROM loader's protocol), `pages` (the MMU
 page window), `steno-engine` (keymux's translator, formatter, orthography, metas, packed dictionary),
 `steno-solver` (lyk's solver, flat lexicon read in place or through the window, deadline), `brain-core` (brain link,
 engine + solver on strokes, offload race, updates, partitions), `hands` (F723 chord capture, link state, typing,
-the tag-team handler), `brain-tools` (packers, `solver-bench`), `brain` (ESP32-S3 glue, not compiled),
+the tag-team handler), `brain-tools` (packers, `solver-bench`), `brain` (ESP32-S3 glue, compiled, not run on a chip),
 `board::brain_link` (F723 SPI3 / IRQ / EN / UART), `lykboard-calib brain` (host). Gates: keymux's 4,437
 Plover-parity cases and 57 translator tests on the port (the dictionary read whole and through a two-page window);
 lyk's answers identical on 5,034 sampled misses (0 diffs at beam 512, and the windowed model identical to the
@@ -222,8 +222,9 @@ the board works on any machine.
 - Zero-copy solver read in place: exists (`firmware/steno-solver`, flat image from lyk's blob; working memory a few
   hundred KB instead of 7 MB of slots), host-tested only; lyk and keymux do not use it yet.
 - `no_std` protocol crate: exists (`firmware/protocol`), host-tested only.
-- Brain firmware: written for `esp-hal` + embassy (esp-rtos), not compiled; Xtensa toolchain via `espup`
-  (`firmware/brain/README.md`).
+- Brain firmware: `esp-hal` 1.2 + embassy (esp-rtos), **compiled, not run on a chip** (2026-12-06): release build clean, app
+  1.29 MB of its 3 MB slot, boots to its first log line in Espressif's QEMU; Xtensa toolchain via `espup`, `make
+  brain-build` (`firmware/brain/README.md`, which lists what is still unverified: MMU window, 4-byte flash, OTA, SPI slave).
 
 ## 7. Rejected
 

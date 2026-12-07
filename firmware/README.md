@@ -268,7 +268,7 @@ Host-tested only; nothing of it has run on a chip. Map: `../docs/ARCHITECTURE.md
 | `brain-core` | the brain's link side, engine + solver on strokes, solver offload to keymux raced against 30 ms, A/B and partition updates, partition table | both chips end to end with corrupted frames; offload, engine commands, Unicode with and without keymux |
 | `hands` | F723 chord capture, link state (strokes and extras resent until acked), US QWERTY typing, Plover key combos, the tag-team handler (`tagteam`) | 19, and through `brain-core` and `calib` |
 | `brain-tools` | `steno-dict-pack` (raw steno only: `lyk build --raw`), `steno-lexicon-pack`, `solver-bench` | |
-| `brain` | ESP32-S3 glue (esp-hal, esp-rtos): **excluded, not compiled**, `brain/README.md` | |
+| `brain` | ESP32-S3 glue (esp-hal, esp-rtos): excluded from the workspace (Xtensa toolchain); **compiled, boots in QEMU, not run on a chip**; `make brain-build`, `brain/README.md` | QEMU: first log line |
 
 F723 side: `board/src/brain_link.rs` (SPI3 + DMA, IRQ lines, EN/GPIO0, ROM-loader USART2; pins and DMA streams
 match the routed rev B board, `pcb/brain-pins.md`) and `app/src/steno.rs` (two hooks in the scan task, the tag-team range in the vendor task; the
@@ -296,7 +296,10 @@ lykboard-calib lexicon push 05-lyk-solver.bin   # or steno-lexicon-pack output -
 lykboard-calib brain recover merged.bin      # ROM loader through the board: bootloader + table + app at 0
 ```
 
-Brain toolchain, build, flash and recovery: `brain/README.md` (`espup install`, `cargo +esp build --release`).
+Brain toolchain, build, flash and recovery: `brain/README.md` (`espup install`, then `make brain-build`, `make brain-clippy`,
+`make brain-image`; the `esp` toolchain is not the workspace's, so the brain is not in `cargo test` or `cargo fw-build`).
+Release build 2026-12-06: app 1.29 MB of its 3 MB slot (41 %), merged image 1.42 MB, static DRAM 203 KB (160 KB of it the
+heap array) with a 138 KB stack, IRAM 14.7 KB; sizes and what is still unverified on a chip in `brain/README.md`.
 Solver and page-window numbers: `docs/solver-bench.md`.
 
 ## Hardware gate: nothing below has been tested

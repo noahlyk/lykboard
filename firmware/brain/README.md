@@ -4,29 +4,47 @@ keymux's steno engine and lyk's solver behind the SPI link to the F723 (`../../d
 is in host-tested crates (`../steno-engine`, `../steno-solver`, `../brain-core`, `../protocol`); this crate is only
 the chip glue: heap and PSRAM, SPI slave with DMA, the IRQ line, the partition table, flash mapping, A/B updates.
 
-**Not compiled yet**: written against esp-hal 1.2 / the esp-hal main branch (2026-12) and esp-rtos 0.4 on a machine
-without the Xtensa toolchain. Expect small API fixes on the first build.
+**Compiled, not run** (2026-12-06): `cargo +esp build --release` and `clippy -D warnings` are clean (esp-hal 1.2.3,
+esp-rtos 0.4, esp-storage 0.10, esp-bootloader-esp-idf 0.6, Xtensa rustc 1.97 nightly from `espup`), and the merged image
+boots to its first log line in Espressif's QEMU (below). Nothing has run on a chip. The calls still unverified on
+hardware are listed at the end of this file.
 
 ## Toolchain (once)
 
 ```
 cargo install espup espflash      # espflash also writes the partition table and the bootloader
 espup install                     # Xtensa Rust toolchain ("esp" channel) + LLVM; writes ~/export-esp.sh
-. ~/export-esp.sh                 # in each shell that builds the brain
 ```
+
+`make brain-build` (from the repo root) sources `~/export-esp.sh` itself (`ESP_ENV=...` to change it); by hand:
+`. ~/export-esp.sh` in each shell that builds the brain. `rust-toolchain.toml` pins the `esp` channel. The linker
+arguments (`-Tlinkall.x`, `-nostartfiles`) come from `build.rs`, not `rustflags`: a `RUSTFLAGS` in the environment
+replaces the config file's `rustflags` and the link then fails (undefined `__exception`). `Cargo.lock` is committed
+(`--locked`): it holds `esp-rom-sys` 0.1.5, which esp-storage 0.10 needs (0.1.4 lacks `esp_rom_spiflash_write_encrypted`),
+and that needs Rust 1.95.
 
 ## Build and flash (dev board, USB on the ESP32-S3)
 
 ```
-cd firmware/brain
-cargo +esp build --release
-espflash flash --chip esp32s3 --flash-size 64mb --partition-table partitions-64mb.csv \
-  target/xtensa-esp32s3-none-elf/release/steno-brain
+make brain-build        # cargo +esp build --release --locked   (under 1 min with the dependencies built)
+make brain-clippy       # clippy -D warnings, +esp
+make brain-image        # firmware/brain/target/brain-merged.bin: bootloader + table + app, no 64 MB padding; prints sizes
 ```
+
+Flash it either as the merged image (`espflash write-bin 0x0 firmware/brain/target/brain-merged.bin`) or straight from
+the ELF with the monitor (`cd firmware/brain && . ~/export-esp.sh && cargo +esp run --release`: `espflash flash --monitor`
+with the 64 MB table, from `.cargo/config.toml`).
+
+The image by hand: `espflash save-image --chip esp32s3 --merge --skip-padding --flash-size 64mb --partition-table
+partitions-64mb.csv target/xtensa-esp32s3-none-elf/release/steno-brain merged.bin` (without `--skip-padding` it is padded
+to 64 MB with 0xFF; `lykboard-calib brain recover` wants the short one). `espflash partition-table partitions-64mb.csv`
+checks the table (it is the checker that rejected `data` partitions with a custom subtype: see below).
 
 `partitions-64mb.csv` (W25Q512JV, 64 MB) is the only table: two 3 MB app slots, `dict` (9.9 MB, ends at 16 MB),
 `lexicon` (48 MB, from 16 MB). Everything but the lexicon is below 16 MB, where the ROM loader and 3-byte flash
-commands reach. Data partitions:
+commands reach. `dict` and `lexicon` are a custom partition type (0x40, subtypes 0x01 and 0x02), not `data` with a custom
+subtype: `espflash` (esp-idf-part 0.6) panics on the latter, as does `esp-bootloader-esp-idf`'s `partition_type()`.
+Data partitions:
 
 ```
 lyk build --raw --out DIR      # raw steno keys: the packer does not read lyk's default alias notation
@@ -36,6 +54,38 @@ cargo run --release -p steno-brain-tools --bin steno-lexicon-pack -- DIR/05-lyk-
 espflash write-bin 0x620000 dict.bin
 espflash write-bin 0x1000000 lexicon.bin
 ```
+
+## Sizes (release, 2026-12-06, `size -A`)
+
+| What | Size | Limit |
+|---|---|---|
+| App image (the part of the ELF that is flashed) | 1,289,392 B | 3,145,728 B slot: **41.0 %, 1.8 MB spare** |
+| Merged image without padding (bootloader + table + app) | 1,420,464 B | |
+| Flash-mapped code (`.text`, IROM) / rodata | 879,953 / 374,144 B | |
+| IRAM (`.vectors` + `.rwtext`) | 14,700 B | about 296 KB |
+| Static DRAM (`.data` 20,224 + `.bss` 168,512, of which the 160 KB heap array) | 203,440 B | `dram_seg` 341,760 B |
+| Main stack (what is left of `dram_seg`) | 138,320 B | the link asserts 128 KB |
+| `dram2` (72 KB, `0x3FCDB700-0x3FCED710`) | unused | could be a second heap region |
+
+The big working memory (history, solver) goes to the 8 MB PSRAM through `esp_alloc::psram_allocator!`, not counted here.
+
+## Emulator (QEMU, boots to the first log line)
+
+Espressif's QEMU fork has an `esp32s3` machine (prebuilt: `gh release download -R espressif/qemu`, the
+`qemu-xtensa-softmmu-...-x86_64-linux-gnu.tar.xz`; it needs the system `libslirp`). It only takes 2-16 MB flash images,
+so the 64 MB table is cut to 16 MB (the lexicon partition then lies outside the emulated flash: the brain starts
+without dictionary or solver, which is also what a blank board does):
+
+```
+truncate -s 16M merged.bin     # after `make brain-image`, padded: espflash save-image without --skip-padding, then truncate
+qemu-system-xtensa -nographic -machine esp32s3 -drive file=merged.bin,if=mtd,format=raw \
+  -global driver=ssi_psram,property=is_octal,value=true -m 8M
+```
+
+Seen: ROM, the ESP-IDF 2nd stage bootloader reading the table (custom type 0x40 included), `Loaded app from partition at
+offset 0x20000`, then `steno-brain 0.1.0` and `dictionary false, solver false`. That covers the clock, heap, PSRAM
+allocator, `esp_rtos::start`, the partition table read and the data partition probe; the SPI slave, the IRQ lines, the
+MMU mapping and flash writes are not exercised (no F723, no data partitions, QEMU's flash controller).
 
 ## Reading the partitions (`src/flash.rs`, UNVERIFIED on the chip)
 
@@ -69,3 +119,19 @@ until it is checked; `espflash write-bin` meanwhile).
   brain recover merged.bin`: SLIP, sync, optional baud change, flash begin / data / end, `otadata` erased so it boots the first
   slot). The ROM loader cannot be erased, so the brain cannot be bricked. A merged image: `espflash save-image
   --chip esp32s3 --merge --flash-size 64mb --partition-table partitions-64mb.csv ELF merged.bin`.
+
+## Still unverified (reading the crate sources settled the API, not the behaviour)
+
+- ROM `Cache_Dbus_MMU_Set` / `Cache_Invalidate_Addr` (both symbols exist in `esp-rom-sys`'s ESP32-S3 ROM linker script;
+  the signatures are ESP-IDF's) on the 0x3CC0_0000-0x3DFF_FFFF range: that it does not collide with rodata or the PSRAM
+  mapping, and that `booted_partition()` (which reads MMU entry 0) is untouched.
+- The SPI0 cache in 32-bit address mode for the lexicon above 16 MB (the bootloader espflash writes is the plain ESP-IDF
+  one: its `SPI Flash Size : 64MB` line is printed, 32-bit cache addressing is not known to be on).
+- 4-byte flash commands: `esp-storage` calls the ROM `esp_rom_spiflash_*` routines, which very likely use 24-bit
+  addresses; `FLASH_4BYTE_WRITES` stays off, a lexicon update over the link is refused, `espflash write-bin` meanwhile.
+- OTA: `Ota::set_current_app_partition` on this table and the bootloader's A/B choice (host-tested logic in
+  `brain-core/src/ota.rs`; the crate calls are compiled, not run).
+- The SPI2 slave with DMA on GPIO10-13 and the IRQ lines against the real F723 (`esp_hal::spi::slave` is marked unstable).
+- Log output: `esp-println` `auto` prints on USB Serial/JTAG once a host is seen on it, else on UART0, which is wired to
+  the F723's USART2.
+

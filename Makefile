@@ -1,6 +1,6 @@
 # lykboard: reproduce and check the whole design.  See docs/SETUP.md for the tools.
 PCB := pcb/kicad
-.PHONY: help layout pcb check fab plate print outline clean cad fabpack test test-all models3d showcase
+.PHONY: help layout pcb check fab plate print outline clean cad fabpack test test-all models3d showcase brain-build brain-clippy brain-image
 
 help:
 	@echo "make layout   regenerate pcb/layout.json from layout/layout.html (node)"
@@ -13,6 +13,9 @@ help:
 	@echo "make fabpack  write the ready-to-send folder cad/fab/ (needs make cad first; docs/manufacturing.md)"
 	@echo "make test     fast tests (unit, consistency, CAD report, negative checks), about 30 s; see tests/README.md"
 	@echo "make test-all everything: fast tests plus check_all.sh, make cad and firmware cargo test (STENO_SLOW=1, many minutes)"
+	@echo "make brain-build   ESP32-S3 brain firmware (needs espup: firmware/brain/README.md): cargo +esp build --release"
+	@echo "make brain-clippy  clippy -D warnings on the brain crate (+esp)"
+	@echo "make brain-image   flashable merged image firmware/brain/target/brain-merged.bin (espflash, 64 MB table), prints the sizes"
 	@echo "make clean    remove pcb/fab/ and pcb/tools/__pycache__"
 	@echo "make cad      3D CAD of the whole keyboard + case: cad/step, cad/stl, cad/renders, then cad/src/check.py (venv: cad/README.md)"
 
@@ -66,6 +69,22 @@ showcase: models3d
 # Ready-to-send manufacturing folder cad/fab/ (plate DXF/SVG, case STEP/STL, PCB Gerbers, MANIFEST).  Needs `make cad` outputs.  Never uploads anything; see docs/manufacturing.md.
 fabpack:
 	nice -n 10 $(CAD_PY) cad/src/export_fab.py
+
+# ---- ESP32-S3 brain (firmware/brain, its own workspace; Xtensa toolchain from `espup install`) ----
+ESP_ENV ?= $(HOME)/export-esp.sh
+BRAIN_ELF := firmware/brain/target/xtensa-esp32s3-none-elf/release/steno-brain
+brain-build:
+	cd firmware/brain && . $(ESP_ENV) && nice -n 10 cargo +esp build --release --locked
+
+brain-clippy:
+	cd firmware/brain && . $(ESP_ENV) && nice -n 10 cargo +esp clippy --release --locked -- -D warnings
+
+# --skip-padding: the merged image without the 0xFF tail up to 64 MB (what `lykboard-calib brain recover` streams)
+brain-image: brain-build
+	cd firmware/brain && . $(ESP_ENV) && espflash save-image --chip esp32s3 --merge --skip-padding --flash-size 64mb \
+	  --partition-table partitions-64mb.csv ../../$(BRAIN_ELF) target/brain-merged.bin
+	cd firmware/brain && . $(ESP_ENV) && espflash partition-table partitions-64mb.csv
+	cd firmware/brain && . $(ESP_ENV) && xtensa-esp32s3-elf-size -A ../../$(BRAIN_ELF) | grep -E '^\.(text|rodata|rwtext|data|bss|stack|vectors) ' ; ls -l target/brain-merged.bin
 
 clean:
 	rm -rf pcb/fab pcb/tools/__pycache__
