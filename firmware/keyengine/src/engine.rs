@@ -7,6 +7,7 @@
 //! (`queue::OutQueue`). Board actions the engine does not know (consumer keys, mouse keys, commands, ...) are
 //! `Action::Extra(X)`; the engine latches them and hands their press and release to the sink.
 
+use crate::buf::Buf;
 use crate::dt::{DtProcessor, Due};
 use crate::layers::{LayerId, LayerStack, MAX_LAYERS};
 use crate::mt::{MtAction, MtConfig, MtProcessor, MtResolution};
@@ -44,6 +45,9 @@ pub enum Action<X> {
     TapDance(Sub, Sub),
     /// One-shot modifier (a modifier usage).
     OneShot(u8),
+    /// A key and the key opposing it (keymux `SOCD(key, [other])`): of the two, the one pressed last is the only
+    /// one down, and letting it go hands the press back to the one still held.
+    Socd(u8, u8),
     /// A board action: latched like a key, pressed and released through `Sink::extra`.
     Extra(X),
 }
@@ -96,6 +100,7 @@ enum Held<X> {
     Mt,
     Dt(Option<(Sub, SubHeld)>),
     Osm,
+    Socd(u8, u8),
     Extra(X),
     /// A key whose press did nothing to undo (TG, TO, no-op).
     Nothing,
@@ -116,6 +121,9 @@ impl Timing {
     };
 }
 
+/// SOCD keys that can be down at once.
+const MAX_SOCD_HELD: usize = 8;
+
 #[derive(Clone, Debug)]
 pub struct Engine<X: ExtraAction, const N: usize> {
     latched: [Option<Held<X>>; N],
@@ -123,6 +131,8 @@ pub struct Engine<X: ExtraAction, const N: usize> {
     mt: MtProcessor<N>,
     dt: DtProcessor<Sub>,
     osm: OsmProcessor,
+    /// SOCD keys physically down, oldest first (the usage each names).
+    socd: Buf<u8, MAX_SOCD_HELD>,
     stats: TapStats<N>,
     learning: bool,
     down: usize,
@@ -142,6 +152,7 @@ impl<X: ExtraAction, const N: usize> Engine<X, N> {
             mt: MtProcessor::new(mt),
             dt: DtProcessor::new(term, t.dance_window_ms as u32),
             osm: OsmProcessor::new(term, t.oneshot_timeout_ms as u32),
+            socd: Buf::new(),
             stats: TapStats::new(),
             learning: true,
             down: 0,
@@ -215,6 +226,7 @@ impl<X: ExtraAction, const N: usize> Engine<X, N> {
         self.mt.reset_keys();
         self.dt.clear();
         self.osm.clear();
+        self.socd.clear();
         self.down = 0;
     }
 
@@ -245,7 +257,7 @@ impl<X: ExtraAction, const N: usize> Engine<X, N> {
         }
         self.stats.record_press(k, at);
         self.settle_dances(map, at, sink);
-        let mut due = crate::buf::Buf::<Due<Sub>, { crate::dt::MAX_DANCES }>::new();
+        let mut due = Buf::<Due<Sub>, { crate::dt::MAX_DANCES }>::new();
         self.dt.interrupted_by(key, &mut |d| {
             due.push(d);
         });
@@ -282,12 +294,38 @@ impl<X: ExtraAction, const N: usize> Engine<X, N> {
             .on_other_key_release(key, &mut |m| sink.key(m, false, true));
     }
 
+    /// `u` (opposed by `other`) went down or up: the old winner of the pair comes up, the new one goes down.
+    fn socd_change(&mut self, u: u8, other: u8, down: bool, sink: &mut impl Sink<X>) {
+        let winner =
+            |held: &Buf<u8, MAX_SOCD_HELD>| held.iter().rev().find(|&&h| h == u || h == other).copied();
+        let before = winner(&self.socd);
+        let at = self.socd.position(|&h| h == u);
+        match (down, at) {
+            (true, None) => {
+                self.socd.push(u);
+            }
+            (false, Some(i)) => {
+                self.socd.remove(i);
+            }
+            _ => {}
+        }
+        let after = winner(&self.socd);
+        if before != after {
+            if let Some(b) = before {
+                sink.key(b, false, false);
+            }
+            if let Some(a) = after {
+                sink.key(a, true, false);
+            }
+        }
+    }
+
     fn expire_oneshots(&mut self, at: Ms, sink: &mut impl Sink<X>) {
         self.osm.expire(at, &mut |m| sink.key(m, false, true));
     }
 
     fn settle_dances(&mut self, map: &impl Keymap<X>, at: Ms, sink: &mut impl Sink<X>) {
-        let mut due = crate::buf::Buf::<Due<Sub>, { crate::dt::MAX_DANCES }>::new();
+        let mut due = Buf::<Due<Sub>, { crate::dt::MAX_DANCES }>::new();
         self.dt.due(at, &mut |d| {
             due.push(d);
         });
@@ -388,6 +426,11 @@ impl<X: ExtraAction, const N: usize> Engine<X, N> {
                     sink.key(m, true, true);
                 }
                 Held::Osm
+            }
+            Action::Socd(u, other) => {
+                // No mod-tap is decided here, as in keymux `emit_socd`.
+                self.socd_change(u, other, true, sink);
+                Held::Socd(u, other)
             }
             Action::Extra(x) => {
                 if x.is_key_like() {
@@ -490,6 +533,7 @@ impl<X: ExtraAction, const N: usize> Engine<X, N> {
                     sink.key(m, false, true);
                 }
             }
+            Held::Socd(u, other) => self.socd_change(u, other, false, sink),
             Held::Extra(x) => sink.extra(key, x, false),
             Held::Nothing => {}
         }
@@ -509,7 +553,7 @@ fn press_mods<X>(mods: u8, down: bool, sink: &mut impl Sink<X>) {
 pub fn consumes_one_shot<X: ExtraAction>(action: &Action<X>) -> bool {
     match action {
         Action::Key(u) | Action::KeyMods(u, _) => !is_modifier(*u),
-        Action::ModTap(..) | Action::TapDance(..) => true,
+        Action::ModTap(..) | Action::TapDance(..) | Action::Socd(..) => true,
         Action::Extra(x) => x.is_key_like(),
         Action::OneShot(_)
         | Action::Mo(_)

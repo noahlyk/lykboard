@@ -280,3 +280,34 @@ fn layer_change_never_changes_a_held_mod_tap() {
     p.press(A, 1010); // a layer key does not resolve the mod-tap
     assert_eq!(p.release(F, 1020), tap(F));
 }
+
+/// keymux's `fix/mt-roll-release`: every key a mod-tap presses is released, whatever order the two keys come up in
+/// and with or without permissive hold; nothing stays down and the next tap works.
+#[test]
+fn every_key_a_rolled_mod_tap_presses_is_released() {
+    for permissive_hold in [true, false] {
+        for nested in [false, true] {
+            // S (plain) and D (mod-tap), same hand as F, within the roll window
+            for second in [S, D] {
+                let mut p = processor(MtConfig {
+                    permissive_hold,
+                    ..MtConfig::DEFAULT
+                });
+                let mut ev = p.press(F, 0);
+                ev.extend(p.press(second, 50));
+                let (one, two) = if nested { (second, F) } else { (F, second) };
+                ev.extend(p.release(one, 90));
+                ev.extend(p.release(two, 130));
+                ev.extend(p.press(F, 700));
+                ev.extend(p.release(F, 750));
+                let mut down = std::collections::HashSet::new();
+                for &(u, d) in &ev {
+                    let changed = if d { down.insert(u) } else { down.remove(&u) };
+                    assert!(changed, "{ev:?}");
+                }
+                assert!(down.is_empty(), "left down: {ev:?}");
+                assert_eq!(ev[0], (F, true), "{ev:?}");
+            }
+        }
+    }
+}

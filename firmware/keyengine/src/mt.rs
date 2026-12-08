@@ -19,7 +19,8 @@
 //! Differences from keymux, on purpose:
 //! - Undecided keys are resolved in the order they went down (keymux walks a `HashMap`: arbitrary order).
 //! - A mod-tap resolved to its tap by a same-hand roll keeps the tap key down until the mod-tap comes up and then
-//!   releases it. keymux sends the tap key's press and forgets the key, so nothing ever releases it.
+//!   releases it. keymux up to `fix/mt-roll-release` sent the tap key's press and forgot the key, so nothing ever
+//!   released it.
 
 use crate::stats::RollingStats;
 use crate::{Hand, Ms, elapsed};
