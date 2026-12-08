@@ -426,7 +426,7 @@ fn the_steno_profile_types_nothing_from_keys_that_are_not_steno_keys() {
     for brain in [false, true] {
         for i in 0..steno_common::keytable::NUM_KEYS {
             let id = steno_common::keytable::KEY_IDS[i];
-            if StenoMap::LYK.is_steno(i) || [F1, F8, F9, F10, CAPS, ESC, FN].contains(&id) {
+            if StenoMap::LYK.is_steno(i) || [F1, F8, F9, F10, CAPS, ESC, FN, "R3C1"].contains(&id) {
                 continue;
             }
             let mut b = Board::in_slot(STENO, brain);
@@ -532,4 +532,117 @@ fn recovery_restores_these_defaults() {
         b.svc.keymap(TYPING).unwrap().layers[0][idx(F9)],
         Action::To(LAYER_NOHRM)
     );
+}
+
+const TABKEY: &str = "R3C1";
+
+/// The key left of Q: tap Tab, hold the mouse layer, with the home-row mods' timing and rules.
+#[test]
+fn the_key_left_of_q_taps_tab_and_holds_the_mouse_layer() {
+    for slot in [TYPING, PRACTICE, STENO] {
+        let mut b = Board::in_slot(slot, false);
+        b.clear();
+        hold(&mut b, TABKEY, 40);
+        assert_eq!(b.reports, [vec![k::TAB], vec![]], "tapped, {slot}");
+        b.wait(200);
+        b.clear();
+        hold(&mut b, TABKEY, 400);
+        assert_eq!(b.reports, [vec![k::TAB], vec![]], "held alone, {slot}");
+    }
+    // another key while it is down: the mouse layer, for that key too, even pressed at once
+    for after in [1, 80, 400] {
+        let mut b = typing();
+        b.set(TABKEY, true);
+        b.wait(after);
+        b.set(J, true);
+        b.wait(5);
+        assert!(
+            b.kb.mouse_layer() && b.kb.mouse_active(),
+            "after {after} ms"
+        );
+        b.set(J, false);
+        b.set(TABKEY, false);
+        b.wait(40);
+        assert!(!b.kb.mouse_layer());
+        assert!(b.reports.is_empty(), "no Tab, no j: {:?}", b.reports);
+    }
+    // a key the mouse layer does not take falls through, with its own home-row role
+    let mut b = typing();
+    b.set(TABKEY, true);
+    b.wait(200);
+    b.set(SEMI, true);
+    b.wait(5);
+    assert!(
+        b.reports.is_empty(),
+        "; is still a mod-tap: {:?}",
+        b.reports
+    );
+    b.set(SEMI, false);
+    b.set(TABKEY, false);
+    b.wait(40);
+    assert_eq!(b.reports, [vec![k::SEMICOLON], vec![]]);
+}
+
+#[test]
+fn tab_shortcuts_and_a_held_tab() {
+    // Alt+Tab with the home-row Alt, Ctrl+Tab with either home-row Ctrl and the Ctrl key
+    for (id, modifier) in [
+        (S, k::LALT),
+        (D, k::LCTRL),
+        (KKEY, k::RCTRL),
+        ("R6C1", k::LCTRL),
+    ] {
+        let mut b = typing();
+        b.set(id, true);
+        b.wait(60);
+        b.set(TABKEY, true);
+        b.wait(30);
+        b.set(TABKEY, false);
+        b.wait(40);
+        b.set(id, false);
+        b.wait(40);
+        assert!(
+            b.reports.contains(&vec![modifier, k::TAB]),
+            "{id}: {:?}",
+            b.reports
+        );
+        assert_eq!(b.reports.last(), Some(&vec![]));
+    }
+    // tapped, then held: Tab stays down and the host repeats it
+    let mut b = typing();
+    hold(&mut b, TABKEY, 40);
+    b.wait(20);
+    b.clear();
+    b.set(TABKEY, true);
+    b.wait(1);
+    assert_eq!(b.reports, [] as [Vec<u8>; 0], "past the 100 ms window");
+    b.set(TABKEY, false);
+    b.wait(40);
+    b.clear();
+    b.set(TABKEY, true);
+    b.set(TABKEY, false);
+    b.wait(10);
+    b.set(TABKEY, true);
+    b.wait(400);
+    assert_eq!(b.reports.last(), Some(&vec![k::TAB]));
+    b.set(TABKEY, false);
+    b.wait(5);
+    assert_eq!(b.reports.last(), Some(&vec![]));
+}
+
+#[test]
+fn in_gaming_and_in_a_bios_the_key_left_of_q_is_plain_tab() {
+    for boot in [false, true] {
+        let mut b = Board::in_slot(GAMING, false);
+        b.boot_protocol = boot;
+        b.clear();
+        b.set(TABKEY, true);
+        b.wait(1);
+        assert_eq!(b.reports, [vec![k::TAB]], "boot {boot}");
+        b.set(TABKEY, false);
+    }
+    let mut b = typing();
+    b.chord(&[FN, TABKEY]);
+    b.wait(40);
+    assert_eq!(b.reports, [vec![k::TAB], vec![]], "Fn still gives Tab");
 }

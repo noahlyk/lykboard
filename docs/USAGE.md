@@ -32,7 +32,7 @@ It behaves like the owner's keymux config (Glove80 overrides), so it is the same
 ```
  Esc*  F1*  F2   F3   F4   F5   F6   F7   F8*  F9*  F10* F11  F12
  `     1    2    3    4    5    6    7    8    9    0    -    =
- mouse Q    W    E    R    T    Y    U    I    O    P    [    ]
+ Tab*  Q    W    E    R    T    Y    U    I    O    P    [    ]
  Esc   A/Su S/Al D/Ct F/Sh G    H    J/Sh K/Ct L/AG ;/Su '    \
  LSft  Z    X    C    V    B    N    M    ,    .    /    CMD* PgUp
  LCtl  LSup NAV* ............................  RAlt Fn   RCtl PgDn
@@ -48,7 +48,7 @@ It behaves like the owner's keymux config (Glove80 overrides), so it is the same
 | F1 | back to base: every layer off |
 | F9 | no home-row mods. There F9 types F9; F1 or the top-left key leaves |
 | F10 / F8 | steno / practice |
-| key left of Q | mouse layer (board only; **Tab = Fn + it**) |
+| key left of Q | tap = Tab, hold = [mouse layer](#mouse-layer-hold-the-key-left-of-q). Home-row mod rules: another key = mouse layer, held alone = Tab, tap then hold = Tab repeats. Fn + it is Tab too |
 
 Home-row mods: term 130 ms, another key = hold, no roll detection (a fast same-hand roll is a modifier), a hold that
 did nothing types the letter, tap then hold within 100 ms repeats the letter, adaptive (margin 15 ms), predictive,
@@ -81,7 +81,7 @@ Keys not listed do what they do without Fn. A key keeps the action it had when i
 | Esc | typing -> steno; elsewhere back to typing ([Profiles](#profiles)) |
 | top-left (Caps cap) | game mode on / off |
 | 1 ... 0 - = | F13 ... F24 |
-| mouse key | Tab |
+| key left of Q | Tab, at once |
 | Q W E R T | Rewind, Stop, Fast-forward, Eject, Record |
 | Y O P | Home, End, Insert |
 | [ ] | Zoom out, in |
@@ -123,6 +123,7 @@ Deeper press = faster. Other keys type as usual; Fn wins over the mouse layer.
 | `W`/`S`, `A`/`D` | SOCD: the one pressed last wins, the other comes back |
 | `A S D F`, left Alt | plain (no home-row mods, no nav) |
 | `J K L ;` | home-row mods stay on, as in keymux |
+| key left of Q | plain Tab (no mouse layer) |
 | everything else | as typing (Esc, F1/F8/F9/F10, command layer) |
 
 **Practice** (steno practice on the PC): typing without home-row mods; the thumbs send `C V N M` (the steno `A O E U`
@@ -156,7 +157,7 @@ keys); nav and command layers work; Esc and the top-left key go back to typing. 
 ## Another computer
 
 - Nothing to install: keymaps, layers, mod-tap, SOCD and (with the brain) steno run on the board.
-- **BIOS / boot menu** (boot protocol): a plain keyboard, so F1-F12 type, no home-row mods, 6 keys at once.
+- **BIOS / boot menu** (boot protocol): a plain keyboard, so F1-F12 type, the key left of Q is Tab, no home-row mods, 6 keys at once.
 - Media and volume keys are standard consumer usages (any OS); NKRO in the OS.
 - macOS: Super is Cmd, Alt is Option. A non-US host layout moves characters, and right Alt may be AltGr.
 - Needs a PC with keymux: command ids, window / game detection, Unicode steno output, solver offload.
@@ -206,7 +207,7 @@ go through keymux, else become an ASCII spelling.
 
 - Keys that are not steno keys type nothing, as on a keymux steno layer (F row, `` ` - = ] \ ``, bottom row,
   modifiers, PgUp, PgDn).
-- Still work: F1, F8, F9, F10, the Fn layer (Fn+B, media) and the mouse key. Fn and mouse functions on steno keys are
+- Still work: F1, F8, F9, F10, the Fn layer (Fn+B, media) and the Tab / mouse key. Fn and mouse functions on steno keys are
   gone while the brain captures them.
 - **Leave:** Esc, the top-left key, F1 or Fn+Esc (base), F8 (practice), or replug. A stroke still held is dropped.
 
@@ -256,6 +257,7 @@ Edits are RAM only until `calib profile save <slot>`. Key ids are `R<row>C<colum
 | Depth bind (2nd action deeper) | `calib bind set gaming 0 R3C3 800 shift --when held` |
 | Remap | `calib keymap set typing base R4C1 caps` |
 | Mod-tap | `calib keymap set typing base R4C5 mt:f/lshift` |
+| Layer-tap | `calib keymap set typing base R3C1 lt:tab/mouse` |
 | SOCD in the keymap | `calib keymap set gaming base R4C2 socd:a/d` |
 | Tap-dance | `calib keymap set typing base R4C1 dt:esc/caps` |
 | One-shot modifier | `calib keymap set typing base R5C1 osm:lshift` |

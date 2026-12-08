@@ -177,6 +177,13 @@ impl<const N: usize> MtProcessor<N> {
         matches!(self.slots.get(key), Some(Slot::Undecided(_)))
     }
 
+    /// A layer-tap is undecided.
+    pub fn any_undecided_layer(&self) -> bool {
+        self.order.iter().any(|&k| {
+            matches!(self.slots[k as usize], Slot::Undecided(m) if crate::held_layer(m.hold).is_some())
+        })
+    }
+
     /// Any mod-tap undecided.
     pub const fn any_undecided(&self) -> bool {
         !self.order.is_empty()
@@ -223,7 +230,10 @@ impl<const N: usize> MtProcessor<N> {
         if self.cfg.cross_hand_unwrap && hand != Hand::Unknown {
             // keymux checks every key it keeps as held, the unwrapped ones included.
             let opposite = self.slots.iter().any(|s| match s {
-                Slot::Hold(h) | Slot::Unwrapped(h) => h.hand != Hand::Unknown && h.hand != hand,
+                // A held layer is not a modifier: it unwraps nothing.
+                Slot::Hold(h) | Slot::Unwrapped(h) => {
+                    crate::held_layer(h.hold).is_none() && h.hand != Hand::Unknown && h.hand != hand
+                }
                 _ => false,
             });
             if opposite {

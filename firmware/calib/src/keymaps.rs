@@ -56,7 +56,7 @@ keymap commands (protocol 5; edits are RAM only until `profile save <slot>`, whi
   mode set <slot> <normal|stream|raw> --keys all|R3C4,R3C5,...
   taps                                      tap statistics of every key (average tap, samples, thresholds)
   heartbeat                                 host heartbeat; prints the active slot, override and raw-key state
-actions: a | ctrl+shift+t | trans | none | mo:N | tg:N | to:N | mt:tap/hold | dt:tap/double | osm:mod | cmd:N |
+actions: a | ctrl+shift+t | trans | none | mo:N | tg:N | to:N | mt:tap/hold | lt:tap/layer | dt:tap/double | osm:mod | cmd:N |
          profile:N[/layer] | socd:key/opposing | game | consumer:0xNN | mouse:left|right|up|down|wheelup|wheeldown|panleft|panright|btn1-5 | fn |
          mouselayer | boot | wasd
 layers: 0-5 or base, fn, mouse, nav, nohrm, cmd";
@@ -298,6 +298,15 @@ pub fn parse_action(s: &str) -> Result<Action, String> {
                 .ok_or("mt needs tap/hold, e.g. mt:f/lshift")?;
             Action::ModTap(parse_usage(t)?, parse_usage(h)?)
         }
+        Some(("lt", v)) => {
+            let (t, l) = v
+                .split_once('/')
+                .ok_or("lt needs tap/layer, e.g. lt:tab/mouse")?;
+            Action::ModTap(
+                parse_usage(t)?,
+                steno_common::keymap::layer_hold(parse_layer(l)?),
+            )
+        }
         Some(("dt", v)) => {
             let (a, b) = v
                 .split_once('/')
@@ -362,7 +371,10 @@ pub fn action_text(a: Action) -> String {
         Action::Mo(l) => format!("mo:{l}"),
         Action::Tg(l) => format!("tg:{l}"),
         Action::To(l) => format!("to:{l}"),
-        Action::ModTap(t, h) => format!("mt:{}/{}", usage_name(t), usage_name(h)),
+        Action::ModTap(t, h) => steno_common::keymap::held_layer(h).map_or_else(
+            || format!("mt:{}/{}", usage_name(t), usage_name(h)),
+            |l| format!("lt:{}/{l}", usage_name(t)),
+        ),
         Action::TapDance(a, b) => format!("dt:{}/{}", sub_text(a), sub_text(b)),
         Action::OneShot(u) => format!("osm:{}", usage_name(u)),
         Action::Cmd(id) => format!("cmd:{id}"),
@@ -938,6 +950,7 @@ mod tests {
             "tg:4",
             "to:0",
             "mt:f/lshift",
+            "lt:tab/2",
             "dt:b/c",
             "dt:esc/mo:3",
             "dt:osm:lctrl/to:5",

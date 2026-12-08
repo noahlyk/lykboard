@@ -63,3 +63,20 @@ pub enum Hand {
 pub const fn is_modifier(usage: u8) -> bool {
     usage >= 0xE0 && usage <= 0xE7
 }
+
+/// A mod-tap whose hold is a layer instead of a modifier (a layer-tap): the hold usage `LAYER_HOLD | layer`, in the
+/// range HID leaves unused. Every mod-tap rule applies to it.
+pub const LAYER_HOLD: u8 = 0xF0;
+
+pub const fn layer_hold(layer: u8) -> u8 {
+    LAYER_HOLD | layer
+}
+
+/// The layer a mod-tap's hold names, if it names one.
+pub const fn held_layer(usage: u8) -> Option<u8> {
+    if usage >= LAYER_HOLD {
+        Some(usage - LAYER_HOLD)
+    } else {
+        None
+    }
+}

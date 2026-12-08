@@ -16,7 +16,7 @@
 //! commands of protocol 5 are `handle_keymap`.
 
 use crate::engine::{Engine, KeyTarget};
-use crate::keymap::{BoardEvent, DEFAULT_KEYMAP, Keyboard};
+use crate::keymap::{BoardEvent, Keyboard};
 use crate::keymaps::{self, Keymap, KeymapSet};
 use crate::keytable::NUM_KEYS;
 use crate::modes::Modes;
@@ -32,6 +32,8 @@ use crate::switch::{Event, Refused, Source, Switcher};
 
 const GAMING: usize = 0;
 const TYPING: usize = 1;
+
+static BOOT_KEYMAP: Keymap = Keymap::boot();
 
 /// What `handle` decided.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,7 +175,7 @@ impl ProfileService {
     /// board is a plain keyboard.
     pub fn keymap_for(&self, boot_protocol: bool) -> &Keymap {
         if boot_protocol {
-            &DEFAULT_KEYMAP
+            &BOOT_KEYMAP
         } else {
             self.active_keymap()
         }

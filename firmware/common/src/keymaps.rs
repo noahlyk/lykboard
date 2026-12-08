@@ -431,6 +431,9 @@ impl Action {
         match self {
             Self::Mo(l) | Self::Tg(l) | Self::To(l) if !layer_ok(l) => Err("layer out of range"),
             Self::ModTap(t, h) if t == 0 || h == 0 => Err("mod-tap needs a tap and a hold usage"),
+            Self::ModTap(_, h) if keyengine::held_layer(h).is_some_and(|l| !layer_ok(l)) => {
+                Err("layer out of range")
+            }
             Self::OneShot(m) if !keyengine::is_modifier(m) => {
                 Err("one-shot needs a modifier usage (0xE0-0xE7)")
             }
@@ -549,6 +552,16 @@ impl Keymap {
             mt: MtSettings::DEFAULT,
             modes: [KeyMode::Normal; NUM_KEYS],
         }
+    }
+
+    /// The boot protocol's keymap: the common tables, with Tab on the key left of Q (a BIOS needs it).
+    pub const fn boot() -> Self {
+        let mut map = Self::plain();
+        let Some(key) = key_index("R3C1") else {
+            panic!("pcb/layout.json has no R3C1");
+        };
+        map.layers[0][key] = Action::Key(crate::hid::key::TAB);
+        map
     }
 
     /// The common tables, the slot's defaults (`keymap::slot_defaults`) and the owner's mod-tap settings; learning

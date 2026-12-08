@@ -17,7 +17,9 @@
 //! release of Left, never a stray H, and a layer change never changes a key that is already down.
 
 use crate::hid::{ConsumerReport, NkroReport, consumer as c, key as k};
-use crate::keymaps::{Extra, Keymap, LAYER_BASE, LAYER_CMD, LAYER_FN, LAYER_NAV, LAYER_NOHRM};
+use crate::keymaps::{
+    Extra, Keymap, LAYER_BASE, LAYER_CMD, LAYER_FN, LAYER_MOUSE, LAYER_NAV, LAYER_NOHRM,
+};
 use crate::keytable::{NUM_KEYS, key_index};
 use crate::mouse::{MouseAction, MouseInput};
 use keyengine::Ms as Millis;
@@ -25,6 +27,7 @@ use keyengine::buf::Buf;
 pub use keyengine::engine::Sub;
 use keyengine::engine::{Engine, Sink};
 use keyengine::queue::OutQueue;
+pub use keyengine::{held_layer, layer_hold};
 
 /// What a key does on one layer. The default tables use only the first group (no dual-role keys); the rest are
 /// for keymaps edited at run time.
@@ -258,6 +261,10 @@ const NAV: u8 = LAYER_NAV;
 const NH: u8 = LAYER_NOHRM;
 const CMDS: u8 = LAYER_CMD;
 
+/// The key left of Q: tap Tab, hold the mouse layer, by the mod-tap rules. Gaming has plain Tab (keymux's game mode
+/// leaves Tab alone, so it is Tab there).
+const TAB_MOUSE: Action = Mt(k::TAB, layer_hold(LAYER_MOUSE));
+
 /// Home-row mods of the right hand (keymux keeps these in game mode).
 const HRM_RIGHT: [SlotDefault; 4] = [
     (B, "R4C8", Mt(k::J, k::RSHIFT)),
@@ -372,16 +379,17 @@ const BASE_KEYS: [SlotDefault; 7] = [
     (LAYER_FN, "R1C1", GameMode),
 ];
 
-const TYPING_OWN: [SlotDefault; 2] = [
+const TYPING_OWN: [SlotDefault; 3] = [
+    (B, "R3C1", TAB_MOUSE),
     (B, "R6C3", Action::Mo(LAYER_NAV)),
     (LAYER_FN, "R4C1", P_STENO),
 ];
 
 /// Fn+Esc leaves the game mode.
-const GAMING_OWN: [SlotDefault; 1] = [(LAYER_FN, "R4C1", GameMode)];
+const GAMING_OWN: [SlotDefault; 2] = [(B, "R3C1", K(k::TAB)), (LAYER_FN, "R4C1", GameMode)];
 
-/// keymux swallows every key of a steno layer that neither strokes nor is remapped on it. The Fn and mouse layer
-/// keys stay (the board's own); Esc and the Caps key leave.
+/// keymux swallows every key of a steno layer that neither strokes nor is remapped on it. The Fn key and the
+/// Tab / mouse key stay (the board's own); Esc and the Caps key leave.
 const STENO_DEFAULTS: &[SlotDefault] = &[
     (B, "R1C1", P_BASE),
     (B, "R1C2", P_BASE),
@@ -399,6 +407,7 @@ const STENO_DEFAULTS: &[SlotDefault] = &[
     (B, "R2C1", NoOp),
     (B, "R2C12", NoOp),
     (B, "R2C13", NoOp),
+    (B, "R3C1", TAB_MOUSE),
     (B, "R3C13", NoOp),
     (B, "R4C1", P_BASE),
     (B, "R4C13", NoOp),
@@ -427,7 +436,8 @@ const STENO_DEFAULTS: &[SlotDefault] = &[
 
 /// Steno practice on the host: no home-row mods, the vowel thumbs (A O E U) as C V N M, nav and commands as in
 /// typing. No capture on the board.
-const PRACTICE_OWN: [SlotDefault; 14] = [
+const PRACTICE_OWN: [SlotDefault; 15] = [
+    (B, "R3C1", TAB_MOUSE),
     (B, "R1C1", P_BASE),
     (B, "R1C2", P_BASE),
     (B, "R1C9", P_PRACTICE),

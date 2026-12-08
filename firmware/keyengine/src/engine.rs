@@ -13,7 +13,7 @@ use crate::layers::{LayerId, LayerStack, MAX_LAYERS};
 use crate::mt::{MtAction, MtConfig, MtProcessor, MtResolution};
 use crate::osm::OsmProcessor;
 use crate::stats::TapStats;
-use crate::{Hand, Ms, is_modifier};
+use crate::{Hand, Ms, held_layer, is_modifier};
 
 /// What a tap-dance can do on its tap, hold or double tap (keymux allows any action; the board keeps these).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -270,7 +270,13 @@ impl<X: ExtraAction, const N: usize> Engine<X, N> {
             self.perform_due(map, d, at, sink);
         }
         self.expire_oneshots(at, sink);
-        let action = self.lookup(map, key);
+        let mut action = self.lookup(map, key);
+        // An undecided layer-tap is decided before the key is looked up, so the key is read on its layer. Layer
+        // keys decide nothing, as for any mod-tap.
+        if !action.is_layer() && self.mt.any_undecided_layer() {
+            self.resolve_mod_taps(map, key, at, sink);
+            action = self.lookup(map, key);
+        }
         let held = self.emit(map, action, key, at, sink);
         self.latched[k] = Some(held);
         self.down += 1;
@@ -363,7 +369,21 @@ impl<X: ExtraAction, const N: usize> Engine<X, N> {
         }
     }
 
-    fn mt_out(r: MtResolution, sink: &mut impl Sink<X>) {
+    fn mt_out(r: MtResolution, layers: &mut LayerStack, sink: &mut impl Sink<X>) {
+        // A layer-tap's hold turns its layer on and off.
+        let (MtAction::TapPress(u)
+        | MtAction::TapPressRelease(u)
+        | MtAction::HoldPress(u)
+        | MtAction::HoldPressRelease(u)
+        | MtAction::ReleaseHold(u)) = r.action;
+        if let Some(l) = held_layer(u) {
+            match r.action {
+                MtAction::HoldPress(_) => layers.activate(l),
+                MtAction::ReleaseHold(_) => layers.deactivate(l),
+                _ => {}
+            }
+            return;
+        }
         match r.action {
             MtAction::TapPress(u) | MtAction::HoldPress(u) => sink.key(u, true, true),
             MtAction::TapPressRelease(u) | MtAction::HoldPressRelease(u) => sink.tap(u),
@@ -374,8 +394,10 @@ impl<X: ExtraAction, const N: usize> Engine<X, N> {
     /// A key-like press: undecided mod-taps resolve first (permissive hold), so a modifier is down before it.
     fn resolve_mod_taps(&mut self, map: &impl Keymap<X>, key: u8, at: Ms, sink: &mut impl Sink<X>) {
         if self.mt.any_undecided() {
-            self.mt
-                .on_other_key_press(map.hand(key), at, &mut |r| Self::mt_out(r, sink));
+            let layers = &mut self.layers;
+            self.mt.on_other_key_press(map.hand(key), at, &mut |r| {
+                Self::mt_out(r, layers, sink);
+            });
         }
     }
 
@@ -416,7 +438,7 @@ impl<X: ExtraAction, const N: usize> Engine<X, N> {
                 // keymux `handle_press`: other undecided mod-taps resolve as for any key, then this one starts.
                 self.resolve_mod_taps(map, key, at, sink);
                 if let Some(r) = self.mt.on_press(key, tap, hold, map.hand(key), at) {
-                    Self::mt_out(r, sink);
+                    Self::mt_out(r, &mut self.layers, sink);
                 }
                 Held::Mt
             }
@@ -519,7 +541,7 @@ impl<X: ExtraAction, const N: usize> Engine<X, N> {
             Held::Layer(l) => self.layers.deactivate(l),
             Held::Mt => {
                 if let Some(r) = self.mt.on_release(key, at) {
-                    Self::mt_out(r, sink);
+                    Self::mt_out(r, &mut self.layers, sink);
                 }
             }
             Held::Dt(pressed) => {
