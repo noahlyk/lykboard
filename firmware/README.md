@@ -42,7 +42,7 @@ firmware/
   Differences from keymux: hands by key position, undecided mod-taps resolved in press order, a rolled mod-tap's tap
   key is released with the key (keymux leaves it down). Tap statistics are RAM only.
 - **Defaults** (`common/src/keymap.rs`): the locked layout by key id, resolved at compile time (unknown, duplicate or
-  unbound key = build error), plus per-slot profile keys (F1 / F10 / F8 outside gaming, Fn+Esc, the practice thumbs:
+  unbound key = build error), plus per-slot profile keys (F1 / F10 / F8 outside gaming, Fn+Esc, Esc out of steno and practice, the practice thumbs:
   `../docs/USAGE.md` "Profiles"). Fn layer transparent, no dual-role keys. Fn groups: F row
   media, number row F13-F24, right-hand navigation with the browser toolbar under the arrows, transport on Q-T, apps on
   Z-V; `A S D F` = Super Alt Ctrl Shift and `;` = Super are plain modifiers while Fn is held (keymux home-row order).

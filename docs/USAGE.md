@@ -96,6 +96,7 @@ calib profile save steno               # write another slot; boot slot stays the
 | F10 | steno | steno | steno | types F10 |
 | F8 | practice | practice | practice | types F8 |
 | Fn+Esc | steno | typing | typing | typing |
+| Esc | types Esc | typing | typing | types Esc |
 
 - **practice** (steno practice on the PC): the typing layout, but the thumbs send `C V N M` (the steno `A O E U`
   keys). The board captures no steno in it.
@@ -145,9 +146,9 @@ Text is typed as US QWERTY keycodes; other characters go through keymux, else be
 - Not usable: the keys in the map, including **Space, Enter, Del, Bksp and the digits**.
 - Their Fn and mouse functions go too: arrows except Fn+H (Left), Home / End / Insert, Fn modifiers, Q-T transport,
   Fn+G, F13-F22, and the mouse layer except H.
-- Still work: F row (F1, F8, F10 and Fn+Esc switch profiles), Esc, `` ` ``, `-`, `=`, `]`, `\`, the bottom letter
+- Still work: F row (F1, F8, F10 and Fn+Esc switch profiles), `` ` ``, `-`, `=`, `]`, `\`, the bottom letter
   row, Shift / Ctrl / Super / Alt, PgUp, PgDn, Fn+B.
-- **Leave:** F1 or Fn+Esc (typing), F8 (practice), or replug (boots the saved slot).
+- **Leave:** Esc, F1 or Fn+Esc (typing), F8 (practice), or replug (boots the saved slot).
 
 ### Dictionary and lexicon
 

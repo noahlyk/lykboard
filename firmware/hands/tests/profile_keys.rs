@@ -185,6 +185,9 @@ fn expected_overrides(slot: usize) -> Vec<(usize, &'static str, Action)> {
         v.push((0, F10, Action::Profile(2)));
         v.push((0, F8, Action::Profile(3)));
     }
+    if slot == STENO || slot == PRACTICE {
+        v.push((0, ESC, Action::Profile(1)));
+    }
     if slot == PRACTICE {
         for (id, usage) in THUMBS.into_iter().zip([key::C, key::V, key::N, key::M]) {
             v.push((0, id, Action::Key(usage)));
@@ -276,12 +279,24 @@ fn fn_esc_goes_to_steno_from_typing_and_to_typing_from_everywhere_else() {
             assert!(!b.seen.contains(&key::ESC));
         }
     }
-    // Esc without Fn is Esc everywhere
-    for slot in 0..NUM_SLOTS {
+    // Esc without Fn is Esc in gaming and typing
+    for slot in [GAMING, TYPING] {
         let mut b = Board::in_slot(slot, false);
         b.tap(ESC);
         assert_eq!(b.slot(), slot);
         assert!(b.seen.contains(&key::ESC));
+    }
+}
+
+#[test]
+fn esc_alone_leaves_steno_and_practice() {
+    for brain in [false, true] {
+        for from in [STENO, PRACTICE] {
+            let mut b = Board::in_slot(from, brain);
+            b.tap(ESC);
+            assert_eq!(b.slot(), TYPING, "from {from}, brain {brain}");
+            assert!(!b.seen.contains(&key::ESC));
+        }
     }
 }
 

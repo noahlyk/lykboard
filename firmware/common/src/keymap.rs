@@ -240,7 +240,7 @@ const P_TYPING: Action = Action::Profile(1);
 const P_STENO: Action = Action::Profile(2);
 const P_PRACTICE: Action = Action::Profile(3);
 
-// F1, F10 and F8 pick typing, steno and practice; Fn+Esc toggles typing and steno.
+// F1, F10 and F8 pick typing, steno and practice; Fn+Esc toggles typing and steno; Esc leaves steno and practice.
 const GAMING_DEFAULTS: &[SlotDefault] = &[(LAYER_FN, "R4C1", P_TYPING)];
 const TYPING_DEFAULTS: &[SlotDefault] = &[
     (LAYER_BASE, "R1C2", P_TYPING),
@@ -252,6 +252,8 @@ const STENO_DEFAULTS: &[SlotDefault] = &[
     (LAYER_BASE, "R1C2", P_TYPING),
     (LAYER_BASE, "R1C11", P_STENO),
     (LAYER_BASE, "R1C9", P_PRACTICE),
+    // Esc leaves steno and practice, as on the owner's keymux (the key in the Caps position)
+    (LAYER_BASE, "R4C1", P_TYPING),
     (LAYER_FN, "R4C1", P_TYPING),
 ];
 // Steno practice on the host: the typing layout, the vowel thumbs (A O E U) as C V N M. No capture on the board.
@@ -259,6 +261,8 @@ const PRACTICE_DEFAULTS: &[SlotDefault] = &[
     (LAYER_BASE, "R1C2", P_TYPING),
     (LAYER_BASE, "R1C11", P_STENO),
     (LAYER_BASE, "R1C9", P_PRACTICE),
+    // Esc leaves steno and practice, as on the owner's keymux (the key in the Caps position)
+    (LAYER_BASE, "R4C1", P_TYPING),
     (LAYER_FN, "R4C1", P_TYPING),
     (LAYER_BASE, "T1", K(k::C)),
     (LAYER_BASE, "T2", K(k::V)),
