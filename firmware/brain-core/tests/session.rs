@@ -50,6 +50,8 @@ enum Got {
     Ack(u16, u8),
     Status(BrainState),
     Output(String),
+    /// A command or key combination for the host
+    Command,
 }
 
 struct Rig {
@@ -74,8 +76,11 @@ const ID: Identity<'static> = Identity {
 };
 
 fn dict() -> PackedDict<'static> {
-    let (entries, bad) =
-        steno_engine::dict::json::read(r#"{"KAT": "cat", "TKOG": "dog"}"#, &Layout::lyk()).unwrap();
+    let (entries, bad) = steno_engine::dict::json::read(
+        r#"{"KAT": "cat", "TKOG": "dog", "SKHR*EUPB": "{:run:something}"}"#,
+        &Layout::lyk(),
+    )
+    .unwrap();
     assert_eq!(bad, 0);
     let mut b = Builder::new();
     b.add_table(entries);
@@ -110,6 +115,7 @@ impl Rig {
         match m {
             Message::Ack { of_seq, code } => self.got.push(Got::Ack(of_seq, code)),
             Message::Status { state, .. } => self.got.push(Got::Status(state)),
+            Message::Command { .. } => self.got.push(Got::Command),
             Message::Output { text, .. } => {
                 self.got
                     .push(Got::Output(String::from_utf8(text.to_vec()).unwrap()));
@@ -175,6 +181,33 @@ impl Rig {
             _ => None,
         })
     }
+}
+
+/// keymux sends a command stroke once; holding it does not run the command again. Text repeats.
+#[test]
+fn a_repeated_stroke_types_again_but_runs_no_command() {
+    let mut r = Rig::new();
+    r.brain = Brain::new(dict(), Solver::new(None));
+    let repeat = |r: &mut Rig, s: &str| {
+        let bits = Layout::lyk().parse_stroke(s).unwrap();
+        let before = r.got.len();
+        r.send(&Message::Stroke {
+            bits,
+            repeat: true,
+            time_ms: 0,
+        });
+        r.pump(3);
+        r.got[before..]
+            .iter()
+            .filter(|g| matches!(g, Got::Output(_) | Got::Command))
+            .count()
+    };
+    r.stroke("KAT");
+    assert_eq!(repeat(&mut r, "KAT"), 1);
+    let before = r.got.len();
+    r.stroke("SKHR*EUPB");
+    assert!(r.got[before..].contains(&Got::Command));
+    assert_eq!(repeat(&mut r, "SKHR*EUPB"), 0);
 }
 
 #[test]

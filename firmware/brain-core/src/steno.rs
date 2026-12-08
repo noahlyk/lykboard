@@ -251,6 +251,20 @@ impl<'a> Brain<'a> {
         self.run_stroke(link, seq, bits, now_ms);
     }
 
+    /// A stroke sent again by holding its keys. Text repeats; a command is not run again (keymux sends it once).
+    pub fn repeat_stroke(&mut self, link: &mut BrainLink, seq: u16, bits: u32, now_ms: u32) {
+        if self.pending.is_none() {
+            let before = self.translator.history().clone();
+            let ops = self.translator.stroke(bits);
+            self.translator.restore_history(before);
+            let _ = self.translator.reader().take_question();
+            if ops.iter().any(|op| matches!(op, OutputOp::Command(_))) {
+                return;
+            }
+        }
+        self.stroke(link, seq, bits, now_ms);
+    }
+
     fn run_stroke(&mut self, link: &mut BrainLink, seq: u16, bits: u32, now_ms: u32) {
         let before = self.offload.then(|| self.translator.history().clone());
         let _ = self.translator.reader().take_question();

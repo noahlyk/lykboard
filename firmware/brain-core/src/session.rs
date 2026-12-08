@@ -140,12 +140,16 @@ impl Session {
                 });
                 self.status(id, now);
             }
-            In::Stroke { seq, bits, .. } => match self.updater.part() {
+            In::Stroke { seq, bits, repeat } => match self.updater.part() {
                 // The dictionary's partition is being rewritten: it is not read
                 Some(Part::Dict) => brain.stroke_unavailable(&mut self.link, seq, bits),
                 part => {
                     brain.set_solver_paused(part == Some(Part::Lexicon));
-                    brain.stroke(&mut self.link, seq, bits, now);
+                    if repeat {
+                        brain.repeat_stroke(&mut self.link, seq, bits, now);
+                    } else {
+                        brain.stroke(&mut self.link, seq, bits, now);
+                    }
                 }
             },
             In::ResetContext => brain.reset(),
