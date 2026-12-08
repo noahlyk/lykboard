@@ -885,3 +885,293 @@ fn a_control_breaks_the_join_only_when_the_classes_are_off() {
     assert_ne!(run(&mut t, &["THAS", "SKWR", "+EUFG"]), "thanksgiving");
     assert!(!t.was_transparent());
 }
+
+// --- Held runs, text typed by hand, first-up markers, {:retro_join} ---
+
+const RETRO_JOIN_CHARS: usize = 100;
+
+/// Type text on a plain layer: the translator is told afterwards, as the keyboard does.
+fn type_by_hand(t: &mut T, text: &str) {
+    for ch in text.chars() {
+        t.history_mut().typed(ch);
+    }
+}
+
+/// Tap `outline`, then hold it for `repeats` repeats, as the engine strikes them.
+fn hold(t: &mut T, outline: &str, repeats: usize) {
+    t.stroke(stroke(outline));
+    for _ in 0..repeats {
+        t.repeat_stroke(stroke(outline));
+    }
+}
+
+const JOIN_JSON: &str = r#"{"KAT": "cat", "TKOG": "dog", "-G": "{^ing}", "TK*": "{&d}",
+    "PW*": "{&b}", "SP-LS": "{:retro_join}", "R-R": "{^\n^}", "HR-L": "{#Left}", "*": "=undo"}"#;
+
+#[test]
+fn one_undo_takes_back_a_held_run_and_the_tap_before_it() {
+    let mut t = translator(HISTORY_DICT);
+    t.stroke(stroke("TKOG"));
+    hold(&mut t, "KAT", 4);
+    assert_eq!(t.text(), "dog cat cat cat cat cat");
+    t.stroke(stroke("*"));
+    assert_eq!(t.text(), "dog");
+    // The next undo goes on to the stroke before the run
+    t.stroke(stroke("*"));
+    assert_eq!(t.text(), "");
+}
+
+#[test]
+fn a_stroke_after_a_held_run_ends_it() {
+    let mut t = translator(HISTORY_DICT);
+    hold(&mut t, "KAT", 3);
+    t.stroke(stroke("TKOG"));
+    t.stroke(stroke("*"));
+    assert_eq!(t.text(), "cat cat cat cat");
+    t.stroke(stroke("*"));
+    assert_eq!(t.text(), "");
+    // Tapping the stroke again after a run is a stroke of its own, and holding it again
+    // makes a new run
+    hold(&mut t, "KAT", 2);
+    t.stroke(stroke("KAT"));
+    hold(&mut t, "KAT", 1);
+    assert_eq!(t.text(), "cat cat cat cat cat cat");
+    t.stroke(stroke("*"));
+    assert_eq!(t.text(), "cat cat cat cat");
+    t.stroke(stroke("*"));
+    assert_eq!(t.text(), "cat cat cat");
+    t.stroke(stroke("*"));
+    assert_eq!(t.text(), "");
+}
+
+#[test]
+fn redo_puts_a_held_run_back_whole() {
+    let mut t = translator(HISTORY_DICT);
+    t.stroke(stroke("TKOG"));
+    hold(&mut t, "KAT", 2);
+    t.stroke(stroke("*"));
+    assert_eq!(t.text(), "dog");
+    t.stroke(stroke("R*"));
+    assert_eq!(t.text(), "dog cat cat cat");
+    // Still one run: undo takes it back as one again
+    t.stroke(stroke("*"));
+    assert_eq!(t.text(), "dog");
+}
+
+#[test]
+fn a_counted_undo_counts_a_held_run_once() {
+    let mut t = translator(HISTORY_DICT);
+    t.stroke(stroke("TKOG"));
+    t.stroke(stroke("PWEUPBG"));
+    hold(&mut t, "KAT", 3);
+    // `A*` is `=undo:2`: the run, then "big"
+    t.stroke(stroke("A*"));
+    assert_eq!(t.text(), "dog");
+}
+
+#[test]
+fn a_held_suffix_run_is_undone_as_one_and_undo_word_takes_the_word_with_it() {
+    let mut t = translator(HISTORY_DICT);
+    t.stroke(stroke("TKOG"));
+    hold(&mut t, "-G", 2);
+    assert_eq!(t.text(), "dogginginging");
+    t.stroke(stroke("*"));
+    assert_eq!(t.text(), "dog");
+    t.stroke(stroke("R*"));
+    t.stroke(stroke("*U"));
+    assert_eq!(t.text(), "");
+}
+
+#[test]
+fn a_run_that_makes_a_longer_outline_is_undone_whole() {
+    // KAT/KAT is an entry: the first repeat replaces the tap's "cat", the second starts
+    // over; undoing puts the tap back and takes it too
+    let mut t = translator(r#"{"KAT": "cat", "KAT/KAT": "kitty", "TKOG": "dog"}"#);
+    t.stroke(stroke("TKOG"));
+    hold(&mut t, "KAT", 3);
+    let held = t.text().to_string();
+    assert_ne!(held, "dog");
+    t.stroke(stroke("*"));
+    assert_eq!(t.text(), "dog", "after {held:?}");
+}
+
+#[test]
+fn holding_undo_takes_back_one_run_or_translation_per_repeat() {
+    let mut t = translator(HISTORY_DICT);
+    t.stroke(stroke("TKOG"));
+    t.stroke(stroke("PWEUPBG"));
+    hold(&mut t, "KAT", 3);
+    t.stroke(stroke("TKOG"));
+    // Holding `*`: the tap takes back "dog", each repeat one thing more
+    t.stroke(stroke("*"));
+    assert_eq!(t.text(), "dog big cat cat cat cat");
+    t.repeat_stroke(stroke("*"));
+    assert_eq!(t.text(), "dog big");
+    t.repeat_stroke(stroke("*"));
+    assert_eq!(t.text(), "dog");
+    t.repeat_stroke(stroke("*"));
+    assert_eq!(t.text(), "");
+}
+
+#[test]
+fn text_typed_by_hand_is_known_and_told() {
+    let mut t = with_context_plugin(r#"{"TKOG": "dog"}"#, "by-hand");
+    type_by_hand(&mut t, "hi ");
+    t.stroke(stroke("KAT"));
+    assert_eq!(t.text(), "hi (hi |KAT)");
+}
+
+#[test]
+fn steno_carries_on_from_text_typed_by_hand_and_undo_walks_back_through_it() {
+    let mut t = translator(HISTORY_DICT);
+    type_by_hand(&mut t, "hello world");
+    t.stroke(stroke("KAT"));
+    assert_eq!(t.text(), "hello world cat");
+    t.stroke(stroke("*"));
+    assert_eq!(t.text(), "hello world");
+    // The word typed by hand goes as one piece
+    let ops = t.stroke_ops(stroke("*"));
+    assert_eq!(ops, vec![Op::Backspaces(5)]);
+    assert_eq!(t.text(), "hello ");
+}
+
+#[test]
+fn a_space_typed_by_hand_attaches_the_next_word_and_a_full_stop_capitalises_it() {
+    let mut t = translator(HISTORY_DICT);
+    type_by_hand(&mut t, "Hi. ");
+    t.stroke(stroke("KAT"));
+    assert_eq!(t.text(), "Hi. Cat");
+}
+
+#[test]
+fn redo_works_for_text_typed_by_hand() {
+    let mut t = translator(HISTORY_DICT);
+    type_by_hand(&mut t, "hello world");
+    t.stroke(stroke("*"));
+    assert_eq!(t.text(), "hello ");
+    t.stroke(stroke("R*"));
+    assert_eq!(t.text(), "hello world");
+}
+
+#[test]
+fn swap_exchanges_words_typed_by_hand() {
+    let mut t = translator(HISTORY_DICT);
+    type_by_hand(&mut t, "hello world");
+    t.stroke(stroke("S*"));
+    assert_eq!(t.text(), "world hello");
+}
+
+#[test]
+fn a_backspace_by_hand_over_a_stroke_is_put_back_by_undo() {
+    let mut t = translator(HISTORY_DICT);
+    t.stroke(stroke("KAT"));
+    t.stroke(stroke("TKOG"));
+    assert!(t.history_mut().backspace());
+    assert_eq!(t.text(), "cat do");
+    let ops = t.stroke_ops(stroke("*"));
+    assert_eq!(ops, vec![Op::Text("g".to_string())]);
+    assert_eq!(t.text(), "cat dog");
+}
+
+#[test]
+#[allow(clippy::literal_string_with_formatting_args)] // translation markers, not formats
+fn the_first_up_marker_types_nothing_and_changes_nothing_around_it() {
+    let json = r#"{"KAT": "cat{:firstup}", "TKOG": "{:firstup}dog", "-S": "{^s}{:firstup}", "H-L": "{:firstup}{^}"}"#;
+    assert_eq!(type_strokes(json, &["KAT", "TKOG"]), "cat dog");
+    assert_eq!(type_strokes(json, &["KAT", "-S"]), "cats");
+    assert_eq!(type_strokes(json, &["KAT", "H-L", "TKOG"]), "catdog");
+    let t = translator(json);
+    assert_eq!(t.first_up_exempt(stroke("KAT")), Some(0));
+    assert_eq!(t.first_up_exempt(stroke("TKOG")), Some(0));
+    assert_eq!(
+        translator(r#"{"KAT": "cat"}"#).first_up_exempt(stroke("KAT")),
+        None
+    );
+}
+
+#[test]
+#[allow(clippy::literal_string_with_formatting_args)] // translation markers, not formats
+fn the_first_up_exception_list_parses_with_or_without_a_hyphen_and_types_nothing() {
+    let json = r#"{"KAT": "{:firstup:except=T}cat{^}", "TKOG": "{:firstup:except=-FRPBLGTS}{^}dog", "-S": "{:firstup:except=}s", "H-L": "{:firstup:except=QQ}hl", "A": "{:firstupx}a"}"#;
+    let t = translator(json);
+    assert_eq!(t.first_up_exempt(stroke("KAT")), Some(stroke("T")));
+    assert_eq!(t.first_up_exempt(stroke("TKOG")), Some(stroke("-FRPBLGTS")));
+    assert_eq!(stroke("-FRPBLGTS"), stroke("FRPBLGTS"));
+    // Malformed lists are plain `{:firstup}`; a near-miss name is no marker
+    assert_eq!(t.first_up_exempt(stroke("-S")), Some(0));
+    assert_eq!(t.first_up_exempt(stroke("H-L")), Some(0));
+    assert_eq!(t.first_up_exempt(stroke("A")), None);
+    assert_eq!(type_strokes(json, &["KAT", "TKOG"]), "catdog");
+}
+
+#[test]
+#[allow(clippy::literal_string_with_formatting_args)] // a command, not a format
+fn engine_commands_are_told_from_other_entries() {
+    // `{PLOVER:lookup}` is the legacy alias of `{:lookup}`, kept for other people's dictionaries
+    let t = translator(r#"{"KAT": "cat", "TKOG": "{plover:toggle}", "H-L": "{PLOVER:lookup}"}"#);
+    assert!(!t.is_command(stroke("KAT")));
+    assert!(t.is_command(stroke("TKOG")));
+    assert!(t.is_command(stroke("H-L")));
+}
+
+#[test]
+fn retro_join_takes_the_nearest_space_each_time_and_undo_puts_it_back() {
+    let mut t = class_translator(JOIN_JSON, "retro-join");
+    run(&mut t, &["KAT", "TK*", "PW*"]);
+    assert_eq!(t.text(), "cat db");
+    run(&mut t, &["SP-LS"]);
+    assert_eq!(
+        t.text(),
+        "catdb",
+        "fingerspelled letters were glued already"
+    );
+    run(&mut t, &["SP-LS"]);
+    assert_eq!(t.text(), "catdb", "no space left");
+    run(&mut t, &["TKOG", "KAT", "SP-LS", "SP-LS"]);
+    assert_eq!(t.text(), "catdbdogcat");
+    run(&mut t, &["*"]);
+    assert_eq!(t.text(), "catdb dogcat");
+    run(&mut t, &["*", "*"]);
+    assert_eq!(t.text(), "catdb dog");
+    run(&mut t, &["SP-LS", "-G"]);
+    assert_eq!(t.text(), "catdbdogging");
+}
+
+#[test]
+fn retro_join_reaches_hand_typed_text_but_nothing_it_cannot_rely_on() {
+    let typed = type_by_hand;
+    let mut t = class_translator(JOIN_JSON, "retro-join-typed");
+    typed(&mut t, "proton ");
+    run(&mut t, &["SP-LS", "TKOG"]);
+    assert_eq!(t.text(), "protondog");
+    typed(&mut t, " db");
+    run(&mut t, &["SP-LS"]);
+    assert_eq!(t.text(), "protondogdb");
+
+    // A new line is not crossed
+    let mut t = class_translator(JOIN_JSON, "retro-join-line");
+    run(&mut t, &["KAT", "TKOG", "R-R", "KAT", "SP-LS"]);
+    assert_eq!(t.text(), "cat dog\ncat");
+
+    // A cursor key, a click or a held key: only what came after
+    let mut t = class_translator(JOIN_JSON, "retro-join-left");
+    run(&mut t, &["KAT", "TKOG", "HR-L", "SP-LS"]);
+    assert_eq!(t.text(), "cat dog");
+    let mut t = class_translator(JOIN_JSON, "retro-join-click");
+    run(&mut t, &["KAT", "TKOG"]);
+    t.history_mut().distrust();
+    run(&mut t, &["SP-LS"]);
+    assert_eq!(t.text(), "cat dog");
+    run(&mut t, &["KAT", "TKOG", "SP-LS", "SP-LS", "SP-LS"]);
+    assert_eq!(
+        t.text(),
+        "cat dogcatdog",
+        "what was typed after the click can be joined, its leading space too"
+    );
+
+    // Nor a whole paragraph
+    let mut t = class_translator(JOIN_JSON, "retro-join-far");
+    typed(&mut t, &format!("a {}", "b".repeat(RETRO_JOIN_CHARS)));
+    run(&mut t, &["SP-LS"]);
+    assert!(t.text().starts_with("a b"));
+}

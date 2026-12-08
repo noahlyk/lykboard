@@ -135,14 +135,14 @@ impl Layout {
         Some(strokes)
     }
 
-    fn can_be_digits(bits: u32) -> bool {
+    fn has_digits(bits: u32) -> bool {
         bits & NUMBER != 0 && NUMBER_KEYS.iter().any(|(slot, _)| bits & (1 << slot) != 0)
     }
 
     /// A stroke in Plover's canonical notation.
     pub fn render_stroke(&self, bits: u32) -> String {
         let down = |slot: usize| bits & (1 << slot) != 0;
-        let digits = Self::can_be_digits(bits);
+        let digits = Self::has_digits(bits);
         let key = |slot: usize| -> char {
             if digits {
                 if let Some(&(_, digit)) = NUMBER_KEYS.iter().find(|(s, _)| *s == slot) {
@@ -213,5 +213,39 @@ impl Layout {
         }
         out.push_str(&right);
         out
+    }
+
+    /// Whether a stroke could be written with digits: it has the number key and a key that doubles as a digit.
+    pub fn can_be_digits(&self, bits: u32) -> bool {
+        Self::has_digits(bits)
+    }
+
+    /// Where the middle (vowels and star) starts.
+    pub const fn left_end(&self) -> usize {
+        LEFT_END
+    }
+
+    pub const fn right_start(&self) -> usize {
+        RIGHT_START
+    }
+
+    pub const fn number_slot(&self) -> usize {
+        NUMBER_SLOT
+    }
+
+    pub const fn extra_start(&self) -> usize {
+        EXTRA_START
+    }
+
+    /// The extra keys' letters, in bit order from [`Self::extra_start`].
+    pub fn extra_keys(&self) -> &[char] {
+        &self.extra
+    }
+
+    /// The letter of the key at `slot`.
+    pub fn key_at(&self, slot: usize) -> Option<char> {
+        KEYS.get(slot)
+            .or_else(|| self.extra.get(slot.checked_sub(EXTRA_START)?))
+            .copied()
     }
 }

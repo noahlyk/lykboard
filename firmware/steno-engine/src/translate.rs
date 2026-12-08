@@ -5,9 +5,10 @@
 //! outline in the dictionary, and a longer match replaces the translations it covers (`cat` typed, then `HROG`,
 //! becomes `catalog`). Undoing a translation puts back what it replaced. Formatting is [`crate::formatter`]'s job.
 //!
-//! Left out of the port (they need the host or keymux's worker threads): plugin late answers and the preview,
-//! held-run grouping of repeats, the stroke log a plugin reads back (the [`Reader`] is told the one stroke before a
-//! run instead), several machines sharing one history, and keymux's check that a key combination parses.
+//! Left out of the port (they need keymux's worker threads, a screen or several keyboards): plugin late answers (the
+//! solver answers within its deadline instead), the overlay's preview, several machines sharing one history, and
+//! keymux's check that a key combination parses. keymux's stroke log is not kept whole: lyk's solver reads only the
+//! stroke before a run, which the history gives with the log's walls (`stroke_before`).
 
 use crate::action::{self, Action, Case, Surround};
 use crate::formatter::{Formatter, Op, Options};
@@ -24,6 +25,12 @@ pub const UNDO_LENGTH: usize = 100;
 
 /// The longest stretch of text before an outline a [`Reader`] is told (keymux's `CONTEXT_BYTES`).
 pub const CONTEXT_BYTES: usize = 256;
+
+/// The most text `{:retro_join}` will erase and type again, in characters.
+const RETRO_JOIN_CHARS: usize = 100;
+
+/// How many more translations than usual the history keeps to keep a held run whole.
+const RUN_KEPT_WHOLE: usize = 1000;
 
 /// What undo does when there is nothing left of the steno output to take back.
 const BACK_STRING: &str = "{#Control_L(BackSpace)}{^}";
@@ -61,6 +68,11 @@ pub struct Translation {
     pub origin: Origin,
     /// Where the text before it ends on screen (a byte offset into the history's `screen`) when it was made
     pub begins: Option<usize>,
+    /// The held run it belongs to (see [`Translator::repeat_stroke`]): a stroke repeated by holding its keys, the
+    /// tap before the hold included. Undo takes a run back as one.
+    pub run: Option<u32>,
+    /// `{:retro_join}`: the text that followed the space it took out, typed again without it
+    pub rejoin: Option<String>,
 }
 
 impl Translation {
@@ -74,12 +86,14 @@ impl Translation {
             command_ran: false,
             origin: Origin::Stroke,
             begins: None,
+            run: None,
+            rejoin: None,
         }
     }
 
     /// Whether undoing it takes anything back: it typed something, deleted something, or replaced others.
     pub fn has_undo(&self) -> bool {
-        if self.formatting.is_empty() || !self.replaced.is_empty() {
+        if self.formatting.is_empty() || !self.replaced.is_empty() || self.rejoin.is_some() {
             return true;
         }
         self.formatting.iter().any(|a| {
@@ -153,6 +167,11 @@ pub trait Reader {
     /// A reading of `strokes`, a run that is one word, typed after `before` (at most [`CONTEXT_BYTES`] of the text
     /// before, empty when unknown); `prev_stroke` is the stroke struck just before the run.
     fn read(&self, strokes: &[u32], before: &str, prev_stroke: Option<u32>) -> Option<String>;
+    /// How the reading of `strokes` split each stroke's keys into sounds, for writing the outline (keymux's
+    /// `groups` export), if known.
+    fn groups(&self, _: &[u32], _: &str, _: Option<u32>) -> Option<Vec<Vec<u32>>> {
+        None
+    }
 }
 
 /// No reader: the dictionaries alone.
@@ -184,6 +203,7 @@ pub(crate) mod macro_name {
     pub const RETRO_DELETE_SPACE: &str = "retro_delete_space";
     pub const RETROSPECTIVE_DELETE_SPACE: &str = "retrospective_delete_space";
     pub const RETRO_INSERT_SPACE: &str = "retro_insert_space";
+    pub const RETRO_JOIN: &str = "retro_join";
     pub const RETROSPECTIVE_INSERT_SPACE: &str = "retrospective_insert_space";
     pub const RETROSPECTIVE_TOGGLE_ASTERISK: &str = "retrospective_toggle_asterisk";
 }
@@ -363,7 +383,18 @@ impl State {
                 break;
             }
         }
-        let index = self.translations.len() - count;
+        let mut index = self.translations.len() - count;
+        // A held run is undone as one, so it is kept whole (up to a bound): cut before it, not through it
+        let run = self.translations.get(index).and_then(|t| t.run);
+        let mut kept = 0;
+        while index > 0
+            && run.is_some()
+            && self.translations[index - 1].run == run
+            && kept < RUN_KEPT_WHOLE
+        {
+            index -= 1;
+            kept += 1;
+        }
         if index > 0 {
             self.tail = Some(self.translations[index - 1].clone());
         }
@@ -380,6 +411,11 @@ pub struct History {
     pub formatter: Formatter,
     /// What is on screen, as far as it is known
     pub screen: String,
+    /// Where in [`Self::screen`] the last key press (a `{#...}` combination) was sent
+    pub keys_at: Option<usize>,
+    /// What is in [`Self::screen`] before this offset may no longer be what is before the cursor (a click, a key
+    /// held long enough to repeat): `{:retro_join}` does not reach back past it
+    pub sure_from: usize,
     /// Groups of translations that undo took back, last group on top
     pub redo: Vec<Vec<Translation>>,
 }
@@ -393,6 +429,133 @@ impl History {
             ..Self::default()
         };
     }
+
+    /// What is on screen so far can no longer be relied on (see [`Self::sure_from`]).
+    pub const fn distrust(&mut self) {
+        self.sure_from = self.screen.len();
+    }
+
+    /// Text was taken off the end of the screen: a mark past the end moves back to it.
+    fn keep_keys_mark(&mut self) {
+        let end = self.screen.len();
+        self.sure_from = self.sure_from.min(end);
+        if let Some(at) = self.keys_at.as_mut() {
+            *at = (*at).min(end);
+        }
+    }
+
+    /// Keep the screen in step with one operation.
+    fn follow(&mut self, op: &Op) {
+        match op {
+            Op::Backspaces(count) => {
+                if *count > 0 {
+                    // Where the last `count` characters start, or 0 if there are fewer
+                    let cut = self
+                        .screen
+                        .char_indices()
+                        .nth_back(count - 1)
+                        .map_or(0, |(at, _)| at);
+                    self.screen.truncate(cut);
+                    self.keep_keys_mark();
+                }
+            }
+            Op::Text(text) => self.screen.push_str(text),
+            Op::Combo(_) => self.keys_at = Some(self.screen.len()),
+            Op::Command(_) => {}
+        }
+    }
+
+    /// Text was typed by hand (one character at a time). It extends the word being typed, or starts a new one.
+    pub fn typed(&mut self, ch: char) {
+        self.redo.clear();
+        self.screen.push(ch);
+        let extends = matches!(
+            self.state.translations.last(),
+            Some(Translation { origin: Origin::Typed(text), .. })
+                if !text.ends_with(char::is_whitespace)
+        );
+        if extends {
+            let Some(last) = self.state.translations.pop() else {
+                return;
+            };
+            let Origin::Typed(mut text) = last.origin else {
+                return;
+            };
+            text.push(ch);
+            self.push_recorded(Origin::Typed(text));
+        } else {
+            self.push_recorded(Origin::Typed(ch.to_string()));
+        }
+    }
+
+    /// A Backspace reached the screen. It shortens what was typed by hand, or else takes a character out of a
+    /// stroke's text, which is remembered so `*` can put it back. Returns whether anything was recorded.
+    pub fn backspace(&mut self) -> bool {
+        self.redo.clear();
+        let Some(last) = self.state.translations.pop() else {
+            return false;
+        };
+        let recorded = self.backspace_recorded(last);
+        self.keep_keys_mark();
+        recorded
+    }
+
+    fn backspace_recorded(&mut self, last: Translation) -> bool {
+        match last.origin.clone() {
+            Origin::Typed(mut text) => {
+                self.screen.pop();
+                text.pop();
+                // Backspacing over the word's end leaves the rest as a word that is still open
+                if !text.is_empty() {
+                    self.push_recorded(Origin::Typed(text));
+                }
+            }
+            Origin::Erased(mut erased) => {
+                // The character this Backspace removed comes before the ones already erased
+                let Some(ch) = self.screen.pop() else {
+                    self.state.translations.push(last);
+                    return false;
+                };
+                erased.insert(0, ch);
+                self.push_recorded(Origin::Erased(erased));
+            }
+            Origin::Stroke => {
+                self.state.translations.push(last);
+                let Some(ch) = self.screen.pop() else {
+                    return false;
+                };
+                self.push_recorded(Origin::Erased(ch.to_string()));
+            }
+        }
+        true
+    }
+
+    /// Record an entry that is already on screen, with its formatting made for it.
+    fn push_recorded(&mut self, origin: Origin) {
+        let before: &[Translation] = match (&self.state.translations[..], &self.state.tail) {
+            ([], Some(tail)) => core::slice::from_ref(tail),
+            (translations, _) => translations,
+        };
+        let last = self.formatter.last_action(before);
+        let mut translation = Translation::new(Vec::new(), None);
+        translation.formatting = vec![recorded_action(&origin, &last)];
+        translation.origin = origin;
+        self.state.translations.push(translation);
+        self.state.restrict_size(UNDO_LENGTH);
+    }
+}
+
+/// What strokes followed on a shadow history make (`{:outline:next}`, `{:outline:explain}`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Followed {
+    /// Every stroke followed
+    pub strokes: Vec<u32>,
+    /// What each translation of them looks up to (`None`: nothing)
+    pub entries: Vec<Option<String>>,
+    /// Whether the last stroke grew the translation before it
+    pub grew: bool,
+    /// Each translation's strokes
+    pub parts: Vec<Vec<u32>>,
 }
 
 /// Converts a stream of strokes into typing.
@@ -406,6 +569,11 @@ pub struct Translator<D, R = NoReader> {
     classes_enabled: bool,
     undo_stops_at_barrier: bool,
     stroke_start: usize,
+    /// The held run the last stroke was part of, if it was a repeat
+    run: Option<u32>,
+    next_run: u32,
+    /// How many translations the last stroke put on the end of the history
+    last_added: usize,
 }
 
 impl<D: Dictionary> Translator<D, NoReader> {
@@ -437,6 +605,9 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
             classes_enabled: true,
             undo_stops_at_barrier: true,
             stroke_start: 0,
+            run: None,
+            next_run: 1,
+            last_added: 0,
         }
     }
 
@@ -506,6 +677,30 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
         self.hist.fence();
     }
 
+    /// The history, to record what was typed by hand ([`History::typed`], [`History::backspace`], ...).
+    pub const fn history_mut(&mut self) -> &mut History {
+        &mut self.hist
+    }
+
+    /// Let go of what the last word left armed for the next: a capital or case, a join, a
+    /// `{:surround:next:...}`. What is typed is untouched, and so is undo.
+    pub fn clear_pending(&mut self) {
+        // After a word the next one is attached only where the spaces go after the words
+        let attached = self.hist.formatter.options.spaces_after;
+        self.hist.formatter.start_surround = None;
+        if let Some(action) = self
+            .hist
+            .state
+            .translations
+            .last_mut()
+            .and_then(|t| t.formatting.last_mut())
+        {
+            action.next_case = None;
+            action.surround_next = None;
+            action.next_attach = attached;
+        }
+    }
+
     /// Arm `surround` for the next text, unless something is armed already.
     pub fn arm_surround(&mut self, surround: &Surround) {
         if self.hist.state.translations.is_empty() {
@@ -550,22 +745,82 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
 
     /// The operations a stroke makes, before they are merged; the screen is kept in step.
     pub fn stroke_ops(&mut self, stroke: u32) -> Vec<Op> {
+        self.strike(stroke, None, 0)
+    }
+
+    /// [`Self::stroke`], for a stroke repeated by holding its keys. The repeats of one hold make a *run*, and so
+    /// does the tap before the hold: undo takes the whole run back at once. Any other stroke ends the run. A macro
+    /// or a transparent stroke adds nothing to a run, so holding `*` still takes back one thing per repeat.
+    pub fn repeat_stroke(&mut self, stroke: u32) -> Vec<OutputOp> {
+        let ops = if let Some(run) = self.run {
+            self.strike(stroke, Some(run), 0)
+        } else {
+            let run = self.next_run;
+            self.next_run = self.next_run.wrapping_add(1).max(1);
+            // The tap the hold repeats is the run's first stroke
+            let tap = self.last_added;
+            self.strike(stroke, Some(run), tap)
+        };
+        self.finish(ops)
+    }
+
+    fn strike(&mut self, stroke: u32, run: Option<u32>, earlier: usize) -> Vec<Op> {
         self.begin_stroke();
+        self.run = run;
+        if let Some(run) = run {
+            self.tag_earlier(stroke, run, earlier);
+        }
         self.stroke_start = self.hist.screen.len();
         let mut ops = Vec::new();
         self.translate_stroke(stroke, &mut ops);
+        self.last_added = self.added();
+        self.tag_added(run);
         ops.extend(self.flush(None));
         for op in &ops {
-            match op {
-                Op::Backspaces(count) => {
-                    let keep = self.hist.screen.chars().count().saturating_sub(*count);
-                    self.hist.screen = self.hist.screen.chars().take(keep).collect();
-                }
-                Op::Text(text) => self.hist.screen.push_str(text),
-                Op::Combo(_) | Op::Command(_) => {}
-            }
+            self.hist.follow(op);
         }
         ops
+    }
+
+    /// How many translations the stroke just translated put on the end of the history.
+    const fn added(&self) -> usize {
+        if self.ran_macro || self.transparent {
+            0
+        } else {
+            self.hist.to_do
+        }
+    }
+
+    /// Mark the translations the stroke just translated put on as part of the run `run`.
+    fn tag_added(&mut self, run: Option<u32>) {
+        if run.is_none() {
+            return;
+        }
+        let added = self.added();
+        let translations = &mut self.hist.state.translations;
+        let from = translations.len().saturating_sub(added);
+        for translation in &mut translations[from..] {
+            translation.run = run;
+        }
+    }
+
+    /// Take the last `count` translations into the run `run`: what the tap before a hold typed, if they are still
+    /// the end of the history and the last of them is `stroke`'s.
+    fn tag_earlier(&mut self, stroke: u32, run: u32, count: usize) {
+        let translations = &mut self.hist.state.translations;
+        let Some(from) = translations.len().checked_sub(count) else {
+            return;
+        };
+        let tail = &mut translations[from..];
+        let ours = tail
+            .last()
+            .is_some_and(|last| last.strokes.last() == Some(&stroke))
+            && tail.iter().all(|t| t.origin.is_stroke() && t.run.is_none());
+        if ours {
+            for translation in tail {
+                translation.run = Some(run);
+            }
+        }
     }
 
     /// Type `text` as a translation of its own, with no strokes: spaced and capitalised like a word.
@@ -576,16 +831,151 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
         self.translate_translation(Translation::new(Vec::new(), Some(text.to_string())));
         let ops = self.flush(None);
         for op in &ops {
-            match op {
-                Op::Backspaces(count) => {
-                    let keep = self.hist.screen.chars().count().saturating_sub(*count);
-                    self.hist.screen = self.hist.screen.chars().take(keep).collect();
-                }
-                Op::Text(text) => self.hist.screen.push_str(text),
-                Op::Combo(_) | Op::Command(_) => {}
-            }
+            self.hist.follow(op);
         }
         self.finish(ops)
+    }
+
+    /// Put `text` in place of the text [`Self::type_text`] typed last (see [`Self::last_typed_is`]), formatted
+    /// again from what came before it. Undo takes the new text back as one.
+    pub fn retype_text(&mut self, text: &str) -> Vec<OutputOp> {
+        self.begin_stroke();
+        let Some(last) = self
+            .hist
+            .state
+            .translations
+            .last()
+            .filter(|t| t.strokes.is_empty() && t.origin.is_stroke())
+            .cloned()
+        else {
+            return Vec::new();
+        };
+        self.stroke_start = last.begins.unwrap_or(self.hist.screen.len());
+        self.hist.redo.clear();
+        self.untranslate_translation(&last);
+        self.translate_translation(Translation::new(Vec::new(), Some(text.to_string())));
+        let ops = self.flush(None);
+        for op in &ops {
+            self.hist.follow(op);
+        }
+        self.finish(ops)
+    }
+
+    /// Whether the last translation is `text` typed by [`Self::type_text`].
+    pub fn last_typed_is(&self, text: &str) -> bool {
+        self.hist.state.translations.last().is_some_and(|t| {
+            t.strokes.is_empty() && t.origin.is_stroke() && t.english.as_deref() == Some(text)
+        })
+    }
+
+    /// The strokes of the last translation that strokes made (`{:outline:last}`). Empty with none.
+    pub fn last_outline(&self) -> Vec<u32> {
+        self.hist
+            .state
+            .translations
+            .iter()
+            .rev()
+            .find(|t| t.origin.is_stroke() && !t.strokes.is_empty())
+            .map(|t| t.strokes.clone())
+            .unwrap_or_default()
+    }
+
+    /// A history to follow strokes on for the outline modes: the same text on screen, nothing translated yet.
+    pub fn shadow(&self) -> History {
+        History {
+            state: State::default(),
+            to_undo: Vec::new(),
+            to_do: 0,
+            redo: Vec::new(),
+            ..self.hist.clone()
+        }
+    }
+
+    /// Run `f` with `shadow` as the history: what it types goes nowhere.
+    pub fn on_shadow<T>(&mut self, shadow: &mut History, f: impl FnOnce(&mut Self) -> T) -> T {
+        core::mem::swap(&mut self.hist, shadow);
+        let (run, last_added) = (self.run, self.last_added);
+        let out = f(self);
+        (self.run, self.last_added) = (run, last_added);
+        core::mem::swap(&mut self.hist, shadow);
+        out
+    }
+
+    /// Strike `stroke` on a [`Self::shadow`] and say how its translations now group. `None` for a stroke that
+    /// makes no translation of its own: a transparent one, or a macro such as undo.
+    pub fn follow_stroke(&mut self, shadow: &mut History, stroke: u32) -> Option<Followed> {
+        let before = shadow.state.translations.len();
+        self.on_shadow(shadow, |t| {
+            let _ = t.stroke(stroke);
+        });
+        if self.transparent || self.ran_macro {
+            return None;
+        }
+        let translations = &shadow.state.translations;
+        let last = translations.last()?;
+        if !last.origin.is_stroke() || last.strokes.last() != Some(&stroke) {
+            return None;
+        }
+        let parts: Vec<Vec<u32>> = translations.iter().map(|t| t.strokes.clone()).collect();
+        Some(Followed {
+            strokes: parts.concat(),
+            entries: translations.iter().map(|t| t.english.clone()).collect(),
+            grew: before > 0 && translations.len() <= before,
+            parts,
+        })
+    }
+
+    /// How the reader split the strokes of the last translation, when it was the reader that read it.
+    pub fn read_groups(&self) -> Option<(Vec<u32>, Vec<Vec<u32>>)> {
+        let translations = &self.hist.state.translations;
+        let last = translations.last()?;
+        if last.english.is_none() || self.dict.lookup(&last.strokes).is_some() {
+            return None;
+        }
+        let index = translations.len() - 1;
+        let groups = self.reader.groups(
+            &last.strokes,
+            self.before(last.begins),
+            self.stroke_before(index),
+        )?;
+        Some((last.strokes.clone(), groups))
+    }
+
+    /// What `stroke` on its own would look up to if it were struck now: nothing runs, nothing is typed.
+    pub fn explain(&mut self, stroke: u32) -> Option<String> {
+        self.stroke_start = self.hist.screen.len();
+        self.lookup(
+            &[stroke],
+            &SUFFIX_KEYS,
+            Some(self.stroke_start),
+            self.hist.state.translations.len(),
+        )
+    }
+
+    /// Whether the dictionary entry for this stroke alone carries `{:firstup}` or `{:firstup:except=KEYS}`:
+    /// `Some(exempt)`, the stroke bits whose coming up does not send it (`0` for the plain marker).
+    pub fn first_up_exempt(&self, stroke: u32) -> Option<u32> {
+        let text = self.dict.lookup(&[stroke])?;
+        let (_, _, keys) = crate::meta::first_up_marker(&text)?;
+        Some(
+            keys.and_then(|keys| self.hist.formatter.layout.parse_stroke(keys.trim()))
+                .unwrap_or(0),
+        )
+    }
+
+    /// Whether the stroke makes an engine command, which must never repeat.
+    pub fn is_command(&self, stroke: u32) -> bool {
+        use crate::controls::{engine_control, outline_control, overlay_control, run_control};
+        self.dict.lookup(&[stroke]).is_some_and(|text| {
+            text.as_bytes()
+                .windows(8)
+                .any(|window| window.eq_ignore_ascii_case(b"{plover:"))
+                || (self.classes_enabled && is_transparent_mapping(&text))
+                || overlay_control::is_in(&text)
+                || engine_control::is_in(&text)
+                || outline_control::is_in(&text)
+                || run_control::is_in(&text)
+        })
     }
 
     /// Text after text is one piece of text, backspaces after backspaces one count.
@@ -695,16 +1085,20 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
         &screen[start..end]
     }
 
-    /// The stroke struck just before the translation at `index` of the history (the reader's
-    /// `history_stroke(0)`), if a stroke made what is there.
+    /// The stroke struck just before the translation at `index` of the history (the reader's `history_stroke(0)`),
+    /// with the walls of keymux's stroke log: nothing from before a barrier or text not made by strokes.
     fn stroke_before(&self, index: usize) -> Option<u32> {
         let translations = &self.hist.state.translations;
-        translations[..index.min(translations.len())]
-            .iter()
-            .rev()
-            .find(|t| !t.strokes.is_empty())
-            .filter(|t| t.origin.is_stroke())
-            .and_then(|t| t.strokes.last().copied())
+        for t in translations[..index.min(translations.len())].iter().rev() {
+            if !t.origin.is_stroke() || is_barrier(t) {
+                return None;
+            }
+            // The notation an outline command typed has no strokes
+            if let Some(&stroke) = t.strokes.last() {
+                return Some(stroke);
+            }
+        }
+        None
     }
 
     fn transparent_ops(&self, stroke: u32, text: &str) -> Vec<Op> {
@@ -765,6 +1159,7 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
             macro_name::RETRO_INSERT_SPACE | macro_name::RETROSPECTIVE_INSERT_SPACE => {
                 self.macro_insert_space(found.stroke);
             }
+            macro_name::RETRO_JOIN => self.macro_retro_join(found.stroke),
             // An unknown macro does nothing (keymux logs it)
             _ => {}
         }
@@ -774,6 +1169,8 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
     fn take_back(&mut self, mut stop: impl FnMut(&Translation) -> bool) -> bool {
         let mut group = Vec::new();
         let mut effective = false;
+        // Whether the translations taken back since `stop` was last asked had an effect
+        let mut unit_effective = false;
         while let Some(translation) = self.hist.state.translations.last().cloned() {
             if self.classes_enabled && self.undo_stops_at_barrier && is_barrier(&translation) {
                 if translation.has_undo() {
@@ -788,11 +1185,22 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
                 break;
             }
             self.untranslate_translation(&translation);
-            let had = translation.has_undo();
-            if had {
+            if translation.has_undo() {
                 effective = true;
+                unit_effective = true;
             }
-            let stops = had && stop(&translation);
+            // The rest of its held run, if it is in one, goes with it
+            let run_goes_on = translation.run.is_some()
+                && self
+                    .hist
+                    .state
+                    .translations
+                    .last()
+                    .is_some_and(|next| next.run == translation.run);
+            let stops = unit_effective && !run_goes_on && stop(&translation);
+            if unit_effective && !run_goes_on {
+                unit_effective = false;
+            }
             group.push(translation);
             if stops {
                 break;
@@ -1019,6 +1427,39 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
             t.is_retrospective_command = true;
             self.translate_translation(t);
         }
+    }
+
+    /// `{:retro_join}`: take out the nearest space behind the cursor, whatever wrote the text around it, and again
+    /// each time it is struck. Not past a new line or Tab, a key press, a barrier, a click or a held key, and not
+    /// further back than [`RETRO_JOIN_CHARS`].
+    fn macro_retro_join(&mut self, stroke: u32) {
+        let screen = self.hist.screen.as_str();
+        let known = self.before(Some(screen.len()));
+        let floor = (screen.len() - known.len())
+            .max(self.hist.sure_from)
+            .max(self.hist.keys_at.unwrap_or(0))
+            .max(
+                known
+                    .rfind(['\n', '\t'])
+                    .map_or(0, |at| screen.len() - known.len() + at + 1),
+            )
+            .min(screen.len());
+        let mut end = screen.len();
+        // Where spaces go after the words, the last word's own is not between two words
+        if self.hist.formatter.options.spaces_after && screen.ends_with(' ') {
+            end -= 1;
+        }
+        let Some(at) = screen.get(floor..end).and_then(|zone| zone.rfind(' ')) else {
+            return;
+        };
+        let tail = &screen[floor + at + 1..];
+        if tail.chars().count() >= RETRO_JOIN_CHARS {
+            return;
+        }
+        let mut t = Translation::new(vec![stroke], Some(String::new()));
+        t.rejoin = Some(tail.to_string());
+        t.is_retrospective_command = true;
+        self.translate_translation(t);
     }
 
     fn macro_insert_space(&mut self, stroke: u32) {

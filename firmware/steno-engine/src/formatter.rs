@@ -554,6 +554,12 @@ impl Formatter {
                     translation.formatting = vec![action];
                     continue;
                 }
+                if let Some(tail) = &translation.rejoin {
+                    let action = rejoin_action(tail, &ctx);
+                    ctx.translated(action.clone());
+                    translation.formatting = vec![action];
+                    continue;
+                }
                 let first_action = ctx.translated.len();
                 let surround = ctx.last_action.surround_next.take();
                 translation.formatting = match translation.english.as_deref() {
@@ -654,6 +660,24 @@ impl Formatter {
         self.last_output_spaces_after = self.options.spaces_after;
         ops
     }
+}
+
+/// `{:retro_join}`'s action: erase the space and `tail`, type `tail` again. Everything armed for the next word
+/// stays as it was.
+fn rejoin_action(tail: &str, ctx: &Context) -> Action {
+    let mut action = ctx.copy_last_action();
+    action.prev_attach = true;
+    action.prev_replace = format!(" {tail}");
+    action.text = Some(tail.to_string());
+    if tail.is_empty() {
+        // The space was at the end: the next word attaches in its place
+        action.next_attach = true;
+        action.word_is_finished = false;
+    } else if !tail.contains(' ') {
+        // The last word grew: a suffix next applies to all of it
+        action.word = Some(ctx.last_words(2).concat().replace(' ', ""));
+    }
+    action
 }
 
 /// What a translation types on its own, with no space before it: `cat`, `ing` for `{^ing}`. `None`

@@ -8,6 +8,9 @@
 //! `longest_key` does.
 //!
 //! ```text
+//! What the brain needs besides entries (the theory's notation, session options) is kept as entries under keys no
+//! stroke can make (a first "stroke" of [`META`] or above); they are not outlines and do not count to the longest.
+//!
 //! header, 18 little-endian u32:
 //!   magic "SDCT", format version, dictionary version, entry count, longest key, entry bucket bits,
 //!   entry buckets, entry hashes, entry records, word count, word bucket bits, word buckets, word hashes,
@@ -19,6 +22,8 @@
 //! blob
 //! ```
 
+use crate::layout::Layout;
+use crate::notation::{Notation, Spellings};
 use crate::orthography::{Orthography, WordRank};
 use crate::translate::Dictionary;
 use alloc::string::String;
@@ -28,6 +33,25 @@ use steno_pages::{Col, Pages, Txt};
 pub const MAGIC: &[u8; 4] = b"SDCT";
 pub const FORMAT_VERSION: u32 = 1;
 pub const HEADER_LEN: usize = 18 * 4;
+
+/// First stroke of the entries that are not outlines.
+pub const META: u32 = 0xFFFF_FF00;
+/// The theory's notation file (`.keymux-notation.json`, its `outlines` and `agree` lists taken out).
+const NOTATION_FILE: u32 = META;
+/// `[SPELLED, strokes...]`: how the theory writes that outline.
+const SPELLED: u32 = META + 1;
+/// `[VOWEL, stroke, chord]`: another spelling of the stroke's vowel chord.
+const VOWEL: u32 = META + 2;
+/// `[AGREES, strokes...]`: the outline's split is the table's.
+const AGREES: u32 = META + 3;
+/// The session options the packer was given: [`Options`]' flags as `0`/`1` characters.
+const OPTIONS: u32 = META + 4;
+
+fn meta_key(kind: u32, strokes: &[u32]) -> Vec<u32> {
+    let mut key = alloc::vec![kind];
+    key.extend_from_slice(strokes);
+    key
+}
 
 /// Translations that hide an outline from the dictionaries after the one that has them.
 pub const fn is_deleted(translation: &str) -> bool {
@@ -224,6 +248,20 @@ impl<'a> PackedDict<'a> {
         Ok(dict)
     }
 
+    /// How the theory writes strokes: the packed notation, Plover's when there is none.
+    pub fn notation(&self, layout: Layout) -> Notation {
+        self.get(&[NOTATION_FILE])
+            .and_then(|text| Notation::from_json(layout.clone(), &text).ok())
+            .unwrap_or_else(|| Notation::plain(layout))
+    }
+
+    /// keymux's session options as packed: `(spaces_after, start_attached, start_capitalized)`.
+    pub fn session_options(&self) -> Option<(bool, bool, bool)> {
+        let text = self.get(&[OPTIONS])?;
+        let flag = |i: usize| text.as_bytes().get(i) == Some(&b'1');
+        Some((flag(0), flag(1), flag(2)))
+    }
+
     /// The dictionary version the packer was given.
     pub const fn version(&self) -> u32 {
         self.version
@@ -257,7 +295,7 @@ impl<'a> PackedDict<'a> {
         (text.end <= self.blob.len()).then_some((at + 1, n, text))
     }
 
-    /// Every entry, in hash order: for checks and reverse lookups on the host.
+    /// Every entry (the metadata ones included), in hash order: for checks and reverse lookups on the host.
     pub fn iter(&self) -> impl Iterator<Item = (Vec<u32>, Txt<'a>)> + '_ {
         (0..self.entries.count).filter_map(move |i| {
             let (strokes, n, text) = self.entry(self.entries.records.u32_at(4 * i))?;
@@ -323,9 +361,24 @@ impl Orthography for PackedDict<'_> {
     }
 }
 
+impl Spellings for PackedDict<'_> {
+    fn spelled(&self, strokes: &[u32]) -> Option<String> {
+        self.get(&meta_key(SPELLED, strokes))
+            .map(|t| String::from(&*t))
+    }
+    fn vowel(&self, bits: u32, chord: u32) -> Option<String> {
+        self.get(&[VOWEL, bits, chord]).map(|t| String::from(&*t))
+    }
+    fn agrees(&self, strokes: &[u32]) -> bool {
+        self.get(&meta_key(AGREES, strokes)).is_some()
+    }
+}
+
 /// Builds an image from dictionaries given in priority order.
 #[derive(Default)]
 pub struct Builder {
+    /// The entries that are not outlines (see [`META`])
+    meta: alloc::collections::BTreeMap<Vec<u32>, String>,
     /// Outline -> translation, the first table's winning
     entries: alloc::collections::BTreeMap<Vec<u32>, String>,
     max_len: usize,
@@ -361,12 +414,50 @@ impl Builder {
         }
     }
 
+    /// The theory's notation: its file's text, and the dictionary files' texts when their keys are spelled in it
+    /// (`"spelled": "keys"`), for the outlines they spell their own way.
+    pub fn set_notation<'t>(
+        &mut self,
+        layout: &Layout,
+        file: &str,
+        dictionaries: impl IntoIterator<Item = &'t str>,
+    ) -> Result<(), String> {
+        let mut notation = Notation::from_json(layout.clone(), file)?;
+        if notation.spells_keys() {
+            for text in dictionaries {
+                notation.learn_keys(text);
+            }
+        }
+        let (spelled, vowels) = notation.exceptions();
+        let strict = notation.is_strict();
+        for (strokes, text) in spelled {
+            self.meta.insert(meta_key(SPELLED, &strokes), text);
+        }
+        for ((bits, chord), text) in vowels {
+            self.meta.insert(alloc::vec![VOWEL, bits, chord], text);
+        }
+        self.add_notation_file(layout, file, strict)
+    }
+
+    /// The options a session starts with (keymux's `spaces_after`, `start_attached`, `start_capitalized`).
+    pub fn set_options(
+        &mut self,
+        spaces_after: bool,
+        start_attached: bool,
+        start_capitalized: bool,
+    ) {
+        let flags =
+            [spaces_after, start_attached, start_capitalized].map(|f| if f { '1' } else { '0' });
+        self.meta
+            .insert(alloc::vec![OPTIONS], flags.iter().collect());
+    }
+
     /// The packed image.
     pub fn finish(mut self, version: u32) -> Vec<u8> {
         let mut blob = Vec::new();
         let mut entries: Vec<(u32, u32)> = Vec::new();
-        for (strokes, text) in &self.entries {
-            if is_deleted(text) {
+        for (strokes, text) in self.entries.iter().chain(&self.meta) {
+            if is_deleted(text) && strokes.first().is_none_or(|&s| s < META) {
                 continue;
             }
             if strokes.is_empty() || strokes.len() > 255 || text.len() > 0xFFFF {
@@ -454,6 +545,37 @@ impl Builder {
             out[4 * i..4 * i + 4].copy_from_slice(&w.to_le_bytes());
         }
         out
+    }
+}
+
+impl Builder {
+    /// The notation file as the brain keeps it: without its `outlines` and `agree` lists (kept as entries).
+    fn add_notation_file(
+        &mut self,
+        layout: &Layout,
+        file: &str,
+        strict: bool,
+    ) -> Result<(), String> {
+        let mut object: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(file).map_err(|e| alloc::format!("{e}"))?;
+        object.remove("outlines");
+        if let Some(serde_json::Value::Array(agree)) = object.remove("agree") {
+            for strokes in agree
+                .iter()
+                .filter_map(|raw| layout.parse_strokes(raw.as_str()?))
+            {
+                self.meta.insert(meta_key(AGREES, &strokes), String::new());
+            }
+        }
+        if strict {
+            object.insert(String::from("strict"), serde_json::Value::Bool(true));
+        }
+        let text = serde_json::to_string(&object).map_err(|e| alloc::format!("{e}"))?;
+        if text.len() > 0xFFFF {
+            return Err(String::from("the notation file is over 64 KB"));
+        }
+        self.meta.insert(alloc::vec![NOTATION_FILE], text);
+        Ok(())
     }
 }
 

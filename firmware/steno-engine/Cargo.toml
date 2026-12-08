@@ -11,14 +11,15 @@ name = "steno_engine"
 
 [features]
 default = []
-# The JSON reader and the packer (host tools, tests): std and serde_json.
-std = ["dep:serde_json"]
+# The JSON dictionary reader (host tools, tests). The notation table is read without it, on the brain too.
+std = ["serde_json/std"]
 
 [dependencies]
 steno-pages = { path = "../pages" }
 regex-automata = { version = "0.4.14", default-features = false, features = ["alloc", "syntax", "meta", "nfa-pikevm", "nfa-backtrack", "hybrid", "dfa-onepass", "unicode", "perf-literal-substring"] }
+fancy-regex = { version = "0.14", default-features = false, features = ["unicode"] }
 once_cell = { version = "1.21.3", default-features = false, features = ["race", "alloc"] }
-serde_json = { version = "1.0.140", optional = true, features = ["preserve_order"] }
+serde_json = { version = "1.0.140", default-features = false, features = ["alloc", "preserve_order"] }
 
 [dev-dependencies]
 serde_json = { version = "1.0.140", features = ["preserve_order"] }
@@ -31,4 +32,8 @@ required-features = ["std"]
 
 [[test]]
 name = "keymux_translate"
+required-features = ["std"]
+
+[[test]]
+name = "engine_modes"
 required-features = ["std"]

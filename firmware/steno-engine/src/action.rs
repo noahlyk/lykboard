@@ -60,9 +60,11 @@ impl LookAhead {
     fn matches(&self, text: &str) -> bool {
         // Python's `re.match`: a match has to start at the beginning. Compiled each time (keymux keeps a cache):
         // `{=...}` entries are rare and their patterns tiny
-        Regex::new(&self.pattern)
-            .and_then(|regex| regex.find(text))
-            .is_some_and(|found| found.start == 0)
+        // `fancy_regex`, as keymux: look-around and back-references work
+        fancy_regex::Regex::new(&self.pattern)
+            .ok()
+            .and_then(|regex| regex.find(text).ok().flatten())
+            .is_some_and(|found| found.start() == 0)
     }
 
     /// Choose by `text`, the start of what follows. Returns the action now in force.

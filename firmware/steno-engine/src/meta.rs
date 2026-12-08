@@ -504,6 +504,11 @@ pub static KNOWN: &[KnownMeta] = &[
         whole_entry: true,
     },
     KnownMeta {
+        name: "retro_join",
+        run: marker,
+        whole_entry: true,
+    },
+    KnownMeta {
         name: "again",
         run: nothing,
         whole_entry: true,

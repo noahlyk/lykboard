@@ -2,9 +2,9 @@
 //!
 //! keymux uses `regex` for its fixed patterns and `fancy_regex` for the orthography and for `{=pattern/...}`; both
 //! read the patterns as Python does for these uses (Unicode `\w`, `\s`, `\d`). `regex-automata`'s syntax is the
-//! `regex` crate's, so the fixed patterns behave the same. What `fancy_regex` adds, look-around and
-//! back-references, is not here: the one orthography rule with a look-behind is written out by hand
-//! (`orthography.rs`), and a `{=pattern/...}` using them fails to compile and never matches (keymux would honour it).
+//! `regex` crate's, so the fixed patterns behave the same. `{=pattern/...}` entries go through `fancy_regex` itself
+//! (`action.rs`), so look-around and back-references work there as in keymux; the one orthography rule with a
+//! look-behind is written out by hand (`orthography.rs`).
 
 use alloc::vec::Vec;
 use regex_automata::meta;
@@ -15,7 +15,7 @@ use regex_automata::util::captures::Captures;
 pub struct Regex(meta::Regex);
 
 impl Regex {
-    /// Compile `pattern`; `None` when it is not a valid pattern (or uses look-around).
+    /// Compile `pattern`; `None` when it is not a valid pattern (or uses look-around, which this one lacks).
     pub fn new(pattern: &str) -> Option<Self> {
         meta::Regex::new(pattern).ok().map(Self)
     }
