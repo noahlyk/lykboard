@@ -2,6 +2,11 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits and from re-running the checks on 2026-11-29; current status and open items are in `STATUS.md`. Nothing has been ordered or built. `main` is pushed to the private `origin`; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-12-07 (branch `keymux-parity`)
+
+- Default profiles behave like the owner's keymux (tables in `USAGE.md`); host tests only (`hands/tests/parity.rs`).
+- `ActivateProfile` byte 2 marks a focus change and ends the on-board override.
+
 ## 2026-12-07 (branch `audit-docs`)
 
 - `docs/USAGE.md`: the whole feature set on one page. Flashing, recovery and bring-up corrected; steno legends (`layout.html`, `layout.json`, print) now match the firmware.

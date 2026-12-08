@@ -99,7 +99,7 @@ Items 1-10 exist and are host-tested only (branch `fw-roadmap`, 2026-12-05); not
 | 1 | Profile page in a 16 KB sector | exists: bootloader shrunk to 32 KB, store A/B in sectors 2-3 (§3.4) |
 | 2 | Runtime keymap and layers in flash (two copies + CRC), get / set / save over HID, per profile | exists: `keymaps.rs`, `store.rs`, protocol 0x63-0x6C |
 | 3 | keymux layer actions, mod-tap (full set), double-tap, one-shot, tap statistics | exists: `firmware/keyengine` (keymux tests ported), key-down latching kept |
-| 4 | Profile switch only when all keys are up; on-board toggle overrides the host until the next one | exists: `Profile(n)` action; default keys F1 / F10 / F8 and Fn+Esc (`docs/USAGE.md`) |
+| 4 | Profile switch only when all keys are up; on-board toggle overrides the host until the next one, or a host focus change | exists: `Profile` and game mode actions; default keys in `docs/USAGE.md` |
 | 5 | Profile-change event pushed to the host | exists: event 0x70 |
 | 6 | Depth stream: activity filter, 100 ms heartbeat, us timestamps | exists |
 | 7 | Per-key modes `normal`, `stream`, `raw`; raw falls back to normal on heartbeat loss | exists (switches with all keys up) |
@@ -207,7 +207,7 @@ merged and never run against a board.
 | keymux feature | Lives on |
 |---|---|
 | Remaps, layers, mod-tap, adaptive timing, double-tap, one-shot mods, SOCD, tap statistics | board (F723): exists, host-tested only (`keyengine`, `keymaps.rs`) |
-| Steno engine (dictionaries, orthography, formatter, undo, meta commands), solver, plugins `06`/`07`, lookup / reverse lookup | board (brain): ported, host-tested only (`steno-engine`, `steno-solver`; no lookup / reverse lookup, plugins `06`/`07`, held-run repeats, send-early / first-up); without a brain: keymux |
+| Steno engine (dictionaries, orthography, formatter, undo, meta commands), solver, plugins `06`/`07`, lookup / reverse lookup | board (brain): ported, host-tested only (`steno-engine`, `steno-solver`; no lookup / reverse lookup, plugins `06`/`07`, undo of a held repeat as one, send-early / first-up, hand-typed history; hold to repeat is on the board); without a brain: keymux |
 | Overlay, tape file, notifications, stats UI | keymux (board streams the state) |
 | `CMD()`, `{:run:}`, `{:shell:}`, window / focus watching, game detection, Unicode typing | keymux |
 | Dictionary conversion, validation, deploy | keymux / lyk, then a packed image over HID |

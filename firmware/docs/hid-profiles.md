@@ -69,14 +69,14 @@ Dead zones are stretched out, not clipped (thresholds apply to the stretched tra
 | 2 steno | 900 | 850 | off | (unused) | 40 / 40 |
 | 3 practice | as typing | | | | |
 
-All SOCD pairs off. These are starting points to tune on the bench, like everything in `settings.rs`.
+All SOCD pairs off (the gaming keymap does SOCD itself, `socd:` actions). These are starting points to tune on the bench, like everything in `settings.rs`.
 
 ## Commands
 
 | code | name | request bytes (after byte 0) | answer |
 |---|---|---|---|
 | 0x40 | GetInfo | none | `[1]=0, [2] protocol (6), [3] slot count (4), [4] active slot, [5] boot slot, [6] key count (76), [7] max SOCD pairs (8), [8] page status, [9] KeyParams length (13)` |
-| 0x41 | ActivateProfile | `[1] slot` | ack |
+| 0x41 | ActivateProfile | `[1] slot`, `[2]` 1 = caused by a window / focus change | ack |
 | 0x42 | GetProfile | `[1] slot, [2] first key` | `[2] slot, [3] first, [4] count (1..4), [5..] count x KeyParams` (rest zero) |
 | 0x43 | GetSocd | `[1] slot, [2] pair` | `[2] slot, [3] pair, [4] key A, [5] key B, [6] mode, [7] 0, [8..9] hysteresis` |
 | 0x44 | SetKeyParams | `[1] slot, [2] field mask, [3..15] KeyParams, [16..25] key bitmap` | ack, detail = number of keys changed |
@@ -107,7 +107,9 @@ An ack is `[cmd, 0, detail lo, detail hi, 0...]`.
   used by depth wins only. A pair needs two different keys (an off pair may be anything valid); a key may be in at most
   one pair that is not off, per slot. Turning a pair off frees its keys.
 - **ActivateProfile** (protocol 5): applied when every key is up (at once if none is down); refused with status 12
-  while an on-board profile key holds the override. The switch is reported as event 0x70.
+  while an on-board profile key holds the override, unless byte 2 is 1 (a window or focus change on the host), which
+  ends the override. Older firmware ignores byte 2. Slots 0 / 1 also set the game mode on / off. The switch is
+  reported as event 0x70.
 - **SaveProfile**: writes slot `slot` **and its keymap** as they are in RAM into the store, keeps the other slots as they are stored
   (or their defaults if no valid page is stored; unsaved live edits to other slots are not written), and records the
   slot that is **active at that moment** as the boot slot. To make slot 2 the boot profile: `ActivateProfile 2`, then
@@ -305,7 +307,7 @@ warm-up drift on the bench (`lykboard-bench noise` cold and warm) before trustin
 ## Protocol 5: keymaps, layers, mod-tap, key modes, events (`common/src/protocol_keymap.rs`)
 
 Host-tested only (`common/tests/{switching,keyboard,keymaps}.rs`, `keyengine/tests`, `calib/src/keymaps.rs`). A
-report the old decoder does not know is tried here. Slots 0-3, layers 0-5 (base, fn, mouse, l3, l4, l5), keys 0-75.
+report the old decoder does not know is tried here. Slots 0-3, layers 0-5 (base, fn, mouse, nav, nohrm, cmd), keys 0-75.
 
 | code | name | request (after byte 0) | answer |
 |---|---|---|---|
@@ -346,13 +348,15 @@ term, second action on a double tap; another key decides it at once. One-shot: t
 held or used = plain modifier. Engine-made events are sent in order, one report step per scan, a tap held 8 scans.
 
 **Switching**: a profile switch (host or board) happens only when no key is down. An on-board `profile:N` key switches
-and sets the override (host `ActivateProfile` refused, status 12); the next on-board toggle of the overriding slot
-hands control back without switching, another slot's key switches and keeps it. A release sends no event: the host
+and sets the override (host `ActivateProfile` refused, status 12, unless marked as a focus change); the next on-board
+toggle of the overriding slot hands control back without switching, another slot's key switches and keeps it.
+`profile:N/L` also turns every layer off but L; `profile:1` means gaming while the game mode is on. A release sends no event: the host
 learns of it from the heartbeat's override bit or its next accepted `ActivateProfile`.
 
-**Default profile keys** (`keymap::slot_defaults`, over the common tables): slots 1-3 base F1 / F10 / F8 =
-`profile:1` / `profile:2` / `profile:3`; Fn+Esc = `profile:2` in slot 1, `profile:1` in slots 0, 2, 3; slot 3 base
-T1-T4 = `C V N M`. Slot 0's F keys are plain.
+**Actions added for the default keymaps** (4 bytes): 17 profile `[slot, layer]`, 18 SOCD `[usage, opposing]` (the
+one pressed last is the only one down; decides no mod-tap), 19 game mode on / off.
+
+**Default keymaps** (`keymap::slot_defaults`): the tables are in `../../docs/USAGE.md`.
 
 **Key modes**: `stream` keys (and `raw` keys) drive the stream's activity filter; `raw` keys send nothing from the
 board while the host's heartbeat (0x62) came within 3 s, and act as normal keys again once it stops. Either change

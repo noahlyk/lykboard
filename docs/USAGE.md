@@ -25,14 +25,48 @@ cargo run -p lykboard-calib -- help
 | `` ` `` + `=` (both ends of the number row) | all profiles and keymaps back to defaults, saved; calibration kept |
 | PP1 pads bridged (underside) | STM32 ROM loader (`0483:df11`), for the first flash or a dead bootloader |
 
-## Base layer
+## Typing (boot default)
 
-QWERTY, every key a plain key (no tap-hold). Thumbs, left to right: Space, Enter, Del, Bksp. What differs:
+It behaves like the owner's keymux config (Glove80 overrides), so it is the same on any computer.
 
-- **The key left of Q is the mouse key**, not Tab.
-- **Tab = Fn + that key** (Fn first). Alt+Tab: Alt, Fn, tap it.
-- Fn is the key under the right pinky (R6C11). No right Super.
-- **F1, F8, F10 switch profiles** instead of typing, except in gaming ([Profiles](#profiles)).
+```
+ Esc*  F1*  F2   F3   F4   F5   F6   F7   F8*  F9*  F10* F11  F12
+ `     1    2    3    4    5    6    7    8    9    0    -    =
+ mouse Q    W    E    R    T    Y    U    I    O    P    [    ]
+ Esc   A/Su S/Al D/Ct F/Sh G    H    J/Sh K/Ct L/AG ;/Su '    \
+ LSft  Z    X    C    V    B    N    M    ,    .    /    CMD* PgUp
+ LCtl  LSup NAV* ............................  RAlt Fn   RCtl PgDn
+ thumbs:  Space  Enter  |  Del  Bksp
+```
+
+| Key | Does |
+|---|---|
+| `A S D F` / `J K L ;` held | Super Alt Ctrl Shift (left) / Shift Ctrl AltGr Super (right) |
+| top-left (Caps cap) | Esc. There is no Caps Lock |
+| left Alt (NAV) held | nav layer |
+| right Shift (CMD) held | command layer. It is not a Shift |
+| F1 | back to base: every layer off |
+| F9 | no home-row mods. There F9 types F9; F1 or the top-left key leaves |
+| F10 / F8 | steno / practice |
+| key left of Q | mouse layer (board only; **Tab = Fn + it**) |
+
+Home-row mods: term 130 ms, another key = hold, no roll detection (a fast same-hand roll is a modifier), a hold that
+did nothing types the letter, tap then hold within 100 ms repeats the letter, adaptive (margin 15 ms), predictive,
+cross-hand unwrap, chord window 50 ms. Fn is the key under the right pinky (R6C11). No right Super.
+
+**Nav** (left Alt held; other keys as in typing):
+
+| Keys | Give |
+|---|---|
+| `A S D F` | Super Alt Ctrl Shift |
+| `H J K L` | Left Down Up Right |
+| `Y U I O` | Home, PgDn, PgUp, End |
+| `P`, `N` / `M` | Del / Enter |
+| `, . /` | Vol-, Vol+, Mute |
+| Bksp | command 1 |
+
+**Command** (right Shift held): Space, Bksp, `a`-`z`, `1`-`9`, `0` send command ids 2-39 in that order (a = 4, z = 29,
+1 = 30, 0 = 39). A PC with keymux maps ids to commands; without one nothing happens.
 
 ## Fn layer (hold Fn)
 
@@ -44,7 +78,8 @@ Keys not listed do what they do without Fn. A key keeps the action it had when i
 | F4 F5 F6 | Prev, Play, Next |
 | F7 F8 | Brightness -, + |
 | F9 F10 F11 F12 | PrtSc, ScrLk, Pause, Menu |
-| Esc | toggle typing / steno ([Profiles](#profiles)) |
+| Esc | typing -> steno; elsewhere back to typing ([Profiles](#profiles)) |
+| top-left (Caps cap) | game mode on / off |
 | 1 ... 0 - = | F13 ... F24 |
 | mouse key | Tab |
 | Q W E R T | Rewind, Stop, Fast-forward, Eject, Record |
@@ -81,33 +116,58 @@ Deeper press = faster. Other keys type as usual; Fn wins over the mouse layer.
 | steno | 90 % | 85 % | off |
 | practice | as typing | | |
 
-```
-calib profile list
-calib profile activate gaming          # now, RAM only
-calib profile save                     # write the active slot; it becomes the boot slot
-calib profile save steno               # write another slot; boot slot stays the active one
-```
+**Gaming** = typing with keymux's game mode:
+
+| Keys | In gaming |
+|---|---|
+| `W`/`S`, `A`/`D` | SOCD: the one pressed last wins, the other comes back |
+| `A S D F`, left Alt | plain (no home-row mods, no nav) |
+| `J K L ;` | home-row mods stay on, as in keymux |
+| everything else | as typing (Esc, F1/F8/F9/F10, command layer) |
+
+**Practice** (steno practice on the PC): typing without home-row mods; the thumbs send `C V N M` (the steno `A O E U`
+keys); nav and command layers work; Esc and the top-left key go back to typing. The board captures no steno.
+
+**Steno**: see [Steno](#steno).
 
 ### Switching on the board
 
-| Key | in typing | in steno | in practice | in gaming |
-|---|---|---|---|---|
-| F1 | typing | typing | typing | types F1 |
-| F10 | steno | steno | steno | types F10 |
-| F8 | practice | practice | practice | types F8 |
-| Fn+Esc | steno | typing | typing | typing |
-| Esc | types Esc | typing | typing | types Esc |
+"Base" = typing, or gaming while the game mode is on.
 
-- **practice** (steno practice on the PC): the typing layout, but the thumbs send `C V N M` (the steno `A O E U`
-  keys). The board captures no steno in it.
-- F1, F8 and F10 cannot be typed outside gaming. Fn on them is still Mute, Brightness+, ScrLk.
-- Gaming has no key of its own: `calib profile activate gaming` or keymux.
-- A switch waits until all keys are up.
-- **Any of these keys takes control from the PC**: `profile activate` and keymux's window / game switching are
-  refused. To hand control back, press the key of the profile you are already on (F1 in typing, F10 in steno, F8 in
-  practice), or replug. No LEDs show which state you are in, and F1 in typing takes control again if the PC had it.
+| Key | in typing / gaming | in steno | in practice |
+|---|---|---|---|
+| F1 | base, all layers off | base | base |
+| F9 | no home-row mods | base + no home-row mods | base + no home-row mods |
+| F10 | steno | steno | steno |
+| F8 | practice | practice | practice |
+| top-left | Esc (leaves the F9 layer) | base | base |
+| Esc | Esc | base | base |
+| Fn+top-left | game mode on / off | mode only, no switch | mode only |
+| Fn+Esc | typing: steno. gaming: typing | base | base |
+
+- F1, F8, F9, F10 cannot be typed (F9 can, on its own layer). Fn on them is still Mute, Brightness+, PrtSc, ScrLk.
+- The game mode follows no window: use Fn+top-left, or a PC with keymux.
+- A switch waits until all keys are up. Typing <-> gaming keeps the F9 layer.
+- **Control:** a profile key takes control from the PC, so `calib profile activate` is refused. A keymux window or game
+  change takes it back (it sends the focus flag). So does pressing the key of the profile you are on, or a replug.
 - These are defaults. A saved keymap replaces them (also one saved by older firmware); `calib keymap reset <slot>`
   or the recovery combo brings them back.
+
+## Another computer
+
+- Nothing to install: keymaps, layers, mod-tap, SOCD and (with the brain) steno run on the board.
+- **BIOS / boot menu** (boot protocol): a plain keyboard, so F1-F12 type, no home-row mods, 6 keys at once.
+- Media and volume keys are standard consumer usages (any OS); NKRO in the OS.
+- macOS: Super is Cmd, Alt is Option. A non-US host layout moves characters, and right Alt may be AltGr.
+- Needs a PC with keymux: command ids, window / game detection, Unicode steno output, solver offload.
+
+## keymux on your own PC
+
+- Do **not** add the board to `enabled_keyboards`: keymux would remap what the board already remapped.
+- Branch `lykboard-experimental` (not merged) must:
+  - send `ActivateProfile` with **byte 2 = 1** for window / game switches, only when the wanted slot differs from the
+    last one it sent (else any alt-tab ends steno or practice); 0 for everything else;
+  - map `devices.commands` ids 1-39 to your commands.
 
 ## Analog WASD
 
@@ -134,21 +194,21 @@ Without a live brain the steno profile types plain letters (so keymux or Plover 
 ```
  1..0 = #
  Q S-   W T-   E P-   R H-   T +    Y *    U -F   I -P   O -L   P -T   [ -D
- A S-   S K-   D W-   F R-   G +    H h    J -R   K -B   L -G   ; -S   ' -Z
+ A S-   S K-   D W-   F R-   G +    H *    J -R   K -B   L -G   ; -S   ' -Z
  thumbs:  Space A   Enter O   |   Del E   Bksp U
 ```
 
-`+` is the join key. `H` and `-` are not steno keys: they type normally. A stroke is sent when all its keys are up.
-Text is typed as US QWERTY keycodes; other characters go through keymux, else become an ASCII spelling.
+`+` is the join key. A stroke is sent when all its keys are up. **Hold to repeat:** tap a stroke, press it again within
+300 ms and hold 300 ms: it repeats every 40 ms (commands do not). Text is typed as US QWERTY keycodes; other characters
+go through keymux, else become an ASCII spelling.
 
 ### While in steno
 
-- Not usable: the keys in the map, including **Space, Enter, Del, Bksp and the digits**.
-- Their Fn and mouse functions go too: arrows except Fn+H (Left), Home / End / Insert, Fn modifiers, Q-T transport,
-  Fn+G, F13-F22, and the mouse layer except H.
-- Still work: F row (F1, F8, F10 and Fn+Esc switch profiles), `` ` ``, `-`, `=`, `]`, `\`, the bottom letter
-  row, Shift / Ctrl / Super / Alt, PgUp, PgDn, Fn+B.
-- **Leave:** Esc, F1 or Fn+Esc (typing), F8 (practice), or replug (boots the saved slot).
+- Keys that are not steno keys type nothing, as on a keymux steno layer (F row, `` ` - = ] \ ``, bottom row,
+  modifiers, PgUp, PgDn).
+- Still work: F1, F8, F9, F10, the Fn layer (Fn+B, media) and the mouse key. Fn and mouse functions on steno keys are
+  gone while the brain captures them.
+- **Leave:** Esc, the top-left key, F1 or Fn+Esc (base), F8 (practice), or replug. A stroke still held is dropped.
 
 ### Dictionary and lexicon
 
@@ -169,7 +229,8 @@ own USB (TP17 D-, TP18 D+, GND; leave 5 V unconnected):
 espflash write-bin 0x3000000 lexicon.bin      # 64 MB flash: 0x1000000
 ```
 
-Not ported from keymux: lookup, plugins `06`/`07`, held-run repeats, send-early / first-up.
+Not ported from keymux (possible, not done): lookup, plugins `06`/`07`, send-early / first-up, undo of a whole held
+repeat at once, history of hand-typed text. The overlay needs the PC.
 
 ## Calibration
 
@@ -195,6 +256,7 @@ Edits are RAM only until `calib profile save <slot>`. Key ids are `R<row>C<colum
 | Depth bind (2nd action deeper) | `calib bind set gaming 0 R3C3 800 shift --when held` |
 | Remap | `calib keymap set typing base R4C1 caps` |
 | Mod-tap | `calib keymap set typing base R4C5 mt:f/lshift` |
+| SOCD in the keymap | `calib keymap set gaming base R4C2 socd:a/d` |
 | Tap-dance | `calib keymap set typing base R4C1 dt:esc/caps` |
 | One-shot modifier | `calib keymap set typing base R5C1 osm:lshift` |
 | Extra layer (3-5) | `calib keymap set typing base R6C10 mo:3` |

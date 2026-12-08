@@ -40,10 +40,10 @@ firmware/
   double-tap hold, cross-hand unwrap, adaptive timing), tap-dance, one-shot, `CMD` id, profile toggle, board keys.
   Latched at key-down. Engine-made events go out in order, one report step per scan, taps held 8 scans (1 ms).
   Differences from keymux: hands by key position, undecided mod-taps resolved in press order, a rolled mod-tap's tap
-  key is released with the key (keymux leaves it down). Tap statistics are RAM only.
+  key is released with the key (keymux does that only with `fix/mt-roll-release`). Tap statistics are RAM only.
 - **Defaults** (`common/src/keymap.rs`): the locked layout by key id, resolved at compile time (unknown, duplicate or
-  unbound key = build error), plus per-slot profile keys (F1 / F10 / F8 outside gaming, Fn+Esc, Esc out of steno and practice, the practice thumbs:
-  `../docs/USAGE.md` "Profiles"). Fn layer transparent, no dual-role keys. Fn groups: F row
+  unbound key = build error), plus per-slot defaults that follow the owner's keymux config (home-row mods, nav,
+  command and no-home-row-mod layers, game mode with SOCD, steno: `../docs/USAGE.md`). Fn groups: F row
   media, number row F13-F24, right-hand navigation with the browser toolbar under the arrows, transport on Q-T, apps on
   Z-V; `A S D F` = Super Alt Ctrl Shift and `;` = Super are plain modifiers while Fn is held (keymux home-row order).
   Right Alt sends Right Alt (AltGr on some layouts). Media and launch keys are consumer usages (Mute, Vol,
