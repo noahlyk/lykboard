@@ -1,15 +1,13 @@
-//! Pack Plover JSON dictionaries (and Plover's word list for the orthography) into the brain's dictionary image.
+//! Pack a keymux steno folder (or dictionary files) into the brain's dictionary image.
 //!
 //! ```text
-//! steno-dict-pack [--layout plover|lyk] [--words american_english_words.txt] [--version N] [--keymux-order]
-//!                 [--window SLOTS,...] -o dict.bin FILE.json...
+//! steno-dict-pack [--layout lyk|plover] [--version N] [--spaces-after] [--start-capitalized] [--space-first-word]
+//!                 [--no-board-commands] [--window SLOTS,...] -o dict.bin FOLDER_OR_FILE...
 //! ```
 //!
-//! Files are in priority order, the first highest, as keymux loads them; `--keymux-order` sorts them as keymux sorts a
-//! steno folder (a numbered name before a plain one, lowest number first, then alphabetical ignoring case). Keys are
-//! read in raw steno: for lyk, **`lyk build --raw --out DIR`** and pack `DIR` (lyk's default output is its alias
-//! notation, `NAEM` for `TPHAEPL`, which keymux reads through `notation.rs`; that reader is not ported, so the packer
-//! refuses such files and says so). Prints aggregates only: counts, sizes, times.
+//! Give it what keymux reads: your steno folder (`lyk deploy`'s target, with `00-user.json`, the lyk files and
+//! `.keymux-notation.json`). Priority, notation and the word list are as keymux's (`steno_brain_tools`). Earlier
+//! arguments win. Prints file names and counts only, never entries.
 //!
 //! `--window SLOTS,...`: the image read through the brain's page window (`steno_pages`, 64 KB pages, LRU) of that
 //! many pages: page misses per lookup over 20,000 outlines of the image in a random order, and as many misses.
@@ -20,46 +18,41 @@
     clippy::too_many_lines
 )]
 
+use std::path::PathBuf;
 use std::time::Instant;
-use steno_engine::dict::{Builder, PackedDict};
+use steno_brain_tools::{Options, pack};
+use steno_engine::dict::{META, PackedDict};
 use steno_engine::layout::Layout;
 use steno_engine::translate::Dictionary;
 
-fn priority(path: &str) -> (u32, String) {
-    let name = std::path::Path::new(path)
-        .file_name()
-        .map_or(String::new(), |n| n.to_string_lossy().into_owned());
-    let number = name
-        .split('-')
-        .next()
-        .and_then(|n| n.parse().ok())
-        .unwrap_or(u32::MAX);
-    (number, name.to_lowercase())
-}
+/// The biggest dictionary the link can write: the partition starts at 0x620000 and writes stop at 16 MB.
+const OVER_LINK: usize = 0x100_0000 - 0x62_0000;
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let (mut layout, mut words, mut version, mut out, mut files, mut keymux_order) =
-        (Layout::plover(), None, 0u32, None, Vec::new(), false);
-    let mut windows: Vec<usize> = Vec::new();
+    let mut options = Options::default();
+    let (mut out, mut roots, mut windows) = (None, Vec::new(), Vec::<usize>::new());
+    let (mut spaces_after, mut start_attached, mut start_capitalized) = (false, true, false);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--layout" => {
-                layout = match args.next().as_deref() {
+                options.layout = match args.next().as_deref() {
                     Some("lyk") => Layout::lyk(),
                     Some("plover") => Layout::plover(),
                     other => fail(&format!("unknown layout {other:?}")),
                 }
             }
-            "--words" => words = args.next(),
             "--version" => {
-                version = args
+                options.version = args
                     .next()
                     .and_then(|v| v.parse().ok())
                     .unwrap_or_else(|| fail("--version N"));
             }
+            "--spaces-after" => spaces_after = true,
+            "--start-capitalized" => start_capitalized = true,
+            "--space-first-word" => start_attached = false,
+            "--no-board-commands" => options.board_commands = false,
             "-o" | "--out" => out = args.next(),
-            "--keymux-order" => keymux_order = true,
             "--window" => {
                 windows = args
                     .next()
@@ -68,69 +61,62 @@ fn main() {
             }
             "-h" | "--help" => {
                 println!(
-                    "steno-dict-pack [--layout plover|lyk] [--words FILE] [--version N] [--keymux-order] -o OUT FILE.json..."
+                    "steno-dict-pack [--layout lyk|plover] [--version N] [--spaces-after] [--start-capitalized] \
+                     [--space-first-word] [--no-board-commands] -o OUT FOLDER_OR_FILE..."
                 );
                 return;
             }
-            _ => files.push(a),
+            _ => roots.push(PathBuf::from(a)),
         }
     }
     let out = out.unwrap_or_else(|| fail("-o OUT is required"));
-    if keymux_order {
-        files.sort_by_key(|f| priority(f));
+    if roots.is_empty() {
+        fail("give your steno folder (or dictionary files, highest priority first)");
+    }
+    if spaces_after || start_capitalized || !start_attached {
+        options.session = Some((spaces_after, start_attached, start_capitalized));
     }
     let t = Instant::now();
-    let mut builder = Builder::new();
-    let (mut entries, mut invalid, mut json_bytes) = (0usize, 0usize, 0usize);
-    for f in &files {
-        let text = std::fs::read_to_string(f).unwrap_or_else(|e| fail(&format!("{f}: {e}")));
-        json_bytes += text.len();
-        let (table, bad) = steno_engine::dict::json::read(&text, &layout)
-            .unwrap_or_else(|e| fail(&format!("{f}: {e}")));
-        // Most keys not in raw steno: lyk's alias notation (its default output), which this packer does not read
-        if bad > 0 && bad * 10 > table.len() + bad {
-            let notation = std::path::Path::new(f)
-                .parent()
-                .is_some_and(|d| d.join(".keymux-notation.json").exists());
-            fail(&format!(
-                "{f}: {bad} of {} keys are not raw steno{}. The packer reads raw steno only: run `lyk build --raw \
-                 --out DIR` and pack the files in DIR.",
-                table.len() + bad,
-                if notation {
-                    " (a .keymux-notation.json beside it: lyk's alias notation)"
-                } else {
-                    ""
-                }
-            ));
-        }
-        entries += table.len();
-        invalid += bad;
-        builder.add_table(table);
-    }
-    if let Some(w) = words {
-        let text = std::fs::read_to_string(&w).unwrap_or_else(|e| fail(&format!("{w}: {e}")));
-        builder.set_words(steno_engine::orthography::parse_wordlist(&text));
-    }
-    let image = builder.finish(version);
+    let packed = pack(&roots, &options).unwrap_or_else(|e| fail(&e));
     let packed_in = t.elapsed();
-    std::fs::write(&out, &image).unwrap_or_else(|e| fail(&format!("{out}: {e}")));
+    let image = &packed.image;
+    std::fs::write(&out, image).unwrap_or_else(|e| fail(&format!("{out}: {e}")));
     let t = Instant::now();
-    let dict = PackedDict::open(&image, true)
+    let dict = PackedDict::open(image, true)
         .unwrap_or_else(|e| fail(&format!("the image does not open: {e:?}")));
     let opened = t.elapsed();
     // Every outline looked up once, timed
-    let all: Vec<Vec<u32>> = dict.iter().map(|(s, _)| s).collect();
+    let all: Vec<Vec<u32>> = dict
+        .iter()
+        .map(|(s, _)| s)
+        .filter(|s| s[0] < META)
+        .collect();
     let t = Instant::now();
     let found = all.iter().filter(|s| dict.lookup(s).is_some()).count();
     let per = t.elapsed() / u32::try_from(all.len().max(1)).unwrap_or(u32::MAX);
+    println!("dictionaries, highest priority first:");
+    for file in &packed.files {
+        println!("  {}", file.display());
+    }
+    let found_or = |p: &Option<PathBuf>| {
+        p.as_ref()
+            .map_or_else(|| "none".to_string(), |p| p.display().to_string())
+    };
+    println!("word list: {}", found_or(&packed.words));
+    println!("notation: {}", found_or(&packed.notation));
+    if !packed.plugins_left_out.is_empty() {
+        println!(
+            "plugins the board cannot run: {}",
+            packed.plugins_left_out.join(", ")
+        );
+    }
     println!(
-        "files {}, JSON {:.1} MB, entries read {entries}, keys not parsed {invalid}",
-        files.len(),
-        json_bytes as f64 / 1e6
+        "entries read {}, keys not parsed {}, too long {}",
+        packed.entries_read, packed.keys_not_parsed, packed.skipped
     );
     println!(
         "outlines {}, longest {} strokes, words {}, image {:.2} MB, packed in {:.0?}, opened + CRC in {:.0?}",
-        dict.len(),
+        all.len(),
         dict.longest_key(),
         dict.word_count(),
         image.len() as f64 / 1e6,
@@ -141,8 +127,13 @@ fn main() {
         "lookups: {found} of {} found again, {per:.0?} per lookup (this machine)",
         all.len()
     );
+    if image.len() > OVER_LINK {
+        println!(
+            "TOO BIG for `lykboard-calib dict push` ({OVER_LINK} bytes): write it with espflash (firmware/brain/README.md)"
+        );
+    }
     for &slots in &windows {
-        window(&image, &dict, &all, slots);
+        window(image, &dict, &all, slots);
     }
 }
 

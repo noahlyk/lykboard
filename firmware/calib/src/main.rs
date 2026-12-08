@@ -70,7 +70,7 @@ commands:
   profile ...  live sensitivity profiles, socd ...  SOCD pairs, wasd ...  analog WASD, bind ...  depth binds (below)
   keymap ...   keymaps, layer ...  layer priorities, modtap ...  mod-tap settings, mode ...  key modes,
   taps         tap statistics, heartbeat  host heartbeat and switch state (below)
-  brain ...    the brain (rev B): status, flash, recover; dict push, lexicon push (below)
+  brain ...    the brain (rev B): status, flash, recover; dict push, lexicon push, unicode (below)
   stream       print the live depth stream (analog data for a host program)
                [--every N] [--seconds S] [--csv] [--deadband N --heartbeat MS: activity filter]
 
@@ -120,7 +120,9 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             json: args.iter().any(|a| a == "--json"),
         });
     }
-    if let Some(group @ ("brain" | "dict" | "lexicon")) = args.first().map(String::as_str) {
+    if let Some(group @ ("brain" | "dict" | "lexicon" | "unicode")) =
+        args.first().map(String::as_str)
+    {
         return brain::parse(group, &args[1..]).map(Command::Brain);
     }
     if args.first().map(String::as_str) == Some("stream") {
@@ -693,6 +695,7 @@ fn run_brain(b: &Board, cmd: brain::Cmd) -> Result<(), String> {
     use steno_protocol::link::Part;
     match cmd {
         brain::Cmd::Status => print!("{}", brain::status_text(b)?),
+        brain::Cmd::Unicode { mode } => println!("unicode: {}", brain::unicode_mode(b, mode)?),
         brain::Cmd::Flash { image } => {
             let data = read_file(&image)?;
             brain::check_app(&data)?;

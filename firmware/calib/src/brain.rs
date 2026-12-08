@@ -29,7 +29,9 @@ brain (rev B, through the board; vendor protocol 6):
   brain recover IMAGE [--offset 0x0] [--baud 921600] [--keep-otadata] [--flash-mb 128]
                                through the brain's ROM loader: a merged image (bootloader + table + app) at OFFSET
   dict push DICT [--version N] packed dictionary (steno-dict-pack) into the dict partition
-  lexicon push FILE            solver lexicon: a flat image (steno-lexicon-pack) or lyk's 05-lyk-solver.bin";
+  lexicon push FILE            solver lexicon: a flat image (steno-lexicon-pack) or lyk's 05-lyk-solver.bin
+  unicode [ascii|linux|windows|mac]
+                               how steno types characters US QWERTY lacks on a PC without keymux (saved on the board)";
 
 /// The ESP32-S3 ROM loader's own rate, before a change.
 pub const ROM_BAUD: u32 = 115_200;
@@ -55,6 +57,10 @@ pub enum Cmd {
     },
     LexiconPush {
         file: String,
+    },
+    /// The Unicode input mode: set it, or print it
+    Unicode {
+        mode: Option<u8>,
     },
 }
 
@@ -98,6 +104,16 @@ pub fn parse(group: &str, args: &[String]) -> Result<Cmd, String> {
         i += 1;
     }
     let need = |p: Option<String>| p.ok_or_else(|| "a file is needed".to_string());
+    if group == "unicode" {
+        let mode = words
+            .first()
+            .map(|name| {
+                tagteam::unicode_mode::parse(name)
+                    .ok_or_else(|| format!("unknown mode: {name}\n\n{USAGE}"))
+            })
+            .transpose()?;
+        return Ok(Cmd::Unicode { mode });
+    }
     match (group, words.first().copied()) {
         ("brain", Some("status")) => Ok(Cmd::Status),
         ("brain", Some("flash")) => Ok(Cmd::Flash {
@@ -165,6 +181,21 @@ const fn ack_name(code: u8) -> &'static str {
         }
         _ => "unknown",
     }
+}
+
+/// Set (or with `None` only read) the board's Unicode input mode; its name.
+pub fn unicode_mode(w: &dyn Wire, mode: Option<u8>) -> Result<&'static str, String> {
+    let mut r = [0u8; REPORT_LEN];
+    r[0] = cmd::UNICODE_MODE;
+    r[1] = mode.unwrap_or(0xFF);
+    let a = w.exchange(&r, Duration::from_secs(5))?;
+    if a[1] != status::OK {
+        return Err(format!("board: {}", status_name(a[1])));
+    }
+    tagteam::unicode_mode::NAMES
+        .get(usize::from(a[2]))
+        .copied()
+        .ok_or_else(|| format!("bad answer: mode {}", a[2]))
 }
 
 pub fn status_text(w: &dyn Wire) -> Result<String, String> {

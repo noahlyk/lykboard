@@ -12,6 +12,8 @@ rust-version.workspace = true
 reference = []
 
 [dependencies]
+anyhow = "1"
+serde_json = { version = "1.0.140", features = ["preserve_order"] }
 steno-pages = { path = "../pages" }
 steno-engine = { path = "../steno-engine", features = ["std"] }
 steno-solver = { path = "../steno-solver", features = ["std"] }

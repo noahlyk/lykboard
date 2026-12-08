@@ -4,9 +4,64 @@
 //! (`Control_L`, `shift`, `alt`, `super`), letters and digits, `Return`, `Tab`, `BackSpace`, `Delete`, `Escape`,
 //! arrows, `Home` `End` `Prior`/`Page_Up` `Next`/`Page_Down` `Insert`, `F1`-`F24`, `space` and the punctuation
 //! keysyms (`minus`, `plus`, `bracketleft`, ...). A name followed by `(` holds that key until the matching `)`.
+//! Media, brightness and launcher keys (`AudioPlay`, `XF86AudioMute`, `playpause`) are consumer controls: their
+//! events carry the placeholder usages from [`MEDIA`] on ([`consumer`] gives the control).
 //! A combination with a name the table lacks is not sent at all, as keymux drops a combination it cannot parse.
 
 use steno_common::hid::key as k;
+
+/// The first placeholder usage of a consumer control (above the modifiers, 0xE0-0xE7).
+pub const MEDIA: u8 = 0xE8;
+
+/// keymux's media keys: both its names for each, and the consumer usage.
+const MEDIA_KEYS: [(&str, &str, u16); 23] = {
+    use steno_common::hid::consumer as c;
+    [
+        ("audioraisevolume", "volumeup", c::VOLUME_UP),
+        ("audiolowervolume", "volumedown", c::VOLUME_DOWN),
+        ("audiomute", "mute", c::MUTE),
+        ("audioplay", "playpause", c::PLAY_PAUSE),
+        ("audiopause", "pausecd", c::PLAY_PAUSE),
+        ("audioprev", "previoussong", c::PREV_TRACK),
+        ("audionext", "nextsong", c::NEXT_TRACK),
+        ("audiostop", "stopcd", c::STOP),
+        ("audiorecord", "record", c::RECORD),
+        ("audiorewind", "rewind", c::REWIND),
+        ("audioforward", "fastforward", c::FAST_FORWARD),
+        ("play", "play", c::PLAY_PAUSE),
+        ("eject", "ejectcd", c::EJECT),
+        ("monbrightnessup", "brightnessup", c::BRIGHTNESS_UP),
+        ("monbrightnessdown", "brightnessdown", c::BRIGHTNESS_DOWN),
+        ("mail", "email", c::AL_EMAIL),
+        ("back", "back", c::AC_BACK),
+        ("forward", "forward", c::AC_FORWARD),
+        ("homepage", "homepage", c::AC_HOME),
+        ("refresh", "reload", c::AC_REFRESH),
+        ("search", "search", c::AC_SEARCH),
+        // AL Consumer Control Configuration and AL Internet Browser: not among the board's own keys
+        ("audiomedia", "media", 0x0183),
+        ("www", "www", 0x0196),
+    ]
+};
+
+/// The consumer usage a placeholder stands for (0: none).
+pub fn consumer(usage: u8) -> u16 {
+    usage
+        .checked_sub(MEDIA)
+        .and_then(|i| MEDIA_KEYS.get(usize::from(i)))
+        .map_or(0, |key| key.2)
+}
+
+fn media(name: &str) -> Option<u8> {
+    let name = match name.get(..4) {
+        Some(head) if head.eq_ignore_ascii_case("xf86") => &name[4..],
+        _ => name,
+    };
+    MEDIA_KEYS
+        .iter()
+        .position(|(a, b, _)| name.eq_ignore_ascii_case(a) || name.eq_ignore_ascii_case(b))
+        .map(|i| MEDIA + i as u8)
+}
 
 /// Events one combination may make.
 pub const MAX_EVENTS: usize = 48;
@@ -32,11 +87,22 @@ fn keysym(name: &str) -> Option<(u8, bool)> {
             _ => None,
         };
     }
+    if let Some(placeholder) = media(name) {
+        return Some((placeholder, false));
+    }
     const TABLE: &[(&str, u16)] = &[
         ("control_l", k::LCTRL as u16),
         ("control", k::LCTRL as u16),
         ("ctrl", k::LCTRL as u16),
+        ("ctrl_l", k::LCTRL as u16),
         ("control_r", k::RCTRL as u16),
+        ("ctrl_r", k::RCTRL as u16),
+        ("break", k::PAUSE as u16),
+        ("sys_req", k::PRINT_SCREEN as u16),
+        ("linefeed", k::ENTER as u16),
+        // xkb reads F20 as XF86AudioMicMute
+        ("audiomicmute", k::F13 as u16 + 7),
+        ("micmute", k::F13 as u16 + 7),
         ("shift_l", k::LSHIFT as u16),
         ("shift", k::LSHIFT as u16),
         ("shift_r", k::RSHIFT as u16),

@@ -166,43 +166,6 @@ const fn keypad(digit: u8) -> u8 {
     if digit == 0 { KP_0 } else { KP_1 + digit - 1 }
 }
 
-/// A media, brightness or launcher key by the names Plover takes (`AudioPlay`, `XF86AudioPlay`, `playpause`), as
-/// keymux's `media_key`.
-pub fn media_key(name: &str) -> Option<u16> {
-    use steno_common::hid::consumer as c;
-    const TABLE: &[(&str, &str, u16)] = &[
-        ("audioraisevolume", "volumeup", c::VOLUME_UP),
-        ("audiolowervolume", "volumedown", c::VOLUME_DOWN),
-        ("audiomute", "mute", c::MUTE),
-        ("audioplay", "playpause", c::PLAY_PAUSE),
-        ("audiopause", "pausecd", c::PLAY_PAUSE),
-        ("audioprev", "previoussong", c::PREV_TRACK),
-        ("audionext", "nextsong", c::NEXT_TRACK),
-        ("audiostop", "stopcd", c::STOP),
-        ("audiorecord", "record", c::RECORD),
-        ("audiorewind", "rewind", c::REWIND),
-        ("audioforward", "fastforward", c::FAST_FORWARD),
-        ("play", "play", c::PLAY_PAUSE),
-        ("eject", "ejectcd", c::EJECT),
-        ("monbrightnessup", "brightnessup", c::BRIGHTNESS_UP),
-        ("monbrightnessdown", "brightnessdown", c::BRIGHTNESS_DOWN),
-        ("mail", "email", c::AL_EMAIL),
-        ("back", "back", c::AC_BACK),
-        ("forward", "forward", c::AC_FORWARD),
-        ("homepage", "homepage", c::AC_HOME),
-        ("refresh", "reload", c::AC_REFRESH),
-        ("search", "search", c::AC_SEARCH),
-    ];
-    let name = match name.get(..4) {
-        Some(head) if head.eq_ignore_ascii_case("xf86") => &name[4..],
-        _ => name,
-    };
-    TABLE
-        .iter()
-        .find(|(a, b, _)| name.eq_ignore_ascii_case(a) || name.eq_ignore_ascii_case(b))
-        .map(|t| t.2)
-}
-
 /// One queued step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -211,8 +174,6 @@ pub enum Step {
         mods: u8,
         usage: u8,
     },
-    /// A consumer-control key: down in this report, up in the next.
-    Media(u16),
     /// Hold a usage down (a key combination's `name(`) until its [`Step::Up`].
     Down(u8),
     Up(u8),
@@ -470,17 +431,6 @@ impl Typer {
     /// Queue a key combination in Plover's language (`Control_L(BackSpace)`, `Return`, `super(l)`). False (and
     /// nothing queued) when a key name is not known.
     pub fn combo(&mut self, text: &str) -> Result<bool, Full> {
-        // Media and launcher keys are consumer controls, not keyboard keys
-        if text.split_whitespace().next().is_some()
-            && text
-                .split_whitespace()
-                .all(|name| media_key(name).is_some())
-        {
-            for usage in text.split_whitespace().filter_map(media_key) {
-                self.push(Step::Media(usage))?;
-            }
-            return Ok(true);
-        }
         let mut events = [(0u8, false); combo::MAX_EVENTS];
         let Some(n) = combo::parse(text, &mut events) else {
             return Ok(false);
@@ -532,7 +482,6 @@ impl Typer {
         }
         if self.releasing {
             self.releasing = false;
-            self.media = 0;
             self.last = self.held;
             return Some((self.held, None));
         }
@@ -556,9 +505,12 @@ impl Typer {
                 r.set(usage);
                 self.releasing = true;
             }
-            Step::Media(usage) => {
-                self.media = usage;
-                self.releasing = true;
+            // A consumer control in a combination, with whatever modifiers are held
+            Step::Down(usage) if usage >= combo::MEDIA => {
+                self.media = combo::consumer(usage);
+            }
+            Step::Up(usage) if usage >= combo::MEDIA => {
+                self.media = 0;
             }
             Step::Down(usage) => {
                 self.held.set(usage);

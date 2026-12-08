@@ -224,13 +224,22 @@ fn windows_and_mac_type_unicode_with_their_hex_entry() {
 fn media_key_combinations_are_consumer_controls() {
     use steno_common::hid::consumer;
     let mut t = Typer::new(Unicode::Ascii);
-    assert!(t.combo("XF86AudioPlay AudioRaiseVolume").unwrap());
+    assert!(t.combo("XF86AudioPlay shift(AudioRaiseVolume)").unwrap());
     let mut seen = Vec::new();
     while let Some((r, _)) = t.next_report() {
-        assert_eq!(r, NkroReport::default());
-        seen.push(t.media());
+        seen.push((r.contains(k::LSHIFT), t.media()));
     }
-    assert_eq!(seen, [consumer::PLAY_PAUSE, 0, consumer::VOLUME_UP, 0]);
+    assert_eq!(
+        seen,
+        [
+            (false, consumer::PLAY_PAUSE),
+            (false, 0),
+            (true, 0),
+            (true, consumer::VOLUME_UP),
+            (true, 0),
+            (false, 0)
+        ]
+    );
 }
 
 /// The scan loop and a host that polls every `every` scans and reads the latest report only (the app's `REPORTS`
