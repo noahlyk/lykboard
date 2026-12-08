@@ -2,6 +2,10 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits and from re-running the checks on 2026-11-29; current status and open items are in `STATUS.md`. Nothing has been ordered or built. `main` is pushed to the private `origin`; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-12-07 (branch `unicode-module`)
+
+- All Unicode output decisions in `hands::unicode`. New default mode `auto` with host OS detection from USB enumeration; mode numbers changed (0 = auto, 4 = ascii; stroke `-G` for auto). Held modifiers, Caps / Num Lock and interruptions (suspend, bus reset, calibration) handled. Host-tested and compiled only.
+
 ## 2026-12-07 (branches `keymux-parity`, `steno-parity`)
 
 - Default profiles behave like the owner's keymux (tables in `USAGE.md`); host tests only (`hands/tests/parity.rs`).

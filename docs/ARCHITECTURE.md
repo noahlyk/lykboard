@@ -142,8 +142,9 @@ USB.
 
 F723 detects stroke end (every steno key up, keymux's `ChordState`) → 4 bytes over SPI → dictionary hit: text back in well under 1 ms (estimate) → miss: solver
 with a hard deadline (best-so-far), optionally racing keymux → F723 types the text. Typing as HID keycodes assumes
-the host layout (US QWERTY); non-ASCII goes to keymux as a Unicode report (0x81) when keymux agreed, else as the saved
-Unicode mode says (ASCII spelling by default). Exists, host-tested only (`hands::typing`, `hands::tagteam`). The
+the host layout (US QWERTY); non-ASCII goes to keymux as a Unicode report (0x81) when keymux agreed, else by the saved
+Unicode mode (default `auto`: by the OS detected from USB enumeration). Exists, host-tested only: every such
+decision, the per-OS sequences and the detection are in `hands::unicode` (decision table at its top). The
 deadline exists: out of time, the solver answers the strokes it read and types the rest as keys, and goes on from
 there on the next stroke (`steno-solver`). Offload exists: with keymux there, a miss the solver read is held up to
 30 ms for keymux's reading (0x82), which wins when it comes in time (`brain-core`, `tests/offload.rs`).
@@ -198,7 +199,7 @@ merged and never run against a board.
 | Situation | Board | keymux |
 |---|---|---|
 | Tag-team | all keyboard and steno work; sends `CMD` ids, profile events, Unicode requests; may offload solver misses | passes the board's keys through untouched; runs `CMD`s, focus / game → profile, overlay, tape, Unicode, optional solver |
-| Board alone | everything from its saved profiles; `CMD` keys inert; Unicode by the saved mode (ASCII spelling by default) | - |
+| Board alone | everything from its saved profiles; `CMD` keys inert; Unicode by the saved mode (default `auto`, by the detected OS) | - |
 | Old firmware | plain keyboard | remaps it from `config.ron` as today |
 | Other keyboards | - | unchanged |
 
@@ -226,7 +227,7 @@ Steno, against keymux 1.22.0+24.g57a87ee (all host-tested, keymux's tests as the
 | `{:retro_join}`, hand typing followed (undo, spacing) | done for this keyboard's keys |
 | Held across a profile switch: history, capitals, spacing, raw / modal modes | done |
 | `{:engine:toggle/suspend}`, `set_config`, key combos, media keys | done (`unload` has nothing to free) |
-| Unicode output | done: Linux / Windows / macOS hex entry or ASCII, per PC; keymux when connected |
+| Unicode output | done (not on hardware): `hands::unicode`; auto by detected OS, or Linux / Windows / macOS / ASCII by hand; keymux when connected |
 | Non-US host layouts | as keymux: output assumes US. keymux's `typing_layout` (Dvorak / Colemak hand-typing) is not ported |
 | Window change, mouse click, other keyboards end the context | impossible without the PC |
 | `{:run:}`, `{:shell:}` | impossible without the PC (`run` names go to keymux; shell lines never leave the board) |

@@ -161,7 +161,7 @@ keys); nav and command layers work; Esc and the top-left key go back to typing. 
 - Media and volume keys are standard consumer usages (any OS); NKRO in the OS.
 - macOS: Super is Cmd, Alt is Option. A non-US host layout moves characters, and right Alt may be AltGr.
 - Needs a PC with keymux: command ids, window / game detection, solver offload. Steno characters US QWERTY lacks work
-  without it through a [Unicode mode](#text-on-another-computer).
+  without it, as far as the PC allows ([Unicode modes](#text-on-another-computer)).
 
 ## keymux on your own PC
 
@@ -227,18 +227,27 @@ As in keymux:
 
 ### Text on another computer
 
-Text is typed as **US QWERTY** keycodes: set the PC to a US layout (keymux assumes the same). Characters that layout
-lacks (`—`, `é`, `Ī`) follow the Unicode mode, saved on the board:
+Text is typed as **US QWERTY** keycodes: set the PC to a US layout (keymux assumes the same). With keymux connected,
+keymux types the characters that layout lacks (`—`, `é`, `π`). Without it the board follows its Unicode mode, saved
+on the board; the default, **auto**, goes by the OS it detects from USB enumeration.
 
-| Mode | Stroke (`#` + all left keys + `*` + ...) | The PC needs |
-|---|---|---|
-| ascii (default) | `-B` | nothing: spelled `--`, `e`, `I`; no spelling, nothing typed |
-| linux | `-F` | a GTK / IBus app (`Ctrl+Shift+U`); not Qt or most terminals without IBus |
-| windows | `-R` | Num Lock handled. Latin-1 and curly quotes / dashes just work; others need the registry value `HKCU\Control Panel\Input Method\EnableHexNumpad` = `"1"` |
-| mac | `-P` | the "Unicode Hex Input" keyboard source selected (it is a US layout) |
+| Mode | Stroke (`#` + all left keys + `*` + ...) | What is typed | Enable on the PC |
+|---|---|---|---|
+| auto (default) | `-G` | Linux: as linux. Windows: Western characters (Windows-1252), the rest spelled. macOS, iOS, unknown: spelled | nothing |
+| linux | `-F` | everything, by `Ctrl+Shift+U` | GTK or IBus apps only; Qt apps without IBus and several terminals show the hex digits instead |
+| windows | `-R` | Windows-1252 by `Alt`+`0nnn`; other characters up to U+FFFF by `Alt`+`+`hex; emoji spelled | for the hex ones: `reg add "HKCU\Control Panel\Input Method" /v EnableHexNumpad /t REG_SZ /d 1`, then sign out and in |
+| mac | `-P` | everything, by `Option`+hex | System Settings > Keyboard > Input Sources: add **Unicode Hex Input** and keep it selected (it is a US layout) |
+| ascii | `-B` | spelled: `—` as `--`, `é` as `e`; no spelling, nothing | nothing |
 
-Also `calib unicode linux`. Any entry of yours on those strokes wins; `{:board:unicode:mac}` puts the command on your
-own. With keymux connected, keymux types them.
+- `lykboard-calib unicode [auto|linux|windows|mac|ascii]` sets or shows the mode, with the detected OS. Any entry of
+  yours on those strokes wins; `{:board:unicode:mac}` puts the command on your own.
+- A mode picked by hand stays on every computer until you pick again: back to `-G` after a borrowed Mac.
+- Wrong characters on Windows: its system code page is not Western (Alt codes follow it); use `ascii`.
+- Android and Chrome OS are detected as Linux; if hex digits appear, use `ascii`.
+- BIOS and boot menus: spelled, whatever the mode.
+- Modifiers you hold are released while it types (a held Alt or Super may open its menu); Caps Lock (Linux) and
+  Num Lock (Windows) are switched and put back.
+- Untested on hardware: the OS detection and every sequence on a real PC.
 
 Only with the PC (they type nothing without it):
 
