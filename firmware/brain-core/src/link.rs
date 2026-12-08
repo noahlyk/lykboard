@@ -52,6 +52,10 @@ pub enum Out {
         outline: String,
         context: String,
     },
+    SendEarly {
+        stroke: u32,
+        send: bool,
+    },
 }
 
 /// What an incoming frame asks of the brain.
@@ -66,7 +70,15 @@ pub enum In<'a> {
     Stroke {
         seq: u16,
         bits: u32,
-        repeat: bool,
+        repeat: u8,
+    },
+    /// Typed by hand (`link::keys`).
+    Keys {
+        text: &'a [u8],
+    },
+    KeyUp {
+        stroke: u32,
+        released: u32,
     },
     ResetContext,
     /// What keymux agreed to (`tagteam::caps`), 0 without keymux.
@@ -168,6 +180,7 @@ impl BrainLink {
     }
 
     /// The frame to have ready for the next transfer.
+    #[allow(clippy::too_many_lines)] // one arm per message
     pub fn next_frame(&mut self, uptime_ms: u32, frame: &mut [u8; FRAME_LEN]) {
         if self.unacked.is_none()
             && let Some(out) = self.queue.pop_front()
@@ -240,6 +253,10 @@ impl BrainLink {
                         detail: *detail,
                         uptime_ms: *uptime_ms,
                     },
+                    Out::SendEarly { stroke, send } => Message::SendEarly {
+                        stroke: *stroke,
+                        send: *send,
+                    },
                     Out::Ack { of_seq, code } => Message::Ack {
                         of_seq: *of_seq,
                         code: *code,
@@ -305,6 +322,8 @@ impl BrainLink {
                 In::Hello { caps, fw }
             }
             Message::Stroke { bits, repeat, .. } => In::Stroke { seq, bits, repeat },
+            Message::Keys { text } => In::Keys { text },
+            Message::KeyUp { stroke, released } => In::KeyUp { stroke, released },
             Message::ResetContext => In::ResetContext,
             Message::Host { caps } => In::Host { caps },
             Message::Options {

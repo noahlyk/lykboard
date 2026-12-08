@@ -120,7 +120,7 @@ fn run(strokes: &[&str], drop_every: usize) -> (String, u32) {
                 for &key in &keys {
                     stroke = capture.release(key).1.or(stroke);
                 }
-                assert!(hands.stroke(stroke.unwrap(), false, now));
+                assert!(hands.stroke(stroke.unwrap(), 0, now));
             }
         }
         // A transfer: the brain's frame was made before it, both clock at once
@@ -143,7 +143,7 @@ fn run(strokes: &[&str], drop_every: usize) -> (String, u32) {
                     fw: "brain-test".into(),
                 });
             }
-            In::Stroke { seq, bits, .. } => brain.stroke(&mut blink, seq, bits, now),
+            In::Stroke { seq, bits, repeat } => brain.stroke(&mut blink, seq, bits, repeat, now),
             _ => {}
         }
         match hands.on_frame(now, &brain_tx) {

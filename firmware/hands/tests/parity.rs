@@ -14,6 +14,7 @@ use steno_common::keymap::Action;
 use steno_common::keymaps::{Keymap, LAYER_NOHRM};
 use steno_common::protocol::Status;
 use steno_hands::capture::{StenoMap, bit};
+use steno_protocol::link::{FRAME_LEN, Header, Message, decode, keys as typed};
 use util::*;
 
 const CAPS: &str = "R1C1";
@@ -645,4 +646,88 @@ fn in_gaming_and_in_a_bios_the_key_left_of_q_is_plain_tab() {
     b.chord(&[FN, TABKEY]);
     b.wait(40);
     assert_eq!(b.reports, [vec![k::TAB], vec![]], "Fn still gives Tab");
+}
+
+/// What the brain is told: a made-up one that takes every frame.
+fn told(b: &mut Board, seq: &mut u16) -> Vec<Told> {
+    let mut got = Vec::new();
+    for _ in 0..64 {
+        let mut frame = [0u8; FRAME_LEN];
+        b.link.next_frame(b.ms, &mut frame);
+        let (header, message) = decode(&frame).unwrap();
+        match message {
+            Message::Keys { text } => got.push(Told::Keys(text.to_vec())),
+            Message::Stroke { bits, .. } => got.push(Told::Stroke(bits)),
+            _ => {}
+        }
+        *seq += 1;
+        let ack = Header {
+            seq: *seq,
+            ack: header.seq,
+            flags: 0,
+        };
+        Message::Heartbeat { uptime_ms: b.ms }
+            .encode(ack, &mut frame)
+            .unwrap();
+        b.link.on_frame(b.ms, &frame);
+    }
+    got
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Told {
+    Keys(Vec<u8>),
+    Stroke(u32),
+}
+
+fn escapes(got: &[Told]) -> usize {
+    let escape = Told::Keys(typed::ESCAPE.to_string().into_bytes());
+    got.iter().filter(|t| **t == escape).count()
+}
+
+/// Both Esc keys are `{:normal}` besides leaving, every time; Fn with the top-left key is the game mode, not Esc.
+#[test]
+fn the_esc_keys_put_the_engine_back_to_normal_and_leave() {
+    let mut b = Board::in_slot(STENO, true);
+    let mut seq = 1000;
+    for id in [ESC, ESC, CAPS, CAPS] {
+        b.tap(F10);
+        if b.slot() != STENO {
+            b.tap(F10);
+        }
+        assert_eq!(b.slot(), STENO);
+        told(&mut b, &mut seq);
+        b.tap(id);
+        assert_eq!(escapes(&told(&mut b, &mut seq)), 1, "{id}");
+        assert_eq!(b.slot(), TYPING, "{id}");
+    }
+    let mut b = Board::in_slot(STENO, true);
+    told(&mut b, &mut seq);
+    b.chord(&[FN, CAPS]);
+    assert_eq!(escapes(&told(&mut b, &mut seq)), 0);
+    assert_eq!(b.slot(), STENO);
+}
+
+/// keymux's `leave_mid_stroke: Discard`: the keys held when steno is left, and any added to them, make no stroke.
+#[test]
+fn leaving_steno_mid_stroke_drops_the_stroke() {
+    for leave in [F1, F8, ESC] {
+        let mut b = Board::in_slot(STENO, true);
+        let mut seq = 1000;
+        told(&mut b, &mut seq);
+        b.set(A, true);
+        b.set(leave, true);
+        b.wait(2);
+        b.set(S, true);
+        b.wait(400);
+        for id in [S, A, leave] {
+            b.set(id, false);
+        }
+        b.wait(2);
+        let got = told(&mut b, &mut seq);
+        assert!(
+            !got.iter().any(|t| matches!(t, Told::Stroke(_))),
+            "{leave}: {got:?}"
+        );
+    }
 }

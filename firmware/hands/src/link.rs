@@ -4,6 +4,8 @@
 //! - Until the brain answers a [`Message::Hello`] the F723 sends nothing else; a [`Message::HelloReply`] makes the
 //!   brain *up*. Any valid frame from it keeps it up; nothing valid for [`LOST_MS`] makes it *lost*, and the next
 //!   frame sent is a Hello again.
+//! - Strokes, what was typed by hand and first-up questions share one queue, so the brain reads them in the order
+//!   they happened.
 //! - Strokes queue ([`STROKES`] at most) and go one at a time: the next only once the brain's `ack` covers the last
 //!   (it acks a stroke when it has read it, before its answer), else it is sent again after [`RESEND_MS`], up to
 //!   [`TRIES`] times, then the brain counts as lost.
@@ -34,8 +36,8 @@ pub const LOST_MS: u32 = 500;
 pub const RESEND_MS: u32 = 30;
 /// Sends of one stroke before the brain counts as lost.
 pub const TRIES: u8 = 4;
-/// Strokes queued while one is in flight.
-pub const STROKES: usize = 16;
+/// Strokes (and keys typed by hand) queued while one is in flight.
+pub const STROKES: usize = 32;
 /// Hello again after this long without a reply.
 pub const HELLO_MS: u32 = 200;
 /// While an update runs ([`HandsLink::set_patient`]) the brain may be busy erasing a flash sector (up to 400 ms) or
@@ -47,17 +49,34 @@ pub const PATIENT_TRIES: u8 = 20;
 pub const PATIENT_LOST_MS: u32 = 3_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Stroke {
-    bits: u32,
-    repeat: bool,
-    time_ms: u32,
+enum Item {
+    Stroke {
+        bits: u32,
+        repeat: u8,
+        time_ms: u32,
+    },
+    /// Typed by hand (`link::keys`), as UTF-8
+    Key {
+        len: u8,
+        text: [u8; 4],
+    },
+    KeyUp {
+        stroke: u32,
+        released: u32,
+    },
+}
+
+impl Item {
+    const fn is_stroke(&self) -> bool {
+        matches!(self, Self::Stroke { .. })
+    }
 }
 
 /// What a frame in flight carries. (One of it, in the link's static state: the size of an extra is fine.)
 #[derive(Clone, Copy, Debug)]
 #[allow(clippy::large_enum_variant)]
 enum Carried {
-    Stroke(Stroke),
+    Item(Item),
     Extra(Extra),
 }
 
@@ -82,6 +101,8 @@ pub enum Event<'a> {
         dict_version: u32,
         fw: &'a str,
     },
+    /// The answer to a first-up question ([`HandsLink::key_up`]).
+    SendEarly { stroke: u32, send: bool },
     /// Delete `backspaces` characters, then type `text`; `more` when another piece of the same answer follows.
     Output {
         backspaces: u16,
@@ -122,7 +143,7 @@ pub struct HandsLink {
     last_heard_ms: Option<u32>,
     last_sent_ms: u32,
     hello_sent_ms: Option<u32>,
-    queue: [Stroke; STROKES],
+    queue: [Item; STROKES],
     queue_head: usize,
     queue_len: usize,
     /// The one frame that needs an ack and has not had it: a stroke or an extra. One at a time, so the brain's
@@ -208,10 +229,9 @@ impl HandsLink {
             last_heard_ms: None,
             last_sent_ms: 0,
             hello_sent_ms: None,
-            queue: [Stroke {
-                bits: 0,
-                repeat: false,
-                time_ms: 0,
+            queue: [Item::KeyUp {
+                stroke: 0,
+                released: 0,
             }; STROKES],
             queue_head: 0,
             queue_len: 0,
@@ -260,34 +280,63 @@ impl HandsLink {
                 .is_some_and(|t| now_ms.wrapping_sub(t) < self.lost_ms())
     }
 
-    /// Queue a finished stroke. False when the queue is full (the stroke is dropped).
-    pub const fn stroke(&mut self, bits: u32, repeat: bool, time_ms: u32) -> bool {
+    const fn push(&mut self, item: Item) -> bool {
         if self.queue_len == STROKES {
             return false;
         }
-        self.queue[(self.queue_head + self.queue_len) % STROKES] = Stroke {
-            bits,
-            repeat,
-            time_ms,
-        };
+        self.queue[(self.queue_head + self.queue_len) % STROKES] = item;
         self.queue_len += 1;
         true
     }
 
+    const fn pop(&mut self) -> Option<Item> {
+        if self.queue_len == 0 {
+            return None;
+        }
+        let item = self.queue[self.queue_head];
+        self.queue_head = (self.queue_head + 1) % STROKES;
+        self.queue_len -= 1;
+        Some(item)
+    }
+
+    /// Queue a finished stroke (`repeat`: `link::repeat`). False when the queue is full (the stroke is dropped).
+    pub const fn stroke(&mut self, bits: u32, repeat: u8, time_ms: u32) -> bool {
+        self.push(Item::Stroke {
+            bits,
+            repeat,
+            time_ms,
+        })
+    }
+
+    /// Queue something typed by hand (`link::keys`). A brain that is not up has nothing to keep it in step with.
+    #[allow(clippy::missing_const_for_fn)] // `encode_utf8` is not const at the MSRV
+    pub fn key(&mut self, c: char) -> bool {
+        if !self.up {
+            return false;
+        }
+        let mut text = [0u8; 4];
+        let len = c.encode_utf8(&mut text).len() as u8;
+        self.push(Item::Key { len, text })
+    }
+
+    /// Ask whether the chord held is sent now (`{:firstup}`).
+    pub const fn key_up(&mut self, stroke: u32, released: u32) -> bool {
+        self.up && self.push(Item::KeyUp { stroke, released })
+    }
+
     /// Strokes waiting or in flight.
-    pub const fn pending(&self) -> usize {
-        self.queue_len
-            + if matches!(
+    pub fn pending(&self) -> usize {
+        let queued = (0..self.queue_len)
+            .filter(|i| self.queue[(self.queue_head + i) % STROKES].is_stroke())
+            .count();
+        queued
+            + usize::from(matches!(
                 self.in_flight,
                 Some(InFlight {
-                    what: Carried::Stroke(_),
+                    what: Carried::Item(Item::Stroke { .. }),
                     ..
                 })
-            ) {
-                1
-            } else {
-                0
-            }
+            ))
     }
 
     /// Queue `extra` (sent before strokes, one frame at a time, resent until acknowledged). False when
@@ -337,8 +386,17 @@ impl HandsLink {
         self.last_uptime = None;
         self.hello_sent_ms = None;
         self.heard_seq = None;
+        // Keys typed and questions were for the old session; the strokes are kept
+        let strokes = self.queue_len;
+        for _ in 0..strokes {
+            if let Some(item) = self.pop()
+                && item.is_stroke()
+            {
+                self.push(item);
+            }
+        }
         if let Some(InFlight {
-            what: Carried::Stroke(stroke),
+            what: Carried::Item(stroke @ Item::Stroke { .. }),
             ..
         }) = self.in_flight.take()
         {
@@ -355,13 +413,15 @@ impl HandsLink {
     /// Strokes the brain never got, oldest first, taken out of the queue: for the caller to type another way when
     /// the brain is lost.
     pub const fn take_unsent(&mut self) -> Option<u32> {
-        if self.up || self.queue_len == 0 {
+        if self.up {
             return None;
         }
-        let s = self.queue[self.queue_head];
-        self.queue_head = (self.queue_head + 1) % STROKES;
-        self.queue_len -= 1;
-        Some(s.bits)
+        while let Some(item) = self.pop() {
+            if let Item::Stroke { bits, .. } = item {
+                return Some(bits);
+            }
+        }
+        None
     }
 
     /// Whether a transfer is due now (besides the brain's IRQ line).
@@ -411,14 +471,10 @@ impl HandsLink {
                 seq = self.seq.last();
             }
         } else {
-            let next = self.take_extra().map(Carried::Extra).or_else(|| {
-                (self.queue_len > 0).then(|| {
-                    let s = self.queue[self.queue_head];
-                    self.queue_head = (self.queue_head + 1) % STROKES;
-                    self.queue_len -= 1;
-                    Carried::Stroke(s)
-                })
-            });
+            let next = self
+                .take_extra()
+                .map(Carried::Extra)
+                .or_else(|| self.pop().map(Carried::Item));
             if let Some(w) = next {
                 seq = self.seq.next();
                 self.in_flight = Some(InFlight {
@@ -438,6 +494,7 @@ impl HandsLink {
             flags: 0,
         };
         let data;
+        let typed;
         let message = match what {
             None if !self.up => Message::Hello {
                 caps: self.caps,
@@ -452,11 +509,24 @@ impl HandsLink {
                     Message::Idle
                 }
             }
-            Some(Carried::Stroke(s)) => Message::Stroke {
-                bits: s.bits,
-                repeat: s.repeat,
-                time_ms: s.time_ms,
+            Some(Carried::Item(Item::Stroke {
+                bits,
+                repeat,
+                time_ms,
+            })) => Message::Stroke {
+                bits,
+                repeat,
+                time_ms,
             },
+            Some(Carried::Item(Item::KeyUp { stroke, released })) => {
+                Message::KeyUp { stroke, released }
+            }
+            Some(Carried::Item(Item::Key { len, text })) => {
+                typed = text;
+                Message::Keys {
+                    text: &typed[..usize::from(len)],
+                }
+            }
             Some(Carried::Extra(e)) => {
                 data = e;
                 extra_message(&data)
@@ -525,6 +595,7 @@ impl HandsLink {
             }
             // Anything but a hello reply before the brain is up: it restarted and must hear a Hello first
             _ if !self.up => Event::None,
+            Message::SendEarly { stroke, send } => Event::SendEarly { stroke, send },
             Message::Output {
                 backspaces,
                 text: t,

@@ -1233,11 +1233,7 @@ mod tests {
                 .parse_stroke(stroke)
                 .unwrap();
             let before = self.typed.borrow().len();
-            assert!(
-                self.hands
-                    .borrow_mut()
-                    .stroke(bits, false, *self.now.borrow())
-            );
+            assert!(self.hands.borrow_mut().stroke(bits, 0, *self.now.borrow()));
             for _ in 0..3000 {
                 self.step();
                 if self.hands.borrow().pending() == 0 && self.typed.borrow().len() > before {

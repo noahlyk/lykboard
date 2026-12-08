@@ -34,9 +34,34 @@ pub mod cmd {
     pub const BRAIN_STATUS: u8 = 0x84;
     pub const ROM_LOADER: u8 = 0x85;
     pub const STENO_COMMAND: u8 = 0x86;
+    /// Get or set how the board types characters US QWERTY lacks without keymux ([`super::unicode_mode`]):
+    /// request `[0x87, mode]` (0xFF: only ask), answer `[0x87, status, mode]`.
+    pub const UNICODE_MODE: u8 = 0x87;
     /// The range this module owns.
     pub const FIRST: u8 = 0x80;
     pub const LAST: u8 = 0xBF;
+}
+
+/// The PC's Unicode input method, chosen by a stroke (`{:board:unicode:NAME}`) or [`cmd::UNICODE_MODE`], saved on
+/// the board.
+pub mod unicode_mode {
+    /// ASCII spellings: works everywhere.
+    pub const ASCII: u8 = 0;
+    /// GTK / IBus `Ctrl+Shift+U`.
+    pub const LINUX: u8 = 1;
+    /// Windows Alt codes.
+    pub const WINDOWS: u8 = 2;
+    /// macOS "Unicode Hex Input".
+    pub const MAC: u8 = 3;
+    pub const COUNT: u8 = 4;
+    pub const NAMES: [&str; COUNT as usize] = ["ascii", "linux", "windows", "mac"];
+
+    pub fn parse(name: &str) -> Option<u8> {
+        NAMES
+            .iter()
+            .position(|n| n.eq_ignore_ascii_case(name.trim()))
+            .map(|i| i as u8)
+    }
 }
 
 /// Status bytes of the board's answers (the vendor protocol's `Status`; `common::protocol` has the same numbers).

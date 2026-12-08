@@ -247,6 +247,7 @@ async fn main(spawner: Spawner) {
             Err(_) => scanner.recover(),
         }
     }
+    steno::restore_unicode_mode(store.setting());
     let boot_rest: [u16; NUM_KEYS] =
         core::array::from_fn(|i| sum[i].checked_div(good).map_or(2048, |v| v as u16));
 
@@ -489,7 +490,8 @@ impl app_mode::Handler for DetachToBootloader {
     }
 }
 
-/// Keyboard interface control requests: boot/report protocol switch, LED output reports (ignored: no LEDs).
+/// Keyboard interface control requests: boot/report protocol switch, LED output reports (no LEDs on the board; steno
+/// reads Num Lock and Caps Lock from them).
 struct KeyboardRequests;
 
 impl RequestHandler for KeyboardRequests {
@@ -506,7 +508,10 @@ impl RequestHandler for KeyboardRequests {
         OutResponse::Accepted
     }
 
-    fn set_report(&mut self, _id: ReportId, _data: &[u8]) -> OutResponse {
+    fn set_report(&mut self, _id: ReportId, data: &[u8]) -> OutResponse {
+        if let Some(&leds) = data.first() {
+            steno::LEDS.store(leds, Ordering::Relaxed);
+        }
         OutResponse::Accepted
     }
 }
@@ -708,6 +713,7 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
         let mut taps = NkroReport::default();
         let mut edges = false;
         let mut mouse_input = None;
+        let mut gaming = false;
         let (calibrating, reports) = with_shared(|s| {
             s.calibrator.feed(&keys);
             let calibrating = matches!(
@@ -723,6 +729,7 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             // then rapid trigger per key and SOCD per pair give the keys that are down.
             let slot = s.profiles.target_slot();
             let boot = BOOT_PROTOCOL.load(Ordering::Relaxed);
+            gaming = !boot && s.profiles.engine.active_slot() == steno::GAMING_SLOT;
             // Steno with the brain takes its keys out first (`steno.rs`); calibration takes every key. `any_down`
             // is about the fingers, whatever was taken.
             let scanned = *s.profiles.engine.process(&s.distance);
@@ -756,6 +763,10 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
                         kb.release_in(map, i);
                     }
                 }
+            }
+            // A steno stroke that leaves steno (`{:engine:toggle}`): to the typing profile, like its Esc key.
+            if steno::take_leave() && profiles.target_slot() == steno::STENO_SLOT {
+                profiles.board_toggle(steno::TYPING_SLOT);
             }
             // Command keys and on-board profile keys.
             while let Some(e) = kb.take_event() {
@@ -846,7 +857,10 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             }
             let mut r = held;
             r.keyboard.merge(&taps);
-            steno::typing(&mut r.keyboard, ms, !REPORTS.signaled());
+            steno::observe(&r.keyboard, m.buttons, gaming, ms);
+            let mut consumer = r.consumer.usage();
+            steno::typing(&mut r.keyboard, &mut consumer, ms, !REPORTS.signaled());
+            r.consumer = ConsumerReport::new(consumer);
             r
         };
         if !m.is_still() || m.buttons != last_buttons {
@@ -922,6 +936,10 @@ async fn vendor_task(
                 while let Some(r) = steno::take_report() {
                     let _ = with_timeout(Duration::from_millis(20), writer.write(&r)).await;
                 }
+                // A stroke chose another Unicode input mode (one flash sector, a few hundred ms)
+                if let Some(mode) = steno::take_save() {
+                    let _ = store.save_setting(mode);
+                }
                 continue;
             }
             Either4::Second(()) => {
@@ -946,6 +964,9 @@ async fn vendor_task(
             }
             while let Some(r) = steno::take_report() {
                 let _ = with_timeout(Duration::from_millis(20), writer.write(&r)).await;
+            }
+            if let Some(mode) = steno::take_save() {
+                let _ = store.save_setting(mode);
             }
             continue;
         }

@@ -163,6 +163,12 @@ pub struct TagTeam {
     out_head: usize,
     out_len: usize,
     unicode_id: u16,
+    /// How characters US QWERTY lacks are typed without keymux (`tagteam::unicode_mode`)
+    pub unicode_mode: u8,
+    /// The mode was changed and not yet saved
+    save: bool,
+    /// A stroke asked to leave steno (`{:engine:suspend}` / `{:engine:toggle}`)
+    leave: bool,
     /// Engine commands no one runs (keymux not there), reports dropped on a full outbox
     pub commands_dropped: u32,
     pub reports_dropped: u32,
@@ -204,6 +210,9 @@ impl TagTeam {
             out_head: 0,
             out_len: 0,
             unicode_id: 0,
+            unicode_mode: tt::unicode_mode::ASCII,
+            save: false,
+            leave: false,
             commands_dropped: 0,
             reports_dropped: 0,
         }
@@ -243,13 +252,42 @@ impl TagTeam {
         }
     }
 
-    /// How the typer types what US QWERTY lacks: keymux when it agreed, else ASCII spellings.
+    /// How the typer types what US QWERTY lacks: keymux when it agreed, else the mode chosen for this PC.
     pub fn unicode_policy(&self, now_ms: u32) -> Unicode {
         if self.agreed(true, now_ms) & caps::UNICODE != 0 {
-            Unicode::Keymux
-        } else {
-            Unicode::Ascii
+            return Unicode::Keymux;
         }
+        match self.unicode_mode {
+            tt::unicode_mode::LINUX => Unicode::CtrlShiftU,
+            tt::unicode_mode::WINDOWS => Unicode::WinAlt,
+            tt::unicode_mode::MAC => Unicode::MacHex,
+            _ => Unicode::Ascii,
+        }
+    }
+
+    /// Choose the mode; it is saved ([`Self::take_save`]) when it changed.
+    pub const fn set_unicode_mode(&mut self, mode: u8) -> bool {
+        if mode >= tt::unicode_mode::COUNT {
+            return false;
+        }
+        self.save |= mode != self.unicode_mode;
+        self.unicode_mode = mode;
+        true
+    }
+
+    /// The mode to write to flash, once after a change.
+    pub const fn take_save(&mut self) -> Option<u8> {
+        if self.save {
+            self.save = false;
+            Some(self.unicode_mode)
+        } else {
+            None
+        }
+    }
+
+    /// Whether a stroke asked to leave steno, once.
+    pub const fn take_leave(&mut self) -> bool {
+        core::mem::replace(&mut self.leave, false)
     }
 
     pub const fn rom_active(&self) -> bool {
@@ -404,6 +442,15 @@ impl TagTeam {
                 )
             }
             cmd::ROM_LOADER => Some(self.rom_request(r)),
+            cmd::UNICODE_MODE => {
+                let ok = r[1] == 0xFF || self.set_unicode_mode(r[1]);
+                let mut reply = short(
+                    cmd::UNICODE_MODE,
+                    if ok { status::OK } else { status::BAD_ARGUMENT },
+                );
+                reply[2] = self.unicode_mode;
+                Some(reply)
+            }
             cmd::UNICODE | cmd::STENO_COMMAND => Some(short(r[0], status::BAD_ARGUMENT)),
             other => Some(short(other, status::UNKNOWN_COMMAND)),
         }
@@ -684,6 +731,17 @@ impl TagTeam {
                 kind: sl::CommandKind::Engine,
                 text,
             } => {
+                // What the keyboard does itself
+                if matches!(text, "suspend" | "toggle") {
+                    self.leave = true;
+                    return;
+                }
+                if let Some(name) = text.strip_prefix("board:unicode:") {
+                    if let Some(mode) = tt::unicode_mode::parse(name) {
+                        self.set_unicode_mode(mode);
+                    }
+                    return;
+                }
                 if self.agreed(true, now_ms) & caps::STENO_ON_BOARD == 0 {
                     self.commands_dropped += 1;
                     return;

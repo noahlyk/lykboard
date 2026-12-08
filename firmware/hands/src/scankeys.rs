@@ -8,22 +8,22 @@
 use crate::capture::{Capture, StenoMap};
 use crate::link::HandsLink;
 use crate::mode::{Mode, ModeSwitch};
-use steno_common::keytable::NUM_KEYS;
+use steno_common::keytable::{NUM_KEYS, key_index};
+use steno_protocol::link::{keys as typed, repeat};
 
-/// keymux's hold to repeat (its steno layer defaults): the last stroke pressed again within [`DOUBLE_TAP_MS`] and
-/// held for [`REPEAT_DELAY_MS`] is sent again every [`REPEAT_RATE_MS`].
-const DOUBLE_TAP_MS: u32 = 300;
-const REPEAT_DELAY_MS: u32 = 300;
-const REPEAT_RATE_MS: u32 = 40;
-
-#[derive(Clone, Copy)]
-enum Repeat {
-    Off,
-    /// The last stroke again, held since `.1`.
-    Armed(u32, u32),
-    /// Repeating; the next one is due at `.1`.
-    Running(u32, u32),
+const fn at(id: &str) -> usize {
+    match key_index(id) {
+        Some(i) => i,
+        None => panic!("a key id that is not in the key table"),
+    }
 }
+
+/// The two keys that are Esc in the default keymaps (R4C1, and the top-left Caps cap R1C1, which with Fn is the game
+/// mode key instead). In the steno profile they are keymux's escape on a steno layer (the stroke held is let go and
+/// the engine goes back to normal), besides what the keymap does with them.
+const ESC: usize = at("R4C1");
+const TOP_LEFT: usize = at("R1C1");
+const FN: usize = at("R6C11");
 
 /// A scan after the filter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,11 +41,10 @@ pub struct ScanKeys {
     down: [bool; NUM_KEYS],
     /// Keys down since calibration ran
     muted: [bool; NUM_KEYS],
-    /// The last stroke sent and when
-    last: Option<(u32, u32)>,
-    repeat: Repeat,
     /// Strokes the brain never got
     pub dropped: u32,
+    /// An Esc key was down last scan
+    esc_down: bool,
 }
 
 impl Default for ScanKeys {
@@ -61,9 +60,8 @@ impl ScanKeys {
             capture: Capture::new(StenoMap::LYK),
             down: [false; NUM_KEYS],
             muted: [false; NUM_KEYS],
-            last: None,
-            repeat: Repeat::Off,
             dropped: 0,
+            esc_down: false,
         }
     }
 
@@ -71,29 +69,7 @@ impl ScanKeys {
     pub const fn clear(&mut self) {
         self.capture.clear();
         self.down = [false; NUM_KEYS];
-        self.repeat = Repeat::Off;
-    }
-
-    const fn send(&mut self, link: &mut HandsLink, stroke: u32, repeat: bool, ms: u32) {
-        self.last = Some((stroke, ms));
-        if !link.stroke(stroke, repeat, ms) {
-            self.dropped += 1;
-        }
-    }
-
-    const fn repeat_tick(&mut self, link: &mut HandsLink, ms: u32) {
-        let (stroke, due) = match self.repeat {
-            Repeat::Armed(s, since) if ms.wrapping_sub(since) >= REPEAT_DELAY_MS => {
-                self.capture.mark_sent();
-                (s, true)
-            }
-            Repeat::Running(s, next) => (s, ms.wrapping_sub(next) < u32::MAX / 2),
-            _ => return,
-        };
-        if due {
-            self.repeat = Repeat::Running(stroke, ms.wrapping_add(REPEAT_RATE_MS));
-            self.send(link, stroke, true, ms);
-        }
+        self.esc_down = false;
     }
 
     pub fn scan(
@@ -117,15 +93,26 @@ impl ScanKeys {
             *m &= *k;
             *k &= !*m;
         }
+        let was = self.mode.mode();
         let mode = self.mode.update(steno_profile, link.alive(ms), !any_down);
-        // Steno was left with keys still down: the stroke is abandoned (keymux `leave_mid_stroke: Discard`)
-        if mode == Mode::Steno && !steno_profile {
-            self.capture.mark_sent();
-            self.repeat = Repeat::Off;
-        }
         if mode == Mode::Plain {
             self.clear();
             return Scan { keys, any_down };
+        }
+        if was == Mode::Plain {
+            link.key(typed::ENTERED);
+        }
+        let esc = keys[ESC] || (keys[TOP_LEFT] && !keys[FN]);
+        let pressed_esc = esc && !self.esc_down;
+        self.esc_down = esc;
+        if pressed_esc {
+            link.key(typed::ESCAPE);
+        }
+        // Steno was left with keys still down: the stroke is abandoned (keymux `leave_mid_stroke: Discard`), and
+        // keys pressed before every key is up make none
+        let leaving = !steno_profile;
+        if leaving || pressed_esc {
+            self.capture.discard();
         }
         for (i, d) in keys.iter_mut().enumerate() {
             if !self.capture.map().is_steno(i) {
@@ -134,26 +121,35 @@ impl ScanKeys {
             if *d != self.down[i] {
                 self.down[i] = *d;
                 if *d {
-                    self.capture.press(i);
-                    // Another key ends a repeat; it arms one only if this is the last stroke again, soon after
-                    self.repeat = match (self.capture.pending(), self.last) {
-                        (Some(s), Some((last, at)))
-                            if s == last && ms.wrapping_sub(at) <= DOUBLE_TAP_MS =>
-                        {
-                            Repeat::Armed(s, ms)
-                        }
-                        _ => Repeat::Off,
-                    };
-                } else {
-                    self.repeat = Repeat::Off;
-                    if let (_, Some(stroke)) = self.capture.release(i) {
-                        self.send(link, stroke, false, ms);
+                    if !leaving {
+                        self.capture.press_at(i, ms);
                     }
+                } else if let Some(stroke) = self.capture.release_at(i, ms)
+                    && !link.stroke(stroke, repeat::NO, ms)
+                {
+                    self.dropped += 1;
                 }
             }
             *d = false;
         }
-        self.repeat_tick(link, ms);
+        if let Some((stroke, released)) = self.capture.take_question() {
+            link.key_up(stroke, released);
+        }
+        if let Some((stroke, kind)) = self.capture.tick(ms)
+            && !link.stroke(stroke, kind, ms)
+        {
+            self.dropped += 1;
+        }
         Scan { keys, any_down }
+    }
+
+    /// The brain's answer to a first-up question.
+    pub fn send_early(&mut self, link: &mut HandsLink, stroke: u32, send: bool, ms: u32) {
+        if send
+            && let Some(stroke) = self.capture.send_early(stroke, ms)
+            && !link.stroke(stroke, repeat::NO, ms)
+        {
+            self.dropped += 1;
+        }
     }
 }

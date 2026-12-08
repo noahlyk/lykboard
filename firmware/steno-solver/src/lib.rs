@@ -49,7 +49,9 @@ extern crate alloc;
 
 pub mod core;
 
-pub use crate::core::{Deadline, FlatError, Model, Reading, Scratch, parse_stroke, pin_plan};
+pub use crate::core::{
+    Deadline, FlatError, Model, Reading, Scratch, parse_stroke, pin_plan, to_host,
+};
 /// The model's storage kinds: [`Model::open`] gives a [`Mapped`] one (plain slices, the fast path), the page window
 /// a [`Paged`] one.
 pub use steno_pages::{Mapped, Paged};

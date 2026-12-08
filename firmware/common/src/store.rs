@@ -22,7 +22,8 @@
 //! | 12     | 2    | calibration page length                                          |
 //! | 14     | 2    | profile page length                                              |
 //! | 16     | 2    | keymap page length                                               |
-//! | 18     | 6    | reserved, 0                                                      |
+//! | 18     | 1    | board setting: the Unicode input mode (`steno_protocol::tagteam::unicode_mode`) |
+//! | 19     | 5    | reserved, 0                                                      |
 //! | 24     | 4    | CRC-32 of the body (the three pages)                             |
 //! | 28     | 4    | CRC-32 of bytes 0..28                                            |
 //! | 32     | ...  | calibration page, profile page, keymap page, each as their module writes it (with its own CRC) |
@@ -53,6 +54,8 @@ pub struct Image<'a> {
     pub cal: &'a [u8],
     pub profiles: &'a [u8],
     pub keymaps: &'a [u8],
+    /// The board setting byte (0 when never set).
+    pub setting: u8,
 }
 
 /// Where an image lies: sector 0 (A) or 1 (B), slot within the sector.
@@ -112,6 +115,7 @@ pub fn parse(b: &[u8]) -> Option<Image<'_>> {
         cal: &body[..cl],
         profiles: &body[cl..cl + pl],
         keymaps: &body[cl + pl..],
+        setting: h[18],
     })
 }
 
@@ -211,6 +215,13 @@ pub fn build(seq: u32, cal: &[u8], profiles: &[u8], keymaps: &[u8], out: &mut [u
     total
 }
 
+/// Puts `setting` into an image [`build`] wrote.
+pub fn set_setting(image: &mut [u8], setting: u8) {
+    image[18] = setting;
+    let head = crc(&image[..28]);
+    image[28..32].copy_from_slice(&head.to_le_bytes());
+}
+
 /// True if `img` already holds exactly these pages (a save can be skipped).
 pub fn same(img: &Image<'_>, cal: &[u8], profiles: &[u8], keymaps: &[u8]) -> bool {
     img.cal == cal && img.profiles == profiles && img.keymaps == keymaps
@@ -259,7 +270,7 @@ pub enum Saved {
 }
 
 /// Saves these pages as the newest image (see the module comment for the order that keeps the old one safe).
-/// `buf` is scratch for the image.
+/// `buf` is scratch for the image. The board setting byte stays what it was.
 pub fn save(
     f: &mut impl Flash,
     cal: &[u8],
@@ -267,14 +278,29 @@ pub fn save(
     keymaps: &[u8],
     buf: &mut [u8; IMAGE_BYTES],
 ) -> Result<Saved, SaveError> {
+    let setting = load(f).map_or(0, |img| img.setting);
+    save_with(f, cal, profiles, keymaps, setting, buf)
+}
+
+/// [`save`] with this board setting byte.
+pub fn save_with(
+    f: &mut impl Flash,
+    cal: &[u8],
+    profiles: &[u8],
+    keymaps: &[u8],
+    setting: u8,
+    buf: &mut [u8; IMAGE_BYTES],
+) -> Result<Saved, SaveError> {
     let sectors = [f.sector(0), f.sector(1)];
     if let Some(cur) = newest(sectors)
+        && cur.image.setting == setting
         && same(&cur.image, cal, profiles, keymaps)
     {
         return Ok(Saved::Unchanged);
     }
     let p = plan(sectors);
     let n = build(p.seq, cal, profiles, keymaps, buf);
+    set_setting(buf, setting);
     if p.erase {
         f.erase(p.sector).map_err(|FlashFault| SaveError::Flash)?;
     }

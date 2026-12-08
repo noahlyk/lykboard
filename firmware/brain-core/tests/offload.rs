@@ -96,7 +96,7 @@ fn run(strokes: &[&str], keymux: Keymux, corrupt_every: u64) -> Run {
             && now.is_multiple_of(40)
             && let Some(s) = todo.pop_front()
         {
-            assert!(hands.stroke(s, false, now));
+            assert!(hands.stroke(s, 0, now));
             last_stroke = now;
         }
         blink.next_frame(now, &mut btx);
@@ -119,7 +119,7 @@ fn run(strokes: &[&str], keymux: Keymux, corrupt_every: u64) -> Run {
                 });
             }
             In::Host { caps } => brain.set_host(&mut blink, caps, now),
-            In::Stroke { seq, bits, .. } => brain.stroke(&mut blink, seq, bits, now),
+            In::Stroke { seq, bits, repeat } => brain.stroke(&mut blink, seq, bits, repeat, now),
             In::OffloadAnswer { for_seq, text } => {
                 brain.offload_answer(&mut blink, for_seq, std::str::from_utf8(text).unwrap(), now);
             }
@@ -200,7 +200,7 @@ fn run(strokes: &[&str], keymux: Keymux, corrupt_every: u64) -> Run {
         }
     }
     assert!(todo.is_empty(), "every stroke sent");
-    out.typed = brain.translator.text().to_string();
+    out.typed = brain.engine.translator.text().to_string();
     out.settle_ms = last_typed.saturating_sub(last_stroke);
     out.brain_won = brain.keymux_won;
     out.late = brain.offload_late;

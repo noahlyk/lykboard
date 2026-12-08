@@ -165,6 +165,74 @@ fn characters_without_a_key_go_by_the_unicode_policy() {
     assert_eq!(typed(&reports[2..]), "e9 ");
 }
 
+/// The usages of each report, with the held Alt shown.
+fn presses(reports: &[NkroReport]) -> Vec<(bool, u8)> {
+    let mut out = Vec::new();
+    let mut last = NkroReport::default();
+    for r in reports {
+        for u in r
+            .usages()
+            .filter(|&u| !k::is_modifier(u) && !last.contains(u))
+        {
+            out.push((r.contains(k::LALT), u));
+        }
+        last = *r;
+    }
+    out
+}
+
+#[test]
+fn windows_and_mac_type_unicode_with_their_hex_entry() {
+    // Keypad usages: 1-9 are 0x59-0x61, 0 is 0x62, + is 0x57
+    let kp = |d: u8| (true, if d == 0 { 0x62 } else { 0x58 + d });
+    // é is Windows-1252 0233: no registry setting needed
+    let mut t = Typer::new(Unicode::WinAlt);
+    t.text("\u{e9}\u{201c}").unwrap();
+    assert_eq!(
+        presses(&drain(&mut t).0),
+        [kp(0), kp(2), kp(3), kp(3), kp(0), kp(1), kp(4), kp(7)]
+    );
+    // Outside it: Alt, keypad +, hex
+    let mut t = Typer::new(Unicode::WinAlt);
+    t.text("\u{12a}").unwrap();
+    assert_eq!(
+        presses(&drain(&mut t).0),
+        [(true, 0x57), kp(1), kp(2), (true, k::A)]
+    );
+    // Num Lock off: on around the digits
+    let mut t = Typer::new(Unicode::WinAlt);
+    t.numlock_off = true;
+    t.text("\u{e9}").unwrap();
+    let got = presses(&drain(&mut t).0);
+    assert_eq!(got.first(), Some(&(false, k::NUM_LOCK)));
+    assert_eq!(got.last(), Some(&(false, k::NUM_LOCK)));
+    // macOS: Option held, four hex digits per UTF-16 unit
+    let mut t = Typer::new(Unicode::MacHex);
+    t.text("\u{1F600}").unwrap();
+    let digit = |c: u8| (true, ascii_key(c).unwrap() & 0x7F);
+    let want: Vec<_> = b"d83dde00".iter().map(|&c| digit(c)).collect();
+    assert_eq!(presses(&drain(&mut t).0), want);
+    // One backspace takes the one character back
+    let mut t = Typer::new(Unicode::MacHex);
+    t.text("\u{1F600}").unwrap();
+    drain(&mut t);
+    t.backspaces(1).unwrap();
+    assert_eq!(presses(&drain(&mut t).0), [(false, k::BACKSPACE)]);
+}
+
+#[test]
+fn media_key_combinations_are_consumer_controls() {
+    use steno_common::hid::consumer;
+    let mut t = Typer::new(Unicode::Ascii);
+    assert!(t.combo("XF86AudioPlay AudioRaiseVolume").unwrap());
+    let mut seen = Vec::new();
+    while let Some((r, _)) = t.next_report() {
+        assert_eq!(r, NkroReport::default());
+        seen.push(t.media());
+    }
+    assert_eq!(seen, [consumer::PLAY_PAUSE, 0, consumer::VOLUME_UP, 0]);
+}
+
 /// The scan loop and a host that polls every `every` scans and reads the latest report only (the app's `REPORTS`
 /// is a latest-value signal): what the host sees. The typer is asked for the next report only when the last one it
 /// gave has been taken, as `steno::typing` does.
@@ -378,14 +446,14 @@ fn the_link_says_hello_then_sends_strokes_once_acknowledged() {
     ));
     assert!(l.alive(1));
 
-    assert!(l.stroke(0x1234, false, 5));
+    assert!(l.stroke(0x1234, 0, 5));
     l.next_frame(2, &mut out);
     let (h, m) = decode(&out).unwrap();
     assert_eq!(
         m,
         Message::Stroke {
             bits: 0x1234,
-            repeat: false,
+            repeat: 0,
             time_ms: 5
         }
     );
@@ -404,7 +472,7 @@ fn the_link_says_hello_then_sends_strokes_once_acknowledged() {
             stroke_seq,
             Message::Stroke {
                 bits: 0x1234,
-                repeat: false,
+                repeat: 0,
                 time_ms: 5
             }
         )
@@ -455,8 +523,8 @@ fn a_silent_brain_is_lost_and_unsent_strokes_come_back() {
             },
         ),
     );
-    l.stroke(1, false, 0);
-    l.stroke(2, false, 0);
+    l.stroke(1, 0, 0);
+    l.stroke(2, 0, 0);
     // The stroke goes out and is never acknowledged
     let mut t = 1;
     for _ in 0..TRIES + 1 {

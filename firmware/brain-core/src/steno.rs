@@ -18,10 +18,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 use steno_engine::dict::PackedDict;
+use steno_engine::engine::{Engine, Repeat, Snapshot};
 use steno_engine::formatter::Options;
 use steno_engine::layout::{Layout, NUMBER};
-use steno_engine::translate::{History, OutputOp, Reader, Translator};
-use steno_protocol::link::CommandKind;
+use steno_engine::translate::{OutputOp, Reader, Translator};
+use steno_protocol::link::{CommandKind, keys, repeat};
 use steno_solver::{Deadline, Model, Paged, Scratch};
 
 /// lyk's join key in keymux's stroke bits.
@@ -120,6 +121,24 @@ impl Reader for Solver<'_> {
         stroke & JOIN != 0
     }
 
+    fn groups(
+        &self,
+        strokes: &[u32],
+        before: &str,
+        prev_stroke: Option<u32>,
+    ) -> Option<Vec<Vec<u32>>> {
+        let model = self.model.as_ref().filter(|_| !self.paused.get())?;
+        // keymux asks with the outline as it writes it, and gets keys back in its own bits
+        let outline = Layout::lyk().render_strokes(strokes);
+        let groups = model.groups_after(&outline, before, prev_stroke == Some(NUMBER))?;
+        Some(
+            groups
+                .into_iter()
+                .map(|stroke| stroke.into_iter().map(steno_solver::to_host).collect())
+                .collect(),
+        )
+    }
+
     fn read(&self, strokes: &[u32], before: &str, prev_stroke: Option<u32>) -> Option<String> {
         if strokes
             .iter()
@@ -165,22 +184,29 @@ impl Reader for Solver<'_> {
 struct Pending {
     seq: u16,
     bits: u32,
-    /// The translator's history before the stroke
-    before: History,
+    repeat: u8,
+    /// The engine before the stroke
+    before: Snapshot,
     /// What the stroke types with the brain's own reading
     ops: Vec<OutputOp>,
     question: Question,
     since_ms: u32,
 }
 
+/// What waits behind a held stroke.
+enum Held {
+    Stroke(u16, u32, u8),
+    Keys(String),
+}
+
 /// The engine on the brain.
 pub struct Brain<'a> {
-    pub translator: Translator<PackedDict<'a>, Solver<'a>>,
+    pub engine: Engine<PackedDict<'a>, Solver<'a>>,
     /// keymux agreed to read solver misses too
     offload: bool,
     pending: Option<Pending>,
-    /// Strokes after a held one, in order
-    held: VecDeque<(u16, u32)>,
+    /// What came after a held stroke, in order
+    held: VecDeque<Held>,
     /// Questions sent to keymux, answers of keymux's typed, questions keymux did not answer in time
     pub offloaded: u32,
     pub keymux_won: u32,
@@ -188,19 +214,25 @@ pub struct Brain<'a> {
 }
 
 impl<'a> Brain<'a> {
-    /// keymux's defaults: the first word attaches to what is there; lyk's layout (`+` is a key).
+    /// lyk's layout (`+` is a key), the notation and session options packed with the dictionary (keymux's defaults
+    /// when none are: the first word attaches to what is there).
     pub fn new(dict: PackedDict<'a>, solver: Solver<'a>) -> Self {
+        let (spaces_after, start_attached, start_capitalized) =
+            dict.session_options().unwrap_or((false, true, false));
+        let notation = dict.notation(Layout::lyk());
         let mut translator = Translator::with_reader(
             dict,
             solver,
             Options {
-                start_attached: true,
+                spaces_after,
+                start_attached,
+                start_capitalized,
                 ..Options::default()
             },
         );
         translator.set_layout(Layout::lyk());
         Self {
-            translator,
+            engine: Engine::new(translator, notation),
             offload: false,
             pending: None,
             held: VecDeque::new(),
@@ -216,14 +248,14 @@ impl<'a> Brain<'a> {
         if !self.offload
             && let Some(p) = self.pending.take()
         {
-            self.queue_ops(link, p.seq, p.ops);
+            Self::queue_ops(link, p.seq, p.ops);
             self.release_held(link, now_ms);
         }
     }
 
     /// The lexicon is being rewritten: the solver is not asked until it is not.
     pub fn set_solver_paused(&self, on: bool) {
-        self.translator.reader().set_paused(on);
+        self.engine.translator.reader().set_paused(on);
     }
 
     /// A stroke while the dictionary's partition is being rewritten (it must not be read): typed as its keys, as a
@@ -241,35 +273,56 @@ impl<'a> Brain<'a> {
         self.pending.is_some()
     }
 
-    /// A stroke from the F723 (frame `seq`): translate it and queue what it types (held behind a stroke that waits
-    /// for keymux).
-    pub fn stroke(&mut self, link: &mut BrainLink, seq: u16, bits: u32, now_ms: u32) {
+    /// Whether the chord held (`stroke`, with `released` already up) is sent now (`{:firstup}`).
+    pub fn sends_early(&self, released: u32, stroke: u32) -> bool {
+        self.engine.sends_early(released, stroke)
+    }
+
+    /// What reached the PC outside steno (`link::keys`): keymux's journal of hand typing.
+    pub fn keys(&mut self, text: &str) {
         if self.pending.is_some() {
-            self.held.push_back((seq, bits));
+            self.held.push_back(Held::Keys(String::from(text)));
             return;
         }
-        self.run_stroke(link, seq, bits, now_ms);
-    }
-
-    /// A stroke sent again by holding its keys. Text repeats; a command is not run again (keymux sends it once).
-    pub fn repeat_stroke(&mut self, link: &mut BrainLink, seq: u16, bits: u32, now_ms: u32) {
-        if self.pending.is_none() {
-            let before = self.translator.history().clone();
-            let ops = self.translator.stroke(bits);
-            self.translator.restore_history(before);
-            let _ = self.translator.reader().take_question();
-            if ops.iter().any(|op| matches!(op, OutputOp::Command(_))) {
-                return;
+        for c in text.chars() {
+            match c {
+                keys::BACKSPACE => {
+                    self.engine.translator.history_mut().backspace();
+                }
+                keys::ESCAPE => self.engine.normal(),
+                keys::FENCE => self.engine.translator.start_fresh(),
+                keys::DISTRUST => self.engine.translator.history_mut().distrust(),
+                keys::ENTERED => self.engine.enter(),
+                c => self.engine.translator.history_mut().typed(c),
             }
         }
-        self.stroke(link, seq, bits, now_ms);
     }
 
-    fn run_stroke(&mut self, link: &mut BrainLink, seq: u16, bits: u32, now_ms: u32) {
-        let before = self.offload.then(|| self.translator.history().clone());
-        let _ = self.translator.reader().take_question();
-        let ops = self.translator.stroke(bits);
-        let question = self.translator.reader().take_question();
+    /// A stroke from the F723 (frame `seq`): translate it and queue what it types (held behind a stroke that waits
+    /// for keymux).
+    pub fn stroke(&mut self, link: &mut BrainLink, seq: u16, bits: u32, repeat: u8, now_ms: u32) {
+        if self.pending.is_some() {
+            self.held.push_back(Held::Stroke(seq, bits, repeat));
+            return;
+        }
+        self.run_stroke(link, seq, bits, repeat, now_ms);
+    }
+
+    fn translate(&mut self, bits: u32, kind: u8) -> Vec<OutputOp> {
+        let kind = match kind {
+            repeat::FIRST => Repeat::First,
+            repeat::AGAIN => Repeat::Again,
+            _ => Repeat::No,
+        };
+        self.engine.stroke(bits, kind)
+    }
+
+    fn run_stroke(&mut self, link: &mut BrainLink, seq: u16, bits: u32, repeat: u8, now_ms: u32) {
+        // Only a stroke no mode takes is asked about: the outline modes read on a copy
+        let before = (self.offload && self.engine.modes().plain()).then(|| self.engine.snapshot());
+        let _ = self.engine.translator.reader().take_question();
+        let ops = self.translate(bits, repeat);
+        let question = self.engine.translator.reader().take_question();
         if let (Some(before), Some(question)) = (before, question) {
             link.send(Out::SolverOffload {
                 stroke_seq: seq,
@@ -281,6 +334,7 @@ impl<'a> Brain<'a> {
             self.pending = Some(Pending {
                 seq,
                 bits,
+                repeat,
                 before,
                 ops,
                 question,
@@ -288,7 +342,7 @@ impl<'a> Brain<'a> {
             });
             return;
         }
-        self.queue_ops(link, seq, ops);
+        Self::queue_ops(link, seq, ops);
     }
 
     /// keymux's answer to the question of stroke `for_seq` (empty: no reading). Late or unasked: ignored.
@@ -297,17 +351,17 @@ impl<'a> Brain<'a> {
             return;
         };
         if text.is_empty() || p.question.answer.as_deref() == Some(text) {
-            self.queue_ops(link, p.seq, p.ops);
+            Self::queue_ops(link, p.seq, p.ops);
         } else {
-            self.translator.restore_history(p.before);
-            let reader = self.translator.reader();
+            self.engine.restore(p.before);
+            let reader = self.engine.translator.reader();
             reader.preset(p.question.run, String::from(text));
-            let ops = self.translator.stroke(p.bits);
-            let reader = self.translator.reader();
+            let ops = self.translate(p.bits, p.repeat);
+            let reader = self.engine.translator.reader();
             reader.clear_preset();
             let _ = reader.take_question();
             self.keymux_won += 1;
-            self.queue_ops(link, p.seq, ops);
+            Self::queue_ops(link, p.seq, ops);
         }
         self.release_held(link, now_ms);
     }
@@ -319,20 +373,25 @@ impl<'a> Brain<'a> {
             .take_if(|p| now_ms.wrapping_sub(p.since_ms) >= OFFLOAD_WAIT_MS)
         {
             self.offload_late += 1;
-            self.queue_ops(link, p.seq, p.ops);
+            Self::queue_ops(link, p.seq, p.ops);
             self.release_held(link, now_ms);
         }
     }
 
     fn release_held(&mut self, link: &mut BrainLink, now_ms: u32) {
         while self.pending.is_none()
-            && let Some((seq, bits)) = self.held.pop_front()
+            && let Some(held) = self.held.pop_front()
         {
-            self.run_stroke(link, seq, bits, now_ms);
+            match held {
+                Held::Stroke(seq, bits, repeat) => {
+                    self.run_stroke(link, seq, bits, repeat, now_ms);
+                }
+                Held::Keys(text) => self.keys(&text),
+            }
         }
     }
 
-    fn queue_ops(&mut self, link: &mut BrainLink, seq: u16, ops: alloc::vec::Vec<OutputOp>) {
+    fn queue_ops(link: &mut BrainLink, seq: u16, ops: Vec<OutputOp>) {
         let mut backspaces = 0usize;
         let flush = |link: &mut BrainLink, backspaces: &mut usize, text: &str| {
             if *backspaces > 0 || !text.is_empty() {
@@ -354,7 +413,8 @@ impl<'a> Brain<'a> {
                 }
                 OutputOp::Command(command) => {
                     flush(link, &mut backspaces, "");
-                    if !self.run_command(&command) {
+                    // A command line from a dictionary never leaves the keyboard
+                    if !command.starts_with("shell:") {
                         link.send(Out::Command {
                             stroke_seq: seq,
                             kind: CommandKind::Engine,
@@ -367,47 +427,13 @@ impl<'a> Brain<'a> {
         flush(link, &mut backspaces, "");
     }
 
-    /// The engine commands the brain runs itself (keymux's `StenoEngine::run_command`, the parts with no host):
-    /// `set_config`, `surround` (once and each), `normal`. False for the rest, which go to the F723 (and keymux).
-    fn run_command(&mut self, command: &str) -> bool {
-        let (name, args) = command.split_once(':').unwrap_or((command, ""));
-        match name.trim().to_lowercase().as_str() {
-            "set_config" => {
-                let mut options = self.translator.options();
-                for (key, value) in config_pairs(args) {
-                    let truth = value.eq_ignore_ascii_case("true");
-                    match key.as_str() {
-                        "start_attached" => options.start_attached = truth,
-                        "start_capitalized" => options.start_capitalized = truth,
-                        "space_placement" => {
-                            options.spaces_after = value.eq_ignore_ascii_case("After Output");
-                        }
-                        _ => {}
-                    }
-                }
-                self.translator.set_options(options);
-                true
-            }
-            "surround" => {
-                if let Some(once) = steno_engine::meta::surround_once(args) {
-                    self.translator.arm_surround(&once);
-                    true
-                } else {
-                    // The each-stroke wrap mode lives in keymux's engine loop: not on the board yet
-                    false
-                }
-            }
-            "deleted" | "resume" => true,
-            _ => false,
-        }
-    }
-
     /// Forget the text so far: focus moved, the F723 restarted. A held stroke and those behind it are dropped (the
     /// F723 restarted: nothing waits for them; focus moved: they belong to the old place).
     pub fn reset(&mut self) {
         self.pending = None;
         self.held.clear();
-        self.translator.start_fresh();
+        self.engine.normal();
+        self.engine.translator.start_fresh();
     }
 
     pub fn set_options(
@@ -416,40 +442,10 @@ impl<'a> Brain<'a> {
         start_attached: bool,
         start_capitalized: bool,
     ) {
-        let mut options = self.translator.options();
+        let mut options = self.engine.options();
         options.spaces_after = spaces_after;
         options.start_attached = start_attached;
         options.start_capitalized = start_capitalized;
-        self.translator.set_options(options);
+        self.engine.translator.set_options(options);
     }
-}
-
-/// keymux's `config_pairs`: `'start_attached':True,'space_placement':'After Output'`.
-fn config_pairs(args: &str) -> alloc::vec::Vec<(String, String)> {
-    let mut pairs = alloc::vec::Vec::new();
-    let mut part = String::new();
-    let mut quote: Option<char> = None;
-    let mut push = |part: &mut String| {
-        if let Some((key, value)) = part.split_once(':') {
-            let clean = |text: &str| String::from(text.trim().trim_matches(['\'', '"']));
-            pairs.push((clean(key), clean(value)));
-        }
-        part.clear();
-    };
-    for c in args.chars() {
-        match (c, quote) {
-            ('\'' | '"', None) => {
-                quote = Some(c);
-                part.push(c);
-            }
-            (c2, Some(q)) if c2 == q => {
-                quote = None;
-                part.push(c2);
-            }
-            (',', None) => push(&mut part),
-            _ => part.push(c),
-        }
-    }
-    push(&mut part);
-    pairs
 }

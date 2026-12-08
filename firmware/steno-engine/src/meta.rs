@@ -453,6 +453,12 @@ pub static KNOWN: &[KnownMeta] = &[
         run: crate::controls::run_control::meta_shell,
         whole_entry: false,
     },
+    // The board's own `{:board:...}` (see `controls::board_control`; it types nothing)
+    KnownMeta {
+        name: crate::controls::board_control::NAME,
+        run: crate::controls::board_control::meta_action,
+        whole_entry: false,
+    },
     // keymux's own `{:normal}` (see `StenoEngine::normal`)
     KnownMeta {
         name: "normal",

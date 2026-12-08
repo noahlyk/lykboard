@@ -304,13 +304,16 @@ pub(crate) fn mapping_to_macro(mapping: Option<&str>, stroke: u32) -> Option<Mac
 /// Whether an entry makes a transparent stroke: `{:transparent}`, an overlay control, the lookup command alone, an
 /// unload, an outline control, or nothing but run / shell commands.
 pub fn is_transparent_mapping(text: &str) -> bool {
-    use crate::controls::{engine_control, is_only_commands, outline_control, overlay_control};
+    use crate::controls::{
+        board_control, engine_control, is_only_commands, outline_control, overlay_control,
+    };
     text.contains("{:transparent}")
         || text.trim().eq_ignore_ascii_case("{plover:lookup}")
         || text.trim().eq_ignore_ascii_case("{:lookup}")
         || overlay_control::is_in(text)
         || engine_control::is_transparent(text)
         || outline_control::is_in(text)
+        || board_control::is_in(text)
         || is_only_commands(text)
 }
 
@@ -975,6 +978,7 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
                 || engine_control::is_in(&text)
                 || outline_control::is_in(&text)
                 || run_control::is_in(&text)
+                || crate::controls::board_control::is_in(&text)
         })
     }
 

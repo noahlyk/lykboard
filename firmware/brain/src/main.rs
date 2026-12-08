@@ -34,8 +34,9 @@ esp_bootloader_esp_idf::esp_app_desc!();
 /// The firmware version, stamped by `build.rs` like the F723's (`x+g<hash>[.dirty]`; `STENO_FW_VERSION` wins).
 const VERSION: &str = env!("STENO_FW_VERSION");
 
-/// The solver's deadline per question, in microseconds (ARCHITECTURE.md 5.3: 2-5 ms).
-const SOLVER_BUDGET_US: u64 = 5_000;
+/// The solver's deadline per question, in microseconds: keymux's `plugin_deadline_ms`. Shorter, and the board would
+/// answer best-so-far where keymux answers in full (the beam is 512, tens of ms estimated on this core).
+const SOLVER_BUDGET_US: u64 = 30_000;
 
 /// The virtual range's 320 pages (20 MB, `flash.rs`), shared out (`docs/solver-bench.md`, "Page window"): the
 /// lexicon's hottest sections mapped whole in 14 MB (the trie's nodes, 10.4 MB, and the hottest tables after them,

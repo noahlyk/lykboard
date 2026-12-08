@@ -42,7 +42,7 @@ fn engine(joins: bool, files: &[&str], notation: Option<&str>) -> E {
         b.add_table(steno_engine::dict::json::read(text, &layout).unwrap().0);
     }
     if let Some(file) = notation {
-        b.set_notation(&layout, file, [DICT].iter().chain(files).copied())
+        b.set_notation(&layout, file, std::iter::once(&DICT).chain(files).copied())
             .unwrap();
     }
     let image: &'static [u8] = Box::leak(b.finish(0).into_boxed_slice());

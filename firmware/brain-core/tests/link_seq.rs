@@ -71,7 +71,7 @@ impl Pair {
     /// Send a stroke and run until the F723 has nothing in flight; `lose_first`: its first transmission is
     /// corrupted.
     fn send(&mut self, bits: u32, lose_first: bool) {
-        assert!(self.hands.stroke(bits, false, self.now));
+        assert!(self.hands.stroke(bits, 0, self.now));
         self.corrupt_hands = lose_first;
         for _ in 0..500 {
             self.step(10);

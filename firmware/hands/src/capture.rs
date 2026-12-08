@@ -7,9 +7,17 @@
 //!
 //! A stroke ends when every key is up (keymux's `ChordState`); a key that shares its bits with another held key
 //! (`Q` and `A` are both `S-`) releases only the bits no other held key still presses.
+//!
+//! As keymux's engine does around its `ChordState`:
+//! - **First-up** (`{:firstup}`): a key coming up with others still down makes a question for the brain, which has
+//!   the dictionary ([`Capture::take_question`], [`Capture::send_early`]).
+//! - **Sticky `+`** (lyk's `06-lyk-sticky-plus` mod): hold `+` and every stroke goes as its other keys come up.
+//! - **Hold to repeat**: tap a stroke, press it again and hold: after [`REPEAT_DELAY_MS`] it is sent again every
+//!   [`REPEAT_RATE_MS`] ([`Capture::tick`]).
 
 use crate::chord::ChordState;
 use steno_common::keytable::{NUM_KEYS, key_index};
+use steno_protocol::link::repeat;
 
 /// Stroke bits (keymux's): `S-` 0 ... `-Z` 21, `#` 22, extra keys after.
 pub mod bit {
@@ -127,12 +135,29 @@ impl StenoMap {
     }
 }
 
+/// A second press of the last stroke this soon after it may be held to repeat (keymux's `double_tap_window_ms`).
+pub const DOUBLE_TAP_MS: u32 = 300;
+/// How long that press is held before it repeats (`repeat_delay_ms`).
+pub const REPEAT_DELAY_MS: u32 = 300;
+/// Between repeats (`repeat_rate_ms`).
+pub const REPEAT_RATE_MS: u32 = 40;
+
 /// Steno keys down, and the stroke they make.
 #[derive(Debug)]
 pub struct Capture {
     map: StenoMap,
     chord: ChordState,
     down: [bool; NUM_KEYS],
+    /// The keys of the chord that have come up
+    released: u32,
+    /// A first-up question to ask: (stroke so far, keys up)
+    question: Option<(u32, u32)>,
+    /// The last stroke sent and when
+    last: Option<(u32, u32)>,
+    /// A double tap being held: (stroke, since)
+    arming: Option<(u32, u32)>,
+    /// A stroke repeating: (stroke, when the next is due)
+    repeating: Option<(u32, u32)>,
 }
 
 impl Capture {
@@ -141,6 +166,11 @@ impl Capture {
             map,
             chord: ChordState::new(),
             down: [false; NUM_KEYS],
+            released: 0,
+            question: None,
+            last: None,
+            arming: None,
+            repeating: None,
         }
     }
 
@@ -171,7 +201,25 @@ impl Capture {
         true
     }
 
-    /// A key came up: the finished stroke once every steno key is up. `(consumed, stroke)`.
+    /// [`Self::press`] at `ms`: a second press of the last stroke soon after it may be held to repeat.
+    pub fn press_at(&mut self, key: usize, ms: u32) -> bool {
+        let before = self.chord.held();
+        let consumed = self.press(key);
+        if self.chord.held() != before {
+            self.repeating = None;
+            self.released &= !self.chord.held();
+            self.arming = self.last.and_then(|(stroke, at)| {
+                (self.chord.is_fresh()
+                    && self.chord.pending() == stroke
+                    && ms.wrapping_sub(at) <= DOUBLE_TAP_MS)
+                    .then_some((stroke, ms))
+            });
+        }
+        consumed
+    }
+
+    /// A key came up: the finished stroke, once every steno key is up or when `+` alone is left held.
+    /// `(consumed, stroke)`.
     pub fn release(&mut self, key: usize) -> (bool, Option<u32>) {
         let bits = self.map.bits(key);
         if bits == 0 || !self.down[key] {
@@ -184,26 +232,95 @@ impl Capture {
             .enumerate()
             .filter(|(_, d)| **d)
             .fold(0, |acc, (k, _)| acc | self.map.bits(k));
-        (true, self.chord.release(bits & !still))
-    }
-
-    /// The stroke held now, if a key went down since the last one was sent.
-    pub const fn pending(&self) -> Option<u32> {
-        if self.chord.is_fresh() {
-            Some(self.chord.pending())
-        } else {
-            None
+        let up = bits & !still;
+        // Letting go of a key ends a repeat in progress and cancels one about to start
+        self.arming = None;
+        self.repeating = None;
+        self.released |= up;
+        let mut stroke = self.chord.release(up);
+        if stroke.is_none() && up != 0 && self.chord.held() != 0 && self.chord.is_fresh() {
+            let pending = self.chord.pending();
+            if self.chord.held() == bit::JOIN && pending & !bit::JOIN != 0 {
+                stroke = self.chord.send_early();
+            } else {
+                self.question = Some((pending, self.released));
+            }
         }
+        if stroke.is_some() || self.chord.held() == 0 {
+            self.question = None;
+            self.released = 0;
+        }
+        (true, stroke)
     }
 
-    /// The held stroke was sent as a repeat: letting go must not send it again.
-    pub const fn mark_sent(&mut self) {
+    /// [`Self::release`] at `ms`.
+    pub fn release_at(&mut self, key: usize, ms: u32) -> Option<u32> {
+        let (_, stroke) = self.release(key);
+        if let Some(stroke) = stroke {
+            self.last = Some((stroke, ms));
+        }
+        stroke
+    }
+
+    /// The first-up question the last release made, once: `(stroke so far, keys up)`.
+    pub const fn take_question(&mut self) -> Option<(u32, u32)> {
+        self.question.take()
+    }
+
+    /// The brain says `stroke` is sent now: the stroke to send, if its chord is still in progress.
+    pub fn send_early(&mut self, stroke: u32, ms: u32) -> Option<u32> {
+        let still = self.chord.held() != 0
+            && self.chord.is_fresh()
+            && self.chord.pending() & stroke == stroke;
+        still.then(|| {
+            self.question = None;
+            self.released = 0;
+            self.last = Some((stroke, ms));
+            self.chord.send_early_as(stroke)
+        })
+    }
+
+    /// The repeat due at `ms`, if any: `(stroke, link::repeat kind)`.
+    pub fn tick(&mut self, ms: u32) -> Option<(u32, u8)> {
+        if let Some((stroke, since)) = self.arming {
+            if ms.wrapping_sub(since) >= REPEAT_DELAY_MS
+                && self.chord.is_fresh()
+                && self.chord.pending() == stroke
+            {
+                self.arming = None;
+                // Sent now, so letting go of the keys must not send it again
+                self.chord.mark_sent();
+                self.repeating = Some((stroke, ms.wrapping_add(REPEAT_RATE_MS)));
+                self.last = Some((stroke, ms));
+                return Some((stroke, repeat::FIRST));
+            }
+            return None;
+        }
+        let (stroke, next) = self.repeating?;
+        if ms.wrapping_sub(next).cast_signed() < 0 {
+            return None;
+        }
+        self.repeating = Some((stroke, ms.wrapping_add(REPEAT_RATE_MS)));
+        self.last = Some((stroke, ms));
+        Some((stroke, repeat::AGAIN))
+    }
+
+    /// Abandon the stroke in progress: the keys still down send nothing, and a repeat or a first-up question is
+    /// forgotten. The last stroke (for a double tap) stays.
+    pub const fn discard(&mut self) {
         self.chord.mark_sent();
+        self.question = None;
+        self.arming = None;
+        self.repeating = None;
     }
 
     /// Drop the chord in progress (profile switch, the brain lost mid-stroke).
     pub const fn clear(&mut self) {
         self.chord.clear();
         self.down = [false; NUM_KEYS];
+        self.released = 0;
+        self.question = None;
+        self.arming = None;
+        self.repeating = None;
     }
 }

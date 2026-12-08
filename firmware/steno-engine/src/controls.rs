@@ -119,6 +119,24 @@ pub mod outline_control {
     }
 }
 
+/// The board's own commands (not keymux's): `{:board:unicode:linux|windows|mac|ascii}` picks how the keyboard types
+/// characters US QWERTY lacks on a PC without keymux. The command goes to the F723 as `board:unicode:NAME`.
+pub mod board_control {
+    use super::{Action, Context, format};
+
+    pub const NAME: &str = "board";
+
+    pub fn is_in(text: &str) -> bool {
+        text.to_ascii_lowercase().contains("{:board:")
+    }
+
+    pub fn meta_action(ctx: &Context, param: &str) -> Action {
+        let mut action = ctx.copy_last_action();
+        action.command = Some(format!("{NAME}:{}", param.trim().to_ascii_lowercase()));
+        action
+    }
+}
+
 pub mod run_control {
     use super::{Action, Context, format};
 

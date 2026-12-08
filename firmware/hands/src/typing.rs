@@ -1,8 +1,9 @@
 //! Typing the brain's output as keyboard reports: backspaces, text as US QWERTY keycodes, key combinations.
 //!
-//! The host's layout is assumed to be US QWERTY (ARCHITECTURE.md 5.3). A character that has no key there goes as
-//! the [`Unicode`] policy says: to keymux (a Unicode request, when the tag-team agreed it), as GTK/IBus's
-//! `Ctrl+Shift+U` hex entry, as an ASCII spelling (`“` as `"`, `é` as `e`, `—` as `--`), or not at all.
+//! The host's layout is assumed to be US QWERTY (ARCHITECTURE.md 5.3), as keymux assumes. A character that has no
+//! key there goes as the [`Unicode`] policy says: to keymux (a Unicode request, when the tag-team agreed it), with
+//! the host's own hex entry (Linux GTK/IBus `Ctrl+Shift+U`, Windows Alt codes, macOS "Unicode Hex Input"), as an
+//! ASCII spelling (`“` as `"`, `é` as `e`, `—` as `--`), or not at all.
 //!
 //! Everything is queued as steps; [`Typer::poll`] gives one keyboard report per call (the scan task calls it once a
 //! scan, so a tap is two reports, 250 us at 8 kHz) but only once the last report it gave has been taken by the USB
@@ -24,6 +25,11 @@ pub enum Unicode {
     Keymux,
     /// `Ctrl+Shift+U`, the hex digits, `Space`: GTK and IBus applications only.
     CtrlShiftU,
+    /// Windows: `Alt` held with the keypad, `0nnn` for a Windows-1252 character (works everywhere), else
+    /// `+hex` (needs the registry value `EnableHexNumpad`).
+    WinAlt,
+    /// macOS with the "Unicode Hex Input" source: `Option` held, four hex digits per UTF-16 unit.
+    MacHex,
     /// An ASCII spelling when there is one, else nothing.
     Ascii,
     /// Nothing.
@@ -133,6 +139,70 @@ pub const fn ascii_spelling(c: char) -> Option<&'static str> {
     })
 }
 
+/// The characters Windows-1252 has at 0x80-0x9F (0: unused).
+const CP1252_HIGH: [char; 32] = [
+    '€', '\0', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\0', 'Ž', '\0', '\0', '‘',
+    '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\0', 'ž', 'Ÿ',
+];
+
+/// `c`'s Windows-1252 code above ASCII, if it has one.
+fn cp1252(c: char) -> Option<u8> {
+    match c {
+        '\u{a0}'..='\u{ff}' => Some(c as u8),
+        '\0' => None,
+        _ => CP1252_HIGH
+            .iter()
+            .position(|&h| h == c)
+            .map(|i| 0x80 + i as u8),
+    }
+}
+
+/// Keypad usages (USB HID Usage Tables, keyboard page).
+const KP_PLUS: u8 = 0x57;
+const KP_1: u8 = 0x59;
+const KP_0: u8 = 0x62;
+
+const fn keypad(digit: u8) -> u8 {
+    if digit == 0 { KP_0 } else { KP_1 + digit - 1 }
+}
+
+/// A media, brightness or launcher key by the names Plover takes (`AudioPlay`, `XF86AudioPlay`, `playpause`), as
+/// keymux's `media_key`.
+pub fn media_key(name: &str) -> Option<u16> {
+    use steno_common::hid::consumer as c;
+    const TABLE: &[(&str, &str, u16)] = &[
+        ("audioraisevolume", "volumeup", c::VOLUME_UP),
+        ("audiolowervolume", "volumedown", c::VOLUME_DOWN),
+        ("audiomute", "mute", c::MUTE),
+        ("audioplay", "playpause", c::PLAY_PAUSE),
+        ("audiopause", "pausecd", c::PLAY_PAUSE),
+        ("audioprev", "previoussong", c::PREV_TRACK),
+        ("audionext", "nextsong", c::NEXT_TRACK),
+        ("audiostop", "stopcd", c::STOP),
+        ("audiorecord", "record", c::RECORD),
+        ("audiorewind", "rewind", c::REWIND),
+        ("audioforward", "fastforward", c::FAST_FORWARD),
+        ("play", "play", c::PLAY_PAUSE),
+        ("eject", "ejectcd", c::EJECT),
+        ("monbrightnessup", "brightnessup", c::BRIGHTNESS_UP),
+        ("monbrightnessdown", "brightnessdown", c::BRIGHTNESS_DOWN),
+        ("mail", "email", c::AL_EMAIL),
+        ("back", "back", c::AC_BACK),
+        ("forward", "forward", c::AC_FORWARD),
+        ("homepage", "homepage", c::AC_HOME),
+        ("refresh", "reload", c::AC_REFRESH),
+        ("search", "search", c::AC_SEARCH),
+    ];
+    let name = match name.get(..4) {
+        Some(head) if head.eq_ignore_ascii_case("xf86") => &name[4..],
+        _ => name,
+    };
+    TABLE
+        .iter()
+        .find(|(a, b, _)| name.eq_ignore_ascii_case(a) || name.eq_ignore_ascii_case(b))
+        .map(|t| t.2)
+}
+
 /// One queued step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -141,6 +211,8 @@ pub enum Step {
         mods: u8,
         usage: u8,
     },
+    /// A consumer-control key: down in this report, up in the next.
+    Media(u16),
     /// Hold a usage down (a key combination's `name(`) until its [`Step::Up`].
     Down(u8),
     Up(u8),
@@ -186,6 +258,10 @@ pub struct Typer {
     w_head: usize,
     w_len: usize,
     pub unicode: Unicode,
+    /// The host's Num Lock is off: Windows Alt codes switch it on around the keypad digits
+    pub numlock_off: bool,
+    /// The consumer-control usage down in the report last given (0: none)
+    media: u16,
 }
 
 impl Default for Typer {
@@ -210,7 +286,14 @@ impl Typer {
             w_head: 0,
             w_len: 0,
             unicode,
+            numlock_off: false,
+            media: 0,
         }
+    }
+
+    /// The consumer-control usage that goes with the last report (0: none).
+    pub const fn media(&self) -> u16 {
+        self.media
     }
 
     /// Nothing queued and nothing held.
@@ -322,6 +405,21 @@ impl Typer {
                     // The application turns the hex digits into the one character
                     width = 1;
                 }
+                Unicode::WinAlt => {
+                    self.windows(c)?;
+                    width = 1;
+                }
+                Unicode::MacHex => {
+                    self.push(Step::Down(k::LALT))?;
+                    let mut units = [0u16; 2];
+                    for &unit in c.encode_utf16(&mut units).iter() {
+                        for shift in [12, 8, 4, 0] {
+                            self.ascii(b"0123456789abcdef"[usize::from(unit >> shift & 15)])?;
+                        }
+                    }
+                    self.push(Step::Up(k::LALT))?;
+                    width = 1;
+                }
                 Unicode::Ascii => {
                     if let Some(spelled) = ascii_spelling(c) {
                         for b in spelled.bytes() {
@@ -338,9 +436,51 @@ impl Typer {
         Ok(())
     }
 
+    fn windows(&mut self, c: char) -> Result<(), Full> {
+        if self.numlock_off {
+            self.tap(k::NUM_LOCK)?;
+        }
+        self.push(Step::Down(k::LALT))?;
+        if let Some(code) = cp1252(c) {
+            for digit in [0, code / 100, code / 10 % 10, code % 10] {
+                self.tap(keypad(digit))?;
+            }
+        } else {
+            self.tap(KP_PLUS)?;
+            let n = c as u32;
+            let digits = (32 - n.leading_zeros()).div_ceil(4).max(1);
+            for i in (0..digits).rev() {
+                match (n >> (4 * i) & 15) as u8 {
+                    d @ 0..=9 => self.tap(keypad(d))?,
+                    d => self.tap(k::A + d - 10)?,
+                }
+            }
+        }
+        self.push(Step::Up(k::LALT))?;
+        if self.numlock_off {
+            self.tap(k::NUM_LOCK)?;
+        }
+        Ok(())
+    }
+
+    const fn tap(&mut self, usage: u8) -> Result<(), Full> {
+        self.push(Step::Tap { mods: 0, usage })
+    }
+
     /// Queue a key combination in Plover's language (`Control_L(BackSpace)`, `Return`, `super(l)`). False (and
     /// nothing queued) when a key name is not known.
     pub fn combo(&mut self, text: &str) -> Result<bool, Full> {
+        // Media and launcher keys are consumer controls, not keyboard keys
+        if text.split_whitespace().next().is_some()
+            && text
+                .split_whitespace()
+                .all(|name| media_key(name).is_some())
+        {
+            for usage in text.split_whitespace().filter_map(media_key) {
+                self.push(Step::Media(usage))?;
+            }
+            return Ok(true);
+        }
         let mut events = [(0u8, false); combo::MAX_EVENTS];
         let Some(n) = combo::parse(text, &mut events) else {
             return Ok(false);
@@ -392,6 +532,7 @@ impl Typer {
         }
         if self.releasing {
             self.releasing = false;
+            self.media = 0;
             self.last = self.held;
             return Some((self.held, None));
         }
@@ -413,6 +554,10 @@ impl Typer {
                 }
                 r.0[0] |= mods;
                 r.set(usage);
+                self.releasing = true;
+            }
+            Step::Media(usage) => {
+                self.media = usage;
                 self.releasing = true;
             }
             Step::Down(usage) => {
@@ -440,6 +585,7 @@ impl Typer {
         self.unconfirmed = false;
         // What was queued is not on screen: what is, is not known any more
         self.w_len = 0;
+        self.media = 0;
         self.held = NkroReport([0; steno_common::hid::NKRO_REPORT_LEN]);
     }
 }

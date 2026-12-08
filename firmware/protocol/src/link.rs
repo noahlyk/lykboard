@@ -24,8 +24,9 @@ pub const FRAME_LEN: usize = 256;
 /// First byte of every frame.
 pub const MAGIC: u8 = 0xB7;
 /// Version of this frame format and its messages. Both chips refuse frames of another version. 2: [`Message::Host`],
-/// the name-lane flag in [`Message::SolverOffload`].
-pub const LINK_VERSION: u8 = 2;
+/// the name-lane flag in [`Message::SolverOffload`]. 3: the repeat kind in [`Message::Stroke`], [`Message::Keys`],
+/// [`Message::KeyUp`] and [`Message::SendEarly`].
+pub const LINK_VERSION: u8 = 3;
 /// Header bytes before the payload.
 pub const HEADER_LEN: usize = 10;
 /// Largest payload.
@@ -34,6 +35,30 @@ pub const MAX_PAYLOAD: usize = FRAME_LEN - HEADER_LEN - 4;
 pub const MAX_TEXT: usize = MAX_PAYLOAD - 6;
 /// Largest data piece in an image or partition chunk (its offset takes 4 bytes, the target 1).
 pub const MAX_CHUNK: usize = MAX_PAYLOAD - 5;
+
+/// The `repeat` of a [`Message::Stroke`].
+pub mod repeat {
+    /// A stroke struck by hand.
+    pub const NO: u8 = 0;
+    /// The first repeat of a hold (tap, then press again and hold).
+    pub const FIRST: u8 = 1;
+    /// A later one.
+    pub const AGAIN: u8 = 2;
+}
+
+/// What the control characters of a [`Message::Keys`] mean; every other character was typed by hand.
+pub mod keys {
+    /// A Backspace reached the screen.
+    pub const BACKSPACE: char = '\u{8}';
+    /// Escape while steno runs: keymux's `{:normal}` on its steno layer.
+    pub const ESCAPE: char = '\u{1b}';
+    /// The caret may have moved (arrows, a shortcut, a function key): nothing before it is known.
+    pub const FENCE: char = '\u{c}';
+    /// What is on screen may not be what was typed (a mouse button, a key held long enough to repeat).
+    pub const DISTRUST: char = '\u{e}';
+    /// The steno profile was switched on again.
+    pub const ENTERED: char = '\u{f}';
+}
 
 /// Header flags.
 pub mod flags {
@@ -168,12 +193,13 @@ pub enum Message<'a> {
     /// First frame after either side starts. `fw` is the F723's firmware version.
     Hello { caps: u32, fw: &'a [u8] },
     /// A finished stroke: keymux's stroke bits (`S-` bit 0 ... `-Z` bit 21, `#` bit 22, extra keys after),
-    /// `repeat` when it is a hold-to-repeat of the last one, `time_ms` the F723's clock when the last key rose.
-    Stroke {
-        bits: u32,
-        repeat: bool,
-        time_ms: u32,
-    },
+    /// `repeat` says whether it is a hold-to-repeat ([`repeat`]), `time_ms` the F723's clock when it was made.
+    Stroke { bits: u32, repeat: u8, time_ms: u32 },
+    /// What reached the PC outside steno, in order with the strokes around it ([`keys`]).
+    Keys { text: &'a [u8] },
+    /// A steno key came up with others still down: `stroke` is every key of the chord so far, `released` the ones
+    /// that have come up. The brain answers with [`Message::SendEarly`] (the entry's `{:firstup}`).
+    KeyUp { stroke: u32, released: u32 },
     /// Forget what was typed (focus moved, profile switched, a key that moves the caret): the next word starts fresh.
     ResetContext,
     /// What keymux agreed to (`tagteam::caps`, 0 when keymux is not there): the brain offloads solver misses only
@@ -206,6 +232,8 @@ pub enum Message<'a> {
     OffloadAnswer { for_seq: u16, text: &'a [u8] },
 
     // --- Brain to F723 ---
+    /// The answer to [`Message::KeyUp`]: `send` the stroke now, with keys still down.
+    SendEarly { stroke: u32, send: bool },
     /// Answer to [`Message::Hello`]: capabilities, the brain's firmware version, the running slot, the solver blob
     /// id and the dictionary version.
     HelloReply {
@@ -256,6 +284,9 @@ mod kind {
     pub const RESET_CONTEXT: u8 = 0x12;
     pub const OPTIONS: u8 = 0x13;
     pub const HOST: u8 = 0x14;
+    pub const KEYS: u8 = 0x15;
+    pub const KEY_UP: u8 = 0x16;
+    pub const SEND_EARLY: u8 = 0x95;
     pub const PART_BEGIN: u8 = 0x20;
     pub const PART_CHUNK: u8 = 0x21;
     pub const PART_COMMIT: u8 = 0x22;
@@ -386,6 +417,9 @@ impl Message<'_> {
             Self::Ack { .. } => kind::ACK,
             Self::Hello { .. } => kind::HELLO,
             Self::Stroke { .. } => kind::STROKE,
+            Self::Keys { .. } => kind::KEYS,
+            Self::KeyUp { .. } => kind::KEY_UP,
+            Self::SendEarly { .. } => kind::SEND_EARLY,
             Self::ResetContext => kind::RESET_CONTEXT,
             Self::Options { .. } => kind::OPTIONS,
             Self::Host { .. } => kind::HOST,
@@ -428,8 +462,17 @@ impl Message<'_> {
                 time_ms,
             } => {
                 w.u32(bits)?;
-                w.u8(u8::from(repeat))?;
+                w.u8(repeat)?;
                 w.u32(time_ms)?;
+            }
+            Self::Keys { text } => w.put(text)?,
+            Self::KeyUp { stroke, released } => {
+                w.u32(stroke)?;
+                w.u32(released)?;
+            }
+            Self::SendEarly { stroke, send } => {
+                w.u32(stroke)?;
+                w.u8(u8::from(send))?;
             }
             Self::Options {
                 spaces_after,
@@ -577,17 +620,25 @@ pub fn decode(frame: &[u8; FRAME_LEN]) -> Result<(Header, Message<'_>), Error> {
         },
         kind::STROKE => {
             let bits = r.u32()?;
-            let repeat = match r.u8()? {
-                0 => false,
-                1 => true,
-                _ => return Err(Error::Malformed),
-            };
+            let repeat = r.u8()?;
+            if repeat > self::repeat::AGAIN {
+                return Err(Error::Malformed);
+            }
             Message::Stroke {
                 bits,
                 repeat,
                 time_ms: r.u32()?,
             }
         }
+        kind::KEYS => Message::Keys { text: r.rest() },
+        kind::KEY_UP => Message::KeyUp {
+            stroke: r.u32()?,
+            released: r.u32()?,
+        },
+        kind::SEND_EARLY => Message::SendEarly {
+            stroke: r.u32()?,
+            send: r.u8()? != 0,
+        },
         kind::OPTIONS => {
             let f = r.u8()?;
             if f & !0b111 != 0 {

@@ -32,4 +32,5 @@ pub mod mode;
 pub mod scankeys;
 pub mod tagteam;
 pub mod typing;
+pub mod typist;
 pub mod watch;

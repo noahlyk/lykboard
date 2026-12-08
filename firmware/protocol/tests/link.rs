@@ -76,12 +76,12 @@ fn every_message_round_trips() {
         },
         Message::Stroke {
             bits: 0x7F_FFFF,
-            repeat: true,
+            repeat: 2,
             time_ms: 42,
         },
         Message::Stroke {
             bits: 1,
-            repeat: false,
+            repeat: 0,
             time_ms: u32::MAX,
         },
         Message::ResetContext,
@@ -199,7 +199,7 @@ fn an_idle_bus_and_a_corrupted_frame_read_as_nothing() {
     let mut frame = [0u8; FRAME_LEN];
     Message::Stroke {
         bits: 0x1234,
-        repeat: false,
+        repeat: 0,
         time_ms: 9,
     }
     .encode(
@@ -308,7 +308,7 @@ fn random_messages_round_trip() {
             },
             2 => Message::Stroke {
                 bits: rng.next() as u32,
-                repeat: rng.below(2) == 1,
+                repeat: rng.below(3) as u8,
                 time_ms: rng.next() as u32,
             },
             3 => Message::Command {

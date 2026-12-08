@@ -145,13 +145,15 @@ impl Session {
                 Some(Part::Dict) => brain.stroke_unavailable(&mut self.link, seq, bits),
                 part => {
                     brain.set_solver_paused(part == Some(Part::Lexicon));
-                    if repeat {
-                        brain.repeat_stroke(&mut self.link, seq, bits, now);
-                    } else {
-                        brain.stroke(&mut self.link, seq, bits, now);
-                    }
+                    brain.stroke(&mut self.link, seq, bits, repeat, now);
                 }
             },
+            In::Keys { text } => brain.keys(core::str::from_utf8(text).unwrap_or("")),
+            In::KeyUp { stroke, released } => {
+                let send =
+                    self.updater.part() != Some(Part::Dict) && brain.sends_early(released, stroke);
+                self.link.send(Out::SendEarly { stroke, send });
+            }
             In::ResetContext => brain.reset(),
             // What keymux agreed to: solver misses are offloaded while it reads them too
             In::Host { caps } => brain.set_host(&mut self.link, caps, now),

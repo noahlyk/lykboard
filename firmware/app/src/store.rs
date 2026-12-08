@@ -101,6 +101,19 @@ impl Store {
         }
     }
 
+    /// The stored board setting (the Unicode input mode; 0 when never set).
+    pub fn setting(&self) -> u8 {
+        self.newest().map_or(0, |img| img.setting)
+    }
+
+    /// Writes the stored pages again with this board setting.
+    pub fn save_setting(&mut self, setting: u8) -> Result<Saved, SaveError> {
+        let mut p = Pages::empty();
+        self.read(&mut p);
+        let mut buf = [0u8; IMAGE_BYTES];
+        store::save_with(self, &p.cal, &p.profiles, &p.keymaps, setting, &mut buf)
+    }
+
     /// Writes a new image with these pages (the old one stays until it is verified).
     pub fn save(&mut self, p: &Pages) -> Result<Saved, SaveError> {
         let mut buf = [0u8; IMAGE_BYTES];

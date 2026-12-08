@@ -18,6 +18,7 @@
 //! Without the feature nothing drives the brain's pins; the tag-team handler still answers (no brain fitted).
 
 use core::cell::RefCell;
+use core::sync::atomic::{AtomicU8, Ordering};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
 use embassy_sync::signal::Signal;
@@ -28,16 +29,22 @@ pub use steno_hands::scankeys::Scan;
 use steno_hands::scankeys::ScanKeys;
 use steno_hands::tagteam::TagTeam;
 use steno_hands::typing::{Typer, Unicode};
+use steno_hands::typist::Typist;
 use steno_protocol::tagteam::REPORT_LEN;
 
-/// The profile slot steno runs in (`profile::SLOT_NAMES`).
+/// The profile slot steno runs in (`profile::SLOT_NAMES`), the one a stroke leaves it for, and the one whose keys
+/// are not text.
 pub const STENO_SLOT: usize = 2;
+pub const TYPING_SLOT: u8 = 1;
+pub const GAMING_SLOT: usize = 0;
 
 pub struct Steno {
     pub keys: ScanKeys,
     pub link: HandsLink,
     pub typer: Typer,
     pub tagteam: TagTeam,
+    /// Follows plain typing for the brain
+    pub typist: Typist,
 }
 
 pub static STENO: Mutex<ThreadModeRawMutex, RefCell<Steno>> = Mutex::new(RefCell::new(Steno {
@@ -45,6 +52,7 @@ pub static STENO: Mutex<ThreadModeRawMutex, RefCell<Steno>> = Mutex::new(RefCell
     link: HandsLink::new(env!("STENO_FW_VERSION").as_bytes(), 0),
     typer: Typer::new(Unicode::Ascii),
     tagteam: TagTeam::new(cfg!(feature = "brain")),
+    typist: Typist::new(),
 }));
 
 /// A tag-team report waits in the outbox: the vendor task sends it.
@@ -56,6 +64,7 @@ pub fn filter(slot: usize, calibrating: bool, down: [bool; NUM_KEYS], ms: u32) -
     STENO.lock(|s| {
         let s = &mut *s.borrow_mut();
         s.typer.unicode = s.tagteam.unicode_policy(ms);
+        s.typer.numlock_off = leds().is_some_and(|l| l & LED_NUM == 0);
         s.keys
             .scan(&mut s.link, slot == STENO_SLOT, calibrating, down, ms)
     })
@@ -67,17 +76,66 @@ pub fn release_all() {
         let s = &mut *s.borrow_mut();
         s.keys.clear();
         s.typer = Typer::new(Unicode::Ascii);
+        s.typist = Typist::new();
+    });
+}
+
+/// The host's keyboard LEDs as last set (bit 0 Num Lock, bit 1 Caps Lock), 0xFF before it set any.
+pub static LEDS: AtomicU8 = AtomicU8::new(0xFF);
+const LED_NUM: u8 = 1;
+const LED_CAPS: u8 = 2;
+
+fn leds() -> Option<u8> {
+    Some(LEDS.load(Ordering::Relaxed)).filter(|&l| l != 0xFF)
+}
+
+/// What this scan sends the PC from the keys themselves (before the typer's text), for the brain's record of what
+/// was typed by hand. `gaming`: the gaming profile, whose keys are not text (keymux's game mode).
+pub fn observe(report: &NkroReport, buttons: u8, gaming: bool, ms: u32) {
+    STENO.lock(|s| {
+        let Steno { link, typist, .. } = &mut *s.borrow_mut();
+        let caps = leds().map(|l| l & LED_CAPS != 0);
+        let report = if gaming {
+            NkroReport::default()
+        } else {
+            *report
+        };
+        typist.observe(&report, if gaming { 0 } else { buttons }, caps, ms, |c| {
+            link.key(c);
+        });
+    });
+}
+
+/// Whether a stroke asked to leave steno (`{:engine:suspend}` / `{:engine:toggle}`), once.
+pub fn take_leave() -> bool {
+    STENO.lock(|s| s.borrow_mut().tagteam.take_leave())
+}
+
+/// The Unicode input mode to save, once after a stroke or a request changed it.
+pub fn take_save() -> Option<u8> {
+    STENO.lock(|s| s.borrow_mut().tagteam.take_save())
+}
+
+/// The Unicode input mode stored at boot.
+pub fn restore_unicode_mode(mode: u8) {
+    STENO.lock(|s| {
+        let s = &mut *s.borrow_mut();
+        s.tagteam.set_unicode_mode(mode);
+        let _ = s.tagteam.take_save();
     });
 }
 
 /// While the typer has something going, the keyboard report is its report. `delivered`: the report it gave last has
 /// been taken by the USB task (the reports are a latest-value signal: a press and release written over before the
 /// host polls are never seen), so the typer moves on only then.
-pub fn typing(report: &mut NkroReport, ms: u32, delivered: bool) {
+pub fn typing(report: &mut NkroReport, consumer: &mut u16, ms: u32, delivered: bool) {
     STENO.lock(|s| {
         let s = &mut *s.borrow_mut();
         if let Some((r, unicode)) = s.typer.poll(delivered) {
             *report = r;
+            if s.typer.media() != 0 {
+                *consumer = s.typer.media();
+            }
             if let Some(c) = unicode {
                 s.tagteam.unicode_char(c, ms);
                 OUT.signal(());
@@ -262,6 +320,7 @@ mod task {
                     typer,
                     tagteam,
                     keys,
+                    ..
                 } = &mut *s.borrow_mut();
                 let ev = hands.on_frame(now, rx);
                 match ev {
@@ -278,11 +337,15 @@ mod task {
                     } => {
                         let _ = typer.combo(text);
                     }
+                    Event::SendEarly { stroke, send } => {
+                        keys.send_early(hands, stroke, send, now);
+                    }
                     _ => {}
                 }
                 // Engine commands, offload questions, update acks, the brain's state
                 tagteam.on_event(hands, &ev, now);
-                if tagteam.reports_waiting() > 0 {
+                // The vendor task sends reports and saves a changed setting
+                if tagteam.reports_waiting() > 0 || matches!(ev, Event::Command { .. }) {
                     OUT.signal(());
                 }
                 while !hands.alive(now)

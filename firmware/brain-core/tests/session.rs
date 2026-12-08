@@ -8,7 +8,7 @@ use steno_brain_core::steno::{Brain, Solver};
 use steno_brain_core::update::Flash;
 use steno_engine::dict::{Builder, PackedDict};
 use steno_engine::layout::Layout;
-use steno_protocol::link::{BrainState, FRAME_LEN, Header, Message, Part, ack, decode};
+use steno_protocol::link::{BrainState, FRAME_LEN, Header, Message, Part, ack, decode, repeat};
 
 struct Mem {
     parts: [Vec<u8>; 3],
@@ -152,7 +152,7 @@ impl Rig {
         let before = self.got.len();
         self.send(&Message::Stroke {
             bits,
-            repeat: false,
+            repeat: 0,
             time_ms: 0,
         });
         self.pump(3);
@@ -188,12 +188,12 @@ impl Rig {
 fn a_repeated_stroke_types_again_but_runs_no_command() {
     let mut r = Rig::new();
     r.brain = Brain::new(dict(), Solver::new(None));
-    let repeat = |r: &mut Rig, s: &str| {
+    let held = |r: &mut Rig, s: &str, kind: u8| {
         let bits = Layout::lyk().parse_stroke(s).unwrap();
         let before = r.got.len();
         r.send(&Message::Stroke {
             bits,
-            repeat: true,
+            repeat: kind,
             time_ms: 0,
         });
         r.pump(3);
@@ -203,11 +203,14 @@ fn a_repeated_stroke_types_again_but_runs_no_command() {
             .count()
     };
     r.stroke("KAT");
-    assert_eq!(repeat(&mut r, "KAT"), 1);
+    assert_eq!(held(&mut r, "KAT", repeat::FIRST), 1);
+    assert_eq!(held(&mut r, "KAT", repeat::AGAIN), 1);
     let before = r.got.len();
     r.stroke("SKHR*EUPB");
     assert!(r.got[before..].contains(&Got::Command));
-    assert_eq!(repeat(&mut r, "SKHR*EUPB"), 0);
+    // The press that is held sends it once (its release sends nothing), the repeats after it do not
+    assert_eq!(held(&mut r, "SKHR*EUPB", repeat::FIRST), 1);
+    assert_eq!(held(&mut r, "SKHR*EUPB", repeat::AGAIN), 0);
 }
 
 #[test]
