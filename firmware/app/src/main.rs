@@ -287,7 +287,8 @@ async fn main(spawner: Spawner) {
 
     // USB: keyboard (boot subclass, NKRO report protocol), consumer control, vendor HID, DFU runtime.
     static EP_OUT_BUF: StaticCell<[u8; 256]> = StaticCell::new();
-    let driver = Driver::new(p.USB_OTG_HS, Irqs, EP_OUT_BUF.init([0; 256]));
+    let mut driver = Driver::new(p.USB_OTG_HS, Irqs, EP_OUT_BUF.init([0; 256]));
+    driver.observe_setup(steno::usb_setup);
 
     let mut config = embassy_usb::Config::new(usb_ids::VID, usb_ids::PID_APP);
     config.manufacturer = Some(usb_ids::MANUFACTURER);
@@ -525,6 +526,9 @@ impl Handler for UsbEvents {
     /// 8-byte boot reports where it expects the 29-byte NKRO report.
     fn reset(&mut self) {
         BOOT_PROTOCOL.store(false, Ordering::Relaxed);
+        // embassy-usb leaves the suspend on a reset without calling `suspended(false)`; the typer waits on this flag
+        SUSPENDED.store(false, Ordering::Relaxed);
+        steno::bus_reset();
     }
 
     fn suspended(&mut self, suspended: bool) {
@@ -736,7 +740,7 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             let steno::Scan {
                 keys: down,
                 any_down,
-            } = steno::filter(if boot { 1 } else { slot }, calibrating, scanned, ms);
+            } = steno::filter(if boot { 1 } else { slot }, boot, calibrating, scanned, ms);
             let Shared { kb, profiles, .. } = s;
             // A switch (only ever with all keys up), a keymap edit or a profile key's layer.
             profiles.sync_keyboard(kb);
@@ -846,7 +850,9 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             held = r;
         }
         let mut m = MouseReport::ZERO;
+        let mut wake = false;
         let r = if calibrating {
+            steno::interrupt();
             pad = GamepadReport::ZERO;
             mouse.reset();
             Reports::default()
@@ -859,7 +865,9 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             r.keyboard.merge(&taps);
             steno::observe(&r.keyboard, m.buttons, gaming, ms);
             let mut consumer = r.consumer.usage();
-            steno::typing(&mut r.keyboard, &mut consumer, ms, !REPORTS.signaled());
+            let suspended = SUSPENDED.load(Ordering::Relaxed);
+            let delivered = !REPORTS.signaled();
+            wake = steno::typing(&mut r.keyboard, &mut consumer, ms, delivered, suspended);
             r.consumer = ConsumerReport::new(consumer);
             r
         };
@@ -884,7 +892,7 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             }
             REPORTS.signal(r);
         }
-        if r != last && SUSPENDED.load(Ordering::Relaxed) {
+        if (wake || r != last) && SUSPENDED.load(Ordering::Relaxed) {
             WAKE.signal(());
         }
         last = r;

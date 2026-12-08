@@ -35,7 +35,8 @@ pub mod cmd {
     pub const ROM_LOADER: u8 = 0x85;
     pub const STENO_COMMAND: u8 = 0x86;
     /// Get or set how the board types characters US QWERTY lacks without keymux ([`super::unicode_mode`]):
-    /// request `[0x87, mode]` (0xFF: only ask), answer `[0x87, status, mode]`.
+    /// request `[0x87, mode]` (0xFF: only ask), answer
+    /// `[0x87, status, mode, detected OS ([`super::host_os`])]`.
     pub const UNICODE_MODE: u8 = 0x87;
     /// The range this module owns.
     pub const FIRST: u8 = 0x80;
@@ -43,25 +44,42 @@ pub mod cmd {
 }
 
 /// The PC's Unicode input method, chosen by a stroke (`{:board:unicode:NAME}`) or [`cmd::UNICODE_MODE`], saved on
-/// the board.
+/// the board. What each one does: `steno_hands::unicode`.
 pub mod unicode_mode {
-    /// ASCII spellings: works everywhere.
-    pub const ASCII: u8 = 0;
+    /// By the detected OS (the default: an unset flash byte).
+    pub const AUTO: u8 = 0;
     /// GTK / IBus `Ctrl+Shift+U`.
     pub const LINUX: u8 = 1;
     /// Windows Alt codes.
     pub const WINDOWS: u8 = 2;
     /// macOS "Unicode Hex Input".
     pub const MAC: u8 = 3;
-    pub const COUNT: u8 = 4;
-    pub const NAMES: [&str; COUNT as usize] = ["ascii", "linux", "windows", "mac"];
+    /// ASCII spellings: works everywhere.
+    pub const ASCII: u8 = 4;
+    pub const COUNT: u8 = 5;
+    pub const NAMES: [&str; COUNT as usize] = ["auto", "linux", "windows", "mac", "ascii"];
 
+    /// A name from [`NAMES`], or `macos`.
     pub fn parse(name: &str) -> Option<u8> {
+        let name = name.trim();
+        if name.eq_ignore_ascii_case("macos") {
+            return Some(MAC);
+        }
         NAMES
             .iter()
-            .position(|n| n.eq_ignore_ascii_case(name.trim()))
+            .position(|n| n.eq_ignore_ascii_case(name))
             .map(|i| i as u8)
     }
+}
+
+/// The OS the board detected (byte 3 of the [`cmd::UNICODE_MODE`] answer).
+pub mod host_os {
+    pub const UNKNOWN: u8 = 0;
+    pub const LINUX: u8 = 1;
+    pub const WINDOWS: u8 = 2;
+    pub const MAC: u8 = 3;
+    pub const IOS: u8 = 4;
+    pub const NAMES: [&str; 5] = ["unknown", "linux", "windows", "mac", "ios"];
 }
 
 /// Status bytes of the board's answers (the vendor protocol's `Status`; `common::protocol` has the same numbers).

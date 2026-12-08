@@ -119,7 +119,7 @@ pub mod outline_control {
     }
 }
 
-/// The board's own commands (not keymux's): `{:board:unicode:linux|windows|mac|ascii}` picks how the keyboard types
+/// The board's own commands (not keymux's): `{:board:unicode:auto|linux|windows|mac|ascii}` picks how the keyboard types
 /// characters US QWERTY lacks on a PC without keymux. The command goes to the F723 as `board:unicode:NAME`.
 pub mod board_control {
     use super::{Action, Context, format};

@@ -8,7 +8,8 @@ use steno_hands::capture::{Capture, StenoMap, bit};
 use steno_hands::combo;
 use steno_hands::link::{Event, HandsLink, LOST_MS, RESEND_MS, TRIES};
 use steno_hands::mode::{Mode, ModeSwitch};
-use steno_hands::typing::{Typer, Unicode, ascii_key};
+use steno_hands::typing::{Typer, ascii_key};
+use steno_hands::unicode::{Env, Mode as UnicodeMode};
 use steno_protocol::link::{FRAME_LEN, Header, Message, decode};
 
 const fn key(id: &str) -> usize {
@@ -111,7 +112,7 @@ fn drain(t: &mut Typer) -> (Vec<NkroReport>, Vec<char>) {
 
 #[test]
 fn text_types_as_us_qwerty_keys_with_a_release_between_repeats() {
-    let mut t = Typer::new(Unicode::Ascii);
+    let mut t = Typer::new();
     t.text("Hello, World! (aa) 42_{x}").unwrap();
     let (reports, _) = drain(&mut t);
     assert_eq!(typed(&reports), "Hello, World! (aa) 42_{x}");
@@ -130,7 +131,7 @@ fn text_types_as_us_qwerty_keys_with_a_release_between_repeats() {
 
 #[test]
 fn backspaces_come_first_and_erase() {
-    let mut t = Typer::new(Unicode::Ascii);
+    let mut t = Typer::new();
     t.text("cat").unwrap();
     t.backspaces(2).unwrap();
     t.text("ar").unwrap();
@@ -139,91 +140,9 @@ fn backspaces_come_first_and_erase() {
 }
 
 #[test]
-fn characters_without_a_key_go_by_the_unicode_policy() {
-    let mut t = Typer::new(Unicode::Ascii);
-    t.text("\u{201c}caf\u{e9}\u{201d}\u{2014}ok\u{2026}")
-        .unwrap();
-    assert_eq!(typed(&drain(&mut t).0), "\"cafe\"--ok...");
-
-    let mut t = Typer::new(Unicode::Drop);
-    t.text("na\u{ef}ve").unwrap();
-    assert_eq!(typed(&drain(&mut t).0), "nave");
-
-    // keymux types it: the typer stops at it and says which
-    let mut t = Typer::new(Unicode::Keymux);
-    t.text("a\u{1F600}b").unwrap();
-    let (reports, uni) = drain(&mut t);
-    assert_eq!(uni, ['\u{1F600}']);
-    assert_eq!(typed(&reports), "ab");
-
-    // Ctrl+Shift+U, the hex digits, Space
-    let mut t = Typer::new(Unicode::CtrlShiftU);
-    t.text("\u{e9}").unwrap();
-    let (reports, _) = drain(&mut t);
-    let first = reports[0];
-    assert!(first.contains(k::LCTRL) && first.contains(k::LSHIFT) && first.contains(k::U));
-    assert_eq!(typed(&reports[2..]), "e9 ");
-}
-
-/// The usages of each report, with the held Alt shown.
-fn presses(reports: &[NkroReport]) -> Vec<(bool, u8)> {
-    let mut out = Vec::new();
-    let mut last = NkroReport::default();
-    for r in reports {
-        for u in r
-            .usages()
-            .filter(|&u| !k::is_modifier(u) && !last.contains(u))
-        {
-            out.push((r.contains(k::LALT), u));
-        }
-        last = *r;
-    }
-    out
-}
-
-#[test]
-fn windows_and_mac_type_unicode_with_their_hex_entry() {
-    // Keypad usages: 1-9 are 0x59-0x61, 0 is 0x62, + is 0x57
-    let kp = |d: u8| (true, if d == 0 { 0x62 } else { 0x58 + d });
-    // é is Windows-1252 0233: no registry setting needed
-    let mut t = Typer::new(Unicode::WinAlt);
-    t.text("\u{e9}\u{201c}").unwrap();
-    assert_eq!(
-        presses(&drain(&mut t).0),
-        [kp(0), kp(2), kp(3), kp(3), kp(0), kp(1), kp(4), kp(7)]
-    );
-    // Outside it: Alt, keypad +, hex
-    let mut t = Typer::new(Unicode::WinAlt);
-    t.text("\u{12a}").unwrap();
-    assert_eq!(
-        presses(&drain(&mut t).0),
-        [(true, 0x57), kp(1), kp(2), (true, k::A)]
-    );
-    // Num Lock off: on around the digits
-    let mut t = Typer::new(Unicode::WinAlt);
-    t.numlock_off = true;
-    t.text("\u{e9}").unwrap();
-    let got = presses(&drain(&mut t).0);
-    assert_eq!(got.first(), Some(&(false, k::NUM_LOCK)));
-    assert_eq!(got.last(), Some(&(false, k::NUM_LOCK)));
-    // macOS: Option held, four hex digits per UTF-16 unit
-    let mut t = Typer::new(Unicode::MacHex);
-    t.text("\u{1F600}").unwrap();
-    let digit = |c: u8| (true, ascii_key(c).unwrap() & 0x7F);
-    let want: Vec<_> = b"d83dde00".iter().map(|&c| digit(c)).collect();
-    assert_eq!(presses(&drain(&mut t).0), want);
-    // One backspace takes the one character back
-    let mut t = Typer::new(Unicode::MacHex);
-    t.text("\u{1F600}").unwrap();
-    drain(&mut t);
-    t.backspaces(1).unwrap();
-    assert_eq!(presses(&drain(&mut t).0), [(false, k::BACKSPACE)]);
-}
-
-#[test]
 fn media_key_combinations_are_consumer_controls() {
     use steno_common::hid::consumer;
-    let mut t = Typer::new(Unicode::Ascii);
+    let mut t = Typer::new();
     assert!(t.combo("XF86AudioPlay shift(AudioRaiseVolume)").unwrap());
     let mut seen = Vec::new();
     while let Some((r, _)) = t.next_report() {
@@ -269,7 +188,7 @@ fn through_a_slow_host(t: &mut Typer, every: usize) -> Vec<NkroReport> {
 fn a_host_that_polls_slower_than_the_scan_still_gets_every_character() {
     let text = "the quick brown fox jumps over the lazy dog, aaa bbb 0011!";
     for every in [1, 2, 8, 9, 16, 40] {
-        let mut t = Typer::new(Unicode::Ascii);
+        let mut t = Typer::new();
         t.text(text).unwrap();
         t.backspaces(3).unwrap();
         t.text("xyz").unwrap();
@@ -284,7 +203,7 @@ fn a_host_that_polls_slower_than_the_scan_still_gets_every_character() {
 
 #[test]
 fn a_host_that_never_polls_does_not_stall_the_typer_for_good() {
-    let mut t = Typer::new(Unicode::Ascii);
+    let mut t = Typer::new();
     t.text("ab").unwrap();
     // Nothing is ever taken: after a while the typer goes on (the text is lost, but the queue empties)
     for _ in 0..100_000 {
@@ -296,24 +215,24 @@ fn a_host_that_never_polls_does_not_stall_the_typer_for_good() {
 #[test]
 fn backspaces_count_what_the_typer_put_on_screen() {
     // Characters spelled out take several backspaces, dropped ones none (the brain counts characters)
-    let mut t = Typer::new(Unicode::Ascii);
+    let mut t = Typer::new();
     t.text("a\u{2026}b\u{2014}c\u{a9}d").unwrap();
     t.backspaces(3).unwrap(); // d, (c), c
     t.text("!").unwrap();
     assert_eq!(typed(&drain(&mut t).0), "a...b--!");
 
-    let mut t = Typer::new(Unicode::Ascii);
+    let mut t = Typer::new();
     t.text("x\u{20ac}y").unwrap(); // no spelling for the euro sign: nothing typed
     t.backspaces(2).unwrap(); // y and the euro sign
     assert_eq!(typed(&drain(&mut t).0), "x");
 
-    let mut t = Typer::new(Unicode::Drop);
-    t.text("na\u{ef}ve").unwrap();
-    t.backspaces(3).unwrap(); // v, e, the dropped one
-    assert_eq!(typed(&drain(&mut t).0), "na");
-
     // One character on screen each: keymux's and Ctrl+Shift+U's
-    let mut t = Typer::new(Unicode::Keymux);
+    let mut t = Typer::new();
+    t.env = Env {
+        keymux: true,
+        mode: UnicodeMode::Ascii,
+        ..Env::default()
+    };
     t.text("a\u{e9}b").unwrap();
     t.backspaces(2).unwrap();
     let n = drain(&mut t)
@@ -324,17 +243,17 @@ fn backspaces_count_what_the_typer_put_on_screen() {
     assert_eq!(n, 2, "one backspace each");
 
     // Beyond what it remembers, one backspace each; a cleared typer forgets
-    let mut t = Typer::new(Unicode::Ascii);
+    let mut t = Typer::new();
     t.backspaces(2).unwrap();
     assert_eq!(t.queued(), 2);
 }
 
 #[test]
 fn a_full_queue_says_so() {
-    let mut t = Typer::new(Unicode::Ascii);
+    let mut t = Typer::new();
     let long = "x".repeat(steno_hands::typing::QUEUE + 1);
     assert!(t.text(&long).is_err());
-    t.clear();
+    t.reset();
     assert!(t.idle());
 }
 
@@ -391,7 +310,7 @@ fn key_combinations_hold_and_release_in_order() {
     assert_eq!(combo::parse("Hyper_L(x)", &mut ev), None);
     assert_eq!(combo::parse("", &mut ev), Some(0));
 
-    let mut t = Typer::new(Unicode::Ascii);
+    let mut t = Typer::new();
     assert!(t.combo("Control_L(BackSpace)").unwrap());
     assert!(!t.combo("nonsense_key").unwrap());
     let (reports, _) = drain(&mut t);

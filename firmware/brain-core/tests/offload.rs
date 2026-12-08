@@ -9,7 +9,7 @@ use steno_engine::dict::{Builder, PackedDict};
 use steno_engine::layout::Layout;
 use steno_hands::link::{Event, HandsLink};
 use steno_hands::tagteam::TagTeam;
-use steno_hands::typing::{Typer, Unicode};
+use steno_hands::typing::Typer;
 use steno_protocol::link::{CommandKind, FRAME_LEN};
 use steno_protocol::tagteam::{self, Hello, Offload, StenoCommand, UnicodeRequest, caps, cmd};
 
@@ -53,7 +53,7 @@ fn run(strokes: &[&str], keymux: Keymux, corrupt_every: u64) -> Run {
     let mut blink = BrainLink::new();
     let mut hands = HandsLink::new(b"test", 0);
     let mut tt = TagTeam::new(true);
-    let mut typer = Typer::new(Unicode::Ascii);
+    let mut typer = Typer::new();
     let mut out = Run {
         typed: String::new(),
         questions: Vec::new(),
@@ -144,7 +144,7 @@ fn run(strokes: &[&str], keymux: Keymux, corrupt_every: u64) -> Run {
         }
         tt.on_event(&mut hands, &ev, now);
         tt.poll(&mut hands, now);
-        typer.unicode = tt.unicode_policy(now);
+        typer.env = tt.unicode_env(false, None, now);
         while let Some((r, c)) = typer.next_report() {
             if let Some(c) = c {
                 tt.unicode_char(c, now);

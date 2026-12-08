@@ -14,7 +14,7 @@ use steno_engine::layout::Layout;
 use steno_engine::translate::{NoReader, Translator};
 use steno_hands::capture::{Capture, StenoMap};
 use steno_hands::link::{Event, HandsLink};
-use steno_hands::typing::{Typer, Unicode, ascii_key};
+use steno_hands::typing::{Typer, ascii_key};
 use steno_protocol::link::{CommandKind, FRAME_LEN};
 
 const DICT: &str = r#"{"KAT": "cat", "TKOG": "dog", "KAT/HROG": "catalog", "-G": "{^ing}", "*": "=undo",
@@ -85,7 +85,7 @@ fn run(strokes: &[&str], drop_every: usize) -> (String, u32) {
     let mut blink = BrainLink::new();
     let mut hands = HandsLink::new(b"test", 0);
     let mut capture = Capture::new(map);
-    let mut typer = Typer::new(Unicode::Ascii);
+    let mut typer = Typer::new();
     let mut screen = Screen {
         text: String::new(),
         last: NkroReport::default(),

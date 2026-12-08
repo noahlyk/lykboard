@@ -31,11 +31,12 @@ const BUILT_IN_PLUGINS: [&str; 3] = [
 ///
 /// The number bar, every left-hand key, the star and one right-hand key choose how characters US QWERTY lacks are
 /// typed on this PC.
-pub const BOARD_COMMANDS: [(&str, &str); 4] = [
+pub const BOARD_COMMANDS: [(&str, &str); 5] = [
     ("#STKPWHR*F", "{:board:unicode:linux}"),
     ("#STKPWHR*R", "{:board:unicode:windows}"),
     ("#STKPWHR*P", "{:board:unicode:mac}"),
     ("#STKPWHR*B", "{:board:unicode:ascii}"),
+    ("#STKPWHR*G", "{:board:unicode:auto}"),
 ];
 
 /// What to pack.

@@ -19,8 +19,9 @@ use steno_hands::capture::StenoMap;
 use steno_hands::link::{Event, HandsLink};
 use steno_hands::scankeys::ScanKeys;
 use steno_hands::tagteam::TagTeam;
-use steno_hands::typing::{Typer, Unicode, ascii_key};
+use steno_hands::typing::{Typer, ascii_key};
 use steno_hands::typist::Typist;
+use steno_hands::unicode::Mode;
 use steno_protocol::link::{CommandKind, FRAME_LEN, Part};
 use steno_protocol::tagteam::unicode_mode;
 
@@ -88,7 +89,7 @@ impl Board {
         let mut board = Self {
             keys: ScanKeys::new(),
             link: HandsLink::new(b"t", 0),
-            typer: Typer::new(Unicode::Ascii),
+            typer: Typer::new(),
             typist: Typist::new(),
             tagteam: TagTeam::new(true),
             session: Session::new(),
@@ -138,7 +139,7 @@ impl Board {
         if self.tagteam.take_leave() {
             self.steno = false;
         }
-        self.typer.unicode = self.tagteam.unicode_policy(self.ms);
+        self.typer.env = self.tagteam.unicode_env(false, None, self.ms);
         while let Some((r, _)) = self.typer.next_report() {
             self.feed(&r);
         }
@@ -369,9 +370,9 @@ fn retro_join_takes_the_space_out() {
 fn a_toggle_stroke_leaves_steno_and_the_unicode_stroke_picks_the_mode() {
     let mut b = Board::new();
     b.strike("SKWR-P");
-    assert_eq!(b.tagteam.unicode_mode, unicode_mode::MAC);
-    assert_eq!(b.tagteam.take_save(), Some(unicode_mode::MAC));
-    assert_eq!(b.tagteam.unicode_policy(b.ms), Unicode::MacHex);
+    assert_eq!(b.tagteam.unicode.mode(), Mode::MacOs);
+    assert_eq!(b.tagteam.unicode.take_save(), Some(unicode_mode::MAC));
+    assert_eq!(b.tagteam.unicode_env(false, None, b.ms).mode, Mode::MacOs);
     b.strike("SKWR-R");
     assert!(!b.steno);
     assert_eq!(b.screen, "");

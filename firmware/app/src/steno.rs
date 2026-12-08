@@ -5,8 +5,9 @@
 //!   brain they stay plain keys, so keymux's own steno layer can do steno on the host. The switch happens only with
 //!   every key up (`steno_hands::mode`).
 //! - [`typing`] (every scan, on the report): while the brain's text is being typed, the keyboard report is the
-//!   typer's (US QWERTY keycodes, `steno_hands::typing`); a character US QWERTY lacks goes to keymux as a Unicode
-//!   report when keymux agreed, else it is typed as its ASCII spelling.
+//!   typer's (US QWERTY keycodes, `steno_hands::typing`); what becomes of a character US QWERTY lacks is
+//!   `steno_hands::unicode`'s decision (keymux, the host's hex entry or an ASCII spelling).
+//! - [`usb_setup`] / [`bus_reset`] (the USB task): host OS detection, and the typer starting over with the bus.
 //! - [`vendor_request`] / [`take_report`] (the vendor task): the tag-team range 0x80-0xBF, answered by
 //!   `steno_hands::tagteam` (keymux's hello, brain updates, brain status, ROM loader); reports the board sends
 //!   unasked (Unicode, solver offload questions, engine commands) wait in its outbox, [`OUT`] wakes the vendor task.
@@ -28,8 +29,9 @@ use steno_hands::link::HandsLink;
 pub use steno_hands::scankeys::Scan;
 use steno_hands::scankeys::ScanKeys;
 use steno_hands::tagteam::TagTeam;
-use steno_hands::typing::{Typer, Unicode};
+use steno_hands::typing::Typer;
 use steno_hands::typist::Typist;
+use steno_hands::unicode::{Detector, LED_CAPS};
 use steno_protocol::tagteam::REPORT_LEN;
 
 /// The profile slot steno runs in (`profile::SLOT_NAMES`), the one a stroke leaves it for, and the one whose keys
@@ -45,26 +47,29 @@ pub struct Steno {
     pub tagteam: TagTeam,
     /// Follows plain typing for the brain
     pub typist: Typist,
+    /// Guesses the host's OS from its enumeration
+    pub detector: Detector,
 }
 
 pub static STENO: Mutex<ThreadModeRawMutex, RefCell<Steno>> = Mutex::new(RefCell::new(Steno {
     keys: ScanKeys::new(),
     link: HandsLink::new(env!("STENO_FW_VERSION").as_bytes(), 0),
-    typer: Typer::new(Unicode::Ascii),
+    typer: Typer::new(),
     tagteam: TagTeam::new(cfg!(feature = "brain")),
     typist: Typist::new(),
+    detector: Detector::new(),
 }));
 
 /// A tag-team report waits in the outbox: the vendor task sends it.
 pub static OUT: Signal<ThreadModeRawMutex, ()> = Signal::new();
 
 /// The scan's keys with the steno keys taken out while steno runs, and every key while calibrating
-/// (`steno_hands::scankeys`). `slot` is the active profile, `ms` the clock.
-pub fn filter(slot: usize, calibrating: bool, down: [bool; NUM_KEYS], ms: u32) -> Scan {
+/// (`steno_hands::scankeys`). `slot` is the active profile, `boot` the boot protocol, `ms` the clock.
+pub fn filter(slot: usize, boot: bool, calibrating: bool, down: [bool; NUM_KEYS], ms: u32) -> Scan {
     STENO.lock(|s| {
         let s = &mut *s.borrow_mut();
-        s.typer.unicode = s.tagteam.unicode_policy(ms);
-        s.typer.numlock_off = leds().is_some_and(|l| l & LED_NUM == 0);
+        s.tagteam.os = s.detector.os();
+        s.typer.env = s.tagteam.unicode_env(boot, leds(), ms);
         s.keys
             .scan(&mut s.link, slot == STENO_SLOT, calibrating, down, ms)
     })
@@ -75,15 +80,35 @@ pub fn release_all() {
     STENO.lock(|s| {
         let s = &mut *s.borrow_mut();
         s.keys.clear();
-        s.typer = Typer::new(Unicode::Ascii);
+        s.typer.interrupt();
         s.typist = Typist::new();
+    });
+}
+
+/// The keys' output must not reach the host now (calibration): the typing stops, cleanly.
+pub fn interrupt() {
+    STENO.lock(|s| s.borrow_mut().typer.interrupt());
+}
+
+/// A SETUP packet on the control endpoint (OS detection).
+pub fn usb_setup(packet: [u8; 8]) {
+    let ms = super::now_ms();
+    STENO.lock(|s| s.borrow_mut().detector.setup(packet, ms));
+}
+
+/// A bus reset: the host (maybe another one) starts over and has released every key.
+pub fn bus_reset() {
+    let ms = super::now_ms();
+    LEDS.store(0xFF, Ordering::Relaxed);
+    STENO.lock(|s| {
+        let s = &mut *s.borrow_mut();
+        s.typer.reset();
+        s.detector.bus_reset(ms);
     });
 }
 
 /// The host's keyboard LEDs as last set (bit 0 Num Lock, bit 1 Caps Lock), 0xFF before it set any.
 pub static LEDS: AtomicU8 = AtomicU8::new(0xFF);
-const LED_NUM: u8 = 1;
-const LED_CAPS: u8 = 2;
 
 fn leds() -> Option<u8> {
     Some(LEDS.load(Ordering::Relaxed)).filter(|&l| l != 0xFF)
@@ -113,24 +138,37 @@ pub fn take_leave() -> bool {
 
 /// The Unicode input mode to save, once after a stroke or a request changed it.
 pub fn take_save() -> Option<u8> {
-    STENO.lock(|s| s.borrow_mut().tagteam.take_save())
+    STENO.lock(|s| s.borrow_mut().tagteam.unicode.take_save())
 }
 
 /// The Unicode input mode stored at boot.
 pub fn restore_unicode_mode(mode: u8) {
     STENO.lock(|s| {
         let s = &mut *s.borrow_mut();
-        s.tagteam.set_unicode_mode(mode);
-        let _ = s.tagteam.take_save();
+        s.tagteam.unicode.restore(mode);
     });
 }
 
 /// While the typer has something going, the keyboard report is its report. `delivered`: the report it gave last has
 /// been taken by the USB task (the reports are a latest-value signal: a press and release written over before the
-/// host polls are never seen), so the typer moves on only then.
-pub fn typing(report: &mut NkroReport, consumer: &mut u16, ms: u32, delivered: bool) {
+/// host polls are never seen), so the typer moves on only then. True when text arrived for a suspended host: it is
+/// dropped (typing it whenever the PC next wakes would put it who knows where), but the host is to be woken.
+pub fn typing(
+    report: &mut NkroReport,
+    consumer: &mut u16,
+    ms: u32,
+    delivered: bool,
+    suspended: bool,
+) -> bool {
     STENO.lock(|s| {
         let s = &mut *s.borrow_mut();
+        if suspended {
+            let text = s.typer.queued() > 0;
+            // What undoes a half-typed sequence waits for the host to be back
+            s.typer.interrupt();
+            return text;
+        }
+        s.typer.env.mods = report.0[0];
         if let Some((r, unicode)) = s.typer.poll(delivered) {
             *report = r;
             if s.typer.media() != 0 {
@@ -140,11 +178,9 @@ pub fn typing(report: &mut NkroReport, consumer: &mut u16, ms: u32, delivered: b
                 s.tagteam.unicode_char(c, ms);
                 OUT.signal(());
             }
-        } else if !s.typer.idle() {
-            // Waiting (after a Unicode request): nothing held
-            *report = NkroReport::default();
         }
-    });
+        false
+    })
 }
 
 /// A request in the tag-team range (0x80-0xBF): the answer to write now, if any.

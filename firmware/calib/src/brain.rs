@@ -30,7 +30,7 @@ brain (rev B, through the board; vendor protocol 6):
                                through the brain's ROM loader: a merged image (bootloader + table + app) at OFFSET
   dict push DICT [--version N] packed dictionary (steno-dict-pack) into the dict partition
   lexicon push FILE            solver lexicon: a flat image (steno-lexicon-pack) or lyk's 05-lyk-solver.bin
-  unicode [ascii|linux|windows|mac]
+  unicode [auto|linux|windows|mac|ascii]
                                how steno types characters US QWERTY lacks on a PC without keymux (saved on the board)";
 
 /// The ESP32-S3 ROM loader's own rate, before a change.
@@ -183,8 +183,8 @@ const fn ack_name(code: u8) -> &'static str {
     }
 }
 
-/// Set (or with `None` only read) the board's Unicode input mode; its name.
-pub fn unicode_mode(w: &dyn Wire, mode: Option<u8>) -> Result<&'static str, String> {
+/// Set (or with `None` only read) the board's Unicode input mode: its name and the OS the board detected.
+pub fn unicode_mode(w: &dyn Wire, mode: Option<u8>) -> Result<String, String> {
     let mut r = [0u8; REPORT_LEN];
     r[0] = cmd::UNICODE_MODE;
     r[1] = mode.unwrap_or(0xFF);
@@ -192,10 +192,13 @@ pub fn unicode_mode(w: &dyn Wire, mode: Option<u8>) -> Result<&'static str, Stri
     if a[1] != status::OK {
         return Err(format!("board: {}", status_name(a[1])));
     }
-    tagteam::unicode_mode::NAMES
+    let name = tagteam::unicode_mode::NAMES
         .get(usize::from(a[2]))
-        .copied()
-        .ok_or_else(|| format!("bad answer: mode {}", a[2]))
+        .ok_or_else(|| format!("bad answer: mode {}", a[2]))?;
+    let os = tagteam::host_os::NAMES
+        .get(usize::from(a[3]))
+        .ok_or_else(|| format!("bad answer: OS {}", a[3]))?;
+    Ok(format!("{name} (detected OS: {os})"))
 }
 
 pub fn status_text(w: &dyn Wire) -> Result<String, String> {

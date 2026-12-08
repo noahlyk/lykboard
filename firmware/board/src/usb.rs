@@ -118,9 +118,16 @@ pub struct Driver<'d> {
     inner: OtgDriver<'d, EP_COUNT>,
     /// Bit n: IN endpoint n is larger than a full-speed packet.
     big_in: u16,
+    on_setup: fn([u8; 8]),
 }
 
 impl<'d> Driver<'d> {
+    /// Show every SETUP packet to `f` before the USB stack handles it (embassy-usb answers the standard requests
+    /// without telling anyone; the app guesses the host OS from them).
+    pub fn observe_setup(&mut self, f: fn([u8; 8])) {
+        self.on_setup = f;
+    }
+
     /// `ep_out_buffer` must hold every OUT endpoint's max packet size.
     pub fn new(
         _peri: Peri<'d, peripherals::USB_OTG_HS>,
@@ -142,6 +149,7 @@ impl<'d> Driver<'d> {
         Self {
             inner: OtgDriver::new(ep_out_buffer, instance, config),
             big_in: 0,
+            on_setup: |_| {},
         }
     }
 }
@@ -191,6 +199,7 @@ impl<'d> embassy_usb_driver::Driver<'d> for Driver<'d> {
                 clamp: FsClamp::new(self.big_in),
                 big_in: self.big_in,
                 configuration: false,
+                on_setup: self.on_setup,
             },
         )
     }
@@ -231,6 +240,7 @@ pub struct Control<'d> {
     big_in: u16,
     /// The request being answered is GET_DESCRIPTOR(configuration).
     configuration: bool,
+    on_setup: fn([u8; 8]),
 }
 
 impl embassy_usb_driver::ControlPipe for Control<'_> {
@@ -240,6 +250,7 @@ impl embassy_usb_driver::ControlPipe for Control<'_> {
 
     async fn setup(&mut self) -> [u8; 8] {
         let s = self.inner.setup().await;
+        (self.on_setup)(s);
         // bmRequestType device-to-host standard device, GET_DESCRIPTOR, descriptor type 2
         self.configuration = s[0] == 0x80 && s[1] == 6 && s[3] == 2;
         s

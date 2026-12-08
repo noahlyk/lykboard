@@ -1,40 +1,23 @@
-//! Typing the brain's output as keyboard reports: backspaces, text as US QWERTY keycodes, key combinations.
+//! Typing the brain's output as keyboard reports: backspaces, text, key combinations.
 //!
-//! The host's layout is assumed to be US QWERTY (ARCHITECTURE.md 5.3), as keymux assumes. A character that has no
-//! key there goes as the [`Unicode`] policy says: to keymux (a Unicode request, when the tag-team agreed it), with
-//! the host's own hex entry (Linux GTK/IBus `Ctrl+Shift+U`, Windows Alt codes, macOS "Unicode Hex Input"), as an
-//! ASCII spelling (`“` as `"`, `é` as `e`, `—` as `--`), or not at all.
+//! The host's layout is assumed to be US QWERTY (ARCHITECTURE.md 5.3), as keymux assumes. What becomes of each
+//! character is `crate::unicode`'s decision, made when its turn comes ([`Typer::env`] as it is then); this module
+//! only plays the result.
 //!
 //! Everything is queued as steps; [`Typer::poll`] gives one keyboard report per call (the scan task calls it once a
 //! scan, so a tap is two reports, 250 us at 8 kHz) but only once the last report it gave has been taken by the USB
 //! side: the report the scan task hands over is a latest-value signal, and a host polling every millisecond would
 //! never see the presses and releases written over in between. The same key twice in a row gets its release in
-//! between.
+//! between. While the typer has something going its report is the whole keyboard report, so keys held by hand
+//! (modifiers too) are up until it is done.
 //!
 //! The brain counts the characters it asked to type; the screen gets what the typer spelled (`...` for `\u{2026}`,
 //! nothing for a character with no spelling), so the typer remembers how many characters each one made
 //! ([`HISTORY`] of them) and [`Typer::backspaces`] translates the brain's count.
 
 use crate::combo;
+use crate::unicode::{self, Env, Op, Seq};
 use steno_common::hid::{NkroReport, key as k};
-
-/// What to do with a character US QWERTY cannot type.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Unicode {
-    /// Ask keymux to type it (the caller sends the request when [`Step::Unicode`] comes up).
-    Keymux,
-    /// `Ctrl+Shift+U`, the hex digits, `Space`: GTK and IBus applications only.
-    CtrlShiftU,
-    /// Windows: `Alt` held with the keypad, `0nnn` for a Windows-1252 character (works everywhere), else
-    /// `+hex` (needs the registry value `EnableHexNumpad`).
-    WinAlt,
-    /// macOS with the "Unicode Hex Input" source: `Option` held, four hex digits per UTF-16 unit.
-    MacHex,
-    /// An ASCII spelling when there is one, else nothing.
-    Ascii,
-    /// Nothing.
-    Drop,
-}
 
 /// The shifted flag of [`ascii_key`].
 const SHIFT: u8 = 0x80;
@@ -86,106 +69,20 @@ pub const fn ascii_key(c: u8) -> Option<u8> {
     Some(u)
 }
 
-/// An ASCII spelling of a character US QWERTY lacks, when there is a usual one.
-pub const fn ascii_spelling(c: char) -> Option<&'static str> {
-    Some(match c {
-        '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{2032}' => "'",
-        '\u{201c}' | '\u{201d}' | '\u{201e}' | '\u{2033}' | '\u{ab}' | '\u{bb}' => "\"",
-        '\u{2013}' | '\u{2212}' | '\u{2010}' | '\u{2011}' => "-",
-        '\u{2014}' | '\u{2015}' => "--",
-        '\u{2026}' => "...",
-        '\u{a0}' | '\u{2009}' | '\u{202f}' | '\u{2002}' | '\u{2003}' => " ",
-        '\u{d7}' => "x",
-        '\u{f7}' => "/",
-        '\u{b7}' | '\u{2022}' => "*",
-        '\u{a9}' => "(c)",
-        '\u{ae}' => "(R)",
-        '\u{2122}' => "(TM)",
-        '\u{b0}' => " deg",
-        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' => "a",
-        'À' | 'Á' | 'Â' | 'Ã' | 'Ä' | 'Å' | 'Ā' => "A",
-        'æ' => "ae",
-        'Æ' => "AE",
-        'ç' | 'ć' | 'č' => "c",
-        'Ç' | 'Ć' | 'Č' => "C",
-        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ę' | 'ě' => "e",
-        'È' | 'É' | 'Ê' | 'Ë' | 'Ē' | 'Ę' | 'Ě' => "E",
-        'ì' | 'í' | 'î' | 'ï' | 'ī' => "i",
-        'Ì' | 'Í' | 'Î' | 'Ï' | 'Ī' => "I",
-        'ñ' | 'ń' | 'ň' => "n",
-        'Ñ' | 'Ń' | 'Ň' => "N",
-        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' => "o",
-        'Ò' | 'Ó' | 'Ô' | 'Õ' | 'Ö' | 'Ø' | 'Ō' => "O",
-        'œ' => "oe",
-        'Œ' => "OE",
-        'ß' => "ss",
-        'ù' | 'ú' | 'û' | 'ü' | 'ū' | 'ů' => "u",
-        'Ù' | 'Ú' | 'Û' | 'Ü' | 'Ū' | 'Ů' => "U",
-        'ý' | 'ÿ' => "y",
-        'Ý' | 'Ÿ' => "Y",
-        'ž' | 'ź' | 'ż' => "z",
-        'Ž' | 'Ź' | 'Ż' => "Z",
-        'š' | 'ś' => "s",
-        'Š' | 'Ś' => "S",
-        'ł' => "l",
-        'Ł' => "L",
-        'đ' | 'ď' => "d",
-        'Đ' | 'Ď' => "D",
-        'ř' => "r",
-        'Ř' => "R",
-        'ť' => "t",
-        'Ť' => "T",
-        _ => return None,
-    })
-}
-
-/// The characters Windows-1252 has at 0x80-0x9F (0: unused).
-const CP1252_HIGH: [char; 32] = [
-    '€', '\0', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\0', 'Ž', '\0', '\0', '‘',
-    '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\0', 'ž', 'Ÿ',
-];
-
-/// `c`'s Windows-1252 code above ASCII, if it has one.
-fn cp1252(c: char) -> Option<u8> {
-    match c {
-        '\u{a0}'..='\u{ff}' => Some(c as u8),
-        '\0' => None,
-        _ => CP1252_HIGH
-            .iter()
-            .position(|&h| h == c)
-            .map(|i| 0x80 + i as u8),
-    }
-}
-
-/// Keypad usages (USB HID Usage Tables, keyboard page).
-const KP_PLUS: u8 = 0x57;
-const KP_1: u8 = 0x59;
-const KP_0: u8 = 0x62;
-
-const fn keypad(digit: u8) -> u8 {
-    if digit == 0 { KP_0 } else { KP_1 + digit - 1 }
-}
-
 /// One queued step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
-    /// Press these modifiers (bits of the report's modifier byte) and this usage, then release both.
-    Tap {
-        mods: u8,
-        usage: u8,
-    },
+    /// A character of the text.
+    Char(char),
+    /// Take back one character the brain typed.
+    Erase,
     /// Hold a usage down (a key combination's `name(`) until its [`Step::Up`].
     Down(u8),
     Up(u8),
-    /// A character for keymux to type (a Unicode request), by its index in the [`Typer::unicode`] ring. The typer
-    /// pauses `UNICODE_PAUSE` reports after it, so keymux types it before what follows.
-    Unicode(char),
 }
 
 /// Steps the queue holds: a long translation of a few hundred characters with some room to spare.
 pub const QUEUE: usize = 1024;
-/// Reports of silence after a Unicode request (8 kHz: 160 = 20 ms), for keymux to type it in order.
-pub const UNICODE_PAUSE: u16 = 160;
 
 /// Characters whose width on screen the typer remembers, for the brain's backspaces.
 pub const HISTORY: usize = 256;
@@ -197,18 +94,22 @@ pub const STALL_SCANS: u16 = 2000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Full;
 
+const NONE_DOWN: NkroReport = NkroReport([0; steno_common::hid::NKRO_REPORT_LEN]);
+
 /// Queued typing, one report at a time.
 pub struct Typer {
     steps: [Step; QUEUE],
     head: usize,
     len: usize,
-    /// Usages held by [`Step::Down`]
+    /// The ops of the step being played
+    seq: Seq,
+    /// Usages held by a `Down`
     held: NkroReport,
     /// The report last given
     last: NkroReport,
     /// Half-done tap: pressed, release next
     releasing: bool,
-    /// Reports left to wait (after a Unicode request)
+    /// Reports left to wait
     pause: u16,
     /// A report was given and not yet seen taken (see [`Self::poll`])
     unconfirmed: bool,
@@ -218,27 +119,34 @@ pub struct Typer {
     widths: [u8; HISTORY],
     w_head: usize,
     w_len: usize,
-    pub unicode: Unicode,
-    /// The host's Num Lock is off: Windows Alt codes switch it on around the keypad digits
-    pub numlock_off: bool,
+    /// What decisions are made from; the owner keeps it current
+    pub env: Env,
+    /// A run of typing is going on
+    running: bool,
+    /// The LEDs as they were when it began. Used for the whole run: every sequence puts the locks back, and the
+    /// host's reports of the toggles in between come late.
+    leds: Option<u8>,
+    /// `unicode::open` bits: what an interruption now would leave changed on the host
+    open: u8,
     /// The consumer-control usage down in the report last given (0: none)
     media: u16,
 }
 
 impl Default for Typer {
     fn default() -> Self {
-        Self::new(Unicode::Ascii)
+        Self::new()
     }
 }
 
 impl Typer {
-    pub const fn new(unicode: Unicode) -> Self {
+    pub const fn new() -> Self {
         Self {
-            steps: [Step::Up(0); QUEUE],
+            steps: [Step::Erase; QUEUE],
             head: 0,
             len: 0,
-            held: NkroReport([0; steno_common::hid::NKRO_REPORT_LEN]),
-            last: NkroReport([0; steno_common::hid::NKRO_REPORT_LEN]),
+            seq: Seq::new(),
+            held: NONE_DOWN,
+            last: NONE_DOWN,
             releasing: false,
             pause: 0,
             unconfirmed: false,
@@ -246,8 +154,17 @@ impl Typer {
             widths: [1; HISTORY],
             w_head: 0,
             w_len: 0,
-            unicode,
-            numlock_off: false,
+            env: Env {
+                mode: unicode::Mode::Auto,
+                os: unicode::Os::Unknown,
+                keymux: false,
+                boot: false,
+                mods: 0,
+                leds: None,
+            },
+            running: false,
+            leds: None,
+            open: 0,
             media: 0,
         }
     }
@@ -259,7 +176,11 @@ impl Typer {
 
     /// Nothing queued and nothing held.
     pub fn idle(&self) -> bool {
-        self.len == 0 && !self.releasing && self.held == NkroReport::default() && self.pause == 0
+        self.len == 0
+            && self.seq.done()
+            && !self.releasing
+            && self.held == NONE_DOWN
+            && self.pause == 0
     }
 
     pub const fn queued(&self) -> usize {
@@ -299,133 +220,17 @@ impl Typer {
     /// not remember counts as one.
     pub fn backspaces(&mut self, n: usize) -> Result<(), Full> {
         for _ in 0..n {
-            for _ in 0..self.forget() {
-                self.push(Step::Tap {
-                    mods: 0,
-                    usage: k::BACKSPACE,
-                })?;
-            }
+            self.push(Step::Erase)?;
         }
         Ok(())
     }
 
-    fn ascii(&mut self, c: u8) -> Result<bool, Full> {
-        let Some(u) = ascii_key(c) else {
-            return Ok(false);
-        };
-        let mods = if u & SHIFT != 0 {
-            1 << (k::LSHIFT - k::LCTRL)
-        } else {
-            0
-        };
-        self.push(Step::Tap {
-            mods,
-            usage: u & !SHIFT,
-        })?;
-        Ok(true)
-    }
-
-    /// Queue `text`. Characters US QWERTY lacks go as [`Self::unicode`] says.
+    /// Queue `text`.
     pub fn text(&mut self, text: &str) -> Result<(), Full> {
         for c in text.chars() {
-            if c.is_ascii() && self.ascii(c as u8)? {
-                self.remember(1);
-                continue;
-            }
-            let mut width = 0;
-            match self.unicode {
-                Unicode::Keymux => {
-                    self.push(Step::Unicode(c))?;
-                    width = 1;
-                }
-                Unicode::CtrlShiftU => {
-                    // Modifier bits: Left Ctrl is bit 0, Left Shift bit 1
-                    let ctrl_shift = 1 | (1 << (k::LSHIFT - k::LCTRL));
-                    self.push(Step::Tap {
-                        mods: ctrl_shift,
-                        usage: k::U,
-                    })?;
-                    let mut digits = [0u8; 8];
-                    let mut n = c as u32;
-                    let mut len = 0;
-                    loop {
-                        digits[len] = b"0123456789abcdef"[(n & 15) as usize];
-                        len += 1;
-                        n >>= 4;
-                        if n == 0 {
-                            break;
-                        }
-                    }
-                    for &d in digits[..len].iter().rev() {
-                        self.ascii(d)?;
-                    }
-                    self.push(Step::Tap {
-                        mods: 0,
-                        usage: k::SPACE,
-                    })?;
-                    // The application turns the hex digits into the one character
-                    width = 1;
-                }
-                Unicode::WinAlt => {
-                    self.windows(c)?;
-                    width = 1;
-                }
-                Unicode::MacHex => {
-                    self.push(Step::Down(k::LALT))?;
-                    let mut units = [0u16; 2];
-                    for &unit in c.encode_utf16(&mut units).iter() {
-                        for shift in [12, 8, 4, 0] {
-                            self.ascii(b"0123456789abcdef"[usize::from(unit >> shift & 15)])?;
-                        }
-                    }
-                    self.push(Step::Up(k::LALT))?;
-                    width = 1;
-                }
-                Unicode::Ascii => {
-                    if let Some(spelled) = ascii_spelling(c) {
-                        for b in spelled.bytes() {
-                            if self.ascii(b)? {
-                                width += 1;
-                            }
-                        }
-                    }
-                }
-                Unicode::Drop => {}
-            }
-            self.remember(width);
+            self.push(Step::Char(c))?;
         }
         Ok(())
-    }
-
-    fn windows(&mut self, c: char) -> Result<(), Full> {
-        if self.numlock_off {
-            self.tap(k::NUM_LOCK)?;
-        }
-        self.push(Step::Down(k::LALT))?;
-        if let Some(code) = cp1252(c) {
-            for digit in [0, code / 100, code / 10 % 10, code % 10] {
-                self.tap(keypad(digit))?;
-            }
-        } else {
-            self.tap(KP_PLUS)?;
-            let n = c as u32;
-            let digits = (32 - n.leading_zeros()).div_ceil(4).max(1);
-            for i in (0..digits).rev() {
-                match (n >> (4 * i) & 15) as u8 {
-                    d @ 0..=9 => self.tap(keypad(d))?,
-                    d => self.tap(k::A + d - 10)?,
-                }
-            }
-        }
-        self.push(Step::Up(k::LALT))?;
-        if self.numlock_off {
-            self.tap(k::NUM_LOCK)?;
-        }
-        Ok(())
-    }
-
-    const fn tap(&mut self, usage: u8) -> Result<(), Full> {
-        self.push(Step::Tap { mods: 0, usage })
     }
 
     /// Queue a key combination in Plover's language (`Control_L(BackSpace)`, `Return`, `super(l)`). False (and
@@ -449,7 +254,7 @@ impl Typer {
     }
 
     /// The next keyboard report, and the character to send keymux when a Unicode request comes up. `None` when
-    /// nothing changes (idle). The same as [`Self::poll`] with the last report always taken.
+    /// there is nothing to type. The same as [`Self::poll`] with the last report always taken.
     pub fn next_report(&mut self) -> Option<(NkroReport, Option<char>)> {
         self.poll(true)
     }
@@ -462,7 +267,7 @@ impl Typer {
         if delivered {
             self.unconfirmed = false;
         }
-        if self.unconfirmed && self.pause == 0 {
+        if self.unconfirmed {
             if self.waited < STALL_SCANS {
                 self.waited += 1;
                 return Some((self.last, None));
@@ -475,70 +280,154 @@ impl Typer {
         report
     }
 
+    const fn give(&mut self, r: NkroReport) -> (NkroReport, Option<char>) {
+        self.last = r;
+        (r, None)
+    }
+
     fn advance(&mut self) -> Option<(NkroReport, Option<char>)> {
-        if self.pause > 0 {
-            self.pause -= 1;
-            return None;
-        }
         if self.releasing {
             self.releasing = false;
-            self.last = self.held;
-            return Some((self.held, None));
+            return Some(self.give(self.held));
         }
-        if self.len == 0 {
-            return None;
+        if self.pause > 0 {
+            self.pause -= 1;
+            return Some(self.give(self.held));
         }
+        loop {
+            if !self.running {
+                if self.seq.done() && self.len == 0 {
+                    return None;
+                }
+                self.running = true;
+                self.leds = self.env.leds;
+                // Modifiers held by hand go up on their own, before anything is pressed
+                if self.env.mods != 0 {
+                    return Some(self.give(self.held));
+                }
+            }
+            let Some(op) = self.seq.take() else {
+                if self.len == 0 {
+                    self.running = false;
+                    return None;
+                }
+                self.load();
+                continue;
+            };
+            let mut r = self.held;
+            match op {
+                Op::Mark { bits, set } => {
+                    self.open = if set {
+                        self.open | bits
+                    } else {
+                        self.open & !bits
+                    };
+                    continue;
+                }
+                Op::Tap { mods, usage } => {
+                    // The same key still down from the last report: let it up first
+                    if self.last.contains(usage) && !self.held.contains(usage) {
+                        self.seq.untake();
+                        return Some(self.give(self.held));
+                    }
+                    r.0[0] |= mods;
+                    r.set(usage);
+                    self.releasing = true;
+                }
+                // A consumer control in a combination, with whatever modifiers are held
+                Op::Down(usage) if usage >= combo::MEDIA => {
+                    self.media = combo::consumer(usage);
+                }
+                Op::Up(usage) if usage >= combo::MEDIA => {
+                    self.media = 0;
+                }
+                Op::Down(usage) => {
+                    self.held.set(usage);
+                    r = self.held;
+                }
+                Op::Up(usage) => {
+                    clear(&mut self.held, usage);
+                    r = self.held;
+                }
+                Op::Lift => {
+                    self.held = NONE_DOWN;
+                    r = NONE_DOWN;
+                }
+                Op::Wait(reports) => {
+                    self.pause = reports.saturating_sub(1);
+                }
+                Op::Keymux(c) => {
+                    self.last = self.held;
+                    return Some((self.held, Some(c)));
+                }
+            }
+            return Some(self.give(r));
+        }
+    }
+
+    /// The next queued step's ops.
+    fn load(&mut self) {
         let step = self.steps[self.head];
         self.head = (self.head + 1) % QUEUE;
         self.len -= 1;
-        let mut r = self.held;
+        self.seq.clear();
         match step {
-            Step::Tap { mods, usage } => {
-                // The same key still down from the last report: let it up first
-                if self.last.contains(usage) && !self.held.contains(usage) {
-                    self.head = (self.head + QUEUE - 1) % QUEUE;
-                    self.len += 1;
-                    self.last = self.held;
-                    return Some((self.held, None));
+            Step::Char(c) => {
+                let env = Env {
+                    leds: self.leds,
+                    ..self.env
+                };
+                let plan = unicode::decide(c, &env);
+                self.remember(plan.width());
+                unicode::expand(c, &plan, &mut self.seq);
+            }
+            Step::Erase => {
+                for _ in 0..self.forget() {
+                    self.seq.tap(0, k::BACKSPACE);
                 }
-                r.0[0] |= mods;
-                r.set(usage);
-                self.releasing = true;
-            }
-            // A consumer control in a combination, with whatever modifiers are held
-            Step::Down(usage) if usage >= combo::MEDIA => {
-                self.media = combo::consumer(usage);
-            }
-            Step::Up(usage) if usage >= combo::MEDIA => {
-                self.media = 0;
             }
             Step::Down(usage) => {
-                self.held.set(usage);
-                r = self.held;
+                // A combination that toggles a lock changes what the rest of this run starts from
+                let bit = match usage {
+                    k::CAPS_LOCK => unicode::LED_CAPS,
+                    k::NUM_LOCK => unicode::LED_NUM,
+                    _ => 0,
+                };
+                self.leds = self.leds.map(|l| l ^ bit);
+                self.seq.push(Op::Down(usage));
             }
-            Step::Up(usage) => {
-                clear(&mut self.held, usage);
-                r = self.held;
-            }
-            Step::Unicode(c) => {
-                self.pause = UNICODE_PAUSE;
-                return Some((self.held, Some(c)));
-            }
+            Step::Up(usage) => self.seq.push(Op::Up(usage)),
         }
-        self.last = r;
-        Some((r, None))
     }
 
-    /// Drop everything queued and let every held key up.
-    pub const fn clear(&mut self) {
+    /// Something the host cannot be given now: calibration, a failed scan, a suspended bus. Drops everything
+    /// queued and queues what undoes a half-typed sequence (all keys up, hex entry cancelled, Caps and Num Lock
+    /// back), to be sent when the typer is polled again. Safe to call repeatedly. (A Windows or macOS `Alt` code
+    /// cannot be cancelled: releasing `Alt` ends it with the digits so far.)
+    pub fn interrupt(&mut self) {
+        // `last` and `open` say what the host still has: kept until the cleanup has gone out
+        let (last, open) = (self.last, self.open);
+        let down = last != NONE_DOWN;
+        self.reset();
+        (self.last, self.open) = (last, open);
+        self.seq.cleanup(down, open);
+    }
+
+    /// A new session with the host (bus reset): it has released everything itself, so nothing is left to send.
+    pub const fn reset(&mut self) {
         self.len = 0;
+        self.seq.clear();
         self.releasing = false;
         self.pause = 0;
         self.unconfirmed = false;
+        self.waited = 0;
         // What was queued is not on screen: what is, is not known any more
         self.w_len = 0;
         self.media = 0;
-        self.held = NkroReport([0; steno_common::hid::NKRO_REPORT_LEN]);
+        self.held = NONE_DOWN;
+        self.last = NONE_DOWN;
+        self.running = false;
+        self.open = 0;
     }
 }
 

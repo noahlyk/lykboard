@@ -287,7 +287,7 @@ Host-tested only; nothing of it has run on a chip. Map: `../docs/ARCHITECTURE.md
 | `steno-engine` | keymux's translator, formatter, orthography, metas (`no_std` + `alloc`); packed dictionary read in place, whole or through the window | keymux's 4,437 Plover cases (whole and through a two-page window), 7,800 orthography cases, its translator, notation and engine-mode tests |
 | `steno-solver` | lyk's solver; flat lexicon (format 2, twelve-byte trie nodes) read in place, whole, through the window, or hot sections whole and the rest windowed, the model generic over its storage (`Mapped` slices, `Paged` window); deadline with best-so-far | lyk's vectors on the real blob in all three ways (`LYK_SOLVER_BLOB`, ignored by default); `solver-bench --compare --window --pin` |
 | `brain-core` | the brain's link side, engine + solver on strokes, solver offload to keymux raced against 30 ms, A/B and partition updates, partition table | both chips end to end with corrupted frames; offload, engine commands, Unicode with and without keymux |
-| `hands` | F723 chord capture, link state (strokes and extras resent until acked), US QWERTY typing, Plover key combos, the tag-team handler (`tagteam`) | 19, and through `brain-core` and `calib` |
+| `hands` | F723 chord capture, link state (strokes and extras resent until acked), US QWERTY typing, Unicode output and host OS detection (`unicode`), Plover key combos, the tag-team handler (`tagteam`) | 19, and through `brain-core` and `calib` |
 | `brain-tools` | `steno-dict-pack` (a keymux steno folder, as keymux reads it), `steno-lexicon-pack`, `solver-bench` | folder order, layering, notation, RTF |
 | `brain` | ESP32-S3 glue (esp-hal, esp-rtos): excluded from the workspace (Xtensa toolchain); **compiled, boots in QEMU, not run on a chip**; `make brain-build`, `brain/README.md` | QEMU: first log line |
 
@@ -314,7 +314,7 @@ lykboard-calib brain flash brain-app.bin     # app-only image (brain/README.md) 
 lykboard-calib dict push dict.bin            # steno-dict-pack output -> dict partition
 lykboard-calib lexicon push 05-lyk-solver.bin   # or steno-lexicon-pack output -> lexicon partition
 lykboard-calib brain recover brain/target/brain-merged.bin   # `make brain-image`; ROM loader through the board
-lykboard-calib unicode windows               # ascii | linux | windows | mac: how steno types non-US characters
+lykboard-calib unicode windows               # auto | linux | windows | mac | ascii: how steno types non-US characters
 ```
 
 Brain toolchain, build, flash and recovery: `brain/README.md` (`espup install`, then `make brain-build`, `make brain-clippy`,

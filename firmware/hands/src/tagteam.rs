@@ -14,7 +14,7 @@
 //! fitted), and `NO_BRAIN` to updates and the ROM loader.
 
 use crate::link::{EXTRAS, Event, Extra, HandsLink};
-use crate::typing::Unicode;
+use crate::unicode::{Choice, Env, Os};
 use steno_protocol::link::{self as sl, MAX_CHUNK, Part, ack};
 use steno_protocol::tagteam::{
     self as tt, BrainStatus, BrainUpdate, Hello, Offload, REPORT_LEN, RomLoader, RomOp, RomReply,
@@ -163,10 +163,10 @@ pub struct TagTeam {
     out_head: usize,
     out_len: usize,
     unicode_id: u16,
-    /// How characters US QWERTY lacks are typed without keymux (`tagteam::unicode_mode`)
-    pub unicode_mode: u8,
-    /// The mode was changed and not yet saved
-    save: bool,
+    /// The Unicode input mode (strokes and [`cmd::UNICODE_MODE`] change it)
+    pub unicode: Choice,
+    /// The host's OS as the USB side detected it
+    pub os: Os,
     /// A stroke asked to leave steno (`{:engine:suspend}` / `{:engine:toggle}`)
     leave: bool,
     /// Engine commands no one runs (keymux not there), reports dropped on a full outbox
@@ -210,8 +210,8 @@ impl TagTeam {
             out_head: 0,
             out_len: 0,
             unicode_id: 0,
-            unicode_mode: tt::unicode_mode::ASCII,
-            save: false,
+            unicode: Choice::new(),
+            os: Os::Unknown,
             leave: false,
             commands_dropped: 0,
             reports_dropped: 0,
@@ -252,36 +252,16 @@ impl TagTeam {
         }
     }
 
-    /// How the typer types what US QWERTY lacks: keymux when it agreed, else the mode chosen for this PC.
-    pub fn unicode_policy(&self, now_ms: u32) -> Unicode {
-        if self.agreed(true, now_ms) & caps::UNICODE != 0 {
-            return Unicode::Keymux;
-        }
-        match self.unicode_mode {
-            tt::unicode_mode::LINUX => Unicode::CtrlShiftU,
-            tt::unicode_mode::WINDOWS => Unicode::WinAlt,
-            tt::unicode_mode::MAC => Unicode::MacHex,
-            _ => Unicode::Ascii,
-        }
-    }
-
-    /// Choose the mode; it is saved ([`Self::take_save`]) when it changed.
-    pub const fn set_unicode_mode(&mut self, mode: u8) -> bool {
-        if mode >= tt::unicode_mode::COUNT {
-            return false;
-        }
-        self.save |= mode != self.unicode_mode;
-        self.unicode_mode = mode;
-        true
-    }
-
-    /// The mode to write to flash, once after a change.
-    pub const fn take_save(&mut self) -> Option<u8> {
-        if self.save {
-            self.save = false;
-            Some(self.unicode_mode)
-        } else {
-            None
+    /// What the typer's decisions are made from (`crate::unicode`), but for the modifiers held now. `boot`: the
+    /// boot protocol; `leds`: the host's keyboard LEDs, if it set any.
+    pub fn unicode_env(&self, boot: bool, leds: Option<u8>, now_ms: u32) -> Env {
+        Env {
+            mode: self.unicode.mode(),
+            os: self.os,
+            keymux: self.agreed(true, now_ms) & caps::UNICODE != 0,
+            boot,
+            mods: 0,
+            leds,
         }
     }
 
@@ -346,7 +326,7 @@ impl TagTeam {
     }
 
     /// A character the typer could not type, for keymux (sent only while keymux agreed to Unicode; the typer's
-    /// policy says so).
+    /// decision says so).
     pub fn unicode_char(&mut self, c: char, now_ms: u32) {
         if self.agreed(true, now_ms) & caps::UNICODE == 0 {
             return;
@@ -443,12 +423,13 @@ impl TagTeam {
             }
             cmd::ROM_LOADER => Some(self.rom_request(r)),
             cmd::UNICODE_MODE => {
-                let ok = r[1] == 0xFF || self.set_unicode_mode(r[1]);
+                let ok = r[1] == 0xFF || self.unicode.set(r[1]);
                 let mut reply = short(
                     cmd::UNICODE_MODE,
                     if ok { status::OK } else { status::BAD_ARGUMENT },
                 );
-                reply[2] = self.unicode_mode;
+                reply[2] = self.unicode.mode().code();
+                reply[3] = self.os.code();
                 Some(reply)
             }
             cmd::UNICODE | cmd::STENO_COMMAND => Some(short(r[0], status::BAD_ARGUMENT)),
@@ -736,10 +717,7 @@ impl TagTeam {
                     self.leave = true;
                     return;
                 }
-                if let Some(name) = text.strip_prefix("board:unicode:") {
-                    if let Some(mode) = tt::unicode_mode::parse(name) {
-                        self.set_unicode_mode(mode);
-                    }
+                if self.unicode.command(text) {
                     return;
                 }
                 if self.agreed(true, now_ms) & caps::STENO_ON_BOARD == 0 {
