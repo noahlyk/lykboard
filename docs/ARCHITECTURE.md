@@ -54,7 +54,7 @@ mux select (BSRR) → 1 µs settle → ADC1/2/3 scan + DMA → frontend: filter,
 | Feature | Where | Status |
 |---|---|---|
 | Per-key actuation, release point, rapid trigger, dead zones | `rt.rs`, `settings.rs` | exists |
-| 4 profiles (gaming, typing, steno, spare), live edits in RAM, `SaveProfile` to flash | `profile.rs`, `service.rs` | exists; a save erases one 16 KB store sector (about 0.25-0.5 s, not measured) |
+| 4 profiles (gaming, typing, steno, practice), live edits in RAM, `SaveProfile` to flash | `profile.rs`, `service.rs` | exists; a save erases one 16 KB store sector (about 0.25-0.5 s, not measured) |
 | SOCD per key pair (neutral, last, first, depth wins) | `socd.rs` | exists |
 | **Layers latched at key-down**: a held key keeps its layer until released | `keymap.rs` | exists; **reference behaviour**, any shared engine must keep it |
 | Fn layer (media, F13-F24, navigation, modifiers on the home row) | `keymap.rs` | exists; compile-time tables are the defaults of the run-time keymaps |
@@ -99,7 +99,7 @@ Items 1-10 exist and are host-tested only (branch `fw-roadmap`, 2026-12-05); not
 | 1 | Profile page in a 16 KB sector | exists: bootloader shrunk to 32 KB, store A/B in sectors 2-3 (§3.4) |
 | 2 | Runtime keymap and layers in flash (two copies + CRC), get / set / save over HID, per profile | exists: `keymaps.rs`, `store.rs`, protocol 0x63-0x6C |
 | 3 | keymux layer actions, mod-tap (full set), double-tap, one-shot, tap statistics | exists: `firmware/keyengine` (keymux tests ported), key-down latching kept |
-| 4 | Profile switch only when all keys are up; on-board toggle overrides the host until the next one | exists (no default key bound; `Profile(n)` action) |
+| 4 | Profile switch only when all keys are up; on-board toggle overrides the host until the next one | exists: `Profile(n)` action; default keys F1 / F10 / F8 and Fn+Esc (`docs/USAGE.md`) |
 | 5 | Profile-change event pushed to the host | exists: event 0x70 |
 | 6 | Depth stream: activity filter, 100 ms heartbeat, us timestamps | exists |
 | 7 | Per-key modes `normal`, `stream`, `raw`; raw falls back to normal on heartbeat loss | exists (switches with all keys up) |

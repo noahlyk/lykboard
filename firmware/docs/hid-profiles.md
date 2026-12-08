@@ -34,7 +34,7 @@ not measured, so there are no millimetres.
 
 ## Concepts
 
-- **Slots**: 4 profiles, fixed names `0 gaming`, `1 typing`, `2 steno`, `3 spare`. Each slot holds the parameters of
+- **Slots**: 4 profiles, fixed names `0 gaming`, `1 typing`, `2 steno`, `3 practice`. Each slot holds the parameters of
   every key (`KeyParams`) and 8 SOCD pair entries.
 - **RAM versus flash**: every command changes RAM only, except `SaveProfile`. At power-up the board boots into the slot
   stored as boot slot, or into `typing` (everything at its named default) if the profile page is erased, corrupt or
@@ -67,7 +67,7 @@ Dead zones are stretched out, not clipped (thresholds apply to the stretched tra
 | 0 gaming | 120 | 80 | on | 40 / 40 | 30 / 30 |
 | 1 typing | 400 | 350 | on | 60 / 60 | 40 / 40 (= `settings::RT`) |
 | 2 steno | 900 | 850 | off | (unused) | 40 / 40 |
-| 3 spare | as typing | | | | |
+| 3 practice | as typing | | | | |
 
 All SOCD pairs off. These are starting points to tune on the bench, like everything in `settings.rs`.
 
@@ -347,7 +347,12 @@ held or used = plain modifier. Engine-made events are sent in order, one report 
 
 **Switching**: a profile switch (host or board) happens only when no key is down. An on-board `profile:N` key switches
 and sets the override (host `ActivateProfile` refused, status 12); the next on-board toggle of the overriding slot
-hands control back without switching, another slot's key switches and keeps it.
+hands control back without switching, another slot's key switches and keeps it. A release sends no event: the host
+learns of it from the heartbeat's override bit or its next accepted `ActivateProfile`.
+
+**Default profile keys** (`keymap::slot_defaults`, over the common tables): slots 1-3 base F1 / F10 / F8 =
+`profile:1` / `profile:2` / `profile:3`; Fn+Esc = `profile:2` in slot 1, `profile:1` in slots 0, 2, 3; slot 3 base
+T1-T4 = `C V N M`. Slot 0's F keys are plain.
 
 **Key modes**: `stream` keys (and `raw` keys) drive the stream's activity filter; `raw` keys send nothing from the
 board while the host's heartbeat (0x62) came within 3 s, and act as normal keys again once it stops. Either change

@@ -32,6 +32,7 @@ QWERTY, every key a plain key (no tap-hold). Thumbs, left to right: Space, Enter
 - **The key left of Q is the mouse key**, not Tab.
 - **Tab = Fn + that key** (Fn first). Alt+Tab: Alt, Fn, tap it.
 - Fn is the key under the right pinky (R6C11). No right Super.
+- **F1, F8, F10 switch profiles** instead of typing, except in gaming ([Profiles](#profiles)).
 
 ## Fn layer (hold Fn)
 
@@ -43,6 +44,7 @@ Keys not listed do what they do without Fn. A key keeps the action it had when i
 | F4 F5 F6 | Prev, Play, Next |
 | F7 F8 | Brightness -, + |
 | F9 F10 F11 F12 | PrtSc, ScrLk, Pause, Menu |
+| Esc | toggle typing / steno ([Profiles](#profiles)) |
 | 1 ... 0 - = | F13 ... F24 |
 | mouse key | Tab |
 | Q W E R T | Rewind, Stop, Fast-forward, Eject, Record |
@@ -77,7 +79,7 @@ Deeper press = faster. Other keys type as usual; Fn wins over the mouse layer.
 | gaming | 12 % | 8 % | 4 / 4 % |
 | typing (boot default) | 40 % | 35 % | 6 / 6 % |
 | steno | 90 % | 85 % | off |
-| spare | as typing | | |
+| practice | as typing | | |
 
 ```
 calib profile list
@@ -86,18 +88,25 @@ calib profile save                     # write the active slot; it becomes the b
 calib profile save steno               # write another slot; boot slot stays the active one
 ```
 
-**No profile key is bound by default.** Example, Fn+Esc toggles typing and steno:
+### Switching on the board
 
-```
-calib keymap set typing fn R4C1 profile:2
-calib keymap set steno  fn R4C1 profile:1
-calib profile save steno               # with typing active, so the board still boots into typing
-calib profile save typing
-```
+| Key | in typing | in steno | in practice | in gaming |
+|---|---|---|---|---|
+| F1 | typing | typing | typing | types F1 |
+| F10 | steno | steno | steno | types F10 |
+| F8 | practice | practice | practice | types F8 |
+| Fn+Esc | steno | typing | typing | typing |
 
+- **practice** (steno practice on the PC): the typing layout, but the thumbs send `C V N M` (the steno `A O E U`
+  keys). The board captures no steno in it.
+- F1, F8 and F10 cannot be typed outside gaming. Fn on them is still Mute, Brightness+, ScrLk.
+- Gaming has no key of its own: `calib profile activate gaming` or keymux.
 - A switch waits until all keys are up.
-- After an on-board profile key, `profile activate` is refused until a replug (or until you press the key of the slot
-  the board is already on, if you bound one).
+- **Any of these keys takes control from the PC**: `profile activate` and keymux's window / game switching are
+  refused. To hand control back, press the key of the profile you are already on (F1 in typing, F10 in steno, F8 in
+  practice), or replug. No LEDs show which state you are in, and F1 in typing takes control again if the PC had it.
+- These are defaults. A saved keymap replaces them (also one saved by older firmware); `calib keymap reset <slot>`
+  or the recovery combo brings them back.
 
 ## Analog WASD
 
@@ -136,10 +145,9 @@ Text is typed as US QWERTY keycodes; other characters go through keymux, else be
 - Not usable: the keys in the map, including **Space, Enter, Del, Bksp and the digits**.
 - Their Fn and mouse functions go too: arrows except Fn+H (Left), Home / End / Insert, Fn modifiers, Q-T transport,
   Fn+G, F13-F22, and the mouse layer except H.
-- Still work: F row, Esc, `` ` ``, `-`, `=`, `]`, `\`, the bottom letter row, Shift / Ctrl / Super / Alt, PgUp,
-  PgDn, Fn+B.
-- **Leave:** your profile key (above), `calib profile activate typing`, or replug (boots the saved slot). Bind the key
-  before you need it: typing the command in steno is awkward.
+- Still work: F row (F1, F8, F10 and Fn+Esc switch profiles), Esc, `` ` ``, `-`, `=`, `]`, `\`, the bottom letter
+  row, Shift / Ctrl / Super / Alt, PgUp, PgDn, Fn+B.
+- **Leave:** F1 or Fn+Esc (typing), F8 (practice), or replug (boots the saved slot).
 
 ### Dictionary and lexicon
 
