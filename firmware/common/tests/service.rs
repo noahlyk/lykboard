@@ -149,7 +149,10 @@ fn example_session() {
     let mut b = Board::blank();
     // switch to gaming; reported at once, running from the next scan
     assert_eq!(
-        b.req(Request::ActivateProfile { slot: 0 }),
+        b.req(Request::ActivateProfile {
+            slot: 0,
+            focus: false
+        }),
         ok(cmd::ACTIVATE_PROFILE, 0)
     );
     assert_eq!(info(&mut b).active, 0);
@@ -273,7 +276,11 @@ fn save_keeps_other_slots_as_stored_not_as_edited() {
 fn errors_come_back_as_status_codes() {
     let mut b = Board::blank();
     // out of range slot / key / pair never reach the service: the decoder answers
-    let mut raw = Request::ActivateProfile { slot: 0 }.encode();
+    let mut raw = Request::ActivateProfile {
+        slot: 0,
+        focus: false,
+    }
+    .encode();
     raw[1] = 9;
     assert_eq!(b.call(&raw), err(cmd::ACTIVATE_PROFILE, Status::BadSlot, 0));
     assert_eq!(b.call(&[0x99]), err(0x99, Status::UnknownCommand, 0));
@@ -370,7 +377,10 @@ fn a_failed_flash_write_is_reported_and_changes_nothing_stored() {
 #[test]
 fn a_corrupt_page_boots_the_typing_defaults() {
     let mut b = Board::blank();
-    b.req(Request::ActivateProfile { slot: 2 });
+    b.req(Request::ActivateProfile {
+        slot: 2,
+        focus: false,
+    });
     b.req(Request::SaveProfile { slot: 2 });
     let mut flash = b.flash;
     assert_eq!(info(&mut Board::new(&flash)).boot, 2);

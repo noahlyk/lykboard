@@ -45,7 +45,7 @@ fn svc() -> ProfileService {
 }
 
 fn activate(s: &mut ProfileService, slot: u8) -> Response {
-    match s.handle(&Request::ActivateProfile { slot }) {
+    match s.handle(&Request::ActivateProfile { slot, focus: false }) {
         Handled::Reply(r) => r,
         h => panic!("{h:?}"),
     }

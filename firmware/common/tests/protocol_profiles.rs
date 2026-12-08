@@ -34,9 +34,13 @@ fn all_requests() -> Vec<Request> {
     let params = KeyParams::gaming();
     vec![
         Request::ProfileInfo,
-        Request::ActivateProfile { slot: 0 },
+        Request::ActivateProfile {
+            slot: 0,
+            focus: false,
+        },
         Request::ActivateProfile {
             slot: NUM_SLOTS as u8 - 1,
+            focus: false,
         },
         Request::GetProfile { slot: 1, first: 0 },
         Request::GetProfile {
@@ -94,7 +98,11 @@ fn requests_round_trip() {
 #[test]
 fn exact_request_bytes() {
     // The byte-level protocol in docs/hid-profiles.md; keep both in step.
-    let b = Request::ActivateProfile { slot: 2 }.encode();
+    let b = Request::ActivateProfile {
+        slot: 2,
+        focus: false,
+    }
+    .encode();
     assert_eq!(&b[..3], &[0x41, 2, 0]);
 
     let b = Request::GetProfile { slot: 1, first: 8 }.encode();
@@ -570,4 +578,17 @@ fn command_codes_are_stable() {
     assert_eq!(cmd::SET_SOCD, 0x45);
     assert_eq!(cmd::SAVE_PROFILE, 0x46);
     assert_eq!(cmd::LOAD_DEFAULTS, 0x47);
+}
+
+#[test]
+fn activate_carries_the_focus_flag_in_byte_2() {
+    let r = Request::ActivateProfile {
+        slot: 1,
+        focus: true,
+    };
+    let mut b = r.encode();
+    assert_eq!(b[..3], [cmd::ACTIVATE_PROFILE, 1, 1]);
+    assert_eq!(Request::decode_checked(&b), Ok(r));
+    b[2] = 2;
+    assert!(Request::decode_checked(&b).is_err());
 }

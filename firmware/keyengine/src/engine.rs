@@ -214,6 +214,11 @@ impl<X: ExtraAction, const N: usize> Engine<X, N> {
         }
     }
 
+    /// Every layer off but the base and `layer` (a profile key; keymux `TO`).
+    pub fn go_to(&mut self, layer: LayerId) {
+        self.layers.to(layer);
+    }
+
     /// Every layer off but the base (a profile switch, with all keys up).
     pub const fn leave_to_base(&mut self) {
         self.layers.leave_to_base();
@@ -296,8 +301,9 @@ impl<X: ExtraAction, const N: usize> Engine<X, N> {
 
     /// `u` (opposed by `other`) went down or up: the old winner of the pair comes up, the new one goes down.
     fn socd_change(&mut self, u: u8, other: u8, down: bool, sink: &mut impl Sink<X>) {
-        let winner =
-            |held: &Buf<u8, MAX_SOCD_HELD>| held.iter().rev().find(|&&h| h == u || h == other).copied();
+        let winner = |held: &Buf<u8, MAX_SOCD_HELD>| {
+            held.iter().rev().find(|&&h| h == u || h == other).copied()
+        };
         let before = winner(&self.socd);
         let at = self.socd.position(|&h| h == u);
         match (down, at) {

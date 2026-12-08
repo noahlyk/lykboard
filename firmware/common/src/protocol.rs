@@ -185,6 +185,8 @@ pub enum Request {
     /// Make a slot the active profile at the start of the next scan. RAM only.
     ActivateProfile {
         slot: u8,
+        /// The switch follows a window or focus change on the host: it ends the on-board override (byte 2 bit 0).
+        focus: bool,
     },
     /// Parameters of keys `first .. first + KEYS_PER_PROFILE_READ` of a slot.
     GetProfile {
@@ -281,8 +283,9 @@ impl Request {
             Self::CalReset => cmd::CAL_RESET,
             Self::Bootloader => cmd::BOOTLOADER,
             Self::ProfileInfo => cmd::PROFILE_INFO,
-            Self::ActivateProfile { slot } => {
+            Self::ActivateProfile { slot, focus } => {
                 b[1] = slot;
+                b[2] = u8::from(focus);
                 cmd::ACTIVATE_PROFILE
             }
             Self::GetProfile { slot, first } => {
@@ -432,7 +435,14 @@ impl Request {
             cmd::CAL_RESET => Self::CalReset,
             cmd::BOOTLOADER => Self::Bootloader,
             cmd::PROFILE_INFO => Self::ProfileInfo,
-            cmd::ACTIVATE_PROFILE => Self::ActivateProfile { slot: slot()? },
+            cmd::ACTIVATE_PROFILE => Self::ActivateProfile {
+                slot: slot()?,
+                focus: match b.get(2) {
+                    None | Some(0) => false,
+                    Some(1) => true,
+                    Some(_) => return Err(Status::BadArgument),
+                },
+            },
             cmd::GET_PROFILE => Self::GetProfile {
                 slot: slot()?,
                 first: key(2)?,

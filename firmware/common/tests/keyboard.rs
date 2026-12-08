@@ -83,7 +83,7 @@ fn usages(r: &NkroReport) -> Vec<u8> {
 }
 
 fn home_row_mods() -> Keymap {
-    let mut m = Keymap::default_for_slot(1);
+    let mut m = Keymap::plain();
     m.layers[0][k("R4C5")] = Action::ModTap(key::F, key::LSHIFT);
     m.layers[0][k("R4C4")] = Action::ModTap(key::D, key::LCTRL);
     m
@@ -138,7 +138,7 @@ fn a_same_hand_roll_types_both_letters_in_order() {
 
 #[test]
 fn a_one_shot_shift_applies_to_the_next_key_only() {
-    let mut m = Keymap::default_for_slot(1);
+    let mut m = Keymap::plain();
     let caps = k("R1C1");
     m.layers[0][caps] = Action::OneShot(key::LSHIFT);
     let mut b = Board::new(m);
@@ -154,7 +154,7 @@ fn a_one_shot_shift_applies_to_the_next_key_only() {
 
 #[test]
 fn a_one_shot_left_alone_times_out() {
-    let mut m = Keymap::default_for_slot(1);
+    let mut m = Keymap::plain();
     let caps = k("R1C1");
     m.layers[0][caps] = Action::OneShot(key::LSHIFT);
     m.mt.oneshot_timeout_ms = 200;
@@ -167,7 +167,7 @@ fn a_one_shot_left_alone_times_out() {
 
 #[test]
 fn a_tap_dance_decides_by_time_and_by_the_second_tap() {
-    let mut m = Keymap::default_for_slot(1);
+    let mut m = Keymap::plain();
     let q = k("R3C2");
     m.layers[0][q] = Action::TapDance(Sub::Key(key::Q), Sub::Key(key::ESC));
     let mut b = Board::new(m);
@@ -190,7 +190,7 @@ fn a_tap_dance_decides_by_time_and_by_the_second_tap() {
 
 #[test]
 fn toggled_and_momentary_layers_with_latching() {
-    let mut m = Keymap::default_for_slot(1);
+    let mut m = Keymap::plain();
     let (tg, mo, a) = (k("R1C13"), k("R1C12"), k("R4C2"));
     m.layers[0][tg] = Action::Tg(3);
     m.layers[0][mo] = Action::Mo(4);
@@ -219,10 +219,10 @@ fn toggled_and_momentary_layers_with_latching() {
 
 #[test]
 fn command_and_profile_keys_send_events_and_nothing_else() {
-    let mut m = Keymap::default_for_slot(1);
+    let mut m = Keymap::plain();
     let (c, p) = (k("R1C12"), k("R1C13"));
     m.layers[0][c] = Action::Cmd(42);
-    m.layers[0][p] = Action::Profile(0);
+    m.layers[0][p] = Action::Profile(0, 0);
     let mut b = Board::new(m);
     assert_eq!(usages(&b.step(&[c], &[])), [] as [u8; 0]);
     assert_eq!(
@@ -238,7 +238,7 @@ fn command_and_profile_keys_send_events_and_nothing_else() {
         })
     );
     b.step(&[p], &[]);
-    assert_eq!(b.kb.take_event(), Some(BoardEvent::Profile(0)));
+    assert_eq!(b.kb.take_event(), Some(BoardEvent::Profile(0, 0)));
     assert_eq!(b.kb.take_event(), None);
     b.step(&[], &[p]);
     assert_eq!(b.kb.take_event(), None, "profile keys act at key-down only");
@@ -246,7 +246,7 @@ fn command_and_profile_keys_send_events_and_nothing_else() {
 
 #[test]
 fn defaults_still_type_as_before_scan_by_scan() {
-    let mut b = Board::new(Keymap::default_for_slot(1));
+    let mut b = Board::new(Keymap::plain());
     let (fnk, h) = (k("R6C11"), k("R4C7"));
     b.step(&[fnk], &[]);
     assert_eq!(usages(&b.step(&[h], &[])), [key::LEFT]);

@@ -16,7 +16,7 @@
 //! commands of protocol 5 are `handle_keymap`.
 
 use crate::engine::{Engine, KeyTarget};
-use crate::keymap::Keyboard;
+use crate::keymap::{BoardEvent, DEFAULT_KEYMAP, Keyboard};
 use crate::keymaps::{self, Keymap, KeymapSet};
 use crate::keytable::NUM_KEYS;
 use crate::modes::Modes;
@@ -29,6 +29,9 @@ use crate::protocol_keymap::{self as pk, ACTIONS_PER_REPORT, SwitchState};
 use crate::socd::MAX_SOCD_PAIRS;
 use crate::stream;
 use crate::switch::{Event, Refused, Source, Switcher};
+
+const GAMING: usize = 0;
+const TYPING: usize = 1;
 
 /// What `handle` decided.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +56,13 @@ pub struct ProfileService {
     /// Bumped whenever the running keymap's settings may have changed (edit of the active slot, a switch), so the
     /// scan reconfigures its `Keyboard`.
     keymap_gen: u32,
+    /// The game mode (keymux's): "base" is the gaming slot while it is on.
+    game: bool,
+    /// The layer a profile key asked for, until its switch has happened.
+    layer: Option<u8>,
+    /// What `sync_keyboard` last gave the `Keyboard`.
+    synced_gen: u32,
+    synced_slot: usize,
     pub switch: Switcher,
     /// Per-key modes in force and the host heartbeat.
     pub modes: Modes,
@@ -106,6 +116,10 @@ impl ProfileService {
 
     pub fn from_sets(set: ProfileSet, page_error: u8, keymaps: KeymapSet, keymap_page: u8) -> Self {
         Self {
+            game: set.boot_slot as usize == GAMING,
+            layer: None,
+            synced_gen: 0,
+            synced_slot: (set.boot_slot as usize).min(NUM_SLOTS - 1),
             boot_slot: set.boot_slot,
             engine: Engine::new(set),
             page_error,
@@ -148,12 +162,90 @@ impl ProfileService {
         }
     }
 
+    /// The slot being gone to: the one waiting for the keys to come up, else the active one.
+    pub fn target_slot(&self) -> usize {
+        self.switch
+            .pending()
+            .map_or_else(|| self.engine.active_slot(), usize::from)
+    }
+
+    /// The keymap the keys go through. Under the boot protocol (a BIOS, where no keymux would run either) the
+    /// board is a plain keyboard.
+    pub fn keymap_for(&self, boot_protocol: bool) -> &Keymap {
+        if boot_protocol {
+            &DEFAULT_KEYMAP
+        } else {
+            self.active_keymap()
+        }
+    }
+
+    /// Once per scan, before the keys: a switch or an edit reaches `kb`. Typing and gaming are one keyboard with
+    /// the game mode off or on, so a switch between them keeps the layers; any other switch starts on the base.
+    pub fn sync_keyboard(&mut self, kb: &mut Keyboard) {
+        if self.keymap_gen != self.synced_gen {
+            self.synced_gen = self.keymap_gen;
+            let (from, to) = (self.synced_slot, self.engine.active_slot());
+            self.synced_slot = to;
+            if from == to || (from <= TYPING && to <= TYPING) {
+                kb.configure(self.active_keymap());
+            } else {
+                kb.switch_to(self.active_keymap());
+            }
+        }
+        if self.switch.pending().is_none()
+            && let Some(layer) = self.layer.take()
+        {
+            kb.go_to_layer(layer);
+        }
+    }
+
+    /// A `Profile` or `GameMode` key.
+    pub fn board_event(&mut self, e: BoardEvent) {
+        match e {
+            BoardEvent::Profile(slot, layer) => {
+                self.board_toggle(slot);
+                self.layer = Some(layer);
+            }
+            BoardEvent::GameMode => self.toggle_game(),
+            BoardEvent::Cmd { .. } => {}
+        }
+    }
+
     /// An on-board profile key for `slot` (see `switch`).
     pub fn board_toggle(&mut self, slot: u8) {
         if (slot as usize) < NUM_SLOTS {
+            let slot = match slot as usize {
+                TYPING if self.game => GAMING as u8,
+                s => {
+                    self.game |= s == GAMING;
+                    slot
+                }
+            };
             self.switch
                 .board_toggle(slot, self.engine.active_slot() as u8);
             self.apply_switch();
+        }
+    }
+
+    /// The game mode key. In steno and practice only the mode changes, as in keymux, where those layers stay on top.
+    pub fn toggle_game(&mut self) {
+        self.game = !self.game;
+        let active = self.target_slot();
+        if active <= TYPING {
+            let slot = if self.game { GAMING } else { TYPING };
+            self.switch.board_switch(slot as u8);
+            self.apply_switch();
+        }
+    }
+
+    pub const fn game_mode(&self) -> bool {
+        self.game
+    }
+
+    /// The host moved to `slot`: gaming and typing say whether a game is in front.
+    const fn host_game(&mut self, slot: u8) {
+        if slot as usize <= TYPING {
+            self.game = slot as usize == GAMING;
         }
     }
 
@@ -170,6 +262,8 @@ impl ProfileService {
             let _ = self.engine.load_defaults(n);
         }
         self.keymaps = KeymapSet::defaults().slots;
+        self.game = false;
+        self.layer = None;
         self.boot_slot = profile::DEFAULT_BOOT_SLOT as u8;
         self.switch = Switcher::new();
         self.switch.set_keys_down(keep);
@@ -345,16 +439,23 @@ impl ProfileService {
                 page_error: self.page_error,
                 key_params_len: KEY_PARAMS_LEN as u8,
             }),
-            Request::ActivateProfile { slot } => {
+            Request::ActivateProfile { slot, focus } => {
                 if slot as usize >= NUM_SLOTS {
                     return Handled::Reply(refused(
                         cmd::ACTIVATE_PROFILE,
                         profile::ProfileError::BadSlot,
                     ));
                 }
-                match self.switch.host_request(slot) {
+                let asked = if focus {
+                    self.switch.focus_request(slot);
+                    Ok(())
+                } else {
+                    self.switch.host_request(slot)
+                };
+                match asked {
                     // Applied now if no key is down, else as soon as all keys are up.
                     Ok(()) => {
+                        self.host_game(slot);
                         self.apply_switch();
                         ack(cmd::ACTIVATE_PROFILE, Status::Ok, 0)
                     }

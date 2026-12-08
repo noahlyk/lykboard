@@ -702,7 +702,13 @@ pub fn run(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> {
             })
         }
         Cmd::Profile(ProfileCmd::Activate { slot }) => {
-            ack(link, Request::ActivateProfile { slot: *slot })?;
+            ack(
+                link,
+                Request::ActivateProfile {
+                    slot: *slot,
+                    focus: false,
+                },
+            )?;
             Ok(if json {
                 format!("{{\"ok\":true,\"active\":{slot}}}\n")
             } else {

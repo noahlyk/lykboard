@@ -2,7 +2,11 @@
 //! letting it go hands the press back. The oracle is keymux's own tests and its `emit_socd` (no mod-tap is decided
 //! by an SOCD key).
 
-#![allow(clippy::doc_markdown)]
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::doc_markdown,
+    clippy::missing_const_for_fn
+)]
 
 mod common;
 use common::*;

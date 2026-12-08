@@ -15,7 +15,9 @@
 //! | `dt:b/c`, `dt:esc/mo:3` | tap-dance: tap (or hold) / double tap; parts are a key, `mo:` `tg:` `to:` or `osm:` |
 //! | `osm:lshift` | one-shot modifier |
 //! | `cmd:42` | send command id 42 to the host |
-//! | `profile:2` | on-board profile toggle |
+//! | `profile:2`, `profile:1/4` | on-board profile toggle (and the layer it turns on) |
+//! | `socd:a/d` | of the two, the key pressed last is the only one down |
+//! | `game` | game mode on or off |
 //! | `consumer:0xe2`, `mouse:left`, `mouse:btn1`, `fn`, `mouselayer`, `boot`, `wasd` | board keys |
 
 use std::fmt::Write as _;
@@ -55,9 +57,9 @@ keymap commands (protocol 5; edits are RAM only until `profile save <slot>`, whi
   taps                                      tap statistics of every key (average tap, samples, thresholds)
   heartbeat                                 host heartbeat; prints the active slot, override and raw-key state
 actions: a | ctrl+shift+t | trans | none | mo:N | tg:N | to:N | mt:tap/hold | dt:tap/double | osm:mod | cmd:N |
-         profile:N | consumer:0xNN | mouse:left|right|up|down|wheelup|wheeldown|panleft|panright|btn1-5 | fn |
+         profile:N[/layer] | socd:key/opposing | game | consumer:0xNN | mouse:left|right|up|down|wheelup|wheeldown|panleft|panright|btn1-5 | fn |
          mouselayer | boot | wasd
-layers: 0-5 or base, fn, mouse, l3, l4, l5";
+layers: 0-5 or base, fn, mouse, nav, nohrm, cmd";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cmd {
@@ -261,7 +263,16 @@ pub fn parse_action(s: &str) -> Result<Action, String> {
         Some(("to", v)) => Action::To(n8(v)?),
         Some(("osm", v)) => Action::OneShot(parse_usage(v)?),
         Some(("cmd", v)) => Action::Cmd(v.parse().map_err(|_| format!("bad command id {v:?}"))?),
-        Some(("profile", v)) => Action::Profile(parse_slot(v)?),
+        Some(("profile", v)) => {
+            let (s, l) = v.split_once('/').unwrap_or((v, "0"));
+            Action::Profile(parse_slot(s)?, parse_layer(l)?)
+        }
+        Some(("socd", v)) => {
+            let (k, o) = v
+                .split_once('/')
+                .ok_or("socd needs key/opposing, e.g. socd:a/d")?;
+            Action::Socd(parse_usage(k)?, parse_usage(o)?)
+        }
         Some(("consumer", v)) => Action::Consumer(
             u16::from_str_radix(v.trim_start_matches("0x"), 16)
                 .map_err(|_| format!("bad consumer usage {v:?}"))?,
@@ -301,6 +312,7 @@ pub fn parse_action(s: &str) -> Result<Action, String> {
             "mouselayer" => Action::MouseLayer,
             "boot" | "bootloader" => Action::Bootloader,
             "wasd" => Action::ToggleWasd,
+            "game" => Action::GameMode,
             _ if l.contains('+') => {
                 let mut parts: Vec<&str> = l.split('+').collect();
                 let key = parts.pop().unwrap_or_default();
@@ -354,7 +366,10 @@ pub fn action_text(a: Action) -> String {
         Action::TapDance(a, b) => format!("dt:{}/{}", sub_text(a), sub_text(b)),
         Action::OneShot(u) => format!("osm:{}", usage_name(u)),
         Action::Cmd(id) => format!("cmd:{id}"),
-        Action::Profile(s) => format!("profile:{s}"),
+        Action::Profile(s, 0) => format!("profile:{s}"),
+        Action::Profile(s, l) => format!("profile:{s}/{l}"),
+        Action::Socd(u, o) => format!("socd:{}/{}", usage_name(u), usage_name(o)),
+        Action::GameMode => "game".into(),
     }
 }
 
@@ -929,6 +944,9 @@ mod tests {
             "osm:ralt",
             "cmd:42",
             "profile:2",
+            "profile:1/4",
+            "socd:a/d",
+            "game",
             "consumer:0xe2",
             "mouse:wheelup",
             "mouse:btn4",
@@ -970,9 +988,9 @@ mod tests {
             "{j}"
         );
         assert!(j.contains("{\"key\":\"R4C7\",\"action\":\"left\"}"), "{j}");
-        go(&f, "layer", "set 1 l3 4", false).unwrap();
+        go(&f, "layer", "set 1 nav 4", false).unwrap();
         let l = go(&f, "layer", "get 1", false).unwrap();
-        assert!(l.contains("layer 3 l3     priority 4"), "{l}");
+        assert!(l.contains("layer 3 nav    priority 4"), "{l}");
         assert!(l.contains("layer 0 base   priority 0  on"), "{l}");
         go(
             &f,

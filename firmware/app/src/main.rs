@@ -657,8 +657,6 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
     let mut last_pad = GamepadReport::ZERO;
     let mut mouse = MouseKeys::new();
     let mut last_buttons = 0u8;
-    let mut keymap_gen = u32::MAX;
-    let mut running_slot = usize::MAX;
     // Not a `Ticker`: behind schedule it would run scan after scan without yielding to USB (`health`)
     let period = (REPORT_PERIOD_NS / 1000) as u64;
     let mut deadline = Instant::now().as_micros();
@@ -723,26 +721,19 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             s.raw = keys;
             // Pending profile switches and live edits take effect here, between scans, never in the middle of one;
             // then rapid trigger per key and SOCD per pair give the keys that are down.
-            let slot = s.profiles.engine.active_slot();
+            let slot = s.profiles.target_slot();
+            let boot = BOOT_PROTOCOL.load(Ordering::Relaxed);
             // Steno with the brain takes its keys out first (`steno.rs`); calibration takes every key. `any_down`
             // is about the fingers, whatever was taken.
             let scanned = *s.profiles.engine.process(&s.distance);
             let steno::Scan {
                 keys: down,
                 any_down,
-            } = steno::filter(slot, calibrating, scanned, ms);
+            } = steno::filter(if boot { 1 } else { slot }, calibrating, scanned, ms);
             let Shared { kb, profiles, .. } = s;
-            let map = profiles.active_keymap();
-            // A switch (only ever with all keys up) or a keymap edit: take over the keymap's settings.
-            if profiles.keymap_gen() != keymap_gen {
-                keymap_gen = profiles.keymap_gen();
-                if slot == running_slot {
-                    kb.configure(map);
-                } else {
-                    kb.switch_to(map);
-                    running_slot = slot;
-                }
-            }
+            // A switch (only ever with all keys up), a keymap edit or a profile key's layer.
+            profiles.sync_keyboard(kb);
+            let map = profiles.keymap_for(boot);
             kb.tick(map, ms);
             // Raw-mode keys go to the host while its heartbeat lasts; they change only with all keys up.
             let modes = map.modes;
@@ -754,7 +745,7 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
                 Change::None => {}
             }
             let raw = *profiles.modes.raw();
-            let map = profiles.active_keymap();
+            let map = profiles.keymap_for(boot);
             for (i, &d) in down.iter().enumerate() {
                 let d = d && !raw[i];
                 if d != kb.is_pressed(i) {
@@ -770,7 +761,7 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             while let Some(e) = kb.take_event() {
                 match e {
                     BoardEvent::Cmd { id, down } => push_event(Event::Cmd { id, down }),
-                    BoardEvent::Profile(slot) => profiles.board_toggle(slot),
+                    e @ (BoardEvent::Profile(..) | BoardEvent::GameMode) => profiles.board_event(e),
                 }
             }
             // A waiting profile switch happens once every key is up; the host hears of every switch.

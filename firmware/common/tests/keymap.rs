@@ -364,8 +364,8 @@ fn shift_ctrl_on_top_of_fn_arrows() {
 
 #[test]
 fn all_76_keys_at_once_nkro() {
-    // The gaming slot: the others have profile keys on F1, F8 and F10.
-    let map = Keymap::default_for_slot(0);
+    // The common tables: the slots have profile keys, home-row mods and layer keys.
+    let map = Keymap::plain();
     let mut kb = Keyboard::new();
     // The mouse layer key goes down last: pressed first it would turn the right-hand keys into mouse keys.
     let layer = key_index("R3C1").unwrap();

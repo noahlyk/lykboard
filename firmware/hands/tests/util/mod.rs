@@ -1,0 +1,245 @@
+//! The board as the scan task runs it: rapid-trigger engine, steno filter, the active slot's keymap, the switcher.
+
+#![allow(
+    dead_code,
+    clippy::cast_possible_truncation,
+    clippy::missing_const_for_fn,
+    clippy::needless_range_loop
+)]
+
+use steno_common::keymap::{BoardEvent, Keyboard};
+use steno_common::keytable::{NUM_KEYS, key_index};
+use steno_common::protocol::{Request, Response, Status};
+use steno_common::service::{Handled, ProfileService};
+use steno_hands::link::HandsLink;
+use steno_hands::scankeys::ScanKeys;
+use steno_protocol::link::{FRAME_LEN, Header, Message};
+
+pub const GAMING: usize = 0;
+pub const TYPING: usize = 1;
+pub const STENO: usize = 2;
+pub const PRACTICE: usize = 3;
+
+pub const F1: &str = "R1C2";
+pub const F8: &str = "R1C9";
+pub const F10: &str = "R1C11";
+pub const ESC: &str = "R4C1";
+pub const FN: &str = "R6C11";
+pub const THUMBS: [&str; 4] = ["T1", "T2", "T3", "T4"];
+
+pub fn idx(id: &str) -> usize {
+    key_index(id).unwrap()
+}
+
+pub fn link(brain: bool) -> HandsLink {
+    let mut link = HandsLink::new(b"test", 0);
+    if brain {
+        let mut frame = [0u8; FRAME_LEN];
+        link.next_frame(0, &mut frame);
+        Message::HelloReply {
+            caps: 0,
+            slot: 0,
+            blob_id: 0,
+            dict_version: 0,
+            fw: b"brain",
+        }
+        .encode(
+            Header {
+                seq: 1,
+                ack: 1,
+                flags: 0,
+            },
+            &mut frame,
+        )
+        .unwrap();
+        link.on_frame(0, &frame);
+        assert!(link.alive(1));
+    }
+    link
+}
+
+pub struct Board {
+    pub svc: ProfileService,
+    pub kb: Keyboard,
+    pub keys: ScanKeys,
+    pub link: HandsLink,
+    brain: bool,
+    pub held: [bool; NUM_KEYS],
+    pub ms: u32,
+    /// The host asked for the boot protocol (a BIOS).
+    pub boot_protocol: bool,
+    /// Every distinct keyboard report since `clear`, usages in ascending order.
+    pub reports: Vec<Vec<u8>>,
+    pub consumers: Vec<u16>,
+    /// Command ids that went down.
+    pub cmds: Vec<u16>,
+    /// Every keyboard usage seen in any report since `clear`.
+    pub seen: Vec<u8>,
+}
+
+impl Board {
+    pub fn new(brain: bool) -> Self {
+        Self::with(ProfileService::from_pages(&[0xFF; 64], &[0xFF; 64]), brain)
+    }
+
+    pub fn with(svc: ProfileService, brain: bool) -> Self {
+        let mut kb = Keyboard::new();
+        kb.switch_to(svc.active_keymap());
+        let mut b = Self {
+            svc,
+            kb,
+            keys: ScanKeys::new(),
+            link: link(brain),
+            brain,
+            held: [false; NUM_KEYS],
+            ms: 1,
+            boot_protocol: false,
+            reports: Vec::new(),
+            consumers: Vec::new(),
+            cmds: Vec::new(),
+            seen: Vec::new(),
+        };
+        b.scan();
+        b
+    }
+
+    pub fn slot(&self) -> usize {
+        self.svc.engine.active_slot()
+    }
+
+    pub fn scan(&mut self) {
+        self.ms += 1;
+        // the made-up brain keeps saying it is there, and never takes a stroke
+        if self.brain && self.ms.is_multiple_of(100) {
+            let mut frame = [0u8; FRAME_LEN];
+            Message::Heartbeat { uptime_ms: self.ms }
+                .encode(
+                    Header {
+                        seq: (self.ms / 100) as u16 + 1,
+                        ack: 1,
+                        flags: 0,
+                    },
+                    &mut frame,
+                )
+                .unwrap();
+            self.link.on_frame(self.ms, &frame);
+        }
+        let slot = self.svc.target_slot();
+        let depths = self.held.map(|d| if d { 1000 } else { 0 });
+        let scanned = *self.svc.engine.process(&depths);
+        let steno = slot == STENO && !self.boot_protocol;
+        let s = self
+            .keys
+            .scan(&mut self.link, steno, false, scanned, self.ms);
+        self.svc.sync_keyboard(&mut self.kb);
+        let boot = self.boot_protocol;
+        self.kb.tick(self.svc.keymap_for(boot), self.ms);
+        for (i, &d) in s.keys.iter().enumerate() {
+            if d != self.kb.is_pressed(i) {
+                if d {
+                    self.kb.press_in(self.svc.keymap_for(boot), i);
+                } else {
+                    self.kb.release_in(self.svc.keymap_for(boot), i);
+                }
+            }
+        }
+        while let Some(e) = self.kb.take_event() {
+            if let BoardEvent::Cmd { id, down: true } = e {
+                self.cmds.push(id);
+            }
+            self.svc.board_event(e);
+        }
+        self.svc.on_scan(!s.any_down && self.kb.all_up());
+        let r = self.kb.reports();
+        let usages: Vec<u8> = r.keyboard.usages().collect();
+        if self
+            .reports
+            .last()
+            .map_or(!usages.is_empty(), |l| *l != usages)
+        {
+            self.reports.push(usages);
+        }
+        let c = r.consumer.usage();
+        if c != 0 && self.consumers.last() != Some(&c) {
+            self.consumers.push(c);
+        }
+        self.seen.extend(self.kb.reports().keyboard.usages());
+    }
+
+    pub fn set(&mut self, id: &str, down: bool) {
+        self.held[idx(id)] = down;
+        self.scan();
+    }
+
+    /// Press in order, release in reverse, then two idle scans (the switch, and the new steno mode).
+    pub fn chord(&mut self, ids: &[&str]) {
+        for id in ids {
+            self.set(id, true);
+        }
+        for id in ids.iter().rev() {
+            self.set(id, false);
+        }
+        self.scan();
+        self.scan();
+    }
+
+    pub fn tap(&mut self, id: &str) {
+        self.chord(&[id]);
+    }
+
+    pub fn fn_esc(&mut self) {
+        self.chord(&[FN, ESC]);
+    }
+
+    /// Time passes with the keys as they are (one scan per millisecond).
+    pub fn wait(&mut self, ms: u32) {
+        for _ in 0..ms {
+            self.scan();
+        }
+    }
+
+    /// Lets the taps still on their way out reach the host, then forgets what was seen.
+    pub fn clear(&mut self) {
+        self.wait(40);
+        self.seen.clear();
+        self.reports.clear();
+        self.consumers.clear();
+        self.cmds.clear();
+    }
+
+    /// A host switch caused by a window or focus change.
+    pub fn focus(&mut self, slot: usize) -> Status {
+        let r = self.svc.handle(&Request::ActivateProfile {
+            slot: slot as u8,
+            focus: true,
+        });
+        self.scan();
+        self.scan();
+        match r {
+            Handled::Reply(Response::Ack { status, .. }) => status,
+            h => panic!("{h:?}"),
+        }
+    }
+
+    pub fn host(&mut self, slot: usize) -> Status {
+        let r = self.svc.handle(&Request::ActivateProfile {
+            slot: slot as u8,
+            focus: false,
+        });
+        self.scan();
+        self.scan();
+        match r {
+            Handled::Reply(Response::Ack { status, .. }) => status,
+            h => panic!("{h:?}"),
+        }
+    }
+
+    /// A board in `slot`, put there by the host (no override).
+    pub fn in_slot(slot: usize, brain: bool) -> Self {
+        let mut b = Self::new(brain);
+        assert_eq!(b.host(slot), Status::Ok);
+        assert_eq!(b.slot(), slot);
+        b.seen.clear();
+        b
+    }
+}

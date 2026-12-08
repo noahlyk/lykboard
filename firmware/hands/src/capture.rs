@@ -2,7 +2,7 @@
 //!
 //! The map follows keymux's default QWERTY steno layout (`keymux/src/steno/layouts/qwerty.ron`, Plover's keyboard
 //! machine) on this board's keys, with the vowels on the tilted thumb pairs as `layout/layout.html` marks them
-//! (`A O | E U`). [`StenoMap::lyk`] is lyk's variant (`lyk-steno-theory/src/view.rs`): the star on `Y` alone, the
+//! (`A O | E U`). [`StenoMap::LYK`] is lyk's, as the owner's keymux builds it: the star on `Y` and `H`, the
 //! join key `+` (bit 23) on `T` and `G`.
 //!
 //! A stroke ends when every key is up (keymux's `ChordState`); a key that shares its bits with another held key
@@ -83,9 +83,10 @@ const PLOVER_STAR: &[(&str, u32)] = &[
     ("R4C7", bit::STAR),
     ("R3C7", bit::STAR),
 ];
-/// lyk's: the star on Y, the join key on T and G.
+/// lyk's: the star on Y and H, the join key on T and G.
 const LYK_KEYS: &[(&str, u32)] = &[
     ("R3C7", bit::STAR),
+    ("R4C7", bit::STAR),
     ("R3C6", bit::JOIN),
     ("R4C6", bit::JOIN),
 ];
@@ -184,6 +185,20 @@ impl Capture {
             .filter(|(_, d)| **d)
             .fold(0, |acc, (k, _)| acc | self.map.bits(k));
         (true, self.chord.release(bits & !still))
+    }
+
+    /// The stroke held now, if a key went down since the last one was sent.
+    pub const fn pending(&self) -> Option<u32> {
+        if self.chord.is_fresh() {
+            Some(self.chord.pending())
+        } else {
+            None
+        }
+    }
+
+    /// The held stroke was sent as a repeat: letting go must not send it again.
+    pub const fn mark_sent(&mut self) {
+        self.chord.mark_sent();
     }
 
     /// Drop the chord in progress (profile switch, the brain lost mid-stroke).

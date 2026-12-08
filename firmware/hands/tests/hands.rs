@@ -59,7 +59,11 @@ fn the_number_row_is_the_number_bar_and_lyk_has_its_join_key() {
     assert_eq!(StenoMap::LYK.bits(key("R3C6")), bit::JOIN);
     assert_eq!(StenoMap::LYK.bits(key("R4C6")), bit::JOIN);
     assert_eq!(StenoMap::LYK.bits(key("R3C7")), bit::STAR);
-    assert_eq!(StenoMap::LYK.bits(key("R4C7")), 0);
+    assert_eq!(
+        StenoMap::LYK.bits(key("R4C7")),
+        bit::STAR,
+        "H, as keymux binds it"
+    );
 }
 
 /// What a stream of reports types on a US QWERTY host: each usage newly down, shifted or not.

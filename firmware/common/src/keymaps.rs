@@ -35,7 +35,11 @@ pub const NUM_LAYERS: usize = 6;
 pub const LAYER_BASE: u8 = 0;
 pub const LAYER_FN: u8 = 1;
 pub const LAYER_MOUSE: u8 = 2;
-pub const LAYER_NAMES: [&str; NUM_LAYERS] = ["base", "fn", "mouse", "l3", "l4", "l5"];
+/// Layers 3-5 are free; the default profiles use them for these.
+pub const LAYER_NAV: u8 = 3;
+pub const LAYER_NOHRM: u8 = 4;
+pub const LAYER_CMD: u8 = 5;
+pub const LAYER_NAMES: [&str; NUM_LAYERS] = ["base", "fn", "mouse", "nav", "nohrm", "cmd"];
 /// Default priorities: Fn above the mouse layer, user layers like keymux's default (1).
 pub const DEFAULT_PRIORITY: [u8; NUM_LAYERS] = [0, 2, 1, 1, 1, 1];
 
@@ -57,7 +61,8 @@ pub enum Extra {
     Bootloader,
     ToggleWasd,
     Cmd(u16),
-    Profile(u8),
+    Profile(u8, u8),
+    GameMode,
 }
 
 impl ExtraAction for Extra {
@@ -133,6 +138,28 @@ impl MtSettings {
         oneshot_timeout_ms: Timing::DEFAULT.oneshot_timeout_ms,
         learn: true,
         tap_scans: keyengine::queue::DEFAULT_TAP_SCANS,
+    };
+
+    /// The owner's keymux `mt_config` and `tapping_term_ms`: what the default profiles run with.
+    pub const OWNER: Self = Self {
+        mt: MtConfig {
+            tapping_term_ms: 130,
+            permissive_hold: true,
+            same_hand_roll_detection: false,
+            opposite_hand_chord_detection: true,
+            multi_mod_detection: true,
+            multi_mod_threshold: 2,
+            adaptive_timing: true,
+            predictive_scoring: true,
+            roll_detection_window_ms: 150,
+            chord_detection_window_ms: 50,
+            double_tap_then_hold: true,
+            double_tap_window_ms: 100,
+            cross_hand_unwrap: true,
+            adaptive_target_margin_ms: 15,
+            hold_do_nothing_emits_tap: true,
+        },
+        ..Self::DEFAULT
     };
 
     pub const fn engine(&self) -> MtConfig {
@@ -282,6 +309,8 @@ pub mod kind {
     pub const ONE_SHOT: u8 = 15;
     pub const CMD: u8 = 16;
     pub const PROFILE: u8 = 17;
+    pub const SOCD: u8 = 18;
+    pub const GAME_MODE: u8 = 19;
 }
 
 /// A tap-dance part in 12 bits: kind (4 bits: 0 key, 1 MO, 2 TG, 3 TO, 4 one-shot) and an 8-bit argument. Keys
@@ -338,7 +367,9 @@ impl Action {
             }
             Self::OneShot(m) => [kind::ONE_SHOT, m, 0, 0],
             Self::Cmd(id) => [kind::CMD, le(id)[0], le(id)[1], 0],
-            Self::Profile(s) => [kind::PROFILE, s, 0, 0],
+            Self::Profile(s, l) => [kind::PROFILE, s, l, 0],
+            Self::Socd(u, o) => [kind::SOCD, u, o, 0],
+            Self::GameMode => [kind::GAME_MODE, 0, 0, 0],
         })
     }
 
@@ -379,7 +410,9 @@ impl Action {
             }
             kind::ONE_SHOT => (Self::OneShot(b[1]), 2),
             kind::CMD => (Self::Cmd(u16_), 3),
-            kind::PROFILE => (Self::Profile(b[1]), 2),
+            kind::PROFILE => (Self::Profile(b[1], b[2]), 3),
+            kind::SOCD => (Self::Socd(b[1], b[2]), 3),
+            kind::GAME_MODE => (Self::GameMode, 1),
             _ => return None,
         };
         if unused(used) { Some(a) } else { None }
@@ -404,7 +437,11 @@ impl Action {
             Self::TapDance(a, b) if !sub_ok(a) || !sub_ok(b) => {
                 Err("tap-dance parts: key, MO/TG/TO of an existing layer, or a one-shot modifier")
             }
-            Self::Profile(s) if s as usize >= NUM_SLOTS => Err("profile slot out of range"),
+            Self::Profile(s, _) if s as usize >= NUM_SLOTS => Err("profile slot out of range"),
+            Self::Profile(_, l) if !layer_ok(l) => Err("layer out of range"),
+            Self::Socd(u, o) if u == 0 || o == 0 || u == o => {
+                Err("SOCD needs two different usages")
+            }
             Self::Mouse(MouseAction::Button(n)) if n == 0 || n > BUTTONS => {
                 Err("mouse button out of range")
             }
@@ -433,7 +470,9 @@ impl Action {
             Self::TapDance(a, b) => E::TapDance(a, b),
             Self::OneShot(m) => E::OneShot(m),
             Self::Cmd(id) => E::Extra(Extra::Cmd(id)),
-            Self::Profile(s) => E::Extra(Extra::Profile(s)),
+            Self::Profile(s, l) => E::Extra(Extra::Profile(s, l)),
+            Self::Socd(u, o) => E::Socd(u, o),
+            Self::GameMode => E::Extra(Extra::GameMode),
         }
     }
 }
@@ -490,8 +529,8 @@ pub struct Keymap {
 }
 
 impl Keymap {
-    /// The compile-time tables and the slot's profile keys; learning is off in the gaming slot (0), as keymux pauses it in game mode.
-    pub const fn default_for_slot(slot: usize) -> Self {
+    /// The compile-time tables alone: no home-row mods, no profile keys.
+    pub const fn plain() -> Self {
         let mut layers = [[Action::Transparent; NUM_KEYS]; NUM_LAYERS];
         let mut i = 0;
         while i < NUM_KEYS {
@@ -504,24 +543,35 @@ impl Keymap {
             }
             i += 1;
         }
-        let over = slot_defaults(slot);
-        let mut i = 0;
-        while i < over.len() {
-            let (layer, id, action) = over[i];
-            let Some(key) = key_index(id) else {
-                panic!("slot defaults name a key id that is not in pcb/layout.json");
-            };
-            layers[layer as usize][key] = action;
-            i += 1;
-        }
-        let mut mt = MtSettings::DEFAULT;
-        mt.learn = slot != 0;
         Self {
             layers,
             priority: DEFAULT_PRIORITY,
-            mt,
+            mt: MtSettings::DEFAULT,
             modes: [KeyMode::Normal; NUM_KEYS],
         }
+    }
+
+    /// The common tables, the slot's defaults (`keymap::slot_defaults`) and the owner's mod-tap settings; learning
+    /// is off in the gaming slot (0), as keymux pauses it in game mode.
+    pub const fn default_for_slot(slot: usize) -> Self {
+        let mut map = Self::plain();
+        let groups = slot_defaults(slot);
+        let mut g = 0;
+        while g < groups.len() {
+            let mut i = 0;
+            while i < groups[g].len() {
+                let (layer, id, action) = groups[g][i];
+                let Some(key) = key_index(id) else {
+                    panic!("slot defaults name a key id that is not in pcb/layout.json");
+                };
+                map.layers[layer as usize][key] = action;
+                i += 1;
+            }
+            g += 1;
+        }
+        map.mt = MtSettings::OWNER;
+        map.mt.learn = slot != 0;
+        map
     }
 
     pub fn engine_priorities(&self) -> [u8; MAX_LAYERS] {

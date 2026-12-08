@@ -3,10 +3,11 @@
 //! - A switch waits until **all keys are up** (no key latched, `set_keys_down(false)`), so no key changes meaning
 //!   under a finger and no stale press or release crosses profiles.
 //! - The host (`ActivateProfile`, keymux following the focused window) asks with `host_request`.
-//! - An on-board `Profile(slot)` key asks with `board_toggle`: it switches and sets the **override**; while it is
-//!   on, host requests are refused (`Status::Overridden`). The next on-board toggle ends it: pressing the key of the
-//!   slot that is already overriding hands control back to the host (no switch); pressing another slot's key
-//!   switches and keeps the override.
+//! - An on-board `Profile` key asks with `board_toggle`: it switches and sets the **override**; while it is
+//!   on, ordinary host requests are refused (`Status::Overridden`). The next on-board toggle ends it: pressing the
+//!   key of the slot that is already overriding hands control back to the host (no switch); pressing another slot's
+//!   key switches and keeps the override.
+//! - A host request marked as caused by a window or focus change (`focus_request`) ends the override.
 //! - Every switch that happens is reported once (`take_event`), for the event the board pushes to the host.
 
 /// Who asked for a switch.
@@ -77,6 +78,18 @@ impl Switcher {
         }
         self.pending = Some((slot, Source::Host));
         Ok(())
+    }
+
+    /// The host's focused window changed: the override ends and the switch happens.
+    pub const fn focus_request(&mut self, slot: u8) {
+        self.override_on = false;
+        self.pending = Some((slot, Source::Host));
+    }
+
+    /// A switch by an on-board key that never hands control back (the game mode key).
+    pub const fn board_switch(&mut self, slot: u8) {
+        self.override_on = true;
+        self.pending = Some((slot, Source::Board));
     }
 
     /// An on-board profile key for `slot` went down; `active` is the slot running now.

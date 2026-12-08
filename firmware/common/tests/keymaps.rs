@@ -55,7 +55,10 @@ fn all_kinds() -> Vec<Action> {
         Action::TapDance(Sub::OneShot(key::LCTRL), Sub::To(5)),
         Action::OneShot(key::RALT),
         Action::Cmd(0xBEEF),
-        Action::Profile(3),
+        Action::Profile(3, 0),
+        Action::Profile(1, 4),
+        Action::Socd(4, 7),
+        Action::GameMode,
     ]
 }
 
@@ -63,14 +66,20 @@ fn all_kinds() -> Vec<Action> {
 fn defaults_are_the_compile_time_tables_plus_the_slot_defaults() {
     for slot in 0..NUM_SLOTS {
         let mut k = Keymap::default_for_slot(slot);
-        // Put the common action back under every slot default (which ones: hands/tests/profile_keys.rs).
-        for &(layer, id, action) in slot_defaults(slot) {
+        // Put the common action back under every slot default (what they do: hands/tests/parity.rs).
+        let mut seen = std::collections::HashSet::new();
+        for &(layer, id, action) in slot_defaults(slot).iter().flat_map(|g| g.iter()) {
             let i = key_index(id).unwrap();
             let layer = layer as usize;
+            assert!(
+                seen.insert((layer, i)),
+                "slot {slot}: {id} twice on layer {layer}"
+            );
             assert_eq!(k.layers[layer][i], action);
             k.layers[layer][i] = match layer {
                 0 => BASE[i],
-                _ => FN_LAYER[i].unwrap_or(Action::Transparent),
+                1 => FN_LAYER[i].unwrap_or(Action::Transparent),
+                _ => Action::Transparent,
             };
         }
         for i in 0..NUM_KEYS {
@@ -123,7 +132,9 @@ fn malformed_and_invalid_actions_are_refused() {
         Action::To(200),
         Action::ModTap(0, key::LSHIFT),
         Action::OneShot(key::A),
-        Action::Profile(NUM_SLOTS as u8),
+        Action::Profile(NUM_SLOTS as u8, 0),
+        Action::Profile(0, NUM_LAYERS as u8),
+        Action::Socd(4, 4),
         Action::TapDance(Sub::Mo(9), Sub::Key(key::A)),
         Action::TapDance(Sub::KeyMods(key::A, 1), Sub::Key(key::A)),
     ] {
