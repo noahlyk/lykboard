@@ -12,7 +12,7 @@
 //!   linker script and `esp_hal::psram`'s mapping).
 //! - Reading flash above 16 MB through the cache needs the SPI0 cache in 32-bit address mode (ESP-IDF's
 //!   `BOOTLOADER_CACHE_32BIT_ADDR_QUAD_FLASH`, experimental for quad flash): the second-stage bootloader espflash
-//!   writes must be built with it, else the lexicon (and a dictionary past 9.9 MB) reads as lower flash.
+//!   writes must be built with it, else the lexicon (and a dictionary past 10.9 MB) reads as lower flash.
 //! - The app slot an image update writes and the one it activates are the same by construction (`steno_brain_core::
 //!   ota`): the crate's `activate_next_partition` is not used, it picks the running slot when the OTA data is blank.
 //!   Nor is `OtaUpdater::new`, nor `PartitionEntry::partition_type` on a whole table: the crate `unwrap`s the

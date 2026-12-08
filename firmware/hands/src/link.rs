@@ -301,6 +301,8 @@ impl HandsLink {
 
     /// Queue a finished stroke (`repeat`: `link::repeat`). False when the queue is full (the stroke is dropped).
     pub const fn stroke(&mut self, bits: u32, repeat: u8, time_ms: u32) -> bool {
+        // A question not sent yet is moot once its chord is a stroke
+        self.drop_question();
         self.push(Item::Stroke {
             bits,
             repeat,
@@ -321,7 +323,22 @@ impl HandsLink {
 
     /// Ask whether the chord held is sent now (`{:firstup}`).
     pub const fn key_up(&mut self, stroke: u32, released: u32) -> bool {
+        // Only the newest question matters (its keys up include the older one's), so a stroke waits behind one at
+        // most
+        self.drop_question();
         self.up && self.push(Item::KeyUp { stroke, released })
+    }
+
+    /// Take a question still waiting at the end of the queue.
+    const fn drop_question(&mut self) {
+        if self.queue_len > 0
+            && matches!(
+                self.queue[(self.queue_head + self.queue_len - 1) % STROKES],
+                Item::KeyUp { .. }
+            )
+        {
+            self.queue_len -= 1;
+        }
     }
 
     /// Strokes waiting or in flight.

@@ -309,7 +309,7 @@ fn partitions_are_cut_to_the_chip_and_to_what_can_be_written() {
     assert_eq!(fitted(lexicon.offset, lexicon.size, 64 << 20), 16 << 20);
     assert_eq!(fitted(lexicon.offset, lexicon.size, 32 << 20), 0);
     // Without 4-byte writes an update must end at 16 MB
-    assert_eq!(writable_len(dict.offset, dict.size, false), 0x9E_0000);
+    assert_eq!(writable_len(dict.offset, dict.size, false), 0xAE_0000);
     assert_eq!(writable_len(dict.offset, dict.size, true), dict.size);
     assert_eq!(writable_len(lexicon.offset, lexicon.size, false), 0);
 }

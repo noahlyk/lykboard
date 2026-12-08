@@ -284,11 +284,11 @@ Host-tested only; nothing of it has run on a chip. Map: `../docs/ARCHITECTURE.md
 |---|---|---|
 | `protocol` | SPI frames F723 <-> ESP32-S3 (link v2: strokes, text, acks and resends, host caps, offload, updates), tag-team reports 0x80-0x86 (vendor protocol 6), the ESP32 ROM loader's serial protocol (`esp_rom`) | round trips, every bit flip caught, 200k random frames, SLIP framing |
 | `pages` | reading a partition bigger than the MMU maps: a window of 64 KB pages mapped on demand (LRU), columns read mapped whole (fast path) or through it | window, LRU, columns paged = mapped |
-| `steno-engine` | keymux's translator, formatter, orthography, metas (`no_std` + `alloc`); packed dictionary read in place, whole or through the window | keymux's 4,437 Plover cases (whole and through a two-page window), 7,800 orthography cases, 57 translator tests |
+| `steno-engine` | keymux's translator, formatter, orthography, metas (`no_std` + `alloc`); packed dictionary read in place, whole or through the window | keymux's 4,437 Plover cases (whole and through a two-page window), 7,800 orthography cases, its translator, notation and engine-mode tests |
 | `steno-solver` | lyk's solver; flat lexicon (format 2, twelve-byte trie nodes) read in place, whole, through the window, or hot sections whole and the rest windowed, the model generic over its storage (`Mapped` slices, `Paged` window); deadline with best-so-far | lyk's vectors on the real blob in all three ways (`LYK_SOLVER_BLOB`, ignored by default); `solver-bench --compare --window --pin` |
 | `brain-core` | the brain's link side, engine + solver on strokes, solver offload to keymux raced against 30 ms, A/B and partition updates, partition table | both chips end to end with corrupted frames; offload, engine commands, Unicode with and without keymux |
 | `hands` | F723 chord capture, link state (strokes and extras resent until acked), US QWERTY typing, Plover key combos, the tag-team handler (`tagteam`) | 19, and through `brain-core` and `calib` |
-| `brain-tools` | `steno-dict-pack` (raw steno only: `lyk build --raw`), `steno-lexicon-pack`, `solver-bench` | |
+| `brain-tools` | `steno-dict-pack` (a keymux steno folder, as keymux reads it), `steno-lexicon-pack`, `solver-bench` | folder order, layering, notation, RTF |
 | `brain` | ESP32-S3 glue (esp-hal, esp-rtos): excluded from the workspace (Xtensa toolchain); **compiled, boots in QEMU, not run on a chip**; `make brain-build`, `brain/README.md` | QEMU: first log line |
 
 F723 side: `board/src/brain_link.rs` (SPI3 + DMA, IRQ lines, EN/GPIO0, ROM-loader USART2; pins and DMA streams
@@ -300,10 +300,10 @@ cargo fw-build                                                                  
 cargo build --release --target thumbv7em-none-eabihf -p lykboard-app --no-default-features       # without
 ```
 
-Flash / RAM (2026-12-07, `size -A` of the release ELF): with `brain` flash 125.3 KB of 448 (text 102.1 + rodata 10.0 +
-data 12.7 + vectors 0.5), DTCM data + bss 52,632 bytes, SRAM `.dma` 1,024 + `.sram` 12,688; without, 105.9 KB, DTCM
-51,844, `.dma` 192. `app/memory.x`: RAM is the 64 KB DTCM (data and bss, the hot state; the link fails past it):
-about 12.9 KB spare with `brain`. SRAM (SRAM1 + SRAM2) holds `.dma` (DMA1 cannot reach the DTCM), `.sram` (the 12.7 KB
+Flash / RAM (2026-12-07, `size -A` of the release ELF): with `brain` flash 141.3 KB of 448 (text 113.6 + rodata 14.3 +
+data 12.9 + vectors 0.5), DTCM data + bss 54,056 bytes, SRAM `.dma` 1,024 + `.sram` 12,688; without, 118.4 KB, DTCM
+53,244, `.dma` 192. `app/memory.x`: RAM is the 64 KB DTCM (data and bss, the hot state; the link fails past it):
+about 11.2 KB spare with `brain`. SRAM (SRAM1 + SRAM2) holds `.dma` (DMA1 cannot reach the DTCM), `.sram` (the 12.7 KB
 of settings pages read at boot) and the stack from the top (at least 128 KB, asserted at link).
 
 Host side (`lykboard-calib`, vendor protocol 6, `docs/hid-profiles.md`):
@@ -314,12 +314,13 @@ lykboard-calib brain flash brain-app.bin     # app-only image (brain/README.md) 
 lykboard-calib dict push dict.bin            # steno-dict-pack output -> dict partition
 lykboard-calib lexicon push 05-lyk-solver.bin   # or steno-lexicon-pack output -> lexicon partition
 lykboard-calib brain recover brain/target/brain-merged.bin   # `make brain-image`; ROM loader through the board
+lykboard-calib unicode windows               # ascii | linux | windows | mac: how steno types non-US characters
 ```
 
 Brain toolchain, build, flash and recovery: `brain/README.md` (`espup install`, then `make brain-build`, `make brain-clippy`,
 `make brain-image`; the `esp` toolchain is not the workspace's, so the brain is not in `cargo test` or `cargo fw-build`).
-Release build 2026-12-06: app 1.29 MB of its 3 MB slot (41 %), merged image 1.42 MB, static DRAM 203 KB (160 KB of it the
-heap array) with a 138 KB stack, IRAM 14.7 KB; sizes and what is still unverified on a chip in `brain/README.md`.
+Release build 2026-12-07: app 1.73 MB of its 2.5 MB slot (66 %), merged image 1.86 MB, static DRAM 190 KB (160 KB of it the
+heap array) with a 137 KB stack, IRAM 14.7 KB; sizes and what is still unverified on a chip in `brain/README.md`.
 Solver and page-window numbers: `docs/solver-bench.md`.
 
 ## Hardware gate: nothing below has been tested

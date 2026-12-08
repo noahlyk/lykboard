@@ -5,7 +5,7 @@
 //! the flash and cuts it to the size the chip reports ([`fitted`]), so one firmware runs on both.
 //!
 //! Bootloader, table, `otadata` and both app slots lie below 16 MB, where the ROM loader (recovery) and 3-byte
-//! flash commands reach, as does the start of `dict` (9.9 MB, [`writable_len`]). The rest is read through the MMU
+//! flash commands reach, as does the start of `dict` (10.9 MB, [`writable_len`]; the app slots are 2.5 MB to leave it that much). The rest is read through the MMU
 //! page window (`steno_pages`).
 
 /// One partition.
@@ -48,9 +48,9 @@ pub const LEXICON_SUBTYPE: &str = "0x02";
 pub const FLASH_64MB: &[Partition] = &[
     p("nvs", "data", "nvs", 0x9000, 0x6000),
     p("otadata", "data", "ota", 0xF000, 0x2000),
-    p("ota_0", "app", "ota_0", 0x2_0000, 0x30_0000),
-    p("ota_1", "app", "ota_1", 0x32_0000, 0x30_0000),
-    p("dict", DATA_TYPE, DICT_SUBTYPE, 0x62_0000, 0x9E_0000),
+    p("ota_0", "app", "ota_0", 0x2_0000, 0x28_0000),
+    p("ota_1", "app", "ota_1", 0x2A_0000, 0x28_0000),
+    p("dict", DATA_TYPE, DICT_SUBTYPE, 0x52_0000, 0xAE_0000),
     p(
         "lexicon",
         DATA_TYPE,
@@ -60,13 +60,13 @@ pub const FLASH_64MB: &[Partition] = &[
     ),
 ];
 
-/// 128 MB flash (W25Q01JV): `dict` 41.9 MB, `lexicon` 80 MB.
+/// 128 MB flash (W25Q01JV): `dict` 42.9 MB, `lexicon` 80 MB.
 pub const FLASH_128MB: &[Partition] = &[
     p("nvs", "data", "nvs", 0x9000, 0x6000),
     p("otadata", "data", "ota", 0xF000, 0x2000),
-    p("ota_0", "app", "ota_0", 0x2_0000, 0x30_0000),
-    p("ota_1", "app", "ota_1", 0x32_0000, 0x30_0000),
-    p("dict", DATA_TYPE, DICT_SUBTYPE, 0x62_0000, 0x29E_0000),
+    p("ota_0", "app", "ota_0", 0x2_0000, 0x28_0000),
+    p("ota_1", "app", "ota_1", 0x2A_0000, 0x28_0000),
+    p("dict", DATA_TYPE, DICT_SUBTYPE, 0x52_0000, 0x2AE_0000),
     p(
         "lexicon",
         DATA_TYPE,

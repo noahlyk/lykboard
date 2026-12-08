@@ -427,13 +427,18 @@ impl<'a> Brain<'a> {
         flush(link, &mut backspaces, "");
     }
 
-    /// Forget the text so far: focus moved, the F723 restarted. A held stroke and those behind it are dropped (the
-    /// F723 restarted: nothing waits for them; focus moved: they belong to the old place).
+    /// Forget the text so far: focus moved (keymux's fence: the engine's modes stay). A held stroke and those behind
+    /// it are dropped: they belong to the old place.
     pub fn reset(&mut self) {
         self.pending = None;
         self.held.clear();
-        self.engine.normal();
         self.engine.translator.start_fresh();
+    }
+
+    /// The F723 (re)started: a new session, no mode on.
+    pub fn restart(&mut self) {
+        self.engine.normal();
+        self.reset();
     }
 
     pub fn set_options(

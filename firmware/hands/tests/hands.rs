@@ -565,3 +565,39 @@ fn a_silent_brain_is_lost_and_unsent_strokes_come_back() {
     assert!(l.alive(LOST_MS - 1));
     assert!(!l.alive(LOST_MS));
 }
+
+#[test]
+fn a_stroke_waits_behind_at_most_one_first_up_question() {
+    let mut l = HandsLink::new(b"x", 0);
+    let mut out = [0u8; FRAME_LEN];
+    l.next_frame(0, &mut out);
+    let h = decode(&out).unwrap().0;
+    let hello = Message::HelloReply {
+        caps: 0,
+        slot: 0,
+        blob_id: 0,
+        dict_version: 0,
+        fw: b"",
+    };
+    l.on_frame(0, &reply(1, h.seq, &hello));
+    assert!(l.key_up(7, 1));
+    assert!(l.key_up(7, 3));
+    l.next_frame(1, &mut out);
+    let (h, m) = decode(&out).unwrap();
+    assert_eq!(
+        m,
+        Message::KeyUp {
+            stroke: 7,
+            released: 3
+        }
+    );
+    // A question still waiting when the stroke is made is dropped
+    assert!(l.key_up(9, 1));
+    assert!(l.stroke(9, 0, 2));
+    l.on_frame(2, &reply(2, h.seq, &Message::Heartbeat { uptime_ms: 2 }));
+    l.next_frame(3, &mut out);
+    assert!(matches!(
+        decode(&out).unwrap().1,
+        Message::Stroke { bits: 9, .. }
+    ));
+}

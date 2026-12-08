@@ -8,6 +8,9 @@
 //!   engine commands.
 //! - [`dict::PackedDict`] is the dictionary, read in place from a byte image ([`dict::Builder`] packs one).
 //! - [`translate::Reader`] is where a miss goes next: the lyk solver (`steno-solver`).
+//! - [`engine::Engine`] is keymux's engine loop around the translator: the modes (`{:outline:...}`, the wrap),
+//!   `{:normal}`, held repeats, first-up.
+//! - [`notation`] writes outlines in the theory's own notation.
 //!
 //! What differs from keymux is listed in `translate`'s and `regex`'s module comments.
 

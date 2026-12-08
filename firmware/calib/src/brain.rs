@@ -172,7 +172,7 @@ const fn ack_name(code: u8) -> &'static str {
         ack::BAD_CRC => "CRC mismatch",
         ack::FLASH_ERROR => "flash erase or write failed",
         ack::TOO_BIG => {
-            "does not fit the partition (over the link a dictionary must end below 16 MB: 9.9 MB)"
+            "does not fit the partition (over the link a dictionary must end below 16 MB: 10.9 MB)"
         }
         ack::REJECTED => "rejected after the write (not a valid image)",
         ack::UNSUPPORTED => {
@@ -372,9 +372,9 @@ pub fn check_app(image: &[u8]) -> Result<(), String> {
                     `--merge`"
             .into());
     }
-    if image.len() > 0x30_0000 {
+    if image.len() > 0x28_0000 {
         return Err(format!(
-            "{} bytes: an app slot holds 3 MB (brain/partitions-128mb.csv)",
+            "{} bytes: an app slot holds 2.5 MB (brain/partitions-128mb.csv)",
             image.len()
         ));
     }

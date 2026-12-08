@@ -224,6 +224,13 @@ fn strokes_type_words() {
 }
 
 #[test]
+fn number_strokes_type_digits_and_glue() {
+    let mut b = Board::new();
+    assert_eq!(b.strike("KAT #STPH #-FP"), "cat 123467");
+    assert_eq!(b.strike("*"), "cat 1234");
+}
+
+#[test]
 fn a_firstup_stroke_goes_when_its_first_key_comes_up() {
     let mut b = Board::new();
     let keys = Board::keys_of("TPHRUP");

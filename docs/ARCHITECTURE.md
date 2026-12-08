@@ -142,8 +142,8 @@ USB.
 
 F723 detects stroke end (every steno key up, keymux's `ChordState`) → 4 bytes over SPI → dictionary hit: text back in well under 1 ms (estimate) → miss: solver
 with a hard deadline (best-so-far), optionally racing keymux → F723 types the text. Typing as HID keycodes assumes
-the host layout (US QWERTY); non-ASCII goes to keymux as a Unicode report (0x81) when keymux agreed, else it is typed as an
-ASCII spelling. Exists, host-tested only (`hands::typing`, `hands::tagteam`). The
+the host layout (US QWERTY); non-ASCII goes to keymux as a Unicode report (0x81) when keymux agreed, else as the saved
+Unicode mode says (ASCII spelling by default). Exists, host-tested only (`hands::typing`, `hands::tagteam`). The
 deadline exists: out of time, the solver answers the strokes it read and types the rest as keys, and goes on from
 there on the next stroke (`steno-solver`). Offload exists: with keymux there, a miss the solver read is held up to
 30 ms for keymux's reading (0x82), which wins when it comes in time (`brain-core`, `tests/offload.rs`).
@@ -198,7 +198,7 @@ merged and never run against a board.
 | Situation | Board | keymux |
 |---|---|---|
 | Tag-team | all keyboard and steno work; sends `CMD` ids, profile events, Unicode requests; may offload solver misses | passes the board's keys through untouched; runs `CMD`s, focus / game → profile, overlay, tape, Unicode, optional solver |
-| Board alone | everything from its saved profiles; `CMD` keys inert; ASCII spelling for Unicode | - |
+| Board alone | everything from its saved profiles; `CMD` keys inert; Unicode by the saved mode (ASCII spelling by default) | - |
 | Old firmware | plain keyboard | remaps it from `config.ron` as today |
 | Other keyboards | - | unchanged |
 
@@ -207,11 +207,34 @@ merged and never run against a board.
 | keymux feature | Lives on |
 |---|---|
 | Remaps, layers, mod-tap, adaptive timing, double-tap, one-shot mods, SOCD, tap statistics | board (F723): exists, host-tested only (`keyengine`, `keymaps.rs`) |
-| Steno engine (dictionaries, orthography, formatter, undo, meta commands), solver, plugins `06`/`07`, lookup / reverse lookup | board (brain): ported, host-tested only (`steno-engine`, `steno-solver`; no lookup / reverse lookup, plugins `06`/`07`, undo of a held repeat as one, send-early / first-up, hand-typed history; hold to repeat is on the board); without a brain: keymux |
+| Steno | board (brain): the table below; without a brain: keymux |
 | Overlay, tape file, notifications, stats UI | keymux (board streams the state) |
-| `CMD()`, `{:run:}`, `{:shell:}`, window / focus watching, game detection, Unicode typing | keymux |
+| `CMD()`, `{:run:}`, `{:shell:}`, window / focus watching, game detection | keymux |
 | Dictionary conversion, validation, deploy | keymux / lyk, then a packed image over HID |
 | Per-keyboard configs, groups, hotplug | keymux (not needed on the board) |
+
+Steno, against keymux 1.22.0+24.g57a87ee (all host-tested, keymux's tests as the oracle; nothing run on hardware):
+
+| keymux behaviour | On the board alone |
+|---|---|
+| Translator, formatter, orthography, undo / redo, meta commands, `{=pattern}` (look-around, back-references), `#` digits | done |
+| Dictionary folder: priority, `00-user.json`, `{:deleted}`, RTF, word list, notation and alias keys, `disabled_*` | done (`steno-dict-pack`) |
+| lyk solver (lane after `#`, context, walls) | done; deadline 30 ms (keymux's `plugin_deadline_ms`), best-so-far past it. Speed on the chip is an estimate |
+| Plugins `06` sticky `+`, `07` outline join | done (built in); other `.rs` plugins cannot run |
+| `{:firstup}` / `except=`, hold to repeat and its single undo | done (first-up costs one link round trip) |
+| `{:outline:last/next/explain/raw}`, `:keys`, `:each`; `{:surround:next/last/once/each}`; `{:normal}` / `:next`; Esc | done |
+| `{:retro_join}`, hand typing followed (undo, spacing) | done for this keyboard's keys |
+| Held across a profile switch: history, capitals, spacing, raw / modal modes | done |
+| `{:engine:toggle/suspend}`, `set_config`, key combos, media keys | done (`unload` has nothing to free) |
+| Unicode output | done: Linux / Windows / macOS hex entry or ASCII, per PC; keymux when connected |
+| Non-US host layouts | as keymux: output assumes US. keymux's `typing_layout` (Dvorak / Colemak hand-typing) is not ported |
+| Window change, mouse click, other keyboards end the context | impossible without the PC |
+| `{:run:}`, `{:shell:}` | impossible without the PC (`run` names go to keymux; shell lines never leave the board) |
+| Lookup, reverse lookup, suggestions, phrase lookup, tape, overlay, preview, notifications | impossible without a screen. Their commands go to keymux over tag-team; the board sends it no strokes, so its tape and suggestions stay empty |
+| Shared history across keyboards, live reload of files | not applicable (one keyboard; `dict push`) |
+
+Settings fixed at keymux's defaults: repeat timings, first-up on, undo stops at barriers, leaving mid-stroke
+discards.
 
 **Source of truth (open; recommended b):** (a) keymux `config.ron` is master and is pushed to the board, or (b) the
 board's flash is master, edited by keymux or the editor, with an import from `config.ron`. (b) keeps the promise that
@@ -224,8 +247,8 @@ the board works on any machine.
 - Zero-copy solver read in place: exists (`firmware/steno-solver`, flat image from lyk's blob; working memory a few
   hundred KB instead of 7 MB of slots), host-tested only; lyk and keymux do not use it yet.
 - `no_std` protocol crate: exists (`firmware/protocol`), host-tested only.
-- Brain firmware: `esp-hal` 1.2 + embassy (esp-rtos), **compiled, not run on a chip** (2026-12-06): release build clean, app
-  1.29 MB of its 3 MB slot, boots to its first log line in Espressif's QEMU; Xtensa toolchain via `espup`, `make
+- Brain firmware: `esp-hal` 1.2 + embassy (esp-rtos), **compiled, not run on a chip** (2026-12-07): release build clean, app
+  1.73 MB of its 2.5 MB slot; an earlier build boots to its first log line in Espressif's QEMU; Xtensa toolchain via `espup`, `make
   brain-build` (`firmware/brain/README.md`, which lists what is still unverified: MMU window, 4-byte flash, OTA, SPI slave).
 
 ## 7. Rejected

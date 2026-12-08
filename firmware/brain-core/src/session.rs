@@ -130,7 +130,7 @@ impl Session {
                 // A new session: an update of the old one is over (its host is gone or starting again)
                 self.updater.reset();
                 self.commit_seq = None;
-                brain.reset();
+                brain.restart();
                 self.link.send(Out::HelloReply {
                     caps: id.caps,
                     slot: id.slot,

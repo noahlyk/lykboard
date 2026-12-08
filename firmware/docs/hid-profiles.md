@@ -4,7 +4,7 @@ Protocol version 6 of the vendor HID interface (USB interface 2, 64-byte reports
 `lykboard-calib` and keymux use the same channel). Version 2 added profiles and SOCD, version 3 the read-only measurement
 commands 0x50-0x52 (`benchmarking.md`), version 4 analog WASD, depth binds and the depth stream (0x48-0x4C, 0x60),
 version 5 keymaps, events and the stream filter (0x61-0x7F, "Protocol 5" below), version 6 the steno / tag-team
-range 0x80-0x86 and statuses 15-18 ("Protocol 6" below).
+range 0x80-0x87 and statuses 15-18 ("Protocol 6" below).
 
 | ids | use |
 |---|---|
@@ -13,8 +13,8 @@ range 0x80-0x86 and statuses 15-18 ("Protocol 6" below).
 | 0x50-0x52 | measurement |
 | 0x60-0x6C | stream, stream filter, heartbeat, keymaps (protocol 5) |
 | 0x70-0x7F | events: board to host, unasked (protocol 5) |
-| 0x80-0x86 | steno / tag-team (protocol 6): hello, Unicode, solver offload, brain update, brain status, ROM loader, steno command |
-| 0x87-0xBF | reserved for steno / tag-team; answered `UnknownCommand` |
+| 0x80-0x87 | steno / tag-team (protocol 6): hello, Unicode, solver offload, brain update, brain status, ROM loader, steno command, Unicode mode |
+| 0x88-0xBF | reserved for steno / tag-team; answered `UnknownCommand` |
 
 Written and tested on the host only (`common/tests/protocol_profiles.rs`,
 `common/tests/service.rs`, `calib/src/profiles.rs`); **never run on hardware**.
@@ -395,6 +395,7 @@ fitted), `NoBrain` (15) to updates and the ROM loader. Without keymux nothing wa
 | 0x84 | BrainStatus | none | `[2]` flags (bit 0 fitted, 1 up, 2 in ROM loader, 3 updating) `[3]` state `[4]` app slot `[5..7]` detail `[7..11]` brain caps `[11..19]` blob id `[19..23]` dict version `[23..27]` link errors `[27..31]` strokes dropped `[31..35]` caps agreed with the host `[35]` len `[36..58]` brain fw |
 | 0x85 | RomLoader | `[1]` op (0 enter, 1 data, 2 read, 3 exit, 4 baud) `[2..6]` baud `[6]` len `[7..64]` data | `[2]` op `[3]` len `[4..64]` data (read) |
 | 0x86 | StenoCommand | (board to host) `[1]` more `[2]` kind (0 engine) `[3]` len `[4..]` UTF-8 (`run:browser`) | none |
+| 0x87 | UnicodeMode | `[1]` 0 ascii, 1 linux, 2 windows, 3 mac, 0xFF only ask (saved on the board; used without keymux) | `[2]` mode |
 
 **Capabilities** (hello `[2..6]`; a job runs only when both sides set its bit): bit 0 `CMD` keys, 1 profile
 events, 2 Unicode, 3 steno on the board (the brain is up with a dictionary: keymux passes the board's keys

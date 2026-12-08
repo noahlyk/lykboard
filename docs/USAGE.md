@@ -160,7 +160,8 @@ keys); nav and command layers work; Esc and the top-left key go back to typing. 
 - **BIOS / boot menu** (boot protocol): a plain keyboard, so F1-F12 type, the key left of Q is Tab, no home-row mods, 6 keys at once.
 - Media and volume keys are standard consumer usages (any OS); NKRO in the OS.
 - macOS: Super is Cmd, Alt is Option. A non-US host layout moves characters, and right Alt may be AltGr.
-- Needs a PC with keymux: command ids, window / game detection, Unicode steno output, solver offload.
+- Needs a PC with keymux: command ids, window / game detection, solver offload. Steno characters US QWERTY lacks work
+  without it through a [Unicode mode](#text-on-another-computer).
 
 ## keymux on your own PC
 
@@ -183,7 +184,8 @@ calib wasd set gaming analog && calib profile save gaming
 Needs all of:
 
 1. F723 firmware with `brain` (the default `cargo fw-flash`).
-2. Brain firmware on the ESP32. Blank brain, through the board (from the repo root `make brain-image`, then):
+2. Brain firmware on the ESP32, from the same version as the F723's (link version 3: flash both together). Blank
+   brain, through the board (from the repo root `make brain-image`, then):
    `calib brain recover brain/target/brain-merged.bin`
 3. Dictionary (and lexicon for the solver), below.
 4. The steno profile active.
@@ -199,29 +201,68 @@ Without a live brain the steno profile types plain letters (so keymux or Plover 
  thumbs:  Space A   Enter O   |   Del E   Bksp U
 ```
 
-`+` is the join key. A stroke is sent when all its keys are up. **Hold to repeat:** tap a stroke, press it again within
-300 ms and hold 300 ms: it repeats every 40 ms (commands do not). Text is typed as US QWERTY keycodes; other characters
-go through keymux, else become an ASCII spelling.
+`+` is the join key. A stroke is sent when all its keys are up. Text is typed as US QWERTY keycodes
+([other characters](#text-on-another-computer)).
+
+As in keymux:
+
+- **Sticky `+`:** hold it, and each stroke goes as its other keys come up.
+- **First-up:** entries with `{:firstup}` go when the first key comes up.
+- **Hold to repeat:** tap a stroke, press it again within 300 ms and hold 300 ms: it repeats every 40 ms. One `*`
+  takes the whole run back. A command stroke runs once for the held press, at 300 ms.
+- **Hand typing** on this keyboard (any profile but gaming, the Tab tap in steno included) is followed: spacing carries
+  on, `*` takes it back.
+- History, capitals and spacing survive a profile switch. Esc and the top-left key are also `{:normal}`.
+- `{:outline:...}`, `{:surround:...}`, `{:normal}`, `{:retro_join}`, `{:engine:toggle}`, key combos and media keys
+  work with no software on the PC.
 
 ### While in steno
 
 - Keys that are not steno keys type nothing, as on a keymux steno layer (F row, `` ` - = ] \ ``, bottom row,
   modifiers, PgUp, PgDn).
-- Still work: F1, F8, F9, F10, the Fn layer (Fn+B, media) and the Tab / mouse key. Fn and mouse functions on steno keys are
-  gone while the brain captures them.
-- **Leave:** Esc, the top-left key, F1 or Fn+Esc (base), F8 (practice), or replug. A stroke still held is dropped.
+- Still work: F1, F8, F9, F10, the Fn layer (Fn+B, media) and the Tab / mouse key. Fn and mouse functions on steno keys
+  are gone while the brain captures them.
+- **Leave:** Esc, the top-left key, F1, Fn+Esc or your `{:engine:toggle}` stroke (base), F8 (practice), or replug. A
+  stroke still held is dropped.
+
+### Text on another computer
+
+Text is typed as **US QWERTY** keycodes: set the PC to a US layout (keymux assumes the same). Characters that layout
+lacks (`—`, `é`, `Ī`) follow the Unicode mode, saved on the board:
+
+| Mode | Stroke (`#` + all left keys + `*` + ...) | The PC needs |
+|---|---|---|
+| ascii (default) | `-B` | nothing: spelled `--`, `e`, `I`; no spelling, nothing typed |
+| linux | `-F` | a GTK / IBus app (`Ctrl+Shift+U`); not Qt or most terminals without IBus |
+| windows | `-R` | Num Lock handled. Latin-1 and curly quotes / dashes just work; others need the registry value `HKCU\Control Panel\Input Method\EnableHexNumpad` = `"1"` |
+| mac | `-P` | the "Unicode Hex Input" keyboard source selected (it is a US layout) |
+
+Also `calib unicode linux`. Any entry of yours on those strokes wins; `{:board:unicode:mac}` puts the command on your
+own. With keymux connected, keymux types them.
+
+Only with the PC (they type nothing without it):
+
+| You lose | Why |
+|---|---|
+| `{:run:NAME}` (your screenshot stroke) | the command runs on the PC; the name goes to keymux when connected |
+| `{:shell:...}` | never leaves the board |
+| lookup, suggestions, tape, overlay, preview strokes | no screen |
+| forgetting text on window change or mouse click | the board sees only its own keys: after clicking elsewhere, `*` and `{:retro_join}` still think the old text is there; tap an arrow key to clear it |
 
 ### Dictionary and lexicon
 
-Needs lyk. From `firmware/`:
+Needs lyk. Pack your keymux steno folder (the one `lyk deploy` writes; `00-user.json` wins, as in keymux), from
+`firmware/`:
 
 ```
-lyk build --raw --out DIR
-cargo run --release -p steno-brain-tools --bin steno-dict-pack -- --layout lyk --keymux-order -o dict.bin \
-  $(ls DIR/0[23]-*.json | grep -v backups)
-cargo run --release -p steno-brain-tools --bin steno-lexicon-pack -- DIR/05-lyk-solver.bin -o lexicon.bin
+cargo run --release -p steno-brain-tools --bin steno-dict-pack -- -o dict.bin STENO_FOLDER
+cargo run --release -p steno-brain-tools --bin steno-lexicon-pack -- STENO_FOLDER/05-lyk-solver.bin -o lexicon.bin
 calib dict push dict.bin
 ```
+
+It reads what keymux reads: folder priority, RTF, `.keymux-notation.json` (lyk's alias keys included), the word
+list, `disabled_*` names. Settings keymux keeps in `config.ron` are flags: `--spaces-after`, `--start-capitalized`,
+`--space-first-word`. Further folders or files can be given; the earlier wins.
 
 The lexicon cannot go over the link yet (`lexicon push` is refused: it lies above 16 MB). Write it over the brain's
 own USB (TP17 D-, TP18 D+, GND; leave 5 V unconnected):
@@ -230,8 +271,8 @@ own USB (TP17 D-, TP18 D+, GND; leave 5 V unconnected):
 espflash write-bin 0x3000000 lexicon.bin      # 64 MB flash: 0x1000000
 ```
 
-Not ported from keymux (possible, not done): lookup, plugins `06`/`07`, send-early / first-up, undo of a whole held
-repeat at once, history of hand-typed text. The overlay needs the PC.
+A dictionary over 10.9 MB does not fit over the link either (the packer says so): `espflash write-bin 0x520000
+dict.bin`.
 
 ## Calibration
 

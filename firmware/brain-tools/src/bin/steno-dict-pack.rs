@@ -25,8 +25,8 @@ use steno_engine::dict::{META, PackedDict};
 use steno_engine::layout::Layout;
 use steno_engine::translate::Dictionary;
 
-/// The biggest dictionary the link can write: the partition starts at 0x620000 and writes stop at 16 MB.
-const OVER_LINK: usize = 0x100_0000 - 0x62_0000;
+/// The biggest dictionary the link can write: the partition starts at 0x520000 and writes stop at 16 MB.
+const OVER_LINK: usize = 0x100_0000 - 0x52_0000;
 
 fn main() {
     let mut args = std::env::args().skip(1);

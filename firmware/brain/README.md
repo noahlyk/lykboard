@@ -51,41 +51,39 @@ recover` refuses it, and `espflash write-bin 0x0` of it **erases the dictionary 
 `lykboard-calib brain flash` refuses a merged image; `brain recover` checks what it wrote against the ROM's MD5.
 `espflash partition-table FILE` checks a table (it is the checker that rejected `data` partitions with a custom subtype: see below).
 
-| Table | Chip | `dict` (from 0x620000) | `lexicon` |
+| Table | Chip | `dict` (from 0x520000) | `lexicon` |
 |---|---|---|---|
-| `partitions-128mb.csv` (default) | W25Q01JVZEIQ | 41.9 MB | 80 MB from 0x3000000 |
-| `partitions-64mb.csv` | W25Q512JVEIQ | 9.9 MB | 48 MB from 0x1000000 |
+| `partitions-128mb.csv` (default) | W25Q01JVZEIQ | 42.9 MB | 80 MB from 0x3000000 |
+| `partitions-64mb.csv` | W25Q512JVEIQ | 10.9 MB | 48 MB from 0x1000000 |
 
-Both: two 3 MB app slots below 16 MB (ROM loader, 3-byte flash commands). One firmware runs on both: it reads the
+Both: two 2.5 MB app slots below 16 MB (ROM loader, 3-byte flash commands). One firmware runs on both: it reads the
 table from the flash and cuts it to the size in the chip's JEDEC id. Over the link a dictionary must end below 16 MB
-(9.9 MB, either table) until `FLASH_4BYTE_WRITES` is on. `dict` and `lexicon` are a custom partition type (0x40,
+(10.9 MB, either table) until `FLASH_4BYTE_WRITES` is on: that limit is the 3-byte flash address, not a setting. `dict` and `lexicon` are a custom partition type (0x40,
 subtypes 0x01 and 0x02), not `data` with a custom subtype: `espflash` (esp-idf-part 0.6) panics on the latter, as does
 `esp-bootloader-esp-idf`'s `partition_type()`.
 
 **W25Q01JV needs VDD_SPI fed from +3V3B** (done on the board: `pcb/brain-pins.md`): it may draw 80 mA reading (datasheet Rev F p76), which
 through the ESP32-S3's 14 ohm VDD_SPI switch leaves 2.2 V, below its 2.7 V minimum.
 
-Data partitions:
+Data partitions (your keymux steno folder, `docs/USAGE.md`):
 
 ```
-lyk build --raw --out DIR      # raw steno keys: the packer does not read lyk's default alias notation
-cargo run --release -p steno-brain-tools --bin steno-dict-pack -- --layout lyk --keymux-order -o dict.bin \
-  $(ls DIR/0[23]-*.json | grep -v backups)
-cargo run --release -p steno-brain-tools --bin steno-lexicon-pack -- DIR/05-lyk-solver.bin -o lexicon.bin
-espflash write-bin 0x620000 dict.bin
+cargo run --release -p steno-brain-tools --bin steno-dict-pack -- -o dict.bin STENO_FOLDER
+cargo run --release -p steno-brain-tools --bin steno-lexicon-pack -- STENO_FOLDER/05-lyk-solver.bin -o lexicon.bin
+espflash write-bin 0x520000 dict.bin
 espflash write-bin 0x3000000 lexicon.bin    # 0x1000000 on the 64 MB table
 ```
 
-## Sizes (release, 2026-12-06, `size -A`)
+## Sizes (release, 2026-12-07, `size -A`)
 
 | What | Size | Limit |
 |---|---|---|
-| App image (the part of the ELF that is flashed) | 1,289,392 B | 3,145,728 B slot: **41.0 %, 1.8 MB spare** |
-| Merged image without padding (bootloader + table + app) | 1,420,464 B | |
-| Flash-mapped code (`.text`, IROM) / rodata | 879,953 / 374,144 B | |
+| App image (the part of the ELF that is flashed) | 1,729,168 B | 2,621,440 B slot: **66 %, 0.85 MB spare** |
+| Merged image without padding (bootloader + table + app) | 1,860,240 B | |
+| Flash-mapped code (`.text`, IROM) / rodata | 1,270,337 / 393,992 B | |
 | IRAM (`.vectors` + `.rwtext`) | 14,700 B | about 296 KB |
-| Static DRAM (`.data` 20,224 + `.bss` 168,512, of which the 160 KB heap array) | 203,440 B | `dram_seg` 341,760 B |
-| Main stack (what is left of `dram_seg`) | 138,320 B | the link asserts 128 KB |
+| Static DRAM (`.data` 20,656 + `.bss` 169,136, of which the 160 KB heap array) | 189,792 B | `dram_seg` 341,760 B |
+| Main stack (what is left of `dram_seg`) | 137,264 B | the link asserts 128 KB |
 | `dram2` (72 KB, `0x3FCDB700-0x3FCED710`) | unused | could be a second heap region |
 
 The big working memory (history, solver) goes to the 8 MB PSRAM through `esp_alloc::psram_allocator!`, not counted here.
