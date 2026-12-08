@@ -67,7 +67,7 @@ fn resign(page: &mut [u8; PAGE_BYTES]) {
 
 #[test]
 fn named_defaults() {
-    assert_eq!(SLOT_NAMES, ["gaming", "typing", "steno", "spare"]);
+    assert_eq!(SLOT_NAMES, ["gaming", "typing", "steno", "practice"]);
     assert_eq!(NUM_SLOTS, 4);
     let set = ProfileSet::defaults();
     assert_eq!(set.boot_slot as usize, DEFAULT_BOOT_SLOT);
@@ -77,7 +77,7 @@ fn named_defaults() {
         assert!(p.socd.iter().all(|s| s.mode == SocdMode::Off), "SOCD off");
         assert!(p.keys.iter().all(|k| *k == p.keys[0]), "uniform");
     }
-    let (gaming, typing, steno, spare) = (
+    let (gaming, typing, steno, practice) = (
         set.slots[0].keys[0],
         set.slots[1].keys[0],
         set.slots[2].keys[0],
@@ -85,7 +85,7 @@ fn named_defaults() {
     );
     // typing = today's static settings
     assert_eq!(typing.to_rt(), RT);
-    assert_eq!(spare, typing);
+    assert_eq!(practice, typing);
     // gaming: shallower than typing, rapid trigger on
     assert!(gaming.rapid_trigger && gaming.actuation < typing.actuation);
     // steno: no rapid trigger, deep actuation, release a little above bottom (fixed)

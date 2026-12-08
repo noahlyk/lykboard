@@ -28,7 +28,7 @@
 
 use keyengine::Hand;
 use steno_common::hid::{consumer, key};
-use steno_common::keymap::{Action, BASE, FN_LAYER, MOUSE_LAYER, Sub};
+use steno_common::keymap::{Action, BASE, FN_LAYER, MOUSE_LAYER, Sub, slot_defaults};
 use steno_common::keymaps::*;
 use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::mouse::MouseAction;
@@ -60,9 +60,19 @@ fn all_kinds() -> Vec<Action> {
 }
 
 #[test]
-fn defaults_are_the_compile_time_tables() {
+fn defaults_are_the_compile_time_tables_plus_the_slot_defaults() {
     for slot in 0..NUM_SLOTS {
-        let k = Keymap::default_for_slot(slot);
+        let mut k = Keymap::default_for_slot(slot);
+        // Put the common action back under every slot default (which ones: hands/tests/profile_keys.rs).
+        for &(layer, id, action) in slot_defaults(slot) {
+            let i = key_index(id).unwrap();
+            let layer = layer as usize;
+            assert_eq!(k.layers[layer][i], action);
+            k.layers[layer][i] = match layer {
+                0 => BASE[i],
+                _ => FN_LAYER[i].unwrap_or(Action::Transparent),
+            };
+        }
         for i in 0..NUM_KEYS {
             assert_eq!(k.layers[0][i], BASE[i]);
             assert_eq!(k.layers[1][i], FN_LAYER[i].unwrap_or(Action::Transparent));

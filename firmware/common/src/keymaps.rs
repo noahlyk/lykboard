@@ -1,8 +1,8 @@
 //! Run-time keymaps: per profile slot, `NUM_LAYERS` layers of actions, layer priorities, mod-tap settings and a
 //! mode per key, plus the flash page that stores all slots (inside the settings image, `store`).
 //!
-//! The defaults are the compile-time tables in `keymap` (layer 0 `BASE`, 1 `FN_LAYER`, 2 `MOUSE_LAYER`), so a board
-//! with nothing saved types exactly as before. Fn is above the mouse layer (priority 2 against 1), which keeps "the
+//! The defaults are the compile-time tables in `keymap` (layer 0 `BASE`, 1 `FN_LAYER`, 2 `MOUSE_LAYER`) plus each
+//! slot's profile keys (`keymap::slot_defaults`). A saved keymap page replaces them. Fn is above the mouse layer (priority 2 against 1), which keeps "the
 //! Fn layer wins while Fn is held".
 //!
 //! Page layout (little endian, `PAGE_BYTES`, padded with 0xFF to the 16-byte row):
@@ -22,8 +22,8 @@
 //! An action is 4 bytes: kind, then 3 bytes of arguments (`Action::encode`).
 
 use crate::crc::Crc32;
-use crate::keymap::{Action, BASE, FN_LAYER, MOUSE_LAYER, Sub};
-use crate::keytable::{KEY_IDS, NUM_KEYS, TABLE_HASH};
+use crate::keymap::{Action, BASE, FN_LAYER, MOUSE_LAYER, Sub, slot_defaults};
+use crate::keytable::{KEY_IDS, NUM_KEYS, TABLE_HASH, key_index};
 use crate::mouse::{BUTTONS, MouseAction};
 use crate::profile::NUM_SLOTS;
 use keyengine::Hand;
@@ -490,7 +490,7 @@ pub struct Keymap {
 }
 
 impl Keymap {
-    /// The compile-time tables; learning is off in the gaming slot (0), as keymux pauses it in game mode.
+    /// The compile-time tables and the slot's profile keys; learning is off in the gaming slot (0), as keymux pauses it in game mode.
     pub const fn default_for_slot(slot: usize) -> Self {
         let mut layers = [[Action::Transparent; NUM_KEYS]; NUM_LAYERS];
         let mut i = 0;
@@ -502,6 +502,16 @@ impl Keymap {
             if let Some(a) = MOUSE_LAYER[i] {
                 layers[2][i] = a;
             }
+            i += 1;
+        }
+        let over = slot_defaults(slot);
+        let mut i = 0;
+        while i < over.len() {
+            let (layer, id, action) = over[i];
+            let Some(key) = key_index(id) else {
+                panic!("slot defaults name a key id that is not in pcb/layout.json");
+            };
+            layers[layer as usize][key] = action;
             i += 1;
         }
         let mut mt = MtSettings::DEFAULT;

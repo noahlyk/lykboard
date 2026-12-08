@@ -10,13 +10,14 @@
 //! in `pcb/layout.json`.
 //!
 //! At run time each profile slot has its own `keymaps::Keymap` (6 layers, editable over HID and saved in flash),
-//! which starts as these tables: layer 0 = `BASE`, 1 = `FN_LAYER`, 2 = `MOUSE_LAYER`, 3-5 empty. Those keymaps may use
+//! which starts as these tables: layer 0 = `BASE`, 1 = `FN_LAYER`, 2 = `MOUSE_LAYER`, 3-5 empty, plus that slot's
+//! profile keys (`slot_defaults`). Those keymaps may use
 //! everything keymux has (MO / TG / TO with priorities, mod-tap, tap-dance, one-shot modifiers, keys with
 //! modifiers), run by `keyengine`. **The action is latched when a key goes down**: releasing Fn before H sends the
 //! release of Left, never a stray H, and a layer change never changes a key that is already down.
 
 use crate::hid::{ConsumerReport, NkroReport, consumer as c, key as k};
-use crate::keymaps::{Extra, Keymap};
+use crate::keymaps::{Extra, Keymap, LAYER_BASE, LAYER_FN};
 use crate::keytable::{NUM_KEYS, key_index};
 use crate::mouse::{MouseAction, MouseInput};
 use keyengine::Ms as Millis;
@@ -232,7 +233,51 @@ pub const BASE: [Action; NUM_KEYS] = LAYERS.0;
 /// Fn layer, by key index; `None` falls through to `BASE`.
 pub const FN_LAYER: [Option<Action>; NUM_KEYS] = LAYERS.1;
 
-/// The action a key produces when pressed now, with the mouse layer off.
+/// One default that differs from the common tables: (layer, key id, action).
+pub type SlotDefault = (u8, &'static str, Action);
+
+const P_TYPING: Action = Action::Profile(1);
+const P_STENO: Action = Action::Profile(2);
+const P_PRACTICE: Action = Action::Profile(3);
+
+// F1, F10 and F8 pick typing, steno and practice; Fn+Esc toggles typing and steno.
+const GAMING_DEFAULTS: &[SlotDefault] = &[(LAYER_FN, "R4C1", P_TYPING)];
+const TYPING_DEFAULTS: &[SlotDefault] = &[
+    (LAYER_BASE, "R1C2", P_TYPING),
+    (LAYER_BASE, "R1C11", P_STENO),
+    (LAYER_BASE, "R1C9", P_PRACTICE),
+    (LAYER_FN, "R4C1", P_STENO),
+];
+const STENO_DEFAULTS: &[SlotDefault] = &[
+    (LAYER_BASE, "R1C2", P_TYPING),
+    (LAYER_BASE, "R1C11", P_STENO),
+    (LAYER_BASE, "R1C9", P_PRACTICE),
+    (LAYER_FN, "R4C1", P_TYPING),
+];
+// Steno practice on the host: the typing layout, the vowel thumbs (A O E U) as C V N M. No capture on the board.
+const PRACTICE_DEFAULTS: &[SlotDefault] = &[
+    (LAYER_BASE, "R1C2", P_TYPING),
+    (LAYER_BASE, "R1C11", P_STENO),
+    (LAYER_BASE, "R1C9", P_PRACTICE),
+    (LAYER_FN, "R4C1", P_TYPING),
+    (LAYER_BASE, "T1", K(k::C)),
+    (LAYER_BASE, "T2", K(k::V)),
+    (LAYER_BASE, "T3", K(k::N)),
+    (LAYER_BASE, "T4", K(k::M)),
+];
+
+/// What profile slot `slot` (`profile::SLOT_NAMES`) has on top of the common tables. Slots beyond the last get
+/// typing's.
+pub const fn slot_defaults(slot: usize) -> &'static [SlotDefault] {
+    match slot {
+        0 => GAMING_DEFAULTS,
+        2 => STENO_DEFAULTS,
+        3 => PRACTICE_DEFAULTS,
+        _ => TYPING_DEFAULTS,
+    }
+}
+
+/// The action a key produces when pressed now, with the mouse layer off (common tables, no slot defaults).
 pub const fn resolve(key: usize, fn_held: bool) -> Action {
     resolve_layers(key, fn_held, false)
 }

@@ -34,7 +34,7 @@ use crate::socd::{MAX_SOCD_PAIRS, SocdMode, SocdPair, pairs_consistent};
 
 pub const NUM_SLOTS: usize = 4;
 /// Slot names (fixed; the host tool shows them).
-pub const SLOT_NAMES: [&str; NUM_SLOTS] = ["gaming", "typing", "steno", "spare"];
+pub const SLOT_NAMES: [&str; NUM_SLOTS] = ["gaming", "typing", "steno", "practice"];
 /// Slot the board boots into when nothing valid is stored.
 pub const DEFAULT_BOOT_SLOT: usize = 1;
 
@@ -253,7 +253,7 @@ impl Profile {
         }
     }
 
-    /// The named default of a slot: gaming, typing, steno, spare (= typing). Slots beyond `NUM_SLOTS` get typing.
+    /// The named default of a slot: gaming, typing, steno, practice (= typing). Slots beyond `NUM_SLOTS` get typing.
     pub const fn default_for_slot(slot: usize) -> Self {
         Self::uniform(match slot {
             0 => KeyParams::gaming(),

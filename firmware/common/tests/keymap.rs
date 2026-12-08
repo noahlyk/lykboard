@@ -27,6 +27,7 @@ mod util;
 
 use steno_common::hid::{BootReport, NkroReport, key};
 use steno_common::keymap::*;
+use steno_common::keymaps::Keymap;
 use steno_common::keytable::*;
 
 #[test]
@@ -363,13 +364,15 @@ fn shift_ctrl_on_top_of_fn_arrows() {
 
 #[test]
 fn all_76_keys_at_once_nkro() {
+    // The gaming slot: the others have profile keys on F1, F8 and F10.
+    let map = Keymap::default_for_slot(0);
     let mut kb = Keyboard::new();
     // The mouse layer key goes down last: pressed first it would turn the right-hand keys into mouse keys.
     let layer = key_index("R3C1").unwrap();
     for i in (0..NUM_KEYS).filter(|&i| i != layer) {
-        kb.press(i);
+        kb.press_in(&map, i);
     }
-    kb.press(layer);
+    kb.press_in(&map, layer);
     let r = kb.reports().keyboard;
     let mut expected = 0;
     for a in BASE {

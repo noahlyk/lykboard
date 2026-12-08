@@ -168,7 +168,7 @@ profile / socd commands (travel values are thousandths of the calibrated travel,
                                     --when up taps on the way back up instead, --when held holds <usage> down
                                     for as long as the key is past <depth> (no tap)
   bind clear <slot> <0-11>
-slots: 0-3 or gaming, typing, steno, spare; pairs: 0-7; keys: ids such as R3C4 or indices
+slots: 0-3 or gaming, typing, steno, practice; pairs: 0-7; keys: ids such as R3C4 or indices
 (profile edits are RAM only until `profile save`; wasd and bind edits are part of the slot and saved with it)";
 
 fn parse_slot(s: &str) -> Result<u8, String> {
