@@ -73,6 +73,8 @@ pub struct Board {
     pub consumers: Vec<u16>,
     /// Command ids that went down.
     pub cmds: Vec<u16>,
+    /// LED key codes that went down (`keymap::led`).
+    pub leds: Vec<u8>,
     /// Every keyboard usage seen in any report since `clear`.
     pub seen: Vec<u8>,
 }
@@ -97,6 +99,7 @@ impl Board {
             reports: Vec::new(),
             consumers: Vec::new(),
             cmds: Vec::new(),
+            leds: Vec::new(),
             seen: Vec::new(),
         };
         b.scan();
@@ -146,6 +149,9 @@ impl Board {
         while let Some(e) = self.kb.take_event() {
             if let BoardEvent::Cmd { id, down: true } = e {
                 self.cmds.push(id);
+            }
+            if let BoardEvent::Led(c) = e {
+                self.leds.push(c);
             }
             self.svc.board_event(e);
         }
@@ -205,6 +211,7 @@ impl Board {
         self.reports.clear();
         self.consumers.clear();
         self.cmds.clear();
+        self.leds.clear();
     }
 
     /// A host switch caused by a window or focus change.
@@ -242,4 +249,9 @@ impl Board {
         b.seen.clear();
         b
     }
+}
+
+/// Key id of a key index.
+pub fn id(k: usize) -> &'static str {
+    steno_common::keytable::KEY_IDS[k]
 }

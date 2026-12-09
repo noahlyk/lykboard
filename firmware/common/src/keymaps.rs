@@ -63,6 +63,7 @@ pub enum Extra {
     Cmd(u16),
     Profile(u8, u8),
     GameMode,
+    Led(u8),
 }
 
 impl ExtraAction for Extra {
@@ -311,6 +312,7 @@ pub mod kind {
     pub const PROFILE: u8 = 17;
     pub const SOCD: u8 = 18;
     pub const GAME_MODE: u8 = 19;
+    pub const LED: u8 = 20;
 }
 
 /// A tap-dance part in 12 bits: kind (4 bits: 0 key, 1 MO, 2 TG, 3 TO, 4 one-shot) and an 8-bit argument. Keys
@@ -370,6 +372,7 @@ impl Action {
             Self::Profile(s, l) => [kind::PROFILE, s, l, 0],
             Self::Socd(u, o) => [kind::SOCD, u, o, 0],
             Self::GameMode => [kind::GAME_MODE, 0, 0, 0],
+            Self::Led(c) => [kind::LED, c, 0, 0],
         })
     }
 
@@ -413,6 +416,7 @@ impl Action {
             kind::PROFILE => (Self::Profile(b[1], b[2]), 3),
             kind::SOCD => (Self::Socd(b[1], b[2]), 3),
             kind::GAME_MODE => (Self::GameMode, 1),
+            kind::LED => (Self::Led(b[1]), 2),
             _ => return None,
         };
         if unused(used) { Some(a) } else { None }
@@ -442,6 +446,7 @@ impl Action {
             }
             Self::Profile(s, _) if s as usize >= NUM_SLOTS => Err("profile slot out of range"),
             Self::Profile(_, l) if !layer_ok(l) => Err("layer out of range"),
+            Self::Led(c) if c >= crate::keymap::led::COUNT => Err("LED code out of range"),
             Self::Socd(u, o) if u == 0 || o == 0 || u == o => {
                 Err("SOCD needs two different usages")
             }
@@ -476,6 +481,7 @@ impl Action {
             Self::Profile(s, l) => E::Extra(Extra::Profile(s, l)),
             Self::Socd(u, o) => E::Socd(u, o),
             Self::GameMode => E::Extra(Extra::GameMode),
+            Self::Led(c) => E::Extra(Extra::Led(c)),
         }
     }
 }

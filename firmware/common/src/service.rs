@@ -209,7 +209,8 @@ impl ProfileService {
                 self.layer = Some(layer);
             }
             BoardEvent::GameMode => self.toggle_game(),
-            BoardEvent::Cmd { .. } => {}
+            // LED keys are handled by the LED task (`app`), not by the profile service
+            BoardEvent::Cmd { .. } | BoardEvent::Led(_) => {}
         }
     }
 

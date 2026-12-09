@@ -76,6 +76,20 @@ pub enum Action {
     Socd(u8, u8),
     /// The game mode on or off (keymux's follows the focused window; this is the stand-in without a host).
     GameMode,
+    /// An LED control (`led::TOGGLE`, `BRIGHTNESS_UP`, `BRIGHTNESS_DOWN`, `NEXT_MODE`); acts once, at key-down.
+    Led(u8),
+}
+
+/// The `Action::Led` codes.
+pub mod led {
+    /// LEDs on or off (the master switch).
+    pub const TOGGLE: u8 = 0;
+    pub const BRIGHTNESS_UP: u8 = 1;
+    pub const BRIGHTNESS_DOWN: u8 = 2;
+    /// The next mode (solid, reactive, breathe, dark).
+    pub const NEXT_MODE: u8 = 3;
+    pub const COUNT: u8 = 4;
+    pub const NAMES: [&str; COUNT as usize] = ["toggle", "up", "down", "mode"];
 }
 
 use Action::{
@@ -368,6 +382,15 @@ const CMD_LAYER: [SlotDefault; 38] = [
     (CMDS, "R2C11", Cmd(39)),
 ];
 
+/// The LED keys, on the Fn layer of every slot (keys whose Fn legend is empty, so no existing binding changes): Fn+U
+/// brightness down, Fn+I brightness up, Fn+' next mode, Fn+` LEDs on / off.
+pub const LED_KEYS: [SlotDefault; 4] = [
+    (LAYER_FN, "R3C8", Action::Led(led::BRIGHTNESS_DOWN)),
+    (LAYER_FN, "R3C9", Action::Led(led::BRIGHTNESS_UP)),
+    (LAYER_FN, "R4C12", Action::Led(led::NEXT_MODE)),
+    (LAYER_FN, "R2C1", Action::Led(led::TOGGLE)),
+];
+
 /// What typing and gaming share.
 const BASE_KEYS: [SlotDefault; 7] = [
     (B, "R1C1", K(k::ESC)),
@@ -459,6 +482,7 @@ const PRACTICE_OWN: [SlotDefault; 15] = [
 pub const fn slot_defaults(slot: usize) -> &'static [&'static [SlotDefault]] {
     match slot {
         0 => &[
+            &LED_KEYS,
             &BASE_KEYS,
             &GAMING_OWN,
             &GAME_KEYS,
@@ -466,9 +490,10 @@ pub const fn slot_defaults(slot: usize) -> &'static [&'static [SlotDefault]] {
             &NOHRM_LAYER,
             &CMD_LAYER,
         ],
-        2 => &[STENO_DEFAULTS],
-        3 => &[&PRACTICE_OWN, &NAV_LAYER, &CMD_LAYER],
+        2 => &[STENO_DEFAULTS, &LED_KEYS],
+        3 => &[&PRACTICE_OWN, &NAV_LAYER, &CMD_LAYER, &LED_KEYS],
         _ => &[
+            &LED_KEYS,
             &BASE_KEYS,
             &TYPING_OWN,
             &HRM_LEFT,
@@ -500,6 +525,13 @@ pub const fn resolve_layers(key: usize, fn_held: bool, mouse_on: bool) -> Action
 pub const fn legend(a: Action) -> &'static str {
     match a {
         Action::Fn => "Fn",
+        Action::Led(c) => match c {
+            led::TOGGLE => "LED",
+            led::BRIGHTNESS_UP => "LED+",
+            led::BRIGHTNESS_DOWN => "LED-",
+            led::NEXT_MODE => "LEDm",
+            _ => "?",
+        },
         Action::Bootloader => "Boot",
         Action::ToggleWasd => "Wasd",
         Action::MouseLayer => "Mouse",
@@ -633,6 +665,8 @@ pub enum BoardEvent {
     Profile(u8, u8),
     /// A `GameMode` key went down.
     GameMode,
+    /// An `Led` key went down (the `led` code).
+    Led(u8),
 }
 
 /// The common tables alone (`Keymap::plain`): the boot protocol's keymap, `Keyboard::press` and tests.
@@ -675,6 +709,9 @@ impl Sink<Extra> for Out {
                 }
                 Extra::GameMode => {
                     self.events.push(BoardEvent::GameMode);
+                }
+                Extra::Led(code) => {
+                    self.events.push(BoardEvent::Led(code));
                 }
                 Extra::Consumer(_) | Extra::Bootloader => {}
             }
