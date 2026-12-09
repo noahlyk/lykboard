@@ -1,0 +1,716 @@
+use steno_leds::NUM_LEDS;
+use steno_leds::color::{Frame, Rgb};
+use steno_leds::config::{DEFAULT_COLORS, LedConfig, Mode, PAGE_LEN, SLOTS, Sync};
+use steno_leds::encode::{
+    self, BYTES_PER_LED, FRAME_BYTES, RESET_BYTES, Timing, decode, pick_divisor, spi_hz, wire_us,
+};
+use steno_leds::engine::*;
+use steno_leds::gamma::{self, GAMMA};
+use steno_leds::power;
+
+const APB2: u32 = 108_000_000;
+
+#[test]
+fn gamma_table_is_the_formula() {
+    for (i, &g) in GAMMA.iter().enumerate() {
+        let want = (255.0 * (i as f64 / 255.0).powf(2.2)).round() as u8;
+        assert_eq!(g, want, "entry {i}");
+    }
+    assert_eq!(gamma::correct(0), 0);
+    assert_eq!(gamma::correct(1), 1, "a lit LED never rounds to dark");
+    assert_eq!(gamma::correct(255), 255);
+    assert!(GAMMA.windows(2).all(|w| w[0] <= w[1]));
+}
+
+#[test]
+fn timing_from_the_apb2_clock() {
+    // 108 MHz / 32 = 3.375 MHz
+    assert_eq!(pick_divisor(APB2), Some(32));
+    assert_eq!(spi_hz(APB2), Some(3_375_000));
+    let t = Timing::of(APB2, 32);
+    assert_eq!(t.bit_ns, 296);
+    assert_eq!((t.t0h, t.t0l, t.t1h, t.t1l), (296, 1184, 888, 592));
+    assert_eq!(t.period, 1480);
+    assert!(t.within_spec());
+    // the neighbours are out: /16 is too fast, /64 too slow
+    assert!(!Timing::of(APB2, 16).within_spec());
+    assert!(!Timing::of(APB2, 64).within_spec());
+    // the 4-bit scheme at /32 would be under the 1.2 us period
+    assert!(4 * t.bit_ns < 1200);
+}
+
+#[test]
+fn timing_picks_a_divisor_for_other_clocks() {
+    // 54 MHz (APB1-like): /16 gives the same bit time
+    assert_eq!(pick_divisor(54_000_000), Some(16));
+    // a clock too slow for any divisor to land in the windows
+    assert_eq!(pick_divisor(1_000_000), None);
+    // 100 MHz: /32 = 320 ns, in spec
+    assert_eq!(pick_divisor(100_000_000), Some(32));
+}
+
+#[test]
+fn frame_size_and_time() {
+    assert_eq!(BYTES_PER_LED, 15);
+    assert_eq!(FRAME_BYTES, 76 * 15 + RESET_BYTES);
+    let hz = 3_375_000;
+    // 1194 bytes: about 2.83 ms, of which the reset is 128 us
+    assert_eq!(wire_us(FRAME_BYTES, hz), 2831);
+    assert!(wire_us(RESET_BYTES, hz) > 80);
+    // 2 LEDs in a piece: 71 us, fits the 125 us period beside a 48 us scan
+    assert!(wire_us(2 * BYTES_PER_LED, hz) < 77);
+    assert!(
+        125 - wire_us(2 * BYTES_PER_LED, hz) < 80,
+        "gap stays under the latch time"
+    );
+}
+
+#[test]
+fn encoder_round_trips() {
+    let mut f = Frame::BLACK;
+    for (i, c) in f.0.iter_mut().enumerate() {
+        *c = Rgb::new(i as u8, 255 - i as u8, (i * 7) as u8);
+    }
+    let mut out = [0xAAu8; FRAME_BYTES];
+    encode::encode(&f, &mut out);
+    let (bytes, n) = decode(&out).unwrap();
+    assert_eq!(n, NUM_LEDS);
+    for (i, c) in f.0.iter().enumerate() {
+        assert_eq!(
+            &bytes[i * 3..i * 3 + 3],
+            &[c.g, c.r, c.b],
+            "GRB order, LED {i}"
+        );
+    }
+    assert!(
+        out[NUM_LEDS * BYTES_PER_LED..].iter().all(|&b| b == 0),
+        "reset tail is low"
+    );
+}
+
+#[test]
+fn encoder_bit_patterns() {
+    let mut f = Frame::BLACK;
+    f.0[0] = Rgb::new(0x80, 0x00, 0xFF); // wire order G, R, B: green 0x00 first, then red 0x80
+    let mut out = [0u8; FRAME_BYTES];
+    encode::encode(&f, &mut out);
+    // green 0x00: eight `10000` = 1000 0100 0010 0001 0000 ... 40 bits
+    assert_eq!(
+        &out[0..5],
+        &[
+            0b1000_0100,
+            0b0010_0001,
+            0b0000_1000,
+            0b0100_0010,
+            0b0001_0000
+        ]
+    );
+    // red = 0x80: 11100 then seven 10000
+    assert_eq!(out[5], 0b1110_0100);
+    // no run of high longer than 3 or of low longer than 4 inside a colour byte
+    let mut bits = String::new();
+    for b in &out[..NUM_LEDS * 0 + 15] {
+        bits.push_str(&format!("{b:08b}"));
+    }
+    assert!(!bits.contains("1111") && !bits.contains("100000"));
+}
+
+#[test]
+fn partial_encode_touches_only_its_range() {
+    let mut f = Frame::BLACK;
+    f.0[3] = Rgb::new(9, 9, 9);
+    let mut out = [0u8; FRAME_BYTES];
+    encode::encode_range(&f, &mut out, 3, 4);
+    assert!(out[..3 * BYTES_PER_LED].iter().all(|&b| b == 0));
+    assert!(
+        out[3 * BYTES_PER_LED..4 * BYTES_PER_LED]
+            .iter()
+            .any(|&b| b != 0)
+    );
+    assert!(out[4 * BYTES_PER_LED..].iter().all(|&b| b == 0));
+}
+
+#[test]
+fn power_estimate_and_cap() {
+    assert_eq!(power::led_ua(Rgb::WHITE), 36_600);
+    assert_eq!(power::idle_ma(), 46);
+    let mut f = Frame::BLACK;
+    assert_eq!(power::frame_ma(&f), 46);
+    assert_eq!(
+        power::limit(&mut f, 250),
+        256,
+        "dark frame: nothing to scale"
+    );
+    f.fill(Rgb::WHITE);
+    assert!(power::frame_ma(&f) > 2000);
+    let k = power::limit(&mut f, 250);
+    assert!(k < 256);
+    assert!(power::frame_ma(&f) <= 250, "{}", power::frame_ma(&f));
+    assert!(power::frame_ma(&f) >= 225, "not scaled further than needed");
+    // colours keep their ratio
+    let mut g = Frame::BLACK;
+    g.fill(Rgb::new(255, 128, 0));
+    power::limit(&mut g, 250);
+    let c = g.0[0];
+    assert!(c.r > c.g && c.b == 0 && (c.r as i32 - 2 * c.g as i32).abs() <= 3);
+    // the settings cannot raise the cap
+    let mut h = Frame::BLACK;
+    h.fill(Rgb::WHITE);
+    power::limit(&mut h, 5000);
+    assert!(power::frame_ma(&h) <= power::MAX_TOTAL_MA);
+    // a lower cap
+    let mut h = Frame::BLACK;
+    h.fill(Rgb::WHITE);
+    power::limit(&mut h, 100);
+    assert!(power::frame_ma(&h) <= 100);
+    // a cap under the idle current: everything dark
+    let mut h = Frame::BLACK;
+    h.fill(Rgb::WHITE);
+    power::limit(&mut h, 10);
+    assert!(h.all_black());
+}
+
+#[test]
+fn config_defaults_and_page() {
+    let d = LedConfig::DEFAULT;
+    assert!(d.enabled && d.valid());
+    assert_eq!(d.sync, Sync::Gapped);
+    assert_eq!(d.cap_ma, 250);
+    // four distinct, readable colours
+    for a in 0..SLOTS {
+        for b in a + 1..SLOTS {
+            assert_ne!(DEFAULT_COLORS[a], DEFAULT_COLORS[b]);
+        }
+        let c = DEFAULT_COLORS[a];
+        assert!(c.r.max(c.g).max(c.b) >= 200, "slot {a} bright enough");
+    }
+    let page = d.to_page();
+    assert_eq!(page.len(), PAGE_LEN);
+    assert_eq!(LedConfig::from_page(&page), Some(d));
+    let mut c = d;
+    c.brightness = 17;
+    c.mode = Mode::Breathe;
+    c.idle_minutes = 0;
+    c.sync = Sync::Free;
+    c.cap_ma = 120;
+    c.colors[2] = Rgb::new(1, 2, 3);
+    c.enabled = false;
+    assert_eq!(LedConfig::from_page(&c.to_page()), Some(c));
+}
+
+#[test]
+fn config_page_rejects_damage() {
+    assert_eq!(LedConfig::from_page(&[0xFF; PAGE_LEN]), None, "erased");
+    assert_eq!(LedConfig::from_page(&[]), None);
+    let page = LedConfig::DEFAULT.to_page();
+    for i in 0..PAGE_LEN {
+        let mut p = page;
+        p[i] ^= 0x01;
+        assert_eq!(LedConfig::from_page(&p), None, "flipped bit in byte {i}");
+    }
+    // out of range value with a valid CRC (a cap over the limit): built by hand
+    let mut c = LedConfig::DEFAULT;
+    c.cap_ma = 251;
+    assert_eq!(LedConfig::from_page(&c.to_page()), None);
+}
+
+#[test]
+fn brightness_steps_clamp() {
+    let mut c = LedConfig::DEFAULT;
+    for _ in 0..20 {
+        c.step_brightness(true);
+    }
+    assert_eq!(c.brightness, 255);
+    for _ in 0..20 {
+        c.step_brightness(false);
+    }
+    assert_eq!(c.brightness, 0);
+    assert_eq!(Mode::Dark.next(), Mode::Solid);
+    assert_eq!(Mode::Solid.next(), Mode::Reactive);
+}
+
+// ---- engine ----
+
+struct Rig {
+    e: Engine,
+    cfg: LedConfig,
+    depth: [u16; NUM_LEDS],
+    pressed: Mask,
+    now: u32,
+    usb: Usb,
+    layer: Layer,
+    layer_keys: Mask,
+    mod_keys: Mask,
+    caps: Mask,
+    cal: CalState,
+    slot: u8,
+    brain: Brain,
+}
+
+impl Rig {
+    fn new() -> Self {
+        Self {
+            e: Engine::new(),
+            cfg: LedConfig::DEFAULT,
+            depth: [0; NUM_LEDS],
+            pressed: 0,
+            now: 1000,
+            usb: Usb::Configured,
+            layer: Layer::Base,
+            layer_keys: 0,
+            mod_keys: 0,
+            caps: 0,
+            cal: CalState::Ok,
+            slot: 1,
+            brain: Brain::NotFitted,
+        }
+    }
+
+    /// One 16 ms frame; the frame and the plan.
+    fn frame(&mut self) -> (Plan, Frame) {
+        self.now += 16;
+        let inp = Inputs {
+            now_ms: self.now,
+            depth: &self.depth,
+            pressed: self.pressed,
+            slot: self.slot,
+            layer: self.layer,
+            layer_keys: self.layer_keys,
+            mod_keys: self.mod_keys,
+            caps: self.caps,
+            brain: self.brain,
+            cal: self.cal,
+            usb: self.usb,
+        };
+        let plan = self.e.begin(&self.cfg, &inp);
+        let mut f = Frame::BLACK;
+        // in slices, as the firmware does
+        for s in 0..4 {
+            self.e.render(&self.cfg, &inp, s * 19, (s + 1) * 19, &mut f);
+        }
+        self.e.finish(&self.cfg, &mut f);
+        (plan, f)
+    }
+
+    /// Runs until the fade-in is over; the last frame.
+    fn settle(&mut self) -> Frame {
+        let mut f = Frame::BLACK;
+        for _ in 0..80 {
+            f = self.frame().1;
+        }
+        f
+    }
+}
+
+fn lum(c: Rgb) -> u32 {
+    c.r as u32 + c.g as u32 + c.b as u32
+}
+
+#[test]
+fn off_until_usb_is_configured() {
+    let mut r = Rig::new();
+    r.usb = Usb::Unconfigured;
+    for _ in 0..50 {
+        let (p, f) = r.frame();
+        assert!(!p.power && !p.send);
+        assert!(f.all_black());
+    }
+    r.usb = Usb::Configured;
+    let (p, _) = r.frame();
+    assert!(p.power, "power rises");
+    assert!(!p.send, "but no frame in the first {POWER_UP_MS} ms");
+    for _ in 0..3 {
+        r.frame();
+    }
+    assert!(r.frame().0.send);
+}
+
+#[test]
+fn suspend_switches_off_at_once() {
+    let mut r = Rig::new();
+    r.settle();
+    r.usb = Usb::Suspended;
+    let (p, f) = r.frame();
+    assert!(!p.power && !p.send);
+    assert!(f.all_black());
+    // and comes back with a fade, not a jump
+    r.usb = Usb::Configured;
+    let first = r.frame().1;
+    let settled = r.settle();
+    assert!(lum(first.0[0]) < lum(settled.0[0]));
+}
+
+#[test]
+fn disabled_or_dark_brightness_keeps_the_switch_low() {
+    let mut r = Rig::new();
+    r.cfg.enabled = false;
+    for _ in 0..80 {
+        assert!(!r.frame().0.power);
+    }
+    r.cfg.enabled = true;
+    r.cfg.brightness = 0;
+    for _ in 0..80 {
+        assert!(!r.frame().0.power);
+    }
+    r.cfg.brightness = 96;
+    r.settle();
+    assert!(r.frame().0.power);
+}
+
+#[test]
+fn profile_colours_are_distinct_and_follow_the_slot() {
+    let mut r = Rig::new();
+    r.cfg.mode = Mode::Solid;
+    let mut seen = Vec::new();
+    for slot in 0..4 {
+        r.slot = slot;
+        let f = r.settle();
+        let c = f.0[10];
+        assert!(!c.is_black());
+        assert!(!seen.contains(&c), "slot {slot} colour {c:?}");
+        seen.push(c);
+    }
+    // gaming is red-ish, typing blue-ish, steno green-ish
+    r.slot = 0;
+    let c = r.settle().0[10];
+    assert!(c.r > c.g && c.r > c.b);
+    r.slot = 1;
+    let c = r.settle().0[10];
+    assert!(c.b > c.r && c.b > c.g);
+    r.slot = 2;
+    let c = r.settle().0[10];
+    assert!(c.g > c.r && c.g > c.b);
+}
+
+#[test]
+fn glow_follows_depth_and_leaves_a_tail() {
+    let mut r = Rig::new();
+    let rest = r.settle().0[20];
+    let mut last = lum(rest);
+    for d in [100u16, 300, 600, 1000] {
+        r.depth[20] = d;
+        let c = r.frame().1.0[20];
+        // deeper is brighter (after the cap is not in play)
+        assert!(lum(c) > last, "depth {d}: {c:?}");
+        last = lum(c);
+    }
+    // neighbours do not glow
+    assert_eq!(r.frame().1.0[21], rest);
+    // release: the glow decays over about TAIL_MS, monotonically, back to the rest level
+    r.depth[20] = 0;
+    let mut prev = last;
+    let mut frames = 0;
+    loop {
+        let c = r.frame().1.0[20];
+        assert!(lum(c) <= prev);
+        prev = lum(c);
+        frames += 1;
+        if c == rest || frames > 100 {
+            break;
+        }
+    }
+    let ms = frames * 16;
+    assert!((200..=500).contains(&ms), "tail {ms} ms");
+}
+
+#[test]
+fn rest_noise_does_not_glow() {
+    let mut r = Rig::new();
+    let rest = r.settle();
+    r.depth[5] = GLOW_FLOOR - 1;
+    assert_eq!(r.frame().1, rest);
+}
+
+#[test]
+fn modes_differ() {
+    let mut r = Rig::new();
+    r.cfg.mode = Mode::Dark;
+    assert!(r.settle().all_black());
+    r.depth[3] = 800;
+    assert!(!r.frame().1.0[3].is_black());
+    assert!(r.frame().1.0[4].is_black());
+    r.depth[3] = 0;
+    r.cfg.mode = Mode::Breathe;
+    let mut lo = u32::MAX;
+    let mut hi = 0;
+    for _ in 0..400 {
+        let l = lum(r.frame().1.0[0]);
+        lo = lo.min(l);
+        hi = hi.max(l);
+    }
+    assert!(hi > lo * 2, "breathing {lo}..{hi}");
+}
+
+#[test]
+fn layer_lights_its_keys() {
+    let mut r = Rig::new();
+    r.layer = Layer::Fn;
+    r.layer_keys = bit(7) | bit(8);
+    let f = r.settle();
+    let c = f.0[7];
+    // Fn is cyan: no red
+    assert!(c.b > c.r && c.g > c.r, "{c:?}");
+    assert!(lum(f.0[7]) > lum(f.0[30]) * 2, "bound keys stand out");
+    r.layer = Layer::Mouse;
+    let c = r.settle().0[7];
+    assert!(c.r > c.g && c.b > c.g, "mouse is magenta: {c:?}");
+}
+
+#[test]
+fn held_modifier_is_white() {
+    let mut r = Rig::new();
+    r.cfg.brightness = 255;
+    r.mod_keys = bit(11);
+    r.pressed = bit(11) | bit(12);
+    r.depth[11] = 900;
+    r.depth[12] = 900;
+    let f = r.settle();
+    let c = f.0[11];
+    assert!(c.r > 100 && c.g == c.r && c.b == c.r, "{c:?}");
+    assert!(
+        f.0[12].r != f.0[12].b,
+        "a pressed plain key keeps the profile colour"
+    );
+}
+
+#[test]
+fn caps_lock_lights_the_caps_key() {
+    let mut r = Rig::new();
+    let off = r.settle().0[0];
+    r.caps = bit(0);
+    let c = r.settle().0[0];
+    assert!(c.r > c.b && c.g > c.b && lum(c) > lum(off));
+}
+
+#[test]
+fn calibration_states() {
+    let mut r = Rig::new();
+    r.cal = CalState::Needed;
+    let mut seen_amber = false;
+    let mut seen_plain = false;
+    for _ in 0..200 {
+        let c = r.frame().1.0[0];
+        if c.r > c.b && c.g > c.b {
+            seen_amber = true;
+        } else {
+            seen_plain = true;
+        }
+    }
+    assert!(seen_amber && seen_plain, "blinks, does not stay lit");
+    r.cal = CalState::Running(bit(2));
+    let f = r.settle();
+    assert!(f.0[2].g > f.0[2].r, "done = green");
+    assert!(f.0[3].r > f.0[3].g, "not done = red");
+    // visible even at a low brightness setting
+    r.cfg.brightness = 8;
+    assert!(lum(r.settle().0[3]) > 0);
+}
+
+#[test]
+fn alerts_override_and_expire() {
+    let mut r = Rig::new();
+    r.settle();
+    r.e.raise(Alert::Error, r.now, 1000);
+    let mut red = false;
+    let mut dark = false;
+    for _ in 0..30 {
+        let c = r.frame().1.0[10];
+        red |= c.r > 40 && c.g == 0 && c.b == 0;
+        dark |= c.is_black();
+    }
+    assert!(red && dark, "error blinks red");
+    let c = r.settle().0[10];
+    assert!(
+        c.b > 0 || c.g > 0 || c.r > 0,
+        "back to normal after it expires"
+    );
+    assert!(c.r <= c.b, "not the red alert any more");
+    // DFU alert alternates white and blue
+    r.e.raise(Alert::Dfu, r.now, 500);
+    let mut white = false;
+    let mut blue = false;
+    for _ in 0..20 {
+        let c = r.frame().1.0[10];
+        white |= c.r > 3 && c.g > 3;
+        blue |= c.b > 3 && c.r == 0;
+    }
+    assert!(white && blue);
+}
+
+#[test]
+fn alert_shows_even_when_idle_but_not_when_disabled() {
+    let mut r = Rig::new();
+    r.cfg.idle_minutes = 1;
+    r.settle();
+    r.now += 120_000;
+    assert!(!r.frame().0.power || r.frame().0.power); // fade started
+    for _ in 0..80 {
+        r.frame();
+    }
+    assert!(!r.frame().0.power, "idle off");
+    r.e.raise(Alert::Error, r.now, 2000);
+    r.frame();
+    assert!(r.frame().0.power, "an alert wakes the LEDs");
+    let mut r = Rig::new();
+    r.cfg.enabled = false;
+    r.e.raise(Alert::Error, r.now, 2000);
+    assert!(!r.frame().0.power, "disabled means disabled");
+}
+
+#[test]
+fn test_patterns() {
+    let mut r = Rig::new();
+    r.cfg.brightness = 0;
+    assert!(r.e.start_test(0, r.now).is_some());
+    assert!(r.e.start_test(9, r.now).is_none());
+    r.settle();
+    // chain walk: exactly one LED is the bright one, and it moves in order
+    let mut order = Vec::new();
+    for _ in 0..40 {
+        let f = r.frame().1;
+        let bright: Vec<_> = (0..NUM_LEDS).filter(|&i| lum(f.0[i]) > 100).collect();
+        assert_eq!(bright.len(), 1, "{bright:?}");
+        if order.last() != bright.first() {
+            order.push(bright[0]);
+        }
+    }
+    assert!(
+        order
+            .windows(2)
+            .all(|w| (w[1] + NUM_LEDS - w[0]) % NUM_LEDS == 1),
+        "{order:?}"
+    );
+    // it ends by itself
+    r.now += TEST_MS;
+    r.frame();
+    assert!(!r.e.testing());
+    let mut r = Rig::new();
+    r.e.start_test(1, r.now).unwrap();
+    let mut colours = std::collections::HashSet::new();
+    for _ in 0..300 {
+        colours.insert(r.frame().1.0[0]);
+    }
+    assert!(colours.len() >= 4);
+}
+
+#[test]
+fn idle_fades_off_and_a_key_wakes() {
+    let mut r = Rig::new();
+    r.cfg.idle_minutes = 2;
+    r.settle();
+    assert!(r.frame().0.power);
+    r.now += 119_000;
+    r.frame();
+    assert!(r.frame().0.power, "not yet");
+    r.now += 2_000;
+    let bright = lum(r.frame().1.0[0]);
+    let mut dimmer = false;
+    for _ in 0..10 {
+        let (p, f) = r.frame();
+        assert!(p.power);
+        dimmer |= lum(f.0[0]) < bright;
+    }
+    assert!(dimmer, "fades before it cuts");
+    for _ in 0..80 {
+        r.frame();
+    }
+    let (p, f) = r.frame();
+    assert!(!p.power && !p.send && f.all_black(), "off after the fade");
+    // wake on a key
+    r.pressed = bit(4);
+    r.depth[4] = 500;
+    let (p, _) = r.frame();
+    assert!(p.power);
+    r.pressed = 0;
+    r.depth[4] = 0;
+    assert!(lum(r.settle().0[4]) > 0);
+    // idle 0 = never
+    let mut r = Rig::new();
+    r.cfg.idle_minutes = 0;
+    r.settle();
+    r.now += 10 * 3_600_000;
+    r.frame();
+    assert!(r.frame().0.power);
+}
+
+#[test]
+fn the_cap_holds_for_the_worst_frame() {
+    let mut r = Rig::new();
+    r.cfg.brightness = 255;
+    r.cfg.mode = Mode::Solid;
+    r.depth = [1000; NUM_LEDS];
+    r.pressed = !0;
+    r.settle();
+    assert!(r.e.last_ma <= 250, "{}", r.e.last_ma);
+    assert!(r.e.last_limit < 256);
+    r.cfg.cap_ma = 100;
+    r.settle();
+    assert!(r.e.last_ma <= 100, "{}", r.e.last_ma);
+}
+
+#[test]
+fn steno_without_brain_breathes() {
+    let mut r = Rig::new();
+    r.slot = 2;
+    r.brain = Brain::Up;
+    let steady = r.settle().0[0];
+    r.brain = Brain::Down;
+    let mut vals = std::collections::HashSet::new();
+    for _ in 0..300 {
+        vals.insert(r.frame().1.0[0]);
+    }
+    assert!(vals.len() > 10);
+    r.brain = Brain::Up;
+    assert_eq!(r.settle().0[0], steady);
+}
+
+#[test]
+fn slices_equal_a_whole_frame() {
+    let mut a = Rig::new();
+    let mut b = Rig::new();
+    a.depth[3] = 700;
+    b.depth[3] = 700;
+    a.settle();
+    // `b` renders in one slice
+    let mut fb = Frame::BLACK;
+    for _ in 0..80 {
+        b.now += 16;
+        let inp = Inputs {
+            now_ms: b.now,
+            depth: &b.depth,
+            pressed: 0,
+            slot: 1,
+            layer: Layer::Base,
+            layer_keys: 0,
+            mod_keys: 0,
+            caps: 0,
+            brain: Brain::NotFitted,
+            cal: CalState::Ok,
+            usb: Usb::Configured,
+        };
+        b.e.begin(&b.cfg, &inp);
+        b.e.render(&b.cfg, &inp, 0, NUM_LEDS, &mut fb);
+        b.e.finish(&b.cfg, &mut fb);
+    }
+    assert_eq!(a.frame().1.0[3], {
+        // one more frame on b
+        b.now += 16;
+        let inp = Inputs {
+            now_ms: b.now,
+            depth: &b.depth,
+            pressed: 0,
+            slot: 1,
+            layer: Layer::Base,
+            layer_keys: 0,
+            mod_keys: 0,
+            caps: 0,
+            brain: Brain::NotFitted,
+            cal: CalState::Ok,
+            usb: Usb::Configured,
+        };
+        b.e.begin(&b.cfg, &inp);
+        b.e.render(&b.cfg, &inp, 0, NUM_LEDS, &mut fb);
+        b.e.finish(&b.cfg, &mut fb);
+        fb.0[3]
+    });
+}

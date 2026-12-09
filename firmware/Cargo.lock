@@ -1173,6 +1173,10 @@ name = "steno-keyengine"
 version = "0.1.0"
 
 [[package]]
+name = "steno-leds"
+version = "0.1.0"
+
+[[package]]
 name = "steno-pages"
 version = "0.1.0"
 dependencies = [

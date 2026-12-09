@@ -1,0 +1,210 @@
+//! LED settings: what the host can change, their defaults and the stored page.
+
+use crate::color::Rgb;
+use crate::power::MAX_TOTAL_MA;
+
+/// Profile slots with a colour (`gaming`, `typing`, `steno`, `practice`).
+pub const SLOTS: usize = 4;
+
+/// What the keys look like when nothing special is going on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum Mode {
+    /// The profile colour at a steady level; keys glow brighter with depth.
+    Solid = 0,
+    /// A dim profile colour; keys glow with their travel depth and leave a fading tail.
+    #[default]
+    Reactive = 1,
+    /// The profile colour breathing slowly; keys glow as in `Reactive`.
+    Breathe = 2,
+    /// Dark; only the keys being pressed glow.
+    Dark = 3,
+}
+
+impl Mode {
+    pub const COUNT: u8 = 4;
+
+    pub const fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(Self::Solid),
+            1 => Some(Self::Reactive),
+            2 => Some(Self::Breathe),
+            3 => Some(Self::Dark),
+            _ => None,
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Solid => "solid",
+            Self::Reactive => "reactive",
+            Self::Breathe => "breathe",
+            Self::Dark => "dark",
+        }
+    }
+
+    /// The next mode, wrapping (what the "mode" key does).
+    pub const fn next(self) -> Self {
+        match Self::from_u8((self as u8 + 1) % Self::COUNT) {
+            Some(m) => m,
+            None => Self::Solid,
+        }
+    }
+}
+
+/// How frames meet the scan: the Hall sensors are read by the ADC while the SPI edges run, which may couple in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum Sync {
+    /// A frame is sent in short pieces, one after each scan, so no SPI clock edge runs while the ADCs sample (the
+    /// pieces are short enough that the gap between them stays under the chips' 80 us latch). Default: safe for the
+    /// sensors; if the LEDs flicker, try `Free`.
+    #[default]
+    Gapped = 0,
+    /// A frame goes out in one DMA transfer whenever one is due, over the scans.
+    Free = 1,
+}
+
+impl Sync {
+    pub const fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(Self::Gapped),
+            1 => Some(Self::Free),
+            _ => None,
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Gapped => "gapped",
+            Self::Free => "free",
+        }
+    }
+}
+
+/// Default colours per slot: gaming red, typing blue, steno green, practice purple.
+pub const DEFAULT_COLORS: [Rgb; SLOTS] = [
+    Rgb::new(255, 24, 0),
+    Rgb::new(0, 110, 255),
+    Rgb::new(0, 255, 70),
+    Rgb::new(170, 0, 255),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LedConfig {
+    /// Master switch (the load switch stays off when false).
+    pub enabled: bool,
+    /// Global brightness, 0-255 (linear, before gamma).
+    pub brightness: u8,
+    pub mode: Mode,
+    pub colors: [Rgb; SLOTS],
+    /// Auto-off after this many idle minutes; 0 = never.
+    pub idle_minutes: u8,
+    /// Current cap in mA, at most [`MAX_TOTAL_MA`]. Lower it on a bus-powered hub (the device cannot tell).
+    pub cap_ma: u16,
+    pub sync: Sync,
+}
+
+impl LedConfig {
+    pub const DEFAULT: Self = Self {
+        enabled: true,
+        brightness: 160,
+        mode: Mode::Reactive,
+        colors: DEFAULT_COLORS,
+        idle_minutes: 10,
+        cap_ma: MAX_TOTAL_MA as u16,
+        sync: Sync::Gapped,
+    };
+
+    /// Brightness steps of the brightness keys.
+    pub const BRIGHTNESS_STEP: u8 = 24;
+
+    /// One step up or down, clamped (never wraps).
+    pub const fn step_brightness(&mut self, up: bool) {
+        self.brightness = if up {
+            self.brightness.saturating_add(Self::BRIGHTNESS_STEP)
+        } else {
+            self.brightness.saturating_sub(Self::BRIGHTNESS_STEP)
+        };
+    }
+
+    /// Values the firmware accepts (the cap above [`MAX_TOTAL_MA`] is refused, not clamped).
+    pub const fn valid(&self) -> bool {
+        self.cap_ma as u32 <= MAX_TOTAL_MA
+    }
+}
+
+impl Default for LedConfig {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+pub const PAGE_MAGIC: [u8; 4] = *b"STLD";
+pub const PAGE_VERSION: u8 = 1;
+/// The stored page: 32 bytes.
+pub const PAGE_LEN: usize = 32;
+
+/// CRC-32 (IEEE, as `steno_common::crc`).
+fn crc32(b: &[u8]) -> u32 {
+    let mut c = !0u32;
+    for &x in b {
+        c ^= x as u32;
+        for _ in 0..8 {
+            c = if c & 1 != 0 {
+                (c >> 1) ^ 0xEDB8_8320
+            } else {
+                c >> 1
+            };
+        }
+    }
+    !c
+}
+
+impl LedConfig {
+    /// Page bytes: `"STLD"`, version, flags (bit 0 enabled), brightness, mode, idle minutes, 0, cap (u16 LE), four
+    /// colours (RGB), 4 zero bytes, CRC-32 of bytes 0..28.
+    pub fn to_page(&self) -> [u8; PAGE_LEN] {
+        let mut p = [0u8; PAGE_LEN];
+        p[0..4].copy_from_slice(&PAGE_MAGIC);
+        p[4] = PAGE_VERSION;
+        p[5] = u8::from(self.enabled);
+        p[6] = self.brightness;
+        p[7] = self.mode as u8;
+        p[8] = self.idle_minutes;
+        p[9] = self.sync as u8;
+        p[10..12].copy_from_slice(&self.cap_ma.to_le_bytes());
+        for (i, c) in self.colors.iter().enumerate() {
+            p[12 + i * 3..15 + i * 3].copy_from_slice(&c.to_bytes());
+        }
+        let crc = crc32(&p[..28]);
+        p[28..].copy_from_slice(&crc.to_le_bytes());
+        p
+    }
+
+    /// `None` for nothing stored (all 0xFF), another version, a bad CRC or a value out of range: the caller uses
+    /// [`LedConfig::DEFAULT`].
+    pub fn from_page(p: &[u8]) -> Option<Self> {
+        let p = p.get(..PAGE_LEN)?;
+        if p[0..4] != PAGE_MAGIC || p[4] != PAGE_VERSION {
+            return None;
+        }
+        if crc32(&p[..28]) != u32::from_le_bytes([p[28], p[29], p[30], p[31]]) {
+            return None;
+        }
+        let mut colors = [Rgb::BLACK; SLOTS];
+        for (i, c) in colors.iter_mut().enumerate() {
+            *c = Rgb::new(p[12 + i * 3], p[13 + i * 3], p[14 + i * 3]);
+        }
+        let cfg = Self {
+            enabled: p[5] & 1 != 0,
+            brightness: p[6],
+            mode: Mode::from_u8(p[7])?,
+            idle_minutes: p[8],
+            sync: Sync::from_u8(p[9])?,
+            cap_ma: u16::from_le_bytes([p[10], p[11]]),
+            colors,
+        };
+        cfg.valid().then_some(cfg)
+    }
+}

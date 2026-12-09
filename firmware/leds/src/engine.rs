@@ -1,0 +1,436 @@
+//! Effects and state: a pure function of time, key states and the keyboard's state (no hardware, no clock of its own).
+//!
+//! Call order per frame: [`Engine::begin`] once (fades, idle, power request), then [`Engine::render`] for every LED
+//! (in slices if the caller wants to yield between them), then [`Engine::finish`] (gamma and the current cap).
+//!
+//! What the keys show, lowest to highest priority:
+//! 1. the mode's base (profile colour: steady, dim, breathing or dark), the steno link state (breathing while the
+//!    brain is not answering), the active layer (keys that do something on it in the layer's colour, the rest dim)
+//! 2. Caps Lock (the Caps key, amber)
+//! 3. key glow: proportional to the depth, instant on press, fading tail
+//! 4. a held modifier key: white, full
+//! 5. calibration: a slow amber double blink over everything when it is needed; while it runs each key is red until
+//!    done, then green
+//! 6. alerts (error: red 4 Hz, DFU: white/blue 8 Hz) and the host's test patterns, over everything
+
+use crate::NUM_LEDS;
+use crate::color::{Frame, Rgb};
+use crate::config::{LedConfig, Mode, SLOTS};
+use crate::encode::gamma_frame;
+use crate::power;
+
+/// One bit per LED, chain order.
+pub type Mask = u128;
+
+pub const fn bit(i: usize) -> Mask {
+    1u128 << i
+}
+
+/// The layer that decides what the keys do now (the topmost one that is on).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum Layer {
+    #[default]
+    Base = 0,
+    Fn = 1,
+    Mouse = 2,
+    Nav = 3,
+    NoHrm = 4,
+    Cmd = 5,
+}
+
+impl Layer {
+    pub const fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Fn,
+            2 => Self::Mouse,
+            3 => Self::Nav,
+            4 => Self::NoHrm,
+            5 => Self::Cmd,
+            _ => Self::Base,
+        }
+    }
+
+    /// Indicator colour: Fn cyan, mouse magenta, nav yellow, no-home-row-mods white-green, command orange.
+    pub const fn color(self) -> Rgb {
+        match self {
+            Self::Base => Rgb::BLACK,
+            Self::Fn => Rgb::new(0, 200, 255),
+            Self::Mouse => Rgb::new(255, 0, 200),
+            Self::Nav => Rgb::new(255, 210, 0),
+            Self::NoHrm => Rgb::new(120, 255, 120),
+            Self::Cmd => Rgb::new(255, 90, 0),
+        }
+    }
+}
+
+/// The steno brain's link (steno profile only).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Brain {
+    #[default]
+    NotFitted,
+    Down,
+    Up,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum CalState {
+    #[default]
+    Ok,
+    /// No valid calibration page (the defaults guess the span).
+    Needed,
+    /// Calibration is running; the keys already done.
+    Running(Mask),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Usb {
+    /// Not enumerated or not configured yet: the 500 mA budget is not ours, LEDs stay off.
+    #[default]
+    Unconfigured,
+    Configured,
+    Suspended,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Alert {
+    Error,
+    Dfu,
+}
+
+pub struct Inputs<'a> {
+    pub now_ms: u32,
+    /// Deepest travel of each LED's key since the last frame, 0-1000 (thousandths of the calibrated travel).
+    pub depth: &'a [u16; NUM_LEDS],
+    pub pressed: Mask,
+    /// Profile slot 0-3.
+    pub slot: u8,
+    pub layer: Layer,
+    /// Keys with their own action on `layer` (empty on the base layer).
+    pub layer_keys: Mask,
+    /// Keys that act as a modifier now.
+    pub mod_keys: Mask,
+    /// LEDs of the Caps Lock indicator while the host has Caps Lock on (else 0).
+    pub caps: Mask,
+    pub brain: Brain,
+    pub cal: CalState,
+    pub usb: Usb,
+}
+
+/// Fade in / out time at the idle limit and when the LEDs are switched.
+pub const FADE_MS: u32 = 600;
+/// Fading tail of a key glow: full scale to nothing.
+pub const TAIL_MS: u32 = 350;
+/// Depth below this (thousandths) does not glow (rest noise).
+pub const GLOW_FLOOR: u16 = 25;
+/// Wait after LED_EN goes high before the first frame (load switch rise, chip start).
+pub const POWER_UP_MS: u32 = 10;
+/// Test pattern length.
+pub const TEST_MS: u32 = 15_000;
+pub const TEST_PATTERNS: u8 = 2;
+/// Calibration-needed and alert/test brightness floor.
+const OVERLAY_MIN_BRIGHTNESS: u8 = 160;
+
+const AMBER: Rgb = Rgb::new(255, 120, 0);
+
+/// What the hardware has to do after [`Engine::begin`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Plan {
+    /// LED_EN level.
+    pub power: bool,
+    /// Render and send a frame (false while powering up and while off).
+    pub send: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Ctx {
+    now: u32,
+    decay: u16,
+    /// Brightness 0-255 including the fade.
+    k: u8,
+    k_overlay: u8,
+}
+
+#[derive(Clone, Debug)]
+pub struct Engine {
+    glow: [u16; NUM_LEDS],
+    /// Fade level 0-1000.
+    level: u32,
+    last_ms: u32,
+    last_activity: u32,
+    powered_since: Option<u32>,
+    alert: Option<(Alert, u32)>,
+    test: Option<(u8, u32)>,
+    started: bool,
+    ctx: Ctx,
+    /// Cap applied to the last frame (256 = none), for status.
+    pub last_limit: u32,
+    pub last_ma: u32,
+}
+
+impl Default for Engine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Breathing level 0-255 (a squared triangle, period 4 s).
+const fn breath(now: u32) -> u8 {
+    let t = now % 4000;
+    let tri = if t < 2000 { t } else { 4000 - t };
+    let x = tri * 255 / 2000;
+    (x * x / 255) as u8
+}
+
+impl Engine {
+    pub const fn new() -> Self {
+        Self {
+            glow: [0; NUM_LEDS],
+            level: 0,
+            last_ms: 0,
+            last_activity: 0,
+            powered_since: None,
+            alert: None,
+            test: None,
+            started: false,
+            ctx: Ctx {
+                now: 0,
+                decay: 1,
+                k: 0,
+                k_overlay: 0,
+            },
+            last_limit: 256,
+            last_ma: 0,
+        }
+    }
+
+    /// Shows `alert` for `ms` milliseconds from `now` (over everything).
+    pub const fn raise(&mut self, alert: Alert, now: u32, ms: u32) {
+        self.alert = Some((alert, now.wrapping_add(ms)));
+    }
+
+    /// Starts a test pattern (0: the chain walk, 1: red, green, blue, white). `None` for a pattern that does not
+    /// exist. It runs [`TEST_MS`], whatever the settings say about idle and brightness.
+    pub const fn start_test(&mut self, pattern: u8, now: u32) -> Option<()> {
+        if pattern >= TEST_PATTERNS {
+            return None;
+        }
+        self.test = Some((pattern, now));
+        Some(())
+    }
+
+    pub const fn stop_test(&mut self) {
+        self.test = None;
+    }
+
+    pub const fn testing(&self) -> bool {
+        self.test.is_some()
+    }
+
+    fn alert_now(&self) -> Option<Alert> {
+        self.alert.map(|(a, _)| a)
+    }
+
+    /// Time step, fades, idle and the power decision.
+    pub fn begin(&mut self, cfg: &LedConfig, inp: &Inputs) -> Plan {
+        let now = inp.now_ms;
+        let dt = if self.started {
+            now.wrapping_sub(self.last_ms).min(100)
+        } else {
+            self.last_activity = now;
+            0
+        };
+        self.started = true;
+        self.last_ms = now;
+        if let Some((_, until)) = self.alert
+            && (now.wrapping_sub(until) as i32) >= 0
+        {
+            self.alert = None;
+        }
+        if let Some((_, since)) = self.test
+            && now.wrapping_sub(since) >= TEST_MS
+        {
+            self.test = None;
+        }
+        let active = inp.pressed != 0 || inp.depth.iter().any(|&d| d >= GLOW_FLOOR * 2);
+        if active {
+            self.last_activity = now;
+        }
+        let idle = cfg.idle_minutes != 0
+            && now.wrapping_sub(self.last_activity) >= u32::from(cfg.idle_minutes) * 60_000;
+        let special = self.alert.is_some() || self.test.is_some();
+        // An alert or a test shows whatever the settings and the idle limit say; the USB state can always hide it.
+        let lit = cfg.enabled && ((cfg.brightness > 0 && !idle) || special);
+        let usb_ok = inp.usb == Usb::Configured;
+        let target = if lit && usb_ok { 1000 } else { 0 };
+        if inp.usb == Usb::Suspended || inp.usb == Usb::Unconfigured {
+            self.level = 0;
+        } else {
+            let step = (dt * 1000 / FADE_MS).max(u32::from(dt > 0));
+            self.level = if target > self.level {
+                (self.level + step).min(target)
+            } else {
+                self.level.saturating_sub(step).max(target)
+            };
+        }
+        let power = usb_ok && (target > 0 || self.level > 0);
+        if power {
+            self.powered_since.get_or_insert(now);
+        } else {
+            self.powered_since = None;
+            self.glow = [0; NUM_LEDS];
+        }
+        let up = self
+            .powered_since
+            .is_some_and(|s| now.wrapping_sub(s) >= POWER_UP_MS);
+        let fade = (self.level * 255 / 1000) as u8;
+        let base_k = crate::color::mul(cfg.brightness, fade);
+        self.ctx = Ctx {
+            now,
+            decay: (dt * 1000 / TAIL_MS).max(u32::from(dt > 0)) as u16,
+            k: base_k,
+            k_overlay: crate::color::mul(cfg.brightness.max(OVERLAY_MIN_BRIGHTNESS), fade),
+        };
+        Plan {
+            power,
+            send: power && up,
+        }
+    }
+
+    /// Colours of LEDs `first..last` into `out`, before gamma and the cap.
+    pub fn render(
+        &mut self,
+        cfg: &LedConfig,
+        inp: &Inputs,
+        first: usize,
+        last: usize,
+        out: &mut Frame,
+    ) {
+        let ctx = self.ctx;
+        for i in first..last.min(NUM_LEDS) {
+            let d = inp.depth[i].min(1000);
+            let d = if d < GLOW_FLOOR { 0 } else { d };
+            let prev = self.glow[i];
+            let g = if d >= prev {
+                d
+            } else {
+                prev.saturating_sub(ctx.decay)
+            };
+            self.glow[i] = g;
+            let (c, overlay) = if let Some((p, since)) = self.test {
+                (test_colour(p, i, ctx.now.wrapping_sub(since)), true)
+            } else if let Some(a) = self.alert_now() {
+                (alert_colour(a, ctx.now), true)
+            } else {
+                led_colour(cfg, inp, i, g, ctx.now)
+            };
+            out.0[i] = c.scale(if overlay { ctx.k_overlay } else { ctx.k });
+        }
+    }
+
+    /// Gamma and the current cap, on the finished frame. Returns the estimated current in mA after the cap.
+    pub fn finish(&mut self, cfg: &LedConfig, out: &mut Frame) -> u32 {
+        gamma_frame(out);
+        self.last_limit = power::limit(out, u32::from(cfg.cap_ma));
+        self.last_ma = power::frame_ma(out);
+        self.last_ma
+    }
+}
+
+const fn test_colour(pattern: u8, i: usize, t: u32) -> Rgb {
+    match pattern {
+        // the chain walk: one white LED moves along the chain, the rest dim blue (order check)
+        0 => {
+            if (t / 120) as usize % NUM_LEDS == i {
+                Rgb::WHITE
+            } else {
+                Rgb::new(0, 0, 40)
+            }
+        }
+        _ => match (t / 1000) % 4 {
+            0 => Rgb::new(255, 0, 0),
+            1 => Rgb::new(0, 255, 0),
+            2 => Rgb::new(0, 0, 255),
+            _ => Rgb::WHITE,
+        },
+    }
+}
+
+const fn alert_colour(a: Alert, now: u32) -> Rgb {
+    match a {
+        Alert::Error => {
+            if (now / 125).is_multiple_of(2) {
+                Rgb::new(255, 0, 0)
+            } else {
+                Rgb::BLACK
+            }
+        }
+        Alert::Dfu => {
+            if (now / 60).is_multiple_of(2) {
+                Rgb::WHITE
+            } else {
+                Rgb::new(0, 0, 255)
+            }
+        }
+    }
+}
+
+/// Calibration-needed pulse strength 0-255: two short blinks every two seconds.
+const fn cal_pulse(now: u32) -> u8 {
+    let t = now % 2000;
+    if t < 150 || (t >= 300 && t < 450) {
+        200
+    } else {
+        0
+    }
+}
+
+/// One LED's colour before brightness. Second value: drawn at the overlay brightness floor.
+fn led_colour(cfg: &LedConfig, inp: &Inputs, i: usize, glow: u16, now: u32) -> (Rgb, bool) {
+    let col = cfg.colors[usize::from(inp.slot).min(SLOTS - 1)];
+    let b = bit(i);
+    let mut base = match cfg.mode {
+        Mode::Solid => col.scale(160),
+        Mode::Reactive => col.scale(64),
+        Mode::Breathe => col.scale(40 + (u32::from(breath(now)) * 130 / 255) as u8),
+        Mode::Dark => Rgb::BLACK,
+    };
+    // steno without its brain: the colour breathes until the link is up
+    if inp.slot == 2 && inp.brain == Brain::Down {
+        base = col.scale(40 + (u32::from(breath(now)) * 180 / 255) as u8);
+    }
+    let mut hot = col.mix(Rgb::WHITE, 128);
+    if inp.layer != Layer::Base {
+        let lc = inp.layer.color();
+        base = if inp.layer_keys & b != 0 {
+            lc.scale(110)
+        } else {
+            base.scale(50)
+        };
+        hot = lc.mix(Rgb::WHITE, 128);
+    }
+    if inp.caps & b != 0 {
+        base = AMBER.scale(200);
+    }
+    let mut overlay = false;
+    match inp.cal {
+        CalState::Running(done) => {
+            base = if done & b != 0 {
+                Rgb::new(0, 255, 0).scale(160)
+            } else {
+                Rgb::new(255, 0, 0).scale(60)
+            };
+            overlay = true;
+        }
+        CalState::Ok | CalState::Needed => {}
+    }
+    let mut c = base.add(hot.scale(((u32::from(glow) * 255) / 1000) as u8));
+    if inp.mod_keys & b != 0 && inp.pressed & b != 0 {
+        c = Rgb::WHITE;
+    }
+    if inp.cal == CalState::Needed {
+        c = c.mix(AMBER, cal_pulse(now));
+        overlay = true;
+    }
+    (c, overlay)
+}
