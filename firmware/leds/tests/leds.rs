@@ -1,3 +1,16 @@
+#![allow(
+    clippy::cast_lossless,
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::many_single_char_names,
+    clippy::needless_range_loop,
+    clippy::format_push_string,
+    clippy::missing_const_for_fn,
+    clippy::erasing_op,
+    clippy::identity_op
+)]
+
 use steno_leds::NUM_LEDS;
 use steno_leds::color::{Frame, Rgb};
 use steno_leds::config::{DEFAULT_COLORS, LedConfig, Mode, PAGE_LEN, SLOTS, Sync};
