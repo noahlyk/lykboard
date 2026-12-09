@@ -49,6 +49,7 @@ pub mod keymap;
 pub mod keymaps;
 pub mod keytable;
 pub mod ledmap;
+pub mod ledsvc;
 pub mod modes;
 pub mod mouse;
 pub mod profile;

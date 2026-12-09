@@ -1,0 +1,249 @@
+//! The LED service: settings, effects state and the keyboard-side inputs, with no hardware (`app` runs it from the LED
+//! task; the scan task only hands it key depths). Host-tested in `tests/ledsvc.rs`.
+
+use crate::keymap::{Action, led};
+use crate::keymaps::{Keymap, LAYER_BASE};
+use crate::keytable::NUM_KEYS;
+use crate::ledmap::{CAPS_KEY, led_of, mask_by_led, peak_by_led};
+use crate::protocol::Status;
+use crate::protocol_led::{LedStatus, Request, TEST_STOP, apply, flag};
+use steno_leds::NUM_LEDS;
+use steno_leds::color::Frame;
+use steno_leds::config::LedConfig;
+use steno_leds::engine::{
+    Alert, Brain, CalState, Engine, Inputs, Layer, Mask, Plan, Usb, bit,
+};
+
+/// What the active layers do to the keys' looks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Roles {
+    pub layer: Layer,
+    /// Keys (as LEDs) with their own action on the top layer.
+    pub layer_keys: Mask,
+    /// Keys that are plain modifiers now.
+    pub mod_keys: Mask,
+}
+
+/// The action a key has through the layers that are on (`layers` bottom first): the topmost that is not transparent.
+pub fn resolve(map: &Keymap, layers: &[u8], key: usize) -> Action {
+    for &l in layers.iter().rev() {
+        let a = map.layers[l as usize][key];
+        if a != Action::Transparent {
+            return a;
+        }
+    }
+    Action::Transparent
+}
+
+/// Layer indicator and modifier keys for the layers that are on.
+pub fn roles(map: &Keymap, layers: &[u8]) -> Roles {
+    let top = layers.last().copied().unwrap_or(LAYER_BASE);
+    let layer = Layer::from_u8(top);
+    let is_mod = |a: Action| match a {
+        Action::Key(u) => keyengine::is_modifier(u),
+        Action::OneShot(_) => true,
+        _ => false,
+    };
+    let layer_keys = if layer == Layer::Base {
+        0
+    } else {
+        mask_by_led(|k| {
+            let a = resolve(map, layers, k);
+            a != map.layers[LAYER_BASE as usize][k] && a != Action::Transparent && a != Action::NoOp
+        })
+    };
+    let mod_keys = mask_by_led(|k| is_mod(resolve(map, layers, k)));
+    Roles {
+        layer,
+        layer_keys,
+        mod_keys,
+    }
+}
+
+/// What the scan side tells the LED task, as often as it likes (cheap to set).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct KeyboardState {
+    pub slot: u8,
+    pub roles: Roles,
+    pub pressed: Mask,
+    pub caps: bool,
+    pub brain: Brain,
+    pub cal: CalState,
+    pub usb: Usb,
+}
+
+/// What a request needs done besides answering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reply {
+    /// The status report (answer to Get and Set).
+    Status(LedStatus),
+    /// A plain acknowledgement: status and detail.
+    Ack(Status, u16),
+    /// Write `cfg` to the store, then acknowledge (`Ack(Ok, 0)` or `FlashError`).
+    Save(LedConfig),
+}
+
+fn inputs<'a>(now_ms: u32, peak: &'a [u16; NUM_LEDS], kb: &KeyboardState) -> Inputs<'a> {
+    Inputs {
+        now_ms,
+        depth: peak,
+        pressed: kb.pressed,
+        slot: kb.slot,
+        layer: kb.roles.layer,
+        layer_keys: kb.roles.layer_keys,
+        mod_keys: kb.roles.mod_keys,
+        caps: if kb.caps { bit(led_of(CAPS_KEY)) } else { 0 },
+        brain: kb.brain,
+        cal: kb.cal,
+        usb: kb.usb,
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct LedService {
+    pub cfg: LedConfig,
+    /// What is in the store (so the status can say "unsaved").
+    pub saved: LedConfig,
+    pub engine: Engine,
+    pub kb: KeyboardState,
+    /// Deepest travel of each LED's key since the last frame.
+    peak: [u16; NUM_LEDS],
+    plan: Plan,
+    now: u32,
+}
+
+impl LedService {
+    pub const fn new(cfg: LedConfig) -> Self {
+        Self {
+            cfg,
+            saved: cfg,
+            engine: Engine::new(),
+            kb: KeyboardState {
+                slot: 1,
+                roles: Roles {
+                    layer: Layer::Base,
+                    layer_keys: 0,
+                    mod_keys: 0,
+                },
+                pressed: 0,
+                caps: false,
+                brain: Brain::NotFitted,
+                cal: CalState::Ok,
+                usb: Usb::Unconfigured,
+            },
+            peak: [0; NUM_LEDS],
+            plan: Plan {
+                power: false,
+                send: false,
+            },
+            now: 0,
+        }
+    }
+
+    /// From the stored page, or the defaults.
+    pub fn from_page(page: &[u8]) -> Self {
+        Self::new(LedConfig::from_page(page).unwrap_or(LedConfig::DEFAULT))
+    }
+
+    /// A key's travel (thousandths, per key), kept as a peak until the next frame: a tap shorter than a frame still
+    /// shows. Call every few milliseconds.
+    pub fn sample(&mut self, depth: &[u16; NUM_KEYS]) {
+        peak_by_led(depth, &mut self.peak);
+    }
+
+    /// An LED key went down (`keymap::led`).
+    pub fn on_key(&mut self, code: u8) {
+        match code {
+            led::TOGGLE => self.cfg.enabled = !self.cfg.enabled,
+            led::BRIGHTNESS_UP => self.cfg.step_brightness(true),
+            led::BRIGHTNESS_DOWN => self.cfg.step_brightness(false),
+            led::NEXT_MODE => self.cfg.mode = self.cfg.mode.next(),
+            _ => {}
+        }
+    }
+
+    pub const fn raise(&mut self, alert: Alert, ms: u32) {
+        self.engine.raise(alert, self.now, ms);
+    }
+
+    /// Start of a frame: fades, idle, the power decision.
+    pub fn begin(&mut self, now_ms: u32) -> Plan {
+        self.now = now_ms;
+        let cfg = self.cfg;
+        let inp = inputs(self.now, &self.peak, &self.kb);
+        self.plan = self.engine.begin(&cfg, &inp);
+        self.plan
+    }
+
+    /// LEDs `first..last` of the frame begun with [`Self::begin`].
+    pub fn render(&mut self, first: usize, last: usize, out: &mut Frame) {
+        let cfg = self.cfg;
+        let inp = inputs(self.now, &self.peak, &self.kb);
+        self.engine.render(&cfg, &inp, first, last, out);
+    }
+
+    /// End of a frame: gamma, the cap, and the peaks are consumed. Returns the estimated mA.
+    pub fn finish(&mut self, out: &mut Frame) -> u32 {
+        let cfg = self.cfg;
+        let ma = self.engine.finish(&cfg, out);
+        self.peak = [0; NUM_LEDS];
+        ma
+    }
+
+    pub fn status(&self) -> LedStatus {
+        let mut flags = 0;
+        if self.plan.power {
+            flags |= flag::POWERED;
+        }
+        if self.plan.send {
+            flags |= flag::SENDING;
+        }
+        if self.engine.testing() {
+            flags |= flag::TESTING;
+        }
+        if self.kb.usb == Usb::Configured {
+            flags |= flag::USB_CONFIGURED;
+        }
+        if self.cfg != self.saved {
+            flags |= flag::UNSAVED;
+        }
+        LedStatus {
+            cfg: self.cfg,
+            flags,
+            ma: self.engine.last_ma as u16,
+            limit: self.engine.last_limit as u16,
+            slot: self.kb.slot,
+        }
+    }
+
+    /// The store has these settings now.
+    pub const fn saved(&mut self, cfg: LedConfig) {
+        self.saved = cfg;
+    }
+
+    /// One vendor request (`protocol_led`); `now` for the test pattern's clock.
+    pub fn handle(&mut self, req: Request, now: u32) -> Reply {
+        match req {
+            Request::Get => Reply::Status(self.status()),
+            Request::Set { mask, cfg, colors } => {
+                apply(&mut self.cfg, mask, &cfg, colors);
+                Reply::Status(self.status())
+            }
+            Request::Save => Reply::Save(self.cfg),
+            Request::Test(p) => {
+                if p == TEST_STOP {
+                    self.engine.stop_test();
+                    Reply::Ack(Status::Ok, 0)
+                } else if self.engine.start_test(p, now).is_some() {
+                    Reply::Ack(Status::Ok, 0)
+                } else {
+                    Reply::Ack(Status::BadArgument, 1)
+                }
+            }
+            Request::Defaults => {
+                self.cfg = LedConfig::DEFAULT;
+                Reply::Status(self.status())
+            }
+        }
+    }
+}
