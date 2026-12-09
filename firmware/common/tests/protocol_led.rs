@@ -1,0 +1,100 @@
+//! LED commands 0xC0-0xCF: encoding, validation, applying a partial set.
+
+use steno_common::protocol::{REPORT_LEN, Status};
+use steno_common::protocol_led::*;
+use steno_leds::color::Rgb;
+use steno_leds::config::{LedConfig, Mode, Sync};
+
+fn set(mask: u8, f: impl FnOnce(&mut LedConfig)) -> [u8; REPORT_LEN] {
+    let mut cfg = LedConfig::DEFAULT;
+    f(&mut cfg);
+    Request::Set { mask, cfg, colors: 0b0100 }.encode()
+}
+
+#[test]
+fn requests_round_trip() {
+    for r in [Request::Get, Request::Save, Request::Defaults, Request::Test(1), Request::Test(TEST_STOP)] {
+        assert_eq!(Request::decode(&r.encode()), Ok(r));
+    }
+    let mut cfg = LedConfig::DEFAULT;
+    cfg.brightness = 33;
+    cfg.mode = Mode::Breathe;
+    cfg.sync = Sync::Free;
+    cfg.cap_ma = 100;
+    cfg.idle_minutes = 0;
+    cfg.enabled = false;
+    cfg.colors[2] = Rgb::new(9, 8, 7);
+    let r = Request::Set { mask: field::ALL, cfg, colors: 0b0100 };
+    assert_eq!(Request::decode(&r.encode()), Ok(r));
+}
+
+#[test]
+fn bad_values_say_which_byte() {
+    let bad = |b: [u8; REPORT_LEN]| Request::decode(&b).unwrap_err();
+    assert_eq!(bad(set(0x80, |_| {})), (Status::BadArgument, 1));
+    let mut b = set(field::ENABLED, |_| {});
+    b[2] = 2;
+    assert_eq!(bad(b), (Status::BadArgument, 2));
+    let mut b = set(field::MODE, |_| {});
+    b[4] = 9;
+    assert_eq!(bad(b), (Status::BadArgument, 4));
+    let mut b = set(field::SYNC, |_| {});
+    b[6] = 2;
+    assert_eq!(bad(b), (Status::BadArgument, 6));
+    assert_eq!(bad(set(field::CAP, |c| c.cap_ma = 251)), (Status::BadArgument, 7));
+    let mut b = set(field::COLORS, |_| {});
+    b[9] = 0;
+    assert_eq!(bad(b), (Status::BadArgument, 9));
+    b[9] = 0x10;
+    assert_eq!(bad(b), (Status::BadArgument, 9));
+    let mut b = [0u8; REPORT_LEN];
+    b[0] = cmd::TEST;
+    b[1] = 7;
+    assert_eq!(bad(b), (Status::BadArgument, 1));
+    // a value that is wrong but not selected is not looked at
+    let mut b = set(field::BRIGHTNESS, |c| c.brightness = 5);
+    b[4] = 99;
+    assert!(Request::decode(&b).is_ok());
+    // the rest of the range is not ours
+    let mut b = [0u8; REPORT_LEN];
+    b[0] = 0xC5;
+    assert_eq!(bad(b), (Status::UnknownCommand, 0));
+}
+
+#[test]
+fn a_partial_set_changes_only_what_it_names() {
+    let mut cfg = LedConfig::DEFAULT;
+    let req = Request::decode(&set(field::BRIGHTNESS | field::COLORS, |c| {
+        c.brightness = 7;
+        c.mode = Mode::Dark;
+        c.colors[2] = Rgb::new(1, 2, 3);
+        c.colors[0] = Rgb::new(4, 4, 4);
+    }))
+    .unwrap();
+    let Request::Set { mask, cfg: new, colors } = req else { panic!() };
+    apply(&mut cfg, mask, &new, colors);
+    let mut want = LedConfig::DEFAULT;
+    want.brightness = 7;
+    want.colors[2] = Rgb::new(1, 2, 3);
+    assert_eq!(cfg, want, "mode and colour 0 stay: not selected");
+}
+
+#[test]
+fn status_round_trips() {
+    let s = LedStatus {
+        cfg: LedConfig::DEFAULT,
+        flags: flag::POWERED | flag::SENDING | flag::UNSAVED,
+        ma: 123,
+        limit: 200,
+        slot: 2,
+    };
+    for c in [cmd::GET, cmd::SET] {
+        let b = s.encode(c);
+        assert_eq!(b[0], c);
+        assert_eq!(b[1], 0);
+        assert_eq!(LedStatus::decode(&b), Some(s));
+    }
+    let mut b = s.encode(cmd::GET);
+    b[1] = 5;
+    assert_eq!(LedStatus::decode(&b), None);
+}
