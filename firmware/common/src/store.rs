@@ -27,6 +27,7 @@
 //! | 24     | 4    | CRC-32 of the body (the three pages)                             |
 //! | 28     | 4    | CRC-32 of bytes 0..28                                            |
 //! | 32     | ...  | calibration page, profile page, keymap page, each as their module writes it (with its own CRC) |
+//! | after the keymap page | LED page | the LED settings (own magic and CRC); **not** in the body CRC, so firmware and bootloader from before it read the image as before and ignore it |
 //!
 //! The pages keep their own formats and checks: a page this firmware does not accept (another version, another
 //! board revision, or "nothing", all 0xFF) falls back to its defaults on its own, without touching the others.
@@ -41,7 +42,9 @@ pub const CAL_LEN: usize = crate::calib::PAGE_BYTES;
 pub const PROFILE_LEN: usize = crate::profile::PAGE_BYTES;
 pub const KEYMAP_LEN: usize = crate::keymaps::PAGE_BYTES;
 pub const BODY_LEN: usize = CAL_LEN + PROFILE_LEN + KEYMAP_LEN;
-pub const IMAGE_LEN: usize = HEADER_LEN + BODY_LEN;
+/// The LED settings page after the three pages (a trailer: see the module comment).
+pub const LED_LEN: usize = steno_leds::config::PAGE_LEN;
+pub const IMAGE_LEN: usize = HEADER_LEN + BODY_LEN + LED_LEN;
 /// `IMAGE_LEN` rounded up to the 16-byte flash programming row.
 pub const IMAGE_BYTES: usize = IMAGE_LEN.div_ceil(16) * 16;
 pub const SECTOR_BYTES: usize = crate::flash_layout::STORE_A.size() as usize;
@@ -56,6 +59,8 @@ pub struct Image<'a> {
     pub keymaps: &'a [u8],
     /// The board setting byte (0 when never set).
     pub setting: u8,
+    /// The LED settings page (empty when the image has none).
+    pub leds: &'a [u8],
 }
 
 /// Where an image lies: sector 0 (A) or 1 (B), slot within the sector.
@@ -110,12 +115,20 @@ pub fn parse(b: &[u8]) -> Option<Image<'_>> {
     if crc(body) != u32_at(h, 24) {
         return None;
     }
+    let ll = u16_at(h, 19) as usize;
+    let leds = if ll == 0 {
+        &[][..]
+    } else {
+        b.get(HEADER_LEN + cl + pl + kl..HEADER_LEN + cl + pl + kl + ll)
+            .unwrap_or(&[])
+    };
     Some(Image {
         seq: u32_at(h, 8),
         cal: &body[..cl],
         profiles: &body[cl..cl + pl],
         keymaps: &body[cl + pl..],
         setting: h[18],
+        leds,
     })
 }
 
@@ -192,7 +205,20 @@ pub fn plan(sectors: [&[u8]; 2]) -> Plan {
 /// Writes an image with these pages into `out` (at least `HEADER_LEN` + the pages, rounded to 16; the rest of
 /// `out` up to `IMAGE_BYTES` is 0xFF). Returns the number of bytes to program.
 pub fn build(seq: u32, cal: &[u8], profiles: &[u8], keymaps: &[u8], out: &mut [u8]) -> usize {
-    let len = HEADER_LEN + cal.len() + profiles.len() + keymaps.len();
+    build_with(seq, cal, profiles, keymaps, &[], out)
+}
+
+/// [`build`] with an LED settings page after the keymap page (outside the body CRC; its length in the header).
+pub fn build_with(
+    seq: u32,
+    cal: &[u8],
+    profiles: &[u8],
+    keymaps: &[u8],
+    leds: &[u8],
+    out: &mut [u8],
+) -> usize {
+    let body_len = HEADER_LEN + cal.len() + profiles.len() + keymaps.len();
+    let len = body_len + leds.len();
     let total = len.div_ceil(16) * 16;
     out[..total].fill(0xFF);
     let mut o = HEADER_LEN;
@@ -200,6 +226,7 @@ pub fn build(seq: u32, cal: &[u8], profiles: &[u8], keymaps: &[u8], out: &mut [u
         out[o..o + p.len()].copy_from_slice(p);
         o += p.len();
     }
+    out[o..o + leds.len()].copy_from_slice(leds);
     out[0..4].copy_from_slice(&IMAGE_MAGIC.to_le_bytes());
     out[4..6].copy_from_slice(&IMAGE_VERSION.to_le_bytes());
     out[6..8].copy_from_slice(&(HEADER_LEN as u16).to_le_bytes());
@@ -208,7 +235,8 @@ pub fn build(seq: u32, cal: &[u8], profiles: &[u8], keymaps: &[u8], out: &mut [u
     out[14..16].copy_from_slice(&(profiles.len() as u16).to_le_bytes());
     out[16..18].copy_from_slice(&(keymaps.len() as u16).to_le_bytes());
     out[18..24].fill(0);
-    let body = crc(&out[HEADER_LEN..len]);
+    out[19..21].copy_from_slice(&(leds.len() as u16).to_le_bytes());
+    let body = crc(&out[HEADER_LEN..body_len]);
     out[24..28].copy_from_slice(&body.to_le_bytes());
     let head = crc(&out[..28]);
     out[28..32].copy_from_slice(&head.to_le_bytes());
@@ -282,7 +310,7 @@ pub fn save(
     save_with(f, cal, profiles, keymaps, setting, buf)
 }
 
-/// [`save`] with this board setting byte.
+/// [`save`] with this board setting byte; the LED page stays what it was.
 pub fn save_with(
     f: &mut impl Flash,
     cal: &[u8],
@@ -291,15 +319,35 @@ pub fn save_with(
     setting: u8,
     buf: &mut [u8; IMAGE_BYTES],
 ) -> Result<Saved, SaveError> {
+    let mut leds = [0u8; LED_LEN];
+    let n = load(f).map_or(0, |img| {
+        let n = img.leds.len().min(LED_LEN);
+        leds[..n].copy_from_slice(&img.leds[..n]);
+        n
+    });
+    save_full(f, cal, profiles, keymaps, setting, &leds[..n], buf)
+}
+
+/// Everything: the three pages, the board setting byte and the LED page (empty = none).
+pub fn save_full(
+    f: &mut impl Flash,
+    cal: &[u8],
+    profiles: &[u8],
+    keymaps: &[u8],
+    setting: u8,
+    leds: &[u8],
+    buf: &mut [u8; IMAGE_BYTES],
+) -> Result<Saved, SaveError> {
     let sectors = [f.sector(0), f.sector(1)];
     if let Some(cur) = newest(sectors)
         && cur.image.setting == setting
+        && cur.image.leds == leds
         && same(&cur.image, cal, profiles, keymaps)
     {
         return Ok(Saved::Unchanged);
     }
     let p = plan(sectors);
-    let n = build(p.seq, cal, profiles, keymaps, buf);
+    let n = build_with(p.seq, cal, profiles, keymaps, leds, buf);
     set_setting(buf, setting);
     if p.erase {
         f.erase(p.sector).map_err(|FlashFault| SaveError::Flash)?;
@@ -308,7 +356,7 @@ pub fn save_with(
         .map_err(|FlashFault| SaveError::Flash)?;
     let back = f.sector(p.sector).get(p.offset..).and_then(parse);
     match back {
-        Some(img) if img.seq == p.seq && same(&img, cal, profiles, keymaps) => Ok(Saved::Written {
+        Some(img) if img.seq == p.seq && img.leds == leds && same(&img, cal, profiles, keymaps) => Ok(Saved::Written {
             sector: p.sector,
             offset: p.offset,
             seq: p.seq,

@@ -19,6 +19,7 @@ rust-version = "1.90"
 [workspace.dependencies]
 steno-common = { path = "common" }
 steno-keyengine = { path = "keyengine" }
+steno-leds = { path = "leds" }
 lykboard-board = { path = "board" }
 steno-protocol = { path = "protocol" }
 steno-hands = { path = "hands" }

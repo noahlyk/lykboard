@@ -12,6 +12,7 @@ name = "steno_common"
 
 [dependencies]
 steno-keyengine = { workspace = true }
+steno-leds = { workspace = true }
 
 [build-dependencies]
 serde_json = "1.0.145"
