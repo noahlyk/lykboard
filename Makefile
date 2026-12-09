@@ -1,6 +1,6 @@
 # lykboard: reproduce and check the whole design.  See docs/SETUP.md for the tools.
 PCB := pcb/kicad
-.PHONY: help layout pcb check fab jlcasm plate print outline clean cad fabpack test test-all models3d showcase brain-build brain-clippy brain-image
+.PHONY: help layout pcb check fab jlcasm plate print outline clean cad fabpack test test-all models3d showcase brain-build brain-clippy brain-image check-order
 
 help:
 	@echo "make layout   regenerate pcb/layout.json from layout/layout.html (node)"
@@ -14,6 +14,7 @@ help:
 	@echo "make fabpack  write the ready-to-send folder cad/fab/ (needs make cad first; docs/manufacturing.md)"
 	@echo "make test     fast tests (unit, consistency, CAD report, negative checks), about 30 s; see tests/README.md"
 	@echo "make test-all everything: fast tests plus check_all.sh, make cad and firmware cargo test (STENO_SLOW=1, many minutes)"
+	@echo "make check-order   live check of docs/order/lcsc.csv against LCSC packs and stock (network)"
 	@echo "make brain-build   ESP32-S3 brain firmware (needs espup: firmware/brain/README.md): cargo +esp build --release"
 	@echo "make brain-clippy  clippy -D warnings on the brain crate (+esp)"
 	@echo "make brain-image   flashable merged image firmware/brain/target/brain-merged.bin (or $$CARGO_TARGET_DIR/brain-merged.bin) (espflash; FLASH_MB=128, or 64), prints the sizes"
@@ -91,6 +92,10 @@ BRAIN_VERSION = $(or $(STENO_FW_VERSION),$(shell h=$$(git rev-parse --short=7 HE
     if test $$n = 0 && test -z "$$d"; then echo $$t; else echo $$t+$$n.$$g$$d; fi; \
   else v=$$(sed -n 's/^version = "\(.*\)"/\1/p' firmware/brain/Cargo.toml); echo $$v+g$$h$$d; fi))
 BRAIN_CARGO = cd firmware/brain && . $(ESP_ENV) && env -u RUSTFLAGS STENO_FW_VERSION="$(BRAIN_VERSION)" nice -n 10 cargo +esp
+# Live check of docs/order/lcsc.csv against LCSC minimums, multiples and stock (needs network; run before ordering)
+check-order:
+	python3 -I pcb/tools/check_lcsc_order.py
+
 brain-build:
 	$(BRAIN_CARGO) build --release --locked
 
