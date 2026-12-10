@@ -132,6 +132,10 @@ PART_HEIGHT = {
     "C_0402_1005Metric": 0.6,                          # 0402 MLCC 0.50 +-0.05, up to 0.6 for 1-10 uF
     "TestPoint_Pad_D1.0mm": 0.1, "TestPoint_OnTrace": 0.1, "PadPair_P2.54mm": 0.1,
     "PadRow_1x10_P1.20mm": 0.1,                        # J400 brain link pads, not fitted (pads only)
+    # per-key LEDs and their supply (docs/leds.md)
+    "LED_SK6812MINI-E_ThroughBoard": 0.94,             # SK6812MINI-E-012 soldered upside down: 0.94 mm of body below the lead plane (the board's underside); the 0.84 mm lens part is in the cut-out
+    "SOT-23-5": 1.45,                                  # U501 SN74AHCT1G125DBV (1.45 max, JEDEC SOT-23)
+    "C_1206_3216Metric": 1.8,                          # C501 47 uF X5R 1206 (up to 1.8 mm for the 47 uF class; Samsung CL31A476 1.6 +-0.2)
 }
 DNP_NOTE = "J2 (1x5 1.27 mm SWD header) is DNP: pads only; a fitted header would need about 4 mm under the PCB"
 REAL_SEAT = 0.08                  # KiCad exports the underside parts 0.08 mm below its board face (copper + mask); seat them on the face
@@ -499,7 +503,7 @@ class Model:
         r1 = next(s for s in b["switches"] if s["ref"] == "SW1")
         k1 = next(k for k in lay if k["id"] == "R1C1")
         lox, loy = r1["x"] - k1["x"], r1["y"] - k1["y"]          # key-area origin in KiCad mm (SW1 sits on R1C1)
-        sensors = [p for p in b["parts"] if p["side"] == "B" and p["ref"].startswith("U") and p["fp"].startswith("SOT-23")]
+        sensors = [p for p in b["parts"] if p["side"] == "B" and p["ref"].startswith("U") and p["fp"] == "SOT-23"]
         for s in b["switches"]:
             X, Y = self.xy(s["x"], s["y"])
             a = s["rot"]                              # KiCad CCW (screen) == CAD CCW seen from +Z
