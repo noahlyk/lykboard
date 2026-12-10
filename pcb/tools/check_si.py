@@ -5,7 +5,7 @@
 
 Rules (limits in LIMITS; the USB pair's own length match and reference plane are `check_usb.py`):
  1. parallel run: an analog victim (SENSE_*, RAW_*, MUXn_OUT) may run beside an aggressor (USB_DP / USB_DM, HSE_IN /
-    HSE_OUT, SWCLK, MUX_S0-2 select lines, SCAN_STROBE) on the same layer, edge to edge closer than 3 x the house clearance
+    HSE_OUT, SWCLK, MUX_S0-2 select lines, SCAN_STROBE, and the LED data chain LED_DATA* / LED_DIN0 / LED_LINKn: 800 kHz, 5 V edges) on the same layer, edge to edge closer than 3 x the house clearance
     (3 x 0.15 = 0.45 mm), within 10 degrees of parallel, for at most `max_parallel_mm` in total per victim net.  Why: the
     crosstalk of two coupled lines saturates after about half the rise-time length (USB high speed 0.5 ns on FR4: ~4 cm; 1 ns
     GPIO edges: ~8 cm) at roughly Kb = 1 / 4 / (1 + (s/h)^2) of the aggressor swing (s gap, h = 0.21 mm to the reference
@@ -34,6 +34,13 @@ LIMITS = {"gap_mult": 3.0, "clearance_mm": 0.15, "angle_deg": 10.0, "max_paralle
 AGGRESSORS = ("USB_DP", "USB_DM", "HSE_IN", "HSE_OUT", "SWCLK", "MUX_S0", "MUX_S1", "MUX_S2", "SCAN_STROBE")
 
 
+LED_DATA = ("LED_DATA", "LED_DIN", "LED_LINK")     # the SK6812 chain, from the MCU pin to the last LED
+
+
+def is_aggressor(net):
+    return net in AGGRESSORS or net.startswith(LED_DATA)
+
+
 def is_victim(net):
     return net.startswith(("SENSE_", "RAW_")) or (net.startswith("MUX") and net.endswith("_OUT"))
 
@@ -45,10 +52,10 @@ def _seg_dist(px, py, ax, ay, bx, by):
     return math.hypot(px - ax - u * dx, py - ay - u * dy)
 
 
-def parallel_runs(b, limits=LIMITS, victims=is_victim, aggressors=AGGRESSORS):
+def parallel_runs(b, limits=LIMITS, victims=is_victim, aggressors=is_aggressor):
     """{(victim net, aggressor net): parallel length mm} (same layer, edge gap < gap_mult x clearance, < angle_deg off parallel)"""
     segs, _ = pcbq.tracks(b)
-    agg = [t for t in segs if t.GetNetname() in aggressors]
+    agg = [t for t in segs if aggressors(t.GetNetname())]
     vic = [t for t in segs if victims(t.GetNetname())]
     gap = limits["gap_mult"] * limits["clearance_mm"]
     out = {}

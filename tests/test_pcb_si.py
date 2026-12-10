@@ -26,7 +26,7 @@ class RealBoard(unittest.TestCase):
         cls.m = si()
 
     def test_no_analog_net_runs_more_than_5_mm_beside_a_noisy_net(self):
-        """no SENSE_* / RAW_* / MUXn_OUT runs more than 5 mm beside a select line, strobe, USB, crystal or SWCLK track"""
+        """no SENSE_* / RAW_* / MUXn_OUT runs more than 5 mm beside a select line, strobe, USB, crystal, SWCLK or LED data track"""
         self.assertEqual(self.m.long_parallels(self.b), [])
 
     def test_nothing_but_the_crystals_own_signal_nets_is_next_to_it(self):
@@ -77,6 +77,14 @@ class ParallelNegativeControls(unittest.TestCase):
 
     def test_a_diverging_track_is_not_a_parallel_run(self):
         self.assertEqual(self.runs(0.5, angle=True), {})
+
+    def test_the_led_data_chain_counts_as_noisy_and_the_led_rail_does_not(self):
+        m = si()
+        for net, found in (("LED_LINK7", True), ("LED_DIN0", True), ("LED_DATA5V", True), ("LED_DATA3V3", True), ("LED_5V", False)):
+            s = Synth(size=80)
+            s.track("SENSE_X", "B.Cu", (10, 20), (22, 20), 0.2)
+            s.track(net, "B.Cu", (10, 20.5), (22, 20.5), 0.2)
+            self.assertEqual([v for v, t, a in m.long_parallels(s.b)], ["SENSE_X"] if found else [], net)
 
     def test_the_total_per_victim_is_what_is_limited(self):
         m = si()
