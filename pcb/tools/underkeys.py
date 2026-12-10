@@ -31,6 +31,8 @@ def sensor_rot(key):
 
 # key-local bottom-side keepouts measured on the generated board: (x0, y0, x1, y1)
 LOCAL_RECTS = [(-9.25, 2.5, 5.75, 6.1)]       # sensor (SOT-23, centre (0, 4.3)) and Cflt, Rflt, Cdec in one row at its level
+# R1C6: the USB-C (centred between columns 6 and 7 since the 76-LED layout) reaches its row, so the row is mirrored (generate.py KEY_PASSIVE)
+KEY_RECTS = {"R1C6": [(-5.2, 2.5, 9.25, 6.1)]}
 LOCAL_HOLES = [(-5.075, 0.0, 0.85), (5.075, 0.0, 0.85), (0.0, 0.0, 2.6)]   # switch NPTH: two pegs 1.7 mm, centre post hole 5.2 mm (Gateron drawing)
 
 
@@ -71,7 +73,7 @@ def build(standoffs=(), margin=0.6, extra=()):
     occ = np.zeros((NY, NX), bool)
     for k0 in KEYS:
         k = dict(k0, rot=sensor_rot(k0))                  # the bottom parts and the holes turn with the switch
-        for (x0, y0, x1, y1) in LOCAL_RECTS:
+        for (x0, y0, x1, y1) in KEY_RECTS.get(k["id"], LOCAL_RECTS):
             _fill(occ, [_loc(k, x0, y0), _loc(k, x1, y0), _loc(k, x1, y1), _loc(k, x0, y1)], margin)
         for hx, hy, r in LOCAL_HOLES:
             cx, cy = _loc(k, hx, hy)

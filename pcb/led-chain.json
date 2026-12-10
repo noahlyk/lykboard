@@ -1,6 +1,22 @@
 [
  {
   "index": 0,
+  "key": "T3",
+  "ref": "LED71",
+  "key_number": 75,
+  "x": 128.092,
+  "y": 116.543
+ },
+ {
+  "index": 1,
+  "key": "T2",
+  "ref": "LED70",
+  "key_number": 74,
+  "x": 103.388,
+  "y": 116.543
+ },
+ {
+  "index": 2,
   "key": "T1",
   "ref": "LED69",
   "key_number": 73,
@@ -8,7 +24,7 @@
   "y": 109.945
  },
  {
-  "index": 1,
+  "index": 3,
   "key": "R6C3",
   "ref": "LED68",
   "key_number": 70,
@@ -16,7 +32,7 @@
   "y": 106.095
  },
  {
-  "index": 2,
+  "index": 4,
   "key": "R6C2",
   "ref": "LED67",
   "key_number": 68,
@@ -24,7 +40,7 @@
   "y": 106.095
  },
  {
-  "index": 3,
+  "index": 5,
   "key": "R6C1",
   "ref": "LED66",
   "key_number": 66,
@@ -32,7 +48,7 @@
   "y": 106.095
  },
  {
-  "index": 4,
+  "index": 6,
   "key": "R5C1",
   "ref": "LED53",
   "key_number": 53,
@@ -40,7 +56,7 @@
   "y": 86.805
  },
  {
-  "index": 5,
+  "index": 7,
   "key": "R5C2",
   "ref": "LED54",
   "key_number": 54,
@@ -48,7 +64,7 @@
   "y": 86.805
  },
  {
-  "index": 6,
+  "index": 8,
   "key": "R5C3",
   "ref": "LED55",
   "key_number": 55,
@@ -56,7 +72,7 @@
   "y": 86.805
  },
  {
-  "index": 7,
+  "index": 9,
   "key": "R5C4",
   "ref": "LED56",
   "key_number": 56,
@@ -64,7 +80,7 @@
   "y": 86.805
  },
  {
-  "index": 8,
+  "index": 10,
   "key": "R5C5",
   "ref": "LED57",
   "key_number": 57,
@@ -72,7 +88,7 @@
   "y": 86.805
  },
  {
-  "index": 9,
+  "index": 11,
   "key": "R5C6",
   "ref": "LED58",
   "key_number": 58,
@@ -80,7 +96,7 @@
   "y": 86.805
  },
  {
-  "index": 10,
+  "index": 12,
   "key": "R5C7",
   "ref": "LED59",
   "key_number": 59,
@@ -88,7 +104,7 @@
   "y": 86.805
  },
  {
-  "index": 11,
+  "index": 13,
   "key": "R5C8",
   "ref": "LED60",
   "key_number": 60,
@@ -96,7 +112,7 @@
   "y": 86.805
  },
  {
-  "index": 12,
+  "index": 14,
   "key": "R5C9",
   "ref": "LED61",
   "key_number": 61,
@@ -104,7 +120,7 @@
   "y": 86.805
  },
  {
-  "index": 13,
+  "index": 15,
   "key": "T4",
   "ref": "LED72",
   "key_number": 76,
@@ -112,7 +128,7 @@
   "y": 109.945
  },
  {
-  "index": 14,
+  "index": 16,
   "key": "R6C10",
   "ref": "LED73",
   "key_number": 71,
@@ -120,7 +136,7 @@
   "y": 106.095
  },
  {
-  "index": 15,
+  "index": 17,
   "key": "R5C10",
   "ref": "LED62",
   "key_number": 62,
@@ -128,7 +144,7 @@
   "y": 86.805
  },
  {
-  "index": 16,
+  "index": 18,
   "key": "R5C11",
   "ref": "LED63",
   "key_number": 63,
@@ -136,7 +152,7 @@
   "y": 86.805
  },
  {
-  "index": 17,
+  "index": 19,
   "key": "R6C11",
   "ref": "LED74",
   "key_number": 69,
@@ -144,7 +160,7 @@
   "y": 106.095
  },
  {
-  "index": 18,
+  "index": 20,
   "key": "R6C12",
   "ref": "LED75",
   "key_number": 67,
@@ -152,7 +168,7 @@
   "y": 106.095
  },
  {
-  "index": 19,
+  "index": 21,
   "key": "R6C13",
   "ref": "LED76",
   "key_number": 72,
@@ -160,7 +176,7 @@
   "y": 106.095
  },
  {
-  "index": 20,
+  "index": 22,
   "key": "R5C13",
   "ref": "LED65",
   "key_number": 65,
@@ -168,7 +184,7 @@
   "y": 86.805
  },
  {
-  "index": 21,
+  "index": 23,
   "key": "R5C12",
   "ref": "LED64",
   "key_number": 64,
@@ -176,7 +192,7 @@
   "y": 86.805
  },
  {
-  "index": 22,
+  "index": 24,
   "key": "R4C13",
   "ref": "LED52",
   "key_number": 52,
@@ -184,7 +200,7 @@
   "y": 67.515
  },
  {
-  "index": 23,
+  "index": 25,
   "key": "R4C12",
   "ref": "LED51",
   "key_number": 51,
@@ -192,7 +208,7 @@
   "y": 67.515
  },
  {
-  "index": 24,
+  "index": 26,
   "key": "R4C11",
   "ref": "LED50",
   "key_number": 50,
@@ -200,7 +216,7 @@
   "y": 67.515
  },
  {
-  "index": 25,
+  "index": 27,
   "key": "R4C10",
   "ref": "LED49",
   "key_number": 49,
@@ -208,7 +224,7 @@
   "y": 67.515
  },
  {
-  "index": 26,
+  "index": 28,
   "key": "R4C9",
   "ref": "LED48",
   "key_number": 48,
@@ -216,7 +232,7 @@
   "y": 67.515
  },
  {
-  "index": 27,
+  "index": 29,
   "key": "R4C8",
   "ref": "LED47",
   "key_number": 47,
@@ -224,7 +240,7 @@
   "y": 67.515
  },
  {
-  "index": 28,
+  "index": 30,
   "key": "R4C7",
   "ref": "LED46",
   "key_number": 46,
@@ -232,7 +248,7 @@
   "y": 67.515
  },
  {
-  "index": 29,
+  "index": 31,
   "key": "R4C6",
   "ref": "LED45",
   "key_number": 45,
@@ -240,7 +256,7 @@
   "y": 67.515
  },
  {
-  "index": 30,
+  "index": 32,
   "key": "R4C5",
   "ref": "LED44",
   "key_number": 44,
@@ -248,7 +264,7 @@
   "y": 67.515
  },
  {
-  "index": 31,
+  "index": 33,
   "key": "R4C4",
   "ref": "LED43",
   "key_number": 43,
@@ -256,7 +272,7 @@
   "y": 67.515
  },
  {
-  "index": 32,
+  "index": 34,
   "key": "R4C3",
   "ref": "LED42",
   "key_number": 42,
@@ -264,7 +280,7 @@
   "y": 67.515
  },
  {
-  "index": 33,
+  "index": 35,
   "key": "R4C2",
   "ref": "LED41",
   "key_number": 41,
@@ -272,7 +288,7 @@
   "y": 67.515
  },
  {
-  "index": 34,
+  "index": 36,
   "key": "R4C1",
   "ref": "LED40",
   "key_number": 40,
@@ -280,7 +296,7 @@
   "y": 67.515
  },
  {
-  "index": 35,
+  "index": 37,
   "key": "R3C1",
   "ref": "LED27",
   "key_number": 27,
@@ -288,7 +304,7 @@
   "y": 48.225
  },
  {
-  "index": 36,
+  "index": 38,
   "key": "R3C2",
   "ref": "LED28",
   "key_number": 28,
@@ -296,7 +312,7 @@
   "y": 48.225
  },
  {
-  "index": 37,
+  "index": 39,
   "key": "R3C3",
   "ref": "LED29",
   "key_number": 29,
@@ -304,7 +320,7 @@
   "y": 48.225
  },
  {
-  "index": 38,
+  "index": 40,
   "key": "R3C4",
   "ref": "LED30",
   "key_number": 30,
@@ -312,7 +328,7 @@
   "y": 48.225
  },
  {
-  "index": 39,
+  "index": 41,
   "key": "R3C5",
   "ref": "LED31",
   "key_number": 31,
@@ -320,7 +336,7 @@
   "y": 48.225
  },
  {
-  "index": 40,
+  "index": 42,
   "key": "R3C6",
   "ref": "LED32",
   "key_number": 32,
@@ -328,7 +344,7 @@
   "y": 48.225
  },
  {
-  "index": 41,
+  "index": 43,
   "key": "R3C7",
   "ref": "LED33",
   "key_number": 33,
@@ -336,7 +352,7 @@
   "y": 48.225
  },
  {
-  "index": 42,
+  "index": 44,
   "key": "R3C8",
   "ref": "LED34",
   "key_number": 34,
@@ -344,7 +360,7 @@
   "y": 48.225
  },
  {
-  "index": 43,
+  "index": 45,
   "key": "R3C9",
   "ref": "LED35",
   "key_number": 35,
@@ -352,7 +368,7 @@
   "y": 48.225
  },
  {
-  "index": 44,
+  "index": 46,
   "key": "R3C10",
   "ref": "LED36",
   "key_number": 36,
@@ -360,7 +376,7 @@
   "y": 48.225
  },
  {
-  "index": 45,
+  "index": 47,
   "key": "R3C11",
   "ref": "LED37",
   "key_number": 37,
@@ -368,7 +384,7 @@
   "y": 48.225
  },
  {
-  "index": 46,
+  "index": 48,
   "key": "R3C12",
   "ref": "LED38",
   "key_number": 38,
@@ -376,7 +392,7 @@
   "y": 48.225
  },
  {
-  "index": 47,
+  "index": 49,
   "key": "R3C13",
   "ref": "LED39",
   "key_number": 39,
@@ -384,7 +400,7 @@
   "y": 48.225
  },
  {
-  "index": 48,
+  "index": 50,
   "key": "R2C13",
   "ref": "LED26",
   "key_number": 26,
@@ -392,7 +408,7 @@
   "y": 28.935
  },
  {
-  "index": 49,
+  "index": 51,
   "key": "R2C12",
   "ref": "LED25",
   "key_number": 25,
@@ -400,7 +416,7 @@
   "y": 28.935
  },
  {
-  "index": 50,
+  "index": 52,
   "key": "R2C11",
   "ref": "LED24",
   "key_number": 24,
@@ -408,7 +424,7 @@
   "y": 28.935
  },
  {
-  "index": 51,
+  "index": 53,
   "key": "R2C10",
   "ref": "LED23",
   "key_number": 23,
@@ -416,7 +432,7 @@
   "y": 28.935
  },
  {
-  "index": 52,
+  "index": 54,
   "key": "R2C9",
   "ref": "LED22",
   "key_number": 22,
@@ -424,7 +440,7 @@
   "y": 28.935
  },
  {
-  "index": 53,
+  "index": 55,
   "key": "R2C8",
   "ref": "LED21",
   "key_number": 21,
@@ -432,7 +448,7 @@
   "y": 28.935
  },
  {
-  "index": 54,
+  "index": 56,
   "key": "R2C7",
   "ref": "LED20",
   "key_number": 20,
@@ -440,7 +456,7 @@
   "y": 28.935
  },
  {
-  "index": 55,
+  "index": 57,
   "key": "R2C6",
   "ref": "LED19",
   "key_number": 19,
@@ -448,7 +464,7 @@
   "y": 28.935
  },
  {
-  "index": 56,
+  "index": 58,
   "key": "R2C5",
   "ref": "LED18",
   "key_number": 18,
@@ -456,7 +472,7 @@
   "y": 28.935
  },
  {
-  "index": 57,
+  "index": 59,
   "key": "R2C4",
   "ref": "LED17",
   "key_number": 17,
@@ -464,7 +480,7 @@
   "y": 28.935
  },
  {
-  "index": 58,
+  "index": 60,
   "key": "R2C3",
   "ref": "LED16",
   "key_number": 16,
@@ -472,7 +488,7 @@
   "y": 28.935
  },
  {
-  "index": 59,
+  "index": 61,
   "key": "R2C2",
   "ref": "LED15",
   "key_number": 15,
@@ -480,7 +496,7 @@
   "y": 28.935
  },
  {
-  "index": 60,
+  "index": 62,
   "key": "R2C1",
   "ref": "LED14",
   "key_number": 14,
@@ -488,7 +504,7 @@
   "y": 28.935
  },
  {
-  "index": 61,
+  "index": 63,
   "key": "R1C1",
   "ref": "LED1",
   "key_number": 1,
@@ -496,7 +512,7 @@
   "y": 9.645
  },
  {
-  "index": 62,
+  "index": 64,
   "key": "R1C2",
   "ref": "LED2",
   "key_number": 2,
@@ -504,7 +520,7 @@
   "y": 9.645
  },
  {
-  "index": 63,
+  "index": 65,
   "key": "R1C3",
   "ref": "LED3",
   "key_number": 3,
@@ -512,7 +528,7 @@
   "y": 9.645
  },
  {
-  "index": 64,
+  "index": 66,
   "key": "R1C4",
   "ref": "LED4",
   "key_number": 4,
@@ -520,7 +536,7 @@
   "y": 9.645
  },
  {
-  "index": 65,
+  "index": 67,
   "key": "R1C5",
   "ref": "LED5",
   "key_number": 5,
@@ -528,7 +544,7 @@
   "y": 9.645
  },
  {
-  "index": 66,
+  "index": 68,
   "key": "R1C6",
   "ref": "LED6",
   "key_number": 6,
@@ -536,7 +552,15 @@
   "y": 9.645
  },
  {
-  "index": 67,
+  "index": 69,
+  "key": "R1C7",
+  "ref": "LED7",
+  "key_number": 7,
+  "x": 125.385,
+  "y": 9.645
+ },
+ {
+  "index": 70,
   "key": "R1C8",
   "ref": "LED8",
   "key_number": 8,
@@ -544,7 +568,7 @@
   "y": 9.645
  },
  {
-  "index": 68,
+  "index": 71,
   "key": "R1C9",
   "ref": "LED9",
   "key_number": 9,
@@ -552,7 +576,7 @@
   "y": 9.645
  },
  {
-  "index": 69,
+  "index": 72,
   "key": "R1C10",
   "ref": "LED10",
   "key_number": 10,
@@ -560,7 +584,7 @@
   "y": 9.645
  },
  {
-  "index": 70,
+  "index": 73,
   "key": "R1C11",
   "ref": "LED11",
   "key_number": 11,
@@ -568,7 +592,7 @@
   "y": 9.645
  },
  {
-  "index": 71,
+  "index": 74,
   "key": "R1C12",
   "ref": "LED12",
   "key_number": 12,
@@ -576,7 +600,7 @@
   "y": 9.645
  },
  {
-  "index": 72,
+  "index": 75,
   "key": "R1C13",
   "ref": "LED13",
   "key_number": 13,

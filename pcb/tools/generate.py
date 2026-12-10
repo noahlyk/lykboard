@@ -98,6 +98,13 @@ SENSOR_SIDE = "B"                # sensor + passives on the bottom; switch on to
 PASSIVE_ROW_DY = 0.0              # the passives sit in ONE horizontal row with the sensor (phase 4h; a block beside it ate the
                                  # band between the key rows that the muxes need)
 PASSIVE_DX = {"Cdec": 4.0, "Rflt": -4.0, "Cflt": -7.5}
+# per-key exceptions: ref -> (key-local dx, extra rotation).  R1C6: the USB-C sits at its right (board +x = local -x), the row
+# is mirrored, Cdec stands upright close to the sensor (tools/underkeys.py KEY_RECTS is the matching keep-out)
+KEY_PASSIVE = {"R1C6": {"Cdec": (-3.1, 90), "Rflt": (4.0, 0), "Cflt": (7.5, 0)}}
+
+
+def passive(kid, name):
+    return KEY_PASSIVE.get(kid, {}).get(name, (PASSIVE_DX[name], 0))
 CFLT_VALUE = "22n"               # per-key filter cap, X7R 0805 (pcb/README.md 5.2 / HISTORY.md 3: C0G 0805 is not
                                  # stocked at LCSC; X7R is fine behind 2.2 k, charge sharing ~0.2 %)
 RFLT_VALUE = "2.2k"
@@ -304,6 +311,7 @@ assert CLU_K in (0, 2)
 CLU_S = 1 if CLU_K == 0 else -1                 # the cluster's offsets and part rotations turn with it
 MCU_ROT = (180 + 180 * (CLU_K // 2)) % 360      # bottom side (flipped); the pin sides are asserted below
 MCU_HALF = 9.07                         # LQFP-100 hand-solder courtyard half size incl. line (asserted after loading)
+MCU_BODY_HALF, MCU_LEAD_HALF = 7.25, 6.4     # body 14 x 14 + 0.25; lead row half length 6.15 + 0.25
 MCU_DX = MCU_POS[0] - USB_X
 PLACEMENT_CLUSTER_REFS = {"U300", "Y1", "C327", "C328"}   # plus MCU_SUPPORT refs (added below)
 
@@ -325,42 +333,28 @@ def clu_rot(r):
 # Values: DS11853 Figure 29 (p.103: 100 nF per VDD + one 4.7 uF on a VDD pin; VDDA 100 nF + 1 uF; VREF+
 # 100 nF + 1 uF; VCAP_1/2 2.2 uF each; VDD12OTGHS 2.2 uF; REXT 3 kohm 1 %; VDDPHYHS treated like VDDUSB:
 # 100 nF + 1 uF), Figure 47 (p.154: 100 nF on NRST close to the pin).
-_E1, _E2, _W1, _W2 = 10.8, 14.0, -10.8, -13.9
+# (ref, value, footprint, nets, MCU pin it belongs to, distance outward from that pin): placed in this order by the free-spot
+# search at the nearest free spot to that point, so the earlier ones sit closest (VCAP, VDD12, REXT, supply 100 nF first, the
+# bulk and 1 uF parts after).  Fixed offsets until the 76-LED layout: the MCU now sits between four LED sites.
 MCU_SUPPORT = [
-    # NE corner, top of the crystal stack: VDD 100 cap, +3V3 pad straight west into pin 100 (route.py)
-    ("C320", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _E1, -6.83, 0),      # VDD 100 / VSS 99
-    # pins 6 / 11 sit behind the crystal (east side): their 100 nF and the 4.7 uF go to the NW corner beside VDD 75
-    # (C310); all VDD pins are joined under the body (route.py), so they decouple the same +3V3 mesh
-    ("C319", "4.7u", C0603, [("1", "+3V3"), ("2", "GND")], _W1, -8.18, 0),      # the 4.7 uF on a VDD pin (75)
-    ("C321", "100n", C0603, [("1", "+3V3"), ("2", "GND")], -16.6, -8.18, 180),  # VDD 11 / VBAT 6 (via the mesh), its
-                                                                                # +3V3 pad joined to C319's (route.py)
-    # east row under the crystal (vertical 0603s): VREF+, VDDA and their 1 uF with +3V3A toward the pins' level
-    # (south pads, a straight run from pins 20/21; GND north pads joined to VSSA 19), NRST cap last (NRST
-    # pad north, reached from pin 14 above the row)
-    ("C324", "100n", C0603, [("1", "+3V3A"), ("2", "GND")], 10.1, 3.0, 270),    # VREF+ 20 / VSSA 19
-    ("C325", "100n", C0603, [("1", "+3V3A"), ("2", "GND")], 11.7, 3.0, 270),    # VDDA 21
-    ("C318", "1u", C0603, [("1", "+3V3A"), ("2", "GND")], 13.3, 3.0, 270),      # VREF+
-    ("C317", "1u", C0603, [("1", "+3V3A"), ("2", "GND")], 14.9, 3.0, 270),      # VDDA
-    ("C326", "100n", C0603, [("1", "NRST"), ("2", "GND")], 10.6, 0.77, 0),      # NRST 14: pad 1 at the pin's toe
-                                                                                # (review S5), under the crystal
-    ("C322", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _E1, 8.3, 0),        # VDD 27 / VSS 26 (SE corner)
-    # (the band dy 4.5-7.5 east of the MCU is left free for the right mux outputs into PA0-PA3)
-    # west: VDD 75 + VCAP_2 at the NW corner, the HS PHY parts and VDD 50 / VCAP_1 at the SW corner
-    ("C310", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _W1, -6.6, 0),       # VDD 75 / VSS 74
-    ("C315", "2.2u", C0603, [("1", "VCAP2"), ("2", "GND")], _W1, -5.0, 180),    # VCAP_2 73 (VCAP2 pad toward the pin)
-    ("C314", "2.2u", C0603, [("1", "VDD12OTGHS"), ("2", "GND")], -13.65, 4.32, 180),  # VDD12OTGHS 55: pad 1 straight west
-                                                                          # of the pin, under R330 (no via, DS11853 3.14)
-    ("R330", "3k 0.1%", R0603, [("1", "USB_REXT"), ("2", "GND")], -10.6, 4.95, 180),  # OTG_HS_REXT 53: pad 1 straight
-                                                                                  # west of the pin (review S2)
-    ("C313", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _W1, 6.5, 0),        # VDDPHYHS 54
-    ("C312", "1u", C0603, [("1", "+3V3"), ("2", "GND")], _W2, 6.5, 180),        # VDDPHYHS 54 (+3V3 pad east: the spine
-                                                                                # to pin 50 stays clear of the col-8 lanes)
-    ("C311", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _W1, 8.3, 0),        # VDD 50 / VSS 49
-    ("C316", "2.2u", C0603, [("1", "VCAP1"), ("2", "GND")], -5.775, 9.87, 90),  # VCAP_1 48: VCAP1 pad (east) right
-                                                                                 # in front of the pin, in the band in
-                                                                                 # front of the MCU (no sense line there)
+    ("C316", "2.2u", C0603, [("1", "VCAP1"), ("2", "GND")], "48", 1.6),
+    ("C315", "2.2u", C0603, [("1", "VCAP2"), ("2", "GND")], "73", 1.6),
+    ("C314", "2.2u", C0603, [("1", "VDD12OTGHS"), ("2", "GND")], "55", 1.6),
+    ("R330", "3k 0.1%", R0603, [("1", "USB_REXT"), ("2", "GND")], "53", 1.6),
+    ("C324", "100n", C0603, [("1", "+3V3A"), ("2", "GND")], "20", 1.6),
+    ("C325", "100n", C0603, [("1", "+3V3A"), ("2", "GND")], "21", 1.6),
+    ("C326", "100n", C0603, [("1", "NRST"), ("2", "GND")], "14", 1.6),
+    ("C321", "100n", C0603, [("1", "+3V3"), ("2", "GND")], "11", 1.6),
+    ("C310", "100n", C0603, [("1", "+3V3"), ("2", "GND")], "75", 1.6),
+    ("C313", "100n", C0603, [("1", "+3V3"), ("2", "GND")], "54", 1.6),
+    ("C311", "100n", C0603, [("1", "+3V3"), ("2", "GND")], "50", 1.6),
+    ("C322", "100n", C0603, [("1", "+3V3"), ("2", "GND")], "27", 1.6),
+    ("C320", "100n", C0603, [("1", "+3V3"), ("2", "GND")], "100", 1.6),
+    ("C318", "1u", C0603, [("1", "+3V3A"), ("2", "GND")], "20", 3.0),
+    ("C317", "1u", C0603, [("1", "+3V3A"), ("2", "GND")], "21", 3.0),
+    ("C312", "1u", C0603, [("1", "+3V3"), ("2", "GND")], "54", 3.0),
+    ("C319", "4.7u", C0603, [("1", "+3V3"), ("2", "GND")], "75", 3.0),
 ]
-PLACEMENT_CLUSTER_REFS |= {r[0] for r in MCU_SUPPORT}
 # 25 MHz crystal, 4-pad 3225: Yajingxin TAXM25M4RDBCCT2T (LCSC C403946; CL 10 pF, +-10 ppm, ESR 40 ohm on the listing
 # (its datasheet says 30 max: the larger one is used), C0 3 pF max, 100 uW max; pads 1/3 = crystal, 2/4 = lid).
 # Oscillator margin: crystal gm_crit = 4 ESR (2 pi f)^2 (C0 + CL)^2 = 4 x 40 x (2 pi 25 MHz)^2 x (13 pF)^2
@@ -1018,9 +1012,9 @@ for i, key in enumerate(KEYS):
     for pad, f in SENSOR_PINS.items():
         conn(u, pad, {"OUT": "RAW_%s" % kid}.get(f, f))
     row = {}
-    for name, dx in PASSIVE_DX.items():
-        row[name] = local(skey, SENSOR_OFFSET[0] + dx, SENSOR_OFFSET[1] + PASSIVE_ROW_DY)
-    add(C0805, "C%d" % n, "100n", *row["Cdec"], rot, SENSOR_SIDE, [("1", "+3V3A"), ("2", "GND")])
+    for name in PASSIVE_DX:
+        row[name] = local(skey, SENSOR_OFFSET[0] + passive(kid, name)[0], SENSOR_OFFSET[1] + PASSIVE_ROW_DY)
+    add(C0805, "C%d" % n, "100n", *row["Cdec"], rot + passive(kid, "Cdec")[1], SENSOR_SIDE, [("1", "+3V3A"), ("2", "GND")])
     add(R0805, "R%d" % n, RFLT_VALUE, *row["Rflt"], rot, SENSOR_SIDE,
         [("1", "RAW_%s" % kid), ("2", "SENSE_%s" % kid)])
     add(C0805, "C%d" % (100 + n), CFLT_VALUE, *row["Cflt"], rot, SENSOR_SIDE,   # SENSE on the
@@ -1032,13 +1026,13 @@ MUX_SYMBOL = {pad: (f, {"VCC": "power_in", "GND": "power_in", "A": "input", "B":
               for pad, f in MUX_PINS.items()}
 import numpy as np  # noqa: E402
 OCC = UK.build(margin=0.4)                      # bottom-side obstacles in the key area (key parts, switch holes)
-for _k in KEYS:                                 # the LED window of every lit key (cut-out, pads): nothing placed by the free-spot search goes there
-    if _k["id"] not in LC.NO_LED:
-        _sk = dict(_k, rot=UK.sensor_rot(_k))
-        UK._fill(OCC, [local(_sk, sx * 3.7, -LS.LED_DY + sy * 1.9) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))], 0.0)
-        if _k["id"] in LC.NO_LED_60:                    # a key that was dark in the first design: its 100 nF strip is kept free too (either side)
-            UK._fill(OCC, [local(_sk, sx * 7.2, -LS.LED_DY + sy * 1.0) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))], 0.0)
-_BM, INNER = UK.board_mask(rim=RIM, erode=1.2)  # on the board and 1.2 mm inside its edge (the pockets count as outside)
+_bx = UK.X0 + (np.arange(UK.NX) + 0.5) * UK.RES
+_by = UK.Y0 + (np.arange(UK.NY) + 0.5) * UK.RES
+_in_ol = _grow(OUTLINE, -2.0)        # 2.0: courtyards stay clear of the rim ring and its stitching vias
+INNER = np.zeros((UK.NY, UK.NX), bool)     # inside the real outline (thumb pockets included), 2 mm in
+for _i in range(UK.NY):
+    for _j in range(UK.NX):
+        INNER[_i, _j] = _in_ol.Contains(P(float(_bx[_j]), float(_by[_i])))
 
 
 def mark_fp(fp, m=0.35):
@@ -1136,16 +1130,6 @@ _KEYNUM = {k["id"]: n + 1 for n, k in enumerate(layout["keys"])}    # key number
 matrix = [[0] * MUX_CH for _ in range(N_MUX)]      # libhmk keyboard.json: [input][select]
 for i, (m, ch) in mux_slot.items():
     matrix[m][ch] = _KEYNUM[KEYS[i]["id"]]
-_cl = json.load(open(os.path.join(HERE, "mcu_cluster_rects.json")))          # the MCU cluster is placed later: reserve its space
-for _a, _b, _c, _d in ((  # rotated like the cluster (CLU_K * 90 degrees about the MCU centre)
-        (lambda r, k: (r[0], r[1], r[2], r[3]) if k == 0 else (-r[2], -r[3], -r[0], -r[1]))(v, CLU_K // 1 if CLU_K else 0))
-        for v in _cl.values()):
-    UK._fill(OCC, [(MCU_POS[0] + _a, MCU_POS[1] + _b), (MCU_POS[0] + _c, MCU_POS[1] + _b),
-                   (MCU_POS[0] + _c, MCU_POS[1] + _d), (MCU_POS[0] + _a, MCU_POS[1] + _d)], 0.5)
-for m in range(N_MUX):                            # 100 nF at the VCC pin (pin 16), next to it
-    fp = board.FindFootprintByReference("U%d" % (201 + m))
-    sat(C0805, "C%d" % (201 + m), "100n", pad_xy(fp, "16"), [("1", "+3V3A"), ("2", "GND")], rots=(0, 90, 180, 270))
-
 # ================================================================ MCU
 MCU_SYMBOL = {}
 for pad, name in MCU_PIN_NAMES.items():
@@ -1217,9 +1201,27 @@ def xtal_footprint():
     return fp
 
 
+def mcu_courtyard(fp):
+    """replace the square courtyard by the part's own outline plus 0.25 mm: the 14 x 14 body (+ 0.25) and the four lead rows;
+    the 2.5 x 2.5 corners of the square hold nothing (an LED and its pads may sit there)"""
+    for g in list(fp.GraphicalItems()):
+        if g.GetLayer() == pcbnew.F_CrtYd:
+            fp.Remove(g)
+    a, b, c = MCU_HALF - 0.02, MCU_BODY_HALF, MCU_LEAD_HALF
+    pts = [(c, -a), (c, -b), (b, -b), (b, -c), (a, -c), (a, c), (b, c), (b, b), (c, b), (c, a),
+           (-c, a), (-c, b), (-b, b), (-b, c), (-a, c), (-a, -c), (-b, -c), (-b, -b), (-c, -b), (-c, -a)]
+    for p, q in zip(pts, pts[1:] + pts[:1]):
+        s_ = pcbnew.PCB_SHAPE(fp)
+        s_.SetShape(pcbnew.SHAPE_T_SEGMENT)
+        s_.SetStart(VECTOR2I(mm(p[0]), mm(p[1]))); s_.SetEnd(VECTOR2I(mm(q[0]), mm(q[1])))
+        s_.SetLayer(pcbnew.F_CrtYd); s_.SetWidth(mm(0.05))
+        fp.Add(s_)
+
+
 def mcu_footprint():
     fp = load(*MCU_FOOTPRINT)
     extend_toes(fp, MCU_TOE_EXTRA)
+    mcu_courtyard(fp)
     fp.SetFPID(pcbnew.LIB_ID("steno_fp", MCU_FOOTPRINT[1] + "_HandSolder"))
     return fp
 
@@ -1232,38 +1234,16 @@ register(mcu, MCU_SYMBOL)
 assert (pad_xy(mcu, "56")[0] - MCU_POS[0]) * CLU_S < -5 and (pad_xy(mcu, "12")[0] - MCU_POS[0]) * CLU_S > 5
 assert (pad_xy(mcu, "31")[1] - MCU_POS[1]) * CLU_S > 5 and (pad_xy(mcu, "94")[1] - MCU_POS[1]) * CLU_S < -5
 _cb = mcu.GetCourtyard(pcbnew.B_CrtYd).BBox()
-assert abs(pcbnew.ToMM(_cb.GetWidth()) / 2 - MCU_HALF) < 0.01, pcbnew.ToMM(_cb.GetWidth())
+assert abs(pcbnew.ToMM(_cb.GetWidth()) / 2 - MCU_HALF) < 0.04, pcbnew.ToMM(_cb.GetWidth())
+if os.environ.get("MCU_DEBUG"):
+    _co = mcu.GetCourtyard(pcbnew.B_CrtYd).Outline(0)
+    print([(round(pcbnew.ToMM(_co.CPoint(i).x) - KX0 - MCU_POS[0], 2), round(pcbnew.ToMM(_co.CPoint(i).y) - KY0 - MCU_POS[1], 2)) for i in range(_co.PointCount())])
 for pad, (_, n_) in sorted(MCU_PINS.items(), key=lambda kv: int(kv[0])):
     conn(mcu, pad, n_)
+for _a, _b in ((MCU_HALF, MCU_LEAD_HALF), (MCU_LEAD_HALF, MCU_HALF), (MCU_BODY_HALF, MCU_BODY_HALF)):      # the cross is an obstacle
+    UK._fill(OCC, [(MCU_POS[0] + sx * _a, MCU_POS[1] + sy * _b) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))], 0.1)
 
-for ref, val, lib_fp, pn, dx, dy, r in MCU_SUPPORT:
-    cdx, cdy = clu(dx, dy)
-    add(lib_fp, ref, val, MCU_POS[0] + cdx, MCU_POS[1] + cdy, clu_rot(r), "B", pn)
-xtal = None
-for _r in (clu_rot(XTAL_REL[2]), clu_rot(XTAL_REL[2] + 180)):   # pad 1 north-west, pad 3 south-east (PH0 / PH1 do not cross)
-    xtal = xtal_footprint()
-    cdx, cdy = clu(XTAL_REL[0], XTAL_REL[1])
-    place(xtal, MCU_POS[0] + cdx, MCU_POS[1] + cdy, _r, "B", "Y1", HEXT_FREQ, True)
-    (_x1, _y1), (_x3, _y3) = pad_xy(xtal, "1"), pad_xy(xtal, "3")
-    if (_x1 - _x3) * CLU_S < 0 and (_y1 - _y3) * CLU_S < 0:
-        break
-    board.Remove(xtal)
-else:
-    raise AssertionError("crystal orientation search failed")
-register(xtal)
-for _p, _n in (("1", "HSE_IN"), ("3", "HSE_OUT"), ("2", "GND"), ("4", "GND")):
-    conn(xtal, _p, _n)
-for k, n_ in enumerate(("HSE_OUT", "HSE_IN")):         # C327 beside crystal pad 3, C328 beside pad 1
-    dx, dy, r = XTAL_CAP_REL[k]
-    cdx, cdy = clu(dx, dy)
-    add(C0603, "C%d" % (327 + k), XTAL_CAP, MCU_POS[0] + cdx, MCU_POS[1] + cdy, clu_rot(r), "B", [("1", n_), ("2", "GND")])
-for _f in board.GetFootprints():                       # the whole cluster is an obstacle for the satellites
-    if _f.GetReference() in PLACEMENT_CLUSTER_REFS:
-        mark_fp(_f, 0.5)
-# Bootloader entry without a button: the select pull-downs hold every mux on Y0 from reset, so the
-# bootloader reads MUX0_OUT once (no select writes) and stays in DFU if that key is pressed.
-BOOT_KEY = [KEYS[i]["id"] for i, s in mux_slot.items() if s == (0, 0)][0]
-assert BOOT_KEY == "R1C1", BOOT_KEY
+
 
 # ================================================================ USB-C (back edge, bottom side)
 J1_SYMBOL = {p: (n_, "passive") for p, n_ in (
@@ -1306,6 +1286,315 @@ for pad in ("A7", "B7"):
     conn(usb, pad, "USB_DM_J")
 conn(usb, "A5", "CC1"); conn(usb, "B5", "CC2")
 mark_fp(usb, 0.4)
+U304_AT = (117.6, 19.8)                 # key-area mm
+# ================================================================ USB SWITCH (first flash over the USB-C)
+# The F723's ROM USB loader only listens on PA11 / PA12; the connector goes to the HS PHY (PB14 / PB15).  U304 onsemi
+# FSUSB42MUX (MSOP-10; datasheet FSUSB42/D rev 3: -3 dB 720 MHz, CON 3.7 pF, RON 3.9 ohm typ, USB pins 5.25 V tolerant
+# with VCC off, VIH 1.3 V / VIL 0.5 V, SEL <= VCC and never floating) sits inline behind the ESD part.  SEL = BOOT0
+# (10 k R331 holds it low: HS pins; PP1 bridged: 3.15 V, FS pins and TP13 / TP14); /OE to GND.  AN2606 rev 71 section 44:
+# the ROM DFU needs PA11 / PA12 and an HSE of 4-26 MHz (25 MHz here), no VBUS sensing and no external pull-up.
+# The two channels are alike: D- uses channel "+" and D+ channel "-", so the pair passes without a crossing.
+# Fixed place on the pair's vertical run in the gap between key columns 6 and 7 (tools/route_usb.py draws the copper).
+_sw = load("Package_SO", "MSOP-10_3x3mm_P0.5mm")
+place(_sw, *U304_AT, 90, "B", "U304", "FSUSB42MUX", True)
+register(_sw, {"1": ("VCC", "power_in"), "2": ("SEL", "input"), "3": ("D+", "passive"), "4": ("D-", "passive"),
+               "5": ("GND", "power_in"), "6": ("HSD1-", "passive"), "7": ("HSD1+", "passive"), "8": ("HSD2-", "passive"),
+               "9": ("HSD2+", "passive"), "10": ("~{OE}", "input")})
+for _p, _n in (("1", "+3V3"), ("2", "BOOT0"), ("3", "USB_DM_J"), ("4", "USB_DP_J"), ("5", "GND"), ("6", "USB_DP"),
+               ("7", "USB_DM"), ("8", "USB_FS_DP"), ("9", "USB_FS_DM"), ("10", "GND")):
+    conn(_sw, _p, _n)
+mark_fp(_sw, 0.4)
+
+sat(C0603, "C331", "100n", pad_xy(_sw, "1"), [("1", "+3V3"), ("2", "GND")], rots=(0, 90, 180, 270), margin=0.1)
+
+# ================================================================ STANDOFF HOLES
+def standoff(ref):
+    """M2 standoff hole: NPTH + bottom courtyard (radius = hole + 0.5 mm)"""
+    fp = pcbnew.FOOTPRINT(board)
+    fp.SetFPID(pcbnew.LIB_ID("steno_fp", "Standoff_M2"))
+    fp.SetReference(ref); fp.SetValue("standoff M2")
+    fp.Reference().SetVisible(False); fp.Value().SetVisible(False)
+    pad = pcbnew.PAD(fp)
+    pad.SetAttribute(pcbnew.PAD_ATTRIB_NPTH); pad.SetShape(pcbnew.PAD_SHAPE_CIRCLE)
+    d = mm(STANDOFF_DRILL)
+    pad.SetSize(VECTOR2I(d, d)); pad.SetDrillSize(VECTOR2I(d, d))
+    fp.Add(pad)
+    # courtyard on the bottom only: the holes sit in the webs between key openings, where the
+    # top-side switch placeholders' 17 mm courtyards (1 mm apart) would always overlap a top circle
+    c = pcbnew.PCB_SHAPE(fp)
+    c.SetShape(pcbnew.SHAPE_T_CIRCLE)
+    c.SetCenter(VECTOR2I(0, 0)); c.SetEnd(VECTOR2I(mm(STANDOFF_DRILL / 2 + 0.5), 0))
+    c.SetLayer(pcbnew.B_CrtYd); c.SetWidth(mm(0.05))
+    fp.Add(c)
+    return fp
+
+
+for i, (hx, hy) in enumerate(STANDOFFS):
+    place(standoff("H%d" % (i + 1)), hx, hy, 0, "F")
+
+for _x, _y in STANDOFFS:
+    UK._fill(OCC, [(_x + sx * 1.6, _y + sy * 1.6) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))], 0.0)
+
+
+# ================================================================ PER-KEY RGB LEDS (experimental branch leds-pcb; docs/leds.md)
+# One SK6812MINI-E per key that has room (pcb/led-chain.json, tools/led_chain.py), soldered upside down to the UNDERSIDE with its lens
+# looking up through a routed cut-out under the switch's RGB window (tools/led_sites.py has the geometry and the evidence).  Daisy chain
+# in the order of led_chain.py, 5 V from VBUS through a TPS2553 load switch (current limit, soft start, off at reset), 3.3 V -> 5 V
+# data shifter on PB5 (SPI1_MOSI).  Placed last: nothing placed before moves (tools/add_parts.py applies this as a delta to the routed board).
+LED_STRIP = PLACEMENT["leds"]["strip"]          # ref -> [x, y, rotation]: free spots measured on the routed board (placement.json "leds")
+_KEYBY = {k["id"]: k for k in KEYS}
+_NOF = {k["id"]: i + 1 for i, k in enumerate(KEYS)}
+
+
+def led_footprint(ref):
+    """SK6812MINI-E mounted through the board: four pads and the routed cut-out (Edge.Cuts) in one footprint"""
+    fp = pcbnew.FOOTPRINT(board)
+    fp.SetFPID(pcbnew.LIB_ID("steno_fp", LS.LED_FP_NAME))
+    fp.SetReference(ref)
+    fp.SetValue(LS.LED_NAME)
+    fp.Reference().SetVisible(False)
+    fp.Value().SetVisible(False)
+    for num, (px, py, _) in LS.PADS.items():
+        pad = pcbnew.PAD(fp)
+        pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+        pad.SetShape(pcbnew.PAD_SHAPE_RECT)
+        pad.SetSize(VECTOR2I(mm(LS.PAD_W), mm(LS.PAD_H)))
+        pad.SetLayerSet(pcbnew.PAD.SMDMask())
+        pad.SetPosition(VECTOR2I(mm(px), mm(py)))
+        pad.SetNumber(num)
+        fp.Add(pad)
+    hw, hh, r = LS.CUT_W / 2, LS.CUT_H / 2, LS.CUT_R
+    c45 = r * math.cos(math.pi / 4)
+
+    def seg(a, b):
+        s = pcbnew.PCB_SHAPE(fp)
+        s.SetShape(pcbnew.SHAPE_T_SEGMENT)
+        s.SetStart(VECTOR2I(mm(a[0]), mm(a[1])))
+        s.SetEnd(VECTOR2I(mm(b[0]), mm(b[1])))
+        s.SetLayer(pcbnew.Edge_Cuts)
+        s.SetWidth(mm(0.1))
+        fp.Add(s)
+
+    def arc(a, m, b):
+        s = pcbnew.PCB_SHAPE(fp)
+        s.SetShape(pcbnew.SHAPE_T_ARC)
+        s.SetArcGeometry(*(VECTOR2I(mm(x), mm(y)) for x, y in (a, m, b)))
+        s.SetLayer(pcbnew.Edge_Cuts)
+        s.SetWidth(mm(0.1))
+        fp.Add(s)
+    seg((-hw + r, -hh), (hw - r, -hh)); seg((hw, -hh + r), (hw, hh - r))
+    seg((hw - r, hh), (-hw + r, hh)); seg((-hw, hh - r), (-hw, -hh + r))
+    arc((hw - r, -hh), (hw - r + c45, -hh + r - c45), (hw, -hh + r))
+    arc((hw, hh - r), (hw - r + c45, hh - r + c45), (hw - r, hh))
+    arc((-hw + r, hh), (-hw + r - c45, hh - r + c45), (-hw, hh - r))
+    arc((-hw, -hh + r), (-hw + r - c45, -hh + r - c45), (-hw + r, -hh))
+    cy = pcbnew.PCB_SHAPE(fp)
+    cy.SetShape(pcbnew.SHAPE_T_RECT)
+    cy.SetStart(VECTOR2I(mm(-LS.COURT_W / 2), mm(-LS.COURT_H / 2))); cy.SetEnd(VECTOR2I(mm(LS.COURT_W / 2), mm(LS.COURT_H / 2)))
+    cy.SetLayer(pcbnew.F_CrtYd); cy.SetWidth(mm(0.05))
+    fp.Add(cy)
+    body = pcbnew.PCB_SHAPE(fp)                  # drawing only: the 3.2 x 2.8 body above the leads
+    body.SetShape(pcbnew.SHAPE_T_RECT)
+    body.SetStart(VECTOR2I(mm(-1.6), mm(-1.4))); body.SetEnd(VECTOR2I(mm(1.6), mm(1.4)))
+    body.SetLayer(pcbnew.F_Fab); body.SetWidth(mm(0.1))
+    fp.Add(body)
+    dot = pcbnew.PCB_SHAPE(fp)                   # pin-1 (GND) dot, outside the pad by the silk gap
+    dot.SetShape(pcbnew.SHAPE_T_CIRCLE)
+    dot.SetCenter(VECTOR2I(mm(-LS.PAD_X), mm(LS.PAD_Y + LS.PAD_H / 2 + 0.2 + 0.3)))
+    dot.SetEnd(VECTOR2I(mm(-LS.PAD_X + 0.3), mm(LS.PAD_Y + LS.PAD_H / 2 + 0.2 + 0.3)))
+    dot.SetLayer(pcbnew.F_SilkS); dot.SetWidth(mm(0.15)); dot.SetFilled(True)
+    fp.Add(dot)
+    return fp
+
+
+LED_SYMBOL = {"1": ("GND", "power_in"), "2": ("DIN", "input"), "3": ("VDD", "power_in"), "4": ("DOUT", "output")}
+
+
+def _site_poly(skey, cy, hw, hh):
+    """rectangle (key-area mm) in the key's sensor frame: centre (0, cy), half sizes hw, hh"""
+    pts = [local(skey, sx * hw, cy + sy * hh) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    ps = pcbnew.SHAPE_POLY_SET()
+    ps.NewOutline()
+    for x, y in pts:
+        v = P(x, y)
+        ps.Append(v.x, v.y)
+    return ps
+
+
+def _hits(region, own=()):
+    """refs of the placed parts (bottom courtyards, any pad box, drilled holes) that touch the polygon `region`"""
+    out = set()
+    for f in board.GetFootprints():
+        ref = f.GetReference()
+        if ref in own:
+            continue
+        shapes = []
+        if f.GetLayer() == pcbnew.B_Cu:
+            c = f.GetCourtyard(pcbnew.B_CrtYd)
+            if c.OutlineCount():
+                shapes.append(c)
+        for p in f.Pads():
+            if p.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH:      # a round hole: its circle, not its box (the thumbs are turned)
+                c_, r_ = p.GetPosition(), p.GetDrillSize().x / 2
+                ps = pcbnew.SHAPE_POLY_SET()
+                ps.NewOutline()
+                for k_ in range(32):
+                    ps.Append(int(c_.x + r_ * math.cos(k_ * math.pi / 16)), int(c_.y + r_ * math.sin(k_ * math.pi / 16)))
+                shapes.append(ps)
+            elif f.GetLayer() == pcbnew.B_Cu or p.HasHole():
+                bb = p.GetBoundingBox()
+                ps = pcbnew.SHAPE_POLY_SET()
+                ps.NewOutline()
+                for x, y in ((bb.GetLeft(), bb.GetTop()), (bb.GetRight(), bb.GetTop()), (bb.GetRight(), bb.GetBottom()), (bb.GetLeft(), bb.GetBottom())):
+                    ps.Append(x, y)
+                shapes.append(ps)
+        for sh in shapes:
+            tmp = pcbnew.SHAPE_POLY_SET(region)
+            tmp.BooleanIntersection(sh)
+            if tmp.OutlineCount():
+                out.add(ref)
+                break
+    return out
+
+
+# 1. every key has an LED: nothing fixed (sensor parts, switch holes, MCU, muxes, J1, U304, standoffs) may sit in a window
+_dark = {}
+for _k in KEYS:
+    _sk = dict(_k, rot=UK.sensor_rot(_k))
+    _site = _site_poly(_sk, -LS.LED_DY, 3.7, 1.9)
+    _h = _hits(_site)
+    _out = pcbnew.SHAPE_POLY_SET(_site)
+    _out.BooleanSubtract(OUTLINE)
+    if _out.OutlineCount():
+        _h.add("outline")
+    if _h:
+        _dark[_k["id"]] = sorted(_h)
+print("DARK", _dark, flush=True)
+assert not _dark or os.environ.get("STENO_ANYDARK"), ("a fixed part sits in an LED window", _dark)
+
+# 3. the LEDs, in chain order, each with its 100 nF
+LED_CHAIN = LC.chain(layout)
+# LEDs whose 100 nF goes beyond the VDD pad in y (not beside it in x): its row would cut the MCU's MUX5..8_OUT escape (docs/leds.md 4)
+LED_CAP_ABOVE = set()
+LED_TURNED = {"LED58"}      # LEDs turned the other way from what the shortest data links give (see docs/leds.md 4)
+assert [o["ref"] for o in LED_CHAIN] == ["LED%d" % _NOF[o["key"]] for o in LED_CHAIN]
+_centre = {}
+for _o in LED_CHAIN:
+    _k = _KEYBY[_o["key"]]
+    _centre[_o["key"]] = local(dict(_k, rot=UK.sensor_rot(_k)), 0.0, -LS.LED_DY)
+LED_SITES = []                                   # (chain item, LED footprint, cap footprint)
+for _i, _o in enumerate(LED_CHAIN):
+    _k = _KEYBY[_o["key"]]
+    _sk = dict(_k, rot=UK.sensor_rot(_k))
+    _cx, _cy = _centre[_o["key"]]
+    _prev = _centre[LED_CHAIN[_i - 1]["key"]] if _i else tuple(PLACEMENT["leds"]["shifter_at"])
+    _next = _centre[LED_CHAIN[_i + 1]["key"]] if _i + 1 < len(LED_CHAIN) else None
+    _best = None
+    for _rot in (_sk["rot"], _sk["rot"] + 180):
+        _fp = led_footprint(_o["ref"])
+        place(_fp, _cx, _cy, _rot, "B", _o["ref"], LS.LED_NAME, True)
+        _score = math.dist(pad_xy(_fp, "2"), _prev) + (math.dist(pad_xy(_fp, "4"), _next) if _next else 0.0)
+        if _o["ref"] in LED_TURNED:
+            _score = -_score
+        if _best is None or _score < _best[0] - 1e-9:
+            if _best is not None:
+                board.Remove(_best[1])
+            _best = (_score, _fp, _rot)
+        else:
+            board.Remove(_fp)
+    _led = _best[1]
+    register(_led, LED_SYMBOL)
+    conn(_led, "1", "GND")
+    conn(_led, "2", "LED_DIN0" if _i == 0 else "LED_LINK%d" % (_i - 1))
+    conn(_led, "3", "LED_5V")
+    if _next is not None:
+        conn(_led, "4", "LED_LINK%d" % _i)
+    _fr = LS.Frame(lambda n: pad_xy(_led, n))
+    # the 100 nF: beside the VDD pad on its own row (outward in x) or, when that is taken, beyond it in y
+    _cap = None
+    _why = []
+    for _cand in (("y", "x") if _o["ref"] in LED_CAP_ABOVE else ("x", "y")):
+        if _cand == "x":
+            _lx, _ly, _axis = LS.CAP_CX, -LS.PAD_Y, _fr.ex
+            _reg = [(3.4, -LS.PAD_Y - 0.9), (7.1, -LS.PAD_Y - 0.9), (7.1, -LS.PAD_Y + 0.9), (3.4, -LS.PAD_Y + 0.9)]
+        else:
+            _lx, _ly, _axis = LS.PAD_X, -LS.PAD_Y - 2.685, (-_fr.ey[0], -_fr.ey[1])
+            _reg = [(LS.PAD_X - 0.9, -LS.PAD_Y - 1.2), (LS.PAD_X + 0.9, -LS.PAD_Y - 1.2), (LS.PAD_X + 0.9, -LS.PAD_Y - 4.8), (LS.PAD_X - 0.9, -LS.PAD_Y - 4.8)]
+        _reg_ps = pcbnew.SHAPE_POLY_SET()
+        _reg_ps.NewOutline()
+        for _a, _b in _reg:
+            _v = P(*_fr.at(_a, _b))
+            _reg_ps.Append(_v.x, _v.y)
+        _blk = _hits(_reg_ps, own=(_o["ref"],))
+        if _blk:
+            _why.append((_cand, sorted(_blk)))
+            continue
+        _cc = _fr.at(_lx, _ly)
+        for _r in range(4):
+            _c = load(*C0603)
+            place(_c, _cc[0], _cc[1], _best[2] + 90 * _r, "B", "C%d" % (600 + _NOF[_o["key"]]), "100n", True)
+            _d = (pad_xy(_c, "2")[0] - pad_xy(_c, "1")[0], pad_xy(_c, "2")[1] - pad_xy(_c, "1")[1])
+            if _d[0] * _axis[0] + _d[1] * _axis[1] > 1.5:
+                _cap = _c
+                break
+            board.Remove(_c)
+        assert _cap, ("cap orientation", _o["ref"])
+        break
+    assert _cap is not None, ("no room for the 100 nF of", _o["ref"], _why, "(mark the key in led_chain.NO_LED)")
+    register(_cap)
+    conn(_cap, "1", "LED_5V")
+    conn(_cap, "2", "GND")
+    LED_SITES.append((_o, _led, _cap, _cand))
+
+for _o, _l, _c, _ in LED_SITES:
+    mark_fp(_l, 0.1)
+    mark_fp(_c, 0.05)
+for m in range(N_MUX):                            # 100 nF at the VCC pin (pin 16), next to it
+    fp = board.FindFootprintByReference("U%d" % (201 + m))
+    sat(C0805, "C%d" % (201 + m), "100n", pad_xy(fp, "16"), [("1", "+3V3A"), ("2", "GND")], rots=(0, 90, 180, 270))
+
+
+def _pin_out(pin, d):
+    """key-area point d mm outward of MCU pad `pin` (away from the body, perpendicular to its side)"""
+    x, y = pad_xy(mcu, str(pin))
+    dx, dy = x - MCU_POS[0], y - MCU_POS[1]
+    if abs(dx) > abs(dy):
+        return (x + math.copysign(d + 0.8, dx), y)
+    return (x, y + math.copysign(d + 0.8, dy))
+
+
+def _sat_to(spec, ref, value, anchor, nets, rots=(0, 90, 180, 270), margin=0.15, near=None, hide=True):
+    """sat(), then of the rotations at that spot keep the one whose pads of `near` = [(pad, (x, y))] are closest to their pins"""
+    fp = sat(spec, ref, value, anchor, nets, rots=rots, margin=margin, hide=hide)
+    if near:
+        c0 = fp_rect(fp)
+        best = (sum(dist(pad_xy(fp, p_), q_) for p_, q_ in near), fp.GetOrientationDegrees())
+        o0 = fp.GetOrientationDegrees()
+        o1 = (o0 + 180) % 360
+        fp.SetOrientationDegrees(o1)
+        c1 = fp_rect(fp)
+        s_ = sum(dist(pad_xy(fp, p_), q_) for p_, q_ in near)
+        if s_ < best[0] and max(abs(a_ - b_) for a_, b_ in zip(c0, c1)) < 0.3:
+            best = (s_, o1)
+        fp.SetOrientationDegrees(best[1])
+    return fp
+
+
+# 25 MHz crystal at PH0 / PH1 (pins 12 / 13), its load caps at its pads
+_p12, _p13 = pad_xy(mcu, "12"), pad_xy(mcu, "13")
+_side = math.copysign(1, _p12[0] - MCU_POS[0])
+xtal = _sat_to(xtal_footprint(), "Y1", HEXT_FREQ, (_p12[0] + _side * 3.6, (_p12[1] + _p13[1]) / 2), [("1", "HSE_IN"), ("3", "HSE_OUT"), ("2", "GND"), ("4", "GND")],
+               near=[("1", _p12), ("3", _p13)])
+for _ref, _n, _xpad in (("C327", "HSE_OUT", "3"), ("C328", "HSE_IN", "1")):
+    _q = pad_xy(xtal, _xpad)
+    _sat_to(C0603, _ref, XTAL_CAP, (_q[0] + _side * 1.5, _q[1] + (1.8 if _q[1] > (_p12[1] + _p13[1]) / 2 else -1.8)), [("1", _n), ("2", "GND")], near=[("1", _q)])
+for ref, val, lib_fp, pn, pin, d in MCU_SUPPORT:
+    _sat_to(lib_fp, ref, val, _pin_out(pin, d), pn, near=[("1", pad_xy(mcu, pin))])
+# Bootloader entry without a button: the select pull-downs hold every mux on Y0 from reset, so the
+# bootloader reads MUX0_OUT once (no select writes) and stays in DFU if that key is pressed.
+BOOT_KEY = [KEYS[i]["id"] for i, s in mux_slot.items() if s == (0, 0)][0]
+assert BOOT_KEY == "R1C1", BOOT_KEY
+
 for ref, val, lib_fp, dx, dy, rots, pn in USB_SUPPORT:
     sat(lib_fp, ref, val, (USB_X + dx, BY + dy), pn, rots=rots)
 
@@ -1408,18 +1697,13 @@ for n_, pin in (("USB_FS_DP", "71"), ("USB_FS_DM", "70"), ("UART_RX", "69"), ("U
 # ================================================================ REV B: ESP32-S3 BRAIN (bottom side, east of the MCU)
 # Placed last so every rev A part keeps its position (the routed board gets the brain as a delta: tools/add_brain.py).
 # The parts stay inside BRAIN["region"] (rectangles free of rev A copper, measured on the routed board).
-_bx = UK.X0 + (np.arange(UK.NX) + 0.5) * UK.RES
-_by = UK.Y0 + (np.arange(UK.NY) + 0.5) * UK.RES
 _inreg = np.zeros((UK.NY, UK.NX), bool)
 for _x0, _y0, _x1, _y1 in BRAIN["region"]:
     _inreg |= (_by[:, None] >= _y0) & (_by[:, None] <= _y1) & (_bx[None, :] >= _x0) & (_bx[None, :] <= _x1)
 OCC_BRAIN = OCC | ~_inreg            # (OCC already holds every rev A part placed above)
 # INNER treats the pocket between T4 and R6C10 as outside (underkeys.board_mask), but the outline fills it (POCKETS):
 # inside the brain region the real outline, 1.2 mm in, decides
-INNER_BRAIN = INNER.copy()
-_in12 = _grow(OUTLINE, -2.0)        # 2.0: the courtyards stay 0.9 mm clear of the rim stitching vias (they keep their places)
-for _i, _j in zip(*np.nonzero(_inreg)):
-    INNER_BRAIN[_i, _j] = _in12.Contains(P(float(_bx[_j]), float(_by[_i])))
+INNER_BRAIN = INNER
 
 
 def esp_footprint():
@@ -1629,30 +1913,27 @@ _brain_sat(R0603, "R400", "100k", tuple(BRAIN["pulls"][0]), [("1", "BRAIN_EN"), 
 _brain_sat(R0603, "R402", "10k", tuple(BRAIN["pulls"][1]), [("1", "BRAIN_BOOT"), ("2", "+3V3B")], rots=(0, 90, 180, 270))
 _brain_sat(R0603, "R403", "10k", _out("51", 2.0), [("1", "BRAIN_GPIO45"), ("2", "GND")], rots=(0, 90, 180, 270), reach=30.0)
 
-# ================================================================ STANDOFF HOLES
-def standoff(ref):
-    """M2 standoff hole: NPTH + bottom courtyard (radius = hole + 0.5 mm)"""
-    fp = pcbnew.FOOTPRINT(board)
-    fp.SetFPID(pcbnew.LIB_ID("steno_fp", "Standoff_M2"))
-    fp.SetReference(ref); fp.SetValue("standoff M2")
-    fp.Reference().SetVisible(False); fp.Value().SetVisible(False)
-    pad = pcbnew.PAD(fp)
-    pad.SetAttribute(pcbnew.PAD_ATTRIB_NPTH); pad.SetShape(pcbnew.PAD_SHAPE_CIRCLE)
-    d = mm(STANDOFF_DRILL)
-    pad.SetSize(VECTOR2I(d, d)); pad.SetDrillSize(VECTOR2I(d, d))
-    fp.Add(pad)
-    # courtyard on the bottom only: the holes sit in the webs between key openings, where the
-    # top-side switch placeholders' 17 mm courtyards (1 mm apart) would always overlap a top circle
-    c = pcbnew.PCB_SHAPE(fp)
-    c.SetShape(pcbnew.SHAPE_T_CIRCLE)
-    c.SetCenter(VECTOR2I(0, 0)); c.SetEnd(VECTOR2I(mm(STANDOFF_DRILL / 2 + 0.5), 0))
-    c.SetLayer(pcbnew.B_CrtYd); c.SetWidth(mm(0.05))
-    fp.Add(c)
-    return fp
-
-
-for i, (hx, hy) in enumerate(STANDOFFS):
-    place(standoff("H%d" % (i + 1)), hx, hy, 0, "F")
+# 2. the supply and data parts (free spots measured on the routed board: placement.json "leds")
+_FPP = {"SOT-23-6": ("Package_TO_SOT_SMD", "SOT-23-6"), "SOT-23-5": ("Package_TO_SOT_SMD", "SOT-23-5"),
+        "C0603": C0603, "R0603": R0603, "C1206": ("Capacitor_SMD", "C_1206_3216Metric")}
+for _ref, _val, _fpk, _pins, _sym in (
+        ("U500", "TPS2553DBVR", "SOT-23-6", [("1", "VBUS"), ("2", "GND"), ("3", "LED_EN"), ("4", "LED_FAULT"), ("5", "LED_ILIM"), ("6", "LED_5V")],
+         {"1": ("IN", "power_in"), "2": ("GND", "power_in"), "3": ("EN", "input"), "4": ("FAULT", "open_collector"),
+          "5": ("ILIM", "passive"), "6": ("OUT", "power_out")}),
+        ("C500", "100n", "C0603", [("1", "VBUS"), ("2", "GND")], None),
+        ("R500", "75k", "R0603", [("1", "LED_ILIM"), ("2", "GND")], None),
+        ("R501", "100k", "R0603", [("1", "LED_EN"), ("2", "GND")], None),
+        ("C501", "47u", "C1206", [("1", "LED_5V"), ("2", "GND")], None),
+        ("U501", "SN74AHCT1G125DBVR", "SOT-23-5", [("1", "GND"), ("2", "LED_DATA3V3"), ("3", "GND"), ("4", "LED_DATA5V"), ("5", "LED_5V")],
+         {"1": ("~{OE}", "input"), "2": ("A", "input"), "3": ("GND", "power_in"), "4": ("Y", "output"), "5": ("VCC", "power_in")}),
+        ("C502", "100n", "C0603", [("1", "LED_5V"), ("2", "GND")], None),
+        ("R503", "100k", "R0603", [("1", "LED_DATA3V3"), ("2", "GND")], None),
+        ("R504", "330R", "R0603", [("1", "LED_DATA5V"), ("2", "LED_DIN0")], None)):
+    _x, _y, _r = LED_STRIP[_ref]
+    sat(_FPP[_fpk], _ref, _val, (_x, _y), _pins, rots=(0, 90, 180, 270), margin=0.2, symbol=_sym)
+for _ref, _net in (("TP19", "LED_5V"), ("TP20", "LED_DATA5V")):
+    _x, _y, _r = LED_STRIP[_ref]
+    sat(("TestPoint", "TestPoint_Pad_D1.0mm"), _ref, _net, (_x, _y), [("1", _net)], rots=(0,), margin=0.3)
 
 # ================================================================ PLANES, RIM
 # 2 layers: F.Cu = solid GND pour (the top carries only the switches), B.Cu = everything else plus a GND
@@ -1757,249 +2038,6 @@ for x, y in pts:
 RIM_VIAS = len(pts)
 filler = pcbnew.ZONE_FILLER(board)
 filler.Fill(board.Zones())
-
-# ================================================================ USB SWITCH (first flash over the USB-C)
-# The F723's ROM USB loader only listens on PA11 / PA12; the connector goes to the HS PHY (PB14 / PB15).  U304 onsemi
-# FSUSB42MUX (MSOP-10; datasheet FSUSB42/D rev 3: -3 dB 720 MHz, CON 3.7 pF, RON 3.9 ohm typ, USB pins 5.25 V tolerant
-# with VCC off, VIH 1.3 V / VIL 0.5 V, SEL <= VCC and never floating) sits inline behind the ESD part.  SEL = BOOT0
-# (10 k R331 holds it low: HS pins; PP1 bridged: 3.15 V, FS pins and TP13 / TP14); /OE to GND.  AN2606 rev 71 section 44:
-# the ROM DFU needs PA11 / PA12 and an HSE of 4-26 MHz (25 MHz here), no VBUS sensing and no external pull-up.
-# The two channels are alike: D- uses channel "+" and D+ channel "-", so the pair passes without a crossing.
-# Fixed place on the pair's vertical run (tools/usb_switch.py draws the copper; placed last so nothing else moves).
-_sw = load("Package_SO", "MSOP-10_3x3mm_P0.5mm")
-place(_sw, 179.7 - KX0, 58.0 - KY0, 90, "B", "U304", "FSUSB42MUX", True)
-register(_sw, {"1": ("VCC", "power_in"), "2": ("SEL", "input"), "3": ("D+", "passive"), "4": ("D-", "passive"),
-               "5": ("GND", "power_in"), "6": ("HSD1-", "passive"), "7": ("HSD1+", "passive"), "8": ("HSD2-", "passive"),
-               "9": ("HSD2+", "passive"), "10": ("~{OE}", "input")})
-for _p, _n in (("1", "+3V3"), ("2", "BOOT0"), ("3", "USB_DM_J"), ("4", "USB_DP_J"), ("5", "GND"), ("6", "USB_DP"),
-               ("7", "USB_DM"), ("8", "USB_FS_DP"), ("9", "USB_FS_DM"), ("10", "GND")):
-    conn(_sw, _p, _n)
-add(C0603, "C331", "100n", 176.4 - KX0, 55.9 - KY0, 180, "B", [("1", "+3V3"), ("2", "GND")])
-
-# ================================================================ PER-KEY RGB LEDS (experimental branch leds-pcb; docs/leds.md)
-# One SK6812MINI-E per key that has room (pcb/led-chain.json, tools/led_chain.py), soldered upside down to the UNDERSIDE with its lens
-# looking up through a routed cut-out under the switch's RGB window (tools/led_sites.py has the geometry and the evidence).  Daisy chain
-# in the order of led_chain.py, 5 V from VBUS through a TPS2553 load switch (current limit, soft start, off at reset), 3.3 V -> 5 V
-# data shifter on PB5 (SPI1_MOSI).  Placed last: nothing placed before moves (tools/add_parts.py applies this as a delta to the routed board).
-LED_STRIP = PLACEMENT["leds"]["strip"]          # ref -> [x, y, rotation]: free spots measured on the routed board (placement.json "leds")
-_KEYBY = {k["id"]: k for k in KEYS}
-_NOF = {k["id"]: i + 1 for i, k in enumerate(KEYS)}
-
-
-def led_footprint(ref):
-    """SK6812MINI-E mounted through the board: four pads and the routed cut-out (Edge.Cuts) in one footprint"""
-    fp = pcbnew.FOOTPRINT(board)
-    fp.SetFPID(pcbnew.LIB_ID("steno_fp", LS.LED_FP_NAME))
-    fp.SetReference(ref)
-    fp.SetValue(LS.LED_NAME)
-    fp.Reference().SetVisible(False)
-    fp.Value().SetVisible(False)
-    for num, (px, py, _) in LS.PADS.items():
-        pad = pcbnew.PAD(fp)
-        pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
-        pad.SetShape(pcbnew.PAD_SHAPE_RECT)
-        pad.SetSize(VECTOR2I(mm(LS.PAD_W), mm(LS.PAD_H)))
-        pad.SetLayerSet(pcbnew.PAD.SMDMask())
-        pad.SetPosition(VECTOR2I(mm(px), mm(py)))
-        pad.SetNumber(num)
-        fp.Add(pad)
-    hw, hh, r = LS.CUT_W / 2, LS.CUT_H / 2, LS.CUT_R
-    c45 = r * math.cos(math.pi / 4)
-
-    def seg(a, b):
-        s = pcbnew.PCB_SHAPE(fp)
-        s.SetShape(pcbnew.SHAPE_T_SEGMENT)
-        s.SetStart(VECTOR2I(mm(a[0]), mm(a[1])))
-        s.SetEnd(VECTOR2I(mm(b[0]), mm(b[1])))
-        s.SetLayer(pcbnew.Edge_Cuts)
-        s.SetWidth(mm(0.1))
-        fp.Add(s)
-
-    def arc(a, m, b):
-        s = pcbnew.PCB_SHAPE(fp)
-        s.SetShape(pcbnew.SHAPE_T_ARC)
-        s.SetArcGeometry(*(VECTOR2I(mm(x), mm(y)) for x, y in (a, m, b)))
-        s.SetLayer(pcbnew.Edge_Cuts)
-        s.SetWidth(mm(0.1))
-        fp.Add(s)
-    seg((-hw + r, -hh), (hw - r, -hh)); seg((hw, -hh + r), (hw, hh - r))
-    seg((hw - r, hh), (-hw + r, hh)); seg((-hw, hh - r), (-hw, -hh + r))
-    arc((hw - r, -hh), (hw - r + c45, -hh + r - c45), (hw, -hh + r))
-    arc((hw, hh - r), (hw - r + c45, hh - r + c45), (hw - r, hh))
-    arc((-hw + r, hh), (-hw + r - c45, hh - r + c45), (-hw, hh - r))
-    arc((-hw, -hh + r), (-hw + r - c45, -hh + r - c45), (-hw + r, -hh))
-    cy = pcbnew.PCB_SHAPE(fp)
-    cy.SetShape(pcbnew.SHAPE_T_RECT)
-    cy.SetStart(VECTOR2I(mm(-LS.COURT_W / 2), mm(-LS.COURT_H / 2))); cy.SetEnd(VECTOR2I(mm(LS.COURT_W / 2), mm(LS.COURT_H / 2)))
-    cy.SetLayer(pcbnew.F_CrtYd); cy.SetWidth(mm(0.05))
-    fp.Add(cy)
-    body = pcbnew.PCB_SHAPE(fp)                  # drawing only: the 3.2 x 2.8 body above the leads
-    body.SetShape(pcbnew.SHAPE_T_RECT)
-    body.SetStart(VECTOR2I(mm(-1.6), mm(-1.4))); body.SetEnd(VECTOR2I(mm(1.6), mm(1.4)))
-    body.SetLayer(pcbnew.F_Fab); body.SetWidth(mm(0.1))
-    fp.Add(body)
-    dot = pcbnew.PCB_SHAPE(fp)                   # pin-1 (GND) dot, outside the pad by the silk gap
-    dot.SetShape(pcbnew.SHAPE_T_CIRCLE)
-    dot.SetCenter(VECTOR2I(mm(-LS.PAD_X), mm(LS.PAD_Y + LS.PAD_H / 2 + 0.2 + 0.3)))
-    dot.SetEnd(VECTOR2I(mm(-LS.PAD_X + 0.3), mm(LS.PAD_Y + LS.PAD_H / 2 + 0.2 + 0.3)))
-    dot.SetLayer(pcbnew.F_SilkS); dot.SetWidth(mm(0.15)); dot.SetFilled(True)
-    fp.Add(dot)
-    return fp
-
-
-LED_SYMBOL = {"1": ("GND", "power_in"), "2": ("DIN", "input"), "3": ("VDD", "power_in"), "4": ("DOUT", "output")}
-
-
-def _site_poly(skey, cy, hw, hh):
-    """rectangle (key-area mm) in the key's sensor frame: centre (0, cy), half sizes hw, hh"""
-    pts = [local(skey, sx * hw, cy + sy * hh) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
-    ps = pcbnew.SHAPE_POLY_SET()
-    ps.NewOutline()
-    for x, y in pts:
-        v = P(x, y)
-        ps.Append(v.x, v.y)
-    return ps
-
-
-def _hits(region, own=()):
-    """refs of the placed parts (bottom courtyards, any pad box, drilled holes) that touch the polygon `region`"""
-    out = set()
-    for f in board.GetFootprints():
-        ref = f.GetReference()
-        if ref in own:
-            continue
-        shapes = []
-        if f.GetLayer() == pcbnew.B_Cu:
-            c = f.GetCourtyard(pcbnew.B_CrtYd)
-            if c.OutlineCount():
-                shapes.append(c)
-        for p in f.Pads():
-            if f.GetLayer() == pcbnew.B_Cu or p.HasHole():
-                bb = p.GetBoundingBox()
-                ps = pcbnew.SHAPE_POLY_SET()
-                ps.NewOutline()
-                for x, y in ((bb.GetLeft(), bb.GetTop()), (bb.GetRight(), bb.GetTop()), (bb.GetRight(), bb.GetBottom()), (bb.GetLeft(), bb.GetBottom())):
-                    ps.Append(x, y)
-                shapes.append(ps)
-        for sh in shapes:
-            tmp = pcbnew.SHAPE_POLY_SET(region)
-            tmp.BooleanIntersection(sh)
-            if tmp.OutlineCount():
-                out.add(ref)
-                break
-    return out
-
-
-# 1. the keys whose RGB window has something fixed in it get no LED: led_chain.NO_LED must be exactly that list
-_dark = {}
-for _k in KEYS:
-    _sk = dict(_k, rot=UK.sensor_rot(_k))
-    _site = _site_poly(_sk, -LS.LED_DY, 3.7, 1.9)
-    _h = _hits(_site)
-    _out = pcbnew.SHAPE_POLY_SET(_site)
-    _out.BooleanSubtract(OUTLINE)
-    if _out.OutlineCount():
-        _h.add("outline")
-    if _h:
-        _dark[_k["id"]] = sorted(_h)
-print("DARK", _dark, flush=True)
-assert set(_dark) == set(LC.NO_LED) or os.environ.get("STENO_ANYDARK"), ("keys with a part in the LED window changed: update led_chain.NO_LED", sorted(set(_dark) ^ set(LC.NO_LED)), _dark)
-
-# 2. the supply and data parts (free spots measured on the routed board: placement.json "leds")
-_FPP = {"SOT-23-6": ("Package_TO_SOT_SMD", "SOT-23-6"), "SOT-23-5": ("Package_TO_SOT_SMD", "SOT-23-5"),
-        "C0603": C0603, "R0603": R0603, "C1206": ("Capacitor_SMD", "C_1206_3216Metric")}
-for _ref, _val, _fpk, _pins, _sym in (
-        ("U500", "TPS2553DBVR", "SOT-23-6", [("1", "VBUS"), ("2", "GND"), ("3", "LED_EN"), ("4", "LED_FAULT"), ("5", "LED_ILIM"), ("6", "LED_5V")],
-         {"1": ("IN", "power_in"), "2": ("GND", "power_in"), "3": ("EN", "input"), "4": ("FAULT", "open_collector"),
-          "5": ("ILIM", "passive"), "6": ("OUT", "power_out")}),
-        ("C500", "100n", "C0603", [("1", "VBUS"), ("2", "GND")], None),
-        ("R500", "75k", "R0603", [("1", "LED_ILIM"), ("2", "GND")], None),
-        ("R501", "100k", "R0603", [("1", "LED_EN"), ("2", "GND")], None),
-        ("C501", "47u", "C1206", [("1", "LED_5V"), ("2", "GND")], None),
-        ("U501", "SN74AHCT1G125DBVR", "SOT-23-5", [("1", "GND"), ("2", "LED_DATA3V3"), ("3", "GND"), ("4", "LED_DATA5V"), ("5", "LED_5V")],
-         {"1": ("~{OE}", "input"), "2": ("A", "input"), "3": ("GND", "power_in"), "4": ("Y", "output"), "5": ("VCC", "power_in")}),
-        ("C502", "100n", "C0603", [("1", "LED_5V"), ("2", "GND")], None),
-        ("R503", "100k", "R0603", [("1", "LED_DATA3V3"), ("2", "GND")], None),
-        ("R504", "330R", "R0603", [("1", "LED_DATA5V"), ("2", "LED_DIN0")], None)):
-    _x, _y, _r = LED_STRIP[_ref]
-    add(_FPP[_fpk], _ref, _val, _x, _y, _r, "B", _pins, _sym)
-for _ref, _net in (("TP19", "LED_5V"), ("TP20", "LED_DATA5V")):
-    _x, _y, _r = LED_STRIP[_ref]
-    add(("TestPoint", "TestPoint_Pad_D1.0mm"), _ref, _net, _x, _y, _r, "B", [("1", _net)])
-
-# 3. the LEDs, in chain order, each with its 100 nF
-LED_CHAIN = LC.chain(layout)
-# LEDs whose 100 nF goes beyond the VDD pad in y (not beside it in x): its row would cut the MCU's MUX5..8_OUT escape (docs/leds.md 4)
-LED_CAP_ABOVE = set()
-LED_TURNED = {"LED58"}      # LEDs turned the other way from what the shortest data links give (see docs/leds.md 4)
-assert [o["ref"] for o in LED_CHAIN] == ["LED%d" % _NOF[o["key"]] for o in LED_CHAIN]
-_centre = {}
-for _o in LED_CHAIN:
-    _k = _KEYBY[_o["key"]]
-    _centre[_o["key"]] = local(dict(_k, rot=UK.sensor_rot(_k)), 0.0, -LS.LED_DY)
-LED_SITES = []                                   # (chain item, LED footprint, cap footprint)
-for _i, _o in enumerate(LED_CHAIN):
-    _k = _KEYBY[_o["key"]]
-    _sk = dict(_k, rot=UK.sensor_rot(_k))
-    _cx, _cy = _centre[_o["key"]]
-    _prev = _centre[LED_CHAIN[_i - 1]["key"]] if _i else pad_xy(board.FindFootprintByReference("U501"), "4")
-    _next = _centre[LED_CHAIN[_i + 1]["key"]] if _i + 1 < len(LED_CHAIN) else None
-    _best = None
-    for _rot in (_sk["rot"], _sk["rot"] + 180):
-        _fp = led_footprint(_o["ref"])
-        place(_fp, _cx, _cy, _rot, "B", _o["ref"], LS.LED_NAME, True)
-        _score = math.dist(pad_xy(_fp, "2"), _prev) + (math.dist(pad_xy(_fp, "4"), _next) if _next else 0.0)
-        if _o["ref"] in LED_TURNED:
-            _score = -_score
-        if _best is None or _score < _best[0] - 1e-9:
-            if _best is not None:
-                board.Remove(_best[1])
-            _best = (_score, _fp, _rot)
-        else:
-            board.Remove(_fp)
-    _led = _best[1]
-    register(_led, LED_SYMBOL)
-    conn(_led, "1", "GND")
-    conn(_led, "2", "LED_DIN0" if _i == 0 else "LED_LINK%d" % (_i - 1))
-    conn(_led, "3", "LED_5V")
-    if _next is not None:
-        conn(_led, "4", "LED_LINK%d" % _i)
-    _fr = LS.Frame(lambda n: pad_xy(_led, n))
-    # the 100 nF: beside the VDD pad on its own row (outward in x) or, when that is taken, beyond it in y
-    _cap = None
-    _why = []
-    for _cand in (("y", "x") if _o["ref"] in LED_CAP_ABOVE else ("x", "y")):
-        if _cand == "x":
-            _lx, _ly, _axis = LS.CAP_CX, -LS.PAD_Y, _fr.ex
-            _reg = [(3.4, -LS.PAD_Y - 0.9), (7.1, -LS.PAD_Y - 0.9), (7.1, -LS.PAD_Y + 0.9), (3.4, -LS.PAD_Y + 0.9)]
-        else:
-            _lx, _ly, _axis = LS.PAD_X, -LS.PAD_Y - 2.685, (-_fr.ey[0], -_fr.ey[1])
-            _reg = [(LS.PAD_X - 0.9, -LS.PAD_Y - 1.2), (LS.PAD_X + 0.9, -LS.PAD_Y - 1.2), (LS.PAD_X + 0.9, -LS.PAD_Y - 4.8), (LS.PAD_X - 0.9, -LS.PAD_Y - 4.8)]
-        _poly = pcbnew.SHAPE_POLY_SET()
-        _poly.NewOutline()
-        for _a, _b in _reg:
-            _v = P(*_fr.at(_a, _b))
-            _poly.Append(_v.x, _v.y)
-        _blk = _hits(_poly, own=(_o["ref"],))
-        if _blk:
-            _why.append((_cand, sorted(_blk)))
-            continue
-        _cc = _fr.at(_lx, _ly)
-        for _r in range(4):
-            _c = load(*C0603)
-            place(_c, _cc[0], _cc[1], _best[2] + 90 * _r, "B", "C%d" % (600 + _NOF[_o["key"]]), "100n", True)
-            _d = (pad_xy(_c, "2")[0] - pad_xy(_c, "1")[0], pad_xy(_c, "2")[1] - pad_xy(_c, "1")[1])
-            if _d[0] * _axis[0] + _d[1] * _axis[1] > 1.5:
-                _cap = _c
-                break
-            board.Remove(_c)
-        assert _cap, ("cap orientation", _o["ref"])
-        break
-    assert _cap is not None, ("no room for the 100 nF of", _o["ref"], _why, "(mark the key in led_chain.NO_LED)")
-    register(_cap)
-    conn(_cap, "1", "LED_5V")
-    conn(_cap, "2", "GND")
-    LED_SITES.append((_o, _led, _cap, _cand))
 
 # ================================================================ SILKSCREEN (review S1)
 # Bottom silk for hand assembly: every reference designator (per-key cells: fixed spots under each part; the strip:
@@ -2166,8 +2204,8 @@ for _f in board.GetFootprints():
 key_refs = set()
 for i, key in enumerate(KEYS):
     n = i + 1
-    for ref, (lx, ly) in (("U%d" % n, (0.0, -2.5)), ("C%d" % (100 + n), (PASSIVE_DX["Cflt"], 1.8)),
-                          ("R%d" % n, (PASSIVE_DX["Rflt"], 1.8)), ("C%d" % n, (PASSIVE_DX["Cdec"], 1.8))):
+    for ref, (lx, ly) in (("U%d" % n, (0.0, -2.5)), ("C%d" % (100 + n), (passive(key["id"], "Cflt")[0], 1.8)),
+                          ("R%d" % n, (passive(key["id"], "Rflt")[0], 1.8)), ("C%d" % n, (passive(key["id"], "Cdec")[0], 1.8))):
         key_refs.add(ref)
         t = FPS[ref].Reference()
         t.SetVisible(True)
