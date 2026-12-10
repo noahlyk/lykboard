@@ -21,6 +21,7 @@ from pcbnew import FromMM as mm, ToMM, VECTOR2I
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+import led_sites as LS  # noqa: E402
 ap = argparse.ArgumentParser()
 ap.add_argument("--in", dest="src", default=os.path.join(ROOT, "kicad", "steno.kicad_pcb"))
 ap.add_argument("--out", default=None, help="default: overwrite --in")
@@ -233,6 +234,62 @@ def led_local():
             track("LED_5V", BCU, [pa, pb], 0.4)
             n_ok += 1
     print("LED_5V pad -> cap: %d of %d drawn" % (n_ok, n), flush=True)
+    rails(code)
+
+
+RAIL_DY = 2.50                    # rail north of its row's LED centres (mm): clear of the cut-outs, standoffs and J1's shell stakes
+RAIL_W = 0.5
+TRUNK_X = (57.87, 173.61)         # column gaps 3 / 4 and 9 / 10: no standoff or switch hole in them
+
+
+def rails(code):
+    """the 5 V distribution, scripted: one F.Cu rail per key row just north of its LEDs (over the solid In1 ground, so the
+    LEDs' pulsed current returns right under it), two vertical trunks, and from every LED capacitor a short B.Cu stub north
+    into a via on the rail.  The thumb LEDs (tilted, off the rows) are left to the router."""
+    rows = {}
+    by_n = {i + 1: k for i, k in enumerate(KEYS)}
+    for ref in FP:
+        if ref.startswith("LED") and not by_n[int(ref[3:])]["rot"]:
+            k = by_n[int(ref[3:])]
+            rows.setdefault(round(k["y"], 2), []).append((k, FP["C%d" % (600 + int(ref[3:]))]))
+    miss = []
+    ys = []
+    for ky in sorted(rows):
+        y = ky - LS.LED_DY - RAIL_DY
+        ys.append(y)
+        taps = []
+        for k, cap in rows[ky]:
+            p = cap.FindPadByNumber("1")
+            px, py = kxy(p.GetPosition())
+            seg = pcbnew.SHAPE_SEGMENT(p.GetPosition(), P(px, y), mm(0.3))
+            disc = pcbnew.SHAPE_CIRCLE(P(px, y), mm(0.3))
+            if blocked(seg, (BCU,), CLR, code) or blocked(disc, (FCU, BCU), CLR + 0.05, code):
+                miss.append(k["id"])
+                continue
+            track("LED_5V", BCU, [(px, py), (px, y)], 0.3)
+            via("LED_5V", px, y)
+            taps.append(px)
+        # one rail per row; row 6 has a gap in the middle (MCU, thumbs): two pieces, each reaching a trunk
+        groups = [sorted(taps)] if max(b - a for a, b in zip(sorted(taps), sorted(taps)[1:])) < 40 else \
+            [sorted(t for t in taps if t < 115), sorted(t for t in taps if t > 115)]
+        for g in groups:
+            x0, x1 = g[0], g[-1]
+            for tx in TRUNK_X:
+                if (len(groups) == 1) or (x0 < 115) == (tx < 115):
+                    x0, x1 = min(x0, tx), max(x1, tx)
+            pts = sorted(set(g + [t for t in TRUNK_X if x0 <= t <= x1] + [x0, x1]))
+            for a_, b_ in zip(pts, pts[1:]):
+                if blocked(pcbnew.SHAPE_SEGMENT(P(a_, y), P(b_, y), mm(RAIL_W)), (FCU,), CLR, code):
+                    print("  LED_5V rail open at y %.2f x %.1f .. %.1f (USB pair / J1: the two trunks feed the halves)" % (y, a_, b_))
+                    continue
+                track("LED_5V", FCU, [(a_, y), (b_, y)], RAIL_W)
+    for tx in TRUNK_X:
+        for a_, b_ in zip(ys, ys[1:]):
+            if blocked(pcbnew.SHAPE_SEGMENT(P(tx, a_), P(tx, b_), mm(RAIL_W)), (FCU,), CLR, code):
+                print("  LED_5V trunk blocked at x %.2f y %.1f .. %.1f" % (tx, a_, b_))
+                continue
+            track("LED_5V", FCU, [(tx, a_), (tx, b_)], RAIL_W)
+    print("LED_5V rails: %d rows, taps missing at %s" % (len(ys), ", ".join(miss) or "none"), flush=True)
 
 
 if not args.resume:
