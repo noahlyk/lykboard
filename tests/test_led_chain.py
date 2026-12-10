@@ -4,7 +4,12 @@ import math
 import os
 import unittest
 
+import sys
+
 from common import PCB, layout
+
+sys.path.insert(0, os.path.join(PCB, "tools"))
+import led_chain  # noqa: E402
 
 
 class LedChain(unittest.TestCase):
@@ -13,22 +18,23 @@ class LedChain(unittest.TestCase):
         self.keys = {k["id"]: k for k in layout()["keys"]}
 
     def test_every_key_once_in_index_order(self):
-        self.assertEqual([o["index"] for o in self.c], list(range(75)))
-        self.assertEqual(sorted(o["key"] for o in self.c), sorted(set(self.keys) - {"R1C7"}))
-        self.assertEqual(len({o["ref"] for o in self.c}), 75)
+        self.assertEqual([o["index"] for o in self.c], list(range(60)))
+        self.assertEqual(sorted(o["key"] for o in self.c), sorted(set(self.keys) - set(led_chain.NO_LED)))
+        self.assertEqual(len({o["ref"] for o in self.c}), 60)
 
     def test_file_is_what_the_generator_gives(self):
-        import sys
-        sys.path.insert(0, os.path.join(PCB, "tools"))
-        import led_chain
         self.assertEqual(led_chain.chain(), self.c)
 
-    def test_snake_rows_alternate_and_hops_are_short(self):
-        rows = [self.keys[o["key"]]["row"] for o in self.c]
-        self.assertEqual(rows, sorted(rows, reverse=True))              # row 6 first, row 1 last
+    def test_starts_at_t1_and_hops_are_short(self):
+        self.assertEqual(self.c[0]["key"], "T1")                        # nearest the MCU: short data trace to the shifter
+        self.assertEqual(self.c[-1]["key"], "R1C13")
         for a, b in zip(self.c, self.c[1:]):
             d = math.hypot(a["x"] - b["x"], a["y"] - b["y"])
-            self.assertLess(d, 40.0, (a["key"], b["key"]))              # longest: R6C3-T1 and T4-R6C10, 37 mm (the gap under the MCU)
+            self.assertLess(d, 40.0, (a["key"], b["key"]))              # longest: R5C6 to R5C8 across the dark R5C7, 38 mm
+
+    def test_dark_keys_are_the_ones_with_a_part_in_the_window(self):
+        self.assertEqual(len(led_chain.NO_LED), 16)
+        self.assertTrue(set(led_chain.NO_LED) <= set(self.keys))
 
 
 if __name__ == "__main__":
