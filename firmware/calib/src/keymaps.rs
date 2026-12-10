@@ -57,7 +57,7 @@ keymap commands (protocol 5; edits are RAM only until `profile save <slot>`, whi
   taps                                      tap statistics of every key (average tap, samples, thresholds)
   heartbeat                                 host heartbeat; prints the active slot, override and raw-key state
 actions: a | ctrl+shift+t | trans | none | mo:N | tg:N | to:N | mt:tap/hold | lt:tap/layer | dt:tap/double | osm:mod | cmd:N |
-         profile:N[/layer] | socd:key/opposing | game | consumer:0xNN | mouse:left|right|up|down|wheelup|wheeldown|panleft|panright|btn1-5 | fn |
+         profile:N[/layer] | socd:key/opposing | game | led:toggle|up|down|mode | consumer:0xNN | mouse:left|right|up|down|wheelup|wheeldown|panleft|panright|btn1-5 | fn |
          mouselayer | boot | wasd
 layers: 0-5 or base, fn, mouse, nav, nohrm, cmd";
 
@@ -307,6 +307,12 @@ pub fn parse_action(s: &str) -> Result<Action, String> {
                 steno_common::keymap::layer_hold(parse_layer(l)?),
             )
         }
+        Some(("led", v)) => Action::Led(
+            steno_common::keymap::led::NAMES
+                .iter()
+                .position(|n| *n == v)
+                .ok_or("led: toggle, up, down or mode")? as u8,
+        ),
         Some(("dt", v)) => {
             let (a, b) = v
                 .split_once('/')
@@ -382,6 +388,13 @@ pub fn action_text(a: Action) -> String {
         Action::Profile(s, l) => format!("profile:{s}/{l}"),
         Action::Socd(u, o) => format!("socd:{}/{}", usage_name(u), usage_name(o)),
         Action::GameMode => "game".into(),
+        Action::Led(c) => format!(
+            "led:{}",
+            steno_common::keymap::led::NAMES
+                .get(usize::from(c))
+                .copied()
+                .unwrap_or("?")
+        ),
     }
 }
 
@@ -960,6 +973,10 @@ mod tests {
             "profile:1/4",
             "socd:a/d",
             "game",
+            "led:toggle",
+            "led:up",
+            "led:down",
+            "led:mode",
             "consumer:0xe2",
             "mouse:wheelup",
             "mouse:btn4",

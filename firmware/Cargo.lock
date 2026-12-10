@@ -839,6 +839,7 @@ dependencies = [
  "steno-common",
  "steno-engine",
  "steno-hands",
+ "steno-leds",
  "steno-protocol",
  "steno-solver",
 ]

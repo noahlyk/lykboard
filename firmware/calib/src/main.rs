@@ -40,6 +40,7 @@
 
 mod brain;
 mod keymaps;
+mod leds;
 mod profiles;
 
 use std::fmt::Write as _;
@@ -71,6 +72,7 @@ commands:
   keymap ...   keymaps, layer ...  layer priorities, modtap ...  mod-tap settings, mode ...  key modes,
   taps         tap statistics, heartbeat  host heartbeat and switch state (below)
   brain ...    the brain (rev B): status, flash, recover; dict push, lexicon push, unicode (below)
+  leds ...     the key LEDs: get, on, off, set, save, defaults, test (below)
   stream       print the live depth stream (analog data for a host program)
                [--every N] [--seconds S] [--csv] [--deadband N --heartbeat MS: activity filter]
 
@@ -95,6 +97,7 @@ enum Command {
         json: bool,
     },
     Brain(brain::Cmd),
+    Leds(leds::Cmd),
     Stream {
         every: u16,
         millis: u32,
@@ -124,6 +127,9 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
         args.first().map(String::as_str)
     {
         return brain::parse(group, &args[1..]).map(Command::Brain);
+    }
+    if args.first().map(String::as_str) == Some("leds") {
+        return leds::parse(&args[1..]).map(Command::Leds);
     }
     if args.first().map(String::as_str) == Some("stream") {
         let (mut every, mut seconds, mut csv) = (1u16, 5.0f32, false);
@@ -590,10 +596,11 @@ fn calibrate(b: &Board) -> Result<(), String> {
 fn run(cmd_: Command) -> Result<(), String> {
     if cmd_ == Command::Help {
         println!(
-            "{USAGE}\n\n{}\n\n{}\n\n{}",
+            "{USAGE}\n\n{}\n\n{}\n\n{}\n\n{}",
             profiles::USAGE,
             keymaps::USAGE,
-            brain::USAGE
+            brain::USAGE,
+            leds::USAGE
         );
         return Ok(());
     }
@@ -661,6 +668,7 @@ fn run(cmd_: Command) -> Result<(), String> {
             stream(&b, every, millis as f32 / 1000.0, csv)?;
         }
         Command::Brain(cmd) => run_brain(&b, cmd)?,
+        Command::Leds(cmd) => print!("{}", leds::run(&b, &cmd)?),
         Command::Help => unreachable!(),
     }
     Ok(())
