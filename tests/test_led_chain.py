@@ -13,9 +13,9 @@ class LedChain(unittest.TestCase):
         self.keys = {k["id"]: k for k in layout()["keys"]}
 
     def test_every_key_once_in_index_order(self):
-        self.assertEqual([o["index"] for o in self.c], list(range(76)))
-        self.assertEqual(sorted(o["key"] for o in self.c), sorted(self.keys))
-        self.assertEqual(len({o["ref"] for o in self.c}), 76)
+        self.assertEqual([o["index"] for o in self.c], list(range(75)))
+        self.assertEqual(sorted(o["key"] for o in self.c), sorted(set(self.keys) - {"R1C7"}))
+        self.assertEqual(len({o["ref"] for o in self.c}), 75)
 
     def test_file_is_what_the_generator_gives(self):
         import sys

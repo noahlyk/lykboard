@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""LED daisy-chain order: a snake over the 76 keys, row 6 (front) to row 1 (back), alternating direction.
+"""LED daisy-chain order: a snake over the 75 keys that have an LED, row 6 (front) to row 1 (back), alternating direction.
 
     python3 pcb/tools/led_chain.py            # rewrite pcb/led-chain.json
     python3 pcb/tools/led_chain.py --check    # exit 1 if the committed file differs from what the layout gives
+
+R1C7 has no LED: its switch is the one not turned (the Hall sensor faces the front), so the switch's RGB window faces the back edge and
+sits exactly on the USB-C receptacle's contact pads (J1, directly behind the key); there is no room for a PCB cut-out and an LED
+there.  The chain therefore has 75 LEDs (NO_LED below); firmware must treat R1C7 as "no LED" (docs/leds.md).
 
 Row 6 runs left to right (R6C1, R6C2, R6C3, T1..T4, R6C10..R6C13), row 5 right to left, row 4 left to right, and so on
 to row 1 (right to left, ending at R1C1).  Within a row the keys are ordered by x, so the four tilted thumb keys sit between
@@ -17,6 +21,7 @@ import json
 import os
 import sys
 
+NO_LED = ("R1C7",)                 # keys without an LED (see the docstring)
 HERE = os.path.dirname(os.path.abspath(__file__))
 PCB = os.path.dirname(HERE)
 OUT = os.path.join(PCB, "led-chain.json")
@@ -35,13 +40,13 @@ def chain(layout=None):
     rows = sorted({k["row"] for k in keys}, reverse=True)           # front row first
     out = []
     for r_i, row in enumerate(rows):
-        ks = sorted((k for k in keys if k["row"] == row), key=lambda k: (k["x"], k["y"]))
+        ks = sorted((k for k in keys if k["row"] == row and k["id"] not in NO_LED), key=lambda k: (k["x"], k["y"]))
         if r_i % 2 == 1:
             ks.reverse()                                            # right to left
         for k in ks:
             out.append({"index": len(out), "key": k["id"], "ref": "LED%d" % n_of[k["id"]],
                         "key_number": knum[k["id"]], "x": round(k["x"], 3), "y": round(k["y"], 3)})
-    assert len(out) == len(keys) == len({o["ref"] for o in out})
+    assert len(out) == len(keys) - len(NO_LED) == len({o["ref"] for o in out})
     return out
 
 
