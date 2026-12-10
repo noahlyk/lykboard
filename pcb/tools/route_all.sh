@@ -1,21 +1,23 @@
 #!/bin/sh
-# One command from the generator's placed board to the routed, cleaned board (76-LED layout, 4 layers).
+# From the generator's placed board to a routed board (76-LED layout, 4 layers).
 #   pcb/tools/route_all.sh [WORKDIR] [STAGE ...]     (default ~/.cache/steno-route, all stages; the result is WORKDIR/final.kicad_pcb)
-# Stages, each resumable from the files the one before left in WORKDIR (each fits in a few minutes):
-#   pre    generate.py (unrouted board into WORKDIR/gen), brain_decap.py, qfn_fanout.py (U400), route.py --scripted-only
-#          (USB pair, MCU capacitor stubs, LED 5 V rails, GND / +3V3A fan-out vias, MCU pin fan-out)
-#   local  the Rust router on the delicate nets, group by group, locked after each group
-#   bulk   everything unlocked except the pair, the rails, the crystals and the plane fan-out, then the Rust router in
-#          negotiated mode (rip up what is in the way, re-route it, with history) until nothing is open or the time budget ends
-#   post   gap joins, dangling clean-up, GND islands, via sizes, spec nudges, polish, vias off pads, silk, DRC
-# No Freerouting: with 572 parts and 98 keep-outs it did not finish a pass in 9 minutes; the negotiated pass replaced it.
-# Build the router once first:  (cd pcb/router && cargo build --release).  NEGOTIATE_SECS (default 420) per bulk pass.
+# Stages, each resumable from the files the one before left in WORKDIR (each fits in 10 minutes):
+#   pre    generate.py (unrouted board), brain_decap.py, qfn_fanout.py (U400), route.py --scripted-only (USB pair, MCU
+#          capacitor stubs, LED 5 V rails, GND / +3V3A fan-out vias, MCU pin fan-out)
+#   local  the grid router (pcb/router) on the nets an autorouter leaves open, group by group, locked after each
+#   fr     Freerouting 2.5 on F.Cu / B.Cu only (fr_roundtrip.py: In1 / In2 are not in the DSN), 8.75 minutes
+#   finish the grid router on what is open (negotiated: unlocked copper may move)
+#   post   joins, loops, dangling ends, GND islands, J2 ground, vias off pads, widths, polish, wedges, silk, checks
+# THE COMMITTED BOARD was made with these tools and then repaired by hand over several rounds (single vias and segments
+# moved, trespassing nets ripped and laid again with tools/rip_violations.py, si_reroute.py).  This script has NOT been
+# re-run end to end in this form: expect a board close to the committed one that still needs the checks and such repairs.
+# Build the router once first:  (cd pcb/router && cargo build --release).
 set -eu
 cd "$(dirname "$0")/.."
 export TMPDIR="${TMPDIR:-$HOME/.cache/tmp}"; mkdir -p "$TMPDIR"
 W="${1:-$HOME/.cache/steno-route}"; [ $# -gt 0 ] && shift; mkdir -p "$W/gen"
 W=$(cd "$W" && pwd)
-STAGES="${*:-pre local bulk post}"
+STAGES="${*:-pre local fr finish post}"
 BIN=router/target/release/steno-router
 [ -x "$BIN" ] || { echo "build the router first: (cd pcb/router && cargo build --release)"; exit 2; }
 
@@ -44,17 +46,14 @@ stage_pre() {
     grep -E "USB pair|fanout|fan-out|drawn|rails|no via" "$W/scripted.log" || true
 }
 
-# order matters (other orders left nets open): brain flash and crystal, LED control, F723 reset / crystal, reference nets,
-# +3V3, the mux outputs, the F723 <-> brain link, the mux selects
 stage_local() {
     prev="$W/stage.kicad_pcb"; i=0
-    for nets in "QSPI_CLK,QSPI_CS,QSPI_IO0,QSPI_IO1,QSPI_IO2,QSPI_IO3,BRAIN_XN,BRAIN_XP,BRAIN_GPIO45" \
-                "LED_DATA3V3,LED_EN,LED_FAULT" "NRST,HSE_IN,HSE_OUT" "VCAP1,VCAP2,VDD12OTGHS,USB_REXT,BOOT0,CC1,CC2" "+3V3" "+3V3B" \
-                "MUX0_OUT,MUX1_OUT,MUX2_OUT,MUX3_OUT,MUX4_OUT,MUX5_OUT,MUX6_OUT,MUX7_OUT,MUX8_OUT,MUX9_OUT" \
-                "BRAIN_SCK,BRAIN_MOSI,BRAIN_MISO,BRAIN_CS,BRAIN_TXD,BRAIN_RXD,BRAIN_EN,BRAIN_IRQ,HOST_IRQ,BRAIN_BOOT,BRAIN_USB_DP,BRAIN_USB_DM" \
-                "MUX_S0,MUX_S1,MUX_S2"; do
-        i=$((i + 1))
-        router "$prev" "$W/l$i.kicad_pcb" "l$i" --nets "$nets" --rip-up --second-pass
+    for group in "HSE_IN,HSE_OUT,NRST 0.2" "QSPI_CLK,QSPI_CS,QSPI_IO0,QSPI_IO1,QSPI_IO2,QSPI_IO3,BRAIN_XN,BRAIN_XP,BRAIN_GPIO45 0.2" \
+                 "VCAP1,VCAP2,VDD12OTGHS,USB_REXT,BOOT0,CC1,CC2 0.2" "+3V3,+3V3B 0.2" "LED_5V 0.4" "USB_FS_DM,USB_FS_DP,VBUS,VBUS_RAW 0.2" \
+                 "LED_EN,LED_ILIM,LED_FAULT,LED_DATA3V3,LED_DATA5V,LED_DIN0,LED_LINK0,SCAN_STROBE 0.2" \
+                 "BRAIN_SCK,BRAIN_MOSI,BRAIN_MISO,BRAIN_CS,BRAIN_TXD,BRAIN_RXD,BRAIN_EN,BRAIN_IRQ,HOST_IRQ,BRAIN_BOOT,BRAIN_USB_DP,BRAIN_USB_DM 0.2"; do
+        i=$((i + 1)); nets=${group% *}
+        router "$prev" "$W/l$i.kicad_pcb" "l$i" --nets "$nets" --rip-up --second-pass --width "${group#* }"
         python3 tools/lock_nets.py lock "$W/l$i.kicad_pcb" "$W/l$i.kicad_pcb" "$nets" > /dev/null
         pro "l$i"
         prev="$W/l$i.kicad_pcb"
@@ -62,33 +61,31 @@ stage_local() {
     cp "$prev" "$W/pre.kicad_pcb"; pro pre
 }
 
-stage_bulk() {
-    python3 tools/lock_nets.py unlock "$W/pre.kicad_pcb" "$W/preu.kicad_pcb"; pro preu
-    router "$W/preu.kicad_pcb" "$W/bulk.kicad_pcb" bulk --negotiate 100000 --negotiate-secs "${NEGOTIATE_SECS:-420}" --width 0.15 --clr 0.15
+stage_fr() {
+    nice -n 10 python3 -u tools/fr_roundtrip.py --in "$W/pre.kicad_pcb" --out "$W/fr.kicad_pcb" --work "$W/frw" --passes 100 \
+        --keep-tracks --job-timeout 00:08:45 --timeout 575 > "$W/fr.log" 2>&1
+    pro fr
 }
 
-# the router's copper joins by overlap; KiCad wants end-to-end joints and no dangling ends (planarize before every clean-up)
-tidy() {   # tidy IN OUT NAME
-    python3 tools/close_gaps.py "$1" "$W/$3c.kicad_pcb" >> "$W/post.log" 2>&1; pro "$3c"
-    python3 tools/planarize.py "$W/$3c.kicad_pcb" "$W/$3p.kicad_pcb" >> "$W/post.log" 2>&1; pro "$3p"
-    python3 tools/finalize.py --in "$W/$3p.kicad_pcb" --out "$2" >> "$W/post.log" 2>&1; pro "$(basename "$2" .kicad_pcb)"
+stage_finish() {
+    router "$W/fr.kicad_pcb" "$W/f1.kicad_pcb" f1 --rip-up --second-pass
+    python3 tools/lock_nets.py unlock "$W/f1.kicad_pcb" "$W/f2.kicad_pcb" > /dev/null; pro f2
+    router "$W/f2.kicad_pcb" "$W/finished.kicad_pcb" f3 --negotiate 100000 --negotiate-secs 100 --width 0.15 --clr 0.15
+}
+
+step() {   # step TOOL IN OUT [args]   (WORKDIR names without extension)
+    t=$1; in=$2; out=$3; shift 3
+    python3 "tools/$t.py" "$W/$in.kicad_pcb" "$W/$out.kicad_pcb" "$@" >> "$W/post.log" 2>&1 || echo "$t failed, see $W/post.log"
+    [ -f "$W/$out.kicad_pcb" ] || cp "$W/$in.kicad_pcb" "$W/$out.kicad_pcb"
+    pro "$out"
 }
 
 stage_post() {
     : > "$W/post.log"
-    python3 tools/join_gaps.py "$W/bulk.kicad_pcb" "$W/p1.kicad_pcb" >> "$W/post.log" 2>&1; pro p1
-    python3 tools/dedup_vias.py "$W/p1.kicad_pcb" "$W/p2.kicad_pcb" >> "$W/post.log" 2>&1; pro p2
-    python3 tools/gnd_islands.py "$W/p2.kicad_pcb" "$W/p3.kicad_pcb" >> "$W/post.log" 2>&1; pro p3
-    python3 tools/planarize.py "$W/p3.kicad_pcb" "$W/p4.kicad_pcb" >> "$W/post.log" 2>&1; pro p4
-    tidy "$W/p4.kicad_pcb" "$W/p5.kicad_pcb" t1
-    python3 tools/lock_nets.py unlock "$W/p5.kicad_pcb" "$W/p6.kicad_pcb" >> "$W/post.log" 2>&1; pro p6
-    router "$W/p6.kicad_pcb" "$W/p7.kicad_pcb" p7 --negotiate 100000 --negotiate-secs 120 --width 0.15 --clr 0.15
-    python3 tools/planarize.py "$W/p7.kicad_pcb" "$W/p8.kicad_pcb" >> "$W/post.log" 2>&1; pro p8
-    tidy "$W/p8.kicad_pcb" "$W/p9.kicad_pcb" t2
-    python3 tools/upsize_small_vias.py "$W/p9.kicad_pcb" "$W/p10.kicad_pcb" >> "$W/post.log" 2>&1; pro p10
-    python3 tools/spec_fix.py --in "$W/p10.kicad_pcb" --out "$W/p11.kicad_pcb" >> "$W/post.log" 2>&1; pro p11
-    python3 tools/via_off_pads.py "$W/p11.kicad_pcb" "$W/p12.kicad_pcb" >> "$W/post.log" 2>&1 || true; pro p12
-    tidy "$W/p12.kicad_pcb" "$W/final.kicad_pcb" t3
+    step join_gaps finished p1; step planarize p1 p2; step close_gaps p2 p3; step deloop p3 p4; step prune p4 p5
+    step gnd_islands p5 p6; step j2_ground p6 p7; step via_off_pads p7 p8; step widen p8 p9
+    python3 tools/route_polish.py --in "$W/p9.kicad_pcb" --out "$W/p10.kicad_pcb" >> "$W/post.log" 2>&1; pro p10
+    step tidy_joints p10 p11; step detrap p11 p12; step dedup_vias p12 p13; step prune p13 final
     python3 tools/attach_3d_models.py --in "$W/final.kicad_pcb" >> "$W/post.log" 2>&1 || true
     python3 tools/silk.py --pcb "$W/final.kicad_pcb" > "$W/silk.log" 2>&1 || true
     pro final
@@ -97,4 +94,4 @@ stage_post() {
     tail -1 "$W/spec.log"; tail -1 "$W/drc.log"
 }
 
-[ "${ROUTE_FUNCS_ONLY:-}" ] || for s in $STAGES; do "stage_$s"; done
+for s in $STAGES; do "stage_$s"; done

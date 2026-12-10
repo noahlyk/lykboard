@@ -75,6 +75,7 @@ def main():
     bad = ["same-net crossing: %s at (%.2f, %.2f)" % c for c in cross[:10]] + ["redundant loop: %s at (%.2f, %.2f)" % c for c in loops[:10]]
     limits_file = os.path.join(ROOT, "quality_limits.json")
     r = route_quality.report(a.pcb)
+    r["odd_angle_segments"] = r["angles"].get("odd", 0)
     if os.path.exists(limits_file):
         for key, lim in json.load(open(limits_file))["limits"].items():
             got = r[key]
