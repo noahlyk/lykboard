@@ -29,7 +29,7 @@ PACK = {
     "C85837": 10, "C25803": 100, "C98220": 100, "C136963": 20, "C23179": 100, "C23186": 100,
     "C25040": 100, "C150716": 5, "C52993621": 5, "C17520": 100, "C7519": 5,
     # per-key LEDs (LCSC product pages 2026-12-09): the LED, shifter and bulk cap are sold in fives, the 75 k / 330 R in hundreds, the load switch singly
-    "C5149201": 5, "C7484": 5, "C96123": 5, "C23242": 100, "C23138": 100, "C55266": 1,
+    "C5149201": 5, "C7484": 5, "C96123": 5, "C23242": 100, "C105881": 100, "C55266": 1,
 }
 # LCSC numbers that were out of stock / empty (or sold only in tens) when last checked (docs/shopping-list.md); these go to the other-vendors list
 NOT_AT_LCSC = {

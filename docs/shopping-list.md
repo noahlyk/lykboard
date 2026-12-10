@@ -23,7 +23,10 @@ Then `docs/bringup.md` section A. Order the rest only if it passes.
 | Plate, FR4 1.2 mm, black, no copper | 5 | $21.20 | JLCPCB, same cart, `cad/fab/plate-fr4-gerbers.zip` |
 | STM32F723VET6 (U300) | 1 | $16.68 | [Mouser](https://www.mouser.com/c/?q=STM32F723VET6) (0 stock at LCSC) |
 | USB4105-GF-A-060 USB-C (J1) | 1 (+1) | $1.01 | [Mouser](https://www.mouser.com/c/?q=USB4105-GF-A-060) (0 stock at LCSC) |
-| SN74LV4051ADR mux (U201-U210) | 10 | $0.93 | [LCSC C128414](https://www.lcsc.com/product-detail/C128414.html) or DigiKey |
+| SN74LV4051APWR mux, TSSOP-16 (U201-U210) | 10 | see `lcsc.csv` | LCSC C7793 |
+| LEDs: SK6812MINI-E (76 + 5 spares) | 85 | $5.56 (2026-12-10) | LCSC C5149201 |
+| LED load switch TPS2553DBVR (U500), shifter SN74AHCT1G125 (U501) | 3, 5 | $2.28 | LCSC C55266, C7484 |
+| LED reservoir 47 uF 1206, 330 R, 75 k | 10, 100, 100 | $1.35 | LCSC C96123, C105881, C23242 |
 | SC4702SO-N-TR Hall sensors | 80 | $0.13 | [LCSC C52993621](https://www.lcsc.com/product-detail/C52993621.html) |
 | AP2114H-3.3 LDO (U301, rev B U402) | 2 (+3) | $0.25 | LCSC C150716 |
 | Rev B: ESP32-S3R8 (U400) | 1 | $3.08 | LCSC C2913194 |

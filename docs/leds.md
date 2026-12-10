@@ -6,12 +6,13 @@ by scripts. "Proven" means a script run on this branch; "assumed" means not prov
 
 ## Status (branch `leds-76-wip`)
 
-| Gate | State |
+| Gate | State (checked by script, `make check`) |
 |---|---|
-| LEDs | 76 of 76 placed (generator and `check_leds.py`) |
+| LEDs | 76 of 76 placed, chain order asserted (`check_leds.py`) |
 | Switch orientation | all 76 the same way: Hall sensor SOUTH (toward the typist), LED window NORTH (toward the USB-C); thumbs with their 20 degree tilt; no exceptions (asserted in `generate.py`, `check_leds.py`, CAD check) |
-| Layers | 4 (JLC04121H-7628), In1 solid GND |
-| Routing | in progress |
+| Layers | 4 (JLC04121H-7628), In1 solid GND, no tracks on In1 / In2 |
+| Routing | complete: DRC 0 errors (4 allowed J1-under-switch notes), 0 unconnected; every check green (section 7) |
+| Hardware | none built or ordered: see section 10 for what only a board can prove |
 
 ## Switch orientation (hard rule)
 
@@ -166,7 +167,30 @@ quiescent of the LEDs would break the 2.5 mA suspend limit, which is why they ar
 
 ## 7. Routing and check results
 
-(filled in after the last run: see the end of this file.)
+**How it was made.** `tools/route_all.sh` describes the stages: scripted copper (USB pair, MCU stubs, LED rails, plane fan-out), the grid router
+(`pcb/router`) on the nets an autorouter leaves open, Freerouting 2.5 on F.Cu / B.Cu, the grid router again on the rest, then clean-up and polish.
+The committed board then got hand repairs (single vias and segments moved, a few nets ripped and laid again). **The script has not been re-run end to
+end in this form**: a re-route will be close but will need the same checks and some repairs. Do not regenerate the board without meaning to.
+
+**Against the no-LED board on `main`** (`tools/route_quality.py`; limits enforced by `check_routing.py`, `pcb/quality_limits.json`):
+
+| Metric | main | this board |
+|---|---|---|
+| Odd-angle segments / acute bends off pads | 0 / 0 | 0 / 0 |
+| Redundant loops / same-net crossings | 0 / 0 | 0 / 0 |
+| Non-USB copper under 0.2 mm wide | 208 mm | 34 mm |
+| Power at 0.4 mm or wider (+3V3*, VBUS*) | 601 mm | 644 mm |
+| Segments of 0.01 to 0.2 mm | 171 | 244 (more nets: 572 parts) |
+| Vias | 896 | 1481: 76 LEDs and 76 capacitors each need ground and 5 V vias, and the chain changes layers |
+| Total track length | 7.9 m | 13.0 m: the LED chain, the 5 V rails (1.8 m) and the data and control nets |
+| Different-net track / via pairs closer than 0.2 mm (house rule 0.15 mm) | 159 of 4069 items | 351 of 6390: **worse**, the board is fuller |
+| Via to another net's SMD pad, minimum | 0.157 mm | 0.30 mm; no via touches any pad |
+
+**Checks** (all pass): DRC and fab spec, ERC, plate DRC, USB pair (0.27 / 0.15 mm, length mismatch 0.02 mm), connectivity (no stubs, no islands),
+schematic parity, manufacturability, power (+3V3 drop to the farthest MCU pin 31 mV of 33 allowed), signal integrity (no analog net runs more than
+5 mm beside a mux select, strobe, USB or crystal line), no trespassing, brain decoupling, via to pad, LEDs, silk, routing hygiene.
+
+LED_5V: 1.77 m of track, 21 % of it on B.Cu, narrowest rail 0.40 mm.
 
 ## 8. Hand assembly
 
@@ -180,17 +204,30 @@ quiescent of the LEDs would break the 2.5 mA suspend limit, which is why they ar
 
 ## 9. Cost (LCSC, 2026-12-09, from `docs/order/lcsc.csv`)
 
-(filled in below with the generated numbers.)
+LCSC, 2026-12-10, quantities as in `docs/order/lcsc.csv` (rounded up to LCSC's packs), not a quote:
+
+| Line | Qty bought | USD |
+|---|---|---|
+| SK6812MINI-E (C5149201), 76 + 5 spares | 85 | 5.56 |
+| TPS2553 load switch (C55266) | 3 | 1.64 |
+| 47 uF reservoir (C96123) | 10 | 0.96 |
+| SN74AHCT1G125 shifter (C7484) | 5 | 0.64 |
+| 330 R (C105881) and 75 k (C23242) | 100 each | 0.39 |
+| **LED-only lines** | | **9.18** |
+| Whole LCSC order for the board (also the 76 LED capacitors, which share the 100 nF line) | | 43.29 |
+
+PCB, plate and the Mouser parts: `docs/shopping-list.md` (not re-quoted for this board).
 
 ## 10. Risks and what only a real board proves
 
+0. **The route was repaired by hand** and the pipeline not re-run end to end (section 7).
 1. **Fit of the body in the window**: computed for the fab's regular +-0.2 mm tolerance and the datasheet's largest body (section 4), not tried on a real board.
 2. **RGB window depth, alignment and light output** through the Jade: only the window outline is in the drawing.
 3. **Which way the sensor / LED window faces** on the real switch is read from the drawing (`bringup.md` A1).
 4. **PTC trip** with LEDs on when warm; USB 500 mA (5.2).
 5. **Noise** into the sensors: unmeasured (section 6).
 6. **The route** is a different one from the main board (placement, mux sites, MCU surroundings, USB path): nothing carries over from checks done on that copper.
-7. Not run: JLC assembly files for the LEDs (hand-built plan), the 3D models for KiCad (the LED has none).
+7. Not run: JLC assembly of the LEDs (hand-built plan). The 3D model of the LED is KiCad's own.
 
 ## 11. To revert to the no-LED board
 

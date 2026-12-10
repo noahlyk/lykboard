@@ -510,7 +510,7 @@ LCSC = {
     # per-key RGB LEDs (docs/leds.md; JLC parts API / LCSC 2026-12-09)
     (LS.LED_NAME, LS.LED_FP_NAME): LS.LED_LCSC, ("TPS2553DBVR", "SOT-23-6"): "C55266",
     ("SN74AHCT1G125DBVR", "SOT-23-5"): "C7484", ("75k", "R_0603_1608Metric"): "C23242",
-    ("330R", "R_0603_1608Metric"): "C23138", ("47u", "C_1206_3216Metric"): "C96123",
+    ("330R", "R_0603_1608Metric"): "C105881", ("47u", "C_1206_3216Metric"): "C96123",
 }
 # Extra BOM text per (value, footprint)
 BOM_NOTES = {
