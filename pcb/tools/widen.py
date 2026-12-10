@@ -11,9 +11,9 @@ import sys
 import pcbnew
 
 M = 1e6
-NETS = ("+3V3", "+3V3B", "VBUS", "VBUS_RAW", "LED_5V")
+NETS = ("+3V3", "+3V3A", "+3V3B", "VBUS", "VBUS_RAW", "LED_5V")
 WIDTHS = (0.5, 0.4, 0.35, 0.3, 0.25, 0.2)
-CLR = 0.2
+CLR = 0.15          # the house clearance
 b = pcbnew.LoadBoard(sys.argv[1])
 ol = pcbnew.SHAPE_POLY_SET()
 b.GetBoardPolygonOutlines(ol, True)
@@ -64,12 +64,14 @@ def free(t, w, clr=CLR):
                 seen.add(id(o))
                 if o.GetNetCode() == code and not (o.GetClass() == "PAD" and not o.GetNetCode()):
                     continue
+                # the +3V3A net class keeps 0.2 mm (the analog supply), everything else the house clearance
+                gap = 0.2 if "+3V3A" in (t.GetNetname(), o.GetNetname()) else clr
                 if o.GetClass() == "PAD":
-                    if o.IsOnLayer(layer) and o.GetEffectiveShape(layer).Collide(sh, int(clr * M)):
+                    if o.IsOnLayer(layer) and o.GetEffectiveShape(layer).Collide(sh, int(gap * M)):
                         return False
                     if o.HasHole() and o.GetEffectiveHoleShape().Collide(sh, int(0.25 * M)):
                         return False
-                elif (o.Type() == pcbnew.PCB_VIA_T or o.GetLayer() == layer) and o.GetEffectiveShape().Collide(sh, int(clr * M)):
+                elif (o.Type() == pcbnew.PCB_VIA_T or o.GetLayer() == layer) and o.GetEffectiveShape().Collide(sh, int(gap * M)):
                     return False
     for p in (a, c):
         if not ol.Collide(p, 0) or ol.COutline(0).SquaredDistance(p, True) < ((0.3 + w / 2) * M) ** 2:

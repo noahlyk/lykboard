@@ -3,8 +3,7 @@
 
     python3 tools/gnd_islands.py IN.kicad_pcb OUT.kicad_pcb
 
-A via (0.5 / 0.25 mm) goes in the centre of the first GND pad of the island: only test points (ref TP*) are accepted
-there (via-in-pad is fine on a bare test pad); for any other pad the via goes on the nearest free spot inside the island.
+A via goes on the free spot inside the island nearest to its first GND pad, off every SMD pad (also on test points).
 Run tools/finalize.py afterwards (zone refill)."""
 import sys
 import pcbnew
@@ -32,6 +31,8 @@ def free(shape, clr):
 
 
 added = 0
+gpads = [p for f in b.GetFootprints() for p in f.Pads() if p.GetNetCode() == gnd]
+pcbnew.ZONE_FILLER(b).Fill(b.Zones())
 for lay in (pcbnew.B_Cu, pcbnew.F_Cu):
     pads = [(f, p) for f in b.GetFootprints() for p in f.Pads() if p.GetNetCode() == gnd and p.IsOnLayer(lay) and not p.HasHole()]
     for z in b.Zones():
@@ -46,23 +47,26 @@ for lay in (pcbnew.B_Cu, pcbnew.F_Cu):
             if not inside:
                 continue
             f, p = inside[0]
-            pos = p.GetPosition()
-            if not f.GetReference().startswith("TP"):          # elsewhere: a free spot inside the island (0.5 / 0.25, then 0.4 / 0.2 via)
-                bb = ol.BBox(); spot = None
-                for d, dr in ((0.6, 0.3), (0.5, 0.3)):
-                    pts = [(x, y) for x in range(bb.GetLeft(), bb.GetRight(), int(0.1 * M)) for y in range(bb.GetTop(), bb.GetBottom(), int(0.1 * M))]
-                    pts.sort(key=lambda q: (q[0] - pos.x) ** 2 + (q[1] - pos.y) ** 2)
-                    for x, y in pts:
-                        if ol.PointInside(pcbnew.VECTOR2I(x, y)) and min([((v_.x - x) ** 2 + (v_.y - y) ** 2) ** 0.5 for v_ in vias] + [9e9]) > 0.75 * M and free(pcbnew.SHAPE_CIRCLE(pcbnew.VECTOR2I(x, y), int(d / 2 * M)), 0.14):
-                            spot = (x, y, d, dr); break
-                    if spot:
+            pos = p.GetPosition()                              # a free spot inside the island (0.6 / 0.3, then 0.5 / 0.3 via)
+            bb = ol.BBox(); spot = None
+            for d, dr in ((0.6, 0.3), (0.5, 0.3)):
+                pts = [(x, y) for x in range(bb.GetLeft(), bb.GetRight(), int(0.1 * M)) for y in range(bb.GetTop(), bb.GetBottom(), int(0.1 * M))]
+                pts.sort(key=lambda q: (q[0] - pos.x) ** 2 + (q[1] - pos.y) ** 2)
+                for x, y in pts:
+                    c = pcbnew.VECTOR2I(x, y)
+                    if not ol.PointInside(c) or min([((v_.x - x) ** 2 + (v_.y - y) ** 2) ** 0.5 for v_ in vias] + [9e9]) <= 0.75 * M:
+                        continue
+                    # off every SMD pad (tools/check_via_pad.py: 0.15 mm, 0.2 mm to another net's) and 0.2 mm from foreign copper
+                    if free(pcbnew.SHAPE_CIRCLE(c, int(d / 2 * M)), 0.2) and not any(
+                            q_.GetEffectiveShape(L).Collide(c, int((d / 2 + 0.15) * M)) for q_ in gpads for L in (pcbnew.F_Cu, pcbnew.B_Cu) if q_.IsOnLayer(L)):
+                        spot = (x, y, d, dr)
                         break
-                if not spot:
-                    print("island with GND pad %s.%s and no via: no free spot inside" % (f.GetReference(), p.GetNumber()))
-                    continue
-                pos = pcbnew.VECTOR2I(spot[0], spot[1]); dv, dd = spot[2], spot[3]
-            else:
-                dv, dd = 0.5, 0.3
+                if spot:
+                    break
+            if not spot:
+                print("island with GND pad %s.%s and no via: no free spot inside" % (f.GetReference(), p.GetNumber()))
+                continue
+            pos = pcbnew.VECTOR2I(spot[0], spot[1]); dv, dd = spot[2], spot[3]
             v = pcbnew.PCB_VIA(b); v.SetPosition(pos); v.SetDrill(int(dd * M)); v.SetWidth(int(dv * M))
             v.SetNetCode(gnd); v.SetViaType(pcbnew.VIATYPE_THROUGH); b.Add(v); vias.append(v.GetPosition()); added += 1
             print("via %.2f/%.2f for the island of %s.%s at %.2f %.2f" % (dv, dd, f.GetReference(), p.GetNumber(), pos.x / M, pos.y / M))

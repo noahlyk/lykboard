@@ -7,6 +7,9 @@
   (layer "F.SilkS") (condition "A.Type == 'Text' || A.Type == 'Field'")
   (constraint text_height (min 1.00mm))
   (constraint text_thickness (min 0.15mm)))
+(rule "LED pads at their window"
+  (condition "A.Type == 'Pad' && A.memberOfFootprint('LED*')")
+  (constraint edge_clearance (min 0.250mm)))
 (rule "spec exception mcu_escape clearance"
   (condition "A.insideArea('mcu_escape') || B.insideArea('mcu_escape')")
   (constraint clearance (min 0.127mm)))
