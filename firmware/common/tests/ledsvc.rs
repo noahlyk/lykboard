@@ -49,25 +49,45 @@ fn the_chain_table_is_a_partial_permutation_and_has_the_inverse() {
     println!("LED chain: {LED_CHAIN_SOURCE}, {LED_COUNT} LEDs");
 }
 
-/// The committed chain file (`pcb/led-chain.json`): 75 LEDs, R1C7 has none, index 0 is R6C1 (fed by the shifter).
+/// The committed chain file (`pcb/led-chain.json`) is the table: every entry, and no LED for any key it leaves out.
 #[test]
 fn the_committed_chain_file_is_the_table() {
     assert_eq!(LED_CHAIN_SOURCE, "pcb/led-chain.json");
-    assert_eq!(LED_COUNT, 75);
-    assert_eq!(led_of(idx("R1C7")), None);
-    assert_eq!(led("R6C1"), 0);
-    assert_eq!(led("R6C2"), 1);
-    // the snake: row 6 left to right, then row 5 right to left, ending at R1C1
-    assert_eq!(led("R5C13"), 11);
-    assert_eq!(led("R5C1"), 23);
-    assert_eq!(led("R1C1"), 74);
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../pcb/led-chain.json"
+    ))
+    .unwrap();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let list = v.as_array().unwrap();
+    assert_eq!(list.len(), LED_COUNT);
+    let mut listed = std::collections::HashSet::new();
+    for e in list {
+        let key = e["key"].as_str().unwrap();
+        listed.insert(key.to_string());
+        assert_eq!(
+            led_of(idx(key)),
+            Some(e["index"].as_u64().unwrap() as usize),
+            "{key}"
+        );
+    }
+    for k in 0..NUM_KEYS {
+        if !listed.contains(KEY_IDS[k]) {
+            assert_eq!(led_of(k), None, "{} is not in the file", KEY_IDS[k]);
+        }
+    }
+    // the keys the LED effects name must have one
+    assert!(
+        led_of(CAPS_KEY).is_some(),
+        "the Caps indicator needs the Caps key's LED"
+    );
 }
 
 #[test]
 fn per_key_values_land_on_the_keys_led() {
     let mut keys = [0u16; NUM_KEYS];
     keys[idx("R4C5")] = 321;
-    keys[idx("R1C7")] = 999; // no LED: goes nowhere
+    keys[idx("R1C7")] = 999; // no LED (R1C7 has none): goes nowhere
     let mut out = [0u16; NUM_LEDS];
     depth_by_led(&keys, &mut out);
     assert_eq!(out[led("R4C5")], 321);
@@ -78,8 +98,8 @@ fn per_key_values_land_on_the_keys_led() {
     peak_by_led(&keys, &mut peak);
     assert_eq!(peak[led("R4C5")], 321, "peak holds");
     assert_eq!(peak.iter().filter(|&&d| d != 0).count(), 1);
-    let m = mask_by_led(|k| k == idx("T2"));
-    assert_eq!(m, bit(led("T2")));
+    let m = mask_by_led(|k| k == idx("T1"));
+    assert_eq!(m, bit(led("T1")));
     assert_eq!(mask_by_led(|k| k == idx("R1C7")), 0);
 }
 
@@ -91,7 +111,7 @@ fn roles_follow_the_layers() {
     assert_eq!(base.layer, Layer::Base);
     assert_eq!(base.layer_keys, 0);
     // the bottom row's plain Shift / Ctrl / Super / Alt keys are modifiers on the base layer
-    for id in ["R5C1", "R6C1", "R6C2", "R6C10"] {
+    for id in ["R5C1", "R6C1", "R6C2", "R6C12"] {
         assert!(base.mod_keys & bit(led(id)) != 0, "{id}");
     }
     // a letter and a home-row mod-tap are not (a mod-tap is mostly a letter)

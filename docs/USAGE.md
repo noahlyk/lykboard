@@ -285,7 +285,7 @@ dict.bin`.
 
 ## Key LEDs
 
-Each key has an RGB LED (host-tested firmware, **not run on hardware**). It stays off until the PC has set the keyboard up,
+Most keys have an RGB LED (60 of 76; host-tested firmware, **not run on hardware**). It stays off until the PC has set the keyboard up,
 glows with how far you press (a short fading tail), and shows the profile by colour: gaming red, typing blue, steno green,
 practice purple. Holding Fn (or the nav, command or mouse layer) lights the keys that do something there.
 

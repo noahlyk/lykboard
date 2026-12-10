@@ -239,7 +239,7 @@ R2C1 + R2C13 while plugging in.
 
 ## Key LEDs
 
-76 addressable LEDs on SPI1 + DMA2 stream 5, supply switch `LED_EN` on PB8, effects, settings, `lykboard-calib leds` and the Fn+U / I / ' / ` keys: `docs/leds.md` (host-tested and compiled only; timing, power and sensor interference are unproven).
+60 addressable LEDs (16 keys have none) on SPI1 + DMA2 stream 5, supply switch `LED_EN` on PB8, effects, settings, `lykboard-calib leds` and the Fn+U / I / ' / ` keys: `docs/leds.md` (host-tested and compiled only; timing, power and sensor interference are unproven).
 
 ## Measuring
 

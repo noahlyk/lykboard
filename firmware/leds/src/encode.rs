@@ -25,7 +25,13 @@ pub const BITS_PER_LED_BIT: u32 = 5;
 pub const BYTES_PER_LED: usize = 15;
 /// Trailing zero bytes (the latch): 54 bytes x 8 x 296.3 ns = 128 us (spec: > 80 us).
 pub const RESET_BYTES: usize = 54;
+/// The largest frame (the buffer size): `NUM_LEDS` LEDs.
 pub const FRAME_BYTES: usize = NUM_LEDS * BYTES_PER_LED + RESET_BYTES;
+
+/// Bytes of a frame for a chain of `count` LEDs: their data, then the latch.
+pub const fn frame_len(count: usize) -> usize {
+    count * BYTES_PER_LED + RESET_BYTES
+}
 
 /// Piece size of a frame sent between scans (`Sync::Gapped`), bytes: five colour bytes' worth. A multiple of 5 so a
 /// piece boundary falls between colour bytes, where the line is low (every LED bit ends low). At 3.375 MHz a piece is

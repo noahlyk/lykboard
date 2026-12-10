@@ -4,7 +4,7 @@ From the first routed board (2026-11-27) to now, by day, newest first. Numbers a
 
 ## 2026-12-09 (branch `leds-fw`)
 
-- Key LED firmware (75 LEDs, SK6812 over SPI1 + DMA, effects, settings, `lykboard-calib leds`, Fn keys): `../firmware/docs/leds.md`. Host-tested and compiled only.
+- Key LED firmware (60 LEDs, SK6812 over SPI1 + DMA, effects, settings, `lykboard-calib leds`, Fn keys): `../firmware/docs/leds.md`. Host-tested and compiled only.
 
 ## 2026-12-07 (branch `unicode-module`)
 

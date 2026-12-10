@@ -27,7 +27,7 @@ use steno_common::ledmap::{LED_COUNT, mask_by_led};
 use steno_common::ledsvc::{KeyboardState, LedService, Roles, roles};
 use steno_leds::color::Frame;
 use steno_leds::config::{LedConfig, Sync};
-use steno_leds::encode::{FRAME_BYTES, GAP_CHUNK_BYTES, encode_range};
+use steno_leds::encode::{FRAME_BYTES, GAP_CHUNK_BYTES, encode_range, frame_len};
 use steno_leds::engine::{Alert, CalState, Usb};
 
 /// Sample period: key depths are read into a peak this often.
@@ -39,6 +39,8 @@ const OFF_TICK_MS: u64 = 16;
 const SLICES: usize = 4;
 /// LEDs per slice.
 const SLICE: usize = LED_COUNT.div_ceil(SLICES);
+/// Bytes sent per frame: the chain's LEDs and the latch (the buffer holds up to 76 LEDs).
+const FRAME_LEN: usize = frame_len(LED_COUNT);
 
 /// The one LED state; the LED task is its only writer except for the vendor task (`handle`).
 static SVC: Mutex<ThreadModeRawMutex, RefCell<LedService>> =
@@ -268,22 +270,28 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
                 s.borrow_mut()
                     .scale_slice(&mut frame, i * SLICE, (i + 1) * SLICE, k)
             });
-            encode_range(&frame, buf, i * SLICE, (i + 1) * SLICE);
+            // only the chain's LEDs: the bytes after them are the latch and stay zero
+            encode_range(
+                &frame,
+                buf,
+                (i * SLICE).min(LED_COUNT),
+                ((i + 1) * SLICE).min(LED_COUNT),
+            );
             yield_now().await;
         }
         SVC.lock(|s| s.borrow_mut().done(after));
         match sync {
             Sync::Free => {
-                let _ = hw.send(&buf[..]).await;
+                let _ = hw.send(&buf[..FRAME_LEN]).await;
             }
             Sync::Gapped => {
                 GAP_ACTIVE.store(true, Ordering::Relaxed);
                 let mut o = 0;
-                while o < FRAME_BYTES {
+                while o < FRAME_LEN {
                     // The next piece goes after the next scan; without scans (the scan failed) after 5 ms.
                     SCAN_DONE.reset();
                     let _ = with_timeout(Duration::from_millis(5), SCAN_DONE.wait()).await;
-                    let end = (o + GAP_CHUNK_BYTES).min(FRAME_BYTES);
+                    let end = (o + GAP_CHUNK_BYTES).min(FRAME_LEN);
                     let _ = hw.send(&buf[o..end]).await;
                     o = end;
                 }
