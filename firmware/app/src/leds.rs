@@ -1,0 +1,298 @@
+//! The LED task: reads the keyboard's state, runs the effects (`steno_common::ledsvc`), encodes the frame and sends it
+//! over SPI1 + DMA2 stream 5. Never touches the scan's ADC DMA streams.
+//!
+//! Hot path: the scan task is not changed except for two relaxed atomic loads per scan (`GAP_ACTIVE`: signal that a
+//! scan has finished while a frame is being sent in pieces) and one on a key edge (`LED_KEYS`, only a send). The LED
+//! task runs on the same thread-mode executor, so it is written as short slices with an `await` between them:
+//! no slice is longer than about 10 us (counted, not measured), so the scan can start at most that late.
+//!
+//! Timeline: a tick every 4 ms (16 ms while the LEDs are off) reads the key depths into a peak per key (a tap
+//! shorter than a frame still glows); every fourth tick is a frame: effects in four slices, gamma and the current cap
+//! in slices, encode, send.
+//!
+//! Not run on hardware yet. `firmware/docs/leds.md`.
+
+use core::cell::RefCell;
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+
+use embassy_futures::yield_now;
+use embassy_sync::blocking_mutex::Mutex;
+use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
+use embassy_sync::signal::Signal;
+use embassy_time::{Duration, Timer, with_timeout};
+use lykboard_board::leds::Leds;
+use steno_common::calib::Phase;
+use steno_common::keytable::{NUM_KEYS, key_index};
+use steno_common::ledmap::mask_by_led;
+use steno_common::ledsvc::{KeyboardState, LedService, Roles, roles};
+use steno_leds::NUM_LEDS;
+use steno_leds::color::Frame;
+use steno_leds::config::{LedConfig, Sync};
+use steno_leds::encode::{FRAME_BYTES, GAP_CHUNK_BYTES, encode_range};
+use steno_leds::engine::{Alert, CalState, Usb};
+
+/// Sample period: key depths are read into a peak this often.
+const TICK_MS: u64 = 4;
+/// Ticks per frame (4 x 4 ms = 16 ms, 62 frames a second).
+const TICKS_PER_FRAME: u32 = 4;
+/// Tick while the LEDs are off: only waking on a key matters.
+const OFF_TICK_MS: u64 = 16;
+const SLICES: usize = 4;
+/// LEDs per slice.
+const SLICE: usize = NUM_LEDS.div_ceil(SLICES);
+
+/// The one LED state; the LED task is its only writer except for the vendor task (`handle`).
+static SVC: Mutex<ThreadModeRawMutex, RefCell<LedService>> =
+    Mutex::new(RefCell::new(LedService::new(LedConfig::DEFAULT)));
+/// LED key codes (`keymap::led`) from the scan task, as bit flags: bit n = code n pressed since the task last looked.
+static LED_KEYS: AtomicU8 = AtomicU8::new(0);
+/// 0 none, 1 error, 2 DFU.
+static ALERT: AtomicU8 = AtomicU8::new(0);
+/// A frame is going out in pieces: the scan task signals after each scan.
+static GAP_ACTIVE: AtomicBool = AtomicBool::new(false);
+static SCAN_DONE: Signal<ThreadModeRawMutex, ()> = Signal::new();
+/// The LED task wants a frame sent now / LEDs are on (for the DFU path to wait for a frame).
+static LIGHT: AtomicBool = AtomicBool::new(false);
+/// The host configured the USB device (0 / 1).
+pub static USB_CONFIGURED: AtomicBool = AtomicBool::new(false);
+
+const ERROR_MS: u32 = 3000;
+const DFU_MS: u32 = 2000;
+
+/// A frame buffer the SPI DMA reaches (SRAM1, section `.dma`), not the CPU-only DTCM.
+#[unsafe(link_section = ".dma")]
+static mut FRAME_BUF: core::mem::MaybeUninit<[u8; FRAME_BYTES]> = core::mem::MaybeUninit::uninit();
+
+/// The settings from the store, at boot.
+pub fn load(page: &[u8]) {
+    SVC.lock(|s| *s.borrow_mut() = LedService::from_page(page));
+}
+
+/// An LED key went down (scan task).
+pub fn key(code: u8) {
+    if code < 8 {
+        LED_KEYS.fetch_or(1 << code, Ordering::Relaxed);
+    }
+}
+
+/// Show an alert (error: red blink; DFU: white / blue).
+pub fn alert(a: Alert) {
+    ALERT.store(
+        match a {
+            Alert::Error => 1,
+            Alert::Dfu => 2,
+        },
+        Ordering::Relaxed,
+    );
+}
+
+/// Called by the scan task after every scan: lets a frame in pieces send the next piece (one relaxed load when no
+/// frame is going out).
+#[inline]
+pub fn scan_finished() {
+    if GAP_ACTIVE.load(Ordering::Relaxed) {
+        SCAN_DONE.signal(());
+    }
+}
+
+/// The LEDs are lit now (the DFU path waits a frame's time before it reboots).
+pub fn lit() -> bool {
+    LIGHT.load(Ordering::Relaxed)
+}
+
+/// A vendor request (`protocol_led`).
+pub fn handle(req: steno_common::protocol_led::Request, now: u32) -> steno_common::ledsvc::Reply {
+    SVC.lock(|s| s.borrow_mut().handle(req, now))
+}
+
+/// The store has these settings.
+pub fn saved(cfg: LedConfig) {
+    SVC.lock(|s| s.borrow_mut().saved(cfg));
+}
+
+struct Snapshot {
+    depth: [u16; NUM_KEYS],
+    state: KeyboardState,
+}
+
+/// Cached roles: recomputed when the layers, the slot or the keymap change.
+struct RoleCache {
+    layers: [u8; 8],
+    len: usize,
+    slot: u8,
+    keymap_gen: u32,
+    roles: Roles,
+    valid: bool,
+}
+
+impl RoleCache {
+    const fn new() -> Self {
+        Self {
+            layers: [0; 8],
+            len: 0,
+            slot: 0xFF,
+            keymap_gen: 0,
+            roles: Roles {
+                layer: steno_leds::engine::Layer::Base,
+                layer_keys: 0,
+                mod_keys: 0,
+            },
+            valid: false,
+        }
+    }
+}
+
+/// Reads the keyboard's state (scan task's `Shared`), under its lock for a moment.
+fn snapshot(cache: &mut RoleCache, snap: &mut Snapshot) {
+    super::with_shared(|s| {
+        snap.depth = s.distance;
+        let st = &mut snap.state;
+        st.pressed = mask_by_led(|k| s.pressed[k]);
+        let slot = s.profiles.engine.active_slot() as u8;
+        st.slot = slot;
+        let layers = s.kb.layers();
+        let gen_ = s.profiles.keymap_gen();
+        if !cache.valid
+            || cache.slot != slot
+            || cache.keymap_gen != gen_
+            || cache.layers[..cache.len] != *layers
+        {
+            cache.len = layers.len().min(cache.layers.len());
+            cache.layers[..cache.len].copy_from_slice(&layers[..cache.len]);
+            cache.slot = slot;
+            cache.keymap_gen = gen_;
+            cache.roles = roles(s.profiles.active_keymap(), layers);
+            cache.valid = true;
+        }
+        st.roles = cache.roles;
+        st.cal = match s.calibrator.phase() {
+            Phase::Rest | Phase::RestDone | Phase::Press => {
+                CalState::Running(mask_by_led(|k| s.calibrator.key_done(k)))
+            }
+            _ if s.cal.page_error.is_some() => CalState::Needed,
+            _ => CalState::Ok,
+        };
+    });
+}
+
+fn usb_state() -> Usb {
+    if super::SUSPENDED.load(Ordering::Relaxed) {
+        Usb::Suspended
+    } else if USB_CONFIGURED.load(Ordering::Relaxed) {
+        Usb::Configured
+    } else {
+        Usb::Unconfigured
+    }
+}
+
+#[embassy_executor::task]
+pub async fn led_task(mut hw: Leds<'static>) -> ! {
+    // SAFETY: the only reference to FRAME_BUF, taken once; the loader does not initialise `.dma`, so it is zeroed
+    // here before the reference exists. Zero bytes are a valid (all low) stream.
+    let buf: &'static mut [u8; FRAME_BYTES] = unsafe {
+        let p = core::ptr::addr_of_mut!(FRAME_BUF);
+        p.write(core::mem::MaybeUninit::new([0; FRAME_BYTES]));
+        (*p).assume_init_mut()
+    };
+    let mut frame = Frame::BLACK;
+    let mut snap = Snapshot {
+        depth: [0; NUM_KEYS],
+        state: KeyboardState::default(),
+    };
+    let mut cache = RoleCache::new();
+    let mut tick = 0u32;
+    let mut powered = false;
+    let mut tick_ms = TICK_MS;
+    loop {
+        Timer::after_millis(tick_ms).await;
+        tick = tick.wrapping_add(1);
+        snapshot(&mut cache, &mut snap);
+        snap.state.brain = super::steno::brain_state();
+        snap.state.caps = super::steno::caps_lock();
+        snap.state.usb = usb_state();
+        // keys, alerts
+        let codes = LED_KEYS.swap(0, Ordering::Relaxed);
+        let alert = ALERT.swap(0, Ordering::Relaxed);
+        let now = super::now_ms();
+        SVC.lock(|s| {
+            let s = &mut *s.borrow_mut();
+            s.kb = snap.state;
+            for code in 0..8 {
+                if codes & (1 << code) != 0 {
+                    s.on_key(code);
+                }
+            }
+            match alert {
+                1 => s.raise(Alert::Error, ERROR_MS),
+                2 => s.raise(Alert::Dfu, DFU_MS),
+                _ => {}
+            }
+            s.sample(&snap.depth);
+        });
+        if !tick.is_multiple_of(TICKS_PER_FRAME) && powered {
+            continue;
+        }
+        // a frame: begin, effects in slices, gamma and cap in slices, encode, send
+        let (plan, sync) = SVC.lock(|s| {
+            let s = &mut *s.borrow_mut();
+            (s.begin(now), s.cfg.sync)
+        });
+        if plan.power != powered {
+            hw.power(plan.power);
+            powered = plan.power;
+        }
+        LIGHT.store(plan.power, Ordering::Relaxed);
+        tick_ms = if powered { TICK_MS } else { OFF_TICK_MS };
+        if !plan.send {
+            SVC.lock(|s| s.borrow_mut().skip());
+            continue;
+        }
+        for i in 0..SLICES {
+            SVC.lock(|s| {
+                s.borrow_mut()
+                    .render(i * SLICE, (i + 1) * SLICE, &mut frame)
+            });
+            yield_now().await;
+        }
+        let mut total = 0;
+        for i in 0..SLICES {
+            total += SVC.lock(|s| {
+                s.borrow_mut()
+                    .gamma_slice(&mut frame, i * SLICE, (i + 1) * SLICE)
+            });
+            yield_now().await;
+        }
+        let k = SVC.lock(|s| s.borrow_mut().cap(total));
+        let mut after = 0;
+        for i in 0..SLICES {
+            after += SVC.lock(|s| {
+                s.borrow_mut()
+                    .scale_slice(&mut frame, i * SLICE, (i + 1) * SLICE, k)
+            });
+            encode_range(&frame, buf, i * SLICE, (i + 1) * SLICE);
+            yield_now().await;
+        }
+        SVC.lock(|s| s.borrow_mut().done(after));
+        match sync {
+            Sync::Free => {
+                let _ = hw.send(&buf[..]).await;
+            }
+            Sync::Gapped => {
+                GAP_ACTIVE.store(true, Ordering::Relaxed);
+                let mut o = 0;
+                while o < FRAME_BYTES {
+                    // The next piece goes after the next scan; without scans (the scan failed) after 5 ms.
+                    SCAN_DONE.reset();
+                    let _ = with_timeout(Duration::from_millis(5), SCAN_DONE.wait()).await;
+                    let end = (o + GAP_CHUNK_BYTES).min(FRAME_BYTES);
+                    let _ = hw.send(&buf[o..end]).await;
+                    o = end;
+                }
+                GAP_ACTIVE.store(false, Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+/// The key table must have the keys the effects name.
+const _: () = assert!(key_index("R1C1").is_some());

@@ -71,7 +71,7 @@ pub fn spi_config() -> spi::Config {
 }
 
 /// LED_EN as a push-pull output, low. Call as early as possible after the HAL is up.
-pub fn enable_pin<'d>(pin: embassy_stm32::Peri<'d, impl embassy_stm32::gpio::Pin>) -> Output<'d> {
+pub fn enable_pin(pin: embassy_stm32::Peri<'_, impl embassy_stm32::gpio::Pin>) -> Output<'_> {
     Output::new(pin, Level::Low, Speed::Low)
 }
 

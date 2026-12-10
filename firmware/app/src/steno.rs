@@ -110,6 +110,25 @@ pub fn bus_reset() {
 /// The host's keyboard LEDs as last set (bit 0 Num Lock, bit 1 Caps Lock), 0xFF before it set any.
 pub static LEDS: AtomicU8 = AtomicU8::new(0xFF);
 
+/// The host has Caps Lock on (as last set through the keyboard LED report).
+pub fn caps_lock() -> bool {
+    leds().is_some_and(|l| l & LED_CAPS != 0)
+}
+
+/// The brain link, for the LED effects.
+pub fn brain_state() -> steno_leds::engine::Brain {
+    use steno_leds::engine::Brain;
+    if !cfg!(feature = "brain") {
+        return Brain::NotFitted;
+    }
+    let ms = super::now_ms();
+    if STENO.lock(|s| s.borrow().link.alive(ms)) {
+        Brain::Up
+    } else {
+        Brain::Down
+    }
+}
+
 fn leds() -> Option<u8> {
     Some(LEDS.load(Ordering::Relaxed)).filter(|&l| l != 0xFF)
 }

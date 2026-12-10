@@ -48,6 +48,8 @@ pub struct Pages {
     pub cal: [u8; store::CAL_LEN],
     pub profiles: [u8; store::PROFILE_LEN],
     pub keymaps: [u8; store::KEYMAP_LEN],
+    /// The LED settings page (all 0xFF when there is none).
+    pub leds: [u8; store::LED_LEN],
 }
 
 impl Pages {
@@ -56,6 +58,7 @@ impl Pages {
             cal: [0xFF; store::CAL_LEN],
             profiles: [0xFF; store::PROFILE_LEN],
             keymaps: [0xFF; store::KEYMAP_LEN],
+            leds: [0xFF; store::LED_LEN],
         }
     }
 }
@@ -98,6 +101,7 @@ impl Store {
             copy(&mut out.cal, img.cal);
             copy(&mut out.profiles, img.profiles);
             copy(&mut out.keymaps, img.keymaps);
+            copy(&mut out.leds, img.leds);
         }
     }
 
@@ -117,6 +121,21 @@ impl Store {
     /// Writes a new image with these pages (the old one stays until it is verified).
     pub fn save(&mut self, p: &Pages) -> Result<Saved, SaveError> {
         let mut buf = [0u8; IMAGE_BYTES];
-        store::save(self, &p.cal, &p.profiles, &p.keymaps, &mut buf)
+        let setting = self.setting();
+        // an all-0xFF LED page means "none": the image then carries no LED page
+        let leds: &[u8] = if p.leds.iter().all(|&b| b == 0xFF) {
+            &[]
+        } else {
+            &p.leds
+        };
+        store::save_full(
+            self,
+            &p.cal,
+            &p.profiles,
+            &p.keymaps,
+            setting,
+            leds,
+            &mut buf,
+        )
     }
 }

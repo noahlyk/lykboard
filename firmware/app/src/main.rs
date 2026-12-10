@@ -43,6 +43,7 @@
     clippy::future_not_send
 )]
 
+mod leds;
 mod scan;
 mod steno;
 mod store;
@@ -95,6 +96,7 @@ use steno_common::protocol::{
     self, Info, KEYS_PER_STATUS, KeyStatus, Progress, Request, Response, Status, flag,
 };
 use steno_common::protocol_keymap::{self as pk, Event};
+use steno_common::protocol_led as ledp;
 use steno_common::recovery::Detector;
 use steno_common::scan::{Grid, keys_from_grid};
 use steno_common::service::{Handled, ProfileService};
@@ -102,9 +104,15 @@ use steno_common::settings::{BOOT_REST_SAMPLES, CAL_REST_SAMPLES, CROSSTALK_K_Q1
 use steno_common::stream::{self, STREAM_REPORT_DESCRIPTOR, STREAM_REPORT_LEN};
 use steno_common::timing::{REPORT_PERIOD_NS, full_scan_ns};
 use steno_common::{clocks, usb_ids};
+use steno_leds::engine::Alert;
 
 bind_interrupts!(struct Irqs {
     OTG_HS => InterruptHandler;
+});
+
+// The LED chain's SPI1 TX DMA (DMA2 stream 5); the scan's ADC streams 0 / 2 / 4 are polled and untouched.
+bind_interrupts!(struct LedIrqs {
+    DMA2_STREAM5 => embassy_stm32::dma::InterruptHandler<embassy_stm32::peripherals::DMA2_CH5>;
 });
 
 const VERSION: &str = env!("STENO_FW_VERSION");
@@ -209,6 +217,9 @@ async fn main(spawner: Spawner) {
     // From here on a hang resets the board. The scan task feeds it; so does every flash erase.
     watchdog::start(p.IWDG);
     lykboard_board::pins::park_unused();
+    // LED_EN low as an output at once: the LED supply stays off until the host has configured the USB device
+    let (led_spi, led_data, led_dma, led_en_pin) = lykboard_board::led_pins!(p);
+    let led_en = lykboard_board::leds::enable_pin(led_en_pin);
 
     // Cycle counter for measuring the scan time (reported by `calib info`).
     let mut cp = cortex_m::Peripherals::take().expect("core peripherals");
@@ -225,6 +236,7 @@ async fn main(spawner: Spawner) {
     // The newest settings image (calibration, profiles, keymaps); each page falls back to its defaults on its own.
     let pages = store::boot_pages();
     store.read(pages);
+    leds::load(&pages.leds);
 
     // Rest levels at power-up (keys untouched), used when there is no valid calibration page. The same samples
     // tell whether the recovery combo is held.
@@ -424,6 +436,16 @@ async fn main(spawner: Spawner) {
     spawner.spawn(mouse_task(mouse).unwrap());
     spawner.spawn(vendor_task(vendor, store).unwrap());
     spawner.spawn(scan_task(scanner).unwrap());
+    {
+        let spi = embassy_stm32::spi::Spi::new_txonly_nosck(
+            led_spi,
+            led_data,
+            led_dma,
+            LedIrqs,
+            lykboard_board::leds::spi_config(),
+        );
+        spawner.spawn(leds::led_task(lykboard_board::leds::Leds::new(spi, led_en)).unwrap());
+    }
     #[cfg(feature = "brain")]
     {
         use embassy_stm32::{exti::ExtiInput, gpio::Pull, spi::Spi};
@@ -526,6 +548,7 @@ impl Handler for UsbEvents {
     /// 8-byte boot reports where it expects the 29-byte NKRO report.
     fn reset(&mut self) {
         BOOT_PROTOCOL.store(false, Ordering::Relaxed);
+        leds::USB_CONFIGURED.store(false, Ordering::Relaxed);
         // embassy-usb leaves the suspend on a reset without calling `suspended(false)`; the typer waits on this flag
         SUSPENDED.store(false, Ordering::Relaxed);
         steno::bus_reset();
@@ -533,6 +556,14 @@ impl Handler for UsbEvents {
 
     fn suspended(&mut self, suspended: bool) {
         SUSPENDED.store(suspended, Ordering::Relaxed);
+        if suspended {
+            // the LED supply goes off at once, not at the LED task's next tick
+            lykboard_board::leds::force_off();
+        }
+    }
+
+    fn configured(&mut self, configured: bool) {
+        leds::USB_CONFIGURED.store(configured, Ordering::Relaxed);
     }
 }
 
@@ -569,7 +600,10 @@ async fn hid_task(mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>) -> ! {
                 kb.write(&NkroReport::default().0),
             )
             .await;
-            Timer::after_millis(5).await;
+            // a flash of the LEDs (white / blue) if they are on: one frame needs about 20 ms; the bootloader keeps
+            // them off (the reset drops LED_EN)
+            leds::alert(Alert::Dfu);
+            Timer::after_millis(if leds::lit() { 45 } else { 5 }).await;
             reboot_into_bootloader();
         }
         let _ = if BOOT_PROTOCOL.load(Ordering::Relaxed) {
@@ -688,6 +722,8 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
                 .scan(&mut grid)
                 .map(|()| keys_from_grid(&grid, CROSSTALK_K_Q16, &mut keys))
         };
+        // the ADCs are done: a frame sent in pieces may send its next piece now
+        leds::scan_finished();
         if scanned.is_err() {
             SCAN_ERRORS.fetch_add(1, Ordering::Relaxed);
             scanner.recover();
@@ -696,6 +732,7 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             ScanStep::Use => {}
             ScanStep::Skip => continue,
             ScanStep::ReleaseAll => {
+                leds::alert(Alert::Error);
                 release_all();
                 held = Reports::default();
                 last = Reports::default();
@@ -777,6 +814,7 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
                 match e {
                     BoardEvent::Cmd { id, down } => push_event(Event::Cmd { id, down }),
                     e @ (BoardEvent::Profile(..) | BoardEvent::GameMode) => profiles.board_event(e),
+                    BoardEvent::Led(code) => leds::key(code),
                 }
             }
             // A waiting profile switch happens once every key is up; the host hears of every switch.
@@ -978,6 +1016,12 @@ async fn vendor_task(
             }
             continue;
         }
+        // Protocol 6 addition: the LED commands (`protocol_led`)
+        if (ledp::cmd::FIRST..=ledp::cmd::LAST).contains(&buf[0]) {
+            let a = led_request(&buf, &mut store);
+            let _ = writer.write(&a).await;
+            continue;
+        }
         if buf[0] == pk::cmd::HOST_HEARTBEAT {
             steno::host_seen(now_ms());
         }
@@ -987,6 +1031,7 @@ async fn vendor_task(
                 let a = resp.encode();
                 let _ = writer.write(&a).await;
                 if req == Request::Bootloader {
+                    leds::alert(Alert::Dfu);
                     Timer::after_millis(50).await;
                     reboot_into_bootloader();
                 }
@@ -1008,6 +1053,29 @@ async fn vendor_task(
             Err(status) => ack(buf[0], status, 0).encode(),
         };
         let _ = writer.write(&answer).await;
+    }
+}
+
+/// The LED commands 0xC0-0xCF: settings in RAM at once, `Save` writes the store.
+fn led_request(buf: &[u8; VENDOR_REPORT_LEN], store: &mut store::Store) -> [u8; VENDOR_REPORT_LEN] {
+    use steno_common::ledsvc::Reply;
+    let cmd = buf[0];
+    let req = match ledp::Request::decode(buf) {
+        Ok(r) => r,
+        Err((status, detail)) => return ack(cmd, status, detail).encode(),
+    };
+    match leds::handle(req, now_ms()) {
+        Reply::Status(st) => st.encode(cmd),
+        Reply::Ack(status, detail) => ack(cmd, status, detail).encode(),
+        Reply::Save(cfg) => {
+            if save_pages(store, |p| p.leds = cfg.to_page()) {
+                leds::saved(cfg);
+                ack(cmd, Status::Ok, 0).encode()
+            } else {
+                leds::alert(Alert::Error);
+                ack(cmd, Status::FlashError, 0).encode()
+            }
+        }
     }
 }
 
