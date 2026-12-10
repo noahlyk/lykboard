@@ -21,7 +21,7 @@ use steno_router::{Settings, complete};
 
 const USAGE: &str = "usage: steno-router route --in board.json --out result.json [--nets A,B] [--rip-up] [--second-pass] [--threads N]
                     [--relaxed-width MM] [--relaxed-clr MM] [--explain NET[,NET]]
-                    [--width MM] [--clr MM] [--via-cost CELLS] [--rip-cost CELLS] [--expand-cap N] [--hole-margin MM] [--allow-pad-vias]
+                    [--width MM] [--clr MM] [--via-cost CELLS] [--rip-cost CELLS] [--bcu-extra CELLS] [--connect-limit N] [--expand-cap N] [--hole-margin MM] [--allow-pad-vias]
                     [--keepout-margin MM] [--no-keepouts] [--quiet]
        steno-router --version";
 
@@ -86,6 +86,8 @@ fn run() -> Result<(), String> {
             "--clr" => s.clearance = num(&a, &mut args)?,
             "--via-cost" => s.via_cost = num(&a, &mut args)?,
             "--rip-cost" => s.rip_cost = num(&a, &mut args)?,
+            "--bcu-extra" => s.bcu_extra = num(&a, &mut args)?,
+            "--connect-limit" => s.connect_limit = num(&a, &mut args)?,
             "--hole-margin" => s.hole_margin = num(&a, &mut args)?,
             "--expand-cap" => s.expand_cap = num(&a, &mut args)?,
             _ => return Err(format!("unknown argument {a}\n{USAGE}")),

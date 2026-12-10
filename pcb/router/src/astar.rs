@@ -22,6 +22,9 @@ pub struct AParams {
     pub expand_cap: u64,
     /// Radius in cells of the free disc a via needs on both layers.
     pub via_disc: i64,
+    /// Extra cost per step on layer 1 (B.Cu), in tenths of a cell: 0 = none.  Used to keep a net that must stay off the
+    /// layer above the sensor plane (the LED supply and data) on F.Cu where it can.
+    pub bcu_extra: u32,
 }
 
 /// A route: `(layer, row, column)` cells from a source cell to a target cell.
@@ -260,7 +263,7 @@ pub fn route(g: &Grid, p: &AParams, rq: &Req) -> Result<Found, Failed> {
                     continue;
                 }
             }
-            let ng = gc + c + extra;
+            let ng = gc + c + extra + if l == 1 { p.bcu_extra } else { 0 };
             let nidx = l * plane + ni;
             if g_cost[nidx] == 0 || ng + 1 < g_cost[nidx] {
                 g_cost[nidx] = ng + 1;
@@ -297,6 +300,7 @@ mod tests {
     fn params() -> AParams {
         AParams {
             via_cost: 120,
+            bcu_extra: 0,
             rip_cost: 180,
             expand_cap: 1_000_000,
             via_disc: 3,

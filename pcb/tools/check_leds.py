@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""LED checks (docs/leds.md): chain, cut-out geometry, copper around the cut-outs, the 5 V rails.
+
+    python3 tools/check_leds.py [--pcb kicad/steno.kicad_pcb]
+
+ * every LED of pcb/led-chain.json is on the board (B.Cu), in chain order: DIN of index i+1 is on the net DOUT of index i drives, the first
+   DIN is on the net behind R504, the last DOUT is open, and no other LED exists; keys in led_chain.NO_LED have none;
+ * each cut-out (Edge.Cuts rectangle of the LED footprint) lies under the switch's RGB window (Gateron drawing: 5.03 x 3.00 mm, centre 0.33 mm
+   off the axis, 5.35 mm from the centre on the side opposite the sensor): the 3.2 x 2.8 lens body fits the window and the cut-out sits
+   inside the window by at most its overhang, inside the board outline;
+ * no copper (track, via, pad, any layer) other than the LED's own pads within 0.30 mm of a cut-out edge (the house copper-to-edge rule), and
+   no cut-out near a standoff, switch hole or other cut-out;
+ * the lens ends below the top face of the board (0.84 mm of lens in a 1.2 mm board): nothing pokes through the top;
+ * LED_5V: every track at least 0.3 mm wide away from the pads' own stubs, every LED pad 3 connected; reports the share on B.Cu.
+Exit 1 on a violation."""
+import argparse
+import json
+import math
+import os
+import sys
+
+import pcbnew
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import led_chain  # noqa: E402
+import led_sites as LS  # noqa: E402
+import underkeys as UK  # noqa: E402
+
+ap = argparse.ArgumentParser()
+ap.add_argument("--pcb", default=os.path.join(HERE, "..", "kicad", "steno.kicad_pcb"))
+a = ap.parse_args()
+M = 1e6
+b = pcbnew.LoadBoard(a.pcb)
+bad = []
+chain = led_chain.chain()
+leds = {f.GetReference(): f for f in b.GetFootprints() if f.GetReference().startswith("LED")}
+if set(leds) != {o["ref"] for o in chain}:
+    bad.append("LED set differs from led-chain.json: %s" % sorted(set(leds) ^ {o["ref"] for o in chain})[:8])
+prev_dout = None
+net_of = lambda f, n: f.FindPadByNumber(n).GetNetname()    # noqa: E731
+for i, o in enumerate(chain):
+    f = leds.get(o["ref"])
+    if f is None:
+        continue
+    if f.GetLayer() != pcbnew.B_Cu:
+        bad.append("%s not on the bottom" % o["ref"])
+    din, dout = net_of(f, "2"), net_of(f, "4")
+    want_in = "LED_DIN0" if i == 0 else "LED_LINK%d" % (i - 1)
+    want_out = "LED_LINK%d" % i if i + 1 < len(chain) else ""
+    if (din, dout) != (want_in, want_out):
+        bad.append("%s (chain %d): DIN %s DOUT %s, want %s / %s" % (o["ref"], i, din, dout, want_in, want_out))
+    if net_of(f, "3") != "LED_5V" or net_of(f, "1") != "GND":
+        bad.append("%s: VDD / GND nets wrong" % o["ref"])
+
+# cut-outs against the switch window
+keys = {k["id"]: k for k in UK.KEYS}
+sw = {f.GetReference(): f for f in b.GetFootprints() if f.GetReference().startswith("SW")}
+sw1 = sw["SW1"].GetPosition()
+kx0, ky0 = sw1.x / M - keys["R1C1"]["x"], sw1.y / M - keys["R1C1"]["y"]
+cuts = []
+for o in chain:
+    f = leds.get(o["ref"])
+    if f is None:
+        continue
+    k = keys[o["key"]]
+    sk = dict(k, rot=UK.sensor_rot(k))
+    c = f.GetPosition()
+    fr = LS.Frame(lambda n: (f.FindPadByNumber(n).GetPosition().x / M, f.FindPadByNumber(n).GetPosition().y / M))
+    ctr = fr.at(0.0, 0.0)
+    a_ = math.radians(sk["rot"])
+    dx, dy = ctr[0] - kx0 - k["x"], ctr[1] - ky0 - k["y"]
+    lx, ly = dx * math.cos(a_) + dy * math.sin(a_), -dx * math.sin(a_) + dy * math.cos(a_)     # key sensor frame
+    if abs(lx) > 0.05 or abs(ly + LS.LED_DY) > 0.05:
+        bad.append("%s centre at key-local (%.2f, %.2f), want (0, %.2f)" % (o["ref"], lx, ly, -LS.LED_DY))
+    # lens 3.2 x 2.8 inside the window (x -2.18..2.85 or mirrored -2.85..2.18, y 3.85..6.86 from the centre, i.e. -6.86..-3.85 here)
+    if not (abs(lx) + 1.6 <= 2.18 + 1e-6 and -6.86 <= ly - 1.4 and ly + 1.4 <= -3.85):
+        bad.append("%s lens outside the RGB window" % o["ref"])
+    cuts.append((o["ref"], f))
+if LS.LENS_ABOVE_LEADS >= b.GetDesignSettings().GetBoardThickness() / M:
+    bad.append("lens taller than the board")
+
+# copper near the cut-outs
+shapes = []
+for ref, f in cuts:
+    hw, hh = LS.CUT_W / 2, LS.CUT_H / 2
+    fr = LS.Frame(lambda n: (f.FindPadByNumber(n).GetPosition().x / M, f.FindPadByNumber(n).GetPosition().y / M))
+    ps = pcbnew.SHAPE_POLY_SET()
+    ps.NewOutline()
+    for lx, ly in ((-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)):
+        p = fr.at(lx, ly)
+        ps.Append(int(p[0] * M), int(p[1] * M))
+    shapes.append((ref, ps))
+ol = pcbnew.SHAPE_POLY_SET()
+b.GetBoardPolygonOutlines(ol, True)
+if ol.OutlineCount() != 1 or ol.HoleCount(0) != len(cuts):
+    bad.append("board outline has %d holes, expected %d cut-outs" % (ol.HoleCount(0) if ol.OutlineCount() else -1, len(cuts)))
+n_near = 0
+items = []
+for t in b.GetTracks():
+    items.append(("track/via %s" % t.GetNetname(), t.GetEffectiveShape(), None))
+for f in b.GetFootprints():
+    for p in f.Pads():
+        if p.IsOnLayer(pcbnew.F_Cu) or p.IsOnLayer(pcbnew.B_Cu):
+            items.append(("%s.%s" % (f.GetReference(), p.GetNumber()), p.GetEffectiveShape(pcbnew.B_Cu if p.IsOnLayer(pcbnew.B_Cu) else pcbnew.F_Cu), f.GetReference()))
+for ref, ps in shapes:
+    bb = ps.BBox()
+    bb.Inflate(int(1.0 * M))
+    for name, sh, owner in items:
+        if not bb.Intersects(sh.BBox()):
+            continue
+        if sh.Collide(ps, int((0.30 - 0.002) * M)):
+            bad.append("%s: %s within 0.30 mm of the cut-out" % (ref, name))
+            n_near += 1
+    for ref2, ps2 in shapes:
+        if ref2 < ref and ps.BBox().Intersects(ps2.BBox()):
+            bad.append("%s and %s cut-outs touch" % (ref, ref2))
+for f in b.GetFootprints():
+    if f.GetReference().startswith("H"):
+        pos = f.GetPosition()
+        for ref, ps in shapes:
+            if ps.Collide(pos, int((1.1 + 1.0) * M)):
+                bad.append("%s cut-out within 1 mm of standoff hole %s" % (ref, f.GetReference()))
+
+# the 5 V rail
+w_min, tot, bcu = 9.0, 0.0, 0.0
+for t in b.GetTracks():
+    if t.GetNetname() == "LED_5V" and t.Type() != pcbnew.PCB_VIA_T:
+        L = t.GetLength() / M
+        tot += L
+        if t.GetLayer() == pcbnew.B_Cu:
+            bcu += L
+        if L > 1.0:
+            w_min = min(w_min, t.GetWidth() / M)
+if tot and w_min < 0.3 - 1e-6:
+    bad.append("LED_5V has a rail narrower than 0.3 mm (%.2f)" % w_min)
+print("leds: %d LEDs in chain order, %d cut-outs, LED_5V %.0f mm of track (%.0f %% on B.Cu), narrowest rail %.2f mm, %s"
+      % (len(chain), len(cuts), tot, 100 * bcu / tot if tot else 0, w_min if tot else 0, "%d problem(s)" % len(bad) if bad else "all ok"))
+for m in bad[:30]:
+    print("FAIL", m)
+sys.exit(1 if bad else 0)

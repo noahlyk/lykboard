@@ -98,6 +98,16 @@ def main(src, dst):
                     # (the router adds hole_margin 0.35 on top of the radius: 2.5 / 2 + 0.35 = 1.6 mm)
                     pad["drill"] = [2.5, 2.5]
             out["pads"].append(pad)
+    # board cut-outs (Edge.Cuts shapes inside the outline: the LED windows): the router reads only the first outline, so each
+    # hole becomes a net-less obstacle on both layers (its bounding box; the router's pad halo is the copper-to-edge clearance)
+    for i in range(outlines.HoleCount(0)):
+        h = outlines.Hole(0, i)
+        pts = [pt(h.CPoint(j)) for j in range(h.PointCount())]
+        xs, ys = [q[0] for q in pts], [q[1] for q in pts]
+        out["pads"].append({"net": 0, "ref": "CUTOUT.%d" % (i + 1), "layers": ["F.Cu", "B.Cu"],
+                            "bbox": [min(xs), min(ys), max(xs), max(ys)],
+                            "pos": [(min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2],
+                            "polys": {"F.Cu": pts, "B.Cu": pts}})
     for t in board.GetTracks():
         if t.Type() == pcbnew.PCB_VIA_T:
             out["vias"].append({

@@ -189,6 +189,8 @@ out = {
 _old = os.path.join(HERE, "placement.json")
 if os.path.exists(_old) and "brain" in json.load(open(_old)):       # rev B brain patch: hand-set, kept as it is
     out["brain"] = json.load(open(_old))["brain"]
+if os.path.exists(_old) and "leds" in json.load(open(_old)):         # LED supply / shifter parts: hand-set free spots, kept as they are
+    out["leds"] = json.load(open(_old))["leds"]
 json.dump(out, open(os.path.join(HERE, "placement.json"), "w"), indent=1)
 print("mux sites (index order):", [(s["x"], s["y"]) for s in out["mux"]])
 print("keys per mux:", [sum(1 for v in out["key_mux"].values() if v == m) for m in range(N_MUX)])

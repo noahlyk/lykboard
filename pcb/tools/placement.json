@@ -351,5 +351,65 @@
    }
   ],
   "decap_why": "0402 decoupling at the brain's supply pins (Espressif ESP32-S3 HW design guidelines: 0.1 uF close to each digital supply pin, 0.1 + 1 uF close to VDD_SPI, 10 uF on VDD3P3 2/3, GND via close to each cap's GND pad; load caps on the two sides of the crystal at the end of the clock trace). 'at' = cap centre minus the centre of pad 'pin' (mm, key-area axes); 'axis' = the line of its pads; pad 1 (= 'net') faces the pin. 'to' = what tools/brain_decap.py wires pad 1 to (pins straight out then 45 degrees, or the previous cap's pad 1). 'max' = limit of tools/check_decap.py (pad centre to pad centre)."
+ },
+ "leds": {
+  "strip": {
+   "U500": [
+    119.0,
+    19.5,
+    0
+   ],
+   "C500": [
+    123.5,
+    19.5,
+    0
+   ],
+   "R500": [
+    111.31,
+    20.5,
+    0
+   ],
+   "R501": [
+    116.84,
+    27.2,
+    0
+   ],
+   "C501": [
+    128.17,
+    18.25,
+    0
+   ],
+   "TP19": [
+    118.01,
+    23.37,
+    0
+   ],
+   "U501": [
+    113.0,
+    126.5,
+    0
+   ],
+   "C502": [
+    113.56,
+    123.3,
+    0
+   ],
+   "R503": [
+    108.82,
+    127.25,
+    0
+   ],
+   "R504": [
+    117.5,
+    126.5,
+    0
+   ],
+   "TP20": [
+    116.97,
+    123.89,
+    0
+   ]
+  },
+  "why": "LED supply (U500 load switch, C500, R500, R501, C501, TP19) and data shifter (U501, C502, R503, R504, TP20) parts: free B.Cu spots measured on the routed board 2026-12-09 (no copper within 0.3 mm on either layer, no LED site, inside the outline by 1 mm), nearest to the back band (VBUS) and to PB5 (pin 91); hand-set, kept by place_electronics.py"
  }
 }

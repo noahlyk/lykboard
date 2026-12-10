@@ -29,6 +29,8 @@ sys.path.insert(0, HERE)
 import schematic  # noqa: E402
 import underkeys as UK  # noqa: E402            (switch orientation: UK.sensor_rot(key))
 from footprints import WSON_FP, WSON_FP_NAME, drop_pin1_triangle, wson_hand_solder  # noqa: E402
+import led_chain as LC  # noqa: E402             (LED chain order and the keys without an LED)
+import led_sites as LS  # noqa: E402             (LED site geometry)
 
 # ================================================================ LAYOUT (pitch, keycap, key area)
 # Everything in the key area and every strip position tied to a key column derives from layout.json (pitch and
@@ -239,6 +241,10 @@ MCU_PINS = {
     "60": ("PD13", "HOST_IRQ"),     # F723 -> brain
     "61": ("PD14", "BRAIN_EN"),     # brain CHIP_PU (R400 100 k pull-down holds the brain in reset)
     "62": ("PD15", "BRAIN_BOOT"),   # brain GPIO0 strap (10 k pull-up; low at EN release = ROM download mode)
+    # LED supply control (docs/leds.md): PB5 = SPI1_MOSI (AF5; SPI1 TX DMA = DMA2 stream 3 or 5, the ADCs use 0 / 2 / 4) drives the LED chain through
+    # a 74AHCT1G125 level shifter; PB8 (pin 95, the old LED gate; firmware agent's choice) enables the LED supply (100 k pull-down: off at reset and in suspend); PB7 reads the load switch's FAULT
+    # (open drain, active low: enable the internal pull-up).  Pins 89-95 are the south edge, facing the free strip under the thumb keys.
+    "91": ("PB5", "LED_DATA3V3"), "95": ("PB8", "LED_EN"), "93": ("PB7", "LED_FAULT"),
     "86": ("PD5", "BRAIN_RXD"),     # USART2 TX -> brain U0RXD
     "87": ("PD6", "BRAIN_TXD"),     # USART2 RX <- brain U0TXD
 }
@@ -518,6 +524,10 @@ LCSC = {
     ("100n", "C_0402_1005Metric"): "C1525", ("1u", "C_0402_1005Metric"): "C52923",
     ("10u", "C_0402_1005Metric"): "C15525", ("22p", "C_0402_1005Metric"): "C1555",
     ("brain link pads (not fitted)", "PadRow_1x10_P1.20mm"): "(pads only; not fitted)",
+    # per-key RGB LEDs (docs/leds.md; JLC parts API / LCSC 2026-12-09)
+    (LS.LED_NAME, LS.LED_FP_NAME): LS.LED_LCSC, ("TPS2553DBVR", "SOT-23-6"): "C55266",
+    ("SN74AHCT1G125DBVR", "SOT-23-5"): "C7484", ("75k", "R_0603_1608Metric"): "C23242",
+    ("330R", "R_0603_1608Metric"): "C23138", ("47u", "C_1206_3216Metric"): "C96123",
 }
 # Extra BOM text per (value, footprint)
 BOM_NOTES = {
@@ -548,6 +558,16 @@ BOM_NOTES = {
     ("40 MHz", XTAL_FP_NAME): "XL2EL89CPI-111YLC-40M, 40 MHz +-10 ppm, CL 15 pF, ESR 40 ohm, 3225 (LCSC C5444549; same specs as the "
         "YXC X322540MPB4SI, C9010, of which LCSC had 55 left on 2026-12-07); the ESP32-S3 firmware supports only 40 MHz, +-10 ppm "
         "(HW guide). Pads 1/3 = crystal",
+    (LS.LED_NAME, LS.LED_FP_NAME): "OPSCO SK6812MINI-E-012, 3.2 x 2.8 x 1.78 mm, 12 mA per colour, VIH 0.65 VDD (needs the 5 V shifter), 800 kbit/s, "
+        "pack 5. Soldered UPSIDE DOWN to the underside: lens up through a 3.6 x 3.2 mm routed cut-out in the board, lead faces on the pads "
+        "(docs/leds.md). LCSC 274k pcs, $0.0805 (2026-12-09)",
+    ("TPS2553DBVR", "SOT-23-6"): "TI TPS2553 high-side load switch for the LED supply: 85 mohm, adjustable current limit "
+        "(R500 75 k = 314 / 352 / 397 mA min / nom / max), soft start, active-high EN, open-drain FAULT. SLVS841E",
+    ("SN74AHCT1G125DBVR", "SOT-23-5"): "TI 3.3 V to 5 V level shifter for the LED data (VIH 2 V, VCC from the switched LED rail; /OE to GND)",
+    ("75k", "R_0603_1608Metric"): "R500: TPS2553 current-limit resistor, 1 %",
+    ("330R", "R_0603_1608Metric"): "R504: series resistor into the LED chain (after the shifter)",
+    ("47u", "C_1206_3216Metric"): "Samsung CL31A476MPHNNNE 47 uF X5R 10 V: LED supply reservoir (about 25-30 uF left at 5 V DC bias, typical, not checked "
+        "against the Samsung curve)",
     ("22p", "C_0402_1005Metric"): "C0G 5 %; 40 MHz load caps (CL 15 pF = 22 / 2 + ~4 pF stray, estimate): tune on board 1",
     ("10u", "C_0402_1005Metric"): "X5R 6.3 V, 20 %: at the ESP32-S3's VDD3P3 (HW guide: 10 uF there); an 0402 X5R keeps roughly "
         "half its capacitance at 3.3 V (DC bias, typical, not checked against the Samsung curve); C421 10 uF 0805 sits at U402",
@@ -1747,6 +1767,222 @@ for _p, _n in (("1", "+3V3"), ("2", "BOOT0"), ("3", "USB_DM_J"), ("4", "USB_DP_J
     conn(_sw, _p, _n)
 add(C0603, "C331", "100n", 176.4 - KX0, 55.9 - KY0, 180, "B", [("1", "+3V3"), ("2", "GND")])
 
+# ================================================================ PER-KEY RGB LEDS (experimental branch leds-pcb; docs/leds.md)
+# One SK6812MINI-E per key that has room (pcb/led-chain.json, tools/led_chain.py), soldered upside down to the UNDERSIDE with its lens
+# looking up through a routed cut-out under the switch's RGB window (tools/led_sites.py has the geometry and the evidence).  Daisy chain
+# in the order of led_chain.py, 5 V from VBUS through a TPS2553 load switch (current limit, soft start, off at reset), 3.3 V -> 5 V
+# data shifter on PB5 (SPI1_MOSI).  Placed last: nothing placed before moves (tools/add_parts.py applies this as a delta to the routed board).
+LED_STRIP = PLACEMENT["leds"]["strip"]          # ref -> [x, y, rotation]: free spots measured on the routed board (placement.json "leds")
+_KEYBY = {k["id"]: k for k in KEYS}
+_NOF = {k["id"]: i + 1 for i, k in enumerate(KEYS)}
+
+
+def led_footprint(ref):
+    """SK6812MINI-E mounted through the board: four pads and the routed cut-out (Edge.Cuts) in one footprint"""
+    fp = pcbnew.FOOTPRINT(board)
+    fp.SetFPID(pcbnew.LIB_ID("steno_fp", LS.LED_FP_NAME))
+    fp.SetReference(ref)
+    fp.SetValue(LS.LED_NAME)
+    fp.Reference().SetVisible(False)
+    fp.Value().SetVisible(False)
+    for num, (px, py, _) in LS.PADS.items():
+        pad = pcbnew.PAD(fp)
+        pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+        pad.SetShape(pcbnew.PAD_SHAPE_RECT)
+        pad.SetSize(VECTOR2I(mm(LS.PAD_W), mm(LS.PAD_H)))
+        pad.SetLayerSet(pcbnew.PAD.SMDMask())
+        pad.SetPosition(VECTOR2I(mm(px), mm(py)))
+        pad.SetNumber(num)
+        fp.Add(pad)
+    hw, hh, r = LS.CUT_W / 2, LS.CUT_H / 2, LS.CUT_R
+    c45 = r * math.cos(math.pi / 4)
+
+    def seg(a, b):
+        s = pcbnew.PCB_SHAPE(fp)
+        s.SetShape(pcbnew.SHAPE_T_SEGMENT)
+        s.SetStart(VECTOR2I(mm(a[0]), mm(a[1])))
+        s.SetEnd(VECTOR2I(mm(b[0]), mm(b[1])))
+        s.SetLayer(pcbnew.Edge_Cuts)
+        s.SetWidth(mm(0.1))
+        fp.Add(s)
+
+    def arc(a, m, b):
+        s = pcbnew.PCB_SHAPE(fp)
+        s.SetShape(pcbnew.SHAPE_T_ARC)
+        s.SetArcGeometry(*(VECTOR2I(mm(x), mm(y)) for x, y in (a, m, b)))
+        s.SetLayer(pcbnew.Edge_Cuts)
+        s.SetWidth(mm(0.1))
+        fp.Add(s)
+    seg((-hw + r, -hh), (hw - r, -hh)); seg((hw, -hh + r), (hw, hh - r))
+    seg((hw - r, hh), (-hw + r, hh)); seg((-hw, hh - r), (-hw, -hh + r))
+    arc((hw - r, -hh), (hw - r + c45, -hh + r - c45), (hw, -hh + r))
+    arc((hw, hh - r), (hw - r + c45, hh - r + c45), (hw - r, hh))
+    arc((-hw + r, hh), (-hw + r - c45, hh - r + c45), (-hw, hh - r))
+    arc((-hw, -hh + r), (-hw + r - c45, -hh + r - c45), (-hw + r, -hh))
+    cy = pcbnew.PCB_SHAPE(fp)
+    cy.SetShape(pcbnew.SHAPE_T_RECT)
+    cy.SetStart(VECTOR2I(mm(-LS.COURT_W / 2), mm(-LS.COURT_H / 2))); cy.SetEnd(VECTOR2I(mm(LS.COURT_W / 2), mm(LS.COURT_H / 2)))
+    cy.SetLayer(pcbnew.F_CrtYd); cy.SetWidth(mm(0.05))
+    fp.Add(cy)
+    body = pcbnew.PCB_SHAPE(fp)                  # drawing only: the 3.2 x 2.8 body above the leads
+    body.SetShape(pcbnew.SHAPE_T_RECT)
+    body.SetStart(VECTOR2I(mm(-1.6), mm(-1.4))); body.SetEnd(VECTOR2I(mm(1.6), mm(1.4)))
+    body.SetLayer(pcbnew.F_Fab); body.SetWidth(mm(0.1))
+    fp.Add(body)
+    dot = pcbnew.PCB_SHAPE(fp)                   # pin-1 (GND) dot, outside the pad by the silk gap
+    dot.SetShape(pcbnew.SHAPE_T_CIRCLE)
+    dot.SetCenter(VECTOR2I(mm(-LS.PAD_X), mm(LS.PAD_Y + LS.PAD_H / 2 + 0.2 + 0.3)))
+    dot.SetEnd(VECTOR2I(mm(-LS.PAD_X + 0.3), mm(LS.PAD_Y + LS.PAD_H / 2 + 0.2 + 0.3)))
+    dot.SetLayer(pcbnew.F_SilkS); dot.SetWidth(mm(0.15)); dot.SetFilled(True)
+    fp.Add(dot)
+    return fp
+
+
+LED_SYMBOL = {"1": ("GND", "power_in"), "2": ("DIN", "input"), "3": ("VDD", "power_in"), "4": ("DOUT", "output")}
+
+
+def _site_poly(skey, cy, hw, hh):
+    """rectangle (key-area mm) in the key's sensor frame: centre (0, cy), half sizes hw, hh"""
+    pts = [local(skey, sx * hw, cy + sy * hh) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    ps = pcbnew.SHAPE_POLY_SET()
+    ps.NewOutline()
+    for x, y in pts:
+        v = P(x, y)
+        ps.Append(v.x, v.y)
+    return ps
+
+
+def _hits(region, own=()):
+    """refs of the placed parts (bottom courtyards, any pad box, drilled holes) that touch the polygon `region`"""
+    out = set()
+    for f in board.GetFootprints():
+        ref = f.GetReference()
+        if ref in own:
+            continue
+        shapes = []
+        if f.GetLayer() == pcbnew.B_Cu:
+            c = f.GetCourtyard(pcbnew.B_CrtYd)
+            if c.OutlineCount():
+                shapes.append(c)
+        for p in f.Pads():
+            if f.GetLayer() == pcbnew.B_Cu or p.HasHole():
+                bb = p.GetBoundingBox()
+                ps = pcbnew.SHAPE_POLY_SET()
+                ps.NewOutline()
+                for x, y in ((bb.GetLeft(), bb.GetTop()), (bb.GetRight(), bb.GetTop()), (bb.GetRight(), bb.GetBottom()), (bb.GetLeft(), bb.GetBottom())):
+                    ps.Append(x, y)
+                shapes.append(ps)
+        for sh in shapes:
+            tmp = pcbnew.SHAPE_POLY_SET(region)
+            tmp.BooleanIntersection(sh)
+            if tmp.OutlineCount():
+                out.add(ref)
+                break
+    return out
+
+
+# 1. the keys whose RGB window has something fixed in it get no LED: led_chain.NO_LED must be exactly that list
+_dark = {}
+for _k in KEYS:
+    _sk = dict(_k, rot=UK.sensor_rot(_k))
+    _site = _site_poly(_sk, -LS.LED_DY, 3.7, 1.9)
+    _h = _hits(_site)
+    _out = pcbnew.SHAPE_POLY_SET(_site)
+    _out.BooleanSubtract(OUTLINE)
+    if _out.OutlineCount():
+        _h.add("outline")
+    if _h:
+        _dark[_k["id"]] = sorted(_h)
+assert set(_dark) == set(LC.NO_LED), ("keys with a part in the LED window changed: update led_chain.NO_LED", sorted(set(_dark) ^ set(LC.NO_LED)), _dark)
+
+# 2. the supply and data parts (free spots measured on the routed board: placement.json "leds")
+_FPP = {"SOT-23-6": ("Package_TO_SOT_SMD", "SOT-23-6"), "SOT-23-5": ("Package_TO_SOT_SMD", "SOT-23-5"),
+        "C0603": C0603, "R0603": R0603, "C1206": ("Capacitor_SMD", "C_1206_3216Metric")}
+for _ref, _val, _fpk, _pins, _sym in (
+        ("U500", "TPS2553DBVR", "SOT-23-6", [("1", "VBUS"), ("2", "GND"), ("3", "LED_EN"), ("4", "LED_FAULT"), ("5", "LED_ILIM"), ("6", "LED_5V")],
+         {"1": ("IN", "power_in"), "2": ("GND", "power_in"), "3": ("EN", "input"), "4": ("FAULT", "open_collector"),
+          "5": ("ILIM", "passive"), "6": ("OUT", "power_out")}),
+        ("C500", "100n", "C0603", [("1", "VBUS"), ("2", "GND")], None),
+        ("R500", "75k", "R0603", [("1", "LED_ILIM"), ("2", "GND")], None),
+        ("R501", "100k", "R0603", [("1", "LED_EN"), ("2", "GND")], None),
+        ("C501", "47u", "C1206", [("1", "LED_5V"), ("2", "GND")], None),
+        ("U501", "SN74AHCT1G125DBVR", "SOT-23-5", [("1", "GND"), ("2", "LED_DATA3V3"), ("3", "GND"), ("4", "LED_DATA5V"), ("5", "LED_5V")],
+         {"1": ("~{OE}", "input"), "2": ("A", "input"), "3": ("GND", "power_in"), "4": ("Y", "output"), "5": ("VCC", "power_in")}),
+        ("C502", "100n", "C0603", [("1", "LED_5V"), ("2", "GND")], None),
+        ("R503", "100k", "R0603", [("1", "LED_DATA3V3"), ("2", "GND")], None),
+        ("R504", "330R", "R0603", [("1", "LED_DATA5V"), ("2", "LED_DIN0")], None)):
+    _x, _y, _r = LED_STRIP[_ref]
+    add(_FPP[_fpk], _ref, _val, _x, _y, _r, "B", _pins, _sym)
+for _ref, _net in (("TP19", "LED_5V"), ("TP20", "LED_DATA5V")):
+    _x, _y, _r = LED_STRIP[_ref]
+    add(("TestPoint", "TestPoint_Pad_D1.0mm"), _ref, _net, _x, _y, _r, "B", [("1", _net)])
+
+# 3. the LEDs, in chain order, each with its 100 nF
+LED_CHAIN = LC.chain(layout)
+assert [o["ref"] for o in LED_CHAIN] == ["LED%d" % _NOF[o["key"]] for o in LED_CHAIN]
+_centre = {}
+for _o in LED_CHAIN:
+    _k = _KEYBY[_o["key"]]
+    _centre[_o["key"]] = local(dict(_k, rot=UK.sensor_rot(_k)), 0.0, -LS.LED_DY)
+LED_SITES = []                                   # (chain item, LED footprint, cap footprint)
+for _i, _o in enumerate(LED_CHAIN):
+    _k = _KEYBY[_o["key"]]
+    _sk = dict(_k, rot=UK.sensor_rot(_k))
+    _cx, _cy = _centre[_o["key"]]
+    _prev = _centre[LED_CHAIN[_i - 1]["key"]] if _i else pad_xy(board.FindFootprintByReference("U501"), "4")
+    _next = _centre[LED_CHAIN[_i + 1]["key"]] if _i + 1 < len(LED_CHAIN) else None
+    _best = None
+    for _rot in (_sk["rot"], _sk["rot"] + 180):
+        _fp = led_footprint(_o["ref"])
+        place(_fp, _cx, _cy, _rot, "B", _o["ref"], LS.LED_NAME, True)
+        _score = math.dist(pad_xy(_fp, "2"), _prev) + (math.dist(pad_xy(_fp, "4"), _next) if _next else 0.0)
+        if _best is None or _score < _best[0] - 1e-9:
+            if _best is not None:
+                board.Remove(_best[1])
+            _best = (_score, _fp, _rot)
+        else:
+            board.Remove(_fp)
+    _led = _best[1]
+    register(_led, LED_SYMBOL)
+    conn(_led, "1", "GND")
+    conn(_led, "2", "LED_DIN0" if _i == 0 else "LED_LINK%d" % (_i - 1))
+    conn(_led, "3", "LED_5V")
+    if _next is not None:
+        conn(_led, "4", "LED_LINK%d" % _i)
+    _fr = LS.Frame(lambda n: pad_xy(_led, n))
+    # the 100 nF: beside the VDD pad on its own row (outward in x) or, when that is taken, beyond it in y
+    _cap = None
+    for _cand in ("x", "y"):
+        if _cand == "x":
+            _lx, _ly, _axis = LS.CAP_CX, -LS.PAD_Y, _fr.ex
+            _reg = [(3.4, -LS.PAD_Y - 0.9), (7.1, -LS.PAD_Y - 0.9), (7.1, -LS.PAD_Y + 0.9), (3.4, -LS.PAD_Y + 0.9)]
+        else:
+            _lx, _ly, _axis = LS.PAD_X, -LS.PAD_Y - 2.685, (-_fr.ey[0], -_fr.ey[1])
+            _reg = [(LS.PAD_X - 0.9, -LS.PAD_Y - 1.2), (LS.PAD_X + 0.9, -LS.PAD_Y - 1.2), (LS.PAD_X + 0.9, -LS.PAD_Y - 4.8), (LS.PAD_X - 0.9, -LS.PAD_Y - 4.8)]
+        _poly = pcbnew.SHAPE_POLY_SET()
+        _poly.NewOutline()
+        for _a, _b in _reg:
+            _v = P(*_fr.at(_a, _b))
+            _poly.Append(_v.x, _v.y)
+        if _hits(_poly, own=(_o["ref"],)):
+            continue
+        _cc = _fr.at(_lx, _ly)
+        for _r in range(4):
+            _c = load(*C0603)
+            place(_c, _cc[0], _cc[1], _best[2] + 90 * _r, "B", "C%d" % (600 + _NOF[_o["key"]]), "100n", True)
+            _d = (pad_xy(_c, "2")[0] - pad_xy(_c, "1")[0], pad_xy(_c, "2")[1] - pad_xy(_c, "1")[1])
+            if _d[0] * _axis[0] + _d[1] * _axis[1] > 1.5:
+                _cap = _c
+                break
+            board.Remove(_c)
+        assert _cap, ("cap orientation", _o["ref"])
+        break
+    assert _cap is not None, ("no room for the 100 nF of", _o["ref"], "(mark the key in led_chain.NO_LED)")
+    register(_cap)
+    conn(_cap, "1", "LED_5V")
+    conn(_cap, "2", "GND")
+    LED_SITES.append((_o, _led, _cap, _cand))
+
 # ================================================================ SILKSCREEN (review S1)
 # Bottom silk for hand assembly: every reference designator (per-key cells: fixed spots under each part; the strip:
 # a search around each part), labels for the pad pairs, the SWD pins, the test pads, the board name / revision /
@@ -1944,7 +2180,8 @@ def _ref(ref, f):
                 print(ref, Counter(_why[-400:]).most_common(6))
 
 
-_strip = {r: f for r, f in FPS.items() if r not in key_refs and not r.startswith(("SW", "TP", "PP"))}
+_LEDREFS = {o["ref"] for o in LED_CHAIN} | {c.GetReference() for _, _, c, _ in LED_SITES}     # no printed reference: all alike, chain order in led-chain.json
+_strip = {r: f for r, f in FPS.items() if r not in key_refs and r not in _LEDREFS and not r.startswith(("SW", "TP", "PP"))}
 _big = [r for r, f in _strip.items() if len(list(f.Pads())) > 4 or r.startswith(("H", "J", "Y"))]
 for ref in sorted(_big, key=lambda r: (-len(list(_strip[r].Pads())), r)):
     _ref(ref, _strip[ref])
@@ -2083,7 +2320,7 @@ os.makedirs(lib_dir, exist_ok=True)
 sexp_io = pcbnew.PCB_IO_MGR.FindPlugin(pcbnew.PCB_IO_MGR.KICAD_SEXP)
 for fp in (switch_placeholder("REF**", "lib"), standoff("REF**"), pad_pair("REF**"), pad_row("REF**", len(BRAIN_LINK)),
            esp_footprint(), mcu_footprint(), flash_footprint(),
-           xtal_footprint()):
+           xtal_footprint(), led_footprint("REF**")):
     fp.SetValue(str(fp.GetFPID().GetLibItemName()))
     sexp_io.FootprintSave(lib_dir, fp)
 with open(os.path.join(OUT, "fp-lib-table"), "w") as f:
@@ -2120,6 +2357,7 @@ pro = {
         "netclass_patterns": [{"netclass": "USB_HS", "pattern": "USB_D*"},
                               {"netclass": "Analog_3V3A", "pattern": "+3V3A"},
                               {"netclass": "Power", "pattern": "VBUS*"},
+                              {"netclass": "Power", "pattern": "LED_5V"},
                               
                               {"netclass": "Ground", "pattern": "GND"}],
     },

@@ -41,6 +41,8 @@ pub struct Settings {
     pub expand_cap: u64,
     /// Iterations of `connect` (joins) per net.
     pub connect_limit: usize,
+    /// Extra cost per step on B.Cu in cells (0 = none): `--bcu-extra`.
+    pub bcu_extra: f64,
     /// Rip-up: most nets that may be ripped up at once.
     pub max_rip_nets: usize,
     /// How many nearest island pairs are tried.
@@ -78,6 +80,7 @@ impl Default for Settings {
             margins: [20.0, 40.0],
             expand_cap: 5_000_000,
             connect_limit: 12,
+            bcu_extra: 0.0,
             max_rip_nets: 8,
             pair_tries: 3,
             skip_nets: vec!["GND".into(), "+3V3A".into(), String::new()],
@@ -194,6 +197,7 @@ impl Router {
             rip_cost: (s.rip_cost * 10.0).round() as u32,
             expand_cap: s.expand_cap,
             via_disc: (0.2 / s.cell).round() as i64 + 1,
+            bcu_extra: (s.bcu_extra * 10.0).round() as u32,
         };
         Router {
             n_orig: prep.items.len(),
