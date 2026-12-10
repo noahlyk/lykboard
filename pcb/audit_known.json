@@ -2,31 +2,15 @@
   "note": "Open findings of the board audit that are known, measured and not fixed (each is explained in the matching expectedFailure test in tests/test_pcb_*.py). The checkers in tools/ (check_mfg.py, check_power.py, check_si.py) fail only on findings BEYOND this list, so a new fault is caught while the known ones are carried; --strict ignores the list. Shrink this file when a finding is fixed, never grow it to make a check pass without a written reason.",
   "mfg": {
     "acid_traps_max": 8,
-    "via_hole_in_pad": [
-      "J1 SH"
-    ]
+    "via_hole_in_pad": []
   },
   "power": {
-    "mcu_supply_pins_far_from_cap": [
-      "11",
-      "50",
-      "55"
-    ]
+    "mcu_supply_pins_far_from_cap": []
   },
   "si": {
-    "long_parallel_victims": [
-      "MUX0_OUT",
-      "MUX4_OUT",
-      "SENSE_R4C2",
-      "SENSE_T4"
-    ]
+    "long_parallel_victims": []
   },
   "trespass": {
-    "findings": [
-      "C209 SENSE_R2C4",
-      "C21 MUX_S1",
-      "C55 SENSE_R4C3"
-    ],
-    "why": "Since 2026-12-07 a mask-covered track may pass a passive with >= 0.2 mm to its pads. Left: two tracks 0.163 / 0.171 mm from a pad (over the 0.15 mm house clearance) and one via 0.12 mm inside C55's keepout; each needs a local re-route for no real gain."
+    "findings": []
   }
 }

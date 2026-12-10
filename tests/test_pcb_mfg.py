@@ -58,7 +58,7 @@ class RealBoard(unittest.TestCase):
         """every plated hole >= 0.15 mm, every unplated >= 0.5 mm, none >= 6.3 mm, at most 10 tools (8 today: 0.3 via, 0.65, two slots, 1.7, 2.2, 5.2)"""
         prob, n_holes, n_tools = self.m.check_drills(self.b, self.s)
         self.assertEqual(prob, [])
-        self.assertEqual(n_holes, 1166)          # (- 26: needless via hops removed, tools/unhop.py) (+ 29: the USB switch U304 and its FS pair / SEL / +3V3 runs) (- 1: C314's two VDD12 vias gone, one GND via added, 2026-12-07) 1027 + 38 vias of the 19 trespass layer hops (tools/fix_trespass.py) + rev B brain: 89 vias (11 of them the decoupling caps' GND vias) + the 9 exposed-pad vias of U400 + 1 (a GND via shared by C317 / C318 became one per pad, tools/via_off_pads.py)
+        self.assertEqual(n_holes, 1757)          # pinned: any via or drilled pad added or removed shows here (1487 vias + the pad holes; the LED board: +585 vias, 76 switch footprints)
         self.assertLessEqual(n_tools, self.s["max_drill_sizes"])
 
     def test_plated_component_holes_keep_the_annular_ring(self):
@@ -119,17 +119,8 @@ class RealBoard(unittest.TestCase):
         """0 doubled segments (13 were stacked until the dedupe-stacked fix: 0.37 mm GND bars on the 1.64 mm mux-pin bars)"""
         self.assertEqual(self.m.stacked(self.b), [])
 
-    KNOWN_OPEN_VIA_HOLES = {("J1", "SH")}
-
-    def test_the_known_via_holes_in_pads_are_pinned(self):
-        """only the USB-C shield stake (through-hole) keeps a via hole in its copper; SMD pads have none (check_via_pad.py)"""
-        got = {(r, p) for n, x, y, r, p, g in self.m.via_holes_near_pads(self.b, self.s["min_via_hole_to_pad"])}
-        self.assertLessEqual(got, self.KNOWN_OPEN_VIA_HOLES)
-
-    @unittest.expectedFailure
     def test_no_via_hole_breaks_into_a_pad(self):
-        """OPEN FINDING (house rule, hand soldering): J1 shield pad SH, a plated through-hole stake, has GND via holes 0.15 mm
-        inside its copper at (171.49, 46.81) / (171.93, 46.27).  Not an SMD pad, so outside the via-to-pad rule."""
+        """no via hole closer than the house distance to any pad's copper, the USB-C shield stakes included"""
         self.assertEqual(self.m.via_holes_near_pads(self.b, self.s["min_via_hole_to_pad"]), [])
 
     def test_gerber_and_drill_export_is_complete_and_the_hit_count_matches(self):

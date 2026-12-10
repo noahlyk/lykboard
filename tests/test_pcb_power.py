@@ -148,19 +148,10 @@ class RealBoard(unittest.TestCase):
         self.assertEqual([p for p in self.r["problems"] if p.startswith("U") and ":" in p], [])
         self.assertEqual(self.r["info"]["sensors_ok"], 76)
 
-    def test_the_mcu_supply_pins_that_have_a_cap_close_enough_are_pinned(self):
-        """9 supply pins (VDD, VDDA, VCAP) are within 5 mm of a capacitor of their net; the three that are not are the open finding below"""
-        bad, ok = cp().mcu_supply_caps(self.b)
-        self.assertEqual(sorted(p for p, n, c, d in bad), ["11", "50", "55"])
-        self.assertEqual(ok, 9)
-
-    @unittest.expectedFailure
     def test_every_mcu_supply_pin_has_its_capacitor_within_5_mm(self):
-        """OPEN FINDING (improvement): pin 11 (+3V3) is 6.2 mm from C320, pin 50 (+3V3) 5.6 mm from C311, pin 55 (VDD12OTGHS)
-        6.9 mm from C314 (pad centre to pad centre); ~1 nH/mm of trace puts 6 mm at ~8 ohm at 216 MHz.  Fix: move or add a
-        100 nF beside pins 10-11 and 50, and put C314 against pin 55: needs a re-placement of the MCU cluster, not a local edit"""
+        """all 12 supply pins (VDD, VDDA, VCAP, VDD12OTGHS) have a capacitor of their net within 5 mm (pad centre to pad centre)"""
         bad, ok = cp().mcu_supply_caps(self.b)
-        self.assertEqual(bad, [])
+        self.assertEqual((bad, ok), ([], 12))
 
 
 class DecouplingNegativeControls(unittest.TestCase):

@@ -179,16 +179,17 @@ end in this form**: a re-route will be close but will need the same checks and s
 | Odd-angle segments / acute bends off pads | 0 / 0 | 0 / 0 |
 | Redundant loops / same-net crossings | 0 / 0 | 0 / 0 |
 | Non-USB copper under 0.2 mm wide | 208 mm | 34 mm |
-| Power at 0.4 mm or wider (+3V3*, VBUS*) | 601 mm | 644 mm |
-| Segments of 0.01 to 0.2 mm | 171 | 244 (more nets: 572 parts) |
-| Vias | 896 | 1481: 76 LEDs and 76 capacitors each need ground and 5 V vias, and the chain changes layers |
+| Power at 0.4 mm or wider (+3V3*, VBUS*) | 601 mm | 646 mm |
+| Segments of 0.01 to 0.2 mm | 171 | 233 (more nets: 572 parts) |
+| Vias | 896 | 1487: 76 LEDs and 76 capacitors each need ground and 5 V vias, and the chain changes layers |
 | Total track length | 7.9 m | 13.0 m: the LED chain, the 5 V rails (1.8 m) and the data and control nets |
 | Different-net track / via pairs closer than 0.2 mm (house rule 0.15 mm) | 159 of 4069 items | 351 of 6390: **worse**, the board is fuller |
 | Via to another net's SMD pad, minimum | 0.157 mm | 0.30 mm; no via touches any pad |
 
 **Checks** (all pass): DRC and fab spec, ERC, plate DRC, USB pair (0.27 / 0.15 mm, length mismatch 0.02 mm), connectivity (no stubs, no islands),
 schematic parity, manufacturability, power (+3V3 drop to the farthest MCU pin 31 mV of 33 allowed), signal integrity (no analog net runs more than
-5 mm beside a mux select, strobe, USB or crystal line), no trespassing, brain decoupling, via to pad, LEDs, silk, routing hygiene.
+5 mm beside a mux select, strobe, USB or crystal line; the check does not count the LED data lines as aggressors, and beside those four
+analog nets run further than that on one layer: `MUX2_OUT` 32 mm, `SENSE_T3` 12 mm, `SENSE_T4` 7 mm, `MUX6_OUT` 6 mm, effect not measured), no trespassing, brain decoupling, via to pad, LEDs, silk, routing hygiene.
 
 LED_5V: 1.77 m of track, 21 % of it on B.Cu, narrowest rail 0.40 mm.
 

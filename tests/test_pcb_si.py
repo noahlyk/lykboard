@@ -25,18 +25,8 @@ class RealBoard(unittest.TestCase):
         cls.b = board()
         cls.m = si()
 
-    def test_the_known_long_parallel_runs_are_pinned(self):
-        """4 victims run more than 5 mm beside a noisy net today (SENSE_R4C2 23 mm, MUX4_OUT 11.7, MUX0_OUT 11.1, SENSE_T4 6.1);
-        a new one fails this test"""
-        got = sorted(v for v, s, a in self.m.long_parallels(self.b))
-        self.assertEqual(got, ["MUX0_OUT", "MUX4_OUT", "SENSE_R4C2", "SENSE_T4"])
-
-    @unittest.expectedFailure
     def test_no_analog_net_runs_more_than_5_mm_beside_a_noisy_net(self):
-        """OPEN FINDING (improvement): SENSE_R4C2 runs 23.1 mm, MUX4_OUT 11.7 mm and MUX0_OUT 11.1 mm beside the MUX_S2 / MUX_S0
-        select lines and SENSE_T4 6.1 mm beside MUX_S2, edge gap < 0.45 mm on one layer.  Mitigation already there: the select
-        lines are static while a channel is sampled and SENSE_* sits behind a 2.2 k / 22 nF filter, so the real exposure is the
-        settle time after a select change.  Fix: re-route those four lanes one track pitch away, or accept and document"""
+        """no SENSE_* / RAW_* / MUXn_OUT runs more than 5 mm beside a select line, strobe, USB, crystal or SWCLK track"""
         self.assertEqual(self.m.long_parallels(self.b), [])
 
     def test_nothing_but_the_crystals_own_signal_nets_is_next_to_it(self):
@@ -47,15 +37,12 @@ class RealBoard(unittest.TestCase):
         """0 analog track runs with more than 1 mm over a hole in the adjacent GND (F.Cu -> In1) / +3V3A (B.Cu -> In2) plane"""
         self.assertEqual(self.m.reference_gaps(self.b), [])
 
-    def test_the_standalone_script_passes_with_the_known_list_and_fails_without_it(self):
-        """pcb/audit_known.json carries the 4 known victims: the script passes; --strict reports them (exit 1)"""
+    def test_the_standalone_script_passes_even_without_the_known_list(self):
         script = os.path.join(TOOLS, "check_si.py")
-        ok = subprocess.run([sys.executable, "-I", script], capture_output=True, text=True)
-        self.assertEqual(ok.returncode, 0, ok.stdout)
-        self.assertIn("si: 0 victims too long", ok.stdout)
-        strict = subprocess.run([sys.executable, "-I", script, "--strict"], capture_output=True, text=True)
-        self.assertEqual(strict.returncode, 1)
-        self.assertIn("4 victims too long", strict.stdout)
+        for args in ([], ["--strict"]):
+            r = subprocess.run([sys.executable, "-I", script] + args, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout)
+            self.assertIn("si: 0 victims too long", r.stdout)
 
     def test_the_usb_pair_is_length_matched_and_over_an_unbroken_plane(self):
         """check_usb.py: D+/D- mismatch <= 0.15 mm (0.049 mm today, ~0.3 ps), every sample point of the pair over filled GND"""

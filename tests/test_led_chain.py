@@ -20,7 +20,7 @@ class LedChain(unittest.TestCase):
     def test_every_key_once_in_index_order(self):
         self.assertEqual([o["index"] for o in self.c], list(range(len(self.keys) - len(led_chain.NO_LED))))
         self.assertEqual(sorted(o["key"] for o in self.c), sorted(set(self.keys) - set(led_chain.NO_LED)))
-        self.assertEqual(len({o["ref"] for o in self.c}), 73)
+        self.assertEqual(len({o["ref"] for o in self.c}), len(self.c))     # no LED listed twice
 
     def test_file_is_what_the_generator_gives(self):
         self.assertEqual(led_chain.chain(), self.c)
