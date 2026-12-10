@@ -1368,6 +1368,7 @@ def led_footprint(ref):
     fp.SetValue(LS.LED_NAME)
     fp.Reference().SetVisible(False)
     fp.Value().SetVisible(False)
+    fp.SetAttributes(pcbnew.FP_SMD)
     for src in lib.Pads():
         num = src.GetNumber()
         assert abs(pcbnew.ToMM(src.GetPosition().x) - LS.PADS[num][0]) < 0.001 and abs(pcbnew.ToMM(src.GetPosition().y) - LS.PADS[num][1]) < 0.001, num

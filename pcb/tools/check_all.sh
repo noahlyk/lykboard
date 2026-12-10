@@ -2,7 +2,7 @@
 # Run every PCB check on the committed board in pcb/kicad/ and print one summary (DRC, fab spec (house spacing / ring / edge rules), ERC, plate DRC, USB pair,
 # bottom-side holes, standoffs, outline margin to the keycaps, BOM, connectivity, schematic parity, manufacturability
 # (drills, rings, mask web, acid traps, export), power integrity, signal integrity, no trespassing (vias between, or tracks within 0.2 mm of, the pads of foreign passives), brain decoupling
-# (rev B caps within 2 / 3 mm of their pins, GND via at each), LEDs (chain order, cut-outs under the RGB windows, copper clear of the cut-outs, 5 V rail), via to pad (mask dam between every via and every SMD pad)).
+# (rev B caps within 2 / 3 mm of their pins, GND via at each), LEDs (chain order, cut-outs under the RGB windows, copper clear of the cut-outs, 5 V rail), routing hygiene (no loops or same-net crossings, quality limits), via to pad (mask dam between every via and every SMD pad)).
 # Usage: pcb/tools/check_all.sh   (needs kicad-cli, python3 with pcbnew; scratch goes to $TMPDIR, default ~/.cache/tmp; /tmp is RAM-backed on the dev machine)
 set -u
 cd "$(dirname "$0")/.." || exit 2
@@ -36,5 +36,6 @@ step "No trespassing"  python3 -I tools/check_trespass.py
 step "Brain decoupling" python3 -I tools/check_decap.py
 step "Via to pad"       python3 -I tools/check_via_pad.py
 step "LEDs"              python3 -I tools/check_leds.py
+step "Routing hygiene"   python3 -I tools/check_routing.py
 echo; [ $fail = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"
 exit $fail

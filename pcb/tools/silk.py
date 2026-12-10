@@ -47,8 +47,9 @@ LEADER_SLOPE = 1.0       # a leader runs at most this far along the row per mm t
 LEADER_END = 1.55        # mm from J2's pad centres to the end of a leader (outside the header's outline)
 
 
-PIN1 = ["U300", "U301", "U303", "U304", "U400", "U401"] + ["U%d" % n for n in range(201, 211)]    # sensors and U402 (no room: the
-                                                                                          # SOT-223 tab) only fit one way
+PIN1 = ["U300", "U301", "U303", "U304", "U400", "U401", "U402", "U500", "U501", "J2"] + ["U%d" % n for n in range(201, 211)]
+# the 76 LEDs carry their pin-1 dot in the footprint (generate.py led_footprint); sensors (SOT-23) only fit one way
+NORTH_W, NORTH_H, NORTH_DY = 3.0, 0.6, 7.9   # top-silk bar at every key, this far NORTH of the switch centre: the side the LED window goes
 CATHODE = ["D300"]       # pad 1 = cathode: a bar and "K"
 DOT, DOT_TIGHT = 1.0, 0.9   # mm diameter of a pin-1 dot (never under the body: still visible with the part soldered on)
 BAR = (0.5, 1.6)         # mm cathode bar: along the diode, across it
@@ -305,6 +306,83 @@ class Silk:
                 bad.append("%s: no 'K' beside its cathode" % ref)
         return bad
 
+    def north_marks(self):
+        return [d for d in self.b.GetDrawings() if d.GetClass() == "PCB_SHAPE" and d.GetLayer() == self.FS
+                and d.GetShape() == pcbnew.SHAPE_T_SEGMENT and abs(d.GetWidth() / M - NORTH_H) < 0.01]
+
+    def key_frames(self):
+        """(key id, switch centre, unit vector north in the key's own tilted frame)"""
+        for f in self.b.GetFootprints():
+            if str(f.GetFPID().GetLibItemName()) != "SW_PLACEHOLDER_GateronLP_Magnetic":
+                continue
+            c = f.GetPosition()
+            p1, p2 = [p.GetPosition() for p in f.Pads()][:2]            # the two pegs: the key's x axis
+            dx, dy = p2.x - p1.x, p2.y - p1.y
+            n = math.hypot(dx, dy)
+            ux, uy = dx / n, dy / n
+            if ux < 0:
+                ux, uy = -ux, -uy
+            yield f.GetValue().replace("PLACEHOLDER_", ""), (c.x / M, c.y / M), (uy, -ux)
+
+    def place_north_marks(self):
+        for d in self.north_marks():
+            self.b.Remove(d)
+        n_ = 0
+        for key, (cx, cy), (nx, ny) in self.key_frames():
+            x, y = cx + nx * NORTH_DY, cy + ny * NORTH_DY
+            ax, ay = -ny * (NORTH_W - NORTH_H) / 2, nx * (NORTH_W - NORTH_H) / 2
+            s = pcbnew.PCB_SHAPE(self.b)
+            s.SetShape(pcbnew.SHAPE_T_SEGMENT)
+            s.SetStart(V(mm(x - ax), mm(y - ay)))
+            s.SetEnd(V(mm(x + ax), mm(y + ay)))
+            s.SetLayer(self.FS)
+            s.SetWidth(mm(NORTH_H))
+            self.b.Add(s)
+            n_ += 1
+        return n_
+
+    def check_north_marks(self):
+        bad, marks = [], self.north_marks()
+        holes = [p for f in self.b.GetFootprints() for p in f.Pads() if p.HasHole()]
+        for key, (cx, cy), (nx, ny) in self.key_frames():
+            want = (cx + nx * NORTH_DY, cy + ny * NORTH_DY)
+            mine = [d for d in marks if math.hypot((d.GetStart().x + d.GetEnd().x) / 2 / M - want[0], (d.GetStart().y + d.GetEnd().y) / 2 / M - want[1]) < 0.3]
+            if len(mine) != 1:
+                bad.append("key %s: %d north marks on the top silk (want 1)" % (key, len(mine)))
+            elif any(h.GetEffectiveHoleShape().Collide(mine[0].GetEffectiveShape(), mm(0.15)) for h in holes):
+                bad.append("key %s: north mark over a hole" % key)
+        return bad
+
+    def check_led_marks(self):
+        """each LED: SMD footprint with paste and mask on its pads, and one silk dot nearer pad 1 than any other pad"""
+        bad = []
+        grid = Grid()                           # pads and holes only (self.fixed() holds the dots themselves)
+        for f in self.b.GetFootprints():
+            for p in f.Pads():
+                if p.IsOnLayer(pcbnew.B_Cu) or p.HasHole():
+                    grid.add(rect(p.GetBoundingBox(), 0.15))
+        for f in self.b.GetFootprints():
+            ref = f.GetReference()
+            if not ref.startswith("LED"):
+                continue
+            if not f.GetAttributes() & pcbnew.FP_SMD:
+                bad.append(ref + ": footprint not marked SMD")
+            pads = {p.GetNumber(): p for p in f.Pads()}
+            if len(pads) != 4 or not all(p.IsOnLayer(pcbnew.B_Paste) and p.IsOnLayer(pcbnew.B_Mask) for p in pads.values()):
+                bad.append(ref + ": a pad without paste or mask")
+            dots = [g for g in f.GraphicalItems() if g.GetLayer() == self.BS and g.GetClass() == "PCB_SHAPE" and g.GetShape() == pcbnew.SHAPE_T_CIRCLE]
+            if len(dots) != 1:
+                bad.append(ref + ": %d pin-1 dots" % len(dots))
+                continue
+            c = dots[0].GetCenter()
+            near = min(pads, key=lambda k: math.hypot(pads[k].GetPosition().x - c.x, pads[k].GetPosition().y - c.y))
+            if near != "1":
+                bad.append(ref + ": its dot is nearest pad " + near)
+            bb = dots[0].GetBoundingBox()
+            if grid.hit(rect(bb, -0.05)):
+                bad.append(ref + ": pin-1 dot over a pad or hole")
+        return bad
+
     def leaders_and_marks(self):
         return self.leaders() + self.marks()
 
@@ -539,6 +617,7 @@ class Silk:
                 report["hidden"].append("key " + key)
         for d in drop:
             b.Remove(d)
+        report["north"] = self.place_north_marks()
         return report
 
     # ---- the checks ----------------------------------------------------------------------------------------------
@@ -583,6 +662,7 @@ class Silk:
             if any(grid.hit(k) for k in self.along(a, c, d.GetWidth() / M / 2 - 0.02)):
                 bad.append("leader line at (%.2f, %.2f): over a pad, hole or part outline" % a)
         bad += self.check_marks([t for _, t in texts])
+        bad += self.check_north_marks() + self.check_led_marks()
         bad += self.check_pad_names([d for d in b.GetDrawings() if d.GetClass() == "PCB_TEXT" and d.GetLayer() == self.BS])
         return bad, len(texts), len(wanted)
 

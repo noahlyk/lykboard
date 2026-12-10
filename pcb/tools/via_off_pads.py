@@ -142,6 +142,10 @@ class Board:
         self.standoffs = [xy(p.GetPosition()) for f in self.b.GetFootprints() for p in f.Pads()
                           if p.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH and abs(p.GetDrillSize().x / M - 2.2) < 0.01]
         self.edges = [d for d in self.b.GetDrawings() if d.GetLayer() == pcbnew.Edge_Cuts]
+        self.edges += [g for f in self.b.GetFootprints() for g in f.GraphicalItems() if g.GetLayer() == pcbnew.Edge_Cuts]     # LED windows
+        self.egrid = Grid()                     # hundreds of window segments: look only at the near ones
+        for g in self.edges:
+            self.egrid.add_box(g, g.GetBoundingBox())
         y1 = self.b.FindFootprintByReference("Y1")
         self.xtal = None
         if y1 is not None:
@@ -170,7 +174,9 @@ class Board:
 
     def edge_ok(self, shape):
         e = int(self.house["edge_clearance"] * M)
-        return not any(d.GetEffectiveShape().Collide(shape, e) for d in self.edges)
+        bb = shape.BBox()
+        near = self.egrid.near(bb.GetLeft() / M - 0.5, bb.GetTop() / M - 0.5, bb.GetRight() / M + 0.5, bb.GetBottom() / M + 0.5)
+        return not any(d.GetEffectiveShape().Collide(shape, e) for d in near)
 
     def keepouts_ok(self, a, c, half, layer, net, escape):
         for ko in self.kos.near(min(a[0], c[0]), min(a[1], c[1]), max(a[0], c[0]), max(a[1], c[1])):

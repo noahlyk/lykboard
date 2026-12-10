@@ -50,6 +50,8 @@ pub struct Settings {
     /// Nets that are planes (never routed, their copper is fixed).
     pub skip_nets: Vec<String>,
     pub rip_up: bool,
+    /// Optimisation passes over the connected nets instead of joining (0 = off).
+    pub improve: usize,
     /// Negotiated rip-up instead of the passes' join: the most rip steps (0 = off).
     pub negotiate: usize,
     /// Wall-clock budget of one negotiated pass, s (the best state so far is returned).
@@ -90,6 +92,7 @@ impl Default for Settings {
             skip_nets: vec!["GND".into(), "+3V3A".into(), String::new()],
             rip_up: false,
             negotiate: 0,
+            improve: 0,
             negotiate_secs: 400,
             nets: Vec::new(),
             verbose: true,
@@ -930,6 +933,92 @@ impl Router {
         self.hist = None;
     }
 
+    /// What a net's removable copper costs, in grid steps: length (narrow tracks dearer) plus a charge per via.
+    fn cost_of(&self, items: &[usize]) -> f64 {
+        items
+            .iter()
+            .map(|&i| match &self.items[i].kind {
+                Kind::Track { a, b, w, .. } => {
+                    let len = (a[0] - b[0]).hypot(a[1] - b[1]) / self.s.cell;
+                    // a short piece is a kink: charge it a little
+                    len * if *w < self.s.width - 1e-6 { 1.3 } else { 1.0 } + 2.0
+                }
+                Kind::Via { .. } => self.s.via_cost * 2.5,
+            })
+            .sum()
+    }
+
+    /// Optimisation: tear one connected net's removable copper out and route it again, alone, at this run's width and via
+    /// cost; keep the new copper only if it closes the net and costs less.  Longest nets first, `passes` rounds.
+    fn improve(&mut self, codes: &[i32], passes: usize) {
+        let t0 = Instant::now();
+        for pass in 0..passes {
+            let mut order: Vec<(f64, i32)> = codes
+                .iter()
+                .map(|&c| {
+                    let own: Vec<usize> = (0..self.items.len())
+                        .filter(|&i| {
+                            let it = &self.items[i];
+                            it.net == c && it.alive && it.removable && !it.locked
+                        })
+                        .collect();
+                    (self.cost_of(&own), c)
+                })
+                .filter(|&(k, _)| k > 0.0)
+                .collect();
+            order.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+            let (mut better, mut tried) = (0, 0);
+            for (_, code) in order {
+                if t0.elapsed().as_secs() >= self.s.negotiate_secs {
+                    break;
+                }
+                if self.islands(code).len() != 1 {
+                    continue;
+                }
+                let old: Vec<usize> = (0..self.items.len())
+                    .filter(|&i| {
+                        let it = &self.items[i];
+                        it.net == code && it.alive && it.removable && !it.locked
+                    })
+                    .collect();
+                let old_cost = self.cost_of(&old);
+                let mut regions = Vec::new();
+                for &k in &old {
+                    self.items[k].alive = false;
+                    regions.extend(self.g.rm_regions(&self.items[k]));
+                }
+                self.g.rm_refresh(&self.items, &regions);
+                let mark = self.items.len();
+                tried += 1;
+                let joined = self.connect(code);
+                let new: Vec<usize> = (mark..self.items.len())
+                    .filter(|&i| self.items[i].alive)
+                    .collect();
+                if joined && self.cost_of(&new) < old_cost - 1.0 {
+                    better += 1;
+                    continue;
+                }
+                let mut regions = Vec::new();
+                for k in mark..self.items.len() {
+                    if self.items[k].alive {
+                        self.items[k].alive = false;
+                        regions.extend(self.g.rm_regions(&self.items[k]));
+                    }
+                }
+                for &k in &old {
+                    self.items[k].alive = true;
+                    regions.extend(self.g.rm_regions(&self.items[k]));
+                }
+                self.g.rm_refresh(&self.items, &regions);
+            }
+            self.say(format!(
+                "  improve pass {}: {better} of {tried} nets re-routed better, {:.0} s",
+                pass + 1,
+                t0.elapsed().as_secs_f64()
+            ));
+        }
+    }
+
     /// Runs the whole completion and builds the result.
     pub fn run(&mut self) -> ResultJson {
         let t0 = Instant::now();
@@ -956,7 +1045,21 @@ impl Router {
         self.stats.nets_todo = todo.len();
         todo.sort_by_key(|t| t.2); // stable: ties stay in name order
         let (mut connected, mut by_rip, mut failed) = (Vec::new(), Vec::new(), Vec::new());
-        if self.s.negotiate > 0 {
+        if self.s.improve > 0 {
+            let codes: Vec<i32> = self
+                .names
+                .iter()
+                .filter(|(c, n)| {
+                    **c > 0
+                        && !self.skip_codes.contains(c)
+                        && (want.is_empty() || want.contains(n.as_str()))
+                })
+                .map(|(c, _)| *c)
+                .collect();
+            self.improve(&codes, self.s.improve);
+            todo.clear();
+        }
+        if self.s.negotiate > 0 && self.s.improve == 0 {
             let codes: Vec<i32> = todo.iter().map(|t| t.1).collect();
             self.negotiate(&codes, self.s.negotiate);
             for (name, code, _) in &todo {

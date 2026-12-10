@@ -72,7 +72,7 @@ def free(t, w):
                 elif (o.Type() == pcbnew.PCB_VIA_T or o.GetLayer() == layer) and o.GetEffectiveShape().Collide(sh, int(CLR * M)):
                     return False
     for p in (a, c):
-        if not ol.Collide(p, 0) or ol.COutline(0).SquaredDistance(p) < ((0.3 + w / 2) * M) ** 2:
+        if not ol.Collide(p, 0) or ol.COutline(0).SquaredDistance(p, True) < ((0.3 + w / 2) * M) ** 2:
             return False
     return True
 
