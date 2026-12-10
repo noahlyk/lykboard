@@ -2220,6 +2220,15 @@ def free_text(txt, size=SILK_REF):
 for _f in [board.FindFootprintByReference(r_) for r_ in PIN1_REFS]:
     if _f is not None:
         drop_pin1_triangle(_f)
+# J2 is a through-hole header in two pours: thermal reliefs, so it can be soldered.  Pad 5 (GND) takes no zone connection at
+# all (its reliefs leave one spoke and floating slivers); the routing joins it to a GND via by a track (tools/j2_ground.py)
+for _p in board.FindFootprintByReference("J2").Pads():
+    _p.SetLocalZoneConnection(pcbnew.ZONE_CONNECTION_NONE if _p.GetNumber() == "5" else pcbnew.ZONE_CONNECTION_THERMAL)
+# two MCU decoupling caps the placement search put further than 5 mm from their pins (tools/check_power.py); free spots nearer
+for _ref, _x, _y, _rot in (("C313", 170.815, 140.8, 0.0), ("C321", 147.165, 149.05, 180.0)):
+    _f = board.FindFootprintByReference(_ref)
+    _f.SetPosition(pcbnew.VECTOR2I(pcbnew.FromMM(_x), pcbnew.FromMM(_y)))
+    _f.SetOrientationDegrees(_rot)
 silk_missing = []
 FPS = {f.GetReference(): f for f in board.GetFootprints()}
 for _f in board.GetFootprints():

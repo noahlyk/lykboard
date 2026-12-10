@@ -203,7 +203,7 @@ def solid_pads(b):
                     if not (p.IsOnLayer(layer) and z.IsOnLayer(layer)):
                         continue
                     conn = p.GetLocalZoneConnection()
-                    if conn in (-1, 0):                         # inherited from the zone
+                    if conn == pcbnew.ZONE_CONNECTION_INHERITED:
                         conn = z.GetPadConnection()
                     if conn == pcbnew.ZONE_CONNECTION_FULL:
                         out.append((f.GetReference(), p.GetNumber(), n, b.GetLayerName(layer), p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH))
