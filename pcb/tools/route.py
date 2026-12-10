@@ -292,98 +292,6 @@ def rails(code):
     print("LED_5V rails: %d rows, taps missing at %s" % (len(ys), ", ".join(miss) or "none"), flush=True)
 
 
-def mcu_local():
-    """every MCU supply / regulator capacitor straight to its pin (45 degrees then straight, or straight then 45), before
-    anything can wall the pin or the capacitor in"""
-    mcu = FP["U300"]
-    n = ok = 0
-    for ref in ("C310", "C311", "C312", "C313", "C314", "C315", "C316", "C319", "C320", "C321", "C322", "C324", "C325",
-                "C317", "C318", "C326", "R330"):
-        c = FP[ref].FindPadByNumber("1")
-        code = c.GetNetCode()
-        cx, cy = kxy(c.GetPosition())
-        pins = sorted((math.dist(kxy(p.GetPosition()), (cx, cy)), p.GetNumber(), p) for p in mcu.Pads() if p.GetNetCode() == code)
-        if not pins:
-            continue
-        n += 1
-        for d, num, p in pins[:2]:
-            if d > 7.0:
-                break
-            px, py = kxy(p.GetPosition())
-            mx_, my_ = kxy(mcu.GetPosition())
-            half = ToMM(max(p.GetSize().x, p.GetSize().y)) / 2
-            if abs(px - mx_) > abs(py - my_):
-                ex, ey = px + math.copysign(half + 0.2, px - mx_), py
-            else:
-                ex, ey = px, py + math.copysign(half + 0.2, py - my_)
-            dx, dy = cx - ex, cy - ey
-            m = min(abs(dx), abs(dy))
-            diag = (math.copysign(m, dx), math.copysign(m, dy))
-            done = False
-            for w in (0.25, 0.15):
-                for mid in ((ex + diag[0], ey + diag[1]), (cx - diag[0], cy - diag[1])):
-                    pts = [(px, py), (ex, ey), mid, (cx, cy)]
-                    segs = [(u_, v_) for u_, v_ in zip(pts, pts[1:]) if math.dist(u_, v_) > 1e-3]
-                    if not any(blocked(pcbnew.SHAPE_SEGMENT(P(*u_), P(*v_), mm(w)), (BCU,), CLR if w > 0.2 else 0.13, code) for u_, v_ in segs):
-                        track(c.GetNetname(), BCU, pts, w)
-                        done = True
-                        break
-                if done:
-                    break
-            if done:
-                ok += 1
-                break
-        else:
-            print("  %s (%s): not drawn" % (ref, c.GetNetname()))
-    print("MCU capacitor -> pin: %d of %d drawn" % (ok, n), flush=True)
-
-
-if not args.resume:
-    mcu_local()
-    led_local()
-    fanout("+3V3A")
-    fanout("GND")
-
-# ---- 2a. GND islands on In2 under the B.Cu pieces of the USB pair: In2 is the +3V3A plane, and the pair's return current
-# must not flow in the analog supply.  Each island is a GND zone on In2 (priority above the +3V3A plane) tied to the In1
-# ground plane by a via; tools/check_usb.py requires the pair to run over filled GND.
-if not args.no_usb and not args.resume:
-    ISL = pcbnew.SHAPE_POLY_SET()
-    for t in board.GetTracks():
-        if t.Type() == pcbnew.PCB_TRACE_T and t.GetLayer() == BCU and t.GetNetname() in ("USB_DP", "USB_DM"):
-            t.TransformShapeToPolygon(ISL, BCU, mm(1.6), mm(0.01), pcbnew.ERROR_INSIDE)
-    ISL.Simplify()
-    for i in range(ISL.OutlineCount()):                  # one zone per island piece (a multi-outline append keeps only one)
-        piece = pcbnew.SHAPE_POLY_SET()
-        piece.AddOutline(ISL.Outline(i))
-        gz = pcbnew.ZONE(board)
-        gz.SetLayer(pcbnew.In2_Cu); gz.SetNet(net("GND")); gz.SetAssignedPriority(6)
-        gz.SetLocalClearance(mm(0.3)); gz.SetMinThickness(mm(0.2))
-        gz.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL)
-        gz.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_NEVER)
-        gz.Outline().Append(piece)
-        board.Add(gz)
-    # one GND via inside each island piece: nearest free spot to the piece's centre
-    for i in range(ISL.OutlineCount()):
-        o = ISL.Outline(i)
-        xs = [ToMM(o.CPoint(j).x) - KX0 for j in range(o.PointCount())]
-        ys = [ToMM(o.CPoint(j).y) - KY0 for j in range(o.PointCount())]
-        cx0, cy0 = sum(xs) / len(xs), sum(ys) / len(ys)
-        done = False
-        for r in [0.0] + [0.4 * k for k in range(1, 25)]:
-            for ang in range(0, 360, 20) if r else (0,):
-                vx, vy = cx0 + r * math.cos(math.radians(ang)), cy0 + r * math.sin(math.radians(ang))
-                if not ISL.Contains(P(vx, vy)) or not via_gap_ok(vx, vy):
-                    continue
-                if blocked(pcbnew.SHAPE_CIRCLE(P(vx, vy), mm(VIA_D / 2)), (FCU, BCU), CLR + 0.1, net("GND").GetNetCode()):
-                    continue
-                via("GND", vx, vy)
-                done = True
-                break
-            if done:
-                break
-        print("USB GND island %d: %s" % (i + 1, "tied to In1 by a via" if done else "NO via spot"), flush=True)
-
 # ================================================================ 2b. MCU PIN FAN-OUT
 # The 0.5 mm-pitch pins cannot all escape sideways on one layer: every signal pin gets a short stub and a small via,
 # staggered in four rows (pitch 2 mm between vias of one row), which drops the line onto F.Cu (empty there).
@@ -450,8 +358,99 @@ def mcu_fanout():
     print("MCU fan-out: %d pins with a via, %d left to the router" % (n_ok, n_fail), flush=True)
 
 
+
+def mcu_local():
+    """every MCU supply / regulator capacitor straight to its pin (45 degrees then straight, or straight then 45), before
+    anything can wall the pin or the capacitor in"""
+    mcu = FP["U300"]
+    n = ok = 0
+    for ref in ("C310", "C311", "C312", "C313", "C314", "C315", "C316", "C319", "C320", "C321", "C322", "C324", "C325",
+                "C317", "C318", "C326", "R330"):
+        c = FP[ref].FindPadByNumber("1")
+        code = c.GetNetCode()
+        cx, cy = kxy(c.GetPosition())
+        pins = sorted((math.dist(kxy(p.GetPosition()), (cx, cy)), p.GetNumber(), p) for p in mcu.Pads() if p.GetNetCode() == code)
+        if not pins:
+            continue
+        n += 1
+        for d, num, p in pins[:2]:
+            if d > 7.0:
+                break
+            px, py = kxy(p.GetPosition())
+            mx_, my_ = kxy(mcu.GetPosition())
+            half = ToMM(max(p.GetSize().x, p.GetSize().y)) / 2
+            if abs(px - mx_) > abs(py - my_):
+                ex, ey = px + math.copysign(half + 0.2, px - mx_), py
+            else:
+                ex, ey = px, py + math.copysign(half + 0.2, py - my_)
+            dx, dy = cx - ex, cy - ey
+            m = min(abs(dx), abs(dy))
+            diag = (math.copysign(m, dx), math.copysign(m, dy))
+            done = False
+            for w in (0.25, 0.15):
+                for mid in ((ex + diag[0], ey + diag[1]), (cx - diag[0], cy - diag[1])):
+                    pts = [(px, py), (ex, ey), mid, (cx, cy)]
+                    segs = [(u_, v_) for u_, v_ in zip(pts, pts[1:]) if math.dist(u_, v_) > 1e-3]
+                    if not any(blocked(pcbnew.SHAPE_SEGMENT(P(*u_), P(*v_), mm(w)), (BCU,), CLR if w > 0.2 else 0.13, code) for u_, v_ in segs):
+                        track(c.GetNetname(), BCU, pts, w)
+                        done = True
+                        break
+                if done:
+                    break
+            if done:
+                ok += 1
+                break
+        else:
+            print("  %s (%s): not drawn" % (ref, c.GetNetname()))
+    print("MCU capacitor -> pin: %d of %d drawn" % (ok, n), flush=True)
+
+
 if not args.resume:
-    mcu_fanout()
+    mcu_local()
+    mcu_fanout()          # before the plane fan-out: a GND via beside a signal pin walls the pin in
+    led_local()
+    fanout("+3V3A")
+    fanout("GND")
+
+# ---- 2a. GND islands on In2 under the B.Cu pieces of the USB pair: In2 is the +3V3A plane, and the pair's return current
+# must not flow in the analog supply.  Each island is a GND zone on In2 (priority above the +3V3A plane) tied to the In1
+# ground plane by a via; tools/check_usb.py requires the pair to run over filled GND.
+if not args.no_usb and not args.resume:
+    ISL = pcbnew.SHAPE_POLY_SET()
+    for t in board.GetTracks():
+        if t.Type() == pcbnew.PCB_TRACE_T and t.GetLayer() == BCU and t.GetNetname() in ("USB_DP", "USB_DM"):
+            t.TransformShapeToPolygon(ISL, BCU, mm(1.6), mm(0.01), pcbnew.ERROR_INSIDE)
+    ISL.Simplify()
+    for i in range(ISL.OutlineCount()):                  # one zone per island piece (a multi-outline append keeps only one)
+        piece = pcbnew.SHAPE_POLY_SET()
+        piece.AddOutline(ISL.Outline(i))
+        gz = pcbnew.ZONE(board)
+        gz.SetLayer(pcbnew.In2_Cu); gz.SetNet(net("GND")); gz.SetAssignedPriority(6)
+        gz.SetLocalClearance(mm(0.3)); gz.SetMinThickness(mm(0.2))
+        gz.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL)
+        gz.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_NEVER)
+        gz.Outline().Append(piece)
+        board.Add(gz)
+    # one GND via inside each island piece: nearest free spot to the piece's centre
+    for i in range(ISL.OutlineCount()):
+        o = ISL.Outline(i)
+        xs = [ToMM(o.CPoint(j).x) - KX0 for j in range(o.PointCount())]
+        ys = [ToMM(o.CPoint(j).y) - KY0 for j in range(o.PointCount())]
+        cx0, cy0 = sum(xs) / len(xs), sum(ys) / len(ys)
+        done = False
+        for r in [0.0] + [0.4 * k for k in range(1, 25)]:
+            for ang in range(0, 360, 20) if r else (0,):
+                vx, vy = cx0 + r * math.cos(math.radians(ang)), cy0 + r * math.sin(math.radians(ang))
+                if not ISL.Contains(P(vx, vy)) or not via_gap_ok(vx, vy):
+                    continue
+                if blocked(pcbnew.SHAPE_CIRCLE(P(vx, vy), mm(VIA_D / 2)), (FCU, BCU), CLR + 0.1, net("GND").GetNetCode()):
+                    continue
+                via("GND", vx, vy)
+                done = True
+                break
+            if done:
+                break
+        print("USB GND island %d: %s" % (i + 1, "tied to In1 by a via" if done else "NO via spot"), flush=True)
 
 # ================================================================ 3. FREEROUTING
 EDGE_KO = 0.75
