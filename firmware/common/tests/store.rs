@@ -239,7 +239,9 @@ fn the_led_page_rides_along_and_is_kept_by_other_saves() {
     let img = load(&f).unwrap();
     assert_eq!(img.leds, &page[..]);
     assert_eq!(
-        steno_leds::config::LedConfig::from_page(img.leds).unwrap().brightness,
+        steno_leds::config::LedConfig::from_page(img.leds)
+            .unwrap()
+            .brightness,
         77
     );
     // a calibration save and a setting save keep it
@@ -268,7 +270,7 @@ fn an_image_from_before_the_led_page_reads_as_having_none() {
     let mut f = Sim::new();
     save_tag(&mut f, 3).unwrap();
     let img = load(&f).unwrap();
-    assert!(img.leds.is_empty());
+    assert_eq!(img.leds, &[] as &[u8]);
     assert!(steno_leds::config::LedConfig::from_page(img.leds).is_none());
 }
 
@@ -286,12 +288,19 @@ fn the_led_page_is_invisible_to_a_reader_from_before_it() {
     let (cl, pl, kl) = (c.len(), p.len(), k.len());
     let mut crc = steno_common::crc::Crc32::new();
     crc.update(&buf[32..32 + cl + pl + kl]);
-    assert_eq!(crc.finish(), le32(24), "body CRC covers the three pages only");
+    assert_eq!(
+        crc.finish(),
+        le32(24),
+        "body CRC covers the three pages only"
+    );
     assert_eq!(n.div_ceil(16) * 16, n);
     assert!(n >= 32 + cl + pl + kl + LED_LEN);
     // the new parser reads it all, and a damaged LED page leaves the rest usable (it has its own CRC)
     let img = parse(&buf[..n]).unwrap();
-    assert_eq!((img.cal, img.profiles, img.keymaps), (&c[..], &p[..], &k[..]));
+    assert_eq!(
+        (img.cal, img.profiles, img.keymaps),
+        (&c[..], &p[..], &k[..])
+    );
     let mut bad = buf;
     bad[32 + cl + pl + kl + 8] ^= 1;
     let img = parse(&bad[..n]).unwrap();

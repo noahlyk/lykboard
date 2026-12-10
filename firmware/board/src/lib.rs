@@ -4,6 +4,7 @@
 //! - `usb`: an embassy-usb driver for OTG_HS with the F723's internal UTMI PHY, including the PHY controller set-up
 //!   that embassy-stm32 0.6 does not do for this chip.
 //! - `bootkey`: reads the bootloader key once, straight after reset, before any HAL set-up.
+//! - `leds`: the LED chain's SPI1 data line and the LED_EN load switch.
 //! - `pins`: unused pins to analog mode.
 //! - `boot_request`: the RAM word that asks the bootloader to stay in DFU mode after a reset.
 //! - `watchdog`: the independent watchdog and the crash counter.
@@ -37,6 +38,7 @@ pub mod boot_request;
 pub mod bootkey;
 pub mod brain_link;
 pub mod clocks;
+pub mod leds;
 pub mod pins;
 pub mod usb;
 pub mod watchdog;

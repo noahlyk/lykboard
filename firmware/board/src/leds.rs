@@ -1,0 +1,114 @@
+//! The LED chain's wires: SPI1 MOSI (data, through the level shifter) and LED_EN (the 5 V load switch).
+//!
+//! Logic and timing are in `steno-leds`; this is only the hardware. Not run on hardware yet.
+//!
+//! PIN MAP (to change a pin, change the constants here, the [`led_pins!`] macro and `docs/leds.md` together):
+//!
+//! | Signal | Pin | Use |
+//! |---|---|---|
+//! | `LED_DATA` | PB5 (SPI1_MOSI, AF5, LQFP-100 pin 91) | the chain's DIN through the 3.3 V to 5 V level shifter |
+//! | `LED_EN` | PB8 (GPIO out, push-pull, pin 95) | high = the load switch passes VBUS to the LEDs; the switch's pull-down keeps them off at reset and in USB suspend |
+//! | DMA | DMA2 stream 5, request channel 3 (SPI1_TX) | the ADCs use DMA2 streams 0 / 2 / 4 and are not touched |
+//!
+//! PB8 was the old LED gate pin of the sensor-only board (`pcb/HISTORY.md`: "PB8 free"). SPI1 is on APB2 (108 MHz).
+//! No SCK pin is used. The bit clock is chosen by `steno_leds::encode::pick_divisor` from the APB2 clock in
+//! `steno_common::clocks`, never typed in by hand; the asserts below make the build fail if the SPI driver would pick
+//! another divisor.
+
+use embassy_stm32::gpio::{Level, Output, Speed};
+use embassy_stm32::mode::Async;
+use embassy_stm32::spi::{self, Spi, mode::Master};
+use embassy_stm32::time::Hertz;
+use steno_common::clocks::PCLK2_HZ;
+use steno_leds::encode::{self, pick_divisor};
+
+/// Data pin: port letter, pin.
+pub const LED_DATA: (u8, u8) = (b'B', 5);
+/// Load-switch enable: port letter, pin.
+pub const LED_EN: (u8, u8) = (b'B', 8);
+
+/// `(SPI1, data pin, TX DMA stream, LED_EN pin)` from the peripherals. The one place that names them.
+#[macro_export]
+macro_rules! led_pins {
+    ($p:ident) => {
+        ($p.SPI1, $p.PB5, $p.DMA2_CH5, $p.PB8)
+    };
+}
+
+const DIV: u32 = match pick_divisor(PCLK2_HZ) {
+    Some(d) => d,
+    None => panic!("no SPI divisor puts the APB2 clock inside the SK6812 timing"),
+};
+/// SPI clock in hertz: APB2 / divisor.
+pub const SPI_HZ: u32 = PCLK2_HZ / DIV;
+
+/// embassy's mapping from `kernel clock / frequency` to the baud-rate field (`spi::compute_baud_rate`), as a divisor.
+const fn embassy_divisor(ratio: u32) -> u32 {
+    match ratio {
+        1..=2 => 2,
+        3..=5 => 4,
+        6..=11 => 8,
+        12..=23 => 16,
+        24..=39 => 32,
+        40..=95 => 64,
+        96..=191 => 128,
+        _ => 256,
+    }
+}
+const _: () = assert!(
+    embassy_divisor(PCLK2_HZ / SPI_HZ) == DIV,
+    "the SPI driver would not use the divisor the LED timing needs"
+);
+const _: () = assert!(encode::Timing::of(PCLK2_HZ, DIV).within_spec());
+
+/// SPI configuration: mode 0, MSB first, [`SPI_HZ`]; fast pin edges are not wanted (EMI next to the sensors).
+pub fn spi_config() -> spi::Config {
+    let mut c = spi::Config::default();
+    c.frequency = Hertz(SPI_HZ);
+    c.mode = spi::MODE_0;
+    c.gpio_speed = Speed::Low;
+    c
+}
+
+/// LED_EN as a push-pull output, low. Call as early as possible after the HAL is up.
+pub fn enable_pin<'d>(pin: embassy_stm32::Peri<'d, impl embassy_stm32::gpio::Pin>) -> Output<'d> {
+    Output::new(pin, Level::Low, Speed::Low)
+}
+
+/// The LED outputs.
+pub struct Leds<'d> {
+    spi: Spi<'d, Async, Master>,
+    en: Output<'d>,
+}
+
+impl<'d> Leds<'d> {
+    pub const fn new(spi: Spi<'d, Async, Master>, en: Output<'d>) -> Self {
+        Self { spi, en }
+    }
+
+    /// Switch the LED supply on or off.
+    pub fn power(&mut self, on: bool) {
+        self.en.set_level(if on { Level::High } else { Level::Low });
+    }
+
+    pub fn is_powered(&self) -> bool {
+        self.en.is_set_high()
+    }
+
+    /// Sends `bytes` by DMA (the buffer must be in SRAM the DMA reaches: the `.dma` section). Returns when the
+    /// transfer is done.
+    #[allow(clippy::future_not_send)]
+    pub async fn send(&mut self, bytes: &[u8]) -> Result<(), spi::Error> {
+        self.spi.write(bytes).await
+    }
+}
+
+/// LED_EN low, right now, without the HAL: for a panic or a fault (`watchdog::crash_reset`), where the pin may be
+/// any mode. The load switch's pull-down and the reset state do the same a moment later.
+pub fn force_off() {
+    let port = crate::bootkey::gpio(LED_EN.0);
+    let pin = LED_EN.1 as usize;
+    port.bsrr().write(|w| w.set_br(pin, true));
+    port.moder()
+        .modify(|w| w.set_moder(pin, embassy_stm32::pac::gpio::vals::Moder::OUTPUT));
+}

@@ -36,27 +36,48 @@ pub const fn idle_ma() -> u32 {
     (NUM_LEDS as u32 * QUIESCENT_UA).div_ceil(1000)
 }
 
-/// Scales `f` (final values) so the estimate is at most `cap_ma` (never above [`MAX_TOTAL_MA`]). Returns the factor
-/// applied, 256 = unchanged. If even all-off is over the cap nothing can help and every LED goes dark.
-pub fn limit(f: &mut Frame, cap_ma: u32) -> u32 {
+/// Estimated current of LEDs `first..last`, microamps.
+pub fn range_ua(f: &Frame, first: usize, last: usize) -> u32 {
+    f.0[first.min(NUM_LEDS)..last.min(NUM_LEDS)]
+        .iter()
+        .map(|&c| led_ua(c))
+        .sum()
+}
+
+/// The scale factor (256 = none) that brings a frame of `total_ua` under `cap_ma` (never above [`MAX_TOTAL_MA`]).
+/// If even all-off is over the cap nothing can help and the factor is 0.
+pub fn factor(total_ua: u32, cap_ma: u32) -> u32 {
     let cap_ua = cap_ma.min(MAX_TOTAL_MA) * 1000;
-    let quiescent = NUM_LEDS as u32 * QUIESCENT_UA;
-    let total: u32 = f.0.iter().map(|&c| led_ua(c)).sum();
-    if total <= cap_ua {
+    if total_ua <= cap_ua {
         return 256;
     }
-    let drive = total - quiescent;
+    let quiescent = NUM_LEDS as u32 * QUIESCENT_UA;
+    let drive = total_ua - quiescent;
     let room = cap_ua.saturating_sub(quiescent);
-    let k = if drive == 0 {
+    if drive == 0 {
         0
     } else {
-        (room as u64 * 256 / drive as u64) as u32
-    };
-    for c in &mut f.0 {
-        // floor: the estimate only goes down
-        c.r = (c.r as u32 * k / 256) as u8;
-        c.g = (c.g as u32 * k / 256) as u8;
-        c.b = (c.b as u32 * k / 256) as u8;
+        (u64::from(room) * 256 / u64::from(drive)) as u32
     }
+}
+
+/// Scales LEDs `first..last` by `k / 256` (floor: the estimate only goes down); returns their new estimate.
+pub fn scale_range(f: &mut Frame, first: usize, last: usize, k: u32) -> u32 {
+    let mut ua = 0;
+    for c in &mut f.0[first.min(NUM_LEDS)..last.min(NUM_LEDS)] {
+        if k < 256 {
+            c.r = (u32::from(c.r) * k / 256) as u8;
+            c.g = (u32::from(c.g) * k / 256) as u8;
+            c.b = (u32::from(c.b) * k / 256) as u8;
+        }
+        ua += led_ua(*c);
+    }
+    ua
+}
+
+/// Scales `f` (final values) so the estimate is at most `cap_ma`. Returns the factor applied, 256 = unchanged.
+pub fn limit(f: &mut Frame, cap_ma: u32) -> u32 {
+    let k = factor(range_ua(f, 0, NUM_LEDS), cap_ma);
+    scale_range(f, 0, NUM_LEDS, k);
     k
 }

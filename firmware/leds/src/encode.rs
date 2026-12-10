@@ -27,6 +27,11 @@ pub const BYTES_PER_LED: usize = 15;
 pub const RESET_BYTES: usize = 54;
 pub const FRAME_BYTES: usize = NUM_LEDS * BYTES_PER_LED + RESET_BYTES;
 
+/// Piece size of a frame sent between scans (`Sync::Gapped`), bytes: five colour bytes' worth. A multiple of 5 so a
+/// piece boundary falls between colour bytes, where the line is low (every LED bit ends low). At 3.375 MHz a piece is
+/// 59.3 us; with one piece per 125 us scan period the gap between pieces is 65.7 us, under the 80 us latch time.
+pub const GAP_CHUNK_BYTES: usize = 25;
+
 /// SPI bits high / low for a `0` and a `1`.
 pub const ZERO: (u32, u32) = (1, 4);
 pub const ONE: (u32, u32) = (3, 2);

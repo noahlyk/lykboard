@@ -69,7 +69,11 @@ pub const TEST_STOP: u8 = 0xFF;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Request {
     Get,
-    Set { mask: u8, cfg: LedConfig, colors: u8 },
+    Set {
+        mask: u8,
+        cfg: LedConfig,
+        colors: u8,
+    },
     Save,
     Test(u8),
     Defaults,
@@ -149,7 +153,9 @@ impl Request {
                 if mask & field::SYNC != 0 && Sync::from_u8(b[6]).is_none() {
                     return bad(6);
                 }
-                if mask & field::CAP != 0 && u32::from(u16::from_le_bytes([b[7], b[8]])) > MAX_TOTAL_MA {
+                if mask & field::CAP != 0
+                    && u32::from(u16::from_le_bytes([b[7], b[8]])) > MAX_TOTAL_MA
+                {
                     return bad(7);
                 }
                 if mask & field::COLORS != 0 && (b[9] & 0xF0 != 0 || b[9] == 0) {

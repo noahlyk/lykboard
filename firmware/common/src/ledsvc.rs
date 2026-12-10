@@ -10,9 +10,7 @@ use crate::protocol_led::{LedStatus, Request, TEST_STOP, apply, flag};
 use steno_leds::NUM_LEDS;
 use steno_leds::color::Frame;
 use steno_leds::config::LedConfig;
-use steno_leds::engine::{
-    Alert, Brain, CalState, Engine, Inputs, Layer, Mask, Plan, Usb, bit,
-};
+use steno_leds::engine::{Alert, Brain, CalState, Engine, Inputs, Layer, Mask, Plan, Usb, bit};
 
 /// What the active layers do to the keys' looks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -83,7 +81,7 @@ pub enum Reply {
     Save(LedConfig),
 }
 
-fn inputs<'a>(now_ms: u32, peak: &'a [u16; NUM_LEDS], kb: &KeyboardState) -> Inputs<'a> {
+const fn inputs<'a>(now_ms: u32, peak: &'a [u16; NUM_LEDS], kb: &KeyboardState) -> Inputs<'a> {
     Inputs {
         now_ms,
         depth: peak,
@@ -152,7 +150,7 @@ impl LedService {
     }
 
     /// An LED key went down (`keymap::led`).
-    pub fn on_key(&mut self, code: u8) {
+    pub const fn on_key(&mut self, code: u8) {
         match code {
             led::TOGGLE => self.cfg.enabled = !self.cfg.enabled,
             led::BRIGHTNESS_UP => self.cfg.step_brightness(true),
@@ -188,6 +186,33 @@ impl LedService {
         let ma = self.engine.finish(&cfg, out);
         self.peak = [0; NUM_LEDS];
         ma
+    }
+
+    /// [`Self::finish`] in slices (the firmware yields between them): gamma on a slice; returns its microamps.
+    pub fn gamma_slice(&mut self, out: &mut Frame, first: usize, last: usize) -> u32 {
+        self.engine.gamma_range(out, first, last)
+    }
+
+    /// The cap factor for the whole frame's microamps (after every slice has had its gamma).
+    pub fn cap(&mut self, total_ua: u32) -> u32 {
+        let cfg = self.cfg;
+        self.engine.cap(&cfg, total_ua)
+    }
+
+    /// Applies the cap to a slice; returns its microamps after.
+    pub fn scale_slice(&mut self, out: &mut Frame, first: usize, last: usize, k: u32) -> u32 {
+        self.engine.scale_range(out, first, last, k)
+    }
+
+    /// The frame is complete (total microamps after the cap): the peaks are consumed.
+    pub const fn done(&mut self, total_ua: u32) -> u32 {
+        self.peak = [0; NUM_LEDS];
+        self.engine.done(total_ua)
+    }
+
+    /// No frame this time (LEDs off): the peaks are dropped so a key held while off does not glow on waking.
+    pub const fn skip(&mut self) {
+        self.peak = [0; NUM_LEDS];
     }
 
     pub fn status(&self) -> LedStatus {

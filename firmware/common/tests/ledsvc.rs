@@ -1,11 +1,14 @@
 //! The LED service: the chain table, roles from the layers, key actions, requests, a tap shorter than a frame.
 
+#![allow(
+    clippy::many_single_char_names,
+    clippy::missing_const_for_fn,
+    clippy::too_many_lines
+)]
 #![allow(clippy::cast_possible_truncation, clippy::needless_range_loop)]
 
 use steno_common::keymap::led;
-use steno_common::keymaps::{
-    KeymapSet, LAYER_BASE, LAYER_CMD, LAYER_FN, LAYER_MOUSE, LAYER_NAV,
-};
+use steno_common::keymaps::{KeymapSet, LAYER_BASE, LAYER_CMD, LAYER_FN, LAYER_MOUSE, LAYER_NAV};
 use steno_common::keytable::{KEY_IDS, NUM_KEYS, key_index};
 use steno_common::ledmap::*;
 use steno_common::ledsvc::*;
@@ -80,9 +83,15 @@ fn roles_follow_the_layers() {
 
     assert_eq!(roles(typing, &[LAYER_BASE, LAYER_NAV]).layer, Layer::Nav);
     assert_eq!(roles(typing, &[LAYER_BASE, LAYER_CMD]).layer, Layer::Cmd);
-    assert_eq!(roles(typing, &[LAYER_BASE, LAYER_MOUSE]).layer, Layer::Mouse);
+    assert_eq!(
+        roles(typing, &[LAYER_BASE, LAYER_MOUSE]).layer,
+        Layer::Mouse
+    );
     let nav = roles(typing, &[LAYER_BASE, LAYER_NAV]);
-    assert!(nav.layer_keys & bit(led_of(idx("R4C7"))) != 0, "arrows on nav");
+    assert!(
+        nav.layer_keys & bit(led_of(idx("R4C7"))) != 0,
+        "arrows on nav"
+    );
 }
 
 #[test]
@@ -121,19 +130,34 @@ fn requests_set_get_save_defaults_and_test() {
     };
     assert_eq!(st.cfg.brightness, 10);
     assert!(st.flags & flag::UNSAVED != 0);
-    let Reply::Save(c) = s.handle(Request::Save, 0) else { panic!() };
+    let Reply::Save(c) = s.handle(Request::Save, 0) else {
+        panic!()
+    };
     assert_eq!(c.brightness, 10);
     s.saved(c);
-    let Reply::Status(st) = s.handle(Request::Get, 0) else { panic!() };
+    let Reply::Status(st) = s.handle(Request::Get, 0) else {
+        panic!()
+    };
     assert_eq!(st.flags & flag::UNSAVED, 0);
-    let Reply::Status(st) = s.handle(Request::Defaults, 0) else { panic!() };
+    let Reply::Status(st) = s.handle(Request::Defaults, 0) else {
+        panic!()
+    };
     assert_eq!(st.cfg, LedConfig::DEFAULT);
-    assert!(st.flags & flag::UNSAVED != 0, "defaults are RAM only until saved");
+    assert!(
+        st.flags & flag::UNSAVED != 0,
+        "defaults are RAM only until saved"
+    );
     assert_eq!(s.handle(Request::Test(0), 5), Reply::Ack(Status::Ok, 0));
     assert!(s.status().flags & flag::TESTING != 0);
-    assert_eq!(s.handle(Request::Test(TEST_STOP), 6), Reply::Ack(Status::Ok, 0));
+    assert_eq!(
+        s.handle(Request::Test(TEST_STOP), 6),
+        Reply::Ack(Status::Ok, 0)
+    );
     assert_eq!(s.status().flags & flag::TESTING, 0);
-    assert_eq!(s.handle(Request::Test(9), 6), Reply::Ack(Status::BadArgument, 1));
+    assert_eq!(
+        s.handle(Request::Test(9), 6),
+        Reply::Ack(Status::BadArgument, 1)
+    );
 }
 
 fn frame(s: &mut LedService, now: u32) -> (steno_leds::engine::Plan, Frame) {

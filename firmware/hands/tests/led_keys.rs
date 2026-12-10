@@ -103,7 +103,7 @@ fn fn_plus_key_is_an_led_event_and_types_nothing_in_every_slot() {
                 b.chord(&[FN, id]);
                 assert_eq!(b.leds, [code], "slot {slot} brain {brain} {id}");
                 assert!(b.seen.is_empty(), "slot {slot} {id}: {:?}", b.seen);
-                assert!(b.consumers.is_empty());
+                assert_eq!(b.consumers, []);
                 assert_eq!(b.slot(), slot, "no profile change");
                 // without Fn the same key is its own key, no LED event
                 let mut b = Board::in_slot(slot, brain);
@@ -140,5 +140,8 @@ fn the_led_action_encodes_and_validates() {
     }
     let set = steno_common::keymaps::KeymapSet::defaults();
     let page = set.serialize();
-    assert_eq!(steno_common::keymaps::KeymapSet::deserialize(&page).unwrap(), set);
+    assert_eq!(
+        steno_common::keymaps::KeymapSet::deserialize(&page).unwrap(),
+        set
+    );
 }

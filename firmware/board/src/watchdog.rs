@@ -39,6 +39,8 @@ pub fn pet() {
 
 /// A panic or a fault: count it and reset. Never returns.
 pub fn crash_reset() -> ! {
+    // the LED supply goes off first (the reset would do it too)
+    crate::leds::force_off();
     write(crash::record(read()));
     cortex_m::peripheral::SCB::sys_reset()
 }

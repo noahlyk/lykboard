@@ -1,5 +1,6 @@
 //! LED commands 0xC0-0xCF: encoding, validation, applying a partial set.
 
+#![allow(clippy::many_single_char_names, clippy::missing_const_for_fn)]
 use steno_common::protocol::{REPORT_LEN, Status};
 use steno_common::protocol_led::*;
 use steno_leds::color::Rgb;
@@ -8,12 +9,23 @@ use steno_leds::config::{LedConfig, Mode, Sync};
 fn set(mask: u8, f: impl FnOnce(&mut LedConfig)) -> [u8; REPORT_LEN] {
     let mut cfg = LedConfig::DEFAULT;
     f(&mut cfg);
-    Request::Set { mask, cfg, colors: 0b0100 }.encode()
+    Request::Set {
+        mask,
+        cfg,
+        colors: 0b0100,
+    }
+    .encode()
 }
 
 #[test]
 fn requests_round_trip() {
-    for r in [Request::Get, Request::Save, Request::Defaults, Request::Test(1), Request::Test(TEST_STOP)] {
+    for r in [
+        Request::Get,
+        Request::Save,
+        Request::Defaults,
+        Request::Test(1),
+        Request::Test(TEST_STOP),
+    ] {
         assert_eq!(Request::decode(&r.encode()), Ok(r));
     }
     let mut cfg = LedConfig::DEFAULT;
@@ -24,7 +36,11 @@ fn requests_round_trip() {
     cfg.idle_minutes = 0;
     cfg.enabled = false;
     cfg.colors[2] = Rgb::new(9, 8, 7);
-    let r = Request::Set { mask: field::ALL, cfg, colors: 0b0100 };
+    let r = Request::Set {
+        mask: field::ALL,
+        cfg,
+        colors: 0b0100,
+    };
     assert_eq!(Request::decode(&r.encode()), Ok(r));
 }
 
@@ -41,7 +57,10 @@ fn bad_values_say_which_byte() {
     let mut b = set(field::SYNC, |_| {});
     b[6] = 2;
     assert_eq!(bad(b), (Status::BadArgument, 6));
-    assert_eq!(bad(set(field::CAP, |c| c.cap_ma = 251)), (Status::BadArgument, 7));
+    assert_eq!(
+        bad(set(field::CAP, |c| c.cap_ma = 251)),
+        (Status::BadArgument, 7)
+    );
     let mut b = set(field::COLORS, |_| {});
     b[9] = 0;
     assert_eq!(bad(b), (Status::BadArgument, 9));
@@ -71,7 +90,14 @@ fn a_partial_set_changes_only_what_it_names() {
         c.colors[0] = Rgb::new(4, 4, 4);
     }))
     .unwrap();
-    let Request::Set { mask, cfg: new, colors } = req else { panic!() };
+    let Request::Set {
+        mask,
+        cfg: new,
+        colors,
+    } = req
+    else {
+        panic!()
+    };
     apply(&mut cfg, mask, &new, colors);
     let mut want = LedConfig::DEFAULT;
     want.brightness = 7;

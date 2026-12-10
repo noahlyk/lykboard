@@ -356,11 +356,13 @@ pub fn save_full(
         .map_err(|FlashFault| SaveError::Flash)?;
     let back = f.sector(p.sector).get(p.offset..).and_then(parse);
     match back {
-        Some(img) if img.seq == p.seq && img.leds == leds && same(&img, cal, profiles, keymaps) => Ok(Saved::Written {
-            sector: p.sector,
-            offset: p.offset,
-            seq: p.seq,
-        }),
+        Some(img) if img.seq == p.seq && img.leds == leds && same(&img, cal, profiles, keymaps) => {
+            Ok(Saved::Written {
+                sector: p.sector,
+                offset: p.offset,
+                seq: p.seq,
+            })
+        }
         _ => Err(SaveError::Verify),
     }
 }

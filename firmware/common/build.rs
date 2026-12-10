@@ -81,28 +81,41 @@ fn main() {
         "/// Where the table came from: `pcb/led-chain.json` or the layout order.\npub const LED_CHAIN_SOURCE: &str = {source:?};\n/// Chain index of each key (key index = position in `layout.json`).\npub const LED_OF_KEY: [u8; {}] = [",
         ids.len()
     );
-    for m in &map {
-        text.push_str(&format!("{m}, "));
-    }
+    let items: Vec<String> = map.iter().map(ToString::to_string).collect();
+    text.push_str(&items.join(", "));
     text.push_str("];\n");
-    fs::write(PathBuf::from(env::var("OUT_DIR").unwrap()).join("ledchain.rs"), text).unwrap();
+    fs::write(
+        PathBuf::from(env::var("OUT_DIR").unwrap()).join("ledchain.rs"),
+        text,
+    )
+    .unwrap();
 }
 
 /// Key index -> chain index. `pcb/led-chain.json` (a list of `{index, key, ref}`, the key as its id such as `R3C4`) when
 /// it exists, else the identity: chain order = row-major order of `layout.json`. Checked to be a permutation.
 fn led_chain(ids: &[String], path: &PathBuf) -> (Vec<usize>, String) {
     let Ok(text) = fs::read_to_string(path) else {
-        return ((0..ids.len()).collect(), "layout order (no pcb/led-chain.json)".into());
+        return (
+            (0..ids.len()).collect(),
+            "layout order (no pcb/led-chain.json)".into(),
+        );
     };
-    let v: serde_json::Value = serde_json::from_str(&text)
-        .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let v: serde_json::Value =
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let list = v
         .as_array()
-        .or_else(|| ["chain", "leds", "entries"].iter().find_map(|k| v[*k].as_array()))
+        .or_else(|| {
+            ["chain", "leds", "entries"]
+                .iter()
+                .find_map(|k| v[*k].as_array())
+        })
         .unwrap_or_else(|| panic!("{}: expected a list of {{index, key, ref}}", path.display()));
     let mut map = vec![usize::MAX; ids.len()];
     for e in list {
-        let idx = e["index"].as_u64().unwrap_or_else(|| panic!("{}: entry without index: {e}", path.display())) as usize;
+        let idx = e["index"]
+            .as_u64()
+            .unwrap_or_else(|| panic!("{}: entry without index: {e}", path.display()))
+            as usize;
         let key = ["key", "id", "key_id", "keyId"]
             .iter()
             .find_map(|k| e[*k].as_str())
@@ -111,13 +124,22 @@ fn led_chain(ids: &[String], path: &PathBuf) -> (Vec<usize>, String) {
             .iter()
             .position(|i| i == key)
             .unwrap_or_else(|| panic!("{}: unknown key id {key}", path.display()));
-        assert!(idx < ids.len(), "{}: index {idx} out of range", path.display());
+        assert!(
+            idx < ids.len(),
+            "{}: index {idx} out of range",
+            path.display()
+        );
         assert!(map[k] == usize::MAX, "{}: key {key} twice", path.display());
         map[k] = idx;
     }
     let mut seen = vec![false; ids.len()];
     for (k, &m) in map.iter().enumerate() {
-        assert!(m != usize::MAX, "{}: key {} has no LED", path.display(), ids[k]);
+        assert!(
+            m != usize::MAX,
+            "{}: key {} has no LED",
+            path.display(),
+            ids[k]
+        );
         assert!(!seen[m], "{}: LED index {m} used twice", path.display());
         seen[m] = true;
     }

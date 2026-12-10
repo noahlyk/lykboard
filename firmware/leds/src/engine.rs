@@ -16,7 +16,6 @@
 use crate::NUM_LEDS;
 use crate::color::{Frame, Rgb};
 use crate::config::{LedConfig, Mode, SLOTS};
-use crate::encode::gamma_frame;
 use crate::power;
 
 /// One bit per LED, chain order.
@@ -328,11 +327,41 @@ impl Engine {
         }
     }
 
-    /// Gamma and the current cap, on the finished frame. Returns the estimated current in mA after the cap.
+    /// Gamma and the current cap, on the finished frame. Returns the estimated current in mA after the cap. (The
+    /// firmware does the same in slices with the four functions below.)
     pub fn finish(&mut self, cfg: &LedConfig, out: &mut Frame) -> u32 {
-        gamma_frame(out);
-        self.last_limit = power::limit(out, u32::from(cfg.cap_ma));
-        self.last_ma = power::frame_ma(out);
+        let total = self.gamma_range(out, 0, NUM_LEDS);
+        let k = self.cap(cfg, total);
+        let ua = self.scale_range(out, 0, NUM_LEDS, k);
+        self.done(ua)
+    }
+
+    /// Gamma on LEDs `first..last`; returns their estimated current (microamps).
+    pub fn gamma_range(&mut self, out: &mut Frame, first: usize, last: usize) -> u32 {
+        let last = last.min(NUM_LEDS);
+        for c in &mut out.0[first..last] {
+            c.r = crate::gamma::correct(c.r);
+            c.g = crate::gamma::correct(c.g);
+            c.b = crate::gamma::correct(c.b);
+        }
+        power::range_ua(out, first, last)
+    }
+
+    /// The factor that keeps a frame of `total_ua` under the cap (256 = none).
+    pub fn cap(&mut self, cfg: &LedConfig, total_ua: u32) -> u32 {
+        let k = power::factor(total_ua, u32::from(cfg.cap_ma));
+        self.last_limit = k;
+        k
+    }
+
+    /// Applies the cap factor to LEDs `first..last`; returns their new estimate (microamps).
+    pub fn scale_range(&mut self, out: &mut Frame, first: usize, last: usize, k: u32) -> u32 {
+        power::scale_range(out, first, last, k)
+    }
+
+    /// The frame is done with this total (microamps); returns mA.
+    pub const fn done(&mut self, total_ua: u32) -> u32 {
+        self.last_ma = total_ua.div_ceil(1000);
         self.last_ma
     }
 }
