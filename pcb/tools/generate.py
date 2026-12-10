@@ -100,7 +100,10 @@ PASSIVE_ROW_DY = 0.0              # the passives sit in ONE horizontal row with 
 PASSIVE_DX = {"Cdec": 4.0, "Rflt": -4.0, "Cflt": -7.5}
 # per-key exceptions: ref -> (key-local dx, extra rotation).  R1C6: the USB-C sits at its right (board +x = local -x), the row
 # is mirrored, Cdec stands upright close to the sensor (tools/underkeys.py KEY_RECTS is the matching keep-out)
-KEY_PASSIVE = {"R1C6": {"Cdec": (-3.1, 90), "Rflt": (4.0, 0), "Cflt": (7.5, 0)}}
+KEY_PASSIVE = {"R1C6": {"Cdec": (-3.1, 90), "Rflt": (4.0, 0), "Cflt": (7.5, 0)},
+               "R1C7": {"Cdec": (-3.1, 90), "Rflt": (-6.0, 0), "Cflt": (-9.4, 0)},      # the USB-C is at its left
+               "T1": {"Cdec": (-4.0, 0), "Rflt": (4.0, 0), "Cflt": (7.5, 0)},           # standoffs H20 / H21 sit on the
+               "T3": {"Cdec": (-4.0, 0), "Rflt": (4.0, 0), "Cflt": (7.5, 0)}}           # default side of these thumbs
 
 
 def passive(kid, name):

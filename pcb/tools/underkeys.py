@@ -18,10 +18,10 @@ NX, NY = int((KA_W + 12) / RES), int((KA_H + 12) / RES)
 
 # Switch orientation: the Gateron Jade's Hall-sensor window is 4.3 mm from the switch centre on ONE side (the logo side).
 # The pattern (two 1.7 mm pegs 10.15 mm apart + a 5.2 mm centre hole) is symmetric, so the switch can be mounted turned by
-# 180 degrees.  All keys are turned (sensor toward the BACK of the key, the empty strip under row 6 stays free for the MCU),
-# except R1C7 (the USB-C pins sit right behind it) and the four thumbs (their north sides face the MCU window).  generate.py imports these two names.
+# 180 degrees.  All 76 keys are turned (sensor toward the BACK of the key, the thumbs along their 20 degree tilt), so every
+# switch goes into the plate the same way round.  generate.py imports these two names.
 SENSOR_TURN = 180.0
-SENSOR_TURN_EXCEPT = {"R1C7": 0.0, "T1": 0.0, "T2": 0.0, "T3": 0.0, "T4": 0.0}   # thumbs keep the sensor on the outer (front) side
+SENSOR_TURN_EXCEPT = {}          # none: every switch goes in the same way round (owner: installation must be foolproof)
 
 
 def sensor_rot(key):
@@ -32,7 +32,8 @@ def sensor_rot(key):
 # key-local bottom-side keepouts measured on the generated board: (x0, y0, x1, y1)
 LOCAL_RECTS = [(-9.25, 2.5, 5.75, 6.1)]       # sensor (SOT-23, centre (0, 4.3)) and Cflt, Rflt, Cdec in one row at its level
 # R1C6: the USB-C (centred between columns 6 and 7 since the 76-LED layout) reaches its row, so the row is mirrored (generate.py KEY_PASSIVE)
-KEY_RECTS = {"R1C6": [(-5.2, 2.5, 9.25, 6.1)]}
+KEY_RECTS = {"R1C6": [(-5.2, 2.5, 9.25, 6.1)], "R1C7": [(-11.2, 2.5, 2.0, 6.1)],   # R1C7: the other side of the USB-C
+             "T1": [(-5.75, 2.5, 9.25, 6.1)], "T3": [(-5.75, 2.5, 9.25, 6.1)]}  # mirrored away from the standoffs H20 / H21
 LOCAL_HOLES = [(-5.075, 0.0, 0.85), (5.075, 0.0, 0.85), (0.0, 0.0, 2.6)]   # switch NPTH: two pegs 1.7 mm, centre post hole 5.2 mm (Gateron drawing)
 
 
