@@ -9,7 +9,7 @@ import sys
 
 import pcbnew
 
-KEEP = ("USB_D", "GND", "+3V3A", "LED_5V", "HSE", "BRAIN_X")
+KEEP = ("USB_D", "GND", "+3V3A", "LED_5V", "HSE", "BRAIN_X", "VCAP", "VDD12", "USB_REXT")
 mode, src, dst = sys.argv[1:4]
 b = pcbnew.LoadBoard(src)
 nets = set(sys.argv[4].split(",")) if mode == "lock" else set()

@@ -64,7 +64,7 @@ stage_local() {
 
 stage_bulk() {
     python3 tools/lock_nets.py unlock "$W/pre.kicad_pcb" "$W/preu.kicad_pcb"; pro preu
-    router "$W/preu.kicad_pcb" "$W/bulk.kicad_pcb" bulk --negotiate 100000 --negotiate-secs "${NEGOTIATE_SECS:-420}" --clr 0.16
+    router "$W/preu.kicad_pcb" "$W/bulk.kicad_pcb" bulk --negotiate 100000 --negotiate-secs "${NEGOTIATE_SECS:-420}" --width 0.15 --clr 0.15
 }
 
 stage_post() {

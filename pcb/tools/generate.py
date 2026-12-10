@@ -332,8 +332,8 @@ def clu_rot(r):
 MCU_SUPPORT = [
     ("C316", "2.2u", C0603, [("1", "VCAP1"), ("2", "GND")], "48", 1.6),
     ("C315", "2.2u", C0603, [("1", "VCAP2"), ("2", "GND")], "73", 1.6),
-    ("C314", "2.2u", C0603, [("1", "VDD12OTGHS"), ("2", "GND")], "55", 1.6),
-    ("R330", "3k 0.1%", R0603, [("1", "USB_REXT"), ("2", "GND")], "53", 1.6),
+    ("C314", "2.2u", C0603, [("1", "VDD12OTGHS"), ("2", "GND")], "55", (11.0, -5.6)),    # above the USB pair
+    ("R330", "3k 0.1%", R0603, [("1", "USB_REXT"), ("2", "GND")], "53", (10.8, -7.4)),  # above C314: pins 53 and 55 do not cross
     ("C324", "100n", C0603, [("1", "+3V3A"), ("2", "GND")], "20", 1.6),
     ("C325", "100n", C0603, [("1", "+3V3A"), ("2", "GND")], "21", 1.6),
     ("C326", "100n", C0603, [("1", "NRST"), ("2", "GND")], "14", 1.6),
@@ -341,7 +341,7 @@ MCU_SUPPORT = [
     ("C310", "100n", C0603, [("1", "+3V3"), ("2", "GND")], "75", 1.6),
     ("C313", "100n", C0603, [("1", "+3V3"), ("2", "GND")], "54", 1.6),
     ("C311", "100n", C0603, [("1", "+3V3"), ("2", "GND")], "50", 1.6),
-    ("C322", "100n", C0603, [("1", "+3V3"), ("2", "GND")], "27", 1.6),
+    ("C322", "100n", C0603, [("1", "+3V3"), ("2", "GND")], "27", (-7.6, -8.6)),    # in the empty corner beside pins 26 / 27
     ("C320", "100n", C0603, [("1", "+3V3"), ("2", "GND")], "100", 1.6),
     ("C318", "1u", C0603, [("1", "+3V3A"), ("2", "GND")], "20", 3.0),
     ("C317", "1u", C0603, [("1", "+3V3A"), ("2", "GND")], "21", 3.0),
@@ -1332,7 +1332,7 @@ for _x, _y in STANDOFFS:
 
 
 # the USB pair's B.Cu copper (tools/route_usb.py): connector -> ESD, ESD -> switch, switch -> vias, vias -> MCU pins 56 / 57
-USB_ROOM = [(110.6, 4.6, 115.0, 7.4), (112.3, 7.0, 113.5, 11.4), (112.4, 15.2, 118.6, 17.0), (117.2, 22.2, 119.9, 25.4), (124.4, 97.6, 128.4, 101.6)]
+USB_ROOM = [(110.6, 4.6, 115.0, 7.4), (112.3, 7.0, 113.5, 11.4), (112.4, 15.2, 118.6, 17.0), (117.2, 22.2, 119.9, 25.4), (124.4, 98.4, 128.4, 101.6)]
 for _x0, _y0, _x1, _y1 in USB_ROOM:
     UK._fill(OCC, [(_x0, _y0), (_x1, _y0), (_x1, _y1), (_x0, _y1)], 0.0)
 ESD_AT = (113.95, 13.2)          # key-area mm: below H22, between the sensor rows of R1C6 and R1C7
@@ -1602,7 +1602,7 @@ for _ref, _n, _xpad in (("C327", "HSE_OUT", "3"), ("C328", "HSE_IN", "1")):
     _q = pad_xy(xtal, _xpad)
     _sat_to(C0603, _ref, XTAL_CAP, (_q[0] + _side * 1.5, _q[1] + (1.8 if _q[1] > (_p12[1] + _p13[1]) / 2 else -1.8)), [("1", _n), ("2", "GND")], near=[("1", _q)])
 for ref, val, lib_fp, pn, pin, d in MCU_SUPPORT:
-    _sat_to(lib_fp, ref, val, _pin_out(pin, d), pn, near=[("1", pad_xy(mcu, pin))])
+    _sat_to(lib_fp, ref, val, (MCU_POS[0] + d[0], MCU_POS[1] + d[1]) if isinstance(d, tuple) else _pin_out(pin, d), pn, near=[("1", pad_xy(mcu, pin))])
 # Bootloader entry without a button: the select pull-downs hold every mux on Y0 from reset, so the
 # bootloader reads MUX0_OUT once (no select writes) and stays in DFU if that key is pressed.
 BOOT_KEY = [KEYS[i]["id"] for i, s in mux_slot.items() if s == (0, 0)][0]
