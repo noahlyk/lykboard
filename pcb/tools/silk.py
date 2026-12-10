@@ -625,7 +625,9 @@ class Silk:
         for d in sorted(labels, key=lambda d: -len(d.GetText())):
             self.style(d, s["h"] if len(d.GetText()) < 12 else 1.2)
             p = d.GetPosition()
-            if not self.place(d, p.x / M, p.y / M, 3.5, grid, angles=(d.GetTextAngleDegrees() % 180, 90 if d.GetTextAngleDegrees() % 180 == 0 else 0)):
+            angles = (d.GetTextAngleDegrees() % 180, 90 if d.GetTextAngleDegrees() % 180 == 0 else 0)
+            # the board label has no place it must be: search the whole neighbourhood before giving it up
+            if not (self.place(d, p.x / M, p.y / M, 3.5, grid, angles) or d.GetText().startswith("lykboard rev") and self.place(d, p.x / M, p.y / M, 40.0, grid, angles)):
                 report["hidden"].append("label " + d.GetText())
                 b.Remove(d)
             else:
@@ -703,6 +705,8 @@ class Silk:
             if placed.hit(rect(bb, -0.02)):
                 bad.append("%s: overlaps another label" % name)
             placed.add(rect(bb))
+        if sum(name.startswith("'lykboard rev") for name, _ in texts) != 1:
+            bad.append("the board label 'lykboard rev ...' is not on the silk exactly once")
         wanted = {f.GetValue().replace("PLACEHOLDER_", "") for f in b.GetFootprints()
                   if str(f.GetFPID().GetLibItemName()) == "SW_PLACEHOLDER_GateronLP_Magnetic"}
         for k in sorted(wanted):
