@@ -49,10 +49,9 @@ SW_TRAVEL = 3.5                   # total travel, Gateron LP Jade product page /
 SW_STEM_INSERT = 2.5              # UNVERIFIED stem length inside the cap socket
 SW_STEM_WELL = 5.7                # UNVERIFIED square opening in the housing the stem collar (dia 5.70 [SPEC]) slides in (depth = travel + 0.2)
 SW_SENSOR_OFFSET = 4.30           # [SPEC] Hall sensor centre 4.30 from the switch centre, toward the logo side
-SW_TURN_EXCEPT = ("R1C7", "T1", "T2", "T3", "T4")   # every switch is mounted turned 180 deg (sensor toward the back of the key)
-                                  # except these (pcb/tools/underkeys.py SENSOR_TURN_EXCEPT).  The KiCad switch footprint is
-                                  # symmetric and NOT turned; the turn is read from where each key's sensor U<n> sits and
-                                  # applied to the CAD switch instance; check.py asserts it against this list
+SW_TURN_EXCEPT = ()               # HARD RULE (owner): all 76 switches go in the same way round, as drawn: logo side (Hall sensor,
+                                  # SOUTH) to the typist, LED window to the USB-C.  No key is turned 180 deg (thumbs follow their
+                                  # 20 deg tilt).  Read from where each key's sensor U<n> sits; check.py fails on any turned key
 SW_PCB_PEG_HOLE = 1.70            # [SPEC] PCB holes the drawing asks for: 2 x dia 1.70 for the pegs ...
 SW_PCB_POST_HOLE = 5.20           # [SPEC] ... and dia 5.20 for the centre post (check.py compares the KiCad footprint)
 PLATE_WINDOW = 14.00              # [SPEC] plate window, square (+0.05 / -0.02); KiCad plate has 0.5 mm corner radii

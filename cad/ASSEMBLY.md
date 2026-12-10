@@ -63,6 +63,14 @@ Options (every one is a parameter at the top of `src/model.py`; the checks verif
 
 A countersink in the plate is possible but only barely (1.2 plate, head k 1.2): the head is the plate thickness. Pan-head recess pockets in a thicker local plate are not done: a thicker plate cannot fit the switch (shoulder is on the plate top, latches need 1.2).
 
+## Fitting the switches: one rule, no exceptions
+
+Every one of the 76 switches goes into the plate the same way round: the side with the Hall-sensor window (the logo side) points
+**toward you** (south), the switch's RGB window points **toward the USB-C** (north). The four thumb keys follow their own
+20 degree tilt. There is no key that goes in turned; `pcb/tools/check_leds.py` (in `make check`) and the CAD check
+`switch orientation (sensor side)` fail if the board ever disagrees. Check the sample switch against a board first
+(`docs/bringup.md` A1): which side the sensor window is on is read from Gateron's drawing.
+
 ## Parts and where their geometry comes from
 
 | Part | Count | Geometry | Checks |
@@ -70,7 +78,7 @@ A countersink in the plate is possible but only barely (1.2 plate, head k 1.2): 
 | PCB | 1 | KiCad STEP of `steno.kicad_pcb` re-extruded to 1.2; outline 2.50 from the keycaps = 2.00 beyond the 19.29 key cells | `pcb outline bbox`, `PCB outline vs keycaps`, `pcb round holes vs KiCad pads` |
 | Plate | 1 | KiCad STEP of `plate.kicad_pcb`; outline = `plate-outline.json` (PCB + 2.3); 76 windows 14.00 square (R 0.5); 22 M2 holes | `plate outline bbox`, `plate switch windows`, `plate holes = PCB holes` |
 | Case tray | 1 (+2 halves) | floor 1.6 + walls 2.0 on the `plate-outline.json` outline; 0.3 from the PCB; 22 floor holes; USB-C cutout | `wall thickness`, `case walls clear the PCB`, `plate flush with the case outer face`, `case split`, `printable *` |
-| Switches | 76 | Gateron LP Magnetic Jade [SPEC] dimensions. Turned 180 deg except R1C7, T1-T4. The turn is read from each key's Hall sensor position (4.30 from the centre) | `switch orientation (sensor side)`, `switch PCB holes = drawing`, `switch peg / post fit` |
+| Switches | 76 | Gateron LP Magnetic Jade [SPEC] dimensions. All 76 in the same way round (thumbs with their 20 deg tilt): logo / Hall sensor side SOUTH (toward you), LED window NORTH (toward the USB-C). Read from each key's Hall sensor position (4.30 from the centre) | `switch orientation (sensor side)`, `switch PCB holes = drawing`, `switch peg / post fit` |
 | Keycaps + stems | 76 + 76 | F5 flat 18.29, 1.0 gaps | `cap gap`, `caps at bottom-out` |
 | Lower standoffs / upper spacers | 22 / 22 | hex AF 3.5, 3.0 / 1.30 | `standoff reach`, `lower standoffs vs bottom parts`, `upper spacers vs switch housings` |
 | Screws | 22 + 22 | top ISO 7380 M2x5; bottom M2 flat head M2x3 in a floor countersink | `screw lengths / thread`, `bottom screw heads vs the floor underside`, `top screw heads vs the plate top` |
@@ -107,7 +115,7 @@ Nearest case surface, post or screw to any brain part: 1.20 mm (the floor under 
 | `EDGE_FROM_CAP` | 2.5 | PCB outline to the nearest keycap |
 | `SW_ABOVE_PLATE`, `SW_SHOULDER_TO_CASE` | 3.35, 2.50 | [SPEC] |
 | `SW_PEG_D`, `SW_PEG_X`, `SW_PCB_PEG_HOLE`, `SW_PCB_POST_HOLE` | 1.70, 5.075, 1.70, 5.20 | [SPEC] |
-| `SW_SENSOR_OFFSET`, `SW_TURN_EXCEPT` | 4.30, R1C7 T1 T2 T3 T4 | [SPEC] / `pcb/tools/underkeys.py` |
+| `SW_SENSOR_OFFSET`, `SW_TURN_EXCEPT` | 4.30, none | [SPEC] / `pcb/tools/underkeys.py` |
 | `STANDOFF_LOW_H`, `STANDOFF_HEIGHT` | 3.0, 1.30 (= 2.50 - 1.20) | see open question 2 |
 | `USB_FLOOR_POCKET`, `USB_POCKET_MARGIN` | True, 0.5 | floor pocket under the USB-C |
 | `TOP_SCREW_MODE`, `BOTTOM_SCREW_MODE` | button, countersunk | see "Thinner and flusher" |

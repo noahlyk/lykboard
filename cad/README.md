@@ -67,7 +67,7 @@ The **plate is the top surface**; the case is a tray (floor + walls). The plate 
 
 Dimensions marked [SPEC] in `src/model.py` come from that drawing (page 7, via `docs/research-hardware-gates.md`): top housing 14.60, lower body 14.00 -0.05 (modelled 13.95) in a 14.00 plate window, housing 3.35 above the shoulder, shoulder to case bottom 2.50, pegs dia 1.70 at +-5.075 and 3.00 long, post dia 5.00 ending 6.20 below the shoulder, stem cross 4.00 x 1.10 / 1.28, travel 3.5. Still UNVERIFIED: corner radii, the stem well, stem insert, cap numbers, and the stem height above the housing (3.6, scaled off the drawing, +-0.2).
 
-**Orientation.** The Hall sensor sits 4.30 from the switch centre on the logo side. 71 switches are mounted turned 180 deg (sensor toward the back of the key), and R1C7 and T1-T4 are not. The KiCad switch footprint is symmetric and not turned, so the CAD reads each key's turn from where its sensor U<n> sits and rotates the switch instance. `SW_TURN_EXCEPT` is the expected list, and check.py fails on any mismatch.
+**Orientation.** The Hall sensor sits 4.30 from the switch centre on the logo side. All 76 switches are mounted the same way round, as drawn: sensor side south (toward the typist), LED window north; no key is turned. The KiCad switch footprint is symmetric and not turned, so the CAD reads each key's turn from where its sensor U<n> sits and rotates the switch instance. `SW_TURN_EXCEPT` is the expected list, and check.py fails on any mismatch.
 
 Spacer height: `ASSEMBLY.md` open question 2.
 

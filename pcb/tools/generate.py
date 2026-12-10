@@ -468,9 +468,6 @@ USB_EDGE_FROM_A_ROW = 6.03       # A contact row to the back edge.  KiCad footpr
                                  # case wall; cad/ depends on it), shell pads 0.375 mm from the edge.  GCT drawing: 2.60 mm
                                  # stakes to edge vs the footprint's 2.025 (UNVERIFIED, docs/STATUS.md 2.1)
 USB_SUPPORT = [  # (ref, value, footprint, anchor dx from USB_X, dy from the back edge, rotations, nets): satellite search
-    # ST USBLC6-2: 1/6 = I/O1, 3/4 = I/O2, 2 = GND, 5 = VBUS (KiCad Power_Protection symbol)
-    ("U303", "USBLC6-2SC6", ("Package_TO_SOT_SMD", "SOT-23-6"), -3.54, 11.0, (90,),
-     [("1", "USB_DM_J"), ("6", "USB_DM_J"), ("3", "USB_DP_J"), ("4", "USB_DP_J"), ("2", "GND"), ("5", "VBUS_RAW")]),
     ("R301", "5.1k", R0603, -7.5, 5.0, (0, 90), [("1", "CC1"), ("2", "GND")]),
     ("R302", "5.1k", R0603, -9.5, 3.0, (0, 90), [("1", "CC2"), ("2", "GND")]),
 ]
@@ -1303,7 +1300,7 @@ for _p, _n in (("1", "+3V3"), ("2", "BOOT0"), ("3", "USB_DM_J"), ("4", "USB_DP_J
     conn(_sw, _p, _n)
 mark_fp(_sw, 0.4)
 
-sat(C0603, "C331", "100n", pad_xy(_sw, "1"), [("1", "+3V3"), ("2", "GND")], rots=(0, 90, 180, 270), margin=0.1)
+mark_fp(add(C0603, "C331", "100n", 115.0, 19.5, 90, "B", [("1", "+3V3"), ("2", "GND")]), 0.1)
 
 # ================================================================ STANDOFF HOLES
 def standoff(ref):
@@ -1334,6 +1331,23 @@ for _x, _y in STANDOFFS:
     UK._fill(OCC, [(_x + sx * 1.6, _y + sy * 1.6) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))], 0.0)
 
 
+# the USB pair's B.Cu copper (tools/route_usb.py): connector -> ESD, ESD -> switch, switch -> vias, vias -> MCU pins 56 / 57
+USB_ROOM = [(110.6, 4.6, 115.0, 7.4), (112.3, 7.0, 113.5, 11.4), (112.4, 15.2, 118.6, 17.0), (117.2, 22.2, 119.9, 25.4), (124.4, 97.6, 128.4, 101.6)]
+for _x0, _y0, _x1, _y1 in USB_ROOM:
+    UK._fill(OCC, [(_x0, _y0), (_x1, _y0), (_x1, _y1), (_x0, _y1)], 0.0)
+ESD_AT = (113.95, 13.2)          # key-area mm: below H22, between the sensor rows of R1C6 and R1C7
+for _r in (90, 270):                                       # D- (pin 1) must be the top left pad
+    _esd = add(("Package_TO_SOT_SMD", "SOT-23-6"), "U303", "USBLC6-2SC6", *ESD_AT, _r, "B", [])
+    _p1, _p3 = pad_xy(_esd, "1"), pad_xy(_esd, "3")
+    if _p1[0] < ESD_AT[0] and _p1[1] < ESD_AT[1]:
+        break
+    board.Remove(_esd)
+else:
+    raise AssertionError("ESD orientation search failed")
+register(_esd)
+for _p, _n in (("1", "USB_DM_J"), ("6", "USB_DM_J"), ("3", "USB_DP_J"), ("4", "USB_DP_J"), ("2", "GND"), ("5", "VBUS_RAW")):
+    conn(_esd, _p, _n)
+mark_fp(_esd, 0.2)
 # ================================================================ PER-KEY RGB LEDS (experimental branch leds-pcb; docs/leds.md)
 # One SK6812MINI-E per key that has room (pcb/led-chain.json, tools/led_chain.py), soldered upside down to the UNDERSIDE with its lens
 # looking up through a routed cut-out under the switch's RGB window (tools/led_sites.py has the geometry and the evidence).  Daisy chain
@@ -1594,10 +1608,6 @@ for ref, val, lib_fp, pn, pin, d in MCU_SUPPORT:
 BOOT_KEY = [KEYS[i]["id"] for i, s in mux_slot.items() if s == (0, 0)][0]
 assert BOOT_KEY == "R1C1", BOOT_KEY
 
-# the USB pair's B.Cu copper (tools/route_usb.py): connector -> ESD, ESD -> switch, switch -> vias, vias -> MCU pins 56 / 57
-USB_ROOM = [(110.6, 4.6, 115.0, 6.9), (112.3, 10.6, 114.4, 15.4), (112.8, 15.2, 118.6, 17.0), (117.2, 22.2, 119.9, 25.4), (124.4, 97.6, 128.4, 101.6)]
-for _x0, _y0, _x1, _y1 in USB_ROOM:
-    UK._fill(OCC, [(_x0, _y0), (_x1, _y0), (_x1, _y1), (_x0, _y1)], 0.0)
 for ref, val, lib_fp, dx, dy, rots, pn in USB_SUPPORT:
     sat(lib_fp, ref, val, (USB_X + dx, BY + dy), pn, rots=rots)
 

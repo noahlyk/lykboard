@@ -85,7 +85,7 @@ def via(netname, x, y, locked=True, size=None):
 
 # start from an unrouted board: keep only the GND rim stitching vias generate.py drew
 for t in list([] if args.resume else board.GetTracks()):
-    if not (t.Type() == pcbnew.PCB_VIA_T and t.GetNetname() == "GND"):
+    if not (t.Type() == pcbnew.PCB_VIA_T and t.GetNetname() == "GND") and not t.IsLocked():     # locked: brain_decap.py / qfn_fanout.py ran first
         board.Remove(t)
 if not args.resume:                         # (removing items first makes pcbnew's Python layer return untyped objects)
     for z in list(board.Zones()):
@@ -110,9 +110,16 @@ def blocked(shape, layers, clr, skip_net):
         if bb.GetLeft() < x1 and bb.GetRight() > x0 and bb.GetTop() < y1 and bb.GetBottom() > y0:
             return True
     for c in STANDOFF_POS:
-        if bb.GetLeft() - mm(3) < c.x < bb.GetRight() + mm(3) and bb.GetTop() - mm(3) < c.y < bb.GetBottom() + mm(3) \
-                and shape.Collide(pcbnew.SHAPE_CIRCLE(c, mm(STANDOFF_KEEP)), 0):
-            return True
+        if bb.GetLeft() - mm(3) < c.x < bb.GetRight() + mm(3) and bb.GetTop() - mm(3) < c.y < bb.GetBottom() + mm(3):
+            if isinstance(shape, pcbnew.SHAPE_CIRCLE):
+                d = (shape.GetCenter() - c).EuclideanNorm() - shape.GetRadius()
+            else:                                           # a track segment
+                a_, b_ = shape.GetSeg().A, shape.GetSeg().B
+                dx, dy = b_.x - a_.x, b_.y - a_.y
+                t_ = max(0.0, min(1.0, ((c.x - a_.x) * dx + (c.y - a_.y) * dy) / (dx * dx + dy * dy or 1)))
+                d = math.hypot(c.x - a_.x - t_ * dx, c.y - a_.y - t_ * dy) - shape.GetWidth() / 2
+            if d < mm(STANDOFF_KEEP):
+                return True
     bb.Inflate(mm(clr + 1.0))
     for f in board.GetFootprints():
         if not f.GetBoundingBox().Intersects(bb):
@@ -149,7 +156,7 @@ def fanout(netname, w=W_STUB):
     code = net(netname).GetNetCode()
     done = shared = failed = 0
     pads = [p for f in board.GetFootprints() for p in f.Pads()
-            if p.GetNetCode() == code and not p.HasHole() and p.IsOnLayer(BCU) and not f.GetReference().startswith("TP")]
+            if p.GetNetCode() == code and not p.HasHole() and p.IsOnLayer(BCU) and not f.GetReference().startswith("TP") and f.GetReference() != "U400"]     # U400: the exposed pad has its own vias
     for p in pads:
         pxy = kxy(p.GetPosition())
         if p.GetParentFootprint().GetReference() in ("J2",):

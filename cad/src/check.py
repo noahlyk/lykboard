@@ -132,13 +132,13 @@ def source_checks(m, inst):
         "(spec 14.00 -0.05; body corner radius UNVERIFIED, must be >= 0.5 to clear the window corners)"
         % (nwin, M.PLATE_WINDOW, worst, M.SW_BOTTOM_W, (M.PLATE_WINDOW - M.SW_BOTTOM_W) / 2))
 
-    # switch orientation: turned 180 except SW_TURN_EXCEPT, sensor at SW_SENSOR_OFFSET
-    wrong = [k["id"] for k in m.keys if (k["turn"] == 0) != (k["id"] in M.SW_TURN_EXCEPT)]
+    # switch orientation: every switch as drawn (sensor south), sensor at SW_SENSOR_OFFSET
+    wrong = [k["id"] for k in m.keys if k["turn"] != 0 or k["id"] in M.SW_TURN_EXCEPT]
     serr = max(max(abs(k["sensor_local"][0]), abs(abs(k["sensor_local"][1]) - M.SW_SENSOR_OFFSET)) for k in m.keys)
     nt = sum(1 for k in m.keys if k["turn"])
     rec("PASS" if not wrong and serr < 0.01 else "FAIL", "switch orientation (sensor side)",
-        "%d switches turned 180 deg, %d as drawn (%s); every key's Hall sensor %.2f mm from the switch centre (worst error %.4f)%s"
-        % (nt, 76 - nt, ", ".join(sorted(k["id"] for k in m.keys if not k["turn"])), M.SW_SENSOR_OFFSET, serr,
+        "%d switches turned 180 deg, %d as drawn (all must be: sensor south, LED window north); every key's Hall sensor %.2f mm "
+        "from the switch centre (worst error %.4f)%s" % (nt, 76 - nt, M.SW_SENSOR_OFFSET, serr,
            "" if not wrong else "; WRONG: %s" % wrong))
 
     # switch holes in the PCB: drawing values and fit
@@ -171,7 +171,7 @@ def source_checks(m, inst):
 
     # stack heights against the switch drawing: case bottom on the PCB top, shoulder on the plate top
     e = []
-    for k in (m.keys[0], next(k for k in m.keys if k["turn"])):
+    for k in (m.keys[0], next(k for k in m.keys if k["rot"])):
         s = by["switch " + k["ref"]]
         bb = s.bounding_box()
         e += [abs(bb.max.Z - (L["plate_top"] + M.SW_ABOVE_PLATE)), s.distance_to(m.pcb), s.distance_to(m.plate),

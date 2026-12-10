@@ -17,7 +17,7 @@ VIA_PATH = 0.82                    # signal path through one F.Cu <-> B.Cu via (
 PITCH = W + GAP
 SMALL = (0.5, 0.3)                 # 0.5 mm pad pitch: a 0.6 mm via leaves only 0.10 mm to the neighbouring stub
 X_RUN = 116.9                      # key-area x of the pair on F.Cu: the gap between columns 6 and 7 (pegs at 112.0 / 119.5)
-X_ROW = 113.65                     # key-area x of the B.Cu pair between the sensor rows of R1C6 and R1C7
+X_ROW = 113.0                     # key-area x of the B.Cu pair west of standoff H22 (R1C6's right peg ends at 112.0)
 X_DOWN = 127.4                     # key-area x of the last southward piece, east of the MCU
 Y_EAST = 95.2                      # key-area y of the eastward piece (north line), south of row 5's LED windows
 MEANDER_Y = (42.0, 61.5, 80.5)     # where the shorter line's bumps go (between the key rows' hole lines)
@@ -51,7 +51,7 @@ def route(board, P, kxy, net, track, via, blocked):
     e1, e3, e4, e6 = (pad("U303", n) for n in ("1", "3", "4", "6"))      # DM west, DP west, DP east, DM east
     s3, s4, s6, s7, s8, s9 = (pad("U304", n) for n in ("3", "4", "6", "7", "8", "9"))
     p56, p57 = pad("U300", "56"), pad("U300", "57")
-    assert e1[1] < e6[1] and e3[1] < e4[1] and e1[0] < e3[0] < a6[0] - 1.0, ("ESD pin order or place changed", e1, e3, e4, e6)
+    assert e1[1] < e6[1] and e3[1] < e4[1] and e1[0] < e3[0] < a6[0], ("ESD pin order or place changed", e1, e3, e4, e6)
     assert s3[0] < s4[0] and s7[0] < s6[0] and s3[1] < s7[1], "USB switch orientation changed"
     assert p56[1] < p57[1] and p56[0] < X_DOWN - 2.5, "MCU pin order or place"
     lengths = {"USB_DP": 0.0, "USB_DM": 0.0, "USB_DP_J": 0.0, "USB_DM_J": 0.0}
@@ -69,23 +69,23 @@ def route(board, P, kxy, net, track, via, blocked):
     run("USB_DM_J", BCU, [a7, (ux["A7"], y_via)], NECK_C)
     via("USB_DM_J", ux["B7"], y_via, size=SMALL); via("USB_DM_J", ux["A7"], y_via, size=SMALL)
     run("USB_DM_J", FCU, [(ux["B7"], y_via), (ux["A7"], y_via)], W)
-    # D-: west on F.Cu under the left shell stake, a via over ESD pad 1 and down into it
-    xm, ym = e1[0], y_via + 1.05
-    run("USB_DM_J", FCU, [(ux["B7"], y_via), (xm + (ym - y_via), y_via), (xm, ym)], W)
-    via("USB_DM_J", xm, ym)
-    run("USB_DM_J", BCU, [(xm, ym), e1], W)
-    # D+: jumper on B.Cu below the D- vias, then 45 degrees down into ESD pad 3
+    # both lines run down WEST of standoff H22 (between it and R1C6's right peg), the ESD sits below it between the sensor rows
+    x_a, x_b = X_ROW - PITCH / 2, X_ROW + PITCH / 2        # D- west, D+ east
+    xm, ym = x_a - 0.12, y_via + 1.75                      # nudged west: 0.15 mm to the D+ line beside it
+    run("USB_DM_J", FCU, chamfer([(ux["B7"], y_via), (x_a, y_via), (xm, ym)], 0.9), W)
+    via("USB_DM_J", xm, ym, size=SMALL)
+    # D+: jumper on B.Cu below the D- vias
     run("USB_DP_J", BCU, [a6, (ux["A6"], y_j)], NECK_C)
     run("USB_DP_J", BCU, [b6, (ux["B6"], y_j)], NECK_C)
     run("USB_DP_J", BCU, [(ux["A6"], y_j), (ux["B6"], y_j)], W)
-    run("USB_DP_J", BCU, [(ux["A6"], y_j), (e3[0] + 0.85, y_j), (e3[0], y_j + 0.85), e3], W)
-    # ---- straight through the ESD (north pads -> south pads), then down between the sensor rows of R1C6 and R1C7 to the switch
+    run("USB_DM_J", BCU, [(xm, ym), (x_a, ym + (x_a - xm)), (x_a, e1[1] - (e1[0] - x_a)), e1], W)
+    run("USB_DP_J", BCU, chamfer([(ux["A6"], y_j), (x_b, y_j), (x_b, e3[1] - 1.9), (x_b + 0.8, e3[1] - 1.1), (e3[0] - 0.55, e3[1] - 1.1), (e3[0], e3[1] - 0.55), e3], 0.5), W)
+    # ---- straight through the ESD (north pads -> south pads), then east along the gap above U304
     run("USB_DP_J", BCU, [e3, e4], W)
     run("USB_DM_J", BCU, [e1, e6], W)
-    x_a, x_b = X_ROW - PITCH / 2, X_ROW + PITCH / 2        # D- west, D+ east
-    y_a, y_b = 16.0 + PITCH, 16.0                          # heading east the D+ line is the north one
-    run("USB_DM_J", BCU, chamfer([e6, (e6[0], e6[1] + 0.5), (x_a, e6[1] + 0.5 + (x_a - e6[0])), (x_a, y_a), (s3[0], y_a), s3], 0.7), W)
-    run("USB_DP_J", BCU, chamfer([e4, (e4[0], e4[1] + 1.0), (x_b, e4[1] + 1.0 + (x_b - e4[0])), (x_b, y_b), (s4[0], y_b), s4], 0.7), W)
+    y_a, y_b = 15.8 + PITCH, 15.8                          # heading east the D+ line is the north one
+    run("USB_DM_J", BCU, chamfer([e6, (e6[0], y_a), (s3[0], y_a), s3], 0.7), W)
+    run("USB_DP_J", BCU, chamfer([e4, (e4[0], y_b - 0.9), (e4[0] + 0.9, y_b), (s4[0], y_b), s4], 0.5), W)
     # ---- switch -> vias (B.Cu)
     vdm0, vdp0 = (s7[0], s7[1] + 1.7), (s6[0] + 0.55, s6[1] + 1.7)
     run("USB_DM", BCU, [s7, vdm0], W)

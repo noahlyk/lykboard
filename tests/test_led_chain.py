@@ -25,16 +25,16 @@ class LedChain(unittest.TestCase):
     def test_file_is_what_the_generator_gives(self):
         self.assertEqual(led_chain.chain(), self.c)
 
-    def test_starts_at_t1_and_hops_are_short(self):
-        self.assertEqual(self.c[0]["key"], "T1")                        # nearest the MCU: short data trace to the shifter
+    def test_starts_at_t3_and_hops_are_short(self):
+        self.assertEqual(self.c[0]["key"], "T3")                        # next to the data shifter
         self.assertEqual(self.c[-1]["key"], "R1C13")
         for a, b in zip(self.c, self.c[1:]):
             d = math.hypot(a["x"] - b["x"], a["y"] - b["y"])
             self.assertLess(d, 40.0, (a["key"], b["key"]))              # longest: R5C9 to T4 or T4 to R6C10, 37 mm
 
-    def test_dark_keys_are_the_ones_with_a_part_in_the_window(self):
-        self.assertEqual(sorted(led_chain.NO_LED), ["R1C7", "T2", "T3"])      # the USB-C pads, and the MCU under the two thumb windows
-        self.assertTrue(set(led_chain.NO_LED) <= set(self.keys))
+    def test_every_key_is_lit(self):
+        self.assertEqual(led_chain.NO_LED, ())
+        self.assertEqual(len(self.c), 76)
 
 
 if __name__ == "__main__":
