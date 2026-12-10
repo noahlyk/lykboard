@@ -28,7 +28,7 @@ import pcbnew
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import check_spec  # noqa: E402
+import check_spec
 
 M = 1e6
 V = pcbnew.VECTOR2I
@@ -41,6 +41,7 @@ TP_LABEL = {"VBUS": "VBUS", "+3V3": "3V3", "+3V3A": "3V3A", "GND": "GND", "MUX_S
             "BRAIN_USB_DP": "B+", "BRAIN_USB_DM": "B-", "LED_5V": "L5V", "LED_DATA5V": "LD"}
 SWD_LABEL = {"+3V3": "3V3", "SWDIO": "DIO", "SWCLK": "CLK", "NRST": "RST", "GND": "GND"}
 GROUP_LABEL = {"PP1": "BOOT0", "PP2": "RESET", "J400": "BRAIN", "J2": "SWD"}
+J2_LEGEND = "1:3V3 DIO\nCLK RST GND"      # J2's pin names as one line, where the board has no room to name each pin beside it
 PIN_ALIGN = 0.2          # mm a pin name (or its leader's end) may sit off its pad along the row
 FAN_PITCH = 1.75         # mm between J2's pin names
 LEADER_SLOPE = 1.0       # a leader runs at most this far along the row per mm toward it (45 degrees): flatter ones merge into one line
@@ -75,6 +76,21 @@ class Grid:
                     if o[0] < r[2] and r[0] < o[2] and o[1] < r[3] and r[1] < o[3]:
                         return True
         return False
+
+
+def strips(poly, h=0.2):
+    """boxes covering the polygon (mm points), one per horizontal strip of height h: its x extent inside the strip"""
+    y, top = min(p[1] for p in poly), max(p[1] for p in poly)
+    while y < top - 1e-9:
+        y1 = min(y + h, top)
+        xs = [p[0] for p in poly if y <= p[1] <= y1]
+        for (ax, ay), (bx, by) in zip(poly, poly[1:] + poly[:1]):
+            for v in (y + 1e-6, y1 - 1e-6):
+                if (ay - v) * (by - v) < 0:
+                    xs.append(ax + (bx - ax) * (v - ay) / (by - ay))
+        if xs:
+            yield (min(xs), y, max(xs), y1)
+        y = y1
 
 
 def rect(bb, m=0.0):
@@ -180,29 +196,44 @@ class Silk:
                 and d.GetShape() in (pcbnew.SHAPE_T_CIRCLE, pcbnew.SHAPE_T_RECT)]
 
     def courtyards(self, own=None):
-        """every part's courtyard; for `own` its body (the Fab outline) instead: where a mark of that part would be hidden"""
+        """every part's courtyard; for `own` its body (the Fab outline) instead: where a mark of that part would be hidden.
+        A courtyard is taken in its real shape (thin strips), so a tilted part or an empty corner does not claim its whole
+        bounding box.  An LED's courtyard covers its routed window; what hides silk there is only its body and pads (pads are
+        checked on their own), so its body outline stands for it."""
         g = Grid()
         for f in self.b.GetFootprints():
-            if own is not None and f.GetReference() == own:
-                body = [rect(d.GetBoundingBox()) for d in f.GraphicalItems() if d.GetLayer() == pcbnew.B_Fab and d.GetClass() == "PCB_SHAPE"]
-                if body:
-                    g.add((min(r[0] for r in body), min(r[1] for r in body), max(r[2] for r in body), max(r[3] for r in body)))
-                    continue
+            body = [d for d in f.GraphicalItems() if d.GetLayer() == pcbnew.B_Fab and d.GetClass() == "PCB_SHAPE"]
+            if own is not None and f.GetReference() == own and body:
+                r = [rect(d.GetBoundingBox()) for d in body]
+                g.add((min(q[0] for q in r), min(q[1] for q in r), max(q[2] for q in r), max(q[3] for q in r)))
+                continue
+            if f.GetReference().startswith("LED") and body:
+                corners = body[0].GetRectCorners()
+                for strip in strips([(p.x / M, p.y / M) for p in corners]):
+                    g.add(strip)
+                continue
             c = f.GetCourtyard(pcbnew.B_CrtYd)
-            if c.OutlineCount():
-                bb = c.BBox()
-                g.add(rect(bb))
+            for i in range(c.OutlineCount()):
+                o = c.COutline(i)
+                for strip in strips([(o.CPoint(k).x / M, o.CPoint(k).y / M) for k in range(o.PointCount())]):
+                    g.add(strip)
         return g
 
     def all_pads(self):
         return [(f.GetReference(), p.GetNumber(), p.GetPosition().x / M, p.GetPosition().y / M)
                 for f in self.b.GetFootprints() for p in f.Pads() if p.GetNumber() and p.IsOnLayer(pcbnew.B_Cu)]
 
+    @staticmethod
+    def oriented(pads):
+        """the pads a pin-1 mark could be read as belonging to: not those of resistors, capacitors, fuses, beads and test pads,
+        which have no first pin"""
+        return [q for q in pads if not re.match(r"(C|R|TP|FB|F)\d", q[0])]
+
     def mark_spot(self, ref, size, taken, pads):
         """centre nearest to ref's pad 1, within 5 mm, for a mark of size(x, y): off pads and other silk, nearest to pad 1, and outside
         every courtyard; where its own courtyard leaves no room (LQFP, QFN corners), at least outside its own body"""
         one = next(q for q in pads if q[0] == ref and q[1] == "1")
-        near = [q for q in pads if math.hypot(q[2] - one[2], q[3] - one[3]) < 12]
+        near = [q for q in self.oriented(pads) if math.hypot(q[2] - one[2], q[3] - one[3]) < 12]
         cand = sorted((math.hypot(i, j), one[2] + i * 0.1, one[3] + j * 0.1) for i in range(-50, 51) for j in range(-50, 51))
         free = self.fixed()
         for court in (self.courtyards(), self.courtyards(own=ref)):
@@ -284,7 +315,8 @@ class Silk:
             bb = d.GetBoundingBox()
             r = rect(bb, -0.02)
             x, y = (r[0] + r[2]) / 2, (r[1] + r[3]) / 2
-            q = self.points_at(pads, x, y)
+            # (a cathode bar still has to be nearest its diode among all pads)
+            q = self.points_at(pads if d.GetShape() == pcbnew.SHAPE_T_RECT else self.oriented(pads), x, y)
             name = "pin-1 mark at (%.2f, %.2f)" % (x, y)
             have[(q[0], q[1], d.GetShape() == pcbnew.SHAPE_T_RECT)] += 1
             if not d.IsSolidFill() or min(bb.GetWidth(), bb.GetHeight()) / M < (BAR[0] if d.GetShape() == pcbnew.SHAPE_T_RECT else 0.8) - 0.01:
@@ -328,15 +360,19 @@ class Silk:
         for d in self.north_marks():
             self.b.Remove(d)
         n_ = 0
+        holes = [p for f in self.b.GetFootprints() for p in f.Pads() if p.HasHole()]
         for key, (cx, cy), (nx, ny) in self.key_frames():
-            x, y = cx + nx * NORTH_DY, cy + ny * NORTH_DY
-            ax, ay = -ny * (NORTH_W - NORTH_H) / 2, nx * (NORTH_W - NORTH_H) / 2
             s = pcbnew.PCB_SHAPE(self.b)
             s.SetShape(pcbnew.SHAPE_T_SEGMENT)
-            s.SetStart(V(mm(x - ax), mm(y - ay)))
-            s.SetEnd(V(mm(x + ax), mm(y + ay)))
             s.SetLayer(self.FS)
             s.SetWidth(mm(NORTH_H))
+            for off in (0.0, -0.1, -0.2, 0.1, 0.2):              # a hair along the key's axis where a standoff hole is in the way
+                x, y = cx + nx * (NORTH_DY + off), cy + ny * (NORTH_DY + off)
+                ax, ay = -ny * (NORTH_W - NORTH_H) / 2, nx * (NORTH_W - NORTH_H) / 2
+                s.SetStart(V(mm(x - ax), mm(y - ay)))
+                s.SetEnd(V(mm(x + ax), mm(y + ay)))
+                if not any(h.GetEffectiveHoleShape().Collide(s.GetEffectiveShape(), mm(0.15)) for h in holes):
+                    break
             self.b.Add(s)
             n_ += 1
         return n_
@@ -356,11 +392,7 @@ class Silk:
     def check_led_marks(self):
         """each LED: SMD footprint with paste and mask on its pads, and one silk dot nearer pad 1 than any other pad"""
         bad = []
-        grid = Grid()                           # pads and holes only (self.fixed() holds the dots themselves)
-        for f in self.b.GetFootprints():
-            for p in f.Pads():
-                if p.IsOnLayer(pcbnew.B_Cu) or p.HasHole():
-                    grid.add(rect(p.GetBoundingBox(), 0.15))
+        all_ = [p for f in self.b.GetFootprints() for p in f.Pads()]
         for f in self.b.GetFootprints():
             ref = f.GetReference()
             if not ref.startswith("LED"):
@@ -378,8 +410,8 @@ class Silk:
             near = min(pads, key=lambda k: math.hypot(pads[k].GetPosition().x - c.x, pads[k].GetPosition().y - c.y))
             if near != "1":
                 bad.append(ref + ": its dot is nearest pad " + near)
-            bb = dots[0].GetBoundingBox()
-            if grid.hit(rect(bb, -0.05)):
+            reach = int((dots[0].GetRadius() + dots[0].GetWidth() / 2) + mm(0.15) - mm(0.002))     # true shapes: tilted pads
+            if any(p.GetEffectiveShape(pcbnew.B_Cu).Collide(c, reach) for p in all_ if p.IsOnLayer(pcbnew.B_Cu)):
                 bad.append(ref + ": pin-1 dot over a pad or hole")
         return bad
 
@@ -396,35 +428,42 @@ class Silk:
 
     def fan_out(self, row, grid):
         """J2: 1.0 mm names cannot stand side by side at 1.27 mm pitch, so they stand FAN_PITCH apart on one side of the row, each
-        with a leader that ends square to its own pad.  Returns [(pad, (text x, text y, leader from, leader to))] or None."""
+        with a leader that ends square to its own pad.  The row may run along x or along y: it is laid out in (u along the row,
+        v across it) and mapped back.  Returns [(pad, (text x, text y, leader from, leader to))] or None."""
+        across = abs(row[-1][2] - row[0][2]) < abs(row[-1][3] - row[0][3])          # a vertical header
+        row = sorted(row, key=lambda q: q[3] if across else q[2])
+        xy = (lambda u, v: (v, u)) if across else (lambda u, v: (u, v))
         probe = pcbnew.PCB_TEXT(self.b)
         probe.SetLayer(self.BS)
         probe.SetMirrored(True)
         self.style(probe)
-        probe.SetTextAngleDegrees(90)
-        sizes = []
+        probe.SetTextAngleDegrees(0 if across else 90)
+        sizes = []                                                                  # (along the row, across it)
         for q in row:
             probe.SetText(q[4])
             probe.SetPosition(V(0, 0))
             bb = probe.GetBoundingBox()
-            sizes.append((bb.GetWidth() / M, bb.GetHeight() / M))
-        mid, half = (row[0][2] + row[-1][2]) / 2, self.s["t"] / 2
+            sizes.append(xy(bb.GetWidth() / M, bb.GetHeight() / M))
+        uv = [xy(q[2], q[3]) for q in row]
+        mid, half, gap = (uv[0][0] + uv[-1][0]) / 2, self.s["t"] / 2, self.s["gap"]
         shifts = sorted((0.1 * i for i in range(-60, 61)), key=abs)
         for dist in (0.1 * i for i in range(28, 80)):
             for shift in shifts:
                 for side in (-1, 1):
                     out, boxes, lines = [], [], []
-                    for i, (q, (w, h)) in enumerate(zip(row, sizes)):
-                        x, y = mid + shift + (i - (len(row) - 1) / 2) * FAN_PITCH, q[3] + side * dist
-                        r = (x - w / 2 - self.s["gap"], y - h / 2 - self.s["gap"], x + w / 2 + self.s["gap"], y + h / 2 + self.s["gap"])
-                        a, c = (x, y - side * (h / 2 + 0.05)), (q[2], q[3] + side * LEADER_END)
-                        segs = list(self.along(a, c, half))
+                    for i, (q, (u0, v0), (w, h)) in enumerate(zip(row, uv, sizes)):
+                        u, v = mid + shift + (i - (len(row) - 1) / 2) * FAN_PITCH, v0 + side * dist
+                        (x, y), (dx, dy) = xy(u, v), xy(w / 2 + gap, h / 2 + gap)
+                        r = (x - dx, y - dy, x + dx, y + dy)
+                        a, c = (u, v - side * (h / 2 + 0.05)), (u0, v0 + side * LEADER_END)
+                        a_, c_ = xy(*a), xy(*c)
+                        segs = list(self.along(a_, c_, half))
                         if abs(a[0] - c[0]) > (a[1] - c[1]) * side * LEADER_SLOPE or grid.hit(r) or any(grid.hit(k) for k in segs) or not all(
-                                self.inner.Contains(V(mm(u), mm(v))) for u, v in ((r[0], r[1]), (r[2], r[3]), (r[0], r[3]), (r[2], r[1]))):
+                                self.inner.Contains(V(mm(p), mm(t))) for p, t in ((r[0], r[1]), (r[2], r[3]), (r[0], r[3]), (r[2], r[1]))):
                             break
                         boxes.append(r)
                         lines += segs
-                        out.append((q, (x, y, a, c)))
+                        out.append((q, (x, y, a_, c_)))
                     else:
                         for r in boxes + lines:
                             grid.add(r)
@@ -447,7 +486,7 @@ class Silk:
         alternating sides of the row (1.0 mm text does not fit side by side at 1.27 mm pitch)"""
         b = self.b
         pads = self.pad_names()
-        vocab = {q[4] for q in pads} | {q[5] for q in pads}
+        vocab = {q[4] for q in pads} | {q[5] for q in pads} | {J2_LEGEND}
         drop = []                                # removed last: pcbnew's python objects go bad after a Remove
         old, spare = collections.defaultdict(list), collections.defaultdict(list)
         for d in list(b.GetDrawings()):          # the old text objects are reused (same ids), the left-overs removed at the end
@@ -482,12 +521,10 @@ class Silk:
         # J2 pin names first: they have the least freedom
         drop += self.leaders_and_marks() + [d for d in b.GetDrawings() if d.GetClass() == "PCB_TEXT" and d.GetLayer() == self.BS and d.GetText() == "K"]
         fan = self.fan_out(sorted((q for q in pads if q[0] == "J2"), key=lambda q: q[2]), grid)
-        if fan is None:
-            report["hidden"] += ["label J2 " + q[4] for q in pads if q[0] == "J2"]
-        else:
+        if fan is not None:
             for q, (x, y, a, c) in fan:
                 t = new(q[4])
-                t.SetTextAngleDegrees(90)
+                t.SetTextAngleDegrees(0 if abs(a[1] - c[1]) < abs(a[0] - c[0]) else 90)
                 t.SetPosition(V(mm(x), mm(y)))
                 report["labels"] += 1
                 line = pcbnew.PCB_SHAPE(b)
@@ -526,6 +563,14 @@ class Silk:
             if not any(put(t, x, y, a) for _, x, y in cand for a in (0, 90)):
                 report["hidden"].append("label %s %s" % (ref, name))
                 drop.append(t)
+        j2 = [q for q in pads if q[0] == "J2"]
+        if fan is None and j2:                        # no room to name each pin: one line beside the header, after the marks
+            t = new(J2_LEGEND)
+            if self.place(t, sum(q[2] for q in j2) / len(j2), sum(q[3] for q in j2) / len(j2), 13.5, grid, angles=(0, 90)):
+                report["labels"] += 1
+            else:
+                drop.append(t)
+                report["hidden"].append("label J2 legend")
         return vocab, drop + [d for ds in spare.values() for d in ds]
 
     def check_pad_names(self, texts):
@@ -534,6 +579,12 @@ class Silk:
         bad, have = [], set()
         for d in texts:
             name = d.GetText()
+            if name == J2_LEGEND:
+                x, y = self.anchor(d)
+                if min(math.hypot(x - q[2], y - q[3]) for q in pads if q[0] == "J2") > 14.0:
+                    bad.append("'%s': too far from J2" % name)
+                have.update((q[0], q[1]) for q in pads if q[0] == "J2")
+                continue
             if name not in vocab:
                 continue
             x, y = self.anchor(d)

@@ -64,7 +64,24 @@ class Polisher(spec_fix.Fixer):
         return all(self.inner.Contains(P(*p)) for p in pts)
 
     def clean(self, t):
-        return not self.conflicts(t) and not self.over_hole(t)
+        return not self.conflicts(t) and not self.over_hole(t) and not self.over_cutout(t)
+
+    def over_cutout(self, t):
+        """True when track t comes closer than the edge clearance to a routed window (a hole in the board outline)"""
+        if not hasattr(self, "_cutouts"):
+            ol = pcbnew.SHAPE_POLY_SET()
+            self.b.GetBoardPolygonOutlines(ol, True)
+            self._cutouts = [(ol.CHole(0, i), ol.CHole(0, i).BBox()) for i in range(ol.HoleCount(0))]
+        sh = pcbnew.SHAPE_SEGMENT(t.GetStart(), t.GetEnd(), t.GetWidth())
+        bb = sh.BBox()
+        bb.Inflate(int(0.31 * M))
+        for hole, hb in self._cutouts:
+            if bb.Intersects(hb):
+                ps = pcbnew.SHAPE_POLY_SET()
+                ps.AddOutline(hole)
+                if ps.Collide(sh, int(0.3 * M)):
+                    return True
+        return False
 
     # 1 ---------------------------------------------------------------------------------------------------------------
     def cleanup(self):

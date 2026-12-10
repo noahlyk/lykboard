@@ -1419,8 +1419,8 @@ def led_footprint(ref):
     fp.Add(body)
     dot = pcbnew.PCB_SHAPE(fp)                   # pin-1 (GND) dot, outside the pad by the silk gap
     dot.SetShape(pcbnew.SHAPE_T_CIRCLE)
-    dot.SetCenter(VECTOR2I(mm(-LS.PAD_X), mm(LS.PAD_Y + LS.PAD_H / 2 + 0.2 + 0.3)))
-    dot.SetEnd(VECTOR2I(mm(-LS.PAD_X + 0.3), mm(LS.PAD_Y + LS.PAD_H / 2 + 0.2 + 0.3)))
+    dot.SetCenter(VECTOR2I(mm(-LS.PAD_X), mm(LS.PAD_Y + LS.PAD_H / 2 + 0.3 + 0.3)))
+    dot.SetEnd(VECTOR2I(mm(-LS.PAD_X + 0.3), mm(LS.PAD_Y + LS.PAD_H / 2 + 0.3 + 0.3)))
     dot.SetLayer(pcbnew.F_SilkS); dot.SetWidth(mm(0.15)); dot.SetFilled(True)
     fp.Add(dot)
     return fp
@@ -2071,6 +2071,7 @@ SILK_REF = (0.9, 0.8)                    # strip references and labels: text hei
 SILK_KEY = (0.8, 0.65)                   # per-key cells (3.2 mm part pitch)
 SILK_T, SILK_LINE_MIN = 0.15, 0.15
 SILK_PAD_GAP, SILK_EDGE_GAP, SILK_TEXT_GAP = 0.15, 0.5, 0.35
+from silk import PIN1 as PIN1_REFS  # noqa: E402
 from silk import TP_LABEL, SWD_LABEL, GROUP_LABEL as PP_LABEL  # noqa: E402  (tools/silk.py owns the pad names and places them)
 
 
@@ -2215,6 +2216,10 @@ def free_text(txt, size=SILK_REF):
     return t
 
 
+# tools/silk.py marks pin 1 of these with its own dot; the library's small triangle would take the dot's room
+for _f in [board.FindFootprintByReference(r_) for r_ in PIN1_REFS]:
+    if _f is not None:
+        drop_pin1_triangle(_f)
 silk_missing = []
 FPS = {f.GetReference(): f for f in board.GetFootprints()}
 for _f in board.GetFootprints():
