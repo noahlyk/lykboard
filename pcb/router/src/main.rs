@@ -22,7 +22,7 @@ use steno_router::{Settings, complete};
 const USAGE: &str = "usage: steno-router route --in board.json --out result.json [--nets A,B] [--rip-up] [--second-pass] [--threads N]
                     [--relaxed-width MM] [--relaxed-clr MM] [--explain NET[,NET]]
                     [--width MM] [--clr MM] [--via-cost CELLS] [--rip-cost CELLS] [--bcu-extra CELLS] [--connect-limit N] [--expand-cap N] [--hole-margin MM] [--allow-pad-vias]
-                    [--max-rip N] [--pair-tries N] [--keepout-margin MM] [--no-keepouts] [--quiet]
+                    [--negotiate STEPS] [--negotiate-secs S] [--max-rip N] [--pair-tries N] [--keepout-margin MM] [--no-keepouts] [--quiet]
        steno-router --version";
 
 fn num<T: std::str::FromStr>(
@@ -91,6 +91,8 @@ fn run() -> Result<(), String> {
             "--hole-margin" => s.hole_margin = num(&a, &mut args)?,
             "--expand-cap" => s.expand_cap = num(&a, &mut args)?,
             "--max-rip" => s.max_rip_nets = num(&a, &mut args)?,
+            "--negotiate" => s.negotiate = num(&a, &mut args)?,
+            "--negotiate-secs" => s.negotiate_secs = num(&a, &mut args)?,
             "--pair-tries" => s.pair_tries = num(&a, &mut args)?,
             _ => return Err(format!("unknown argument {a}\n{USAGE}")),
         }

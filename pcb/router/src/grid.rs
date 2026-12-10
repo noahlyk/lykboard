@@ -818,18 +818,37 @@ mod tests {
     fn keepout_closes_the_free_cells_around_the_hull_but_not_a_pads_own_halo() {
         let mut g = grid();
         // the part's two pads (nets 4 and 5) 2.0 mm apart: their halos (0.33) leave the middle of the gap free
-        let pads = [pad(4, [8.7, 9.7, 9.3, 10.3]), pad(5, [10.7, 9.7, 11.3, 10.3])];
+        let pads = [
+            pad(4, [8.7, 9.7, 9.3, 10.3]),
+            pad(5, [10.7, 9.7, 11.3, 10.3]),
+        ];
         g.build(&pads, &[], &square(), 0.8);
         let at = |g: &Grid, l: usize, x: f64, y: f64| {
             g.layers[l].owner[g.cy(y) as usize * g.nx + g.cx(x) as usize]
         };
-        assert_eq!(at(&g, F, 10.0, 10.0), 0, "the middle of the gap is free before");
-        assert!(g.layers[F].keepout.is_empty());
+        assert_eq!(
+            at(&g, F, 10.0, 10.0),
+            0,
+            "the middle of the gap is free before"
+        );
+        assert_eq!(g.layers[F].keepout.len(), 0);
         g.block_keepouts(&[keepout(&[4, 5])], 0.3);
         assert_eq!(at(&g, F, 10.0, 10.0), -1, "closed to everybody now");
-        assert_eq!(at(&g, F, 10.0, 10.5), -1, "0.28 beside the hull is inside the reach");
-        assert_eq!(at(&g, F, 10.0, 10.7), 0, "0.48 beside the hull is outside the reach");
-        assert_eq!(at(&g, F, 9.0, 10.0), 4, "a pad's own copper keeps its owner");
+        assert_eq!(
+            at(&g, F, 10.0, 10.5),
+            -1,
+            "0.28 beside the hull is inside the reach"
+        );
+        assert_eq!(
+            at(&g, F, 10.0, 10.7),
+            0,
+            "0.48 beside the hull is outside the reach"
+        );
+        assert_eq!(
+            at(&g, F, 9.0, 10.0),
+            4,
+            "a pad's own copper keeps its owner"
+        );
         assert_eq!(at(&g, B, 10.0, 10.0), 0, "the other layer is not touched");
         let id = g.layers[F].keepout[g.cy(10.0) as usize * g.nx + g.cx(10.0) as usize];
         assert_eq!(id, 1, "the cell remembers its keep-out (for --explain)");
@@ -842,8 +861,17 @@ mod tests {
         wide.build(&[], &[], &square(), 0.8);
         thin.block_keepouts(&[keepout(&[])], 0.2 + 0.075);
         wide.block_keepouts(&[keepout(&[])], 0.2 + 0.1);
-        let at = |g: &Grid, y: f64| g.layers[F].owner[g.cy(y) as usize * g.nx + g.cx(10.0) as usize];
-        assert_eq!(at(&thin, 10.5), 0, "0.28 beside the hull: free for a 0.15 mm track (reach 0.275)");
-        assert_eq!(at(&wide, 10.5), -1, "and closed for a 0.2 mm track (reach 0.3)");
+        let at =
+            |g: &Grid, y: f64| g.layers[F].owner[g.cy(y) as usize * g.nx + g.cx(10.0) as usize];
+        assert_eq!(
+            at(&thin, 10.5),
+            0,
+            "0.28 beside the hull: free for a 0.15 mm track (reach 0.275)"
+        );
+        assert_eq!(
+            at(&wide, 10.5),
+            -1,
+            "and closed for a 0.2 mm track (reach 0.3)"
+        );
     }
 }

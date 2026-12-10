@@ -70,7 +70,9 @@ pub struct ViaJson {
     pub locked: bool,
 }
 
-/// Keep-out of a part (see `pcb/tools/check_trespass.py`): the convex hull of the part's pad copper on `layer`; foreign
+/// Keep-out of a part (see `pcb/tools/check_trespass.py`).
+///
+/// It is the convex hull of the part's pad copper on `layer`; foreign
 /// nets stay `keepout_margin` (+ half a track) away from it.  `nets` are the net codes of the part's own pads.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct KeepoutJson {

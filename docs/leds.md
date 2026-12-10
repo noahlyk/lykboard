@@ -1,8 +1,24 @@
-# Per-key RGB LEDs (experimental branch `leds-pcb`)
+# Per-key RGB LEDs (experimental branch `leds-76-wip`)
 
 Status: experimental. Nothing is ordered or built; everything below is read from datasheets and drawings or measured on the board files
 by scripts. "Proven" means a script run on this branch; "assumed" means not proven. To get the no-LED board back: `git checkout main`
 (or `leds-experimental`'s parent) and use `pcb/kicad/` from there; the LED work is additive (section 10).
+
+## Status (branch `leds-76-wip`)
+
+| Gate | State |
+|---|---|
+| LEDs | 76 of 76 placed (generator and `check_leds.py`) |
+| Switch orientation | all 76 the same way: Hall sensor SOUTH (toward the typist), LED window NORTH (toward the USB-C); thumbs with their 20 degree tilt; no exceptions (asserted in `generate.py`, `check_leds.py`, CAD check) |
+| Layers | 4 (JLC04121H-7628), In1 solid GND |
+| Routing | in progress |
+
+## Switch orientation (hard rule)
+
+Every key: Hall sensor south of the switch centre, LED window and cut-out north of it. Fit every switch the same way round;
+there is no exception. The LED sits 4.95 mm north of the centre, on the clear light opening (3.95 .. 5.93 mm on Gateron's
+600 dpi drawing). Which side of the housing the sensor window is on is read from the drawing, not from a sample
+(`bringup.md` A1).
 
 ## 0. For firmware (read this first)
 
@@ -11,9 +27,9 @@ by scripts. "Proven" means a script run on this branch; "assumed" means not prov
 | Data pin | **PB5 = SPI1_MOSI, LQFP-100 pin 91**, net `LED_DATA3V3`, through a 74AHCT1G125 to 5 V and 330 ohm into the first LED. SPI1 TX DMA: DMA2 stream 3 or 5 (the ADCs use 0, 2, 4). `pins.rs` is unchanged: PB5 was free. |
 | Enable | **PB8 = pin 95** (the firmware agent's choice, free), net `LED_EN`, 100 k pull-down on the board: LEDs are off at reset and while the pin is not driven high. High = 5 V on. |
 | Fault | PB7 = pin 93, net `LED_FAULT`, open drain, active low, no external pull-up (enable the internal one). The firmware does not read it; it is wired anyway. |
-| Chain | `pcb/led-chain.json`, 60 entries `{index, key, ref, key_number, x, y}`, index 0 = nearest the shifter (T1). **16 of the 76 keys have no LED** (section 2.3): treat them as "no LED". Unchanged since commit `be1aba6`. |
-| LED | SK6812MINI-E-012: 12 mA per colour (36 mA white), 0.6 mA quiescent, 800 kbit/s, 24 bit per LED, 60 LEDs = 1440 bits = 1.8 ms per frame plus 80 us reset. VIH is 0.65 x VDD, so the shifter is required. |
-| Current | the load switch limits at 314 / 352 / 397 mA (min / nominal / max). Full white on all 60 would ask for 2.2 A: the switch clamps and the rail sags (see 5.3). Keep the firmware cap (250 mA). |
+| Chain | `pcb/led-chain.json`, 76 entries `{index, key, ref, key_number, x, y}`, one per key, index 0 = T3 (next to the shifter). The order changed with the 76-LED layout: firmware built from the 60-entry file must be rebuilt. |
+| LED | SK6812MINI-E-012: 12 mA per colour (36 mA white), 0.6 mA quiescent, 800 kbit/s, 24 bit per LED, 76 LEDs = 1824 bits = 2.3 ms per frame plus 80 us reset. VIH is 0.65 x VDD, so the shifter is required. |
+| Current | the load switch limits at 314 / 352 / 397 mA (min / nominal / max). Full white on all 76 would ask for 2.8 A: the switch clamps and the rail sags (see 5.3). Keep the firmware cap (250 mA). |
 
 ## 1. The decision in one paragraph
 
@@ -47,36 +63,32 @@ below the board): 1 GND, 2 DIN, 3 VDD, 4 DOUT. LCSC C5149201: 263 665 in stock, 
 Alternatives looked at (LCSC/JLC API, 2026-12-09): the SK6812MINI-RV (C7279958, 3.7 x 3.5) and -HS-RVA are ordinary top-mount parts ("RV" is
 an internal code, datasheet p.4: pads and lens on opposite faces; VIH 2.6 V, which would allow 3.3 V drive); SK6812SIDE-A-RVS (4 x 2 mm, 50 k in stock) is
 side-emitting; the true reverse-mount "6028" addressable parts exist only as C99xxxxxxx placeholders with zero stock. A top-side LED in the
-window (the way Gateron's own LED window is meant to be used) would put 60 parts on the top face and break "only switches and standoff holes on
+window (the way Gateron's own LED window is meant to be used) would put 76 parts on the top face and break "only switches and standoff holes on
 the top" and the plate/PCB stack; it is the fallback if the upside-down lead soldering fails (same part, same cut-out, pads on the top face instead).
 
 **Assumed, not proven:** that the leads' *upper* faces (the faces away from the part's normal solder side) take solder. Leadframes are normally
 plated all round, the datasheet shows flat leads, and the pads are 1.3 mm long so a fillet forms on the lead's end and side, but only a real sample proves it.
 Test it first (section 8).
 
-### 2.3 Keys without an LED (measured on the routed board)
+### 2.3 Every key has an LED
 
-16 keys have something fixed in their window area (cut-out 3.6 x 3.2 mm, pads out to 3.4 mm, with margins), found with the real geometry on the committed board
-and asserted by `generate.py` from the placed parts:
+76 of 76. The first LED design applied the LEDs to the routed no-LED board and left 16 keys dark (muxes, MCU and test pads sat in
+their windows). This board is a fresh placement and route with the 76 cut-outs reserved first:
 
-| Keys | Why |
-|---|---|
-| R1C7 | the only switch not turned 180 degrees besides the thumbs and it sits in front of the USB-C: its window is on J1's contact pads |
-| R1C4 R1C9 R1C12 R2C2 R2C6 R3C11 R4C8 R5C2 R5C5 R5C11 | the ten SN74LV4051A muxes U201 to U210 sit in the band under those keys |
-| T2 T3 | the STM32 (U300) and its decoupling caps C310 C315 C319 C320 C321 |
-| T4 | J400 (unfitted dev-board pad row) |
-| R5C7 R6C10 | C316, TP11, TP12 and TP17, TP18 (test pads) |
-
-Moving the muxes (and the test pads) would free all but the T keys and R1C7, but each mux carries 12 nets and the board is routed: that is a
-re-route, not a delta. Not done. The lit keys are 60 of 76.
+* the switch orientation rule below puts every LED on the north side of its key;
+* the muxes are TSSOP-16 (SN74LV4051APWR, C7793, same pinout as the SOIC-16) in the band between a row's sensor stages and
+  the next row's LED windows;
+* the MCU keeps its place in the middle, its courtyard drawn as the package really is (the four corners are empty), between
+  the thumb keys' LEDs; its capacitors and crystal are placed by search around it;
+* the USB-C sits at x = 115.74, in line with the gap between the middle thumbs; its ESD part is below standoff H22.
 
 ## 3. The circuit
 
 ```
 VBUS -(C500 100n)- U500 TPS2553DBV IN ... OUT = LED_5V -(C501 47 u)-+- C502 100n + U501 VCC
-                   EN <- LED_EN (PB8), R501 100k to GND            +- 60 x [LED VDD + its 100 nF C6xx]
+                   EN <- LED_EN (PB8), R501 100k to GND            +- 76 x [LED VDD + its 100 nF C6xx]
                    ILIM - R500 75k - GND, FAULT -> LED_FAULT (PB7)
-PB5 -(R503 100k to GND)- U501 74AHCT1G125 A, /OE = GND, Y -(R504 330)- LED_DIN0 -> LED T1 DIN ... DOUT -> DIN ... (60 LEDs)
+PB5 -(R503 100k to GND)- U501 74AHCT1G125 A, /OE = GND, Y -(R504 330)- LED_DIN0 -> LED T1 DIN ... DOUT -> DIN ... (76 LEDs)
 ```
 
 * **Load switch** TPS2553DBVR (TI SLVS841E, LCSC C55266, $0.54, in stock 18.4 k): 85 mohm, 2.5 .. 6.5 V, soft start (rise 0.2 .. 1.5 ms, 1 uF / 100 ohm), current limit
@@ -86,25 +98,24 @@ PB5 -(R503 100k to GND)- U501 74AHCT1G125 A, /OE = GND, Y -(R504 330)- LED_DIN0 
 * **Level shifter** SN74AHCT1G125DBVR (C7484, $0.126, 25 k): VIH 2 V, powered from the switched rail so it draws nothing when the LEDs are off; /OE tied low; 100 k
   pull-down on A so the chain input is low when PB5 floats (reset, analog mode). **Firmware: keep PB5 low while PB8 is low** (a high input into an unpowered 74AHCT leaks through its input diode).
 * **330 ohm** R504 after the shifter: damps the edge into the 20+ mm first hop (about 10 pF: 3 ns, negligible against the 1.25 us bit).
-* **Reservoir** C501 47 uF X5R 10 V 1206 (C96123, basic): 25 .. 30 uF left at 5 V DC bias (typical, not checked against the curve), against the inrush of 47 uF + 60 x 0.1 uF = 53 uF at the limit
+* **Reservoir** C501 47 uF X5R 10 V 1206 (C96123, basic): 25 .. 30 uF left at 5 V DC bias (typical, not checked against the curve), against the inrush of 47 uF + 76 x 0.1 uF = 55 uF at the limit
   0.31 A: 5 V in about 1 ms.
 * **Decoupling: one 100 nF 0603 per LED** (C601 .. C676, numbered like the key). Why not fewer: the per-LED current steps (36 mA, edges of 18 / 22 ns per the SK6812
   datasheet) are small, and a shared 19 mm trunk (about 10 nH) would only give tens of millivolts, far inside the 0.65 VDD data margin, so electrically a cap per
-  4 LEDs would work. The cap per LED is for the **noise** argument (section 6): it keeps the pulse loop to a few mm instead of a rail length. Cost: 60 x 0.002 USD; room: there is.
-  The caps sit beside each LED's VDD pad on its own row (59 of 60) or beyond it (1).
+  4 LEDs would work. The cap per LED is for the **noise** argument (section 6): it keeps the pulse loop to a few mm instead of a rail length. Cost: 76 x 0.002 USD; room: there is.
+  The caps sit beside each LED's VDD pad on its own row or beyond it in y.
 
 ## 4. The board
 
-* Parts (all bottom): 60 LEDs, 60 caps, U500, U501, C500, C501, C502, R500, R501, R503, R504, TP19 (LED_5V), TP20 (LED data after the 330). 540 parts, was 409.
-* Footprint `LED_SK6812MINI-E_ThroughBoard` (generated, `steno_fp.pretty`): four 1.3 x 0.82 pads at x = +-2.75, y = +-0.75, **the cut-out (Edge.Cuts, 3.6 x 3.2 mm, corner R 0.5)
-  inside the footprint**, a silk dot at pad 1 (GND). 0.30 mm from every pad to the cut-out edge, 0.30 mm to any other copper (`check_leds.py`).
-  JLC routes slots with a 0.8 mm tool at +-0.2 mm: the body 3.2 x 2.8 sits 0.2 / 0.2 mm in the cut-out with the tolerance used up: **ask the fab to confirm the routing tolerance** (section 9).
-* The 4 pads per LED: GND and the cap's GND get a via each (into the In1 ground plane), VDD joins its cap by a short track, DIN/DOUT chain through `LED_LINK<i>` nets.
-  The LED is turned 0 or 180 degrees so DIN faces the previous LED and DOUT the next (`generate.py` chooses by distance).
-* Placement is a **delta**, not a regenerate: `pcb/tools/route_leds.sh` (generate, `add_parts.py`, `led_delta.py`: site copper and rip-up where a cut-out
-  touches copper, `qfn_fanout.py` for the three MCU pins, the Rust router in locked stages, the same clean-up as `route_delta.sh`). The router got two options: `--bcu-extra`
-  (penalty on B.Cu, used for the 5 V rails) and `--connect-limit`; `export_board.py` now writes board cut-outs as obstacles. Routed result and DRC: section 7.
-* Supply/shifter parts sit in free B.Cu spots measured on the routed board (`placement.json` "leds").
+* Parts (all bottom): 76 LEDs with their 100 nF, U500, U501, C500, C501, C502, R500, R501, R503, R504, TP19 (LED_5V), TP20 (LED data
+  after the 330 ohm).
+* Footprint `LED_SK6812MINI-E_ThroughBoard` (generated, `steno_fp.pretty`): four 1.3 x 0.82 pads at x = +-2.75, y = +-0.75, **the
+  cut-out (Edge.Cuts, 3.6 x 3.2 mm, corner R 0.5) inside the footprint**, a silk dot at pad 1 (GND). 0.30 mm from every pad to the
+  cut-out edge, 0.30 mm from any other copper (`check_leds.py`). JLC routes slots with a 0.8 mm tool at +-0.2 mm: the 3.2 x 2.8
+  body sits 0.2 / 0.2 mm inside with the tolerance used up: **ask the fab to confirm the routing tolerance**.
+* **5 V rails** (`tools/route.py` `rails()`): one 0.5 mm F.Cu rail per row just north of its LEDs and two vertical trunks, over the
+  solid In1 ground; each LED's capacitor taps it through a short B.Cu stub and a via. The thumbs are joined by the router.
+* Chain order: `pcb/led-chain.json` (76 entries, index 0 = T3, next to the shifter).
 
 ## 5. Power
 
@@ -115,14 +126,14 @@ branch from VBUS after the PTC and the TVS, so the TVS protects the TPS2553 (abs
 
 ### 5.2 Budget
 
-LED supply: 250 mA firmware cap (about 7 LEDs at full white, or all 60 at about 20 %), 352 mA hard limit (397 mA worst case). Total VBUS: 330 + 250 = 580 mA typical,
+LED supply: 250 mA firmware cap (about 7 LEDs at full white, or all 76 at about 16 %), 352 mA hard limit (397 mA worst case). Total VBUS: 330 + 250 = 580 mA typical,
 530 + 397 = 930 mA worst. **This is above the 500 mA of USB 2.0** and above the PTC's hold current when warm (the Bourns MF-NSMF075-2 holds 0.75 A at 23 C
 and about 0.5 A at 60 C, from its derating curve, not measured): a hot PTC can trip with the LEDs on. Not changed here. If bring-up shows it: swap F1 for a 1.1 A part of the
 same 1206 footprint (MF-NSMF110-2 class, check 6 V rating and stock) or lower the firmware cap. Everything above the 500 mA is a host-port question: see `docs/bringup.md` B2 (measure).
 
 ### 5.3 What happens at the worst case
 
-All LEDs asked at full white (2.2 A): the TPS2553 goes into constant-current at 314 .. 397 mA, the LED rail sags (LEDs dim, data may glitch below 3.7 V),
+All LEDs asked at full white (2.8 A): the TPS2553 goes into constant-current at 314 .. 397 mA, the LED rail sags (LEDs dim, data may glitch below 3.7 V),
 the 5 V (VBUS) input is not pulled down by more than the limit, and the 3.3 V LDO (dropout 0.15 V at 0.33 A, input at least 4.5 V with the PTC drop) stays in regulation. Held in the limit with a large drop the switch heats
 (P = I x (5 - VOUT), up to 1.4 W in a SOT-23: it cycles on thermal shutdown); only a firmware bug causes it. No brown-out of the 3.3 V rail from the LED side: **assumed** from the arithmetic, proven only on a board.
 Sag below 3.7 V also drops the shifter's VCC (it needs 4.5 V min): LED data stops, no damage.
@@ -144,7 +155,7 @@ quiescent of the LEDs would break the 2.5 mA suspend limit, which is why they ar
   The 3.3 V stage (PB5 -> shifter) is short and uses a slow GPIO speed setting (firmware: set PB5 to low or medium speed). **What firmware can do if noise shows:** blank the LED update (hold the SPI quiet, LEDs keep their last frame) during the 48 us ADC scan windows:
   one frame is 1.8 ms and a scan 48 us every 125 us, so updating in the gaps would need the frame split; or run the LEDs at a lower PWM load. Needs a measurement (`bringup.md`: scope TP3 with and without LED traffic, and
   `lykboard-calib` noise with LEDs at 0 / 25 / 100 %).
-* **Return currents at the cut-outs:** each cut-out is a hole in all four layers. In1 and In2 get a 3.6 x 3.2 mm hole (0.3 mm clearance); ground return currents of nearby traces detour around it. 60 holes: about 0.8 % of the board area. Not simulated.
+* **Return currents at the cut-outs:** each cut-out is a hole in all four layers. In1 and In2 get a 3.6 x 3.2 mm hole (0.3 mm clearance); ground return currents of nearby traces detour around it. 76 holes: about 1 % of the board area. Not simulated.
 
 ## 7. Routing and check results
 
@@ -152,11 +163,11 @@ quiescent of the LEDs would break the 2.5 mA suspend limit, which is why they ar
 
 ## 8. Hand assembly
 
-* 60 LEDs and 60 caps (0603) more than the no-LED board; 14 more parts. Order: solder the LEDs with hot air or a stencil while the board is bare (**upside down relative to a normal part**: the board lies bottom-up, the LED is placed lens-down
+* 76 LEDs and 76 caps (0603) more than the no-LED board, plus the supply and data parts. Order: solder the LEDs with hot air or a stencil while the board is bare (**upside down relative to a normal part**: the board lies bottom-up, the LED is placed lens-down
   into the cut-out with the lead faces on the pads; paste, then hot air at the usual profile; the part sits in the hole by itself). Pitch is 1.5 mm between pads, 0.68 mm gaps: bridges are the risk; inspect. Pin 1 = GND = silk dot beside the pad.
 * Do a **test strip first**: three LEDs on a scrap board with the same cut-out (or the first real board, LEDs before everything else) and check the lead solder fillets, the
   light through a real Jade (window alignment, brightness, colour mixing through the cyan/transparent housing) and that the lens clears the switch. Only then solder the rest.
-* About 60 LEDs: 1 to 2 hours with hot air and paste; 76 caps more with the usual hand work.
+* About 76 LEDs: 2 to 3 hours with hot air and paste; 76 caps more with the usual hand work.
 * Silk label: after the last commit run `python3 tools/relabel.py`; the label must name a real commit (`pcb/README.md`).
 
 ## 9. Cost (LCSC, 2026-12-09, from `docs/order/lcsc.csv`)
@@ -170,7 +181,7 @@ quiescent of the LEDs would break the 2.5 mA suspend limit, which is why they ar
 3. **Fab tolerance** on the 3.6 x 3.2 cut-out (+-0.2 mm routing) against a 3.2 x 2.8 body; ask JLC for +-0.1 mm routing or widen the cut-out by 0.2 mm (then pads move out 0.2 mm).
 4. **PTC trip** with LEDs on when warm; USB 500 mA (5.2).
 5. **Noise** into the sensors: unmeasured (section 6).
-6. **16 keys without LED.**
+6. **The route** is a different one from the main board (placement, mux sites, MCU surroundings, USB path): nothing carries over from checks done on that copper.
 7. Not run: JLC assembly files for the LEDs (hand-built plan), the 3D models for KiCad (the LED has none).
 
 ## 11. To revert to the no-LED board

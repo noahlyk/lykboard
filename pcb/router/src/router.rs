@@ -50,6 +50,10 @@ pub struct Settings {
     /// Nets that are planes (never routed, their copper is fixed).
     pub skip_nets: Vec<String>,
     pub rip_up: bool,
+    /// Negotiated rip-up instead of the passes' join: the most rip steps (0 = off).
+    pub negotiate: usize,
+    /// Wall-clock budget of one negotiated pass, s (the best state so far is returned).
+    pub negotiate_secs: u64,
     /// Only these nets (empty: every net with more than one island).
     pub nets: Vec<String>,
     pub verbose: bool,
@@ -85,6 +89,8 @@ impl Default for Settings {
             pair_tries: 3,
             skip_nets: vec!["GND".into(), "+3V3A".into(), String::new()],
             rip_up: false,
+            negotiate: 0,
+            negotiate_secs: 400,
             nets: Vec::new(),
             verbose: true,
             allow_pad_vias: false,
@@ -94,7 +100,7 @@ impl Default for Settings {
     }
 }
 
-/// Lowest rule the relaxed pass may use, mm: the fab's regular 5 mil. The house spec is 0.15 (pcb/fab_spec.json); the relaxed pass is only the last resort for nets that cannot close at the normal rules, in practice the MCU escape area where the house spec grants this 0.127.
+/// Lowest rule the relaxed pass may use, mm: the fab's regular 5 mil. The house spec is 0.15 (`pcb/fab_spec.json`); the relaxed pass is only the last resort for nets that cannot close at the normal rules, in practice the MCU escape area where the house spec grants this 0.127.
 pub const MIN_RULE: f64 = 0.127;
 
 impl Settings {
@@ -141,6 +147,8 @@ pub struct Router {
     pub(crate) keepouts: Vec<Keepout>,
     pub(crate) stats: Stats,
     pub(crate) log: Vec<String>,
+    /// Rip-up history of the negotiated pass (`negotiate`).
+    pub(crate) hist: Option<[Vec<u16>; 2]>,
 }
 
 fn find(p: &mut [usize], mut i: usize) -> usize {
@@ -213,6 +221,7 @@ impl Router {
             keepouts,
             stats: Stats::default(),
             log: Vec::new(),
+            hist: None,
         }
     }
 
@@ -403,6 +412,7 @@ impl Router {
             dst: b,
             margin_cells: (margin_mm / self.s.cell).round() as usize,
             rip,
+            hist: self.hist.as_ref(),
         };
         match astar::route(&self.g, &self.ap, &rq) {
             Ok(f) => {
@@ -561,7 +571,11 @@ impl Router {
                 let (sy, sx) = ((y1 - y0).signum(), (x1 - x0).signum());
                 let dn = ady.min(adx);
                 // a diagonal of dn cells plus a straight run of |ady - adx| cells, in either order
-                let straight = if ady > adx { (sy, 0, ady - adx) } else { (0, sx, adx - ady) };
+                let straight = if ady > adx {
+                    (sy, 0, ady - adx)
+                } else {
+                    (0, sx, adx - ady)
+                };
                 let mut cands: Vec<Vec<(i64, i64)>> = Vec::new();
                 for diag_first in [true, false] {
                     let mut pts = vec![(y0, x0)];
@@ -771,11 +785,134 @@ impl Router {
         false
     }
 
+    /// Negotiated rip-up: while a net is open, join it; when no free path exists take the cheapest path through other
+    /// nets' removable copper, remove just the items under it and put those nets back in the queue.  Every cell where copper
+    /// was ripped gets dearer (history), so two nets stop trading the same spot.  The best state seen is kept.
+    fn negotiate(&mut self, todo: &[i32], max_steps: usize) {
+        let cells = self.g.nx * self.g.ny;
+        self.hist = Some([vec![0; cells], vec![0; cells]]);
+        let mut queue: std::collections::VecDeque<i32> = todo.iter().copied().collect();
+        let mut open: HashSet<i32> = todo.iter().copied().collect();
+        let mut best = (
+            open.len(),
+            self.items.iter().map(|i| i.alive).collect::<Vec<bool>>(),
+        );
+        let mut stuck: HashMap<i32, usize> = HashMap::new();
+        let mut steps = 0;
+        let t0 = Instant::now();
+        while let Some(code) = queue.pop_front() {
+            if steps >= max_steps || t0.elapsed().as_secs() >= self.s.negotiate_secs {
+                break;
+            }
+            let mut joins = 0;
+            loop {
+                let gs = self.islands(code);
+                if gs.len() <= 1 {
+                    open.remove(&code);
+                    break;
+                }
+                joins += 1;
+                if joins > self.s.connect_limit {
+                    break;
+                }
+                let cells: Vec<[Vec<u32>; 2]> =
+                    gs.iter().map(|g| self.island_cells(g, code)).collect();
+                let pairs = self.pairs(&cells);
+                let free: Vec<(Option<astar::Found>, u64)> = pairs
+                    .par_iter()
+                    .map(|&(i, j)| self.plain_route(code, &cells[i], &cells[j]))
+                    .collect();
+                if let Some(f) = free
+                    .into_iter()
+                    .filter_map(|r| r.0)
+                    .find(|f| f.path.len() >= 2)
+                {
+                    self.draw(code, &f.path);
+                    continue;
+                }
+                steps += 1;
+                let ripped: Vec<(Option<astar::Found>, u64)> = pairs
+                    .par_iter()
+                    .map(|&(i, j)| self.search(code, &cells[i], &cells[j], self.s.margins[1], true))
+                    .collect();
+                let Some(f) = ripped
+                    .into_iter()
+                    .filter_map(|r| r.0)
+                    .find(|f| f.path.len() >= 2 && !f.crossed.is_empty())
+                else {
+                    *stuck.entry(code).or_default() += 1;
+                    break;
+                };
+                if let Some(h) = self.hist.as_mut() {
+                    for &(l, y, x) in &f.path {
+                        let k = y * self.g.nx + x;
+                        let ro = self.g.layers[l].ripown[k];
+                        if ro > 0 && ro != code {
+                            h[l][k] = h[l][k].saturating_add(1).min(40);
+                        }
+                    }
+                }
+                let killed: Vec<usize> = (0..self.items.len())
+                    .filter(|&i| {
+                        let it = &self.items[i];
+                        it.alive
+                            && it.removable
+                            && !it.locked
+                            && f.crossed.contains(&it.net)
+                            && self.g.item_covers_any(it, &f.path)
+                    })
+                    .collect();
+                let mut regions = Vec::new();
+                for &k in &killed {
+                    self.items[k].alive = false;
+                    regions.extend(self.g.rm_regions(&self.items[k]));
+                }
+                self.g.rm_refresh(&self.items, &regions);
+                self.draw(code, &f.path);
+                for &c in &f.crossed {
+                    if open.insert(c) {
+                        queue.push_back(c);
+                    }
+                }
+            }
+            if self.islands(code).len() > 1 {
+                if stuck.get(&code).copied().unwrap_or(0) < 20 {
+                    queue.push_back(code);
+                }
+            } else {
+                open.remove(&code);
+            }
+            if open.len() < best.0 {
+                best = (open.len(), self.items.iter().map(|i| i.alive).collect());
+                self.say(format!(
+                    "  negotiate: {} open after {steps} rip steps",
+                    best.0
+                ));
+            }
+        }
+        if open.len() > best.0 {
+            let mut regions = Vec::new();
+            for k in 0..self.items.len() {
+                let alive = best.1.get(k).copied().unwrap_or(false);
+                if self.items[k].alive != alive {
+                    regions.extend(self.g.rm_regions(&self.items[k]));
+                    self.items[k].alive = alive;
+                }
+            }
+            self.g.rm_refresh(&self.items, &regions);
+        }
+        self.say(format!(
+            "  negotiate: done after {steps} rip steps, {} open",
+            best.0
+        ));
+        self.hist = None;
+    }
+
     /// Runs the whole completion and builds the result.
     pub fn run(&mut self) -> ResultJson {
         let t0 = Instant::now();
         self.stats.open_before = self.open_nets().len();
-        let want: HashSet<&str> = self.s.nets.iter().map(String::as_str).collect();
+        let want: HashSet<String> = self.s.nets.iter().cloned().collect();
         let mut todo: Vec<(String, i32, usize)> = Vec::new();
         let codes: Vec<(i32, String)> = self.names.iter().map(|(c, n)| (*c, n.clone())).collect();
         let mut by_name = codes;
@@ -797,6 +934,25 @@ impl Router {
         self.stats.nets_todo = todo.len();
         todo.sort_by_key(|t| t.2); // stable: ties stay in name order
         let (mut connected, mut by_rip, mut failed) = (Vec::new(), Vec::new(), Vec::new());
+        if self.s.negotiate > 0 {
+            let codes: Vec<i32> = todo.iter().map(|t| t.1).collect();
+            self.negotiate(&codes, self.s.negotiate);
+            for (name, code, _) in &todo {
+                if self.islands(*code).len() > 1 {
+                    failed.push(name.clone());
+                } else {
+                    connected.push(name.clone());
+                }
+            }
+            // nets the negotiation ripped and could not put back
+            for code in self.open_nets() {
+                let name = self.name(code);
+                if (want.is_empty() || want.contains(name.as_str())) && !failed.contains(&name) {
+                    failed.push(name);
+                }
+            }
+            todo.clear();
+        }
         for (name, code, _) in &todo {
             if self.connect(*code) {
                 self.say(format!("  {name:<12} connected"));

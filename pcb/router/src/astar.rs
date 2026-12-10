@@ -49,6 +49,8 @@ pub struct Req<'a> {
     pub dst: &'a [Vec<u32>; 2],
     pub margin_cells: usize,
     pub rip: bool,
+    /// Negotiated mode: per layer and cell, how often copper has been ripped up there; it scales `rip_cost`.
+    pub hist: Option<&'a [Vec<u16>; 2]>,
 }
 
 pub fn route(g: &Grid, p: &AParams, rq: &Req) -> Result<Found, Failed> {
@@ -148,7 +150,12 @@ pub fn route(g: &Grid, p: &AParams, rq: &Req) -> Result<Found, Failed> {
         let base = o == code || o == 0;
         let strict = base && (ro == 0 || ro == code);
         if rip {
-            let extra = if ro > 0 && ro != code { p.rip_cost } else { 0 };
+            let h = rq.hist.map_or(0, |h| u32::from(h[l][k]));
+            let extra = if ro > 0 && ro != code {
+                p.rip_cost * (1 + h)
+            } else {
+                0
+            };
             (strict, base && ro != -2, extra)
         } else {
             (strict, strict, 0)
@@ -326,6 +333,7 @@ mod tests {
                 dst: &d,
                 margin_cells: 50,
                 rip: false,
+                hist: None,
             },
         )
         .unwrap();
@@ -350,6 +358,7 @@ mod tests {
                 dst: &d,
                 margin_cells: 50,
                 rip: false,
+                hist: None,
             },
         )
         .unwrap();
@@ -369,6 +378,7 @@ mod tests {
                 dst: &d,
                 margin_cells: 50,
                 rip: false,
+                hist: None,
             },
         )
         .unwrap();
@@ -397,7 +407,8 @@ mod tests {
                     src: &s,
                     dst: &d,
                     margin_cells: 50,
-                    rip: false
+                    rip: false,
+                    hist: None
                 }
             )
             .is_err()
@@ -427,6 +438,7 @@ mod tests {
                 dst: &d,
                 margin_cells: 80,
                 rip: false,
+                hist: None,
             },
         )
         .unwrap();
@@ -459,7 +471,8 @@ mod tests {
                     src: &s,
                     dst: &d,
                     margin_cells: 50,
-                    rip: false
+                    rip: false,
+                    hist: None
                 }
             )
             .is_err()
@@ -473,6 +486,7 @@ mod tests {
                 dst: &d,
                 margin_cells: 50,
                 rip: true,
+                hist: None,
             },
         )
         .unwrap();
@@ -494,7 +508,8 @@ mod tests {
                     src: &s,
                     dst: &d,
                     margin_cells: 50,
-                    rip: false
+                    rip: false,
+                    hist: None
                 }
             )
             .is_err()
