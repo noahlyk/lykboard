@@ -82,6 +82,8 @@ mux select (BSRR) → 1 µs settle → ADC1/2/3 scan + DMA → frontend: filter,
 | 5 | depth stream | input only, off until asked |
 | 6 | mouse | mouse keys |
 
+Key LEDs (branch `leds-fw`, host-tested and compiled only): `../firmware/docs/leds.md`.
+
 ### 3.4 Flash map (F723)
 
 | Sectors | Size | Use |

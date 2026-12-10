@@ -18,7 +18,8 @@ firmware/
   app/                keyboard (embassy): scan, filter, rapid trigger, NKRO at 8 kHz, vendor HID, DFU runtime
   bootloader/         direct-write USB DFU bootloader
   calib/              host CLI lykboard-calib (hidapi): info, status, calibrate, reset, bootloader, profile, socd, wasd, bind,
-                      keymap, layer, modtap, mode, taps, heartbeat, stream; brain, dict push, lexicon push
+                      keymap, layer, modtap, mode, taps, heartbeat, stream; brain, dict push, lexicon push; leds
+  leds/               no_std, host-tested: key LEDs (SK6812 encoder, effects, settings); `docs/leds.md`
   protocol/ pages/ steno-engine/ steno-solver/ brain-core/ hands/ brain-tools/ brain/
                       two-chip steno (rev B), "Brain" below
   bench/              host CLI lykboard-bench (hidapi): rate, noise, sweep, repeat, scan, --selftest on a simulated board
@@ -235,6 +236,10 @@ cargo run -p lykboard-calib -- profile save typing                       # profi
 
 Action syntax and every command: `lykboard-calib help`, `docs/hid-profiles.md` (protocol 6). Locked out by a keymap: hold
 R2C1 + R2C13 while plugging in.
+
+## Key LEDs
+
+76 addressable LEDs on SPI1 + DMA2 stream 5, supply switch `LED_EN` on PB8, effects, settings, `lykboard-calib leds` and the Fn+U / I / ' / ` keys: `docs/leds.md` (host-tested and compiled only; timing, power and sensor interference are unproven).
 
 ## Measuring
 

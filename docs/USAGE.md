@@ -283,6 +283,29 @@ espflash write-bin 0x3000000 lexicon.bin      # 64 MB flash: 0x1000000
 A dictionary over 10.9 MB does not fit over the link either (the packer says so): `espflash write-bin 0x520000
 dict.bin`.
 
+## Key LEDs
+
+Each key has an RGB LED (host-tested firmware, **not run on hardware**). It stays off until the PC has set the keyboard up,
+glows with how far you press (a short fading tail), and shows the profile by colour: gaming red, typing blue, steno green,
+practice purple. Holding Fn (or the nav, command or mouse layer) lights the keys that do something there.
+
+| keys | |
+|---|---|
+| Fn + U / Fn + I | dimmer / brighter |
+| Fn + `'` | next look: solid, reactive, breathe, dark |
+| Fn + `` ` `` | LEDs on / off |
+
+```
+lykboard-calib leds get                       settings and state
+lykboard-calib leds set --brightness 120 --mode breathe --idle 5 --color steno=00ff40
+lykboard-calib leds save                      the keys and `set` change RAM only; `save` keeps them
+lykboard-calib leds test walk                 one white LED walks the chain (order check); `leds test stop`
+```
+
+After 10 idle minutes they fade out (`--idle 0` = never) and any key wakes them. Behind a bus-powered USB hub use
+`leds set --cap 40`. In steno with the brain only Fn + `` ` `` works (the steno keys are taken first). Details, colours and
+limits: `../firmware/docs/leds.md`.
+
 ## Calibration
 
 ```

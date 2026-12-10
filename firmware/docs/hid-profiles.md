@@ -15,6 +15,7 @@ range 0x80-0x87 and statuses 15-18 ("Protocol 6" below).
 | 0x70-0x7F | events: board to host, unasked (protocol 5) |
 | 0x80-0x87 | steno / tag-team (protocol 6): hello, Unicode, solver offload, brain update, brain status, ROM loader, steno command, Unicode mode |
 | 0x88-0xBF | reserved for steno / tag-team; answered `UnknownCommand` |
+| 0xC0-0xC4 | key LEDs: get, set, save, test, defaults (protocol 6 addition, below; 0xC5-0xCF answered `UnknownCommand`) |
 
 Written and tested on the host only (`common/tests/protocol_profiles.rs`,
 `common/tests/service.rs`, `calib/src/profiles.rs`); **never run on hardware**.
@@ -24,7 +25,7 @@ All integers are little endian. A request is one 64-byte report, byte 0 = comman
 the short form `[cmd, status, detail lo, detail hi, 0...]`. The calibration commands (0x01-0x30) are unchanged from
 version 1; `GetInfo` below is the new command `0x40`, the old `0x01` info is untouched.
 
-Additions still within protocol 6 (rebuild `lykboard-calib` with the firmware): old `Info` (0x01) bytes 25..29 = scan
+Additions still within protocol 6 (rebuild `lykboard-calib` with the firmware): the LED commands 0xC0-0xC4 (`leds.md`; a firmware without them answers `UnknownCommand`, which is how a tool detects it, so the protocol number did not change), keymap action kind 20 `Led` (code 0-3); old `Info` (0x01) bytes 25..29 = scan
 errors, u32 LE (0 is healthy). `CalSave` byte 1: 0 = every key required, 1 = save missing keys as disabled (the
 answer's detail = number disabled). `KeyStatus` flag bit 4 = disabled. In the calibration page a disabled key is
 stored as rest = bottom = 0xFFFF. A successful `dfu-util` download exits 0 and the board restarts by itself.
