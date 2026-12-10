@@ -34,6 +34,7 @@ M = 1e6
 V = pcbnew.VECTOR2I
 KEY_ID = re.compile(r"^(R\d+C\d+|T\d+)$")
 CELL = 2.0
+REF_STEP, REF_ROUNDS = 0.1, 12    # mm between the spots tried for a reference; orders tried to leave as few out as possible
 # what is printed beside bare pads (generate.py imports these): test pads by net, J2 by pin, one name per pad pair / row
 TP_LABEL = {"VBUS": "VBUS", "+3V3": "3V3", "+3V3A": "3V3A", "GND": "GND", "MUX_S0": "S0", "MUX_S1": "S1",
             "MUX_S2": "S2", "MUX0_OUT": "M0", "MUX9_OUT": "M9", "SCAN_STROBE": "STB", "USB_DP": "D+", "USB_DM": "D-",
@@ -68,6 +69,11 @@ class Grid:
         for cx in range(int(r[0] // CELL), int(r[2] // CELL) + 1):
             for cy in range(int(r[1] // CELL), int(r[3] // CELL) + 1):
                 self.g[(cx, cy)].append(r)
+
+    def copy(self):
+        g = Grid()
+        g.g.update((k, list(v)) for k, v in self.g.items())
+        return g
 
     def hit(self, r):
         for cx in range(int(r[0] // CELL), int(r[2] // CELL) + 1):
@@ -140,15 +146,21 @@ class Silk:
         t.SetTextSize(V(mm(h), mm(h)))
         t.SetTextThickness(mm(self.s["t"]))
 
-    def place(self, t, ax, ay, radius, grid, angles=(0, 90)):
-        """put text t on the free spot nearest to (ax, ay) mm within radius; True if one was found (and the spot is then taken)"""
-        steps = int(radius / 0.25)
-        cands = [(i * 0.25, j * 0.25) for i in range(-steps, steps + 1) for j in range(-steps, steps + 1)
-                 if (i * 0.25) ** 2 + (j * 0.25) ** 2 <= radius * radius]
+    def place(self, t, ax, ay, radius, grid, angles=(0, 90), step=0.25):
+        """put text t on the free spot nearest to (ax, ay) mm within radius; True if one was found (and the spot is then taken).
+        The text box is measured once per angle and moved arithmetically (so a fine step stays quick); the spot found is
+        then measured for real."""
+        steps = int(radius / step)
+        cands = [(i * step, j * step) for i in range(-steps, steps + 1) for j in range(-steps, steps + 1)
+                 if (i * step) ** 2 + (j * step) ** 2 <= radius * radius]
         cands.sort(key=lambda d: d[0] * d[0] + d[1] * d[1])
         for ang in angles:
             t.SetTextAngleDegrees(ang)
+            t.SetPosition(V(mm(ax), mm(ay)))
+            base = rect(t.GetBoundingBox(), self.s["gap"])
             for dx, dy in cands:
+                if grid.hit((base[0] + dx, base[1] + dy, base[2] + dx, base[3] + dy)):
+                    continue
                 t.SetPosition(V(mm(ax + dx), mm(ay + dy)))
                 bb = t.GetBoundingBox()
                 r = rect(bb, self.s["gap"])
@@ -584,6 +596,9 @@ class Silk:
                 if min(math.hypot(x - q[2], y - q[3]) for q in pads if q[0] == "J2") > 14.0:
                     bad.append("'%s': too far from J2" % name)
                 have.update((q[0], q[1]) for q in pads if q[0] == "J2")
+                want = [q[4] for q in sorted((q for q in pads if q[0] == "J2"), key=lambda q: int(q[1]))]
+                if name.split(":", 1)[1].split() != want:                  # the one line is only right if it lists the pins in order
+                    bad.append("%r: J2 pins 1.. carry %s" % (name, " ".join(want)))
                 continue
             if name not in vocab:
                 continue
@@ -633,21 +648,38 @@ class Silk:
             else:
                 report["labels"] += 1
         # reference designators: bigger parts first, then the crowded passives
-        refs = []
+        refs, before_pos = [], {}
         for f in b.GetFootprints():
+            before_pos[f.GetReference()] = (f.Reference().GetPosition().x, f.Reference().GetPosition().y)
             r = f.Reference()
             if r.GetLayer() == self.BS and (r.IsVisible() or f.GetFPID().GetLibItemName() not in ("SW_PLACEHOLDER_GateronLP_Magnetic", "TestPoint_Pad_D1.0mm", "Standoff_M2", "PadPair_P2.54mm")):
                 refs.append(f)
         refs.sort(key=lambda f: (-len(list(f.Pads())), f.GetReference()))
         for f in refs:
+            self.style(f.Reference())
+            f.Reference().SetVisible(True)
+
+        def spot(f, g):
+            r, c, ref = f.Reference(), f.GetPosition(), f.GetReference()
+            far = 9.0 if not ref.startswith(("C", "R")) else s["ref_radius"] + 2.0   # chips and diodes are searched further than passives
+            return (self.place(r, c.x / M, c.y / M, s["ref_radius"], g, step=REF_STEP)
+                    or self.place(r, c.x / M, c.y / M, far, g, step=REF_STEP))
+
+        # placing is greedy, so the order decides who finds room: try again with the ones left out going first, keep the best
+        order, best = refs, None
+        for _ in range(REF_ROUNDS):
+            trial = grid.copy()
+            left = [f for f in order if not spot(f, trial)]
+            if best is None or len(left) < best[0]:
+                best = (len(left), order)
+            if not left:
+                break
+            names = {f.GetReference() for f in left}
+            order = left + [f for f in order if f.GetReference() not in names]
+        for f in best[1]:
             r = f.Reference()
-            self.style(r)
-            r.SetVisible(True)
-            c = f.GetPosition()
-            before = (r.GetPosition().x, r.GetPosition().y)
-            ref = f.GetReference()
-            far = 9.0 if not ref.startswith(("C", "R")) else s["ref_radius"] + 2.0       # chips and diodes are searched further than passives
-            if (self.place(r, c.x / M, c.y / M, s["ref_radius"], grid) or self.place(r, c.x / M, c.y / M, far, grid)):
+            before = before_pos[f.GetReference()]
+            if spot(f, grid):
                 report["moved"] += (r.GetPosition().x, r.GetPosition().y) != before
             else:
                 r.SetVisible(False)

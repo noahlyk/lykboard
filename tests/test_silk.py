@@ -37,7 +37,7 @@ class RealBoard(unittest.TestCase):
             self.assertEqual(keys.count(f.GetValue().replace("PLACEHOLDER_", "")), 1, f.GetValue())
         hidden = [f.GetReference() for f in b.GetFootprints()
                   if f.GetReference()[0] in "CRUDY" and f.GetLayerName() == "B.Cu" and not f.Reference().IsVisible()]
-        self.assertLessEqual(len(hidden), 11, "parts whose reference could not be placed legibly: %s (ratchet: only goes down; 9 since the USB-C moved 0.75 mm outward and R301 lost its spot beside the CC pull-downs; 11 since the brain's 0402 decoupling sits at the QFN and C407 / R403 have no room for 1 mm text)" % hidden)
+        self.assertLessEqual(len(hidden), 6, "parts whose reference could not be placed legibly: %s (ratchet: only goes down; 11 before the LED board, 26 on it until silk.py tried a finer step and other placing orders)" % hidden)
         for f in b.GetFootprints():
             if f.GetReference()[0] == "U":
                 self.assertTrue(f.Reference().IsVisible(), "every chip keeps its reference: %s" % f.GetReference())
@@ -91,13 +91,13 @@ class NegativeControls(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("too near the board edge", out)
 
-    def test_a_pin_name_over_the_wrong_pad_is_caught(self):
-        code, out = self.broken("ls=[d for d in b.GetDrawings() if d.GetClass()=='PCB_SHAPE' and d.GetLayerName()=='B.Silkscreen' and d.GetShape()==pcbnew.SHAPE_T_SEGMENT]\n"
-                                "p5=next(p for p in ref('J2').Pads() if p.GetNumber()=='5').GetPosition()\n"
-                                "rst=next(p for p in ref('J2').Pads() if p.GetNumber()=='4').GetPosition()\n"
-                                "for l in ls:\n    e=l.GetEnd()\n    if abs(e.x-rst.x)<0.1*M: l.SetEnd(V(p5.x, e.y))")
+    def test_a_wrong_swd_pin_name_is_caught(self):
+        # J2 pads 4 and 5 trade nets, so what is printed for them is now wrong: the one-line legend (this board: no room to name
+        # each pin) or, where each pin has its own name, the name beside the pad
+        code, out = self.broken("p4,p5=(next(p for p in ref('J2').Pads() if p.GetNumber()==n) for n in ('4','5'))\n"
+                                "a,c=p4.GetNetCode(),p5.GetNetCode(); p4.SetNetCode(c); p5.SetNetCode(a)")
         self.assertEqual(code, 1)
-        self.assertIn("'RST': nearest named pad is J2.5", out)
+        self.assertRegex(out, r"J2 pins 1\.\. carry 3V3 DIO CLK GND RST|'RST': nearest named pad is J2")
 
     def test_a_missing_pin_1_dot_is_caught(self):
         code, out = self.broken("one=next(p for p in ref('U201').Pads() if p.GetNumber()=='1').GetPosition()\n"
