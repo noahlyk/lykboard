@@ -42,7 +42,7 @@ fn the_chain_table_is_a_partial_permutation_and_has_the_inverse() {
         assert_eq!(KEY_OF_LED[l] as usize, k);
     }
     assert_eq!(with_led, LED_COUNT, "every LED has a key");
-    for l in LED_COUNT..NUM_LEDS {
+    for l in (0..NUM_LEDS).skip(LED_COUNT) {
         assert_eq!(key_of(l), None);
         assert_eq!(KEY_OF_LED[l], NO_LED);
     }
@@ -87,7 +87,10 @@ fn the_committed_chain_file_is_the_table() {
 fn per_key_values_land_on_the_keys_led() {
     let mut keys = [0u16; NUM_KEYS];
     keys[idx("R4C5")] = 321;
-    keys[idx("R1C7")] = 999; // no LED (R1C7 has none): goes nowhere
+    let dark = (0..NUM_KEYS).find(|&k| led_of(k).is_none()); // none on the 76-LED board
+    if let Some(k) = dark {
+        keys[k] = 999; // no LED: goes nowhere
+    }
     let mut out = [0u16; NUM_LEDS];
     depth_by_led(&keys, &mut out);
     assert_eq!(out[led("R4C5")], 321);
@@ -100,7 +103,9 @@ fn per_key_values_land_on_the_keys_led() {
     assert_eq!(peak.iter().filter(|&&d| d != 0).count(), 1);
     let m = mask_by_led(|k| k == idx("T1"));
     assert_eq!(m, bit(led("T1")));
-    assert_eq!(mask_by_led(|k| k == idx("R1C7")), 0);
+    if let Some(d) = dark {
+        assert_eq!(mask_by_led(|k| k == d), 0);
+    }
 }
 
 #[test]

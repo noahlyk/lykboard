@@ -27,11 +27,9 @@ The app drives it low as an output at start-up, before the 32 ms rest-sampling a
 ## The chain: one table
 
 `pcb/led-chain.json` (`{index, key, ref}` per LED, written by `pcb/tools/led_chain.py` on `leds-pcb`) is read by
-`common/build.rs` into `LED_OF_KEY` (key to chain index, `NO_LED` for a key without one) and `LED_COUNT`. Today (the
-`leds-pcb` commit be1aba6 version): **60 LEDs; 16 keys have none** because a fixed part sits where their RGB window would
-be (R1C4 R1C7 R1C9 R1C12 R2C2 R2C6 R3C11 R4C8 R5C2 R5C5 R5C7 R5C11 R6C10 T2 T3 T4); index 0 = T1 (nearest the data
-shifter), then R6C3, R6C2, R6C1, up to row 5, and so on. A key without an LED still works, it just draws nothing (no
-glow, no layer or calibration colour on it). Without the file the table is the layout order (identity, 76). The build
+`common/build.rs` into `LED_OF_KEY` (key to chain index, `NO_LED` for a key without one) and `LED_COUNT`. Today:
+**76 LEDs, one under every key**; index 0 = T3 (nearest the data shifter), then T2, T1, R6C3, R6C2, R6C1, up to
+row 5, and so on. A chain file may still leave a key out: it works and draws nothing. Without the file the table is the layout order (identity, 76). The build
 fails if the file is not a clean list (indices 0..count once each, known key ids, no key twice). `STENO_LED_CHAIN_JSON`
 overrides the path. Nothing else in the firmware knows the order; `lykboard-calib leds test walk` moves one white LED
 along the chain (it should follow the file's order; a wrong order or a dead LED shows at once). The framebuffer holds
@@ -53,7 +51,7 @@ build asserts the result (`board/src/leds.rs`) and that embassy's baud-rate mapp
 | encoding | **5 SPI bits per LED bit**: `0` = `10000`, `1` = `11100` |
 | result | period 1480 ns, T0H 296, T0L 1184, T1H 888, T1L 592 ns: all inside the windows |
 | per LED | 24 bits x 5 = 120 SPI bits = 15 bytes (G, R, B, MSB first) |
-| frame | n x 15 + 54 zero bytes; the 54 zero bytes are the 128 us latch. **60 LEDs: 954 bytes = 2.26 ms** (76: 1194 bytes, 2.83 ms) |
+| frame | n x 15 + 54 zero bytes; the 54 zero bytes are the 128 us latch. **76 LEDs: 1194 bytes = 2.83 ms** |
 
 The obvious 4-bit scheme (`1000` / `1100` at 3.33 MHz, period 1.185 us) is 1.2 % under the 1.20 us minimum period at
 the only divisor the APB2 clock gives, so 5 bits are used. 3 bits per LED bit would need a 2.4-3.2 MHz clock; 108 MHz
@@ -66,7 +64,7 @@ The task (`app/src/leds.rs`) runs on the same thread-mode executor as the scan, 
 
 - every 4 ms (16 ms while off) it reads the key depths into a **peak per key**: a tap shorter than a frame still glows;
 - every 16 ms (62 Hz) it renders a frame: effects, gamma, current cap and encode in **four slices with an `await`
-  between them** (each about 10 us of CPU, counted, not measured), then sends by DMA. The CPU is free during the 2.26 ms
+  between them** (each about 10 us of CPU, counted, not measured), then sends by DMA. The CPU is free during the 2.83 ms
   transfer;
 - the scan task is changed only by a relaxed atomic load per scan (`leds::scan_finished`), by one event push on an LED
   key, and by two alert hooks. Scan timing is otherwise as before: nothing is added to the ADC path, nothing touches the
@@ -78,8 +76,8 @@ might couple into the Hall ADC readings; nobody has measured it.
 
 | `sync` | what it does |
 |---|---|
-| `gapped` (default) | the frame goes out in pieces of 25 bytes (59 us on the wire), one after each scan finishes (the scan task signals right after its ADC work). A piece ends before the next scan starts if the scan task yields within about 65 us of its start; the gap between pieces is 65 us, under the 80 us latch time (a piece boundary is always between colour bytes, where the line is low). A 60 LED frame takes 39 pieces = 4.9 ms. If scans stop, a piece goes out after 5 ms anyway. |
-| `free` | one DMA transfer per frame, 2.26 ms, over about 18 scans. |
+| `gapped` (default) | the frame goes out in pieces of 25 bytes (59 us on the wire), one after each scan finishes (the scan task signals right after its ADC work). A piece ends before the next scan starts if the scan task yields within about 65 us of its start; the gap between pieces is 65 us, under the 80 us latch time (a piece boundary is always between colour bytes, where the line is low). A 76 LED frame takes 48 pieces = about 6 ms (computed). If scans stop, a piece goes out after 5 ms anyway. |
+| `free` | one DMA transfer per frame, 2.83 ms, over about 23 scans. |
 
 Gapped is the default because a flicker is visible and harmless, while a disturbed sensor is invisible and harmful.
 If the LEDs flicker (a gap longer than the chain's latch), set `free`. Whether the SPI peripheral keeps MOSI low
@@ -90,8 +88,7 @@ at the frame ends.
 
 SK6812MINI-E: constant-current channels, **12 mA per colour** at full duty (the OPSCO datasheet lists a "5 / 12 mA
 current version"; 12 mA is assumed, so a 5 mA part makes the estimate conservative), 36 mA for a white LED. **0.6 mA per
-LED** with everything off is an assumption (a distributor listing, not the datasheet text): 36 mA for 60 LEDs (the
-estimator counts 76 slots, 46 mA: slightly conservative). The estimate is linear in the 8-bit value after gamma (the chip dims by PWM).
+LED** with everything off is an assumption (a distributor listing, not the datasheet text): 46 mA for the 76 LEDs. The estimate is linear in the 8-bit value after gamma (the chip dims by PWM).
 
 - **Cap: 250 mA** (`steno_leds::power::MAX_TOTAL_MA`, the one place). A frame over the cap is scaled down uniformly
   (colours keep their ratios) before it is encoded. Settings can only lower the cap (`leds set --cap 100`).
