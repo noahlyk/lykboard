@@ -149,7 +149,7 @@ class KeyTable(unittest.TestCase):
     def _board_mux_pads(self):
         pads = {}
         for f in board().GetFootprints():
-            if "SOIC-16" not in str(f.GetFPID().GetLibItemName()):
+            if "TSSOP-16" not in str(f.GetFPID().GetLibItemName()):
                 continue
             nets = {p.GetNumber(): p.GetNetname() for p in f.Pads()}
             if re.fullmatch(r"MUX\d+_OUT", nets.get("3", "")):

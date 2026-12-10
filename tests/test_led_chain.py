@@ -18,9 +18,9 @@ class LedChain(unittest.TestCase):
         self.keys = {k["id"]: k for k in layout()["keys"]}
 
     def test_every_key_once_in_index_order(self):
-        self.assertEqual([o["index"] for o in self.c], list(range(60)))
+        self.assertEqual([o["index"] for o in self.c], list(range(len(self.keys) - len(led_chain.NO_LED))))
         self.assertEqual(sorted(o["key"] for o in self.c), sorted(set(self.keys) - set(led_chain.NO_LED)))
-        self.assertEqual(len({o["ref"] for o in self.c}), 60)
+        self.assertEqual(len({o["ref"] for o in self.c}), 73)
 
     def test_file_is_what_the_generator_gives(self):
         self.assertEqual(led_chain.chain(), self.c)
@@ -30,10 +30,10 @@ class LedChain(unittest.TestCase):
         self.assertEqual(self.c[-1]["key"], "R1C13")
         for a, b in zip(self.c, self.c[1:]):
             d = math.hypot(a["x"] - b["x"], a["y"] - b["y"])
-            self.assertLess(d, 40.0, (a["key"], b["key"]))              # longest: R5C6 to R5C8 across the dark R5C7, 38 mm
+            self.assertLess(d, 40.0, (a["key"], b["key"]))              # longest: R5C9 to T4 or T4 to R6C10, 37 mm
 
     def test_dark_keys_are_the_ones_with_a_part_in_the_window(self):
-        self.assertEqual(len(led_chain.NO_LED), 16)
+        self.assertEqual(sorted(led_chain.NO_LED), ["R1C7", "T2", "T3"])      # the USB-C pads, and the MCU under the two thumb windows
         self.assertTrue(set(led_chain.NO_LED) <= set(self.keys))
 
 

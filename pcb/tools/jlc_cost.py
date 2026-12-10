@@ -47,7 +47,7 @@ def jlc_buy(pn, need):
 def spares(qty, value, fp):                       # copied rules from make_order_lists.py (owner's own orders)
     import importlib.util
     return qty + (4 if value.startswith("SC47") else 0 if value.startswith(("STM32", "SN74", "ESP32", "W25Q")) else
-                  2 if fp.startswith(("SOIC", "SOT", "LQFP", "USB", "Crystal")) else max(5, math.ceil(qty * 0.25)))
+                  2 if fp.startswith(("SOIC", "TSSOP", "SOT", "LQFP", "USB", "Crystal")) else max(5, math.ceil(qty * 0.25)))
 
 
 def main():

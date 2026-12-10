@@ -190,4 +190,4 @@ Overage rule is an estimate (min qty and loss count per part from JLC's parts AP
 
 **Still the owner's (as in section 3):** switches, caps, standoffs, spacers, screws, plate, case, feet. JLC does not place the switches (not in the BOM). J400 and J2 are not fitted.
 
-**Check before paying:** the rotation of each footprint family in JLC's 3D viewer (`CPL-CHECK.md`: QFN-56, WSON-8, SOT-23 x76, SOT-223, LQFP-100, SOIC-16, USB-C, crystals). The community rotation tables disagree on QFN-56 and SOT-23; a wrong SOT-23 turn would swap VDD and GND on all 76 sensors.
+**Check before paying:** the rotation of each footprint family in JLC's 3D viewer (`CPL-CHECK.md`: QFN-56, WSON-8, SOT-23 x76, SOT-223, LQFP-100, TSSOP-16, USB-C, crystals). The community rotation tables disagree on QFN-56 and SOT-23; a wrong SOT-23 turn would swap VDD and GND on all 76 sensors.

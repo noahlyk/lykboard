@@ -39,6 +39,7 @@ ROT_FIX = [
     (r"^SOT-223", 180, "Fabrication-Toolkit '^SOT-223' 180; JLCKicadTools 180"),
     (r"^SOT-23-6", 180, "Fabrication-Toolkit '^SOT-23' 180 (JLCKicadTools -90): CHECK"),
     (r"^SOT-23$", 180, "CHECK: Fabrication-Toolkit '^SOT-23' 180, JLCKicadTools -90 (270). 76 Hall sensors: pin 1 = VDD, pin 3 = GND, a wrong turn swaps them"),
+    (r"^TSSOP-16", 270, "CHECK: Fabrication-Toolkit '^TSSOP-' 270 (assumed; look at pin 1 in the JLC 3D viewer)"),
     (r"^SOIC-16", 270, "Fabrication-Toolkit '^SOIC-16_' 270; JLCKicadTools '^SOIC-' 270"),
     (r"^LQFP-", 270, "Fabrication-Toolkit '^LQFP-' 270; JLCKicadTools 270"),
     (r"^Crystal_SMD_3225", 0, "no database entry: CHECK pin 1 (a 180 turn only swaps pads 1/3 and 2/4, both crystal pads, harmless electrically)"),
@@ -171,7 +172,7 @@ def write(rows, left, out):
             fp, len(rs), " ".join(map(str, ors)), s["fix"], s["ref"],
             "%.2f/%.2f" % s["pin1"] if s["pin1"] else "-", s["rot"], off["dx"], off["dy"], s["note"] or "standard passive, no correction"))
     lines += ["", "Families to look at first in JLC's viewer: QFN-56 (U400), WSON-8 (U401), SOT-23 (U1-U76), SOT-223 (U301, U402), "
-              "LQFP-100 (U300), SOIC-16 (U201-U210), USB-C (J1), crystals (Y1, Y400).  Polarised: D300 (TVS) and the SOT/IC pin 1s; all caps are MLCC (no polarity).", "",
+              "LQFP-100 (U300), TSSOP-16 (U201-U210), USB-C (J1), crystals (Y1, Y400).  Polarised: D300 (TVS) and the SOT/IC pin 1s; all caps are MLCC (no polarity).", "",
               "Left out of the files:", ""]
     cnt = defaultdict(list)
     for ref, pn, why in left:

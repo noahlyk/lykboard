@@ -270,8 +270,8 @@ for _pad, (_name, _) in MCU_PINS.items():              # the net table and the p
 # lines, as an open-source reference design does (TSSOP).  8 select steps instead of 16 keeps a full scan under
 # 125 us (pcb/README.md 5.2).  SOIC for hand soldering; same pinout in all packages.
 # Pinout VERIFIED: TI SN74LV4051A datasheet SCLS428K (Sep 2024), Figure 4-1 / Table 4-1.
-MUX_PART = "SN74LV4051ADR"
-MUX_FOOTPRINT = ("Package_SO", "SOIC-16_3.9x9.9mm_P1.27mm")
+MUX_PART = "SN74LV4051APWR"
+MUX_FOOTPRINT = ("Package_SO", "TSSOP-16_4.4x5mm_P0.65mm")
 MUX_PINS = {"13": "Y0", "14": "Y1", "15": "Y2", "12": "Y3", "1": "Y4", "5": "Y5", "2": "Y6",
             "4": "Y7", "3": "COM", "6": "INH", "7": "GND", "8": "GND", "11": "A", "10": "B",
             "9": "C", "16": "VCC"}
@@ -283,7 +283,7 @@ PLACEMENT = json.load(open(os.path.join(HERE, "placement.json")))
 MUX_POS = [(m["x"], m["y"]) for m in PLACEMENT["mux"]]
 KEY_MUX = PLACEMENT["key_mux"]                  # key id -> mux number
 assert len(MUX_POS) == N_MUX and sorted(KEY_MUX.values()).count(0) <= MUX_CH
-MUX_ROT = 90                                    # SOIC long axis horizontal: one pad row faces up, one down
+MUX_ROT = 0                                     # TSSOP long axis vertical: fits the 5.7 mm band between a key's LED cut-out and the next row's sensors (docs/leds.md 2.4)
 MUX_CAP_DX, MUX_CAP_DY, MUX_CAP_ROT = 7.4, 0.0, 90   # 100 nF east of the mux, horizontal 0805
 
 # --- Hand soldering: passives 0805 where there is room, 0603 around the MCU / USB connector.
@@ -357,7 +357,7 @@ MCU_SUPPORT = [
     ("C312", "1u", C0603, [("1", "+3V3"), ("2", "GND")], _W2, 6.5, 180),        # VDDPHYHS 54 (+3V3 pad east: the spine
                                                                                 # to pin 50 stays clear of the col-8 lanes)
     ("C311", "100n", C0603, [("1", "+3V3"), ("2", "GND")], _W1, 8.3, 0),        # VDD 50 / VSS 49
-    ("C316", "2.2u", C0603, [("1", "VCAP1"), ("2", "GND")], -5.775, 9.87, 180),  # VCAP_1 48: VCAP1 pad (east) right
+    ("C316", "2.2u", C0603, [("1", "VCAP1"), ("2", "GND")], -5.775, 9.87, 90),  # VCAP_1 48: VCAP1 pad (east) right
                                                                                  # in front of the pin, in the band in
                                                                                  # front of the MCU (no sense line there)
 ]
@@ -510,7 +510,7 @@ LCSC = {
     ("MF-NSMF075-2", "Fuse_1206_3216Metric_Pad1.42x1.75mm_HandSolder"): "C89653",
     ("SMF5.0A", "D_SOD-123F"): "C151296",
     ("STM32F723VET6", "LQFP-100_14x14mm_P0.5mm_HandSolder"): "C5270022 (see note)",
-    ("SN74LV4051ADR", "SOIC-16_3.9x9.9mm_P1.27mm"): "C128414", (LDO_PART, "SOT-223-3_TabPin2"): "C150716",
+    ("SN74LV4051APWR", "TSSOP-16_4.4x5mm_P0.65mm"): "C7793", (LDO_PART, "SOT-223-3_TabPin2"): "C150716",
     ("25 MHz", XTAL_FP_NAME): "C403946", ("USBLC6-2SC6", "SOT-23-6"): "C7519",
     ("USB4105-GF-A-060", "USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal"): "C3025063",   # LCSC; -060 = 0.6 mm shell stakes (distributor listing, GCT drawing not read: UNVERIFIED)
     ("SWD pads 1x5 (SWDIO SWCLK NRST 3V3 GND)", "PinHeader_1x05_P1.27mm_Vertical"): "(any 1x5 1.27 mm header; not fitted)",
@@ -1033,6 +1033,12 @@ MUX_SYMBOL = {pad: (f, {"VCC": "power_in", "GND": "power_in", "A": "input", "B":
               for pad, f in MUX_PINS.items()}
 import numpy as np  # noqa: E402
 OCC = UK.build(margin=0.4)                      # bottom-side obstacles in the key area (key parts, switch holes)
+for _k in KEYS:                                 # the LED window of every lit key (cut-out, pads): nothing placed by the free-spot search goes there
+    if _k["id"] not in LC.NO_LED:
+        _sk = dict(_k, rot=UK.sensor_rot(_k))
+        UK._fill(OCC, [local(_sk, sx * 3.7, -LS.LED_DY + sy * 1.9) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))], 0.0)
+        if _k["id"] in LC.NO_LED_60:                    # a key that was dark in the first design: its 100 nF strip is kept free too (either side)
+            UK._fill(OCC, [local(_sk, sx * 7.2, -LS.LED_DY + sy * 1.0) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))], 0.0)
 _BM, INNER = UK.board_mask(rim=RIM, erode=1.2)  # on the board and 1.2 mm inside its edge (the pockets count as outside)
 
 
@@ -1105,6 +1111,10 @@ for m, (mx, my) in enumerate(MUX_POS):
         cost[ib, :] += 1e6
         cost[ib, in_pads.index("13")] -= 1e6
     got = UK.hungarian(cost)
+    # the channel of every key is part of the firmware's key map (libhmk matrix): it stays what the routed rev A / B board has, wherever the mux sits
+    _kn = {k["id"]: n + 1 for n, k in enumerate(layout["keys"])}
+    _fixed = [PLACEMENT["mux_matrix"][m].index(_kn[KEYS[i]["id"]]) for i in keys_m]
+    got = [in_pads.index(next(pad for pad in in_pads if MUX_PINS[pad] == "Y%d" % ch)) for ch in _fixed]
     taken = {}
     for i, j in zip(keys_m, got):
         mux_slot[i] = (m, int(MUX_PINS[in_pads[j]][1:]))
@@ -1603,7 +1613,7 @@ def pad_row(ref, n, pitch=LINK_PITCH):
 
 
 _jl = sat(pad_row("J400", len(BRAIN_LINK)), "J400", "brain link pads (not fitted)", tuple(BRAIN["link"]),
-          [(str(k + 1), n_) for k, n_ in enumerate(BRAIN_LINK)], rots=(0,), margin=0.05, reach=3.0, occ=OCC_BRAIN,
+          [(str(k + 1), n_) for k, n_ in enumerate(BRAIN_LINK)], rots=(0, 90), margin=0.05, reach=12.0, occ=OCC_BRAIN,
           inner=INNER_BRAIN)
 _jl.SetDNP(True)
 OCC_BRAIN |= OCC
@@ -1919,6 +1929,9 @@ for _ref, _net in (("TP19", "LED_5V"), ("TP20", "LED_DATA5V")):
 
 # 3. the LEDs, in chain order, each with its 100 nF
 LED_CHAIN = LC.chain(layout)
+# LEDs whose 100 nF goes beyond the VDD pad in y (not beside it in x): its row would cut the MCU's MUX5..8_OUT escape (docs/leds.md 4)
+LED_CAP_ABOVE = set()
+LED_TURNED = {"LED58"}      # LEDs turned the other way from what the shortest data links give (see docs/leds.md 4)
 assert [o["ref"] for o in LED_CHAIN] == ["LED%d" % _NOF[o["key"]] for o in LED_CHAIN]
 _centre = {}
 for _o in LED_CHAIN:
@@ -1936,6 +1949,8 @@ for _i, _o in enumerate(LED_CHAIN):
         _fp = led_footprint(_o["ref"])
         place(_fp, _cx, _cy, _rot, "B", _o["ref"], LS.LED_NAME, True)
         _score = math.dist(pad_xy(_fp, "2"), _prev) + (math.dist(pad_xy(_fp, "4"), _next) if _next else 0.0)
+        if _o["ref"] in LED_TURNED:
+            _score = -_score
         if _best is None or _score < _best[0] - 1e-9:
             if _best is not None:
                 board.Remove(_best[1])
@@ -1952,7 +1967,8 @@ for _i, _o in enumerate(LED_CHAIN):
     _fr = LS.Frame(lambda n: pad_xy(_led, n))
     # the 100 nF: beside the VDD pad on its own row (outward in x) or, when that is taken, beyond it in y
     _cap = None
-    for _cand in ("x", "y"):
+    _why = []
+    for _cand in (("y", "x") if _o["ref"] in LED_CAP_ABOVE else ("x", "y")):
         if _cand == "x":
             _lx, _ly, _axis = LS.CAP_CX, -LS.PAD_Y, _fr.ex
             _reg = [(3.4, -LS.PAD_Y - 0.9), (7.1, -LS.PAD_Y - 0.9), (7.1, -LS.PAD_Y + 0.9), (3.4, -LS.PAD_Y + 0.9)]
@@ -1964,7 +1980,9 @@ for _i, _o in enumerate(LED_CHAIN):
         for _a, _b in _reg:
             _v = P(*_fr.at(_a, _b))
             _poly.Append(_v.x, _v.y)
-        if _hits(_poly, own=(_o["ref"],)):
+        _blk = _hits(_poly, own=(_o["ref"],))
+        if _blk:
+            _why.append((_cand, sorted(_blk)))
             continue
         _cc = _fr.at(_lx, _ly)
         for _r in range(4):
@@ -1977,7 +1995,7 @@ for _i, _o in enumerate(LED_CHAIN):
             board.Remove(_c)
         assert _cap, ("cap orientation", _o["ref"])
         break
-    assert _cap is not None, ("no room for the 100 nF of", _o["ref"], "(mark the key in led_chain.NO_LED)")
+    assert _cap is not None, ("no room for the 100 nF of", _o["ref"], _why, "(mark the key in led_chain.NO_LED)")
     register(_cap)
     conn(_cap, "1", "LED_5V")
     conn(_cap, "2", "GND")

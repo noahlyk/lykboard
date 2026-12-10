@@ -27,8 +27,9 @@ import json
 import os
 import sys
 
-NO_LED = ("R1C4", "R1C7", "R1C9", "R1C12", "R2C2", "R2C6", "R3C11", "R4C8", "R5C2", "R5C5", "R5C7", "R5C11",
-          "R6C10", "T2", "T3", "T4")     # keys without an LED (see the docstring)
+NO_LED = ("R1C7", "T2", "T3",
+          )     # keys without an LED (see the docstring)
+NO_LED_60 = ("R1C4", "R1C7", "R1C9", "R1C12", "R2C2", "R2C6", "R3C11", "R4C8", "R5C2", "R5C5", "R5C7", "R5C11", "R6C10", "T2", "T3", "T4")   # the first design: 16 dark keys
 HERE = os.path.dirname(os.path.abspath(__file__))
 PCB = os.path.dirname(HERE)
 OUT = os.path.join(PCB, "led-chain.json")
@@ -46,8 +47,8 @@ def order(layout=None):
             for r in range(1, 7)}
     seq = ["T1", "R6C3", "R6C2", "R6C1"]
     r5 = cols[5]
-    cut = r5.index("R5C10") + 1
-    seq += r5[:cut] + ["R6C11", "R6C12", "R6C13"] + [r5[-1], r5[-2]]      # R5C13, R5C12 on the way back
+    cut = r5.index("R5C9") + 1
+    seq += r5[:cut] + ["T4", "R6C10", "R5C10", "R5C11", "R6C11", "R6C12", "R6C13"] + [r5[-1], r5[-2]]      # a loop through T4 and the right end of row 6; R5C13, R5C12 on the way back
     seq += list(reversed(cols[4]))                                      # row 4 right to left
     seq += cols[3]                                                      # row 3 left to right
     seq += list(reversed(cols[2]))

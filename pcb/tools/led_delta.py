@@ -11,6 +11,7 @@ IN is the routed board plus the LED parts (tools/add_parts.py).  For every LED (
 Everything left on the board is locked (the router's rip-up may only move what it lays itself).  Prints one line per step and, last,
 the nets that lost copper (comma separated, planes excluded).
 """
+import os
 import sys
 
 import pcbnew
@@ -91,6 +92,56 @@ for f in sorted(b.GetFootprints(), key=lambda f: f.GetReference()):
     n_led += 1
 print("site copper for %d LEDs" % n_led)
 
+# parts that moved or changed (add_parts.py --apply-moves): their pads keep other copper away; a pad on +3V3A (a plane on In2) gets a via beside it
+mv_file = src + ".moved"
+moved_refs = open(mv_file).read().split("\n")[0].split() if os.path.exists(mv_file) else []
+extra_nets = set(filter(None, open(mv_file).read().split("\n")[1].split(","))) if os.path.exists(mv_file) else set()
+for ref in moved_refs:
+    fp = b.FindFootprintByReference(ref)
+    for p in fp.Pads():
+        keep_shapes.append((p.GetEffectiveShape(pcbnew.B_Cu), FOREIGN_CLR, p.GetNetname()))
+
+
+def free_spot(at, name, clr=0.3):
+    """a via position 0.9 .. 1.8 mm from `at` that keeps `clr` from all other-net copper"""
+    import math
+    for r in (0.9, 1.1, 1.3, 1.5, 1.8):
+        for k in range(16):
+            ang = 2 * math.pi * k / 16
+            x, y = at[0] + r * math.cos(ang), at[1] + r * math.sin(ang)
+            v = pcbnew.PCB_VIA(b)
+            v.SetPosition(P(x, y)); v.SetViaType(pcbnew.VIATYPE_THROUGH); v.SetLayerPair(pcbnew.F_Cu, pcbnew.B_Cu)
+            v.SetWidth(int(LS.VIA_D * M)); v.SetDrill(int(LS.VIA_DRILL * M)); v.SetNet(net(name))
+            sh = v.GetEffectiveShape()
+            hit = any(o.GetNetname() != name and o.GetEffectiveShape().Collide(sh, int(clr * M)) for o in b.GetTracks()) or \
+                any(p.GetNetname() != name and p.GetEffectiveShape(pcbnew.B_Cu).Collide(sh, int(clr * M)) for f in b.GetFootprints() for p in f.Pads()) or \
+                any(fp.IsOnLayer(pcbnew.Edge_Cuts) and False for fp in [])
+            if not hit:
+                # the track from the pad to the via must not hit foreign copper either
+                seg = pcbnew.PCB_TRACK(b); seg.SetStart(P(*at)); seg.SetEnd(P(x, y)); seg.SetLayer(pcbnew.B_Cu); seg.SetWidth(int(0.25 * M))
+                ssh = seg.GetEffectiveShape()
+                if not (any(o.GetNetname() != name and o.GetEffectiveShape().Collide(ssh, int(0.2 * M)) for o in b.GetTracks()) or
+                        any(p.GetNetname() != name and p.GetEffectiveShape(pcbnew.B_Cu).Collide(ssh, int(0.2 * M)) for f in b.GetFootprints() for p in f.Pads())):
+                    return (x, y)
+    return None
+
+
+plane_vias = []
+for ref in moved_refs:
+    fp = b.FindFootprintByReference(ref)
+    for p in fp.Pads():
+        if p.GetNetname() == "+3V3A":
+            at = pad_mm(fp, p.GetNumber())
+            spot = free_spot(at, "+3V3A")
+            if spot is None:
+                print("WARNING: no via spot for %s.%s (+3V3A)" % (ref, p.GetNumber()))
+                continue
+            plane_vias.append((at, spot))
+for at, spot in plane_vias:
+    add_track(at, spot, "+3V3A", 0.25)
+    add_via(spot, "+3V3A")
+print("plane vias for moved parts: %d" % len(plane_vias))
+
 removed, nets = 0, set()
 for t in old_items:
     sh = t.GetEffectiveShape()
@@ -104,4 +155,5 @@ print("removed %d tracks / vias in the way, nets: %d" % (removed, len(nets)))
 for t in b.GetTracks():
     t.SetLocked(True)
 b.Save(dst)
+nets |= extra_nets
 print(",".join(sorted(n for n in nets if n not in PLANES)))

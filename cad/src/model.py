@@ -120,7 +120,7 @@ CSK_MIN_LAND = 0.3                # check: material left between the cone and th
 PART_HEIGHT = {
     "USB_C_Receptacle": 3.31,               # fallback for any "USB_C_Receptacle*" footprint (J1); GCT USB4105 3.31 / USB4216 3.16 per docs/research-hardware-gates.md
     "USB_C_Receptacle_GCT_USB4085": 3.31,   # UNVERIFIED (8.94 x 3.26 mm USB-C shell + seat); GCT drawing not read
-    "SOT-223-3_TabPin2": 1.8, "SOIC-16_3.9x9.9mm_P1.27mm": 1.75, "LQFP-100_14x14mm_P0.5mm_HandSolder": 1.6,
+    "SOT-223-3_TabPin2": 1.8, "SOIC-16_3.9x9.9mm_P1.27mm": 1.75, "TSSOP-16_4.4x5mm_P0.65mm": 1.2, "LQFP-100_14x14mm_P0.5mm_HandSolder": 1.6,
     "SOT-23-6": 1.45, "SOT-23": 1.2, "C_0805_2012Metric": 1.45, "R_0805_2012Metric": 0.7,
     "L_0805_2012Metric": 1.25, "C_0603_1608Metric": 0.95, "R_0603_1608Metric": 0.6,
     "Fuse_1206_3216Metric_Pad1.42x1.75mm_HandSolder": 1.1, "D_SOD-123F": 1.1,
@@ -229,7 +229,7 @@ def part_color(fp):
     f = fp.upper()
     if f.startswith("C_"):
         return (0.62, 0.47, 0.28)                       # MLCC: tan
-    if f.startswith(("R_", "D_", "SOT", "SOIC", "LQFP")):
+    if f.startswith(("R_", "D_", "SOT", "SOIC", "TSSOP", "LQFP")):
         return (0.08, 0.08, 0.09)                       # resistors, diodes, ICs: black
     if f.startswith("CRYSTAL"):
         return (0.75, 0.75, 0.78)                       # metal can

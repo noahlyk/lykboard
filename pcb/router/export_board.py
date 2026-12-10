@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import check_trespass  # noqa: E402  (one source of truth for the part keep-outs: the margin and the hulls)
 
 FCU, BCU = pcbnew.F_Cu, pcbnew.B_Cu
+GROW = float(os.environ.get("CUTOUT_GROW", "0.2"))   # mm the router keeps beyond its own pad halo from a board cut-out (copper to edge 0.30)
 LAYER_NAMES = {FCU: "F.Cu", BCU: "B.Cu"}
 
 
@@ -105,7 +106,7 @@ def main(src, dst):
         pts = [pt(h.CPoint(j)) for j in range(h.PointCount())]
         xs, ys = [q[0] for q in pts], [q[1] for q in pts]
         out["pads"].append({"net": 0, "ref": "CUTOUT.%d" % (i + 1), "layers": ["F.Cu", "B.Cu"],
-                            "bbox": [min(xs), min(ys), max(xs), max(ys)],
+                            "bbox": [min(xs) - GROW, min(ys) - GROW, max(xs) + GROW, max(ys) + GROW],   # grown by GROW: rounded corners, copper to edge 0.30 on top of the pad halo
                             "pos": [(min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2],
                             "polys": {"F.Cu": pts, "B.Cu": pts}})
     for t in board.GetTracks():

@@ -11,6 +11,7 @@ since rev B's decoupling rework); a part that moved is an error.  The new nets a
 router (router/route.sh --nets ...).  Prints the new nets, comma separated, on its last line.
 """
 import argparse
+import math
 import os
 import sys
 import tempfile
@@ -22,6 +23,8 @@ ap.add_argument("--routed", required=True)
 ap.add_argument("--gen", required=True)
 ap.add_argument("--out", required=True)
 ap.add_argument("--moved-ok", default="", help="refs allowed to differ in position (comma separated)")
+ap.add_argument("--apply-moves", action="store_true", help="move / replace the parts that differ (rip their old copper first); writes OUT.moved (refs, nets that lost copper)")
+ap.add_argument("--min-move", type=float, default=1.0, help="with --apply-moves: a part that moves less than this (mm) and is not turned stays where the routed board has it")
 a = ap.parse_args()
 
 R = pcbnew.LoadBoard(a.routed)
@@ -31,11 +34,92 @@ fg = {f.GetReference(): f for f in G.GetFootprints()}
 gone = sorted(set(fr) - set(fg))
 assert not gone, "parts on the routed board that the generator no longer makes: %s" % gone
 ok_moved = set(filter(None, a.moved_ok.split(",")))
+moved, replaced = [], []
 for ref in sorted(set(fr) & set(fg)):
     p, q = fr[ref].GetPosition(), fg[ref].GetPosition()
-    if ref not in ok_moved and (abs(p.x - q.x) > 1000 or abs(p.y - q.y) > 1000 or
-                                abs(fr[ref].GetOrientationDegrees() - fg[ref].GetOrientationDegrees()) % 360 > 0.01):
-        sys.exit("part %s moved between the routed and the generated board: not a pure addition" % ref)
+    same_fp = str(fr[ref].GetFPID().GetLibItemName()) == str(fg[ref].GetFPID().GetLibItemName())
+    diff = (abs(p.x - q.x) > 1000 or abs(p.y - q.y) > 1000 or
+            abs(fr[ref].GetOrientationDegrees() - fg[ref].GetOrientationDegrees()) % 360 > 0.01)
+    if not same_fp:
+        replaced.append(ref)
+    elif diff:
+        turned = abs(fr[ref].GetOrientationDegrees() - fg[ref].GetOrientationDegrees()) % 360 > 0.01
+        if a.apply_moves and not turned and math.hypot(p.x - q.x, p.y - q.y) / 1e6 < a.min_move:
+            print("%s moves %.2f mm: left where it is" % (ref, math.hypot(p.x - q.x, p.y - q.y) / 1e6))
+            continue
+        moved.append(ref)
+if (moved or replaced) and not a.apply_moves:
+    bad = [r for r in moved + replaced if r not in ok_moved]
+    if bad:
+        sys.exit("part %s moved between the routed and the generated board: not a pure addition (--apply-moves)" % bad[0])
+for r in replaced:                                  # another footprint: the old one goes, the generator's comes as a new part
+    del fr[r]
+
+
+PLANES = {"GND", "+3V3A", ""}
+M_ = 1e6
+SENSE_TRIM = float(os.environ.get("SENSE_TRIM", "1e9"))    # mm: the same for the sensor lines (default: the whole old route goes and is routed again)
+TRIM = float(os.environ.get("MOVE_TRIM", "1e9"))   # mm     # mm: a stub left loose by a removed piece is trimmed back only this far from the old pad (the rest of the old route stays)
+_KEEP = []     # removed items stay referenced: pcbnew frees them with the Python object and the track list breaks
+
+
+def rip_old_copper(refs):
+    """tracks and vias that touch the OLD pads of `refs` are removed, then every track left with a loose end on those nets (a stub that no longer leads anywhere), repeatedly;
+    returns the nets that lost copper (planes excluded)"""
+    nets = set()
+    pads = [p for r in refs for p in R.FindFootprintByReference(r).Pads()]
+    for p in pads:
+        nets.add(p.GetNetname())
+    gone = []
+    for t in list(R.GetTracks()):
+        sh = t.GetEffectiveShape()
+        for p in pads:
+            if t.GetNetname() == p.GetNetname() and sh.Collide(p.GetEffectiveShape(pcbnew.B_Cu), 50000):
+                gone.append(t); break
+    for t in gone:
+        R.Remove(t); _KEEP.append(t)
+    live = {n for n in nets if n not in PLANES}
+    old_pos = [p.GetPosition() for p in pads]
+    while True:
+        items = [t for t in R.GetTracks() if t.GetNetname() in live]
+        pad_all = [p for f in R.GetFootprints() for p in f.Pads() if p.GetNetname() in live]
+        drop = []
+        for t in items:
+            if t.Type() == pcbnew.PCB_VIA_T:
+                continue
+            for pt in (t.GetStart(), t.GetEnd()):
+                if min(math.hypot(pt.x - q.x, pt.y - q.y) for q in old_pos) > (SENSE_TRIM if t.GetNetname().startswith(("SENSE_", "RAW_")) else TRIM) * M_:
+                    continue                                    # a loose end far from the old pad stays: the router joins the new pad to it
+                ok = any(p.GetNetname() == t.GetNetname() and p.HitTest(pt, 20000) for p in pad_all)
+                if not ok:
+                    ok = any(o is not t and o.GetNetname() == t.GetNetname() and o.HitTest(pt, 20000) and
+                             (o.Type() == pcbnew.PCB_VIA_T or o.GetLayer() == t.GetLayer()) for o in items)
+                if not ok:
+                    drop.append(t); break
+        if not drop:
+            break
+        for t in drop:
+            R.Remove(t); _KEEP.append(t)
+    # vias nothing is attached to any more
+    for t in list(R.GetTracks()):
+        if t.Type() == pcbnew.PCB_VIA_T and t.GetNetname() in live:
+            if not any(o is not t and o.Type() != pcbnew.PCB_VIA_T and o.GetNetname() == t.GetNetname() and o.HitTest(t.GetPosition(), 20000) for o in R.GetTracks()) and \
+               not any(p.GetNetname() == t.GetNetname() and p.HitTest(t.GetPosition(), 20000) for p in pad_all):
+                R.Remove(t); _KEEP.append(t)
+    return live
+
+
+moved_nets = set()
+if a.apply_moves and (moved or replaced):
+    moved_nets = rip_old_copper(moved + replaced)
+    for r in replaced:
+        _old = R.FindFootprintByReference(r)
+        R.Remove(_old); _KEEP.append(_old)
+    for r in moved:
+        f = R.FindFootprintByReference(r)
+        f.SetOrientation(fg[r].GetOrientation())
+        f.SetPosition(fg[r].GetPosition())
+    print("moved %d parts, replaced %d: %s | %s" % (len(moved), len(replaced), " ".join(moved), " ".join(replaced)))
 
 
 def net(name):
@@ -106,6 +190,7 @@ for d in G.GetDrawings():
 pcbnew.ZONE_FILLER(R).Fill(R.Zones())          # the old fill knows nothing of the new pads
 R.Save(a.out)
 new_nets = sorted({R.GetNetInfo().GetNetItem(i).GetNetname() for i in range(R.GetNetCount())} - old_nets)
+open(a.out + ".moved", "w").write(" ".join(moved + replaced) + "\n" + ",".join(sorted(moved_nets)) + "\n")
 print("added %d parts: %s" % (len(added), " ".join(added)))
 print("pads given a net: %s" % (" ".join(changed) or "none"))
 print(",".join(n for n in new_nets if n))

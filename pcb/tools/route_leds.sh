@@ -20,10 +20,37 @@ STENO_OUT="$W/gen" nice -n 10 python3 tools/generate.py > "$W/gen.log" 2>&1 || {
 pro() { for s in "$@"; do cp "$W/gen/steno.kicad_pro" "$W/$s.kicad_pro"; cp "$W/gen/steno.kicad_dru" "$W/$s.kicad_dru"; done; }
 pro in merged delta fan
 for i in 1 2 3 4 5 6 7 8 9 10; do pro s$i; done
-python3 tools/add_parts.py --routed "$W/in.kicad_pcb" --gen "$W/gen/steno.kicad_pcb" --out "$W/merged.kicad_pcb" > "$W/add.log" 2>&1 || { cat "$W/add.log"; exit 1; }
+python3 tools/add_parts.py --apply-moves --routed "$W/in.kicad_pcb" --gen "$W/gen/steno.kicad_pcb" --out "$W/merged.kicad_pcb" > "$W/add.log" 2>&1 || { cat "$W/add.log"; exit 1; }
 python3 tools/led_delta.py "$W/merged.kicad_pcb" "$W/delta.kicad_pcb" > "$W/delta.log" 2>&1 || { cat "$W/delta.log"; exit 1; }
 BROKEN=$(tail -1 "$W/delta.log"); echo "nets that lost copper: $BROKEN"
-python3 tools/qfn_fanout.py "$W/delta.kicad_pcb" "$W/fan.kicad_pcb" U300+via:LED_ > "$W/fan.log" 2>&1
+# stubs for the MCU pins that have none: the three new pins (LED_) and every pin whose net lost its copper at a cut-out (the router cannot leave
+# a 0.5 mm-pitch pad itself; without the stub the net is walled in); not USB (its pins keep the stubs they have)
+# a pin of a broken net keeps no stub of its old route: all of them are fanned in one comb (an old stub beside a new comb walls the pin in)
+python3 - "$W/delta.kicad_pcb" "$BROKEN" <<'PY' >> "$W/fan.log" 2>&1
+import math, re, sys, pcbnew
+b = pcbnew.LoadBoard(sys.argv[1]); want = set(sys.argv[2].split(","))
+u = b.FindFootprintByReference("U300"); keep = []
+pads = [p for p in u.Pads() if p.GetNetname() in want and re.match(r"^(MUX|BOOT0|BRAIN_|SENSE_|HOST_|SCAN_)", p.GetNetname())]
+n = 0
+for it in range(6):
+    drop = []
+    for t in b.GetTracks():
+        if t.Type() == pcbnew.PCB_VIA_T or t.IsLocked() and False:
+            continue
+        for p in pads:
+            if t.GetNetname() != p.GetNetname():
+                continue
+            ends = (t.GetStart(), t.GetEnd()); c = p.GetPosition()
+            if any(p.HitTest(e) for e in ends) or (it and any(math.hypot(e.x - c.x, e.y - c.y) < 3e6 and not any(o is not t and o.GetNetname() == t.GetNetname() and o.HitTest(e, 20000) for o in b.GetTracks()) and not any(q.HitTest(e) for q in u.Pads()) for e in ends)):
+                drop.append(t); break
+    for t in drop:
+        b.Remove(t); keep.append(t); n += 1
+    if not drop:
+        break
+b.Save(sys.argv[1]); print("old stubs removed from the MCU pins of broken nets:", n)
+PY
+FANS="LED_,$(echo "$BROKEN" | tr ',' '\n' | grep -E '^(MUX|BOOT0|BRAIN_|SENSE_|HOST_|SCAN_)' | paste -sd, -)"
+python3 tools/qfn_fanout.py "$W/delta.kicad_pcb" "$W/fan.kicad_pcb" "U300+via:$FANS" > "$W/fan.log" 2>&1
 lock() {   # lock every track of the nets in $2 (comma separated) in board $1
 python3 - "$1" "$2" <<'PY'
 import sys, pcbnew
@@ -47,13 +74,55 @@ stage() {
   echo "stage $i ($1 ${@:2}): $(grep -E 'failed nets' "$W/s$i.log" | tail -1 | sed 's/.*failed nets/failed nets/')"
   prev="$out"
 }
-case ",$BROKEN," in *,+3V3,*) stage "+3V3" --width 0.4 --connect-limit 60;; esac
-REST=$(echo "$BROKEN" | tr ',' '\n' | grep -v '^+3V3$' | paste -sd, -)
-[ -n "$REST" ] && stage "$REST" --connect-limit 60
-stage "$LINKS,$CTRL" --connect-limit 100
+if [ -z "${POST_FROM:-}" ]; then
+FAILS=""      # nets any stage left open (collected from the stage logs' "failed nets:" line)
+note() { f=$(grep -E 'failed nets' "$W/s$i.log" | tail -1 | sed 's/.*failed nets: *//; s/ *|.*//'); [ -n "$f" ] && [ "$f" != none ] && FAILS="${FAILS:+$FAILS,}$f"; }
+case ",$BROKEN," in *,+3V3,*) stage "+3V3" --width 0.4 --connect-limit 60; note;; esac
+# the nets on the MCU's pins first, all together (a pin's neighbours must not wall it in before its own net has left: the new LED pins sit between old ones)
+MCUN=$(python3 - "$W/fan.kicad_pcb" "$BROKEN" <<'PY'
+import sys, pcbnew
+b = pcbnew.LoadBoard(sys.argv[1]); want = set(sys.argv[2].split(",")) | {"LED_EN", "LED_FAULT", "LED_DATA3V3"}
+print(",".join(sorted({p.GetNetname() for p in b.FindFootprintByReference("U300").Pads() if p.GetNetname() in want and p.GetNetname() != "+3V3" and not p.GetNetname().startswith("USB_")})))
+PY
+)
+[ "${MCU_FIRST:-0}" = 1 ] || MCUN=""
+if [ -n "$MCUN" ]; then stage "$MCUN" --connect-limit 60 ${XOPT:-}; note; fi
+SENSEN=""
+if [ "${SENSE_FIRST:-0}" = 1 ]; then      # the sensor lines first: short, 2 pads, and they set the analog quality (docs/leds.md 6.5)
+  SENSEN=$(echo "$BROKEN" | tr ',' '\n' | grep -E '^SENSE_' | paste -sd, -)
+  if [ -n "$SENSEN" ]; then stage "$SENSEN" --connect-limit 60 ${SENSE_OPT:-}; note; fi
+fi
+REST=$(echo "$BROKEN" | tr ',' '\n' | grep -v '^+3V3$' | grep -vxF -f <(echo "$MCUN" | tr ',' '\n') | grep -vxF -f <(echo "$SENSEN" | tr ',' '\n') | paste -sd, -)
+if [ -n "$REST" ]; then stage "$REST" --connect-limit 60 ${XOPT:-}; note; fi
+stage "$LINKS,$CTRL" --connect-limit 100; note
+# nets that stayed open: pads walled in by rev A copper (the MCU's south pins, LED pads beside tracks).  Unlock everything except the
+# nets that must not move, let the rip-up move what is in the way (it re-routes what it moves and restores all on failure), lock again.
+# Up to three rounds; every round unlocks one more group of the old routing (round 1: not the supply, USB, clock, SWD, reset, LED nets;
+# round 2: also the muxed sense lines may move; round 3: only USB, clocks and the reset stay).
+KEEP1='^(USB_|CC[12]$|HSE_|VCAP|VDD12|NRST$|SWD|VBUS_RAW$|BOOT0$|\+3V3$|MUX\d_OUT$|LED_)'
+KEEP2='^(USB_|CC[12]$|HSE_|VCAP|VDD12|NRST$|SWD|VBUS_RAW$|BOOT0$|\+3V3$|LED_)'
+KEEP3='^(USB_|CC[12]$|HSE_|NRST$|SWD)'
+for KEEP in "$KEEP1" "$KEEP2" "$KEEP3"; do
+FAILED=$(echo "$FAILS" | tr ',' '\n' | sort -u | grep -v '^$' | paste -sd, -)
+[ -z "$FAILED" ] && break
+python3 - "$prev" "$KEEP" "$FAILED" <<'PY'
+import sys, re, pcbnew
+b = pcbnew.LoadBoard(sys.argv[1]); keep = re.compile(sys.argv[2]); fail = set(sys.argv[3].split(",")); n = 0
+for t in b.GetTracks():
+    if t.IsLocked() and (t.GetNetname() in fail or not keep.match(t.GetNetname())):
+        t.SetLocked(False); n += 1
+b.Save(sys.argv[1]); print("unlocked", n)
+PY
+FAILS=""
+stage "$FAILED" --connect-limit 100; note
+lock "$prev" "" > /dev/null
+done
+echo "still open after the rip-up rounds: ${FAILS:-none}"
+[ -n "${STAGES_ONLY:-}" ] && { echo "stages only: $prev"; exit 0; }
 stage "VBUS" --width 0.4
 stage "LED_5V" --width 0.4 --bcu-extra 1.5 --connect-limit 200
 stage "LED_5V" --width 0.4 --bcu-extra 1.5 --connect-limit 200
+else prev="$POST_FROM"; i=99; fi
 pro j1 j2 p1 p2 p3 p4 p4f p5 p5f p6 p7 p8 p9 p10 final
 python3 tools/join_gaps.py "$prev" "$W/j1.kicad_pcb" > "$W/post.log" 2>&1
 python3 tools/join_gaps.py "$W/j1.kicad_pcb" "$W/j2.kicad_pcb" >> "$W/post.log" 2>&1
