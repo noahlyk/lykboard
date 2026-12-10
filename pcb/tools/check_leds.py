@@ -3,11 +3,11 @@
 
     python3 tools/check_leds.py [--pcb kicad/steno.kicad_pcb]
 
- * every LED of pcb/led-chain.json is on the board (B.Cu), in chain order: DIN of index i+1 is on the net DOUT of index i drives, the first
+ * exactly 76 LEDs, one per key; every LED of pcb/led-chain.json is on the board (B.Cu), in chain order: DIN of index i+1 is on the net DOUT of index i drives, the first
    DIN is on the net behind R504, the last DOUT is open, and no other LED exists; keys in led_chain.NO_LED have none;
- * each cut-out (Edge.Cuts rectangle of the LED footprint) lies under the switch's RGB window (Gateron drawing: 5.03 x 3.00 mm, centre 0.33 mm
-   off the axis, 5.35 mm from the centre on the side opposite the sensor): the 3.2 x 2.8 lens body fits the window and the cut-out sits
-   inside the window by at most its overhang, inside the board outline;
+ * each LED sits on the switch's clear light opening (Gateron drawing, 600 dpi: 3.95 .. 5.93 mm from the centre, opposite the sensor): lens centred
+   on it, the 3.2 x 2.8 body covering it, the cut-out inside the board outline;
+ * HARD RULE (owner), all 76 keys, no exceptions: Hall sensor SOUTH of the switch centre, LED window NORTH, in the key's own (tilted) frame;
  * no copper (track, via, pad, any layer) other than the LED's own pads within 0.30 mm of a cut-out edge (the house copper-to-edge rule), and
    no cut-out near a standoff, switch hole or other cut-out;
  * the lens ends below the top face of the board (0.84 mm of lens in a 1.2 mm board): nothing pokes through the top;
@@ -100,9 +100,10 @@ for o in chain:
     lx, ly = dx * math.cos(a_) + dy * math.sin(a_), -dx * math.sin(a_) + dy * math.cos(a_)     # key sensor frame
     if abs(lx) > 0.05 or abs(ly + LS.LED_DY) > 0.05:
         bad.append("%s centre at key-local (%.2f, %.2f), want (0, %.2f)" % (o["ref"], lx, ly, -LS.LED_DY))
-    # lens 3.2 x 2.8 inside the window (x -2.18..2.85 or mirrored -2.85..2.18, y 3.85..6.86 from the centre, i.e. -6.86..-3.85 here)
-    if not (abs(lx) + 1.6 <= 2.18 + 1e-6 and -6.86 <= ly - 1.4 and ly + 1.4 <= -3.85):
-        bad.append("%s lens outside the RGB window" % o["ref"])
+    # the switch's clear light opening (Gateron drawing, 600 dpi: 3.95 .. 5.93 mm from the centre on the LED side; here -5.93 .. -3.95)
+    # lies under the 3.2 x 2.8 lens body, and the lens is centred on it (4.94) within 0.05 mm
+    if not (abs(lx) <= 0.05 and ly - 1.4 <= -5.93 and ly + 1.4 >= -3.95 and abs(ly + 4.94) <= 0.05):
+        bad.append("%s lens not centred on the clear light opening (%.2f, %.2f)" % (o["ref"], lx, ly))
     cuts.append((o["ref"], f))
 if LS.LENS_ABOVE_LEADS >= b.GetDesignSettings().GetBoardThickness() / M:
     bad.append("lens taller than the board")
