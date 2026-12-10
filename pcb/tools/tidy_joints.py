@@ -107,7 +107,7 @@ def main(src, dst):
         for key, ts in list(at.items()):
             code, layer = key[0], key[1]
             q = (key[2], key[3])
-            if len(ts) != 2 or any(t.m_Uuid.AsString() in touched or t.m_Uuid.AsString() in gone for t in ts):
+            if len(ts) != 2 or ts[0].GetNetname().startswith("USB_D") or any(t.m_Uuid.AsString() in touched or t.m_Uuid.AsString() in gone for t in ts):
                 continue
             s, long_ = sorted(ts, key=lambda t: t.GetLength())
             name = s.GetNetname()

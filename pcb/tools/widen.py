@@ -101,5 +101,36 @@ for t in b.GetTracks():
             t.SetWidth(int(0.15 * M))
             m += 1
 print("widened %d narrow signal segments" % m)
+# a long neck that is only tight somewhere: cut it into pieces of about 0.8 mm and widen those that have the room
+pieces = 0
+for t in [t for t in b.GetTracks() if t.Type() == pcbnew.PCB_TRACE_T and not t.GetNetname().startswith("USB_D")
+          and t.GetWidth() < int(0.2 * M) and t.GetLength() > 1.2 * M]:
+    A, E = t.GetStart(), t.GetEnd()
+    k = int(t.GetLength() / (0.8 * M))
+    pts = [pcbnew.VECTOR2I(A.x + (E.x - A.x) * i // k, A.y + (E.y - A.y) * i // k) for i in range(k)] + [pcbnew.VECTOR2I(E.x, E.y)]
+    if (A.x - E.x) and (A.y - E.y):                       # keep a diagonal exactly 45 degrees through every cut
+        sx, sy = (1 if E.x > A.x else -1), (1 if E.y > A.y else -1)
+        pts = [pcbnew.VECTOR2I(A.x + sx * (abs(E.x - A.x) * i // k), A.y + sy * (abs(E.x - A.x) * i // k)) for i in range(k)] + [pcbnew.VECTOR2I(E.x, E.y)]
+    wide = []
+    for p, q in zip(pts, pts[1:]):
+        probe = pcbnew.PCB_TRACK(b)
+        probe.SetStart(p); probe.SetEnd(q); probe.SetLayer(t.GetLayer()); probe.SetNetCode(t.GetNetCode())
+        wide.append(free(probe, 0.2, 0.15))
+    if not any(wide):
+        continue
+    runs = []                                             # [start, end, wide] merged
+    for p, q, w in zip(pts, pts[1:], wide):
+        if runs and runs[-1][2] == w:
+            runs[-1][1] = q
+        else:
+            runs.append([p, q, w])
+    for p, q, w in runs:
+        u = pcbnew.PCB_TRACK(b)
+        u.SetStart(p); u.SetEnd(q); u.SetLayer(t.GetLayer()); u.SetNetCode(t.GetNetCode()); u.SetLocked(t.IsLocked())
+        u.SetWidth(int(0.2 * M) if w else t.GetWidth())
+        b.Add(u)
+    b.RemoveNative(t)
+    pieces += 1
+print("widen: %d narrow segments widened in part" % pieces)
 b.Save(sys.argv[2])
 print("widen: %d segments" % n)

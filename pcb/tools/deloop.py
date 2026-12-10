@@ -34,7 +34,10 @@ def main(src, dst):
     for code, items in sorted(nets.items()):
         if code <= 0:
             continue
-        plane = b.FindNet(code).GetNetname() in PLANE
+        name = b.FindNet(code).GetNetname()
+        if name in ("GND", "+3V3A") or name.startswith("USB_D"):      # plane fan-out and the matched pair: as drawn
+            continue
+        plane = name in PLANE
         n = len(items)
         boxes = [i[1].GetBoundingBox() for i in items]
         cell = 2000000
@@ -45,6 +48,8 @@ def main(src, dst):
                     grid[i, j].append(k)
 
         def hits(k, q, layer):
+            """KiCad-strict: q joins item k: on a pad, at a via's disc, or on a track's end (planarize.py has split tracks
+            wherever another one joins them)"""
             kind, it = items[k][0], items[k][1]
             if layer not in items[k][2]:
                 return False
@@ -52,19 +57,35 @@ def main(src, dst):
                 return it.HitTest(q)
             if kind == "via":
                 p = it.GetPosition()
-                return (p.x - q.x) ** 2 + (p.y - q.y) ** 2 <= (it.GetWidth(pcbnew.F_Cu) / 2) ** 2
-            a, c = it.GetStart(), it.GetEnd()
-            dx, dy = c.x - a.x, c.y - a.y
-            u = max(0.0, min(1.0, ((q.x - a.x) * dx + (q.y - a.y) * dy) / (dx * dx + dy * dy or 1)))
-            return (q.x - a.x - u * dx) ** 2 + (q.y - a.y - u * dy) ** 2 <= (it.GetWidth() / 2) ** 2
+                return (p.x - q.x) ** 2 + (p.y - q.y) ** 2 <= 1000 ** 2
+            return any((e.x - q.x) ** 2 + (e.y - q.y) ** 2 <= 1000 ** 2 for e in (it.GetStart(), it.GetEnd()))
 
-        adj = [set() for _ in range(n)]
+        strict = [set() for _ in range(n)]          # certain connections: what may carry the net once something is removed
+        adj = [set() for _ in range(n)]             # any copper overlap: what removing an item may disturb
+        shapes = {}
+
+        def shape(k, layer):
+            if (k, layer) not in shapes:
+                it = items[k][1]
+                shapes[k, layer] = it.GetEffectiveShape(layer) if items[k][0] != "track" else it.GetEffectiveShape()
+            return shapes[k, layer]
+
         for k in range(n):
-            for q in items[k][3]:
-                for m in grid.get((q.x // cell, q.y // cell), ()):
-                    if m != k and any(hits(m, q, L) for L in items[k][2]):
-                        adj[k].add(m)
-                        adj[m].add(k)
+            bb = boxes[k]
+            near = set()
+            for i in range(bb.GetLeft() // cell, bb.GetRight() // cell + 1):
+                for j in range(bb.GetTop() // cell, bb.GetBottom() // cell + 1):
+                    near.update(grid.get((i, j), ()))
+            for m in near:
+                if m <= k:
+                    continue
+                if any(shape(k, L).Collide(shape(m, L), 0) for L in items[k][2] if L in items[m][2]):
+                    adj[k].add(m)
+                    adj[m].add(k)
+                    if any(hits(m, q, L) for q in items[k][3] for L in items[k][2]) or any(
+                            hits(k, q, L) for q in items[m][3] for L in items[m][2]):
+                        strict[k].add(m)
+                        strict[m].add(k)
         gone = set()
 
         def redundant(k):
@@ -75,7 +96,7 @@ def main(src, dst):
             want = set(nb[1:])
             seen, stack = {k, nb[0]}, [nb[0]]
             while stack and want:
-                for m in adj[stack.pop()]:
+                for m in strict[stack.pop()]:
                     if m not in seen and m not in gone:
                         seen.add(m)
                         want.discard(m)
