@@ -23,9 +23,8 @@ use embassy_time::{Duration, Timer, with_timeout};
 use lykboard_board::leds::Leds;
 use steno_common::calib::Phase;
 use steno_common::keytable::{NUM_KEYS, key_index};
-use steno_common::ledmap::mask_by_led;
+use steno_common::ledmap::{LED_COUNT, mask_by_led};
 use steno_common::ledsvc::{KeyboardState, LedService, Roles, roles};
-use steno_leds::NUM_LEDS;
 use steno_leds::color::Frame;
 use steno_leds::config::{LedConfig, Sync};
 use steno_leds::encode::{FRAME_BYTES, GAP_CHUNK_BYTES, encode_range};
@@ -39,7 +38,7 @@ const TICKS_PER_FRAME: u32 = 4;
 const OFF_TICK_MS: u64 = 16;
 const SLICES: usize = 4;
 /// LEDs per slice.
-const SLICE: usize = NUM_LEDS.div_ceil(SLICES);
+const SLICE: usize = LED_COUNT.div_ceil(SLICES);
 
 /// The one LED state; the LED task is its only writer except for the vendor task (`handle`).
 static SVC: Mutex<ThreadModeRawMutex, RefCell<LedService>> =
@@ -250,7 +249,7 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
         for i in 0..SLICES {
             SVC.lock(|s| {
                 s.borrow_mut()
-                    .render(i * SLICE, (i + 1) * SLICE, &mut frame)
+                    .render(i * SLICE, (i + 1) * SLICE, &mut frame);
             });
             yield_now().await;
         }
