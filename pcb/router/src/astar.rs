@@ -156,6 +156,10 @@ pub fn route(g: &Grid, p: &AParams, rq: &Req) -> Result<Found, Failed> {
             } else {
                 0
             };
+            if ro == -2 && rq.hist.is_some() {
+                // negotiated: a cell several nets crowd is dear but open; what covers it is ripped up
+                return (strict, base, p.rip_cost * 2 * (1 + h));
+            }
             (strict, base && ro != -2, extra)
         } else {
             (strict, strict, 0)
@@ -188,6 +192,22 @@ pub fn route(g: &Grid, p: &AParams, rq: &Req) -> Result<Found, Failed> {
             }
         }
         true
+    };
+
+    // a via whose disc holds no fixed copper of another net: only free cells and removable copper
+    let via_over_removable = |ly: usize, lx: usize| -> bool {
+        let (y, x) = ((wy0 + ly) as i64, (wx0 + lx) as i64);
+        if !g.no_via.is_empty() && g.no_via[(wy0 + ly) * nx + wx0 + lx] {
+            return false;
+        }
+        disc.iter().all(|&(dy, dx)| {
+            let (yy, xx) = (y + dy, x + dx);
+            if yy < wy0 as i64 || yy >= wy1 as i64 || xx < wx0 as i64 || xx >= wx1 as i64 {
+                return false;
+            }
+            let k = yy as usize * nx + xx as usize;
+            (0..2).all(|l| lay[l].owner[k] == code || lay[l].owner[k] == 0)
+        })
     };
 
     let mut g_cost = vec![0u32; 2 * plane]; // 0 = unseen, otherwise cost + 1
@@ -279,10 +299,18 @@ pub fn route(g: &Grid, p: &AParams, rq: &Req) -> Result<Found, Failed> {
             }
         }
         let ol = 1 - l;
-        if cell_state(ol, i).1 {
-            let ng = gc + p.via_cost;
+        let (_, other_ok, other_extra) = cell_state(ol, i);
+        if other_ok {
+            // negotiated mode may drop a via onto removable copper (which is then ripped up), at a price
+            let mut via_extra = None;
+            if via_ok(iy, ix) {
+                via_extra = Some(other_extra);
+            } else if rip && rq.hist.is_some() && via_over_removable(iy, ix) {
+                via_extra = Some(other_extra + p.rip_cost * 6);
+            }
+            let ng = gc + p.via_cost + via_extra.unwrap_or(0);
             let nidx = ol * plane + i;
-            if (g_cost[nidx] == 0 || ng + 1 < g_cost[nidx]) && via_ok(iy, ix) {
+            if via_extra.is_some() && (g_cost[nidx] == 0 || ng + 1 < g_cost[nidx]) {
                 g_cost[nidx] = ng + 1;
                 prev[nidx] = idx as u32;
                 heap.push(Reverse((u64::from(ng + h[i]) << 32) | nidx as u64));

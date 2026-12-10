@@ -838,7 +838,7 @@ impl Router {
                 let Some(f) = ripped
                     .into_iter()
                     .filter_map(|r| r.0)
-                    .find(|f| f.path.len() >= 2 && !f.crossed.is_empty())
+                    .find(|f| f.path.len() >= 2)
                 else {
                     *stuck.entry(code).or_default() += 1;
                     break;
@@ -852,16 +852,38 @@ impl Router {
                         }
                     }
                 }
+                // the path, plus the disc a via needs where it changes layer
+                let mut area = f.path.clone();
+                let rv = self.ap.via_disc;
+                for w in f.path.windows(2).filter(|w| w[0].0 != w[1].0) {
+                    for dy in -rv..=rv {
+                        for dx in -rv..=rv {
+                            let (y, x) = (w[0].1 as i64 + dy, w[0].2 as i64 + dx);
+                            if dy * dy + dx * dx <= rv * rv
+                                && y >= 0
+                                && x >= 0
+                                && (y as usize) < self.g.ny
+                                && (x as usize) < self.g.nx
+                            {
+                                area.push((0, y as usize, x as usize));
+                                area.push((1, y as usize, x as usize));
+                            }
+                        }
+                    }
+                }
                 let killed: Vec<usize> = (0..self.items.len())
                     .filter(|&i| {
                         let it = &self.items[i];
                         it.alive
                             && it.removable
                             && !it.locked
-                            && f.crossed.contains(&it.net)
-                            && self.g.item_covers_any(it, &f.path)
+                            && it.net != code
+                            && self.g.item_covers_any(it, &area)
                     })
                     .collect();
+                let mut crossed: Vec<i32> = killed.iter().map(|&k| self.items[k].net).collect();
+                crossed.sort_unstable();
+                crossed.dedup();
                 let mut regions = Vec::new();
                 for &k in &killed {
                     self.items[k].alive = false;
@@ -869,7 +891,7 @@ impl Router {
                 }
                 self.g.rm_refresh(&self.items, &regions);
                 self.draw(code, &f.path);
-                for &c in &f.crossed {
+                for &c in &crossed {
                     if open.insert(c) {
                         queue.push_back(c);
                     }
