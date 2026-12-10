@@ -90,6 +90,21 @@ if os.environ.get("FR_DSN_ONLY"):
             ek.SetDoNotAllowZoneFills(False); ek.SetDoNotAllowFootprints(False)
             ek.Outline().Append(pcbnew.SHAPE_POLY_SET(circ))
             d.Add(ek)
+    # board cut-outs (the LED windows): copper stays 0.3 mm off their edges
+    for i_ in range(ol.HoleCount(0)):
+        h_ = ol.Hole(0, i_)
+        xs = [h_.CPoint(j).x for j in range(h_.PointCount())]; ys = [h_.CPoint(j).y for j in range(h_.PointCount())]
+        x0, y0, x1, y1 = min(xs) - pcbnew.FromMM(0.29), min(ys) - pcbnew.FromMM(0.29), max(xs) + pcbnew.FromMM(0.29), max(ys) + pcbnew.FromMM(0.29)
+        for lay in (pcbnew.F_Cu, pcbnew.B_Cu):
+            ek = pcbnew.ZONE(d)
+            ek.SetIsRuleArea(True); ek.SetLayer(lay)
+            ek.SetDoNotAllowTracks(True); ek.SetDoNotAllowVias(True); ek.SetDoNotAllowPads(False)
+            ek.SetDoNotAllowZoneFills(False); ek.SetDoNotAllowFootprints(False)
+            rect = pcbnew.SHAPE_POLY_SET(); rect.NewOutline()
+            for x_, y_ in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+                rect.Append(x_, y_)
+            ek.Outline().Append(rect)
+            d.Add(ek)
     for z in list(d.Zones()):
         if z.GetIsRuleArea() and z.GetZoneName() == "mcu_escape":     # DRC scope only, not a keep-out
             d.Remove(z)

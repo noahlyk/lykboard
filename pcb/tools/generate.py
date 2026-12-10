@@ -98,16 +98,6 @@ SENSOR_SIDE = "B"                # sensor + passives on the bottom; switch on to
 PASSIVE_ROW_DY = 0.0              # the passives sit in ONE horizontal row with the sensor (phase 4h; a block beside it ate the
                                  # band between the key rows that the muxes need)
 PASSIVE_DX = {"Cdec": 4.0, "Rflt": -4.0, "Cflt": -7.5}
-# per-key exceptions: ref -> (key-local dx, extra rotation).  R1C6: the USB-C sits at its right (board +x = local -x), the row
-# is mirrored, Cdec stands upright close to the sensor (tools/underkeys.py KEY_RECTS is the matching keep-out)
-KEY_PASSIVE = {"R1C6": {"Cdec": (-3.1, 90), "Rflt": (4.0, 0), "Cflt": (7.5, 0)},
-               "R1C7": {"Cdec": (-3.1, 90), "Rflt": (-6.0, 0), "Cflt": (-9.4, 0)},      # the USB-C is at its left
-               "T1": {"Cdec": (-4.0, 0), "Rflt": (4.0, 0), "Cflt": (7.5, 0)},           # standoffs H20 / H21 sit on the
-               "T3": {"Cdec": (-4.0, 0), "Rflt": (4.0, 0), "Cflt": (7.5, 0)}}           # default side of these thumbs
-
-
-def passive(kid, name):
-    return KEY_PASSIVE.get(kid, {}).get(name, (PASSIVE_DX[name], 0))
 CFLT_VALUE = "22n"               # per-key filter cap, X7R 0805 (pcb/README.md 5.2 / HISTORY.md 3: C0G 0805 is not
                                  # stocked at LCSC; X7R is fine behind 2.2 k, charge sharing ~0.2 %)
 RFLT_VALUE = "2.2k"
@@ -479,7 +469,7 @@ USB_EDGE_FROM_A_ROW = 6.03       # A contact row to the back edge.  KiCad footpr
                                  # stakes to edge vs the footprint's 2.025 (UNVERIFIED, docs/STATUS.md 2.1)
 USB_SUPPORT = [  # (ref, value, footprint, anchor dx from USB_X, dy from the back edge, rotations, nets): satellite search
     # ST USBLC6-2: 1/6 = I/O1, 3/4 = I/O2, 2 = GND, 5 = VBUS (KiCad Power_Protection symbol)
-    ("U303", "USBLC6-2SC6", ("Package_TO_SOT_SMD", "SOT-23-6"), 8.5, 6.0, (0,),
+    ("U303", "USBLC6-2SC6", ("Package_TO_SOT_SMD", "SOT-23-6"), -3.54, 11.0, (90,),
      [("1", "USB_DM_J"), ("6", "USB_DM_J"), ("3", "USB_DP_J"), ("4", "USB_DP_J"), ("2", "GND"), ("5", "VBUS_RAW")]),
     ("R301", "5.1k", R0603, -7.5, 5.0, (0, 90), [("1", "CC1"), ("2", "GND")]),
     ("R302", "5.1k", R0603, -9.5, 3.0, (0, 90), [("1", "CC2"), ("2", "GND")]),
@@ -1016,8 +1006,13 @@ for i, key in enumerate(KEYS):
         conn(u, pad, {"OUT": "RAW_%s" % kid}.get(f, f))
     row = {}
     for name in PASSIVE_DX:
-        row[name] = local(skey, SENSOR_OFFSET[0] + passive(kid, name)[0], SENSOR_OFFSET[1] + PASSIVE_ROW_DY)
-    add(C0805, "C%d" % n, "100n", *row["Cdec"], rot + passive(kid, "Cdec")[1], SENSOR_SIDE, [("1", "+3V3A"), ("2", "GND")])
+        row[name] = local(skey, SENSOR_OFFSET[0] + PASSIVE_DX[name], SENSOR_OFFSET[1] + PASSIVE_ROW_DY)
+    # HARD RULE (owner): every switch goes in the same way round.  In the key's own frame (thumbs: with their tilt) the Hall
+    # sensor is SOUTH of the centre (toward the typist) and the LED window NORTH (toward the USB-C).  Also in check_leds.py.
+    _lx, _ly = pad_xy(u, "3")                # any pad: only the side matters here
+    _a = math.radians(key["rot"])
+    assert rot == key["rot"] and -(sx - key["x"]) * math.sin(_a) + (sy - key["y"]) * math.cos(_a) > 4.0, ("sensor not south", kid)
+    add(C0805, "C%d" % n, "100n", *row["Cdec"], rot, SENSOR_SIDE, [("1", "+3V3A"), ("2", "GND")])
     add(R0805, "R%d" % n, RFLT_VALUE, *row["Rflt"], rot, SENSOR_SIDE,
         [("1", "RAW_%s" % kid), ("2", "SENSE_%s" % kid)])
     add(C0805, "C%d" % (100 + n), CFLT_VALUE, *row["Cflt"], rot, SENSOR_SIDE,   # SENSE on the
@@ -1492,58 +1487,59 @@ for _i, _o in enumerate(LED_CHAIN):
     _cx, _cy = _centre[_o["key"]]
     _prev = _centre[LED_CHAIN[_i - 1]["key"]] if _i else tuple(PLACEMENT["leds"]["shifter_at"])
     _next = _centre[LED_CHAIN[_i + 1]["key"]] if _i + 1 < len(LED_CHAIN) else None
-    _best = None
+    # the two ways round, shortest data links first; the first one with room for its 100 nF wins
+    _opts = []
     for _rot in (_sk["rot"], _sk["rot"] + 180):
         _fp = led_footprint(_o["ref"])
         place(_fp, _cx, _cy, _rot, "B", _o["ref"], LS.LED_NAME, True)
         _score = math.dist(pad_xy(_fp, "2"), _prev) + (math.dist(pad_xy(_fp, "4"), _next) if _next else 0.0)
-        if _o["ref"] in LED_TURNED:
-            _score = -_score
-        if _best is None or _score < _best[0] - 1e-9:
-            if _best is not None:
-                board.Remove(_best[1])
-            _best = (_score, _fp, _rot)
-        else:
-            board.Remove(_fp)
-    _led = _best[1]
+        board.Remove(_fp)
+        _opts.append((-_score if _o["ref"] in LED_TURNED else _score, _rot))
+    _cap, _why = None, []
+    for _score, _rot in sorted(_opts):
+        _led = led_footprint(_o["ref"])
+        place(_led, _cx, _cy, _rot, "B", _o["ref"], LS.LED_NAME, True)
+        _fr = LS.Frame(lambda n: pad_xy(_led, n))
+        # the 100 nF: beside the VDD pad on its own row (outward in x) or, when that is taken, beyond it in y
+        for _cand in (("y", "x") if _o["ref"] in LED_CAP_ABOVE else ("x", "y")):
+            if _cand == "x":
+                _lx, _ly, _axis = LS.CAP_CX, -LS.PAD_Y, _fr.ex
+                _reg = [(3.4, -LS.PAD_Y - 0.9), (7.1, -LS.PAD_Y - 0.9), (7.1, -LS.PAD_Y + 0.9), (3.4, -LS.PAD_Y + 0.9)]
+            else:
+                _lx, _ly, _axis = LS.PAD_X, -LS.PAD_Y - 2.685, (-_fr.ey[0], -_fr.ey[1])
+                _reg = [(LS.PAD_X - 0.9, -LS.PAD_Y - 1.2), (LS.PAD_X + 0.9, -LS.PAD_Y - 1.2), (LS.PAD_X + 0.9, -LS.PAD_Y - 4.8), (LS.PAD_X - 0.9, -LS.PAD_Y - 4.8)]
+            _reg_ps = pcbnew.SHAPE_POLY_SET()
+            _reg_ps.NewOutline()
+            for _a, _b in _reg:
+                _v = P(*_fr.at(_a, _b))
+                _reg_ps.Append(_v.x, _v.y)
+            _blk = _hits(_reg_ps, own=(_o["ref"],))
+            _out = pcbnew.SHAPE_POLY_SET(_reg_ps)
+            _out.BooleanSubtract(OUTLINE)
+            if _blk or _out.OutlineCount():
+                _why.append((_rot, _cand, sorted(_blk) or ["edge"]))
+                continue
+            _cc = _fr.at(_lx, _ly)
+            for _r in range(4):
+                _c = load(*C0603)
+                place(_c, _cc[0], _cc[1], _rot + 90 * _r, "B", "C%d" % (600 + _NOF[_o["key"]]), "100n", True)
+                _d = (pad_xy(_c, "2")[0] - pad_xy(_c, "1")[0], pad_xy(_c, "2")[1] - pad_xy(_c, "1")[1])
+                if _d[0] * _axis[0] + _d[1] * _axis[1] > 1.5:
+                    _cap = _c
+                    break
+                board.Remove(_c)
+            assert _cap, ("cap orientation", _o["ref"])
+            break
+        if _cap is not None:
+            break
+        board.Remove(_led)
+    assert _cap is not None, ("no room for the 100 nF of", _o["ref"], _why)
     register(_led, LED_SYMBOL)
     conn(_led, "1", "GND")
     conn(_led, "2", "LED_DIN0" if _i == 0 else "LED_LINK%d" % (_i - 1))
     conn(_led, "3", "LED_5V")
     if _next is not None:
         conn(_led, "4", "LED_LINK%d" % _i)
-    _fr = LS.Frame(lambda n: pad_xy(_led, n))
-    # the 100 nF: beside the VDD pad on its own row (outward in x) or, when that is taken, beyond it in y
-    _cap = None
-    _why = []
-    for _cand in (("y", "x") if _o["ref"] in LED_CAP_ABOVE else ("x", "y")):
-        if _cand == "x":
-            _lx, _ly, _axis = LS.CAP_CX, -LS.PAD_Y, _fr.ex
-            _reg = [(3.4, -LS.PAD_Y - 0.9), (7.1, -LS.PAD_Y - 0.9), (7.1, -LS.PAD_Y + 0.9), (3.4, -LS.PAD_Y + 0.9)]
-        else:
-            _lx, _ly, _axis = LS.PAD_X, -LS.PAD_Y - 2.685, (-_fr.ey[0], -_fr.ey[1])
-            _reg = [(LS.PAD_X - 0.9, -LS.PAD_Y - 1.2), (LS.PAD_X + 0.9, -LS.PAD_Y - 1.2), (LS.PAD_X + 0.9, -LS.PAD_Y - 4.8), (LS.PAD_X - 0.9, -LS.PAD_Y - 4.8)]
-        _reg_ps = pcbnew.SHAPE_POLY_SET()
-        _reg_ps.NewOutline()
-        for _a, _b in _reg:
-            _v = P(*_fr.at(_a, _b))
-            _reg_ps.Append(_v.x, _v.y)
-        _blk = _hits(_reg_ps, own=(_o["ref"],))
-        if _blk:
-            _why.append((_cand, sorted(_blk)))
-            continue
-        _cc = _fr.at(_lx, _ly)
-        for _r in range(4):
-            _c = load(*C0603)
-            place(_c, _cc[0], _cc[1], _best[2] + 90 * _r, "B", "C%d" % (600 + _NOF[_o["key"]]), "100n", True)
-            _d = (pad_xy(_c, "2")[0] - pad_xy(_c, "1")[0], pad_xy(_c, "2")[1] - pad_xy(_c, "1")[1])
-            if _d[0] * _axis[0] + _d[1] * _axis[1] > 1.5:
-                _cap = _c
-                break
-            board.Remove(_c)
-        assert _cap, ("cap orientation", _o["ref"])
-        break
-    assert _cap is not None, ("no room for the 100 nF of", _o["ref"], _why, "(mark the key in led_chain.NO_LED)")
     register(_cap)
     conn(_cap, "1", "LED_5V")
     conn(_cap, "2", "GND")
@@ -1598,6 +1594,10 @@ for ref, val, lib_fp, pn, pin, d in MCU_SUPPORT:
 BOOT_KEY = [KEYS[i]["id"] for i, s in mux_slot.items() if s == (0, 0)][0]
 assert BOOT_KEY == "R1C1", BOOT_KEY
 
+# the USB pair's B.Cu copper (tools/route_usb.py): connector -> ESD, ESD -> switch, switch -> vias, vias -> MCU pins 56 / 57
+USB_ROOM = [(110.6, 4.6, 115.0, 6.9), (112.3, 10.6, 114.4, 15.4), (112.8, 15.2, 118.6, 17.0), (117.2, 22.2, 119.9, 25.4), (124.4, 97.6, 128.4, 101.6)]
+for _x0, _y0, _x1, _y1 in USB_ROOM:
+    UK._fill(OCC, [(_x0, _y0), (_x1, _y0), (_x1, _y1), (_x0, _y1)], 0.0)
 for ref, val, lib_fp, dx, dy, rots, pn in USB_SUPPORT:
     sat(lib_fp, ref, val, (USB_X + dx, BY + dy), pn, rots=rots)
 
@@ -2207,8 +2207,8 @@ for _f in board.GetFootprints():
 key_refs = set()
 for i, key in enumerate(KEYS):
     n = i + 1
-    for ref, (lx, ly) in (("U%d" % n, (0.0, -2.5)), ("C%d" % (100 + n), (passive(key["id"], "Cflt")[0], 1.8)),
-                          ("R%d" % n, (passive(key["id"], "Rflt")[0], 1.8)), ("C%d" % n, (passive(key["id"], "Cdec")[0], 1.8))):
+    for ref, (lx, ly) in (("U%d" % n, (0.0, -2.5)), ("C%d" % (100 + n), (PASSIVE_DX["Cflt"], 1.8)),
+                          ("R%d" % n, (PASSIVE_DX["Rflt"], 1.8)), ("C%d" % n, (PASSIVE_DX["Cdec"], 1.8))):
         key_refs.add(ref)
         t = FPS[ref].Reference()
         t.SetVisible(True)

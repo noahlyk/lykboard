@@ -55,9 +55,36 @@ for i, o in enumerate(chain):
 
 # cut-outs against the switch window
 keys = {k["id"]: k for k in UK.KEYS}
+if len(chain) != len(keys) or len(keys) != 76:
+    bad.append("%d LEDs for %d keys: every one of the 76 keys needs one" % (len(chain), len(keys)))
 sw = {f.GetReference(): f for f in b.GetFootprints() if f.GetReference().startswith("SW")}
 sw1 = sw["SW1"].GetPosition()
 kx0, ky0 = sw1.x / M - keys["R1C1"]["x"], sw1.y / M - keys["R1C1"]["y"]
+# HARD RULE (owner): all switches the same way round.  Measured from the placed parts in the key's own frame (its tilt only,
+# no per-key turn): Hall sensor SOUTH of the switch centre (0, +4.30), LED cut-out NORTH of it (0, -LED_DY).  No exceptions.
+def key_local(k, x, y):
+    t = math.radians(k["rot"])
+    dx, dy = x - kx0 - k["x"], y - ky0 - k["y"]
+    return dx * math.cos(t) + dy * math.sin(t), -dx * math.sin(t) + dy * math.cos(t)
+
+
+FPS = {f.GetReference(): f for f in b.GetFootprints()}
+ordered = sorted(UK.layout["keys"], key=lambda k: (k["row"], k["x"], k["y"]))
+for n, k in enumerate(ordered, start=1):
+    for ref, want in (("U%d" % n, 4.30), ("LED%d" % n, -LS.LED_DY)):
+        f = FPS.get(ref)
+        if f is None:
+            bad.append("%s (%s) missing" % (ref, k["id"]))
+            continue
+        pads = [p.GetPosition() for p in f.Pads()]
+        if ref.startswith("LED"):
+            fr_ = LS.Frame(lambda q: (f.FindPadByNumber(q).GetPosition().x / M, f.FindPadByNumber(q).GetPosition().y / M))
+            c_ = fr_.at(0.0, 0.0)
+        else:
+            c_ = (f.GetPosition().x / M, f.GetPosition().y / M)
+        lx, ly = key_local(k, *c_)
+        if abs(lx) > 0.1 or abs(ly - want) > 0.1:
+            bad.append("%s (%s) at key-local (%.2f, %.2f), want (0, %+.2f): sensor south, LED north" % (ref, k["id"], lx, ly, want))
 cuts = []
 for o in chain:
     f = leds.get(o["ref"])

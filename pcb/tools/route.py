@@ -93,9 +93,26 @@ if not args.resume:                         # (removing items first makes pcbnew
             board.Remove(z)
 
 
+_ol = pcbnew.SHAPE_POLY_SET(); board.GetBoardPolygonOutlines(_ol, True)
+CUTOUTS = []                                # bounding boxes of the board cut-outs (the LED windows), grown by the copper-to-edge rule
+for _i in range(_ol.HoleCount(0)):
+    _h = _ol.Hole(0, _i)
+    _xs = [_h.CPoint(j).x for j in range(_h.PointCount())]; _ys = [_h.CPoint(j).y for j in range(_h.PointCount())]
+    CUTOUTS.append((min(_xs) - mm(0.31), min(_ys) - mm(0.31), max(_xs) + mm(0.31), max(_ys) + mm(0.31)))
+STANDOFF_POS = [f.GetPosition() for f in board.GetFootprints() if f.GetReference().startswith("H")]
+STANDOFF_KEEP = 1.6                         # mm from a standoff centre: hole radius 1.1 + 0.5 mm of mask-covered land
+
+
 def blocked(shape, layers, clr, skip_net):
-    """True if `shape` comes closer than clr to copper of another net, a hole or the edge"""
+    """True if `shape` comes closer than clr to copper of another net, a hole or a cut-out, or into a standoff keep-out"""
     bb = shape.BBox()
+    for x0, y0, x1, y1 in CUTOUTS:
+        if bb.GetLeft() < x1 and bb.GetRight() > x0 and bb.GetTop() < y1 and bb.GetBottom() > y0:
+            return True
+    for c in STANDOFF_POS:
+        if bb.GetLeft() - mm(3) < c.x < bb.GetRight() + mm(3) and bb.GetTop() - mm(3) < c.y < bb.GetBottom() + mm(3) \
+                and shape.Collide(pcbnew.SHAPE_CIRCLE(c, mm(STANDOFF_KEEP)), 0):
+            return True
     bb.Inflate(mm(clr + 1.0))
     for f in board.GetFootprints():
         if not f.GetBoundingBox().Intersects(bb):
@@ -193,7 +210,26 @@ if not args.no_usb and not args.resume:
     import route_usb
     route_usb.route(board, P, kxy, net, track, via, blocked)
 
+def led_local():
+    """every LED's 5 V pad to its own 100 nF (generate.py put it beside the pad): the autorouter then only joins the caps"""
+    n_ok = n = 0
+    code = net("LED_5V").GetNetCode()
+    for ref, f in FP.items():
+        if not ref.startswith("LED"):
+            continue
+        a_ = f.FindPadByNumber("3")
+        c = FP.get("C%d" % (600 + int(ref[3:])))
+        n += 1
+        b_ = c.FindPadByNumber("1")
+        pa, pb = kxy(a_.GetPosition()), kxy(b_.GetPosition())
+        if not blocked(pcbnew.SHAPE_SEGMENT(a_.GetPosition(), b_.GetPosition(), mm(0.4)), (BCU,), CLR, code):
+            track("LED_5V", BCU, [pa, pb], 0.4)
+            n_ok += 1
+    print("LED_5V pad -> cap: %d of %d drawn" % (n_ok, n), flush=True)
+
+
 if not args.resume:
+    led_local()
     fanout("+3V3A")
     fanout("GND")
 
@@ -240,7 +276,7 @@ if not args.no_usb and not args.resume:
 # ================================================================ 2b. MCU PIN FAN-OUT
 # The 0.5 mm-pitch pins cannot all escape sideways on one layer: every signal pin gets a short stub and a small via,
 # staggered in four rows (pitch 2 mm between vias of one row), which drops the line onto F.Cu (empty there).
-FAN_PREFIX = ("MUX", "SCAN_STROBE", "SWDIO", "SWCLK", "UART_", "USB_FS_")
+FAN_PREFIX = ("MUX", "SCAN_STROBE", "SWDIO", "SWCLK", "UART_", "USB_FS_", "BRAIN_", "HOST_IRQ", "LED_")
 FAN_VIA, FAN_DRILL = 0.5, 0.3
 
 
@@ -280,6 +316,22 @@ def mcu_fanout():
                         break
                     if placed:
                         break
+            # no room outward (an LED window or a part in the way): the via goes inward, under the LQFP's body
+            for row in range(7):
+                if placed:
+                    break
+                for lat in (0.0, 0.2, -0.2, 0.4, -0.4):
+                    dist = 2 * half + 0.55 + 0.7 * ((row + k) % 7)
+                    vx, vy = ex - d[0] * dist + d[1] * lat, ey - d[1] * dist + d[0] * lat
+                    circ = pcbnew.SHAPE_CIRCLE(P(vx, vy), mm(FAN_VIA / 2))
+                    seg = pcbnew.SHAPE_SEGMENT(P(x, y), P(vx, vy), mm(0.15))
+                    if blocked(circ, (FCU, BCU), 0.18, code) or blocked(seg, (BCU,), 0.15, code) or not via_gap_ok(vx, vy, 0.6):
+                        continue
+                    track(p.GetNetname(), BCU, [(x - d[0] * (half - 0.35), y - d[1] * (half - 0.35)), (vx, vy)], 0.15)
+                    v = via(p.GetNetname(), vx, vy)
+                    v.SetWidth(mm(FAN_VIA)); v.SetDrill(mm(FAN_DRILL))
+                    placed = True
+                    break
             n_ok += placed
             n_fail += not placed
             if not placed:
