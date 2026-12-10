@@ -61,7 +61,9 @@ const _: () = assert!(
 );
 const _: () = assert!(encode::Timing::of(PCLK2_HZ, DIV).within_spec());
 
-/// SPI configuration: mode 0, MSB first, [`SPI_HZ`]. Pin speed `Medium` (the F7's second slew class, about 25 MHz
+/// SPI configuration: mode 0, MSB first, [`SPI_HZ`].
+///
+/// Pin speed `Medium` (the F7's second slew class, about 25 MHz
 /// class): the 296 ns pulses need edges well under 100 ns, and `Low` (about 4-8 MHz class) may round them; `High` and
 /// above would only add edge energy next to the sensors. UNVERIFIED on a scope: this is the first thing to look at.
 pub fn spi_config() -> spi::Config {
