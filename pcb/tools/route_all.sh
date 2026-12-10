@@ -67,16 +67,28 @@ stage_bulk() {
     router "$W/preu.kicad_pcb" "$W/bulk.kicad_pcb" bulk --negotiate 100000 --negotiate-secs "${NEGOTIATE_SECS:-420}" --width 0.15 --clr 0.15
 }
 
+# the router's copper joins by overlap; KiCad wants end-to-end joints and no dangling ends (planarize before every clean-up)
+tidy() {   # tidy IN OUT NAME
+    python3 tools/close_gaps.py "$1" "$W/$3c.kicad_pcb" >> "$W/post.log" 2>&1; pro "$3c"
+    python3 tools/planarize.py "$W/$3c.kicad_pcb" "$W/$3p.kicad_pcb" >> "$W/post.log" 2>&1; pro "$3p"
+    python3 tools/finalize.py --in "$W/$3p.kicad_pcb" --out "$2" >> "$W/post.log" 2>&1; pro "$(basename "$2" .kicad_pcb)"
+}
+
 stage_post() {
-    python3 tools/join_gaps.py "$W/bulk.kicad_pcb" "$W/p1.kicad_pcb" > "$W/post.log" 2>&1; pro p1
-    python3 tools/finalize.py --in "$W/p1.kicad_pcb" --out "$W/p2.kicad_pcb" >> "$W/post.log" 2>&1; pro p2
+    : > "$W/post.log"
+    python3 tools/join_gaps.py "$W/bulk.kicad_pcb" "$W/p1.kicad_pcb" >> "$W/post.log" 2>&1; pro p1
+    python3 tools/dedup_vias.py "$W/p1.kicad_pcb" "$W/p2.kicad_pcb" >> "$W/post.log" 2>&1; pro p2
     python3 tools/gnd_islands.py "$W/p2.kicad_pcb" "$W/p3.kicad_pcb" >> "$W/post.log" 2>&1; pro p3
-    router "$W/p3.kicad_pcb" "$W/p4.kicad_pcb" p4 --rip-up --second-pass
-    python3 tools/upsize_small_vias.py "$W/p4.kicad_pcb" "$W/p5.kicad_pcb" >> "$W/post.log" 2>&1; pro p5
-    python3 tools/spec_fix.py --in "$W/p5.kicad_pcb" --out "$W/p6.kicad_pcb" >> "$W/post.log" 2>&1; pro p6
-    python3 tools/route_polish.py --in "$W/p6.kicad_pcb" --out "$W/p7.kicad_pcb" >> "$W/post.log" 2>&1; pro p7
-    python3 tools/via_off_pads.py "$W/p7.kicad_pcb" "$W/p8.kicad_pcb" >> "$W/post.log" 2>&1 || true; pro p8
-    python3 tools/finalize.py --in "$W/p8.kicad_pcb" --out "$W/final.kicad_pcb" >> "$W/post.log" 2>&1; pro final
+    python3 tools/planarize.py "$W/p3.kicad_pcb" "$W/p4.kicad_pcb" >> "$W/post.log" 2>&1; pro p4
+    tidy "$W/p4.kicad_pcb" "$W/p5.kicad_pcb" t1
+    python3 tools/lock_nets.py unlock "$W/p5.kicad_pcb" "$W/p6.kicad_pcb" >> "$W/post.log" 2>&1; pro p6
+    router "$W/p6.kicad_pcb" "$W/p7.kicad_pcb" p7 --negotiate 100000 --negotiate-secs 120 --width 0.15 --clr 0.15
+    python3 tools/planarize.py "$W/p7.kicad_pcb" "$W/p8.kicad_pcb" >> "$W/post.log" 2>&1; pro p8
+    tidy "$W/p8.kicad_pcb" "$W/p9.kicad_pcb" t2
+    python3 tools/upsize_small_vias.py "$W/p9.kicad_pcb" "$W/p10.kicad_pcb" >> "$W/post.log" 2>&1; pro p10
+    python3 tools/spec_fix.py --in "$W/p10.kicad_pcb" --out "$W/p11.kicad_pcb" >> "$W/post.log" 2>&1; pro p11
+    python3 tools/via_off_pads.py "$W/p11.kicad_pcb" "$W/p12.kicad_pcb" >> "$W/post.log" 2>&1 || true; pro p12
+    tidy "$W/p12.kicad_pcb" "$W/final.kicad_pcb" t3
     python3 tools/attach_3d_models.py --in "$W/final.kicad_pcb" >> "$W/post.log" 2>&1 || true
     python3 tools/silk.py --pcb "$W/final.kicad_pcb" > "$W/silk.log" 2>&1 || true
     pro final

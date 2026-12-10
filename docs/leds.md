@@ -35,11 +35,12 @@ there is no exception. The LED sits 4.95 mm north of the centre, on the clear li
 
 **Option A, with a change to how the LED is mounted.** Gateron's own drawing shows an "RGB hole" (RGB孔) in the underside of the switch, on the
 side opposite the Hall sensor, so the switch passes light up through its transparent top cover (BOM item 2, "Transparent"). The LED therefore
-goes under that hole. No reverse-mount addressable LED is stocked at LCSC/JLC (section 2.2), so the LED is an SK6812MINI-E soldered **upside
-down to the underside of the board, lens up through a routed cut-out** (3.6 x 3.2 mm) under the window: the part's leads sit 0.94 mm above the
-bottom of its body, so its 0.84 mm lens fits inside the 1.2 mm board and the lead faces rest on pads around the cut-out. Everything stays on
-the underside; nothing is added on top or pokes through it. Option B (underglow) is rejected: the case is a closed tray with 2 mm walls, so light
-shining down would never be seen.
+goes under that hole. The part is the **SK6812MINI-E, reverse mounted**, which is what its "-E" lead form is made for and what KiCad ships
+a footprint and 3D model for (`LED_SMD:LED_SK6812MINI-E_3.2x2.8mm_P1.5mm_ReverseMount`, linked to LCSC C5149201): soldered to the
+underside of the board with the lens up through a routed cut-out under the window. Its leads sit 0.94 mm above the bottom of its body, so
+the 0.84 mm lens fits inside the 1.2 mm board and the leads rest on pads around the cut-out. Everything stays on the underside; nothing
+is added on top or pokes through it. Option B (underglow) is rejected: the case is a closed tray with 2 mm walls, so light shining down
+would never be seen.
 
 ## 2. Evidence
 
@@ -56,19 +57,14 @@ lens is 0.36 mm below the board top, in the cut-out, under the window.
 ### 2.2 The part
 
 SK6812MINI-E (OPSCO datasheet SK6812MINI-E-012 rev B/1, p.4): body 3.2 x 2.8 mm, four flat leads that leave the body 0.94 mm above its bottom and extend
-1.34 mm each side (5.88 mm over the leads), total height 1.78 mm: 0.84 mm lens part above the lead plane, 0.94 mm below. Mounted normally the lower
-part sinks into a cut-out; mounted upside down the lens part goes up into the cut-out. Pads from the datasheet's "BOTTOM VIEW" (what you see from
-below the board): 1 GND, 2 DIN, 3 VDD, 4 DOUT. LCSC C5149201: 263 665 in stock, $0.0805, pack of 5, JLC "Extended". Datasheet VIH = 0.65 x VDD = 3.25 V at 5 V: a 3.3 V GPIO is not enough, hence the shifter.
+1.34 mm each side (5.88 mm over the leads), total height 1.78 mm: 0.84 mm lens part above the lead plane, 0.94 mm below. Reverse mounted, the
+lens part goes up into the board's cut-out. Pads from the datasheet's "BOTTOM VIEW" (what you see from below the board): 1 GND, 2 DIN,
+3 VDD, 4 DOUT; KiCad's official footprint numbers and places them the same way. LCSC C5149201: 263 665 in stock, $0.0805, pack of 5, JLC
+"Extended". Datasheet VIH = 0.65 x VDD = 3.25 V at 5 V: a 3.3 V GPIO is not enough, hence the shifter.
 
 Alternatives looked at (LCSC/JLC API, 2026-12-09): the SK6812MINI-RV (C7279958, 3.7 x 3.5) and -HS-RVA are ordinary top-mount parts ("RV" is
 an internal code, datasheet p.4: pads and lens on opposite faces; VIH 2.6 V, which would allow 3.3 V drive); SK6812SIDE-A-RVS (4 x 2 mm, 50 k in stock) is
-side-emitting; the true reverse-mount "6028" addressable parts exist only as C99xxxxxxx placeholders with zero stock. A top-side LED in the
-window (the way Gateron's own LED window is meant to be used) would put 76 parts on the top face and break "only switches and standoff holes on
-the top" and the plate/PCB stack; it is the fallback if the upside-down lead soldering fails (same part, same cut-out, pads on the top face instead).
-
-**Assumed, not proven:** that the leads' *upper* faces (the faces away from the part's normal solder side) take solder. Leadframes are normally
-plated all round, the datasheet shows flat leads, and the pads are 1.3 mm long so a fillet forms on the lead's end and side, but only a real sample proves it.
-Test it first (section 8).
+side-emitting; the "6028" reverse-mount addressable parts exist only as C99xxxxxxx placeholders with zero stock.
 
 ### 2.3 Every key has an LED
 
@@ -109,10 +105,12 @@ PB5 -(R503 100k to GND)- U501 74AHCT1G125 A, /OE = GND, Y -(R504 330)- LED_DIN0 
 
 * Parts (all bottom): 76 LEDs with their 100 nF, U500, U501, C500, C501, C502, R500, R501, R503, R504, TP19 (LED_5V), TP20 (LED data
   after the 330 ohm).
-* Footprint `LED_SK6812MINI-E_ThroughBoard` (generated, `steno_fp.pretty`): four 1.3 x 0.82 pads at x = +-2.75, y = +-0.75, **the
-  cut-out (Edge.Cuts, 3.6 x 3.2 mm, corner R 0.5) inside the footprint**, a silk dot at pad 1 (GND). 0.30 mm from every pad to the
-  cut-out edge, 0.30 mm from any other copper (`check_leds.py`). JLC routes slots with a 0.8 mm tool at +-0.2 mm: the 3.2 x 2.8
-  body sits 0.2 / 0.2 mm inside with the tolerance used up: **ask the fab to confirm the routing tolerance**.
+* Footprint `LED_SK6812MINI-E_ThroughBoard` (`steno_fp.pretty`): the pads of KiCad's official reverse-mount footprint (four 1.35 x
+  0.82 pads at x = +-2.725, y = +-0.75) and its 3D model, plus this board's courtyard and a silk dot at pad 1 (GND). **The window is
+  not the library's** (3.4 x 3.0 with relieved corners): its dozens of short arcs per LED made every DRC run take several minutes.
+  Here it is a rounded rectangle 3.5 x 3.1 mm, radius 0.5 (a 1.0 mm router bit), the smallest at that radius that clears the body's
+  square 3.2 x 2.8 corners. 0.30 mm from every pad to the cut-out and 0.30 mm from any other copper (`check_leds.py`). The body has
+  0.15 mm per side; JLC's regular routing tolerance is +-0.2 mm: **order with the +-0.1 mm routing option, or check the first fit.**
 * **5 V rails** (`tools/route.py` `rails()`): one 0.5 mm F.Cu rail per row just north of its LEDs and two vertical trunks, over the
   solid In1 ground; each LED's capacitor taps it through a short B.Cu stub and a via. The thumbs are joined by the router.
 * Chain order: `pcb/led-chain.json` (76 entries, index 0 = T3, next to the shifter).
@@ -155,7 +153,7 @@ quiescent of the LEDs would break the 2.5 mA suspend limit, which is why they ar
   The 3.3 V stage (PB5 -> shifter) is short and uses a slow GPIO speed setting (firmware: set PB5 to low or medium speed). **What firmware can do if noise shows:** blank the LED update (hold the SPI quiet, LEDs keep their last frame) during the 48 us ADC scan windows:
   one frame is 1.8 ms and a scan 48 us every 125 us, so updating in the gaps would need the frame split; or run the LEDs at a lower PWM load. Needs a measurement (`bringup.md`: scope TP3 with and without LED traffic, and
   `lykboard-calib` noise with LEDs at 0 / 25 / 100 %).
-* **Return currents at the cut-outs:** each cut-out is a hole in all four layers. In1 and In2 get a 3.6 x 3.2 mm hole (0.3 mm clearance); ground return currents of nearby traces detour around it. 76 holes: about 1 % of the board area. Not simulated.
+* **Return currents at the cut-outs:** each cut-out is a hole in all four layers. In1 and In2 get the same hole (0.3 mm clearance); ground return currents of nearby traces detour around it. 76 holes: about 1 % of the board area. Not simulated.
 
 ## 7. Routing and check results
 
@@ -163,10 +161,11 @@ quiescent of the LEDs would break the 2.5 mA suspend limit, which is why they ar
 
 ## 8. Hand assembly
 
-* 76 LEDs and 76 caps (0603) more than the no-LED board, plus the supply and data parts. Order: solder the LEDs with hot air or a stencil while the board is bare (**upside down relative to a normal part**: the board lies bottom-up, the LED is placed lens-down
-  into the cut-out with the lead faces on the pads; paste, then hot air at the usual profile; the part sits in the hole by itself). Pitch is 1.5 mm between pads, 0.68 mm gaps: bridges are the risk; inspect. Pin 1 = GND = silk dot beside the pad.
-* Do a **test strip first**: three LEDs on a scrap board with the same cut-out (or the first real board, LEDs before everything else) and check the lead solder fillets, the
-  light through a real Jade (window alignment, brightness, colour mixing through the cyan/transparent housing) and that the lens clears the switch. Only then solder the rest.
+* 76 LEDs and 76 caps (0603) more than the no-LED board, plus the supply and data parts. Order: solder the LEDs with hot air or a stencil
+  while the board is bare (the board lies bottom-up, each LED is placed lens-down into its window with the leads on the pads; paste, then
+  hot air at the usual profile). Pitch is 1.5 mm between pads, 0.68 mm gaps: bridges are the risk; inspect. Pin 1 = GND = silk dot.
+* Try three LEDs first and check the light through a real Jade (window alignment, brightness, colour mixing through the cyan/transparent
+  housing) and the fit in the routed window. Only then solder the rest.
 * About 76 LEDs: 2 to 3 hours with hot air and paste; 76 caps more with the usual hand work.
 * Silk label: after the last commit run `python3 tools/relabel.py`; the label must name a real commit (`pcb/README.md`).
 
@@ -176,9 +175,9 @@ quiescent of the LEDs would break the 2.5 mA suspend limit, which is why they ar
 
 ## 10. Risks and what only a real board proves
 
-1. **Upside-down lead soldering** of the SK6812MINI-E (section 2.2): unproven. Fallback: LED on the top face over a cut-out sink.
+1. **Fit of the 3.2 x 2.8 body in the 3.5 x 3.1 window** at the fab's routing tolerance (section 4).
 2. **RGB window depth, alignment and light output** through the Jade: only the window outline is in the drawing.
-3. **Fab tolerance** on the 3.6 x 3.2 cut-out (+-0.2 mm routing) against a 3.2 x 2.8 body; ask JLC for +-0.1 mm routing or widen the cut-out by 0.2 mm (then pads move out 0.2 mm).
+3. **Which way the sensor / LED window faces** on the real switch is read from the drawing (`bringup.md` A1).
 4. **PTC trip** with LEDs on when warm; USB 500 mA (5.2).
 5. **Noise** into the sensors: unmeasured (section 6).
 6. **The route** is a different one from the main board (placement, mux sites, MCU surroundings, USB path): nothing carries over from checks done on that copper.

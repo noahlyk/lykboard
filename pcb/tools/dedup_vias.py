@@ -4,7 +4,8 @@
     python3 tools/dedup_vias.py IN.kicad_pcb OUT.kicad_pcb
 
 Two vias of the same net whose holes are closer than 0.25 mm edge to edge: the second one goes, and every track end that
-sat on it moves onto the first (the vias are at most 0.55 mm apart, so the move is inside the removed via's own copper)."""
+sat on it moves onto the first (the vias are at most 0.55 mm apart, so the move is inside the removed via's own copper).
+A via closer than 0.25 mm to a plated pad hole is removed."""
 import sys
 
 import pcbnew
@@ -36,6 +37,10 @@ for v in vias:
             break
     else:
         kept.append(v)
+holes = [p for f in b.GetFootprints() for p in f.Pads() if p.HasHole() and p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH]
+for v in kept:                                   # a plane via against a plated hole (the ESP32-S3's exposed-pad vias): not needed
+    if any(h.GetEffectiveHoleShape().Collide(v.GetEffectiveHoleShape(), int(0.25 * M)) for h in holes):
+        gone.append(v)
 for t in tracks:
     if t.GetStart() == t.GetEnd():
         gone.append(t)

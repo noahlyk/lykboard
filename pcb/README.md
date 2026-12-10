@@ -99,44 +99,36 @@ rectangles in `tools/placement.json` `brain`. Heights: QFN 0.9, WSON 0.8, crysta
   0.39 W at most, and no switching node or inductor sits 10 mm from a Hall sensor. VBUS budget: about 330 mA typ,
   530 mA worst case with the flash at its 100 mA read maximum (section 5.4); VBUS capacitance 6.7 µF (C420 1 µF added).
 
-## 2c. LEDs (branch `leds-pcb`)
+## 2c. LEDs (branch `leds-76-wip`)
 
-60 SK6812MINI-E under the switches' RGB windows (soldered upside down through a 3.6 x 3.2 mm cut-out), 5 V from VBUS through a TPS2553 load switch,
-74AHCT1G125 shifter on PB5. Everything about it (decision, evidence, power, noise, assembly, cost, risks): `../docs/leds.md`; chain order for the firmware:
-`led-chain.json` (`tools/led_chain.py`); geometry: `tools/led_sites.py`. Applied to the routed board as a delta: `nice -n 10 pcb/tools/route_leds.sh ~/.cache/steno-leds`
-(generate, `add_parts.py`, `led_delta.py`, Rust router in locked stages with `--bcu-extra` for the 5 V rails, the clean-up of `route_delta.sh`); copy `final.kicad_pcb`,
-the regenerated `bom.csv` / `netlist.md` / schematic from its `gen/`, `python3 tools/relabel.py`, `make check`. `tools/check_leds.py` is part of `make check`.
+76 SK6812MINI-E, one under every switch's RGB window (reverse mounted through a 3.5 x 3.1 routed window), 5 V from VBUS through a
+TPS2553 load switch, 74AHCT1G125 shifter on PB5. Everything about it (decision, evidence, power, noise, assembly, cost, risks):
+`../docs/leds.md`; chain order for the firmware: `led-chain.json` (`tools/led_chain.py`); geometry: `tools/led_sites.py`;
+`tools/check_leds.py` is part of `make check`. **All 76 switches go in the same way round** (Hall sensor south, LED window north).
 
 ## 3. Regenerate and re-route
 
-`make pcb` (= `python3 pcb/tools/generate.py`) writes an **unrouted** board over `pcb/kicad/steno.kicad_pcb`: commit
-first (or `STENO_OUT=~/.cache/gen-out make pcb`). Parameters sit at the top of `generate.py` (`RIM`, `EDGE_FILLET`,
-`STANDOFFS`, sensor, finish, mask; pitch-dependent positions derive from `layout.json`). Then:
+`make pcb` (= `python3 pcb/tools/generate.py`) writes an **unrouted** board over `pcb/kicad/steno.kicad_pcb`: commit first (or
+`STENO_OUT=~/.cache/gen-out make pcb`). Parameters sit at the top of `generate.py` (`RIM`, `EDGE_FILLET`, `STANDOFFS`, sensor,
+finish, mask; pitch-dependent positions derive from `layout.json`). Then:
 
 ```
-(cd pcb/router && cargo build --release)                  # the Rust maze router, once
-nice -n 10 pcb/tools/route_all.sh ~/.cache/steno-route    # -> ~/.cache/steno-route/final.kicad_pcb, check log drc.log
+(cd pcb/router && cargo build --release)                  # the Rust router, once
+nice -n 10 pcb/tools/route_all.sh ~/.cache/steno-route pre local   # generate, scripted copper, delicate nets
+nice -n 10 pcb/tools/route_all.sh ~/.cache/steno-route bulk        # negotiated routing of the rest (about 7 min)
+nice -n 10 pcb/tools/route_all.sh ~/.cache/steno-route post        # clean-up and DRC; result final.kicad_pcb
 ```
 
-`route_all.sh` is the reference; its stages:
-1. `route.py --scripted-only`: USB pair, CC2, GND and +3V3A fan-out vias, MCU pin fan-out.
-2. Rust router on the delicate local nets, locked, in this order: mux outputs, NRST, crystal, +3V3, then REXT, VCAP,
-   VDD12OTGHS, BOOT0, CC1/CC2 (other orders left NRST open).
-3. `route.py --resume --lock-existing`: Freerouting for the bulk, 5 passes.
-4. `strip_pad_vias.py`: removes every via whose disc touches SMD pad copper and the track hanging on it (plane fan-out
-   vias kept).
-5. Rust router for the rest (no vias inside SMD pads) -> `repair.py` (clearance loop) -> `planefix.py` ->
-   `gnd_pad_vias.py` (MCU pads 49 and 99, J1 A1/A12: stub + GND via beside the pad) -> `gnd_islands.py` ->
-   `finalize.py` (dangling copper, zone refill).
-6. Up to 3 more Rust passes; the third may use `--allow-pad-vias` (a via in a pad beats an open net).
-7. `upsize_small_vias.py`, `spec_fix.py`, `route_polish.py`, `via_off_pads.py` (each followed by `finalize.py`),
-   `attach_3d_models.py`, `silk.py`, `check_spec.py`, `check_drc.py --pcb`.
-8. Nets still open: the Freerouting step repeats on the same pre-routed board, up to 3 attempts (`ATTEMPT`,
-   `retry.log`); the best-scoring attempt is kept.
+`route_all.sh` is the reference (its header lists the stages). In short: scripted copper (USB pair, MCU capacitor stubs, LED 5 V
+rails, plane fan-out, MCU pin fan-out), the Rust router on the delicate nets group by group, then its **negotiated mode**
+(`--negotiate`: join each open net; where no free path exists take the cheapest path through other nets, rip up only what is in
+the way, queue those nets again, and make that spot dearer) until nothing is open. Freerouting is no longer used: with 572 parts
+and 98 keep-outs it did not finish one pass in 9 minutes. The router is not deterministic in what it rips (wall-clock budget), so
+a re-run gives a different board: apply a small change as a delta on the committed board. The committed board of this branch was
+produced by these stages run one by one, with extra passes on the nets that stayed open (docs/leds.md 7).
 
-Copy `final.kicad_pcb` to `pcb/kicad/steno.kicad_pcb` only when `drc.log` shows 0 unconnected, then
-`python3 pcb/tools/relabel.py` and `make check` (`check_tht_tops.py` runs only there). Freerouting is not deterministic:
-a re-run gives a different board, so apply a small change as a delta on the committed board instead of re-routing.
+Copy `final.kicad_pcb` to `pcb/kicad/steno.kicad_pcb` only when `drc.log` shows 0 violations and 0 unconnected, then
+`python3 pcb/tools/relabel.py` and `make check`.
 
 - **Keep-outs.** Tracks and vias stay 1.6 mm from each of the 22 standoff centres: 1.1 mm hole radius + 0.5 mm
   mask-covered land (`router/export_board.py`, `tools/fr_roundtrip.py`). A standoff head reaches about 2.3 mm, so a

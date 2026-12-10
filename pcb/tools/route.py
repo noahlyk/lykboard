@@ -418,7 +418,7 @@ if not args.resume:
 if not args.no_usb and not args.resume:
     ISL = pcbnew.SHAPE_POLY_SET()
     for t in board.GetTracks():
-        if t.Type() == pcbnew.PCB_TRACE_T and t.GetLayer() == BCU and t.GetNetname() in ("USB_DP", "USB_DM"):
+        if t.Type() == pcbnew.PCB_TRACE_T and t.GetLayer() == BCU and t.GetNetname() in ("USB_DP", "USB_DM", "USB_DP_J", "USB_DM_J"):
             t.TransformShapeToPolygon(ISL, BCU, mm(1.6), mm(0.01), pcbnew.ERROR_INSIDE)
     ISL.Simplify()
     for i in range(ISL.OutlineCount()):                  # one zone per island piece (a multi-outline append keeps only one)

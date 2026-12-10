@@ -1,9 +1,9 @@
 """Geometry of one LED site (shared by generate.py, the LED delta tools and the checks).
 
-The LED is an OPSCO SK6812MINI-E (3.2 x 2.8 x 1.78 mm body, four flat leads).  The leads sit 0.94 mm above the bottom of the body, so the
-part is soldered upside down to the UNDERSIDE of the PCB with its lens looking up through a routed cut-out: lead faces on the copper
-pads around the cut-out, the lens (0.84 mm tall) inside the cut-out, 0.36 mm below the top face of the 1.2 mm board, the body's lower
-0.94 mm under the board.  The switch's RGB window (Gateron KS-33CF10B030NW-D272 drawing, "RGB孔") is 5.03 x 3.00 mm, centred
+The LED is an OPSCO SK6812MINI-E (3.2 x 2.8 x 1.78 mm body, four flat leads), reverse mounted as the part is made to be: soldered to
+the UNDERSIDE of the PCB with its lens looking up through a routed cut-out, lead faces on the pads around it, the lens (0.84 mm tall)
+inside the cut-out, 0.36 mm below the top face of the 1.2 mm board, the body's lower 0.94 mm under the board.  Pads and 3D model are
+KiCad's own (LIB_FP).  The switch's RGB window (Gateron KS-33CF10B030NW-D272 drawing, "RGB孔") is 5.03 x 3.00 mm, centred
 0.33 mm off the switch axis and 5.35 mm from the centre on the side opposite the Hall sensor, so the cut-out sits under it.
 
 Footprint frame (what footprint "LED_SK6812MINI-E_ThroughBoard" is drawn in: the datasheet BOTTOM VIEW, i.e. looking at the pad
@@ -17,9 +17,13 @@ LED_FP_NAME = "LED_SK6812MINI-E_ThroughBoard"
 LED_LCSC = "C5149201"
 LENS_ABOVE_LEADS, BODY_BELOW_LEADS = 0.84, 0.94   # SK6812MINI-E-012 datasheet p.4: 1.78 mm in all
 LED_DY = 4.95                    # mm from the switch centre to the LED centre, on the side opposite the sensor (key-local -y of the sensor frame)
-CUT_W, CUT_H, CUT_R = 3.6, 3.2, 0.5      # routed cut-out: body 3.2 x 2.8 + 0.2 per side (JLC routing +-0.2), corner radius 0.5 (router bit)
-PAD_W, PAD_H = 1.3, 0.82
-PAD_X, PAD_Y = 2.75, 0.75        # pad centres; the pad's inner edge is 2.10 from the axis = 0.30 from the cut-out edge (copper to edge)
+# pads are KiCad's official footprint for this exact part (LIB_FP below): 1.35 x 0.82 at +-2.725, +-0.75.  The cut-out is NOT its
+# 3.4 x 3.0 window with relieved corners: those dozens of short arcs, 76 times over, made every DRC run take minutes.  Ours is a
+# plain rounded rectangle, 3.5 x 3.1 with R 0.5 (the smallest at that radius that clears the body's square 3.2 x 2.8 corners)
+LIB_FP = ("LED_SMD", "LED_SK6812MINI-E_3.2x2.8mm_P1.5mm_ReverseMount")
+CUT_W, CUT_H, CUT_R = 3.5, 3.1, 0.5
+PAD_W, PAD_H = 1.35, 0.82
+PAD_X, PAD_Y = 2.725, 0.75       # pad centres; the pad's inner edge is 2.05 from the axis = 0.30 from the cut-out edge (copper to edge)
 PADS = {"1": (-PAD_X, PAD_Y, "GND"), "2": (-PAD_X, -PAD_Y, "DIN"), "3": (PAD_X, -PAD_Y, "VDD"), "4": (PAD_X, PAD_Y, "DOUT")}
 COURT_W, COURT_H = 6.8, 3.7      # footprint courtyard: cut-out + pads (the pads end at 3.40)
 # decoupling cap (0603, one per LED) beside the VDD pad, on the pad's own row, and the GND via beyond it

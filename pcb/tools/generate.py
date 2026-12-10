@@ -542,7 +542,7 @@ BOM_NOTES = {
         "YXC X322540MPB4SI, C9010, of which LCSC had 55 left on 2026-12-07); the ESP32-S3 firmware supports only 40 MHz, +-10 ppm "
         "(HW guide). Pads 1/3 = crystal",
     (LS.LED_NAME, LS.LED_FP_NAME): "OPSCO SK6812MINI-E-012, 3.2 x 2.8 x 1.78 mm, 12 mA per colour, VIH 0.65 VDD (needs the 5 V shifter), 800 kbit/s, "
-        "pack 5. Soldered UPSIDE DOWN to the underside: lens up through a 3.6 x 3.2 mm routed cut-out in the board, lead faces on the pads "
+        "pack 5. Reverse mounted on the underside: lens up through a 3.5 x 3.1 mm routed window in the board, leads on the pads "
         "(docs/leds.md). LCSC 274k pcs, $0.0805 (2026-12-09)",
     ("TPS2553DBVR", "SOT-23-6"): "TI TPS2553 high-side load switch for the LED supply: 85 mohm, adjustable current limit "
         "(R500 75 k = 314 / 352 / 397 mA min / nom / max), soft start, active-high EN, open-drain FAULT. SLVS841E",
@@ -1349,7 +1349,7 @@ for _p, _n in (("1", "USB_DM_J"), ("6", "USB_DM_J"), ("3", "USB_DP_J"), ("4", "U
     conn(_esd, _p, _n)
 mark_fp(_esd, 0.2)
 # ================================================================ PER-KEY RGB LEDS (experimental branch leds-pcb; docs/leds.md)
-# One SK6812MINI-E per key that has room (pcb/led-chain.json, tools/led_chain.py), soldered upside down to the UNDERSIDE with its lens
+# One SK6812MINI-E per key that has room (pcb/led-chain.json, tools/led_chain.py), reverse mounted on the UNDERSIDE with its lens
 # looking up through a routed cut-out under the switch's RGB window (tools/led_sites.py has the geometry and the evidence).  Daisy chain
 # in the order of led_chain.py, 5 V from VBUS through a TPS2553 load switch (current limit, soft start, off at reset), 3.3 V -> 5 V
 # data shifter on PB5 (SPI1_MOSI).  Placed last: nothing placed before moves (tools/add_parts.py applies this as a delta to the routed board).
@@ -1359,20 +1359,26 @@ _NOF = {k["id"]: i + 1 for i, k in enumerate(KEYS)}
 
 
 def led_footprint(ref):
-    """SK6812MINI-E mounted through the board: four pads and the routed cut-out (Edge.Cuts) in one footprint"""
+    """SK6812MINI-E reverse mounted: the pads of KiCad's official footprint (led_sites.LIB_FP), a rounded-rectangle routed window
+    (led_sites.py says why not the library's), this board's courtyard, body outline and pin-1 dot"""
+    lib = load(*LS.LIB_FP)
     fp = pcbnew.FOOTPRINT(board)
     fp.SetFPID(pcbnew.LIB_ID("steno_fp", LS.LED_FP_NAME))
     fp.SetReference(ref)
     fp.SetValue(LS.LED_NAME)
     fp.Reference().SetVisible(False)
     fp.Value().SetVisible(False)
-    for num, (px, py, _) in LS.PADS.items():
+    for src in lib.Pads():
+        num = src.GetNumber()
+        assert abs(pcbnew.ToMM(src.GetPosition().x) - LS.PADS[num][0]) < 0.001 and abs(pcbnew.ToMM(src.GetPosition().y) - LS.PADS[num][1]) < 0.001, num
         pad = pcbnew.PAD(fp)
         pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
-        pad.SetShape(pcbnew.PAD_SHAPE_RECT)
-        pad.SetSize(VECTOR2I(mm(LS.PAD_W), mm(LS.PAD_H)))
+        pad.SetShape(src.GetShape(pcbnew.F_Cu))
+        if src.GetShape(pcbnew.F_Cu) == pcbnew.PAD_SHAPE_ROUNDRECT:
+            pad.SetRoundRectRadiusRatio(pcbnew.F_Cu, src.GetRoundRectRadiusRatio(pcbnew.F_Cu))
+        pad.SetSize(src.GetSize(pcbnew.F_Cu))
         pad.SetLayerSet(pcbnew.PAD.SMDMask())
-        pad.SetPosition(VECTOR2I(mm(px), mm(py)))
+        pad.SetPosition(src.GetPosition())
         pad.SetNumber(num)
         fp.Add(pad)
     hw, hh, r = LS.CUT_W / 2, LS.CUT_H / 2, LS.CUT_R

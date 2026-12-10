@@ -26,7 +26,7 @@ if a.remove:
         if t.m_Uuid.AsString() in kill:
             b.Remove(t); n += 1
     b.Save(a.remove)
-    print(n)
+    print(n, flush=True)
     sys.exit(0)
 if a.fill:
     import pcbnew
@@ -61,7 +61,9 @@ for rnd in range(6):
         uf = os.path.join(t, "uuids.json")
         json.dump(kill, open(uf, "w"))
         res = subprocess.run([sys.executable, __file__, "--remove", a.out, "--uuids", uf], capture_output=True, text=True)
-        n = int([ln for ln in res.stdout.splitlines() if ln.strip().isdigit()][-1])
+        if res.returncode:
+            sys.exit("finalize: removing dangling items failed (rc %d): %s" % (res.returncode, res.stderr[-1500:]))
+        n = len(kill)                 # (the child's own count can be lost in SWIG's leak warnings on a large removal)
         total += n
         print("round %d: removed %d dangling items" % (rnd + 1, n), flush=True)
 subprocess.run([sys.executable, __file__, "--fill", a.out], check=False, capture_output=True)

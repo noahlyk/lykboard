@@ -90,7 +90,7 @@ def route(board, P, kxy, net, track, via, blocked):
     # ---- switch -> vias (B.Cu)
     vdm0, vdp0 = (s7[0], s7[1] + 1.7), (s6[0] + 0.55, s6[1] + 1.7)
     run("USB_DM", BCU, [s7, vdm0], W)
-    run("USB_DP", BCU, [s6, (s6[0], s6[1] + 0.7), (vdp0[0], s6[1] + 1.25), vdp0], W)
+    run("USB_DP", BCU, [s6, (s6[0], s6[1] + 0.95), (vdp0[0], s6[1] + 1.5), vdp0], W)     # the straight leg leaves the pad before it bends
     via("USB_DM", *vdm0); via("USB_DP", *vdp0)
     # the full-speed pins leave inward, under the body (the router takes them on from the vias)
     for n_, p_, v_ in (("USB_FS_DP", s8, (s8[0], s8[1] - 2.1)), ("USB_FS_DM", s9, (s9[0] - 0.35, s9[1] - 1.35))):
