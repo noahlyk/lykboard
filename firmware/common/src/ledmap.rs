@@ -8,33 +8,45 @@ use crate::keytable::{NUM_KEYS, key_index};
 use steno_leds::NUM_LEDS;
 use steno_leds::engine::Mask;
 
+/// A key without an LED in `LED_OF_KEY`.
+pub const NO_LED: u8 = 255;
+
 include!(concat!(env!("OUT_DIR"), "/ledchain.rs"));
 
-const _: () = assert!(NUM_KEYS == NUM_LEDS, "one LED per key");
+const _: () = assert!(
+    LED_COUNT <= NUM_LEDS,
+    "more LEDs on the chain than the framebuffer holds"
+);
 
-/// LED index (chain position) of a key.
-pub const fn led_of(key: usize) -> usize {
-    LED_OF_KEY[key] as usize
+/// LED index (chain position) of a key, `None` for a key without an LED.
+pub const fn led_of(key: usize) -> Option<usize> {
+    if LED_OF_KEY[key] == NO_LED {
+        None
+    } else {
+        Some(LED_OF_KEY[key] as usize)
+    }
 }
 
-/// Key index under a chain position.
-pub const fn key_of(led: usize) -> usize {
+/// Key index under a chain position, `None` past the end of the chain.
+pub const fn key_of(led: usize) -> Option<usize> {
     let mut k = 0;
     while k < NUM_KEYS {
-        if LED_OF_KEY[k] as usize == led {
-            return k;
+        if LED_OF_KEY[k] != NO_LED && LED_OF_KEY[k] as usize == led {
+            return Some(k);
         }
         k += 1;
     }
-    NUM_KEYS
+    None
 }
 
-/// Inverse of `LED_OF_KEY`, by LED.
+/// Inverse of `LED_OF_KEY`, by LED (`NO_LED` beyond `LED_COUNT`).
 pub const KEY_OF_LED: [u8; NUM_LEDS] = {
-    let mut t = [0u8; NUM_LEDS];
+    let mut t = [NO_LED; NUM_LEDS];
     let mut l = 0;
     while l < NUM_LEDS {
-        t[l] = key_of(l) as u8;
+        if let Some(k) = key_of(l) {
+            t[l] = k as u8;
+        }
         l += 1;
     }
     t
@@ -49,15 +61,18 @@ pub const CAPS_KEY: usize = match key_index("R1C1") {
 /// A per-key value in key order laid out in chain order (what `steno_leds::engine::Inputs::depth` wants).
 pub fn depth_by_led(keys: &[u16; NUM_KEYS], out: &mut [u16; NUM_LEDS]) {
     for (k, &d) in keys.iter().enumerate() {
-        out[led_of(k)] = d;
+        if let Some(l) = led_of(k) {
+            out[l] = d;
+        }
     }
 }
 
 /// Peak-hold: `out[led] = max(out[led], keys[key])`.
 pub fn peak_by_led(keys: &[u16; NUM_KEYS], out: &mut [u16; NUM_LEDS]) {
     for (k, &d) in keys.iter().enumerate() {
-        let o = &mut out[led_of(k)];
-        *o = (*o).max(d);
+        if let Some(l) = led_of(k) {
+            out[l] = out[l].max(d);
+        }
     }
 }
 
@@ -65,8 +80,10 @@ pub fn peak_by_led(keys: &[u16; NUM_KEYS], out: &mut [u16; NUM_LEDS]) {
 pub fn mask_by_led(flag: impl Fn(usize) -> bool) -> Mask {
     let mut m = 0;
     for k in 0..NUM_KEYS {
-        if flag(k) {
-            m |= steno_leds::engine::bit(led_of(k));
+        if let Some(l) = led_of(k)
+            && flag(k)
+        {
+            m |= steno_leds::engine::bit(l);
         }
     }
     m

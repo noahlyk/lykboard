@@ -4,7 +4,7 @@
 use crate::keymap::{Action, led};
 use crate::keymaps::{Keymap, LAYER_BASE};
 use crate::keytable::NUM_KEYS;
-use crate::ledmap::{CAPS_KEY, led_of, mask_by_led, peak_by_led};
+use crate::ledmap::{CAPS_KEY, LED_COUNT, led_of, mask_by_led, peak_by_led};
 use crate::protocol::Status;
 use crate::protocol_led::{LedStatus, Request, TEST_STOP, apply, flag};
 use steno_leds::NUM_LEDS;
@@ -84,13 +84,17 @@ pub enum Reply {
 const fn inputs<'a>(now_ms: u32, peak: &'a [u16; NUM_LEDS], kb: &KeyboardState) -> Inputs<'a> {
     Inputs {
         now_ms,
+        count: LED_COUNT,
         depth: peak,
         pressed: kb.pressed,
         slot: kb.slot,
         layer: kb.roles.layer,
         layer_keys: kb.roles.layer_keys,
         mod_keys: kb.roles.mod_keys,
-        caps: if kb.caps { bit(led_of(CAPS_KEY)) } else { 0 },
+        caps: match (kb.caps, led_of(CAPS_KEY)) {
+            (true, Some(l)) => bit(l),
+            _ => 0,
+        },
         brain: kb.brain,
         cal: kb.cal,
         usb: kb.usb,
@@ -177,7 +181,9 @@ impl LedService {
     pub fn render(&mut self, first: usize, last: usize, out: &mut Frame) {
         let cfg = self.cfg;
         let inp = inputs(self.now, &self.peak, &self.kb);
-        self.engine.render(&cfg, &inp, first, last, out);
+        // LEDs past the end of the chain stay black (and out of the current estimate)
+        self.engine
+            .render(&cfg, &inp, first, last.min(LED_COUNT), out);
     }
 
     /// End of a frame: gamma, the cap, and the peaks are consumed. Returns the estimated mA.

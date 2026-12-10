@@ -99,6 +99,8 @@ pub enum Alert {
 
 pub struct Inputs<'a> {
     pub now_ms: u32,
+    /// LEDs on the chain (at most [`NUM_LEDS`]); the chain walk test wraps here.
+    pub count: usize,
     /// Deepest travel of each LED's key since the last frame, 0-1000 (thousandths of the calibrated travel).
     pub depth: &'a [u16; NUM_LEDS],
     pub pressed: Mask,
@@ -317,7 +319,10 @@ impl Engine {
             };
             self.glow[i] = g;
             let (c, overlay) = if let Some((p, since)) = self.test {
-                (test_colour(p, i, ctx.now.wrapping_sub(since)), true)
+                (
+                    test_colour(p, i, inp.count, ctx.now.wrapping_sub(since)),
+                    true,
+                )
             } else if let Some(a) = self.alert_now() {
                 (alert_colour(a, ctx.now), true)
             } else {
@@ -366,11 +371,11 @@ impl Engine {
     }
 }
 
-const fn test_colour(pattern: u8, i: usize, t: u32) -> Rgb {
+const fn test_colour(pattern: u8, i: usize, count: usize, t: u32) -> Rgb {
     match pattern {
         // the chain walk: one white LED moves along the chain, the rest dim blue (order check)
         0 => {
-            if (t / 120) as usize % NUM_LEDS == i {
+            if (t / 120) as usize % count == i {
                 Rgb::WHITE
             } else {
                 Rgb::new(0, 0, 40)

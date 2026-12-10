@@ -284,6 +284,7 @@ impl Rig {
         self.now += 16;
         let inp = Inputs {
             now_ms: self.now,
+            count: NUM_LEDS,
             depth: &self.depth,
             pressed: self.pressed,
             slot: self.slot,
@@ -690,6 +691,7 @@ fn slices_equal_a_whole_frame() {
         b.now += 16;
         let inp = Inputs {
             now_ms: b.now,
+            count: NUM_LEDS,
             depth: &b.depth,
             pressed: 0,
             slot: 1,
@@ -710,6 +712,7 @@ fn slices_equal_a_whole_frame() {
         b.now += 16;
         let inp = Inputs {
             now_ms: b.now,
+            count: NUM_LEDS,
             depth: &b.depth,
             pressed: 0,
             slot: 1,

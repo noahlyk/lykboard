@@ -23,35 +23,64 @@ fn idx(id: &str) -> usize {
     key_index(id).unwrap()
 }
 
+/// LED of a key that must have one.
+fn led(id: &str) -> usize {
+    led_of(idx(id)).unwrap_or_else(|| panic!("{id} has no LED"))
+}
+
 #[test]
-fn the_chain_table_is_a_permutation_and_has_the_inverse() {
-    assert_eq!(NUM_KEYS, NUM_LEDS);
+fn the_chain_table_is_a_partial_permutation_and_has_the_inverse() {
+    const { assert!(LED_COUNT <= NUM_LEDS && LED_COUNT <= NUM_KEYS) };
     let mut seen = [false; NUM_LEDS];
+    let mut with_led = 0;
     for k in 0..NUM_KEYS {
-        let l = led_of(k);
-        assert!(l < NUM_LEDS && !seen[l], "key {} LED {l}", KEY_IDS[k]);
+        let Some(l) = led_of(k) else { continue };
+        with_led += 1;
+        assert!(l < LED_COUNT && !seen[l], "key {} LED {l}", KEY_IDS[k]);
         seen[l] = true;
-        assert_eq!(key_of(l), k);
+        assert_eq!(key_of(l), Some(k));
         assert_eq!(KEY_OF_LED[l] as usize, k);
     }
-    println!("LED chain from: {LED_CHAIN_SOURCE}");
+    assert_eq!(with_led, LED_COUNT, "every LED has a key");
+    for l in LED_COUNT..NUM_LEDS {
+        assert_eq!(key_of(l), None);
+        assert_eq!(KEY_OF_LED[l], NO_LED);
+    }
+    println!("LED chain: {LED_CHAIN_SOURCE}, {LED_COUNT} LEDs");
+}
+
+/// The committed chain file (`pcb/led-chain.json`): 75 LEDs, R1C7 has none, index 0 is R6C1 (fed by the shifter).
+#[test]
+fn the_committed_chain_file_is_the_table() {
+    assert_eq!(LED_CHAIN_SOURCE, "pcb/led-chain.json");
+    assert_eq!(LED_COUNT, 75);
+    assert_eq!(led_of(idx("R1C7")), None);
+    assert_eq!(led("R6C1"), 0);
+    assert_eq!(led("R6C2"), 1);
+    // the snake: row 6 left to right, then row 5 right to left, ending at R1C1
+    assert_eq!(led("R5C13"), 11);
+    assert_eq!(led("R5C1"), 23);
+    assert_eq!(led("R1C1"), 74);
 }
 
 #[test]
 fn per_key_values_land_on_the_keys_led() {
     let mut keys = [0u16; NUM_KEYS];
     keys[idx("R4C5")] = 321;
+    keys[idx("R1C7")] = 999; // no LED: goes nowhere
     let mut out = [0u16; NUM_LEDS];
     depth_by_led(&keys, &mut out);
-    assert_eq!(out[led_of(idx("R4C5"))], 321);
+    assert_eq!(out[led("R4C5")], 321);
     assert_eq!(out.iter().filter(|&&d| d != 0).count(), 1);
     let mut peak = [0u16; NUM_LEDS];
     peak_by_led(&keys, &mut peak);
     keys[idx("R4C5")] = 100;
     peak_by_led(&keys, &mut peak);
-    assert_eq!(peak[led_of(idx("R4C5"))], 321, "peak holds");
+    assert_eq!(peak[led("R4C5")], 321, "peak holds");
+    assert_eq!(peak.iter().filter(|&&d| d != 0).count(), 1);
     let m = mask_by_led(|k| k == idx("T2"));
-    assert_eq!(m, bit(led_of(idx("T2"))));
+    assert_eq!(m, bit(led("T2")));
+    assert_eq!(mask_by_led(|k| k == idx("R1C7")), 0);
 }
 
 #[test]
@@ -63,22 +92,22 @@ fn roles_follow_the_layers() {
     assert_eq!(base.layer_keys, 0);
     // the bottom row's plain Shift / Ctrl / Super / Alt keys are modifiers on the base layer
     for id in ["R5C1", "R6C1", "R6C2", "R6C10"] {
-        assert!(base.mod_keys & bit(led_of(idx(id))) != 0, "{id}");
+        assert!(base.mod_keys & bit(led(id)) != 0, "{id}");
     }
     // a letter and a home-row mod-tap are not (a mod-tap is mostly a letter)
-    assert_eq!(base.mod_keys & bit(led_of(idx("R3C4"))), 0);
-    assert_eq!(base.mod_keys & bit(led_of(idx("R4C5"))), 0, "mod-tap F");
+    assert_eq!(base.mod_keys & bit(led("R3C4")), 0);
+    assert_eq!(base.mod_keys & bit(led("R4C5")), 0, "mod-tap F");
 
     let fnl = roles(typing, &[LAYER_BASE, LAYER_FN]);
     assert_eq!(fnl.layer, Layer::Fn);
     // Fn does something on the F row (media), the arrows and the LED keys; not on the plain space bar
     for id in ["R1C2", "R4C7", "R3C8", "R3C9", "R4C12", "R2C1"] {
-        assert!(fnl.layer_keys & bit(led_of(idx(id))) != 0, "{id}");
+        assert!(fnl.layer_keys & bit(led(id)) != 0, "{id}");
     }
-    assert_eq!(fnl.layer_keys & bit(led_of(idx("T1"))), 0);
+    assert_eq!(fnl.layer_keys & bit(led("T1")), 0);
     // A S D F are plain modifiers while Fn is held
     for id in ["R4C2", "R4C3", "R4C4", "R4C5"] {
-        assert!(fnl.mod_keys & bit(led_of(idx(id))) != 0, "{id}");
+        assert!(fnl.mod_keys & bit(led(id)) != 0, "{id}");
     }
 
     assert_eq!(roles(typing, &[LAYER_BASE, LAYER_NAV]).layer, Layer::Nav);
@@ -88,10 +117,7 @@ fn roles_follow_the_layers() {
         Layer::Mouse
     );
     let nav = roles(typing, &[LAYER_BASE, LAYER_NAV]);
-    assert!(
-        nav.layer_keys & bit(led_of(idx("R4C7"))) != 0,
-        "arrows on nav"
-    );
+    assert!(nav.layer_keys & bit(led("R4C7")) != 0, "arrows on nav");
 }
 
 #[test]
@@ -182,7 +208,7 @@ fn a_tap_shorter_than_a_frame_still_lights_the_key() {
         last = frame(&mut s, now).1;
     }
     let k = idx("R3C4");
-    let l = led_of(k);
+    let l = led_of(k).unwrap();
     let rest = last.0[l];
     // the key goes down and up between two frames: the samples (every 4 ms) catch it
     let mut depth = [0u16; NUM_KEYS];
