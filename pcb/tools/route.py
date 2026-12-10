@@ -157,7 +157,7 @@ def fanout(netname, w=W_STUB):
     code = net(netname).GetNetCode()
     done = shared = failed = 0
     pads = [p for f in board.GetFootprints() for p in f.Pads()
-            if p.GetNetCode() == code and not p.HasHole() and p.IsOnLayer(BCU) and not f.GetReference().startswith("TP") and f.GetReference() != "U400"]     # U400: the exposed pad has its own vias
+            if p.GetNetCode() == code and not p.HasHole() and p.IsOnLayer(BCU) and not (netname == "GND" and f.GetReference().startswith("TP")) and f.GetReference() != "U400"]     # U400: the exposed pad has its own vias
     for p in pads:
         pxy = kxy(p.GetPosition())
         if p.GetParentFootprint().GetReference() in ("J2",):
@@ -263,7 +263,7 @@ def rails(code):
             px, py = kxy(p.GetPosition())
             seg = pcbnew.SHAPE_SEGMENT(p.GetPosition(), P(px, y), mm(0.3))
             disc = pcbnew.SHAPE_CIRCLE(P(px, y), mm(0.3))
-            if blocked(seg, (BCU,), CLR, code) or blocked(disc, (FCU, BCU), CLR + 0.05, code):
+            if blocked(seg, (BCU,), 0.2, code) or blocked(disc, (FCU, BCU), 0.2, code):
                 miss.append(k["id"])
                 continue
             track("LED_5V", BCU, [(px, py), (px, y)], 0.3)
@@ -453,24 +453,25 @@ if not args.no_usb and not args.resume:
         print("USB GND island %d: %s" % (i + 1, "tied to In1 by a via" if done else "NO via spot"), flush=True)
 
 # ================================================================ 3. FREEROUTING
-EDGE_KO = 0.75
-_in = pcbnew.SHAPE_POLY_SET(_edge); _in.Inflate(-mm(EDGE_KO), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, mm(0.05))
-_band = pcbnew.SHAPE_POLY_SET(_edge); _band.BooleanSubtract(_in); _band.Simplify()
-for L in (FCU, BCU):                       # Freerouting does not know KiCad's copper-to-edge rule
-    ek = pcbnew.ZONE(board)
-    ek.SetIsRuleArea(True); ek.SetLayer(L)
-    ek.SetDoNotAllowTracks(True); ek.SetDoNotAllowVias(False); ek.SetDoNotAllowPads(False)
-    ek.SetDoNotAllowZoneFills(False); ek.SetDoNotAllowFootprints(False)
-    ek.Outline().Append(_band)
-    board.Add(ek)
-_full = pcbnew.SHAPE_POLY_SET(_edge)
-for L in (pcbnew.In1_Cu, pcbnew.In2_Cu):  # the inner layers are planes: no tracks (vias pass), Freerouting would route them
-    ek = pcbnew.ZONE(board)
-    ek.SetIsRuleArea(True); ek.SetLayer(L)
-    ek.SetDoNotAllowTracks(True); ek.SetDoNotAllowVias(False); ek.SetDoNotAllowPads(False)
-    ek.SetDoNotAllowZoneFills(False); ek.SetDoNotAllowFootprints(False)
-    ek.Outline().Append(_full)
-    board.Add(ek)
+if not args.scripted_only:          # keep-outs for an autorouter that does not know KiCad's rules; the Rust router needs none
+    EDGE_KO = 0.75
+    _in = pcbnew.SHAPE_POLY_SET(_edge); _in.Inflate(-mm(EDGE_KO), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, mm(0.05))
+    _band = pcbnew.SHAPE_POLY_SET(_edge); _band.BooleanSubtract(_in); _band.Simplify()
+    for L in (FCU, BCU):                       # Freerouting does not know KiCad's copper-to-edge rule
+        ek = pcbnew.ZONE(board)
+        ek.SetIsRuleArea(True); ek.SetLayer(L)
+        ek.SetDoNotAllowTracks(True); ek.SetDoNotAllowVias(False); ek.SetDoNotAllowPads(False)
+        ek.SetDoNotAllowZoneFills(False); ek.SetDoNotAllowFootprints(False)
+        ek.Outline().Append(_band)
+        board.Add(ek)
+    _full = pcbnew.SHAPE_POLY_SET(_edge)
+    for L in (pcbnew.In1_Cu, pcbnew.In2_Cu):  # the inner layers are planes: no tracks (vias pass), Freerouting would route them
+        ek = pcbnew.ZONE(board)
+        ek.SetIsRuleArea(True); ek.SetLayer(L)
+        ek.SetDoNotAllowTracks(True); ek.SetDoNotAllowVias(False); ek.SetDoNotAllowPads(False)
+        ek.SetDoNotAllowZoneFills(False); ek.SetDoNotAllowFootprints(False)
+        ek.Outline().Append(_full)
+        board.Add(ek)
 os.makedirs(args.work, exist_ok=True)
 stage = os.path.join(args.work, "scripted.kicad_pcb")
 board.Save(stage)
