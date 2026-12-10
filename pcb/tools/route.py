@@ -292,7 +292,54 @@ def rails(code):
     print("LED_5V rails: %d rows, taps missing at %s" % (len(ys), ", ".join(miss) or "none"), flush=True)
 
 
+def mcu_local():
+    """every MCU supply / regulator capacitor straight to its pin (45 degrees then straight, or straight then 45), before
+    anything can wall the pin or the capacitor in"""
+    mcu = FP["U300"]
+    n = ok = 0
+    for ref in ("C310", "C311", "C312", "C313", "C314", "C315", "C316", "C319", "C320", "C321", "C322", "C324", "C325",
+                "C317", "C318", "C326", "R330"):
+        c = FP[ref].FindPadByNumber("1")
+        code = c.GetNetCode()
+        cx, cy = kxy(c.GetPosition())
+        pins = sorted((math.dist(kxy(p.GetPosition()), (cx, cy)), p.GetNumber(), p) for p in mcu.Pads() if p.GetNetCode() == code)
+        if not pins:
+            continue
+        n += 1
+        for d, num, p in pins[:2]:
+            if d > 7.0:
+                break
+            px, py = kxy(p.GetPosition())
+            mx_, my_ = kxy(mcu.GetPosition())
+            half = ToMM(max(p.GetSize().x, p.GetSize().y)) / 2
+            if abs(px - mx_) > abs(py - my_):
+                ex, ey = px + math.copysign(half + 0.2, px - mx_), py
+            else:
+                ex, ey = px, py + math.copysign(half + 0.2, py - my_)
+            dx, dy = cx - ex, cy - ey
+            m = min(abs(dx), abs(dy))
+            diag = (math.copysign(m, dx), math.copysign(m, dy))
+            done = False
+            for w in (0.25, 0.15):
+                for mid in ((ex + diag[0], ey + diag[1]), (cx - diag[0], cy - diag[1])):
+                    pts = [(px, py), (ex, ey), mid, (cx, cy)]
+                    segs = [(u_, v_) for u_, v_ in zip(pts, pts[1:]) if math.dist(u_, v_) > 1e-3]
+                    if not any(blocked(pcbnew.SHAPE_SEGMENT(P(*u_), P(*v_), mm(w)), (BCU,), CLR if w > 0.2 else 0.13, code) for u_, v_ in segs):
+                        track(c.GetNetname(), BCU, pts, w)
+                        done = True
+                        break
+                if done:
+                    break
+            if done:
+                ok += 1
+                break
+        else:
+            print("  %s (%s): not drawn" % (ref, c.GetNetname()))
+    print("MCU capacitor -> pin: %d of %d drawn" % (ok, n), flush=True)
+
+
 if not args.resume:
+    mcu_local()
     led_local()
     fanout("+3V3A")
     fanout("GND")

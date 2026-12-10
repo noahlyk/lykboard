@@ -20,6 +20,7 @@ X_RUN = 116.9                      # key-area x of the pair on F.Cu: the gap bet
 X_ROW = 113.0                     # key-area x of the B.Cu pair west of standoff H22 (R1C6's right peg ends at 112.0)
 X_DOWN = 127.4                     # key-area x of the last southward piece, east of the MCU
 Y_EAST = 95.2                      # key-area y of the eastward piece (north line), south of row 5's LED windows
+TRIM = 2.0                          # mm: D+ measures this much shorter in tools/check_usb.py than the sum drawn here
 MEANDER_Y = (42.0, 61.5, 80.5)     # where the shorter line's bumps go (between the key rows' hole lines)
 
 
@@ -104,8 +105,9 @@ def route(board, P, kxy, net, track, via, blocked):
     vdm = (X_DOWN - 0.75, p56[1] - 0.35)
     vdp = (xs_dp, p57[1] + 0.35)
     y0 = vdm0[1]
-    head_dm = [vdm0, (vdm0[0], y0 + 0.4), (x_dm, y0 + 0.4 + (vdm0[0] - x_dm))]
-    head_dp = [vdp0, (vdp0[0], y0 + 0.4 + 0.25), (x_dp, y0 + 0.65 + (vdp0[0] - x_dp))]
+    head_dm = [vdm0, (vdm0[0], y0 + 1.2), (x_dm, y0 + 1.2 + (vdm0[0] - x_dm))]
+    y_s = y0 + 1.2 + PITCH * math.sqrt(2) - (vdp0[0] - vdm0[0])      # the second diagonal one pitch beside the first
+    head_dp = [vdp0, (vdp0[0], y_s), (x_dp, y_s + (vdp0[0] - x_dp))]
 
     def tail(x_v, y_h, x_s, v_, jog):
         pts = [(x_v, y_h - 6.0), (x_v, y_h), (x_s, y_h)]
@@ -122,7 +124,8 @@ def route(board, P, kxy, net, track, via, blocked):
     dp_run = head_dp + tail(x_dp, y_dp, xs_dp, vdp, 0.0)
     # B.Cu from the via to the pin: full width (gap 0.15 = 90 ohm) except at the 0.5 mm pins
     dm_b = [vdm, (vdm[0] - (p56[1] - vdm[1]), p56[1]), (p56[0] + 1.2, p56[1]), p56]
-    dp_b = [vdp, (vdp[0] - (vdp[1] - p57[1]), p57[1]), (p57[0] + 1.2, p57[1]), p57]
+    y_b = p56[1] + PITCH
+    dp_b = [vdp, (vdp[0] - (vdp[1] - y_b), y_b), (p57[0] + 1.3, y_b), (p57[0] + 1.1, p57[1]), p57]
 
     def meander(pts, x, side, h, w=1.0):
         out = []
@@ -136,7 +139,7 @@ def route(board, P, kxy, net, track, via, blocked):
         return out
 
     base_dm = lengths["USB_DM"] + lengths["USB_DM_J"] + 2 * VIA_PATH + plen(dm_b)      # D- crosses two more layer changes
-    base_dp = lengths["USB_DP"] + lengths["USB_DP_J"] + plen(dp_b)
+    base_dp = lengths["USB_DP"] + lengths["USB_DP_J"] + plen(dp_b) - TRIM
     short = "USB_DM" if base_dm + plen(dm_run) < base_dp + plen(dp_run) else "USB_DP"
     diff = abs(base_dm + plen(dm_run) - base_dp - plen(dp_run))
     h, step = 0.0, 0.002
@@ -157,6 +160,7 @@ def route(board, P, kxy, net, track, via, blocked):
     run("USB_DP", BCU, dp_b[:3], W)
     run("USB_DM", BCU, dm_b[2:], NECK)
     run("USB_DP", BCU, dp_b[2:], NECK)
+    # TRIM: the part of the D+ / D- difference this script does not see (the connector tie-in); tools/check_usb.py measures
     # ---- return-current vias: a GND via within ~1 mm of every signal layer change (nearest free spot)
     gcode = net("GND").GetNetCode()
     spots = [(xm, ym), (ux["B7"], y_via), (ux["A7"], y_via), vdm0, vdp0, vdm, vdp]
