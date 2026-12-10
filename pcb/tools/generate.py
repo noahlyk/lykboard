@@ -542,7 +542,7 @@ BOM_NOTES = {
         "YXC X322540MPB4SI, C9010, of which LCSC had 55 left on 2026-12-07); the ESP32-S3 firmware supports only 40 MHz, +-10 ppm "
         "(HW guide). Pads 1/3 = crystal",
     (LS.LED_NAME, LS.LED_FP_NAME): "OPSCO SK6812MINI-E-012, 3.2 x 2.8 x 1.78 mm, 12 mA per colour, VIH 0.65 VDD (needs the 5 V shifter), 800 kbit/s, "
-        "pack 5. Reverse mounted on the underside: lens up through a 3.5 x 3.1 mm routed window in the board, leads on the pads "
+        "pack 5. Reverse mounted on the underside: lens up through a 3.6 x 3.2 mm routed window (corner reliefs, regular +-0.2 mm routing) in the board, leads on the pads "
         "(docs/leds.md). LCSC 274k pcs, $0.0805 (2026-12-09)",
     ("TPS2553DBVR", "SOT-23-6"): "TI TPS2553 high-side load switch for the LED supply: 85 mohm, adjustable current limit "
         "(R500 75 k = 314 / 352 / 397 mA min / nom / max), soft start, active-high EN, open-drain FAULT. SLVS841E",
@@ -1359,7 +1359,7 @@ _NOF = {k["id"]: i + 1 for i, k in enumerate(KEYS)}
 
 
 def led_footprint(ref):
-    """SK6812MINI-E reverse mounted: the pads of KiCad's official footprint (led_sites.LIB_FP), a rounded-rectangle routed window
+    """SK6812MINI-E reverse mounted: the pads of KiCad's official footprint (led_sites.LIB_FP), our routed window
     (led_sites.py says why not the library's), this board's courtyard, body outline and pin-1 dot"""
     lib = load(*LS.LIB_FP)
     fp = pcbnew.FOOTPRINT(board)
@@ -1382,9 +1382,9 @@ def led_footprint(ref):
         pad.SetPosition(src.GetPosition())
         pad.SetNumber(num)
         fp.Add(pad)
-    hw, hh, r = LS.CUT_W / 2, LS.CUT_H / 2, LS.CUT_R
-    c45 = r * math.cos(math.pi / 4)
-
+    hw, hh, r, ey = LS.CUT_W / 2, LS.CUT_H / 2, LS.CUT_R, LS.EAR_Y
+    ex = hw - r                                           # corner relief centres (+-ex, +-ey)
+    jx = ex - math.sqrt(r * r - (hh - ey) ** 2)           # where a relief meets the flat north / south edge
     def seg(a, b):
         s = pcbnew.PCB_SHAPE(fp)
         s.SetShape(pcbnew.SHAPE_T_SEGMENT)
@@ -1401,12 +1401,12 @@ def led_footprint(ref):
         s.SetLayer(pcbnew.Edge_Cuts)
         s.SetWidth(mm(0.1))
         fp.Add(s)
-    seg((-hw + r, -hh), (hw - r, -hh)); seg((hw, -hh + r), (hw, hh - r))
-    seg((hw - r, hh), (-hw + r, hh)); seg((-hw, hh - r), (-hw, -hh + r))
-    arc((hw - r, -hh), (hw - r + c45, -hh + r - c45), (hw, -hh + r))
-    arc((hw, hh - r), (hw - r + c45, hh - r + c45), (hw - r, hh))
-    arc((-hw + r, hh), (-hw + r - c45, hh - r + c45), (-hw, hh - r))
-    arc((-hw, -hh + r), (-hw + r - c45, -hh + r - c45), (-hw + r, -hh))
+    mid = math.atan2(hh - ey, jx - ex) / 2
+    for sx in (-1, 1):
+        for sy in (-1, 1):                                # one arc per corner, from the side edge round to the flat edge
+            arc((sx * hw, sy * ey), (sx * (ex + r * math.cos(mid)), sy * (ey + r * math.sin(mid))), (sx * jx, sy * hh))
+        seg((sx * hw, -ey), (sx * hw, ey))
+        seg((-jx, sx * hh), (jx, sx * hh))
     cy = pcbnew.PCB_SHAPE(fp)
     cy.SetShape(pcbnew.SHAPE_T_RECT)
     cy.SetStart(VECTOR2I(mm(-LS.COURT_W / 2), mm(-LS.COURT_H / 2))); cy.SetEnd(VECTOR2I(mm(LS.COURT_W / 2), mm(LS.COURT_H / 2)))
@@ -2368,6 +2368,9 @@ with open(os.path.join(OUT, "steno.kicad_dru"), "w") as f:
             '  (constraint text_height (min %.2fmm))\n  (constraint text_thickness (min %.2fmm)))\n'
             % (_SILK_MIN_H, _SILK_MIN_T, _SILK_MIN_H, _SILK_MIN_T))
     # the documented exceptions of pcb/fab_spec.json (the LQFP-100 escape area keeps the fab's regular 0.127 mm); the last matching rule wins
+    # an LED's own pads may come to 0.25 mm of its routed window (led_sites.EDGE_PAD; fab minimum 0.2)
+    f.write('(rule "LED pads at their window"\n  (condition "A.Type == \'Pad\' && A.memberOfFootprint(\'LED*\')")\n'
+            '  (constraint edge_clearance (min %.3fmm)))\n' % LS.EDGE_PAD)
     import json as _json
     for _n, _e in _json.load(open(os.path.join(os.path.dirname(OUT), "fab_spec.json"))).get("exceptions", {}).items():
         _c = "A.insideArea('%s') || B.insideArea('%s')" % (_n, _n)

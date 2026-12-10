@@ -108,21 +108,56 @@ for o in chain:
 if LS.LENS_ABOVE_LEADS >= b.GetDesignSettings().GetBoardThickness() / M:
     bad.append("lens taller than the board")
 
-# copper near the cut-outs
-shapes = []
-for ref, f in cuts:
-    hw, hh = LS.CUT_W / 2, LS.CUT_H / 2
-    fr = LS.Frame(lambda n: (f.FindPadByNumber(n).GetPosition().x / M, f.FindPadByNumber(n).GetPosition().y / M))
-    ps = pcbnew.SHAPE_POLY_SET()
-    ps.NewOutline()
-    for lx, ly in ((-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)):
-        p = fr.at(lx, ly)
-        ps.Append(int(p[0] * M), int(p[1] * M))
-    shapes.append((ref, ps))
+# copper near the cut-outs (their real outline, taken from the board's edge cuts)
 ol = pcbnew.SHAPE_POLY_SET()
 b.GetBoardPolygonOutlines(ol, True)
 if ol.OutlineCount() != 1 or ol.HoleCount(0) != len(cuts):
     bad.append("board outline has %d holes, expected %d cut-outs" % (ol.HoleCount(0) if ol.OutlineCount() else -1, len(cuts)))
+shapes = []
+for ref, f in cuts:
+    c = f.GetPosition()
+    for i in range(ol.HoleCount(0) if ol.OutlineCount() else 0):
+        ps = pcbnew.SHAPE_POLY_SET()
+        ps.AddOutline(ol.Hole(0, i))
+        if ps.Contains(c):
+            shapes.append((ref, ps))
+            break
+    else:
+        bad.append("%s: no cut-out at its centre" % ref)
+
+# the window at the fab's worst case: cut ROUTE_TOL under size it still takes the largest body; own pads, router bit, web to holes
+bw, bh = (LS.BODY_W + LS.BODY_TOL) / 2, (LS.BODY_H + LS.BODY_TOL) / 2
+npth = [(f.GetReference(), p) for f in b.GetFootprints() for p in f.Pads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH]
+web_min, fit_bad = 9.0, 0
+for ref, ps in shapes:
+    f = leds[ref]
+    fr = LS.Frame(lambda n: (f.FindPadByNumber(n).GetPosition().x / M, f.FindPadByNumber(n).GetPosition().y / M))
+    under = pcbnew.SHAPE_POLY_SET(ps)
+    under.Inflate(-int(LS.ROUTE_TOL / 2 * M), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, int(0.002 * M))
+    pts = [(sx * bw, sy * bh * t) for sx in (-1, 1) for sy in (-1, 1) for t in (0, 0.5, 1)] + \
+          [(sx * bw * t, sy * bh) for sx in (-1, 1) for sy in (-1, 1) for t in (0, 0.5, 1)]
+    if not all(under.Contains(pcbnew.VECTOR2I(*(int(v * M) for v in fr.at(*q)))) for q in pts):
+        bad.append("%s: the %.1f x %.1f body does not drop into the window cut %.1f mm under size" % (ref, 2 * bw, 2 * bh, LS.ROUTE_TOL))
+    for p in f.Pads():
+        if p.GetEffectiveShape(pcbnew.B_Cu).Collide(ps, int((LS.EDGE_PAD - 0.002) * M)):
+            bad.append("%s.%s: pad closer than %.2f mm to its window" % (ref, p.GetNumber(), LS.EDGE_PAD))
+    for g in f.GraphicalItems():
+        if g.GetLayer() == pcbnew.Edge_Cuts and g.GetShape() == pcbnew.SHAPE_T_ARC and g.GetRadius() < LS.CUT_R * M - 2000:
+            bad.append("%s: window corner radius under the router bit" % ref)
+    bb = ps.BBox()
+    bb.Inflate(int(1.0 * M))
+    for owner, p in npth:
+        if bb.Intersects(p.GetBoundingBox()):
+            r = max(p.GetDrillSizeX(), p.GetDrillSizeY()) / 2
+            lo, hi = 0.0, 2.0                       # web = distance from the hole's edge to the window
+            for _ in range(12):
+                m = (lo + hi) / 2
+                lo, hi = (lo, m) if ps.Collide(p.GetPosition(), int(r + m * M)) else (m, hi)
+            web_min = min(web_min, lo)
+            if lo < 0.35:
+                bad.append("%s: %.2f mm of board left between the window and a hole of %s" % (ref, lo, owner))
+print("led windows: %.1f x %.1f with R%.1f corner reliefs, body %.1f x %.1f, fits at -%.1f mm routing tolerance; thinnest web to a hole %.2f mm"
+      % (LS.CUT_W, LS.CUT_H, LS.CUT_R, 2 * bw, 2 * bh, LS.ROUTE_TOL, web_min))
 n_near = 0
 items = []
 for t in b.GetTracks():
@@ -135,7 +170,7 @@ for ref, ps in shapes:
     bb = ps.BBox()
     bb.Inflate(int(1.0 * M))
     for name, sh, owner in items:
-        if not bb.Intersects(sh.BBox()):
+        if owner == ref or not bb.Intersects(sh.BBox()):       # own pads: LS.EDGE_PAD, checked above
             continue
         if sh.Collide(ps, int((0.30 - 0.002) * M)):
             bad.append("%s: %s within 0.30 mm of the cut-out" % (ref, name))

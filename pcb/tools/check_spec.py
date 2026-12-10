@@ -19,6 +19,8 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+import led_sites as LS  # noqa: E402
 RULES = ("clearance", "track_width", "via_diameter", "annular_width", "hole_clearance", "hole_to_hole",
          "copper_edge_clearance")
 
@@ -34,6 +36,9 @@ def dru(h, exceptions=None):
          ("hole clearance", "hole_clearance", h["hole_clearance"]), ("hole to hole", "hole_to_hole", h["hole_to_hole"]),
          ("edge", "edge_clearance", h["edge_clearance"])]
     text = "(version 1)\n" + "".join('(rule "spec %s" (constraint %s (min %.3fmm)))\n' % (n, c, v) for n, c, v in r)
+    # an LED's own pads may come to led_sites.EDGE_PAD of its routed window (the part's footprint fixes them; fab minimum 0.2)
+    text += ('(rule "spec exception LED window" (condition "A.Type == \'Pad\' && A.memberOfFootprint(\'LED*\')") '
+             '(constraint edge_clearance (min %.3fmm)))\n' % LS.EDGE_PAD)
     # documented exceptions, after the general rules (the last matching rule wins): a smaller minimum inside the named rule area of the same name on the board
     for name, e in (exceptions or {}).items():
         cond = "A.insideArea('%s') || B.insideArea('%s')" % (name, name)

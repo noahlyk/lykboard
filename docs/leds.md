@@ -107,10 +107,19 @@ PB5 -(R503 100k to GND)- U501 74AHCT1G125 A, /OE = GND, Y -(R504 330)- LED_DIN0 
   after the 330 ohm).
 * Footprint `LED_SK6812MINI-E_ThroughBoard` (`steno_fp.pretty`): the pads of KiCad's official reverse-mount footprint (four 1.35 x
   0.82 pads at x = +-2.725, y = +-0.75) and its 3D model, plus this board's courtyard and a silk dot at pad 1 (GND). **The window is
-  not the library's** (3.4 x 3.0 with relieved corners): its dozens of short arcs per LED made every DRC run take several minutes.
-  Here it is a rounded rectangle 3.5 x 3.1 mm, radius 0.5 (a 1.0 mm router bit), the smallest at that radius that clears the body's
-  square 3.2 x 2.8 corners. 0.30 mm from every pad to the cut-out and 0.30 mm from any other copper (`check_leds.py`). The body has
-  0.15 mm per side; JLC's regular routing tolerance is +-0.2 mm: **order with the +-0.1 mm routing option, or check the first fit.**
+  not the library's** (3.4 x 3.0 with dozens of short arcs; 76 of those made every DRC run take minutes). Ours is **3.6 x 3.2 mm with a
+  round corner relief** (R 0.5, a 1.0 mm router bit) at each corner, bulging 0.2 mm north and south, away from the side pads (3.6 x
+  3.6 over the reliefs; 4 lines and 4 arcs per window). **It is made for JLCPCB's regular +-0.2 mm routing tolerance: no special
+  option to order.** The body is 3.2 x 2.8 +-0.1 mm (datasheet), so at most 3.3 x 2.9. `check_leds.py` asserts, from the board's own
+  edge cuts:
+
+  | Worst case | Clearance |
+  |---|---|
+  | window cut 0.2 mm under size on both axes, largest body: sides / flat edges / corners | 0.05 / 0.05 / 0.02 mm (corners with the relief radius shrunk to 0.4) |
+  | LED pad to its own window, nominal (rule: at least 0.25; own `edge_clearance` exception) | 0.25 mm (0.15 mm if cut 0.2 mm over size) |
+  | web of board between a window and the nearest switch hole (rule: at least 0.35) | 0.75 mm |
+  | other copper to a window | at least 0.30 mm |
+
 * **5 V rails** (`tools/route.py` `rails()`): one 0.5 mm F.Cu rail per row just north of its LEDs and two vertical trunks, over the
   solid In1 ground; each LED's capacitor taps it through a short B.Cu stub and a via. The thumbs are joined by the router.
 * Chain order: `pcb/led-chain.json` (76 entries, index 0 = T3, next to the shifter).
@@ -175,7 +184,7 @@ quiescent of the LEDs would break the 2.5 mA suspend limit, which is why they ar
 
 ## 10. Risks and what only a real board proves
 
-1. **Fit of the 3.2 x 2.8 body in the 3.5 x 3.1 window** at the fab's routing tolerance (section 4).
+1. **Fit of the body in the window**: computed for the fab's regular +-0.2 mm tolerance and the datasheet's largest body (section 4), not tried on a real board.
 2. **RGB window depth, alignment and light output** through the Jade: only the window outline is in the drawing.
 3. **Which way the sensor / LED window faces** on the real switch is read from the drawing (`bringup.md` A1).
 4. **PTC trip** with LEDs on when warm; USB 500 mA (5.2).

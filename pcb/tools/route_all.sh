@@ -97,4 +97,4 @@ stage_post() {
     tail -1 "$W/spec.log"; tail -1 "$W/drc.log"
 }
 
-for s in $STAGES; do "stage_$s"; done
+[ "${ROUTE_FUNCS_ONLY:-}" ] || for s in $STAGES; do "stage_$s"; done

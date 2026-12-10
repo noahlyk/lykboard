@@ -36,9 +36,10 @@
     }
   },
   "via_pad": {
-    "note": "House rule (tools/check_via_pad.py, tools/via_off_pads.py): ring edge of every via to the copper of every SMD pad, same net or not. Mask expansion is 0, so this distance is the whole mask dam; 0.15 is above the fab's 0.13 mm black-mask bridge. tight: pads with no room for it, still >= gap_min. footprint_vias: holes a footprint puts in its own pad on purpose.",
+    "note": "House rule (tools/check_via_pad.py, tools/via_off_pads.py): ring edge of every via to the copper of every SMD pad, same net or not. Mask expansion is 0, so this distance is the whole mask dam; 0.15 is above the fab's 0.13 mm black-mask bridge. gap_other: pads of ANOTHER net (a bridge there is a short), no exceptions; via_off_pads.py aims for 0.3 where there is room. tight: pads with no room for it, still >= gap_min. footprint_vias: holes a footprint puts in its own pad on purpose.",
     "gap": 0.15,
     "gap_min": 0.1,
+    "gap_other": 0.2,
     "tight": {},
     "footprint_vias": {
       "U400 57": "ESP32-S3 QFN-56 exposed pad: its 9 vias are the chip's only GND and its heat path (tented from the front)"

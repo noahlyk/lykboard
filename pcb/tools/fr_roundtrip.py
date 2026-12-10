@@ -44,6 +44,7 @@ ap.add_argument("--keep-tracks", action="store_true", help="keep existing tracks
 ap.add_argument("--planes", action="store_true", help="4 layers: keep GND on In1/In2 and the F.Cu +3V3A pour as "
                 "planes (Freerouting fans out to them) instead of releasing GND")
 ap.add_argument("--timeout", type=int, default=3600)
+ap.add_argument("--job-timeout", default="", help="Freerouting's own limit (hh:mm:ss): it stops and still writes the session")
 a = ap.parse_args()
 for f in (JAR, JAVA):
     if not os.path.exists(f):
@@ -66,7 +67,9 @@ if os.environ.get("FR_DSN_ONLY"):
     ol = pcbnew.SHAPE_POLY_SET(); d.GetBoardPolygonOutlines(ol, True)
     inn = pcbnew.SHAPE_POLY_SET(ol); inn.Inflate(-pcbnew.FromMM(0.75), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, pcbnew.FromMM(0.05))
     band = pcbnew.SHAPE_POLY_SET(ol); band.BooleanSubtract(inn); band.Simplify()
-    for lay, shape in ((pcbnew.F_Cu, band), (pcbnew.B_Cu, band), (pcbnew.In1_Cu, ol), (pcbnew.In2_Cu, ol)):
+    # (no keep-out on In1/In2: they are exported as (type power) layers, and a keep-out there makes Freerouting
+    # flag every through via as a violation, which cripples the run)
+    for lay, shape in ((pcbnew.F_Cu, band), (pcbnew.B_Cu, band)):
         ek = pcbnew.ZONE(d)
         ek.SetIsRuleArea(True); ek.SetLayer(lay)
         ek.SetDoNotAllowTracks(True); ek.SetDoNotAllowVias(False); ek.SetDoNotAllowPads(False)
@@ -94,7 +97,7 @@ if os.environ.get("FR_DSN_ONLY"):
     for i_ in range(ol.HoleCount(0)):
         h_ = ol.Hole(0, i_)
         xs = [h_.CPoint(j).x for j in range(h_.PointCount())]; ys = [h_.CPoint(j).y for j in range(h_.PointCount())]
-        x0, y0, x1, y1 = min(xs) - pcbnew.FromMM(0.29), min(ys) - pcbnew.FromMM(0.29), max(xs) + pcbnew.FromMM(0.29), max(ys) + pcbnew.FromMM(0.29)
+        x0, y0, x1, y1 = min(xs) - pcbnew.FromMM(0.24), min(ys) - pcbnew.FromMM(0.24), max(xs) + pcbnew.FromMM(0.24), max(ys) + pcbnew.FromMM(0.24)
         for lay in (pcbnew.F_Cu, pcbnew.B_Cu):
             ek = pcbnew.ZONE(d)
             ek.SetIsRuleArea(True); ek.SetLayer(lay)
@@ -105,6 +108,9 @@ if os.environ.get("FR_DSN_ONLY"):
                 rect.Append(x_, y_)
             ek.Outline().Append(rect)
             d.Add(ek)
+    for z in list(d.Zones()):             # same for an In1/In2 keep-out already in the input board
+        if z.GetIsRuleArea() and z.GetLayer() in (pcbnew.In1_Cu, pcbnew.In2_Cu):
+            d.Remove(z)
     for z in list(d.Zones()):
         if z.GetIsRuleArea() and z.GetZoneName() == "mcu_escape":     # DRC scope only, not a keep-out
             d.Remove(z)
@@ -119,7 +125,31 @@ if os.environ.get("FR_DSN_ONLY"):
     # KiCad 10 writes multi-class names ("Ground,Default"): -inc matches only bare names
     t = re.sub(r"\(class (Ground|Analog_3V3A|USB_HS)[^ ]* ", r"(class \1 ", t)
     t = re.sub(r"\(layer (In\d\.Cu)(\s*)\(type signal\)", r"(layer \1\2(type power)", t)      # inner planes: never routed
+    # no via closer than 0.2 mm to an SMD pad of another net (KiCad exports no such rule; fab_spec via_pad.gap_other)
+    t = t.replace("(clearance 37.5 (type smd_smd))", "(clearance 37.5 (type smd_smd))\n      (clearance 200 (type via_smd))", 1)
+    assert "(type via_smd)" in t
     assert "(class Ground " in t
+    # Freerouting gets a TWO-layer board: In1 (solid GND) and In2 (planes) are taken out of the DSN altogether.  Marking
+    # them (type power) does not stop Freerouting 2.5 from routing on them, and a keep-out on them blocks every via.
+    # (Through vias still connect F.Cu and B.Cu; the planes' own copper is not in the DSN.)
+    def drop(text, start):            # remove every s-expression that starts with a match of `start`
+        out, i = [], 0
+        for m in re.finditer(start, text):
+            if m.start() < i:
+                continue
+            depth, j = 0, m.start()
+            while True:
+                depth += {"(": 1, ")": -1}.get(text[j], 0)
+                j += 1
+                if not depth:
+                    break
+            out.append(text[i:m.start()])
+            i = j
+        return "".join(out) + text[i:]
+    t = drop(t, r"\(layer In\d\.Cu\s+\(type")
+    for kind in ("shape", "keepout", "wire_keepout", "via_keepout", "wire", "plane"):
+        t = drop(t, r'\(%s (?:"[^"]*" )?\((?:circle|path|polygon|rect) In\d\.Cu' % kind)
+    assert not re.search(r"\((?:circle|path|polygon|rect) In\d\.Cu", t)
     open(dsn, "w").write(t)
     sys.exit(0)
 
@@ -144,6 +174,10 @@ subprocess.run([sys.executable] + sys.argv, env=dict(os.environ, FR_DSN_ONLY="1"
 
 cmd = ["nice", "-n", "10", JAVA, "-Djava.awt.headless=true", "-Xmx" + a.heap, "-jar", JAR, "--gui.enabled=false",
        "-de", dsn, "-do", ses, "-mp", str(a.passes), "-mt", str(a.threads)] + ["-inc", "Ground,Analog_3V3A,USB_HS"]
+if a.job_timeout:
+    cmd.append("--router.job_timeout=" + a.job_timeout)
+if a.resume:
+    cmd.append("--router.fanout.enabled=false")      # already fanned out; the stage costs 1-2 minutes of every run
 print("running:", " ".join(cmd), flush=True)
 t0 = time.time()
 with open(os.path.join(a.work, "freerouting.log"), "w") as log:            # streamed: watch it while it runs
@@ -154,6 +188,10 @@ if not os.path.exists(ses):
 
 b = pcbnew.LoadBoard(pcb)
 assert pcbnew.ImportSpecctraSES(b, ses)
+for v in b.GetTracks():        # the DSN had two layers, so the session's vias come back as "buried" F.Cu - B.Cu ones
+    if v.Type() == pcbnew.PCB_VIA_T:
+        v.SetViaType(pcbnew.VIATYPE_THROUGH)
+        v.SetLayerPair(pcbnew.F_Cu, pcbnew.B_Cu)
 for z in b.Zones():
     z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_ALWAYS)
 pcbnew.ZONE_FILLER(b).Fill(b.Zones())

@@ -197,7 +197,7 @@ class Board:
         net, code = via.GetNetname(), via.GetNetCode()
         pos = V(p)
         for pad, L in self.smd.near(p[0] - r, p[1] - r, p[0] + r, p[1] + r):
-            if pad.GetEffectiveShape(L).Collide(pos, int((r + strict_gap - 0.0005) * M)):
+            if pad.GetEffectiveShape(L).Collide(pos, int((r + self.need(pad, code, strict_gap) - 0.0005) * M)):
                 return False
         h = self.house
         disc = pcbnew.SHAPE_CIRCLE(pos, int(r * M))
@@ -641,10 +641,14 @@ class Board:
             else:
                 return dead
 
+    def need(self, pad, code, gap):
+        """the dam wanted from this pad: more from another net's (a bridge there is a short)"""
+        return max(gap, float(os.environ.get("VIAPAD_OTHER") or self.rule["gap_other"])) if pad.GetNetCode() != code else gap
+
     def offending(self, via, gap):
-        p, r = via.GetPosition(), via.GetWidth(F) / 2
+        p, r, code = via.GetPosition(), via.GetWidth(F) / 2, via.GetNetCode()
         x, y = xy(p)
-        return any(pad.GetEffectiveShape(L).Collide(p, int(r + (gap - 0.0005) * M))
+        return any(pad.GetEffectiveShape(L).Collide(p, int(r + (self.need(pad, code, gap) - 0.0005) * M))
                    for pad, L in self.smd.near(x - 0.5, y - 0.5, x + 0.5, y + 0.5))
 
     def move(self, via, size, gap, reach):

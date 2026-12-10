@@ -101,7 +101,7 @@ rectangles in `tools/placement.json` `brain`. Heights: QFN 0.9, WSON 0.8, crysta
 
 ## 2c. LEDs (branch `leds-76-wip`)
 
-76 SK6812MINI-E, one under every switch's RGB window (reverse mounted through a 3.5 x 3.1 routed window), 5 V from VBUS through a
+76 SK6812MINI-E, one under every switch's RGB window (reverse mounted through a 3.6 x 3.2 routed window with 1.0 mm corner reliefs, made for JLCPCB's regular +-0.2 mm routing tolerance: no tighter option to order), 5 V from VBUS through a
 TPS2553 load switch, 74AHCT1G125 shifter on PB5. Everything about it (decision, evidence, power, noise, assembly, cost, risks):
 `../docs/leds.md`; chain order for the firmware: `led-chain.json` (`tools/led_chain.py`); geometry: `tools/led_sites.py`;
 `tools/check_leds.py` is part of `make check`. **All 76 switches go in the same way round** (Hall sensor south, LED window north).

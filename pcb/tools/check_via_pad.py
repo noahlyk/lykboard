@@ -84,7 +84,7 @@ def measure(b, reach=0.5):
         for p, L in grid[int(pos.x // (2 * M)), int(pos.y // (2 * M))]:
             d = point_gap(p, L, pos, r + reach)
             if d is not None:
-                out.append({"x": pos.x / M, "y": pos.y / M, "net": net, "own": own, "pad": "%s %s" % (
+                out.append({"x": pos.x / M, "y": pos.y / M, "net": net, "own": own, "pad_net": p.GetNetname(), "pad": "%s %s" % (
                     p.GetParentFootprint().GetReference(), p.GetNumber()), "ring": d - r, "drill": d - dr})
     return out
 
@@ -94,17 +94,19 @@ def violations(b, s=None):
     s = s or rule()
     prob, tight, fpv = [], set(), set()
     for m in measure(b):
-        if m["ring"] >= s["gap"] - EPS:
+        other = m["pad_net"] != m["net"]
+        need = max(s["gap"], s.get("gap_other", 0)) if other and not m["own"] else s["gap"]
+        if m["ring"] >= need - EPS:
             continue
         if m["own"]:                                    # a footprint's own via
             if m["own"] in s["footprint_vias"] and m["own"] == m["pad"]:
                 fpv.add(m["own"])
                 continue
-        elif m["pad"] in s["tight"] and m["ring"] >= s["gap_min"] - EPS:
+        elif m["pad"] in s["tight"] and not other and m["ring"] >= s["gap_min"] - EPS:
             tight.add(m["pad"])
             continue
         prob.append("via %s (%.3f, %.3f) ring %.3f mm / hole %.3f mm from %s pad copper (min %.2f)" % (
-            m["net"], m["x"], m["y"], m["ring"], m["drill"], m["pad"], s["gap"]))
+            m["net"], m["x"], m["y"], m["ring"], m["drill"], m["pad"], need))
     return prob, tight, fpv
 
 
@@ -116,11 +118,16 @@ def main():
     b = pcbq.load(a.pcb)
     s = rule()
     prob, tight, fpv = violations(b, s)
+    ms = [m for m in measure(b) if not m["own"]]
+    counts = "touching a pad %d, other-net min %.3f mm, other-net under 0.3 mm: %d" % (
+        len({(m["x"], m["y"]) for m in ms if m["ring"] <= EPS}),
+        min([m["ring"] for m in ms if m["pad_net"] != m["net"]] or [9]),
+        len({(m["x"], m["y"]) for m in ms if m["pad_net"] != m["net"] and m["ring"] < 0.3 - EPS}))
     n_bad = len(prob)
     prob += ["fab_spec via_pad.tight '%s' matches nothing: remove it" % k for k in s["tight"] if k not in tight]
     prob += ["fab_spec via_pad.footprint_vias '%s' matches nothing: remove it" % k for k in s["footprint_vias"] if k not in fpv]
     pcbq.finish("via-pad", prob, "%d vias, %d closer than %.2f mm to an SMD pad (%d pads excepted at >= %.2f, %d footprint-via pads)" % (
-        len(pcbq.tracks(b)[1]), n_bad, s["gap"], len(tight), s["gap_min"], len(fpv)), limit=10 ** 6 if a.list else 12)
+        len(pcbq.tracks(b)[1]), n_bad, s["gap"], len(tight), s["gap_min"], len(fpv)) + "; " + counts, limit=10 ** 6 if a.list else 12)
 
 
 if __name__ == "__main__":

@@ -41,7 +41,7 @@ for t in b.GetTracks():
     put(t.GetBoundingBox(), t)
 
 
-def free(t, w):
+def free(t, w, clr=CLR):
     a, c = t.GetStart(), t.GetEnd()
     layer, code = t.GetLayer(), t.GetNetCode()
     sh = pcbnew.SHAPE_SEGMENT(a, c, int(w * M))
@@ -65,11 +65,11 @@ def free(t, w):
                 if o.GetNetCode() == code and not (o.GetClass() == "PAD" and not o.GetNetCode()):
                     continue
                 if o.GetClass() == "PAD":
-                    if o.IsOnLayer(layer) and o.GetEffectiveShape(layer).Collide(sh, int(CLR * M)):
+                    if o.IsOnLayer(layer) and o.GetEffectiveShape(layer).Collide(sh, int(clr * M)):
                         return False
                     if o.HasHole() and o.GetEffectiveHoleShape().Collide(sh, int(0.25 * M)):
                         return False
-                elif (o.Type() == pcbnew.PCB_VIA_T or o.GetLayer() == layer) and o.GetEffectiveShape().Collide(sh, int(CLR * M)):
+                elif (o.Type() == pcbnew.PCB_VIA_T or o.GetLayer() == layer) and o.GetEffectiveShape().Collide(sh, int(clr * M)):
                     return False
     for p in (a, c):
         if not ol.Collide(p, 0) or ol.COutline(0).SquaredDistance(p, True) < ((0.3 + w / 2) * M) ** 2:
@@ -88,5 +88,16 @@ for t in b.GetTracks():
             t.SetWidth(int(w * M))
             n += 1
             break
+# signal necks the autorouter left (0.15 mm along whole runs): back to the 0.2 mm signal width where the house clearance allows
+m = 0
+for t in b.GetTracks():
+    if t.Type() == pcbnew.PCB_TRACE_T and not t.GetNetname().startswith("USB_D") and t.GetWidth() < int(0.2 * M):
+        if free(t, 0.2, 0.15):
+            t.SetWidth(int(0.2 * M))
+            m += 1
+        elif t.GetWidth() < int(0.15 * M) and free(t, 0.15, 0.13):
+            t.SetWidth(int(0.15 * M))
+            m += 1
+print("widened %d narrow signal segments" % m)
 b.Save(sys.argv[2])
 print("widen: %d segments" % n)

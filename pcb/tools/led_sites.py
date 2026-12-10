@@ -19,11 +19,17 @@ LENS_ABOVE_LEADS, BODY_BELOW_LEADS = 0.84, 0.94   # SK6812MINI-E-012 datasheet p
 LED_DY = 4.95                    # mm from the switch centre to the LED centre, on the side opposite the sensor (key-local -y of the sensor frame)
 # pads are KiCad's official footprint for this exact part (LIB_FP below): 1.35 x 0.82 at +-2.725, +-0.75.  The cut-out is NOT its
 # 3.4 x 3.0 window with relieved corners: those dozens of short arcs, 76 times over, made every DRC run take minutes.  Ours is a
-# plain rounded rectangle, 3.5 x 3.1 with R 0.5 (the smallest at that radius that clears the body's square 3.2 x 2.8 corners)
+# 3.6 x 3.2 rectangle with a round corner relief ("ear", R 0.5 = a 1.0 mm router bit) at each corner that bulges 0.2 mm north / south,
+# away from the side pads.  Sized for JLCPCB's REGULAR routing tolerance: cut 0.2 mm under size on both axes it still takes the body at
+# its largest (3.3 x 2.9: datasheet 3.2 x 2.8, +-0.1), corners included.  check_leds.py asserts it, from the board outline.
 LIB_FP = ("LED_SMD", "LED_SK6812MINI-E_3.2x2.8mm_P1.5mm_ReverseMount")
-CUT_W, CUT_H, CUT_R = 3.5, 3.1, 0.5
+CUT_W, CUT_H, CUT_R = 3.6, 3.2, 0.5
+EAR_Y = 1.3                      # centre of the corner reliefs, |x| = CUT_W / 2 - CUT_R; they reach |y| = EAR_Y + CUT_R = 1.8
+ROUTE_TOL = 0.2                  # fab routing tolerance, mm: the window may come out this much narrower and shorter
+BODY_W, BODY_H, BODY_TOL = 3.2, 2.8, 0.1
+EDGE_PAD = 0.25                  # this footprint's own pads to its window edge (everything else keeps the house 0.3)
 PAD_W, PAD_H = 1.35, 0.82
-PAD_X, PAD_Y = 2.725, 0.75       # pad centres; the pad's inner edge is 2.05 from the axis = 0.30 from the cut-out edge (copper to edge)
+PAD_X, PAD_Y = 2.725, 0.75       # pad centres; the pad's inner edge is 2.05 from the axis = 0.25 from the cut-out edge
 PADS = {"1": (-PAD_X, PAD_Y, "GND"), "2": (-PAD_X, -PAD_Y, "DIN"), "3": (PAD_X, -PAD_Y, "VDD"), "4": (PAD_X, PAD_Y, "DOUT")}
 COURT_W, COURT_H = 6.8, 3.7      # footprint courtyard: cut-out + pads (the pads end at 3.40)
 # decoupling cap (0603, one per LED) beside the VDD pad, on the pad's own row, and the GND via beyond it
