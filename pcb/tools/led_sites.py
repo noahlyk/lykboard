@@ -16,7 +16,7 @@ LED_NAME = "SK6812MINI-E"
 LED_FP_NAME = "LED_SK6812MINI-E_ThroughBoard"
 LED_LCSC = "C5149201"
 LENS_ABOVE_LEADS, BODY_BELOW_LEADS = 0.84, 0.94   # SK6812MINI-E-012 datasheet p.4: 1.78 mm in all
-LED_DY = 5.35                    # mm from the switch centre to the LED centre, on the side opposite the sensor (key-local -y of the sensor frame)
+LED_DY = 4.95                    # mm from the switch centre to the LED centre, on the side opposite the sensor (key-local -y of the sensor frame)
 CUT_W, CUT_H, CUT_R = 3.6, 3.2, 0.5      # routed cut-out: body 3.2 x 2.8 + 0.2 per side (JLC routing +-0.2), corner radius 0.5 (router bit)
 PAD_W, PAD_H = 1.3, 0.82
 PAD_X, PAD_Y = 2.75, 0.75        # pad centres; the pad's inner edge is 2.10 from the axis = 0.30 from the cut-out edge (copper to edge)
