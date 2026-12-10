@@ -200,13 +200,16 @@ def source_checks(m, inst):
            {"button": " and the %.1f mm screw heads" % M.SCREW_HEAD_K, "countersunk": " (screw heads are flush, %.2f below the face)" % M.CSK_RECESS,
             "below": " (no hardware on the plate top)"}[M.TOP_SCREW_MODE]))
 
-    # USB-C: middle of the back edge, mouth out, cutout parameter vs the receptacle on the PCB
+    # USB-C: on the back edge in line with the gap between the middle thumb keys (pcb/tools/generate.py USB_X: half a key
+    # pitch left of the board's middle, between the LED windows), mouth out, cutout parameter vs the receptacle on the PCB
     u, uc = m.usb, m.usb_cut
     j1 = next(p for p in b["parts"] if p["ref"] == "J1")
-    dx = u["X"] - m.BW / 2
+    thumbs = {k["id"]: k["X"] for k in m.keys}
+    mid = (thumbs["T2"] + thumbs["T3"]) / 2
+    dx = u["X"] - mid
     ok = abs(dx) < 0.05 and j1["side"] == "B" and abs(j1["rot"] % 360) < 1e-6 and u["Y_mouth"] > m.BH
-    rec("PASS" if ok else "FAIL", "USB-C on the back edge centre", "%s %s side, rot %g, X %.3f vs board centre %.3f (dX %+.3f), mouth Y %.2f "
-        "past the PCB back edge %.2f (straight out)" % (j1["fp"], j1["side"], j1["rot"], u["X"], m.BW / 2, dx, u["Y_mouth"], m.BH))
+    rec("PASS" if ok else "FAIL", "USB-C on the back edge", "%s %s side, rot %g, X %.3f vs the thumb gap %.3f (dX %+.3f), mouth Y %.2f "
+        "past the PCB back edge %.2f (straight out)" % (j1["fp"], j1["side"], j1["rot"], u["X"], mid, dx, u["Y_mouth"], m.BH))
     diff = max(abs(uc["W"] - uc["W_auto"]), abs(uc["H"] - uc["H_auto"]))
     rec("PASS" if diff < 0.02 else "WARN", "USB-C cutout parameter",
         "USB_CUTOUT %.2f x %.2f (%s); auto from the PCB receptacle %.2f x %.2f%s; choice: %s"
