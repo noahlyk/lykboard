@@ -18,6 +18,7 @@
 //! | `profile:2`, `profile:1/4` | on-board profile toggle (and the layer it turns on) |
 //! | `socd:a/d` | of the two, the key pressed last is the only one down |
 //! | `game` | game mode on or off |
+//! | `knob:volup`, `knob:voldown`, `knob:briup`, `knob:bridown` | analog knob: a step, faster the deeper |
 //! | `consumer:0xe2`, `mouse:left`, `mouse:btn1`, `fn`, `mouselayer`, `boot`, `wasd` | board keys |
 
 use std::fmt::Write as _;
@@ -57,7 +58,7 @@ keymap commands (protocol 5; edits are RAM only until `profile save <slot>`, whi
   taps                                      tap statistics of every key (average tap, samples, thresholds)
   heartbeat                                 host heartbeat; prints the active slot, override and raw-key state
 actions: a | ctrl+shift+t | trans | none | mo:N | tg:N | to:N | mt:tap/hold | lt:tap/layer | dt:tap/double | osm:mod | cmd:N |
-         profile:N[/layer] | socd:key/opposing | game | led:toggle|up|down|mode | consumer:0xNN | mouse:left|right|up|down|wheelup|wheeldown|panleft|panright|btn1-5 | fn |
+         profile:N[/layer] | socd:key/opposing | game | led:toggle|up|down|mode | knob:volup|voldown|briup|bridown | consumer:0xNN | mouse:left|right|up|down|wheelup|wheeldown|panleft|panright|btn1-5 | fn |
          mouselayer | boot | wasd
 layers: 0-5 or base, fn, mouse, nav, nohrm, cmd";
 
@@ -273,6 +274,9 @@ pub fn parse_action(s: &str) -> Result<Action, String> {
                 .ok_or("socd needs key/opposing, e.g. socd:a/d")?;
             Action::Socd(parse_usage(k)?, parse_usage(o)?)
         }
+        Some(("knob", v)) => Action::Knob(
+            steno_common::knob::by_name(v).ok_or("knob: volup, voldown, briup or bridown")?,
+        ),
         Some(("consumer", v)) => Action::Consumer(
             u16::from_str_radix(v.trim_start_matches("0x"), 16)
                 .map_err(|_| format!("bad consumer usage {v:?}"))?,
@@ -350,6 +354,7 @@ pub fn action_text(a: Action) -> String {
         Action::Key(u) => usage_name(u),
         Action::KeyMods(u, m) => mods_text(u, m),
         Action::Consumer(u) => format!("consumer:0x{u:02x}"),
+        Action::Knob(u) => format!("knob:{}", steno_common::knob::name(u).unwrap_or("?")),
         Action::Fn => "fn".into(),
         Action::MouseLayer => "mouselayer".into(),
         Action::Bootloader => "boot".into(),
@@ -973,6 +978,10 @@ mod tests {
             "profile:1/4",
             "socd:a/d",
             "game",
+            "knob:volup",
+            "knob:voldown",
+            "knob:briup",
+            "knob:bridown",
             "led:toggle",
             "led:up",
             "led:down",
@@ -996,6 +1005,7 @@ mod tests {
             "zz:1",
             "hyper+a",
             "mouse:btn9",
+            "knob:mute",
             "profile:7",
         ] {
             assert!(parse_action(bad).is_err(), "{bad}");

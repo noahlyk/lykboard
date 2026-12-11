@@ -25,7 +25,7 @@ All integers are little endian. A request is one 64-byte report, byte 0 = comman
 the short form `[cmd, status, detail lo, detail hi, 0...]`. The calibration commands (0x01-0x30) are unchanged from
 version 1; `GetInfo` below is the new command `0x40`, the old `0x01` info is untouched.
 
-Additions still within protocol 6 (rebuild `lykboard-calib` with the firmware): the LED commands 0xC0-0xC4 (`leds.md`; a firmware without them answers `UnknownCommand`, which is how a tool detects it, so the protocol number did not change), keymap action kind 20 `Led` (code 0-3); old `Info` (0x01) bytes 25..29 = scan
+Additions still within protocol 6 (rebuild `lykboard-calib` with the firmware): the LED commands 0xC0-0xC4 (`leds.md`; a firmware without them answers `UnknownCommand`, which is how a tool detects it, so the protocol number did not change), keymap action kind 20 `Led` (code 0-3) and kind 21 `Knob` (an older firmware answers `SetKeymap` with `BadAction`); old `Info` (0x01) bytes 25..29 = scan
 errors, u32 LE (0 is healthy). `CalSave` byte 1: 0 = every key required, 1 = save missing keys as disabled (the
 answer's detail = number disabled). `KeyStatus` flag bit 4 = disabled. In the calibration page a disabled key is
 stored as rest = bottom = 0xFFFF. A successful `dfu-util` download exits 0 and the board restarts by itself.
@@ -296,6 +296,34 @@ of a count, and what the host has not polled yet adds up instead of being overwr
 polling rate. A slot in analog WASD mode keeps A S D for the stick (they are silent as keys there, so also as mouse
 buttons). Nothing here is timed: no acceleration ramps, no tap-versus-hold.
 
+## Analog knobs
+
+Keymap action `Knob(usage)` (`lykboard-calib keymap set <slot> <layer> <key> knob:volup|voldown|briup|bridown`; in no
+default keymap). Code `common/src/knob.rs`, numbers `KNOB_*` in `common/src/settings.rs`. Depths are scaled travel
+(0..1000). Nothing is told apart by time (no tap-versus-hold, no repeat delay).
+
+`knob::KNOBS` lists the pairs: volume (0xE9 / 0xEA) and display brightness (0x6F / 0x70). Each entry has an up usage, a
+down usage and a curve (`Curve::DEFAULT` unless it overrides it). One engine runs every pair, independently; only the
+consumer report's single slot is shared, so steps take turns. Steps touch the consumer report only: held modifiers
+stay in the keyboard report (Shift+volume, see `docs/USAGE.md`). Scroll is not one of them: it is relative notches on
+the mouse interface, a different output.
+
+- A step is the usage in the consumer report for 8 ms, then at least 8 ms without it.
+- **Press:** crossing the actuation point is one step, always. The key is up again above its release point; rapid
+  trigger is ignored while it is down.
+- **Rate:** 0 down to depth 500, then `15 * ((d - 500) / 400)^2` steps/s, 15 from 900. Rate times time is summed and
+  each whole step sent.
+- **Both keys:** `rate(up) - rate(down)`; the sign is the direction. Zero when the depths are equal.
+- The sum is dropped when the net rate is zero or changes sign, and when a key is let go.
+- **Gate, per key:** closed when the key is more than 25 above the deepest it was; open again when it goes down by 25,
+  or has not risen further for 150 ms (the rate is then the new depth's). While the gate of either held key of a pair is closed,
+  that pair sums and repeats nothing. Limits: a step due within the first 25 units (2.5 %) of a lift still goes out, and a
+  lift slower than 1 unit per 150 ms (full travel in over 2 minutes) counts as holding.
+- **Stab:** travel from the shallowest depth in the 4 ms before the press to the deepest in the 5 ms after of 850 or
+  more adds one step. `KNOB_STAB_RISE = 0` turns it off.
+
+Host-tested only (`common/tests/knob.rs`).
+
 ## Rest tracking
 
 The rest level of every key follows slow drift (temperature) instead of staying at the value in the calibration page:
@@ -333,7 +361,7 @@ modifiers `[usage, HID modifier byte]`, 4 consumer `[u16]`, 5 Fn (= MO 1), 6 mou
 WASD toggle, 9 mouse `[code: 0-7 left right up down wheel-up wheel-down pan-left pan-right, 0x11-0x15 buttons]`, 10 MO
 `[layer]`, 11 TG, 12 TO, 13 mod-tap `[tap usage, hold usage]`, 14 tap-dance (two 12-bit parts: kind 0 key, 1 MO, 2
 TG, 3 TO, 4 one-shot; 8-bit argument), 15 one-shot `[modifier usage]`, 16 `CMD` `[u16 id]`, 17 profile toggle
-`[slot]`.
+`[slot]`, 21 analog knob `[u16 usage]` (volume or brightness, see "Analog knobs").
 
 **Mod-tap settings** (24 bytes): u16 tapping term, roll window, chord window, double-tap window, adaptive margin,
 tap-dance window, one-shot timeout; u8 multi-mod threshold; flags (bit 0 permissive hold, 1 same-hand roll, 2

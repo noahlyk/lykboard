@@ -123,6 +123,17 @@ impl Engine {
         &self.scaled
     }
 
+    /// Key `i` was, at the last `process`, deeper than its release point (actuation minus hysteresis), whatever
+    /// rapid trigger says. Knob keys stay down by this (`knob::keep_down`).
+    pub const fn above_release(&self, i: usize) -> bool {
+        self.scaled[i] > self.release_point(i)
+    }
+
+    /// Key `i`'s release point in force.
+    pub const fn release_point(&self, i: usize) -> u16 {
+        self.cfg[i].actuation - self.cfg[i].release_hysteresis
+    }
+
     /// Left stick of the last `process` (neutral unless the active slot is in analog WASD mode).
     pub const fn gamepad(&self) -> GamepadReport {
         self.stick

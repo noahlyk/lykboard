@@ -7,6 +7,10 @@ From the first routed board (2026-11-27) to now, by day, newest first. Numbers a
 - Board copper redrawn without a re-route (`pcb/tools/straighten.py`; vias and parts unmoved): every run between pads, vias and junctions is the simplest 0/45/90 path with one width where it fits. 4892 -> 4322 segments, mid-run width changes 472 -> 31, mid-run jogs under 0.5 mm 201 -> 33, copper under 0.2 mm 34 -> 6 mm; `check_routing.py` limits both counts.
 - No visible right angles: 361 corners cut into two 45 degree bends, 38 T joins webbed with 45 degree copper triangles, 4 moved onto a via or pad (`check_routing.py` limits both to 0). The 55 mm +3V3 trunk re-routed at one width (0.4 mm, 6 more vias); mid-run width changes now 19.
 
+## 2026-12-10 (branch `analog-volume`)
+
+- Analog knobs (`knob:volup|voldown|briup|bridown`): key pairs for volume and brightness, one step per press, then a rate that follows the depth (`USAGE.md`). Not bound by default. Host-tested and compiled only.
+
 ## 2026-12-09 (branch `leds-fw`)
 
 - Key LED firmware (60 LEDs, SK6812 over SPI1 + DMA, effects, settings, `lykboard-calib leds`, Fn keys): `../firmware/docs/leds.md`. Host-tested and compiled only.

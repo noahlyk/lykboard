@@ -89,6 +89,7 @@ use steno_common::hid::{
 use steno_common::keymap::{BoardEvent, Keyboard, Reports};
 use steno_common::keymaps::KeymapSet;
 use steno_common::keytable::{MUX_CHANNELS, NUM_KEYS, NUM_MUX, TABLE_HASH};
+use steno_common::knob::{self, Knobs};
 use steno_common::modes::Change;
 use steno_common::mouse::{MOUSE_REPORT_DESCRIPTOR, MOUSE_REPORT_LEN, MouseKeys, MouseReport};
 use steno_common::profile::{KeyParams, ProfileSet};
@@ -699,6 +700,7 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
     let mut was_busy = false;
     let mut last_pad = GamepadReport::ZERO;
     let mut mouse = MouseKeys::new();
+    let mut knobs = Knobs::new();
     let mut last_buttons = 0u8;
     // Not a `Ticker`: behind schedule it would run scan after scan without yielding to USB (`health`)
     let period = (REPORT_PERIOD_NS / 1000) as u64;
@@ -738,6 +740,7 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
                 last = Reports::default();
                 was_busy = false;
                 mouse.reset();
+                knobs.reset();
                 last_buttons = 0;
                 last_pad = GamepadReport::ZERO;
                 continue;
@@ -754,6 +757,7 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
         let mut taps = NkroReport::default();
         let mut edges = false;
         let mut mouse_input = None;
+        let mut knob_step = 0;
         let mut gaming = false;
         let (calibrating, reports) = with_shared(|s| {
             s.calibrator.feed(&keys);
@@ -775,7 +779,7 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             // is about the fingers, whatever was taken.
             let scanned = *s.profiles.engine.process(&s.distance);
             let steno::Scan {
-                keys: down,
+                keys: mut down,
                 any_down,
             } = steno::filter(if boot { 1 } else { slot }, boot, calibrating, scanned, ms);
             let Shared { kb, profiles, .. } = s;
@@ -794,6 +798,8 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             }
             let raw = *profiles.modes.raw();
             let map = profiles.keymap_for(boot);
+            // Knob keys let go at the release point, not by rapid trigger: easing off slows the repeat.
+            knob::keep_down(&mut down, kb, &profiles.engine);
             for (i, &d) in down.iter().enumerate() {
                 let d = d && !raw[i];
                 if d != kb.is_pressed(i) {
@@ -833,6 +839,13 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             }
             if s.kb.mouse_active() {
                 mouse_input = Some(s.kb.mouse_input(s.profiles.engine.scaled()));
+            }
+            // The analog knobs; calibration presses every key and must send nothing.
+            let input = s.kb.take_knobs(s.profiles.engine.scaled());
+            if calibrating {
+                knobs.reset();
+            } else {
+                knob_step = knobs.step(&input, &s.profiles.engine, ms);
             }
             // Measurement mode: read-only, after everything above has run; one load and branch when it is off.
             if DEBUG_ON.load(Ordering::Relaxed) {
@@ -902,7 +915,12 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             let mut r = held;
             r.keyboard.merge(&taps);
             steno::observe(&r.keyboard, m.buttons, gaming, ms);
-            let mut consumer = r.consumer.usage();
+            // A knob step takes the consumer report while it is down.
+            let mut consumer = if knob_step == 0 {
+                r.consumer.usage()
+            } else {
+                knob_step
+            };
             let suspended = SUSPENDED.load(Ordering::Relaxed);
             let delivered = !REPORTS.signaled();
             wake = steno::typing(&mut r.keyboard, &mut consumer, ms, delivered, suspended);

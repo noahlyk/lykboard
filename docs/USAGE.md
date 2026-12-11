@@ -306,6 +306,41 @@ After 10 idle minutes they fade out (`--idle 0` = never) and any key wakes them.
 `leds set --cap 40`. In steno with the brain only Fn + `` ` `` works (the steno keys are taken first). Details, colours and
 limits: `../firmware/docs/leds.md`.
 
+## Analog knobs (volume, brightness)
+
+A pair of keys can work as a knob that turns faster the deeper it is pressed. The pairs: volume (`knob:volup`,
+`knob:voldown`) and display brightness (`knob:briup`, `knob:bridown`); each works on its own. No key does this by
+default; the commands are in [Everything else](#everything-else) (they put volume on Fn+F2 / Fn+F3 and brightness on
+Fn+F7 / Fn+F8 of the typing slot; each slot has its own keymap). Nothing depends on how long a press takes.
+
+| Do | Result |
+|---|---|
+| press | exactly one step |
+| stay down to about half travel, however long | nothing more |
+| go deeper | repeats, from nothing at half travel to 15 steps/s from 90 % (about 4/s at 70 %) |
+| ease off, then hold | silent while rising, then slower |
+| let go | nothing |
+| very hard stab (bottomed out in about 10 ms) | one extra step |
+
+An ordinary tap that bottoms out gives one step; one that **rests** at the bottom longer than about 70 ms gets a
+second. With **both** keys of a pair down they are one rocker: the up key's rate minus
+the down key's, so the deeper one wins and equal depths stand still. How much one step changes is the host's volume step. Rapid trigger does not apply to
+these keys while they are down. The numbers are `KNOB_*` in `firmware/common/src/settings.rs`; not tried on
+hardware, so expect to tune them.
+
+### Microphone volume: Shift + the volume keys
+
+There is no standard USB usage for microphone gain, so the board sends none. Hold Shift: it stays in the keyboard
+report while the volume steps go out, and the PC sees Shift+VolumeUp / Down. Bind that there. niri
+(`~/.config/niri/config.kdl`, inside `binds`; not added for you):
+
+```kdl
+Shift+XF86AudioRaiseVolume allow-when-locked=true { spawn "wpctl" "set-volume" "@DEFAULT_AUDIO_SOURCE@" "5%+"; }
+Shift+XF86AudioLowerVolume allow-when-locked=true { spawn "wpctl" "set-volume" "@DEFAULT_AUDIO_SOURCE@" "5%-"; }
+```
+
+Other desktops: bind the same two chords to the same `wpctl` commands. Not tried with the board.
+
 ## Calibration
 
 ```
@@ -336,6 +371,8 @@ Edits are RAM only until `calib profile save <slot>`. Key ids are `R<row>C<colum
 | One-shot modifier | `calib keymap set typing base R5C1 osm:lshift` |
 | Extra layer (3-5) | `calib keymap set typing base R6C10 mo:3` |
 | Mod-tap timing | `calib modtap set typing --term 150` |
+| [Analog knob](#analog-knobs-volume-brightness): volume | `calib keymap set typing fn R1C3 knob:voldown` and `... R1C4 knob:volup` |
+| the same: brightness | `calib keymap set typing fn R1C8 knob:bridown` and `... R1C9 knob:briup` |
 | Host command key (keymux) | `calib keymap set typing fn R4C12 cmd:1` |
 | Host reads keys raw | `calib mode set typing raw --keys R3C3,R3C4` |
 | Live depth data | `calib stream --seconds 5 --csv` |

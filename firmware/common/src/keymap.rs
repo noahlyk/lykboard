@@ -21,6 +21,7 @@ use crate::keymaps::{
     Extra, Keymap, LAYER_BASE, LAYER_CMD, LAYER_FN, LAYER_MOUSE, LAYER_NAV, LAYER_NOHRM,
 };
 use crate::keytable::{NUM_KEYS, key_index};
+use crate::knob::{self, KnobInput};
 use crate::mouse::{MouseAction, MouseInput};
 use keyengine::Ms as Millis;
 use keyengine::buf::Buf;
@@ -78,6 +79,9 @@ pub enum Action {
     GameMode,
     /// An LED control (`led::TOGGLE`, `BRIGHTNESS_UP`, `BRIGHTNESS_DOWN`, `NEXT_MODE`); acts once, at key-down.
     Led(u8),
+    /// One end of an analog knob (`knob::KNOBS`), named by its consumer usage: steps whose rate follows the key's
+    /// depth.
+    Knob(u16),
 }
 
 /// The `Action::Led` codes.
@@ -546,6 +550,13 @@ pub const fn legend(a: Action) -> &'static str {
             MouseAction::PanRight => "Wh\u{2192}",
             MouseAction::Button(_) => "Btn",
         },
+        Action::Knob(u) => match u {
+            c::VOLUME_DOWN => "Vol-",
+            c::VOLUME_UP => "Vol+",
+            c::BRIGHTNESS_DOWN => "Br-",
+            c::BRIGHTNESS_UP => "Br+",
+            _ => "?",
+        },
         Action::Consumer(u) => match u {
             c::MUTE => "Mute",
             c::VOLUME_DOWN => "Vol-",
@@ -679,6 +690,9 @@ struct Out {
     extras: [Option<Extra>; NUM_KEYS],
     toggle: bool,
     mouse_held: u8,
+    knob_held: u8,
+    /// The knob keys pressed since `take_knobs`.
+    knob_pressed: KnobInput,
     events: Buf<BoardEvent, 16>,
 }
 
@@ -701,6 +715,12 @@ impl Sink<Extra> for Out {
             match x {
                 Extra::ToggleWasd => self.toggle = true,
                 Extra::Mouse(_) => self.mouse_held += 1,
+                Extra::Knob(u) => {
+                    self.knob_held += 1;
+                    if let Some((k, end)) = knob::find(u) {
+                        self.knob_pressed.0[k].pressed[end] = Some(key);
+                    }
+                }
                 Extra::Cmd(id) => {
                     self.events.push(BoardEvent::Cmd { id, down: true });
                 }
@@ -719,6 +739,7 @@ impl Sink<Extra> for Out {
             self.extras[k] = None;
             match x {
                 Extra::Mouse(_) => self.mouse_held = self.mouse_held.saturating_sub(1),
+                Extra::Knob(_) => self.knob_held = self.knob_held.saturating_sub(1),
                 Extra::Cmd(id) => {
                     self.events.push(BoardEvent::Cmd { id, down: false });
                 }
@@ -762,6 +783,8 @@ impl Keyboard {
                 extras: [None; NUM_KEYS],
                 toggle: false,
                 mouse_held: 0,
+                knob_held: 0,
+                knob_pressed: KnobInput::IDLE,
                 events: Buf::new(),
             },
             now: 0,
@@ -861,6 +884,29 @@ impl Keyboard {
         input
     }
 
+    /// A knob key is down.
+    pub const fn knob_active(&self) -> bool {
+        self.out.knob_held > 0
+    }
+
+    /// Key `key` latched a knob action and is down.
+    pub fn is_knob(&self, key: usize) -> bool {
+        matches!(self.out.extras.get(key), Some(Some(Extra::Knob(_))))
+    }
+
+    /// The knob keys for `knob::Knobs`: presses since the last call, and the deepest held key of each end.
+    pub fn take_knobs(&mut self, scaled: &[u16; NUM_KEYS]) -> KnobInput {
+        let mut input = core::mem::take(&mut self.out.knob_pressed);
+        if self.knob_active() {
+            for (i, (x, &d)) in self.out.extras.iter().zip(scaled).enumerate() {
+                if let Some(Extra::Knob(u)) = *x {
+                    input.hold(u, i as u8, d);
+                }
+            }
+        }
+        input
+    }
+
     pub fn is_pressed(&self, key: usize) -> bool {
         self.engine.is_down(key)
     }
@@ -895,6 +941,8 @@ impl Keyboard {
         self.out.queue.clear();
         self.out.extras = [None; NUM_KEYS];
         self.out.mouse_held = 0;
+        self.out.knob_held = 0;
+        self.out.knob_pressed = KnobInput::IDLE;
         self.out.toggle = false;
     }
 

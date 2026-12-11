@@ -60,3 +60,29 @@ pub const MOUSE_SPEED_START: u16 = 300;
 /// Wheel speed in notches per second, shallow and deep.
 pub const MOUSE_WHEEL_MIN: u32 = 3;
 pub const MOUSE_WHEEL_MAX: u32 = 40;
+
+/// Analog knobs (`knob`, which states the rules): the default curve and every other number.
+///
+/// All are starting points, UNVERIFIED on hardware. Depths are scaled travel (1000 = bottom-out), times milliseconds.
+///
+/// Repeat rate: zero down to `KNOB_ZERO_DEPTH`, then the square of the way to `KNOB_FULL_DEPTH`, where it is
+/// `KNOB_MAX_RATE` steps per second. A press that stays at the bottom longer than `1 / KNOB_MAX_RATE` seconds
+/// has its second step.
+pub const KNOB_ZERO_DEPTH: u16 = 500;
+pub const KNOB_FULL_DEPTH: u16 = 900;
+pub const KNOB_MAX_RATE: u32 = 15;
+/// Each step holds its usage down this long, then up at least this long, so the host sees both.
+pub const KNOB_PULSE_MS: u32 = 8;
+/// A key more than this above the deepest it was is being lifted: no repeat step goes out. Above the sensor noise
+/// and a trembling finger (25 = 2.5 % of travel).
+pub const KNOB_NOISE: u16 = 25;
+/// A lifting key that has not risen further for this long is held again, at its new depth.
+pub const KNOB_SETTLE_MS: u32 = 150;
+/// One extra step for a hard stab; 0 turns it off.
+///
+/// The travel from the shallowest depth in the `KNOB_STAB_BASE_MS` before the press to the deepest within
+/// `KNOB_STAB_MS` after it, at least this (850: bottomed out in about 10 ms, far faster than a typing tap is expected
+/// to be).
+pub const KNOB_STAB_RISE: u16 = 850;
+pub const KNOB_STAB_BASE_MS: usize = 4;
+pub const KNOB_STAB_MS: u32 = 5;
