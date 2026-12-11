@@ -40,6 +40,33 @@ def comfortable_count(pcb, clearance=0.2):
         return sum(1 for v in json.load(open(out)).get("violations", []) if v["type"] == "clearance")
 
 
+def midrun(b):
+    """(width changes, jogs): joints of exactly two segments of a net that are not on a pad or via, where the width changes;
+    and segments under 0.5 mm with such a joint at both ends (a jog or a step inside one run)"""
+    vias, pads, ends = collections.defaultdict(list), collections.defaultdict(list), collections.defaultdict(list)
+    for f in b.GetFootprints():
+        for p in f.Pads():
+            pads[p.GetNetname()].append(p)
+    segs = []
+    for t in b.GetTracks():
+        if t.GetClass() == "PCB_VIA":
+            vias[t.GetNetname()].append((t.GetPosition().x, t.GetPosition().y, t.GetWidth(pcbnew.F_Cu) / 2))
+        else:
+            segs.append(t)
+            for q in (t.GetStart(), t.GetEnd()):
+                ends[(t.GetNetname(), t.GetLayer(), q.x, q.y)].append(t.GetWidth())
+    mid = set()
+    for (net, layer, x, y), w in ends.items():
+        if len(w) != 2 or any((vx - x) ** 2 + (vy - y) ** 2 <= r * r for vx, vy, r in vias[net]):
+            continue
+        if not any(p.IsOnLayer(layer) and p.HitTest(pcbnew.VECTOR2I(x, y)) for p in pads[net]):
+            mid.add((net, layer, x, y))
+    changes = sum(1 for k in mid if ends[k][0] != ends[k][1])
+    jogs = sum(1 for t in segs if t.GetLength() < 0.5 * M and
+               all((t.GetNetname(), t.GetLayer(), q.x, q.y) in mid for q in (t.GetStart(), t.GetEnd())))
+    return changes, jogs
+
+
 def report(pcb):
     b = pcbnew.LoadBoard(pcb)
     layers = {pcbnew.F_Cu: "F.Cu", pcbnew.B_Cu: "B.Cu"}
@@ -96,7 +123,8 @@ def report(pcb):
             na, nb = math.hypot(ax, ay), math.hypot(bx, by)
             if na and nb and (ax * bx + ay * by) / (na * nb) > 1e-6:        # the angle between them is under 90 degrees
                 acute += 1
-    return {"tracks": dict(count), "length_mm": {k: round(v, 1) for k, v in length.items()}, "vias": vias,
+    changes, jogs = midrun(b)
+    return {"midrun_width_changes": changes, "midrun_jogs_under_0.5mm": jogs, "tracks": dict(count), "length_mm": {k: round(v, 1) for k, v in length.items()}, "vias": vias,
             "angles": dict(angle), "stubs_under_0.01mm": stubs, "duplicate_segments": dup, "jogs_under_0.05mm_off_pads": short,
             "acute_bends_off_pads": acute, "segments_0.01_to_0.2mm": tiny, "length_under_0.2mm_wide_non_usb_mm": round(narrow, 1), "power_length_at_0.4mm": round(wide_power, 1), "clearance_under_0.2mm": comfortable_count(pcb)}
 

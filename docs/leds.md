@@ -178,13 +178,16 @@ end in this form**: a re-route will be close but will need the same checks and s
 |---|---|---|
 | Odd-angle segments / acute bends off pads | 0 / 0 | 0 / 0 |
 | Redundant loops / same-net crossings | 0 / 0 | 0 / 0 |
-| Non-USB copper under 0.2 mm wide | 208 mm | 34 mm |
-| Power at 0.4 mm or wider (+3V3*, VBUS*) | 601 mm | 646 mm |
-| Segments of 0.01 to 0.2 mm | 171 | 233 (more nets: 572 parts) |
+| Non-USB copper under 0.2 mm wide | 208 mm | 6 mm |
+| Power at 0.4 mm or wider (+3V3*, VBUS*) | 601 mm | 744 mm |
+| Segments of 0.01 to 0.2 mm | 171 | 110 |
 | Vias | 896 | 1487: 76 LEDs and 76 capacitors each need ground and 5 V vias, and the chain changes layers |
 | Total track length | 7.9 m | 13.0 m: the LED chain, the 5 V rails (1.8 m) and the data and control nets |
 | Different-net track / via pairs closer than 0.2 mm (house rule 0.15 mm) | 159 of 4069 items | 351 of 6390: **worse**, the board is fuller |
 | Via to another net's SMD pad, minimum | 0.157 mm | 0.30 mm; no via touches any pad |
+
+**Runs redrawn** (2026-12-10, `tools/straighten.py`): 4892 segments to 4322, mid-run width changes 472 to 31, mid-run jogs
+under 0.5 mm 201 to 33 (limits in `quality_limits.json`); +3V3 and NRST beside U300 pins 11-14 then fixed by hand.
 
 **Checks** (all pass): DRC and fab spec, ERC, plate DRC, USB pair (0.27 / 0.15 mm, length mismatch 0.02 mm), connectivity (no stubs, no islands),
 schematic parity, manufacturability, power (+3V3 drop to the farthest MCU pin 31 mV of 33 allowed), signal integrity (no analog net runs more than

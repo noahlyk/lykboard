@@ -2,6 +2,10 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits and from re-running the checks on 2026-11-29; current status and open items are in `STATUS.md`. Nothing has been ordered or built. `main` is pushed to the private `origin`; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-12-10 (branch `leds-clean`)
+
+- Board copper redrawn without a re-route (`pcb/tools/straighten.py`; vias and parts unmoved): every run between pads, vias and junctions is the simplest 0/45/90 path with one width where it fits. 4892 -> 4322 segments, mid-run width changes 472 -> 31, mid-run jogs under 0.5 mm 201 -> 33, copper under 0.2 mm 34 -> 6 mm; `check_routing.py` limits both counts.
+
 ## 2026-12-09 (branch `leds-fw`)
 
 - Key LED firmware (60 LEDs, SK6812 over SPI1 + DMA, effects, settings, `lykboard-calib leds`, Fn keys): `../firmware/docs/leds.md`. Host-tested and compiled only.

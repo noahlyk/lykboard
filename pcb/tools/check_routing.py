@@ -5,6 +5,8 @@
 
  * 0 same-net same-layer crossings of two tracks;
  * 0 loops in each net's track + via graph (a pair of points connected twice);
+ * runs drawn cleanly (tools/straighten.py): the number of mid-run width changes and short jogs (route_quality.midrun)
+   stays within what that tool left;
  * every metric of route_quality.py no worse than pcb/quality_limits.json (the no-LED board's numbers on main, except where
    that file states a different limit and why).
 Exit 1 on a violation."""
