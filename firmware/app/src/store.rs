@@ -50,6 +50,8 @@ pub struct Pages {
     pub keymaps: [u8; store::KEYMAP_LEN],
     /// The LED settings page (all 0xFF when there is none).
     pub leds: [u8; store::LED_LEN],
+    /// The knob settings page (all 0xFF when there is none).
+    pub knobs: [u8; store::KNOB_LEN],
 }
 
 impl Pages {
@@ -59,6 +61,7 @@ impl Pages {
             profiles: [0xFF; store::PROFILE_LEN],
             keymaps: [0xFF; store::KEYMAP_LEN],
             leds: [0xFF; store::LED_LEN],
+            knobs: [0xFF; store::KNOB_LEN],
         }
     }
 }
@@ -102,6 +105,7 @@ impl Store {
             copy(&mut out.profiles, img.profiles);
             copy(&mut out.keymaps, img.keymaps);
             copy(&mut out.leds, img.leds);
+            copy(&mut out.knobs, img.knobs);
         }
     }
 
@@ -128,13 +132,18 @@ impl Store {
         } else {
             &p.leds
         };
+        let knobs: &[u8] = if p.knobs.iter().all(|&b| b == 0xFF) {
+            &[]
+        } else {
+            &p.knobs
+        };
         store::save_full(
             self,
             &p.cal,
             &p.profiles,
             &p.keymaps,
             setting,
-            leds,
+            (leds, knobs),
             &mut buf,
         )
     }

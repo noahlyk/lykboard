@@ -56,6 +56,7 @@ pub mod mouse;
 pub mod profile;
 pub mod protocol;
 pub mod protocol_keymap;
+pub mod protocol_knob;
 pub mod protocol_led;
 pub mod recovery;
 pub mod rt;

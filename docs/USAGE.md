@@ -351,6 +351,19 @@ are one rocker: the up key's rate minus the down key's, so the deeper one wins a
 one step changes is the host's step. Rapid trigger does not apply to these keys while they are down. The numbers are
 not tried on hardware, so expect to tune them.
 
+### Tuning
+
+Every pair has its own numbers (`volume`, `mic`, `brightness`, `scroll`, `hscroll`, `arrows`), changed without
+reflashing:
+
+```
+calib knob get
+calib knob set arrows --rate 90 --onset 400 --shape 2   # top rate (steps/s), spin-up time (ms, 0 = off), its curve
+calib knob set scroll --zero 400 --full 900 --power 2   # where repeat starts and tops out (1000 = bottom), curve
+calib knob set volume --knee 60 --stab off              # when a lift counts as let go (% of spring speed), stab step
+calib knob save                                          # until then the change is RAM only
+```
+
 ### Microphone volume: Shift + the volume keys
 
 There is no standard USB usage for microphone gain, so the board sends none. Hold Shift: it stays in the keyboard
@@ -368,13 +381,18 @@ Other desktops: bind the same two chords to the same `wpctl` commands. Not tried
 
 ```
 calib info          # firmware version, calibration state, scan time
-calib calibrate     # hands off about 4 s, then press every key to the bottom once; saves
+calib calibrate     # hands off about 4 s, press every key to the bottom once, then (optional) flick keys; saves
 calib status        # per key; a clipping margin near 0 = sensor saturates
 calib reset         # erase the calibration
 ```
 
 A dead sensor does not block calibration: after 30 s without a new key (8 or fewer left, `calib calibrate` names
 them) the rest is saved and those keys are disabled. Keys stay silent while calibrating.
+
+Last step, optional: press keys to the bottom and let go as fast as you can, as often as you like, then Enter. This
+measures how fast each key's spring throws it back, which the [analog knobs](#analog-knobs-volume-brightness-scroll-arrows)
+use to tell letting go from easing off. Slow releases are ignored; a key without a fast one uses a default
+(100 units/ms, the whole travel in 10 ms). Each calibration replaces the values; `calib knob speeds` shows them.
 
 ## Everything else
 
@@ -396,6 +414,7 @@ Edits are RAM only until `calib profile save <slot>`. Key ids are `R<row>C<colum
 | Mod-tap timing | `calib modtap set typing --term 150` |
 | [Analog knob](#analog-knobs-volume-brightness-scroll-arrows): volume | `calib keymap set typing fn R1C3 knob:voldown` and `... R1C4 knob:volup` |
 | the same: brightness | `calib keymap set typing fn R1C8 knob:bridown` and `... R1C9 knob:briup` |
+| Knob rates and curves | `calib knob set arrows --rate 90`, then `calib knob save` |
 | Host command key (keymux) | `calib keymap set typing fn R4C12 cmd:1` |
 | Host reads keys raw | `calib mode set typing raw --keys R3C3,R3C4` |
 | Live depth data | `calib stream --seconds 5 --csv` |

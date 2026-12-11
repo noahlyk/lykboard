@@ -97,6 +97,7 @@ use steno_common::protocol::{
     self, Info, KEYS_PER_STATUS, KeyStatus, Progress, Request, Response, Status, flag,
 };
 use steno_common::protocol_keymap::{self as pk, Event};
+use steno_common::protocol_knob as knobp;
 use steno_common::protocol_led as ledp;
 use steno_common::recovery::Detector;
 use steno_common::scan::{Grid, keys_from_grid};
@@ -139,6 +140,8 @@ struct Shared {
     stream_seq: u32,
     /// Keys down and what each latched, run on the active slot's keymap (`keyengine`).
     kb: Keyboard,
+    /// The knobs' tunings and measured spring speeds (`protocol_knob` edits them, the store keeps them).
+    knobs: knob::KnobSettings,
 }
 
 // Every task runs on the one thread-mode executor and no interrupt handler touches these, so thread-mode mutexes
@@ -268,10 +271,13 @@ async fn main(spawner: Spawner) {
 
     // Profiles and keymaps: the saved pages if valid, otherwise the defaults (every slot at its named default).
     let mut profiles = ProfileService::from_pages(&pages.profiles, &pages.keymaps);
+    let mut knob_settings = knobp::from_page(&pages.knobs);
     if combo.requested() {
         // Recovery combo: every profile and keymap back to its default, saved (calibration kept). A failed save
         // still runs the defaults now.
         profiles.recover();
+        knob_settings.tunes = knob::TUNES;
+        pages.knobs = knobp::to_page(&knob_settings);
         pages.profiles = ProfileSet::defaults().serialize();
         pages.keymaps = KeymapSet::defaults().serialize();
         let _ = store.save(pages);
@@ -295,6 +301,7 @@ async fn main(spawner: Spawner) {
         stream: stream::Pacer::new(),
         stream_seq: 0,
         kb,
+        knobs: knob_settings,
     });
     SHARED.lock(|s| s.replace(Some(shared)));
 
@@ -848,13 +855,7 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
                 // Shift, either side, selects the microphone's tuning for the volume pair
                 let modifiers = reports.as_ref().unwrap_or(&held).keyboard.modifiers();
                 let shift = modifiers & 0x22 != 0;
-                knob = knobs.step(
-                    &input,
-                    &s.profiles.engine,
-                    &knob::KnobSettings::DEFAULT,
-                    shift,
-                    ms,
-                );
+                knob = knobs.step(&input, &s.profiles.engine, &s.knobs, shift, ms);
             }
             // Measurement mode: read-only, after everything above has run; one load and branch when it is off.
             if DEBUG_ON.load(Ordering::Relaxed) {
@@ -1049,6 +1050,12 @@ async fn vendor_task(
             }
             continue;
         }
+        // The knob settings (`protocol_knob`)
+        if (knobp::cmd::FIRST..=knobp::cmd::LAST).contains(&buf[0]) {
+            let a = knob_request(&buf, &mut store);
+            let _ = writer.write(&a).await;
+            continue;
+        }
         // Protocol 6 addition: the LED commands (`protocol_led`)
         if (ledp::cmd::FIRST..=ledp::cmd::LAST).contains(&buf[0]) {
             let a = led_request(&buf, &mut store);
@@ -1087,6 +1094,38 @@ async fn vendor_task(
         };
         let _ = writer.write(&answer).await;
     }
+}
+
+/// The knob commands 0xD0-0xDF: settings in RAM at once, `Save` writes the store.
+fn knob_request(
+    buf: &[u8; VENDOR_REPORT_LEN],
+    store: &mut store::Store,
+) -> [u8; VENDOR_REPORT_LEN] {
+    let req = match knobp::Request::decode(buf) {
+        Ok(r) => r,
+        Err(answer) => return answer.encode(),
+    };
+    let (answer, save, settings) = with_shared(|s| {
+        let Shared {
+            knobs, calibrator, ..
+        } = s;
+        // While calibrating, what has been measured so far; otherwise what is in use
+        let live = calibrator.phase() == Phase::Press;
+        let stored = knobs.speeds;
+        let (answer, save) = knobp::handle(req, knobs, |k| {
+            if live {
+                calibrator.release_speed(k)
+            } else {
+                stored[k]
+            }
+        });
+        (answer, save, *knobs)
+    });
+    if save && !save_pages(store, |p| p.knobs = knobp::to_page(&settings)) {
+        leds::alert(Alert::Error);
+        return ack(buf[0], Status::FlashError, 0).encode();
+    }
+    answer.encode()
 }
 
 /// The LED commands 0xC0-0xCF: settings in RAM at once, `Save` writes the store.
@@ -1250,11 +1289,19 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                     ack(cmd::CAL_SAVE, Status::KeysMissing, first as u16)
                 }
                 Ok(page) => {
-                    let stored = save_pages(store, |p| p.cal = page.serialize());
+                    let speeds = with_shared(|s| s.calibrator.release_speeds());
+                    // the stored tunings stay as they are; only the measured speeds are new
+                    let stored = save_pages(store, |p| {
+                        p.cal = page.serialize();
+                        let mut knobs = knobp::from_page(&p.knobs);
+                        knobs.speeds = speeds;
+                        p.knobs = knobp::to_page(&knobs);
+                    });
                     with_shared(|s| {
                         if stored {
                             s.cal = Calibration::from_page(&page);
                             s.front.set_calibration(&s.cal);
+                            s.knobs.speeds = speeds;
                         }
                         s.calibrator.abort();
                     });
@@ -1276,8 +1323,14 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
             ack(cmd::CAL_ABORT, Status::Ok, 0)
         }
         Request::CalReset => {
-            if save_pages(store, |p| p.cal.fill(0xFF)) {
+            if save_pages(store, |p| {
+                p.cal.fill(0xFF);
+                let mut knobs = knobp::from_page(&p.knobs);
+                knobs.speeds = [0; NUM_KEYS];
+                p.knobs = knobp::to_page(&knobs);
+            }) {
                 with_shared(|s| {
+                    s.knobs.speeds = [0; NUM_KEYS];
                     s.cal = Calibration::fallback(&s.boot_rest, PageError::Erased);
                     s.front.set_calibration(&s.cal);
                     s.calibrator.abort();

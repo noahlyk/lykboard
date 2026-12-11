@@ -163,8 +163,8 @@ fn a_power_cut_during_a_save_keeps_the_previous_image() {
     f.cut_after_erase = true;
     assert_eq!(save_tag(&mut f, 3), Err(SaveError::Flash));
     assert_eq!(newest_tag(&f), Some(2));
-    // Cut part way through programming, at every 512 bytes of the image.
-    for cut in (0..IMAGE_BYTES).step_by(512) {
+    // Cut part way through programming, at every 512 bytes of the image (this one has no trailer pages).
+    for cut in (0..IMAGE_BYTES - LED_LEN - KNOB_LEN).step_by(512) {
         let mut f = Sim::new();
         save_tag(&mut f, 1).unwrap();
         save_tag(&mut f, 2).unwrap();
@@ -235,7 +235,7 @@ fn the_led_page_rides_along_and_is_kept_by_other_saves() {
     let (c, p, k) = pages(1);
     let mut buf = [0u8; IMAGE_BYTES];
     let page = led_page(77);
-    save_full(&mut f, &c, &p, &k, 0, &page, &mut buf).unwrap();
+    save_full(&mut f, &c, &p, &k, 0, (&page, &[]), &mut buf).unwrap();
     let img = load(&f).unwrap();
     assert_eq!(img.leds, &page[..]);
     assert_eq!(
@@ -255,11 +255,11 @@ fn the_led_page_rides_along_and_is_kept_by_other_saves() {
     // only the LED page changed: a new image; the same again: nothing written
     let other = led_page(80);
     assert!(matches!(
-        save_full(&mut f, &c, &p, &k, 5, &other, &mut buf),
+        save_full(&mut f, &c, &p, &k, 5, (&other, &[]), &mut buf),
         Ok(Saved::Written { .. })
     ));
     assert_eq!(
-        save_full(&mut f, &c, &p, &k, 5, &other, &mut buf),
+        save_full(&mut f, &c, &p, &k, 5, (&other, &[]), &mut buf),
         Ok(Saved::Unchanged)
     );
     assert_eq!(load(&f).unwrap().leds, &other[..]);
@@ -279,7 +279,7 @@ fn the_led_page_is_invisible_to_a_reader_from_before_it() {
     // What the old `parse` did: header and body CRC over exactly the three pages, bytes 19..24 ignored.
     let (c, p, k) = pages(9);
     let mut buf = [0u8; IMAGE_BYTES];
-    let n = build_with(5, &c, &p, &k, &led_page(40), &mut buf);
+    let n = build_with(5, &c, &p, &k, &led_page(40), &[], &mut buf);
     let h = &buf[..32];
     let le32 = |o: usize| u32::from_le_bytes([h[o], h[o + 1], h[o + 2], h[o + 3]]);
     let mut crc = steno_common::crc::Crc32::new();
@@ -319,4 +319,24 @@ fn the_led_page_is_invisible_to_a_reader_from_before_it() {
 fn an_image_with_the_led_page_still_fits_one_slot() {
     assert!(IMAGE_BYTES <= SECTOR_BYTES);
     assert_eq!(SLOTS_PER_SECTOR, 1);
+}
+
+#[test]
+fn the_knob_page_follows_the_led_page_and_survives_other_saves() {
+    let (c, p, k) = pages(1);
+    let mut f = Sim::new();
+    let mut buf = [0u8; IMAGE_BYTES];
+    let knobs = steno_common::protocol_knob::to_page(&steno_common::knob::KnobSettings::DEFAULT);
+    save_full(&mut f, &c, &p, &k, 0, (&[7; 32], &knobs), &mut buf).unwrap();
+    assert_eq!(load(&f).unwrap().leds, &[7; 32]);
+    assert_eq!(load(&f).unwrap().knobs, &knobs[..]);
+    // a save of the pages or of the setting byte keeps both
+    let (c2, p2, k2) = pages(2);
+    save(&mut f, &c2, &p2, &k2, &mut buf).unwrap();
+    save_with(&mut f, &c2, &p2, &k2, 3, &mut buf).unwrap();
+    let img = load(&f).unwrap();
+    assert_eq!(
+        (img.setting, img.leds, img.knobs),
+        (3, &[7; 32][..], &knobs[..])
+    );
 }

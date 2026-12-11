@@ -40,6 +40,7 @@
 
 mod brain;
 mod keymaps;
+mod knobs;
 mod leds;
 mod profiles;
 
@@ -98,6 +99,7 @@ enum Command {
     },
     Brain(brain::Cmd),
     Leds(leds::Cmd),
+    Knobs(knobs::Cmd),
     Stream {
         every: u16,
         millis: u32,
@@ -130,6 +132,9 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
     }
     if args.first().map(String::as_str) == Some("leds") {
         return leds::parse(&args[1..]).map(Command::Leds);
+    }
+    if args.first().map(String::as_str) == Some("knob") {
+        return knobs::parse(&args[1..]).map(Command::Knobs);
     }
     if args.first().map(String::as_str) == Some("stream") {
         let (mut every, mut seconds, mut csv) = (1u16, 5.0f32, false);
@@ -199,6 +204,16 @@ struct Board {
 impl profiles::Link for Board {
     fn call(&self, req: Request) -> Result<Response, String> {
         Self::call(self, req)
+    }
+}
+
+impl knobs::KnobLink for Board {
+    fn knob(
+        &self,
+        req: steno_common::protocol_knob::Request,
+    ) -> Result<steno_common::protocol_knob::Response, String> {
+        let buf = self.exchange(&req.encode())?;
+        steno_common::protocol_knob::Response::decode(&req, &buf).ok_or_else(|| "bad answer".into())
     }
 }
 
@@ -499,6 +514,31 @@ fn disabled_keys(statuses: &[KeyStatus]) -> Vec<usize> {
         .collect()
 }
 
+/// The optional last step: how fast each key's spring throws it back (the analog knobs tell letting go from easing
+/// off by it). Enter ends it; with no fast release the defaults are used.
+fn spring_speeds(b: &Board) -> Result<(), String> {
+    println!(
+        "3/3  Optional: press keys to the bottom and let go as fast as you can (flick the finger off), as often as \
+         you like. Enter saves."
+    );
+    let (done, wait) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let _ = std::io::stdin().lock().read_line(&mut line);
+        let _ = done.send(());
+    });
+    let mut shown = usize::MAX;
+    // each answer from the board also keeps its calibration alive
+    while wait.recv_timeout(Duration::from_millis(500)).is_err() {
+        let n = knobs::speeds(b)?.iter().filter(|&&v| v > 0).count();
+        if n != shown {
+            shown = n;
+            println!("     {n} of {NUM_KEYS} keys measured");
+        }
+    }
+    Ok(())
+}
+
 fn calibrate(b: &Board) -> Result<(), String> {
     let info = b.info()?;
     if info.table_hash != TABLE_HASH {
@@ -508,7 +548,7 @@ fn calibrate(b: &Board) -> Result<(), String> {
         );
     }
     println!("Calibration. The board types nothing until it is done.");
-    println!("1/2  Take your hands off the board. Measuring rest levels in 3 s...");
+    println!("1/3  Take your hands off the board. Measuring rest levels in 3 s...");
     sleep(Duration::from_secs(3));
     b.expect_ok(Request::CalRest)?;
     loop {
@@ -523,7 +563,7 @@ fn calibrate(b: &Board) -> Result<(), String> {
     }
     println!("     rest done.");
     b.expect_ok(Request::CalPress)?;
-    println!("2/2  Press every key to the bottom, one at a time (any order).");
+    println!("2/3  Press every key to the bottom, one at a time (any order).");
     println!(
         "     A key with a dead or unsoldered sensor never registers: with {MAX_SKIPPED} or fewer left and no new key \
          for {} s, the rest is saved and those keys are disabled.",
@@ -563,6 +603,7 @@ fn calibrate(b: &Board) -> Result<(), String> {
             }
         }
     };
+    spring_speeds(b)?;
     match b.call(Request::CalSave { partial })? {
         Response::Ack {
             status: Status::Ok, ..
@@ -596,11 +637,12 @@ fn calibrate(b: &Board) -> Result<(), String> {
 fn run(cmd_: Command) -> Result<(), String> {
     if cmd_ == Command::Help {
         println!(
-            "{USAGE}\n\n{}\n\n{}\n\n{}\n\n{}",
+            "{USAGE}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}",
             profiles::USAGE,
             keymaps::USAGE,
             brain::USAGE,
-            leds::USAGE
+            leds::USAGE,
+            knobs::USAGE
         );
         return Ok(());
     }
@@ -669,6 +711,7 @@ fn run(cmd_: Command) -> Result<(), String> {
         }
         Command::Brain(cmd) => run_brain(&b, cmd)?,
         Command::Leds(cmd) => print!("{}", leds::run(&b, &cmd)?),
+        Command::Knobs(cmd) => print!("{}", knobs::run(&b, &cmd)?),
         Command::Help => unreachable!(),
     }
     Ok(())

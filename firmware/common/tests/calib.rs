@@ -398,3 +398,72 @@ fn most_keys_missing_is_not_a_calibration() {
     ));
     assert_eq!(c.phase(), Phase::Press, "the run goes on");
 }
+
+/// One key through the press phase: raw readings, one per scan. Rest 2000, bottom 3000.
+fn releases(shapes: &[&[u16]]) -> u8 {
+    let mut c = Calibrator::new();
+    c.start_rest(4);
+    for _ in 0..4 {
+        c.feed(&[2000; NUM_KEYS]);
+    }
+    c.start_press().unwrap();
+    let mut raw = [2000; NUM_KEYS];
+    let mut feed = |v: u16| {
+        raw[0] = v;
+        c.feed(&raw);
+    };
+    for shape in shapes {
+        // down gently, hold
+        (0..100).for_each(|i| feed(2000 + i * 10));
+        (0..50).for_each(|_| feed(3000));
+        shape.iter().for_each(|&v| feed(v));
+        (0..50).for_each(|_| feed(2000));
+    }
+    c.release_speed(0)
+}
+
+/// From the bottom to rest evenly in `scans` scans (8 per ms).
+fn lift(scans: u16) -> Vec<u16> {
+    (1..=scans)
+        .map(|i| 3000 - (1000 * u32::from(i) / u32::from(scans)) as u16)
+        .collect()
+}
+
+#[test]
+fn spring_speed_from_fast_releases() {
+    // the whole travel in 6 ms = 48 scans: 167 units/ms
+    let fast = lift(48);
+    let one = releases(&[&fast]);
+    assert!((155..=175).contains(&one), "{one}");
+    // slow releases (40 ms, 1 s) are a finger, not a spring: nothing measured, the default applies
+    assert_eq!(releases(&[&lift(320), &lift(8000)]), 0);
+    // and they do not drag a measured one down
+    assert_eq!(releases(&[&lift(320), &fast, &lift(320), &fast]), one);
+    // the second fastest counts: one odd quick one is not the speed
+    let odd = lift(16);
+    assert_eq!(releases(&[&fast, &fast, &odd, &fast]), one);
+    // a skipped release measures nothing
+    assert_eq!(releases(&[]), 0);
+}
+
+#[test]
+fn spring_speed_ignores_noise_spikes() {
+    let fast = lift(48);
+    let clean = releases(&[&fast, &fast]);
+    // single-reading spikes in a held key and in a release change nothing
+    let held: Vec<u16> = (0..400)
+        .map(|i| if i % 40 == 7 { 2000 } else { 3000 })
+        .collect();
+    assert_eq!(releases(&[&held, &fast, &fast]), clean);
+    let mut spiked = fast;
+    spiked[5] = 2000;
+    spiked[30] = 3000;
+    let got = releases(&[&spiked, &spiked]);
+    assert!(got.abs_diff(clean) <= 8, "{got} {clean}");
+    // spikes in a slow release do not make a fast one of it
+    let mut slow = lift(4000);
+    for i in (100..3900).step_by(97) {
+        slow[i] = 2000;
+    }
+    assert_eq!(releases(&[&slow]), 0);
+}

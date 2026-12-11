@@ -336,6 +336,17 @@ would change the units of the mouse keys' wheel too).
 
 Host-tested only (`common/tests/knob.rs`).
 
+Settings and calibration (`common/src/protocol_knob.rs`, page format and byte layout in its module comment): vendor
+commands 0xD0 Get, 0xD1 Set, 0xD2 Save, 0xD3 Defaults, 0xD4 Speeds (`lykboard-calib knob ...`; a firmware without them
+answers `UnknownCommand`). The tunings and the 76 spring speeds live in a 160-byte page of the store image, after the
+LED page. Tunings outside their limits (zero < full <= 1000, rate 1-125, power 1-4, knee 10-100 %, onset <= 5000 ms,
+shape 1-4 in halves) are refused. The recovery combo resets the tunings, not the speeds.
+
+Spring speed (`common/src/calib.rs`): during the press phase of calibration, each reading goes through a median of 3;
+a return from 80 % to 20 % of travel taking 1-12 ms is timed, and the second fastest of the fastest three counts (one,
+if there is only one). Travel is linear in the Hall reading between rest and bottom (the firmware has no
+linearisation), so the speeds are in those units, the same ones the knobs read.
+
 ## Rest tracking
 
 The rest level of every key follows slow drift (temperature) instead of staying at the value in the calibration page:

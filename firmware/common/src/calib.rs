@@ -25,7 +25,7 @@
 
 use crate::crc::Crc32;
 use crate::keytable::{NUM_KEYS, TABLE_HASH};
-use crate::settings::TRAVEL_FULL;
+use crate::settings::{SCAN_HZ, TRAVEL_FULL};
 
 pub const ADC_MAX: u16 = 4095;
 /// Smallest |bottom - rest| accepted as a real key press during calibration. About 0.4 V at 3.3 V full scale.
@@ -275,6 +275,88 @@ impl Calibration {
     }
 }
 
+/// Release speed: a spring return is timed from this much travel (thousandths) down to `RELEASE_TO`.
+const RELEASE_FROM: u16 = 800;
+const RELEASE_TO: u16 = 200;
+/// Scans a spring return may take between the two (1 to 12 ms). Slower is a finger easing off and is not counted;
+/// faster is no key.
+const RELEASE_SCANS: core::ops::RangeInclusive<u8> = 8..=96;
+
+/// The middle of three readings: a single spike does not get through.
+fn median(a: u16, b: u16, c: u16) -> u16 {
+    a.max(b).min(a.min(b).max(c))
+}
+
+/// What the press phase learns about one key's spring return.
+#[derive(Clone, Copy, Debug)]
+struct Release {
+    /// The two readings before this one.
+    last: [u16; 2],
+    /// Scans since the key left the top of its travel; `u8::MAX`: not timing.
+    scans: u8,
+    /// The three shortest returns, in scans, shortest first (`u8::MAX`: none).
+    best: [u8; 3],
+}
+
+impl Release {
+    const NONE: Self = Self {
+        last: [0; 2],
+        scans: u8::MAX,
+        best: [u8::MAX; 3],
+    };
+
+    fn feed(&mut self, raw: u16, rest: u16, extreme: u16) {
+        let m = median(self.last[0], self.last[1], raw);
+        self.last = [self.last[1], raw];
+        let span = u32::from(extreme.abs_diff(rest));
+        if span < u32::from(MIN_SPAN) {
+            return;
+        }
+        let moved = if extreme >= rest {
+            m.saturating_sub(rest)
+        } else {
+            rest.saturating_sub(m)
+        };
+        let travel = (u32::from(moved) * u32::from(TRAVEL_FULL) / span) as u16;
+        if travel >= RELEASE_FROM {
+            self.scans = 0;
+        } else if self.scans != u8::MAX {
+            self.scans += 1;
+            if travel <= RELEASE_TO {
+                if RELEASE_SCANS.contains(&self.scans) {
+                    self.insert(self.scans);
+                }
+                self.scans = u8::MAX;
+            } else if self.scans > *RELEASE_SCANS.end() {
+                self.scans = u8::MAX;
+            }
+        }
+    }
+
+    fn insert(&mut self, scans: u8) {
+        let mut x = scans;
+        for b in &mut self.best {
+            if x < *b {
+                core::mem::swap(b, &mut x);
+            }
+        }
+    }
+
+    /// Units of travel per ms, from the second fastest return (one odd one does not count); 0: none seen.
+    fn speed(self) -> u8 {
+        let scans = if self.best[1] == u8::MAX {
+            self.best[0]
+        } else {
+            self.best[1]
+        };
+        if scans == u8::MAX {
+            return 0;
+        }
+        let units = u32::from(RELEASE_FROM - RELEASE_TO) * (SCAN_HZ / 1000);
+        (units / u32::from(scans)).min(255) as u8
+    }
+}
+
 /// Phase of the calibration procedure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -323,6 +405,7 @@ pub struct Calibrator {
     max: [u16; NUM_KEYS],
     rest: [u16; NUM_KEYS],
     extreme: [u16; NUM_KEYS],
+    release: [Release; NUM_KEYS],
 }
 
 impl Default for Calibrator {
@@ -342,6 +425,7 @@ impl Calibrator {
             max: [0; NUM_KEYS],
             rest: [0; NUM_KEYS],
             extreme: [0; NUM_KEYS],
+            release: [Release::NONE; NUM_KEYS],
         }
     }
 
@@ -372,6 +456,10 @@ impl Calibrator {
             return Err(CalError::WrongPhase);
         }
         self.extreme = self.rest;
+        self.release = [Release::NONE; NUM_KEYS];
+        for (r, &rest) in self.release.iter_mut().zip(&self.rest) {
+            r.last = [rest; 2];
+        }
         self.phase = Phase::Press;
         Ok(())
     }
@@ -398,6 +486,7 @@ impl Calibrator {
                     if r.abs_diff(self.rest[i]) > self.extreme[i].abs_diff(self.rest[i]) {
                         self.extreme[i] = r;
                     }
+                    self.release[i].feed(r, self.rest[i], self.extreme[i]);
                 }
             }
             _ => {}
@@ -416,6 +505,17 @@ impl Calibrator {
 
     pub fn keys_done(&self) -> usize {
         (0..NUM_KEYS).filter(|&k| self.key_done(k)).count()
+    }
+
+    /// The speed `key`'s spring returned it at, in units of travel per ms, from the presses let go fast so far (and
+    /// kept after the page is built, until the next calibration or abort); 0: none, the default applies.
+    pub fn release_speed(&self, key: usize) -> u8 {
+        self.release[key].speed()
+    }
+
+    /// Every key's `release_speed`.
+    pub fn release_speeds(&self) -> [u8; NUM_KEYS] {
+        core::array::from_fn(|k| self.release_speed(k))
     }
 
     /// Builds the page once every key has been pressed.
