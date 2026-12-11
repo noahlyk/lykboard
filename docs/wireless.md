@@ -212,7 +212,7 @@ sense:  switch pole B -> F723 pin (internal pull-up);  VBUS -> F723 pin (wake); 
 - **LEDs:** SK6812MINI-E needs 3.7 to 5.5 V (DS). Feed from OUT (no boost converter, no switching noise by the Hall
   sensors): 5 V on USB, cell voltage on battery, off below 3.7 V. Replace SN74AHCT1G125 (needs 4.5 V) with SN74LV1T34
   (C100024, $0.36), same SOT-23-5 positions.
-- **Safety:** protected cell; 10 k NTC on TS if the cell has one (else a 10 k resistor, and no temperature cut-off);
+- **Safety:** protected cell; a fixed 10 k from TS to GND (no temperature cut-off);
   check cell plug polarity (not standardised) and fit the reverse FET; insulate the cell from solder joints and keep it
   out of the posts; ribs hold it without pressure; no through-hole tails over it.
 - Connector: JST PH side entry (what cells come with, about 5.5 mm tall **?**, fits the 8 mm cavity) or JST SH (C160402, $0.13, 2.9 mm, re-terminate the cell).
@@ -395,8 +395,10 @@ Decided: thicker case, 2.4 GHz **and** Bluetooth, own dongle.
 
 ## 9. Rev C as built (parts, pin map, power control)
 
-State 2026-12-10: schematic data is in `pcb/tools/generate.py` (section "REV C"; ERC 0 on a scratch generation). The board
-file and the generated files in `pcb/kicad/` are **not updated yet** (waiting for a copper clean-up on `main`).
+Schematic data is in `pcb/tools/generate.py` (section "REV C"), positions in `pcb/tools/placement.json` ("wireless",
+"moved"). Where the large parts sit (key-area mm): button SW700 (134.5, 4.5); cell connector J700 (74.75, 99.0), mouth to the
+front, so the lead leaves the cell bay on its front right; radio U800 (62, 108.74), antenna on the front edge with a copper
+keep-out; charger U700 (79.5, 38). New parts keep 0.5 mm of soldering room to their neighbours where there is any.
 
 ### 9.1 New parts
 
@@ -418,10 +420,10 @@ file and the generated files in `pcb/kicad/` are **not updated yet** (waiting fo
 | Pin | Net | Dir | Level and default |
 |---|---|---|---|
 | PE0 / PE1 | RADIO_TXD / RADIO_RXD | in / out | UART8 RX / TX (AF8), no flow control |
-| PE2 | RADIO_IRQ | in | module has something to send, high = yes, EXTI2 |
-| PE3 | RADIO_WAKE | out | high = bytes coming |
-| PE4 | RADIO_RST | out, open drain | low = module in reset (needs UICR PSELRESET, set at first flash) |
-| PE5 / PE6 | RADIO_SWDIO / RADIO_SWCLK | io / out | the F723 can flash the module; same nets on J800 |
+| PB9 | RADIO_IRQ | in | module has something to send, high = yes, EXTI9 |
+| PB6 | RADIO_WAKE | out | high = bytes coming |
+| PD7 | RADIO_RST | out, open drain | low = module in reset (needs UICR PSELRESET, set at first flash) |
+| PD4 / PD3 | RADIO_SWDIO / RADIO_SWCLK | io / out | the F723 can flash the module; same nets on J800 |
 | PE11 | SENS_OFF | out | **low or floating = sensors on** (1 M pull-down), high = off |
 | PC13 | PWR_SENSE | in | **high = switch latched (on)**, low = off; 100 k series; EXTI13 |
 | PE14 | PGOOD_N | in, pull-up | low = USB power present; EXTI14 |
@@ -459,7 +461,8 @@ USB pins unused, VBUS open, VDDH = VDD = +3V3.
 - The Alps SPPJ320600 is not a drop-in: it does not fit beside USB (section 5), so it needs its own preset, position and
   routing.
 - Muxes are gated with the sensors (study: muxes stay powered). Their logic inputs tolerate 5.5 V unpowered (SCLS428).
-- No thermistor (2-pin cell connector): 10 k on TS, no charge temperature cut-off.
+- No thermistor (owner's decision; 2-pin cell): R702 10 k TS to VSS, TI's "TS function not used".
+- **Charge only at room temperature (0-45 C): there is no temperature protection.**
 - The reverse FET Q700 protects with USB absent; with USB present the charger can switch it on into a reversed cell.
   **Check the cell plug's polarity with a meter** (PH polarity is not standard).
 - Not proven without hardware: sensor settling and discharge when gated, VDDA dip at the rail edge, the E73's internal

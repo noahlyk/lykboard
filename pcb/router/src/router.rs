@@ -89,7 +89,7 @@ impl Default for Settings {
             bcu_extra: 0.0,
             max_rip_nets: 8,
             pair_tries: 3,
-            skip_nets: vec!["GND".into(), "+3V3A".into(), String::new()],
+            skip_nets: vec!["GND".into(), "+3V3S".into(), String::new()],
             rip_up: false,
             negotiate: 0,
             improve: 0,

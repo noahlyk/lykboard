@@ -244,10 +244,12 @@ MCU_PINS = {
     # a 74AHCT1G125 level shifter; PB8 (pin 95, the old LED gate; firmware agent's choice) enables the LED supply (100 k pull-down: off at reset and in suspend); PB7 reads the load switch's FAULT
     # (open drain, active low: enable the internal pull-up).  Pins 89-95 are the south edge, facing the free strip under the thumb keys.
     "91": ("PB5", "LED_DATA3V3"), "95": ("PB8", "LED_EN"), "93": ("PB7", "LED_FAULT"),
-    # Rev C wireless (docs/wireless.md section 9).  Radio module: UART8 on PE0 / PE1 (AF8), SWD bit-banged on PE5 / PE6.
+    # Rev C wireless (docs/wireless.md section 9).  Radio module: UART8 on PE0 / PE1 (AF8), SWD bit-banged on PD4 / PD3.
+    # The south edge faces the module and has room to leave the chip (PE2-PE6, the first choice, are boxed in by C321 and
+    # the +3V3 run).
     "97": ("PE0", "RADIO_TXD"), "98": ("PE1", "RADIO_RXD"),   # UART8 RX / TX (names are the module's side)
-    "1": ("PE2", "RADIO_IRQ"), "2": ("PE3", "RADIO_WAKE"), "3": ("PE4", "RADIO_RST"),
-    "4": ("PE5", "RADIO_SWDIO"), "5": ("PE6", "RADIO_SWCLK"),
+    "96": ("PB9", "RADIO_IRQ"), "92": ("PB6", "RADIO_WAKE"), "88": ("PD7", "RADIO_RST"),
+    "85": ("PD4", "RADIO_SWDIO"), "84": ("PD3", "RADIO_SWCLK"),
     # power: switch sense, charger status and input-limit pins, cell voltage, sensor-rail gate, CC voltages
     "7": ("PC13", "PWR_SENSE"), "18": ("PC3", "CC1_SENSE"), "29": ("PA5", "CC2_SENSE"), "28": ("PA4", "VBAT_SENSE"),
     "41": ("PE11", "SENS_OFF"), "42": ("PE12", "CHG_EN1"), "43": ("PE13", "CHG_EN2"),
@@ -526,7 +528,7 @@ LCSC = {
     ("32.768 kHz", "Crystal_SMD_3215-2Pin_3.2x1.5mm"): "C99010",
     ("AO3401A", "SOT-23"): "C15127", ("2N7002", "SOT-23"): "C8545", ("1M", "R_0603_1608Metric"): "C22935",
     ("68k", "R_0603_1608Metric"): "C23231", ("4.7n", "C_0603_1608Metric"): "C1621",
-    ("2.2k", "R_0603_1608Metric"): "C4190", ("NTC 10k B3435", "NTC_Leaded_SMDpads"): "C84036",
+    ("2.2k", "R_0603_1608Metric"): "C4190",
     ("radio SWD pads 1x5", "PinHeader_1x05_P1.27mm_Vertical"): "(any 1x5 1.27 mm header; not fitted)",
 }
 # Extra BOM text per (value, footprint)
@@ -2062,16 +2064,6 @@ SWITCH_PRESETS = {                       # name: (footprint, battery pads, sense
 SWITCH_PART = "XKB5858-Z-F"
 _sw_fp, _sw_bat, _sw_on, _sw_lcsc = SWITCH_PRESETS[SWITCH_PART]
 
-def ntc_footprint():
-    """Cell thermistor TH700: a leaded 10 k bead on two pads, its leads bent down so the bead rests against the cell."""
-    fp = _bare("NTC_Leaded_SMDpads", "TH700")
-    for num, x in (("1", -1.35), ("2", 1.35)):
-        _smd(fp, num, x, 0.0, 1.5, 2.4)
-    _box_shape(fp, pcbnew.F_CrtYd, -2.35, -1.45, 2.35, 1.45)
-    _model(fp, "ntc-mf52.step")
-    return fp
-
-
 def bq_footprint():
     fp = load("Package_DFN_QFN", "VQFN-16-1EP_3x3mm_P0.5mm_EP1.68x1.68mm")
     extend_toes(fp, MCU_TOE_EXTRA)       # hand soldering
@@ -2101,9 +2093,8 @@ WIRELESS = [
     ("C702", "10u", "C8", [("1", "VBAT"), ("2", "GND")], None),         # BAT
     ("R700", "2.2k", "R", [("1", "BQ_ISET"), ("2", "GND")], None),      # 890 / 2.2 k = 400 mA charge
     ("R701", "2.2k", "R", [("1", "BQ_ILIM"), ("2", "GND")], None),      # 1550 / 2.2 k = 700 mA input (ILIM mode)
-    # TS: 10 k NTC against the cell (TI SLUS810N: charging stops outside about 0..50 C).  R702 is the stand-in when no
-    # thermistor is wired; fit one of the two, never both.
-    ("TH700", "NTC 10k B3435", ntc_footprint(), [("1", "BQ_TS"), ("2", "GND")], None),
+    # TS: no thermistor (the 2-pin cell has none).  A fixed 10 k to VSS is TI's "TS function not used" (SLUS810N): 75 uA make
+    # 0.75 V, inside the charging window, so there is no temperature protection: charge at room temperature only.
     ("R702", "10k", "R", [("1", "BQ_TS"), ("2", "GND")], None),
     ("R703", "100k", "R", [("1", "CHG_EN1"), ("2", "VBUS")], None),     # EN2 EN1 = 01: 500 mA until the F723 says else
     ("R704", "100k", "R", [("1", "CHG_EN2"), ("2", "GND")], None),
@@ -2149,8 +2140,6 @@ for _ref, _val, _fpk, _pins, _sym in WIRELESS:
     for _pad, _n in _pins:
         conn(_f, _pad, _n)
     mark_fp(_f, 0.0)
-    if _ref == "R702":
-        _f.SetDNP(True)
 # earlier parts that rev C moves (placement.json "moved" {ref: [x, y] or [x, y, rot]}): TP5 and C607 make room for the power
 # switch and its wall boss; C301 (U301's input capacitor, on SYS now) sits beside U301's input run and TP1 (VBUS) beside C330
 for _ref, _at in PLACEMENT["moved"].items():

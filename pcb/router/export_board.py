@@ -68,6 +68,11 @@ def main(src, dst):
     out["keepouts"] = [{"ref": k["ref"], "layer": k["layer"], "nets": k["codes"],
                         "hull": [[round(x, 6), round(y, 6)] for x, y in k["hull"]]}
                        for k in check_trespass.keepouts(board, house)]
+    for z in board.Zones():                             # rule areas without tracks (the antenna): a keep-out for every net
+        if z.GetIsRuleArea() and z.GetDoNotAllowTracks():
+            o = z.Outline().Outline(0)
+            hull = [pt(o.CPoint(i)) for i in range(o.PointCount())]
+            out["keepouts"] += [{"ref": z.GetZoneName() or "rule area", "layer": l, "nets": [], "hull": hull} for l in ("F.Cu", "B.Cu")]
     for name, ni in board.GetNetInfo().NetsByName().items():
         out["nets"].append({"code": ni.GetNetCode(), "name": str(name)})
     for fp in board.GetFootprints():

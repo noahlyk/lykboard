@@ -135,7 +135,50 @@ class Silk:
             for sh in f.GraphicalItems():
                 if sh.GetLayer() == self.BS and sh.GetClass() == "PCB_SHAPE":
                     g.add(rect(sh.GetBoundingBox(), 0.1))
+            cut = self.window(f)
+            if cut:
+                g.add(cut)
         return g                                     # vias are tented (covered by mask): silk may run over them
+
+    def window(self, f):
+        """(x0, y0, x1, y1) of the cut-out a footprint routes into the board (the LED windows)"""
+        r = [rect(d.GetBoundingBox()) for d in f.GraphicalItems() if d.GetLayer() == pcbnew.Edge_Cuts]
+        if not r:
+            return None
+        return (min(q[0] for q in r), min(q[1] for q in r), max(q[2] for q in r), max(q[3] for q in r))
+
+    def line_art(self):
+        """problems of the footprints' own silk lines: on a pad, a hole or a cut-out (of any part)"""
+        shapes, bad = [], []
+        for f in self.b.GetFootprints():
+            for p in f.Pads():
+                if p.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH:
+                    shapes.append((f.GetReference(), rect(p.GetBoundingBox()), p.GetEffectiveHoleShape()))
+                elif p.IsOnLayer(pcbnew.B_Cu):
+                    shapes.append((f.GetReference(), rect(p.GetBoundingBox()), p.GetEffectiveShape(pcbnew.B_Cu)))
+        near = collections.defaultdict(list)
+        for ref, r, sh in shapes:
+            for cx in range(int(r[0] // CELL), int(r[2] // CELL) + 1):
+                for cy in range(int(r[1] // CELL), int(r[3] // CELL) + 1):
+                    near[(cx, cy)].append((ref, sh))
+        windows = Grid()
+        for f in self.b.GetFootprints():
+            cut = self.window(f)
+            if cut:
+                windows.add(cut)
+        for f in self.b.GetFootprints():
+            for g in f.GraphicalItems():
+                if g.GetLayer() != self.BS or g.GetClass() != "PCB_SHAPE":
+                    continue
+                r, sh = rect(g.GetBoundingBox()), g.GetEffectiveShape()
+                cand = {id(o): (ref, o) for cx in range(int(r[0] // CELL), int(r[2] // CELL) + 1)
+                        for cy in range(int(r[1] // CELL), int(r[3] // CELL) + 1) for ref, o in near.get((cx, cy), ())}
+                hit = sorted({ref for ref, o in cand.values() if sh.Collide(o, 0)})
+                if hit:
+                    bad.append("%s: silk line on a pad or hole of %s" % (f.GetReference(), " ".join(hit)))
+                if g.GetShape() == pcbnew.SHAPE_T_SEGMENT and windows.hit(rect(g.GetBoundingBox())) and not self.window(f):
+                    bad.append("%s: silk line over a cut-out" % f.GetReference())
+        return bad
 
     def inside(self, bb):
         pts = [(bb.GetLeft(), bb.GetTop()), (bb.GetRight(), bb.GetTop()), (bb.GetLeft(), bb.GetBottom()), (bb.GetRight(), bb.GetBottom())]
@@ -229,6 +272,13 @@ class Silk:
                 o = c.COutline(i)
                 for strip in strips([(o.CPoint(k).x / M, o.CPoint(k).y / M) for k in range(o.PointCount())]):
                     g.add(strip)
+        return g
+
+    def label_grid(self, grid):
+        """`grid` plus every part's courtyard: the board label must stay readable with all parts soldered"""
+        g, parts = grid.copy(), self.courtyards()
+        for k, v in parts.g.items():
+            g.g[k].extend(v)
         return g
 
     def all_pads(self):
@@ -642,7 +692,13 @@ class Silk:
             p = d.GetPosition()
             angles = (d.GetTextAngleDegrees() % 180, 90 if d.GetTextAngleDegrees() % 180 == 0 else 0)
             # the board label has no place it must be: search the whole neighbourhood before giving it up
-            if not (self.place(d, p.x / M, p.y / M, 3.5, grid, angles) or d.GetText().startswith("lykboard rev") and self.place(d, p.x / M, p.y / M, 40.0, grid, angles)):
+            if d.GetText().startswith("lykboard rev"):       # never under a part
+                ok = self.place(d, p.x / M, p.y / M, 80.0, self.label_grid(grid), angles)
+                if ok:
+                    grid.add(rect(d.GetBoundingBox(), s["gap"]))
+            else:
+                ok = self.place(d, p.x / M, p.y / M, 3.5, grid, angles)
+            if not ok:
                 report["hidden"].append("label " + d.GetText())
                 b.Remove(d)
             else:
@@ -724,14 +780,17 @@ class Silk:
                 if KEY_ID.match(d.GetText()):
                     keys[d.GetText()] += 1
         placed = Grid()
+        courts = self.courtyards()
         for name, t in texts:
+            if name.startswith("'lykboard rev") and courts.hit(rect(t.GetBoundingBox(), -0.02)):
+                bad.append("%s: under a part (inside its courtyard), unreadable once it is soldered" % name)
             if t.GetTextHeight() / M < s["min_h"] - 1e-6:
                 bad.append("%s: text %.2f mm high (fab minimum %.2f)" % (name, t.GetTextHeight() / M, s["min_h"]))
             if t.GetTextThickness() / M < s["min_t"] - 1e-6:
                 bad.append("%s: stroke %.3f mm (fab minimum %.2f)" % (name, t.GetTextThickness() / M, s["min_t"]))
             bb = t.GetBoundingBox()
             if grid.hit(rect(bb, -0.02)):
-                bad.append("%s: over a pad, hole, via or part outline" % name)
+                bad.append("%s: over a pad, hole, cut-out or part outline" % name)
             if not self.inside(bb):
                 bad.append("%s: too near the board edge" % name)
             if placed.hit(rect(bb, -0.02)):
@@ -749,6 +808,7 @@ class Silk:
             if any(grid.hit(k) for k in self.along(a, c, d.GetWidth() / M / 2 - 0.02)):
                 bad.append("leader line at (%.2f, %.2f): over a pad, hole or part outline" % a)
         bad += self.check_marks([t for _, t in texts])
+        bad += self.line_art()
         bad += self.check_north_marks() + self.check_led_marks()
         bad += self.check_pad_names([d for d in b.GetDrawings() if d.GetClass() == "PCB_TEXT" and d.GetLayer() == self.BS])
         return bad, len(texts), len(wanted)
