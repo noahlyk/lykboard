@@ -23,6 +23,9 @@ firmware/
   protocol/ pages/ steno-engine/ steno-solver/ brain-core/ hands/ brain-tools/ brain/
                       two-chip steno (rev B), "Brain" below
   bench/              host CLI lykboard-bench (hidapi): rate, noise, sweep, repeat, scan, --selftest on a simulated board
+  radio-link/ radio-fw/
+                      wireless revision (rev C): link protocols (host-tested) and the two nRF52840 firmwares;
+                      the F723 side is the app's `wireless` feature: `docs/wireless.md`
   docs/               hid-profiles.md (protocol), benchmarking.md (measurements), solver-bench.md (solver, page window)
   tools/flash.sh      cargo runner: ELF -> .bin -> dfu-util
   tools/50-lykboard.rules  udev rule for hidraw + DFU (install by hand, needs root)
@@ -327,6 +330,11 @@ Brain toolchain, build, flash and recovery: `brain/README.md` (`espup install`, 
 Release build 2026-12-07: app 1.73 MB of its 2.5 MB slot (66 %), merged image 1.86 MB, static DRAM 190 KB (160 KB of it the
 heap array) with a 137 KB stack, IRAM 14.7 KB; sizes and what is still unverified on a chip in `brain/README.md`.
 Solver and page-window numbers: `docs/solver-bench.md`.
+
+## Wireless revision (rev C)
+
+Bluetooth and an own 2.4 GHz dongle, battery with power tiers and sensor gating. Behind the app's `wireless` feature
+(off by default) and in `radio-fw/` (its own workspace). Compiled only: `docs/wireless.md`.
 
 ## Hardware gate: nothing below has been tested
 
