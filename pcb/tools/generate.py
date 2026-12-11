@@ -250,10 +250,11 @@ MCU_PINS = {
     "97": ("PE0", "RADIO_TXD"), "98": ("PE1", "RADIO_RXD"),   # UART8 RX / TX (names are the module's side)
     "96": ("PB9", "RADIO_IRQ"), "92": ("PB6", "RADIO_WAKE"), "88": ("PD7", "RADIO_RST"),
     "85": ("PD4", "RADIO_SWDIO"), "84": ("PD3", "RADIO_SWCLK"),
-    # power: switch sense, charger status and input-limit pins, cell voltage, sensor-rail gate, CC voltages
-    "7": ("PC13", "PWR_SENSE"), "18": ("PC3", "CC1_SENSE"), "29": ("PA5", "CC2_SENSE"), "28": ("PA4", "VBAT_SENSE"),
-    "41": ("PE11", "SENS_OFF"), "42": ("PE12", "CHG_EN1"), "43": ("PE13", "CHG_EN2"),
-    "44": ("PE14", "PGOOD_N"), "45": ("PE15", "CHG_N"),
+    # power: switch sense, charger status, cell voltage, sensor-rail gate (the charger input is fixed at 500 mA by
+    # its EN pins, no CC sensing); pins picked by what routes
+    "7": ("PC13", "PWR_SENSE"), "29": ("PA5", "VBAT_SENSE"),
+    "47": ("PB11", "SENS_OFF"),
+    "44": ("PE14", "PGOOD_N"), "17": ("PC2", "CHG_N"),
     "86": ("PD5", "BRAIN_RXD"),     # USART2 TX -> brain U0RXD
     "87": ("PD6", "BRAIN_TXD"),     # USART2 RX <- brain U0TXD
 }
@@ -1161,10 +1162,12 @@ for pad, name in MCU_PIN_NAMES.items():
     MCU_SYMBOL[pad] = (name, t)
 
 
-def extend_toes(fp, extra):
+def extend_toes(fp, extra, skip=()):
     """Lengthen every QFP pad outward by `extra` mm (hand soldering) and redraw the courtyard.
     Works in footprint-local coordinates, before placement."""
     for pad in fp.Pads():
+        if pad.GetNumber() in skip:
+            continue
         pos, size = pad.GetPosition(), pad.GetSize()
         if size.x > size.y:      # left/right rows: long in x
             pad.SetSize(VECTOR2I(size.x + mm(extra), size.y))
@@ -2066,7 +2069,7 @@ _sw_fp, _sw_bat, _sw_on, _sw_lcsc = SWITCH_PRESETS[SWITCH_PART]
 
 def bq_footprint():
     fp = load("Package_DFN_QFN", "VQFN-16-1EP_3x3mm_P0.5mm_EP1.68x1.68mm")
-    extend_toes(fp, MCU_TOE_EXTRA)       # hand soldering
+    extend_toes(fp, MCU_TOE_EXTRA, ("17", ""))   # hand soldering; not the thermal pad (it would reach the pins)
     fp.SetFPID(pcbnew.LIB_ID("steno_fp", "VQFN-16-1EP_3x3mm_P0.5mm_EP1.68x1.68mm_HandSolder"))
     # KiCad has no VQFN model of this size; its WQFN twin has the same body
     _set_model(fp, "${KICAD10_3DMODEL_DIR}/Package_DFN_QFN.3dshapes/WQFN-16-1EP_3x3mm_P0.5mm_EP1.68x1.68mm.step")
@@ -2085,7 +2088,7 @@ _X32 = ("Crystal", "Crystal_SMD_3215-2Pin_3.2x1.5mm")
 
 # (ref, value, footprint, [(pad, net)], symbol).  Positions: placement.json "wireless" {ref: [x, y, rot]} (key-area mm).
 WIRELESS = [
-    ("U700", "BQ24075RGTR", bq_footprint(), [("1", "BQ_TS"), ("2", "VBAT"), ("3", "VBAT"), ("4", "GND"), ("5", "CHG_EN2"),
+    ("U700", "BQ24075RGTR", bq_footprint(), [("1", "BQ_TS"), ("2", "VBAT"), ("3", "VBAT"), ("4", "GND"), ("5", "GND"),
         ("6", "CHG_EN1"), ("7", "PGOOD_N"), ("8", "GND"), ("9", "CHG_N"), ("10", "SYS"), ("11", "SYS"), ("12", "BQ_ILIM"),
         ("13", "VBUS"), ("15", "SYSOFF"), ("16", "BQ_ISET"), ("17", "GND")], _BQ_SYMBOL),
     ("C700", "1u", "C8", [("1", "VBUS"), ("2", "GND")], None),          # IN
@@ -2096,8 +2099,7 @@ WIRELESS = [
     # TS: no thermistor (the 2-pin cell has none).  A fixed 10 k to VSS is TI's "TS function not used" (SLUS810N): 75 uA make
     # 0.75 V, inside the charging window, so there is no temperature protection: charge at room temperature only.
     ("R702", "10k", "R", [("1", "BQ_TS"), ("2", "GND")], None),
-    ("R703", "100k", "R", [("1", "CHG_EN1"), ("2", "VBUS")], None),     # EN2 EN1 = 01: 500 mA until the F723 says else
-    ("R704", "100k", "R", [("1", "CHG_EN2"), ("2", "GND")], None),
+    ("R703", "100k", "R", [("1", "CHG_EN1"), ("2", "VBUS")], None),     # EN2 (to GND) EN1 (to VBUS) = 01: fixed 500 mA input
     ("R705", "100k", "R", [("1", "VBUS"), ("2", "GND")], None),         # VBUS bleed: Q701 lets go after unplugging
     ("R706", "1M", "R", [("1", "SYSOFF"), ("2", "VBAT")], None),        # SYSOFF high = cell disconnected, no charging
     ("Q701", "2N7002", "Q", [("1", "VBUS"), ("2", "GND"), ("3", "SYSOFF")], _FET_N),     # USB present: charge, switch or not
@@ -2110,8 +2112,6 @@ WIRELESS = [
     ("R709", "1M", "R", [("1", "VBAT"), ("2", "VBAT_SENSE")], None),
     ("R710", "1M", "R", [("1", "VBAT_SENSE"), ("2", "GND")], None),
     ("C703", "100n", "C", [("1", "VBAT_SENSE"), ("2", "GND")], None),
-    ("R711", "10k", "R", [("1", "CC1"), ("2", "CC1_SENSE")], None),     # 10 k: a plug shorting CC to VBUS cannot hurt the F723
-    ("R712", "10k", "R", [("1", "CC2"), ("2", "CC2_SENSE")], None),
     # gated sensor / mux rail: P-FET, on unless SENS_OFF is high; 10 k + 4.7 nF slow the edge to about 70 us
     ("Q703", "AO3401A", "Q", [("1", "SENS_GATE"), ("2", "+3V3A"), ("3", "+3V3S")], _FET_N),
     ("R713", "10k", "R", [("1", "SENS_OFF"), ("2", "SENS_GATE")], None),
