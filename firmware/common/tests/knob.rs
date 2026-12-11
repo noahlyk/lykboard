@@ -750,6 +750,40 @@ fn the_default_arrows_reach_120_taps_a_second() {
 }
 
 #[test]
+fn led_brightness_is_a_knob_that_stays_on_the_board() {
+    let engine_at = |b: &mut Board| {
+        b.set(U, 1000);
+        b.engine.process(&b.depths);
+    };
+    let mut b = Board::new();
+    engine_at(&mut b);
+    let key = b.keys[U] as u8;
+    let mut r = Knobs::new();
+    let mut input = KnobInput::default();
+    input.0[6].pressed[0] = Some(key);
+    input.hold(codes::LED_UP, key, 1000);
+    // the press is a step at once; resting at the bottom, 8 a second after the spin-up
+    let mut steps = 0;
+    for t in 0..2000 {
+        let out = r.step(&input, &b.engine, &b.settings, false, t);
+        input.0[6].pressed[0] = None;
+        assert_eq!((out.consumer, out.key, out.wheel, out.pan), (0, 0, 0, 0));
+        assert!(t > 0 || out.led == 1);
+        steps += i32::from(out.led);
+    }
+    // 1 + 8 * (0.4 / 2 + 1.6)
+    assert!((14..=16).contains(&steps), "{steps}");
+    // let go: nothing is left over
+    let rest: i32 = (2000..3000)
+        .map(|t| {
+            let out = r.step(&KnobInput::default(), &b.engine, &b.settings, false, t);
+            i32::from(out.led)
+        })
+        .sum();
+    assert_eq!(rest, 0);
+}
+
+#[test]
 fn reset_forgets_everything() {
     let mut r = Knobs::new();
     let engine = Engine::new(ProfileSet::defaults());
@@ -776,10 +810,10 @@ fn reset_forgets_everything() {
 
 #[test]
 fn every_end_survives_the_wire() {
-    for code in 0..12 {
+    for code in 0..14 {
         let a = Action::Knob(code);
         assert!(a.validate().is_ok());
         assert_eq!(Action::decode(a.encode().unwrap()), Some(a));
     }
-    assert!(Action::Knob(12).validate().is_err());
+    assert!(Action::Knob(14).validate().is_err());
 }

@@ -19,7 +19,7 @@ knob commands (analog knobs; changes apply at once and are RAM only until `knob 
   knob save                                 write the tunings to flash
   knob reset                                default tunings (RAM); the measured speeds stay
   knob speeds                               spring-return speed of every key (calibrate to measure them)
-names: volume mic brightness scroll hscroll arrows. D is a depth 0-1000 (1000 = bottom).
+names: volume mic brightness scroll hscroll arrows led. D is a depth 0-1000 (1000 = bottom).
 zero: no repeat down to here; full: the top rate from here; rate: steps/s at the bottom (1-125); power: curve shape
 between zero and full; onset/shape: spin-up time and its exponent (halves, e.g. 1.5; 0 ms = off); knee: percent of the
 spring speed from which a rising key counts as let go; hold: ms (0-10) a repeat step waits so a release can cancel

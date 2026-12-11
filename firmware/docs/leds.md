@@ -141,7 +141,8 @@ Brightness is linear 0-255 and is followed by a gamma 2.2 table (a non-zero valu
 | cap mA | 250 | at most 250 |
 | sync | gapped | gapped, free |
 
-Held in RAM, changed live, **saved only by `leds save`** (the LED keys do not save). Stored as a 32-byte page (`"STLD"`,
+Held in RAM, changed live, **saved only by `leds save`** (the LED keys do not save, so a held brightness key writes no flash). Fn+U / Fn+I are
+analog knob keys by default (`knob:leddown` / `ledup`, `hid-profiles.md`); `led:up` / `led:down` still work as actions. Stored as a 32-byte page (`"STLD"`,
 version, fields, four colours, CRC-32) in the settings image (`common/src/store.rs`): a **trailer after the keymap page,
 outside the body CRC**, its length in header bytes 19-20 (reserved before). The image version stays 1, so the bootloader
 and firmware from before the LEDs read the image exactly as before and ignore the trailer (tested:

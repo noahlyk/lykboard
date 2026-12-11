@@ -291,7 +291,7 @@ practice purple. Holding Fn (or the nav, command or mouse layer) lights the keys
 
 | keys | |
 |---|---|
-| Fn + U / Fn + I | dimmer / brighter |
+| Fn + U / Fn + I | dimmer / brighter: one step a press, deeper repeats ([analog knob](#analog-knobs-volume-brightness-scroll-arrows)) |
 | Fn + `'` | next look: solid, reactive, breathe, dark |
 | Fn + `` ` `` | LEDs on / off |
 
@@ -318,6 +318,7 @@ depends on how long a press takes.
 | volume | `knob:volup` `knob:voldown` | Fn+F3, Fn+F2 |
 | display brightness | `knob:briup` `knob:bridown` | Fn+F8, Fn+F7 |
 | arrows | `knob:up` `knob:down` `knob:left` `knob:right` | not bound: the arrow keys stay ordinary keys |
+| key LED brightness (on the board) | `knob:ledup` `knob:leddown` | Fn+I, Fn+U |
 
 Bind them per slot with `keymap set` ([Everything else](#everything-else)). Analog arrows are one arrow per press and
 repeat only from three quarters down; to have them on the nav layer's H J K L in the typing slot:
@@ -344,6 +345,7 @@ calib keymap set typing nav R4C10 knob:right
 | brightness | 50 %, 90 % | 10/s | 0.4 s |
 | scroll (sideways) | 45 %, 95 % | 40/s (30/s) | 0.3 s |
 | arrows (square spin-up) | 75 %, 95 % | 120/s | 0.3 s |
+| led (11 steps dark to full, stops at both ends) | 50 %, 90 % | 8/s | 0.4 s |
 
 Letting go is told from easing off by speed: a key rising near the speed its own spring would throw it back at sends
 nothing; slower, the finger is in control and the rate just follows the depth. With **both** keys of a pair down they
@@ -353,7 +355,7 @@ not tried on hardware, so expect to tune them.
 
 ### Tuning
 
-Every pair has its own numbers (`volume`, `mic`, `brightness`, `scroll`, `hscroll`, `arrows`), changed without
+Every pair has its own numbers (`volume`, `mic`, `brightness`, `scroll`, `hscroll`, `arrows`, `led`), changed without
 reflashing:
 
 ```

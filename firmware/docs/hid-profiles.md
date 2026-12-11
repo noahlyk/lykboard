@@ -310,10 +310,11 @@ shared numbers `KNOB_*` in `common/src/settings.rs`. Depths are scaled travel (0
 | 6, 7 | `scrollright`, `scrollleft` | horizontal notch | hscroll 450, 950, 30 |
 | 8, 9 | `up`, `down` | arrow key | arrows 750, 950, 120 |
 | 10, 11 | `right`, `left` | arrow key | arrows |
+| 12, 13 | `ledup`, `leddown` | nothing to the host: key LED brightness (RAM; `leds save`) | led 500, 900, 8 |
 
 `knob::KNOBS` lists the pairs. One engine runs every pair, independently; only the pulse that presses a usage is
 shared, so steps take turns. Held modifiers stay in the keyboard report (Shift+volume, see `docs/USAGE.md`). Bound by
-default: the Fn layer's F2 F3 (volume) and F7 F8 (brightness), and the nav layer's Y U I O (scroll). Scroll is whole
+default: the Fn layer's F2 F3 (volume) and F7 F8 (brightness), U I (LED brightness), and the nav layer's Y U I O (scroll). Scroll is whole
 notches on the mouse interface; no high-resolution wheel (it needs a Resolution Multiplier feature report the mouse interface does not have, and it
 would change the units of the mouse keys' wheel too).
 
@@ -342,7 +343,7 @@ Host-tested only (`common/tests/knob.rs`).
 
 Settings and calibration (`common/src/protocol_knob.rs`, page format and byte layout in its module comment): vendor
 commands 0xD0 Get, 0xD1 Set, 0xD2 Save, 0xD3 Defaults, 0xD4 Speeds (`lykboard-calib knob ...`; a firmware without them
-answers `UnknownCommand`). The tunings and the 76 spring speeds live in a 166-byte page of the store image, after the
+answers `UnknownCommand`). The tunings and the 76 spring speeds live in a 179-byte page of the store image, after the
 LED page. Tunings outside their limits (zero < full <= 1000, rate 1-125, power 1-4, knee 10-100 %, onset <= 5000 ms,
 shape 1-4 in halves, hold 0-10 ms) are refused. The recovery combo resets the tunings, not the speeds.
 

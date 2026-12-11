@@ -11,6 +11,7 @@ mod util;
 use steno_common::keymap::{Action, LED_KEYS, led, slot_defaults};
 use steno_common::keymaps::{KeyMode, Keymap, LAYER_FN, NUM_LAYERS};
 use steno_common::keytable::{KEY_LEGENDS, NUM_KEYS, key_index};
+use steno_common::knob::codes;
 use steno_hands::capture::StenoMap;
 use util::*;
 
@@ -35,19 +36,20 @@ fn without_led_keys(slot: usize) -> Keymap {
 
 #[test]
 fn the_defaults_are_the_four_fn_keys() {
+    // the brightness keys are knob keys: their steps come from `knob::Knobs`, not as LED events
     let want = [
-        (BRIGHT_DOWN, led::BRIGHTNESS_DOWN),
-        (BRIGHT_UP, led::BRIGHTNESS_UP),
-        (MODE, led::NEXT_MODE),
-        (TOGGLE, led::TOGGLE),
+        (BRIGHT_DOWN, Action::Knob(codes::LED_DOWN)),
+        (BRIGHT_UP, Action::Knob(codes::LED_UP)),
+        (MODE, Action::Led(led::NEXT_MODE)),
+        (TOGGLE, Action::Led(led::TOGGLE)),
     ];
     assert_eq!(LED_KEYS.len(), want.len());
     for slot in 0..4 {
         let map = Keymap::default_for_slot(slot);
-        for (id, code) in want {
+        for (id, action) in want {
             assert_eq!(
                 map.layers[LAYER_FN as usize][idx(id)],
-                Action::Led(code),
+                action,
                 "slot {slot} {id}"
             );
         }
@@ -71,7 +73,7 @@ fn no_existing_binding_changes() {
         for (l, k, was) in changed {
             assert_eq!(l, LAYER_FN as usize);
             assert_eq!(was, Action::Transparent, "{} was free on Fn", util::id(k));
-            assert!(matches!(new.layers[l][k], Action::Led(_)));
+            assert!(matches!(new.layers[l][k], Action::Led(_) | Action::Knob(_)));
         }
         assert_eq!(old.modes, [KeyMode::Normal; NUM_KEYS]);
     }
@@ -89,10 +91,11 @@ fn fn_plus_key_is_an_led_event_and_types_nothing_in_every_slot() {
     for slot in [GAMING, TYPING, STENO, PRACTICE] {
         for brain in [false, true] {
             for (id, code) in [
-                (BRIGHT_DOWN, led::BRIGHTNESS_DOWN),
-                (BRIGHT_UP, led::BRIGHTNESS_UP),
-                (MODE, led::NEXT_MODE),
-                (TOGGLE, led::TOGGLE),
+                // the brightness keys make no LED event: the knobs step them (`common/tests/knob.rs`)
+                (BRIGHT_DOWN, None),
+                (BRIGHT_UP, None),
+                (MODE, Some(led::NEXT_MODE)),
+                (TOGGLE, Some(led::TOGGLE)),
             ] {
                 // In steno with the brain the steno keys are taken before the keymap sees them (Fn + a steno
                 // key is a chord): there only Fn+` reaches the LEDs.
@@ -101,7 +104,8 @@ fn fn_plus_key_is_an_led_event_and_types_nothing_in_every_slot() {
                 }
                 let mut b = Board::in_slot(slot, brain);
                 b.chord(&[FN, id]);
-                assert_eq!(b.leds, [code], "slot {slot} brain {brain} {id}");
+                let want: Vec<u8> = code.into_iter().collect();
+                assert_eq!(b.leds, want, "slot {slot} brain {brain} {id}");
                 assert!(b.seen.is_empty(), "slot {slot} {id}: {:?}", b.seen);
                 assert_eq!(b.consumers, []);
                 assert_eq!(b.slot(), slot, "no profile change");
@@ -118,11 +122,11 @@ fn fn_plus_key_is_an_led_event_and_types_nothing_in_every_slot() {
 fn an_led_key_acts_once_per_press() {
     let mut b = Board::in_slot(TYPING, false);
     b.set(FN, true);
-    b.set(BRIGHT_UP, true);
+    b.set(MODE, true);
     b.wait(300);
-    b.set(BRIGHT_UP, false);
+    b.set(MODE, false);
     b.set(FN, false);
-    assert_eq!(b.leds, [led::BRIGHTNESS_UP]);
+    assert_eq!(b.leds, [led::NEXT_MODE]);
 }
 
 #[test]

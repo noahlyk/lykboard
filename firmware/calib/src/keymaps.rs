@@ -58,7 +58,7 @@ keymap commands (protocol 5; edits are RAM only until `profile save <slot>`, whi
   taps                                      tap statistics of every key (average tap, samples, thresholds)
   heartbeat                                 host heartbeat; prints the active slot, override and raw-key state
 actions: a | ctrl+shift+t | trans | none | mo:N | tg:N | to:N | mt:tap/hold | lt:tap/layer | dt:tap/double | osm:mod | cmd:N |
-         profile:N[/layer] | socd:key/opposing | game | led:toggle|up|down|mode | knob:volup|voldown|briup|bridown|scrollup|scrolldown|scrollleft|scrollright|up|down|left|right | consumer:0xNN | mouse:left|right|up|down|wheelup|wheeldown|panleft|panright|btn1-5 | fn |
+         profile:N[/layer] | socd:key/opposing | game | led:toggle|up|down|mode | knob:volup|voldown|briup|bridown|scrollup|scrolldown|scrollleft|scrollright|up|down|left|right|ledup|leddown | consumer:0xNN | mouse:left|right|up|down|wheelup|wheeldown|panleft|panright|btn1-5 | fn |
          mouselayer | boot | wasd
 layers: 0-5 or base, fn, mouse, nav, nohrm, cmd";
 
@@ -986,6 +986,7 @@ mod tests {
             "knob:scrollleft",
             "knob:up",
             "knob:right",
+            "knob:ledup",
             "led:toggle",
             "led:up",
             "led:down",

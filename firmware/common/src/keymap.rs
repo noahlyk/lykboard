@@ -389,8 +389,8 @@ const CMD_LAYER: [SlotDefault; 38] = [
 /// The LED keys, on the Fn layer of every slot (keys whose Fn legend is empty, so no existing binding changes): Fn+U
 /// brightness down, Fn+I brightness up, Fn+' next mode, Fn+` LEDs on / off.
 pub const LED_KEYS: [SlotDefault; 4] = [
-    (LAYER_FN, "R3C8", Action::Led(led::BRIGHTNESS_DOWN)),
-    (LAYER_FN, "R3C9", Action::Led(led::BRIGHTNESS_UP)),
+    (LAYER_FN, "R3C8", Action::Knob(codes::LED_DOWN)),
+    (LAYER_FN, "R3C9", Action::Knob(codes::LED_UP)),
     (LAYER_FN, "R4C12", Action::Led(led::NEXT_MODE)),
     (LAYER_FN, "R2C1", Action::Led(led::TOGGLE)),
 ];

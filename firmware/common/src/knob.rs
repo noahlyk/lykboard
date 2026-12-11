@@ -5,8 +5,9 @@
 //! key to either end (`Action::Knob`, by `code`). Pairs share nothing but the pulse that presses a usage, so their
 //! steps take turns.
 //!
-//! A step is a short press of a consumer usage (volume, brightness) or of a key (the arrows), or one wheel notch
-//! (scroll; relative, so no press and release). The keyboard report's other keys are not touched, so a held Shift
+//! A step is a short press of a consumer usage (volume, brightness) or of a key (the arrows), one wheel notch
+//! (scroll; relative, so no press and release), or one step of the board's own LED brightness (nothing is sent to the
+//! host; it stops at both ends, and like the other LED keys it changes RAM only: `leds save` keeps it). The keyboard report's other keys are not touched, so a held Shift
 //! arrives with a volume step (the OS can bind Shift+VolumeUp to the microphone); while Shift is held the volume pair
 //! runs the `mic` tuning.
 //!
@@ -179,10 +180,19 @@ pub mod tune {
     pub const SCROLL: usize = 3;
     pub const HSCROLL: usize = 4;
     pub const ARROWS: usize = 5;
+    /// The board's own LED brightness.
+    pub const LED: usize = 6;
 }
-pub const NUM_TUNES: usize = 6;
-pub const TUNE_NAMES: [&str; NUM_TUNES] =
-    ["volume", "mic", "brightness", "scroll", "hscroll", "arrows"];
+pub const NUM_TUNES: usize = 7;
+pub const TUNE_NAMES: [&str; NUM_TUNES] = [
+    "volume",
+    "mic",
+    "brightness",
+    "scroll",
+    "hscroll",
+    "arrows",
+    "led",
+];
 
 /// The default tunings, by `tune` index.
 pub const TUNES: [Tune; NUM_TUNES] = [
@@ -222,6 +232,12 @@ pub const TUNES: [Tune; NUM_TUNES] = [
         stab: false,
         ..Tune::DEFAULT
     },
+    // the LEDs have 11 steps from dark to full
+    Tune {
+        rate: 8,
+        stab: false,
+        ..Tune::DEFAULT
+    },
 ];
 
 /// What one step of one end of a pair is.
@@ -235,6 +251,8 @@ pub enum Output {
     Wheel(i8),
     /// A horizontal notch: positive is right.
     Pan(i8),
+    /// A step of the board's LED brightness: positive is brighter.
+    Led(i8),
 }
 
 /// One pair.
@@ -266,7 +284,7 @@ const fn pair(
 }
 
 /// Every pair there is. A key's code is `2 * pair + end` (`code`), so new pairs go at the end.
-pub const KNOBS: [Knob; 6] = [
+pub const KNOBS: [Knob; 7] = [
     Knob {
         shift_tune: tune::MIC,
         ..pair(
@@ -312,6 +330,12 @@ pub const KNOBS: [Knob; 6] = [
         ["\u{2192}", "\u{2190}"],
         tune::ARROWS,
     ),
+    pair(
+        [Output::Led(1), Output::Led(-1)],
+        ["ledup", "leddown"],
+        ["LED+", "LED-"],
+        tune::LED,
+    ),
 ];
 pub const NUM_KNOBS: usize = KNOBS.len();
 
@@ -329,6 +353,8 @@ pub mod codes {
     pub const ARROW_DOWN: u8 = 9;
     pub const ARROW_RIGHT: u8 = 10;
     pub const ARROW_LEFT: u8 = 11;
+    pub const LED_UP: u8 = 12;
+    pub const LED_DOWN: u8 = 13;
 }
 
 /// The pair and the end (`UP`, `DOWN`) of a key code.
@@ -464,13 +490,15 @@ impl Default for KnobSettings {
     }
 }
 
-/// What the knobs send this scan: `consumer` and `key` are down now (0: none), `wheel` and `pan` are notches to move.
+/// What the knobs send this scan: `consumer` and `key` are down now (0: none), `wheel` and `pan` are notches to move,
+/// `led` the steps of the board's LED brightness.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct KnobOut {
     pub consumer: u16,
     pub key: u8,
     pub wheel: i8,
     pub pan: i8,
+    pub led: i8,
 }
 
 /// A press whose speed is still being read.
@@ -691,16 +719,17 @@ impl Knobs {
         out
     }
 
-    /// The wheel pairs: a notch is a count, not a press, so it goes out at once.
+    /// The wheel and LED pairs: a step is a count, not a press, so it goes out at once.
     fn notches(&mut self, hold: [u8; NUM_KNOBS], out: &mut KnobOut, now: u32) {
         for (k, (pair, knob)) in self.pairs.iter_mut().zip(&KNOBS).enumerate() {
-            if !matches!(knob.out[UP], Output::Wheel(_) | Output::Pan(_)) {
+            if matches!(knob.out[UP], Output::Consumer(_) | Output::Key(_)) {
                 continue;
             }
             while let Some(end) = pair.take(hold[k], now) {
                 match knob.out[end] {
                     Output::Wheel(n) => out.wheel = out.wheel.saturating_add(n),
                     Output::Pan(n) => out.pan = out.pan.saturating_add(n),
+                    Output::Led(n) => out.led = out.led.saturating_add(n),
                     Output::Consumer(_) | Output::Key(_) => {}
                 }
             }
