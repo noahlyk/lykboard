@@ -1,6 +1,6 @@
 //! The wireless revision's hardware (rev C).
 //!
-//! Sense inputs, the sensor rail, the radio's pins, battery and CC readings, the word kept across a deliberate reset,
+//! Sense inputs, the sensor rail, the radio's pins, battery readings, the word kept across a deliberate reset,
 //! and Stop mode. Pins come from `radio_link::pins`.
 //!
 //! Direct register access, like the scan. **None of it has run on a chip**; the Stop mode sequence, the injected
@@ -102,17 +102,6 @@ pub fn sensors(on: bool) {
     write(pins::SENSORS_OFF, !on);
 }
 
-/// The charger's input limit: about 700 mA instead of 500 mA.
-pub fn high_input_current(on: bool) {
-    if on {
-        output(pins::CHARGER_EN1, false, false);
-        output(pins::CHARGER_EN2, true, false);
-    } else {
-        input(pins::CHARGER_EN1, Pupdr::FLOATING);
-        input(pins::CHARGER_EN2, Pupdr::FLOATING);
-    }
-}
-
 /// Every pin of this module in its resting state. Call after `pins::park_unused`.
 pub fn init() {
     input(pins::USB_POWER_N, Pupdr::PULL_UP);
@@ -122,13 +111,10 @@ pub fn init() {
     output(pins::SENSORS_OFF, false, false);
     output(pins::RADIO_WAKE, false, false);
     output(pins::RADIO_RESET, true, true);
-    high_input_current(false);
     // the internal reference, for the ADC readings (the prescaler bits beside it are set by the scan)
     pac::ADC123_COMMON.ccr().modify(|w| w.set_tsvrefe(true));
-    for analog in [pins::BATTERY, pins::CC1, pins::CC2] {
-        clock(analog);
-        mode(analog, Moder::ANALOG);
-    }
+    clock(pins::BATTERY);
+    mode(pins::BATTERY, Moder::ANALOG);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -167,40 +153,33 @@ fn convert(channel: u8) -> Option<u16> {
 pub struct Readings {
     /// Cell voltage.
     pub battery_mv: u16,
-    pub cc1_mv: u16,
-    pub cc2_mv: u16,
 }
 
-/// The cell and the CC pins, referred to the internal reference.
+/// The cell, referred to the internal reference.
 ///
-/// The ADC's supply sags with a flat cell, hence the reference. One conversion a call, so that it never costs a scan its slot (about 20 us); every fourth call has a full set.
+/// The ADC's supply sags with a flat cell, hence the reference. One conversion a call, so that it never costs a scan its slot (about 20 us); every second call has a full set.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Analog {
     step: usize,
-    raw: [u16; 4],
+    raw: [u16; 2],
 }
 
 impl Analog {
     pub const fn new() -> Self {
         Self {
             step: 0,
-            raw: [0; 4],
+            raw: [0; 2],
         }
     }
 
     pub fn step(&mut self) -> Option<Readings> {
-        let channels = [
-            VREFINT_CHANNEL,
-            pins::BATTERY_ADC_CHANNEL,
-            pins::CC1_ADC_CHANNEL,
-            pins::CC2_ADC_CHANNEL,
-        ];
+        let channels = [VREFINT_CHANNEL, pins::BATTERY_ADC_CHANNEL];
         self.raw[self.step] = convert(channels[self.step])?;
         self.step = (self.step + 1) % channels.len();
         if self.step != 0 {
             return None;
         }
-        let [vref, battery, cc1, cc2] = self.raw.map(u32::from);
+        let [vref, battery] = self.raw.map(u32::from);
         // SAFETY: a factory-programmed half word in system memory.
         let cal = u32::from(unsafe { ptr::read_volatile(VREFINT_CAL) });
         let vdda = 3300 * cal / vref.max(1);
@@ -208,8 +187,6 @@ impl Analog {
         let (num, den) = pins::BATTERY_DIVIDER;
         Some(Readings {
             battery_mv: (pin_mv(battery) * num / den) as u16,
-            cc1_mv: pin_mv(cc1) as u16,
-            cc2_mv: pin_mv(cc2) as u16,
         })
     }
 }

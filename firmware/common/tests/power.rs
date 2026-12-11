@@ -162,14 +162,6 @@ fn battery_curve_is_monotonic() {
 }
 
 #[test]
-fn only_an_offering_source_raises_the_input_limit() {
-    assert!(!high_input_current(400, 0));
-    assert!(high_input_current(0, 920));
-    assert!(high_input_current(1680, 0));
-    assert!(!high_input_current(3300, 3300));
-}
-
-#[test]
 fn gate_gain_undoes_the_missing_fraction() {
     let mut g = GateGain::<4>::new();
     let settled = [2000u16, 3000, 1000, 2500];

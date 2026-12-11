@@ -8,7 +8,7 @@ design study with the numbers is `../../docs/wireless.md`; this describes what t
 | Code | Runs on | What |
 |---|---|---|
 | `radio-link/` | host-tested library | UART protocol, encrypted 2.4 GHz link, report queue, radio settings, BLE report map, vendor commands, **pin map** (`src/pins.rs`) |
-| `common/src/power.rs` | host-tested | power tiers, battery level, input limit, gain of a gated sensor |
+| `common/src/power.rs` | host-tested | power tiers, battery level, gain of a gated sensor |
 | `app` with feature `wireless` | F723 | power tiers around the scan, sensor rail, Stop mode, UART to the radio |
 | `radio-fw/keyboard` | module's nRF52840 | BLE HID or the 2.4 GHz link |
 | `radio-fw/receiver` | dongle's nRF52840 | 2.4 GHz to USB HID (keyboard, consumer, mouse, gamepad, vendor) |
@@ -105,7 +105,7 @@ cargo clippy --release -p lykboard-receiver -- -D warnings
 ```
 
 First flash of either nRF52840 is over its SWD pads with a probe (`probe-rs download --chip nRF52840_xxAA <elf>`);
-neither has a USB or UART bootloader, and the F723 does not yet drive the module's SWD pins (PE5 / PE6).
+neither has a USB or UART bootloader, and the F723 does not yet drive the module's SWD pins (PD4 / PD3).
 
 **Licence note**: the keyboard radio links Nordic's SoftDevice Controller (a binary library under Nordic's licence)
 into GPL-3.0-or-later code. Fine for building your own; distributing that binary needs a licence exception or another
@@ -122,7 +122,7 @@ Nothing below has been tested; in order:
 4. BLE: advertising, pairing with passkey, reconnection, intervals, report map on Linux / Windows / macOS / phones,
    SoftDevice Controller memory (5000 bytes assumed).
 5. Stop mode entry and exit (PLL, over-drive, RTC wakeup on the LSI, wake pins), the 108 MHz clock tree.
-6. Battery, CC and VREFINT readings (the factory calibration address is from the datasheet), the 3.5 V cut-off.
+6. Battery and VREFINT readings (the factory calibration address is from the datasheet), the 3.5 V cut-off.
 7. Restart on plug / unplug; USB enumeration afterwards.
 8. Every current: the study's runtimes are estimates, and this firmware does not turn the ADCs' reference or the
    F723's idle clocks down further than described.

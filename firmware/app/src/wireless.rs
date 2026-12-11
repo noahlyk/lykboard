@@ -367,9 +367,6 @@ impl Rig {
             self.analog_at = now;
             if let Some(a) = self.analog.step() {
                 self.battery_mv = Some(a.battery_mv);
-                hw::high_input_current(
-                    hw::usb_power() && power::high_input_current(a.cc1_mv, a.cc2_mv),
-                );
                 let percent = power::percent(a.battery_mv);
                 let charging = hw::charging();
                 update_status(|s| {
