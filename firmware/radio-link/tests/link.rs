@@ -2,7 +2,8 @@
 
 #![allow(clippy::cast_possible_truncation)]
 
-use radio_link::ble;
+use radio_link::ble::{self, PAIR_WINDOW_MS, PairWindow};
+use radio_link::gesture::{CONFIRM_HOLD_MS, CONFIRM_WINDOW_MS, Confirm, FN_KEY, SPACE_KEY};
 use radio_link::queue::{DEPTH, ReportQueue, STALE_MS};
 use radio_link::report::{Held, Report};
 use radio_link::settings::{Bond, Settings};
@@ -13,7 +14,10 @@ use radio_link::uart::{
 use radio_link::vendor::{DeviceStatus, Request, cmd, result};
 use steno_common::gamepad::GamepadReport;
 use steno_common::hid::{ConsumerReport, NkroReport, key};
+use steno_common::keymap::{Action, resolve};
+use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::mouse::MouseReport;
+use steno_common::settings::TRAVEL_FULL;
 
 fn kb(usages: &[u8]) -> Report {
     let mut r = NkroReport::default();
@@ -251,22 +255,111 @@ fn ble_report_map_is_well_formed_and_carries_every_default_key() {
 }
 
 #[test]
-fn a_program_alone_cannot_forget_the_bluetooth_host_or_write_the_key() {
-    // Fn held or not: the user holds Fn for the volume keys, and a program can keep asking
-    for fn_held in [false, true] {
-        assert_eq!(
-            Request::Forget.for_keyboard(fn_held),
-            Err(result::NEEDS_HAND)
-        );
+fn the_pair_key_and_bluetooth_pairing_need_the_gesture() {
+    for r in [Request::Forget, Request::SetKey([1; 32])] {
+        assert_eq!(r.for_keyboard(|| false), Err(result::NEEDS_HAND));
+        assert!(r.for_keyboard(|| true).is_ok());
     }
+    assert_eq!(Request::Forget.for_keyboard(|| true), Ok(ToRadio::PairBle));
+    // nothing else asks for it (and so does not use it up)
+    for r in [
+        Request::Status,
+        Request::SetMode(Mode::Ble),
+        Request::BatteryLeds(true),
+    ] {
+        assert!(r.for_keyboard(|| panic!("asked")).is_ok());
+    }
+}
+
+/// Travel of every key, with the keys `ids` all the way down.
+fn travel(ids: &[&str]) -> [u16; NUM_KEYS] {
+    let mut d = [0; NUM_KEYS];
+    for id in ids {
+        d[key_index(id).unwrap()] = TRAVEL_FULL;
+    }
+    d
+}
+
+#[test]
+fn the_gesture_is_the_two_physical_keys_held_for_two_seconds() {
+    // the keys printed as Fn and Space; no keymap is involved, so none can move them
+    let both = travel(&[FN_KEY, SPACE_KEY]);
+    let of = |id| resolve(key_index(id).unwrap(), false);
+    assert_eq!(of(FN_KEY), Action::Fn);
+    assert_eq!(of(SPACE_KEY), Action::Key(key::SPACE));
+
+    let mut c = Confirm::default();
+    for t in 0..CONFIRM_HOLD_MS {
+        assert!(!c.scan(&both, t));
+    }
+    assert!(!c.take(CONFIRM_HOLD_MS - 1), "armed early");
+    c.scan(&both, CONFIRM_HOLD_MS);
+    // once, for one command
+    assert!(c.take(CONFIRM_HOLD_MS + 1));
+    assert!(!c.take(CONFIRM_HOLD_MS + 2));
+    // holding on does not arm again, and letting go is not a tap
+    c.scan(&both, 3 * CONFIRM_HOLD_MS);
+    assert!(!c.take(3 * CONFIRM_HOLD_MS));
+    assert!(!c.scan(&travel(&[]), 3 * CONFIRM_HOLD_MS + 1));
+
+    // the window is short
+    let mut c = Confirm::default();
+    c.scan(&both, 0);
+    c.scan(&both, CONFIRM_HOLD_MS);
+    assert!(!c.take(CONFIRM_HOLD_MS + CONFIRM_WINDOW_MS));
+
+    // other keys, one of the two, or a hold with a gap do nothing
+    for keys in [
+        &[FN_KEY][..],
+        &[SPACE_KEY],
+        &[FN_KEY, "T3"],
+        &["T2", SPACE_KEY],
+    ] {
+        let mut c = Confirm::default();
+        c.scan(&travel(keys), 0);
+        c.scan(&travel(keys), CONFIRM_HOLD_MS);
+        assert!(!c.take(CONFIRM_HOLD_MS), "{keys:?}");
+    }
+    let mut c = Confirm::default();
+    c.scan(&both, 0);
+    c.scan(&travel(&[FN_KEY]), 1000);
+    c.scan(&both, 1100);
+    c.scan(&both, CONFIRM_HOLD_MS + 100);
+    assert!(!c.take(CONFIRM_HOLD_MS + 100));
+}
+
+#[test]
+fn a_short_press_of_the_gesture_keys_is_still_the_dongle_key() {
+    let mut c = Confirm::default();
+    assert!(!c.scan(&travel(&[FN_KEY]), 0));
+    assert!(!c.scan(&travel(&[FN_KEY, SPACE_KEY]), 10));
+    assert!(c.scan(&travel(&[FN_KEY]), 100));
+    // Space typed first, Fn after: the same, Space was never a character the other way round
+    assert!(!c.scan(&travel(&[]), 200));
+    assert!(!c.take(200));
+}
+
+#[test]
+fn bluetooth_pairing_is_open_only_for_a_while_after_it_was_asked_for() {
+    // no bond and not asked: silent, whatever mode switching led here
+    let mut w = PairWindow::default();
+    assert_eq!(ble::advertising(false, w.left(5)), None);
     assert_eq!(
-        Request::SetKey([1; 32]).for_keyboard(false),
-        Err(result::NEEDS_HAND)
+        ble::advertising(true, w.left(5)),
+        Some(LinkState::Searching)
     );
+    w.open(1000);
+    assert_eq!(w.left(1000), Some(PAIR_WINDOW_MS));
     assert_eq!(
-        Request::SetKey([1; 32]).for_keyboard(true),
-        Ok(ToRadio::SetKey([1; 32]))
+        ble::advertising(false, w.left(1001)),
+        Some(LinkState::Pairing)
     );
+    assert_eq!(w.left(1000 + PAIR_WINDOW_MS), None);
+    // and it does not come back when the clock wraps
+    assert_eq!(w.left(1001), None);
+    w.open(0);
+    w.close();
+    assert_eq!(w.left(1), None);
 }
 
 /// The F723 sends `msg`; the module hears nothing before attempt `hears_from`, and its first `lost_acks`

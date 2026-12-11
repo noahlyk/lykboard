@@ -1,8 +1,8 @@
 //! `lykboard-calib radio`: the wireless revision's keyboard and dongle (`radio_link::vendor`).
 //!
 //! `pair` makes the 2.4 GHz key here and writes it to both ends over their USB cables; it never goes over the air.
-//! Each end wants a hand on it (Fn held on the keyboard, the button on the dongle), so no program can re-pair them by
-//! itself.
+//! Each end wants a hand on it (`Fn+Space` held on the keyboard, the button on the dongle), so no program can re-pair
+//! them by itself. Opening Bluetooth pairing wants the same hold.
 
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
@@ -15,13 +15,16 @@ use steno_common::power::{Source, Tier};
 pub const USAGE: &str = "\
 radio (wireless board and dongle):
   radio status                 link, mode, battery, pairing of whatever is plugged in
-  radio pair                   new 2.4 GHz key on keyboard and dongle (both plugged in; hold Fn, then the button)
-  radio mode off|ble|2g4       cable only, Bluetooth, or the dongle (also Fn+Enter = Bluetooth, Fn+Space = dongle)
-  radio forget                 how to forget the Bluetooth host and pair a new one (Fn+Del held 2 s)
+  radio pair                   new 2.4 GHz key on keyboard and dongle (both plugged in; the dongle's button, then
+                               Fn+Space held 2 s on the keyboard)
+  radio mode off|ble|2g4       cable only, Bluetooth, or the dongle (also Fn+Enter = Bluetooth, a tap of Fn+Space = dongle)
+  radio forget                 Bluetooth: forget the host and pair a new one (hold Fn+Space 2 s when asked; the keys
+                               alone: Fn+Del held 2 s)
   radio battery-leds on|off    LEDs without a cable (also Fn+Backspace)";
 
 /// How long to wait for the hand on the button.
 const HAND_FOR: Duration = Duration::from_secs(30);
+const GESTURE: &str = "On the keyboard, hold Fn+Space for 2 s ...";
 /// The radio module answers the keyboard within a second or two.
 const SETTLE_FOR: Duration = Duration::from_secs(5);
 
@@ -163,13 +166,9 @@ pub fn pair(keyboard: &dyn Device, dongle: &dyn Device, key: PairKey) -> Result<
         HAND_FOR,
     )
     .map_err(|e| format!("dongle: {e}"))?;
-    insist(
-        keyboard,
-        Request::SetKey(key),
-        "Hold Fn on the keyboard ...",
-        HAND_FOR,
-    )
-    .map_err(|e| format!("keyboard: {e} (the dongle has the new key: run `radio pair` again)"))?;
+    insist(keyboard, Request::SetKey(key), GESTURE, HAND_FOR).map_err(|e| {
+        format!("keyboard: {e} (the dongle has the new key: run `radio pair` again)")
+    })?;
     let want = fingerprint(&key);
     let until = Instant::now() + SETTLE_FOR;
     loop {
@@ -232,10 +231,15 @@ pub fn run(
             pair(keyboard?, dongle?, key)
         }
         Cmd::Mode(m) => ask(Request::SetMode(m)).map(|_| "Mode set; the radio restarts.\n".into()),
-        // the keyboard refuses it from a program: whoever pairs next receives the typing
-        Cmd::Forget => {
-            Ok("Hold Fn+Del on the keyboard for 2 s: only the keys can do this.\n".into())
-        }
+        Cmd::Forget => insist(
+            *keyboard.as_ref().map_err(Clone::clone)?,
+            Request::Forget,
+            GESTURE,
+            HAND_FOR,
+        )
+        .map(|()| {
+            "Open for a new Bluetooth host for a minute (on USB: unplug the cable now).\n".into()
+        }),
         Cmd::BatteryLeds(on) => ask(Request::BatteryLeds(on))
             .map(|_| format!("LEDs on battery {}.\n", if on { "on" } else { "off" })),
     }

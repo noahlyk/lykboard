@@ -16,7 +16,9 @@ use radio_link::uart::{
     self, Decoder, HOST_SILENT_MS, Inbox, Mode, Numbered, Power, ToHost, ToRadio,
 };
 
-use crate::{CHANGED, COMMANDS, Command, NOTIFY, REPORTS, publish, state, status};
+use crate::{
+    CHANGED, COMMANDS, Command, NOTIFY, PAIR_AFTER_RESET, REPORTS, publish, state, status,
+};
 
 bind_interrupts!(struct Irqs {
     UARTE0 => buffered_uarte::InterruptHandler<UARTE0>;
@@ -76,6 +78,9 @@ fn handle(m: ToRadio, held: &mut Held) -> bool {
                     s.settings.mode = Mode::Ble;
                     s.settings.bond = None;
                 });
+                embassy_nrf::pac::POWER
+                    .gpregret()
+                    .write(|w| w.set_gpregret(PAIR_AFTER_RESET));
                 command(Command::Save { reset: true });
             }
         }

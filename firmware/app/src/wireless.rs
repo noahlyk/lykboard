@@ -25,13 +25,13 @@ use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer, with_deadline, with_timeout};
 use embedded_io_async::{Read, Write};
 use lykboard_board::wireless as hw;
+use radio_link::gesture::Confirm;
 use radio_link::report::{Held, Report};
 use radio_link::uart::{
     self, Decoder, LinkState, Mode, Outgoing, Power as LinkPower, Status, ToHost, ToRadio,
 };
 use radio_link::vendor::{DeviceStatus, Request, result};
 use steno_common::hid::{NkroReport, VENDOR_REPORT_LEN};
-use steno_common::keymaps::LAYER_FN;
 use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::knob::Knobs;
 use steno_common::power::{
@@ -88,6 +88,8 @@ static STATUS: Mutex<ThreadModeRawMutex, Cell<DeviceStatus>> =
         switch_on: false,
     }));
 static PASSKEY_WANTED: AtomicBool = AtomicBool::new(false);
+/// `Fn+Space` held: fed by the scan task, used up by a vendor command.
+static CONFIRM: Mutex<ThreadModeRawMutex, Cell<Confirm>> = Mutex::new(Cell::new(Confirm::new()));
 /// The scan task has been round: look at the signals.
 static WORK: Signal<ThreadModeRawMutex, ()> = Signal::new();
 static COMMANDS: Channel<ThreadModeRawMutex, ToRadio, 4> = Channel::new();
@@ -139,7 +141,8 @@ pub fn wired() -> bool {
 // ---------------------------------------------------------------------------------------------------------------
 // The scan task's side
 
-/// Fn + the thumb keys, and the BLE passkey. Keys taken stay taken until they are let go.
+/// Fn + the thumb keys, and the BLE passkey. Keys taken stay taken until they are let go. Fn is the physical key,
+/// whatever the keymap says. `Fn+Space` acts in `Confirm` (on release, or as the gesture).
 struct RadioKeys {
     taken: [bool; NUM_KEYS],
     held_since: Option<u32>,
@@ -187,8 +190,6 @@ impl RadioKeys {
                 if let Some(k) = Self::passkey_key(i) {
                     self.enter(k);
                 }
-            } else if i == two_four {
-                command(ToRadio::SetMode(Mode::Dongle));
             } else if i == ble {
                 command(ToRadio::SetMode(Mode::Ble));
             } else if i == leds {
@@ -386,9 +387,14 @@ impl Rig {
         }
     }
 
-    /// Fn + thumb radio keys and the passkey: taken out of `down`.
-    pub fn radio_keys(&mut self, down: &mut [bool; NUM_KEYS], layers: &[u8], ms: u32) {
-        self.keys.filter(down, layers.contains(&LAYER_FN), ms);
+    /// Fn + thumb radio keys and the passkey: taken out of `down`. `travel`: how deep each physical key is.
+    pub fn radio_keys(&mut self, down: &mut [bool; NUM_KEYS], travel: &[u16; NUM_KEYS], ms: u32) {
+        let mut confirm = CONFIRM.lock(Cell::get);
+        if confirm.scan(travel, ms) {
+            command(ToRadio::SetMode(Mode::Dongle));
+        }
+        CONFIRM.lock(|c| c.set(confirm));
+        self.keys.filter(down, Confirm::fn_down(travel), ms);
     }
 
     /// After the engine: the new plan, applied. `activity`: a key is down. `steno`: the steno profile is active.
@@ -460,15 +466,21 @@ impl Rig {
 // ---------------------------------------------------------------------------------------------------------------
 // Vendor commands
 
-/// A wireless command from the vendor interface. `fn_held`: the Fn key is down (needed to write the pair key).
-pub fn vendor_request(buf: &[u8; VENDOR_REPORT_LEN], fn_held: bool) -> [u8; VENDOR_REPORT_LEN] {
+/// A wireless command from the vendor interface.
+pub fn vendor_request(buf: &[u8; VENDOR_REPORT_LEN]) -> [u8; VENDOR_REPORT_LEN] {
+    let confirm = || {
+        let mut c = CONFIRM.lock(Cell::get);
+        let made = c.take(super::now_ms());
+        CONFIRM.lock(|s| s.set(c));
+        made
+    };
     let code = match Request::decode(buf) {
         None => result::BAD_ARGUMENT,
         Some(Request::Status) => {
             command(ToRadio::GetStatus);
             result::OK
         }
-        Some(r) => match r.for_keyboard(fn_held) {
+        Some(r) => match r.for_keyboard(confirm) {
             Ok(m) => {
                 command(m);
                 result::OK

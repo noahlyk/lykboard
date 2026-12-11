@@ -870,7 +870,7 @@ async fn scan_task(
             // Fn + a thumb key runs the radio, and a BLE passkey is typed to it
             #[cfg(feature = "wireless")]
             if !calibrating {
-                rig.radio_keys(&mut scanned, s.kb.layers(), ms);
+                rig.radio_keys(&mut scanned, &s.distance, ms);
             }
             let steno::Scan {
                 keys: mut down,
@@ -1174,8 +1174,7 @@ async fn vendor_task(
         // The radio and the power state (`radio_link::vendor`)
         #[cfg(feature = "wireless")]
         if (radio_link::vendor::cmd::FIRST..=radio_link::vendor::cmd::LAST).contains(&buf[0]) {
-            let fn_held = with_shared(|s| s.kb.layers().contains(&steno_common::keymaps::LAYER_FN));
-            let _ = writer.write(&wireless::vendor_request(&buf, fn_held)).await;
+            let _ = writer.write(&wireless::vendor_request(&buf)).await;
             continue;
         }
         // The knob settings (`protocol_knob`)
