@@ -12,6 +12,7 @@
 //! - **Data** is ChaCha20-Poly1305; the nonce is a 32-bit packet counter that only goes up within a session (a
 //!   session is replaced long before it could wrap). The dongle takes a counter once: replays and old packets are
 //!   dropped. Answers are sealed the same way, so an acknowledgement cannot be forged.
+//! - Only a data counter not seen before keeps keys down: `RELEASE_AFTER_MS` after the last one they go up.
 //! - Every data packet has the same length, whatever it carries.
 //! - **Not hidden**: when packets are sent (key press timing), and an attacker who jams can stop the link; the dongle
 //!   then releases every key.
@@ -64,6 +65,14 @@ pub const DWELL_MS: u32 = 12;
 pub const KEEPALIVE_HELD_MS: u32 = 20;
 /// ... and the dongle releases everything after this much silence.
 pub const RELEASE_AFTER_MS: u32 = 150;
+/// Unanswered packets sent back to back after the last answer or key change: more than the dongle needs to go
+/// round its channels.
+const EAGER_TRIES: u16 = 64;
+/// After those, bursts of this many (every channel twice) ...
+const BURST: u16 = 16;
+/// ... with a pause between them that doubles from the first to the second.
+const PAUSE_MIN_MS: u32 = 100;
+const PAUSE_MAX_MS: u32 = 2000;
 /// A counter this high starts a new session.
 const REKEY_AT: u32 = 1 << 31;
 
@@ -220,8 +229,14 @@ pub struct Keyboard {
     held: Held,
     /// The packet in the air, repeated until it is answered.
     inflight: Option<Packet>,
+    /// The queued report in that packet, to say again if its session is gone.
+    carried: Option<Report>,
     channel: usize,
-    fails: u8,
+    /// Packets unanswered since the last answer or key change.
+    fails: u16,
+    /// The pause between bursts, and whether it is running.
+    pause_ms: u32,
+    resting: bool,
     last_sent: u32,
     /// The dongle's host keyboard LEDs.
     leds: u8,
@@ -237,8 +252,11 @@ impl Keyboard {
             queue: ReportQueue::new(),
             held: Held::default(),
             inflight: None,
+            carried: None,
             channel: 0,
             fails: 0,
+            pause_ms: 0,
+            resting: false,
             last_sent: 0,
             leds: 0,
             sync: false,
@@ -260,8 +278,18 @@ impl Keyboard {
     }
 
     pub fn push(&mut self, r: Report, now: u32) {
+        // somebody pressed something: look for the dongle at full rate again. A held state said again is not that.
+        if self.queue.is_news(&r) {
+            self.hurry();
+        }
         self.held.note(&r);
         self.queue.push(r, now);
+    }
+
+    const fn hurry(&mut self) {
+        self.fails = 0;
+        self.pause_ms = 0;
+        self.resting = false;
     }
 
     /// The packet to send now, if any. `fresh` gives a random nonce (only called to start a session);
@@ -272,6 +300,12 @@ impl Keyboard {
         idle_keepalive_ms: u32,
         fresh: impl FnOnce() -> [u8; NONCE_LEN],
     ) -> Option<Packet> {
+        if self.resting {
+            if now.wrapping_sub(self.last_sent) < self.pause_ms {
+                return None;
+            }
+            self.resting = false;
+        }
         if let Some(p) = self.inflight {
             self.last_sent = now;
             return Some(p);
@@ -305,6 +339,7 @@ impl Keyboard {
                     return None;
                 }
                 self.sync = false;
+                self.carried = report;
                 let mut plain = [0; DATA_PLAIN];
                 report
                     .unwrap_or_else(|| Report::Keyboard(self.queue.keyboard()))
@@ -330,7 +365,7 @@ impl Keyboard {
                         counter: 0,
                         answered: 0,
                     };
-                    self.queue.resync(now);
+                    self.queue.reconnect(now);
                     self.sync = true;
                     true
                 } else {
@@ -363,14 +398,18 @@ impl Keyboard {
                 // The dongle restarted: start over, keeping what still has to be said
                 self.state = State::Down;
                 self.inflight = None;
-                self.queue.resync(now);
+                if let Some(r) = self.carried.take() {
+                    self.queue.requeue(r, now);
+                }
+                self.queue.reconnect(now);
                 return;
             }
             _ => false,
         };
         if taken {
             self.inflight = None;
-            self.fails = 0;
+            self.carried = None;
+            self.hurry();
         } else {
             self.on_no_answer();
         }
@@ -378,22 +417,33 @@ impl Keyboard {
 
     pub const fn on_no_answer(&mut self) {
         self.fails = self.fails.saturating_add(1);
-        if self.fails.is_multiple_of(TRIES_PER_CHANNEL) {
+        if self.fails == u16::MAX {
+            self.fails = EAGER_TRIES;
+        }
+        if self.fails.is_multiple_of(TRIES_PER_CHANNEL as u16) {
             self.channel = (self.channel + 1) % CHANNELS.len();
         }
-        // A dongle that stays silent: a HELLO is also how it is found again
-        if self.fails == u8::MAX {
-            self.fails = 8;
+        // nobody there: most of the time the radio is off
+        if self.fails >= EAGER_TRIES && (self.fails - EAGER_TRIES).is_multiple_of(BURST) {
+            self.pause_ms = match self.pause_ms {
+                0 => PAUSE_MIN_MS,
+                p if p < PAUSE_MAX_MS / 2 => p * 2,
+                _ => PAUSE_MAX_MS,
+            };
+            self.resting = true;
         }
     }
 
-    /// Gives up on the packet in the air when the link has been silent for long, so that stale keys are not sent
+    /// Gives up on the data in the air when the link has been silent for long, so that stale keys are not sent
     /// when the dongle comes back. Call now and then.
     pub fn expire(&mut self, now: u32) {
-        if self.fails >= 64 && self.inflight.is_some() {
+        if self.fails >= EAGER_TRIES
+            && self.inflight.is_some()
+            && matches!(self.state, State::Up { .. })
+        {
             self.inflight = None;
+            self.carried = None;
             self.state = State::Down;
-            self.fails = 8;
             self.queue.resync(now);
         }
     }
@@ -430,7 +480,11 @@ pub struct Dongle {
     pending: Option<Pending>,
     held: Held,
     leds: u8,
+    /// The keyboard was last heard (any good packet): stay on this channel.
     heard: u32,
+    /// The last data not seen before: the only thing that keeps keys down. A HELLO or a packet sent again (by a
+    /// keyboard that cannot hear us, or a replay) says nothing about the keys now.
+    news: u32,
     channel: usize,
     hopped: u32,
 }
@@ -452,6 +506,7 @@ impl Dongle {
             held: Held::default(),
             leds: 0,
             heard: 0,
+            news: 0,
             channel: 0,
             hopped: 0,
         }
@@ -540,6 +595,7 @@ impl Dongle {
         match counter.cmp(&live.seen) {
             core::cmp::Ordering::Greater => {
                 live.seen = counter;
+                self.news = now;
                 if let Some(r) = Report::decode(&plain) {
                     self.held.note(&r);
                     reply.events[slot] = Some(Event::Report(r));
@@ -559,14 +615,14 @@ impl Dongle {
     }
 
     /// Call every few milliseconds: moves the channel while the keyboard is silent, and returns the reports that
-    /// release whatever is still held after `RELEASE_AFTER_MS` of silence.
+    /// release whatever is still held after `RELEASE_AFTER_MS` without news.
     pub fn tick(&mut self, now: u32) -> impl Iterator<Item = Report> + use<> {
         let silent = now.wrapping_sub(self.heard);
         if silent >= SCAN_AFTER_MS && now.wrapping_sub(self.hopped) >= DWELL_MS {
             self.hopped = now;
             self.channel = (self.channel + 1) % CHANNELS.len();
         }
-        let mut held = if silent >= RELEASE_AFTER_MS {
+        let mut held = if now.wrapping_sub(self.news) >= RELEASE_AFTER_MS {
             core::mem::take(&mut self.held)
         } else {
             Held::default()

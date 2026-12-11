@@ -284,3 +284,10 @@ fn engine_taps_last_as_long_at_1_khz() {
     let (full, slow) = (down_scans(1), down_scans(8));
     assert!(slow >= 1 && slow < full && full >= 7, "{full} {slow}");
 }
+
+#[test]
+fn a_quick_tap_cannot_fall_between_two_scans() {
+    // a deliberate quick tap holds its key past actuation about this long
+    const QUICK_TAP_US: u32 = 25_000;
+    const { assert!(IDLE_PERIOD_US <= QUICK_TAP_US && DEEP_PERIOD_US <= QUICK_TAP_US) }
+}

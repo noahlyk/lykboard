@@ -12,7 +12,9 @@ use embassy_nrf::{Peri, bind_interrupts, uarte};
 use embassy_time::{Duration, Instant, with_timeout};
 use embedded_io_async::Write;
 use radio_link::report::{Held, Report};
-use radio_link::uart::{self, Decoder, HOST_SILENT_MS, Mode, Power, ToHost, ToRadio};
+use radio_link::uart::{
+    self, Decoder, HOST_SILENT_MS, Inbox, Mode, Numbered, Power, ToHost, ToRadio,
+};
 
 use crate::{CHANGED, COMMANDS, Command, NOTIFY, REPORTS, publish, state, status};
 
@@ -94,6 +96,13 @@ fn handle(m: ToRadio, held: &mut Held) -> bool {
     false
 }
 
+async fn write(port: &mut BufferedUarte<'_>, m: &ToHost) {
+    let mut f = [0; uart::MAX_FRAME];
+    let len = uart::encode(m, &mut f);
+    let _ = port.write_all(&f[..len]).await;
+    let _ = port.flush().await;
+}
+
 #[embassy_executor::task]
 async fn task(mut pins: Pins) -> ! {
     let mut wake = Input::new(pins.wake, Pull::Down);
@@ -139,6 +148,8 @@ async fn task(mut pins: Pins) -> ! {
             &mut rx,
             &mut tx,
         );
+        // one WAKE period: a number seen again is the same message sent again
+        let mut inbox = Inbox::default();
         loop {
             let mut buf = [0u8; 32];
             // a few milliseconds past WAKE low there is nothing more to come
@@ -151,19 +162,22 @@ async fn task(mut pins: Pins) -> ! {
                 continue;
             };
             for &b in &buf[..n] {
-                let Some(m) = decoder.push::<ToRadio>(b) else {
+                let Some(Numbered(seq, m)) = decoder.push::<Numbered>(b) else {
                     continue;
                 };
+                // acknowledged before it is applied: applying may reset the chip
+                write(&mut port, &ToHost::Ack(seq)).await;
                 // only reports count: they are what keeps a key down (a freshly restarted F723 asking for the
                 // status must not keep the old keys held)
                 if matches!(m, ToRadio::Report(_)) {
                     heard = Instant::now();
                 }
+                // a status asked for again is said again
+                if !inbox.accept(seq) && !matches!(m, ToRadio::GetStatus) {
+                    continue;
+                }
                 if handle(m, &mut held) {
-                    let mut f = [0; uart::MAX_FRAME];
-                    let len = uart::encode(&ToHost::Status(status()), &mut f);
-                    let _ = port.write_all(&f[..len]).await;
-                    let _ = port.flush().await;
+                    write(&mut port, &ToHost::Status(status())).await;
                     NOTIFY.reset();
                     irq.set_low();
                 }

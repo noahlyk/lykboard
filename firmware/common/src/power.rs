@@ -55,8 +55,12 @@ pub const FULL_PERIOD_US: u32 = 125;
 /// 1 kHz: the analog knobs need it.
 pub const ACTIVE_PERIOD_US: u32 = 1000;
 pub const PAUSE_PERIOD_US: u32 = 8000;
-pub const IDLE_PERIOD_US: u32 = 50_000;
-pub const DEEP_PERIOD_US: u32 = 100_000;
+/// As long as a quick tap holds its key.
+///
+/// No sensor can wake the chip (they are unpowered between scans), so a shorter tap can be missed. Estimated cost against 20 Hz / 10 Hz: Idle about 3.8 mA instead of
+/// 2.2, Deep about 3.5 mA instead of 1.3 (`docs/wireless.md`).
+pub const IDLE_PERIOD_US: u32 = 25_000;
+pub const DEEP_PERIOD_US: u32 = 25_000;
 /// Switched off or empty: only the switch, the cable and the cell are watched.
 pub const HALT_PERIOD_US: u32 = 100_000;
 

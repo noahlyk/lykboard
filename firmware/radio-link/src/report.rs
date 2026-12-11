@@ -61,6 +61,16 @@ impl Report {
     }
 }
 
+/// One report of each kind with nothing down: for a receiver that does not know what its host still holds.
+pub fn all_up() -> [Report; 4] {
+    [
+        Report::Keyboard(NkroReport::default()),
+        Report::Consumer(ConsumerReport::default()),
+        Report::Mouse(MouseReport::ZERO),
+        Report::Gamepad(GamepadReport::ZERO),
+    ]
+}
+
 fn put(out: &mut [u8], k: u8, b: &[u8]) -> usize {
     out[0] = k;
     out[1..=b.len()].copy_from_slice(b);

@@ -22,12 +22,12 @@ use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
-use embassy_time::{Duration, Instant, Timer, with_timeout};
+use embassy_time::{Duration, Instant, Timer, with_deadline, with_timeout};
 use embedded_io_async::{Read, Write};
 use lykboard_board::wireless as hw;
 use radio_link::report::{Held, Report};
 use radio_link::uart::{
-    self, Decoder, LinkState, Mode, Power as LinkPower, Status, ToHost, ToRadio,
+    self, Decoder, LinkState, Mode, Outgoing, Power as LinkPower, Status, ToHost, ToRadio,
 };
 use radio_link::vendor::{DeviceStatus, Request, result};
 use steno_common::hid::{NkroReport, VENDOR_REPORT_LEN};
@@ -91,6 +91,18 @@ static PASSKEY_WANTED: AtomicBool = AtomicBool::new(false);
 /// The scan task has been round: look at the signals.
 static WORK: Signal<ThreadModeRawMutex, ()> = Signal::new();
 static COMMANDS: Channel<ThreadModeRawMutex, ToRadio, 4> = Channel::new();
+/// Keyboard and consumer states in order, so that a tap made while the UART is busy is not overwritten by its release.
+static KEYS: Channel<ThreadModeRawMutex, Report, 8> = Channel::new();
+
+/// The keyboard or consumer report changed.
+pub fn report(mut r: Report) {
+    // full: the radio has been gone for a while, the newest states matter
+    while let Err(embassy_sync::channel::TrySendError::Full(back)) = KEYS.try_send(r) {
+        let _ = KEYS.try_receive();
+        r = back;
+    }
+    WORK.signal(());
+}
 
 pub fn slept_ms() -> u32 {
     SLEPT_MS.load(Ordering::Relaxed)
@@ -456,18 +468,13 @@ pub fn vendor_request(buf: &[u8; VENDOR_REPORT_LEN], fn_held: bool) -> [u8; VEND
             command(ToRadio::GetStatus);
             result::OK
         }
-        Some(Request::SetKey(_)) if !fn_held => result::NEEDS_HAND,
-        Some(r) => {
-            let m = match r {
-                Request::SetKey(k) => ToRadio::SetKey(k),
-                Request::SetMode(m) => ToRadio::SetMode(m),
-                Request::Forget => ToRadio::PairBle,
-                Request::BatteryLeds(on) => ToRadio::SetBatteryLeds(on),
-                Request::Status => ToRadio::GetStatus,
-            };
-            command(m);
-            result::OK
-        }
+        Some(r) => match r.for_keyboard(fn_held) {
+            Ok(m) => {
+                command(m);
+                result::OK
+            }
+            Err(code) => code,
+        },
     };
     let status = STATUS.lock(Cell::get);
     let code = if code == result::OK && status.link.is_none() {
@@ -489,22 +496,51 @@ pub fn uart_config() -> Config {
 
 struct Link<'d> {
     uart: BufferedUart<'d>,
+    decoder: Decoder,
+    /// The number of the last message.
+    seq: u8,
     /// When the last byte went or came while WAKE was up.
     awake: Option<u32>,
 }
 
 impl Link<'_> {
+    /// Sends `m` until the radio acknowledges it; gives up after `SEND_TRIES`.
     async fn send(&mut self, m: &ToRadio) {
         UART_BUSY.store(true, Ordering::Relaxed);
         if self.awake.is_none() {
             hw::radio_wake(true);
             Timer::after_micros(WAKE_LEAD_US).await;
         }
-        self.awake = Some(super::now_ms());
-        let mut frame = [0; uart::MAX_FRAME];
-        let n = uart::encode(m, &mut frame);
-        // a radio that is not there must not stall the keys
-        let _ = with_timeout(Duration::from_millis(5), self.uart.write_all(&frame[..n])).await;
+        self.seq = self.seq.wrapping_add(1);
+        let mut out = Outgoing::new(self.seq, *m);
+        while let Some(frame) = out.attempt() {
+            self.awake = Some(super::now_ms());
+            // a radio that is not there must not stall the keys
+            let _ = with_timeout(Duration::from_millis(5), self.uart.write_all(frame)).await;
+            let until = Instant::now() + Duration::from_millis(u64::from(uart::ACK_WAIT_MS));
+            loop {
+                let mut buf = [0u8; 32];
+                let Ok(Ok(n)) = with_deadline(until, self.uart.read(&mut buf)).await else {
+                    break;
+                };
+                if self.take(&buf[..n]) == Some(self.seq) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Received bytes. Returns the last acknowledged number in them.
+    fn take(&mut self, bytes: &[u8]) -> Option<u8> {
+        let mut acked = None;
+        for &b in bytes {
+            match self.decoder.push(b) {
+                Some(ToHost::Status(s)) => on_status(s),
+                Some(ToHost::Ack(n)) => acked = Some(n),
+                None => {}
+            }
+        }
+        acked
     }
 
     fn rest(&mut self, now: u32) {
@@ -551,12 +587,22 @@ pub fn paced(ms: u32) -> bool {
     true
 }
 
+async fn send(link: &mut Link<'_>, held: &mut Held, r: Report) {
+    held.note(&r);
+    link.send(&ToRadio::Report(r)).await;
+}
+
 #[embassy_executor::task]
 pub async fn radio_task(uart: BufferedUart<'static>) -> ! {
-    let mut link = Link { uart, awake: None };
-    let mut decoder = Decoder::new();
+    let mut link = Link {
+        uart,
+        decoder: Decoder::new(),
+        seq: 0,
+        awake: None,
+    };
     let mut held = Held::default();
-    let mut keyboard = NkroReport::default();
+    // the newest keyboard state, and the one last sent
+    let (mut newest, mut keyboard) = (NkroReport::default(), NkroReport::default());
     let (mut was_on, mut level) = (false, LinkPower::Off);
     let (mut status_at, mut repeat_at) = (0u32, 0u32);
     loop {
@@ -567,11 +613,7 @@ pub async fn radio_task(uart: BufferedUart<'static>) -> ! {
         )
         .await;
         if let Ok(embassy_futures::select::Either::Second(Ok(n))) = got {
-            for &b in &buf[..n] {
-                if let Some(ToHost::Status(s)) = decoder.push(b) {
-                    on_status(s);
-                }
-            }
+            link.take(&buf[..n]);
         }
         let now = super::now_ms();
         let on = RADIO_ON.load(Ordering::Relaxed);
@@ -585,38 +627,45 @@ pub async fn radio_task(uart: BufferedUart<'static>) -> ! {
             // the answer says what changed
             status_at = now.wrapping_sub(STATUS_EVERY_MS - 2);
         }
+        // the scan's pacing (`paced`) waits for this to be taken
+        let _ = super::REPORTS.try_take();
         if on {
-            let mut out = [None; 4];
-            if let Some(r) = super::REPORTS.try_take() {
-                if !was_on || r.keyboard != keyboard {
-                    keyboard = r.keyboard;
-                    out[0] = Some(Report::Keyboard(keyboard));
-                    repeat_at = now;
-                }
-            } else if !was_on && keyboard != NkroReport::default() {
-                out[0] = Some(Report::Keyboard(keyboard));
-            }
-            out[1] = super::CONSUMER.try_take().map(Report::Consumer);
-            out[2] = super::GAMEPAD.try_take().map(Report::Gamepad);
-            out[3] = super::MOUSE_WAKE
-                .try_take()
-                .map(|()| Report::Mouse(super::take_mouse()));
-            // what is held is said again, so a lost frame heals and the radio knows the F723 is there
-            if out[0].is_none() && held.any() && now.wrapping_sub(repeat_at) >= uart::HELD_REPEAT_MS
-            {
-                out[0] = Some(Report::Keyboard(keyboard));
+            if !was_on && newest != NkroReport::default() && KEYS.is_empty() {
+                keyboard = newest;
+                send(&mut link, &mut held, Report::Keyboard(keyboard)).await;
                 repeat_at = now;
             }
-            for r in out.into_iter().flatten() {
-                held.note(&r);
-                link.send(&ToRadio::Report(r)).await;
+            while let Ok(r) = KEYS.try_receive() {
+                if let Report::Keyboard(k) = r {
+                    (newest, keyboard) = (k, k);
+                    repeat_at = now;
+                }
+                send(&mut link, &mut held, r).await;
             }
-        } else if was_on {
-            // the cable took over, or the switch is out: nothing stays held at the other end
-            for r in held.release() {
-                link.send(&ToRadio::Report(r)).await;
+            if let Some(g) = super::GAMEPAD.try_take() {
+                send(&mut link, &mut held, Report::Gamepad(g)).await;
             }
-            keyboard = NkroReport::default();
+            if super::MOUSE_WAKE.try_take().is_some() {
+                send(&mut link, &mut held, Report::Mouse(super::take_mouse())).await;
+            }
+            // what is held is said again, so that the radio knows the F723 is there
+            if held.any() && now.wrapping_sub(repeat_at) >= uart::HELD_REPEAT_MS {
+                repeat_at = now;
+                send(&mut link, &mut held, Report::Keyboard(keyboard)).await;
+            }
+        } else {
+            while let Ok(r) = KEYS.try_receive() {
+                if let Report::Keyboard(k) = r {
+                    newest = k;
+                }
+            }
+            if was_on {
+                // the cable took over, or the switch is out: nothing stays held at the other end
+                for r in held.release() {
+                    link.send(&ToRadio::Report(r)).await;
+                }
+                keyboard = NkroReport::default();
+            }
         }
         was_on = on;
         if now.wrapping_sub(status_at) >= STATUS_EVERY_MS

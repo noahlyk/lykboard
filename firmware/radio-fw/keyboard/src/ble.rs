@@ -395,7 +395,7 @@ async fn connected(
                 supervision_timeout: Duration::from_secs(4),
             };
             let _ = conn.raw().update_connection_params(stack, &params).await;
-            queue.resync(now_ms);
+            queue.reconnect(now_ms);
         }
         if !ready && since.elapsed() > SECURE_WITHIN {
             conn.raw().disconnect();

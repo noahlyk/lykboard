@@ -120,6 +120,7 @@ There is no interrupt wake-on-key: a Hall sensor must be powered to sense. "Wake
 | T4 deep | 30 min | 10 Hz | Stop, radio disconnected | 1.3 | 1.1 | up to 100 ms + reconnect (2.4 G a few ms, BLE 0.1 to 1 s, **est**) |
 
 - Taps shorter than the scan period can be missed in T3/T4 only on the very first key; it then wakes to T1.
+  The firmware scans every 25 ms in T3 and T4 for this reason (est 3.8 / 3.5 mA): see `firmware/docs/wireless.md`.
 - T1 keeps rapid trigger, SOCD, depth binds, analog WASD and the analog knobs. The knobs (branch `analog-volume`) need
   at least 1 kHz and their constants assume 8 kHz: convert them, and stretch their 4 ms USB pulses to the link interval.
   T1 at 500 Hz (42 / 32 mA) would break knob release detection, so it is not the plan.
