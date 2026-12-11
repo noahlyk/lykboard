@@ -154,7 +154,11 @@ async fn task(mut pins: Pins) -> ! {
                 let Some(m) = decoder.push::<ToRadio>(b) else {
                     continue;
                 };
-                heard = Instant::now();
+                // only reports count: they are what keeps a key down (a freshly restarted F723 asking for the
+                // status must not keep the old keys held)
+                if matches!(m, ToRadio::Report(_)) {
+                    heard = Instant::now();
+                }
                 if handle(m, &mut held) {
                     let mut f = [0; uart::MAX_FRAME];
                     let len = uart::encode(&ToHost::Status(status()), &mut f);

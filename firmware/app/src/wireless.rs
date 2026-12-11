@@ -49,7 +49,8 @@ const SPIN_US: u64 = 30;
 /// Waking from Stop: crystal and PLL.
 const STOP_OVERHEAD_US: u64 = 3000;
 const GAIN_EVERY_MS: u32 = 10_000;
-const ANALOG_EVERY_MS: u32 = 1000;
+/// One analog conversion this often (four make a reading of cell and CC pins).
+const ANALOG_EVERY_MS: u32 = 250;
 const PLUG_DEBOUNCE_MS: u32 = 100;
 /// The WAKE line goes up this long before the first byte, and stays this long after the last.
 const WAKE_LEAD_US: u64 = 100;
@@ -241,6 +242,7 @@ pub struct Rig {
     gain_at: u32,
     analog_at: u32,
     battery_mv: Option<u16>,
+    analog: hw::Analog,
     keys: RadioKeys,
     /// Nothing is moving: the readings may be used to measure the gain.
     idle: bool,
@@ -277,6 +279,7 @@ impl Rig {
             gain_at: now,
             analog_at: now.wrapping_sub(ANALOG_EVERY_MS),
             battery_mv: None,
+            analog: hw::Analog::new(),
             keys: RadioKeys::NONE,
             idle: false,
             asleep: false,
@@ -347,14 +350,9 @@ impl Rig {
             self.gain.apply(keys);
         }
         // the ADCs are on here
-        let every = if self.plan.source == Source::Wired {
-            5 * ANALOG_EVERY_MS
-        } else {
-            ANALOG_EVERY_MS
-        };
-        if now.wrapping_sub(self.analog_at) >= every {
+        if now.wrapping_sub(self.analog_at) >= ANALOG_EVERY_MS {
             self.analog_at = now;
-            if let Some(a) = hw::analog() {
+            if let Some(a) = self.analog.step() {
                 self.battery_mv = Some(a.battery_mv);
                 hw::high_input_current(
                     hw::usb_power() && power::high_input_current(a.cc1_mv, a.cc2_mv),

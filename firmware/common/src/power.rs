@@ -137,8 +137,13 @@ impl Power {
             self.plugged_at = None;
             return Source::Battery;
         }
+        // the wait starts over whenever the host has us configured: a bus reset (a host booting, or handing over from
+        // its firmware) must not make the keyboard jump to the radio
+        if i.configured {
+            self.plugged_at = Some(i.now);
+        }
         let since = *self.plugged_at.get_or_insert(i.now);
-        if i.configured || i.now.wrapping_sub(since) < ENUMERATE_MS {
+        if i.now.wrapping_sub(since) < ENUMERATE_MS {
             Source::Wired
         } else {
             // so that the grace period does not come round again when the timer wraps

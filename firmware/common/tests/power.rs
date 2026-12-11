@@ -65,6 +65,9 @@ fn a_charger_is_told_from_a_host_by_waiting() {
         ..at(20_000)
     });
     assert_eq!(plan.source, Source::Wired);
+    // a bus reset: not configured for a moment, still wired; a charger only after the whole wait again
+    assert_eq!(p.update(&at(20_001)).source, Source::Wired);
+    assert_eq!(p.update(&at(20_000 + ENUMERATE_MS)).source, Source::Charger);
     // unplugged and plugged again: the wait starts over
     p.update(&inputs(30_000));
     assert_eq!(p.update(&at(40_000)).source, Source::Wired);
