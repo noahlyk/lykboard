@@ -25,7 +25,11 @@
 //! - **Lifting.** The rate of a rising key is scaled by how its speed compares with the speed its spring returns it
 //!   at (`KnobSettings::speeds`, per key): `lift_factor`, close to 1 for a finger in control, falling steeply near
 //!   `knee` percent of the spring speed and 0 from there on (the finger has let go). Speed is read over
-//!   `KNOB_SPEED_MS`, so a step due in the first millisecond or two of a release can still go out.
+//!   `KNOB_SPEED_MS`.
+//! - **Hold.** A due repeat step (never the press) is sent `hold` ms later. By then a release has shown itself and the
+//!   step is dropped with the sum. No step goes out in the first `hold` ms after a key
+//!   of the pair starts rising (more than `KNOB_HOLD_FALL` in `KNOB_SPEED_MS`): a spring has cancelled it by then, a
+//!   finger easing off has not. So a release is silent unless it begins in the last millisecond before a step.
 //! - **Both keys.** One rocker: the net rate is `curve(up) - curve(down)` (the deepest key of each), its sign the
 //!   direction. Equal depths, or both shallow, are zero.
 //! - **The sum is forgotten** when the net rate is zero, changes sign, or a key is let go.
@@ -37,9 +41,9 @@ use crate::hid::{consumer, key};
 use crate::keymap::Keyboard;
 use crate::keytable::NUM_KEYS;
 use crate::settings::{
-    KNOB_FULL_DEPTH, KNOB_KNEE_PERCENT, KNOB_MAX_RATE, KNOB_ONSET_MS, KNOB_PULSE_MS, KNOB_SPEED_MS,
-    KNOB_SPRING_SPEED, KNOB_STAB_BASE_MS, KNOB_STAB_MS, KNOB_STAB_RISE, KNOB_ZERO_DEPTH,
-    TRAVEL_FULL,
+    KNOB_FULL_DEPTH, KNOB_HOLD_FALL, KNOB_HOLD_MS, KNOB_KNEE_PERCENT, KNOB_MAX_RATE, KNOB_ONSET_MS,
+    KNOB_PULSE_MS, KNOB_SPEED_MS, KNOB_SPRING_SPEED, KNOB_STAB_BASE_MS, KNOB_STAB_MS,
+    KNOB_STAB_RISE, KNOB_ZERO_DEPTH, TRAVEL_FULL,
 };
 
 /// Press and stab steps of one end that may wait for their turn.
@@ -71,12 +75,17 @@ pub struct Tune {
     /// Its shape, in halves: the share of `onset` that has passed to the power `shape_halves / 2` (2 to 8: linear,
     /// 1.5, square, ... fourth).
     pub shape_halves: u8,
+    /// A due repeat step waits this many ms (0 to 10) before it is sent, so that a release can still cancel it. If a
+    /// key of the pair is on its way up then, it waits as long again for the release to show (`take`).
+    pub hold: u8,
     /// A very hard stroke adds a step.
     pub stab: bool,
 }
 
 /// The longest `Tune::onset`.
 pub const MAX_ONSET_MS: u16 = 5000;
+/// The longest `Tune::hold`.
+pub const MAX_HOLD_MS: u8 = 10;
 /// The highest `Tune::rate`: a step down and up fits it.
 pub const MAX_RATE: u16 = (1000 / (2 * KNOB_PULSE_MS)) as u16;
 
@@ -89,6 +98,7 @@ impl Tune {
         knee: KNOB_KNEE_PERCENT,
         onset: KNOB_ONSET_MS,
         shape_halves: 2,
+        hold: KNOB_HOLD_MS,
         stab: true,
     };
 
@@ -152,6 +162,9 @@ impl Tune {
         }
         if self.onset > MAX_ONSET_MS || self.shape_halves < 2 || self.shape_halves > 8 {
             return Err("onset must be 0..=5000 ms, shape 1..=4 in halves");
+        }
+        if self.hold > MAX_HOLD_MS {
+            return Err("hold must be 0..=10 ms");
         }
         Ok(())
     }
@@ -476,6 +489,10 @@ struct Pair {
     /// The sum towards the next repeat step, and its direction (`UP`, `DOWN`).
     sum: u32,
     dir: usize,
+    /// A repeat step that is due and not sent yet: since when.
+    due: Option<u32>,
+    /// Since when a held key of the pair has been on its way up.
+    lifting: Option<u32>,
     /// Whether a key was held at each end.
     held: [bool; 2],
     /// Since when the key at each end has been in the repeat zone.
@@ -489,6 +506,8 @@ impl Pair {
     const IDLE: Self = Self {
         sum: 0,
         dir: UP,
+        due: None,
+        lifting: None,
         held: [false; 2],
         entered: [None; 2],
         owed: [0; 2],
@@ -571,26 +590,39 @@ impl Pair {
         let net = up.abs_diff(down);
         if let_go || net == 0 || dir != self.dir {
             self.sum = 0;
+            self.due = None;
         }
         self.dir = dir;
+        let rising = input
+            .held
+            .iter()
+            .flatten()
+            .any(|&(key, depth)| history.fall(usize::from(key), depth) > KNOB_HOLD_FALL);
+        self.lifting = rising.then(|| self.lifting.unwrap_or(now));
         if !let_go {
             // never more than one whole step in store
             self.sum = (self.sum + net * dt).min(2 * STEP - 1);
+            if self.sum >= STEP && self.due.is_none() {
+                // the fraction stays, so the rate and the step times come out right
+                self.sum -= STEP;
+                self.due = Some(now);
+            }
         }
     }
 
-    /// Takes the end to step next, if one is due.
-    fn take(&mut self) -> Option<usize> {
+    /// Takes the end to step next, if one is due: a press at once, a repeat after its `hold`.
+    fn take(&mut self, hold: u8, now: u32) -> Option<usize> {
         if let Some(end) = (0..2).find(|&e| self.owed[e] > 0) {
             self.owed[end] -= 1;
-            Some(end)
-        } else if self.sum >= STEP {
-            // the fraction stays, so the rate and the step times come out right
-            self.sum -= STEP;
-            Some(self.dir)
-        } else {
-            None
+            return Some(end);
         }
+        let hold = u32::from(hold);
+        let rising = self.lifting.is_some_and(|t| now.wrapping_sub(t) < hold);
+        if now.wrapping_sub(self.due?) < hold || rising {
+            return None;
+        }
+        self.due = None;
+        Some(self.dir)
     }
 }
 
@@ -648,8 +680,9 @@ impl Knobs {
             pair.sum_up(i, t, &settings.speeds, &self.history, dt, now);
         }
         let mut out = KnobOut::default();
-        self.notches(&mut out);
-        self.pulse(now);
+        let hold = tune.map(|t| t.hold);
+        self.notches(hold, &mut out, now);
+        self.pulse(hold, now);
         match self.down {
             Some((Output::Consumer(u), _)) => out.consumer = u,
             Some((Output::Key(u), _)) => out.key = u,
@@ -659,12 +692,12 @@ impl Knobs {
     }
 
     /// The wheel pairs: a notch is a count, not a press, so it goes out at once.
-    fn notches(&mut self, out: &mut KnobOut) {
-        for (pair, knob) in self.pairs.iter_mut().zip(&KNOBS) {
+    fn notches(&mut self, hold: [u8; NUM_KNOBS], out: &mut KnobOut, now: u32) {
+        for (k, (pair, knob)) in self.pairs.iter_mut().zip(&KNOBS).enumerate() {
             if !matches!(knob.out[UP], Output::Wheel(_) | Output::Pan(_)) {
                 continue;
             }
-            while let Some(end) = pair.take() {
+            while let Some(end) = pair.take(hold[k], now) {
                 match knob.out[end] {
                     Output::Wheel(n) => out.wheel = out.wheel.saturating_add(n),
                     Output::Pan(n) => out.pan = out.pan.saturating_add(n),
@@ -675,7 +708,7 @@ impl Knobs {
     }
 
     /// Ends the step that is down, and starts the next one that is due: the pairs take turns.
-    fn pulse(&mut self, now: u32) {
+    fn pulse(&mut self, hold: [u8; NUM_KNOBS], now: u32) {
         if let Some((_, since)) = self.down
             && now.wrapping_sub(since) >= KNOB_PULSE_MS
         {
@@ -693,7 +726,7 @@ impl Knobs {
         }
         for n in 0..NUM_KNOBS {
             let k = (self.turn + n) % NUM_KNOBS;
-            if let Some(end) = self.pairs[k].take() {
+            if let Some(end) = self.pairs[k].take(hold[k], now) {
                 self.down = Some((KNOBS[k].out[end], now));
                 self.turn = (k + 1) % NUM_KNOBS;
                 return;

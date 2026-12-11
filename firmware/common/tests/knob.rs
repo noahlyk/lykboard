@@ -210,6 +210,7 @@ fn the_rate_starts_at_zero_and_is_continuous() {
     assert!(TUNES.iter().all(|t| t.validate().is_ok()));
     assert_eq!(TUNES[tune::ARROWS].curve(750), 0);
     assert!(Tune { rate: 126, ..c }.validate().is_err());
+    assert!(Tune { hold: 11, ..c }.validate().is_err());
     assert!(Tune { zero: 900, ..c }.validate().is_err());
 }
 
@@ -289,17 +290,21 @@ impl Board {
     }
 }
 
+/// The times `usage` of the arrow keys went down after `n` reports.
+fn presses_since(b: &Board, n: usize) -> usize {
+    b.arrows[n..].iter().filter(|a| a.1 != 0).count()
+}
+
 #[test]
 fn a_spring_release_emits_nothing() {
-    // from every phase of the repeat; a step due in the first 2 ms, before the speed can be seen, may go out
-    for phase in 0..70 {
+    // from every phase of the repeat: nothing starts once the key has moved
+    for phase in 0..200 {
         let mut b = Board::new();
         b.press(U, 1000);
         b.press(SD, 1000);
         b.press(AR, 1000);
-        b.run(200 + phase);
+        b.run(600 + phase);
         let (n, w, a) = (b.reports.len(), b.wheel.len(), b.arrows.len());
-        let from = b.now;
         for d in SPRING {
             for key in [U, SD, AR] {
                 b.set(key, d);
@@ -307,20 +312,50 @@ fn a_spring_release_emits_nothing() {
             b.run(1);
         }
         b.run(1000);
-        let late = |at: u32| at.wrapping_sub(from) > 2 + 2 * KNOB_PULSE_MS;
-        assert!(
-            b.reports[n..].iter().all(|r| r.1 == 0 || !late(r.0)),
-            "{phase}"
-        );
-        assert!(
-            b.wheel[w..].iter().all(|r| r.0.wrapping_sub(from) <= 2),
-            "{phase}"
-        );
-        assert!(
-            b.arrows[a..].iter().all(|r| r.1 == 0 || !late(r.0)),
-            "{phase}"
-        );
+        assert!(b.reports[n..].iter().all(|r| r.1 == 0), "{phase}");
+        assert_eq!(b.wheel.len(), w, "{phase}");
+        assert_eq!(presses_since(&b, a), 0, "{phase}");
     }
+}
+
+#[test]
+fn arrows_at_full_speed_stop_dead() {
+    let mut b = Board::new();
+    b.press(AR, 1000);
+    b.run(600);
+    for phase in 0..100 {
+        b.set(AR, 1000);
+        b.run(600 + phase % 17);
+        let a = b.arrows.len();
+        b.spring(AR);
+        b.run(50);
+        assert_eq!(presses_since(&b, a), 0, "{phase}");
+    }
+}
+
+#[test]
+fn the_hold_does_not_eat_steps_while_the_finger_is_in_control() {
+    // easing 100 units in 200 ms, and a trembling hold: the arrows keep coming at their rate
+    let mut b = Board::new();
+    b.press(AR, 1000);
+    b.run(600);
+    let a = b.arrows.len();
+    b.move_to(AR, 950, 500);
+    assert!(
+        (58..=61).contains(&presses_since(&b, a)),
+        "{}",
+        presses_since(&b, a)
+    );
+    let a = b.arrows.len();
+    for t in 0..1000 {
+        b.set(AR, if t % 2 == 0 { 1000 } else { 985 });
+        b.run(1);
+    }
+    assert!(
+        (114..=121).contains(&presses_since(&b, a)),
+        "{}",
+        presses_since(&b, a)
+    );
 }
 
 #[test]
@@ -617,6 +652,7 @@ fn the_repeat_spins_up_at_the_stated_times() {
             rate: 30,
             onset,
             shape_halves: 2 * shape,
+            hold: 0,
             stab: false,
             ..Tune::DEFAULT
         };
@@ -689,7 +725,13 @@ fn the_default_arrows_reach_120_taps_a_second() {
     b.set(AR, 1000);
     b.run(1300);
     let downs: Vec<u32> = b.arrows.iter().filter(|a| a.1 != 0).map(|a| a.0).collect();
-    let at: Vec<u32> = downs.iter().map(|t| t.wrapping_sub(downs[0])).collect();
+    // every repeat goes out its `hold` after it is due
+    let hold = u32::from(TUNES[tune::ARROWS].hold);
+    let at: Vec<u32> = downs
+        .iter()
+        .enumerate()
+        .map(|(n, t)| t.wrapping_sub(downs[0]) - if n == 0 { 0 } else { hold })
+        .collect();
     for (got, want) in at.iter().zip([0, 131, 165, 189]) {
         assert!(got.abs_diff(want) <= 4, "{at:?}");
     }

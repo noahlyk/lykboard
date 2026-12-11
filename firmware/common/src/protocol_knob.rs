@@ -4,7 +4,7 @@
 //! tuning count u8, key count u8, every tuning (`TUNE_LEN` bytes), every key's spring-return speed (u8, units of travel
 //! per ms, 0 = not measured), CRC-32 of everything before it. Anything wrong gives the defaults.
 //!
-//! A tuning: zero u16, full u16, rate u16, power u8, knee u8, onset u16, shape in halves u8, stab u8.
+//! A tuning: zero u16, full u16, rate u16, power u8, knee u8, onset u16, shape in halves u8, stab u8, hold ms u8.
 //!
 //! Commands (byte 0), answered with `[command, status, ...]`:
 //!
@@ -31,7 +31,7 @@ pub mod cmd {
     pub const LAST: u8 = 0xDF;
 }
 
-pub const TUNE_LEN: usize = 12;
+pub const TUNE_LEN: usize = 13;
 const MAGIC: [u8; 4] = *b"STKN";
 const VERSION: u16 = 1;
 const HEADER_LEN: usize = 8;
@@ -49,6 +49,7 @@ fn encode_tune(t: Tune, b: &mut [u8]) {
     b[8..10].copy_from_slice(&t.onset.to_le_bytes());
     b[10] = t.shape_halves;
     b[11] = u8::from(t.stab);
+    b[12] = t.hold;
 }
 
 /// A tuning that passes `Tune::validate`.
@@ -62,6 +63,7 @@ fn decode_tune(b: &[u8]) -> Option<Tune> {
         knee: b[7],
         onset: u(8),
         shape_halves: b[10],
+        hold: b[12],
         stab: match b[11] {
             0 => false,
             1 => true,

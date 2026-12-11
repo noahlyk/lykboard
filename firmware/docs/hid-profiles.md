@@ -328,7 +328,11 @@ would change the units of the mouse keys' wheel too).
   At 30/s and 400 ms linear the steps fall at 0, 163, 231, 283 ms.
 - **Lift:** `1 - (v / cut)^4`, 0 from `v = cut`, with `v` the key's upward speed over 2 ms and `cut` `knee` percent
   (70) of the speed its spring returns it at (per key, `KnobSettings::speeds`; 100 units/ms when not measured). Slow,
-  controlled lifts are almost unscaled. A step due within the first 2 ms of a release can still go out.
+  controlled lifts are almost unscaled.
+- **Hold:** a due repeat step (not the press) is sent `hold` ms later (3, per pair, 0-10), so a release that has started
+  cancels it. No step goes out in the first `hold` ms after a key starts rising (10 or more in 2 ms): a
+  spring has cancelled it by then, a controlled ease has not. Only a release beginning in the last millisecond before a
+  step goes out still gets that step.
 - **Both keys:** `rate(up) - rate(down)`; the sign is the direction. Zero when the depths are equal.
 - The sum is dropped when the net rate is zero or changes sign, and when a key is let go; nothing is queued after that.
 - **Stab:** travel from the shallowest depth in the 4 ms before the press to the deepest in the 5 ms after of 850 or
@@ -338,9 +342,9 @@ Host-tested only (`common/tests/knob.rs`).
 
 Settings and calibration (`common/src/protocol_knob.rs`, page format and byte layout in its module comment): vendor
 commands 0xD0 Get, 0xD1 Set, 0xD2 Save, 0xD3 Defaults, 0xD4 Speeds (`lykboard-calib knob ...`; a firmware without them
-answers `UnknownCommand`). The tunings and the 76 spring speeds live in a 160-byte page of the store image, after the
+answers `UnknownCommand`). The tunings and the 76 spring speeds live in a 166-byte page of the store image, after the
 LED page. Tunings outside their limits (zero < full <= 1000, rate 1-125, power 1-4, knee 10-100 %, onset <= 5000 ms,
-shape 1-4 in halves) are refused. The recovery combo resets the tunings, not the speeds.
+shape 1-4 in halves, hold 0-10 ms) are refused. The recovery combo resets the tunings, not the speeds.
 
 Spring speed (`common/src/calib.rs`): during the press phase of calibration, each reading goes through a median of 3;
 a return from 80 % to 20 % of travel taking 1-12 ms is timed, and the second fastest of the fastest three counts (one,

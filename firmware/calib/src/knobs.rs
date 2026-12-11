@@ -15,14 +15,15 @@ pub trait KnobLink {
 pub const USAGE: &str = "\
 knob commands (analog knobs; changes apply at once and are RAM only until `knob save`):
   knob get                                  every tuning
-  knob set <name> [--zero D] [--full D] [--rate N] [--power 1-4] [--knee PCT] [--onset MS] [--shape 1-4] [--stab on|off]
+  knob set <name> [--zero D] [--full D] [--rate N] [--power 1-4] [--knee PCT] [--onset MS] [--shape 1-4] [--hold MS] [--stab on|off]
   knob save                                 write the tunings to flash
   knob reset                                default tunings (RAM); the measured speeds stay
   knob speeds                               spring-return speed of every key (calibrate to measure them)
 names: volume mic brightness scroll hscroll arrows. D is a depth 0-1000 (1000 = bottom).
 zero: no repeat down to here; full: the top rate from here; rate: steps/s at the bottom (1-125); power: curve shape
 between zero and full; onset/shape: spin-up time and its exponent (halves, e.g. 1.5; 0 ms = off); knee: percent of the
-spring speed from which a rising key counts as let go; stab: a hard stroke adds a step.";
+spring speed from which a rising key counts as let go; hold: ms (0-10) a repeat step waits so a release can cancel
+it; stab: a hard stroke adds a step.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cmd {
@@ -74,6 +75,7 @@ fn apply(mut t: Tune, opts: &[(String, String)]) -> Result<Tune, String> {
             "--power" => t.power = byte()?,
             "--knee" => t.knee = byte()?,
             "--onset" => t.onset = number()?,
+            "--hold" => t.hold = byte()?,
             "--shape" => {
                 let (whole, half) = v.split_once('.').unwrap_or((v, "0"));
                 let half = match half {
@@ -104,7 +106,7 @@ fn apply(mut t: Tune, opts: &[(String, String)]) -> Result<Tune, String> {
 
 fn line(index: usize, t: Tune) -> String {
     format!(
-        "{:<11} zero {:>4}  full {:>4}  rate {:>3}  power {}  knee {:>3}  onset {:>4}  shape {}  stab {}\n",
+        "{:<11} zero {:>4}  full {:>4}  rate {:>3}  power {}  knee {:>3}  onset {:>4}  shape {}  hold {:>2}  stab {}\n",
         TUNE_NAMES[index],
         t.zero,
         t.full,
@@ -113,6 +115,7 @@ fn line(index: usize, t: Tune) -> String {
         t.knee,
         t.onset,
         f32::from(t.shape_halves) / 2.0,
+        t.hold,
         if t.stab { "on" } else { "off" }
     )
 }
@@ -191,12 +194,12 @@ mod tests {
     use std::cell::RefCell;
 
     use steno_common::knob::{KnobSettings, tune};
-    use steno_common::protocol_knob::{from_page, handle, to_page};
+    use steno_common::protocol_knob::{PAGE_LEN, from_page, handle, to_page};
 
     use super::*;
 
     /// The board's side over the wire bytes.
-    struct Fake(RefCell<(KnobSettings, Option<[u8; 160]>)>);
+    struct Fake(RefCell<(KnobSettings, Option<[u8; PAGE_LEN]>)>);
 
     impl KnobLink for Fake {
         fn knob(&self, req: Request) -> Result<Response, String> {
@@ -246,7 +249,7 @@ mod tests {
         let mut bad = page;
         bad[10] ^= 1;
         assert_eq!(from_page(&bad), KnobSettings::DEFAULT);
-        assert_eq!(from_page(&[0xFF; 160]), KnobSettings::DEFAULT);
+        assert_eq!(from_page(&[0xFF; PAGE_LEN]), KnobSettings::DEFAULT);
         go(&f, "reset").unwrap();
         assert_eq!(f.0.borrow().0.tunes, KnobSettings::DEFAULT.tunes);
         let speeds = go(&f, "speeds").unwrap();

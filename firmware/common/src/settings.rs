@@ -70,6 +70,11 @@ pub const MOUSE_WHEEL_MAX: u32 = 40;
 pub const KNOB_ZERO_DEPTH: u16 = 500;
 pub const KNOB_FULL_DEPTH: u16 = 900;
 pub const KNOB_MAX_RATE: u16 = 15;
+/// A due repeat step is sent this much later (per pair, `Tune::hold`), so that a release can still cancel it.
+pub const KNOB_HOLD_MS: u8 = 3;
+/// A key this far above where it was within `KNOB_SPEED_MS` when a held step would go out is looked at a little
+/// longer. Above the sensor noise.
+pub const KNOB_HOLD_FALL: u16 = 10;
 /// A repeat spins up from 0 to its rate over this long after the key enters the repeat zone (linear by default): a
 /// tap is one step.
 pub const KNOB_ONSET_MS: u16 = 400;

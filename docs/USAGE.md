@@ -361,6 +361,7 @@ calib knob get
 calib knob set arrows --rate 90 --onset 400 --shape 2   # top rate (steps/s), spin-up time (ms, 0 = off), its curve
 calib knob set scroll --zero 400 --full 900 --power 2   # where repeat starts and tops out (1000 = bottom), curve
 calib knob set volume --knee 60 --stab off              # when a lift counts as let go (% of spring speed), stab step
+calib knob set arrows --hold 3                          # ms a repeat waits so that letting go can cancel it
 calib knob save                                          # until then the change is RAM only
 ```
 
