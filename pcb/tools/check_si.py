@@ -15,10 +15,10 @@ Rules (limits in LIMITS; the USB pair's own length match and reference plane are
  2. crystal keep-out: no signal copper (track, via, pad) of a foreign net on the crystal's own layer within
     `xtal_margin_mm` (0.5 mm) of the Y1 body.  Own nets HSE_IN / HSE_OUT and the DC copper GND, +3V3, +3V3A and NRST may be
     there; a toggling line next to a 25 MHz oscillator pulls its phase and injects jitter.
- 3. analog ground reference: every analog track segment (the victims above) has filled GND (or +3V3A) copper on the adjacent inner
+ 3. analog ground reference: every analog track segment (the victims above) has filled GND (or +3V3S) copper on the adjacent inner
     layer under all but at most `ref_gap_mm` (1 mm) of its length (samples every 0.25 mm on the centre line, skipping 0.8 mm
     round the net's own vias and pads, where the plane has to be open).  A plane gap under a track returns its current around the gap.  F.Cu -> In1.Cu (GND); B.Cu -> In2.Cu
-    (+3V3A plane: its GND islands and the sensor / mux decoupling vias count only where the fill is GND).
+    (+3V3S plane: its GND islands and the sensor / mux decoupling vias count only where the fill is GND).
 Victims listed in pcb/audit_known.json do not fail the run unless --strict.  Exit 1 on any other finding; one summary line."""
 import argparse
 import math
@@ -102,7 +102,7 @@ def long_parallels(b, limits=LIMITS):
     return sorted(out, key=lambda x: -x[1])
 
 
-QUIET = ("GND", "+3V3", "+3V3A", "NRST", "")   # DC copper that may sit next to the crystal (NRST is a static input once running)
+QUIET = ("GND", "+3V3", "+3V3A", "+3V3S", "NRST", "")   # DC copper that may sit next to the crystal (NRST is a static input once running)
 
 
 def crystal_intruders(b, xtal="Y1", limits=LIMITS):
@@ -135,8 +135,8 @@ def crystal_intruders(b, xtal="Y1", limits=LIMITS):
     return out
 
 
-def reference_gaps(b, limits=LIMITS, victims=is_victim, ref_nets=("GND", "+3V3A")):
-    """[(net, layer, uncovered mm, x, y)] victim tracks with a run of more than `ref_gap_mm` without filled GND / +3V3A
+def reference_gaps(b, limits=LIMITS, victims=is_victim, ref_nets=("GND", "+3V3S")):
+    """[(net, layer, uncovered mm, x, y)] victim tracks with a run of more than `ref_gap_mm` without filled GND / +3V3S
     copper on the adjacent inner layer.  Samples within `via_skip_mm` of one of the net's own vias or pads are skipped (the
     plane has to be open there: the via passes through it)."""
     segs, vias = pcbq.tracks(b)
@@ -188,7 +188,7 @@ def main():
     xi = crystal_intruders(b)
     prob += ["foreign copper %s %s (%.2f, %.2f) within %.1f mm of the crystal" % (n, l, x, y, LIMITS["xtal_margin_mm"]) for n, l, x, y in xi]
     rg = reference_gaps(b)
-    prob += ["%s %s from (%.2f, %.2f): %.1f mm of track over no GND / +3V3A fill on the adjacent plane" % (n, l, x, y, g) for n, l, g, x, y in rg]
+    prob += ["%s %s from (%.2f, %.2f): %.1f mm of track over no GND / +3V3S fill on the adjacent plane" % (n, l, x, y, g) for n, l, g, x, y in rg]
     pcbq.finish("si", prob, "%d victims too long beside noisy nets, %d crystal intruders, %d analog segments without GND reference" % (len(lp), len(xi), len(rg)))
 
 

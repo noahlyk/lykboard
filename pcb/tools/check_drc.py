@@ -3,8 +3,8 @@
 
     python3 tools/check_drc.py [--pcb kicad/steno.kicad_pcb]
 
-Fails on any violation or unconnected item except
- * silk_edge_clearance (the USB-C shell overhangs the board edge by design), and
+Fails on any violation (the silk ones too: over pads / holes / cut-outs, overlapping, over the edge) or unconnected
+item except
  * pth_inside_courtyard for the USB-C J1: its through-hole pins and shell legs come through to the top side under the
    column-7 switch's placeholder courtyard.  OPEN HARDWARE GATE (docs/HARDWARE-GATES.md, "USB-C under the column-7
    switch"): settled with the real Gateron Jade footprint (bottom-housing size, pin-tail clearance); fallback = an SMT
@@ -24,8 +24,6 @@ bad, allowed = [], 0
 for v in r.get("violations", []):
     typ = v["type"]
     desc = " | ".join(i["description"] for i in v.get("items", []))
-    if typ == "silk_edge_clearance":
-        continue
     if typ in ("pth_inside_courtyard", "npth_inside_courtyard") and " of J1" in desc and "Footprint SW" in desc:   # shield stakes / locating pegs: 0.6 mm, inside the 1.2 mm board
         allowed += 1
         continue

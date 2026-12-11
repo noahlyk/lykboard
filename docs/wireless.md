@@ -424,19 +424,16 @@ keep-out; charger U700 (79.5, 38). New parts keep 0.5 mm of soldering room to th
 | PB6 | RADIO_WAKE | out | high = bytes coming |
 | PD7 | RADIO_RST | out, open drain | low = module in reset (needs UICR PSELRESET, set at first flash) |
 | PD4 / PD3 | RADIO_SWDIO / RADIO_SWCLK | io / out | the F723 can flash the module; same nets on J800 |
-| PE11 | SENS_OFF | out | **low or floating = sensors on** (1 M pull-down), high = off |
+| PB11 | SENS_OFF | out | **low or floating = sensors on** (1 M pull-down), high = off |
 | PC13 | PWR_SENSE | in | **high = switch latched (on)**, low = off; 100 k series; EXTI13 |
 | PE14 | PGOOD_N | in, pull-up | low = USB power present; EXTI14 |
-| PE15 | CHG_N | in, pull-up | low = charging |
-| PE12 | CHG_EN1 | out or hi-Z | board pull-up to VBUS (100 k) |
-| PE13 | CHG_EN2 | out or hi-Z | board pull-down (100 k) |
-| PC3 | CC1_SENSE | analog | CC1 through 10 k (ADC123 IN13) |
-| PA5 | CC2_SENSE | analog | CC2 through 10 k (ADC12 IN5) |
-| PA4 | VBAT_SENSE | analog | cell / 2 (1 M / 1 M, 100 nF; long sample time) |
+| PC2 | CHG_N | in, pull-up | low = charging |
+| PA5 | VBAT_SENSE | analog | cell / 2 (1 M / 1 M, 100 nF; long sample time; ADC12 IN5) |
 | PB8 / PB7 | LED_EN / LED_FAULT | unchanged | LED supply now from SYS |
 
-Input limit (BQ24075 EN2, EN1): left alone = 01 = 500 mA. EN1 low and EN2 high = ILIM resistor = about 700 mA (only when
-CC shows 1.5 A or 3 A; the 0.75 A PTC stays). Both high = standby. Charge current 400 mA fixed, CE tied on.
+Input limit: fixed at 500 mA (owner, rev C): BQ24075 EN2 (pin 5) to GND, EN1 (pin 6) to VBUS through 100 k (R703). TI
+SLUS810 table: EN2 EN1 = 0 1 is USB500; both pins have about 285 k pull-downs, so EN1 sits near 3.7 V at 5 V (VIH 1.4 V).
+No CC sensing. Charge current 400 mA fixed, CE tied on.
 
 Radio module (E73) side: RXD P0.13, TXD P0.24, WAKE in P1.09, IRQ out P0.05, nRESET P0.18, SWD, crystal on P0.00 / P0.01.
 USB pins unused, VBUS open, VDDH = VDD = +3V3.

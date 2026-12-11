@@ -37,7 +37,7 @@ MAX_DETOUR = 2.5                    # mm of new track per layer the maze may spe
 DIRS = ((1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1))
 LAYERS = (F, B)
 EPS = 0.002
-POWER = {"+3V3", "+3V3A", "VCAP1", "VCAP2", "VDD12OTGHS"}
+POWER = {"+3V3", "+3V3A", "+3V3S", "VCAP1", "VCAP2", "VDD12OTGHS"}
 STANDOFF_KEEP = 1.6                 # mm from a standoff centre (router/export_board.py)
 
 
@@ -843,7 +843,7 @@ class Board:
     def split(self, via, size, gap):
         """a GND / plane via shared by several pads with no room for it between them: one via per pad instead.  The old
         tracks to the old spot dangle and finalize.py removes them."""
-        if via.GetNetname() not in ("GND", "+3V3A"):
+        if via.GetNetname() not in ("GND", "+3V3S"):
             return False
         old, code = xy(via.GetPosition()), via.GetNetCode()
         ends, pads, _ = self.attached(via)

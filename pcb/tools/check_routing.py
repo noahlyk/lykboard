@@ -77,7 +77,7 @@ def crossings_and_loops(b):
     return cross, loops
 
 
-PLANES = {"GND", "+3V3A"}
+PLANES = {"GND", "+3V3S"}
 REDUNDANT_MIN = 0.4     # mm; shorter pieces are the poke of a track end past its pad
 
 

@@ -33,7 +33,7 @@ M = 1e6
 EPS = 2e-4                       # mm
 SHORT = 0.5                      # a segment shorter than this costs extra
 TINY = 0.2                       # and the chamfer pass leaves none shorter than this
-POWER = ("+3V3", "+3V3A", "+3V3B", "VBUS", "VBUS_RAW", "LED_5V")
+POWER = ("+3V3", "+3V3A", "+3V3S", "+3V3B", "VBUS", "VBUS_RAW", "LED_5V")
 LAYERS = (pcbnew.F_Cu, pcbnew.B_Cu)
 D = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)]
 
@@ -412,7 +412,7 @@ class Run:
     def need(self, o):
         """the gap this run has to keep to o: the comfortable one, or what it has now if that is less"""
         t = self.target(o)
-        if o.kind in ("track", "pad", "via", "web") and t == 0.2 and "+3V3A" not in (self.net, o.net):   # (net class: 0.2)
+        if o.kind in ("track", "pad", "via", "web") and t == 0.2 and not {"+3V3A", "+3V3S"} & {self.net, o.net}:   # (net class: 0.2)
             t = self.floor
         return min(t, self.old_gap(o))
 

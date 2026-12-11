@@ -14,7 +14,7 @@ import sys
 
 import pcbnew
 
-PLANE = ("GND", "+3V3A", "+3V3", "+3V3B")
+PLANE = ("GND", "+3V3S", "+3V3", "+3V3B")
 BOTH = (pcbnew.F_Cu, pcbnew.B_Cu)
 
 
@@ -35,7 +35,7 @@ def main(src, dst):
         if code <= 0:
             continue
         name = b.FindNet(code).GetNetname()
-        if name in ("GND", "+3V3A") or name.startswith("USB_D"):      # plane fan-out and the matched pair: as drawn
+        if name in ("GND", "+3V3S") or name.startswith("USB_D"):      # plane fan-out and the matched pair: as drawn
             continue
         plane = name in PLANE
         n = len(items)

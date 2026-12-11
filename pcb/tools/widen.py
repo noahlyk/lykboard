@@ -11,7 +11,7 @@ import sys
 import pcbnew
 
 M = 1e6
-NETS = ("+3V3", "+3V3A", "+3V3B", "VBUS", "VBUS_RAW", "LED_5V")
+NETS = ("+3V3", "+3V3A", "+3V3S", "+3V3B", "VBUS", "VBUS_RAW", "LED_5V")
 WIDTHS = (0.5, 0.4, 0.35, 0.3, 0.25, 0.2)
 CLR = 0.15          # the house clearance
 b = pcbnew.LoadBoard(sys.argv[1])
@@ -65,7 +65,7 @@ def free(t, w, clr=CLR):
                 if o.GetNetCode() == code and not (o.GetClass() == "PAD" and not o.GetNetCode()):
                     continue
                 # the +3V3A net class keeps 0.2 mm (the analog supply), everything else the house clearance
-                gap = 0.2 if "+3V3A" in (t.GetNetname(), o.GetNetname()) else clr
+                gap = 0.2 if {"+3V3A", "+3V3S"} & {t.GetNetname(), o.GetNetname()} else clr
                 if o.GetClass() == "PAD":
                     if o.IsOnLayer(layer) and o.GetEffectiveShape(layer).Collide(sh, int(gap * M)):
                         return False

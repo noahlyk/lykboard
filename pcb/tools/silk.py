@@ -34,7 +34,7 @@ M = 1e6
 V = pcbnew.VECTOR2I
 KEY_ID = re.compile(r"^(R\d+C\d+|T\d+)$")
 CELL = 2.0
-REF_STEP, REF_ROUNDS = 0.1, 12    # mm between the spots tried for a reference; orders tried to leave as few out as possible
+REF_STEP, REF_ROUNDS = 0.1, 14    # mm between the spots tried for a reference; orders tried to leave as few out as possible
 # what is printed beside bare pads (generate.py imports these): test pads by net, J2 by pin, one name per pad pair / row
 TP_LABEL = {"VBUS": "VBUS", "+3V3": "3V3", "+3V3A": "3V3A", "GND": "GND", "MUX_S0": "S0", "MUX_S1": "S1",
             "MUX_S2": "S2", "MUX0_OUT": "M0", "MUX9_OUT": "M9", "SCAN_STROBE": "STB", "USB_DP": "D+", "USB_DM": "D-",
@@ -189,10 +189,10 @@ class Silk:
         t.SetTextSize(V(mm(h), mm(h)))
         t.SetTextThickness(mm(self.s["t"]))
 
-    def place(self, t, ax, ay, radius, grid, angles=(0, 90), step=0.25):
+    def place(self, t, ax, ay, radius, grid, angles=(0, 90), step=0.25, under=None, accept=None):
         """put text t on the free spot nearest to (ax, ay) mm within radius; True if one was found (and the spot is then taken).
         The text box is measured once per angle and moved arithmetically (so a fine step stays quick); the spot found is
-        then measured for real."""
+        then measured for real.  `under`: a second grid to stay off (part bodies); `accept(box)`: a further test."""
         steps = int(radius / step)
         cands = [(i * step, j * step) for i in range(-steps, steps + 1) for j in range(-steps, steps + 1)
                  if (i * step) ** 2 + (j * step) ** 2 <= radius * radius]
@@ -202,7 +202,8 @@ class Silk:
             t.SetPosition(V(mm(ax), mm(ay)))
             base = rect(t.GetBoundingBox(), self.s["gap"])
             for dx, dy in cands:
-                if grid.hit((base[0] + dx, base[1] + dy, base[2] + dx, base[3] + dy)):
+                box = (base[0] + dx, base[1] + dy, base[2] + dx, base[3] + dy)
+                if grid.hit(box) or (under and under.hit(box)) or (accept and not accept(box)):
                     continue
                 t.SetPosition(V(mm(ax + dx), mm(ay + dy)))
                 bb = t.GetBoundingBox()
@@ -273,6 +274,22 @@ class Silk:
                 for strip in strips([(o.CPoint(k).x / M, o.CPoint(k).y / M) for k in range(o.PointCount())]):
                     g.add(strip)
         return g
+
+    def bodies(self):
+        """[(ref, box)] of what each soldered part covers: its Fab outline, else its courtyard (switch bodies are on top)"""
+        out = []
+        for f in self.b.GetFootprints():
+            name = str(f.GetFPID().GetLibItemName())
+            if name.startswith(("SW_PLACEHOLDER", "Standoff", "TestPoint", "PadPair")) or f.GetReference().startswith("H"):
+                continue
+            body = [rect(d.GetBoundingBox()) for d in f.GraphicalItems() if d.GetLayer() == pcbnew.B_Fab and d.GetClass() == "PCB_SHAPE"]
+            if not body:
+                c = f.GetCourtyard(pcbnew.B_CrtYd)
+                body = [rect(c.BBox(), -0.2)] if c.OutlineCount() else [rect(p.GetBoundingBox()) for p in f.Pads()]
+            if body:
+                out.append((f.GetReference(), (min(q[0] for q in body), min(q[1] for q in body),
+                                               max(q[2] for q in body), max(q[3] for q in body))))
+        return out
 
     def label_grid(self, grid):
         """`grid` plus every part's courtyard: the board label must stay readable with all parts soldered"""
@@ -715,11 +732,30 @@ class Silk:
             self.style(f.Reference())
             f.Reference().SetVisible(True)
 
+        bodies = self.bodies()
+        under = Grid()
+        for _, box in bodies:
+            under.add(box)
+        own = dict(bodies)
+
+        def gap(a, c):
+            return math.hypot(max(a[0] - c[2], c[0] - a[2], 0), max(a[1] - c[3], c[1] - a[3], 0))
+
         def spot(f, g):
             r, c, ref = f.Reference(), f.GetPosition(), f.GetReference()
             far = 9.0 if not ref.startswith(("C", "R")) else s["ref_radius"] + 2.0   # chips and diodes are searched further than passives
-            return (self.place(r, c.x / M, c.y / M, s["ref_radius"], g, step=REF_STEP)
-                    or self.place(r, c.x / M, c.y / M, far, g, step=REF_STEP))
+            mine = own.get(ref)
+            near = [b for n, b in bodies if n != ref and mine and gap(mine, b) < 14]
+
+            def unambiguous(box):            # the label is at least as near to its own part as to any other
+                return mine is None or all(gap(box, mine) <= gap(box, other) + 0.05 for other in near)
+
+            # best: outside every body and next to its own part; then closer rules give way one by one
+            for kw in ({"under": under, "accept": unambiguous}, {"accept": unambiguous}, {"under": under}, {}):
+                for radius in (s["ref_radius"], far):
+                    if self.place(r, c.x / M, c.y / M, radius, g, step=REF_STEP, **kw):
+                        return True
+            return False
 
         # placing is greedy, so the order decides who finds room: try again with the ones left out going first, keep the best
         order, best = refs, None

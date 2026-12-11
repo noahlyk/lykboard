@@ -6,7 +6,8 @@
 Model (all numbers are assumptions with their source; none is measured on a built board):
  * Currents (pcb/README.md 5.4 "Power"): 76 sensors 1.4 mA each (2 x the 0.7 mA typical; the datasheet gives no
    maximum, UNVERIFIED), 10 muxes 0.1 mA each, VDDA + VREF+ 5.9 mA (DS11853 Table 67), MCU + HS PHY 220 mA spread over its
-   +3V3 pins (170 mA all peripherals on + 50.2 mA PHY).  The +3V3A rail is fed through R333 / FB1 from +3V3.  VBUS carries
+   +3V3 pins (170 mA all peripherals on + 50.2 mA PHY).  The +3V3A rail is fed through R333 / FB1 from +3V3, and the gated sensor / mux rail
+   +3V3S through the switch Q703 from +3V3A.  VBUS carries
    the whole 333 mA planning load; the port may supply 500 mA, which is what the VBUS tracks are checked for.
  * Copper: rho 1.72e-8 ohm m (20 C), thickness from the board stackup (outer 35 um = 0.49 mohm/sq, inner 15.2 um =
    1.13 mohm/sq), vias 0.3 mm drill with 25 um plating.  Zones are meshed on 1 mm cells; every track, via and pad of the net
@@ -15,14 +16,14 @@ Model (all numbers are assumptions with their source; none is measured on a buil
  * IPC-2221: I = k dT^0.44 A^0.725 (A in mil^2; k 0.048 external, 0.024 internal; dT 10 C): the width a track needs for
    the current the solver puts through it.
 Checks (limits in the LIMITS block below):
- 1. every track segment of VBUS_RAW / VBUS is at least the IPC width for 0.5 A; every +3V3 / +3V3A segment at least the
+ 1. every track segment of VBUS_RAW / VBUS is at least the IPC width for 0.5 A; every +3V3 / +3V3S segment at least the
     IPC width for its solved current;
- 2. copper drop from the +3V3A entry (R333 / FB1 output) to the farthest sensor <= 10 mV (ratiometric sensors: the 2-layer board,
+ 2. copper drop from the +3V3S entry (Q703 output) to the farthest sensor <= 10 mV (ratiometric sensors: the 2-layer board,
     pcb/HISTORY.md 3, accepted 9 mV, about 4 LSB, static, removed by calibration), and from the +3V3 source to the farthest MCU VDD pin <= 33 mV
     (1 % of 3.3 V);
  3. every MCU VDD / VDDA / VCAP / VDD12OTGHS pin has a capacitor of its own net within 5 mm (pad centre to pad centre;
     ~1 nH/mm of trace puts 5 mm at ~7 ohm at the 216 MHz core clock, against 0.3 ohm for the capacitor itself);
- 4. every sensor has its parts as the schematic intends: 100 nF between its +3V3A and GND within 5 mm, 2.2 k from its
+ 4. every sensor has its parts as the schematic intends: 100 nF between its +3V3S and GND within 5 mm, 2.2 k from its
     output (RAW) to SENSE, 22 nF from SENSE to GND, sensor pad 3 on GND.
 Pins listed in pcb/audit_known.json do not fail the run unless --strict.  Exit 1 on any other finding; one summary line."""
 import argparse
@@ -361,7 +362,7 @@ def mcu_supply_caps(b, limit=None, mcu="U300"):
     out, ok = [], 0
     for p in u.Pads():
         n = p.GetNetname()
-        if not (n in ("+3V3", "+3V3A") or n.startswith(("VCAP", "VDD"))) or n == "VDDA":
+        if not (n in ("+3V3", "+3V3A", "+3V3S") or n.startswith(("VCAP", "VDD"))) or n == "VDDA":
             continue
         if n in ("+3V3A",) and p.GetNumber() not in ("20", "21"):
             continue
@@ -380,7 +381,7 @@ def mcu_supply_caps(b, limit=None, mcu="U300"):
 
 
 def check_sensor_parts(b, limit=None):
-    """[problem] per sensor: 100 nF +3V3A-GND near it, 2.2 k RAW-SENSE, 22 nF SENSE-GND, pad 3 GND"""
+    """[problem] per sensor: 100 nF +3V3S-GND near it, 2.2 k RAW-SENSE, 22 nF SENSE-GND, pad 3 GND"""
     limit = limit or LIMITS["sensor_cap_mm"]
     prob = []
     pads_by_net = {}
@@ -391,8 +392,8 @@ def check_sensor_parts(b, limit=None):
     for ref, s in sorted(sensors(b).items()):
         pn = {p.GetNumber(): p for p in s.Pads()}
         raw = pn["2"].GetNetname()
-        if pn["1"].GetNetname() != "+3V3A" or pn["3"].GetNetname() != "GND" or not raw.startswith("RAW_"):
-            prob.append("%s pads are %s / %s / %s, not +3V3A / RAW / GND" % (ref, pn["1"].GetNetname(), raw, pn["3"].GetNetname()))
+        if pn["1"].GetNetname() != "+3V3S" or pn["3"].GetNetname() != "GND" or not raw.startswith("RAW_"):
+            prob.append("%s pads are %s / %s / %s, not +3V3S / RAW / GND" % (ref, pn["1"].GetNetname(), raw, pn["3"].GetNetname()))
             continue
         sense = "SENSE_" + raw[4:]
 
@@ -404,14 +405,14 @@ def check_sensor_parts(b, limit=None):
                         yield f, p
         r = list(two_pin("2.2k", raw, sense))
         c22 = list(two_pin("22n", sense, "GND"))
-        c100 = [(f, p) for f, p in two_pin("100n", "+3V3A", "GND")
+        c100 = [(f, p) for f, p in two_pin("100n", "+3V3S", "GND")
                 if math.hypot((p.GetPosition().x - pn["1"].GetPosition().x) / M, (p.GetPosition().y - pn["1"].GetPosition().y) / M) <= limit]
         if len(r) != 1:
             prob.append("%s: %d 2.2k resistors between %s and %s" % (ref, len(r), raw, sense))
         if len(c22) != 1:
             prob.append("%s: %d 22n capacitors between %s and GND" % (ref, len(c22), sense))
         if len(c100) < 1:
-            prob.append("%s: no 100n between +3V3A and GND within %.1f mm of its supply pad" % (ref, limit))
+            prob.append("%s: no 100n between +3V3S and GND within %.1f mm of its supply pad" % (ref, limit))
         if len(r) == 1 and len(c22) == 1 and len(c100) >= 1:
             n_ok += 1
     return prob, n_ok
@@ -448,26 +449,26 @@ def analyse(b, pcb_path, strict=False):
         pr.append("+3V3 copper drop to the farthest MCU VDD pin %.1f mV > %.0f mV" % (mcu_drop * 1e3, LIMITS["mcu_drop_v"] * 1e3))
     for w in check_widths(b, thick, cur, seg_tag):
         pr.append("+3V3 segment %s %s (%.2f, %.2f) %.3f mm < IPC %.3f mm for %.3f A" % w)
-    # +3V3A: from the R333 / FB1 output to every sensor
+    # +3V3S: from the sensor-rail switch Q703 to every sensor
     def load33a(ref, q):
         if ref in sensors(b) and q.GetNumber() == "1":
             return LOADS["sensor_a"]
-        if ref.startswith("U2") and len(ref) == 4 and q.GetNetname() == "+3V3A" and q.GetNumber() == "16":
+        if ref.startswith("U2") and len(ref) == 4 and q.GetNetname() == "+3V3S" and q.GetNumber() == "16":
             return LOADS["mux_a"]
         if ref == "U300" and q.GetNumber() in ("20", "21"):
             return LOADS["vdda_a"] / 2
         return 0
-    na, drop, cur, seg_tag, loads, unreach = rail_solution(b, thick, "+3V3A", {("R333", "2"), ("FB1", "2")}, load33a)
+    na, drop, cur, seg_tag, loads, unreach = rail_solution(b, thick, "+3V3S", {("Q703", "3")}, load33a)
     for u in unreach:
-        pr.append("+3V3A load %s is not connected to the R333 / FB1 output" % (u[1:3],))
+        pr.append("+3V3S load %s is not connected to the sensor-rail switch Q703" % (u[1:3],))
     sd = [(drop.get(na.find(k), 0), k[1]) for k in loads if k[1] in sensors(b)]
     vd = [drop.get(na.find(k), 0) for k in loads if k[1] == "U300"]
     worst = max(sd) if sd else (0, "-")
     res["info"].update(sensor_drop_mv=worst[0] * 1e3, sensor_worst=worst[1], vdda_drop_mv=(max(vd) if vd else 0) * 1e3)
     if worst[0] > LIMITS["sensor_drop_v"]:
-        pr.append("+3V3A copper drop to sensor %s %.2f mV > %.0f mV" % (worst[1], worst[0] * 1e3, LIMITS["sensor_drop_v"] * 1e3))
+        pr.append("+3V3S copper drop to sensor %s %.2f mV > %.0f mV" % (worst[1], worst[0] * 1e3, LIMITS["sensor_drop_v"] * 1e3))
     for w in check_widths(b, thick, cur, seg_tag):
-        pr.append("+3V3A segment %s %s (%.2f, %.2f) %.3f mm < IPC %.3f mm for %.3f A" % w)
+        pr.append("+3V3S segment %s %s (%.2f, %.2f) %.3f mm < IPC %.3f mm for %.3f A" % w)
     bad, ok = mcu_supply_caps(b)
     res["info"]["mcu_pins_ok"] = ok
     known_far = set() if strict else set(pcbq.known("power", "mcu_supply_pins_far_from_cap", []))
@@ -487,7 +488,7 @@ def main():
     b = pcbq.load(a.pcb)
     r = analyse(b, a.pcb, a.strict)
     i = r["info"]
-    pcbq.finish("power", r["problems"], "+3V3 drop to MCU %.1f mV (<= %.0f), +3V3A drop to sensor %s %.2f mV (<= %.0f), %d MCU supply pins and %d sensors ok" % (
+    pcbq.finish("power", r["problems"], "+3V3 drop to MCU %.1f mV (<= %.0f), +3V3S drop to sensor %s %.2f mV (<= %.0f), %d MCU supply pins and %d sensors ok" % (
         i["mcu_drop_mv"], LIMITS["mcu_drop_v"] * 1e3, i["sensor_worst"], i["sensor_drop_mv"], LIMITS["sensor_drop_v"] * 1e3, i["mcu_pins_ok"], i["sensors_ok"]))
 
 
