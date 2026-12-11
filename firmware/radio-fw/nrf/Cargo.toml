@@ -1,0 +1,14 @@
+[package]
+name = "lykboard-nrf"
+description = "nRF52840 pieces shared by the keyboard's radio module and the dongle: the 2 Mbit packet radio and the settings pages"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+lykboard-radio-link = { workspace = true }
+embassy-nrf = { workspace = true }
+embassy-sync = { workspace = true }
+embassy-time = { workspace = true }
+cortex-m = { workspace = true }

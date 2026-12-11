@@ -1,0 +1,33 @@
+[package]
+name = "lykboard-radio-keyboard"
+description = "Firmware for the keyboard's nRF52840 radio module: BLE HID or the 2.4 GHz link, driven by the F723 over a UART"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "lykboard-radio"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+lykboard-radio-link = { workspace = true }
+lykboard-nrf = { workspace = true }
+steno-common = { workspace = true }
+embassy-nrf = { workspace = true }
+embassy-executor = { workspace = true }
+embassy-time = { workspace = true }
+embassy-sync = { workspace = true }
+embassy-futures = { workspace = true }
+embedded-io-async = { workspace = true }
+cortex-m = { workspace = true }
+cortex-m-rt = { workspace = true }
+static_cell = { workspace = true }
+# Nordic's SoftDevice Controller (binary library from nrf-sdc-sys) and MPSL, under the TrouBLE host
+nrf-sdc = { version = "0.4.0", features = ["nrf52840", "peripheral"] }
+nrf-mpsl = { version = "0.4.0", features = ["nrf52840", "critical-section-impl"] }
+trouble-host = { version = "0.8.0", default-features = false, features = ["derive", "gatt", "peripheral", "security", "default-packet-pool"] }
+embedded-storage-async = "0.4.1"
+embedded-storage = "0.3.1"
