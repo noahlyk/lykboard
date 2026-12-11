@@ -750,9 +750,13 @@ class Silk:
             def unambiguous(box):            # the label is at least as near to its own part as to any other
                 return mine is None or all(gap(box, mine) <= gap(box, other) + 0.05 for other in near)
 
+            def hugs(box):                   # within 1.2 mm of its own part: nobody can read it as another part's
+                return mine is None or gap(box, mine) <= 1.2
+
             # best: outside every body and next to its own part; then closer rules give way one by one
-            for kw in ({"under": under, "accept": unambiguous}, {"accept": unambiguous}, {"under": under}, {}):
-                for radius in (s["ref_radius"], far):
+            for kw in ({"under": under, "accept": unambiguous}, {"accept": unambiguous}, {"under": under, "accept": hugs},
+                       {"accept": hugs}, {"under": under}, {}):
+                for radius in ((s["ref_radius"], far, 8.0) if kw.get("accept") is unambiguous else (s["ref_radius"], far)):
                     if self.place(r, c.x / M, c.y / M, radius, g, step=REF_STEP, **kw):
                         return True
             return False
