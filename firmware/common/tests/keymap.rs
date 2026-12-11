@@ -29,6 +29,7 @@ use steno_common::hid::{BootReport, NkroReport, key};
 use steno_common::keymap::*;
 use steno_common::keymaps::Keymap;
 use steno_common::keytable::*;
+use steno_common::knob::codes;
 
 #[test]
 fn every_binding_matches_the_layout_legends() {
@@ -165,23 +166,19 @@ fn fn_layer_groups_follow_the_layout() {
     use steno_common::hid::consumer as c;
     let at = |id: &str| FN_LAYER[key_index(id).unwrap()];
     // Media and system stay on the F row, in clusters: Mute Vol- Vol+ | Prev Play Next | Br- Br+.
+    // volume and brightness are the analog knobs (`knob`), the rest plain consumer keys
     let media = [
-        c::MUTE,
-        c::VOLUME_DOWN,
-        c::VOLUME_UP,
-        c::PREV_TRACK,
-        c::PLAY_PAUSE,
-        c::NEXT_TRACK,
-        c::BRIGHTNESS_DOWN,
-        c::BRIGHTNESS_UP,
+        Action::Consumer(c::MUTE),
+        Action::Knob(codes::VOL_DOWN),
+        Action::Knob(codes::VOL_UP),
+        Action::Consumer(c::PREV_TRACK),
+        Action::Consumer(c::PLAY_PAUSE),
+        Action::Consumer(c::NEXT_TRACK),
+        Action::Knob(codes::BRI_DOWN),
+        Action::Knob(codes::BRI_UP),
     ];
-    for (i, u) in media.into_iter().enumerate() {
-        assert_eq!(
-            at(&format!("R1C{}", i + 2)),
-            Some(Action::Consumer(u)),
-            "F row key {}",
-            i + 1
-        );
+    for (i, a) in media.into_iter().enumerate() {
+        assert_eq!(at(&format!("R1C{}", i + 2)), Some(a), "F row key {}", i + 1);
     }
     // F13..F24 on the number row, in order.
     for i in 0..12 {

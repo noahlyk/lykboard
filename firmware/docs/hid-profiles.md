@@ -312,9 +312,9 @@ shared numbers `KNOB_*` in `common/src/settings.rs`. Depths are scaled travel (0
 | 10, 11 | `right`, `left` | arrow key | arrows |
 
 `knob::KNOBS` lists the pairs. One engine runs every pair, independently; only the pulse that presses a usage is
-shared, so steps take turns. Held modifiers stay in the keyboard report (Shift+volume, see `docs/USAGE.md`). In the
-default keymaps only the nav layer's Y U I O are bound (scroll). Scroll is whole notches on the mouse interface; no
-high-resolution wheel (it needs a Resolution Multiplier feature report the mouse interface does not have, and it
+shared, so steps take turns. Held modifiers stay in the keyboard report (Shift+volume, see `docs/USAGE.md`). Bound by
+default: the Fn layer's F2 F3 (volume) and F7 F8 (brightness), and the nav layer's Y U I O (scroll). Scroll is whole
+notches on the mouse interface; no high-resolution wheel (it needs a Resolution Multiplier feature report the mouse interface does not have, and it
 would change the units of the mouse keys' wheel too).
 
 - A step is the usage (consumer or key) down for 4 ms, then at least 4 ms without one (125 steps/s at most); a wheel notch is sent at once.

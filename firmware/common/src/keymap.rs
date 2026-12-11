@@ -96,22 +96,22 @@ pub mod led {
 }
 
 use Action::{
-    Bootloader as BOOT, Consumer as Cc, Fn as FN_KEY, Key as K, Mouse as Ms, MouseLayer as MOUSE,
-    ToggleWasd as WASD,
+    Bootloader as BOOT, Consumer as Cc, Fn as FN_KEY, Key as K, Knob as Kn, Mouse as Ms,
+    MouseLayer as MOUSE, ToggleWasd as WASD,
 };
 
 /// (key id, base action, Fn-layer action). `None` on the Fn layer = transparent (base action).
 const BINDINGS: &[(&str, Action, Option<Action>)] = &[
-    // Row 1: Caps, F1-F12; Fn: the media and system keys stay on the F row.
+    // Row 1: Caps, F1-F12; Fn: the media and system keys stay on the F row; volume and brightness are analog knobs.
     ("R1C1", K(k::CAPS_LOCK), None),
     ("R1C2", K(k::F1), Some(Cc(c::MUTE))),
-    ("R1C3", K(k::F2), Some(Cc(c::VOLUME_DOWN))),
-    ("R1C4", K(k::F3), Some(Cc(c::VOLUME_UP))),
+    ("R1C3", K(k::F2), Some(Kn(codes::VOL_DOWN))),
+    ("R1C4", K(k::F3), Some(Kn(codes::VOL_UP))),
     ("R1C5", K(k::F4), Some(Cc(c::PREV_TRACK))),
     ("R1C6", K(k::F5), Some(Cc(c::PLAY_PAUSE))),
     ("R1C7", K(k::F6), Some(Cc(c::NEXT_TRACK))),
-    ("R1C8", K(k::F7), Some(Cc(c::BRIGHTNESS_DOWN))),
-    ("R1C9", K(k::F8), Some(Cc(c::BRIGHTNESS_UP))),
+    ("R1C8", K(k::F7), Some(Kn(codes::BRI_DOWN))),
+    ("R1C9", K(k::F8), Some(Kn(codes::BRI_UP))),
     ("R1C10", K(k::F9), Some(K(k::PRINT_SCREEN))),
     ("R1C11", K(k::F10), Some(K(k::SCROLL_LOCK))),
     ("R1C12", K(k::F11), Some(K(k::PAUSE))),
@@ -264,7 +264,7 @@ pub type SlotDefault = (u8, &'static str, Action);
 // ---- The default profiles follow the owner's keymux config (base layer with the Glove80 overrides, its layers,
 // `game_mode` and steno keys). `docs/USAGE.md` has the tables; `hands/tests/parity.rs` pins the behaviour. ----
 
-use Action::{Cmd, GameMode, Knob as Kn, ModTap as Mt, NoOp, Socd};
+use Action::{Cmd, GameMode, ModTap as Mt, NoOp, Socd};
 
 /// "Back to base": every layer off, in typing, or in gaming while the game mode is on.
 const P_BASE: Action = Action::Profile(1, 0);

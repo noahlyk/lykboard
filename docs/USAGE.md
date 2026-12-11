@@ -74,9 +74,9 @@ Keys not listed do what they do without Fn. A key keeps the action it had when i
 
 | Keys | Fn gives |
 |---|---|
-| F1 F2 F3 | Mute, Vol-, Vol+ |
+| F1 F2 F3 | Mute, Vol-, Vol+ (F2 F3: [analog knob](#analog-knobs-volume-brightness-scroll-arrows)) |
 | F4 F5 F6 | Prev, Play, Next |
-| F7 F8 | Brightness -, + |
+| F7 F8 | Brightness -, + (analog knob) |
 | F9 F10 F11 F12 | PrtSc, ScrLk, Pause, Menu |
 | Esc | typing -> steno; elsewhere back to typing ([Profiles](#profiles)) |
 | top-left (Caps cap) | game mode on / off |
@@ -315,8 +315,8 @@ depends on how long a press takes.
 |---|---|---|
 | mouse wheel | `knob:scrollup` `knob:scrolldown` | nav layer U (down), I (up) |
 | horizontal wheel | `knob:scrollleft` `knob:scrollright` | nav layer Y, O |
-| volume | `knob:volup` `knob:voldown` | not bound |
-| display brightness | `knob:briup` `knob:bridown` | not bound |
+| volume | `knob:volup` `knob:voldown` | Fn+F3, Fn+F2 |
+| display brightness | `knob:briup` `knob:bridown` | Fn+F8, Fn+F7 |
 | arrows | `knob:up` `knob:down` `knob:left` `knob:right` | not bound: the arrow keys stay ordinary keys |
 
 Bind them per slot with `keymap set` ([Everything else](#everything-else)). Analog arrows are one arrow per press and
@@ -413,8 +413,7 @@ Edits are RAM only until `calib profile save <slot>`. Key ids are `R<row>C<colum
 | One-shot modifier | `calib keymap set typing base R5C1 osm:lshift` |
 | Extra layer (3-5) | `calib keymap set typing base R6C10 mo:3` |
 | Mod-tap timing | `calib modtap set typing --term 150` |
-| [Analog knob](#analog-knobs-volume-brightness-scroll-arrows): volume | `calib keymap set typing fn R1C3 knob:voldown` and `... R1C4 knob:volup` |
-| the same: brightness | `calib keymap set typing fn R1C8 knob:bridown` and `... R1C9 knob:briup` |
+| Plain volume key instead of the [knob](#analog-knobs-volume-brightness-scroll-arrows) (host auto-repeat) | `calib keymap set typing fn R1C3 consumer:0xea` (up: `R1C4 consumer:0xe9`) |
 | Knob rates and curves | `calib knob set arrows --rate 90`, then `calib knob save` |
 | Host command key (keymux) | `calib keymap set typing fn R4C12 cmd:1` |
 | Host reads keys raw | `calib mode set typing raw --keys R3C3,R3C4` |
