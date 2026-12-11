@@ -18,7 +18,7 @@ firmware/
   app/                keyboard (embassy): scan, filter, rapid trigger, NKRO at 8 kHz, vendor HID, DFU runtime
   bootloader/         direct-write USB DFU bootloader
   calib/              host CLI lykboard-calib (hidapi): info, status, calibrate, reset, bootloader, profile, socd, wasd, bind,
-                      keymap, layer, modtap, mode, taps, heartbeat, stream; brain, dict push, lexicon push; leds
+                      keymap, layer, modtap, mode, taps, heartbeat, stream; brain, dict push, lexicon push; leds; knob
   leds/               no_std, host-tested: key LEDs (SK6812 encoder, effects, settings); `docs/leds.md`
   protocol/ pages/ steno-engine/ steno-solver/ brain-core/ hands/ brain-tools/ brain/
                       two-chip steno (rev B), "Brain" below
