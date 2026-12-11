@@ -46,7 +46,7 @@ def cell_part(ref):
     return 1 <= n <= 76
 
 
-KEY_NUDGE = 0.45                 # mm, see layout(): key names sit this much (down and left from the back) nearer the switch centre
+KEY_NUDGE = 0.3                  # mm, see layout(): key names sit this much (down and left from the back) nearer the switch centre
 KEY_ID = re.compile(r"^(R\d+C\d+|T\d+)$")
 CELL = 2.0
 REF_STEP, REF_ROUNDS = 0.1, 14    # mm between the spots tried for a reference; orders tried to leave as few out as possible
@@ -198,6 +198,13 @@ class Silk:
     def inside(self, bb):
         pts = [(bb.GetLeft(), bb.GetTop()), (bb.GetRight(), bb.GetTop()), (bb.GetLeft(), bb.GetBottom()), (bb.GetRight(), bb.GetBottom())]
         return all(self.inner.Contains(V(x, y)) for x, y in pts)
+
+    @staticmethod
+    def core(t, m=0.0):
+        """the box of the glyphs of a key name: the text box less its line padding (0.25 mm above and below), so a name can sit
+        close beside a hole (the hole's own box already keeps 0.2 mm off the glyphs)"""
+        r = rect(t.GetBoundingBox(), m)
+        return (r[0], r[1] + 0.25, r[2], r[3] - 0.25)
 
     def style(self, t, h=None):
         h = self.s["h"] if h is None else h
@@ -828,18 +835,17 @@ class Silk:
             trial = grid.copy()
             if self.place(t, c.x / M, c.y / M, s["key_radius"], trial) or self.place(t, c.x / M, c.y / M, s["key_radius"] + 3.0, trial):
                 # one rule for every cell: nudge the name towards the switch's centre peg (down and left as seen from the back
-                # = +y and +x in sheet mm) by up to KEY_NUDGE, as far as the spot stays clear
+                # = +y and +x in sheet mm) by up to KEY_NUDGE, as far as the spot stays clear (left is mostly blocked by the square box of the
+                # 5.2 mm centre hole, so most names move down only)
                 p0 = t.GetPosition()
-                for k in (1.0, 0.67, 0.5):
-                    dx = dy = KEY_NUDGE * k
+                for fx, fy in ((1.0, 1.0), (0.0, 1.0), (0.67, 0.67), (0.0, 0.67), (0.0, 0.5)):    # down and left, else down only
+                    dx, dy = KEY_NUDGE * fx, KEY_NUDGE * fy
                     t.SetPosition(V(p0.x + mm(dx), p0.y + mm(dy)))
-                    r = rect(t.GetBoundingBox(), s["gap"])
-                    if not grid.hit(r) and self.inside(t.GetBoundingBox()):
+                    if not grid.hit(self.core(t, s["gap"])) and self.inside(t.GetBoundingBox()):
                         break
                 else:
                     t.SetPosition(p0)
-                    r = rect(t.GetBoundingBox(), s["gap"])
-                grid.add(r)
+                grid.add(self.core(t, s["gap"]))
                 b.Add(t)
                 report["keys"] += 1
             else:
@@ -877,7 +883,7 @@ class Silk:
             if t.GetTextThickness() / M < s["min_t"] - 1e-6:
                 bad.append("%s: stroke %.3f mm (fab minimum %.2f)" % (name, t.GetTextThickness() / M, s["min_t"]))
             bb = t.GetBoundingBox()
-            if grid.hit(rect(bb, -0.02)):
+            if grid.hit(self.core(t, -0.02) if KEY_ID.match(t.GetText()) else rect(bb, -0.02)):
                 bad.append("%s: over a pad, hole, cut-out or part outline" % name)
             if not self.inside(bb):
                 bad.append("%s: too near the board edge" % name)
