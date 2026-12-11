@@ -14,18 +14,47 @@ Everything below is produced by `make cad` (`src/build.py` then `src/check.py`) 
 | +1.15 | case rim (wall top), under the plate; 0.15 film tape between them | `plate sits on the wall tops` |
 | 0.00 | PCB top = switch case bottom (2.50 below the shoulder) | [SPEC]; `stack heights vs sources` |
 | -1.20 | PCB bottom (4 layers, 1.2) = lower standoff top | `PCB layers / parts on the underside` |
-| -3.70 | switch post end (2.50 below the PCB): the lowest thing under the PCB outside the USB-C | [SPEC] 6.20 below the shoulder |
-| -4.20 | case floor top (0.50 air under the switch posts) | `floor clears the tallest bottom part`, `lowest practical standoff` |
-| -4.51 | USB-C receptacle underside (3.31), stands in a floor pocket | datasheet maximum, no 3D model |
-| -5.01 | floor pocket under the USB-C (0.50 below the receptacle) | `USB-C floor pocket` |
-| -5.80 | case floor bottom (floor 1.6); bottom screw heads flush with it | `bottom screw heads vs the floor underside` |
-| -6.80 | feet bottom (1.0 pads) | UNVERIFIED |
+| -3.70 | switch post end (2.50 below the PCB) | [SPEC] 6.20 below the shoulder |
+| -7.00 | power switch underside (5.8), the lowest part; cell connector -6.80 | rev C stand-ins |
+| -9.20 | case floor top (8.0 under the PCB); a 4 mm cell reaches -5.20 | `wireless case height`, `floor clears the tallest bottom part` |
+| -9.60 | receiver slot floor (recessed 0.4; slot top -4.00) | `receiver pocket` |
+| -10.80 | case floor bottom (floor 1.6); bottom screw heads flush with it | `bottom screw heads vs the floor underside` |
+| -11.80 | feet bottom (1.0 pads) | UNVERIFIED |
 
-Post at each of the 22 M2 holes (`pcb/tools/place_standoffs.py`), from the floor up: lower M2 F-F hex standoff **3.0** / PCB 1.2 / upper spacer **1.30** / plate 1.2. Top screw M2x5 button head from the plate top (1.30 mm thread in the lower standoff). Bottom screw M2x3 **countersunk** (flat head) from under the floor, flush (1.44 mm). The tips are 0.26 apart. The floor never touches the PCB. Checks: `standoff reach` (each part touches both neighbours), `post stack`, `screw lengths / thread`.
+Post at each of the 22 M2 holes (`pcb/tools/place_standoffs.py`), from the floor up: lower M2 F-F hex standoff **8.0** / PCB 1.2 / upper spacer **1.30** / plate 1.2. Top screw M2x6 button head from the plate top (2.30 mm thread in the lower standoff). Bottom screw M2x3 **countersunk** from under the floor, flush (1.44 mm). The floor never touches the PCB. Checks: `standoff reach`, `post stack`, `screw lengths / thread`.
 
-Overall height (cap top to feet bottom) **20.05 mm, was 22.05**; without feet 19.05 (was 20.05). Plate top to feet bottom 9.30 (was 11.30). Case size: `README.md` "Design".
+Overall height (cap top to feet bottom) **25.05 mm** (the wired-only case was 20.05); without feet 24.05. Case 259.37 x 137.36 x 11.95.
 
-## Thinner and flusher (what sticks out, what each option saves)
+## Wireless case (rev C, `src/wireless.py`)
+
+Renders: `back-wall`, `inside`, `inside-iso`, `pocket`, `pocket-latch`, `section-switch`, `section-pocket`, `section-cell`.
+
+| Feature | What | Check |
+|---|---|---|
+| Height | 8 mm stock standoffs, case 5 mm taller | `wireless case height` |
+| Power button | back wall, board x 136.5: recess 11.5 x 5.4 x 2.5, boss inside for the wall behind it, 6.6 mm of solid wall to the USB-C relief. Printed `button-cap` (6 x 4 x 1.65) glued on the plunger: 0.3 behind the wall face when off, 1.8 when on. A floor fin behind the switch body takes the push | `power button *`, `power switch backed by the case`, `printable button cap` |
+| Cell | up to about 60 x 40 x 4 (404060 class, about 1000 mAh), left half near J700. Ribs with 0.5 play, two lips over the front long edge: slide in under the lips, lay down. Lead leaves the rear rib and runs through one clip pair to J700. Add a strip of tape if it rattles | `cell bay fits and holds`, `cell lead route` |
+| Receiver | right side wall, 65 to 83.6 mm from the PCB back edge, slot 16.2 x 5.6 x 44.2, plug first, tail flush; scoop over the mouth for a fingernail; two 0.15 crush ribs | `receiver pocket`, `receiver pocket clear of the board`, `receiver shell STEP` (real shells, once `cad/receiver/` is merged; or `RX_STEP_DIR=...`) |
+| Latch | arm 11 x 1.2 x 6.6 cut free by 0.6 slits (visible in the floor and beside the mouth), 0.4 bump into the shell dimple, about 1.3 N, 0.45 % strain (calculated) | `receiver latch clicks and releases` |
+| Antenna | no screw, standoff, cell, receiver or switch within 10 mm (nearest 17) | `radio antenna free of metal` |
+
+Print floor down, no supports (bridges: 16 mm over the receiver mouth, 1.1 mm under the cell lips). The receiver clicks only one way up (dimple towards the back).
+
+**What the board still has to do** (the check WARNs until it does):
+
+1. **SW700 at key-area (134.5, 4.5)**, not (134.5, 2) as in `placement.json`. At y 2 the released plunger sticks 1.35 mm outside the wall; recessing it is impossible. One parameter: `PWR_SW_AT`.
+2. **Drop SW700 pads 5 / 6** (NC) and clip those leads: at y 4.5 they sit on standoff H2. Pads 1-4 are 2.15 mm from the nearest hole; the body passes H2's standoff by 0.4. Without this the switch has to move to the next free gap, about board x 175.6.
+3. **U800 inside the outline**: `placement.json` puts it at y 121.5, 12.8 mm past the front edge there. The CAD pulls it back to y 108.74 (antenna end on the edge).
+4. **J700**: at (25, 12) it overlaps switch SW2's post, R2, C102, U2. Move it; the lead route follows it (`BATT_WIRE_VIA` may need an edit).
+5. Move whatever else is under the switch and its wall boss (docs/wireless.md names TP5 and C607).
+
+Re-check after placement: run `make cad` and read the `BOARD:` and `rev C stand-ins` lines, then recheck the button recess, the lead route and the antenna distance. `pcb/kicad/3d/showcase-*.step` and `lykboard.sc` still show the wired-only case (`make models3d`, `src/sc_build.py`).
+
+Not verified (no hardware): switch drawing dimensions (plunger length decides everything here: measure a sample before printing), cell size, latch force and fit (print the right rear corner first), J700 and receiver pocket tolerances. The receiver's steel plug shell sits a few mm under some sensors.
+
+## Thinner and flusher (history of the wired-only 20.05 mm case)
+
+The numbers in this section are for the 3.0 mm standoff; the wireless case replaces that with 8.0 mm.
 
 Contributors to the overall thickness, cap top to the underside of the feet (mm), before -> now:
 
@@ -83,6 +112,7 @@ Every one of the 76 switches goes into the plate the same way round: the side wi
 | Lower standoffs / upper spacers | 22 / 22 | hex AF 3.5, 3.0 / 1.30 | `standoff reach`, `lower standoffs vs bottom parts`, `upper spacers vs switch housings` |
 | Screws | 22 + 22 | top ISO 7380 M2x5; bottom M2 flat head M2x3 in a floor countersink | `screw lengths / thread`, `bottom screw heads vs the floor underside`, `top screw heads vs the plate top` |
 | Bottom parts | 407 modelled (J1 + 406; the board has 409 footprints on the bottom, J2 and J400 are not-fitted pad rows) | courtyard - 0.25 x datasheet height (`PART_HEIGHT`; a footprint with no height FAILs `bottom part heights known`) | `PCB and bottom parts clear the case`, `rev B brain parts clear the case`, `bottom part heights known`, `no part overlaps` |
+| SW700, J700, U800, cell, receiver, button cap | 1 each | envelopes (`wireless.py`); positions from `PWR_SW_AT`, `placement.json`, `BATT_AT`, `RX_SLOT_FROM_BACK` | the `wireless_checks.py` lines |
 | USB-C J1 | 1 | fab outline x 3.31; THT leads above the PCB per footprint (`USB_TOP_TAILS`) | `USB-C on the back edge centre`, `USB-C opening clears the connector`, `USB-C cutout parameter`, `USB-C leads above the PCB` |
 | Tape, feet | 1, 6 | 0.15 film on the wall tops; 6 adhesive pads, 1.0 mm high | `plate sits on the wall tops`, `feet clear of screw heads` |
 
@@ -116,27 +146,25 @@ Nearest case surface, post or screw to any brain part: 1.20 mm (the floor under 
 | `SW_ABOVE_PLATE`, `SW_SHOULDER_TO_CASE` | 3.35, 2.50 | [SPEC] |
 | `SW_PEG_D`, `SW_PEG_X`, `SW_PCB_PEG_HOLE`, `SW_PCB_POST_HOLE` | 1.70, 5.075, 1.70, 5.20 | [SPEC] |
 | `SW_SENSOR_OFFSET`, `SW_TURN_EXCEPT` | 4.30, none | [SPEC] / `pcb/tools/underkeys.py` |
-| `STANDOFF_LOW_H`, `STANDOFF_HEIGHT` | 3.0, 1.30 (= 2.50 - 1.20) | see open question 2 |
+| `STANDOFF_LOW_H`, `STANDOFF_HEIGHT` | 8.0, 1.30 (= 2.50 - 1.20) | see open question 2 |
+| `PWR_*`, `BATT_*`, `RX_*`, `RADIO_*` | see model.py | "Wireless case" above |
 | `USB_FLOOR_POCKET`, `USB_POCKET_MARGIN` | True, 0.5 | floor pocket under the USB-C |
 | `TOP_SCREW_MODE`, `BOTTOM_SCREW_MODE` | button, countersunk | see "Thinner and flusher" |
 | `CSK_HEAD_D/K`, `CSK_SINK_D`, `CSK_RECESS` | 3.8, 1.2, 3.9, 0.04 | M2 flat head and 90 deg countersink |
 | `FOOT_H`, `FOOT_RECESS` | 1.0, 0.0 | pads (was 2.0) |
 | `USB_CUTOUT_W`, `USB_CUTOUT_H`, `USB_CLEARANCE`, `USB_CUTOUT_R`, `USB_SHELL_FALLBACK` | None, None, 0.15, None, 8.94 x 3.16 R 1.28 | `None` = the shell outline (read from the receptacle's 3D model) grown by `USB_CLEARANCE`: 9.24 x 3.46, R 1.43; check needs >= `USB_CLEARANCE_MIN` 0.1 to the shell outline and to the real model |
-| `USB_POCKET_D`, `USB_POCKET_FLUSH_GAP`, `USB_POCKET_CENTRED`, `USB_POCKET_BORDER`, `USB_POCKET_RIM`, `USB_POCKET_SKIN`, `USB_POCKET_OPEN_BOTTOM` | "flush", 0.1, True, 1.9, 0.35, 0.6, False | cable relief = the shell outline grown evenly by `USB_POCKET_BORDER` 1.9, depth to 0.1 in front of the mouth: 12.74 x 6.96 x 0.87, R 3.18, breaks out through the case bottom (rounded notch), skin 0.6 above and 1.13 behind (`USB_POCKET_W/H/R` only for the non-centred pocket); see "USB-C plug fit" |
+| `USB_POCKET_D`, `USB_POCKET_FLUSH_GAP`, `USB_POCKET_CENTRED`, `USB_POCKET_BORDER`, `USB_POCKET_RIM`, `USB_POCKET_SKIN`, `USB_POCKET_OPEN_BOTTOM` | "flush", 0.1, True, 1.9, 0.35, 0.6, False | cable relief = the shell outline grown evenly by `USB_POCKET_BORDER` 1.9, depth to 0.1 in front of the mouth: 12.74 x 6.96 x 0.87, R 3.18, closed all round, skin 0.6 above and 1.13 behind (`USB_POCKET_W/H/R` only for the non-centred pocket); see "USB-C plug fit" |
 | `USB_PLUG_FACE_MIN`, `USB_PLUG_CLEAR`, `USB_PLUGS` | 1.85, 0.2, 10x5 / 12x6.5 / 12.35x6.5 | GCT drawing "1.85 Min" (mated overmould face to receptacle mouth); plug sizes the check tries |
 | `USB_RECEPTACLE`, `USB_TOP_TAILS` | USB4105-GF-A-060 (on the PCB); the USB4085 it replaced had 0.40 / 0.90, the USB4105 has 0 | leads out of the PCB top |
 | `TAPE_T`, `TAPE_INSET` | 0.15, 0.3 | |
 
-## Current result (final routed 4-layer PCB, `cad/out/check-report.txt`, 2026-11-29)
+## Current result (`cad/out/check-report.txt`, 2026-12-11)
 
-**0 FAIL, 2 WARN** (2026-12-07). The 2 WARN:
+**0 FAIL, 6 WARN**: the two below, plus `rev C stand-ins vs board items` and three `BOARD:` lines (see "Wireless case").
 
 - WARN `switch peg / post fit`: the 1.70 pegs go into 1.70 holes (the drawing's value), line to line (question 3).
 - WARN `OPEN: upper spacer reading` (question 2).
-- PASS `USB-C plug mating depth`: the mouth is 0.97 mm behind the wall face, so a mated overmould face (1.85 min in front of the mouth) stands 0.88 mm outside the face. See "USB-C plug fit".
-- PASS `USB-C cutout parameter`: the opening is automatic (9.24 x 3.46 = the shell outline + 0.15 each side).
-- The earlier FAILs (`no part overlaps`, `USB-C leads above the PCB`: the USB4085's through-hole tails under the R1C7 switch) are gone: J1 is now the USB4105-GF-A-060 and no lead or stake rises above the PCB.
-- INFO `plate edge vs screws`: the farthest plate-edge point is 40.2 mm from the nearest of the 22 screws; the edge is held by tape.
+- The USB-C opening and plug fit are unchanged, except that the cable relief no longer breaks out through the case bottom (the floor is 5 mm lower).
 
 ## USB-C plug fit (mouth 0.97 behind the wall face)
 
@@ -147,16 +175,16 @@ Numbers from the real model (`USB-C opening clears the connector`, `USB-C plug p
 | Mouth behind the outer wall face (wall 2.0, PCB edge 2.30 inside the face; J1 moved 0.75 toward the edge on 2026-12-02, mouth now 1.33 beyond the PCB edge) | 0.97 |
 | Receptacle shell (from its 3D model, 0.5 behind the mouth) | 8.94 x 3.16, corner R 1.28, centre Z -2.935 |
 | Opening in the wall | the shell outline + 0.15 each side: 9.24 x 3.46, R 1.43 |
-| Cable relief in the wall face | the shell outline + 1.9 each side: 12.74 x 6.96, R 3.18, 0.87 deep (port 0.10 behind its floor), Z -6.42 to +0.55: breaks out through the case bottom (-5.80) as a rounded notch; rim fillet 0.35 |
+| Cable relief in the wall face | the shell outline + 1.9 each side: 12.74 x 6.96, R 3.18, 0.87 deep (port 0.10 behind its floor), Z -6.42 to +0.55: closed all round (case bottom -10.80); rim fillet 0.35 |
 | Skin left behind / above the relief | 1.13 / 0.60 (minimum 0.6; the band above is under the plate) |
-| Case wall: floor underside Z -5.80, wall top +1.15, plate underside +1.30 (plate flush, uncut) | 6.95 high |
-| Plug axis above the floor underside | 2.945 |
+| Case wall: floor underside Z -10.80, wall top +1.15, plate underside +1.30 (plate flush, uncut) | 11.95 high |
+| Plug axis above the floor underside | 7.87 |
 | GCT drawing (usb4105.pdf, sheet 1, mating view): mated plug overmould face to receptacle front, **1.85 min**; overmould 6.5 max high | read from the drawing |
 
 What this means:
 
 - A fully mated plug keeps its overmould face at least 1.85 mm in front of the mouth. With the mouth 0.97 behind the face that face stands 0.88 mm outside the wall, so no overmould has to enter the wall: every spec plug mates.
-- The opening and the cable relief are the port's own outline grown evenly (0.15 and 1.9), concentric, so both follow its rounded ends. The relief makes the port look flush (0.10 behind its floor) and admits every plug body up to the 12.35 x 6.5 spec maximum (0.2 / 0.23 clearance); a centred relief that size cannot stay inside the 6.95 mm wall, so it notches the case bottom. FDM prints holes small: if the shell rubs, file the opening or raise `USB_CLEARANCE`. J1's stand-in for the checks is the body box behind the wall plus the real shell outline through it.
+- The opening and the cable relief are the port's own outline grown evenly (0.15 and 1.9), concentric, so both follow its rounded ends. The relief makes the port look flush (0.10 behind its floor) and admits every plug body up to the 12.35 x 6.5 spec maximum (0.2 / 0.23 clearance); the 11.95 mm wall keeps it closed all round. FDM prints holes small: if the shell rubs, file the opening or raise `USB_CLEARANCE`. J1's stand-in for the checks is the body box behind the wall plus the real shell outline through it.
 - Footprint vs drawing: the KiCad footprint puts the board edge 2.025 in front of the shield stakes, GCT's drawing 2.60. If the real part sits 0.575 deeper, the mouth is 1.55 behind the face and plugs still mate (0.30 to spare). `pcb/tools/generate.py` `USB_EDGE_FROM_A_ROW` (6.03 mm: the footprint's 6.78 minus J1's 0.75 mm move) is the number to check against a real part.
 - `USB_POCKET_OPEN_BOTTOM = True` (off, uses the older top-anchored pocket): the pocket runs out through the floor underside for overmoulds up to 12.2 x 6.4; not needed now that plugs mate outside the wall.
 - Not verified: the USB-C spec overmould (12.35 x 6.5) and shell sizes come from memory, not the spec PDF (only the 6.5 and 1.85 are on the GCT drawing); real cables were not measured.

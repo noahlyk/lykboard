@@ -11,7 +11,7 @@ Values marked UNVERIFIED are placeholders (mostly Gateron KS-33 numbers standing
 Gateron Low Profile Magnetic Jade, which has no published drawing).  Change them here when
 samples arrive and re-run `make cad`.
 """
-import json, math, os
+import json, math, os, sys
 
 from build123d import (Align, Axis, Box, GeomType, Cone, Cylinder, Edge, Face, Kind, Location, Plane,
                        RectangleRounded, RegularPolygon, Vector, Wire, extrude, fillet, import_step, offset)
@@ -77,9 +77,9 @@ MIN_CAP_GAP = 0.99                # check: neighbouring caps at least this far a
 # SW_BELOW_PLATE_TOP - PLATE_T of the real switch (the switch case rests on the PCB while its shoulder
 # sits on the plate).  check.py fails if they disagree.  Spec ambiguity: README.
 STANDOFF_HEIGHT = SW_BELOW_PLATE_TOP - PLATE_T     # 1.30 = 2.50 (shoulder to case bottom) - 1.20 plate (upper spacer; M2 washers 0.3 adjust)
-STANDOFF_LOW_H = 3.0              # lower standoff, stock M2 F-F hex length; floor top to PCB bottom (see BOTTOM_CLEARANCE_MIN).
-                                  # 3.0 = the switch post (2.5 below the PCB) + BOTTOM_CLEARANCE_MIN; the USB-C (3.31) sits in a
-                                  # floor pocket (USB_FLOOR_POCKET).  Was 4.0 (USB_FLOOR_POCKET off needs >= 3.81, stock 4.0)
+STANDOFF_LOW_H = 8.0              # lower standoff, stock M2 F-F hex length; floor top to PCB bottom (see BOTTOM_CLEARANCE_MIN).
+                                  # 8.0 = wireless rev C (docs/wireless.md): receiver pocket (5.6 slot), 4 mm cell, right-angle
+                                  # power switch (5.8).  The wired-only case used 3.0 (+ USB floor pocket)
 STOCK_STANDOFF_L = [3, 4, 5, 6, 8, 10]   # M2 F-F hex standoff stock lengths (check.py WARNs on anything else: a turned part)
 USB_FLOOR_POCKET = True           # pocket in the floor top under the USB-C receptacle (its depth = receptacle height + BOTTOM_CLEARANCE_MIN below
                                   # the PCB), so the lower standoff is set by the next tallest part.  False = the standoff must clear 3.31 + 0.5
@@ -92,7 +92,8 @@ SCREW_HEAD_D = 3.5                # ISO 7380 M2 low button head: dk 3.5
 SCREW_HEAD_K = 1.1                # ISO 7380 M2: k 1.1
 SCREW_TIP_GAP = 0.2               # minimum gap left between the two screw tips inside the lower standoff
 ENGAGE_MIN = 1.2                  # minimum thread engagement per screw (3 threads at 0.4 pitch); loads here are tiny
-TOP_SCREW_L = None                # None = longest stock length that leaves SCREW_TIP_GAP above the bottom screw
+TOP_SCREW_L = 6                   # M2x6: 2.3 mm in the 8 mm standoff.  None = longest stock length that leaves SCREW_TIP_GAP above the
+                                  # bottom screw (M2x10 here, which would need the long standoff tapped right through)
 BOTTOM_SCREW_L = None             # None = shortest stock length with ENGAGE_MIN thread past the floor
 M2_STANDARD_L = [2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16]
 
@@ -197,7 +198,7 @@ SPLIT_X_OFFSET = None             # None = chosen by the build: closest to the b
 SPLIT_LAP = 8.0                   # lap joint length: floor lower half and wall outer half of the left part reach under/over the right
 SPLIT_FIT_GAP = 0.15              # print clearance in the lap joint
 SPLIT_POST_CLEAR = 3.0            # lap zone stays this far from a post centre (hex corner radius is 2.02) and ...
-SPLIT_USB_CLEAR = 2.0             # ... this far from the USB opening
+SPLIT_USB_CLEAR = 2.0             # ... this far from the USB opening and the wireless features (switch boss, cell bay, pocket)
 FOOT_D = 10.0                     # UNVERIFIED adhesive pads, diameter
 FOOT_H = 1.0                      # pad height (was 2.0 bumpers).  Must be >= the bottom head proud + FOOT_MIN_CLEAR (flush heads: 0.3).  0 = no feet
 FOOT_RECESS = 0.0                 # pocket in the floor underside the pad sits in (0 = none); floor left under it >= FOOT_FLOOR_MIN
@@ -205,6 +206,63 @@ FOOT_MIN_CLEAR = 0.3              # check: pad protrudes at least this much beyo
 FOOT_FLOOR_MIN = 1.0              # check: floor left under a foot pocket / the USB pocket (printed)
 FOOT_MIN_EDGE = 3.0               # foot stays this far inside the outer outline
 PLATE_LIGAMENT_MIN = 0.4          # check: plate material left between a countersink rim and a switch window / the plate edge
+
+# --- wireless (rev C, docs/wireless.md sections 5, 7, 9) ---
+# Power switch XKB5858-Z-F: right angle latching, under the PCB, plunger out of the back wall (pcb/tools/part_models.py,
+# from drawing X-XKB5858-Z-F; check a sample).  PWR_SW_AT is THE one position parameter: centre of SW700 in key-area mm
+# (the frame of pcb/tools/placement.json "wireless").  placement.json says [134.5, 2]; at y 2 the released plunger sticks
+# 1.35 mm OUT of the wall face, so no button can be recessed there: the board has to place SW700 at y 4.5 (check.py WARNs
+# until it does; it also needs the NC pads 5 / 6 removed, they would sit on standoff H2).
+PWR_SW_AT = (134.5, 4.5)
+PWR_SW_BODY = (5.8, 5.1, 5.8)     # width, depth, height below the PCB
+PWR_SW_GUIDE = (3.6, 2.2, 3.0)    # bushing in front of the body: width, length, height
+PWR_SW_PLUNGER = (2.4, 2.9, 2.0)  # width, length past the bushing (released), height
+PWR_SW_AXIS = 2.9                 # plunger axis below the PCB bottom
+PWR_SW_LATCH = 1.5                # latched position, mm further in
+PWR_SW_FULL = 2.0                 # full push
+PWR_CAP_FACE = (6.0, 4.0)         # printed button, glued on the plunger
+PWR_CAP_RECESS = 0.3              # button face behind the wall face when released (switch off)
+PWR_CAP_SOCKET = 0.8              # depth of the socket over the plunger tip
+PWR_CAP_SOCKET_FIT = 0.05         # per side
+PWR_CAP_HOLE_FIT = 0.25           # per side, button in the wall
+PWR_RECESS_W = 11.5               # fingertip recess in the back wall (X) ...
+PWR_RECESS_Z = (-7.1, -1.7)       # ... Z span, under the PCB
+PWR_RECESS_D = 2.5                # depth (> button face at full push: 0.3 + 2.0)
+PWR_RECESS_SKIN = 1.0             # wall behind the recess floor (a boss thickens the wall inward)
+PWR_BOSS_SIDE = 1.2               # boss past the recess, each side
+PWR_BOSS_TOP = -1.3               # boss top: 0.1 under the PCB
+PWR_FIN_W, PWR_FIN_T, PWR_FIN_GAP = 1.2, 1.5, 0.15       # floor fin behind the switch body (beside standoff H2)
+
+# Cell: protected LiPo about 4 x 40 x 60 mm (404060, about 1000 to 1100 mAh, size to check on the cell bought)
+BATT_L, BATT_W, BATT_T = 60.0, 40.0, 4.0
+BATT_AT = (43.25, 72.0)           # centre, key-area mm: left half, between standoffs, near J700
+BATT_FIT = 0.5                    # per side (cells vary and swell)
+BATT_RIB_T, BATT_RIB_H = 1.0, 2.5
+BATT_LIP = 1.6                    # overhang of the two retaining lips (0.5 chamfer under, the rest flat)
+BATT_LIP_GAP = 0.3                # air between the cell top and the lips
+BATT_EXIT_FROM_END, BATT_EXIT_W = 5.0, 5.0              # lead exit in the rear rib, from the left end
+BATT_WIRE_D = 2.8                 # two leads side by side
+BATT_WIRE_VIA = [(18.5, 40.0), (22.0, 24.0)]            # route to J700, key-area mm
+BATT_CONN_BODY = (9.9, 7.6, 5.6)  # J700 JST S2B-PH-SM4-TB envelope: X, Y, height below the PCB
+RADIO_BODY = (13.0, 18.0, 3.0)    # U800 Ebyte E73-2G4M08S1C, antenna at the front end
+RADIO_ANT_L = 3.1                 # antenna strip of the module
+RADIO_ANT_CLEAR = 10.0            # check: no metal this close to the antenna
+
+# Receiver pocket in the right side wall: our dongle (cad/receiver/shell.py, branch wireless-receiver), plug first, tail flush
+RX_W, RX_T, RX_L = 16.0, 5.4, 44.05
+RX_NOSE = 6.8                     # bare plug in front of the shell
+RX_PLUG = (8.34, 2.56)            # USB-C plug shell W x H
+RX_PLUG_Z = 2.05                  # plug axis above the shell bottom
+RX_DIMPLE_FROM_TAIL, RX_DIMPLE_Z, RX_DIMPLE_DEPTH, RX_DIMPLE_R = 1.0, 3.0, 0.45, 1.0
+RX_SLOT_W, RX_SLOT_H, RX_SLOT_DEPTH = 16.2, 5.6, 44.2
+RX_SLOT_FROM_BACK = 65.0          # near edge of the pocket's outer walls, from the PCB back edge
+RX_SLOT_RECESS = 0.4              # slot floor below the case floor top
+RX_SLOT_WALL = 1.2                # side walls and end stop
+RX_SCOOP_W, RX_SCOOP_H, RX_SCOOP_D = 12.0, 2.5, 1.5     # finger scoop over the mouth
+RX_LATCH_L, RX_LATCH_T = 12.0, 1.2                      # cantilever arm (prints from the bed, flexes in plane)
+RX_LATCH_BUMP, RX_LATCH_BUMP_H = 0.4, 0.8
+RX_LATCH_SLIT = 0.6
+RX_RIB, RX_RIB_AT = 0.15, (10.0, 34.0)                  # crush ribs on the other wall, distance from the outer face
 # =====================================================================================
 
 SRC = os.path.dirname(os.path.abspath(__file__))
@@ -220,7 +278,8 @@ COLORS = {"pcb": (0.05, 0.38, 0.19), "plate": (0.035, 0.035, 0.04), "case": (0.0
           "cap": (0.06, 0.06, 0.065),
           "standoff": (0.05, 0.05, 0.055), "screw": (0.05, 0.05, 0.055), "part": (0.20, 0.19, 0.18),
           "usb": (0.78, 0.78, 0.80), "foot": (0.06, 0.06, 0.06), "spacer": (0.06, 0.06, 0.065),
-          "tape": (0.04, 0.04, 0.045), "guide": (0.95, 0.95, 0.95), "usb_tail": (0.80, 0.80, 0.78)}
+          "tape": (0.04, 0.04, 0.045), "guide": (0.95, 0.95, 0.95), "usb_tail": (0.80, 0.80, 0.78),
+          "cell": (0.55, 0.60, 0.70), "receiver": (0.25, 0.35, 0.65)}
 
 
 def part_color(fp):
@@ -249,6 +308,11 @@ def part_height(fp):
 def std_len(L, down=True):
     c = [s for s in M2_STANDARD_L if (s <= L + 1e-9 if down else s >= L - 1e-9)]
     return (max(c) if down else min(c)) if c else None
+
+
+sys.path.insert(0, SRC)
+import wireless as W                  # noqa: E402
+import wireless as W_                 # noqa: E402  (build_case has a local W = USB cutout width)
 
 
 class Model:
@@ -328,10 +392,14 @@ class Model:
         best = ("switch post", post_h)
         self.unknown_heights = set()
         heights = {"switch post": post_h, "switch pegs": peg_h}
+        for n, h in (("SW700 power switch", PWR_SW_BODY[2]), ("J700 cell connector", BATT_CONN_BODY[2]), ("U800 radio", RADIO_BODY[2])):
+            heights[n] = h                                  # rev C stand-ins (wireless.py)
+            if h > best[1]:
+                best = (n, h)
         if not skip_usb:
             self.bottom_heights = heights
         for p in self.data["board"]["parts"]:
-            if p["side"] != "B" or p["dnp"]:
+            if p["side"] != "B" or p["dnp"] or p["ref"] in W.REV_C_REFS:
                 continue
             h = part_height(p["fp"])
             if h is None:
@@ -529,7 +597,7 @@ class Model:
         self.real_used = 0
         self.real_rejected = []
         for p in b["parts"]:
-            if p["side"] != "B" or p["dnp"]:
+            if p["side"] != "B" or p["dnp"] or p["ref"] in W.REV_C_REFS:
                 continue
             h = part_height(p["fp"]) or 2.0
             if p["ref"] == "J1":
@@ -650,6 +718,7 @@ class Model:
         if FOOT_H > 0:
             foot = Cylinder(FOOT_D / 2, FOOT_H, align=(Align.CENTER, Align.CENTER, Align.MAX))
             self.add("foot", "foot", foot, "foot", [Location((x, y, L["floor_bot"] + FOOT_RECESS)) for x, y in self.feet])
+        W.add_parts(sys.modules[__name__], self)
         return self
 
     def _hex(self, h, rot):
@@ -684,7 +753,7 @@ class Model:
             return self._obst
         polys = []
         for p in self.data["board"]["parts"]:
-            if p["side"] != "B" or p["dnp"]:
+            if p["side"] != "B" or p["dnp"] or p["ref"] in W.REV_C_REFS:
                 continue
             if p["courtyard"]:
                 polys.append((p["ref"], self.part_outline(p)))
@@ -832,6 +901,7 @@ class Model:
             dz = L["floor_top"] - self.pocket_z + 0.5
             case -= Box(px1 - px0, py1 - py0, dz, align=(Align.MIN, Align.MIN, Align.MIN)).moved(Location((px0, py0, self.pocket_z)))
             self.usb_pocket = dict(x0=px0, x1=px1, y0=py0, y1=py1, z=self.pocket_z)
+        case = W_.case_features(sys.modules[__name__], self, case)
         self.usb_cut = dict(X=s["X"], Z=s["Z"], W=W, H=Hh, R=cr, chamfer=chamfer, y_outer=yb, shell=s,
                             half_x=max(W / 2 + chamfer, self.usb_recess["W"] / 2 if self.usb_recess else 0.0),
                             W_auto=s["W"] + 2 * USB_CLEARANCE, H_auto=s["H"] + 2 * USB_CLEARANCE,
@@ -868,7 +938,8 @@ class Model:
                 if s < x0 + 20 or s + lap > x1 - 20:
                     continue
                 if all(not (s - SPLIT_POST_CLEAR < h["X"] < s + lap + SPLIT_POST_CLEAR) for h in self.holes) and \
-                   not (s - SPLIT_USB_CLEAR < u["X"] + u["half_x"] and u["X"] - u["half_x"] < s + lap + SPLIT_USB_CLEAR):
+                   all(not (s - SPLIT_USB_CLEAR < b and a < s + lap + SPLIT_USB_CLEAR)
+                       for a, b in [(u["X"] - u["half_x"], u["X"] + u["half_x"])] + W.keep_out_spans(sys.modules[__name__], self)):
                     return round(s, 1)
         raise RuntimeError("no clear split plane")
 
@@ -917,6 +988,9 @@ class Model:
                         if any(math.hypot(x - h["X"], y - h["Y"]) < FOOT_D / 2 + max(SCREW_HEAD_D, CSK_SINK_D) / 2 + 1.0 for h in self.holes):
                             continue
                         if abs(x - u["X"]) < u["W"] / 2 + FOOT_D / 2 + 2 and y > u["Y_in"] - FOOT_D / 2 - 2:     # keep off the USB pocket
+                            continue
+                        if any(x0 - FOOT_D / 2 - 1 < x < x1 + FOOT_D / 2 + 1 and y0 - FOOT_D / 2 - 1 < y < y1 + FOOT_D / 2 + 1
+                               for x0, x1, y0, y1 in W.rx_slits(sys.modules[__name__], self)):          # keep off the latch slits
                             continue
                         if any(math.hypot(x - ox, y - oy) < FOOT_D + 5 for ox, oy in out):
                             continue

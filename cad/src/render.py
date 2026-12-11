@@ -14,7 +14,8 @@ from build123d import Face, Plane, Vector             # noqa: E402
 
 import model as M                                     # noqa: E402
 
-RENDER_COLORS = {"case_left": (0.40, 0.40, 0.44), "case_right": (0.52, 0.52, 0.55)}   # only the two halves of the split-case view; everything else uses the model colours
+RENDER_COLORS = {"case_left": (0.40, 0.40, 0.44), "case_right": (0.52, 0.52, 0.55),     # split-case and inside views
+                 "case_grey": (0.45, 0.45, 0.48), "button": (0.85, 0.45, 0.15)}                  # (the case and button are black)
 MAX_EDGE = 6.0           # mm: big triangles are split so the painter's sort works on large flat faces
 
 
@@ -151,6 +152,85 @@ def section_wall(model, path):
                 "Section through the side wall at key %s: plate edge flush with the wall's outer face" % k["ref"],
                 label_x=xo - k["X"] + 4.4, size=(13, 8.5))
     return k["ref"]
+
+
+def wireless_views(model, folder):
+    """the wireless features, with the case lightened so they show: back wall, inside, receiver pocket, three sections"""
+    import wireless as W
+    m, L = model, model.L
+    out = lambda n: __import__("os").path.join(folder, n)          # noqa: E731
+    grey, orange = RENDER_COLORS["case_grey"], RENDER_COLORS["button"]
+    case = [(m.case, grey, 0)]
+    cap = next(p["shape"] for p in m.parts if p["name"] == "button cap")
+    sw, rx = W.switch_geom(M, m), W.rx_geom(M, m)
+    mid = (m.usb["X"] + sw["X"]) / 2
+    draw(scene(m, ["plate", "pcb", "usb", "tape"], extra=case + [(cap, orange, 0)]), out("back-wall.png"), 10, 90,
+         "Back wall, seen from behind: latching power button recessed %.1f mm (orange here), solid wall, USB-C" % M.PWR_CAP_RECESS,
+         focus=((mid, sw["yf"], (L["floor_bot"] + L["plate_top"]) / 2), 24, 10), size=(13, 5.8))
+    inside = ["standoff", "cell", "receiver", "power_sw", "batt_conn", "radio", "usb"]
+    wire = [(W.wire_shape(M, m), (0.8, 0.15, 0.1), 0), (cap, orange, 0)]
+    draw(scene(m, inside, extra=case + wire), out("inside.png"), 90, -90,
+         "Inside, from above (PCB off): cell bay and lead, receiver stowed in the right wall, rev C parts that hang under the PCB")
+    draw(scene(m, inside, extra=case + wire), out("inside-iso.png"), 38, -68, "Inside, three-quarter view")
+    off = 14.0
+    parts = [(next(p["shape"] for p in m.parts if p["name"] == "receiver").moved(__import__("build123d").Location((off, 0, 0))),
+              (0.25, 0.35, 0.65), 0)]
+    draw(scene(m, ["none"], extra=case + parts), out("pocket.png"), 24, -18,
+         "Receiver pocket in the right side wall (receiver pulled out %.0f mm): finger scoop over the mouth, latch arm beside it" % off,
+         focus=((rx["face"], rx["yc"], rx["floor"] + 3), 32, 18), size=(13, 7.5))
+    arm = m.case & W.box(rx["face"] - 20, rx["face"] + 2, rx["yc"] - 14, rx["yc"] + 14, L["floor_bot"] - 1, rx["dimple_z"])
+    rxs = next(p["shape"] for p in m.parts if p["name"] == "receiver")
+    low = rxs & W.box(rx["face"] - 60, rx["face"] + 1, rx["yc"] - 20, rx["yc"] + 20, rx["z0"] - 1, rx["dimple_z"])
+    draw(scene(m, ["none"], extra=[(arm, grey, 0), (low, (0.25, 0.35, 0.65), 0)]), out("pocket-latch.png"), 90, -90,
+         "Latch, cut at the bump height: the arm is free on both sides, the bump sits in the receiver's dimple",
+         focus=((rx["face"] - 8, rx["yc"] + 4, rx["dimple_z"]), 14, 9), size=(12, 8))
+    plane_cut(m, out("section-switch.png"), (sw["X"], 0, 0), (0, 1, 0), sw["front"] - 12, sw["yf"] + 3,
+              "Section through the power button (released): back wall to the right", "Y mm")
+    plane_cut(m, out("section-pocket.png"), (rx["face"] - 1.0, 0, 0), (0, 1, 0), rx["yc"] - 16, rx["yc"] + 16,
+              "Section across the receiver pocket at the latch bump", "Y mm")
+    b = W.batt_geom(M, m)
+    plane_cut(m, out("section-cell.png"), (b["X"] - M.BATT_L / 3, 0, 0), (0, 1, 0), b["oy0"] - 6, b["oy1"] + 6,
+              "Section through the cell bay at a retaining lip", "Y mm")
+
+
+def plane_cut(model, path, o, d, s0, s1, title, xlabel):
+    """vertical section along d through o, s measured in CAD coordinates"""
+    o, d = Vector(*o), Vector(*d)
+    s_lo, s_hi = s0 - (o.dot(d)), s1 - (o.dot(d))
+    cut = Face.make_rect(s_hi - s_lo, 60, Plane(origin=o, x_dir=d, z_dir=d.cross(Vector(0, 0, 1))).shift_origin(o + d * ((s_lo + s_hi) / 2)))
+    fig, ax = plt.subplots(figsize=(11, 6.5), dpi=120)
+    seen = set()
+    box = cut.bounding_box()
+    for name, group, shp, col, ref, p in model.instances():
+        bb = shp.bounding_box()
+        if bb.max.X < box.min.X or bb.min.X > box.max.X or bb.max.Y < box.min.Y or bb.min.Y > box.max.Y:
+            continue
+        sec = shp.intersect(cut)
+        if sec is None:
+            continue
+        for f in sec.faces():
+            verts, codes = [], []
+            for w in [f.outer_wire()] + list(f.inner_wires()):
+                pts = []
+                for e in w.order_edges() if hasattr(w, "order_edges") else w.edges():
+                    n = 2 if e.geom_type.name == "LINE" else 16
+                    pts += [e.position_at(t / n) for t in range(n)]
+                pts = [(q.dot(d), q.Z) for q in pts]
+                verts += pts + [pts[0]]
+                codes += [Path.MOVETO] + [Path.LINETO] * (len(pts) - 1) + [Path.CLOSEPOLY]
+            c = {"case": RENDER_COLORS["case_grey"], "button_cap": RENDER_COLORS["button"]}.get(group, col)
+            ax.add_patch(PathPatch(Path(verts, codes), facecolor=c, edgecolor="black", lw=0.5, label=None if group in seen else group))
+            seen.add(group)
+    ax.set_xlim(s0, s1)
+    ax.set_ylim(model.L["foot_bot"] - 1, model.L["plate_top"] + 5)
+    ax.set_aspect("equal")
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel("Z mm")
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.14), fontsize=7.5, ncol=6, frameon=False)
+    ax.set_title(title, fontsize=10)
+    fig.tight_layout()
+    fig.savefig(path)
+    plt.close(fig)
 
 
 def section_cut(model, path, o, d, s0, s1, k, xlabel, title, label_x=None, size=(13, 7.5)):

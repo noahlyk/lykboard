@@ -24,6 +24,8 @@ TREE = {
     "part": ("PCB assembly", "Components (underside)"),
     "switch": ("Switches",),
     "stem": ("Keycaps", "Stems"), "cap": ("Keycaps", "Caps"),
+    "power_sw": ("PCB assembly", "Rev C stand-ins"), "batt_conn": ("PCB assembly", "Rev C stand-ins"),
+    "radio": ("PCB assembly", "Rev C stand-ins"), "button_cap": ("Case",), "cell": ("Battery",), "receiver": ("Receiver (stowed)",),
     "standoff": ("Mounting", "Standoffs"), "spacer": ("Mounting", "Spacers"),
     "screw_top": ("Mounting", "Screws (top)"), "screw_bottom": ("Mounting", "Screws (bottom)"),
 }

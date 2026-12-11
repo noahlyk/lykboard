@@ -334,6 +334,8 @@ DESCR = {
     "case-right.step": "Case tray, right half.",
     "case-left.stl": "Case left half mesh for printing services (mm).",
     "case-right.stl": "Case right half mesh for printing services (mm).",
+    "button-cap.step": "Power button, glued on the switch plunger (print 1 plus spares).",
+    "button-cap.stl": "Power button mesh (mm).",
     "pcb-gerbers.zip": "Keyboard PCB: Gerbers + drill files (kicad-cli, same as `make fab`). Upload this to a PCB vendor after the owner has confirmed.",
     "plate-fr4-gerbers.zip": "Plate as a no-copper FR4 board (plate.kicad_pcb; see pcb/tools/plate.py): 2 layers, 1.2 mm, black mask, copper etched away, windows and outline on Edge.Cuts, M2 holes NPTH.",
     "BOM-CPL-NOTE.md": "What the JLC assembly files are, how to use them, what is unverified.",
@@ -465,7 +467,8 @@ def main():
     # --- copies of the 3D models
     for src, dst in (("step/plate.step", "plate.step"), ("step/case-left.step", "case-left.step"),
                      ("step/case-right.step", "case-right.step"), ("stl/case-left.stl", "case-left.stl"),
-                     ("stl/case-right.stl", "case-right.stl")):
+                     ("stl/case-right.stl", "case-right.stl"),
+                     ("step/button-cap.step", "button-cap.step"), ("stl/button-cap.stl", "button-cap.stl")):
         s = os.path.join(CAD, src)
         if not os.path.isfile(s):
             raise SystemExit("missing %s: run `make cad` first" % s)
@@ -494,7 +497,7 @@ def main():
     jlc_assembly()
     write_note()
     top = ["plate.dxf", "plate.svg", "plate.step", "case-left.step", "case-left.stl", "case-right.step",
-           "case-right.stl", "pcb-gerbers.zip", "plate-fr4-gerbers.zip", "BOM-CPL-NOTE.md"]
+           "case-right.stl", "button-cap.step", "button-cap.stl", "pcb-gerbers.zip", "plate-fr4-gerbers.zip", "BOM-CPL-NOTE.md"]
     top += [n for n in ("jlc/bom-jlcpcb.csv", "jlc/cpl-jlcpcb.csv", "jlc/CPL-CHECK.md") if os.path.isfile(os.path.join(FAB, n))]
     write_manifest(top)
     total = sum(os.path.getsize(os.path.join(dp, f)) for dp, _, fs in os.walk(FAB) for f in fs)

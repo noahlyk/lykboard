@@ -103,7 +103,8 @@ if __name__ == "__main__":
     data = dict(board=board_data(os.path.join(KICAD, "steno.kicad_pcb"), True),
                 plate=board_data(os.path.join(KICAD, "plate.kicad_pcb"), False),
                 layout=json.load(open(os.environ.get("STENO_LAYOUT_JSON", os.path.join(ROOT, "pcb", "layout.json")))),
-                case_outline=json.load(open(os.path.join(KICAD, "plate-outline.json"))))
+                case_outline=json.load(open(os.path.join(KICAD, "plate-outline.json"))),
+                placement_wireless=json.load(open(os.path.join(ROOT, "pcb", "tools", "placement.json")))["wireless"])
     # key-area origin (layout.json coordinates) in KiCad mm: SW1 sits on key R1C1
     r1 = next(s for s in data["board"]["switches"] if s["ref"] == "SW1")
     k1 = next(k for k in data["layout"]["keys"] if k["id"] == "R1C1")

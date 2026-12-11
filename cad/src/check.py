@@ -11,6 +11,7 @@ SRC = os.path.dirname(os.path.abspath(__file__))
 HERE = os.path.dirname(SRC)                      # cad/ (params.json, step/, stl/, renders/, out/)
 sys.path.insert(0, SRC)
 import model as M                                    # noqa: E402
+import wireless_checks                                 # noqa: E402
 from build123d import Align, Box, Face, GeomType, Location, Plane, RectangleRounded, Vector, extrude   # noqa: E402
 from OCP.BRepAdaptor import BRepAdaptor_Surface                # noqa: E402
 
@@ -18,6 +19,8 @@ VOL_EPS = 1e-3            # mm^3: anything smaller is a touching contact, not an
 ALLOWED = {frozenset(("screw_top", "standoff")): "M2 thread in the lower standoff bore (intended)",
            frozenset(("screw_bottom", "standoff")): "M2 thread in the lower standoff bore (intended)",
            frozenset(("screw_bottom", "spacer")): "M2 thread in the tapped upper spacer (TOP_SCREW_MODE below, intended)"}
+ALLOWED[frozenset(("case", "receiver"))] = "crush ribs of the receiver pocket (size checked in 'receiver pocket')"
+STANDIN_ELEC = ("batt_conn", "radio")           # rev C stand-ins at provisional spots: a clash with board items is the board's to fix
 SWITCH_PCB = frozenset(("switch", "pcb"))       # checked on its own: needs the PCB footprint holes of the real switch
 
 rows = []
@@ -75,7 +78,8 @@ def source_checks(m, inst):
     # parts present
     NH = len(m.holes)                               # one standoff stack per PCB hole (22 now)
     want = {"pcb": 1, "plate": 1, "case": 1, "switch": 76, "stem": 76, "cap": 76, "standoff": NH, "spacer": NH,
-            "screw_top": NH if M.TOP_SCREW_MODE != "below" else 0, "screw_bottom": NH, "usb": 1}
+            "screw_top": NH if M.TOP_SCREW_MODE != "below" else 0, "screw_bottom": NH, "usb": 1,
+            "power_sw": 1, "button_cap": 1, "batt_conn": 1, "radio": 1, "cell": 1, "receiver": 1}
     if M.TAPE_T > 0:
         want["tape"] = 1
     got = {}
@@ -325,11 +329,10 @@ def reduction_checks(m, inst):
     items = M.stack_items()
     before = M.stack_items(M.BASELINE["STANDOFF_LOW_H"], M.BASELINE["CASE_FLOOR_T"], M.BASELINE["FOOT_H"], M.BASELINE["FOOT_RECESS"])
     tot, tot0 = sum(v for n, v in items), sum(v for n, v in before)
-    ok = abs(tot - (L["cap_top"] - L["foot_bot"])) < 1e-6 and abs(tot0 - 22.05) < 1e-6
+    ok = abs(tot - (L["cap_top"] - L["foot_bot"])) < 1e-6 and abs(tot0 - 22.05) < 1e-6 and abs(tot - 25.05) < 1e-6
     rec("PASS" if ok else "FAIL", "overall thickness",
-        "cap top to feet bottom %.2f mm (before %.2f, saved %.2f); plate top to feet bottom %.2f (before %.2f); items: %s"
-        % (tot, tot0, tot0 - tot, L["plate_top"] - L["foot_bot"], M.SW_SHOULDER_TO_CASE + M.PCB_T + M.BASELINE["STANDOFF_LOW_H"]
-           + M.BASELINE["CASE_FLOOR_T"] + M.BASELINE["FOOT_H"],
+        "cap top to feet bottom %.2f mm (wired-only case 20.05, wireless +5.00); plate top to feet bottom %.2f; items: %s"
+        % (tot, L["plate_top"] - L["foot_bot"],
            "; ".join("%s %.2f" % (n.split(" (")[0], v) for n, v in items)))
 
 
@@ -463,7 +466,7 @@ def main():
     # ---------- 4. overlaps between all parts ----------
     inst = list(m.instances())
     bbs = [s.bounding_box() for _, _, s, _, _, _ in inst]
-    over, allowed, checked, failed_bool, swpcb = [], {}, 0, [], []
+    over, allowed, checked, failed_bool, swpcb, placing = [], {}, 0, [], [], []
     for i, j in itertools.combinations(range(len(inst)), 2):
         gi, gj = inst[i][1], inst[j][1]
         if not bb_overlap(bbs[i], bbs[j]):
@@ -482,11 +485,15 @@ def main():
         elif v > VOL_EPS:
             if key in ALLOWED:
                 allowed.setdefault(key, []).append(v)
+            elif "case" not in key and (key & set(STANDIN_ELEC) or key == frozenset(("power_sw", "part"))):
+                placing.append("%s / %s %.1f mm3" % (inst[i][0], inst[j][0], v))
             else:
                 over.append((inst[i][0], inst[j][0], v))
     rec("PASS" if not over and not failed_bool else "FAIL", "no part overlaps",
         "%d parts, %d bbox-overlapping pairs intersected, %d real overlaps%s" % (
             len(inst), checked, len(over), "" if not over else ": " + "; ".join("%s / %s %.3f mm3" % o for o in over[:8])))
+    rec("WARN" if placing else "PASS", "rev C stand-ins vs board items",
+        "the rev C parts are not placed on the board yet; clashes to solve there: " + "; ".join(placing) if placing else "no clash")
     rec("PASS" if not swpcb else "FAIL", "switch pegs / post fit the PCB holes",
         "no overlap between the 76 switches (2 pegs dia %.2f at +-%.3f, post dia %.1f) and the PCB" % (M.SW_PEG_D, M.SW_PEG_X, M.SW_POST_D)
         if not swpcb else "%d switches overlap the PCB (%.2f mm3 each at most): the PCB footprint is not yet the Gateron one "
@@ -694,6 +701,8 @@ def main():
             M.FOOT_H, M.FOOT_RECESS, prot, m.bot_head_proud, prot - max(m.bot_head_proud, 0.0), M.FOOT_MIN_CLEAR,
             "" if M.FOOT_RECESS == 0 else "; floor left under the pocket %.2f (>= %.1f)" % (M.CASE_FLOOR_T - M.FOOT_RECESS, M.FOOT_FLOOR_MIN))
     rec("PASS" if ok else "FAIL", "bottom screw heads clear the desk", msg)
+
+    wireless_checks.run(M, m, inst, rec, HERE, stl_closed)
 
     # ---------- 10. split halves ----------
     lv, rv, cv = m.case_left.volume, m.case_right.volume, m.case.volume

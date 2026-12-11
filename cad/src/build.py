@@ -116,6 +116,9 @@ def params(m):
         "split": {"x": m.split_x, "lap": M.SPLIT_LAP, "fit_gap": M.SPLIT_FIT_GAP},
         "z_levels": {k: r(v) for k, v in L.items()},
         "travel": M.SW_TRAVEL,
+        "wireless": {"power_switch_at_key_area": list(M.PWR_SW_AT), "button_recess": [M.PWR_RECESS_W, M.PWR_RECESS_Z[1] - M.PWR_RECESS_Z[0], M.PWR_RECESS_D],
+                     "cell": [M.BATT_L, M.BATT_W, M.BATT_T], "cell_at_key_area": list(M.BATT_AT),
+                     "receiver_slot": [M.RX_SLOT_W, M.RX_SLOT_H, M.RX_SLOT_DEPTH], "receiver_slot_from_back": M.RX_SLOT_FROM_BACK},
         "colors": {k: list(v) for k, v in M.COLORS.items()},
         "keys": [{"id": k["id"], "ref": k["ref"], "X": round(k["X"], 3), "Y": round(k["Y"], 3)} for k in m.keys],
     }
@@ -135,8 +138,9 @@ def main():
     stl = lambda n: os.path.join(HERE, "stl", n)         # noqa: E731
     stepasm.write_assembly(m, step("lykboard-assembly.step"))
     stepasm.fix_timestamp(step("lykboard-assembly.step"))
+    cap = next(p["shape"] for p in m.parts if p["name"] == "button cap")
     for name, shp in (("pcb", m.pcb), ("plate", m.plate), ("case", m.case), ("case-left", m.case_left),
-                      ("case-right", m.case_right)):
+                      ("case-right", m.case_right), ("button-cap", cap)):
         shp.label = name
         export_step(shp, step(name + ".step"))
         stepasm.fix_timestamp(step(name + ".step"))
@@ -156,7 +160,7 @@ def main():
         export_step(p["shape"], os.path.join(pdir, fn))
         stepasm.fix_timestamp(os.path.join(pdir, fn))
     print("%d part STEP files in cad/step/parts/" % len(seen))
-    for name, shp in (("case", m.case), ("case-left", m.case_left), ("case-right", m.case_right)):
+    for name, shp in (("case", m.case), ("case-left", m.case_left), ("case-right", m.case_right), ("button-cap", cap)):
         export_stl(shp, stl(name + ".stl"), tolerance=0.02, angular_tolerance=0.2)
     print("STEP / STL written (%.1f s)" % (time.time() - t0))
 
@@ -177,10 +181,12 @@ def main():
                     os.path.join(R, "back-usb-closeup.png"), 8, 90,
                     "USB-C opening close-up (%.2f x %.2f mm, R %.1f, %.1f mm lead-in chamfer)" % (c["W"], c["H"], c["R"], c["chamfer"]),
                     focus=((u["X"], u["Y_mouth"], u["Zc"]), 16, 8), size=(12, 6.5))
-        offs = {"foot": -30, "screw_bottom": -18, "case": 0, "standoff": 8, "part": 16, "usb": 16, "usb_tail": 16, "pcb": 16, "spacer": 28,
+        render.wireless_views(m, R)
+        offs = {"cell": 12, "receiver": 4, "button_cap": 4, "power_sw": 16, "batt_conn": 16, "radio": 16, "foot": -30, "screw_bottom": -18, "case": 0, "standoff": 8, "part": 16, "usb": 16, "usb_tail": 16, "pcb": 16, "spacer": 28,
                 "tape": 33, "plate": 42, "switch": 56, "stem": 56, "screw_top": 52, "cap": 80}
         layers = []                       # bottom to top: the painter draws whole layers in this order
-        for li, g in enumerate(("foot", "screw_bottom", "case", "standoff", "part", "usb", "pcb", "usb_tail", "spacer", "tape", "plate",
+        for li, g in enumerate(("foot", "screw_bottom", "case", "button_cap", "receiver", "cell", "standoff", "part", "power_sw",
+                                "batt_conn", "radio", "usb", "pcb", "usb_tail", "spacer", "tape", "plate",
                                 "screw_top", "switch", "stem", "cap")):
             if g == "case":
                 its = render.scene(m, ["none"], extra=[(m.case_left, render.RENDER_COLORS["case_left"], 0),
