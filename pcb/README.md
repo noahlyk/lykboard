@@ -164,8 +164,11 @@ Copy `final.kicad_pcb` to `pcb/kicad/steno.kicad_pcb` only when `drc.log` shows 
 
 - **Clean runs.** `python3 tools/straighten.py IN OUT` redraws every unbranched run between pads, vias and junctions as the
   simplest 0/45/90 path with one width (a pinch is routed round; only a pad end is necked, in one step), never closer than
-  before unless still 0.2 mm clear; it refills the zones, and KiCad DRC is the judge. `check_routing.py` limits the mid-run
-  width changes and short jogs (`quality_limits.json`). Run it on a copy, check, then copy back.
+  before unless still 0.2 mm clear; it refills the zones, and KiCad DRC is the judge. No visible right angles: corners are cut
+  into two 45 degree bends, and a T keeps its tracks but gets a small filled 45 degree triangle of copper (a graphic shape
+  with the net) in each inside corner (`--chamfer-only` does just this). Tools and checks that look only at tracks do not see
+  those webs: DRC does; delete and redo them if you move a junction by hand. `check_routing.py` limits the mid-run
+  width changes, short jogs and right angles (`quality_limits.json`). Run it on a copy, check, then copy back.
 - **Keep-outs.** Tracks and vias stay 1.6 mm from each of the 22 standoff centres: 1.1 mm hole radius + 0.5 mm
   mask-covered land (`router/export_board.py`, `tools/fr_roundtrip.py`). A standoff head reaches about 2.3 mm, so a
   track may pass under a head while the mask covers it.

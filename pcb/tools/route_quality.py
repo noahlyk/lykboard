@@ -41,8 +41,10 @@ def comfortable_count(pcb, clearance=0.2):
 
 
 def midrun(b):
-    """(width changes, jogs): joints of exactly two segments of a net that are not on a pad or via, where the width changes;
-    and segments under 0.5 mm with such a joint at both ends (a jog or a step inside one run)"""
+    """(width changes, jogs, plain 90 degree corners, 90 degree junctions), all at joints not under a pad or a via:
+    width changes where exactly two segments of a net meet; jogs = segments under 0.5 mm with such a joint at both ends that
+    are not a chamfer (two 45 degree bends the same way); corners = such joints at a right angle; junctions = three or more
+    segments (or an end on the side of another) with two of them at right angles and no 45 degree web of copper between"""
     vias, pads, ends = collections.defaultdict(list), collections.defaultdict(list), collections.defaultdict(list)
     for f in b.GetFootprints():
         for p in f.Pads():
@@ -53,18 +55,70 @@ def midrun(b):
             vias[t.GetNetname()].append((t.GetPosition().x, t.GetPosition().y, t.GetWidth(pcbnew.F_Cu) / 2))
         else:
             segs.append(t)
-            for q in (t.GetStart(), t.GetEnd()):
-                ends[(t.GetNetname(), t.GetLayer(), q.x, q.y)].append(t.GetWidth())
-    mid = set()
-    for (net, layer, x, y), w in ends.items():
-        if len(w) != 2 or any((vx - x) ** 2 + (vy - y) ** 2 <= r * r for vx, vy, r in vias[net]):
+            for p, q in ((t.GetStart(), t.GetEnd()), (t.GetEnd(), t.GetStart())):
+                ends[(t.GetNetname(), t.GetLayer(), p.x, p.y)].append((q.x - p.x, q.y - p.y, t.GetWidth()))
+    near = collections.defaultdict(list)             # end points by 1 mm cell, to find ends on the side of a segment
+    for k in ends:
+        near[k[0], k[1], k[2] // 1000000, k[3] // 1000000].append(k)
+    for t in segs:
+        a, c = t.GetStart(), t.GetEnd()
+        dx, dy = c.x - a.x, c.y - a.y
+        n = int(max(abs(dx), abs(dy)) // 500000) + 1
+        cells = {((a.x + dx * i // n) // 1000000, (a.y + dy * i // n) // 1000000) for i in range(n + 1)}
+        found = {k for i, j in cells for k in near.get((t.GetNetname(), t.GetLayer(), i, j), ())}
+        for k in found:
+            u = ((k[2] - a.x) * dx + (k[3] - a.y) * dy) / float(dx * dx + dy * dy or 1)
+            if 0 < u < 1 and math.hypot(k[2] - a.x - u * dx, k[3] - a.y - u * dy) < 100 and \
+                    math.hypot(k[2] - a.x, k[3] - a.y) > 1000 and math.hypot(k[2] - c.x, k[3] - c.y) > 1000:
+                ends[k] += [(a.x - k[2], a.y - k[3], t.GetWidth()), (c.x - k[2], c.y - k[3], t.GetWidth())]
+
+    def cos(p, q):
+        return (p[0] * q[0] + p[1] * q[1]) / (math.hypot(*p[:2]) * math.hypot(*q[:2]))
+
+    mid, shown = set(), set()
+    for k, v in ends.items():
+        net, layer, x, y = k
+        if len(v) < 2 or any((vx - x) ** 2 + (vy - y) ** 2 <= r * r for vx, vy, r in vias[net]):
             continue
         if not any(p.IsOnLayer(layer) and p.HitTest(pcbnew.VECTOR2I(x, y)) for p in pads[net]):
-            mid.add((net, layer, x, y))
-    changes = sum(1 for k in mid if ends[k][0] != ends[k][1])
-    jogs = sum(1 for t in segs if t.GetLength() < 0.5 * M and
-               all((t.GetNetname(), t.GetLayer(), q.x, q.y) in mid for q in (t.GetStart(), t.GetEnd())))
-    return changes, jogs
+            shown.add(k)
+            if len(v) == 2:
+                mid.add(k)
+    changes = sum(1 for k in mid if ends[k][0][2] != ends[k][1][2])
+    corners = sum(1 for k in mid if abs(cos(*ends[k])) < 0.01)
+    webs = collections.defaultdict(list)
+    for d in b.GetDrawings():
+        if d.GetClass() == "PCB_SHAPE" and d.IsOnCopperLayer():
+            webs[d.GetNetname(), d.GetLayer()].append(d.GetPolyShape())
+
+    def bare(k, p, q):
+        """a right angle between two arms with no web of copper in it"""
+        if abs(cos(p, q)) >= 0.01:
+            return False
+        u, v = math.hypot(*p[:2]), math.hypot(*q[:2])
+        r = max(p[2], q[2]) / 2 + 0.03 * M              # a point just inside the corner, off the tracks
+        at = pcbnew.VECTOR2I(int(k[2] + r * (p[0] / u + q[0] / v)), int(k[3] + r * (p[1] / u + q[1] / v)))
+        return not any(w.Collide(at, 0) for w in webs[k[0], k[1]])
+
+    tees = sum(1 for k in shown - mid if any(bare(k, p, q) for i, p in enumerate(ends[k]) for q in ends[k][i + 1:]))
+
+    def chamfer(t, k1, k2):
+        """the neighbours turn off this segment by 45 degrees, both to the same side"""
+        out = []
+        for k, other in ((k1, k2), (k2, k1)):
+            d = (other[2] - k[2], other[3] - k[3])
+            n = [e for e in ends[k] if cos(e, d) < 0.99]
+            if len(n) != 1 or abs(cos(n[0], d) + 0.7071) > 0.01:
+                return False
+            out.append(d[0] * n[0][1] - d[1] * n[0][0] > 0)
+        return out[0] != out[1]
+
+    jogs = 0
+    for t in segs:
+        k1, k2 = [(t.GetNetname(), t.GetLayer(), q.x, q.y) for q in (t.GetStart(), t.GetEnd())]
+        if t.GetLength() < 0.5 * M and k1 in mid and k2 in mid and not chamfer(t, k1, k2):
+            jogs += 1
+    return changes, jogs, corners, tees
 
 
 def report(pcb):
@@ -123,8 +177,8 @@ def report(pcb):
             na, nb = math.hypot(ax, ay), math.hypot(bx, by)
             if na and nb and (ax * bx + ay * by) / (na * nb) > 1e-6:        # the angle between them is under 90 degrees
                 acute += 1
-    changes, jogs = midrun(b)
-    return {"midrun_width_changes": changes, "midrun_jogs_under_0.5mm": jogs, "tracks": dict(count), "length_mm": {k: round(v, 1) for k, v in length.items()}, "vias": vias,
+    changes, jogs, corners, tees = midrun(b)
+    return {"midrun_width_changes": changes, "midrun_jogs_under_0.5mm": jogs, "corners_90deg": corners, "junctions_90deg": tees, "tracks": dict(count), "length_mm": {k: round(v, 1) for k, v in length.items()}, "vias": vias,
             "angles": dict(angle), "stubs_under_0.01mm": stubs, "duplicate_segments": dup, "jogs_under_0.05mm_off_pads": short,
             "acute_bends_off_pads": acute, "segments_0.01_to_0.2mm": tiny, "length_under_0.2mm_wide_non_usb_mm": round(narrow, 1), "power_length_at_0.4mm": round(wide_power, 1), "clearance_under_0.2mm": comfortable_count(pcb)}
 

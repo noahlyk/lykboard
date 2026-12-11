@@ -6,7 +6,9 @@
 A run is the chain of segments between two anchors: a via, a junction, a pad where the net starts or ends, a layer end.
 Each run is replaced by the path with the fewest segments (staircases, jogs and collinear pieces go) and gets one width
 (power 0.5 / 0.4, signals their usual 0.2 / 0.25); where only an end is too tight (fine-pitch pads) that end is necked
-down in one step.  Vias and parts do not move; USB_D* (matched pair) is left alone.
+down in one step.  Then every visible right angle is cut into two 45 degree bends (largest cut up to 2 mm that is clear);
+a junction with right angles moves onto a via / pad beside it, or else gets a small 45 degree web of copper (a filled shape on
+its net, no loop of tracks) in its inside corners.  Vias and parts do not move; USB_D* (matched pair) is not redrawn.
 
 A new path may not come closer to anything than the old run did, unless it stays at the comfortable distance: 0.2 mm to
 other copper, 0.46 mm between an analog victim and a noisy net (check_si.py), 0.25 mm to holes, 0.3 mm to the board edge
@@ -30,6 +32,7 @@ import check_trespass  # noqa: E402
 M = 1e6
 EPS = 2e-4                       # mm
 SHORT = 0.5                      # a segment shorter than this costs extra
+TINY = 0.2                       # and the chamfer pass leaves none shorter than this
 POWER = ("+3V3", "+3V3A", "+3V3B", "VBUS", "VBUS_RAW", "LED_5V")
 LAYERS = (pcbnew.F_Cu, pcbnew.B_Cu)
 D = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)]
@@ -206,6 +209,11 @@ class Board:
         for ko in check_trespass.keepouts(b):
             l = b.GetLayerID(ko["layer"])
             self.grid[l].put(Obj(tuple(ko["nets"]), "keep", (l,), poly=ko["hull"], ref="pads" in ko))
+        for d in b.GetDrawings():
+            if d.GetClass() == "PCB_SHAPE" and d.IsOnCopperLayer():
+                ps = d.GetPolyShape().Outline(0)
+                poly = [mm(ps.CPoint(j)) for j in range(ps.PointCount())]
+                self.grid[d.GetLayer()].put(Obj(d.GetNetname(), "web", (d.GetLayer(),), poly=poly))
         y1 = b.FindFootprintByReference("Y1")
         if y1:
             bb = y1.GetBoundingBox(False)
@@ -253,6 +261,21 @@ class Board:
 
     def via_at(self, net, p):
         return [v for v in self.vias.get(net, ()) if dist(v[0], p) <= v[1]]
+
+    def fill(self, like, tri):
+        """a filled copper triangle on the track's net (centre-line corner and two points on the legs)"""
+        sh = pcbnew.PCB_SHAPE(self.b)
+        sh.SetShape(pcbnew.SHAPE_T_POLY)
+        v = pcbnew.VECTOR_VECTOR2I()
+        for p in tri:
+            v.append(nm(p))
+        sh.SetPolyPoints(v)
+        sh.SetFilled(True)
+        sh.SetWidth(0)
+        sh.SetLayer(like.layer)
+        self.b.Add(sh)
+        sh.SetNet(self.b.FindNet(like.code))
+        self.grid[like.layer].put(Obj(like.net, "web", (like.layer,), poly=list(tri)))
 
     # ------------------------------------------------------------ preparation
     def split_t(self):
@@ -389,7 +412,7 @@ class Run:
     def need(self, o):
         """the gap this run has to keep to o: the comfortable one, or what it has now if that is less"""
         t = self.target(o)
-        if o.kind in ("track", "pad", "via") and t == 0.2 and "+3V3A" not in (self.net, o.net):   # (net class: 0.2)
+        if o.kind in ("track", "pad", "via", "web") and t == 0.2 and "+3V3A" not in (self.net, o.net):   # (net class: 0.2)
             t = self.floor
         return min(t, self.old_gap(o))
 
@@ -948,6 +971,377 @@ def merge(pieces):
     return out
 
 
+# ---------------------------------------------------------------- no hard 90s
+def other_end(s, k):
+    return s.b if key(s.a) == k else s.a
+
+
+def hidden(bd, net, layer, k):
+    """a joint under a pad or a via: nothing to see, nothing to chamfer"""
+    return bool(bd.via_at(net, k) or bd.pad_at(net, layer, k))
+
+
+def leg_ok(bd, seg, k_far, far, start, rest, shortest, tiny=TINY):
+    """may a leg of length rest + cut be shortened to rest, the cut starting `start` -> the corner?"""
+    net, layer = seg.net, seg.layer
+    others = [c for c in bd.nodes[net, layer, k_far] if c is not seg]
+    covered = hidden(bd, net, layer, k_far)
+    if rest > 1e-3:
+        if rest < tiny:                          # no slivers, hidden or not
+            return False
+        if covered:
+            return True
+        if shortest and len(others) == 1 and rest < SHORT:                 # a short piece left: only between two bends
+            nxt = other_end(others[0], k_far)                              # of the same hand, else it is a jog
+            cut = along(far, other_end(seg, k_far), rest)
+            if side(start, cut, far) * side(cut, far, nxt) < -1e-9:
+                return False
+        return rest >= (shortest if len(others) == 1 else seg.w + 0.1)       # beside a junction: room for its web
+    # the whole leg goes: the diagonal now joins whatever is at the far node
+    v = sub(start, far)
+    return all(angle(v, sub(other_end(c, k_far), far)) >= (134.0 if len(others) == 1 and not covered else 89.4) for c in others)
+
+
+def cuts(longest):
+    d = min(2.0, longest)
+    out = [d]
+    d = math.floor(d / 0.05) * 0.05
+    while d >= 0.1 - 1e-9:
+        out.append(d)
+        d -= 0.05
+    return sorted(set(round(x, 6) for x in out), reverse=True)
+
+
+def along(p, q, d):
+    """the point d from p towards q (nm; a 45 degree leg moves the same in x and y)"""
+    f = d / dist(p, q)
+    return (round(p[0] + (q[0] - p[0]) * f, 6), round(p[1] + (q[1] - p[1]) * f, 6))
+
+
+def holds(run, pieces):
+    """every pad, via and track the old stretch held is still held"""
+    for o, _ in run.touch:
+        if not any(o.dist(a, b) - w / 2 < -1e-3 for a, b, w in pieces):
+            return False
+    return True
+
+
+def corner_of(bd, net, layer, k):
+    """(a, b) when k is a visible joint of exactly two segments at right angles"""
+    ss = bd.nodes[net, layer, k]
+    if len(ss) != 2 or hidden(bd, net, layer, k):
+        return None
+    a, b = ss
+    u, v = sub(key(other_end(a, k)), k), sub(key(other_end(b, k)), k)
+    return (a, b) if abs(angle(u, v) - 90) < 0.6 else None
+
+
+def chamfer_corner(bd, net, layer, k, least):
+    c = corner_of(bd, net, layer, k)
+    if not c:
+        return False
+    a, b = c
+    P = a.a if key(a.a) == k else a.b
+    A, B = other_end(a, k), other_end(b, k)
+    ka, kb = key(A), key(B)
+    La, Lb = dist(P, A), dist(P, B)
+    run = Run(bd, [a, b], [A, P, B])
+    # later passes may leave a short piece between two bends of one hand, the very last one any short piece
+    shortest = SHORT if least >= 0.36 else 0.0 if least < 0.15 else 0.05
+    tiny = TINY if least >= 0.149 else 0.04
+    longest = []
+    for seg, kf, L, F in ((a, ka, La, A), (b, kb, Lb, B)):
+        far = corner_of(bd, net, layer, kf)
+        if far:                                  # the leg is shared with another corner: half each
+            nxt = other_end(far[0] if far[1] is seg else far[1], kf)
+            z = side(P, F, B if seg is a else A) * side(F, P, nxt) > 0      # opposite turns: a step
+            longest.append(L / 2 if z else (L - max(shortest, 0.05)) / 2)
+        else:
+            longest.append(L)
+    widths = sorted({a.w, b.w}, reverse=True)
+    for floor in (0.2, 0.15):
+        run.floor = floor
+        for d in cuts(min(longest)):
+            if d < least:
+                break
+            p1, p2 = along(P, A, d), along(P, B, d)
+            if not leg_ok(bd, a, ka, A, p2, La - d, shortest, tiny) or not leg_ok(bd, b, kb, B, p1, Lb - d, shortest, tiny):
+                continue
+            for w in widths:
+                pieces = [(A, p1, a.w), (p1, p2, w), (p2, B, b.w)]
+                pieces = [x for x in pieces if dist(x[0], x[1]) > 1e-3]
+                if run.clear(p1, p2, w) and holds(run, pieces):
+                    locked = a.locked or b.locked
+                    bd.remove(a)
+                    bd.remove(b)
+                    for u, v, ww in pieces:
+                        bd.new(u, v, ww, a, locked)
+                    return True
+    return False
+
+
+def junctions(bd):
+    """visible joints of three or more segments with a right angle among them: (net, layer, key, point, segments, dirs)"""
+    for (net, layer, k), ss in list(bd.nodes.items()):
+        if len(ss) < 3 or hidden(bd, net, layer, k):
+            continue
+        P = ss[0].a if key(ss[0].a) == k else ss[0].b
+        dirs = [direction(P, other_end(s, k)) for s in ss]
+        if any(a is not None and b is not None and turn(a, b) == 2 for i, a in enumerate(dirs) for b in dirs[i + 1:]):
+            yield net, layer, k, P, list(ss), dirs
+
+
+def move_to_anchor(bd, net, layer, k, P, ss):
+    """a junction next to a via or pad on one of its arms: let every other arm run to that via / pad instead"""
+    for stub in ss:
+        V = other_end(stub, k)
+        kv = key(V)
+        centre = any(dist(c, V) < 0.06 for c, _ in bd.via_at(net, V)) or any(dist(c, V) < 0.06 for _, c, _ in bd.pad_at(net, layer, V))
+        if not centre or dist(P, V) > 2.0:
+            continue
+        plans = []
+        for arm in ss:
+            if arm is stub:
+                continue
+            chain, pts, cur, here = [], [P], arm, k        # the arm from the junction to its next anchor
+            while True:
+                chain.append(cur)
+                nxt = other_end(cur, here)
+                pts.append(nxt)
+                here = key(nxt)
+                if bd.is_anchor(net, layer, here):
+                    break
+                cur = next(x for x in bd.nodes[net, layer, here] if x is not cur)
+            if here == kv:
+                plans = None
+                break
+            run = Run(bd, [stub] + chain, [V] + pts)
+            # the stub goes with the junction: it is not a neighbour to keep an angle to
+            run.others[0] = [sub(other_end(c, kv), V) for c in bd.nodes[net, layer, kv] if c is not stub]
+            run.others[0] += [sub(pl[2][1], V) for pl in plans]
+            res = None
+            for w in sorted({c.w for c in chain}, reverse=True):
+                found = run.search(w)
+                if found:
+                    path = found[1]
+                    ds = [direction(a, b) for a, b in zip(path, path[1:])]
+                    if all(turn(a, b) < 2 for a, b in zip(ds, ds[1:])) and (w >= max(c.w for c in chain) - 1e-4 or len({c.w for c in chain}) > 1):
+                        res = (chain, w, path)
+                        break
+            if not res:
+                plans = None
+                break
+            plans.append(res)
+        if not plans:
+            continue
+        for chain, w, path in plans:
+            locked = any(c.locked for c in chain)
+            like = chain[0]
+            for c in chain:
+                bd.remove(c)
+            for a, b in zip(path, path[1:]):
+                bd.new(a, b, w, like, locked)
+        bd.remove(stub)
+        return True
+    return False
+
+
+def walk(bd, seg, k, d):
+    """the points from node k along seg and its continuation up to d from it: [bend, ..., end] or None"""
+    pts, cur = [], seg
+    while True:
+        a = cur.a if key(cur.a) == k else cur.b
+        b = other_end(cur, k)
+        ln = dist(a, b)
+        if d <= ln + 1e-6:
+            return pts + [along(a, b, min(d, ln))]
+        d -= ln
+        k = key(b)
+        pts.append(b)
+        nxt = [x for x in bd.nodes[cur.net, cur.layer, k] if x is not cur]
+        if len(nxt) != 1:
+            return None
+        cur = nxt[0]
+
+
+def fill_junction(bd, net, layer, k, P, ss, dirs):
+    """a small 45 degree web of copper in each inside corner of the junction (all of them, or none): no slot, no wedge,
+    no loop in the tracks"""
+    pairs = [(i, j) for i in range(len(ss)) for j in range(i + 1, len(ss))
+             if dirs[i] is not None and dirs[j] is not None and turn(dirs[i], dirs[j]) == 2]
+    shapes = []
+    for i, j in pairs:
+        a, b = ss[i], ss[j]
+        corner = (P[0] + 0.1 * (D[dirs[i]][0] + D[dirs[j]][0]), P[1] + 0.1 * (D[dirs[i]][1] + D[dirs[j]][1]))
+        if any(o.kind == "web" and o.net == net and in_poly(corner, o.poly) for o in bd.grid[layer].near(*corner, *corner)):
+            continue                                   # this corner already has its web
+        run = Run(bd, [a, b], [other_end(a, k), P, other_end(b, k)])
+        wmax = max(a.w, b.w)
+        found = None
+        for floor in (0.2, 0.15):
+            run.floor = floor
+            for visible in (0.5, 0.4, 0.35, 0.3, 0.25, 0.2, 0.15, 0.1):
+                qs, rs = walk(bd, a, k, wmax + visible), walk(bd, b, k, wmax + visible)
+                if not qs or not rs:
+                    continue
+                poly = [P] + qs + rs[::-1]
+                if run.clear(qs[-1], rs[-1], 0.002) and not inside_triangle(bd, run, poly):
+                    found = (a, poly)
+                    break
+            if found:
+                break
+        if not found:
+            return False
+        shapes.append(found)
+    if not shapes:
+        return None
+    for a, poly in shapes:
+        bd.fill(a, poly)
+    return True
+
+
+def inside_triangle(bd, run, tri):
+    """anything of another net lying wholly within the web"""
+    xs, ys = [p[0] for p in tri], [p[1] for p in tri]
+    for o in bd.grid[run.layer].near(min(xs), min(ys), max(xs), max(ys)):
+        if o.net == run.net or o.kind in ("keep", "xtal"):
+            continue
+        pts = o.poly if o.poly is not None else (o.a, o.b)
+        if any(in_poly(p, tri) for p in pts):
+            return True
+    return False
+
+
+def join_straight(bd):
+    """two collinear pieces of one width are one segment"""
+    n = 0
+    for (net, layer, k), ss in list(bd.nodes.items()):
+        if len(ss) != 2 or bd.via_at(net, k) or bd.pad_at(net, layer, k):        # (an end in a pad stays an end in it)
+            continue
+        a, b = ss
+        if abs(a.w - b.w) > 1e-4:
+            continue
+        A, B = other_end(a, k), other_end(b, k)
+        P = a.a if key(a.a) == k else a.b
+        d1, d2 = direction(A, P), direction(P, B)
+        if d1 is None or d1 != d2 or direction(A, B) != d1:
+            continue
+        if any(o.dist(P, P) - a.w / 2 < 0 and not (o.dist(A, B) - a.w / 2 < 0) for o in bd.grid[layer].near(*P, *P) if o.net == net):
+            continue
+        locked = a.locked or b.locked
+        bd.remove(a)
+        bd.remove(b)
+        bd.new(A, B, a.w, a, locked)
+        n += 1
+    return n
+
+
+def dedupe(bd):
+    seen, n = {}, 0
+    for s in list(bd.segs):
+        if s.alive:
+            k = (s.net, s.layer) + tuple(sorted((key(s.a), key(s.b))))
+            if k in seen:
+                old = seen[k]
+                gone = s if s.w <= old.w else old
+                seen[k] = old if gone is s else s
+                bd.remove(gone)
+                n += 1
+            else:
+                seen[k] = s
+    return n
+
+
+def dejog(bd):
+    """a short step between two parallel pieces: slide one of them onto the other's line along the segment before it"""
+    n = 0
+    for s in list(bd.segs):
+        if not s.alive or s.net.startswith("USB_D") or dist(s.a, s.b) >= SHORT:
+            continue
+        for ka, kb in ((key(s.a), key(s.b)), (key(s.b), key(s.a))):
+            if any(len(bd.nodes[s.net, s.layer, k]) != 2 or hidden(bd, s.net, s.layer, k) for k in (ka, kb)):
+                break
+            n1 = next(x for x in bd.nodes[s.net, s.layer, ka] if x is not s)
+            n2 = next(x for x in bd.nodes[s.net, s.layer, kb] if x is not s)
+            F1, F2 = other_end(n1, ka), other_end(n2, kb)
+            k1 = key(F1)
+            pads = bd.pad_at(s.net, s.layer, k1)
+            if len(bd.nodes[s.net, s.layer, k1]) == 1 and pads and not bd.via_at(s.net, k1):
+                # the piece ends in a pad: slide it, its end stays on that pad
+                d, e = sub(P_(n1, ka), F1), sub(P_(n2, kb), F2)
+                den = d[0] * e[1] - d[1] * e[0]
+                off = sub(P_(n2, kb), P_(n1, ka))
+                run = Run(bd, [n1, s, n2], [F1, P_(n1, ka), P_(n2, kb), F2])
+                G = (round(F1[0] + off[0], 6), round(F1[1] + off[1], 6))
+                if abs(den) < 1e-6 and in_poly(G, pads[0][2]) and direction(G, F2) is not None \
+                        and direction(G, F2) == direction(F1, P_(n1, ka)) and run.clear(G, F2, n2.w) and holds(run, [(G, F2, n2.w)]):
+                    locked = n1.locked or n2.locked
+                    for c in (n1, s, n2):
+                        bd.remove(c)
+                    bd.new(G, F2, n2.w, n2, locked)
+                    n += 1
+                    break
+                continue
+            if len(bd.nodes[s.net, s.layer, k1]) != 2 or bd.via_at(s.net, k1):
+                continue
+            m = next(x for x in bd.nodes[s.net, s.layer, k1] if x is not n1)
+            if m is s or m is n2:
+                continue
+            M0 = other_end(m, k1)
+            d, e = sub(F1, M0), sub((kb[0], kb[1]), F2)             # m goes M0 -> F1, n2's line F2 -> kb
+            den = d[0] * e[1] - d[1] * e[0]
+            if abs(den) < 1e-9:
+                continue
+            t = ((F2[0] - M0[0]) * e[1] - (F2[1] - M0[1]) * e[0]) / den
+            X = (round(M0[0] + t * d[0], 6), round(M0[1] + t * d[1], 6))
+            if t <= 0 or direction(M0, X) is None or direction(X, F2) is None or turn(direction(M0, X), direction(X, F2)) != 1 \
+                    or dist(M0, X) < SHORT or dist(X, F2) < SHORT:
+                continue
+            run = Run(bd, [m, n1, s, n2], [M0, F1, P_(n1, ka), P_(n2, kb), F2])
+            pieces = [(M0, X, m.w), (X, F2, n2.w)]
+            if not all(run.clear(a, b, w) for a, b, w in pieces) or not holds(run, pieces):
+                continue
+            locked = any(c.locked for c in (m, n1, s, n2))
+            for c in (m, n1, s, n2):
+                bd.remove(c)
+            for a, b, w in pieces:
+                bd.new(a, b, w, m, locked)
+            n += 1
+            break
+    return n
+
+
+def P_(seg, k):
+    """seg's end at node k"""
+    return seg.a if key(seg.a) == k else seg.b
+
+
+def chamfer(bd):
+    """no hard 90s: junctions move onto a via / pad next to them, plain corners are cut at 45, the junctions left get webs"""
+    moved = 0
+    for net, layer, k, P, ss, _ in list(junctions(bd)):
+        webbed = any(o.kind == "web" and o.net == net for o in bd.grid[layer].near(P[0] - .1, P[1] - .1, P[0] + .1, P[1] + .1))
+        if not webbed and all(s.alive for s in ss):
+            moved += move_to_anchor(bd, net, layer, k, P, ss)
+    for least in (0.4, 0.4, 0.36, 0.2, 0.15, 0.15, 0.149, 0.1, 0.099):
+        n = 0
+        for (net, layer, k), ss in list(bd.nodes.items()):
+            if len(ss) == 2:                      # (on the USB pair only its tie-in at the receptacle has one)
+                n += chamfer_corner(bd, net, layer, k, least)
+        j = join_straight(bd)
+        print("chamfer: legs >= %.2f mm: %d corners, %d joins" % (least, n, j), flush=True)
+    print("chamfer: %d short steps removed, %d twins, %d joins" % (dejog(bd), dedupe(bd), join_straight(bd)), flush=True)
+    filled = plain = 0
+    for net, layer, k, P, ss, dirs in junctions(bd):
+        r = fill_junction(bd, net, layer, k, P, ss, dirs)
+        if r:
+            filled += 1
+        elif r is False:
+            plain += 1
+            print("chamfer: plain T left: %s %s (%.3f, %.3f)" % (net, bd.b.GetLayerName(layer), P[0], P[1]))
+    print("chamfer: junctions: %d moved onto a via / pad, %d webbed, %d left as a 90 degree T" % (moved, filled, plain), flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("src")
@@ -955,13 +1349,14 @@ def main():
     ap.add_argument("--only", default="")
     ap.add_argument("--skip", default="")
     ap.add_argument("--passes", type=int, default=4)
+    ap.add_argument("--chamfer-only", action="store_true", help="keep the runs, only cut the right angles")
     a = ap.parse_args()
     b = pcbnew.LoadBoard(a.src)
     bd = Board(b)
     bd.split_t()
     nets = set(a.only.split(",")) - {""}
     skip = set(open(a.skip).read().split()) if a.skip else set()
-    for n in range(a.passes):
+    for n in range(0 if a.chamfer_only else a.passes):
         changed = 0
         for chain, pts in list(bd.runs(nets)):
             net = chain[0].net
@@ -980,6 +1375,7 @@ def main():
         print("straighten: pass %d, %d runs redrawn" % (n + 1, changed), flush=True)
         if not changed:
             break
+    chamfer(bd)
     pcbnew.ZONE_FILLER(b).Fill(b.Zones())
     b.Save(a.dst)
 
