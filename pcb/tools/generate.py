@@ -121,7 +121,7 @@ SENSOR_PRESETS = {
 SENSOR = os.environ.get("STENO_SENSOR", "SC4702SO")      # <- the single sensor parameter
 assert SENSOR in SENSOR_PRESETS, SENSOR
 SENSOR_PART = SENSOR_PRESETS[SENSOR]
-SENSOR_PINS = {"1": "+3V3A", "2": "OUT", "3": "GND"}     # pad -> net (all presets)
+SENSOR_PINS = {"1": "+3V3S", "2": "OUT", "3": "GND"}     # pad -> net (all presets)
 
 # --- Board stackup.  COPPER_LAYERS = 2 is the default (cost): top = switches plus a solid GND pour,
 # everything else on the bottom.  4 still works (selectable): In1 and In2 solid GND, F.Cu +3V3A pour
@@ -244,6 +244,14 @@ MCU_PINS = {
     # a 74AHCT1G125 level shifter; PB8 (pin 95, the old LED gate; firmware agent's choice) enables the LED supply (100 k pull-down: off at reset and in suspend); PB7 reads the load switch's FAULT
     # (open drain, active low: enable the internal pull-up).  Pins 89-95 are the south edge, facing the free strip under the thumb keys.
     "91": ("PB5", "LED_DATA3V3"), "95": ("PB8", "LED_EN"), "93": ("PB7", "LED_FAULT"),
+    # Rev C wireless (docs/wireless.md section 9).  Radio module: UART8 on PE0 / PE1 (AF8), SWD bit-banged on PE5 / PE6.
+    "97": ("PE0", "RADIO_TXD"), "98": ("PE1", "RADIO_RXD"),   # UART8 RX / TX (names are the module's side)
+    "1": ("PE2", "RADIO_IRQ"), "2": ("PE3", "RADIO_WAKE"), "3": ("PE4", "RADIO_RST"),
+    "4": ("PE5", "RADIO_SWDIO"), "5": ("PE6", "RADIO_SWCLK"),
+    # power: switch sense, charger status and input-limit pins, cell voltage, sensor-rail gate, CC voltages
+    "7": ("PC13", "PWR_SENSE"), "18": ("PC3", "CC1_SENSE"), "29": ("PA5", "CC2_SENSE"), "28": ("PA4", "VBAT_SENSE"),
+    "41": ("PE11", "SENS_OFF"), "42": ("PE12", "CHG_EN1"), "43": ("PE13", "CHG_EN2"),
+    "44": ("PE14", "PGOOD_N"), "45": ("PE15", "CHG_N"),
     "86": ("PD5", "BRAIN_RXD"),     # USART2 TX -> brain U0RXD
     "87": ("PD6", "BRAIN_TXD"),     # USART2 RX <- brain U0TXD
 }
@@ -396,8 +404,8 @@ POWER_PARTS = [  # (ref, value, footprint, anchor (key-area mm), rotations to tr
     ("F1", "MF-NSMF075-2", FUSE_FP, (USB_X - 14.5, BY + PWR_DY), (0, 180), [("1", "VBUS_RAW"), ("2", "VBUS")]),
     ("D300", "SMF5.0A", TVS_FP, (USB_X - 20.7, BY + PWR_DY), (0, 180), [("1", "VBUS"), ("2", "GND")]),
     ("C330", "1u", C0805, (USB_X - 26.0, BY + PWR_DY), (0, 90), [("1", "VBUS"), ("2", "GND")]),
-    ("C301", "4.7u", C0805, (USB_X - 30.8, BY + PWR_DY), (0, 90), [("1", "VBUS"), ("2", "GND")]),   # 4.7 + 1 uF on VBUS
-    ("U301", LDO_PART, LDO_FP, LDO_AT, (0, 90, 180, 270), [("1", "GND"), ("2", "+3V3"), ("3", "VBUS")]),
+    ("C301", "4.7u", C0805, (USB_X - 30.8, BY + PWR_DY), (0, 90), [("1", "SYS"), ("2", "GND")]),    # LDO input (charger OUT)
+    ("U301", LDO_PART, LDO_FP, LDO_AT, (0, 90, 180, 270), [("1", "GND"), ("2", "+3V3"), ("3", "SYS")]),
     ("C323", "4.7u", C0805, (LDO_AT[0] - 9.0, LDO_AT[1]), (0, 90), [("1", "+3V3"), ("2", "GND")]),   # +3V3 bulk
     ("C303", "10u", C0805, (LDO_AT[0] - 13.0, LDO_AT[1]), (0, 90), [("1", "+3V3"), ("2", "GND")]),
     ("FB1", "600R@100MHz", ("Inductor_SMD", "L_0805_2012Metric"), (LDO_AT[0] - 17.0, LDO_AT[1]), (0, 90),
@@ -509,8 +517,17 @@ LCSC = {
     ("brain link pads (not fitted)", "PadRow_1x10_P1.20mm"): "(pads only; not fitted)",
     # per-key RGB LEDs (docs/leds.md; JLC parts API / LCSC 2026-12-09)
     (LS.LED_NAME, LS.LED_FP_NAME): LS.LED_LCSC, ("TPS2553DBVR", "SOT-23-6"): "C55266",
-    ("SN74AHCT1G125DBVR", "SOT-23-5"): "C7484", ("75k", "R_0603_1608Metric"): "C23242",
+    ("SN74LV1T34DBVR", "SOT-23-5"): "C100024", ("75k", "R_0603_1608Metric"): "C23242",
     ("330R", "R_0603_1608Metric"): "C105881", ("47u", "C_1206_3216Metric"): "C96123",
+    # rev C wireless (JLC parts API 2026-12-10)
+    ("BQ24075RGTR", "VQFN-16-1EP_3x3mm_P0.5mm_EP1.68x1.68mm_HandSolder"): "C15464",
+    ("E73-2G4M08S1C", "E73-2G4M08S1C_EdgePads"): "C356849", ("XKB5858-Z-F", "SW_XKB5858-Z-F"): "C780036",
+    ("LiPo 3.7 V protected (JST PH)", "JST_PH_S2B-PH-SM4-TB_1x02-1MP_P2.00mm_Horizontal"): "C47647",
+    ("32.768 kHz", "Crystal_SMD_3215-2Pin_3.2x1.5mm"): "C99010",
+    ("AO3401A", "SOT-23"): "C15127", ("2N7002", "SOT-23"): "C8545", ("1M", "R_0603_1608Metric"): "C22935",
+    ("68k", "R_0603_1608Metric"): "C23231", ("4.7n", "C_0603_1608Metric"): "C1621",
+    ("2.2k", "R_0603_1608Metric"): "C4190",
+    ("radio SWD pads 1x5", "PinHeader_1x05_P1.27mm_Vertical"): "(any 1x5 1.27 mm header; not fitted)",
 }
 # Extra BOM text per (value, footprint)
 BOM_NOTES = {
@@ -1009,7 +1026,7 @@ for i, key in enumerate(KEYS):
     _lx, _ly = pad_xy(u, "3")                # any pad: only the side matters here
     _a = math.radians(key["rot"])
     assert rot == key["rot"] and -(sx - key["x"]) * math.sin(_a) + (sy - key["y"]) * math.cos(_a) > 4.0, ("sensor not south", kid)
-    add(C0805, "C%d" % n, "100n", *row["Cdec"], rot, SENSOR_SIDE, [("1", "+3V3A"), ("2", "GND")])
+    add(C0805, "C%d" % n, "100n", *row["Cdec"], rot, SENSOR_SIDE, [("1", "+3V3S"), ("2", "GND")])
     add(R0805, "R%d" % n, RFLT_VALUE, *row["Rflt"], rot, SENSOR_SIDE,
         [("1", "RAW_%s" % kid), ("2", "SENSE_%s" % kid)])
     add(C0805, "C%d" % (100 + n), CFLT_VALUE, *row["Cflt"], rot, SENSOR_SIDE,   # SENSE on the
@@ -1118,7 +1135,7 @@ for m, (mx, my) in enumerate(MUX_POS):
         elif f in ("INH", "GND"):
             conn(fp, pad, "GND")
         elif f == "VCC":
-            conn(fp, pad, "+3V3A")
+            conn(fp, pad, "+3V3S")
     mark_fp(fp, 0.3)
 assert len(mux_slot) == len(KEYS) == 76
 _KEYNUM = {k["id"]: n + 1 for n, k in enumerate(layout["keys"])}    # key number = position in layout.json (what firmware/common/keygen.rs reads), NOT the sorted KEYS order
@@ -1571,7 +1588,7 @@ for _o, _l, _c, _ in LED_SITES:
     mark_fp(_c, 0.05)
 for m in range(N_MUX):                            # 100 nF at the VCC pin (pin 16), next to it
     fp = board.FindFootprintByReference("U%d" % (201 + m))
-    sat(C0805, "C%d" % (201 + m), "100n", pad_xy(fp, "16"), [("1", "+3V3A"), ("2", "GND")], rots=(0, 90, 180, 270))
+    sat(C0805, "C%d" % (201 + m), "100n", pad_xy(fp, "16"), [("1", "+3V3S"), ("2", "GND")], rots=(0, 90, 180, 270))
 
 
 def _pin_out(pin, d):
@@ -1879,10 +1896,10 @@ for _d in BRAIN["decap"]:
     _decap(_d)
 # brain LDO U402 (same part as U301) east of the ESP: VBUS -> +3V3B, 1 uF in (the USB limit of
 # 10 uF on VBUS: 1 + 4.7 + 1 = 6.7 uF), 10 uF out
-_brain_sat(LDO_FP, "U402", LDO_PART, tuple(BRAIN["ldo"]), [("1", "GND"), ("2", "+3V3B"), ("3", "VBUS")],
+_brain_sat(LDO_FP, "U402", LDO_PART, tuple(BRAIN["ldo"]), [("1", "GND"), ("2", "+3V3B"), ("3", "SYS")],
            rots=(0, 90, 180, 270), margin=0.1, symbol=LDO_SYMBOL, reach=6.0)
 _u402 = board.FindFootprintByReference("U402")
-_brain_sat(C0805, "C420", "1u", _out("3", 1.8, _u402), [("1", "VBUS"), ("2", "GND")], rots=(0, 90, 180, 270))
+_brain_sat(C0805, "C420", "1u", _out("3", 1.8, _u402), [("1", "SYS"), ("2", "GND")], rots=(0, 90, 180, 270))
 _brain_sat(C0805, "C421", "10u", _out("2", 2.0, _u402), [("1", "+3V3B"), ("2", "GND")], rots=(0, 90, 180, 270))
 # Link pad row J400 (not fitted, pads only): the ten link nets pass through it in a column between the LDO and the ESP, so
 # every pad is in line (the F723 reaches its west end, the ESP its east end); an ESP32-S3 dev board can be wired here
@@ -1937,15 +1954,15 @@ _brain_sat(R0603, "R403", "10k", _out("51", 2.0), [("1", "BRAIN_GPIO45"), ("2", 
 _FPP = {"SOT-23-6": ("Package_TO_SOT_SMD", "SOT-23-6"), "SOT-23-5": ("Package_TO_SOT_SMD", "SOT-23-5"),
         "C0603": C0603, "R0603": R0603, "C1206": ("Capacitor_SMD", "C_1206_3216Metric")}
 for _ref, _val, _fpk, _pins, _sym in (
-        ("U500", "TPS2553DBVR", "SOT-23-6", [("1", "VBUS"), ("2", "GND"), ("3", "LED_EN"), ("4", "LED_FAULT"), ("5", "LED_ILIM"), ("6", "LED_5V")],
+        ("U500", "TPS2553DBVR", "SOT-23-6", [("1", "SYS"), ("2", "GND"), ("3", "LED_EN"), ("4", "LED_FAULT"), ("5", "LED_ILIM"), ("6", "LED_5V")],
          {"1": ("IN", "power_in"), "2": ("GND", "power_in"), "3": ("EN", "input"), "4": ("FAULT", "open_collector"),
           "5": ("ILIM", "passive"), "6": ("OUT", "power_out")}),
-        ("C500", "100n", "C0603", [("1", "VBUS"), ("2", "GND")], None),
+        ("C500", "100n", "C0603", [("1", "SYS"), ("2", "GND")], None),
         ("R500", "75k", "R0603", [("1", "LED_ILIM"), ("2", "GND")], None),
         ("R501", "100k", "R0603", [("1", "LED_EN"), ("2", "GND")], None),
         ("C501", "47u", "C1206", [("1", "LED_5V"), ("2", "GND")], None),
-        ("U501", "SN74AHCT1G125DBVR", "SOT-23-5", [("1", "GND"), ("2", "LED_DATA3V3"), ("3", "GND"), ("4", "LED_DATA5V"), ("5", "LED_5V")],
-         {"1": ("~{OE}", "input"), "2": ("A", "input"), "3": ("GND", "power_in"), "4": ("Y", "output"), "5": ("VCC", "power_in")}),
+        ("U501", "SN74LV1T34DBVR", "SOT-23-5", [("1", "GND"), ("2", "LED_DATA3V3"), ("3", "GND"), ("4", "LED_DATA5V"), ("5", "LED_5V")],
+         {"1": ("NC", "passive"), "2": ("A", "input"), "3": ("GND", "power_in"), "4": ("Y", "output"), "5": ("VCC", "power_in")}),
         ("C502", "100n", "C0603", [("1", "LED_5V"), ("2", "GND")], None),
         ("R503", "100k", "R0603", [("1", "LED_DATA3V3"), ("2", "GND")], None),
         ("R504", "330R", "R0603", [("1", "LED_DATA5V"), ("2", "LED_DIN0")], None)):
@@ -1954,6 +1971,169 @@ for _ref, _val, _fpk, _pins, _sym in (
 for _ref, _net in (("TP19", "LED_5V"), ("TP20", "LED_DATA5V")):
     _x, _y, _r = LED_STRIP[_ref]
     sat(("TestPoint", "TestPoint_Pad_D1.0mm"), _ref, _net, (_x, _y), [("1", _net)], rots=(0,), margin=0.3)
+
+# ================================================================ REV C: WIRELESS (bottom side; docs/wireless.md section 9)
+# Charger with power path (BQ24075), cell connector and reverse FET, latching power switch, gated sensor rail, nRF52840
+# radio module.  Pin facts: module = Ebyte E73-2G4M08S1C user manual v1.9 section 3; BQ24075 = TI SLUS810N table 7-1;
+# switch = XKB drawing X-XKB5858-Z-F rev A1; AO3401A / 2N7002 SOT-23: 1 G, 2 S, 3 D.
+def _bare(name, ref):
+    fp = pcbnew.FOOTPRINT(board)
+    fp.SetFPID(pcbnew.LIB_ID("steno_fp", name))
+    fp.SetReference(ref)
+    return fp
+
+
+def _smd(fp, num, x, y, w, h):
+    pad = pcbnew.PAD(fp)
+    pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+    pad.SetShape(pcbnew.PAD_SHAPE_RECTANGLE)
+    pad.SetSize(VECTOR2I(mm(w), mm(h)))
+    pad.SetLayerSet(pcbnew.PAD.SMDMask())
+    pad.SetPosition(VECTOR2I(mm(x), mm(y)))
+    pad.SetNumber(num)
+    fp.Add(pad)
+
+
+def _box_shape(fp, layer, x0, y0, x1, y1, width=0.05):
+    r = pcbnew.PCB_SHAPE(fp)
+    r.SetShape(pcbnew.SHAPE_T_RECT)
+    r.SetStart(VECTOR2I(mm(x0), mm(y0))); r.SetEnd(VECTOR2I(mm(x1), mm(y1)))
+    r.SetLayer(layer); r.SetWidth(mm(width))
+    fp.Add(r)
+
+
+# E73: 13 x 18 mm, castellated edge pads at 1.27 mm.  Only the edge pads are drawn (iron-solderable); the module's second,
+# inner row (even pins 12-24, 28-42) is left unsoldered over solder mask.  Antenna = the +y end (y > 5.9), no copper there.
+E73_NAMES = {1: "P1.11", 2: "P1.10", 3: "P0.03", 4: "P0.28", 5: "GND", 6: "P1.13", 7: "P0.02", 8: "P0.29", 9: "P0.31",
+             10: "P0.30", 11: "P0.00/XL1", 13: "P0.01/XL2", 15: "P0.05", 17: "P1.09", 19: "VDD", 21: "GND",
+             23: "VDDH", 25: "DCCH", 26: "P0.18/RESET", 27: "VBUS", 29: "D-", 31: "D+", 33: "P0.13", 35: "P0.24",
+             37: "SWDIO", 39: "SWDCLK", 41: "P0.09/NFC1", 43: "P0.10/NFC2"}
+
+
+def _model(fp, name):
+    m = pcbnew.FP_3DMODEL()
+    m.m_Filename = "${KIPRJMOD}/3d/" + name
+    fp.Add3DModel(m)
+
+
+def e73_footprint():
+    fp = _bare("E73-2G4M08S1C_EdgePads", "U800")
+    for k in range(10):                      # pad centres 2.60 + k * 1.27 from the top edge; 0.8 mm beyond the body
+        y = -9.0 + 2.60 + k * 1.27
+        _smd(fp, str(10 - k), 6.4, y, 1.8, 0.8)
+        _smd(fp, str((26, 27, 29, 31, 33, 35, 37, 39, 41, 43)[k]), -6.4, y, 1.8, 0.8)
+    for k, n in enumerate((25, 23, 21, 19, 17, 15, 13, 11)):
+        _smd(fp, str(n), -6.5 + 2.06 + k * 1.27, -8.9, 0.8, 1.8)
+    _box_shape(fp, pcbnew.F_Fab, -6.5, -9.0, 6.5, 9.0, 0.1)
+    _box_shape(fp, pcbnew.F_Fab, -6.5, 5.9, 6.5, 9.0, 0.1)       # antenna
+    _box_shape(fp, pcbnew.F_CrtYd, -7.55, -10.05, 7.55, 9.25)
+    _model(fp, "e73-2g4m08s1c.step")
+    return fp
+
+
+# Power switch.  SWITCH_PART picks the preset (footprint builder, battery-side pads, sensed pads): another switch is a new
+# preset here, new coordinates in placement.json "wireless" and a re-routed SW700.  Latched = pad sets connected.
+def xkb5858_footprint():
+    """XKB5858-Z-F, right angle SMD gull wing, plunger toward -y (front face of the 5.8 x 5.1 body at y = -2.55)."""
+    fp = _bare("SW_XKB5858-Z-F", "SW700")
+    for num, x, y in (("1", -4.0, -0.35), ("2", -4.0, 1.65), ("3", 4.0, -0.35), ("4", 4.0, 1.65)):
+        _smd(fp, num, x, y, 2.0, 1.0)
+    for num, x in (("5", -1.0), ("6", 1.0)):
+        _smd(fp, num, x, 4.15, 1.0, 2.0)
+    _box_shape(fp, pcbnew.F_Fab, -2.9, -2.55, 2.9, 2.55, 0.1)
+    _box_shape(fp, pcbnew.F_Fab, -1.8, -7.65, 1.8, -2.55, 0.1)   # plunger (past the board edge)
+    _box_shape(fp, pcbnew.F_CrtYd, -5.25, -2.8, 5.25, 5.4)
+    _model(fp, "xkb5858-z-f.step")
+    return fp
+
+
+SWITCH_PRESETS = {                       # name: (footprint, battery pads, sensed pads, LCSC)
+    # drawing's circuit diagram: 4 = 6 and 2 = 5 inside the switch, latched joins 4-2.  Only 2 and 4 are used.
+    "XKB5858-Z-F": (xkb5858_footprint, ("2",), ("4",), "C780036"),
+}
+SWITCH_PART = "XKB5858-Z-F"
+_sw_fp, _sw_bat, _sw_on, _sw_lcsc = SWITCH_PRESETS[SWITCH_PART]
+
+def bq_footprint():
+    fp = load("Package_DFN_QFN", "VQFN-16-1EP_3x3mm_P0.5mm_EP1.68x1.68mm")
+    extend_toes(fp, MCU_TOE_EXTRA)       # hand soldering
+    fp.SetFPID(pcbnew.LIB_ID("steno_fp", "VQFN-16-1EP_3x3mm_P0.5mm_EP1.68x1.68mm_HandSolder"))
+    return fp
+
+
+_BQ_SYMBOL = {"1": ("TS", "passive"), "2": ("BAT", "passive"), "3": ("BAT", "passive"), "4": ("~{CE}", "input"),
+              "5": ("EN2", "input"), "6": ("EN1", "input"), "7": ("~{PGOOD}", "open_collector"), "8": ("VSS", "power_in"),
+              "9": ("~{CHG}", "open_collector"), "10": ("OUT", "power_out"), "11": ("OUT", "passive"),
+              "12": ("ILIM", "passive"), "13": ("IN", "power_in"), "14": ("TMR", "passive"), "15": ("SYSOFF", "input"),
+              "16": ("ISET", "passive"), "17": ("EP", "passive")}
+_FET_N = {"1": ("G", "input"), "2": ("S", "passive"), "3": ("D", "passive")}
+_FPW = {"R": R0603, "C": C0603, "C8": C0805, "Q": ("Package_TO_SOT_SMD", "SOT-23")}
+_JST = ("Connector_JST", "JST_PH_S2B-PH-SM4-TB_1x02-1MP_P2.00mm_Horizontal")
+_X32 = ("Crystal", "Crystal_SMD_3215-2Pin_3.2x1.5mm")
+
+# (ref, value, footprint, [(pad, net)], symbol).  Positions: placement.json "wireless" {ref: [x, y, rot]} (key-area mm).
+WIRELESS = [
+    ("U700", "BQ24075RGTR", bq_footprint(), [("1", "BQ_TS"), ("2", "VBAT"), ("3", "VBAT"), ("4", "GND"), ("5", "CHG_EN2"),
+        ("6", "CHG_EN1"), ("7", "PGOOD_N"), ("8", "GND"), ("9", "CHG_N"), ("10", "SYS"), ("11", "SYS"), ("12", "BQ_ILIM"),
+        ("13", "VBUS"), ("15", "SYSOFF"), ("16", "BQ_ISET"), ("17", "GND")], _BQ_SYMBOL),
+    ("C700", "1u", "C8", [("1", "VBUS"), ("2", "GND")], None),          # IN
+    ("C701", "10u", "C8", [("1", "SYS"), ("2", "GND")], None),          # OUT
+    ("C702", "10u", "C8", [("1", "VBAT"), ("2", "GND")], None),         # BAT
+    ("R700", "2.2k", "R", [("1", "BQ_ISET"), ("2", "GND")], None),      # 890 / 2.2 k = 400 mA charge
+    ("R701", "2.2k", "R", [("1", "BQ_ILIM"), ("2", "GND")], None),      # 1550 / 2.2 k = 700 mA input (ILIM mode)
+    ("R702", "10k", "R", [("1", "BQ_TS"), ("2", "GND")], None),         # no thermistor in a 2-pin cell
+    ("R703", "100k", "R", [("1", "CHG_EN1"), ("2", "VBUS")], None),     # EN2 EN1 = 01: 500 mA until the F723 says else
+    ("R704", "100k", "R", [("1", "CHG_EN2"), ("2", "GND")], None),
+    ("R705", "100k", "R", [("1", "VBUS"), ("2", "GND")], None),         # VBUS bleed: Q701 lets go after unplugging
+    ("R706", "1M", "R", [("1", "SYSOFF"), ("2", "VBAT")], None),        # SYSOFF high = cell disconnected, no charging
+    ("Q701", "2N7002", "Q", [("1", "VBUS"), ("2", "GND"), ("3", "SYSOFF")], _FET_N),     # USB present: charge, switch or not
+    ("Q702", "2N7002", "Q", [("1", "PWR_ON"), ("2", "GND"), ("3", "SYSOFF")], _FET_N),   # switch in: cell connected
+    ("R707", "68k", "R", [("1", "PWR_ON"), ("2", "GND")], None),        # about 60 uA through the contacts, only while on
+    ("R708", "100k", "R", [("1", "PWR_ON"), ("2", "PWR_SENSE")], None),
+    ("SW700", SWITCH_PART, _sw_fp(), [(p, "VBAT") for p in _sw_bat] + [(p, "PWR_ON") for p in _sw_on], None),
+    ("J700", "LiPo 3.7 V protected (JST PH)", _JST, [("1", "VBAT_CELL"), ("2", "GND")], None),
+    ("Q700", "AO3401A", "Q", [("1", "GND"), ("2", "VBAT"), ("3", "VBAT_CELL")], _FET_N),  # reversed cell: stays off
+    ("R709", "1M", "R", [("1", "VBAT"), ("2", "VBAT_SENSE")], None),
+    ("R710", "1M", "R", [("1", "VBAT_SENSE"), ("2", "GND")], None),
+    ("C703", "100n", "C", [("1", "VBAT_SENSE"), ("2", "GND")], None),
+    ("R711", "10k", "R", [("1", "CC1"), ("2", "CC1_SENSE")], None),     # 10 k: a plug shorting CC to VBUS cannot hurt the F723
+    ("R712", "10k", "R", [("1", "CC2"), ("2", "CC2_SENSE")], None),
+    # gated sensor / mux rail: P-FET, on unless SENS_OFF is high; 10 k + 4.7 nF slow the edge to about 70 us
+    ("Q703", "AO3401A", "Q", [("1", "SENS_GATE"), ("2", "+3V3A"), ("3", "+3V3S")], _FET_N),
+    ("R713", "10k", "R", [("1", "SENS_OFF"), ("2", "SENS_GATE")], None),
+    ("R714", "1M", "R", [("1", "SENS_OFF"), ("2", "GND")], None),
+    ("C704", "4.7n", "C", [("1", "SENS_GATE"), ("2", "+3V3S")], None),
+    # radio
+    ("U800", "E73-2G4M08S1C", e73_footprint(), [("5", "GND"), ("21", "GND"), ("19", "+3V3"), ("23", "+3V3"),
+        ("11", "XL1"), ("13", "XL2"), ("15", "RADIO_IRQ"), ("17", "RADIO_WAKE"), ("26", "RADIO_RST"),
+        ("33", "RADIO_RXD"), ("35", "RADIO_TXD"), ("37", "RADIO_SWDIO"), ("39", "RADIO_SWCLK")],
+        {str(k): (v, "power_in" if v in ("VDD", "VDDH", "GND") else "bidirectional") for k, v in E73_NAMES.items()}),
+    ("C800", "10u", "C8", [("1", "+3V3"), ("2", "GND")], None),
+    ("C801", "100n", "C", [("1", "+3V3"), ("2", "GND")], None),
+    ("Y800", "32.768 kHz", _X32, [("1", "XL1"), ("2", "XL2")], None),   # 9 pF crystal: 2 x 12 pF + stray
+    ("C802", "12p", "C", [("1", "XL1"), ("2", "GND")], None),
+    ("C803", "12p", "C", [("1", "XL2"), ("2", "GND")], None),
+]
+for _ref, _val, _fpk, _pins, _sym in WIRELESS:
+    _x, _y, _r = PLACEMENT["wireless"][_ref]
+    if isinstance(_fpk, str):
+        _fpk = _FPW[_fpk]
+    _f = load(*_fpk) if isinstance(_fpk, tuple) else _fpk
+    place(_f, _x, _y, _r, "B", _ref, _val, True)
+    register(_f, _sym)
+    for _pad, _n in _pins:
+        conn(_f, _pad, _n)
+    mark_fp(_f, 0.0)
+_j3 = load("Connector_PinHeader_1.27mm", "PinHeader_1x05_P1.27mm_Vertical")
+_x, _y, _r = PLACEMENT["wireless"]["J800"]
+place(_j3, _x, _y, _r, "B", "J800", "radio SWD pads 1x5", True)
+register(_j3)
+for _pad, _n in (("1", "+3V3"), ("2", "RADIO_SWDIO"), ("3", "RADIO_SWCLK"), ("4", "RADIO_RST"), ("5", "GND")):
+    conn(_j3, _pad, _n)
+_j3.SetDNP(True)
+for _ref, _n in (("TP21", "SYS"), ("TP22", "VBAT"), ("TP23", "+3V3S")):
+    _x, _y, _r = PLACEMENT["wireless"][_ref]
+    add(("TestPoint", "TestPoint_Pad_D1.0mm"), _ref, _n, _x, _y, _r, "B", [("1", _n)])
 
 # ================================================================ PLANES, RIM
 # 2 layers: F.Cu = solid GND pour (the top carries only the switches), B.Cu = everything else plus a GND
@@ -2018,7 +2198,7 @@ BIG = 1000.0
 # F.Cu = signals + the 125 mm USB pair, with a GND pour, B.Cu = signals + a GND pour (+ the ground rim ring).
 assert COPPER_LAYERS == 4, "the electronics-under-the-keys board is 4 layers"
 zone(pcbnew.In1_Cu, "GND", FULL)
-zone(pcbnew.In2_Cu, "+3V3A", FULL)
+zone(pcbnew.In2_Cu, "+3V3S", FULL)           # rev C: the gated sensor / mux rail; +3V3A keeps VDDA / VREF+ only
 zone(pcbnew.F_Cu, "GND", FULL, 0, full=True)
 zone(pcbnew.B_Cu, "GND", FULL, 0, full=True)
 # LDO heat spreading: +3V3 copper around the SOT-223 tab on the bottom (VOUT = tab)
@@ -2413,7 +2593,8 @@ os.makedirs(lib_dir, exist_ok=True)
 sexp_io = pcbnew.PCB_IO_MGR.FindPlugin(pcbnew.PCB_IO_MGR.KICAD_SEXP)
 for fp in (switch_placeholder("REF**", "lib"), standoff("REF**"), pad_pair("REF**"), pad_row("REF**", len(BRAIN_LINK)),
            esp_footprint(), mcu_footprint(), flash_footprint(),
-           xtal_footprint(), led_footprint("REF**")):
+           xtal_footprint(), led_footprint("REF**"), bq_footprint(), e73_footprint(), xkb5858_footprint()):
+    fp.SetReference("REF**")
     fp.SetValue(str(fp.GetFPID().GetLibItemName()))
     sexp_io.FootprintSave(lib_dir, fp)
 with open(os.path.join(OUT, "fp-lib-table"), "w") as f:
@@ -2449,7 +2630,10 @@ pro = {
         "meta": {"version": 4},
         "netclass_patterns": [{"netclass": "USB_HS", "pattern": "USB_D*"},
                               {"netclass": "Analog_3V3A", "pattern": "+3V3A"},
+                              {"netclass": "Analog_3V3A", "pattern": "+3V3S"},
                               {"netclass": "Power", "pattern": "VBUS*"},
+                              {"netclass": "Power", "pattern": "SYS"},
+                              {"netclass": "Power", "pattern": "VBAT*"},
                               {"netclass": "Power", "pattern": "LED_5V"},
                               
                               {"netclass": "Ground", "pattern": "GND"}],
@@ -2497,6 +2681,6 @@ with open(os.path.join(OUT, "netlist.md"), "w") as f:
         f.write("| %s | %s |\n" % (n_, ", ".join(pins_)))
 
 schematic.write(os.path.join(OUT, "steno.kicad_sch"), parts,
-                title="lykboard 76-key analog keyboard", power_flags=["VBUS_RAW", "VBUS", "GND", "+3V3A"])
+                title="lykboard 76-key analog keyboard", power_flags=["VBUS_RAW", "VBUS", "GND", "+3V3A", "+3V3S", "VBAT_CELL"])
 print("wrote", pcb_path, "layers", COPPER_LAYERS, "%.1f mm" % BOARD_THICKNESS, "board %.1f x %.1f" % (BOARD_W, BOARD_H), "keys", len(KEYS),
       "nets", len(nets), "parts", len(parts), "rim vias", RIM_VIAS, "usb pair w %.2f s %.2f z %.1f" % (USB_PAIR_WIDTH, USB_PAIR_GAP, USB_PAIR_ZDIFF))

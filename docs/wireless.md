@@ -1,6 +1,6 @@
 # Wireless lykboard: design study
 
-Status: **study only, no board, CAD or firmware change**. Written 2026-12-10 against `main` (e70019f). Prices and stock are
+Status: sections 1 to 8 are the **design study**; section 9 is what rev C actually does (it wins where they differ). Written 2026-12-10 against `main` (e70019f). Prices and stock are
 LCSC/JLC API, 2026-12-10; Mouser was not checked live. Nothing was measured on hardware (none exists).
 
 Tags: **DS** datasheet, **repo** computed from this repo, **est** my estimate, **?** not verified.
@@ -367,7 +367,7 @@ latch, a lip at the tail for a fingernail, rounded corners, an LED light hole. P
 |---|---|
 | Slot position | board x 219.8 to 254.8, 65 to 83.6 from the back edge (outer width) |
 | Inner width x height | 16.2 x 5.6 |
-| Inner depth | 35 (USB-A; a USB-C dongle gets a 30 mm end stop) |
+| Inner depth | about 42 (USB-C receiver grew to about 16.0 W x 5.4 T x 41 L; final numbers follow; the 35 / slot x 219.8 figures here are stale) |
 | Side walls and end stop | 1.2 |
 | Floor | case floor recessed 0.4 (1.2 left) |
 | Z (PCB top = 0) | slot -9.6 to -4.0; switch posts end -3.7; no roof inside, a short bridge at the mouth |
@@ -392,3 +392,75 @@ Decided: thicker case, 2.4 GHz **and** Bluetooth, own dongle.
 3. **Sensors.** Recommend **keep Hall, add gating**; bench-test TMR2617S on the same footprint before any swap.
 4. **Battery and LEDs.** Recommend **one protected 4 mm cell, about 1000 mAh or more** (3 mm 800 mAh if that is what can
    be bought), LEDs **off on battery** by default, fed from the cell through the level-shifter swap.
+
+## 9. Rev C as built (parts, pin map, power control)
+
+State 2026-12-10: schematic data is in `pcb/tools/generate.py` (section "REV C"; ERC 0 on a scratch generation). The board
+file and the generated files in `pcb/kicad/` are **not updated yet** (waiting for a copper clean-up on `main`).
+
+### 9.1 New parts
+
+| Ref | Part | LCSC | Checked against | Note |
+|---|---|---|---|---|
+| U700 | BQ24075RGTR, QFN-16 3 x 3 | C15464 | TI SLUS810N table 7-1, 8.5 | hot air; pads +0.3 mm |
+| U800 | Ebyte E73-2G4M08S1C | C356849 | user manual v1.9 section 3 | only the edge pads (iron); inner pads stay unsoldered |
+| SW700 | XKB5858-Z-F, right angle latching | C780036 | XKB drawing rev A1 | see 9.4 |
+| J700 | PH 2.0 right angle SMD (BOOMELE PH-2P) | C47647 | its drawing (fits the JST S2B-PH-SM4-TB land) | pin 1 = + |
+| Q700, Q703 | AO3401A | C15127 | basic part | reverse-cell FET, sensor-rail switch |
+| Q701, Q702 | 2N7002 | C8545 | basic part | SYSOFF pull-downs |
+| Y800 | 32.768 kHz Epson Q13FC13500003, 9 pF | C99010 | JLC parameters | 2 x 12 pF |
+| U501 | SN74LV1T34DBVR (was SN74AHCT1G125) | C100024 | TI datasheet | same pads, pin 1 NC |
+| R, C | 700 / 800 series: 10 k, 100 k, 68 k (C23231), 1 M (C22935), 2.2 k (C4190), 4.7 nF (C1621) | | | 0603 / 0805 |
+| J800, TP21-23 | radio SWD pads (3V3 DIO CLK RST GND); SYS, VBAT, +3V3S | | | not fitted / pads |
+
+### 9.2 F723 pins (all were free)
+
+| Pin | Net | Dir | Level and default |
+|---|---|---|---|
+| PE0 / PE1 | RADIO_TXD / RADIO_RXD | in / out | UART8 RX / TX (AF8), no flow control |
+| PE2 | RADIO_IRQ | in | module has something to send, high = yes, EXTI2 |
+| PE3 | RADIO_WAKE | out | high = bytes coming |
+| PE4 | RADIO_RST | out, open drain | low = module in reset (needs UICR PSELRESET, set at first flash) |
+| PE5 / PE6 | RADIO_SWDIO / RADIO_SWCLK | io / out | the F723 can flash the module; same nets on J800 |
+| PE11 | SENS_OFF | out | **low or floating = sensors on** (1 M pull-down), high = off |
+| PC13 | PWR_SENSE | in | **high = switch latched (on)**, low = off; 100 k series; EXTI13 |
+| PE14 | PGOOD_N | in, pull-up | low = USB power present; EXTI14 |
+| PE15 | CHG_N | in, pull-up | low = charging |
+| PE12 | CHG_EN1 | out or hi-Z | board pull-up to VBUS (100 k) |
+| PE13 | CHG_EN2 | out or hi-Z | board pull-down (100 k) |
+| PC3 | CC1_SENSE | analog | CC1 through 10 k (ADC123 IN13) |
+| PA5 | CC2_SENSE | analog | CC2 through 10 k (ADC12 IN5) |
+| PA4 | VBAT_SENSE | analog | cell / 2 (1 M / 1 M, 100 nF; long sample time) |
+| PB8 / PB7 | LED_EN / LED_FAULT | unchanged | LED supply now from SYS |
+
+Input limit (BQ24075 EN2, EN1): left alone = 01 = 500 mA. EN1 low and EN2 high = ILIM resistor = about 700 mA (only when
+CC shows 1.5 A or 3 A; the 0.75 A PTC stays). Both high = standby. Charge current 400 mA fixed, CE tied on.
+
+Radio module (E73) side: RXD P0.13, TXD P0.24, WAKE in P1.09, IRQ out P0.05, nRESET P0.18, SWD, crystal on P0.00 / P0.01.
+USB pins unused, VBUS open, VDDH = VDD = +3V3.
+
+### 9.3 Power
+
+- `VBUS` = F1 -> TVS -> BQ24075 IN only. `SYS` (its OUT) feeds U301, U402 and the LED switch U500. Cell: J700 -> Q700 ->
+  `VBAT` -> BQ24075 BAT and the switch.
+- SYSOFF (high = cell off, no charging) has a 1 M pull-up to VBAT and two pull-downs: Q701 (gate = VBUS) and Q702 (gate =
+  `PWR_ON`, which the switch connects to VBAT). So: USB present = charge whatever the switch says; no USB = the switch
+  decides. The F723 reads `PWR_ON` and keeps the radio in reset when it is low.
+- Off, unplugged (calculated): BQ24075 6.5 uA max + cell divider 2.1 uA = **under 9 uA** (limit 15).
+- `+3V3S` (76 sensors **and the 10 muxes**) is Q703 after `+3V3A`; `+3V3A` keeps VDDA / VREF+. Edge about 70 us
+  (10 k, 4.7 nF), so the inrush does not pull VDDA down; start the settling time after it. While off: do not drive the mux
+  COM pins.
+
+### 9.4 Differences from the study, and what is not proven
+
+- **The XKB -F switch is single-pole** (its circuit diagram; LCSC says SPDT), not the two poles of section 4. The sense
+  signal and SYSOFF therefore share one contact through Q702. The drawing's pin diagram is hard to read: **put a meter on
+  the sample before ordering the board** (latched must join pads 2 and 4, released must not).
+- The Alps SPPJ320600 is not a drop-in: it does not fit beside USB (section 5), so it needs its own preset, position and
+  routing.
+- Muxes are gated with the sensors (study: muxes stay powered). Their logic inputs tolerate 5.5 V unpowered (SCLS428).
+- No thermistor (2-pin cell connector): 10 k on TS, no charge temperature cut-off.
+- The reverse FET Q700 protects with USB absent; with USB present the charger can switch it on into a reversed cell.
+  **Check the cell plug's polarity with a meter** (PH polarity is not standard).
+- Not proven without hardware: sensor settling and discharge when gated, VDDA dip at the rail edge, the E73's internal
+  DC/DC parts (run LDO mode until checked), antenna range, every current figure.
