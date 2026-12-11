@@ -169,6 +169,11 @@ Copy `final.kicad_pcb` to `pcb/kicad/steno.kicad_pcb` only when `drc.log` shows 
   with the net) in each inside corner (`--chamfer-only` does just this). Tools and checks that look only at tracks do not see
   those webs: DRC does; delete and redo them if you move a junction by hand. `check_routing.py` limits the mid-run
   width changes, short jogs and right angles (`quality_limits.json`). Run it on a copy, check, then copy back.
+- **Joints.** `python3 tools/joints.py --list [overlap|stickout|short|via|pad]` finds what DRC lets through and a person
+  sees zoomed in: ends joined by overlap alone, round ends poking past a join, micro segments, tracks that bend inside or
+  miss the centre of a via or pad. `check_routing.py` fails on any overlap or stick-out and on more of the other three than
+  `quality_limits.json` records (hand polish of 2026-12-11: 1304 findings to 381; what is left needs a re-route or moved
+  vias to go). USB_D* is not checked.
 - **Keep-outs.** Tracks and vias stay 1.6 mm from each of the 22 standoff centres: 1.1 mm hole radius + 0.5 mm
   mask-covered land (`router/export_board.py`, `tools/fr_roundtrip.py`). A standoff head reaches about 2.3 mm, so a
   track may pass under a head while the mask covers it.
