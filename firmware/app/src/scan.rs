@@ -234,6 +234,27 @@ impl Scanner {
         self.init_dma();
     }
 
+    /// Between gated scans (wireless): the ADCs off, the mux selects low (the sensor rail and the muxes are about
+    /// to lose their supply and must not be driven).
+    #[cfg(feature = "wireless")]
+    #[allow(clippy::needless_pass_by_ref_mut)]
+    pub fn sleep(&mut self) {
+        for n in 0..3 {
+            adc(n).cr2().modify(|w| w.set_adon(false));
+        }
+        gpio(SELECT_PINS[0].port).bsrr().write(|w| {
+            for p in &SELECT_PINS {
+                w.set_br(p.pin as usize, true);
+            }
+        });
+    }
+
+    /// The ADCs on again (after `sleep`).
+    #[cfg(feature = "wireless")]
+    pub fn wake(&mut self) {
+        self.recover();
+    }
+
     /// Runs one full scan (busy, about `timing::full_scan_ns`) and stores it as a [mux][channel] grid.
     pub fn scan(&mut self, grid: &mut Grid) -> Result<(), ScanTimeout> {
         *grid = grid_from_dma(self.convert()?);

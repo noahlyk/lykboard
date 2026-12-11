@@ -304,6 +304,17 @@ mod task {
         restart(&mut link, false).await;
         let mut watch = BrainWatch::new();
         loop {
+            // Wireless on the cell: the brain is in reset unless the steno profile needs it
+            #[cfg(feature = "wireless")]
+            if !crate::wireless::BRAIN_WANTED.load(core::sync::atomic::Ordering::Relaxed) {
+                link.hold_reset();
+                while !crate::wireless::BRAIN_WANTED.load(core::sync::atomic::Ordering::Relaxed) {
+                    Timer::after_millis(20).await;
+                }
+                restart(&mut link, false).await;
+                watch = BrainWatch::new();
+                continue;
+            }
             // A brain that stopped answering is reset (bounded, and never during an update or recovery)
             let now = super::super::now_ms();
             let (alive, busy) = STENO.lock(|s| {

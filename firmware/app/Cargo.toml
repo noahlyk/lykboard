@@ -35,3 +35,14 @@ default = ["brain"]
 # keys). Off (`--no-default-features`, `cargo fw-build-nobrain`): the brain's pins are not driven at all, for manual
 # work on the ESP32 through its ROM loader.
 brain = []
+# The wireless board (rev C): the radio link, power tiers and sensor gating, battery. Not for the wired board.
+wireless = ["lykboard-board/wireless", "dep:radio_link", "dep:embedded-io-async"]
+
+[dependencies.radio_link]
+package = "lykboard-radio-link"
+path = "../radio-link"
+optional = true
+
+[dependencies.embedded-io-async]
+version = "0.7.0"
+optional = true

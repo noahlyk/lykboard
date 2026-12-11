@@ -60,8 +60,8 @@ pub mod radio {
 
 /// The receiver dongle (nRF52840, E73-2G4M08S1C). No 32.768 kHz crystal; VDD = VDDH = 3.3 V.
 pub mod dongle {
-    /// LED, active high (module pin 10).
-    pub const LED: (u8, u8) = (0, 30);
-    /// Button to GND, internal pull-up, active low (module pin 17).
-    pub const BUTTON: (u8, u8) = (1, 9);
+    /// LED, active high through 1 k (module pin 15).
+    pub const LED: (u8, u8) = (0, 5);
+    /// Pair button to GND, internal pull-up, active low (module pin 10).
+    pub const BUTTON: (u8, u8) = (0, 30);
 }

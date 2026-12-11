@@ -8,6 +8,7 @@
 //! - `pins`: unused pins to analog mode.
 //! - `boot_request`: the RAM word that asks the bootloader to stay in DFU mode after a reset.
 //! - `watchdog`: the independent watchdog and the crash counter.
+//! - `wireless` (feature `wireless`): the wireless revision's pins, ADC extras, backup word and Stop mode.
 
 #![no_std]
 // Same pedantic opt-outs as common/src/lib.rs.
@@ -42,6 +43,8 @@ pub mod leds;
 pub mod pins;
 pub mod usb;
 pub mod watchdog;
+#[cfg(feature = "wireless")]
+pub mod wireless;
 
 /// Busy-waits `us` microseconds at `cpu_hz` (approximate: cortex_m::asm::delay counts at least that many cycles).
 pub fn delay_us(us: u32, cpu_hz: u32) {

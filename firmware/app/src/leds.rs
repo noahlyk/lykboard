@@ -177,6 +177,15 @@ fn snapshot(cache: &mut RoleCache, snap: &mut Snapshot) {
 }
 
 fn usb_state() -> Usb {
+    // Off the cable the LEDs are off unless the user turned them on and the power tier allows it
+    #[cfg(feature = "wireless")]
+    if !super::wireless::wired() {
+        return if super::wireless::battery_leds() {
+            Usb::Configured
+        } else {
+            Usb::Unconfigured
+        };
+    }
     if super::SUSPENDED.load(Ordering::Relaxed) {
         Usb::Suspended
     } else if USB_CONFIGURED.load(Ordering::Relaxed) {

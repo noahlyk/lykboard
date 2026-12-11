@@ -16,3 +16,6 @@ fw-build-nobrain = "build --release --target thumbv7em-none-eabihf -p lykboard-a
 fw-clippy-nobrain = "clippy --release --target thumbv7em-none-eabihf -p lykboard-app --no-default-features -- -D warnings"
 # Build the app and flash it over USB DFU (detach the running app, then download). See tools/flash.sh.
 fw-flash = "run --release --target thumbv7em-none-eabihf -p lykboard-app"
+# The app for the wireless board (rev C, feature `wireless`). The two radio chips: radio-fw/README.md.
+fw-build-wireless = "build --release --target thumbv7em-none-eabihf -p lykboard-app --features wireless"
+fw-clippy-wireless = "clippy --release --target thumbv7em-none-eabihf -p lykboard-board -p lykboard-app --features wireless -- -D warnings"

@@ -1,5 +1,7 @@
 //! UART framing, settings, queue, vendor commands, the BLE report map.
 
+#![allow(clippy::cast_possible_truncation)]
+
 use radio_link::ble;
 use radio_link::queue::{DEPTH, ReportQueue, STALE_MS};
 use radio_link::report::{Held, Report};
@@ -239,5 +241,5 @@ fn ble_report_map_is_well_formed_and_carries_every_default_key() {
     assert_eq!(ids, [1, 2, 3, 4]);
     // the cut keyboard report holds every usage a default keymap can send
     let limit = (ble::KEYBOARD_BITMAP * 8) as u8;
-    assert!(key::F24 < limit && key::APPLICATION < limit);
+    assert!(key::F24.max(key::APPLICATION) < limit);
 }
