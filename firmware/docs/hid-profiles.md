@@ -300,15 +300,15 @@ buttons). Nothing here is timed: no acceleration ramps, no tap-versus-hold.
 
 Keymap action `Knob(code)` (`lykboard-calib keymap set <slot> <layer> <key> knob:<name>`). Code `common/src/knob.rs`,
 shared numbers `KNOB_*` in `common/src/settings.rs`. Depths are scaled travel (0..1000). Nothing is told apart by time
-(no tap-versus-hold, no repeat delay).
+(no tap-versus-hold, no delay then jump: the repeat spins up).
 
-| code | names (up end, down end) | sends | tuning (zero, full, steps/s) |
+| code | names (up end, down end) | sends | tuning (zero, full, top steps/s) |
 |---|---|---|---|
 | 0, 1 | `volup`, `voldown` | consumer 0xE9 / 0xEA | volume 500, 900, 15; with Shift held `mic` 500, 900, 10 |
 | 2, 3 | `briup`, `bridown` | consumer 0x6F / 0x70 | brightness 500, 900, 10 |
 | 4, 5 | `scrollup`, `scrolldown` | wheel notch | scroll 450, 950, 40 |
 | 6, 7 | `scrollright`, `scrollleft` | horizontal notch | hscroll 450, 950, 30 |
-| 8, 9 | `up`, `down` | arrow key | arrows 750, 950, 20 |
+| 8, 9 | `up`, `down` | arrow key | arrows 750, 950, 40 |
 | 10, 11 | `right`, `left` | arrow key | arrows |
 
 `knob::KNOBS` lists the pairs. One engine runs every pair, independently; only the pulse that presses a usage is
@@ -320,14 +320,17 @@ would change the units of the mouse keys' wheel too).
 - A step is the usage (consumer or key) down for 8 ms, then at least 8 ms without one; a wheel notch is sent at once.
 - **Press:** crossing the actuation point is one step, always. The key is up again above its release point; rapid
   trigger is ignored while it is down.
-- **Rate:** 0 down to depth `zero`, then `rate * ((d - zero) / (full - zero))^2` steps/s, `rate` from `full`. Rate times time is summed and
-  each whole step sent.
+- **Rate:** `depth_curve * onset * lift`. `depth_curve` is 0 down to `zero`, then
+  `rate * ((d - zero) / (full - zero))^power` steps/s, `rate` from `full` (power 2; arrows 3). Rate times time is summed
+  and each whole step sent.
+- **Onset:** `(t / onset)^shape` up to 1, `t` since the key got deeper than `zero` (linear; 400 ms, scroll 300, arrows
+  500; 0 = off). It does not restart while the key stays in the zone; it does after the shallow part or a release.
+  At 30/s and 400 ms linear the steps fall at 0, 163, 231, 283 ms.
+- **Lift:** `1 - (v / cut)^4`, 0 from `v = cut`, with `v` the key's upward speed over 2 ms and `cut` `knee` percent
+  (70) of the speed its spring returns it at (per key, `KnobSettings::speeds`; 100 units/ms when not measured). Slow,
+  controlled lifts are almost unscaled. A step due within the first 2 ms of a release can still go out.
 - **Both keys:** `rate(up) - rate(down)`; the sign is the direction. Zero when the depths are equal.
-- The sum is dropped when the net rate is zero or changes sign, and when a key is let go.
-- **Gate, per key:** closed when the key is more than 25 above the deepest it was; open again when it goes down by 25,
-  or has not risen further for 150 ms (the rate is then the new depth's). While the gate of either held key of a pair is closed,
-  that pair sums and repeats nothing. Limits: a step due within the first 25 units (2.5 %) of a lift still goes out, and a
-  lift slower than 1 unit per 150 ms (full travel in over 2 minutes) counts as holding.
+- The sum is dropped when the net rate is zero or changes sign, and when a key is let go; nothing is queued after that.
 - **Stab:** travel from the shallowest depth in the 4 ms before the press to the deepest in the 5 ms after of 850 or
   more adds one step. `KNOB_STAB_RISE = 0` turns it off.
 

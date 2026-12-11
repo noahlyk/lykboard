@@ -848,7 +848,13 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
                 // Shift, either side, selects the microphone's tuning for the volume pair
                 let modifiers = reports.as_ref().unwrap_or(&held).keyboard.modifiers();
                 let shift = modifiers & 0x22 != 0;
-                knob = knobs.step(&input, &s.profiles.engine, &knob::TUNES, shift, ms);
+                knob = knobs.step(
+                    &input,
+                    &s.profiles.engine,
+                    &knob::KnobSettings::DEFAULT,
+                    shift,
+                    ms,
+                );
             }
             // Measurement mode: read-only, after everything above has run; one load and branch when it is off.
             if DEBUG_ON.load(Ordering::Relaxed) {

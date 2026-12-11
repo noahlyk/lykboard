@@ -15,9 +15,11 @@ use steno_common::hid::key;
 use steno_common::keymap::{Action, Keyboard};
 use steno_common::keymaps::Keymap;
 use steno_common::keytable::{NUM_KEYS, key_index};
-use steno_common::knob::{KnobInput, KnobOut, Knobs, TUNES, Tune, codes, keep_down, tune};
+use steno_common::knob::{
+    KnobInput, KnobOut, KnobSettings, Knobs, TUNES, Tune, codes, keep_down, tune,
+};
 use steno_common::profile::ProfileSet;
-use steno_common::settings::{KNOB_NOISE, KNOB_PULSE_MS, KNOB_ZERO_DEPTH};
+use steno_common::settings::{KNOB_PULSE_MS, KNOB_ZERO_DEPTH};
 
 const U: usize = 0;
 const D: usize = 1;
@@ -48,7 +50,7 @@ struct Board {
     reports: Vec<(u32, u16)>,
     /// The keyboard report's modifiers at each of those.
     modifiers: Vec<u8>,
-    tunes: [Tune; 6],
+    settings: KnobSettings,
     /// (time, notches) of the wheel and the pan, and (time, usage) of the knobs' key.
     wheel: Vec<(u32, i8)>,
     pan: Vec<(u32, i8)>,
@@ -81,7 +83,7 @@ impl Board {
             now: u32::MAX - 700,
             reports: Vec::new(),
             modifiers: Vec::new(),
-            tunes: TUNES,
+            settings: KnobSettings::DEFAULT,
             wheel: Vec::new(),
             pan: Vec::new(),
             arrows: Vec::new(),
@@ -106,9 +108,9 @@ impl Board {
             }
             let input = self.kb.take_knobs(self.engine.scaled());
             let shift = self.kb.reports().keyboard.modifiers() & 0x22 != 0;
-            let out: KnobOut = self
-                .knobs
-                .step(&input, &self.engine, &self.tunes, shift, self.now);
+            let out: KnobOut =
+                self.knobs
+                    .step(&input, &self.engine, &self.settings, shift, self.now);
             if out.wheel != 0 {
                 self.wheel.push((self.now, out.wheel));
             }
@@ -266,7 +268,7 @@ fn depth_sets_the_rate() {
     for (depth, every) in [(700, 267), (900, 67), (1000, 67)] {
         let mut b = Board::new();
         b.press(D, depth);
-        b.run(100);
+        b.run(600);
         let steps = b.quiet(2000);
         assert_every(&steps, DOWN, every);
         b.move_to(D, 0, 8);
@@ -275,78 +277,130 @@ fn depth_sets_the_rate() {
     }
 }
 
-#[test]
-fn a_full_release_emits_nothing() {
-    // from every phase of the repeat; the lift in this many milliseconds, up to 40 s
-    for lift in [1, 8, 60, 400, 2000, 40_000] {
-        // a step due while the key is still within the noise margin of its peak goes out
-        let margin = lift * u32::from(KNOB_NOISE) / 1000 + 1;
-        for phase in (0..70).step_by(if lift > 100 { 7 } else { 1 }) {
-            let mut b = Board::new();
-            b.press(U, 1000);
-            b.run(200 + phase);
-            let steps = b.during(|b| {
-                b.move_to(U, 0, lift);
-                b.run(1000);
-            });
-            assert!(
-                steps.iter().all(|s| s.0 <= margin),
-                "lift {lift} phase {phase}: {steps:?}"
-            );
+/// A key let go: it leaves slowly and speeds up, `1000 - 28 t^2`, home in 6 ms.
+const SPRING: [u32; 6] = [972, 889, 750, 556, 306, 0];
+
+impl Board {
+    fn spring(&mut self, key: usize) {
+        for d in SPRING {
+            self.set(key, d);
+            self.run(1);
         }
     }
 }
 
 #[test]
-fn a_trembling_hold_keeps_repeating() {
-    // 800: 15 * (3 / 4)^2 = 8.4 steps/s
-    for (amplitude, period) in [(6, 1), (10, 7), (10, 60), (20, 200)] {
+fn a_spring_release_emits_nothing() {
+    // from every phase of the repeat; a step due in the first 2 ms, before the speed can be seen, may go out
+    for phase in 0..70 {
         let mut b = Board::new();
-        b.press(U, 800);
-        b.run(200);
-        let steps = b.during(|b| {
-            for t in 0..4000 {
-                b.set(
-                    U,
-                    if (t / period) % 2 == 0 {
-                        800
-                    } else {
-                        800 - amplitude
-                    },
-                );
-                b.run(1);
+        b.press(U, 1000);
+        b.press(SD, 1000);
+        b.press(AR, 1000);
+        b.run(200 + phase);
+        let (n, w, a) = (b.reports.len(), b.wheel.len(), b.arrows.len());
+        let from = b.now;
+        for d in SPRING {
+            for key in [U, SD, AR] {
+                b.set(key, d);
             }
-        });
+            b.run(1);
+        }
+        b.run(1000);
+        let late = |at: u32| at.wrapping_sub(from) > 2 + 2 * KNOB_PULSE_MS;
         assert!(
-            (31..=35).contains(&steps.len()),
-            "{amplitude}/{period}: {}",
-            steps.len()
+            b.reports[n..].iter().all(|r| r.1 == 0 || !late(r.0)),
+            "{phase}"
+        );
+        assert!(
+            b.wheel[w..].iter().all(|r| r.0.wrapping_sub(from) <= 2),
+            "{phase}"
+        );
+        assert!(
+            b.arrows[a..].iter().all(|r| r.1 == 0 || !late(r.0)),
+            "{phase}"
         );
     }
 }
 
 #[test]
-fn easing_off_is_silent_then_resumes_slower() {
+fn the_lift_factor_is_flat_then_steep() {
+    let t = Tune::DEFAULT;
+    // spring 100 units/ms, knee 70 %: let go from 70 units/ms, 140 over the 2 ms
+    let f = |fall| t.lift_factor(fall, 100);
+    assert_eq!(f(0), 1024);
+    assert!(f(20) >= 1020, "10 units/ms: {}", f(20));
+    assert!(f(70) >= 955, "half the cut: {}", f(70));
+    assert!((600..750).contains(&f(105)), "three quarters: {}", f(105));
+    assert_eq!(f(140), 0);
+    assert!((0..200).all(|d| f(d + 1) <= f(d) && f(d) - f(d + 1) <= 40));
+    // a faster spring and a higher knee leave more
+    assert!(t.lift_factor(140, 200) > 700);
+    assert!(Tune { knee: 100, ..t }.lift_factor(140, 100) > 700);
+    // not measured: the default speed
+    assert_eq!(t.lift_factor(105, 0), f(105));
+}
+
+#[test]
+fn a_controlled_ease_follows_the_depth() {
     let mut b = Board::new();
-    assert!(b.engine.running_config(b.keys[U]).unwrap().rapid_trigger);
     b.press(U, 1000);
     b.run(500);
-    // rapid trigger alone lets go here
-    let easing = b.during(|b| b.move_to(U, 700, 300));
-    // (a step due within the first noise margin, 25 ms of this lift, may still go out)
-    assert!(easing.iter().all(|s| s.0 <= 26), "{easing:?}");
-    assert!(!b.engine.outputs()[b.keys[U]]);
-    assert!(b.kb.is_pressed(b.keys[U]));
-    let held = b.quiet(2000);
-    assert!(held[0].0 >= 100, "settle first: {held:?}");
-    assert_every(&held[1..], UP, 267);
-    // down again: at once back at the deeper rate
-    b.move_to(U, 1000, 30);
-    b.run(100);
-    assert_every(&b.quiet(1000), UP, 67);
-    // into the zero zone: nothing, and no step for coming back to it
-    b.move_to(U, 450, 30);
-    assert!(b.quiet(3000).is_empty());
+    // 400 units in 2 s: the finger has it, and the rate comes down smoothly with the depth
+    let steps = b.during(|b| b.move_to(U, 600, 2000));
+    let g = gaps(&steps, UP);
+    assert!(g.windows(2).all(|w| w[1] + 2 >= w[0]), "{g:?}");
+    assert!(*g.last().unwrap() > 400 && g[0] < 75, "{g:?}");
+    // resting there: that depth's rate at once, 15 / 16 steps/s
+    assert_every(&b.quiet(4000), UP, 1067);
+    // a faster lift, still the finger's: nearly the same output as at rest
+    let mut b = Board::new();
+    b.press(U, 1000);
+    b.run(500);
+    let steps = b.during(|b| b.move_to(U, 950, 5));
+    assert!(steps.len() <= 1);
+}
+
+#[test]
+fn letting_go_stops_every_output() {
+    let mut b = Board::new();
+    b.press(AL, 1000);
+    b.run(1000);
+    b.spring(AL);
+    let (a, w, n) = (b.arrows.len(), b.wheel.len(), b.reports.len());
+    b.run(2000);
+    // at most the release of a step already down
+    assert!(b.arrows[a..].iter().all(|r| r.1 == 0));
+    assert_eq!((b.wheel.len(), b.reports.len()), (w, n));
+}
+
+#[test]
+fn the_same_trace_gives_the_same_output() {
+    let trace = |start: u32| {
+        let mut b = Board::new();
+        b.now = start;
+        b.run(10);
+        let from = b.now;
+        b.move_to(AR, 800, 25);
+        b.move_to(AR, 960, 300);
+        b.move_to(AR, 780, 200);
+        b.move_to(SU, 900, 40);
+        b.run(150);
+        b.spring(AR);
+        b.move_to(SU, 600, 500);
+        b.spring(SU);
+        b.run(200);
+        let rel = |t: u32| t.wrapping_sub(from);
+        (
+            b.arrows.iter().map(|r| (rel(r.0), r.1)).collect::<Vec<_>>(),
+            b.wheel.iter().map(|r| (rel(r.0), r.1)).collect::<Vec<_>>(),
+        )
+    };
+    let one = trace(0);
+    assert!(one.0.len() > 6 && one.1.len() > 5, "{one:?}");
+    assert_eq!(trace(0), one);
+    assert_eq!(trace(5_000_000), one);
+    assert_eq!(trace(u32::MAX - 300), one);
 }
 
 #[test]
@@ -358,7 +412,7 @@ fn both_keys_are_one_rocker() {
         b.press(D, 700);
     });
     assert_eq!(usages(&steps)[..2], [UP, DOWN], "{steps:?}");
-    b.run(100);
+    b.run(600);
     // 15 - 3.75 = 11.25 steps/s, up
     assert_every(&b.quiet(2000), UP, 89);
     // equal depths: still, whatever the noise
@@ -374,7 +428,7 @@ fn both_keys_are_one_rocker() {
     assert!(still.is_empty(), "{still:?}");
     // the other way round, at the net rate
     b.move_to(U, 450, 20);
-    b.run(100);
+    b.run(600);
     b.move_to(D, 700, 20);
     b.run(500);
     assert_every(&b.quiet(2000), DOWN, 267);
@@ -389,11 +443,14 @@ fn letting_one_of_two_go_never_emits() {
             b.press(D, down);
             b.run(200 + phase);
             let steps = b.during(|b| {
-                b.move_to(goes, 0, 8);
+                b.spring(goes);
                 // the fastest the key left could repeat from nothing
                 b.run(55);
             });
-            assert!(steps.is_empty(), "{up}/{down} phase {phase}: {steps:?}");
+            assert!(
+                steps.iter().all(|s| s.0 <= 2),
+                "{up}/{down} phase {phase}: {steps:?}"
+            );
         }
     }
 }
@@ -440,7 +497,7 @@ fn two_pairs_run_independently() {
     let mut b = Board::new();
     b.press(U, 900);
     b.press(BD, 700);
-    b.run(100);
+    b.run(600);
     let steps = b.quiet(4000);
     let of = |u| -> Vec<(u32, u16)> { steps.iter().filter(|s| s.1 == u).copied().collect() };
     assert_eq!(
@@ -479,7 +536,7 @@ fn shift_stays_in_the_keyboard_report() {
         let mut b = Board::new();
         b.move_to(SHIFT, 1000, 20);
         b.press(end, 900);
-        b.run(500);
+        b.run(900);
         b.move_to(end, 0, 8);
         b.run(100);
         assert!(b.reports.len() > 10);
@@ -502,7 +559,7 @@ fn shift_selects_the_mic_tuning() {
             b.move_to(SHIFT, 1000, 20);
         }
         b.press(U, 1000);
-        b.run(100);
+        b.run(600);
         assert_every(&b.quiet(1000), UP, every);
     }
 }
@@ -521,7 +578,7 @@ fn scroll_is_notches() {
     b.wheel.clear();
     b.press(SD, 1000);
     b.run(1000);
-    assert!((39..=43).contains(&b.wheel.len()), "{}", b.wheel.len());
+    assert!((33..=37).contains(&b.wheel.len()), "{}", b.wheel.len());
     assert!(b.wheel.iter().all(|n| n.1 == -1));
     assert!(b.pan.is_empty() && b.reports.is_empty() && b.arrows.is_empty());
 }
@@ -548,7 +605,81 @@ fn an_arrow_is_one_per_press_until_far_down() {
     b.arrows.clear();
     b.press(AL, 1000);
     b.run(1000);
-    assert!((19..=22).contains(&downs(&b)), "{}", downs(&b));
+    assert!((28..=33).contains(&downs(&b)), "{}", downs(&b));
+}
+
+#[test]
+fn the_repeat_spins_up_at_the_stated_times() {
+    // 30/s after 400 ms linear: step n is due at sqrt(2 n 0.4 / 30) s
+    let board = |onset, shape| {
+        let mut b = Board::new();
+        b.settings.tunes[tune::VOLUME] = Tune {
+            rate: 30,
+            onset,
+            shape,
+            stab: false,
+            ..Tune::DEFAULT
+        };
+        b
+    };
+    let times = |b: &mut Board, ms| -> Vec<u32> {
+        b.during(|b| {
+            b.set(U, 1000);
+            b.run(ms);
+        })
+        .iter()
+        .map(|s| s.0)
+        .collect()
+    };
+    let near = |got: &[u32], want: &[u32]| {
+        assert_eq!(got.len(), want.len(), "{got:?}");
+        assert!(
+            got.iter().zip(want).all(|(g, w)| g.abs_diff(*w) <= 3),
+            "{got:?} {want:?}"
+        );
+    };
+    near(&times(&mut board(400, 1), 300), &[0, 163, 231, 283]);
+    // off: the full rate from the start, every 33 ms
+    near(&times(&mut board(0, 1), 110), &[0, 33, 66, 100]);
+    // square: later at first, 400 (3 n / (30 * 0.4))^(1/3) ms
+    near(&times(&mut board(400, 2), 320), &[0, 252, 317]);
+}
+
+#[test]
+fn the_spin_up_runs_on_in_the_zone_and_starts_over_outside_it() {
+    let mut b = Board::new();
+    b.press(U, 1000);
+    b.run(600);
+    // a change of depth in the zone acts at once, no new spin-up: 700 is 15 / 4 steps/s
+    b.move_to(U, 700, 400);
+    b.run(50);
+    assert_every(&b.quiet(2000), UP, 267);
+    b.move_to(U, 1000, 30);
+    b.run(80);
+    assert_every(&b.quiet(1000), UP, 67);
+    // back to the shallow part and down again: it spins up again
+    b.move_to(U, 450, 30);
+    b.run(100);
+    b.set(U, 1000);
+    let again = b.quiet(1000);
+    assert!(again[0].0 >= 200, "{again:?}");
+    let g = gaps(&again, UP);
+    assert!(g[0] > g[1] && g[1] > g[2], "{g:?}");
+}
+
+#[test]
+fn a_quick_bottomed_out_tap_is_exactly_one_step() {
+    for key in [U, D, BU, SU, SD, AR, AL] {
+        let mut b = Board::new();
+        b.move_to(key, 1000, 20);
+        b.run(60);
+        b.move_to(key, 0, 20);
+        b.run(1000);
+        let downs = b.reports.iter().filter(|r| r.1 != 0).count()
+            + b.arrows.iter().filter(|r| r.1 != 0).count()
+            + b.wheel.len();
+        assert_eq!(downs, 1, "key {key}");
+    }
 }
 
 #[test]
@@ -558,10 +689,20 @@ fn reset_forgets_everything() {
     let mut input = KnobInput::default();
     input.0[0].pressed[0] = Some(0);
     input.hold(codes::VOL_UP, 0, 500);
-    assert_eq!(r.step(&input, &engine, &TUNES, false, 0).consumer, UP);
+    assert_eq!(
+        r.step(&input, &engine, &KnobSettings::DEFAULT, false, 0)
+            .consumer,
+        UP
+    );
     r.reset();
     assert_eq!(
-        r.step(&KnobInput::default(), &engine, &TUNES, false, 1),
+        r.step(
+            &KnobInput::default(),
+            &engine,
+            &KnobSettings::DEFAULT,
+            false,
+            1
+        ),
         KnobOut::default()
     );
 }

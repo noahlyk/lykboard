@@ -15,17 +15,20 @@
 //! - **Press.** Crossing the actuation point is one step, always. The key is up again above its release point (not
 //!   when rapid trigger says so, `keep_down`), so noise at actuation gives nothing more.
 //! - **Depth.** `Tune::curve(depth)` steps per second: zero down to `zero`, then growing smoothly from zero to `rate`
-//!   at `full`. Rate times time is summed; each whole step is sent. A press may be as slow, and rest as long, as it
-//!   likes in the shallow part: one step.
+//!   at `full` (as the `power` of the way there: higher is finer at the shallow end and steeper at the top). Rate
+//!   times time is summed; each whole step is sent. A press may be as slow, and rest as long, as it likes in the
+//!   shallow part: one step. The mapping is the same every time: no momentum, nothing runs on after the key.
+//! - **Onset.** A repeat spins up: the rate is also scaled by `Tune::spin_up`, from 0 as the key enters the repeat zone
+//!   (deeper than `zero`) to 1 after `onset` ms (to the power `shape`; `onset` 0: at once). So one tap is one step, and
+//!   a held key's next steps come at shrinking gaps. It runs on while the key stays in the zone, whatever the depth
+//!   does there, and starts over once the key is back in the shallow part or let go.
+//! - **Lifting.** The rate of a rising key is scaled by how its speed compares with the speed its spring returns it
+//!   at (`KnobSettings::speeds`, per key): `lift_factor`, close to 1 for a finger in control, falling steeply near
+//!   `knee` percent of the spring speed and 0 from there on (the finger has let go). Speed is read over
+//!   `KNOB_SPEED_MS`, so a step due in the first millisecond or two of a release can still go out.
 //! - **Both keys.** One rocker: the net rate is `curve(up) - curve(down)` (the deepest key of each), its sign the
 //!   direction. Equal depths, or both shallow, are zero.
 //! - **The sum is forgotten** when the net rate is zero, changes sign, or a key is let go.
-//! - **Rising keys are silent.** Each held key has a gate (`Gate`). It closes when the key is more than
-//!   `KNOB_NOISE` above the deepest it was, and opens when the key goes down by that much again, or has not risen
-//!   further for `KNOB_SETTLE_MS`: the rate is then that of the new depth. While either key's gate is closed the
-//!   pair sums nothing and sends no repeat step. So letting go sends nothing. The limits: a step due within the
-//!   first `KNOB_NOISE` of a lift still goes out, and a lift slower than one depth unit in `KNOB_SETTLE_MS` counts
-//!   as holding.
 //! - **Stab** (`Tune::stab`; `KNOB_STAB_RISE` = 0 turns it off everywhere). A very hard stroke adds one step to its
 //!   press (part of the press: it goes out even if the key is already on its way up).
 
@@ -34,8 +37,9 @@ use crate::hid::{consumer, key};
 use crate::keymap::Keyboard;
 use crate::keytable::NUM_KEYS;
 use crate::settings::{
-    KNOB_FULL_DEPTH, KNOB_MAX_RATE, KNOB_NOISE, KNOB_PULSE_MS, KNOB_SETTLE_MS, KNOB_STAB_BASE_MS,
-    KNOB_STAB_MS, KNOB_STAB_RISE, KNOB_ZERO_DEPTH, TRAVEL_FULL,
+    KNOB_FULL_DEPTH, KNOB_KNEE_PERCENT, KNOB_MAX_RATE, KNOB_ONSET_MS, KNOB_PULSE_MS, KNOB_SPEED_MS,
+    KNOB_SPRING_SPEED, KNOB_STAB_BASE_MS, KNOB_STAB_MS, KNOB_STAB_RISE, KNOB_ZERO_DEPTH,
+    TRAVEL_FULL,
 };
 
 /// Press and stab steps of one end that may wait for their turn.
@@ -58,10 +62,20 @@ pub struct Tune {
     pub full: u16,
     /// Steps per second at `full`.
     pub rate: u16,
+    /// Shape between them: the way from `zero` to `full` to this power (1 to 4).
+    pub power: u8,
+    /// A rising key counts as let go from this percentage of its spring-return speed (10 to 100).
+    pub knee: u8,
+    /// Spin-up time of the repeat in ms, 0: none.
+    pub onset: u16,
+    /// Its shape: the share of `onset` that has passed to this power (1 to 4).
+    pub shape: u8,
     /// A very hard stroke adds a step.
     pub stab: bool,
 }
 
+/// The longest `Tune::onset`.
+pub const MAX_ONSET_MS: u16 = 5000;
 /// The highest `Tune::rate`: a step down and up fits it.
 pub const MAX_RATE: u16 = (1000 / (2 * KNOB_PULSE_MS)) as u16;
 
@@ -70,19 +84,49 @@ impl Tune {
         zero: KNOB_ZERO_DEPTH,
         full: KNOB_FULL_DEPTH,
         rate: KNOB_MAX_RATE,
+        power: 2,
+        knee: KNOB_KNEE_PERCENT,
+        onset: KNOB_ONSET_MS,
+        shape: 1,
         stab: true,
     };
 
-    /// Repeat rate of a key at scaled depth `depth`, in thousandths of a step per second: the square of the way from
-    /// `zero` to `full`.
+    /// Repeat rate of a key resting at scaled depth `depth`, in thousandths of a step per second.
     pub const fn curve(self, depth: u16) -> u32 {
         if depth <= self.zero {
             return 0;
         }
         let d = if depth > self.full { self.full } else { depth };
-        let x = (d - self.zero) as u32;
-        let range = (self.full - self.zero) as u32;
-        (self.rate as u64 * 1000 * (x * x) as u64 / (range * range) as u64) as u32
+        let x = (d - self.zero) as u64;
+        let range = (self.full - self.zero) as u64;
+        (self.rate as u64 * 1000 * x.pow(self.power as u32) / range.pow(self.power as u32)) as u32
+    }
+
+    /// What is left of the rate for a key that rose by `fall` over the last `KNOB_SPEED_MS`, in 1/1024: `1 - v^4`,
+    /// with `v` its speed as a share of `knee` percent of `spring` (units per ms).
+    pub const fn lift_factor(self, fall: u16, spring: u8) -> u32 {
+        let spring = if spring == 0 {
+            KNOB_SPRING_SPEED
+        } else {
+            spring
+        };
+        // both in hundredths of a unit per ms
+        let v = fall as u64 * 100 / KNOB_SPEED_MS as u64;
+        let cut = spring as u64 * self.knee as u64;
+        if v >= cut {
+            return 0;
+        }
+        let r = v * 1024 / cut;
+        (1024 - ((r * r * r * r) >> 30)) as u32
+    }
+
+    /// What there is of the rate `since` ms after the key entered the repeat zone, in 1/1024.
+    pub const fn spin_up(self, since: u32) -> u32 {
+        if since >= self.onset as u32 {
+            return 1024;
+        }
+        let x = since as u64 * 1024 / self.onset as u64;
+        (x.pow(self.shape as u32) >> (10 * (self.shape as u32 - 1))) as u32
     }
 
     pub const fn validate(self) -> Result<(), &'static str> {
@@ -91,6 +135,15 @@ impl Tune {
         }
         if self.rate == 0 || self.rate > MAX_RATE {
             return Err("rate must be 1..=62 steps per second");
+        }
+        if self.power == 0 || self.power > 4 {
+            return Err("power must be 1..=4");
+        }
+        if self.knee < 10 || self.knee > 100 {
+            return Err("knee must be 10..=100 percent");
+        }
+        if self.onset > MAX_ONSET_MS || self.shape == 0 || self.shape > 4 {
+            return Err("onset must be 0..=5000 ms, shape 1..=4");
         }
         Ok(())
     }
@@ -125,20 +178,27 @@ pub const TUNES: [Tune; NUM_TUNES] = [
         zero: 450,
         full: 950,
         rate: 40,
+        onset: 300,
         stab: false,
+        ..Tune::DEFAULT
     },
     Tune {
         zero: 450,
         full: 950,
         rate: 30,
+        onset: 300,
         stab: false,
+        ..Tune::DEFAULT
     },
-    // arrows: a press is one arrow, the repeat only well down
+    // arrows: a press is one arrow, the repeat only well down, fine at first and fast at the bottom
     Tune {
         zero: 750,
         full: 950,
-        rate: 20,
+        rate: 40,
+        power: 3,
+        onset: 500,
         stab: false,
+        ..Tune::DEFAULT
     },
 ];
 
@@ -329,6 +389,15 @@ impl History {
         }
     }
 
+    /// How far `key` is above the deepest it was in the last `KNOB_SPEED_MS`.
+    fn fall(&self, key: usize, depth: u16) -> u16 {
+        (1..=KNOB_SPEED_MS + 1)
+            .map(|k| self.depths[(self.next + KNOB_STAB_BASE_MS - k) % KNOB_STAB_BASE_MS][key])
+            .max()
+            .unwrap_or(0)
+            .saturating_sub(depth)
+    }
+
     /// The shallowest `key` was.
     fn low(&self, key: usize) -> u16 {
         self.depths.iter().fold(u16::MAX, |lo, d| lo.min(d[key]))
@@ -352,49 +421,24 @@ impl History {
     }
 }
 
-/// Whether a held key is on its way up.
-#[derive(Clone, Copy, Debug)]
-struct Gate {
-    key: u8,
-    closed: bool,
-    /// Open: the deepest the key has been. Closed: the shallowest.
-    mark: u16,
-    /// Closed: when `mark` was last passed.
-    since: u32,
+/// What the knobs run on: the tunings and every key's spring-return speed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KnobSettings {
+    pub tunes: [Tune; NUM_TUNES],
+    /// Units of travel per ms a key rises at when let go, by key; 0: not measured (`KNOB_SPRING_SPEED`).
+    pub speeds: [u8; NUM_KEYS],
 }
 
-impl Gate {
-    /// The gate after this scan; `gate` is the one of the last scan.
-    const fn next(gate: Option<Self>, key: u8, depth: u16, now: u32) -> Self {
-        let fresh = Self {
-            key,
-            closed: false,
-            mark: depth,
-            since: now,
-        };
-        let Some(mut g) = gate else {
-            return fresh;
-        };
-        if g.key != key {
-            return fresh;
-        }
-        if !g.closed {
-            if depth.saturating_add(KNOB_NOISE) < g.mark {
-                g.closed = true;
-                g.mark = depth;
-                g.since = now;
-            } else if depth > g.mark {
-                g.mark = depth;
-            }
-        } else if depth < g.mark {
-            g.mark = depth;
-            g.since = now;
-        } else if depth > g.mark.saturating_add(KNOB_NOISE)
-            || now.wrapping_sub(g.since) >= KNOB_SETTLE_MS
-        {
-            return fresh;
-        }
-        g
+impl KnobSettings {
+    pub const DEFAULT: Self = Self {
+        tunes: TUNES,
+        speeds: [0; NUM_KEYS],
+    };
+}
+
+impl Default for KnobSettings {
+    fn default() -> Self {
+        Self::DEFAULT
     }
 }
 
@@ -423,8 +467,10 @@ struct Pair {
     /// The sum towards the next repeat step, and its direction (`UP`, `DOWN`).
     sum: u32,
     dir: usize,
-    /// The gate of the key held at each end; `None`: no key.
-    gate: [Option<Gate>; 2],
+    /// Whether a key was held at each end.
+    held: [bool; 2],
+    /// Since when the key at each end has been in the repeat zone.
+    entered: [Option<u32>; 2],
     /// Press and stab steps to send.
     owed: [u8; 2],
     stab: Option<Stab>,
@@ -434,7 +480,8 @@ impl Pair {
     const IDLE: Self = Self {
         sum: 0,
         dir: UP,
-        gate: [None; 2],
+        held: [false; 2],
+        entered: [None; 2],
         owed: [0; 2],
         stab: None,
     };
@@ -487,27 +534,40 @@ impl Pair {
     }
 
     /// Adds `dt` milliseconds of the net rate.
-    fn sum_up(&mut self, input: &PairInput, tune: Tune, dt: u32, now: u32) {
-        let let_go = (0..2).any(|e| self.gate[e].is_some() && input.held[e].is_none());
-        for (gate, held) in self.gate.iter_mut().zip(input.held) {
-            *gate = held.map(|(key, depth)| Gate::next(*gate, key, depth, now));
+    fn sum_up(
+        &mut self,
+        input: &PairInput,
+        tune: Tune,
+        speeds: &[u8; NUM_KEYS],
+        history: &History,
+        dt: u32,
+        now: u32,
+    ) {
+        let held = input.held.map(|h| h.is_some());
+        let let_go = (0..2).any(|e| self.held[e] && !held[e]);
+        self.held = held;
+        let mut rates = [0; 2];
+        for ((rate, entered), held) in rates.iter_mut().zip(&mut self.entered).zip(input.held) {
+            let Some((key, depth)) = held.filter(|&(_, d)| d > tune.zero) else {
+                *entered = None;
+                continue;
+            };
+            let key = usize::from(key);
+            let since = now.wrapping_sub(*entered.get_or_insert(now));
+            let factor = tune.lift_factor(history.fall(key, depth), speeds[key]);
+            *rate = tune.curve(depth) * tune.spin_up(since) / 1024 * factor / 1024;
         }
-        let [up, down] = input.held.map(|h| h.map_or(0, |(_, d)| tune.curve(d)));
+        let [up, down] = rates;
         let dir = if down > up { DOWN } else { UP };
         let net = up.abs_diff(down);
         if let_go || net == 0 || dir != self.dir {
             self.sum = 0;
         }
         self.dir = dir;
-        if !let_go && !self.rising() {
+        if !let_go {
             // never more than one step in store
             self.sum = (self.sum + net * dt).min(STEP);
         }
-    }
-
-    /// A held key's gate is closed.
-    fn rising(&self) -> bool {
-        self.gate.iter().flatten().any(|g| g.closed)
     }
 
     /// Takes the end to step next, if one is due.
@@ -515,7 +575,7 @@ impl Pair {
         if let Some(end) = (0..2).find(|&e| self.owed[e] > 0) {
             self.owed[end] -= 1;
             Some(end)
-        } else if self.sum >= STEP && !self.rising() {
+        } else if self.sum >= STEP {
             self.sum = 0;
             Some(self.dir)
         } else {
@@ -563,19 +623,19 @@ impl Knobs {
         &mut self,
         input: &KnobInput,
         engine: &Engine,
-        tunes: &[Tune; NUM_TUNES],
+        settings: &KnobSettings,
         shift: bool,
         now: u32,
     ) -> KnobOut {
         let depths = engine.scaled();
-        let tune = KNOBS.map(|k| tunes[if shift { k.shift_tune } else { k.tune }]);
+        let tune = KNOBS.map(|k| settings.tunes[if shift { k.shift_tune } else { k.tune }]);
         for ((pair, i), t) in self.pairs.iter_mut().zip(&input.0).zip(tune) {
             pair.presses(i, depths, &self.history, now);
             pair.read_stab(depths, t.stab, now);
         }
         let dt = self.history.push(depths, now).min(MAX_DT_MS);
         for ((pair, i), t) in self.pairs.iter_mut().zip(&input.0).zip(tune) {
-            pair.sum_up(i, t, dt, now);
+            pair.sum_up(i, t, &settings.speeds, &self.history, dt, now);
         }
         let mut out = KnobOut::default();
         self.notches(&mut out);
@@ -638,5 +698,5 @@ const _: () = {
         assert!(TUNES[t].validate().is_ok(), "a default tuning");
         t += 1;
     }
-    assert!(KNOB_STAB_BASE_MS >= 1);
+    assert!(KNOB_SPEED_MS >= 1 && KNOB_SPEED_MS < KNOB_STAB_BASE_MS);
 };

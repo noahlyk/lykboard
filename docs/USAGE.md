@@ -331,19 +331,25 @@ calib keymap set typing nav R4C10 knob:right
 
 | Do | Result |
 |---|---|
-| press | exactly one step (a wheel notch, an arrow) |
-| stay down to about half travel, however long | nothing more |
-| go deeper | repeats: volume from nothing at half travel to 15 steps/s from 90 %; brightness 10/s; scroll 40/s (30 sideways) from 45 % to 95 %; arrows 20/s from 75 % to 95 % |
-| ease off, then hold | silent while rising, then slower |
-| let go | nothing |
-| very hard stab (bottomed out in about 10 ms) | one extra step (volume and brightness only) |
+| press, or a quick tap | exactly one step (a wheel notch, an arrow) |
+| stay down above the repeat zone, however long | nothing more |
+| stay in the repeat zone | repeats, spinning up: the gaps shrink until the depth's rate is reached |
+| go deeper / come up a little | faster / slower at once |
+| let go | stops |
+| very hard stab (bottomed out in about 10 ms) | one extra step (volume and brightness) |
 
-With Shift held the volume pair runs its own, slower tuning (`mic`, 10/s). An ordinary tap that bottoms out gives
-one step; one that **rests** at the bottom longer than about 70 ms gets a
-second. With **both** keys of a pair down they are one rocker: the up key's rate minus
-the down key's, so the deeper one wins and equal depths stand still. How much one step changes is the host's volume step. Rapid trigger does not apply to
-these keys while they are down. The numbers are `KNOB_*` in `firmware/common/src/settings.rs`; not tried on
-hardware, so expect to tune them.
+| Pair | repeat zone from, full at | top rate | spin-up |
+|---|---|---|---|
+| volume (with Shift: `mic`) | 50 %, 90 % | 15/s (10/s) | 0.4 s |
+| brightness | 50 %, 90 % | 10/s | 0.4 s |
+| scroll (sideways) | 45 %, 95 % | 40/s (30/s) | 0.3 s |
+| arrows | 75 %, 95 % | 40/s | 0.5 s |
+
+Letting go is told from easing off by speed: a key rising near the speed its own spring would throw it back at sends
+nothing; slower, the finger is in control and the rate just follows the depth. With **both** keys of a pair down they
+are one rocker: the up key's rate minus the down key's, so the deeper one wins and equal depths stand still. How much
+one step changes is the host's step. Rapid trigger does not apply to these keys while they are down. The numbers are
+not tried on hardware, so expect to tune them.
 
 ### Microphone volume: Shift + the volume keys
 
