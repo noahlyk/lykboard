@@ -518,6 +518,7 @@ LCSC = {
     ("100n", "C_0402_1005Metric"): "C1525", ("1u", "C_0402_1005Metric"): "C52923",
     ("10u", "C_0402_1005Metric"): "C15525", ("22p", "C_0402_1005Metric"): "C1555",
     ("brain link pads (not fitted)", "PadRow_1x10_P1.20mm"): "(pads only; not fitted)",
+    ("radio SWD pads 1x5", "PadRow_1x05_P1.27mm"): "(pads only; not fitted)",
     # per-key RGB LEDs (docs/leds.md; JLC parts API / LCSC 2026-12-09)
     (LS.LED_NAME, LS.LED_FP_NAME): LS.LED_LCSC, ("TPS2553DBVR", "SOT-23-6"): "C55266",
     ("SN74LV1T34DBVR", "SOT-23-5"): "C100024", ("75k", "R_0603_1608Metric"): "C23242",
@@ -530,7 +531,6 @@ LCSC = {
     ("AO3401A", "SOT-23"): "C15127", ("2N7002", "SOT-23"): "C8545", ("1M", "R_0603_1608Metric"): "C22935",
     ("68k", "R_0603_1608Metric"): "C23231", ("4.7n", "C_0603_1608Metric"): "C1621",
     ("2.2k", "R_0603_1608Metric"): "C4190",
-    ("radio SWD pads 1x5", "PinHeader_1x05_P1.27mm_Vertical"): "(any 1x5 1.27 mm header; not fitted)",
 }
 # Extra BOM text per (value, footprint)
 BOM_NOTES = {
@@ -2147,7 +2147,8 @@ for _ref, _at in PLACEMENT["moved"].items():
     _f.SetPosition(P(_at[0], _at[1]))
     if len(_at) > 2:
         _f.SetOrientationDegrees(-_at[2])
-_j3 = load("Connector_PinHeader_1.27mm", "PinHeader_1x05_P1.27mm_Vertical")
+# J800: SMD pads, not a through-hole header: its holes would come through under the column-3 thumb switch
+_j3 = pad_row("J800", 5, 1.27)
 _x, _y, _r = PLACEMENT["wireless"]["J800"]
 place(_j3, _x, _y, _r, "B", "J800", "radio SWD pads 1x5", True)
 register(_j3)

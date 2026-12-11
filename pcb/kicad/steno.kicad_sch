@@ -2943,7 +2943,7 @@
 (symbol (lib_id "steno:SWD_5p") (at 967.74 701.04 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no) (uuid "aa8c1faf-f955-581a-87f3-cdfb72b274d1")
 (property "Reference" "J800" (at 967.74 693.42 0) (effects (font (size 1.27 1.27))))
 (property "Value" "radio SWD pads 1x5" (at 967.74 708.66 0) (effects (font (size 1.27 1.27))))
-(property "Footprint" "Connector_PinHeader_1.27mm:PinHeader_1x05_P1.27mm_Vertical" (at 967.74 701.04 0) (hide yes) (effects (font (size 1.27 1.27))))
+(property "Footprint" "steno_fp:PadRow_1x05_P1.27mm" (at 967.74 701.04 0) (hide yes) (effects (font (size 1.27 1.27))))
 (property "Datasheet" "" (at 967.74 701.04 0) (hide yes) (effects (font (size 1.27 1.27))))
 (pin "1" (uuid "8decc2c0-d11c-525e-a493-e817208e3c38"))
 (pin "2" (uuid "951f793f-7865-544d-a336-221f5bbc5308"))
