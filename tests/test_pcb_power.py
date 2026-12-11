@@ -129,7 +129,7 @@ class RealBoard(unittest.TestCase):
         self.assertEqual(cp().check_vbus(self.b, THICK), [])
 
     def test_the_sensor_rail_copper_drop_is_below_10_mv(self):
-        """+3V3A from R333 / FB1 to the farthest of 76 sensors at 1.4 mA each: 0.42 mV (U13) against 10 mV (the 2-layer board accepted 9 mV, pcb/HISTORY.md 3)"""
+        """+3V3S from the switch Q703 to the farthest of 76 sensors at 1.4 mA each: 0.42 mV (U13) against 10 mV (the 2-layer board accepted 9 mV, pcb/HISTORY.md 3)"""
         self.assertLess(self.r["info"]["sensor_drop_mv"], 10.0)
         self.assertLess(self.r["info"]["vdda_drop_mv"], 10.0)
 
@@ -144,7 +144,7 @@ class RealBoard(unittest.TestCase):
         self.assertEqual([p for p in self.r["problems"] if "not connected" in p], [])
 
     def test_every_sensor_has_its_100n_2k2_and_22n(self):
-        """76 sensors: 100 nF +3V3A-GND within 5 mm of the supply pad, 2.2 k RAW-SENSE, 22 nF SENSE-GND, pad 3 on GND"""
+        """76 sensors: 100 nF +3V3S-GND within 5 mm of the supply pad, 2.2 k RAW-SENSE, 22 nF SENSE-GND, pad 3 on GND"""
         self.assertEqual([p for p in self.r["problems"] if p.startswith("U") and ":" in p], [])
         self.assertEqual(self.r["info"]["sensors_ok"], 76)
 
@@ -180,9 +180,9 @@ class DecouplingNegativeControls(unittest.TestCase):
 class SensorPartsNegativeControls(unittest.TestCase):
     def sensor(self, drop=()):
         s = Synth(size=60)
-        s.part("U1", "SC4702SO-N-TR", (30, 30), [("1", (0, -1), (0.6, 0.6), "+3V3A"), ("2", (0, 1), (0.6, 0.6), "RAW_K"), ("3", (-1, 0), (0.6, 0.6), "GND")])
+        s.part("U1", "SC4702SO-N-TR", (30, 30), [("1", (0, -1), (0.6, 0.6), "+3V3S"), ("2", (0, 1), (0.6, 0.6), "RAW_K"), ("3", (-1, 0), (0.6, 0.6), "GND")])
         if "c100" not in drop:
-            s.part("C1", "100n", (34, 28), [("1", (-0.5, 0), (0.6, 0.6), "+3V3A"), ("2", (0.5, 0), (0.6, 0.6), "GND")])
+            s.part("C1", "100n", (34, 28), [("1", (-0.5, 0), (0.6, 0.6), "+3V3S"), ("2", (0.5, 0), (0.6, 0.6), "GND")])
         if "r" not in drop:
             s.part("R1", "2.2k", (34, 33), [("1", (-0.5, 0), (0.6, 0.6), "RAW_K"), ("2", (0.5, 0), (0.6, 0.6), "SENSE_K")])
         if "c22" not in drop:
@@ -201,7 +201,7 @@ class SensorPartsNegativeControls(unittest.TestCase):
 
     def test_a_100n_too_far_from_the_supply_pad_is_reported(self):
         s = self.sensor(drop=("c100",))
-        s.part("C1", "100n", (50, 28), [("1", (-0.5, 0), (0.6, 0.6), "+3V3A"), ("2", (0.5, 0), (0.6, 0.6), "GND")])
+        s.part("C1", "100n", (50, 28), [("1", (-0.5, 0), (0.6, 0.6), "+3V3S"), ("2", (0.5, 0), (0.6, 0.6), "GND")])
         prob, ok = cp().check_sensor_parts(s.b)
         self.assertTrue(any("no 100n" in p for p in prob), prob)
 
