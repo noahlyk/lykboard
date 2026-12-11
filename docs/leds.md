@@ -181,7 +181,7 @@ end in this form**: a re-route will be close but will need the same checks and s
 | Non-USB copper under 0.2 mm wide | 208 mm | 3 mm |
 | Power at 0.4 mm or wider (+3V3*, VBUS*) | 601 mm | 760 mm |
 | Segments of 0.01 to 0.2 mm | 171 | 112 |
-| Vias | 896 | 1493: 76 LEDs and 76 capacitors each need ground and 5 V vias, and the chain changes layers |
+| Vias | 896 | 1492: 76 LEDs and 76 capacitors each need ground and 5 V vias, and the chain changes layers |
 | Total track length | 7.9 m | 13.0 m: the LED chain, the 5 V rails (1.8 m) and the data and control nets |
 | Different-net track / via pairs closer than 0.2 mm (house rule 0.15 mm) | 159 of 4069 items | 351 of 6390: **worse**, the board is fuller |
 | Via to another net's SMD pad, minimum | 0.157 mm | 0.30 mm; no via touches any pad |
