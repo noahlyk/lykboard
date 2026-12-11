@@ -44,7 +44,7 @@ Renders: `back-wall`, `inside`, `inside-iso`, `pocket`, `pocket-latch`, `section
 
 Print floor down, no supports (bridges: 16 mm over the receiver mouth, 1.1 mm under the cell lips). Print the cap face down. The receiver clicks only one way up (dimple towards the back).
 
-**Board** (rev C placement, commit 271bfbc): SW700 is at key-area (134.5, 4.5) without pads 5 / 6 (clip those two leads). Moved on the PCB side but not committed yet, and the case is already built for it (`PCB_PENDING`; check.py WARNs until the board matches): **J700 at (74.75, 99.25)**, mouth to the front, and **U800 at (62, 108.74)**.
+**Board** (rev C placement, commit 4273696, placed but not routed): SW700 (134.5, 4.5) without pads 5 / 6 (clip those two leads), J700 (74.75, 99.0), U800 (62, 108.74). The positions now come from the board. **Not verified since that change:** `make cad` has not run on 4273696, and the committed STEP / STL / renders were built with J700 at y 99.25 (0.25 mm off).
 
 Re-check after placement: run `make cad` and read the `BOARD:` and `rev C stand-ins` lines, then recheck the button recess, the lead route and the antenna distance. `pcb/kicad/3d/showcase-*.step` and `lykboard.sc` still show the wired-only case (`make models3d`, `src/sc_build.py`).
 

@@ -253,8 +253,8 @@ BATT_WIRE_D = 2.8                 # two leads side by side
 BATT_WIRE_VIA = [(80.5, 82.0), (81.5, 99.0), (79.5, 106.0), (76.0, 106.5)]    # loop into J700's mouth from the front, key-area mm
 # Positions decided on the PCB side but not in the committed board yet (key-area mm).  The case is built for these;
 # check.py WARNs while the board differs.  J700's mouth faces the keyboard front, 6 mm free in front of it for the plug.
-PCB_PENDING = {"J700": (74.75, 99.25), "U800": (62.0, 108.74)}
-DROPPED_REFS = ("TH700",)         # dropped by the owner, still on the committed board: not modelled
+PCB_PENDING = {}                  # e.g. {"J700": (74.75, 99.25)}
+DROPPED_REFS = ()                 # refs still on the committed board that the case ignores
 BATT_CONN_BODY = (9.9, 7.6, 5.6)  # J700 JST S2B-PH-SM4-TB envelope: X, Y, height below the PCB
 RADIO_BODY = (13.0, 18.0, 3.0)    # U800 Ebyte E73-2G4M08S1C, antenna at the front end
 RADIO_ANT_L = 3.1                 # antenna strip of the module
