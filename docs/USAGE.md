@@ -332,7 +332,7 @@ calib keymap set typing nav R4C10 knob:right
 | Do | Result |
 |---|---|
 | press, or a quick tap | exactly one step (a wheel notch, an arrow) |
-| stay down above the repeat zone, however long | nothing more |
+| stay down shallower than the repeat zone, however long | nothing more |
 | stay in the repeat zone | repeats, spinning up: the gaps shrink until the depth's rate is reached |
 | go deeper / come up a little | faster / slower at once |
 | let go | stops |
