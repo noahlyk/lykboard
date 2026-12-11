@@ -73,8 +73,9 @@ pub const KNOB_MAX_RATE: u16 = 15;
 /// A repeat spins up from 0 to its rate over this long after the key enters the repeat zone (linear by default): a
 /// tap is one step.
 pub const KNOB_ONSET_MS: u16 = 400;
-/// Each step holds its usage down this long, then up at least this long, so the host sees both.
-pub const KNOB_PULSE_MS: u32 = 8;
+/// Each step holds its usage down this long, then up at least this long, so the host sees both: 125 steps a second at
+/// most. Both reports are polled every millisecond or faster.
+pub const KNOB_PULSE_MS: u32 = 4;
 /// A rising key's speed is read over this long (short: the delay before letting go is seen).
 pub const KNOB_SPEED_MS: usize = 2;
 /// Spring-return speed assumed for a key not measured by `calib`, in units of travel per ms (100: the whole travel in

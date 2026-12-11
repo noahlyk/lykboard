@@ -68,8 +68,9 @@ pub struct Tune {
     pub knee: u8,
     /// Spin-up time of the repeat in ms, 0: none.
     pub onset: u16,
-    /// Its shape: the share of `onset` that has passed to this power (1 to 4).
-    pub shape: u8,
+    /// Its shape, in halves: the share of `onset` that has passed to the power `shape_halves / 2` (2 to 8: linear,
+    /// 1.5, square, ... fourth).
+    pub shape_halves: u8,
     /// A very hard stroke adds a step.
     pub stab: bool,
 }
@@ -87,7 +88,7 @@ impl Tune {
         power: 2,
         knee: KNOB_KNEE_PERCENT,
         onset: KNOB_ONSET_MS,
-        shape: 1,
+        shape_halves: 2,
         stab: true,
     };
 
@@ -125,8 +126,15 @@ impl Tune {
         if since >= self.onset as u32 {
             return 1024;
         }
+        // the share of the onset that has passed and its square root, both in 1/1024
         let x = since as u64 * 1024 / self.onset as u64;
-        (x.pow(self.shape as u32) >> (10 * (self.shape as u32 - 1))) as u32
+        let whole = self.shape_halves as u32 / 2;
+        let y = x.pow(whole) >> (10 * (whole - 1));
+        if self.shape_halves.is_multiple_of(2) {
+            y as u32
+        } else {
+            ((y * (x * 1024).isqrt()) >> 10) as u32
+        }
     }
 
     pub const fn validate(self) -> Result<(), &'static str> {
@@ -134,7 +142,7 @@ impl Tune {
             return Err("zero must lie below full, full at most 1000");
         }
         if self.rate == 0 || self.rate > MAX_RATE {
-            return Err("rate must be 1..=62 steps per second");
+            return Err("rate must be 1..=125 steps per second");
         }
         if self.power == 0 || self.power > 4 {
             return Err("power must be 1..=4");
@@ -142,8 +150,8 @@ impl Tune {
         if self.knee < 10 || self.knee > 100 {
             return Err("knee must be 10..=100 percent");
         }
-        if self.onset > MAX_ONSET_MS || self.shape == 0 || self.shape > 4 {
-            return Err("onset must be 0..=5000 ms, shape 1..=4");
+        if self.onset > MAX_ONSET_MS || self.shape_halves < 2 || self.shape_halves > 8 {
+            return Err("onset must be 0..=5000 ms, shape 1..=4 in halves");
         }
         Ok(())
     }
@@ -194,9 +202,10 @@ pub const TUNES: [Tune; NUM_TUNES] = [
     Tune {
         zero: 750,
         full: 950,
-        rate: 40,
+        rate: 120,
         power: 3,
-        onset: 500,
+        onset: 300,
+        shape_halves: 4,
         stab: false,
         ..Tune::DEFAULT
     },
@@ -565,8 +574,8 @@ impl Pair {
         }
         self.dir = dir;
         if !let_go {
-            // never more than one step in store
-            self.sum = (self.sum + net * dt).min(STEP);
+            // never more than one whole step in store
+            self.sum = (self.sum + net * dt).min(2 * STEP - 1);
         }
     }
 
@@ -576,7 +585,8 @@ impl Pair {
             self.owed[end] -= 1;
             Some(end)
         } else if self.sum >= STEP {
-            self.sum = 0;
+            // the fraction stays, so the rate and the step times come out right
+            self.sum -= STEP;
             Some(self.dir)
         } else {
             None

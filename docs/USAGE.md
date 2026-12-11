@@ -343,7 +343,7 @@ calib keymap set typing nav R4C10 knob:right
 | volume (with Shift: `mic`) | 50 %, 90 % | 15/s (10/s) | 0.4 s |
 | brightness | 50 %, 90 % | 10/s | 0.4 s |
 | scroll (sideways) | 45 %, 95 % | 40/s (30/s) | 0.3 s |
-| arrows | 75 %, 95 % | 40/s | 0.5 s |
+| arrows (square spin-up) | 75 %, 95 % | 120/s | 0.3 s |
 
 Letting go is told from easing off by speed: a key rising near the speed its own spring would throw it back at sends
 nothing; slower, the finger is in control and the rate just follows the depth. With **both** keys of a pair down they

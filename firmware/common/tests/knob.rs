@@ -209,7 +209,7 @@ fn the_rate_starts_at_zero_and_is_continuous() {
     // every default tuning is usable, and arrows start far down
     assert!(TUNES.iter().all(|t| t.validate().is_ok()));
     assert_eq!(TUNES[tune::ARROWS].curve(750), 0);
-    assert!(Tune { rate: 63, ..c }.validate().is_err());
+    assert!(Tune { rate: 126, ..c }.validate().is_err());
     assert!(Tune { zero: 900, ..c }.validate().is_err());
 }
 
@@ -350,7 +350,7 @@ fn a_controlled_ease_follows_the_depth() {
     let steps = b.during(|b| b.move_to(U, 600, 2000));
     let g = gaps(&steps, UP);
     assert!(g.windows(2).all(|w| w[1] + 2 >= w[0]), "{g:?}");
-    assert!(*g.last().unwrap() > 400 && g[0] < 75, "{g:?}");
+    assert!(*g.last().unwrap() > 350 && g[0] < 75, "{g:?}");
     // resting there: that depth's rate at once, 15 / 16 steps/s
     assert_every(&b.quiet(4000), UP, 1067);
     // a faster lift, still the finger's: nearly the same output as at rest
@@ -605,18 +605,18 @@ fn an_arrow_is_one_per_press_until_far_down() {
     b.arrows.clear();
     b.press(AL, 1000);
     b.run(1000);
-    assert!((28..=33).contains(&downs(&b)), "{}", downs(&b));
+    assert!((95..=100).contains(&downs(&b)), "{}", downs(&b));
 }
 
 #[test]
 fn the_repeat_spins_up_at_the_stated_times() {
     // 30/s after 400 ms linear: step n is due at sqrt(2 n 0.4 / 30) s
-    let board = |onset, shape| {
+    let board = |onset, shape: u8| {
         let mut b = Board::new();
         b.settings.tunes[tune::VOLUME] = Tune {
             rate: 30,
             onset,
-            shape,
+            shape_halves: 2 * shape,
             stab: false,
             ..Tune::DEFAULT
         };
@@ -679,6 +679,31 @@ fn a_quick_bottomed_out_tap_is_exactly_one_step() {
             + b.arrows.iter().filter(|r| r.1 != 0).count()
             + b.wheel.len();
         assert_eq!(downs, 1, "key {key}");
+    }
+}
+
+#[test]
+fn the_default_arrows_reach_120_taps_a_second() {
+    // 120/s after 300 ms, square: step n is due at (3 n 0.3^2 / 120)^(1/3) s
+    let mut b = Board::new();
+    b.set(AR, 1000);
+    b.run(1300);
+    let downs: Vec<u32> = b.arrows.iter().filter(|a| a.1 != 0).map(|a| a.0).collect();
+    let at: Vec<u32> = downs.iter().map(|t| t.wrapping_sub(downs[0])).collect();
+    for (got, want) in at.iter().zip([0, 131, 165, 189]) {
+        assert!(got.abs_diff(want) <= 4, "{at:?}");
+    }
+    // the press and 12 repeats by 300 ms
+    assert_eq!(at.iter().filter(|&&t| t <= 302).count(), 13, "{at:?}");
+    // then 120 a second, each its own press and release in the report
+    let steady = at.iter().filter(|&&t| (300..1300).contains(&t)).count();
+    assert!((119..=121).contains(&steady), "{steady}");
+    for pair in b.arrows.chunks(2) {
+        assert_eq!(pair[0].1, key::RIGHT);
+        if let Some(up) = pair.get(1) {
+            assert_eq!(up.1, 0);
+            assert_eq!(up.0.wrapping_sub(pair[0].0), KNOB_PULSE_MS);
+        }
     }
 }
 
