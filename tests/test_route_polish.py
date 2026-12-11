@@ -125,7 +125,8 @@ class RealBoard(unittest.TestCase):
         # ratchets, measured on the 76-LED board.  Three counts are higher than on the no-LED board (segments 3173, tiny 180, spots
         # under 0.2 mm 258): 163 more parts and the LED chain / 5 V routing (vias 896 -> 1487).  Tiny segments per via went down.
         self.assertLessEqual(q["jogs_under_0.05mm_off_pads"], 5, "tiny jogs left by the router")
-        self.assertLessEqual(sum(q["tracks"].values()), 4892, "segment count: every extra segment is a bend")
+        # rev C: 5367 segments (was 4892): the wireless parts add about 30 nets (charger, radio, power switch, gated rail) and 230 vias
+        self.assertLessEqual(sum(q["tracks"].values()), 5370, "segment count: every extra segment is a bend")
         self.assertLessEqual(q["length_under_0.2mm_wide_non_usb_mm"], 35, "copper thinner than 0.2 mm (the pad-escape squeezes)")
         self.assertGreaterEqual(q["power_length_at_0.4mm"], 640, "power (+3V3, VBUS) runs at 0.4 mm wherever there is room")
         self.assertLessEqual(q["segments_0.01_to_0.2mm"], 233, "tiny segments (pad-to-via stubs and dodges around other copper)")

@@ -250,8 +250,11 @@ class ExporterAgreesWithTheChecker(unittest.TestCase):
             j = jload(out)
         self.assertEqual(j["keepout_margin"], m.house()["part_keepout_margin"])
         mine = m.keepouts(b)
-        self.assertEqual(len(j["keepouts"]), len(mine))
-        for a, c in zip(j["keepouts"], mine):
+        # rev C: the exporter also lists the radio's antenna keep-out zone (a rule area, one per copper layer); it is not a part keep-out
+        exported = [k for k in j["keepouts"] if k["ref"] != "antenna keep-out"]
+        self.assertEqual(len(j["keepouts"]) - len(exported), 2)
+        self.assertEqual(len(exported), len(mine))
+        for a, c in zip(exported, mine):
             self.assertEqual((a["ref"], a["layer"]), (c["ref"], c["layer"]))
             self.assertEqual(a["nets"], c["codes"])
             self.assertEqual(len(a["hull"]), len(c["hull"]))
