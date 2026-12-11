@@ -9,6 +9,8 @@ import tempfile
 import unittest
 
 from common import KICAD, TOOLS, pcbnew
+
+sys.path.insert(0, TOOLS)
 from test_fab_spec import need_kicad_cli
 
 SILK = os.path.join(TOOLS, "silk.py")
@@ -35,12 +37,21 @@ class RealBoard(unittest.TestCase):
         self.assertEqual(len(switches), 76)
         for f in switches:
             self.assertEqual(keys.count(f.GetValue().replace("PLACEHOLDER_", "")), 1, f.GetValue())
+        import silk
         hidden = [f.GetReference() for f in b.GetFootprints()
-                  if f.GetReference()[0] in "CRUDY" and f.GetLayerName() == "B.Cu" and not f.Reference().IsVisible()]
+                  if f.GetReference()[0] in "CRUDY" and f.GetLayerName() == "B.Cu" and not f.Reference().IsVisible() and not silk.cell_part(f.GetReference())]
         self.assertLessEqual(len(hidden), 6, "parts whose reference could not be placed legibly: %s (ratchet: only goes down; 11 before the LED board, 26 on it until silk.py tried a finer step and other placing orders)" % hidden)
         for f in b.GetFootprints():
-            if f.GetReference()[0] == "U":
+            if f.GetReference()[0] == "U" and not silk.cell_part(f.GetReference()):
                 self.assertTrue(f.Reference().IsVisible(), "every chip keeps its reference: %s" % f.GetReference())
+
+    def test_the_six_parts_of_a_key_cell_carry_no_reference_on_the_silk(self):
+        """one key name (R1C1) stands for the sensor, the LED and the four passives of its cell; their references stay in the PCB data (BOM, position files)"""
+        import silk
+        b = pcbnew().LoadBoard(BOARD)
+        cells = [f for f in b.GetFootprints() if silk.cell_part(f.GetReference())]
+        self.assertEqual(len(cells), 76 * 6)
+        self.assertEqual([f.GetReference() for f in cells if f.Reference().IsVisible()], [])
 
     def test_no_silk_is_left_on_top_under_the_plate(self):
         b = pcbnew().LoadBoard(BOARD)
@@ -67,19 +78,19 @@ class NegativeControls(unittest.TestCase):
         return check(self.path)
 
     def test_text_below_the_fab_minimum_is_caught(self):
-        code, out = self.broken("ref('U13').Reference().SetTextSize(V(int(0.8*M), int(0.8*M)))")
+        code, out = self.broken("ref('U402').Reference().SetTextSize(V(int(0.8*M), int(0.8*M)))")
         self.assertEqual(code, 1)
-        self.assertIn("U13: text 0.80 mm high", out)
+        self.assertIn("U402: text 0.80 mm high", out)
 
     def test_a_stroke_below_the_fab_minimum_is_caught(self):
-        code, out = self.broken("ref('U13').Reference().SetTextThickness(int(0.10*M))")
+        code, out = self.broken("ref('U402').Reference().SetTextThickness(int(0.10*M))")
         self.assertEqual(code, 1)
-        self.assertIn("U13: stroke 0.100", out)
+        self.assertIn("U402: stroke 0.100", out)
 
     def test_a_label_on_a_pad_is_caught(self):
-        code, out = self.broken("ref('U13').Reference().SetPosition(list(ref('U300').Pads())[0].GetPosition())")
+        code, out = self.broken("ref('U402').Reference().SetPosition(list(ref('U300').Pads())[0].GetPosition())")
         self.assertEqual(code, 1)
-        self.assertIn("U13: over a pad", out)
+        self.assertIn("U402: over a pad", out)
 
     def test_a_missing_key_label_is_caught(self):
         code, out = self.broken("[b.Remove(d) for d in list(b.GetDrawings()) if d.GetClass()=='PCB_TEXT' and d.GetText()=='R3C8']")
@@ -87,7 +98,7 @@ class NegativeControls(unittest.TestCase):
         self.assertIn("key R3C8 has 0 labels", out)
 
     def test_a_label_off_the_board_edge_is_caught(self):
-        code, out = self.broken("bb=b.GetBoardEdgesBoundingBox(); ref('U13').Reference().SetPosition(V(bb.GetLeft()+int(0.1*M), bb.GetTop()+int(0.1*M)))")
+        code, out = self.broken("bb=b.GetBoardEdgesBoundingBox(); ref('U402').Reference().SetPosition(V(bb.GetLeft()+int(0.1*M), bb.GetTop()+int(0.1*M)))")
         self.assertEqual(code, 1)
         self.assertIn("too near the board edge", out)
 
@@ -106,7 +117,7 @@ class NegativeControls(unittest.TestCase):
         self.assertIn("U201: no single pin-1 dot", out)
 
     def test_the_layout_step_repairs_all_of_it(self):
-        self.broken("ref('U13').Reference().SetTextSize(V(int(0.8*M), int(0.8*M)))\nref('U14').Reference().SetTextThickness(int(0.10*M))")
+        self.broken("ref('U402').Reference().SetTextSize(V(int(0.8*M), int(0.8*M)))\nref('U501').Reference().SetTextThickness(int(0.10*M))")
         r = subprocess.run([sys.executable, "-I", SILK, "--pcb", self.path], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr[-400:])
         code, out = check(self.path)

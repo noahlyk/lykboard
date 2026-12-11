@@ -58,7 +58,7 @@ class RealBoard(unittest.TestCase):
         """every plated hole >= 0.15 mm, every unplated >= 0.5 mm, none >= 6.3 mm, at most 10 tools (8 today: 0.3 via, 0.65, two slots, 1.7, 2.2, 5.2)"""
         prob, n_holes, n_tools = self.m.check_drills(self.b, self.s)
         self.assertEqual(prob, [])
-        self.assertEqual(n_holes, 1995)          # pinned: any via or drilled pad added or removed shows here (rev C: 1725 vias + the pad holes; was 1762 with 1492 vias before the wireless parts)
+        self.assertEqual(n_holes, 1992)          # pinned: any via or drilled pad added or removed shows here (rev C: 1722 vias + the pad holes, 3 dead-end vias of MUX_S2 and UART_RX removed on 2026-12-11; was 1995, and 1762 with 1492 vias before the wireless parts)
         self.assertLessEqual(n_tools, self.s["max_drill_sizes"])
 
     def test_plated_component_holes_keep_the_annular_ring(self):
