@@ -1,0 +1,10 @@
+Receiver PCB order settings (nothing is ordered; owner's yes first)
+2 layers, 14.6 x 30.6 mm, THICKNESS 0.8 mm (the shell is built for it), 1 oz, FR-4, ENIG recommended
+(0.5 mm pitch plug pads, castellated module), vias 0.5 / 0.3 tented, min track / space 0.2 / 0.15 mm.
+Solder order: module U1 (iron, castellations), SOT parts, 0603s, plug J1 (flux + drag, check A4/A5 and D+/D- for
+bridges), button last. Parts and prices: ../parts.csv.
+
+First flash (module ships blank): SWD pads on the underside, left to right seen from the top: 3V3, SWDIO, SWCLK,
+RESET, GND. Probe (e.g. Pico) + probe-rs; erase all if APPROTECT is on. No 32.768 kHz crystal: use the LFRC.
+VDD = VDDH = 3.3 V (REG0 unused). LED P0.05 (module pin 15), active high. Button P0.30 (pin 10) to GND,
+internal pull-up. USB D+/D- have 22 ohm in series on this board.
