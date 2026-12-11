@@ -58,7 +58,7 @@ class RealBoard(unittest.TestCase):
         """every plated hole >= 0.15 mm, every unplated >= 0.5 mm, none >= 6.3 mm, at most 10 tools (8 today: 0.3 via, 0.65, two slots, 1.7, 2.2, 5.2)"""
         prob, n_holes, n_tools = self.m.check_drills(self.b, self.s)
         self.assertEqual(prob, [])
-        self.assertEqual(n_holes, 1762)          # pinned: any via or drilled pad added or removed shows here (1492 vias + the pad holes; the LED board: +585 vias, 76 switch footprints; +6 on the re-routed +3V3 trunk)
+        self.assertEqual(n_holes, 1995)          # pinned: any via or drilled pad added or removed shows here (rev C: 1725 vias + the pad holes; was 1762 with 1492 vias before the wireless parts)
         self.assertLessEqual(n_tools, self.s["max_drill_sizes"])
 
     def test_plated_component_holes_keep_the_annular_ring(self):
@@ -105,11 +105,10 @@ class RealBoard(unittest.TestCase):
         cluster); a ninth fails this test"""
         at = self.m.acid_traps(self.b, self.s["min_junction_angle"])
         self.assertLessEqual(len(at), 8, at)
-        self.assertEqual({round(a) for n, l, x, y, a, k in at}, {45})
+        self.assertLessEqual({round(a) for n, l, x, y, a, k in at}, {45})      # rev C board: none left (the redraw removed the old MCU-cluster and SENSE forks)
 
-    @unittest.expectedFailure
     def test_no_acid_trap_between_segments_of_one_net(self):
-        """OPEN FINDING (house rule, not a fab rejection): 8 wedges of copper at 45 degrees. SENSE_R1C10 (228.34, 47.35), SENSE_R1C13
+        """No wedge of copper at 45 degrees (it was an open finding with 8 on the earlier boards; rev C has 0, so this now passes and fails on any new one). Old list: SENSE_R1C10 (228.34, 47.35), SENSE_R1C13
         (286.21, 47.35), SENSE_R6C3 (93.31, 143.80): two tracks leave the 2.2 k pad centre 45 degrees apart (to the mux and to the 22 nF),
         leaving a 0.14 mm slot at the pad edge. +3V3 at (146.98, 152.33), (147.15, 141.95), (169.75, 138.65) x2
         and +3V3A at (148.90, 141.73): MCU-cluster joints. Fix: leave the pad on one track and branch 1 mm out at 90 degrees"""
