@@ -2636,7 +2636,7 @@ with open(os.path.join(OUT, "bom.csv"), "w") as f:
 lib_dir = os.path.join(OUT, "steno_fp.pretty")
 os.makedirs(lib_dir, exist_ok=True)
 sexp_io = pcbnew.PCB_IO_MGR.FindPlugin(pcbnew.PCB_IO_MGR.KICAD_SEXP)
-for fp in (switch_placeholder("REF**", "lib"), standoff("REF**"), pad_pair("REF**"), pad_row("REF**", len(BRAIN_LINK)),
+for fp in (switch_placeholder("REF**", "lib"), standoff("REF**"), pad_pair("REF**"), pad_row("REF**", len(BRAIN_LINK)), pad_row("REF**", 5, 1.27),
            esp_footprint(), mcu_footprint(), flash_footprint(),
            xtal_footprint(), led_footprint("REF**"), bq_footprint(), e73_footprint(), xkb5858_footprint()):
     fp.SetReference("REF**")
