@@ -526,7 +526,7 @@ LCSC = {
     ("32.768 kHz", "Crystal_SMD_3215-2Pin_3.2x1.5mm"): "C99010",
     ("AO3401A", "SOT-23"): "C15127", ("2N7002", "SOT-23"): "C8545", ("1M", "R_0603_1608Metric"): "C22935",
     ("68k", "R_0603_1608Metric"): "C23231", ("4.7n", "C_0603_1608Metric"): "C1621",
-    ("2.2k", "R_0603_1608Metric"): "C4190",
+    ("2.2k", "R_0603_1608Metric"): "C4190", ("NTC 10k B3435", "NTC_Leaded_SMDpads"): "C84036",
     ("radio SWD pads 1x5", "PinHeader_1x05_P1.27mm_Vertical"): "(any 1x5 1.27 mm header; not fitted)",
 }
 # Extra BOM text per (value, footprint)
@@ -1980,6 +1980,7 @@ def _bare(name, ref):
     fp = pcbnew.FOOTPRINT(board)
     fp.SetFPID(pcbnew.LIB_ID("steno_fp", name))
     fp.SetReference(ref)
+    fp.SetAttributes(pcbnew.FP_SMD)          # "unspecified" footprints are left out of 3D renders and position files
     return fp
 
 
@@ -2016,6 +2017,14 @@ def _model(fp, name):
     fp.Add3DModel(m)
 
 
+def _set_model(fp, path):
+    """replace the library footprint's 3D models by one that is installed or shipped in kicad/3d/"""
+    fp.Models().clear()
+    m = pcbnew.FP_3DMODEL()
+    m.m_Filename = path
+    fp.Add3DModel(m)
+
+
 def e73_footprint():
     fp = _bare("E73-2G4M08S1C_EdgePads", "U800")
     for k in range(10):                      # pad centres 2.60 + k * 1.27 from the top edge; 0.8 mm beyond the body
@@ -2034,15 +2043,14 @@ def e73_footprint():
 # Power switch.  SWITCH_PART picks the preset (footprint builder, battery-side pads, sensed pads): another switch is a new
 # preset here, new coordinates in placement.json "wireless" and a re-routed SW700.  Latched = pad sets connected.
 def xkb5858_footprint():
-    """XKB5858-Z-F, right angle SMD gull wing, plunger toward -y (front face of the 5.8 x 5.1 body at y = -2.55)."""
+    """XKB5858-Z-F, right angle SMD gull wing, plunger toward -y (front face of the 5.8 x 5.1 body at y = -2.55).
+    The two NC leads (5, 6, behind the body) get no pads: they would sit on standoff H2, clip them before soldering."""
     fp = _bare("SW_XKB5858-Z-F", "SW700")
     for num, x, y in (("1", -4.0, -0.35), ("2", -4.0, 1.65), ("3", 4.0, -0.35), ("4", 4.0, 1.65)):
         _smd(fp, num, x, y, 2.0, 1.0)
-    for num, x in (("5", -1.0), ("6", 1.0)):
-        _smd(fp, num, x, 4.15, 1.0, 2.0)
     _box_shape(fp, pcbnew.F_Fab, -2.9, -2.55, 2.9, 2.55, 0.1)
     _box_shape(fp, pcbnew.F_Fab, -1.8, -7.65, 1.8, -2.55, 0.1)   # plunger (past the board edge)
-    _box_shape(fp, pcbnew.F_CrtYd, -5.25, -2.8, 5.25, 5.4)
+    _box_shape(fp, pcbnew.F_CrtYd, -5.25, -2.8, 5.25, 2.8)
     _model(fp, "xkb5858-z-f.step")
     return fp
 
@@ -2054,10 +2062,22 @@ SWITCH_PRESETS = {                       # name: (footprint, battery pads, sense
 SWITCH_PART = "XKB5858-Z-F"
 _sw_fp, _sw_bat, _sw_on, _sw_lcsc = SWITCH_PRESETS[SWITCH_PART]
 
+def ntc_footprint():
+    """Cell thermistor TH700: a leaded 10 k bead on two pads, its leads bent down so the bead rests against the cell."""
+    fp = _bare("NTC_Leaded_SMDpads", "TH700")
+    for num, x in (("1", -1.35), ("2", 1.35)):
+        _smd(fp, num, x, 0.0, 1.5, 2.4)
+    _box_shape(fp, pcbnew.F_CrtYd, -2.35, -1.45, 2.35, 1.45)
+    _model(fp, "ntc-mf52.step")
+    return fp
+
+
 def bq_footprint():
     fp = load("Package_DFN_QFN", "VQFN-16-1EP_3x3mm_P0.5mm_EP1.68x1.68mm")
     extend_toes(fp, MCU_TOE_EXTRA)       # hand soldering
     fp.SetFPID(pcbnew.LIB_ID("steno_fp", "VQFN-16-1EP_3x3mm_P0.5mm_EP1.68x1.68mm_HandSolder"))
+    # KiCad has no VQFN model of this size; its WQFN twin has the same body
+    _set_model(fp, "${KICAD10_3DMODEL_DIR}/Package_DFN_QFN.3dshapes/WQFN-16-1EP_3x3mm_P0.5mm_EP1.68x1.68mm.step")
     return fp
 
 
@@ -2081,7 +2101,10 @@ WIRELESS = [
     ("C702", "10u", "C8", [("1", "VBAT"), ("2", "GND")], None),         # BAT
     ("R700", "2.2k", "R", [("1", "BQ_ISET"), ("2", "GND")], None),      # 890 / 2.2 k = 400 mA charge
     ("R701", "2.2k", "R", [("1", "BQ_ILIM"), ("2", "GND")], None),      # 1550 / 2.2 k = 700 mA input (ILIM mode)
-    ("R702", "10k", "R", [("1", "BQ_TS"), ("2", "GND")], None),         # no thermistor in a 2-pin cell
+    # TS: 10 k NTC against the cell (TI SLUS810N: charging stops outside about 0..50 C).  R702 is the stand-in when no
+    # thermistor is wired; fit one of the two, never both.
+    ("TH700", "NTC 10k B3435", ntc_footprint(), [("1", "BQ_TS"), ("2", "GND")], None),
+    ("R702", "10k", "R", [("1", "BQ_TS"), ("2", "GND")], None),
     ("R703", "100k", "R", [("1", "CHG_EN1"), ("2", "VBUS")], None),     # EN2 EN1 = 01: 500 mA until the F723 says else
     ("R704", "100k", "R", [("1", "CHG_EN2"), ("2", "GND")], None),
     ("R705", "100k", "R", [("1", "VBUS"), ("2", "GND")], None),         # VBUS bleed: Q701 lets go after unplugging
@@ -2119,11 +2142,22 @@ for _ref, _val, _fpk, _pins, _sym in WIRELESS:
     if isinstance(_fpk, str):
         _fpk = _FPW[_fpk]
     _f = load(*_fpk) if isinstance(_fpk, tuple) else _fpk
+    if _ref == "J700":
+        _set_model(_f, "${KIPRJMOD}/3d/ph-s2b-sm.step")
     place(_f, _x, _y, _r, "B", _ref, _val, True)
     register(_f, _sym)
     for _pad, _n in _pins:
         conn(_f, _pad, _n)
     mark_fp(_f, 0.0)
+    if _ref == "R702":
+        _f.SetDNP(True)
+# earlier parts that rev C moves (placement.json "moved" {ref: [x, y] or [x, y, rot]}): TP5 and C607 make room for the power
+# switch and its wall boss; C301 (U301's input capacitor, on SYS now) sits beside U301's input run and TP1 (VBUS) beside C330
+for _ref, _at in PLACEMENT["moved"].items():
+    _f = board.FindFootprintByReference(_ref)
+    _f.SetPosition(P(_at[0], _at[1]))
+    if len(_at) > 2:
+        _f.SetOrientationDegrees(-_at[2])
 _j3 = load("Connector_PinHeader_1.27mm", "PinHeader_1x05_P1.27mm_Vertical")
 _x, _y, _r = PLACEMENT["wireless"]["J800"]
 place(_j3, _x, _y, _r, "B", "J800", "radio SWD pads 1x5", True)
@@ -2201,6 +2235,26 @@ zone(pcbnew.In1_Cu, "GND", FULL)
 zone(pcbnew.In2_Cu, "+3V3S", FULL)           # rev C: the gated sensor / mux rail; +3V3A keeps VDDA / VREF+ only
 zone(pcbnew.F_Cu, "GND", FULL, 0, full=True)
 zone(pcbnew.B_Cu, "GND", FULL, 0, full=True)
+# Antenna keep-out of the radio module (E73 manual: no copper at the antenna end, on any layer): the antenna strip of
+# U800 (+y end of the module) and the board beside and beyond it, ANT_MARGIN wider than the module.
+ANT_MARGIN = 1.5
+_ux, _uy, _ur = PLACEMENT["wireless"]["U800"]
+assert _ur == 180, "the keep-out assumes the antenna end towards the front edge"
+_ko = pcbnew.ZONE(board)
+_ko.SetIsRuleArea(True)
+_ko.SetZoneName("antenna keep-out")
+_ls = pcbnew.LSET()
+for _l in (pcbnew.F_Cu, pcbnew.In1_Cu, pcbnew.In2_Cu, pcbnew.B_Cu):
+    _ls.AddLayer(_l)
+_ko.SetLayerSet(_ls)
+_ko.SetDoNotAllowTracks(True); _ko.SetDoNotAllowVias(True); _ko.SetDoNotAllowZoneFills(True)
+_ko.SetDoNotAllowPads(False); _ko.SetDoNotAllowFootprints(False)
+_ko.Outline().NewOutline()
+for _x, _y in ((_ux - 6.5 - ANT_MARGIN, _uy + 5.7), (_ux + 6.5 + ANT_MARGIN, _uy + 5.7),
+               (_ux + 6.5 + ANT_MARGIN, _uy + 12.0), (_ux - 6.5 - ANT_MARGIN, _uy + 12.0)):
+    _v = P(_x, _y)
+    _ko.Outline().Append(_v.x, _v.y)
+board.Add(_ko)
 # LDO heat spreading: +3V3 copper around the SOT-223 tab on the bottom (VOUT = tab)
 _tab = max((p for p in board.FindFootprintByReference("U301").Pads() if p.GetNumber() == "2"),
            key=lambda p: p.GetSize().x * p.GetSize().y).GetPosition()      # centred on the tab, clear of pins 1/3
@@ -2228,6 +2282,7 @@ pts = [(x, y) for x, y in _dd if not (abs(x - USB_X) < USB_NOTCH + 1.0 and y < B
 _cys = [f.GetCourtyard(layer) for f in board.GetFootprints() for layer in (pcbnew.F_CrtYd, pcbnew.B_CrtYd)
         if not f.GetReference().startswith(("SW", "H")) and f.GetCourtyard(layer).OutlineCount()]
 pts = [(x, y) for x, y in pts if not any(c.Collide(P(x, y), mm(0.9)) for c in _cys)]   # no rim via next to a part
+pts = [(x, y) for x, y in pts if not _ko.Outline().Collide(P(x, y), mm(1.0))]           # nor at the antenna
 for x, y in pts:
     v = pcbnew.PCB_VIA(board)
     v.SetPosition(P(x, y))

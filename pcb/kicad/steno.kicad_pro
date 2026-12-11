@@ -353,8 +353,20 @@
         "pattern": "+3V3A"
       },
       {
+        "netclass": "Analog_3V3A",
+        "pattern": "+3V3S"
+      },
+      {
         "netclass": "Power",
         "pattern": "VBUS*"
+      },
+      {
+        "netclass": "Power",
+        "pattern": "SYS"
+      },
+      {
+        "netclass": "Power",
+        "pattern": "VBAT*"
       },
       {
         "netclass": "Power",

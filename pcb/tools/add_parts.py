@@ -24,6 +24,8 @@ ap.add_argument("--gen", required=True)
 ap.add_argument("--out", required=True)
 ap.add_argument("--moved-ok", default="", help="refs allowed to differ in position (comma separated)")
 ap.add_argument("--apply-moves", action="store_true", help="move / replace the parts that differ (rip their old copper first); writes OUT.moved (refs, nets that lost copper)")
+ap.add_argument("--keep", default="", help="refs that stay where the routed board has them, whatever the generator says (hand repairs)")
+ap.add_argument("--renet", action="store_true", help="a pad may change from one net to another (rev C: +3V3A -> +3V3S, VBUS -> SYS); the copper joined to it follows when its pads agree, else it is listed in OUT.mixed")
 ap.add_argument("--min-move", type=float, default=1.0, help="with --apply-moves: a part that moves less than this (mm) and is not turned stays where the routed board has it")
 a = ap.parse_args()
 
@@ -37,6 +39,8 @@ ok_moved = set(filter(None, a.moved_ok.split(",")))
 moved, replaced = [], []
 for ref in sorted(set(fr) & set(fg)):
     p, q = fr[ref].GetPosition(), fg[ref].GetPosition()
+    if ref in a.keep.split(","):
+        continue
     same_fp = str(fr[ref].GetFPID().GetLibItemName()) == str(fg[ref].GetFPID().GetLibItemName())
     diff = (abs(p.x - q.x) > 1000 or abs(p.y - q.y) > 1000 or
             abs(fr[ref].GetOrientationDegrees() - fg[ref].GetOrientationDegrees()) % 360 > 0.01)
@@ -132,16 +136,77 @@ def net(name):
 
 old_nets = {R.GetNetInfo().GetNetItem(i).GetNetname() for i in range(R.GetNetCount())}
 changed = []
+renet = {}                                          # (ref, pad, x, y) -> (old net, new net)
 for ref in sorted(set(fr) & set(fg)):               # pads whose net the generator changed (U300 pins wired to the brain)
     gp = {(p.GetNumber(), p.GetPosition().x - fg[ref].GetPosition().x, p.GetPosition().y - fg[ref].GetPosition().y):
           p.GetNetname() for p in fg[ref].Pads()}
     for p in fr[ref].Pads():
         k = (p.GetNumber(), p.GetPosition().x - fr[ref].GetPosition().x, p.GetPosition().y - fr[ref].GetPosition().y)
         if k in gp and gp[k] != p.GetNetname():
+            if a.renet and p.GetNetname():
+                renet[(ref, p.GetNumber(), p.GetPosition().x, p.GetPosition().y)] = (p.GetNetname(), gp[k])
+                continue
             assert p.GetNetname() == "", ("pad %s.%s changes net %s -> %s: only unconnected pads may get a net"
                                           % (ref, p.GetNumber(), p.GetNetname(), gp[k]))
             p.SetNet(net(gp[k]))
             changed.append("%s.%s=%s" % (ref, p.GetNumber(), gp[k]))
+
+if renet:
+    # the connected pieces of every renamed net (pads, tracks, vias; planes not counted) take their pads' new net
+    olds = {o for o, _ in renet.values()}
+    mixed = []
+    for old in sorted(olds):
+        items = [t for t in R.GetTracks() if t.GetNetname() == old]
+        pads = [(f.GetReference(), p) for f in R.GetFootprints() for p in f.Pads() if p.GetNetname() == old]
+        par = list(range(len(items) + len(pads)))
+
+        def root(i):
+            while par[i] != i:
+                par[i] = par[par[i]]
+                i = par[i]
+            return i
+
+        def on(t, l):
+            return t.Type() == pcbnew.PCB_VIA_T or t.GetLayer() == l
+
+        for i, t in enumerate(items):
+            for j in range(i + 1, len(items)):
+                u = items[j]
+                if (t.Type() == pcbnew.PCB_VIA_T or u.Type() == pcbnew.PCB_VIA_T or t.GetLayer() == u.GetLayer()) and \
+                        t.GetEffectiveShape().Collide(u.GetEffectiveShape(), 0):
+                    par[root(i)] = root(j)
+            for j, (_, p) in enumerate(pads):
+                if any(p.IsOnLayer(l) and on(t, l) and t.GetEffectiveShape().Collide(p.GetEffectiveShape(l), 0)
+                       for l in (pcbnew.F_Cu, pcbnew.B_Cu)):
+                    par[root(i)] = root(len(items) + j)
+        groups = {}
+        for i in range(len(par)):
+            groups.setdefault(root(i), []).append(i)
+        for g in groups.values():
+            want = set()
+            for i in g:
+                if i >= len(items):
+                    ref, p = pads[i - len(items)]
+                    k = (ref, p.GetNumber(), p.GetPosition().x, p.GetPosition().y)
+                    want.add(renet[k][1] if k in renet else old)
+            if len(want) > 1:
+                mixed.append((old, sorted("%s.%s=%s" % (pads[i - len(items)][0], pads[i - len(items)][1].GetNumber(),
+                              renet.get((pads[i - len(items)][0], pads[i - len(items)][1].GetNumber(),
+                                         pads[i - len(items)][1].GetPosition().x, pads[i - len(items)][1].GetPosition().y),
+                                        (0, old))[1]) for i in g if i >= len(items))))
+                continue
+            new = want.pop() if want else None
+            for i in g:
+                if i < len(items) and new and new != old:
+                    items[i].SetNet(net(new))
+        for ref, p in pads:                          # the pads themselves, mixed pieces included
+            k = (ref, p.GetNumber(), p.GetPosition().x, p.GetPosition().y)
+            if k in renet:
+                p.SetNet(net(renet[k][1]))
+    with open(a.out + ".mixed", "w") as fh:
+        for m in mixed:
+            fh.write("%s: %s\n" % (m[0], " ".join(m[1])))
+    print("re-netted %d pads, %d mixed pieces" % (len(renet), len(mixed)))
 
 lib = tempfile.mkdtemp(dir=os.path.expanduser("~/.cache/tmp"), suffix=".pretty")
 io = pcbnew.PCB_IO_MGR.FindPlugin(pcbnew.PCB_IO_MGR.KICAD_SEXP)
