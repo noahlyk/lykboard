@@ -5,10 +5,11 @@
 # built through the aliases in .cargo/config.toml (`cargo fw-build`, `cargo fw-clippy`, `cargo fw-flash`).
 [workspace]
 resolver = "3"
-members = ["pages", "keyengine", "leds", "common", "calib", "bench", "board", "app", "bootloader", "protocol", "steno-engine", "steno-solver", "brain-tools", "hands", "brain-core"]
-default-members = ["pages", "keyengine", "leds", "common", "calib", "bench", "protocol", "steno-engine", "steno-solver", "brain-tools", "hands", "brain-core"]
+members = ["pages", "keyengine", "leds", "common", "calib", "bench", "board", "app", "bootloader", "protocol", "steno-engine", "steno-solver", "brain-tools", "hands", "brain-core", "radio-link"]
+default-members = ["pages", "keyengine", "leds", "common", "calib", "bench", "protocol", "steno-engine", "steno-solver", "brain-tools", "hands", "brain-core", "radio-link"]
+# `radio-fw` (the two nRF52840s) and `brain` (ESP32-S3, esp-hal) are their own workspaces; see their READMEs.
 # `brain` (ESP32-S3, esp-hal) is its own workspace: it needs the Xtensa toolchain (`espup`), see brain/README.md.
-exclude = ["brain"]
+exclude = ["brain", "radio-fw"]
 
 [workspace.package]
 version = "0.1.0"

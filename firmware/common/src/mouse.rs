@@ -226,6 +226,18 @@ impl MouseKeys {
         }
     }
 
+    /// One scan that stands for `scans` of the `SCAN_HZ` ones (the board scans slower on battery).
+    pub const fn step_for(&mut self, input: &MouseInput, scans: i32) -> MouseReport {
+        let scaled = MouseInput {
+            buttons: input.buttons,
+            x: input.x * scans,
+            y: input.y * scans,
+            wheel: input.wheel * scans,
+            pan: input.pan * scans,
+        };
+        self.step(&scaled)
+    }
+
     /// No mouse key is held: forget the remainders.
     pub const fn reset(&mut self) {
         *self = Self::new();

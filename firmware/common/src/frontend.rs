@@ -189,7 +189,7 @@ impl KeyFront {
     }
 
     /// One rest-tracking step from the current filtered reading.
-    fn track(&mut self) {
+    fn track(&mut self, slow: u8, fast: u8) {
         let err = self.filtered() as i32 - self.rest as i32;
         // Positive = toward a press.
         let toward_press = match self.dir {
@@ -201,9 +201,9 @@ impl KeyFront {
         let shift = if toward_press > window {
             return; // pressed
         } else if toward_press < -window {
-            DRIFT_FAST_SHIFT
+            fast
         } else {
-            DRIFT_SLOW_SHIFT
+            slow
         };
         let target = (self.filtered() as i32 - self.rest0 as i32) << OFF_FRAC;
         let limit = (self.limit as i32) << OFF_FRAC;
@@ -228,6 +228,10 @@ pub struct Frontend {
     primed: bool,
     cursor: u8,
     tracking: bool,
+    /// `FILTER_SHIFT` and the drift shifts at the present scan rate (`set_rate`).
+    filter_shift: u8,
+    slow_shift: u8,
+    fast_shift: u8,
 }
 
 impl Frontend {
@@ -247,6 +251,9 @@ impl Frontend {
             primed: false,
             cursor: 0,
             tracking: DRIFT_TRACKING,
+            filter_shift: FILTER_SHIFT,
+            slow_shift: DRIFT_SLOW_SHIFT,
+            fast_shift: DRIFT_FAST_SHIFT,
         };
         s.distrust_outliers(cal);
         s
@@ -290,6 +297,15 @@ impl Frontend {
         self.tracking = on && DRIFT_TRACKING;
     }
 
+    /// Scans now come `2^slower` times less often than the `SCAN_HZ` the constants are for (0: at that rate). The
+    /// drift followers keep roughly their time constants, and below full rate the filter is off: it would add a whole
+    /// scan period of lag, and the board's RC filter has long settled between scans.
+    pub const fn set_rate(&mut self, slower: u8) {
+        self.filter_shift = if slower == 0 { FILTER_SHIFT } else { 0 };
+        self.slow_shift = DRIFT_SLOW_SHIFT.saturating_sub(slower);
+        self.fast_shift = DRIFT_FAST_SHIFT.saturating_sub(slower);
+    }
+
     /// One scan: `raw[i]` is key i's ADC reading, `depths[i]` becomes its travel, 0..=`TRAVEL_FULL`.
     #[inline]
     pub fn process(&mut self, raw: &[u16; NUM_KEYS], depths: &mut [u16; NUM_KEYS]) {
@@ -300,8 +316,9 @@ impl Frontend {
             }
             self.primed = true;
         }
+        let shift = self.filter_shift;
         for ((k, &r), d) in self.keys.iter_mut().zip(raw).zip(depths.iter_mut()) {
-            k.acc += (((r as i32) << FRAC) - k.acc) >> FILTER_SHIFT;
+            k.acc += (((r as i32) << FRAC) - k.acc) >> shift;
             *d = k.depth(k.filtered());
         }
         // One key a scan, round robin
@@ -309,7 +326,7 @@ impl Frontend {
         if self.keys[c].unsettled.is_some() {
             self.keys[c].settle();
         } else if self.tracking {
-            self.keys[c].track();
+            self.keys[c].track(self.slow_shift, self.fast_shift);
         }
         self.cursor = if c + 1 == NUM_KEYS { 0 } else { c as u8 + 1 };
     }

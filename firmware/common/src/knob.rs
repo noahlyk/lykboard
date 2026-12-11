@@ -665,6 +665,8 @@ pub struct Knobs {
     up_since: Option<u32>,
     /// The pair whose turn it is.
     turn: usize,
+    /// How long a step is down, and up after: `KNOB_PULSE_MS` on USB, the link's interval over a slower one.
+    pulse_ms: u32,
 }
 
 impl Default for Knobs {
@@ -681,11 +683,24 @@ impl Knobs {
             down: None,
             up_since: None,
             turn: 0,
+            pulse_ms: KNOB_PULSE_MS,
         }
     }
 
     pub const fn reset(&mut self) {
+        let pulse_ms = self.pulse_ms;
         *self = Self::new();
+        self.pulse_ms = pulse_ms;
+    }
+
+    /// Steps stay down, and apart, at least `ms` (never less than `KNOB_PULSE_MS`). The repeat rate is capped by it:
+    /// steps that cannot go out are dropped, not saved up, so nothing runs on after the key.
+    pub const fn set_pulse_ms(&mut self, ms: u32) {
+        self.pulse_ms = if ms > KNOB_PULSE_MS {
+            ms
+        } else {
+            KNOB_PULSE_MS
+        };
     }
 
     /// One scan at time `now` (milliseconds), after the engine's, with Shift held or not.
@@ -739,14 +754,14 @@ impl Knobs {
     /// Ends the step that is down, and starts the next one that is due: the pairs take turns.
     fn pulse(&mut self, hold: [u8; NUM_KNOBS], now: u32) {
         if let Some((_, since)) = self.down
-            && now.wrapping_sub(since) >= KNOB_PULSE_MS
+            && now.wrapping_sub(since) >= self.pulse_ms
         {
             self.down = None;
             self.up_since = Some(now);
         }
         if self
             .up_since
-            .is_some_and(|t| now.wrapping_sub(t) >= KNOB_PULSE_MS)
+            .is_some_and(|t| now.wrapping_sub(t) >= self.pulse_ms)
         {
             self.up_since = None;
         }
