@@ -275,13 +275,6 @@ pub fn percent(mv: u16) -> u8 {
     100
 }
 
-/// USB-C: may the charger draw more than 500 mA? The CC pin voltages say what the source offers (0.4 V default,
-/// 0.9 V 1.5 A, 1.7 V 3 A).
-pub const fn high_input_current(cc1_mv: u16, cc2_mv: u16) -> bool {
-    let cc = if cc1_mv > cc2_mv { cc1_mv } else { cc2_mv };
-    cc > 700 && cc < 2200
-}
-
 /// Fraction bits of `GateGain`.
 const Q: u32 = 14;
 const ONE: u16 = 1 << Q;

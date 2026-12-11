@@ -1,6 +1,6 @@
 //! The wireless revision's pin map, all three chips, in this one file.
 //!
-//! F723 and keyboard radio: the rev C pin map from the board design (2026-12-10, phase 1: not routed or checked yet;
+//! F723 and keyboard radio: the rev C pin map from the board design (routed board, branch `wireless-experimental`;
 //! compare with `pcb/` before flashing a wireless board). Dongle: the receiver design's.
 //!
 //! A pin is `(port, number)`. F723: port letter. nRF52840: port 0 or 1.
@@ -12,34 +12,27 @@ pub mod f723 {
     /// UART8 RX (AF8) from the radio.
     pub const RADIO_RX: (u8, u8) = (b'E', 0);
     /// Out, high while bytes are coming: the radio runs its UART receiver only then.
-    pub const RADIO_WAKE: (u8, u8) = (b'E', 3);
-    /// In (EXTI2), active high: the radio has a status the F723 has not asked for yet.
-    pub const RADIO_IRQ: (u8, u8) = (b'E', 2);
+    pub const RADIO_WAKE: (u8, u8) = (b'B', 6);
+    /// In (EXTI9), active high: the radio has a status the F723 has not asked for yet.
+    pub const RADIO_IRQ: (u8, u8) = (b'B', 9);
     /// Out, open drain, low = radio in reset.
-    pub const RADIO_RESET: (u8, u8) = (b'E', 4);
+    pub const RADIO_RESET: (u8, u8) = (b'D', 7);
     /// SWD to the module (to flash it from the F723; not used by this firmware yet).
-    pub const RADIO_SWDIO: (u8, u8) = (b'E', 5);
-    pub const RADIO_SWCLK: (u8, u8) = (b'E', 6);
+    pub const RADIO_SWDIO: (u8, u8) = (b'D', 4);
+    pub const RADIO_SWCLK: (u8, u8) = (b'D', 3);
     /// Out: low or floating = sensors and muxes powered, high = off. The rail needs `power::RAIL_RAMP_US` to come up.
-    pub const SENSORS_OFF: (u8, u8) = (b'E', 11);
+    pub const SENSORS_OFF: (u8, u8) = (b'B', 11);
     /// In: high = the power switch is in (on).
     pub const SWITCH_SENSE: (u8, u8) = (b'C', 13);
     pub const SWITCH_ON_LEVEL: bool = true;
     /// In, pull-up: the charger's PGOOD, low = USB 5 V present.
     pub const USB_POWER_N: (u8, u8) = (b'E', 14);
     /// In, pull-up: the charger's CHG, low = charging.
-    pub const CHARGING_N: (u8, u8) = (b'E', 15);
-    /// The charger's input limit. Left as inputs: 500 mA. EN1 low and EN2 high: about 700 mA.
-    pub const CHARGER_EN1: (u8, u8) = (b'E', 12);
-    pub const CHARGER_EN2: (u8, u8) = (b'E', 13);
-    /// Analog: the USB-C CC pins (ADC1 channel).
-    pub const CC1: (u8, u8) = (b'C', 3);
-    pub const CC1_ADC_CHANNEL: u8 = 13;
-    pub const CC2: (u8, u8) = (b'A', 5);
-    pub const CC2_ADC_CHANNEL: u8 = 5;
+    pub const CHARGING_N: (u8, u8) = (b'C', 2);
+    // The charger's input limit is fixed at 500 mA on the board (EN2 low, EN1 high): no pins.
     /// Analog: the cell through a divider (ADC1 channel).
-    pub const BATTERY: (u8, u8) = (b'A', 4);
-    pub const BATTERY_ADC_CHANNEL: u8 = 4;
+    pub const BATTERY: (u8, u8) = (b'A', 5);
+    pub const BATTERY_ADC_CHANNEL: u8 = 5;
     /// Cell voltage = pin voltage x NUM / DEN.
     pub const BATTERY_DIVIDER: (u32, u32) = (2, 1);
 }
