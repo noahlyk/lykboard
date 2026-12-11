@@ -102,10 +102,11 @@ class LayoutExportMatchesHtml(unittest.TestCase):
 
 class LayoutVsBoard(unittest.TestCase):
     def test_switch_footprints_sit_on_the_layout(self):
-        """Every SW footprint on the board is a layout key (same offset, same rotation); none missing."""
+        """Every SW footprint on the board is a layout key (same offset, same rotation); none missing.  SW700 (the rev C power
+        button on the back wall) is not a key and is left out."""
         b = board()
         sw = {f.GetReference(): (mm(f.GetPosition().x), mm(f.GetPosition().y), f.GetOrientationDegrees())
-              for f in b.GetFootprints() if re.fullmatch(r"SW\d+", f.GetReference())}
+              for f in b.GetFootprints() if re.fullmatch(r"SW(?!700$)\d+", f.GetReference())}
         keys = layout()["keys"]
         self.assertEqual(len(sw), len(keys))
         ox = min(x for x, _, _ in sw.values()) - min(k["x"] for k in keys)

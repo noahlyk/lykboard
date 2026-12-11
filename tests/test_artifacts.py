@@ -13,7 +13,7 @@ from common import (CAD, CAD_PY, KICAD, ROOT, TOOLS, analog, board, jload, layou
                     py_assign, text)
 
 GEN = os.path.join(TOOLS, "generate.py")
-SW_RE = re.compile(r"SW\d+")
+SW_RE = re.compile(r"SW(?!700$)\d+")      # SW700 is the rev C power button, not a key
 
 
 def holes(b, prefix):
