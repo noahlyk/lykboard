@@ -424,13 +424,14 @@ Delta on the committed board (`tools/audit_fix.py c314 u401 u401-pads u400-silk`
   they hang on bent copper that would have to be re-routed.
 
 
-## Rev C routing: open hygiene counts (2026-12-11)
+## Rev C routing: open hygiene counts (2026-12-11, after the hand repair)
 
 Routed by a negotiated 45-degree router (scratch, not in the repo), then repaired by hand and with `straighten.py` / `detrap.py`.
-DRC 0, 0 unconnected, `make check` passes except `check_routing.py`, which still reports (limit in brackets):
-jogs under 0.5 mm 53 (32), 90-degree junctions without a web 6 (0), overlap-only ends 11 (0), stick-out 1 (0), short segments 55 (26),
-via entries off centre 202 (101), pad entries off centre 300 (254).  Main's own figures sit at the limits for the last three; the
-excess is the plane fan-out stubs of the new `+3V3S` rail and the new nets' pad and via entries.  The remaining 90-degree
-junctions: +3V3 (106.85, 106.25), (106.35, 108.65), (96.95, 20.55), VBUS_RAW (112.95, 8.45), VBUS (80.25, 40.69) and the SWCLK
-branch by J800 (73.39, 110.25).  Overlap ends include the VBAT / SYS stubs on U700 (78.0, 38.0) / (81.0, 38.0), which cover two
-0.5 mm pins with one track.  Vias and length limits were raised for the new hardware (1730 / 14860 mm).
+DRC 0 (the 4 known J1 courtyard notes), 0 unconnected, `make check` passes except `check_routing.py`, which still reports (limit in brackets):
+jogs under 0.5 mm 48 (32), short segments 48 (26), via entries off centre 189 (101), pad entries off centre 302 (254).
+Done by hand since the first count (jogs 53, 90-degree junctions 6, overlap-only ends 11, stick-out 1, short 55, via 202, pad 300):
+all 6 right-angle junctions have their 45 degree webs, no end is joined by overlap alone, no stick-out, no redundant run, the
+VBAT / SYS stubs on U700 became forks with one 0.25 mm track per 0.5 mm pitch pad, dead-end stubs and a dead branch (two vias) on
+MUX_S2 and UART_RX are gone (1722 vias, 14854 mm).  What is left are bends under vias / pads that a clear 0 / 45 / 90 path does not
+avoid (sliding the neighbouring run onto the line, moving the via onto the bend and taking the track to the pad centre were tried
+by script and blocked by clearance, other-layer tracks or anchored far ends in the rest).  Vias and length limits were raised for the new hardware (1730 / 14860 mm).
