@@ -27,7 +27,7 @@ there is no exception. The LED sits 4.95 mm north of the centre, on the clear li
 |---|---|
 | Data pin | **PB5 = SPI1_MOSI, LQFP-100 pin 91**, net `LED_DATA3V3`, through a 74AHCT1G125 to 5 V and 330 ohm into the first LED. SPI1 TX DMA: DMA2 stream 3 or 5 (the ADCs use 0, 2, 4). `pins.rs` is unchanged: PB5 was free. |
 | Enable | **PB8 = pin 95** (the firmware agent's choice, free), net `LED_EN`, 100 k pull-down on the board: LEDs are off at reset and while the pin is not driven high. High = 5 V on. |
-| Fault | PB7 = pin 93, net `LED_FAULT`, open drain, active low, no external pull-up (enable the internal one). The firmware does not read it; it is wired anyway. |
+| Fault | PE13 = pin 43 (PB7 before rev C), net `LED_FAULT`, open drain, active low, no external pull-up (enable the internal one). The firmware does not read it; it is wired anyway. |
 | Chain | `pcb/led-chain.json`, 76 entries `{index, key, ref, key_number, x, y}`, one per key, index 0 = T3 (next to the shifter). The order changed with the 76-LED layout: firmware built from the 60-entry file must be rebuilt. |
 | LED | SK6812MINI-E-012: 12 mA per colour (36 mA white), 0.6 mA quiescent, 800 kbit/s, 24 bit per LED, 76 LEDs = 1824 bits = 2.3 ms per frame plus 80 us reset. VIH is 0.65 x VDD, so the shifter is required. |
 | Current | the load switch limits at 314 / 352 / 397 mA (min / nominal / max). Full white on all 76 would ask for 2.8 A: the switch clamps and the rail sags (see 5.3). Keep the firmware cap (250 mA). |
@@ -84,7 +84,7 @@ their windows). This board is a fresh placement and route with the 76 cut-outs r
 ```
 VBUS -(C500 100n)- U500 TPS2553DBV IN ... OUT = LED_5V -(C501 47 u)-+- C502 100n + U501 VCC
                    EN <- LED_EN (PB8), R501 100k to GND            +- 76 x [LED VDD + its 100 nF C6xx]
-                   ILIM - R500 75k - GND, FAULT -> LED_FAULT (PB7)
+                   ILIM - R500 75k - GND, FAULT -> LED_FAULT (PE13)
 PB5 -(R503 100k to GND)- U501 74AHCT1G125 A, /OE = GND, Y -(R504 330)- LED_DIN0 -> LED T1 DIN ... DOUT -> DIN ... (76 LEDs)
 ```
 

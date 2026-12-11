@@ -132,7 +132,7 @@ Board: 4 copper layers, 1.2 mm, ENIG, Black mask; USB pair 0.27 / 0.15 mm -> 89.
 | LED_DATA5V | U501.4, R504.1, TP20.1 |
 | LED_DIN0 | LED71.2, R504.2 |
 | LED_EN | U300.95, U500.3, R501.1 |
-| LED_FAULT | U300.93, U500.4 |
+| LED_FAULT | U300.43, U500.4 |
 | LED_ILIM | U500.5, R500.1 |
 | LED_LINK0 | LED71.4, LED70.2 |
 | LED_LINK1 | LED70.4, LED69.2 |

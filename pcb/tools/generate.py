@@ -241,9 +241,9 @@ MCU_PINS = {
     "61": ("PD14", "BRAIN_EN"),     # brain CHIP_PU (R400 100 k pull-down holds the brain in reset)
     "62": ("PD15", "BRAIN_BOOT"),   # brain GPIO0 strap (10 k pull-up; low at EN release = ROM download mode)
     # LED supply control (docs/leds.md): PB5 = SPI1_MOSI (AF5; SPI1 TX DMA = DMA2 stream 3 or 5, the ADCs use 0 / 2 / 4) drives the LED chain through
-    # a 74AHCT1G125 level shifter; PB8 (pin 95, the old LED gate; firmware agent's choice) enables the LED supply (100 k pull-down: off at reset and in suspend); PB7 reads the load switch's FAULT
+    # a 74AHCT1G125 level shifter; PB8 (pin 95, the old LED gate; firmware agent's choice) enables the LED supply (100 k pull-down: off at reset and in suspend); PE13 (north edge, facing the switch; PB7 before rev C) reads the load switch's FAULT
     # (open drain, active low: enable the internal pull-up).  Pins 89-95 are the south edge, facing the free strip under the thumb keys.
-    "91": ("PB5", "LED_DATA3V3"), "95": ("PB8", "LED_EN"), "93": ("PB7", "LED_FAULT"),
+    "91": ("PB5", "LED_DATA3V3"), "95": ("PB8", "LED_EN"), "43": ("PE13", "LED_FAULT"),
     # Rev C wireless (docs/wireless.md section 9).  Radio module: UART8 on PE0 / PE1 (AF8), SWD bit-banged on PD4 / PD3.
     # The south edge faces the module and has room to leave the chip (PE2-PE6, the first choice, are boxed in by C321 and
     # the +3V3 run).

@@ -429,7 +429,7 @@ keep-out; charger U700 (79.5, 38). New parts keep 0.5 mm of soldering room to th
 | PE14 | PGOOD_N | in, pull-up | low = USB power present; EXTI14 |
 | PC2 | CHG_N | in, pull-up | low = charging |
 | PA5 | VBAT_SENSE | analog | cell / 2 (1 M / 1 M, 100 nF; long sample time; ADC12 IN5) |
-| PB8 / PB7 | LED_EN / LED_FAULT | unchanged | LED supply now from SYS |
+| PB8 / PE13 | LED_EN / LED_FAULT | out / in | LED supply now from SYS; LED_FAULT moved from PB7 for routing (the firmware does not read it) |
 
 Input limit: fixed at 500 mA (owner, rev C): BQ24075 EN2 (pin 5) to GND, EN1 (pin 6) to VBUS through 100 k (R703). TI
 SLUS810 table: EN2 EN1 = 0 1 is USB500; both pins have about 285 k pull-downs, so EN1 sits near 3.7 V at 5 V (VIH 1.4 V).
