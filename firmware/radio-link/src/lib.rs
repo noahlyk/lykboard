@@ -1,0 +1,47 @@
+//! The wireless lykboard's links, without the chips (`no_std`, host-tested).
+//!
+//! ```text
+//! F723 (keys) --uart--> keyboard radio --air (2.4 GHz, encrypted)--> dongle --USB HID--> PC
+//!                                      \--BLE HID-----------------------------------> host
+//! ```
+//!
+//! - `report`: the HID reports that cross either link.
+//! - `uart`: framing and messages between the F723 and the keyboard radio.
+//! - `air`: the 2.4 GHz protocol: sessions, encryption, replay protection, stuck-key release, channel hopping.
+//! - `queue`: reports waiting for a link, in order, without a stale backlog.
+//! - `settings`: what the radio chips keep in flash.
+//! - `ble`: the BLE HID report map.
+//! - `vendor`: the wireless vendor HID commands (keyboard and dongle, `lykboard-calib radio`).
+//! - `pins`: the pin map (placeholders until the board exists).
+
+#![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
+// Same pedantic opt-outs as steno-common.
+#![allow(
+    clippy::cast_lossless,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::doc_markdown,
+    clippy::items_after_statements,
+    clippy::many_single_char_names,
+    clippy::match_same_arms,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::needless_pass_by_value,
+    clippy::range_plus_one,
+    clippy::similar_names,
+    clippy::too_many_lines,
+    clippy::uninlined_format_args
+)]
+
+pub mod air;
+pub mod ble;
+pub mod pins;
+pub mod queue;
+pub mod report;
+pub mod settings;
+pub mod uart;
+pub mod vendor;

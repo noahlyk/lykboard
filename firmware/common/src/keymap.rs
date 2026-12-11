@@ -752,6 +752,9 @@ pub struct Keyboard {
     engine: Engine<Extra, NUM_KEYS>,
     out: Out,
     now: Millis,
+    /// How many `SCAN_HZ` scans one scan stands for (1 at full rate), and the keymap's tap length in those.
+    scan_div: u8,
+    tap_scans: u8,
 }
 
 impl Default for Keyboard {
@@ -784,6 +787,8 @@ impl Keyboard {
                 knob_pressed: KnobInput::IDLE,
                 events: Buf::new(),
             },
+            scan_div: 1,
+            tap_scans: m.mt.tap_scans,
             now: 0,
         }
     }
@@ -798,7 +803,20 @@ impl Keyboard {
             map.mt.timing(),
         );
         self.engine.set_learning(map.mt.learn);
-        self.out.queue.set_tap_scans(map.mt.tap_scans);
+        self.tap_scans = map.mt.tap_scans;
+        self.apply_tap_scans();
+    }
+
+    /// Scans now come `div` times less often (battery): engine-made taps stay down as long in time.
+    pub fn set_scan_div(&mut self, div: u8) {
+        self.scan_div = div.max(1);
+        self.apply_tap_scans();
+    }
+
+    const fn apply_tap_scans(&mut self) {
+        self.out
+            .queue
+            .set_tap_scans(self.tap_scans.div_ceil(self.scan_div));
     }
 
     /// A profile switch (all keys up): `map`'s settings, and every layer off but the base.
