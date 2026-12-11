@@ -2528,9 +2528,11 @@ def kxy_fp(g):
 
 for ref in sorted((r for r in _strip if r not in _big), key=lambda r: (_crowd(r), r)):
     _ref(ref, _strip[ref])
+import json as _j  # noqa: E402
 BOARD_LABEL = "lykboard rev %s %s" % (BOARD_REV, _git_rev())
 t = free_text(BOARD_LABEL, (1.2, 1.0))
-if _try(t, [(x, y, 0) for y in (BY + 1.9, BY + 1.2, BY + 2.6) for x in [USB_X + 20.0 + 2.5 * i for i in range(0, 45)] + [col(2) - 0.075 + 2.5 * i for i in range(-8, 30)]]):
+_BL = _j.load(open(os.path.join(os.path.dirname(OUT), "fab_spec.json")))["silkscreen"].get("board_label_at")     # sheet mm, centre: clear of the power button (pcb/tools/silk.py keeps it)
+if _try(t, ([(_BL[0] - KX0, _BL[1] - KY0, 0)] if _BL else []) + [(x, y, 0) for y in (BY + 1.9, BY + 1.2, BY + 2.6) for x in [USB_X + 20.0 + 2.5 * i for i in range(0, 45)] + [col(2) - 0.075 + 2.5 * i for i in range(-8, 30)]]):
     board.Add(t)
 else:
     silk_missing.append("board label")

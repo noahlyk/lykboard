@@ -32,6 +32,21 @@ import check_spec
 
 M = 1e6
 V = pcbnew.VECTOR2I
+# the six parts of every key cell (sensor U, decoupling C, filter C+100, filter R, LED, LED cap C+600): one key name (R1C1) stands for all of
+# them on the silk; their references stay in the PCB data, schematic, BOM and position files
+CELL_PART = re.compile(r"^(?:U|R|LED)(\d{1,2})$|^C(\d{1,2}|1\d\d|6\d\d)$")
+
+
+def cell_part(ref):
+    m = CELL_PART.match(ref)
+    if not m:
+        return False
+    n = int(m.group(1) or m.group(2))
+    n = n - 100 if 101 <= n <= 176 else n - 600 if 601 <= n <= 676 else n
+    return 1 <= n <= 76
+
+
+KEY_NUDGE = 0.45                 # mm, see layout(): key names sit this much (down and left from the back) nearer the switch centre
 KEY_ID = re.compile(r"^(R\d+C\d+|T\d+)$")
 CELL = 2.0
 REF_STEP, REF_ROUNDS = 0.1, 14    # mm between the spots tried for a reference; orders tried to leave as few out as possible
@@ -49,7 +64,7 @@ LEADER_SLOPE = 1.0       # a leader runs at most this far along the row per mm t
 LEADER_END = 1.55        # mm from J2's pad centres to the end of a leader (outside the header's outline)
 
 
-PIN1 = ["U300", "U301", "U303", "U304", "U400", "U401", "U402", "U500", "U501", "J2"] + ["U%d" % n for n in range(201, 211)]
+PIN1 = ["U300", "U301", "U303", "U304", "U400", "U401", "U402", "U500", "U501", "J2", "U700", "U800", "J700", "J800", "J400"] + ["U%d" % n for n in range(201, 211)]
 # the 76 LEDs carry their pin-1 dot in the footprint (generate.py led_footprint); sensors (SOT-23) only fit one way
 NORTH_W, NORTH_H, NORTH_DY = 3.0, 0.6, 7.9   # top-silk bar at every key, this far NORTH of the switch centre: the side the LED window goes
 CATHODE = ["D300"]       # pad 1 = cathode: a bar and "K"
@@ -108,7 +123,7 @@ def silk_spec():
     s = spec.get("silkscreen") or {}
     return {"min_h": s.get("fab_min_text_height", 1.0), "min_t": s.get("fab_min_stroke", 0.15), "h": s.get("text_height", 1.0),
             "t": s.get("stroke", 0.16), "pad": s.get("to_pad", 0.2), "hole": s.get("to_hole", 0.2), "edge": s.get("to_edge", 0.5),
-            "ref_radius": s.get("ref_radius", 4.0), "key_radius": s.get("key_radius", 7.0), "gap": s.get("text_gap", 0.1)}
+            "board_label_at": s.get("board_label_at"), "ref_at": s.get("ref_at", {}), "ref_radius": s.get("ref_radius", 4.0), "key_radius": s.get("key_radius", 7.0), "gap": s.get("text_gap", 0.1)}
 
 
 class Silk:
@@ -296,6 +311,10 @@ class Silk:
         g, parts = grid.copy(), self.courtyards()
         for k, v in parts.g.items():
             g.g[k].extend(v)
+        for f in self.b.GetFootprints():             # the body outline too: a switch body can reach beyond its courtyard (SW700)
+            for d in f.GraphicalItems():
+                if d.GetLayer() == self.b.GetLayerID("B.Fab") and d.GetClass() == "PCB_SHAPE":
+                    g.add(rect(d.GetBoundingBox(), 0.1))
         return g
 
     def all_pads(self):
@@ -710,7 +729,8 @@ class Silk:
             angles = (d.GetTextAngleDegrees() % 180, 90 if d.GetTextAngleDegrees() % 180 == 0 else 0)
             # the board label has no place it must be: search the whole neighbourhood before giving it up
             if d.GetText().startswith("lykboard rev"):       # never under a part
-                ok = self.place(d, p.x / M, p.y / M, 80.0, self.label_grid(grid), angles)
+                at = s["board_label_at"] or (p.x / M, p.y / M)
+                ok = self.place(d, at[0], at[1], 80.0, self.label_grid(grid), (0,))
                 if ok:
                     grid.add(rect(d.GetBoundingBox(), s["gap"]))
             else:
@@ -727,10 +747,24 @@ class Silk:
             r = f.Reference()
             if r.GetLayer() == self.BS and (r.IsVisible() or f.GetFPID().GetLibItemName() not in ("SW_PLACEHOLDER_GateronLP_Magnetic", "TestPoint_Pad_D1.0mm", "Standoff_M2", "PadPair_P2.54mm")):
                 refs.append(f)
+        for f in refs:
+            if cell_part(f.GetReference()):
+                f.Reference().SetVisible(False)
+        refs = [f for f in refs if not cell_part(f.GetReference())]
         refs.sort(key=lambda f: (-len(list(f.Pads())), f.GetReference()))
         for f in refs:
             self.style(f.Reference())
             f.Reference().SetVisible(True)
+        # references fixed by hand (fab_spec.json silkscreen.ref_at: where the search finds only an ambiguous or no spot): taken first
+        pinned = [f for f in refs if f.GetReference() in s["ref_at"]]
+        for f in pinned:
+            r = f.Reference()
+            x, y, ang = s["ref_at"][f.GetReference()]
+            r.SetTextAngleDegrees(ang)
+            r.SetPosition(V(mm(x), mm(y)))
+            grid.add(rect(r.GetBoundingBox(), s["gap"]))
+            report["moved"] += 1
+        refs = [f for f in refs if f.GetReference() not in s["ref_at"]]
 
         bodies = self.bodies()
         under = Grid()
@@ -791,7 +825,21 @@ class Silk:
             t.SetMirrored(True)
             self.style(t)
             c = f.GetPosition()
-            if self.place(t, c.x / M, c.y / M, s["key_radius"], grid) or self.place(t, c.x / M, c.y / M, s["key_radius"] + 3.0, grid):
+            trial = grid.copy()
+            if self.place(t, c.x / M, c.y / M, s["key_radius"], trial) or self.place(t, c.x / M, c.y / M, s["key_radius"] + 3.0, trial):
+                # one rule for every cell: nudge the name towards the switch's centre peg (down and left as seen from the back
+                # = +y and +x in sheet mm) by up to KEY_NUDGE, as far as the spot stays clear
+                p0 = t.GetPosition()
+                for k in (1.0, 0.67, 0.5):
+                    dx = dy = KEY_NUDGE * k
+                    t.SetPosition(V(p0.x + mm(dx), p0.y + mm(dy)))
+                    r = rect(t.GetBoundingBox(), s["gap"])
+                    if not grid.hit(r) and self.inside(t.GetBoundingBox()):
+                        break
+                else:
+                    t.SetPosition(p0)
+                    r = rect(t.GetBoundingBox(), s["gap"])
+                grid.add(r)
                 b.Add(t)
                 report["keys"] += 1
             else:
