@@ -854,7 +854,9 @@ dependencies = [
  "embassy-sync",
  "embassy-time",
  "embassy-usb",
+ "embedded-io-async 0.7.0",
  "lykboard-board",
+ "lykboard-radio-link",
  "static_cell",
  "steno-common",
  "steno-hands",
@@ -879,6 +881,7 @@ dependencies = [
  "embassy-stm32",
  "embassy-usb-driver",
  "embassy-usb-synopsys-otg",
+ "lykboard-radio-link",
  "steno-common",
  "steno-leds",
 ]

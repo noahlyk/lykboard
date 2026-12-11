@@ -14,3 +14,12 @@ embassy-usb-driver = { workspace = true }
 embassy-usb-synopsys-otg = { workspace = true }
 cortex-m = { workspace = true }
 critical-section = { workspace = true }
+
+[features]
+# The wireless board (rev C): radio, sensor power gating, battery. Off for the wired board.
+wireless = ["dep:radio_link"]
+
+[dependencies.radio_link]
+package = "lykboard-radio-link"
+path = "../radio-link"
+optional = true

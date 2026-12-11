@@ -25,6 +25,19 @@ const _: () = {
 };
 
 pub fn config() -> Config {
+    config_with(DIVP, APBPrescaler::DIV4, APBPrescaler::DIV2)
+}
+
+/// On the cell (wireless revision): SYSCLK 108 MHz.
+///
+/// Half the core's current, and every peripheral clock the same as at 216 MHz (APB1 54 MHz with its timers at 108, APB2 108 MHz, ADC 27 MHz), so no driver setting changes. Delays
+/// counted in core cycles (the mux settle) take twice as long, which only widens them. 48 MHz stays for PLL Q.
+#[cfg(feature = "wireless")]
+pub fn config_battery() -> Config {
+    config_with(PllPDiv::DIV4, APBPrescaler::DIV2, APBPrescaler::DIV1)
+}
+
+fn config_with(divp: PllPDiv, apb1: APBPrescaler, apb2: APBPrescaler) -> Config {
     let mut config = Config::default();
     config.rcc.hse = Some(Hse {
         freq: Hertz(steno_common::keytable::HSE_HZ),
@@ -34,14 +47,14 @@ pub fn config() -> Config {
     config.rcc.pll = Some(Pll {
         prediv: PREDIV,
         mul: MUL,
-        divp: Some(DIVP),
+        divp: Some(divp),
         divq: Some(DIVQ),
         divr: None,
     });
     config.rcc.sys = Sysclk::PLL1_P;
     config.rcc.ahb_pre = AHBPrescaler::DIV1;
-    config.rcc.apb1_pre = APBPrescaler::DIV4;
-    config.rcc.apb2_pre = APBPrescaler::DIV2;
+    config.rcc.apb1_pre = apb1;
+    config.rcc.apb2_pre = apb2;
     config.rcc.mux.clk48sel = mux::Clk48sel::PLL1_Q;
     config
 }

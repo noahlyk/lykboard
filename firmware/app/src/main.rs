@@ -47,6 +47,8 @@ mod leds;
 mod scan;
 mod steno;
 mod store;
+#[cfg(feature = "wireless")]
+mod wireless;
 
 use core::cell::{Cell, RefCell};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -110,6 +112,11 @@ use steno_leds::engine::Alert;
 
 bind_interrupts!(struct Irqs {
     OTG_HS => InterruptHandler;
+});
+
+#[cfg(feature = "wireless")]
+bind_interrupts!(struct RadioIrqs {
+    UART8 => embassy_stm32::usart::BufferedInterruptHandler<embassy_stm32::peripherals::UART8>;
 });
 
 // The LED chain's SPI1 TX DMA (DMA2 stream 5); the scan's ADC streams 0 / 2 / 4 are polled and untouched.
@@ -198,11 +205,18 @@ fn push_event(e: Event) {
 
 /// Board time in milliseconds and microseconds (embassy ticks are microseconds; both wrap).
 fn now_ms() -> u32 {
-    Instant::now().as_millis() as u32
+    let ms = Instant::now().as_millis() as u32;
+    // the embassy clock stands still in Stop mode
+    #[cfg(feature = "wireless")]
+    let ms = ms.wrapping_add(wireless::slept_ms());
+    ms
 }
 
 fn now_us() -> u32 {
-    Instant::now().as_micros() as u32
+    let us = Instant::now().as_micros() as u32;
+    #[cfg(feature = "wireless")]
+    let us = us.wrapping_add(wireless::slept_ms().wrapping_mul(1000));
+    us
 }
 
 fn with_shared<R>(f: impl FnOnce(&mut Shared) -> R) -> R {
@@ -217,10 +231,21 @@ type UsbDriver = Driver<'static>;
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
-    let p = embassy_stm32::init(lykboard_board::clocks::config());
+    #[cfg(not(feature = "wireless"))]
+    let (usb_up, clocks) = (true, lykboard_board::clocks::config());
+    // On the cell: no USB, half the core clock (`wireless`). The pin is read before the clocks are set up (HSI, 16 MHz)
+    #[cfg(feature = "wireless")]
+    let (usb_up, clocks) = if lykboard_board::wireless::usb_power_at_boot(16_000_000) {
+        (true, lykboard_board::clocks::config())
+    } else {
+        (false, lykboard_board::clocks::config_battery())
+    };
+    let p = embassy_stm32::init(clocks);
     // From here on a hang resets the board. The scan task feeds it; so does every flash erase.
     watchdog::start(p.IWDG);
     lykboard_board::pins::park_unused();
+    #[cfg(feature = "wireless")]
+    lykboard_board::wireless::init();
     // LED_EN low as an output at once: the LED supply stays off until the host has configured the USB device
     let (led_spi, led_data, led_dma, led_en_pin) = lykboard_board::led_pins!(p);
     let led_en = lykboard_board::leds::enable_pin(led_en_pin);
@@ -284,6 +309,11 @@ async fn main(spawner: Spawner) {
     }
     let mut kb = Keyboard::new();
     kb.switch_to(profiles.active_keymap());
+    // The profile that was active when the chip restarted itself for the cable
+    #[cfg(feature = "wireless")]
+    if let Some(slot) = lykboard_board::wireless::take_kept() {
+        profiles.board_toggle(slot);
+    }
     static SHARED_CELL: StaticCell<Shared> = StaticCell::new();
     let shared = SHARED_CELL.init(Shared {
         front: Frontend::new(&cal, Some(&boot_rest)),
@@ -305,9 +335,108 @@ async fn main(spawner: Spawner) {
     });
     SHARED.lock(|s| s.replace(Some(shared)));
 
-    // USB: keyboard (boot subclass, NKRO report protocol), consumer control, vendor HID, DFU runtime.
+    if usb_up {
+        start_usb(spawner, p.USB_OTG_HS, store);
+    }
+    #[cfg(feature = "wireless")]
+    {
+        use static_cell::ConstStaticCell;
+        static TX: ConstStaticCell<[u8; 256]> = ConstStaticCell::new([0; 256]);
+        static RX: ConstStaticCell<[u8; 128]> = ConstStaticCell::new([0; 128]);
+        let (uart, rx, tx) = lykboard_board::radio_pins!(p);
+        let uart = embassy_stm32::usart::BufferedUart::new(
+            uart,
+            rx,
+            tx,
+            TX.take(),
+            RX.take(),
+            RadioIrqs,
+            wireless::uart_config(),
+        )
+        .expect("UART8 at 1 Mbaud");
+        spawner.spawn(wireless::radio_task(uart).unwrap());
+    }
+    #[cfg(feature = "wireless")]
+    spawner.spawn(scan_task(scanner, wireless::Rig::new(usb_up)).unwrap());
+    #[cfg(not(feature = "wireless"))]
+    spawner.spawn(scan_task(scanner).unwrap());
+    {
+        let spi = embassy_stm32::spi::Spi::new_txonly_nosck(
+            led_spi,
+            led_data,
+            led_dma,
+            LedIrqs,
+            lykboard_board::leds::spi_config(),
+        );
+        spawner.spawn(leds::led_task(lykboard_board::leds::Leds::new(spi, led_en)).unwrap());
+    }
+    #[cfg(feature = "brain")]
+    {
+        use embassy_stm32::{exti::ExtiInput, gpio::Pull, spi::Spi};
+        let (
+            spi,
+            sck,
+            mosi,
+            miso,
+            tx_dma,
+            rx_dma,
+            cs,
+            irq_in,
+            exti_ch,
+            irq_out,
+            en,
+            boot,
+            usart,
+            uart_rx,
+            uart_tx,
+            uart_tx_dma,
+            uart_rx_dma,
+        ) = lykboard_board::brain_link_pins!(p);
+        let spi = Spi::new(
+            spi,
+            sck,
+            mosi,
+            miso,
+            tx_dma,
+            rx_dma,
+            steno::BrainIrqs,
+            lykboard_board::brain_link::BrainLink::spi_config(),
+        );
+        let irq_in = ExtiInput::new(irq_in, exti_ch, Pull::Up, steno::BrainIrqs);
+        let (cs, irq_out, en, boot) = lykboard_board::brain_link::outputs(cs, irq_out, en, boot);
+        let link = lykboard_board::brain_link::BrainLink::new(spi, cs, irq_in, irq_out, en, boot);
+        // The ROM loader's UART (recovery): DMA both ways, reception into a ring the DMA keeps filling
+        let uart = embassy_stm32::usart::Uart::new(
+            usart,
+            uart_rx,
+            uart_tx,
+            uart_tx_dma,
+            uart_rx_dma,
+            steno::BrainIrqs,
+            lykboard_board::brain_link::BrainLink::uart_config(),
+        )
+        .expect("USART2 at the ROM loader's rate");
+        let (uart_tx, uart_rx) = uart.split();
+        let steno::BrainBufs {
+            tx,
+            rx,
+            uart_tx: out,
+            uart_rx: ring,
+        } = steno::brain_bufs();
+        let uart_rx = uart_rx.into_ring_buffered(ring);
+        spawner.spawn(steno::brain_task(link, uart_tx, uart_rx, tx, rx, out).unwrap());
+    }
+}
+
+/// The USB device and its tasks: keyboard (boot subclass, NKRO report protocol), consumer control, vendor HID (which
+/// owns the settings store), DFU runtime, gamepad, depth stream, mouse.
+fn start_usb(
+    spawner: Spawner,
+    otg: embassy_stm32::Peri<'static, embassy_stm32::peripherals::USB_OTG_HS>,
+    store: store::Store,
+) {
     static EP_OUT_BUF: StaticCell<[u8; 256]> = StaticCell::new();
-    let mut driver = Driver::new(p.USB_OTG_HS, Irqs, EP_OUT_BUF.init([0; 256]));
+    let mut driver = Driver::new(otg, Irqs, EP_OUT_BUF.init([0; 256]));
     driver.observe_setup(steno::usb_setup);
 
     let mut config = embassy_usb::Config::new(usb_ids::VID, usb_ids::PID_APP);
@@ -443,73 +572,6 @@ async fn main(spawner: Spawner) {
     spawner.spawn(stream_task(depth_stream).unwrap());
     spawner.spawn(mouse_task(mouse).unwrap());
     spawner.spawn(vendor_task(vendor, store).unwrap());
-    spawner.spawn(scan_task(scanner).unwrap());
-    {
-        let spi = embassy_stm32::spi::Spi::new_txonly_nosck(
-            led_spi,
-            led_data,
-            led_dma,
-            LedIrqs,
-            lykboard_board::leds::spi_config(),
-        );
-        spawner.spawn(leds::led_task(lykboard_board::leds::Leds::new(spi, led_en)).unwrap());
-    }
-    #[cfg(feature = "brain")]
-    {
-        use embassy_stm32::{exti::ExtiInput, gpio::Pull, spi::Spi};
-        let (
-            spi,
-            sck,
-            mosi,
-            miso,
-            tx_dma,
-            rx_dma,
-            cs,
-            irq_in,
-            exti_ch,
-            irq_out,
-            en,
-            boot,
-            usart,
-            uart_rx,
-            uart_tx,
-            uart_tx_dma,
-            uart_rx_dma,
-        ) = lykboard_board::brain_link_pins!(p);
-        let spi = Spi::new(
-            spi,
-            sck,
-            mosi,
-            miso,
-            tx_dma,
-            rx_dma,
-            steno::BrainIrqs,
-            lykboard_board::brain_link::BrainLink::spi_config(),
-        );
-        let irq_in = ExtiInput::new(irq_in, exti_ch, Pull::Up, steno::BrainIrqs);
-        let (cs, irq_out, en, boot) = lykboard_board::brain_link::outputs(cs, irq_out, en, boot);
-        let link = lykboard_board::brain_link::BrainLink::new(spi, cs, irq_in, irq_out, en, boot);
-        // The ROM loader's UART (recovery): DMA both ways, reception into a ring the DMA keeps filling
-        let uart = embassy_stm32::usart::Uart::new(
-            usart,
-            uart_rx,
-            uart_tx,
-            uart_tx_dma,
-            uart_rx_dma,
-            steno::BrainIrqs,
-            lykboard_board::brain_link::BrainLink::uart_config(),
-        )
-        .expect("USART2 at the ROM loader's rate");
-        let (uart_tx, uart_rx) = uart.split();
-        let steno::BrainBufs {
-            tx,
-            rx,
-            uart_tx: out,
-            uart_rx: ring,
-        } = steno::brain_bufs();
-        let uart_rx = uart_rx.into_ring_buffered(ring);
-        spawner.spawn(steno::brain_task(link, uart_tx, uart_rx, tx, rx, out).unwrap());
-    }
 }
 
 /// DFU runtime: on DETACH, reboot into the bootloader (bitWillDetach: no USB reset needed from the host).
@@ -658,17 +720,21 @@ async fn mouse_task(mut mouse: HidWriter<'static, UsbDriver, MOUSE_REPORT_LEN>) 
     loop {
         mouse.ready().await;
         MOUSE_WAKE.wait().await;
-        let m = MOUSE_PENDING.lock(|p| {
-            let m = p.get();
-            // The buttons stay as they are; the motion has been taken.
-            p.set(MouseReport {
-                buttons: m.buttons,
-                ..MouseReport::ZERO
-            });
-            m
-        });
+        let m = take_mouse();
         let _ = mouse.write(&m.to_bytes()).await;
     }
+}
+
+/// All the motion that has added up; the buttons stay as they are.
+fn take_mouse() -> MouseReport {
+    MOUSE_PENDING.lock(|p| {
+        let m = p.get();
+        p.set(MouseReport {
+            buttons: m.buttons,
+            ..MouseReport::ZERO
+        });
+        m
+    })
 }
 
 /// Adds one scan's mouse motion to what the mouse task will send.
@@ -697,7 +763,10 @@ async fn stream_task(mut out: HidWriter<'static, UsbDriver, STREAM_REPORT_LEN>) 
 }
 
 #[embassy_executor::task]
-async fn scan_task(mut scanner: scan::Scanner) -> ! {
+async fn scan_task(
+    mut scanner: scan::Scanner,
+    #[cfg(feature = "wireless")] mut rig: wireless::Rig,
+) -> ! {
     let mut keys = [0u16; NUM_KEYS];
     let mut grid: Grid = [[0; MUX_CHANNELS]; NUM_MUX];
     let mut last = Reports::default();
@@ -710,13 +779,21 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
     let mut knobs = Knobs::new();
     let mut last_buttons = 0u8;
     // Not a `Ticker`: behind schedule it would run scan after scan without yielding to USB (`health`)
+    #[cfg(not(feature = "wireless"))]
     let period = (REPORT_PERIOD_NS / 1000) as u64;
     let mut deadline = Instant::now().as_micros();
     let mut health = ScanHealth::new();
     let mut healthy = false;
     loop {
+        #[cfg(feature = "wireless")]
+        let period = rig.period_us();
         deadline = health.next_deadline(deadline, Instant::now().as_micros(), period);
+        #[cfg(not(feature = "wireless"))]
         Timer::at(Instant::from_micros(deadline)).await;
+        #[cfg(feature = "wireless")]
+        {
+            deadline = rig.wait(&mut scanner, deadline).await;
+        }
         watchdog::pet();
         if !healthy && now_ms() >= HEALTHY_MS {
             healthy = true;
@@ -754,6 +831,10 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             }
         }
         let cycles = cortex_m::peripheral::DWT::cycle_count().wrapping_sub(t0);
+        #[cfg(feature = "wireless")]
+        if scanned.is_ok() {
+            rig.after_scan(&mut scanner, &mut keys).await;
+        }
         // Stored as cycles: turning them into nanoseconds is a 64-bit division, which belongs to whoever asks.
         SCAN_CYCLES.store(cycles, Ordering::Relaxed);
         let (ms, us) = (now_ms(), now_us());
@@ -784,7 +865,13 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             gaming = !boot && s.profiles.engine.active_slot() == steno::GAMING_SLOT;
             // Steno with the brain takes its keys out first (`steno.rs`); calibration takes every key. `any_down`
             // is about the fingers, whatever was taken.
-            let scanned = *s.profiles.engine.process(&s.distance);
+            #[cfg_attr(not(feature = "wireless"), allow(unused_mut))]
+            let mut scanned = *s.profiles.engine.process(&s.distance);
+            // Fn + a thumb key runs the radio, and a BLE passkey is typed to it
+            #[cfg(feature = "wireless")]
+            if !calibrating {
+                rig.radio_keys(&mut scanned, s.kb.layers(), ms);
+            }
             let steno::Scan {
                 keys: mut down,
                 any_down,
@@ -907,6 +994,15 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             }
             pad = s.profiles.engine.gamepad();
             taps = *s.profiles.engine.taps();
+            #[cfg(feature = "wireless")]
+            {
+                let slot = s.profiles.engine.active_slot();
+                if rig.update(s, &mut knobs, any_down, slot == steno::STENO_SLOT, ms) {
+                    // the cable was plugged or unplugged: start over as the other keyboard
+                    lykboard_board::wireless::keep(slot as u8);
+                    cortex_m::peripheral::SCB::sys_reset();
+                }
+            }
             (calibrating, reports)
         });
         if let Some(f) = frame {
@@ -926,7 +1022,10 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             Reports::default()
         } else {
             match mouse_input {
+                #[cfg(not(feature = "wireless"))]
                 Some(input) => m = mouse.step(&input),
+                #[cfg(feature = "wireless")]
+                Some(input) => m = mouse.step_for(&input, i32::from(rig.scan_div())),
                 None => mouse.reset(),
             }
             let mut r = held;
@@ -946,6 +1045,8 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             };
             let suspended = SUSPENDED.load(Ordering::Relaxed);
             let delivered = !REPORTS.signaled();
+            #[cfg(feature = "wireless")]
+            let delivered = delivered && wireless::paced(ms);
             wake = steno::typing(&mut r.keyboard, &mut consumer, ms, delivered, suspended);
             r.consumer = ConsumerReport::new(consumer);
             r
@@ -1055,6 +1156,13 @@ async fn vendor_task(
             if let Some(mode) = steno::take_save() {
                 let _ = store.save_setting(mode);
             }
+            continue;
+        }
+        // The radio and the power state (`radio_link::vendor`)
+        #[cfg(feature = "wireless")]
+        if (radio_link::vendor::cmd::FIRST..=radio_link::vendor::cmd::LAST).contains(&buf[0]) {
+            let fn_held = with_shared(|s| s.kb.layers().contains(&steno_common::keymaps::LAYER_FN));
+            let _ = writer.write(&wireless::vendor_request(&buf, fn_held)).await;
             continue;
         }
         // The knob settings (`protocol_knob`)
