@@ -123,6 +123,8 @@ pub fn init() {
     output(pins::RADIO_WAKE, false, false);
     output(pins::RADIO_RESET, true, true);
     high_input_current(false);
+    // the internal reference, for the ADC readings (the prescaler bits beside it are set by the scan)
+    pac::ADC123_COMMON.ccr().modify(|w| w.set_tsvrefe(true));
     for analog in [pins::BATTERY, pins::CC1, pins::CC2] {
         clock(analog);
         mode(analog, Moder::ANALOG);
@@ -162,30 +164,54 @@ fn convert(channel: u8) -> Option<u16> {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct Analog {
+pub struct Readings {
     /// Cell voltage.
     pub battery_mv: u16,
     pub cc1_mv: u16,
     pub cc2_mv: u16,
 }
 
-/// The cell and the CC pins, referred to the internal reference (the ADC's supply sags with a flat cell). Takes
-/// about 80 us.
-pub fn analog() -> Option<Analog> {
-    pac::ADC123_COMMON.ccr().modify(|w| w.set_tsvrefe(true));
-    crate::delay_us(10, steno_common::clocks::SYSCLK_HZ);
-    // SAFETY: a factory-programmed half word in system memory.
-    let cal = u32::from(unsafe { ptr::read_volatile(VREFINT_CAL) });
-    let vref = u32::from(convert(VREFINT_CHANNEL)?).max(1);
-    let vdda = 3300 * cal / vref;
-    let pin_mv = |ch| convert(ch).map(|v| (u32::from(v) * vdda / 4095) as u16);
-    let (num, den) = pins::BATTERY_DIVIDER;
-    let battery = u32::from(pin_mv(pins::BATTERY_ADC_CHANNEL)?) * num / den;
-    Some(Analog {
-        battery_mv: battery as u16,
-        cc1_mv: pin_mv(pins::CC1_ADC_CHANNEL)?,
-        cc2_mv: pin_mv(pins::CC2_ADC_CHANNEL)?,
-    })
+/// The cell and the CC pins, referred to the internal reference.
+///
+/// The ADC's supply sags with a flat cell, hence the reference. One conversion a call, so that it never costs a scan its slot (about 20 us); every fourth call has a full set.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Analog {
+    step: usize,
+    raw: [u16; 4],
+}
+
+impl Analog {
+    pub const fn new() -> Self {
+        Self {
+            step: 0,
+            raw: [0; 4],
+        }
+    }
+
+    pub fn step(&mut self) -> Option<Readings> {
+        let channels = [
+            VREFINT_CHANNEL,
+            pins::BATTERY_ADC_CHANNEL,
+            pins::CC1_ADC_CHANNEL,
+            pins::CC2_ADC_CHANNEL,
+        ];
+        self.raw[self.step] = convert(channels[self.step])?;
+        self.step = (self.step + 1) % channels.len();
+        if self.step != 0 {
+            return None;
+        }
+        let [vref, battery, cc1, cc2] = self.raw.map(u32::from);
+        // SAFETY: a factory-programmed half word in system memory.
+        let cal = u32::from(unsafe { ptr::read_volatile(VREFINT_CAL) });
+        let vdda = 3300 * cal / vref.max(1);
+        let pin_mv = |v: u32| v * vdda / 4095;
+        let (num, den) = pins::BATTERY_DIVIDER;
+        Some(Readings {
+            battery_mv: (pin_mv(battery) * num / den) as u16,
+            cc1_mv: pin_mv(cc1) as u16,
+            cc2_mv: pin_mv(cc2) as u16,
+        })
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
