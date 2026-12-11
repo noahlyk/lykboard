@@ -83,7 +83,7 @@ def board_data(path, with_parts):
             continue
         if not with_parts:
             continue
-        if name.startswith("SW_"):
+        if name.startswith("SW_") and ref != "SW700":          # SW700 is the power switch, not a key
             rec["holes"] = footprint_holes(fp)
             d["switches"].append(rec)
             continue

@@ -134,6 +134,8 @@ PART_HEIGHT = {
     "PadRow_1x10_P1.20mm": 0.1,                        # J400 brain link pads, not fitted (pads only)
     # per-key LEDs and their supply (docs/leds.md)
     "LED_SK6812MINI-E_ThroughBoard": 0.94,             # SK6812MINI-E-012 soldered upside down: 0.94 mm of body below the lead plane (the board's underside); the 0.84 mm lens part is in the cut-out
+    "Crystal_SMD_3215-2Pin_3.2x1.5mm": 0.9,            # Y800 32.768 kHz (Epson FC-135: 0.8 typ, 0.9 max)
+    "VQFN-16-1EP_3x3mm_P0.5mm_EP1.68x1.68mm_HandSolder": 1.0,      # U700 BQ24075 VQFN-16, 1.00 max
     "SOT-23-5": 1.45,                                  # U501 SN74AHCT1G125DBV (1.45 max, JEDEC SOT-23)
     "C_1206_3216Metric": 1.8,                          # C501 47 uF X5R 1206 (up to 1.8 mm for the 47 uF class; Samsung CL31A476 1.6 +-0.2)
 }
@@ -210,9 +212,8 @@ PLATE_LIGAMENT_MIN = 0.4          # check: plate material left between a counter
 # --- wireless (rev C, docs/wireless.md sections 5, 7, 9) ---
 # Power switch XKB5858-Z-F: right angle latching, under the PCB, plunger out of the back wall (pcb/tools/part_models.py,
 # from drawing X-XKB5858-Z-F; check a sample).  PWR_SW_AT is THE one position parameter: centre of SW700 in key-area mm
-# (the frame of pcb/tools/placement.json "wireless").  placement.json says [134.5, 2]; at y 2 the released plunger sticks
-# 1.35 mm OUT of the wall face, so no button can be recessed there: the board has to place SW700 at y 4.5 (check.py WARNs
-# until it does; it also needs the NC pads 5 / 6 removed, they would sit on standoff H2).
+# (the frame of pcb/tools/placement.json "wireless"); check.py FAILs if the board's SW700 is elsewhere.  The NC leads
+# 5 / 6 have no pads (clip them): they would sit on standoff H2.
 PWR_SW_AT = (134.5, 4.5)
 PWR_SW_BODY = (5.8, 5.1, 5.8)     # width, depth, height below the PCB
 PWR_SW_GUIDE = (3.6, 2.2, 3.0)    # bushing in front of the body: width, length, height
@@ -220,18 +221,25 @@ PWR_SW_PLUNGER = (2.4, 2.9, 2.0)  # width, length past the bushing (released), h
 PWR_SW_AXIS = 2.9                 # plunger axis below the PCB bottom
 PWR_SW_LATCH = 1.5                # latched position, mm further in
 PWR_SW_FULL = 2.0                 # full push
-PWR_CAP_FACE = (6.0, 4.0)         # printed button, glued on the plunger
-PWR_CAP_RECESS = 0.3              # button face behind the wall face when released (switch off)
-PWR_CAP_SOCKET = 0.8              # depth of the socket over the plunger tip
+# Button: a ROUND printed cap in a round bore, flush with the wall face when off, in a finger dish.  The cap goes into the
+# case from inside before the board: its flange stops it behind the bore's web (never comes out, never proud), flats on the
+# flange stop it turning, and the plunger slides into its rear socket as the board goes in.  Depths are from the wall face.
+PWR_CAP_D = 5.4                   # button diameter (limited by the PCB: the plunger axis is only 2.9 under it)
+PWR_CAP_RECESS = 0.2              # button face behind the wall face when released (switch off)
+PWR_CAP_SOCKET = 0.75             # depth of the socket over the plunger tip
 PWR_CAP_SOCKET_FIT = 0.05         # per side
-PWR_CAP_HOLE_FIT = 0.25           # per side, button in the wall
-PWR_RECESS_W = 11.5               # fingertip recess in the back wall (X) ...
-PWR_RECESS_Z = (-7.1, -1.7)       # ... Z span, under the PCB
-PWR_RECESS_D = 2.5                # depth (> button face at full push: 0.3 + 2.0)
-PWR_RECESS_SKIN = 1.0             # wall behind the recess floor (a boss thickens the wall inward)
-PWR_BOSS_SIDE = 1.2               # boss past the recess, each side
+PWR_CAP_HOLLOW = (3.9, 3.3)       # rear cavity, clears the switch bushing over the travel (W x H)
+PWR_CAP_FLANGE_R, PWR_CAP_FLANGE_X, PWR_CAP_FLANGE_T = 3.5, 3.4, 0.8     # flange radius, side flats at +-X, thickness (top flat = the button radius)
+PWR_FLANGE_GAP = 0.15             # flange to web when released (< PWR_CAP_RECESS, so the face can never be proud)
+PWR_FLANGE_FIT = 0.15             # per side, flange in its pocket
+PWR_BORE_D = 5.8                  # bore through the web
+PWR_DISH = (14.0, 10.0)           # finger dish in the wall face: ellipse W x H, centred on the button ...
+PWR_DISH_D = 1.5                  # ... sloping down to the bore at this depth
+PWR_WEB_T = 0.8                   # wall left behind the dish floor (the flange stop)
+PWR_BOSS_BACK = 3.5               # the wall is thickened inward (below the PCB) to this depth ...
+PWR_BOSS_HALF = 4.6               # ... this far each side of the axis
 PWR_BOSS_TOP = -1.3               # boss top: 0.1 under the PCB
-PWR_FIN_W, PWR_FIN_T, PWR_FIN_GAP = 1.2, 1.5, 0.15       # floor fin behind the switch body (beside standoff H2)
+PWR_FINGER_R = 8.0                # check: a fingertip of this radius reaches the latched button
 
 # Cell: protected LiPo about 4 x 40 x 60 mm (404060, about 1000 to 1100 mAh, size to check on the cell bought)
 BATT_L, BATT_W, BATT_T = 60.0, 40.0, 4.0
@@ -240,9 +248,13 @@ BATT_FIT = 0.5                    # per side (cells vary and swell)
 BATT_RIB_T, BATT_RIB_H = 1.0, 2.5
 BATT_LIP = 1.6                    # overhang of the two retaining lips (0.5 chamfer under, the rest flat)
 BATT_LIP_GAP = 0.3                # air between the cell top and the lips
-BATT_EXIT_FROM_END, BATT_EXIT_W = 5.0, 5.0              # lead exit in the rear rib, from the left end
+BATT_EXIT_FROM_FRONT, BATT_EXIT_W = 12.0, 5.0           # lead exit in the right end rib, from the bay's front side
 BATT_WIRE_D = 2.8                 # two leads side by side
-BATT_WIRE_VIA = [(18.5, 40.0), (22.0, 24.0)]            # route to J700, key-area mm
+BATT_WIRE_VIA = [(80.5, 82.0), (81.5, 99.0), (79.5, 106.0), (76.0, 106.5)]    # loop into J700's mouth from the front, key-area mm
+# Positions decided on the PCB side but not in the committed board yet (key-area mm).  The case is built for these;
+# check.py WARNs while the board differs.  J700's mouth faces the keyboard front, 6 mm free in front of it for the plug.
+PCB_PENDING = {"J700": (74.75, 99.25), "U800": (62.0, 108.74)}
+DROPPED_REFS = ("TH700",)         # dropped by the owner, still on the committed board: not modelled
 BATT_CONN_BODY = (9.9, 7.6, 5.6)  # J700 JST S2B-PH-SM4-TB envelope: X, Y, height below the PCB
 RADIO_BODY = (13.0, 18.0, 3.0)    # U800 Ebyte E73-2G4M08S1C, antenna at the front end
 RADIO_ANT_L = 3.1                 # antenna strip of the module
@@ -399,7 +411,7 @@ class Model:
         if not skip_usb:
             self.bottom_heights = heights
         for p in self.data["board"]["parts"]:
-            if p["side"] != "B" or p["dnp"] or p["ref"] in W.REV_C_REFS:
+            if p["side"] != "B" or p["dnp"] or p["ref"] in W.REV_C_REFS + DROPPED_REFS:
                 continue
             h = part_height(p["fp"])
             if h is None:
@@ -597,7 +609,7 @@ class Model:
         self.real_used = 0
         self.real_rejected = []
         for p in b["parts"]:
-            if p["side"] != "B" or p["dnp"] or p["ref"] in W.REV_C_REFS:
+            if p["side"] != "B" or p["dnp"] or p["ref"] in W.REV_C_REFS + DROPPED_REFS:
                 continue
             h = part_height(p["fp"]) or 2.0
             if p["ref"] == "J1":
@@ -753,7 +765,7 @@ class Model:
             return self._obst
         polys = []
         for p in self.data["board"]["parts"]:
-            if p["side"] != "B" or p["dnp"] or p["ref"] in W.REV_C_REFS:
+            if p["side"] != "B" or p["dnp"] or p["ref"] in W.REV_C_REFS + DROPPED_REFS:
                 continue
             if p["courtyard"]:
                 polys.append((p["ref"], self.part_outline(p)))

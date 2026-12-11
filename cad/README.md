@@ -38,7 +38,7 @@ make cad          # = build.py (about 45 s) then check.py (about 70 s); exit 1 o
 | `src/kicad_models.py` | coloured per-part STEP models for KiCad's 3D viewer (`pcb/kicad/3d/`: switch, stem, keycap, standoff, plate, case, hardware), read from the assembly STEP (`make models3d`; `make showcase` also writes the viewing copy of the board) |
 | `src/extract.py` | reads outline, holes, switch footprints, USB-C, bottom-part courtyards and `plate-outline.json` |
 | `src/build.py` | one command: snapshot, extract, `kicad-cli pcb export step`, build, write STEP / STL / PNG / `params.json` |
-| `src/wireless.py` | the wireless case features (power button recess, cell bay and lead route, receiver pocket and latch) and the stand-ins of SW700, J700, U800 |
+| `src/wireless.py` | the wireless case features (round power button and finger dish, cell bay and lead route, receiver pocket and latch) and the stand-ins of SW700, J700, U800 |
 | `src/check.py`, `src/wireless_checks.py` | geometry checks (below); report also in `out/check-report.txt` |
 | `step/button-cap.step`, `stl/button-cap.stl` | printed power button |
 | `src/export_fab.py` | `make fabpack`: writes `fab/` (plate DXF/SVG/STEP, case STEP/STL halves, PCB and FR4-plate Gerber zips, `MANIFEST.md` with SHA-256, `BOM-CPL-NOTE.md`); never uploads anything |

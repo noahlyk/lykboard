@@ -2,7 +2,7 @@
 antenna, and what the board still has to do."""
 import glob, math, os
 
-from build123d import Location, import_step
+from build123d import Axis, Location, Sphere, import_step
 
 import wireless as W
 
@@ -36,50 +36,67 @@ def run(M, m, inst, rec, cad_dir, closed):
     ant = W.antenna_box(M, m)
     metal = [(ant.distance_to(s), n) for g in ("standoff", "spacer", "screw_top", "screw_bottom", "cell", "receiver", "power_sw", "usb",
                                               "batt_conn") for n, s in groups.get(g, [])]
+    metal.append((ant.distance_to(W.wire_shape(M, m)), "cell lead"))
     d, who = min(metal)
     rec("PASS" if d >= M.RADIO_ANT_CLEAR else "FAIL", "radio antenna free of metal",
-        "nearest of screws, standoffs, cell, receiver, switch, USB, cell connector: %.1f mm (%s), >= %.0f; case and feet are plastic / "
+        "nearest of screws, standoffs, cell and lead, receiver, switch, USB, cell connector: %.1f mm (%s), >= %.0f; case and feet are plastic / "
         "rubber (the plate is FR4; board copper is the PCB's job)" % (d, who, M.RADIO_ANT_CLEAR))
     board(M, m, rec)
     capp = os.path.join(cad_dir, "stl", "button-cap.stl")
     ok = len(by["button cap"].solids()) == 1 and os.path.exists(capp) and closed(capp)
     bb = by["button cap"].bounding_box()
-    rec("PASS" if ok else "FAIL", "printable button cap", "stl/button-cap.stl one closed solid, %.1f x %.1f x %.2f mm; wall round the "
-        "socket %.2f mm" % (bb.size.X, bb.size.Z, bb.size.Y, (M.PWR_CAP_FACE[1] - M.PWR_SW_PLUNGER[2]) / 2 - M.PWR_CAP_SOCKET_FIT))
+    rec("PASS" if ok else "FAIL", "printable button cap", "stl/button-cap.stl one closed solid, %.1f x %.1f x %.2f mm; side wall of the "
+        "rear cavity %.2f mm" % (bb.size.X, bb.size.Z, bb.size.Y, (M.PWR_CAP_D - M.PWR_CAP_HOLLOW[0]) / 2))
 
 
 def button(M, m, by, rec):
     g = W.switch_geom(M, m)
     case, cap, sw = m.case, by["button cap"], by["SW700"]
-    cb = cap.bounding_box()
     body, plunger = W.switch_shapes(M, m)
-    pb = plunger.bounding_box()
-    off = max(abs((cb.min.X + cb.max.X) / 2 - (g["x0"] + g["x1"]) / 2), abs((cb.min.X + cb.max.X) / 2 - (pb.min.X + pb.max.X) / 2),
-              abs((cb.min.Z + cb.max.Z) / 2 - (pb.min.Z + pb.max.Z) / 2))
-    inside = g["x0"] < cb.min.X and cb.max.X < g["x1"] and g["z0"] < cb.min.Z and cb.max.Z < g["z1"]
+    cb, pb = cap.bounding_box(), plunger.bounding_box()
+    axis = Axis((g["X"], 0, g["zc"]), (0, 1, 0))
+
+    def moved(t):                       # the cap pushed t further in
+        return cap.moved(Location((0, -t, 0)))
+    off = max(abs((cb.min.X + cb.max.X) / 2 - (pb.min.X + pb.max.X) / 2), abs(g["zc"] - (pb.min.Z + pb.max.Z) / 2))
     relief = m.usb_recess["X"] + m.usb_recess["W"] / 2 if m.usb_recess else m.usb_cut["X"] + m.usb_cut["half_x"]
-    wall = g["x0"] - relief
-    rec("PASS" if off < 1e-6 and inside and wall >= 4.0 else "FAIL", "power button opening aligned",
-        "recess %.1f x %.1f x %.1f deep at X %.2f, Z %.1f..%.1f; button and plunger centred in it (error %.1e mm); %.2f mm of solid "
-        "wall between the USB-C cable relief and the recess" % (g["x1"] - g["x0"], g["z1"] - g["z0"], M.PWR_RECESS_D, g["X"], g["z0"],
-                                                              g["z1"], off, wall))
+    wall = g["X"] - g["half"] - relief
+    top = m.L["wall_top"] - (g["zc"] + M.PWR_DISH[1] / 2)
+    skin = M.CASE_WALL - M.PWR_DISH_D
+    rec("PASS" if off < 1e-6 and wall >= 4.0 and top >= 0.2 and skin >= 0.45 - 1e-9 else "FAIL", "power button dish",
+        "round bore %.1f and button %.1f on the plunger axis; dish %.0f x %.0f x %.1f deep; %.2f mm solid wall to the USB-C relief, "
+        "%.2f under the wall top, %.2f left behind the dish at the PCB" % (M.PWR_BORE_D, M.PWR_CAP_D, M.PWR_DISH[0], M.PWR_DISH[1],
+                                                                          M.PWR_DISH_D, wall, top, skin))
     face = g["yf"] - cb.max.Y
-    hits = []
-    for d in (0.0, M.PWR_SW_LATCH, M.PWR_SW_FULL):
-        moved = cap.moved(Location((0, -d, 0)))
-        v = (vol(moved, case), vol(moved, body))
-        if not (zero(v[0]) and zero(v[1])):
-            hits.append((d, v))
-    gap_end = (g["cap_rear"] - M.PWR_SW_FULL) - g["guide_end"]
-    rec("PASS" if not hits and abs(face - M.PWR_CAP_RECESS) < 1e-3 and face >= 0.3 - 1e-6 and M.PWR_RECESS_D >= face + M.PWR_SW_FULL
-        else "FAIL", "power button recessed and free",
-        "button face %.2f mm behind the wall face released (off), %.2f latched (on), %.2f at full push, in a %.1f deep recess; "
-        "nothing touches case or switch over the travel (%.2f mm left to the bushing)%s"
-        % (face, face + M.PWR_SW_LATCH, face + M.PWR_SW_FULL, M.PWR_RECESS_D, gap_end, "" if not hits else "; HITS %s" % hits))
-    fin = W.switch_fin(M, m)
-    d = fin.distance_to(body)
-    rec("PASS" if d <= 0.2 and zero(vol(fin, sw)) else "FAIL", "power switch backed by the case",
-        "floor fin %.2f mm behind the body takes the push (beside standoff H2)" % d)
+    nearest = face - M.PWR_FLANGE_GAP
+    on = face + M.PWR_SW_LATCH
+    hits = [(d, v) for d in (0.0, M.PWR_SW_LATCH, M.PWR_SW_FULL)
+            for v in [(vol(moved(d), case), vol(moved(d), body))] if not (zero(v[0]) and zero(v[1]))]
+    rec("PASS" if not hits and abs(face - M.PWR_CAP_RECESS) < 1e-3 and nearest >= 0.0 and on >= M.PWR_DISH_D else "FAIL",
+        "power button flush off, deep on",
+        "face %.2f behind the wall plane off (%.2f at the flange stop: never proud), %.2f on, %.2f at full push; dish floor at %.1f, "
+        "so on is level with or below it; nothing touches over the travel%s"
+        % (face, nearest, on, face + M.PWR_SW_FULL, M.PWR_DISH_D, "" if not hits else "; HITS %s" % hits))
+    out = vol(moved(-(M.PWR_FLANGE_GAP + 0.2)), case)
+    turn = min(vol(cap.rotate(axis, a), case) + vol(cap.rotate(axis, a), plunger) for a in (-12, 12))
+    fit = max(vol(moved(d), case) for d in (0.5, 1.5, 2.5, 4.0))
+    rec("PASS" if out > EPS and turn > EPS and zero(fit) else "FAIL", "power button retained",
+        "flange stops it %.2f out (overlap %.2f mm3 if forced), flats stop it turning (%.2f mm3 at 12 deg), goes in from inside "
+        "before the board (%.3f mm3)" % (M.PWR_FLANGE_GAP, out, turn, fit))
+    lo, hi = -2.0, 4.0                  # fingertip: deepest a ball can go along the button axis without touching the case
+    for _ in range(12):
+        mid = (lo + hi) / 2
+        ball = Sphere(M.PWR_FINGER_R).moved(Location((g["X"], g["yf"] + M.PWR_FINGER_R - mid, g["zc"])))
+        lo, hi = (mid, hi) if zero(vol(ball, case)) else (lo, mid)
+    rec("PASS" if lo >= on - 0.05 else "FAIL", "fingertip reaches the button",
+        "a %.0f mm radius fingertip gets %.2f behind the wall plane: latched face %.2f, full push %.2f (the pad gives the last %.1f)"
+        % (M.PWR_FINGER_R, lo, on, face + M.PWR_SW_FULL, max(face + M.PWR_SW_FULL - lo, 0)))
+    slide = max(vol(sw.moved(Location((0, -d, 0))), case) for d in (0.0, 0.4, 0.8, 1.2, 2.0))
+    rec("PASS" if zero(slide) else "FAIL", "switch slides into place",
+        "SW700 moved up to 2 mm towards the front (the board tilted in, USB first) meets nothing of the case (%.3f mm3)" % slide)
+    gap, who = min((body.distance_to(s), n) for n, s in by.items() if n.startswith("standoff "))
+    rec("PASS" if gap <= 0.5 else "FAIL", "power switch backed",
+        "%s is %.2f mm behind the switch body and stops it if the pads give" % (who, gap))
 
 
 def pocket(M, m, by, inst, rec, cad_dir):
@@ -178,17 +195,16 @@ def board(M, m, rec):
     def pad_gap(dx, dy, w, hh):
         return min((math.hypot(max(abs(hx - X - dx) - w / 2, 0), max(abs(hy - Y - dy) - hh / 2, 0)) - r, ref) for hx, hy, r, ref in holes)
     used = min(pad_gap(dx, dy, 2.0, 1.0) for dx in (-4.0, 4.0) for dy in (-0.35, 1.65))
-    nc = min(pad_gap(dx, 4.15, 1.0, 2.0) for dx in (-1.0, 1.0))
     rec("PASS" if used[0] >= 0.3 else "FAIL", "SW700 pads at the case's position",
-        "pads 1-4 at key-area %s: %.2f mm to the nearest hole (%s, >= 0.3)" % (M.PWR_SW_AT, used[0], used[1]))
-    if nc[0] < 0.3:
-        rec("WARN", "BOARD: SW700 pads 5 / 6", "the NC pads would be %.2f mm from hole %s: remove them from the footprint and clip those two leads"
-            % (nc[0], nc[1]))
+        "pads 1-4 at key-area %s: %.2f mm to the nearest hole (%s, >= 0.3); NC leads 5 / 6 clipped" % (M.PWR_SW_AT, used[0], used[1]))
     onboard = [p for p in b["parts"] if p["ref"] == "SW700"]
     at = (onboard[0]["x"] - ox, onboard[0]["y"] - oy) if onboard else tuple(pw["SW700"][:2])
     same = math.dist(at, M.PWR_SW_AT) < 0.05
-    rec("PASS" if same else ("FAIL" if onboard else "WARN"), "BOARD: SW700 position",
-        "%s says %s, the case is built for %s%s" % ("the board" if onboard else "placement.json", [round(v, 2) for v in at], M.PWR_SW_AT,
-                                                   "" if same else " (y 2 leaves the plunger 1.35 mm outside the wall)"))
-    (x, y), src = W.radio_at(M, m)
-    rec("PASS" if src in ("board", "placement.json") else "WARN", "BOARD: radio module position", "U800: %s" % src)
+    rec("PASS" if same else "FAIL", "BOARD: SW700 position", "%s says %s, the case is built for %s"
+        % ("the board" if onboard else "placement.json", [round(v, 2) for v in at], M.PWR_SW_AT))
+    for ref, want in M.PCB_PENDING.items():
+        p = next((p for p in b["parts"] if p["ref"] == ref), None)
+        at = (p["x"] - ox, p["y"] - oy) if p else tuple(pw[ref][:2])
+        same = math.dist(at, want) < 0.5
+        rec("PASS" if same else "WARN", "BOARD: %s position" % ref, "the case is built for key-area %s%s"
+            % (want, "" if same else "; the committed board still has %s" % [round(v, 2) for v in at]))

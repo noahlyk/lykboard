@@ -164,9 +164,12 @@ def wireless_views(model, folder):
     cap = next(p["shape"] for p in m.parts if p["name"] == "button cap")
     sw, rx = W.switch_geom(M, m), W.rx_geom(M, m)
     mid = (m.usb["X"] + sw["X"]) / 2
-    draw(scene(m, ["plate", "pcb", "usb", "tape"], extra=case + [(cap, orange, 0)]), out("back-wall.png"), 10, 90,
-         "Back wall, seen from behind: latching power button recessed %.1f mm (orange here), solid wall, USB-C" % M.PWR_CAP_RECESS,
+    draw(scene(m, ["plate", "pcb", "usb", "tape"], extra=case + [(cap, orange, 0)]), out("back-wall.png"), 4, 90,
+         "Back wall from behind: round power button (orange here) flush with the wall, in its finger dish; solid wall; USB-C",
          focus=((mid, sw["yf"], (L["floor_bot"] + L["plate_top"]) / 2), 24, 10), size=(13, 5.8))
+    draw(scene(m, ["plate", "pcb", "usb", "tape"], extra=case + [(cap, orange, 0)]), out("back-button.png"), 22, 62,
+         "Power button and dish, three-quarter view (released)",
+         focus=((sw["X"], sw["yf"], sw["zc"]), 13, 8), size=(11, 7))
     inside = ["standoff", "cell", "receiver", "power_sw", "batt_conn", "radio", "usb"]
     wire = [(W.wire_shape(M, m), (0.8, 0.15, 0.1), 0), (cap, orange, 0)]
     draw(scene(m, inside, extra=case + wire), out("inside.png"), 90, -90,
@@ -185,7 +188,17 @@ def wireless_views(model, folder):
          "Latch, cut at the bump height: the arm is free on both sides, the bump sits in the receiver's dimple",
          focus=((rx["face"] - 8, rx["yc"] + 4, rx["dimple_z"]), 14, 9), size=(12, 8))
     plane_cut(m, out("section-switch.png"), (sw["X"], 0, 0), (0, 1, 0), sw["front"] - 12, sw["yf"] + 3,
-              "Section through the power button (released): back wall to the right", "Y mm")
+              "Section through the power button, off (released): flush with the wall plane, back wall to the right", "Y mm")
+    moving = [p for p in m.parts if p["name"] in ("button cap", "SW700")]
+    was = [p["shape"] for p in moving]
+    body, plunger = W.switch_shapes(M, m)
+    step = __import__("build123d").Location((0, -M.PWR_SW_LATCH, 0))
+    for p in moving:
+        p["shape"] = p["shape"].moved(step) if p["name"] == "button cap" else body + plunger.moved(step)
+    plane_cut(m, out("section-switch-on.png"), (sw["X"], 0, 0), (0, 1, 0), sw["front"] - 12, sw["yf"] + 3,
+              "The same, on (latched %.1f in): face level with the dish floor" % M.PWR_SW_LATCH, "Y mm")
+    for p, s in zip(moving, was):
+        p["shape"] = s
     plane_cut(m, out("section-pocket.png"), (rx["face"] - 1.0, 0, 0), (0, 1, 0), rx["yc"] - 16, rx["yc"] + 16,
               "Section across the receiver pocket at the latch bump", "Y mm")
     b = W.batt_geom(M, m)

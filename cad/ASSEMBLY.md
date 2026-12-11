@@ -32,21 +32,19 @@ Renders: `back-wall`, `inside`, `inside-iso`, `pocket`, `pocket-latch`, `section
 | Feature | What | Check |
 |---|---|---|
 | Height | 8 mm stock standoffs, case 5 mm taller | `wireless case height` |
-| Power button | back wall, board x 136.5: recess 11.5 x 5.4 x 2.5, boss inside for the wall behind it, 6.6 mm of solid wall to the USB-C relief. Printed `button-cap` (6 x 4 x 1.65) glued on the plunger: 0.3 behind the wall face when off, 1.8 when on. A floor fin behind the switch body takes the push | `power button *`, `power switch backed by the case`, `printable button cap` |
-| Cell | up to about 60 x 40 x 4 (404060 class, about 1000 mAh), left half near J700. Ribs with 0.5 play, two lips over the front long edge: slide in under the lips, lay down. Lead leaves the rear rib and runs through one clip pair to J700. Add a strip of tape if it rattles | `cell bay fits and holds`, `cell lead route` |
+| Power button | round, in the back wall at board x 136.5, 5.4 mm of solid wall to the USB-C relief. Printed `button-cap` dia 5.4: **0.2 behind the wall face when off** (flush, the flange stops it at 0.05: never proud), **1.7 when on**, in a finger dish 14 x 10 x 1.5. Pushed from behind into its boss before the board goes in; flange flats stop it turning; the switch plunger slides into its rear socket. Standoff H2 sits 0.43 behind the switch body and backs it | `power button *`, `fingertip reaches the button`, `switch slides into place`, `power switch backed`, `printable button cap` |
+| Cell | up to about 60 x 40 x 4 (404060 class, about 1000 mAh), left half near J700. Ribs with 0.5 play, two lips over the front long edge: slide in under the lips, lay down. The lead leaves the right end rib near the front and passes one clip pair and loops into J700's mouth from the front. Add a strip of tape if it rattles | `cell bay fits and holds`, `cell lead route` |
 | Receiver | right side wall, 65 to 83.6 mm from the PCB back edge, slot 16.2 x 5.6 x 44.2, plug first, tail flush; scoop over the mouth for a fingernail; two 0.15 crush ribs | `receiver pocket`, `receiver pocket clear of the board`, `receiver shell STEP` (real shells, once `cad/receiver/` is merged; or `RX_STEP_DIR=...`) |
 | Latch | arm 11 x 1.2 x 6.6 cut free by 0.6 slits (visible in the floor and beside the mouth), 0.4 bump into the shell dimple, about 1.3 N, 0.45 % strain (calculated) | `receiver latch clicks and releases` |
 | Antenna | no screw, standoff, cell, receiver or switch within 10 mm (nearest 17) | `radio antenna free of metal` |
 
-Print floor down, no supports (bridges: 16 mm over the receiver mouth, 1.1 mm under the cell lips). The receiver clicks only one way up (dimple towards the back).
+**Charge only at room temperature (0-45 C): there is no temperature protection.**
 
-**What the board still has to do** (the check WARNs until it does):
+**Assembly order:** put the button cap in its boss from inside (flat side up), then lower the board in tilted, USB first, and slide it back: the plunger enters the cap.
 
-1. **SW700 at key-area (134.5, 4.5)**, not (134.5, 2) as in `placement.json`. At y 2 the released plunger sticks 1.35 mm outside the wall; recessing it is impossible. One parameter: `PWR_SW_AT`.
-2. **Drop SW700 pads 5 / 6** (NC) and clip those leads: at y 4.5 they sit on standoff H2. Pads 1-4 are 2.15 mm from the nearest hole; the body passes H2's standoff by 0.4. Without this the switch has to move to the next free gap, about board x 175.6.
-3. **U800 inside the outline**: `placement.json` puts it at y 121.5, 12.8 mm past the front edge there. The CAD pulls it back to y 108.74 (antenna end on the edge).
-4. **J700**: at (25, 12) it overlaps switch SW2's post, R2, C102, U2. Move it; the lead route follows it (`BATT_WIRE_VIA` may need an edit).
-5. Move whatever else is under the switch and its wall boss (docs/wireless.md names TP5 and C607).
+Print floor down, no supports (bridges: 16 mm over the receiver mouth, 1.1 mm under the cell lips). Print the cap face down. The receiver clicks only one way up (dimple towards the back).
+
+**Board** (rev C placement, commit 271bfbc): SW700 is at key-area (134.5, 4.5) without pads 5 / 6 (clip those two leads). Moved on the PCB side but not committed yet, and the case is already built for it (`PCB_PENDING`; check.py WARNs until the board matches): **J700 at (74.75, 99.25)**, mouth to the front, and **U800 at (62, 108.74)**.
 
 Re-check after placement: run `make cad` and read the `BOARD:` and `rev C stand-ins` lines, then recheck the button recess, the lead route and the antenna distance. `pcb/kicad/3d/showcase-*.step` and `lykboard.sc` still show the wired-only case (`make models3d`, `src/sc_build.py`).
 
@@ -112,7 +110,7 @@ Every one of the 76 switches goes into the plate the same way round: the side wi
 | Lower standoffs / upper spacers | 22 / 22 | hex AF 3.5, 3.0 / 1.30 | `standoff reach`, `lower standoffs vs bottom parts`, `upper spacers vs switch housings` |
 | Screws | 22 + 22 | top ISO 7380 M2x5; bottom M2 flat head M2x3 in a floor countersink | `screw lengths / thread`, `bottom screw heads vs the floor underside`, `top screw heads vs the plate top` |
 | Bottom parts | 407 modelled (J1 + 406; the board has 409 footprints on the bottom, J2 and J400 are not-fitted pad rows) | courtyard - 0.25 x datasheet height (`PART_HEIGHT`; a footprint with no height FAILs `bottom part heights known`) | `PCB and bottom parts clear the case`, `rev B brain parts clear the case`, `bottom part heights known`, `no part overlaps` |
-| SW700, J700, U800, cell, receiver, button cap | 1 each | envelopes (`wireless.py`); positions from `PWR_SW_AT`, `placement.json`, `BATT_AT`, `RX_SLOT_FROM_BACK` | the `wireless_checks.py` lines |
+| SW700, J700, U800, cell, receiver, button cap | 1 each | envelopes (`wireless.py`); positions from `PWR_SW_AT`, `PCB_PENDING` / the board, `BATT_AT`, `RX_SLOT_FROM_BACK` | the `wireless_checks.py` lines |
 | USB-C J1 | 1 | fab outline x 3.31; THT leads above the PCB per footprint (`USB_TOP_TAILS`) | `USB-C on the back edge centre`, `USB-C opening clears the connector`, `USB-C cutout parameter`, `USB-C leads above the PCB` |
 | Tape, feet | 1, 6 | 0.15 film on the wall tops; 6 adhesive pads, 1.0 mm high | `plate sits on the wall tops`, `feet clear of screw heads` |
 
@@ -160,7 +158,7 @@ Nearest case surface, post or screw to any brain part: 1.20 mm (the floor under 
 
 ## Current result (`cad/out/check-report.txt`, 2026-12-11)
 
-**0 FAIL, 6 WARN**: the two below, plus `rev C stand-ins vs board items` and three `BOARD:` lines (see "Wireless case").
+**0 FAIL**; the WARNs are the two below, plus `rev C stand-ins vs board items` and the `BOARD:` position lines while the committed board is behind (see "Wireless case").
 
 - WARN `switch peg / post fit`: the 1.70 pegs go into 1.70 holes (the drawing's value), line to line (question 3).
 - WARN `OPEN: upper spacer reading` (question 2).

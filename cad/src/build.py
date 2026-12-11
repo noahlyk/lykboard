@@ -116,7 +116,7 @@ def params(m):
         "split": {"x": m.split_x, "lap": M.SPLIT_LAP, "fit_gap": M.SPLIT_FIT_GAP},
         "z_levels": {k: r(v) for k, v in L.items()},
         "travel": M.SW_TRAVEL,
-        "wireless": {"power_switch_at_key_area": list(M.PWR_SW_AT), "button_recess": [M.PWR_RECESS_W, M.PWR_RECESS_Z[1] - M.PWR_RECESS_Z[0], M.PWR_RECESS_D],
+        "wireless": {"power_switch_at_key_area": list(M.PWR_SW_AT), "button_dish": [M.PWR_DISH[0], M.PWR_DISH[1], M.PWR_DISH_D], "button_diameter": M.PWR_CAP_D,
                      "cell": [M.BATT_L, M.BATT_W, M.BATT_T], "cell_at_key_area": list(M.BATT_AT),
                      "receiver_slot": [M.RX_SLOT_W, M.RX_SLOT_H, M.RX_SLOT_DEPTH], "receiver_slot_from_back": M.RX_SLOT_FROM_BACK},
         "colors": {k: list(v) for k, v in M.COLORS.items()},

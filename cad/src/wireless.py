@@ -3,8 +3,8 @@ receiver pocket in the right side wall, and the stand-ins of the rev C underside
 (the module passed in as M); everything here is geometry in the CAD frame (Z 0 = PCB top, Y towards the back)."""
 import math
 
-from build123d import (Align, Axis, Box, Cylinder, Face, Location, Plane, RectangleRounded, Sphere, Vector, Wire, Edge,
-                       extrude, fillet)
+from build123d import (Align, Axis, Box, Cylinder, Face, GeomType, Location, Plane, RectangleRounded, Sphere, Vector, Wire, Edge,
+                       extrude, fillet, Solid)
 
 REV_C_REFS = ("SW700", "J700", "U800")          # modelled by the stand-ins below, not by a courtyard box
 
@@ -26,52 +26,41 @@ def key_xy(m, q):
     return m.xy(ox + q[0], oy + q[1])
 
 
-def front_edge(m, x0, x1):
-    """key-area y of the PCB's front edge (the most inward point of it over x0..x1)"""
-    ox, oy = m.data["case_outline"]["origin"]
-    pts = [(p[0] - ox, p[1] - oy) for p in m.data["board"]["outline"]]
-    out = []
-    for i in range(21):
-        x = x0 + (x1 - x0) * i / 20 + 1e-6
-        ys = [a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]) for a, b in zip(pts, pts[1:] + pts[:1]) if (a[0] - x) * (b[0] - x) < 0]
-        out.append(max(ys))
-    return min(out)
-
-
-def radio_at(M, m):
-    """(CAD X, Y) of U800 and where it came from.  The provisional placement.json spot hangs over the front edge, which is
-    nearer there than at the thumb wedge: the stand-in is pulled back so the antenna end sits at the board edge"""
-    for p in m.data["board"]["parts"]:
-        if p["ref"] == "U800":
-            return m.xy(p["x"], p["y"]), "board"
-    x, y = m.data["placement_wireless"]["U800"][:2]
-    w, d, _ = M.RADIO_BODY
-    ymax = front_edge(m, x - w / 2, x + w / 2) - d / 2
-    return key_xy(m, (x, min(y, ymax))), "placement.json" if y <= ymax + 1e-6 else "placement.json y %g, pulled back to %.2f" % (y, ymax)
-
-
-def part_at(m, ref):
-    """(CAD X, Y) of a rev C footprint: from the board once it is placed there, else from placement.json"""
-    for p in m.data["board"]["parts"]:
-        if p["ref"] == ref:
-            return m.xy(p["x"], p["y"]), "board"
-    return key_xy(m, m.data["placement_wireless"][ref]), "placement.json"
+def part_at(M, m, ref):
+    """(CAD X, Y) of a rev C footprint (M.PCB_PENDING where the PCB side has moved it but not committed, else the board)"""
+    if ref in M.PCB_PENDING:
+        return key_xy(m, M.PCB_PENDING[ref])
+    p = next((p for p in m.data["board"]["parts"] if p["ref"] == ref), None)
+    return m.xy(p["x"], p["y"]) if p else key_xy(m, m.data["placement_wireless"][ref][:2])
 
 
 # ---------------------------------------------------------------- power switch
 def switch_geom(M, m):
-    """numbers of the switch, its button and the recess.  yf = outer face of the back wall; depths are from it."""
+    """numbers of the switch, its button and the dish.  yf = outer face of the back wall; t_* are depths behind it"""
     X, Y = key_xy(m, M.PWR_SW_AT)
     zc = m.L["pcb_bot"] - M.PWR_SW_AXIS                             # plunger axis
     bw, bd, bh = M.PWR_SW_BODY
     yf = m.case_box[3]
     front = Y + bd / 2                                              # body face towards the back wall
     tip = front + M.PWR_SW_GUIDE[1] + M.PWR_SW_PLUNGER[1]           # released plunger tip
-    cap_face = yf - M.PWR_CAP_RECESS
-    return dict(X=X, Y=Y, zc=zc, yf=yf, front=front, tip=tip, guide_end=front + M.PWR_SW_GUIDE[1], cap_face=cap_face,
-                cap_rear=tip - M.PWR_CAP_SOCKET, floor=yf - M.PWR_RECESS_D, boss=yf - M.PWR_RECESS_D - M.PWR_RECESS_SKIN,
-                x0=X - M.PWR_RECESS_W / 2, x1=X + M.PWR_RECESS_W / 2, z0=M.PWR_RECESS_Z[0], z1=M.PWR_RECESS_Z[1],
-                half=M.PWR_RECESS_W / 2 + M.PWR_BOSS_SIDE)
+    t_web = M.PWR_DISH_D + M.PWR_WEB_T
+    t_flange = t_web + M.PWR_FLANGE_GAP
+    return dict(X=X, Y=Y, zc=zc, yf=yf, front=front, tip=tip, guide_end=front + M.PWR_SW_GUIDE[1], t_tip=yf - tip,
+                t_guide=yf - front - M.PWR_SW_GUIDE[1], t_web=t_web, t_flange=t_flange, half=M.PWR_DISH[0] / 2,
+                t_hollow=yf - tip + M.PWR_CAP_SOCKET)
+
+
+def back(g, x, z, t0, t1, r):
+    """cylinder along the button axis from depth t0 to t1 behind the wall face"""
+    return extrude(Face(Wire([Edge.make_circle(r, Plane(origin=(x, g["yf"] - t0, z), x_dir=(1, 0, 0), z_dir=(0, -1, 0)))])),
+                   amount=t1 - t0, dir=(0, -1, 0))
+
+
+def flange_profile(M, g, t0, t1, grow=0.0):
+    """round flange with flats at the top (under the PCB) and the sides (against turning)"""
+    c = back(g, g["X"], g["zc"], t0, t1, M.PWR_CAP_FLANGE_R + grow)
+    return c & box(g["X"] - M.PWR_CAP_FLANGE_X - grow, g["X"] + M.PWR_CAP_FLANGE_X + grow, g["yf"] - t1 - 1, g["yf"] - t0 + 1,
+                   g["zc"] - 10, g["zc"] + M.PWR_CAP_D / 2 + grow)
 
 
 def switch_shapes(M, m):
@@ -87,23 +76,31 @@ def switch_shapes(M, m):
 
 
 def button_cap(M, m):
-    """printed button glued on the plunger tip: face PWR_CAP_RECESS behind the wall face when released"""
+    """round printed button, released position: solid face with the plunger socket, hollow rear round the bushing, flange"""
     g = switch_geom(M, m)
-    w, h = M.PWR_CAP_FACE
-    cap = box(g["X"] - w / 2, g["X"] + w / 2, g["cap_rear"], g["cap_face"], g["zc"] - h / 2, g["zc"] + h / 2)
-    cap = fillet(cap.edges().filter_by(Axis.Y), 0.6)
+    rear = g["t_flange"] + M.PWR_CAP_FLANGE_T
+    cap = back(g, g["X"], g["zc"], M.PWR_CAP_RECESS, rear, M.PWR_CAP_D / 2)
+    cap = fillet(cap.edges().filter_by(GeomType.CIRCLE).sort_by(Axis.Y)[-1], 0.5)
+    cap += flange_profile(M, g, g["t_flange"], rear)
+    hw, hh = M.PWR_CAP_HOLLOW
+    hollow = box(g["X"] - hw / 2, g["X"] + hw / 2, g["yf"] - rear - 1, g["yf"] - g["t_hollow"], g["zc"] - hh / 2, g["zc"] + hh / 2)
+    cap -= fillet(hollow.edges().filter_by(Axis.Y), 0.5)
     pw, _, ph = M.PWR_SW_PLUNGER
     c = M.PWR_CAP_SOCKET_FIT
-    cap -= box(g["X"] - pw / 2 - c, g["X"] + pw / 2 + c, g["cap_rear"] - 1, g["tip"], g["zc"] - ph / 2 - c, g["zc"] + ph / 2 + c)
+    cap -= box(g["X"] - pw / 2 - c, g["X"] + pw / 2 + c, g["yf"] - g["t_hollow"] - 0.01, g["tip"], g["zc"] - ph / 2 - c, g["zc"] + ph / 2 + c)
     return cap
 
 
-def switch_fin(M, m):
-    """floor fin behind the switch body: takes the push so the solder pads do not"""
+def dish(M, m):
+    """the finger dish: an ellipse on the wall face sloping down to the bore"""
     g = switch_geom(M, m)
-    back = g["front"] - M.PWR_SW_BODY[1]
-    x0 = g["X"] - M.PWR_SW_BODY[0] / 2
-    return box(x0, x0 + M.PWR_FIN_W, back - M.PWR_FIN_GAP - M.PWR_FIN_T, back - M.PWR_FIN_GAP, m.L["floor_top"], g["zc"])
+
+    def at(t):
+        return Plane(origin=(g["X"], g["yf"] - t, g["zc"]), x_dir=(1, 0, 0), z_dir=(0, -1, 0))
+    a, b, r, d = M.PWR_DISH[0] / 2, M.PWR_DISH[1] / 2, M.PWR_BORE_D / 2, M.PWR_DISH_D
+    face = Wire([Edge.make_ellipse(a, b, at(0.0))])
+    cone = Solid.make_loft([face, Wire([Edge.make_circle(r, at(d))])], True)
+    return cone + extrude(Face(face), amount=1.0, dir=(0, 1, 0))
 
 
 # ---------------------------------------------------------------- receiver pocket
@@ -194,7 +191,7 @@ def batt_geom(M, m):
     t = M.BATT_RIB_T
     return dict(X=X, Y=Y, x0=X - hl, x1=X + hl, y0=Y - hw, y1=Y + hw, ox0=X - hl - t, ox1=X + hl + t, oy0=Y - hw - t,
                 oy1=Y + hw + t, z0=m.L["floor_top"], z1=m.L["floor_top"] + M.BATT_T,
-                gap_x=X - hl + M.BATT_EXIT_FROM_END)
+                gap_y=Y - hw + M.BATT_EXIT_FROM_FRONT)
 
 
 def cell_shape(M, m):
@@ -204,10 +201,10 @@ def cell_shape(M, m):
 
 
 def wire_path(M, m):
-    """plan points (CAD) of the cell's lead from the bay's exit gap to the connector"""
+    """plan points (CAD) of the cell's lead from the bay's exit gap round into the connector's mouth (faces the front)"""
     g = batt_geom(M, m)
-    (jx, jy), _ = part_at(m, "J700")
-    pts = [(g["gap_x"], g["y1"] - 2.0), (g["gap_x"], g["oy1"] + 1.0)]
+    jx, jy = part_at(M, m, "J700")
+    pts = [(g["x1"] - 2.0, g["gap_y"]), (g["ox1"] + 1.0, g["gap_y"])]
     pts += [key_xy(m, q) for q in M.BATT_WIRE_VIA]
     pts.append((jx, jy - M.BATT_CONN_BODY[1] / 2 - 1.5))
     return pts
@@ -228,8 +225,9 @@ def wire_shape(M, m):
 
 
 def wire_clips(M, m):
-    """pairs of hooked posts the lead is pressed between, at the middle of the BATT_WIRE_VIA segments"""
-    pts = wire_path(M, m)[2:-1]
+    """a pair of hooked posts the lead is pressed between, at the middle of the first BATT_WIRE_VIA segment (further on
+    the lead is held by its plug)"""
+    pts = wire_path(M, m)[2:4]
     z0 = m.L["floor_top"]
     gap = M.BATT_WIRE_D + 0.2
     out = []
@@ -252,8 +250,8 @@ def batt_add(M, m, case):
     z0 = m.L["floor_top"] - 0.05
     h = m.L["floor_top"] + M.BATT_RIB_H
     ring = box(g["ox0"], g["ox1"], g["oy0"], g["oy1"], z0, h) - box(g["x0"], g["x1"], g["y0"], g["y1"], z0 - 1, h + 1)
-    # exit gap in the rear rib (towards the connector); the long ribs are open in the middle (to push the cell out)
-    ring -= box(g["gap_x"] - M.BATT_EXIT_W / 2, g["gap_x"] + M.BATT_EXIT_W / 2, g["y1"] - 0.5, g["oy1"] + 1, z0 - 1, h + 1)
+    # exit gap in the right end rib (towards the connector); the front long rib is open in the middle (to push the cell out)
+    ring -= box(g["x1"] - 0.5, g["ox1"] + 1, g["gap_y"] - M.BATT_EXIT_W / 2, g["gap_y"] + M.BATT_EXIT_W / 2, z0 - 1, h + 1)
     ring -= box(g["X"] - 8, g["X"] + 8, g["oy0"] - 1, g["y0"] + 0.5, z0 - 1, h + 1)
     case += ring
     # two lips over the front long edge: slide the cell under them, then lay it down
@@ -274,15 +272,12 @@ def case_features(M, m, case):
     g = switch_geom(M, m)
     L = m.L
     inner = g["yf"] - M.CASE_WALL
-    # button recess: a boss thickens the wall inward (below the PCB), then the recess and the plunger hole are cut
-    case += box(g["X"] - g["half"], g["X"] + g["half"], g["boss"], inner + 0.05, L["floor_top"] - 0.05, M.PWR_BOSS_TOP)
-    rec = box(g["x0"], g["x1"], g["floor"], g["yf"] + 1, g["z0"], g["z1"])
-    case -= fillet(rec.edges().filter_by(Axis.Y), 1.5)
-    w, h = M.PWR_CAP_FACE
-    c = M.PWR_CAP_HOLE_FIT
-    hole = box(g["X"] - w / 2 - c, g["X"] + w / 2 + c, g["boss"] - 1, g["floor"] + 0.1, g["zc"] - h / 2 - c, g["zc"] + h / 2 + c)
-    case -= fillet(hole.edges().filter_by(Axis.Y), 0.6)
-    case += switch_fin(M, m)
+    # power button: a boss thickens the wall inward below the PCB, then dish, bore and the flange pocket are cut
+    case += box(g["X"] - M.PWR_BOSS_HALF, g["X"] + M.PWR_BOSS_HALF, g["yf"] - M.PWR_BOSS_BACK, inner + 0.05, L["floor_top"] - 0.05,
+                M.PWR_BOSS_TOP)
+    case -= dish(M, m)
+    case -= back(g, g["X"], g["zc"], M.PWR_DISH_D - 0.1, g["t_web"] + 0.01, M.PWR_BORE_D / 2)
+    case -= flange_profile(M, g, g["t_web"], M.PWR_BOSS_BACK + 1, M.PWR_FLANGE_FIT)
     case = rx_cut_and_add(M, m, case)
     case = batt_add(M, m, case)
     return case
@@ -300,10 +295,10 @@ def add_parts(M, m):
     body, plunger = switch_shapes(M, m)
     m.add("SW700", "power_sw", body + plunger, "part", ref="SW700")
     m.add("button cap", "button_cap", button_cap(M, m), "case")
-    (x, y), src = part_at(m, "J700")
+    x, y = part_at(M, m, "J700")
     w, d, h = M.BATT_CONN_BODY
     m.add("J700", "batt_conn", box(x - w / 2, x + w / 2, y - d / 2, y + d / 2, L["pcb_bot"] - h, L["pcb_bot"]), "spacer", ref="J700")
-    (x, y), src = radio_at(M, m)
+    x, y = part_at(M, m, "U800")
     w, d, h = M.RADIO_BODY
     m.add("U800", "radio", box(x - w / 2, x + w / 2, y - d / 2, y + d / 2, L["pcb_bot"] - h, L["pcb_bot"]), "part", ref="U800")
     m.add("cell", "cell", cell_shape(M, m), "cell")
@@ -312,6 +307,6 @@ def add_parts(M, m):
 
 def antenna_box(M, m):
     """the radio module's antenna end (it points to the front edge)"""
-    (x, y), _ = radio_at(M, m)
+    x, y = part_at(M, m, "U800")
     w, d, h = M.RADIO_BODY
     return box(x - w / 2, x + w / 2, y - d / 2, y - d / 2 + M.RADIO_ANT_L, m.L["pcb_bot"] - h, m.L["pcb_bot"])
