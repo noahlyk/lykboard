@@ -22,7 +22,8 @@ class Models(unittest.TestCase):
     def test_every_project_model_the_board_points_at_exists(self):
         used = models_in(BOARD)
         self.assertEqual(used, {"gateron-lp-jade.step", "stem.step", "cap.step", "standoff-m2.step",
-                                "wson-8-8x6.step"})          # U401, the W25Q01JV: KiCad ships no WSON-8 8 x 6 model (tools/part_models.py)
+                                "wson-8-8x6.step", "e73-2g4m08s1c.step", "ph-s2b-sm.step",
+                                "xkb5858-z-f.step"})          # rev C: radio module, cell connector, power switch (project models); U401, the W25Q01JV: KiCad ships no WSON-8 8 x 6 model (tools/part_models.py)
         for f in used:
             self.assertGreater(os.path.getsize(os.path.join(MODELS, f)), 10000, f)
 
