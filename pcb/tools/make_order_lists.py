@@ -30,9 +30,12 @@ PACK = {
     "C25040": 100, "C150716": 5, "C52993621": 5, "C17520": 100, "C7519": 5,
     # per-key LEDs (LCSC product pages 2026-12-09): the LED, shifter and bulk cap are sold in fives, the 75 k / 330 R in hundreds, the load switch singly
     "C5149201": 5, "C7484": 5, "C96123": 5, "C23242": 100, "C105881": 100, "C55266": 1,
+    # rev C wireless parts (pack sizes as reported by tools/check_lcsc_order.py against LCSC, 2026-12-11)
+    "C1621": 50, "C99010": 5, "C47647": 12, "C22935": 100, "C4190": 100, "C23231": 100, "C8545": 50, "C15127": 5, "C100024": 5,
 }
 # LCSC numbers that were out of stock / empty (or sold only in tens) when last checked (docs/shopping-list.md); these go to the other-vendors list
 NOT_AT_LCSC = {
+    "C356849": ("E73-2G4M08S1C", "Ebyte direct: eBay cdebyte, ebyteiot.com or RobotShop (docs/wireless.md 9.5; LCSC no longer lists it; 1 for the board, 1 for the dongle, 1 spare)", 3),
     "C5270022": ("STM32F723VET6", "Mouser 511-STM32F723VET6", 1),
     "C3025063": ("USB4105-GF-A-060", "Mouser 640-USB4105-GF-A-060 (from the shopping list; 0 stock at LCSC on 2026-11-28)", 2),
 }
