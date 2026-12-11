@@ -17,7 +17,7 @@ radio (wireless board and dongle):
   radio status                 link, mode, battery, pairing of whatever is plugged in
   radio pair                   new 2.4 GHz key on keyboard and dongle (both plugged in; hold Fn, then the button)
   radio mode off|ble|2g4       cable only, Bluetooth, or the dongle (also Fn+Enter = Bluetooth, Fn+Space = dongle)
-  radio forget                 Bluetooth: forget the host and pair a new one (also Fn+Del held 2 s)
+  radio forget                 how to forget the Bluetooth host and pair a new one (Fn+Del held 2 s)
   radio battery-leds on|off    LEDs without a cable (also Fn+Backspace)";
 
 /// How long to wait for the hand on the button.
@@ -232,7 +232,10 @@ pub fn run(
             pair(keyboard?, dongle?, key)
         }
         Cmd::Mode(m) => ask(Request::SetMode(m)).map(|_| "Mode set; the radio restarts.\n".into()),
-        Cmd::Forget => ask(Request::Forget).map(|_| "Open for a new Bluetooth host.\n".to_string()),
+        // the keyboard refuses it from a program: whoever pairs next receives the typing
+        Cmd::Forget => {
+            Ok("Hold Fn+Del on the keyboard for 2 s: only the keys can do this.\n".into())
+        }
         Cmd::BatteryLeds(on) => ask(Request::BatteryLeds(on))
             .map(|_| format!("LEDs on battery {}.\n", if on { "on" } else { "off" })),
     }

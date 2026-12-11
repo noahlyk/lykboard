@@ -3,6 +3,7 @@
 //! - Keyboard and consumer reports keep their order, so a tap that began and ended while the link was busy still
 //!   reaches the host. A report equal to the last one queued is dropped.
 //! - Mouse motion adds up; the gamepad is a state, only the newest counts.
+//! - A new connection gets the short history (a tap made while connecting arrives), then whatever is still down.
 //! - When the link is gone for longer than `STALE_MS`, or the queue is full, the history collapses to the newest
 //!   state: the host never gets seconds of old typing in one burst.
 
@@ -27,6 +28,9 @@ pub struct ReportQueue {
     consumer: ConsumerReport,
     mouse: Option<MouseReport>,
     gamepad: Option<GamepadReport>,
+    /// The newest mouse buttons and gamepad state ever pushed.
+    buttons: u8,
+    pad: GamepadReport,
 }
 
 impl Default for ReportQueue {
@@ -45,11 +49,23 @@ impl ReportQueue {
             consumer: ConsumerReport::new(0),
             mouse: None,
             gamepad: None,
+            buttons: 0,
+            pad: GamepadReport::ZERO,
         }
     }
 
     pub const fn is_empty(&self) -> bool {
         self.len == 0 && self.mouse.is_none() && self.gamepad.is_none()
+    }
+
+    /// Not just a held state said again.
+    pub fn is_news(&self, r: &Report) -> bool {
+        match *r {
+            Report::Keyboard(k) => k != self.keyboard,
+            Report::Consumer(c) => c != self.consumer,
+            Report::Mouse(m) => m.buttons != self.buttons || !m.is_still(),
+            Report::Gamepad(g) => g != self.pad,
+        }
     }
 
     pub fn push(&mut self, r: Report, now: u32) {
@@ -67,6 +83,7 @@ impl ReportQueue {
                 }
             }
             Report::Mouse(m) => {
+                self.buttons = m.buttons;
                 let q = self.mouse.unwrap_or(MouseReport::ZERO);
                 self.mouse = Some(MouseReport {
                     buttons: m.buttons,
@@ -76,7 +93,10 @@ impl ReportQueue {
                     pan: q.pan.saturating_add(m.pan),
                 });
             }
-            Report::Gamepad(g) => self.gamepad = Some(g),
+            Report::Gamepad(g) => {
+                self.pad = g;
+                self.gamepad = Some(g);
+            }
         }
     }
 
@@ -115,16 +135,56 @@ impl ReportQueue {
         self.gamepad.take().map(Report::Gamepad)
     }
 
-    /// A new connection: the host knows nothing, so send the states that are not "all up".
+    /// Drops the history: only what is down gets said.
     pub fn resync(&mut self, now: u32) {
         self.head = 0;
         self.len = 0;
         self.mouse = None;
-        if self.keyboard != NkroReport::default() {
+        self.reconnect(now);
+    }
+
+    /// A new connection: the host knows nothing. The history stays (`pop` drops it when stale); a state that is not
+    /// "all up" and not in it is queued behind.
+    pub fn reconnect(&mut self, now: u32) {
+        let queued = |keyboard: bool| {
+            (0..self.len).any(|i| {
+                matches!(
+                    (self.ring[(self.head + i) % DEPTH].1, keyboard),
+                    (Report::Keyboard(_), true) | (Report::Consumer(_), false)
+                )
+            })
+        };
+        let (keyboard, consumer) = (queued(true), queued(false));
+        if !keyboard && self.keyboard != NkroReport::default() {
             self.append(Report::Keyboard(self.keyboard), now);
         }
-        if self.consumer.usage() != 0 {
+        if !consumer && self.consumer.usage() != 0 {
             self.append(Report::Consumer(self.consumer), now);
+        }
+        if self.buttons != 0 && self.mouse.is_none() {
+            self.mouse = Some(MouseReport {
+                buttons: self.buttons,
+                ..MouseReport::ZERO
+            });
+        }
+        if !self.pad.is_neutral() {
+            self.gamepad = Some(self.pad);
+        }
+    }
+
+    /// Puts back a report `pop` gave that never arrived.
+    pub fn requeue(&mut self, r: Report, now: u32) {
+        match r {
+            Report::Keyboard(_) | Report::Consumer(_) if self.len < DEPTH => {
+                self.head = (self.head + DEPTH - 1) % DEPTH;
+                self.ring[self.head] = (now, r);
+                self.len += 1;
+            }
+            Report::Gamepad(g) => {
+                self.gamepad.get_or_insert(g);
+            }
+            // a full queue has newer states; lost mouse motion stays lost
+            _ => {}
         }
     }
 

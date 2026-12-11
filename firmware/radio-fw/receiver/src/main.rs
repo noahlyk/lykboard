@@ -243,9 +243,7 @@ fn route(r: Report) {
 }
 
 fn release_all() {
-    route(Report::Keyboard(NkroReport::default()));
-    route(Report::Consumer(ConsumerReport::default()));
-    route(Report::Mouse(MouseReport::ZERO));
+    radio_link::report::all_up().into_iter().for_each(route);
 }
 
 #[embassy_executor::task]

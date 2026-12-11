@@ -1061,6 +1061,12 @@ async fn scan_task(
         }
         if r.consumer != last.consumer {
             CONSUMER.signal(r.consumer);
+            #[cfg(feature = "wireless")]
+            wireless::report(radio_link::report::Report::Consumer(r.consumer));
+        }
+        #[cfg(feature = "wireless")]
+        if r.keyboard != last.keyboard {
+            wireless::report(radio_link::report::Report::Keyboard(r.keyboard));
         }
         if r.keyboard != last.keyboard || r.bootloader != last.bootloader {
             if let Some((seq, end)) = dbg_scan {
@@ -1089,6 +1095,13 @@ fn release_all() {
         s.distance = [0; NUM_KEYS];
     });
     steno::release_all();
+    #[cfg(feature = "wireless")]
+    {
+        wireless::report(radio_link::report::Report::Keyboard(NkroReport::default()));
+        wireless::report(radio_link::report::Report::Consumer(
+            ConsumerReport::default(),
+        ));
+    }
     REPORTS.signal(Reports::default());
     CONSUMER.signal(ConsumerReport::default());
     GAMEPAD.signal(GamepadReport::ZERO);

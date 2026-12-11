@@ -6,7 +6,10 @@ use radio_link::ble;
 use radio_link::queue::{DEPTH, ReportQueue, STALE_MS};
 use radio_link::report::{Held, Report};
 use radio_link::settings::{Bond, Settings};
-use radio_link::uart::{self, Decoder, LinkState, Mode, Power, Status, ToHost, ToRadio};
+use radio_link::uart::{
+    self, Decoder, Inbox, LinkState, Mode, Numbered, Outgoing, Power, SEND_TRIES, Status, ToHost,
+    ToRadio,
+};
 use radio_link::vendor::{DeviceStatus, Request, cmd, result};
 use steno_common::gamepad::GamepadReport;
 use steno_common::hid::{ConsumerReport, NkroReport, key};
@@ -53,6 +56,7 @@ fn round<M: uart::Message + PartialEq + std::fmt::Debug>(m: M) {
 fn every_message_survives_the_wire() {
     for r in reports() {
         round(ToRadio::Report(r));
+        round(Numbered(255, ToRadio::Report(r)));
     }
     for m in [
         ToRadio::Power(Power::Idle),
@@ -66,7 +70,9 @@ fn every_message_survives_the_wire() {
         ToRadio::GetStatus,
     ] {
         round(m);
+        round(Numbered(0, m));
     }
+    round(ToHost::Ack(0));
     round(ToHost::Status(Status {
         mode: Mode::Ble,
         state: Some(LinkState::Connected),
@@ -242,4 +248,79 @@ fn ble_report_map_is_well_formed_and_carries_every_default_key() {
     // the cut keyboard report holds every usage a default keymap can send
     let limit = (ble::KEYBOARD_BITMAP * 8) as u8;
     assert!(key::F24.max(key::APPLICATION) < limit);
+}
+
+#[test]
+fn a_program_alone_cannot_forget_the_bluetooth_host_or_write_the_key() {
+    // Fn held or not: the user holds Fn for the volume keys, and a program can keep asking
+    for fn_held in [false, true] {
+        assert_eq!(
+            Request::Forget.for_keyboard(fn_held),
+            Err(result::NEEDS_HAND)
+        );
+    }
+    assert_eq!(
+        Request::SetKey([1; 32]).for_keyboard(false),
+        Err(result::NEEDS_HAND)
+    );
+    assert_eq!(
+        Request::SetKey([1; 32]).for_keyboard(true),
+        Ok(ToRadio::SetKey([1; 32]))
+    );
+}
+
+/// The F723 sends `msg`; the module hears nothing before attempt `hears_from`, and its first `lost_acks`
+/// acknowledgements are lost. Returns whether the F723 got one, and what the module applied.
+fn uart_send(
+    inbox: &mut Inbox,
+    seq: u8,
+    msg: ToRadio,
+    hears_from: u8,
+    mut lost_acks: u8,
+) -> (bool, Vec<ToRadio>) {
+    let mut out = Outgoing::new(seq, msg);
+    let (mut module, mut f723) = (Decoder::new(), Decoder::new());
+    let (mut attempt, mut applied) = (0, Vec::new());
+    while let Some(frame) = out.attempt() {
+        attempt += 1;
+        if attempt < hears_from {
+            continue;
+        }
+        for &b in frame {
+            let Some(Numbered(n, m)) = module.push(b) else {
+                continue;
+            };
+            if inbox.accept(n) {
+                applied.push(m);
+            }
+            if lost_acks > 0 {
+                lost_acks -= 1;
+                continue;
+            }
+            let mut ack = [0; uart::MAX_FRAME];
+            let len = uart::encode(&ToHost::Ack(n), &mut ack);
+            if ack[..len]
+                .iter()
+                .any(|&b| f723.push::<ToHost>(b) == Some(ToHost::Ack(seq)))
+            {
+                return (true, applied);
+            }
+        }
+    }
+    (false, applied)
+}
+
+#[test]
+fn a_uart_frame_lost_or_not_acknowledged_is_sent_again_and_applied_once() {
+    let mut inbox = Inbox::default();
+    let m = ToRadio::Report(kb(&[key::A]));
+    assert_eq!(uart_send(&mut inbox, 1, m, 4, 0), (true, vec![m]));
+    assert_eq!(uart_send(&mut inbox, 2, m, 1, 3), (true, vec![m]));
+    let k = ToRadio::SetKey([0; 32]);
+    assert_eq!(uart_send(&mut inbox, 3, k, 1, 0), (true, vec![k]));
+    // a radio that is not there
+    assert_eq!(
+        uart_send(&mut inbox, 4, k, SEND_TRIES + 1, 0),
+        (false, vec![])
+    );
 }

@@ -1,8 +1,12 @@
 //! The F723 <-> keyboard radio UART (1 Mbaud 8N1): COBS frames ended by 0, `[type][body][crc16]`.
 //!
-//! The wires are short and on one board: a damaged frame is dropped, nothing is resent. States are repeated by their
-//! senders (the F723 repeats what is held every `HELD_REPEAT_MS`, the radio its status once a second while spoken to),
-//! so a lost frame heals itself; the radio releases every key if the F723 goes quiet with something held.
+//! The radio may not be listening: it starts its receiver only after WAKE, and its UART task waits behind a blocking
+//! 2.4 GHz exchange or a flash write. So every message from the F723 is numbered (`Numbered`), the radio acknowledges
+//! it (`ToHost::Ack`), and the F723 sends it again until it does (`Outgoing`); the radio applies it once (`Inbox`).
+//! What the radio says is not acknowledged: the F723 asks for the status once a second.
+//!
+//! The radio releases every key if the F723 goes quiet with something held (the F723 repeats what is held every
+//! `HELD_REPEAT_MS`).
 //!
 //! Wiring: the F723 raises WAKE before it sends and holds it a few milliseconds after, and only then is either
 //! receiver sure to run. The radio speaks only while WAKE is high (it answers with its status). When it has something
@@ -19,6 +23,10 @@ pub const BAUD: u32 = 1_000_000;
 pub const HELD_REPEAT_MS: u32 = 50;
 /// The radio releases everything after this much silence with something held.
 pub const HOST_SILENT_MS: u32 = 200;
+/// How long the F723 waits for the acknowledgement of one attempt ...
+pub const ACK_WAIT_MS: u32 = 5;
+/// ... and how many attempts it makes.
+pub const SEND_TRIES: u8 = 10;
 
 /// The longest message body.
 const MAX_BODY: usize = MAX_REPORT + 8;
@@ -122,6 +130,53 @@ pub enum ToRadio {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToHost {
     Status(Status),
+    /// The message with this number has arrived.
+    Ack(u8),
+}
+
+/// A message from the F723 with its sequence number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Numbered(pub u8, pub ToRadio);
+
+/// A message on its way: the same frame, `SEND_TRIES` times at most.
+pub struct Outgoing {
+    frame: [u8; MAX_FRAME],
+    len: usize,
+    tries: u8,
+}
+
+impl Outgoing {
+    pub fn new(seq: u8, msg: ToRadio) -> Self {
+        let mut frame = [0; MAX_FRAME];
+        let len = encode(&Numbered(seq, msg), &mut frame);
+        Self {
+            frame,
+            len,
+            tries: SEND_TRIES,
+        }
+    }
+
+    /// The bytes to write now, `None` when it is time to give up. Wait `ACK_WAIT_MS` for the ack after each.
+    pub fn attempt(&mut self) -> Option<&[u8]> {
+        self.tries = self.tries.checked_sub(1)?;
+        Some(&self.frame[..self.len])
+    }
+}
+
+/// The radio's memory of the last message.
+///
+/// One sent again (its ack was lost) is applied once. Forget it when WAKE goes low: nothing is sent again after that,
+/// and a restarted F723 counts from the start.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Inbox {
+    last: Option<u8>,
+}
+
+impl Inbox {
+    /// Whether to apply the message with this number.
+    pub fn accept(&mut self, seq: u8) -> bool {
+        self.last.replace(seq) != Some(seq)
+    }
 }
 
 mod ty {
@@ -135,6 +190,7 @@ mod ty {
     pub const BATTERY: u8 = 8;
     pub const GET_STATUS: u8 = 9;
     pub const STATUS: u8 = 0x81;
+    pub const ACK: u8 = 0x82;
 }
 
 /// A message that crosses the UART.
@@ -190,9 +246,28 @@ impl Message for ToRadio {
     }
 }
 
+impl Message for Numbered {
+    fn body(&self, out: &mut [u8]) -> (u8, usize) {
+        out[0] = self.0;
+        let (t, n) = self.1.body(&mut out[1..]);
+        (t, 1 + n)
+    }
+
+    fn parse(t: u8, b: &[u8]) -> Option<Self> {
+        let (&seq, b) = b.split_first()?;
+        Some(Self(seq, ToRadio::parse(t, b)?))
+    }
+}
+
 impl Message for ToHost {
     fn body(&self, out: &mut [u8]) -> (u8, usize) {
-        let Self::Status(s) = self;
+        let s = match self {
+            Self::Status(s) => s,
+            Self::Ack(seq) => {
+                out[0] = *seq;
+                return (ty::ACK, 1);
+            }
+        };
         out[..10].copy_from_slice(&[
             s.mode as u8,
             s.state.map_or(0xFF, |v| v as u8),
@@ -221,6 +296,7 @@ impl Message for ToHost {
                     passkey: pk != 0,
                 }))
             }
+            (ty::ACK, &[seq]) => Some(Self::Ack(seq)),
             _ => None,
         }
     }

@@ -29,10 +29,20 @@ The default build (`cargo fw-build`) is the wired board's and has none of the F7
 |---|---|---|---|
 | Active | | 1 kHz | everything works as wired: rapid trigger, SOCD, knobs, analog WASD, mouse keys |
 | Pause | 2 s | 125 Hz | Stop mode between scans, link kept |
-| Idle | 60 s | 20 Hz | Stop, link kept, relaxed |
-| Deep | 30 min | 10 Hz | Stop, link dropped |
+| Idle | 60 s | 40 Hz | Stop, link kept, relaxed |
+| Deep | 30 min | 40 Hz | Stop, link dropped |
 | Off / Empty | switch out / cell under 3.5 V for 3 s | 10 Hz | nothing is sent; Empty ends above 3.65 V or on USB |
 
+- **Quick taps and what they cost**: the sensors are unpowered between scans, so nothing can wake the chip or latch a
+  key; a tap shorter than the scan period can be missed. Idle and Deep therefore scan every 25 ms. Estimated from the
+  design study's figures (not measured): Idle about 3.8 mA (2.2 at 20 Hz), Deep about 3.5 mA (1.3 at 10 Hz), so an
+  untouched keyboard with 1000 mAh lasts about 10 days instead of 4 weeks. The two constants are in
+  `common/src/power.rs`. A tap's report is kept for 1 s while the link comes back; a Bluetooth reconnect slower than
+  that loses it.
+- **No dongle in reach**: after about 0.1 s of unanswered packets the keyboard sends bursts of 16 (about 30 ms) with
+  pauses doubling from 0.1 to 2 s, about 1.5 % of the time on air. A key change starts the full rate again; without
+  one a returning dongle is found within a few seconds.
+- **F723 to radio UART**: every message is numbered, acknowledged and sent again until it is (10 times, 5 ms apart).
 - **Sensor gating**: rail on 350 us before each scan (100 us ramp, 250 us settle), off after. The short settle is a
   per-key gain, measured every 10 s while no key moves and removed from the readings, so the wired calibration serves
   both. The settle time, and that the sensor outputs discharge the same way between scans, are unproven.
@@ -48,7 +58,7 @@ The default build (`cargo fw-build`) is the wired board's and has none of the F7
 |---|---|---|
 | `Fn+Space` | 2.4 GHz dongle | `lykboard-calib radio mode 2g4` |
 | `Fn+Enter` | Bluetooth | `... radio mode ble` |
-| `Fn+Del` held 2 s | forget the Bluetooth host, pair a new one | `... radio forget` |
+| `Fn+Del` held 2 s | forget the Bluetooth host, pair a new one | keys only (`radio forget` says so) |
 | `Fn+Backspace` | LEDs on the cell, on / off | `... radio battery-leds on` |
 | | cable only | `... radio mode off` |
 
@@ -65,7 +75,7 @@ when asked, then Fn. `radio status` shows the same key fingerprint on both. Hold
 - 32-byte key made on the PC, written over wires only; never on air.
 - Per-session keys from fresh nonces of both ends (HMAC-SHA256); data and acknowledgements ChaCha20-Poly1305 with a
   strictly rising counter. Replayed, altered, forged and recorded packets are dropped.
-- Constant packet length. Keys release after 150 ms of silence.
+- Constant packet length. Keys release 150 ms after the last data not seen before (HELLOs and repeats do not count).
 - **Not hidden**: when packets go (typing rhythm). Jamming stops the link. Not independently reviewed.
 - Anyone with the opened device and an SWD probe can read the key: SWD is left open (no APPROTECT).
 

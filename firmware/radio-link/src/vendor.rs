@@ -2,10 +2,11 @@
 //! own). Answers carry the command in byte 0 and a `result` code in byte 1.
 //!
 //! Writing the pair key takes a hand on the device: Fn held on the keyboard, the button held on the dongle (a dongle
-//! without a key needs none). A program on the PC alone cannot re-pair either.
+//! without a key needs none). A program on the PC alone cannot re-pair either. The keyboard's Bluetooth host is
+//! forgotten only by its own keys (`Fn+Del` held): no command does it.
 
 use crate::air::PairKey;
-use crate::uart::{LinkState, Mode};
+use crate::uart::{LinkState, Mode, ToRadio};
 
 pub const REPORT_LEN: usize = 64;
 
@@ -15,7 +16,7 @@ pub mod cmd {
     pub const SET_KEY: u8 = 0xE1;
     /// Keyboard only.
     pub const SET_MODE: u8 = 0xE2;
-    /// Keyboard: forget the BLE host and accept a new one. Dongle: forget the pair key.
+    /// Dongle: forget the pair key. Keyboard: always refused (`NEEDS_HAND`).
     pub const FORGET: u8 = 0xE3;
     /// Keyboard only.
     pub const BATTERY_LEDS: u8 = 0xE4;
@@ -25,7 +26,7 @@ pub mod cmd {
 pub mod result {
     pub const OK: u8 = 0;
     pub const BAD_ARGUMENT: u8 = 1;
-    /// Hold Fn (keyboard) or the button (dongle) and send it again.
+    /// Hold Fn (keyboard) or the button (dongle) and send it again. For the keyboard's `FORGET`: use its keys.
     pub const NEEDS_HAND: u8 = 2;
     /// No radio answers (keyboard).
     pub const NO_RADIO: u8 = 3;
@@ -55,6 +56,18 @@ impl Request {
             Self::BatteryLeds(on) => b[..2].copy_from_slice(&[cmd::BATTERY_LEDS, u8::from(on)]),
         }
         b
+    }
+
+    /// What the keyboard passes to its radio, or the `result` code to refuse with.
+    pub const fn for_keyboard(self, fn_held: bool) -> Result<ToRadio, u8> {
+        Ok(match self {
+            Self::Status => ToRadio::GetStatus,
+            Self::SetKey(k) if fn_held => ToRadio::SetKey(k),
+            Self::SetMode(m) => ToRadio::SetMode(m),
+            Self::BatteryLeds(on) => ToRadio::SetBatteryLeds(on),
+            // pairing Bluetooth lets a host in range receive the typing: never on a program's word
+            Self::SetKey(_) | Self::Forget => return Err(result::NEEDS_HAND),
+        })
     }
 
     /// `None`: not a wireless command or a bad argument.

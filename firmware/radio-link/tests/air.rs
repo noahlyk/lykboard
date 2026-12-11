@@ -1,5 +1,7 @@
 //! The 2.4 GHz link end to end, and the attacks it has to refuse.
 
+#![allow(clippy::cast_possible_truncation)]
+
 use radio_link::air::{
     CHANNELS, Dongle, Event, KEEPALIVE_HELD_MS, Keyboard, Packet, RELEASE_AFTER_MS, fingerprint,
     radio_address,
@@ -111,7 +113,7 @@ fn types_in_order_and_answers_carry_the_leds() {
     a.keys(&[key::I]);
     a.keys(&[]);
     a.run(20);
-    // the first packets after a handshake are the resync, so the history before the session collapses to the newest
+    // what was typed before the session is only milliseconds old: it is delivered too
     assert!(a.kb.connected());
     assert_eq!(a.kb.leds(), 2);
     a.keys(&[key::H]);
@@ -312,4 +314,139 @@ fn the_two_find_each_other_from_any_channels() {
 fn key_names_differ() {
     assert_ne!(fingerprint(&KEY), fingerprint(&[8; 32]));
     assert_ne!(radio_address(&KEY), radio_address(&[8; 32]));
+}
+
+/// Runs `ms` milliseconds in which the dongle hears the keyboard and none of its answers arrive.
+fn deaf_keyboard(a: &mut Air, ms: u32) {
+    for _ in 0..ms {
+        a.step(Some(1));
+        a.kb.expire(a.now);
+        let released: Vec<_> = a.dongle.tick(a.now).collect();
+        a.host.extend(released);
+    }
+}
+
+#[test]
+fn a_release_the_keyboard_cannot_get_through_does_not_leave_the_key_down() {
+    let mut a = Air::new();
+    a.keys(&[key::W]);
+    a.run(30);
+    deaf_keyboard(&mut a, 2);
+    a.keys(&[]);
+    // long enough for the keyboard to give up on its packet and go back to HELLO
+    deaf_keyboard(&mut a, 1000);
+    assert!(a.sent.iter().any(|p| p.bytes()[0] == 1 && p != &a.sent[0]));
+    assert_eq!(a.typed().last().unwrap(), &Vec::<u8>::new());
+}
+
+#[test]
+fn replayed_data_or_hello_does_not_keep_a_key_down() {
+    for kind in [3u8, 1] {
+        let mut a = Air::new();
+        a.keys(&[key::W]);
+        a.run(30);
+        let p = *a.sent.iter().rfind(|p| p.bytes()[0] == kind).unwrap();
+        for _ in 0..RELEASE_AFTER_MS * 3 {
+            a.now += 1;
+            a.dongle.on_packet(p.bytes(), a.now, || [9; 16]);
+            let released: Vec<_> = a.dongle.tick(a.now).collect();
+            a.host.extend(released);
+        }
+        assert_eq!(a.typed(), [vec![key::W], vec![]], "replaying kind {kind}");
+    }
+}
+
+#[test]
+fn a_tap_with_no_session_reaches_the_host() {
+    let mut a = Air::new();
+    a.keys(&[key::A]);
+    a.keys(&[]);
+    a.run(50);
+    assert_eq!(a.typed(), [vec![key::A], vec![]]);
+}
+
+#[test]
+fn a_button_release_in_flight_when_the_dongle_forgets_the_session_is_said_again() {
+    use steno_common::gamepad::GamepadReport;
+    let down = GamepadReport {
+        buttons: 1,
+        ..GamepadReport::ZERO
+    };
+    let mut a = Air::new();
+    a.kb.push(Report::Gamepad(down), a.now);
+    a.run(30);
+    // the dongle restarts: the keyboard's held button must be said to the new session
+    a.dongle = Dongle::new(KEY);
+    a.host.clear();
+    a.run(400);
+    a.kb.push(Report::Keyboard(NkroReport::default()), a.now);
+    assert!(a.host.contains(&Report::Gamepad(down)), "{:?}", a.host);
+}
+
+/// An exchange takes about 2 ms; the radio module calls `poll` every millisecond.
+fn absent(kb: &mut Keyboard, from: u32, until: u32, held: bool) -> u32 {
+    let (mut now, mut sent) = (from, 0);
+    while now < until {
+        if held && now % 50 == 0 {
+            let mut r = NkroReport::default();
+            r.set(key::W);
+            kb.push(Report::Keyboard(r), now);
+        }
+        if kb.poll(now, 100, || [now as u8; 16]).is_some() {
+            sent += 1;
+            now += 2;
+            kb.on_no_answer();
+        } else {
+            now += 1;
+        }
+        kb.expire(now);
+    }
+    sent
+}
+
+#[test]
+fn an_absent_dongle_costs_little_air_time() {
+    for held in [false, true] {
+        let mut kb = Keyboard::new(KEY);
+        absent(&mut kb, 1000, 11_000, held);
+        // 10 s later: under 2 % of the time on air (2 ms a packet)
+        let sent = absent(&mut kb, 11_000, 21_000, held);
+        assert!(sent <= 100, "held {held}: {sent} packets in 10 s");
+        assert!(sent > 0);
+    }
+}
+
+#[test]
+fn a_dongle_that_comes_back_is_found_at_once_on_a_keypress() {
+    let mut a = Air::new();
+    absent(&mut a.kb, 1000, 60_000, false);
+    a.now = 60_000;
+    a.keys(&[key::A]);
+    a.keys(&[]);
+    a.run(100);
+    assert_eq!(a.typed(), [vec![key::A], vec![]]);
+}
+
+#[test]
+fn a_dongle_that_comes_back_is_found_without_a_keypress() {
+    let mut a = Air::new();
+    absent(&mut a.kb, 1000, 60_000, false);
+    a.now = 60_000;
+    for _ in 0..5000 {
+        a.run(1);
+    }
+    assert!(a.kb.connected());
+}
+
+#[test]
+fn a_tap_into_a_session_the_dongle_has_forgotten_reaches_the_host() {
+    let mut a = Air::new();
+    a.run(150);
+    assert!(a.kb.connected());
+    a.dongle = Dongle::new(KEY);
+    a.host.clear();
+    a.keys(&[key::A]);
+    a.keys(&[]);
+    a.run(400);
+    assert_eq!(a.typed(), [vec![key::A], vec![]]);
 }
