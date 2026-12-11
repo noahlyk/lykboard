@@ -18,7 +18,7 @@
 //! | `profile:2`, `profile:1/4` | on-board profile toggle (and the layer it turns on) |
 //! | `socd:a/d` | of the two, the key pressed last is the only one down |
 //! | `game` | game mode on or off |
-//! | `knob:volup`, `knob:voldown`, `knob:briup`, `knob:bridown` | analog knob: a step, faster the deeper |
+//! | `knob:volup`, `knob:scrollup`, `knob:left`, ... (`knob::KNOBS`) | analog knob: a step, faster the deeper |
 //! | `consumer:0xe2`, `mouse:left`, `mouse:btn1`, `fn`, `mouselayer`, `boot`, `wasd` | board keys |
 
 use std::fmt::Write as _;
@@ -58,7 +58,7 @@ keymap commands (protocol 5; edits are RAM only until `profile save <slot>`, whi
   taps                                      tap statistics of every key (average tap, samples, thresholds)
   heartbeat                                 host heartbeat; prints the active slot, override and raw-key state
 actions: a | ctrl+shift+t | trans | none | mo:N | tg:N | to:N | mt:tap/hold | lt:tap/layer | dt:tap/double | osm:mod | cmd:N |
-         profile:N[/layer] | socd:key/opposing | game | led:toggle|up|down|mode | knob:volup|voldown|briup|bridown | consumer:0xNN | mouse:left|right|up|down|wheelup|wheeldown|panleft|panright|btn1-5 | fn |
+         profile:N[/layer] | socd:key/opposing | game | led:toggle|up|down|mode | knob:volup|voldown|briup|bridown|scrollup|scrolldown|scrollleft|scrollright|up|down|left|right | consumer:0xNN | mouse:left|right|up|down|wheelup|wheeldown|panleft|panright|btn1-5 | fn |
          mouselayer | boot | wasd
 layers: 0-5 or base, fn, mouse, nav, nohrm, cmd";
 
@@ -275,7 +275,7 @@ pub fn parse_action(s: &str) -> Result<Action, String> {
             Action::Socd(parse_usage(k)?, parse_usage(o)?)
         }
         Some(("knob", v)) => Action::Knob(
-            steno_common::knob::by_name(v).ok_or("knob: volup, voldown, briup or bridown")?,
+            steno_common::knob::by_name(v).ok_or("unknown knob (volup, scrollup, left, ...)")?,
         ),
         Some(("consumer", v)) => Action::Consumer(
             u16::from_str_radix(v.trim_start_matches("0x"), 16)
@@ -982,6 +982,10 @@ mod tests {
             "knob:voldown",
             "knob:briup",
             "knob:bridown",
+            "knob:scrollup",
+            "knob:scrollleft",
+            "knob:up",
+            "knob:right",
             "led:toggle",
             "led:up",
             "led:down",

@@ -60,7 +60,7 @@ cross-hand unwrap, chord window 50 ms. Fn is the key under the right pinky (R6C1
 |---|---|
 | `A S D F` | Super Alt Ctrl Shift |
 | `H J K L` | Left Down Up Right |
-| `Y U I O` | Home, PgDn, PgUp, End |
+| `Y U I O` | scroll left, down, up, right ([analog](#analog-knobs-volume-brightness-scroll-arrows)). Home / End are Fn+Y / Fn+O, PgUp / PgDn their own keys |
 | `P`, `N` / `M` | Del / Enter |
 | `, . /` | Vol-, Vol+, Mute |
 | Bksp | command 1 |
@@ -306,23 +306,40 @@ After 10 idle minutes they fade out (`--idle 0` = never) and any key wakes them.
 `leds set --cap 40`. In steno with the brain only Fn + `` ` `` works (the steno keys are taken first). Details, colours and
 limits: `../firmware/docs/leds.md`.
 
-## Analog knobs (volume, brightness)
+## Analog knobs (volume, brightness, scroll, arrows)
 
-A pair of keys can work as a knob that turns faster the deeper it is pressed. The pairs: volume (`knob:volup`,
-`knob:voldown`) and display brightness (`knob:briup`, `knob:bridown`); each works on its own. No key does this by
-default; the commands are in [Everything else](#everything-else) (they put volume on Fn+F2 / Fn+F3 and brightness on
-Fn+F7 / Fn+F8 of the typing slot; each slot has its own keymap). Nothing depends on how long a press takes.
+A pair of keys can work as a knob that turns faster the deeper it is pressed. Each pair works on its own, and nothing
+depends on how long a press takes.
+
+| Pair | Keymap actions | By default |
+|---|---|---|
+| mouse wheel | `knob:scrollup` `knob:scrolldown` | nav layer U (down), I (up) |
+| horizontal wheel | `knob:scrollleft` `knob:scrollright` | nav layer Y, O |
+| volume | `knob:volup` `knob:voldown` | not bound |
+| display brightness | `knob:briup` `knob:bridown` | not bound |
+| arrows | `knob:up` `knob:down` `knob:left` `knob:right` | not bound: the arrow keys stay ordinary keys |
+
+Bind them per slot with `keymap set` ([Everything else](#everything-else)). Analog arrows are one arrow per press and
+repeat only from three quarters down; to have them on the nav layer's H J K L in the typing slot:
+
+```
+calib keymap set typing nav R4C7 knob:left
+calib keymap set typing nav R4C8 knob:down
+calib keymap set typing nav R4C9 knob:up
+calib keymap set typing nav R4C10 knob:right
+```
 
 | Do | Result |
 |---|---|
-| press | exactly one step |
+| press | exactly one step (a wheel notch, an arrow) |
 | stay down to about half travel, however long | nothing more |
-| go deeper | repeats, from nothing at half travel to 15 steps/s from 90 % (about 4/s at 70 %) |
+| go deeper | repeats: volume from nothing at half travel to 15 steps/s from 90 %; brightness 10/s; scroll 40/s (30 sideways) from 45 % to 95 %; arrows 20/s from 75 % to 95 % |
 | ease off, then hold | silent while rising, then slower |
 | let go | nothing |
-| very hard stab (bottomed out in about 10 ms) | one extra step |
+| very hard stab (bottomed out in about 10 ms) | one extra step (volume and brightness only) |
 
-An ordinary tap that bottoms out gives one step; one that **rests** at the bottom longer than about 70 ms gets a
+With Shift held the volume pair runs its own, slower tuning (`mic`, 10/s). An ordinary tap that bottoms out gives
+one step; one that **rests** at the bottom longer than about 70 ms gets a
 second. With **both** keys of a pair down they are one rocker: the up key's rate minus
 the down key's, so the deeper one wins and equal depths stand still. How much one step changes is the host's volume step. Rapid trigger does not apply to
 these keys while they are down. The numbers are `KNOB_*` in `firmware/common/src/settings.rs`; not tried on
@@ -371,7 +388,7 @@ Edits are RAM only until `calib profile save <slot>`. Key ids are `R<row>C<colum
 | One-shot modifier | `calib keymap set typing base R5C1 osm:lshift` |
 | Extra layer (3-5) | `calib keymap set typing base R6C10 mo:3` |
 | Mod-tap timing | `calib modtap set typing --term 150` |
-| [Analog knob](#analog-knobs-volume-brightness): volume | `calib keymap set typing fn R1C3 knob:voldown` and `... R1C4 knob:volup` |
+| [Analog knob](#analog-knobs-volume-brightness-scroll-arrows): volume | `calib keymap set typing fn R1C3 knob:voldown` and `... R1C4 knob:volup` |
 | the same: brightness | `calib keymap set typing fn R1C8 knob:bridown` and `... R1C9 knob:briup` |
 | Host command key (keymux) | `calib keymap set typing fn R4C12 cmd:1` |
 | Host reads keys raw | `calib mode set typing raw --keys R3C3,R3C4` |

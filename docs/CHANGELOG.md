@@ -9,7 +9,7 @@ From the first routed board (2026-11-27) to now, by day, newest first. Numbers a
 
 ## 2026-12-10 (branch `analog-volume`)
 
-- Analog knobs (`knob:volup|voldown|briup|bridown`): key pairs for volume and brightness, one step per press, then a rate that follows the depth (`USAGE.md`). Not bound by default. Host-tested and compiled only.
+- Analog knobs: key pairs for volume, brightness, mouse wheel and arrows, one step per press, then a rate that follows the depth (`USAGE.md`). The nav layer's Y U I O now scroll (were Home PgDn PgUp End). Host-tested and compiled only.
 
 ## 2026-12-09 (branch `leds-fw`)
 

@@ -298,20 +298,29 @@ buttons). Nothing here is timed: no acceleration ramps, no tap-versus-hold.
 
 ## Analog knobs
 
-Keymap action `Knob(usage)` (`lykboard-calib keymap set <slot> <layer> <key> knob:volup|voldown|briup|bridown`; in no
-default keymap). Code `common/src/knob.rs`, numbers `KNOB_*` in `common/src/settings.rs`. Depths are scaled travel
-(0..1000). Nothing is told apart by time (no tap-versus-hold, no repeat delay).
+Keymap action `Knob(code)` (`lykboard-calib keymap set <slot> <layer> <key> knob:<name>`). Code `common/src/knob.rs`,
+shared numbers `KNOB_*` in `common/src/settings.rs`. Depths are scaled travel (0..1000). Nothing is told apart by time
+(no tap-versus-hold, no repeat delay).
 
-`knob::KNOBS` lists the pairs: volume (0xE9 / 0xEA) and display brightness (0x6F / 0x70). Each entry has an up usage, a
-down usage and a curve (`Curve::DEFAULT` unless it overrides it). One engine runs every pair, independently; only the
-consumer report's single slot is shared, so steps take turns. Steps touch the consumer report only: held modifiers
-stay in the keyboard report (Shift+volume, see `docs/USAGE.md`). Scroll is not one of them: it is relative notches on
-the mouse interface, a different output.
+| code | names (up end, down end) | sends | tuning (zero, full, steps/s) |
+|---|---|---|---|
+| 0, 1 | `volup`, `voldown` | consumer 0xE9 / 0xEA | volume 500, 900, 15; with Shift held `mic` 500, 900, 10 |
+| 2, 3 | `briup`, `bridown` | consumer 0x6F / 0x70 | brightness 500, 900, 10 |
+| 4, 5 | `scrollup`, `scrolldown` | wheel notch | scroll 450, 950, 40 |
+| 6, 7 | `scrollright`, `scrollleft` | horizontal notch | hscroll 450, 950, 30 |
+| 8, 9 | `up`, `down` | arrow key | arrows 750, 950, 20 |
+| 10, 11 | `right`, `left` | arrow key | arrows |
 
-- A step is the usage in the consumer report for 8 ms, then at least 8 ms without it.
+`knob::KNOBS` lists the pairs. One engine runs every pair, independently; only the pulse that presses a usage is
+shared, so steps take turns. Held modifiers stay in the keyboard report (Shift+volume, see `docs/USAGE.md`). In the
+default keymaps only the nav layer's Y U I O are bound (scroll). Scroll is whole notches on the mouse interface; no
+high-resolution wheel (it needs a Resolution Multiplier feature report the mouse interface does not have, and it
+would change the units of the mouse keys' wheel too).
+
+- A step is the usage (consumer or key) down for 8 ms, then at least 8 ms without one; a wheel notch is sent at once.
 - **Press:** crossing the actuation point is one step, always. The key is up again above its release point; rapid
   trigger is ignored while it is down.
-- **Rate:** 0 down to depth 500, then `15 * ((d - 500) / 400)^2` steps/s, 15 from 900. Rate times time is summed and
+- **Rate:** 0 down to depth `zero`, then `rate * ((d - zero) / (full - zero))^2` steps/s, `rate` from `full`. Rate times time is summed and
   each whole step sent.
 - **Both keys:** `rate(up) - rate(down)`; the sign is the direction. Zero when the depths are equal.
 - The sum is dropped when the net rate is zero or changes sign, and when a key is let go.
@@ -361,7 +370,7 @@ modifiers `[usage, HID modifier byte]`, 4 consumer `[u16]`, 5 Fn (= MO 1), 6 mou
 WASD toggle, 9 mouse `[code: 0-7 left right up down wheel-up wheel-down pan-left pan-right, 0x11-0x15 buttons]`, 10 MO
 `[layer]`, 11 TG, 12 TO, 13 mod-tap `[tap usage, hold usage]`, 14 tap-dance (two 12-bit parts: kind 0 key, 1 MO, 2
 TG, 3 TO, 4 one-shot; 8-bit argument), 15 one-shot `[modifier usage]`, 16 `CMD` `[u16 id]`, 17 profile toggle
-`[slot]`, 21 analog knob `[u16 usage]` (volume or brightness, see "Analog knobs").
+`[slot]`, 21 analog knob `[code]` (see "Analog knobs").
 
 **Mod-tap settings** (24 bytes): u16 tapping term, roll window, chord window, double-tap window, adaptive margin,
 tap-dance window, one-shot timeout; u8 multi-mod threshold; flags (bit 0 permissive hold, 1 same-hand roll, 2

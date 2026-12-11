@@ -21,7 +21,7 @@ use crate::keymaps::{
     Extra, Keymap, LAYER_BASE, LAYER_CMD, LAYER_FN, LAYER_MOUSE, LAYER_NAV, LAYER_NOHRM,
 };
 use crate::keytable::{NUM_KEYS, key_index};
-use crate::knob::{self, KnobInput};
+use crate::knob::{self, KnobInput, codes};
 use crate::mouse::{MouseAction, MouseInput};
 use keyengine::Ms as Millis;
 use keyengine::buf::Buf;
@@ -79,9 +79,8 @@ pub enum Action {
     GameMode,
     /// An LED control (`led::TOGGLE`, `BRIGHTNESS_UP`, `BRIGHTNESS_DOWN`, `NEXT_MODE`); acts once, at key-down.
     Led(u8),
-    /// One end of an analog knob (`knob::KNOBS`), named by its consumer usage: steps whose rate follows the key's
-    /// depth.
-    Knob(u16),
+    /// One end of an analog knob (`knob::KNOBS`, by `knob::codes`): steps whose rate follows the key's depth.
+    Knob(u8),
 }
 
 /// The `Action::Led` codes.
@@ -265,7 +264,7 @@ pub type SlotDefault = (u8, &'static str, Action);
 // ---- The default profiles follow the owner's keymux config (base layer with the Glove80 overrides, its layers,
 // `game_mode` and steno keys). `docs/USAGE.md` has the tables; `hands/tests/parity.rs` pins the behaviour. ----
 
-use Action::{Cmd, GameMode, ModTap as Mt, NoOp, Socd};
+use Action::{Cmd, GameMode, Knob as Kn, ModTap as Mt, NoOp, Socd};
 
 /// "Back to base": every layer off, in typing, or in gaming while the game mode is on.
 const P_BASE: Action = Action::Profile(1, 0);
@@ -306,7 +305,8 @@ const GAME_KEYS: [SlotDefault; 4] = [
     (B, "R4C4", Socd(k::D, k::A)),
 ];
 
-/// The nav layer (held by the left Alt key). The command key sends id 1.
+/// The nav layer (held by the left Alt key). Y U I O scroll in the directions of H J K L (analog, `knob`). The command
+/// key sends id 1.
 const NAV_LAYER: [SlotDefault; 19] = [
     (NAV, "R4C2", K(k::LGUI)),
     (NAV, "R4C3", K(k::LALT)),
@@ -316,10 +316,10 @@ const NAV_LAYER: [SlotDefault; 19] = [
     (NAV, "R4C8", K(k::DOWN)),
     (NAV, "R4C9", K(k::UP)),
     (NAV, "R4C10", K(k::RIGHT)),
-    (NAV, "R3C9", K(k::PAGE_UP)),
-    (NAV, "R3C8", K(k::PAGE_DOWN)),
-    (NAV, "R3C7", K(k::HOME)),
-    (NAV, "R3C10", K(k::END)),
+    (NAV, "R3C9", Kn(codes::SCROLL_UP)),
+    (NAV, "R3C8", Kn(codes::SCROLL_DOWN)),
+    (NAV, "R3C7", Kn(codes::SCROLL_LEFT)),
+    (NAV, "R3C10", Kn(codes::SCROLL_RIGHT)),
     (NAV, "R3C11", K(k::DELETE)),
     (NAV, "R5C7", K(k::DELETE)),
     (NAV, "R5C8", K(k::ENTER)),
@@ -550,12 +550,9 @@ pub const fn legend(a: Action) -> &'static str {
             MouseAction::PanRight => "Wh\u{2192}",
             MouseAction::Button(_) => "Btn",
         },
-        Action::Knob(u) => match u {
-            c::VOLUME_DOWN => "Vol-",
-            c::VOLUME_UP => "Vol+",
-            c::BRIGHTNESS_DOWN => "Br-",
-            c::BRIGHTNESS_UP => "Br+",
-            _ => "?",
+        Action::Knob(c) => match knob::find(c) {
+            Some((k, end)) => knob::KNOBS[k].legends[end],
+            None => "?",
         },
         Action::Consumer(u) => match u {
             c::MUTE => "Mute",

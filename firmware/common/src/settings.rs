@@ -70,7 +70,7 @@ pub const MOUSE_WHEEL_MAX: u32 = 40;
 /// has its second step.
 pub const KNOB_ZERO_DEPTH: u16 = 500;
 pub const KNOB_FULL_DEPTH: u16 = 900;
-pub const KNOB_MAX_RATE: u32 = 15;
+pub const KNOB_MAX_RATE: u16 = 15;
 /// Each step holds its usage down this long, then up at least this long, so the host sees both.
 pub const KNOB_PULSE_MS: u32 = 8;
 /// A key more than this above the deepest it was is being lifted: no repeat step goes out. Above the sensor noise

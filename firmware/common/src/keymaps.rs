@@ -64,7 +64,7 @@ pub enum Extra {
     Profile(u8, u8),
     GameMode,
     Led(u8),
-    Knob(u16),
+    Knob(u8),
 }
 
 impl ExtraAction for Extra {
@@ -375,7 +375,7 @@ impl Action {
             Self::Socd(u, o) => [kind::SOCD, u, o, 0],
             Self::GameMode => [kind::GAME_MODE, 0, 0, 0],
             Self::Led(c) => [kind::LED, c, 0, 0],
-            Self::Knob(u) => [kind::KNOB, le(u)[0], le(u)[1], 0],
+            Self::Knob(c) => [kind::KNOB, c, 0, 0],
         })
     }
 
@@ -420,7 +420,7 @@ impl Action {
             kind::SOCD => (Self::Socd(b[1], b[2]), 3),
             kind::GAME_MODE => (Self::GameMode, 1),
             kind::LED => (Self::Led(b[1]), 2),
-            kind::KNOB => (Self::Knob(u16_), 3),
+            kind::KNOB => (Self::Knob(b[1]), 2),
             _ => return None,
         };
         if unused(used) { Some(a) } else { None }
@@ -451,9 +451,7 @@ impl Action {
             Self::Profile(s, _) if s as usize >= NUM_SLOTS => Err("profile slot out of range"),
             Self::Profile(_, l) if !layer_ok(l) => Err("layer out of range"),
             Self::Led(c) if c >= crate::keymap::led::COUNT => Err("LED code out of range"),
-            Self::Knob(u) if crate::knob::find(u).is_none() => {
-                Err("a knob does volume or brightness, up or down")
-            }
+            Self::Knob(c) if crate::knob::find(c).is_none() => Err("knob code out of range"),
             Self::Socd(u, o) if u == 0 || o == 0 || u == o => {
                 Err("SOCD needs two different usages")
             }
@@ -489,7 +487,7 @@ impl Action {
             Self::Socd(u, o) => E::Socd(u, o),
             Self::GameMode => E::Extra(Extra::GameMode),
             Self::Led(c) => E::Extra(Extra::Led(c)),
-            Self::Knob(u) => E::Extra(Extra::Knob(u)),
+            Self::Knob(c) => E::Extra(Extra::Knob(c)),
         }
     }
 }

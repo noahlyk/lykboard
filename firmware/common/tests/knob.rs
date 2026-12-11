@@ -9,13 +9,13 @@
 
 use steno_common::engine::Engine;
 use steno_common::hid::consumer::{
-    BRIGHTNESS_DOWN, BRIGHTNESS_UP, MUTE, VOLUME_DOWN as DOWN, VOLUME_UP as UP,
+    BRIGHTNESS_DOWN, BRIGHTNESS_UP, VOLUME_DOWN as DOWN, VOLUME_UP as UP,
 };
 use steno_common::hid::key;
 use steno_common::keymap::{Action, Keyboard};
 use steno_common::keymaps::Keymap;
 use steno_common::keytable::{NUM_KEYS, key_index};
-use steno_common::knob::{Curve, KNOBS, KnobInput, Knobs, keep_down};
+use steno_common::knob::{KnobInput, KnobOut, Knobs, TUNES, Tune, codes, keep_down, tune};
 use steno_common::profile::ProfileSet;
 use steno_common::settings::{KNOB_NOISE, KNOB_PULSE_MS, KNOB_ZERO_DEPTH};
 
@@ -25,6 +25,11 @@ const D: usize = 1;
 const BU: usize = 2;
 const BD: usize = 3;
 const SHIFT: usize = 4;
+/// Scroll up and down, arrow right and left.
+const SU: usize = 5;
+const SD: usize = 6;
+const AR: usize = 7;
+const AL: usize = 8;
 /// Calibrated depths (before the dead zones of 40 at each end): scaled `s` is `40 + s * 0.92`.
 const fn at(scaled: u32) -> u16 {
     (40 + (scaled * 920).div_ceil(1000)) as u16
@@ -37,22 +42,34 @@ struct Board {
     map: Keymap,
     knobs: Knobs,
     depths: [u16; NUM_KEYS],
-    keys: [usize; 5],
+    keys: [usize; 9],
     now: u32,
     /// (time, usage) of every consumer report that differs from the one before.
     reports: Vec<(u32, u16)>,
     /// The keyboard report's modifiers at each of those.
     modifiers: Vec<u8>,
+    tunes: [Tune; 6],
+    /// (time, notches) of the wheel and the pan, and (time, usage) of the knobs' key.
+    wheel: Vec<(u32, i8)>,
+    pan: Vec<(u32, i8)>,
+    arrows: Vec<(u32, u8)>,
 }
 
 impl Board {
     fn new() -> Self {
-        let keys = ["R1C4", "R1C3", "R1C9", "R1C8", "R5C1"].map(|id| key_index(id).unwrap());
+        let keys = [
+            "R1C4", "R1C3", "R1C9", "R1C8", "R5C1", "R3C9", "R3C8", "R4C10", "R4C7",
+        ]
+        .map(|id| key_index(id).unwrap());
         let mut map = Keymap::plain();
-        map.layers[0][keys[U]] = Action::Knob(UP);
-        map.layers[0][keys[D]] = Action::Knob(DOWN);
-        map.layers[0][keys[BU]] = Action::Knob(BRIGHTNESS_UP);
-        map.layers[0][keys[BD]] = Action::Knob(BRIGHTNESS_DOWN);
+        map.layers[0][keys[U]] = Action::Knob(codes::VOL_UP);
+        map.layers[0][keys[D]] = Action::Knob(codes::VOL_DOWN);
+        map.layers[0][keys[BU]] = Action::Knob(codes::BRI_UP);
+        map.layers[0][keys[BD]] = Action::Knob(codes::BRI_DOWN);
+        map.layers[0][keys[SU]] = Action::Knob(codes::SCROLL_UP);
+        map.layers[0][keys[SD]] = Action::Knob(codes::SCROLL_DOWN);
+        map.layers[0][keys[AR]] = Action::Knob(codes::ARROW_RIGHT);
+        map.layers[0][keys[AL]] = Action::Knob(codes::ARROW_LEFT);
         let mut b = Self {
             engine: Engine::new(ProfileSet::defaults()),
             kb: Keyboard::new(),
@@ -64,6 +81,10 @@ impl Board {
             now: u32::MAX - 700,
             reports: Vec::new(),
             modifiers: Vec::new(),
+            tunes: TUNES,
+            wheel: Vec::new(),
+            pan: Vec::new(),
+            arrows: Vec::new(),
         };
         b.run(20);
         b
@@ -84,7 +105,20 @@ impl Board {
                 }
             }
             let input = self.kb.take_knobs(self.engine.scaled());
-            let usage = self.knobs.step(&input, &self.engine, self.now);
+            let shift = self.kb.reports().keyboard.modifiers() & 0x22 != 0;
+            let out: KnobOut = self
+                .knobs
+                .step(&input, &self.engine, &self.tunes, shift, self.now);
+            if out.wheel != 0 {
+                self.wheel.push((self.now, out.wheel));
+            }
+            if out.pan != 0 {
+                self.pan.push((self.now, out.pan));
+            }
+            if out.key != self.arrows.last().map_or(0, |r| r.1) {
+                self.arrows.push((self.now, out.key));
+            }
+            let usage = out.consumer;
             if usage != self.reports.last().map_or(0, |r| r.1) {
                 self.reports.push((self.now, usage));
                 self.modifiers.push(self.kb.reports().keyboard.modifiers());
@@ -160,25 +194,21 @@ fn assert_every(steps: &[(u32, u16)], usage: u16, every: u32) {
 
 #[test]
 fn the_rate_starts_at_zero_and_is_continuous() {
-    let c = Curve::DEFAULT;
-    assert!((0..=KNOB_ZERO_DEPTH).all(|d| c.rate(d) == 0));
+    let c = Tune::DEFAULT;
+    assert!((0..=KNOB_ZERO_DEPTH).all(|d| c.curve(d) == 0));
     // no jump at the boundary, none anywhere
-    assert!(c.rate(KNOB_ZERO_DEPTH + 1) <= 1);
-    assert!((0..1000).all(|d| c.rate(d + 1) >= c.rate(d) && c.rate(d + 1) - c.rate(d) <= 80));
+    assert!(c.curve(KNOB_ZERO_DEPTH + 1) <= 1);
+    assert!((0..1000).all(|d| c.curve(d + 1) >= c.curve(d) && c.curve(d + 1) - c.curve(d) <= 80));
     // steps per 1000 s: a quarter of the maximum half way, the maximum from 900
     assert_eq!(
-        (c.rate(700), c.rate(900), c.rate(1000)),
+        (c.curve(700), c.curve(900), c.curve(1000)),
         (3750, 15000, 15000)
     );
-    // another curve is only other numbers
-    let o = Curve {
-        zero: 300,
-        full: 1000,
-        max_rate: 60,
-    };
-    assert_eq!((o.rate(300), o.rate(650), o.rate(1000)), (0, 15000, 60000));
-    // both pairs run the default
-    assert!(KNOBS.iter().all(|k| k.curve == Curve::DEFAULT));
+    // every default tuning is usable, and arrows start far down
+    assert!(TUNES.iter().all(|t| t.validate().is_ok()));
+    assert_eq!(TUNES[tune::ARROWS].curve(750), 0);
+    assert!(Tune { rate: 63, ..c }.validate().is_err());
+    assert!(Tune { zero: 900, ..c }.validate().is_err());
 }
 
 #[test]
@@ -419,7 +449,7 @@ fn two_pairs_run_independently() {
         "{steps:?}"
     );
     // they share the report, so a step may wait for the other's down and up
-    for (u, every) in [(UP, 67), (BRIGHTNESS_DOWN, 267)] {
+    for (u, every) in [(UP, 67), (BRIGHTNESS_DOWN, 400)] {
         let g = gaps(&of(u), u);
         assert!(
             g.iter().all(|&g| g.abs_diff(every) <= 2 * KNOB_PULSE_MS),
@@ -427,7 +457,7 @@ fn two_pairs_run_independently() {
         );
     }
     assert!((58..=61).contains(&of(UP).len()), "{}", of(UP).len());
-    assert!((14..=16).contains(&of(BRIGHTNESS_DOWN).len()));
+    assert!((9..=11).contains(&of(BRIGHTNESS_DOWN).len()));
     // letting one pair go leaves the other alone, and the two pairs are no rocker: up against up
     b.move_to(BD, 0, 8);
     b.move_to(BU, 900, 40);
@@ -465,23 +495,83 @@ fn shift_stays_in_the_keyboard_report() {
 }
 
 #[test]
+fn shift_selects_the_mic_tuning() {
+    for (shift, every) in [(false, 67), (true, 100)] {
+        let mut b = Board::new();
+        if shift {
+            b.move_to(SHIFT, 1000, 20);
+        }
+        b.press(U, 1000);
+        b.run(100);
+        assert_every(&b.quiet(1000), UP, every);
+    }
+}
+
+#[test]
+fn scroll_is_notches() {
+    let mut b = Board::new();
+    // a press is one notch, no press and release, and a shallow rest adds none
+    b.press(SU, 450);
+    b.run(3000);
+    b.move_to(SU, 0, 5);
+    b.run(100);
+    assert_eq!(b.wheel.len(), 1);
+    assert_eq!(b.wheel[0].1, 1);
+    // down the other way, at the tuning's rate: 40 notches/s at the bottom
+    b.wheel.clear();
+    b.press(SD, 1000);
+    b.run(1000);
+    assert!((39..=43).contains(&b.wheel.len()), "{}", b.wheel.len());
+    assert!(b.wheel.iter().all(|n| n.1 == -1));
+    assert!(b.pan.is_empty() && b.reports.is_empty() && b.arrows.is_empty());
+}
+
+#[test]
+fn an_arrow_is_one_per_press_until_far_down() {
+    let mut b = Board::new();
+    b.press(AR, 700);
+    b.run(3000);
+    b.move_to(AR, 0, 5);
+    b.run(100);
+    let downs = |b: &Board| b.arrows.iter().filter(|a| a.1 != 0).count();
+    assert_eq!(downs(&b), 1);
+    assert_eq!(b.arrows[0].1, key::RIGHT);
+    assert_eq!(b.arrows[1].1, 0, "released at once: no host auto-repeat");
+    // a hard, bottomed-out tap is still one arrow
+    b.arrows.clear();
+    b.move_to(AL, 1000, 2);
+    b.run(30);
+    b.move_to(AL, 0, 3);
+    b.run(100);
+    assert_eq!(downs(&b), 1);
+    // far down it repeats
+    b.arrows.clear();
+    b.press(AL, 1000);
+    b.run(1000);
+    assert!((19..=22).contains(&downs(&b)), "{}", downs(&b));
+}
+
+#[test]
 fn reset_forgets_everything() {
     let mut r = Knobs::new();
     let engine = Engine::new(ProfileSet::defaults());
     let mut input = KnobInput::default();
     input.0[0].pressed[0] = Some(0);
-    input.hold(UP, 0, 500);
-    assert_eq!(r.step(&input, &engine, 0), UP);
+    input.hold(codes::VOL_UP, 0, 500);
+    assert_eq!(r.step(&input, &engine, &TUNES, false, 0).consumer, UP);
     r.reset();
-    assert_eq!(r.step(&KnobInput::default(), &engine, 1), 0);
+    assert_eq!(
+        r.step(&KnobInput::default(), &engine, &TUNES, false, 1),
+        KnobOut::default()
+    );
 }
 
 #[test]
-fn volume_and_brightness_survive_the_wire() {
-    for u in [UP, DOWN, BRIGHTNESS_UP, BRIGHTNESS_DOWN] {
-        let a = Action::Knob(u);
+fn every_end_survives_the_wire() {
+    for code in 0..12 {
+        let a = Action::Knob(code);
         assert!(a.validate().is_ok());
         assert_eq!(Action::decode(a.encode().unwrap()), Some(a));
     }
-    assert!(Action::Knob(MUTE).validate().is_err());
+    assert!(Action::Knob(12).validate().is_err());
 }

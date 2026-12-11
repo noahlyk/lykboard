@@ -33,7 +33,6 @@ const L: &str = "R4C10";
 const SEMI: &str = "R4C11";
 const W: &str = "R3C3";
 const E: &str = "R3C4";
-const U: &str = "R3C8";
 
 const HRM: [(&str, u8, u8); 8] = [
     (A, k::A, k::LGUI),
@@ -172,10 +171,6 @@ fn alt_key_holds_the_nav_layer() {
         (J, k::DOWN),
         (KKEY, k::UP),
         (L, k::RIGHT),
-        ("R3C9", k::PAGE_UP),
-        (U, k::PAGE_DOWN),
-        ("R3C7", k::HOME),
-        ("R3C10", k::END),
         ("R3C11", k::DELETE),
         ("R5C7", k::DELETE),
         ("R5C8", k::ENTER),

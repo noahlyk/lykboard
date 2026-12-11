@@ -1,21 +1,23 @@
 //! Analog knobs: pairs of keys that turn something up and down, a step per press and then a rate that follows how
 //! deep the keys are. Nothing is classified by time: there is no tap-versus-hold, no delay.
 //!
-//! Each entry of `KNOBS` is one pair: the usage of its up end, of its down end, and its curve. A keymap binds any key
-//! to either usage (`Action::Knob`). Pairs share nothing but the consumer report's one slot, so their steps take turns.
-//! The default curve and the other numbers are `KNOB_*` in `settings`.
+//! Each entry of `KNOBS` is one pair: what its two ends send and which tuning (`TUNES`) it runs. A keymap binds any
+//! key to either end (`Action::Knob`, by `code`). Pairs share nothing but the pulse that presses a usage, so their
+//! steps take turns.
 //!
-//! The step goes out in the consumer report; the keyboard report is not touched, so a held Shift arrives with it
-//! (the OS can bind Shift+VolumeUp to the microphone).
+//! A step is a short press of a consumer usage (volume, brightness) or of a key (the arrows), or one wheel notch
+//! (scroll; relative, so no press and release). The keyboard report's other keys are not touched, so a held Shift
+//! arrives with a volume step (the OS can bind Shift+VolumeUp to the microphone); while Shift is held the volume pair
+//! runs the `mic` tuning.
 //!
 //! For each pair:
 //!
 //! - **Press.** Crossing the actuation point is one step, always. The key is up again above its release point (not
 //!   when rapid trigger says so, `keep_down`), so noise at actuation gives nothing more.
-//! - **Depth.** `Curve::rate(depth)` steps per second: zero down to `zero` (about half travel), then growing smoothly
-//!   from zero to `max_rate` at `full`. Rate times time is summed; each whole step is sent. A press may be as slow,
-//!   and rest as long, as it likes in the shallow part: one step.
-//! - **Both keys.** One rocker: the net rate is `rate(up) - rate(down)` (the deepest key of each), its sign the
+//! - **Depth.** `Tune::curve(depth)` steps per second: zero down to `zero`, then growing smoothly from zero to `rate`
+//!   at `full`. Rate times time is summed; each whole step is sent. A press may be as slow, and rest as long, as it
+//!   likes in the shallow part: one step.
+//! - **Both keys.** One rocker: the net rate is `curve(up) - curve(down)` (the deepest key of each), its sign the
 //!   direction. Equal depths, or both shallow, are zero.
 //! - **The sum is forgotten** when the net rate is zero, changes sign, or a key is let go.
 //! - **Rising keys are silent.** Each held key has a gate (`Gate`). It closes when the key is more than
@@ -24,19 +26,16 @@
 //!   pair sums nothing and sends no repeat step. So letting go sends nothing. The limits: a step due within the
 //!   first `KNOB_NOISE` of a lift still goes out, and a lift slower than one depth unit in `KNOB_SETTLE_MS` counts
 //!   as holding.
-//! - **Stab** (optional, `KNOB_STAB_RISE` = 0 turns it off). A very hard stroke adds one step to its press (part of
-//!   the press: it goes out even if the key is already on its way up).
-//!
-//! A scroll wheel would be another kind of output (relative notches on the mouse interface, no press and release);
-//! only consumer usages are done here.
+//! - **Stab** (`Tune::stab`; `KNOB_STAB_RISE` = 0 turns it off everywhere). A very hard stroke adds one step to its
+//!   press (part of the press: it goes out even if the key is already on its way up).
 
 use crate::engine::Engine;
-use crate::hid::consumer;
+use crate::hid::{consumer, key};
 use crate::keymap::Keyboard;
 use crate::keytable::NUM_KEYS;
 use crate::settings::{
     KNOB_FULL_DEPTH, KNOB_MAX_RATE, KNOB_NOISE, KNOB_PULSE_MS, KNOB_SETTLE_MS, KNOB_STAB_BASE_MS,
-    KNOB_STAB_MS, KNOB_STAB_RISE, KNOB_ZERO_DEPTH,
+    KNOB_STAB_MS, KNOB_STAB_RISE, KNOB_ZERO_DEPTH, TRAVEL_FULL,
 };
 
 /// Press and stab steps of one end that may wait for their turn.
@@ -50,95 +49,220 @@ const MAX_DT_MS: u32 = 10;
 pub const UP: usize = 0;
 pub const DOWN: usize = 1;
 
-/// How a key's depth becomes a repeat rate.
+/// How a pair behaves: how a key's depth becomes a repeat rate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Curve {
+pub struct Tune {
     /// No repeat down to this scaled depth.
     pub zero: u16,
-    /// `max_rate` from this depth on.
+    /// `rate` from this depth on.
     pub full: u16,
-    /// Steps per second.
-    pub max_rate: u32,
+    /// Steps per second at `full`.
+    pub rate: u16,
+    /// A very hard stroke adds a step.
+    pub stab: bool,
 }
 
-impl Curve {
+/// The highest `Tune::rate`: a step down and up fits it.
+pub const MAX_RATE: u16 = (1000 / (2 * KNOB_PULSE_MS)) as u16;
+
+impl Tune {
     pub const DEFAULT: Self = Self {
         zero: KNOB_ZERO_DEPTH,
         full: KNOB_FULL_DEPTH,
-        max_rate: KNOB_MAX_RATE,
+        rate: KNOB_MAX_RATE,
+        stab: true,
     };
 
     /// Repeat rate of a key at scaled depth `depth`, in thousandths of a step per second: the square of the way from
     /// `zero` to `full`.
-    pub const fn rate(&self, depth: u16) -> u32 {
+    pub const fn curve(self, depth: u16) -> u32 {
         if depth <= self.zero {
             return 0;
         }
         let d = if depth > self.full { self.full } else { depth };
         let x = (d - self.zero) as u32;
         let range = (self.full - self.zero) as u32;
-        // u64: an override may have a high rate over a wide range
-        (self.max_rate as u64 * 1000 * (x * x) as u64 / (range * range) as u64) as u32
+        (self.rate as u64 * 1000 * (x * x) as u64 / (range * range) as u64) as u32
     }
 
-    const fn valid(self) -> bool {
-        // a step down and up fits the fastest repeat
-        self.zero < self.full && self.max_rate > 0 && 2 * KNOB_PULSE_MS * self.max_rate <= 1000
+    pub const fn validate(self) -> Result<(), &'static str> {
+        if self.zero >= self.full || self.full > TRAVEL_FULL {
+            return Err("zero must lie below full, full at most 1000");
+        }
+        if self.rate == 0 || self.rate > MAX_RATE {
+            return Err("rate must be 1..=62 steps per second");
+        }
+        Ok(())
     }
+}
+
+/// Indices into `TUNES`.
+pub mod tune {
+    pub const VOLUME: usize = 0;
+    /// The volume pair while Shift is held.
+    pub const MIC: usize = 1;
+    pub const BRIGHTNESS: usize = 2;
+    pub const SCROLL: usize = 3;
+    pub const HSCROLL: usize = 4;
+    pub const ARROWS: usize = 5;
+}
+pub const NUM_TUNES: usize = 6;
+pub const TUNE_NAMES: [&str; NUM_TUNES] =
+    ["volume", "mic", "brightness", "scroll", "hscroll", "arrows"];
+
+/// The default tunings, by `tune` index.
+pub const TUNES: [Tune; NUM_TUNES] = [
+    Tune::DEFAULT,
+    Tune {
+        rate: 10,
+        ..Tune::DEFAULT
+    },
+    Tune {
+        rate: 10,
+        ..Tune::DEFAULT
+    },
+    Tune {
+        zero: 450,
+        full: 950,
+        rate: 40,
+        stab: false,
+    },
+    Tune {
+        zero: 450,
+        full: 950,
+        rate: 30,
+        stab: false,
+    },
+    // arrows: a press is one arrow, the repeat only well down
+    Tune {
+        zero: 750,
+        full: 950,
+        rate: 20,
+        stab: false,
+    },
+];
+
+/// What one step of one end of a pair is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Output {
+    /// A consumer usage, pressed and released.
+    Consumer(u16),
+    /// A keyboard usage, pressed and released.
+    Key(u8),
+    /// A wheel notch: positive is away from the user.
+    Wheel(i8),
+    /// A horizontal notch: positive is right.
+    Pan(i8),
 }
 
 /// One pair.
 #[derive(Clone, Copy, Debug)]
 pub struct Knob {
-    /// The consumer usages of its ends, `[UP]` and `[DOWN]`.
-    pub usages: [u16; 2],
-    /// Their names, as `lykboard-calib` spells them.
+    /// Its ends, `[UP]` and `[DOWN]` (right and left for the horizontal ones).
+    pub out: [Output; 2],
+    /// Their names, as `lykboard-calib` spells them, and their key legends.
     pub names: [&'static str; 2],
-    pub curve: Curve,
+    pub legends: [&'static str; 2],
+    /// Its `tune` index, and the one while Shift is held.
+    pub tune: usize,
+    pub shift_tune: usize,
 }
 
-/// Every pair there is. Another one is another entry; give it its own `curve` if the default does not suit it.
-pub const KNOBS: [Knob; 2] = [
+const fn pair(
+    out: [Output; 2],
+    names: [&'static str; 2],
+    legends: [&'static str; 2],
+    tune: usize,
+) -> Knob {
     Knob {
-        usages: [consumer::VOLUME_UP, consumer::VOLUME_DOWN],
-        names: ["volup", "voldown"],
-        curve: Curve::DEFAULT,
-    },
+        out,
+        names,
+        legends,
+        tune,
+        shift_tune: tune,
+    }
+}
+
+/// Every pair there is. A key's code is `2 * pair + end` (`code`), so new pairs go at the end.
+pub const KNOBS: [Knob; 6] = [
     Knob {
-        usages: [consumer::BRIGHTNESS_UP, consumer::BRIGHTNESS_DOWN],
-        names: ["briup", "bridown"],
-        curve: Curve::DEFAULT,
+        shift_tune: tune::MIC,
+        ..pair(
+            [
+                Output::Consumer(consumer::VOLUME_UP),
+                Output::Consumer(consumer::VOLUME_DOWN),
+            ],
+            ["volup", "voldown"],
+            ["Vol+", "Vol-"],
+            tune::VOLUME,
+        )
     },
+    pair(
+        [
+            Output::Consumer(consumer::BRIGHTNESS_UP),
+            Output::Consumer(consumer::BRIGHTNESS_DOWN),
+        ],
+        ["briup", "bridown"],
+        ["Br+", "Br-"],
+        tune::BRIGHTNESS,
+    ),
+    pair(
+        [Output::Wheel(1), Output::Wheel(-1)],
+        ["scrollup", "scrolldown"],
+        ["Scr\u{2191}", "Scr\u{2193}"],
+        tune::SCROLL,
+    ),
+    pair(
+        [Output::Pan(1), Output::Pan(-1)],
+        ["scrollright", "scrollleft"],
+        ["Scr\u{2192}", "Scr\u{2190}"],
+        tune::HSCROLL,
+    ),
+    pair(
+        [Output::Key(key::UP), Output::Key(key::DOWN)],
+        ["up", "down"],
+        ["\u{2191}", "\u{2193}"],
+        tune::ARROWS,
+    ),
+    pair(
+        [Output::Key(key::RIGHT), Output::Key(key::LEFT)],
+        ["right", "left"],
+        ["\u{2192}", "\u{2190}"],
+        tune::ARROWS,
+    ),
 ];
 pub const NUM_KNOBS: usize = KNOBS.len();
 
-/// The pair and the end (`UP`, `DOWN`) that send `usage`.
-pub const fn find(usage: u16) -> Option<(usize, usize)> {
-    let mut k = 0;
-    while k < NUM_KNOBS {
-        let mut end = 0;
-        while end < 2 {
-            if KNOBS[k].usages[end] == usage {
-                return Some((k, end));
-            }
-            end += 1;
-        }
-        k += 1;
-    }
-    None
+/// The key codes of the pairs' ends.
+pub mod codes {
+    pub const VOL_UP: u8 = 0;
+    pub const VOL_DOWN: u8 = 1;
+    pub const BRI_UP: u8 = 2;
+    pub const BRI_DOWN: u8 = 3;
+    pub const SCROLL_UP: u8 = 4;
+    pub const SCROLL_DOWN: u8 = 5;
+    pub const SCROLL_RIGHT: u8 = 6;
+    pub const SCROLL_LEFT: u8 = 7;
+    pub const ARROW_UP: u8 = 8;
+    pub const ARROW_DOWN: u8 = 9;
+    pub const ARROW_RIGHT: u8 = 10;
+    pub const ARROW_LEFT: u8 = 11;
 }
 
-/// The usage called `name` (`Knob::names`).
-pub fn by_name(name: &str) -> Option<u16> {
-    KNOBS
-        .iter()
-        .flat_map(|k| k.names.into_iter().zip(k.usages))
-        .find_map(|(n, u)| (n == name).then_some(u))
+/// The pair and the end (`UP`, `DOWN`) of a key code.
+pub const fn find(code: u8) -> Option<(usize, usize)> {
+    let (k, end) = (code as usize / 2, code as usize % 2);
+    if k < NUM_KNOBS { Some((k, end)) } else { None }
 }
 
-/// The name of `usage`.
-pub fn name(usage: u16) -> Option<&'static str> {
-    find(usage).map(|(k, end)| KNOBS[k].names[end])
+/// The code of the end called `name` (`Knob::names`).
+pub fn by_name(name: &str) -> Option<u8> {
+    (0..2 * NUM_KNOBS as u8).find(|&c| self::name(c) == Some(name))
+}
+
+/// The name of an end.
+pub fn name(code: u8) -> Option<&'static str> {
+    find(code).map(|(k, end)| KNOBS[k].names[end])
 }
 
 /// Keeps every held knob key down in `down` while it is past its release point. It only ever adds to `down`.
@@ -176,8 +300,8 @@ impl KnobInput {
     );
 
     /// Adds a held key.
-    pub fn hold(&mut self, usage: u16, key: u8, depth: u16) {
-        if let Some((k, end)) = find(usage) {
+    pub fn hold(&mut self, code: u8, key: u8, depth: u16) {
+        if let Some((k, end)) = find(code) {
             let held = &mut self.0[k].held[end];
             if held.is_none_or(|(_, d)| depth > d) {
                 *held = Some((key, depth));
@@ -274,6 +398,15 @@ impl Gate {
     }
 }
 
+/// What the knobs send this scan: `consumer` and `key` are down now (0: none), `wheel` and `pan` are notches to move.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KnobOut {
+    pub consumer: u16,
+    pub key: u8,
+    pub wheel: i8,
+    pub pan: i8,
+}
+
 /// A press whose speed is still being read.
 #[derive(Clone, Copy, Debug)]
 struct Stab {
@@ -338,7 +471,7 @@ impl Pair {
         }
     }
 
-    fn read_stab(&mut self, depths: &[u16; NUM_KEYS], now: u32) {
+    fn read_stab(&mut self, depths: &[u16; NUM_KEYS], enabled: bool, now: u32) {
         let Some(mut s) = self.stab else {
             return;
         };
@@ -348,18 +481,18 @@ impl Pair {
             return;
         }
         self.stab = None;
-        if s.peak - s.base >= KNOB_STAB_RISE {
+        if enabled && s.peak - s.base >= KNOB_STAB_RISE {
             self.owe(s.end);
         }
     }
 
     /// Adds `dt` milliseconds of the net rate.
-    fn sum_up(&mut self, input: &PairInput, curve: Curve, dt: u32, now: u32) {
+    fn sum_up(&mut self, input: &PairInput, tune: Tune, dt: u32, now: u32) {
         let let_go = (0..2).any(|e| self.gate[e].is_some() && input.held[e].is_none());
         for (gate, held) in self.gate.iter_mut().zip(input.held) {
             *gate = held.map(|(key, depth)| Gate::next(*gate, key, depth, now));
         }
-        let [up, down] = input.held.map(|h| h.map_or(0, |(_, d)| curve.rate(d)));
+        let [up, down] = input.held.map(|h| h.map_or(0, |(_, d)| tune.curve(d)));
         let dir = if down > up { DOWN } else { UP };
         let net = up.abs_diff(down);
         if let_go || net == 0 || dir != self.dir {
@@ -391,13 +524,13 @@ impl Pair {
     }
 }
 
-/// Turns the held knob keys into consumer presses and releases. One `step` per scan.
+/// Turns the held knob keys into steps. One `step` per scan.
 #[derive(Clone, Copy, Debug)]
 pub struct Knobs {
     history: History,
     pairs: [Pair; NUM_KNOBS],
     /// The usage that is down, since when.
-    down: Option<(u16, u32)>,
+    down: Option<(Output, u32)>,
     /// When the last step came up; `None` once the gap is over.
     up_since: Option<u32>,
     /// The pair whose turn it is.
@@ -425,19 +558,50 @@ impl Knobs {
         *self = Self::new();
     }
 
-    /// One scan at time `now` (milliseconds), after the engine's: the usage that is down now, 0 for none.
-    pub fn step(&mut self, input: &KnobInput, engine: &Engine, now: u32) -> u16 {
+    /// One scan at time `now` (milliseconds), after the engine's, with Shift held or not.
+    pub fn step(
+        &mut self,
+        input: &KnobInput,
+        engine: &Engine,
+        tunes: &[Tune; NUM_TUNES],
+        shift: bool,
+        now: u32,
+    ) -> KnobOut {
         let depths = engine.scaled();
-        for (pair, i) in self.pairs.iter_mut().zip(&input.0) {
+        let tune = KNOBS.map(|k| tunes[if shift { k.shift_tune } else { k.tune }]);
+        for ((pair, i), t) in self.pairs.iter_mut().zip(&input.0).zip(tune) {
             pair.presses(i, depths, &self.history, now);
-            pair.read_stab(depths, now);
+            pair.read_stab(depths, t.stab, now);
         }
         let dt = self.history.push(depths, now).min(MAX_DT_MS);
-        for ((pair, i), knob) in self.pairs.iter_mut().zip(&input.0).zip(&KNOBS) {
-            pair.sum_up(i, knob.curve, dt, now);
+        for ((pair, i), t) in self.pairs.iter_mut().zip(&input.0).zip(tune) {
+            pair.sum_up(i, t, dt, now);
         }
+        let mut out = KnobOut::default();
+        self.notches(&mut out);
         self.pulse(now);
-        self.down.map_or(0, |(u, _)| u)
+        match self.down {
+            Some((Output::Consumer(u), _)) => out.consumer = u,
+            Some((Output::Key(u), _)) => out.key = u,
+            _ => {}
+        }
+        out
+    }
+
+    /// The wheel pairs: a notch is a count, not a press, so it goes out at once.
+    fn notches(&mut self, out: &mut KnobOut) {
+        for (pair, knob) in self.pairs.iter_mut().zip(&KNOBS) {
+            if !matches!(knob.out[UP], Output::Wheel(_) | Output::Pan(_)) {
+                continue;
+            }
+            while let Some(end) = pair.take() {
+                match knob.out[end] {
+                    Output::Wheel(n) => out.wheel = out.wheel.saturating_add(n),
+                    Output::Pan(n) => out.pan = out.pan.saturating_add(n),
+                    Output::Consumer(_) | Output::Key(_) => {}
+                }
+            }
+        }
     }
 
     /// Ends the step that is down, and starts the next one that is due: the pairs take turns.
@@ -460,7 +624,7 @@ impl Knobs {
         for n in 0..NUM_KNOBS {
             let k = (self.turn + n) % NUM_KNOBS;
             if let Some(end) = self.pairs[k].take() {
-                self.down = Some((KNOBS[k].usages[end], now));
+                self.down = Some((KNOBS[k].out[end], now));
                 self.turn = (k + 1) % NUM_KNOBS;
                 return;
             }
@@ -469,10 +633,10 @@ impl Knobs {
 }
 
 const _: () = {
-    let mut k = 0;
-    while k < NUM_KNOBS {
-        assert!(KNOBS[k].curve.valid(), "a knob's curve");
-        k += 1;
+    let mut t = 0;
+    while t < NUM_TUNES {
+        assert!(TUNES[t].validate().is_ok(), "a default tuning");
+        t += 1;
     }
     assert!(KNOB_STAB_BASE_MS >= 1);
 };

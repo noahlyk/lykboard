@@ -757,7 +757,7 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
         let mut taps = NkroReport::default();
         let mut edges = false;
         let mut mouse_input = None;
-        let mut knob_step = 0;
+        let mut knob = knob::KnobOut::default();
         let mut gaming = false;
         let (calibrating, reports) = with_shared(|s| {
             s.calibrator.feed(&keys);
@@ -845,7 +845,10 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             if calibrating {
                 knobs.reset();
             } else {
-                knob_step = knobs.step(&input, &s.profiles.engine, ms);
+                // Shift, either side, selects the microphone's tuning for the volume pair
+                let modifiers = reports.as_ref().unwrap_or(&held).keyboard.modifiers();
+                let shift = modifiers & 0x22 != 0;
+                knob = knobs.step(&input, &s.profiles.engine, &knob::TUNES, shift, ms);
             }
             // Measurement mode: read-only, after everything above has run; one load and branch when it is off.
             if DEBUG_ON.load(Ordering::Relaxed) {
@@ -914,12 +917,18 @@ async fn scan_task(mut scanner: scan::Scanner) -> ! {
             }
             let mut r = held;
             r.keyboard.merge(&taps);
+            // An arrow knob's step
+            if knob.key != 0 {
+                r.keyboard.set(knob.key);
+            }
+            m.wheel = m.wheel.saturating_add(knob.wheel);
+            m.pan = m.pan.saturating_add(knob.pan);
             steno::observe(&r.keyboard, m.buttons, gaming, ms);
             // A knob step takes the consumer report while it is down.
-            let mut consumer = if knob_step == 0 {
+            let mut consumer = if knob.consumer == 0 {
                 r.consumer.usage()
             } else {
-                knob_step
+                knob.consumer
             };
             let suspended = SUSPENDED.load(Ordering::Relaxed);
             let delivered = !REPORTS.signaled();
