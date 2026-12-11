@@ -1,0 +1,37 @@
+# The wireless revision's two nRF52840 firmwares (not part of the firmware/ workspace: another chip, and its
+# critical-section and time-driver choices would clash). The protocol logic they run is host-tested in
+# ../radio-link; this is the hardware glue. Compiled only, never run. Build: see README.md.
+[workspace]
+resolver = "3"
+members = ["nrf", "keyboard", "receiver"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+rust-version = "1.90"
+
+[workspace.dependencies]
+lykboard-radio-link = { path = "../radio-link" }
+steno-common = { path = "../common" }
+lykboard-nrf = { path = "nrf" }
+embassy-nrf = { version = "0.11.0", features = ["nrf52840", "time-driver-rtc1", "gpiote", "unstable-pac", "rt"] }
+embassy-executor = { version = "0.10.0", features = ["platform-cortex-m", "executor-thread"] }
+embassy-time = "0.5.1"
+embassy-sync = "0.8.0"
+embassy-futures = "0.1.2"
+embassy-usb = { version = "0.6.0", default-features = false, features = ["max-interface-count-7", "max-handler-count-8"] }
+embedded-io-async = "0.7.0"
+cortex-m = "0.7.7"
+cortex-m-rt = "0.7.5"
+static_cell = "2.1.1"
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+debug = 2
+incremental = false
+
+[profile.dev]
+opt-level = 1

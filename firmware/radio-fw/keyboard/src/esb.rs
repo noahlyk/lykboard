@@ -1,0 +1,161 @@
+//! The 2.4 GHz mode: `radio_link::air::Keyboard` on the RADIO peripheral. Blocking exchanges of about a millisecond
+//! at most, a yield after each, so the UART is served in between.
+
+use embassy_futures::select::{Either3, select3};
+use embassy_futures::yield_now;
+use embassy_nrf::nvmc::Nvmc;
+use embassy_nrf::peripherals::{NVMC, RNG};
+use embassy_nrf::rng::Rng;
+use embassy_nrf::{Peri, pac};
+use embassy_time::{Instant, Timer};
+use lykboard_nrf::phy::Phy;
+use lykboard_nrf::store::{PAGE, PAGES};
+use radio_link::air::{Keyboard, MAX_PACKET, NONCE_LEN, radio_address};
+use radio_link::uart::{LinkState, Power};
+use static_cell::StaticCell;
+
+use crate::{CHANGED, COMMANDS, Command, REPORTS, publish, state};
+
+/// How often the dongle hears from an idle keyboard.
+const ACTIVE_KEEPALIVE_MS: u32 = 100;
+const IDLE_KEEPALIVE_MS: u32 = 1000;
+
+fn now_ms() -> u32 {
+    Instant::now().as_millis() as u32
+}
+
+/// Writes both copies of the settings and resets if asked (a new mode).
+fn save(nvmc: &mut Nvmc<'_>, reset: bool) {
+    use embedded_storage::nor_flash::NorFlash;
+    let b = state(|s| s.settings.serialize());
+    for at in PAGES {
+        if nvmc.erase(at, at + PAGE).is_ok() {
+            let _ = nvmc.write(at, &b);
+        }
+    }
+    if reset {
+        cortex_m::peripheral::SCB::sys_reset();
+    }
+}
+
+/// Cable only: no radio, the settings still work.
+pub async fn idle(nvmc: Peri<'static, NVMC>) -> ! {
+    let mut nvmc = Nvmc::new(nvmc);
+    publish(|s| s.link = LinkState::Off);
+    loop {
+        match select3(COMMANDS.receive(), REPORTS.receive(), CHANGED.wait()).await {
+            Either3::First(Command::Save { reset }) => save(&mut nvmc, reset),
+            Either3::First(Command::SetKey(k)) => {
+                publish(|s| s.settings.key = Some(k));
+                save(&mut nvmc, false);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn hf_clock(on: bool) {
+    let clock = pac::CLOCK;
+    if on {
+        clock.events_hfclkstarted().write_value(0);
+        clock.tasks_hfclkstart().write_value(1);
+        while clock.events_hfclkstarted().read() == 0 {}
+    } else {
+        clock.tasks_hfclkstop().write_value(1);
+    }
+}
+
+pub async fn run(rng: Peri<'static, RNG>, nvmc: Peri<'static, NVMC>) -> ! {
+    static BUF: StaticCell<[u8; 1 + MAX_PACKET]> = StaticCell::new();
+    let mut phy = Phy::new(BUF.init([0; 1 + MAX_PACKET]));
+    let mut rng = Rng::new_blocking(rng);
+    let mut nvmc = Nvmc::new(nvmc);
+    let mut link: Option<Keyboard> = None;
+    let mut clock = true;
+    let mut last_expire = 0;
+    loop {
+        let (power, key) = state(|s| (s.power, s.settings.key));
+        if link.is_none()
+            && let Some(key) = key
+        {
+            phy.configure(radio_address(&key));
+            link = Some(Keyboard::new(key));
+        }
+        let on = power != Power::Off;
+        // the 32 MHz crystal costs a few hundred microamps: off with the link
+        let busy = link.as_ref().is_some_and(|l| !l.queue.is_empty());
+        if (on || busy) != clock {
+            clock = on || busy;
+            hf_clock(clock);
+        }
+
+        if let (Some(link), true) = (link.as_mut(), clock) {
+            let keepalive = match power {
+                Power::Active => ACTIVE_KEEPALIVE_MS,
+                Power::Idle => IDLE_KEEPALIVE_MS,
+                Power::Off => 0,
+            };
+            // a few packets, then give the UART a turn
+            for _ in 0..4 {
+                let now = now_ms();
+                let nonce = || {
+                    let mut n = [0; NONCE_LEN];
+                    rng.blocking_fill_bytes(&mut n);
+                    n
+                };
+                let Some(packet) = link.poll(now, keepalive, nonce) else {
+                    break;
+                };
+                match phy.exchange(link.channel(), packet.bytes()) {
+                    Some(answer) => link.on_answer(answer.bytes(), now_ms()),
+                    None => link.on_no_answer(),
+                }
+                yield_now().await;
+            }
+            let now = now_ms();
+            if now.wrapping_sub(last_expire) >= 100 {
+                last_expire = now;
+                link.expire(now);
+            }
+        }
+        let leds = link.as_ref().map_or(0, Keyboard::leds);
+        let connected = link.as_ref().is_some_and(Keyboard::connected);
+        publish(|s| {
+            s.leds = leds;
+            s.link = if s.settings.key.is_none() {
+                LinkState::NoKey
+            } else if !on {
+                LinkState::Off
+            } else if connected {
+                LinkState::Connected
+            } else {
+                LinkState::Searching
+            };
+        });
+
+        // with the link up: every millisecond (retries, keepalives); without: only on news
+        let tick = Timer::after_millis(if on || busy { 1 } else { 60_000 });
+        match select3(REPORTS.receive(), COMMANDS.receive(), select_tick(tick)).await {
+            Either3::First(r) => {
+                if let Some(l) = link.as_mut() {
+                    l.push(r, now_ms());
+                    while let Ok(r) = REPORTS.try_receive() {
+                        l.push(r, now_ms());
+                    }
+                }
+            }
+            Either3::Second(Command::Save { reset }) => save(&mut nvmc, reset),
+            Either3::Second(Command::SetKey(k)) => {
+                publish(|s| s.settings.key = Some(k));
+                save(&mut nvmc, false);
+                link = None;
+            }
+            Either3::Second(Command::PairBle | Command::Passkey(_)) | Either3::Third(()) => {}
+        }
+    }
+}
+
+/// The tick, or a change of power level.
+async fn select_tick(tick: Timer) {
+    embassy_futures::select::select(tick, CHANGED.wait()).await;
+}

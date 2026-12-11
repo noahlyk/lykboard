@@ -1,5 +1,7 @@
 //! The wireless power rules, and the features that must keep working at battery scan rates.
 
+#![allow(clippy::cast_possible_truncation)]
+
 use steno_common::engine::Engine;
 use steno_common::hid::key;
 use steno_common::keymap::{Action, DEFAULT_KEYMAP, Keyboard};

@@ -71,15 +71,18 @@ pub mod switch;
 pub mod timing;
 pub mod usbfs;
 
-/// USB identity. 0x1209 is pid.codes; 0x0001-0x0002 are pid.codes test PIDs (fine on one's own desk, not for
+/// USB identity. 0x1209 is pid.codes; 0x0001-0x0003 are pid.codes test PIDs (fine on one's own desk, not for
 /// distribution). Get a real PID from pid.codes before sharing the firmware.
 pub mod usb_ids {
     pub const VID: u16 = 0x1209;
     pub const PID_APP: u16 = 0x0001;
     pub const PID_BOOTLOADER: u16 = 0x0002;
+    /// The wireless revision's 2.4 GHz dongle.
+    pub const PID_RECEIVER: u16 = 0x0003;
     pub const MANUFACTURER: &str = "lykboard";
     pub const PRODUCT_APP: &str = "lykboard";
     pub const PRODUCT_BOOTLOADER: &str = "lykboard DFU";
+    pub const PRODUCT_RECEIVER: &str = "lykboard receiver";
     /// USB interface numbers of the app, in the order the app registers them.
     pub const IF_KEYBOARD: u8 = 0;
     pub const IF_CONSUMER: u8 = 1;
