@@ -1,4 +1,4 @@
-//! The BLE HID report map and the report bytes behind each report ID (`report::kind`).
+//! BLE: when pairing is open, the HID report map and the report bytes behind each report ID (`report::kind`).
 //!
 //! The keyboard report is cut to 19 bytes (modifiers and usages 0x00-0x8F) so that it fits a notification at the
 //! default ATT MTU of 23; every usage in the keymap is below that (tested). Consumer, mouse and gamepad are as on USB.
@@ -8,6 +8,46 @@ use steno_common::hid::{CONSUMER_REPORT_DESCRIPTOR, NkroReport};
 use steno_common::mouse::MOUSE_REPORT_DESCRIPTOR;
 
 use crate::report::kind;
+use crate::uart::LinkState;
+
+/// Pairing stays open this long after the keyboard asked for it.
+pub const PAIR_WINDOW_MS: u32 = 60_000;
+
+/// The one way into pairing: the F723 asking (its keys, or a program after the gesture). Selecting Bluetooth with no
+/// bonded host does not open it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PairWindow(Option<u32>);
+
+impl PairWindow {
+    pub const fn open(&mut self, now: u32) {
+        self.0 = Some(now);
+    }
+
+    pub const fn close(&mut self) {
+        self.0 = None;
+    }
+
+    /// Milliseconds left, `None` when shut.
+    pub fn left(&mut self, now: u32) -> Option<u32> {
+        let left = PAIR_WINDOW_MS.checked_sub(now.wrapping_sub(self.0?));
+        let left = left.filter(|&l| l > 0);
+        if left.is_none() {
+            self.0 = None;
+        }
+        left
+    }
+}
+
+/// Whether to advertise, and what to call it.
+pub const fn advertising(bonded: bool, window: Option<u32>) -> Option<LinkState> {
+    if bonded {
+        Some(LinkState::Searching)
+    } else if window.is_some() {
+        Some(LinkState::Pairing)
+    } else {
+        None
+    }
+}
 
 pub const KEYBOARD_BITMAP: usize = 18;
 pub const KEYBOARD_LEN: usize = 1 + KEYBOARD_BITMAP;

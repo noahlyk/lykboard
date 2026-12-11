@@ -1,9 +1,9 @@
 //! Wireless vendor HID commands 0xE0-0xEF, 64-byte reports: the keyboard (F723 vendor interface) and the dongle (its
 //! own). Answers carry the command in byte 0 and a `result` code in byte 1.
 //!
-//! Writing the pair key takes a hand on the device: Fn held on the keyboard, the button held on the dongle (a dongle
-//! without a key needs none). A program on the PC alone cannot re-pair either. The keyboard's Bluetooth host is
-//! forgotten only by its own keys (`Fn+Del` held): no command does it.
+//! Writing the pair key takes a hand on the device: on the keyboard `Fn+Space` held 2 s (`gesture`), on the dongle its
+//! button (a dongle without a key needs none). The same hold lets `FORGET` open Bluetooth pairing. Each hold allows
+//! one command, within 10 s. `SET_MODE` needs none: it never opens pairing.
 
 use crate::air::PairKey;
 use crate::uart::{LinkState, Mode, ToRadio};
@@ -16,7 +16,7 @@ pub mod cmd {
     pub const SET_KEY: u8 = 0xE1;
     /// Keyboard only.
     pub const SET_MODE: u8 = 0xE2;
-    /// Dongle: forget the pair key. Keyboard: always refused (`NEEDS_HAND`).
+    /// Keyboard: forget the BLE host and accept a new one. Dongle: forget the pair key.
     pub const FORGET: u8 = 0xE3;
     /// Keyboard only.
     pub const BATTERY_LEDS: u8 = 0xE4;
@@ -26,7 +26,7 @@ pub mod cmd {
 pub mod result {
     pub const OK: u8 = 0;
     pub const BAD_ARGUMENT: u8 = 1;
-    /// Hold Fn (keyboard) or the button (dongle) and send it again. For the keyboard's `FORGET`: use its keys.
+    /// Hold `Fn+Space` for 2 s (keyboard) or the button (dongle) and send it again.
     pub const NEEDS_HAND: u8 = 2;
     /// No radio answers (keyboard).
     pub const NO_RADIO: u8 = 3;
@@ -58,15 +58,18 @@ impl Request {
         b
     }
 
-    /// What the keyboard passes to its radio, or the `result` code to refuse with.
-    pub const fn for_keyboard(self, fn_held: bool) -> Result<ToRadio, u8> {
+    /// What the keyboard passes to its radio, or the `result` code to refuse with. `confirm` uses up the gesture and
+    /// is asked only for the commands that need it.
+    pub fn for_keyboard(self, confirm: impl FnOnce() -> bool) -> Result<ToRadio, u8> {
+        if matches!(self, Self::SetKey(_) | Self::Forget) && !confirm() {
+            return Err(result::NEEDS_HAND);
+        }
         Ok(match self {
             Self::Status => ToRadio::GetStatus,
-            Self::SetKey(k) if fn_held => ToRadio::SetKey(k),
             Self::SetMode(m) => ToRadio::SetMode(m),
             Self::BatteryLeds(on) => ToRadio::SetBatteryLeds(on),
-            // pairing Bluetooth lets a host in range receive the typing: never on a program's word
-            Self::SetKey(_) | Self::Forget => return Err(result::NEEDS_HAND),
+            Self::SetKey(k) => ToRadio::SetKey(k),
+            Self::Forget => ToRadio::PairBle,
         })
     }
 

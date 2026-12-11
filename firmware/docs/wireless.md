@@ -56,17 +56,23 @@ The default build (`cargo fw-build`) is the wired board's and has none of the F7
 
 | Keys | Does | Tool |
 |---|---|---|
-| `Fn+Space` | 2.4 GHz dongle | `lykboard-calib radio mode 2g4` |
+| `Fn+Space` (tap) | 2.4 GHz dongle | `lykboard-calib radio mode 2g4` |
 | `Fn+Enter` | Bluetooth | `... radio mode ble` |
-| `Fn+Del` held 2 s | forget the Bluetooth host, pair a new one | keys only (`radio forget` says so) |
+| `Fn+Del` held 2 s | forget the Bluetooth host, pair a new one | `... radio forget`, then the hold below |
+| `Fn+Space` held 2 s | allow one `radio pair` or `radio forget` (within 10 s) | |
 | `Fn+Backspace` | LEDs on the cell, on / off | `... radio battery-leds on` |
 | | cable only | `... radio mode off` |
 
-`Fn` + the four thumb keys is fixed (not a keymap action). Pairing Bluetooth: if the host shows six digits, type
-them on the number row and Enter. Battery level reaches the host over the BLE battery service.
+`Fn` + the four thumb keys is fixed: the physical keys, not keymap actions, so no keymap can move them.
+
+**Bluetooth pairing is open for one minute, only after it was asked for** (`Fn+Del` held, or `radio forget` and the
+`Fn+Space` hold). Switching to Bluetooth with no bonded host does not open it: the radio stays silent. So the first
+pairing is `Fn+Del` held 2 s too. On USB the radio is off: unplug within that minute. If the host shows six digits,
+type them on the number row and Enter. Battery level reaches the host over the BLE battery service.
 
 **Pairing the dongle** (once): plug in keyboard and dongle, `lykboard-calib radio pair`, hold the dongle's button
-when asked, then Fn. `radio status` shows the same key fingerprint on both. Holding the button 5 s forgets the key.
+when asked, then `Fn+Space` on the keyboard for 2 s. `radio status` shows the same key fingerprint on both. Holding
+the button 5 s forgets the key. A tap of `Fn+Space` acts when let go; held 2 s it does not switch the mode.
 
 ## Security
 
@@ -77,6 +83,8 @@ when asked, then Fn. `radio status` shows the same key fingerprint on both. Hold
   strictly rising counter. Replayed, altered, forged and recorded packets are dropped.
 - Constant packet length. Keys release 150 ms after the last data not seen before (HELLOs and repeats do not count).
 - **Not hidden**: when packets go (typing rhythm). Jamming stops the link. Not independently reviewed.
+- **What the hold does not stop**: it guards the commands, not the firmware. A program with access to the keyboard's
+  USB can ask for DFU and flash other firmware, and then none of this applies.
 - Anyone with the opened device and an SWD probe can read the key: SWD is left open (no APPROTECT).
 
 Bluetooth: LE Secure Connections only (TrouBLE's own pairing code), one bonded host, keys notified only to it over an

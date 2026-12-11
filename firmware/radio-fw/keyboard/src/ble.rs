@@ -277,13 +277,22 @@ pub async fn run(spawner: Spawner, p: Peripherals) -> ! {
                 idle_once(&mut queue, &mut flash, &stack).await;
                 continue;
             }
-            publish(|s| {
-                s.link = if s.settings.bond.is_some() {
-                    LinkState::Searching
-                } else {
-                    LinkState::Pairing
-                };
-            });
+            // no bond and nobody asked to pair: not a sound, whatever switched the mode to Bluetooth
+            let bonded = state(|s| s.settings.bond.is_some());
+            let window = state(|s| s.pair.left(Instant::now().as_millis() as u32));
+            let Some(link) = radio_link::ble::advertising(bonded, window) else {
+                publish(|s| s.link = LinkState::Off);
+                idle_once(&mut queue, &mut flash, &stack).await;
+                continue;
+            };
+            publish(|s| s.link = link);
+            // pairing stops being offered when its time is up
+            let shut = async {
+                match window {
+                    Some(ms) if !bonded => Timer::after_millis(u64::from(ms)).await,
+                    _ => core::future::pending().await,
+                }
+            };
             let advertise = async {
                 let advertiser = peripheral
                     .advertise(
@@ -297,15 +306,15 @@ pub async fn run(spawner: Spawner, p: Peripherals) -> ! {
                 Ok::<_, BleHostError<sdc::Error>>(advertiser.accept().await?)
             };
             // a command or a power change drops the advertisement and starts the loop again
-            let connection =
-                match select(advertise, idle_once(&mut queue, &mut flash, &stack)).await {
-                    Either::First(Ok(c)) => c,
-                    Either::First(Err(_)) => {
-                        Timer::after_secs(1).await;
-                        continue;
-                    }
-                    Either::Second(()) => continue,
-                };
+            let other = select(idle_once(&mut queue, &mut flash, &stack), shut);
+            let connection = match select(advertise, other).await {
+                Either::First(Ok(c)) => c,
+                Either::First(Err(_)) => {
+                    Timer::after_secs(1).await;
+                    continue;
+                }
+                Either::Second(_) => continue,
+            };
             let Ok(connection) = connection.with_attribute_server(&server) else {
                 continue;
             };
@@ -332,6 +341,7 @@ async fn forget<C: Controller, P: PacketPool>(stack: &Stack<'_, C, P>, flash: &m
     if let Some(bond) = state(|s| s.settings.bond.take()) {
         let _ = stack.remove_bond_information(to_stack(&bond).identity);
     }
+    state(|s| s.pair.open(Instant::now().as_millis() as u32));
     save(flash, false).await;
 }
 
@@ -367,7 +377,9 @@ async fn connected(
     queue: &mut ReportQueue,
     flash: &mut Flash<'_>,
 ) {
-    let pairing = state(|s| s.settings.bond.is_none());
+    let pairing = state(|s| {
+        s.settings.bond.is_none() && s.pair.left(Instant::now().as_millis() as u32).is_some()
+    });
     let _ = conn.raw().set_bondable(pairing);
     let since = Instant::now();
     let mut held = Held::default();
@@ -442,7 +454,10 @@ async fn connected(
                 publish(|s| s.passkey_wanted = false);
                 match bond {
                     Some(bond) if pairing => {
-                        publish(|s| s.settings.bond = Some(from_stack(&bond)));
+                        publish(|s| {
+                            s.settings.bond = Some(from_stack(&bond));
+                            s.pair.close();
+                        });
                         save(flash, false).await;
                     }
                     _ if !conn.raw().is_bonded_peer() => conn.raw().disconnect(),

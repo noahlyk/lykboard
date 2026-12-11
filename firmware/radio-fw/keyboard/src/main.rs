@@ -48,6 +48,7 @@ use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
 use radio_link::air::{PairKey, fingerprint};
+use radio_link::ble::PairWindow;
 use radio_link::report::Report;
 use radio_link::settings::Settings;
 use radio_link::uart::{LinkState, Mode, Power, Status};
@@ -72,6 +73,8 @@ pub struct State {
     /// The host's keyboard LEDs.
     pub leds: u8,
     pub passkey_wanted: bool,
+    /// BLE pairing, open for a while after the F723 asked.
+    pub pair: PairWindow,
     pub power: Power,
     /// Percent, charging.
     pub battery: (u8, bool),
@@ -111,6 +114,9 @@ pub fn status() -> Status {
     })
 }
 
+/// GPREGRET holds this across the reset into Bluetooth mode when pairing was asked for in another mode.
+pub const PAIR_AFTER_RESET: u8 = 0xB7;
+
 /// A panic resets the module; the F723 and the host both notice the link drop and release the keys.
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
@@ -134,12 +140,21 @@ async fn main(spawner: Spawner) {
     let p = embassy_nrf::init(config);
 
     let settings = lykboard_nrf::store::load();
+    let asked = embassy_nrf::pac::POWER.gpregret().read().gpregret() == PAIR_AFTER_RESET;
+    embassy_nrf::pac::POWER
+        .gpregret()
+        .write(|w| w.set_gpregret(0));
+    let mut pair = PairWindow::default();
+    if asked {
+        pair.open(0);
+    }
     STATE.lock(|s| {
         *s.borrow_mut() = Some(State {
             settings,
             link: LinkState::Off,
             leds: 0,
             passkey_wanted: false,
+            pair,
             power: Power::Off,
             battery: (100, false),
         });

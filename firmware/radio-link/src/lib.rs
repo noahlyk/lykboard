@@ -10,7 +10,8 @@
 //! - `air`: the 2.4 GHz protocol: sessions, encryption, replay protection, stuck-key release, channel hopping.
 //! - `queue`: reports waiting for a link, in order, without a stale backlog.
 //! - `settings`: what the radio chips keep in flash.
-//! - `ble`: the BLE HID report map.
+//! - `ble`: the BLE HID report map, and when pairing is open.
+//! - `gesture`: the key hold that lets a program write the pair key or open pairing.
 //! - `vendor`: the wireless vendor HID commands (keyboard and dongle, `lykboard-calib radio`).
 //! - `pins`: the pin map (placeholders until the board exists).
 
@@ -39,6 +40,7 @@
 
 pub mod air;
 pub mod ble;
+pub mod gesture;
 pub mod pins;
 pub mod queue;
 pub mod report;
