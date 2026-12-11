@@ -367,7 +367,7 @@ latch, a lip at the tail for a fingernail, rounded corners, an LED light hole. P
 |---|---|
 | Slot position | board x 219.8 to 254.8, 65 to 83.6 from the back edge (outer width) |
 | Inner width x height | 16.2 x 5.6 |
-| Inner depth | about 42 (USB-C receiver grew to about 16.0 W x 5.4 T x 41 L; final numbers follow; the 35 / slot x 219.8 figures here are stale) |
+| Inner depth | about 44.2, flush (receiver: 16.0 W x 5.4 T x 44.05 L, bare plug 6.8 + shell 37.25; latch dimple on one side face 1.0 from the tail end, 3.0 above the shell bottom, 0.45 deep, r1; finger scoop at the mouth, over the top face; the 35 / slot x 219.8 figures here are stale) |
 | Side walls and end stop | 1.2 |
 | Floor | case floor recessed 0.4 (1.2 left) |
 | Z (PCB top = 0) | slot -9.6 to -4.0; switch posts end -3.7; no roof inside, a short bridge at the mouth |
@@ -464,3 +464,17 @@ USB pins unused, VBUS open, VDDH = VDD = +3V3.
   **Check the cell plug's polarity with a meter** (PH polarity is not standard).
 - Not proven without hardware: sensor settling and discharge when gated, VDDA dip at the rail edge, the E73's internal
   DC/DC parts (run LDO mode until checked), antenna range, every current figure.
+
+### 9.5 Buying the E73 (both boards depend on it), checked 2026-12-10
+
+LCSC's retail shop no longer returns the part (product API empty for C356849 and C2764963); the 481 pieces seen are JLC's
+parts library (usable with JLC assembly). Loose, from search results only (the shop pages block automated checks, so
+**stock and price are not verified**): RobotShop "ebyte-e73-2g4m08s1c" (about $6.50, about 95 to 110 pieces), eBay seller
+cdebyte (Ebyte's own, about $5.60), ebyteiot.com (Ebyte's shop, about $5). Same footprint variant: E73-2G4M08S1CX
+(C2764963; its manual not compared). Order the modules first.
+
+### 9.6 Case pocket at the final receiver size
+
+Inner depth 44.2 mm: mouth in the right outer wall (board x 257.1), end stop included it reaches board x 211.7, y 65 to
+83.6 from the back. No standoff in that rectangle (nearest: H11 233.6 / 50.0, H19 214.1 / 108.0, H18 243.1 / 98.5), the
+cell bay ends at y 63, and the slot top stays 2.8 mm under the PCB's bottom face. Calculated; no CAD model yet.
