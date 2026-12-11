@@ -11,6 +11,8 @@
    The outer-layer pours are deliberately not counted: a track inside a pour is still the pad's drawn connection;
  * runs drawn cleanly (tools/straighten.py): the number of mid-run width changes and short jogs (route_quality.midrun)
    stays within what that tool left;
+ * how tracks end and meet (tools/joints.py): no end joined by overlap alone and no end poking past its join, beyond the
+   few recorded in quality_limits.json, and no more short segments or off-centre via / pad entries than recorded;
  * every metric of route_quality.py no worse than pcb/quality_limits.json (the no-LED board's numbers on main, except where
    that file states a different limit and why).
 Exit 1 on a violation."""
@@ -26,6 +28,7 @@ import pcbnew
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+import joints  # noqa: E402
 import route_quality  # noqa: E402
 
 
@@ -234,6 +237,9 @@ def main():
     limits_file = os.path.join(ROOT, "quality_limits.json")
     r = route_quality.report(a.pcb)
     r["odd_angle_segments"] = r["angles"].get("odd", 0)
+    found = collections.Counter(f[0] for f in joints.flaws(board))
+    for kind in ("overlap", "stickout", "short", "via", "pad"):
+        r["joint_" + kind] = found[kind]
     if os.path.exists(limits_file):
         for key, lim in json.load(open(limits_file))["limits"].items():
             got = r[key]

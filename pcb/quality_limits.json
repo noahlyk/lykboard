@@ -1,5 +1,5 @@
 {
-  "note": "tools/check_routing.py: the 76-LED board's routing against the no-LED board on main (896 vias, 0 odd angles, 0 acute bends, 171 segments of 0.01-0.2 mm, 208 mm of non-USB copper under 0.2 mm, 601 mm of power at 0.4 mm, 7.86 m in all). Where a limit is looser than main's figure it is because the board has 76 LEDs, 76 more capacitors, the LED chain and the 5 V rails (572 parts). midrun_*: what tools/straighten.py and the hand fixes left (2026-12-10; before: 472 width changes, 201 jogs). corners_90deg / junctions_90deg: no visible right angle (owner); a junction counts as done with a 45 degree copper web in its corners.",
+  "note": "tools/check_routing.py: the 76-LED board's routing against the no-LED board on main (896 vias, 0 odd angles, 0 acute bends, 171 segments of 0.01-0.2 mm, 208 mm of non-USB copper under 0.2 mm, 601 mm of power at 0.4 mm, 7.86 m in all). Where a limit is looser than main's figure it is because the board has 76 LEDs, 76 more capacitors, the LED chain and the 5 V rails (572 parts). midrun_*: what tools/straighten.py and the hand fixes left (2026-12-10; before: 472 width changes, 201 jogs). corners_90deg / junctions_90deg: no visible right angle (owner); a junction counts as done with a 45 degree copper web in its corners. joint_* (tools/joints.py): what the 2026-12-11 hand polish left (before it: 164 overlap-only ends, 15 stick-outs, 62 short segments, 585 via and 478 pad entries); the via and pad ones are bends under the via / pad that no clear path avoided.",
   "limits": {
     "odd_angle_segments": {"max": 0},
     "acute_bends_off_pads": {"max": 0},
@@ -13,6 +13,11 @@
     "midrun_width_changes": {"max": 19},
     "midrun_jogs_under_0.5mm": {"max": 32},
     "corners_90deg": {"max": 0},
-    "junctions_90deg": {"max": 0}
+    "junctions_90deg": {"max": 0},
+    "joint_overlap": {"max": 0},
+    "joint_stickout": {"max": 0},
+    "joint_short": {"max": 26},
+    "joint_via": {"max": 101},
+    "joint_pad": {"max": 254}
   }
 }
