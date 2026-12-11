@@ -9,8 +9,12 @@ Owner requirements: keep full-speed wired USB; USB-C connects and charges; latch
 the USB port (in = on); battery on a plug; hand-built; tight budget; 4 layers; same form factor if possible; efficient on
 battery with all Hall features.
 
-**Short answer on form factor:** not possible with a battery. The cavity under the PCB is 3.0 mm and the switch posts
-use 2.5 mm of it. The case must grow by 3 mm (20.05 to 23.05 mm), or 5 mm for the better switch. Footprint unchanged.
+**Owner since the first draft:** a thicker case is fine; do **both** 2.4 GHz and Bluetooth; the receiver is **our own
+plug-in dongle**, stored in a click-in pocket on the case (section 7).
+
+**Short answer on form factor:** same footprint, thicker. The cavity under the PCB is 3.0 mm and the switch posts use
+2.5 mm of it. Lower standoff **3 to 8 mm** (stock): case **+5 mm, 20.05 to 25.05 mm**. That is what the dongle pocket
+needs; it also gives a 4 mm cell and room for the better switch. (6 mm / +3 mm would hold a 3 mm cell but no dongle.)
 
 ## 1. Radio
 
@@ -42,9 +46,9 @@ Module link to the F723: USART6 PC6/PC7 (free today) plus a data-ready line and 
 | Added latency, scan to host (**est**) | 5 to 15 ms average, worse on a busy 2.4 GHz band | 1 to 2 ms | under 0.3 ms |
 | Gaming | poor | good, not 8 kHz | best |
 
-- Do both on the one module; 2.4 GHz is the gaming link, BLE the any-device fallback.
-- Receiver: Seeed XIAO nRF52840 (C17209540, $10.74, 133 in stock), no soldering. An nRF52840 dongle (PCA10059) or a
-  Pro-Micro clone are alternatives (price **?**). nRF52840 USB is full speed, so 1 kHz is the ceiling.
+- Both on the one module (decided); 2.4 GHz is the gaming link, BLE the any-device fallback.
+- Receiver: our own nRF52840 dongle (section 7), same module as the keyboard. nRF52840 USB is full speed: 1 kHz ceiling.
+  Two Seeed XIAO nRF52840 (C17209540, $10.74, 133 in stock) are only for the bench phase.
 - Keyboard, mouse, consumer and gamepad (analog WASD) reports go over the air. The depth stream, DFU, 8 kHz and
   benchmarking stay wired only.
 - Latencies are estimates until measured with `lykboard-bench`-style timestamps on two dev boards.
@@ -147,9 +151,10 @@ were larger to begin with.
 
 ### 3.6 Battery and runtime
 
-**What fits (repo).** Today: nothing useful (free strips 6.8 mm wide). With the lower standoff 3 to 6 mm (stock length)
-the cavity is 6.0 mm, 3.5 mm clear under the switch posts: a **3.0 mm cell** fits anywhere between the standoffs, up to
-about 40 x 60 mm or 37 x 100 mm (right rear, board x 189 to 229). With 5 mm standoffs only 2.0 mm cells.
+**What fits (repo).** Today: nothing useful (free strips 6.8 mm wide). With the chosen 8 mm standoff the cavity is
+8.0 mm, 5.5 mm clear under the switch posts: a **4 mm cell** fits (about a third more than the 3 mm sizes below; 404060
+about 1100 mAh, **est**), anywhere between the standoffs, up to about 40 x 60 mm or 37 x 100 mm (right rear, board x
+189 to 229, 3 to 63 mm from the back). The runtimes below use 500 to 1200 mAh and hold for either thickness.
 
 | Cell (3 mm, with protection board) | Capacity | Note |
 |---|---|---|
@@ -210,8 +215,7 @@ sense:  switch pole B -> F723 pin (internal pull-up);  VBUS -> F723 pin (wake); 
 - **Safety:** protected cell; 10 k NTC on TS if the cell has one (else a 10 k resistor, and no temperature cut-off);
   check cell plug polarity (not standardised) and fit the reverse FET; insulate the cell from solder joints and keep it
   out of the posts; ribs hold it without pressure; no through-hole tails over it.
-- Connector: JST PH side entry (what cells come with, about 5.5 mm tall **?**, fits the 6 mm cavity with little to
-  spare) or JST SH (C160402, $0.13, 2.9 mm, re-terminate the cell).
+- Connector: JST PH side entry (what cells come with, about 5.5 mm tall **?**, fits the 8 mm cavity) or JST SH (C160402, $0.13, 2.9 mm, re-terminate the cell).
 
 ## 5. Power switch
 
@@ -225,7 +229,7 @@ Latching, right angle, two poles (power + sense). Position out = off, in = on.
 | Life (load / no load) | 10 k / 100 k | 10 k / 10 k | 10 k / 10 k |
 | Rating | 0.1 A 30 V, silver | 0.2 A 30 V, min 50 uA 3 V | 0.1 A 30 V, min 50 uA |
 | Size | body 5.8 x 5.8 x 5.1 deep, SMD | 6.6 wide x 12 deep, about 8.3 below the board, THT | 7.5 x 15.2 x 8.8, THT |
-| Case | +3 mm (6 mm standoff, 0.3 mm floor pocket) | +5 mm (8 mm standoff) | +5 mm and deeper pocket |
+| Height under the PCB | 5.8 (clear) | 8.3 (0.3 mm floor pocket at 8 mm standoff) | 8.8 (deeper pocket) |
 | Feel | light, short, cheap; adequate | firm, long, clear in/out: the good one | long but soft |
 
 - Click and feel cannot be judged from a datasheet: **order the first two and press them.** SPUN (30 k cycles) is too
@@ -264,16 +268,17 @@ Latching, right angle, two poles (power + sense). Position out = off, in = on.
 
 | Per keyboard | USD |
 |---|---|
-| Radio module E73 | 7.78 |
+| Radio module E73 + 32.768 kHz crystal | 7.90 |
 | BQ24075, FETs, LV1T34, passives, connector | about 2.50 |
 | Switch | 0.34 to 1.02 |
 | Cell | about 6 to 10 (**?**) |
-| 6 or 8 mm standoffs, extra print material | about 3 (**est**) |
+| 8 mm standoffs, extra print material | about 3 (**est**) |
 | **Added per keyboard** | **about 20 to 24** |
-| Receiver (optional, one) | 10.74 |
+| Receiver dongle with shell (section 7) | about 9 to 11 |
 | Test parts, once (2 XIAO, TMR samples, both switches) | about 30 |
 
-Batch: 2 keyboards about $52 to $60, 5 keyboards about $110 to $130 (with one receiver each add $11). PCB price
+Batch, each keyboard with its dongle: 2 about $60 to $70, 5 about $150 to $175 (the 5 dongle PCBs are one JLC order).
+Keyboard PCB price
 unchanged (still 4 layers, same size; nothing was ordered yet).
 
 ### Board changes (large: rev C, not a delta)
@@ -298,7 +303,7 @@ cell bay, split.
 - Real MCU/radio currents; every runtime above is calculated.
 - Range and interference with this antenna position and hands on the board; BLE intervals per host.
 - Whether Stop mode, the USB HS PHY and the PHY regulator restart cleanly on replug.
-- Hall bias from the cell's tabs or wires; cell swelling in a 6 mm cavity.
+- Hall bias from the cell's tabs or wires; cell swelling; the dongle latch wearing.
 - Switch feel; PH connector height; E73 certification and height.
 - A wireless keyboard without encryption leaks keystrokes: BLE pairing, and own encryption on 2.4 GHz.
 - Selling it would need regulatory work; a certified module does not cover the whole product.
@@ -308,17 +313,82 @@ cell bay, split.
 | Phase | Do | Gate |
 |---|---|---|
 | 0 (about $40, no PCB) | F723 DISCO + 8 sensor stages + FET: settling, current, noise; 2 XIAO: 2.4 GHz and BLE latency; press both switches; TMR samples | gating works within 1 % repeatably, latency near estimates |
-| 1 | CAD: 6 or 8 mm standoffs, back wall, cell bay; print the back half | cell, switch and plug fit |
-| 2 | rev C board | all checks, wired performance unchanged by design |
+| 1 | CAD: 8 mm standoffs, back wall, cell bay, dongle pocket; print the back right part | cell, switch, plug, dongle click |
+| 2 | rev C board + dongle board | all checks, wired performance unchanged by design |
 | 3 | firmware 1 to 5 on the DISCO + modules first | |
 | 4 | build, measure the tiers, adjust timeouts | |
 
-## 7. Decisions for the owner
+## 7. Receiver dongle and its pocket
 
-1. **Case height and switch.** +3 mm with the XKB switch next to USB (x 136.5), or +5 mm with the Alps SPPJ3 (better
-   feel, tight fit at x 175.6). Recommend: order both switches first; design for **+3 mm XKB** unless it feels bad.
-2. **Radio and receiver.** nRF52840 module on the board, 2.4 GHz receiver plus BLE, brain untouched. Recommend **yes**.
-3. **Sensors.** Recommend **keep Hall, add gating**, and test TMR2617S on the same footprint before any swap.
-   (Fitting only 19 of the 76 sensor capacitors is a bench result, not a decision now.)
-4. **Battery and LEDs.** Recommend a **single protected 3 mm cell, 800 mAh or larger**, LEDs **off on battery** by
-   default (opt-in key), fed from the cell through the level-shifter swap.
+### Board
+
+2 layers, 14 x 22 mm (**est**), all parts on top, antenna end of the module at the far end from the plug with no copper
+under it.
+
+| Part | USB-A | USB-C | Note |
+|---|---|---|---|
+| E73-2G4M08S1C (C356849) | $7.78 | $7.78 | same part and radio code as the keyboard |
+| Plug | AM90 right-angle male (C6386905, $0.07, 6.4 k) | TYPE-C-31-G-03 male (C840338, $0.93, 1.3 k) | |
+| 3.3 V LDO (SOT-23-5), 4.7 uF + 100 nF | about $0.10 | about $0.10 | VDD = VDDH = 3.3 V, 5 V to the module's VBUS pin; the 5 V high-voltage mode would need an inductor on DCCH |
+| USBLC6-2SC6 (C7519) | $0.17 | $0.17 | D- / D+ |
+| 2 x 5.1 k on CC | none | $0.01 | |
+| LED + resistor, DFU/pair button | about $0.10 | about $0.10 | |
+| PCB share (5 pcs) + printed shell | about $1 to 1.5 | about $1 to 1.5 | **est**, not quoted |
+| **Per dongle** | **about $9** | **about $10** | |
+
+| | USB-A | USB-C |
+|---|---|---|
+| Size with shell (W x T x L) | 15.6 x 5.3 x 34 mm (plug 12 sticks out) | 15.6 x 4.4 x 29 mm (plug 6.7) |
+| Plugs into | PCs, TVs, consoles, hubs | laptops, phones, tablets |
+| Hand soldering | very easy | 12 contacts at fine pitch: drag solder, flux, check for shorts |
+| Sturdiness | strong shell, two pegs | small plug on a short board: the shell must support it |
+
+Module soldering: castellated edge pads, iron is enough (check the sample for pads underneath). A 6.2 x 7 mm module
+(HJ-840, C50052094, $7.95, 44) would make a 10 mm-wide dongle but is LGA (hot air) and its certification is **?**.
+A PCB-edge USB-A plug (no connector) needs a 2.0 mm board and gives about the same thickness: not worth it.
+
+### First flash
+
+E73 modules ship blank (Ebyte manual), so USB does nothing yet. SWD pads on the dongle and on the keyboard
+(SWDIO, SWCLK, RESET, 3V3, GND). Once, with a Raspberry Pi Pico as debug probe (about $5, **?**) and `probe-rs`:
+erase-all if the chip arrives locked (APPROTECT), flash bootloader + app and the shared 2.4 GHz key. Later updates go
+over USB (dongle) and over the F723 link (keyboard radio). Pads for pogo pins or three soldered wires.
+
+### Shell
+
+Two printed halves (PETG or MJF PA12, 0.7 mm walls) that snap or glue; no screws. A dimple on one side for the pocket
+latch, a lip at the tail for a fingernail, rounded corners, an LED light hole. Plastic only over the antenna.
+
+### Pocket in the case (needs the 8 mm standoff)
+
+**Right side wall**, mouth in the wall, slot running inward (towards -x):
+
+| | mm |
+|---|---|
+| Slot position | board x 219.8 to 254.8, 65 to 83.6 from the back edge (outer width) |
+| Inner width x height | 16.2 x 5.6 |
+| Inner depth | 35 (USB-A; a USB-C dongle gets a 30 mm end stop) |
+| Side walls and end stop | 1.2 |
+| Floor | case floor recessed 0.4 (1.2 left) |
+| Z (PCB top = 0) | slot -9.6 to -4.0; switch posts end -3.7; no roof inside, a short bridge at the mouth |
+
+- The dongle goes in **plug first** (plug protected), tail flush with the wall, pulled out by the lip.
+- **Click:** a printed cantilever in one slot wall with a 0.4 mm bump into the shell dimple; two 0.15 mm crush ribs stop
+  rattle. **No magnets** (Hall sensors).
+- Clear of everything (repo coordinates): standoffs at (233.5, 50 from back) and (243, 98.5); the cell bay ends at 63;
+  USB, switch and the radio antenna (front, x 56.5 to 68) are far away. Right half of the case; the lap joint is not near.
+- The USB shell is partly ferromagnetic and sits about 3 mm under a few sensors: **?** check their rest values with the
+  dongle in and out (rest tracking should absorb it; if not, move the pocket or use a stainless/brass shell).
+- Wall above the mouth stays about 5 mm; test-print the corner alone first.
+
+## 8. Decisions for the owner
+
+Decided: thicker case, 2.4 GHz **and** Bluetooth, own dongle.
+
+1. **Dongle plug.** USB-A or USB-C. Recommend **USB-A** (any PC, $0.07 plug, trivial to solder); USB-C if your main
+   computer has no free USB-A port.
+2. **Switch.** The height argument is gone with 8 mm standoffs. XKB next to USB (x 136.5, light, short) or Alps SPPJ3
+   (firm, long, tight fit at x 175.6, 51 mm of wall from USB). Recommend **Alps**, after pressing both ($0.34 / $1.02).
+3. **Sensors.** Recommend **keep Hall, add gating**; bench-test TMR2617S on the same footprint before any swap.
+4. **Battery and LEDs.** Recommend **one protected 4 mm cell, about 1000 mAh or more** (3 mm 800 mAh if that is what can
+   be bought), LEDs **off on battery** by default, fed from the cell through the level-shifter swap.
