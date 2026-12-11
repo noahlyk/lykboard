@@ -43,6 +43,7 @@ mod keymaps;
 mod knobs;
 mod leds;
 mod profiles;
+mod radio;
 
 use std::fmt::Write as _;
 use std::io::{BufRead, Write as _};
@@ -74,6 +75,7 @@ commands:
   taps         tap statistics, heartbeat  host heartbeat and switch state (below)
   brain ...    the brain (rev B): status, flash, recover; dict push, lexicon push, unicode (below)
   leds ...     the key LEDs: get, on, off, set, save, defaults, test (below)
+  radio ...    wireless board and dongle: status, pair, mode, forget, battery-leds (below)
   stream       print the live depth stream (analog data for a host program)
                [--every N] [--seconds S] [--csv] [--deadband N --heartbeat MS: activity filter]
 
@@ -100,6 +102,7 @@ enum Command {
     Brain(brain::Cmd),
     Leds(leds::Cmd),
     Knobs(knobs::Cmd),
+    Radio(radio::Cmd),
     Stream {
         every: u16,
         millis: u32,
@@ -132,6 +135,9 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
     }
     if args.first().map(String::as_str) == Some("leds") {
         return leds::parse(&args[1..]).map(Command::Leds);
+    }
+    if args.first().map(String::as_str) == Some("radio") {
+        return radio::parse(&args[1..]).map(Command::Radio);
     }
     if args.first().map(String::as_str) == Some("knob") {
         return knobs::parse(&args[1..]).map(Command::Knobs);
@@ -235,7 +241,36 @@ impl brain::Wire for Board {
     }
 }
 
+impl radio::Device for Board {
+    fn exchange(&self, body: &[u8; REPORT_LEN]) -> Result<[u8; REPORT_LEN], String> {
+        Self::exchange(self, body)
+    }
+}
+
 impl Board {
+    /// The 2.4 GHz dongle's vendor interface.
+    fn open_dongle() -> Result<Self, String> {
+        let api = HidApi::new().map_err(|e| format!("hidapi: {e}"))?;
+        let info = api
+            .device_list()
+            .find(|d| {
+                d.vendor_id() == usb_ids::VID
+                    && d.product_id() == usb_ids::PID_RECEIVER
+                    && (d.usage_page() == 0xFF00 || d.interface_number() == 4)
+            })
+            .ok_or_else(|| {
+                format!(
+                    "no dongle found (USB {:04x}:{:04x}; udev rule: firmware/tools/50-lykboard.rules)",
+                    usb_ids::VID,
+                    usb_ids::PID_RECEIVER
+                )
+            })?;
+        let dev = info
+            .open_device(&api)
+            .map_err(|e| format!("open {}: {e}", info.path().to_string_lossy()))?;
+        Ok(Self { dev })
+    }
+
     fn open() -> Result<Self, String> {
         let api = HidApi::new().map_err(|e| format!("hidapi: {e}"))?;
         let info = api
@@ -637,13 +672,25 @@ fn calibrate(b: &Board) -> Result<(), String> {
 fn run(cmd_: Command) -> Result<(), String> {
     if cmd_ == Command::Help {
         println!(
-            "{USAGE}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}",
+            "{USAGE}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}",
+            radio::USAGE,
             profiles::USAGE,
             keymaps::USAGE,
             brain::USAGE,
             leds::USAGE,
             knobs::USAGE
         );
+        return Ok(());
+    }
+    // either of the two may be the one plugged in
+    if let Command::Radio(cmd) = cmd_ {
+        let (k, d) = (Board::open(), Board::open_dongle());
+        fn device(r: &Result<Board, String>) -> Result<&dyn radio::Device, String> {
+            r.as_ref()
+                .map(|b| b as &dyn radio::Device)
+                .map_err(Clone::clone)
+        }
+        print!("{}", radio::run(cmd, device(&k), device(&d))?);
         return Ok(());
     }
     let b = Board::open()?;
@@ -712,7 +759,7 @@ fn run(cmd_: Command) -> Result<(), String> {
         Command::Brain(cmd) => run_brain(&b, cmd)?,
         Command::Leds(cmd) => print!("{}", leds::run(&b, &cmd)?),
         Command::Knobs(cmd) => print!("{}", knobs::run(&b, &cmd)?),
-        Command::Help => unreachable!(),
+        Command::Help | Command::Radio(_) => unreachable!(),
     }
     Ok(())
 }
