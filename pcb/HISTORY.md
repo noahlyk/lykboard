@@ -428,10 +428,10 @@ Delta on the committed board (`tools/audit_fix.py c314 u401 u401-pads u400-silk`
 
 Routed by a negotiated 45-degree router (scratch, not in the repo), then repaired by hand and with `straighten.py` / `detrap.py`.
 DRC 0 (the 4 known J1 courtyard notes), 0 unconnected, `make check` passes except `check_routing.py`, which still reports (limit in brackets):
-jogs under 0.5 mm 48 (32), short segments 48 (26), via entries off centre 189 (101), pad entries off centre 302 (254).
+jogs under 0.5 mm 46 (32), short segments 50 (26), via entries off centre 195 (101), pad entries off centre 298 (254).
 Done by hand since the first count (jogs 53, 90-degree junctions 6, overlap-only ends 11, stick-out 1, short 55, via 202, pad 300):
 all 6 right-angle junctions have their 45 degree webs, no end is joined by overlap alone, no stick-out, no redundant run, the
 VBAT / SYS stubs on U700 became forks with one 0.25 mm track per 0.5 mm pitch pad, dead-end stubs and a dead branch (two vias) on
 MUX_S2 and UART_RX are gone (1722 vias, 14854 mm).  What is left are bends under vias / pads that a clear 0 / 45 / 90 path does not
 avoid (sliding the neighbouring run onto the line, moving the via onto the bend and taking the track to the pad centre were tried
-by script and blocked by clearance, other-layer tracks or anchored far ends in the rest).  Vias and length limits were raised for the new hardware (1730 / 14860 mm).
+by script and blocked by clearance, other-layer tracks or anchored far ends in the rest: of the 195 via entries 78 vias sit 0.2 mm beside their run and cannot move onto it without touching other copper, 120 further moves failed on via, track or pad clearance; of the 298 pad entries 174 have the far end of the track anchored on another pad or via and 109 have several tracks at the entry).  Vias and length limits were raised for the new hardware (1730 / 14860 mm).
