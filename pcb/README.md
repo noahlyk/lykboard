@@ -200,7 +200,9 @@ Copy `final.kicad_pcb` to `pcb/kicad/steno.kicad_pcb` only when `drc.log` shows 
 - `pkill -f <pattern>` inside the same shell command kills the shell (exit 144).
 - Two background solver runs overwrite each other's `tools/usb_pair.json` entries: run `diffpair.py --fit` one at a time.
 - Strip-table positions are dx from `USB_X`, dy from the back edge (`SWD_POS` was once added to `USB_X` twice).
-- KiCad zone thermal spokes can starve between close parts: the 4-layer GND zones use full pad connection. A rim
+- KiCad zone thermal spokes can starve between close parts. The outer GND / +3V3 pours use thermal relief (0.25 mm gap, 0.3 mm
+  spokes) on the SMD pads so they hand-solder; `tools/pour_relief.py` `SOLID` lists the pads kept solid (LDO tabs, exposed
+  pads, charger, power FETs, USB-C contacts, J700, and five pads where DRC reported one spoke only); inner planes stay solid. A rim
   stitching via next to a part trips the clearance rule (vias are skipped near courtyards).
 - KiCad compares courtyards only on the same side (`check_bottom.py` covers the switch holes).
 - pcbnew: `FOOTPRINT.Duplicate()` returns a bare `BOARD_ITEM`; one board per python process when removing zones (SWIG
@@ -349,6 +351,7 @@ Before enumeration USB 2.0 allows 100 mA; the board draws more from the first mi
 | **B.Cu 1.58 cm2**, F.Cu 0.27 cm2, 8 vias (4f) | **+46 C (70 C/W)** | **+51 C** | +43 C | +69 / +75 C |
 | same, 0.39 W typ | +27 C | +31 C | | +41 / +45 C |
 
+  U301 (both tab pads) stays solid to its pours, so this model is unchanged by the thermal relief on the other SMD pads (the tab's zone connection is the same as before; not re-run).
   B.Cu +3V3 under solid GND is what helps (couples through the FR4, about 40 C/W per cm2); thermal vias into a small
   F.Cu island change < 0.5 C; 35 um copper spreads poorly (73 C/W per square). Junction at 50 C ambient about 96-101 C,
   or about 125 C if theta_JC is junction-to-tab, under 150 / 160 C. **Dropper not added**: 1.0 ohm 1206 in VIN takes

@@ -92,13 +92,15 @@ class RealBoard(unittest.TestCase):
         self.assertIn('elif p_.GetNumber() == "SH":', src)
         self.assertIn("starved", src)
 
-    @unittest.expectedFailure
     def test_smd_pads_have_thermal_relief_to_the_pours(self):
-        """OPEN FINDING (house rule, hand soldering): the outer GND and +3V3 pours are joined to every SMD pad SOLID (the
-        generator keeps them solid on purpose, pcb/README.md section 4: 'zone thermal spokes can starve between close parts').
-        343 SMD pads. Switching the two outer pours to thermal relief gives 1 starved_thermal in DRC and 0 unconnected, but it
-        also changes the LDO tab (U301 pin 2) and the thermal model of pcb/README.md 5.4 (phase 4f), so it is not a local fix."""
-        self.assertEqual([x for x in self.m.solid_pads(self.b) if not x[4]], [])
+        """House rule, hand soldering: the outer GND and +3V3 pours join every SMD pad with a thermal relief (0.25 mm gap, 0.3 mm
+        spokes), except the pads in tools/pour_relief.SOLID (LDO tabs, exposed pads, charger, power FETs, USB-C contacts, J700, and
+        five pads where DRC says only one spoke fits). Measured on the rev C routing: 343 solid SMD pads before, 22 now; DRC 0
+        violations, 0 unconnected, 0 starved_thermal; the +3V3 drop to the MCU stays under its limit (make check, check_power)."""
+        import pour_relief
+        left = [x for x in self.m.solid_pads(self.b) if not x[4] and not pour_relief.solid_pad(x[0], x[1])]
+        self.assertEqual(left, [])
+        self.assertLessEqual(len({(x[0], x[1]) for x in self.m.solid_pads(self.b) if not x[4]}), 22)
 
     def test_the_known_acid_traps_are_pinned(self):
         """8 junctions of two same-net segments at 45 degrees today (3 SENSE_* forks at a 2.2 k pad, 5 +3V3 / +3V3A joints in the MCU

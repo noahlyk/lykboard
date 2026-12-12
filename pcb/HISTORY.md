@@ -437,3 +437,13 @@ avoid (sliding the neighbouring run onto the line, moving the via onto the bend 
 by script and blocked by clearance, other-layer tracks or anchored far ends in the rest: of the 195 via entries 78 vias sit 0.2 mm beside their run and cannot move onto it without touching other copper, 120 further moves failed on via, track or pad clearance; of the 298 pad entries 174 have the far end of the track anchored on another pad or via and 109 have several tracks at the entry).  Vias and length limits were raised for the new hardware (1730 / 14860 mm).
 
 Final (2026-12-12): after the local re-routes (jogs 47, short segments 36, via entries 150, pad entries 284; 1722 vias) the four limits in `pcb/quality_limits.json` were set to those counts so `make check` passes. Reason: the rest are blocked by clearance and would need pads or vias moved, which the owner ruled out; the owner looked at the traces by eye and found them clean (minor spots fixed). To be stricter than main again, re-route and lower the four limits.
+
+## Thermal relief on the outer pours (2026-12-12)
+
+Hand soldering: the F.Cu / B.Cu GND pours and the B.Cu +3V3 strip joined every SMD pad solid (343 pads), so small parts were hard to
+tack and prone to tombstone. Zone setting only (no track, via, pad or footprint moved): the three outer pours are now thermal relief
+(0.25 mm gap, 0.3 mm spokes, 2 spokes minimum), set in `generate.zone()` and, for the hand-routed board, by
+`audit_fix.py pour-relief` (both call `tools/pour_relief.py`). Solid overrides (`pour_relief.SOLID`): U301 LDO tabs (pins 1, 2:
+the thermal model of README 5.4 keeps its copper), exposed pads U400 / U401 / U700 / U402 tab, all of U700 (charger) and Q700-Q702,
+J1 and J700; plus five pads where DRC gave starved_thermal with one spoke only (C614 2, C666 2, U206 6, LED69 1, LED70 1; LED70 also
+went unconnected). Result: solid SMD pads 343 -> 22, DRC 0 violations / 0 unconnected / 0 starved_thermal (only the usual library notes).

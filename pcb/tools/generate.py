@@ -2223,8 +2223,8 @@ BIG = 1000.0
 assert COPPER_LAYERS == 4, "the electronics-under-the-keys board is 4 layers"
 zone(pcbnew.In1_Cu, "GND", FULL)
 zone(pcbnew.In2_Cu, "+3V3S", FULL)           # rev C: the gated sensor / mux rail; +3V3A keeps VDDA / VREF+ only
-zone(pcbnew.F_Cu, "GND", FULL, 0, full=True)
-zone(pcbnew.B_Cu, "GND", FULL, 0, full=True)
+zone(pcbnew.F_Cu, "GND", FULL, 0)                 # thermal relief to the SMD pads (hand soldering); pour_relief.SOLID keeps the heat / current pads solid
+zone(pcbnew.B_Cu, "GND", FULL, 0)
 # Antenna keep-out of the radio module (E73 manual: no copper at the antenna end, on any layer): the antenna strip of
 # U800 (+y end of the module) and the board beside and beyond it, ANT_MARGIN wider than the module.
 ANT_MARGIN = 1.5
@@ -2250,7 +2250,9 @@ _tab = max((p for p in board.FindFootprintByReference("U301").Pads() if p.GetNum
            key=lambda p: p.GetSize().x * p.GetSize().y).GetPosition()      # centred on the tab, clear of pins 1/3
 _lcx, _lcy = pcbnew.ToMM(_tab.x) - KX0, pcbnew.ToMM(_tab.y) - KY0
 _x0, _x1, _y0, _y1 = LDO_HEAT
-zone(pcbnew.B_Cu, "+3V3", _box(_lcx + _x0, _lcy + _y0, _lcx + _x1, _lcy + _y1), 3, clearance=0.25, full=True)
+zone(pcbnew.B_Cu, "+3V3", _box(_lcx + _x0, _lcy + _y0, _lcx + _x1, _lcy + _y1), 3, clearance=0.25)
+import pour_relief  # noqa: E402            (thermal relief on the outer pours, solid overrides for tabs / exposed pads)
+pour_relief.apply(board)
 
 # stitching vias along the rim centre line every RIM_VIA_PITCH: rim ring <-> the other GND copper
 _cs = _grow(OUTLINE, -(RIM_INSET + RIM_W / 2))       # keep the set alive while its outline is read

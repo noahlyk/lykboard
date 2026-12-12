@@ -228,12 +228,15 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--pcb", default=pcbq.DEFAULT_PCB)
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("steps", nargs="+", choices=["j2-relief", "vias-off-pads", "dedupe-stacked", "c314", "u401", "u401-pads", "u400-silk", "vspi"])
+    ap.add_argument("steps", nargs="+", choices=["j2-relief", "vias-off-pads", "dedupe-stacked", "c314", "u401", "u401-pads", "u400-silk", "vspi", "pour-relief"])
     a = ap.parse_args()
     b = pcbq.load(a.pcb)
     for s in a.steps:
         if s in ("c314", "u401", "u401-pads", "u400-silk", "vspi"):
             print({"c314": c314, "u401": u401, "u401-pads": u401_pads, "u400-silk": u400_silk, "vspi": vspi}[s](b))
+        elif s == "pour-relief":
+            import pour_relief
+            print("%d zone(s) set to thermal relief, %d pad(s) set solid" % pour_relief.apply(b))
         elif s == "j2-relief":
             print(j2_relief(b))
         elif s == "dedupe-stacked":

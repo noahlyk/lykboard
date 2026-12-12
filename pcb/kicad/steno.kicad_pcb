@@ -25400,6 +25400,7 @@
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.25)
 			(net "GND")
+			(zone_connect 2)
 			(uuid "1a821ce3-66da-4d8a-bc7a-bea1cd1a2a19")
 		)
 		(pad "MP" smd roundrect
@@ -31636,6 +31637,7 @@
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.25)
 			(net "GND")
+			(zone_connect 2)
 			(uuid "15756e2b-b7e0-463a-8575-a8a077e34765")
 		)
 		(pad "2" smd roundrect
@@ -32158,6 +32160,7 @@
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.25)
 			(net "GND")
+			(zone_connect 2)
 			(uuid "591a8bf5-3e34-4839-a9b3-c814346b529f")
 		)
 		(pad "5" smd roundrect
@@ -32166,6 +32169,7 @@
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.25)
 			(net "GND")
+			(zone_connect 2)
 			(uuid "6b1725a0-089c-4a3e-a93b-84b5f2567a40")
 		)
 		(pad "6" smd roundrect
@@ -32190,6 +32194,7 @@
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.25)
 			(net "GND")
+			(zone_connect 2)
 			(uuid "53c5abe1-eb7f-4834-87a5-d4c64ad3baa3")
 		)
 		(pad "9" smd roundrect
@@ -33158,6 +33163,7 @@
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.25)
 			(net "GND")
+			(zone_connect 2)
 			(uuid "cd90248b-a847-4ad1-85a5-c8ca9df725dc")
 		)
 		(pad "3" smd roundrect
@@ -55794,6 +55800,7 @@
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.25)
 			(net "GND")
+			(zone_connect 2)
 			(uuid "57c2d266-722f-4b9e-a9d6-854c8ca69afa")
 		)
 		(pad "2" smd roundrect
@@ -70956,6 +70963,7 @@
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.25)
 			(net "GND")
+			(zone_connect 2)
 			(uuid "fb64fc16-a5cd-4dd5-82ad-1f7bc6784fc1")
 		)
 		(embedded_fonts no)
@@ -79029,6 +79037,7 @@
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.25)
 			(net "GND")
+			(zone_connect 2)
 			(uuid "d72c3476-b417-46bc-b775-721dea878111")
 		)
 		(pad "7" smd roundrect
@@ -81306,6 +81315,7 @@
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.25)
 			(net "GND")
+			(zone_connect 2)
 			(thermal_bridge_angle 45)
 			(uuid "89fe67ff-1872-4fb1-a94c-dccbe07d2be1")
 		)
@@ -102439,6 +102449,7 @@
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.25)
 			(net "GND")
+			(zone_connect 2)
 			(uuid "11b8bb31-cb3b-4201-92ef-1deb6639d8f0")
 		)
 		(pad "3" smd roundrect
@@ -109434,6 +109445,7 @@
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.25)
 			(net "GND")
+			(zone_connect 2)
 			(uuid "337ab03a-858b-451c-b988-b8c3dc194b03")
 		)
 		(pad "2" smd roundrect
@@ -109442,6 +109454,7 @@
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.25)
 			(net "+3V3")
+			(zone_connect 2)
 			(uuid "4c12b8b3-b6cf-495e-b8c2-7a9ad5d1fea6")
 		)
 		(pad "2" smd roundrect
@@ -109450,6 +109463,7 @@
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.25)
 			(net "+3V3")
+			(zone_connect 2)
 			(uuid "dd57aa00-176c-4bd0-8f40-f2e955a89fe8")
 		)
 		(pad "3" smd roundrect
@@ -112239,6 +112253,7 @@
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.25)
 			(net "GND")
+			(zone_connect 2)
 			(thermal_bridge_angle 45)
 			(uuid "1a124fa4-d1cd-47f2-969c-253a9a6aab93")
 		)
@@ -120007,6 +120022,7 @@
 			(layers "*.Cu" "*.Mask")
 			(remove_unused_layers no)
 			(net "GND")
+			(zone_connect 2)
 			(uuid "8c0307f8-d52d-4b93-a72b-9b555d833d9c")
 		)
 		(pad "57" thru_hole circle
@@ -120016,6 +120032,7 @@
 			(layers "*.Cu" "*.Mask")
 			(remove_unused_layers no)
 			(net "GND")
+			(zone_connect 2)
 			(uuid "70606444-a0c6-410b-b3fd-172759018c1d")
 		)
 		(pad "57" thru_hole circle
@@ -120025,6 +120042,7 @@
 			(layers "*.Cu" "*.Mask")
 			(remove_unused_layers no)
 			(net "GND")
+			(zone_connect 2)
 			(uuid "0e2af92a-ece6-4320-aa1d-8a530612d5f9")
 		)
 		(pad "57" thru_hole circle
@@ -120034,6 +120052,7 @@
 			(layers "*.Cu" "*.Mask")
 			(remove_unused_layers no)
 			(net "GND")
+			(zone_connect 2)
 			(uuid "4c1bf4ff-b150-4639-bf19-30053c2492f5")
 		)
 		(pad "57" thru_hole circle
@@ -120043,6 +120062,7 @@
 			(layers "*.Cu" "*.Mask")
 			(remove_unused_layers no)
 			(net "GND")
+			(zone_connect 2)
 			(uuid "b7543639-112b-4f91-a6a3-e652fee0bd67")
 		)
 		(pad "57" smd rect
@@ -120061,6 +120081,7 @@
 			(layers "*.Cu" "*.Mask")
 			(remove_unused_layers no)
 			(net "GND")
+			(zone_connect 2)
 			(uuid "4019224e-1c09-4769-a399-5d99553c94ab")
 		)
 		(pad "57" thru_hole circle
@@ -120070,6 +120091,7 @@
 			(layers "*.Cu" "*.Mask")
 			(remove_unused_layers no)
 			(net "GND")
+			(zone_connect 2)
 			(uuid "73507674-1255-442b-aca9-e1626e9a53b5")
 		)
 		(pad "57" thru_hole circle
@@ -120079,6 +120101,7 @@
 			(layers "*.Cu" "*.Mask")
 			(remove_unused_layers no)
 			(net "GND")
+			(zone_connect 2)
 			(uuid "518670b4-6109-4caa-9dcd-3a832364a367")
 		)
 		(pad "57" thru_hole circle
@@ -120088,6 +120111,7 @@
 			(layers "*.Cu" "*.Mask")
 			(remove_unused_layers no)
 			(net "GND")
+			(zone_connect 2)
 			(uuid "8348a7ef-aae2-42a6-ac43-35624bdebadb")
 		)
 		(embedded_fonts no)
@@ -125932,6 +125956,7 @@
 			(layers "B.Cu" "B.Mask" "B.Paste")
 			(roundrect_rratio 0.25)
 			(net "GND")
+			(zone_connect 2)
 			(uuid "c2e84297-b1a4-4668-8c7a-ac5fd7d2370e")
 		)
 		(embedded_fonts no)
@@ -194498,7 +194523,7 @@
 		(layer "F.Cu")
 		(uuid "c988061c-7571-47c2-8261-ee2848329517")
 		(hatch edge 0.5)
-		(connect_pads yes
+		(connect_pads
 			(clearance 0.3)
 		)
 		(min_thickness 0.2)
@@ -206111,7 +206136,7 @@
 		(layer "B.Cu")
 		(uuid "aa6f4083-e77f-47b4-b9ba-2083e70eb03f")
 		(hatch edge 0.5)
-		(connect_pads yes
+		(connect_pads
 			(clearance 0.3)
 		)
 		(min_thickness 0.2)
@@ -232101,7 +232126,7 @@
 		(uuid "cefde69f-fdab-404c-834c-a8f26fe68a81")
 		(hatch edge 0.5)
 		(priority 3)
-		(connect_pads yes
+		(connect_pads
 			(clearance 0.25)
 		)
 		(min_thickness 0.2)
