@@ -136860,7 +136860,7 @@
 			(justify mirror)
 		)
 	)
-	(gr_text "lykboard rev 2 gc8d1238"
+	(gr_text "lykboard rev 2 g6f6410c"
 		(at 238.4 41.9 0)
 		(layer "B.SilkS")
 		(uuid "321c174a-237c-4a16-a4ea-4fd7d72b1601")
