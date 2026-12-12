@@ -35,6 +35,7 @@ step "Signal integrity" python3 -I tools/check_si.py
 step "No trespassing"  python3 -I tools/check_trespass.py
 step "Brain decoupling" python3 -I tools/check_decap.py
 step "Via to pad"       python3 -I tools/check_via_pad.py
+step "Orientation"      python3 -I tools/check_orientation.py
 step "LEDs"              python3 -I tools/check_leds.py
 step "Routing hygiene"   python3 -I tools/check_routing.py
 echo; [ $fail = 0 ] && echo "ALL CHECKS PASSED" || echo "SOME CHECKS FAILED"
