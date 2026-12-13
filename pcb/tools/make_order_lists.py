@@ -37,7 +37,7 @@ PACK = {
 NOT_AT_LCSC = {
     "C356849": ("E73-2G4M08S1C", "Ebyte direct: eBay cdebyte, ebyteiot.com or RobotShop (docs/wireless.md 9.5; LCSC no longer lists it; 1 for the board, 1 for the dongle, 1 spare)", 3),
     "C5270022": ("STM32F723VET6", "Mouser 511-STM32F723VET6", 1),
-    "C3025063": ("USB4105-GF-A-060", "Mouser 640-USB4105-GF-A-060 (from the shopping list; 0 stock at LCSC on 2026-11-28)", 2),
+    "C3025063": ("USB4105-GF-A-060", "Mouser 640-USB4105-GF-A-060 (0 stock at LCSC on 2026-11-28)", 3),
 }
 
 
@@ -61,16 +61,21 @@ def spares(qty, value, fp):
 rows = [r for r in csv.DictReader(open(BOM)) if r["populate"] == "yes"]
 os.makedirs(OUT, exist_ok=True)
 lcsc, other = [], []
+COMMENT_FIX = {"C47647": "JST PH-2P 2 mm right-angle SMD battery socket (cell NOT included) JST_PH_S2B-PH-SM4-TB_1x02-1MP_P2.00mm_Horizontal (J700)"}
 for r in rows:
     pn, qty = (r["supplier_pn"].split() or [""])[0], int(r["qty"])      # "C5270022 (see note)" -> C5270022
     n = spares(qty, r["value"], r["footprint"])
     comment = "%s %s (%s)" % (r["value"], r["footprint"], r["refs"])
     if pn in NOT_AT_LCSC:
         name, where, buy = NOT_AT_LCSC[pn]
-        other.append([name, qty, max(buy, n), where, r["refs"]])
+        other.append([name, qty, buy, where, r["refs"]])
     elif pn.startswith("C"):                              # an LCSC number; anything else is bought elsewhere (MPN_ROWS)
         step = PACK.get(pn, 1)
-        lcsc.append([pn, math.ceil(n / step) * step, comment[:120]])
+        lcsc.append([pn, math.ceil(n / step) * step, COMMENT_FIX.get(pn) or comment[:120]])
+    elif "Mouser" in r["supplier_pn"]:
+        pass                                              # in mouser.csv (MPN_ROWS)
+    elif r["supplier_pn"].startswith("("):
+        pass                                              # pads only, not fitted
     else:
         other.append([r["value"], qty, n, "no supplier number in bom.csv: choose a part", r["refs"]])
 def write(name, header, rows_):
@@ -78,7 +83,12 @@ def write(name, header, rows_):
         w = csv.writer(f, lineterminator="\n"); w.writerow(header); w.writerows(rows_)
 
 
-for old in ("lcsc-bom.csv", "other-vendors.csv", "mouser-paste.txt", "digikey-paste.txt", "digikey.csv"):      # earlier file names
+# parts the BOM has no line for (SW700 is not in bom.csv): added here so the order list is complete
+if not any(l[0] == "C780036" for l in lcsc):
+    lcsc.append(["C780036", 5, "XKB5858-Z-F latching power button SW_XKB5858-Z-F (SW700; LCSC min 5)"])
+# other vendors: E73 (not at LCSC), the cell, and the Mouser parts (also in mouser.csv)
+other.append(["LiPo cell 3.7 V about 1000 mAh 4 mm thick, JST PH 2.0, protected", 1, 1, "no matching cell at LCSC (2026-12-12); check pigtail polarity against J700 pin 1 (VBAT_CELL)", "J700 cell"])
+for old in ("lcsc-bom.csv", "mouser-paste.txt", "digikey-paste.txt", "digikey.csv"):      # earlier file names
     try:
         os.remove(os.path.join(OUT, old))
     except FileNotFoundError:
@@ -88,10 +98,10 @@ HDR = ["Part Number", "Quantity", "Description", "Link"]
 # Mouser's BOM tool: header on row 1, pick "Manufacturer Part Number" and "Quantity"; customer part numbers are cut at 21 characters
 MPN_HDR = ["Manufacturer Part Number", "Quantity", "Customer Part Number", "Description", "Link"]
 MPN_ROWS = [
-    ["STM32F723VET6", 1, "U300 MCU", "STM32F723VET6 MCU, LQFP-100", "%s"],
-    ["USB4105-GF-A-060", 2, "J1 USB-C", "GCT USB-C receptacle (1 spare); 0 stock at LCSC on 2026-11-28", "%s"],
-    ["W25Q01JVZEIQ", 1, "U401 flash (brain only)", "128 MB QSPI flash", "%s"],
-    ["FSUSB42MUX", 2, "U304 USB switch", "onsemi USB 2.0 HS switch, MSOP-10 (1 spare)", "%s"],
+    ["STM32F723VET6", 1, "U300 MCU", "Mouser 511-STM32F723VET6; MCU, LQFP-100", "%s"],
+    ["USB4105-GF-A-060", 3, "J1 USB-C", "Mouser 640-USB4105-GF-A-060; GCT USB-C receptacle (2 spares); 0 stock at LCSC on 2026-11-28", "%s"],
+    ["W25Q01JVZEIQ", 1, "U401 flash (brain only)", "Mouser 454-W25Q01JVZEIQ; 128 MB QSPI flash", "%s"],
+    ["FSUSB42MUX", 3, "U304 USB switch", "Mouser 512-FSUSB42MUX; onsemi USB 2.0 HS switch, MSOP-10 (2 spares)", "%s"],
 ]
 write("mouser.csv", MPN_HDR[:3], [r[:3] for r in MPN_ROWS])       # the mux is NOT here: Mouser shows no stock and a 26-week lead time (2026-11-29)             # 3 columns only: nothing extra to map in the importer
 write("maxgaming.csv", HDR, [
@@ -112,4 +122,5 @@ write("hardware.csv", ["Item", "Quantity", "Notes"], [
     ["Double-sided film tape 0.15 mm, 1.4 mm wide, black if you can find it", "about 0.7 m", "plate edge, cad/ASSEMBLY.md; modelled black in the CAD"],
     ["Matte black paint pen or acrylic paint (plate edge)", 1, "the routed FR4 edge of the black plate is raw tan: sand lightly, paint, docs/manufacturing.md section 3"],
 ])
+write("other-vendors.csv", ["Part", "Quantity to buy", "Quantity per board", "Where / why", "Refs"], [[o[0], o[2], o[1], o[3], o[4]] for o in other])
 print("docs/order/: lcsc.csv (%d lines) + mouser, maxgaming, spkeyboards, st, hardware" % len(lcsc))
