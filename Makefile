@@ -1,6 +1,6 @@
 # lykboard: reproduce and check the whole design.  See docs/SETUP.md for the tools.
 PCB := pcb/kicad
-.PHONY: help layout pcb check fab jlcasm plate print outline clean cad fabpack test test-all models3d showcase brain-build brain-clippy brain-image check-order
+.PHONY: help layout pcb check fab jlcasm plate print outline clean cad fabpack test test-all models3d showcase brain-build brain-clippy brain-image check-order minimal-view minimal-svg
 
 help:
 	@echo "make layout   regenerate pcb/layout.json from layout/layout.html (node)"
@@ -18,6 +18,8 @@ help:
 	@echo "make brain-build   ESP32-S3 brain firmware (needs espup: firmware/brain/README.md): cargo +esp build --release"
 	@echo "make brain-clippy  clippy -D warnings on the brain crate (+esp)"
 	@echo "make brain-image   flashable merged image firmware/brain/target/brain-merged.bin (or $$CARGO_TARGET_DIR/brain-merged.bin) (espflash; FLASH_MB=128, or 64), prints the sizes"
+	@echo "make minimal-view  write pcb/kicad/steno-minimal.kicad_pcb: a COPY with a Stage field on every part and DNP on all but the minimum-population set (docs/minimal-bringup.md section 7); the real board is not touched"
+	@echo "make minimal-svg   redraw the placement images docs/img/min-*.svg of the minimum-population guide"
 	@echo "make clean    remove pcb/fab/ and pcb/tools/__pycache__"
 	@echo "make cad      3D CAD of the whole keyboard + case: cad/step, cad/stl, cad/renders, then cad/src/check.py (venv: cad/README.md)"
 
@@ -48,6 +50,14 @@ fab:
 
 print:
 	python3 layout/print/make-print.py
+
+# Minimum-population guide (docs/minimal-bringup.md). Read-only on the board; the copy is generated, not committed (.gitignore).
+minimal-view:
+	python3 pcb/tools/min_population.py minimal-pcb
+	@echo "open $(PCB)/steno-minimal.kicad_pcb in KiCad (docs/minimal-bringup.md section 7)"
+
+minimal-svg:
+	python3 pcb/tools/min_population.py svg
 
 outline:
 	python3 pcb/tools/render_outline.py
