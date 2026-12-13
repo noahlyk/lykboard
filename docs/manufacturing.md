@@ -16,7 +16,7 @@ Vendor facts below were looked up on **2026-11-28** (URLs per line). "not found"
 | Plate as metal (laser, waterjet) | `plate.dxf` | DXF, mm, 1:1, closed polylines | Layers `OUTLINE`, `WINDOWS` (76), `HOLES` (22 x dia 2.2). 259.370 x 137.364 mm. |
 | Plate as metal (CNC / STEP-only vendors) | `plate.step` (+ `plate.dxf` as the 2D drawing) | STEP, single solid, 1.2 mm | |
 | Case, CNC | `case-left.step`, `case-right.step` (one file per part, one solid each) | STEP | |
-| Case, 3D print | `case-left.stl`, `case-right.stl` | STL, mm | One-piece `cad/stl/case.stl` (259.4 x 137.4 x 6.95) also exists, see 3b. |
+| Case, 3D print | `case-left.stl`, `case-right.stl` | STL, mm | One-piece `cad/stl/case.stl` (259.4 x 137.4 x 11.95) also exists, see 3b. |
 | Spacers, feet | no file: off-the-shelf or a drawing (below) | | |
 
 Format acceptance (looked up):
@@ -88,9 +88,9 @@ Findings that change the choice:
 Quote text for B/D (adapt, owner confirms before sending):
 > Switch plate, 1 piece, [5052/6061] aluminium 1.2 mm, 259.37 x 137.36 mm, 76 square windows 14.00 mm (+0.05 / -0.02), corner radius 0.5 mm, 22 holes dia 2.2 mm. DXF 1:1 mm attached, closed polylines. Please confirm: achievable tolerance on the window size, whether it holds after anodising (black, thickness?) and the film's effect on the 14.00 window; burr-free edges (no burr into the window); flatness of a 1.2 mm plate this size; kerf compensation applied or not.
 
-## 3b. Case (2 halves, lap joint, wall 2.0, floor 1.6, 259.37 x 137.36 x 6.95)
+## 3b. Case and power-button caps (2 halves, lap joint, wall 2.0, floor 1.6, 259.37 x 137.36 x 11.95; wireless case) - one print order
 
-Halves: left 150.9 x 137.4 x 6.95, right 116.3 x 130.6 x 6.95 (from the STEP/STL; one solid each; STL has a few micro-slivers (open edges about 2 um; `export_fab.py` accepts up to 16), which slicers weld). The split exists for 180 mm home printer beds; **the vendors below print or cut the whole case**, so ask for the one-piece `cad/stl/case.stl` / `cad/step/case.step` if a vendor's bed allows (MJF/SLS yes; checked below).
+Halves: left 169.9 x 137.4 x 11.95, right 97.3 x 124.4 x 11.95 (rev C wireless case, regenerated 2026-12-13 on board commit 0c3fa01; from the STEP/STL; one solid each; STL has a few micro-slivers (open edges about 2 um; `export_fab.py` accepts up to 16), which slicers weld). The split exists for 180 mm home printer beds; **the vendors below print or cut the whole case**, so ask for the one-piece `cad/stl/case.stl` / `cad/step/case.step` if a vendor's bed allows (MJF/SLS yes; checked below).
 
 | Option | Max build (looked up) | Tolerance (looked up) | Price / lead | Trade-off |
 |---|---|---|---|---|
@@ -103,8 +103,40 @@ Halves: left 150.9 x 137.4 x 6.95, right 116.3 x 130.6 x 6.95 (from the STEP/STL
 
 Minimum walls (JLC3DP, MJF/SLS): 1.0 mm for 5 x 5 mm up to 2.0 mm for 100 x 100 and 200 x 200 mm areas. **The 2.0 mm walls just pass; the 0.8 mm floor half and 1.0 mm wall half of the lap are below it for large areas.** Ask the vendor to confirm the lap prints.
 
-Quote text (3D print):
-> Enclosure, 2 parts (left, right), PA12 MJF/SLS, black (dyed), STL in mm attached. Walls 2.0 mm, floor 1.6 mm, lap joint with 0.15 mm fit gap, thinnest feature 0.8 mm. Please confirm: dimensional tolerance (+-?) over 150 mm, warp/flatness of the floor, whether the 0.8 mm lap floor is printable, dyed or painted finish (colour, thickness), post-processing (media-blasted), and that the 9.24 x 3.46 mm USB-C opening and the 12.74 x 6.96 x 0.87 mm cable relief around it (it notches the case bottom; 0.6 mm skin above) are open and sharp enough for a plug to seat; the first print is also the test of your own cables (`cad/ASSEMBLY.md` "USB-C plug fit").
+### One order: case halves AND button caps, same material, black, smooth
+
+Goal: case and the power-button cap come from the same service in the same material and finish so they match: **PA12 (MJF, or SLS PA12), dyed black, smooth finish requested.** Order list (files in `cad/fab/` after `make fabpack`):
+
+| Part | Files | Qty |
+|---|---|---|
+| Case left half | `case-left.stl` / `.step` | 1 |
+| Case right half | `case-right.stl` / `.step` | 1 |
+| Button cap, socket nominal (clearance 0.05 per side) | `button-cap-socket-nominal.stl` / `.step` | 5 |
+| Button cap, socket +0.1 mm | `button-cap-socket-plus0.1.stl` / `.step` | 5 |
+| Button cap, socket +0.2 mm | `button-cap-socket-plus0.2.stl` / `.step` | 5 |
+
+Cap: 5.4 mm round face (parameter `PWR_CAP_D` in `cad/src/model.py`; the limit is the board, plunger axis 2.9 mm under the PCB), 0.8 mm flange 6.8 mm wide, 3.05 mm long, rear socket 0.75 deep for the switch plunger, 0.75 mm side wall around the rear cavity. Printed tolerance is about +-0.2 mm, so which socket size fits the plunger is only known after the first caps: that is the reason for three socket sizes. Caps are cheap; ask for the cap lines to be one part with quantity 5 each so shipping is shared.
+
+### Finish options per service (read-only research 2026-12-13; nothing was ordered or quoted)
+
+| Service | Black PA12 | Smooth finish | Price shown | Lap fit / thin features |
+|---|---|---|---|---|
+| JLC3DP | Pages say default colours are natural grey or dyed black (blog https://jlc3dp.com/blog/3d-print-nylon-post-processing, via search summary, not confirmed in the quote form). Guideline page https://jlc3dp.com/help/article/3d-printing-design-guideline names no dye. Spray paint black is offered for MJF/SLS (same blog). | Blog says "vapor smoothing or polishing" for nylon; capabilities page https://jlc3dp.com/capabilities/3d-printing-service lists polishing as BJ-only. Not confirmed orderable for MJF PA12. Dyeing itself does not smooth (their words). | not found | min wall 1.0 mm (5x5) to 2.0 mm (100x100 and 200x200); embossed/engraved 0.8 mm; tolerance +-0.3 mm to 100 mm, +-0.4 % above, "assuming no warping and no oil spraying or painting". 0.8 / 1.0 mm lap is below the large-area minimum: ask. |
+| Xometry | MJF Nylon 12 dyed black listed on https://www.xometry.com/finishes/3d-printing/ | Vapor smoothing listed, also "Nylon 12 dyed and vapor smoothed" (same page); process is AMT PostPro3D chemical vapour smoothing, removes no material, gives a sealed smooth (not polished) surface (https://xometry.com/capabilities/vapor-smoothing). | not found | tolerance XY +-0.75 %, Z +-2.25 % (earlier lookup). Limits for the combined finish on thin walls: not found; Hubs says thin walls and sharp features can rule vapour smoothing out. |
+| Protolabs Network (Hubs) | PA 12 Black is dyed black after bead blast (https://www.protolabs.com/services/3d-printing/multi-jet-fusion/) | Vapour smoothing offered for MJF/SLS PA12 only; Ra from over 250 uin as printed to 64-100 uin; slight loss of stiffness and strength (Protolabs finishes guide https://www.protolabs.com/media/453dtxeg/3dp-surface-finishes-guide.pdf; Network page https://hubs.com/surface-finishing-services/vapor-smoothing-services: sharp corners and thin walls may not suit). A Protolabs datasheet "pa12-vapour-smooth-black" exists. | not found | build 284 x 380 x 380; case fits as one piece. Lap fit not confirmed. |
+| Craftcloud | not found (their pages returned HTTP 403 to the fetch; search did not mention it) | not found | not found | not found. Craftcloud is a marketplace: finish depends on the print partner picked, ask per offer. |
+
+Other facts from the same research (general, not one service): black dye penetrates only about 0.5 mm so it can wear to grey at edges (UC Davis MJF page via search, https://team.ucdavis.edu/mjf-3d-printing); vapour smoothing of raw grey MJF turns it near-black and deeper/glossier on dyed black (Fictiv, via search). Tumbling / media-blast gives a smooth semi-gloss, not a sealed surface.
+
+SLA black resin: the existing note stands (accurate, +-0.2 mm to 100 mm, but brittle: the 2.0 mm walls and the 0.8 / 1.0 mm lap halves and the 0.15 latch arm are at risk). Not found: any service page that says SLA black resin would be smooth AND tough enough for this part. The latch arm (1.2 mm, 0.45 % strain, calculated for PETG) was not checked for PA12 or SLA.
+
+**Fit risk of smoothing**: vapour smoothing and dye-and-seal change surfaces by an unknown amount (Xometry says no material removed; dye adds almost nothing). The lap has a 0.15 mm gap, the USB-C relief 0.10 to 0.15 mm, the receiver slot 0.10 per side, the cell ribs 0.5: ask each service the dimensional change from smoothing before choosing it, and test the first set.
+
+Quote text (case halves and caps, one order):
+> Order of 2 + 15 small PA12 parts, all in the SAME material and finish so they match: PA12 (MJF, or SLS PA12), dyed BLACK, SMOOTH finish (please say which you offer: vapour / chemical smoothing, tumbling, dye-and-seal, and the dimensional change of each). STL in mm attached. (1) case-left.stl, 169.9 x 137.4 x 11.95 mm, 1 pc; (2) case-right.stl, 97.3 x 124.4 x 11.95 mm, 1 pc. Walls 2.0 mm, floor 1.6 mm, lap joint with 0.15 mm fit gap, thinnest feature 0.8 mm. (3) button-cap-socket-nominal.stl, button-cap-socket-plus0.1.stl, button-cap-socket-plus0.2.stl: 5 pcs of each (three files, same outside, only the rear socket differs by 0.1 mm per side; keep them labelled). Please confirm: dimensional tolerance (+-?) over 150 mm and on the small caps, warp/flatness of the floor, whether the 0.8 mm lap floor is printable and survives smoothing, colour consistency between the large parts and the caps, dye depth and whether edges show grey, and that the 9.24 x 3.46 mm USB-C opening with the 12.74 x 6.96 x 0.87 mm relief around it, and the 16.2 x 5.6 mm receiver slot, stay open and sharp enough after finishing. First print is also the test of the owner's own USB-C cables (`cad/ASSEMBLY.md`).
+
+Quote text (cap only, if a service quotes it separately):
+> 15 small round parts (3 STL files x 5 pcs), PA12 MJF or SLS, dyed BLACK, SMOOTH finish, same as my enclosure order. Part: 5.4 mm diameter round button face, 6.8 x 3.05 x 6.2 mm overall, with a rear rectangular socket (about 3 x 2 mm, 0.75 mm deep) and a 0.75 mm side wall. Please confirm: minimum feature size and tolerance on a 3 mm socket (+-?), whether smoothing keeps the socket open and the 5.4 mm diameter within 0.1 mm, black colour match to the case, and the price per part for 5 pcs.
 
 ## 3c. Spacers and feet
 
