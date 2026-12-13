@@ -334,8 +334,12 @@ DESCR = {
     "case-right.step": "Case tray, right half.",
     "case-left.stl": "Case left half mesh for printing services (mm).",
     "case-right.stl": "Case right half mesh for printing services (mm).",
-    "button-cap.step": "Power button, glued on the switch plunger (print 1 plus spares).",
-    "button-cap.stl": "Power button mesh (mm).",
+    "button-cap-socket-nominal.step": "Power button cap, 5.4 mm dia, rear plunger socket at the nominal size (clearance 0.05 mm per side). ORDER 5 PER SOCKET VARIANT (see the quantity note), same material and finish as the case.",
+    "button-cap-socket-nominal.stl": "Power button cap mesh (mm), nominal socket.",
+    "button-cap-socket-plus0.1.step": "Power button cap, socket +0.1 mm per side over nominal (clearance 0.15). For a printer that runs tight.",
+    "button-cap-socket-plus0.1.stl": "Power button cap mesh (mm), socket +0.1.",
+    "button-cap-socket-plus0.2.step": "Power button cap, socket +0.2 mm per side over nominal (clearance 0.25). For a printer that runs tighter still.",
+    "button-cap-socket-plus0.2.stl": "Power button cap mesh (mm), socket +0.2.",
     "pcb-gerbers.zip": "Keyboard PCB: Gerbers + drill files (kicad-cli, same as `make fab`). Upload this to a PCB vendor after the owner has confirmed.",
     "plate-fr4-gerbers.zip": "Plate as a no-copper FR4 board (plate.kicad_pcb; see pcb/tools/plate.py): 2 layers, 1.2 mm, black mask, copper etched away, windows and outline on Edge.Cuts, M2 holes NPTH.",
     "BOM-CPL-NOTE.md": "What the JLC assembly files are, how to use them, what is unverified.",
@@ -405,6 +409,10 @@ Do not send the whole folder: each vendor gets only the files listed for that pa
 Generated: %s by `cad/src/export_fab.py` (`make fabpack`), repo commit %s.
 Sources: pcb/kicad/plate.kicad_pcb, pcb/kicad/steno.kicad_pcb, cad/step, cad/stl (state of the last `make cad`; routing is finished, but regenerate with `make cad && make fabpack` after any board change and before ordering).
 
+## Quantity note (3D print, one order)
+
+Case halves: 1 x `case-left`, 1 x `case-right`. Button caps: 5 pcs of EACH socket variant (nominal, +0.1, +0.2: 15 caps; the cap is tiny, the extra pieces are cheap), same material and same finish as the case (PA12, dyed black, smooth). Printed tolerance is about +-0.2 mm, so the socket for the switch plunger may need the larger variant; the cap diameter stays 5.4 mm (`PWR_CAP_D` in `cad/src/model.py`).
+
 ## Files
 
 | File | What | Bytes | SHA-256 |
@@ -468,7 +476,11 @@ def main():
     for src, dst in (("step/plate.step", "plate.step"), ("step/case-left.step", "case-left.step"),
                      ("step/case-right.step", "case-right.step"), ("stl/case-left.stl", "case-left.stl"),
                      ("stl/case-right.stl", "case-right.stl"),
-                     ("step/button-cap.step", "button-cap.step"), ("stl/button-cap.stl", "button-cap.stl")):
+                     ("step/button-cap.step", "button-cap-socket-nominal.step"), ("stl/button-cap.stl", "button-cap-socket-nominal.stl"),
+                     ("step/button-cap-socket-plus0.1.step", "button-cap-socket-plus0.1.step"),
+                     ("stl/button-cap-socket-plus0.1.stl", "button-cap-socket-plus0.1.stl"),
+                     ("step/button-cap-socket-plus0.2.step", "button-cap-socket-plus0.2.step"),
+                     ("stl/button-cap-socket-plus0.2.stl", "button-cap-socket-plus0.2.stl")):
         s = os.path.join(CAD, src)
         if not os.path.isfile(s):
             raise SystemExit("missing %s: run `make cad` first" % s)
@@ -477,6 +489,9 @@ def main():
         verify_step(os.path.join(FAB, n + ".step"), n)
     for n in ("case-left", "case-right"):
         verify_stl(os.path.join(FAB, n + ".stl"), n + ".stl")
+    for n in ("nominal", "plus0.1", "plus0.2"):
+        verify_step(os.path.join(FAB, "button-cap-socket-%s.step" % n), "button-cap-socket-" + n)
+        verify_stl(os.path.join(FAB, "button-cap-socket-%s.stl" % n), "button-cap-socket-%s.stl" % n)
 
     # --- Gerbers
     export_gerbers(os.path.join(KICAD, "steno.kicad_pcb"), os.path.join(FAB, "pcb"))
@@ -497,7 +512,7 @@ def main():
     jlc_assembly()
     write_note()
     top = ["plate.dxf", "plate.svg", "plate.step", "case-left.step", "case-left.stl", "case-right.step",
-           "case-right.stl", "button-cap.step", "button-cap.stl", "pcb-gerbers.zip", "plate-fr4-gerbers.zip", "BOM-CPL-NOTE.md"]
+           "case-right.stl", "button-cap-socket-nominal.step", "button-cap-socket-nominal.stl", "button-cap-socket-plus0.1.step", "button-cap-socket-plus0.1.stl", "button-cap-socket-plus0.2.step", "button-cap-socket-plus0.2.stl", "pcb-gerbers.zip", "plate-fr4-gerbers.zip", "BOM-CPL-NOTE.md"]
     top += [n for n in ("jlc/bom-jlcpcb.csv", "jlc/cpl-jlcpcb.csv", "jlc/CPL-CHECK.md") if os.path.isfile(os.path.join(FAB, n))]
     write_manifest(top)
     total = sum(os.path.getsize(os.path.join(dp, f)) for dp, _, fs in os.walk(FAB) for f in fs)

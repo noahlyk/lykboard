@@ -75,8 +75,9 @@ def switch_shapes(M, m):
     return body, plunger
 
 
-def button_cap(M, m):
-    """round printed button, released position: solid face with the plunger socket, hollow rear round the bushing, flange"""
+def button_cap(M, m, fit=None):
+    """fit: socket clearance per side (default M.PWR_CAP_SOCKET_FIT); the fab pack also writes +0.1 / +0.2 mm variants.
+    round printed button, released position: solid face with the plunger socket, hollow rear round the bushing, flange"""
     g = switch_geom(M, m)
     rear = g["t_flange"] + M.PWR_CAP_FLANGE_T
     cap = back(g, g["X"], g["zc"], M.PWR_CAP_RECESS, rear, M.PWR_CAP_D / 2)
@@ -86,7 +87,7 @@ def button_cap(M, m):
     hollow = box(g["X"] - hw / 2, g["X"] + hw / 2, g["yf"] - rear - 1, g["yf"] - g["t_hollow"], g["zc"] - hh / 2, g["zc"] + hh / 2)
     cap -= fillet(hollow.edges().filter_by(Axis.Y), 0.5)
     pw, _, ph = M.PWR_SW_PLUNGER
-    c = M.PWR_CAP_SOCKET_FIT
+    c = M.PWR_CAP_SOCKET_FIT if fit is None else fit
     cap -= box(g["X"] - pw / 2 - c, g["X"] + pw / 2 + c, g["yf"] - g["t_hollow"] - 0.01, g["tip"], g["zc"] - ph / 2 - c, g["zc"] + ph / 2 + c)
     return cap
 

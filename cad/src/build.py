@@ -162,6 +162,14 @@ def main():
     print("%d part STEP files in cad/step/parts/" % len(seen))
     for name, shp in (("case", m.case), ("case-left", m.case_left), ("case-right", m.case_right), ("button-cap", cap)):
         export_stl(shp, stl(name + ".stl"), tolerance=0.02, angular_tolerance=0.2)
+    # socket-size variants for the printer-tolerance spread (+-0.2 mm): socket clearance +0.1 / +0.2 mm per side over nominal
+    import wireless
+    for tag, extra in (("socket-plus0.1", 0.1), ("socket-plus0.2", 0.2)):
+        v = wireless.button_cap(M, m, fit=M.PWR_CAP_SOCKET_FIT + extra)
+        v.label = "button-cap-" + tag
+        export_step(v, step("button-cap-%s.step" % tag))
+        stepasm.fix_timestamp(step("button-cap-%s.step" % tag))
+        export_stl(v, stl("button-cap-%s.stl" % tag), tolerance=0.02, angular_tolerance=0.2)
     print("STEP / STL written (%.1f s)" % (time.time() - t0))
 
     if "--no-renders" not in sys.argv:
