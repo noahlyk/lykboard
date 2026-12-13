@@ -9,9 +9,10 @@ Kept by hand; dates are when the owner reported it. No order numbers, addresses 
 | 2026-12-09 | W25Q01JVZEIQ 1 Gbit flash (U401) | 1 | Mouser | received 2026-12-11 |
 | 2026-12-09 | FSUSB42MUX USB switch (U304) | 3 | Mouser | received 2026-12-11 |
 | 2026-12-13 | Switch plate, FR4 (plate-fr4-gerbers.zip) | 1 | PCB fab (not stated) | ordered, not arrived |
-| 2026-12-13 | An order paid with PayPal (board and / or LCSC parts: not stated yet) | | | ask the owner |
+| 2026-12-13 | PCB, 4 layers 1.2 mm, 254.77 x 132.76 mm, stackup JLC04121H-7628, from commit `0c3fa01` (silk label `g2640680`) | 5 | JLCPCB (PayPal) | ordered; first entered as green / HASL / plugged vias, a change request to black / ENIG / tented vias was sent the same day (outcome not known) |
+| 2026-12-13 | LCSC parts, 47 lines (docs/order/lcsc.csv, about $55.83 before shipping and tax) | 47 lines | LCSC | uploaded, quote being checked; not paid yet |
 
-Board: ordered from commit `0c3fa01` (silk label `g2640680`) once the owner confirms.
+Board: ordered from commit `0c3fa01` (silk label `g2640680`). When the board arrives, check the colour and finish JLCPCB actually built against the change request (black, ENIG, tented vias).
 
 ## Still to buy
 
