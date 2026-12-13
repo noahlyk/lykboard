@@ -1,0 +1,7 @@
+Part,Quantity,Ref,Why not LCSC,Notes
+E73-2G4M08S1C (Ebyte nRF52840 module),2,U800,"LCSC C356849 returns 'Part not found' (2026-12-12)","Ebyte's own shops (cdebyte, ebyteiot) listed in docs/wireless.md; same footprint variant only; one for the keyboard, one for the receiver"
+LiPo cell 3.7 V about 1000 mAh 4 mm thick JST PH 2.0 protected,1,J700 cell,"no matching cell found at LCSC (2026-12-12)","check polarity of the pigtail against J700 pin 1 (VBAT_CELL) before plugging in"
+STM32F723VET6,1,U300,"LCSC C5270022 has 0 stock","already bought at Mouser (PO 41377871)"
+USB4105-GF-A-060,3,J1,"Mouser","already bought (Mouser PO 41377871)"
+W25Q01JVZEIQ,1,U401,"Mouser","already bought"
+FSUSB42MUX,3,U304,"Mouser","already bought"
