@@ -14,6 +14,7 @@ A `?` means the amount was not found yet. Amounts come from the order confirmati
 | 2026-12-13 | PCB, 4 layers, 1.2 mm, 254.77 x 132.76 mm (note 1)       | 5        | JLCPCB     |           ? |                ? | Ordered; payment not seen |
 | 2026-12-13 | LCSC parts, 47 lines (note 2)                            | 47 lines | LCSC       |       55.81 |            38.28 | Ordered, ships ~12-22     |
 | 2026-12-13 | Switch plate, FR4 (note 3)                               | 1        | PCB fab    |           ? |                ? | Ordered                   |
+|            | TOTAL, known amounts only                                |          |            |      124.95 |            58.92 | Total 183.87              |
 
 ## Totals so far (USD, known amounts only)
 
