@@ -17,6 +17,7 @@ Vendor facts below were looked up on **2026-11-28** (URLs per line). "not found"
 | Plate as metal (CNC / STEP-only vendors) | `plate.step` (+ `plate.dxf` as the 2D drawing) | STEP, single solid, 1.2 mm | |
 | Case, CNC | `case-left.step`, `case-right.step` (one file per part, one solid each) | STEP | |
 | Case, 3D print | `case-left.stl`, `case-right.stl` | STL, mm | One-piece `cad/stl/case.stl` (259.4 x 137.4 x 11.95) also exists, see 3b. |
+| Dongle shell, 3D print | `dongle-shell-bottom.stl`, `dongle-shell-top.stl` (+ `.step`) | STL, mm | Two halves of the 2.4 GHz receiver shell, 5 sets, see 3b. Written by `make fabpack` from `cad/receiver/` (branch `wireless-receiver`). |
 | Spacers, feet | no file: off-the-shelf or a drawing (below) | | |
 
 Format acceptance (looked up):
@@ -88,7 +89,7 @@ Findings that change the choice:
 Quote text for B/D (adapt, owner confirms before sending):
 > Switch plate, 1 piece, [5052/6061] aluminium 1.2 mm, 259.37 x 137.36 mm, 76 square windows 14.00 mm (+0.05 / -0.02), corner radius 0.5 mm, 22 holes dia 2.2 mm. DXF 1:1 mm attached, closed polylines. Please confirm: achievable tolerance on the window size, whether it holds after anodising (black, thickness?) and the film's effect on the 14.00 window; burr-free edges (no burr into the window); flatness of a 1.2 mm plate this size; kerf compensation applied or not.
 
-## 3b. Case and power-button caps (2 halves, lap joint, wall 2.0, floor 1.6, 259.37 x 137.36 x 11.95; wireless case) - one print order
+## 3b. Case, power-button caps and dongle shell (2 halves, lap joint, wall 2.0, floor 1.6, 259.37 x 137.36 x 11.95; wireless case) - one print order
 
 Halves: left 169.9 x 137.4 x 11.95, right 97.3 x 124.4 x 11.95 (rev C wireless case, regenerated 2026-12-13 on board commit 0c3fa01; from the STEP/STL; one solid each; STL has a few micro-slivers (open edges about 2 um; `export_fab.py` accepts up to 16), which slicers weld). The split exists for 180 mm home printer beds; **the vendors below print or cut the whole case**, so ask for the one-piece `cad/stl/case.stl` / `cad/step/case.step` if a vendor's bed allows (MJF/SLS yes; checked below).
 
@@ -103,9 +104,9 @@ Halves: left 169.9 x 137.4 x 11.95, right 97.3 x 124.4 x 11.95 (rev C wireless c
 
 Minimum walls (JLC3DP, MJF/SLS): 1.0 mm for 5 x 5 mm up to 2.0 mm for 100 x 100 and 200 x 200 mm areas. **The 2.0 mm walls just pass; the 0.8 mm floor half and 1.0 mm wall half of the lap are below it for large areas.** Ask the vendor to confirm the lap prints.
 
-### One order: case halves AND button caps, same material, black, smooth
+### One order: case halves, button caps AND dongle shell, same material, black, smooth
 
-Goal: case and the power-button cap come from the same service in the same material and finish so they match: **PA12 (MJF, or SLS PA12), dyed black, smooth finish requested.** Order list (files in `cad/fab/` after `make fabpack`):
+Goal: case, the power-button cap and the dongle shell come from the same service in the same material and finish so they match: **PA12 (MJF, or SLS PA12), dyed black, smooth finish requested.** Order list (files in `cad/fab/` after `make fabpack`):
 
 | Part | Files | Qty |
 |---|---|---|
@@ -114,6 +115,14 @@ Goal: case and the power-button cap come from the same service in the same mater
 | Button cap, socket nominal (clearance 0.05 per side) | `button-cap-socket-nominal.stl` / `.step` | 5 |
 | Button cap, socket +0.1 mm | `button-cap-socket-plus0.1.stl` / `.step` | 5 |
 | Button cap, socket +0.2 mm | `button-cap-socket-plus0.2.stl` / `.step` | 5 |
+| Dongle shell, bottom half (the PCB drops in) | `dongle-shell-bottom.stl` / `.step` | 5 |
+| Dongle shell, top half | `dongle-shell-top.stl` / `.step` | 5 |
+
+All 12 files are in `cad/fab/` after `make cad && make fabpack` (sizes and SHA-256 in `cad/fab/MANIFEST.md`; write the SHA-256 of what was sent into the order notes). The dongle files are copies of `cad/receiver/receiver-shell-{bottom,top}.{stl,step}`, which `python3 cad/receiver/shell.py` writes. So one quote = 12 STL files (the `.step` twins only if the vendor asks), 1 + 1 + 15 + 10 = 27 parts. Dongle: 5 sets because the plug collar and the tongue-and-groove are tight fits; the first print decides.
+
+Dongle shell (`cad/receiver/shell.py`, after the 1.0 mm wall rework): outer 16.9 wide x 6.0 thick x 45.15 long with the 6.8 mm of bare plug in front, so the printed length is 38.35; bottom half 16.9 x 38.35 x 2.7 mm, top half 16.9 x 38.35 x 5.0 mm. Every load-bearing wall is 0.9 to 1.0 mm or more (side wall at the board groove 1.0, floor 1.0 (0.9 under the plug collar), roof 1.0, tail wall 1.0 either side of the groove, nose wall 1.0; measured on the STL with `cad/receiver/walls.py`: nothing under 0.8 mm anywhere); the one 1.0 mm lip is behind the fingernail groove, the tongues are 1.0 wide and 0.8 tall. Open features that must survive finishing: 8.44 x 2.65 mm plug collar (plug passes with 0.04 to 0.05 mm per side in CAD), 2.0 mm button hole, 1.5 mm LED hole, 1.2 / 1.3 mm pins and holes, 0.8 mm tongues. Plastic only over the antenna end.
+
+**Tolerance, dongle (this is the part most likely to need a second print).** The CAD gaps are 0.04 to 0.05 mm per side at the plug collar and 0.05 per side at the tongues. MJF as built holds about +-0.3 mm to 100 mm (JLC3DP) and Xometry quotes +-0.75 % in XY: **0.05 mm is far inside that and is too tight as printed.** What we want is 0.1 mm per side at the plug collar and at the tongue grooves, and we ask each vendor what they actually hold on a 8.4 mm opening and a 1.0 mm tongue. The 0.05 mm is kept in the model so the files do not move before the vendor answers: if the vendor says 0.1 is realistic, the owner (or the next agent) changes `PLUG_HX` (4.22 to 4.27), `PLUG_Z0` / `PLUG_Z1` and `TONGUE_GAP` (0.1 to 0.2) in `cad/receiver/shell.py`, reruns it and the case checks, and the pocket in `cad/src/model.py` follows the outer size only. A 0.1 mm collar is also what the plug STEP (8.35 wide) needs to enter at all once smoothing adds material: untested.
 
 Cap: 5.4 mm round face (parameter `PWR_CAP_D` in `cad/src/model.py`; the limit is the board, plunger axis 2.9 mm under the PCB), 0.8 mm flange 6.8 mm wide, 3.05 mm long, rear socket 0.75 deep (2.5 x 2.1 mm at nominal) for the switch plunger, 0.75 mm side wall around the rear cavity. Printed tolerance is about +-0.2 mm, so which socket size fits the plunger is only known after the first caps: that is the reason for three socket sizes. Caps are cheap; ask for the cap lines to be one part with quantity 5 each so shipping is shared.
 
@@ -130,10 +139,32 @@ Other facts from the same research (general, not one service): black dye penetra
 
 SLA black resin: the existing note stands (accurate, +-0.2 mm to 100 mm, but brittle: the 2.0 mm walls and the 0.8 / 1.0 mm lap halves and the 0.15 latch arm are at risk). Not found: any service page that says SLA black resin would be smooth AND tough enough for this part. The latch arm (1.2 mm, 0.45 % strain, calculated for PETG) was not checked for PA12 or SLA.
 
-**Fit risk of smoothing**: vapour smoothing and dye-and-seal change surfaces by an unknown amount (Xometry says no material removed; dye adds almost nothing). The lap has a 0.15 mm gap, the USB-C relief 0.10 to 0.15 mm, the receiver slot 0.10 per side, the cell ribs 0.5: ask each service the dimensional change from smoothing before choosing it, and test the first set.
+**Fit risk of smoothing**: vapour smoothing and dye-and-seal change surfaces by an unknown amount (Xometry says no material removed; dye adds almost nothing). The lap has a 0.15 mm gap, the USB-C relief 0.10 to 0.15 mm, the receiver slot 0.10 per side, the dongle collar and tongues 0.05 per side (below what MJF holds, see the dongle tolerance note above), the cell ribs 0.5: ask each service the dimensional change from smoothing before choosing it, and test the first set.
 
-Quote text (case halves and caps, one order):
-> Order of 2 + 15 small PA12 parts, all in the SAME material and finish so they match: PA12 (MJF, or SLS PA12), dyed BLACK, SMOOTH finish (please say which you offer: vapour / chemical smoothing, tumbling, dye-and-seal, and the dimensional change of each). STL in mm attached. (1) case-left.stl, 169.9 x 137.4 x 11.95 mm, 1 pc; (2) case-right.stl, 97.3 x 124.4 x 11.95 mm, 1 pc. Walls 2.0 mm, floor 1.6 mm, lap joint with 0.15 mm fit gap, thinnest feature 0.8 mm. (3) button-cap-socket-nominal.stl, button-cap-socket-plus0.1.stl, button-cap-socket-plus0.2.stl: 5 pcs of each (three files, same outside, only the rear socket differs by 0.1 mm per side; keep them labelled). Please confirm: dimensional tolerance (+-?) over 150 mm and on the small caps, warp/flatness of the floor, whether the 0.8 mm lap floor is printable and survives smoothing, colour consistency between the large parts and the caps, dye depth and whether edges show grey, and that the 9.24 x 3.46 mm USB-C opening with the 12.74 x 6.96 x 0.87 mm relief around it, and the 16.2 x 5.6 mm receiver slot, stay open and sharp enough after finishing. First print is also the test of the owner's own USB-C cables (`cad/ASSEMBLY.md`).
+Quote text (case halves, caps and dongle shell, ONE order; paste as the note / message, attach the 12 STL files):
+> One order of 27 PA12 parts, all in the SAME material and finish so they match: PA12 (MJF, or SLS PA12), dyed BLACK, SMOOTH finish (please say which you offer: vapour / chemical smoothing, tumbling, dye-and-seal, and the dimensional change of each). STL in mm attached. (1) case-left.stl, 169.9 x 137.4 x 11.95 mm, 1 pc; (2) case-right.stl, 97.3 x 124.4 x 11.95 mm, 1 pc. Walls 2.0 mm, floor 1.6 mm, lap joint with 0.15 mm fit gap, thinnest feature 0.8 mm. (3) button-cap-socket-nominal.stl, button-cap-socket-plus0.1.stl, button-cap-socket-plus0.2.stl: 5 pcs of each (three files, same outside, only the rear socket differs by 0.1 mm per side; keep them labelled). (4) dongle-shell-bottom.stl and dongle-shell-top.stl, 5 pcs of each (5 sets), 16.9 x 38.35 x 2.7 and 16.9 x 38.35 x 5.0 mm, every wall 0.9 to 1.0 mm or more (never under 0.8), tongue-and-groove between the halves with 0.05 mm per side in the file, 8.44 x 2.65 mm plug opening with 0.04 to 0.05 mm per side, 2.0 mm and 1.5 mm holes, 1.2 mm pins into 1.3 mm holes. Please confirm: dimensional tolerance (+-?) over 150 mm, on the small caps, and on the dongle shell (can you hold 0.1 mm clearance per side on the 8.44 x 2.65 mm opening and on 1.0 mm tongues? 0.05 mm per side in the file is tighter than MJF holds; I want 0.1 mm), warp/flatness of the case floor, whether the 0.8 mm lap floor is printable and survives smoothing, colour consistency between the large parts, the caps and the dongle, dye depth and whether edges show grey, and that the 9.24 x 3.46 mm USB-C opening with the 12.74 x 6.96 x 0.87 mm relief around it, the 17.1 x 6.15 mm receiver slot and the dongle's small holes stay open and sharp enough after finishing. First print is also the test of the owner's own USB-C cables (`cad/ASSEMBLY.md`) and of the dongle fit.
+
+Per-part questions to put to the vendor (tolerance, as built; none of these figures is a vendor answer yet):
+
+| Part | What we need | Ask |
+|---|---|---|
+| Case halves (about 170 x 137 and 97 x 124 mm) | PCB gap 0.3 mm and a flush plate edge; lap fit 0.15 mm; floor flat | +- over 150 mm (JLC3DP says +-0.4 %, i.e. about +-0.7 mm; Xometry XY +-0.75 %); warp of a 1.6 mm floor; can the 0.8 mm lap floor print |
+| Button caps (6.8 x 3.05 x 6.2 mm) | rear socket 2.5 x 2.1 mm for the plunger, 5.4 mm face | +- on a 2.5 mm socket; why three socket sizes are ordered; does smoothing keep the socket open |
+| Dongle shell | 8.44 x 2.65 mm plug opening, 1.0 mm tongues and grooves, 1.2 / 1.3 mm pins | what clearance they hold on a hole and a tongue (we want 0.1 mm per side, the file has 0.05); smoothing change per surface; minimum wall for small parts (JLC3DP: 1.0 mm for 5 x 5 mm areas, so our 1.0 mm walls are on the limit); can they ship the 5 sets with the halves matched |
+
+Xometry instant quote (https://www.xometry.com/): the labels below are the ones Xometry's finish page lists (https://www.xometry.com/finishes/3d-printing/); **the instant-quote form itself was not opened or filled in, so field names there may differ.** Nothing was uploaded or quoted.
+
+| Field | Enter |
+|---|---|
+| Upload | the 12 `.stl` files from `cad/fab/`, units millimetres (all 12 in one quote; each file is its own line) |
+| Process | Multi Jet Fusion (MJF) |
+| Material | Nylon 12 (PA12) |
+| Colour / finish | Black, dyed; then the smoothing option: "Nylon 12 dyed and vapor smoothed" if offered as one choice, else dyed black plus vapor smoothing |
+| Tolerance | standard (ask in the note for the better of what they hold on the dongle shell) |
+| Quantity | case-left 1, case-right 1, each button-cap-socket file 5, dongle-shell-bottom 5, dongle-shell-top 5 |
+
+Note field, paste as is:
+> Same material and finish on all parts please (PA12 MJF, dyed black, vapor smoothed), shipped together. Dongle shell halves (dongle-shell-*.stl, 5 sets): the plug opening and the tongue-and-groove have 0.05 mm per side in the file, which is too tight for MJF; I would like 0.1 mm per side. Please tell me what tolerance you hold on the 8.44 x 2.65 mm opening and the 1.0 mm tongues, and if vapor smoothing changes them. Button caps: three socket sizes on purpose (5 each), keep them labelled. Case halves: 2.0 mm walls, 0.15 mm lap gap, 0.8 mm minimum feature; please say if anything is not printable.
 
 Quote text (cap only, if a service quotes it separately):
 > 15 small round parts (3 STL files x 5 pcs), PA12 MJF or SLS, dyed BLACK, SMOOTH finish, same as my enclosure order. Part: 5.4 mm diameter round button face, 6.8 x 3.05 x 6.2 mm overall, with a rear rectangular socket (about 2.5 x 2.1 mm, 0.75 mm deep) and a 0.75 mm side wall. Please confirm: minimum feature size and tolerance on a 2.5 mm socket (+-?), whether smoothing keeps the socket open and the 5.4 mm diameter within 0.1 mm, black colour match to the case, and the price per part for 5 pcs.

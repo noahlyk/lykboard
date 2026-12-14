@@ -358,7 +358,7 @@ over USB (dongle) and over the F723 link (keyboard radio). Pads for pogo pins or
 
 Two printed halves (PETG or MJF PA12) that glue or press on two tail pins; no screws. A dimple on one side for the
 pocket latch, a lip at the tail for a fingernail, rounded corners, an LED light hole (1.5), a 2.0 pin hole for the pair
-button. Plastic only over the antenna. Outer size unchanged: 16.0 W x 5.4 T x 44.05 L (bare plug 6.8, shell 37.25).
+button. Plastic only over the antenna. Outer size: 16.9 W x 6.0 T x 45.15 L (bare plug 6.8, shell 38.35); it was 16.0 x 5.4 x 44.05 until every wall was brought to 1.0 mm (2026-12-14).
 `cad/receiver/shell.py` builds it from the board's STEP and checks interference, the drop-in of the board and the
 two halves against each other.
 
@@ -372,16 +372,16 @@ shell -> plug body, not into the 12 signal pads and 4 shield tabs:
 | Saddle over the plug's rear body | s 0 to 3.3, 0.05 over the body, full width; parts start at s 3.5 |
 | Floor pad under the plug end of the board | s 0.2 to 5.0, nothing on the underside there |
 | Board edges | clamped between floor ledges (0.1 high) and top-half rails (0.02 gap); module has 0.1 side clearance |
-| Halves locked | two nose tongues (1.0 wide, 0.8 tall) and one tail tongue into grooves with 0.05 per side; 2 tail pins |
-| Roof / floor | 0.7 / 0.7 (was 0.6 / 0.6); roof 3.9 over the module top 3.8 |
+| Halves locked | two nose tongues (2.0 x 2.2, 0.8 tall) and one tail tongue (7.0 x 1.0, 0.8 tall) into grooves with 0.05 per side; 2 tail pins (1.2 into 1.3 holes) |
+| Roof / floor | 1.0 / 1.0 at the groove, floor 0.9 under the collar (was 0.7 / 0.7 and 0.6); roof 3.9 over the module top 3.8 |
+| Side wall at the board groove | 1.0 (was 0.55); groove 14.9 wide for the 14.6 board |
+| Tail wall behind the cavity | 3.1: 1.0 wall, 1.1 groove for the tail tongue, 1.0 wall; pin holes 0.9 from the cavity and from the tail face |
+| Nose wall in front of the nose grooves | 1.0; 1.0 collar side wall to the groove |
 
 Receptacle opening is 8.25 x 2.56: the plastic starts 6.8 mm behind the plug tip, as before; the 16 x 5.4 shell body
 will not fit a deeply recessed port, same as before.
 
-**Not met / unverified.** Side wall at the board edge is 0.55 (16.0 outer minus a 14.6 board, with 0.15 clearance;
-0.7 would need a 0.3 mm narrower board or a wider shell): it is only 0.8 tall, between 1.4 mm of wall above and the floor
-below. The floor under the plug collar is 0.6. Both are under the 0.7 target and 1.0 MJF guidance. Nothing was printed;
-strength is a design improvement, not tested; fit of the real plug (height 2.4 vs 2.56) is unconfirmed.
+**Walls (2026-12-14).** Every load-bearing wall is now 0.9 mm or more, all but the floor under the plug collar (0.9) at 1.0 (JLC3DP's MJF minimum for large areas is 1.0 mm; 2.0 mm for 100 x 100 mm and up, the shell is far smaller). Measured on the STL with `cad/receiver/walls.py` (voxel opening): nothing under 0.8 mm; the only things under 1.0 mm are the 1.0 mm tongue edges and a voxel-sized corner of a groove. It cost 0.9 mm of width, 0.6 mm of thickness and 1.1 mm of length against the old 16.0 x 5.4 x 44.05 shell, and the pocket in the keyboard case follows (slot 17.1 x 6.15 x 45.3). Thickness stops at 6.0 because the slot top must stay under the switch posts (Z -3.7) and the pocket floor keeps 0.9 of the case's 1.6 mm floor; 1.0 under the collar would have needed 6.1. **Not met / unverified.** Nothing was printed. The 0.04 to 0.05 mm clearances at the plug collar and the tongues are below what MJF holds (see `docs/manufacturing.md` 3b: we want 0.1 mm per side and ask the vendor); strength is a design improvement, not tested; fit of the real plug (height 2.4 vs 2.56) is unconfirmed. The 1.0 mm lip behind the fingernail groove is the thinnest part left.
 
 **After printing:** put a drop of epoxy or hot glue between the plug body and the board, and solder all four shield
 tabs (S1) properly; do not rely on the signal pads for strength.
@@ -392,12 +392,12 @@ tabs (S1) properly; do not rely on the signal pads for strength.
 
 | | mm |
 |---|---|
-| Slot position | board x 219.8 to 254.8, 65 to 83.6 from the back edge (outer width) |
-| Inner width x height | 16.2 x 5.6 |
-| Inner depth | about 44.2, flush (receiver: 16.0 W x 5.4 T x 44.05 L, bare plug 6.8 + shell 37.25; latch dimple on one side face 1.0 from the tail end, 3.0 above the shell bottom, 0.45 deep, r1; finger scoop at the mouth, over the top face; the 35 / slot x 219.8 figures here are stale) |
+| Slot position | right wall, 65 to 84.5 from the back edge (outer width), see 9.6 |
+| Inner width x height | 17.1 x 6.15 |
+| Inner depth | about 45.3, flush (receiver: 16.9 W x 6.0 T x 45.15 L, bare plug 6.8 + shell 38.35; latch dimple on one side face 1.0 from the tail end, 3.3 above the shell bottom, 0.45 deep, r1; finger scoop at the mouth, over the top face; the 35 / slot x 219.8 figures here are stale) |
 | Side walls and end stop | 1.2 |
-| Floor | case floor recessed 0.4 (1.2 left) |
-| Z (PCB top = 0) | slot -9.6 to -4.0; switch posts end -3.7; no roof inside, a short bridge at the mouth |
+| Floor | case floor recessed 0.7 (0.9 left) |
+| Z (PCB top = 0) | slot -9.9 to -3.75; switch posts end -3.7; no roof inside, a short bridge at the mouth |
 
 - The dongle goes in **plug first** (plug protected), tail flush with the wall, pulled out by the lip.
 - **Click:** a printed cantilever in one slot wall with a 0.4 mm bump into the shell dimple; two 0.15 mm crush ribs stop
@@ -502,6 +502,4 @@ cdebyte (Ebyte's own, about $5.60), ebyteiot.com (Ebyte's shop, about $5). Same 
 
 ### 9.6 Case pocket at the final receiver size
 
-Inner depth 44.2 mm: mouth in the right outer wall (board x 257.1), end stop included it reaches board x 211.7, y 65 to
-83.6 from the back. No standoff in that rectangle (nearest: H11 233.6 / 50.0, H19 214.1 / 108.0, H18 243.1 / 98.5), the
-cell bay ends at y 63, and the slot top stays 2.8 mm under the PCB's bottom face. Calculated; no CAD model yet.
+Inner depth 45.3 mm (was 44.2; the shell is 1.1 mm longer since the walls went to 0.9 to 1.0 mm): mouth in the right outer wall (board x 257.1), end stop included it reaches board x 210.6, y 65 to 84.5 from the back (was 83.6). The slot is 17.1 x 6.15; its floor is recessed 0.7 into the case floor (0.9 of 1.6 mm left) and its top is Z -3.75, 2.55 mm under the PCB's bottom face and just under the switch posts (Z -3.70), which is what limits the shell thickness to 6.0. Checked by `make cad` (0 FAIL, 2 WARN as before): no standoff, part, switch post or cell inside the pocket's box, the cell bay and the antenna keep their distances (antenna 10.1 mm from the nearest metal, the cell lead), and the real shell STEP seats with 0.000 mm3 overlap.
