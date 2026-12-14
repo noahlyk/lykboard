@@ -35,6 +35,27 @@ pub mod f723 {
     pub const BATTERY_ADC_CHANNEL: u8 = 5;
     /// Cell voltage = pin voltage x NUM / DEN.
     pub const BATTERY_DIVIDER: (u32, u32) = (2, 1);
+    /// Brain link (feature `brain`; the `brain_link_pins!` macro in `board` names the same pins).
+    pub const BRAIN_SCK: (u8, u8) = (b'C', 10);
+    pub const BRAIN_MISO: (u8, u8) = (b'C', 11);
+    pub const BRAIN_MOSI: (u8, u8) = (b'C', 12);
+    pub const BRAIN_CS: (u8, u8) = (b'A', 15);
+    pub const BRAIN_IRQ: (u8, u8) = (b'D', 12);
+    pub const HOST_IRQ: (u8, u8) = (b'D', 13);
+    pub const BRAIN_EN: (u8, u8) = (b'D', 14);
+    pub const BRAIN_BOOT: (u8, u8) = (b'D', 15);
+    /// USART2 TX, to the brain's U0RXD (ROM loader).
+    pub const BRAIN_RXD: (u8, u8) = (b'D', 5);
+    /// USART2 RX, from the brain's U0TXD.
+    pub const BRAIN_TXD: (u8, u8) = (b'D', 6);
+    /// LEDs: the chain's data (SPI1 MOSI) and the supply switch's enable.
+    pub const LED_DATA3V3: (u8, u8) = (b'B', 5);
+    pub const LED_EN: (u8, u8) = (b'B', 8);
+    /// The LED switch's fault output (rev C: PE13, moved from PB7). The firmware never reads it; the pin is
+    /// listed so the pin-map test covers it.
+    pub const LED_FAULT: (u8, u8) = (b'E', 13);
+    /// Scan-rate test pad.
+    pub const SCAN_STROBE: (u8, u8) = (b'E', 10);
 }
 
 /// The keyboard's radio module (nRF52840, E73). 32.768 kHz crystal fitted; VDDH tied to VDD (3.3 V); no USB.
