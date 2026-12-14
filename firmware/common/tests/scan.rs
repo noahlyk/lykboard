@@ -109,7 +109,7 @@ fn bootloader_key_decision() {
         bottom: 1500,
         noise: 2,
     };
-    let page = CalPage { keys }.serialize();
+    let page = CalPage { keys, radio: false }.serialize();
     assert!(!held(2500, &page));
     assert!(!held(2001, &page), "49.9 % of travel");
     assert!(held(2000, &page), "50 %");

@@ -47,6 +47,7 @@ fn calibration() -> Calibration {
     }
     Calibration {
         keys,
+        radio: false,
         page_error: None,
     }
 }

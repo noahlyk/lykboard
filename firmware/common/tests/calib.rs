@@ -43,7 +43,7 @@ fn page(seed: u64) -> CalPage {
             noise: rng.range(0, 60) as u16,
         };
     }
-    CalPage { keys }
+    CalPage { keys, radio: false }
 }
 
 #[test]

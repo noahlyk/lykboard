@@ -13,7 +13,7 @@ fn page(boot_key: KeyCal) -> [u8; PAGE_BYTES] {
         noise: 4,
     }; NUM_KEYS];
     keys[BOOT_KEY] = boot_key;
-    CalPage { keys }.serialize()
+    CalPage { keys, radio: false }.serialize()
 }
 
 const fn cal(rest: u16, bottom: u16) -> KeyCal {
