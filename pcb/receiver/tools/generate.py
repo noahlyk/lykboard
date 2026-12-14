@@ -15,6 +15,7 @@ OUT = os.path.join(ROOT, "receiver.kicad_pcb")
 
 W, L = 14.6, 30.6          # board
 CORNER = 0.5
+ZONE_INSET = 0.4          # GND pour stays this far inside the outline: clear of the corner arcs (fab minimum ~0.2-0.3 mm)
 YM = L - 18.0              # module's inner end
 YC = YM + 9.0              # module centre
 KEEPOUT_Y = YM + 14.5      # antenna keep-out: from here to the end, all layers
@@ -278,7 +279,8 @@ def build():
         z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_ALWAYS)
         o = z.Outline()
         o.NewOutline()
-        for p in [(-hw, 0), (hw, 0), (hw, L), (-hw, L)]:
+        for p in [(-hw + ZONE_INSET, ZONE_INSET), (hw - ZONE_INSET, ZONE_INSET), (hw - ZONE_INSET, L - ZONE_INSET),
+                  (-hw + ZONE_INSET, L - ZONE_INSET)]:
             o.Append(V(*p))
         board.Add(z)
 
