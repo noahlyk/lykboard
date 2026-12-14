@@ -4,7 +4,7 @@
 use steno_common::crc::Crc32;
 
 use crate::air::PairKey;
-use crate::uart::Mode;
+use crate::uart::{Mode, TxPower};
 
 const MAGIC: [u8; 4] = *b"LYKR";
 const VERSION: u8 = 1;
@@ -28,6 +28,8 @@ pub struct Settings {
     pub battery_leds: bool,
     pub key: Option<PairKey>,
     pub bond: Option<Bond>,
+    /// Byte 78; records written before this field existed read 0 = 0 dBm.
+    pub tx_power: TxPower,
 }
 
 impl Settings {
@@ -52,6 +54,7 @@ impl Settings {
                 b[62..78].copy_from_slice(&irk);
             }
         }
+        b[78] = self.tx_power as u8;
         let mut c = Crc32::new();
         c.update(&b[..LEN - 4]);
         b[LEN - 4..].copy_from_slice(&c.finish().to_le_bytes());
@@ -70,6 +73,7 @@ impl Settings {
             a
         }
         Self {
+            tx_power: TxPower::from_u8(b[78]).unwrap_or_default(),
             mode: Mode::from_u8(b[5]).unwrap_or_default(),
             battery_leds: b[6] != 0,
             key: (b[7] & 1 != 0).then(|| take(&b[8..])),

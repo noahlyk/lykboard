@@ -30,7 +30,7 @@ use radio_link::report::{Held, Report};
 use radio_link::uart::{
     self, Decoder, LinkState, Mode, Outgoing, Power as LinkPower, Status, ToHost, ToRadio,
 };
-use radio_link::vendor::{DeviceStatus, Request, result};
+use radio_link::vendor::{DeviceStatus, Request, bench, result};
 use steno_common::hid::{NkroReport, VENDOR_REPORT_LEN};
 use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::knob::Knobs;
@@ -87,6 +87,8 @@ static STATUS: Mutex<ThreadModeRawMutex, Cell<DeviceStatus>> =
         charging: false,
         switch_on: false,
     }));
+/// Bench flags (`vendor::bench`), set by the `BENCH` vendor command. RAM only: every power-up starts with none.
+static BENCH: AtomicU32 = AtomicU32::new(0);
 static PASSKEY_WANTED: AtomicBool = AtomicBool::new(false);
 /// `Fn+Space` held: fed by the scan task, used up by a vendor command.
 static CONFIRM: Mutex<ThreadModeRawMutex, Cell<Confirm>> = Mutex::new(Cell::new(Confirm::new()));
@@ -406,6 +408,8 @@ impl Rig {
     ) -> bool {
         let moving = activity || shared.distance.iter().any(|&d| d >= WAKE_DEPTH);
         let vbus = hw::usb_power();
+        self.power
+            .set_bench_radio(BENCH.load(Ordering::Relaxed) & u32::from(bench::RADIO_WHILE_WIRED) != 0);
         let plan = self.power.update(&Inputs {
             now: ms,
             vbus,
@@ -435,7 +439,8 @@ impl Rig {
         });
         let level = match (plan.link, plan.tier) {
             (false, _) => LinkPower::Off,
-            (true, Tier::Active) => LinkPower::Active,
+            // `Full` with a link only happens with the bench flag: the noise bench wants the busy link
+            (true, Tier::Active | Tier::Full) => LinkPower::Active,
             (true, _) => LinkPower::Idle,
         };
         LINK_POWER.lock(|l| l.set(level));
@@ -477,6 +482,11 @@ pub fn vendor_request(buf: &[u8; VENDOR_REPORT_LEN]) -> [u8; VENDOR_REPORT_LEN] 
             command(ToRadio::GetStatus);
             result::OK
         }
+        Some(Request::Bench(flags)) => {
+            BENCH.store(u32::from(flags), Ordering::Relaxed);
+            WORK.signal(());
+            result::OK
+        }
         Some(r) => match r.for_keyboard(confirm) {
             Ok(m) => {
                 command(m);
@@ -491,7 +501,10 @@ pub fn vendor_request(buf: &[u8; VENDOR_REPORT_LEN]) -> [u8; VENDOR_REPORT_LEN] 
     } else {
         code
     };
-    status.encode(buf[0], code)
+    let mut answer = status.encode(buf[0], code);
+    // byte 17 of every answer: the bench flags in force
+    answer[17] = BENCH.load(Ordering::Relaxed) as u8;
+    answer
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -68,6 +68,44 @@ pub enum Power {
     Idle = 2,
 }
 
+/// Radio output power of the keyboard module. The default is 0 dBm: the noise study
+/// (`docs/wireless-noise-study.md`, mitigation 8) puts the field of 0 dBm 2.5 times under +8 dBm, and the link has
+/// to show retries above 10 % before the power is raised. The numbers are the nRF52840's steps; `0` is the
+/// default so that a settings record that never stored the field (all zero there) reads as 0 dBm.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum TxPower {
+    #[default]
+    Dbm0 = 0,
+    Plus4 = 1,
+    Plus8 = 2,
+    Minus4 = 3,
+    Minus8 = 4,
+}
+
+impl TxPower {
+    pub const fn from_u8(v: u8) -> Option<Self> {
+        Some(match v {
+            0 => Self::Dbm0,
+            1 => Self::Plus4,
+            2 => Self::Plus8,
+            3 => Self::Minus4,
+            4 => Self::Minus8,
+            _ => return None,
+        })
+    }
+
+    pub const fn dbm(self) -> i8 {
+        match self {
+            Self::Dbm0 => 0,
+            Self::Plus4 => 4,
+            Self::Plus8 => 8,
+            Self::Minus4 => -4,
+            Self::Minus8 => -8,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum LinkState {
@@ -124,6 +162,8 @@ pub enum ToRadio {
     /// Percent, charging.
     Battery(u8, bool),
     GetStatus,
+    /// Output power; the radio keeps it and applies it at the next link start (BLE) or at once (2.4 GHz).
+    SetTxPower(TxPower),
 }
 
 /// Messages from the radio.
@@ -189,6 +229,7 @@ mod ty {
     pub const PASSKEY: u8 = 7;
     pub const BATTERY: u8 = 8;
     pub const GET_STATUS: u8 = 9;
+    pub const TX_POWER: u8 = 10;
     pub const STATUS: u8 = 0x81;
     pub const ACK: u8 = 0x82;
 }
@@ -225,6 +266,7 @@ impl Message for ToRadio {
                 (ty::BATTERY, 2)
             }
             Self::GetStatus => (ty::GET_STATUS, 0),
+            Self::SetTxPower(t) => one(ty::TX_POWER, t as u8),
         }
     }
 
@@ -241,6 +283,7 @@ impl Message for ToRadio {
             (ty::PASSKEY, _) => Self::Passkey(u32::from_le_bytes(b.try_into().ok()?)),
             (ty::BATTERY, &[p, c]) => Self::Battery(p, c != 0),
             (ty::GET_STATUS, []) => Self::GetStatus,
+            (ty::TX_POWER, &[v]) => Self::SetTxPower(TxPower::from_u8(v)?),
             _ => return None,
         })
     }

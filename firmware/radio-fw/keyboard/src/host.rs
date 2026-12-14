@@ -88,6 +88,11 @@ fn handle(m: ToRadio, held: &mut Held) -> bool {
             publish(|s| s.settings.battery_leds = on);
             command(Command::Save { reset: false });
         }
+        ToRadio::SetTxPower(t) => {
+            // 2.4 GHz: applied at once by the link task. BLE: read when the controller is built, at the next reset.
+            publish(|s| s.settings.tx_power = t);
+            command(Command::Save { reset: false });
+        }
         ToRadio::Passkey(n) => command(Command::Passkey(n)),
         ToRadio::Battery(percent, charging) => {
             if state(|s| core::mem::replace(&mut s.battery, (percent, charging)))

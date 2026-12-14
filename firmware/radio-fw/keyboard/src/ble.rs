@@ -228,9 +228,11 @@ pub async fn run(spawner: Spawner, p: Peripherals) -> ! {
     static RANDOM: StaticCell<rng::Rng<'static, Async>> = StaticCell::new();
     let random = RANDOM.init(rng::Rng::new(p.rng, Irqs));
     static MEM: StaticCell<sdc::Mem<5000>> = StaticCell::new();
+    let tx_dbm = state(|s| s.settings.tx_power).dbm();
     let controller = sdc::Builder::new()
         .and_then(|b| {
-            b.support_adv()
+            b.default_tx_power(tx_dbm)?
+                .support_adv()
                 .support_peripheral()
                 .peripheral_count(1)?
                 .buffer_cfg(72, 72, 3, 3)?

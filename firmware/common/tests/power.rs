@@ -283,3 +283,53 @@ fn a_quick_tap_cannot_fall_between_two_scans() {
     const QUICK_TAP_US: u32 = 25_000;
     const { assert!(IDLE_PERIOD_US <= QUICK_TAP_US && DEEP_PERIOD_US <= QUICK_TAP_US) }
 }
+
+/// The bench flag (radio link while wired) is off by default, changes only `link` of the wired plan, and does
+/// nothing off the cable. The wired plan without it is exactly what it was.
+#[test]
+fn the_bench_radio_flag_defaults_off_and_changes_only_the_link_of_the_wired_plan() {
+    let wired = Inputs {
+        vbus: true,
+        configured: true,
+        ..inputs(10_000)
+    };
+    let mut p = Power::new();
+    assert!(!p.bench_radio());
+    let plain = p.update(&wired);
+    // the whole wired plan, as before the flag existed
+    assert_eq!(
+        plain,
+        Plan {
+            source: Source::Wired,
+            tier: Tier::Full,
+            period_us: FULL_PERIOD_US,
+            gate_sensors: false,
+            radio: false,
+            link: false,
+            stop: false,
+            brain: true,
+            leds: false,
+        }
+    );
+    p.set_bench_radio(true);
+    let bench = p.update(&wired);
+    assert_eq!(bench, Plan { link: true, ..plain });
+    // keystrokes still go over USB only, the sensors stay on, the scan stays at full rate
+    assert!(!bench.radio && !bench.gate_sensors && bench.period_us == FULL_PERIOD_US);
+    p.set_bench_radio(false);
+    assert_eq!(p.update(&wired), plain);
+    // a fresh `Power` (a power-up) has it off whatever the last one had
+    assert!(!Power::new().bench_radio());
+    assert!(!Power::default().bench_radio());
+    // off the cable the flag changes nothing
+    let mut a = Power::new();
+    let mut b = Power::new();
+    b.set_bench_radio(true);
+    for t in [20_000, 22_500, 90_000] {
+        let i = Inputs {
+            activity: t == 20_000,
+            ..inputs(t)
+        };
+        assert_eq!(a.update(&i), b.update(&i));
+    }
+}

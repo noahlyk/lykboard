@@ -73,13 +73,20 @@ pub async fn run(rng: Peri<'static, RNG>, nvmc: Peri<'static, NVMC>) -> ! {
     let mut link: Option<Keyboard> = None;
     let mut clock = true;
     let mut last_expire = 0;
+    let mut tx_applied = None;
     loop {
-        let (power, key) = state(|s| (s.power, s.settings.key));
+        let (power, key, tx) = state(|s| (s.power, s.settings.key, s.settings.tx_power));
         if link.is_none()
             && let Some(key) = key
         {
             phy.configure(radio_address(&key));
+            tx_applied = None;
             link = Some(Keyboard::new(key));
+        }
+        // the configured power (default 0 dBm), also when it changes while the link runs
+        if link.is_some() && tx_applied != Some(tx) {
+            phy.set_tx_power(tx.dbm());
+            tx_applied = Some(tx);
         }
         let on = power != Power::Off;
         // the 32 MHz crystal costs a few hundred microamps: off with the link
