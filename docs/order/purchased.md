@@ -13,9 +13,10 @@ A `?` means the amount was not found yet. Amounts come from the order confirmati
 | 2026-12-09 | Gateron Magnetic Jade HE LP sample switches (pack of 10)    | 10       | Thock King |        8.00 |             4.95 | Shipped 12-09              |
 | 2026-12-13 | PCB, 4 layers, 1.2 mm, 254.77 x 132.76 mm (note 1)          | 5        | JLCPCB     |       45.90 |                  | Paused: JLC waits (note 1) |
 | 2026-12-13 | LCSC parts, 47 lines (note 2)                               | 47 lines | LCSC       |       55.81 |            38.28 | Ordered, ships ~12-22      |
-| 2026-12-13 | Switch plate, FR4, 2 layers, black (note 3)                 | 5        | JLCPCB     |       21.20 |                  | Extra 32.54 asked (note 3) |
+| 2026-12-13 | Switch plate, FR4, 2 layers, black (note 3)                 | 5        | JLCPCB     |       21.20 |                  | Ordered (note 3)           |
+| 2026-12-13 | JLCPCB plate supplement (extra for the milled windows)      |          | JLCPCB     |       32.54 |                  | Paid 12-13                 |
 | 2026-12-13 | JLCPCB order: UPS shipping 39.16, duties and tax 30.37, ... |          | JLCPCB     |             |            65.00 | Paid 12-13                 |
-|            | TOTAL                                                       |          |            |      192.05 |           123.92 | Total 315.97               |
+|            | TOTAL                                                       |          |            |      224.59 |           123.92 | Total 348.51               |
 
 ## Totals so far (USD)
 
@@ -25,7 +26,8 @@ A `?` means the amount was not found yet. Amounts come from the order confirmati
 | Thock King (10 sample switches) | 8.00 | 4.95 | 12.95 |
 | LCSC (47 lines; the PayPal receipt shows 94.09) | 55.81 | 38.28 | 94.09 |
 | JLCPCB (board 45.90 + plate 21.20; one order, paid by PayPal) | 67.10 | 65.00 | 132.10 |
-| **Total so far** | **192.05** | **123.92** | **315.97** |
+| JLCPCB plate supplement (extra charge for the milled windows) | 32.54 | | 32.54 |
+| **Total so far** | **224.59** | **123.92** | **348.51** |
 
 JLCPCB shipping and tax detail: UPS Express Saver (DDP) 39.16, customs duties and taxes 21.39, duty and tax fee 4.44,
 sales tax 5.38, PayPal fee 0.63, discount -6.00 = 65.00 on top of the 67.10 of boards.
@@ -40,7 +42,7 @@ sales tax 5.38, PayPal fee 0.63, discount -6.00 = 65.00 on top of the 67.10 of b
 2. **LCSC:** the list is `docs/order/lcsc.csv`. The quote matched it exactly: 47 lines, all Available. Estimated ship date 2026-12-22.
 3. **Plate (JLCPCB Y12):** `plate-fr4-gerbers.zip`, 5 pcs, 259.37 x 137.36 mm, 2 layers, 1.2 mm, black mask, OSP, 3 days build.
    JLCPCB asked for an **additional 32.54** (the 76 milled windows and slots make it costly to produce); the batch is not
-   put into production until it is paid ("Supplement" button in Order History). **Not paid yet; the owner decides.**
+   put into production until it is paid. **Paid by the owner on 2026-12-13 (32.54).**
    Check on arrival: the 76 windows (14.00 +0.05/-0.02), thickness, flatness, edge.
 
 ## Still to buy
