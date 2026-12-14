@@ -3,19 +3,19 @@
 Kept by hand; dates are when the owner reported it. No order numbers, addresses or payment details here.
 A `?` means the amount was not found yet. Amounts come from the order confirmations and the PayPal receipt.
 
-| Date       | Item                                                        | Qty      | From       | Parts (USD) | Ship + tax (USD) | Status                |
-|------------|-------------------------------------------------------------|----------|------------|------------:|-----------------:|-----------------------|
-| 2026-12-09 | STM32F723VET6 (U300)                                        | 1        | Mouser     |       18.66 |                  | Received 12-11        |
-| 2026-12-09 | USB4105-GF-A-060 USB-C (J1)                                 | 3        | Mouser     |        2.40 |                  | Received 12-11        |
-| 2026-12-09 | W25Q01JVZEIQ 1 Gbit flash (U401)                            | 1        | Mouser     |       37.50 |                  | Received 12-11        |
-| 2026-12-09 | FSUSB42MUX USB switch (U304)                                | 3        | Mouser     |        2.58 |                  | Received 12-11        |
-| 2026-12-09 | Mouser order: shipping 8.49, tax 6.48, tariff 0.72          |          | Mouser     |             |            15.69 | Received 12-11        |
-| 2026-12-09 | Gateron Magnetic Jade HE LP sample switches (pack of 10)    | 10       | Thock King |        8.00 |             4.95 | Shipped 12-09         |
-| 2026-12-13 | PCB, 4 layers, 1.2 mm, 254.77 x 132.76 mm (note 1)          | 5        | JLCPCB     |       45.90 |                  | In production         |
-| 2026-12-13 | LCSC parts, 47 lines (note 2)                               | 47 lines | LCSC       |       55.81 |            38.28 | Ordered, ships ~12-22 |
-| 2026-12-13 | Switch plate, FR4, 2 layers, black (note 3)                 | 5        | JLCPCB     |       21.20 |                  | In file review        |
-| 2026-12-13 | JLCPCB order: UPS shipping 39.16, duties and tax 30.37, ... |          | JLCPCB     |             |            65.00 | Paid 12-13            |
-|            | TOTAL                                                       |          |            |      192.05 |           123.92 | Total 315.97          |
+| Date       | Item                                                        | Qty      | From       | Parts (USD) | Ship + tax (USD) | Status                     |
+|------------|-------------------------------------------------------------|----------|------------|------------:|-----------------:|----------------------------|
+| 2026-12-09 | STM32F723VET6 (U300)                                        | 1        | Mouser     |       18.66 |                  | Received 12-11             |
+| 2026-12-09 | USB4105-GF-A-060 USB-C (J1)                                 | 3        | Mouser     |        2.40 |                  | Received 12-11             |
+| 2026-12-09 | W25Q01JVZEIQ 1 Gbit flash (U401)                            | 1        | Mouser     |       37.50 |                  | Received 12-11             |
+| 2026-12-09 | FSUSB42MUX USB switch (U304)                                | 3        | Mouser     |        2.58 |                  | Received 12-11             |
+| 2026-12-09 | Mouser order: shipping 8.49, tax 6.48, tariff 0.72          |          | Mouser     |             |            15.69 | Received 12-11             |
+| 2026-12-09 | Gateron Magnetic Jade HE LP sample switches (pack of 10)    | 10       | Thock King |        8.00 |             4.95 | Shipped 12-09              |
+| 2026-12-13 | PCB, 4 layers, 1.2 mm, 254.77 x 132.76 mm (note 1)          | 5        | JLCPCB     |       45.90 |                  | Paused: JLC waits (note 1) |
+| 2026-12-13 | LCSC parts, 47 lines (note 2)                               | 47 lines | LCSC       |       55.81 |            38.28 | Ordered, ships ~12-22      |
+| 2026-12-13 | Switch plate, FR4, 2 layers, black (note 3)                 | 5        | JLCPCB     |       21.20 |                  | Extra 32.54 asked (note 3) |
+| 2026-12-13 | JLCPCB order: UPS shipping 39.16, duties and tax 30.37, ... |          | JLCPCB     |             |            65.00 | Paid 12-13                 |
+|            | TOTAL                                                       |          |            |      192.05 |           123.92 | Total 315.97               |
 
 ## Totals so far (USD)
 
@@ -33,12 +33,15 @@ sales tax 5.38, PayPal fee 0.63, discount -6.00 = 65.00 on top of the 67.10 of b
 ## Notes
 
 1. **PCB (JLCPCB Y11):** built from commit `0c3fa01` (silk label `g2640680`), stackup JLC04121H-7628, 5 pcs, 3-4 days build.
-   As built it is **green mask, HASL (with lead), plugged vias**: the order was approved and went into production within
-   minutes of payment (2026-12-13 03:50), so the change request to black / ENIG / tented vias came too late. The board is
-   still electrically what was designed; expect harder soldering on the fine-pitch parts (ESP32 QFN, LQFP, WSON).
+   First entered as green mask, HASL (with lead) and plugged vias. The change request to black / ENIG / tented vias WAS
+   received (support, 2026-12-13 evening): JLCPCB **paused order Y11** and asks (a) can plugged vias stay, because tented vias
+   are not available for a 4-layer board, and (b) ENIG gold thickness 1U" or 2U". **Waiting for the owner's reply**; the board
+   is not being built until then. The ENIG and black change may add a charge.
 2. **LCSC:** the list is `docs/order/lcsc.csv`. The quote matched it exactly: 47 lines, all Available. Estimated ship date 2026-12-22.
 3. **Plate (JLCPCB Y12):** `plate-fr4-gerbers.zip`, 5 pcs, 259.37 x 137.36 mm, 2 layers, 1.2 mm, black mask, OSP, 3 days build.
-   Same batch and shipment as the board. Check on arrival: the 76 windows (14.00 +0.05/-0.02), thickness, flatness, edge.
+   JLCPCB asked for an **additional 32.54** (the 76 milled windows and slots make it costly to produce); the batch is not
+   put into production until it is paid ("Supplement" button in Order History). **Not paid yet; the owner decides.**
+   Check on arrival: the 76 windows (14.00 +0.05/-0.02), thickness, flatness, edge.
 
 ## Still to buy
 
