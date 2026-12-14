@@ -85,6 +85,14 @@ impl Phy {
         RADIO.packetptr().write_value(self.buf.as_mut_ptr() as u32);
     }
 
+    /// Output power in dBm (the nRF52840 steps: -8, -4, 0, +4, +8). Takes effect with the next packet. The register
+    /// holds the dBm as a two's complement byte.
+    pub fn set_tx_power(&mut self, dbm: i8) {
+        RADIO
+            .txpower()
+            .write(|w| w.set_txpower(vals::Txpower::from_bits(dbm as u8)));
+    }
+
     fn set_channel(channel: u8) {
         RADIO.frequency().write(|w| w.set_frequency(channel));
         RADIO.datawhiteiv().write(|w| w.set_datawhiteiv(channel));

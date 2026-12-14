@@ -9,9 +9,9 @@ use radio_link::report::{Held, Report};
 use radio_link::settings::{Bond, Settings};
 use radio_link::uart::{
     self, Decoder, Inbox, LinkState, Mode, Numbered, Outgoing, Power, SEND_TRIES, Status, ToHost,
-    ToRadio,
+    ToRadio, TxPower,
 };
-use radio_link::vendor::{DeviceStatus, Request, cmd, result};
+use radio_link::vendor::{DeviceStatus, Request, bench, cmd, result};
 use steno_common::gamepad::GamepadReport;
 use steno_common::hid::{ConsumerReport, NkroReport, key};
 use steno_common::keymap::{Action, resolve};
@@ -72,6 +72,8 @@ fn every_message_survives_the_wire() {
         ToRadio::Passkey(123_456),
         ToRadio::Battery(55, true),
         ToRadio::GetStatus,
+        ToRadio::SetTxPower(TxPower::Plus8),
+        ToRadio::SetTxPower(TxPower::Minus8),
     ] {
         round(m);
         round(Numbered(0, m));
@@ -186,6 +188,7 @@ fn settings_round_trip_and_reject_damage() {
             irk: Some([3; 16]),
             authenticated: true,
         }),
+        tx_power: TxPower::Minus4,
     };
     let b = s.serialize();
     assert_eq!(Settings::deserialize(&b), s);
@@ -209,6 +212,10 @@ fn vendor_commands_round_trip() {
         Request::SetMode(Mode::Off),
         Request::Forget,
         Request::BatteryLeds(true),
+        Request::Bench(0),
+        Request::Bench(bench::ALL),
+        Request::TxPower(TxPower::Dbm0),
+        Request::TxPower(TxPower::Plus8),
     ] {
         assert_eq!(Request::decode(&r.encode()), Some(r));
         assert!((cmd::FIRST..=cmd::LAST).contains(&r.encode()[0]));
@@ -266,9 +273,42 @@ fn the_pair_key_and_bluetooth_pairing_need_the_gesture() {
         Request::Status,
         Request::SetMode(Mode::Ble),
         Request::BatteryLeds(true),
+        Request::TxPower(TxPower::Dbm0),
     ] {
         assert!(r.for_keyboard(|| panic!("asked")).is_ok());
     }
+}
+
+#[test]
+fn tx_power_defaults_to_zero_dbm_and_old_records_read_so() {
+    assert_eq!(TxPower::default().dbm(), 0);
+    assert_eq!(Settings::default().tx_power, TxPower::Dbm0);
+    // a record written before the field existed has 0 in that byte (and the same CRC rules): 0 dBm
+    let mut b = Settings::default().serialize();
+    assert_eq!(b[78], 0);
+    b[78] = 9;
+    // a damaged byte fails the CRC and the whole record reads as defaults, so 0 dBm again
+    assert_eq!(Settings::deserialize(&b).tx_power, TxPower::Dbm0);
+    for (v, dbm) in [(0, 0), (1, 4), (2, 8), (3, -4), (4, -8)] {
+        assert_eq!(TxPower::from_u8(v).unwrap().dbm(), dbm);
+    }
+    assert_eq!(TxPower::from_u8(5), None);
+    // an unknown power is a bad argument, not the nearest power
+    let mut r = Request::TxPower(TxPower::Dbm0).encode();
+    r[1] = 77;
+    assert_eq!(Request::decode(&r), None);
+}
+
+#[test]
+fn bench_flags_are_answered_by_the_keyboard_and_never_sent_on() {
+    assert_eq!(
+        Request::Bench(bench::RADIO_WHILE_WIRED).for_keyboard(|| panic!("asked")),
+        Err(result::BAD_ARGUMENT)
+    );
+    // flags that do not exist are refused
+    let mut r = Request::Bench(0).encode();
+    r[1] = 0x80;
+    assert_eq!(Request::decode(&r), None);
 }
 
 /// Travel of every key, with the keys `ids` all the way down.

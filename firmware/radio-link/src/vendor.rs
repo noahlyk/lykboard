@@ -6,7 +6,7 @@
 //! one command, within 10 s. `SET_MODE` needs none: it never opens pairing.
 
 use crate::air::PairKey;
-use crate::uart::{LinkState, Mode, ToRadio};
+use crate::uart::{LinkState, Mode, ToRadio, TxPower};
 
 pub const REPORT_LEN: usize = 64;
 
@@ -20,7 +20,22 @@ pub mod cmd {
     pub const FORGET: u8 = 0xE3;
     /// Keyboard only.
     pub const BATTERY_LEDS: u8 = 0xE4;
+    /// Keyboard only. Bench switches (RAM only, off at power-up): byte 1 is `bench::*` flags.
+    pub const BENCH: u8 = 0xE5;
+    /// Keyboard only. Byte 1 is a `TxPower` code; the radio stores it.
+    pub const TX_POWER: u8 = 0xE6;
     pub const LAST: u8 = 0xEF;
+}
+
+/// Flags of the `BENCH` command. Every one is off at power-up and never stored.
+pub mod bench {
+    /// Keep the radio link up while a USB host is present (the noise bench talks to the keyboard over USB). Keystrokes
+    /// still go over USB only.
+    pub const RADIO_WHILE_WIRED: u8 = 1;
+    /// Skip a scan that overlapped a radio busy window (needs the radio to drive RADIO_IRQ as a busy level, which
+    /// the module firmware does not do yet). A no-op while the radio is off.
+    pub const BLANKING: u8 = 2;
+    pub const ALL: u8 = RADIO_WHILE_WIRED | BLANKING;
 }
 
 pub mod result {
@@ -40,6 +55,8 @@ pub enum Request {
     SetMode(Mode),
     Forget,
     BatteryLeds(bool),
+    Bench(u8),
+    TxPower(TxPower),
 }
 
 impl Request {
@@ -54,6 +71,8 @@ impl Request {
             Self::SetMode(m) => b[..2].copy_from_slice(&[cmd::SET_MODE, m as u8]),
             Self::Forget => b[0] = cmd::FORGET,
             Self::BatteryLeds(on) => b[..2].copy_from_slice(&[cmd::BATTERY_LEDS, u8::from(on)]),
+            Self::Bench(f) => b[..2].copy_from_slice(&[cmd::BENCH, f]),
+            Self::TxPower(t) => b[..2].copy_from_slice(&[cmd::TX_POWER, t as u8]),
         }
         b
     }
@@ -70,6 +89,9 @@ impl Request {
             Self::BatteryLeds(on) => ToRadio::SetBatteryLeds(on),
             Self::SetKey(k) => ToRadio::SetKey(k),
             Self::Forget => ToRadio::PairBle,
+            Self::TxPower(t) => ToRadio::SetTxPower(t),
+            // answered by the keyboard itself, never sent on
+            Self::Bench(_) => return Err(result::BAD_ARGUMENT),
         })
     }
 
@@ -85,6 +107,8 @@ impl Request {
             cmd::SET_MODE => Self::SetMode(Mode::from_u8(b[1])?),
             cmd::FORGET => Self::Forget,
             cmd::BATTERY_LEDS => Self::BatteryLeds(b[1] != 0),
+            cmd::BENCH if b[1] & !bench::ALL == 0 => Self::Bench(b[1]),
+            cmd::TX_POWER => Self::TxPower(TxPower::from_u8(b[1])?),
             _ => return None,
         })
     }

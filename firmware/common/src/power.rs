@@ -122,6 +122,8 @@ pub struct Power {
     recovered_since: Option<u32>,
     empty: bool,
     led_ok: bool,
+    /// Bench only: keep the radio link up while wired. RAM only, off at every power-up.
+    bench_radio: bool,
 }
 
 impl Power {
@@ -133,7 +135,20 @@ impl Power {
             recovered_since: None,
             empty: false,
             led_ok: false,
+            bench_radio: false,
         }
+    }
+
+    /// Bench switch (vendor command `BENCH`): the radio link stays up while a USB host is present, so that the noise
+    /// bench can run with the radio on while the tools talk over USB. Off by default and never stored: the cable wins
+    /// again at the next power-up. It changes only `Plan::link` of the wired plan; keystrokes still go over USB only
+    /// (`Plan::radio` stays false), the sensors are not gated and the scan stays at full rate.
+    pub fn set_bench_radio(&mut self, on: bool) {
+        self.bench_radio = on;
+    }
+
+    pub const fn bench_radio(&self) -> bool {
+        self.bench_radio
     }
 
     fn source(&mut self, i: &Inputs) -> Source {
@@ -205,7 +220,7 @@ impl Power {
                 period_us: FULL_PERIOD_US,
                 gate_sensors: false,
                 radio: false,
-                link: false,
+                link: self.bench_radio,
                 stop: false,
                 brain: true,
                 leds: false,
