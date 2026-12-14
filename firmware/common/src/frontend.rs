@@ -363,6 +363,7 @@ mod tests {
         }
         Calibration {
             keys,
+            radio: false,
             page_error: None,
         }
     }

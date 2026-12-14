@@ -53,6 +53,7 @@ pub mod ledmap;
 pub mod ledsvc;
 pub mod modes;
 pub mod mouse;
+pub mod noisefloor;
 pub mod power;
 pub mod profile;
 pub mod protocol;

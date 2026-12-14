@@ -12,7 +12,7 @@
 //! | 4                 | 2    | version (`PAGE_VERSION`)                                 |
 //! | 6                 | 2    | key count                                                |
 //! | 8                 | 4    | key table hash (`keytable::TABLE_HASH`)                  |
-//! | 12                | 4    | reserved, 0                                              |
+//! | 12                | 4    | flags: bit 0 = the rest noise was measured with the radio link up; rest 0 |
 //! | 16 + 6 i          | 6    | key i: rest u16, bottom u16, noise u16                   |
 //! | 16 + 6 n          | 4    | CRC-32 of everything before it                           |
 //!
@@ -147,6 +147,10 @@ impl KeyCalibration {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CalPage {
     pub keys: [KeyCal; NUM_KEYS],
+    /// The rest noise was measured with the radio link up (calibration run with the bench flag, or wireless). Pages
+    /// from before the flag, and every wired calibration, read `false`. Wireless mode raises its thresholds from the
+    /// noise either way; this says whether the noise is the one it will meet.
+    pub radio: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,7 +175,7 @@ impl CalPage {
         b[4..6].copy_from_slice(&PAGE_VERSION.to_le_bytes());
         b[6..8].copy_from_slice(&(NUM_KEYS as u16).to_le_bytes());
         b[8..12].copy_from_slice(&TABLE_HASH.to_le_bytes());
-        b[12..16].copy_from_slice(&0u32.to_le_bytes());
+        b[12..16].copy_from_slice(&u32::from(self.radio).to_le_bytes());
         for (i, k) in self.keys.iter().enumerate() {
             let o = HEADER_LEN + i * ENTRY_LEN;
             b[o..o + 2].copy_from_slice(&k.rest.to_le_bytes());
@@ -222,7 +226,10 @@ impl CalPage {
                 return Err(PageError::BadEntry(i));
             }
         }
-        Ok(Self { keys })
+        Ok(Self {
+            keys,
+            radio: u32_at(12) & 1 != 0,
+        })
     }
 }
 
@@ -230,6 +237,8 @@ impl CalPage {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Calibration {
     pub keys: [KeyCalibration; NUM_KEYS],
+    /// `CalPage::radio` of the page in use.
+    pub radio: bool,
     /// Why the stored page was not used, if it was not.
     pub page_error: Option<PageError>,
 }
@@ -246,6 +255,7 @@ impl Calibration {
         }
         Self {
             keys,
+            radio: p.radio,
             page_error: None,
         }
     }
@@ -258,6 +268,7 @@ impl Calibration {
         }
         Self {
             keys,
+            radio: false,
             page_error: Some(why),
         }
     }
@@ -554,6 +565,6 @@ impl Calibrator {
             };
         }
         self.phase = Phase::Done;
-        Ok(CalPage { keys })
+        Ok(CalPage { keys, radio: false })
     }
 }

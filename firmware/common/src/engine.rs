@@ -25,6 +25,7 @@ use crate::extras::{A, BindState, D, DepthBind, Extras, MAX_BINDS, S, W, WasdKey
 use crate::gamepad::{GamepadReport, left_stick};
 use crate::hid::NkroReport;
 use crate::keytable::NUM_KEYS;
+use crate::noisefloor::NoiseFloor;
 use crate::profile::{KeyParams, NUM_SLOTS, Profile, ProfileError, ProfileSet};
 use crate::rt::{KeyState, RtConfig, Scaler};
 use crate::socd::{MAX_SOCD_PAIRS, PairState, SocdPair};
@@ -66,6 +67,15 @@ pub struct Engine {
     any_masked: bool,
     stick: GamepadReport,
     taps: NkroReport,
+    // Wireless mode only (both off, and not touched by `process`'s wired loop, until the app sets them).
+    /// Per-key thresholds raised to the key's rest noise (`noisefloor`).
+    noise: Option<NoiseFloor>,
+    /// A press needs two scans in a row over the threshold; releases stay immediate.
+    confirm: bool,
+    /// Rapid trigger said "pressed" at the previous scan (confirm mode).
+    seen: [bool; NUM_KEYS],
+    /// Pressed and confirmed (confirm mode), what SOCD sees.
+    conf: [bool; NUM_KEYS],
 }
 
 impl Engine {
@@ -94,6 +104,10 @@ impl Engine {
             any_masked: false,
             stick: GamepadReport::ZERO,
             taps: NkroReport([0; crate::hid::NKRO_REPORT_LEN]),
+            noise: None,
+            confirm: false,
+            seen: [false; NUM_KEYS],
+            conf: [false; NUM_KEYS],
         };
         e.compile(None);
         e
@@ -248,7 +262,10 @@ impl Engine {
     fn compile(&mut self, reseed: Option<(&[u16; NUM_KEYS], bool)>) {
         let slot = &self.slots[self.active];
         for i in 0..NUM_KEYS {
-            let new = slot.keys[i].to_rt();
+            let new = match &self.noise {
+                Some(floor) => floor.apply(i, slot.keys[i].to_rt()),
+                None => slot.keys[i].to_rt(),
+            };
             let changed = new != self.cfg[i];
             self.cfg[i] = new;
             self.scaler[i] = Scaler::new(&new);
@@ -309,21 +326,30 @@ impl Engine {
         if self.pending_slot.is_some() || self.dirty {
             self.apply_pending(depths);
         }
-        for i in 0..NUM_KEYS {
-            let d = self.scaler[i].apply(depths[i]);
-            self.scaled[i] = d;
-            self.rt[i].update_scaled(&self.cfg[i], d);
-            self.out[i] = self.rt[i].pressed();
+        if self.confirm {
+            self.scan_confirmed(depths);
+        } else {
+            for i in 0..NUM_KEYS {
+                let d = self.scaler[i].apply(depths[i]);
+                self.scaled[i] = d;
+                self.rt[i].update_scaled(&self.cfg[i], d);
+                self.out[i] = self.rt[i].pressed();
+            }
         }
         // Rapid trigger said when; SOCD only picks which key of a pair goes through. Nothing runs without pairs.
         for n in 0..self.n_active {
             let p = self.active_pairs[n] as usize;
             let pair = self.pairs[p];
             let (a, b) = (pair.key_a as usize, pair.key_b as usize);
+            let (pa, pb) = if self.confirm {
+                (self.conf[a], self.conf[b])
+            } else {
+                (self.rt[a].pressed(), self.rt[b].pressed())
+            };
             let (oa, ob) = self.pair_state[p].resolve(
                 &pair,
-                self.rt[a].pressed(),
-                self.rt[b].pressed(),
+                pa,
+                pb,
                 self.scaled[a],
                 self.scaled[b],
             );
@@ -332,6 +358,53 @@ impl Engine {
         }
         self.process_extras();
         &self.out
+    }
+
+    /// Wireless: the same per-key step, but a press is passed on only when the scan before also said pressed. A
+    /// single-sample excursion (an RF burst) therefore never types; a release is immediate. Costs one scan of press
+    /// latency (1 ms in the Active tier).
+    fn scan_confirmed(&mut self, depths: &[u16; NUM_KEYS]) {
+        for i in 0..NUM_KEYS {
+            let d = self.scaler[i].apply(depths[i]);
+            self.scaled[i] = d;
+            self.rt[i].update_scaled(&self.cfg[i], d);
+            let now = self.rt[i].pressed();
+            self.conf[i] = now && self.seen[i];
+            self.out[i] = self.conf[i];
+            self.seen[i] = now;
+        }
+    }
+
+    /// Wireless mode: raise every key's thresholds to its rest noise (`None`: back to the profile's own). Takes
+    /// effect at the start of the next scan, like any profile edit; keys held beyond their new release point stay
+    /// down.
+    pub fn set_noise_floor(&mut self, floor: Option<NoiseFloor>) {
+        if self.noise != floor {
+            self.noise = floor;
+            self.dirty = true;
+        }
+    }
+
+    pub const fn noise_floor(&self) -> Option<&NoiseFloor> {
+        self.noise.as_ref()
+    }
+
+    /// Wireless mode: a press must be seen in two scans in a row. Switching it on or off never presses or releases
+    /// a key by itself.
+    pub fn set_confirm(&mut self, on: bool) {
+        if on == self.confirm {
+            return;
+        }
+        for i in 0..NUM_KEYS {
+            let down = self.rt[i].pressed();
+            self.seen[i] = down;
+            self.conf[i] = down;
+        }
+        self.confirm = on;
+    }
+
+    pub const fn confirming(&self) -> bool {
+        self.confirm
     }
 
     /// Analog WASD and depth binds, on top of rapid trigger and SOCD. Nothing runs in digital mode without binds.
