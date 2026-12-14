@@ -88,7 +88,7 @@ if not any(l[0] == "C780036" for l in lcsc):
     lcsc.append(["C780036", 5, "XKB5858-Z-F latching power button SW_XKB5858-Z-F (SW700; LCSC min 5)"])
 # other vendors: E73 (not at LCSC), the cell, and the Mouser parts (also in mouser.csv)
 other.append(["LiPo cell 3.7 V about 1000 mAh 4 mm thick, JST PH 2.0, protected", 1, 1, "no matching cell at LCSC (2026-12-12); check pigtail polarity against J700 pin 1 (VBAT_CELL)", "J700 cell"])
-for old in ("lcsc-bom.csv", "mouser-paste.txt", "digikey-paste.txt", "digikey.csv"):      # earlier file names
+for old in ("maxgaming.csv", "lcsc-bom.csv", "mouser-paste.txt", "digikey-paste.txt", "digikey.csv"):      # earlier file names
     try:
         os.remove(os.path.join(OUT, old))
     except FileNotFoundError:
@@ -104,8 +104,8 @@ MPN_ROWS = [
     ["FSUSB42MUX", 3, "U304 USB switch", "Mouser 512-FSUSB42MUX; onsemi USB 2.0 HS switch, MSOP-10 (2 spares)", "%s"],
 ]
 write("mouser.csv", MPN_HDR[:3], [r[:3] for r in MPN_ROWS])       # the mux is NOT here: Mouser shows no stock and a 26-week lead time (2026-11-29)             # 3 columns only: nothing extra to map in the importer
-write("maxgaming.csv", HDR, [
-    ["Gateron Low Profile Magnetic Jade (30 gf)", 76, "76 keys, no spares; buy 10 to 20 first to measure (minimum 10)", "https://us.maxgaming.com/us/switches/jade-low-profile-switch"],
+write("thockking.csv", HDR, [
+    ["Gateron Magnetic Jade HE Low Profile Switches (Thock King: pack sizes 10, 40, 60, 70, 90, 110, 150; $8.00 for 10)", 70, "10 samples were bought 2026-12-09, so 70 more makes 80 for 76 keys (4 spares); 60 would be 6 short. Prices of the larger packs not read (about $0.80 each if linear); US shipping 4.95, free over 99", "https://www.thockking.com/products/gateron-magnetic-jade-he-low-profile-lp-switches"],
 ])
 write("spkeyboards.csv", HDR, [
     ["F5 profile flat keycaps, blank, 1u (the shop's URL says f15)", 76, "76 keys, no spares; buy 5 to 10 first to check the fit", "https://spkeyboards.com/products/f15-profile-flat-keycaps"],
@@ -123,4 +123,4 @@ write("hardware.csv", ["Item", "Quantity", "Notes"], [
     ["Matte black paint pen or acrylic paint (plate edge)", 1, "the routed FR4 edge of the black plate is raw tan: sand lightly, paint, docs/manufacturing.md section 3"],
 ])
 write("other-vendors.csv", ["Part", "Quantity to buy", "Quantity per board", "Where / why", "Refs"], [[o[0], o[2], o[1], o[3], o[4]] for o in other])
-print("docs/order/: lcsc.csv (%d lines) + mouser, maxgaming, spkeyboards, st, hardware" % len(lcsc))
+print("docs/order/: lcsc.csv (%d lines) + mouser, thockking, spkeyboards, st, hardware" % len(lcsc))
