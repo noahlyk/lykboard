@@ -79,6 +79,9 @@ pub const GOLDEN: (u64, u32, u32) = (12_592_233_363_907_565_530, 4674, 4647);
 fn the_wired_output_stream_is_unchanged() {
     let got = run(Engine::new(ProfileSet::defaults()));
     println!("{got:?}");
-    assert!(got.1 > 1000 && got.2 > 1000, "the stream presses and releases keys");
+    assert!(
+        got.1 > 1000 && got.2 > 1000,
+        "the stream presses and releases keys"
+    );
     assert_eq!(got, GOLDEN);
 }

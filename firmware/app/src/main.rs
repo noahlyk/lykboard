@@ -1416,6 +1416,12 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                     ack(cmd::CAL_SAVE, Status::KeysMissing, first as u16)
                 }
                 Ok(page) => {
+                    // the rest noise has the radio's in it when the link was up (wireless, or the bench flag)
+                    #[cfg(feature = "wireless")]
+                    let page = CalPage {
+                        radio: wireless::radio_streaming(),
+                        ..page
+                    };
                     let speeds = with_shared(|s| s.calibrator.release_speeds());
                     // the stored tunings stay as they are; only the measured speeds are new
                     let stored = save_pages(store, |p| {
@@ -1429,6 +1435,8 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                             s.cal = Calibration::from_page(&page);
                             s.front.set_calibration(&s.cal);
                             s.knobs.speeds = speeds;
+                            #[cfg(feature = "wireless")]
+                            wireless::calibration_changed();
                         }
                         s.calibrator.abort();
                     });
@@ -1460,6 +1468,8 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                     s.knobs.speeds = [0; NUM_KEYS];
                     s.cal = Calibration::fallback(&s.boot_rest, PageError::Erased);
                     s.front.set_calibration(&s.cal);
+                    #[cfg(feature = "wireless")]
+                    wireless::calibration_changed();
                     s.calibrator.abort();
                 });
                 ack(cmd::CAL_RESET, Status::Ok, 0)

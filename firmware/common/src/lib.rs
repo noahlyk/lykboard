@@ -30,6 +30,7 @@
     clippy::unused_self
 )]
 
+pub mod blanking;
 pub mod bootkey;
 pub mod calib;
 pub mod clocks;
