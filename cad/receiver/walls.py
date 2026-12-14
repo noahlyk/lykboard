@@ -6,7 +6,7 @@
 Method: voxelise at 0.1 mm, open the solid with a ball of radius limit/2 (erode, then dilate); what the opening removes is
 material thinner than the limit.  Edge rounding of the voxel grid is removed by one more erosion of the difference, then
 the remaining blobs are listed with their position in the shell frame (x across, s = -y from the plug edge, z = 0 PCB
-underside).  Exit 1 if anything thinner than the FIRST limit remains.  Sharp convex corners and the pin tips are not walls
+underside).  Needs about 7 GB of RAM (trimesh voxelising) and 2 minutes: run it alone, with `bus acquire build`.  Exit 1 if anything thinner than the FIRST limit remains.  Sharp convex corners and the pin tips are not walls
 and show up as small blobs of a few hundredths mm3: blobs under 0.02 mm3 are ignored."""
 import os
 import sys
@@ -25,17 +25,16 @@ def voxels(path):
     return vox.matrix, vox.transform
 
 
-def ball(r):
-    n = int(np.ceil(r / PITCH))
-    g = np.mgrid[-n:n + 1, -n:n + 1, -n:n + 1] * PITCH
-    return (g ** 2).sum(axis=0) <= r * r + 1e-9
-
-
 def thin(matrix, limit):
-    b = ball(limit / 2)
-    opened = ndimage.binary_dilation(ndimage.binary_erosion(matrix, b, border_value=0), b)
-    diff = matrix & ~opened
-    return ndimage.binary_erosion(diff, ball(0.1))      # one voxel of edge rounding off
+    """solid voxels in material thinner than limit: not covered by any ball of diameter limit that fits inside the solid
+    (Euclidean distance transforms: erosion = distance to the outside >= r, dilation = within r of the eroded core)"""
+    r = limit / 2
+    pad = np.pad(matrix, 1)
+    core = ndimage.distance_transform_edt(pad, sampling=PITCH) >= r - 1e-9
+    opened = ndimage.distance_transform_edt(~core, sampling=PITCH) <= r + 1e-9
+    diff = pad & ~opened
+    diff = ndimage.distance_transform_edt(diff, sampling=PITCH) > PITCH * 1.0      # one voxel of edge rounding off
+    return diff[1:-1, 1:-1, 1:-1]
 
 
 def audit(limits=(0.8, 1.0)):
