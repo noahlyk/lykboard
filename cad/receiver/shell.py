@@ -19,20 +19,20 @@ BOARD = os.path.join(HERE, "..", "..", "pcb", "receiver", "receiver.kicad_pcb")
 PCB_W, PCB_L = 14.6, 30.6
 TIP = -11.25                  # plug tip (s)
 NOSE = -4.45                  # shell front face: 6.8 mm of bare plug in front of it
-TAIL = 32.8                   # shell end: total length TAIL - TIP
-IN_X, OUT_X = 7.45, 8.0       # board groove half width (board is 7.3); outer width 16.0 (pocket 16.2 inside)
+TAIL = 33.9                   # shell end: total length TAIL - TIP (tail wall 3.1: 1.0 wall, 1.1 groove, 1.0 wall behind the cavity end 30.8)
+IN_X, OUT_X = 7.45, 8.45      # board groove half width (board is 7.3); outer width 16.9 (pocket 17.1 inside); 1.0 wall at the groove
 TOP_X = 6.6                   # cavity half width above the PCB top: module is 6.5, so the top half rails clamp the board edges
-IN_Z0, IN_Z1 = -0.1, 3.9      # floor 0.7 / roof 0.7 thick; module top is at 3.8
-OUT_Z0, OUT_Z1 = -0.8, 4.6    # outer height 5.4 (pocket 5.6 inside)
+IN_Z0, IN_Z1 = -0.1, 3.9      # floor 1.0 / roof 1.0 thick; module top is at 3.8
+OUT_Z0, OUT_Z1 = -1.1, 4.9    # outer height 6.0 (pocket 6.15 inside); floor 1.0 at the groove, 0.9 under the collar
 SPLIT = 0.8                   # PCB top face
 RAIL_Z = 0.82                 # top half rails sit 0.02 above the PCB top
 PLUG_HX = 4.22                # plug metal shell is 8.34 wide (4.17): 0.05 clearance each side
 PLUG_Z0, PLUG_Z1 = -0.2, 2.45  # plug shell is -0.15 .. 2.25 in the STEP (spec max height 2.56 -> 2.41): 0.05 below, 0.2 above
 BUTTON = (5.45, 7.0)          # SW1 (x, s)
 LED = (4.6, 11.0)             # D1
-PINS = [(-5.5, 31.8), (5.5, 31.8)]   # the nose tongues locate the plug end
+PINS = [(-5.5, 32.35), (5.5, 32.35)]   # the nose tongues locate the plug end
 # tongues the bottom half pushes up into grooves in the top half (peel / shear lock); (x1, x2, s1, s2)
-TONGUES = [(5.0, 7.0, -4.15, -0.4), (-7.0, -5.0, -4.15, -0.4), (-3.5, 3.5, 31.0, 32.6)]
+TONGUES = [(5.3, 7.3, -3.4, -1.2), (-7.3, -5.3, -3.4, -1.2), (-3.5, 3.5, 31.85, 32.85)]
 TONGUE_H, TONGUE_GAP = 0.8, 0.1
 
 
@@ -58,8 +58,8 @@ def shell():
     body -= box(3.8, 7.05, 4.4, 9.6, RAIL_Z - 0.01, IN_Z1)                  # room for SW1 (reaches x 6.95)
     body -= cyl(*BUTTON, IN_Z1 - 0.5, OUT_Z1 + 1, 2.0)                      # pair button: press with a pin
     body -= cyl(*LED, IN_Z1 - 0.5, OUT_Z1 + 1, 1.5)                         # light
-    body -= Sphere(1.0).moved(Location((OUT_X + 0.55, -31.8, 2.2)))         # dimple for the pocket's latch (0.45 deep)
-    body -= box(-5.0, 5.0, 31.3, 32.2, OUT_Z1 - 0.6, OUT_Z1 + 1)            # fingernail groove
+    body -= Sphere(1.0).moved(Location((OUT_X + 0.55, -(TAIL - 1.0), 2.2)))         # dimple for the pocket's latch (0.45 deep)
+    body -= box(-5.0, 5.0, TAIL - 2.0, TAIL - 1.0, OUT_Z1 - 0.6, OUT_Z1 + 1)            # fingernail groove (1.0 lip behind it)
     tongue = None
     groove = None
     for x1, x2, s1, s2 in TONGUES:
@@ -70,8 +70,8 @@ def shell():
     bottom = (body & box(-20, 20, -20, 50, -10, SPLIT)) + (body & tongue)
     top = (body & box(-20, 20, -20, 50, SPLIT, 10)) - groove
     for x, s in PINS:                                                       # location pins (press / glue)
-        top += cyl(x, s, SPLIT - 1.0, SPLIT + 0.3, 1.2)
-        bottom -= cyl(x, s, SPLIT - 1.1, SPLIT + 0.1, 1.3)
+        top += cyl(x, s, SPLIT - 0.9, SPLIT + 0.3, 1.2)
+        bottom -= cyl(x, s, SPLIT - 1.0, SPLIT + 0.1, 1.3)
     return bottom, top
 
 
