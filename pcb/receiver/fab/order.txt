@@ -2,7 +2,7 @@ Receiver PCB order settings (nothing is ordered; owner's yes first)
 2 layers, 14.6 x 30.6 mm, THICKNESS 0.8 mm (the shell is built for it), 1 oz, FR-4, ENIG recommended
 (0.5 mm pitch plug pads, castellated module), vias 0.5 / 0.3 tented, min track / space 0.2 / 0.15 mm.
 Solder order: module U1 (iron, castellations), SOT parts, 0603s, plug J1 (flux + drag, check A4/A5 and D+/D- for
-bridges), button last. Parts and prices: ../parts.csv.
+bridges), button last. Parts and prices: ../parts.csv. LCSC upload: lcsc-receiver.csv (the E73 module is bought at Ebyte).
 
 First flash (module ships blank): SWD pads on the underside, left to right seen from the top: 3V3, SWDIO, SWCLK,
 RESET, GND. Probe (e.g. Pico) + probe-rs; erase all if APPROTECT is on. No 32.768 kHz crystal: use the LFRC.

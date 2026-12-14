@@ -51,11 +51,19 @@ with open(os.path.join(FAB, "order.txt"), "w") as f:
 2 layers, {g.W} x {g.L} mm, THICKNESS {g.THICK} mm (the shell is built for it), 1 oz, FR-4, ENIG recommended
 (0.5 mm pitch plug pads, castellated module), vias 0.5 / 0.3 tented, min track / space 0.2 / 0.15 mm.
 Solder order: module U1 (iron, castellations), SOT parts, 0603s, plug J1 (flux + drag, check A4/A5 and D+/D- for
-bridges), button last. Parts and prices: ../parts.csv.
+bridges), button last. Parts and prices: ../parts.csv. LCSC upload: lcsc-receiver.csv (the E73 module is bought at Ebyte).
 
 First flash (module ships blank): SWD pads on the underside, left to right seen from the top: 3V3, SWDIO, SWCLK,
 RESET, GND. Probe (e.g. Pico) + probe-rs; erase all if APPROTECT is on. No 32.768 kHz crystal: use the LFRC.
 VDD = VDDH = 3.3 V (REG0 unused). LED P0.05 (module pin 15), active high. Button P0.30 (pin 10) to GND,
 internal pull-up. USB D+/D- have 22 ohm in series on this board.
 """)
+# LCSC upload list: every part with an LCSC number in ../parts.csv (the E73 module is bought at Ebyte, not LCSC)
+import csv  # noqa: E402
+with open(os.path.join(os.path.dirname(FAB), "parts.csv")) as src, open(os.path.join(FAB, "lcsc-receiver.csv"), "w", newline="") as dst:
+    w = csv.writer(dst, lineterminator="\n")
+    w.writerow(["LCSC Part Number", "Quantity", "Comment"])
+    for r in csv.DictReader(src):
+        if r["lcsc"]:
+            w.writerow([r["lcsc"], r["buy for 5"], r["refs"]])
 print("wrote", FAB, sorted(os.listdir(FAB)))
