@@ -143,7 +143,7 @@ impl Power {
     /// bench can run with the radio on while the tools talk over USB. Off by default and never stored: the cable wins
     /// again at the next power-up. It changes only `Plan::link` of the wired plan; keystrokes still go over USB only
     /// (`Plan::radio` stays false), the sensors are not gated and the scan stays at full rate.
-    pub fn set_bench_radio(&mut self, on: bool) {
+    pub const fn set_bench_radio(&mut self, on: bool) {
         self.bench_radio = on;
     }
 

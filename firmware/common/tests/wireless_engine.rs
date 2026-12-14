@@ -1,7 +1,28 @@
 //! Wireless-only key engine features: the per-key noise floor and the two-scan press confirm. Both are off in
 //! `Engine::new`, and switching them off again gives back exactly the wired engine (`wired_golden`).
 
-#![allow(clippy::cast_possible_truncation, clippy::doc_markdown)]
+#![allow(
+    clippy::cast_lossless,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::doc_markdown,
+    clippy::float_cmp,
+    clippy::items_after_statements,
+    clippy::many_single_char_names,
+    clippy::map_unwrap_or,
+    clippy::match_same_arms,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::needless_pass_by_value,
+    clippy::redundant_closure_for_method_calls,
+    clippy::similar_names,
+    clippy::too_many_lines,
+    clippy::uninlined_format_args,
+    clippy::unused_self
+)]
 
 #[path = "wired_golden.rs"]
 mod golden;
@@ -201,7 +222,7 @@ mod blanking {
     use steno_common::blanking::{Blanking, MAX_HOLD};
     use steno_common::keytable::NUM_KEYS;
 
-    fn scan(v: u16) -> [u16; NUM_KEYS] {
+    const fn scan(v: u16) -> [u16; NUM_KEYS] {
         [v; NUM_KEYS]
     }
 

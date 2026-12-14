@@ -39,7 +39,7 @@ fn symbol_pins() -> HashMap<String, String> {
         // "PA0-WKUP", "PB14/OTG_HS_DM": keep the port pin.
         let short: String = name
             .chars()
-            .take_while(|c| c.is_ascii_alphanumeric())
+            .take_while(char::is_ascii_alphanumeric)
             .collect();
         map.insert(num.to_string(), short);
     }

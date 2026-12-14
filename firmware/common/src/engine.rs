@@ -262,10 +262,10 @@ impl Engine {
     fn compile(&mut self, reseed: Option<(&[u16; NUM_KEYS], bool)>) {
         let slot = &self.slots[self.active];
         for i in 0..NUM_KEYS {
-            let new = match &self.noise {
-                Some(floor) => floor.apply(i, slot.keys[i].to_rt()),
-                None => slot.keys[i].to_rt(),
-            };
+            let new = self.noise.as_ref().map_or_else(
+                || slot.keys[i].to_rt(),
+                |floor| floor.apply(i, slot.keys[i].to_rt()),
+            );
             let changed = new != self.cfg[i];
             self.cfg[i] = new;
             self.scaler[i] = Scaler::new(&new);

@@ -68,10 +68,11 @@ pub enum Power {
     Idle = 2,
 }
 
-/// Radio output power of the keyboard module. The default is 0 dBm: the noise study
-/// (`docs/wireless-noise-study.md`, mitigation 8) puts the field of 0 dBm 2.5 times under +8 dBm, and the link has
-/// to show retries above 10 % before the power is raised. The numbers are the nRF52840's steps; `0` is the
-/// default so that a settings record that never stored the field (all zero there) reads as 0 dBm.
+/// Radio output power of the keyboard module. The default is 0 dBm.
+///
+/// The noise study (`docs/wireless-noise-study.md`, mitigation 8) puts the field of 0 dBm 2.5 times under +8 dBm,
+/// and the link has to show retries above 10 % before the power is raised. The numbers are the nRF52840's steps;
+/// `0` is the default so that a settings record that never stored the field (all zero there) reads as 0 dBm.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum TxPower {
