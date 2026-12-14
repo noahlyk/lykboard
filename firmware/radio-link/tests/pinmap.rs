@@ -22,10 +22,25 @@ fn symbol_pins() -> HashMap<String, String> {
         .map_or(body.len(), |(i, _)| i);
     let mut map = HashMap::new();
     for line in body[..end].lines().filter(|l| l.starts_with("(pin ")) {
-        let name = line.split("(name \"").nth(1).unwrap().split('"').next().unwrap();
-        let num = line.split("(number \"").nth(1).unwrap().split('"').next().unwrap();
+        let name = line
+            .split("(name \"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap();
+        let num = line
+            .split("(number \"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap();
         // "PA0-WKUP", "PB14/OTG_HS_DM": keep the port pin.
-        let short: String = name.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+        let short: String = name
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric())
+            .collect();
         map.insert(num.to_string(), short);
     }
     map
@@ -35,7 +50,10 @@ fn symbol_pins() -> HashMap<String, String> {
 fn u300_nets() -> HashMap<String, Vec<String>> {
     let text = fs::read_to_string(root().join("netlist.md")).unwrap();
     let mut map = HashMap::new();
-    for line in text.lines().filter(|l| l.starts_with("| ") && l.contains("U300.")) {
+    for line in text
+        .lines()
+        .filter(|l| l.starts_with("| ") && l.contains("U300."))
+    {
         let cols: Vec<&str> = line.split('|').map(str::trim).collect();
         let pins = cols[2]
             .split(", ")
@@ -86,7 +104,9 @@ fn firmware_pins_match_the_final_board() {
     ];
     let mut bad = Vec::new();
     for (net, pin) in table {
-        let pins = nets.get(*net).unwrap_or_else(|| panic!("net {net} not on U300"));
+        let pins = nets
+            .get(*net)
+            .unwrap_or_else(|| panic!("net {net} not on U300"));
         assert_eq!(pins.len(), 1, "{net} on one U300 pin");
         let board = &sym[&pins[0]];
         let fw = name(*pin);
@@ -146,7 +166,15 @@ fn board_pin_macros_match_the_constants() {
     let want: Vec<String> = want.iter().map(|&x| name(x)[1..].to_string()).collect();
     assert_eq!(macro_pins, want, "brain_link_pins! order");
     let radio = fs::read_to_string(dir.join("wireless.rs")).unwrap();
-    assert!(radio.contains(&format!("$p.UART8, $p.{}, $p.{}", name(p::RADIO_RX), name(p::RADIO_TX))));
+    assert!(radio.contains(&format!(
+        "$p.UART8, $p.{}, $p.{}",
+        name(p::RADIO_RX),
+        name(p::RADIO_TX)
+    )));
     let leds = fs::read_to_string(dir.join("leds.rs")).unwrap();
-    assert!(leds.contains(&format!("$p.{}, $p.DMA2_CH5, $p.{}", name(p::LED_DATA3V3), name(p::LED_EN))));
+    assert!(leds.contains(&format!(
+        "$p.{}, $p.DMA2_CH5, $p.{}",
+        name(p::LED_DATA3V3),
+        name(p::LED_EN)
+    )));
 }

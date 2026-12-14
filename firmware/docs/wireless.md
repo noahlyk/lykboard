@@ -9,6 +9,7 @@ design study with the numbers is `../../docs/wireless.md`; this describes what t
 |---|---|---|
 | `radio-link/` | host-tested library | UART protocol, encrypted 2.4 GHz link, report queue, radio settings, BLE report map, vendor commands, **pin map** (`src/pins.rs`) |
 | `common/src/power.rs` | host-tested | power tiers, battery level, gain of a gated sensor |
+| `common/src/noisefloor.rs`, `blanking.rs`, `engine.rs` | host-tested | wireless-only key handling: noise floor, two-scan press confirm, radio-aware scanning |
 | `app` with feature `wireless` | F723 | power tiers around the scan, sensor rail, Stop mode, UART to the radio |
 | `radio-fw/keyboard` | module's nRF52840 | BLE HID or the 2.4 GHz link |
 | `radio-fw/receiver` | dongle's nRF52840 | 2.4 GHz to USB HID (keyboard, consumer, mouse, gamepad, vendor) |
@@ -51,6 +52,74 @@ The default build (`cargo fw-build`) is the wired board's and has none of the F7
 - **Brain** (steno): on the cell it is held in reset unless the steno profile is active (so the first stroke waits
   for it to boot), and Stop mode is not used while it runs.
 - **LEDs** are off without a USB host unless turned on (`Fn+Backspace`), and then only while typing and above 3.7 V.
+
+## Radio noise handling (from `docs/wireless-noise-study.md`)
+
+Firmware-only items of the study, all **inside wireless mode** and off or inert on the cable. None has run on a
+chip; the study's own numbers are estimates and the bench plan (its section 4) is what shows whether they are enough.
+
+| Study item | What it is here | Default | Cost |
+|---|---|---|---|
+| Bench flag (section 4: "radio allowed while a host is enumerated") | vendor command `BENCH` `0xE5`, byte 1 = flags (`radio_link::vendor::bench`): bit 0 `RADIO_WHILE_WIRED` keeps the radio link up (Active power) on the cable; bit 1 `BLANKING`. Keystrokes still go over USB only, sensors are not gated, the scan stays 8 kHz. RAM only: **every power-up starts with no flag**, so wired always wins and the radio stays off | off | none off; with it on the radio runs next to the sensors, which is the point |
+| 3. radio-busy blanking | `common/src/blanking.rs`: a scan whose window (rail on to scan end) saw the busy level on RADIO_IRQ is replaced by the previous scan; at most 4 in a row, then the scan is used (a stuck line cannot freeze keys). Runs only with flag bit 1 **and** the link up; otherwise it is a no-op | off | up to 4 ms stale values at 1 kHz while on; 152 bytes copied per scan while on |
+| 5. two-sample press confirm | `Engine::set_confirm`: a press is passed on when the scan before also said pressed, releases are immediate; SOCD sees the confirmed state. **Active tier only**: at the 8 and 25 ms rates of Pause and Idle a second scan could lose a quick tap, so the first press after a pause is a single scan | on in wireless Active, off wired | 1 ms press latency at 1 kHz (the study's figure) |
+| 6. per-key noise floor | `common/src/noisefloor.rs`: from the calibration page's rest noise (p2p counts, converted to travel units by the key's span): top dead zone >= 2 x noise, RT press / release sensitivity >= 3 x noise, release hysteresis >= 2 x noise, actuation >= 6 x noise (the last three after the dead zones are stretched out). Only raises; capped (15 % dead zone, 25 % sensitivity, 60 % actuation) so a broken key cannot swallow its travel. Applied when the engine compiles the profile, so it costs nothing per scan | on in wireless, none wired | a quiet board changes nothing; noisy keys press later and need more movement to re-trigger |
+| 8. TX power | vendor command `TX_POWER` `0xE6` (byte 1: 0 = 0 dBm, 1 = +4, 2 = +8, 3 = -4, 4 = -8), stored by the radio in byte 78 of its settings (old records read 0 dBm). 2.4 GHz: applied at once; BLE: read when the controller starts (`default_tx_power`), so after the next reset | **0 dBm** (was a fixed +8 dBm) | range; raise it when retries pass 10 % |
+
+How the noise reaches the floor: a calibration stores each key's rest noise, and the page's flag word records
+whether the radio link was connected when it was saved (`CalPage::radio`; wired pages and old pages read `false`).
+**To learn the noise with the radio running**: set the bench flag (`BENCH` with bit 0), wait for the link to connect
+(a dongle or a BLE host in reach), then run the calibration as usual. The floor is used either way; the flag only says
+whether the noise it was made from is the one the keyboard will meet. A key that measures noisy (above
+`NOISY_REST_P2P`, 48 counts) is still flagged in `calib status`.
+
+The wired path is not touched: the engine's wired loop is the code it was, `Engine::new` has both features off, and
+`common/tests/wired_golden.rs` pins the engine's output on a 40 000-scan busy stream to numbers taken before the
+change (`wireless_engine.rs` runs the same stream after switching the features on and off again).
+
+**Not done: RADIO_IRQ as a busy level.** The blanking needs the module to hold RADIO_IRQ high from the radio's READY
+to its DISABLED event (nRF PPI + GPIOTE, as in the study) and to say "a status is waiting" some other way (a byte over
+the UART already carries it). Today RADIO_IRQ means "a status is waiting" and the module firmware is unchanged, so the
+blanking flag must stay off on a real board until that module change exists. The F723 side reads the line at the
+window's start and end only (it cannot see a pulse inside a window shorter than the scan; the EXTI latch is left
+alone, the Stop-mode wake uses it).
+
+### Profile cycling (Glove80 style): design note, not built
+
+Wanted later: several stored Bluetooth hosts, one live at a time, switched from the keyboard. What it needs:
+
+- **Radio module** (`radio-fw/keyboard`, `radio-link/src/settings.rs`): N bonds instead of one (`Settings::bond`
+  becomes an array of N records of 56 bytes; the 96-byte record grows to about 4 x 56 + header, still one flash
+  page), each with its own address type and IRK; the active index stored too. Switching = disconnect, advertise
+  directed to the chosen bond (accept list of one), connect. A "pair new into slot k" action that clears only slot k.
+- **UART** (`radio-link/src/uart.rs`): `SetProfile(index)` and `PairSlot(index)` messages (acknowledged like the
+  others), and `Status` carrying the active index, which slots are bonded and whether the live link is up.
+- **F723** (`app/src/wireless.rs`, `common/src/gesture.rs`): the keys (for example Fn + 1..4 for the slot, Fn + Del
+  held for "pair into this slot", as `Fn+Del` is for the single bond now), sending `SetProfile`, and a visible
+  state (LED or status). The hold-to-allow gesture (`Confirm`) stays for pairing and forgetting.
+- **Tool and vendor commands**: `PROFILE` read / write beside `STATUS`.
+- **Not in the picture**: the 2.4 GHz dongle link has one pair key; "profile" there would be the key's slot.
+- The open point: held keys must be released on a switch (the radio already releases on link loss), and a report
+  queued for the old host must be dropped, not sent to the new one.
+
+## Pin map
+
+`radio-link/src/pins.rs` holds every F723 pin the firmware uses by name, with the board's net names.
+`radio-link/tests/pinmap.rs` checks them against the **final board**: it reads `pcb/kicad/netlist.md` (net to U300
+pin numbers) and the U300 symbol in `pcb/kicad/steno.kicad_sym` (pin number to port pin), and fails on any
+mismatch; it also checks the 10 mux outputs and 3 select lines of the key table and that the macros that hand pins
+to the drivers (`brain_link_pins!`, `radio_pins!`, the LED pins) name the same pins. The board is never changed to
+fit the firmware. Run `cargo test -p lykboard-radio-link --test pinmap -- --nocapture` to see every pair.
+
+| Net | Pin | Net | Pin | Net | Pin |
+|---|---|---|---|---|---|
+| RADIO_TXD (module TX, F723 RX) | PE0 | RADIO_RXD | PE1 | RADIO_WAKE | PB6 |
+| RADIO_IRQ | PB9 | RADIO_RST | PD7 | RADIO_SWDIO / SWCLK | PD4 / PD3 |
+| SENS_OFF | PB11 | PWR_SENSE | PC13 | PGOOD_N | PE14 |
+| CHG_N | PC2 | VBAT_SENSE | PA5 (ADC IN5) | LED_FAULT (never read) | PE13 |
+| LED_EN | PB8 | LED_DATA3V3 | PB5 | SCAN_STROBE | PE10 |
+| BRAIN_SCK / MISO / MOSI / CS | PC10 / PC11 / PC12 / PA15 | BRAIN_IRQ / HOST_IRQ | PD12 / PD13 | BRAIN_EN / BOOT | PD14 / PD15 |
+| BRAIN_RXD / BRAIN_TXD (UART) | PD5 / PD6 | MUX0..9_OUT | PA0 PA1 PA2 PA3 PA6 PA7 PC4 PC5 PB0 PB1 | MUX_S0..2 | PE7 PE8 PE9 |
 
 ## Keys and tool
 
@@ -113,7 +182,10 @@ controller. The dongle and the F723 firmware do not link it.
 
 ## Hardware gate
 
-Nothing below has been tested; in order:
+Nothing below has been tested; in order. Added with the noise handling: the study's bench plan (its section 4) with
+the bench flag on; whether 0 dBm holds the link (retries under 10 %); that the noise floor and the two-scan confirm
+leave typing feel acceptable; the pin map on a real board (the host test proves firmware = netlist, not that the
+board is built to its netlist).
 
 1. Sensor rail gating on a bench: settling, discharge between scans, the gain's stability, supply ripple.
 2. UART8 F723 to module at 1 Mbaud with the WAKE / IRQ handshake (the radio may run its UART on the internal

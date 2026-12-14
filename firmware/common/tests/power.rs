@@ -313,7 +313,13 @@ fn the_bench_radio_flag_defaults_off_and_changes_only_the_link_of_the_wired_plan
     );
     p.set_bench_radio(true);
     let bench = p.update(&wired);
-    assert_eq!(bench, Plan { link: true, ..plain });
+    assert_eq!(
+        bench,
+        Plan {
+            link: true,
+            ..plain
+        }
+    );
     // keystrokes still go over USB only, the sensors stay on, the scan stays at full rate
     assert!(!bench.radio && !bench.gate_sensors && bench.period_us == FULL_PERIOD_US);
     p.set_bench_radio(false);

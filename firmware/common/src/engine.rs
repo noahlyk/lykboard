@@ -346,13 +346,8 @@ impl Engine {
             } else {
                 (self.rt[a].pressed(), self.rt[b].pressed())
             };
-            let (oa, ob) = self.pair_state[p].resolve(
-                &pair,
-                pa,
-                pb,
-                self.scaled[a],
-                self.scaled[b],
-            );
+            let (oa, ob) =
+                self.pair_state[p].resolve(&pair, pa, pb, self.scaled[a], self.scaled[b]);
             self.out[a] = oa;
             self.out[b] = ob;
         }

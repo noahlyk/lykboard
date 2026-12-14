@@ -31,9 +31,11 @@ use radio_link::uart::{
     self, Decoder, LinkState, Mode, Outgoing, Power as LinkPower, Status, ToHost, ToRadio,
 };
 use radio_link::vendor::{DeviceStatus, Request, bench, result};
+use steno_common::blanking::Blanking;
 use steno_common::hid::{NkroReport, VENDOR_REPORT_LEN};
 use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::knob::Knobs;
+use steno_common::noisefloor::NoiseFloor;
 use steno_common::power::{
     self, FULL_PERIOD_US, GateGain, Inputs, Plan, Power, RAIL_RAMP_US, SENSOR_SETTLE_US, Source,
     Tier, WAKE_DEPTH,
@@ -89,6 +91,8 @@ static STATUS: Mutex<ThreadModeRawMutex, Cell<DeviceStatus>> =
     }));
 /// Bench flags (`vendor::bench`), set by the `BENCH` vendor command. RAM only: every power-up starts with none.
 static BENCH: AtomicU32 = AtomicU32::new(0);
+/// A calibration was saved: the noise floor is worked out again.
+static CAL_CHANGED: AtomicBool = AtomicBool::new(false);
 static PASSKEY_WANTED: AtomicBool = AtomicBool::new(false);
 /// `Fn+Space` held: fed by the scan task, used up by a vendor command.
 static CONFIRM: Mutex<ThreadModeRawMutex, Cell<Confirm>> = Mutex::new(Cell::new(Confirm::new()));
@@ -106,6 +110,18 @@ pub fn report(mut r: Report) {
         r = back;
     }
     WORK.signal(());
+}
+
+/// A new calibration is in use.
+pub fn calibration_changed() {
+    CAL_CHANGED.store(true, Ordering::Relaxed);
+}
+
+/// The radio link is connected and running next to the sensors now (wireless, or the bench flag): a calibration
+/// taken now has the radio's noise in it.
+pub fn radio_streaming() -> bool {
+    LINK_POWER.lock(Cell::get) != LinkPower::Off
+        && STATUS.lock(Cell::get).link == Some(LinkState::Connected)
 }
 
 pub fn slept_ms() -> u32 {
@@ -263,6 +279,12 @@ pub struct Rig {
     idle: bool,
     /// The ADCs and the sensor rail are off (between gated scans).
     asleep: bool,
+    /// Radio-aware scanning (bench flag `BLANKING`): off, it does nothing.
+    blank: Blanking,
+    /// RADIO_IRQ was high when this scan's window opened.
+    busy_start: bool,
+    /// The noise floor is applied to the engine (not wired).
+    floor_on: bool,
 }
 
 impl Rig {
@@ -298,6 +320,9 @@ impl Rig {
             keys: RadioKeys::NONE,
             idle: false,
             asleep: false,
+            blank: Blanking::new(),
+            busy_start: false,
+            floor_on: false,
         }
     }
 
@@ -339,6 +364,8 @@ impl Rig {
         }
         Timer::at(Instant::from_micros(deadline.saturating_sub(LEAD_US))).await;
         hw::sensors(true);
+        // the window of this scan opens with the sensor rail
+        self.busy_start = hw::radio_irq();
         Timer::at(Instant::from_micros(deadline.saturating_sub(SPIN_US))).await;
         scanner.wake();
         self.asleep = false;
@@ -363,6 +390,10 @@ impl Rig {
         }
         if gated {
             self.gain.apply(keys);
+            // radio-aware scanning: a no-op unless the bench flag is on and the link is up
+            let overlapped =
+                self.blank.enabled() && self.plan.link && (self.busy_start || hw::radio_irq());
+            self.blank.filter(overlapped, keys);
         }
         // the ADCs are on here
         if now.wrapping_sub(self.analog_at) >= ANALOG_EVERY_MS {
@@ -408,8 +439,9 @@ impl Rig {
     ) -> bool {
         let moving = activity || shared.distance.iter().any(|&d| d >= WAKE_DEPTH);
         let vbus = hw::usb_power();
-        self.power
-            .set_bench_radio(BENCH.load(Ordering::Relaxed) & u32::from(bench::RADIO_WHILE_WIRED) != 0);
+        self.power.set_bench_radio(
+            BENCH.load(Ordering::Relaxed) & u32::from(bench::RADIO_WHILE_WIRED) != 0,
+        );
         let plan = self.power.update(&Inputs {
             now: ms,
             vbus,
@@ -418,6 +450,23 @@ impl Rig {
             battery_mv: self.battery_mv,
             activity: moving,
         });
+        self.blank
+            .set_enabled(BENCH.load(Ordering::Relaxed) & u32::from(bench::BLANKING) != 0);
+        // Wireless mode: thresholds raised to each key's rest noise, a press seen in two scans. Wired (the cable
+        // won) the engine is untouched. The confirm is for the Active tier only: at the Pause and Idle rates a
+        // second scan would be 8 to 25 ms away and could lose a quick tap.
+        let wireless = plan.source != Source::Wired;
+        if wireless != self.floor_on || CAL_CHANGED.swap(false, Ordering::Relaxed) {
+            self.floor_on = wireless;
+            shared
+                .profiles
+                .engine
+                .set_noise_floor(wireless.then(|| NoiseFloor::from_calibration(&shared.cal)));
+        }
+        shared
+            .profiles
+            .engine
+            .set_confirm(wireless && plan.tier == Tier::Active);
         self.idle = !moving && shared.distance.iter().all(|&d| d < TRAVEL_FULL / 50);
         if vbus == self.usb_boot {
             self.changed_since = None;

@@ -56,7 +56,9 @@ fn switching_the_wireless_features_off_gives_the_wired_engine_back() {
     let mut again = engine();
     again.set_confirm(true);
     again.set_confirm(false);
-    again.set_noise_floor(Some(NoiseFloor::from_calibration(&calibration(600, 40, true))));
+    again.set_noise_floor(Some(NoiseFloor::from_calibration(&calibration(
+        600, 40, true,
+    ))));
     again.set_noise_floor(None);
     assert_eq!(golden::run(again), golden::GOLDEN);
 }
@@ -193,4 +195,75 @@ fn the_page_remembers_whether_its_noise_was_measured_with_the_radio() {
     assert_eq!(CalPage::deserialize(&wired.serialize()).unwrap(), wired);
     assert_eq!(CalPage::deserialize(&radio.serialize()).unwrap(), radio);
     assert!(Calibration::from_page(&radio).radio && !Calibration::from_page(&wired).radio);
+}
+
+mod blanking {
+    use steno_common::blanking::{Blanking, MAX_HOLD};
+    use steno_common::keytable::NUM_KEYS;
+
+    fn scan(v: u16) -> [u16; NUM_KEYS] {
+        [v; NUM_KEYS]
+    }
+
+    #[test]
+    fn off_it_touches_nothing() {
+        let mut b = Blanking::new();
+        assert!(!b.enabled());
+        for i in 0..100u16 {
+            let mut k = scan(i);
+            assert!(!b.filter(i % 2 == 0, &mut k));
+            assert_eq!(k, scan(i));
+        }
+        assert_eq!((b.blanked, b.forced), (0, 0));
+    }
+
+    #[test]
+    fn an_overlapped_scan_is_replaced_by_the_one_before() {
+        let mut b = Blanking::new();
+        b.set_enabled(true);
+        let mut k = scan(100);
+        assert!(!b.filter(false, &mut k));
+        let mut k = scan(999);
+        assert!(b.filter(true, &mut k));
+        assert_eq!(k, scan(100));
+        let mut k = scan(101);
+        assert!(!b.filter(false, &mut k));
+        assert_eq!(k, scan(101));
+        assert_eq!((b.blanked, b.forced), (1, 0));
+    }
+
+    #[test]
+    fn a_stuck_line_cannot_freeze_the_keys() {
+        let mut b = Blanking::new();
+        b.set_enabled(true);
+        let mut k = scan(0);
+        b.filter(false, &mut k);
+        let mut used = 0;
+        for i in 1..=100u16 {
+            let mut k = scan(i);
+            if !b.filter(true, &mut k) {
+                used += 1;
+                assert_eq!(k, scan(i), "a used scan is passed on untouched");
+            }
+        }
+        // every (MAX_HOLD + 1)th scan gets through
+        assert_eq!(used, 100 / (u16::from(MAX_HOLD) + 1));
+        assert_eq!(b.forced, u32::from(used));
+    }
+
+    #[test]
+    fn the_first_scan_has_nothing_to_hold() {
+        let mut b = Blanking::new();
+        b.set_enabled(true);
+        let mut k = scan(7);
+        assert!(!b.filter(true, &mut k));
+        assert_eq!(k, scan(7));
+        assert_eq!(b.forced, 1);
+        // switching off and on forgets the old scan
+        b.set_enabled(false);
+        b.set_enabled(true);
+        let mut k = scan(9);
+        assert!(!b.filter(true, &mut k));
+        assert_eq!(k, scan(9));
+    }
 }
