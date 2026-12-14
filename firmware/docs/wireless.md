@@ -73,7 +73,8 @@ whether the radio link was connected when it was saved (`CalPage::radio`; wired 
 whether the noise it was made from is the one the keyboard will meet. A key that measures noisy (above
 `NOISY_REST_P2P`, 48 counts) is still flagged in `calib status`.
 
-The wired path is not touched: the engine's wired loop is the code it was, `Engine::new` has both features off, and
+The wired path's output is not touched: the engine's wired loop is the code it was (its one addition: a flag test per
+scan, and one per active SOCD pair; not measured on a chip, against the 48 us of the 125 us scan), `Engine::new` has both features off, and
 `common/tests/wired_golden.rs` pins the engine's output on a 40 000-scan busy stream to numbers taken before the
 change (`wireless_engine.rs` runs the same stream after switching the features on and off again).
 
