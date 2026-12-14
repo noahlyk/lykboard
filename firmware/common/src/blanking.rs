@@ -52,7 +52,7 @@ impl Blanking {
         }
     }
 
-    pub fn set_enabled(&mut self, on: bool) {
+    pub const fn set_enabled(&mut self, on: bool) {
         if on != self.enabled {
             self.enabled = on;
             self.valid = false;
@@ -66,7 +66,7 @@ impl Blanking {
 
     /// Call with every good scan. `overlapped`: the radio was busy at some point of its window. Returns true when
     /// `keys` was replaced by the previous scan.
-    pub fn filter(&mut self, overlapped: bool, keys: &mut [u16; NUM_KEYS]) -> bool {
+    pub const fn filter(&mut self, overlapped: bool, keys: &mut [u16; NUM_KEYS]) -> bool {
         if !self.enabled {
             return false;
         }
