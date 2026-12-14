@@ -20,7 +20,7 @@ import os
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 BOM = os.path.join(ROOT, "pcb", "kicad", "bom.csv")
-OUT = os.path.join(ROOT, "docs", "order")
+OUT = os.environ.get("STENO_ORDER_OUT") or os.path.join(ROOT, "docs", "order")        # the env override is for tests/test_order_lists.py
 # LCSC sells in packs: minimum order = pack step (checked on LCSC 2026-12-07); a quantity is rounded up to it
 PACK = {
     "C1525": 100, "C15525": 100, "C52923": 100, "C1555": 100, "C14663": 100, "C1642": 100,
@@ -83,8 +83,12 @@ def write(name, header, rows_):
         w = csv.writer(f, lineterminator="\n"); w.writerow(header); w.writerows(rows_)
 
 
-# parts the BOM has no line for (SW700 is not in bom.csv): added here so the order list is complete
-if not any(l[0] == "C780036" for l in lcsc):
+# parts the BOM has no line for (SW700 is not in bom.csv): added here so the order list is complete.
+# If the board generator ever puts SW700 into bom.csv, its own line is used and this hand-added one is skipped
+# (tests/test_order_lists.py fails so the hand-added row and this block get removed).
+if any("SW700" in r["refs"].replace(",", " ").split() for r in rows):
+    print("WARNING: bom.csv now has SW700; the order line comes from the BOM, delete the hand-added SW700 block in make_order_lists.py")
+elif not any(l[0] == "C780036" for l in lcsc):
     lcsc.append(["C780036", 5, "XKB5858-Z-F latching power button SW_XKB5858-Z-F (SW700; LCSC min 5)"])
 # other vendors: E73 (not at LCSC), the cell, and the Mouser parts (also in mouser.csv)
 other.append(["LiPo cell 3.7 V about 1000 mAh 4 mm thick, JST PH 2.0, protected", 1, 1, "no matching cell at LCSC (2026-12-12); check pigtail polarity against J700 pin 1 (VBAT_CELL)", "J700 cell"])
