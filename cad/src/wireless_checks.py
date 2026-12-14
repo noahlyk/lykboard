@@ -148,7 +148,7 @@ def pocket(M, m, by, inst, rec, cad_dir):
     if not files:
         rec("INFO", "receiver shell STEP", "cad/receiver/ is not in this tree (branch wireless-receiver): envelope model used")
         return
-    off = (g["face"] - (M.RX_L - M.RX_NOSE - 4.45), g["yc"], g["z0"] + 0.8)       # shell.py frame: tail s 32.8, bottom z -0.8
+    off = (g["face"] - (M.RX_L - M.RX_NOSE - 4.45), g["yc"], g["z0"] + 1.1)       # shell.py frame: tail s TAIL, bottom z -1.1
     halves = [import_step(f).rotate(M.Axis.Z, 90).moved(Location(off)) for f in files]
     boxes = [h.bounding_box() for h in halves]
     end = max(b.max.X for b in boxes)

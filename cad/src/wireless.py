@@ -131,7 +131,7 @@ def receiver_shape(M, m):
     s += box(tail - M.RX_L, shell0, yc - pw / 2, yc + pw / 2, z0 + M.RX_PLUG_Z - ph / 2, z0 + M.RX_PLUG_Z + ph / 2)
     r = M.RX_DIMPLE_R
     s -= Sphere(r).moved(Location((g["dimple_x"], yc + M.RX_W / 2 + (r - M.RX_DIMPLE_DEPTH), g["dimple_z"])))
-    s -= box(tail - 1.5, tail - 0.6, yc - 5, yc + 5, z0 + M.RX_T - 0.6, z0 + M.RX_T + 1)
+    s -= box(tail - 2.0, tail - 1.0, yc - 5, yc + 5, z0 + M.RX_T - 0.6, z0 + M.RX_T + 1)
     return s
 
 

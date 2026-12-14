@@ -261,14 +261,14 @@ RADIO_ANT_L = 3.1                 # antenna strip of the module
 RADIO_ANT_CLEAR = 10.0            # check: no metal this close to the antenna
 
 # Receiver pocket in the right side wall: our dongle (cad/receiver/shell.py, branch wireless-receiver), plug first, tail flush
-RX_W, RX_T, RX_L = 16.0, 5.4, 44.05
+RX_W, RX_T, RX_L = 16.9, 6.0, 45.15   # dongle shell: walls 0.9 to 1.0 mm (was 16.0 x 5.4 x 44.05 with 0.55 / 0.6 mm walls)
 RX_NOSE = 6.8                     # bare plug in front of the shell
 RX_PLUG = (8.34, 2.56)            # USB-C plug shell W x H
-RX_PLUG_Z = 2.05                  # plug axis above the shell bottom
-RX_DIMPLE_FROM_TAIL, RX_DIMPLE_Z, RX_DIMPLE_DEPTH, RX_DIMPLE_R = 1.0, 3.0, 0.45, 1.0
-RX_SLOT_W, RX_SLOT_H, RX_SLOT_DEPTH = 16.2, 5.6, 44.2
+RX_PLUG_Z = 2.35                  # plug axis above the shell bottom
+RX_DIMPLE_FROM_TAIL, RX_DIMPLE_Z, RX_DIMPLE_DEPTH, RX_DIMPLE_R = 1.0, 3.3, 0.45, 1.0
+RX_SLOT_W, RX_SLOT_H, RX_SLOT_DEPTH = 17.1, 6.15, 45.3
 RX_SLOT_FROM_BACK = 65.0          # near edge of the pocket's outer walls, from the PCB back edge
-RX_SLOT_RECESS = 0.4              # slot floor below the case floor top
+RX_SLOT_RECESS = 0.7              # slot floor below the case floor top (0.9 of the 1.6 floor left; the slot top must stay under the switch posts, Z -3.7)
 RX_SLOT_WALL = 1.2                # side walls and end stop
 RX_SCOOP_W, RX_SCOOP_H, RX_SCOOP_D = 12.0, 2.5, 1.5     # finger scoop over the mouth
 RX_LATCH_L, RX_LATCH_T = 12.0, 1.2                      # cantilever arm (prints from the bed, flexes in plane)
