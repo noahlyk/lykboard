@@ -341,7 +341,7 @@ under it.
 | Size with shell (W x T x L) | 15.6 x 5.3 x 34 mm (plug 12 sticks out) | 15.6 x 4.4 x 29 mm (plug 6.7) |
 | Plugs into | PCs, TVs, consoles, hubs | laptops, phones, tablets |
 | Hand soldering | very easy | 12 contacts at fine pitch: drag solder, flux, check for shorts |
-| Sturdiness | strong shell, two pegs | small plug on a short board: the shell must support it |
+| Sturdiness | strong shell, two pegs | small plug on a short board: the printed shell carries knocks (collar on the plug, saddle, clamped board edges; section 7 Shell); **not print-tested** |
 
 Module soldering: castellated edge pads, iron is enough (check the sample for pads underneath). A 6.2 x 7 mm module
 (HJ-840, C50052094, $7.95, 44) would make a 10 mm-wide dongle but is LGA (hot air) and its certification is **?**.
@@ -356,8 +356,35 @@ over USB (dongle) and over the F723 link (keyboard radio). Pads for pogo pins or
 
 ### Shell
 
-Two printed halves (PETG or MJF PA12, 0.7 mm walls) that snap or glue; no screws. A dimple on one side for the pocket
-latch, a lip at the tail for a fingernail, rounded corners, an LED light hole. Plastic only over the antenna.
+Two printed halves (PETG or MJF PA12) that glue or press on two tail pins; no screws. A dimple on one side for the
+pocket latch, a lip at the tail for a fingernail, rounded corners, an LED light hole (1.5), a 2.0 pin hole for the pair
+button. Plastic only over the antenna. Outer size unchanged: 16.0 W x 5.4 T x 44.05 L (bare plug 6.8, shell 37.25).
+`cad/receiver/shell.py` builds it from the board's STEP and checks interference, the drop-in of the board and the
+two halves against each other.
+
+**Load path (the plug is the weak point: about 37 mm of dongle sticks out of a laptop).** The goal is that a knock goes
+shell -> plug body, not into the 12 signal pads and 4 shield tabs:
+
+| Feature | Value |
+|---|---|
+| Collar round the plug metal shell | 4.45 mm long (the plug is 11.25: 6.8 mm stays bare, enough to mate) |
+| Collar clearance (plug STEP 8.35 x 2.40) | 0.04 each side, 0.05 below, 0.21 above (spec max height 2.56 still fits) |
+| Saddle over the plug's rear body | s 0 to 3.3, 0.05 over the body, full width; parts start at s 3.5 |
+| Floor pad under the plug end of the board | s 0.2 to 5.0, nothing on the underside there |
+| Board edges | clamped between floor ledges (0.1 high) and top-half rails (0.02 gap); module has 0.1 side clearance |
+| Halves locked | two nose tongues (1.0 wide, 0.8 tall) and one tail tongue into grooves with 0.05 per side; 2 tail pins |
+| Roof / floor | 0.7 / 0.7 (was 0.6 / 0.6); roof 3.9 over the module top 3.8 |
+
+Receptacle opening is 8.25 x 2.56: the plastic starts 6.8 mm behind the plug tip, as before; the 16 x 5.4 shell body
+will not fit a deeply recessed port, same as before.
+
+**Not met / unverified.** Side wall at the board edge is 0.55 (16.0 outer minus a 14.6 board, with 0.15 clearance;
+0.7 would need a 0.3 mm narrower board or a wider shell): it is only 0.8 tall, between 1.4 mm of wall above and the floor
+below. The floor under the plug collar is 0.6. Both are under the 0.7 target and 1.0 MJF guidance. Nothing was printed;
+strength is a design improvement, not tested; fit of the real plug (height 2.4 vs 2.56) is unconfirmed.
+
+**After printing:** put a drop of epoxy or hot glue between the plug body and the board, and solder all four shield
+tabs (S1) properly; do not rely on the signal pads for strength.
 
 ### Pocket in the case (needs the 8 mm standoff)
 
