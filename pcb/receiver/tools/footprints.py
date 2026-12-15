@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Write the two footprints KiCad does not ship (rx.pretty/), from the makers' drawings.
+"""Write the three footprints KiCad does not ship (rx.pretty/), from the makers' drawings.
+
+BC840M (Fanstel BC840/M/E datasheet v1.00, p. 10, "BC840M mechanical drawings, top view"): 7.0 x 12.02 mm L-shaped module, 64 LGA
+pads on an 8 x 8 matrix, 0.8 mm pitch, 0.3 mm round, first column 0.66 mm and last row 0.35 mm from the body edge; body 7.17
+long, the antenna block (10.0 wide, 4.85 long) beyond it. The drawing is a top (see-through) view, used as the plan view of
+the footprint without mirroring: **to confirm against Fanstel's EV-BC840M Gerbers before any fab**. Pad names are the
+drawing's (A0 .. H7: letter = column, digit = row from the antenna side). Local frame: origin = centre of the pad grid,
+antenna toward -y (the drawing's top).
 
 E73-2G4M08S1C: Ebyte datasheet (v2.4, LCSC C356849) ch. 3: 13 x 18 mm, 1.27 mm castellations. Only the castellated pads
 are footprinted; the inner LGA row (12-24 even, 28-42 even) carries no signal this board uses and cannot be reached with
@@ -51,6 +58,20 @@ def e73():
     footprint("E73-2G4M08S1C", "Ebyte nRF52840 module 13x18, castellated pads only", b, "e73-2g4m08s1c.step")
 
 
+def bc840m():
+    b = ""
+    for c in range(8):
+        for r in range(8):
+            b += (f'  (pad "{"ABCDEFGH"[c]}{r}" smd circle (at {(c - 3.5) * 0.8:.3f} {(r - 3.5) * 0.8:.3f}) (size 0.300 0.300) '
+                  f'(layers "F.Cu" "F.Mask" "F.Paste"))\n')
+    x0, x1, y0, y1 = -3.46, 3.54, -4.02, 3.15              # body 7.0 x 7.17 carrying the pads
+    b += rect(x0, y0, x1, y1, "F.Fab", 0.1)
+    b += rect(-6.46, -8.87, x1, y0, "F.Fab", 0.1)           # antenna block 10.0 x 4.85 (no copper under it: it hangs off the board)
+    b += rect(x0 - 0.25, y0 - 0.25, x1 + 0.25, y1 + 0.25, "F.CrtYd", 0.05)
+    b += line(-3.0, -3.3, -2.6, -3.3, "F.Fab") + line(-3.0, -3.3, -3.0, -2.9, "F.Fab")   # pin A0 corner marker
+    footprint("BC840M", "Fanstel BC840M nRF52840 module 7.0 x 12.02, 64 LGA pads 0.8 mm pitch 0.3 mm round", b, "bc840m.step")
+
+
 def plug():
     b = ""
     order = ["A1", "A2", "A3", "A4", "B12", "B11", "B10", "B9", "A5", "A6", "A7", "A12"]
@@ -68,4 +89,5 @@ def plug():
 
 os.makedirs(OUT, exist_ok=True)
 e73()
+bc840m()
 plug()
