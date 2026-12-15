@@ -382,6 +382,43 @@ Everything else is as in section 7 above (E73, plug, AP2112K, USBLC6, 5.1 k, 2 x
 
 **Buy list delta (5 boards):** add FB1 C160973 x 50 ($0.76) and D2 C82044 x 20 ($0.67); change C4 from C14663 to C1591 x 100 ($0.56 instead of $0.52); nothing removed. LCSC upload list: `pcb/receiver/fab/lcsc-receiver.csv`.
 
+### Board v3 shrink study (2026-12-15, branch `wireless-receiver-v3`, placement only)
+
+Goal: smaller dongle, a couple of dollars more is fine, certified radio. What sets the size today: the E73 is 13 x 18 and drives the
+board width (14.6) and length; the plug (ears 10.1 wide) only needs about 11 mm. Read from datasheets/shop pages 2026-12-15 (what I
+could not open is marked **not read**).
+
+| Module | Size (mm) | Antenna | USB D+ / D- / VBUS pins | 32 MHz xtal | Certification (source) | Price / stock | Mounting | Roles P0.05 / P0.30 / P0.18 / SWD |
+|---|---|---|---|---|---|---|---|---|
+| **Fanstel BC840M** (chosen) | 7.0 x 12.02 x 1.5, L-shaped (7.17 body + 10 x 4.85 antenna block) | PCB trace, wants 5.5 mm past the host board edge | yes: A4 D+, A5 D-, B5 VBUS (pin table read) | on board (datasheet) | FCC ID X8WBC840M, IC 4100A-BC840M, TELEC 201-190140, RCM, listed in Fanstel's datasheet v1.00 (2019). **Grant not opened on fcc.report (blocked by Cloudflare)** | LCSC C5447804 $10.63, **0 stock**; Mouser showed 2,203 in stock on a search page (price **not captured**) | LGA 64 pads, 0.8 mm pitch, 0.3 mm round: hot air + paste (owner OK) | G7, G1, B4, B1/C1: all present |
+| HJ-840 (HJSIP) | 6.2 x 7 x 1.0 | built-in, keep copper and parts off the back | yes: F1, G1, F2 (table read) | not stated in the text I read (block diagram not read) | manual v1.8 says "passed BQB FCC CE IC SRRC": a claim, **no FCC ID, no report found** | LCSC C50052094 $8.04, 34 in stock | LGA 64, 0.65 mm pitch; the manual's land-pattern drawing has **symbols, no numbers**: the footprint cannot be built from it | all present |
+| Insight SiP ISP1807-LR-RS | 8 x 8 x 1 | integrated | USB listed, pin map **not read** | in SiP (not read) | datasheet lists BT SIG, CE, FCC/IC, TELEC/KCC; FCC ID looks like 2AAQS-ISP1807 (inferred from a fcc.report URL, **not opened**) | LCSC C5264268 $12.18, 0 stock | LGA 62, pitch **not read** | not read |
+| Raytac MDBT50Q-1MV2 / -P1MV2 | 10.5 x 15.5 x 2.2 (search summary of Nordic's list) | chip / PCB | not read | not read | not read | LCSC C5118826 $17.66 (5 in stock); P1MV2 C5119772 $7.94 (0) | castellated + LGA | not read. Saves only ~2.5 mm per side vs E73 |
+| Fanstel BT840 / BT840E | 15 x 20.8 (BT840), 14 x 16 (BT840E-P in a JLC listing) | PCB / u.FL | not read | not read | FCC ID X8WBT840N in a search result | BT840E C5162133 $10.05, 0 | castellated + LGA | larger than E73 for BT840: dropped |
+| Holyiot 18010 / Minew MS88SF3 | 18 x 13.5 / 18.5 x 12.5 | chip | not read | not read | not read | MS88SF3 C20416747 0 stock | | no size gain: dropped |
+| Ebyte E73-2G4M08S1C (today, fallback) | 13 x 18 x 3.0 (model) | ceramic chip | yes: 27, 29, 31 castellated (audited in v2) | yes | Ebyte's claims; **FCC grant not verified** | not at LCSC, Ebyte $7.78 | castellated, iron | all present |
+
+Not looked at: other Ebyte modules (E104 family), u-blox NORA-B1 (10 x 15), Laird BL654 (10 x 15), Murata.
+
+**Pick: BC840M.** The only small module where I could read a real pin table, a real land-pattern drawing with numbers, a stated 32 MHz crystal, and a certification ID in the maker's datasheet. 0.8 mm pitch is much easier by hot air than the HJ-840's 0.65 mm with an unlabeled drawing, which is also $2 cheaper but has no certificate I can point at. The ISP1807 is 8 x 8 but $12, out of stock at LCSC and its pin map and land pattern were not read. Cost: about +$2.85 per dongle against the E73. Keep the E73 footprint and 3D model in `rx.pretty/` and `3d/` as the fallback; `generate.py` builds the BC840M board only.
+
+**Size effect.** Board 11.4 x 17.35 (was 14.6 x 30.6), 198 mm2 vs 447 mm2. The module's 10 x 4.85 antenna block hangs 5.5 mm past the board end, off the copper, as Fanstel recommends (p. 15), so it adds to the dongle length only as plastic.
+
+**Plug and the other parts.**
+
+| Option | Tip to tail | Height | Anchoring | Verdict |
+|---|---|---|---|---|
+| HRO TYPE-C-31-G-03 (C840338, $0.93, 1,271 in stock), kept | 13.60 (11.25 past the board edge) | 2.40 | 2 big SMD ears 1.3 x 2.1 + 2 small, 12 contacts, shell sunk 0.95 | **kept**: nothing else is both shorter and usable at 0.8 mm board |
+| TYPE-C-31-G-10 (C5370430, $1.03, 183), mid-mount | 13.18 (8.50 past the edge) | 2.55 | clamps a **1.4 +-0.15 mm** board, 6 anchor pads | saves 0.4 mm of dongle length only (the 4.7 mm of rear body sits inside the board length); needs a non-standard board thickness; dropped |
+| TYPE-C-31-G-09 (C5370429, $0.60, 203) | 12.35 | 5.60 over the legs | 3 slotted + 2 round THT pegs, two rows of 12 pads | 1.25 mm shorter but 3 mm taller; dropped |
+| TYPE-C-31-G-06 (C283539, $0.74) | 7.20 | 2.88 | shell only | 4.05 mm shorter, but **no CC pin**: no VBUS from a USB-C host. Dropped |
+| TYPE-C-31-G-07 / -08 (C530607 / C2909200) | 13.75 / 15.5 | 2.40 / 2.90 | | longer: dropped |
+| Hanxia 24P RA-ST (C55200595, $0.40) / RA-QCHT (C55200594) | 13.75 / 13.75 | 2.40 | | not shorter; dropped. Vertical Hanxia / Chuangyue plugs (C55200592, C56376199): wrong orientation |
+
+Plug length saved: **0 mm**. The saving of this study comes from the module and the 0402 parts. Passives went to 0402 (R, C; LED stays 0603, an 0402 LED's stock was not checked). LDO: TLV75533PDQNR (X2SON-4 1 x 1, C2861882, $0.35, 2,455) would save about 2 mm in the plug-side band but is hard to hand solder: AP2112K kept. USBLC6-2SC6 kept (a smaller pin-compatible part was not verified). 4.7 uF 0402 is a 10 V X5R part (C23733): on the 5 V VBUSF rail it keeps maybe half its capacitance (**calculated from typical DC-bias curves, not measured**); C5 there is the only cap affected.
+
+**Shell estimate (`cad/receiver/shell.py` NOT changed; its parameters are specific to the E73 and the old plug model).** What must change: `PCB_W/PCB_L` 11.4 / 17.35; `IN_X` 5.8, `OUT_X` 6.8 (outer 13.6 wide); `TOP_X` 5.6; roof and floor from the tallest part, SW1 top at 2.8 above the board underside: `IN_Z1` 3.8, `OUT_Z1` 4.8 (outer thickness 4.9 with the floor at -1.1; about 4.4 with a lower button); a cavity past the board end for the antenna block (5.5 mm, 10.3 wide, no metal) and `TAIL` about 26.25; `BUTTON` (3.7, s 14.0), `LED` (0.0, s 8.7); tongues and pins re-placed; the saddle over the plug's rear body from 1.75 to about 2.3 (the real HRO housing top is 1.45 above the board top, the old crude block was 0.9); the plug picker in `main()` (`min.Y` is now -1.05, the model reaches under the board edge). Estimated outer size **13.6 W x 4.9 T x 37.5 L** (was 16.9 x 6.0 x 45.15). Pocket in the case would be about 13.8 x 5.05 x 37.7 inner (was 17.1 x 6.15 x 45.3); not edited. **Not checked:** interference and drop-in with the new board (the script fails on the new plug model at its first geometry assumption), wall thickness, print fit.
+
 ### First flash
 
 E73 modules ship blank (Ebyte manual), so USB does nothing yet. SWD pads on the dongle and on the keyboard

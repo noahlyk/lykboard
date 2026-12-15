@@ -13,123 +13,59 @@ ROOT = os.path.dirname(HERE)
 LIB = "/usr/share/kicad/footprints"
 OUT = os.path.join(ROOT, "receiver.kicad_pcb")
 
-W, L = 14.6, 30.6          # board
+MOD_CX = -1.9              # module pad-grid centre x: body 0.26 from the left edge, antenna block 0.44 left of the centre line
+MOD_CY = 14.0              # module pad-grid centre y (module turned 180 deg: antenna toward +y)
+STEP_Y = MOD_CY + 4.02     # where the module's antenna block starts (its body ends)
+HANG = 5.5                 # Fanstel: antenna block 5.5 mm beyond the host PCB edge (datasheet p. 15)
+W = 11.4                   # plug ears are 10.10 wide
+L = STEP_Y + 4.85 - HANG   # board end: 5.5 mm of antenna block overhang (4.85 long block + 0.65 of module body)
 CORNER = 0.5
-ZONE_INSET = 0.4          # GND pour stays this far inside the outline: clear of the corner arcs (fab minimum ~0.2-0.3 mm)
-YM = L - 18.0              # module's inner end
-YC = YM + 9.0              # module centre
-KEEPOUT_Y = YM + 14.5      # antenna keep-out: from here to the end, all layers
+ZONE_INSET = 0.2          # GND pour stays this far inside the outline: clear of the corner arcs (fab minimum ~0.2-0.3 mm)
 THICK = 0.8
 OX, OY = 100.0, 60.0       # where board (0, 0) sits on the KiCad sheet
+KEEPOUT_Y = L              # nothing beyond the board end; the antenna block is off the board
 
 # ref: (library, footprint, value, x, y, rotation, {pad: net}, LCSC)
 PARTS = {
-    "U1": ("rx", "E73-2G4M08S1C", "E73-2G4M08S1C", 0, YC, 0,
-           {"5": "GND", "10": "BTN", "15": "LED", "19": "+3V3", "21": "GND", "23": "+3V3", "26": "RESET", "27": "VBUSF",
-            "29": "DM", "31": "DP", "37": "SWDIO", "39": "SWCLK"}, "C356849"),
+    "U1": ("rx", "BC840M", "BC840M", MOD_CX, MOD_CY, 180,
+           {"G0": "GND", "G4": "GND", "G5": "GND", "G6": "GND", "H4": "GND", "H5": "GND", "H6": "GND", "H7": "GND",
+            "G1": "BTN", "G7": "LED", "F5": "+3V3", "A7": "+3V3", "B4": "RESET", "B5": "VBUSF",
+            "A5": "DM", "A4": "DP", "B1": "SWDIO", "C1": "SWCLK"}, "C5447804"),
     "J1": ("rx", "USB_C_Plug_HRO_TYPE-C-31-G-03", "TYPE-C-31-G-03", 0, 1.25, 0,
            {"A1": "GND", "A12": "GND", "B12": "GND", "S1": "GND", "A4": "VBUS", "B9": "VBUS", "A5": "CC",
             "A6": "USB_DP", "A7": "USB_DM"}, "C840338"),
-    "U2": ("Package_TO_SOT_SMD", "SOT-23-5", "AP2112K-3.3", -4.55, 6.0, 270,
+    "U2": ("Package_TO_SOT_SMD", "SOT-23-5", "AP2112K-3.3", -3.7, 6.4, 270,
            {"1": "VBUSF", "2": "GND", "3": "VBUSF", "5": "+3V3"}, "C51118"),
-    "U3": ("Package_TO_SOT_SMD", "SOT-23-6", "USBLC6-2SC6", 2.0, 4.9, 270,
+    "U3": ("Package_TO_SOT_SMD", "SOT-23-6", "USBLC6-2SC6", 3.7, 6.4, 270,
            {"1": "USB_DM", "2": "GND", "3": "USB_DP", "4": "ESD_DP", "5": "VBUS", "6": "ESD_DM"}, "C7519"),
-    "C1": ("Capacitor_SMD", "C_0603_1608Metric", "1uF", -1.95, 4.7, 270, {"1": "VBUS", "2": "GND"}, "C15849"),
-    "C2": ("Capacitor_SMD", "C_0603_1608Metric", "1uF", -3.8, 9.55, 270, {"1": "+3V3", "2": "GND"}, "C15849"),
-    "C3": ("Capacitor_SMD", "C_0603_1608Metric", "4.7uF", -2.15, 10.3, 90, {"1": "+3V3", "2": "GND"}, "C19666"),
-    "C4": ("Capacitor_SMD", "C_0603_1608Metric", "100nF", -0.64, 10.3, 90, {"1": "+3V3", "2": "GND"}, "C1591"),
-    "C5": ("Capacitor_SMD", "C_0603_1608Metric", "4.7uF", -5.9, 9.55, 270, {"1": "VBUSF", "2": "GND"}, "C19666"),
-    "R1": ("Resistor_SMD", "R_0603_1608Metric", "5.1k", -0.45, 4.5, 270, {"1": "CC", "2": "GND"}, "C23186"),
-    "R2": ("Resistor_SMD", "R_0603_1608Metric", "22", 1.05, 8.45, 270, {"1": "ESD_DP", "2": "R_DP"}, "C23345"),
-    "R3": ("Resistor_SMD", "R_0603_1608Metric", "22", 2.95, 8.45, 270, {"1": "ESD_DM", "2": "R_DM"}, "C23345"),
-    "R4": ("Resistor_SMD", "R_0603_1608Metric", "1k", 1.6, 11.0, 0, {"1": "LED", "2": "LED_A"}, "C21190"),
-    "D1": ("LED_SMD", "LED_0603_1608Metric", "red", 4.6, 11.0, 180, {"1": "GND", "2": "LED_A"}, "C2286"),
+    "C1": ("Capacitor_SMD", "C_0402_1005Metric", "1uF", -2.4, 3.6, 0, {"1": "VBUS", "2": "GND"}, "C52923"),
+    "C2": ("Capacitor_SMD", "C_0402_1005Metric", "1uF", -2.4, 10.0, 0, {"1": "+3V3", "2": "GND"}, "C52923"),
+    "C3": ("Capacitor_SMD", "C_0402_1005Metric", "4.7uF", -4.3, 10.0, 0, {"1": "+3V3", "2": "GND"}, "C23733"),
+    "C4": ("Capacitor_SMD", "C_0402_1005Metric", "100nF", -0.5, 10.0, 0, {"1": "+3V3", "2": "GND"}, "C1525"),
+    "C5": ("Capacitor_SMD", "C_0402_1005Metric", "4.7uF", 0.0, 6.3, 0, {"1": "VBUSF", "2": "GND"}, "C23733"),
+    "R1": ("Resistor_SMD", "R_0402_1005Metric", "5.1k", 2.3, 3.6, 0, {"1": "CC", "2": "GND"}, "C25905"),
+    "R2": ("Resistor_SMD", "R_0402_1005Metric", "22", 3.0, 9.9, 90, {"1": "ESD_DP", "2": "R_DP"}, "C25092"),
+    "R3": ("Resistor_SMD", "R_0402_1005Metric", "22", 4.2, 9.9, 90, {"1": "ESD_DM", "2": "R_DM"}, "C25092"),
+    "R4": ("Resistor_SMD", "R_0402_1005Metric", "1k", 0.0, 7.3, 0, {"1": "LED", "2": "LED_A"}, "C11702"),
+    "D1": ("LED_SMD", "LED_0603_1608Metric", "red", 0.0, 8.7, 0, {"1": "GND", "2": "LED_A"}, "C2286"),
     # VBUS pi filter and ESD clamp: plug -> C1 + D2 (raw VBUS) -> FB1 -> C5 + LDO + module (VBUSF)
-    "FB1": ("Inductor_SMD", "L_0402_1005Metric", "BLM15PX221SN1D", -1.235, 6.75, 0, {"1": "VBUSF", "2": "VBUS"}, "C160973"),
-    "D2": ("Diode_SMD", "D_SOD-523", "ESD5Z5.0T1G", -1.45, 8.0, 180, {"1": "VBUS", "2": "GND"}, "C82044"),
-    "SW1": ("Button_Switch_SMD", "SW_SPST_TS-1088-xR020", "TS-1088", 5.45, 7.0, 90, {"1": "BTN", "2": "GND"}, "C720477"),
+    "FB1": ("Inductor_SMD", "L_0402_1005Metric", "BLM15PX221SN1D", 0.0, 5.0, 0, {"1": "VBUSF", "2": "VBUS"}, "C160973"),
+    "D2": ("Diode_SMD", "D_SOD-523", "ESD5Z5.0T1G", 0.0, 3.6, 180, {"1": "VBUS", "2": "GND"}, "C82044"),
+    "SW1": ("Button_Switch_SMD", "SW_SPST_TS-1088-xR020", "TS-1088", 3.7, 14.0, 90, {"1": "BTN", "2": "GND"}, "C720477"),
 }
-# R_DP/R_DM and DP/DM are one electrical node each (resistor to module pin)
+# R_DP/R_DM and DP/DM are one electrical node each (resistor to module pad)
 ALIAS = {"R_DP": "DP", "R_DM": "DM"}
 
 # bottom pads for the first flash (3V3 DIO CLK RST GND, the keyboard's J2 order), bare copper, nothing fitted
-SWD = [("TP1", "+3V3", -5.0, "3V3"), ("TP2", "SWDIO", -2.5, "DIO"), ("TP3", "SWCLK", 0.0, "CLK"),
-       ("TP4", "RESET", 2.5, "RST"), ("TP5", "GND", 5.0, "GND")]
-SWD_Y = 24.0
+SWD = [("TP1", "+3V3", -4.0, "3V3"), ("TP2", "SWDIO", -2.0, "DIO"), ("TP3", "SWCLK", 0.0, "CLK"),
+       ("TP4", "RESET", 2.0, "RST"), ("TP5", "GND", 4.0, "GND")]
+SWD_Y = 6.0
 
 F, B = pcbnew.F_Cu, pcbnew.B_Cu
-Y27, Y29, Y31 = YM + 3.87, YM + 5.14, YM + 6.41
-Y26, Y37, Y39 = YM + 2.6, YM + 10.22, YM + 11.49
 
-# (net, layer, width, [points]); only 0 / 45 / 90 degree segments
-ROUTES = [
-    # plug
-    ("VBUS", F, 0.3, [(-1.25, 1.7), (-1.25, 0.7), (-1.1, 0.55), (0.6, 0.55), (0.75, 0.7), (0.75, 1.7)]),
-    ("VBUS", F, 0.3, [(-1.25, 1.7), (-1.25, 2.45), (-1.95, 3.15), (-1.95, 3.925)]),
-    ("GND", F, 0.3, [(-2.75, 1.7), (-2.75, 1.1), (-3.05, 0.8), (-3.575, 0.8)]),
-    ("GND", F, 0.3, [(2.75, 1.7), (2.75, 1.1), (3.05, 0.8), (3.575, 0.8)]),
-    ("GND", F, 0.3, [(-0.75, 1.7), (-0.75, 2.75)]),
-    ("CC", F, 0.2, [(1.25, 1.7), (1.25, 2.22), (-0.205, 3.675), (-0.45, 3.675)]),
-    ("USB_DP", F, 0.2, [(1.75, 1.7), (1.75, 2.45), (1.05, 3.15), (1.05, 3.76)]),
-    ("USB_DM", F, 0.2, [(2.25, 1.7), (2.25, 2.45), (2.95, 3.15), (2.95, 3.76)]),
-    ("ESD_DP", F, 0.2, [(1.05, 6.04), (1.05, 7.625)]),
-    ("ESD_DM", F, 0.2, [(2.95, 6.04), (2.95, 7.625)]),
-    ("VBUS", F, 0.3, [(2.0, 6.04), (2.0, 7.15)]),
-    # LDO input: C1 -> VIN, EN tied to VIN over the top
-    ("VBUS", F, 0.4, [(-1.95, 3.925), (-2.85, 3.925)]),
-    ("VBUSF", F, 0.3, [(-5.5, 4.86), (-5.5, 3.9), (-5.05, 3.45), (-4.05, 3.45), (-3.6, 3.9), (-3.6, 4.86)]),
-    ("GND", F, 0.4, [(-4.55, 4.86), (-4.55, 6.0)]),
-    ("GND", F, 0.4, [(2.0, 3.76), (2.0, 4.85)]),
-    ("GND", F, 0.3, [(-1.91, 12.85), (-1.91, 13.84), (-1.75, 14.0)]),
-    ("GND", F, 0.3, [(6.25, 21.55), (4.6, 21.55)]),
-    ("VBUS", B, 0.4, [(-2.85, 3.925), (-2.375, 3.45), (-1.7, 3.45), (2.0, 7.15)]),
-    ("VBUS", F, 0.3, [(-0.75, 6.75), (-0.75, 8.0)]),
-    ("VBUS", F, 0.3, [(-0.75, 7.15), (0.1, 7.15)]),
-    ("VBUS", B, 0.4, [(0.1, 7.15), (2.0, 7.15)]),
-    ("VBUSF", F, 0.3, [(-1.72, 6.75), (-2.75, 6.75)]),
-    ("VBUSF", B, 0.4, [(-2.75, 6.75), (-3.7, 7.7), (-6.3, 7.7)]),
-    ("VBUSF", B, 0.4, [(-4.4, 3.45), (-4.5, 3.45), (-6.3, 5.25), (-6.3, 7.7)]),
-    ("VBUSF", F, 0.4, [(-6.3, 7.7), (-6.3, 8.375), (-5.9, 8.775)]),
-    ("VBUSF", B, 0.4, [(-6.3, 7.7), (-6.3, 9.0), (-2.4, 12.9), (-2.4, 15.5), (-3.37, Y27)]),
-    ("VBUSF", F, 0.3, [(-3.37, Y27), (-6.25, Y27)]),
-    # 3V3
-    ("+3V3", F, 0.3, [(-3.6, 7.14), (-3.6, 8.525), (-3.8, 8.725)]),
-    ("+3V3", F, 0.3, [(-3.8, 8.725), (-2.95, 9.575), (-2.95, 10.275), (-2.95, 11.4), (-3.18, 11.63), (-3.18, 12.85)]),
-    ("+3V3", F, 0.3, [(-2.95, 10.275), (-2.15, 11.075)]),
-    ("+3V3", F, 0.3, [(-2.15, 11.075), (-0.64, 11.075)]),
-    ("+3V3", F, 0.3, [(-0.64, 11.075), (-0.64, 12.85)]),
-    ("+3V3", F, 0.3, [(-3.18, 12.85), (-3.18, 14.0)]),
-    ("+3V3", B, 0.3, [(-3.18, 14.0), (-4.3, 15.12), (-4.3, 23.3), (-5.0, SWD_Y)]),
-    # button, LED
-    ("BTN", F, 0.2, [(5.45, 9.225), (5.45, 9.9), (6.25, 10.7), (6.25, Y26)]),
-    ("LED", F, 0.2, [(0.775, 11.0), (1.91, 12.135), (1.91, 12.85)]),
-    ("LED_A", F, 0.2, [(2.425, 11.0), (3.8125, 11.0)]),
-    # USB data, resistor -> module: under the module on the bottom, up beside pins 29 / 31
-    ("R_DP", F, 0.2, [(1.05, 9.275), (1.05, 10.1)]),
-    ("R_DM", F, 0.2, [(2.95, 9.275), (2.95, 10.1)]),
-    ("DP", B, 0.2, [(1.05, 10.1), (1.05, 10.4), (-1.0, 12.45), (-1.0, Y31)]),
-    ("DM", B, 0.2, [(2.95, 10.1), (2.95, 13.6), (-0.5, 17.05), (-0.5, Y29)]),
-    ("DM", F, 0.2, [(-0.5, Y29), (-6.25, Y29)]),
-    ("DP", F, 0.2, [(-1.0, Y31), (-6.25, Y31)]),
-    # SWD
-    ("RESET", F, 0.2, [(-6.25, Y26), (1.4, Y26), (1.9, Y26 + 0.5)]),
-    ("RESET", B, 0.2, [(1.9, Y26 + 0.5), (1.9, 23.4), (2.5, SWD_Y)]),
-    ("SWDIO", F, 0.2, [(-6.25, Y37), (-3.0, Y37)]),
-    ("SWDIO", B, 0.2, [(-3.0, Y37), (-3.0, 23.5), (-2.5, SWD_Y)]),
-    ("SWCLK", F, 0.2, [(-6.25, Y39), (-1.29, Y39), (-1.2, SWD_Y)]),
-    ("SWCLK", B, 0.2, [(-1.2, SWD_Y), (0.0, SWD_Y)]),
-]
-# layer-change vias
-VIAS = [("VBUSF", -4.4, 3.45), ("VBUS", 2.0, 7.15), ("VBUSF", -6.3, 7.7), ("VBUSF", -3.37, Y27),
-        ("VBUS", -2.85, 3.925), ("VBUS", 0.1, 7.15), ("VBUSF", -2.75, 6.75), ("+3V3", -3.18, 14.0),
-        ("DP", 1.05, 10.1), ("DM", 2.95, 10.1), ("DP", -1.0, Y31), ("DM", -0.5, Y29),
-        ("RESET", 1.9, Y26 + 0.5), ("SWDIO", -3.0, Y37), ("SWCLK", -1.2, SWD_Y)]
-# ground vias: part returns and stitching
-VIAS += [("GND", x, y) for x, y in [
-    (-4.55, 6.0), (2.0, 4.85), (-0.75, 2.75), (-4.7, 2.85), (4.7, 2.85), (6.55, 2.85), (-2.85, 5.9), (-2.85, 8.0),
-    (-5.9, 11.5), (5.4, 12.15), (3.9, 5.0),
-    (4.6, 17.2), (4.6, 21.55), (4.6, 25.45), (0.0, 20.0), (1.0, 25.9), (-2.8, 25.9), (3.2, 26.3), (-3.0, 26.6), (-1.75, 14.0),
-    (0.0, 14.0), (0.9, 22.0), (-6.6, 1.0 + 12.0)]]
+# PLACEMENT REVIEW: nothing is routed yet (the owner approves the layout first); GND is poured, every other net is a ratsnest.
+ROUTES = []
+VIAS = []
 
 
 def V(x, y):
@@ -186,14 +122,13 @@ def build():
         board.Add(s)
 
     k = r * (1 - 0.70710678)
-    edge_line((-hw + r, 0), (hw - r, 0))
-    edge_arc((hw - r, 0), (hw - k, k), (hw, r))
-    edge_line((hw, r), (hw, L - r))
+    # plug end square (the plug's anchor pads sit 0.2 from the corners), antenna end rounded
+    edge_line((-hw, 0), (hw, 0))
+    edge_line((hw, 0), (hw, L - r))
     edge_arc((hw, L - r), (hw - k, L - k), (hw - r, L))
     edge_line((hw - r, L), (-hw + r, L))
     edge_arc((-hw + r, L), (-hw + k, L - k), (-hw, L - r))
-    edge_line((-hw, L - r), (-hw, r))
-    edge_arc((-hw, r), (-hw + k, k), (-hw + r, 0))
+    edge_line((-hw, L - r), (-hw, 0))
 
     for ref, (lib, name, value, x, y, rot, padnets, lcsc) in PARTS.items():
         path = os.path.join(ROOT, "rx.pretty") if lib == "rx" else os.path.join(LIB, lib + ".pretty")
@@ -215,6 +150,8 @@ def build():
         seen = set()
         for p in fp.Pads():
             num = p.GetNumber()
+            if ref == "J1" and num == "S1":
+                p.SetLocalZoneConnection(pcbnew.ZONE_CONNECTION_FULL)     # shield ears: solid to the pour (a thermal relief starves at the board edge)
             if num in padnets:
                 p.SetNet(net(padnets[num]))
                 seen.add(num)
@@ -223,7 +160,7 @@ def build():
         board.Add(fp)
 
     for ref, netn, x, label in SWD:
-        fp = pcbnew.FootprintLoad(os.path.join(LIB, "TestPoint.pretty"), "TestPoint_Pad_D1.5mm")
+        fp = pcbnew.FootprintLoad(os.path.join(LIB, "TestPoint.pretty"), "TestPoint_Pad_D1.0mm")
         fp.SetReference(ref); fp.SetValue(label)
         fp.Reference().SetVisible(False); fp.Value().SetVisible(False)
         fp.SetPosition(V(x, SWD_Y))
@@ -267,14 +204,6 @@ def build():
             o.Append(V(*p))
         board.Add(z)
 
-    area([(-hw, KEEPOUT_Y), (hw, KEEPOUT_Y), (hw, L), (-hw, L)], [F, B], "antenna", pour=True, tracks=True, vias=True,
-         pads=True)
-    # no vias and no ground pour under the module's unused inner pads (only mask would separate them)
-    inner = [(-3.81 + 1.27 * i, YM + 2.1) for i in range(7)]
-    inner += [(-4.4, YM + 4.505 + 1.27 * i) for i in range(8)]
-    for i, (x, y) in enumerate(inner):
-        area([(x - 0.4, y - 0.4), (x + 0.4, y - 0.4), (x + 0.4, y + 0.4), (x - 0.4, y + 0.4)], [F], f"inner{i}", vias=True, pour=True)
-
     for layer in (F, B):
         z = pcbnew.ZONE(board)
         z.SetLayer(layer)
@@ -303,7 +232,7 @@ def build():
 
     for ref, netn, x, label in SWD:
         text(label, x, SWD_Y - 2.3, pcbnew.B_SilkS, mirror=True, rot=90)
-    text("lykrx r2", 0.0, 6.5, pcbnew.B_SilkS, mirror=True)
+    text("lykrx r3", 0.0, 8.6, pcbnew.B_SilkS, mirror=True)
 
     pcbnew.ZONE_FILLER(board).Fill(board.Zones())
     board.BuildConnectivity()
