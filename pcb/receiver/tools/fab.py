@@ -54,7 +54,11 @@ Solder order: module U1 (iron, castellations), SOT parts, 0603s, plug J1 (flux +
 bridges), button last. Parts and prices: ../parts.csv. LCSC upload: lcsc-receiver.csv (the E73 module is bought at Ebyte).
 
 First flash (module ships blank): SWD pads on the underside, left to right seen from the top: 3V3, SWDIO, SWCLK,
-RESET, GND. Probe (e.g. Pico) + probe-rs; erase all if APPROTECT is on. No 32.768 kHz crystal: use the LFRC.
+RESET, GND. Probe (e.g. Pico) + probe-rs; erase all if APPROTECT is on. The RST pad (P0.18) only resets the chip after
+UICR.PSELRESET[0] and [1] are written with 18 at the first flash; until then use a power cycle or the probe's own reset.
+No 32.768 kHz crystal (always-on ESB on USB power needs none): use the LFRC. P0.09 / P0.10 (NFC pins) are unused.
+VBUS: plug -> C1 + D2 (ESD5Z5.0T1G, cathode on VBUS) -> FB1 (220 ohm bead) -> C5 + LDO + module VBUS; net VBUSF is
+the filtered side. Mind the polarity of D2: cathode (marked end) to VBUS (the pad toward the button).
 VDD = VDDH = 3.3 V (REG0 unused). LED P0.05 (module pin 15), active high. Button P0.30 (pin 10) to GND,
 internal pull-up. USB D+/D- have 22 ohm in series on this board.
 """)

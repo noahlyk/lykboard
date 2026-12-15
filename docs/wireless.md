@@ -347,6 +347,41 @@ Module soldering: castellated edge pads, iron is enough (check the sample for pa
 (HJ-840, C50052094, $7.95, 44) would make a 10 mm-wide dongle but is LGA (hot air) and its certification is **?**.
 A PCB-edge USB-A plug (no connector) needs a 2.0 mm board and gives about the same thickness: not worth it.
 
+### Board v2 (`pcb/receiver`, 2026-12-15): what changed and what was checked
+
+Outline 14.6 x 30.6 x 0.8, plug position, antenna keep-out (y 27.1 to the end, all layers) and all-parts-on-top are unchanged; the shell was not edited and `cad/receiver/shell.py` still reports no interference and a clean drop-in (22 board solids, 2 more than before).
+
+| Ref | Part | LCSC | Stock (2026-12-15) | Min qty / unit | Per dongle | Role |
+|---|---|---|---|---|---|---|
+| FB1 (new) | Murata BLM15PX221SN1D, 0402 bead, 220 ohm @ 100 MHz, DCR 0.1 ohm | C160973 | 56 150 | 50 / $0.0152 | $0.015 | VBUS pi filter: C1 -> FB1 -> C5 |
+| D2 (new) | onsemi ESD5Z5.0T1G, SOD-523, 5 V, clamp 18.6 V | C82044 | 167 420 | 20 / $0.0336 | $0.034 | ESD clamp on raw VBUS, cathode to VBUS |
+| C4 (changed) | Samsung CL10B104KB8NNNC, 100 nF | C1591 | 2 013 000 | 100 / $0.0056 | $0.006 | was C14663: **out of stock** on LCSC (page and API, 2026-12-15) |
+
+Everything else is as in section 7 above (E73, plug, AP2112K, USBLC6, 5.1 k, 2 x 22 ohm, LED, button, SWD pads). Parts per dongle with the module: about **$9.20** (was $9.15), plus PCB and shell. Netlist: VBUS (plug, C1, D2, USBLC6 pin 5) is now separate from VBUSF (AP2112K input, C5, module pin 27), joined only by FB1.
+
+**Why the filter and the clamp.** The AP2112K takes 6.0 V absolute maximum on VIN and the nRF52840 VBUS pin 5.5 V. Ceramic caps straight on the plug (1 uF and 4.7 uF) plus a cable's inductance ring on hot-plug (the usual USB overshoot to about twice the supply): the lossy bead (L about 0.35 uH against 5.7 uF gives Z0 about 0.25 ohm, DCR 0.1 ohm, Q about 1, **calculated, not measured**) damps that, and keeps host switching noise off the LDO and the radio's supply. The TVS takes ESD at the connector (it does **not** clamp a slow overshoot: its clamp is 18.6 V). Together about $0.05 per dongle.
+
+**Pin and netlist audit against the E73-2G4M08S1C manual v1.9 (section 3 pin table), read, all correct:**
+27 VBUS (5 V in for the internal USB regulator), 29 D-, 31 D+, 19 VDD and 23 VDDH both on 3.3 V, 25 DCCH open (LDO mode, correct with VDDH = VDD), 26 P0.18/RESET, 37 SWDIO, 39 SWDCLK, 15 P0.05 (LED), 10 P0.30 (button), 5 and 21 GND. No netlist bug found. USBLC6-2SC6 pairs (1-6, 3-4) and AP2112K pins (1 VIN, 3 EN tied to VIN, 5 VOUT) were checked as well. Notes, not bugs:
+
+* **RST pad:** P0.18 is a plain GPIO until UICR.PSELRESET[0] and [1] are written with 18 (section 9.2 has the same requirement for the keyboard). Do that at the first flash or the RST pad does nothing. Now stated in `fab/order.txt`.
+* **P0.09 / P0.10 (pins 41, 43, NFC):** unused and unrouted. They behave as GPIO unless UICR.NFCPINS is set, so nothing is needed on the board.
+* **22 ohm in series on D+/D-:** Nordic staff say on DevZone that the nRF52840 USB PHY already has its series resistance and needs none (not in the manual; **I could not confirm the product spec figure**). Kept because they are placed and cost $0.003; if enumeration is flaky, replace them with 0 ohm links before suspecting anything else.
+
+**Evaluated and dropped.**
+
+| Candidate | Decision |
+|---|---|
+| 32.768 kHz crystal | No. The dongle is USB powered and always on: ESB uses the 32 MHz HFXO and needs no sleep clock; the calibrated LFRC is enough for the BLE connection timing it might run. P0.00 / P0.01 stay free. Also no room. |
+| Second or 2-colour LED | No. The plug side has no free 0603 spot (courtyards touch), the only free GPIO pad (P1.09, pin 17) would have to cross the LED trace, and the shell has one 1.5 mm light hole over D1 (a second LED needs a shell change). Use blink patterns on the one LED. |
+| Shield-tab RC (1 M || 4.7 nF) | No. The four S1 tabs stay on GND with the pour; the usual choice for a bus-powered device. Solder all four for strength (see Shell). |
+| More decoupling | No. 4.7 uF + 1 uF + 100 nF on 3V3, 4.7 uF on VBUSF; the E73 manual gives no decoupling figure and the module has its own. |
+| RESET capacitor, SWD header | No room; the five underside pads (3V3, DIO, CLK, RST, GND) are the access. |
+
+**Not verified (no hardware, nothing printed):** RF range and whether the bead changes it; the overshoot reduction (calculated only); real fit of the 0402 bead and SOD-523 in the cramped corner (DRC and courtyards are clean at 0 violations, solder paste and hand placement are not tried); polarity of D2 on the real part (cathode = pad 1 per KiCad's footprint, check the marked end against `fab/assembly-top.pdf`); plug height and print fit (as in Shell); stock of the E73 (not at LCSC, section 9.5).
+
+**Buy list delta (5 boards):** add FB1 C160973 x 50 ($0.76) and D2 C82044 x 20 ($0.67); change C4 from C14663 to C1591 x 100 ($0.56 instead of $0.52); nothing removed. LCSC upload list: `pcb/receiver/fab/lcsc-receiver.csv`.
+
 ### First flash
 
 E73 modules ship blank (Ebyte manual), so USB does nothing yet. SWD pads on the dongle and on the keyboard
