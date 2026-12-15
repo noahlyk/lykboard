@@ -60,3 +60,24 @@ sales tax 5.38, PayPal fee 0.63, discount -6.00 = 65.00 on top of the 67.10 of b
 
 Before any board is assembled: measure the plate windows, the USB-C stake length and the peg-hole fit
 (`docs/bringup.md` A, `docs/manufacturing.md`).
+
+## Carts prepared, NOT bought (2026-12-15)
+
+Nothing below is paid. Prices are from the shop pages on 2026-12-15 (not quotes; Mouser warns of a possible 15% US tariff). Cart links add the item to the shop's cart in the owner's own browser.
+
+| Shop | Item | Qty | Price each | Link / how | State |
+|---|---|---|---|---|---|
+| Ebyte (ebyteiot.com) | E73-2G4M08S1C radio: keyboard, dongle fallback, spare | 3 | 6.54 (10% code `ebyteiot`) | `https://ebyteiot.com/cart/48424537620685:1` adds 1 (cart held 2 at the time); shipping not seen, free over 89.99 | in cart, held |
+| Mouser | Fanstel BC840M (`308-BC840M`), dongle radio; LCSC has 0, DigiKey 12 weeks | 2 | 13.77 (qty 1), 12.01 (qty 10) | `https://www.mouser.com/en/ProductDetail/Fanstel/BC840M?qs=u16ybLDytRZa5UIIAE9k%2Fw%3D%3D` (not `BC840M-p`: reel of 1000) | not carted, held |
+| LCSC | 10 dongle v3 lines the keyboard order does not already cover | see file | about 9 total + shipping | `docs/order/lcsc-dongle-v3-missing.csv`, upload at `lcsc.com/bom`, tick In-Stock, select all, Add to Cart (scripted add did not take) | list saved in the owner's LCSC account, not in cart |
+| YDL battery | 403450, 650 mAh, 4 x 34 x 52 mm, protected, JST PH2.0 fitted | 1 | 3.73 | `https://ydlbattery.com/cart/48361899360409:1` | cart link opened, held |
+| SparkFun | Raspberry Pi Pico H (SWD flash probe), optional if any probe is owned | 1 | 5.50 | `https://www.sparkfun.com/raspberry-pi-pico-h.html` | page only |
+| Thock King | Gateron Magnetic Jade HE LP, pack of 70 (80 with the 10 samples) | 1 | 56.00 (code `THOCK-HOLIDAY-2026`, 10% off) | `https://www.thockking.com/cart/52285178544344:1` | **hold until the PCB is assembled and the samples are measured** |
+| SP Keyboards | F5 flat 1u keycaps, sample | 5 | 1.50 | `https://spkeyboards.com/cart/49974881878294:5` | **hold until the PCB is assembled** |
+
+Notes:
+- **Already owned, left out of the LCSC dongle list:** 1 uF 0402 (C52923), 100 nF 0402 (C1525), USBLC6-2SC6 (C7519, 4 spare after the keyboard).
+- **Battery:** check the red/black wires against J700 pin 1 (+) before plugging in. 1000 mAh would be 5 mm thick (503450), 5.5 mm is clear under the posts.
+- **BC840M:** before any dongle fab, confirm the footprint pad orientation against Fanstel's Gerber; the FCC grant was not opened. Dongle design: branch `wireless-receiver-v3`, placement only, not routed.
+- **Not carted:** M2 hardware (`hardware.csv`), printed case and button caps (no quote), dongle PCB (no gerbers until routed), round power button.
+- **Wireless parts are on hold:** the owner will bundle them into one order later for the cheapest shipping.
