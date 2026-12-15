@@ -52,7 +52,7 @@ sales tax 5.38, PayPal fee 0.63, discount -6.00 = 65.00 on top of the 67.10 of b
 ## Still to buy
 
 - E73-2G4M08S1C radio x3 (Ebyte direct; LCSC does not list it)
-- LiPo cell, about 1000 mAh, JST PH, protected (not chosen)
+- LiPo cell, protected, JST PH (not chosen): a real 4 mm cell (403450, 4 x 34 x 52) is about 650 mAh (YDL); 1000 mAh means 5 mm (503450) against 5.5 mm clear under the posts. Owner decides
 - Jade switches: 10 samples are bought; after they pass the measurements, buy the pack of 70 (Thock King, `docs/order/thockking.csv`) for 80 in all. F5 keycaps (a sample of 5 to 10 first, then the rest to 76)
 - M2 hardware (`docs/order/hardware.csv`), printed case and 15 button caps (quote not requested)
 - Round black power button, optional (the XKB5858 is in the LCSC list as the fallback)
