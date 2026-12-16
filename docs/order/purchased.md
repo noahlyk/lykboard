@@ -12,13 +12,14 @@ A `?` means the amount was not found yet. Amounts come from the order confirmati
 | 2026-12-09 | Mouser order: shipping 8.49, tax 6.48, tariff 0.72          |          | Mouser     |             |            15.69 | Received 12-11        |
 | 2026-12-09 | Gateron Magnetic Jade HE LP sample switches (pack of 10)    | 10       | Thock King |        8.00 |             4.95 | Shipped 12-09         |
 | 2026-12-13 | PCB, 4 layers, 1.2 mm, 254.77 x 132.76 mm (note 1)          | 5        | JLCPCB     |       45.90 |                  | In production prep    |
-| 2026-12-13 | LCSC parts, 47 lines (note 2)                               | 47 lines | LCSC       |       55.81 |            38.28 | Ordered, ships ~12-22 |
+| 2026-12-13 | LCSC parts, 47 lines (note 2)                               | 47 lines | LCSC       |       55.81 |            38.28 | Shipped 12-16, delivery 12-17 |
 | 2026-12-13 | Switch plate, FR4, 2 layers, black (note 3)                 | 5        | JLCPCB     |       21.20 |                  | Data finished 12-13   |
 | 2026-12-13 | JLCPCB plate supplement (extra for the milled windows)      |          | JLCPCB     |       32.54 |                  | Paid 12-13            |
 | 2026-12-13 | JLCPCB board supplement: black mask + ENIG 1U"              |          | JLCPCB     |       38.35 |                  | Paid 12-13            |
 | 2026-12-13 | PayPal fees on the two supplements (1.80 + 2.04)            |          | JLCPCB     |             |             3.84 | Paid 12-13            |
 | 2026-12-13 | JLCPCB order: UPS shipping 39.16, duties and tax 30.37, ... |          | JLCPCB     |             |            65.00 | Paid 12-13            |
-|            | TOTAL                                                       |          |            |      262.94 |           127.76 | Total 390.70          |
+| 2026-12-16 | UPS import fees on the LCSC parcel (UPS prepay page, see below; confirm with the receipt) |  | UPS        |             |           206.08 | Paid online 12-16     |
+|            | TOTAL                                                       |          |            |      262.94 |           333.84 | Total 596.78          |
 
 ## Totals so far (USD)
 
@@ -30,7 +31,8 @@ A `?` means the amount was not found yet. Amounts come from the order confirmati
 | JLCPCB (board 45.90 + plate 21.20; one order, paid by PayPal) | 67.10 | 65.00 | 132.10 |
 | JLCPCB plate supplement (milled windows) and board supplement (black mask + ENIG 1U") | 70.89 | | 70.89 |
 | PayPal fees on the two supplements | | 3.84 | 3.84 |
-| **Total so far** | **262.94** | **127.76** | **390.70** |
+| UPS import fees on the LCSC parcel (prepaid online 2026-12-16; amount is the UPS payment page, check the receipt) | | 206.08 | 206.08 |
+| **Total so far** | **262.94** | **333.84** | **596.78** |
 
 JLCPCB order page total now reads 206.83 (132.10 + the two supplements + their PayPal fees).
 JLCPCB shipping and tax detail: UPS Express Saver (DDP) 39.16, customs duties and taxes 21.39, duty and tax fee 4.44,
@@ -82,7 +84,7 @@ Notes:
 - **Not carted:** M2 hardware (`hardware.csv`), printed case and button caps (no quote), dongle PCB (no gerbers until routed), round power button.
 - **Wireless parts are on hold:** the owner will bundle them into one order later for the cheapest shipping.
 
-## UPS import fees on the LCSC parcel (2026-12-16)
+## UPS import fees on the LCSC parcel (2026-12-16, PAID online by the owner)
 
 The 47-line LCSC parcel (shipped early, delivery 2026-12-17, DDU: duties not prepaid) came with a UPS bill. UPS payment page 206.08 (prepay online); tracking and email 218.08 = the same plus UPS's 12.00 surcharge for paying at delivery (UPS import-fees FAQ); charges are estimates:
 
