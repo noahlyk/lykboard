@@ -84,7 +84,7 @@ Notes:
 
 ## UPS import fees on the LCSC parcel (2026-12-16)
 
-The 47-line LCSC parcel (shipped early, delivery 2026-12-17, DDU: duties not prepaid) came with a UPS bill. UPS page 206.08, tracking and email 218.08 (the 12.00 gap is unexplained; charges are estimates):
+The 47-line LCSC parcel (shipped early, delivery 2026-12-17, DDU: duties not prepaid) came with a UPS bill. UPS payment page 206.08 (prepay online); tracking and email 218.08 = the same plus UPS's 12.00 surcharge for paying at delivery (UPS import-fees FAQ); charges are estimates:
 
 | Line | USD |
 |---|---:|
