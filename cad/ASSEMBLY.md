@@ -16,8 +16,8 @@ Everything below is produced by `make cad` (`src/build.py` then `src/check.py`) 
 | -1.20 | PCB bottom (4 layers, 1.2) = lower standoff top | `PCB layers / parts on the underside` |
 | -3.70 | switch post end (2.50 below the PCB) | [SPEC] 6.20 below the shoulder |
 | -7.00 | power switch underside (5.8), the lowest part; cell connector -6.80 | rev C stand-ins |
-| -9.20 | case floor top (8.0 under the PCB); a 4 mm cell reaches -5.20 | `wireless case height`, `floor clears the tallest bottom part` |
-| -9.60 | receiver slot floor (recessed 0.4; slot top -4.00) | `receiver pocket` |
+| -9.20 | case floor top (8.0 under the PCB); the 4.0 mm cell reaches -5.20, **-4.80 swollen by 10 %** (1.10 under the switch post ends) | `wireless case height`, `floor clears the tallest bottom part`, `cell swell margin` |
+| -9.60 | receiver slot floor (recessed 0.4; slot top -4.45, 0.75 under the post ends) | `receiver pocket` |
 | -10.80 | case floor bottom (floor 1.6); bottom screw heads flush with it | `bottom screw heads vs the floor underside` |
 | -11.80 | feet bottom (1.0 pads) | UNVERIFIED |
 
@@ -32,23 +32,23 @@ Renders: `back-wall`, `inside`, `inside-iso`, `pocket`, `pocket-latch`, `section
 | Feature | What | Check |
 |---|---|---|
 | Height | 8 mm stock standoffs, case 5 mm taller | `wireless case height` |
-| Power button | round, in the back wall at board x 136.5, 5.4 mm of solid wall to the USB-C relief. Printed `button-cap` dia 5.4: **0.2 behind the wall face when off** (flush, the flange stops it at 0.05: never proud), **1.7 when on**, in a finger dish 14 x 10 x 1.5. Pushed from behind into its boss before the board goes in; flange flats stop it turning; the switch plunger slides into its rear socket. Standoff H2 sits 0.43 behind the switch body and backs it | `power button *`, `fingertip reaches the button`, `switch slides into place`, `power switch backed`, `printable button cap` |
-| Cell | up to about 60 x 40 x 4 (404060 class, about 1000 mAh), left half near J700. Ribs with 0.5 play, two lips over the front long edge: slide in under the lips, lay down. The lead leaves the right end rib near the front and passes one clip pair and loops into J700's mouth from the front. Add a strip of tape if it rattles | `cell bay fits and holds`, `cell lead route` |
-| Receiver | right side wall, 65 to 84.5 mm from the PCB back edge, slot 17.1 x 6.15 x 45.3 (dongle shell 16.9 x 6.0 x 45.15, walls 0.9 to 1.0; 0.9 mm of floor left under the slot), plug first, tail flush; scoop over the mouth for a fingernail; two 0.15 crush ribs | `receiver pocket`, `receiver pocket clear of the board`, `receiver shell STEP` (real shells, once `cad/receiver/` is merged; or `RX_STEP_DIR=...`) |
-| Latch | arm 11 x 1.2 x 6.6 cut free by 0.6 slits (visible in the floor and beside the mouth), 0.4 bump into the shell dimple, about 1.3 N, 0.45 % strain (calculated) | `receiver latch clicks and releases` |
-| Antenna | no screw, standoff, cell, receiver or switch within 10 mm (nearest 17) | `radio antenna free of metal` |
+| Power button | round, in the back wall at board x 136.5, 5.4 mm of solid wall to the USB-C relief. Printed `button-cap` dia 5.4: **0.2 behind the wall face when off** (flush, the flange stops it at 0.05: never proud), **1.7 when on**, 2.2 at full push, in a finger dish 14 x 10 x 1.5. Pushed from behind into its boss before the board goes in; flange flats stop it turning; the switch plunger slides into its rear socket. Standoff H2 sits 0.43 behind the switch body and backs it. Printed in three socket sizes, 5 of each (`button-cap-socket-*.stl`, in `make fabpack`) | `power button *`, `fingertip reaches the button`, `switch slides into place`, `power switch backed`, `printable button cap` |
+| Cell | **YDL 403450**, 4.0 x 34 x 52 mm with its protection board, 650 mAh, 50 mm leads (seller's figures). Bay right of J700 (key-area x 90.3 to 126.7, y 51.2 to 105.4), inner 34.8 x 52.6, ribs 0.8 x 2.5, two lips over the west long edge **0.3 above the cell swollen by 10 % (4.40)**; slide in tilted, lay down; the west rib is open in the middle. Margins: 3.60 to the PCB underside, **1.10 to the switch post ends** (the standoff-height limit), 1.10 to the nearest part / post. Lead out of the front end, two quarter turns (R 7.8, inner lead 5.07 x its diameter) into J700's mouth: **42.7 of 50 mm, 7.3 slack**, one clip pair. J700 pin 1 (+) is the right pin seen from the front: red on the right, meter it first. Details and the 5 mm (503450) change: `docs/wireless.md` 3.7 | `cell bay fits and holds`, `cell swell margin`, `cell goes in and out`, `cell lead route`, `cell lead clear of standoffs` |
+| Receiver | right side wall, 66.65 to 82.85 mm from the PCB back edge, slot **13.8 x 5.15 x 37.65** (dongle shell for board v3, 13.6 x 5.0 x 37.5, walls 0.8 to 1.0; 1.2 of floor left under the slot), plug first, tail flush; scoop over the mouth for a fingernail; two 0.15 crush ribs. The shell's numbers come from `cad/receiver/shell.json` (written by `cad/receiver/shell.py` from the board's STEP: rerun both after any placement change) | `receiver pocket`, `receiver pocket clear of the board`, `receiver shell STEP` (the real shell halves) |
+| Latch | arm 11 x 1.2 x 6.1 cut free by 0.6 slits (visible in the floor and beside the mouth), 0.4 bump into the shell dimple, about 1.2 N, 0.45 % strain (calculated) | `receiver latch clicks and releases` |
+| Antenna | no screw, standoff, cell, receiver or switch within 10 mm (nearest 11.9, J700). **The cell lead comes within 8.8 mm** (it must leave J700's plug towards the module side; the bend rule and the keep-out cannot both be met): WARN, owner decision, `docs/wireless.md` 3.7 | `radio antenna free of metal`, `OPEN: cell lead vs antenna keep-out` |
 
 **Charge only at room temperature (0-45 C): there is no temperature protection.**
 
-**Assembly order:** put the button cap in its boss from inside (flat side up), then lower the board in tilted, USB first, and slide it back: the plunger enters the cap.
+**Assembly order:** (1) put the button cap in its boss from inside, flat side up (it is only held by the flange pocket until the plunger is in it: stand the case on its back wall or hold it with a dab of tape), (2) lay the cell in its bay (tilted under the lips, lead out of the front end, into the clip pair, plug end loose), (3) lower the board in tilted, USB first, and slide it back: the plunger enters the cap, (4) plug the cell into J700 (meter red / black first), (5) the receiver goes into its pocket plug first.
 
-Print floor down, no supports (bridges: 16 mm over the receiver mouth, 1.1 mm under the cell lips). Print the cap face down. The receiver clicks only one way up (dimple towards the back).
+Print floor down, no supports (bridges: 13.8 mm over the receiver mouth, 1.6 mm under the cell lips). Print the cap face down. The receiver clicks only one way up (dimple towards the back).
 
-**Board** (rev C placement, commit 4273696, placed but not routed): SW700 (134.5, 4.5) without pads 5 / 6 (clip those two leads), J700 (74.75, 99.0), U800 (62, 108.74). The positions now come from the board. **Not verified since that change:** `make cad` has not run on 4273696, and the committed STEP / STL / renders were built with J700 at y 99.25 (0.25 mm off).
+**Board** (rev C, locked, ordered): SW700 (134.5, 4.5) without pads 5 / 6 (clip those two leads), J700 (74.75, 99.0), U800 (62, 108.74). The positions come from the board; `make cad` was run on this state (2026-12-16) and the committed STEP / STL / renders are from it.
 
 Re-check after placement: run `make cad` and read the `BOARD:` and `rev C stand-ins` lines, then recheck the button recess, the lead route and the antenna distance. `pcb/kicad/3d/showcase-*.step` and `lykboard.sc` still show the wired-only case (`make models3d`, `src/sc_build.py`).
 
-Not verified (no hardware): switch drawing dimensions (plunger length decides everything here: measure a sample before printing), cell size, latch force and fit (print the right rear corner first), J700 and receiver pocket tolerances. The receiver's steel plug shell sits a few mm under some sensors.
+**Not verified (no hardware), all still open:** the switch drawing's dimensions (**plunger length** decides everything here: measure a sample before printing); the cell's real thickness, swell, lead position and length (seller's numbers; 10 % swell is an assumption); the plug's back 1.5 mm in front of J700's mouth; **print tolerances** (0.1 mm per side is what the pocket, collar and tongues are drawn for; MJF holds less on the collar and tongues); the dongle plug's height (model 2.40 against the USB-C spec's 2.56: the collar takes both); **latch force** (1.2 N is a calculation) and fit (print the right rear corner first); the lead's 8.8 mm to the antenna (RF untested). The receiver's steel plug shell sits a few mm under some sensors.
 
 ## Thinner and flusher (history of the wired-only 20.05 mm case)
 
@@ -145,7 +145,7 @@ Nearest case surface, post or screw to any brain part: 1.20 mm (the floor under 
 | `SW_PEG_D`, `SW_PEG_X`, `SW_PCB_PEG_HOLE`, `SW_PCB_POST_HOLE` | 1.70, 5.075, 1.70, 5.20 | [SPEC] |
 | `SW_SENSOR_OFFSET`, `SW_TURN_EXCEPT` | 4.30, none | [SPEC] / `pcb/tools/underkeys.py` |
 | `STANDOFF_LOW_H`, `STANDOFF_HEIGHT` | 8.0, 1.30 (= 2.50 - 1.20) | see open question 2 |
-| `PWR_*`, `BATT_*`, `RX_*`, `RADIO_*` | see model.py | "Wireless case" above |
+| `PWR_*`, `BATT_*`, `RX_*`, `RADIO_*` | see model.py | "Wireless case" above; `BATT_L/W/T` 52 / 34 / 4.0, `BATT_SWELL` 0.10, `BATT_AT` (108.5, 78.3), `BATT_BEND_R` 7.8, `BATT_LEAD_L` 50; `RX_*` from `cad/receiver/shell.json` |
 | `USB_FLOOR_POCKET`, `USB_POCKET_MARGIN` | True, 0.5 | floor pocket under the USB-C |
 | `TOP_SCREW_MODE`, `BOTTOM_SCREW_MODE` | button, countersunk | see "Thinner and flusher" |
 | `CSK_HEAD_D/K`, `CSK_SINK_D`, `CSK_RECESS` | 3.8, 1.2, 3.9, 0.04 | M2 flat head and 90 deg countersink |
@@ -158,7 +158,7 @@ Nearest case surface, post or screw to any brain part: 1.20 mm (the floor under 
 
 ## Current result (`cad/out/check-report.txt`, 2026-12-11)
 
-**0 FAIL**; the WARNs are the two below, plus `rev C stand-ins vs board items` and the `BOARD:` position lines while the committed board is behind (see "Wireless case").
+**0 FAIL, 3 WARN** (2026-12-16, `make cad`): the two below plus `OPEN: cell lead vs antenna keep-out` (8.8 mm against 10: the lead has to leave J700's plug towards the antenna; owner decision, `docs/wireless.md` 3.7).
 
 - WARN `switch peg / post fit`: the 1.70 pegs go into 1.70 holes (the drawing's value), line to line (question 3).
 - WARN `OPEN: upper spacer reading` (question 2).

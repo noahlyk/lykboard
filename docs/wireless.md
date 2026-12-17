@@ -151,10 +151,11 @@ were larger to begin with.
 
 ### 3.6 Battery and runtime
 
-**What fits (repo).** Today: nothing useful (free strips 6.8 mm wide). With the chosen 8 mm standoff the cavity is
-8.0 mm, 5.5 mm clear under the switch posts: a **4 mm cell** fits (about a third more than the 3 mm sizes below; 404060
-about 1100 mAh, **est**), anywhere between the standoffs, up to about 40 x 60 mm or 37 x 100 mm (right rear, board x
-189 to 229, 3 to 63 mm from the back). The runtimes below use 500 to 1200 mAh and hold for either thickness.
+**What fits (repo).** With the chosen 8 mm standoff the cavity is 8.0 mm, 5.5 mm clear under the switch posts. **Chosen cell: YDL 403450**,
+LiPo 3.7 V, **650 mAh**, 4.0 x 34 x 52 mm including its protection board, 50 mm 26 AWG leads (red +, black -), JST PH2.0 (PHR-2) plug
+fitted (seller's figures, **not measured**). Bay, lead route, margins and the 5 mm alternative: 3.7. The table and runtimes below use
+500 to 1200 mAh; **at 650 mAh** (85 % usable, the table's draws, calculated): work day 3.2 d, work day with 19 caps 4.5 d, gaming day
+2.0 d, work day with steno brain 3.0 d, continuous typing 8.9 h, untouched with the switch on 17.7 d.
 
 | Cell (3 mm, with protection board) | Capacity | Note |
 |---|---|---|
@@ -180,6 +181,40 @@ Usage profiles (hours of T1 / T2 / T3 per day, rest T4 with the switch left on):
 
 With LEDs on in T1 only (46 mA idle draw + about 35 mA of light, **est**): T1 goes 62 to about 143 mA, work day about
 330 mAh, 800 mAh lasts 2 days.
+
+### 3.7 Cell bay as built (YDL 403450; `cad/src/wireless.py`, checked by `make cad`, 2026-12-16)
+
+| Item | Value | Status |
+|---|---|---|
+| Cell | 4.0 x 34 x 52 mm with its protection board (the short end the leads leave from), 650 mAh, 50 mm 26 AWG leads, PHR-2 plug | seller's figures, **unverified** (thickness, lead position on the end, lead length) |
+| Swell | 10 % thickness over life: 4.0 -> **4.40** | typical LiPo figure, **assumption** |
+| Bay | right of J700, key-area x 90.3 to 126.7, y 51.2 to 105.4 (floor Z -9.2): inner 34.8 x 52.6 (0.4 play across, 0.3 along), ribs 0.8 x 2.5, lead end towards the front | between standoffs H9 / H20 (1.2 / 0.8 mm) and the H8 / H14 column; was a 60 x 40 bay left of J700 |
+| Lips | two, over the west long edge, 1.6 overhang, 0.7 thick, **0.3 above the swollen cell** (underside 4.7 over the floor, top Z -3.8) | the west rib is open in the middle to push the cell out |
+| Margin, cell (swollen) to the PCB underside | 3.60 | cavity 8.0 - 4.40 |
+| Margin to the switch post ends (Z -3.70, the standoff-height limit: 5.50 above the floor) | **1.10** (1.50 for a fresh 4.0 cell) | `cell swell margin` |
+| Nearest part / post / standoff to the swollen cell | 1.10 (switch SW45 post) | `cell bay fits and holds` |
+| In and out | tilt 12 deg with the east edge up, the west edge 1.5 under a lip, lay down (6 poses, 0.000 mm3 overlap); removal is the same backwards | `cell goes in and out` |
+| Lead | cell end to the plug's back **42.7 mm of the 50 mm** lead: **7.3 mm slack** (goes into a looser curve in the straight run); out of the end (exit gap 8 wide, +-3 for the lead's position), a quarter turn to the west, 18 mm along the front, a second quarter turn back into J700's mouth | `cell lead route` |
+| Bend radius | 7.8 on the pair's centre line = **7.1 on the inner lead = 5.07 x the 1.4 lead diameter** (rule: >= 5) | `cell lead route` |
+| J700 polarity | pin 1 = + (VBAT_CELL) is the **right** pin as seen from the keyboard's front, looking into the mouth; a lead arriving straight from the front puts **red on the right**. PH plugs are not keyed: **meter the first cell against the board before charging** (9.4) | `pcb/kicad/steno.kicad_pcb` pads read: 1 at x 117.75, 2 at 115.75; the cad stand-in is a plain box |
+| Lead to the antenna keep-out | **8.8 mm** (3D, pair envelope) against the 10 mm rule: **WARN, owner decision** | see below |
+
+**The conflict (decide it).** J700 is fixed by the ordered board: its mouth faces the keyboard front and U800's antenna end is 11.9 mm from the plug's back, north-west of it.
+A lead leaves a plug along its axis and must turn back to the cell, so it swings through the area between the plug and the antenna. With the
+bend rule met (inner lead >= 5 x diameter) the pair comes within 8.8 mm of the antenna (it lies 3.5 mm below the module, on the floor); the 10 mm
+rule is only met with a bend of R 2.5 (inner lead 1.3 x diameter, no): R 6.5 gives 9.0, R 4.5 9.5, R 3.0 9.9. Options: (a) keep as built and
+accept 8.8 mm for an insulated pair (RF not tested: range check with the first board); (b) relax `RADIO_ANT_CLEAR` for the lead only;
+(c) a tighter first bend at the plug (not recommended for a cell lead). `make cad` shows it as `WARN OPEN: cell lead vs antenna keep-out`.
+
+**5 mm alternative (503450, about 1000 mAh; computed, not built).** 5.0 x 34 x 50: swollen 5.50, which is **exactly the 5.50 mm
+clearance under the switch post ends**: zero margin, and the lips (top 1.0 above the swollen top) would hit the posts. It would need: the bay
+floor recessed 0.6 (1.0 of the 1.6 mm floor left; swollen cell then 0.6 under the posts) and the lips dropped (ribs plus a strip of tape), or the
+standoffs 10 mm (the next stock length: case 2.0 mm taller, M2x6 top screws engage as before, check the 8-mm-only checks) with the PCB
+unchanged. Plan view: 50 x 34 fits the 52.6 x 34.8 bay unchanged; the lead route would be 2 mm longer unless its exit stays at y 104.3 (set
+`BATT_AT`). Parameters to change: `BATT_L`, `BATT_T`, `BATT_RIB_H`, the lip block in `batt_add`.
+
+**Not verified (no hardware):** the cell's real thickness, swell and lead position / length; the plug's back at 1.5 mm in front of J700's
+mouth (`BATT_PLUG_OUT`); the wire diameter (1.4 each); the tilt-in motion with a real, slightly flexible cell; RF with the lead 8.8 mm from the antenna.
 
 ## 4. Charging and power path
 
@@ -248,8 +283,9 @@ Latching, right angle, two poles (power + sense). Position out = off, in = on.
 
 - 6.9 mm of full wall (2.0 mm thick, uncut) between the two openings; a 12.35 mm-wide plug body ends at 123.9, so it
   cannot cover the switch.
-- Recess 11 to 12 wide x 6 tall. Cap (printed or bought, about 6 x 4) face **0.3 mm below the wall face when out**,
-  **1.8 mm below when in** (XKB; Alps about 2.8): visibly different, fingertip fits, hard to bump.
+- As built (cad/ASSEMBLY.md): a round printed cap, 5.4 dia, in a 14 x 10 x 1.5 deep finger dish centred on the plunger axis (board x 136.5,
+  2.9 under the PCB). The face is **0.2 behind the wall plane released (off), 1.7 behind it latched (on)**, full push 2.2; 5.39 mm of solid
+  wall to the USB-C relief. The cap is pushed into its boss from inside before the board goes in; its flange keeps it from coming out.
 - A floor rib or glue behind the switch body takes the push; SMD pads alone should not.
 - PCB, XKB: free of switch posts and standoffs at this x to 9 mm depth; standoff H2 (137.1, 11.5 from the back) allows
   body and pads only to about 9.5 mm, so keep the body front about 1 mm inside the PCB edge and make up length in the
@@ -417,7 +453,15 @@ Not looked at: other Ebyte modules (E104 family), u-blox NORA-B1 (10 x 15), Lair
 
 Plug length saved: **0 mm**. The saving of this study comes from the module and the 0402 parts. Passives went to 0402 (R, C; LED stays 0603, an 0402 LED's stock was not checked). LDO: TLV75533PDQNR (X2SON-4 1 x 1, C2861882, $0.35, 2,455) would save about 2 mm in the plug-side band but is hard to hand solder: AP2112K kept. USBLC6-2SC6 kept (a smaller pin-compatible part was not verified). 4.7 uF 0402 is a 10 V X5R part (C23733): on the 5 V VBUSF rail it keeps maybe half its capacitance (**calculated from typical DC-bias curves, not measured**); C5 there is the only cap affected.
 
-**Shell estimate (`cad/receiver/shell.py` NOT changed; its parameters are specific to the E73 and the old plug model).** What must change: `PCB_W/PCB_L` 11.4 / 17.35; `IN_X` 5.8, `OUT_X` 6.8 (outer 13.6 wide); `TOP_X` 5.6; roof and floor from the tallest part, SW1 top at 2.8 above the board underside: `IN_Z1` 3.8, `OUT_Z1` 4.8 (outer thickness 4.9 with the floor at -1.1; about 4.4 with a lower button); a cavity past the board end for the antenna block (5.5 mm, 10.3 wide, no metal) and `TAIL` about 26.25; `BUTTON` (3.7, s 14.0), `LED` (0.0, s 8.7); tongues and pins re-placed; the saddle over the plug's rear body from 1.75 to about 2.3 (the real HRO housing top is 1.45 above the board top, the old crude block was 0.9); the plug picker in `main()` (`min.Y` is now -1.05, the model reaches under the board edge). Estimated outer size **13.6 W x 4.9 T x 37.5 L** (was 16.9 x 6.0 x 45.15). Pocket in the case would be about 13.8 x 5.05 x 37.7 inner (was 17.1 x 6.15 x 45.3); not edited. **Not checked:** interference and drop-in with the new board (the script fails on the new plug model at its first geometry assumption), wall thickness, print fit.
+**Shell for v3: built (2026-12-16, `cad/receiver/shell.py` rewritten; it measures the board's own STEP, so it follows the placement).** Outer
+**13.6 W x 5.0 T x 37.5 L** (bare plug 6.8 + shell 30.7; the estimate was 4.9 thick: the roof is 0.1 above the SW1 top at 2.79, and the collar
+leaves 0.08 per side instead of 0.05). Bottom half 13.6 x 30.7 x 2.7, top half 13.6 x 30.7 x 4.0. Result of the run: 106 board solids,
+**0 interference** with either half, the board **drops straight into the bottom half**, halves do not touch, one solid each; **`walls.py`: no wall under
+0.8 mm anywhere, under 1.0 mm only one 0.03 mm3 corner blob** (top half, tail edge). **Not checked:** print fit, strength, the 2.56 mm
+spec plug (it fits the collar by calculation: opening 2.65 high from the plug bottom, spec plug 2.56). **After routing:** if a part moves,
+run `~/.cache/steno-cad-venv/bin/python cad/receiver/shell.py` (re-measures the board, rewrites the STL / STEP and `cad/receiver/shell.json`),
+then `make cad`: `model.py` reads `shell.json`, so the pocket follows; `make cad` FAILs `receiver shell STEP` if the two ever disagree.
+Hand-chosen numbers are at the top of `shell.py` (wall 1.0, collar clearance 0.08 per side, bare plug 6.8, cavity 0.25 past the module).
 
 ### Board v3 routed (2026-12-16, branch `wireless-receiver-v3`)
 
@@ -458,30 +502,34 @@ over USB (dongle) and over the F723 link (keyboard radio). Pads for pogo pins or
 
 Two printed halves (PETG or MJF PA12) that glue or press on two tail pins; no screws. A dimple on one side for the
 pocket latch, a lip at the tail for a fingernail, rounded corners, an LED light hole (1.5), a 2.0 pin hole for the pair
-button. Plastic only over the antenna. Outer size: 16.9 W x 6.0 T x 45.15 L (bare plug 6.8, shell 38.35); it was 16.0 x 5.4 x 44.05 until every wall was brought to 1.0 mm (2026-12-14).
-`cad/receiver/shell.py` builds it from the board's STEP and checks interference, the drop-in of the board and the
-two halves against each other.
+button. Plastic only over the antenna block. **Board v3 (BC840M): outer size 13.6 W x 5.0 T x 37.5 L** (bare plug 6.8, shell 30.7); the E73 board v2 had
+16.9 x 6.0 x 45.15. `cad/receiver/shell.py` exports the board's STEP, measures it, builds the halves and checks interference, the drop-in of the
+board and the two halves against each other (how to re-run after routing: in the Board v3 study above).
 
 **Load path (the plug is the weak point: about 37 mm of dongle sticks out of a laptop).** The goal is that a knock goes
 shell -> plug body, not into the 12 signal pads and 4 shield tabs:
 
-| Feature | Value |
+| Feature | Value (v3) |
 |---|---|
 | Collar round the plug metal shell | 4.45 mm long (the plug is 11.25: 6.8 mm stays bare, enough to mate) |
-| Collar clearance (plug STEP 8.35 x 2.40) | 0.04 each side, 0.05 below, 0.21 above (spec max height 2.56 still fits) |
-| Saddle over the plug's rear body | s 0 to 3.3, 0.05 over the body, full width; parts start at s 3.5 |
-| Floor pad under the plug end of the board | s 0.2 to 5.0, nothing on the underside there |
-| Board edges | clamped between floor ledges (0.1 high) and top-half rails (0.02 gap); module has 0.1 side clearance |
-| Halves locked | two nose tongues (2.0 x 2.2, 0.8 tall) and one tail tongue (7.0 x 1.0, 0.8 tall) into grooves with 0.05 per side; 2 tail pins (1.2 into 1.3 holes) |
-| Roof / floor | 1.0 / 1.0 at the groove, floor 0.9 under the collar (was 0.7 / 0.7 and 0.6); roof 3.9 over the module top 3.8 |
-| Side wall at the board groove | 1.0 (was 0.55); groove 14.9 wide for the 14.6 board |
-| Tail wall behind the cavity | 3.1: 1.0 wall, 1.1 groove for the tail tongue, 1.0 wall; pin holes 0.9 from the cavity and from the tail face |
-| Nose wall in front of the nose grooves | 1.0; 1.0 collar side wall to the groove |
+| Collar clearance (plug STEP 8.25 x 2.40, the USB-C spec shell) | 0.08 each side, 0.04 below, 0.20 above (spec max height 2.56 still fits: 0.05 over it) |
+| Saddle over the plug's rear body | s 0 to 3.3, 0.04 over the body (body top 2.25), full width; parts start at s 3.2 (all under 2.0) |
+| Floor pad under the plug end of the board | s 0.2 to 4.8, nothing on the underside there (test pads start at s 5.5) |
+| Board edges | clamped between floor ledges (0.1 high, the 1.0 mm edge strip) and top-half rails (0.02 gap, 0.15 over the edge); module (10 wide, 0.44 off centre) has 0.1 side clearance |
+| Halves locked | two nose tongues (0.9 x 2.2, 0.8 tall, in the collar walls, 0.8 of wall each side of their groove) and one tail tongue (7.0 x 1.0, 0.8 tall) into grooves with 0.05 per side; 2 tail pins at x +-5.1 (1.2 into 1.3 holes) |
+| Roof / floor | 1.0 / 1.0 at the groove, floor 0.9 under the collar; cavity ceiling 2.9 over the board underside (SW1 top 2.79, 0.11 clear), roof outer 3.9 |
+| Side wall at the board groove | 1.0; groove 11.6 wide for the 11.4 board |
+| Tail wall behind the cavity | 3.1: 1.0 wall, 1.1 groove for the tail tongue, 1.0 wall; cavity ends 0.25 past the antenna block (module end s 22.87) |
+| Plastic over the antenna block | roof 1.0 over a 5.5 mm block hanging past the board, side walls 1.2 at the cavity, nothing metal |
 
-Receptacle opening is 8.25 x 2.56: the plastic starts 6.8 mm behind the plug tip, as before; the 16 x 5.4 shell body
+Receptacle opening is 8.25 x 2.56: the plastic starts 6.8 mm behind the plug tip, as before; a 13.6 x 5.0 shell
 will not fit a deeply recessed port, same as before.
 
-**Walls (2026-12-14).** Every load-bearing wall is now 0.9 mm or more, all but the floor under the plug collar (0.9) at 1.0 (JLC3DP's MJF minimum for large areas is 1.0 mm; 2.0 mm for 100 x 100 mm and up, the shell is far smaller). Measured on the STL with `cad/receiver/walls.py` (voxel opening): nothing under 0.8 mm; the only things under 1.0 mm are the 1.0 mm tongue edges and a voxel-sized corner of a groove. It cost 0.9 mm of width, 0.6 mm of thickness and 1.1 mm of length against the old 16.0 x 5.4 x 44.05 shell, and the pocket in the keyboard case follows (slot 17.1 x 6.15 x 45.3). Thickness stops at 6.0 because the slot top must stay under the switch posts (Z -3.7) and the pocket floor keeps 0.9 of the case's 1.6 mm floor; 1.0 under the collar would have needed 6.1. **Not met / unverified.** Nothing was printed. The 0.04 to 0.05 mm clearances at the plug collar and the tongues are below what MJF holds (see `docs/manufacturing.md` 3b: we want 0.1 mm per side and ask the vendor); strength is a design improvement, not tested; fit of the real plug (height 2.4 vs 2.56) is unconfirmed. The 1.0 mm lip behind the fingernail groove is the thinnest part left.
+**Walls (2026-12-16, v3; the v2 rework of 2026-12-14 got every wall to 0.9 to 1.0).** Measured on the STL with `cad/receiver/walls.py` (voxel opening, 7 GB, 2 minutes):
+**nothing under 0.8 mm; under 1.0 mm one 0.03 mm3 corner blob** (top half, tail edge). JLC3DP's MJF minimum for large areas is 1.0 mm; 2.0 mm for 100 x 100 mm and
+up, the shell is far smaller. **Not met / unverified.** Nothing was printed. The collar (0.08 per side) and the tongues (0.05 per side) are below what MJF holds (see
+`docs/manufacturing.md` 3b: we want 0.1 mm per side and ask the vendor); strength is a design improvement, not tested; fit of the real plug (height 2.40 vs the spec's 2.56)
+is unconfirmed. The 1.0 mm lip behind the fingernail groove and the 0.8 mm walls beside the nose tongue grooves are the thinnest parts left.
 
 **After printing:** put a drop of epoxy or hot glue between the plug body and the board, and solder all four shield
 tabs (S1) properly; do not rely on the signal pads for strength.
@@ -492,17 +540,17 @@ tabs (S1) properly; do not rely on the signal pads for strength.
 
 | | mm |
 |---|---|
-| Slot position | right wall, 65 to 84.5 from the back edge (outer width), see 9.6 |
-| Inner width x height | 17.1 x 6.15 |
-| Inner depth | about 45.3, flush (receiver: 16.9 W x 6.0 T x 45.15 L, bare plug 6.8 + shell 38.35; latch dimple on one side face 1.0 from the tail end, 3.3 above the shell bottom, 0.45 deep, r1; finger scoop at the mouth, over the top face; the 35 / slot x 219.8 figures here are stale) |
+| Slot position | right wall, 66.65 to 82.85 from the back edge (outer width, same centre as before the shrink), see 9.6 |
+| Inner width x height | 13.8 x 5.15 (shell 13.6 x 5.0: 0.10 per side, 0.15 above) |
+| Inner depth | 37.65, flush (receiver 13.6 W x 5.0 T x 37.5 L, bare plug 6.8 + shell 30.7; latch dimple on one side face 1.0 from the tail end, 3.3 above the shell bottom, 0.45 deep, r1; finger scoop at the mouth, over the top face; 0.15 at the plug end) |
 | Side walls and end stop | 1.2 |
-| Floor | case floor recessed 0.7 (0.9 left) |
-| Z (PCB top = 0) | slot -9.9 to -3.75; switch posts end -3.7; no roof inside, a short bridge at the mouth |
+| Floor | case floor recessed 0.4 (1.2 left) |
+| Z (PCB top = 0) | slot -9.6 to -4.45 (0.75 under the switch posts, which end -3.7); no roof inside, a short bridge at the mouth |
 
 - The dongle goes in **plug first** (plug protected), tail flush with the wall, pulled out by the lip.
 - **Click:** a printed cantilever in one slot wall with a 0.4 mm bump into the shell dimple; two 0.15 mm crush ribs stop
   rattle. **No magnets** (Hall sensors).
-- Clear of everything (repo coordinates): standoffs at (233.5, 50 from back) and (243, 98.5); the cell bay ends at 63;
+- Clear of everything (repo coordinates): standoffs at (233.5, 50 from back) and (243, 98.5); the cell bay is at board x 90 to 127;
   USB, switch and the radio antenna (front, x 56.5 to 68) are far away. Right half of the case; the lap joint is not near.
 - The USB shell is partly ferromagnetic and sits about 3 mm under a few sensors: **?** check their rest values with the
   dongle in and out (rest tracking should absorb it; if not, move the pocket or use a stainless/brass shell).
@@ -602,4 +650,6 @@ cdebyte (Ebyte's own, about $5.60), ebyteiot.com (Ebyte's shop, about $5). Same 
 
 ### 9.6 Case pocket at the final receiver size
 
-Inner depth 45.3 mm (was 44.2; the shell is 1.1 mm longer since the walls went to 0.9 to 1.0 mm): mouth in the right outer wall (board x 257.1), end stop included it reaches board x 210.6, y 65 to 84.5 from the back (was 83.6). The slot is 17.1 x 6.15; its floor is recessed 0.7 into the case floor (0.9 of 1.6 mm left) and its top is Z -3.75, 2.55 mm under the PCB's bottom face and just under the switch posts (Z -3.70), which is what limits the shell thickness to 6.0. Checked by `make cad` (0 FAIL, 2 WARN as before): no standoff, part, switch post or cell inside the pocket's box, the cell bay and the antenna keep their distances (antenna 10.1 mm from the nearest metal, the cell lead), and the real shell STEP seats with 0.000 mm3 overlap.
+**Board v3 shell (2026-12-16):** slot 13.8 x 5.15 x 37.65 deep (receiver 13.6 x 5.0 x 37.5), mouth in the right outer wall (board x 257.1), end stop included it reaches board x 218.2, y 66.65 to 82.85 from the back (was 17.1 x 6.15 x 45.3, board x 210.6, y 65 to 84.5). The slot floor is recessed 0.4 into the case floor (1.2 of 1.6 mm left) and its top is Z -4.45, 0.75 under the switch posts (Z -3.70); the old 6.0 thick shell had to sit lower (recess 0.7, top -3.75). `make cad` (0 FAIL, 3 WARN, see cad/ASSEMBLY.md): no standoff, part, switch post or cell inside the pocket's box, the latch clicks and releases (arm 11 x 1.2 x 6.1, about 1.2 N, estimate), and the real shell STEP seats with 0.000 mm3 overlap. Not tested on a print: slot clearances (0.10 per side) against what MJF / FDM hold.
+
+*Before the shrink (v2, E73):* inner depth 45.3 mm, slot 17.1 x 6.15, y 65 to 84.5 from the back, floor recess 0.7, top Z -3.75.

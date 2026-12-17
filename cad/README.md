@@ -1,6 +1,6 @@
 # cad: 3D model of the whole keyboard and a printable case
 
-**This is the wireless (rev C) case** (docs/wireless.md): 8 mm standoffs, power button, cell bay, receiver pocket. The board is not placed for rev C yet; what it has to do is in `ASSEMBLY.md` "Wireless case".
+**This is the wireless (rev C) case** (docs/wireless.md): 8 mm standoffs, power button, cell bay, receiver pocket. The board is placed and ordered (locked); the case follows it. What the case does for rev C, and what is still unverified, is in `ASSEMBLY.md` "Wireless case".
 
 Script-driven, reproducible from the KiCad files. PCB and plate geometry come from `pcb/kicad/*.kicad_pcb` and the case outline from `pcb/kicad/plate-outline.json`; everything else is built from the parameter block at the top of `src/model.py`. The same numbers are written to `params.json` for the later native SolidCraft rebuild.
 
@@ -38,7 +38,8 @@ make cad          # = build.py (about 45 s) then check.py (about 70 s); exit 1 o
 | `src/kicad_models.py` | coloured per-part STEP models for KiCad's 3D viewer (`pcb/kicad/3d/`: switch, stem, keycap, standoff, plate, case, hardware), read from the assembly STEP (`make models3d`; `make showcase` also writes the viewing copy of the board) |
 | `src/extract.py` | reads outline, holes, switch footprints, USB-C, bottom-part courtyards and `plate-outline.json` |
 | `src/build.py` | one command: snapshot, extract, `kicad-cli pcb export step`, build, write STEP / STL / PNG / `params.json` |
-| `src/wireless.py` | the wireless case features (round power button and finger dish, cell bay and lead route, receiver pocket and latch) and the stand-ins of SW700, J700, U800 |
+| `src/wireless.py` | the wireless case features (round power button and finger dish, YDL 403450 cell bay with swell margin, lips and a lead route of two R 7.8 turns into J700, receiver pocket and latch) and the stand-ins of SW700, J700, U800 |
+| `receiver/shell.py`, `receiver/walls.py`, `receiver/shell.json` | the printed shell of the receiver dongle (board v3): `shell.py` exports `pcb/receiver/receiver.kicad_pcb` with kicad-cli, measures it (size, plug, tallest and widest part, module overhang, SW1 and D1) and builds, checks and writes the two halves (STL, STEP) and `shell.json`; `walls.py` audits wall thickness on the STLs. After a placement change: run `shell.py`, then `make cad` (model.py reads `shell.json` for the pocket) |
 | `src/check.py`, `src/wireless_checks.py` | geometry checks (below); report also in `out/check-report.txt` |
 | `step/button-cap.step`, `stl/button-cap.stl` | printed power button |
 | `src/export_fab.py` | `make fabpack`: writes `fab/` (plate DXF/SVG/STEP, case STEP/STL halves, PCB and FR4-plate Gerber zips, `MANIFEST.md` with SHA-256, `BOM-CPL-NOTE.md`); never uploads anything |
@@ -50,7 +51,7 @@ make cad          # = build.py (about 45 s) then check.py (about 70 s); exit 1 o
 | `step/pcb.step`, `step/plate.step` | boards at full 1.2 mm thickness (kicad-cli exports only the dielectric, so the body face is re-extruded) |
 | `step/case.step`, `stl/case.stl` | one-piece tray |
 | `step/case-left.step`, `step/case-right.step`, `stl/case-left.stl`, `stl/case-right.stl` | tray in two halves (lap joint) |
-| `renders/` | `top`, `front-three-quarter`, `back-usb`, `back-usb-closeup`, `exploded`, `section` (through a key and a post), `section-wall` (through the side wall: flush plate edge) |
+| `renders/` | `top`, `front-three-quarter`, `back-usb`, `back-usb-closeup`, `exploded`, `section` (through a key and a post), `section-wall` (through the side wall: flush plate edge); wireless: `back-wall`, `back-button`, `inside`, `inside-iso`, `section-switch(-on)`, `section-cell`, `pocket`, `pocket-latch`, `section-pocket`, `dongle-shell` |
 | `out/` | intermediate files; git-ignored |
 
 Coordinates: mm, X right, Y towards the back (USB-C side), Z up, origin at the front-left corner of the PCB, **Z 0 = PCB top face**.
