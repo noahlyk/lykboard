@@ -38,8 +38,10 @@ class Report(unittest.TestCase):
         text = "\n".join(self.rows)
         for name in ("no part overlaps", "switch pegs / post fit the PCB holes", "caps at bottom-out", "cap gap >= 0.99 mm",
                      "lower standoffs vs bottom parts", "upper spacers vs switch housings", "parts present",
-                     "plate cut-outs at switch centres", "plate holes = PCB holes", "USB-C floor pocket"):
+                     "plate cut-outs at switch centres", "plate holes = PCB holes"):
             self.assertRegex(text, r"(?m)^PASS %s\b" % re.escape(name), name)
+        # the wireless case uses 8 mm standoffs: the floor pocket is off there (INFO), on in the wired case (PASS)
+        self.assertRegex(text, r"(?m)^(PASS|INFO) USB-C floor pocket\b")
 
 
 class NegativeControl(unittest.TestCase):
@@ -69,7 +71,7 @@ class NegativeControl(unittest.TestCase):
         self.assertLess(self.p["pin_in_hole_vol"], self.p["vol_eps"])
 
     def test_only_intended_pairs_are_allowed_to_interpenetrate(self):
-        self.assertLessEqual(self.p["allowed_pairs"], 3, "ALLOWED grew: justify each new exemption in check.py")
+        self.assertLessEqual(self.p["allowed_pairs"], 4, "ALLOWED grew: justify each new exemption in check.py")  # 3 screw/standoff/spacer fits + the receiver pocket crush ribs
 
 
 @skip_unless_slow
