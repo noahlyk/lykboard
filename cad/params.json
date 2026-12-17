@@ -254,20 +254,20 @@
   ],
   "button_diameter": 5.4,
   "cell": [
-   60.0,
-   40.0,
+   52.0,
+   34.0,
    4.0
   ],
   "cell_at_key_area": [
-   43.25,
-   72.0
+   108.5,
+   78.3
   ],
   "receiver_slot": [
-   17.1,
-   6.15,
-   45.3
+   13.8,
+   5.15,
+   37.65
   ],
-  "receiver_slot_from_back": 65.0
+  "receiver_slot_from_back": 66.65
  },
  "colors": {
   "pcb": [
