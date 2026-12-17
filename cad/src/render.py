@@ -10,7 +10,7 @@ from matplotlib.collections import PolyCollection     # noqa: E402
 from matplotlib.patches import PathPatch              # noqa: E402
 from matplotlib.path import Path                      # noqa: E402
 
-from build123d import Face, Plane, Vector             # noqa: E402
+from build123d import Box, Face, Location, Plane, Vector   # noqa: E402
 
 import model as M                                     # noqa: E402
 
@@ -344,4 +344,90 @@ def section_cut(model, path, o, d, s0, s1, k, xlabel, title, label_x=None, size=
     ax.set_title(title, fontsize=10)
     fig.tight_layout()
     fig.savefig(path)
+    plt.close(fig)
+
+
+def zcut(model, path, z, x0, x1, y0, y1, title, swap, extra, skip=()):
+    """horizontal section at height z, CAD plan (X right, Y up the page = towards the back wall); `swap` = {part group: state shape} replaces
+    those parts of the model by the given shapes (the push-push states); extra = [(shape, colour, label)] outlines"""
+    cut = Box(x1 - x0, y1 - y0, 0.02).moved(Location(((x0 + x1) / 2, (y0 + y1) / 2, z)))
+    fig, ax = plt.subplots(figsize=(11, 8), dpi=110)
+    seen = set()
+
+    def paint(shp, col, label, alpha=1.0, edge="#8d9298"):
+        sec = shp.intersect(cut)
+        if sec is None:
+            return
+        for f in sec.faces():
+            verts, codes = [], []
+            for w in [f.outer_wire()] + list(f.inner_wires()):
+                pts = [e.position_at(t / 12) for e in w.edges() for t in range(12)]
+                pts = [(q.X, q.Y) for q in pts]
+                verts += pts + [pts[0]]
+                codes += [Path.MOVETO] + [Path.LINETO] * (len(pts) - 1) + [Path.CLOSEPOLY]
+            ax.add_patch(PathPatch(Path(verts, codes), facecolor=col, edgecolor=edge, lw=0.6, alpha=alpha, label=None if label in seen else label))
+            seen.add(label)
+    for name, group, shp, col, ref, p in model.instances():
+        if group in swap or group in skip:
+            continue
+        bb = shp.bounding_box()
+        if bb.max.X < x0 or bb.min.X > x1 or bb.max.Y < y0 or bb.min.Y > y1 or bb.min.Z > z or bb.max.Z < z:
+            continue
+        paint(shp, RENDER_COLORS["case_grey"] if group == "case" else col, group)
+    for group, (shp, col) in swap.items():
+        paint(shp, col, group)
+    for shp, col, lab in extra:
+        paint(shp, col, lab, 0.5, col)
+    ax.set_xlim(x0, x1)
+    ax.set_ylim(y0, y1)
+    ax.set_aspect("equal")
+    ax.set_xlabel("X mm")
+    ax.set_ylabel("Y mm (back wall at the top)")
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.07), fontsize=7.5, ncol=6, frameon=False)
+    ax.set_title(title, fontsize=9)
+    fig.tight_layout()
+    fig.savefig(path)
+    plt.close(fig)
+
+
+def pushpush_views(m, folder):
+    """three section renders (latched, pushed in, ejected) at the carrier mid plane, and the cam groove with the follower positions"""
+    import os
+    import pp
+    import wireless as W
+    from build123d import Location
+    q = pp.geom(M, m)
+    g = q["g"]
+    out = lambda n: os.path.join(folder, n)                                   # noqa: E731
+    rx = next(p["shape"] for p in m.parts if p["name"] == "receiver")
+    car = next(p["shape"] for p in m.parts if p["name"] == "pp carrier")
+    metal = (0.80, 0.81, 0.84)
+    for fname, label, d, key in (("pp-section-latched.png", "latched (tail flush)", 0.0, "L"), ("pp-section-pushed.png", "pushed in (+%.1f, just before it lets go)" % M.PP_PUSH, -M.PP_PUSH, "A"),
+                                 ("pp-section-ejected.png", "ejected (tail %.1f proud)" % M.PP_PROUD, M.PP_PROUD, "E")):
+        mv = Location((0, d, 0))
+        swap = {"receiver": (rx.moved(mv), (0.10, 0.10, 0.11)), "pp_carrier": (car.moved(mv), (0.03, 0.03, 0.035)),
+                "pp_spring": (W.rx_place(M, m, pp.spring_shape(M, m, d)), metal), "pp_pin": (W.rx_place(M, m, pp.pin_shape(M, m, q["pts"][key][1], key)), metal)}
+        X, Y = g["X"], g["Y"]
+        zcut(m, out(fname), q["zm"], X - 11, X + 11, Y - M.RX_SLOT_DEPTH - 4, Y + 8,
+             "Push-push, %s: section at the carrier mid height (dongle, carrier, spring, follower wire, +y wall ridge and channel)" % label, swap, [])
+    # cam groove, flat: the carrier's +y face with the groove loop and the follower at its four stops
+    G = M.PP_GROOVE
+    fig, ax = plt.subplots(figsize=(11, 4.2), dpi=120)
+    L, H = M.PP_CARRIER_L, M.PP_CARRIER_H
+    ax.add_patch(plt.Rectangle((0, -H / 2), L, H, facecolor="#1a1a1c", edgecolor="#8d9298"))
+    P = q["pts"]
+    pts = [P["E"], P["A"], P["L"], P["B"], P["E"]]
+    ax.plot([p_[0] for p_ in pts], [p_[1] for p_ in pts], color="#c8ccd2", lw=G["w"] * 24, solid_capstyle="round", solid_joinstyle="round", zorder=2)
+    ax.plot([p_[0] for p_ in pts], [p_[1] for p_ in pts], color="#1a1a1c", lw=1.0, zorder=3)
+    for k, (c, z) in P.items():
+        ax.add_patch(plt.Circle((c, z), M.PP_PIN_D / 2, facecolor="#d9a441", edgecolor="black", zorder=4))
+        ax.annotate({"E": "E ejected", "A": "A push", "L": "L latched", "B": "B push"}[k], (c, z), xytext=(c + 0.2, z + 0.5), fontsize=8, color="white", zorder=5)
+    ax.set_xlim(-0.5, L + 0.5)
+    ax.set_ylim(-H / 2 - 0.4, H / 2 + 0.4)
+    ax.set_aspect("equal")
+    ax.set_xlabel("mm behind the carrier front (prongs at 0)")
+    ax.set_ylabel("height from the carrier mid plane")
+    ax.set_title("Heart cam groove on the carrier's side face (%.1f wide, 0.4 deep legs, 0.8 deep pockets at A and B, release legs ramp up; printed face up): E -> A (first push) -> L (latched) -> B (second push) -> E (ejected)" % (G["w"],), fontsize=8)
+    fig.tight_layout()
+    fig.savefig(out("pp-cam.png"))
     plt.close(fig)

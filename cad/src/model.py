@@ -306,6 +306,24 @@ RX_LATCH_L, RX_LATCH_T = 12.0, 1.2                      # cantilever arm (prints
 RX_LATCH_BUMP, RX_LATCH_BUMP_H = 0.4, 0.8
 RX_LATCH_SLIT = 0.6
 RX_RIB, RX_RIB_AT = 0.15, (6.0, 22.0)                  # crush ribs on the other wall, distance from the outer face
+# --- dongle latch variant (owner 2026-12-17): "arm" = click arm (default, the committed outputs), "pushpush" = heart-cam push-push eject.
+# Select with the environment variable RX_LATCH (RX_LATCH=pushpush make cad); the default build is byte-for-byte what it was.
+RX_LATCH = os.environ.get("RX_LATCH", "arm")
+assert RX_LATCH in ("arm", "pushpush"), RX_LATCH
+PP_PROUD, PP_PUSH = 5.0, 1.5      # dongle tail out of the wall face when ejected (grip length), and the extra push that releases it
+PP_CARRIER_L, PP_CARRIER_W, PP_CARRIER_H = 11.0, 13.4, 4.9    # printed carrier: prongs push the shell nose, the plug passes through the window
+PP_WINDOW = (8.65, 2.9, 8.8)      # plug window in the carrier: W x H x deep (plug 8.25 x 2.40, tip 6.8 in front of the nose, +1.5 push, 0.5 gap)
+PP_C_LATCH = 3.5                  # latch notch of the groove, mm behind the carrier front
+PP_GROOVE = dict(w=0.68, depth=0.8, shallow=0.4, deep=0.8, zA=1.6, zL=0.0)           # heart cam groove on the carrier's +y side face: width, depth, A/B height, notch height
+PP_PIN_D, PP_PIN_LEVER = 0.5, 20.0    # steel follower wire (music wire / paperclip piece), free lever length along the wall
+PP_SPRING = dict(od=3.56, wire=0.36, free=16.0, na=12, g=79300.0)    # generic music-wire spring, family: Lee Spring LC 014 (0.140 in OD x 0.014 in wire); part number NOT verified
+PP_PRELOAD = 3.0                  # spring compression when ejected
+PP_WALL_EXTRA = 0.6               # the +y slot wall is 0.6 thicker over the pin channel
+PP_U_WALL = PP_SPRING["free"] - PP_PRELOAD + (PP_CARRIER_L - PP_PROUD)     # shell nose face to the spring seat on the end wall: 19.0
+PP_SLOT_X = 209.8                 # centre of the pushpush pocket: middle of the free stretch 196.8 .. 222.8 between standoffs H6 and H4 (26 wide; the other stretch is 51.3 .. 68.3, middle 59.8)
+if RX_LATCH == "pushpush":
+    RX_SLOT_DEPTH = round(RX_L - RX_NOSE + PP_U_WALL, 3)
+    RX_SLOT_X = PP_SLOT_X
 # =====================================================================================
 
 SRC = os.path.dirname(os.path.abspath(__file__))
@@ -324,6 +342,9 @@ COLORS = {"pcb": (0.05, 0.38, 0.19), "plate": (0.035, 0.035, 0.04), "case": (0.0
           "usb": (0.78, 0.78, 0.80), "foot": (0.06, 0.06, 0.06), "spacer": (0.06, 0.06, 0.065),
           "tape": (0.04, 0.04, 0.045), "guide": (0.95, 0.95, 0.95), "usb_tail": (0.80, 0.80, 0.78),
           "cell": (0.55, 0.60, 0.70), "receiver": (0.05, 0.05, 0.055)}
+
+if RX_LATCH == "pushpush":
+    COLORS["metal"] = (0.78, 0.79, 0.82)            # spring and follower wire: natural steel (only in the variant, so params.json of the default does not change)
 
 
 def part_color(fp):

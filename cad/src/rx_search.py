@@ -91,7 +91,8 @@ def evaluate(m, xc, obs, feats):
     L = m.L
     half = M.RX_SLOT_W / 2 + M.RX_SLOT_WALL
     yb = m.case_box[3]
-    foot = (xc - half, xc + half, yb - M.RX_SLOT_DEPTH - M.RX_SLOT_WALL, yb)
+    extra = M.PP_WALL_EXTRA if M.RX_LATCH == "pushpush" else 0.0          # the push-push variant thickens the CAD -X wall
+    foot = (xc - half - extra, xc + half, yb - M.RX_SLOT_DEPTH - M.RX_SLOT_WALL, yb)
     res = []
     for n, kind, d in obs:
         if kind == "rect":
@@ -195,6 +196,6 @@ if __name__ == "__main__":
     mm = M.Model().build()
     rows, iv = report(mm)
     print()
-    c = choose(m, rows)
+    c = choose(mm, rows)
     print("widest stretch -> centre x %.1f (model RX_SLOT_X = %.1f); nearest obstacles there: %s"
-          % (c, M.RX_SLOT_X, ", ".join("%s %.1f" % (n, d) for d, n in evaluate(m, c, obstacles(m), wall_features(m))[:3])))
+          % (c, M.RX_SLOT_X, ", ".join("%s %.1f" % (n, d) for d, n in evaluate(mm, c, obstacles(mm), wall_features(mm))[:3])))

@@ -125,6 +125,8 @@ write("hardware.csv", ["Item", "Quantity", "Notes"], [
     ["Adhesive pad feet, 1.0 mm high, about 10 mm diameter", 6, ""],
     ["Double-sided film tape 0.15 mm, 1.4 mm wide, black if you can find it", "about 0.7 m", "plate edge, cad/ASSEMBLY.md; modelled black in the CAD"],
     ["Matte black paint pen or acrylic paint (plate edge)", 1, "the routed FR4 edge of the black plate is raw tan: sand lightly, paint, docs/manufacturing.md section 3"],
+    ["Compression spring, music wire, 3.56 mm (0.140 in) OD x 0.36 mm (0.014 in) wire x 16 mm free length, about 12 active coils, closed and ground ends (solid about 5.0, rate about 0.42 N/mm); family Lee Spring LC 014 (inch) or a metric equivalent, PART NUMBER NOT VERIFIED", 3, "ONLY for the push-push dongle eject (RX_LATCH=pushpush, docs/wireless.md): 1 needed + 2 spare"],
+    ["Steel wire 0.5 mm, music wire or a straight paperclip piece (spring steel, not soft), 40 mm", 1, "ONLY for the push-push eject: the follower, cut to about 24 mm, tip bent 90 degrees for 1.0 mm; make 3"],
 ])
 write("other-vendors.csv", ["Part", "Quantity to buy", "Quantity per board", "Where / why", "Refs"], [[o[0], o[2], o[1], o[3], o[4]] for o in other])
 print("docs/order/: lcsc.csv (%d lines) + mouser, thockking, spkeyboards, st, hardware" % len(lcsc))

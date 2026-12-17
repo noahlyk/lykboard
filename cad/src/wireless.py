@@ -198,6 +198,8 @@ def shell_in_pocket(M, m, halves, pull=0.0):
 def latch_zone(M, m):
     """box round the cantilever arm and its bump (the part of the case that flexes)"""
     g = rx_geom(M, m)
+    if M.RX_LATCH != "arm":
+        return lbox(M, m, 100, 101, 100, 101, 100, 101)                       # push-push: no arm, an empty zone far away
     y0 = g["yc"] + g["half"]
     return lbox(M, m, g["face"] - M.RX_LATCH_L, g["face"] + 1, y0 - M.RX_LATCH_BUMP - 0.001, y0 + M.RX_LATCH_T + 0.001,
                 m.L["floor_bot"] - 1, g["top"] - M.RX_LATCH_SLIT / 3)
@@ -206,6 +208,8 @@ def latch_zone(M, m):
 def rx_slits_local(M, m):
     """plan rectangles (x0, x1, y0, y1), local frame, of the slits through the floor that free the latch arm"""
     g = rx_geom(M, m)
+    if M.RX_LATCH != "arm":
+        return []
     y0 = g["yc"] + g["half"]
     x0 = g["face"] - M.RX_LATCH_L
     s = M.RX_LATCH_SLIT
@@ -246,6 +250,15 @@ def rx_cut_and_add(M, m, case):
     case -= B(end, inner + 0.05, yc - half, yc + half, floor, ft + 0.01)
     case -= B(inner - 0.5, face + 1, yc - half, yc + half, floor, top)
     case -= rx_place(M, m, rx_dish(M, m))
+    if M.RX_LATCH == "pushpush":
+        import pp
+        ridge, seat, channel = pp.case_add_cut(M, m, case)
+        case += rx_place(M, m, ridge)
+        case += rx_place(M, m, seat)
+        case -= rx_place(M, m, channel)
+        for d in M.RX_RIB_AT:
+            case += B(face - d - 0.5, face - d + 0.5, yc - half - 0.02, yc - half + M.RX_RIB, floor, floor + M.RX_SLOT_H * 0.8)
+        return case
     # latch: free a cantilever arm in the local +y side wall (slits through the floor on both sides, one above, tip at the face)
     s = M.RX_LATCH_SLIT
     for x0, x1, y0, y1 in rx_slits_local(M, m):
@@ -476,6 +489,11 @@ def add_parts(M, m):
     real("U800", "e73")
     m.add("cell", "cell", cell_shape(M, m), "cell")
     m.add("receiver", "receiver", receiver_shape(M, m), "receiver")
+    if M.RX_LATCH == "pushpush":                    # carrier (printed, black), spring and follower wire (natural steel), latched state
+        import pp
+        m.add("pp carrier", "pp_carrier", rx_place(M, m, pp.carrier(M, m)), "receiver")
+        m.add("pp spring", "pp_spring", rx_place(M, m, pp.spring_shape(M, m, 0.0)), "metal")
+        m.add("pp pin", "pp_pin", rx_place(M, m, pp.pin_shape(M, m, key="L")), "metal")
 
 
 def antenna_box(M, m):

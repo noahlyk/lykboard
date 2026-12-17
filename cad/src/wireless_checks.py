@@ -152,6 +152,8 @@ def button(M, m, by, rec):
 
 
 def pocket(M, m, by, inst, rec, cad_dir):
+    if M.RX_LATCH != "arm":
+        return pocket_pp(M, m, by, inst, rec, cad_dir)
     g = W.rx_geom(M, m)
     case, rx = m.case, by["receiver"]
     zone = W.latch_zone(M, m)
@@ -300,3 +302,107 @@ def board(M, m, rec):
         same = math.dist(at, want) < 0.5
         rec("PASS" if same else "WARN", "BOARD: %s position" % ref, "the case is built for key-area %s%s"
             % (want, "" if same else "; the committed board still has %s" % [round(v, 2) for v in at]))
+
+
+def pocket_pp(M, m, by, inst, rec, cad_dir):
+    """push-push variant (RX_LATCH = pushpush): seat, position, then the mechanism in its three states"""
+    import pp
+    import rx_search
+    from build123d import import_step
+    g = W.rx_geom(M, m)
+    B = lambda *a: W.lbox(M, m, *a)                                                  # noqa: E731
+    case, rx, car, spr, pin = m.case, by["receiver"], by["pp carrier"], by["pp spring"], by["pp pin"]
+    q = pp.geom(M, m)
+    G = M.PP_GROOVE
+    ribs = B(g["end"], g["face"], g["yc"] - g["half"] - 0.02, g["yc"] - g["half"] + M.RX_RIB + 0.01, g["floor"] + 0.01, g["top"])
+    walls = vol(rx, case - ribs)
+    rb = rx.bounding_box()
+    ok = abs(rb.max.Y - g["Y"]) < 1e-3 and zero(walls)
+    rec("PASS" if ok else "FAIL", "receiver pocket (push-push)",
+        "receiver seated flush in the back wall (centre x %.1f), no contact with walls or end stop (%.3f mm3); slot %.1f x %.1f x %.2f deep (click-arm slot 37.65: +%.2f for carrier and spring)"
+        % (g["X"], walls, M.RX_SLOT_W, M.RX_SLOT_H, M.RX_SLOT_DEPTH, M.RX_SLOT_DEPTH - 37.65))
+    res = rx_search.evaluate(m, g["X"], rx_search.obstacles(m), rx_search.wall_features(m))
+    rec("PASS" if res[0][0] >= 0 else "FAIL", "receiver pocket position (push-push)",
+        "centre x %.1f, footprint %.1f deep: nearest obstacles %s; free stretch %.1f .. %.1f"
+        % (g["X"], M.RX_SLOT_DEPTH + M.RX_SLOT_WALL, ", ".join("%s %.1f" % (n, c + rx_search.CLEAR) for c, n in res[:3]), *rx_search.stretch(m, g["X"])))
+    # ---- mechanism ----
+    S = pp.spring_numbers(M)
+    Sp = M.PP_SPRING
+    states = [("ejected", M.PP_PROUD, "E"), ("pushed in (first push)", -M.PP_PUSH, "A"), ("latched", 0.0, "L"), ("pushed in (second push)", -M.PP_PUSH, "B")]
+    fr = lambda d: Location((0, d, 0))                                               # noqa: E731  (local +x = CAD +Y)
+    allgood = True
+    wire_i = 3.14159265 * (M.PP_PIN_D ** 4) / 64
+    for name, d, key in states:
+        zoff = q["pts"][key][1]
+        car_d = car.moved(fr(d))
+        rx_d = rx.moved(fr(d))
+        sp_d = W.rx_place(M, m, pp.spring_shape(M, m, d))
+        pin_d = W.rx_place(M, m, pp.pin_shape(M, m, zoff, key))
+        hits = dict(carrier_case=vol(car_d, case), carrier_pin=vol(car_d, pin_d), pin_case=vol(pin_d, case),
+                    spring_case=vol(sp_d, case), spring_carrier=vol(sp_d, car_d), dongle_carrier=vol(rx_d, car_d), dongle_pin=vol(rx_d, pin_d))
+        c, zc = q["pts"][key]
+        length = d + (M.PP_U_WALL - M.PP_CARRIER_L)
+        comp = Sp["free"] - length
+        force = S["k"] * comp
+        tau = 8 * force * S["dm"] / (3.14159265 * Sp["wire"] ** 3) * S["kw"]
+        to_solid = length - S["solid"]
+        good = all(zero(v) for k, v in hits.items() if k != "pin_case") and to_solid >= 1.0 and length < Sp["free"]
+        allgood = allgood and good
+        rec("PASS" if good else "FAIL", "push-push state: " + name,
+            "carrier %+.1f from latched, dongle tail %+.1f at the wall face; spring %.1f long (free %.0f, solid %.2f, %.2f above solid), compressed %.1f, %.2f N, shear %.0f MPa = %.0f %% of 2000; "
+            "follower tip at groove point %s (height %+.1f); overlaps mm3: carrier/case %.3f carrier/pin %.3f spring/case %.3f spring/carrier %.3f dongle/carrier %.3f dongle/pin %.3f"
+            % (d, d, length, Sp["free"], S["solid"], to_solid, comp, force, tau, 100 * tau / 2000, key, zc, hits["carrier_case"], hits["carrier_pin"],
+               hits["spring_case"], hits["spring_carrier"], hits["dongle_carrier"], hits["dongle_pin"]))
+    # follower elasticity: cantilever of PP_PIN_LEVER, tip deflection up to zA
+    dz = max(abs(v[1]) for v in q["pts"].values())
+    Fp = 3 * 200000 * wire_i * dz / M.PP_PIN_LEVER ** 3
+    sig = Fp * M.PP_PIN_LEVER / (3.14159265 * M.PP_PIN_D ** 3 / 32)
+    # pin always inside the groove: along every leg the groove centre line passes the pin (carrier moves in x, the wire bends in z); sampled
+    P = q["pts"]
+    worst = 0.0
+    for _, a, b in pp.legs(P):
+        for i in range(21):
+            t = i / 20
+            cc, zz = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
+            # distance of that point to the nearest leg centre line = 0 by construction; what matters is it is inside the carrier and the groove depth holds the pin
+            worst = max(worst, abs(zz) + G["w"] / 2 + 0.0)
+    inside = q["pts"]["E"][0] + G["w"] / 2 <= M.PP_CARRIER_L - 1.0 and q["pts"]["A"][0] - G["w"] / 2 >= 1.0 and worst <= M.PP_CARRIER_H / 2 - 0.5 + 1e-9
+    play = (G["w"] - M.PP_PIN_D) / 2
+    # pin tip vs groove bottom: tip is 0.25 above the bottom, the wire lies 0.2 off the carrier face (channel in the wall)
+    rec("PASS" if inside and play >= 0.075 and sig < 1000 else "FAIL", "push-push pin stays in the groove",
+        "groove %.1f wide, floor %.1f deep on the push legs / %.1f in the end pockets A, B / ramp %.1f to %.1f on the release legs (one-way: the wall where a push leg drops into its pocket), follower wire %.1f: %.3f mm play per side; groove spans c %.2f .. %.2f of the %.0f mm carrier and z +-%.2f of +-%.2f (%.2f of material above); "
+        "tip travels %.1f in z: wire lever %.0f mm, %.2f N and %.0f MPa at the tip (elastic limit of music wire about 1100); the tip rides the shallow floor at E and L and drops 0.4 into the pockets at A and B; wire y-flex 0.3 over a 20 mm lever = %.2f N"
+        % (G["w"], G["shallow"], G["deep"], G["deep"], G["shallow"], M.PP_PIN_D, play, q["pts"]["A"][0] - G["w"] / 2, q["pts"]["E"][0] + G["w"] / 2, M.PP_CARRIER_L, worst, M.PP_CARRIER_H / 2,
+           M.PP_CARRIER_H / 2 - worst, 2 * dz, M.PP_PIN_LEVER, Fp, sig, 3 * 200000 * wire_i * 0.3 / M.PP_PIN_LEVER ** 3))
+    # island between grooves (non-adjacent legs): wall >= 0.5
+    import math
+
+    def pd(p, a, b):
+        t = max(0, min(1, ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2)))
+        return math.hypot(p[0] - a[0] - t * (b[0] - a[0]), p[1] - a[1] - t * (b[1] - a[1]))
+
+    def sd(s1, s2):
+        return min(min(pd(p, *s2) for p in s1), min(pd(p, *s1) for p in s2))
+    isl = min(sd((P["E"], P["A"]), (P["L"], P["B"])), sd((P["A"], P["L"]), (P["B"], P["E"]))) - G["w"]
+    bars = (M.PP_CARRIER_H - M.PP_WINDOW[1]) / 2
+    prong = (M.PP_CARRIER_W - M.PP_WINDOW[0]) / 2
+    ch = M.PP_CARRIER_H / 2 - worst
+    mf = min(isl, bars, prong, ch, M.PP_SPRING["od"] / 2 - M.PP_SPRING["wire"] - 0.05)
+    rec("PASS" if mf >= 0.5 - 1e-9 else "FAIL", "push-push printable",
+        "carrier printed on its side (cam face up), no supports: groove is open upward, the window and the seat boss are straight; smallest wall: island between grooves %.2f, "
+        "window bars %.2f, prongs %.2f, material over the groove %.2f (all >= 0.5); the +y slot wall is %.1f thick (%.1f + %.1f ridge) with a 0.85 deep channel: %.2f left over the channel "
+        "(UNDER the 1.2 rule: the channel is a local relief)"
+        % (isl, bars, prong, ch, M.RX_SLOT_WALL + M.PP_WALL_EXTRA, M.RX_SLOT_WALL, M.PP_WALL_EXTRA, M.RX_SLOT_WALL + M.PP_WALL_EXTRA - 0.85))
+    ej = M.PP_PROUD
+    rec("PASS" if ej >= 5.0 else "FAIL", "push-push grip and travel",
+        "ejected: tail %.1f proud of the wall face (grip), %.1f of the %.1f dongle still in the slot; carrier travel %.1f (%.1f push + %.1f eject); spring lengths %.1f / %.1f / %.1f (ejected / latched / pushed), "
+        "rate %.2f N/mm; latched force on the notch %.2f N (3 g dongle = 0.03 N, a 10 g knock 0.3 N, rib friction about 0.5 N)"
+        % (ej, M.RX_L - ej, M.RX_L, M.PP_PROUD + M.PP_PUSH, M.PP_PUSH, M.PP_PROUD, M.PP_U_WALL - M.PP_CARRIER_L + ej, M.PP_U_WALL - M.PP_CARRIER_L,
+           M.PP_U_WALL - M.PP_CARRIER_L - M.PP_PUSH, S["k"], S["k"] * (Sp["free"] - (M.PP_U_WALL - M.PP_CARRIER_L))))
+    files = sorted(glob.glob(os.path.join(os.environ.get("RX_STEP_DIR", os.path.join(cad_dir, "receiver")), "receiver-shell-*.step")))
+    if files:
+        halves = W.shell_in_pocket(M, m, [import_step(f) for f in files])
+        hw = sum(vol(h, case - ribs) for h in halves)
+        hc = sum(vol(h, car) for h in halves)
+        rec("PASS" if zero(hw) and zero(hc) else "FAIL", "receiver shell STEP (push-push)",
+            "%d real shell halves seated: overlap with the pocket %.3f mm3, with the carrier %.3f mm3 (the plug passes through the window)" % (len(files), hw, hc))

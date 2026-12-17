@@ -170,6 +170,17 @@ def main():
         export_step(v, step("button-cap-%s.step" % tag))
         stepasm.fix_timestamp(step("button-cap-%s.step" % tag))
         export_stl(v, stl("button-cap-%s.stl" % tag), tolerance=0.02, angular_tolerance=0.2)
+    if M.RX_LATCH == "pushpush":                 # the variant's printed parts: carrier, and a short piece of the slot to test the fit and the pin channel
+        import pp
+        car = next(p["shape"] for p in m.parts if p["name"] == "pp carrier")
+        q = pp.geom(M, m)
+        gg = q["g"]
+        piece = m.case & wireless.lbox(M, m, q["x_w"] - 2.0, q["x_p"] + 4.0, -gg["outer"] - M.PP_WALL_EXTRA - 1.0, gg["outer"] + 1.0, m.L["floor_bot"] - 1, gg["top"] + 1.0)
+        for name, shp in (("pushpush-carrier", car), ("pushpush-slot-piece", piece)):
+            shp.label = name
+            export_step(shp, step(name + ".step"))
+            stepasm.fix_timestamp(step(name + ".step"))
+            export_stl(shp, stl(name + ".stl"), tolerance=0.02, angular_tolerance=0.2)
     print("STEP / STL written (%.1f s)" % (time.time() - t0))
 
     if "--no-renders" not in sys.argv:
@@ -190,6 +201,8 @@ def main():
                     "USB-C opening close-up (%.2f x %.2f mm, R %.1f, %.1f mm lead-in chamfer)" % (c["W"], c["H"], c["R"], c["chamfer"]),
                     focus=((u["X"], u["Y_mouth"], u["Zc"]), 16, 8), size=(12, 6.5))
         render.wireless_views(m, R)
+        if M.RX_LATCH == "pushpush":
+            render.pushpush_views(m, R)
         offs = {"cell": 12, "receiver": 4, "button_cap": 4, "power_sw": 16, "batt_conn": 16, "radio": 16, "foot": -30, "screw_bottom": -18, "case": 0, "standoff": 8, "part": 16, "usb": 16, "usb_tail": 16, "pcb": 16, "spacer": 28,
                 "tape": 33, "plate": 42, "switch": 56, "stem": 56, "screw_top": 52, "cap": 80}
         layers = []                       # bottom to top: the painter draws whole layers in this order

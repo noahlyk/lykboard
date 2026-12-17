@@ -234,3 +234,23 @@ Anti-toggle: a flat plate or any surface with curvature radius over 30 mm cannot
 ## Colours (owner: everything we design is black)
 
 Black: case and halves, button cap, dongle shell, spacers, standoffs, screws, feet, tape, cell-bay ribs / lips / clips (part of the case), plate (black FR4). Natural: green PCB, Gateron switches (clear top, teal base, white stem), cell (blue-grey), connectors, chips. The white glue guide line on the plate underside stays white (a marking).
+
+## Dongle latch variants (`RX_LATCH`)
+
+| | `arm` (default) | `pushpush` (`RX_LATCH=pushpush make cad`) |
+|---|---|---|
+| Position on the back wall | centre x 45.0 | centre x 209.8 |
+| Slot depth | 37.65 | 49.70 (+12.05) |
+| Latch | printed cantilever arm + dimple | heart-cam carrier, spring, follower wire |
+| Extra parts | none | `pp carrier` (black, printed), `pp spring`, `pp pin` (steel) |
+| Output | the committed STEP / STL / renders | same files plus `step/pushpush-carrier`, `step/pushpush-slot-piece` (+ STL), `renders/pp-*.png` |
+
+Push-push geometry (frame of `cad/src/pp.py`; local x along the slot, 0 = wall face): shell nose face latched at -30.7; the carrier (13.4 x 4.9 x 11, prongs push the shell's nose face, an 8.65 x 2.9 x 8.8 window lets the plug through) sits behind it; the spring (generic 3.56 OD x 0.36 wire x 16 free, about 12 active coils, solid 5.04, 0.42 N/mm) runs from the carrier's rear boss to a seat on the end wall at -49.7; the follower wire (0.5 mm steel, 20 mm lever, tip bent 0.4 into the groove) lies in a tapered channel in the thickened +y wall and pivots at its far end. Strokes: 5.0 out (tail proud = grip), 1.5 push to release. The heart cam on the carrier's +y face: groove 0.68 wide, push legs 0.4 deep, end pockets A and B 0.8 deep (the wall where a push leg drops into its pocket is what makes it one-way), release legs ramp from 0.8 up to 0.4.
+
+| State | Carrier | Spring length / force / shear | Follower |
+|---|---|---|---|
+| ejected | +5.0 (tail 5.0 proud) | 13.0 / 1.27 N / 9 % of 2000 MPa | E (height 0) |
+| pushed in (1st and 2nd push) | -1.5 | 6.5 / 4.0 N / 40 % (1.46 above solid) | A +1.6 / B -1.6 |
+| latched | 0 (tail flush) | 8.0 / 3.4 N / 34 % | L (0) |
+
+Not tested: whether the printed groove, the 0.1 mm play per side and the ledge really make the pin go round the heart one way (kinematics are reasoned and checked as geometry only), cam and rib friction, the spring catalog part (family Lee Spring LC 014: part number not verified), spring set after days latched (stress 34 % of the wire's tensile: margin 1.3x to the 45 % rule of thumb), print tolerance on the 0.68 groove and the 0.5 mm islands (MJF), the +y wall channel (0.95 left, under the 1.2 rule: local relief). Print the carrier on its side, cam face up; the test print is `fab/pushpush/` (carrier + a 39 mm slot piece with the end seat, ridge and channel).

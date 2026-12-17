@@ -494,6 +494,12 @@ def main():
         if not os.path.isfile(s):
             raise SystemExit("missing %s: run `make cad` first" % s)
         shutil.copyfile(s, os.path.join(FAB, dst))
+    pp_files = [f for f in ("pushpush-carrier", "pushpush-slot-piece") if os.path.isfile(os.path.join(CAD, "step", f + ".step"))]
+    if pp_files:                                   # the push-push variant's test print (carrier + a short slot piece), optional: written by `RX_LATCH=pushpush make cad`
+        os.makedirs(os.path.join(FAB, "pushpush"), exist_ok=True)
+        for f in pp_files:
+            for sub, ext in (("step", ".step"), ("stl", ".stl")):
+                shutil.copyfile(os.path.join(CAD, sub, f + ext), os.path.join(FAB, "pushpush", f + ext))
     for n in ("plate", "case-left", "case-right", "dongle-shell-bottom", "dongle-shell-top"):
         verify_step(os.path.join(FAB, n + ".step"), n)
     for n in ("case-left", "case-right", "dongle-shell-bottom", "dongle-shell-top"):
