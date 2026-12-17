@@ -77,7 +77,7 @@ def source_checks(m, inst):
     by = {n: s for n, g, s, c, r, p in inst}
     # parts present
     NH = len(m.holes)                               # one standoff stack per PCB hole (22 now)
-    want = {"pcb": 1, "plate": 1, "case": 1, "switch": 76, "stem": 76, "cap": 76, "standoff": NH, "spacer": NH,
+    want = {"pcb": 1, "plate": 1, "case": 1, "switch": 76, "stem": 76, "cap": 76, "standoff": NH, "spacer": NH, "washer": NH,
             "screw_top": NH if M.TOP_SCREW_MODE != "below" else 0, "screw_bottom": NH, "usb": 1,
             "power_sw": 1, "button_cap": 1, "batt_conn": 1, "radio": 1, "cell": 1, "receiver": 1}
     if M.TAPE_T > 0:
@@ -161,16 +161,17 @@ def source_checks(m, inst):
     # standoff reach: each lower standoff spans floor top -> PCB bottom, each spacer PCB top -> plate underside, touching both
     bad, worst = [], 0.0
     for h in m.holes:
-        lo, up = by["standoff " + h["ref"]], by["spacer " + h["ref"]]
-        bl, bu = lo.bounding_box(), up.bounding_box()
-        e = max(abs(bl.min.Z - L["floor_top"]), abs(bl.max.Z - L["pcb_bot"]), abs(bu.min.Z - L["pcb_top"]), abs(bu.max.Z - L["plate_bot"]))
-        t = max(lo.distance_to(m.case), lo.distance_to(m.pcb), up.distance_to(m.pcb), up.distance_to(m.plate))
+        lo, sp, wa = by["standoff " + h["ref"]], by["spacer " + h["ref"]], by["washer " + h["ref"]]
+        bl, bs, bw = lo.bounding_box(), sp.bounding_box(), wa.bounding_box()
+        e = max(abs(bl.min.Z - L["floor_top"]), abs(bl.max.Z - L["pcb_bot"]), abs(bs.min.Z - L["pcb_top"]), abs(bs.max.Z - bw.min.Z),
+                abs(bw.max.Z - L["plate_bot"]))
+        t = max(lo.distance_to(m.case), lo.distance_to(m.pcb), sp.distance_to(m.pcb), sp.distance_to(wa), wa.distance_to(m.plate))
         worst = max(worst, e, t)
         if e > 1e-6 or t > 1e-6:
             bad.append(h["ref"])
     rec("PASS" if not bad else "FAIL", "standoff reach", "%d posts: lower %.2f from floor top %+.2f to PCB bottom %+.2f, upper %.2f from PCB top "
-        "to plate underside %+.2f; each part touches both neighbours (worst gap %.1e mm)%s"
-        % (len(m.holes), M.STANDOFF_LOW_H, L["floor_top"], L["pcb_bot"], M.STANDOFF_HEIGHT, L["plate_bot"], worst,
+        "to plate underside %+.2f (spacer %.2f + washer %.2f); each part touches both neighbours (worst gap %.1e mm)%s"
+        % (len(m.holes), M.STANDOFF_LOW_H, L["floor_top"], L["pcb_bot"], M.STANDOFF_HEIGHT, L["plate_bot"], M.SPACER_H, M.WASHER_T, worst,
            "" if not bad else "; NOT REACHING: %s" % bad))
 
     # stack heights against the switch drawing: case bottom on the PCB top, shoulder on the plate top
@@ -194,7 +195,7 @@ def source_checks(m, inst):
 
     # plate top = top of the enclosure, flush: nothing of the case above the plate underside
     cbb = m.case.bounding_box()
-    enc = [s.bounding_box().max.Z for n, g, s, c, r, p in inst if g in ("case", "pcb", "standoff", "spacer", "tape", "usb", "usb_tail", "part")]
+    enc = [s.bounding_box().max.Z for n, g, s, c, r, p in inst if g in ("case", "pcb", "standoff", "spacer", "washer", "tape", "usb", "usb_tail", "part")]
     pbb = m.plate.bounding_box()
     ok = cbb.max.Z <= L["plate_bot"] + 1e-6 and max(enc) <= L["plate_bot"] + 1e-6 and abs(pbb.max.Z - L["plate_top"]) < 1e-6
     rec("PASS" if ok else "FAIL", "plate top = enclosure top",
@@ -251,7 +252,7 @@ def pocket_checks(m, inst):
     box = Box(pk["W"], pk["D"] + 1.0, pk["z1"] - pk["z0"], align=(Align.CENTER, Align.MIN, Align.MIN)).moved(Location((pk["X"], pk["y_floor"], pk["z0"])))
     plate_hit = max([inter_vol(box, s) for s in by_g.get("plate", [])] or [0.0])
     other = []
-    for g in ("pcb", "standoff", "spacer", "usb", "part", "screw_top", "screw_bottom"):
+    for g in ("pcb", "standoff", "spacer", "washer", "usb", "part", "screw_top", "screw_bottom"):
         for s_ in by_g.get(g, []):
             d = box.distance_to(s_)
             other.append((d, g))
@@ -334,6 +335,117 @@ def reduction_checks(m, inst):
         "cap top to feet bottom %.2f mm (wired-only case 20.05, wireless +5.00); plate top to feet bottom %.2f; items: %s"
         % (tot, L["plate_top"] - L["foot_bot"],
            "; ".join("%s %.2f" % (n.split(" (")[0], v) for n, v in items)))
+
+
+def standoff_contacts(m):
+    """every standoff / spacer / washer / screw pair with any overlap or a gap under standoff_audit.TOUCH_MM, against the PCB (dielectric, as the
+    assembly uses it), the plate, the real underside part models (stand-in boxes where there is none), the rev C parts, switches and the case.
+    The only contacts allowed are the face contacts of the stack (gap 0.000, volume 0), the screw head bearings and the thread in the bore."""
+    import standoff_audit
+    res = standoff_audit.audit(m, look=0.5)
+    rows = res["rows"]
+    nvol = sum(1 for r in rows if r[5] == r[5] and r[5] > standoff_audit.OVERLAP_EPS)
+    near = sorted(res["near"], key=lambda r: r[4])
+    kinds = {}
+    for n, g, ln, lg, gap, vol, tag in res["intended"]:
+        a = kinds.setdefault((g, lg), [0, 0.0, 0.0])
+        a[0] += 1
+        a[1] = max(a[1], gap)
+        a[2] = max(a[2], vol if vol == vol else 9e9)
+    planar = ", ".join("%s/%s %d (gap <= %.4f, overlap <= %.4f mm3)" % (g, lg, a[0], a[1], a[2]) for (g, lg), a in sorted(kinds.items())
+                       if (g, lg) in standoff_audit.PLANAR)
+    first = near[0] if near else None
+    rec("PASS" if not rows else "FAIL", "standoff vs PCB contact",
+        "%d standoffs / spacers / washers / screws vs %d PCB, plate, part, switch and case solids: %d findings (gap < %.2f or overlap: %d with volume); "
+        "stack contacts are exact faces: %s; nearest non-intended neighbour %s%s"
+        % (res["hw"], res["cand"], len(rows), standoff_audit.TOUCH_MM, nvol, planar,
+           "none within 0.5 mm" if not first else "%s to %s %.2f mm" % (first[0], first[2], first[4]),
+           "" if not rows else "; " + "; ".join("%s / %s gap %.3f vol %.4f" % (r[0], r[2], r[4], r[5]) for r in rows[:6])))
+    pads = []                                  # copper pads on the PCB underside vs the standoff outline, from the KiCad file itself
+    for h in m.holes:
+        poly = m.lower_poly(h, h["rot_lo"])
+        for name, pp in h["pads"]:
+            pads.append((M._poly_dist(poly, pp), h["ref"], name))
+    pads.sort()
+    rec("PASS" if pads and pads[0][0] >= M.STANDOFF_PAD_MIN - 1e-9 else "FAIL", "lower standoffs vs copper pads",
+        "%d B.Cu pads within 7 mm of a hole: nearest to a standoff outline (hex AF %.1f%s) %.2f mm (%s pad %s, >= %.1f; the standoff sits on the PCB bottom face, "
+        "so a pad under it would be pressed / shorted); next %s"
+        % (sum(len(h["pads"]) for h in m.holes), M.STANDOFF_AF, ", round OD %s at %s" % (", ".join("%g" % v for v in M.STANDOFF_ROUND.values()),
+           ", ".join(M.STANDOFF_ROUND)) if M.STANDOFF_ROUND else "", pads[0][0], pads[0][1], pads[0][2], M.STANDOFF_PAD_MIN,
+           ", ".join("%s %s %.2f" % (r, n, d) for d, r, n in pads[1:4])))
+    lo = [r for r in near if r[1] == "standoff"]
+    hexw = [r for r in near if r[1] in ("spacer", "washer")]
+    rec("PASS" if not lo or lo[0][4] >= 0.1 else "FAIL", "lower standoffs vs parts (real models)",
+        "hex AF %.1f (corner R %.2f): nearest part %s; %s; every other standoff-to-part gap is 0.5 mm or more%s"
+        % (M.STANDOFF_AF, M.STANDOFF_AF / math.sqrt(3), "none within 0.5 mm" if not lo else "%s to %s %.2f mm" % (lo[0][0], lo[0][2], lo[0][4]),
+           "second %s to %s %.2f mm" % (lo[1][0], lo[1][2], lo[1][4]) if len(lo) > 1 else "no second one within 0.5 mm",
+           "" if not hexw else "; spacer / washer to a switch within 0.5: %d" % len(hexw)))
+
+
+STD_AF = (4.0,)                       # M2 F-F hex standoff across flats offered by the catalogs (Wurth WA-SBRII, Essentra, Accu)
+ISO7092_M2 = (2.2, 4.5, 0.3)          # M2 small-series plain washer: ID, OD, thickness
+ISO7380_M2_L = (4, 5, 6, 8, 10, 12, 14, 16)       # button head M2 lengths
+ISO7046_M2_L = (3, 4, 5, 6, 8, 10, 12, 14, 16)    # countersunk M2 lengths
+
+
+def hardware_standard(m):
+    """every hardware size is a catalog size, with the stack tolerances worked out"""
+    tol = M.STANDOFF_L_TOL
+    air_min = M.STANDOFF_LOW_H - tol - m.tallest_open[1]
+    cell_margin_min = (m.L["pcb_bot"] - 2.5) - (m.L["floor_top"] + tol + M.BATT_T * (1 + M.BATT_SWELL))      # post end to the swollen cell, standoff short by tol
+    spacer = M.SPACER_H + M.WASHER_T
+    ok = (M.STANDOFF_AF in STD_AF and abs(spacer - M.STANDOFF_HEIGHT) <= 0.05 + 1e-9 and (M.WASHER_OD, M.WASHER_T) == ISO7092_M2[1:]
+          and M.TOP_SCREW_L in ISO7380_M2_L and m.bot_screw_l in ISO7046_M2_L and air_min >= 0.3 and cell_margin_min >= 0.8 - 1e-9)
+    st = "PASS" if ok else "FAIL"
+    if ok and M.STANDOFF_LOW_H not in M.STOCK_STANDOFF_L:
+        st = "WARN"
+    rec(st, "hardware is standard sizes",
+        "lower standoff M2 F-F hex AF %.1f x %.1f (%s; +-%.2f: air to the tallest part %.2f, cell margin %.2f at the short end); upper stack spacer %.1f + ISO 7092 "
+        "M2 washer %.1f x %.1f OD = %.2f (switch geometry %.2f, +-%.2f worst case); top screw ISO 7380 M2x%g, bottom ISO 7046 M2x%g (bottom reaches %.2f mm of thread)"
+        % (M.STANDOFF_AF, M.STANDOFF_LOW_H, "stocked length" if M.STANDOFF_LOW_H in M.STOCK_STANDOFF_L else "NOT seen stocked", tol, air_min,
+           cell_margin_min, M.SPACER_H, M.WASHER_T, M.WASHER_OD, spacer, M.STANDOFF_HEIGHT, M.SPACER_STACK_TOL, M.TOP_SCREW_L, m.bot_screw_l, m.bot_engage))
+
+
+def pcb_currency(m, inst):
+    """proof that the keyboard-board model (cad/step/pcb.step, the underside part set, the holes) comes from the CURRENT pcb/kicad files:
+    SHA-256 of steno.kicad_pcb / plate.kicad_pcb / plate-outline.json on disk now vs the ones the last build recorded (params.json "pcb_source"
+    and out/board.json), the footprint counts of the file vs the parts the model made, and the SHA-256 of the STEP files vs the recorded ones.
+    A board edited after the build, or STEP files from an older build, FAIL here: run `make cad`."""
+    import hashlib, re
+    root = os.path.dirname(HERE)
+    kic = os.path.join(root, "pcb", "kicad")
+
+    def sha(p):
+        return hashlib.sha256(open(p, "rb").read()).hexdigest()
+    try:
+        rec_p = json.load(open(os.path.join(HERE, "params.json")))["pcb_source"]
+    except (OSError, KeyError, ValueError):
+        rec("FAIL", "PCB model is current", "cad/params.json has no pcb_source: run `make cad` (build.py records the hashes)")
+        return
+    snap = m.data["source"]
+    live = {f: sha(os.path.join(kic, f)) for f in rec_p["files"]}
+    stale = [f for f in live if live[f] != rec_p["files"][f] or live[f] != snap["files"][f]]
+    txt = open(os.path.join(kic, "steno.kicad_pcb")).read()
+    n_fp = len(re.findall(r'^\t\(footprint "', txt, re.M))
+    n_bot = len(re.findall(r'^\t\(footprint "[^"]*"\s*\n\t\t\(layer "B\.Cu"\)', txt, re.M))
+    bparts = [p for p in m.data["board"]["parts"] if p["side"] == "B"]
+    expect = [p for p in bparts if not p["dnp"] and p["ref"] not in M.W.REV_C_REFS + M.DROPPED_REFS]
+    modelled = sum(1 for n, g, s, c, r, p in inst if g == "part") + sum(1 for n, g, s, c, r, p in inst if g == "usb")
+    revc = [r for r in M.W.REV_C_REFS if any(p["ref"] == r for p in bparts)]
+    revc_inst = {g for n, g, s, c, r, p in inst if g in ("power_sw", "batt_conn", "radio")}
+    counts_ok = (n_fp == snap["footprints"]["total"] == rec_p["footprints"]["total"] and n_bot == snap["footprints"]["bottom"] == len(bparts)
+                 and modelled == len(expect) and len(m.holes) == rec_p["holes"] == n_fp - len(m.data["board"]["parts"]) - len(m.keys)
+                 and len(m.keys) == rec_p["switches"] and len(revc) == 3 and len(revc_inst) == 3)
+    steps = {n: sha(os.path.join(HERE, "step", n)) for n in rec_p["step_sha256"]}
+    sbad = [n for n in steps if steps[n] != rec_p["step_sha256"][n]]
+    ok = not stale and counts_ok and not sbad
+    rec("PASS" if ok else "FAIL", "PCB model is current",
+        "steno.kicad_pcb %s, plate.kicad_pcb %s, plate-outline.json %s match the build (params.json + board.json)%s; %d footprints (%d on the bottom: %d fitted modelled "
+        "as %d solids, DNP / rev C stand-ins excluded; %d holes, %d switches; rev C %s present in the board and the model); STEP %s match params.json%s"
+        % tuple([live[f][:10] + ("" if f not in stale else " STALE") for f in ("steno.kicad_pcb", "plate.kicad_pcb", "plate-outline.json")]
+                + ["" if not stale else ": STALE " + ", ".join(stale) + " (the board changed after the build: run make cad)", n_fp, n_bot, len(expect),
+                   modelled, len(m.holes), len(m.keys), "/".join(M.W.REV_C_REFS), ", ".join(n + " " + steps[n][:10] for n in steps),
+                   "" if not sbad else ": STALE " + ", ".join(sbad)]))
 
 
 def main():
@@ -581,7 +693,7 @@ def main():
             c = BRepAdaptor_Surface(f.wrapped).Cylinder().Axis().Location()
             axes.append((c.X(), c.Y()))
     found = [min(math.hypot(a[0] - h["X"], a[1] - h["Y"]) for a in axes) if axes else 1e9 for h in m.holes]
-    sc = [s.center() for n, g, s, c, r, p in inst if g in ("screw_top", "screw_bottom", "standoff", "spacer")]
+    sc = [s.center() for n, g, s, c, r, p in inst if g in ("screw_top", "screw_bottom", "standoff", "spacer", "washer")]
     sdev = max(min(math.hypot(c.X - h["X"], c.Y - h["Y"]) for h in m.holes) for c in sc)
     rec("PASS" if max(found) < 0.005 and len(m.holes) >= 20 else "FAIL", "floor holes on the PCB holes",
         "%d floor holes (M2 clearance %.1f) found, worst axis offset %.4f mm from the KiCad holes; screws, standoffs and spacers %.4f mm"
@@ -593,8 +705,13 @@ def main():
         "hex AF %.1f; tightest plan-view clearance to a part body (courtyard - %.2f) or switch peg: %.2f mm at %s (%s); "
         "all others >= %.2f mm" % (M.STANDOFF_AF, M.COURTYARD_EXCESS, lc["lower_clear_2d"], lc["ref"], lc["lower_nearest"],
                                    sorted(h["lower_clear_2d"] for h in m.holes)[1]))
-    rec("PASS" if uc_["standoff_clear_2d"] > 0.3 else "WARN", "upper spacers vs switch housings",
-        "tightest plan-view clearance to a switch bottom housing %.2f mm at %s (lower body 13.95 = spec 14.00 -0.05)" % (uc_["standoff_clear_2d"], uc_["ref"]))
+    rec("PASS" if uc_["standoff_clear_2d"] > M.WASHER_SWITCH_MIN else "FAIL", "upper spacers vs switch housings",
+        "round stack (spacer OD %.1f, washer OD %.1f, loose parts centred by the 2.0 screw in the 2.2 hole = +-0.1): tightest plan-view clearance of the washer to a "
+        "switch bottom housing %.2f mm at %s (>= %.2f; lower body 13.95 = spec 14.00 -0.05); ISO 7089 (OD 5.0) would leave %.2f"
+        % (M.SPACER_OD, M.WASHER_OD, uc_["standoff_clear_2d"], uc_["ref"], M.WASHER_SWITCH_MIN, uc_["standoff_clear_2d"] - 0.25))
+    standoff_contacts(m)
+    hardware_standard(m)
+    pcb_currency(m, inst)
 
     # ---------- 8. bottom side clearance ----------
     parts = [(n, s) for n, g, s, c, r, p in inst if g in ("part", "usb")]

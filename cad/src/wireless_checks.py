@@ -35,7 +35,7 @@ def run(M, m, inst, rec, cad_dir, closed):
     pocket(M, m, by, inst, rec, cad_dir)
     cell(M, m, by, inst, rec)
     ant = W.antenna_box(M, m)
-    metal = [(ant.distance_to(s), n) for g in ("standoff", "spacer", "screw_top", "screw_bottom", "cell", "receiver", "power_sw", "usb",
+    metal = [(ant.distance_to(s), n) for g in ("standoff", "spacer", "washer", "screw_top", "screw_bottom", "cell", "receiver", "power_sw", "usb",
                                               "batt_conn") for n, s in groups.get(g, [])]
     d, who = min(metal)
     lead = ant.distance_to(W.wire_shape(M, m))

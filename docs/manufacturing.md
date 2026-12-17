@@ -171,8 +171,8 @@ Quote text (cap only, if a service quotes it separately):
 
 ## 3c. Spacers and feet
 
-- **Lower standoffs**: M2 female-female hex, 3.0 mm, AF 3.5: stock part (docs/shopping-list.md). Buy.
-- **Upper spacers (22, 1.30 mm, hex AF 3.5, bore 2.2)**: non-standard length. Options: trim a 1.5 mm stock spacer or stack M2 washers (0.3 mm) after measuring a real switch (ASSEMBLY.md question 2); a custom turned part only if the measurement says so. Stock availability at 1.30 mm: not found.
+- **Lower standoffs (22)**: M2 female-female hex, **8.0 mm, 4.0 mm across flats** (the stocked standard: Wurth WA-SBRII 970080244; there is no stocked 3.5 AF), 25 with spares. **H22 takes a round M2 F-F standoff OD 3.0 instead** (pad of U303 pin 3 is 1.95 mm from the hole centre, the 4.0 hex reaches 2.0; `STANDOFF_ROUND`, `make cad` checks it). Hardware lines: `docs/order/hardware.csv`.
+- **Upper spacers (22, 1.30 mm)**: no 1.30 mm part exists, so the stack is standard parts: **one 1.0 mm round M2 spacer (bore 2.2, OD 4.0) + one ISO 7092 M2 washer 0.3 mm (2.2 x 4.5)** = 1.30 +-0.08. Trim with one more / one fewer washer after measuring a real switch (ASSEMBLY.md question 2). ISO 7089 washers (OD 5.0) are not used: they leave no clearance to the switch housings.
 - **Feet**: 6 stock self-adhesive pads, 1.0 mm high (the floor screw heads are flush). Confirm the count after the case is built.
 
 ## 4. Order checklist (in order)

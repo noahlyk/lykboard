@@ -95,6 +95,19 @@ def board_data(path, with_parts):
             rec["fab_bbox"] = layer_bbox(fp, pcbnew.B_Fab if side == "B" else pcbnew.F_Fab)
         d["parts"].append(rec)
     d["standoffs"].sort(key=lambda s: int(s["ref"][1:]))
+    if with_parts:                       # copper pads on the underside near each standoff hole (a metal standoff must stay off them)
+        near = []
+        for fp in b.GetFootprints():
+            for p in fp.Pads():
+                if not p.IsOnLayer(pcbnew.B_Cu) or p.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH:
+                    continue
+                ps = pcbnew.SHAPE_POLY_SET()
+                p.TransformShapeToPolygon(ps, pcbnew.B_Cu, 0, 5000, pcbnew.ERROR_INSIDE)
+                if ps.OutlineCount():
+                    o = ps.COutline(0)
+                    near.append(("%s.%s" % (fp.GetReference(), p.GetNumber()), [(mm(o.CPoint(j).x), mm(o.CPoint(j).y)) for j in range(o.PointCount())]))
+        for s in d["standoffs"]:
+            s["pads"] = [dict(name=n, pts=pts) for n, pts in near if min(math.hypot(q[0] - s["x"], q[1] - s["y"]) for q in pts) < 7.0]
     return d
 
 
@@ -105,6 +118,12 @@ if __name__ == "__main__":
                 layout=json.load(open(os.environ.get("STENO_LAYOUT_JSON", os.path.join(ROOT, "pcb", "layout.json")))),
                 case_outline=json.load(open(os.path.join(KICAD, "plate-outline.json"))),
                 placement_wireless=json.load(open(os.path.join(ROOT, "pcb", "tools", "placement.json")))["wireless"])
+    import hashlib, re as _re
+    sha = lambda f: hashlib.sha256(open(os.path.join(KICAD, f), "rb").read()).hexdigest()           # noqa: E731
+    txt = open(os.path.join(KICAD, "steno.kicad_pcb")).read()
+    data["source"] = {"files": {f: sha(f) for f in ("steno.kicad_pcb", "plate.kicad_pcb", "plate-outline.json")},
+                      "footprints": {"total": len(_re.findall(r'^\t\(footprint "', txt, _re.M)),
+                                     "bottom": len(_re.findall(r'^\t\(footprint "[^"]*"\s*\n\t\t\(layer "B\.Cu"\)', txt, _re.M))}}
     # key-area origin (layout.json coordinates) in KiCad mm: SW1 sits on key R1C1
     r1 = next(s for s in data["board"]["switches"] if s["ref"] == "SW1")
     k1 = next(k for k in data["layout"]["keys"] if k["id"] == "R1C1")

@@ -13,7 +13,7 @@ battery with all Hall features.
 plug-in dongle**, stored in a click-in pocket on the case (section 7).
 
 **Short answer on form factor:** same footprint, thicker. The cavity under the PCB is 3.0 mm and the switch posts use
-2.5 mm of it. Lower standoff **3 to 8 mm** (stock): case **+5 mm, 20.05 to 25.05 mm**. That is what the dongle pocket
+2.5 mm of it. Lower standoff **3 to 8 mm** (8 mm: M2 F-F hex, **4.0 mm across flats**, the standard size): case **+5 mm, 20.05 to 25.05 mm**; why 8 and not 7: `cad/ASSEMBLY.md` "Standoff height and standard sizes". That is what the dongle pocket
 needs; it also gives a 4 mm cell and room for the better switch. (6 mm / +3 mm would hold a 3 mm cell but no dongle.)
 
 ## 1. Radio

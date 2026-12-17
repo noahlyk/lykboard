@@ -80,11 +80,25 @@ STANDOFF_HEIGHT = SW_BELOW_PLATE_TOP - PLATE_T     # 1.30 = 2.50 (shoulder to ca
 STANDOFF_LOW_H = 8.0              # lower standoff, stock M2 F-F hex length; floor top to PCB bottom (see BOTTOM_CLEARANCE_MIN).
                                   # 8.0 = wireless rev C (docs/wireless.md): receiver pocket (5.6 slot), 4 mm cell, right-angle
                                   # power switch (5.8).  The wired-only case used 3.0 (+ USB floor pocket)
-STOCK_STANDOFF_L = [3, 4, 5, 6, 8, 10]   # M2 F-F hex standoff stock lengths (check.py WARNs on anything else: a turned part)
+STOCK_STANDOFF_L = [5, 8, 10, 12]  # M2 F-F hex standoff lengths seen STOCKED in the catalogs (Wurth WA-SBRII 970050244 / 970080244 / 970100244 / 970120244,
+                                  # DigiKey and RS listings, 2026-12-17).  3, 4, 6, 7 mm may exist (Accu Components lists 4 mm up) but were not seen
+                                  # in a catalog page: check.py WARNs on a length that is not in this list
 USB_FLOOR_POCKET = True           # pocket in the floor top under the USB-C receptacle (its depth = receptacle height + BOTTOM_CLEARANCE_MIN below
                                   # the PCB), so the lower standoff is set by the next tallest part.  False = the standoff must clear 3.31 + 0.5
 USB_POCKET_MARGIN = 0.5           # pocket oversize round the receptacle body (plan view)
-STANDOFF_AF = 3.5                 # M2 hex standoff / spacer, across flats
+STANDOFF_AF = 4.0                 # M2 F-F hex standoff, across flats: the STANDARD size (Wurth WA-SBRII 9700x0244 = 4.0, Essentra 301108040050 = 4.0,
+                                  # Accu Components HHTPS-M2 = 4.0; the 3.5 used before was an assumption, no stocked M2 F-F hex has it).  Modelled as a sharp
+                                  # hex (corner R = AF / sqrt 3 = 2.31): real parts have turned corners, so the check is conservative
+STANDOFF_ROUND = {"H22": 3.0}     # holes that take a ROUND M2 F-F standoff of this OD instead of the hex (same length; Mac 8 round M2 family, OD 3.0, RS 500-6542 is
+                                  # the 3 mm one): the pad of U303 pin 3 (USB D+) is only 1.951 mm from the centre of H22, the 4.0 AF hex reaches 2.00 (it would sit on the pad)
+STANDOFF_PAD_MIN = 0.2            # check: a lower standoff stays this far from every copper pad on the PCB underside
+STANDOFF_L_TOL = 0.15             # check: the lower standoff may be this much longer / shorter than STANDOFF_LOW_H (DIN 6334 / catalog +-0.1..0.2)
+# Upper spacer = a STACK of standard parts, together STANDOFF_HEIGHT (1.30 = 2.50 - 1.20 of the Gateron drawing, +-0.05 wanted):
+# 1.0 mm round M2 spacer (bore 2.2, OD 4.0) + one ISO 7092 M2 washer 0.3 mm (2.2 x 4.5 x 0.3, small series: ISO 7089 would be OD 5.0)
+SPACER_H, SPACER_OD = 1.0, 4.0
+WASHER_T, WASHER_OD = 0.3, 4.5
+WASHER_SWITCH_MIN = 0.1           # check: the washer (widest part of the upper stack) stays this far from a switch bottom housing in plan view
+SPACER_STACK_TOL = 0.08           # stack tolerance quoted in the docs: spacer 1.0 +-0.05, washer 0.3 +-0.03
 STANDOFF_BORE = 1.6               # M2 thread minor diameter (the screw overlap here is the intended thread fit)
 SPACER_BORE = 2.2                 # plain spacer bore (screw passes freely, same as the PCB / plate holes)
 SCREW_D = 2.0                     # M2
@@ -338,7 +352,7 @@ OUT = os.path.join(HERE, "out")
 COLORS = {"pcb": (0.05, 0.38, 0.19), "plate": (0.035, 0.035, 0.04), "case": (0.07, 0.07, 0.075),
           "switch": (0.60, 0.86, 0.78), "switch_top": (0.80, 0.94, 0.90, 0.45), "stem": (0.93, 0.94, 0.96),
           "cap": (0.06, 0.06, 0.065),
-          "standoff": (0.05, 0.05, 0.055), "screw": (0.05, 0.05, 0.055), "part": (0.20, 0.19, 0.18),
+          "standoff": (0.05, 0.05, 0.055), "washer": (0.06, 0.06, 0.065), "screw": (0.05, 0.05, 0.055), "part": (0.20, 0.19, 0.18),
           "usb": (0.78, 0.78, 0.80), "foot": (0.06, 0.06, 0.06), "spacer": (0.06, 0.06, 0.065),
           "tape": (0.04, 0.04, 0.045), "guide": (0.95, 0.95, 0.95), "usb_tail": (0.80, 0.80, 0.78),
           "cell": (0.55, 0.60, 0.70), "receiver": (0.05, 0.05, 0.055)}
@@ -602,6 +616,11 @@ class Model:
             s = s.rotate(Axis.X, 180)
         return s
 
+    def round_shape(self, od, height, bore):
+        """plain round spacer / washer: OD od, bore, height (no rotation: round)"""
+        return Cylinder(od / 2, height, align=(Align.CENTER, Align.CENTER, Align.MIN)) - \
+            Cylinder(bore / 2, height, align=(Align.CENTER, Align.CENTER, Align.MIN))
+
     def standoff_shape(self, rot, height, bore):
         h = extrude(RegularPolygon(STANDOFF_AF / math.sqrt(3), 6), amount=height)
         h -= Cylinder(bore / 2, height, align=(Align.CENTER, Align.CENTER, Align.MIN))
@@ -739,26 +758,31 @@ class Model:
         self.real_pool = real_pool                      # what is left: the rev C parts (wireless.add_parts picks their models)
 
         # posts + screws at the M2 holes
-        self.holes = [dict(ref=h["ref"], X=self.xy(h["x"], h["y"])[0], Y=self.xy(h["x"], h["y"])[1], drill=h["drill"])
+        self.holes = [dict(ref=h["ref"], X=self.xy(h["x"], h["y"])[0], Y=self.xy(h["x"], h["y"])[1], drill=h["drill"],
+                           pads=[(q["name"], [self.xy(*p) for p in q["pts"]]) for q in h.get("pads", [])])
                       for h in b["standoffs"]]
-        lo_shapes, up_shapes, lo_locs, up_locs, ts_locs, bs_locs = {}, {}, {}, {}, {}, []
+        lo_shapes, up_shapes, lo_locs, up_locs, ts_locs, bs_locs, wa_locs = {}, {}, {}, {}, {}, [], []
         spacer_bore = STANDOFF_BORE if TOP_SCREW_MODE == "below" else SPACER_BORE           # "below": the spacer is tapped
         for h in self.holes:
             h["rot_up"] = self._upper_rot(h)
             h["rot_lo"] = self._lower_rot(h)
-            lo_shapes.setdefault(h["rot_lo"], self.standoff_shape(h["rot_lo"], STANDOFF_LOW_H, STANDOFF_BORE))
-            up_shapes.setdefault(h["rot_up"], self.standoff_shape(h["rot_up"], STANDOFF_HEIGHT, spacer_bore))
-            lo_locs.setdefault(h["rot_lo"], []).append((h["ref"], Location((h["X"], h["Y"], L["floor_top"]))))
-            up_locs.setdefault(h["rot_up"], []).append((h["ref"], Location((h["X"], h["Y"], L["pcb_top"]))))
+            key = ("round", STANDOFF_ROUND[h["ref"]]) if h["ref"] in STANDOFF_ROUND else h["rot_lo"]
+            lo_shapes.setdefault(key, self.round_shape(key[1], STANDOFF_LOW_H, STANDOFF_BORE) if isinstance(key, tuple)
+                                 else self.standoff_shape(h["rot_lo"], STANDOFF_LOW_H, STANDOFF_BORE))
+            up_shapes.setdefault(0, self.round_shape(SPACER_OD, SPACER_H, spacer_bore))
+            lo_locs.setdefault(key, []).append((h["ref"], Location((h["X"], h["Y"], L["floor_top"]))))
+            up_locs.setdefault(0, []).append((h["ref"], Location((h["X"], h["Y"], L["pcb_top"]))))
+            wa_locs.append(Location((h["X"], h["Y"], L["pcb_top"] + SPACER_H)))
             ts_locs[h["ref"]] = Location((h["X"], h["Y"], L["plate_top"] - self.top_head_depth))
             bs_locs.append(Location((h["X"], h["Y"], L["floor_bot"] + (CSK_RECESS if BOTTOM_SCREW_MODE == "countersunk" else
                                                                        SCREW_HEAD_K if BOTTOM_SCREW_MODE == "counterbore" else 0.0))))
         for rot, shp in lo_shapes.items():
-            self.add("standoff_%d" % rot, "standoff", shp, "standoff", [l for r, l in lo_locs[rot]],
+            self.add("standoff_%s" % (rot if not isinstance(rot, tuple) else "round%g" % rot[1]), "standoff", shp, "standoff", [l for r, l in lo_locs[rot]],
                      refs=[r for r, l in lo_locs[rot]])
         for rot, shp in up_shapes.items():
             self.add("spacer_%d" % rot, "spacer", shp, "spacer", [l for r, l in up_locs[rot]],
                      refs=[r for r, l in up_locs[rot]])
+        self.add("washer", "washer", self.round_shape(WASHER_OD, WASHER_T, SPACER_BORE), "washer", wa_locs, refs=[h["ref"] for h in self.holes])
         if TOP_SCREW_MODE != "below":
             self.add("screw_top", "screw_top", self.screw_shape(self.top_screw_l, True, "csk" if TOP_SCREW_MODE == "countersunk" else "button"),
                      "screw", [ts_locs[h["ref"]] for h in self.holes], refs=[h["ref"] for h in self.holes])
@@ -794,16 +818,12 @@ class Model:
                 for i in range(6)]
 
     def _upper_rot(self, h):
-        """0 or 30 degrees, whichever leaves more room to the nearest switch bottom housings (plan view)."""
-        best = None
-        for rot in (0, 30):
-            pts = self._hex(h, rot)
-            m = min(_square_dist(p, k, SW_BOTTOM_W / 2) for p in pts for k in self.keys
-                    if math.hypot(k["X"] - h["X"], k["Y"] - h["Y"]) < 20)
-            if best is None or m > best[1]:
-                best = (rot, m)
-        h["standoff_clear_2d"] = best[1]
-        return best[0]
+        """the upper stack is round (spacer OD 4.0, washer OD 4.5): no rotation; stores the plan-view clearance of the widest part (the washer)
+        to the nearest switch bottom housing"""
+        r = max(SPACER_OD, WASHER_OD) / 2
+        h["standoff_clear_2d"] = min(_square_dist((h["X"], h["Y"]), k, SW_BOTTOM_W / 2) for k in self.keys
+                                     if math.hypot(k["X"] - h["X"], k["Y"] - h["Y"]) < 20) - r
+        return 0
 
     def part_outline(self, p):
         """plan-view envelope of a bottom part (CAD coords): its KiCad courtyard shrunk by COURTYARD_EXCESS, so it is
@@ -832,11 +852,22 @@ class Model:
         self._obst = (polys, pegs)
         return self._obst
 
+    def lower_poly(self, h, rot):
+        """plan-view outline of the lower standoff at hole h: the hex turned by rot, or the round one of STANDOFF_ROUND"""
+        r = STANDOFF_ROUND.get(h["ref"])
+        if r:
+            return [(h["X"] + r / 2 * math.cos(math.radians(a)), h["Y"] + r / 2 * math.sin(math.radians(a))) for a in range(0, 360, 10)]
+        return self._hex(h, rot)
+
     def lower_clearance(self, h, rot):
         """plan-view distance from the lower hex standoff to the nearest bottom part courtyard / switch peg (mm)"""
-        hexp = self._hex(h, rot)
+        hexp = self.lower_poly(h, rot)
         polys, pegs = self._bottom_obstacles()
         best = (1e9, None)
+        for name, poly in h.get("pads", []):               # copper pads under the standoff's top face
+            d = _poly_dist(hexp, poly)
+            if d < best[0]:
+                best = (d, "pad " + name)
         for ref, poly in polys:
             xs = [q[0] for q in poly]
             ys = [q[1] for q in poly]

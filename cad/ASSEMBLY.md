@@ -21,7 +21,7 @@ Everything below is produced by `make cad` (`src/build.py` then `src/check.py`) 
 | -10.80 | case floor bottom (floor 1.6); bottom screw heads flush with it | `bottom screw heads vs the floor underside` |
 | -11.80 | feet bottom (1.0 pads) | UNVERIFIED |
 
-Post at each of the 22 M2 holes (`pcb/tools/place_standoffs.py`), from the floor up: lower M2 F-F hex standoff **8.0** / PCB 1.2 / upper spacer **1.30** / plate 1.2. Top screw M2x6 button head from the plate top (2.30 mm thread in the lower standoff). Bottom screw M2x3 **countersunk** from under the floor, flush (1.44 mm). The floor never touches the PCB. Checks: `standoff reach`, `post stack`, `screw lengths / thread`.
+Post at each of the 22 M2 holes (`pcb/tools/place_standoffs.py`), from the floor up: lower M2 F-F hex standoff **8.0 mm, 4.0 across flats** (standard part, see "Standoff height and standard sizes"; **H22 is a round OD 3.0 one**) / PCB 1.2 / upper stack **1.0 spacer + 0.3 ISO 7092 washer = 1.30** / plate 1.2. Top screw M2x6 button head from the plate top (2.30 mm thread in the lower standoff). Bottom screw M2x3 **countersunk** from under the floor, flush (1.44 mm). The floor never touches the PCB. Checks: `standoff reach`, `post stack`, `screw lengths / thread`, `standoff vs PCB contact`, `lower standoffs vs copper pads`, `hardware is standard sizes`.
 
 Overall height (cap top to feet bottom) **25.05 mm** (the wired-only case was 20.05); without feet 24.05. Case 259.37 x 137.36 x 11.95.
 
@@ -98,6 +98,71 @@ Every one of the 76 switches goes into the plate the same way round: the side wi
 `switch orientation (sensor side)` fail if the board ever disagrees. Check the sample switch against a board first
 (`docs/bringup.md` A1): which side the sensor window is on is read from Gateron's drawing.
 
+## Standoff contact audit (2026-12-17, owner: "the stand offs are colliding into the pcb")
+
+Looked for in every place the model exists (`cad/src/standoff_audit.py`, `make cad` check `standoff vs PCB contact`; SolidCraft `inspect.interference`; KiCad's 3D view):
+
+| Where | What was tested | Result |
+|---|---|---|
+| CAD assembly STEP | every lower standoff, spacer, washer and screw (110 solids) against the PCB, plate, every underside part (KiCad 3D models, box stand-ins where there is none), rev C parts, switches, caps, case: any overlap, any gap under 0.05 mm | **no overlap, no near-contact.** The only contacts are the 88 designed face contacts (standoff top on the PCB bottom, spacer on the PCB top, washer under the plate, standoff on the floor): gap 0.0000, volume 0.0000 (exact coplanar faces, not an overlap). Screws are 0.10 mm clear of the PCB / plate holes |
+| Old `no part overlaps` check | VOL_EPS 1e-3 mm3, ALLOWED = screw thread in the standoff bore | had hidden nothing: 0 real overlaps at 3.5 AF. With the **real 4.0 AF** it FAILED at once: **H22 hex vs U303 (SOT-23-6, USB D+ protector) 0.121 mm3** |
+| Copper pads (`cad/src/pad_clearance.py`, reads the KiCad file) | hex outline vs every B.Cu pad within 7 mm of each hole, both flat orientations | **3.5 AF: nearest pad 0.20 mm (U303 pin 3 at H22). 4.0 AF hex: 0.00 mm, overlapping: the pad edge is 1.951 mm from the hole centre, the hex inradius is 2.00.** Every other hole is 0.84 mm or more away |
+| SolidCraft `cad/lykboard.sc` | `inspect.interference` standoff / spacer / screw bodies against 220 other bodies (it checks one body per component, 7 candidate pairs, all intersect-free) | 0 interferences. The model there is the old 3.5 AF one |
+| KiCad 3D viewer | `kicad-cli pcb render` of steno.kicad_pcb and the showcase board (bottom, front) | the standoff footprint models do not render below the board in the CLI (nothing hangs under the PCB), so nothing to see there; **not verified in the interactive viewer** |
+
+Cause: not a model bug but a wrong size. The CAD (and the PCB's own courtyard, a 3.2 circle) assumed a 3.5 across-flats standoff; **no stocked M2 female-female hex has 3.5 AF**: Wurth WA-SBRII 9700x0244, Essentra 301108040050 and Accu Components HHTPS-M2 are all **4.0 AF** (corner radius 2.31 against 2.02). On the locked board that puts the standoff at H22 on the pad of U303 pin 3 and 0.14 mm from the power switch at H2 (switch body, intended backing). The standoffs also cannot collide with the dielectric: its top face is exactly the PCB bottom face (the board model is the dielectric re-extruded to 1.2, with no copper or mask layer on it).
+
+Fix: the standard 4.0 AF hex everywhere except **H22, which takes a round M2 F-F standoff OD 3.0** (Mac 8 family, RS 500-6542 is the 3 mm long one; 8 mm length NOT verified in stock): nearest pad 0.45 mm. Alternatives if that part is not available: a nylon 4.0 hex at H22 (insulating, still sits on the pad's solder fillet), or a 0.1 mm polyimide disc under a hex. `make cad` now fails if any standoff, spacer, washer or screw overlaps or comes within 0.05 mm of a PCB, plate, part, switch or case solid (except the face contacts above, which must be exact), and if any standoff outline is under 0.2 mm from a copper pad.
+
+## Standoff height and standard sizes (2026-12-17, owner: "why is it so tall?")
+
+Cap top to feet 25.05 mm: caps 3.8 + seat 3.6 + housing 3.35 + plate 1.2 + stack 1.3 + PCB 1.2 are fixed by the keycap, switch and PCB (14.45 above the PCB bottom); the remaining **10.6 mm is under the PCB: standoff 8.0, floor 1.6, feet 1.0**. What sets the 8.0 (distances below the PCB bottom; the switch posts end 2.50 down, Z -3.70):
+
+| Constraint | Needs standoff H of at least | Margin at 8.0 |
+|---|---|---|
+| Power switch SW700 5.80 + 0.5 air | 6.30 | 2.20 |
+| Cell connector J700 5.60 + 0.5 | 6.10 | 2.40 |
+| Cell 4.0 x 1.10 swell + 0.3 lip gap + 0.7 lip, under the post ends (2.50) + 0.1 | **8.00** | 0.10 (swollen top 1.10 under the posts) |
+| Dongle slot 5.15 high + 0.75 under the post ends (floor recess 0.4 included) | **7.65 + 0.4 recess = 8.05** (slot top 0.75 under the posts) | 0.75 |
+| Screws: top M2x6 2.30 thread, bottom M2x3 1.44, tips 0.2 apart | 3.94 | 4.26 |
+| Floor under the slot / cell lips | recess at most 0.7 (floor 1.6, 0.9 left) | |
+
+Stocked lengths of the 4.0 AF M2 F-F hex family (Wurth WA-SBRII 970050244 / 970080244 / 970100244 / 970120244, nickel brass, about 0.55 USD each at 25 on DigiKey; Essentra 301108040050 8 mm; Accu Components HHTPS-M2 from 4 mm; RS PRO stainless 15 mm): **5, 8, 10, 12 seen**; 3, 4, 6, 7 not seen as F-F 4.0 AF (7 mm exists only as the male-female 971070244).
+
+| Length | Stocked | SW700 / J700 | Cell | Dongle | Saves vs 8.0 | Verdict |
+|---|---|---|---|---|---|---|
+| 5 | yes | fails (-0.8) | fails | fails | 3.0 | no |
+| 6 | not seen | fails (0.2 / 0.4 air) | fails (-1.9) | fails (-1.25) | 2.0 | no |
+| 7 | not seen | passes (1.2) | fails (-0.9; 0.0 with 0.7 floor recess + 0.5 lips) | fails (-0.25; +0.05 with a 0.7 recess = no margin) | 1.0 | no: two features at zero margin, unstocked |
+| **8** | **yes** | passes | passes (0.10 to the lips) | passes (0.75) | 0 | **chosen** |
+| 10 / 12 | yes | pass | pass | pass | -2.0 / -4.0 | taller, no gain |
+
+Ways to lower the build, each with what it saves (none applied, the first two are one decision):
+
+| Alternative | Saves | Cost / blocker |
+|---|---|---|
+| 7 mm standoff with 0.7 recess under the cell bay and the dongle slot (floor 0.9 left there), 0.5 thick cell lips, dongle margin to the posts 0.05 | 1.0 mm | a 4.0 AF 7 mm F-F is not a seen stock part; dongle slot at zero margin under the switch posts; thin floor under a 52 x 34 bay |
+| ... plus a thinner dongle (button 2.0 -> 1.5, shell 5.0 -> 4.5): dongle margin 0.55 | 1.0 mm (same) | dongle board is locked / read-only: not touched |
+| Cell 3.0 mm (YDL 303450, 500 mAh) instead of 4.0 (650): cell needs 6.9 instead of 8.0 | 0 alone (the dongle still needs 8); with the thin dongle and 7 mm it removes the recess | -23 % capacity (500 / 650) |
+| Floor 1.6 -> 1.2 | 0.4 mm | warps on a 260 mm print; the USB pocket and the 0.9 floor rule fail |
+| No feet (case floor on the desk) | 1.0 mm | slides, scratches; taste |
+| Dongle outside the keys (a stretch without switch posts above) | 0 | none exists: the 38.85 mm deep slot always runs under key rows |
+| Switch post ends 2.50 below the PCB | not ours | the Gateron part |
+
+**Decision: 8.0 stays.** It is the smallest stocked length that clears the dongle and the cell with real margin; the next stocked size down (5) cannot hold the 5.8 mm power switch, and 6 / 7 are not seen as stocked 4.0 AF parts and would need two features at zero margin. The overall height stays **25.05 mm**.
+
+### Upper stack (1.30 +- 0.08)
+
+The plate top must be 2.50 above the PCB top (Gateron drawing), the plate is 1.2, so the stack is 1.30. No 1.30 part exists; the stack is two standard parts: **1.0 mm round M2 spacer (bore 2.2, OD 4.0) + ISO 7092 M2 washer 0.3 x 4.5 OD** (small series). ISO 7089 (OD 5.0) overlaps the switch housing at H22 (-0.07 mm); the 4.5 washer leaves 0.18 mm (loose parts, centred by the 2.0 screw in the 2.2 hole: +-0.1). Tolerance: spacer +-0.05 + washer +-0.03; trim by adding or removing a washer after measuring a switch. Alternatives: 0.5 + 0.5 + 0.3 (three parts), or four 0.3 washers + shim (1.2, out of tolerance).
+
+### Screws and feet
+
+Top **ISO 7380-1 M2x6** black (stocked 4, 5, 6, 8, 10, 12 ...): 2.30 mm in the 8 mm standoff (3 threads = 1.2 needed). Bottom **ISO 7046-1 / DIN 965 M2x3** countersunk (stocked 3, 4, 5, 6 ...): 1.44 mm. Feet: 6 self-adhesive 10 mm x 1.0 mm pads, generic (part number not verified, UNVERIFIED). The hardware lines are in `docs/order/hardware.csv`.
+
+## PCB model currency (2026-12-17)
+
+`build.py` records in `cad/params.json` (`pcb_source`) the SHA-256 of `steno.kicad_pcb`, `plate.kicad_pcb` and `plate-outline.json` as `extract.py` read them (also in `out/board.json`), the footprint counts (704 = 606 underside parts + 22 standoffs + 76 switches) and the SHA-256 of `step/pcb.step`, `plate.step` and `lykboard-assembly.step`. `check.py` (`PCB model is current`) hashes the files on disk and FAILs if the board changed after the build, if the footprint counts or the modelled part count (600 fitted underside parts, DNP and the 3 rev C stand-ins excluded) differ, or if a STEP file is not the one the build wrote. Run `make cad` to clear it.
+
 ## Parts and where their geometry comes from
 
 | Part | Count | Geometry | Checks |
@@ -107,8 +172,8 @@ Every one of the 76 switches goes into the plate the same way round: the side wi
 | Case tray | 1 (+2 halves) | floor 1.6 + walls 2.0 on the `plate-outline.json` outline; 0.3 from the PCB; 22 floor holes; USB-C cutout | `wall thickness`, `case walls clear the PCB`, `plate flush with the case outer face`, `case split`, `printable *` |
 | Switches | 76 | Gateron LP Magnetic Jade [SPEC] dimensions. All 76 in the same way round (thumbs with their 20 deg tilt): logo / Hall sensor side SOUTH (toward you), LED window NORTH (toward the USB-C). Read from each key's Hall sensor position (4.30 from the centre) | `switch orientation (sensor side)`, `switch PCB holes = drawing`, `switch peg / post fit` |
 | Keycaps + stems | 76 + 76 | F5 flat 18.29, 1.0 gaps | `cap gap`, `caps at bottom-out` |
-| Lower standoffs / upper spacers | 22 / 22 | hex AF 3.5, 3.0 / 1.30 | `standoff reach`, `lower standoffs vs bottom parts`, `upper spacers vs switch housings` |
-| Screws | 22 + 22 | top ISO 7380 M2x5; bottom M2 flat head M2x3 in a floor countersink | `screw lengths / thread`, `bottom screw heads vs the floor underside`, `top screw heads vs the plate top` |
+| Lower standoffs / upper spacers / washers | 22 / 22 / 22 | hex AF 4.0 x 8.0 (H22 round OD 3.0) / round OD 4.0 x 1.0 / ISO 7092 OD 4.5 x 0.3 | `standoff reach`, `standoff vs PCB contact`, `lower standoffs vs copper pads`, `lower standoffs vs bottom parts`, `upper spacers vs switch housings` |
+| Screws | 22 + 22 | top ISO 7380 M2x6; bottom ISO 7046 M2x3 flat head in a floor countersink | `screw lengths / thread`, `bottom screw heads vs the floor underside`, `top screw heads vs the plate top` |
 | Bottom parts | 407 modelled (J1 + 406; the board has 409 footprints on the bottom, J2 and J400 are not-fitted pad rows) | courtyard - 0.25 x datasheet height (`PART_HEIGHT`; a footprint with no height FAILs `bottom part heights known`) | `PCB and bottom parts clear the case`, `rev B brain parts clear the case`, `bottom part heights known`, `no part overlaps` |
 | SW700, J700, U800, cell, receiver, button cap | 1 each | envelopes (`wireless.py`); positions from `PWR_SW_AT`, `PCB_PENDING` / the board, `BATT_AT`, `RX_SLOT_FROM_BACK` | the `wireless_checks.py` lines |
 | USB-C J1 | 1 | fab outline x 3.31; THT leads above the PCB per footprint (`USB_TOP_TAILS`) | `USB-C on the back edge centre`, `USB-C opening clears the connector`, `USB-C cutout parameter`, `USB-C leads above the PCB` |
@@ -144,7 +209,8 @@ Nearest case surface, post or screw to any brain part: 1.20 mm (the floor under 
 | `SW_ABOVE_PLATE`, `SW_SHOULDER_TO_CASE` | 3.35, 2.50 | [SPEC] |
 | `SW_PEG_D`, `SW_PEG_X`, `SW_PCB_PEG_HOLE`, `SW_PCB_POST_HOLE` | 1.70, 5.075, 1.70, 5.20 | [SPEC] |
 | `SW_SENSOR_OFFSET`, `SW_TURN_EXCEPT` | 4.30, none | [SPEC] / `pcb/tools/underkeys.py` |
-| `STANDOFF_LOW_H`, `STANDOFF_HEIGHT` | 8.0, 1.30 (= 2.50 - 1.20) | see open question 2 |
+| `STANDOFF_LOW_H`, `STANDOFF_AF`, `STANDOFF_ROUND` | 8.0, 4.0, `{H22: 3.0}` | stocked sizes; round at H22 because of the U303 pin 3 pad |
+| `STANDOFF_HEIGHT` = `SPACER_H` + `WASHER_T` | 1.30 = 1.0 + 0.3 (= 2.50 - 1.20), OD 4.0 / 4.5 | see open question 2 |
 | `PWR_*`, `BATT_*`, `RX_*`, `RADIO_*` | see model.py | "Wireless case" above; `BATT_L/W/T` 52 / 34 / 4.0, `BATT_SWELL` 0.10, `BATT_AT` (108.5, 78.3), `BATT_BEND_R` 7.8, `BATT_LEAD_L` 50; `RX_*` from `cad/receiver/shell.json` |
 | `USB_FLOOR_POCKET`, `USB_POCKET_MARGIN` | True, 0.5 | floor pocket under the USB-C |
 | `TOP_SCREW_MODE`, `BOTTOM_SCREW_MODE` | button, countersunk | see "Thinner and flusher" |
@@ -158,7 +224,7 @@ Nearest case surface, post or screw to any brain part: 1.20 mm (the floor under 
 
 ## Current result (`cad/out/check-report.txt`, 2026-12-11)
 
-**0 FAIL, 3 WARN** (2026-12-16, `make cad`): the two below plus `OPEN: cell lead vs antenna keep-out` (8.8 mm against 10: the lead has to leave J700's plug towards the antenna; owner decision, `docs/wireless.md` 3.7).
+**0 FAIL, 4 WARN** (2026-12-17, `make cad`, default arm variant; the push-push variant gives the same): the two below, the power-button worst-case stack (reported, not a margin) plus `OPEN: cell lead vs antenna keep-out` (8.8 mm against 10: the lead has to leave J700's plug towards the antenna; owner decision, `docs/wireless.md` 3.7).
 
 - WARN `switch peg / post fit`: the 1.70 pegs go into 1.70 holes (the drawing's value), line to line (question 3).
 - WARN `OPEN: upper spacer reading` (question 2).

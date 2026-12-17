@@ -38,7 +38,8 @@ class Report(unittest.TestCase):
         text = "\n".join(self.rows)
         for name in ("no part overlaps", "switch pegs / post fit the PCB holes", "caps at bottom-out", "cap gap >= 0.99 mm",
                      "lower standoffs vs bottom parts", "upper spacers vs switch housings", "parts present",
-                     "plate cut-outs at switch centres", "plate holes = PCB holes"):
+                     "plate cut-outs at switch centres", "plate holes = PCB holes", "standoff vs PCB contact",
+                     "lower standoffs vs copper pads", "hardware is standard sizes", "PCB model is current"):
             self.assertRegex(text, r"(?m)^PASS %s\b" % re.escape(name), name)
         # the wireless case uses 8 mm standoffs: the floor pocket is off there (INFO), on in the wired case (PASS)
         self.assertRegex(text, r"(?m)^(PASS|INFO) USB-C floor pocket\b")

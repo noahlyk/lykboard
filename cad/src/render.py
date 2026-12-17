@@ -291,7 +291,7 @@ def section_cut(model, path, o, d, s0, s1, k, xlabel, title, label_x=None, size=
     cut = Face.make_rect(s1 - s0, 60, Plane(origin=o, x_dir=d, z_dir=d.cross(Vector(0, 0, 1))).shift_origin(o + d * ((s0 + s1) / 2)))
     labels = {"pcb": "PCB 1.2", "plate": "plate 1.2", "case": "case", "switch": "switch (Gateron spec)",
               "stem": "stem", "tape": "tape",
-              "cap": "F5 cap", "standoff": "lower standoff", "spacer": "upper spacer", "screw_top": "M2 screw",
+              "cap": "F5 cap", "standoff": "lower standoff", "spacer": "upper spacer", "washer": "washer", "screw_top": "M2 screw",
               "screw_bottom": "M2 screw", "part": "bottom parts", "usb": "USB-C", "foot": "foot"}
     fig, ax = plt.subplots(figsize=size, dpi=120)
     seen = set()

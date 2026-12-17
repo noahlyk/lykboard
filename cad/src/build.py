@@ -9,7 +9,7 @@
 3. writes cad/step/*.step, cad/stl/*.stl, cad/renders/*.png, cad/out/summary.json
 Run cad/src/check.py afterwards (make cad does both).
 """
-import json, os, shutil, subprocess, sys, time
+import hashlib, json, os, shutil, subprocess, sys, time
 
 SRC = os.path.dirname(os.path.abspath(__file__))
 HERE = os.path.dirname(SRC)                      # cad/ (params.json, step/, stl/, renders/, out/)
@@ -64,6 +64,26 @@ def extract():
 import model as M                                  # noqa: E402
 
 
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def pcb_source(m):
+    """proof that the CAD of the keyboard board comes from the CURRENT pcb/kicad files: SHA-256 of the KiCad board / plate / outline as they were
+    when this build read them (the snapshot hashes extract.py stored in board.json), the footprint counts, the parts the model made of them, and the
+    SHA-256 of the STEP files written now.  check.py recomputes the hashes of the files on disk and FAILs on any difference (stale model)."""
+    src = m.data["source"]
+    parts = [p for p in m.parts if p["group"] in ("part", "usb")]
+    n_b = sum(len(p["locs"]) if p.get("locs") else 1 for p in parts if p["group"] == "part")
+    return {"files": src["files"], "footprints": src["footprints"], "bottom_footprints_modelled": n_b + 1,   # + J1
+            "rev_c_refs": list(__import__("wireless").REV_C_REFS), "holes": len(m.holes), "switches": len(m.keys),
+            "step_sha256": {n: sha256(os.path.join(HERE, "step", n)) for n in ("pcb.step", "plate.step", "lykboard-assembly.step")}}
+
+
 def params(m):
     """the numbers a native CAD rebuild (SolidCraft) needs, in the CAD frame (Z 0 = PCB top, mm)"""
     r = lambda v: round(v, 3)       # noqa: E731
@@ -80,6 +100,7 @@ def params(m):
                   "fixing": "22 M2 screws into the lower standoffs + double-sided tape on the wall tops"},
         "pcb": {"thickness": M.PCB_T, "top_z": 0.0, "bottom_z": -M.PCB_T, "size": [r(m.BW), r(m.BH)]},
         "standoff": {"lower_height": M.STANDOFF_LOW_H, "upper_height": M.STANDOFF_HEIGHT, "across_flats": M.STANDOFF_AF,
+                     "upper_stack": {"spacer_h": M.SPACER_H, "spacer_od": M.SPACER_OD, "washer_t": M.WASHER_T, "washer_od": M.WASHER_OD, "washer": "ISO 7092 M2"},
                      "thread": "M2", "upper_bore": M.SPACER_BORE, "count": len(m.holes),
                      "floor_to_plate_underside": r(L["plate_bot"] - L["floor_top"]),
                      "note": "upper height = 2.50 shoulder-to-case [SPEC KS-33CF10B030NW-D272] - 1.20 plate; lower height = stock M2 F-F hex standoff"},
@@ -115,6 +136,7 @@ def params(m):
                    "plate_window": M.PLATE_WINDOW},
         "split": {"x": m.split_x, "lap": M.SPLIT_LAP, "fit_gap": M.SPLIT_FIT_GAP},
         "z_levels": {k: r(v) for k, v in L.items()},
+        "pcb_source": pcb_source(m),
         "travel": M.SW_TRAVEL,
         "wireless": {"power_switch_at_key_area": list(M.PWR_SW_AT), "button_dish": [M.PWR_DISH[0], M.PWR_DISH[1], __import__("wireless").switch_geom(M, m)["dish_d"]], "button_diameter": M.PWR_CAP_D,
                      "cell": [M.BATT_L, M.BATT_W, M.BATT_T], "cell_at_key_area": list(M.BATT_AT),
@@ -203,11 +225,11 @@ def main():
         render.wireless_views(m, R)
         if M.RX_LATCH == "pushpush":
             render.pushpush_views(m, R)
-        offs = {"cell": 12, "receiver": 4, "button_cap": 4, "power_sw": 16, "batt_conn": 16, "radio": 16, "foot": -30, "screw_bottom": -18, "case": 0, "standoff": 8, "part": 16, "usb": 16, "usb_tail": 16, "pcb": 16, "spacer": 28,
+        offs = {"cell": 12, "receiver": 4, "button_cap": 4, "power_sw": 16, "batt_conn": 16, "radio": 16, "foot": -30, "screw_bottom": -18, "case": 0, "standoff": 8, "part": 16, "usb": 16, "usb_tail": 16, "pcb": 16, "spacer": 28, "washer": 31,
                 "tape": 33, "plate": 42, "switch": 56, "stem": 56, "screw_top": 52, "cap": 80}
         layers = []                       # bottom to top: the painter draws whole layers in this order
         for li, g in enumerate(("foot", "screw_bottom", "case", "button_cap", "receiver", "cell", "standoff", "part", "power_sw",
-                                "batt_conn", "radio", "usb", "pcb", "usb_tail", "spacer", "tape", "plate",
+                                "batt_conn", "radio", "usb", "pcb", "usb_tail", "spacer", "washer", "tape", "plate",
                                 "screw_top", "switch", "stem", "cap")):
             if g == "case":
                 its = render.scene(m, ["none"], extra=[(m.case_left, render.RENDER_COLORS["case_left"], 0),

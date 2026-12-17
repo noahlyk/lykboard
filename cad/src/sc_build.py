@@ -88,11 +88,17 @@ def main(lst, out):
     name(base_c, "Switch base (teal)", "switch")
     name(st[0], "Stem", "stem")
     name(cp[0], "Keycap F5 flat", "cap")
-    for cname, new, col in (("Standoffs", "Standoff M2 hex 3.0 mm", "standoff"), ("Spacers", "Spacer 1.30 mm", "spacer")):
+    so = P["standoff"]
+    us = so["upper_stack"]
+    sw_top_l, sw_bot_l = P["screws"]["top"]["length"], P["screws"]["bottom"]["length"]
+    for cname, new, col in (("Standoffs", "Standoff M2 F-F hex AF %.1f x %g mm" % (so["across_flats"], so["lower_height"]), "standoff"),
+                            ("Spacers", "Spacer M2 round %g mm" % us["spacer_h"], "spacer"),
+                            ("Washers", "Washer ISO 7092 M2 %g mm" % us["washer_t"], "washer")):
         for i, c in enumerate(child_comps(cname)[1]):
             name(c, new + (" (rotated)" if i else ""), col)
-    for cname, new, col in (("Screws (top)", "Screw top M2x5 button head", "screw"), ("Screws (bottom)", "Screw bottom M2x3 countersunk", "screw"),
-                            ("Feet", "Foot 1.0 mm", "foot")):
+    for cname, new, col in (("Screws (top)", "Screw top M2x%g button head" % sw_top_l, "screw"),
+                            ("Screws (bottom)", "Screw bottom M2x%g countersunk" % sw_bot_l, "screw"),
+                            ("Feet", "Foot %.1f mm" % P["thin"]["foot_h"], "foot")):
         name(child_comps(cname)[1][0], new, col)
     plate_kids = {c["name"]: c for c in child_comps("Top plate")[1]}
     name(plate_kids["plate"], "Top plate FR4 1.2 mm", "plate")

@@ -34,7 +34,14 @@
  "standoff": {
   "lower_height": 8.0,
   "upper_height": 1.3,
-  "across_flats": 3.5,
+  "across_flats": 4.0,
+  "upper_stack": {
+   "spacer_h": 1.0,
+   "spacer_od": 4.0,
+   "washer_t": 0.3,
+   "washer_od": 4.5,
+   "washer": "ISO 7092 M2"
+  },
   "thread": "M2",
   "upper_bore": 2.2,
   "count": 22,
@@ -241,6 +248,30 @@
   "wall_top": 1.15,
   "foot_bot": -11.8
  },
+ "pcb_source": {
+  "files": {
+   "steno.kicad_pcb": "e4cd431c631c7f2f1ef5fd81c71866beb5fe93e6caaa08d768a905cf522988d4",
+   "plate.kicad_pcb": "71187cc1dbc29b544e1877141a3098cf24af3acc87836ae463c653aee8b2c482",
+   "plate-outline.json": "f65021b9f6fdcfcdd8f0cf867f0bfcab81ee7915837be56c5c26a7ada9234fa2"
+  },
+  "footprints": {
+   "total": 704,
+   "bottom": 606
+  },
+  "bottom_footprints_modelled": 600,
+  "rev_c_refs": [
+   "SW700",
+   "J700",
+   "U800"
+  ],
+  "holes": 22,
+  "switches": 76,
+  "step_sha256": {
+   "pcb.step": "9f1ff73103e7f7067c353eb8ef3305c8375f9166d21520865c858d66f4698a62",
+   "plate.step": "b1c8b6a89959f1decb7b3b3afba6fbe3f0f47dd1611ac71eee7e1c5242255417",
+   "lykboard-assembly.step": "a31f02f393efb3b391bf4d43f7ad5211af6edb2b94db957cae0e2df11e45b1ac"
+  }
+ },
  "travel": 3.5,
  "wireless": {
   "power_switch_at_key_area": [
@@ -312,6 +343,11 @@
    0.05,
    0.05,
    0.055
+  ],
+  "washer": [
+   0.06,
+   0.06,
+   0.065
   ],
   "screw": [
    0.05,

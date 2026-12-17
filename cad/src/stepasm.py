@@ -26,7 +26,7 @@ TREE = {
     "stem": ("Keycaps", "Stems"), "cap": ("Keycaps", "Caps"),
     "power_sw": ("PCB assembly", "Rev C parts"), "batt_conn": ("PCB assembly", "Rev C parts"),
     "radio": ("PCB assembly", "Rev C parts"), "button_cap": ("Case",), "cell": ("Battery",), "receiver": ("Receiver (stowed)",), "pp_carrier": ("Receiver (stowed)",), "pp_spring": ("Receiver (stowed)",), "pp_pin": ("Receiver (stowed)",),
-    "standoff": ("Mounting", "Standoffs"), "spacer": ("Mounting", "Spacers"),
+    "standoff": ("Mounting", "Standoffs"), "spacer": ("Mounting", "Spacers"), "washer": ("Mounting", "Washers"),
     "screw_top": ("Mounting", "Screws (top)"), "screw_bottom": ("Mounting", "Screws (bottom)"),
 }
 
