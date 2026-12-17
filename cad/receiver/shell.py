@@ -191,7 +191,7 @@ def main():
     if volume > 0.002:
         print(f"INTERFERENCE bottom / top: {volume:.3f} mm3")
         bad = True
-    for name, half, colour in (("bottom", bottom, (0.15, 0.15, 0.17)), ("top", top, (0.2, 0.2, 0.23))):
+    for name, half, colour in (("bottom", bottom, (0.05, 0.05, 0.055)), ("top", top, (0.05, 0.05, 0.055))):
         if len(half.solids()) != 1:
             print(f"{name}: {len(half.solids())} separate solids")
             bad = True

@@ -14,8 +14,8 @@ from build123d import Face, Plane, Vector             # noqa: E402
 
 import model as M                                     # noqa: E402
 
-RENDER_COLORS = {"case_left": (0.40, 0.40, 0.44), "case_right": (0.52, 0.52, 0.55),     # split-case and inside views
-                 "case_grey": (0.45, 0.45, 0.48), "button": (0.85, 0.45, 0.15)}                  # (the case and button are black)
+RENDER_COLORS = {"case_left": (0.12, 0.12, 0.13), "case_right": (0.16, 0.16, 0.17),     # split-case and inside views
+                 "case_grey": (0.13, 0.13, 0.14), "button": (0.04, 0.04, 0.045)}                 # everything we design is black (owner 2026-12-17): near-black, the shading shows the shape
 MAX_EDGE = 6.0           # mm: big triangles are split so the painter's sort works on large flat faces
 
 
@@ -57,9 +57,19 @@ def scene(model, groups=None, offsets=None, extra=None):
     for p in model.parts:
         if groups and p["group"] not in groups:
             continue
+        dz = offsets.get(p["group"], 0.0)
+        real = p.get("real") if p["group"] in ("power_sw", "batt_conn", "radio") else None
+        if real is not None:                                   # the modelled rev C parts, in their own colours
+            for ch in (list(real.children) or [real]):
+                try:
+                    c = tuple(ch.color.to_tuple()[:3])
+                except Exception:
+                    c = p["color"]
+                v, f = mesh(ch)
+                out.append((v + [0, 0, dz], f, c))
+            continue
         v, f = mesh(p["shape"])
         col = p["color"]
-        dz = offsets.get(p["group"], 0.0)
         for loc in (p["locs"] or [None]):
             vv = v if loc is None else v @ _trsf(loc)[:, :3].T + _trsf(loc)[:, 3]
             out.append((vv + [0, 0, dz], f, col))
@@ -173,42 +183,54 @@ def wireless_views(model, folder):
     inside = ["standoff", "cell", "receiver", "power_sw", "batt_conn", "radio", "usb"]
     wire = [(W.wire_shape(M, m), (0.8, 0.15, 0.1), 0), (cap, orange, 0)]
     draw(scene(m, inside, extra=case + wire), out("inside.png"), 90, -90,
-         "Inside, from above (PCB off): cell bay and lead, receiver stowed in the right wall, rev C parts that hang under the PCB")
+         "Inside, from above (PCB off): cell bay and lead, receiver stowed in the back wall, rev C parts that hang under the PCB")
     draw(scene(m, inside, extra=case + wire), out("inside-iso.png"), 38, -68, "Inside, three-quarter view")
     off = 14.0
     halves = W.real_shell(M, m)
     if halves:
-        parts = [(h, (0.25, 0.35, 0.65), 0) for h in W.shell_in_pocket(M, m, halves, off)]
+        parts = [(h, (0.06, 0.06, 0.065), 0) for h in W.shell_in_pocket(M, m, halves, off)]
     else:
         parts = [(next(p["shape"] for p in m.parts if p["name"] == "receiver").moved(__import__("build123d").Location((off, 0, 0))),
-                  (0.25, 0.35, 0.65), 0)]
-    draw(scene(m, ["none"], extra=case + parts), out("pocket.png"), 24, -18,
-         "Receiver pocket in the right side wall (receiver pulled out %.0f mm): finger scoop over the mouth, latch arm beside it" % off,
-         focus=((rx["face"], rx["yc"], rx["floor"] + 3), 32, 18), size=(13, 7.5))
+                  (0.06, 0.06, 0.065), 0)]
+    draw(scene(m, ["none"], extra=case + parts), out("pocket.png"), 26, 62,
+         "Receiver pocket in the back wall (receiver pulled out %.0f mm): finger scoop over the mouth, latch arm beside it" % off,
+         focus=((rx["X"], rx["Y"], rx["floor"] + 3), 32, 18), size=(13, 7.5))
     if halves:
-        draw(scene(m, ["none"], extra=[(halves[0], (0.30, 0.34, 0.55), 0), (halves[1], (0.45, 0.50, 0.75), 9.0)]), out("dongle-shell.png"), 30, -35,
+        draw(scene(m, ["none"], extra=[(halves[0], (0.07, 0.07, 0.075), 0), (halves[1], (0.12, 0.12, 0.13), 9.0)]), out("dongle-shell.png"), 30, -35,
              "Dongle shell (board v3): bottom half with the board's groove and ledges, top half lifted 9 mm (collar, saddle, button and LED holes)",
              size=(13, 7.5))
-    arm = m.case & W.box(rx["face"] - 20, rx["face"] + 2, rx["yc"] - 14, rx["yc"] + 14, L["floor_bot"] - 1, rx["dimple_z"])
+    arm = m.case & W.lbox(M, m, rx["face"] - 20, rx["face"] + 2, -14, 14, L["floor_bot"] - 1, rx["dimple_z"])
     rxs = next(p["shape"] for p in m.parts if p["name"] == "receiver")
-    low = rxs & W.box(rx["face"] - 60, rx["face"] + 1, rx["yc"] - 20, rx["yc"] + 20, rx["z0"] - 1, rx["dimple_z"])
-    draw(scene(m, ["none"], extra=[(arm, grey, 0), (low, (0.25, 0.35, 0.65), 0)]), out("pocket-latch.png"), 90, -90,
+    low = rxs & W.lbox(M, m, rx["face"] - 60, rx["face"] + 1, -20, 20, rx["z0"] - 1, rx["dimple_z"])
+    fx, fy = W.rx_xy(M, m, rx["face"] - 8, rx["yc"] + 4)
+    draw(scene(m, ["none"], extra=[(arm, grey, 0), (low, (0.06, 0.06, 0.065), 0)]), out("pocket-latch.png"), 90, -90,
          "Latch, cut at the bump height: the arm is free on both sides, the bump sits in the receiver's dimple",
-         focus=((rx["face"] - 8, rx["yc"] + 4, rx["dimple_z"]), 14, 9), size=(12, 8))
-    plane_cut(m, out("section-switch.png"), (sw["X"], 0, 0), (0, 1, 0), sw["front"] - 12, sw["yf"] + 3,
-              "Section through the power button, off (released): flush with the wall plane, back wall to the right", "Y mm")
+         focus=((fx, fy, rx["dimple_z"]), 14, 9), size=(12, 8))
+    from build123d import Box, Location, Sphere
     moving = [p for p in m.parts if p["name"] in ("button cap", "SW700")]
     was = [p["shape"] for p in moving]
     body, plunger = W.switch_shapes(M, m)
-    step = __import__("build123d").Location((0, -M.PWR_SW_LATCH, 0))
-    for p in moving:
-        p["shape"] = p["shape"].moved(step) if p["name"] == "button cap" else body + plunger.moved(step)
-    plane_cut(m, out("section-switch-on.png"), (sw["X"], 0, 0), (0, 1, 0), sw["front"] - 12, sw["yf"] + 3,
-              "The same, on (latched %.1f in): face level with the dish floor" % M.PWR_SW_LATCH, "Y mm")
-    for p, s in zip(moving, was):
-        p["shape"] = s
-    plane_cut(m, out("section-pocket.png"), (rx["face"] - 1.0, 0, 0), (0, 1, 0), rx["yc"] - 16, rx["yc"] + 16,
-              "Section across the receiver pocket at the latch bump", "Y mm")
+    tol = (0.15, 0.45, 0.85)
+    rch = {r: W.probe_reach(M, m, r) for r in (M.PWR_BALL_D / 2, M.PWR_FINGER_R)}
+    for fname, d, label in (("section-switch.png", 0.0, "off (released)"), ("section-switch-on.png", M.PWR_SW_LATCH, "on (latched, +%.1f)" % M.PWR_SW_LATCH),
+                            ("section-switch-full.png", M.PWR_SW_FULL, "full push (+%.1f)" % M.PWR_SW_FULL)):
+        step = Location((0, -d, 0))
+        for p in moving:
+            p["shape"] = p["shape"].moved(step) if p["name"] == "button cap" else body + plunger.moved(step)
+        face = sw["recess"] + d                                                # cap face depth behind the wall plane
+        probes = [(Box(60, 1.5, 60).moved(Location((sw["X"], sw["yf"] + 0.75, sw["zc"]))), (0.4, 0.4, 0.45), "flat plate on the wall")]
+        for r, col, lab in ((M.PWR_BALL_D / 2, (0.85, 0.1, 0.1), "6 mm ball"), (M.PWR_FINGER_R, (0.1, 0.35, 0.85), "fingertip pad (r %.0f)" % M.PWR_FINGER_R)):
+            tip = min(rch[r], face)
+            probes.append((Sphere(r).moved(Location((sw["X"] + (0 if r < 4 else 0), sw["yf"] + r - tip, sw["zc"] + (0 if r > 4 else -0.0)))), col, lab))
+        plane_cut(m, out(fname), (sw["X"], 0, 0), (0, 1, 0), sw["front"] - 6, sw["yf"] + 6,
+                  "Power button section, %s: cap face %.2f behind the wall plane, dish %.2f deep (plate, ball, pad at their reach)"
+                  % (label, face, sw["dish_d"]), "Y mm", extra=probes, zlim=(sw["zc"] - 9, sw["zc"] + 8))
+        for p, s_ in zip(moving, was):
+            p["shape"] = s_
+    for p, s_ in zip(moving, was):
+        p["shape"] = s_
+    plane_cut(m, out("section-pocket.png"), (0, rx["Y"] - 1.0, 0), (1, 0, 0), rx["X"] - 16, rx["X"] + 16,
+              "Section across the receiver pocket 1 mm inside the back wall, at the latch bump (looking towards the front)", "X mm")
     b = W.batt_geom(M, m)
     ylip = W.key_xy(m, (0, b["yc"] - M.BATT_L / 3))[1]
     xa, xb = sorted((W.key_xy(m, (b["ox0"], 0))[0], W.key_xy(m, (b["ox1"], 0))[0]))
@@ -216,7 +238,7 @@ def wireless_views(model, folder):
               "Section across the cell bay at a retaining lip (cell 4.0 thick, shown seated; swells to 4.4)", "X mm")
 
 
-def plane_cut(model, path, o, d, s0, s1, title, xlabel):
+def plane_cut(model, path, o, d, s0, s1, title, xlabel, extra=(), zlim=None):
     """vertical section along d through o, s measured in CAD coordinates"""
     o, d = Vector(*o), Vector(*d)
     s_lo, s_hi = s0 - (o.dot(d)), s1 - (o.dot(d))
@@ -244,8 +266,16 @@ def plane_cut(model, path, o, d, s0, s1, title, xlabel):
             c = {"case": RENDER_COLORS["case_grey"], "button_cap": RENDER_COLORS["button"]}.get(group, col)
             ax.add_patch(PathPatch(Path(verts, codes), facecolor=c, edgecolor="black", lw=0.5, label=None if group in seen else group))
             seen.add(group)
+    for shp, col, lab in extra:                              # probes (plate, balls, fingertip): outlines over the section
+        sec = shp.intersect(cut)
+        for f in (sec.faces() if sec is not None else []):
+            pts = [e.position_at(t / 24) for e in f.outer_wire().edges() for t in range(24)]
+            ax.add_patch(PathPatch(Path([(q.dot(d), q.Z) for q in pts] + [(pts[0].dot(d), pts[0].Z)],
+                                        [Path.MOVETO] + [Path.LINETO] * (len(pts) - 1) + [Path.CLOSEPOLY]), facecolor=col, alpha=0.35,
+                                   edgecolor=col, lw=1.2, label=lab if lab not in seen else None))
+            seen.add(lab)
     ax.set_xlim(s0, s1)
-    ax.set_ylim(model.L["foot_bot"] - 1, model.L["plate_top"] + 5)
+    ax.set_ylim(zlim[0] if zlim else model.L["foot_bot"] - 1, zlim[1] if zlim else model.L["plate_top"] + 5)
     ax.set_aspect("equal")
     ax.set_xlabel(xlabel)
     ax.set_ylabel("Z mm")

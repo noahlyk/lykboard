@@ -25,12 +25,7 @@ def write(name, label, children):
 GOLD = (0.85, 0.7, 0.2)
 GREEN, METAL, BLACK, WHITE = (0.05, 0.3, 0.12), (0.6, 0.62, 0.66), (0.1, 0.1, 0.1), (0.9, 0.9, 0.85)
 
-# E73-2G4M08S1C: 13 x 18 x 3.0 overall; antenna at footprint +y = model -y
-write("e73-2g4m08s1c.step", "E73-2G4M08S1C", [
-    box(-6.5, 6.5, -9, 9, 0, 0.8, GREEN, "module board"),
-    box(-5.1, 5.1, -4.6, 7.6, 0.8, 3.0, METAL, "shield can"),
-    box(-3.8, 3.8, -8.3, -6.6, 0.8, 1.8, WHITE, "ceramic antenna"),
-])
+# e73-2g4m08s1c.step: the detailed model now comes from pcb/tools/part_models.py (copy in this folder; board v3 uses the BC840M, the E73 footprint is the old v2)
 
 def oval_y(w, h, y1, y2, zc):
     """stadium cross-section w x h centred on (0, zc), extruded along y from y1 to y2"""

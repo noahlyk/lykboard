@@ -13,7 +13,7 @@ samples arrive and re-run `make cad`.
 """
 import json, math, os, sys
 
-from build123d import (Align, Axis, Box, GeomType, Cone, Cylinder, Edge, Face, Kind, Location, Plane,
+from build123d import (Align, Axis, Box, GeomType, Cone, Cylinder, Edge, Face, Kind, Location, Plane, Solid,
                        RectangleRounded, RegularPolygon, Vector, Wire, extrude, fillet, import_step, offset)
 
 # =====================================================================================
@@ -191,6 +191,7 @@ USB_POCKET_BORDER = 1.9           # cable relief: the shell outline grown by thi
                                   # it may break out through the case bottom (a rounded notch); None = as wide as the skins allow, closed
 USB_POCKET_R = 2.2                # pocket corner radius (the plug overmould is a rounded rectangle; 2.2 of the 2.875 half height is nearly a stadium)
 USB_POCKET_RIM = 0.35             # fillet on the pocket's outer rim (a soft edge instead of a knife edge in the printed wall face; 0 = off)
+USB_FUNNEL = (1.8, 1.8, 0.8)      # lead-in dish round the cable relief (owner: a plug should find the port): grows the relief outline by 1.8 each side and 1.8 DOWN (the top stays under the wall top) at the wall face, tapering to the relief outline 0.8 deep; None = off
 USB_POCKET_SKIN = 0.6             # check: material kept above and behind the pocket (printed; under the plate), and below it unless it breaks out
 USB_POCKET_OPEN_BOTTOM = False    # True: pocket runs out through the floor underside (no skin below): admits 6.4 mm tall overmoulds, costs the floor edge strip
 USB_PLUG_CLEAR = 0.2              # check: plug overmould to pocket wall, each side
@@ -215,31 +216,40 @@ PLATE_LIGAMENT_MIN = 0.4          # check: plate material left between a counter
 # (the frame of pcb/tools/placement.json "wireless"); check.py FAILs if the board's SW700 is elsewhere.  The NC leads
 # 5 / 6 have no pads (clip them): they would sit on standoff H2.
 PWR_SW_AT = (134.5, 4.5)
-PWR_SW_BODY = (5.8, 5.1, 5.8)     # width, depth, height below the PCB
-PWR_SW_GUIDE = (3.6, 2.2, 3.0)    # bushing in front of the body: width, length, height
-PWR_SW_PLUNGER = (2.4, 2.9, 2.0)  # width, length past the bushing (released), height
+PWR_SW_BODY = (5.8, 5.1, 5.8)     # width, depth, height below the PCB (drawing X-XKB5858-Z-F rev A1: 5.80 +-0.10 x 5.10 +-0.10 x 5.80)
+PWR_SW_GUIDE = (3.6, 2.45, 3.0)   # bushing in front of the body: width 3.60, height 3.00 [drawing], length 2.45 (scaled off the drawing: 2.36 in the plan view, 2.52 in the side view; not dimensioned)
+PWR_SW_PLUNGER = (2.0, 2.65, 2.0) # plunger: 2.00 high [drawing], 2.0 wide (scaled), 2.65 long past the bushing (guide + plunger = 5.10 [drawing, +-0.2], the split is scaled)
 PWR_SW_AXIS = 2.9                 # plunger axis below the PCB bottom
-PWR_SW_LATCH = 1.5                # latched position, mm further in
-PWR_SW_FULL = 2.0                 # full push
-# Button: a ROUND printed cap in a round bore, flush with the wall face when off, in a finger dish.  The cap goes into the
-# case from inside before the board: its flange stops it behind the bore's web (never comes out, never proud), flats on the
-# flange stop it turning, and the plunger slides into its rear socket as the board goes in.  Depths are from the wall face.
+PWR_SW_LATCH = 1.5                # latched position, mm further in [drawing: lock stroke 1.5 +-0.2]
+PWR_SW_FULL = 2.0                 # full push [drawing: full stroke 2.0 +-0.2]
+PWR_SW_TOL = 0.2                  # the drawing's tolerance on both strokes and on the 5.10 plunger projection (X.xx +-0.20)
+# Button: a ROUND printed cap in a round bore, in a finger dish.  The cap goes into the case from inside before the board: its flange
+# stops it behind the bore's web (never comes out, never proud), flats on the flange stop it turning, and the plunger tip meets its rear
+# face.  Depths are from the wall face.  The switch is bought and the PCB is ordered: the plunger tip is only t_tip = 1.15 mm behind the wall
+# face, so the cap face can be recessed at most t_tip - PWR_CAP_FACE_T; the recess is DERIVED (PWR_CAP_RECESS None) and the dish depth is
+# a relation: dish_depth = recess + full push + PWR_DISH_MARGIN, so the cap face at full push always stays PWR_DISH_MARGIN above the dish bottom.
 PWR_CAP_D = 5.4                   # button diameter (limited by the PCB: the plunger axis is only 2.9 under it)
-PWR_CAP_RECESS = 0.2              # button face behind the wall face when released (switch off)
-PWR_CAP_SOCKET = 0.75             # depth of the socket over the plunger tip
+PWR_CAP_FACE_T = 0.6              # face plate in front of the plunger tip (printable minimum)
+PWR_CAP_RECESS = None             # face behind the wall face when released = t_tip - PWR_CAP_FACE_T (0.55); a number overrides
+PWR_CAP_SOCKET = 0.2              # depth of the socket over the plunger tip (short: the hollow floor must not meet the bushing at full push)
 PWR_CAP_SOCKET_FIT = 0.05         # per side
 PWR_CAP_HOLLOW = (3.9, 3.3)       # rear cavity, clears the switch bushing over the travel (W x H)
-PWR_CAP_FLANGE_R, PWR_CAP_FLANGE_X, PWR_CAP_FLANGE_T = 3.5, 3.4, 0.8     # flange radius, side flats at +-X, thickness (top flat = the button radius)
-PWR_FLANGE_GAP = 0.15             # flange to web when released (< PWR_CAP_RECESS, so the face can never be proud)
+PWR_CAP_FLANGE_R, PWR_CAP_FLANGE_X, PWR_CAP_FLANGE_T = 3.5, 3.4, 0.5     # flange radius, side flats at +-X, thickness (top flat = the button radius)
+PWR_FLANGE_GAP = 0.15             # flange to web when released (< recess, so the face can never be proud)
 PWR_FLANGE_FIT = 0.15             # per side, flange in its pocket
 PWR_BORE_D = 5.8                  # bore through the web
 PWR_DISH = (14.0, 10.0)           # finger dish in the wall face: ellipse W x H, centred on the button ...
-PWR_DISH_D = 1.5                  # ... sloping down to the bore at this depth
-PWR_WEB_T = 0.8                   # wall left behind the dish floor (the flange stop)
+PWR_DISH_D = None                 # ... sloping down to the bore at this depth = recess + full push + PWR_DISH_MARGIN (a number overrides)
+PWR_DISH_MARGIN = 0.3             # dish bottom below the cap face at full push (owner: 0.3 to 0.5)
+PWR_DISH_CEIL = (1.5, -1.3)       # above Z -1.3 (the boss top, PCB side) the dish is no deeper than 1.5: keeps 0.5 of wall
+PWR_WEB_T = 0.45                  # wall left behind the dish floor (the flange stop); the flange must stay clear of the switch body at full push
+PWR_BODY_CLEAR = 0.1              # check: flange rear to the switch body front at full push + tolerance
 PWR_BOSS_BACK = 3.5               # the wall is thickened inward (below the PCB) to this depth ...
 PWR_BOSS_HALF = 4.6               # ... this far each side of the axis
 PWR_BOSS_TOP = -1.3               # boss top: 0.1 under the PCB
-PWR_FINGER_R = 8.0                # check: a fingertip of this radius reaches the latched button
+PWR_FINGER_R = 5.0                # check: a soft fingertip pad modelled as a ball of this radius (10 wide) reaches the button (the pad gives up to PWR_FINGER_GIVE)
+PWR_FINGER_GIVE = 0.5             # soft pad compression allowed at full push
+PWR_BALL_D, PWR_ROD_D = 6.0, 3.0  # anti-toggle probes: a 6 mm ball and a 3 mm rod pressed from outside
 
 # Cell: YDL 403450 protected LiPo 3.7 V 650 mAh, 4.0 x 34 x 52 mm INCLUDING its protection board, 50 mm 26 AWG leads (red +, black -),
 # JST PH 2.0 (PHR-2) plug fitted (seller's figures, nothing measured yet).  The protection board is the short end the leads leave from.
@@ -270,7 +280,7 @@ RADIO_BODY = (13.0, 18.0, 3.0)    # U800 Ebyte E73-2G4M08S1C, antenna at the fro
 RADIO_ANT_L = 3.1                 # antenna strip of the module
 RADIO_ANT_CLEAR = 10.0            # check: no metal this close to the antenna
 
-# Receiver pocket in the right side wall: our dongle (board v3, cad/receiver/shell.py), plug first, tail flush.  The shell's own numbers come
+# Receiver pocket in the BACK wall (USB-C side, +Y; the owner's call, 2026-12-17: the right wall had the dongle sticking out sideways): our dongle (board v3, cad/receiver/shell.py), plug first, tail flush.  The shell's own numbers come
 # from cad/receiver/shell.json, which shell.py writes after measuring the board's STEP (rerun it after any placement change, then `make cad`);
 # the defaults here are the v3 placement (2026-12-16: 13.6 x 5.0 x 37.5, BC840M, HRO TYPE-C-31-G-03).
 _RX = dict(W=13.6, T=5.0, L=37.5, NOSE=6.8, TAIL_S=26.25, Z0=-1.1, PLUG_W=8.25, PLUG_H=2.40, PLUG_Z=2.14, DIMPLE_FROM_TAIL=1.0, DIMPLE_Z=3.3)
@@ -287,10 +297,11 @@ RX_SHELL_TAIL, RX_SHELL_Z0 = _RX["TAIL_S"], _RX["Z0"]    # the shell STEP's fram
 RX_DIMPLE_FROM_TAIL, RX_DIMPLE_Z, RX_DIMPLE_DEPTH, RX_DIMPLE_R = _RX["DIMPLE_FROM_TAIL"], _RX["DIMPLE_Z"], 0.45, 1.0
 RX_CLEAR_SIDE, RX_CLEAR_UP, RX_CLEAR_END = 0.10, 0.15, 0.15     # slot over the shell: per side, above, at the plug end (print tolerance is the open question)
 RX_SLOT_W, RX_SLOT_H, RX_SLOT_DEPTH = round(RX_W + 2 * RX_CLEAR_SIDE, 3), round(RX_T + RX_CLEAR_UP, 3), round(RX_L + RX_CLEAR_END, 3)
-RX_SLOT_FROM_BACK = 66.65         # near edge of the pocket's outer walls, from the PCB back edge (centre 74.75 as before the shrink)
+RX_SLOT_X = 45.0                  # centre of the slot along the back wall, CAD X (= board x, origin at the PCB's front-left corner).  Chosen with cad/src/rx_search.py:
+#                                   the middle of the widest free stretch between standoffs H5 and H1; check.py 'receiver pocket position' re-runs the search
 RX_SLOT_RECESS = 0.4              # slot floor below the case floor top (1.2 of the 1.6 floor left; the slot top, floor + RX_SLOT_H, stays under the switch posts, Z -3.7)
 RX_SLOT_WALL = 1.2                # side walls and end stop
-RX_SCOOP_W, RX_SCOOP_H, RX_SCOOP_D = 12.0, 2.5, 1.5     # finger scoop over the mouth
+RX_SCOOP_W, RX_SCOOP_H, RX_SCOOP_D = 13.6, 3.0, 1.6     # finger dish over the mouth: ellipse 13.6 wide (inside the slot's 13.8, clear of the latch arm) x 3.0 up from 0.3 under the mouth top, 1.6 deep
 RX_LATCH_L, RX_LATCH_T = 12.0, 1.2                      # cantilever arm (prints from the bed, flexes in plane)
 RX_LATCH_BUMP, RX_LATCH_BUMP_H = 0.4, 0.8
 RX_LATCH_SLIT = 0.6
@@ -302,7 +313,8 @@ HERE = os.path.dirname(SRC)                      # cad/ (params.json, step/, stl
 ROOT = os.path.dirname(HERE)
 OUT = os.path.join(HERE, "out")
 
-# the colours of the parts as ordered: green main PCB (JLC green mask), black plate (black mask), black case (stealth black build, decided 2026-11-29:
+# EVERYTHING WE DESIGN is black (owner 2026-12-17): case and halves, button cap, dongle shell, spacers, standoffs, feet, cell-bay ribs / lips / clips (part of the case).
+# Bought parts keep their natural colours (green PCB, switches, cell, connectors).  The colours of the parts as ordered: green main PCB (JLC green mask), black plate (black mask), black case (stealth black build, decided 2026-11-29:
 # the owner wants an all-black look) and black caps, Gateron Jade switches (clear upper housing, mint-teal base, white
 # stem; the teal is sampled from the maker's photo), black standoffs, screws and spacers (stealth hardware), a white glue guide line on the plate underside
 COLORS = {"pcb": (0.05, 0.38, 0.19), "plate": (0.035, 0.035, 0.04), "case": (0.07, 0.07, 0.075),
@@ -311,7 +323,7 @@ COLORS = {"pcb": (0.05, 0.38, 0.19), "plate": (0.035, 0.035, 0.04), "case": (0.0
           "standoff": (0.05, 0.05, 0.055), "screw": (0.05, 0.05, 0.055), "part": (0.20, 0.19, 0.18),
           "usb": (0.78, 0.78, 0.80), "foot": (0.06, 0.06, 0.06), "spacer": (0.06, 0.06, 0.065),
           "tape": (0.04, 0.04, 0.045), "guide": (0.95, 0.95, 0.95), "usb_tail": (0.80, 0.80, 0.78),
-          "cell": (0.55, 0.60, 0.70), "receiver": (0.25, 0.35, 0.65)}
+          "cell": (0.55, 0.60, 0.70), "receiver": (0.05, 0.05, 0.055)}
 
 
 def part_color(fp):
@@ -703,6 +715,8 @@ class Model:
             protos[key]["locs"].append(Location((X, Y, L["pcb_bot"])))
             protos[key]["refs"].append(p["ref"])
 
+        self.real_pool = real_pool                      # what is left: the rev C parts (wireless.add_parts picks their models)
+
         # posts + screws at the M2 holes
         self.holes = [dict(ref=h["ref"], X=self.xy(h["x"], h["y"])[0], Y=self.xy(h["x"], h["y"])[1], drill=h["drill"])
                       for h in b["standoffs"]]
@@ -924,6 +938,20 @@ class Model:
                 except Exception as ex:            # never fail the build over a cosmetic fillet; check.py reports it
                     print("USB pocket rim fillet skipped:", ex)
             self.usb_recess = dict(X=px, W=pw, D=pd, R=rr, z0=z0, z1=z1, y_floor=yb - pd, open_bottom=open_bottom)
+            self.usb_funnel = None
+            if USB_FUNNEL:
+                gs, gd, fd = USB_FUNNEL
+                fd = min(fd, pd - 0.05)
+
+                def sect(depth, w, h, r, zc):
+                    pl = Plane(origin=(px, yb - depth, zc), x_dir=(1, 0, 0), z_dir=(0, 1, 0))
+                    return RectangleRounded(w, h, min(r, h / 2 - 0.01, w / 2 - 0.01)).faces()[0].outer_wire().moved(Location(pl))
+                w_face = sect(0.0, pw + 2 * gs, (z1 - z0) + gd, rr + gs, (z0 - gd + z1) / 2)
+                w_deep = sect(fd, pw, z1 - z0, rr, (z0 + z1) / 2)
+                fun = Solid.make_loft([w_face, w_deep], True)
+                fun += extrude(Face(w_face), amount=1.0, dir=(0, 1, 0))
+                case -= fun
+                self.usb_funnel = dict(X=px, W=pw + 2 * gs, z0=z0 - gd, z1=z1, depth=fd)
         self.usb_pocket = None
         if self.pocket_z is not None:                         # floor pocket under the receptacle, same floor level as the opening
             s = self.usb_shell                                # the real shell may reach a hair lower than the box stand-in

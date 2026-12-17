@@ -250,7 +250,7 @@
   "button_dish": [
    14.0,
    10.0,
-   1.5
+   2.849999999999977
   ],
   "button_diameter": 5.4,
   "cell": [
@@ -267,7 +267,8 @@
    5.15,
    37.65
   ],
-  "receiver_slot_from_back": 66.65
+  "receiver_slot_x": 45.0,
+  "receiver_wall": "back"
  },
  "colors": {
   "pcb": [

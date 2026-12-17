@@ -577,7 +577,7 @@ def main():
     # ---------- 7. floor holes and posts on the 20 holes ----------
     axes = []
     for f in m.case.faces():
-        if f.geom_type == GeomType.CYLINDER and abs(f.radius - M.BOSS_HOLE / 2) < 1e-6:
+        if f.geom_type == GeomType.CYLINDER and f.radius is not None and abs(f.radius - M.BOSS_HOLE / 2) < 1e-6:
             c = BRepAdaptor_Surface(f.wrapped).Cylinder().Axis().Location()
             axes.append((c.X(), c.Y()))
     found = [min(math.hypot(a[0] - h["X"], a[1] - h["Y"]) for a in axes) if axes else 1e9 for h in m.holes]

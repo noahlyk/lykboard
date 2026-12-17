@@ -1,5 +1,5 @@
 """Wireless (rev C) additions to the case: latching power switch with a recessed button, cell bay and wire route,
-receiver pocket in the right side wall, and the stand-ins of the rev C underside parts.  Parameters are in model.py
+receiver pocket in the back wall, and the stand-ins of the rev C underside parts.  Parameters are in model.py
 (the module passed in as M); everything here is geometry in the CAD frame (Z 0 = PCB top, Y towards the back)."""
 import math
 
@@ -43,9 +43,12 @@ def switch_geom(M, m):
     yf = m.case_box[3]
     front = Y + bd / 2                                              # body face towards the back wall
     tip = front + M.PWR_SW_GUIDE[1] + M.PWR_SW_PLUNGER[1]           # released plunger tip
-    t_web = M.PWR_DISH_D + M.PWR_WEB_T
+    t_tip = yf - tip
+    recess = M.PWR_CAP_RECESS if M.PWR_CAP_RECESS is not None else t_tip - M.PWR_CAP_FACE_T
+    dish_d = M.PWR_DISH_D if M.PWR_DISH_D is not None else recess + M.PWR_SW_FULL + M.PWR_DISH_MARGIN
+    t_web = dish_d + M.PWR_WEB_T
     t_flange = t_web + M.PWR_FLANGE_GAP
-    return dict(X=X, Y=Y, zc=zc, yf=yf, front=front, tip=tip, guide_end=front + M.PWR_SW_GUIDE[1], t_tip=yf - tip,
+    return dict(X=X, Y=Y, zc=zc, yf=yf, front=front, tip=tip, guide_end=front + M.PWR_SW_GUIDE[1], t_tip=t_tip, recess=recess, dish_d=dish_d, t_body=yf - front,
                 t_guide=yf - front - M.PWR_SW_GUIDE[1], t_web=t_web, t_flange=t_flange, half=M.PWR_DISH[0] / 2,
                 t_hollow=yf - tip + M.PWR_CAP_SOCKET)
 
@@ -80,7 +83,7 @@ def button_cap(M, m, fit=None):
     round printed button, released position: solid face with the plunger socket, hollow rear round the bushing, flange"""
     g = switch_geom(M, m)
     rear = g["t_flange"] + M.PWR_CAP_FLANGE_T
-    cap = back(g, g["X"], g["zc"], M.PWR_CAP_RECESS, rear, M.PWR_CAP_D / 2)
+    cap = back(g, g["X"], g["zc"], g["recess"], rear, M.PWR_CAP_D / 2)
     cap = fillet(cap.edges().filter_by(GeomType.CIRCLE).sort_by(Axis.Y)[-1], 0.5)
     cap += flange_profile(M, g, g["t_flange"], rear)
     hw, hh = M.PWR_CAP_HOLLOW
@@ -92,35 +95,76 @@ def button_cap(M, m, fit=None):
     return cap
 
 
+def probe_reach(M, m, r, dx=0.0, dz=0.0):
+    """deepest tip (mm behind the wall plane) of a ball of radius r pressed from outside, centre dx / dz off the button axis, before it touches the case"""
+    g = switch_geom(M, m)
+    lo, hi = -2.0, 8.0
+    for _ in range(13):
+        mid = (lo + hi) / 2
+        ball = Sphere(r).moved(Location((g["X"] + dx, g["yf"] + r - mid, g["zc"] + dz)))
+        c = m.case & ball
+        v = sum(q.volume for q in c.solids()) if c is not None else 0.0
+        lo, hi = (mid, hi) if v < 1e-3 else (lo, mid)
+    return lo
+
+
 def dish(M, m):
     """the finger dish: an ellipse on the wall face sloping down to the bore"""
     g = switch_geom(M, m)
 
     def at(t):
         return Plane(origin=(g["X"], g["yf"] - t, g["zc"]), x_dir=(1, 0, 0), z_dir=(0, -1, 0))
-    a, b, r, d = M.PWR_DISH[0] / 2, M.PWR_DISH[1] / 2, M.PWR_BORE_D / 2, M.PWR_DISH_D
+    a, b, r, d = M.PWR_DISH[0] / 2, M.PWR_DISH[1] / 2, M.PWR_BORE_D / 2, g["dish_d"]
     face = Wire([Edge.make_ellipse(a, b, at(0.0))])
     cone = Solid.make_loft([face, Wire([Edge.make_circle(r, at(d))])], True)
-    return cone + extrude(Face(face), amount=1.0, dir=(0, 1, 0))
+    tool = cone + extrude(Face(face), amount=1.0, dir=(0, 1, 0))
+    depth, zmin = M.PWR_DISH_CEIL                                   # above the boss top the wall behind the dish stays (the PCB edge is just inside)
+    tool -= box(g["X"] - a - 1, g["X"] + a + 1, g["yf"] - d - 2, g["yf"] - depth, zmin, g["zc"] + b + 1)
+    return tool
 
 
 # ---------------------------------------------------------------- receiver pocket
+# The pocket is in the BACK wall: mouth in the outer face (+Y), slot running inward (-Y) over the floor, under the PCB.  It is drawn in a
+# local frame (x along the slot, 0 = the wall's outer face, negative = into the case; y across, 0 = the slot axis; z = CAD z) and turned into
+# the CAD frame by rx_place(): rotate 90 deg about Z, then move to (RX_SLOT_X, back wall face).  Local +y (the latch side, the dongle's dimple
+# side) is CAD -X, i.e. to the RIGHT of someone looking at the back wall from behind.
 def rx_geom(M, m):
     L = m.L
-    face = m.case_box[2]                                                    # right outer wall face
     half = M.RX_SLOT_W / 2
     outer = half + M.RX_SLOT_WALL
-    yc = m.BH - (M.RX_SLOT_FROM_BACK + outer)
     floor = L["floor_top"] - M.RX_SLOT_RECESS
     top = floor + M.RX_SLOT_H
     z0 = floor + (M.RX_SLOT_H - M.RX_T) / 2                                 # dongle's shell bottom when seated
-    return dict(face=face, yc=yc, half=half, outer=outer, floor=floor, top=top, end=face - M.RX_SLOT_DEPTH, z0=z0,
-                dimple_x=face - M.RX_DIMPLE_FROM_TAIL, dimple_z=z0 + M.RX_DIMPLE_Z)
+    return dict(face=0.0, yc=0.0, half=half, outer=outer, floor=floor, top=top, end=-M.RX_SLOT_DEPTH, z0=z0,
+                dimple_x=-M.RX_DIMPLE_FROM_TAIL, dimple_z=z0 + M.RX_DIMPLE_Z, X=M.RX_SLOT_X, Y=m.case_box[3])
+
+
+def rx_place(M, m, shape):
+    """a shape drawn in the pocket's local frame -> the CAD frame"""
+    g = rx_geom(M, m)
+    return shape.rotate(Axis.Z, 90).moved(Location((g["X"], g["Y"], 0)))
+
+
+def rx_xy(M, m, x, y):
+    """local plan point -> CAD (X, Y)"""
+    g = rx_geom(M, m)
+    return g["X"] - y, g["Y"] + x
+
+
+def rx_rect(M, m, x0, x1, y0, y1):
+    """local plan rectangle -> CAD (x0, x1, y0, y1)"""
+    (ax, ay), (bx, by) = rx_xy(M, m, x0, y0), rx_xy(M, m, x1, y1)
+    return min(ax, bx), max(ax, bx), min(ay, by), max(ay, by)
+
+
+def lbox(M, m, x0, x1, y0, y1, z0, z1):
+    """box given in the pocket's local frame, returned in the CAD frame"""
+    return rx_place(M, m, box(x0, x1, y0, y1, z0, z1))
 
 
 def receiver_shape(M, m):
-    """the receiver (cad/receiver on branch wireless-receiver) seated plug first, tail flush with the wall: envelope with the
-    shell, the bare plug, the latch dimple on the +Y side and the fingernail groove"""
+    """the receiver (cad/receiver) seated plug first, tail flush with the wall: envelope with the shell, the bare plug, the latch dimple on
+    the local +y side and the fingernail groove"""
     g = rx_geom(M, m)
     tail = g["face"]
     shell0 = tail - (M.RX_L - M.RX_NOSE)
@@ -132,7 +176,7 @@ def receiver_shape(M, m):
     r = M.RX_DIMPLE_R
     s -= Sphere(r).moved(Location((g["dimple_x"], yc + M.RX_W / 2 + (r - M.RX_DIMPLE_DEPTH), g["dimple_z"])))
     s -= box(tail - 2.0, tail - 1.0, yc - 4.5, yc + 4.5, z0 + M.RX_T - 0.6, z0 + M.RX_T + 1)
-    return s
+    return rx_place(M, m, s)
 
 
 def real_shell(M, m):
@@ -148,24 +192,42 @@ def shell_in_pocket(M, m, halves, pull=0.0):
     """the shell halves seated in the pocket, plug first, tail flush with the wall, then pulled out by `pull` mm"""
     g = rx_geom(M, m)
     off = (g["face"] - M.RX_SHELL_TAIL + pull, g["yc"], g["z0"] - M.RX_SHELL_Z0)
-    return [h.rotate(Axis.Z, 90).moved(Location(off)) for h in halves]
+    return [rx_place(M, m, h.rotate(Axis.Z, 90).moved(Location(off))) for h in halves]
 
 
 def latch_zone(M, m):
     """box round the cantilever arm and its bump (the part of the case that flexes)"""
     g = rx_geom(M, m)
     y0 = g["yc"] + g["half"]
-    return box(g["face"] - M.RX_LATCH_L, g["face"] + 1, y0 - M.RX_LATCH_BUMP - 0.001, y0 + M.RX_LATCH_T + 0.001,
-               m.L["floor_bot"] - 1, g["top"] - M.RX_LATCH_SLIT / 3)
+    return lbox(M, m, g["face"] - M.RX_LATCH_L, g["face"] + 1, y0 - M.RX_LATCH_BUMP - 0.001, y0 + M.RX_LATCH_T + 0.001,
+                m.L["floor_bot"] - 1, g["top"] - M.RX_LATCH_SLIT / 3)
 
 
-def rx_slits(M, m):
-    """plan rectangles (x0, x1, y0, y1) of the slits through the floor that free the latch arm"""
+def rx_slits_local(M, m):
+    """plan rectangles (x0, x1, y0, y1), local frame, of the slits through the floor that free the latch arm"""
     g = rx_geom(M, m)
     y0 = g["yc"] + g["half"]
     x0 = g["face"] - M.RX_LATCH_L
     s = M.RX_LATCH_SLIT
     return [(x0, g["face"] + 1, y0 - s, y0), (x0, g["face"] + 1, y0 + M.RX_LATCH_T, y0 + M.RX_LATCH_T + s)]
+
+
+def rx_slits(M, m):
+    """the same in CAD plan (x0, x1, y0, y1)"""
+    return [rx_rect(M, m, *r) for r in rx_slits_local(M, m)]
+
+
+def rx_dish(M, m):
+    """the finger dish over the mouth: an elliptical countersink, half across the mouth's top edge (the same idea as the button's dish, owner
+    2026-12-17), sloping to a thin ellipse RX_SCOOP_D deep; local frame"""
+    g = rx_geom(M, m)
+    a, b = M.RX_SCOOP_W / 2, M.RX_SCOOP_H
+
+    def at(t, rx, rz):
+        return Wire([Edge.make_ellipse(rx, rz, Plane(origin=(g["face"] - t, g["yc"], g["top"] - 0.3), x_dir=(0, 1, 0), z_dir=(-1, 0, 0)))])
+    face = at(0.0, a, b)
+    tool = Solid.make_loft([face, at(M.RX_SCOOP_D, a - 0.6, 0.4)], True)
+    return tool + extrude(Face(face), amount=1.0, dir=(1, 0, 0))
 
 
 def rx_cut_and_add(M, m, case):
@@ -174,30 +236,30 @@ def rx_cut_and_add(M, m, case):
     face, yc, half, outer = g["face"], g["yc"], g["half"], g["outer"]
     inner = face - M.CASE_WALL
     ft, floor, top, end = L["floor_top"], g["floor"], g["top"], g["end"]
+    B = lambda *a: lbox(M, m, *a)                                           # noqa: E731
     # side walls and end stop, up to the slot top (no roof: the switch posts are just above)
     for sy in (-1, 1):
         a, b = sorted((yc + sy * half, yc + sy * outer))
-        case += box(end - M.RX_SLOT_WALL, inner + 0.05, a, b, ft - 0.05, top)
-    case += box(end - M.RX_SLOT_WALL, end, yc - outer, yc + outer, ft - 0.05, top)
-    # floor recess, mouth through the side wall, finger scoop over the dongle's fingernail groove
-    case -= box(end, inner + 0.05, yc - half, yc + half, floor, ft + 0.01)
-    case -= box(inner - 0.5, face + 1, yc - half, yc + half, floor, top)
-    sc = box(face - M.RX_SCOOP_D, face + 1, yc - M.RX_SCOOP_W / 2, yc + M.RX_SCOOP_W / 2, top - 0.5, top + M.RX_SCOOP_H)
-    case -= fillet([e for e in sc.edges().filter_by(Axis.X) if e.center().Z > top], 1.5)
-    # latch: free a cantilever arm in the +Y wall (slits through the floor on both sides, one above, tip at the face)
+        case += B(end - M.RX_SLOT_WALL, inner + 0.05, a, b, ft - 0.05, top)
+    case += B(end - M.RX_SLOT_WALL, end, yc - outer, yc + outer, ft - 0.05, top)
+    # floor recess, mouth through the back wall, finger scoop over the dongle's fingernail groove
+    case -= B(end, inner + 0.05, yc - half, yc + half, floor, ft + 0.01)
+    case -= B(inner - 0.5, face + 1, yc - half, yc + half, floor, top)
+    case -= rx_place(M, m, rx_dish(M, m))
+    # latch: free a cantilever arm in the local +y side wall (slits through the floor on both sides, one above, tip at the face)
     s = M.RX_LATCH_SLIT
-    for x0, x1, y0, y1 in rx_slits(M, m):
+    for x0, x1, y0, y1 in rx_slits_local(M, m):
         top_of = floor if y0 < yc + half else top
-        case -= box(x0, x1, y0, y1, L["floor_bot"] - 1, top_of)
+        case -= B(x0, x1, y0, y1, L["floor_bot"] - 1, top_of)
     arm_top = top - s / 3
-    case -= box(inner - 0.3, face + 1, yc + half - 0.001, yc + half + M.RX_LATCH_T + s, arm_top, top + s / 3)
+    case -= B(inner - 0.3, face + 1, yc + half - 0.001, yc + half + M.RX_LATCH_T + s, arm_top, top + s / 3)
     x, y, b = g["dimple_x"], yc + half, M.RX_LATCH_BUMP
     zb = g["dimple_z"]
-    case += prism([(x - 0.2 - b, y + 0.02), (x - 0.2, y - b), (x + 0.2, y - b), (x + 0.2 + b, y + 0.02)],
-                  zb - M.RX_LATCH_BUMP_H / 2, zb + M.RX_LATCH_BUMP_H / 2)
+    case += rx_place(M, m, prism([(x - 0.2 - b, y + 0.02), (x - 0.2, y - b), (x + 0.2, y - b), (x + 0.2 + b, y + 0.02)],
+                                 zb - M.RX_LATCH_BUMP_H / 2, zb + M.RX_LATCH_BUMP_H / 2))
     # crush ribs on the other wall
     for d in M.RX_RIB_AT:
-        case += box(face - d - 0.5, face - d + 0.5, yc - half - 0.02, yc - half + M.RX_RIB, floor, floor + M.RX_SLOT_H * 0.8)
+        case += B(face - d - 0.5, face - d + 0.5, yc - half - 0.02, yc - half + M.RX_RIB, floor, floor + M.RX_SLOT_H * 0.8)
     return case
 
 
@@ -375,7 +437,7 @@ def case_features(M, m, case):
     case += box(g["X"] - M.PWR_BOSS_HALF, g["X"] + M.PWR_BOSS_HALF, g["yf"] - M.PWR_BOSS_BACK, inner + 0.05, L["floor_top"] - 0.05,
                 M.PWR_BOSS_TOP)
     case -= dish(M, m)
-    case -= back(g, g["X"], g["zc"], M.PWR_DISH_D - 0.1, g["t_web"] + 0.01, M.PWR_BORE_D / 2)
+    case -= back(g, g["X"], g["zc"], g["dish_d"] - 0.1, g["t_web"] + 0.01, M.PWR_BORE_D / 2)
     case -= flange_profile(M, g, g["t_web"], M.PWR_BOSS_BACK + 1, M.PWR_FLANGE_FIT)
     case = rx_cut_and_add(M, m, case)
     case = batt_add(M, m, case)
@@ -386,21 +448,32 @@ def keep_out_spans(M, m):
     """X ranges the lap joint of the split must stay out of"""
     s, b, r = switch_geom(M, m), batt_geom(M, m), rx_geom(M, m)
     bx = sorted(key_xy(m, (b["ox0"], 0))[0:1] + key_xy(m, (b["ox1"], 0))[0:1])
-    return [(s["X"] - s["half"], s["X"] + s["half"]), (bx[0], bx[1]), (r["end"] - M.RX_SLOT_WALL, r["face"])]
+    return [(s["X"] - s["half"], s["X"] + s["half"]), (bx[0], bx[1]), (r["X"] - r["outer"], r["X"] + r["outer"])]
 
 
 def add_parts(M, m):
     """stand-ins and loose parts for the assembly: switch, button cap, cell connector, radio module, cell, receiver"""
     L = m.L
     body, plunger = switch_shapes(M, m)
+    pool = getattr(m, "real_pool", [])
+
+    def real(ref, label):
+        x, y = part_at(M, m, ref)
+        r = m.real_for(pool, x, y, label=label) if pool else None
+        if r:
+            m.parts[-1]["real"] = m.to_cad(r[2])
+            m.real_used += 1
     m.add("SW700", "power_sw", body + plunger, "part", ref="SW700")
+    real("SW700", "xkb5858")
     m.add("button cap", "button_cap", button_cap(M, m), "case")
     x, y = part_at(M, m, "J700")
     w, d, h = M.BATT_CONN_BODY
     m.add("J700", "batt_conn", box(x - w / 2, x + w / 2, y - d / 2, y + d / 2, L["pcb_bot"] - h, L["pcb_bot"]), "spacer", ref="J700")
+    real("J700", "ph-s2b")
     x, y = part_at(M, m, "U800")
     w, d, h = M.RADIO_BODY
     m.add("U800", "radio", box(x - w / 2, x + w / 2, y - d / 2, y + d / 2, L["pcb_bot"] - h, L["pcb_bot"]), "part", ref="U800")
+    real("U800", "e73")
     m.add("cell", "cell", cell_shape(M, m), "cell")
     m.add("receiver", "receiver", receiver_shape(M, m), "receiver")
 

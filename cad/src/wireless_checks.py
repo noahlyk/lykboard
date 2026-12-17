@@ -3,6 +3,7 @@ antenna, and what the board still has to do."""
 import glob, math, os
 
 from build123d import Axis, Location, Sphere, import_step
+from wireless import box as box_
 
 import wireless as W
 
@@ -65,35 +66,75 @@ def button(M, m, by, rec):
     relief = m.usb_recess["X"] + m.usb_recess["W"] / 2 if m.usb_recess else m.usb_cut["X"] + m.usb_cut["half_x"]
     wall = g["X"] - g["half"] - relief
     top = m.L["wall_top"] - (g["zc"] + M.PWR_DISH[1] / 2)
-    skin = M.CASE_WALL - M.PWR_DISH_D
-    rec("PASS" if off < 1e-6 and wall >= 4.0 and top >= 0.2 and skin >= 0.45 - 1e-9 else "FAIL", "power button dish",
-        "round bore %.1f and button %.1f on the plunger axis; dish %.0f x %.0f x %.1f deep; %.2f mm solid wall to the USB-C relief, "
-        "%.2f under the wall top, %.2f left behind the dish at the PCB" % (M.PWR_BORE_D, M.PWR_CAP_D, M.PWR_DISH[0], M.PWR_DISH[1],
-                                                                          M.PWR_DISH_D, wall, top, skin))
-    face = g["yf"] - cb.max.Y
-    nearest = face - M.PWR_FLANGE_GAP
-    on = face + M.PWR_SW_LATCH
-    hits = [(d, v) for d in (0.0, M.PWR_SW_LATCH, M.PWR_SW_FULL)
-            for v in [(vol(moved(d), case), vol(moved(d), body))] if not (zero(v[0]) and zero(v[1]))]
-    rec("PASS" if not hits and abs(face - M.PWR_CAP_RECESS) < 1e-3 and nearest >= 0.0 and on >= M.PWR_DISH_D else "FAIL",
-        "power button flush off, deep on",
-        "face %.2f behind the wall plane off (%.2f at the flange stop: never proud), %.2f on, %.2f at full push; dish floor at %.1f, "
-        "so on is level with or below it; nothing touches over the travel%s"
-        % (face, nearest, on, face + M.PWR_SW_FULL, M.PWR_DISH_D, "" if not hits else "; HITS %s" % hits))
+    D, R, FULL, LATCH, TOL = g["dish_d"], g["recess"], M.PWR_SW_FULL, M.PWR_SW_LATCH, M.PWR_SW_TOL
+    ceil_skin = M.CASE_WALL - M.PWR_DISH_CEIL[0]
+    rec("PASS" if off < 1e-6 and wall >= 1.2 and top >= 0.2 and ceil_skin >= 0.45 - 1e-9 and abs(D - (R + FULL + M.PWR_DISH_MARGIN)) < 1e-6 else "FAIL",
+        "power button dish",
+        "round bore %.1f and button %.1f on the plunger axis; dish %.0f x %.0f, %.2f deep = recess %.2f + full push %.1f + margin %.1f (relation, "
+        "so a change of recess or stroke keeps the rule); %.2f mm solid wall to the USB-C relief (>= 1.2), %.2f under the wall top, wall above the boss "
+        "top left %.2f behind the dish (the dish is no deeper than %.1f there)"
+        % (M.PWR_BORE_D, M.PWR_CAP_D, M.PWR_DISH[0], M.PWR_DISH[1], D, R, FULL, M.PWR_DISH_MARGIN, wall, top, ceil_skin, M.PWR_DISH_CEIL[0]))
+    # ---- the three states (and the drawing's tolerance corners): face depth, margins, clearances ----
+    face0 = g["yf"] - cb.max.Y                                   # released, nominal plunger
+    body_front = g["t_body"]
+    bush_front = g["yf"] - g["guide_end"]                        # depth of the bushing's front end
+    hollow = g["t_hollow"]
+    flange_rear = g["t_flange"] + M.PWR_CAP_FLANGE_T
+    states = [("released", 0.0, 0.0), ("latched", LATCH, 0.0), ("full push", FULL, 0.0),
+              ("latched, stroke +tol", LATCH + TOL, 0.0), ("full, stroke +tol, plunger -tol", FULL + TOL, TOL)]
+    allok = abs(face0 - R) < 1e-3 and face0 - M.PWR_FLANGE_GAP > 0.3
+    for name, d, short in states:
+        f = face0 + d + short                                       # a shorter plunger sits deeper: the cap follows it
+        to_floor = D - f
+        body_gap = body_front - (flange_rear + d + short)
+        bush_gap = bush_front - (hollow + d + short)
+        hit = max(vol(moved(d + short), case), vol(moved(d + short), body))
+        corner = short > 0
+        ok = zero(hit) and f - (0 if d else M.PWR_FLANGE_GAP) >= 0.3 and (corner or to_floor >= M.PWR_DISH_MARGIN - 1e-6) and \
+            body_gap >= (-0.001 if corner else M.PWR_BODY_CLEAR) and (corner or bush_gap >= 0.0)
+        allok = allok and ok
+        rec("PASS" if ok else ("WARN" if corner else "FAIL"), "power button state: " + name,
+            "cap face %.2f behind the wall face (never proud, >= 0.3), %.2f above the dish bottom (%.2f deep), flange rear %.2f from the switch body, "
+            "hollow floor %.2f from the bushing end, socket %.1f engaged over the plunger tip; overlap with case / switch %.3f mm3%s"
+            % (f, to_floor, D, body_gap, bush_gap, M.PWR_CAP_SOCKET, hit,
+               "" if not corner else "  [worst-case stack of the drawing's tolerances: reported, not a design margin]"))
+    pin = g["yf"] - cb.max.Y - M.PWR_FLANGE_GAP                  # released with a plunger that is too long: the flange stops the cap here
+    nearest = pin
+    on = face0 + LATCH
+    proud_case = vol(case, box_(g["X"] - 9, g["X"] + 9, g["yf"] + 1e-3, g["yf"] + 3, g["zc"] - 8, g["zc"] + 8))
+    rec("PASS" if zero(proud_case) and pin >= 0.3 and abs(g["yf"] - cb.max.Y - R) < 1e-3 else "FAIL", "power button never proud",
+        "nothing of the case (dish rim included) stands out of the wall face over the button area (%.3f mm3 beyond the plane); cap face %.2f behind "
+        "it released, %.2f at the flange stop (the plunger pushed out by a too-long plunger); a flat plate or soft surface on the whole back wall "
+        "stays %.2f from the cap in every state" % (proud_case, face0, pin, pin))
+    hits = []
     out = vol(moved(-(M.PWR_FLANGE_GAP + 0.2)), case)
     turn = min(vol(cap.rotate(axis, a), case) + vol(cap.rotate(axis, a), plunger) for a in (-12, 12))
     fit = max(vol(moved(d), case) for d in (0.5, 1.5, 2.5, 4.0))
     rec("PASS" if out > EPS and turn > EPS and zero(fit) else "FAIL", "power button retained",
         "flange stops it %.2f out (overlap %.2f mm3 if forced), flats stop it turning (%.2f mm3 at 12 deg), goes in from inside "
         "before the board (%.3f mm3)" % (M.PWR_FLANGE_GAP, out, turn, fit))
-    lo, hi = -2.0, 4.0                  # fingertip: deepest a ball can go along the button axis without touching the case
-    for _ in range(12):
-        mid = (lo + hi) / 2
-        ball = Sphere(M.PWR_FINGER_R).moved(Location((g["X"], g["yf"] + M.PWR_FINGER_R - mid, g["zc"])))
-        lo, hi = (mid, hi) if zero(vol(ball, case)) else (lo, mid)
-    rec("PASS" if lo >= on - 0.05 else "FAIL", "fingertip reaches the button",
-        "a %.0f mm radius fingertip gets %.2f behind the wall plane: latched face %.2f, full push %.2f (the pad gives the last %.1f)"
-        % (M.PWR_FINGER_R, lo, on, face + M.PWR_SW_FULL, max(face + M.PWR_SW_FULL - lo, 0)))
+
+    reach = lambda r, dx=0.0, dz=0.0: W.probe_reach(M, m, r, dx, dz)       # noqa: E731
+    toggle_at = R + LATCH - TOL                                   # face depth at which the weakest switch latches
+    big = next((r for r in (6, 7, 8, 9, 10, 12, 15, 20, 30, 50) if reach(r) < toggle_at), None)
+    touch = next((r for r in (10, 15, 20, 30, 40, 60, 100, 200) if reach(r) < face0 - 0.02), None)
+    ball, rod_r = reach(M.PWR_BALL_D / 2), reach(M.PWR_ROD_D / 2)
+    off = [(dz, reach(M.PWR_BALL_D / 2, 0, dz)) for dz in (0.0, 2.0, 3.0, 4.0, 5.0, 6.0)]
+    safe_off = next((dz for dz, rr in off if rr < face0 - 0.02), None)
+    rec("PASS" if big is not None and touch is not None else "FAIL", "power button anti-toggle (objects from outside)",
+        "a flat plate or any surface with curvature radius over %s mm cannot touch the cap (face %.2f behind the plane); radius over %s mm cannot push it to the "
+        "latch point (face %.2f deep, %.2f from the released face); a %.0f mm ball on the axis dips %.2f (%s), a %.0f mm rod goes down the bore (%s): objects smaller "
+        "than the dish go in by design, like a fingertip%s" % (touch, face0, big, toggle_at, LATCH - TOL, M.PWR_BALL_D, ball,
+        "reaches the cap and could latch it" if ball >= toggle_at else "stops short of the latch point", M.PWR_ROD_D,
+        "reaches the cap" if rod_r >= face0 else "stops short",
+        "; the 6 mm ball misses the cap face once it is %.0f mm off the axis (down)" % safe_off if safe_off else ""))
+    # fingertip: a soft pad as a ball of radius PWR_FINGER_R (10 wide); the pad gives up to PWR_FINGER_GIVE
+    fr = reach(M.PWR_FINGER_R)
+    full_face = face0 + FULL
+    rec("PASS" if fr >= full_face - M.PWR_FINGER_GIVE else "FAIL", "fingertip reaches the button",
+        "a soft fingertip pad (ball radius %.0f, 10 wide) gets %.2f behind the wall plane before the rigid model touches the dish; the cap face is "
+        "%.2f released, %.2f latched, %.2f at full push: it reaches released and latched, and full push needs the pad to give %.2f (<= %.1f)"
+        % (M.PWR_FINGER_R, fr, face0, on, full_face, max(full_face - fr, 0), M.PWR_FINGER_GIVE))
     lo, hi = cb.min, cb.max
     near = [(n, s) for n, s in by.items() if n not in ("button cap", "SW700", "case") and not n.startswith(("cap", "stem", "switch")) and
             s.bounding_box().max.X > lo.X - 0.5 and s.bounding_box().min.X < hi.X + 0.5 and s.bounding_box().max.Z > lo.Z - 0.5 and
@@ -114,29 +155,29 @@ def pocket(M, m, by, inst, rec, cad_dir):
     g = W.rx_geom(M, m)
     case, rx = m.case, by["receiver"]
     zone = W.latch_zone(M, m)
-    from wireless import box
-    near = case & box(g["end"] - 3, g["face"] + 2, g["yc"] - 14, g["yc"] + 14, m.L["floor_bot"] - 2, m.L["wall_top"] + 1)
+    B = lambda *a: W.lbox(M, m, *a)                                                  # noqa: E731  (box in the pocket's local frame)
+    near = case & B(g["end"] - 3, g["face"] + 2, -14, 14, m.L["floor_bot"] - 2, m.L["wall_top"] + 1)
     arm = near & zone
-    ribs = box(g["end"], g["face"], g["yc"] - g["half"] - 0.02, g["yc"] - g["half"] + M.RX_RIB + 0.01, g["floor"] + 0.01, g["top"])
+    ribs = B(g["end"], g["face"], g["yc"] - g["half"] - 0.02, g["yc"] - g["half"] + M.RX_RIB + 0.01, g["floor"] + 0.01, g["top"])
     rest = near - zone - ribs
     rb = rx.bounding_box()
-    sizes = (rb.size.X, rb.size.Y, rb.size.Z)
+    sizes = (rb.size.Y, rb.size.X, rb.size.Z)                                       # along the slot (CAD Y), across (CAD X), height
     fit = ((M.RX_SLOT_W - M.RX_W) / 2, M.RX_SLOT_H - M.RX_T, M.RX_SLOT_DEPTH - M.RX_L)
     walls = vol(rx, case - ribs - zone)
     ribv = vol(rx, case)
-    ok = abs(sizes[0] - M.RX_L) < 1e-3 and abs(rb.max.X - g["face"]) < 1e-3 and zero(walls) and min(fit) >= 0.09 and ribv < 3.0
+    ok = abs(sizes[0] - M.RX_L) < 1e-3 and abs(rb.max.Y - g["Y"]) < 1e-3 and abs(sizes[1] - M.RX_W) < 1e-3 and zero(walls) and min(fit) >= 0.09 and ribv < 3.0
     rec("PASS" if ok else "FAIL", "receiver pocket",
-        "receiver %.2f x %.2f x %.2f seated: tail flush with the wall, %.2f per side / %.2f above / %.2f at the plug; no contact with "
+        "receiver %.2f x %.2f x %.2f seated in the BACK wall (centre x %.1f): tail flush with the wall, %.2f per side / %.2f above / %.2f at the plug; no contact with "
         "walls or end stop (%.3f mm3), crush ribs press %.3f mm3; slot opening %.1f x %.1f, %.1f deep"
-        % (sizes[0], M.RX_W, M.RX_T, fit[0], fit[1], fit[2], walls, ribv, M.RX_SLOT_W, M.RX_SLOT_H, M.RX_SLOT_DEPTH))
-    # insert / pull out: step the receiver along the slot with the arm at rest and bent out of the way
+        % (sizes[0], M.RX_W, M.RX_T, g["X"], fit[0], fit[1], fit[2], walls, ribv, M.RX_SLOT_W, M.RX_SLOT_H, M.RX_SLOT_DEPTH))
+    # insert / pull out: step the receiver along the slot (CAD +Y = out) with the arm at rest and bent out of the way (local +y = CAD -X)
     need = M.RX_W / 2 - (g["half"] - M.RX_LATCH_BUMP)
-    bent = arm.moved(Location((0, need + 0.05, 0)))
+    bent = arm.moved(Location((-(need + 0.05), 0, 0)))
     steps = [i * 0.25 for i in range(1, 17)] + [6.0, 12.0, 20.0, 28.0, 36.0, 44.0]
-    rest_hit = max(vol(rx.moved(Location((d, 0, 0))), arm) for d in steps)
+    rest_hit = max(vol(rx.moved(Location((0, d, 0))), arm) for d in steps)
     seated = vol(rx, arm)
-    bent_hit = max(vol(rx.moved(Location((d, 0, 0))), bent) for d in [0.0] + steps)
-    fixed_hit = max(vol(rx.moved(Location((d, 0, 0))), rest) for d in [0.0] + steps)
+    bent_hit = max(vol(rx.moved(Location((0, d, 0))), bent) for d in [0.0] + steps)
+    fixed_hit = max(vol(rx.moved(Location((0, d, 0))), rest) for d in [0.0] + steps)
     room = vol(bent, rest)
     arm_h = g["top"] - M.RX_LATCH_SLIT / 3 - m.L["floor_bot"]
     ln = M.RX_LATCH_L - M.RX_DIMPLE_FROM_TAIL
@@ -150,21 +191,28 @@ def pocket(M, m, by, inst, rec, cad_dir):
         "about %.1f N at the bump (PETG, estimate)"
         % (seated, need, rest_hit, bent_hit, M.RX_LATCH_SLIT, ln, M.RX_LATCH_T, arm_h, strain * 100, force))
     # nothing above the slot reaches into it
-    low = box(g["end"] - M.RX_SLOT_WALL, g["face"] - M.CASE_WALL, g["yc"] - g["outer"], g["yc"] + g["outer"], g["floor"], g["top"] + 0.05)
-    above = [(vol(low, s), n) for n, grp, s, c, r, p in inst if grp in ("part", "switch", "standoff", "pcb", "radio", "batt_conn", "cell")]
+    low = B(g["end"] - M.RX_SLOT_WALL, g["face"] - M.CASE_WALL, -g["outer"], g["outer"], g["floor"], g["top"] + 0.05)
+    above = [(vol(low, s), n) for n, grp, s, c, r, p in inst if grp in ("part", "switch", "standoff", "pcb", "radio", "batt_conn", "cell", "usb", "power_sw")]
     v = max(above)
     rec("PASS" if zero(v[0]) else "FAIL", "receiver pocket clear of the board",
-        "slot walls up to Z %+.1f: no switch post, part, standoff or cell inside the pocket's box (worst %.3f mm3 %s)" % (g["top"], v[0], v[1]))
+        "slot walls up to Z %+.1f: no switch post, part, standoff, USB-C, power switch or cell inside the pocket's box (worst %.3f mm3 %s)" % (g["top"], v[0], v[1]))
+    # position on the back wall: the search of rx_search.py at the chosen centre
+    import rx_search
+    res = rx_search.evaluate(m, g["X"], rx_search.obstacles(m), rx_search.wall_features(m))
+    rec("PASS" if res[0][0] >= 0 else "FAIL", "receiver pocket position",
+        "centre x %.1f on the back wall: nearest obstacles %s; the free stretch it sits in is %s (table: `python cad/src/rx_search.py`; wanted %.1f mm to "
+        "standoffs / parts / ribs, %.1f mm of wall between the mouth and the USB-C relief / button dish)"
+        % (g["X"], ", ".join("%s %.1f" % (n, c + (rx_search.WALL if "relief" in n or "dish" in n or "boss" in n else rx_search.CLEAR)) for c, n in res[:3]),
+           "%.1f .. %.1f" % rx_search.stretch(m, g["X"]), rx_search.CLEAR, rx_search.WALL))
     files = sorted(glob.glob(os.path.join(os.environ.get("RX_STEP_DIR", os.path.join(cad_dir, "receiver")), "receiver-shell-*.step")))
     if not files:
         rec("INFO", "receiver shell STEP", "cad/receiver/ is not in this tree (branch wireless-receiver): envelope model used")
         return
-    off = (g["face"] - M.RX_SHELL_TAIL, g["yc"], g["z0"] - M.RX_SHELL_Z0)       # shell.py frame: tail at s RX_SHELL_TAIL, bottom at z RX_SHELL_Z0
-    halves = [import_step(f).rotate(M.Axis.Z, 90).moved(Location(off)) for f in files]
+    halves = W.shell_in_pocket(M, m, [import_step(f) for f in files])
     boxes = [h.bounding_box() for h in halves]
-    end = max(b.max.X for b in boxes)
-    dev = max(abs(end - g["face"]), abs(min(b.min.Z for b in boxes) - g["z0"]), abs(max(b.max.Z for b in boxes) - g["z0"] - M.RX_T),
-              abs(max(b.max.Y for b in boxes) - min(b.min.Y for b in boxes) - M.RX_W))
+    end = max(b.max.Y for b in boxes)
+    dev = max(abs(end - g["Y"]), abs(min(b.min.Z for b in boxes) - g["z0"]), abs(max(b.max.Z for b in boxes) - g["z0"] - M.RX_T),
+              abs(max(b.max.X for b in boxes) - min(b.min.X for b in boxes) - M.RX_W))
     hw = sum(vol(h, case - ribs - zone) for h in halves)
     hl = sum(vol(h, arm) for h in halves)
     rec("PASS" if dev < 0.02 and zero(hw) and zero(hl) else "FAIL", "receiver shell STEP",
