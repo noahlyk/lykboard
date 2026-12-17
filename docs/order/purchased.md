@@ -10,15 +10,15 @@ A `?` means the amount was not found yet. Amounts come from the order confirmati
 | 2026-12-09 | W25Q01JVZEIQ 1 Gbit flash (U401)                            | 1        | Mouser     |       37.50 |                  | Received 12-11        |
 | 2026-12-09 | FSUSB42MUX USB switch (U304)                                | 3        | Mouser     |        2.58 |                  | Received 12-11        |
 | 2026-12-09 | Mouser order: shipping 8.49, tax 6.48, tariff 0.72          |          | Mouser     |             |            15.69 | Received 12-11        |
-| 2026-12-09 | Gateron Magnetic Jade HE LP sample switches (pack of 10)    | 10       | Thock King |        8.00 |             4.95 | Shipped 12-09         |
-| 2026-12-13 | PCB, 4 layers, 1.2 mm, 254.77 x 132.76 mm (note 1)          | 5        | JLCPCB     |       45.90 |                  | In production prep    |
-| 2026-12-13 | LCSC parts, 47 lines (note 2)                               | 47 lines | LCSC       |       55.81 |            38.28 | Shipped 12-16, delivery 12-17 |
-| 2026-12-13 | Switch plate, FR4, 2 layers, black (note 3)                 | 5        | JLCPCB     |       21.20 |                  | Data finished 12-13   |
+| 2026-12-09 | Gateron Magnetic Jade HE LP sample switches (pack of 10)    | 10       | Thock King |        8.00 |             4.95 | Delivered 12-16       |
+| 2026-12-13 | PCB, 4 layers, 1.2 mm, 254.77 x 132.76 mm (note 1)          | 5        | JLCPCB     |       45.90 |                  | Shipped 12-16 (UPS, DDP)  |
+| 2026-12-13 | LCSC parts, 47 lines (note 2)                               | 47 lines | LCSC       |       55.81 |            38.28 | Delivery 12-17 (UPS) |
+| 2026-12-13 | Switch plate, FR4, 2 layers, black (note 3)                 | 5        | JLCPCB     |       21.20 |                  | Shipped 12-16 (UPS, DDP)  |
 | 2026-12-13 | JLCPCB plate supplement (extra for the milled windows)      |          | JLCPCB     |       32.54 |                  | Paid 12-13            |
 | 2026-12-13 | JLCPCB board supplement: black mask + ENIG 1U"              |          | JLCPCB     |       38.35 |                  | Paid 12-13            |
 | 2026-12-13 | PayPal fees on the two supplements (1.80 + 2.04)            |          | JLCPCB     |             |             3.84 | Paid 12-13            |
 | 2026-12-13 | JLCPCB order: UPS shipping 39.16, duties and tax 30.37, ... |          | JLCPCB     |             |            65.00 | Paid 12-13            |
-| 2026-12-16 | UPS import fees on the LCSC parcel (UPS prepay page, see below; confirm with the receipt) |  | UPS        |             |           206.08 | Paid online 12-16     |
+| 2026-12-16 | UPS import fees on the LCSC parcel (UPS prepay page, see below; confirm with the receipt) |  | UPS        |             |           206.08 | Paid 12-16 (receipt: 206.08) |
 |            | TOTAL                                                       |          |            |      262.94 |           333.84 | Total 596.78          |
 
 ## Totals so far (USD)
@@ -98,3 +98,10 @@ The 47-line LCSC parcel (shipped early, delivery 2026-12-17, DDU: duties not pre
 | **Total (UPS page)** | **206.08** |
 
 Lesson: UPS brokerage charges per customs line after five. Do **not** add the dongle's 10 lines to an LCSC order (about +100 USD). Buy small parts from Mouser or DigiKey (US stock, no customs) or one-line orders; JLCPCB shipments were DDP (duties included).
+
+## Updates 2026-12-17 (from the owner's inbox)
+
+- UPS "We Got Your Payment": **206.08 paid** (matches the prepay amount above). The LCSC parcel was rescheduled to deliver 12-17, 12:30 to 16:30.
+- JLCPCB: board (Y11, 5 pcs) and FR4 plate (Y12, 5 pcs) **shipped 12-16**, UPS Worldwide Express Saver **DDP** (duties and taxes were prepaid at checkout, so no UPS import bill is expected; check the tracking page anyway). JLCPCB's tracking shows after 1 to 2 days.
+- Thock King: the 10 sample switches (order 26136) **delivered 12-16**: measure them (`docs/bringup.md` A) before buying the 70-pack.
+- When the boards arrive: plate windows, board thickness, finish (`docs/manufacturing.md`), then `docs/bringup.md`.
