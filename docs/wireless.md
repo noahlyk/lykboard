@@ -382,7 +382,7 @@ Everything else is as in section 7 above (E73, plug, AP2112K, USBLC6, 5.1 k, 2 x
 
 **Buy list delta (5 boards):** add FB1 C160973 x 50 ($0.76) and D2 C82044 x 20 ($0.67); change C4 from C14663 to C1591 x 100 ($0.56 instead of $0.52); nothing removed. LCSC upload list: `pcb/receiver/fab/lcsc-receiver.csv`.
 
-### Board v3 shrink study (2026-12-15, branch `wireless-receiver-v3`, placement only)
+### Board v3 shrink study (2026-12-15, branch `wireless-receiver-v3`; routed 2026-12-16, see "Board v3 routed" below)
 
 Goal: smaller dongle, a couple of dollars more is fine, certified radio. What sets the size today: the E73 is 13 x 18 and drives the
 board width (14.6) and length; the plug (ears 10.1 wide) only needs about 11 mm. Read from datasheets/shop pages 2026-12-15 (what I
@@ -418,6 +418,34 @@ Not looked at: other Ebyte modules (E104 family), u-blox NORA-B1 (10 x 15), Lair
 Plug length saved: **0 mm**. The saving of this study comes from the module and the 0402 parts. Passives went to 0402 (R, C; LED stays 0603, an 0402 LED's stock was not checked). LDO: TLV75533PDQNR (X2SON-4 1 x 1, C2861882, $0.35, 2,455) would save about 2 mm in the plug-side band but is hard to hand solder: AP2112K kept. USBLC6-2SC6 kept (a smaller pin-compatible part was not verified). 4.7 uF 0402 is a 10 V X5R part (C23733): on the 5 V VBUSF rail it keeps maybe half its capacitance (**calculated from typical DC-bias curves, not measured**); C5 there is the only cap affected.
 
 **Shell estimate (`cad/receiver/shell.py` NOT changed; its parameters are specific to the E73 and the old plug model).** What must change: `PCB_W/PCB_L` 11.4 / 17.35; `IN_X` 5.8, `OUT_X` 6.8 (outer 13.6 wide); `TOP_X` 5.6; roof and floor from the tallest part, SW1 top at 2.8 above the board underside: `IN_Z1` 3.8, `OUT_Z1` 4.8 (outer thickness 4.9 with the floor at -1.1; about 4.4 with a lower button); a cavity past the board end for the antenna block (5.5 mm, 10.3 wide, no metal) and `TAIL` about 26.25; `BUTTON` (3.7, s 14.0), `LED` (0.0, s 8.7); tongues and pins re-placed; the saddle over the plug's rear body from 1.75 to about 2.3 (the real HRO housing top is 1.45 above the board top, the old crude block was 0.9); the plug picker in `main()` (`min.Y` is now -1.05, the model reaches under the board edge). Estimated outer size **13.6 W x 4.9 T x 37.5 L** (was 16.9 x 6.0 x 45.15). Pocket in the case would be about 13.8 x 5.05 x 37.7 inner (was 17.1 x 6.15 x 45.3); not edited. **Not checked:** interference and drop-in with the new board (the script fails on the new plug model at its first geometry assumption), wall thickness, print fit.
+
+### Board v3 routed (2026-12-16, branch `wireless-receiver-v3`)
+
+**BC840M pad orientation: not mirrored (settled from primary sources).** Fanstel's own Eagle package `BC840M-v1.lbr` (fanstel.com/download-document): antenna block top-left, A0 top-left next to it, A column on the left, 0.66 mm to the body edge: the same plan view as `rx.pretty/BC840M`. The datasheet's p. 15 "mounting on the host PCB" figure draws the module on the host board in the same orientation as the p. 10 "top view". The EV-BC840 Gerber (`EV-BC840-V0-GB.zip`, top copper, viewed from the top): 8 x 8 grid of 0.3 mm pads at 0.800 mm pitch, antenna end up, and the GND pads of rows 4/5 tied together on the right-hand (G/H) side, where the footprint has them. The three agree. Not done: a physical module on a board. **Open dimension conflict**: Eagle (body 12.0, notch 7.2 from the bottom edge) and the datasheet drawing's proportions agree; the datasheet's printed "6.3" label and Fanstel's STEP file (12.3 tall, block from 6.3) put the notch only 0.15 mm beyond pad row 0. The board is safe under either: copper stops 0.17 mm beyond row 0 (keep-out strip on both layers, no pour, track or via), and the block still hangs >= 5.5 mm. A caliper on the first module settles it.
+
+**Routing.** 11.4 x 17.35 kept. 135 tracks, 34 vias (about 20 of them GND returns and stitching). Proposed by `tools/route.py` (grid A*, 0 / 45 / 90 degrees, 0.15 clearance), pasted into `generate.py`; the plug VBUS tie, shield ties and the whole USB pair are hand-written. USB: plug to clamp is a parallel 45 degree fan-out 0.4 mm apart, clamp to 22 ohm to module; D+ 11.33 mm, D- 11.30 mm, skew 0.03 mm (tuned with a leg on D+); D- crosses D+ once (the module has D+ below D-, the plug D+ left of D-) through two vias on the bottom layer, none on D+. VBUS (raw) and VBUSF split at FB1; module pad B5 (VBUS) is fed from VBUSF; 3V3 0.3 mm. Under the module body only short stubs and bottom-layer lanes. Placement moves to make it route (all small): R2/R3 swapped pads (series resistor net order), C1 -0.9 mm, D2 -0.9 mm, R1 -0.85 mm. LED (0, 8.7) and button (3.7, 14.0) did **not** move, so the shell numbers above still hold.
+
+**Pin / net audit (BC840M datasheet v1.08 pin table, `check.py` asserts it):** A4 D+, A5 D-, B5 VBUS (5 V USB regulator input, filtered side), A7 VDDH and F5 VDD both 3.3 V (REG0 off), A6 DCCH open (DC/DC output only in high-voltage mode), G7 P0.05 LED, G1 P0.30 button, B4 P0.18 nRESET (needs UICR.PSELRESET = 18 written at the first flash), B1 SWDIO, C1 SWDCLK, GND G0 G4 G5 G6 H4-H7, NFC pins D2 / E2 (P0.09 / P0.10) and the 32 kHz pins F6 / F7 open. The datasheet asks for 4.7 uF on VDD (C3 4.7 uF + C2 1 uF + C4 100 nF on 3V3, C5 4.7 uF on VBUSF) and the DC/DC inductors are inside the module. No wrong pin found.
+
+**Checks run:** `tools/check.py` full mode: 0 DRC violations, 0 unconnected, 0 footprint errors (kicad-cli `--severity-all --refill-zones`), mask dams >= 0.1 mm, via rings >= 0.15 mm from every SMD pad, angles, courtyards, hand-solder access, keep-out, USB skew, pin audit. 3D render of both sides looked at. Fab pack regenerated (`pcb/receiver/fab/`). **Only read, not tested:** RF performance, FCC/CE status of this layout, print fit of the shell, the real module's outline.
+
+**Buy list (per 5 boards; LCSC and parts.csv read 2026-12-16).** UPS adds 10 USD per customs line past five on LCSC parcels, so only five lines stay at LCSC. Owned already (keyboard order): USBLC6-2SC6 C7519, 1 uF 0402 C52923, 100 nF 0402 C1525.
+
+| Part | Where | Number | Stock / price |
+|---|---|---|---|
+| U1 BC840M | **Mouser** | 308-BC840M | 13.77 each (given); LCSC C5447804 has 0 |
+| J1 USB-C plug | LCSC | C840338 | 1,271, 0.93 |
+| SW1 button | LCSC | C720477 | 855,830, 0.051 |
+| D1 LED red 0603 | LCSC | C2286 | 7.3 M, 0.0077 |
+| R1 5.1 k 0402 | LCSC | C25905 | 6.2 M, 0.0008 |
+| R2, R3 22 ohm 0402 | LCSC | C25092 | 3.1 M, 0.001 |
+| U2 AP2112K-3.3 | **Mouser/DigiKey** | AP2112K-3.3TRG1 | LCSC only 5 left |
+| C3, C5 4.7 uF 0402 10 V | **Mouser/DigiKey** | CL05A475MP5NRNC | **LCSC 0 stock** |
+| D2 ESD clamp | **Mouser/DigiKey** | ESD5Z5.0T1G | LCSC 163 k (moved only for the line count) |
+| FB1 bead 220 ohm | **Mouser/DigiKey** | BLM15PX221SN1D | LCSC 55 k (moved only for the line count) |
+| R4 1 k 0402 | **Mouser/DigiKey** | RC0402FR-071KL (any 1 k 0402) | LCSC C11702 10 M (moved only for the line count) |
+
+Mouser and DigiKey pages blocked my reads (Akamai / Cloudflare, connection reset), so **their stock and prices were not read**; the MPNs are the maker parts and should be checked in the cart. Mouser has no per-line fee, so the one Mouser order carries the module plus six lines. `fab/lcsc-receiver.csv` lists only the five LCSC lines.
 
 ### First flash
 
