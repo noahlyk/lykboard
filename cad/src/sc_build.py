@@ -60,8 +60,8 @@ def main(lst, out):
     keyat = {(k["X"], k["Y"]): k for k in P["keys"]}
     assert set(keyat) == set(base), "model keys and switch positions differ"
 
-    moving = set(stem.values()) | set(cap.values())
     leaf = [(o["id"], c["name"]) for c in comps if c["bodies"] for o in c["occurrences"]]
+    moving = set(stem.values()) | set(cap.values()) | {o for o, n in leaf if n == "button cap"}   # the power button cap is not in the rigid group
     case = next(o for o, n in leaf if n == "case")
     static = [case] + [o for o, n in leaf if o not in moving and o != case]
     root = next(c for c in comps if c["parent"] == 0)["id"]
@@ -103,7 +103,7 @@ def main(lst, out):
     pcb_kids = {c["name"]: c for c in child_comps("PCB assembly")[1]}
     name(pcb_kids["pcb"], "PCB 4-layer 1.2 mm", "pcb")
     name(pcb_kids["J1"], "USB-C receptacle J1", "usb")
-    # rev C parts (names as written by build.py / stepasm.py).  UNTESTED against a live SolidCraft: written 2026-12-17 without a running app.
+    # rev C parts (names as written by build.py / stepasm.py).  Run for real 2026-12-17 (solidcraft-cli); the slider axis must be given, the default is world Z.
     # Black cap / shell, natural colours for the bought parts; the button gets a slider joint "Travel power button" (0 to -PWR_SW_FULL along the
     # plunger axis, -Y in the CAD frame) between the switch and the cap, so the push can be driven like a key.
     wl = P.get("wireless", {})
@@ -115,11 +115,13 @@ def main(lst, out):
         if c:
             name(c, new, col)
     if "button cap" in leafn and "SW700" in leafn:
+        sw_t = next(o for o in byid[next(c["id"] for c in comps if c["name"] == "SW700")]["occurrences"])["transform"][3][:3]
         step2.append({"command": "joint.as_built", "params": {"type": "slider", "a": leafn["SW700"], "b": leafn["button cap"], "name": "Travel power button",
+                                                               "at": {"occurrence": leafn["SW700"], "point": sw_t, "z": [0, 1, 0]},
                                                                "limits": [[-wl.get("button_full_push", 2.0), 0]], "quiet": True}})
         step3.append({"command": "motion.study", "params": {"name": "Press power button", "steps": 10,
                       "keys": [{"joint": "Travel power button", "points": [[0, 0], [10, -wl.get("button_full_push", 2.0)]]}]}})
-    paint["part"] = [c["name"] for c in child_comps("Components (underside)")[1]]
+    paint["part"] += [c["name"] for c in child_comps("Components (underside)")[1]]
     for col, names in paint.items():
         step3.append({"command": "appearance.assign", "params": {"components": names, "color": hexcol(COL[col]),
                                                                    "opacity": COL[col][3] if len(COL[col]) == 4 else 1}})
