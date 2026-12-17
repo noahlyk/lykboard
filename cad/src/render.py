@@ -176,11 +176,19 @@ def wireless_views(model, folder):
          "Inside, from above (PCB off): cell bay and lead, receiver stowed in the right wall, rev C parts that hang under the PCB")
     draw(scene(m, inside, extra=case + wire), out("inside-iso.png"), 38, -68, "Inside, three-quarter view")
     off = 14.0
-    parts = [(next(p["shape"] for p in m.parts if p["name"] == "receiver").moved(__import__("build123d").Location((off, 0, 0))),
-              (0.25, 0.35, 0.65), 0)]
+    halves = W.real_shell(M, m)
+    if halves:
+        parts = [(h, (0.25, 0.35, 0.65), 0) for h in W.shell_in_pocket(M, m, halves, off)]
+    else:
+        parts = [(next(p["shape"] for p in m.parts if p["name"] == "receiver").moved(__import__("build123d").Location((off, 0, 0))),
+                  (0.25, 0.35, 0.65), 0)]
     draw(scene(m, ["none"], extra=case + parts), out("pocket.png"), 24, -18,
          "Receiver pocket in the right side wall (receiver pulled out %.0f mm): finger scoop over the mouth, latch arm beside it" % off,
          focus=((rx["face"], rx["yc"], rx["floor"] + 3), 32, 18), size=(13, 7.5))
+    if halves:
+        draw(scene(m, ["none"], extra=[(halves[0], (0.30, 0.34, 0.55), 0), (halves[1], (0.45, 0.50, 0.75), 9.0)]), out("dongle-shell.png"), 30, -35,
+             "Dongle shell (board v3): bottom half with the board's groove and ledges, top half lifted 9 mm (collar, saddle, button and LED holes)",
+             size=(13, 7.5))
     arm = m.case & W.box(rx["face"] - 20, rx["face"] + 2, rx["yc"] - 14, rx["yc"] + 14, L["floor_bot"] - 1, rx["dimple_z"])
     rxs = next(p["shape"] for p in m.parts if p["name"] == "receiver")
     low = rxs & W.box(rx["face"] - 60, rx["face"] + 1, rx["yc"] - 20, rx["yc"] + 20, rx["z0"] - 1, rx["dimple_z"])
@@ -202,8 +210,10 @@ def wireless_views(model, folder):
     plane_cut(m, out("section-pocket.png"), (rx["face"] - 1.0, 0, 0), (0, 1, 0), rx["yc"] - 16, rx["yc"] + 16,
               "Section across the receiver pocket at the latch bump", "Y mm")
     b = W.batt_geom(M, m)
-    plane_cut(m, out("section-cell.png"), (b["X"] - M.BATT_L / 3, 0, 0), (0, 1, 0), b["oy0"] - 6, b["oy1"] + 6,
-              "Section through the cell bay at a retaining lip", "Y mm")
+    ylip = W.key_xy(m, (0, b["yc"] - M.BATT_L / 3))[1]
+    xa, xb = sorted((W.key_xy(m, (b["ox0"], 0))[0], W.key_xy(m, (b["ox1"], 0))[0]))
+    plane_cut(m, out("section-cell.png"), (0, ylip, 0), (1, 0, 0), xa - 6, xb + 6,
+              "Section across the cell bay at a retaining lip (cell 4.0 thick, shown seated; swells to 4.4)", "X mm")
 
 
 def plane_cut(model, path, o, d, s0, s1, title, xlabel):

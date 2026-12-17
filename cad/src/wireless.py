@@ -131,8 +131,24 @@ def receiver_shape(M, m):
     s += box(tail - M.RX_L, shell0, yc - pw / 2, yc + pw / 2, z0 + M.RX_PLUG_Z - ph / 2, z0 + M.RX_PLUG_Z + ph / 2)
     r = M.RX_DIMPLE_R
     s -= Sphere(r).moved(Location((g["dimple_x"], yc + M.RX_W / 2 + (r - M.RX_DIMPLE_DEPTH), g["dimple_z"])))
-    s -= box(tail - 2.0, tail - 1.0, yc - 5, yc + 5, z0 + M.RX_T - 0.6, z0 + M.RX_T + 1)
+    s -= box(tail - 2.0, tail - 1.0, yc - 4.5, yc + 4.5, z0 + M.RX_T - 0.6, z0 + M.RX_T + 1)
     return s
+
+
+def real_shell(M, m):
+    """the printed dongle shell halves (cad/receiver/receiver-shell-*.step) in their own frame, or [] when the folder is not there"""
+    import glob
+    import os
+    from build123d import import_step
+    d = os.environ.get("RX_STEP_DIR", os.path.join(M.HERE, "receiver"))
+    return [import_step(f) for f in sorted(glob.glob(os.path.join(d, "receiver-shell-*.step")))]
+
+
+def shell_in_pocket(M, m, halves, pull=0.0):
+    """the shell halves seated in the pocket, plug first, tail flush with the wall, then pulled out by `pull` mm"""
+    g = rx_geom(M, m)
+    off = (g["face"] - M.RX_SHELL_TAIL + pull, g["yc"], g["z0"] - M.RX_SHELL_Z0)
+    return [h.rotate(Axis.Z, 90).moved(Location(off)) for h in halves]
 
 
 def latch_zone(M, m):
@@ -186,86 +202,168 @@ def rx_cut_and_add(M, m, case):
 
 
 # ---------------------------------------------------------------- cell bay
+# The bay is laid out in key-area millimetres (x right, y towards the FRONT), the cell's lead end at +y, then turned into the CAD frame
+# by kbox() / key_xy().  Bay, ribs, lips, exit gap and the lead route all follow M.BATT_* and the J700 position.
+def kbox(m, x0, x1, y0, y1, z0, z1):
+    """box given in key-area x / y"""
+    (ax, ay), (bx, by) = key_xy(m, (x0, y0)), key_xy(m, (x1, y1))
+    return box(min(ax, bx), max(ax, bx), min(ay, by), max(ay, by), z0, z1)
+
+
+def ka_of(m, X, Y):
+    """CAD (X, Y) -> key-area"""
+    X0, Y0 = key_xy(m, (0.0, 0.0))
+    return X - X0, Y0 - Y
+
+
 def batt_geom(M, m):
-    X, Y = key_xy(m, M.BATT_AT)
-    hl, hw = M.BATT_L / 2 + M.BATT_FIT, M.BATT_W / 2 + M.BATT_FIT
+    xc, yc = M.BATT_AT
+    hx, hy = M.BATT_W / 2 + M.BATT_FIT_X, M.BATT_L / 2 + M.BATT_FIT_Y
     t = M.BATT_RIB_T
-    return dict(X=X, Y=Y, x0=X - hl, x1=X + hl, y0=Y - hw, y1=Y + hw, ox0=X - hl - t, ox1=X + hl + t, oy0=Y - hw - t,
-                oy1=Y + hw + t, z0=m.L["floor_top"], z1=m.L["floor_top"] + M.BATT_T,
-                gap_y=Y - hw + M.BATT_EXIT_FROM_FRONT)
+    z0 = m.L["floor_top"]
+    return dict(xc=xc, yc=yc, x0=xc - hx, x1=xc + hx, y0=yc - hy, y1=yc + hy, ox0=xc - hx - t, ox1=xc + hx + t, oy0=yc - hy - t,
+                oy1=yc + hy + t, yend=yc + M.BATT_L / 2, xe=xc + M.BATT_LEAD_OFF, z0=z0, z1=z0 + M.BATT_T,
+                zs=z0 + M.BATT_T * (1 + M.BATT_SWELL))
 
 
-def cell_shape(M, m):
+def cell_shape(M, m, swollen=False):
     g = batt_geom(M, m)
-    c = box(g["X"] - M.BATT_L / 2, g["X"] + M.BATT_L / 2, g["Y"] - M.BATT_W / 2, g["Y"] + M.BATT_W / 2, g["z0"], g["z1"])
-    return fillet(c.edges().filter_by(Axis.X), 1.0)
+    t = M.BATT_T * (1 + M.BATT_SWELL) if swollen else M.BATT_T
+    c = kbox(m, g["xc"] - M.BATT_W / 2, g["xc"] + M.BATT_W / 2, g["yc"] - M.BATT_L / 2, g["yc"] + M.BATT_L / 2, g["z0"], g["z0"] + t)
+    return fillet(c.edges().filter_by(Axis.Y), 0.8)
 
 
-def wire_path(M, m):
-    """plan points (CAD) of the cell's lead from the bay's exit gap round into the connector's mouth (faces the front)"""
+def lead_segments(M, m):
+    """centre line of the lead pair, key-area mm, from the cell end to the plug's back: ('L', a, b) and ('A', a, mid, b, radius).
+    Out of the cell end heading to the front (+y), a quarter turn towards the west, along the front of the right side, a second quarter
+    turn to head back (-y) into the plug's back at J700's mouth.  Radius M.BATT_BEND_R everywhere."""
     g = batt_geom(M, m)
-    jx, jy = part_at(M, m, "J700")
-    pts = [(g["x1"] - 2.0, g["gap_y"]), (g["ox1"] + 1.0, g["gap_y"])]
-    pts += [key_xy(m, q) for q in M.BATT_WIRE_VIA]
-    pts.append((jx, jy - M.BATT_CONN_BODY[1] / 2 - 1.5))
+    jx, jy = ka_of(m, *part_at(M, m, "J700"))
+    R = M.BATT_BEND_R
+    px, py = jx, jy + M.BATT_CONN_BODY[1] / 2 + M.BATT_PLUG_OUT          # the plug's back, leads leave it towards +y
+    top = max(g["yend"], py) + R                                          # centre line of the straight run across the front
+    c45 = math.sqrt(0.5)
+    xe, ye = g["xe"], g["yend"]
+    segs = []
+    if top - R > ye + 1e-9:
+        segs.append(("L", (xe, ye), (xe, top - R)))
+    segs.append(("A", (xe, top - R), (xe - R + R * c45, top - R + R * c45), (xe - R, top), R, (xe - R, top - R)))
+    segs.append(("L", (xe - R, top), (px + R, top)))
+    segs.append(("A", (px + R, top), (px + R - R * c45, top - R + R * c45), (px, top - R), R, (px + R, top - R)))
+    if top - R > py + 1e-9:
+        segs.append(("L", (px, top - R), (px, py)))
+    return segs
+
+
+def lead_length(M, m):
+    n = 0.0
+    for sg in lead_segments(M, m):
+        n += math.dist(sg[1], sg[2]) if sg[0] == "L" else math.pi / 2 * sg[4]
+    return n
+
+
+def lead_polyline(M, m, step=1.0):
+    """the centre line as ka points (arcs sampled every ~step mm), for the clips, clearances and plan checks"""
+    pts = [lead_segments(M, m)[0][1]]
+    for sg in lead_segments(M, m):
+        if sg[0] == "L":
+            pts.append(sg[2])
+            continue
+        a, b, R = sg[1], sg[3], sg[4]
+        cx, cy = sg[5]
+        a0 = math.atan2(a[1] - cy, a[0] - cx)
+        a1 = math.atan2(b[1] - cy, b[0] - cx)
+        d = (a1 - a0 + math.pi) % (2 * math.pi) - math.pi
+        n = max(2, int(abs(d) * R / step))
+        pts += [(cx + R * math.cos(a0 + d * i / n), cy + R * math.sin(a0 + d * i / n)) for i in range(1, n + 1)]
     return pts
 
 
+def wire_path(M, m):
+    """plan points (CAD) of the lead centre line"""
+    return [key_xy(m, q) for q in lead_polyline(M, m)]
+
+
 def wire_shape(M, m):
-    """the two leads as a square tube resting on the floor (for the clearance check)"""
+    """the two leads as one swept rectangle (BATT_WIRE_D wide, half as tall) lying on the floor"""
     z0, d = m.L["floor_top"] + 0.05, M.BATT_WIRE_D
-    pts = wire_path(M, m)
-    out = None
-    for (ax, ay), (bx, by) in zip(pts, pts[1:]):
-        n = math.hypot(bx - ax, by - ay)
-        px, py = -(by - ay) / n * d / 2, (bx - ax) / n * d / 2
-        seg = prism([(ax + px, ay + py), (bx + px, by + py), (bx - px, by - py), (ax - px, ay - py)], z0, z0 + d / 2)
-        seg += Cylinder(d / 2, d / 2, align=(Align.CENTER, Align.CENTER, Align.MIN)).moved(Location((bx, by, z0)))
-        out = seg if out is None else out + seg
-    return out
+    edges = []
+    for sg in lead_segments(M, m):
+        pa, pb = key_xy(m, sg[1]), key_xy(m, sg[3] if sg[0] == "A" else sg[2])
+        va, vb = Vector(pa[0], pa[1], z0), Vector(pb[0], pb[1], z0)
+        if sg[0] == "L":
+            edges.append(Edge.make_line(va, vb))
+        else:
+            pm = key_xy(m, sg[2])
+            edges.append(Edge.make_three_point_arc(va, Vector(pm[0], pm[1], z0), vb))
+    path = Wire(edges)
+    first = lead_segments(M, m)[0][1]
+    (ax, ay), (bx, by) = key_xy(m, first), key_xy(m, (first[0], first[1] + 1))
+    px, py = d / 2, 0.0                                            # the first heading is +y: the section is across X
+    prof = Wire.make_polygon([Vector(ax + px, ay + py, z0), Vector(ax - px, ay - py, z0), Vector(ax - px, ay - py, z0 + d / 2),
+                              Vector(ax + px, ay + py, z0 + d / 2)], close=True)
+    return Solid.sweep(Face(prof), path)
 
 
 def wire_clips(M, m):
-    """a pair of hooked posts the lead is pressed between, at the middle of the first BATT_WIRE_VIA segment (further on
-    the lead is held by its plug)"""
-    pts = wire_path(M, m)[2:4]
+    """a pair of hooked posts the lead is pressed between, in the middle of the straight run across the front (the lead is held at
+    its two ends by the exit gap and by its plug); returned as solids in the CAD frame"""
+    segs = lead_segments(M, m)
+    run = [sg for sg in segs if sg[0] == "L" and abs(sg[1][1] - sg[2][1]) < 1e-9 and abs(sg[1][0] - sg[2][0]) > 4]
     z0 = m.L["floor_top"]
     gap = M.BATT_WIRE_D + 0.2
     out = []
-    for (ax, ay), (bx, by) in zip(pts, pts[1:]):
-        n = math.hypot(bx - ax, by - ay)
-        ux, uy = (bx - ax) / n, (by - ay) / n
-        cx, cy = (ax + bx) / 2, (ay + by) / 2
+    for sg in run[:1]:
+        cx, cy = (sg[1][0] + sg[2][0]) / 2, sg[1][1]
         for side in (-1, 1):
-            def at(u, v):
-                return (cx + ux * u - uy * v * side, cy + uy * u + ux * v * side)
-            post = prism([at(-1.0, gap / 2), at(1.0, gap / 2), at(1.0, gap / 2 + 1.2), at(-1.0, gap / 2 + 1.2)], z0 - 0.05, z0 + 3.0)
-            post += prism([at(-1.0, gap / 2 - 0.4), at(1.0, gap / 2 - 0.4), at(1.0, gap / 2 + 0.05), at(-1.0, gap / 2 + 0.05)],
-                          z0 + 2.3, z0 + 3.0)
-            out.append(post)
+            y_in, y_out = cy + side * gap / 2, cy + side * (gap / 2 + 1.2)
+            out.append(kbox(m, cx - 1.0, cx + 1.0, min(y_in, y_out), max(y_in, y_out), z0 - 0.05, z0 + 3.0))
+            h = cy + side * (gap / 2 - 0.4)
+            out.append(kbox(m, cx - 1.0, cx + 1.0, min(h, y_in), max(h, y_in), z0 + 2.3, z0 + 3.0))
     return out
 
 
 def batt_add(M, m, case):
     g = batt_geom(M, m)
-    z0 = m.L["floor_top"] - 0.05
-    h = m.L["floor_top"] + M.BATT_RIB_H
-    ring = box(g["ox0"], g["ox1"], g["oy0"], g["oy1"], z0, h) - box(g["x0"], g["x1"], g["y0"], g["y1"], z0 - 1, h + 1)
-    # exit gap in the right end rib (towards the connector); the front long rib is open in the middle (to push the cell out)
-    ring -= box(g["x1"] - 0.5, g["ox1"] + 1, g["gap_y"] - M.BATT_EXIT_W / 2, g["gap_y"] + M.BATT_EXIT_W / 2, z0 - 1, h + 1)
-    ring -= box(g["X"] - 8, g["X"] + 8, g["oy0"] - 1, g["y0"] + 0.5, z0 - 1, h + 1)
+    z0 = g["z0"] - 0.05
+    h = g["z0"] + M.BATT_RIB_H
+    ring = kbox(m, g["ox0"], g["ox1"], g["oy0"], g["oy1"], z0, h) - kbox(m, g["x0"], g["x1"], g["y0"], g["y1"], z0 - 1, h + 1)
+    # exit gap in the front end rib, round the lead; the west long rib is open in the middle (to push the cell out from the side)
+    ring -= kbox(m, g["xe"] - M.BATT_EXIT_W / 2, g["xe"] + M.BATT_EXIT_W / 2, g["y1"] - 0.5, g["oy1"] + 1, z0 - 1, h + 1)
+    ring -= kbox(m, g["ox0"] - 1, g["x0"] + 0.5, g["yc"] - 8, g["yc"] + 8, z0 - 1, h + 1)
     case += ring
-    # two lips over the front long edge: slide the cell under them, then lay it down
-    zl = g["z1"] + M.BATT_LIP_GAP
-    for x in (g["X"] - M.BATT_L / 3, g["X"] + M.BATT_L / 3):
-        post = box(x - 4, x + 4, g["oy0"], g["y0"], z0, zl + 0.8)
+    # two lips over the west long edge: slide the cell under them tilted (east edge up), then lay it down
+    zl = g["zs"] + M.BATT_LIP_GAP
+    for y in (g["yc"] - M.BATT_L / 3, g["yc"] + M.BATT_L / 3):
+        case += kbox(m, g["ox0"], g["x0"], y - 4, y + 4, z0, zl + M.BATT_LIP_T)
         o = M.BATT_LIP
-        v = [Vector(x - 4, g["y0"] + a, b) for a, b in ((-0.02, zl - 0.52), (0.5, zl), (o, zl), (o, zl + 0.8), (-0.02, zl + 0.8))]
-        lip = extrude(Face(Wire([Edge.make_line(v[i], v[(i + 1) % len(v)]) for i in range(len(v))])), amount=8, dir=(1, 0, 0))
-        case += post + lip
+        prof = [(-0.02, zl - 0.52), (0.5, zl), (o, zl), (o, zl + M.BATT_LIP_T), (-0.02, zl + M.BATT_LIP_T)]
+        ya, yb = sorted((key_xy(m, (0, y - 4))[1], key_xy(m, (0, y + 4))[1]))
+        pts = [Vector(key_xy(m, (g["x0"] + a, 0))[0], ya, b) for a, b in prof]
+        case += extrude(Face(Wire([Edge.make_line(pts[i], pts[(i + 1) % len(pts)]) for i in range(len(pts))])), amount=yb - ya, dir=(0, 1, 0))
     for c in wire_clips(M, m):
         case += c
     return case
+
+
+def install_poses(M, m):
+    """the cell's way in: tilted with its east edge up, the west edge slid under the lips, then laid down; (angle deg, dx, dz) per pose,
+    relative to the seated cell.  Removal is the same path backwards."""
+    poses = []
+    for ang in (12.0, 9.0, 6.0, 3.0, 1.0, 0.0):
+        dx = 0.3 if ang else 0.0                # tilted, the west edge is 0.3 further east than the seated cell (clear of the west rib)
+        poses.append((ang, dx))
+    return poses
+
+
+def cell_pose(M, m, cell, ang, dx):
+    """the cell (seated shape) tilted by ang about its west bottom edge (east side up), moved dx towards +x (key-area)"""
+    g = batt_geom(M, m)
+    (ax, ay), (bx, by) = key_xy(m, (g["xc"] - M.BATT_W / 2, g["yc"])), key_xy(m, (g["xc"] - M.BATT_W / 2 + 1.0, g["yc"]))
+    sgn = 1 if bx > ax else -1                                # key-area +x is CAD +X
+    axis = Axis((ax, ay, g["z0"]), (0, 1, 0))
+    c = cell.rotate(axis, -ang * sgn) if ang else cell
+    return c.moved(Location((dx * sgn, 0, 0)))
 
 
 # ---------------------------------------------------------------- all case features
@@ -287,7 +385,8 @@ def case_features(M, m, case):
 def keep_out_spans(M, m):
     """X ranges the lap joint of the split must stay out of"""
     s, b, r = switch_geom(M, m), batt_geom(M, m), rx_geom(M, m)
-    return [(s["X"] - s["half"], s["X"] + s["half"]), (b["ox0"], b["ox1"]), (r["end"] - M.RX_SLOT_WALL, r["face"])]
+    bx = sorted(key_xy(m, (b["ox0"], 0))[0:1] + key_xy(m, (b["ox1"], 0))[0:1])
+    return [(s["X"] - s["half"], s["X"] + s["half"]), (bx[0], bx[1]), (r["end"] - M.RX_SLOT_WALL, r["face"])]
 
 
 def add_parts(M, m):

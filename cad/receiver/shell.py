@@ -1,10 +1,18 @@
 #!/usr/bin/env python3
-"""Two-half printed shell of the 2.4 GHz receiver (pcb/receiver/), with an interference check against the board's STEP.
+"""Two-half printed shell of the 2.4 GHz receiver (pcb/receiver/, board v3: BC840M module, HRO TYPE-C-31-G-03 plug), with an
+interference check against the board's own STEP.
 
-    ~/.cache/steno-cad-venv/bin/python cad/receiver/shell.py        # writes receiver-shell-{bottom,top}.{step,stl}
+    ~/.cache/steno-cad-venv/bin/python cad/receiver/shell.py        # writes receiver-shell-{bottom,top}.{step,stl} and shell.json
 
-Frame = the board's STEP export (kicad-cli, user origin on the plug edge's middle): x across, y NEGATIVE toward the
-antenna (so s = -y runs from the plug edge to the tail), z = 0 = PCB underside. Below, positions are given in s."""
+The board is exported with kicad-cli and measured, so the shell follows the PLACEMENT: board size, plug position and tip, the
+tallest part, the widest part, how far the module's antenna block hangs past the board, and where SW1 (pair button) and D1 (LED)
+are.  After the board is routed, or any part moves, just run this again (and `make cad`: model.py reads shell.json for the pocket
+in the keyboard case).  Only the clearances below are chosen by hand.
+
+Frame of the output (and of the STEP): x across, y NEGATIVE toward the antenna (so s = -y runs from the plug edge to the tail), z = 0
+= PCB underside.  Below, positions are given in s."""
+import json
+import math
 import os
 import subprocess
 import sys
@@ -16,24 +24,20 @@ from build123d import (Align, Axis, Box, Color, Cylinder, Location, Sphere, expo
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOARD = os.path.join(HERE, "..", "..", "pcb", "receiver", "receiver.kicad_pcb")
 
-PCB_W, PCB_L = 14.6, 30.6
-TIP = -11.25                  # plug tip (s)
-NOSE = -4.45                  # shell front face: 6.8 mm of bare plug in front of it
-TAIL = 33.9                   # shell end: total length TAIL - TIP (tail wall 3.1: 1.0 wall, 1.1 groove, 1.0 wall behind the cavity end 30.8)
-IN_X, OUT_X = 7.45, 8.45      # board groove half width (board is 7.3); outer width 16.9 (pocket 17.1 inside); 1.0 wall at the groove
-TOP_X = 6.6                   # cavity half width above the PCB top: module is 6.5, so the top half rails clamp the board edges
-IN_Z0, IN_Z1 = -0.1, 3.9      # floor 1.0 / roof 1.0 thick; module top is at 3.8
-OUT_Z0, OUT_Z1 = -1.1, 4.9    # outer height 6.0 (pocket 6.15 inside); floor 1.0 at the groove, 0.9 under the collar
-SPLIT = 0.8                   # PCB top face
+# ---- chosen by hand (mm) ----
+WALL = 1.0                    # every load-bearing wall (side, roof, floor at the groove, tail)
+COLLAR_SIDE = 0.08            # plug metal shell to the collar, per side (the plug STEP is 8.24 wide: spec 8.25)
+PLUG_Z0, PLUG_Z1 = -0.2, 2.45  # collar opening: 0.04 below the plug (STEP -0.16 .. 2.25), 0.2 above; the spec's 2.56 plug (2.40 tall from -0.16) fits
+BARE_PLUG = 6.8               # plug in front of the shell: enough to mate
+GROOVE_SIDE = 0.1             # board edge to the groove, per side
+PARTS_CLEAR = 0.1             # part to the cavity ceiling / side
+IN_Z0 = -0.1                  # groove floor; the board rests on ledges 0.1 high
+OUT_Z0 = IN_Z0 - WALL         # floor 1.0 at the groove, 0.9 under the collar
+ANT_CLEAR = 0.25              # cavity past the end of the module
+SPLIT = 0.8                   # PCB top face (the halves meet here)
 RAIL_Z = 0.82                 # top half rails sit 0.02 above the PCB top
-PLUG_HX = 4.22                # plug metal shell is 8.34 wide (4.17): 0.05 clearance each side
-PLUG_Z0, PLUG_Z1 = -0.2, 2.45  # plug shell is -0.15 .. 2.25 in the STEP (spec max height 2.56 -> 2.41): 0.05 below, 0.2 above
-BUTTON = (5.45, 7.0)          # SW1 (x, s)
-LED = (4.6, 11.0)             # D1
-PINS = [(-5.5, 32.35), (5.5, 32.35)]   # the nose tongues locate the plug end
-# tongues the bottom half pushes up into grooves in the top half (peel / shear lock); (x1, x2, s1, s2)
-TONGUES = [(5.3, 7.3, -3.4, -1.2), (-7.3, -5.3, -3.4, -1.2), (-3.5, 3.5, 31.85, 32.85)]
 TONGUE_H, TONGUE_GAP = 0.8, 0.1
+TAIL_WALL = 3.1               # 1.0 wall, 1.1 groove for the tail tongue, 1.0 wall
 
 
 def box(x1, x2, s1, s2, z1, z2):
@@ -44,75 +48,149 @@ def cyl(x, s, z1, z2, d):
     return Cylinder(d / 2, z2 - z1, align=(Align.CENTER, Align.CENTER, Align.MIN)).moved(Location((x, -s, z1)))
 
 
-def shell():
-    body = box(-OUT_X, OUT_X, NOSE, TAIL, OUT_Z0, OUT_Z1)
-    body = fillet(body.edges().filter_by(Axis.Y), 0.6)
-    body -= box(-IN_X, IN_X, -0.05, 30.8, IN_Z0, RAIL_Z)                    # board groove: PCB edge sits between floor ledges and top rails
-    body -= box(-TOP_X, TOP_X, -0.05, 30.8, RAIL_Z - 0.01, IN_Z1)           # parts space; the walls above the PCB edge are the rails
-    body -= box(-PLUG_HX, PLUG_HX, NOSE - 1, 0, PLUG_Z0, PLUG_Z1)           # collar: plug shell passes through, 0.05 / 0.2 clear
-    for sx in (-1, 1):
-        x1, x2 = sorted((sx * 6.3, sx * IN_X))
-        body += box(x1, x2, 0.2, 30.6, IN_Z0, 0.0)                          # ledges the PCB rests on
-    body += box(-6.3, 6.3, 0.2, 5.0, IN_Z0, 0.0)                            # floor pad under the plug end of the board (nothing on the underside)
-    body += box(-TOP_X, TOP_X, 0.0, 3.3, 1.75, IN_Z1)                       # saddle over the plug's rear body (top 1.7); parts start at s 3.5
-    body -= box(3.8, 7.05, 4.4, 9.6, RAIL_Z - 0.01, IN_Z1)                  # room for SW1 (reaches x 6.95)
-    body -= cyl(*BUTTON, IN_Z1 - 0.5, OUT_Z1 + 1, 2.0)                      # pair button: press with a pin
-    body -= cyl(*LED, IN_Z1 - 0.5, OUT_Z1 + 1, 1.5)                         # light
-    body -= Sphere(1.0).moved(Location((OUT_X + 0.55, -(TAIL - 1.0), 2.2)))         # dimple for the pocket's latch (0.45 deep)
-    body -= box(-5.0, 5.0, TAIL - 2.0, TAIL - 1.0, OUT_Z1 - 0.6, OUT_Z1 + 1)            # fingernail groove (1.0 lip behind it)
-    tongue = None
-    groove = None
-    for x1, x2, s1, s2 in TONGUES:
-        t = box(x1, x2, s1, s2, SPLIT, SPLIT + TONGUE_H)
-        g = box(x1 - TONGUE_GAP / 2, x2 + TONGUE_GAP / 2, s1 - TONGUE_GAP / 2, s2 + TONGUE_GAP / 2, SPLIT, SPLIT + TONGUE_H + TONGUE_GAP / 2)
-        tongue = t if tongue is None else tongue + t
-        groove = g if groove is None else groove + g
-    bottom = (body & box(-20, 20, -20, 50, -10, SPLIT)) + (body & tongue)
-    top = (body & box(-20, 20, -20, 50, SPLIT, 10)) - groove
-    for x, s in PINS:                                                       # location pins (press / glue)
-        top += cyl(x, s, SPLIT - 0.9, SPLIT + 0.3, 1.2)
-        bottom -= cyl(x, s, SPLIT - 1.0, SPLIT + 0.1, 1.3)
-    return bottom, top
+def ceil_to(v, step):
+    return math.ceil(v / step - 1e-9) * step
 
 
-def board_step(tmp):
+def board_solids(tmp):
+    """the board's solids (kicad-cli STEP, user origin 0), moved to the shell frame: plug edge middle at x 0 / s 0, board underside z 0"""
     out = os.path.join(tmp, "board.step")
     env = dict(os.environ, KICAD10_3DMODEL_DIR="/usr/share/kicad/3dmodels")
-    subprocess.run(["kicad-cli", "pcb", "export", "step", "--force", "--subst-models", "--user-origin", "100x60mm",
+    subprocess.run(["kicad-cli", "pcb", "export", "step", "--force", "--subst-models", "--user-origin", "0x0mm",
                     "-o", out, BOARD], check=True, capture_output=True, env=env)
-    return import_step(out)
+    solids = import_step(out).solids()
+    pcb = max(solids, key=lambda s: s.bounding_box().size.X * s.bounding_box().size.Y)
+    bb = pcb.bounding_box()
+    cx, y0, z0 = (bb.min.X + bb.max.X) / 2, bb.max.Y, bb.min.Z           # plug edge middle, board underside
+    solids = [s.moved(Location((-cx, -y0, -z0))) for s in solids]
+    pcb = max(solids, key=lambda s: s.bounding_box().size.X * s.bounding_box().size.Y)
+    at = {}
+    return solids, pcb, at
+
+
+def measure(solids, pcb, at):
+    pb = pcb.bounding_box()
+    g = dict(PCB_W=pb.size.X, PCB_L=pb.size.Y)
+    parts = [s for s in solids if s is not pcb]
+    plug = [s for s in parts if -s.bounding_box().max.Y < 0.1]               # s_min below the board edge: the plug shell and its inner pieces
+    rest = [s for s in parts if s not in plug]
+    allp = [s.bounding_box() for s in plug]
+    g["TIP"] = min(-b.max.Y for b in allp)
+    g["PLUG_HX"] = max(b.max.X for b in allp)
+    g["PLUG_ZLO"], g["PLUG_ZHI"] = min(b.min.Z for b in allp), max(b.max.Z for b in allp)
+    g["PLUG_TOP_REAR"] = max(b.max.Z for b in rest_near(parts, plug, 0.0, 2.4)) if rest_near(parts, plug, 0.0, 2.4) else g["PLUG_ZHI"]
+    top = [s.bounding_box() for s in rest]
+    g["TOP_Z"] = max(b.max.Z for b in top)
+    g["TOP_X"] = max(max(abs(b.min.X), abs(b.max.X)) for b in top if b.max.Z > SPLIT + 0.2)
+    g["MODULE_END"] = max(-b.min.Y for b in top)
+    tall = max(rest, key=lambda s: s.bounding_box().max.Z).bounding_box()
+    g["SW1"] = ((tall.min.X + tall.max.X) / 2, -(tall.min.Y + tall.max.Y) / 2)
+    # SW1 = the tallest part; D1 = the 1.6 x 0.8 LED near the middle line
+    g["LED"] = None
+    for s in rest:
+        b = s.bounding_box()
+        if abs(b.size.X - 1.6) < 0.25 and abs(b.size.Y - 0.8) < 0.25 and b.max.Z > SPLIT + 0.5 and abs((b.min.X + b.max.X) / 2) < 3:
+            g["LED"] = ((b.min.X + b.max.X) / 2, -(b.min.Y + b.max.Y) / 2)
+    return g, plug, rest
+
+
+def rest_near(parts, plug, s0, s1):
+    out = []
+    for s in plug:
+        b = s.bounding_box()
+        if -b.max.Y < s1 and -b.min.Y > s0 - 0.01:
+            out.append(b)
+    return out
+
+
+def shell(g):
+    pcb_w, pcb_l = g["PCB_W"], g["PCB_L"]
+    in_x = pcb_w / 2 + GROOVE_SIDE
+    out_x = in_x + WALL
+    top_x = ceil_to(g["TOP_X"] + PARTS_CLEAR, 0.05)
+    plug_hx = round(g["PLUG_HX"] + COLLAR_SIDE, 3)
+    in_z1 = ceil_to(g["TOP_Z"] + PARTS_CLEAR, 0.05)
+    out_z1 = in_z1 + WALL
+    nose = g["TIP"] + BARE_PLUG                                             # shell front face (s)
+    cav_end = ceil_to(g["MODULE_END"] + ANT_CLEAR, 0.05)
+    tail = cav_end + TAIL_WALL
+    saddle_z0 = round(g["PLUG_TOP_REAR"] + 0.05, 3)
+    btn, led = g["SW1"], g["LED"]
+    d = dict(IN_X=in_x, OUT_X=out_x, TOP_X=top_x, PLUG_HX=plug_hx, IN_Z1=in_z1, OUT_Z1=out_z1, NOSE=nose, CAV_END=cav_end, TAIL=tail,
+             SADDLE_Z0=saddle_z0)
+    body = box(-out_x, out_x, nose, tail, OUT_Z0, out_z1)
+    body = fillet(body.edges().filter_by(Axis.Y), 0.6)
+    body -= box(-in_x, in_x, -0.05, cav_end, IN_Z0, RAIL_Z)                 # board groove: PCB edge sits between floor ledges and top rails
+    body -= box(-top_x, top_x, -0.05, cav_end, RAIL_Z - 0.01, in_z1)        # parts space; the walls above the PCB edge are the rails
+    body -= box(-plug_hx, plug_hx, nose - 1, 0, PLUG_Z0, PLUG_Z1)           # collar: plug shell passes through
+    ledge_in = pcb_w / 2 - 1.0
+    for sx in (-1, 1):
+        x1, x2 = sorted((sx * ledge_in, sx * in_x))
+        body += box(x1, x2, 0.2, pcb_l - 0.1, IN_Z0, 0.0)                   # ledges the PCB rests on (the edge strip)
+    body += box(-(pcb_w / 2 - 0.4), pcb_w / 2 - 0.4, 0.2, 4.8, IN_Z0, 0.0)  # floor pad under the plug end of the board (nothing on the underside there)
+    body += box(-top_x, top_x, 0.0, 3.3, saddle_z0, in_z1)                  # saddle over the plug's rear body; parts start at s 3.2
+    if btn:
+        body -= cyl(btn[0], btn[1], in_z1 - 0.5, out_z1 + 1, 2.0)           # pair button: press with a pin
+    if led:
+        body -= cyl(led[0], led[1], in_z1 - 0.5, out_z1 + 1, 1.5)           # light
+    body -= Sphere(1.0).moved(Location((out_x + 0.55, -(tail - 1.0), OUT_Z0 + 3.3)))   # dimple for the pocket's latch (0.45 deep)
+    body -= box(-(out_x - 2.3), out_x - 2.3, tail - 2.0, tail - 1.0, out_z1 - 0.6, out_z1 + 1)   # fingernail groove (1.0 lip behind it)
+    mid = (plug_hx + out_x) / 2
+    # nose tongues are 0.9 wide in the middle of the collar wall (plug_hx to out_x): the wall left beside their groove is about 0.8
+    tongues = [(mid - 0.45, mid + 0.45, nose + 1.05, nose + 3.25), (-mid - 0.45, -mid + 0.45, nose + 1.05, nose + 3.25),
+               (-3.5, 3.5, cav_end + 1.05, cav_end + 2.05)]
+    tongue = groove = None
+    for x1, x2, s1, s2 in tongues:
+        t = box(x1, x2, s1, s2, SPLIT, SPLIT + TONGUE_H)
+        gr = box(x1 - TONGUE_GAP / 2, x2 + TONGUE_GAP / 2, s1 - TONGUE_GAP / 2, s2 + TONGUE_GAP / 2, SPLIT, SPLIT + TONGUE_H + TONGUE_GAP / 2)
+        tongue = t if tongue is None else tongue + t
+        groove = gr if groove is None else groove + gr
+    bottom = (body & box(-20, 20, -20, 50, -10, SPLIT)) + (body & tongue)
+    top = (body & box(-20, 20, -20, 50, SPLIT, 10)) - groove
+    pins = [(-5.1, cav_end + 1.55), (5.1, cav_end + 1.55)]
+    for x, s in pins:                                                       # location pins (press / glue)
+        top += cyl(x, s, SPLIT - 0.9, SPLIT + 0.3, 1.2)
+        bottom -= cyl(x, s, SPLIT - 1.0, SPLIT + 0.1, 1.3)
+    d["tongues"], d["pins"] = tongues, pins
+    return bottom, top, d
 
 
 def main():
-    bottom, top = shell()
-    bad = False
     with tempfile.TemporaryDirectory() as tmp:
-        board = board_step(tmp)
-        parts = board.solids()          # placed solids (booleans on the labelled children misplace them)
-        for name, half in (("bottom", bottom), ("top", top)):
-            for part in parts:
-                common = half & part
-                volume = 0.0 if common is None else sum(s.volume for s in common.solids())
-                if volume > 0.002:
-                    print(f"INTERFERENCE {name} / board solid at {part.bounding_box()}: {volume:.3f} mm3")
-                    bad = True
-        for part in parts:              # the board must drop straight down into the bottom half: nothing of it above the part's final spot
-            bb = part.bounding_box()
-            column = Box(bb.size.X, bb.size.Y, 12, align=(Align.MIN,) * 3).moved(Location((bb.min.X, bb.min.Y, bb.min.Z + 0.001)))
-            common = bottom & column
+        solids, pcb, at = board_solids(tmp)
+    g, plug, rest = measure(solids, pcb, at)
+    print("board %.2f x %.2f, plug tip s %.2f, plug %.2f W x %.2f..%.2f z, tallest part z %.2f, widest part |x| %.2f, module end s %.2f, "
+          "SW1 %s, D1 %s" % (g["PCB_W"], g["PCB_L"], g["TIP"], 2 * g["PLUG_HX"], g["PLUG_ZLO"], g["PLUG_ZHI"], g["TOP_Z"], g["TOP_X"],
+                             g["MODULE_END"], tuple(round(v, 2) for v in g["SW1"]), g["LED"] and tuple(round(v, 2) for v in g["LED"])))
+    bottom, top, d = shell(g)
+    bad = False
+    if g["LED"] is None:
+        print("D1 not found among the board solids (expected a 1.6 x 0.8 part near the middle)")
+        bad = True
+    for name, half in (("bottom", bottom), ("top", top)):
+        for part in solids:
+            common = half & part
             volume = 0.0 if common is None else sum(s.volume for s in common.solids())
             if volume > 0.002:
-                print(f"BOARD DOES NOT DROP IN: bottom blocks the column over {bb}: {volume:.3f} mm3")
+                print(f"INTERFERENCE {name} / board solid at {part.bounding_box()}: {volume:.3f} mm3")
                 bad = True
-        plug = next(p for p in parts if abs(p.bounding_box().min.Y) < 0.01 and p.bounding_box().max.Y > 5)
-        bb = plug.bounding_box()
-        print(f"plug STEP {2 * bb.max.X:.2f} W x {bb.size.Z:.2f} T, {bb.size.Y:.2f} long; collar clearance {PLUG_HX - bb.max.X:.2f} each side, "
-              f"{bb.min.Z - PLUG_Z0:.2f} below, {PLUG_Z1 - bb.max.Z:.2f} above; collar {-NOSE:.2f} long, bare plug {bb.size.Y + NOSE:.2f}")
-        common = bottom & top
+    for part in solids:              # the board must drop straight down into the bottom half: nothing of it above the part's final spot
+        bb = part.bounding_box()
+        column = Box(bb.size.X, bb.size.Y, 12, align=(Align.MIN,) * 3).moved(Location((bb.min.X, bb.min.Y, bb.min.Z + 0.001)))
+        common = bottom & column
         volume = 0.0 if common is None else sum(s.volume for s in common.solids())
         if volume > 0.002:
-            print(f"INTERFERENCE bottom / top: {volume:.3f} mm3")
+            print(f"BOARD DOES NOT DROP IN: bottom blocks the column over {bb}: {volume:.3f} mm3")
             bad = True
+    pb = max((p.bounding_box() for p in plug), key=lambda b: b.size.Y)
+    print(f"plug STEP {2 * g['PLUG_HX']:.2f} W x {g['PLUG_ZHI'] - g['PLUG_ZLO']:.2f} T, tip s {g['TIP']:.2f}; collar clearance {d['PLUG_HX'] - g['PLUG_HX']:.2f} each side, "
+          f"{g['PLUG_ZLO'] - PLUG_Z0:.2f} below, {PLUG_Z1 - g['PLUG_ZHI']:.2f} above (spec max 2.56 tall: {PLUG_Z1 - (g['PLUG_ZLO'] + 2.56):.2f} above); "
+          f"collar {-d['NOSE'] + 0:.2f} long, bare plug {BARE_PLUG:.2f}; saddle bottom {d['SADDLE_Z0']:.2f} over the plug body top {g['PLUG_TOP_REAR']:.2f}")
+    common = bottom & top
+    volume = 0.0 if common is None else sum(s.volume for s in common.solids())
+    if volume > 0.002:
+        print(f"INTERFERENCE bottom / top: {volume:.3f} mm3")
+        bad = True
     for name, half, colour in (("bottom", bottom, (0.15, 0.15, 0.17)), ("top", top, (0.2, 0.2, 0.23))):
         if len(half.solids()) != 1:
             print(f"{name}: {len(half.solids())} separate solids")
@@ -122,7 +200,13 @@ def main():
         export_stl(half, os.path.join(HERE, f"receiver-shell-{name}.stl"), tolerance=0.01, angular_tolerance=0.1)
         bb = half.bounding_box()
         print(f"{name}: {bb.size.X:.2f} x {bb.size.Y:.2f} x {bb.size.Z:.2f} mm, {half.volume:.0f} mm3")
-    print(f"assembled with plug: {2 * OUT_X} W x {OUT_Z1 - OUT_Z0:.1f} T x {TAIL - TIP:.2f} L mm; {len(parts)} board solids checked")
+    outer_w, outer_t, length = 2 * d["OUT_X"], d["OUT_Z1"] - OUT_Z0, d["TAIL"] - g["TIP"]
+    print(f"assembled with plug: {outer_w:.2f} W x {outer_t:.2f} T x {length:.2f} L mm; {len(solids)} board solids checked")
+    dims = dict(W=round(outer_w, 3), T=round(outer_t, 3), L=round(length, 3), NOSE=BARE_PLUG, TAIL_S=round(d["TAIL"], 3), Z0=OUT_Z0,
+                PLUG_W=round(2 * g["PLUG_HX"], 3), PLUG_H=round(g["PLUG_ZHI"] - g["PLUG_ZLO"], 3),
+                PLUG_Z=round((g["PLUG_ZHI"] + g["PLUG_ZLO"]) / 2 - OUT_Z0, 3), NOSE_S=round(d["NOSE"], 3), TIP_S=round(g["TIP"], 3),
+                DIMPLE_FROM_TAIL=1.0, DIMPLE_Z=3.3)
+    json.dump(dims, open(os.path.join(HERE, "shell.json"), "w"), indent=1)
     return 1 if bad else 0
 
 

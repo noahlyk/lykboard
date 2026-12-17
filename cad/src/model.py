@@ -241,16 +241,26 @@ PWR_BOSS_HALF = 4.6               # ... this far each side of the axis
 PWR_BOSS_TOP = -1.3               # boss top: 0.1 under the PCB
 PWR_FINGER_R = 8.0                # check: a fingertip of this radius reaches the latched button
 
-# Cell: protected LiPo about 4 x 40 x 60 mm (404060, about 1000 to 1100 mAh, size to check on the cell bought)
-BATT_L, BATT_W, BATT_T = 60.0, 40.0, 4.0
-BATT_AT = (43.25, 72.0)           # centre, key-area mm: left half, between standoffs, near J700
-BATT_FIT = 0.5                    # per side (cells vary and swell)
-BATT_RIB_T, BATT_RIB_H = 1.0, 2.5
-BATT_LIP = 1.6                    # overhang of the two retaining lips (0.5 chamfer under, the rest flat)
-BATT_LIP_GAP = 0.3                # air between the cell top and the lips
-BATT_EXIT_FROM_FRONT, BATT_EXIT_W = 12.0, 5.0           # lead exit in the right end rib, from the bay's front side
-BATT_WIRE_D = 2.8                 # two leads side by side
-BATT_WIRE_VIA = [(80.5, 82.0), (81.5, 99.0), (79.5, 106.0), (76.0, 106.5)]    # loop into J700's mouth from the front, key-area mm
+# Cell: YDL 403450 protected LiPo 3.7 V 650 mAh, 4.0 x 34 x 52 mm INCLUDING its protection board, 50 mm 26 AWG leads (red +, black -),
+# JST PH 2.0 (PHR-2) plug fitted (seller's figures, nothing measured yet).  The protection board is the short end the leads leave from.
+# J700 pin 1 (+, net VBAT_CELL) is its +X pin: looking into the mouth from the keyboard's front it is the RIGHT pin, so a lead that
+# arrives straight from the front puts red on the right (pcb/kicad/steno.kicad_pcb pads: 1 at x 117.75, 2 at 115.75).  PH plugs are
+# not polarity keyed: check red / black against the board with a meter before the first charge (docs/wireless.md 9.4).
+BATT_L, BATT_W, BATT_T = 52.0, 34.0, 4.0    # length (lead axis, key-area +Y = towards the front), width, thickness
+BATT_SWELL = 0.10                 # typical thickness growth over life (LiPo, 10 %): the bay, lips and clearances are for the swollen cell
+BATT_AT = (108.5, 78.3)           # centre, key-area mm: right of J700, between H9 / H20 and the H8 / H14 column; the lead end (+Y) is at y 104.3
+BATT_FIT_X, BATT_FIT_Y = 0.4, 0.3  # play per side across the width / along the length
+BATT_RIB_T, BATT_RIB_H = 0.8, 2.5
+BATT_LIP = 1.6                    # overhang of the two retaining lips over the west long edge (0.5 chamfer under, the rest flat)
+BATT_LIP_T = 0.7                  # lip thickness (top stays under the switch post ends)
+BATT_LIP_GAP = 0.3                # air between the SWOLLEN cell top and the lips
+BATT_EXIT_W = 8.0                 # lead exit in the front (+Y) end rib: the leads leave the protection board about in the middle, +-3 allowed
+BATT_LEAD_L = 50.0                # lead length, cell end to the plug's back (seller's figure, 50 mm 26 AWG)
+BATT_LEAD_OFF = 0.0               # lead position on the cell end, across the width from the centre (UNVERIFIED, +-3 absorbed by the exit gap)
+BATT_WIRE_D = 2.8                 # two 26 AWG leads side by side (1.4 each, UNVERIFIED)
+BATT_BEND_MIN = 5.0               # rule: the inner lead's bend radius is at least this many lead diameters
+BATT_BEND_R = 7.8                 # centre line radius of the pair: inner lead 7.1 = 5.07 x 1.4
+BATT_PLUG_OUT = 1.5               # the plug's back (where the leads leave it) sits this far in front of J700's mouth (UNVERIFIED)
 # Positions decided on the PCB side but not in the committed board yet (key-area mm).  The case is built for these;
 # check.py WARNs while the board differs.  J700's mouth faces the keyboard front, 6 mm free in front of it for the plug.
 PCB_PENDING = {}                  # e.g. {"J700": (74.75, 99.25)}
@@ -260,21 +270,31 @@ RADIO_BODY = (13.0, 18.0, 3.0)    # U800 Ebyte E73-2G4M08S1C, antenna at the fro
 RADIO_ANT_L = 3.1                 # antenna strip of the module
 RADIO_ANT_CLEAR = 10.0            # check: no metal this close to the antenna
 
-# Receiver pocket in the right side wall: our dongle (cad/receiver/shell.py, branch wireless-receiver), plug first, tail flush
-RX_W, RX_T, RX_L = 16.9, 6.0, 45.15   # dongle shell: walls 0.9 to 1.0 mm (was 16.0 x 5.4 x 44.05 with 0.55 / 0.6 mm walls)
-RX_NOSE = 6.8                     # bare plug in front of the shell
-RX_PLUG = (8.34, 2.56)            # USB-C plug shell W x H
-RX_PLUG_Z = 2.35                  # plug axis above the shell bottom
-RX_DIMPLE_FROM_TAIL, RX_DIMPLE_Z, RX_DIMPLE_DEPTH, RX_DIMPLE_R = 1.0, 3.3, 0.45, 1.0
-RX_SLOT_W, RX_SLOT_H, RX_SLOT_DEPTH = 17.1, 6.15, 45.3
-RX_SLOT_FROM_BACK = 65.0          # near edge of the pocket's outer walls, from the PCB back edge
-RX_SLOT_RECESS = 0.7              # slot floor below the case floor top (0.9 of the 1.6 floor left; the slot top must stay under the switch posts, Z -3.7)
+# Receiver pocket in the right side wall: our dongle (board v3, cad/receiver/shell.py), plug first, tail flush.  The shell's own numbers come
+# from cad/receiver/shell.json, which shell.py writes after measuring the board's STEP (rerun it after any placement change, then `make cad`);
+# the defaults here are the v3 placement (2026-12-16: 13.6 x 5.0 x 37.5, BC840M, HRO TYPE-C-31-G-03).
+_RX = dict(W=13.6, T=5.0, L=37.5, NOSE=6.8, TAIL_S=26.25, Z0=-1.1, PLUG_W=8.25, PLUG_H=2.40, PLUG_Z=2.14, DIMPLE_FROM_TAIL=1.0, DIMPLE_Z=3.3)
+try:
+    with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "receiver", "shell.json")) as _f:
+        _RX.update(json.load(_f))
+except (OSError, ValueError):
+    pass
+RX_W, RX_T, RX_L = _RX["W"], _RX["T"], _RX["L"]   # dongle shell: walls 0.9 to 1.0 mm (was 16.9 x 6.0 x 45.15 for the E73 board v2)
+RX_NOSE = _RX["NOSE"]             # bare plug in front of the shell
+RX_PLUG = (_RX["PLUG_W"], _RX["PLUG_H"])          # USB-C plug shell W x H (the plug's STEP: 8.25 x 2.40 = the USB-C spec shell)
+RX_PLUG_Z = _RX["PLUG_Z"]         # plug axis above the shell bottom
+RX_SHELL_TAIL, RX_SHELL_Z0 = _RX["TAIL_S"], _RX["Z0"]    # the shell STEP's frame: tail at s, bottom at z (to seat the real halves in the pocket)
+RX_DIMPLE_FROM_TAIL, RX_DIMPLE_Z, RX_DIMPLE_DEPTH, RX_DIMPLE_R = _RX["DIMPLE_FROM_TAIL"], _RX["DIMPLE_Z"], 0.45, 1.0
+RX_CLEAR_SIDE, RX_CLEAR_UP, RX_CLEAR_END = 0.10, 0.15, 0.15     # slot over the shell: per side, above, at the plug end (print tolerance is the open question)
+RX_SLOT_W, RX_SLOT_H, RX_SLOT_DEPTH = round(RX_W + 2 * RX_CLEAR_SIDE, 3), round(RX_T + RX_CLEAR_UP, 3), round(RX_L + RX_CLEAR_END, 3)
+RX_SLOT_FROM_BACK = 66.65         # near edge of the pocket's outer walls, from the PCB back edge (centre 74.75 as before the shrink)
+RX_SLOT_RECESS = 0.4              # slot floor below the case floor top (1.2 of the 1.6 floor left; the slot top, floor + RX_SLOT_H, stays under the switch posts, Z -3.7)
 RX_SLOT_WALL = 1.2                # side walls and end stop
 RX_SCOOP_W, RX_SCOOP_H, RX_SCOOP_D = 12.0, 2.5, 1.5     # finger scoop over the mouth
 RX_LATCH_L, RX_LATCH_T = 12.0, 1.2                      # cantilever arm (prints from the bed, flexes in plane)
 RX_LATCH_BUMP, RX_LATCH_BUMP_H = 0.4, 0.8
 RX_LATCH_SLIT = 0.6
-RX_RIB, RX_RIB_AT = 0.15, (10.0, 34.0)                  # crush ribs on the other wall, distance from the outer face
+RX_RIB, RX_RIB_AT = 0.15, (6.0, 22.0)                  # crush ribs on the other wall, distance from the outer face
 # =====================================================================================
 
 SRC = os.path.dirname(os.path.abspath(__file__))

@@ -36,11 +36,14 @@ def run(M, m, inst, rec, cad_dir, closed):
     ant = W.antenna_box(M, m)
     metal = [(ant.distance_to(s), n) for g in ("standoff", "spacer", "screw_top", "screw_bottom", "cell", "receiver", "power_sw", "usb",
                                               "batt_conn") for n, s in groups.get(g, [])]
-    metal.append((ant.distance_to(W.wire_shape(M, m)), "cell lead"))
     d, who = min(metal)
+    lead = ant.distance_to(W.wire_shape(M, m))
     rec("PASS" if d >= M.RADIO_ANT_CLEAR else "FAIL", "radio antenna free of metal",
-        "nearest of screws, standoffs, cell and lead, receiver, switch, USB, cell connector: %.1f mm (%s), >= %.0f; case and feet are plastic / "
+        "nearest of screws, standoffs, cell, receiver, switch, USB, cell connector: %.1f mm (%s), >= %.0f; case and feet are plastic / "
         "rubber (the plate is FR4; board copper is the PCB's job)" % (d, who, M.RADIO_ANT_CLEAR))
+    rec("PASS" if lead >= M.RADIO_ANT_CLEAR else "WARN", "OPEN: cell lead vs antenna keep-out",
+        "the lead pair (insulated, on the floor 3.5 mm under the module) comes within %.1f mm of the antenna end (3D, envelope of the pair), "
+        "keep-out %.0f: the plug's back is fixed by J700 and the lead must leave it towards the module side" % (lead, M.RADIO_ANT_CLEAR))
     board(M, m, rec)
     capp = os.path.join(cad_dir, "stl", "button-cap.stl")
     ok = len(by["button cap"].solids()) == 1 and os.path.exists(capp) and closed(capp)
@@ -91,6 +94,14 @@ def button(M, m, by, rec):
     rec("PASS" if lo >= on - 0.05 else "FAIL", "fingertip reaches the button",
         "a %.0f mm radius fingertip gets %.2f behind the wall plane: latched face %.2f, full push %.2f (the pad gives the last %.1f)"
         % (M.PWR_FINGER_R, lo, on, face + M.PWR_SW_FULL, max(face + M.PWR_SW_FULL - lo, 0)))
+    lo, hi = cb.min, cb.max
+    near = [(n, s) for n, s in by.items() if n not in ("button cap", "SW700", "case") and not n.startswith(("cap", "stem", "switch")) and
+            s.bounding_box().max.X > lo.X - 0.5 and s.bounding_box().min.X < hi.X + 0.5 and s.bounding_box().max.Z > lo.Z - 0.5 and
+            s.bounding_box().min.Z < hi.Z + 0.5 and s.bounding_box().max.Y > lo.Y - M.PWR_SW_FULL - 0.5 and s.bounding_box().min.Y < hi.Y + 0.5]
+    worst = max(((vol(moved(d), s), n) for n, s in near for d in (0.0, M.PWR_SW_LATCH, M.PWR_SW_FULL)), default=(0.0, "-"))
+    rec("PASS" if zero(worst[0]) else "FAIL", "power button clear of the board",
+        "the cap over its whole travel (0 to %.1f in) touches no PCB, part, standoff or screw (%d neighbours tested, worst %.3f mm3 %s); "
+        "cap top %.2f under the PCB bottom" % (M.PWR_SW_FULL, len(near), worst[0], worst[1], cb.max.Z - m.L["pcb_bot"]))
     slide = max(vol(sw.moved(Location((0, -d, 0))), case) for d in (0.0, 0.4, 0.8, 1.2, 2.0))
     rec("PASS" if zero(slide) else "FAIL", "switch slides into place",
         "SW700 moved up to 2 mm towards the front (the board tilted in, USB first) meets nothing of the case (%.3f mm3)" % slide)
@@ -148,7 +159,7 @@ def pocket(M, m, by, inst, rec, cad_dir):
     if not files:
         rec("INFO", "receiver shell STEP", "cad/receiver/ is not in this tree (branch wireless-receiver): envelope model used")
         return
-    off = (g["face"] - (M.RX_L - M.RX_NOSE - 4.45), g["yc"], g["z0"] + 1.1)       # shell.py frame: tail s TAIL, bottom z -1.1
+    off = (g["face"] - M.RX_SHELL_TAIL, g["yc"], g["z0"] - M.RX_SHELL_Z0)       # shell.py frame: tail at s RX_SHELL_TAIL, bottom at z RX_SHELL_Z0
     halves = [import_step(f).rotate(M.Axis.Z, 90).moved(Location(off)) for f in files]
     boxes = [h.bounding_box() for h in halves]
     end = max(b.max.X for b in boxes)
@@ -164,23 +175,56 @@ def pocket(M, m, by, inst, rec, cad_dir):
 def cell(M, m, by, inst, rec):
     g = W.batt_geom(M, m)
     c, case = by["cell"], m.case
+    swollen = W.cell_shape(M, m, swollen=True)
     cb = c.bounding_box()
-    others = [(c.distance_to(s), n) for n, grp, s, co, r, p in inst
-              if n not in ("cell", "case") and abs(s.center().X - g["X"]) < 70 and abs(s.center().Y - g["Y"]) < 60]
+    cx, cy = cb.center().X, cb.center().Y
+    others = [(swollen.distance_to(s), n) for n, grp, s, co, r, p in inst
+              if n not in ("cell", "case") and abs(s.center().X - cx) < 80 and abs(s.center().Y - cy) < 70 and not n.startswith(("cap", "stem", "plate"))]
     d, who = min(others)
-    held_up = vol(c.moved(Location((0, 0, M.BATT_LIP_GAP + 0.6))), case)
+    lift = (g["zs"] - g["z1"]) + M.BATT_LIP_GAP + 0.6
+    held_up = vol(c.moved(Location((0, 0, lift))), case)
     held = [vol(c.moved(Location((dx, dy, 0))), case) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))]
-    rec("PASS" if zero(vol(c, case)) and d >= 1.0 and held_up > EPS and min(held) > EPS else "FAIL", "cell bay fits and holds",
-        "%.0f x %.0f x %.1f cell on the floor, %.1f play per side; ribs stop it in all four directions, two lips %.1f above it; nearest "
-        "part / post / standoff %.2f mm (%s)" % (cb.size.X, cb.size.Y, cb.size.Z, M.BATT_FIT, M.BATT_LIP_GAP, d, who))
+    swell_hit = vol(swollen, case)
+    free_lip = W.kbox(m, g["x0"], g["x0"] + M.BATT_LIP + 0.5, g["y0"], g["y1"], g["zs"] + 0.001, g["zs"] + M.BATT_LIP_GAP - 0.001)
+    ok = zero(vol(c, case)) and zero(swell_hit) and d >= 1.0 and held_up > EPS and min(held) > EPS
+    rec("PASS" if ok else "FAIL", "cell bay fits and holds",
+        "YDL 403450 %.0f x %.0f x %.1f (protection board at the lead end) on the floor, %.1f / %.1f play per side (across / along); ribs stop it in "
+        "all four directions, two lips %.1f above the cell swollen by %.0f %% (%.2f thick); the swollen cell touches nothing of the case (%.3f mm3) "
+        "and is %.2f mm from the nearest part / post / standoff (%s)"
+        % (cb.size.Y, cb.size.X, cb.size.Z, M.BATT_FIT_X, M.BATT_FIT_Y, M.BATT_LIP_GAP, M.BATT_SWELL * 100, M.BATT_T * (1 + M.BATT_SWELL),
+           swell_hit, d, who))
+    pcb_bot, post_end = m.L["pcb_bot"], -3.7
+    post = max((s.bounding_box().min.Z for n, grp, s, co, r, p in inst if grp == "switch"), default=post_end)
+    zpost = min(s.bounding_box().min.Z for n, grp, s, co, r, p in inst if grp == "switch")
+    rec("PASS" if g["zs"] + 0.8 <= zpost + 1e-6 else "FAIL", "cell swell margin",
+        "cavity %.1f (floor to PCB underside); cell %.1f -> %.2f swollen (+%.2f); margin to the PCB underside %.2f, to the lowest switch post end "
+        "(Z %+.2f, %.2f above the floor = the standoff-height limit) %.2f; lip underside %.2f over the swollen top, lip top Z %+.2f"
+        % (pcb_bot - m.L["floor_top"], M.BATT_T, M.BATT_T * (1 + M.BATT_SWELL), M.BATT_T * M.BATT_SWELL, pcb_bot - g["zs"], zpost,
+           zpost - m.L["floor_top"], zpost - g["zs"], M.BATT_LIP_GAP, g["zs"] + M.BATT_LIP_GAP + M.BATT_LIP_T))
+    # in and out: tilted with the east edge up, west edge under the lips, laid down; removal is the same path backwards
+    zone = case & W.kbox(m, g["ox0"] - 3, g["ox1"] + 3, g["oy0"] - 3, g["oy1"] + 3, m.L["floor_bot"] - 1, g["zs"] + 6)
+    worst = [(vol(W.cell_pose(M, m, c, ang, dx), zone), ang) for ang, dx in W.install_poses(M, m)]
+    bad = [w for w in worst if not zero(w[0])]
+    rec("PASS" if not bad else "FAIL", "cell goes in and out",
+        "tilted %.0f deg (east edge up) with the west edge %.1f under a lip, then laid down in %d steps: the cell touches nothing of the bay (worst "
+        "%.3f mm3%s); out = the same backwards; the west rib is open in the middle to push it out"
+        % (W.install_poses(M, m)[0][0], M.BATT_LIP - M.BATT_FIT_X + W.install_poses(M, m)[0][1], len(worst), max(w[0] for w in worst),
+           "" if not bad else ", HITS at %s deg" % [w[1] for w in bad]))
     w = W.wire_shape(M, m)
     hit = [(vol(w, s), n) for n, grp, s, co, r, p in inst if n not in ("cell", "J700") and s.bounding_box().min.Z < w.bounding_box().max.Z]
     bad = [h for h in hit if not zero(h[0])]
-    pts = W.wire_path(M, m)
-    length = sum(math.dist(a, b) for a, b in zip(pts, pts[1:]))
-    rec("PASS" if not bad else "FAIL", "cell lead route",
-        "%.0f mm from the bay's exit gap to J700, %d clips, %.1f dia pair on the floor: %s"
-        % (length, len(W.wire_clips(M, m)) // 2, M.BATT_WIRE_D, "clear" if not bad else "BLOCKED by %s" % bad[:4]))
+    length = W.lead_length(M, m)
+    slack = M.BATT_LEAD_L - length
+    rin = M.BATT_BEND_R - M.BATT_WIRE_D / 4
+    dia = M.BATT_WIRE_D / 2
+    rec("PASS" if not bad and slack >= 4.0 and rin >= M.BATT_BEND_MIN * dia - 1e-9 else "FAIL", "cell lead route",
+        "cell end to the plug's back %.1f mm of the %.0f mm lead: slack %.1f mm (>= 4, goes into a looser curve); smallest bend radius %.1f on the "
+        "centre line, %.1f on the inner lead = %.2f x the %.1f lead diameter (>= %.0f); %d clip pair, %.1f dia pair on the floor, exit gap %.0f: %s"
+        % (length, M.BATT_LEAD_L, slack, M.BATT_BEND_R, rin, rin / dia, dia, M.BATT_BEND_MIN, len(W.wire_clips(M, m)) // 4, M.BATT_WIRE_D,
+           M.BATT_EXIT_W, "clear" if not bad else "BLOCKED by %s" % bad[:4]))
+    near = min((w.distance_to(s), n) for n, grp, s, co, r, p in inst if grp in ("standoff", "screw_bottom") )
+    rec("PASS" if near[0] >= 0.5 else "FAIL", "cell lead clear of standoffs", "%.2f mm from the lead to the nearest standoff or screw head (%s, >= 0.5)"
+        % near)
 
 
 def board(M, m, rec):
