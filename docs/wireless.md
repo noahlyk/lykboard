@@ -284,8 +284,8 @@ Latching, right angle, two poles (power + sense). Position out = off, in = on.
 
 - 6.9 mm of full wall (2.0 mm thick, uncut) between the two openings; a 12.35 mm-wide plug body ends at 123.9, so it
   cannot cover the switch.
-- As built (cad/ASSEMBLY.md): a round printed cap, 5.4 dia, in a 14 x 10 x 1.5 deep finger dish centred on the plunger axis (board x 136.5,
-  2.9 under the PCB). The face is **0.2 behind the wall plane released (off), 1.7 behind it latched (on)**, full push 2.2; 5.39 mm of solid
+- As built (cad/ASSEMBLY.md): a round printed cap, 5.4 dia, in a 14 x 10 x 2.85 deep finger dish centred on the plunger axis (board x 136.5,
+  2.9 under the PCB). The face is **0.55 behind the wall plane released (off), 2.05 behind it latched (on)**, full push 2.55 (strokes 1.5 / 2.0 +-0.2 from the XKB drawing); 5.39 mm of solid
   wall to the USB-C relief. The cap is pushed into its boss from inside before the board goes in; its flange keeps it from coming out.
 - A floor rib or glue behind the switch body takes the push; SMD pads alone should not.
 - PCB, XKB: free of switch posts and standoffs at this x to 9 mm depth; standoff H2 (137.1, 11.5 from the back) allows
@@ -537,11 +537,11 @@ tabs (S1) properly; do not rely on the signal pads for strength.
 
 ### Pocket in the case (needs the 8 mm standoff)
 
-**Right side wall**, mouth in the wall, slot running inward (towards -x):
+**BACK wall (moved 2026-12-17 from the right side wall)**, mouth in the back wall face, slot running inward (towards -y):
 
 | | mm |
 |---|---|
-| Slot position | right wall, 66.65 to 82.85 from the back edge (outer width, same centre as before the shrink), see 9.6 |
+| Slot position | back wall, centre board x 45.0 (outer width 16.2: x 36.9 to 53.1), chosen by `cad/src/rx_search.py` as the middle of the widest free stretch (x 22.2 to 68.3 between standoffs H5 and H1); the other stretches are listed in cad/ASSEMBLY.md |
 | Inner width x height | 13.8 x 5.15 (shell 13.6 x 5.0: 0.10 per side, 0.15 above) |
 | Inner depth | 37.65, flush (receiver 13.6 W x 5.0 T x 37.5 L, bare plug 6.8 + shell 30.7; latch dimple on one side face 1.0 from the tail end, 3.3 above the shell bottom, 0.45 deep, r1; finger scoop at the mouth, over the top face; 0.15 at the plug end) |
 | Side walls and end stop | 1.2 |
@@ -654,3 +654,7 @@ cdebyte (Ebyte's own, about $5.60), ebyteiot.com (Ebyte's shop, about $5). Same 
 **Board v3 shell (2026-12-16):** slot 13.8 x 5.15 x 37.65 deep (receiver 13.6 x 5.0 x 37.5), mouth in the right outer wall (board x 257.1), end stop included it reaches board x 218.2, y 66.65 to 82.85 from the back (was 17.1 x 6.15 x 45.3, board x 210.6, y 65 to 84.5). The slot floor is recessed 0.4 into the case floor (1.2 of 1.6 mm left) and its top is Z -4.45, 0.75 under the switch posts (Z -3.70); the old 6.0 thick shell had to sit lower (recess 0.7, top -3.75). `make cad` (0 FAIL, 3 WARN, see cad/ASSEMBLY.md): no standoff, part, switch post or cell inside the pocket's box, the latch clicks and releases (arm 11 x 1.2 x 6.1, about 1.2 N, estimate), and the real shell STEP seats with 0.000 mm3 overlap. Not tested on a print: slot clearances (0.10 per side) against what MJF / FDM hold.
 
 *Before the shrink (v2, E73):* inner depth 45.3 mm, slot 17.1 x 6.15, y 65 to 84.5 from the back, floor recess 0.7, top Z -3.75.
+
+## Push-push eject for the dongle (idea, 2026-12-17: calculated, NOT modelled in the case, NOT tested)
+
+Heart-cam carrier at the dead end of the back-wall slot, compression spring behind it, fixed 0.6 to 0.8 mm steel pin in the wall. Numbers (`python cad/src/pushpush.py`): stroke 9 = 6 proud (ejected) + 3 push; carrier 14 long; spring OD 5.0 x wire 0.50 x free 22 mm, 18 active coils, rate 0.38 N/mm, solid 10 (generic music-wire size, no catalog part number checked): force 0.76 N ejected, 3.0 N latched, 4.2 N pushed in; shear stress at latched 322 MPa = 16 % of the wire's tensile (set needs about 45 %): 2.8x margin for a spring held compressed for days; at release the net eject force is about 2.6 N. Extra slot behind the latched nose 28 mm, pocket depth 66.9 from the wall face. Free stretches at that depth: centre x 51.2 to 68.3 (between H7 and H1, middle 59.8) and 196.2 to 222.8 (middle 209.5); 22.2 to 29.8 and 167.2 to 174.8 are 7.6 wide. So it fits at x about 59.8 or 209.5 without moving anything. Open: cam friction, the heart groove geometry, spring catalog part, print tolerance on the 0.8 mm groove, the dongle's pushing face (a nose chamfer in shell.py).

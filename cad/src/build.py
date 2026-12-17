@@ -118,7 +118,7 @@ def params(m):
         "travel": M.SW_TRAVEL,
         "wireless": {"power_switch_at_key_area": list(M.PWR_SW_AT), "button_dish": [M.PWR_DISH[0], M.PWR_DISH[1], __import__("wireless").switch_geom(M, m)["dish_d"]], "button_diameter": M.PWR_CAP_D,
                      "cell": [M.BATT_L, M.BATT_W, M.BATT_T], "cell_at_key_area": list(M.BATT_AT),
-                     "receiver_slot": [M.RX_SLOT_W, M.RX_SLOT_H, M.RX_SLOT_DEPTH], "receiver_slot_x": M.RX_SLOT_X, "receiver_wall": "back"},
+                     "receiver_slot": [M.RX_SLOT_W, M.RX_SLOT_H, M.RX_SLOT_DEPTH], "button_full_push": M.PWR_SW_FULL, "receiver_slot_x": M.RX_SLOT_X, "receiver_wall": "back"},
         "colors": {k: list(v) for k, v in M.COLORS.items()},
         "keys": [{"id": k["id"], "ref": k["ref"], "X": round(k["X"], 3), "Y": round(k["Y"], 3)} for k in m.keys],
     }

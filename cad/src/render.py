@@ -15,7 +15,7 @@ from build123d import Face, Plane, Vector             # noqa: E402
 import model as M                                     # noqa: E402
 
 RENDER_COLORS = {"case_left": (0.12, 0.12, 0.13), "case_right": (0.16, 0.16, 0.17),     # split-case and inside views
-                 "case_grey": (0.13, 0.13, 0.14), "button": (0.04, 0.04, 0.045)}                 # everything we design is black (owner 2026-12-17): near-black, the shading shows the shape
+                 "case_grey": (0.20, 0.20, 0.21), "button": (0.10, 0.10, 0.11)}                 # everything we design is black (owner 2026-12-17): near-black, the shading shows the shape
 MAX_EDGE = 6.0           # mm: big triangles are split so the painter's sort works on large flat faces
 
 
@@ -175,7 +175,7 @@ def wireless_views(model, folder):
     sw, rx = W.switch_geom(M, m), W.rx_geom(M, m)
     mid = (m.usb["X"] + sw["X"]) / 2
     draw(scene(m, ["plate", "pcb", "usb", "tape"], extra=case + [(cap, orange, 0)]), out("back-wall.png"), 4, 90,
-         "Back wall from behind: round power button (orange here) flush with the wall, in its finger dish; solid wall; USB-C",
+         "Back wall from behind: round power button, recessed in its finger dish; solid wall; USB-C with its lead-in funnel",
          focus=((mid, sw["yf"], (L["floor_bot"] + L["plate_top"]) / 2), 24, 10), size=(13, 5.8))
     draw(scene(m, ["plate", "pcb", "usb", "tape"], extra=case + [(cap, orange, 0)]), out("back-button.png"), 22, 62,
          "Power button and dish, three-quarter view (released)",

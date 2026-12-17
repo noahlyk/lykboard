@@ -103,6 +103,22 @@ def main(lst, out):
     pcb_kids = {c["name"]: c for c in child_comps("PCB assembly")[1]}
     name(pcb_kids["pcb"], "PCB 4-layer 1.2 mm", "pcb")
     name(pcb_kids["J1"], "USB-C receptacle J1", "usb")
+    # rev C parts (names as written by build.py / stepasm.py).  UNTESTED against a live SolidCraft: written 2026-12-17 without a running app.
+    # Black cap / shell, natural colours for the bought parts; the button gets a slider joint "Travel power button" (0 to -PWR_SW_FULL along the
+    # plunger axis, -Y in the CAD frame) between the switch and the cap, so the push can be driven like a key.
+    wl = P.get("wireless", {})
+    leafn = {n: o for o, n in leaf}
+    for src, new, col in (("button cap", "Power button cap", "case"), ("SW700", "Power switch SW700 XKB5858-Z-F", "part"),
+                          ("J700", "Cell connector J700 JST PH", "spacer"), ("U800", "Radio U800 E73", "part"), ("cell", "Battery YDL 403450", "cell"),
+                          ("receiver", "Dongle (stowed in the back wall)", "receiver")):
+        c = next((c for c in comps if c["bodies"] and c["name"] == src), None)
+        if c:
+            name(c, new, col)
+    if "button cap" in leafn and "SW700" in leafn:
+        step2.append({"command": "joint.as_built", "params": {"type": "slider", "a": leafn["SW700"], "b": leafn["button cap"], "name": "Travel power button",
+                                                               "limits": [[-wl.get("button_full_push", 2.0), 0]], "quiet": True}})
+        step3.append({"command": "motion.study", "params": {"name": "Press power button", "steps": 10,
+                      "keys": [{"joint": "Travel power button", "points": [[0, 0], [10, -wl.get("button_full_push", 2.0)]]}]}})
     paint["part"] = [c["name"] for c in child_comps("Components (underside)")[1]]
     for col, names in paint.items():
         step3.append({"command": "appearance.assign", "params": {"components": names, "color": hexcol(COL[col]),

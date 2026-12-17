@@ -267,6 +267,7 @@
    5.15,
    37.65
   ],
+  "button_full_push": 2.0,
   "receiver_slot_x": 45.0,
   "receiver_wall": "back"
  },
@@ -358,9 +359,9 @@
    0.7
   ],
   "receiver": [
-   0.25,
-   0.35,
-   0.65
+   0.05,
+   0.05,
+   0.055
   ]
  },
  "keys": [

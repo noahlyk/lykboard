@@ -38,7 +38,7 @@ make cad          # = build.py (about 45 s) then check.py (about 70 s); exit 1 o
 | `src/kicad_models.py` | coloured per-part STEP models for KiCad's 3D viewer (`pcb/kicad/3d/`: switch, stem, keycap, standoff, plate, case, hardware), read from the assembly STEP (`make models3d`; `make showcase` also writes the viewing copy of the board) |
 | `src/extract.py` | reads outline, holes, switch footprints, USB-C, bottom-part courtyards and `plate-outline.json` |
 | `src/build.py` | one command: snapshot, extract, `kicad-cli pcb export step`, build, write STEP / STL / PNG / `params.json` |
-| `src/wireless.py` | the wireless case features (round power button and finger dish, YDL 403450 cell bay with swell margin, lips and a lead route of two R 7.8 turns into J700, receiver pocket and latch) and the stand-ins of SW700, J700, U800 |
+| `src/wireless.py` | the wireless case features (round power button and finger dish, YDL 403450 cell bay with swell margin, lips and a lead route of two R 7.8 turns into J700, receiver pocket in the BACK wall and its latch, USB-C funnel) and the stand-ins of SW700, J700, U800 |
 | `receiver/shell.py`, `receiver/walls.py`, `receiver/shell.json` | the printed shell of the receiver dongle (board v3): `shell.py` exports `pcb/receiver/receiver.kicad_pcb` with kicad-cli, measures it (size, plug, tallest and widest part, module overhang, SW1 and D1) and builds, checks and writes the two halves (STL, STEP) and `shell.json`; `walls.py` audits wall thickness on the STLs. After a placement change: run `shell.py`, then `make cad` (model.py reads `shell.json` for the pocket) |
 | `src/check.py`, `src/wireless_checks.py` | geometry checks (below); report also in `out/check-report.txt` |
 | `step/button-cap.step`, `stl/button-cap.stl` | printed power button |
@@ -79,3 +79,19 @@ Spacer height: `ASSEMBLY.md` open question 2.
 ## Checks (`src/check.py`)
 
 Stack-up, parameters, part sources, the current result and open questions: **`ASSEMBLY.md`**. The checks cover: parts present (22 standoffs, 22 spacers, 22 + 22 screws), every underside footprint has a datasheet height (a missing one FAILs: no silent 2.0 mm), rev B brain parts clear the case, 4 copper layers and no top-side parts, outline 2.500 from the caps (2.000 beyond the cells), 76 plate windows 14.00, 71 switches turned 180 deg / 5 not (R1C7, T1-T4, read from the sensor positions, 4.30 off centre), switch holes = drawing, standoff reach (each part touches both neighbours), stack heights vs the switch drawing, plate top = enclosure top, USB-C centred on the back edge, cutout parameter vs the receptacle on the PCB, floor pocket, screw lengths, overall thickness. A failed OCC boolean between a switch and the PCB counts as a failure. Rerun `make cad` after any change to `pcb/kicad`.
+
+## 3D models of the rev C and dongle parts (2026-12-17)
+
+KiCad's own library models are used wherever they exist (SMD passives, SOT-23, TSSOP, QFN, LQFP, the GCT USB4105, the SK6812 LEDs). The parts KiCad does not ship are built with build123d from the makers' drawings in `pcb/tools/part_models.py` (keyboard board, written to `pcb/kicad/3d/`) and `pcb/receiver/tools/models.py` (dongle, `pcb/receiver/3d/`). The board files are not touched: the footprints already point at these files. The assembly takes J700, SW700 and U800 from KiCad's export (placed and oriented by KiCad), not from boxes (the boxes stay for the checks).
+
+| Part | Source | Bounding box | Datasheet / footprint | Was |
+|---|---|---|---|---|
+| SW700 XKB5858-Z-F | drawing X-XKB5858-Z-F rev A1 (LCSC C780036): body, bushing, two-groove plunger, 4 gull-wing terminals (NC legs 5 / 6 omitted: clipped) | 9.40 x 10.23 x 5.80 | 9.40 across feet, 5.80 high, 5.10 + 5.10 deep, pads +-4.0 | 3 boxes |
+| J700 JST S2B-PH-SM4-TB | JST drawing outline via KiCad's fab layer: housing with cavity, 2 contact blades, tails, hold-down tabs | 8.20 x 8.30 x 5.50 | body 7.9 x 7.6 x 5.5 | 9 boxes |
+| U800 E73-2G4M08S1C | Ebyte manual 13 x 18 x 3.0: laminate, 28 castellated pads from the footprint, shield can, ceramic antenna with terminations | 13.0 x 18.0 x 3.0 (was oversize: pads clipped to the laminate) | 13 x 18 x 3.0 | 3 boxes |
+| W25Q01JV WSON-8 | datasheet 8 x 6 x 0.8: body, 8 lands, pin 1 dot | 8.00 x 6.00 x 0.82 | | (unchanged) |
+| Dongle plug TYPE-C-31-G-03 | HRO drawing (previous agent) | 8.25 x 2.40 plug | spec shell 8.25 x 2.40 | (unchanged) |
+| Dongle BC840M | Fanstel datasheet p. 10: laminate, antenna block, 64 pads; shield can size estimated | 7.0 x 12.0 x 1.5 | 1.5 overall | (unchanged) |
+| Dongle E73 (v2 board, unused) | the detailed model above (copy) | | | boxes |
+
+Close-ups with `kicad-cli pcb render`: `renders/pcb-keyboard-top.png`, `pcb-keyboard-bottom.png`, `pcb-keyboard-bottom-revc.png` (J700, U800, Y800), `pcb-keyboard-bottom-sw700.png`, `pcb-dongle-top.png`, `pcb-dongle-bottom.png`. Not done: the LED models of five LEDs are rejected by the CAD matcher (known, 5 of 76).
