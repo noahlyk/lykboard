@@ -53,15 +53,7 @@ sales tax 5.38, PayPal fee 0.63, discount -6.00 = 65.00 on top of the 67.10 of b
 
 ## Still to buy
 
-- E73-2G4M08S1C radio x3 (Ebyte direct; LCSC does not list it)
-- LiPo cell, protected, JST PH (not chosen): a real 4 mm cell (403450, 4 x 34 x 52) is about 650 mAh (YDL); 1000 mAh means 5 mm (503450) against 5.5 mm clear under the posts. Owner decides
-- Jade switches: 10 samples are bought; after they pass the measurements, buy the pack of 70 (Thock King, `docs/order/thockking.csv`) for 80 in all. F5 keycaps (a sample of 5 to 10 first, then the rest to 76)
-- M2 hardware (`docs/order/hardware.csv`), printed case and 15 button caps (quote not requested)
-- Round black power button, optional (the XKB5858 is in the LCSC list as the fallback)
-- Dongle board and its parts (not in any list yet)
-
-Before any board is assembled: measure the plate windows, the USB-C stake length and the peg-hole fit
-(`docs/bringup.md` A, `docs/manufacturing.md`).
+**Moved: see `docs/order/SHOPPING.md`** (phases NOW / NEXT / LATER, quantities, vendors, order sequence, checklists) and `docs/order/tracker.csv`. Gaps found on 2026-12-17: the E73 radios (2, not 3: the dongle v3 uses the BC840M), the cell, the M2 hardware (lengths wait for the CAD height job), print order, switches and keycaps (on hold). Before any board is assembled: measure the plate windows, the USB-C stake length and the peg-hole fit (`docs/bringup.md` A, `docs/manufacturing.md`).
 
 ## Carts prepared, NOT bought (2026-12-15)
 
@@ -69,7 +61,7 @@ Nothing below is paid. Prices are from the shop pages on 2026-12-15 (not quotes;
 
 | Shop | Item | Qty | Price each | Link / how | State |
 |---|---|---|---|---|---|
-| Ebyte (ebyteiot.com) | E73-2G4M08S1C radio: keyboard, dongle fallback, spare | 3 | 6.54 (10% code `ebyteiot`) | `https://ebyteiot.com/cart/48424537620685:1` adds 1 (cart held 2 at the time); shipping not seen, free over 89.99 | in cart, held |
+| Ebyte (ebyteiot.com) | E73-2G4M08S1C radio: keyboard + spare (superseded 12-17: 2, not 3) | 2 | 6.54 (10% code `ebyteiot`) | `https://ebyteiot.com/cart/48424537620685:1` adds 1 (cart held 2 at the time); shipping not seen, free over 89.99 | in cart, held |
 | Mouser (or DigiKey) | Fanstel BC840M (`308-BC840M`) x2, plus the dongle's other lines moved off LCSC: AP2112K-3.3TRG1, CL05A475MP5NRNC 4.7 uF 0402, ESD5Z5.0T1G, BLM15PX221SN1D, RC0402FR-071KL 1k (MPNs and stock not yet read at Mouser/DigiKey: check in the cart) | 2 + parts | 13.77 (BC840M, qty 1) | `https://www.mouser.com/en/ProductDetail/Fanstel/BC840M?qs=u16ybLDytRZa5UIIAE9k%2Fw%3D%3D` (not `BC840M-p`: reel of 1000) | not carted, held |
 | LCSC (5 lines only: UPS charges 10 per customs line past five) | dongle v3 lines: J1 C840338 x5, SW1 C720477 x10, D1 C2286 x100, R1 C25905 x100, R2/R3 C25092 x100 | see file | about 7 + shipping | `docs/order/lcsc-dongle-v3-missing.csv` (upload at `lcsc.com/bom`; scripted cart add did not take); old 10-line list in the LCSC account is stale | not in cart |
 | YDL battery | 403450, 650 mAh, 4 x 34 x 52 mm, protected, JST PH2.0 fitted | 1 | 3.73 | `https://ydlbattery.com/cart/48361899360409:1` | cart link opened, held |

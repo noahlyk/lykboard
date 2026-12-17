@@ -1,5 +1,7 @@
 # Shopping list
 
+> **SUPERSEDED (2026-12-17) by `docs/order/SHOPPING.md`** (the living tracker: phases, quantities, vendors, order sequence). This file is kept for the history of the part choices and the JLC assembly numbers; its prices and the hardware lines (3.0 mm standoffs, M2x5) are stale.
+
 Prices from 2026-11-28/29, USD, not quotes: re-check at the shop. Parts source of truth: `pcb/kicad/bom.csv`.
 Ready-to-import files per shop: `docs/order/`. Nothing is ordered for you.
 

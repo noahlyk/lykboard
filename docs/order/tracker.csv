@@ -1,0 +1,89 @@
+phase,item,used_for,qty,have,still_need,vendor,unit_usd,line_usd,checked,status,link_mpn,notes
+NOW,"USB-C data cable (testing, plus a spare)",bring-up: every USB step,2,confirm,confirm,any,8.00,,not priced,CONFIRM OWNED,-,Needs data lines (not charge-only). The first printed parts also test your own USB-C cables (cad/ASSEMBLY.md).
+NOW,Old USB cable to cut,"recovery on TP13/TP14 (FS+/FS-), brain USB TP17/TP18",1,confirm,confirm,own drawer,0.00,0.00,-,CONFIRM OWNED,-,docs/bringup.md step 12; any USB-A or USB-C cable you can sacrifice.
+NOW,"Bench supply, 5 V, current limit 100 mA","first power: VBUS TP1, limit 100 mA (docs/bringup.md B2)",1,confirm,confirm,Elektor / Amazon,65.00,65.00,2026-12-17 (search summary),CONFIRM OWNED,https://www.elektor.com/products/fnirsi-dps150-dc-power-supply-150-w,"If you do not own one: FNIRSI DPS-150 (0-30 V, 0-5 A, EUR 59 at Elektor; about 65 USD, converted by me). Its input from a USB-C PD adapter was not verified. Never power the first board from the PC port."
+NOW,Calipers (0.01 mm),"measure plate windows (14.00 +0.05/-0.02), board thickness, switch samples",1,confirm,confirm,any,0.00,,-,CONFIRM OWNED,-,Needed the day the JLCPCB boards and plate arrive (docs/manufacturing.md section 5).
+NOW,Multimeter and scope with 10x probe,"rail checks, VDD vs VDDA at plug-in, 25 MHz crystal",1,confirm,confirm,own bench,0.00,,-,CONFIRM OWNED,-,"docs/bringup.md B3, B6."
+NOW,Small magnet,sensor test (Jade sample switch magnet works),1,yes (10 sample switches),0,-,0.00,0.00,-,HAVE,-,The Jade samples delivered 12-16 carry the magnet.
+NOW,"Assumed owned: iron, hot air, flux, solder, paste, wick, tweezers, magnifier, isopropyl, Kapton tape, 30 AWG wire",all soldering,1 set,assumed,confirm,-,0.00,,-,CONFIRM OWNED,-,One line by request: confirm. Wire is for PP1 blob / R504 flying wire (docs/minimal-bringup.md).
+NOW,"Spare ESP32-S3R8 (U400), optional","first assembly: LCSC order has exactly 1, QFN-56 0.4 mm by hot air",1,0 spare,1,Mouser/DigiKey (NOT LCSC),4.00,4.00,not checked,OPTIONAL,"search ""ESP32-S3R8"" at Mouser / DigiKey",Price is my estimate (LCSC was 3.08). Skip if you accept the risk. Do not put it on an LCSC order (customs line).
+NEXT,E73-2G4M08S1C radio module,"U800 on the keyboard: 1 + 1 spare (the dongle v3 uses BC840M, so no third)",2,0,2,Ebyte direct (ebyteiot.com) or RobotShop,6.54,13.08,cart 2026-12-15; RobotShop 6.50 incl. tariffs (search summary 2026-12-17),IN CART,https://ebyteiot.com/cart/48424537620685:1 (adds 1),Code ebyteiot = 10% off (site banner read 2026-12-17). Free shipping only over 89.99 and China Post only; shipping for 13 USD not seen. Ebyte product URL guess returned 404: use the cart link. LCSC lists C356849 again (99 in stock in a search summary) but do not use LCSC (customs).
+NEXT,"LiPo cell YDL 403450, 650 mAh, 4 x 34 x 52 mm, protected, JST PH2.0",J700 (cad/src/wireless.py bay),1,0,1,YDL Battery,3.73,3.73,cart 2026-12-15,IN CART,https://ydlbattery.com/cart/48361899360409:1,"Shipping not seen. Red wire = +; meter against J700 pin 1 before plugging. Charge only at 0-45 C. Seller figures, thickness unverified."
+NEXT,Raspberry Pi Pico H (SWD probe running probe firmware),first flash of E73 (J800) and BC840M (dongle SWD pads),1,confirm,1,SparkFun,5.50,5.50,"2026-12-17 page read, in stock",TO BUY,https://www.sparkfun.com/raspberry-pi-pico-h.html,"SKIP if you already own any SWD probe (CMSIS-DAP, ST-Link). Alternative: ST-Link V2 clone about 16 USD (eBay search summary). Shipping not seen."
+NEXT,Jade switch 70-pack (80 with the 10 samples),76 keys + 4 spare,70,10,70,Thock King,56.00,56.00,"cart 2026-12-15; page read 2026-12-17: $8.00 per 10, ship 4.95, free over 99",HOLD,https://www.thockking.com/cart/52285178544344:1,Buy after the board is assembled AND the 10 samples pass the measurements (docs/bringup.md A). Code THOCK-HOLIDAY-2026 (10% off) may expire: check. Total about 60.95 with shipping (56.00 + 4.95). Alternative: NuPhy 70-count 55.95 (search summary).
+NEXT,"F5 flat 1u keycaps, sample",cap fit and bottom-out check,5,0,5,SP Keyboards,1.50,7.50,page read 2026-12-17: 1.50 each; colour options not read,HOLD,https://spkeyboards.com/cart/49974881878294:5,Black availability unverified. Buy when the board is assembled (needs a switch in a plate to test).
+NEXT,"F5 flat 1u keycaps, rest to 76",76 keys,71,0,71,SP Keyboards,1.50,106.50,as above,HOLD,https://spkeyboards.com/products/f15-profile-flat-keycaps,Only after the sample fits. Shipping calculated at checkout. Largest single cost.
+NEXT,"Case + 15 button caps + 5 dongle shell sets, MJF PA12 black smooth","case, SW700 button caps, dongle shell (v3)",27 parts,0,27,JLC3DP / Xometry / Protolabs Network,90.00,90.00,not quoted,HOLD,see PRINT QUOTE section,"90 is a PLANNING PLACEHOLDER, not a quote (docs/manufacturing.md found no price). HOLD until the CAD height job ends and `make cad && make fabpack` is rerun: the case changes with standoff length."
+NEXT,"M2 F-F hex standoff, lower, length L = STANDOFF_LOW_H",22 posts (cad/ASSEMBLY.md),25,0,25,DigiKey/Mouser (Wurth WA-SBRII class) or Amazon/eBay,0.45,11.25,search summary 2026-12-17; not verified,NEEDS UPDATE,Wurth WA-SBRII M2 8 mm brass (RS UK 1842601); eBay anodised aluminium M2 F-F hex,"L = STANDOFF_LOW_H in cad/src/model.py, currently 8.0 (stock lengths STOCK_STANDOFF_L = 3,4,5,6,8,10). CONFLICT: CAD assumes hex 3.5 mm across flats (STANDOFF_AF); the catalogue M2 F-F parts found (Wurth, Essentra) are 4.0 mm AF. Resolve in CAD before buying. Standoffs sit inside the case: colour does not matter. Unit price is an estimate."
+NEXT,"Upper spacer, length S = STANDOFF_HEIGHT, bore 2.2","22 posts, between PCB and plate",22,0,22,any (M2 flat washers 0.3 mm stacked),0.03,3.00,not verified,NEEDS UPDATE,"M2 flat washer DIN 125, 0.3 mm thick","S = STANDOFF_HEIGHT in cad/src/model.py (2.50 - PLATE_T, currently 1.30). No stock 1.30 spacer found; 4 washers = 1.20 (0.10 short). The CAD agent decides the stack. 88+ washers if stacked."
+NEXT,"M2 x TOP_SCREW_L button head ISO 7380, black oxide (top)",22 posts + 3 spare,25,0,25,Zoro (10-pack) or eBay (100-pack),0.14,13.88,search summary 2026-12-17; not verified,NEEDS UPDATE,https://www.zoro.com/zoro-select-m2-040-socket-head-cap-screw-button-black-oxide-steel-6-mm-length-10-pk-bhs7002006-010p1/i/G1179324,"Length = TOP_SCREW_L, currently 6 (old hardware.csv said 5: stale). Zoro 10-pack 5.55 (3 packs 16.65); eBay 100 pcs 13.88 (listing not confirmed ISO 7380)."
+NEXT,"M2 x BOTTOM_SCREW_L countersunk 90 deg (bottom), black oxide",22 posts + 3 spare,25,0,25,eBay / McMaster / Amazon,0.15,4.00,not verified,NEEDS UPDATE,"search ""M2 x 3 DIN 7991 flat head hex socket""","BOTTOM_SCREW_L is auto in model.py, currently 3. No M2x3 flat-head 100-pack found at Zoro (only a 5 mm one); verify the head dk 3.8 / k 1.2 against the case countersink. Price is an estimate."
+NEXT,"Double-sided film tape 0.15 mm, about 1.4 mm wide","plate edge on the wall tops, about 0.7 m",1 roll,0,1,Amazon / 3M distributor,10.00,10.00,not verified,TO BUY,"3M 93015LE (0.15 mm, transparent) or 3M 9448A (0.15 mm tissue, 1 in wide, cut to width)",No black 0.15 mm film in a 2 mm width found. Edge is covered by the plate; colour does not show. Price is an estimate.
+NEXT,"Adhesive feet, black, 1.0 mm high, about 10 mm dia.",6 under the floor (FOOT_H in model.py),6,0,6,Amazon,6.00,6.00,not verified,TO BUY,3M Bumpon SJ5302 is 2.2 mm high (too tall); look for flat 10 x 1 mm,Height = FOOT_H (currently 1.0); confirm after the height job.
+NEXT,Black matte paint pen or acrylic paint,"plate edge (raw tan FR4 edge), docs/manufacturing.md section 3",1,0,1,Amazon / art store,6.00,6.00,not verified,TO BUY,any matte black acrylic paint pen,Sand lightly first.
+NEXT,Spring + pin for push-push eject (OPTIONAL),"dongle eject, calculated only (cad/src/pushpush.py)",1 + 1,0,2,McMaster / Amazon / DigiKey,7.00,7.00,not verified,OPTIONAL,"music-wire compression spring OD 5.0 x wire 0.50 x free 22 mm, closed and ground ends, 18 active coils; steel pin 0.6-0.8 mm",Spec read from pushpush.py; no catalogue number checked. Buy a few springs (rate 0.38 N/mm). Wait until the push-push design is printed and the dongle works.
+NEXT,STM32F723E-DISCO (old gate board),USB HS test before PCB order,1,0,0,ST estore,39.46,0.00,-,SKIP,https://estore.st.com,"The PCB is already bought, so this gate is moot. Skip unless the real board fails HS USB."
+LATER,Fanstel BC840M module,dongle U1 (2 so a hot-air accident is not fatal),2,0,2,Mouser,13.77,27.54,"2026-12-17 page read: 2,203 in stock; 10 at 12.01",TO BUY,308-BC840M  https://www.mouser.com/en/ProductDetail/Fanstel/BC840M?qs=u16ybLDytRZa5UIIAE9k%2Fw%3D%3D,Use this URL (BC840M-p is a reel of 1000). Mouser says a 15% tariff may apply.
+LATER,AP2112K-3.3TRG1 LDO,dongle U2,2,0,2,Mouser (or DigiKey),0.26,0.52,"2026-12-17 search summary: 36,148 in stock; page not readable (blocked)",TO BUY,621-AP2112K-3.3TRG1,LCSC has only 5. A 38% tariff note was in the summary.
+LATER,CL05A475MP5NRNC 4.7 uF 0402 10 V,"dongle C3, C5",4,0,4,Mouser (or DigiKey),0.12,0.48,"2026-12-17 search summary: 218,318",TO BUY,187-CL05A475MP5NRNC (prefix by convention),LCSC has 0.
+LATER,ESD5Z5.0T1G TVS SOD-523,dongle D2 (cathode to VBUS),2,0,2,Mouser,0.21,0.42,"2026-12-17 search summary: ONLY 8 in stock, 52-week lead; DigiKey out of stock",TO BUY,863-ESD5Z5.0T1G,"STOCK RISK: buy these two first. If gone, LCSC C82044 has 163k but is a customs line, so use the JLCPCB parts route or choose another 5 V SOD-523 TVS (needs a footprint check)."
+LATER,BLM15PX221SN1D ferrite 220 ohm 0402,dongle FB1,2,0,2,Mouser (or DigiKey),0.10,0.20,DigiKey about 367k in stock (search summary); Mouser page not found,TO BUY,81-BLM15PX221SN1D (prefix by convention); DigiKey 490-11021-1-ND,Price is my estimate.
+LATER,RC0402FR-071KL 1k 0402,dongle R4,4,0,4,Mouser,0.10,0.40,2026-12-17 search summary: 6.5M in stock,TO BUY,603-RC0402FR-071KL,Any 1k 0402 works.
+LATER,TYPE-C-31-G-03 USB-C plug (HRO),dongle J1,5 (LCSC min),0,5,LCSC (5-line order) or JLCPCB parts order,0.93,4.65,"parts.csv 2026-12-16: 1,271 in stock; search summary 1,396-2,973",TO BUY,C840338,Not found at DigiKey/Mouser. See BUY ORDER 5 for the customs question.
+LATER,TS-1088-AR02016 button,dongle SW1,10 (LCSC min),0,10,LCSC / JLCPCB parts order,0.051,0.51,"parts.csv 2026-12-16: 855,830; DigiKey does not carry it (forum)",TO BUY,C720477,
+LATER,KT-0603R red LED 0603,dongle D1,100 (min),0,100,LCSC / JLCPCB parts order,0.0077,0.77,parts.csv 2026-12-16: 7.3M,TO BUY,C2286,"An LED may trigger the FDA lines UPS billed on the 12-16 parcel (my guess, not confirmed)."
+LATER,5.1k 0402 (0402WGF5101TCE),dongle R1,100 (min),0,100,LCSC / JLCPCB parts order,0.0008,0.08,parts.csv 2026-12-16,TO BUY,C25905,
+LATER,22R 0402 (0402WGF220JTCE),"dongle R2, R3",100 (min),0,100,LCSC / JLCPCB parts order,0.001,0.10,parts.csv 2026-12-16,TO BUY,C25092,
+LATER,"Dongle PCB v3, 2 layers, 11.4 x 17.37 mm, 0.8 mm, ENIG, 5 pcs",dongle,5,0,5,JLCPCB (DDP),30.00,30.00,not quoted,HOLD,pcb/receiver/fab/receiver-gerbers.zip; settings pcb/receiver/fab/order.txt,30 is a PLANNING PLACEHOLDER (small 2-layer plus ENIG plus DDP shipping). Wait for the owner yes and for the BC840M footprint check (not done on a physical module).
+LATER,Already owned for the dongle,"C1 1 uF C52923, C4 100 nF C1525, U3 USBLC6-2SC6 C7519",-,yes (keyboard LCSC order),0,-,0.00,0.00,-,HAVE,-,Left off every dongle list on purpose (purchased.md).
+BOUGHT,100n,C401 C402 C404 ...,6,100,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C1525,covered
+BOUGHT,10u,C400,1,100,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C15525,covered
+BOUGHT,1u,C403 C406,2,100,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C52923,covered
+BOUGHT,22p,C430 C431,2,100,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C1555,covered
+BOUGHT,100n,C310 C311 C313 ...,90,200,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C14663,covered
+BOUGHT,12p,C327 C328 C802 ...,4,100,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C1642,covered
+BOUGHT,1u,C312 C317 C318,3,50,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C15849,covered
+BOUGHT,2.2u,C314 C315 C316,3,50,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C23630,covered
+BOUGHT,4.7n,C704,1,50,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C1621,covered
+BOUGHT,4.7u,C319,1,20,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C1705,covered
+BOUGHT,100n,C1 C2 C3 ...,87,120,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C49678,covered
+BOUGHT,10u,C303 C304 C421 ...,6,20,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C15850,covered
+BOUGHT,1u,C330 C420 C700,3,20,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C91186,covered
+BOUGHT,22n,C101 C102 C103 ...,76,100,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C107147,covered
+BOUGHT,4.7u,C301 C323,2,20,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C1779,covered
+BOUGHT,47u,C501,1,10,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C96123,covered
+BOUGHT,32.768 kHz,Y800,1,5,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C99010,covered
+BOUGHT,25 MHz,Y1,1,10,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C403946,covered
+BOUGHT,40 MHz,Y400,1,5,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C5444549,covered
+BOUGHT,SMF5.0A,D300,1,10,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C151296,covered
+BOUGHT,MF-NSMF075-2,F1,1,20,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C89653,covered
+BOUGHT,LiPo 3.7 V protected (JST PH),J700,1,12,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C47647,covered
+BOUGHT,SK6812MINI-E,LED1 LED2 LED3 ...,76,85,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C5149201,covered
+BOUGHT,600R@100MHz,FB1,1,10,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C85837,covered
+BOUGHT,ESP32-S3R8,U400,1,1,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C2913194,covered
+BOUGHT,100k,R340 R341 R342 ...,9,100,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C25803,covered
+BOUGHT,10k,R402 R403 R702 ...,4,100,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C98220,covered
+BOUGHT,1M,R706 R709 R710 ...,4,100,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C22935,covered
+BOUGHT,2.2k,R700 R701,2,100,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C4190,covered
+BOUGHT,330R,R504,1,100,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C105881,covered
+BOUGHT,3k 0.1%,R330,1,20,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C136963,covered
+BOUGHT,470R,R332,1,100,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C23179,covered
+BOUGHT,5.1k,R301 R302 R331,3,100,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C23186,covered
+BOUGHT,68k,R707,1,100,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C23231,covered
+BOUGHT,75k,R500,1,100,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C23242,covered
+BOUGHT,0.47R,R333,1,100,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C25040,covered
+BOUGHT,2.2k,R1 R2 R3 ...,76,100,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C17520,covered
+BOUGHT,AP2114H-3.3TRG1,U301 U402,2,5,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C150716,covered
+BOUGHT,2N7002,Q701 Q702,2,50,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C8545,covered
+BOUGHT,AO3401A,Q700 Q703,2,5,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C15127,covered
+BOUGHT,SC4702SO-N-TR,U1 U2 U3 ...,76,80,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C52993621,covered
+BOUGHT,SN74LV1T34DBVR,U501,1,5,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C100024,covered
+BOUGHT,TPS2553DBVR,U500,1,3,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C55266,covered
+BOUGHT,USBLC6-2SC6,U303,1,5,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C7519,covered
+BOUGHT,SN74LV4051APWR,U201 U202 U203 ...,10,10,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C7793,covered
+BOUGHT,BQ24075RGTR,U700,1,6,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C15464,covered
+BOUGHT,XKB5858-Z-F power button,SW700 (not in bom.csv),0,5,0,LCSC,,,2026-12-13 quote; parcel due 12-17,IN TRANSIT -> verify on arrival,C780036,covered
+BOUGHT,STM32F723VET6,U300,1,1,0,Mouser,,,2026-12-11,ARRIVED,Mouser 511-STM32F723VET6,covered
+BOUGHT,USB4105-GF-A-060,J1,1,3,0,Mouser,,,2026-12-11,ARRIVED,Mouser 640-USB4105-GF-A-060,covered
+BOUGHT,W25Q01JVZEIQ,U401,1,1,0,Mouser,,,2026-12-11,ARRIVED,Mouser,covered
+BOUGHT,FSUSB42MUX,U304,1,3,0,Mouser,,,2026-12-11,ARRIVED,Mouser 512-FSUSB42MUX,covered
