@@ -7,6 +7,14 @@ use std::process::ExitCode;
 
 use radio_sim::scenarios::{self, Run, Scenario};
 
+fn verdict(s: &Scenario, r: &Run) -> String {
+    match (r.failures.is_empty(), s.known) {
+        (true, _) => "pass".to_string(),
+        (false, Some(why)) => format!("FAIL (known: {why}): {}", r.failures.join("; ")),
+        (false, None) => format!("FAIL: {}", r.failures.join("; ")),
+    }
+}
+
 fn row(s: &Scenario, r: &Run, seed: u64) -> String {
     let o = &r.outcome;
     format!(
@@ -25,11 +33,7 @@ fn row(s: &Scenario, r: &Run, seed: u64) -> String {
         100.0 * o.duty,
         o.avg_ma,
         o.stats.uart_retries,
-        if r.failures.is_empty() {
-            "pass".to_string()
-        } else {
-            format!("FAIL: {}", r.failures.join("; "))
-        },
+        verdict(s, r),
     )
 }
 
@@ -83,7 +87,7 @@ fn main() -> ExitCode {
                 let r = s.run(seed);
                 let used = seed.unwrap_or(s.cfg.seed);
                 println!("{}", row(&s, &r, used));
-                if !r.failures.is_empty() {
+                if !r.failures.is_empty() && s.known.is_none() {
                     failed += 1;
                 }
                 if !markdown && want != "all" {

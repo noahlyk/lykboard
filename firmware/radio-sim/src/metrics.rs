@@ -54,30 +54,54 @@ pub fn percentile(sorted: &[f64], p: f64) -> f64 {
 }
 
 /// Latencies (ms) of the keyboard states, in order, and the number never seen.
+///
+/// The F723's states and the host's are aligned as a longest common subsequence (a state matches an equal one that
+/// arrived up to `MATCH_WINDOW_US` later), so one state that never arrived cannot drag the matching of the ones after
+/// it. Above 40 million cells a greedy forward match is used instead.
 pub fn latencies(f723: &[(u64, Report)], host: &[(u64, Report)]) -> (Vec<f64>, usize) {
     let f = keyboard_only(f723);
     let h = keyboard_only(host);
-    let mut cursor = 0;
+    let (n, m) = (f.len(), h.len());
+    let ok = |i: usize, j: usize| {
+        h[j].0 >= f[i].0 && h[j].0 - f[i].0 <= MATCH_WINDOW_US && h[j].1 == f[i].1
+    };
     let mut out = Vec::new();
-    let mut lost = 0;
-    for (t, s) in &f {
-        let mut found = None;
-        let mut j = cursor;
-        while j < h.len() && h[j].0 <= t + MATCH_WINDOW_US {
-            if h[j].0 >= *t && h[j].1 == *s {
-                found = Some(j);
-                break;
+    if n * m > 40_000_000 {
+        let mut cursor = 0;
+        for i in 0..n {
+            if let Some(j) = (cursor..m).find(|&j| ok(i, j)) {
+                out.push((h[j].0 - f[i].0) as f64 / 1000.0);
+                cursor = j + 1;
             }
-            j += 1;
         }
-        if let Some(j) = found {
-            out.push((h[j].0 - t) as f64 / 1000.0);
-            cursor = j + 1;
-        } else {
-            lost += 1;
+        return (out.clone(), n - out.len());
+    }
+    // dp[i][j]: the longest alignment of f[i..] with h[j..]
+    let w = m + 1;
+    let mut dp = vec![0u16; (n + 1) * w];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            let best = dp[(i + 1) * w + j].max(dp[i * w + j + 1]);
+            dp[i * w + j] = if ok(i, j) {
+                best.max(dp[(i + 1) * w + j + 1] + 1)
+            } else {
+                best
+            };
         }
     }
-    (out, lost)
+    let (mut i, mut j) = (0, 0);
+    while i < n && j < m {
+        if ok(i, j) && dp[i * w + j] == dp[(i + 1) * w + j + 1] + 1 {
+            out.push((h[j].0 - f[i].0) as f64 / 1000.0);
+            i += 1;
+            j += 1;
+        } else if dp[(i + 1) * w + j] >= dp[i * w + j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    (out.clone(), n - out.len())
 }
 
 /// The longest stretch with a key down at the host that the F723 does not hold.

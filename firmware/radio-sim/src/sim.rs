@@ -12,7 +12,7 @@
 use std::collections::VecDeque;
 
 use radio_link::air::{
-    ACTIVE_KEEPALIVE_MS, Dongle, Event, IDLE_KEEPALIVE_MS, Keyboard, Packet, PairKey,
+    ACTIVE_KEEPALIVE_MS, CHANNELS, Dongle, Event, IDLE_KEEPALIVE_MS, Keyboard, Packet, PairKey,
 };
 use radio_link::report::{Held, Report, all_up};
 use radio_link::settings::Settings;
@@ -154,6 +154,8 @@ pub struct Stats {
     pub connected_us: u64,
     pub max_f723_queue: usize,
     pub radio_iterations: u64,
+    /// Packets the keyboard sent on each of `CHANNELS`.
+    pub tx_by_channel: [u64; 4],
 }
 
 struct Cur {
@@ -596,6 +598,9 @@ impl World {
         let air = airtime_us(p.bytes().len());
         let tx_dbm = f64::from(self.cfg.tx_power.dbm());
         self.stats.air_tx += 1;
+        if let Some(i) = CHANNELS.iter().position(|&c| c == ch) {
+            self.stats.tx_by_channel[i] += 1;
+        }
         if p.bytes()[0] == 1 {
             self.stats.hellos += 1;
         }
