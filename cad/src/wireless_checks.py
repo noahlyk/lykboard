@@ -29,7 +29,7 @@ def run(M, m, inst, rec, cad_dir, closed):
     for n, g, s, c, r, p in inst:
         groups.setdefault(g, []).append((n, s))
     height = L["wall_top"] - L["floor_bot"]
-    rec("PASS" if M.STANDOFF_LOW_H == 8.0 and abs(height - 11.95) < 1e-6 else "FAIL", "wireless case height",
+    rec("PASS" if M.STANDOFF_LOW_H == 8.0 and abs(height - (10.35 + M.CASE_FLOOR_T)) < 1e-6 else "FAIL", "wireless case height",
         "8 mm standoffs: case %.2f mm high (wired-only case 6.95), cavity under the PCB %.2f mm" % (height, M.STANDOFF_LOW_H))
     button(M, m, by, rec)
     pocket(M, m, by, inst, rec, cad_dir)
@@ -151,7 +151,34 @@ def button(M, m, by, rec):
         "%s is %.2f mm behind the switch body and stops it if the pads give" % (who, gap))
 
 
+def roof(M, m, case, rec):
+    """the roof over the whole receiver slot (both latch variants): thick enough for a bureau, under the switch post ends, covers the whole
+    plan of the slot, and the dongle's play under it and beside it is small"""
+    g = W.rx_geom(M, m)
+    B = lambda *a: W.lbox(M, m, *a)                                                  # noqa: E731
+    t = W.rx_roof_t(M, m)
+    post_end = m.L["plate_top"] - M.SW_POST_BELOW_SHOULDER
+    x0, x1 = g["end"] - 0.5, g["face"] - M.CASE_WALL - 0.5                           # the length of the slot proper (ends before the wall's own mouth)
+    plan = (x1 - x0) * 2 * g["half"]
+    cov = []
+    for dz in (0.05, t / 2, t - 0.05):                                               # solid at three heights through the roof: nothing is cut away
+        sl = case & B(x0, x1, -g["half"], g["half"] if M.RX_LATCH != "arm" else g["half"] - 0.02, g["top"] + dz, g["top"] + dz + 0.01)
+        cov.append(sum(q.volume for q in sl.solids()) / 0.01 / plan if sl is not None else 0.0)
+    gap_posts = post_end - (g["top"] + t)
+    floor_left = g["floor"] - m.L["floor_bot"]
+    play_v = M.RX_SLOT_H - M.RX_T
+    play_side = M.RX_CLEAR_SIDE
+    ok = t >= M.RX_ROOF_MIN - 1e-6 and gap_posts >= M.RX_ROOF_POST_AIR - 1e-6 and min(cov) > 0.97 and play_v <= 0.15 + 1e-9 and \
+        floor_left >= 0.9 and play_side <= 0.15 + 1e-9
+    rec("PASS" if ok else "FAIL", "receiver slot roof",
+        "roof %.2f thick (>= %.1f: JLC3DP wall for a small area) from Z %+.2f to %+.2f, %.2f under the switch post ends (Z %+.2f, spec +-0.05); covers %.0f / %.0f / %.0f %% of the "
+        "slot plan at bottom / middle / top; dongle play: %.2f vertical (<= 0.15), %.2f per side (the 0.30 crush ribs take up one side: net about 0 on the rib side, "
+        "<= 0.30 total; 0.10 per side is below what any bureau holds, 3d); floor left under the slot %.2f (>= 0.9); sweep: see 'dongle eject path'"
+        % (t, M.RX_ROOF_MIN, g["top"], g["top"] + t, gap_posts, post_end, 100 * cov[0], 100 * cov[1], 100 * cov[2], play_v, play_side, floor_left))
+
+
 def pocket(M, m, by, inst, rec, cad_dir):
+    roof(M, m, m.case, rec)
     if M.RX_LATCH != "arm":
         return pocket_pp(M, m, by, inst, rec, cad_dir)
     g = W.rx_geom(M, m)

@@ -26,18 +26,19 @@ BOARD = os.path.join(HERE, "..", "..", "pcb", "receiver", "receiver.kicad_pcb")
 
 # ---- chosen by hand (mm) ----
 WALL = 1.0                    # every load-bearing wall (side, roof, floor at the groove, tail)
-COLLAR_SIDE = 0.08            # plug metal shell to the collar, per side (the plug STEP is 8.24 wide: spec 8.25)
-PLUG_Z0, PLUG_Z1 = -0.2, 2.45  # collar opening: 0.04 below the plug (STEP -0.16 .. 2.25), 0.2 above; the spec's 2.56 plug (2.40 tall from -0.16) fits
+COLLAR_SIDE = 0.20            # plug metal shell to the collar, per side (the plug STEP is 8.24 wide: spec 8.25)
+PLUG_Z0, PLUG_Z1 = -0.26, 2.65  # collar opening: 0.04 below the plug (STEP -0.16 .. 2.25), 0.2 above; the spec's 2.56 plug (2.40 tall from -0.16) fits
 BARE_PLUG = 6.8               # plug in front of the shell: enough to mate
-GROOVE_SIDE = 0.1             # board edge to the groove, per side
+GROOVE_SIDE = 0.2             # board edge to the groove, per side
 PARTS_CLEAR = 0.1             # part to the cavity ceiling / side
 IN_Z0 = -0.1                  # groove floor; the board rests on ledges 0.1 high
 OUT_Z0 = IN_Z0 - WALL         # floor 1.0 at the groove, 0.9 under the collar
 ANT_CLEAR = 0.25              # cavity past the end of the module
 SPLIT = 0.8                   # PCB top face (the halves meet here)
 RAIL_Z = 0.82                 # top half rails sit 0.02 above the PCB top
-TONGUE_H, TONGUE_GAP = 0.8, 0.1
-TAIL_WALL = 3.1               # 1.0 wall, 1.1 groove for the tail tongue, 1.0 wall
+TONGUE_H, TONGUE_GAP = 0.8, 0.3
+PIN_D, PIN_FIT = 2.0, 0.15           # location pins: 2.0 is the smallest pin JLC3DP lists for nylon (D2.0 x H2-4); 0.15 per side in the hole
+TAIL_WALL = 3.3               # 1.0 wall, 1.1 groove for the tail tongue, 1.0 wall
 
 
 def box(x1, x2, s1, s2, z1, z2):
@@ -137,8 +138,9 @@ def shell(g):
     body -= box(-(out_x - 2.3), out_x - 2.3, tail - 2.0, tail - 1.0, out_z1 - 0.6, out_z1 + 1)   # fingernail groove (1.0 lip behind it)
     mid = (plug_hx + out_x) / 2
     # nose tongues are 0.9 wide in the middle of the collar wall (plug_hx to out_x): the wall left beside their groove is about 0.8
-    tongues = [(mid - 0.45, mid + 0.45, nose + 1.05, nose + 3.25), (-mid - 0.45, -mid + 0.45, nose + 1.05, nose + 3.25),
-               (-3.5, 3.5, cav_end + 1.05, cav_end + 2.05)]
+    # DFM (docs/manufacturing.md 3d): the two 0.9 wide nose tongues are gone (below every bureau's 1.0 wall / 0.8 feature minimum, and the
+    # 0.2 per side print gap would have left 0.6 of wall beside them); the halves are located by the tail tongue and the two pins
+    tongues = [(-3.5, 3.5, cav_end + 1.15, cav_end + 2.15)]
     tongue = groove = None
     for x1, x2, s1, s2 in tongues:
         t = box(x1, x2, s1, s2, SPLIT, SPLIT + TONGUE_H)
@@ -147,10 +149,10 @@ def shell(g):
         groove = gr if groove is None else groove + gr
     bottom = (body & box(-20, 20, -20, 50, -10, SPLIT)) + (body & tongue)
     top = (body & box(-20, 20, -20, 50, SPLIT, 10)) - groove
-    pins = [(-5.1, cav_end + 1.55), (5.1, cav_end + 1.55)]
+    pins = [(-5.1, cav_end + 1.65), (5.1, cav_end + 1.65)]
     for x, s in pins:                                                       # location pins (press / glue)
-        top += cyl(x, s, SPLIT - 0.9, SPLIT + 0.3, 1.2)
-        bottom -= cyl(x, s, SPLIT - 1.0, SPLIT + 0.1, 1.3)
+        top += cyl(x, s, SPLIT - 1.2, SPLIT + 0.6, PIN_D)
+        bottom -= cyl(x, s, SPLIT - 1.3, SPLIT + 0.1, PIN_D + 2 * PIN_FIT)
     d["tongues"], d["pins"] = tongues, pins
     return bottom, top, d
 

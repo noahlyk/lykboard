@@ -139,6 +139,13 @@ def rx_geom(M, m):
                 dimple_x=-M.RX_DIMPLE_FROM_TAIL, dimple_z=z0 + M.RX_DIMPLE_Z, X=M.RX_SLOT_X, Y=m.case_box[3])
 
 
+def rx_roof_t(M, m):
+    """roof thickness over the receiver slot: up to RX_ROOF_MAX, but its top stays RX_ROOF_POST_AIR under the switch post ends"""
+    g = rx_geom(M, m)
+    post_end = m.L["plate_top"] - M.SW_POST_BELOW_SHOULDER
+    return round(min(M.RX_ROOF_MAX, post_end - M.RX_ROOF_POST_AIR - g["top"]), 3)
+
+
 def rx_place(M, m, shape):
     """a shape drawn in the pocket's local frame -> the CAD frame"""
     g = rx_geom(M, m)
@@ -300,6 +307,17 @@ def rx_cut_and_add(M, m, case):
         a, b = sorted((yc + sy * half, yc + sy * outer))
         case += B(end - M.RX_SLOT_WALL, inner + 0.05, a, b, ft - 0.05, top)
     case += B(end - M.RX_SLOT_WALL, end, yc - outer, yc + outer, ft - 0.05, top)
+    # roof over the whole slot (not a bridge at the mouth only): the dongle can neither lift nor rattle.  Thickness = what fits under the switch
+    # post ends, RX_ROOF_MIN .. RX_ROOF_MAX; the slot recess is deepened (RX_SLOT_RECESS) so that this is at least RX_ROOF_MIN.  Printed upside
+    # down it is a flat bridge of 14 mm; printed right way up it is a normal roof of the pocket and no support is needed on MJF / SLS.  In the
+    # arm variant the roof ends at the arm's side edge over the arm's length (the arm bends there); elsewhere it spans the full width.
+    roof_t = rx_roof_t(M, m)
+    ry1 = yc + outer
+    if M.RX_LATCH == "arm":
+        case += B(end - M.RX_SLOT_WALL, face - M.RX_LATCH_L - 0.5, yc - outer, ry1, top - 0.01, top + roof_t)
+        case += B(face - M.RX_LATCH_L - 0.5, inner + 0.05, yc - outer, yc + half - 0.001, top - 0.01, top + roof_t)
+    else:
+        case += B(end - M.RX_SLOT_WALL, inner + 0.05, yc - outer, ry1, top - 0.01, top + roof_t)
     # floor recess, mouth through the back wall, finger scoop over the dongle's fingernail groove
     case -= B(end, inner + 0.05, yc - half, yc + half, floor, ft + 0.01)
     case -= B(inner - 0.5, face + 1, yc - half, yc + half, floor, top)

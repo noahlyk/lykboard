@@ -167,7 +167,7 @@ BOTTOM_CLEARANCE_MIN = 0.5        # check: air between the tallest bottom-side p
 # has the same outline, so plate edge and wall outer face are one flush surface (no lip, no seam to align).
 CASE_GAP = 0.3                    # clearance PCB outline -> inner wall face (asserted against plate-outline.json)
 CASE_WALL = 2.0                   # wall thickness (user: as thin as is still reasonable; 5 perimeters at 0.4 mm)
-CASE_FLOOR_T = 1.6                # floor: 8 layers at 0.2 / 4 perimeters; carried every ~40 mm by the 20 posts, the
+CASE_FLOOR_T = 2.0                # floor: 8 layers at 0.2 / 4 perimeters; carried every ~40 mm by the 20 posts, the
                                   # 1.2 mm PCB above is the stiff part.  M2 bottom screw bears on it
 CASE_BOTTOM_EDGE_R = 1.0          # outer bottom edge rounding (the top edge stays sharp: flush with the plate)
 TAPE_T = 0.15                     # double-sided film tape between wall top and plate underside (edge fixing); wall top
@@ -215,11 +215,11 @@ USB_PLUGS = (("compact 10 x 5", 10.0, 5.0), ("common 12 x 6.5", 12.0, 6.5), ("US
 SPLIT_X_OFFSET = None             # None = chosen by the build: closest to the board centre where the lap joint clears
                                   # every post and the USB cutout (model.choose_split); a number = fixed offset
 SPLIT_LAP = 8.0                   # lap joint length: floor lower half and wall outer half of the left part reach under/over the right
-SPLIT_FIT_GAP = 0.15              # print clearance in the lap joint
+SPLIT_FIT_GAP = 0.2              # print clearance in the lap joint
 SPLIT_POST_CLEAR = 3.0            # lap zone stays this far from a post centre (hex corner radius is 2.02) and ...
 SPLIT_USB_CLEAR = 2.0             # ... this far from the USB opening and the wireless features (switch boss, cell bay, pocket)
 FOOT_D = 10.0                     # UNVERIFIED adhesive pads, diameter
-FOOT_H = 1.0                      # pad height (was 2.0 bumpers).  Must be >= the bottom head proud + FOOT_MIN_CLEAR (flush heads: 0.3).  0 = no feet
+FOOT_H = 0.6                      # pad height (was 2.0 bumpers).  Must be >= the bottom head proud + FOOT_MIN_CLEAR (flush heads: 0.3).  0 = no feet
 FOOT_RECESS = 0.0                 # pocket in the floor underside the pad sits in (0 = none); floor left under it >= FOOT_FLOOR_MIN
 FOOT_MIN_CLEAR = 0.3              # check: pad protrudes at least this much beyond the lowest screw head
 FOOT_FLOOR_MIN = 1.0              # check: floor left under a foot pocket / the USB pocket (printed)
@@ -248,17 +248,17 @@ PWR_CAP_D = 5.4                   # button diameter (limited by the PCB: the plu
 PWR_CAP_FACE_T = 0.6              # face plate in front of the plunger tip (printable minimum)
 PWR_CAP_RECESS = None             # face behind the wall face when released = t_tip - PWR_CAP_FACE_T (0.55); a number overrides
 PWR_CAP_SOCKET = 0.2              # depth of the socket over the plunger tip (short: the hollow floor must not meet the bushing at full push)
-PWR_CAP_SOCKET_FIT = 0.05         # per side
+PWR_CAP_SOCKET_FIT = 0.10         # per side
 PWR_CAP_HOLLOW = (3.9, 3.3)       # rear cavity, clears the switch bushing over the travel (W x H)
-PWR_CAP_FLANGE_R, PWR_CAP_FLANGE_X, PWR_CAP_FLANGE_T = 3.5, 3.4, 0.5     # flange radius, side flats at +-X, thickness (top flat = the button radius)
+PWR_CAP_FLANGE_R, PWR_CAP_FLANGE_X, PWR_CAP_FLANGE_T = 3.5, 3.4, 0.55     # flange radius, side flats at +-X, thickness (top flat = the button radius)
 PWR_FLANGE_GAP = 0.15             # flange to web when released (< recess, so the face can never be proud)
-PWR_FLANGE_FIT = 0.15             # per side, flange in its pocket
+PWR_FLANGE_FIT = 0.2             # per side, flange in its pocket
 PWR_BORE_D = 5.8                  # bore through the web
 PWR_DISH = (14.0, 10.0)           # finger dish in the wall face: ellipse W x H, centred on the button ...
 PWR_DISH_D = None                 # ... sloping down to the bore at this depth = recess + full push + PWR_DISH_MARGIN (a number overrides)
 PWR_DISH_MARGIN = 0.3             # dish bottom below the cap face at full push (owner: 0.3 to 0.5)
 PWR_DISH_CEIL = (1.5, -1.3)       # above Z -1.3 (the boss top, PCB side) the dish is no deeper than 1.5: keeps 0.5 of wall
-PWR_WEB_T = 0.45                  # wall left behind the dish floor (the flange stop); the flange must stay clear of the switch body at full push
+PWR_WEB_T = 0.55                  # wall left behind the dish floor (the flange stop); the flange must stay clear of the switch body at full push
 PWR_BODY_CLEAR = 0.1              # check: flange rear to the switch body front at full push + tolerance
 PWR_BOSS_BACK = 3.5               # the wall is thickened inward (below the PCB) to this depth ...
 PWR_BOSS_HALF = 4.6               # ... this far each side of the axis
@@ -311,17 +311,20 @@ RX_PLUG = (_RX["PLUG_W"], _RX["PLUG_H"])          # USB-C plug shell W x H (the 
 RX_PLUG_Z = _RX["PLUG_Z"]         # plug axis above the shell bottom
 RX_SHELL_TAIL, RX_SHELL_Z0 = _RX["TAIL_S"], _RX["Z0"]    # the shell STEP's frame: tail at s, bottom at z (to seat the real halves in the pocket)
 RX_DIMPLE_FROM_TAIL, RX_DIMPLE_Z, RX_DIMPLE_DEPTH, RX_DIMPLE_R = _RX["DIMPLE_FROM_TAIL"], _RX["DIMPLE_Z"], 0.45, 1.0
-RX_CLEAR_SIDE, RX_CLEAR_UP, RX_CLEAR_END = 0.10, 0.15, 0.15     # slot over the shell: per side, above, at the plug end (print tolerance is the open question)
+RX_CLEAR_SIDE, RX_CLEAR_UP, RX_CLEAR_END = 0.15, 0.15, 0.15     # slot over the shell: per side, above, at the plug end (print tolerance is the open question)
 RX_SLOT_W, RX_SLOT_H, RX_SLOT_DEPTH = round(RX_W + 2 * RX_CLEAR_SIDE, 3), round(RX_T + RX_CLEAR_UP, 3), round(RX_L + RX_CLEAR_END, 3)
 RX_SLOT_X = 45.0                  # centre of the slot along the back wall, CAD X (= board x, origin at the PCB's front-left corner).  Chosen with cad/src/rx_search.py:
 #                                   the middle of the widest free stretch between standoffs H5 and H1; check.py 'receiver pocket position' re-runs the search
-RX_SLOT_RECESS = 0.4              # slot floor below the case floor top (1.2 of the 1.6 floor left; the slot top, floor + RX_SLOT_H, stays under the switch posts, Z -3.7)
+RX_SLOT_RECESS = 0.8              # slot floor below the case floor top (1.2 of the 1.6 floor left; the slot top, floor + RX_SLOT_H, stays under the switch posts, Z -3.7)
+RX_ROOF_MIN = 1.0                # roof over the slot (owner 2026-12-18: the dongle must not lift or rattle): at least this thick (JLC3DP wall for a small area) ...
+RX_ROOF_MAX = 1.2                # ... and at most this thick
+RX_ROOF_POST_AIR = 0.1           # roof top stays this far under the switch post ends (plate top - SW_POST_BELOW_SHOULDER, spec +-0.05)
 RX_SLOT_WALL = 1.2                # side walls and end stop
 RX_SCOOP_W, RX_SCOOP_H, RX_SCOOP_D = 13.6, 3.0, 1.6     # finger dish over the mouth: ellipse 13.6 wide (inside the slot's 13.8, clear of the latch arm) x 3.0 up from 0.3 under the mouth top, 1.6 deep
 RX_LATCH_L, RX_LATCH_T = 12.0, 1.2                      # cantilever arm (prints from the bed, flexes in plane)
 RX_LATCH_BUMP, RX_LATCH_BUMP_H = 0.4, 0.8
-RX_LATCH_SLIT = 0.6
-RX_RIB, RX_RIB_AT = 0.15, (6.0, 22.0)                  # crush ribs on the other wall, distance from the outer face
+RX_LATCH_SLIT = 0.8   # DFM: 0.8 = the narrowest engraved slot JLC3DP lists (0.6 could fuse shut)
+RX_RIB, RX_RIB_AT = 0.30, (6.0, 22.0)                  # crush ribs on the other wall, distance from the outer face
 # --- dongle latch variant (owner 2026-12-17): "arm" = click arm (default, the committed outputs), "pushpush" = heart-cam push-push eject.
 # Select with the environment variable RX_LATCH (RX_LATCH=pushpush make cad); the default build is byte-for-byte what it was.
 RX_LATCH = os.environ.get("RX_LATCH", "arm")
@@ -330,7 +333,7 @@ PP_PROUD, PP_PUSH = 5.0, 1.5      # dongle tail out of the wall face when ejecte
 PP_CARRIER_L, PP_CARRIER_W, PP_CARRIER_H = 11.0, 13.4, 4.9    # printed carrier: prongs push the shell nose, the plug passes through the window
 PP_WINDOW = (8.65, 2.9, 8.8)      # plug window in the carrier: W x H x deep (plug 8.25 x 2.40, tip 6.8 in front of the nose, +1.5 push, 0.5 gap)
 PP_C_LATCH = 3.5                  # latch notch of the groove, mm behind the carrier front
-PP_GROOVE = dict(w=0.68, depth=0.8, shallow=0.4, deep=0.8, zA=1.6, zL=0.0)           # heart cam groove on the carrier's +y side face: width, depth, A/B height, notch height
+PP_GROOVE = dict(w=0.8, depth=1.2, shallow=0.8, deep=1.2, zA=1.2, zL=0.0)           # heart cam groove on the carrier's +y side face: width, depth, A/B height, notch height
 PP_PIN_D, PP_PIN_LEVER = 0.5, 20.0    # steel follower wire (music wire / paperclip piece), free lever length along the wall
 PP_SPRING = dict(od=3.56, wire=0.36, free=16.0, na=12, g=79300.0)    # generic music-wire spring, family: Lee Spring LC 014 (0.140 in OD x 0.014 in wire); part number NOT verified
 PP_PRELOAD = 3.0                  # spring compression when ejected

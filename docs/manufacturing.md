@@ -89,7 +89,9 @@ Findings that change the choice:
 Quote text for B/D (adapt, owner confirms before sending):
 > Switch plate, 1 piece, [5052/6061] aluminium 1.2 mm, 259.37 x 137.36 mm, 76 square windows 14.00 mm (+0.05 / -0.02), corner radius 0.5 mm, 22 holes dia 2.2 mm. DXF 1:1 mm attached, closed polylines. Please confirm: achievable tolerance on the window size, whether it holds after anodising (black, thickness?) and the film's effect on the 14.00 window; burr-free edges (no burr into the window); flatness of a 1.2 mm plate this size; kerf compensation applied or not.
 
-## 3b. Case, power-button caps and dongle shell (2 halves, lap joint, wall 2.0, floor 1.6, 259.37 x 137.36 x 11.95; wireless case) - one print order
+## 3b. Case, power-button caps and dongle shell (2 halves, lap joint, wall 2.0, floor 2.0, 259.37 x 137.36 x 12.35; wireless case) - one print order
+
+**Vendor package (per-part STEP / STL, notes, critical dimensions, quote texts, first-article kit): `docs/manufacturing-package/`.** Rules read from the services: 3d; audit and fixes: 3e.
 
 Halves: left 169.9 x 137.4 x 11.95, right 97.3 x 124.4 x 11.95 (rev C wireless case, regenerated 2026-12-13 on board commit 0c3fa01; from the STEP/STL; one solid each; STL has a few micro-slivers (open edges about 2 um; `export_fab.py` accepts up to 16), which slicers weld). The split exists for 180 mm home printer beds; **the vendors below print or cut the whole case**, so ask for the one-piece `cad/stl/case.stl` / `cad/step/case.step` if a vendor's bed allows (MJF/SLS yes; checked below).
 
@@ -102,7 +104,7 @@ Halves: left 169.9 x 137.4 x 11.95, right 97.3 x 124.4 x 11.95 (rev C wireless c
 | CNC aluminium | JLCCNC max 1100 x 600 x 500 | ISO 2768-m default | not found | expensive (5.35 mm deep cavity, 2.0 mm walls); black anodise growth matters at the 0.3 mm PCB gap |
 | Sheet metal | not designed for it | | | would be a redesign |
 
-Minimum walls (JLC3DP, MJF/SLS): 1.0 mm for 5 x 5 mm up to 2.0 mm for 100 x 100 and 200 x 200 mm areas. **The 2.0 mm walls just pass; the 0.8 mm floor half and 1.0 mm wall half of the lap are below it for large areas.** Ask the vendor to confirm the lap prints.
+Minimum walls, features and clearances of every service read: section 3d; what the design does about them: 3e. (Old text here said the 2.0 mm walls just pass and the lap halves were below the rule: the floor and lap halves are now 2.0 / 1.0.)
 
 ### One order: case halves, button caps AND dongle shell, same material, black, smooth
 
@@ -122,7 +124,9 @@ All 12 files are in `cad/fab/` after `make cad && make fabpack` (sizes and SHA-2
 
 Dongle shell (`cad/receiver/shell.py`, board v3, 2026-12-16): outer 13.6 wide x 5.0 thick x 37.5 long with the 6.8 mm of bare plug in front, so the printed length is 30.7; bottom half 13.6 x 30.7 x 2.7 mm, top half 13.6 x 30.7 x 4.0 mm (the v2 shell was 16.9 x 6.0 x 45.15). Every load-bearing wall is 0.9 to 1.0 mm or more (side wall at the board groove 1.0, floor 1.0 (0.9 under the plug collar), roof 1.0, tail wall 1.0 either side of the groove, nose wall 1.0; measured on the STL with `cad/receiver/walls.py`: nothing under 0.8 mm anywhere); the one 1.0 mm lip is behind the fingernail groove, the tail tongue is 1.0 wide, the two nose tongues 0.9 wide (0.8 mm of wall each side of their grooves), all 0.8 tall. Open features that must survive finishing: 8.4 x 2.65 mm plug collar (plug passes with 0.08 mm per side, 0.04 below in CAD), 2.0 mm button hole, 1.5 mm LED hole, 1.2 / 1.3 mm pins and holes, 0.8 mm tongues. Plastic only over the antenna end.
 
-**Tolerance, dongle (this is the part most likely to need a second print).** The CAD gaps are 0.08 mm per side (0.04 below) at the plug collar and 0.05 per side at the tongues. MJF as built holds about +-0.3 mm to 100 mm (JLC3DP) and Xometry quotes +-0.75 % in XY: **0.05 mm is far inside that and is too tight as printed.** What we want is 0.1 mm per side at the plug collar and at the tongue grooves, and we ask each vendor what they actually hold on a 8.4 mm opening and a 1.0 mm tongue. The 0.05 mm is kept in the model so the files do not move before the vendor answers: if the vendor says 0.1 is realistic, the owner (or the next agent) changes `COLLAR_SIDE` (0.08 to 0.10), `PLUG_Z0` / `PLUG_Z1` and `TONGUE_GAP` (0.1 to 0.2) in `cad/receiver/shell.py`, reruns it and `make cad` (the pocket in `cad/src/model.py` follows the outer size through `cad/receiver/shell.json`). A 0.1 mm collar is also what the plug (8.25 wide in its STEP) needs to enter at all once smoothing adds material: untested.
+**Dongle tolerance (superseded 2026-12-18):** the 0.08 / 0.05 per side gaps this paragraph used to defend were below what MJF holds; they are now 0.20 side (collar), 0.15 (tongue, pins, slot): 3e.
+
+**Tolerance, dongle:** see 3e (clearances raised to 0.15 to 0.20 per side, nose tongues removed, pins 2.0 in 2.3 holes).
 
 Cap: 5.4 mm round face (parameter `PWR_CAP_D` in `cad/src/model.py`; the limit is the board, plunger axis 2.9 mm under the PCB), 0.8 mm flange 6.8 mm wide, 3.05 mm long, rear socket 0.2 deep (2.1 x 2.1 mm at nominal: the XKB drawing has a 2.0 x 2.0 plunger), the cap is 3.4 long with a 0.6 face plate, a 0.5 flange for the switch plunger, 0.75 mm side wall around the rear cavity. Printed tolerance is about +-0.2 mm, so which socket size fits the plunger is only known after the first caps: that is the reason for three socket sizes. Caps are cheap; ask for the cap lines to be one part with quantity 5 each so shipping is shared.
 
@@ -169,11 +173,78 @@ Note field, paste as is:
 Quote text (cap only, if a service quotes it separately):
 > 15 small round parts (3 STL files x 5 pcs), PA12 MJF or SLS, dyed BLACK, SMOOTH finish, same as my enclosure order. Part: 5.4 mm diameter round button face, 6.8 x 3.05 x 6.2 mm overall, with a rear rectangular socket (about 2.5 x 2.1 mm, 0.75 mm deep) and a 0.75 mm side wall. Please confirm: minimum feature size and tolerance on a 2.5 mm socket (+-?), whether smoothing keeps the socket open and the 5.4 mm diameter within 0.1 mm, black colour match to the case, and the price per part for 5 pcs.
 
+## 3d. Vendor rules for the printed parts (read 2026-12-18) and what the design does about them
+
+"not read" = the page blocked the fetch (HTTP 403 / 404) or has no such number; nothing is guessed. All lead times and prices need a live quote.
+
+| Rule | JLC3DP (MJF/SLS nylon) | Protolabs MJF | Protolabs Network (ex-Hubs) | Xometry MJF | Craftcloud / Shapeways | CNC aluminium (JLCCNC) |
+|---|---|---|---|---|---|---|
+| Build volume (one piece 259 x 137?) | MJF 370 x 276 x 360, SLS 350 x 350 x 400: **yes, one piece**. SLA 780 x 780 x 530, FDM 580 x 480 x 480 | 284 x 380 x 380 envelope, max part 343 x 264 x 348: **yes** | not read | not read (page 403) | depends on the partner | 1100 x 600 x 500: yes |
+| Min wall | **1.0 at 5 x 5, 1.2 at 10 x 10, 1.5 at 50 x 50, 2.0 at 100 x 100 and 200 x 200 mm areas**; snaps, protrusions "more than 1.5" | no hard minimum; 2.5 to 12.7 ideal | all processes: 0.8 and up | not read | not read | ISO 2768; thin 1.2 plate warps (own note) |
+| Min feature | emboss / engrave 0.8 wide x 0.8 deep; hole dia 1.5 (depth 1.5 to 4.5), dia 2.0 (to 6.0); pin dia 2.0 (H 2 to 4), dia 3.0 (H 3 to 6) | 0.5 mm; below that may not survive post-processing | not read | not read | not read | tool radius: inside corner radius needed |
+| Assembled clearance | **0.2 to 0.4**; moving parts 0.6 (simple structures) | no number ("pay attention to tight clearances") | not read | not read | not read | per drawing |
+| Tolerance | +-0.3 mm to 100 mm, +-0.4 % above; holes +-0.3 | +-0.30 mm over the first inch (0.012 in) | not read | XY +-0.75 %, Z +-2.25 % (older read, same site) | not read | ISO 2768-m default |
+| Powder escape | **escape hole min dia 2.5; two holes when under 3** | not addressed on the page | not read | not read | not read | n/a |
+| Supports | none needed for MJF (powder) | none | not read | none | none | n/a |
+| Finish / colour | natural grey; dyed black per blog (not confirmed in the quote form); spray black offered | PA12 black = dyed after bead blast; vapour smoothing Ra 250 to 64-100 uin | PA12 black; vapour smoothing offered | "Nylon 12 dyed and vapor smoothed" listed (earlier read) | ask per offer | anodise (growth 1/3 to 1/2 of film) |
+| Lead / price | not found | not found | not found | not found | not found | not found |
+
+Sources: https://jlc3dp.com/help/article/3d-printing-design-guideline, https://www.protolabs.com/resources/design-tips/how-to-use-multi-jet-fusion-for-functional-3d-printed-parts/, https://www.hubs.com/knowledge-base/key-design-considerations-3d-printing/ (0.8 mm, no MJF page found: the MJF guide URL gave 404), https://jlc3dp.com/blog/3d-print-nylon-post-processing (dye text only; smoothing and black not stated). Xometry design guide: HTTP 403 twice, **not read**; Craftcloud / Shapeways pages: **not read**. The rules the design is audited to are the strictest of these (JLC3DP), because that is the cheapest likely route; Protolabs' 0.5 mm feature minimum is the relaxed alternative.
+
+**Case in one piece or two halves.** Every MJF / SLS machine above takes 259 x 137 x 12 in one piece (JLC3DP 370 x 276, Protolabs 284 x 380), so the two halves are not needed for a service. They stay because the lap joint is also what a 180 mm home printer needs; when ordering, **ask for the two halves anyway** (two small prints warp less than one flat 259 x 137 sheet, and the lap is proven in the CAD checks). A one-piece case would be a different design (no lap, no split); nothing is lost by ordering halves.
+
+### What changed in the design for these rules (2026-12-18, branch `wireless-dfm`)
+
+| Feature | Before | After | Why |
+|---|---|---|---|
+| Case floor | 1.6 | **2.0** (feet 1.0 -> 0.6, so the overall height incl. feet is unchanged; floor top unchanged) | JLC3DP 2.0 mm for areas of 100 x 100 and up |
+| Lap joint gap | 0.15 | **0.20** (floor half 0.8 -> 1.0) | assembled clearance 0.2 to 0.4; floor half now 1.0 |
+| Dongle collar, per side | 0.08 (0.04 below) | **0.20 side, 0.10 below, 0.40 above** | +-0.3 mm printer; the plug is a metal shell, a loose collar does no harm |
+| Dongle tongue gap per side | 0.05 | **0.15**; the two 0.9 wide nose tongues removed (the tail tongue 7.0 x 1.0 and two pins locate the halves) | 0.9 < 1.0 wall and the gap would have left 0.6 beside them |
+| Dongle location pins | dia 1.2 in 1.3 holes | **dia 2.0 in 2.3 holes** | JLC3DP smallest nylon pin D2.0 |
+| Dongle slot clearance (case) | 0.10 side / 0.15 up / 0.15 end | **0.15 / 0.15 / 0.15** | see 3e; the crush ribs carry the side play |
+| Crush ribs | 0.15 high | **0.30** | 0.15 is inside the print tolerance |
+| Button cap socket clearance | 0.05 per side (+0.1, +0.2 variants) | **0.10 (+0.1, +0.2)** | |
+| Cap flange / web / face plate | 0.5 / 0.45 / 0.6 | **0.8 / 0.8 / 0.8** | JLC3DP emboss minimum 0.8; Protolabs 0.5 |
+| Cap flange fit per side | 0.15 | **0.20** | |
+| Push-push groove | 0.68 wide, 0.4 / 0.8 deep, A at +-1.6, 0.51 edge wall | **0.8 wide, 0.8 / 1.2 deep, A at +-1.2, 0.85 edge wall** | engrave 0.8 x 0.8; the cam still does not reach 1.0 walls: see 3e |
+
+## 3e. DFM audit per part (`python cad/src/dfm.py`, plus the parameter rows below; 2026-12-18)
+
+`cad/src/dfm.py` voxelises every STL (pitch 0.05 mm small parts, 0.2 mm case) and reports: thin walls (no ball of diameter T fits), thin gaps, **trapped cavities**, overhang area per print orientation, plate-like regions thinner than 2.0. Result for ALL parts: **no trapped cavity (0 closed voids), so no powder escape holes are needed**; MJF / SLS need no supports, so the overhang numbers only matter for FDM / SLA (best orientations in `NOTES.md` of each part). The voxel list is noisy below 0.4 mm (stair-steps on edges), so fit-critical numbers below come from the parameters, which `check.py` also asserts. Status: ok = meets the strictest read rule (JLC3DP); marginal = below JLC3DP but at or above Protolabs' 0.5 mm feature / 0.8 mm wall; impossible = below every read rule.
+
+| Part | Feature | Before | After | Vendor minimum | Status after | Fix / note |
+|---|---|---|---|---|---|---|
+| case | wall | 2.0 | 2.0 | 2.0 (100 x 100 +) | ok | |
+| case | floor | 1.6 | **2.0** | 2.0 | ok (was marginal) | thickened downward, floor top and standoff stack unchanged; feet 1.0 -> 0.6 so the overall height with feet is unchanged (25.05 mm incl. feet is the same as before); `FOOT_MIN_CLEAR` 0.3 still met (flush screw heads) |
+| case | lap halves floor / wall | 0.8 / 1.0 | **1.0 / 1.0** | 1.0 (small strip) | ok | |
+| case | lap gap per side | 0.15 | **0.20** | 0.2 to 0.4 | ok | |
+| case | slot for dongle | 0.10 side, 0.15 up, 0.15 end | **0.15 each** | 0.2 | marginal | the owner wants no rattle: 0.15 is as tight as the +-0.3 allows; the 0.30 crush ribs and the roof make the dongle sit; the first-article kit decides (raise to 0.20 if it binds) |
+| case | slot roof | none (bridge at the mouth) | **1.05 over the whole slot**, recess 0.4 -> 0.8 (floor left 1.2) | 1.0 | ok | `RX_ROOF_*`; 0.10 air under the switch post ends |
+| case | latch arm 12 x 1.2, slit | slit 0.6 | **slit 0.8** | 0.8 (narrowest engraved groove) | ok | arm thickness 1.2 meets the 1.2 at 10 x 10 |
+| case | crush ribs | 0.15 high | **0.30** | print tolerance 0.3 | marginal | a 0.15 rib is below the tolerance; 0.30 high x 1.0 long, press 0.15 when centred (1.1 mm3) |
+| case | button web / bore | 0.45 / 5.8 | **0.55** / 5.8 | 0.8 | marginal | cannot grow: the switch is bought and the cap flange has only 0.15 left to the switch body at full push (`PWR_BODY_CLEAR` 0.10); Protolabs 0.5 passes |
+| button cap | flange | 0.5 | **0.55** | 0.8 | marginal | same limit |
+| button cap | face plate / side wall | 0.6 / 0.75 | 0.6 / 0.75 | 0.8 / 1.0 | marginal | face plate: the recess budget (the face must stay 0.3 behind the wall); side wall: the hollow must clear the 3.6 bushing; the kit tests 2 of each of 3 socket sizes |
+| button cap | socket clearance | 0.05 per side | **0.10** (+0.1, +0.2 variants) | 0.2 | marginal | three sizes are the answer to the tolerance; plunger 2.0 |
+| button cap | flange fit in the case | 0.15 | **0.20** | 0.2 | ok | |
+| dongle shell | collar side / below / above | 0.08 / 0.04 / 0.20 | **0.20 / 0.10 / 0.40** | 0.2 | ok (below: 0.10 marginal) | floor under the collar stays 0.84 |
+| dongle shell | wall | 1.0 (0.9 under the collar) | 1.0 / 0.84 | 1.2 at 10 x 10, 1.5 at 50 x 50 | marginal at JLC3DP, ok at Protolabs | outer size is fixed by the pocket (13.8 x 5.0); ask for an exception or use another service |
+| dongle shell | tongues | 2 x 0.9 nose tongues + tail tongue, 0.05 per side | **tail tongue only** (7.0 x 1.0), 0.15 per side | 0.8 feature, 0.2 clearance | ok | nose tongues removed: a 0.9 tongue with 0.2 gaps leaves 0.6 of wall |
+| dongle shell | location pins | 1.2 in 1.3 holes | **2.0 in 2.3 holes** | pin D 2.0 | ok | |
+| dongle shell | tail wall | 3.1 | 3.3 | | ok | room for the wider tongue groove (length 37.5 -> 37.7) |
+| push-push carrier | groove w / depth | 0.68 / 0.4 and 0.8 | **0.8 / 0.8 and 1.2** | 0.8 / 0.8 | ok | wire follower 0.5 in 0.8 |
+| push-push carrier | wall groove to edge | 0.51 | **0.85** | 1.0 | marginal | zA 1.6 -> 1.2; islands 1.23 -> about 0.7 inscribed; carrier height is fixed by the slot (4.9 of 5.2); **the heart cam does not reach 1.0 / 0.8 on MJF at this size**: order it as SLA or at a service with the 0.5 mm rule, or use the click arm (default) |
+| plate (FR4, bought) | 1.2 mm, windows 14.00 +0.05 / -0.02, +-0.2 routing | | | | audit only | unchanged; fit test per section 3 |
+| feet | 10 mm pads 1.0 | | **0.6 high** | stock | ok | |
+
+Orientation (print): case halves floor down; caps face down; dongle halves cavity up; carrier groove up; none needs supports on MJF / SLS.
+
 ## 3c. Spacers and feet
 
 - **Lower standoffs (22)**: M2 female-female hex, **8.0 mm, 4.0 mm across flats** (the stocked standard: Wurth WA-SBRII 970080244; there is no stocked 3.5 AF), 25 with spares. **H22 takes a round M2 F-F standoff OD 3.0 instead** (pad of U303 pin 3 is 1.95 mm from the hole centre, the 4.0 hex reaches 2.0; `STANDOFF_ROUND`, `make cad` checks it). Hardware lines: `docs/order/hardware.csv`.
 - **Upper spacers (22, 1.30 mm)**: no 1.30 mm part exists, so the stack is standard parts: **one 1.0 mm round M2 spacer (bore 2.2, OD 4.0) + one ISO 7092 M2 washer 0.3 mm (2.2 x 4.5)** = 1.30 +-0.08. Trim with one more / one fewer washer after measuring a real switch (ASSEMBLY.md question 2). ISO 7089 washers (OD 5.0) are not used: they leave no clearance to the switch housings.
-- **Feet**: 6 stock self-adhesive pads, 1.0 mm high (the floor screw heads are flush). Confirm the count after the case is built.
+- **Feet**: 6 stock self-adhesive pads, **0.6 mm high** (the floor is now 2.0 and the screw heads are flush; the total height with feet is unchanged). Confirm the count after the case is built.
 
 ## 4. Order checklist (in order)
 

@@ -4,17 +4,17 @@
   "wall": 2.0,
   "gap_pcb_to_wall": 0.3,
   "outer_grow_from_pcb": 2.3,
-  "floor": 1.6,
+  "floor": 2.0,
   "outline": "pcb/kicad/plate-outline.json (key-area mm, true arcs); plate has the same outline",
   "bottom_edge_radius": 1.0,
   "size": [
    259.37,
    137.364,
-   11.95
+   12.35
   ],
   "wall_top_z": 1.15,
   "floor_top_z": -9.2,
-  "floor_bottom_z": -10.8
+  "floor_bottom_z": -11.2
  },
  "plate": {
   "thickness": 1.2,
@@ -98,7 +98,7 @@
   "bottom": {
    "mode": "countersunk",
    "head": "M2 flat head dk 3.8 k 1.2, 90 deg countersink dia 3.9",
-   "length": 3,
+   "length": 4,
    "from": "under the case floor",
    "into": "lower standoff",
    "floor_hole_d": 2.4,
@@ -109,7 +109,7 @@
   "overall_height": 25.05,
   "overall_height_before": 22.05,
   "plate_top_to_feet": 14.3,
-  "foot_h": 1.0,
+  "foot_h": 0.6,
   "foot_recess": 0.0,
   "usb_floor_pocket_z": null
  },
@@ -235,7 +235,7 @@
  "split": {
   "x": 159.6,
   "lap": 8.0,
-  "fit_gap": 0.15
+  "fit_gap": 0.2
  },
  "z_levels": {
   "pcb_bot": -1.2,
@@ -247,7 +247,7 @@
   "cap_bot": 9.45,
   "cap_top": 13.25,
   "floor_top": -9.2,
-  "floor_bot": -10.8,
+  "floor_bot": -11.2,
   "wall_top": 1.15,
   "foot_bot": -11.8
  },
@@ -273,7 +273,7 @@
   "step_sha256": {
    "pcb.step": "d6bf96b00b718f591b4d3c3edef899e94c756dbc96f1bddd53de1170de465d88",
    "plate.step": "02ce05348fc552a4c72dff05184b0b1f18a4cf995c86056fac209963a8100b24",
-   "lykboard-assembly.step": "d6a88b4e5f3c0b531a7fbeb8b9874303d3fcfd00c8884fa232b4c85ca0801ca0"
+   "lykboard-assembly.step": "0b019bdc71246e299c217e5000eca944afbde775019cd86791cdc7ca0944b69c"
   }
  },
  "travel": 3.5,
@@ -326,7 +326,7 @@
     1,
     0
    ],
-   "max": 45.0,
+   "max": 45.2,
    "note": "0 = seated, tail flush; + = pulled out of the back wall"
   },
   "pushpush": {
@@ -334,9 +334,9 @@
    "push": 1.5
   },
   "receiver_slot": [
-   13.8,
+   14.1,
    5.15,
-   37.65
+   37.85
   ],
   "button_full_push": 2.0,
   "receiver_slot_x": 45.0,

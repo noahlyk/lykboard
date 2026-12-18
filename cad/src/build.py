@@ -150,6 +150,20 @@ def params(m):
     }
 
 
+def stl_closed(path):
+    """binary STL: every edge used by exactly two triangles (same test as check.py)"""
+    import numpy as np
+    raw = open(path, "rb").read()
+    n = int.from_bytes(raw[80:84], "little")
+    tri = np.frombuffer(raw[84:84 + n * 50], dtype=np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")]))["v"]
+    _, idx = np.unique(np.round(tri.reshape(-1, 3) / 1e-4).astype(np.int64), axis=0, return_inverse=True)
+    f = idx.reshape(-1, 3)
+    f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 0] != f[:, 2])]
+    e = np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), axis=1)
+    _, cnt = np.unique(e, axis=0, return_counts=True)
+    return bool((cnt == 2).all())
+
+
 def main():
     t0 = time.time()
     extract()
@@ -187,7 +201,10 @@ def main():
         stepasm.fix_timestamp(os.path.join(pdir, fn))
     print("%d part STEP files in cad/step/parts/" % len(seen))
     for name, shp in (("case", m.case), ("case-left", m.case_left), ("case-right", m.case_right), ("button-cap", cap)):
-        export_stl(shp, stl(name + ".stl"), tolerance=0.02, angular_tolerance=0.2)
+        for tol in (0.02, 0.018, 0.022, 0.015, 0.025, 0.03):         # a tessellation that leaves a micro-sliver open edge (sub-micron arc pieces) is retried with the next
+            export_stl(shp, stl(name + ".stl"), tolerance=tol, angular_tolerance=0.2)
+            if stl_closed(stl(name + ".stl")):
+                break
     # socket-size variants for the printer-tolerance spread (+-0.2 mm): socket clearance +0.1 / +0.2 mm per side over nominal
     import wireless
     for tag, extra in (("socket-plus0.1", 0.1), ("socket-plus0.2", 0.2)):

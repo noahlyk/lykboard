@@ -236,6 +236,8 @@ def wireless_views(model, folder):
         p["shape"] = s_
     plane_cut(m, out("section-pocket.png"), (0, rx["Y"] - 1.0, 0), (1, 0, 0), rx["X"] - 16, rx["X"] + 16,
               "Section across the receiver pocket 1 mm inside the back wall, at the latch bump (looking towards the front)", "X mm")
+    plane_cut(m, out("section-pocket-roof.png"), (0, rx["Y"] - 16.0, 0), (1, 0, 0), rx["X"] - 16, rx["X"] + 16,
+              "Section across the receiver pocket 16 mm inside the back wall: floor 1.2 under the slot, %.2f roof over the whole slot, dongle 0.15 per side / above" % W.rx_roof_t(M, m), "X mm")
     b = W.batt_geom(M, m)
     ylip = W.key_xy(m, (0, b["yc"] - M.BATT_L / 3))[1]
     xa, xb = sorted((W.key_xy(m, (b["ox0"], 0))[0], W.key_xy(m, (b["ox1"], 0))[0]))
