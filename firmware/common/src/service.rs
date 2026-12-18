@@ -48,12 +48,15 @@ pub enum Handled {
 }
 
 #[derive(Clone, Debug)]
-pub struct ProfileService {
+pub struct ProfileService<K = [Keymap; NUM_SLOTS]> {
     pub engine: Engine,
     boot_slot: u8,
     page_error: u8,
     /// Every slot's keymap (RAM; `SaveProfile` stores the slot's).
-    keymaps: [Keymap; NUM_SLOTS],
+    ///
+    /// Owned by default; the firmware passes a `&'static mut` into SRAM so the 12 KB do not sit in the DTCM
+    /// (`with_keymaps`).
+    keymaps: K,
     keymap_page: u8,
     /// Bumped whenever the running keymap's settings may have changed (edit of the active slot, a switch), so the
     /// scan reconfigures its `Keyboard`.
@@ -117,6 +120,17 @@ impl ProfileService {
     }
 
     pub fn from_sets(set: ProfileSet, page_error: u8, keymaps: KeymapSet, keymap_page: u8) -> Self {
+        Self::with_keymaps(set, page_error, keymaps.slots, keymap_page)
+    }
+
+    pub const fn flash_error() -> Response {
+        ack(cmd::SAVE_PROFILE, Status::FlashError, 0)
+    }
+}
+
+impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
+    /// As `from_sets`, with the keymaps in storage of the caller's choosing (already filled).
+    pub fn with_keymaps(set: ProfileSet, page_error: u8, keymaps: K, keymap_page: u8) -> Self {
         Self {
             game: set.boot_slot as usize == GAMING,
             layer: None,
@@ -125,7 +139,7 @@ impl ProfileService {
             boot_slot: set.boot_slot,
             engine: Engine::new(set),
             page_error,
-            keymaps: keymaps.slots,
+            keymaps,
             keymap_page,
             keymap_gen: 0,
             switch: Switcher::new(),
@@ -134,13 +148,21 @@ impl ProfileService {
         }
     }
 
+    fn km(&self) -> &[Keymap] {
+        self.keymaps.as_ref()
+    }
+
+    fn km_mut(&mut self) -> &mut [Keymap] {
+        self.keymaps.as_mut()
+    }
+
     pub fn keymap(&self, slot: usize) -> Option<&Keymap> {
-        self.keymaps.get(slot)
+        self.km().get(slot)
     }
 
     /// The keymap of the slot that runs (or will at the next scan).
     pub fn active_keymap(&self) -> &Keymap {
-        &self.keymaps[self.engine.active_slot().min(NUM_SLOTS - 1)]
+        &self.km()[self.engine.active_slot().min(NUM_SLOTS - 1)]
     }
 
     pub const fn keymap_gen(&self) -> u32 {
@@ -264,7 +286,7 @@ impl ProfileService {
         for n in 0..NUM_SLOTS {
             let _ = self.engine.load_defaults(n);
         }
-        self.keymaps = KeymapSet::defaults().slots;
+        self.km_mut().copy_from_slice(&KeymapSet::defaults().slots);
         self.game = false;
         self.layer = None;
         self.boot_slot = profile::DEFAULT_BOOT_SLOT as u8;
@@ -319,7 +341,7 @@ impl ProfileService {
                 A::Switch(self.switch_state())
             }
             R::GetKeymap { slot, layer, first } => {
-                let k = &self.keymaps[slot as usize];
+                let k = &self.km()[slot as usize];
                 let f = first as usize;
                 let count = (NUM_KEYS - f).min(ACTIONS_PER_REPORT);
                 let mut actions = [crate::keymap::Action::Transparent; ACTIONS_PER_REPORT];
@@ -346,7 +368,7 @@ impl ProfileService {
                     }
                 }
                 let f = first as usize;
-                self.keymaps[slot as usize].layers[layer as usize][f..f + n]
+                self.km_mut()[slot as usize].layers[layer as usize][f..f + n]
                     .copy_from_slice(&actions[..n]);
                 self.keymap_touched(slot as usize);
                 ack(c::SET_KEYMAP, Status::Ok, count as u16)
@@ -359,7 +381,7 @@ impl ProfileService {
                 };
                 A::Layers {
                     slot,
-                    priority: self.keymaps[slot as usize].priority,
+                    priority: self.km()[slot as usize].priority,
                     on,
                 }
             }
@@ -368,34 +390,34 @@ impl ProfileService {
                 layer,
                 priority,
             } => {
-                self.keymaps[slot as usize].priority[layer as usize] = priority;
+                self.km_mut()[slot as usize].priority[layer as usize] = priority;
                 self.keymap_touched(slot as usize);
                 ack(c::SET_LAYER, Status::Ok, 0)
             }
             R::GetModTap { slot } => A::ModTap {
                 slot,
-                settings: self.keymaps[slot as usize].mt,
+                settings: self.km()[slot as usize].mt,
             },
             R::SetModTap { slot, settings } => {
-                self.keymaps[slot as usize].mt = settings;
+                self.km_mut()[slot as usize].mt = settings;
                 self.keymap_touched(slot as usize);
                 ack(c::SET_MOD_TAP, Status::Ok, 0)
             }
             R::GetKeyModes { slot } => A::KeyModes {
                 slot,
-                modes: self.keymaps[slot as usize].modes,
+                modes: self.km()[slot as usize].modes,
             },
             R::SetKeyModes { slot, mode, target } => {
                 let mut idx = [0usize; NUM_KEYS];
                 let n = target.indices(&mut idx);
                 for &k in &idx[..n] {
-                    self.keymaps[slot as usize].modes[k] = mode;
+                    self.km_mut()[slot as usize].modes[k] = mode;
                 }
                 ack(c::SET_KEY_MODES, Status::Ok, n as u16)
             }
             R::GetTapStats { first } => pk::tap_stats(kb, first),
             R::KeymapDefaults { slot } => {
-                self.keymaps[slot as usize] = Keymap::default_for_slot(slot as usize);
+                self.km_mut()[slot as usize] = Keymap::default_for_slot(slot as usize);
                 self.keymap_touched(slot as usize);
                 ack(c::KEYMAP_DEFAULTS, Status::Ok, 0)
             }
@@ -410,7 +432,7 @@ impl ProfileService {
         base: Option<KeymapSet>,
     ) -> Result<KeymapSet, Response> {
         let k = self
-            .keymaps
+            .km()
             .get(slot)
             .ok_or_else(|| ack(cmd::SAVE_PROFILE, Status::BadSlot, 0))?;
         KeymapSet::saved(base.unwrap_or_default(), slot, k)
@@ -598,9 +620,5 @@ impl ProfileService {
         self.boot_slot = written.boot_slot;
         self.page_error = page_error_code(None);
         ack(cmd::SAVE_PROFILE, Status::Ok, 0)
-    }
-
-    pub const fn flash_error() -> Response {
-        ack(cmd::SAVE_PROFILE, Status::FlashError, 0)
     }
 }
