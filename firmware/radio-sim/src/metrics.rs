@@ -68,9 +68,9 @@ pub fn latencies(f723: &[(u64, Report)], host: &[(u64, Report)]) -> (Vec<f64>, u
     let mut out = Vec::new();
     if n * m > 40_000_000 {
         let mut cursor = 0;
-        for i in 0..n {
+        for (i, fi) in f.iter().enumerate() {
             if let Some(j) = (cursor..m).find(|&j| ok(i, j)) {
-                out.push((h[j].0 - f[i].0) as f64 / 1000.0);
+                out.push((h[j].0 - fi.0) as f64 / 1000.0);
                 cursor = j + 1;
             }
         }
