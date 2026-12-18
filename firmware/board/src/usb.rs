@@ -80,7 +80,9 @@ pub fn sof_latest() -> (u32, u32) {
     }
 }
 
-/// Makes sure the SOF interrupt is enabled. The Synopsys driver rewrites GINTMSK when it handles bus events and
+/// Makes sure the SOF interrupt is enabled.
+///
+/// The Synopsys driver rewrites GINTMSK when it handles bus events and
 /// leaves SOF out, so the scan calls this every period (a read, a write only when it was cleared).
 #[cfg(feature = "sof")]
 pub fn arm_sof() {

@@ -207,6 +207,19 @@ impl Link for SimDevice {
                     keys,
                 })
             }
+            Request::Diag { page: 0 } => Ok(Response::DiagFaults(steno_common::diag::DiagFaults {
+                max_scan_cycles: 14_000,
+                ..Default::default()
+            })),
+            Request::Diag { page: 1 } => Ok(Response::DiagBus(steno_common::diag::DiagBus {
+                sof_state: 2,
+                sof_sofs: (now / 125_000) as u32,
+                sof_locks: 1,
+                sof_peak_err: 108,
+                sof_mean_err_q8: 128,
+                sof_ppm: 40,
+                ..Default::default()
+            })),
             other => Err(format!("the simulated board does not answer {other:?}")),
         }
     }
@@ -358,6 +371,25 @@ fn check_scan() -> Result<(), String> {
         num(&a, &["report_latency_us", "mean"])?,
         45.0,
         55.0,
+    )?;
+    // the board's own fault counters come with the capture (SOF lock at half a microsecond mean, 108 cycles peak)
+    within(
+        "sof peak us",
+        num(&a, &["board_diag", "sof_lock", "phase_peak_us"])?,
+        0.4,
+        0.6,
+    )?;
+    within(
+        "sof ppm",
+        num(&a, &["board_diag", "sof_lock", "host_vs_board_ppm"])?,
+        40.0,
+        40.0,
+    )?;
+    within(
+        "dma restarts",
+        num(&a, &["board_diag", "faults_during_capture", "dma_restarts"])?,
+        0.0,
+        0.0,
     )?;
     // one scan 300 us late is a period of 425 us (3.4 slots: 2 missed), then a catch-up scan right behind it
     let late = crate::commands::scan(&SimDevice::new(Scenario::Late, 4), 2.0, 8)?;

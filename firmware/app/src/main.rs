@@ -43,8 +43,8 @@
     clippy::future_not_send
 )]
 
-mod leds;
 mod diag;
+mod leds;
 mod scan;
 mod sof;
 mod sram;
@@ -97,7 +97,6 @@ use steno_common::keytable::{MUX_CHANNELS, NUM_KEYS, NUM_MUX, TABLE_HASH};
 use steno_common::knob::{self, Knobs};
 use steno_common::modes::Change;
 use steno_common::mouse::{MOUSE_REPORT_DESCRIPTOR, MOUSE_REPORT_LEN, MouseKeys, MouseReport};
-use steno_common::suspend::{Policy, Suspend};
 use steno_common::profile::{KeyParams, NUM_SLOTS, ProfileSet};
 use steno_common::protocol::{
     self, Info, KEYS_PER_STATUS, KeyStatus, Progress, Request, Response, Status, flag,
@@ -110,6 +109,7 @@ use steno_common::scan::{Grid, keys_from_grid};
 use steno_common::service::{Handled, ProfileService};
 use steno_common::settings::{BOOT_REST_SAMPLES, CAL_REST_SAMPLES, CROSSTALK_K_Q16};
 use steno_common::stream::{self, STREAM_REPORT_DESCRIPTOR, STREAM_REPORT_LEN};
+use steno_common::suspend::{Policy, Suspend};
 use steno_common::timing::{REPORT_PERIOD_NS, full_scan_ns};
 use steno_common::{clocks, usb_ids};
 use steno_leds::engine::Alert;

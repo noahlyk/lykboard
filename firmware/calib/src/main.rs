@@ -2,7 +2,8 @@
 //!
 //! ```text
 //! lykboard-calib info         board, firmware version, calibration state, scan time
-//! lykboard-calib status       per key: raw, rest, bottom, span, rest noise, clipping margin
+//! lykboard-calib status       per key: raw, rest, bottom, span, rest noise, clipping margin; then the faults
+//! lykboard-calib diag         the board's fault counters, self-test, USB and SOF-lock state, suspend policy
 //! lykboard-calib calibrate    rest (hands off), then press every key to the bottom once; stores the page in flash
 //! lykboard-calib reset        erase the stored calibration
 //! lykboard-calib bootloader   reboot the board into its DFU bootloader
@@ -66,7 +67,9 @@ usage: lykboard-calib <command> [--yes]
 
 commands:
   info         board, firmware version, calibration state, scan time
-  status       per key: raw, rest, bottom, span, rest noise, clipping margin
+  status       per key: raw, rest, bottom, span, rest noise, clipping margin; then the board's faults (as `diag`)
+  diag         faults and counters: ADC timeouts, DMA restarts, late scans, report drops, boot self-test, reset cause,
+               stack, USB core and PHY, SOF lock, suspend, save stall (protocol 7); `diag suspend [keep|gate]`
   calibrate    rest (hands off the board), then press every key to the bottom once; saves to flash
   reset        erase the stored calibration (asks first unless --yes)
   bootloader   reboot the board into its DFU bootloader
@@ -86,6 +89,9 @@ see firmware/tools/50-lykboard.rules.";
 enum Command {
     Info,
     Status,
+    Diag,
+    /// Read (`None`) or set the USB suspend policy (RAM only).
+    Suspend(Option<steno_common::suspend::Policy>),
     Calibrate,
     Reset {
         yes: bool,
@@ -196,6 +202,14 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
         [] | ["help" | "-h"] => Ok(Command::Help),
         ["info"] => Ok(Command::Info),
         ["status"] => Ok(Command::Status),
+        ["diag"] => Ok(Command::Diag),
+        ["diag", "suspend"] => Ok(Command::Suspend(None)),
+        ["diag", "suspend", "keep"] => Ok(Command::Suspend(Some(
+            steno_common::suspend::Policy::KeepSensors,
+        ))),
+        ["diag", "suspend", "gate"] => Ok(Command::Suspend(Some(
+            steno_common::suspend::Policy::GateSensors,
+        ))),
         ["calibrate"] => Ok(Command::Calibrate),
         ["reset"] => Ok(Command::Reset { yes }),
         ["bootloader"] => Ok(Command::Bootloader),
@@ -354,6 +368,17 @@ impl Board {
         }
     }
 
+    /// Both pages of the fault report; `None` from a firmware that does not have them.
+    fn diag(&self) -> Option<(steno_common::diag::DiagFaults, steno_common::diag::DiagBus)> {
+        let Ok(Response::DiagFaults(f)) = self.call(Request::Diag { page: 0 }) else {
+            return None;
+        };
+        match self.call(Request::Diag { page: 1 }) {
+            Ok(Response::DiagBus(b)) => Some((f, b)),
+            _ => None,
+        }
+    }
+
     fn progress(&self) -> Result<protocol::Progress, String> {
         match self.call(Request::CalProgress)? {
             Response::Progress(p) => Ok(p),
@@ -377,6 +402,123 @@ impl Board {
 
 fn key_name(i: usize) -> String {
     format!("{} ({})", KEY_IDS[i], legend(BASE[i]))
+}
+
+/// The fault report as text. Counters that should be 0 on a healthy board say so; the lines that need a reading
+/// from the bench (`docs/bringup.md`) show the number to compare.
+fn format_diag(f: &steno_common::diag::DiagFaults, u: &steno_common::diag::DiagBus) -> String {
+    use steno_common::diag::phy;
+    let mut s = String::new();
+    let hz = 216e6;
+    let cyc = |c: u32| f64::from(c) / hz * 1e6;
+    let names: Vec<&str> = f.reset.names().collect();
+    let _ = writeln!(
+        s,
+        "reset         {}{}",
+        if names.is_empty() {
+            "none seen".to_owned()
+        } else {
+            names.join(", ")
+        },
+        if f.reset.unexpected() {
+            "   <- not a power-up or a requested reset"
+        } else {
+            ""
+        }
+    );
+    let failed: Vec<&str> = f.self_test.failed().collect();
+    let _ = writeln!(
+        s,
+        "self-test     {}  (word {:#010x}, 3V3A {} mV)",
+        if !f.self_test.ran() {
+            "did not run".to_owned()
+        } else if failed.is_empty() {
+            "all passed".to_owned()
+        } else {
+            format!("FAILED: {}", failed.join(", "))
+        },
+        f.self_test.0,
+        f.vdda_mv
+    );
+    let _ = writeln!(
+        s,
+        "scan faults   adc timeouts {}/{}/{}  dma restarts {}  late scans {}  report drops {}   (all 0 when healthy)",
+        f.adc_timeouts[0],
+        f.adc_timeouts[1],
+        f.adc_timeouts[2],
+        f.dma_restarts,
+        f.late_scans,
+        f.report_drops
+    );
+    let _ = writeln!(s, "longest scan  {:.1} us", cyc(f.max_scan_cycles));
+    let _ = writeln!(
+        s,
+        "stack         {} of {} bytes used at most ({:.1} %)",
+        f.stack_used,
+        f.stack_total,
+        100.0 * f64::from(f.stack_used) / f64::from(f.stack_total.max(1))
+    );
+    let _ = writeln!(
+        s,
+        "usb core      id {:#010x}  phy ldo {} pll {}  {}  bus resets {}",
+        u.otg_id,
+        if u.phy & phy::LDO_READY != 0 {
+            "ready"
+        } else {
+            "NOT ready"
+        },
+        if u.phy & phy::PLL_ENABLED != 0 {
+            "on"
+        } else {
+            "OFF"
+        },
+        match u.speed {
+            1 => "high speed",
+            2 => "full speed",
+            _ => "speed unknown",
+        },
+        u.bus_resets
+    );
+    let _ = writeln!(
+        s,
+        "suspend       policy {}  suspends {} resumes {} remote wakeups {}{}",
+        if u.suspend_policy == 1 {
+            "gate"
+        } else {
+            "keep"
+        },
+        u.suspends,
+        u.resumes,
+        u.remote_wakeups,
+        if u.suspend_flags & 1 != 0 {
+            "  (suspended now)"
+        } else {
+            ""
+        }
+    );
+    let _ = writeln!(
+        s,
+        "sof lock      {}  sofs {} locks {} losses {}  phase mean {:.2} us peak {:.2} us  host vs board {} ppm",
+        match u.sof_state {
+            2 => "locked",
+            1 => "acquiring",
+            _ => "off / free-running",
+        },
+        u.sof_sofs,
+        u.sof_locks,
+        u.sof_losses,
+        cyc(u32::from(u.sof_mean_err_q8)) / 256.0,
+        cyc(u32::from(u.sof_peak_err)),
+        u.sof_ppm
+    );
+    let _ = writeln!(
+        s,
+        "saves         {}  last stall {:.1} ms, longest {:.1} ms",
+        u.saves,
+        f64::from(u.save_last_us) / 1000.0,
+        f64::from(u.save_max_us) / 1000.0
+    );
+    s
 }
 
 fn format_info(i: &Info) -> String {
@@ -696,7 +838,41 @@ fn run(cmd_: Command) -> Result<(), String> {
     let b = Board::open()?;
     match cmd_ {
         Command::Info => print!("{}", format_info(&b.info()?)),
-        Command::Status => print!("{}", format_status(&b.statuses()?)),
+        Command::Status => {
+            print!("{}", format_status(&b.statuses()?));
+            // faults after the table; a firmware older than protocol 7 has none
+            if let Some((f, u)) = b.diag() {
+                print!("\n{}", format_diag(&f, &u));
+            }
+        }
+        Command::Diag => match b.diag() {
+            Some((f, u)) => print!("{}", format_diag(&f, &u)),
+            None => {
+                return Err(
+                    "the board does not answer Diag (firmware older than protocol 7)".into(),
+                );
+            }
+        },
+        Command::Suspend(policy) => match b.call(Request::SuspendPolicy { policy })? {
+            Response::Ack {
+                status: Status::Ok,
+                detail,
+                ..
+            } => println!(
+                "suspend policy: {}",
+                if detail == 1 {
+                    "gate (sensors off between polls)"
+                } else {
+                    "keep (sensors stay on)"
+                }
+            ),
+            Response::Ack { status, .. } => {
+                return Err(format!(
+                    "board refused: {status:?} (gating needs the wireless board)"
+                ));
+            }
+            other => return Err(format!("unexpected answer {other:?}")),
+        },
         Command::Calibrate => {
             let r = calibrate(&b);
             if r.is_err() {
@@ -989,11 +1165,64 @@ mod tests {
     }
 
     #[test]
+    fn diag_text_names_what_failed() {
+        use steno_common::diag::{DiagBus, DiagFaults, ResetCause, SelfTest};
+        let f = DiagFaults {
+            self_test: SelfTest(SelfTest::RAN | SelfTest::CLOCKS),
+            reset: ResetCause(ResetCause::WATCHDOG),
+            vdda_mv: 3291,
+            adc_timeouts: [0, 2, 0],
+            stack_used: 20_000,
+            stack_total: 150_000,
+            max_scan_cycles: 10_800,
+            ..DiagFaults::default()
+        };
+        let u = DiagBus {
+            sof_state: 2,
+            sof_ppm: -12,
+            suspend_policy: 1,
+            ..DiagBus::default()
+        };
+        let t = format_diag(&f, &u);
+        assert!(
+            t.contains("watchdog") && t.contains("not a power-up"),
+            "{t}"
+        );
+        assert!(
+            t.contains("FAILED: flash map, adc reference, 3V3A, otg id, usb phy"),
+            "{t}"
+        );
+        assert!(t.contains("adc timeouts 0/2/0"), "{t}");
+        assert!(t.contains("longest scan  50.0 us"), "{t}");
+        assert!(
+            t.contains("locked") && t.contains("-12 ppm") && t.contains("policy gate"),
+            "{t}"
+        );
+        let ok = DiagFaults {
+            self_test: SelfTest(SelfTest::RAN | SelfTest::ALL),
+            ..f
+        };
+        assert!(format_diag(&ok, &u).contains("all passed"));
+        assert!(format_diag(&DiagFaults::default(), &u).contains("did not run"));
+    }
+
+    #[test]
     fn parses_commands() {
         assert_eq!(parse_args(&args("")), Ok(Command::Help));
         assert_eq!(parse_args(&args("-h")), Ok(Command::Help));
         assert_eq!(parse_args(&args("info")), Ok(Command::Info));
         assert_eq!(parse_args(&args("status")), Ok(Command::Status));
+        assert_eq!(parse_args(&args("diag")), Ok(Command::Diag));
+        assert_eq!(
+            parse_args(&args("diag suspend")),
+            Ok(Command::Suspend(None))
+        );
+        assert_eq!(
+            parse_args(&args("diag suspend gate")),
+            Ok(Command::Suspend(Some(
+                steno_common::suspend::Policy::GateSensors
+            )))
+        );
         assert_eq!(parse_args(&args("calibrate")), Ok(Command::Calibrate));
         assert_eq!(
             parse_args(&args("reset")),

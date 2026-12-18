@@ -45,6 +45,7 @@
 mod analyze;
 mod capture;
 mod commands;
+mod diag;
 mod json;
 mod link;
 mod rate;

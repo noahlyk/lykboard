@@ -120,6 +120,14 @@ pub fn scan(link: &dyn Link, seconds: f64, decimate: u8) -> Result<Analysis, Str
         reports: true,
         max: Duration::from_secs_f64(seconds),
     };
+    let before = crate::diag::read(link);
     let cap = run(link, &plan, |_| false)?;
-    analyze::scan(&cap)
+    let after = crate::diag::read(link);
+    let mut a = analyze::scan(&cap)?;
+    if let (Some(b), Some(e)) = (before, after) {
+        // the cycle counter runs at the CPU clock, which the counters carry
+        let hz = f64::from(crate::capture::counters(link).map_or(216_000_000, |c| c.cpu_hz));
+        a.summary = crate::diag::attach(a.summary, crate::diag::section(&b, &e, hz));
+    }
+    Ok(a)
 }

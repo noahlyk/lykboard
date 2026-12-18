@@ -78,8 +78,12 @@ fn diag_requests_round_trip() {
         Request::Diag { page: 0 },
         Request::Diag { page: 1 },
         Request::SuspendPolicy { policy: None },
-        Request::SuspendPolicy { policy: Some(Policy::KeepSensors) },
-        Request::SuspendPolicy { policy: Some(Policy::GateSensors) },
+        Request::SuspendPolicy {
+            policy: Some(Policy::KeepSensors),
+        },
+        Request::SuspendPolicy {
+            policy: Some(Policy::GateSensors),
+        },
     ] {
         assert_eq!(Request::decode(&r.encode()), Some(r));
     }

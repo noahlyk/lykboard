@@ -73,7 +73,7 @@ mod sched {
     }
 
     impl Sched {
-        pub fn new() -> Self {
+        pub const fn new() -> Self {
             let lead = FIRST_WORK_NS + MARGIN_NS - TOKEN_DELAY_NS;
             Self {
                 lock: SofLock::new(Config::for_clock(SYSCLK_HZ, lead)),
@@ -110,6 +110,12 @@ mod sched {
                 Timer::after_micros((ahead - 6) as u64).await;
             }
             while (target - self.ext.extend(DWT::cycle_count())) > 0 {}
+            // begun more than half a period after its time (a long stall)
+            if self.ext.extend(DWT::cycle_count()) - target
+                > i64::from(self.lock.config().nominal / 2)
+            {
+                crate::diag::LATE_SCANS.fetch_add(1, Relaxed);
+            }
             target
         }
 
@@ -118,7 +124,7 @@ mod sched {
         pub fn work(&mut self, cycles: u32) {
             self.work_max = self.work_max.max(cycles);
             self.n += 1;
-            if self.n % 256 == 0 {
+            if self.n.is_multiple_of(256) {
                 let lead = u64::from(self.work_max) * 1_000_000_000 / u64::from(SYSCLK_HZ);
                 let lead = lead as u32 + MARGIN_NS - TOKEN_DELAY_NS;
                 self.lock.set_offset(Config::offset_for(
@@ -141,10 +147,6 @@ mod sched {
             PEAK.store(st.peak_err, Relaxed);
             MEAN_Q8.store(st.mean_err_q8, Relaxed);
             PPM.store(ppm as u16, Relaxed);
-        }
-
-        pub fn locked(&self) -> bool {
-            self.lock.locked()
         }
     }
 }

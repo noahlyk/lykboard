@@ -8,7 +8,7 @@
 use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering::Relaxed};
 use embassy_stm32::pac;
 use steno_common::diag::{
-    self, DiagBus, DiagFaults, ResetCause, SelfTest, SelfTestInput, STACK_PAINT, sat16,
+    self, DiagBus, DiagFaults, ResetCause, STACK_PAINT, SelfTest, SelfTestInput, sat16,
 };
 use steno_common::flash_layout::RESET_CAUSE_ADDR;
 
@@ -142,7 +142,9 @@ pub fn boot() {
 /// The USB core has been configured by the host: its ID and PHY state, and the USB self-test checks.
 pub fn usb_started() {
     // SAFETY: OTG_HS core ID register (offset 0x3C of the OTG_HS block), a read-only peripheral read.
-    let id = unsafe { core::ptr::read_volatile((pac::USB_OTG_HS.as_ptr() as usize + 0x3C) as *const u32) };
+    let id = unsafe {
+        core::ptr::read_volatile((pac::USB_OTG_HS.as_ptr() as usize + 0x3C) as *const u32)
+    };
     // SAFETY: USBPHYC LDO and PLL1 registers (`board::usb`), reads.
     let (ldo, pll) = unsafe {
         (

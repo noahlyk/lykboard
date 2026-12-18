@@ -39,7 +39,11 @@ pub const fn pack_cause(csr: u32) -> u32 {
 /// The cause from that word, `None` if it was never written (a firmware flashed without the bootloader: the app
 /// then reads RCC_CSR itself).
 pub const fn unpack_cause(word: u32) -> Option<ResetCause> {
-    if word & 0x01FF_FFFF == CAUSE_MARK { Some(ResetCause::from_csr(word)) } else { None }
+    if word & 0x01FF_FFFF == CAUSE_MARK {
+        Some(ResetCause::from_csr(word))
+    } else {
+        None
+    }
 }
 
 /// Number of leading [`STACK_PAINT`] words.
@@ -98,7 +102,10 @@ impl ResetCause {
             (ResetCause::WINDOW_WATCHDOG, "window watchdog"),
             (ResetCause::LOW_POWER, "low-power"),
         ];
-        NAMES.into_iter().filter(move |&(f, _)| self.0 & f != 0).map(|(_, n)| n)
+        NAMES
+            .into_iter()
+            .filter(move |&(f, _)| self.0 & f != 0)
+            .map(|(_, n)| n)
     }
 }
 
@@ -122,7 +129,8 @@ impl SelfTest {
     pub const USB_PHY: u32 = 1 << 5;
     pub const RAN: u32 = 1 << 31;
     /// Every check there is.
-    pub const ALL: u32 = Self::CLOCKS | Self::FLASH_MAP | Self::ADC_REF | Self::VDDA | Self::OTG_ID | Self::USB_PHY;
+    pub const ALL: u32 =
+        Self::CLOCKS | Self::FLASH_MAP | Self::ADC_REF | Self::VDDA | Self::OTG_ID | Self::USB_PHY;
 
     pub const fn passed(self) -> bool {
         self.0 & Self::RAN != 0 && self.0 & Self::ALL == Self::ALL
@@ -143,7 +151,10 @@ impl SelfTest {
             (SelfTest::USB_PHY, "usb phy"),
         ];
         let ran = self.ran();
-        NAMES.into_iter().filter(move |&(b, _)| ran && self.0 & b == 0).map(|(_, n)| n)
+        NAMES
+            .into_iter()
+            .filter(move |&(b, _)| ran && self.0 & b == 0)
+            .map(|(_, n)| n)
     }
 }
 
@@ -201,7 +212,8 @@ pub fn self_test(i: &SelfTestInput, usb_up: bool) -> SelfTest {
     {
         w |= SelfTest::CLOCKS;
     }
-    if u32::from(i.flash_kb) * 1024 == flash_layout::FLASH_SIZE && flash_layout::layout_consistent() {
+    if u32::from(i.flash_kb) * 1024 == flash_layout::FLASH_SIZE && flash_layout::layout_consistent()
+    {
         w |= SelfTest::FLASH_MAP;
     }
     // VREFINT is 1.18 to 1.24 V: 1470 to 1540 counts at 3.3 V, so 1300 to 1800 allows the whole 2.7 to 3.6 V and
@@ -286,8 +298,15 @@ pub mod phy {
 impl DiagBus {
     /// The PHY bits from the two PHYC registers.
     pub const fn phy_bits(ldo: u32, pll1: u32) -> u8 {
-        (if ldo & PHYC_LDO_STATUS != 0 { phy::LDO_READY } else { 0 })
-            | (if pll1 & PHYC_PLL_EN != 0 { phy::PLL_ENABLED } else { 0 })
+        (if ldo & PHYC_LDO_STATUS != 0 {
+            phy::LDO_READY
+        } else {
+            0
+        }) | (if pll1 & PHYC_PLL_EN != 0 {
+            phy::PLL_ENABLED
+        } else {
+            0
+        })
     }
 }
 
@@ -327,7 +346,10 @@ mod tests {
         assert_eq!(self_test(&i, true).failed().collect::<Vec<_>>(), ["clocks"]);
         let mut i = good();
         i.flash_kb = 256;
-        assert_eq!(self_test(&i, true).failed().collect::<Vec<_>>(), ["flash map"]);
+        assert_eq!(
+            self_test(&i, true).failed().collect::<Vec<_>>(),
+            ["flash map"]
+        );
         let mut i = good();
         i.vrefint_raw = 0;
         let f: Vec<_> = self_test(&i, true).failed().collect();
@@ -340,7 +362,10 @@ mod tests {
         assert_eq!(self_test(&i, true).failed().collect::<Vec<_>>(), ["otg id"]);
         let mut i = good();
         i.phyc_ldo = 0;
-        assert_eq!(self_test(&i, true).failed().collect::<Vec<_>>(), ["usb phy"]);
+        assert_eq!(
+            self_test(&i, true).failed().collect::<Vec<_>>(),
+            ["usb phy"]
+        );
     }
 
     #[test]
@@ -378,7 +403,10 @@ mod tests {
         let c = ResetCause::from_csr(1 << 25);
         assert!(c.has(ResetCause::BROWN_OUT) && c.unexpected());
         assert_eq!(ResetCause::from_csr(0), ResetCause(0));
-        assert_eq!(ResetCause::from_csr(1 << 28).names().collect::<Vec<_>>(), ["software"]);
+        assert_eq!(
+            ResetCause::from_csr(1 << 28).names().collect::<Vec<_>>(),
+            ["software"]
+        );
     }
 
     #[test]

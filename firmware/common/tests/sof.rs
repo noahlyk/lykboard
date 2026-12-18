@@ -145,7 +145,9 @@ fn run(s: &Scenario, cfg: Config, frames: u64) -> Run {
             locked_at = Some(at);
         }
         // phase error vs the ideal grid of the frame that precedes the scan, expected offset after it
-        let k = ((now as f64 - s.phase0 as f64) / host_period(s)).floor().max(0.0) as u64;
+        let k = ((now as f64 - s.phase0 as f64) / host_period(s))
+            .floor()
+            .max(0.0) as u64;
         let grid = ideal_sof(s, k);
         let phase = now as f64 - grid;
         let mut err = phase - cfg.offset as f64;
@@ -160,7 +162,11 @@ fn run(s: &Scenario, cfg: Config, frames: u64) -> Run {
             break;
         }
     }
-    Run { scans, lock, locked_at }
+    Run {
+        scans,
+        lock,
+        locked_at,
+    }
 }
 
 fn cfg() -> Config {
@@ -195,37 +201,76 @@ fn locks_and_holds_with_ideal_clocks() {
 fn acquisition_time_from_every_phase() {
     // from any starting phase: locked within 6 ms of the first SOF, phase inside 0.5 us within 15 ms
     for phase0 in (0..NOM).step_by(1_700) {
-        let s = Scenario { phase0, jitter_ns: 200.0, seed: phase0 as u64 + 3, ..Scenario::default() };
+        let s = Scenario {
+            phase0,
+            jitter_ns: 200.0,
+            seed: phase0 as u64 + 3,
+            ..Scenario::default()
+        };
         let r = run(&s, cfg(), 600);
         let first = r.locked_at.expect("locked");
         let ms = first as f64 * 0.125;
         assert!(ms < 6.0, "phase {phase0}: locked after {ms} ms");
         // 15 ms = 120 scans; the slew needs up to 50 scans for half a period
         let settled = errs_after(&r, 160);
-        assert!(peak(&settled) < 0.5 * US, "phase {phase0}: peak {} us", peak(&settled) / US);
+        assert!(
+            peak(&settled) < 0.5 * US,
+            "phase {phase0}: peak {} us",
+            peak(&settled) / US
+        );
     }
 }
 
 #[test]
 fn oscillators_plus_minus_50_ppm_all_corners() {
-    for (h, l) in [(50.0, 50.0), (50.0, -50.0), (-50.0, 50.0), (-50.0, -50.0), (50.0, 0.0), (0.0, -50.0)] {
-        let s = Scenario { host_ppm: h, local_ppm: l, jitter_ns: 300.0, seed: 7, ..Scenario::default() };
+    for (h, l) in [
+        (50.0, 50.0),
+        (50.0, -50.0),
+        (-50.0, 50.0),
+        (-50.0, -50.0),
+        (50.0, 0.0),
+        (0.0, -50.0),
+    ] {
+        let s = Scenario {
+            host_ppm: h,
+            local_ppm: l,
+            jitter_ns: 300.0,
+            seed: 7,
+            ..Scenario::default()
+        };
         let r = run(&s, cfg(), 16_000); // 2 s
         let e = errs_after(&r, 400);
         assert_eq!(r.lock.stats().losses, 0, "host {h} local {l}");
-        assert!(rms(&e) < 0.25 * US, "host {h} local {l}: rms {} us", rms(&e) / US);
-        assert!(peak(&e) < 1.0 * US, "host {h} local {l}: peak {} us", peak(&e) / US);
+        assert!(
+            rms(&e) < 0.25 * US,
+            "host {h} local {l}: rms {} us",
+            rms(&e) / US
+        );
+        assert!(
+            peak(&e) < 1.0 * US,
+            "host {h} local {l}: peak {} us",
+            peak(&e) / US
+        );
         // the tracker's period is the real one to within 15 ppm (the jitter makes it breathe; the drift here is up to 100)
         let ppm = (r.lock.period_q16() as f64 / 65_536.0 / NOM as f64 - 1.0) * 1e6;
         let want = (1.0 + h * 1e-6) / (1.0 + l * 1e-6) * 1e6 - 1e6;
-        assert!((ppm - want).abs() < 15.0, "host {h} local {l}: period {ppm} ppm, real {want}");
+        assert!(
+            (ppm - want).abs() < 15.0,
+            "host {h} local {l}: period {ppm} ppm, real {want}"
+        );
     }
 }
 
 #[test]
 fn large_clock_error_still_locks() {
     // USB allows 500 ppm on the host; the controller is good for 1000
-    let s = Scenario { host_ppm: 400.0, local_ppm: -50.0, jitter_ns: 300.0, seed: 9, ..Scenario::default() };
+    let s = Scenario {
+        host_ppm: 400.0,
+        local_ppm: -50.0,
+        jitter_ns: 300.0,
+        seed: 9,
+        ..Scenario::default()
+    };
     let r = run(&s, cfg(), 8_000);
     assert_eq!(r.lock.stats().losses, 0);
     let e = errs_after(&r, 800);
@@ -248,17 +293,32 @@ fn period_is_always_within_the_slew_bound_and_no_scan_is_skipped() {
     let lo = NOM - i64::from(c.max_slew);
     let hi = NOM + i64::from(c.max_slew);
     for w in r.scans.iter().skip(1) {
-        assert!((lo..=hi).contains(&w.3), "interval {} outside {lo}..{hi}", w.3);
+        assert!(
+            (lo..=hi).contains(&w.3),
+            "interval {} outside {lo}..{hi}",
+            w.3
+        );
     }
     // one scan per period: the count follows the elapsed time to within the host/local drift
     let span = r.scans.last().unwrap().0 - r.scans[0].0;
     let expect = span as f64 / NOM as f64;
-    assert!((r.scans.len() as f64 - 1.0 - expect).abs() < 3.0, "{} scans for {expect}", r.scans.len());
+    assert!(
+        (r.scans.len() as f64 - 1.0 - expect).abs() < 3.0,
+        "{} scans for {expect}",
+        r.scans.len()
+    );
 }
 
 #[test]
 fn jitter_and_late_interrupts_do_not_break_the_lock() {
-    let s = Scenario { jitter_ns: 400.0, late_prob: 0.02, seed: 13, host_ppm: 30.0, local_ppm: -20.0, ..Scenario::default() };
+    let s = Scenario {
+        jitter_ns: 400.0,
+        late_prob: 0.02,
+        seed: 13,
+        host_ppm: 30.0,
+        local_ppm: -20.0,
+        ..Scenario::default()
+    };
     let r = run(&s, cfg(), 16_000);
     assert_eq!(r.lock.stats().losses, 0);
     let e = errs_after(&r, 400);
@@ -274,7 +334,14 @@ fn missed_sof_bursts_up_to_eight_frames_cost_nothing() {
         let start = 500 + i * 100;
         silence.push((start, start + 1 + i % 8));
     }
-    let s = Scenario { silence, jitter_ns: 300.0, host_ppm: 40.0, local_ppm: -40.0, seed: 17, ..Scenario::default() };
+    let s = Scenario {
+        silence,
+        jitter_ns: 300.0,
+        host_ppm: 40.0,
+        local_ppm: -40.0,
+        seed: 17,
+        ..Scenario::default()
+    };
     let r = run(&s, cfg(), 7_000);
     let st = r.lock.stats();
     assert_eq!(st.losses, 0, "{st:?}");
@@ -287,13 +354,23 @@ fn missed_sof_bursts_up_to_eight_frames_cost_nothing() {
 fn suspend_and_resume_falls_back_then_relocks() {
     let c = cfg();
     // locked, then 20 ms (160 frames) of bus suspend, then the host comes back with another phase
-    let s = Scenario { silence: vec![(1_000, 1_160)], jitter_ns: 300.0, host_ppm: 25.0, seed: 19, ..Scenario::default() };
+    let s = Scenario {
+        silence: vec![(1_000, 1_160)],
+        jitter_ns: 300.0,
+        host_ppm: 25.0,
+        seed: 19,
+        ..Scenario::default()
+    };
     let r = run(&s, c, 3_000);
     let st = r.lock.stats();
     assert_eq!(st.losses, 1, "{st:?}");
     assert_eq!(st.locks, 2, "{st:?}");
     // during the silence the scan period is exactly nominal (free-running) once the lock is lost
-    let free: Vec<_> = r.scans.iter().filter(|s| s.1 == State::Free && s.0 > 1_000 * NOM).collect();
+    let free: Vec<_> = r
+        .scans
+        .iter()
+        .filter(|s| s.1 == State::Free && s.0 > 1_000 * NOM)
+        .collect();
     assert!(free.len() > 100, "{}", free.len());
     assert!(free.iter().skip(2).all(|s| s.3 == NOM));
     // relocked and settled again by the end
@@ -305,20 +382,40 @@ fn suspend_and_resume_falls_back_then_relocks() {
 #[test]
 fn lock_is_lost_within_the_set_time_of_the_last_sof() {
     let c = cfg();
-    let s = Scenario { silence: vec![(1_000, 3_000)], seed: 23, ..Scenario::default() };
+    let s = Scenario {
+        silence: vec![(1_000, 3_000)],
+        seed: 23,
+        ..Scenario::default()
+    };
     let r = run(&s, c, 2_000);
     // the first scan reported Free after the last SOF (frame 999 at about 999 * NOM): within loss_frames + 2 periods
     let last_sof = 999 * NOM + 9_000;
-    let first_free = r.scans.iter().find(|s| s.0 > last_sof && s.1 == State::Free).expect("lost");
+    let first_free = r
+        .scans
+        .iter()
+        .find(|s| s.0 > last_sof && s.1 == State::Free)
+        .expect("lost");
     let frames = (first_free.0 - last_sof) / NOM;
-    assert!(frames <= i64::from(c.loss_frames) + 2, "lost after {frames} frames");
-    assert!(frames >= i64::from(c.loss_frames), "lost too early: {frames}");
+    assert!(
+        frames <= i64::from(c.loss_frames) + 2,
+        "lost after {frames} frames"
+    );
+    assert!(
+        frames >= i64::from(c.loss_frames),
+        "lost too early: {frames}"
+    );
 }
 
 #[test]
 fn a_retimed_host_is_followed_after_a_relock() {
     // the host grid jumps by 40 us (a hub re-sync): the SOFs are rejected, the lock is dropped, a new one is made
-    let s = Scenario { jump_at: 2_000, jump_ticks: 40 * 216, jitter_ns: 300.0, seed: 29, ..Scenario::default() };
+    let s = Scenario {
+        jump_at: 2_000,
+        jump_ticks: 40 * 216,
+        jitter_ns: 300.0,
+        seed: 29,
+        ..Scenario::default()
+    };
     let r = run(&s, cfg(), 4_000);
     let st = r.lock.stats();
     assert_eq!(st.losses, 1, "{st:?}");
@@ -330,7 +427,13 @@ fn a_retimed_host_is_followed_after_a_relock() {
 #[test]
 fn small_phase_steps_are_followed_without_loss() {
     // 1.5 us step: inside the reject window, the tracker walks over to it
-    let s = Scenario { jump_at: 2_000, jump_ticks: (1.5 * US) as i64, jitter_ns: 200.0, seed: 31, ..Scenario::default() };
+    let s = Scenario {
+        jump_at: 2_000,
+        jump_ticks: (1.5 * US) as i64,
+        jitter_ns: 200.0,
+        seed: 31,
+        ..Scenario::default()
+    };
     let r = run(&s, cfg(), 4_000);
     assert_eq!(r.lock.stats().losses, 0);
     let tail = errs_after(&r, r.scans.len() - 400);
@@ -343,7 +446,13 @@ fn locked_reports_are_fresh_and_free_running_ones_are_not() {
     let c = Config::for_clock(HZ, 50_000);
     let work = ticks(HZ, 40_000) as i64;
     let token = ticks(HZ, 10_000) as i64;
-    let s = Scenario { host_ppm: 40.0, local_ppm: -35.0, jitter_ns: 300.0, seed: 37, ..Scenario::default() };
+    let s = Scenario {
+        host_ppm: 40.0,
+        local_ppm: -35.0,
+        jitter_ns: 300.0,
+        seed: 37,
+        ..Scenario::default()
+    };
     let r = run(&s, c, 16_000);
     let p = host_period(&s).round() as i64;
     let ages: Vec<f64> = r.scans[800..]
@@ -356,24 +465,45 @@ fn locked_reports_are_fresh_and_free_running_ones_are_not() {
     assert!(mean < 22.0 && max < 24.0, "locked: mean {mean} max {max}");
 
     // the old free-running ticker, same clocks
-    let free = Scenario { host_ppm: 40.0, local_ppm: -35.0, seed: 37, ..Scenario::default() };
+    let free = Scenario {
+        host_ppm: 40.0,
+        local_ppm: -35.0,
+        seed: 37,
+        ..Scenario::default()
+    };
     let mut t = 0i64;
     let mut ages = Vec::new();
     let mut f = SofLock::new(c); // never fed: Free
     for _ in 0..16_000 {
         t = f.next_start(t, t);
-        ages.push(report_age(t, work, free.phase0, host_period(&free).round() as i64, token) as f64 / US);
+        ages.push(
+            report_age(
+                t,
+                work,
+                free.phase0,
+                host_period(&free).round() as i64,
+                token,
+            ) as f64
+                / US,
+        );
     }
     let mean_free = ages.iter().sum::<f64>() / ages.len() as f64;
     // walks through the whole period: mean about half of it, worst case close to all of it
-    assert!(mean_free > 50.0 && mean_free < 75.0, "free: mean {mean_free}");
+    assert!(
+        mean_free > 50.0 && mean_free < 75.0,
+        "free: mean {mean_free}"
+    );
     let max_free = ages.iter().fold(0.0f64, |m, &a| m.max(a));
     assert!(max_free > 110.0, "free: max {max_free}");
 }
 
 #[test]
 fn stats_report_the_loop() {
-    let s = Scenario { jitter_ns: 300.0, seed: 41, ..Scenario::default() };
+    let s = Scenario {
+        jitter_ns: 300.0,
+        seed: 41,
+        ..Scenario::default()
+    };
     let r = run(&s, cfg(), 3_000);
     let st = r.lock.stats();
     assert!(st.sofs >= 2_900);

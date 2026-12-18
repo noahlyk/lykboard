@@ -315,7 +315,8 @@ impl SofLock {
                 self.stats.peak_err = e;
             }
             let q8 = (err_q.abs() >> (FRAC - 8)) as u32;
-            self.stats.mean_err_q8 = self.stats.mean_err_q8 - (self.stats.mean_err_q8 >> 5) + (q8 >> 5);
+            self.stats.mean_err_q8 =
+                self.stats.mean_err_q8 - (self.stats.mean_err_q8 >> 5) + (q8 >> 5);
         } else {
             self.good += 1;
             if self.good >= self.cfg.acquire_count {
@@ -348,7 +349,8 @@ impl SofLock {
             // time of `base - offset` since the reference, then the whole number of host periods nearest to it
             let rel = ((base - off - self.ref_i) << FRAC) - self.ref_frac;
             let k = div_round(rel, self.period_q);
-            let ideal = self.ref_i + ((k * self.period_q + self.ref_frac + (off << FRAC) + ONE / 2) >> FRAC);
+            let ideal = self.ref_i
+                + ((k * self.period_q + self.ref_frac + (off << FRAC) + ONE / 2) >> FRAC);
             let slew = self.cfg.max_slew as i64;
             let delta = (ideal - base).clamp(-slew, slew);
             let used = delta.unsigned_abs() as u32;
@@ -400,7 +402,13 @@ pub const fn stamp_to_time(now: i64, now_raw: u32, stamp_raw: u32) -> i64 {
 ///
 /// All in ticks: the token is `token_delay`
 /// after the next SOF at or after `start + work`. For the simulations and for `docs/bringup.md`'s arithmetic.
-pub const fn report_age(start: i64, work: i64, sof_first: i64, period: i64, token_delay: i64) -> i64 {
+pub const fn report_age(
+    start: i64,
+    work: i64,
+    sof_first: i64,
+    period: i64,
+    token_delay: i64,
+) -> i64 {
     // the first token at or after the report is ready
     let ready = start + work;
     let mut k = (ready - sof_first - token_delay).div_euclid(period);

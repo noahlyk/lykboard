@@ -90,7 +90,7 @@ pub fn init() {
     STENO.lock(|s| s.borrow_mut().0 = Some(core::ptr::NonNull::from(r)));
 }
 
-fn new_steno() -> Steno {
+const fn new_steno() -> Steno {
     Steno {
         keys: ScanKeys::new(),
         link: HandsLink::new(env!("STENO_FW_VERSION").as_bytes(), 0),
@@ -108,7 +108,7 @@ pub static OUT: Signal<ThreadModeRawMutex, ()> = Signal::new();
 /// (`steno_hands::scankeys`). `slot` is the active profile, `boot` the boot protocol, `ms` the clock.
 pub fn filter(slot: usize, boot: bool, calibrating: bool, down: [bool; NUM_KEYS], ms: u32) -> Scan {
     STENO.lock(|s| {
-        let s: &mut Steno = &mut *s.borrow_mut();
+        let s: &mut Steno = &mut s.borrow_mut();
         s.tagteam.os = s.detector.os();
         s.typer.env = s.tagteam.unicode_env(boot, leds(), ms);
         s.keys
@@ -119,7 +119,7 @@ pub fn filter(slot: usize, boot: bool, calibrating: bool, down: [bool; NUM_KEYS]
 /// Forgets the chord being held and any text being typed (the scan failed).
 pub fn release_all() {
     STENO.lock(|s| {
-        let s: &mut Steno = &mut *s.borrow_mut();
+        let s: &mut Steno = &mut s.borrow_mut();
         s.keys.clear();
         s.typer.interrupt();
         s.typist = Typist::new();
@@ -142,7 +142,7 @@ pub fn bus_reset() {
     let ms = super::now_ms();
     LEDS.store(0xFF, Ordering::Relaxed);
     STENO.lock(|s| {
-        let s: &mut Steno = &mut *s.borrow_mut();
+        let s: &mut Steno = &mut s.borrow_mut();
         s.typer.reset();
         s.detector.bus_reset(ms);
     });
@@ -204,7 +204,7 @@ pub fn take_save() -> Option<u8> {
 /// The Unicode input mode stored at boot.
 pub fn restore_unicode_mode(mode: u8) {
     STENO.lock(|s| {
-        let s: &mut Steno = &mut *s.borrow_mut();
+        let s: &mut Steno = &mut s.borrow_mut();
         s.tagteam.unicode.restore(mode);
     });
 }
@@ -221,7 +221,7 @@ pub fn typing(
     suspended: bool,
 ) -> bool {
     STENO.lock(|s| {
-        let s: &mut Steno = &mut *s.borrow_mut();
+        let s: &mut Steno = &mut s.borrow_mut();
         if suspended {
             let text = s.typer.queued() > 0;
             // What undoes a half-typed sequence waits for the host to be back
@@ -246,7 +246,7 @@ pub fn typing(
 /// A request in the tag-team range (0x80-0xBF): the answer to write now, if any.
 pub fn vendor_request(buf: &[u8; REPORT_LEN], ms: u32) -> Option<[u8; REPORT_LEN]> {
     STENO.lock(|s| {
-        let s: &mut Steno = &mut *s.borrow_mut();
+        let s: &mut Steno = &mut s.borrow_mut();
         let Steno {
             link,
             tagteam,
@@ -404,7 +404,7 @@ mod task {
 
             let now = super::super::now_ms();
             let due = STENO.lock(|s| {
-                let s: &mut Steno = &mut *s.borrow_mut();
+                let s: &mut Steno = &mut s.borrow_mut();
                 s.tagteam.poll(&mut s.link, now);
                 if s.tagteam.reports_waiting() > 0 {
                     OUT.signal(());

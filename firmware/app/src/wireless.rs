@@ -338,6 +338,7 @@ impl Rig {
 
     /// The sensors are on and the scan runs at the full rate with nothing to wake: a scan locked to the USB frame
     /// (`sof_lock`) may time itself.
+    #[cfg(feature = "sof_lock")]
     pub const fn ungated(&self) -> bool {
         !self.plan.gate_sensors && !self.asleep
     }
@@ -484,7 +485,10 @@ impl Rig {
             s.bus(super::SUSPENDED.load(Ordering::Relaxed), ms);
             s.plan(plan)
         });
-        super::diag::GATED.store(u8::from(plan.gate_sensors && plan.source == Source::Wired), Ordering::Relaxed);
+        super::diag::GATED.store(
+            u8::from(plan.gate_sensors && plan.source == Source::Wired),
+            Ordering::Relaxed,
+        );
         let old = self.plan;
         self.plan = plan;
         if plan.period_us != old.period_us {
