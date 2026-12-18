@@ -118,6 +118,32 @@ pub const fn sector_aligned(r: &Region) -> bool {
         && (r.end == FLASH_BASE + FLASH_SIZE || sector_starting_at(r.end).is_some())
 }
 
+/// The whole layout holds together: the sectors follow each other from the flash base and add up to the flash size, the
+/// regions are on sector boundaries, in order, and do not overlap. The app checks it at boot (`diag::self_test`); the
+/// same conditions are compile-time asserts below and host tests.
+pub const fn layout_consistent() -> bool {
+    let mut at = FLASH_BASE;
+    let mut i = 0;
+    while i < SECTORS.len() {
+        if SECTORS[i].0 != at || SECTORS[i].1 == 0 {
+            return false;
+        }
+        at += SECTORS[i].1;
+        i += 1;
+    }
+    at == FLASH_BASE + FLASH_SIZE
+        && sector_aligned(&BOOTLOADER)
+        && sector_aligned(&STORE_A)
+        && sector_aligned(&STORE_B)
+        && sector_aligned(&APP)
+        && BOOTLOADER.end == STORE_A.start
+        && STORE_A.end == STORE_B.start
+        && STORE_B.end == APP.start
+        && !BOOTLOADER.overlaps(&STORE)
+        && !STORE.overlaps(&APP)
+        && !BOOTLOADER.overlaps(&APP)
+}
+
 /// The only flash range the DFU bootloader may erase or program.
 pub const fn dfu_write_allowed(addr: u32, len: u32) -> bool {
     len > 0 && APP.contains_range(addr, len)

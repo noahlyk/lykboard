@@ -37,6 +37,7 @@ pub mod clocks;
 pub mod crash;
 pub mod crc;
 pub mod debug;
+pub mod diag;
 pub mod dfu;
 pub mod engine;
 pub mod extras;
