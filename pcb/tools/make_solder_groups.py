@@ -8,6 +8,7 @@ OUT=os.environ.get('STENO_GROUPS_OUT') or R+'docs/solder-groups.md'
 def expand(s):
     out=[]
     for tok in s.split():
+        if tok=='/' or tok.endswith(':'): continue
         m=re.match(r'^([A-Z]+)(\d+)-([A-Z]+)?(\d+)$',tok)
         if m: out+= [f"{m.group(1)}{i}" for i in range(int(m.group(2)),int(m.group(4))+1)]
         else: out.append(tok)
@@ -107,6 +108,18 @@ G=[
  ("100 n (CL10B104KB8NNNC)","0603","C801","C14663"),
  ("10 u","0805","C800","C15850")]),
 ]
+# every LCSC line lives in exactly one group: lines used by several blocks go into K, with where each is used
+_use=collections.defaultdict(list)
+for _n,_note,_rows in G:
+    for _p,_pk,_refs,_key in _rows:
+        if _key[0]=='C': _use[_key].append((_n.split('. ',1)[0],_p,_pk,_refs))
+_shared={k:v for k,v in _use.items() if len({x[0] for x in v})>1}
+for _g in G: _g[2][:]=[r for r in _g[2] if r[3] not in _shared]
+_krows=[]
+for _k,_v in _shared.items():
+    _name=max((x[1] for x in _v),key=len); _pk=_v[0][2]
+    _krows.append((_name,_pk," / ".join(f"{x[0]}: {x[3]}" for x in _v),_k))
+G.append(("K. Shared passives","Stock bags used by several blocks, so each lives here once. Take from them as you build each block; the Refs column says which block (A to J) uses which reference.",_krows))
 # inside each group: Mouser parts first, then LCSC lines by C number, then parts not bought yet
 def _order(row):
     key=row[3]
@@ -129,21 +142,21 @@ def mouser(key):
 need=collections.Counter(); 
 o=[]
 o.append("# Solder groups and parts counts\n")
-o.append("Sorting list for hand-assembling the keyboard board (rev C, 76 keys). One bag or cup per group below, soldered in this order (A to H), with I and J left for the wireless work.\n")
+o.append("Sorting list for hand-assembling the keyboard board (rev C, 76 keys). One bag per group below, each LCSC line in exactly one group: take the **Need** count of every row into that group's bag and tick it. Solder A to H now; take bag K (the passives several blocks share) as you build each block; I and J wait for the wireless work.\n")
 o.append("**How to read the counts**\n")
 o.append("- **Need** is the quantity on the board in this group, counted from `pcb/kicad/bom.csv` by reference designator.")
-o.append("- **Bought** is the quantity actually ordered on that line (`docs/order/lcsc.csv`, `docs/order/purchased.md`, the Mouser order). It is the whole line: several groups share one line, so the totals table at the end shows what is left.")
+o.append("- **Bought** is the quantity actually ordered on that line (`docs/order/lcsc.csv`, `docs/order/purchased.md`, the Mouser order). It is the whole line (the stock you pulled from); the totals table at the end shows what is left.")
 o.append("- **Status** is what the order records say. The LCSC parcel (47 lines, ordered 12-13) and the Mouser parts are received (Mouser 12-11, LCSC 12-17). Count each bag against its Bought column as you open it.")
 o.append("- **MPN**, **Mouser PN** and **Match** come from `docs/order/mouser-map.csv` (notes, product links and how each was checked are there). `exact` is the same MPN on Mouser, `equivalent` a same-spec part (see the note in the CSV), `not found` means no Mouser listing was found. A Mouser PN in brackets means it was not recorded (page exists but the number was not read, or no listing). All were read from search results, none from an opened product page, and nothing was bought or put in a cart: check the page before ordering.\n")
 for name,note,rows in G:
     o.append(f"## {name}\n"); o.append(note+"\n")
-    o.append("| Part | Package | Refs | Need | Bought | Source | MPN | Mouser PN | Match | Status |")
-    o.append("|---|---|---|---:|---:|---|---|---|---|---|")
+    o.append("| Done | Part | Package | Refs | Need | Bought | Source | MPN | Mouser PN | Match | Status |")
+    o.append("|:---:|---|---|---|---:|---:|---|---|---|---|---|")
     for p,pk,refs,key in rows:
         n=len(expand(refs)) if refs!='(cell)' else 1
         b,s,st=src(key); need[key]+=n
         mp,mn,mm=mouser(key)
-        o.append(f"| {p} | {pk} | {refs} | {n} | {b} | {s} | {mp} | {mn} | {mm} | {st} |")
+        o.append(f"| ☐ | {p} | {pk} | {refs} | {n} | {b} | {s} | {mp} | {mn} | {mm} | {st} |")
     o.append("")
 # totals
 o.append("## Totals per order line (whole board)\n")
@@ -176,39 +189,3 @@ print("wrote",len(o),"lines; BOM mismatches:",issues)
 cov=set(need)
 for k,(q,d) in bom.items():
     if k not in cov and k.startswith('C'): print("BOM line not in any group:",k,d['value'],q)
-
-# ---- docs/solder-bags.md: one bag per group, what to put in it (table-top sheet) ----
-BAGS=os.environ.get('STENO_BAGS_OUT') or os.path.join(os.path.dirname(OUT),'solder-bags.md')
-share=collections.defaultdict(list)
-for name,note,rows in G:
-    for pp,pk,refs,key in rows:
-        share[key].append((name.split('. ',1)[0],len(expand(refs)) if refs!='(cell)' else 1,pp,pk))
-shared={k:v for k,v in share.items() if len({x[0] for x in v})>1}
-b=["# Bag sheet: one bag per group\n",
-   "Pull exactly the **Take** count of each part into the group's bag, tick the box, and leave the rest of every line in its original LCSC or Mouser bag (that is your stock). Solder A to H now; I and J wait for the wireless work.",
-   "Full detail (MPNs, Mouser numbers, totals): `docs/solder-groups.md`.\n"]
-for name,note,rows in G:
-    letter,title=name.split('. ',1)
-    b.append(f"## Bag {letter}: {title}\n")
-    b.append(note+"\n")
-    b.append("| Done | Take | Part | Package | Refs | Pull from |")
-    b.append("|:---:|---:|---|---|---|---|")
-    for p,pk,refs,key in rows:
-        n=len(expand(refs)) if refs!='(cell)' else 1
-        if key.startswith('N:'): frm="NOT BOUGHT"
-        elif key.startswith('M:'): frm="Mouser parts"
-        else: frm="LCSC "+key
-        mark=" (shared, see split table)" if key in shared else ""
-        b.append(f"| ☐ | {n} | {p} | {pk} | {refs} | {frm}{mark} |")
-    b.append("")
-b.append("## Shared parts: one stock bag feeds several group bags\n")
-b.append("These lines are needed in more than one group. Pull each bag's share from the same stock bag, then put the rest back.\n")
-b.append("| Stock bag | Part | Split across bags | Total need | Bought | Left in stock |")
-b.append("|---|---|---|---:|---:|---:|")
-for key,v in sorted(shared.items(),key=lambda kv:_order((0,0,0,kv[0]))):
-    tot=sum(x[1] for x in v); bb=src(key)[0]
-    lab=("LCSC "+key) if key[0]=='C' else ("Mouser" if key.startswith('M:') else key)
-    split=", ".join(f"{x[0]} {x[1]}" for x in v)
-    b.append(f"| {lab} | {v[0][2]} ({v[0][3]}) | {split} | {tot} | {bb} | {bb-tot} |")
-b.append("")
-open(BAGS,'w').write("\n".join(b))
