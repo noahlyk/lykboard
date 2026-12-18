@@ -68,6 +68,11 @@ def scene(model, groups=None, offsets=None, extra=None):
                 v, f = mesh(ch)
                 out.append((v + [0, 0, dz], f, c))
             continue
+        if p.get("split") and p["group"] == "receiver":        # the real dongle: shell halves and every part of the PCB, in their own colours
+            for shp, col in zip(p["split"], p["split_colors"]):
+                v, f = mesh(shp)
+                out.append((v + [0, 0, dz], f, tuple(col[:3])))
+            continue
         v, f = mesh(p["shape"])
         col = p["color"]
         for loc in (p["locs"] or [None]):

@@ -98,6 +98,10 @@ Every one of the 76 switches goes into the plate the same way round: the side wi
 `switch orientation (sensor side)` fail if the board ever disagrees. Check the sample switch against a board first
 (`docs/bringup.md` A1): which side the sensor window is on is read from Gateron's drawing.
 
+## The dongle in the assembly (2026-12-18)
+
+`make cad` exports the dongle board (`pcb/receiver/receiver.kicad_pcb`, kicad-cli with the library's models and `pcb/receiver/3d`) and seats it with the two printed shell halves (`cad/receiver/receiver-shell-*.step`) in the back-wall pocket the way `shell.py` does (`wireless.dongle_pieces` / `dongle_in_pocket`): 20 named parts in the assembly STEP, in their own colours (shell black, board green, plug steel, parts natural). The checks keep the envelope (`receiver`) as the stand-in for the fit tests; `dongle eject path (real parts)` pulls the real shell halves, PCB and plug out of the pocket 0 to 45 mm in 1 mm steps (booleans solid by solid: a compound of touching solids gives false overlaps) and requires zero overlap with the walls, floor and roof. The 76 SK6812MINI-E LEDs are the real KiCad models now (the old size gate rejected them, so all 76 were courtyard boxes; `REAL_MAX_Z`). `params.json` records the dongle board's SHA-256 too.
+
 ## Standoff contact audit (2026-12-17, owner: "the stand offs are colliding into the pcb")
 
 Looked for in every place the model exists (`cad/src/standoff_audit.py`, `make cad` check `standoff vs PCB contact`; SolidCraft `inspect.interference`; KiCad's 3D view):

@@ -67,7 +67,7 @@ def main(lst, out):
     DONGLE = "Dongle (stowed in the back wall)"
     dongle, dongle_comps = [], []
     if any(c["name"] == DONGLE for c in comps):
-        dongle_comps = child_comps(DONGLE)[1]
+        dongle_comps = [c for c in child_comps(DONGLE)[1] if c["name"].startswith("dongle ")]       # not the push-push carrier, spring, pin
         dongle = [o for c in dongle_comps for o in (x["id"] for x in c["occurrences"])]
     pp = {n: o for o, n in leaf if n in ("pp carrier", "pp spring", "pp pin")}
     latch = P.get("wireless", {}).get("latch", "arm")
