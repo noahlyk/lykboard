@@ -283,3 +283,35 @@ fn the_reserved_ram_words_do_not_collide() {
         }
     }
 }
+
+/// The sector map, checked against ST's device data as shipped in stm32-metapac (the HAL the firmware flashes through).
+/// The reference manual's table is not in the repo; this is the independent source there is.
+#[test]
+fn sector_map_matches_the_hal_device_data() {
+    use stm32_metapac::metadata::{METADATA, MemoryRegionKind};
+    let flash: Vec<_> = METADATA.memory[0]
+        .iter()
+        .filter(|r| {
+            r.kind == MemoryRegionKind::Flash && r.address >= 0x0800_0000 && r.address < 0x0900_0000
+        })
+        .collect();
+    assert!(!flash.is_empty(), "no flash regions in the device data");
+    // expand every region into its erase sectors
+    let mut sectors: Vec<(u32, u32)> = vec![];
+    for r in &flash {
+        let erase = r.settings.as_ref().expect("flash settings").erase_size;
+        let mut a = r.address;
+        while a < r.address + r.size {
+            sectors.push((a, erase));
+            a += erase;
+        }
+        assert_eq!(
+            r.settings.as_ref().unwrap().write_size,
+            WRITE_SIZE,
+            "write size"
+        );
+    }
+    sectors.sort_unstable();
+    assert_eq!(sectors, SECTORS.to_vec(), "the HAL's erase sectors");
+    assert_eq!(sectors.iter().map(|s| s.1).sum::<u32>(), FLASH_SIZE);
+}

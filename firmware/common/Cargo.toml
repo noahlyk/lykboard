@@ -23,3 +23,4 @@ embassy-usb = { workspace = true }
 embassy-usb-driver = { workspace = true }
 steno-protocol = { workspace = true }
 serde_json = "1.0.145"
+stm32-metapac = { version = "21.0.0", default-features = false, features = ["metadata", "stm32f723ve"] }

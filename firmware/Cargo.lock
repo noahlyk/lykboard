@@ -1285,6 +1285,7 @@ dependencies = [
  "steno-keyengine",
  "steno-leds",
  "steno-protocol",
+ "stm32-metapac",
 ]
 
 [[package]]
