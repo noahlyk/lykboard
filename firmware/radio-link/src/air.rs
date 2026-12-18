@@ -14,6 +14,7 @@
 //!   dropped. Answers are sealed the same way, so an acknowledgement cannot be forged.
 //! - Only a data counter not seen before keeps keys down: `RELEASE_AFTER_MS` after the last one they go up.
 //! - Every data packet has the same length, whatever it carries.
+//! - A keyboard report equal to the one the host already has (the keepalive) keeps keys down but is not passed on.
 //! - **Not hidden**: when packets are sent (key press timing), and an attacker who jams can stop the link; the dongle
 //!   then releases every key.
 //!
@@ -33,6 +34,8 @@ use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 
 use crate::queue::ReportQueue;
+use steno_common::hid::NkroReport;
+
 use crate::report::{Held, Report};
 
 pub const KEY_LEN: usize = 32;
@@ -61,6 +64,14 @@ const TRIES_PER_CHANNEL: u8 = 2;
 pub const SCAN_AFTER_MS: u32 = 250;
 /// Its dwell on each while looking.
 pub const DWELL_MS: u32 = 12;
+/// How often the dongle hears from an idle keyboard in the Active power tier ...
+pub const ACTIVE_KEEPALIVE_MS: u32 = 100;
+/// ... and in the Idle tier.
+///
+/// It has to stay well under `SCAN_AFTER_MS`: a longer one makes the dongle start looking for the keyboard on the
+/// other channels between two keepalives, and each keepalive then needs about six tries (about 6 times the radio
+/// energy).
+pub const IDLE_KEEPALIVE_MS: u32 = 200;
 /// While anything is held down the keyboard repeats its state this often ...
 pub const KEEPALIVE_HELD_MS: u32 = 20;
 /// ... and the dongle releases everything after this much silence.
@@ -75,6 +86,8 @@ const PAUSE_MIN_MS: u32 = 100;
 const PAUSE_MAX_MS: u32 = 2000;
 /// A counter this high starts a new session.
 const REKEY_AT: u32 = 1 << 31;
+
+const _: () = assert!(IDLE_KEEPALIVE_MS + 25 < SCAN_AFTER_MS);
 
 pub type PairKey = [u8; KEY_LEN];
 
@@ -479,6 +492,9 @@ pub struct Dongle {
     live: Option<Live>,
     pending: Option<Pending>,
     held: Held,
+    /// The keyboard state the host was last given. A keyboard report that says the same is a keepalive: it keeps
+    /// keys down (`news`) but is not handed on, so an untouched keyboard never wakes a sleeping PC.
+    host_kb: NkroReport,
     leds: u8,
     /// The keyboard was last heard (any good packet): stay on this channel.
     heard: u32,
@@ -504,6 +520,7 @@ impl Dongle {
             live: None,
             pending: None,
             held: Held::default(),
+            host_kb: NkroReport::default(),
             leds: 0,
             heard: 0,
             news: 0,
@@ -585,6 +602,8 @@ impl Dongle {
                 reply.events[slot] = Some(Event::Connected);
                 slot += 1;
                 self.held = Held::default();
+                // the receiver lets everything go on a new session
+                self.host_kb = NkroReport::default();
                 found = Some(f);
             }
         }
@@ -598,7 +617,13 @@ impl Dongle {
                 self.news = now;
                 if let Some(r) = Report::decode(&plain) {
                     self.held.note(&r);
-                    reply.events[slot] = Some(Event::Report(r));
+                    let repeat = match r {
+                        Report::Keyboard(k) => core::mem::replace(&mut self.host_kb, k) == k,
+                        _ => false,
+                    };
+                    if !repeat {
+                        reply.events[slot] = Some(Event::Report(r));
+                    }
                 }
             }
             // the same packet again (our answer was lost): answer, do not apply
@@ -623,6 +648,8 @@ impl Dongle {
             self.channel = (self.channel + 1) % CHANNELS.len();
         }
         let mut held = if now.wrapping_sub(self.news) >= RELEASE_AFTER_MS {
+            // what is released is up at the host: the next state, even the same one, is news again
+            self.host_kb = NkroReport::default();
             core::mem::take(&mut self.held)
         } else {
             Held::default()

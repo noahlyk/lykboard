@@ -11,7 +11,9 @@
 
 use std::collections::VecDeque;
 
-use radio_link::air::{Dongle, Event, Keyboard, Packet, PairKey};
+use radio_link::air::{
+    ACTIVE_KEEPALIVE_MS, Dongle, Event, IDLE_KEEPALIVE_MS, Keyboard, Packet, PairKey,
+};
 use radio_link::report::{Held, Report, all_up};
 use radio_link::settings::Settings;
 use radio_link::uart::{
@@ -32,8 +34,6 @@ pub const RAMP_US: u64 = 140;
 pub const IFS_US: u64 = 150;
 /// The dongle's receive call returns at least this often (receiver `radio_task`: 5 ms deadline).
 pub const DONGLE_LOOP_US: u64 = 5000;
-pub const ACTIVE_KEEPALIVE_MS: u32 = 100;
-pub const IDLE_KEEPALIVE_MS: u32 = 1000;
 /// One UART byte: 10 bits at 1 Mbaud.
 const BYTE_US: u64 = 10;
 

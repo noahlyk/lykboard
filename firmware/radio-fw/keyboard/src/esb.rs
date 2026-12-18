@@ -10,15 +10,13 @@ use embassy_nrf::{Peri, pac};
 use embassy_time::{Instant, Timer};
 use lykboard_nrf::phy::Phy;
 use lykboard_nrf::store::{PAGE, PAGES};
-use radio_link::air::{Keyboard, MAX_PACKET, NONCE_LEN, radio_address};
+use radio_link::air::{
+    ACTIVE_KEEPALIVE_MS, IDLE_KEEPALIVE_MS, Keyboard, MAX_PACKET, NONCE_LEN, radio_address,
+};
 use radio_link::uart::{LinkState, Power};
 use static_cell::StaticCell;
 
 use crate::{CHANGED, COMMANDS, Command, REPORTS, publish, state};
-
-/// How often the dongle hears from an idle keyboard.
-const ACTIVE_KEEPALIVE_MS: u32 = 100;
-const IDLE_KEEPALIVE_MS: u32 = 1000;
 
 fn now_ms() -> u32 {
     Instant::now().as_millis() as u32
