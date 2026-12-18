@@ -12,6 +12,8 @@ use radio_link::uart::{LinkState, Mode};
 use radio_link::vendor::{DeviceStatus, REPORT_LEN, Request, result};
 use steno_common::power::{Source, Tier};
 
+use crate::radio_update;
+
 pub const USAGE: &str = "\
 radio (wireless board and dongle):
   radio status                 link, mode, battery, pairing of whatever is plugged in
@@ -20,7 +22,14 @@ radio (wireless board and dongle):
   radio mode off|ble|2g4       cable only, Bluetooth, or the dongle (also Fn+Enter = Bluetooth, a tap of Fn+Space = dongle)
   radio forget                 Bluetooth: forget the host and pair a new one (hold Fn+Space 2 s when asked; the keys
                                alone: Fn+Del held 2 s)
-  radio battery-leds on|off    LEDs without a cable (also Fn+Backspace)";
+  radio battery-leds on|off    LEDs without a cable (also Fn+Backspace)
+  radio keygen <seed-file>     new Ed25519 signing key (seed file, mode 600) and its public key (<seed-file>.pub, 32 bytes:
+                               copy it to firmware/radio-fw/keys/update.pub, rebuild, flash the bootloader once)
+  radio image <fw.bin> --kind keyboard|dongle --key <seed-file> -o <image>
+                               pad, sign and write an update image (fw.bin: arm-none-eabi-objcopy -O binary)
+  radio verify <image> [--pub <file>]   check an image's signature and header (default key: the one built in)
+  radio update keyboard <image>   update the keyboard's radio module over the F723 (keyboard plugged in by USB)
+  radio update dongle <image>     reboot the dongle into its DFU mode and run dfu-util -D (dfu-util installed)";
 
 /// How long to wait for the hand on the button.
 const HAND_FOR: Duration = Duration::from_secs(30);
@@ -28,17 +37,36 @@ const GESTURE: &str = "On the keyboard, hold Fn+Space for 2 s ...";
 /// The radio module answers the keyboard within a second or two.
 const SETTLE_FOR: Duration = Duration::from_secs(5);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cmd {
     Status,
     Pair,
     Mode(Mode),
     Forget,
     BatteryLeds(bool),
+    /// Signed images and updates (`radio_update`).
+    Update(radio_update::Cmd),
+}
+
+impl Cmd {
+    /// Works on files only: no device is opened.
+    pub const fn offline(&self) -> bool {
+        matches!(
+            self,
+            Self::Update(
+                radio_update::Cmd::Keygen { .. }
+                    | radio_update::Cmd::Image { .. }
+                    | radio_update::Cmd::Verify { .. }
+            )
+        )
+    }
 }
 
 pub fn parse(args: &[String]) -> Result<Cmd, String> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    if radio_update::is_update(&words) {
+        return radio_update::parse(&words).map(Cmd::Update);
+    }
     Ok(match words.as_slice() {
         [] | ["status"] => Cmd::Status,
         ["pair"] => Cmd::Pair,
@@ -240,6 +268,7 @@ pub fn run(
         .map(|()| {
             "Open for a new Bluetooth host for a minute (on USB: unplug the cable now).\n".into()
         }),
+        Cmd::Update(c) => radio_update::run(c, keyboard, dongle),
         Cmd::BatteryLeds(on) => ask(Request::BatteryLeds(on))
             .map(|_| format!("LEDs on battery {}.\n", if on { "on" } else { "off" })),
     }

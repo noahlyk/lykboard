@@ -45,6 +45,7 @@ mod knobs;
 mod leds;
 mod profiles;
 mod radio;
+mod radio_update;
 
 use std::fmt::Write as _;
 use std::io::{BufRead, Write as _};
@@ -826,7 +827,12 @@ fn run(cmd_: Command) -> Result<(), String> {
     }
     // either of the two may be the one plugged in
     if let Command::Radio(cmd) = cmd_ {
-        let (k, d) = (Board::open(), Board::open_dongle());
+        // keys and images are files: no device is opened for them
+        let (k, d) = if cmd.offline() {
+            (Err("offline".to_owned()), Err("offline".to_owned()))
+        } else {
+            (Board::open(), Board::open_dongle())
+        };
         fn device(r: &Result<Board, String>) -> Result<&dyn radio::Device, String> {
             r.as_ref()
                 .map(|b| b as &dyn radio::Device)
