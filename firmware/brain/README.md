@@ -6,7 +6,7 @@ the chip glue: heap and PSRAM, SPI slave with DMA, the IRQ line, the partition t
 
 **Compiled, not run** (2026-12-06): `cargo +esp build --release` and `clippy -D warnings` are clean (esp-hal 1.2.3,
 esp-rtos 0.4, esp-storage 0.10, esp-bootloader-esp-idf 0.6, Xtensa rustc 1.97 nightly from `espup`), and the merged image
-boots to its first log line in Espressif's QEMU (below). Nothing has run on a chip. The calls still unverified on
+boots to its first log line in Espressif's QEMU (below). Rebuilt 2026-12-18 on the same toolchain: build and clippy clean, app 1,729,184 B (66 % of the slot). Clippy also passes with `clippy::pedantic` and `nursery` on (the owner's `RUSTFLAGS`): `src/main.rs` carries the same crate-wide opt-outs as the other firmware crates. Nothing has run on a chip. The calls still unverified on
 hardware are listed at the end of this file.
 
 ## Toolchain (once)

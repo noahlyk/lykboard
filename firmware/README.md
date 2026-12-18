@@ -96,9 +96,9 @@ firmware/
 
 | Sectors | Range | Size | Use |
 |---|---|---|---|
-| 0-1 | 0x0800_0000-0x0800_7FFF | 32 KB | bootloader (20.6 KB) |
+| 0-1 | 0x0800_0000-0x0800_7FFF | 32 KB | bootloader (22.5 KB, 2026-12-18) |
 | 2-3 | 0x0800_8000-0x0800_FFFF | 2 x 16 KB | settings store A / B (calibration + profiles + keymaps, 12.7 KB image) |
-| 4-7 | 0x0801_0000-0x0807_FFFF | 448 KB | app (125 KB, 106 KB without `brain`; RAM: 53 KB in the DTCM, 14 KB + the stack in SRAM) |
+| 4-7 | 0x0801_0000-0x0807_FFFF | 448 KB | app (174 KB, 155 KB without `brain`, 189 KB with `wireless`, 2026-12-18; RAM: 58 KB in the DTCM (61 KB with `wireless`), 15 KB + the stack in SRAM) |
 
 Layout 3 (2026-12-05). Trade-off chosen: the bootloader gave up 16 KB (12 KB headroom left; at 16 KB it does not fit,
 19.7 KB even at opt-level z), so the two 16 KB sectors give a true A/B store and the 2 s stall is gone. Calibration
@@ -108,6 +108,8 @@ from the newest image.
 Sector sizes (4 x 16, 64, 3 x 128 KB) from the STM32F723VE regions in stm32-metapac 21.0.0, **not re-checked against
 RM0431**. RAM 256 KB from 0x2000_0000 (DTCM 64 KB + SRAM 192 KB); the top 16 bytes hold the boot request and are left
 out of both linker scripts.
+
+Build status of every crate (sizes, tests, what is only read, first-flash order for the three MCUs): `BUILD-STATUS.md`.
 
 ## Build and test (from `firmware/`, with `CARGO_BUILD_JOBS=4 nice -n 10`)
 
@@ -334,7 +336,8 @@ Solver and page-window numbers: `docs/solver-bench.md`.
 ## Wireless revision (rev C)
 
 Bluetooth and an own 2.4 GHz dongle, battery with power tiers and sensor gating. Behind the app's `wireless` feature
-(off by default) and in `radio-fw/` (its own workspace). Compiled only: `docs/wireless.md`.
+(off by default) and in `radio-fw/` (its own workspace; build, flash and first-boot notes in `radio-fw/README.md`).
+Compiled, linted and sized 2026-12-18, never run: `BUILD-STATUS.md`, `docs/wireless.md`.
 
 ## Hardware gate: nothing below has been tested
 

@@ -3,7 +3,7 @@
 //! or when there is none yet).
 //!
 //! LED: fast blink = no key; one second on when the keyboard connects. Button held 5 s: forget the key. Updates need
-//! SWD (there is no USB bootloader). Compiled only, never run.
+//! SWD (there is no USB bootloader). Board v3 (BC840M). Compiled only, never run.
 
 #![no_std]
 #![no_main]

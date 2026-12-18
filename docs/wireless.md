@@ -496,8 +496,11 @@ Mouser and DigiKey pages blocked my reads (Akamai / Cloudflare, connection reset
 
 E73 modules ship blank (Ebyte manual), so USB does nothing yet. SWD pads on the dongle and on the keyboard
 (SWDIO, SWCLK, RESET, 3V3, GND). Once, with a Raspberry Pi Pico as debug probe (about $5, **?**) and `probe-rs`:
-erase-all if the chip arrives locked (APPROTECT), flash bootloader + app and the shared 2.4 GHz key. Later updates go
-over USB (dongle) and over the F723 link (keyboard radio). Pads for pogo pins or three soldered wires.
+erase-all if the chip arrives locked (APPROTECT), flash the app (there is no bootloader) and pair the 2.4 GHz key over
+the dongle's vendor HID. **Both nRF52840 firmwares are updated over SWD only**: neither a USB bootloader on the dongle
+nor an update path over the F723 link is implemented. The firmware writes `UICR.PSELRESET` = 18 itself on its first boot
+(embassy-nrf `init`). Commands, flash map and checklist: `firmware/radio-fw/README.md`. Built 2026-12-18 for the v3 board
+(BC840M pins, internal RC for the low-frequency clock, LDO mode), never run: `firmware/BUILD-STATUS.md`. Pads for pogo pins or three soldered wires.
 
 ### Shell
 

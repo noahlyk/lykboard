@@ -1,0 +1,75 @@
+# Firmware build status
+
+2026-12-18, branch `wireless-fw` (from `wireless-final` 3ad749e). rustc 1.100.1 (stable, `thumbv7em-none-eabihf`),
+Xtensa `esp` toolchain rustc 1.97.0-nightly for the brain. **Everything below is built, linted and (host crates)
+tested; nothing has run on a chip.** "Only read" = checked against a datasheet or netlist by a test or by eye, not
+exercised. Sizes are `arm-none-eabi-size` / `size -A` of the release ELF (flash = text + rodata + data).
+
+## Table
+
+| Crate | Target | Build | Clippy `-D warnings` | fmt | Tests | Size (flash / RAM, of the chip) | Only read | Needs hardware |
+|---|---|---|---|---|---|---|---|---|
+| `app` (wired, default features incl. `brain`) | STM32F723VE, thumbv7em-none-eabihf | `cargo fw-build` ok | `cargo fw-clippy` ok | ok | n/a (target crate) | 173,780 B = 37.9 % of the 448 KB app region (33.1 % of 512 KB); DTCM data+bss 57,868 B = 88 % of 64 KB; SRAM static 15,120 B, 128 KB stack asserted at link | clock tree, ADC levels, sector sizes (stm32-metapac, not RM0431), HS PHY bring-up | everything: USB HS, scan, ADC, DFU, HID |
+| `app` `--no-default-features` (no brain) | same | `cargo fw-build-nobrain` ok | `cargo fw-clippy-nobrain` ok | ok | n/a | 155,124 B = 33.8 % of 448 KB | | |
+| `app` `--features wireless` (rev C) | same | `cargo fw-build-wireless` ok | `cargo fw-clippy-wireless` ok (after the pins.rs doc fix below) | ok | n/a | 189,084 B = 41.2 % of 448 KB; DTCM 60,720 B = **92.7 % of 64 KB**; SRAM 15,120 B | UART8 link, power tiers | radio link, battery ADC, charger and switch pins |
+| `bootloader` | same | ok | ok | ok | n/a | 22,548 B = 68.8 % of its 32 KB (sectors 0-1); RAM 3,868 B | R1C1 threshold, jump to 0x0801_0000 | DFU entry, ROM-loader first flash, `dfu-util` path |
+| `board` | same | ok (inside app) | ok | ok | n/a | in app | PHY driver written from ST's sources | USB HS enumeration at 480 Mbit/s |
+| host crates: `common` 385, `keyengine` 59, `leds` 29, `pages` 3, `protocol` 12, `steno-engine` 133, `steno-solver` 2, `hands` 93, `brain-core` 45, `brain-tools` 5, `calib` 33, `bench` 7, `radio-link` 39 | x86_64 | `cargo test --locked` | `cargo clippy --locked --all-targets -- -D warnings` ok | ok | **845 passed, 0 failed, 2 ignored** (91 test binaries, `--test-threads=4`) | n/a | HID protocol vs a real host, `lykboard-calib` against a board (`lykboard-bench --selftest` passes on its simulated board) | |
+| `radio-fw/keyboard` -> `lykboard-radio` | nRF52840 (E73), thumbv7em-none-eabihf | `cargo kb` ok | `cargo kb-clippy` ok | ok | pin map: `radio-link/tests/pinmap.rs` | 197,252 B = 19.2 % of 1 MB (19.4 % of the 1016 KB app region); static RAM 23,520 B = 9.0 % of 256 KB | pins against the locked keyboard netlist and E73 symbol (test), BLE through TrouBLE + SoftDevice Controller (compiles) | BLE pairing, link to the F723 UART, ESB, range, latency, power |
+| `radio-fw/receiver` -> `lykboard-receiver` (dongle, board v3, BC840M) | nRF52840 (BC840M) | `cargo rx` ok | `cargo rx-clippy` ok | ok | pin map test (BC840M pads vs `pcb/receiver` netlist and pin audit) | 36,012 B = 3.5 % of 1 MB; static RAM 4,332 B = 1.7 % | pad -> GPIO table from Fanstel's datasheet via `check.py`; USB descriptors | USB enumeration on the real v3 board, VBUS detect, UICR write on first boot, RF, LED, button |
+| `brain` (`steno-brain`) | ESP32-S3, xtensa-esp32s3-none-elf, `+esp` | `cargo +esp build --release --locked` ok (1 linker warning: RWX LOAD segment, esp-hal's default script) | `cargo +esp clippy --release --locked -- -D warnings` ok **after the fix below** | ok | host-side logic in `brain-core` / `steno-*` (above) | app 1,729,184 B = 66.0 % of its 2.5 MB slot (10.6 % of the 16 MB the ROM can address); merged image 1,860,256 B; static DRAM (.data + .bss) 189,792 B, 137,264 B stack | `flash.rs` MMU window (virtual range, `Cache_Dbus_MMU_Set`), partition table cut to the JEDEC size | SPI slave link, PSRAM, flash reads/writes, the 128 MB W25Q01 and its 4-byte addressing, QEMU only reached the first log line (earlier) |
+
+`tools/50-lykboard.rules`: `udevadm verify` passes (1 file, 0 failures); not installed. `tools/flash.sh`: dry run
+(`FLASH_DRY_RUN=1`) on the built wired app builds the `.bin` and prints the right `dfu-util` command; not run against a
+device. `dfu-util` is installed, `probe-rs` is **not** (so no probe-rs command in this repo has been run).
+
+## What failed and was fixed
+
+| Failure | Cause | Fix |
+|---|---|---|
+| `cargo build` in `radio-fw` (both binaries together): `critical-section` "set at most one restore-state feature" | the keyboard's `nrf-mpsl` selects the u32 restore state, the receiver's cortex-m single-core implementation the bool one; a workspace build unifies the features | `default-members = ["nrf"]`, aliases `cargo kb`, `cargo rx` (+ `-clippy`): one firmware per invocation (`radio-fw/Cargo.toml`) |
+| `cargo fw-clippy-wireless`: `too_long_first_doc_paragraph` | my new doc comments in `radio-link/src/pins.rs` | first sentence as its own paragraph |
+| `cargo clippy --all-targets`: `single_char_pattern` | my new pin-map test | `'"'` |
+| `cargo +esp clippy -D warnings` in `brain`: 14 errors (`cast_possible_truncation`, `future_not_send`, `used_underscore_binding`, `doc_markdown`, `missing_const_for_fn`) | the user's `RUSTFLAGS` enable `clippy::pedantic` and `clippy::nursery`; the other firmware crates opt out of the same lints crate-wide, the brain did not (its README claim "clippy clean" was for default clippy) | the same opt-out block in `brain/src/main.rs`, one `const fn` in `flash.rs` |
+| Receiver on the v3 board still described the E73 and used default clock/regulator settings | board changed to BC840M | `lfclk_source = InternalRC`, `dcdc.reg0/reg1 = false`, pin constants and `PADS` table in `radio-link/src/pins.rs`, new tests (below) |
+
+New tests (`radio-link/tests/pinmap.rs`): keyboard radio (module pin -> GPIO from the E73 symbol, nets from the locked
+`pcb/kicad/netlist.md`; also the `p.P0_xx` peripherals in `keyboard/src/main.rs`); dongle (every BC840M pad with a net in
+`pcb/receiver/fab/netlist.md` against `radio_link::pins::dongle::PADS` and the audit table in `check.py`; the open pads
+D2, E2, F6, F7, A6 stay open; LED and button pins in `receiver/src/main.rs`). No mismatch found: the keyboard side
+matched the locked netlist (RXD P0.13, TXD P0.24, WAKE P1.09, IRQ P0.05, nRESET P0.18, crystal on P0.00/P0.01) and the
+dongle kept P0.05 (LED) and P0.30 (button).
+
+## Toolchain installed
+
+The Xtensa toolchain was **already installed** (2026-12-06, before this work): `~/.rustup/toolchains/esp` 1.7 GB,
+`~/.espup/esp-clang`, `~/export-esp.sh`. `espup install` was not run again. Nothing was installed system-wide.
+
+## Flash commands per chip (probe-rs not installed here: from its documentation, never run)
+
+Probe: Raspberry Pi Pico with debugprobe firmware (CMSIS-DAP) or an ST-Link, wired to the board's 3V3 / DIO / CLK / RST / GND
+pads. `cargo install probe-rs-tools --locked`; `probe-rs chip list | grep -i -e nrf52840 -e f723` first.
+
+| Chip | Erase | Flash | Run / reset |
+|---|---|---|---|
+| nRF52840 (dongle and keyboard radio) | `probe-rs erase --chip nRF52840_xxAA --allow-erase-all` | `probe-rs download --chip nRF52840_xxAA --binary-format elf <elf>` | `probe-rs reset --chip nRF52840_xxAA` |
+| STM32F723 (hands) | `probe-rs erase --chip STM32F723VETx` (the repo's name; `STM32F723VE` is the family) | `probe-rs download --chip STM32F723VETx <bootloader elf>`, then the app | `probe-rs reset --chip STM32F723VETx` |
+| STM32F723 over USB | none | first time: `dfu-util -d 0483:df11 -a 0 -s 0x08000000 -D lykboard-bootloader.bin` with PP1 bridged, then `cargo fw-flash` (`firmware/README.md` "First time, over USB") | replug |
+| ESP32-S3 (brain) | | `espflash write-bin 0x0 brain-merged.bin` (`make brain-image`, never without `--skip-padding`), later `lykboard-calib brain flash` | |
+
+## First flash, in order
+
+1. **STM32F723 (hands) first**: it is the board's only USB path and the other two are flashed through it or beside it.
+   Bridge PP1, plug USB-C, `dfu-util -l` shows `0483:df11`; flash the bootloader, remove PP1, `cargo fw-flash`, install
+   `tools/50-lykboard.rules` (root; by hand), then `lykboard-calib info` and `calibrate`. Gate items 1 and 2 of the
+   firmware README (USB HS enumeration, scan time) decide whether the MCU stays.
+2. **ESP32-S3 (brain)**: `make brain-image`, flash through the F723's ROM-loader path or `espflash` on the dev USB; then
+   `lykboard-calib brain ...` for the dictionary and lexicon. QEMU boots it to the first log line; SPI, PSRAM and the
+   flash window are untested.
+3. **nRF52840, dongle then keyboard radio** (SWD, `radio-fw/README.md`): `erase --allow-erase-all`, `download`, `reset`;
+   the first boot writes `UICR.PSELRESET` = 18 and resets once. Dongle: `lsusb -d 1209:0003`, pair with the button held.
+   Keyboard module: flash through J800 (the F723 cannot yet flash it: no update protocol is implemented), enable the
+   app's `wireless` feature (`cargo fw-build-wireless`).
+
+Order rule: the radio modules need the F723 firmware with `wireless` only for the UART link; the dongle can be tested alone
+over USB first.
