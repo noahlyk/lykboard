@@ -35,9 +35,9 @@ PACK = {
 }
 # LCSC numbers that were out of stock / empty (or sold only in tens) when last checked (docs/shopping-list.md); these go to the other-vendors list
 NOT_AT_LCSC = {
-    "C356849": ("E73-2G4M08S1C", "Ebyte direct: eBay cdebyte, ebyteiot.com or RobotShop (docs/wireless.md 9.5; LCSC no longer lists it; 1 for the board, 1 for the dongle, 1 spare)", 3),
-    "C5270022": ("STM32F723VET6", "Mouser 511-STM32F723VET6", 1),
-    "C3025063": ("USB4105-GF-A-060", "Mouser 640-USB4105-GF-A-060 (0 stock at LCSC on 2026-11-28)", 3),
+    "C356849": ("E73-2G4M08S1C", "Ebyte direct (code ebyteiot) or RobotShop 6.50; keyboard + 1 spare; the dongle v3 uses BC840M, see ebyte-e73.csv", 2),
+    "C5270022": ("STM32F723VET6", "BOUGHT at Mouser 2026-12-09, received 12-11: nothing to buy (511-STM32F723VET6)", 0),
+    "C3025063": ("USB4105-GF-A-060", "BOUGHT at Mouser 2026-12-09 (3 pcs), received 12-11: nothing to buy (640-USB4105-GF-A-060)", 0),
 }
 
 
@@ -91,7 +91,8 @@ if any("SW700" in r["refs"].replace(",", " ").split() for r in rows):
 elif not any(l[0] == "C780036" for l in lcsc):
     lcsc.append(["C780036", 5, "XKB5858-Z-F latching power button SW_XKB5858-Z-F (SW700; LCSC min 5)"])
 # other vendors: E73 (not at LCSC), the cell, and the Mouser parts (also in mouser.csv)
-other.append(["LiPo cell 3.7 V about 1000 mAh 4 mm thick, JST PH 2.0, protected", 1, 1, "no matching cell at LCSC (2026-12-12); check pigtail polarity against J700 pin 1 (VBAT_CELL)", "J700 cell"])
+other.append(["LiPo YDL 403450 650 mAh 4x34x52 protected, JST PH2.0", 1, 1, "https://ydlbattery.com/cart/48361899360409:1 (3.73); check red wire against J700 pin 1", "J700 cell"])
+other.append(["Raspberry Pi Pico H (SWD probe)", "-", 1, "SparkFun DEV-20172 5.50; skip if a probe is owned", "-"])
 for old in ("maxgaming.csv", "lcsc-bom.csv", "mouser-paste.txt", "digikey-paste.txt", "digikey.csv"):      # earlier file names
     try:
         os.remove(os.path.join(OUT, old))

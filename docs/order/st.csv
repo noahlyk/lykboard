@@ -1,2 +1,2 @@
 Part Number,Quantity,Description,Link
-STM32F723E-DISCO,1,USB High-Speed test board: SKIP: the PCB is already bought (docs/order/SHOPPING.md),https://estore.st.com
+STM32F723E-DISCO,1,USB High-Speed test board: run before ordering the PCB (docs/bringup.md),https://estore.st.com
