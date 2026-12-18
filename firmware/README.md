@@ -339,6 +339,53 @@ Bluetooth and an own 2.4 GHz dongle, battery with power tiers and sensor gating.
 (off by default) and in `radio-fw/` (its own workspace; build, flash and first-boot notes in `radio-fw/README.md`).
 Compiled, linted and sized 2026-12-18, never run: `BUILD-STATUS.md`, `docs/wireless.md`.
 
+## DTCM budget (2026-12-18)
+
+The DTCM (64 KB at 0x2000_0000, CPU only, zero wait states) is for what the scan loop touches every 125 us. There is
+no data cache, so state in SRAM1/SRAM2 costs bus-matrix wait states on every access: everything that is not in the
+scan -> filter -> rapid trigger -> keyboard -> HID path now lives in SRAM (`app/src/sram.rs`, section `.sram`, with the
+128 KB stack asserted below it in `memory.x`). Moved: the steno / brain link state (13.2 KB, `steno::STENO` is now a
+pointer into SRAM), the six slots' keymaps (11.7 KB, `ProfileService` takes its keymap storage as a type parameter) and
+the measurement mode (3.4 KB). Kept in DTCM: `Frontend`, the rapid-trigger engine, `Keyboard`, calibrator, the key
+arrays, the task futures. `memory.x` fails the link above 90 % of the DTCM; `tools/dtcm-budget.sh [ELF]` prints the
+total and the groups (`LIMIT_PCT=88` for the wireless build); a test pins the 90 % line.
+
+| Release build | DTCM before | DTCM after | flash before | flash after | SRAM statics (`.dma` + `.sram`) |
+|---|---|---|---|---|---|
+| wired (`cargo fw-build`) | 57,868 B = 88.3 % | **30,132 B = 46.0 %** | 151,504 B | 143,148 B | 15,120 B -> 42,968 B |
+| wired, no brain | | 29,512 B = 45.0 % | | 125,668 B | |
+| `--features wireless` | 60,720 B = 92.7 % | **32,984 B = 50.3 %** | 166,620 B | 159,608 B | 15,120 B -> 42,968 B |
+| `--features wireless,sof_lock` | | 33,144 B = 50.6 % | | 162,188 B | |
+
+New state of this work (counters, boot readings, SOF scheduler) costs 104 B of DTCM (`diag.rs` atomics) and 160 B more
+with `sof_lock`. Groups of the wired build now: shared engine state 20.9 KB, USB and report tasks 3.6 KB, scan tasks
+1.6 KB, embassy 1.1 KB, LEDs 1.2 KB, protocol 0.6 KB, steno 0.5 KB. The task futures (`scan_task` 1.7 KB, 2.8 KB
+wireless) are the next biggest; not touched. **Timing is unmeasured**: moving state to SRAM is only safe for the scan
+because the per-scan accesses to SRAM are a handful of words (steno `filter` / `typing`, the active keymap's mode
+table, the debug-mode flag); the 76-key loops (filter, rapid trigger, key engine) still run on DTCM. Check
+`lykboard-calib info` scan time against the 48 us calculation and `lykboard-bench scan` `load_pct` before and after.
+
+## Fault visibility, SOF lock and suspend (2026-12-18; host-tested, never run)
+
+- **`lykboard-calib diag`** (also the end of `status`, and a `board_diag` section in `lykboard-bench scan`): vendor
+  command `Diag` 0x53, two pages with a layout version byte, protocol 7. Counters: timeouts per ADC, DMA restarts,
+  late scans (begun more than half a period late), longest scan, reports replaced before USB sent them. Boot readings:
+  self-test word (`common/src/diag.rs`), reset cause (the bootloader leaves what it read from RCC_CSR in the reserved
+  RAM word `RESET_CAUSE_ADDR`, because it clears the flags at every reset), 3V3A from the internal reference, stack
+  high-water mark (painted at boot, walked on request: up to 0.5 ms), OTG core ID / PHY / speed once the host
+  configures the device, SOF-lock state, suspend counts, flash-save stall (`last`, `longest`: the answer to hardware
+  gate 6 and 11's "time it").
+- **`sof_lock`** (cargo feature, off): `common/src/sof.rs` is the pure controller; `board::usb` stamps each SOF in the
+  OTG interrupt (feature `sof`, 8 kHz interrupt, re-armed every scan because the Synopsys driver rewrites GINTMSK);
+  `app/src/sof.rs` waits for the target with a coarse timer and a spin on the cycle counter. Falls back to the plain
+  ticker when scans fail (`ScanHealth`). On the wireless board only at the full-rate tier with the sensors on.
+- **Suspend policy** (`common/src/suspend.rs`): `keep` (default) or `gate` (wireless board; `lykboard-calib diag
+  suspend gate`, RAM only). Cannot meet 2.5 mA: see `docs/STATUS.md` 2.5.
+- Flash sector map: `common/tests/flash_layout.rs` now compares `SECTORS` with the erase sectors in the stm32-metapac
+  device data (4 x 16 KB, 64 KB, 3 x 128 KB, write size 16) and checks that the bootloader, the two store sectors and
+  the app are sector-aligned, in order and disjoint (`flash_layout::layout_consistent`, also run by the self-test).
+  RM0431's own table is still unread.
+
 ## Hardware gate: nothing below has been tested
 
 Order matters: 1 decides whether the MCU stays.
@@ -354,7 +401,7 @@ Order matters: 1 decides whether the MCU stays.
 5. **ADC levels**: rest level and swing, `MIN_SPAN` (200 LSB), clipping and rest-noise thresholds, filter shift,
    rapid trigger settings: all starting values.
 6. **Flash**: sector map (stm32-metapac, not the RM), embassy F7 erase/write on sectors 2-3, CPU stall during a
-   16 KB erase (time it), the store surviving a DFU update, power cut during a save (host-simulated only).
+   16 KB erase (`lykboard-calib diag` `saves` line after a `profile save`: expected a few hundred ms, unmeasured), the store surviving a DFU update, power cut during a save (host-simulated only).
 7. **DFU**: DETACH -> reboot -> bootloader, dfu-util download, deferred vector-table write, self-reset after
    manifestation, sector erases (up to about 2 s for 128 KB, sectors 5-7) inside a DNLOAD transfer under dfu-util's
    timeout.
@@ -369,10 +416,10 @@ Order matters: 1 decides whether the MCU stays.
     the recovery combo; keymux driving the protocol. Device side host-tested only (`common/tests/{service,
     switching,keyboard,keymaps,store}.rs`, `keyengine/tests`).
 12. **Scan vs USB, suspend, bring-up** (2026-11-29 audit): measure `report_latency_us` and start jitter before
-    aligning the scan to SOF; the 2.5 mA suspend limit cannot be met (sensors about 53 mA): check the port stays
-    powered and remote wakeup works; scope PE10 (TP11) for a steady 125 us period and an about 48 us pulse, none
-    missing or stretched (a timed-out step restarts ADC and DMA silently, no counter yet); `lykboard-bench scan` shows
-    `missed_scans` 0; read the OTG core ID at start-up (not implemented) to prove the core and PHY clock are alive.
+    aligning the scan to SOF; the 2.5 mA suspend limit cannot be met (sensors about 53 mA, CPU about 90 mA): check the port
+    stays powered and remote wakeup works, both policies (B13a); scope PE10 (TP11) for a steady 125 us period and an about 48 us pulse, none
+    missing or stretched; `lykboard-calib diag` clean (timeouts, restarts, late scans, drops, self-test, OTG core ID and
+    PHY: `docs/bringup.md` B9a); `lykboard-bench scan` shows `missed_scans` 0; then the `sof_lock` comparison (B9b).
 13. **Measurement mode and `lykboard-bench`** (`docs/benchmarking.md`): commands 0x50-0x52 on the real interface, the
     drain rate the USB round trip allows (how low `--decimate` can go), the enabled mode's scan cost, the DWT counter
     as time base, and every test protocol there (noise, sweep, repeatability, polling, latency with the jig).
