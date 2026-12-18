@@ -167,6 +167,11 @@ for k,(q,d) in bom.items():
 
 # ---- docs/solder-bags.md: one bag per group, what to put in it (table-top sheet) ----
 BAGS=os.environ.get('STENO_BAGS_OUT') or os.path.join(os.path.dirname(OUT),'solder-bags.md')
+share=collections.defaultdict(list)
+for name,note,rows in G:
+    for pp,pk,refs,key in rows:
+        share[key].append((name.split('. ',1)[0],len(expand(refs)) if refs!='(cell)' else 1,pp,pk))
+shared={k:v for k,v in share.items() if len({x[0] for x in v})>1}
 b=["# Bag sheet: one bag per group\n",
    "Pull exactly the **Take** count of each part into the group's bag, tick the box, and leave the rest of every line in its original LCSC or Mouser bag (that is your stock). Solder A to H now; I and J wait for the wireless work.",
    "Full detail (MPNs, Mouser numbers, totals): `docs/solder-groups.md`.\n"]
@@ -181,6 +186,17 @@ for name,note,rows in G:
         if key.startswith('N:'): frm="NOT BOUGHT"
         elif key.startswith('M:'): frm="Mouser parts"
         else: frm="LCSC "+key
-        b.append(f"| ☐ | {n} | {p} | {pk} | {refs} | {frm} |")
+        mark=" (shared, see split table)" if key in shared else ""
+        b.append(f"| ☐ | {n} | {p} | {pk} | {refs} | {frm}{mark} |")
     b.append("")
+b.append("## Shared parts: one stock bag feeds several group bags\n")
+b.append("These lines are needed in more than one group. Pull each bag's share from the same stock bag, then put the rest back.\n")
+b.append("| Stock bag | Part | Split across bags | Total need | Bought | Left in stock |")
+b.append("|---|---|---|---:|---:|---:|")
+for key,v in sorted(shared.items(),key=lambda kv:(kv[0][0]!='C',kv[0])):
+    tot=sum(x[1] for x in v); bb=src(key)[0]
+    lab=("LCSC "+key) if key[0]=='C' else ("Mouser" if key.startswith('M:') else key)
+    split=", ".join(f"{x[0]} {x[1]}" for x in v)
+    b.append(f"| {lab} | {v[0][2]} ({v[0][3]}) | {split} | {tot} | {bb} | {bb-tot} |")
+b.append("")
 open(BAGS,'w').write("\n".join(b))
