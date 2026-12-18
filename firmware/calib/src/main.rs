@@ -46,6 +46,7 @@ mod leds;
 mod profiles;
 mod radio;
 mod radio_update;
+mod stroke;
 
 use std::fmt::Write as _;
 use std::io::{BufRead, Write as _};
@@ -121,7 +122,9 @@ enum Command {
 }
 
 fn parse_args(args: &[String]) -> Result<Command, String> {
-    if let Some(group @ ("profile" | "socd" | "wasd" | "bind")) = args.first().map(String::as_str) {
+    if let Some(group @ ("profile" | "socd" | "wasd" | "bind" | "stroke")) =
+        args.first().map(String::as_str)
+    {
         return Ok(Command::Profiles {
             cmd: profiles::parse(group, &args[1..])?,
             json: args.iter().any(|a| a == "--json"),
@@ -815,9 +818,10 @@ fn calibrate(b: &Board) -> Result<(), String> {
 fn run(cmd_: Command) -> Result<(), String> {
     if cmd_ == Command::Help {
         println!(
-            "{USAGE}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}",
+            "{USAGE}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}",
             radio::USAGE,
             profiles::USAGE,
+            stroke::USAGE,
             keymaps::USAGE,
             brain::USAGE,
             leds::USAGE,

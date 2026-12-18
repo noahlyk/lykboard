@@ -140,6 +140,7 @@ pub enum BindCmd {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cmd {
+    Stroke(crate::stroke::StrokeCmd),
     Profile(ProfileCmd),
     Socd(SocdCmd),
     Wasd(WasdCmd),
@@ -171,7 +172,7 @@ profile / socd commands (travel values are thousandths of the calibrated travel,
 slots: 0-3 or gaming, typing, steno, practice; pairs: 0-7; keys: ids such as R3C4 or indices
 (profile edits are RAM only until `profile save`; wasd and bind edits are part of the slot and saved with it)";
 
-fn parse_slot(s: &str) -> Result<u8, String> {
+pub fn parse_slot(s: &str) -> Result<u8, String> {
     if let Some(i) = SLOT_NAMES.iter().position(|n| *n == s) {
         return Ok(i as u8);
     }
@@ -185,7 +186,7 @@ fn parse_slot(s: &str) -> Result<u8, String> {
     }
 }
 
-fn parse_key(s: &str) -> Result<usize, String> {
+pub fn parse_key(s: &str) -> Result<usize, String> {
     if let Some(i) = KEY_IDS.iter().position(|k| k.eq_ignore_ascii_case(s)) {
         return Ok(i);
     }
@@ -205,7 +206,7 @@ fn parse_travel(flag: &str, s: &str) -> Result<u16, String> {
     }
 }
 
-fn parse_bool(flag: &str, s: &str) -> Result<bool, String> {
+pub fn parse_bool(flag: &str, s: &str) -> Result<bool, String> {
     match s {
         "on" | "true" | "1" => Ok(true),
         "off" | "false" | "0" => Ok(false),
@@ -233,6 +234,12 @@ fn split(args: &[String]) -> Result<Split<'_>, String> {
     Ok((words, flags))
 }
 
+/// [`split`] for the stroke tests.
+#[cfg(test)]
+pub fn split_pub(args: &[String]) -> Result<Split<'_>, String> {
+    split(args)
+}
+
 /// Parses everything after `profile` or `socd` (`group`).
 pub fn parse(group: &str, args: &[String]) -> Result<Cmd, String> {
     let (words, flags) = split(args)?;
@@ -242,6 +249,7 @@ pub fn parse(group: &str, args: &[String]) -> Result<Cmd, String> {
             .map_or(Ok(()), |(f, _)| Err(format!("{name}: unexpected {f}")))
     };
     match (group, words.as_slice()) {
+        ("stroke", w) => crate::stroke::parse(w, &flags).map(Cmd::Stroke),
         ("profile", ["list"]) => no_flags("profile list").map(|()| Cmd::Profile(ProfileCmd::List)),
         ("profile", ["get", s]) => no_flags("profile get").and_then(|()| {
             Ok(Cmd::Profile(ProfileCmd::Get {
@@ -446,7 +454,7 @@ fn parse_usage(s: &str) -> Result<u8, String> {
 
 // ---- running -------------------------------------------------------------------------------------------------
 
-fn ack(link: &dyn Link, req: Request) -> Result<u16, String> {
+pub fn ack(link: &dyn Link, req: Request) -> Result<u16, String> {
     match link.call(req)? {
         Response::Ack {
             status: Status::Ok,
@@ -502,7 +510,7 @@ fn read_pairs(link: &dyn Link, slot: u8) -> Result<Vec<SocdPair>, String> {
         .collect()
 }
 
-fn json_str(s: &str) -> String {
+pub fn json_str(s: &str) -> String {
     let mut o = String::from("\"");
     for c in s.chars() {
         match c {
@@ -579,7 +587,7 @@ fn pair_text(p: usize, c: SocdPair) -> String {
     }
 }
 
-const fn slot_name(slot: u8) -> &'static str {
+pub const fn slot_name(slot: u8) -> &'static str {
     SLOT_NAMES[slot as usize % NUM_SLOTS]
 }
 
@@ -786,6 +794,7 @@ pub fn run(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> {
             })
         }
         Cmd::Wasd(_) | Cmd::Bind(_) => run_extras(link, cmd, json),
+        Cmd::Stroke(c) => crate::stroke::run(link, c, json),
     }
 }
 
@@ -972,7 +981,7 @@ fn run_extras(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> 
                 format!("slot {slot} bind {index} cleared (RAM only)\n")
             })
         }
-        Cmd::Profile(_) | Cmd::Socd(_) => {
+        Cmd::Profile(_) | Cmd::Socd(_) | Cmd::Stroke(_) => {
             unreachable!("run_extras gets only wasd and bind commands")
         }
     }
@@ -1122,7 +1131,7 @@ mod tests {
         let list = go(&f, "profile", "list", false).unwrap();
         assert!(list.contains("1 typing  active boot"), "{list}");
         let j = go(&f, "profile", "list", true).unwrap();
-        assert!(j.starts_with("{\"ok\":true,\"protocol\":7,\"active\":1,"));
+        assert!(j.starts_with("{\"ok\":true,\"protocol\":8,\"active\":1,"));
         assert!(j.contains("\"name\":\"steno\",\"active\":false,\"boot\":false"));
 
         assert!(

@@ -131,7 +131,7 @@ fn the_linker_script_guarantees_the_stack_the_save_path_needs() {
     // The pages a save works with are what makes the frames big
     assert_eq!(
         steno_common::store::IMAGE_BYTES,
-        12944, // 12 720 + the 32-byte LED and 179-byte knob pages; the save frames grow by that much, far inside the headroom
+        13312, // 12 720 + the 32-byte LED and 179-byte knob pages + 368 bytes of depth-stroke settings (92 per slot: 16 parameters, 76 reach); the save frames grow by that much, far inside the headroom
         "a bigger store image is a bigger save frame: re-measure and raise STACK_NEEDED"
     );
 }

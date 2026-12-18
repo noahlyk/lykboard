@@ -450,7 +450,7 @@ fn page_with_a_bad_extras_block_is_refused() {
     let mut page = set.serialize();
     assert_eq!(ProfileSet::deserialize(&page).unwrap(), set);
     // corrupt the mode byte of slot 2's extras and fix the CRC: structurally valid page, invalid content
-    let o = HEADER_LEN + 2 * SLOT_LEN + (SLOT_LEN - EXTRAS_LEN);
+    let o = HEADER_LEN + 2 * SLOT_LEN + (SLOT_LEN_V2 - EXTRAS_LEN);
     page[o] = 9;
     let mut crc = steno_common::crc::Crc32::new();
     crc.update(&page[..PAGE_CRC_OFFSET]);

@@ -592,6 +592,47 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
                     Err(e) => refused(cmd::SET_BIND, e),
                 }
             }
+            Request::GetStroke { slot } => self.engine.slot(slot as usize).map_or_else(
+                || ack(cmd::GET_STROKE, Status::BadSlot, 0),
+                |p| Response::Stroke {
+                    slot,
+                    cfg: p.stroke,
+                },
+            ),
+            Request::SetStroke { slot, cfg, reset } => {
+                match self.engine.set_stroke(slot as usize, cfg, reset) {
+                    Ok(()) => ack(cmd::SET_STROKE, Status::Ok, 0),
+                    Err(e) => refused(cmd::SET_STROKE, e),
+                }
+            }
+            Request::GetReach { slot, first } => self.engine.slot(slot as usize).map_or_else(
+                || ack(cmd::GET_REACH, Status::BadSlot, 0),
+                |p| {
+                    let mut values = [0u8; crate::protocol::REACH_CHUNK];
+                    let n = (NUM_KEYS.saturating_sub(first as usize)).min(values.len());
+                    values[..n]
+                        .copy_from_slice(&p.stroke.reach[first as usize..first as usize + n]);
+                    Response::Reach {
+                        slot,
+                        first,
+                        count: n as u8,
+                        values,
+                    }
+                },
+            ),
+            Request::SetReach {
+                slot,
+                first,
+                count,
+                values,
+            } => match self.engine.set_reach(
+                slot as usize,
+                first as usize,
+                &values[..count as usize],
+            ) {
+                Ok(()) => ack(cmd::SET_REACH, Status::Ok, 0),
+                Err(e) => refused(cmd::SET_REACH, e),
+            },
             Request::ToggleWasd => {
                 let mode = self.engine.toggle_wasd();
                 ack(cmd::TOGGLE_WASD, Status::Ok, u16::from(mode as u8))

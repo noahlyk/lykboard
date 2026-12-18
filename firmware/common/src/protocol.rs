@@ -13,6 +13,7 @@ use crate::extras::{DepthBind, MAX_BINDS, WasdKeys, WasdMode};
 use crate::keytable::NUM_KEYS;
 use crate::profile::{KEY_PARAMS_LEN, KeyParams, NUM_SLOTS, ProfileError, field};
 use crate::socd::{MAX_SOCD_PAIRS, SocdMode, SocdPair};
+use crate::strokecfg::{DepthStrokeCfg, PARAMS_LEN};
 
 pub const REPORT_LEN: usize = crate::hid::VENDOR_REPORT_LEN;
 /// Protocol version.
@@ -26,8 +27,11 @@ pub const REPORT_LEN: usize = crate::hid::VENDOR_REPORT_LEN;
 /// 0x80-0xBF (`steno_protocol::tagteam`: keymux's handshake, brain updates and status, ROM-loader recovery, Unicode,
 /// solver offload, engine commands) and adds statuses 15-18. Version 7 adds the `Diag` read (0x53: fault counters, boot
 /// self-test, reset cause, bus and SOF-lock state, two pages with a layout version byte) and `SuspendPolicy` (0x54);
-/// nothing else changed, an older host just never asks.
-pub const PROTOCOL_VERSION: u8 = 7;
+/// nothing else changed, an older host just never asks. Version 8 adds the depth-aware stroke settings of a slot
+/// (`GetStroke` 0x4D, `SetStroke` 0x4E, per-key reach `GetReach` 0x4F, `SetReach` 0x55, `strokecfg`); a version 3 profile page carries them.
+pub const PROTOCOL_VERSION: u8 = 8;
+/// Reach values per `GetReach` / `SetReach`.
+pub const REACH_CHUNK: usize = 40;
 /// Key statuses per `KeyStatus` response.
 pub const KEYS_PER_STATUS: usize = 5;
 pub const KEY_STATUS_ENTRY: usize = 12;
@@ -56,6 +60,10 @@ pub mod cmd {
     pub const GET_BIND: u8 = 0x4A;
     pub const SET_BIND: u8 = 0x4B;
     pub const TOGGLE_WASD: u8 = 0x4C;
+    pub const GET_STROKE: u8 = 0x4D;
+    pub const SET_STROKE: u8 = 0x4E;
+    pub const GET_REACH: u8 = 0x4F;
+    pub const SET_REACH: u8 = 0x55;
     pub const DEBUG_CONFIG: u8 = 0x50;
     pub const DEBUG_STATUS: u8 = 0x51;
     pub const DEBUG_DRAIN: u8 = 0x52;
@@ -252,6 +260,28 @@ pub enum Request {
     },
     /// Flip the WASD mode of the active slot (what Fn + G does). Answers with the new mode in `detail`.
     ToggleWasd,
+    /// Depth-aware stroke settings of a slot.
+    GetStroke {
+        slot: u8,
+    },
+    /// Set the parameters (not the reach; RAM only). `reset`: the steno path forgets what it learned.
+    SetStroke {
+        slot: u8,
+        cfg: DepthStrokeCfg,
+        reset: bool,
+    },
+    /// Reach (percent of travel) of keys `first ..` of a slot, `REACH_CHUNK` at a time.
+    GetReach {
+        slot: u8,
+        first: u8,
+    },
+    /// Set reach of keys `first .. first + count` (RAM only).
+    SetReach {
+        slot: u8,
+        first: u8,
+        count: u8,
+        values: [u8; REACH_CHUNK],
+    },
     /// Depth stream on its own interface: every `every`-th scan becomes a frame, 0 = off (`stream`).
     Stream {
         every: u16,
@@ -371,6 +401,33 @@ impl Request {
                 cmd::SET_BIND
             }
             Self::ToggleWasd => cmd::TOGGLE_WASD,
+            Self::GetStroke { slot } => {
+                b[1] = slot;
+                cmd::GET_STROKE
+            }
+            Self::SetStroke { slot, cfg, reset } => {
+                b[1] = slot;
+                b[2..2 + PARAMS_LEN].copy_from_slice(&cfg.encode_params());
+                b[2 + PARAMS_LEN] = u8::from(reset);
+                cmd::SET_STROKE
+            }
+            Self::GetReach { slot, first } => {
+                b[1] = slot;
+                b[2] = first;
+                cmd::GET_REACH
+            }
+            Self::SetReach {
+                slot,
+                first,
+                count,
+                values,
+            } => {
+                b[1] = slot;
+                b[2] = first;
+                b[3] = count;
+                b[4..4 + REACH_CHUNK].copy_from_slice(&values);
+                cmd::SET_REACH
+            }
             Self::Stream { every } => {
                 put16(&mut b, 1, every);
                 cmd::STREAM
@@ -549,6 +606,49 @@ impl Request {
                 }
             }
             cmd::TOGGLE_WASD => Self::ToggleWasd,
+            cmd::GET_STROKE => Self::GetStroke { slot: slot()? },
+            cmd::SET_STROKE => {
+                let s = slot()?;
+                let cfg = b
+                    .get(2..)
+                    .and_then(|p| DepthStrokeCfg::OFF.decode_params(p))
+                    .ok_or(Status::BadExtras)?;
+                let reset = match at(2 + PARAMS_LEN)? {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(Status::BadArgument),
+                };
+                Self::SetStroke {
+                    slot: s,
+                    cfg,
+                    reset,
+                }
+            }
+            cmd::GET_REACH => Self::GetReach {
+                slot: slot()?,
+                first: key(2)?,
+            },
+            cmd::SET_REACH => {
+                let s = slot()?;
+                let first = key(2)?;
+                let count = at(3)?;
+                if count as usize > REACH_CHUNK || first as usize + count as usize > NUM_KEYS {
+                    return Err(Status::BadArgument);
+                }
+                let mut values = [0u8; REACH_CHUNK];
+                values.copy_from_slice(b.get(4..4 + REACH_CHUNK).ok_or(Status::BadArgument)?);
+                if values[..count as usize].iter().any(|&v| {
+                    !(crate::strokecfg::MIN_REACH..=crate::strokecfg::MAX_REACH).contains(&v)
+                }) {
+                    return Err(Status::BadExtras);
+                }
+                Self::SetReach {
+                    slot: s,
+                    first,
+                    count,
+                    values,
+                }
+            }
             cmd::STREAM => Self::Stream {
                 every: u16::from_le_bytes([at(1)?, at(2)?]),
             },
@@ -688,6 +788,16 @@ pub enum Response {
         slot: u8,
         index: u8,
         bind: DepthBind,
+    },
+    Stroke {
+        slot: u8,
+        cfg: DepthStrokeCfg,
+    },
+    Reach {
+        slot: u8,
+        first: u8,
+        count: u8,
+        values: [u8; REACH_CHUNK],
     },
     DebugCounters(Counters),
     DiagFaults(DiagFaults),
@@ -870,6 +980,25 @@ impl Response {
                 b[2] = *slot;
                 b[3] = *index;
                 b[4..4 + crate::extras::BIND_LEN].copy_from_slice(&bind.encode());
+            }
+            Self::Stroke { slot, cfg } => {
+                b[0] = cmd::GET_STROKE;
+                b[1] = Status::Ok as u8;
+                b[2] = *slot;
+                b[3..3 + PARAMS_LEN].copy_from_slice(&cfg.encode_params());
+            }
+            Self::Reach {
+                slot,
+                first,
+                count,
+                values,
+            } => {
+                b[0] = cmd::GET_REACH;
+                b[1] = Status::Ok as u8;
+                b[2] = *slot;
+                b[3] = *first;
+                b[4] = *count;
+                b[5..5 + REACH_CHUNK].copy_from_slice(values);
             }
             Self::DebugCounters(c) => {
                 b[0] = cmd::DEBUG_STATUS;
@@ -1078,6 +1207,20 @@ impl Response {
                 index: b[3],
                 bind: DepthBind::decode(&b[4..])?,
             },
+            cmd::GET_STROKE => Self::Stroke {
+                slot: b[2],
+                cfg: DepthStrokeCfg::OFF.decode_params(&b[3..])?,
+            },
+            cmd::GET_REACH => {
+                let mut values = [0u8; REACH_CHUNK];
+                values.copy_from_slice(b.get(5..5 + REACH_CHUNK)?);
+                Self::Reach {
+                    slot: b[2],
+                    first: b[3],
+                    count: b[4],
+                    values,
+                }
+            }
             cmd::GET_PROFILE => {
                 let count = b[4];
                 if count as usize > KEYS_PER_PROFILE_READ {

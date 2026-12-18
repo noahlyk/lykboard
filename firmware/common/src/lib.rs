@@ -71,6 +71,7 @@ pub mod socd;
 pub mod sof;
 pub mod store;
 pub mod stream;
+pub mod strokecfg;
 pub mod suspend;
 pub mod switch;
 pub mod timing;

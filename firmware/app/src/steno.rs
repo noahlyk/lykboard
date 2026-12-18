@@ -106,14 +106,41 @@ pub static OUT: Signal<ThreadModeRawMutex, ()> = Signal::new();
 
 /// The scan's keys with the steno keys taken out while steno runs, and every key while calibrating
 /// (`steno_hands::scankeys`). `slot` is the active profile, `boot` the boot protocol, `ms` the clock.
-pub fn filter(slot: usize, boot: bool, calibrating: bool, down: [bool; NUM_KEYS], ms: u32) -> Scan {
+///
+/// `stroke`: the calibrated depths, the steno slot's depth-stroke settings and the microsecond clock; they matter only
+/// in the steno profile with the brain alive and the settings enabled (`steno_hands::scankeys`, default off).
+pub fn filter(
+    slot: usize,
+    boot: bool,
+    calibrating: bool,
+    down: [bool; NUM_KEYS],
+    stroke: Option<(
+        &[u16; NUM_KEYS],
+        &steno_common::strokecfg::DepthStrokeCfg,
+        u32,
+    )>,
+    ms: u32,
+) -> Scan {
     STENO.lock(|s| {
         let s: &mut Steno = &mut s.borrow_mut();
         s.tagteam.os = s.detector.os();
         s.typer.env = s.tagteam.unicode_env(boot, leds(), ms);
-        s.keys
-            .scan(&mut s.link, slot == STENO_SLOT, calibrating, down, ms)
+        let depths =
+            stroke.map(|(depth, cfg, now_us)| steno_hands::scankeys::Depths { depth, cfg, now_us });
+        s.keys.scan_depth(
+            &mut s.link,
+            slot == STENO_SLOT,
+            calibrating,
+            down,
+            depths,
+            ms,
+        )
     })
+}
+
+/// The host asked the depth-stroke engine to forget what it learned.
+pub fn reset_learned() {
+    STENO.lock(|s| s.borrow_mut().keys.reset_learned());
 }
 
 /// Forgets the chord being held and any text being typed (the scan failed).

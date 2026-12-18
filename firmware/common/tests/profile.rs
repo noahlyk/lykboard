@@ -301,8 +301,12 @@ fn page_geometry() {
     const { assert!(PAGE_BYTES >= PAGE_LEN) };
     assert_eq!(
         SLOT_LEN,
-        NUM_KEYS * 13 + MAX_SOCD_PAIRS * 6 + steno_common::extras::EXTRAS_LEN
+        NUM_KEYS * 13
+            + MAX_SOCD_PAIRS * 6
+            + steno_common::extras::EXTRAS_LEN
+            + steno_common::strokecfg::STROKE_LEN
     );
+    assert_eq!(SLOT_LEN, SLOT_LEN_V2 + 16 + NUM_KEYS);
     const { assert!(PAGE_BYTES < 128 * 1024) };
 }
 
@@ -502,4 +506,73 @@ fn page_error_codes_are_distinct_and_described() {
         assert_ne!(page_error_text(c), "unknown");
     }
     assert_eq!(page_error_text(200), "unknown");
+}
+
+#[test]
+fn stroke_settings_are_saved_per_slot_and_default_off() {
+    use steno_common::strokecfg::DepthStrokeCfg;
+    for n in 0..NUM_SLOTS {
+        assert_eq!(ProfileSet::defaults().slots[n].stroke, DepthStrokeCfg::OFF);
+        assert!(!ProfileSet::defaults().slots[n].stroke.enabled);
+    }
+    let mut set = custom_set();
+    set.slots[2].stroke.enabled = true;
+    set.slots[2].stroke.adapt = true;
+    set.slots[2].stroke.grace_ms = 14;
+    set.slots[2].stroke.dial = steno_common::strokecfg::DIAL_CUSTOM;
+    set.slots[2].stroke.ambiguous = steno_common::strokecfg::Ambiguous::JoinOld;
+    set.slots[2].stroke.reach[7] = 66;
+    assert_eq!(ProfileSet::deserialize(&set.serialize()), Ok(set.clone()));
+    assert!(!set.slots[1].stroke.enabled);
+    // A stored value that does not validate rejects the page
+    let mut page = set.serialize();
+    let at = HEADER_LEN + 2 * SLOT_LEN + SLOT_LEN_V2 + 2; // slot 2's grace window
+    page[at] = 0;
+    let crc = crc32(&page[..PAGE_CRC_OFFSET]);
+    page[PAGE_CRC_OFFSET..PAGE_LEN].copy_from_slice(&crc.to_le_bytes());
+    assert_eq!(
+        ProfileSet::deserialize(&page),
+        Err(PageError::BadContent(2))
+    );
+}
+
+/// A version 2 page as the earlier firmware wrote it (no stroke settings): `ProfileSet::serialize` minus those bytes.
+fn page_v2(set: &ProfileSet) -> Vec<u8> {
+    let v3 = set.serialize();
+    let mut b = vec![0xFFu8; HEADER_LEN + NUM_SLOTS * SLOT_LEN_V2 + 4];
+    b[..HEADER_LEN].copy_from_slice(&v3[..HEADER_LEN]);
+    b[4..6].copy_from_slice(&PAGE_VERSION_V2.to_le_bytes());
+    for s in 0..NUM_SLOTS {
+        let from = HEADER_LEN + s * SLOT_LEN;
+        let to = HEADER_LEN + s * SLOT_LEN_V2;
+        b[to..to + SLOT_LEN_V2].copy_from_slice(&v3[from..from + SLOT_LEN_V2]);
+    }
+    let at = HEADER_LEN + NUM_SLOTS * SLOT_LEN_V2;
+    let crc = crc32(&b[..at]);
+    b[at..].copy_from_slice(&crc.to_le_bytes());
+    b
+}
+
+#[test]
+fn a_version_2_page_still_loads_with_the_stroke_settings_off() {
+    let mut set = custom_set();
+    for slot in &mut set.slots {
+        slot.stroke = steno_common::strokecfg::DepthStrokeCfg::OFF;
+    }
+    let old = page_v2(&set);
+    assert_eq!(ProfileSet::deserialize(&old), Ok(set.clone()));
+    // padded like a flash read of PAGE_BYTES
+    let mut padded = old.clone();
+    padded.resize(PAGE_BYTES, 0xFF);
+    assert_eq!(ProfileSet::deserialize(&padded), Ok(set));
+    // a damaged one is still refused
+    let mut bad = old;
+    bad[HEADER_LEN + 5] ^= 1;
+    assert_eq!(ProfileSet::deserialize(&bad), Err(PageError::BadCrc));
+    // and a version 3 page cut short is too short, not read as version 2
+    let v3 = custom_set().serialize();
+    assert_eq!(
+        ProfileSet::deserialize(&v3[..PAGE_LEN - 1]),
+        Err(PageError::TooShort)
+    );
 }

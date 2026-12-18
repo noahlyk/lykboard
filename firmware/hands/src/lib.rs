@@ -8,6 +8,8 @@
 //! - [`unicode`]: how each character reaches the screen on Linux, Windows and macOS, and which of them the host is.
 //! - [`tagteam`]: the vendor HID reports 0x80-0x86 (protocol 6): keymux's handshake, brain updates relayed over the
 //!   link, the brain's status, the ROM loader's byte streams, Unicode / offload / engine command reports.
+//! - [`depthstroke`]: judging the steno keys by depth and speed (brush rejection, grouping, early commit), a profile
+//!   setting that is off by default.
 //! - [`mode`]: steno on the board, or plain keys (keymux does steno) when the brain is absent: switched only with
 //!   every key up.
 //! - [`scankeys`]: one scan's keys through steno and the calibration mute.
@@ -28,6 +30,7 @@
 pub mod capture;
 pub mod chord;
 pub mod combo;
+pub mod depthstroke;
 pub mod link;
 pub mod mode;
 pub mod scankeys;

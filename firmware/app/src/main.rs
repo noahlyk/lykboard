@@ -938,7 +938,22 @@ async fn scan_task(
             let steno::Scan {
                 keys: mut down,
                 any_down,
-            } = steno::filter(if boot { 1 } else { slot }, boot, calibrating, scanned, ms);
+            } = {
+                // The steno slot's depth-stroke settings and depths: used only in the steno profile with the brain
+                // alive (`steno_hands::scankeys`); any other profile never looks at them
+                if s.profiles.engine.take_stroke_reset() {
+                    steno::reset_learned();
+                }
+                let stroke = s.profiles.engine.slot(steno::STENO_SLOT).map(|p| &p.stroke);
+                steno::filter(
+                    if boot { 1 } else { slot },
+                    boot,
+                    calibrating,
+                    scanned,
+                    stroke.map(|cfg| (s.profiles.engine.scaled(), cfg, us)),
+                    ms,
+                )
+            };
             let Shared { kb, profiles, .. } = s;
             // A switch (only ever with all keys up), a keymap edit or a profile key's layer.
             profiles.sync_keyboard(kb);
@@ -1592,6 +1607,10 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
         | Request::GetBind { .. }
         | Request::SetBind { .. }
         | Request::ToggleWasd
+        | Request::GetStroke { .. }
+        | Request::SetStroke { .. }
+        | Request::GetReach { .. }
+        | Request::SetReach { .. }
         | Request::DebugConfig(_)
         | Request::DebugStatus
         | Request::DebugDrain { .. }

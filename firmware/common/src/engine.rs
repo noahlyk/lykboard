@@ -29,6 +29,7 @@ use crate::noisefloor::NoiseFloor;
 use crate::profile::{KeyParams, NUM_SLOTS, Profile, ProfileError, ProfileSet};
 use crate::rt::{KeyState, RtConfig, Scaler};
 use crate::socd::{MAX_SOCD_PAIRS, PairState, SocdPair};
+use crate::strokecfg::DepthStrokeCfg;
 
 /// Which keys a `set_key_params` call covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +46,8 @@ pub struct Engine {
     pending_slot: Option<usize>,
     /// The active slot was edited since the running configuration was compiled.
     dirty: bool,
+    /// The host asked to forget the learned stroke envelope (`take_stroke_reset`).
+    stroke_reset: bool,
     // Running configuration, precomputed by `compile`.
     cfg: [RtConfig; NUM_KEYS],
     scaler: [Scaler; NUM_KEYS],
@@ -87,6 +90,7 @@ impl Engine {
             active: (set.boot_slot as usize).min(NUM_SLOTS - 1),
             pending_slot: None,
             dirty: false,
+            stroke_reset: false,
             cfg: [typing; NUM_KEYS],
             scaler: [Scaler::new(&typing); NUM_KEYS],
             pairs: [SocdPair::default(); MAX_SOCD_PAIRS],
@@ -204,6 +208,43 @@ impl Engine {
             .ok_or(ProfileError::BadExtras("bind index out of range"))? = bind;
         self.touched(n);
         Ok(())
+    }
+
+    /// Sets the depth-stroke settings of slot `n`. All or nothing. RAM only. `reset` asks the steno path to forget
+    /// what it learned (`take_stroke_reset`).
+    pub fn set_stroke(
+        &mut self,
+        n: usize,
+        cfg: DepthStrokeCfg,
+        reset: bool,
+    ) -> Result<(), ProfileError> {
+        cfg.validate().map_err(ProfileError::BadExtras)?;
+        let p = self.slots.get_mut(n).ok_or(ProfileError::BadSlot)?;
+        let reach = p.stroke.reach;
+        p.stroke = cfg;
+        p.stroke.reach = reach; // the parameters never touch the per-key reach
+        self.stroke_reset |= reset;
+        Ok(())
+    }
+
+    /// Sets the reach of keys `first ..` of slot `n` to `values`. All or nothing. RAM only.
+    pub fn set_reach(&mut self, n: usize, first: usize, values: &[u8]) -> Result<(), ProfileError> {
+        let p = self.slots.get_mut(n).ok_or(ProfileError::BadSlot)?;
+        if first + values.len() > NUM_KEYS {
+            return Err(ProfileError::BadKey(first + values.len() - 1));
+        }
+        let mut trial = p.stroke;
+        trial.reach[first..first + values.len()].copy_from_slice(values);
+        trial.validate().map_err(ProfileError::BadExtras)?;
+        p.stroke = trial;
+        Ok(())
+    }
+
+    /// Whether the host asked to forget the learned stroke envelope, once.
+    pub const fn take_stroke_reset(&mut self) -> bool {
+        let r = self.stroke_reset;
+        self.stroke_reset = false;
+        r
     }
 
     /// Selects slot `n`; takes effect at the start of the next scan. RAM only.

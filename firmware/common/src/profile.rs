@@ -19,8 +19,11 @@
 //! | 12                | 1     | slot count                                                    |
 //! | 13                | 1     | boot slot (the slot that was active when the page was saved)  |
 //! | 14                | 2     | reserved, 0                                                   |
-//! | 16 + s * SLOT_LEN | ...   | slot s: `NUM_KEYS` x `KEY_PARAMS_LEN`, `MAX_SOCD_PAIRS` x `SOCD_PAIR_LEN`, `EXTRAS_LEN` (WASD mode, depth binds) |
+//! | 16 + s * SLOT_LEN | ...   | slot s: `NUM_KEYS` x `KEY_PARAMS_LEN`, `MAX_SOCD_PAIRS` x `SOCD_PAIR_LEN`, `EXTRAS_LEN` (WASD mode, depth binds), `STROKE_LEN` (depth-aware stroke settings, version 3) |
 //! | `PAGE_CRC_OFFSET` | 4     | CRC-32 of everything before it                                |
+//!
+//! A version 2 page (no stroke settings, `SLOT_LEN_V2` per slot) still loads: its slots get the stroke settings off, and
+//! the next save writes version 3.
 //!
 //! Anything wrong (erased, other version, other key table or key count, CRC, a value that does not validate)
 //! rejects the whole page and the firmware boots into the typing defaults.
@@ -31,6 +34,7 @@ use crate::keytable::{NUM_KEYS, TABLE_HASH};
 use crate::rt::RtConfig;
 use crate::settings::{RT, TRAVEL_FULL};
 use crate::socd::{MAX_SOCD_PAIRS, SocdMode, SocdPair, pairs_consistent};
+use crate::strokecfg::{DepthStrokeCfg, STROKE_LEN};
 
 pub const NUM_SLOTS: usize = 4;
 /// Slot names (fixed; the host tool shows them).
@@ -40,14 +44,23 @@ pub const DEFAULT_BOOT_SLOT: usize = 1;
 
 pub const KEY_PARAMS_LEN: usize = 13;
 pub const SOCD_PAIR_LEN: usize = 6;
-pub const SLOT_LEN: usize = NUM_KEYS * KEY_PARAMS_LEN + MAX_SOCD_PAIRS * SOCD_PAIR_LEN + EXTRAS_LEN;
+/// A slot in a version 2 page: no stroke settings.
+pub const SLOT_LEN_V2: usize =
+    NUM_KEYS * KEY_PARAMS_LEN + MAX_SOCD_PAIRS * SOCD_PAIR_LEN + EXTRAS_LEN;
+pub const SLOT_LEN: usize = SLOT_LEN_V2 + STROKE_LEN;
 
 pub const PAGE_MAGIC: u32 = u32::from_le_bytes(*b"STPF");
 /// 2: every slot carries `Extras` (analog WASD, depth binds). Version 1 pages (never written on a real board) are refused.
-pub const PAGE_VERSION: u16 = 2;
+///
+/// 3: every slot also carries the depth-stroke settings; a version 2 page is read with those off.
+pub const PAGE_VERSION: u16 = 3;
+/// The version before the depth-stroke settings.
+pub const PAGE_VERSION_V2: u16 = 2;
 pub const HEADER_LEN: usize = 16;
 pub const PAGE_CRC_OFFSET: usize = HEADER_LEN + NUM_SLOTS * SLOT_LEN;
 pub const PAGE_LEN: usize = PAGE_CRC_OFFSET + 4;
+const PAGE_CRC_OFFSET_V2: usize = HEADER_LEN + NUM_SLOTS * SLOT_LEN_V2;
+const PAGE_LEN_V2: usize = PAGE_CRC_OFFSET_V2 + 4;
 /// `PAGE_LEN` rounded up to the 16-byte flash programming row.
 pub const PAGE_BYTES: usize = PAGE_LEN.div_ceil(16) * 16;
 
@@ -236,6 +249,8 @@ pub struct Profile {
     pub socd: [SocdPair; MAX_SOCD_PAIRS],
     /// Analog WASD and depth binds.
     pub extras: Extras,
+    /// Depth-aware stroke detection (the steno slot uses it).
+    pub stroke: DepthStrokeCfg,
 }
 
 impl Profile {
@@ -250,6 +265,7 @@ impl Profile {
                 hysteresis: 0,
             }; MAX_SOCD_PAIRS],
             extras: Extras::new(),
+            stroke: DepthStrokeCfg::OFF,
         }
     }
 
@@ -313,6 +329,7 @@ impl Profile {
             k.validate().map_err(|e| ProfileError::BadParams(i, e))?;
         }
         self.extras.validate().map_err(ProfileError::BadExtras)?;
+        self.stroke.validate().map_err(ProfileError::BadExtras)?;
         if pairs_consistent(&self.socd) {
             Ok(())
         } else {
@@ -387,6 +404,8 @@ impl ProfileSet {
                 o += SOCD_PAIR_LEN;
             }
             b[o..o + EXTRAS_LEN].copy_from_slice(&slot.extras.encode());
+            o += EXTRAS_LEN;
+            b[o..o + STROKE_LEN].copy_from_slice(&slot.stroke.encode());
         }
         let mut crc = Crc32::new();
         crc.update(&b[..PAGE_CRC_OFFSET]);
@@ -395,10 +414,16 @@ impl ProfileSet {
     }
 
     pub fn deserialize(b: &[u8]) -> Result<Self, PageError> {
-        if b.len() < PAGE_LEN {
+        // Version 2 (before the stroke settings) is read with them off; anything else must be the current version.
+        let (slot_len, crc_at, page_len) =
+            match b.get(4..6).map(|v| u16::from_le_bytes([v[0], v[1]])) {
+                Some(PAGE_VERSION_V2) => (SLOT_LEN_V2, PAGE_CRC_OFFSET_V2, PAGE_LEN_V2),
+                _ => (SLOT_LEN, PAGE_CRC_OFFSET, PAGE_LEN),
+            };
+        if b.len() < page_len {
             return Err(PageError::TooShort);
         }
-        if b[..PAGE_LEN].iter().all(|&x| x == 0xFF) {
+        if b[..page_len].iter().all(|&x| x == 0xFF) {
             return Err(PageError::Erased);
         }
         let u16_at = |o: usize| u16::from_le_bytes([b[o], b[o + 1]]);
@@ -406,7 +431,7 @@ impl ProfileSet {
         if u32_at(0) != PAGE_MAGIC {
             return Err(PageError::BadMagic);
         }
-        if u16_at(4) != PAGE_VERSION {
+        if u16_at(4) != PAGE_VERSION && u16_at(4) != PAGE_VERSION_V2 {
             return Err(PageError::BadVersion(u16_at(4)));
         }
         if u16_at(6) as usize != NUM_KEYS {
@@ -416,8 +441,8 @@ impl ProfileSet {
             return Err(PageError::SlotCount(b[12]));
         }
         let mut crc = Crc32::new();
-        crc.update(&b[..PAGE_CRC_OFFSET]);
-        if crc.finish() != u32_at(PAGE_CRC_OFFSET) {
+        crc.update(&b[..crc_at]);
+        if crc.finish() != u32_at(crc_at) {
             return Err(PageError::BadCrc);
         }
         if u32_at(8) != TABLE_HASH {
@@ -430,7 +455,7 @@ impl ProfileSet {
         let mut set = Self::defaults();
         set.boot_slot = boot_slot;
         for (s, slot) in set.slots.iter_mut().enumerate() {
-            let mut o = HEADER_LEN + s * SLOT_LEN;
+            let mut o = HEADER_LEN + s * slot_len;
             for k in &mut slot.keys {
                 *k = KeyParams::decode(&b[o..]).ok_or(PageError::BadContent(s))?;
                 o += KEY_PARAMS_LEN;
@@ -448,6 +473,10 @@ impl ProfileSet {
                 o += SOCD_PAIR_LEN;
             }
             slot.extras = Extras::decode(&b[o..]).ok_or(PageError::BadContent(s))?;
+            o += EXTRAS_LEN;
+            if slot_len == SLOT_LEN {
+                slot.stroke = DepthStrokeCfg::decode(&b[o..]).ok_or(PageError::BadContent(s))?;
+            }
             slot.validate().map_err(|_| PageError::BadContent(s))?;
         }
         Ok(set)

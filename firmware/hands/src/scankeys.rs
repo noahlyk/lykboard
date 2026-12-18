@@ -6,9 +6,11 @@
 //! taken: profile and mode switches wait for it.
 
 use crate::capture::{Capture, StenoMap};
+use crate::depthstroke::DepthStroke;
 use crate::link::HandsLink;
 use crate::mode::{Mode, ModeSwitch};
 use steno_common::keytable::{NUM_KEYS, key_index};
+use steno_common::strokecfg::DepthStrokeCfg;
 use steno_protocol::link::{keys as typed, repeat};
 
 const fn at(id: &str) -> usize {
@@ -34,9 +36,20 @@ pub struct Scan {
     pub any_down: bool,
 }
 
+/// The depth side of a scan: the calibrated depths (thousandths of travel after the dead zones), the profile's
+/// stroke settings and a microsecond clock.
+#[derive(Clone, Copy, Debug)]
+pub struct Depths<'a> {
+    pub depth: &'a [u16; NUM_KEYS],
+    pub cfg: &'a DepthStrokeCfg,
+    pub now_us: u32,
+}
+
 pub struct ScanKeys {
     mode: ModeSwitch,
     capture: Capture,
+    /// Depth-aware stroke detection (`depthstroke`), used when the profile enables it
+    depth: DepthStroke,
     /// The steno keys' state last scan
     down: [bool; NUM_KEYS],
     /// Keys down since calibration ran
@@ -58,6 +71,7 @@ impl ScanKeys {
         Self {
             mode: ModeSwitch::new(),
             capture: Capture::new(StenoMap::LYK),
+            depth: DepthStroke::new(),
             down: [false; NUM_KEYS],
             muted: [false; NUM_KEYS],
             dropped: 0,
@@ -66,21 +80,49 @@ impl ScanKeys {
     }
 
     /// Forgets the chord being held.
-    pub const fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.capture.clear();
+        self.depth.reset_state();
         self.down = [false; NUM_KEYS];
         self.esc_down = false;
     }
 
+    /// Forgets what the depth-aware detection learned about the keys (the host asked, or a profile was reloaded).
+    pub fn reset_learned(&mut self) {
+        self.depth.reset_envelope();
+    }
+
+    /// The depth-aware stroke detection, for reading what it learned.
+    pub const fn depth_stroke(&self) -> &DepthStroke {
+        &self.depth
+    }
+
+    /// [`Self::scan_depth`] without depths: the steno keys are the ones the rapid-trigger engine says are down.
     pub fn scan(
         &mut self,
         link: &mut HandsLink,
         steno_profile: bool,
         calibrating: bool,
-        mut keys: [bool; NUM_KEYS],
+        keys: [bool; NUM_KEYS],
         ms: u32,
     ) -> Scan {
-        let any_down = keys.contains(&true);
+        self.scan_depth(link, steno_profile, calibrating, keys, None, ms)
+    }
+
+    /// One scan. `keys` are the keys the rapid-trigger engine says are down; with `depths` whose settings are enabled the
+    /// steno keys are instead judged by depth and speed (`depthstroke`), and everything after that (chords, the
+    /// brain's first-up question, repeat) is as it was.
+    pub fn scan_depth(
+        &mut self,
+        link: &mut HandsLink,
+        steno_profile: bool,
+        calibrating: bool,
+        mut keys: [bool; NUM_KEYS],
+        depths: Option<Depths<'_>>,
+        ms: u32,
+    ) -> Scan {
+        // A key still held after its stroke was committed (depth mode) is a finger on the board too
+        let any_down = keys.contains(&true) || self.depth.busy();
         if calibrating {
             self.muted = keys;
             self.clear();
@@ -114,24 +156,71 @@ impl ScanKeys {
         if leaving || pressed_esc {
             self.capture.discard();
         }
-        for (i, d) in keys.iter_mut().enumerate() {
-            if !self.capture.map().is_steno(i) {
-                continue;
-            }
-            if *d != self.down[i] {
-                self.down[i] = *d;
-                if *d {
-                    if !leaving {
-                        self.capture.press_at(i, ms);
-                    }
-                } else if let Some(stroke) = self.capture.release_at(i, ms)
-                    && !link.stroke(stroke, repeat::NO, ms)
-                {
-                    self.dropped += 1;
+        let depths = depths.filter(|d| d.cfg.enabled);
+        let Some(depths) = depths else {
+            self.depth.reset_state();
+            for (i, d) in keys.iter_mut().enumerate() {
+                if !self.capture.map().is_steno(i) {
+                    continue;
                 }
+                if *d != self.down[i] {
+                    self.down[i] = *d;
+                    self.edge(link, i, *d, leaving, ms);
+                }
+                *d = false;
             }
-            *d = false;
+            return self.finish(link, keys, any_down, ms);
+        };
+        // Depth mode: the detector's key states stand in for the steno keys. Whatever calibration muted reads as up.
+        if leaving || pressed_esc {
+            self.depth.reset_state();
         }
+        let mut depth = *depths.depth;
+        for (x, m) in depth.iter_mut().zip(&self.muted) {
+            if *m {
+                *x = 0;
+            }
+        }
+        let virt = *self
+            .depth
+            .step(depths.cfg, self.capture.map(), &depth, depths.now_us);
+        // A stroke commits as one scan's key-ups, and a key that lands in the same scan starts the next one: the key-ups
+        // go first
+        for pass in [false, true] {
+            for (i, d) in keys.iter_mut().enumerate() {
+                if !self.capture.map().is_steno(i) {
+                    continue;
+                }
+                if virt[i] != self.down[i] && virt[i] == pass {
+                    self.down[i] = virt[i];
+                    self.edge(link, i, virt[i], leaving, ms);
+                }
+                *d = false;
+            }
+        }
+        self.finish(link, keys, any_down, ms)
+    }
+
+    /// One steno key changed to `down`.
+    fn edge(&mut self, link: &mut HandsLink, i: usize, down: bool, leaving: bool, ms: u32) {
+        if down {
+            if !leaving {
+                self.capture.press_at(i, ms);
+            }
+        } else if let Some(stroke) = self.capture.release_at(i, ms)
+            && !link.stroke(stroke, repeat::NO, ms)
+        {
+            self.dropped += 1;
+        }
+    }
+
+    fn finish(
+        &mut self,
+        link: &mut HandsLink,
+        keys: [bool; NUM_KEYS],
+        any_down: bool,
+        ms: u32,
+    ) -> Scan {
         if let Some((stroke, released)) = self.capture.take_question() {
             link.key_up(stroke, released);
         }
