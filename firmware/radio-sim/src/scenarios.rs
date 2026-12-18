@@ -239,9 +239,12 @@ pub fn all() -> Vec<Scenario> {
         steno(),
         vec![],
         // what is typed while the link is blacked out is lost (a fade of 1 s in 6 is 17 % of the time)
+        // (with the transmit power raised automatically a fading link delivers part of it late instead of not at all:
+        // lost 222 to 177 of 2146 states, and a key can be down at the host for the 0.5 s the backlog takes to drain)
         Budget {
             max_loss: 0.13,
             p99_ms: Some(1000.0),
+            max_stuck_ms: 600.0,
             ..Budget::HOSTILE
         },
     );
@@ -515,18 +518,52 @@ pub fn all() -> Vec<Scenario> {
         vec![],
         Budget::HOSTILE,
     );
-    for s in &mut v {
-        if matches!(s.name, "wifi1-60" | "wifi-two-1-11") {
-            s.known = Some(
-                "baseline before channel adaptation: the dongle sits on RF channel 5 under Wi-Fi 1",
-            );
-        }
-        if s.name == "wifi-saturated" {
-            s.known = Some(
-                "no channel adaptation: the dongle starts on RF channel 5 (under Wi-Fi 1) and moves only after 250 ms of silence",
-            );
-        }
-    }
+    let mut c = base(66);
+    c.air.interferers = vec![];
+    add(
+        "wifi13-arrives",
+        "clean air, then at 10 s a Wi-Fi network on channel 13 (70 % airtime) covers the dongle's channel 78 and stays: the link must move",
+        60,
+        c,
+        steno(),
+        vec![(
+            10 * S,
+            Action::SetInterferers(vec![Interferer::wifi_channel("wifi13", 13, 0.7)]),
+        )],
+        Budget::HOSTILE,
+    );
+    let mut c = base(67);
+    c.air.interferers = vec![];
+    add(
+        "wifi-comes-and-goes",
+        "networks come and go: channel 13 at 60 % from 10 s, gone at 25 s, channels 1 and 11 at 60 % from 30 s, a microwave oven from 45 s",
+        75,
+        c,
+        steno(),
+        vec![
+            (
+                10 * S,
+                Action::SetInterferers(vec![Interferer::wifi_channel("wifi13", 13, 0.6)]),
+            ),
+            (25 * S, Action::SetInterferers(vec![])),
+            (
+                30 * S,
+                Action::SetInterferers(vec![
+                    Interferer::wifi_channel("wifi-a", 1, 0.6),
+                    Interferer::wifi_channel("wifi-b", 11, 0.6),
+                ]),
+            ),
+            (
+                45 * S,
+                Action::SetInterferers(vec![
+                    Interferer::wifi_channel("wifi-a", 1, 0.6),
+                    Interferer::wifi_channel("wifi-b", 11, 0.6),
+                    Interferer::microwave(0.5),
+                ]),
+            ),
+        ],
+        Budget::HOSTILE,
+    );
     v
 }
 

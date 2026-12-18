@@ -102,7 +102,8 @@ fn every_single_bit_flip_of_the_handshake_is_refused() {
     for bit in 0..hello.bytes().len() * 8 {
         let mut b = hello.bytes().to_vec();
         b[bit / 8] ^= 1 << (bit % 8);
-        let (ev, answered) = events(&mut d, &b, 12);
+        // one every 10 ms: the dongle checks a stranger's HELLO only while it has the tokens for it
+        let (ev, answered) = events(&mut d, &b, 12 + 10 * bit as u32);
         assert_eq!(
             (ev, answered),
             (0, false),
@@ -110,7 +111,7 @@ fn every_single_bit_flip_of_the_handshake_is_refused() {
         );
     }
     let challenge = d
-        .on_packet(hello.bytes(), 13, || [4; 16])
+        .on_packet(hello.bytes(), 13 + 10 * 400, || [4; 16])
         .answer
         .expect("challenge");
     for bit in 0..challenge.bytes().len() * 8 {
@@ -406,23 +407,20 @@ fn the_millisecond_clock_wrapping_does_not_stick_a_key_or_drop_a_report() {
 }
 
 #[test]
-fn stale_data_withheld_by_an_attacker_is_taken_while_its_session_is_live() {
-    // KNOWN LIMITATION (documented in docs/wireless-sim-report.md): freshness is the counter only. An attacker who
-    // records a data packet the dongle never heard and delivers it later, while the dongle still holds that session,
-    // gets a stale key state through (it is released after RELEASE_AFTER_MS). The keyboard's own packet repeat is the
-    // same bytes, so this is indistinguishable from a late delivery; fixing it needs a clock both ends share.
-    let mut p = settled(12);
-    p.press(&[key::X]);
-    p.now += 1;
-    let kr = &mut p.kr;
-    let held_back = p.kb.poll(p.now, 100, || kr.nonce()).expect("packet");
-    // never delivered; the keyboard gives up and later starts a new session, but meanwhile (dongle unchanged):
-    p.now += 5000;
-    let (ev, _) = events(&mut p.d, held_back.bytes(), p.now);
-    assert_eq!(
-        ev, 1,
-        "the model of the limitation changed: re-read the docs"
-    );
-    let _ = packet(held_back.bytes());
+fn stale_data_withheld_by_an_attacker_is_refused_after_the_age_limit() {
+    // Freshness is the keyboard's session clock inside the sealed part (docs/wireless.md, Security): a packet the
+    // dongle never heard, delivered later than `MAX_AGE_MS` after it was made, is refused. Shortly after, it is not
+    // distinguishable from a late repeat and still goes through (the keys are released after RELEASE_AFTER_MS).
+    for (delay, accepted) in [(100u32, true), (350, true), (500, false), (5000, false)] {
+        let mut p = settled(12);
+        p.press(&[key::X]);
+        p.now += 1;
+        let kr = &mut p.kr;
+        let held_back = p.kb.poll(p.now, 100, || kr.nonce()).expect("packet");
+        p.now += delay;
+        let (ev, _) = events(&mut p.d, held_back.bytes(), p.now);
+        assert_eq!(ev == 1, accepted, "delivered {delay} ms late");
+    }
+    let _ = packet(&[3]);
     let _: Report = kb(&[]);
 }

@@ -1,6 +1,8 @@
 //! The 2.4 GHz air: what happens to a packet between two antennas. Every figure here is an assumption of the
 //! simulation (see `docs/wireless-sim-report.md`, "Assumptions"), not a measurement.
 
+use radio_link::channels::Reading;
+
 use crate::rng::{Rng, mix};
 
 /// 2 Mbit/s: 1 preamble + 5 address + 1 length + payload + 2 CRC bytes, 4 us each.
@@ -221,6 +223,20 @@ impl AirModel {
             };
             on(t) || on(t + air)
         })
+    }
+
+    /// What the radio's energy detector reads on `ch` over `dwell_us` from `t`: the share of 40 samples at which an
+    /// interferer is on (strong, about -50 dBm: it would damage our packet), and the peak.
+    pub fn energy(&self, t: u64, ch: u8, dwell_us: u32) -> Reading {
+        const SAMPLES: u32 = 40;
+        let mut busy = 0;
+        for k in 0..SAMPLES {
+            let at = t + u64::from(dwell_us) * u64::from(k) / u64::from(SAMPLES);
+            if self.interfered(at, ch, 0) {
+                busy += 1;
+            }
+        }
+        Reading::from_counts(busy, SAMPLES, if busy > 0 { 50 } else { 100 })
     }
 
     /// One packet over the air at `t` on `ch` (MHz above 2400) sent at `tx_dbm`: what arrives, if anything.

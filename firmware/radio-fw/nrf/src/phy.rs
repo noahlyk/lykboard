@@ -16,6 +16,7 @@ use embassy_nrf::pac::radio::vals;
 use embassy_sync::waitqueue::AtomicWaker;
 use embassy_time::{Duration, Instant};
 use radio_link::air::{MAX_PACKET, Packet};
+use radio_link::channels::Reading;
 
 /// The answer must have arrived this long after our packet left.
 const ANSWER_TIMEOUT: Duration = Duration::from_micros(1500);
@@ -168,6 +169,46 @@ impl Phy {
             return None;
         }
         self.received()
+    }
+
+    /// How busy `channel` is over `dwell_us`: the receiver listens and the RSSI is sampled 40 times (`channels::Reading`:
+    /// the share of samples at -75 dBm or stronger, and the strongest). Ends with the radio disabled. UNVERIFIED on
+    /// hardware: the RSSI sampling time, and whether -75 dBm is the right threshold for "would damage our packet"
+    /// (`channels::Reading` documents the assumption).
+    pub fn energy(&mut self, channel: u8, dwell_us: u32) -> Reading {
+        const SAMPLES: u32 = 40;
+        /// RSSISAMPLE reads dBm below zero: 75 is -75 dBm.
+        const BUSY_NEG_DBM: u8 = 75;
+        stop();
+        Self::set_channel(channel);
+        RADIO.shorts().write(|w| w.set_ready_start(true));
+        RADIO.events_ready().write_value(0);
+        RADIO.tasks_rxen().write_value(1);
+        let start = Instant::now();
+        while RADIO.events_ready().read() == 0 {
+            if start.elapsed() > TX_TIMEOUT {
+                stop();
+                return Reading::QUIET;
+            }
+        }
+        let (mut busy, mut peak) = (0u32, 127u8);
+        for _ in 0..SAMPLES {
+            RADIO.events_rssiend().write_value(0);
+            RADIO.tasks_rssistart().write_value(1);
+            let mut spins = 0u32;
+            while RADIO.events_rssiend().read() == 0 && spins < 2000 {
+                spins += 1;
+            }
+            let v = RADIO.rssisample().read().rssisample();
+            if v <= BUSY_NEG_DBM {
+                busy += 1;
+            }
+            peak = peak.min(v);
+            // the core runs at 64 MHz
+            cortex_m::asm::delay(dwell_us * 64 / SAMPLES);
+        }
+        stop();
+        Reading::from_counts(busy, SAMPLES, peak)
     }
 
     /// The dongle's answer, right after `receive`.

@@ -21,7 +21,7 @@ use radio_link::uart::{Decoder, Inbox, MAX_FRAME, Outgoing};
 fn state_sizes_stay_under_their_budgets() {
     let sizes = [
         ("Keyboard", size_of::<Keyboard>(), 1800),
-        ("Dongle", size_of::<Dongle>(), 300),
+        ("Dongle", size_of::<Dongle>(), 560),
         ("ReportQueue", size_of::<ReportQueue>(), 1540),
         ("Packet", size_of::<Packet>(), 56),
         ("Reply", size_of::<Reply>(), 150),
@@ -44,7 +44,7 @@ fn state_sizes_stay_under_their_budgets() {
     println!("dongle logic state {dongle_state} B of 4,332 B static RAM");
     assert!(keyboard_state < 2200);
     assert!(
-        dongle_state < 500,
+        dongle_state < 700,
         "the dongle's whole static RAM is 4,332 B"
     );
 }

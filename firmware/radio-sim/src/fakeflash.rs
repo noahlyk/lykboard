@@ -1,10 +1,10 @@
 //! A fake nRF52840 flash with two settings pages, to cut the power at every step of a save.
 //!
-//! This repeats the order of `radio-fw/nrf/src/store.rs` and the receiver's `save` (erase page 0, write it, erase page 1,
-//! write it) and its `load` (the first page that reads as something other than defaults); the real code runs only on
-//! the chip, so this is a model of it, not a test of it. The record format is the real `radio_link::settings`.
+//! The save and load logic is the real `radio_link::settings::{save, load}` (the firmware calls the same functions); only
+//! the flash under it is a model (erase and write are steps; a cut leaves junk in the page being erased or the word being
+//! written).
 
-use radio_link::settings::{LEN, Settings};
+use radio_link::settings::{self, LEN, Settings, Slot};
 
 use crate::rng::Rng;
 
@@ -20,6 +20,8 @@ pub struct FakeFlash {
     /// Steps left before the power goes; `None`: never.
     pub budget: Option<u64>,
     pub steps_done: u64,
+    /// Where the running firmware believes the newest record is (RAM: lost at a power cut, rebuilt by `reboot`).
+    pub slot: Slot,
     rng: Rng,
 }
 
@@ -29,6 +31,7 @@ impl FakeFlash {
             pages: [[0xFF; PAGE]; 2],
             budget: None,
             steps_done: 0,
+            slot: Slot { page: 1, seq: 0 },
             rng: Rng::new(seed),
         }
     }
@@ -79,29 +82,37 @@ impl FakeFlash {
         Ok(())
     }
 
+    /// `radio_link::settings::save`: the real code, on the fake pages.
     pub fn save(&mut self, s: &Settings) -> Result<(), PowerLoss> {
-        let b = s.serialize();
-        for page in 0..2 {
-            self.erase(page)?;
-            self.write(page, &b)?;
+        let mut at = self.slot;
+        let cell = std::cell::RefCell::new(&mut *self);
+        let r = settings::save(
+            |p| cell.borrow_mut().erase(p),
+            |p, b| cell.borrow_mut().write(p, b),
+            s,
+            &mut at,
+        );
+        if r.is_ok() {
+            self.slot = at;
         }
-        Ok(())
+        r
     }
 
+    /// `radio_link::settings::load` on the pages as they are (what the chip reads after a power-up). Does not touch the
+    /// slot the running firmware remembers: `reboot` does.
     pub fn load(&self) -> Settings {
-        for p in &self.pages {
-            let mut b = [0u8; LEN];
-            b.copy_from_slice(&p[..LEN]);
-            let s = Settings::deserialize(&b);
-            if s != Settings::default() {
-                return s;
-            }
-        }
-        Settings::default()
+        settings::load(|p, out| out.copy_from_slice(&self.pages[p][..LEN])).0
     }
 
-    /// Steps one save takes (erase, 24 words, erase, 24 words).
+    /// A power-up: the settings, and the RAM state (where the newest record is) rebuilt from the pages.
+    pub fn reboot(&mut self) -> Settings {
+        let (s, slot) = settings::load(|p, out| out.copy_from_slice(&self.pages[p][..LEN]));
+        self.slot = slot;
+        s
+    }
+
+    /// Steps one save takes (one erase and 24 words).
     pub const fn save_steps() -> u64 {
-        2 * (1 + (LEN / WORD) as u64)
+        1 + (LEN / WORD) as u64
     }
 }

@@ -55,10 +55,9 @@ use embassy_usb::class::hid::{
 };
 use embassy_usb::control::OutResponse;
 use embassy_usb::{Builder, UsbDevice};
-use embedded_storage::nor_flash::NorFlash;
 use lykboard_nrf::phy::{self, Phy};
-use lykboard_nrf::store::{PAGE, PAGES};
 use radio_link::air::{Dongle, Event, MAX_PACKET, NONCE_LEN, fingerprint, radio_address};
+use radio_link::channels::{PROBE_US, Scan};
 use radio_link::report::Report;
 use radio_link::settings::Settings;
 use radio_link::uart::{LinkState, Mode};
@@ -284,6 +283,17 @@ async fn radio_task(mut phy: Phy, mut rng: Rng<'static, embassy_nrf::mode::Block
         phy.configure(radio_address(&key));
         let mut dongle = Dongle::new(key);
         while !REKEY.signaled() {
+            // At start, and when alone for long: measure every channel and pick the quietest (`radio_link::channels`).
+            // The radio is deaf for about 120 ms; the USB tasks get a turn between channels.
+            if dongle.wants_scan(Instant::now().as_millis() as u32) {
+                let mut scan = Scan::new();
+                while let Some((ch, dwell)) = scan.next() {
+                    scan.record(phy.energy(ch, dwell));
+                    embassy_futures::yield_now().await;
+                }
+                dongle.apply_scan(scan.costs(), Instant::now().as_millis() as u32);
+                continue;
+            }
             let deadline = Instant::now() + Duration::from_millis(5);
             let packet = phy.receive(dongle.channel(), deadline).await;
             let now = Instant::now().as_millis() as u32;
@@ -296,6 +306,13 @@ async fn radio_task(mut phy: Phy, mut rng: Rng<'static, embassy_nrf::mode::Block
                 });
                 if let Some(a) = reply.answer {
                     phy.answer(a.bytes());
+                    // quiet for a while and just answered: the next packet is a keepalive away, so look at one more
+                    // channel for `PROBE_US` (idle only; `Dongle::probe_request`)
+                    let at = Instant::now().as_millis() as u32;
+                    if let Some(ch) = dongle.probe_request(at) {
+                        let r = phy.energy(ch, PROBE_US);
+                        dongle.probe_done(ch, r, Instant::now().as_millis() as u32);
+                    }
                 }
                 for e in reply.events.into_iter().flatten() {
                     match e {
@@ -312,14 +329,9 @@ async fn radio_task(mut phy: Phy, mut rng: Rng<'static, embassy_nrf::mode::Block
     }
 }
 
-/// Writes both copies of the settings.
+/// Writes the settings as the next record (`lykboard_nrf::store`).
 fn save(flash: &mut Nvmc<'static>, s: &Settings) -> bool {
-    let b = s.serialize();
-    let mut ok = false;
-    for at in PAGES {
-        ok |= flash.erase(at, at + PAGE).is_ok() && flash.write(at, &b).is_ok();
-    }
-    ok
+    lykboard_nrf::store::save_blocking(flash, s)
 }
 
 type Flash = &'static Mutex<ThreadModeRawMutex, core::cell::RefCell<&'static mut Nvmc<'static>>>;

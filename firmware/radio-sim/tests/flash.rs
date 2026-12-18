@@ -1,5 +1,5 @@
-//! The settings record in two flash pages with the power cut at every step of a save. The store is a model of
-//! `radio-fw/nrf/src/store.rs` (same order of erase and write, same load); the record is the real one.
+//! The settings record in two flash pages with the power cut at every step of a save. The save and load are the real
+//! `radio_link::settings` code (the firmware calls the same functions); the flash under them is a model.
 
 // A host-only test harness: the pedantic and nursery groups (set globally on this machine) are not worth the noise here.
 #![allow(clippy::pedantic, clippy::nursery)]
@@ -28,28 +28,67 @@ fn settings(i: u8) -> Settings {
 #[test]
 fn a_cut_at_every_step_of_a_save_leaves_the_old_or_the_new_record() {
     let steps = FakeFlash::save_steps();
-    for old in [0u8, 1, 2, 7] {
+    for saves_before in [1u8, 2, 3, 6] {
         for cut in 0..=steps {
             for seed in 0..4u64 {
                 let mut f = FakeFlash::blank(seed);
-                f.save(&settings(old)).unwrap();
-                let was = f.load();
-                assert_eq!(was, settings(old));
+                f.reboot();
+                for i in 0..saves_before {
+                    f.save(&settings(10 + i)).unwrap();
+                }
+                let old = settings(10 + saves_before - 1);
+                assert_eq!(f.load(), old);
                 f.budget = Some(cut);
                 let r = f.save(&settings(9));
                 f.budget = None;
-                let got = f.load();
+                // the power comes back: the firmware reads the pages again
+                let got = f.reboot();
                 if r.is_ok() {
                     assert_eq!(got, settings(9));
                 } else {
                     assert!(
-                        got == settings(old) || got == settings(9),
-                        "cut at step {cut} of {steps} (old {old}): the record reads as {got:?}"
+                        got == old || got == settings(9),
+                        "cut at step {cut} of {steps} ({saves_before} saves before): the record reads as {got:?}"
                     );
+                    assert_ne!(got, Settings::default());
                 }
                 // and the next save always works, whatever the pages look like
                 f.save(&settings(11)).unwrap();
-                assert_eq!(f.load(), settings(11));
+                assert_eq!(f.reboot(), settings(11));
+            }
+        }
+    }
+}
+
+#[test]
+fn two_power_cuts_in_two_consecutive_saves_never_lose_the_record() {
+    // The old design lost the record when a cut in the second page's write was followed by another in the next save.
+    // Every pair of cut points, from several histories.
+    let steps = FakeFlash::save_steps();
+    for saves_before in [1u8, 2, 3] {
+        for cut1 in 0..=steps {
+            for cut2 in 0..=steps {
+                for seed in 0..3u64 {
+                    let mut f = FakeFlash::blank(seed);
+                    f.reboot();
+                    for i in 0..saves_before {
+                        f.save(&settings(10 + i)).unwrap();
+                    }
+                    let a = settings(10 + saves_before - 1);
+                    f.budget = Some(cut1);
+                    let _ = f.save(&settings(20));
+                    f.budget = None;
+                    f.reboot();
+                    f.budget = Some(cut2);
+                    let _ = f.save(&settings(21));
+                    f.budget = None;
+                    let got = f.reboot();
+                    assert!(
+                        got == a || got == settings(20) || got == settings(21),
+                        "cuts at {cut1} and {cut2}: the record reads as {got:?}"
+                    );
+                    assert_ne!(got, Settings::default());
+                }
             }
         }
     }
@@ -59,10 +98,11 @@ fn a_cut_at_every_step_of_a_save_leaves_the_old_or_the_new_record() {
 fn the_very_first_save_cut_anywhere_reads_as_defaults_or_the_record() {
     for cut in 0..=FakeFlash::save_steps() {
         let mut f = FakeFlash::blank(1);
+        f.reboot();
         f.budget = Some(cut);
         let _ = f.save(&settings(3));
         f.budget = None;
-        let got = f.load();
+        let got = f.reboot();
         assert!(
             got == Settings::default() || got == settings(3),
             "cut {cut}: {got:?}"
@@ -79,55 +119,66 @@ fn pages_full_of_garbage_read_as_defaults() {
             r.fill(p);
         }
         assert_eq!(f.load(), Settings::default());
+        // and a save still works on top of them
+        f.reboot();
+        f.save(&settings(4)).unwrap();
+        assert_eq!(f.reboot(), settings(4));
     }
 }
 
 #[test]
-fn a_thousand_saves_with_random_cuts_lose_a_record_only_after_two_cuts_in_a_row() {
-    // A cut during the second page leaves one good copy; nothing re-syncs the other at boot, so a second cut during
-    // the next save's first erase leaves none and the radio reads defaults (no key, no bond). Needs two power cuts
-    // in two consecutive saves, each inside a window of milliseconds. Pinned here as a known limit; a boot-time
-    // re-sync of the two pages would shrink it (see docs/wireless-sim-report.md).
+fn many_saves_with_random_cuts_never_lose_a_record_that_was_saved() {
     let mut r = Rng::new(77);
     let mut f = FakeFlash::blank(3);
+    f.reboot();
     let mut done = settings(1);
     f.save(&done).unwrap();
-    let mut consecutive_cuts = 0;
-    let mut lost = 0;
-    for i in 0..3000u32 {
+    let mut cuts = 0;
+    for i in 0..20_000u32 {
         let next = settings(2 + (i % 200) as u8);
-        f.budget = r.chance(0.5).then(|| r.range(0, FakeFlash::save_steps()));
+        f.budget = r.chance(0.6).then(|| r.range(0, FakeFlash::save_steps()));
         let r1 = f.save(&next);
         f.budget = None;
+        // a cut is followed by a power-up; without one the firmware keeps running
+        if r1.is_err() {
+            cuts += 1;
+            f.reboot();
+        }
         let got = f.load();
         if r1.is_ok() {
             assert_eq!(got, next);
             done = next;
-            consecutive_cuts = 0;
-            continue;
-        }
-        consecutive_cuts += 1;
-        if got == next {
-            done = next;
-        } else if got == Settings::default() {
-            if done != Settings::default() {
-                assert!(
-                    consecutive_cuts >= 2,
-                    "step {i}: lost the record after a single cut"
-                );
-                lost += 1;
-            }
-            done = got;
         } else {
-            // the older copy is the one before the last completed save
-            assert!(
-                got == done || got == settings(0) || consecutive_cuts >= 2,
-                "step {i}: {got:?}"
-            );
+            assert!(got == done || got == next, "step {i}: {got:?}");
             done = got;
         }
     }
-    println!(
-        "records lost to two consecutive cuts: {lost} in 3000 saves with a cut in half of them"
-    );
+    println!("{cuts} saves cut in 20000, no record lost");
+}
+
+#[test]
+fn records_written_before_the_sequence_number_existed_still_load_and_are_replaced() {
+    // an old record: the sequence bytes are zeros, CRC over them
+    let old = settings(7).serialize();
+    let mut f = FakeFlash::blank(1);
+    f.pages[0][..old.len()].copy_from_slice(&old);
+    assert_eq!(f.reboot(), settings(7));
+    f.save(&settings(8)).unwrap();
+    assert_eq!(f.reboot(), settings(8));
+    // the old copy is still in page 0 until the next save; the new one (sequence 1) wins
+    f.save(&settings(9)).unwrap();
+    assert_eq!(f.reboot(), settings(9));
+}
+
+#[test]
+fn sequence_numbers_wrap_without_confusing_which_is_newest() {
+    use radio_link::settings::{LEN, Slot};
+    let a = settings(30);
+    let b = settings(31);
+    let mut f = FakeFlash::blank(1);
+    // page 0 holds u32::MAX, page 1 the record after it (0)
+    f.pages[0][..LEN].copy_from_slice(&a.serialize_seq(u32::MAX));
+    f.pages[1][..LEN].copy_from_slice(&b.serialize_seq(0));
+    assert_eq!(f.reboot(), b);
+    assert_eq!(f.slot, Slot { page: 1, seq: 0 });
 }

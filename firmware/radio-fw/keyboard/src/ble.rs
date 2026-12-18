@@ -189,11 +189,14 @@ async fn booted(flash: &mut Flash<'_>) {
 async fn save(flash: &mut Flash<'_>, reset: bool) {
     #[repr(align(4))]
     struct Aligned([u8; radio_link::settings::LEN]);
-    let b = Aligned(state(|s| s.settings.serialize()));
-    for at in PAGES {
-        if NorFlash::erase(flash, at, at + PAGE).await.is_ok() {
-            let _ = NorFlash::write(flash, at, &b.0).await;
-        }
+    // the page that does not hold the newest good record: that one stays readable until the new one is complete
+    let to = lykboard_nrf::store::slot().next();
+    let b = Aligned(state(|s| s.settings.serialize_seq(to.seq)));
+    let at = PAGES[usize::from(to.page)];
+    if NorFlash::erase(flash, at, at + PAGE).await.is_ok()
+        && NorFlash::write(flash, at, &b.0).await.is_ok()
+    {
+        lykboard_nrf::store::set_slot(to);
     }
     if reset {
         cortex_m::peripheral::SCB::sys_reset();

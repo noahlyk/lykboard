@@ -2,7 +2,7 @@
 
 use radio_link::report::Report;
 
-use crate::sim::{Currents, RX_MA, Stats, World};
+use crate::sim::{RX_MA, Stats, World};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Latency {
@@ -160,8 +160,7 @@ pub fn analyze(w: &World) -> Outcome {
         (Some(a), None) => a.1.is_empty(),
     };
     let s = w.stats;
-    let tx_ma = Currents::tx_ma(w.cfg.tx_power);
-    let charge_mas = (s.kb_tx_us as f64 * tx_ma + s.kb_rx_us as f64 * RX_MA) / 1e6;
+    let charge_mas = w.tx_charge_mas + s.kb_rx_us as f64 * RX_MA / 1e6;
     Outcome {
         seconds,
         stats: s,

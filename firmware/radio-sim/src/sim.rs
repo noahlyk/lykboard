@@ -12,10 +12,12 @@
 use std::collections::VecDeque;
 
 use radio_link::air::{
-    ACTIVE_KEEPALIVE_MS, CHANNELS, Dongle, Event, IDLE_KEEPALIVE_MS, Keyboard, Packet, PairKey,
+    ACTIVE_KEEPALIVE_MS, Dongle, Event, IDLE_KEEPALIVE_MS, Keyboard, Packet, PairKey,
 };
+use radio_link::channels::{PROBE_US, Scan};
 use radio_link::report::{Held, Report, all_up};
 use radio_link::settings::Settings;
+use radio_link::txauto::TxAuto;
 use radio_link::uart::{
     ACK_WAIT_MS, Decoder, HELD_REPEAT_MS, HOST_SILENT_MS, Inbox, MAX_FRAME, Numbered, Outgoing,
     Power, ToHost, ToRadio, TxPower, encode,
@@ -133,6 +135,8 @@ pub enum Action {
     InjectRandom,
     SetTxPower(TxPower),
     SetPower(Power),
+    /// The interference changes: this is all there is from now on (a network starts, an oven stops).
+    SetInterferers(Vec<crate::airmodel::Interferer>),
     /// The F723 sends the radio a message (a vendor command that reached it, the power tier ...).
     Send(ToRadio),
 }
@@ -156,8 +160,9 @@ pub struct Stats {
     pub connected_us: u64,
     pub max_f723_queue: usize,
     pub radio_iterations: u64,
-    /// Packets the keyboard sent on each of `CHANNELS`.
-    pub tx_by_channel: [u64; 4],
+    /// Full scans of the air the dongle made, and idle probes of one channel.
+    pub scans: u64,
+    pub probes: u64,
 }
 
 struct Cur {
@@ -186,6 +191,12 @@ pub struct World {
     pub air: AirModel,
     pub usb: Usb,
     pub stats: Stats,
+    /// Packets the keyboard sent on each RF channel (the index).
+    pub tx_by_channel: Vec<u64>,
+    /// The keyboard's automatic transmit power (`radio_link::txauto`), and the power used for each packet (for energy).
+    pub tx_auto: TxAuto,
+    pub tx_auto_on: bool,
+    pub tx_charge_mas: f64,
     /// Every report the F723 handed over: (time, report).
     pub f723_log: Vec<(u64, Report)>,
     /// Times the host lost the device (unplug): its keys are up.
@@ -211,6 +222,8 @@ pub struct World {
     radio_wake: u64,
     last_expire: u32,
     dongle_next: u64,
+    /// The dongle is deaf (measuring the air) until this time.
+    dongle_ready: u64,
     late: Vec<(u64, u8, Vec<u8>)>,
     kb_rng: Rng,
     d_rng: Rng,
@@ -239,6 +252,11 @@ impl World {
             air: AirModel::new(cfg.air.clone(), air_rng, cfg.seed),
             usb: Usb::new(cfg.usb.clone()),
             stats: Stats::default(),
+            tx_by_channel: vec![0; 128],
+            tx_auto: TxAuto::new(),
+            tx_auto_on: true,
+            tx_charge_mas: 0.0,
+            dongle_ready: 0,
             f723_log: Vec::new(),
             host_resets: Vec::new(),
             link_log: Vec::new(),
@@ -284,6 +302,9 @@ impl World {
             cfg,
         };
         w.persist();
+        if w.dongle.is_some() {
+            w.dongle_scan(0, true);
+        }
         w
     }
 
@@ -377,7 +398,7 @@ impl World {
                         .position(|l| l.0 == t)
                         .expect("a late copy is due");
                     let (_, ch, b) = self.late.remove(i);
-                    if self.dongle.as_ref().is_some_and(|d| d.channel() == ch) {
+                    if self.listening(ch, t) {
                         self.stats.late_delivered += 1;
                         self.dongle_rx(&b, now, false);
                     }
@@ -564,10 +585,12 @@ impl World {
                 let (end, answer) = self.exchange(p, t);
                 t = end;
                 let ms = self.ms(t);
+                let answered = answer.is_some();
                 match answer {
                     Some(a) => self.kb.on_answer(a.bytes(), ms),
                     None => self.kb.on_no_answer(),
                 }
+                self.tx_auto.note(answered, self.kb.connected());
                 self.note_link(t);
                 self.radio_uart(t);
             }
@@ -598,17 +621,21 @@ impl World {
     fn exchange(&mut self, p: Packet, t0: u64) -> (u64, Option<Packet>) {
         let ch = self.kb.channel();
         let air = airtime_us(p.bytes().len());
-        let tx_dbm = f64::from(self.cfg.tx_power.dbm());
+        let tx = if self.tx_auto_on {
+            self.tx_auto.power(self.cfg.tx_power)
+        } else {
+            self.cfg.tx_power
+        };
+        let tx_dbm = f64::from(tx.dbm());
         self.stats.air_tx += 1;
-        if let Some(i) = CHANNELS.iter().position(|&c| c == ch) {
-            self.stats.tx_by_channel[i] += 1;
-        }
+        self.tx_by_channel[usize::from(ch)] += 1;
         if p.bytes()[0] == 1 {
             self.stats.hellos += 1;
         }
         let t_air = t0 + RAMP_US;
         let t_rx = t_air + air;
         self.stats.kb_tx_us += RAMP_US + air;
+        self.tx_charge_mas += (RAMP_US + air) as f64 * Currents::tx_ma(tx) / 1e6;
         if self.captured.len() < 4096 {
             self.captured.push(p.bytes().to_vec());
         }
@@ -639,7 +666,7 @@ impl World {
                 let at = t_rx + self.air.rng().range(1000, self.cfg.air.late_max_us);
                 self.late.push((at, ch, b.clone()));
             }
-            if self.dongle.as_ref().is_some_and(|d| d.channel() == ch) {
+            if self.listening(ch, t_rx) {
                 let reply = self.dongle_rx(&b, t_rx, true);
                 if let Some(a) = reply {
                     let a_air = airtime_us(a.bytes().len());
@@ -666,13 +693,55 @@ impl World {
 
     // ---- dongle ----------------------------------------------------------------------------------------------
 
+    /// The dongle is on `ch` and not busy measuring the air at `t`.
+    fn listening(&self, ch: u8, t: u64) -> bool {
+        t >= self.dongle_ready && self.dongle.as_ref().is_some_and(|d| d.channel() == ch)
+    }
+
+    /// The dongle measures every candidate channel (`channels::Scan`), deaf for the time it takes, then picks its map.
+    fn dongle_scan(&mut self, t0: u64, before_run: bool) {
+        let mut scan = Scan::new();
+        let mut t = t0;
+        while let Some((ch, dwell)) = scan.next() {
+            scan.record(self.air.energy(t + RAMP_US, ch, dwell));
+            t += RAMP_US + u64::from(dwell);
+        }
+        let ms = self.ms(if before_run { t0 } else { t });
+        if let Some(d) = self.dongle.as_mut() {
+            d.apply_scan(scan.costs(), ms);
+        }
+        self.stats.scans += 1;
+        if before_run {
+            // the dongle has been plugged in for a while before the run starts: its first scan is not part of it
+            self.dongle_ready = 0;
+            self.dongle_next = DONGLE_LOOP_US;
+        } else {
+            self.dongle_ready = t;
+            self.dclock = self.dclock.max(t);
+            self.dongle_next = t + DONGLE_LOOP_US;
+        }
+    }
+
     /// A packet reaches the dongle at `t`; the answer to send back, if any.
-    fn dongle_rx(&mut self, b: &[u8], t: u64, _live: bool) -> Option<Packet> {
+    fn dongle_rx(&mut self, b: &[u8], t: u64, live: bool) -> Option<Packet> {
         let t = t.max(self.dclock);
         self.dclock = t;
         let ms = self.ms(t);
         let rng = &mut self.d_rng;
         let reply = self.dongle.as_mut()?.on_packet(b, ms, || rng.nonce());
+        // quiet and just answered: the next packet is a keepalive away, so the dongle may look at another channel
+        if live && let Some(a) = reply.answer {
+            let t_end = t + IFS_US + airtime_us(a.bytes().len());
+            let ms_end = self.ms(t_end);
+            if let Some(d) = self.dongle.as_mut()
+                && let Some(ch) = d.probe_request(ms_end)
+            {
+                let r = self.air.energy(t_end + RAMP_US, ch, PROBE_US);
+                d.probe_done(ch, r, ms_end);
+                self.stats.probes += 1;
+                self.dongle_ready = t_end + RAMP_US + u64::from(PROBE_US);
+            }
+        }
         for e in reply.events.into_iter().flatten() {
             self.events_to_host += 1;
             match e {
@@ -693,6 +762,10 @@ impl World {
         let t = t.max(self.dclock);
         self.dclock = t;
         let ms = self.ms(t);
+        if self.dongle.as_ref().is_some_and(|d| d.wants_scan(ms)) {
+            self.dongle_scan(t, false);
+            return;
+        }
         if let Some(d) = self.dongle.as_mut() {
             let rel: Vec<Report> = d.tick(ms).collect();
             for r in rel {
@@ -721,7 +794,7 @@ impl World {
             }
             Action::KeyboardReboot => {
                 // what the flash holds is what comes back
-                self.settings = self.flash.load();
+                self.settings = self.flash.reboot();
                 self.cfg.tx_power = self.settings.tx_power;
                 if let Some(k) = self.settings.key {
                     self.cfg.key = k;
@@ -782,6 +855,7 @@ impl World {
                 self.f.queue.push_back(m);
                 self.f723_start(now);
             }
+            Action::SetInterferers(v) => self.air.cfg.interferers = v,
             Action::SetTxPower(p) => self.cfg.tx_power = p,
             Action::SetPower(p) => self.cfg.power = p,
         }

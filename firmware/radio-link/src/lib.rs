@@ -41,6 +41,7 @@
 
 pub mod air;
 pub mod ble;
+pub mod channels;
 pub mod gesture;
 pub mod image;
 pub mod layout;
@@ -48,6 +49,7 @@ pub mod pins;
 pub mod queue;
 pub mod report;
 pub mod settings;
+pub mod txauto;
 pub mod uart;
 pub mod update;
 pub mod vendor;

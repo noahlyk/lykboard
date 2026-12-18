@@ -3,7 +3,6 @@
 // A host-only test harness: the pedantic and nursery groups (set globally on this machine) are not worth the noise here.
 #![allow(clippy::pedantic, clippy::nursery)]
 
-use radio_link::air::CHANNELS;
 use radio_link::queue::DEPTH;
 use radio_link::report::Report;
 use radio_sim::airmodel::{AirConfig, Fade, Interferer};
@@ -70,7 +69,7 @@ fn wifi_on_the_dongles_channel_is_worked_around_by_the_keyboard_hopping_up_to_a_
 }
 
 #[test]
-fn the_keyboard_sweeps_all_four_channels_while_nobody_answers() {
+fn the_keyboard_sweeps_every_candidate_while_nobody_answers_and_visits_its_map_most() {
     let mut cfg = Config::new(62);
     cfg.dongle_present = false;
     let mut w = world(
@@ -79,18 +78,31 @@ fn the_keyboard_sweeps_all_four_channels_while_nobody_answers() {
             at_ms: 100,
             hold_ms: 300,
         },
-        3,
+        6,
         vec![],
     );
-    w.run_until(3 * S);
-    let used = w.stats.tx_by_channel;
+    w.run_until(6 * S);
+    let used: Vec<(usize, u64)> = w
+        .tx_by_channel
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|&(_, n)| n > 0)
+        .collect();
     println!("packets per channel with nobody listening: {used:?}");
-    assert!(used.iter().all(|&n| n > 20), "{used:?}");
-    // evenly: no channel gets more than twice another's share
+    // every candidate (even channels 2 to 80), and nothing else
+    assert_eq!(used.len(), radio_link::channels::CANDIDATES, "{used:?}");
     assert!(
-        used.iter().max().unwrap() <= &(2 * used.iter().min().unwrap()),
-        "{used:?}"
+        used.iter()
+            .all(|&(c, _)| c % 2 == 0 && (2..=80).contains(&c))
     );
+    // the default map's channels are visited far more than the rest
+    let map: u64 = radio_link::channels::DEFAULT_MAP
+        .iter()
+        .map(|&c| w.tx_by_channel[usize::from(c)])
+        .sum();
+    let total: u64 = w.tx_by_channel.iter().sum();
+    assert!(map * 3 >= total, "{map} of {total}");
 }
 
 #[test]
@@ -180,7 +192,7 @@ fn the_interferer_model_hits_the_channels_it_should() {
     ];
     let mut air = radio_sim::airmodel::AirModel::new(cfg, Rng::new(1), 1);
     let mut got = std::collections::BTreeMap::new();
-    for &ch in &CHANNELS {
+    for ch in [5u8, 31, 55, 79] {
         let mut ok = 0;
         for i in 0..2000u64 {
             if matches!(

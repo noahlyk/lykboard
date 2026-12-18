@@ -9,10 +9,10 @@ use embassy_nrf::rng::Rng;
 use embassy_nrf::{Peri, pac};
 use embassy_time::{Instant, Timer};
 use lykboard_nrf::phy::Phy;
-use lykboard_nrf::store::{PAGE, PAGES};
 use radio_link::air::{
     ACTIVE_KEEPALIVE_MS, IDLE_KEEPALIVE_MS, Keyboard, MAX_PACKET, NONCE_LEN, radio_address,
 };
+use radio_link::txauto::TxAuto;
 use radio_link::uart::{LinkState, Power};
 use static_cell::StaticCell;
 
@@ -24,13 +24,8 @@ fn now_ms() -> u32 {
 
 /// Writes both copies of the settings and resets if asked (a new mode).
 fn save(nvmc: &mut Nvmc<'_>, reset: bool) {
-    use embedded_storage::nor_flash::NorFlash;
-    let b = state(|s| s.settings.serialize());
-    for at in PAGES {
-        if nvmc.erase(at, at + PAGE).is_ok() {
-            let _ = nvmc.write(at, &b);
-        }
-    }
+    let s = state(|s| s.settings);
+    lykboard_nrf::store::save_blocking(nvmc, &s);
     if reset {
         cortex_m::peripheral::SCB::sys_reset();
     }
@@ -80,6 +75,8 @@ pub async fn run(rng: Peri<'static, RNG>, nvmc: Peri<'static, NVMC>) -> ! {
     let mut clock = true;
     let mut last_expire = 0;
     let mut tx_applied = None;
+    // more power while the link loses packets, back to the configured power when it is clean (`radio_link::txauto`)
+    let mut auto = TxAuto::new();
     loop {
         let (power, key, tx) = state(|s| (s.power, s.settings.key, s.settings.tx_power));
         if link.is_none()
@@ -90,6 +87,7 @@ pub async fn run(rng: Peri<'static, RNG>, nvmc: Peri<'static, NVMC>) -> ! {
             link = Some(Keyboard::new(key));
         }
         // the configured power (default 0 dBm), also when it changes while the link runs
+        let tx = auto.power(tx);
         if link.is_some() && tx_applied != Some(tx) {
             phy.set_tx_power(tx.dbm());
             tx_applied = Some(tx);
@@ -119,10 +117,17 @@ pub async fn run(rng: Peri<'static, RNG>, nvmc: Peri<'static, NVMC>) -> ! {
                 let Some(packet) = link.poll(now, keepalive, nonce) else {
                     break;
                 };
-                match phy.exchange(link.channel(), packet.bytes()) {
-                    Some(answer) => link.on_answer(answer.bytes(), now_ms()),
-                    None => link.on_no_answer(),
-                }
+                let answered = match phy.exchange(link.channel(), packet.bytes()) {
+                    Some(answer) => {
+                        link.on_answer(answer.bytes(), now_ms());
+                        true
+                    }
+                    None => {
+                        link.on_no_answer();
+                        false
+                    }
+                };
+                auto.note(answered, link.connected());
                 yield_now().await;
             }
             let now = now_ms();
