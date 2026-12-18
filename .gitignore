@@ -19,6 +19,7 @@ cad/out/
 notes-private/
 .claude/worktrees/
 pcb/kicad/.history/
+pcb/receiver/.history/
 # generated manufacturing pack (make fabpack): derived from cad/step and pcb/kicad, about 10 MB
 cad/fab/
 
