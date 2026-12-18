@@ -72,10 +72,31 @@ pub mod radio {
     pub const RESET: (u8, u8) = (0, 18);
 }
 
-/// The receiver dongle (nRF52840, E73-2G4M08S1C). No 32.768 kHz crystal; VDD = VDDH = 3.3 V.
+/// The receiver dongle: board v3 (`pcb/receiver`), Fanstel BC840M (nRF52840). No 32.768 kHz crystal (internal RC);
+/// VDD = VDDH = 3.3 V from the board's LDO, so the on-chip regulators run in plain LDO mode; the 5 V VBUS pin feeds
+/// only the USB regulator and the VBUS detect. nRESET is P0.18 (the UICR is written by the firmware's first boot).
 pub mod dongle {
-    /// LED, active high through 1 k (module pin 15).
+    /// LED, active high through 1 k (module pad G7).
     pub const LED: (u8, u8) = (0, 5);
-    /// Pair button to GND, internal pull-up, active low (module pin 10).
+    /// Pair button to GND, internal pull-up, active low (module pad G1).
     pub const BUTTON: (u8, u8) = (0, 30);
+    /// The RST test pad (module pad B4): nRESET once `UICR.PSELRESET[0..1]` = 18.
+    pub const RESET: (u8, u8) = (0, 18);
+    /// `UICR.PSELRESET[0]` and `[1]` (addresses 0x1000_1200 and 0x1000_1204): bit 31 = 0 (connected), pin = 18.
+    pub const UICR_PSELRESET: u32 = 18;
+    /// BC840M pad -> (board v3 net, nRF52840 pin). The nets are `pcb/receiver/fab/netlist.md`'s, the pins Fanstel's
+    /// pin table (datasheet v1.08 p. 13-14) as audited by `pcb/receiver/tools/check.py`. USB D+ / D- / VBUS are fixed
+    /// pins of the chip, not GPIO; SWD is the debug port.
+    pub const PADS: [(&str, &str, &str); 10] = [
+        ("G7", "LED", "P0.05"),
+        ("G1", "BTN", "P0.30"),
+        ("B4", "RESET", "P0.18"),
+        ("A4", "DP", "D+"),
+        ("A5", "DM", "D-"),
+        ("B5", "VBUSF", "VBUS"),
+        ("B1", "SWDIO", "SWDIO"),
+        ("C1", "SWCLK", "SWDCLK"),
+        ("F5", "+3V3", "VDD"),
+        ("A7", "+3V3", "VDDH"),
+    ];
 }
