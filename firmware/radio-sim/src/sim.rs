@@ -95,6 +95,8 @@ pub struct Config {
     /// The dongle's output power. The firmware leaves the dongle at +8 dBm (`Phy::configure`); the standard scenarios keep
     /// 0 dBm, the cautious assumption their numbers were first produced with. `range-edge` uses the real +8.
     pub dongle_tx_dbm: f64,
+    /// The keyboard's automatic transmit power (`radio_link::txauto`); off in the firmware by default.
+    pub tx_auto: bool,
 }
 
 impl Config {
@@ -111,6 +113,7 @@ impl Config {
             dongle_present: true,
             wake_latency_us: 300,
             dongle_tx_dbm: 0.0,
+            tx_auto: false,
         }
     }
 }
@@ -254,7 +257,7 @@ impl World {
             stats: Stats::default(),
             tx_by_channel: vec![0; 128],
             tx_auto: TxAuto::new(),
-            tx_auto_on: true,
+            tx_auto_on: cfg.tx_auto,
             tx_charge_mas: 0.0,
             dongle_ready: 0,
             f723_log: Vec::new(),

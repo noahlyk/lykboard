@@ -77,6 +77,10 @@ pub async fn run(rng: Peri<'static, RNG>, nvmc: Peri<'static, NVMC>) -> ! {
     let mut tx_applied = None;
     // more power while the link loses packets, back to the configured power when it is clean (`radio_link::txauto`)
     let mut auto = TxAuto::new();
+    /// Off: the simulation (`range-edge-auto`, `hand-shadow-auto`) shows a gain only for a link at the edge of its margin
+    /// (p99 7.0 to 5.8 ms) and a cost where the loss is not about margin (a fade: keys down at the host for longer);
+    /// nothing here has been measured on a chip. Flip to try it.
+    const TX_AUTO: bool = false;
     loop {
         let (power, key, tx) = state(|s| (s.power, s.settings.key, s.settings.tx_power));
         if link.is_none()
@@ -87,7 +91,7 @@ pub async fn run(rng: Peri<'static, RNG>, nvmc: Peri<'static, NVMC>) -> ! {
             link = Some(Keyboard::new(key));
         }
         // the configured power (default 0 dBm), also when it changes while the link runs
-        let tx = auto.power(tx);
+        let tx = if TX_AUTO { auto.power(tx) } else { tx };
         if link.is_some() && tx_applied != Some(tx) {
             phy.set_tx_power(tx.dbm());
             tx_applied = Some(tx);
@@ -117,16 +121,13 @@ pub async fn run(rng: Peri<'static, RNG>, nvmc: Peri<'static, NVMC>) -> ! {
                 let Some(packet) = link.poll(now, keepalive, nonce) else {
                     break;
                 };
-                let answered = match phy.exchange(link.channel(), packet.bytes()) {
-                    Some(answer) => {
-                        link.on_answer(answer.bytes(), now_ms());
-                        true
-                    }
-                    None => {
-                        link.on_no_answer();
-                        false
-                    }
-                };
+                let answer = phy.exchange(link.channel(), packet.bytes());
+                let answered = answer.is_some();
+                if let Some(answer) = answer {
+                    link.on_answer(answer.bytes(), now_ms());
+                } else {
+                    link.on_no_answer();
+                }
                 auto.note(answered, link.connected());
                 yield_now().await;
             }

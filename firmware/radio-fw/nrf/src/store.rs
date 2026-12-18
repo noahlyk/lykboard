@@ -1,5 +1,7 @@
-//! The settings record (`radio_link::settings`) in the last two flash pages: a save writes the page that does not hold
-//! the newest good record, so a power cut at any moment leaves the newest complete one readable (`settings::save`).
+//! The settings record (`radio_link::settings`) in the last two flash pages.
+//!
+//! A save writes the page that does not hold the newest good record, so a power cut at any moment leaves the newest
+//! complete one readable (`settings::save`).
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -40,12 +42,20 @@ pub fn set_slot(slot: Slot) {
 }
 
 /// Saves `s` with the blocking NVMC (`settings::save`); the slot moves only when it completes.
-pub fn save_blocking<F: embedded_storage::nor_flash::NorFlash>(flash: &mut F, s: &Settings) -> bool {
+pub fn save_blocking<F: embedded_storage::nor_flash::NorFlash>(
+    flash: &mut F,
+    s: &Settings,
+) -> bool {
     use core::cell::RefCell;
     let flash = RefCell::new(flash);
     let mut at = slot();
     let ok = radio_link::settings::save(
-        |p| flash.borrow_mut().erase(PAGES[p], PAGES[p] + PAGE).map_err(|_| ()),
+        |p| {
+            flash
+                .borrow_mut()
+                .erase(PAGES[p], PAGES[p] + PAGE)
+                .map_err(|_| ())
+        },
         |p, b: &[u8; LEN]| flash.borrow_mut().write(PAGES[p], b).map_err(|_| ()),
         s,
         &mut at,

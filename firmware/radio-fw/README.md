@@ -14,6 +14,17 @@ Sizes and what is only read: `../BUILD-STATUS.md`. Pin maps are checked by `carg
 pinmap` (keyboard against `pcb/kicad/netlist.md` and the E73 symbol, dongle against `pcb/receiver/fab/netlist.md` and
 `pcb/receiver/tools/check.py`'s pad audit).
 
+## The 2.4 GHz link, as built (2026-12-18, `wireless-fw-perf`; simulated only)
+
+- **Dongle** (`receiver/src/main.rs`, `radio_task`): at start and when it has been alone for a minute it measures the 40 candidate channels (`Phy::energy`: the
+  receiver listens, RSSI sampled 40 times, busy at -75 dBm or stronger; about 120 ms, the radio is deaf meanwhile), picks the 4 quietest as its map
+  (`radio_link::channels`), and after each answer sent while nothing has been typed for 1.5 s it measures one more channel for 3 ms.
+  It never hops while the keyboard is silent. The sampling time and the threshold are **assumptions** (`Phy::energy` says so).
+- **Keyboard** (`keyboard/src/esb.rs`): sends where the dongle last answered, learns the map from the answers, and walks the map and sweeps the 40 candidates
+  when it loses it. The transmit power is the settings value; `TX_AUTO` (`radio_link::txauto`) raises it while the link loses packets and is **off**.
+- **Settings**: `lykboard_nrf::store` (`load`, `save_blocking`) and the keyboard's BLE path save through `radio_link::settings`.
+- What it does under interference and what it costs: `docs/wireless-sim-report.md` (before and after), `docs/wireless.md` 2.1.
+
 ## Build
 
 One firmware per cargo invocation: the keyboard's `nrf-mpsl` installs its own critical section (u32 restore state, MPSL
@@ -55,7 +66,7 @@ checked against it by `cargo test -p lykboard-radio-link`):
 | state | `0x0000_6000`, one page | 4 KB | embassy-boot swap progress and magic |
 | active | `0x0000_7000` to `0x0008_2000` | 492 KB | the app; vectors at `0x7000` (the bootloader sets VTOR), image header at `0x7100` |
 | dfu (staging) | `0x0008_2000` to `0x000F_E000` | 496 KB (active + one page, the swap needs it) | the new image arrives here, then is swapped in |
-| settings | `0x000F_E000`, `0x000F_F000` | 2 x 4 KB | pair key, bond, mode (`lykboard_nrf::store`), unchanged |
+| settings | `0x000F_E000`, `0x000F_F000` | 2 x 4 KB | pair key, bond, mode (`lykboard_nrf::store`): A/B pages with a sequence number and a CRC, a save writes the page that does not hold the newest good record (`radio_link::settings::{load, save}`); records written before (zeros in the sequence bytes) still load |
 | RAM | `0x2000_0000` | 256 KB | stack from the top |
 
 No MBR and no SoftDevice (the keyboard's BLE is the SoftDevice *Controller* linked into the app). UICR is not touched

@@ -239,12 +239,9 @@ pub fn all() -> Vec<Scenario> {
         steno(),
         vec![],
         // what is typed while the link is blacked out is lost (a fade of 1 s in 6 is 17 % of the time)
-        // (with the transmit power raised automatically a fading link delivers part of it late instead of not at all:
-        // lost 222 to 177 of 2146 states, and a key can be down at the host for the 0.5 s the backlog takes to drain)
         Budget {
             max_loss: 0.13,
             p99_ms: Some(1000.0),
-            max_stuck_ms: 600.0,
             ..Budget::HOSTILE
         },
     );
@@ -517,6 +514,44 @@ pub fn all() -> Vec<Scenario> {
         steno(),
         vec![],
         Budget::HOSTILE,
+    );
+    let mut c = base(65);
+    c.air.distance_m = 15.0;
+    c.air.shadow_db = 17.0;
+    c.dongle_tx_dbm = 8.0;
+    c.tx_auto = true;
+    add(
+        "range-edge-auto",
+        "range-edge with the keyboard's automatic transmit power on (`radio_link::txauto`, off in the firmware by default)",
+        60,
+        c,
+        steno(),
+        vec![],
+        Budget::HOSTILE,
+    );
+    let mut c = base(8);
+    c.air.distance_m = 4.0;
+    c.air.fades = (0..10)
+        .map(|i| Fade {
+            from_us: (3 + i * 6) * S,
+            to_us: (4 + i * 6) * S,
+            db: 40.0,
+        })
+        .collect();
+    c.tx_auto = true;
+    add(
+        "hand-shadow-auto",
+        "hand-shadow with the automatic transmit power on: part of what the fade lets through arrives late instead of never",
+        60,
+        c,
+        steno(),
+        vec![],
+        Budget {
+            max_loss: 0.13,
+            p99_ms: Some(1000.0),
+            max_stuck_ms: 600.0,
+            ..Budget::HOSTILE
+        },
     );
     let mut c = base(66);
     c.air.interferers = vec![];

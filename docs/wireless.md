@@ -53,6 +53,44 @@ Module link to the F723: USART6 PC6/PC7 (free today) plus a data-ready line and 
   benchmarking stay wired only.
 - Latencies are estimates until measured with `lykboard-bench`-style timestamps on two dev boards.
 
+### 2.1 The 2.4 GHz link under interference (simulated, 2026-12-18, branch `wireless-fw-perf`; nothing run on hardware)
+
+Numbers: `docs/wireless-sim-report.md` (same scenarios and seeds before and after; `firmware/tools/radio-sim-report.sh`).
+
+- **Channels.** 40 candidates (even RF channels 2 to 80). The dongle measures all of them when it starts (about 120 ms deaf), keeps the 4
+  quietest as a map (default `78, 50, 26, 66`: above Wi-Fi 11, between 11 and 6, between 6 and 1, under 11), and tells the keyboard the map in its
+  acknowledgements (3 spare bytes: no air time). In quiet air the choice is the default, so both ends agree before anything is learnt.
+  Wi-Fi on 1, 6 or 11 at 30, 60 or 90 % airtime, two networks, three at 90 %, a microwave oven, three Bluetooth links: median 1.7 ms, p99 under 5 ms,
+  max under 9 ms, nothing lost (the old link: median 268 ms and 160 states lost with one network at 60 % on channel 1).
+- **Moving.** Idle (nothing typed for 1.5 s): one 3 ms look at another channel every 400 ms, only right after answering a keepalive, so the keyboard's next
+  packet is at least 100 ms away; 3 bad readings of the channel in use against a better one move the link. Typing: when 8 of 16 packets needed a
+  repeat the dongle measures the channel in use and then the best other one, and moves only if the first is busy and the second clearly better (loss that is
+  the same on every channel, a fade or distance, moves nothing). At most every 2 s. A network that appears over the link costs one
+  move (`wifi13-arrives`: max 44 ms, nothing lost).
+- **Finding each other.** The keyboard follows the dongle's `home` slot in the answers. If an update is missed it stays 5 tries where it last heard the
+  dongle, walks the map, then sweeps every candidate (a dongle on any of the 40 is found within 63 ms from the default map; a whole map changed behind its back, 387 ms worst).
+  The dongle never hops: a sweeping keyboard meets a parked dongle.
+- **Radio duty.** The keyboard's packets are the same size and the same schedule: Idle tier 0.05 mA, no dongle in reach 1.95 % duty (as before).
+  The dongle is USB powered; its scans and probes cost the keyboard nothing.
+- **Transmit power.** The settings value (`TX_POWER` 0xE6, default 0 dBm) is used as before. `radio_link::txauto` can raise it by steps while the link
+  loses 10 of 64 exchanges and lower it after 4 clean windows; off by default (a gain only for a link at the edge of its margin, a cost in a fade).
+- **What only a chip can say:** the RSSI sampling time and the -75 dBm "busy" threshold, how real Wi-Fi bursts look to a 3 ms probe, the answer
+  timing the retry policy assumes (1.5 ms window, 5 tries), whether the gaps between Wi-Fi 1, 6 and 11 are usable, antenna and body effects.
+
+#### Security under the same logic (`air.rs` header; tests `radio-link/tests/{security,hardening}.rs`)
+
+- **Freshness inside a session.** A data packet carries the keyboard's session time (12 bits, sealed); the dongle refuses a new counter more than 400 ms old by that
+  clock (tested: two keyboard clocks 100 ppm apart for two hours without one refusal; a 500 ppm clock costs a handshake about every quarter hour, no key) and ends the session after 4 refusals. A
+  withheld packet can still be delivered inside 400 ms of its making (and its keys are released after 150 ms): bounded, not zero. Delivering a chain one by one does not help.
+- **Handshake cost.** A HELLO costs the dongle HMACs: a token each (16 at once, one more per 5 ms), a HELLO whose nonce already started a session is
+  refused for free, two sessions can be pending (one replayed HELLO cannot push the real one out), and `NO_SESSION` is a MAC over the refused packet
+  (a forged or replayed one is ignored). What remains: an attacker who transmits continuously still jams; one who floods HELLOs takes the dongle's tokens
+  (the real keyboard still connected within 2 ms at 1000 flood packets a second, but a flood at the full 2 Mbit/s rate is a jammer by another name);
+  a stale packet delivered 4 times ends the live session (one handshake); the nonce ring forgets sessions older than 8.
+- **Rekey.** A session ends at counter 2^31 on either side (the dongle's answer counter too); the hook that makes this testable is `with_rekey_at`.
+- **Settings.** Two flash pages A/B with a sequence number and a CRC; a save writes the page that does not hold the newest good record. Any number of power
+  cuts leaves the newest complete record readable (tested at every step, every pair of steps of two saves).
+
 ## 3. Power
 
 ### 3.1 Where it goes (battery mA; the LDO is linear, so 3.3 V current = battery current)

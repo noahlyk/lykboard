@@ -32,13 +32,37 @@ trap 'rm -f "$TMP"' EXIT
   echo
   "$BIN" run all --markdown || true   # known misses are marked in the table; unknown ones are caught by the tests
   echo
+  BEFORE=../docs/wireless-sim-before.md
+  if [ -f "$BEFORE" ]; then
+    echo '### Before and after channel adaptation (same scenarios, same seeds)'
+    echo
+    echo '"Before" is `docs/wireless-sim-before.md` (commit 99ee238, the firmware logic of 2153c66); "after" is this run. Each cell is before to after.'
+    echo
+    echo '| scenario | p50 ms | p99 ms | p99.9 ms | max ms | states lost | air retransmits % | radio mA |'
+    echo '|---|---|---|---|---|---|---|---|'
+    "$BIN" run all --markdown > "$TMP.after" || true
+    awk -F'|' '
+      function t(x) { gsub(/^ +| +$/, "", x); return x }
+      function lost(x) { split(t(x), a, " "); return a[1] }
+      function pct(x) { x = t(x); sub(/ %$/, "", x); return x }
+      FNR == NR { if (NF > 12 && t($2) != "scenario" && t($2) !~ /^-/) b[t($2)] = $0; next }
+      NF > 12 && t($2) != "scenario" && t($2) !~ /^-/ {
+        n = t($2)
+        if (!(n in b)) next
+        split(b[n], x, "|")
+        printf "| %s | %s to %s | %s to %s | %s to %s | %s to %s | %s to %s | %s to %s | %s to %s |\n", n,
+          t(x[4]), t($4), t(x[5]), t($5), t(x[6]), t($6), t(x[7]), t($7), lost(x[8]), lost($8), pct(x[9]), pct($9), t(x[12]), t($12)
+      }' "$BEFORE" "$TMP.after"
+    rm -f "$TMP.after"
+    echo
+  fi
   echo '### Seed sweep (10 seeds each, worst case across them)'
   echo
   echo 'Command: `radio-sim run <scenario> --seed N` for N = 1 to 10.'
   echo
   echo '| scenario | worst p50 ms | worst p99 ms | worst max ms | worst states lost | worst stuck ms |'
   echo '|---|---|---|---|---|---|'
-  for s in clean-steno clean-roll wifi-busy ble-overlap burst-loss dup-reorder bit-errors uart-noise dongle-unplug range-12m-wall; do
+  for s in clean-steno clean-roll wifi-busy ble-overlap burst-loss dup-reorder bit-errors uart-noise dongle-unplug range-12m-wall wifi1-60 wifi-two-1-11 wifi-three-90 microwave ble-three range-edge wifi13-arrives wifi-comes-and-goes; do
     for n in 1 2 3 4 5 6 7 8 9 10; do { "$BIN" run "$s" --seed "$n" --markdown || true; } | tail -1; done |
       awk -F'|' -v s="$s" '
         { gsub(/ /,"",$4); gsub(/ /,"",$5); gsub(/ /,"",$7); gsub(/ /,"",$10);

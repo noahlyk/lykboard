@@ -13,15 +13,6 @@ use radio_sim::workload::Workload;
 
 const S: u64 = 1_000_000;
 
-fn steno() -> Workload {
-    Workload::Chords {
-        rate_hz: 5.0,
-        stagger_ms: 18,
-        hold_ms: (30, 90),
-        release_ms: 8,
-    }
-}
-
 fn world(cfg: Config, w: &Workload, secs: u64, script: Vec<(u64, Action)>) -> World {
     let mut rng = Rng::new(cfg.seed ^ 0xABCD);
     let work = w.generate(secs * 1000, &mut rng);
@@ -210,15 +201,8 @@ fn a_replugged_dongle_scans_again_and_the_keyboard_finds_it() {
 
 #[test]
 fn the_automatic_power_helps_a_link_at_the_edge_and_costs_nothing_where_it_is_not_needed() {
-    let on = scenarios::get("range-edge").unwrap().run(None);
-    let mut s = scenarios::get("range-edge").unwrap();
-    s.cfg.seed = 65;
-    let mut rng = Rng::new(s.cfg.seed ^ 0xABCD);
-    let work = s.workload.generate(s.seconds * 1000, &mut rng);
-    let mut w = World::new(s.cfg.clone(), work, s.script.clone());
-    w.tx_auto_on = false;
-    w.run_until(s.seconds * S);
-    let off = analyze(&w);
+    let on = scenarios::get("range-edge-auto").unwrap().run(None);
+    let off = scenarios::get("range-edge").unwrap().run(None).outcome;
     println!(
         "range-edge: auto power on p99 {:.2} max {:.2} {:.2} mA; off p99 {:.2} max {:.2} {:.2} mA",
         on.outcome.latency.p99,
@@ -231,7 +215,10 @@ fn the_automatic_power_helps_a_link_at_the_edge_and_costs_nothing_where_it_is_no
     assert!(on.outcome.latency.p99 <= off.latency.p99);
     assert!(on.outcome.latency.max <= off.latency.max);
     assert!(on.outcome.avg_ma <= off.avg_ma);
-    // clean air: the same current, nothing raised
-    let clean = scenarios::get("clean-steno").unwrap().run(None);
+    // clean air with it on: the same current, nothing raised
+    let mut clean = scenarios::get("clean-steno").unwrap();
+    clean.cfg.tx_auto = true;
+    let clean = clean.run(None);
     assert_eq!(clean.world.tx_auto.boost(), 0);
+    assert!((clean.outcome.avg_ma - 0.53).abs() < 0.01);
 }
