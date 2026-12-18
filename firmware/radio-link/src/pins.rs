@@ -72,7 +72,9 @@ pub mod radio {
     pub const RESET: (u8, u8) = (0, 18);
 }
 
-/// The receiver dongle: board v3 (`pcb/receiver`), Fanstel BC840M (nRF52840). No 32.768 kHz crystal (internal RC);
+/// The receiver dongle: board v3 (`pcb/receiver`), Fanstel BC840M (nRF52840).
+///
+/// No 32.768 kHz crystal (internal RC);
 /// VDD = VDDH = 3.3 V from the board's LDO, so the on-chip regulators run in plain LDO mode; the 5 V VBUS pin feeds
 /// only the USB regulator and the VBUS detect. nRESET is P0.18 (the UICR is written by the firmware's first boot).
 pub mod dongle {
@@ -84,7 +86,9 @@ pub mod dongle {
     pub const RESET: (u8, u8) = (0, 18);
     /// `UICR.PSELRESET[0]` and `[1]` (addresses 0x1000_1200 and 0x1000_1204): bit 31 = 0 (connected), pin = 18.
     pub const UICR_PSELRESET: u32 = 18;
-    /// BC840M pad -> (board v3 net, nRF52840 pin). The nets are `pcb/receiver/fab/netlist.md`'s, the pins Fanstel's
+    /// BC840M pad -> (board v3 net, nRF52840 pin).
+    ///
+    /// The nets are `pcb/receiver/fab/netlist.md`'s, the pins Fanstel's
     /// pin table (datasheet v1.08 p. 13-14) as audited by `pcb/receiver/tools/check.py`. USB D+ / D- / VBUS are fixed
     /// pins of the chip, not GPIO; SWD is the debug port.
     pub const PADS: [(&str, &str, &str); 10] = [

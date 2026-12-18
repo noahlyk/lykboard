@@ -302,7 +302,7 @@ fn audit_table() -> HashMap<String, String> {
     let body = &text[start..];
     let body = &body[..body.find("DS.update").unwrap()];
     let mut map = HashMap::new();
-    for part in body.split("\"").collect::<Vec<_>>().windows(4) {
+    for part in body.split('"').collect::<Vec<_>>().windows(4) {
         // pattern: `"G7": ("P0.05", ...`: pad, `: (`, name
         if part[1].starts_with(": (") && part[0].len() <= 2 {
             map.insert(part[0].trim().to_string(), part[2].to_string());
