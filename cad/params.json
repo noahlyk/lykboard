@@ -35,6 +35,9 @@
   "lower_height": 8.0,
   "upper_height": 1.3,
   "across_flats": 4.0,
+  "round": {
+   "H22": 3.0
+  },
   "upper_stack": {
    "spacer_h": 1.0,
    "spacer_od": 4.0,

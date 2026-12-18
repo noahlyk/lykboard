@@ -94,8 +94,13 @@ def main(lst, out):
     for cname, new, col in (("Standoffs", "Standoff M2 F-F hex AF %.1f x %g mm" % (so["across_flats"], so["lower_height"]), "standoff"),
                             ("Spacers", "Spacer M2 round %g mm" % us["spacer_h"], "spacer"),
                             ("Washers", "Washer ISO 7092 M2 %g mm" % us["washer_t"], "washer")):
-        for i, c in enumerate(child_comps(cname)[1]):
-            name(c, new + (" (rotated)" if i else ""), col)
+        hexes = 0
+        for c in child_comps(cname)[1]:
+            if cname == "Standoffs" and len(c["occurrences"]) == 1:           # the round one of STANDOFF_ROUND (H22)
+                name(c, "Standoff M2 F-F round OD %g x %g mm (H22)" % (P["standoff"].get("round_od", 3.0), so["lower_height"]), col)
+            else:
+                name(c, new + (" (rotated)" if hexes else ""), col)
+                hexes += 1
     for cname, new, col in (("Screws (top)", "Screw top M2x%g button head" % sw_top_l, "screw"),
                             ("Screws (bottom)", "Screw bottom M2x%g countersunk" % sw_bot_l, "screw"),
                             ("Feet", "Foot %.1f mm" % P["thin"]["foot_h"], "foot")):

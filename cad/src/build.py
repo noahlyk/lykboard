@@ -99,7 +99,7 @@ def params(m):
         "plate": {"thickness": M.PLATE_T, "underside_z": r(L["plate_bot"]), "top_z": r(L["plate_top"]),
                   "fixing": "22 M2 screws into the lower standoffs + double-sided tape on the wall tops"},
         "pcb": {"thickness": M.PCB_T, "top_z": 0.0, "bottom_z": -M.PCB_T, "size": [r(m.BW), r(m.BH)]},
-        "standoff": {"lower_height": M.STANDOFF_LOW_H, "upper_height": M.STANDOFF_HEIGHT, "across_flats": M.STANDOFF_AF,
+        "standoff": {"lower_height": M.STANDOFF_LOW_H, "upper_height": M.STANDOFF_HEIGHT, "across_flats": M.STANDOFF_AF, "round": dict(M.STANDOFF_ROUND),
                      "upper_stack": {"spacer_h": M.SPACER_H, "spacer_od": M.SPACER_OD, "washer_t": M.WASHER_T, "washer_od": M.WASHER_OD, "washer": "ISO 7092 M2"},
                      "thread": "M2", "upper_bore": M.SPACER_BORE, "count": len(m.holes),
                      "floor_to_plate_underside": r(L["plate_bot"] - L["floor_top"]),
