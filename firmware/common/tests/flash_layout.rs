@@ -271,3 +271,15 @@ fn the_link_fails_when_the_dtcm_is_over_90_percent_full() {
     assert_eq!(ram_len, 64 * 1024, "the DTCM is 64 KB");
     assert_eq!(u64::from(n), u64::from(ram_len) * 90 / 100);
 }
+
+#[test]
+fn the_reserved_ram_words_do_not_collide() {
+    let top = RAM_START + RAM_SIZE;
+    let words = [BOOT_REQUEST_ADDR, CRASH_COUNT_ADDR, RESET_CAUSE_ADDR];
+    for (i, a) in words.iter().enumerate() {
+        assert!(a % 4 == 0 && *a + 4 <= top && *a >= top - 16, "{a:#x}");
+        for b in &words[i + 1..] {
+            assert_ne!(a, b);
+        }
+    }
+}

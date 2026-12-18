@@ -83,7 +83,7 @@ impl Config {
     /// The lead is the scan time plus the processing up to the moment the report is handed to the USB core, plus a
     /// margin, minus the time the host's IN token comes after its SOF.
     pub const fn offset_for(nominal: u32, lead: u32) -> u32 {
-        if lead >= nominal { 0 } else { nominal - lead }
+        nominal.saturating_sub(lead)
     }
 }
 
@@ -310,11 +310,11 @@ impl SofLock {
         };
         self.last_sof = t;
         if matches!(self.state, State::Locked) {
-            let e = (if err_q < 0 { -err_q } else { err_q } >> FRAC) as u32;
+            let e = (err_q.abs() >> FRAC) as u32;
             if e > self.stats.peak_err {
                 self.stats.peak_err = e;
             }
-            let q8 = (if err_q < 0 { -err_q } else { err_q } >> (FRAC - 8)) as u32;
+            let q8 = (err_q.abs() >> (FRAC - 8)) as u32;
             self.stats.mean_err_q8 = self.stats.mean_err_q8 - (self.stats.mean_err_q8 >> 5) + (q8 >> 5);
         } else {
             self.good += 1;
@@ -343,8 +343,7 @@ impl SofLock {
     pub fn next_start(&mut self, prev: i64, now: i64) -> i64 {
         let nominal = self.cfg.nominal as i64;
         let base = prev + nominal;
-        let mut next = base;
-        if self.locked() {
+        let next = if self.locked() {
             let off = self.cfg.offset as i64;
             // time of `base - offset` since the reference, then the whole number of host periods nearest to it
             let rel = ((base - off - self.ref_i) << FRAC) - self.ref_frac;
@@ -356,14 +355,16 @@ impl SofLock {
             if used > self.stats.peak_slew {
                 self.stats.peak_slew = used;
             }
-            next = base + delta;
-        }
+            base + delta
+        } else {
+            base
+        };
         if next > now { next } else { now + nominal }
     }
 
     /// Phase of local time `t` in the host's microframe grid, in ticks after the nearest earlier SOF (meaningful
     /// while locked): used by the self-measurement in `lykboard-bench` and by the tests.
-    pub fn phase_of(&self, t: i64) -> i64 {
+    pub const fn phase_of(&self, t: i64) -> i64 {
         let rel = ((t - self.ref_i) << FRAC) - self.ref_frac;
         let k = rel.div_euclid(self.period_q);
         (rel - k * self.period_q) >> FRAC
@@ -395,7 +396,9 @@ pub const fn stamp_to_time(now: i64, now_raw: u32, stamp_raw: u32) -> i64 {
     now - now_raw.wrapping_sub(stamp_raw) as i64
 }
 
-/// Age at the IN token of the report from a scan that started at `start` (all in ticks): the token is `token_delay`
+/// Age at the IN token of the report from a scan that started at `start`.
+///
+/// All in ticks: the token is `token_delay`
 /// after the next SOF at or after `start + work`. For the simulations and for `docs/bringup.md`'s arithmetic.
 pub const fn report_age(start: i64, work: i64, sof_first: i64, period: i64, token_delay: i64) -> i64 {
     // the first token at or after the report is ready

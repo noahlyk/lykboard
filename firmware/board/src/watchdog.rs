@@ -7,7 +7,8 @@ use embassy_stm32::pac;
 use embassy_stm32::peripherals::IWDG;
 use embassy_stm32::wdg::IndependentWatchdog;
 use steno_common::crash::{self, ResetCause, WATCHDOG_TIMEOUT_US};
-use steno_common::flash_layout::CRASH_COUNT_ADDR;
+use steno_common::diag::pack_cause;
+use steno_common::flash_layout::{CRASH_COUNT_ADDR, RESET_CAUSE_ADDR};
 
 const fn word() -> *mut u32 {
     CRASH_COUNT_ADDR as *mut u32
@@ -55,6 +56,9 @@ pub fn healthy() {
 pub fn crash_loop_at_boot() -> bool {
     let csr = pac::RCC.csr().read();
     pac::RCC.csr().modify(|w| w.set_rmvf(true));
+    // the app reads the flags from here (`diag`); the word is in the RAM kept out of both memory.x files
+    // SAFETY: a word-aligned reserved RAM word (flash_layout::RESET_CAUSE_ADDR), written here only.
+    unsafe { core::ptr::write_volatile(RESET_CAUSE_ADDR as *mut u32, pack_cause(csr.0)) };
     let cause = ResetCause {
         power_on: csr.porrstf() || csr.borrstf(),
         watchdog: csr.wdgrstf(),

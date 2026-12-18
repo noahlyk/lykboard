@@ -28,7 +28,7 @@ use steno_common::diag::{DIAG_VERSION, DiagBus, DiagFaults, ResetCause, SelfTest
 use steno_common::protocol::{PROTOCOL_VERSION, Request, Response, Status, cmd};
 use steno_common::suspend::Policy;
 
-fn faults() -> DiagFaults {
+const fn faults() -> DiagFaults {
     DiagFaults {
         self_test: SelfTest(SelfTest::RAN | SelfTest::ALL),
         reset: ResetCause(ResetCause::POWER_ON | ResetCause::PIN),
@@ -43,9 +43,9 @@ fn faults() -> DiagFaults {
     }
 }
 
-fn bus() -> DiagBus {
+const fn bus() -> DiagBus {
     DiagBus {
-        otg_id: 0x4F54_310A,
+        otg_id: 0x0000_2000,
         phy: 0x83,
         speed: 1,
         suspend_policy: 1,

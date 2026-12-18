@@ -38,6 +38,10 @@ brain = []
 # The wireless board (rev C): the radio link, power tiers and sensor gating, battery. Not for the wired board.
 wireless = ["lykboard-board/wireless", "dep:radio_link", "dep:embedded-io-async"]
 
+# Lock the scan to the USB start-of-frame (`steno_common::sof`, app/src/sof.rs). Host-simulated only: OFF until the
+# bench shows it helps (`docs/bringup.md` B9a).
+sof_lock = ["lykboard-board/sof"]
+
 [dependencies.radio_link]
 package = "lykboard-radio-link"
 path = "../radio-link"

@@ -56,7 +56,10 @@ const _: () = {
 static mut DMA_BUF: MaybeUninit<DmaBuffers> = MaybeUninit::uninit();
 
 #[derive(Debug, Clone, Copy)]
-pub struct ScanTimeout;
+pub struct ScanTimeout {
+    /// The ADC (0-2) whose DMA stream had not finished the step.
+    pub adc: usize,
+}
 
 fn gpio(port: u8) -> pac::gpio::Gpio {
     match port {
@@ -225,6 +228,7 @@ impl Scanner {
     /// Restarts ADCs and DMA after a timeout (overrun or a missed conversion would misalign the buffers).
     #[allow(clippy::needless_pass_by_ref_mut)] // &mut: exclusive use of the ADCs and DMA streams
     pub fn recover(&mut self) {
+        crate::diag::DMA_RESTARTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         for n in 0..3 {
             let a = adc(n);
             a.cr2().modify(|w| w.set_adon(false));
@@ -325,7 +329,7 @@ fn wait_step(step: usize) -> Result<(), ScanTimeout> {
             }
             spins += 1;
             if spins > STEP_TIMEOUT_SPINS {
-                return Err(ScanTimeout);
+                return Err(ScanTimeout { adc: n });
             }
         }
     }

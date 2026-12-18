@@ -57,6 +57,39 @@ const PHY_PLLSEL: u32 = match usb_phyc_pllsel(HSE_HZ) {
 
 static STATE: State<EP_COUNT> = State::new();
 
+/// GINTSTS.SOF.
+#[cfg(feature = "sof")]
+const SOF_BIT: u32 = 1 << 3;
+#[cfg(feature = "sof")]
+static SOF_STAMP: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[cfg(feature = "sof")]
+static SOF_COUNT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[cfg(feature = "sof")]
+use core::sync::atomic::Ordering;
+
+/// (count, cycle-counter stamp) of the latest start-of-frame; the count says whether it is a new one. Consistent:
+/// retried if a SOF came in between the two reads.
+#[cfg(feature = "sof")]
+pub fn sof_latest() -> (u32, u32) {
+    loop {
+        let c = SOF_COUNT.load(Ordering::Acquire);
+        let s = SOF_STAMP.load(Ordering::Relaxed);
+        if SOF_COUNT.load(Ordering::Acquire) == c {
+            return (c, s);
+        }
+    }
+}
+
+/// Makes sure the SOF interrupt is enabled. The Synopsys driver rewrites GINTMSK when it handles bus events and
+/// leaves SOF out, so the scan calls this every period (a read, a write only when it was cleared).
+#[cfg(feature = "sof")]
+pub fn arm_sof() {
+    let r = regs();
+    if !r.gintmsk().read().sofm() {
+        critical_section::with(|_| r.gintmsk().modify(|w| w.set_sofm(true)));
+    }
+}
+
 const fn regs() -> Otg {
     // SAFETY: the OTG_HS register block address from the PAC; the Synopsys driver uses the same layout.
     unsafe { Otg::from_ptr(pac::USB_OTG_HS.as_ptr()) }
@@ -67,6 +100,20 @@ pub struct InterruptHandler;
 
 impl Handler<OTG_HS> for InterruptHandler {
     unsafe fn on_interrupt() {
+        #[cfg(feature = "sof")]
+        {
+            let r = regs();
+            let ints = r.gintsts().read();
+            if ints.sof() {
+                // stamp first: the latency to here is the same every time and sits in the scan's target phase
+                SOF_STAMP.store(cortex_m::peripheral::DWT::cycle_count(), Ordering::Relaxed);
+                SOF_COUNT.fetch_add(1, Ordering::Release);
+                r.gintsts().write(|w| w.set_sof(true));
+                if ints.0 & !SOF_BIT == 0 {
+                    return;
+                }
+            }
+        }
         // SAFETY: called from the OTG_HS interrupt only, with the matching state and endpoint count.
         unsafe { on_interrupt(regs(), &STATE, EP_COUNT) }
     }

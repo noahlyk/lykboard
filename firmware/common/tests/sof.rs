@@ -1,6 +1,34 @@
 //! Simulations of the SOF phase controller (`steno_common::sof`): oscillator drift, SOF jitter, missed SOFs,
 //! suspend and resume, retiming of the host, acquisition time, and what it buys in report age.
 
+// Same pedantic opt-outs as common/src/lib.rs, plus float arithmetic in the simulation.
+#![allow(
+    clippy::cast_lossless,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::doc_markdown,
+    clippy::float_cmp,
+    clippy::items_after_statements,
+    clippy::many_single_char_names,
+    clippy::map_unwrap_or,
+    clippy::match_same_arms,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::needless_pass_by_value,
+    clippy::redundant_closure_for_method_calls,
+    clippy::similar_names,
+    clippy::too_many_lines,
+    clippy::uninlined_format_args,
+    clippy::unused_self,
+    clippy::suboptimal_flops,
+    clippy::missing_const_for_fn,
+    clippy::too_many_arguments,
+    clippy::cognitive_complexity
+)]
+
 use steno_common::sof::{Config, SofLock, State, report_age, ticks};
 
 const HZ: u32 = 216_000_000;
@@ -93,7 +121,7 @@ fn run(s: &Scenario, cfg: Config, frames: u64) -> Run {
         }
         let t = ideal_sof(s, k);
         let mut st = t + rng.normal() * s.jitter_ns * 0.216;
-        if s.late_prob > 0.0 && (rng.unit() + 1.0) / 2.0 < s.late_prob {
+        if s.late_prob > 0.0 && f64::midpoint(rng.unit(), 1.0) < s.late_prob {
             st += 3_000.0 * 0.216;
         }
         sofs.push((t.round() as i64, st.round() as i64, k));
@@ -122,12 +150,7 @@ fn run(s: &Scenario, cfg: Config, frames: u64) -> Run {
         let phase = now as f64 - grid;
         let mut err = phase - cfg.offset as f64;
         let p = host_period(s);
-        while err > p / 2.0 {
-            err -= p;
-        }
-        while err < -p / 2.0 {
-            err += p;
-        }
+        err = (err + p / 2.0).rem_euclid(p) - p / 2.0;
         scans.push((now, lock.state(), err, now - last_interval_base));
         last_interval_base = now;
         let next = lock.next_start(prev, now);

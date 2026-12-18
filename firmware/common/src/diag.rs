@@ -1,5 +1,7 @@
-//! Fault visibility: what the board counts about itself, the boot self-test, the reset cause, the stack high-water
-//! mark, and the two answers (`Request::Diag`) that carry them to `lykboard-calib status` / `lykboard-bench`.
+//! Fault visibility: the board's counters, self-test, reset cause and stack mark, and the `Request::Diag` answers.
+//!
+//! What the board counts about itself, the boot self-test, the reset cause, the stack high-water mark, and the two
+//! answers that carry them to `lykboard-calib status` / `lykboard-bench`.
 //!
 //! Everything here is pure: the app reads the registers and the clock, this module decides what they mean (and
 //! the host tests check the decoding). The counters are plain `u32`s kept by the app in atomics; they are read by
@@ -16,12 +18,33 @@ pub const DIAG_VERSION: u8 = 1;
 /// Stack words are painted with this at boot; the high-water mark is the lowest word that is not it any more.
 pub const STACK_PAINT: u32 = 0xC5C5_C5C5;
 
-/// Bytes of stack used at most, from the painted region `words` (lowest address first; the stack grows down, so
+/// Bytes of stack used at most.
+///
+/// From the painted region `words` (lowest address first; the stack grows down, so
 /// the untouched part is a run of [`STACK_PAINT`] at the start). A used word that happens to equal the paint
 /// counts as unused, which can only under-report by that word.
 pub fn stack_used(words: &[u32]) -> u32 {
-    let untouched = words.iter().take_while(|&&w| w == STACK_PAINT).count();
+    let untouched = leading_paint(words);
     ((words.len() - untouched) * 4) as u32
+}
+
+/// The bootloader runs at every reset and clears RCC_CSR's flags, so it leaves what it read in a RAM word for the app:
+/// the flags (bits 31..25 of RCC_CSR) with this marker below them.
+const CAUSE_MARK: u32 = 0x0000_5AA5;
+
+pub const fn pack_cause(csr: u32) -> u32 {
+    (csr & 0xFE00_0000) | CAUSE_MARK
+}
+
+/// The cause from that word, `None` if it was never written (a firmware flashed without the bootloader: the app
+/// then reads RCC_CSR itself).
+pub const fn unpack_cause(word: u32) -> Option<ResetCause> {
+    if word & 0x01FF_FFFF == CAUSE_MARK { Some(ResetCause::from_csr(word)) } else { None }
+}
+
+/// Number of leading [`STACK_PAINT`] words.
+pub fn leading_paint(words: &[u32]) -> usize {
+    words.iter().take_while(|&&w| w == STACK_PAINT).count()
 }
 
 /// Why the chip last reset, from RCC_CSR (bits 31..25; the app clears them after reading so the next reset is
@@ -93,7 +116,7 @@ impl SelfTest {
     pub const ADC_REF: u32 = 1 << 2;
     /// The analog supply computed from that reading is 3.0 to 3.6 V (the sensors' 3V3A).
     pub const VDDA: u32 = 1 << 3;
-    /// The OTG core's ID register has the Synopsys signature.
+    /// The OTG core's ID register answers (not 0, not all ones).
     pub const OTG_ID: u32 = 1 << 4;
     /// The USB HS PHY's regulator reports ready and its PLL is enabled.
     pub const USB_PHY: u32 = 1 << 5;
@@ -135,7 +158,7 @@ pub struct SelfTestInput {
     /// ADC1 reading of the internal reference (12 bit) and its factory value (measured at 3.3 V).
     pub vrefint_raw: u16,
     pub vrefint_cal: u16,
-    /// OTG_HS_GSNPSID.
+    /// OTG_HS_CID.
     pub otg_id: u32,
     /// USBPHYC LDO and PLL1 registers.
     pub phyc_ldo: u32,
@@ -152,8 +175,15 @@ pub const fn vdda_mv(vrefint_raw: u16, vrefint_cal: u16) -> u16 {
     if mv > 0xFFFF { 0xFFFF } else { mv as u16 }
 }
 
-/// OTG_HS_GSNPSID of every Synopsys OTG core starts with "OT" in ASCII (0x4F54 xxxx).
-pub const OTG_ID_SIGNATURE: u32 = 0x4F54_0000;
+/// Whether the OTG core answers.
+///
+/// True if its core ID register (OTG_HS_CID, offset 0x3C) reads neither 0 (what an unclocked
+/// peripheral returns) nor all ones (a dead bus). The value itself is ST's product ID and is only recorded: the F7
+/// reference manual's reset value is not in the repo, so it is not asserted (`docs/bringup.md` B9 notes what the
+/// first board reads).
+pub const fn otg_answers(id: u32) -> bool {
+    id != 0 && id != 0xFFFF_FFFF
+}
 
 const RCC_CR_HSERDY: u32 = 1 << 17;
 const RCC_CR_PLLRDY: u32 = 1 << 25;
@@ -182,7 +212,7 @@ pub fn self_test(i: &SelfTestInput, usb_up: bool) -> SelfTest {
             w |= SelfTest::VDDA;
         }
     }
-    if !usb_up || i.otg_id & 0xFFFF_0000 == OTG_ID_SIGNATURE {
+    if !usb_up || otg_answers(i.otg_id) {
         w |= SelfTest::OTG_ID;
     }
     if !usb_up || (i.phyc_ldo & PHYC_LDO_STATUS != 0 && i.phyc_pll1 & PHYC_PLL_EN != 0) {
@@ -216,7 +246,7 @@ pub struct DiagFaults {
 /// Page 1: the bus, the SOF lock, suspend, flash saves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DiagBus {
-    /// OTG_HS_GSNPSID read at start-up (0 = USB not started).
+    /// OTG_HS_CID read at start-up (0 = USB not started).
     pub otg_id: u32,
     /// USB PHY state at start-up: bit 0 LDO ready, bit 1 PLL enabled, bit 7 the core runs at high speed now.
     pub phy: u8,
@@ -277,7 +307,7 @@ mod tests {
             flash_kb: 512,
             vrefint_raw: 1490,
             vrefint_cal: 1490,
-            otg_id: 0x4F54_310A,
+            otg_id: 0x0000_2000,
             phyc_ldo: PHYC_LDO_STATUS | 4,
             phyc_pll1: 1,
         }
@@ -349,6 +379,17 @@ mod tests {
         assert!(c.has(ResetCause::BROWN_OUT) && c.unexpected());
         assert_eq!(ResetCause::from_csr(0), ResetCause(0));
         assert_eq!(ResetCause::from_csr(1 << 28).names().collect::<Vec<_>>(), ["software"]);
+    }
+
+    #[test]
+    fn cause_word_round_trips() {
+        let csr = (1 << 29) | (1 << 26) | 0x00FF_0000 | 1;
+        let w = pack_cause(csr);
+        assert_eq!(unpack_cause(w), Some(ResetCause::from_csr(csr)));
+        assert!(unpack_cause(w).unwrap().has(ResetCause::WATCHDOG));
+        assert_eq!(unpack_cause(0), None);
+        assert_eq!(unpack_cause(0xFFFF_FFFF), None);
+        assert_eq!(unpack_cause(0xB007_DF11), None);
     }
 
     #[test]

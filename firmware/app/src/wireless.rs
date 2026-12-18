@@ -336,6 +336,12 @@ impl Rig {
         if d > 255 { 255 } else { d as u8 }
     }
 
+    /// The sensors are on and the scan runs at the full rate with nothing to wake: a scan locked to the USB frame
+    /// (`sof_lock`) may time itself.
+    pub const fn ungated(&self) -> bool {
+        !self.plan.gate_sensors && !self.asleep
+    }
+
     /// Waits for the next scan's time, with the sensors off meanwhile. Returns the deadline used.
     pub async fn wait(&mut self, scanner: &mut Scanner, mut deadline: u64) -> u64 {
         if !self.plan.gate_sensors {
@@ -473,6 +479,12 @@ impl Rig {
         } else if ms.wrapping_sub(*self.changed_since.get_or_insert(ms)) >= PLUG_DEBOUNCE_MS {
             return true;
         }
+        // USB suspend with the sensors gated (policy `GateSensors`): the power plan, slowed and gated
+        let plan = super::with_suspend(|s| {
+            s.bus(super::SUSPENDED.load(Ordering::Relaxed), ms);
+            s.plan(plan)
+        });
+        super::diag::GATED.store(u8::from(plan.gate_sensors && plan.source == Source::Wired), Ordering::Relaxed);
         let old = self.plan;
         self.plan = plan;
         if plan.period_us != old.period_us {

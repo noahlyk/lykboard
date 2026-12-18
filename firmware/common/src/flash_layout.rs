@@ -87,6 +87,8 @@ pub const BOOT_REQUEST_ADDR: u32 = RAM_START + RAM_SIZE - 16;
 pub const BOOT_REQUEST_MAGIC: u32 = 0xB007_DF11;
 /// The crash counter (`crash`), in the same 16 reserved bytes.
 pub const CRASH_COUNT_ADDR: u32 = BOOT_REQUEST_ADDR + 4;
+/// The reset cause the bootloader read and cleared from RCC_CSR, handed to the app (`diag::pack_cause`).
+pub const RESET_CAUSE_ADDR: u32 = BOOT_REQUEST_ADDR + 8;
 
 /// Index of the sector that starts at `addr`, if any.
 pub const fn sector_starting_at(addr: u32) -> Option<usize> {
@@ -118,7 +120,9 @@ pub const fn sector_aligned(r: &Region) -> bool {
         && (r.end == FLASH_BASE + FLASH_SIZE || sector_starting_at(r.end).is_some())
 }
 
-/// The whole layout holds together: the sectors follow each other from the flash base and add up to the flash size, the
+/// Whether the whole layout holds together.
+///
+/// The sectors follow each other from the flash base and add up to the flash size, the
 /// regions are on sector boundaries, in order, and do not overlap. The app checks it at boot (`diag::self_test`); the
 /// same conditions are compile-time asserts below and host tests.
 pub const fn layout_consistent() -> bool {

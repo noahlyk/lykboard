@@ -44,7 +44,9 @@
 )]
 
 mod leds;
+mod diag;
 mod scan;
+mod sof;
 mod sram;
 mod steno;
 mod store;
@@ -95,6 +97,7 @@ use steno_common::keytable::{MUX_CHANNELS, NUM_KEYS, NUM_MUX, TABLE_HASH};
 use steno_common::knob::{self, Knobs};
 use steno_common::modes::Change;
 use steno_common::mouse::{MOUSE_REPORT_DESCRIPTOR, MOUSE_REPORT_LEN, MouseKeys, MouseReport};
+use steno_common::suspend::{Policy, Suspend};
 use steno_common::profile::{KeyParams, NUM_SLOTS, ProfileSet};
 use steno_common::protocol::{
     self, Info, KEYS_PER_STATUS, KeyStatus, Progress, Request, Response, Status, flag,
@@ -179,6 +182,18 @@ static EVENTS: Channel<ThreadModeRawMutex, Event, 8> = Channel::new();
 /// A key changed while the bus is suspended: ask the host to wake up (remote wakeup).
 static WAKE: Signal<ThreadModeRawMutex, ()> = Signal::new();
 static SUSPENDED: AtomicBool = AtomicBool::new(false);
+/// USB suspend policy and wakeup bookkeeping (`steno_common::suspend`); thread mode only.
+static SUSPEND: Mutex<ThreadModeRawMutex, Cell<Suspend>> =
+    Mutex::new(Cell::new(Suspend::new(Policy::KeepSensors)));
+
+fn with_suspend<R>(f: impl FnOnce(&mut Suspend) -> R) -> R {
+    SUSPEND.lock(|c| {
+        let mut s = c.get();
+        let r = f(&mut s);
+        c.set(s);
+        r
+    })
+}
 static BOOT_PROTOCOL: AtomicBool = AtomicBool::new(false);
 static SCAN_CYCLES: AtomicU32 = AtomicU32::new(0);
 static SCAN_ERRORS: AtomicU32 = AtomicU32::new(0);
@@ -243,6 +258,7 @@ async fn main(spawner: Spawner) {
     };
     let p = embassy_stm32::init(clocks);
     steno::init();
+    diag::boot();
     // From here on a hang resets the board. The scan task feeds it; so does every flash erase.
     watchdog::start(p.IWDG);
     lykboard_board::pins::park_unused();
@@ -626,11 +642,17 @@ impl Handler for UsbEvents {
         leds::USB_CONFIGURED.store(false, Ordering::Relaxed);
         // embassy-usb leaves the suspend on a reset without calling `suspended(false)`; the typer waits on this flag
         SUSPENDED.store(false, Ordering::Relaxed);
+        diag::BUS_RESETS.fetch_add(1, Ordering::Relaxed);
+        with_suspend(|s| s.bus(false, now_ms()));
         steno::bus_reset();
     }
 
     fn suspended(&mut self, suspended: bool) {
         SUSPENDED.store(suspended, Ordering::Relaxed);
+        with_suspend(|s| s.bus(suspended, now_ms()));
+        let (n, c) = with_suspend(|s| (s.suspends, s.resumes));
+        diag::SUSPENDS.store(n, Ordering::Relaxed);
+        diag::RESUMES.store(c, Ordering::Relaxed);
         if suspended {
             // the LED supply goes off at once, not at the LED task's next tick
             lykboard_board::leds::force_off();
@@ -639,6 +661,10 @@ impl Handler for UsbEvents {
 
     fn configured(&mut self, configured: bool) {
         leds::USB_CONFIGURED.store(configured, Ordering::Relaxed);
+        if configured {
+            // the OTG core and PHY have run: read their IDs and state into the status
+            diag::usb_started();
+        }
     }
 }
 
@@ -654,6 +680,8 @@ async fn usb_task(mut usb: UsbDevice<'static, UsbDriver>) -> ! {
                 Either::First(()) => break,
                 Either::Second(()) => {
                     if usb.remote_wakeup().await.is_ok() {
+                        with_suspend(|s| s.woke(now_ms()));
+                        diag::REMOTE_WAKEUPS.fetch_add(1, Ordering::Relaxed);
                         break;
                     }
                 }
@@ -789,15 +817,43 @@ async fn scan_task(
     let mut deadline = Instant::now().as_micros();
     let mut health = ScanHealth::new();
     let mut healthy = false;
+    #[cfg(feature = "sof_lock")]
+    let mut sof = sof::Sched::new();
     loop {
         #[cfg(feature = "wireless")]
         let period = rig.period_us();
         deadline = health.next_deadline(deadline, Instant::now().as_micros(), period);
         #[cfg(not(feature = "wireless"))]
-        Timer::at(Instant::from_micros(deadline)).await;
+        {
+            // `sof_lock` (off by default): the scan time comes from the SOF phase controller, unless scans keep failing
+            #[cfg(feature = "sof_lock")]
+            if health.faulty() {
+                Timer::at(Instant::from_micros(deadline)).await;
+            } else {
+                sof.wait().await;
+                deadline = Instant::now().as_micros();
+            }
+            #[cfg(not(feature = "sof_lock"))]
+            Timer::at(Instant::from_micros(deadline)).await;
+        }
         #[cfg(feature = "wireless")]
         {
-            deadline = rig.wait(&mut scanner, deadline).await;
+            #[cfg(feature = "sof_lock")]
+            if rig.ungated() && period == 125 && !health.faulty() {
+                sof.wait().await;
+                deadline = Instant::now().as_micros();
+            } else {
+                deadline = rig.wait(&mut scanner, deadline).await;
+            }
+            #[cfg(not(feature = "sof_lock"))]
+            {
+                deadline = rig.wait(&mut scanner, deadline).await;
+            }
+        }
+        // a scan that begins more than half a period late (a long flash erase, a stalled task)
+        #[cfg(not(feature = "sof_lock"))]
+        if Instant::now().as_micros().saturating_sub(deadline) > period / 2 {
+            diag::LATE_SCANS.fetch_add(1, Ordering::Relaxed);
         }
         watchdog::pet();
         if !healthy && now_ms() >= HEALTHY_MS {
@@ -815,8 +871,9 @@ async fn scan_task(
         };
         // the ADCs are done: a frame sent in pieces may send its next piece now
         leds::scan_finished();
-        if scanned.is_err() {
+        if let Err(e) = scanned {
             SCAN_ERRORS.fetch_add(1, Ordering::Relaxed);
+            diag::ADC_TIMEOUTS[e.adc.min(2)].fetch_add(1, Ordering::Relaxed);
             scanner.recover();
         }
         match health.on_scan(scanned.is_ok()) {
@@ -842,6 +899,7 @@ async fn scan_task(
         }
         // Stored as cycles: turning them into nanoseconds is a 64-bit division, which belongs to whoever asks.
         SCAN_CYCLES.store(cycles, Ordering::Relaxed);
+        diag::MAX_SCAN_CYCLES.fetch_max(cycles, Ordering::Relaxed);
         let (ms, us) = (now_ms(), now_us());
 
         let mut dbg_scan = None;
@@ -1081,9 +1139,17 @@ async fn scan_task(
                 REPORT_SEQ.store(seq, Ordering::Relaxed);
                 REPORT_END.store(end, Ordering::Relaxed);
             }
+            if REPORTS.signaled() {
+                diag::REPORT_DROPS.fetch_add(1, Ordering::Relaxed);
+            }
+            #[cfg(feature = "sof_lock")]
+            sof.work(cortex_m::peripheral::DWT::cycle_count().wrapping_sub(t0));
             REPORTS.signal(r);
         }
-        if (wake || r != last) && SUSPENDED.load(Ordering::Relaxed) {
+        if (wake || r != last)
+            && SUSPENDED.load(Ordering::Relaxed)
+            && with_suspend(|s| s.may_wake(now_ms()))
+        {
             WAKE.signal(());
         }
         last = r;
@@ -1293,6 +1359,31 @@ const fn ack(cmd: u8, status: Status, detail: u16) -> Response {
 
 fn handle(req: Request, store: &mut store::Store) -> Response {
     use protocol::cmd;
+    match req {
+        Request::Diag { page } => {
+            return if page == 0 {
+                Response::DiagFaults(diag::faults())
+            } else {
+                Response::DiagBus(diag::bus())
+            };
+        }
+        Request::SuspendPolicy { policy } => {
+            if let Some(p) = policy {
+                // gating needs the sensor-rail transistor, which the wireless board (rev C) has
+                if cfg!(not(feature = "wireless")) && p == Policy::GateSensors {
+                    return ack(cmd::SUSPEND_POLICY, Status::BadArgument, 0);
+                }
+                with_suspend(|s| s.set_policy(p));
+                diag::SUSPEND_POLICY.store(p as u8, Ordering::Relaxed);
+            }
+            return ack(
+                cmd::SUSPEND_POLICY,
+                Status::Ok,
+                u16::from(diag::SUSPEND_POLICY.load(Ordering::Relaxed)),
+            );
+        }
+        _ => {}
+    }
     if let Some(r) = with_shared(|s| {
         let r = s.debug.handle(&req);
         DEBUG_ON.store(s.debug.enabled(), Ordering::Relaxed);
@@ -1503,7 +1594,9 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
         | Request::ToggleWasd
         | Request::DebugConfig(_)
         | Request::DebugStatus
-        | Request::DebugDrain { .. } => ack(0, Status::UnknownCommand, 0),
+        | Request::DebugDrain { .. }
+        | Request::Diag { .. }
+        | Request::SuspendPolicy { .. } => ack(0, Status::UnknownCommand, 0),
     }
 }
 
@@ -1535,7 +1628,10 @@ fn save_profile(slot: usize, store: &mut store::Store) -> Response {
     };
     pages.profiles = set.serialize();
     pages.keymaps = keymaps.serialize();
-    if store.save(&pages).is_err() {
+    let t0 = cortex_m::peripheral::DWT::cycle_count();
+    let saved = store.save(&pages);
+    diag::record_save(cortex_m::peripheral::DWT::cycle_count().wrapping_sub(t0));
+    if saved.is_err() {
         return ProfileService::flash_error();
     }
     with_shared(|s| {
