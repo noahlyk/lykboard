@@ -14,18 +14,22 @@ Build and test this first with no other chip fitted.
 | ☐ | 1 | SMF5.0A | SOD-123F | D300 | LCSC C151296 |
 | ☐ | 1 | USBLC6-2SC6 | SOT-23-6 | U303 | LCSC C7519 |
 | ☐ | 1 | FSUSB42MUX | MSOP-10 | U304 | Mouser parts |
-| ☐ | 3 | 5.1 k | 0603 | R301 R302 R331 | LCSC C23186 |
+| ☐ | 2 | 5.1 k | 0603 | R301 R302 | LCSC C23186 (shared, see split table) |
+| ☐ | 1 | 1 u | 0805 | C330 | LCSC C91186 (shared, see split table) |
+| ☐ | 1 | 100 n (CL10B104KB8NNNC) | 0603 | C331 | LCSC C14663 (shared, see split table) |
 
-## Bag B: 3.3 V power
+## Bag B: 3.3 V power and analog filter
 
-Two LDOs and the bulk caps.
+Main 3.3 V LDO and the filter cluster that makes the F723 analog supply (they sit together at the top-left of the board).
 
 | Done | Take | Part | Package | Refs | Pull from |
 |:---:|---:|---|---|---|---|
-| ☐ | 2 | AP2114H-3.3TRG1 | SOT-223 | U301 U402 | LCSC C150716 |
+| ☐ | 1 | AP2114H-3.3TRG1 | SOT-223 | U301 | LCSC C150716 (shared, see split table) |
 | ☐ | 2 | 4.7 u | 0805 | C301 C323 | LCSC C1779 |
-| ☐ | 3 | 10 u | 0805 | C303 C304 C421 | LCSC C15850 (shared, see split table) |
-| ☐ | 2 | 1 u | 0805 | C330 C420 | LCSC C91186 (shared, see split table) |
+| ☐ | 2 | 10 u | 0805 | C303 C304 | LCSC C15850 (shared, see split table) |
+| ☐ | 1 | 600R@100MHz ferrite | 0805 | FB1 | LCSC C85837 |
+| ☐ | 1 | 0.47 R | 0805 | R333 | LCSC C25040 |
+| ☐ | 1 | 100 n | 0805 | C305 | LCSC C49678 (shared, see split table) |
 
 ## Bag C: F723 core
 
@@ -35,9 +39,7 @@ STM32F723, its crystal, decoupling and the sense resistors. J2 (SWD) is a pad ro
 |:---:|---:|---|---|---|---|
 | ☐ | 1 | STM32F723VET6 | LQFP-100 | U300 | Mouser parts |
 | ☐ | 1 | 25 MHz crystal | 3225, 4-pin | Y1 | LCSC C403946 |
-| ☐ | 1 | 600R@100MHz ferrite | 0805 | FB1 | LCSC C85837 |
-| ☐ | 10 | 100 n (CL10B104KB8NNNC) | 0603 | C310 C311 C313 C320 C321 C322 C324 C325 C326 C331 | LCSC C14663 (shared, see split table) |
-| ☐ | 1 | 100 n | 0805 | C305 | LCSC C49678 (shared, see split table) |
+| ☐ | 9 | 100 n (CL10B104KB8NNNC) | 0603 | C310 C311 C313 C320 C321 C322 C324 C325 C326 | LCSC C14663 (shared, see split table) |
 | ☐ | 2 | 12 p | 0603 | C327 C328 | LCSC C1642 (shared, see split table) |
 | ☐ | 3 | 1 u | 0603 | C312 C317 C318 | LCSC C15849 |
 | ☐ | 3 | 2.2 u | 0603 | C314 C315 C316 | LCSC C23630 |
@@ -45,7 +47,7 @@ STM32F723, its crystal, decoupling and the sense resistors. J2 (SWD) is a pad ro
 | ☐ | 3 | 100 k | 0603 | R340 R341 R342 | LCSC C25803 (shared, see split table) |
 | ☐ | 1 | 3 k 0.1 % | 0603 | R330 | LCSC C136963 |
 | ☐ | 1 | 470 R | 0603 | R332 | LCSC C23179 |
-| ☐ | 1 | 0.47 R | 0805 | R333 | LCSC C25040 |
+| ☐ | 1 | 5.1 k | 0603 | R331 | LCSC C23186 (shared, see split table) |
 
 ## Bag D: Muxes
 
@@ -58,7 +60,7 @@ Ten 8:1 analog muxes between the sensor array and the F723.
 
 ## Bag E: ESP32 brain
 
-ESP32-S3, its flash, crystal and decoupling.
+ESP32-S3, its flash, crystal, decoupling and its own 3.3 V LDO (U402).
 
 | Done | Take | Part | Package | Refs | Pull from |
 |:---:|---:|---|---|---|---|
@@ -71,6 +73,9 @@ ESP32-S3, its flash, crystal and decoupling.
 | ☐ | 2 | 22 p | 0402 | C430 C431 | LCSC C1555 |
 | ☐ | 1 | 100 k | 0603 | R400 | LCSC C25803 (shared, see split table) |
 | ☐ | 2 | 10 k | 0603 | R402 R403 | LCSC C98220 (shared, see split table) |
+| ☐ | 1 | AP2114H-3.3TRG1 | SOT-223 | U402 | LCSC C150716 (shared, see split table) |
+| ☐ | 1 | 10 u | 0805 | C421 | LCSC C15850 (shared, see split table) |
+| ☐ | 1 | 1 u | 0805 | C420 | LCSC C91186 (shared, see split table) |
 
 ## Bag F: Sensor array
 
@@ -146,10 +151,12 @@ These lines are needed in more than one group. Pull each bag's share from the sa
 
 | Stock bag | Part | Split across bags | Total need | Bought | Left in stock |
 |---|---|---|---:|---:|---:|
-| LCSC C14663 | 100 n (CL10B104KB8NNNC) (0603) | C 10, G 2, H 76, I 1, J 1 | 90 | 200 | 110 |
-| LCSC C15850 | 10 u (0805) | B 3, I 2, J 1 | 6 | 20 | 14 |
+| LCSC C14663 | 100 n (CL10B104KB8NNNC) (0603) | A 1, C 9, G 2, H 76, I 1, J 1 | 90 | 200 | 110 |
+| LCSC C150716 | AP2114H-3.3TRG1 (SOT-223) | B 1, E 1 | 2 | 5 | 3 |
+| LCSC C15850 | 10 u (0805) | B 2, E 1, I 2, J 1 | 6 | 20 | 14 |
 | LCSC C1642 | 12 p (0603) | C 2, J 2 | 4 | 100 | 96 |
+| LCSC C23186 | 5.1 k (0603) | A 2, C 1 | 3 | 100 | 97 |
 | LCSC C25803 | 100 k (0603) | C 3, E 1, G 2, I 3 | 9 | 100 | 91 |
-| LCSC C49678 | 100 n (0805) | C 1, D 10, F 76 | 87 | 120 | 33 |
-| LCSC C91186 | 1 u (0805) | B 2, I 1 | 3 | 20 | 17 |
+| LCSC C49678 | 100 n (0805) | B 1, D 10, F 76 | 87 | 120 | 33 |
+| LCSC C91186 | 1 u (0805) | A 1, E 1, I 1 | 3 | 20 | 17 |
 | LCSC C98220 | 10 k (0603) | E 2, I 2 | 4 | 100 | 96 |

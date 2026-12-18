@@ -20,18 +20,22 @@ Build and test this first with no other chip fitted.
 | SMF5.0A | SOD-123F | D300 | 1 | 10 | LCSC C151296 | SMF5.0A | (not recorded) | equivalent | received 12-17 |
 | USBLC6-2SC6 | SOT-23-6 | U303 | 1 | 5 | LCSC C7519 | USBLC6-2SC6 | (not recorded) | exact | received 12-17 |
 | FSUSB42MUX | MSOP-10 | U304 | 1 | 3 | Mouser | FSUSB42MUX | 512-FSUSB42MUX | bought at Mouser | received 12-11 |
-| 5.1 k | 0603 | R301 R302 R331 | 3 | 100 | LCSC C23186 | 0603WAF5101T5E | 303-0603WAF5101T5E | exact | received 12-17 |
+| 5.1 k | 0603 | R301 R302 | 2 | 100 | LCSC C23186 | 0603WAF5101T5E | 303-0603WAF5101T5E | exact | received 12-17 |
+| 1 u | 0805 | C330 | 1 | 20 | LCSC C91186 | CC0805KKX7R8BB105 | (not recorded) | not found | received 12-17 |
+| 100 n (CL10B104KB8NNNC) | 0603 | C331 | 1 | 200 | LCSC C14663 | CL10B104KB8NNNC | 187-CL10B104KB8NNNC | exact | received 12-17 |
 
-## B. 3.3 V power
+## B. 3.3 V power and analog filter
 
-Two LDOs and the bulk caps.
+Main 3.3 V LDO and the filter cluster that makes the F723 analog supply (they sit together at the top-left of the board).
 
 | Part | Package | Refs | Need | Bought | Source | MPN | Mouser PN | Match | Status |
 |---|---|---|---:|---:|---|---|---|---|---|
-| AP2114H-3.3TRG1 | SOT-223 | U301 U402 | 2 | 5 | LCSC C150716 | AP2114H-3.3TRG1 | (not recorded) | exact | received 12-17 |
+| AP2114H-3.3TRG1 | SOT-223 | U301 | 1 | 5 | LCSC C150716 | AP2114H-3.3TRG1 | (not recorded) | exact | received 12-17 |
 | 4.7 u | 0805 | C301 C323 | 2 | 20 | LCSC C1779 | CL21A475KAQNNNE | 187-CL21A475KAQNNNE | exact | received 12-17 |
-| 10 u | 0805 | C303 C304 C421 | 3 | 20 | LCSC C15850 | CL21A106KAYNNNE | 187-CL21A106KAYNNNE | exact | received 12-17 |
-| 1 u | 0805 | C330 C420 | 2 | 20 | LCSC C91186 | CC0805KKX7R8BB105 | (not recorded) | not found | received 12-17 |
+| 10 u | 0805 | C303 C304 | 2 | 20 | LCSC C15850 | CL21A106KAYNNNE | 187-CL21A106KAYNNNE | exact | received 12-17 |
+| 600R@100MHz ferrite | 0805 | FB1 | 1 | 10 | LCSC C85837 | BLM21AG601SN1D | (not recorded) | exact | received 12-17 |
+| 0.47 R | 0805 | R333 | 1 | 100 | LCSC C25040 | 0805W8F470LT5E | (not recorded) | not found | received 12-17 |
+| 100 n | 0805 | C305 | 1 | 120 | LCSC C49678 | CC0805KRX7R9BB104 | 603-CC805KRX7R9BB104 | exact | received 12-17 |
 
 ## C. F723 core
 
@@ -41,9 +45,7 @@ STM32F723, its crystal, decoupling and the sense resistors. J2 (SWD) is a pad ro
 |---|---|---|---:|---:|---|---|---|---|---|
 | STM32F723VET6 | LQFP-100 | U300 | 1 | 1 | Mouser | STM32F723VET6 | 511-STM32F723VET6 | bought at Mouser | received 12-11 |
 | 25 MHz crystal | 3225, 4-pin | Y1 | 1 | 10 | LCSC C403946 | TAXM25M4RDBCCT2T | (not recorded) | not found | received 12-17 |
-| 600R@100MHz ferrite | 0805 | FB1 | 1 | 10 | LCSC C85837 | BLM21AG601SN1D | (not recorded) | exact | received 12-17 |
-| 100 n (CL10B104KB8NNNC) | 0603 | C310 C311 C313 C320 C321 C322 C324 C325 C326 C331 | 10 | 200 | LCSC C14663 | CL10B104KB8NNNC | 187-CL10B104KB8NNNC | exact | received 12-17 |
-| 100 n | 0805 | C305 | 1 | 120 | LCSC C49678 | CC0805KRX7R9BB104 | 603-CC805KRX7R9BB104 | exact | received 12-17 |
+| 100 n (CL10B104KB8NNNC) | 0603 | C310 C311 C313 C320 C321 C322 C324 C325 C326 | 9 | 200 | LCSC C14663 | CL10B104KB8NNNC | 187-CL10B104KB8NNNC | exact | received 12-17 |
 | 12 p | 0603 | C327 C328 | 2 | 100 | LCSC C1642 | 0603CG120J500NT | (not recorded) | not found | received 12-17 |
 | 1 u | 0603 | C312 C317 C318 | 3 | 50 | LCSC C15849 | CL10A105KB8NNNC | 187-CL10A105KB8NNNC | exact | received 12-17 |
 | 2.2 u | 0603 | C314 C315 C316 | 3 | 50 | LCSC C23630 | CL10A225KO8NNNC | (not recorded) | equivalent | received 12-17 |
@@ -51,7 +53,7 @@ STM32F723, its crystal, decoupling and the sense resistors. J2 (SWD) is a pad ro
 | 100 k | 0603 | R340 R341 R342 | 3 | 100 | LCSC C25803 | 0603WAF1003T5E | (not recorded) | not found | received 12-17 |
 | 3 k 0.1 % | 0603 | R330 | 1 | 20 | LCSC C136963 | RT0603BRD073KL | (not recorded) | not found | received 12-17 |
 | 470 R | 0603 | R332 | 1 | 100 | LCSC C23179 | 0603WAF4700T5E | 303-0603WAF4700T5E | exact | received 12-17 |
-| 0.47 R | 0805 | R333 | 1 | 100 | LCSC C25040 | 0805W8F470LT5E | (not recorded) | not found | received 12-17 |
+| 5.1 k | 0603 | R331 | 1 | 100 | LCSC C23186 | 0603WAF5101T5E | 303-0603WAF5101T5E | exact | received 12-17 |
 
 ## D. Muxes
 
@@ -64,7 +66,7 @@ Ten 8:1 analog muxes between the sensor array and the F723.
 
 ## E. ESP32 brain
 
-ESP32-S3, its flash, crystal and decoupling.
+ESP32-S3, its flash, crystal, decoupling and its own 3.3 V LDO (U402).
 
 | Part | Package | Refs | Need | Bought | Source | MPN | Mouser PN | Match | Status |
 |---|---|---|---:|---:|---|---|---|---|---|
@@ -77,6 +79,9 @@ ESP32-S3, its flash, crystal and decoupling.
 | 22 p | 0402 | C430 C431 | 2 | 100 | LCSC C1555 | 0402CG220J500NT | (not recorded) | not found | received 12-17 |
 | 100 k | 0603 | R400 | 1 | 100 | LCSC C25803 | 0603WAF1003T5E | (not recorded) | not found | received 12-17 |
 | 10 k | 0603 | R402 R403 | 2 | 100 | LCSC C98220 | RC0603FR-0710KL | 603-RC0603FR-0710KL | exact | received 12-17 |
+| AP2114H-3.3TRG1 | SOT-223 | U402 | 1 | 5 | LCSC C150716 | AP2114H-3.3TRG1 | (not recorded) | exact | received 12-17 |
+| 10 u | 0805 | C421 | 1 | 20 | LCSC C15850 | CL21A106KAYNNNE | 187-CL21A106KAYNNNE | exact | received 12-17 |
+| 1 u | 0805 | C420 | 1 | 20 | LCSC C91186 | CC0805KKX7R8BB105 | (not recorded) | not found | received 12-17 |
 
 ## F. Sensor array
 
