@@ -222,6 +222,43 @@ def pocket(M, m, by, inst, rec, cad_dir):
         % (len(files), dev, hw, hl))
 
 
+    dongle_path(M, m, case, rest, rec)
+
+
+def dongle_path(M, m, case, rest, rec):
+    """the real dongle (shell halves + PCB with every part) pulled out along the pocket axis from seated to EJECT_MAX, 1 mm steps: it must touch nothing of
+    the case round the pocket (the latch arm is bent aside as in 'receiver latch clicks and releases', the crush ribs are the printed fit)"""
+    pieces = getattr(m, "dongle_local", None)
+    if not pieces:
+        rec("INFO", "dongle eject path", "no real dongle model (cad/receiver or pcb/receiver missing): envelope only")
+        return
+    top = M.RX_L + 7.5
+    worst, hit_at, clear = 0.0, None, 1e9
+    rb = rest.bounding_box()
+    # booleans are done solid by solid (a compound of touching solids, like the plug, gives wrong results); the PCB and its parts sit inside the
+    # shell halves, so the halves, the PCB and the plug (the only piece outside the shell) stand for the whole dongle
+    for k in range(0, int(top) + 1):
+        for n, s, c in W.dongle_in_pocket(M, m, pieces, float(k)):
+            if not (n.startswith(("shell", "PCB")) or n.startswith("plug") and k % 2 == 0):
+                continue
+            for so in s.solids():
+                b = so.bounding_box()
+                if b.max.X < rb.min.X or b.min.X > rb.max.X or b.max.Y < rb.min.Y or b.min.Y > rb.max.Y or b.max.Z < rb.min.Z or b.min.Z > rb.max.Z:
+                    continue
+                v = vol(so, rest)
+                if v != v:
+                    worst, hit_at = v, (k, n)
+                    continue
+                if v > worst and worst == worst:
+                    worst, hit_at = v, (k, n)
+                if k in (0, 12, 24, 36) and n.startswith(("shell", "PCB")):
+                    clear = min(clear, so.distance_to(rest))
+    rec("PASS" if zero(worst) else "FAIL", "dongle eject path (real parts)",
+        "%d pieces (2 shell halves, PCB, plug, BC840M, LDO, ESD, LED, button, passives) pulled out 0 to %.1f mm in 1 mm steps (the whole shell %.1f mm past the "
+        "wall face and %.1f mm more): worst overlap with the walls / floor / roof round the pocket %.4f mm3%s; nearest approach %.2f mm (the slot fit is %.2f per side)"
+        % (len(pieces), top, M.RX_L, top - M.RX_L, worst, "" if hit_at is None else " (at %s mm, %s)" % hit_at, clear, M.RX_CLEAR_SIDE))
+
+
 def cell(M, m, by, inst, rec):
     g = W.batt_geom(M, m)
     c, case = by["cell"], m.case

@@ -62,12 +62,24 @@ def main(lst, out):
 
     leaf = [(o["id"], c["name"]) for c in comps if c["bodies"] for o in c["occurrences"]]
     moving = set(stem.values()) | set(cap.values()) | {o for o, n in leaf if n == "button cap"}   # the power button cap is not in the rigid group
+    # the dongle (real shell halves + PCB + every part, wireless.dongle_pieces) is one rigid group that slides out of the back-wall pocket; in the
+    # push-push variant it is rigid with the carrier, which is what slides
+    DONGLE = "Dongle (stowed in the back wall)"
+    dongle, dongle_comps = [], []
+    if any(c["name"] == DONGLE for c in comps):
+        dongle_comps = child_comps(DONGLE)[1]
+        dongle = [o for c in dongle_comps for o in (x["id"] for x in c["occurrences"])]
+    pp = {n: o for o, n in leaf if n in ("pp carrier", "pp spring", "pp pin")}
+    latch = P.get("wireless", {}).get("latch", "arm")
+    moving |= set(dongle) | ({pp["pp carrier"]} if "pp carrier" in pp else set())
     case = next(o for o, n in leaf if n == "case")
     static = [case] + [o for o, n in leaf if o not in moving and o != case]
     root = next(c for c in comps if c["parent"] == 0)["id"]
     step1 = [{"command": "component.unlock", "params": {"component": root}},
              {"command": "occurrence.ground", "params": {"occurrence": case, "grounded": True}},
              {"command": "joint.rigid_group", "params": {"occurrences": static, "quiet": True}}]
+    if len(dongle) + (1 if "pp carrier" in pp else 0) > 1:
+        step1.append({"command": "joint.rigid_group", "params": {"occurrences": dongle + ([pp["pp carrier"]] if "pp carrier" in pp else []), "quiet": True}})
     step2 = []
     for xy in sorted(base, key=lambda p: keyat[p]["id"]):
         k = keyat[xy]
@@ -121,7 +133,7 @@ def main(lst, out):
     leafn = {n: o for o, n in leaf}
     for src, new, col in (("button cap", "Power button cap", "case"), ("SW700", "Power switch SW700 XKB5858-Z-F", "part"),
                           ("J700", "Cell connector J700 JST PH", "spacer"), ("U800", "Radio U800 E73", "part"), ("cell", "Battery YDL 403450", "cell"),
-                          ("receiver", "Dongle (stowed in the back wall)", "receiver")):
+                          ):
         c = next((c for c in comps if c["bodies"] and c["name"] == src), None)
         if c:
             name(c, new, col)
@@ -132,6 +144,33 @@ def main(lst, out):
                                                                "limits": [[-wl.get("button_full_push", 2.0), 0]], "quiet": True}})
         step3.append({"command": "motion.study", "params": {"name": "Press power button", "steps": 10,
                       "keys": [{"joint": "Travel power button", "points": [[0, 0], [10, -wl.get("button_full_push", 2.0)]]}]}})
+    if dongle:
+        dn = {c["name"]: c for c in dongle_comps}
+        lead = next((c for c in dongle_comps if c["name"] == "dongle PCB"), dongle_comps[0])
+        lead_o = next(iter(byid[lead["id"]]["occurrences"]))["id"]
+        lead_p = next(iter(byid[lead["id"]]["occurrences"]))["transform"][3][:3]
+        ej = P.get("wireless", {}).get("dongle_eject", {}).get("max", 45.0)
+        if latch == "arm":
+            # axis = the pocket's outward direction (CAD +Y); 0 = seated with the tail flush, positive = pulled out of the back wall
+            step2.append({"command": "joint.as_built", "params": {"type": "slider", "a": case, "b": lead_o, "name": "Eject dongle",
+                                                                   "at": {"occurrence": lead_o, "point": lead_p, "z": [0, 1, 0]},
+                                                                   "limits": [[0, ej]], "quiet": True}})
+            step3.append({"command": "motion.study", "params": {"name": "Insert and eject dongle", "steps": 20,
+                          "keys": [{"joint": "Eject dongle", "points": [[0, 0], [10, ej], [20, 0]]}]}})
+        elif "pp carrier" in pp:
+            pw = P["wireless"]["pushpush"]
+            step2.append({"command": "joint.as_built", "params": {"type": "slider", "a": case, "b": pp["pp carrier"], "name": "Push-push carrier",
+                                                                   "at": {"occurrence": pp["pp carrier"], "point": lead_p, "z": [0, 1, 0]},
+                                                                   "limits": [[-pw["push"], pw["proud"]]], "quiet": True}})
+            step3.append({"command": "motion.study", "params": {"name": "Push-push eject", "steps": 20,
+                          "keys": [{"joint": "Push-push carrier", "points": [[0, 0], [10, pw["proud"]], [15, -pw["push"]], [20, 0]]}]}})
+        for c in dongle_comps:
+            col = "receiver" if c["name"].startswith("dongle shell") else "pcb" if c["name"] == "dongle PCB" else "usb" if "plug" in c["name"] else "part"
+            paint[col].append(c["name"])
+    for src, new in (("pp carrier", "Push-push carrier"), ("pp spring", "Push-push spring"), ("pp pin", "Push-push follower pin")):
+        c = next((c for c in comps if c["bodies"] and c["name"] == src), None)
+        if c:
+            name(c, new, "receiver" if "carrier" in src else "metal")
     paint["part"] += [c["name"] for c in child_comps("Components (underside)")[1]]
     for col, names in paint.items():
         step3.append({"command": "appearance.assign", "params": {"components": names, "color": hexcol(COL[col]),

@@ -81,6 +81,7 @@ def pcb_source(m):
     n_b = sum(len(p["locs"]) if p.get("locs") else 1 for p in parts if p["group"] == "part")
     return {"files": src["files"], "footprints": src["footprints"], "bottom_footprints_modelled": n_b + 1,   # + J1
             "rev_c_refs": list(__import__("wireless").REV_C_REFS), "holes": len(m.holes), "switches": len(m.keys),
+            "dongle_pcb_sha256": sha256(os.path.join(ROOT, "pcb", "receiver", "receiver.kicad_pcb")),
             "step_sha256": {n: sha256(os.path.join(HERE, "step", n)) for n in ("pcb.step", "plate.step", "lykboard-assembly.step")}}
 
 
@@ -140,6 +141,9 @@ def params(m):
         "travel": M.SW_TRAVEL,
         "wireless": {"power_switch_at_key_area": list(M.PWR_SW_AT), "button_dish": [M.PWR_DISH[0], M.PWR_DISH[1], __import__("wireless").switch_geom(M, m)["dish_d"]], "button_diameter": M.PWR_CAP_D,
                      "cell": [M.BATT_L, M.BATT_W, M.BATT_T], "cell_at_key_area": list(M.BATT_AT),
+                     "latch": M.RX_LATCH, "dongle_pieces": [n for n, _, _ in getattr(m, "dongle_local", [])],
+                     "dongle_eject": {"axis_cad": [0, 1, 0], "max": round(M.RX_L + 7.5, 2), "note": "0 = seated, tail flush; + = pulled out of the back wall"},
+                     "pushpush": {"proud": M.PP_PROUD, "push": M.PP_PUSH},
                      "receiver_slot": [M.RX_SLOT_W, M.RX_SLOT_H, M.RX_SLOT_DEPTH], "button_full_push": M.PWR_SW_FULL, "receiver_slot_x": M.RX_SLOT_X, "receiver_wall": "back"},
         "colors": {k: list(v) for k, v in M.COLORS.items()},
         "keys": [{"id": k["id"], "ref": k["ref"], "X": round(k["X"], 3), "Y": round(k["Y"], 3)} for k in m.keys],

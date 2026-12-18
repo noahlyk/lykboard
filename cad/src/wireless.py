@@ -195,6 +195,60 @@ def shell_in_pocket(M, m, halves, pull=0.0):
     return [rx_place(M, m, h.rotate(Axis.Z, 90).moved(Location(off))) for h in halves]
 
 
+_DONGLE_NAMES = {"receiver_PCB": ("PCB", "pcb"), "type-c-31-g-03": ("plug USB-C HRO TYPE-C-31-G-03", "usb"),
+                 "bc840m": ("module BC840M", "part"), "SOT-23-5": ("LDO SOT-23-5", "part"), "SOT-23-6": ("ESD protection SOT-23-6", "part"),
+                 "D_SOD-523": ("diode SOD-523", "part"), "LED_0603_1608Metric": ("LED 0603", "part"),
+                 "SW_SPST_TS-1088-xR020": ("pair button TS-1088", "part")}
+
+
+def dongle_pieces(M, m):
+    """the dongle as built, in the shell's own frame (x across, -y towards the antenna, z = PCB underside): [(name, solid, colour key)].
+    The two printed shell halves (cad/receiver/receiver-shell-*.step) and every part of the dongle PCB (pcb/receiver/receiver.kicad_pcb exported by
+    kicad-cli with the library's 3D models and the project's own: USB-C plug, BC840M, LDO, ESD, LED, button, passives).  [] when either is missing.
+    The frame is shell.py's, so shell_in_pocket() seats all of them the same way."""
+    import glob
+    import os
+    import subprocess
+    from build123d import Compound, import_step
+    d = os.environ.get("RX_STEP_DIR", os.path.join(M.HERE, "receiver"))
+    halves = sorted(glob.glob(os.path.join(d, "receiver-shell-*.step")))
+    board = os.path.join(M.ROOT, "pcb", "receiver", "receiver.kicad_pcb")
+    if not halves or not os.path.exists(board):
+        return []
+    out = os.path.join(M.OUT, "dongle-board.step")
+    os.makedirs(M.OUT, exist_ok=True)
+    env = dict(os.environ, KICAD10_3DMODEL_DIR=os.environ.get("KICAD10_3DMODEL_DIR_RX", "/usr/share/kicad/3dmodels"))
+    try:
+        subprocess.run(["kicad-cli", "pcb", "export", "step", "--force", "--subst-models", "--user-origin", "0x0mm", "-o", out, board],
+                       check=True, capture_output=True, env=env)
+    except (OSError, subprocess.CalledProcessError):
+        return []
+    kids = list(import_step(out).children)
+    for k in kids:
+        k.parent = None
+    pcb = next(k for k in kids if k.label.endswith("_PCB"))
+    bb = pcb.bounding_box()
+    mv = Location((-(bb.min.X + bb.max.X) / 2, -bb.max.Y, -bb.min.Z))              # shell.py: plug edge middle at x 0 / s 0, underside z 0
+    pieces = []
+    for f in halves:
+        nm = os.path.basename(f)[len("receiver-shell-"):-len(".step")]
+        pieces.append(("shell " + nm, import_step(f), "receiver"))
+    count = {}
+    for k in kids:
+        base, col = _DONGLE_NAMES.get(k.label, (None, None))
+        if base is None:                                                          # passives: C / R / L 0402, numbered
+            kind = {"C": "capacitor", "R": "resistor", "L": "inductor"}[k.label[0]]
+            count[kind] = count.get(kind, 0) + 1
+            base, col = "%s 0402 %d" % (kind, count[kind]), "part"
+        pieces.append((base, Compound(children=[s.moved(mv) for s in k.solids()]), col))
+    return pieces
+
+
+def dongle_in_pocket(M, m, pieces, pull=0.0):
+    """the dongle pieces in the CAD frame, seated (pull 0: tail flush) or pulled out by `pull` mm along the pocket axis (CAD +Y)"""
+    return [(n, s, c) for (n, _, c), s in zip(pieces, shell_in_pocket(M, m, [p[1] for p in pieces], pull))]
+
+
 def latch_zone(M, m):
     """box round the cantilever arm and its bump (the part of the case that flexes)"""
     g = rx_geom(M, m)
@@ -489,6 +543,14 @@ def add_parts(M, m):
     real("U800", "e73")
     m.add("cell", "cell", cell_shape(M, m), "cell")
     m.add("receiver", "receiver", receiver_shape(M, m), "receiver")
+    m.dongle_local = dongle_pieces(M, m)
+    if m.dongle_local:                      # the assembly STEP / SolidCraft get the real dongle; the checks keep the envelope above
+        pcs = dongle_in_pocket(M, m, m.dongle_local)
+        p = m.parts[-1]
+        p["step_name"] = "dongle"
+        p["split"] = [s for n, s, c in pcs]
+        p["split_names"] = [n for n, s, c in pcs]
+        p["split_colors"] = [M.COLORS[c] for n, s, c in pcs]
     if M.RX_LATCH == "pushpush":                    # carrier (printed, black), spring and follower wire (natural steel), latched state
         import pp
         m.add("pp carrier", "pp_carrier", rx_place(M, m, pp.carrier(M, m)), "receiver")

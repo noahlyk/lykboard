@@ -438,6 +438,10 @@ def pcb_currency(m, inst):
                  and len(m.keys) == rec_p["switches"] and len(revc) == 3 and len(revc_inst) == 3)
     steps = {n: sha(os.path.join(HERE, "step", n)) for n in rec_p["step_sha256"]}
     sbad = [n for n in steps if steps[n] != rec_p["step_sha256"][n]]
+    rx = os.path.join(root, "pcb", "receiver", "receiver.kicad_pcb")
+    if rec_p.get("dongle_pcb_sha256") and os.path.exists(rx) and sha(rx) != rec_p["dongle_pcb_sha256"]:
+        stale.append("pcb/receiver/receiver.kicad_pcb")                     # the dongle board changed after the build
+        live["pcb/receiver/receiver.kicad_pcb"] = sha(rx)
     ok = not stale and counts_ok and not sbad
     rec("PASS" if ok else "FAIL", "PCB model is current",
         "steno.kicad_pcb %s, plate.kicad_pcb %s, plate-outline.json %s match the build (params.json + board.json)%s; %d footprints (%d on the bottom: %d fitted modelled "

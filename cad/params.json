@@ -269,10 +269,11 @@
   ],
   "holes": 22,
   "switches": 76,
+  "dongle_pcb_sha256": "c4941c7034e05dc4acaab942d8ffc223ee31fec10577f81174a8b837e5780a22",
   "step_sha256": {
-   "pcb.step": "9f1ff73103e7f7067c353eb8ef3305c8375f9166d21520865c858d66f4698a62",
-   "plate.step": "b1c8b6a89959f1decb7b3b3afba6fbe3f0f47dd1611ac71eee7e1c5242255417",
-   "lykboard-assembly.step": "a31f02f393efb3b391bf4d43f7ad5211af6edb2b94db957cae0e2df11e45b1ac"
+   "pcb.step": "d6bf96b00b718f591b4d3c3edef899e94c756dbc96f1bddd53de1170de465d88",
+   "plate.step": "02ce05348fc552a4c72dff05184b0b1f18a4cf995c86056fac209963a8100b24",
+   "lykboard-assembly.step": "d6a88b4e5f3c0b531a7fbeb8b9874303d3fcfd00c8884fa232b4c85ca0801ca0"
   }
  },
  "travel": 3.5,
@@ -296,6 +297,42 @@
    108.5,
    78.3
   ],
+  "latch": "arm",
+  "dongle_pieces": [
+   "shell bottom",
+   "shell top",
+   "LDO SOT-23-5",
+   "resistor 0402 1",
+   "diode SOD-523",
+   "resistor 0402 2",
+   "ESD protection SOT-23-6",
+   "capacitor 0402 1",
+   "inductor 0402 1",
+   "LED 0603",
+   "module BC840M",
+   "capacitor 0402 2",
+   "resistor 0402 3",
+   "capacitor 0402 3",
+   "capacitor 0402 4",
+   "pair button TS-1088",
+   "resistor 0402 4",
+   "capacitor 0402 5",
+   "plug USB-C HRO TYPE-C-31-G-03",
+   "PCB"
+  ],
+  "dongle_eject": {
+   "axis_cad": [
+    0,
+    1,
+    0
+   ],
+   "max": 45.0,
+   "note": "0 = seated, tail flush; + = pulled out of the back wall"
+  },
+  "pushpush": {
+   "proud": 5.0,
+   "push": 1.5
+  },
   "receiver_slot": [
    13.8,
    5.15,

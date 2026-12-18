@@ -25,7 +25,7 @@ TREE = {
     "switch": ("Switches",),
     "stem": ("Keycaps", "Stems"), "cap": ("Keycaps", "Caps"),
     "power_sw": ("PCB assembly", "Rev C parts"), "batt_conn": ("PCB assembly", "Rev C parts"),
-    "radio": ("PCB assembly", "Rev C parts"), "button_cap": ("Case",), "cell": ("Battery",), "receiver": ("Receiver (stowed)",), "pp_carrier": ("Receiver (stowed)",), "pp_spring": ("Receiver (stowed)",), "pp_pin": ("Receiver (stowed)",),
+    "radio": ("PCB assembly", "Rev C parts"), "button_cap": ("Case",), "cell": ("Battery",), "receiver": ("Dongle (stowed in the back wall)",), "pp_carrier": ("Dongle (stowed in the back wall)",), "pp_spring": ("Dongle (stowed in the back wall)",), "pp_pin": ("Dongle (stowed in the back wall)",),
     "standoff": ("Mounting", "Standoffs"), "spacer": ("Mounting", "Spacers"), "washer": ("Mounting", "Washers"),
     "screw_top": ("Mounting", "Screws (top)"), "screw_bottom": ("Mounting", "Screws (bottom)"),
 }
@@ -58,7 +58,7 @@ def write_assembly(model, path, name="lykboard"):
             ct.SetColor(label, Quantity_Color(*rgb, Quantity_TOC_RGB), XCAFDoc_ColorType.XCAFDoc_ColorSurf)
     for p in model.parts:
         # a part with `split` is written as its pieces, each with its own colour (the switch: clear top, teal base)
-        pieces = [(p["name"] + " " + nm, shp, col) for nm, shp, col in zip(p["split_names"], p["split"], p["split_colors"])] \
+        pieces = [(p.get("step_name", p["name"]) + " " + nm, shp, col) for nm, shp, col in zip(p["split_names"], p["split"], p["split_colors"])] \
             if p.get("split") else [(p["name"], p.get("real", p["shape"]), p["color"])]
         for pname, pshape, pcolor in pieces:
             proto = st.AddShape(pshape.wrapped, False)

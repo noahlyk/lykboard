@@ -155,6 +155,8 @@ PART_HEIGHT = {
 }
 DNP_NOTE = "J2 (1x5 1.27 mm SWD header) is DNP: pads only; a fitted header would need about 4 mm under the PCB"
 REAL_SEAT = 0.08                  # KiCad exports the underside parts 0.08 mm below its board face (copper + mask); seat them on the face
+REAL_MAX_Z = {"LED_SK6812MINI-E_ThroughBoard": 1.0}   # the reverse-mount SK6812MINI-E model: its lens (0.84 above the lead plane) stands in the board's cut-out, so
+                                  # the real model reaches 0.84 above the board face; before this every one of the 76 LEDs stayed a courtyard box (5 kinds rejected)
 REAL_MATCH_MM = 2.5               # a real model belongs to the footprint whose position is within this of the model's centre
 COURTYARD_EXCESS = 0.25           # KiCad courtyard = part + pads + this keep-out margin (IPC nominal, UNVERIFIED per footprint);
                                   # the plan-view envelope of a bottom part is its courtyard shrunk by this
@@ -520,12 +522,12 @@ class Model:
         return shape.moved(Location((-self.kx0, self.ky1, self.L["pcb_bot"] + REAL_SEAT)))
 
     @staticmethod
-    def real_fits(real, box, h):
+    def real_fits(real, box, h, zmax=0.3):
         """a real part model belongs to its stand-in when it lies inside the stand-in's plan outline (0.8 mm slack for pads and leads) and
         hangs below the PCB face by about the stand-in's height (it starts at the face, +-0.3)"""
         a, b = real.bounding_box(), box.bounding_box()
         return (a.min.X >= b.min.X - 0.8 and a.max.X <= b.max.X + 0.8 and a.min.Y >= b.min.Y - 0.8 and a.max.Y <= b.max.Y + 0.8
-                and a.max.Z <= 0.3 and a.min.Z >= -h - 0.6)
+                and a.max.Z <= zmax and a.min.Z >= -h - 0.6)
 
     def real_for(self, pool, X, Y, label=None):
         """the model of the part at CAD (X, Y): the nearest unused one (or the one called `label`); None if there is none close"""
@@ -739,7 +741,7 @@ class Model:
                                    locs=[], refs=[], color=part_color(p["fp"]), height=h, fp=p["fp"])
                 if r:
                     real = self.to_cad(r[2]).moved(Location((-X, -Y, -L["pcb_bot"])))      # in the prototype's own frame
-                    if self.real_fits(real, protos[key]["shape"], h):
+                    if self.real_fits(real, protos[key]["shape"], h, REAL_MAX_Z.get(p["fp"], 0.3)):
                         protos[key]["real"] = real
                         protos[key]["real_label"] = r[0]
                     else:
