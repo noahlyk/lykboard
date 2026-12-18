@@ -4,6 +4,10 @@
 [workspace]
 resolver = "3"
 members = ["nrf", "keyboard", "receiver"]
+# The two firmwares cannot share one cargo invocation: the keyboard's nrf-mpsl installs its own critical section
+# (u32 restore state, MPSL-aware) and the receiver uses cortex-m's single-core one (bool), and feature unification
+# makes `critical-section` refuse both. Build them one at a time: the aliases `cargo kb` / `cargo rx` (.cargo/config.toml).
+default-members = ["nrf"]
 
 [workspace.package]
 version = "0.1.0"
