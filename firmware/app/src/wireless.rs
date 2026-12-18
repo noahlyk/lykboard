@@ -587,7 +587,10 @@ fn update_request(u: update::Request) -> [u8; VENDOR_REPORT_LEN] {
     let code = if u == update::Request::Status {
         result::OK
     } else {
-        UPDATING_UNTIL.store(super::now_ms().wrapping_add(UPDATE_HOLD_MS), Ordering::Relaxed);
+        UPDATING_UNTIL.store(
+            super::now_ms().wrapping_add(UPDATE_HOLD_MS),
+            Ordering::Relaxed,
+        );
         if COMMANDS.try_send(ToRadio::Update(u)).is_ok() {
             WORK.signal(());
             result::OK
@@ -601,7 +604,11 @@ fn update_request(u: update::Request) -> [u8; VENDOR_REPORT_LEN] {
     } else {
         code
     };
-    UpdateAnswer { result: code, reply }.encode()
+    UpdateAnswer {
+        result: code,
+        reply,
+    }
+    .encode()
 }
 
 fn updating(now: u32) -> bool {
