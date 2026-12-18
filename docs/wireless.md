@@ -35,7 +35,7 @@ smaller (10.5 x 15.5) but $19 and 0 stock.
 plastic and the plate is FR4, so nothing shields it except the typist's hands and a metal desk (**?** range test). An
 aluminium case or plate would end this.
 
-Module link to the F723: USART6 PC6/PC7 (free today) plus a data-ready line and an enable; SWD pads for first flash.
+Module link to the F723: USART6 PC6/PC7 (free today) plus a data-ready line and an enable; SWD pads for the first flash (updates after that go over USB or the F723, section 9).
 
 ## 2. Link
 
@@ -497,8 +497,10 @@ Mouser and DigiKey pages blocked my reads (Akamai / Cloudflare, connection reset
 E73 modules ship blank (Ebyte manual), so USB does nothing yet. SWD pads on the dongle and on the keyboard
 (SWDIO, SWCLK, RESET, 3V3, GND). Once, with a Raspberry Pi Pico as debug probe (about $5, **?**) and `probe-rs`:
 erase-all if the chip arrives locked (APPROTECT), flash the app (there is no bootloader) and pair the 2.4 GHz key over
-the dongle's vendor HID. **Both nRF52840 firmwares are updated over SWD only**: neither a USB bootloader on the dongle
-nor an update path over the F723 link is implemented. The firmware writes `UICR.PSELRESET` = 18 itself on its first boot
+the dongle's vendor HID. **After that first flash both nRF52840 firmwares update without a probe** (2026-12-18, built and host-tested, never run on a chip):
+both chips carry an embassy-boot bootloader (swap with trial boot and rollback) and take only signed images; the dongle through USB DFU
+(`dfu-util`), the keyboard module through the F723 (`lykboard-calib radio update keyboard`). Flash map, signing, failure
+modes: `firmware/radio-fw/README.md`; protocol: `firmware/docs/wireless.md` ("Updating"). The firmware writes `UICR.PSELRESET` = 18 itself on its first boot
 (embassy-nrf `init`). Commands, flash map and checklist: `firmware/radio-fw/README.md`. Built 2026-12-18 for the v3 board
 (BC840M pins, internal RC for the low-frequency clock, LDO mode), never run: `firmware/BUILD-STATUS.md`. Pads for pogo pins or three soldered wires.
 
