@@ -11,6 +11,29 @@
 
 #![no_std]
 #![no_main]
+// The user's RUSTFLAGS turn on pedantic and nursery; the same opt-outs as steno-common (integer casts on a 32-bit
+// target, documentation shape, style churn), plus the one-core executor: tasks never cross threads.
+#![allow(
+    clippy::cast_lossless,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::doc_markdown,
+    clippy::items_after_statements,
+    clippy::many_single_char_names,
+    clippy::match_same_arms,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::needless_pass_by_value,
+    clippy::similar_names,
+    clippy::too_many_lines,
+    clippy::uninlined_format_args,
+    clippy::unused_self,
+    clippy::future_not_send,
+    clippy::used_underscore_binding
+)]
 
 extern crate alloc;
 

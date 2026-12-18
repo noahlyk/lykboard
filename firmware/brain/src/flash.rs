@@ -189,7 +189,7 @@ impl Store {
         self.slot
     }
 
-    fn region(&self, part: Part) -> Option<Region> {
+    const fn region(&self, part: Part) -> Option<Region> {
         match part {
             Part::Dict => self.dict,
             Part::Lexicon => self.lexicon,
