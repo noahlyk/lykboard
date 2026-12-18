@@ -1,0 +1,607 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Steno depth strokes</title>
+<style>
+:root {
+  --bg: #fbfaf7; --panel: #ffffff; --ink: #1d1d1b; --muted: #66645e; --line: #dcd8ce;
+  --accent: #1f6feb; --good: #1a7f4b; --bad: #b3261e; --warn: #9a6700;
+  --k0: #1f6feb; --k1: #c2410c; --k2: #15803d; --k3: #7e22ce; --k4: #0e7490; --k5: #b45309;
+  --chart: #f4f2ec; --grid: #e4e0d6;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14151a; --panel: #1c1e25; --ink: #ecebe6; --muted: #a2a09a; --line: #34363f;
+    --accent: #6ea8fe; --good: #4cc38a; --bad: #ff7b72; --warn: #e3b341;
+    --k0: #6ea8fe; --k1: #ff9b5e; --k2: #56d364; --k3: #c297ff; --k4: #4fd1e5; --k5: #f2cc60;
+    --chart: #191b21; --grid: #2b2d35;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14151a; --panel: #1c1e25; --ink: #ecebe6; --muted: #a2a09a; --line: #34363f;
+  --accent: #6ea8fe; --good: #4cc38a; --bad: #ff7b72; --warn: #e3b341;
+  --k0: #6ea8fe; --k1: #ff9b5e; --k2: #56d364; --k3: #c297ff; --k4: #4fd1e5; --k5: #f2cc60;
+  --chart: #191b21; --grid: #2b2d35;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body { margin: 0; padding: 0 16px 48px; background: var(--bg); color: var(--ink);
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 980px; margin: 0 auto; }
+h1 { font-size: 1.6rem; margin: 24px 0 4px; }
+h2 { font-size: 1.15rem; margin: 28px 0 8px; }
+p { margin: 8px 0; }
+.muted { color: var(--muted); }
+.banner { border: 1px solid var(--warn); border-radius: 8px; padding: 10px 12px; background: var(--panel); margin: 12px 0; font-size: .95rem; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 10px 0; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; }
+button, select { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+label { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; font-size: .92rem; }
+label input[type=range] { grid-column: 1 / -1; width: 100%; }
+output { font-variant-numeric: tabular-nums; color: var(--muted); }
+.grid { display: grid; gap: 10px 18px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+canvas { width: 100%; display: block; background: var(--chart); border: 1px solid var(--line); border-radius: 8px; }
+.cols { display: grid; grid-template-columns: 1fr; gap: 10px; }
+@media (min-width: 720px) { .cols { grid-template-columns: 1fr 1fr; } }
+.stroke { border-top: 1px solid var(--line); padding: 6px 0; font-size: .92rem; }
+.stroke:first-child { border-top: 0; }
+.tag { display: inline-block; padding: 0 6px; border-radius: 6px; border: 1px solid var(--line); font-size: .8rem; margin-right: 4px; }
+.in { color: var(--good); border-color: var(--good); }
+.out { color: var(--bad); border-color: var(--bad); }
+.next { color: var(--warn); border-color: var(--warn); }
+pre { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-size: .78rem; line-height: 1.35; }
+details summary { cursor: pointer; margin: 6px 0; }
+.legend span { display: inline-flex; align-items: center; gap: 4px; margin-right: 12px; font-size: .85rem; }
+.sw { width: 14px; height: 3px; display: inline-block; }
+.worse li { margin: 4px 0; }
+footer { margin-top: 28px; font-size: .85rem; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+<h1>How the steno stroke engine decides</h1>
+<p class="muted">The engine that reads how deep and how fast each steno key is pressed, and decides which keys are in a stroke and when it ends. Off by default; used only in the steno profile while the brain is alive.</p>
+
+<div class="banner"><strong>Simulated, not measured.</strong> Every trace on this page is a synthetic finger motion, and every number comes from a simulator whose finger model is a guess. Nothing here was measured on the keyboard or on a hand. The engine is run in the browser by a port of the real code; a test checks that the port and the firmware give identical results on these traces.</div>
+
+<h2>1. Pick a case</h2>
+<div class="row" id="scenarios" role="group" aria-label="Scenario"></div>
+<p id="story" class="muted"></p>
+
+<h2>2. Turn the dial</h2>
+<div class="card">
+  <div class="row" id="presets" role="group" aria-label="Presets"></div>
+  <label style="margin-top:8px">Strictness: <output id="dialOut"></output>
+    <input type="range" id="dial" min="0" max="100" step="1" aria-label="Strictness dial">
+  </label>
+  <p class="muted" id="dialWords" style="margin:6px 0 0"></p>
+  <details><summary>Advanced: set each number yourself</summary>
+    <div class="grid" id="adv"></div>
+    <p class="muted">Touching any of these leaves the dial; the dial moves them all back.</p>
+  </details>
+</div>
+
+<h2>3. What the keys did</h2>
+<div class="card">
+  <div class="legend" id="legend"></div>
+  <p class="muted" style="margin:6px 0 4px">Depth of each key over time. Dashed: the fixed 90 % / 85 % line used today. Dots: the moment the engine puts a key in the stroke. Vertical lines: a stroke is sent.</p>
+  <canvas id="c1" height="260" role="img" aria-label="Depth of each key over time with the points where keys join a stroke"></canvas>
+  <p class="muted" style="margin:10px 0 4px">Evidence of each key (depth against that key's reach, plus a bonus for a fast press). Dashed: the line it has to reach, which falls as the chord grows.</p>
+  <canvas id="c2" height="220" role="img" aria-label="Evidence of each key against its acceptance line"></canvas>
+</div>
+
+<h2>4. Old rule against new rule</h2>
+<div class="cols">
+  <div class="card"><strong>Today: fixed 90 % / 85 %, stroke when every key is up</strong><div id="oldList"></div></div>
+  <div class="card"><strong>Depth strokes: evidence, window, release motion</strong><div id="newList"></div></div>
+</div>
+
+<h2>5. How the engine decides, in words</h2>
+<div class="card">
+<p><strong>Each key collects evidence.</strong> How deep it went compared with how deep <em>that key</em> normally goes (its reach: outer columns, the number row and awkward stretches are lower than 100 %), plus a bonus for coming down fast, plus a little for staying put. A key is in the stroke when its evidence reaches the line.</p>
+<p><strong>A fast, firm press that stops short counts</strong>, because speed buys depth. A slow shallow drift or a resting finger never gets there.</p>
+<p><strong>Big chords are harder to floor</strong>, so once one firm key is in, the line falls a little for each further key, down to a floor. A lone light touch next to a strong chord still falls under the floor, and with no firm key nothing is loosened.</p>
+<p><strong>Keys that land close together are one stroke.</strong> The first firm key opens a window (14 to 26 ms by the dial). A key that lands later, or while the stroke's keys are already rising, starts the next stroke: that is rollover.</p>
+<p><strong>The stroke ends on the release motion</strong>, not when the last finger is fully up: a key that falls fast past a small margin, and keeps falling, commits the stroke. A bounce at the bottom does not.</p>
+</div>
+
+<h2>6. The numbers (simulated)</h2>
+<p class="muted">Simulator: <code>firmware/hands/tests/depthstroke_sim.rs</code>, 6 to 8 seeds of 200 to 250 strokes per row, the same finger and noise for both rules. Latency is first finger moving to stroke sent. <em>err %</em> counts every stroke that was not sent exactly right (split, merged, dropped) plus extras. The finger model was fixed before the first run and not tuned for the new rule.</p>
+<details><summary>adaptation on vs off (Balanced, calibrated)</summary><pre></pre></details>
+<details><summary>adapt</summary><pre>scenario             pipeline           n   ok % split merged dropped extra  err % |  lat50  lat95 |  lag50  lag95 |   spm
+baseline-slow        adapt off       2000  100.0     0      0       0     0   0.00 |   60.4   74.2 |    3.1    3.8 |   376
+baseline-slow        adapt on        2000  100.0     0      0       0     0   0.00 |   60.4   74.2 |    3.1    3.8 |   376
+chord-spread-12ms    adapt off       2000  100.0     0      0       0     0   0.00 |   63.1   77.7 |    3.1    3.7 |   377
+chord-spread-12ms    adapt on        2000  100.0     1      0       0     0   0.05 |   63.1   77.7 |    3.1    3.7 |   377
+chord-spread-22ms    adapt off       2000   96.2    75      0       0     0   3.75 |   67.3   83.5 |    3.1    3.8 |   301
+chord-spread-22ms    adapt on        2000   96.2    76      0       0     0   3.80 |   67.3   83.5 |    3.1    3.8 |   301
+slow-chords          adapt off       2000   85.5   291      0       0     0  14.55 |  135.2  165.2 |    4.7    6.1 |   232
+slow-chords          adapt on        2000   85.4   292      0       0     0  14.60 |  135.2  165.2 |    4.7    6.1 |   232
+stretch-short-60     adapt off       2000  100.0     0      0       0     0   0.00 |   60.2   74.2 |    2.8    3.2 |   431
+stretch-short-60     adapt on        2000  100.0     0      0       0     0   0.00 |   60.2   74.2 |    2.8    3.2 |   431</pre></details>
+<details><summary>NEW by ambiguity policy (a key lands while others are held, not rising, past the window)</summary><pre>scenario             pipeline           n   ok % split merged dropped extra  err % |  lat50  lat95 |  lag50  lag95 |   spm
+overlap-roll         NEW window      2000  100.0     0      0       0     0   0.00 |   51.7   60.3 |    3.1    3.8 |  1118
+overlap-roll         NEW join-old    2000   97.5     0     26       0     0   2.50 |   51.7   60.4 |    3.1    3.8 |  1118
+overlap-roll         NEW join-new    2000   32.4   915    258       0     0  67.65 |   52.9   61.1 |    3.1    3.8 |  1118
+alternating-hands    NEW window      2000  100.0     0      0       0     0   0.00 |   45.6   54.1 |    3.1    3.8 |   667
+alternating-hands    NEW join-old    2000  100.0     0      0       0     0   0.00 |   45.6   54.1 |    3.1    3.8 |   667
+alternating-hands    NEW join-new    2000   35.2  1296      0       0     0  64.80 |   46.1   54.9 |    3.1    3.8 |   667
+chord-spread-12ms    NEW window      2000  100.0     1      0       0     0   0.05 |   63.1   77.7 |    3.1    3.7 |   377
+chord-spread-12ms    NEW join-old    2000  100.0     0      0       0     0   0.00 |   63.1   77.7 |    3.1    3.7 |   377
+chord-spread-12ms    NEW join-new    2000    0.9  1912     39       0     0  99.10 |   64.5   79.2 |    3.1    3.5 |   377
+chord-spread-22ms    NEW window      2000   96.2    76      0       0     0   3.80 |   67.3   83.5 |    3.1    3.8 |   301
+chord-spread-22ms    NEW join-old    2000  100.0     0      0       0     0   0.00 |   67.3   83.5 |    3.1    3.8 |   301
+chord-spread-22ms    NEW join-new    2000    0.7  1987      0       0     0  99.35 |   63.4   77.3 |    3.0    3.4 |   301
+slow-chords          NEW window      2000   85.4   292      0       0     0  14.60 |  135.2  165.2 |    4.7    6.1 |   232
+slow-chords          NEW join-old    2000  100.0     0      0       0     0   0.00 |  134.9  165.1 |    4.7    6.1 |   232
+slow-chords          NEW join-new    2000   18.9  1601     12       0     0  81.15 |  136.5  170.7 |    4.7    6.2 |   232</pre></details>
+<details><summary>NEW: grace window and adaptation (the late-key false-split risk is the split column)</summary><pre>scenario             pipeline           n   ok % split merged dropped extra  err % |  lat50  lat95 |  lag50  lag95 |   spm
+chord-spread-12ms    g10 fixed       2000   88.7   225      1       0     0  11.35 |   63.1   77.8 |    3.1    3.8 |   377
+chord-spread-12ms    g20 fixed       2000  100.0     0      0       0     0   0.00 |   63.1   77.7 |    3.1    3.7 |   377
+chord-spread-12ms    g30 fixed       2000  100.0     0      0       0     0   0.00 |   63.1   77.7 |    3.1    3.7 |   377
+chord-spread-12ms    g20 adapt       2000  100.0     1      0       0     0   0.05 |   63.1   77.7 |    3.1    3.7 |   377
+chord-spread-12ms    g30 adapt       2000  100.0     1      0       0     0   0.05 |   63.1   77.7 |    3.1    3.7 |   377
+chord-spread-22ms    g10 fixed       2000   38.8  1224      0       0     0  61.20 |   67.2   84.0 |    3.1    3.7 |   301
+chord-spread-22ms    g20 fixed       2000   96.2    75      0       0     0   3.75 |   67.3   83.5 |    3.1    3.8 |   301
+chord-spread-22ms    g30 fixed       2000  100.0     0      0       0     0   0.00 |   67.3   83.5 |    3.1    3.8 |   301
+chord-spread-22ms    g20 adapt       2000   96.2    76      0       0     0   3.80 |   67.3   83.5 |    3.1    3.8 |   301
+chord-spread-22ms    g30 adapt       2000   99.9     2      0       0     0   0.10 |   67.3   83.5 |    3.1    3.8 |   301
+alternating-hands    g10 fixed       2000  100.0     0      0       0     0   0.00 |   45.6   54.1 |    3.1    3.8 |   667
+alternating-hands    g20 fixed       2000  100.0     0      0       0     0   0.00 |   45.6   54.1 |    3.1    3.8 |   667
+alternating-hands    g30 fixed       2000  100.0     0      0       0     0   0.00 |   45.6   54.1 |    3.1    3.8 |   667
+alternating-hands    g20 adapt       2000  100.0     0      0       0     0   0.00 |   45.6   54.1 |    3.1    3.8 |   667
+alternating-hands    g30 adapt       2000  100.0     0      0       0     0   0.00 |   45.6   54.1 |    3.1    3.8 |   667</pre></details>
+<details><summary>OLD (fixed 90/85, all keys up) vs NEW (depth stroke, Balanced dial, reach calibrated, adapt off, window policy)</summary><pre>scenario             pipeline           n   ok % split merged dropped extra  err % |  lat50  lat95 |  lag50  lag95 |   spm
+baseline-slow        OLD             2000  100.0     0      0       0     0   0.00 |   64.5   78.6 |    7.0   13.0 |   376
+baseline-slow        NEW             2000  100.0     0      0       0     0   0.00 |   60.4   74.2 |    3.1    3.8 |   376
+alternating-hands    OLD             2000  100.0     0      0       0     0   0.00 |   48.0   56.9 |    4.6   11.4 |   667
+alternating-hands    NEW             2000  100.0     0      0       0     0   0.00 |   45.6   54.1 |    3.1    3.8 |   667
+overlap-roll         OLD             2000   81.4     0    143      19    16  19.40 |   53.7   62.8 |    4.2   10.5 |  1118
+overlap-roll         NEW             2000  100.0     0      0       0     0   0.00 |   51.7   60.3 |    3.1    3.8 |  1118
+chord-spread-5ms     OLD             2000  100.0     0      0       0     0   0.00 |   63.5   77.4 |    6.7   12.0 |   430
+chord-spread-5ms     NEW             2000  100.0     0      0       0     0   0.00 |   60.0   73.6 |    3.1    3.8 |   430
+chord-spread-12ms    OLD             2000  100.0     0      0       0     0   0.00 |   72.2   87.2 |   12.1   20.5 |   377
+chord-spread-12ms    NEW             2000  100.0     0      0       0     0   0.00 |   63.1   77.7 |    3.1    3.7 |   377
+chord-spread-22ms    OLD             2000  100.0     0      0       0     0   0.00 |   83.5  101.4 |   19.1   33.6 |   301
+chord-spread-22ms    NEW             2000   96.2    75      0       0     0   3.75 |   67.3   83.5 |    3.1    3.8 |   301
+slow-chords          OLD             2000  100.0     0      0       0     0   0.00 |  153.0  185.0 |   22.4   43.8 |   232
+slow-chords          NEW             2000   85.5   291      0       0     0  14.55 |  135.2  165.2 |    4.7    6.1 |   232
+grazes-and-rest      OLD             2000  100.0     0      0       0     0   0.00 |   64.5   78.6 |    7.0   13.0 |   430
+grazes-and-rest      NEW             2000   98.0     0      0       0    82   6.05 |   60.4   74.1 |    3.1    3.8 |   430
+partial-presses      OLD             2000   30.4  1167      0     225     0  69.60 |   62.3   76.5 |    4.0   11.8 |   430
+partial-presses      NEW             2000  100.0     0      0       0     0   0.00 |   60.2   73.8 |    2.8    3.3 |   430
+light-presses        OLD             2000    4.7   822      0    1085     0  95.35 |   59.9   72.9 |    1.7    8.7 |   430
+light-presses        NEW             2000  100.0     0      0       0     0   0.00 |   60.2   73.8 |    2.8    3.3 |   430
+bounce               OLD             2000  100.0     0      0       0     0   0.00 |   64.9   78.9 |    6.9   12.9 |   430
+bounce               NEW             2000  100.0     0      0       0     0   0.00 |   60.9   74.7 |    3.1    3.8 |   430
+noisy-8              OLD             2000  100.0     0      0       0     0   0.00 |   64.4   78.6 |    7.0   13.0 |   430
+noisy-8              NEW             2000  100.0     0      0       0     0   0.00 |   60.4   74.1 |    3.1    3.8 |   430
+stretch-keys         OLD             2000   53.2   836      0     100     0  46.80 |   63.5   78.8 |    5.2   12.5 |   431
+stretch-keys         NEW             2000  100.0     0      0       0     0   0.00 |   60.4   74.5 |    2.9    3.6 |   431
+stretch-short-60     OLD             2000   48.3   916      0     118     0  51.70 |   63.2   78.3 |    4.6   12.0 |   431
+stretch-short-60     NEW             2000  100.0     0      0       0     0   0.00 |   60.2   74.2 |    2.8    3.2 |   431
+large-chords         OLD             2000   83.5   329      0       0     0  16.45 |   71.7   86.1 |   13.5   19.4 |   274
+large-chords         NEW             2000  100.0     0      0       0     0   0.00 |   60.9   74.8 |    2.7    3.2 |   274</pre></details>
+<details><summary>presets: error % / median latency ms (start -&gt; stroke), reach calibrated unless marked</summary><pre>scenario                        OLD           Fast       Balanced   Balanced prior         Strict
+baseline-slow           0.00%  64.5    0.00%  60.3    0.00%  60.3      0.00%  60.3    0.00%  60.4
+alternating-hands       0.00%  48.2    0.00%  45.9    0.00%  46.0      0.00%  46.0    0.00%  46.0
+overlap-roll           19.92%  53.7    0.00%  51.4    0.00%  51.5      0.00%  51.5    0.00%  51.6
+chord-spread-5ms        0.00%  63.6    0.00%  59.9    0.00%  60.0      0.00%  60.0    0.00%  60.0
+chord-spread-12ms       0.00%  72.7    0.00%  63.2    0.00%  63.3      0.00%  63.3    0.00%  63.3
+chord-spread-22ms       0.00%  83.7   24.00%  67.5    4.00%  67.7      4.00%  67.7    0.17%  67.6
+slow-chords             0.00% 152.7   26.42% 135.9   12.92% 135.5     12.75% 135.5    7.92% 135.7
+grazes-and-rest         0.00%  64.5   17.08%  60.0    6.92%  60.3      6.92%  60.3    2.17%  60.3
+partial-presses        70.58%  62.5    0.00%  60.1    0.00%  60.2      0.00%  60.2    0.00%  60.2
+light-presses          95.08%  62.0    0.00%  60.0    0.00%  60.2      0.00%  60.2    0.00%  60.3
+bounce                  0.00%  64.4    0.17%  60.4    0.00%  60.8      0.00%  60.8    0.00%  60.8
+noisy-8                 0.00%  64.5    0.00%  59.5    0.00%  60.3      0.00%  60.3    0.00%  60.4
+stretch-keys           46.42%  63.1    0.00%  60.0    0.00%  60.2      0.00%  60.2    0.00%  60.2
+stretch-short-60       51.42%  62.9    0.00%  59.9    0.00%  60.0      0.00%  60.0    0.00%  60.1
+large-chords           16.42%  71.9    0.00%  60.8    0.00%  60.9      0.00%  60.9    0.00%  61.0</pre></details>
+<details><summary>speed ladder: mixed typist (1-4 keys, spread 0-8 ms, hold 70 % of the period), error % and median latency by period</summary><pre>  period    spm | OLD err OLD lat | NEW err NEW lat
+     250    240 |    0.2%   183.0 |    0.1%   178.6
+     200    300 |    0.4%   150.5 |    0.0%   146.3
+     160    375 |    0.6%   124.8 |    0.0%   120.8
+     130    462 |    1.7%   105.1 |    0.0%   101.3
+     110    545 |    1.7%    92.4 |    0.0%    88.7
+      95    632 |    5.6%    82.1 |    0.0%    78.3
+      85    706 |    7.8%    75.8 |    0.0%    72.1
+      75    800 |    9.3%    68.6 |    0.0%    65.3
+      65    923 |   13.1%    61.3 |    0.1%    58.3
+      55   1091 |   19.6%    53.9 |    0.0%    51.3</pre></details>
+
+
+<h2>Where the new rule is worse</h2>
+<ul class="worse">
+<li><strong>Chords whose keys land far apart.</strong> A chord spread over more than the window splits. At the Balanced dial (20 ms window) with 22 ms spread, about 4 % of strokes split; at 25 ms spread (slow chords) about 13 %. The fixed rule never splits these because it waits for every key to come up. Raise the dial or the window if your chords are slow.</li>
+<li><strong>Fast light touches.</strong> A quick flick that reaches half the travel looks like a quick light press. In the grazes case about 6 % extra strokes at Balanced, 17 % at Fast, 2 % at Strict. The fixed rule has none of these only because it also drops light presses.</li>
+<li><strong>It needs the reach to be right.</strong> With the layout's guesses instead of measured reach, the simulator showed the same errors as with measured reach, but only because its stretch keys were mild. A key whose real reach is far below its setting is dropped; measure it with <code>calib stroke reach-from</code>.</li>
+<li><strong>The ambiguity policy matters.</strong> "New stroke" for every late key splits nearly every chord; "join old" merges about 2.5 % of rolls. The default (by the window) is best in all the simulated cases.</li>
+<li><strong>Latency gain is small for ordinary strokes.</strong> Most of the time from first touch to stroke is how long the fingers are held (30 to 60 ms in the model). The engine ends the stroke about 4 ms sooner than today for tight chords, and 10 to 18 ms sooner when the keys are spread, because it does not wait for the last finger.</li>
+<li><strong>Nothing is verified on hardware.</strong> The speed of sampling, the noise, the real finger motion and the real reach are assumptions.</li>
+</ul>
+
+<footer>
+Engine: <code>firmware/hands/src/depthstroke.rs</code> (ported here by <code>firmware/tools/explainer/engine.js</code>, checked by <code>firmware/tools/check-explainer.js</code> against <code>firmware/hands/tests/golden/depthstroke.json</code>). Settings: <code>calib stroke ...</code>. Plain-words description: <code>docs/USAGE.md</code>, "Depth strokes". <button id="theme" style="margin-left:8px">Theme</button>
+</footer>
+</main>
+
+<script id="data" type="application/json">{"step_us":125,"key_ids":["R1C1","R1C2","R1C3","R1C4","R1C5","R1C6","R1C7","R1C8","R1C9","R1C10","R1C11","R1C12","R1C13","R2C1","R2C2","R2C3","R2C4","R2C5","R2C6","R2C7","R2C8","R2C9","R2C10","R2C11","R2C12","R2C13","R3C1","R3C2","R3C3","R3C4","R3C5","R3C6","R3C7","R3C8","R3C9","R3C10","R3C11","R3C12","R3C13","R4C1","R4C2","R4C3","R4C4","R4C5","R4C6","R4C7","R4C8","R4C9","R4C10","R4C11","R4C12","R4C13","R5C1","R5C2","R5C3","R5C4","R5C5","R5C6","R5C7","R5C8","R5C9","R5C10","R5C11","R5C12","R5C13","R6C1","R6C12","R6C2","R6C11","R6C3","R6C10","R6C13","T1","T2","T3","T4"],"scenarios":[{"name":"fast-chord","title":"Fast chord","story":"Three keys land within 4 ms, held 50 ms, let go together. The stroke ends when the first finger lifts.","noise":false,"duration_ms":140,"keys":[{"id":"R4C2","idx":40,"reach":92,"points":[[0,0],[10,0],[18,1000],[68,1000],[76,0]]},{"id":"R3C3","idx":28,"reach":96,"points":[[0,0],[12,0],[20,1000],[70,1000],[78,0]]},{"id":"R4C3","idx":41,"reach":100,"points":[[0,0],[14,0],[22,1000],[72,1000],[80,0]]}]},{"name":"stretch-key","title":"Stretch key not floored","story":"T is a stretch key: this finger reaches 65 % of the travel (its reach is set to 70). The key is in the stroke by its own reach; a fixed 90 % line would drop it.","noise":false,"duration_ms":140,"keys":[{"id":"R4C2","idx":40,"reach":92,"points":[[0,0],[10,0],[18,1000],[78,1000],[86,0]]},{"id":"R3C3","idx":28,"reach":70,"points":[[0,0],[12,0],[24,650],[84,650],[94,0]]}]},{"name":"large-chord","title":"Large chord","story":"Six keys, the last five only get to about 55 %. One firm key (S) makes the line fall for the others as the chord grows.","noise":false,"duration_ms":160,"keys":[{"id":"R4C2","idx":40,"reach":92,"points":[[0,0],[10,0],[16,1000],[86,1000],[94,0]]},{"id":"R3C3","idx":28,"reach":96,"points":[[0,0],[11,0],[25,560],[85,560],[93,0]]},{"id":"R4C3","idx":41,"reach":100,"points":[[0,0],[12,0],[26,560],[86,560],[94,0]]},{"id":"R3C4","idx":29,"reach":96,"points":[[0,0],[13,0],[27,560],[87,560],[95,0]]},{"id":"R4C4","idx":42,"reach":100,"points":[[0,0],[14,0],[28,560],[88,560],[96,0]]},{"id":"R3C5","idx":30,"reach":96,"points":[[0,0],[15,0],[29,560],[89,560],[97,0]]}]},{"name":"graze","title":"Graze next to a chord","story":"H is brushed (35 % deep, slow) while S and T make a stroke. H leaves evidence that never reaches the line: it is out, and says why.","noise":false,"duration_ms":140,"keys":[{"id":"R4C2","idx":40,"reach":92,"points":[[0,0],[10,0],[18,1000],[68,1000],[76,0]]},{"id":"R3C3","idx":28,"reach":96,"points":[[0,0],[11,0],[19,1000],[69,1000],[77,0]]},{"id":"R3C5","idx":30,"reach":96,"points":[[0,0],[12,0],[32,350],[52,350],[67,0]]}]},{"name":"same-chord-spread","title":"Same chord, spread presses","story":"K lands 14 ms after S: inside the window, so it is the same stroke. P lands 30 ms after: past the window, so it starts the next stroke.","noise":false,"duration_ms":190,"keys":[{"id":"R4C2","idx":40,"reach":92,"points":[[0,0],[10,0],[18,1000],[78,1000],[86,0]]},{"id":"R4C3","idx":41,"reach":100,"points":[[0,0],[24,0],[32,1000],[78,1000],[86,0]]},{"id":"R3C4","idx":29,"reach":96,"points":[[0,0],[40,0],[48,1000],[98,1000],[106,0]]}]},{"name":"overlapped-roll","title":"Overlapped roll","story":"S is on its way up when T lands. S goes with the first stroke, T starts the next: rollover.","noise":false,"duration_ms":160,"keys":[{"id":"R4C2","idx":40,"reach":92,"points":[[0,0],[10,0],[18,1000],[58,1000],[72,0]]},{"id":"R3C3","idx":28,"reach":96,"points":[[0,0],[52,0],[60,1000],[100,1000],[110,0]]}]},{"name":"bounce-and-noise","title":"Bounce and noise","story":"S bottoms out and rebounds 6 % for 1 ms; both keys carry sensor noise. The rebound is not a release.","noise":true,"duration_ms":140,"keys":[{"id":"R4C2","idx":40,"reach":92,"points":[[0,0],[10,0],[18,1000],[30,1000],[30.5,940],[31.5,1000],[60,1000],[68,0],[140,0]]},{"id":"R3C3","idx":28,"reach":96,"points":[[0,0],[12,0],[20,980],[68,980],[76,0]]}]}]}</script>
+<script id="engine">
+// A port of steno_hands::depthstroke::DepthStroke::step (firmware/hands/src/depthstroke.rs), integer arithmetic and all.
+// Left out: the join-key holder, the learned reach (adapt off) and the trace ring: the explainer scenarios use none.
+// Kept in step with the Rust by firmware/hands/tests/golden.rs + firmware/tools/check-explainer.js (same traces, same edges).
+const VEL_WINDOW_US = 1000, LIFT_CONFIRM_US = 1500, BOUNCE_BAND = 25, VEL_BONUS_CAP = 250, DWELL_CAP = 40;
+const u32 = (x) => x >>> 0;
+const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+
+function curveFromDial(dial) {
+  const s = Math.min(dial, 100);
+  return {
+    grace_ms: 14 + Math.trunc(s * 12 / 100),
+    commit_velocity: 8 + Math.trunc(s * 10 / 100),
+    fall_margin: 20 + Math.trunc(s * 20 / 100),
+    line_base: 560 + s * 3,
+    line_slope: 30 - Math.trunc(s * 20 / 100),
+    line_floor: 380 + s * 2,
+    v_gain: 6 - Math.trunc(s * 4 / 100),
+  };
+}
+
+// cfg: {dial, grace_ms, brush_depth, commit_velocity, fall_margin, line_base, line_slope, line_floor, v_gain,
+//       ambiguous: 0 window | 1 old | 2 new}; reach: {keyIndex: percent}
+function makeEngine(cfg, reach, keyIdx) {
+  const T = {};
+  for (const k of keyIdx) T[k] = { phase: 'I', d: 0, ref_d: 0, ref_t: 0, v: 0, cpeak: 0, vmax: 0, t_cand: 0, e: 0, line: 0, t_reg: 0, peak: 0, lift_t: 0, lift_min: 0 };
+  const st = { primed: false, open: false, first_t: 0, window_us: 0, last_reg_t: 0, n_keys: 0, strokes: 0, rejects: [] };
+  const out = {};
+  const traces = [];
+  const reachOf = (k) => (reach[k] ?? 100) * 10;
+  const floorOf = (r) => Math.trunc(cfg.brush_depth * r / 1000);
+  const isIn = (t) => t.phase === 'D' || t.phase === 'R';
+  const lifted = (t, now) => t.phase === 'R' && u32(now - t.lift_t) >= LIFT_CONFIRM_US;
+
+  function commit(now, next, line) {
+    const tr = { t_us: now, window_us: st.window_us, keys: [] };
+    const at = (t) => Math.trunc((u32(t - st.first_t) | 0) / 1000);
+    for (const k of keyIdx) {
+      const t = T[k], r = reachOf(k), floor_d = Math.trunc(floorOf(r) / 2);
+      const norm = Math.min(1000, Math.trunc(Math.max(t.peak, t.cpeak) * 1000 / r));
+      const entry = { key: k, evidence: t.e, depth: norm, speed: t.vmax, at_ms: at(isIn(t) ? t.t_reg : t.t_cand), line: isIn(t) ? t.line : line[k] || 0 };
+      if (next[k]) { tr.keys.push({ ...entry, why: 'next', at_ms: at(now) }); continue; }
+      if (t.phase === 'C' && t.e >= 100) tr.keys.push({ ...entry, why: 'below' });
+      if (!isIn(t)) continue;
+      tr.keys.push({ ...entry, why: t.phase === 'R' ? 'in-rising' : 'in' });
+      t.phase = t.d >= floor_d ? 'L' : 'I';
+      t.e = 0;
+    }
+    for (const [k, e, n, v, since] of st.rejects) tr.keys.push({ key: k, why: 'below', evidence: e, depth: n, speed: v, at_ms: at(since), line: cfg.line_base });
+    st.rejects = [];
+    st.open = false; st.n_keys = 0; st.strokes++;
+    traces.push(tr);
+  }
+
+  function step(depth, now) {
+    if (!st.primed) {
+      for (const k of keyIdx) {
+        const t = T[k], floor = Math.trunc(floorOf(reachOf(k)) / 2);
+        t.d = depth[k]; t.ref_d = depth[k]; t.ref_t = now; t.v = 0;
+        t.phase = depth[k] >= floor ? 'L' : 'I';
+      }
+      st.primed = true;
+    }
+    const dtFirst = u32(now - st.first_t);
+    const inWindow = st.open && dtFirst <= st.window_us;
+    let firm = inWindow, crowd = inWindow ? st.n_keys : 0;
+    for (const k of keyIdx) {
+      const r = reachOf(k), floor_d = floorOf(r), t = T[k];
+      t.d = Math.trunc((t.d + depth[k] + 1) / 2);
+      const dt = u32(now - t.ref_t);
+      if (dt >= VEL_WINDOW_US) {
+        const dv = t.d - t.ref_d;
+        t.v = clamp(Math.trunc(dv * 1000 / Math.min(dt, 1000000)), -2000, 2000);
+        t.ref_d = t.d; t.ref_t = now;
+      }
+      if (t.phase === 'I' || t.phase === 'C') {
+        if (t.d >= floor_d) {
+          if (t.phase === 'I') { t.phase = 'C'; t.cpeak = t.d; t.vmax = Math.max(t.v, 0); t.t_cand = now; }
+          t.cpeak = Math.max(t.cpeak, t.d);
+          t.vmax = Math.max(t.vmax, t.v);
+          const n = Math.min(Math.trunc(t.cpeak * 1000 / r), 1000);
+          const vn = Math.min(Math.trunc(Math.max(t.vmax, 0) * 1000 / r), 100);
+          const bonus = Math.min(cfg.v_gain * vn, VEL_BONUS_CAP);
+          const dwell = Math.abs(t.v) < 6 && n + DWELL_CAP >= cfg.line_base ? Math.min(Math.trunc(u32(now - t.t_cand) / 1000), DWELL_CAP) : 0;
+          t.e = Math.min(n + bonus + dwell, 2000);
+          if (t.e >= cfg.line_base) firm = true;
+          if (t.e >= cfg.line_floor) crowd += 1;
+        } else if (t.phase === 'C' && t.d < Math.trunc(floor_d / 2)) {
+          if (t.e >= 100) {
+            if (st.rejects.length < 6) st.rejects.push([k, t.e, Math.min(Math.trunc(t.cpeak * 1000 / r), 1000), t.vmax, now]);
+          }
+          t.phase = 'I'; t.e = 0;
+        }
+      } else if (t.phase === 'D' || t.phase === 'R') {
+        t.peak = Math.max(t.peak, t.d);
+        if (t.phase === 'R') {
+          t.lift_min = Math.min(t.lift_min, t.d);
+          if (t.d >= t.lift_min + BOUNCE_BAND) t.phase = 'D';
+        }
+        const fell = t.d + cfg.fall_margin <= t.peak && t.v <= -cfg.commit_velocity;
+        if (t.phase === 'D' && (fell || t.d < floor_d)) {
+          t.phase = 'R'; t.lift_t = now; t.lift_min = t.d;
+          if (t.d < floor_d) t.lift_t = u32(now - LIFT_CONFIRM_US);
+        }
+      } else if (t.phase === 'L') {
+        if (t.d < Math.trunc(floor_d / 2)) t.phase = 'I';
+      }
+    }
+    const want = {}, line = {};
+    let anyWant = false;
+    const loosened = Math.max(cfg.line_base - cfg.line_slope * Math.max(crowd - 1, 0), cfg.line_floor);
+    for (const k of keyIdx) {
+      const t = T[k];
+      if (t.phase !== 'C') continue;
+      const a = firm && (inWindow || !st.open) ? loosened : cfg.line_base;
+      line[k] = a; t.line = a;
+      if (t.e >= a) { want[k] = true; anyWant = true; }
+    }
+    const next = {};
+    if (st.open) {
+      let anyLift = false, allLifted = true, rising = false;
+      for (const k of keyIdx) {
+        const t = T[k];
+        if (isIn(t)) {
+          rising = rising || t.phase === 'R';
+          if (lifted(t, now)) anyLift = true; else allLifted = false;
+        }
+      }
+      let joiner = false, late = false;
+      for (const k of keyIdx) {
+        if (!want[k]) continue;
+        const joins = dtFirst <= st.window_us;
+        const split = cfg.ambiguous === 0 ? !joins : cfg.ambiguous === 1 ? (!joins && rising) : dtFirst > 0;
+        if (split) {
+          if (T[k].e >= cfg.line_base) { late = true; next[k] = true; } else want[k] = false;
+        } else joiner = true;
+      }
+      if (!joiner && ((anyLift && (dtFirst >= st.window_us || allLifted)) || late)) commit(now, next, line);
+    }
+    if (anyWant) {
+      for (const k of keyIdx) {
+        if (!want[k]) continue;
+        const t = T[k];
+        t.phase = 'D'; t.peak = t.d; t.t_reg = now;
+        if (st.open) { st.n_keys++; st.last_reg_t = now; }
+        else { st.open = true; st.first_t = now; st.last_reg_t = now; st.n_keys = 1; st.window_us = cfg.grace_ms * 1000; }
+      }
+    }
+    for (const k of keyIdx) out[k] = isIn(T[k]);
+    return out;
+  }
+  return { step, T, st, traces, out };
+}
+
+// The fixed rule the board uses today: down at 90 %, up at 85 %, a stroke when every key is up.
+function makeOld(keyIdx) {
+  const down = {}; let held = new Set(); let stroke = new Set();
+  const strokes = [];
+  return {
+    step(depth, now) {
+      for (const k of keyIdx) {
+        const was = !!down[k], is = was ? depth[k] >= 850 : depth[k] >= 900;
+        if (is && !was) { down[k] = true; held.add(k); stroke.add(k); }
+        if (!is && was) {
+          down[k] = false; held.delete(k);
+          if (held.size === 0) { strokes.push({ t_us: now, keys: [...stroke] }); stroke = new Set(); }
+        }
+      }
+    },
+    strokes,
+  };
+}
+
+if (typeof module !== 'undefined') module.exports = { makeEngine, makeOld, curveFromDial };
+if (typeof window !== 'undefined') window.__engine = { makeEngine, makeOld, curveFromDial };
+
+</script>
+<script>
+(function () {
+  'use strict';
+  const G = JSON.parse(document.getElementById('data').textContent);
+  const { makeEngine, makeOld, curveFromDial } = window.__engine;
+  const $ = (id) => document.getElementById(id);
+  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const KEY_COLORS = ['--k0', '--k1', '--k2', '--k3', '--k4', '--k5'];
+  const NAMES = { R4C2: 'S', R3C3: 'T', R4C3: 'K', R3C4: 'P', R4C4: 'W', R3C5: 'H', T1: 'A', T2: 'O' };
+  const POLICIES = ['window', 'old', 'new'];
+  const state = { sc: G.scenarios[0], dial: 50, cfg: null, reach: {} };
+
+  function cfgFromDial(d) { return { ...curveFromDial(d), dial: d, brush_depth: 300, ambiguous: 0 }; }
+  const ADV = [
+    ['line_base', 'Acceptance line', 200, 1000, 10, ' (thousandths of reach)'],
+    ['line_slope', 'Line drops per extra key', 0, 60, 1, ''],
+    ['line_floor', 'Lowest the line gets', 200, 1000, 10, ''],
+    ['v_gain', 'Evidence per unit of press speed', 0, 12, 1, ''],
+    ['grace_ms', 'Grouping window (ms)', 2, 60, 1, ''],
+    ['commit_velocity', 'Fall speed that ends a key', 1, 40, 1, ''],
+    ['fall_margin', 'Fall below the peak first', 1, 80, 1, ''],
+  ];
+
+  function words(c) {
+    const lvl = c.dial === 255 ? 'custom numbers' : c.dial < 35 ? 'Fast' : c.dial < 65 ? 'Balanced' : 'Strict';
+    return lvl + ': a key needs ' + Math.round(c.line_base / 10) + ' % of its reach (less with a fast press), the line falls ' +
+      (c.line_slope / 10).toFixed(1) + ' % per extra key down to ' + Math.round(c.line_floor / 10) + ' %, keys within ' + c.grace_ms +
+      ' ms are one stroke, and a key falling faster than ' + c.commit_velocity + ' per ms ends it.';
+  }
+
+  function simulate() {
+    const sc = state.sc, cfg = state.cfg;
+    const keys = sc.keys, idx = keys.map((k) => k.idx).sort((a, b) => a - b);
+    const reach = {};
+    for (const k of keys) reach[k.idx] = state.reach[sc.name + k.idx] ?? k.reach;
+    const eng = makeEngine(cfg, reach, idx), old = makeOld(idx);
+    const steps = Math.trunc(sc.duration_ms * 1000 / G.step_us);
+    const rec = { depth: {}, e: {}, line: {}, phase: {}, in: {}, edges: [], strokeAt: [], n: steps };
+    for (const k of idx) { rec.depth[k] = []; rec.e[k] = []; rec.line[k] = []; rec.phase[k] = []; }
+    let x = 12345, prev = {}, seen = 0;
+    for (let s = 0; s < steps; s++) {
+      const depth = {};
+      for (const k of keys) {
+        let d = at(k.points, s * G.step_us / 1000);
+        if (sc.noise) { x = ((Math.imul(x, 1103515245) + 12345) >>> 0) & 0x7fffffff; d += ((x >>> 16) % 7) - 3; }
+        depth[k.idx] = Math.min(1000, Math.max(0, d));
+      }
+      const out = eng.step(depth, s * G.step_us);
+      old.step(depth, s * G.step_us);
+      for (const k of idx) {
+        rec.depth[k].push(depth[k]);
+        const t = eng.T[k];
+        rec.e[k].push(t.phase === 'C' || t.phase === 'D' || t.phase === 'R' ? t.e : 0);
+        rec.line[k].push(t.phase === 'C' ? t.line : 0);
+        if (!!out[k] !== !!prev[k]) { rec.edges.push([s, k, out[k]]); prev[k] = out[k]; }
+      }
+      if (eng.st.strokes > seen) { seen = eng.st.strokes; rec.strokeAt.push(s); }
+    }
+    return { rec, eng, old, idx, keys };
+  }
+  const rround = (v) => (v < 0 ? -Math.round(-v) : Math.round(v));
+  function at(points, t) {
+    if (t <= points[0][0]) return points[0][1];
+    for (let i = 1; i < points.length; i++) if (t <= points[i][0]) {
+      const u = (t - points[i - 1][0]) / (points[i][0] - points[i - 1][0]);
+      return rround(points[i - 1][1] + (points[i][1] - points[i - 1][1]) * u);
+    }
+    return points[points.length - 1][1];
+  }
+
+  function setup(canvas) {
+    const r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(r.width * dpr); canvas.height = Math.round(canvas.getAttribute('height') * dpr);
+    canvas.style.height = canvas.getAttribute('height') + 'px';
+    const g = canvas.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { g, w: r.width, h: Number(canvas.getAttribute('height')) };
+  }
+  const PAD = { l: 34, r: 8, t: 8, b: 20 };
+
+  function chart(canvas, sim, kind) {
+    const { g, w, h } = setup(canvas), { rec, idx, keys } = sim;
+    const X = (s) => PAD.l + (s / rec.n) * (w - PAD.l - PAD.r);
+    const top = kind === 'depth' ? 1000 : 1100;
+    const Y = (v) => h - PAD.b - (Math.min(v, top) / top) * (h - PAD.t - PAD.b);
+    g.clearRect(0, 0, w, h);
+    g.font = '11px system-ui, sans-serif'; g.fillStyle = css('--muted'); g.strokeStyle = css('--grid'); g.lineWidth = 1;
+    for (let v = 0; v <= top; v += kind === 'depth' ? 250 : 275) { g.beginPath(); g.moveTo(PAD.l, Y(v)); g.lineTo(w - PAD.r, Y(v)); g.stroke(); g.fillText(String(v / 10 | 0) + '%', 2, Y(v) + 4); }
+    const ms = state.sc.duration_ms;
+    for (let t = 0; t <= ms; t += 20) g.fillText(t + '', X(t * 1000 / G.step_us) - 6, h - 4);
+    if (kind === 'depth') {
+      g.setLineDash([5, 4]); g.strokeStyle = css('--muted');
+      for (const v of [900, 850]) { g.beginPath(); g.moveTo(PAD.l, Y(v)); g.lineTo(w - PAD.r, Y(v)); g.stroke(); }
+      g.setLineDash([]);
+    }
+    idx.forEach((k, n) => {
+      g.strokeStyle = css(KEY_COLORS[n % 6]); g.lineWidth = 1.8; g.beginPath();
+      const series = kind === 'depth' ? rec.depth[k] : rec.e[k];
+      series.forEach((v, s) => (s ? g.lineTo(X(s), Y(v)) : g.moveTo(X(s), Y(v))));
+      g.stroke();
+      if (kind === 'evidence') {
+        g.setLineDash([4, 3]); g.lineWidth = 1; g.beginPath(); let pen = false;
+        rec.line[k].forEach((v, s) => { if (v) { pen ? g.lineTo(X(s), Y(v)) : g.moveTo(X(s), Y(v)); pen = true; } else pen = false; });
+        g.stroke(); g.setLineDash([]);
+      }
+    });
+    for (const [s, k, up] of rec.edges) {
+      if (!up) continue;
+      const n = idx.indexOf(k);
+      g.fillStyle = css(KEY_COLORS[n % 6]);
+      g.beginPath(); g.arc(X(s), Y(kind === 'depth' ? rec.depth[k][s] : rec.e[k][s]), 4, 0, 7); g.fill();
+    }
+    g.strokeStyle = css('--accent'); g.lineWidth = 1.5;
+    for (const s of rec.strokeAt) { g.beginPath(); g.moveTo(X(s), PAD.t); g.lineTo(X(s), h - PAD.b); g.stroke(); }
+    g.fillStyle = css('--muted'); g.fillText('ms', w - 22, h - 4);
+  }
+
+  const label = (k) => NAMES[G.key_ids[k]] ? NAMES[G.key_ids[k]] + ' (' + G.key_ids[k] + ')' : G.key_ids[k];
+  const WHY = {
+    in: ['in', 'in the stroke'],
+    'in-rising': ['in', 'in the stroke, lifting when it ended'],
+    below: ['out', 'out: evidence stayed under the line'],
+    next: ['next', 'starts the next stroke: landed too late or while this one was rising'],
+  };
+
+  function lists(sim) {
+    const { eng, old } = sim;
+    const o = $('oldList'); o.innerHTML = '';
+    if (!old.strokes.length) o.innerHTML = '<div class="stroke muted">No stroke at all: no key got past 90 % of the travel.</div>';
+    old.strokes.forEach((s, i) => {
+      const d = document.createElement('div'); d.className = 'stroke';
+      d.innerHTML = '<strong>Stroke ' + (i + 1) + '</strong> at ' + (s.t_us / 1000).toFixed(1) + ' ms: ' + s.keys.map(label).join(' + ');
+      o.appendChild(d);
+    });
+    const n = $('newList'); n.innerHTML = '';
+    if (!eng.traces.length) n.innerHTML = '<div class="stroke muted">No stroke yet.</div>';
+    eng.traces.forEach((tr, i) => {
+      const d = document.createElement('div'); d.className = 'stroke';
+      let h = '<strong>Stroke ' + (i + 1) + '</strong> at ' + (tr.t_us / 1000).toFixed(1) + ' ms (window ' + tr.window_us / 1000 + ' ms)';
+      for (const e of tr.keys) {
+        const [cls, text] = WHY[e.why];
+        h += '<div><span class="tag ' + cls + '">' + label(e.key) + '</span>' + text + ': evidence ' + e.evidence + ' against ' + e.line + ', depth ' + (e.depth / 10).toFixed(0) + ' % of reach, speed ' + e.speed + '/ms</div>';
+      }
+      d.innerHTML = h; n.appendChild(d);
+    });
+  }
+
+  function draw() {
+    const sim = simulate();
+    $('dialOut').textContent = state.cfg.dial === 255 ? 'custom' : state.cfg.dial;
+    $('dialWords').textContent = words(state.cfg);
+    chart($('c1'), sim, 'depth'); chart($('c2'), sim, 'evidence'); lists(sim);
+    for (const [key, , , , , ] of ADV) { const i = $('adv-' + key); if (i) { i.value = state.cfg[key]; $('out-' + key).textContent = state.cfg[key]; } }
+    document.querySelectorAll('#presets button').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.d) === state.cfg.dial)));
+    document.querySelectorAll('#scenarios button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.n === state.sc.name)));
+    $('legend').innerHTML = sim.keys.map((k, n) => '<span><i class="sw" style="background:var(' + KEY_COLORS[n % 6] + ')"></i>' + label(k.idx) + ' reach ' + (state.reach[state.sc.name + k.idx] ?? k.reach) + ' %</span>').join('');
+  }
+
+  // controls
+  G.scenarios.forEach((s) => {
+    const b = document.createElement('button'); b.textContent = s.title; b.dataset.n = s.name;
+    b.addEventListener('click', () => { state.sc = s; $('story').textContent = s.story; draw(); });
+    $('scenarios').appendChild(b);
+  });
+  [['Fast', 20], ['Balanced', 50], ['Strict', 80]].forEach(([n, d]) => {
+    const b = document.createElement('button'); b.textContent = n + ' (' + d + ')'; b.dataset.d = d;
+    b.addEventListener('click', () => { state.cfg = cfgFromDial(d); $('dial').value = d; draw(); });
+    $('presets').appendChild(b);
+  });
+  $('dial').addEventListener('input', (e) => { state.cfg = cfgFromDial(Number(e.target.value)); draw(); });
+  ADV.forEach(([key, name, lo, hi, step, unit]) => {
+    const l = document.createElement('label');
+    l.innerHTML = '<span>' + name + '</span><output id="out-' + key + '"></output><input type="range" id="adv-' + key + '" min="' + lo + '" max="' + hi + '" step="' + step + '">';
+    l.querySelector('input').addEventListener('input', (e) => { state.cfg = { ...state.cfg, [key]: Number(e.target.value), dial: 255 }; draw(); });
+    $('adv').appendChild(l);
+  });
+  const pl = document.createElement('label');
+  pl.innerHTML = '<span>Ambiguity policy (a held key, a key lands late)</span><span></span><select id="policy"><option value="0">window (default)</option><option value="1">join the old stroke</option><option value="2">start a new stroke</option></select>';
+  pl.querySelector('select').addEventListener('change', (e) => { state.cfg = { ...state.cfg, ambiguous: Number(e.target.value), dial: state.cfg.dial }; draw(); });
+  $('adv').appendChild(pl);
+  const rl = document.createElement('label');
+  rl.innerHTML = '<span>Reach of the second key of this case (%)</span><output id="out-reach"></output><input type="range" id="adv-reach" min="30" max="100" step="1">';
+  rl.querySelector('input').addEventListener('input', (e) => {
+    const k = state.sc.keys[Math.min(1, state.sc.keys.length - 1)]; state.reach[state.sc.name + k.idx] = Number(e.target.value); $('out-reach').textContent = e.target.value; draw();
+  });
+  $('adv').appendChild(rl);
+  const sync = () => { const k = state.sc.keys[Math.min(1, state.sc.keys.length - 1)]; const v = state.reach[state.sc.name + k.idx] ?? k.reach; $('adv-reach').value = v; $('out-reach').textContent = v; };
+  $('scenarios').addEventListener('click', () => { sync(); draw(); });
+  $('theme').addEventListener('click', () => {
+    const r = document.documentElement, dark = r.dataset.theme ? r.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    r.dataset.theme = dark ? 'light' : 'dark'; draw();
+  });
+  window.addEventListener('resize', draw);
+  state.cfg = cfgFromDial(50); $('dial').value = 50; $('story').textContent = state.sc.story; sync(); draw();
+})();
+</script>
+</body>
+</html>

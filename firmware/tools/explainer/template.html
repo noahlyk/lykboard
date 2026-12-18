@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Steno depth strokes</title>
+<style>
+:root {
+  --bg: #fbfaf7; --panel: #ffffff; --ink: #1d1d1b; --muted: #66645e; --line: #dcd8ce;
+  --accent: #1f6feb; --good: #1a7f4b; --bad: #b3261e; --warn: #9a6700;
+  --k0: #1f6feb; --k1: #c2410c; --k2: #15803d; --k3: #7e22ce; --k4: #0e7490; --k5: #b45309;
+  --chart: #f4f2ec; --grid: #e4e0d6;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14151a; --panel: #1c1e25; --ink: #ecebe6; --muted: #a2a09a; --line: #34363f;
+    --accent: #6ea8fe; --good: #4cc38a; --bad: #ff7b72; --warn: #e3b341;
+    --k0: #6ea8fe; --k1: #ff9b5e; --k2: #56d364; --k3: #c297ff; --k4: #4fd1e5; --k5: #f2cc60;
+    --chart: #191b21; --grid: #2b2d35;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14151a; --panel: #1c1e25; --ink: #ecebe6; --muted: #a2a09a; --line: #34363f;
+  --accent: #6ea8fe; --good: #4cc38a; --bad: #ff7b72; --warn: #e3b341;
+  --k0: #6ea8fe; --k1: #ff9b5e; --k2: #56d364; --k3: #c297ff; --k4: #4fd1e5; --k5: #f2cc60;
+  --chart: #191b21; --grid: #2b2d35;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body { margin: 0; padding: 0 16px 48px; background: var(--bg); color: var(--ink);
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 980px; margin: 0 auto; }
+h1 { font-size: 1.6rem; margin: 24px 0 4px; }
+h2 { font-size: 1.15rem; margin: 28px 0 8px; }
+p { margin: 8px 0; }
+.muted { color: var(--muted); }
+.banner { border: 1px solid var(--warn); border-radius: 8px; padding: 10px 12px; background: var(--panel); margin: 12px 0; font-size: .95rem; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 10px 0; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; }
+button, select { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+label { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; font-size: .92rem; }
+label input[type=range] { grid-column: 1 / -1; width: 100%; }
+output { font-variant-numeric: tabular-nums; color: var(--muted); }
+.grid { display: grid; gap: 10px 18px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+canvas { width: 100%; display: block; background: var(--chart); border: 1px solid var(--line); border-radius: 8px; }
+.cols { display: grid; grid-template-columns: 1fr; gap: 10px; }
+@media (min-width: 720px) { .cols { grid-template-columns: 1fr 1fr; } }
+.stroke { border-top: 1px solid var(--line); padding: 6px 0; font-size: .92rem; }
+.stroke:first-child { border-top: 0; }
+.tag { display: inline-block; padding: 0 6px; border-radius: 6px; border: 1px solid var(--line); font-size: .8rem; margin-right: 4px; }
+.in { color: var(--good); border-color: var(--good); }
+.out { color: var(--bad); border-color: var(--bad); }
+.next { color: var(--warn); border-color: var(--warn); }
+pre { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-size: .78rem; line-height: 1.35; }
+details summary { cursor: pointer; margin: 6px 0; }
+.legend span { display: inline-flex; align-items: center; gap: 4px; margin-right: 12px; font-size: .85rem; }
+.sw { width: 14px; height: 3px; display: inline-block; }
+.worse li { margin: 4px 0; }
+footer { margin-top: 28px; font-size: .85rem; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+<h1>How the steno stroke engine decides</h1>
+<p class="muted">The engine that reads how deep and how fast each steno key is pressed, and decides which keys are in a stroke and when it ends. Off by default; used only in the steno profile while the brain is alive.</p>
+
+<div class="banner"><strong>Simulated, not measured.</strong> Every trace on this page is a synthetic finger motion, and every number comes from a simulator whose finger model is a guess. Nothing here was measured on the keyboard or on a hand. The engine is run in the browser by a port of the real code; a test checks that the port and the firmware give identical results on these traces.</div>
+
+<h2>1. Pick a case</h2>
+<div class="row" id="scenarios" role="group" aria-label="Scenario"></div>
+<p id="story" class="muted"></p>
+
+<h2>2. Turn the dial</h2>
+<div class="card">
+  <div class="row" id="presets" role="group" aria-label="Presets"></div>
+  <label style="margin-top:8px">Strictness: <output id="dialOut"></output>
+    <input type="range" id="dial" min="0" max="100" step="1" aria-label="Strictness dial">
+  </label>
+  <p class="muted" id="dialWords" style="margin:6px 0 0"></p>
+  <details><summary>Advanced: set each number yourself</summary>
+    <div class="grid" id="adv"></div>
+    <p class="muted">Touching any of these leaves the dial; the dial moves them all back.</p>
+  </details>
+</div>
+
+<h2>3. What the keys did</h2>
+<div class="card">
+  <div class="legend" id="legend"></div>
+  <p class="muted" style="margin:6px 0 4px">Depth of each key over time. Dashed: the fixed 90 % / 85 % line used today. Dots: the moment the engine puts a key in the stroke. Vertical lines: a stroke is sent.</p>
+  <canvas id="c1" height="260" role="img" aria-label="Depth of each key over time with the points where keys join a stroke"></canvas>
+  <p class="muted" style="margin:10px 0 4px">Evidence of each key (depth against that key's reach, plus a bonus for a fast press). Dashed: the line it has to reach, which falls as the chord grows.</p>
+  <canvas id="c2" height="220" role="img" aria-label="Evidence of each key against its acceptance line"></canvas>
+</div>
+
+<h2>4. Old rule against new rule</h2>
+<div class="cols">
+  <div class="card"><strong>Today: fixed 90 % / 85 %, stroke when every key is up</strong><div id="oldList"></div></div>
+  <div class="card"><strong>Depth strokes: evidence, window, release motion</strong><div id="newList"></div></div>
+</div>
+
+<h2>5. How the engine decides, in words</h2>
+<div class="card">
+<p><strong>Each key collects evidence.</strong> How deep it went compared with how deep <em>that key</em> normally goes (its reach: outer columns, the number row and awkward stretches are lower than 100 %), plus a bonus for coming down fast, plus a little for staying put. A key is in the stroke when its evidence reaches the line.</p>
+<p><strong>A fast, firm press that stops short counts</strong>, because speed buys depth. A slow shallow drift or a resting finger never gets there.</p>
+<p><strong>Big chords are harder to floor</strong>, so once one firm key is in, the line falls a little for each further key, down to a floor. A lone light touch next to a strong chord still falls under the floor, and with no firm key nothing is loosened.</p>
+<p><strong>Keys that land close together are one stroke.</strong> The first firm key opens a window (14 to 26 ms by the dial). A key that lands later, or while the stroke's keys are already rising, starts the next stroke: that is rollover.</p>
+<p><strong>The stroke ends on the release motion</strong>, not when the last finger is fully up: a key that falls fast past a small margin, and keeps falling, commits the stroke. A bounce at the bottom does not.</p>
+</div>
+
+<h2>6. The numbers (simulated)</h2>
+<p class="muted">Simulator: <code>firmware/hands/tests/depthstroke_sim.rs</code>, 6 to 8 seeds of 200 to 250 strokes per row, the same finger and noise for both rules. Latency is first finger moving to stroke sent. <em>err %</em> counts every stroke that was not sent exactly right (split, merged, dropped) plus extras. The finger model was fixed before the first run and not tuned for the new rule.</p>
+<!--SIMTABLES-->
+
+<h2>Where the new rule is worse</h2>
+<ul class="worse">
+<li><strong>Chords whose keys land far apart.</strong> A chord spread over more than the window splits. At the Balanced dial (20 ms window) with 22 ms spread, about 4 % of strokes split; at 25 ms spread (slow chords) about 13 %. The fixed rule never splits these because it waits for every key to come up. Raise the dial or the window if your chords are slow.</li>
+<li><strong>Fast light touches.</strong> A quick flick that reaches half the travel looks like a quick light press. In the grazes case about 6 % extra strokes at Balanced, 17 % at Fast, 2 % at Strict. The fixed rule has none of these only because it also drops light presses.</li>
+<li><strong>It needs the reach to be right.</strong> With the layout's guesses instead of measured reach, the simulator showed the same errors as with measured reach, but only because its stretch keys were mild. A key whose real reach is far below its setting is dropped; measure it with <code>calib stroke reach-from</code>.</li>
+<li><strong>The ambiguity policy matters.</strong> "New stroke" for every late key splits nearly every chord; "join old" merges about 2.5 % of rolls. The default (by the window) is best in all the simulated cases.</li>
+<li><strong>Latency gain is small for ordinary strokes.</strong> Most of the time from first touch to stroke is how long the fingers are held (30 to 60 ms in the model). The engine ends the stroke about 4 ms sooner than today for tight chords, and 10 to 18 ms sooner when the keys are spread, because it does not wait for the last finger.</li>
+<li><strong>Nothing is verified on hardware.</strong> The speed of sampling, the noise, the real finger motion and the real reach are assumptions.</li>
+</ul>
+
+<footer>
+Engine: <code>firmware/hands/src/depthstroke.rs</code> (ported here by <code>firmware/tools/explainer/engine.js</code>, checked by <code>firmware/tools/check-explainer.js</code> against <code>firmware/hands/tests/golden/depthstroke.json</code>). Settings: <code>calib stroke ...</code>. Plain-words description: <code>docs/USAGE.md</code>, "Depth strokes". <button id="theme" style="margin-left:8px">Theme</button>
+</footer>
+</main>
+
+<script id="data" type="application/json">/*DATA*/</script>
+<script id="engine">
+/*ENGINE*/
+</script>
+<script>
+(function () {
+  'use strict';
+  const G = JSON.parse(document.getElementById('data').textContent);
+  const { makeEngine, makeOld, curveFromDial } = window.__engine;
+  const $ = (id) => document.getElementById(id);
+  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const KEY_COLORS = ['--k0', '--k1', '--k2', '--k3', '--k4', '--k5'];
+  const NAMES = { R4C2: 'S', R3C3: 'T', R4C3: 'K', R3C4: 'P', R4C4: 'W', R3C5: 'H', T1: 'A', T2: 'O' };
+  const POLICIES = ['window', 'old', 'new'];
+  const state = { sc: G.scenarios[0], dial: 50, cfg: null, reach: {} };
+
+  function cfgFromDial(d) { return { ...curveFromDial(d), dial: d, brush_depth: 300, ambiguous: 0 }; }
+  const ADV = [
+    ['line_base', 'Acceptance line', 200, 1000, 10, ' (thousandths of reach)'],
+    ['line_slope', 'Line drops per extra key', 0, 60, 1, ''],
+    ['line_floor', 'Lowest the line gets', 200, 1000, 10, ''],
+    ['v_gain', 'Evidence per unit of press speed', 0, 12, 1, ''],
+    ['grace_ms', 'Grouping window (ms)', 2, 60, 1, ''],
+    ['commit_velocity', 'Fall speed that ends a key', 1, 40, 1, ''],
+    ['fall_margin', 'Fall below the peak first', 1, 80, 1, ''],
+  ];
+
+  function words(c) {
+    const lvl = c.dial === 255 ? 'custom numbers' : c.dial < 35 ? 'Fast' : c.dial < 65 ? 'Balanced' : 'Strict';
+    return lvl + ': a key needs ' + Math.round(c.line_base / 10) + ' % of its reach (less with a fast press), the line falls ' +
+      (c.line_slope / 10).toFixed(1) + ' % per extra key down to ' + Math.round(c.line_floor / 10) + ' %, keys within ' + c.grace_ms +
+      ' ms are one stroke, and a key falling faster than ' + c.commit_velocity + ' per ms ends it.';
+  }
+
+  function simulate() {
+    const sc = state.sc, cfg = state.cfg;
+    const keys = sc.keys, idx = keys.map((k) => k.idx).sort((a, b) => a - b);
+    const reach = {};
+    for (const k of keys) reach[k.idx] = state.reach[sc.name + k.idx] ?? k.reach;
+    const eng = makeEngine(cfg, reach, idx), old = makeOld(idx);
+    const steps = Math.trunc(sc.duration_ms * 1000 / G.step_us);
+    const rec = { depth: {}, e: {}, line: {}, phase: {}, in: {}, edges: [], strokeAt: [], n: steps };
+    for (const k of idx) { rec.depth[k] = []; rec.e[k] = []; rec.line[k] = []; rec.phase[k] = []; }
+    let x = 12345, prev = {}, seen = 0;
+    for (let s = 0; s < steps; s++) {
+      const depth = {};
+      for (const k of keys) {
+        let d = at(k.points, s * G.step_us / 1000);
+        if (sc.noise) { x = ((Math.imul(x, 1103515245) + 12345) >>> 0) & 0x7fffffff; d += ((x >>> 16) % 7) - 3; }
+        depth[k.idx] = Math.min(1000, Math.max(0, d));
+      }
+      const out = eng.step(depth, s * G.step_us);
+      old.step(depth, s * G.step_us);
+      for (const k of idx) {
+        rec.depth[k].push(depth[k]);
+        const t = eng.T[k];
+        rec.e[k].push(t.phase === 'C' || t.phase === 'D' || t.phase === 'R' ? t.e : 0);
+        rec.line[k].push(t.phase === 'C' ? t.line : 0);
+        if (!!out[k] !== !!prev[k]) { rec.edges.push([s, k, out[k]]); prev[k] = out[k]; }
+      }
+      if (eng.st.strokes > seen) { seen = eng.st.strokes; rec.strokeAt.push(s); }
+    }
+    return { rec, eng, old, idx, keys };
+  }
+  const rround = (v) => (v < 0 ? -Math.round(-v) : Math.round(v));
+  function at(points, t) {
+    if (t <= points[0][0]) return points[0][1];
+    for (let i = 1; i < points.length; i++) if (t <= points[i][0]) {
+      const u = (t - points[i - 1][0]) / (points[i][0] - points[i - 1][0]);
+      return rround(points[i - 1][1] + (points[i][1] - points[i - 1][1]) * u);
+    }
+    return points[points.length - 1][1];
+  }
+
+  function setup(canvas) {
+    const r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(r.width * dpr); canvas.height = Math.round(canvas.getAttribute('height') * dpr);
+    canvas.style.height = canvas.getAttribute('height') + 'px';
+    const g = canvas.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { g, w: r.width, h: Number(canvas.getAttribute('height')) };
+  }
+  const PAD = { l: 34, r: 8, t: 8, b: 20 };
+
+  function chart(canvas, sim, kind) {
+    const { g, w, h } = setup(canvas), { rec, idx, keys } = sim;
+    const X = (s) => PAD.l + (s / rec.n) * (w - PAD.l - PAD.r);
+    const top = kind === 'depth' ? 1000 : 1100;
+    const Y = (v) => h - PAD.b - (Math.min(v, top) / top) * (h - PAD.t - PAD.b);
+    g.clearRect(0, 0, w, h);
+    g.font = '11px system-ui, sans-serif'; g.fillStyle = css('--muted'); g.strokeStyle = css('--grid'); g.lineWidth = 1;
+    for (let v = 0; v <= top; v += kind === 'depth' ? 250 : 275) { g.beginPath(); g.moveTo(PAD.l, Y(v)); g.lineTo(w - PAD.r, Y(v)); g.stroke(); g.fillText(String(v / 10 | 0) + '%', 2, Y(v) + 4); }
+    const ms = state.sc.duration_ms;
+    for (let t = 0; t <= ms; t += 20) g.fillText(t + '', X(t * 1000 / G.step_us) - 6, h - 4);
+    if (kind === 'depth') {
+      g.setLineDash([5, 4]); g.strokeStyle = css('--muted');
+      for (const v of [900, 850]) { g.beginPath(); g.moveTo(PAD.l, Y(v)); g.lineTo(w - PAD.r, Y(v)); g.stroke(); }
+      g.setLineDash([]);
+    }
+    idx.forEach((k, n) => {
+      g.strokeStyle = css(KEY_COLORS[n % 6]); g.lineWidth = 1.8; g.beginPath();
+      const series = kind === 'depth' ? rec.depth[k] : rec.e[k];
+      series.forEach((v, s) => (s ? g.lineTo(X(s), Y(v)) : g.moveTo(X(s), Y(v))));
+      g.stroke();
+      if (kind === 'evidence') {
+        g.setLineDash([4, 3]); g.lineWidth = 1; g.beginPath(); let pen = false;
+        rec.line[k].forEach((v, s) => { if (v) { pen ? g.lineTo(X(s), Y(v)) : g.moveTo(X(s), Y(v)); pen = true; } else pen = false; });
+        g.stroke(); g.setLineDash([]);
+      }
+    });
+    for (const [s, k, up] of rec.edges) {
+      if (!up) continue;
+      const n = idx.indexOf(k);
+      g.fillStyle = css(KEY_COLORS[n % 6]);
+      g.beginPath(); g.arc(X(s), Y(kind === 'depth' ? rec.depth[k][s] : rec.e[k][s]), 4, 0, 7); g.fill();
+    }
+    g.strokeStyle = css('--accent'); g.lineWidth = 1.5;
+    for (const s of rec.strokeAt) { g.beginPath(); g.moveTo(X(s), PAD.t); g.lineTo(X(s), h - PAD.b); g.stroke(); }
+    g.fillStyle = css('--muted'); g.fillText('ms', w - 22, h - 4);
+  }
+
+  const label = (k) => NAMES[G.key_ids[k]] ? NAMES[G.key_ids[k]] + ' (' + G.key_ids[k] + ')' : G.key_ids[k];
+  const WHY = {
+    in: ['in', 'in the stroke'],
+    'in-rising': ['in', 'in the stroke, lifting when it ended'],
+    below: ['out', 'out: evidence stayed under the line'],
+    next: ['next', 'starts the next stroke: landed too late or while this one was rising'],
+  };
+
+  function lists(sim) {
+    const { eng, old } = sim;
+    const o = $('oldList'); o.innerHTML = '';
+    if (!old.strokes.length) o.innerHTML = '<div class="stroke muted">No stroke at all: no key got past 90 % of the travel.</div>';
+    old.strokes.forEach((s, i) => {
+      const d = document.createElement('div'); d.className = 'stroke';
+      d.innerHTML = '<strong>Stroke ' + (i + 1) + '</strong> at ' + (s.t_us / 1000).toFixed(1) + ' ms: ' + s.keys.map(label).join(' + ');
+      o.appendChild(d);
+    });
+    const n = $('newList'); n.innerHTML = '';
+    if (!eng.traces.length) n.innerHTML = '<div class="stroke muted">No stroke yet.</div>';
+    eng.traces.forEach((tr, i) => {
+      const d = document.createElement('div'); d.className = 'stroke';
+      let h = '<strong>Stroke ' + (i + 1) + '</strong> at ' + (tr.t_us / 1000).toFixed(1) + ' ms (window ' + tr.window_us / 1000 + ' ms)';
+      for (const e of tr.keys) {
+        const [cls, text] = WHY[e.why];
+        h += '<div><span class="tag ' + cls + '">' + label(e.key) + '</span>' + text + ': evidence ' + e.evidence + ' against ' + e.line + ', depth ' + (e.depth / 10).toFixed(0) + ' % of reach, speed ' + e.speed + '/ms</div>';
+      }
+      d.innerHTML = h; n.appendChild(d);
+    });
+  }
+
+  function draw() {
+    const sim = simulate();
+    $('dialOut').textContent = state.cfg.dial === 255 ? 'custom' : state.cfg.dial;
+    $('dialWords').textContent = words(state.cfg);
+    chart($('c1'), sim, 'depth'); chart($('c2'), sim, 'evidence'); lists(sim);
+    for (const [key, , , , , ] of ADV) { const i = $('adv-' + key); if (i) { i.value = state.cfg[key]; $('out-' + key).textContent = state.cfg[key]; } }
+    document.querySelectorAll('#presets button').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.d) === state.cfg.dial)));
+    document.querySelectorAll('#scenarios button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.n === state.sc.name)));
+    $('legend').innerHTML = sim.keys.map((k, n) => '<span><i class="sw" style="background:var(' + KEY_COLORS[n % 6] + ')"></i>' + label(k.idx) + ' reach ' + (state.reach[state.sc.name + k.idx] ?? k.reach) + ' %</span>').join('');
+  }
+
+  // controls
+  G.scenarios.forEach((s) => {
+    const b = document.createElement('button'); b.textContent = s.title; b.dataset.n = s.name;
+    b.addEventListener('click', () => { state.sc = s; $('story').textContent = s.story; draw(); });
+    $('scenarios').appendChild(b);
+  });
+  [['Fast', 20], ['Balanced', 50], ['Strict', 80]].forEach(([n, d]) => {
+    const b = document.createElement('button'); b.textContent = n + ' (' + d + ')'; b.dataset.d = d;
+    b.addEventListener('click', () => { state.cfg = cfgFromDial(d); $('dial').value = d; draw(); });
+    $('presets').appendChild(b);
+  });
+  $('dial').addEventListener('input', (e) => { state.cfg = cfgFromDial(Number(e.target.value)); draw(); });
+  ADV.forEach(([key, name, lo, hi, step, unit]) => {
+    const l = document.createElement('label');
+    l.innerHTML = '<span>' + name + '</span><output id="out-' + key + '"></output><input type="range" id="adv-' + key + '" min="' + lo + '" max="' + hi + '" step="' + step + '">';
+    l.querySelector('input').addEventListener('input', (e) => { state.cfg = { ...state.cfg, [key]: Number(e.target.value), dial: 255 }; draw(); });
+    $('adv').appendChild(l);
+  });
+  const pl = document.createElement('label');
+  pl.innerHTML = '<span>Ambiguity policy (a held key, a key lands late)</span><span></span><select id="policy"><option value="0">window (default)</option><option value="1">join the old stroke</option><option value="2">start a new stroke</option></select>';
+  pl.querySelector('select').addEventListener('change', (e) => { state.cfg = { ...state.cfg, ambiguous: Number(e.target.value), dial: state.cfg.dial }; draw(); });
+  $('adv').appendChild(pl);
+  const rl = document.createElement('label');
+  rl.innerHTML = '<span>Reach of the second key of this case (%)</span><output id="out-reach"></output><input type="range" id="adv-reach" min="30" max="100" step="1">';
+  rl.querySelector('input').addEventListener('input', (e) => {
+    const k = state.sc.keys[Math.min(1, state.sc.keys.length - 1)]; state.reach[state.sc.name + k.idx] = Number(e.target.value); $('out-reach').textContent = e.target.value; draw();
+  });
+  $('adv').appendChild(rl);
+  const sync = () => { const k = state.sc.keys[Math.min(1, state.sc.keys.length - 1)]; const v = state.reach[state.sc.name + k.idx] ?? k.reach; $('adv-reach').value = v; $('out-reach').textContent = v; };
+  $('scenarios').addEventListener('click', () => { sync(); draw(); });
+  $('theme').addEventListener('click', () => {
+    const r = document.documentElement, dark = r.dataset.theme ? r.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    r.dataset.theme = dark ? 'light' : 'dark'; draw();
+  });
+  window.addEventListener('resize', draw);
+  state.cfg = cfgFromDial(50); $('dial').value = 50; $('story').textContent = state.sc.story; sync(); draw();
+})();
+</script>
+</body>
+</html>

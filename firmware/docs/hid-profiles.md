@@ -9,7 +9,7 @@ range 0x80-0x87 and statuses 15-18 ("Protocol 6" below).
 | ids | use |
 |---|---|
 | 0x01-0x30 | calibration, info, bootloader |
-| 0x40-0x4C | profiles, SOCD, WASD, binds |
+| 0x40-0x4F, 0x55 | profiles, SOCD, WASD, binds, depth-stroke settings and reach |
 | 0x50-0x52 | measurement |
 | 0x60-0x6C | stream, stream filter, heartbeat, keymaps (protocol 5) |
 | 0x70-0x7F | events: board to host, unasked (protocol 5) |
@@ -89,9 +89,20 @@ All SOCD pairs off (the gaming keymap does SOCD itself, `socd:` actions). These 
 | 0x4A | GetBind | `[1] slot, [2] index (0..11)` | `[2] slot, [3] index, [4] key, [5..6] depth, [7] usage, [8] flags` |
 | 0x4B | SetBind | `[1] slot, [2] index, [3] key, [4..5] depth, [6] usage, [7] flags` | ack |
 | 0x4C | ToggleWasd | none | ack, detail = the new mode of the active slot |
+| 0x4D | GetStroke | `[1] slot` | `[2] slot, [3..18] the 16 parameter bytes` (below) |
+| 0x4E | SetStroke | `[1] slot, [2..17] the 16 parameter bytes, [18] 1 = forget what was learned` | ack (the reach is never touched; RAM only) |
+| 0x4F | GetReach | `[1] slot, [2] first key` | `[2] slot, [3] first, [4] count (up to 40), [5..44] reach in percent of travel` |
+| 0x55 | SetReach | `[1] slot, [2] first key, [3] count (up to 40), [4..43] reach 30..100 percent` | ack (RAM only) |
 | 0x60 | Stream | `[1..2] every` (0 = off) | ack, detail = every |
 
 An ack is `[cmd, 0, detail lo, detail hi, 0...]`.
+
+- **Depth-stroke parameters** (protocol 8, `common/src/strokecfg.rs`, 16 bytes): `[0]` flags (bit 0 enabled, bit 1 adapt),
+  `[1]` dial 0..100 or 255 (custom), `[2]` grouping window ms (2..60), `[3]` ambiguity policy (0 window, 1 join old,
+  2 join new), `[4..5]` brush depth (50..600), `[6]` commit speed, `[7]` fall margin, `[8..9]` acceptance line (200..1000),
+  `[10]` line drop per extra key, `[11..12]` lowest line (200 up to the line), `[13]` speed gain (0..20), `[14..15]` 0.
+  A slot in the flash page carries these 16 bytes and one reach byte per key (92 bytes); a version 2 page (before them)
+  still loads, with them off.
 
 - **GetInfo page status** (`[8]`): 0 = profiles loaded from flash; 2 = nothing saved (defaults); 1, 3-9 = a page was
   rejected (too short, magic, version, key count, slot count, board revision, CRC, invalid value). In all those cases

@@ -1,0 +1,114 @@
+== adaptation on vs off (Balanced, calibrated)
+
+== adapt
+scenario             pipeline           n   ok % split merged dropped extra  err % |  lat50  lat95 |  lag50  lag95 |   spm
+baseline-slow        adapt off       2000  100.0     0      0       0     0   0.00 |   60.4   74.2 |    3.1    3.8 |   376
+baseline-slow        adapt on        2000  100.0     0      0       0     0   0.00 |   60.4   74.2 |    3.1    3.8 |   376
+chord-spread-12ms    adapt off       2000  100.0     0      0       0     0   0.00 |   63.1   77.7 |    3.1    3.7 |   377
+chord-spread-12ms    adapt on        2000  100.0     1      0       0     0   0.05 |   63.1   77.7 |    3.1    3.7 |   377
+chord-spread-22ms    adapt off       2000   96.2    75      0       0     0   3.75 |   67.3   83.5 |    3.1    3.8 |   301
+chord-spread-22ms    adapt on        2000   96.2    76      0       0     0   3.80 |   67.3   83.5 |    3.1    3.8 |   301
+slow-chords          adapt off       2000   85.5   291      0       0     0  14.55 |  135.2  165.2 |    4.7    6.1 |   232
+slow-chords          adapt on        2000   85.4   292      0       0     0  14.60 |  135.2  165.2 |    4.7    6.1 |   232
+stretch-short-60     adapt off       2000  100.0     0      0       0     0   0.00 |   60.2   74.2 |    2.8    3.2 |   431
+stretch-short-60     adapt on        2000  100.0     0      0       0     0   0.00 |   60.2   74.2 |    2.8    3.2 |   431
+
+== NEW by ambiguity policy (a key lands while others are held, not rising, past the window)
+scenario             pipeline           n   ok % split merged dropped extra  err % |  lat50  lat95 |  lag50  lag95 |   spm
+overlap-roll         NEW window      2000  100.0     0      0       0     0   0.00 |   51.7   60.3 |    3.1    3.8 |  1118
+overlap-roll         NEW join-old    2000   97.5     0     26       0     0   2.50 |   51.7   60.4 |    3.1    3.8 |  1118
+overlap-roll         NEW join-new    2000   32.4   915    258       0     0  67.65 |   52.9   61.1 |    3.1    3.8 |  1118
+alternating-hands    NEW window      2000  100.0     0      0       0     0   0.00 |   45.6   54.1 |    3.1    3.8 |   667
+alternating-hands    NEW join-old    2000  100.0     0      0       0     0   0.00 |   45.6   54.1 |    3.1    3.8 |   667
+alternating-hands    NEW join-new    2000   35.2  1296      0       0     0  64.80 |   46.1   54.9 |    3.1    3.8 |   667
+chord-spread-12ms    NEW window      2000  100.0     1      0       0     0   0.05 |   63.1   77.7 |    3.1    3.7 |   377
+chord-spread-12ms    NEW join-old    2000  100.0     0      0       0     0   0.00 |   63.1   77.7 |    3.1    3.7 |   377
+chord-spread-12ms    NEW join-new    2000    0.9  1912     39       0     0  99.10 |   64.5   79.2 |    3.1    3.5 |   377
+chord-spread-22ms    NEW window      2000   96.2    76      0       0     0   3.80 |   67.3   83.5 |    3.1    3.8 |   301
+chord-spread-22ms    NEW join-old    2000  100.0     0      0       0     0   0.00 |   67.3   83.5 |    3.1    3.8 |   301
+chord-spread-22ms    NEW join-new    2000    0.7  1987      0       0     0  99.35 |   63.4   77.3 |    3.0    3.4 |   301
+slow-chords          NEW window      2000   85.4   292      0       0     0  14.60 |  135.2  165.2 |    4.7    6.1 |   232
+slow-chords          NEW join-old    2000  100.0     0      0       0     0   0.00 |  134.9  165.1 |    4.7    6.1 |   232
+slow-chords          NEW join-new    2000   18.9  1601     12       0     0  81.15 |  136.5  170.7 |    4.7    6.2 |   232
+
+== NEW: grace window and adaptation (the late-key false-split risk is the split column)
+scenario             pipeline           n   ok % split merged dropped extra  err % |  lat50  lat95 |  lag50  lag95 |   spm
+chord-spread-12ms    g10 fixed       2000   88.7   225      1       0     0  11.35 |   63.1   77.8 |    3.1    3.8 |   377
+chord-spread-12ms    g20 fixed       2000  100.0     0      0       0     0   0.00 |   63.1   77.7 |    3.1    3.7 |   377
+chord-spread-12ms    g30 fixed       2000  100.0     0      0       0     0   0.00 |   63.1   77.7 |    3.1    3.7 |   377
+chord-spread-12ms    g20 adapt       2000  100.0     1      0       0     0   0.05 |   63.1   77.7 |    3.1    3.7 |   377
+chord-spread-12ms    g30 adapt       2000  100.0     1      0       0     0   0.05 |   63.1   77.7 |    3.1    3.7 |   377
+chord-spread-22ms    g10 fixed       2000   38.8  1224      0       0     0  61.20 |   67.2   84.0 |    3.1    3.7 |   301
+chord-spread-22ms    g20 fixed       2000   96.2    75      0       0     0   3.75 |   67.3   83.5 |    3.1    3.8 |   301
+chord-spread-22ms    g30 fixed       2000  100.0     0      0       0     0   0.00 |   67.3   83.5 |    3.1    3.8 |   301
+chord-spread-22ms    g20 adapt       2000   96.2    76      0       0     0   3.80 |   67.3   83.5 |    3.1    3.8 |   301
+chord-spread-22ms    g30 adapt       2000   99.9     2      0       0     0   0.10 |   67.3   83.5 |    3.1    3.8 |   301
+alternating-hands    g10 fixed       2000  100.0     0      0       0     0   0.00 |   45.6   54.1 |    3.1    3.8 |   667
+alternating-hands    g20 fixed       2000  100.0     0      0       0     0   0.00 |   45.6   54.1 |    3.1    3.8 |   667
+alternating-hands    g30 fixed       2000  100.0     0      0       0     0   0.00 |   45.6   54.1 |    3.1    3.8 |   667
+alternating-hands    g20 adapt       2000  100.0     0      0       0     0   0.00 |   45.6   54.1 |    3.1    3.8 |   667
+alternating-hands    g30 adapt       2000  100.0     0      0       0     0   0.00 |   45.6   54.1 |    3.1    3.8 |   667
+
+== OLD (fixed 90/85, all keys up) vs NEW (depth stroke, Balanced dial, reach calibrated, adapt off, window policy)
+scenario             pipeline           n   ok % split merged dropped extra  err % |  lat50  lat95 |  lag50  lag95 |   spm
+baseline-slow        OLD             2000  100.0     0      0       0     0   0.00 |   64.5   78.6 |    7.0   13.0 |   376
+baseline-slow        NEW             2000  100.0     0      0       0     0   0.00 |   60.4   74.2 |    3.1    3.8 |   376
+alternating-hands    OLD             2000  100.0     0      0       0     0   0.00 |   48.0   56.9 |    4.6   11.4 |   667
+alternating-hands    NEW             2000  100.0     0      0       0     0   0.00 |   45.6   54.1 |    3.1    3.8 |   667
+overlap-roll         OLD             2000   81.4     0    143      19    16  19.40 |   53.7   62.8 |    4.2   10.5 |  1118
+overlap-roll         NEW             2000  100.0     0      0       0     0   0.00 |   51.7   60.3 |    3.1    3.8 |  1118
+chord-spread-5ms     OLD             2000  100.0     0      0       0     0   0.00 |   63.5   77.4 |    6.7   12.0 |   430
+chord-spread-5ms     NEW             2000  100.0     0      0       0     0   0.00 |   60.0   73.6 |    3.1    3.8 |   430
+chord-spread-12ms    OLD             2000  100.0     0      0       0     0   0.00 |   72.2   87.2 |   12.1   20.5 |   377
+chord-spread-12ms    NEW             2000  100.0     0      0       0     0   0.00 |   63.1   77.7 |    3.1    3.7 |   377
+chord-spread-22ms    OLD             2000  100.0     0      0       0     0   0.00 |   83.5  101.4 |   19.1   33.6 |   301
+chord-spread-22ms    NEW             2000   96.2    75      0       0     0   3.75 |   67.3   83.5 |    3.1    3.8 |   301
+slow-chords          OLD             2000  100.0     0      0       0     0   0.00 |  153.0  185.0 |   22.4   43.8 |   232
+slow-chords          NEW             2000   85.5   291      0       0     0  14.55 |  135.2  165.2 |    4.7    6.1 |   232
+grazes-and-rest      OLD             2000  100.0     0      0       0     0   0.00 |   64.5   78.6 |    7.0   13.0 |   430
+grazes-and-rest      NEW             2000   98.0     0      0       0    82   6.05 |   60.4   74.1 |    3.1    3.8 |   430
+partial-presses      OLD             2000   30.4  1167      0     225     0  69.60 |   62.3   76.5 |    4.0   11.8 |   430
+partial-presses      NEW             2000  100.0     0      0       0     0   0.00 |   60.2   73.8 |    2.8    3.3 |   430
+light-presses        OLD             2000    4.7   822      0    1085     0  95.35 |   59.9   72.9 |    1.7    8.7 |   430
+light-presses        NEW             2000  100.0     0      0       0     0   0.00 |   60.2   73.8 |    2.8    3.3 |   430
+bounce               OLD             2000  100.0     0      0       0     0   0.00 |   64.9   78.9 |    6.9   12.9 |   430
+bounce               NEW             2000  100.0     0      0       0     0   0.00 |   60.9   74.7 |    3.1    3.8 |   430
+noisy-8              OLD             2000  100.0     0      0       0     0   0.00 |   64.4   78.6 |    7.0   13.0 |   430
+noisy-8              NEW             2000  100.0     0      0       0     0   0.00 |   60.4   74.1 |    3.1    3.8 |   430
+stretch-keys         OLD             2000   53.2   836      0     100     0  46.80 |   63.5   78.8 |    5.2   12.5 |   431
+stretch-keys         NEW             2000  100.0     0      0       0     0   0.00 |   60.4   74.5 |    2.9    3.6 |   431
+stretch-short-60     OLD             2000   48.3   916      0     118     0  51.70 |   63.2   78.3 |    4.6   12.0 |   431
+stretch-short-60     NEW             2000  100.0     0      0       0     0   0.00 |   60.2   74.2 |    2.8    3.2 |   431
+large-chords         OLD             2000   83.5   329      0       0     0  16.45 |   71.7   86.1 |   13.5   19.4 |   274
+large-chords         NEW             2000  100.0     0      0       0     0   0.00 |   60.9   74.8 |    2.7    3.2 |   274
+
+== presets: error % / median latency ms (start -> stroke), reach calibrated unless marked
+scenario                        OLD           Fast       Balanced   Balanced prior         Strict
+baseline-slow           0.00%  64.5    0.00%  60.3    0.00%  60.3      0.00%  60.3    0.00%  60.4
+alternating-hands       0.00%  48.2    0.00%  45.9    0.00%  46.0      0.00%  46.0    0.00%  46.0
+overlap-roll           19.92%  53.7    0.00%  51.4    0.00%  51.5      0.00%  51.5    0.00%  51.6
+chord-spread-5ms        0.00%  63.6    0.00%  59.9    0.00%  60.0      0.00%  60.0    0.00%  60.0
+chord-spread-12ms       0.00%  72.7    0.00%  63.2    0.00%  63.3      0.00%  63.3    0.00%  63.3
+chord-spread-22ms       0.00%  83.7   24.00%  67.5    4.00%  67.7      4.00%  67.7    0.17%  67.6
+slow-chords             0.00% 152.7   26.42% 135.9   12.92% 135.5     12.75% 135.5    7.92% 135.7
+grazes-and-rest         0.00%  64.5   17.08%  60.0    6.92%  60.3      6.92%  60.3    2.17%  60.3
+partial-presses        70.58%  62.5    0.00%  60.1    0.00%  60.2      0.00%  60.2    0.00%  60.2
+light-presses          95.08%  62.0    0.00%  60.0    0.00%  60.2      0.00%  60.2    0.00%  60.3
+bounce                  0.00%  64.4    0.17%  60.4    0.00%  60.8      0.00%  60.8    0.00%  60.8
+noisy-8                 0.00%  64.5    0.00%  59.5    0.00%  60.3      0.00%  60.3    0.00%  60.4
+stretch-keys           46.42%  63.1    0.00%  60.0    0.00%  60.2      0.00%  60.2    0.00%  60.2
+stretch-short-60       51.42%  62.9    0.00%  59.9    0.00%  60.0      0.00%  60.0    0.00%  60.1
+large-chords           16.42%  71.9    0.00%  60.8    0.00%  60.9      0.00%  60.9    0.00%  61.0
+
+== speed ladder: mixed typist (1-4 keys, spread 0-8 ms, hold 70 % of the period), error % and median latency by period
+  period    spm | OLD err OLD lat | NEW err NEW lat
+     250    240 |    0.2%   183.0 |    0.1%   178.6
+     200    300 |    0.4%   150.5 |    0.0%   146.3
+     160    375 |    0.6%   124.8 |    0.0%   120.8
+     130    462 |    1.7%   105.1 |    0.0%   101.3
+     110    545 |    1.7%    92.4 |    0.0%    88.7
+      95    632 |    5.6%    82.1 |    0.0%    78.3
+      85    706 |    7.8%    75.8 |    0.0%    72.1
+      75    800 |    9.3%    68.6 |    0.0%    65.3
+      65    923 |   13.1%    61.3 |    0.1%    58.3
+      55   1091 |   19.6%    53.9 |    0.0%    51.3
