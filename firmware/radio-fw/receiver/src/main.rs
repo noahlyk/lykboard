@@ -35,7 +35,7 @@ use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either, select};
-use embassy_nrf::config::HfclkSource;
+use embassy_nrf::config::{HfclkSource, LfclkSource};
 use embassy_nrf::gpio::{Input, Level, Output, OutputDrive, Pull};
 use embassy_nrf::interrupt::typelevel::{Handler as IrqHandler, RADIO};
 use embassy_nrf::nvmc::Nvmc;
@@ -120,8 +120,17 @@ unsafe fn HardFault(_: &cortex_m_rt::ExceptionFrame) -> ! {
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
     let mut config = embassy_nrf::config::Config::default();
-    // USB and the radio both need the crystal; there is no 32.768 kHz one
+    // Board v3 (BC840M, `radio_link::pins::dongle`): USB and the radio need the 32 MHz crystal (on the module);
+    // there is no 32.768 kHz crystal, so the time driver runs on the calibrated internal RC.
     config.hfclk_source = HfclkSource::ExternalXtal;
+    config.lfclk_source = LfclkSource::InternalRC;
+    // VDD = VDDH = 3.3 V from the board's LDO: the high-voltage regulator (REG0) is not in use and the main
+    // regulator (REG1) stays an LDO (the module's DC/DC inductors are not relied on; USB power, so no battery to save).
+    config.dcdc.reg0 = false;
+    config.dcdc.reg1 = false;
+    // First boot on a blank chip: `embassy_nrf::init` writes UICR.PSELRESET[0] and [1] = 18 (P0.18 = the RST pad is
+    // nRESET) and resets once. Without the `reset-pin-as-gpio` feature this is automatic; `radio-fw/README.md`
+    // has the manual way.
     let p = embassy_nrf::init(config);
 
     SETTINGS.lock(|s| s.set(Some(lykboard_nrf::store::load())));
