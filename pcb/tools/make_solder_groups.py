@@ -164,3 +164,23 @@ print("wrote",len(o),"lines; BOM mismatches:",issues)
 cov=set(need)
 for k,(q,d) in bom.items():
     if k not in cov and k.startswith('C'): print("BOM line not in any group:",k,d['value'],q)
+
+# ---- docs/solder-bags.md: one bag per group, what to put in it (table-top sheet) ----
+BAGS=os.environ.get('STENO_BAGS_OUT') or os.path.join(os.path.dirname(OUT),'solder-bags.md')
+b=["# Bag sheet: one bag per group\n",
+   "Pull exactly the **Take** count of each part into the group's bag, tick the box, and leave the rest of every line in its original LCSC or Mouser bag (that is your stock). Solder A to H now; I and J wait for the wireless work.",
+   "Full detail (MPNs, Mouser numbers, totals): `docs/solder-groups.md`.\n"]
+for name,note,rows in G:
+    letter,title=name.split('. ',1)
+    b.append(f"## Bag {letter}: {title}\n")
+    b.append(note+"\n")
+    b.append("| Done | Take | Part | Package | Refs | Pull from |")
+    b.append("|:---:|---:|---|---|---|---|")
+    for p,pk,refs,key in rows:
+        n=len(expand(refs)) if refs!='(cell)' else 1
+        if key.startswith('N:'): frm="NOT BOUGHT"
+        elif key.startswith('M:'): frm="Mouser parts"
+        else: frm="LCSC "+key
+        b.append(f"| ☐ | {n} | {p} | {pk} | {refs} | {frm} |")
+    b.append("")
+open(BAGS,'w').write("\n".join(b))
