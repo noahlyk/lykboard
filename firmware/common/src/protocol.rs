@@ -8,6 +8,7 @@ use crate::debug::{
     Config as DebugConfig, Counters, DrainKind, REPORTS_PER_DRAIN, ReportStamp, SAMPLES_PER_DRAIN,
     STAMPS_PER_DRAIN, Sample, Select, Stamp,
 };
+use crate::diag::{DIAG_VERSION, DiagBus, DiagFaults, ResetCause, SelfTest};
 use crate::extras::{DepthBind, MAX_BINDS, WasdKeys, WasdMode};
 use crate::keytable::NUM_KEYS;
 use crate::profile::{KEY_PARAMS_LEN, KeyParams, NUM_SLOTS, ProfileError, field};
@@ -23,8 +24,10 @@ pub const REPORT_LEN: usize = crate::hid::VENDOR_REPORT_LEN;
 /// (0x61-0x6C), events the board sends unasked (0x70-0x7F) and statuses 12-14 (`protocol_keymap`), a timestamp on
 /// stream frames, and `SaveProfile` saving the slot's keymap too. Version 6 answers the steno / tag-team range
 /// 0x80-0xBF (`steno_protocol::tagteam`: keymux's handshake, brain updates and status, ROM-loader recovery, Unicode,
-/// solver offload, engine commands) and adds statuses 15-18.
-pub const PROTOCOL_VERSION: u8 = 6;
+/// solver offload, engine commands) and adds statuses 15-18. Version 7 adds the `Diag` read (0x53: fault counters, boot
+/// self-test, reset cause, bus and SOF-lock state, two pages with a layout version byte) and `SuspendPolicy` (0x54);
+/// nothing else changed, an older host just never asks.
+pub const PROTOCOL_VERSION: u8 = 7;
 /// Key statuses per `KeyStatus` response.
 pub const KEYS_PER_STATUS: usize = 5;
 pub const KEY_STATUS_ENTRY: usize = 12;
@@ -56,6 +59,10 @@ pub mod cmd {
     pub const DEBUG_CONFIG: u8 = 0x50;
     pub const DEBUG_STATUS: u8 = 0x51;
     pub const DEBUG_DRAIN: u8 = 0x52;
+    /// Fault counters, boot self-test, bus and SOF-lock state (`diag`), two pages.
+    pub const DIAG: u8 = 0x53;
+    /// Read or set the USB suspend policy (`suspend`), RAM only.
+    pub const SUSPEND_POLICY: u8 = 0x54;
     pub const STREAM: u8 = 0x60;
 }
 
@@ -257,6 +264,15 @@ pub enum Request {
     DebugDrain {
         kind: DrainKind,
     },
+    /// Fault page `page` (0: faults and counters, 1: bus, SOF lock, suspend, saves).
+    Diag {
+        page: u8,
+    },
+    /// The suspend policy: `Some` sets it (RAM only), `None` reads it; the answer is an `Ack` with the policy in
+    /// `detail`.
+    SuspendPolicy {
+        policy: Option<crate::suspend::Policy>,
+    },
 }
 
 /// Offset of the key parameters in a `SetKeyParams` request, and of the key index or bitmap after them.
@@ -370,6 +386,14 @@ impl Request {
                 cmd::DEBUG_CONFIG
             }
             Self::DebugStatus => cmd::DEBUG_STATUS,
+            Self::Diag { page } => {
+                b[1] = page;
+                cmd::DIAG
+            }
+            Self::SuspendPolicy { policy } => {
+                b[1] = policy.map_or(0xFF, |p| p as u8);
+                cmd::SUSPEND_POLICY
+            }
             Self::DebugDrain { kind } => {
                 b[1] = kind as u8;
                 cmd::DEBUG_DRAIN
@@ -551,6 +575,16 @@ impl Request {
                 Self::DebugConfig(cfg)
             }
             cmd::DEBUG_STATUS => Self::DebugStatus,
+            cmd::DIAG => match at(1)? {
+                page @ 0..=1 => Self::Diag { page },
+                _ => return Err(Status::BadArgument),
+            },
+            cmd::SUSPEND_POLICY => Self::SuspendPolicy {
+                policy: match at(1)? {
+                    0xFF => None,
+                    v => Some(crate::suspend::Policy::from_u8(v).ok_or(Status::BadArgument)?),
+                },
+            },
             cmd::DEBUG_DRAIN => Self::DebugDrain {
                 kind: DrainKind::from_u8(at(1)?).ok_or(Status::BadArgument)?,
             },
@@ -656,6 +690,8 @@ pub enum Response {
         bind: DepthBind,
     },
     DebugCounters(Counters),
+    DiagFaults(DiagFaults),
+    DiagBus(DiagBus),
     DebugSamples {
         count: u8,
         items: [Sample; SAMPLES_PER_DRAIN],
@@ -852,6 +888,49 @@ impl Response {
                 put64(&mut b, 50, c.period_sum);
                 put32(&mut b, 58, c.cpu_hz);
             }
+            Self::DiagFaults(d) => {
+                b[0] = cmd::DIAG;
+                b[1] = Status::Ok as u8;
+                b[2] = DIAG_VERSION;
+                b[3] = 0;
+                put32(&mut b, 4, d.self_test.0);
+                b[8] = d.reset.0;
+                put16(&mut b, 9, d.vdda_mv);
+                for (n, v) in d.adc_timeouts.iter().enumerate() {
+                    put32(&mut b, 11 + 4 * n, *v);
+                }
+                put32(&mut b, 23, d.dma_restarts);
+                put32(&mut b, 27, d.late_scans);
+                put32(&mut b, 31, d.max_scan_cycles);
+                put32(&mut b, 35, d.report_drops);
+                put32(&mut b, 39, d.stack_used);
+                put32(&mut b, 43, d.stack_total);
+            }
+            Self::DiagBus(d) => {
+                b[0] = cmd::DIAG;
+                b[1] = Status::Ok as u8;
+                b[2] = DIAG_VERSION;
+                b[3] = 1;
+                put32(&mut b, 4, d.otg_id);
+                b[8] = d.phy;
+                b[9] = d.speed;
+                b[10] = d.suspend_policy;
+                b[11] = d.suspend_flags;
+                put16(&mut b, 12, d.suspends);
+                put16(&mut b, 14, d.resumes);
+                put16(&mut b, 16, d.bus_resets);
+                put16(&mut b, 18, d.remote_wakeups);
+                b[20] = d.sof_state;
+                put32(&mut b, 21, d.sof_sofs);
+                put16(&mut b, 25, d.sof_locks);
+                put16(&mut b, 27, d.sof_losses);
+                put16(&mut b, 29, d.sof_peak_err);
+                put16(&mut b, 31, d.sof_mean_err_q8);
+                put16(&mut b, 33, d.sof_ppm as u16);
+                put32(&mut b, 35, d.save_last_us);
+                put32(&mut b, 39, d.save_max_us);
+                put16(&mut b, 43, d.saves);
+            }
             Self::DebugSamples { count, items } => {
                 b[0] = cmd::DEBUG_DRAIN;
                 b[1] = Status::Ok as u8;
@@ -1031,6 +1110,47 @@ impl Response {
                 period_sum: get64(b, 50),
                 cpu_hz: get32(b, 58),
             }),
+            cmd::DIAG => {
+                if b[2] != DIAG_VERSION {
+                    return None;
+                }
+                match b[3] {
+                    0 => Self::DiagFaults(DiagFaults {
+                        self_test: SelfTest(get32(b, 4)),
+                        reset: ResetCause(b[8]),
+                        vdda_mv: get16(b, 9),
+                        adc_timeouts: [get32(b, 11), get32(b, 15), get32(b, 19)],
+                        dma_restarts: get32(b, 23),
+                        late_scans: get32(b, 27),
+                        max_scan_cycles: get32(b, 31),
+                        report_drops: get32(b, 35),
+                        stack_used: get32(b, 39),
+                        stack_total: get32(b, 43),
+                    }),
+                    1 => Self::DiagBus(DiagBus {
+                        otg_id: get32(b, 4),
+                        phy: b[8],
+                        speed: b[9],
+                        suspend_policy: b[10],
+                        suspend_flags: b[11],
+                        suspends: get16(b, 12),
+                        resumes: get16(b, 14),
+                        bus_resets: get16(b, 16),
+                        remote_wakeups: get16(b, 18),
+                        sof_state: b[20],
+                        sof_sofs: get32(b, 21),
+                        sof_locks: get16(b, 25),
+                        sof_losses: get16(b, 27),
+                        sof_peak_err: get16(b, 29),
+                        sof_mean_err_q8: get16(b, 31),
+                        sof_ppm: get16(b, 33) as i16,
+                        save_last_us: get32(b, 35),
+                        save_max_us: get32(b, 39),
+                        saves: get16(b, 43),
+                    }),
+                    _ => return None,
+                }
+            }
             cmd::DEBUG_DRAIN => {
                 let count = b[3];
                 match DrainKind::from_u8(b[2])? {

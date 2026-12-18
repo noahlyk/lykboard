@@ -1122,7 +1122,7 @@ mod tests {
         let list = go(&f, "profile", "list", false).unwrap();
         assert!(list.contains("1 typing  active boot"), "{list}");
         let j = go(&f, "profile", "list", true).unwrap();
-        assert!(j.starts_with("{\"ok\":true,\"protocol\":6,\"active\":1,"));
+        assert!(j.starts_with("{\"ok\":true,\"protocol\":7,\"active\":1,"));
         assert!(j.contains("\"name\":\"steno\",\"active\":false,\"boot\":false"));
 
         assert!(

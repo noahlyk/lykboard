@@ -70,6 +70,7 @@ pub mod settings;
 pub mod socd;
 pub mod sof;
 pub mod store;
+pub mod suspend;
 pub mod stream;
 pub mod switch;
 pub mod timing;
