@@ -43,6 +43,9 @@ The default build (`cargo fw-build`) is the wired board's and has none of the F7
 - **No dongle in reach**: after about 0.1 s of unanswered packets the keyboard sends bursts of 16 (about 30 ms) with
   pauses doubling from 0.1 to 2 s, about 1.5 % of the time on air. A key change starts the full rate again; without
   one a returning dongle is found within a few seconds.
+- **Keepalives**: with nothing to say the keyboard says hello every 100 ms (Active) or 200 ms (Idle), both under the dongle's
+  250 ms scan timer (`air::{ACTIVE,IDLE}_KEEPALIVE_MS`, compile-time checked). A keepalive repeats the keyboard state and the dongle does
+  not pass a repeat on to the PC: it keeps keys down but never wakes a sleeping host.
 - **F723 to radio UART**: every message is numbered, acknowledged and sent again until it is (10 times, 5 ms apart).
 - **Sensor gating**: rail on 350 us before each scan (100 us ramp, 250 us settle), off after. The short settle is a
   per-key gain, measured every 10 s while no key moves and removed from the readings, so the wired calibration serves
@@ -218,6 +221,12 @@ While the module is in update mode the wireless link is off (type on the cable);
 **Licence note**: the keyboard radio links Nordic's SoftDevice Controller (a binary library under Nordic's licence)
 into GPL-3.0-or-later code. Fine for building your own; distributing that binary needs a licence exception or another
 controller. The dongle and the F723 firmware do not link it.
+
+## Simulation
+
+`radio-sim` (host-only crate) runs the whole chain in virtual time around this crate's real logic: latency, loss, retries,
+interference, power-cut and attack scenarios. Results, assumptions, the two bugs it found and what it cannot tell:
+`../../docs/wireless-sim-report.md`; regenerate with `tools/radio-sim-report.sh`. Before the first flash: `tools/first-flash-checklist.md`.
 
 ## Hardware gate
 

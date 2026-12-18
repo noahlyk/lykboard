@@ -367,7 +367,7 @@ pub fn all() -> Vec<Scenario> {
     c.power = Power::Idle;
     add(
         "idle-tier",
-        "connected, untouched, Idle tier (keepalive 1 s) for 10 minutes",
+        "connected, untouched, Idle tier (keepalive 200 ms) for 10 minutes",
         600,
         c,
         Workload::Idle,
