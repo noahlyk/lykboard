@@ -75,9 +75,12 @@ fn a_damaged_update_frame_is_dropped() {
 fn update_requests_are_vendor_commands_the_keyboard_relays() {
     assert_eq!(vendor::cmd::UPDATE, 0xE7);
     assert_eq!(vendor::cmd::ENTER_DFU, 0xE8);
-    assert!(
-        vendor::cmd::UPDATE > vendor::cmd::TX_POWER && vendor::cmd::ENTER_DFU <= vendor::cmd::LAST
-    );
+    const {
+        assert!(
+            vendor::cmd::UPDATE > vendor::cmd::TX_POWER
+                && vendor::cmd::ENTER_DFU <= vendor::cmd::LAST
+        );
+    };
     for r in requests() {
         let v = Vendor::Update(r);
         let b = v.encode();

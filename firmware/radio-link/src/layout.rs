@@ -1,15 +1,17 @@
-//! The nRF52840 flash map of both radio firmwares (keyboard module, dongle), shared by the bootloader, the two apps and
+//! The nRF52840 flash map of both radio firmwares (keyboard module, dongle).
+//!
+//! Shared by the bootloader, the two apps and
 //! their linker scripts (`radio-fw/*/memory.x`, checked against these numbers by the tests below).
 //!
 //! ```text
 //! 0x00000 +-----------------+
-//!         | bootloader      | 48 KB   embassy-boot-nrf (+ USB DFU in the dongle's build); vectors at 0
-//! 0x0C000 +-----------------+
+//!         | bootloader      | 24 KB   embassy-boot (3.8 KB; 12.5 KB with USB DFU in the dongle's build); vectors at 0
+//! 0x06000 +-----------------+
 //!         | state           |  4 KB   embassy-boot swap progress and magic
-//! 0x0D000 +-----------------+
-//!         | active          | 480 KB  the running app (vectors at 0x0D000, VTOR set by the bootloader)
-//! 0x85000 +-----------------+
-//!         | dfu             | 484 KB  staging: the new image, then the swap area (active + one page)
+//! 0x07000 +-----------------+
+//!         | active          | 492 KB  the running app (vectors at 0x07000, VTOR set by the bootloader)
+//! 0x82000 +-----------------+
+//!         | dfu             | 496 KB  staging: the new image, then the swap area (active + one page)
 //! 0xFE000 +-----------------+
 //!         | settings        |  8 KB   two pages (`lykboard_nrf::store`), unchanged by the bootloader
 //! 0x100000
@@ -21,16 +23,19 @@ pub const FLASH_LEN: u32 = 0x0010_0000;
 pub const PAGE: u32 = 0x1000;
 
 pub const BOOT_START: u32 = 0x0000_0000;
-pub const BOOT_LEN: u32 = 0x0000_C000;
+pub const BOOT_LEN: u32 = 0x0000_6000;
 pub const STATE_START: u32 = BOOT_START + BOOT_LEN;
 pub const STATE_LEN: u32 = PAGE;
 pub const ACTIVE_START: u32 = STATE_START + STATE_LEN;
-pub const ACTIVE_LEN: u32 = 0x0007_8000;
+pub const ACTIVE_LEN: u32 = 0x0007_B000;
 pub const DFU_START: u32 = ACTIVE_START + ACTIVE_LEN;
 /// The swap algorithm needs one page more than `ACTIVE_LEN`.
 pub const DFU_LEN: u32 = ACTIVE_LEN + PAGE;
 pub const SETTINGS_START: u32 = 0x000F_E000;
 pub const SETTINGS_LEN: u32 = 2 * PAGE;
+
+/// USB product id of the dongle's bootloader in DFU mode (the app is `usb_ids::PID_RECEIVER`, 0x0003).
+pub const PID_RECEIVER_DFU: u16 = 0x0004;
 
 /// The two settings pages (`lykboard_nrf::store::PAGES`).
 pub const SETTINGS_PAGES: [u32; 2] = [SETTINGS_START, SETTINGS_START + PAGE];
@@ -65,15 +70,15 @@ mod tests {
     fn embassy_boot_constraints() {
         // assert_partitions in embassy-boot: dfu at least one page bigger than active, state big enough for the swap
         // progress (4-byte words: 2 + 4 per active page)
-        assert!(DFU_LEN - ACTIVE_LEN >= PAGE);
-        assert!(2 + 4 * (ACTIVE_LEN / PAGE) <= STATE_LEN / 4);
+        const { assert!(DFU_LEN - ACTIVE_LEN >= PAGE) };
+        const { assert!(2 + 4 * (ACTIVE_LEN / PAGE) <= STATE_LEN / 4) };
     }
 
     #[test]
     fn the_images_fit() {
         // sizes from BUILD-STATUS.md (release builds, 2026-12-18): keyboard 197 KB, dongle 36 KB
-        assert!(197 * 1024 < MAX_IMAGE);
-        assert!(MAX_IMAGE % 4 == 0);
+        const { assert!(197 * 1024 < MAX_IMAGE) };
+        const { assert!(MAX_IMAGE.is_multiple_of(4)) };
     }
 
     /// `ORIGIN`/`LENGTH` (hex) of one region of a memory.x.

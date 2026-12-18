@@ -7,6 +7,9 @@ runner = "probe-rs run --chip nRF52840_xxAA"
 
 [alias]
 # One firmware per invocation (see Cargo.toml: the two critical-section choices cannot be unified).
+bl = "build --release --locked -p lykboard-nrf-boot --bin lykboard-boot"
+bl-rx = "build --release --locked -p lykboard-nrf-boot --features usb --bin lykboard-boot-dfu"
+bl-clippy = "clippy --release --locked -p lykboard-nrf-boot --features usb --bins -- -D warnings"
 kb = "build --release --locked -p lykboard-radio-keyboard"
 rx = "build --release --locked -p lykboard-receiver"
 kb-clippy = "clippy --release --locked -p lykboard-radio-keyboard -p lykboard-nrf -- -D warnings"

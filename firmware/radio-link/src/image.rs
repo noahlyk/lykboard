@@ -1,7 +1,9 @@
-//! The update image: the firmware bytes, padded to 4, followed by a 64-byte Ed25519ph signature (SHA-512 prehash of
-//! the padded firmware, the format embassy-boot verifies). Inside the firmware, within its first `SCAN_LEN` bytes
-//! (placed by the linker right after the vector table), sits a 16-byte `ImageMeta`: the signed version counter and
-//! what kind of firmware it is. The signature covers it, so neither can be changed without the key.
+//! The update image: the firmware bytes, padded to 4, followed by a 64-byte signature.
+//!
+//! The signature is plain Ed25519 over the 64-byte SHA-512 of the padded firmware (what embassy-boot verifies).
+//! Inside the firmware, within its first `SCAN_LEN` bytes (placed by the linker right after the vector table), sits a
+//! 16-byte `ImageMeta`: the signed version counter and what kind of firmware it is. The signature covers it, so
+//! neither can be changed without the key.
 //!
 //! The version is a counter, not the git version: an image older than the running one is refused (`Reject::Rollback`),
 //! so a validly signed older (buggy) image cannot be replayed. Equal is allowed (re-flash).
@@ -13,7 +15,15 @@ pub const META_LEN: usize = 16;
 pub const SCAN_LEN: usize = 2048;
 pub const MAGIC: [u8; 8] = *b"LYKMETA1";
 
-/// This repository state's release counter; bump it for every image that is signed and shipped. Both firmwares
+/// The Ed25519 public key images must verify against (`radio-fw/keys/update.pub`, 32 raw bytes).
+///
+/// Used by the bootloader and the keyboard radio app. The committed one is a TEST key (its seed is `radio-fw/keys/TEST-ONLY.seed`):
+/// generate a real one with `lykboard-calib radio keygen`, replace the file, rebuild, flash the bootloader once.
+pub const UPDATE_PUBKEY: [u8; 32] = *include_bytes!("../../radio-fw/keys/update.pub");
+
+/// This repository state's release counter; bump it for every image that is signed and shipped.
+///
+/// Both firmwares
 /// carry it (their images are built from the same tree), the bootloader refuses anything lower than the running app.
 pub const RELEASE: u32 = 1;
 
@@ -106,7 +116,7 @@ pub enum Reject {
 }
 
 /// Image bytes padded to a multiple of 4 with `0xFF` (an erased word), the form that is signed and sent.
-pub fn pad_len(len: usize) -> usize {
+pub const fn pad_len(len: usize) -> usize {
     len.next_multiple_of(4)
 }
 
@@ -179,6 +189,11 @@ mod tests {
             kind: Kind::Dongle,
         };
         assert_eq!(k(1).accept(Some(d), Kind::Keyboard), Ok(()));
+    }
+
+    #[test]
+    fn the_committed_public_key_is_a_valid_point() {
+        assert!(ed25519_dalek::VerifyingKey::from_bytes(&UPDATE_PUBKEY).is_ok());
     }
 
     #[test]

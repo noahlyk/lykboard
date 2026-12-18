@@ -25,8 +25,9 @@ pub mod cmd {
     pub const BENCH: u8 = 0xE5;
     /// Keyboard only. Byte 1 is a `TxPower` code; the radio stores it.
     pub const TX_POWER: u8 = 0xE6;
-    /// Keyboard only. Byte 1 on is an `update::Request` (op and fields) for the radio module, relayed over the UART;
-    /// the answer carries the radio's last `update::Reply` (`UpdateAnswer`). Needs no hand: an update is refused
+    /// Keyboard only. Byte 1 on is an `update::Request` (op and fields) for the radio module, relayed over the UART.
+    ///
+    /// The answer carries the radio's last `update::Reply` (`UpdateAnswer`). Needs no hand: an update is refused
     /// unless it is signed with the release key.
     pub const UPDATE: u8 = 0xE7;
     /// Dongle only. Reboot into the bootloader's USB DFU mode (what `dfu-util -e` does through the runtime DFU
@@ -54,6 +55,8 @@ pub mod result {
     /// No radio answers (keyboard).
     pub const NO_RADIO: u8 = 3;
     pub const FLASH: u8 = 4;
+    /// The relay's queue to the radio is full (`UPDATE`): ask again.
+    pub const BUSY: u8 = 5;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

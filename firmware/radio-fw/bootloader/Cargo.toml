@@ -1,0 +1,43 @@
+[package]
+name = "lykboard-nrf-boot"
+description = "Bootloader of the two nRF52840 radio firmwares: embassy-boot swap (power-fail safe, trial boot, rollback); the dongle's build also runs USB DFU with signed images"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# `lykboard-boot`: the keyboard radio module's. No USB (the nRF's USB pins are not wired there): it swaps what the app
+# staged over the F723 link and starts the app.
+[[bin]]
+name = "lykboard-boot"
+path = "src/main.rs"
+test = false
+bench = false
+
+# `lykboard-boot-dfu`: the dongle's. The same, plus USB DFU 1.1 (`dfu-util -D image`), signature and rollback checked.
+[[bin]]
+name = "lykboard-boot-dfu"
+path = "src/dfu_main.rs"
+test = false
+bench = false
+required-features = ["usb"]
+
+[features]
+usb = ["dep:embassy-executor", "dep:embassy-usb", "dep:embassy-time", "dep:embassy-futures", "dep:static_cell", "embassy-boot/ed25519-salty"]
+
+[dependencies]
+lykboard-radio-link = { workspace = true }
+steno-common = { workspace = true }
+embassy-nrf = { workspace = true }
+embassy-boot = { workspace = true }
+embassy-boot-nrf = { workspace = true }
+embassy-embedded-hal = { workspace = true }
+embassy-sync = { workspace = true }
+embedded-storage = "0.3.1"
+cortex-m = { workspace = true, features = ["critical-section-single-core"] }
+cortex-m-rt = { workspace = true }
+embassy-executor = { workspace = true, optional = true }
+embassy-usb = { workspace = true, optional = true }
+embassy-time = { workspace = true, optional = true }
+embassy-futures = { workspace = true, optional = true }
+static_cell = { workspace = true, optional = true }

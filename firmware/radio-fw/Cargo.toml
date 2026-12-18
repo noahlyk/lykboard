@@ -3,8 +3,8 @@
 # ../radio-link; this is the hardware glue. Compiled only, never run. Build: ../docs/wireless.md.
 [workspace]
 resolver = "3"
-members = ["nrf", "keyboard", "receiver"]
-# The two firmwares cannot share one cargo invocation: the keyboard's nrf-mpsl installs its own critical section
+members = ["nrf", "keyboard", "receiver", "bootloader"]
+# The two firmwares and the bootloader cannot share one cargo invocation: the keyboard's nrf-mpsl installs its own critical section
 # (u32 restore state, MPSL-aware) and the receiver uses cortex-m's single-core one (bool), and feature unification
 # makes `critical-section` refuse both. Build them one at a time: the aliases `cargo kb` / `cargo rx` (.cargo/config.toml).
 default-members = ["nrf"]
@@ -19,6 +19,10 @@ rust-version = "1.90"
 lykboard-radio-link = { path = "../radio-link" }
 steno-common = { path = "../common" }
 lykboard-nrf = { path = "nrf" }
+# Bootloader and update (embassy-boot swaps ACTIVE and DFU, power-fail safe, with trial boot and rollback)
+embassy-boot = "0.7.0"
+embassy-boot-nrf = { version = "0.12.0", features = [] }
+embassy-embedded-hal = "0.6.0"
 embassy-nrf = { version = "0.11.0", features = ["nrf52840", "time-driver-rtc1", "gpiote", "unstable-pac", "rt"] }
 embassy-executor = { version = "0.10.0", features = ["platform-cortex-m", "executor-thread"] }
 embassy-time = "0.5.1"

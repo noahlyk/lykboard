@@ -1,5 +1,7 @@
-//! Updating the keyboard's radio module over the F723 link: a framed protocol, the receiving state machine (in the
-//! radio module, writing the staging partition) and the sending one (in the host tool; the F723 only relays).
+//! Updating the keyboard's radio module over the F723 link.
+//!
+//! A framed protocol, the receiving state machine (in the radio module, writing the staging partition) and the
+//! sending one (in the host tool; the F723 only relays).
 //!
 //! ```text
 //! host tool --USB vendor report 0xE7--> F723 --UART (ToRadio::Update)--> radio module (update mode)
@@ -104,7 +106,7 @@ pub enum Request {
 }
 
 impl Request {
-    pub fn op(&self) -> u8 {
+    pub const fn op(&self) -> u8 {
         match self {
             Self::Enter => op::ENTER,
             Self::Begin { .. } => op::BEGIN,
@@ -300,7 +302,7 @@ pub struct Reply {
 }
 
 impl Reply {
-    pub fn encode(&self) -> [u8; REPLY_LEN] {
+    pub const fn encode(&self) -> [u8; REPLY_LEN] {
         let n = self.next.to_le_bytes();
         [
             self.op,
@@ -380,7 +382,7 @@ pub struct Receiver<T: Target> {
 }
 
 impl<T: Target> Receiver<T> {
-    pub fn new(target: T, cfg: Config, now_ms: u32) -> Self {
+    pub const fn new(target: T, cfg: Config, now_ms: u32) -> Self {
         Self {
             target,
             cfg,
@@ -395,11 +397,11 @@ impl<T: Target> Receiver<T> {
         }
     }
 
-    pub fn state(&self) -> RxState {
+    pub const fn state(&self) -> RxState {
         self.state
     }
 
-    pub fn target(&mut self) -> &mut T {
+    pub const fn target(&mut self) -> &mut T {
         &mut self.target
     }
 
@@ -462,7 +464,7 @@ impl<T: Target> Receiver<T> {
         if self.state == RxState::Activated {
             return Code::BadState;
         }
-        if size == 0 || size % 4 != 0 {
+        if size == 0 || !size.is_multiple_of(4) {
             return Code::BadArg;
         }
         if size > self.cfg.capacity {
@@ -506,8 +508,8 @@ impl<T: Target> Receiver<T> {
         }
         let len = data.len() as u32;
         if data.is_empty()
-            || offset % 4 != 0
-            || len % 4 != 0
+            || !offset.is_multiple_of(4)
+            || !len.is_multiple_of(4)
             || offset.checked_add(len).is_none_or(|e| e > self.size)
         {
             return Code::BadArg;
@@ -642,7 +644,7 @@ pub struct Sender<'a> {
 
 impl<'a> Sender<'a> {
     pub fn new(fw: &'a [u8], sig: [u8; SIG_LEN]) -> Result<Self, Fail> {
-        if fw.is_empty() || fw.len() % 4 != 0 {
+        if fw.is_empty() || !fw.len().is_multiple_of(4) {
             return Err(Fail::NotWholeWords);
         }
         let meta = ImageMeta::find(fw).ok_or(Fail::BadImage(Reject::NoMeta))?;
@@ -662,15 +664,15 @@ impl<'a> Sender<'a> {
     }
 
     /// Bytes the receiver has confirmed.
-    pub fn acked(&self) -> u32 {
+    pub const fn acked(&self) -> u32 {
         self.acked
     }
 
-    pub fn total(&self) -> u32 {
+    pub const fn total(&self) -> u32 {
         self.fw.len() as u32
     }
 
-    fn timeout(&self) -> u32 {
+    const fn timeout(&self) -> u32 {
         match self.phase {
             Phase::Begin => BEGIN_TIMEOUT_MS,
             Phase::End | Phase::Activate => VERIFY_TIMEOUT_MS,
@@ -742,12 +744,12 @@ impl<'a> Sender<'a> {
         Step::Send(self.handshake())
     }
 
-    fn fail(&mut self, f: Fail) -> Step {
+    const fn fail(&mut self, f: Fail) -> Step {
         self.failed = Some(f);
         Step::Failed(f)
     }
 
-    fn advance(&mut self, to: Phase, now_ms: u32) {
+    const fn advance(&mut self, to: Phase, now_ms: u32) {
         self.phase = to;
         self.awaiting = false;
         self.retries = 0;
@@ -926,7 +928,10 @@ mod tests {
         fn write(&mut self, offset: u32, data: &[u8]) -> Result<(), Fault> {
             let cut = self.op()?;
             let at = offset as usize;
-            assert!(at % 4 == 0 && data.len() % 4 == 0, "flash words");
+            assert!(
+                at.is_multiple_of(4) && data.len().is_multiple_of(4),
+                "flash words"
+            );
             assert!(
                 self.mem[at..at + data.len()].iter().all(|&b| b == 0xFF),
                 "a word written twice without an erase at {at}"
@@ -1098,7 +1103,6 @@ mod tests {
         let (out, _) = run(&mut tx, &mut rx, Net::default(), &mut Rng(1), 30_000, 0);
         assert!(matches!(out, Outcome::Done));
         assert_eq!(rx.state(), RxState::Activated);
-        drop(rx);
         assert_eq!(&flash.mem[..fw.len()], &fw[..]);
         assert_eq!(flash.activated, 1);
         assert_eq!(flash.erases, 1);
@@ -1119,7 +1123,6 @@ mod tests {
             let mut tx = Sender::new(&fw, sig).unwrap();
             let (out, _) = run(&mut tx, &mut rx, net, &mut Rng(seed * 0x9E37), 600_000, 0);
             assert!(matches!(out, Outcome::Done), "seed {seed}");
-            drop(rx);
             assert_eq!(&flash.mem[..fw.len()], &fw[..], "seed {seed}");
             assert_eq!(flash.activated, 1, "seed {seed}");
         }
@@ -1223,7 +1226,6 @@ mod tests {
             );
         }
         assert_eq!(rx.handle(4, &Request::Activate).0.code, Code::BadState);
-        drop(rx);
         assert_eq!(flash.activated, 0);
 
         // all bytes, but announced with the wrong CRC
@@ -1261,7 +1263,6 @@ mod tests {
             Outcome::Failed(Fail::Rejected(Code::BadSignature))
         ));
         assert_eq!(rx.state(), RxState::Idle);
-        drop(rx);
         assert_eq!(flash.activated, 0);
 
         // one flipped bit of the image after a good signature
@@ -1276,7 +1277,6 @@ mod tests {
             out,
             Outcome::Failed(Fail::Rejected(Code::BadSignature))
         ));
-        drop(rx);
         assert_eq!(flash.activated, 0);
     }
 
@@ -1294,7 +1294,6 @@ mod tests {
             out,
             Outcome::Failed(Fail::Rejected(Code::Rollback))
         ));
-        drop(rx);
         assert_eq!(flash.erases, 0, "nothing was erased");
 
         // the same version is a re-flash
@@ -1327,7 +1326,6 @@ mod tests {
             out,
             Outcome::Failed(Fail::Rejected(Code::WrongKind))
         ));
-        drop(rx);
         assert_eq!(flash.activated, 0);
 
         // does not fit
@@ -1363,7 +1361,6 @@ mod tests {
         assert_eq!(got, 1);
         let had = tx.acked();
         assert!(had > 0 && had < tx.total());
-        drop(tx);
         // a new host tool, a few seconds later
         let mut tx = Sender::new(&fw, sig).unwrap();
         let (out, _) = run(
@@ -1375,7 +1372,6 @@ mod tests {
             now + 3_000,
         );
         assert!(matches!(out, Outcome::Done));
-        drop(rx);
         assert_eq!(flash.erases, 1, "resumed, not restarted");
         assert_eq!(&flash.mem[..fw.len()], &fw[..]);
         assert_eq!(flash.activated, 1);
@@ -1424,7 +1420,6 @@ mod tests {
                 100_000,
             );
             assert!(matches!(out, Outcome::Done), "cut {cut}: recovered");
-            drop(rx);
             assert_eq!(&flash.mem[..fw.len()], &fw[..], "cut {cut}: image intact");
             assert_eq!(flash.activated, 1, "cut {cut}: activated exactly once");
             assert!(flash.ops > ops_before);
@@ -1531,7 +1526,7 @@ mod tests {
             "unknown state"
         );
         // a chunk request, a UART sequence number and the report command byte fit a vendor report
-        assert!(1 + MAX_REQUEST <= crate::vendor::REPORT_LEN);
+        const { assert!(MAX_REQUEST < crate::vendor::REPORT_LEN) };
     }
 
     #[test]
