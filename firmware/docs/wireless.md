@@ -154,7 +154,10 @@ the button 5 s forgets the key. A tap of `Fn+Space` acts when let go; held 2 s i
 - Constant packet length. Keys release 150 ms after the last data not seen before (HELLOs and repeats do not count).
 - **Not hidden**: when packets go (typing rhythm). Jamming stops the link. Not independently reviewed.
 - **What the hold does not stop**: it guards the commands, not the firmware. A program with access to the keyboard's
-  USB can ask for DFU and flash other firmware, and then none of this applies.
+  USB can ask for DFU and flash other firmware, and then none of this applies. The two radio chips are stricter: they
+  take only images signed with the owner's Ed25519 key (a release counter stops older ones), so a program that can send
+  `UPDATE` or `ENTER_DFU` can at most make them try; the key is in `radio-fw/keys/update.pub` (**the committed one is a
+  test key, replace it before use**).
 - Anyone with the opened device and an SWD probe can read the key: SWD is left open (no APPROTECT).
 
 Bluetooth: LE Secure Connections only (TrouBLE's own pairing code), one bonded host, keys notified only to it over an
@@ -174,8 +177,43 @@ cargo clippy --release -p lykboard-radio-keyboard -- -D warnings
 cargo clippy --release -p lykboard-receiver -- -D warnings
 ```
 
-First flash of either nRF52840 is over its SWD pads with a probe (`probe-rs download --chip nRF52840_xxAA <elf>`);
-neither has a USB or UART bootloader, and the F723 does not yet drive the module's SWD pins (PD4 / PD3).
+First flash of either nRF52840 is over its SWD pads with a probe: the bootloader and the app (`radio-fw/README.md`,
+"First flash"). After that both update without it, see "Updating" below. The F723 does not drive the module's SWD pins
+(PD4 / PD3), so a new bootloader or a new signing key still needs the probe.
+
+```
+cd radio-fw
+cargo bl && cargo bl-rx && cargo bl-clippy                   # bootloaders: keyboard module, dongle (USB DFU)
+```
+
+## Updating
+
+Signed images only; flash map, key handling, failure modes: `radio-fw/README.md`. Host tool:
+
+```
+lykboard-calib radio keygen ~/secret/update.seed      # once; copy the .pub to radio-fw/keys/update.pub, rebuild, probe-flash the bootloader
+lykboard-calib radio image kb.bin --kind keyboard --key ~/secret/update.seed -o kb.lykimg
+lykboard-calib radio update keyboard kb.lykimg        # through the F723 (keyboard on USB)
+lykboard-calib radio update dongle  rx.lykimg         # reboots the dongle into DFU, runs dfu-util -d 1209:0004 -D
+```
+
+Vendor commands (64-byte HID reports, `radio_link::vendor`; the next free ids after `BENCH` and `TX_POWER`):
+
+| Id | Name | Device | Byte 1 on | Needs a hand |
+|---|---|---|---|---|
+| `0xE5` | `BENCH` | keyboard | flags | no |
+| `0xE6` | `TX_POWER` | keyboard | `TxPower` code | no |
+| `0xE7` | `UPDATE` | keyboard | an `update::Request` (op, fields); the answer: relay result (`OK`, `NO_RADIO`, `BUSY`) and the radio module's newest `update::Reply` | no: the signature is the gate |
+| `0xE8` | `ENTER_DFU` | dongle | nothing | no, same reason (the bootloader only takes signed images) |
+
+`UPDATE` ops (`radio_link::update`): `Enter` (reset into update mode), `Begin{size, crc32, version}`, `Sig{index, 32 bytes}`
+x2, `Chunk{offset, len <= 52, data, crc16}`, `End`, `Activate`, `Abort`, `Status` (answered by the F723 itself: it returns the
+newest reply). The F723 relays them as `ToRadio::Update` / `ToHost::Update` (UART types 11 and 0x83) and keeps WAKE up while
+an update runs. Acks are cumulative (`next` = first byte not written); go-back-N after 300 ms. Receiver and sender are pure
+state machines, tested with a fake flash that loses power at every operation and a lossy, duplicating, reordering link.
+
+While the module is in update mode the wireless link is off (type on the cable); it returns to normal mode by itself after
+60 s without a request, on `Abort`, or after `Activate` (through the swap).
 
 **Licence note**: the keyboard radio links Nordic's SoftDevice Controller (a binary library under Nordic's licence)
 into GPL-3.0-or-later code. Fine for building your own; distributing that binary needs a licence exception or another

@@ -7,5 +7,7 @@ SUBSYSTEM=="usb", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="0001", TAG+="uacce
 SUBSYSTEM=="usb", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="0002", TAG+="uaccess"
 # 0483:df11 = the STM32 factory loader (first flash of a blank board, PP1 bridged).
 SUBSYSTEM=="usb", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="df11", TAG+="uaccess"
+# 1209:0004 = the dongle's bootloader in USB DFU mode (dfu-util -D, `lykboard-calib radio update dongle`).
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="0004", TAG+="uaccess"
 # 1209:0003 = the wireless 2.4 GHz dongle (vendor HID: pairing).
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="0003", TAG+="uaccess"
