@@ -13,6 +13,7 @@
 //! - `ble`: the BLE HID report map, and when pairing is open.
 //! - `gesture`: the key hold that lets a program write the pair key or open pairing.
 //! - `vendor`: the wireless vendor HID commands (keyboard and dongle, `lykboard-calib radio`).
+//! - `layout`, `image`, `update`: the flash map, the signed update image, and updating the radio module over the F723.
 //! - `pins`: the pin map (placeholders until the board exists).
 
 #![cfg_attr(not(test), no_std)]
@@ -41,9 +42,12 @@
 pub mod air;
 pub mod ble;
 pub mod gesture;
+pub mod image;
+pub mod layout;
 pub mod pins;
 pub mod queue;
 pub mod report;
 pub mod settings;
 pub mod uart;
+pub mod update;
 pub mod vendor;

@@ -7,6 +7,7 @@
 
 use crate::air::PairKey;
 use crate::uart::{LinkState, Mode, ToRadio, TxPower};
+use crate::update;
 
 pub const REPORT_LEN: usize = 64;
 
@@ -24,6 +25,13 @@ pub mod cmd {
     pub const BENCH: u8 = 0xE5;
     /// Keyboard only. Byte 1 is a `TxPower` code; the radio stores it.
     pub const TX_POWER: u8 = 0xE6;
+    /// Keyboard only. Byte 1 on is an `update::Request` (op and fields) for the radio module, relayed over the UART;
+    /// the answer carries the radio's last `update::Reply` (`UpdateAnswer`). Needs no hand: an update is refused
+    /// unless it is signed with the release key.
+    pub const UPDATE: u8 = 0xE7;
+    /// Dongle only. Reboot into the bootloader's USB DFU mode (what `dfu-util -e` does through the runtime DFU
+    /// interface); `dfu-util -D <image>` then writes a signed image. Needs no hand, for the same reason.
+    pub const ENTER_DFU: u8 = 0xE8;
     pub const LAST: u8 = 0xEF;
 }
 
@@ -57,6 +65,8 @@ pub enum Request {
     BatteryLeds(bool),
     Bench(u8),
     TxPower(TxPower),
+    Update(update::Request),
+    EnterDfu,
 }
 
 impl Request {
@@ -73,6 +83,11 @@ impl Request {
             Self::BatteryLeds(on) => b[..2].copy_from_slice(&[cmd::BATTERY_LEDS, u8::from(on)]),
             Self::Bench(f) => b[..2].copy_from_slice(&[cmd::BENCH, f]),
             Self::TxPower(t) => b[..2].copy_from_slice(&[cmd::TX_POWER, t as u8]),
+            Self::Update(r) => {
+                b[0] = cmd::UPDATE;
+                r.encode(&mut b[1..]);
+            }
+            Self::EnterDfu => b[0] = cmd::ENTER_DFU,
         }
         b
     }
@@ -90,8 +105,9 @@ impl Request {
             Self::SetKey(k) => ToRadio::SetKey(k),
             Self::Forget => ToRadio::PairBle,
             Self::TxPower(t) => ToRadio::SetTxPower(t),
+            Self::Update(r) => ToRadio::Update(r),
             // answered by the keyboard itself, never sent on
-            Self::Bench(_) => return Err(result::BAD_ARGUMENT),
+            Self::Bench(_) | Self::EnterDfu => return Err(result::BAD_ARGUMENT),
         })
     }
 
@@ -109,8 +125,44 @@ impl Request {
             cmd::BATTERY_LEDS => Self::BatteryLeds(b[1] != 0),
             cmd::BENCH if b[1] & !bench::ALL == 0 => Self::Bench(b[1]),
             cmd::TX_POWER => Self::TxPower(TxPower::from_u8(b[1])?),
+            cmd::UPDATE => Self::Update(update::Request::decode(
+                b.get(1..)?.get(..update::Request::wire_len(&b[1..])?)?,
+            )?),
+            cmd::ENTER_DFU => Self::EnterDfu,
             _ => return None,
         })
+    }
+}
+
+/// The answer to `UPDATE`: the relay's result (`result::*`) and, when the radio module has answered since the request
+/// before, its reply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UpdateAnswer {
+    pub result: u8,
+    pub reply: Option<update::Reply>,
+}
+
+impl UpdateAnswer {
+    pub fn encode(&self) -> [u8; REPORT_LEN] {
+        let mut b = [0; REPORT_LEN];
+        b[0] = cmd::UPDATE;
+        b[1] = self.result;
+        if let Some(r) = self.reply {
+            b[2] = 1;
+            b[3..3 + update::REPLY_LEN].copy_from_slice(&r.encode());
+        }
+        b
+    }
+
+    pub fn decode(b: &[u8; REPORT_LEN]) -> Self {
+        Self {
+            result: b[1],
+            reply: if b[2] == 1 {
+                update::Reply::decode(&b[3..])
+            } else {
+                None
+            },
+        }
     }
 }
 

@@ -17,6 +17,7 @@ use steno_common::crc::Crc32;
 
 use crate::air::PairKey;
 use crate::report::{MAX_REPORT, Report};
+use crate::update;
 
 pub const BAUD: u32 = 1_000_000;
 /// The F723 repeats a held state this often.
@@ -29,7 +30,11 @@ pub const ACK_WAIT_MS: u32 = 5;
 pub const SEND_TRIES: u8 = 10;
 
 /// The longest message body.
-const MAX_BODY: usize = MAX_REPORT + 8;
+const MAX_BODY: usize = if MAX_REPORT + 8 > update::MAX_REQUEST + 2 {
+    MAX_REPORT + 8
+} else {
+    update::MAX_REQUEST + 2
+};
 /// The longest frame on the wire: type, body, CRC, one COBS byte, the delimiter.
 pub const MAX_FRAME: usize = 1 + MAX_BODY + 2 + 2;
 
@@ -165,6 +170,8 @@ pub enum ToRadio {
     GetStatus,
     /// Output power; the radio keeps it and applies it at the next link start (BLE) or at once (2.4 GHz).
     SetTxPower(TxPower),
+    /// Updating the radio module (`update`): `Enter` in normal mode, the rest in update mode.
+    Update(update::Request),
 }
 
 /// Messages from the radio.
@@ -173,6 +180,8 @@ pub enum ToHost {
     Status(Status),
     /// The message with this number has arrived.
     Ack(u8),
+    /// The answer to an `Update` request.
+    Update(update::Reply),
 }
 
 /// A message from the F723 with its sequence number.
@@ -231,8 +240,10 @@ mod ty {
     pub const BATTERY: u8 = 8;
     pub const GET_STATUS: u8 = 9;
     pub const TX_POWER: u8 = 10;
+    pub const UPDATE: u8 = 11;
     pub const STATUS: u8 = 0x81;
     pub const ACK: u8 = 0x82;
+    pub const UPDATE_REPLY: u8 = 0x83;
 }
 
 /// A message that crosses the UART.
@@ -268,6 +279,7 @@ impl Message for ToRadio {
             }
             Self::GetStatus => (ty::GET_STATUS, 0),
             Self::SetTxPower(t) => one(ty::TX_POWER, t as u8),
+            Self::Update(r) => (ty::UPDATE, r.encode(out)),
         }
     }
 
@@ -285,6 +297,7 @@ impl Message for ToRadio {
             (ty::BATTERY, &[p, c]) => Self::Battery(p, c != 0),
             (ty::GET_STATUS, []) => Self::GetStatus,
             (ty::TX_POWER, &[v]) => Self::SetTxPower(TxPower::from_u8(v)?),
+            (ty::UPDATE, _) => Self::Update(update::Request::decode(b)?),
             _ => return None,
         })
     }
@@ -310,6 +323,10 @@ impl Message for ToHost {
             Self::Ack(seq) => {
                 out[0] = *seq;
                 return (ty::ACK, 1);
+            }
+            Self::Update(r) => {
+                out[..update::REPLY_LEN].copy_from_slice(&r.encode());
+                return (ty::UPDATE_REPLY, update::REPLY_LEN);
             }
         };
         out[..10].copy_from_slice(&[
@@ -341,6 +358,7 @@ impl Message for ToHost {
                 }))
             }
             (ty::ACK, &[seq]) => Some(Self::Ack(seq)),
+            (ty::UPDATE_REPLY, _) => Some(Self::Update(update::Reply::decode(b)?)),
             _ => None,
         }
     }

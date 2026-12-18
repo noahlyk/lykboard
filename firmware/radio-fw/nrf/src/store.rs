@@ -4,8 +4,8 @@
 use radio_link::settings::{LEN, Settings};
 
 pub const PAGE: u32 = 4096;
-/// The two pages, left out of `memory.x`'s FLASH.
-pub const PAGES: [u32; 2] = [0x000F_E000, 0x000F_F000];
+/// The two pages, outside the active and staging partitions (`radio_link::layout`).
+pub const PAGES: [u32; 2] = radio_link::layout::SETTINGS_PAGES;
 
 /// The stored settings; defaults when neither copy is good.
 pub fn load() -> Settings {
