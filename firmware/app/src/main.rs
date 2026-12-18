@@ -45,6 +45,7 @@
 
 mod leds;
 mod scan;
+mod sram;
 mod steno;
 mod store;
 #[cfg(feature = "wireless")]
@@ -89,12 +90,12 @@ use steno_common::hid::{
     NKRO_REPORT_LEN, NkroReport, VENDOR_REPORT_DESCRIPTOR, VENDOR_REPORT_LEN,
 };
 use steno_common::keymap::{BoardEvent, Keyboard, Reports, led};
-use steno_common::keymaps::KeymapSet;
+use steno_common::keymaps::{Keymap, KeymapSet};
 use steno_common::keytable::{MUX_CHANNELS, NUM_KEYS, NUM_MUX, TABLE_HASH};
 use steno_common::knob::{self, Knobs};
 use steno_common::modes::Change;
 use steno_common::mouse::{MOUSE_REPORT_DESCRIPTOR, MOUSE_REPORT_LEN, MouseKeys, MouseReport};
-use steno_common::profile::{KeyParams, ProfileSet};
+use steno_common::profile::{KeyParams, NUM_SLOTS, ProfileSet};
 use steno_common::protocol::{
     self, Info, KEYS_PER_STATUS, KeyStatus, Progress, Request, Response, Status, flag,
 };
@@ -139,9 +140,9 @@ struct Shared {
     distance: [u16; NUM_KEYS],
     pressed: [bool; NUM_KEYS],
     /// Profile slots (RAM copies), the active one, per-key rapid trigger and SOCD state, and the profile commands.
-    profiles: ProfileService,
+    profiles: ProfileService<&'static mut [Keymap; NUM_SLOTS]>,
     /// Read-only measurement mode (off at power-up); see `common/src/debug.rs`.
-    debug: DebugState,
+    debug: &'static mut DebugState,
     /// Depth stream (off at power-up): which scans become frames, and the frame counter.
     stream: stream::Pacer,
     stream_seq: u32,
@@ -241,6 +242,7 @@ async fn main(spawner: Spawner) {
         (false, lykboard_board::clocks::config_battery())
     };
     let p = embassy_stm32::init(clocks);
+    steno::init();
     // From here on a hang resets the board. The scan task feeds it; so does every flash erase.
     watchdog::start(p.IWDG);
     lykboard_board::pins::park_unused();
@@ -295,7 +297,8 @@ async fn main(spawner: Spawner) {
     let cal = Calibration::load(&pages.cal, &boot_rest);
 
     // Profiles and keymaps: the saved pages if valid, otherwise the defaults (every slot at its named default).
-    let mut profiles = ProfileService::from_pages(&pages.profiles, &pages.keymaps);
+    let keymap_store = sram::place!(KEYMAPS: [Keymap; NUM_SLOTS] = KeymapSet::defaults().slots);
+    let mut profiles = ProfileService::from_pages_in(&pages.profiles, &pages.keymaps, keymap_store);
     let mut knob_settings = knobp::from_page(&pages.knobs);
     if combo.requested() {
         // Recovery combo: every profile and keymap back to its default, saved (calibration kept). A failed save
@@ -324,9 +327,11 @@ async fn main(spawner: Spawner) {
         distance: [0; NUM_KEYS],
         pressed: [false; NUM_KEYS],
         profiles,
-        debug: DebugState::new(
-            clocks::SYSCLK_HZ,
-            (clocks::SYSCLK_HZ as u64 * REPORT_PERIOD_NS as u64 / 1_000_000_000) as u32,
+        debug: sram::place!(
+            DEBUG: DebugState = DebugState::new(
+                clocks::SYSCLK_HZ,
+                (clocks::SYSCLK_HZ as u64 * REPORT_PERIOD_NS as u64 / 1_000_000_000) as u32,
+            )
         ),
         stream: stream::Pacer::new(),
         stream_seq: 0,

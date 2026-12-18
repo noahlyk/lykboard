@@ -129,6 +129,20 @@ impl ProfileService {
 }
 
 impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
+    /// From the stored pages, the keymaps going into `store` (storage of the caller's choosing, e.g. SRAM).
+    pub fn from_pages_in(profile_page: &[u8], keymap_page: &[u8], mut store: K) -> Self {
+        let (set, pe) = match ProfileSet::deserialize(profile_page) {
+            Ok(set) => (set, page_error_code(None)),
+            Err(e) => (ProfileSet::defaults(), page_error_code(Some(e))),
+        };
+        let (km, ke) = match KeymapSet::deserialize(keymap_page) {
+            Ok(k) => (k, keymaps::page_error_code(None)),
+            Err(e) => (KeymapSet::defaults(), keymaps::page_error_code(Some(e))),
+        };
+        store.as_mut().copy_from_slice(&km.slots);
+        Self::with_keymaps(set, pe, store, ke)
+    }
+
     /// As `from_sets`, with the keymaps in storage of the caller's choosing (already filled).
     pub fn with_keymaps(set: ProfileSet, page_error: u8, keymaps: K, keymap_page: u8) -> Self {
         Self {

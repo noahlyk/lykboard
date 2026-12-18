@@ -51,14 +51,55 @@ pub struct Steno {
     pub detector: Detector,
 }
 
-pub static STENO: Mutex<ThreadModeRawMutex, RefCell<Steno>> = Mutex::new(RefCell::new(Steno {
-    keys: ScanKeys::new(),
-    link: HandsLink::new(env!("STENO_FW_VERSION").as_bytes(), 0),
-    typer: Typer::new(),
-    tagteam: TagTeam::new(cfg!(feature = "brain")),
-    typist: Typist::new(),
-    detector: Detector::new(),
-}));
+/// The steno state lives in SRAM (`.sram`, memory.x), not in the DTCM: it is 13 KB of link buffers and queues that the
+/// scan touches only through [`filter`] and [`typing`] (a few fields a scan), and the DTCM is for the scan, the
+/// filter, the rapid-trigger engine and the keyboard. `STENO` is the handle (one pointer in the DTCM); it derefs to
+/// the state, so `STENO.lock(|s| s.borrow_mut().typer...)` reads as before. [`init`] must run first, in `main`.
+pub struct StenoRef(Option<core::ptr::NonNull<Steno>>);
+
+// SAFETY: the pointer is only dereferenced through the thread-mode mutex below, so by one thread at a time.
+unsafe impl Send for StenoRef {}
+
+impl core::ops::Deref for StenoRef {
+    type Target = Steno;
+    fn deref(&self) -> &Steno {
+        // SAFETY: set once by `init` to a `'static` object nothing else names; access is serialised by the mutex.
+        unsafe { self.0.expect("steno::init not called").as_ref() }
+    }
+}
+
+impl core::ops::DerefMut for StenoRef {
+    fn deref_mut(&mut self) -> &mut Steno {
+        // SAFETY: as above, and `&mut self` comes from the `RefCell` borrow, so it is the only one.
+        unsafe { self.0.expect("steno::init not called").as_mut() }
+    }
+}
+
+pub static STENO: Mutex<ThreadModeRawMutex, RefCell<StenoRef>> =
+    Mutex::new(RefCell::new(StenoRef(None)));
+
+#[unsafe(link_section = ".sram")]
+static mut STENO_MEM: core::mem::MaybeUninit<Steno> = core::mem::MaybeUninit::uninit();
+
+/// Builds the steno state in SRAM. Call once, first thing in `main`.
+#[allow(unsafe_code)]
+pub fn init() {
+    // SAFETY: called once; nothing else names STENO_MEM; `.sram` is not initialised by the loader, so it is written
+    // before the pointer is handed out.
+    let r = unsafe { (*core::ptr::addr_of_mut!(STENO_MEM)).write(new_steno()) };
+    STENO.lock(|s| s.borrow_mut().0 = Some(core::ptr::NonNull::from(r)));
+}
+
+fn new_steno() -> Steno {
+    Steno {
+        keys: ScanKeys::new(),
+        link: HandsLink::new(env!("STENO_FW_VERSION").as_bytes(), 0),
+        typer: Typer::new(),
+        tagteam: TagTeam::new(cfg!(feature = "brain")),
+        typist: Typist::new(),
+        detector: Detector::new(),
+    }
+}
 
 /// A tag-team report waits in the outbox: the vendor task sends it.
 pub static OUT: Signal<ThreadModeRawMutex, ()> = Signal::new();
@@ -67,7 +108,7 @@ pub static OUT: Signal<ThreadModeRawMutex, ()> = Signal::new();
 /// (`steno_hands::scankeys`). `slot` is the active profile, `boot` the boot protocol, `ms` the clock.
 pub fn filter(slot: usize, boot: bool, calibrating: bool, down: [bool; NUM_KEYS], ms: u32) -> Scan {
     STENO.lock(|s| {
-        let s = &mut *s.borrow_mut();
+        let s: &mut Steno = &mut *s.borrow_mut();
         s.tagteam.os = s.detector.os();
         s.typer.env = s.tagteam.unicode_env(boot, leds(), ms);
         s.keys
@@ -78,7 +119,7 @@ pub fn filter(slot: usize, boot: bool, calibrating: bool, down: [bool; NUM_KEYS]
 /// Forgets the chord being held and any text being typed (the scan failed).
 pub fn release_all() {
     STENO.lock(|s| {
-        let s = &mut *s.borrow_mut();
+        let s: &mut Steno = &mut *s.borrow_mut();
         s.keys.clear();
         s.typer.interrupt();
         s.typist = Typist::new();
@@ -101,7 +142,7 @@ pub fn bus_reset() {
     let ms = super::now_ms();
     LEDS.store(0xFF, Ordering::Relaxed);
     STENO.lock(|s| {
-        let s = &mut *s.borrow_mut();
+        let s: &mut Steno = &mut *s.borrow_mut();
         s.typer.reset();
         s.detector.bus_reset(ms);
     });
@@ -137,7 +178,7 @@ fn leds() -> Option<u8> {
 /// was typed by hand. `gaming`: the gaming profile, whose keys are not text (keymux's game mode).
 pub fn observe(report: &NkroReport, buttons: u8, gaming: bool, ms: u32) {
     STENO.lock(|s| {
-        let Steno { link, typist, .. } = &mut *s.borrow_mut();
+        let Steno { link, typist, .. } = &mut **s.borrow_mut();
         let caps = leds().map(|l| l & LED_CAPS != 0);
         let report = if gaming {
             NkroReport::default()
@@ -163,7 +204,7 @@ pub fn take_save() -> Option<u8> {
 /// The Unicode input mode stored at boot.
 pub fn restore_unicode_mode(mode: u8) {
     STENO.lock(|s| {
-        let s = &mut *s.borrow_mut();
+        let s: &mut Steno = &mut *s.borrow_mut();
         s.tagteam.unicode.restore(mode);
     });
 }
@@ -180,7 +221,7 @@ pub fn typing(
     suspended: bool,
 ) -> bool {
     STENO.lock(|s| {
-        let s = &mut *s.borrow_mut();
+        let s: &mut Steno = &mut *s.borrow_mut();
         if suspended {
             let text = s.typer.queued() > 0;
             // What undoes a half-typed sequence waits for the host to be back
@@ -205,7 +246,7 @@ pub fn typing(
 /// A request in the tag-team range (0x80-0xBF): the answer to write now, if any.
 pub fn vendor_request(buf: &[u8; REPORT_LEN], ms: u32) -> Option<[u8; REPORT_LEN]> {
     STENO.lock(|s| {
-        let s = &mut *s.borrow_mut();
+        let s: &mut Steno = &mut *s.borrow_mut();
         let Steno {
             link,
             tagteam,
@@ -363,7 +404,7 @@ mod task {
 
             let now = super::super::now_ms();
             let due = STENO.lock(|s| {
-                let s = &mut *s.borrow_mut();
+                let s: &mut Steno = &mut *s.borrow_mut();
                 s.tagteam.poll(&mut s.link, now);
                 if s.tagteam.reports_waiting() > 0 {
                     OUT.signal(());
@@ -387,7 +428,7 @@ mod task {
                     tagteam,
                     keys,
                     ..
-                } = &mut *s.borrow_mut();
+                } = &mut **s.borrow_mut();
                 let ev = hands.on_frame(now, rx);
                 match ev {
                     Event::Output {

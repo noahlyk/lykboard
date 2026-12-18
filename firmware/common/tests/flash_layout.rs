@@ -251,3 +251,23 @@ fn dma_buffer_is_placed_in_sram1_not_dtcm() {
         );
     }
 }
+
+#[test]
+fn the_link_fails_when_the_dtcm_is_over_90_percent_full() {
+    let x = util::read(util::firmware_file("app/memory.x"));
+    let line = x
+        .lines()
+        .find(|l| l.starts_with("ASSERT(__ebss - ORIGIN(RAM) <="))
+        .expect("the DTCM ASSERT");
+    let n: u32 = line
+        .trim_start_matches("ASSERT(__ebss - ORIGIN(RAM) <=")
+        .split(',')
+        .next()
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let (_, ram_len) = region(&x, "RAM");
+    assert_eq!(ram_len, 64 * 1024, "the DTCM is 64 KB");
+    assert_eq!(u64::from(n), u64::from(ram_len) * 90 / 100);
+}

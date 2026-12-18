@@ -38,3 +38,8 @@ SECTIONS
  * Store::save at 13 KB each, or plan_keymap_save at 23 KB); the headroom is 179 KB today. common/tests/flash_layout.rs
  * checks this number against that measurement. */
 ASSERT(_stack_start - __esram >= 131072, "lykboard-app: less than 128 KB of stack left in SRAM");
+
+/* The DTCM is for the scan, filter, rapid trigger and keyboard state only (app/src/sram.rs). It holds .data and .bss
+ * (DMA buffers and everything big and cold are in SRAM). 90 % of 64 KB is the ceiling: growing past it fails the link
+ * rather than quietly crowding the hot state. Report and per-symbol table: tools/dtcm-budget.sh. */
+ASSERT(__ebss - ORIGIN(RAM) <= 58982, "lykboard-app: DTCM (.data + .bss) over 90 % of 64 KB: move cold state to .sram");
