@@ -20,6 +20,8 @@ pub struct Interferer {
     pub period_us: u64,
     /// A Bluetooth link hops: a new centre every period.
     pub hops: bool,
+    /// Mixed into a hopping link's sequence and phase, so that two links do not hop in step (0: the first one).
+    pub salt: u64,
 }
 
 impl Interferer {
@@ -32,6 +34,26 @@ impl Interferer {
             duty,
             period_us: 3000,
             hops: false,
+            salt: 0,
+        }
+    }
+
+    /// A Wi-Fi network by its channel number (1 to 13: centre 2407 + 5 n MHz).
+    pub const fn wifi_channel(name: &'static str, n: u8, duty: f64) -> Self {
+        Self::wifi(name, 7 + 5 * n, duty)
+    }
+
+    /// A microwave oven: broadband around 2450 MHz (the magnetron sweeps about 2440 to 2470), on for half of each
+    /// mains cycle (50 Hz: 20 ms period, 10 ms on).
+    pub const fn microwave(duty: f64) -> Self {
+        Self {
+            name: "microwave",
+            center_mhz: 55,
+            width_mhz: 40,
+            duty,
+            period_us: 20_000,
+            hops: false,
+            salt: 0,
         }
     }
 
@@ -44,6 +66,15 @@ impl Interferer {
             duty,
             period_us: 7500,
             hops: true,
+            salt: 0,
+        }
+    }
+
+    /// Another Bluetooth link: its own hop sequence and phase.
+    pub const fn ble_link(duty: f64, salt: u64) -> Self {
+        Self {
+            salt,
+            ..Self::ble(duty)
         }
     }
 }
@@ -170,7 +201,7 @@ impl AirModel {
         self.cfg.interferers.iter().any(|i| {
             let n = t / i.period_us;
             let center = if i.hops {
-                (mix(self.seed, n) % 79) as i64
+                (mix(self.seed ^ i.salt, n) % 79) as i64
             } else {
                 i64::from(i.center_mhz)
             };
@@ -182,8 +213,10 @@ impl AirModel {
             // on at the start or the end of our packet
             let on = |x: u64| {
                 // a per-interferer phase from the name's length and the seed keeps two of them apart
-                let ph =
-                    mix(self.seed, i.name.len() as u64 + u64::from(i.center_mhz)) % i.period_us;
+                let ph = mix(
+                    self.seed ^ i.salt,
+                    i.name.len() as u64 + u64::from(i.center_mhz),
+                ) % i.period_us;
                 ((x + ph) % i.period_us) as f64 / (i.period_us as f64) < i.duty
             };
             on(t) || on(t + air)

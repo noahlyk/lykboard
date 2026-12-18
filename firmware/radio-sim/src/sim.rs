@@ -90,6 +90,8 @@ pub struct Config {
     pub dongle_present: bool,
     /// From WAKE rising to the radio reading its UART.
     pub wake_latency_us: u64,
+    /// The dongle's output power. The firmware leaves the dongle at +8 dBm (`Phy::configure`); the standard scenarios keep
+    /// 0 dBm, the cautious assumption their numbers were first produced with. `range-edge` uses the real +8.
     pub dongle_tx_dbm: f64,
 }
 

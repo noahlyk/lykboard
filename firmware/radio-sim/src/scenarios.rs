@@ -411,7 +411,116 @@ pub fn all() -> Vec<Scenario> {
             .collect(),
         Budget::CLEAN,
     );
+    // ---- Wi-Fi, microwave and Bluetooth neighbours (channel adaptation) ------------------------------------------
+    let wifi_cases: [(&'static str, u8, [f64; 3], u64); 3] = [
+        ("wifi1", 1, [0.3, 0.6, 0.9], 30),
+        ("wifi6", 6, [0.3, 0.6, 0.9], 40),
+        ("wifi11", 11, [0.3, 0.6, 0.9], 50),
+    ];
+    for (name, ch, duties, seed0) in wifi_cases {
+        for (i, duty) in duties.into_iter().enumerate() {
+            let mut c = base(seed0 + i as u64);
+            c.air.interferers = vec![Interferer::wifi_channel(name, ch, duty)];
+            let label: &'static str =
+                Box::leak(format!("{name}-{}", (duty * 100.0) as u32).into_boxed_str());
+            let about: &'static str = Box::leak(
+                format!(
+                    "one Wi-Fi network on channel {ch} at {} % airtime, steno chords",
+                    (duty * 100.0) as u32
+                )
+                .into_boxed_str(),
+            );
+            add(label, about, 60, c, steno(), vec![], Budget::HOSTILE);
+        }
+    }
+    let mut c = base(60);
+    c.air.interferers = vec![
+        Interferer::wifi_channel("wifi-a", 1, 0.6),
+        Interferer::wifi_channel("wifi-b", 11, 0.6),
+    ];
+    add(
+        "wifi-two-1-11",
+        "two networks, channels 1 and 11, 60 % airtime each",
+        60,
+        c,
+        steno(),
+        vec![],
+        Budget::HOSTILE,
+    );
+    let mut c = base(61);
+    c.air.interferers = vec![
+        Interferer::wifi_channel("wifi-a", 6, 0.6),
+        Interferer::wifi_channel("wifi-b", 11, 0.6),
+    ];
+    add(
+        "wifi-two-6-11",
+        "two networks, channels 6 and 11, 60 % airtime each",
+        60,
+        c,
+        steno(),
+        vec![],
+        Budget::HOSTILE,
+    );
+    let mut c = base(62);
+    c.air.interferers = vec![
+        Interferer::wifi_channel("wifi-a", 1, 0.9),
+        Interferer::wifi_channel("wifi-b", 6, 0.9),
+        Interferer::wifi_channel("wifi-c", 11, 0.9),
+    ];
+    add(
+        "wifi-three-90",
+        "Wi-Fi on 1, 6 and 11 at 90 % airtime: only RF channels 75 to 80 are clear",
+        60,
+        c,
+        steno(),
+        vec![],
+        Budget::HOSTILE,
+    );
+    let mut c = base(63);
+    c.air.interferers = vec![Interferer::microwave(0.5)];
+    add(
+        "microwave",
+        "a microwave oven (2440 to 2470 MHz, on for 10 ms of every 20 ms) running the whole time",
+        60,
+        c,
+        steno(),
+        vec![],
+        Budget::HOSTILE,
+    );
+    let mut c = base(64);
+    c.air.interferers = vec![
+        Interferer::ble_link(0.25, 1),
+        Interferer::ble_link(0.25, 2),
+        Interferer::ble_link(0.15, 3),
+    ];
+    add(
+        "ble-three",
+        "three Bluetooth links around the desk (25, 25 and 15 % duty, each hopping over 37 channels)",
+        60,
+        c,
+        steno(),
+        vec![],
+        Budget::HOSTILE,
+    );
+    let mut c = base(65);
+    c.air.distance_m = 15.0;
+    c.air.shadow_db = 17.0;
+    c.dongle_tx_dbm = 8.0;
+    add(
+        "range-edge",
+        "15 m and walls (17 dB): the keyboard's 0 dBm packets are at the edge of the margin, the dongle's +8 dBm answers are not",
+        60,
+        c,
+        steno(),
+        vec![],
+        Budget::HOSTILE,
+    );
     for s in &mut v {
+        if matches!(s.name, "wifi1-60" | "wifi-two-1-11") {
+            s.known = Some(
+                "baseline before channel adaptation: the dongle sits on RF channel 5 under Wi-Fi 1",
+            );
+        }
         if s.name == "wifi-saturated" {
             s.known = Some(
                 "no channel adaptation: the dongle starts on RF channel 5 (under Wi-Fi 1) and moves only after 250 ms of silence",
