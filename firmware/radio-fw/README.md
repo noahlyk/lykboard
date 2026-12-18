@@ -97,11 +97,7 @@ bump it for every image you ship) and the device kind (keyboard or dongle). The 
 - an image with a lower release counter than the running one is refused (`Rollback`; equal is allowed, a re-flash);
 - an unsigned or wrongly signed image is refused and nothing is swapped.
 
-The public key is `radio-fw/keys/update.pub` (32 raw bytes) and is compiled into the keyboard app and the dongle
-bootloader. **The committed one is a TEST key** (`radio-fw/keys/TEST-ONLY.seed` is its private seed, in the repo, so
-anyone can sign for it). Before the first real flash: `lykboard-calib radio keygen ~/secret/lykboard-update.seed`,
-`cp ~/secret/lykboard-update.seed.pub firmware/radio-fw/keys/update.pub`, rebuild everything, flash the bootloader.
-Keep the seed backed up and out of the repo; losing it means flashing new keys by probe.
+The update public key is `radio-fw/keys/update.pub`; the matching private seed is **not** in the repo (the owner's is `~/.config/lykboard/update.seed`, mode 600; generated 2026-12-18 with `lykboard-calib radio keygen`). **Back the seed up** (password manager or an encrypted drive): losing it means flashing new keys by probe. To rotate: `lykboard-calib radio keygen <new seed path>`, copy its `.pub` over `radio-fw/keys/update.pub`, rebuild and flash the bootloaders by probe (images signed with the old key are then refused).
 
 ```
 # build, then make an image (arm-none-eabi-objcopy as above)
