@@ -67,6 +67,7 @@ pub mod scan;
 pub mod service;
 pub mod settings;
 pub mod socd;
+pub mod sof;
 pub mod store;
 pub mod stream;
 pub mod switch;
