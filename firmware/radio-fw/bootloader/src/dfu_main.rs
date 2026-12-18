@@ -15,6 +15,7 @@
     clippy::cast_lossless,
     clippy::cast_possible_truncation,
     clippy::doc_markdown,
+    clippy::items_after_statements,
     clippy::missing_panics_doc,
     clippy::must_use_candidate,
     // embassy tasks run on the single-core thread-mode executor; their futures never cross threads
@@ -41,9 +42,7 @@ use embassy_usb::Builder;
 use embassy_usb::class::dfu::consts::{DfuAttributes, Status};
 use embassy_usb::class::dfu::dfu_mode::{self, DfuState};
 use embedded_storage::nor_flash::NorFlashErrorKind;
-use radio_link::image::{
-    ImageMeta, Kind, META_LEN, Reject, SCAN_LEN, SIG_LEN, UPDATE_PUBKEY,
-};
+use radio_link::image::{ImageMeta, Kind, META_LEN, Reject, SCAN_LEN, SIG_LEN, UPDATE_PUBKEY};
 use radio_link::layout::{ACTIVE_START, MAX_IMAGE, PID_RECEIVER_DFU};
 use static_cell::StaticCell;
 use steno_common::usb_ids;
@@ -75,7 +74,7 @@ struct Handler {
     buf: AlignedBuffer<BLOCK>,
 }
 
-fn flash_status(e: &FirmwareUpdaterError) -> Status {
+const fn flash_status(e: &FirmwareUpdaterError) -> Status {
     match e {
         FirmwareUpdaterError::Flash(NorFlashErrorKind::NotAligned) => Status::ErrWrite,
         FirmwareUpdaterError::Flash(NorFlashErrorKind::OutOfBounds) => Status::ErrAddress,
@@ -88,10 +87,13 @@ fn flash_status(e: &FirmwareUpdaterError) -> Status {
 /// The running image's meta (`None`: no valid app, anything goes).
 fn current() -> Option<ImageMeta> {
     // SAFETY: the active partition is memory mapped flash, never written while this runs.
-    let head = unsafe {
-        core::slice::from_raw_parts(ACTIVE_START as *const u8, SCAN_LEN + META_LEN)
-    };
-    if boot::active_valid() { ImageMeta::find(head) } else { None }
+    let head =
+        unsafe { core::slice::from_raw_parts(ACTIVE_START as *const u8, SCAN_LEN + META_LEN) };
+    if boot::active_valid() {
+        ImageMeta::find(head)
+    } else {
+        None
+    }
 }
 
 impl dfu_mode::Handler for Handler {
@@ -103,7 +105,7 @@ impl dfu_mode::Handler for Handler {
 
     fn write(&mut self, data: &[u8]) -> Result<(), Status> {
         touch();
-        if data.len() > BLOCK || data.len() % 4 != 0 {
+        if data.len() > BLOCK || !data.len().is_multiple_of(4) {
             return Err(Status::ErrWrite);
         }
         // a whole number of words, padded with the erased value (never a leftover of the last block)
@@ -125,10 +127,14 @@ impl dfu_mode::Handler for Handler {
         }
         let len = (total - SIG_LEN) as u32;
         let mut sig = [0u8; SIG_LEN];
-        self.updater.read_dfu(len, &mut sig).map_err(|e| flash_status(&e))?;
+        self.updater
+            .read_dfu(len, &mut sig)
+            .map_err(|e| flash_status(&e))?;
         let mut head = [0u8; SCAN_LEN + META_LEN];
         let n = (len as usize).min(head.len());
-        self.updater.read_dfu(0, &mut head[..n]).map_err(|e| flash_status(&e))?;
+        self.updater
+            .read_dfu(0, &mut head[..n])
+            .map_err(|e| flash_status(&e))?;
         let meta = ImageMeta::find(&head[..n]).ok_or(Status::ErrFile)?;
         match meta.accept(current(), Kind::Dongle) {
             Ok(()) => {}
@@ -178,7 +184,11 @@ async fn dfu_task(flash: &'static boot::Flash) -> ! {
     );
     static STATE: StaticCell<DfuState<Handler>> = StaticCell::new();
     let state = STATE.init(DfuState::new(
-        Handler { updater, offset: 0, buf: AlignedBuffer([0; BLOCK]) },
+        Handler {
+            updater,
+            offset: 0,
+            buf: AlignedBuffer([0; BLOCK]),
+        },
         DfuAttributes::CAN_DOWNLOAD | DfuAttributes::WILL_DETACH,
     ));
 

@@ -34,10 +34,14 @@ fn main() {
     fs::copy("memory.x", out.join("memory.x")).unwrap();
     println!("cargo:rustc-link-search={}", out.display());
     println!("cargo:rerun-if-changed=memory.x");
+    // the image header section (radio_link::image), right behind the vector table
+    fs::copy("../meta.x", out.join("meta.x")).unwrap();
+    println!("cargo:rerun-if-changed=../meta.x");
     // Linker scripts here rather than in .cargo/config.toml rustflags: a RUSTFLAGS environment variable replaces
     // config rustflags entirely and would silently drop them (an empty ELF).
     println!("cargo:rustc-link-arg-bins=--nmagic");
     println!("cargo:rustc-link-arg-bins=-Tlink.x");
+    println!("cargo:rustc-link-arg-bins=-Tmeta.x");
     println!(
         "cargo:rustc-env=STENO_FW_VERSION={}",
         build_version::firmware_version()

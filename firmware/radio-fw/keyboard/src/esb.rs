@@ -38,6 +38,13 @@ fn save(nvmc: &mut Nvmc<'_>, reset: bool) {
     }
 }
 
+/// The running image is good: the bootloader keeps it (the trial boot ends).
+fn booted(nvmc: &mut Nvmc<'_>) {
+    if lykboard_nrf::boot::mark_booted(nvmc).is_ok() {
+        crate::BOOTED.store(true, core::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// Cable only: no radio, the settings still work.
 pub async fn idle(nvmc: Peri<'static, NVMC>) -> ! {
     let mut nvmc = Nvmc::new(nvmc);
@@ -49,6 +56,7 @@ pub async fn idle(nvmc: Peri<'static, NVMC>) -> ! {
                 publish(|s| s.settings.key = Some(k));
                 save(&mut nvmc, false);
             }
+            Either3::First(Command::MarkBooted) => booted(&mut nvmc),
             _ => {}
         }
     }
@@ -152,6 +160,7 @@ pub async fn run(rng: Peri<'static, RNG>, nvmc: Peri<'static, NVMC>) -> ! {
                 }
             }
             Either3::Second(Command::Save { reset }) => save(&mut nvmc, reset),
+            Either3::Second(Command::MarkBooted) => booted(&mut nvmc),
             Either3::Second(Command::SetKey(k)) => {
                 publish(|s| s.settings.key = Some(k));
                 save(&mut nvmc, false);

@@ -13,3 +13,6 @@ __bootloader_active_start = 0x00007000;
 __bootloader_active_end = 0x00082000;
 __bootloader_dfu_start = 0x00082000;
 __bootloader_dfu_end = 0x000FE000;
+
+/* The image header (meta.x, 16 bytes) sits behind the vector table; cortex-m-rt starts .text there otherwise. */
+_stext = ADDR(.vector_table) + SIZEOF(.vector_table) + 16;

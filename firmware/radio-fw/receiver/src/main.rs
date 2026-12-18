@@ -47,6 +47,8 @@ use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer};
+use embassy_usb::class::dfu::app_mode::{self, DfuState, Handler as DfuHandler};
+use embassy_usb::class::dfu::consts::DfuAttributes;
 use embassy_usb::class::hid::{
     self, HidBootProtocol, HidProtocolMode, HidReaderWriter, HidSubclass, HidWriter, ReportId,
     RequestHandler,
@@ -71,6 +73,11 @@ use steno_common::mouse::{MOUSE_REPORT_DESCRIPTOR, MOUSE_REPORT_LEN, MouseReport
 use steno_common::usb_ids;
 
 const VERSION: &str = env!("STENO_FW_VERSION");
+
+lykboard_nrf::image_meta!(radio_link::image::Kind::Dongle);
+
+/// After this long without a reset the running image counts as good (the bootloader's trial boot ends).
+const HEALTHY_AFTER_S: u64 = 5;
 
 struct RadioInterrupt;
 
@@ -214,6 +221,15 @@ async fn main(spawner: Spawner) {
         VENDOR_STATE.init(hid::State::new()),
         hid_config(VENDOR_REPORT_DESCRIPTOR, 64),
     );
+    // USB DFU 1.1 runtime interface: `dfu-util -e` (detach) or the vendor command ENTER_DFU reboots into the
+    // bootloader's DFU mode, where `dfu-util -D <image>` writes a signed image
+    static DFU: StaticCell<DfuState<EnterDfu>> = StaticCell::new();
+    let dfu = DFU.init(DfuState::new(
+        EnterDfu { flash },
+        DfuAttributes::CAN_DOWNLOAD | DfuAttributes::WILL_DETACH,
+        Duration::from_millis(2500),
+    ));
+    app_mode::usb_dfu(&mut builder, dfu, |_| {});
     let usb = builder.build();
 
     static PHY: StaticCell<[u8; 1 + MAX_PACKET]> = StaticCell::new();
@@ -224,6 +240,7 @@ async fn main(spawner: Spawner) {
     spawner.spawn(gamepad_task(pad).unwrap());
     spawner.spawn(vendor_task(vendor, flash).unwrap());
     spawner.spawn(panel_task(led, button, flash).unwrap());
+    spawner.spawn(healthy_task(flash).unwrap());
     spawner.spawn(
         radio_task(
             Phy::new(PHY.init([0; 1 + MAX_PACKET])),
@@ -352,6 +369,9 @@ async fn vendor_task(
             }
             _ => result::BAD_ARGUMENT,
         };
+        // reboot into the bootloader's DFU mode after the answer is out
+        let dfu = matches!(Request::decode(&buf), Some(Request::EnterDfu));
+        let code = if dfu { result::OK } else { code };
         let status = DeviceStatus {
             mode: Mode::Dongle,
             link: Some(match settings().key {
@@ -363,7 +383,38 @@ async fn vendor_task(
             ..DeviceStatus::default()
         };
         let _ = vendor.write(&status.encode(buf[0], code)).await;
+        if dfu {
+            Timer::after_millis(50).await;
+            enter_dfu(flash);
+        }
     }
+}
+
+/// The next reset starts the bootloader's USB DFU mode: write the state word and reset.
+fn enter_dfu(flash: Flash) -> ! {
+    flash.lock(|f| {
+        let _ = lykboard_nrf::boot::mark_dfu(&mut **f.borrow_mut());
+    });
+    cortex_m::peripheral::SCB::sys_reset()
+}
+
+struct EnterDfu {
+    flash: Flash,
+}
+
+impl DfuHandler for EnterDfu {
+    fn enter_dfu(&mut self) {
+        enter_dfu(self.flash);
+    }
+}
+
+/// Tells the bootloader this image runs: otherwise the next reset swaps the previous image back.
+#[embassy_executor::task]
+async fn healthy_task(flash: Flash) {
+    Timer::after_secs(HEALTHY_AFTER_S).await;
+    flash.lock(|f| {
+        let _ = lykboard_nrf::boot::mark_booted(&mut **f.borrow_mut());
+    });
 }
 
 /// The LED and the button.

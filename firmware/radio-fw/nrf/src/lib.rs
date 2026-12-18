@@ -25,5 +25,6 @@
     clippy::future_not_send
 )]
 
+pub mod boot;
 pub mod phy;
 pub mod store;

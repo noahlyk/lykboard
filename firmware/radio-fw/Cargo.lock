@@ -1066,9 +1066,13 @@ name = "lykboard-nrf"
 version = "0.1.0"
 dependencies = [
  "cortex-m",
+ "embassy-boot",
+ "embassy-embedded-hal",
  "embassy-nrf",
  "embassy-sync",
  "embassy-time",
+ "embedded-storage",
+ "embedded-storage-async",
  "lykboard-radio-link",
 ]
 
@@ -1099,6 +1103,7 @@ version = "0.1.0"
 dependencies = [
  "cortex-m",
  "cortex-m-rt",
+ "embassy-boot",
  "embassy-executor",
  "embassy-futures",
  "embassy-nrf",

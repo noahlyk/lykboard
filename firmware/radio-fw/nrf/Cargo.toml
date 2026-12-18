@@ -12,3 +12,11 @@ embassy-nrf = { workspace = true }
 embassy-sync = { workspace = true }
 embassy-time = { workspace = true }
 cortex-m = { workspace = true }
+embassy-boot = { workspace = true }
+embassy-embedded-hal = { workspace = true }
+embedded-storage = "0.3.1"
+embedded-storage-async = "0.4.1"
+
+[features]
+# The keyboard module checks the image signature itself (`boot::FlashTarget`); the dongle's bootloader does it.
+verify = ["embassy-boot/ed25519-salty"]

@@ -178,6 +178,14 @@ fn from_stack(b: &BondInformation) -> Bond {
 }
 
 /// Writes both copies of the settings and resets if asked.
+/// The running image is good: the bootloader keeps it (the trial boot ends). Through MPSL's flash API, like every write
+/// while the controller runs.
+async fn booted(flash: &mut Flash<'_>) {
+    if lykboard_nrf::boot::mark_booted_async(flash).await.is_ok() {
+        crate::BOOTED.store(true, core::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 async fn save(flash: &mut Flash<'_>, reset: bool) {
     #[repr(align(4))]
     struct Aligned([u8; radio_link::settings::LEN]);
@@ -368,6 +376,7 @@ async fn idle_once<C: Controller, P: PacketPool>(
             save(flash, false).await;
         }
         Either4::Second(Command::PairBle) => forget(stack, flash).await,
+        Either4::Second(Command::MarkBooted) => booted(flash).await,
         _ => {}
     }
 }
@@ -496,6 +505,7 @@ async fn connected(
                 conn.raw().disconnect();
             }
             Either4::Third(Command::Save { reset }) => save(flash, reset).await,
+            Either4::Third(Command::MarkBooted) => booted(flash).await,
             Either4::Third(Command::SetKey(k)) => {
                 publish(|s| s.settings.key = Some(k));
                 save(flash, false).await;

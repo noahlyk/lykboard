@@ -14,7 +14,8 @@ bench = false
 
 [dependencies]
 lykboard-radio-link = { workspace = true }
-lykboard-nrf = { workspace = true }
+lykboard-nrf = { workspace = true, features = ["verify"] }
+embassy-boot = { workspace = true, features = ["ed25519-salty"] }
 steno-common = { workspace = true }
 embassy-nrf = { workspace = true }
 embassy-executor = { workspace = true }

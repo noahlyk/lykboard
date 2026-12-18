@@ -102,6 +102,8 @@ fn handle(m: ToRadio, held: &mut Held) -> bool {
             }
         }
         ToRadio::GetStatus => return true,
+        // answered before this is reached (the task's loop)
+        ToRadio::Update(_) => {}
     }
     false
 }
@@ -175,6 +177,19 @@ async fn task(mut pins: Pins) -> ! {
                 let Some(Numbered(seq, m)) = decoder.push::<Numbered>(b) else {
                     continue;
                 };
+                if let ToRadio::Update(req) = m {
+                    // answered after the ack; a repeated number (its ack was lost) is not applied twice
+                    write(&mut port, &ToHost::Ack(seq)).await;
+                    if inbox.accept(seq) {
+                        let (reply, action) = crate::update::handle(&req);
+                        write(&mut port, &ToHost::Update(reply)).await;
+                        if action == radio_link::update::Action::Reset {
+                            embassy_time::Timer::after_millis(5).await;
+                            cortex_m::peripheral::SCB::sys_reset();
+                        }
+                    }
+                    continue;
+                }
                 // acknowledged before it is applied: applying may reset the chip
                 write(&mut port, &ToHost::Ack(seq)).await;
                 // only reports count: they are what keeps a key down (a freshly restarted F723 asking for the

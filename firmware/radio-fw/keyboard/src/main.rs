@@ -37,6 +37,7 @@
 mod ble;
 mod esb;
 mod host;
+mod update;
 
 use core::cell::RefCell;
 
@@ -65,7 +66,14 @@ pub enum Command {
     Save {
         reset: bool,
     },
+    /// The app has run well for a while: tell the bootloader not to swap back (the trial boot).
+    MarkBooted,
 }
+
+lykboard_nrf::image_meta!(radio_link::image::Kind::Keyboard);
+
+/// The bootloader has been told this image is good.
+pub static BOOTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 pub struct State {
     pub settings: Settings,
@@ -116,6 +124,23 @@ pub fn status() -> Status {
 
 /// GPREGRET holds this across the reset into Bluetooth mode when pairing was asked for in another mode.
 pub const PAIR_AFTER_RESET: u8 = 0xB7;
+/// GPREGRET holds this across the reset into update mode (`update`): no radio stack, the UART and the flash only.
+pub const UPDATE_AFTER_RESET: u8 = 0xB8;
+
+/// After this long without a reset the running image counts as good.
+const HEALTHY_AFTER_S: u64 = 5;
+
+#[embassy_executor::task]
+async fn healthy() {
+    loop {
+        embassy_time::Timer::after_secs(HEALTHY_AFTER_S).await;
+        if BOOTED.load(core::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        // a mode busy with something else drops it; asked again until it was done
+        let _ = COMMANDS.try_send(Command::MarkBooted);
+    }
+}
 
 /// A panic resets the module; the F723 and the host both notice the link drop and release the keys.
 #[panic_handler]
@@ -140,7 +165,9 @@ async fn main(spawner: Spawner) {
     let p = embassy_nrf::init(config);
 
     let settings = lykboard_nrf::store::load();
-    let asked = embassy_nrf::pac::POWER.gpregret().read().gpregret() == PAIR_AFTER_RESET;
+    let gpregret = embassy_nrf::pac::POWER.gpregret().read().gpregret();
+    let asked = gpregret == PAIR_AFTER_RESET;
+    let updating = gpregret == UPDATE_AFTER_RESET;
     embassy_nrf::pac::POWER
         .gpregret()
         .write(|w| w.set_gpregret(0));
@@ -175,6 +202,11 @@ async fn main(spawner: Spawner) {
         },
     );
 
+    if updating {
+        // no radio stack: a flash erase would break its timing, and nothing else is wanted now
+        update::run(p.NVMC).await;
+    }
+    spawner.spawn(healthy().unwrap());
     match settings.mode {
         Mode::Ble => {
             ble::run(
