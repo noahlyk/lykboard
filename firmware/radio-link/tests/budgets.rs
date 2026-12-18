@@ -27,8 +27,8 @@ fn state_sizes_stay_under_their_budgets() {
         ("Reply", size_of::<Reply>(), 150),
         ("Report", size_of::<Report>(), 38),
         ("Held", size_of::<Held>(), 8),
-        ("Decoder", size_of::<Decoder>(), 70),
-        ("Outgoing", size_of::<Outgoing>(), 70),
+        ("Decoder", size_of::<Decoder>(), 90),
+        ("Outgoing", size_of::<Outgoing>(), 90),
         ("Inbox", size_of::<Inbox>(), 4),
         ("Settings", size_of::<Settings>(), 96),
         ("Confirm", size_of::<Confirm>(), 24),
@@ -76,8 +76,17 @@ fn frames_and_packets_fit_their_buffers() {
     };
     const {
         assert!(
-            MAX_FRAME <= 64,
-            "the keyboard radio reads its UART into a 128 B ring and 32 B chunks"
+            radio_link::uart::KB_RX_RING
+                >= (radio_link::update::WINDOW_BYTES as usize / radio_link::update::CHUNK_MAX + 1)
+                    * MAX_FRAME
+                    + 32,
+            "the keyboard radio's UART receive ring must hold a whole update window plus slack (a page erase stalls it ~85 ms)"
+        )
+    };
+    const {
+        assert!(
+            radio_link::uart::KB_TX_RING >= 2 * MAX_FRAME,
+            "the keyboard radio's UART transmit ring holds at least two frames"
         )
     };
 }

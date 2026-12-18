@@ -143,8 +143,8 @@ async fn task(mut pins: Pins) -> ! {
                 continue;
             }
         }
-        let mut rx = [0u8; 128];
-        let mut tx = [0u8; 64];
+        let mut rx = [0u8; uart::KB_RX_RING];
+        let mut tx = [0u8; uart::KB_TX_RING];
         let mut config = uarte::Config::default();
         config.baudrate = uarte::Baudrate::Baud1m;
         let mut port = BufferedUarte::new(

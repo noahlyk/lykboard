@@ -38,6 +38,16 @@ const MAX_BODY: usize = if MAX_REPORT + 8 > update::MAX_REQUEST + 2 {
 /// The longest frame on the wire: type, body, CRC, one COBS byte, the delimiter.
 pub const MAX_FRAME: usize = 1 + MAX_BODY + 2 + 2;
 
+/// Receive ring of the keyboard radio's UART (`radio-fw/keyboard/src/host.rs`).
+///
+/// A flash page erase stalls the module for about 85 ms while the F723 may already have sent a whole update window, so
+/// the ring must hold the window plus slack (checked by `tests/budgets.rs`).
+pub const KB_RX_RING: usize = 512;
+/// Transmit ring of the same UART.
+///
+/// At least two frames, so a reply never waits on the ring.
+pub const KB_TX_RING: usize = 256;
+
 /// Which radio link to run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
