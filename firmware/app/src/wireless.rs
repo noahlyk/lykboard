@@ -30,7 +30,8 @@ use radio_link::report::{Held, Report};
 use radio_link::uart::{
     self, Decoder, LinkState, Mode, Outgoing, Power as LinkPower, Status, ToHost, ToRadio,
 };
-use radio_link::vendor::{DeviceStatus, Request, bench, result};
+use radio_link::update;
+use radio_link::vendor::{DeviceStatus, Request, UpdateAnswer, bench, result};
 use steno_common::blanking::Blanking;
 use steno_common::hid::{NkroReport, VENDOR_REPORT_LEN};
 use steno_common::keytable::{NUM_KEYS, key_index};
@@ -99,6 +100,13 @@ static CONFIRM: Mutex<ThreadModeRawMutex, Cell<Confirm>> = Mutex::new(Cell::new(
 /// The scan task has been round: look at the signals.
 static WORK: Signal<ThreadModeRawMutex, ()> = Signal::new();
 static COMMANDS: Channel<ThreadModeRawMutex, ToRadio, 4> = Channel::new();
+/// The radio module's newest answer to an update request, handed to the host tool by its next `UPDATE` report.
+static UPDATE_REPLY: Mutex<ThreadModeRawMutex, Cell<Option<update::Reply>>> =
+    Mutex::new(Cell::new(None));
+/// While the radio module is being updated WAKE stays up (it speaks only while WAKE is up): until this time (ms).
+static UPDATING_UNTIL: AtomicU32 = AtomicU32::new(0);
+/// Each update request keeps WAKE up this long.
+const UPDATE_HOLD_MS: u32 = 2000;
 /// Keyboard and consumer states in order, so that a tap made while the UART is busy is not overwritten by its release.
 static KEYS: Channel<ThreadModeRawMutex, Report, 8> = Channel::new();
 
@@ -547,6 +555,7 @@ pub fn vendor_request(buf: &[u8; VENDOR_REPORT_LEN]) -> [u8; VENDOR_REPORT_LEN] 
             command(ToRadio::GetStatus);
             result::OK
         }
+        Some(Request::Update(u)) => return update_request(u),
         Some(Request::Bench(flags)) => {
             BENCH.store(u32::from(flags), Ordering::Relaxed);
             WORK.signal(());
@@ -570,6 +579,34 @@ pub fn vendor_request(buf: &[u8; VENDOR_REPORT_LEN]) -> [u8; VENDOR_REPORT_LEN] 
     // byte 17 of every answer: the bench flags in force
     answer[17] = BENCH.load(Ordering::Relaxed) as u8;
     answer
+}
+
+/// An update request of the host tool (`radio_link::update`): relayed to the radio module, whose answers come back in
+/// the replies to the host's next reports. A `Status` request is not relayed: it only fetches the newest answer.
+fn update_request(u: update::Request) -> [u8; VENDOR_REPORT_LEN] {
+    let code = if u == update::Request::Status {
+        result::OK
+    } else {
+        UPDATING_UNTIL.store(super::now_ms().wrapping_add(UPDATE_HOLD_MS), Ordering::Relaxed);
+        if COMMANDS.try_send(ToRadio::Update(u)).is_ok() {
+            WORK.signal(());
+            result::OK
+        } else {
+            result::BUSY
+        }
+    };
+    let reply = UPDATE_REPLY.lock(Cell::take);
+    let code = if code == result::OK && STATUS.lock(Cell::get).link.is_none() {
+        result::NO_RADIO
+    } else {
+        code
+    };
+    UpdateAnswer { result: code, reply }.encode()
+}
+
+fn updating(now: u32) -> bool {
+    let until = UPDATING_UNTIL.load(Ordering::Relaxed);
+    until != 0 && (until.wrapping_sub(now) as i32) > 0
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -624,6 +661,7 @@ impl Link<'_> {
             match self.decoder.push(b) {
                 Some(ToHost::Status(s)) => on_status(s),
                 Some(ToHost::Ack(n)) => acked = Some(n),
+                Some(ToHost::Update(r)) => UPDATE_REPLY.lock(|c| c.set(Some(r))),
                 None => {}
             }
         }
@@ -633,7 +671,7 @@ impl Link<'_> {
     fn rest(&mut self, now: u32) {
         if self
             .awake
-            .is_some_and(|t| now.wrapping_sub(t) >= WAKE_HOLD_MS)
+            .is_some_and(|t| now.wrapping_sub(t) >= WAKE_HOLD_MS && !updating(now))
         {
             self.awake = None;
             hw::radio_wake(false);
