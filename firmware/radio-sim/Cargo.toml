@@ -1,0 +1,19 @@
+[package]
+name = "lykboard-radio-sim"
+description = "Deterministic host simulation of the whole wireless chain (F723, UART, keyboard radio, lossy air, dongle, USB host), driven by the real radio-link logic"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+name = "radio_sim"
+
+[[bin]]
+name = "radio-sim"
+path = "src/main.rs"
+
+[dependencies]
+lykboard-radio-link = { path = "../radio-link" }
+steno-common = { workspace = true }
