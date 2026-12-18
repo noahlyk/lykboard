@@ -107,6 +107,13 @@ G=[
  ("100 n (CL10B104KB8NNNC)","0603","C801","C14663"),
  ("10 u","0805","C800","C15850")]),
 ]
+# inside each group: Mouser parts first, then LCSC lines by C number, then parts not bought yet
+def _order(row):
+    key=row[3]
+    if key.startswith('M:'): return (0,0,key)
+    if key.startswith('C'): return (1,int(key[1:]),key)
+    return (2,0,key)
+for _g in G: _g[2].sort(key=_order)
 NOTBOUGHT={'N:E73':'NOT BOUGHT (2 in cart: Ebyte or RobotShop)','N:LiPo cell':'NOT BOUGHT (1 in cart: YDL)'}
 def src(key):
     if key.startswith('M:'): return MOUSER[key[2:]], "Mouser","received 12-11"
@@ -146,7 +153,7 @@ names={}
 for _,_,rows in G:
     for p,pk,refs,key in rows: names.setdefault(key,f"{p} ({pk})")
 issues=[]
-for key in sorted(need,key=lambda k:(k[0]!='C' ,k)):
+for key in sorted(need,key=lambda k:_order((0,0,0,k))):
     b,s,st=src(key); n=need[key]
     note=""
     if key in bom and bom[key][0]!=n and not key.startswith('M:'): issues.append((key,bom[key][0],n)); note="CHECK vs BOM %d"%bom[key][0]
@@ -198,7 +205,7 @@ b.append("## Shared parts: one stock bag feeds several group bags\n")
 b.append("These lines are needed in more than one group. Pull each bag's share from the same stock bag, then put the rest back.\n")
 b.append("| Stock bag | Part | Split across bags | Total need | Bought | Left in stock |")
 b.append("|---|---|---|---:|---:|---:|")
-for key,v in sorted(shared.items(),key=lambda kv:(kv[0][0]!='C',kv[0])):
+for key,v in sorted(shared.items(),key=lambda kv:_order((0,0,0,kv[0]))):
     tot=sum(x[1] for x in v); bb=src(key)[0]
     lab=("LCSC "+key) if key[0]=='C' else ("Mouser" if key.startswith('M:') else key)
     split=", ".join(f"{x[0]} {x[1]}" for x in v)
