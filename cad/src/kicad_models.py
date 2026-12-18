@@ -70,7 +70,7 @@ def main():
     case = {c.label: c for c in tree["Case"].children}
     write("showcase-case.step", [paint(case["case"], "case"), paint(case["tape"], "tape")], "case")
     hw = []
-    for label, colour in (("Standoffs", "standoff"), ("Spacers", "spacer"), ("Screws__top_", "screw"), ("Screws__bottom_", "screw")):
+    for label, colour in (("Standoffs", "standoff"), ("Spacers", "spacer"), ("Washers", "washer"), ("Screws__top_", "screw"), ("Screws__bottom_", "screw")):
         hw += [paint(x, colour) for x in mount[label].children]
     hw += [paint(x, "foot") for x in case["Feet"].children]
     write("showcase-hardware.step", hw, "hardware")
