@@ -271,9 +271,9 @@
   "switches": 76,
   "dongle_pcb_sha256": "c4941c7034e05dc4acaab942d8ffc223ee31fec10577f81174a8b837e5780a22",
   "step_sha256": {
-   "pcb.step": "d6bf96b00b718f591b4d3c3edef899e94c756dbc96f1bddd53de1170de465d88",
-   "plate.step": "02ce05348fc552a4c72dff05184b0b1f18a4cf995c86056fac209963a8100b24",
-   "lykboard-assembly.step": "34bac82784d7219ad67bb2dca1b61040a8d8c55041dde3eadd0bc1f2eb8e5795"
+   "pcb.step": "c42610403601e1419834b93ce4c3e4e51f6f6c4dc57b005e2bc0e58d8c0ed128",
+   "plate.step": "a9dc442994ee853f5faf8e9129b9271c8ff77cba424eb1e3b4e6647829f63966",
+   "lykboard-assembly.step": "18af344f9ab104820409d17c9c6266f8fb0b2663837e793b5d86c06e4f52ca95"
   }
  },
  "travel": 3.5,
@@ -297,7 +297,7 @@
    108.5,
    78.3
   ],
-  "latch": "arm",
+  "latch": "pushpush",
   "dongle_pieces": [
    "shell bottom",
    "shell top",
@@ -336,10 +336,10 @@
   "receiver_slot": [
    14.1,
    5.15,
-   37.85
+   49.9
   ],
   "button_full_push": 2.0,
-  "receiver_slot_x": 45.0,
+  "receiver_slot_x": 209.8,
   "receiver_wall": "back"
  },
  "colors": {
@@ -438,6 +438,11 @@
    0.05,
    0.05,
    0.055
+  ],
+  "metal": [
+   0.78,
+   0.79,
+   0.82
   ]
  },
  "keys": [

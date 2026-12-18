@@ -228,7 +228,7 @@ Nearest case surface, post or screw to any brain part: 1.20 mm (the floor under 
 
 ## Current result (`cad/out/check-report.txt`, 2026-12-11)
 
-**0 FAIL, 4 WARN** (2026-12-17, `make cad`, default arm variant; the push-push variant gives the same): the two below, the power-button worst-case stack (reported, not a margin) plus `OPEN: cell lead vs antenna keep-out` (8.8 mm against 10: the lead has to leave J700's plug towards the antenna; owner decision, `docs/wireless.md` 3.7).
+**0 FAIL, 4 WARN** (2026-12-17, `make cad`, default push-push latch; the older arm variant gives the same): the two below, the power-button worst-case stack (reported, not a margin) plus `OPEN: cell lead vs antenna keep-out` (8.8 mm against 10: the lead has to leave J700's plug towards the antenna; owner decision, `docs/wireless.md` 3.7).
 
 - WARN `switch peg / post fit`: the 1.70 pegs go into 1.70 holes (the drawing's value), line to line (question 3).
 - WARN `OPEN: upper spacer reading` (question 2).
@@ -307,7 +307,7 @@ Black: case and halves, button cap, dongle shell, spacers, standoffs, screws, fe
 
 ## Dongle latch variants (`RX_LATCH`)
 
-| | `arm` (default) | `pushpush` (`RX_LATCH=pushpush make cad`) |
+| | `arm` (older; `RX_LATCH=arm make cad`) | `pushpush` (default) |
 |---|---|---|
 | Position on the back wall | centre x 45.0 | centre x 209.8 |
 | Slot depth | 37.65 | 49.70 (+12.05) |

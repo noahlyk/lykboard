@@ -325,15 +325,15 @@ RX_LATCH_L, RX_LATCH_T = 12.0, 1.2                      # cantilever arm (prints
 RX_LATCH_BUMP, RX_LATCH_BUMP_H = 0.4, 0.8
 RX_LATCH_SLIT = 0.8   # DFM: 0.8 = the narrowest engraved slot JLC3DP lists (0.6 could fuse shut)
 RX_RIB, RX_RIB_AT = 0.30, (6.0, 22.0)                  # crush ribs on the other wall, distance from the outer face
-# --- dongle latch variant (owner 2026-12-17): "arm" = click arm (default, the committed outputs), "pushpush" = heart-cam push-push eject.
-# Select with the environment variable RX_LATCH (RX_LATCH=pushpush make cad); the default build is byte-for-byte what it was.
-RX_LATCH = os.environ.get("RX_LATCH", "arm")
+# --- dongle latch (owner 2026-12-17): "pushpush" = heart-cam push-push eject (the default, the committed outputs), "arm" = the older click arm.
+# Select the older arm with the environment variable RX_LATCH=arm make cad.
+RX_LATCH = os.environ.get("RX_LATCH", "pushpush")
 assert RX_LATCH in ("arm", "pushpush"), RX_LATCH
 PP_PROUD, PP_PUSH = 5.0, 1.5      # dongle tail out of the wall face when ejected (grip length), and the extra push that releases it
 PP_CARRIER_L, PP_CARRIER_W, PP_CARRIER_H = 11.0, 13.4, 4.9    # printed carrier: prongs push the shell nose, the plug passes through the window
 PP_WINDOW = (8.65, 3.4, 8.8)      # plug window in the carrier: W x H x deep (plug 8.25 x 2.40, tip 6.8 in front of the nose, +1.5 push, 0.5 gap)
 PP_C_LATCH = 3.5                  # latch notch of the groove, mm behind the carrier front
-PP_GROOVE = dict(w=0.7, depth=1.2, shallow=0.8, deep=1.2, zA=1.6, zL=0.0)           # heart cam groove on the carrier's +y side face: width, depth, A/B height, notch height
+PP_GROOVE = dict(w=0.69, depth=1.2, shallow=0.8, deep=1.2, zA=1.6, zL=0.0)           # heart cam groove on the carrier's +y side face: width, depth, A/B height, notch height
 PP_PIN_D, PP_PIN_LEVER = 0.5, 20.0    # steel follower wire (music wire / paperclip piece), free lever length along the wall
 PP_SPRING = dict(od=3.56, wire=0.36, free=16.0, na=12, g=79300.0)    # generic music-wire spring, family: Lee Spring LC 014 (0.140 in OD x 0.014 in wire); part number NOT verified
 PP_PRELOAD = 3.0                  # spring compression when ejected
