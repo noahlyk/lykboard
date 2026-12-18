@@ -1,5 +1,8 @@
 //! Channel rendezvous and interference, flooding bounds and the host side of a suspended PC.
 
+// A host-only test harness: the pedantic and nursery groups (set globally on this machine) are not worth the noise here.
+#![allow(clippy::pedantic, clippy::nursery)]
+
 use radio_link::air::CHANNELS;
 use radio_link::queue::DEPTH;
 use radio_link::report::Report;
