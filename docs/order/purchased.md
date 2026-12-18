@@ -12,7 +12,7 @@ A `?` means the amount was not found yet. Amounts come from the order confirmati
 | 2026-12-09 | Mouser order: shipping 8.49, tax 6.48, tariff 0.72          |          | Mouser     |             |            15.69 | Received 12-11        |
 | 2026-12-09 | Gateron Magnetic Jade HE LP sample switches (pack of 10)    | 10       | Thock King |        8.00 |             4.95 | Delivered 12-16       |
 | 2026-12-13 | PCB, 4 layers, 1.2 mm, 254.77 x 132.76 mm (note 1)          | 5        | JLCPCB     |       45.90 |                  | Shipped 12-16 (UPS, DDP)  |
-| 2026-12-13 | LCSC parts, 47 lines (note 2)                               | 47 lines | LCSC       |       55.81 |            38.28 | Received |
+| 2026-12-13 | LCSC parts, 47 lines (note 2)                               | 47 lines | LCSC       |       55.81 |            38.28 | Received 12-17 |
 | 2026-12-13 | Switch plate, FR4, 2 layers, black (note 3)                 | 5        | JLCPCB     |       21.20 |                  | Shipped 12-16 (UPS, DDP)  |
 | 2026-12-13 | JLCPCB plate supplement (extra for the milled windows)      |          | JLCPCB     |       32.54 |                  | Paid 12-13            |
 | 2026-12-13 | JLCPCB board supplement: black mask + ENIG 1U"              |          | JLCPCB     |       38.35 |                  | Paid 12-13            |
