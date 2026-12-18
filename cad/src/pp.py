@@ -22,7 +22,7 @@ def geom(M, m):
     pts = {"E": (c_l + M.PP_PROUD, 0.0), "A": (c_l - M.PP_PUSH, G["zA"]), "L": (c_l, G["zL"]), "B": (c_l - M.PP_PUSH, -G["zA"])}
     x_w = x_n - M.PP_U_WALL                                  # spring seat on the end wall
     return dict(g=g, x_n=x_n, zm=zm, c_l=c_l, pts=pts, x_w=x_w, x_f=x_n - c_l, x_p=x_n - c_l + M.PP_PIN_LEVER,
-                y_face=M.PP_CARRIER_W / 2, plug_z=g["z0"] + M.RX_PLUG_Z)
+                y_face=M.PP_CARRIER_W / 2, plug_z=g["z0"] + M.RX_T / 2)       # the window is centred on the shell's mid-plane: the plug is 0.36 off it, either way up
 
 
 def legs(P):

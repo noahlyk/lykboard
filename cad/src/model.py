@@ -299,7 +299,7 @@ RADIO_ANT_CLEAR = 10.0            # check: no metal this close to the antenna
 # Receiver pocket in the BACK wall (USB-C side, +Y; the owner's call, 2026-12-17: the right wall had the dongle sticking out sideways): our dongle (board v3, cad/receiver/shell.py), plug first, tail flush.  The shell's own numbers come
 # from cad/receiver/shell.json, which shell.py writes after measuring the board's STEP (rerun it after any placement change, then `make cad`);
 # the defaults here are the v3 placement (2026-12-16: 13.6 x 5.0 x 37.5, BC840M, HRO TYPE-C-31-G-03).
-_RX = dict(W=13.6, T=5.0, L=37.5, NOSE=6.8, TAIL_S=26.25, Z0=-1.1, PLUG_W=8.25, PLUG_H=2.40, PLUG_Z=2.14, DIMPLE_FROM_TAIL=1.0, DIMPLE_Z=3.3)
+_RX = dict(W=13.6, T=5.0, L=37.5, NOSE=6.8, TAIL_S=26.25, Z0=-1.1, PLUG_W=8.25, PLUG_H=2.40, PLUG_Z=2.14, DIMPLE_FROM_TAIL=1.0, DIMPLE_Z=2.5)
 try:
     with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "receiver", "shell.json")) as _f:
         _RX.update(json.load(_f))
@@ -331,9 +331,9 @@ RX_LATCH = os.environ.get("RX_LATCH", "arm")
 assert RX_LATCH in ("arm", "pushpush"), RX_LATCH
 PP_PROUD, PP_PUSH = 5.0, 1.5      # dongle tail out of the wall face when ejected (grip length), and the extra push that releases it
 PP_CARRIER_L, PP_CARRIER_W, PP_CARRIER_H = 11.0, 13.4, 4.9    # printed carrier: prongs push the shell nose, the plug passes through the window
-PP_WINDOW = (8.65, 2.9, 8.8)      # plug window in the carrier: W x H x deep (plug 8.25 x 2.40, tip 6.8 in front of the nose, +1.5 push, 0.5 gap)
+PP_WINDOW = (8.65, 3.4, 8.8)      # plug window in the carrier: W x H x deep (plug 8.25 x 2.40, tip 6.8 in front of the nose, +1.5 push, 0.5 gap)
 PP_C_LATCH = 3.5                  # latch notch of the groove, mm behind the carrier front
-PP_GROOVE = dict(w=0.8, depth=1.2, shallow=0.8, deep=1.2, zA=1.2, zL=0.0)           # heart cam groove on the carrier's +y side face: width, depth, A/B height, notch height
+PP_GROOVE = dict(w=0.7, depth=1.2, shallow=0.8, deep=1.2, zA=1.6, zL=0.0)           # heart cam groove on the carrier's +y side face: width, depth, A/B height, notch height
 PP_PIN_D, PP_PIN_LEVER = 0.5, 20.0    # steel follower wire (music wire / paperclip piece), free lever length along the wall
 PP_SPRING = dict(od=3.56, wire=0.36, free=16.0, na=12, g=79300.0)    # generic music-wire spring, family: Lee Spring LC 014 (0.140 in OD x 0.014 in wire); part number NOT verified
 PP_PRELOAD = 3.0                  # spring compression when ejected

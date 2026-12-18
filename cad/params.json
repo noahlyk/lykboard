@@ -273,7 +273,7 @@
   "step_sha256": {
    "pcb.step": "d6bf96b00b718f591b4d3c3edef899e94c756dbc96f1bddd53de1170de465d88",
    "plate.step": "02ce05348fc552a4c72dff05184b0b1f18a4cf995c86056fac209963a8100b24",
-   "lykboard-assembly.step": "0b019bdc71246e299c217e5000eca944afbde775019cd86791cdc7ca0944b69c"
+   "lykboard-assembly.step": "34bac82784d7219ad67bb2dca1b61040a8d8c55041dde3eadd0bc1f2eb8e5795"
   }
  },
  "travel": 3.5,

@@ -247,12 +247,24 @@ def pocket(M, m, by, inst, rec, cad_dir):
     rec("PASS" if dev < 0.02 and zero(hw) and zero(hl) else "FAIL", "receiver shell STEP",
         "%d real shell halves seated: envelope error %.3f mm, overlap with pocket %.3f mm3, with the latch at rest %.3f mm3"
         % (len(files), dev, hw, hl))
+    # the same dongle turned 180 deg about its length axis (USB-C is reversible; the shell's outer shape is mirror-symmetric): seated, latch, and the whole path
+    halves_f = [W.shell_in_pocket(M, m, [import_step(f) for f in files], d, flip=True) for d in [0.0] + steps]
+    seated_hw = sum(vol(h, case - ribs - zone) for h in halves_f[0])
+    seated_hl = sum(vol(h, arm) for h in halves_f[0])
+    rest_f = max(sum(vol(h, arm) for h in hs) for hs in halves_f[1:])
+    bent_f = max(sum(vol(h, bent) for h in hs) for hs in halves_f)
+    fixed_f = max(sum(vol(h, rest) for h in hs) for hs in halves_f)
+    rec("PASS" if zero(seated_hw) and zero(seated_hl) and rest_f > 0.02 and zero(bent_f) and zero(fixed_f) else "FAIL", "receiver shell flipped (either way up)",
+        "the real shell halves turned 180 deg about the length axis: seated overlap with pocket %.3f mm3 and with the latch arm at rest %.3f mm3 (the other side's dimple takes "
+        "the bump); pulling needs the arm out (peak overlap %.3f mm3 if it did not move), then free over %d positions (arm bent %.3f mm3, roof / walls / floor / ribs %.3f mm3)"
+        % (seated_hw, seated_hl, rest_f, len(halves_f), bent_f, fixed_f))
 
 
     dongle_path(M, m, case, rest, rec)
+    dongle_path(M, m, case, rest, rec, flip=True)
 
 
-def dongle_path(M, m, case, rest, rec):
+def dongle_path(M, m, case, rest, rec, flip=False):
     """the real dongle (shell halves + PCB with every part) pulled out along the pocket axis from seated to EJECT_MAX, 1 mm steps: it must touch nothing of
     the case round the pocket (the latch arm is bent aside as in 'receiver latch clicks and releases', the crush ribs are the printed fit)"""
     pieces = getattr(m, "dongle_local", None)
@@ -265,7 +277,7 @@ def dongle_path(M, m, case, rest, rec):
     # booleans are done solid by solid (a compound of touching solids, like the plug, gives wrong results); the PCB and its parts sit inside the
     # shell halves, so the halves, the PCB and the plug (the only piece outside the shell) stand for the whole dongle
     for k in range(0, int(top) + 1):
-        for n, s, c in W.dongle_in_pocket(M, m, pieces, float(k)):
+        for n, s, c in W.dongle_in_pocket(M, m, pieces, float(k), flip):
             if not (n.startswith(("shell", "PCB")) or n.startswith("plug") and k % 2 == 0):
                 continue
             for so in s.solids():
@@ -280,7 +292,7 @@ def dongle_path(M, m, case, rest, rec):
                     worst, hit_at = v, (k, n)
                 if k in (0, 12, 24, 36) and n.startswith(("shell", "PCB")):
                     clear = min(clear, so.distance_to(rest))
-    rec("PASS" if zero(worst) else "FAIL", "dongle eject path (real parts)",
+    rec("PASS" if zero(worst) else "FAIL", "dongle eject path (real parts%s)" % (", FLIPPED 180 deg" if flip else ""),
         "%d pieces (2 shell halves, PCB, plug, BC840M, LDO, ESD, LED, button, passives) pulled out 0 to %.1f mm in 1 mm steps (the whole shell %.1f mm past the "
         "wall face and %.1f mm more): worst overlap with the walls / floor / roof round the pocket %.4f mm3%s; nearest approach %.2f mm (the slot fit is %.2f per side)"
         % (len(pieces), top, M.RX_L, top - M.RX_L, worst, "" if hit_at is None else " (at %s mm, %s)" % hit_at, clear, M.RX_CLEAR_SIDE))
@@ -470,3 +482,11 @@ def pocket_pp(M, m, by, inst, rec, cad_dir):
         hc = sum(vol(h, car) for h in halves)
         rec("PASS" if zero(hw) and zero(hc) else "FAIL", "receiver shell STEP (push-push)",
             "%d real shell halves seated: overlap with the pocket %.3f mm3, with the carrier %.3f mm3 (the plug passes through the window)" % (len(files), hw, hc))
+        worst_f = 0.0
+        for d in (M.PP_PROUD, 0.0, -M.PP_PUSH):                 # ejected, latched, pushed in: the dongle moves with the carrier
+            hf = W.shell_in_pocket(M, m, [import_step(f) for f in files], d, flip=True)
+            cd = car.moved(Location((0, d, 0)))
+            worst_f = max(worst_f, sum(vol(h, case - ribs) for h in hf), sum(vol(h, cd) for h in hf))
+        rec("PASS" if zero(worst_f) else "FAIL", "receiver shell flipped (push-push)",
+            "the real shell halves turned 180 deg about the length axis (the plug sits 0.36 off the mid-plane the other way; the window is 3.4 tall, centred on it): worst overlap "
+            "with the pocket and the carrier at the three carrier positions %.3f mm3" % worst_f)

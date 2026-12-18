@@ -10,7 +10,7 @@ Order this before the big order, from the service you intend to use for the big 
 | Wall slice, power button dish and bore | `kit-wall-button-dish` | 1 | cap enters the 5.8 bore from inside, flange stops behind the web, 2.0 stroke |
 | Lap joint, left + right | `kit-lap-left`, `kit-lap-right` | 1 + 1 | gap 0.20, 1.0 / 1.0 halves close without force |
 | Dongle pocket corner (slot, roof, latch arm, mouth, scoop) | `kit-pocket-arm` (or `-pushpush`) | 1 | dongle shell slides in plug first, no rattle under the roof, the arm clicks |
-| Dongle shell bottom + top | `../dongle-shell-bottom`, `../dongle-shell-top` | 2 + 2 | collar, groove, pins 2.0 in 2.3, tail tongue; closes around a real dongle PCB |
+| Dongle shell bottom + top | `../dongle-shell-bottom`, `../dongle-shell-top` | 2 + 2 | collar, groove, pins 2.0 in 2.3, tail tongue; closes around a real dongle PCB. **Two sets: insert one each way up** (outer shape is mirror-symmetric) |
 | Button caps, 3 sizes | `../button-cap-socket-*` | 2 each | socket on the real plunger (SW700 / XKB5858) |
 | Push-push carrier + slot piece (only for that variant) | `../pushpush-*` | 2 + 1 | wire runs the cam, spring seats |
 
@@ -24,7 +24,8 @@ Order this before the big order, from the service you intend to use for the big 
 | Engraved groove 0.8 wide x 0.8 deep | open, sharp, wire 0.5 passes | the push-push cam needs SLA |
 | Lap joint pair | closes by hand pressure, flush within 0.3, no gap above 0.4 | `SPLIT_FIT_GAP` |
 | Cap in the bore + plunger | cap moves free over 2.0, returns, no rub on the flange; plunger socket without play > 0.5 | switch to the +0.1 / +0.2 cap |
-| Dongle in the pocket | enters with finger force, seated flush with the wall, no vertical rattle, latch clicks, pulls out with a nail | `RX_CLEAR_*`, `RX_RIB` |
+| Dongle in the pocket, BOTH ways up (turned 180 deg about its length): identical | enters, seated flush, latch clicks on either dimple, nail groove reachable under the scoop, no rattle under the roof; the LED / pair-button holes are on the PCB-top side only (flipped they face the slot floor) | `RX_CLEAR_*`, `RX_RIB` |
+| (one way) | enters with finger force, seated flush with the wall, no vertical rattle, latch clicks, pulls out with a nail | `RX_CLEAR_*`, `RX_RIB` |
 | USB-C plug in the funnel | plug enters without touching the wall | `USB_CLEARANCE` |
 | Dongle shell closed round a real dongle PCB | halves close with the pins, PCB not squeezed, plug through the collar | `COLLAR_SIDE`, `GROOVE_SIDE`, `PIN_FIT` |
 | Smoothing / dye change | note the size of the coupon peg before / after (ask the vendor; measure 3 pegs) | add the change to every clearance |

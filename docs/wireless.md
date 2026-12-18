@@ -578,6 +578,10 @@ is unconfirmed. The 1.0 mm lip behind the fingernail groove and the 0.8 mm walls
 **After printing:** put a drop of epoxy or hot glue between the plug body and the board, and solder all four shield
 tabs (S1) properly; do not rely on the signal pads for strength.
 
+### Either way up, and the roof (2026-12-18)
+
+The dongle goes into the pocket either way up (USB-C is reversible): the shell's outer shape is mirror-symmetric (latch dimple on both side walls, nail groove on both faces), and the pocket has a roof over its whole length (1.05 thick, 0.15 play above and per side), so it cannot lift or rattle. Only the LED and the pair button care: they are on the PCB-top side, so flipped you pull the dongle, turn it and push it back to pair or to see the LED. Details and checks: `cad/ASSEMBLY.md` "DFM pass ... either way up"; fit risk and print rules: `docs/manufacturing.md` 3d / 3e.
+
 ### Pocket in the case (needs the 8 mm standoff)
 
 **BACK wall (moved 2026-12-17 from the right side wall)**, mouth in the back wall face, slot running inward (towards -y):

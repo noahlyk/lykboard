@@ -181,8 +181,10 @@ def receiver_shape(M, m):
     pw, ph = M.RX_PLUG
     s += box(tail - M.RX_L, shell0, yc - pw / 2, yc + pw / 2, z0 + M.RX_PLUG_Z - ph / 2, z0 + M.RX_PLUG_Z + ph / 2)
     r = M.RX_DIMPLE_R
-    s -= Sphere(r).moved(Location((g["dimple_x"], yc + M.RX_W / 2 + (r - M.RX_DIMPLE_DEPTH), g["dimple_z"])))
-    s -= box(tail - 2.0, tail - 1.0, yc - 4.5, yc + 4.5, z0 + M.RX_T - 0.6, z0 + M.RX_T + 1)
+    for sy in (-1, 1):                                                      # latch dimple on both side walls: the dongle goes in either way up
+        s -= Sphere(r).rotate(Axis.Y, 90).moved(Location((g["dimple_x"], yc + sy * (M.RX_W / 2 + (r - M.RX_DIMPLE_DEPTH)), g["dimple_z"])))
+    s -= box(tail - 2.0, tail - 1.0, yc - 4.5, yc + 4.5, z0 + M.RX_T - 0.6, z0 + M.RX_T + 1)       # fingernail groove on both faces
+    s -= box(tail - 2.0, tail - 1.0, yc - 4.5, yc + 4.5, z0 - 1, z0 + 0.6)
     return rx_place(M, m, s)
 
 
@@ -195,10 +197,13 @@ def real_shell(M, m):
     return [import_step(f) for f in sorted(glob.glob(os.path.join(d, "receiver-shell-*.step")))]
 
 
-def shell_in_pocket(M, m, halves, pull=0.0):
-    """the shell halves seated in the pocket, plug first, tail flush with the wall, then pulled out by `pull` mm"""
+def shell_in_pocket(M, m, halves, pull=0.0, flip=False):
+    """the shell halves seated in the pocket, plug first, tail flush with the wall, then pulled out by `pull` mm.  flip: the dongle turned 180 deg about
+    its length axis (through the shell's mid-plane) first: the other way up"""
     g = rx_geom(M, m)
     off = (g["face"] - M.RX_SHELL_TAIL + pull, g["yc"], g["z0"] - M.RX_SHELL_Z0)
+    if flip:
+        halves = [h.rotate(Axis((0, 0, M.RX_SHELL_Z0 + M.RX_T / 2), (0, 1, 0)), 180) for h in halves]
     return [rx_place(M, m, h.rotate(Axis.Z, 90).moved(Location(off))) for h in halves]
 
 
@@ -251,9 +256,9 @@ def dongle_pieces(M, m):
     return pieces
 
 
-def dongle_in_pocket(M, m, pieces, pull=0.0):
-    """the dongle pieces in the CAD frame, seated (pull 0: tail flush) or pulled out by `pull` mm along the pocket axis (CAD +Y)"""
-    return [(n, s, c) for (n, _, c), s in zip(pieces, shell_in_pocket(M, m, [p[1] for p in pieces], pull))]
+def dongle_in_pocket(M, m, pieces, pull=0.0, flip=False):
+    """the dongle pieces in the CAD frame, seated (pull 0: tail flush) or pulled out by `pull` mm along the pocket axis (CAD +Y); flip: the other way up"""
+    return [(n, s, c) for (n, _, c), s in zip(pieces, shell_in_pocket(M, m, [p[1] for p in pieces], pull, flip))]
 
 
 def latch_zone(M, m):

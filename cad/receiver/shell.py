@@ -134,8 +134,15 @@ def shell(g):
         body -= cyl(btn[0], btn[1], in_z1 - 0.5, out_z1 + 1, 2.0)           # pair button: press with a pin
     if led:
         body -= cyl(led[0], led[1], in_z1 - 0.5, out_z1 + 1, 1.5)           # light
-    body -= Sphere(1.0).moved(Location((out_x + 0.55, -(tail - 1.0), OUT_Z0 + 3.3)))   # dimple for the pocket's latch (0.45 deep)
-    body -= box(-(out_x - 2.3), out_x - 2.3, tail - 2.0, tail - 1.0, out_z1 - 0.6, out_z1 + 1)   # fingernail groove (1.0 lip behind it)
+    # The OUTER shape is mirror-symmetric about the mid-plane (z = mid): the dongle goes into the pocket either way up (USB-C is reversible).
+    # Latch dimple on BOTH side walls at mid height (0.45 deep, r 1.0 sphere: the side wall there is the solid tail, 1.0 from the end, so the wall is not
+    # thinned), fingernail groove on BOTH faces.  The pair-button pin hole and the LED hole exist on the PCB-top side only (the button and the LED are on
+    # the PCB's top face; a mirrored hole on the underside would be a blind 0.3 deep mark below every bureau's 0.8 engrave minimum, so it is left out).
+    mid = (OUT_Z0 + out_z1) / 2
+    for sx in (-1, 1):
+        body -= Sphere(1.0).rotate(Axis.Y, 90).moved(Location((sx * (out_x + 0.55), -(tail - 1.0), mid)))   # (rotated: OCC's boolean mishandles the seam of the plain sphere on the -x face)
+    body -= box(-(out_x - 2.3), out_x - 2.3, tail - 2.0, tail - 1.0, out_z1 - 0.6, out_z1 + 1)   # fingernail groove, top face (1.0 lip behind it)
+    body -= box(-(out_x - 2.3), out_x - 2.3, tail - 2.0, tail - 1.0, OUT_Z0 - 1, OUT_Z0 + 0.6)   # ... and the same on the bottom face
     mid = (plug_hx + out_x) / 2
     # nose tongues are 0.9 wide in the middle of the collar wall (plug_hx to out_x): the wall left beside their groove is about 0.8
     # DFM (docs/manufacturing.md 3d): the two 0.9 wide nose tongues are gone (below every bureau's 1.0 wall / 0.8 feature minimum, and the
@@ -207,7 +214,7 @@ def main():
     dims = dict(W=round(outer_w, 3), T=round(outer_t, 3), L=round(length, 3), NOSE=BARE_PLUG, TAIL_S=round(d["TAIL"], 3), Z0=OUT_Z0,
                 PLUG_W=round(2 * g["PLUG_HX"], 3), PLUG_H=round(g["PLUG_ZHI"] - g["PLUG_ZLO"], 3),
                 PLUG_Z=round((g["PLUG_ZHI"] + g["PLUG_ZLO"]) / 2 - OUT_Z0, 3), NOSE_S=round(d["NOSE"], 3), TIP_S=round(g["TIP"], 3),
-                DIMPLE_FROM_TAIL=1.0, DIMPLE_Z=3.3)
+                DIMPLE_FROM_TAIL=1.0, DIMPLE_Z=round((d["OUT_Z1"] - OUT_Z0) / 2, 3))
     json.dump(dims, open(os.path.join(HERE, "shell.json"), "w"), indent=1)
     return 1 if bad else 0
 
