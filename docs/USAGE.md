@@ -243,7 +243,9 @@ What it does, in words:
   `calib stroke reach-from cap.csv --apply steno`. Nothing is learned in the background unless you turn `--adapt on`
   (slow, never more than a fifth below your setting, reset with `--reset-learned on`).
 - **Big chords are harder to floor**, so once one firm key is in, the line drops a little for each further key, down to a
-  floor. A lone light touch beside a strong chord stays under the floor and is left out.
+  floor. A lone light touch beside a strong chord stays under the floor and is left out. Both this loosening and the
+  speed credit are mild by default (they are the least certain rules, since a quick light flick or a resting finger can
+  pass them); the per-key reach and the rollover rule do the main work. Turn them up with `calib stroke set`.
 - **Keys that land close together are one stroke** (a window of 14 to 26 ms). A key that lands later, or while the
   stroke's keys are already on their way up, starts the next stroke: you can begin stroke B while letting go of stroke A.
 - **The stroke is sent when the release starts**, not when the last finger is fully up. A bounce at the bottom does not
@@ -267,12 +269,13 @@ calib profile save steno                                  # RAM only until saved
 What goes wrong, and which way to turn it: **strokes split into two** (a late key started its own stroke): raise the
 window (`--grace-ms`) or the dial; **extra strokes from brushes**: raise the dial; **a stretch key is missed**: lower its
 reach (`reach-set`) or measure it; **strokes merge when you roll**: lower the window. `--policy window|old|new` chooses
-what a key means that lands late while others are still held (default `window`; the others were worse in the simulator).
+what a key means that lands late while others are still held (default `window`; the other two merge or split most chords).
 
 Check what it would do before trusting it: `calib stroke replay cap.csv --preset strict` runs a capture you made through
 the engine and prints, per stroke, which keys were in or out and why, next to what the fixed 90 / 85 % rule would have
-sent. [The explainer page](steno-depth-explainer.html) shows the same decisions on simulated traces. The simulator's
-numbers (all simulated, none measured): `firmware/docs/depth-strokes.md`.
+sent. [The pictures page](steno-depth-explainer-simple.html) explains the reasoning (open it in a browser); [the engine demo](steno-depth-explainer.html)
+runs the real decision logic on canned traces. Nothing is measured on a real hand yet; the simulator is only a logic check
+(`firmware/docs/depth-strokes.md`).
 
 ### Text on another computer
 

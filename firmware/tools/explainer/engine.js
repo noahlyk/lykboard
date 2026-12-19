@@ -12,9 +12,9 @@ function curveFromDial(dial) {
     commit_velocity: 8 + Math.trunc(s * 10 / 100),
     fall_margin: 20 + Math.trunc(s * 20 / 100),
     line_base: 560 + s * 3,
-    line_slope: 30 - Math.trunc(s * 20 / 100),
+    line_slope: 15 - Math.trunc(s * 10 / 100),
     line_floor: 380 + s * 2,
-    v_gain: 6 - Math.trunc(s * 4 / 100),
+    v_gain: 3 - Math.trunc(s * 2 / 100),
   };
 }
 

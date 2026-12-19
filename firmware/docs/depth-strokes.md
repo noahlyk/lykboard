@@ -32,6 +32,7 @@ Per key: `Idle -> Candidate -> Down -> Rising -> (Latched | Idle)`.
   finger normally gets to, per key, per profile slot; priors from the layout: home row 100, outer columns 92, top row 82
   and 76, thumbs 92 and 100). `bonus = min(v_gain x vn, 250)`, `vn` = fastest rise as a share of the reach per ms (cap
   100). `dwell` up to 40 only for a key that is still, and only once `n` is within 40 of the line.
+- **Defaults changed 2026-12-19:** the speed credit and the big-chord loosening are mild now (`v_gain` 3 at dial 0 down to 1 at dial 100, was 6 to 2; `line_slope` 1.5 % down to 0.5 % per extra key, was 3.0 % to 1.0 %). By reasoning they are the least certain rules (a fast light flick looks like a firm press; a resting finger can ride into a big chord); the per-key reach and the rollover rule are the core. The simulator report below predates this change and was not regenerated; judge the feature on a real recording (`calib stroke replay`), not on it.
 - **Acceptance line**: `line_base` alone. Once a firm key (one that reached `line_base`) is in the stroke or arriving
   inside the window, others face `max(line_floor, line_base - line_slope x (keys so far - 1))`. Guard: with no firm key
   nothing is loosened; below `line_floor` nothing joins; outside the window the key needs `line_base` on its own to start

@@ -101,12 +101,12 @@ impl Curve {
     /// | | dial 0 | dial 100 |
     /// |---|---|---|
     /// | acceptance line (of the key's reach) | 56 % | 86 % |
-    /// | line lowered per extra key in the chord | 3.0 % | 1.0 % |
+    /// | line lowered per extra key in the chord | 1.5 % | 0.5 % |
     /// | lowest the line gets | 38 % | 58 % |
     /// | grouping window | 14 ms | 26 ms |
     /// | fall speed that ends a key | 8 | 18 per ms |
     /// | fall below the peak first | 2.0 % | 4.0 % |
-    /// | depth a fast press buys, per unit of speed | 6 | 2 |
+    /// | depth a fast press buys, per unit of speed | 3 | 1 |
     pub const fn from_dial(dial: u8) -> Self {
         let s = if dial > DIAL_MAX { DIAL_MAX } else { dial } as u16;
         Self {
@@ -114,9 +114,9 @@ impl Curve {
             commit_velocity: (8 + s * 10 / 100) as u8,
             fall_margin: (20 + s * 20 / 100) as u8,
             line_base: 560 + s * 3,
-            line_slope: (30 - s * 20 / 100) as u8,
+            line_slope: (15 - s * 10 / 100) as u8,
             line_floor: 380 + s * 2,
-            v_gain: (6 - s * 4 / 100) as u8,
+            v_gain: (3 - s * 2 / 100) as u8,
         }
     }
 }

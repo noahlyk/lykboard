@@ -812,8 +812,11 @@ mod tests {
 
     #[test]
     fn a_big_chord_loosens_the_line_but_a_lone_light_touch_stays_out() {
-        // one firm key and three that only get to 65 %: together they make it, the 65 % keys alone do not
+        // one firm key and three that only get to 54 %: together they make it, the 54 % keys alone do not.
+        // The mechanism is tunable; the presets are mild now, so this test sets the stronger loosening and speed credit itself.
         let mut r = Rig::new();
+        r.cfg.line_slope = 30;
+        r.cfg.v_gain = 4;
         r.ramp(S, 1000, 2_000);
         for _ in 0..110 {
             for key in [T, K, P] {
@@ -824,6 +827,8 @@ mod tests {
         r.hold(30_000);
         assert!(r.down(S) && r.down(T) && r.down(K) && r.down(P));
         let mut lone = Rig::new();
+        lone.cfg.line_slope = 30;
+        lone.cfg.v_gain = 4;
         for _ in 0..110 {
             lone.depth[T] = (lone.depth[T] + 5).min(540);
             lone.tick();
@@ -835,6 +840,8 @@ mod tests {
         );
         // a light touch (35 %) next to a strong chord is rejected
         let mut r = Rig::new();
+        r.cfg.line_slope = 30;
+        r.cfg.v_gain = 4;
         r.ramp(S, 1000, 6_000);
         r.ramp(T, 1000, 6_000);
         r.ramp(W, 350, 8_000);

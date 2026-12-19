@@ -78,16 +78,16 @@ fn scenarios() -> Vec<Scenario> {
         Scenario {
             name: "large-chord",
             title: "Large chord",
-            story: "Six keys, the last five only get to about 55 %. One firm key (S) makes the line fall for the others as the chord grows.",
+            story: "Six keys, the last five only get to about 60 %. One firm key (S) makes the line fall for the others as the chord grows.",
             noise: false,
             duration_ms: 160,
             keys: vec![
                 k("R4C2", press(10.0, 6.0, 1000.0, 70.0, 8.0)),
-                k("R3C3", press(11.0, 14.0, 560.0, 60.0, 8.0)),
-                k("R4C3", press(12.0, 14.0, 560.0, 60.0, 8.0)),
-                k("R3C4", press(13.0, 14.0, 560.0, 60.0, 8.0)),
-                k("R4C4", press(14.0, 14.0, 560.0, 60.0, 8.0)),
-                k("R3C5", press(15.0, 14.0, 560.0, 60.0, 8.0)),
+                k("R3C3", press(11.0, 14.0, 600.0, 60.0, 8.0)),
+                k("R4C3", press(12.0, 14.0, 600.0, 60.0, 8.0)),
+                k("R3C4", press(13.0, 14.0, 600.0, 60.0, 8.0)),
+                k("R4C4", press(14.0, 14.0, 600.0, 60.0, 8.0)),
+                k("R3C5", press(15.0, 14.0, 600.0, 60.0, 8.0)),
             ],
         },
         Scenario {

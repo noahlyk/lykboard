@@ -1,3 +1,5 @@
+NOTE 2026-12-19: produced before the default change (v_gain 6..2 -> 3..1, line_slope 30..10 -> 15..5 per mille per key); not regenerated. Simulated fingers: a logic check, not evidence of quality.
+
 == adaptation on vs off (Balanced, calibrated)
 
 == adapt
