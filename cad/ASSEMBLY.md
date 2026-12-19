@@ -317,6 +317,8 @@ Black: case and halves, button cap, dongle shell, spacers, standoffs, screws, fe
 
 Push-push geometry (frame of `cad/src/pp.py`; local x along the slot, 0 = wall face): shell nose face latched at -30.7; the carrier (13.4 x 4.9 x 11, prongs push the shell's nose face, an 8.65 x 2.9 x 8.8 window lets the plug through) sits behind it; the spring (generic 3.56 OD x 0.36 wire x 16 free, about 12 active coils, solid 5.04, 0.42 N/mm) runs from the carrier's rear boss to a seat on the end wall at -49.7; the follower wire (0.5 mm steel, 20 mm lever, tip bent 0.4 into the groove) lies in a tapered channel in the thickened +y wall and pivots at its far end. Strokes: 5.0 out (tail proud = grip), 1.5 push to release. The heart cam on the carrier's +y face: groove 0.68 wide, push legs 0.4 deep, end pockets A and B 0.8 deep (the wall where a push leg drops into its pocket is what makes it one-way), release legs ramp from 0.8 up to 0.4.
 
+In SolidCraft (`cad/lykboard.sc`): slider `Push-push carrier` (-1.5 to +5.0 mm along +Y, 0 = latched), the dongle rides on the carrier through the slider `Pull dongle out` (0 to 45.2 mm), spring and follower pin are static; study `Push-push eject`.
+
 | State | Carrier | Spring length / force / shear | Follower |
 |---|---|---|---|
 | ejected | +5.0 (tail 5.0 proud) | 13.0 / 1.27 N / 9 % of 2000 MPa | E (height 0) |
