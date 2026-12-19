@@ -15,7 +15,7 @@ use steno_common::protocol::{KEYS_PER_STATUS, REACH_CHUNK, Request, Response};
 use steno_common::refs::{DEFAULT_REFS, KeyRefs, Refs, problems};
 use steno_common::strokecfg::{DepthStrokeCfg, MAX_REACH, MIN_REACH};
 use steno_hands::capture::{Capture, StenoMap};
-use steno_hands::depthstroke::{DepthStroke, Levels, how};
+use steno_hands::depthstroke::{DepthStroke, Levels, Tuning, how};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StrokeCmd {
@@ -44,14 +44,24 @@ pub enum StrokeCmd {
         file: String,
         from: Option<u8>,
     },
+    /// Score a capture against the strokes the owner meant (one line per stroke), for the engine and for the plain rule.
+    Score {
+        file: String,
+        targets: String,
+        from: Option<u8>,
+    },
+    /// Fit the two measured numbers (settling, stopping time) to a labelled capture: only applied when clearly better.
+    Fit {
+        file: String,
+        targets: String,
+        from: Option<u8>,
+    },
 }
 
-/// The changes `stroke set` makes to a cfg: on or off, and the two measured numbers as a correction.
+/// The changes `stroke set` makes to a cfg: on or off. Nothing else is a setting.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Edit {
     pub enabled: Option<bool>,
-    pub stop: Option<u8>,
-    pub settle: Option<u16>,
     pub reset: bool,
 }
 
@@ -60,51 +70,26 @@ impl Edit {
         if let Some(v) = self.enabled {
             c.enabled = v;
         }
-        if let Some(v) = self.stop {
-            c.stop = v;
-        }
-        if let Some(v) = self.settle {
-            c.settle = v;
-        }
     }
 }
 
 pub const USAGE: &str = "\
 stroke commands (depth-aware steno strokes, off by default; RAM only until `profile save <slot>`):
-  stroke get <slot>                        on or off, the measured numbers, and every key's reference frame with its problems
-  stroke set <slot> [--enable on|off] [--reset on]
-                    [--stop TENTHS_MS] [--settle PM]   (corrections of the two measured numbers; prefer `reach-from --apply`)
-  stroke reach <slot>                      each steno key's reach (percent of travel)
-  stroke reach-set <slot> KEY=PCT[,KEY=PCT...]   (a correction of a wrong measurement)
-  stroke reach-from FILE [--apply <slot>]  measure reach, slow press and settle from a capture of normal strokes (`calib stream --csv > FILE`)
-  stroke replay FILE [--from <slot>]       run a capture through the engine, per stroke which keys were in and why";
+  stroke get <slot>                        on or off, and every key's reference frame (from `calib calibrate`) with its problems
+  stroke set <slot> [--enable on|off] [--reset on]     (there is nothing else to set: no dial, window, preset or policy)
+  stroke reach <slot>                      each steno key's reach (percent of travel; the layout's prior until measured)
+  stroke reach-set <slot> KEY=PCT[,KEY=PCT...]   (a correction of a wrong reach)
+  stroke reach-from FILE [--apply <slot>]  OPTIONAL: refine the reach from a capture of normal strokes (`calib stream --csv > FILE`)
+  stroke replay FILE [--from <slot>]       run a capture through the engine, per stroke which keys were in and why
+  stroke score FILE TARGETS [--from <slot>]   OPTIONAL: compare the strokes with the ones you meant (TARGETS: one stroke a line, key ids), for the engine and the plain all-keys-up rule
+  stroke fit FILE TARGETS [--from <slot>]     DEVELOPMENT TOOL, never needed and never applied: how the universal constants would score on a labelled capture";
 
 fn parse_edit(flags: &[(&str, &str)]) -> Result<Edit, String> {
     let mut e = Edit::default();
     for (f, v) in flags {
-        let n = |what: &str| {
-            v.parse::<u32>()
-                .map_err(|_| format!("{f}: {what} must be a number"))
-        };
         match *f {
             "--enable" => e.enabled = Some(parse_bool(f, v)?),
             "--reset" => e.reset = parse_bool(f, v)?,
-            "--stop" => {
-                e.stop = Some(
-                    u8::try_from(n("tenths of a millisecond")?)
-                        .ok()
-                        .filter(|p| (1..=100).contains(p))
-                        .ok_or("--stop: 1..100")?,
-                );
-            }
-            "--settle" => {
-                e.settle = Some(
-                    u16::try_from(n("thousandths")?)
-                        .ok()
-                        .filter(|p| *p <= 400)
-                        .ok_or("--settle: 0..400")?,
-                );
-            }
             _ => return Err(format!("unknown option {f}")),
         }
     }
@@ -164,8 +149,37 @@ pub fn parse(words: &[&str], flags: &[(&str, &str)]) -> Result<StrokeCmd, String
                 from,
             })
         }
+        ["score", file, targets] => {
+            let mut from = None;
+            for (f, v) in flags {
+                match *f {
+                    "--from" => from = Some(parse_slot(v)?),
+                    _ => return Err(format!("score: unknown option {f}")),
+                }
+            }
+            Ok(StrokeCmd::Score {
+                file: (*file).to_owned(),
+                targets: (*targets).to_owned(),
+                from,
+            })
+        }
+        ["fit", file, targets] => {
+            let mut from = None;
+            for (f, v) in flags {
+                match *f {
+                    "--from" => from = Some(parse_slot(v)?),
+                    _ => return Err(format!("fit: unknown option {f}")),
+                }
+            }
+            Ok(StrokeCmd::Fit {
+                file: (*file).to_owned(),
+                targets: (*targets).to_owned(),
+                from,
+            })
+        }
         _ => Err(
-            "stroke: get | set | reach | reach-set | reach-from | replay (see `calib help`)".into(),
+            "stroke: get | set | reach | reach-set | reach-from | replay | score | fit (see `calib help`)"
+                .into(),
         ),
     }
 }
@@ -219,11 +233,10 @@ pub fn read_refs(link: &dyn Link) -> Result<Refs, String> {
 
 fn cfg_text(slot: u8, c: &DepthStrokeCfg, refs: Option<&Refs>) -> String {
     let mut out = format!(
-        "slot {slot} ({}): depth strokes {}\n  a deliberate press takes {} tenths of a millisecond to stop, a held key settles {} thousandths of its reach (defaults until `reach-from --apply` measured them)\n",
+        "slot {slot} ({}): depth strokes {}\n  nothing to set: the engine reads the calibration below and the universal constants {:?}\n",
         slot_name(slot),
         if c.enabled { "ON" } else { "off" },
-        c.stop,
-        c.settle,
+        Tuning::FROZEN,
     );
     let Some(refs) = refs else {
         return out;
@@ -261,10 +274,8 @@ fn cfg_text(slot: u8, c: &DepthStrokeCfg, refs: Option<&Refs>) -> String {
 
 fn cfg_json(slot: u8, c: &DepthStrokeCfg) -> String {
     format!(
-        "{{\"ok\":true,\"slot\":{slot},\"enabled\":{},\"stop\":{},\"settle\":{},\"note\":{}}}\n",
+        "{{\"ok\":true,\"slot\":{slot},\"enabled\":{},\"note\":{}}}\n",
         c.enabled,
-        c.stop,
-        c.settle,
         json_str("no dial, window or policy: the engine reads measurements only")
     )
 }
@@ -357,12 +368,7 @@ pub fn run(link: &dyn Link, cmd: &StrokeCmd, json: bool) -> Result<String, Strin
                     ));
                 }
             }
-            out.push_str(&format!(
-                "stopping time of a deliberate press: {} tenths of a millisecond (from {} presses); settling: {} thousandths of the reach\n",
-                m.stop,
-                m.presses,
-                m.settle
-            ));
+            out.push_str(&format!("{} deliberate presses seen\n", m.presses));
             if let (Some(slot), Some(mut c)) = (apply, slot_cfg) {
                 let mut changed = 0;
                 for (k, r) in m.keys.iter().enumerate() {
@@ -371,20 +377,7 @@ pub fn run(link: &dyn Link, cmd: &StrokeCmd, json: bool) -> Result<String, Strin
                         changed += 1;
                     }
                 }
-                if m.presses >= MIN_PRESSES {
-                    c.stop = m.stop;
-                    c.settle = m.settle;
-                }
-                c.validate().map_err(str::to_owned)?;
                 write_reach(link, *slot, &c.reach)?;
-                ack(
-                    link,
-                    Request::SetStroke {
-                        slot: *slot,
-                        cfg: c,
-                        reset: false,
-                    },
-                )?;
                 out.push_str(&format!(
                     "{changed} keys set in slot {slot} (RAM only; `profile save` keeps it)\n"
                 ));
@@ -402,7 +395,367 @@ pub fn run(link: &dyn Link, cmd: &StrokeCmd, json: bool) -> Result<String, Strin
             c.validate().map_err(str::to_owned)?;
             Ok(replay_text(&read_capture(file)?, &c, &refs))
         }
+        StrokeCmd::Score {
+            file,
+            targets,
+            from,
+        } => {
+            let (mut c, refs) = cfg_and_refs(link, *from)?;
+            c.enabled = true;
+            let frames = read_capture(file)?;
+            let t = read_targets(targets)?;
+            Ok(score_text(&frames, &c, &refs, &t))
+        }
+        StrokeCmd::Fit {
+            file,
+            targets,
+            from,
+        } => {
+            let (mut c, refs) = cfg_and_refs(link, *from)?;
+            c.enabled = true;
+            let frames = read_capture(file)?;
+            let t = read_targets(targets)?;
+            Ok(fit_text(&frames, &c, &refs, &t))
+        }
     }
+}
+
+fn cfg_and_refs(link: &dyn Link, from: Option<u8>) -> Result<(DepthStrokeCfg, Refs), String> {
+    match from {
+        Some(slot) => Ok((read_cfg(link, slot)?, read_refs(link)?)),
+        None => Ok((DepthStrokeCfg::OFF, DEFAULT_REFS)),
+    }
+}
+
+/// `TARGETS`: one intended stroke a line, its keys by id (`R4C2 R3C3`), `#` starts a comment.
+pub fn parse_targets(text: &str) -> Result<Vec<u32>, String> {
+    let map = StenoMap::LYK;
+    let mut out = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        let mut bits = 0u32;
+        for id in line.split([' ', ',', '\t']).filter(|s| !s.is_empty()) {
+            let k = KEY_IDS
+                .iter()
+                .position(|x| x.eq_ignore_ascii_case(id))
+                .ok_or_else(|| format!("targets line {}: no key {id:?}", n + 1))?;
+            if map.bits(k) == 0 {
+                return Err(format!("targets line {}: {id} is not a steno key", n + 1));
+            }
+            bits |= map.bits(k);
+        }
+        out.push(bits);
+    }
+    if out.is_empty() {
+        return Err("no strokes in the targets file".into());
+    }
+    Ok(out)
+}
+
+fn read_targets(file: &str) -> Result<Vec<u32>, String> {
+    parse_targets(&std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?)
+}
+
+/// What the strokes sent differ from the strokes meant by.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub meant: usize,
+    pub sent: usize,
+    pub exact: usize,
+    /// One meant stroke came out as several.
+    pub splits: usize,
+    /// Several meant strokes came out as one.
+    pub merges: usize,
+    /// Keys meant and not sent / keys sent and not meant, in strokes that were not exact.
+    pub dropped_keys: usize,
+    pub extra_keys: usize,
+    /// Strokes sent with nothing meant to match / meant with nothing sent.
+    pub extra_strokes: usize,
+    pub missing_strokes: usize,
+}
+
+impl Counts {
+    /// Every kind of error costs one: the meant strokes that were not sent exactly and the strokes sent that were not
+    /// meant.
+    pub const fn errors(&self) -> usize {
+        (self.meant - self.exact) + (self.sent - self.exact)
+    }
+}
+
+/// Aligns the strokes sent with the strokes meant (longest common subsequence on equal key sets), then reads the gaps.
+pub fn align(sent: &[u32], meant: &[u32]) -> (Counts, Vec<(usize, usize)>) {
+    let (n, m) = (sent.len(), meant.len());
+    let mut l = vec![vec![0usize; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            l[i][j] = if sent[i] == meant[j] {
+                l[i + 1][j + 1] + 1
+            } else {
+                l[i + 1][j].max(l[i][j + 1])
+            };
+        }
+    }
+    let mut pairs = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    while i < n && j < m {
+        if sent[i] == meant[j] {
+            pairs.push((i, j));
+            i += 1;
+            j += 1;
+        } else if l[i + 1][j] >= l[i][j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    let mut c = Counts {
+        meant: m,
+        sent: n,
+        exact: pairs.len(),
+        ..Counts::default()
+    };
+    let mut gaps = pairs.clone();
+    gaps.push((n, m));
+    let (mut pi, mut pj) = (0usize, 0usize);
+    for &(ei, ej) in &gaps {
+        let (e, t) = (&sent[pi..ei], &meant[pj..ej]);
+        let (eu, tu) = (
+            e.iter().fold(0, |a, b| a | b),
+            t.iter().fold(0, |a, b| a | b),
+        );
+        match e.len().cmp(&t.len()) {
+            std::cmp::Ordering::Greater => c.splits += e.len() - t.len(),
+            std::cmp::Ordering::Less => c.merges += t.len() - e.len(),
+            std::cmp::Ordering::Equal => {}
+        }
+        if e.is_empty() {
+            c.missing_strokes += t.len();
+        } else if t.is_empty() {
+            c.extra_strokes += e.len();
+        } else {
+            c.dropped_keys += (tu & !eu).count_ones() as usize;
+            c.extra_keys += (eu & !tu).count_ones() as usize;
+        }
+        pi = ei + 1;
+        pj = ej + 1;
+    }
+    (c, pairs)
+}
+
+/// Milliseconds from the first key of a stroke leaving rest (in the activity that led to it) to the stroke being sent.
+fn latency_ms(frames: &[CapFrame], t_us: u32, bits: u32) -> f64 {
+    let map = StenoMap::LYK;
+    let keys: Vec<usize> = (0..NUM_KEYS)
+        .filter(|&k| map.bits(k) != 0 && map.bits(k) & bits == map.bits(k))
+        .collect();
+    let end = frames
+        .iter()
+        .position(|f| f.time_us >= t_us)
+        .unwrap_or(frames.len() - 1);
+    let mut start = end;
+    while start > 0 && keys.iter().any(|&k| frames[start - 1].depth[k] >= 200) {
+        start -= 1;
+    }
+    f64::from(frames[end].time_us.wrapping_sub(frames[start].time_us)) / 1000.0
+}
+
+fn median(v: &mut [f64]) -> f64 {
+    if v.is_empty() {
+        return 0.0;
+    }
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    v[v.len() / 2]
+}
+
+/// The two rules on one capture.
+pub struct Scored {
+    pub new: Counts,
+    pub old: Counts,
+    pub new_ms: f64,
+    pub old_ms: f64,
+}
+
+pub fn score(frames: &[CapFrame], cfg: &DepthStrokeCfg, refs: &Refs, meant: &[u32]) -> Scored {
+    score_tuned(Tuning::FROZEN, frames, cfg, refs, meant)
+}
+
+pub fn score_tuned(
+    tun: Tuning,
+    frames: &[CapFrame],
+    cfg: &DepthStrokeCfg,
+    refs: &Refs,
+    meant: &[u32],
+) -> Scored {
+    let (new, old) = replay_tuned(tun, frames, cfg, refs);
+    let new_bits: Vec<u32> = new.iter().map(|r| r.bits).collect();
+    let old_bits: Vec<u32> = old.iter().map(|r| r.1).collect();
+    let (cn, pn) = align(&new_bits, meant);
+    let (co, po) = align(&old_bits, meant);
+    let mut ln: Vec<f64> = pn
+        .iter()
+        .map(|&(i, _)| latency_ms(frames, new[i].t_us, new[i].bits))
+        .collect();
+    let mut lo: Vec<f64> = po
+        .iter()
+        .map(|&(i, _)| latency_ms(frames, old[i].0, old[i].1))
+        .collect();
+    Scored {
+        new: cn,
+        old: co,
+        new_ms: median(&mut ln),
+        old_ms: median(&mut lo),
+    }
+}
+
+fn counts_line(name: &str, c: &Counts, ms: f64) -> String {
+    format!(
+        "  {name:<22} {} of {} exact; splits {}, merges {}, keys dropped {}, extra keys {}, strokes missing {}, extra {}; errors {}; median first-touch-to-sent {:.1} ms\n",
+        c.exact,
+        c.meant,
+        c.splits,
+        c.merges,
+        c.dropped_keys,
+        c.extra_keys,
+        c.missing_strokes,
+        c.extra_strokes,
+        c.errors(),
+        ms
+    )
+}
+
+pub fn score_text(frames: &[CapFrame], cfg: &DepthStrokeCfg, refs: &Refs, meant: &[u32]) -> String {
+    let s = score(frames, cfg, refs, meant);
+    let mut out = format!(
+        "scored {} frames against {} meant strokes (every kind of error costs one)\n",
+        frames.len(),
+        meant.len()
+    );
+    out.push_str(&counts_line("depth strokes", &s.new, s.new_ms));
+    out.push_str(&counts_line("all keys up (90/85)", &s.old, s.old_ms));
+    out
+}
+
+/// Settling (thousandths of the reach) and stopping time (thousandths of the spring's traverse time) tried by `fit`.
+const SETTLE_GRID: [u16; 8] = [20, 40, 60, 80, 100, 150, 200, 300];
+const STOP_GRID: [u16; 6] = [50, 100, 200, 300, 500, 800];
+
+/// Splits a capture and its targets in two at an idle gap near the middle (the plain rule's stroke count says how many
+/// meant strokes lie before it).
+fn halves(frames: &[CapFrame], meant: &[u32]) -> Option<(usize, usize)> {
+    let map = StenoMap::LYK;
+    let steno: Vec<usize> = (0..NUM_KEYS).filter(|&k| map.is_steno(k)).collect();
+    let idle = |f: &CapFrame| steno.iter().all(|&k| f.depth[k] < 100);
+    let mid = frames.len() / 2;
+    let cut = (mid..frames.len()).find(|&i| {
+        let end = frames[i..]
+            .iter()
+            .position(|f| !idle(f))
+            .map_or(frames.len(), |p| i + p);
+        end > i && frames[end - 1].time_us.wrapping_sub(frames[i].time_us) >= 50_000
+    })?;
+    let (_, old) = replay(&frames[..cut], &DepthStrokeCfg::OFF, &DEFAULT_REFS);
+    let before = old.len();
+    // the plain rule's count must be close to the targets' for the split to mean anything
+    let (_, all_old) = replay(frames, &DepthStrokeCfg::OFF, &DEFAULT_REFS);
+    if all_old.len().abs_diff(meant.len()) * 10 > meant.len()
+        || before < 4
+        || meant.len() - before.min(meant.len()) < 4
+    {
+        return None;
+    }
+    Some((cut, before))
+}
+
+/// The grid point that scores best on `frames` / `meant` (fewest errors, then the nearest to the frozen constants,
+/// then the shortest latency), with its errors and how many grid points tie for that many.
+fn best_on(
+    frames: &[CapFrame],
+    cfg: &DepthStrokeCfg,
+    refs: &Refs,
+    meant: &[u32],
+) -> (Tuning, usize, usize) {
+    let mut all = Vec::new();
+    for &stop_pm in &STOP_GRID {
+        for &settle_pm in &SETTLE_GRID {
+            let tun = Tuning { settle_pm, stop_pm };
+            let s = score_tuned(tun, frames, cfg, refs, meant);
+            let dist = u32::from(stop_pm.abs_diff(Tuning::FROZEN.stop_pm))
+                + u32::from(settle_pm.abs_diff(Tuning::FROZEN.settle_pm)) * 5;
+            all.push((
+                s.new.errors(),
+                dist,
+                (s.new_ms * 100.0) as i64,
+                stop_pm,
+                settle_pm,
+            ));
+        }
+    }
+    all.sort_unstable();
+    let best = all[0];
+    let ties = all.iter().filter(|a| a.0 == best.0).count();
+    (
+        Tuning {
+            settle_pm: best.4,
+            stop_pm: best.3,
+        },
+        best.0,
+        ties,
+    )
+}
+
+/// DEVELOPMENT TOOL. How the universal constants score on a labelled capture, and where a grid of others would score
+/// better: the whole grid, cross-validated on two halves of the capture, nearest to the frozen values on ties, and a
+/// verdict on whether the data would justify moving them. Never applied to a board; the user never needs it. The
+/// constants are frozen in `depthstroke::Tuning::FROZEN` from many such captures, not from one.
+pub fn fit_text(frames: &[CapFrame], cfg: &DepthStrokeCfg, refs: &Refs, meant: &[u32]) -> String {
+    let mut out = format!(
+        "fit (development tool, nothing is applied): {} stopping times x {} settlings, two folds, nearest to the frozen values on ties\n",
+        STOP_GRID.len(),
+        SETTLE_GRID.len()
+    );
+    let before = score(frames, cfg, refs, meant);
+    out.push_str(&counts_line(
+        &format!("frozen {:?}", Tuning::FROZEN),
+        &before.new,
+        before.new_ms,
+    ));
+    let Some((cut, n1)) = halves(frames, meant) else {
+        out.push_str("  no verdict: the capture cannot be split into two parts with an idle gap, or the strokes in it do not line up with the targets\n");
+        return out;
+    };
+    let (fa, fb) = (&frames[..cut], &frames[cut..]);
+    let (ma, mb) = (&meant[..n1], &meant[n1..]);
+    let (ta, _, _) = best_on(fa, cfg, refs, ma);
+    let (tb, _, _) = best_on(fb, cfg, refs, mb);
+    // held out: the constants fitted on one part, scored on the other, against the frozen ones on the same part
+    let held_fit = score_tuned(ta, fb, cfg, refs, mb).new.errors()
+        + score_tuned(tb, fa, cfg, refs, ma).new.errors();
+    let held_frozen = score(fb, cfg, refs, mb).new.errors() + score(fa, cfg, refs, ma).new.errors();
+    let (full, errs, ties) = best_on(frames, cfg, refs, meant);
+    let after = score_tuned(full, frames, cfg, refs, meant);
+    out.push_str(&counts_line(
+        &format!("best {full:?}"),
+        &after.new,
+        after.new_ms,
+    ));
+    out.push_str(&format!(
+        "  {ties} of {} grid points tie for the best {errs} errors; held-out errors: fitted {held_fit}, frozen {held_frozen}\n",
+        STOP_GRID.len() * SETTLE_GRID.len()
+    ));
+    let sharp = ties <= 2;
+    if held_fit < held_frozen && errs < before.new.errors() {
+        out.push_str(if sharp {
+            "  verdict: better on held-out strokes, and the optimum is SHARP: a sharp optimum means the rule is wrong, not that the constant should move\n"
+        } else {
+            "  verdict: better on held-out strokes and the optimum is flat: this capture suggests the constants could move; one capture decides nothing\n"
+        });
+    } else {
+        out.push_str("  verdict: the frozen constants are as good as any on the held-out strokes (or better)\n");
+    }
+    out
 }
 
 /// One frame of a capture: time and the depth of every key.
@@ -449,15 +802,10 @@ const PRESS_START: u16 = 300;
 /// A press whose peak is under this is a touch, not a deliberate press.
 const DELIBERATE: f64 = 450.0;
 
-/// What a capture says about the owner's presses.
+/// What a capture says about the owner's presses: the reach of each key with enough presses.
 pub struct Measured {
     /// Per steno key: presses, shallowest deliberate peak (10th percentile), the reach it makes.
     pub keys: Vec<Option<(usize, f64, u8)>>,
-    /// How long a deliberate press takes to stop, tenths of a millisecond (median over presses): the distance it still
-    /// covers after its fastest moment divided by that speed.
-    pub stop: u8,
-    /// How far a key relaxes from its peak onto its plateau: 90th percentile, thousandths of the key's reach.
-    pub settle: u16,
     pub presses: usize,
 }
 
@@ -466,98 +814,42 @@ fn percentile(v: &mut [f64], p: f64) -> f64 {
     v[(((v.len() - 1) as f64) * p).round() as usize]
 }
 
-/// Measures the owner's presses from a capture: reach per key, the slowest deliberate descent and the settling. Only
-/// keys with at least [`MIN_PRESSES`] presses give a reach; the two global numbers pool every key.
+/// The reach of every key with at least [`MIN_PRESSES`] deliberate presses in a capture: the depth of the shallowest
+/// deliberate press (10th percentile of the peaks). The rest of the engine's numbers are universal or come from
+/// `calib calibrate`; this is the one thing a bottom-out calibration cannot see, where this hand normally stops.
 pub fn measure(frames: &[CapFrame]) -> Measured {
     let map = StenoMap::LYK;
-    let prior = steno_common::strokecfg::default_reach();
     let mut keys = vec![None; NUM_KEYS];
-    let (mut stops, mut settles, mut presses) = (Vec::new(), Vec::new(), 0usize);
+    let mut presses = 0usize;
     for k in (0..NUM_KEYS).filter(|&k| map.is_steno(k)) {
-        // episodes: (frame range, peak)
-        let mut eps: Vec<(usize, usize, u16)> = Vec::new();
-        let mut cur: Option<(usize, u16)> = None;
-        for (i, f) in frames.iter().enumerate() {
+        let mut peaks: Vec<f64> = Vec::new();
+        let mut cur: Option<u16> = None;
+        for f in frames {
             let d = f.depth[k];
             match &mut cur {
-                Some((_, peak)) => {
+                Some(peak) => {
                     *peak = (*peak).max(d);
                     if d < PRESS_START / 2 {
-                        let (s, p) = cur.take().unwrap();
-                        eps.push((s, i, p));
+                        if f64::from(*peak) >= DELIBERATE {
+                            peaks.push(f64::from(*peak));
+                        }
+                        cur = None;
                     }
                 }
-                None if d >= PRESS_START => cur = Some((i, d)),
+                None if d >= PRESS_START => cur = Some(d),
                 None => {}
             }
         }
-        let mut peaks: Vec<f64> = eps
-            .iter()
-            .filter(|e| f64::from(e.2) >= DELIBERATE)
-            .map(|e| f64::from(e.2))
-            .collect();
-        let reach_pm = if peaks.len() >= MIN_PRESSES {
+        presses += peaks.len();
+        if peaks.len() >= MIN_PRESSES {
             let shallow = percentile(&mut peaks, 0.1);
             let reach = (shallow / 10.0)
                 .round()
                 .clamp(f64::from(MIN_REACH), f64::from(MAX_REACH)) as u8;
             keys[k] = Some((peaks.len(), shallow, reach));
-            f64::from(reach) * 10.0
-        } else {
-            f64::from(prior[k]) * 10.0
-        };
-        for &(s, e, peak) in &eps {
-            if f64::from(peak) < DELIBERATE {
-                continue;
-            }
-            presses += 1;
-            // stopping time: from the frame of the fastest rise, the distance still to go to the peak over that speed
-            let mut best = (0.0f64, s);
-            for i in s + 1..=e {
-                let dt = f64::from(frames[i].time_us.wrapping_sub(frames[i - 1].time_us)) / 1000.0;
-                if dt > 0.0 {
-                    let v =
-                        (f64::from(frames[i].depth[k]) - f64::from(frames[i - 1].depth[k])) / dt;
-                    if v > best.0 {
-                        best = (v, i);
-                    }
-                }
-            }
-            if best.0 > 0.0 {
-                let left = f64::from(peak) - f64::from(frames[best.1].depth[k]);
-                stops.push((left / best.0).max(0.0));
-            }
-            // plateau: the median from the peak until the key has fallen to 80 % of it
-            let ip = (s..=e).find(|&i| frames[i].depth[k] == peak).unwrap_or(s);
-            let plateau: Vec<f64> = (ip..=e)
-                .take_while(|&i| f64::from(frames[i].depth[k]) >= 0.8 * f64::from(peak))
-                .map(|i| f64::from(frames[i].depth[k]))
-                .collect();
-            if plateau.len() >= 5 {
-                let mut p = plateau;
-                let med = percentile(&mut p, 0.5);
-                settles.push((f64::from(peak) - med) / reach_pm * 1000.0);
-            }
         }
     }
-    let stop = if stops.len() >= MIN_PRESSES {
-        (percentile(&mut stops, 0.5) * 10.0)
-            .round()
-            .clamp(1.0, 100.0) as u8
-    } else {
-        steno_common::strokecfg::DEFAULT_STOP
-    };
-    let settle = if settles.len() >= MIN_PRESSES {
-        percentile(&mut settles, 0.9).round().clamp(0.0, 400.0) as u16
-    } else {
-        steno_common::strokecfg::DEFAULT_SETTLE
-    };
-    Measured {
-        keys,
-        stop,
-        settle,
-        presses,
-    }
+    Measured { keys, presses }
 }
 
 /// A stroke of the replay.
@@ -568,7 +860,7 @@ pub struct Replayed {
     pub lines: Vec<String>,
 }
 
-fn how_text(h: u8) -> &'static str {
+const fn how_text(h: u8) -> &'static str {
     match h {
         how::DEPTH => "arrived: reached the depth asked of it",
         how::PROJECTED => {
@@ -586,12 +878,21 @@ pub fn replay(
     cfg: &DepthStrokeCfg,
     refs: &Refs,
 ) -> (Vec<Replayed>, Vec<(u32, u32)>) {
+    replay_tuned(Tuning::FROZEN, frames, cfg, refs)
+}
+
+pub fn replay_tuned(
+    tun: Tuning,
+    frames: &[CapFrame],
+    cfg: &DepthStrokeCfg,
+    refs: &Refs,
+) -> (Vec<Replayed>, Vec<(u32, u32)>) {
     let map = StenoMap::LYK;
     let (mut ds, mut cap) = (DepthStroke::new(), Capture::new(map));
     let mut down = [false; NUM_KEYS];
     let mut new = Vec::new();
     for f in frames {
-        let virt = *ds.step(cfg, refs, &map, &f.depth, f.time_us);
+        let virt = *ds.step_tuned(&tun, cfg, refs, &map, &f.depth, f.time_us);
         let ms = f.time_us / 1000;
         for pass in [false, true] {
             for i in 0..NUM_KEYS {
@@ -741,20 +1042,18 @@ mod tests {
         let f = fake();
         let out = go(&f, "get steno").unwrap();
         assert!(out.contains("depth strokes off"), "{out}");
-        let out = go(&f, "set steno --enable on --stop 22 --settle 90").unwrap();
-        assert!(
-            out.contains("ON") && out.contains("22 tenths") && out.contains("90 thousandths"),
-            "{out}"
-        );
-        assert!(go(&f, "set steno --stop 0").is_err());
-        assert!(go(&f, "set steno --settle 401").is_err());
-        // no dial, preset, window or policy exists any more
+        let out = go(&f, "set steno --enable on").unwrap();
+        assert!(out.contains("ON"), "{out}");
+        // no dial, preset, window, policy or any measured-number setting exists
         for gone in [
             "--dial 5",
             "--preset fast",
             "--grace-ms 9",
             "--policy old",
             "--line 800",
+            "--stop 20",
+            "--settle 60",
+            "--adapt on",
         ] {
             assert!(go(&f, &format!("set steno {gone}")).is_err(), "{gone}");
         }
@@ -762,8 +1061,7 @@ mod tests {
         let r = go(&f, "reach steno").unwrap();
         assert!(r.contains("R4C2 77") && r.contains("T1 64"), "{r}");
         assert!(go(&f, "reach-set steno R4C2=20").is_err());
-        // parameters never touch the reach
-        go(&f, "set steno --settle 70").unwrap();
+        go(&f, "set steno --enable off").unwrap();
         assert!(go(&f, "reach steno").unwrap().contains("R4C2 77"));
     }
 
@@ -825,7 +1123,6 @@ mod tests {
         std::fs::write(&file, synth(&strokes, 800.0)).unwrap();
         let out = go(&f, &format!("reach-from {} --apply steno", file.display())).unwrap();
         assert!(out.contains("2 keys set in slot 2"), "{out}");
-        assert!(out.contains("stopping time of a deliberate press"), "{out}");
         assert!(go(&f, "reach steno").unwrap().contains("R4C2 80"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -861,5 +1158,87 @@ mod tests {
             let r = crate::profiles::split_pub(&a).and_then(|(w, f)| parse(&w, &f));
             assert!(r.is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn targets_and_alignment_count_what_went_wrong() {
+        let map = StenoMap::LYK;
+        let b = |ids: &[&str]| {
+            ids.iter()
+                .map(|i| map.bits(steno_common::keytable::key_index(i).unwrap()))
+                .fold(0, |a, x| a | x)
+        };
+        let t = parse_targets("# a comment\nR4C2 R3C3\n\nT2, R4C3 # more\n").unwrap();
+        assert_eq!(t, vec![b(&["R4C2", "R3C3"]), b(&["T2", "R4C3"])]);
+        assert!(parse_targets("R9C9").is_err() && parse_targets("# nothing").is_err());
+        let (s, t, k, p) = (b(&["R4C2"]), b(&["R3C3"]), b(&["R4C3"]), b(&["R3C4"]));
+        let (c, _) = align(&[s | t, k], &[s | t, k]);
+        assert_eq!((c.exact, c.errors()), (2, 0));
+        let (c, _) = align(&[s, t, k], &[s | t, k]);
+        assert_eq!((c.splits, c.exact, c.errors()), (1, 1, 3));
+        let (c, _) = align(&[s | t], &[s, t]);
+        assert_eq!((c.merges, c.exact), (1, 0));
+        let (c, _) = align(&[s | p, k], &[s | t, k]);
+        assert_eq!((c.dropped_keys, c.extra_keys, c.exact), (1, 1, 1));
+        let (c, _) = align(&[s, k], &[s]);
+        assert_eq!((c.extra_strokes, c.exact), (1, 1));
+        let (c, _) = align(&[s], &[s, k]);
+        assert_eq!((c.missing_strokes, c.exact), (1, 1));
+    }
+
+    #[test]
+    fn score_compares_the_engine_and_the_plain_rule_on_the_owners_own_strokes() {
+        let strokes: Vec<(&[&str], f64)> = (0..12)
+            .map(|i| {
+                if i % 2 == 0 {
+                    (&["R4C2", "R3C3"][..], 0.0)
+                } else {
+                    (&["T2"][..], 0.0)
+                }
+            })
+            .collect();
+        let frames = parse_capture(&synth(&strokes, 990.0)).unwrap();
+        let meant = parse_targets(&"R4C2 R3C3\nT2\n".repeat(6)).unwrap();
+        let mut c = DepthStrokeCfg::OFF;
+        c.enabled = true;
+        let s = score(&frames, &c, &DEFAULT_REFS, &meant);
+        assert_eq!((s.new.exact, s.new.errors()), (12, 0), "{:?}", s.new);
+        assert_eq!((s.old.exact, s.old.errors()), (12, 0), "{:?}", s.old);
+        let text = score_text(&frames, &c, &DEFAULT_REFS, &meant);
+        assert!(
+            text.contains("depth strokes") && text.contains("all keys up"),
+            "{text}"
+        );
+        // wrong targets show up as errors, for both
+        let wrong = parse_targets(&"R4C2\nT2\n".repeat(6)).unwrap();
+        assert!(score(&frames, &c, &DEFAULT_REFS, &wrong).new.errors() > 0);
+    }
+
+    #[test]
+    fn fit_is_a_development_tool_that_applies_nothing() {
+        let strokes: Vec<(&[&str], f64)> = (0..16)
+            .map(|i| {
+                if i % 2 == 0 {
+                    (&["R4C2", "R3C3"][..], 0.0)
+                } else {
+                    (&["T2"][..], 0.0)
+                }
+            })
+            .collect();
+        let frames = parse_capture(&synth(&strokes, 990.0)).unwrap();
+        let meant = parse_targets(&"R4C2 R3C3\nT2\n".repeat(8)).unwrap();
+        let mut c = DepthStrokeCfg::OFF;
+        c.enabled = true;
+        let text = fit_text(&frames, &c, &DEFAULT_REFS, &meant);
+        assert!(
+            text.contains("nothing is applied") && text.contains("frozen"),
+            "{text}"
+        );
+        assert!(
+            text.contains("verdict: the frozen constants are as good as any"),
+            "{text}"
+        );
+        // the same fit twice gives the same report
+        assert_eq!(fit_text(&frames, &c, &DEFAULT_REFS, &meant), text);
     }
 }

@@ -11,11 +11,10 @@
 //! - `enabled`;
 //! - per key, `reach`: the depth (percent of travel) of the shallowest deliberate press of that key, measured from a
 //!   capture (`calib stroke reach-from`); a manual value is a correction of a wrong measurement;
-//! - two numbers measured from the same capture: `stop` (how long a deliberate press takes to stop, the distance it
-//!   still travels after its fastest moment divided by that speed: tenths of a millisecond) and `settle` (how far a key
-//!   relaxes from its deepest point onto its plateau, thousandths of its reach).
 //!
-//! Everything else the engine needs comes from the calibration (`refs`): rest and held-down noise, spring speed.
+//! Nothing else is configurable. Everything else the engine needs comes from the calibration (`refs`: rest and
+//! held-down noise, spring speed) and from a few universal constants in the key's own units, fixed in the firmware
+//! (`steno_hands::depthstroke::Tuning`).
 //!
 //! Depths are thousandths of travel after the dead zones (0 = rest, 1000 = bottom-out). The defaults below are
 //! starting points, UNVERIFIED on hardware, flagged GUESS in the design note.
@@ -34,14 +33,6 @@ pub mod flag {
 
 pub const MIN_REACH: u8 = 30;
 pub const MAX_REACH: u8 = 100;
-/// How long a deliberate press takes to stop, tenths of a millisecond, when none was measured. GUESS: a finger
-/// decelerates over a few milliseconds.
-pub const DEFAULT_STOP: u8 = 20;
-pub const MIN_STOP: u8 = 1;
-pub const MAX_STOP: u8 = 100;
-/// How far a key relaxes after its deepest point, thousandths of its reach, when none was measured. GUESS.
-pub const DEFAULT_SETTLE: u16 = 60;
-pub const MAX_SETTLE: u16 = 400;
 
 /// How deep a key is usually pressed (percent of the travel), from where it sits.
 ///
@@ -116,10 +107,6 @@ pub const fn default_reach() -> [u8; NUM_KEYS] {
 pub struct DepthStrokeCfg {
     /// Judge the steno keys by their arrivals and departures (off: today's fixed 90 / 85 % thresholds and "all keys up").
     pub enabled: bool,
-    /// How long a deliberate press takes to stop: tenths of a millisecond.
-    pub stop: u8,
-    /// How far a key relaxes from its deepest point onto the plateau it is held at, thousandths of its reach.
-    pub settle: u16,
     /// Per key: the depth (percent of travel) of the shallowest deliberate press of this key.
     pub reach: [u8; NUM_KEYS],
 }
@@ -130,19 +117,11 @@ impl DepthStrokeCfg {
     pub const fn new() -> Self {
         Self {
             enabled: false,
-            stop: DEFAULT_STOP,
-            settle: DEFAULT_SETTLE,
             reach: default_reach(),
         }
     }
 
     pub const fn validate(&self) -> Result<(), &'static str> {
-        if self.stop < MIN_STOP || self.stop > MAX_STOP {
-            return Err("stop time must be 1..=100 tenths of a millisecond");
-        }
-        if self.settle > MAX_SETTLE {
-            return Err("settle must be 0..=400 thousandths of the reach");
-        }
         let mut i = 0;
         while i < NUM_KEYS {
             if self.reach[i] < MIN_REACH || self.reach[i] > MAX_REACH {
@@ -155,25 +134,19 @@ impl DepthStrokeCfg {
 
     /// The parameters (without the reach), [`PARAMS_LEN`] bytes.
     pub fn encode_params(&self) -> [u8; PARAMS_LEN] {
-        let s = self.settle.to_le_bytes();
         let mut b = [0u8; PARAMS_LEN];
         b[0] = u8::from(self.enabled);
-        b[1] = self.stop;
-        b[2] = s[0];
-        b[3] = s[1];
         b
     }
 
     /// Structural decode of the parameters on top of `self` (the reach stays), then `validate`.
     pub fn decode_params(&self, b: &[u8]) -> Option<Self> {
         let b = b.get(..PARAMS_LEN)?;
-        if b[0] & !flag::ALL != 0 || b[4..].iter().any(|&x| x != 0) {
+        if b[0] & !flag::ALL != 0 || b[1..].iter().any(|&x| x != 0) {
             return None;
         }
         let c = Self {
             enabled: b[0] & flag::ENABLED != 0,
-            stop: b[1],
-            settle: u16::from_le_bytes([b[2], b[3]]),
             reach: self.reach,
         };
         c.validate().ok()?;
@@ -227,7 +200,6 @@ mod tests {
         let c = DepthStrokeCfg::default();
         assert!(!c.enabled);
         assert_eq!(c.validate(), Ok(()));
-        assert_eq!(c.stop, DEFAULT_STOP);
     }
 
     #[test]
@@ -248,8 +220,6 @@ mod tests {
     fn encode_decode_roundtrip() {
         let mut c = DepthStrokeCfg::OFF;
         c.enabled = true;
-        c.stop = 22;
-        c.settle = 91;
         c.reach[5] = 71;
         assert_eq!(DepthStrokeCfg::decode(&c.encode()), Some(c));
     }
@@ -259,8 +229,7 @@ mod tests {
         let good = DepthStrokeCfg::OFF.encode();
         for (at, v) in [
             (0, 2u8),
-            (1, 0),
-            (1, 101),
+            (1, 1),
             (3, 255),
             (4, 1),
             (15, 1),
@@ -289,6 +258,12 @@ mod tests {
         let c = DepthStrokeCfg::decode_v3(&old).unwrap();
         assert!(!c.enabled);
         assert_eq!(c.reach[5], 71);
-        assert_eq!((c.stop, c.settle), (DEFAULT_STOP, DEFAULT_SETTLE));
+        assert_eq!(
+            c,
+            DepthStrokeCfg {
+                reach: c.reach,
+                ..DepthStrokeCfg::OFF
+            }
+        );
     }
 }

@@ -1,6 +1,7 @@
-//! The measured reference frame of one key: what the engines read to decide what is "moving at all", "holding",
-//! "let go" and "arrived", so that those words mean the same in the stroke engine (`steno_hands::depthstroke`) and the
-//! knobs (`knob`).
+//! The measured reference frame of one key.
+//!
+//! What the engines read to decide what is "moving at all", "holding", "let go" and "arrived", so that those words mean
+//! the same in the stroke engine (`steno_hands::depthstroke`) and the knobs (`knob`).
 //!
 //! Everything here comes from `calib calibrate` (rest and bottom readings, the rest noise with all fingers off, the
 //! held-down noise while a finger leans on the key) and from the spring-return speed it times in the press phase
@@ -13,8 +14,9 @@ use crate::calib::{CLIP_MARGIN, HELD_NOISY_PM, KeyCal, KeyCalibration, NOISY_RES
 use crate::keytable::NUM_KEYS;
 use crate::settings::{KNOB_SPRING_SPEED, TRAVEL_FULL};
 
-/// Held-down noise assumed, as a multiple of the rest noise, for a key whose held-down noise was never measured (a page
-/// from before it, or no lean seen). GUESS: a finger leaning on the key wobbles more than the empty rest does; how
+/// Held-down noise assumed, as a multiple of the rest noise, for a key never leant on.
+///
+/// For a key whose held-down noise was never measured (a page from before it, or no lean seen). GUESS: a finger leaning on the key wobbles more than the empty rest does; how
 /// much is exactly what the lean step measures.
 pub const HELD_FROM_REST: u16 = 4;
 

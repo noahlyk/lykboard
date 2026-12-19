@@ -1,13 +1,15 @@
 // A port of steno_hands::depthstroke::DepthStroke::step (firmware/hands/src/depthstroke.rs), integer arithmetic and all.
 // Left out: the join-key holder (the explainer scenarios use none).
 // Kept in step by firmware/hands/tests/golden.rs + firmware/tools/check-explainer.js (same traces, same edges, same strokes).
-const SPEED_WINDOW_US = 2000, KNEE_PERCENT = 70, STOP_PER_TENTH_US = 100;
+const SPEED_WINDOW_US = 2000, KNEE_PERCENT = 70;
 const HOW = { 1: 'arrived: reached the depth asked of it', 2: 'arrived: slowing down, its stopping distance reaches the depth asked of it', 3: 'arrived: held still with others, together one regular press', 4: 'left: never got the depth asked of it' };
 const u32 = (x) => x >>> 0;
 const c1000 = (x) => Math.min(1000, x);
 
-// cfg: {settle, stop}; ref: {noise, held, spring} of a key (thousandths of travel, spring per ms); reach: percent
-function levels(cfg, ref, reachPct) {
+// The universal constants (Tuning::FROZEN in the Rust): the same for every hand.
+const SETTLE_PM = 60, STOP_PM = 200;
+// ref: {noise, held, spring} of a key (thousandths of travel, spring per ms); reach: percent
+function levels(ref, reachPct) {
   const r = reachPct * 10;
   const gr = ref.noise * 2 + 2;
   const heldInUse = ref.held !== 0 ? ref.held : ref.noise * 4;
@@ -15,21 +17,21 @@ function levels(cfg, ref, reachPct) {
   const lo = Math.max(Math.trunc(r / 5), gr);
   const mid = Math.max(Math.trunc(r * 2 / 5), lo + gr);
   const regular = Math.max(Math.max(r - gh, 0), mid + gr);
-  const margin = Math.max(gh, Math.trunc(cfg.settle * r / 1000));
+  const margin = Math.max(gh, Math.trunc(SETTLE_PM * r / 1000));
   return { reach: c1000(r), lo: c1000(lo), mid: c1000(mid), regular: c1000(regular), gr: c1000(gr), gh: c1000(gh), margin: c1000(margin) };
 }
 
-function makeEngine(cfg, refs, reach, keyIdx) {
+function makeEngine(refs, reach, keyIdx) {
   const T = {}, LV = {};
   for (const k of keyIdx) {
     T[k] = { phase: 'I', how: 0, d: 0, peak: 0, low: 0, q: 0, ask: 0, r0d: 0, r1d: 0, r0t: 0, r1t: 0 };
-    LV[k] = levels(cfg, refs[k] ?? refs.all, reach[k] ?? 100);
+    LV[k] = levels(refs[k] ?? refs.all, reach[k] ?? 100);
   }
   const springOf = (k) => { const s = (refs[k] ?? refs.all).spring; return s === 0 ? 100 : s; };
   const st = { primed: false, open: new Set(), z: 0, strokes: 0, rejects: [] };
   const out = {};
   const traces = [];
-  const stopUs = cfg.stop * STOP_PER_TENTH_US;
+  const stopUs = (k) => Math.trunc(Math.trunc(1000000 / springOf(k)) * STOP_PM / 1000);
 
   const engagement = (peak, lv) => {
     const span = Math.max(Math.max(lv.regular - lv.lo, 0), 1);
@@ -51,7 +53,7 @@ function makeEngine(cfg, refs, reach, keyIdx) {
     const v = fallRatio(t, now, spring);
     return Math.max(byDepth, Math.trunc(v * 1000 / (v + 1000)));
   };
-  const landing = (t, now, gh) => {
+  const landing = (t, now, gh, stopUs) => {
     const newUs = u32(now - t.r1t), oldUs = u32(t.r1t - t.r0t);
     if (oldUs < SPEED_WINDOW_US || newUs === 0) return null;
     const rn = t.d - t.r1d, ro = t.r1d - t.r0d;
@@ -122,7 +124,7 @@ function makeEngine(cfg, refs, reach, keyIdx) {
       let got = 0;
       if (t.d >= ask) got = 1;
       else if (t.d >= lv.mid) {
-        const l = landing(t, now, lv.gh);
+        const l = landing(t, now, lv.gh, stopUs(k));
         if (l && l[1] && l[0] >= ask) got = 2;
       }
       if (got !== 0) {

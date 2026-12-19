@@ -31,12 +31,11 @@ const rround = (x) => (x < 0 ? -Math.round(-x) : Math.round(x));
 let bad = 0, total = 0;
 const rows = (v) => v.map((e) => [e.key, e.how, e.peak, e.ask, e.release]);
 for (const sc of golden.scenarios) {
-  const cfg = { settle: sc.settle, stop: sc.stop };
   const refs = { all: { noise: Math.trunc(sc.held / 3), held: sc.held, spring: 100 } };
   const reach = {}; const idx = [];
   for (const k of sc.keys) { reach[k.idx] = k.reach; idx.push(k.idx); }
   idx.sort((a, b) => a - b);
-  const eng = makeEngine(cfg, refs, reach, idx);
+  const eng = makeEngine(refs, reach, idx);
   const prev = {}; const edges = []; const strokes = [];
   let x = 12345, seen = 0;
   const steps = Math.trunc(sc.duration_ms * 1000 / golden.step_us);

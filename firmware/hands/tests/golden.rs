@@ -32,7 +32,6 @@ struct Scenario {
     duration_ms: u32,
     /// Held-down noise of every key (rest noise is a third of it), thousandths of travel.
     held: u16,
-    settle: u16,
     keys: Vec<Key>,
 }
 
@@ -66,7 +65,6 @@ fn scenarios() -> Vec<Scenario> {
         noise: false,
         duration_ms,
         held: 0,
-        settle: 60,
         keys,
     };
     vec![
@@ -261,30 +259,29 @@ fn depth_at(points: &[(f64, f64)], t_ms: f64) -> f64 {
     points[points.len() - 1].1
 }
 
+/// (scan, z, keys with how, peak, ask, release; touches that left)
+type StrokeRow = (u32, u16, Vec<[u16; 5]>, Vec<[u16; 5]>);
+
 struct Run {
     edges: Vec<(u32, usize, bool)>,
-    /// (scan, z, keys with how, peak, ask, release; touches that left)
-    strokes: Vec<(u32, u16, Vec<[u16; 5]>, Vec<[u16; 5]>)>,
+    strokes: Vec<StrokeRow>,
 }
 
 fn setup(sc: &Scenario) -> (DepthStrokeCfg, steno_common::refs::Refs) {
     let mut cfg = DepthStrokeCfg::OFF;
     cfg.enabled = true;
-    cfg.settle = sc.settle;
     for key in &sc.keys {
         if let Some(r) = key.reach {
             cfg.reach[key_index(key.id).unwrap()] = r;
         }
     }
     let mut refs = DEFAULT_REFS;
-    for r in &mut refs {
-        *r = KeyRefs {
-            noise: sc.held / 3,
-            held: sc.held,
-            spring: 100,
-            flags: 1,
-        };
-    }
+    refs.fill(KeyRefs {
+        noise: sc.held / 3,
+        held: sc.held,
+        spring: 100,
+        flags: 1,
+    });
     (cfg, refs)
 }
 
@@ -343,11 +340,10 @@ fn render() -> String {
     let mut j = String::from("{\n  \"step_us\": 125,\n  \"scenarios\": [\n");
     let all = scenarios();
     for (n, sc) in all.iter().enumerate() {
-        let (cfg, _) = setup(sc);
         let _ = writeln!(
             j,
-            "    {{\"name\": \"{}\", \"title\": \"{}\", \"story\": \"{}\", \"noise\": {}, \"duration_ms\": {}, \"held\": {}, \"settle\": {}, \"stop\": {}, \"keys\": [",
-            sc.name, sc.title, sc.story, sc.noise, sc.duration_ms, sc.held, sc.settle, cfg.stop
+            "    {{\"name\": \"{}\", \"title\": \"{}\", \"story\": \"{}\", \"noise\": {}, \"duration_ms\": {}, \"held\": {}, \"keys\": [",
+            sc.name, sc.title, sc.story, sc.noise, sc.duration_ms, sc.held
         );
         for (m, key) in sc.keys.iter().enumerate() {
             let idx = key_index(key.id).unwrap();

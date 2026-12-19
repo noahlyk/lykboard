@@ -16,12 +16,30 @@
 // Test code: the pedantic and nursery lints add nothing here.
 #![allow(clippy::pedantic, clippy::nursery)]
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::refs::{DEFAULT_REFS, KeyRefs, Refs};
 use steno_common::strokecfg::DepthStrokeCfg;
 use steno_hands::capture::StenoMap;
-use steno_hands::depthstroke::{DepthStroke, Levels, how};
+use steno_hands::depthstroke::{DepthStroke, Levels, Tuning, how};
+
+thread_local! {
+    /// The universal constants this test thread runs the engine with (the frozen ones unless a test changes them).
+    static TUNING: Cell<Tuning> = const { Cell::new(Tuning::FROZEN) };
+}
+
+fn tuning() -> Tuning {
+    TUNING.with(Cell::get)
+}
+
+fn set_tuning(t: Tuning) {
+    TUNING.with(|c| c.set(t));
+}
+
+fn lv(cfg: &DepthStrokeCfg, refs: &steno_common::refs::KeyRefs, k: usize) -> Levels {
+    Levels::tuned(&tuning(), cfg, refs, k)
+}
 
 const fn at(id: &str) -> usize {
     match key_index(id) {
@@ -130,7 +148,7 @@ fn run(
             let mut d = v as i32;
             if let Some((amps, _)) = noise {
                 let (rest, held) = amps[*k % amps.len()];
-                let lv = Levels::of(cfg, &refs[*k], *k);
+                let lv = lv(cfg, &refs[*k], *k);
                 let amp = i32::from(if v >= f64::from(lv.mid) { held } else { rest }) / 2;
                 if amp > 0 {
                     d += rng.range(-i64::from(amp), i64::from(amp)) as i32;
@@ -142,7 +160,7 @@ fn run(
             ds.reset_state();
         }
         let now = clock0.wrapping_add(n as u32 * STEP_US);
-        let o = *ds.step(cfg, refs, &map, &depth, now);
+        let o = *ds.step_tuned(&tuning(), cfg, refs, &map, &depth, now);
         let mut ups = vec![];
         for k in 0..NUM_KEYS {
             if o[k] && !prev[k] {
@@ -264,13 +282,13 @@ struct Spec {
 
 /// The depth at which a ramp at `v` per ms arrives: the regular depth less the stopping distance, not above the depth where
 /// speed starts to count.
-fn arrival_depth(cfg: &DepthStrokeCfg, lv: &Levels, v: f64) -> f64 {
-    let stop_ms = f64::from(cfg.stop) / 10.0;
+fn arrival_depth(spring: u8, lv: &Levels, v: f64) -> f64 {
+    let stop_ms = f64::from(tuning().stop_us(spring)) / 1000.0;
     (f64::from(lv.regular) - v * stop_ms).max(f64::from(lv.mid) + f64::from(lv.gr))
 }
 
-fn depth_of(cfg: &DepthStrokeCfg, sp: &Spec, lv: &Levels, t: f64) -> f64 {
-    let t0 = sp.arrive - arrival_depth(cfg, lv, sp.descent) / sp.descent;
+fn depth_of(spring: u8, sp: &Spec, lv: &Levels, t: f64) -> f64 {
+    let t0 = sp.arrive - arrival_depth(spring, lv, sp.descent) / sp.descent;
     let up = (sp.descent * (t - t0)).clamp(0.0, sp.peak);
     let tl = sp.release - f64::from(lv.margin) / sp.lift;
     if t < tl {
@@ -373,9 +391,10 @@ fn fns_of(f: &Frame, specs: &[Spec]) -> Vec<Box<dyn Fn(f64) -> f64>> {
     specs
         .iter()
         .map(|sp| {
-            let lv = Levels::of(&f.cfg, &f.refs[sp.key], sp.key);
-            let (sp, cfg) = (*sp, f.cfg);
-            Box::new(move |t| depth_of(&cfg, &sp, &lv, t)) as Box<dyn Fn(f64) -> f64>
+            let lv = lv(&f.cfg, &f.refs[sp.key], sp.key);
+            let spring = f.refs[sp.key].spring_speed();
+            let sp = *sp;
+            Box::new(move |t| depth_of(spring, &sp, &lv, t)) as Box<dyn Fn(f64) -> f64>
         })
         .collect()
 }
@@ -436,7 +455,7 @@ fn oracle(f: &Frame, specs: &[Spec], t_end: f64) -> Vec<Vec<usize>> {
             for &i in &open {
                 let d = fns[i](t).round().clamp(0.0, 1000.0);
                 peaks[i] = peaks[i].max(d);
-                let lv = Levels::of(&f.cfg, &f.refs[specs[i].key], specs[i].key);
+                let lv = lv(&f.cfg, &f.refs[specs[i].key], specs[i].key);
                 let fall = ((peaks[i] - d) as u64).saturating_sub(u64::from(lv.gh));
                 num += if d as u64 + u64::from(lv.gr) <= u64::from(lv.lo) {
                     1000
@@ -862,20 +881,20 @@ fn switching_off_forgets_everything() {
     let mut cfg = f.cfg;
     for n in 0..400u32 {
         d[KEYS[0]] = (n * 8).min(1000) as u16;
-        ds.step(&cfg, &f.refs, &map, &d, n * STEP_US);
+        ds.step_tuned(&tuning(), &cfg, &f.refs, &map, &d, n * STEP_US);
     }
     assert!(ds.keys()[KEYS[0]]);
     cfg.enabled = false;
-    ds.step(&cfg, &f.refs, &map, &d, 500 * STEP_US);
+    ds.step_tuned(&tuning(), &cfg, &f.refs, &map, &d, 500 * STEP_US);
     cfg.enabled = true;
-    ds.step(&cfg, &f.refs, &map, &d, 501 * STEP_US);
+    ds.step_tuned(&tuning(), &cfg, &f.refs, &map, &d, 501 * STEP_US);
     assert!(
         !ds.keys()[KEYS[0]],
         "a key held through the switch is a ghost: it needs a new press"
     );
     d[KEYS[0]] = 0;
     for n in 502..600u32 {
-        ds.step(&cfg, &f.refs, &map, &d, n * STEP_US);
+        ds.step_tuned(&tuning(), &cfg, &f.refs, &map, &d, n * STEP_US);
     }
     assert!(!ds.busy());
 }
@@ -1234,11 +1253,13 @@ fn an_early_tap_does_not_split_a_chord_of_three_but_seals_a_pair() {
     assert_eq!(sets(&o), want(&[&[S, T, K]]));
 }
 
-/// Settling is measured, not assumed: S lands, overshoots to the bottom and relaxes 10 % onto its plateau. With the settling
-/// measured at 150 the relaxation is staying and T, landing later, joins; with the default of 60 it would be taken for a
-/// lift, and T would be a second stroke.
+/// The hand's own shake sets the margin: S lands, overshoots to the bottom and relaxes 10 % onto its plateau. On a key
+/// whose held-down noise was measured at 6 (a steady bottom) that relaxation is more than the key's noise and the
+/// settling of a held key: it is taken for a lift, and T, landing later, is a second stroke. On a key whose bottom
+/// wobbles by 60 when leaned on (a heavy or shaky hand: measured) the same relaxation is inside what that hand does
+/// anyway: staying, and T joins. Nothing is set by hand: the difference between the hands is in the measured frame.
 #[test]
-fn settling_is_a_measured_quantity() {
+fn the_measured_held_down_noise_sets_the_margin() {
     let keys = [
         (
             S,
@@ -1254,16 +1275,15 @@ fn settling_is_a_measured_quantity() {
         ),
         (T, press(100.0, 40.0, 1000.0, 50.0, 100.0)),
     ];
-    let mut cfg = cfg_on();
-    cfg.settle = 150;
+    let steady = frame_of(&[1.0], 100, 2, 6);
     assert_eq!(
-        sets(&go(&cfg, &DEFAULT_REFS, &keys, 400.0)),
-        want(&[&[S, T]])
-    );
-    cfg.settle = 60;
-    assert_eq!(
-        sets(&go(&cfg, &DEFAULT_REFS, &keys, 400.0)),
+        sets(&go(&steady.cfg, &steady.refs, &keys, 400.0)),
         want(&[&[S], &[T]])
+    );
+    let shaky = frame_of(&[1.0], 100, 20, 60);
+    assert_eq!(
+        sets(&go(&shaky.cfg, &shaky.refs, &keys, 400.0)),
+        want(&[&[S, T]])
     );
 }
 
@@ -1302,8 +1322,7 @@ fn a_beginner_and_an_elite_typist_get_the_same_strokes_for_the_same_order() {
         )
     };
     let beginner = {
-        let mut f = frame_of(&[0.7], 60, 10, 50);
-        f.cfg.settle = 200;
+        let f = frame_of(&[0.7], 60, 10, 50);
         let st = Style {
             gap: 400.0,
             descent: 6.0,
@@ -1743,8 +1762,11 @@ fn sweep_the_spring_against_the_lift() {
     for spring in (30..=200).step_by(2) {
         let mut refs = DEFAULT_REFS;
         refs[S].spring = spring as u8;
-        let mut cfg = cfg_on();
-        cfg.settle = 400;
+        set_tuning(Tuning {
+            settle_pm: 400,
+            ..Tuning::FROZEN
+        });
+        let cfg = cfg_on();
         let p = vec![
             (0.0, 0.0),
             (10.0, 0.0),
@@ -1810,7 +1832,7 @@ fn the_score_moves_by_no_more_than_the_noise_allows() {
         .collect();
     let clean = run(&f.cfg, &f.refs, &traces, 300.0, 0, None, &[]);
     let amps = vec![(0u16, held); NUM_KEYS];
-    let lv = Levels::of(&f.cfg, &f.refs[S], S);
+    let lv = lv(&f.cfg, &f.refs[S], S);
     let by_depth = 1000.0 * f64::from(held) / f64::from(lv.margin);
     let by_speed = 1000.0 * (f64::from(held) / 2.0) / 70.0 / 1.0;
     let bound = by_depth.max(by_speed) + 10.0;
@@ -1994,7 +2016,7 @@ fn co_engaged(f: &Frame, specs: &[Spec], t_end: f64) -> Vec<Vec<bool>> {
             let d = fns[i](t).round().clamp(0.0, 1000.0);
             if t >= specs[i].arrive {
                 peaks[i] = peaks[i].max(d);
-                let lv = Levels::of(&f.cfg, &f.refs[specs[i].key], specs[i].key);
+                let lv = lv(&f.cfg, &f.refs[specs[i].key], specs[i].key);
                 on[i] = peaks[i] - d < f64::from(lv.margin);
             }
         }
@@ -2144,4 +2166,59 @@ fn the_online_strokes_are_an_offline_optimum_except_for_ghosts_and_slow_easers()
         counts[2] - fast[2],
         counts[3]
     );
+}
+
+/// The reasoned table for three keys (fast lifts), the cases that matter. Each row is an order of events
+/// (a = arrives, r = lets go, keys A B C) and the strokes the rule gives, with the reason:
+///
+/// | order | strokes | why |
+/// |---|---|---|
+/// | aA aB aC rA rB rC | {A B C} | all arrived before anything let go; one finger early is a third of the weight; the stroke is sent when the second lets go |
+/// | aA aB aC rA rB rC (A early by a lot) | {A B C} | the same: how early does not matter, only how much weight has left |
+/// | aA rA aB rB aC rC | {A} {B} {C} | each is gone before the next lands |
+/// | aA aB rA aC rB rC | {A B} {C} | chain roll: A letting go is half of {A B}, so it is sent; C lands after, B is a ghost. DEFENSIBLE ALTERNATIVE: {A} {B C} (B held through C); the offline score ties or prefers it: this is the ghost regret |
+/// | aA aB rA rB aC rC | {A B} {C} | a pair, then a key |
+/// | aA aB rB aC rC rA | {A B} {C} | a long-held A under later strokes: B's lift is half of {A B}; A is a ghost and joins nothing later. DEFENSIBLE ALTERNATIVES: {A} {B} {C}, or {A B C} |
+/// | aA aB rB aC rA rC | {A B} {C} | the same with A let go during C |
+#[test]
+fn the_triple_table_is_what_the_reasoning_says() {
+    let f = unit_frame();
+    let cases: [([usize; 6], &[&[usize]]); 6] = [
+        ([0, 1, 2, 0, 1, 2], &[&[0, 1, 2]]),
+        ([0, 0, 1, 1, 2, 2], &[&[0], &[1], &[2]]),
+        ([0, 1, 0, 2, 1, 2], &[&[0, 1], &[2]]),
+        ([0, 1, 0, 1, 2, 2], &[&[0, 1], &[2]]),
+        ([0, 1, 1, 2, 2, 0], &[&[0, 1], &[2]]),
+        ([0, 1, 1, 2, 0, 2], &[&[0, 1], &[2]]),
+    ];
+    for (order, want) in cases {
+        let specs = specs_for(&f, &order, Style::FAST);
+        let o = run_specs(&f, &specs, t_end_for(3, Style::FAST), 1, None);
+        let want: Vec<Vec<usize>> = want.iter().map(|s| s.to_vec()).collect();
+        assert_eq!(to_positions(&o), want, "order {order:?}");
+    }
+}
+
+/// A pair never has regret against the offline optimum, with fast or slow lifts.
+#[test]
+fn a_pair_is_always_an_offline_optimum() {
+    let f = unit_frame();
+    for st in [Style::FAST, Style::REF] {
+        for order in &orders(2) {
+            let specs = specs_for(&f, order, st);
+            let t_end = t_end_for(2, st);
+            let o = run_specs(&f, &specs, t_end, 1, None);
+            let co = co_engaged(&f, &specs, t_end);
+            let best = partitions(2)
+                .iter()
+                .map(|p| pair_score(p, &co))
+                .max()
+                .unwrap();
+            assert_eq!(
+                pair_score(&engine_partition(&o, 2), &co),
+                best,
+                "pair {order:?}"
+            );
+        }
+    }
 }

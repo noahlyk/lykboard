@@ -7,9 +7,10 @@
 //! # What it sees
 //!
 //! For every key, from its measured reference frame (`steno_common::refs`: rest and held-down noise, spring speed) and
-//! the owner's measurements (`DepthStrokeCfg`: reach, stopping time, settling): its depth, its speed, how far it has
-//! fallen from its deepest point. The only absolute line is the key's regular depth (its reach, less the noise of a
-//! held key); everything else is a comparison between two explanations or a quantity of the hand itself.
+//! its reach (`DepthStrokeCfg`): its depth, its speed, how far it has fallen from its deepest point. The only absolute
+//! line is the key's regular depth (its reach, less the noise of a held key); everything else is a comparison between
+//! two explanations or a quantity of the hand itself, in the key's own units. The few universal constants are in
+//! [`Tuning`] and are the same for every hand.
 //!
 //! # A key arrives
 //!
@@ -57,6 +58,33 @@ pub const SPEED_WINDOW_US: u32 = KNOB_SPEED_MS as u32 * 1000;
 pub const TRACES: usize = 4;
 pub const TRACE_KEYS: usize = 12;
 const REJECTS: usize = 6;
+
+/// The universal constants of the engine.
+///
+/// Numbers in the key's own units (its reach, its spring's traverse time), the same for a beginner and an elite typist,
+/// fixed in the firmware. They are not settings. Their derivation, and what labelled data
+/// would freeze them by optimisation, is in `firmware/docs/depth-strokes.md`; tests and the development scoring tool may
+/// run others through [`DepthStroke::step_tuned`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tuning {
+    /// How far a held key settles from its deepest point, thousandths of its reach (the margin of a lift).
+    pub settle_pm: u16,
+    /// How long a finger takes to stop, thousandths of the time its spring would take to return the whole travel
+    /// (200: a fifth: 2 ms at a spring of 100 per ms).
+    pub stop_pm: u16,
+}
+
+impl Tuning {
+    pub const FROZEN: Self = Self {
+        settle_pm: 60,
+        stop_pm: 200,
+    };
+
+    /// The stopping time of a key with spring speed `spring` (thousandths of travel per ms), in microseconds.
+    pub const fn stop_us(&self, spring: u8) -> u32 {
+        1_000_000 / (if spring == 0 { 1 } else { spring as u32 }) * self.stop_pm as u32 / 1000
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -142,13 +170,22 @@ pub struct Levels {
 
 impl Levels {
     pub fn of(cfg: &DepthStrokeCfg, refs: &steno_common::refs::KeyRefs, k: usize) -> Self {
+        Self::tuned(&Tuning::FROZEN, cfg, refs, k)
+    }
+
+    pub fn tuned(
+        tun: &Tuning,
+        cfg: &DepthStrokeCfg,
+        refs: &steno_common::refs::KeyRefs,
+        k: usize,
+    ) -> Self {
         let r = u32::from(cfg.reach_of(k));
         let gr = u32::from(refs.rest_guard());
         let gh = u32::from(refs.held_guard()).max(gr);
         let lo = (r / 5).max(gr);
         let mid = (r * 2 / 5).max(lo + gr);
         let regular = r.saturating_sub(gh).max(mid + gr);
-        let margin = gh.max(u32::from(cfg.settle) * r / 1000);
+        let margin = gh.max(u32::from(tun.settle_pm) * r / 1000);
         let c = |x: u32| x.min(1000) as u16;
         Self {
             reach: c(r),
@@ -410,6 +447,19 @@ impl DepthStroke {
         depth: &[u16; NUM_KEYS],
         now_us: u32,
     ) -> &[bool; NUM_KEYS] {
+        self.step_tuned(&Tuning::FROZEN, cfg, refs, map, depth, now_us)
+    }
+
+    /// [`Self::step`] with other universal constants (tests, the development scoring tool).
+    pub fn step_tuned(
+        &mut self,
+        tun: &Tuning,
+        cfg: &DepthStrokeCfg,
+        refs: &Refs,
+        map: &StenoMap,
+        depth: &[u16; NUM_KEYS],
+        now_us: u32,
+    ) -> &[bool; NUM_KEYS] {
         if cfg.enabled != self.was_on {
             self.reset_state();
             self.was_on = cfg.enabled;
@@ -417,7 +467,7 @@ impl DepthStroke {
         if !self.primed {
             // Whatever is already down stays out of it until it has come back up
             for k in 0..NUM_KEYS {
-                let lv = Levels::of(cfg, &refs[k], k);
+                let lv = Levels::tuned(tun, cfg, &refs[k], k);
                 let t = &mut self.keys[k];
                 t.d = depth[k];
                 t.r0d = depth[k];
@@ -433,7 +483,6 @@ impl DepthStroke {
             }
             self.primed = true;
         }
-        let stop_us = u32::from(cfg.stop) * 100;
         let mut joiners = 0u128;
         for k in 0..NUM_KEYS {
             if map.is_steno(k) && Self::holder(map, k) {
@@ -449,7 +498,7 @@ impl DepthStroke {
             if !map.is_steno(k) {
                 continue;
             }
-            let lv = Levels::of(cfg, &refs[k], k);
+            let lv = Levels::tuned(tun, cfg, &refs[k], k);
             let spring = spring_or_default(refs[k].spring);
             let t = &mut self.keys[k];
             t.d = depth[k];
@@ -474,7 +523,7 @@ impl DepthStroke {
                 }
             }
         }
-        self.z = if den == 0 { 0 } else { (num / den) as u16 };
+        self.z = num.checked_div(den).unwrap_or(0) as u16;
         let open_pulse = self.open != 0 && num * 2 < den * 1000;
         // Pass B: the keys that are not in anything yet
         let mut arrived = 0u128;
@@ -484,7 +533,7 @@ impl DepthStroke {
             if !map.is_steno(k) {
                 continue;
             }
-            let lv = Levels::of(cfg, &refs[k], k);
+            let lv = Levels::tuned(tun, cfg, &refs[k], k);
             let t = &mut self.keys[k];
             if t.phase == Phase::Latched {
                 t.low = t.low.min(t.d);
@@ -515,12 +564,17 @@ impl DepthStroke {
             let mut got = 0;
             if u32::from(t.d) >= ask {
                 got = how::DEPTH;
-            } else if t.d >= lv.mid {
-                if let Some((land, slowing)) = Self::landing(t, now_us, stop_us, lv.gh) {
-                    if slowing && land >= ask {
-                        got = how::PROJECTED;
-                    }
-                }
+            } else if t.d >= lv.mid
+                && let Some((land, slowing)) = Self::landing(
+                    t,
+                    now_us,
+                    tun.stop_us(spring_or_default(refs[k].spring)),
+                    lv.gh,
+                )
+                && slowing
+                && land >= ask
+            {
+                got = how::PROJECTED;
             }
             if got != 0 {
                 t.phase = Phase::Down;
@@ -563,7 +617,7 @@ impl DepthStroke {
             if floor > 0 {
                 for k in 0..NUM_KEYS {
                     if still & mask(k) != 0 && amps[k] >= floor {
-                        let lv = Levels::of(cfg, &refs[k], k);
+                        let lv = Levels::tuned(tun, cfg, &refs[k], k);
                         let t = &mut self.keys[k];
                         t.phase = Phase::Down;
                         t.how = how::GROUP;
@@ -577,11 +631,11 @@ impl DepthStroke {
         // The seal: half of the hand's weight has let go. All of the stroke goes out together, and only then do the keys
         // that arrived in this scan start the next one (key-ups before key-downs, as `Capture` expects).
         if self.open != 0 && num * 2 >= den * 1000 {
-            self.commit(cfg, refs, now_us);
+            self.commit(*tun, cfg, refs, now_us);
         }
         for k in 0..NUM_KEYS {
             if holder_up & mask(k) != 0 {
-                let lv = Levels::of(cfg, &refs[k], k);
+                let lv = Levels::tuned(tun, cfg, &refs[k], k);
                 let t = &mut self.keys[k];
                 t.phase = if u32::from(t.d) + u32::from(lv.gr) > u32::from(lv.lo) {
                     Phase::Latched
@@ -599,7 +653,7 @@ impl DepthStroke {
     }
 
     /// Seals the stroke: every key of it is let go (key-up edges in `out`), the ones still held become ghosts.
-    fn commit(&mut self, cfg: &DepthStrokeCfg, refs: &Refs, now_us: u32) {
+    fn commit(&mut self, tun: Tuning, cfg: &DepthStrokeCfg, refs: &Refs, now_us: u32) {
         let mut tr = NO_TRACE;
         tr.t_us = now_us;
         tr.z = self.z;
@@ -607,7 +661,7 @@ impl DepthStroke {
         while bits != 0 {
             let k = bits.trailing_zeros() as usize;
             bits &= bits - 1;
-            let lv = Levels::of(cfg, &refs[k], k);
+            let lv = Levels::tuned(&tun, cfg, &refs[k], k);
             let t = &mut self.keys[k];
             if (tr.n as usize) < TRACE_KEYS {
                 tr.keys[tr.n as usize] = TraceKey {

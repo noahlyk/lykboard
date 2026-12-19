@@ -32,8 +32,6 @@ use steno_common::strokecfg::{DepthStrokeCfg, PARAMS_LEN};
 const fn on() -> DepthStrokeCfg {
     let mut c = DepthStrokeCfg::OFF;
     c.enabled = true;
-    c.stop = 33;
-    c.settle = 120;
     c
 }
 
@@ -78,7 +76,7 @@ fn bad_stroke_requests_get_a_status() {
     raw[1] = NUM_SLOTS as u8;
     assert!(Request::decode_checked(&raw).is_err());
     // a value that does not validate (stop time 0), an unknown flag, a reserved byte, the reset byte
-    for (at, v) in [(3, 0u8), (2, 2), (2 + 14, 1), (2 + PARAMS_LEN, 2)] {
+    for (at, v) in [(3, 1u8), (2, 2), (2 + 14, 1), (2 + PARAMS_LEN, 2)] {
         let mut raw = good;
         raw[at] = v;
         assert!(Request::decode_checked(&raw).is_err(), "byte {at} = {v}");

@@ -40,9 +40,8 @@ fn what_was_not_measured_is_a_stated_default_and_is_flagged() {
     );
     // large held-down noise, rest noise high, clipping
     let r = KeyRefs::from_parts(2000, 4090, 60, 300, 80);
-    assert!(
-        r.flags & (flag::HELD_LARGE | flag::REST_NOISY | flag::CLIPPING)
-            == flag::HELD_LARGE | flag::REST_NOISY | flag::CLIPPING
-    );
-    assert!(KeyRefs::DEFAULT.flags & flag::CALIBRATED == 0);
+    let all = flag::HELD_LARGE | flag::REST_NOISY | flag::CLIPPING;
+    assert_eq!(r.flags & all, all);
+    let uncalibrated = KeyRefs::DEFAULT;
+    assert_eq!(uncalibrated.flags & flag::CALIBRATED, 0);
 }

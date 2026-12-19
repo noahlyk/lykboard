@@ -517,15 +517,13 @@ fn stroke_settings_are_saved_per_slot_and_default_off() {
     }
     let mut set = custom_set();
     set.slots[2].stroke.enabled = true;
-    set.slots[2].stroke.stop = 14;
-    set.slots[2].stroke.settle = 77;
     set.slots[2].stroke.reach[7] = 66;
     assert_eq!(ProfileSet::deserialize(&set.serialize()), Ok(set.clone()));
     assert!(!set.slots[1].stroke.enabled);
     // A stored value that does not validate rejects the page
     let mut page = set.serialize();
-    let at = HEADER_LEN + 2 * SLOT_LEN + SLOT_LEN_V2 + 1; // slot 2's stop time
-    page[at] = 0;
+    let at = HEADER_LEN + 2 * SLOT_LEN + SLOT_LEN_V2 + 1; // slot 2's first reserved byte
+    page[at] = 7;
     let crc = crc32(&page[..PAGE_CRC_OFFSET]);
     page[PAGE_CRC_OFFSET..PAGE_LEN].copy_from_slice(&crc.to_le_bytes());
     assert_eq!(
@@ -552,10 +550,6 @@ fn a_version_3_page_still_loads_with_the_feature_off_and_its_dial_ignored() {
     let loaded = ProfileSet::deserialize(&page).expect("loads");
     assert!(!loaded.slots[2].stroke.enabled, "the feature is off");
     assert_eq!(loaded.slots[2].stroke.reach[7], 66, "the reach is kept");
-    assert_eq!(
-        loaded.slots[2].stroke.stop,
-        steno_common::strokecfg::DEFAULT_STOP
-    );
     assert!(loaded.slots.iter().all(|s| !s.stroke.enabled));
 }
 

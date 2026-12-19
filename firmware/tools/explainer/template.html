@@ -66,7 +66,7 @@ footer { margin-top: 28px; font-size: .85rem; color: var(--muted); }
 <h1>How the steno stroke engine decides</h1>
 <p class="muted">The engine reads how deep and how fast each steno key is pressed, judges the whole hand together, and decides which keys are in a stroke and when it is sent. Off by default; used only in the steno profile while the brain is alive. There is nothing to set: how fast, how hard and how deep a person types enters only through what <code>calib</code> measures.</p>
 
-<div class="banner"><strong>Drawn by hand, not measured.</strong> Every trace on this page is a finger motion drawn to show one rule. Nothing here was measured on the keyboard or on a hand; the numbers the engine reads (reach, noise, spring speed, stopping time, settling) are the defaults, which a real calibration replaces.</div>
+<div class="banner"><strong>Drawn by hand, not measured.</strong> Every trace on this page is a finger motion drawn to show one rule. Nothing here was measured on the keyboard or on a hand; the numbers the engine reads (reach, noise, spring speed) are the defaults, which a real calibration replaces.</div>
 
 <h2>1. Pick a case</h2>
 <div class="row" id="scenarios" role="group" aria-label="Scenario"></div>
@@ -121,12 +121,11 @@ footer { margin-top: 28px; font-size: .85rem; color: var(--muted); }
   }
 
   function simulate(sc) {
-    const cfg = { settle: sc.settle, stop: sc.stop };
     const refs = { all: { noise: Math.trunc(sc.held / 3), held: sc.held, spring: 100 } };
     const reach = {}, idx = [];
     for (const k of sc.keys) { reach[k.idx] = k.reach; idx.push(k.idx); }
     idx.sort((a, b) => a - b);
-    const eng = makeEngine(cfg, refs, reach, idx);
+    const eng = makeEngine(refs, reach, idx);
     const n = Math.trunc(sc.duration_ms * 1000 / G.step_us);
     const rec = { n, depth: {}, z: [], arrivals: [], strokes: [] };
     for (const k of idx) rec.depth[k] = [];
