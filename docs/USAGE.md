@@ -228,54 +228,50 @@ As in keymux:
 ### Depth strokes (optional, off)
 
 Today a steno key counts when it is pressed past 90 % of the travel, and a stroke is sent when every key is up. Depth
-strokes judge each key by how deep and how fast it was pressed instead. They apply **only in the steno profile while the
-brain is alive**; typing, gaming, practice, and steno without a brain use the keys exactly as before. Off until you turn
-them on (`calib stroke set steno --enable on`); nothing here has been tried on a real board yet.
+strokes judge the whole hand instead: how deep each key is, how fast it moves, and how much of the stroke has let go.
+They apply **only in the steno profile while the brain is alive**; typing, gaming, practice, and steno without a brain use
+the keys exactly as before. Off until you turn them on (`calib stroke set steno --enable on`); nothing here has been tried
+on a real board yet.
+
+**There is nothing to tune.** No dial, preset, window or policy. How fast, how hard and how deep you type reaches the engine
+only through `calib calibrate`, which you already run.
 
 What it does, in words:
 
-- **A key is in the stroke when it has enough evidence.** Evidence is how deep the key went compared with how deep *that
-  key* normally goes (its reach), plus a bonus for coming down fast, plus a little for staying put. A fast, firm press
-  that stops short still counts (speed buys depth). A slow shallow drift, a brush or a resting finger never does.
-- **Reach per key.** Outer columns, the number row and stretches are not floored as easily, so they start with a lower
-  reach (92 down to 70 %). Set a key yourself with `calib stroke reach-set steno R4C2=88`, or measure them all: type
-  normal strokes for a minute while `calib stream --csv > cap.csv` runs (you start and stop it), then
-  `calib stroke reach-from cap.csv --apply steno`. Nothing is learned in the background unless you turn `--adapt on`
-  (slow, never more than a fifth below your setting, reset with `--reset-learned on`).
-- **Big chords are harder to floor**, so once one firm key is in, the line drops a little for each further key, down to a
-  floor. A lone light touch beside a strong chord stays under the floor and is left out. Both this loosening and the
-  speed credit are mild by default (they are the least certain rules, since a quick light flick or a resting finger can
-  pass them); the per-key reach and the rollover rule do the main work. Turn them up with `calib stroke set`.
-- **Keys that land close together are one stroke** (a window of 14 to 26 ms). A key that lands later, or while the
-  stroke's keys are already on their way up, starts the next stroke: you can begin stroke B while letting go of stroke A.
-- **The stroke is sent when the release starts**, not when the last finger is fully up. A bounce at the bottom does not
-  count as a release.
+- **A key is in the stroke when it gets as deep as this key normally goes** (its *reach*: the outer columns, the number row
+  and the stretches start lower than the home row). Slow is fine: a slow press that reaches that depth counts. A press that
+  is already slowing down counts a little early, by the distance it still has to stop in; a fast press shows its intent sooner.
+- **A gentle stroke counts as a whole.** Once a stroke is under way, the next key only has to be as deep as the lightest key
+  already in it. A lone light touch beside a firm chord is left out; so is a brush. Keys that are held still together and add up to
+  one normal press (a gentle chord) are in.
+- **The stroke is sent when half of it has let go.** Each key counts in proportion to how deep it went; it is let go as it falls back
+  by more than a held key settles, or falls at the speed its own spring returns it. One finger lifting early does not send the
+  stroke; a general release does; a finger that lingers does not hold it back (it goes out with the stroke, and joins no later one
+  until you have let go of it and pressed it again).
+- **A key that lands before the stroke is sent is in it, however slowly; one that lands after starts the next.** There is no
+  timing window. A bounce at the bottom does not count as a release.
 
-One dial sets all of it, from 0 (fast: accepts lighter, quicker presses, ends strokes soonest) to 100 (strict):
-
-| Preset | Dial | A key needs | Window | Use when |
-|---|---|---|---|---|
-| Fast | 20 | about 62 % of its reach (less if fast) | 16 ms | your chords are tight and you press firmly |
-| Balanced | 50 | about 71 % | 20 ms | start here |
-| Strict | 80 | about 80 % | 24 ms | you get extra strokes from brushes |
+What you do: calibrate (`lykboard-calib calibrate`). In the press step, press each key to the bottom and **lean on it for about a
+second** before letting go: that is how the board learns how much your bottom wobbles. A key you only tap works, with a stated
+guess in place of that. Then:
 
 ```
-calib stroke set steno --enable on --preset balanced      # or --dial 35
-calib stroke set steno --grace-ms 24                      # one number on its own (the dial then reads "custom")
-calib stroke get steno
-calib profile save steno                                  # RAM only until saved
+calib stroke set steno --enable on
+calib stroke get steno          # every steno key's reference frame, and what is missing or odd
+calib profile save steno        # RAM only until saved
 ```
 
-What goes wrong, and which way to turn it: **strokes split into two** (a late key started its own stroke): raise the
-window (`--grace-ms`) or the dial; **extra strokes from brushes**: raise the dial; **a stretch key is missed**: lower its
-reach (`reach-set`) or measure it; **strokes merge when you roll**: lower the window. `--policy window|old|new` chooses
-what a key means that lands late while others are still held (default `window`; the other two merge or split most chords).
+`calib status` shows the rest noise and the held-down noise of every key and flags what is missing. **Reach** starts at the layout's
+guess; to refine it, type normal strokes for a minute while `calib stream --csv > cap.csv` runs (you start and stop it), then
+`calib stroke reach-from cap.csv --apply steno`, or set a key yourself with `calib stroke reach-set steno R4C2=88`.
 
-Check what it would do before trusting it: `calib stroke replay cap.csv --preset strict` runs a capture you made through
-the engine and prints, per stroke, which keys were in or out and why, next to what the fixed 90 / 85 % rule would have
-sent. [The pictures page](steno-depth-explainer-simple.html) explains the reasoning (open it in a browser); [the engine demo](steno-depth-explainer.html)
-runs the real decision logic on canned traces. Nothing is measured on a real hand yet; the simulator is only a logic check
-(`firmware/docs/depth-strokes.md`).
+To see what it would do before trusting it: `calib stroke replay cap.csv --from steno` runs a capture through the engine and prints, per
+stroke, which keys were in, how each arrived and what was asked of it, and at what share the stroke was sent. To measure it on your
+own hands, optionally: write the strokes you meant, one a line with the key ids (`R4C2 R3C3`), and
+`calib stroke score cap.csv targets.txt --from steno` counts splits, merges, dropped and extra keys and the delay for the engine
+and for the plain all-keys-up rule. [The pictures page](steno-depth-explainer-simple.html) explains the reasoning (open it in a
+browser); [the engine demo](steno-depth-explainer.html) runs the real decision logic on canned traces. The design note, with
+every constant and what is proved: `firmware/docs/depth-strokes.md`.
 
 ### Text on another computer
 

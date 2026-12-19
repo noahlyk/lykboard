@@ -97,12 +97,13 @@ All SOCD pairs off (the gaming keymap does SOCD itself, `socd:` actions). These 
 
 An ack is `[cmd, 0, detail lo, detail hi, 0...]`.
 
-- **Depth-stroke parameters** (protocol 8, `common/src/strokecfg.rs`, 16 bytes): `[0]` flags (bit 0 enabled, bit 1 adapt),
-  `[1]` dial 0..100 or 255 (custom), `[2]` grouping window ms (2..60), `[3]` ambiguity policy (0 window, 1 join old,
-  2 join new), `[4..5]` brush depth (50..600), `[6]` commit speed, `[7]` fall margin, `[8..9]` acceptance line (200..1000),
-  `[10]` line drop per extra key, `[11..12]` lowest line (200 up to the line), `[13]` speed gain (0..20), `[14..15]` 0.
-  A slot in the flash page carries these 16 bytes and one reach byte per key (92 bytes); a version 2 page (before them)
-  still loads, with them off.
+- **Depth-stroke parameters** (protocol 9, `common/src/strokecfg.rs`, 16 bytes): `[0]` flags (bit 0 enabled), `[1..15]` 0 (reserved:
+  anything else is refused). There is no dial, window, policy or tuning field; a version 3 page's were ignored on load.
+  A slot in the flash page (version 4) carries these 16 bytes and one reach byte per key (92 bytes); versions 2 and 3
+  still load, with the feature off (a version 3 page keeps its reach).
+- **KeyStatus** (protocol 9): 14 bytes a key, four keys a report: raw, distance, rest, bottom, rest noise, held-down noise
+  (peak to peak LSB; 0: not measured), flags. The held-down noise is measured in the existing press step (lean on the key
+  for about a second) and stored in calibration page version 2 (version 1 loads with it unmeasured).
 
 - **GetInfo page status** (`[8]`): 0 = profiles loaded from flash; 2 = nothing saved (defaults); 1, 3-9 = a page was
   rejected (too short, magic, version, key count, slot count, board revision, CRC, invalid value). In all those cases
