@@ -1,6 +1,6 @@
 # Depth strokes: design note
 
-Branch `depthstroke-v2`. **Host-tested only: nothing here has run on a chip or on a hand.** What is proved below is proved
+Branch `depthstroke-v2` (the v3 candidate release evidence was evaluated on `depthstroke-v3` and not adopted: see "v3: evaluated"). **Host-tested only: nothing here has run on a chip or on a hand.** What is proved below is proved
 against the stated objective on constructed traces; what only the owner's hands can settle is listed at the end.
 User-facing description: `docs/USAGE.md` ("Depth strokes"). Interactive explainer: `docs/steno-depth-explainer.html`
 (a JavaScript port of the engine, checked against the Rust one by `node firmware/tools/check-explainer.js`).
@@ -226,6 +226,103 @@ For two keys there is no regret against the offline optimum. AMBIGUOUS BY NATURE
 | aA aB rA rB aC rC | {A B} {C} | a pair, then a key |
 | aA aB rB aC rC rA | {A B} {C} | A held under later strokes is a ghost of the first; DEFENSIBLE: {A} {B} {C} or {A B C} |
 | aA aB rB aC rA rC | {A B} {C} | the same with A let go during C |
+
+## v3: evaluated, **not adopted** (branch `depthstroke-v3`; the engine is v2, unchanged)
+
+**Decision: keep v2.** The candidate (direction-change evidence per key, pooled over the stroke, thresholds derived from a false-seal budget,
+no weight fraction in the criterion) is in `hands/src/release.rs` and is compared with v2 on the same traces and noise draws by
+`hands/tests/depthstroke_release_eval.rs` (`-- --ignored --nocapture --test-threads=1`). It is not wired into the engine. Host model only.
+
+### The candidate
+
+- **Noise model.** Calibration gives peak to peak `p` (rest, held-down). Read as uniform noise: `sigma^2 = (p^2 + 1) / 12` (the `+1` is one pm of
+  quantisation). This is the conservative choice: for Gaussian noise `p` over 800 samples is about `6.9 sigma`, so `p/sqrt(12)` overstates sigma by 2x and the
+  test is slower, never riskier. Consecutive scans are assumed independent (GUESS: the spectrum was never measured; a tremor test is below).
+- **Per key.** A bank of 7 sequential tests (CUSUM on the per-scan fall), hypothesis "falling at `spring / 2^j`", `j = 0..6` (a log-uniform prior over speed: no scale
+  preferred, which is the 0.1x to 10x invariance). Log-likelihood increment `z = mu (2 x - mu) / (2 sigma_d^2)`, `x` the fall this scan, `mu = u dt`, `sigma_d^2 = 2 sigma^2`.
+  Floored at `-ln(hold time / dt)` (the hold hazard; hold time 100 ms is a GUESS). The key's log-odds of letting go: the best hypothesis less `ln 7`. Depth is the secondary
+  evidence: until the key has fallen beyond its held-down guard from its peak its log-odds is at most zero.
+- **Pooled (two variants measured).** (a) mean of the keys' log-odds weighted by `q`; (b) their sum. Each key is capped so that all but one lifted keys outweigh one held at the
+  floor (`(n H + F) / (n - 1)`): the no-hostage requirement, as a count, not a share.
+- **Seal** when the pooled evidence reaches `ln((1 - e) / e)` (mean) or `H_n` with `n ln(h/n) + n - h = ln e` (sum; Chernoff bound for `n` independent evidences with `e^-x` tails),
+  `e` = false seals per stroke. **Join or next stroke** for an arriving key: pooled log-odds below zero joins, at or above starts the next (posterior odds 1: with a merge and a split
+  costing the same this is a consequence of the objective and the noise model, not a chosen fraction; the position of the boundary in depth and speed moves with the evidence: a fast lift reaches 0
+  within a scan or two, a slow one needs the fall, more keys need the cap `c_n`). This arrival rule was **not** built into the engine: the seal comparison below already decides.
+- **The one number, `e`.** One false seal per 4 h of typing at 4 strokes/s = 57,600 strokes: `e = 1/57,600`, `ln((1 - e)/e) = 10.96 nats`. GUESS: the 4 h and the 4 strokes/s are the owner's to
+  set; `calib stream` captures of real sessions (strokes per hour, hold time) would settle the hold time and the rate.
+
+### Result: seal delay after the first key starts to lift, ms, median of 40 draws (v2 / v3 mean-pooled / v3 sum-pooled; `-` never sealed in the run)
+
+Noise (peak to peak, pm): quiet = rest 2, held 4; typical = 6 / 12; noisy = 12 / 30. Spring 100 per ms.
+
+| noise, keys, onsets | 2 % | 5 % | 10 % | 25 % | 50 % | 100 % |
+|---|---|---|---|---|---|---|
+| quiet, 1 key | 34.4 / 230 / 230 | 13.9 / 37 / 37 | 7.0 / 9.3 / 9.3 | 2.9 / **1.4** / **1.4** | 1.5 / **0.4** / **0.4** | 0.75 / **0.12** / **0.12** |
+| quiet, 4 keys together | 35.0 / 231 / 166 | 14.1 / 37.5 / 26.8 | 7.1 / 9.5 / **6.8** | 2.9 / **1.5** / **1.1** | 1.5 / **0.4** / **0.4** | 0.75 / **0.12** / **0.12** |
+| quiet, 4 keys 3 ms apart | 39.6 / 236 / 170 | 19.0 / 42 / 31 | 12.5 / 14.5 / **12.3** | 9.0 / 9.3 / 9.3 | 7.0 / 9.1 / 9.1 | 6.4 / 9.1 / 9.1 |
+| typical, 1 key | 40.9 / - / - | 16.5 / - / - | 8.4 / 80 / 80 | 3.5 / 12 / 12 | 1.75 / 3.1 / 3.1 | 0.88 / 0.88 / 0.88 |
+| typical, 4 keys together | 42.3 / - / - | 17.0 / - / - | 8.6 / 80 / 57 | 3.5 / 12 / 8.8 | 1.75 / 3.1 / 2.3 | 0.88 / 0.88 / **0.62** |
+| typical, 4 keys 3 ms apart | 46.8 / - / - | 22 / - / - | 14.1 / 85 / 62 | 9.8 / 16.9 / 13.9 | 7.4 / 9.8 / 9.4 | 6.5 / 9.1 / 9.1 |
+| noisy, 1 key | 55.9 / - / - | 22.6 / - / - | 11.5 / - / - | 4.8 / - / - | 2.5 / 18.8 / 18.8 | 1.25 / 4.6 / 4.6 |
+| noisy, 4 keys together | 59.1 / - / - | 24.1 / - / - | 12.3 / - / - | 5.0 / - / - | 2.5 / 18.9 / 13.5 | 1.4 / 4.8 / **3.5** |
+| noisy, 4 keys 3 ms apart | 63.6 / - / - | 29 / - / - | 17.6 / - / - | 11.1 / - / - | 8.0 / - / 18 | 6.8 / 10.9 / 10.0 |
+
+(2 and 3 keys lie between the 1-key and 4-key rows; the full output is the test's.) Bold: v3 faster.
+
+What the table says:
+
+- v3 is faster only for fast lifts (25 % of spring or more) **and** quiet or typical noise, by 0.1 to 1.5 ms (the "0.6 ms of room" of the v2 report is the ceiling for a ballistic lift). With four keys letting go together
+  the sum-pooled variant gains up to 0.3 ms more over the mean-pooled; the mean does not pool at all (equal keys give the single-key level).
+- v3 is **much slower, or never**, for slow and controlled lifts (2 to 10 %) and for every lift at the noisy end; and slower for staggered lifts at 50 % and 100 % (the all-but-one cap against v2's half).
+- Why. A velocity test with no knowledge of how far a held key settles can only tell a lift from noise, and noise limited detection of a slow lift needs a fall of `~16 h sigma_d^2 / u` (hundreds of pm at 2 %). v2's depth term is
+  not a test against noise: it uses the settling margin (6 % of reach, a GUESS) as a bound, so a fall of one margin is a lift. That bound is the speed-up for slow lifts, and it is exactly the kind of fixed fraction the owner asked to remove. Removing it costs
+  the delays above. Putting it back as a likelihood (settling displacement with a tail) needs the tail of real settling: data that does not exist.
+- The "adopt only if faster in the cases that matter (slow and controlled lifts, pooled staggered lifts)" test fails on both: **keep v2.**
+
+### False seals (held keys, no lift, uniform noise; the model is told only the peak to peak)
+
+| keys, held p2p | scans | v3 mean-pooled seals | v3 sum-pooled seals |
+|---|---|---|---|
+| 3, 4 / 12 / 30 pm | 4 x 10^8 each | 0 | 0 |
+| 1, 12 pm | 4 x 10^8 | 0 | 0 |
+| 3, 12 and 30 pm, half of the peak to peak a 10 Hz tremor | 4 x 10^8 each | 0 | 0 |
+| v2 engine, quiet / typical / noisy / noisy with tremor, 3 keys | 4 x 10^7 each | 0 | |
+
+Zero events in `N` scans bound the per-scan rate at `3 / N` with 95 % confidence: **7.5 x 10^-9** per scan for v3, against the budget's `e / 800 scans = 2.2 x 10^-8`. v3 meets its budget with room (the threshold is
+conservative: the bound is an upper bound on a model tail, and the uniform noise is lighter tailed than Gaussian). v2's rate is zero by construction inside the bands (guards); `4 x 10^7` scans bound it at `7.5 x 10^-8` by the same rule, which
+is a weaker statement than the construction. What is **not** shown: real settling (a finger relaxing by a few percent, a bottom-out rebound) is not noise, and a slow-lift hypothesis bank can fire on it; no data on it exists.
+
+### Cost (candidate; not linked into the firmware)
+
+Per member key per scan: 7 multiply-accumulates in 64 bit and 1 clamp each, plus the pooled sum. State if wired: 7 x 4 + 4 = 32 B per key (about 2.4 KB for 76 keys, or 12 slots for the open stroke), under the 85 % DTCM limit
+(now 49.3 %). Cycles not measured on the chip (est. 150 to 250 per member key per scan on the M7, 6 members: about 1,200 cycles = 5.5 us at 216 MHz of the 125 us scan: an estimate, not a measurement). Nothing in the firmware changed, so the DTCM guard is as before.
+
+### The owner's directive "50 % is a hyperparameter"
+
+v2 keeps `Z >= 1/2`. v3 removes it from the criterion, and the table shows what that costs: the speed the share bought comes from the settling bound. What cannot be removed by statistics is the voting
+structure: a stroke with one early finger and a firmly held laggard is a question about how a hand's release times are spread, and that is a model of hands. In the candidate it is the cap `c_n` (all but one), derived from the no-hostage requirement, which is a count and not a share, but
+an assumption all the same (a stroke with two laggards held waits). **Decision needed from the owner:** accept v2's `1/2` with this explanation (speed for slow lifts, derived as the symmetry point) or accept the slower v3.
+
+### Where could a hyperparameter hide (v2 and candidate)
+
+| Place | Status | What settles it |
+|---|---|---|
+| `Z >= 1/2` (v2 seal) | fixed fraction, defended as the symmetry point with equal costs; **not** derived from noise | release-time spread of real strokes; or the cost ratio of merge and split |
+| shape of `c = b/(b + margin)` | assumption: a saturating ratio, one half at one margin | settling displacement distribution of real presses |
+| weights `q` (depth into the range) | assumption: a finger counts as much as it was pressed | labelled strokes with a lone light finger |
+| settling 6 % | GUESS (F) | `calib stroke fit` on captures |
+| stopping time 1/5 | GUESS (F) | the distance still covered after the fastest instant |
+| `mid` 2/5, `lo` 1/5 | GUESS / derived (any `lo` in range gives the same strokes) | acceleration of real presses |
+| knee 70 % | inherited (knobs) | knob data |
+| noise to sigma: `p/sqrt(12)` | assumption (uniform; conservative for Gaussian) | a raw noise capture: its spectrum and tails |
+| independence of scans | assumption | the same capture (autocorrelation) |
+| lean band 15 %, 100 ms windows, "large" 10 % | GUESS | what the lean step measures on real keys |
+| guard factor `2 p + 2` | GUESS | longer captures against the bands |
+| candidate: bank of 7 speeds, log-uniform | assumption (scale freedom) | slow-lift data |
+| candidate: hold time 100 ms (hazard floor) | GUESS | `calib stream` hold durations |
+| candidate: `e = 1/57,600` (4 h at 4 strokes/s) | the owner's budget, GUESS as a default | the owner |
+| candidate: cap `c_n` (all but one) | assumption (a count) | release-time spread |
+| candidate: join at pooled log-odds 0 | derived (equal costs) | the cost ratio |
 
 ## Ambiguities that stay
 

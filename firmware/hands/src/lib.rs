@@ -33,6 +33,7 @@ pub mod combo;
 pub mod depthstroke;
 pub mod link;
 pub mod mode;
+pub mod release;
 pub mod scankeys;
 pub mod tagteam;
 pub mod typing;
