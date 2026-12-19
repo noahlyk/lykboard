@@ -373,6 +373,7 @@ mod tests {
             rest,
             bottom,
             noise: 0,
+            noise_bottom: 0,
         })
     }
 

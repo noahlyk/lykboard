@@ -10,6 +10,7 @@ use crate::depthstroke::DepthStroke;
 use crate::link::HandsLink;
 use crate::mode::{Mode, ModeSwitch};
 use steno_common::keytable::{NUM_KEYS, key_index};
+use steno_common::refs::Refs;
 use steno_common::strokecfg::DepthStrokeCfg;
 use steno_protocol::link::{keys as typed, repeat};
 
@@ -37,11 +38,13 @@ pub struct Scan {
 }
 
 /// The depth side of a scan: the calibrated depths (thousandths of travel after the dead zones), the profile's
-/// stroke settings and a microsecond clock.
+/// stroke settings, the reference frame of every key and a microsecond clock.
 #[derive(Clone, Copy, Debug)]
 pub struct Depths<'a> {
     pub depth: &'a [u16; NUM_KEYS],
     pub cfg: &'a DepthStrokeCfg,
+    /// The measured reference frame of every key (`steno_common::refs`).
+    pub refs: &'a Refs,
     pub now_us: u32,
 }
 
@@ -87,9 +90,9 @@ impl ScanKeys {
         self.esc_down = false;
     }
 
-    /// Forgets what the depth-aware detection learned about the keys (the host asked, or a profile was reloaded).
-    pub fn reset_learned(&mut self) {
-        self.depth.reset_envelope();
+    /// Forgets the depth-aware detection's stroke in progress (the host asked, or a profile was reloaded).
+    pub fn reset_engine(&mut self) {
+        self.depth.reset_state();
     }
 
     /// The depth-aware stroke detection, for reading what it learned.
@@ -181,9 +184,13 @@ impl ScanKeys {
                 *x = 0;
             }
         }
-        let virt = *self
-            .depth
-            .step(depths.cfg, self.capture.map(), &depth, depths.now_us);
+        let virt = *self.depth.step(
+            depths.cfg,
+            depths.refs,
+            self.capture.map(),
+            &depth,
+            depths.now_us,
+        );
         // A stroke commits as one scan's key-ups, and a key that lands in the same scan starts the next one: the key-ups
         // go first
         for pass in [false, true] {

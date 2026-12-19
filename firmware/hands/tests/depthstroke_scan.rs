@@ -6,6 +6,7 @@
 #![allow(clippy::pedantic, clippy::nursery)]
 
 use steno_common::keytable::{NUM_KEYS, key_index};
+use steno_common::refs::DEFAULT_REFS;
 use steno_common::strokecfg::DepthStrokeCfg;
 use steno_hands::link::HandsLink;
 use steno_hands::scankeys::{Depths, Scan, ScanKeys};
@@ -94,6 +95,7 @@ fn run_pair(
         let d = Depths {
             depth: &depth,
             cfg,
+            refs: &DEFAULT_REFS,
             now_us: ms * 1000,
         };
         out_b.push(b.scan_depth(&mut lb, steno_profile, false, keys, Some(d), ms));
@@ -144,6 +146,7 @@ fn step(
     let d = Depths {
         depth,
         cfg,
+        refs: &DEFAULT_REFS,
         now_us: ms * 1000,
     };
     sk.scan_depth(link, steno, false, keys, Some(d), ms)

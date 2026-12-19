@@ -153,6 +153,16 @@ struct Shared {
     kb: Keyboard,
     /// The knobs' tunings and measured spring speeds (`protocol_knob` edits them, the store keeps them).
     knobs: knob::KnobSettings,
+    /// The measured reference frame of every key (`steno_common::refs`): rest and held-down noise, spring speed. Rebuilt
+    /// whenever the calibration or the spring speeds change; read by the depth-stroke engine.
+    refs: steno_common::refs::Refs,
+}
+
+/// Rebuilds `Shared::refs` from the calibration in use and the measured spring speeds.
+fn refresh_refs(s: &mut Shared) {
+    for i in 0..NUM_KEYS {
+        s.refs[i] = steno_common::refs::KeyRefs::of(&s.cal.keys[i], s.knobs.speeds[i]);
+    }
 }
 
 // Every task runs on the one thread-mode executor and no interrupt handler touches these, so thread-mode mutexes
@@ -334,6 +344,9 @@ async fn main(spawner: Spawner) {
         profiles.board_toggle(slot);
     }
     static SHARED_CELL: StaticCell<Shared> = StaticCell::new();
+    let refs: steno_common::refs::Refs = core::array::from_fn(|i| {
+        steno_common::refs::KeyRefs::of(&cal.keys[i], knob_settings.speeds[i])
+    });
     let shared = SHARED_CELL.init(Shared {
         front: Frontend::new(&cal, Some(&boot_rest)),
         cal,
@@ -353,6 +366,7 @@ async fn main(spawner: Spawner) {
         stream_seq: 0,
         kb,
         knobs: knob_settings,
+        refs,
     });
     SHARED.lock(|s| s.replace(Some(shared)));
 
@@ -942,7 +956,7 @@ async fn scan_task(
                 // The steno slot's depth-stroke settings and depths: used only in the steno profile with the brain
                 // alive (`steno_hands::scankeys`); any other profile never looks at them
                 if s.profiles.engine.take_stroke_reset() {
-                    steno::reset_learned();
+                    steno::reset_engine();
                 }
                 let stroke = s.profiles.engine.slot(steno::STENO_SLOT).map(|p| &p.stroke);
                 steno::filter(
@@ -950,7 +964,7 @@ async fn scan_task(
                     boot,
                     calibrating,
                     scanned,
-                    stroke.map(|cfg| (s.profiles.engine.scaled(), cfg, us)),
+                    stroke.map(|cfg| (s.profiles.engine.scaled(), cfg, &s.refs, us)),
                     ms,
                 )
             };
@@ -1456,7 +1470,7 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                 for (n, k) in keys.iter_mut().take(count).enumerate() {
                     let i = first + n;
                     let mut flags = if s.pressed[i] { flag::PRESSED } else { 0 };
-                    let (rest, bottom, noise) = match s.cal.keys[i] {
+                    let (rest, bottom, noise, noise_bottom) = match s.cal.keys[i] {
                         KeyCalibration::Calibrated(c) => {
                             flags |= flag::CALIBRATED;
                             if c.clipping() {
@@ -1465,14 +1479,14 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                             if c.noisy() {
                                 flags |= flag::NOISY;
                             }
-                            (c.rest, c.bottom, c.noise)
+                            (c.rest, c.bottom, c.noise, c.noise_bottom)
                         }
                         KeyCalibration::Disabled => {
                             flags |= flag::DISABLED;
-                            (0, 0, 0)
+                            (0, 0, 0, 0)
                         }
                         // The rest level in use, which may have moved since power-up
-                        KeyCalibration::Fallback { .. } => (s.front.rest(i), 0, 0),
+                        KeyCalibration::Fallback { .. } => (s.front.rest(i), 0, 0, 0),
                     };
                     *k = KeyStatus {
                         raw: s.raw[i],
@@ -1480,6 +1494,7 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                         rest,
                         bottom,
                         noise,
+                        noise_bottom,
                         flags,
                     };
                 }
@@ -1546,6 +1561,7 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                             s.cal = Calibration::from_page(&page);
                             s.front.set_calibration(&s.cal);
                             s.knobs.speeds = speeds;
+                            refresh_refs(s);
                             #[cfg(feature = "wireless")]
                             wireless::calibration_changed();
                         }
@@ -1578,6 +1594,7 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                 with_shared(|s| {
                     s.knobs.speeds = [0; NUM_KEYS];
                     s.cal = Calibration::fallback(&s.boot_rest, PageError::Erased);
+                    refresh_refs(s);
                     s.front.set_calibration(&s.cal);
                     #[cfg(feature = "wireless")]
                     wireless::calibration_changed();

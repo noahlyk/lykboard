@@ -103,11 +103,13 @@ fn bootloader_key_decision() {
         rest: 1000,
         bottom: 1600,
         noise: 2,
+        noise_bottom: 0,
     }; NUM_KEYS];
     keys[BOOT_KEY] = KeyCal {
         rest: 2500,
         bottom: 1500,
         noise: 2,
+        noise_bottom: 0,
     };
     let page = CalPage { keys, radio: false }.serialize();
     assert!(!held(2500, &page));

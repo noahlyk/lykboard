@@ -20,6 +20,11 @@ use steno_common::socd::{MAX_SOCD_PAIRS, SocdMode, SocdPair};
 /// A connection that answers one request with one response.
 pub trait Link {
     fn call(&self, req: Request) -> Result<Response, String>;
+
+    /// The measured spring-return speed of every key (the knob page), when this link can read it.
+    fn spring_speeds(&self) -> Option<[u8; steno_common::keytable::NUM_KEYS]> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1131,7 +1136,7 @@ mod tests {
         let list = go(&f, "profile", "list", false).unwrap();
         assert!(list.contains("1 typing  active boot"), "{list}");
         let j = go(&f, "profile", "list", true).unwrap();
-        assert!(j.starts_with("{\"ok\":true,\"protocol\":8,\"active\":1,"));
+        assert!(j.starts_with("{\"ok\":true,\"protocol\":9,\"active\":1,"));
         assert!(j.contains("\"name\":\"steno\",\"active\":false,\"boot\":false"));
 
         assert!(

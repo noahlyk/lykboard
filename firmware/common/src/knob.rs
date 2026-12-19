@@ -43,8 +43,8 @@ use crate::keymap::Keyboard;
 use crate::keytable::NUM_KEYS;
 use crate::settings::{
     KNOB_FULL_DEPTH, KNOB_HOLD_FALL, KNOB_HOLD_MS, KNOB_KNEE_PERCENT, KNOB_MAX_RATE, KNOB_ONSET_MS,
-    KNOB_PULSE_MS, KNOB_SPEED_MS, KNOB_SPRING_SPEED, KNOB_STAB_BASE_MS, KNOB_STAB_MS,
-    KNOB_STAB_RISE, KNOB_ZERO_DEPTH, TRAVEL_FULL,
+    KNOB_PULSE_MS, KNOB_SPEED_MS, KNOB_STAB_BASE_MS, KNOB_STAB_MS, KNOB_STAB_RISE, KNOB_ZERO_DEPTH,
+    TRAVEL_FULL,
 };
 
 /// Press and stab steps of one end that may wait for their turn.
@@ -117,11 +117,7 @@ impl Tune {
     /// What is left of the rate for a key that rose by `fall` over the last `KNOB_SPEED_MS`, in 1/1024: `1 - v^4`,
     /// with `v` its speed as a share of `knee` percent of `spring` (units per ms).
     pub const fn lift_factor(self, fall: u16, spring: u8) -> u32 {
-        let spring = if spring == 0 {
-            KNOB_SPRING_SPEED
-        } else {
-            spring
-        };
+        let spring = crate::refs::spring_or_default(spring);
         // both in hundredths of a unit per ms
         let v = fall as u64 * 100 / KNOB_SPEED_MS as u64;
         let cut = spring as u64 * self.knee as u64;

@@ -117,6 +117,7 @@ pub fn filter(
     stroke: Option<(
         &[u16; NUM_KEYS],
         &steno_common::strokecfg::DepthStrokeCfg,
+        &steno_common::refs::Refs,
         u32,
     )>,
     ms: u32,
@@ -125,8 +126,12 @@ pub fn filter(
         let s: &mut Steno = &mut s.borrow_mut();
         s.tagteam.os = s.detector.os();
         s.typer.env = s.tagteam.unicode_env(boot, leds(), ms);
-        let depths =
-            stroke.map(|(depth, cfg, now_us)| steno_hands::scankeys::Depths { depth, cfg, now_us });
+        let depths = stroke.map(|(depth, cfg, refs, now_us)| steno_hands::scankeys::Depths {
+            depth,
+            cfg,
+            refs,
+            now_us,
+        });
         s.keys.scan_depth(
             &mut s.link,
             slot == STENO_SLOT,
@@ -138,9 +143,9 @@ pub fn filter(
     })
 }
 
-/// The host asked the depth-stroke engine to forget what it learned.
-pub fn reset_learned() {
-    STENO.lock(|s| s.borrow_mut().keys.reset_learned());
+/// The host asked the depth-stroke engine to forget the stroke in progress.
+pub fn reset_engine() {
+    STENO.lock(|s| s.borrow_mut().keys.reset_engine());
 }
 
 /// Forgets the chord being held and any text being typed (the scan failed).

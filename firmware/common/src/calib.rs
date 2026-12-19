@@ -2,7 +2,8 @@
 //!
 //! A key's calibration is its rest reading and its bottom-out reading (raw 12-bit ADC codes). The Hall output may
 //! rise or fall with travel depending on magnet polarity, so both directions are handled. The page also stores the
-//! rest noise (peak to peak) so `calib status` can show it later.
+//! rest noise (peak to peak) so `calib status` can show it later, and (version 2) the held-down noise: how much the
+//! reading moves at the bottom while a finger leans on the key.
 //!
 //! Page layout (little endian), `PAGE_BYTES` long, padded with 0xFF to the 16-byte flash row:
 //!
@@ -13,8 +14,11 @@
 //! | 6                 | 2    | key count                                                |
 //! | 8                 | 4    | key table hash (`keytable::TABLE_HASH`)                  |
 //! | 12                | 4    | flags: bit 0 = the rest noise was measured with the radio link up; rest 0 |
-//! | 16 + 6 i          | 6    | key i: rest u16, bottom u16, noise u16                   |
+//! | 16 + 6 i          | 6    | key i: rest u16, bottom u16, rest noise u8, held-down noise u8 (both peak to peak LSB, saturating at 255; 0 held: not measured) |
 //! | 16 + 6 n          | 4    | CRC-32 of everything before it                           |
+//!
+//! Version 1 pages (rest noise as a u16, no held-down noise) still load: their high noise byte is 0 for any noise under
+//! 256, which reads as "held-down noise not measured". The next calibration writes version 2.
 //!
 //! A key that never registered during calibration (a dead or unsoldered sensor) is stored as `KeyCal::DISABLED`
 //! (rest and bottom 0xFFFF) and never types.
@@ -41,7 +45,18 @@ pub const NOISY_REST_P2P: u16 = 48;
 pub const FALLBACK_SPAN: u16 = 400;
 
 pub const PAGE_MAGIC: u32 = u32::from_le_bytes(*b"STCB");
-pub const PAGE_VERSION: u16 = 1;
+pub const PAGE_VERSION: u16 = 2;
+/// The version before the held-down noise.
+pub const PAGE_VERSION_V1: u16 = 1;
+/// Held-down noise (peak to peak) above this share of the travel (thousandths) is flagged: the bottom wobbles too much
+/// for a depth rule to trust. GUESS.
+pub const HELD_NOISY_PM: u32 = 100;
+/// The held-down noise is read while the reading stays within this share of the travel (thousandths) of the deepest
+/// it has been. GUESS.
+pub const HELD_BAND_PM: u32 = 150;
+/// Held-down noise is the largest peak-to-peak over a window of this many scans (100 ms); a lean needs two windows to
+/// count (the first is the key arriving), and the owner is asked for about a second.
+pub const HELD_WINDOW: u32 = SCAN_HZ / 10;
 pub const HEADER_LEN: usize = 16;
 pub const ENTRY_LEN: usize = 6;
 pub const PAGE_CRC_OFFSET: usize = HEADER_LEN + ENTRY_LEN * NUM_KEYS;
@@ -54,8 +69,11 @@ pub const PAGE_BYTES: usize = PAGE_LEN.div_ceil(16) * 16;
 pub struct KeyCal {
     pub rest: u16,
     pub bottom: u16,
-    /// Rest noise, peak to peak, LSB.
+    /// Rest noise, peak to peak, LSB (all fingers off).
     pub noise: u16,
+    /// Held-down noise, peak to peak, LSB: the reading's movement at the bottom while a finger leans on the key.
+    /// 0: not measured (a version 1 page, or the key was never leant on).
+    pub noise_bottom: u16,
 }
 
 impl KeyCal {
@@ -64,6 +82,7 @@ impl KeyCal {
         rest: u16::MAX,
         bottom: u16::MAX,
         noise: 0,
+        noise_bottom: 0,
     };
 
     pub const fn disabled(&self) -> bool {
@@ -103,6 +122,12 @@ impl KeyCal {
 
     pub const fn noisy(&self) -> bool {
         self.noise > NOISY_REST_P2P
+    }
+
+    /// The held-down noise is a large share of the travel.
+    pub const fn held_noisy(&self) -> bool {
+        let span = self.span() as u32;
+        span != 0 && (self.noise_bottom as u32) * 1000 > span * HELD_NOISY_PM
     }
 
     pub const fn plausible(&self) -> bool {
@@ -180,7 +205,8 @@ impl CalPage {
             let o = HEADER_LEN + i * ENTRY_LEN;
             b[o..o + 2].copy_from_slice(&k.rest.to_le_bytes());
             b[o + 2..o + 4].copy_from_slice(&k.bottom.to_le_bytes());
-            b[o + 4..o + 6].copy_from_slice(&k.noise.to_le_bytes());
+            b[o + 4] = k.noise.min(255) as u8;
+            b[o + 5] = k.noise_bottom.min(255) as u8;
         }
         let mut crc = Crc32::new();
         crc.update(&b[..PAGE_CRC_OFFSET]);
@@ -200,8 +226,9 @@ impl CalPage {
         if u32_at(0) != PAGE_MAGIC {
             return Err(PageError::BadMagic);
         }
-        if u16_at(4) != PAGE_VERSION {
-            return Err(PageError::BadVersion(u16_at(4)));
+        let version = u16_at(4);
+        if version != PAGE_VERSION && version != PAGE_VERSION_V1 {
+            return Err(PageError::BadVersion(version));
         }
         if u16_at(6) as usize != NUM_KEYS {
             return Err(PageError::KeyCount(u16_at(6)));
@@ -220,7 +247,17 @@ impl CalPage {
             *k = KeyCal {
                 rest: u16_at(o),
                 bottom: u16_at(o + 2),
-                noise: u16_at(o + 4),
+                // version 1: a u16 noise, whose high byte is the held-down noise's place and reads 0 below 256
+                noise: if version == PAGE_VERSION_V1 {
+                    u16_at(o + 4)
+                } else {
+                    u16::from(b[o + 4])
+                },
+                noise_bottom: if version == PAGE_VERSION_V1 {
+                    0
+                } else {
+                    u16::from(b[o + 5])
+                },
             };
             if !k.plausible() && !k.disabled() {
                 return Err(PageError::BadEntry(i));
@@ -417,6 +454,65 @@ pub struct Calibrator {
     rest: [u16; NUM_KEYS],
     extreme: [u16; NUM_KEYS],
     release: [Release; NUM_KEYS],
+    held: [Held; NUM_KEYS],
+}
+
+/// What the press phase learns about one key's held-down noise: the readings that stay near the deepest the key has been,
+/// in windows of `HELD_WINDOW` scans. The first window of a lean is the key arriving (a sweep through the band, not
+/// noise) and is not counted; the window cut short by the finger leaving is not either.
+#[derive(Clone, Copy, Debug)]
+struct Held {
+    lo: u16,
+    hi: u16,
+    scans: u32,
+    /// Windows completed in this lean.
+    windows: u32,
+    /// Largest peak-to-peak of a counted window.
+    best: u16,
+}
+
+impl Held {
+    const NONE: Self = Self {
+        lo: u16::MAX,
+        hi: 0,
+        scans: 0,
+        windows: 0,
+        best: 0,
+    };
+
+    const fn clear_window(&mut self) {
+        self.lo = u16::MAX;
+        self.hi = 0;
+        self.scans = 0;
+    }
+
+    fn feed(&mut self, raw: u16, rest: u16, extreme: u16) {
+        let span = u32::from(extreme.abs_diff(rest));
+        if span < u32::from(MIN_SPAN) {
+            return;
+        }
+        let deeper = if extreme >= rest {
+            raw >= rest
+        } else {
+            raw <= rest
+        };
+        let moved = u32::from(raw.abs_diff(rest));
+        if deeper && moved + span * HELD_BAND_PM / 1000 >= span {
+            self.lo = self.lo.min(raw);
+            self.hi = self.hi.max(raw);
+            self.scans += 1;
+            if self.scans >= HELD_WINDOW {
+                if self.windows >= 1 {
+                    self.best = self.best.max(self.hi - self.lo);
+                }
+                self.windows += 1;
+                self.clear_window();
+            }
+        } else {
+            self.clear_window();
+            self.windows = 0;
+        }
+    }
 }
 
 impl Default for Calibrator {
@@ -437,6 +533,7 @@ impl Calibrator {
             rest: [0; NUM_KEYS],
             extreme: [0; NUM_KEYS],
             release: [Release::NONE; NUM_KEYS],
+            held: [Held::NONE; NUM_KEYS],
         }
     }
 
@@ -468,6 +565,7 @@ impl Calibrator {
         }
         self.extreme = self.rest;
         self.release = [Release::NONE; NUM_KEYS];
+        self.held = [Held::NONE; NUM_KEYS];
         for (r, &rest) in self.release.iter_mut().zip(&self.rest) {
             r.last = [rest; 2];
         }
@@ -498,6 +596,7 @@ impl Calibrator {
                         self.extreme[i] = r;
                     }
                     self.release[i].feed(r, self.rest[i], self.extreme[i]);
+                    self.held[i].feed(r, self.rest[i], self.extreme[i]);
                 }
             }
             _ => {}
@@ -558,10 +657,12 @@ impl Calibrator {
                 continue;
             }
             let (rest, noise) = self.rest_of(i);
+            let h = self.held[i];
             *k = KeyCal {
                 rest,
                 bottom: self.extreme[i],
                 noise,
+                noise_bottom: h.best,
             };
         }
         self.phase = Phase::Done;

@@ -79,12 +79,13 @@ fn responses_round_trip() {
             rest: 1990,
             bottom: 3100,
             noise: 7,
+            noise_bottom: 19 + i as u16,
             flags: flag::CALIBRATED | (i as u8 & 1),
         };
     }
     let ks = Response::KeyStatus {
         first: 70,
-        count: 5,
+        count: 4,
         keys,
     };
     assert_eq!(Response::decode(cmd::KEY_STATUS, &ks.encode()), Some(ks));

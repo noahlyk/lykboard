@@ -194,7 +194,7 @@ impl Link for SimDevice {
         }
         match req {
             Request::KeyStatus { first } if first as usize == KEY => {
-                let mut keys = [KeyStatus::default(); 5];
+                let mut keys = [KeyStatus::default(); steno_common::protocol::KEYS_PER_STATUS];
                 keys[0] = KeyStatus {
                     rest: REST as u16,
                     bottom: BOTTOM as u16,

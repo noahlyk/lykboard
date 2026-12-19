@@ -1,174 +1,166 @@
 // A port of steno_hands::depthstroke::DepthStroke::step (firmware/hands/src/depthstroke.rs), integer arithmetic and all.
-// Left out: the join-key holder, the learned reach (adapt off) and the trace ring: the explainer scenarios use none.
-// Kept in step with the Rust by firmware/hands/tests/golden.rs + firmware/tools/check-explainer.js (same traces, same edges).
-const VEL_WINDOW_US = 1000, LIFT_CONFIRM_US = 1500, BOUNCE_BAND = 25, VEL_BONUS_CAP = 250, DWELL_CAP = 40;
+// Left out: the join-key holder (the explainer scenarios use none).
+// Kept in step by firmware/hands/tests/golden.rs + firmware/tools/check-explainer.js (same traces, same edges, same strokes).
+const SPEED_WINDOW_US = 2000, KNEE_PERCENT = 70, STOP_PER_TENTH_US = 100;
+const HOW = { 1: 'arrived: reached the depth asked of it', 2: 'arrived: slowing down, its stopping distance reaches the depth asked of it', 3: 'arrived: held still with others, together one regular press', 4: 'left: never got the depth asked of it' };
 const u32 = (x) => x >>> 0;
-const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+const c1000 = (x) => Math.min(1000, x);
 
-function curveFromDial(dial) {
-  const s = Math.min(dial, 100);
-  return {
-    grace_ms: 14 + Math.trunc(s * 12 / 100),
-    commit_velocity: 8 + Math.trunc(s * 10 / 100),
-    fall_margin: 20 + Math.trunc(s * 20 / 100),
-    line_base: 560 + s * 3,
-    line_slope: 15 - Math.trunc(s * 10 / 100),
-    line_floor: 380 + s * 2,
-    v_gain: 3 - Math.trunc(s * 2 / 100),
-  };
+// cfg: {settle, stop}; ref: {noise, held, spring} of a key (thousandths of travel, spring per ms); reach: percent
+function levels(cfg, ref, reachPct) {
+  const r = reachPct * 10;
+  const gr = ref.noise * 2 + 2;
+  const heldInUse = ref.held !== 0 ? ref.held : ref.noise * 4;
+  const gh = Math.max(heldInUse * 2 + 2, gr);
+  const lo = Math.max(Math.trunc(r / 5), gr);
+  const mid = Math.max(Math.trunc(r * 2 / 5), lo + gr);
+  const regular = Math.max(Math.max(r - gh, 0), mid + gr);
+  const margin = Math.max(gh, Math.trunc(cfg.settle * r / 1000));
+  return { reach: c1000(r), lo: c1000(lo), mid: c1000(mid), regular: c1000(regular), gr: c1000(gr), gh: c1000(gh), margin: c1000(margin) };
 }
 
-// cfg: {dial, grace_ms, brush_depth, commit_velocity, fall_margin, line_base, line_slope, line_floor, v_gain,
-//       ambiguous: 0 window | 1 old | 2 new}; reach: {keyIndex: percent}
-function makeEngine(cfg, reach, keyIdx) {
-  const T = {};
-  for (const k of keyIdx) T[k] = { phase: 'I', d: 0, ref_d: 0, ref_t: 0, v: 0, cpeak: 0, vmax: 0, t_cand: 0, e: 0, line: 0, t_reg: 0, peak: 0, lift_t: 0, lift_min: 0 };
-  const st = { primed: false, open: false, first_t: 0, window_us: 0, last_reg_t: 0, n_keys: 0, strokes: 0, rejects: [] };
+function makeEngine(cfg, refs, reach, keyIdx) {
+  const T = {}, LV = {};
+  for (const k of keyIdx) {
+    T[k] = { phase: 'I', how: 0, d: 0, peak: 0, low: 0, q: 0, ask: 0, r0d: 0, r1d: 0, r0t: 0, r1t: 0 };
+    LV[k] = levels(cfg, refs[k] ?? refs.all, reach[k] ?? 100);
+  }
+  const springOf = (k) => { const s = (refs[k] ?? refs.all).spring; return s === 0 ? 100 : s; };
+  const st = { primed: false, open: new Set(), z: 0, strokes: 0, rejects: [] };
   const out = {};
   const traces = [];
-  const reachOf = (k) => (reach[k] ?? 100) * 10;
-  const floorOf = (r) => Math.trunc(cfg.brush_depth * r / 1000);
-  const isIn = (t) => t.phase === 'D' || t.phase === 'R';
-  const lifted = (t, now) => t.phase === 'R' && u32(now - t.lift_t) >= LIFT_CONFIRM_US;
+  const stopUs = cfg.stop * STOP_PER_TENTH_US;
 
-  function commit(now, next, line) {
-    const tr = { t_us: now, window_us: st.window_us, keys: [] };
-    const at = (t) => Math.trunc((u32(t - st.first_t) | 0) / 1000);
-    for (const k of keyIdx) {
-      const t = T[k], r = reachOf(k), floor_d = Math.trunc(floorOf(r) / 2);
-      const norm = Math.min(1000, Math.trunc(Math.max(t.peak, t.cpeak) * 1000 / r));
-      const entry = { key: k, evidence: t.e, depth: norm, speed: t.vmax, at_ms: at(isIn(t) ? t.t_reg : t.t_cand), line: isIn(t) ? t.line : line[k] || 0 };
-      if (next[k]) { tr.keys.push({ ...entry, why: 'next', at_ms: at(now) }); continue; }
-      if (t.phase === 'C' && t.e >= 100) tr.keys.push({ ...entry, why: 'below' });
-      if (!isIn(t)) continue;
-      tr.keys.push({ ...entry, why: t.phase === 'R' ? 'in-rising' : 'in' });
-      t.phase = t.d >= floor_d ? 'L' : 'I';
-      t.e = 0;
+  const engagement = (peak, lv) => {
+    const span = Math.max(Math.max(lv.regular - lv.lo, 0), 1);
+    return Math.min(1000, Math.max(1, Math.trunc(Math.max(peak - lv.lo, 0) * 1000 / span)));
+  };
+  const fallRatio = (t, now, spring) => {
+    const age = u32(now - t.r0t);
+    if (age < SPEED_WINDOW_US || t.r0d <= t.d) return 0;
+    const fall = t.r0d - t.d;
+    const knee = spring * KNEE_PERCENT;
+    return Math.min(100000, Math.trunc(fall * 1000 * 100 * 1000 / (Math.max(knee, 1) * age)));
+  };
+  const released = (t, lv, now, spring) => {
+    if (t.d + lv.gr <= lv.lo) return 1000;
+    const fall = t.peak - t.d;
+    const beyond = Math.max(fall - lv.gh, 0);
+    const byDepth = Math.trunc(beyond * 1000 / Math.max(beyond + lv.margin, 1));
+    if (fall < lv.gh) return byDepth;
+    const v = fallRatio(t, now, spring);
+    return Math.max(byDepth, Math.trunc(v * 1000 / (v + 1000)));
+  };
+  const landing = (t, now, gh) => {
+    const newUs = u32(now - t.r1t), oldUs = u32(t.r1t - t.r0t);
+    if (oldUs < SPEED_WINDOW_US || newUs === 0) return null;
+    const rn = t.d - t.r1d, ro = t.r1d - t.r0d;
+    const [rise, over] = newUs >= SPEED_WINDOW_US / 2 ? [rn, newUs] : [ro, oldUs];
+    const ahead = Math.trunc(Math.max(rise, 0) * stopUs / Math.max(over, 1));
+    const slowing = rn * oldUs <= ro * newUs + gh * oldUs;
+    return [t.d + ahead, slowing];
+  };
+
+  function commit(now) {
+    const tr = { t_us: now, z: st.z, keys: [], left: [] };
+    for (const k of [...st.open].sort((a, b) => a - b)) {
+      const t = T[k], lv = LV[k];
+      tr.keys.push({ key: k, how: t.how, peak: Math.min(1000, Math.trunc(t.peak * 1000 / Math.max(lv.reach, 1))), ask: t.ask, release: released(t, lv, now, springOf(k)) });
+      t.phase = t.d + lv.gr > lv.lo ? 'L' : 'I';
+      t.low = t.d;
     }
-    for (const [k, e, n, v, since] of st.rejects) tr.keys.push({ key: k, why: 'below', evidence: e, depth: n, speed: v, at_ms: at(since), line: cfg.line_base });
+    tr.left = st.rejects.slice(0, Math.max(12 - tr.keys.length, 0));
     st.rejects = [];
-    st.open = false; st.n_keys = 0; st.strokes++;
+    st.open = new Set(); st.z = 0; st.strokes++;
     traces.push(tr);
   }
 
   function step(depth, now) {
     if (!st.primed) {
       for (const k of keyIdx) {
-        const t = T[k], floor = Math.trunc(floorOf(reachOf(k)) / 2);
-        t.d = depth[k]; t.ref_d = depth[k]; t.ref_t = now; t.v = 0;
-        t.phase = depth[k] >= floor ? 'L' : 'I';
+        const t = T[k], lv = LV[k];
+        t.d = depth[k]; t.r0d = depth[k]; t.r1d = depth[k]; t.r0t = now; t.r1t = now; t.low = depth[k];
+        t.phase = depth[k] + lv.gr > lv.lo ? 'L' : 'I';
       }
       st.primed = true;
     }
-    const dtFirst = u32(now - st.first_t);
-    const inWindow = st.open && dtFirst <= st.window_us;
-    let firm = inWindow, crowd = inWindow ? st.n_keys : 0;
+    // Pass A
+    let num = 0, den = 0, floorPm = 1000;
     for (const k of keyIdx) {
-      const r = reachOf(k), floor_d = floorOf(r), t = T[k];
-      t.d = Math.trunc((t.d + depth[k] + 1) / 2);
-      const dt = u32(now - t.ref_t);
-      if (dt >= VEL_WINDOW_US) {
-        const dv = t.d - t.ref_d;
-        t.v = clamp(Math.trunc(dv * 1000 / Math.min(dt, 1000000)), -2000, 2000);
-        t.ref_d = t.d; t.ref_t = now;
-      }
-      if (t.phase === 'I' || t.phase === 'C') {
-        if (t.d >= floor_d) {
-          if (t.phase === 'I') { t.phase = 'C'; t.cpeak = t.d; t.vmax = Math.max(t.v, 0); t.t_cand = now; }
-          t.cpeak = Math.max(t.cpeak, t.d);
-          t.vmax = Math.max(t.vmax, t.v);
-          const n = Math.min(Math.trunc(t.cpeak * 1000 / r), 1000);
-          const vn = Math.min(Math.trunc(Math.max(t.vmax, 0) * 1000 / r), 100);
-          const bonus = Math.min(cfg.v_gain * vn, VEL_BONUS_CAP);
-          const dwell = Math.abs(t.v) < 6 && n + DWELL_CAP >= cfg.line_base ? Math.min(Math.trunc(u32(now - t.t_cand) / 1000), DWELL_CAP) : 0;
-          t.e = Math.min(n + bonus + dwell, 2000);
-          if (t.e >= cfg.line_base) firm = true;
-          if (t.e >= cfg.line_floor) crowd += 1;
-        } else if (t.phase === 'C' && t.d < Math.trunc(floor_d / 2)) {
-          if (t.e >= 100) {
-            if (st.rejects.length < 6) st.rejects.push([k, t.e, Math.min(Math.trunc(t.cpeak * 1000 / r), 1000), t.vmax, now]);
-          }
-          t.phase = 'I'; t.e = 0;
-        }
-      } else if (t.phase === 'D' || t.phase === 'R') {
+      const t = T[k], lv = LV[k];
+      t.d = depth[k];
+      if (u32(now - t.r1t) >= SPEED_WINDOW_US) { t.r0d = t.r1d; t.r0t = t.r1t; t.r1d = t.d; t.r1t = now; }
+      if (t.phase === 'D') {
         t.peak = Math.max(t.peak, t.d);
-        if (t.phase === 'R') {
-          t.lift_min = Math.min(t.lift_min, t.d);
-          if (t.d >= t.lift_min + BOUNCE_BAND) t.phase = 'D';
+        t.q = Math.max(t.q, engagement(t.peak, lv));
+        if (st.open.has(k)) {
+          const c = released(t, lv, now, springOf(k));
+          num += t.q * c; den += t.q;
+          floorPm = Math.min(floorPm, Math.trunc(t.peak * 1000 / Math.max(lv.reach, 1)));
         }
-        const fell = t.d + cfg.fall_margin <= t.peak && t.v <= -cfg.commit_velocity;
-        if (t.phase === 'D' && (fell || t.d < floor_d)) {
-          t.phase = 'R'; t.lift_t = now; t.lift_min = t.d;
-          if (t.d < floor_d) t.lift_t = u32(now - LIFT_CONFIRM_US);
-        }
-      } else if (t.phase === 'L') {
-        if (t.d < Math.trunc(floor_d / 2)) t.phase = 'I';
       }
     }
-    const want = {}, line = {};
-    let anyWant = false;
-    const loosened = Math.max(cfg.line_base - cfg.line_slope * Math.max(crowd - 1, 0), cfg.line_floor);
+    st.z = den === 0 ? 0 : Math.trunc(num / den);
+    const openPulse = st.open.size !== 0 && num * 2 < den * 1000;
+    // Pass B
+    const arrived = [];
+    const still = [];
+    const amps = {};
     for (const k of keyIdx) {
-      const t = T[k];
+      const t = T[k], lv = LV[k];
+      if (t.phase === 'L') {
+        t.low = Math.min(t.low, t.d);
+        if (t.d + lv.gr <= lv.lo) t.phase = 'I';
+        else if (t.d >= t.low + lv.margin) { t.phase = 'C'; t.peak = t.d; }
+      }
+      if (t.phase === 'I' && t.d >= lv.lo) { t.phase = 'C'; t.peak = t.d; }
       if (t.phase !== 'C') continue;
-      const a = firm && (inWindow || !st.open) ? loosened : cfg.line_base;
-      line[k] = a; t.line = a;
-      if (t.e >= a) { want[k] = true; anyWant = true; }
+      t.peak = Math.max(t.peak, t.d);
+      const askPm = openPulse ? Math.min(floorPm, 1000) : 1000;
+      const ask = Math.min(Math.max(Math.max(Math.trunc(lv.reach * askPm / 1000) - lv.gh, 0), lv.mid + lv.gr), lv.regular);
+      const askOfReach = Math.trunc(ask * 1000 / Math.max(lv.reach, 1));
+      let got = 0;
+      if (t.d >= ask) got = 1;
+      else if (t.d >= lv.mid) {
+        const l = landing(t, now, lv.gh);
+        if (l && l[1] && l[0] >= ask) got = 2;
+      }
+      if (got !== 0) {
+        t.phase = 'D'; t.how = got; t.ask = askOfReach; t.q = engagement(t.peak, lv);
+        arrived.push(k);
+      } else if (t.d + lv.gr <= lv.lo) {
+        const peak = t.peak;
+        t.phase = 'I';
+        if (st.rejects.length < 6) st.rejects.push({ key: k, how: 4, peak: Math.min(1000, Math.trunc(peak * 1000 / Math.max(lv.reach, 1))), ask: askOfReach, release: 0 });
+      } else if (Math.abs(t.d - t.r0d) <= lv.gr && Math.abs(t.d - t.r1d) <= lv.gr && t.d >= lv.mid) {
+        still.push(k);
+        amps[k] = Math.min(1000, Math.trunc(t.d * 1000 / Math.max(lv.reach, 1)));
+      }
     }
-    const next = {};
-    if (st.open) {
-      let anyLift = false, allLifted = true, rising = false;
-      for (const k of keyIdx) {
-        const t = T[k];
-        if (isIn(t)) {
-          rising = rising || t.phase === 'R';
-          if (lifted(t, now)) anyLift = true; else allLifted = false;
+    if (still.length >= 2) {
+      let floor = 0;
+      for (const j of still) {
+        let sum = 0;
+        for (const k of still) if (amps[k] >= amps[j]) sum += amps[k];
+        if (sum >= 1000 && amps[j] > floor) floor = amps[j];
+      }
+      if (floor > 0) {
+        for (const k of still) {
+          if (amps[k] >= floor) {
+            const t = T[k];
+            t.phase = 'D'; t.how = 3; t.ask = floor; t.q = engagement(t.peak, LV[k]);
+            arrived.push(k);
+          }
         }
       }
-      let joiner = false, late = false;
-      for (const k of keyIdx) {
-        if (!want[k]) continue;
-        const joins = dtFirst <= st.window_us;
-        const split = cfg.ambiguous === 0 ? !joins : cfg.ambiguous === 1 ? (!joins && rising) : dtFirst > 0;
-        if (split) {
-          if (T[k].e >= cfg.line_base) { late = true; next[k] = true; } else want[k] = false;
-        } else joiner = true;
-      }
-      if (!joiner && ((anyLift && (dtFirst >= st.window_us || allLifted)) || late)) commit(now, next, line);
     }
-    if (anyWant) {
-      for (const k of keyIdx) {
-        if (!want[k]) continue;
-        const t = T[k];
-        t.phase = 'D'; t.peak = t.d; t.t_reg = now;
-        if (st.open) { st.n_keys++; st.last_reg_t = now; }
-        else { st.open = true; st.first_t = now; st.last_reg_t = now; st.n_keys = 1; st.window_us = cfg.grace_ms * 1000; }
-      }
-    }
-    for (const k of keyIdx) out[k] = isIn(T[k]);
+    if (st.open.size !== 0 && num * 2 >= den * 1000) commit(now);
+    for (const k of arrived) st.open.add(k);
+    for (const k of keyIdx) out[k] = T[k].phase === 'D';
     return out;
   }
-  return { step, T, st, traces, out };
+  return { step, traces, score: () => st.z, state: T };
 }
 
-// The fixed rule the board uses today: down at 90 %, up at 85 %, a stroke when every key is up.
-function makeOld(keyIdx) {
-  const down = {}; let held = new Set(); let stroke = new Set();
-  const strokes = [];
-  return {
-    step(depth, now) {
-      for (const k of keyIdx) {
-        const was = !!down[k], is = was ? depth[k] >= 850 : depth[k] >= 900;
-        if (is && !was) { down[k] = true; held.add(k); stroke.add(k); }
-        if (!is && was) {
-          down[k] = false; held.delete(k);
-          if (held.size === 0) { strokes.push({ t_us: now, keys: [...stroke] }); stroke = new Set(); }
-        }
-      }
-    },
-    strokes,
-  };
-}
-
-if (typeof module !== 'undefined') module.exports = { makeEngine, makeOld, curveFromDial };
-if (typeof window !== 'undefined') window.__engine = { makeEngine, makeOld, curveFromDial };
+if (typeof module !== 'undefined') module.exports = { makeEngine, levels, HOW };
+if (typeof window !== 'undefined') window.__engine = { makeEngine, levels, HOW };

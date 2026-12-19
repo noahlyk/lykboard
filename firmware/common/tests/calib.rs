@@ -26,7 +26,7 @@
 mod util;
 
 use steno_common::calib::*;
-use steno_common::crc::crc32;
+use steno_common::crc::{Crc32, crc32};
 use steno_common::keytable::{NUM_KEYS, TABLE_HASH};
 use steno_common::settings::TRAVEL_FULL;
 
@@ -41,6 +41,7 @@ fn page(seed: u64) -> CalPage {
             rest,
             bottom,
             noise: rng.range(0, 60) as u16,
+            noise_bottom: rng.range(0, 90) as u16,
         };
     }
     CalPage { keys, radio: false }
@@ -58,6 +59,7 @@ fn distance_rising_and_falling_sensor() {
         rest: 2000,
         bottom: 3000,
         noise: 0,
+        noise_bottom: 0,
     };
     assert_eq!(up.distance(2000), 0);
     assert_eq!(up.distance(1900), 0, "above rest clamps to 0");
@@ -68,6 +70,7 @@ fn distance_rising_and_falling_sensor() {
         rest: 2000,
         bottom: 1200,
         noise: 0,
+        noise_bottom: 0,
     };
     assert_eq!(down.distance(2000), 0);
     assert_eq!(down.distance(2100), 0);
@@ -86,6 +89,7 @@ fn distance_is_monotonic() {
             rest,
             bottom,
             noise: 0,
+            noise_bottom: 0,
         };
         let mut last = 0;
         let range: Box<dyn Iterator<Item = u16>> = if bottom >= rest {
@@ -107,7 +111,8 @@ fn clipping_and_noise_flags() {
         KeyCal {
             rest: 2000,
             bottom: 4090,
-            noise: 0
+            noise: 0,
+            noise_bottom: 0
         }
         .clipping()
     );
@@ -115,7 +120,8 @@ fn clipping_and_noise_flags() {
         KeyCal {
             rest: 2000,
             bottom: 5,
-            noise: 0
+            noise: 0,
+            noise_bottom: 0
         }
         .clipping()
     );
@@ -123,6 +129,7 @@ fn clipping_and_noise_flags() {
         rest: 2000,
         bottom: 3500,
         noise: 10,
+        noise_bottom: 0,
     };
     assert!(!ok.clipping() && !ok.noisy());
     assert_eq!(ok.clip_margin(), 595);
@@ -130,7 +137,8 @@ fn clipping_and_noise_flags() {
         KeyCal {
             rest: 2000,
             bottom: 3000,
-            noise: NOISY_REST_P2P + 1
+            noise: NOISY_REST_P2P + 1,
+            noise_bottom: 0
         }
         .noisy()
     );
@@ -224,9 +232,9 @@ fn specific_errors() {
         b[PAGE_CRC_OFFSET..PAGE_LEN].copy_from_slice(&c.to_le_bytes());
     };
     let mut b = good;
-    b[4] = 2;
+    b[4] = 3;
     fix_crc(&mut b);
-    assert_eq!(CalPage::deserialize(&b), Err(PageError::BadVersion(2)));
+    assert_eq!(CalPage::deserialize(&b), Err(PageError::BadVersion(3)));
 
     let mut b = good;
     b[6] = 75;
@@ -466,4 +474,93 @@ fn spring_speed_ignores_noise_spikes() {
         slow[i] = 2000;
     }
     assert_eq!(releases(&[&slow]), 0);
+}
+
+/// A version 1 page (the rest noise as a u16, no held-down noise) loads with the held-down noise unmeasured.
+#[test]
+fn a_version_1_page_loads_with_the_held_down_noise_unmeasured() {
+    let p = page(9);
+    let mut v1 = p.serialize();
+    v1[4..6].copy_from_slice(&PAGE_VERSION_V1.to_le_bytes());
+    for (i, k) in p.keys.iter().enumerate() {
+        let o = HEADER_LEN + i * ENTRY_LEN;
+        v1[o + 4..o + 6].copy_from_slice(&k.noise.to_le_bytes());
+    }
+    let mut c = Crc32::new();
+    c.update(&v1[..PAGE_CRC_OFFSET]);
+    v1[PAGE_CRC_OFFSET..PAGE_LEN].copy_from_slice(&c.finish().to_le_bytes());
+    let loaded = CalPage::deserialize(&v1).expect("version 1 loads");
+    for (a, b) in loaded.keys.iter().zip(&p.keys) {
+        assert_eq!((a.rest, a.bottom, a.noise), (b.rest, b.bottom, b.noise));
+        assert_eq!(a.noise_bottom, 0, "not measured");
+    }
+    // the next save writes version 2 with the held-down noise
+    let again = CalPage::deserialize(&loaded.serialize()).unwrap();
+    assert_eq!(again, loaded);
+    assert_eq!(
+        u16::from_le_bytes([loaded.serialize()[4], loaded.serialize()[5]]),
+        PAGE_VERSION
+    );
+}
+
+/// The press phase measures the held-down noise: how much the reading moves while a finger leans on the key at the
+/// bottom, in windows of 100 ms, the first window of a lean being the key arriving.
+#[test]
+fn the_held_down_noise_is_measured_while_leaning_on_the_key() {
+    let mut cal = Calibrator::new();
+    cal.start_rest(50);
+    for _ in 0..50 {
+        cal.feed(&scan(|_| 2000));
+    }
+    cal.start_press().unwrap();
+    // every key: down to 3000 in 20 ms, leaned on for a second with a wobble of 8 LSB (key 0) or none, then up
+    let lean = 8000usize;
+    for n in 0..(160 + lean + 160) {
+        let s = scan(|k| {
+            let x = if n < 160 {
+                2000 + (1000 * n / 160) as i64
+            } else if n < 160 + lean {
+                3000 + if k == 0 { (n % 2) as i64 * 8 - 4 } else { 0 }
+            } else {
+                3000 - (1000 * (n - 160 - lean) / 160) as i64
+            };
+            x as u16
+        });
+        cal.feed(&s);
+    }
+    let page = cal.finish().unwrap();
+    assert_eq!(page.keys[0].noise_bottom, 8);
+    assert_eq!(page.keys[1].noise_bottom, 0, "a key that did not wobble");
+    // a tap that never leans leaves it unmeasured
+    let mut cal = Calibrator::new();
+    cal.start_rest(50);
+    for _ in 0..50 {
+        cal.feed(&scan(|_| 2000));
+    }
+    cal.start_press().unwrap();
+    for n in 0..400 {
+        cal.feed(&scan(|_| {
+            if n < 200 {
+                2000 + n as u16 * 5
+            } else {
+                3000 - (n - 200) as u16 * 5
+            }
+        }));
+    }
+    assert_eq!(cal.finish().unwrap().keys[3].noise_bottom, 0);
+    // the noisy-bottom flag: over a tenth of the travel
+    let k = KeyCal {
+        rest: 2000,
+        bottom: 3000,
+        noise: 2,
+        noise_bottom: 101,
+    };
+    assert!(k.held_noisy());
+    assert!(
+        !KeyCal {
+            noise_bottom: 100,
+            ..k
+        }
+        .held_noisy()
+    );
 }

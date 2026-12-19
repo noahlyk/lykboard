@@ -19,7 +19,7 @@
 //! | 12                | 1     | slot count                                                    |
 //! | 13                | 1     | boot slot (the slot that was active when the page was saved)  |
 //! | 14                | 2     | reserved, 0                                                   |
-//! | 16 + s * SLOT_LEN | ...   | slot s: `NUM_KEYS` x `KEY_PARAMS_LEN`, `MAX_SOCD_PAIRS` x `SOCD_PAIR_LEN`, `EXTRAS_LEN` (WASD mode, depth binds), `STROKE_LEN` (depth-aware stroke settings, version 3) |
+//! | 16 + s * SLOT_LEN | ...   | slot s: `NUM_KEYS` x `KEY_PARAMS_LEN`, `MAX_SOCD_PAIRS` x `SOCD_PAIR_LEN`, `EXTRAS_LEN` (WASD mode, depth binds), `STROKE_LEN` (depth-aware stroke settings, version 3 and 4) |
 //! | `PAGE_CRC_OFFSET` | 4     | CRC-32 of everything before it                                |
 //!
 //! A version 2 page (no stroke settings, `SLOT_LEN_V2` per slot) still loads: its slots get the stroke settings off, and
@@ -52,8 +52,11 @@ pub const SLOT_LEN: usize = SLOT_LEN_V2 + STROKE_LEN;
 pub const PAGE_MAGIC: u32 = u32::from_le_bytes(*b"STPF");
 /// 2: every slot carries `Extras` (analog WASD, depth binds). Version 1 pages (never written on a real board) are refused.
 ///
-/// 3: every slot also carries the depth-stroke settings; a version 2 page is read with those off.
-pub const PAGE_VERSION: u16 = 3;
+/// 4: every slot also carries the depth-stroke settings (enabled, slow press, settle, reach); versions 2 and 3 are read with those off.
+pub const PAGE_VERSION: u16 = 4;
+/// Version 3 carried the first depth-stroke settings (a dial and a grouping window, since removed): same layout, read
+/// with the feature off and only the per-key reach kept.
+pub const PAGE_VERSION_V3: u16 = 3;
 /// The version before the depth-stroke settings.
 pub const PAGE_VERSION_V2: u16 = 2;
 pub const HEADER_LEN: usize = 16;
@@ -415,11 +418,11 @@ impl ProfileSet {
 
     pub fn deserialize(b: &[u8]) -> Result<Self, PageError> {
         // Version 2 (before the stroke settings) is read with them off; anything else must be the current version.
-        let (slot_len, crc_at, page_len) =
-            match b.get(4..6).map(|v| u16::from_le_bytes([v[0], v[1]])) {
-                Some(PAGE_VERSION_V2) => (SLOT_LEN_V2, PAGE_CRC_OFFSET_V2, PAGE_LEN_V2),
-                _ => (SLOT_LEN, PAGE_CRC_OFFSET, PAGE_LEN),
-            };
+        let version = b.get(4..6).map_or(0, |v| u16::from_le_bytes([v[0], v[1]]));
+        let (slot_len, crc_at, page_len) = match Some(version) {
+            Some(PAGE_VERSION_V2) => (SLOT_LEN_V2, PAGE_CRC_OFFSET_V2, PAGE_LEN_V2),
+            _ => (SLOT_LEN, PAGE_CRC_OFFSET, PAGE_LEN),
+        };
         if b.len() < page_len {
             return Err(PageError::TooShort);
         }
@@ -431,7 +434,8 @@ impl ProfileSet {
         if u32_at(0) != PAGE_MAGIC {
             return Err(PageError::BadMagic);
         }
-        if u16_at(4) != PAGE_VERSION && u16_at(4) != PAGE_VERSION_V2 {
+        if u16_at(4) != PAGE_VERSION && u16_at(4) != PAGE_VERSION_V2 && u16_at(4) != PAGE_VERSION_V3
+        {
             return Err(PageError::BadVersion(u16_at(4)));
         }
         if u16_at(6) as usize != NUM_KEYS {
@@ -474,8 +478,10 @@ impl ProfileSet {
             }
             slot.extras = Extras::decode(&b[o..]).ok_or(PageError::BadContent(s))?;
             o += EXTRAS_LEN;
-            if slot_len == SLOT_LEN {
+            if version == PAGE_VERSION {
                 slot.stroke = DepthStrokeCfg::decode(&b[o..]).ok_or(PageError::BadContent(s))?;
+            } else if version == PAGE_VERSION_V3 {
+                slot.stroke = DepthStrokeCfg::decode_v3(&b[o..]).ok_or(PageError::BadContent(s))?;
             }
             slot.validate().map_err(|_| PageError::BadContent(s))?;
         }

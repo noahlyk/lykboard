@@ -28,13 +28,14 @@ pub const REPORT_LEN: usize = crate::hid::VENDOR_REPORT_LEN;
 /// solver offload, engine commands) and adds statuses 15-18. Version 7 adds the `Diag` read (0x53: fault counters, boot
 /// self-test, reset cause, bus and SOF-lock state, two pages with a layout version byte) and `SuspendPolicy` (0x54);
 /// nothing else changed, an older host just never asks. Version 8 adds the depth-aware stroke settings of a slot
-/// (`GetStroke` 0x4D, `SetStroke` 0x4E, per-key reach `GetReach` 0x4F, `SetReach` 0x55, `strokecfg`); a version 3 profile page carries them.
-pub const PROTOCOL_VERSION: u8 = 8;
+/// (`GetStroke` 0x4D, `SetStroke` 0x4E, per-key reach `GetReach` 0x4F, `SetReach` 0x55, `strokecfg`); a version 3 profile page carries them. Version 9 redefines the stroke settings (events and distances, no window; a version 4
+/// profile page) and adds the held-down noise to `KeyStatus` (14 bytes an entry, 4 keys a report).
+pub const PROTOCOL_VERSION: u8 = 9;
 /// Reach values per `GetReach` / `SetReach`.
 pub const REACH_CHUNK: usize = 40;
 /// Key statuses per `KeyStatus` response.
-pub const KEYS_PER_STATUS: usize = 5;
-pub const KEY_STATUS_ENTRY: usize = 12;
+pub const KEYS_PER_STATUS: usize = 4;
+pub const KEY_STATUS_ENTRY: usize = 14;
 pub const BITMAP_BYTES: usize = NUM_KEYS.div_ceil(8);
 
 pub mod cmd {
@@ -728,6 +729,8 @@ pub struct KeyStatus {
     pub rest: u16,
     pub bottom: u16,
     pub noise: u16,
+    /// Held-down noise, peak to peak LSB; 0: not measured.
+    pub noise_bottom: u16,
     pub flags: u8,
 }
 
@@ -920,7 +923,8 @@ impl Response {
                     put16(&mut b, o + 4, k.rest);
                     put16(&mut b, o + 6, k.bottom);
                     put16(&mut b, o + 8, k.noise);
-                    b[o + 10] = k.flags;
+                    put16(&mut b, o + 10, k.noise_bottom);
+                    b[o + 12] = k.flags;
                 }
             }
             Self::Progress(p) => {
@@ -1166,7 +1170,8 @@ impl Response {
                         rest: get16(b, o + 4),
                         bottom: get16(b, o + 6),
                         noise: get16(b, o + 8),
-                        flags: b[o + 10],
+                        noise_bottom: get16(b, o + 10),
+                        flags: b[o + 12],
                     };
                 }
                 Self::KeyStatus {

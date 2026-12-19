@@ -63,6 +63,7 @@ pub mod protocol_keymap;
 pub mod protocol_knob;
 pub mod protocol_led;
 pub mod recovery;
+pub mod refs;
 pub mod rt;
 pub mod scan;
 pub mod service;

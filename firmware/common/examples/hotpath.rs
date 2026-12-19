@@ -36,12 +36,14 @@ fn calibration() -> Calibration {
                 rest: 2600,
                 bottom: 1100 + i as u16,
                 noise: 6,
+                noise_bottom: 0,
             }
         } else {
             KeyCal {
                 rest: 1300,
                 bottom: 2900 - i as u16,
                 noise: 6,
+                noise_bottom: 0,
             }
         });
     }

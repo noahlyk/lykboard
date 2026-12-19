@@ -44,6 +44,7 @@ fn calibration(span: u16, noise: u16, radio: bool) -> Calibration {
         rest: 1800,
         bottom: 1800 + span,
         noise,
+        noise_bottom: 0,
     }; NUM_KEYS];
     Calibration::from_page(&CalPage { keys, radio })
 }
@@ -208,6 +209,7 @@ fn the_page_remembers_whether_its_noise_was_measured_with_the_radio() {
         rest: 1800,
         bottom: 2400,
         noise: 5,
+        noise_bottom: 0,
     }; NUM_KEYS];
     let wired = CalPage { keys, radio: false };
     let radio = CalPage { keys, radio: true };

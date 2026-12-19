@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! lykboard-calib info         board, firmware version, calibration state, scan time
-//! lykboard-calib status       per key: raw, rest, bottom, span, rest noise, clipping margin; then the faults
+//! lykboard-calib status       per key: raw, rest, bottom, span, rest noise, held-down noise, clipping margin; then the faults
 //! lykboard-calib diag         the board's fault counters, self-test, USB and SOF-lock state, suspend policy
 //! lykboard-calib calibrate    rest (hands off), then press every key to the bottom once; stores the page in flash
 //! lykboard-calib reset        erase the stored calibration
@@ -55,7 +55,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use hidapi::{HidApi, HidDevice};
-use steno_common::calib::{ADC_MAX, CLIP_MARGIN, NOISY_REST_P2P, Phase};
+use steno_common::calib::{ADC_MAX, CLIP_MARGIN, HELD_NOISY_PM, NOISY_REST_P2P, Phase};
 use steno_common::keymap::{BASE, legend};
 use steno_common::keytable::{KEY_IDS, NUM_KEYS, TABLE_HASH};
 use steno_common::protocol::{
@@ -69,10 +69,10 @@ usage: lykboard-calib <command> [--yes]
 
 commands:
   info         board, firmware version, calibration state, scan time
-  status       per key: raw, rest, bottom, span, rest noise, clipping margin; then the board's faults (as `diag`)
+  status       per key: raw, rest, bottom, span, rest noise, held-down noise, clipping margin; then the board's faults (as `diag`)
   diag         faults and counters: ADC timeouts, DMA restarts, late scans, report drops, boot self-test, reset cause,
                stack, USB core and PHY, SOF lock, suspend, save stall (protocol 7); `diag suspend [keep|gate]`
-  calibrate    rest (hands off the board), then press every key to the bottom once; saves to flash
+  calibrate    rest (hands off the board), then press every key to the bottom and lean on it for a second; saves to flash
   reset        erase the stored calibration (asks first unless --yes)
   bootloader   reboot the board into its DFU bootloader
   profile ...  live sensitivity profiles, socd ...  SOCD pairs, wasd ...  analog WASD, bind ...  depth binds (below)
@@ -228,6 +228,10 @@ struct Board {
 impl profiles::Link for Board {
     fn call(&self, req: Request) -> Result<Response, String> {
         Self::call(self, req)
+    }
+
+    fn spring_speeds(&self) -> Option<[u8; NUM_KEYS]> {
+        knobs::speeds(self).ok()
     }
 }
 
@@ -570,10 +574,11 @@ fn format_status(keys: &[KeyStatus]) -> String {
     let mut s = String::new();
     let _ = writeln!(
         s,
-        "{:<18} {:>5} {:>5} {:>5} {:>5} {:>6} {:>6}  flags",
-        "key", "raw", "rest", "bott", "span", "noise", "margin"
+        "{:<18} {:>5} {:>5} {:>5} {:>5} {:>6} {:>6} {:>6}  flags",
+        "key", "raw", "rest", "bott", "span", "noise", "held", "margin"
     );
     let (mut clipping, mut noisy, mut uncal) = (0, 0, 0);
+    let (mut held_missing, mut held_large) = (0, 0);
     let mut min_margin = u16::MAX;
     let mut max_noise = 0;
     for (i, k) in keys.iter().enumerate() {
@@ -604,25 +609,36 @@ fn format_status(keys: &[KeyStatus]) -> String {
             };
             min_margin = min_margin.min(margin);
             max_noise = max_noise.max(k.noise);
+            if k.noise_bottom == 0 {
+                flags.push_str("held-noise-unmeasured ");
+                held_missing += 1;
+            } else if u32::from(k.noise_bottom) * 1000
+                > u32::from(k.rest.abs_diff(k.bottom)) * HELD_NOISY_PM
+            {
+                flags.push_str("held-noise-large ");
+                held_large += 1;
+            }
             let _ = writeln!(
                 s,
-                "{:<18} {:>5} {:>5} {:>5} {:>5} {:>6} {:>6}  {}",
+                "{:<18} {:>5} {:>5} {:>5} {:>5} {:>6} {:>6} {:>6}  {}",
                 key_name(i),
                 k.raw,
                 k.rest,
                 k.bottom,
                 k.rest.abs_diff(k.bottom),
                 k.noise,
+                k.noise_bottom,
                 margin,
                 flags.trim_end()
             );
         } else {
             let _ = writeln!(
                 s,
-                "{:<18} {:>5} {:>5} {:>5} {:>5} {:>6} {:>6}  {}",
+                "{:<18} {:>5} {:>5} {:>5} {:>5} {:>6} {:>6} {:>6}  {}",
                 key_name(i),
                 k.raw,
                 k.rest,
+                "-",
                 "-",
                 "-",
                 "-",
@@ -645,6 +661,11 @@ fn format_status(keys: &[KeyStatus]) -> String {
         let _ = writeln!(
             s,
             "worst clipping margin {min_margin} LSB, worst rest noise {max_noise} LSB p2p"
+        );
+        let _ = writeln!(
+            s,
+            "held-down noise (LSB p2p while leaning on the key): {held_missing} keys not measured (depth strokes use a multiple of the rest noise: a GUESS), {held_large} over {} % of the travel",
+            HELD_NOISY_PM / 10
         );
     }
     s
@@ -744,7 +765,10 @@ fn calibrate(b: &Board) -> Result<(), String> {
     }
     println!("     rest done.");
     b.expect_ok(Request::CalPress)?;
-    println!("2/3  Press every key to the bottom, one at a time (any order).");
+    println!(
+        "2/3  Press every key to the bottom, one at a time (any order), and lean on it with your finger for about a \
+         second (the bottom's held-down noise is measured while you do; a key you only tap has none measured)."
+    );
     println!(
         "     A key with a dead or unsoldered sensor never registers: with {MAX_SKIPPED} or fewer left and no new key \
          for {} s, the rest is saved and those keys are disabled.",
@@ -1256,6 +1280,7 @@ mod tests {
             rest: 2000,
             bottom: 4090,
             noise: 3,
+            noise_bottom: 0,
             flags: flag::CALIBRATED | flag::CLIPPING,
         };
         keys[1] = KeyStatus {
@@ -1264,6 +1289,7 @@ mod tests {
             rest: 2100,
             bottom: 1100,
             noise: 60,
+            noise_bottom: 0,
             flags: flag::CALIBRATED | flag::NOISY | flag::PRESSED,
         };
         let t = format_status(&keys);
