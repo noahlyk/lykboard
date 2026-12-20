@@ -535,6 +535,17 @@ bottom; progress per key on the key map, live depth of pressed keys, a result pe
 reads the active profile (read only). It does not read, download or write the settings file. The page's calibration
 and the CLI's are the same flow, except that the page leaves out the optional spring-speed step.
 
+**Live view and test mode.** The key map is the main view: each key has a thin bar on its right edge that fills from
+the bottom as the key goes down (the board's calibrated depth, rest to bottom; no bar at rest) and a blue tint while the
+board counts it as held. Keys that are uncalibrated or disabled show no bar (there is no travel to measure); they keep
+their orange or dashed outline. While you are connected, **the keyboard does not type**: on Connect the page sets every
+key of every profile slot to key mode `raw` and sends the host heartbeat once a second, and a banner says "Keys are not
+typing: test mode (reverts 3 s after this page stops)". If a key is held, the banner says "Release all keys" (the board
+changes modes only with all keys up). **Off** stops the heartbeat and puts every key's previous mode back exactly;
+Disconnect and leaving the page do the same, and if the tab crashes the board's 3 s heartbeat timeout makes the keys type
+again. Calibrate runs inside test mode (it turns it on first), so pressing every key types nothing. The modes are RAM
+only; the page never saves them. Run `lykboard-calib profile save` only with test mode off.
+
 ## Everything else
 
 Edits are RAM only until `calib profile save <slot>`. Key ids are `R<row>C<column>`, thumbs `T1`-`T4`.
