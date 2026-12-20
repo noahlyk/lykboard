@@ -11,6 +11,7 @@
 
 use crate::profiles::{Link, ack, json_str, parse_bool, parse_key, parse_slot, slot_name};
 use steno_common::keytable::{KEY_IDS, NUM_KEYS};
+use steno_common::plover::Mode as PloverMode;
 use steno_common::protocol::{KEYS_PER_STATUS, REACH_CHUNK, Request, Response};
 use steno_common::refs::{DEFAULT_REFS, KeyRefs, Refs, problems};
 use steno_common::strokecfg::{DepthStrokeCfg, MAX_REACH, MIN_REACH};
@@ -26,6 +27,11 @@ pub enum StrokeCmd {
     Set {
         slot: u8,
         edit: Box<Edit>,
+    },
+    /// Plover HID mode of the steno slot.
+    PloverGet,
+    PloverSet {
+        mode: PloverMode,
     },
     Reach {
         slot: u8,
@@ -77,6 +83,11 @@ pub const USAGE: &str = "\
 stroke commands (depth-aware steno strokes, off by default; RAM only until `profile save <slot>`):
   stroke get <slot>                        on or off, and every key's reference frame (from `calib calibrate`) with its problems
   stroke set <slot> [--enable on|off] [--reset on]     (there is nothing else to set: no dial, window, preset or policy)
+  stroke plover get                        Plover HID of the steno slot: off, mirror or machine
+  stroke plover set off|mirror|machine     off: nothing sent (today). mirror: the keys are also reported, the board still types
+                                           steno through the brain (Plover on a PC types it twice: use it for diagrams).
+                                           machine: the board types nothing from the steno keys and the brain is bypassed;
+                                           Plover on the PC does the steno (USB interface 7). RAM only; `profile save steno` keeps it
   stroke reach <slot>                      each steno key's reach (percent of travel; the layout's prior until measured)
   stroke reach-set <slot> KEY=PCT[,KEY=PCT...]   (a correction of a wrong reach)
   stroke reach-from FILE [--apply <slot>]  OPTIONAL: refine the reach from a capture of normal strokes (`calib stream --csv > FILE`)
@@ -105,6 +116,12 @@ pub fn parse(words: &[&str], flags: &[(&str, &str)]) -> Result<StrokeCmd, String
             slot: parse_slot(s)?,
             edit: Box::new(parse_edit(flags)?),
         }),
+        ["plover", "get"] if flags.is_empty() => Ok(StrokeCmd::PloverGet),
+        ["plover", "set", m] if flags.is_empty() => Ok(StrokeCmd::PloverSet {
+            mode: PloverMode::parse(m)
+                .ok_or_else(|| format!("plover: {m:?} is not off, mirror or machine"))?,
+        }),
+        ["plover", ..] => Err("stroke plover: get | set off|mirror|machine".into()),
         ["reach", s] if flags.is_empty() => Ok(StrokeCmd::Reach {
             slot: parse_slot(s)?,
         }),
@@ -178,7 +195,7 @@ pub fn parse(words: &[&str], flags: &[(&str, &str)]) -> Result<StrokeCmd, String
             })
         }
         _ => Err(
-            "stroke: get | set | reach | reach-set | reach-from | replay | score | fit (see `calib help`)"
+            "stroke: get | set | plover | reach | reach-set | reach-from | replay | score | fit (see `calib help`)"
                 .into(),
         ),
     }
@@ -238,6 +255,12 @@ fn cfg_text(slot: u8, c: &DepthStrokeCfg, refs: Option<&Refs>) -> String {
         if c.enabled { "ON" } else { "off" },
         Tuning::FROZEN,
     );
+    if slot == STENO_SLOT {
+        out.push_str(&format!(
+            "  Plover HID {} (`stroke plover set off|mirror|machine`)\n",
+            c.plover.name()
+        ));
+    }
     let Some(refs) = refs else {
         return out;
     };
@@ -272,10 +295,39 @@ fn cfg_text(slot: u8, c: &DepthStrokeCfg, refs: Option<&Refs>) -> String {
     out
 }
 
+/// The steno slot (`profile::SLOT_NAMES`): the only slot that looks at the Plover HID mode.
+pub const STENO_SLOT: u8 = 2;
+
+/// What the Plover HID mode means, for `stroke plover get|set`.
+pub fn plover_text(c: &DepthStrokeCfg, json: bool) -> String {
+    if json {
+        return format!(
+            "{{\"ok\":true,\"slot\":{STENO_SLOT},\"plover\":{}}}\n",
+            json_str(c.plover.name())
+        );
+    }
+    let what = match c.plover {
+        PloverMode::Off => {
+            "off: nothing is reported (the board types steno through the brain as ever)"
+        }
+        PloverMode::Mirror => {
+            "mirror: the steno keys are reported on USB interface 7 and the board still types steno through the brain. A Plover on the PC set to this machine types every stroke a second time: use it for tools that only watch (keymux's diagram)"
+        }
+        PloverMode::Machine => {
+            "machine: the steno keys are reported on USB interface 7 and the board types nothing from them; the brain is bypassed. Plover on the PC does the steno (machine \"Plover HID\")"
+        }
+    };
+    format!(
+        "slot {STENO_SLOT} ({}): Plover HID {what}\n",
+        slot_name(STENO_SLOT)
+    )
+}
+
 fn cfg_json(slot: u8, c: &DepthStrokeCfg) -> String {
     format!(
-        "{{\"ok\":true,\"slot\":{slot},\"enabled\":{},\"note\":{}}}\n",
+        "{{\"ok\":true,\"slot\":{slot},\"enabled\":{},\"plover\":{},\"note\":{}}}\n",
         c.enabled,
+        json_str(c.plover.name()),
         json_str("no dial, window or policy: the engine reads measurements only")
     )
 }
@@ -331,6 +383,28 @@ pub fn run(link: &dyn Link, cmd: &StrokeCmd, json: bool) -> Result<String, Strin
                     slot_name(*slot)
                 )
             })
+        }
+        StrokeCmd::PloverGet => {
+            let c = read_cfg(link, STENO_SLOT)?;
+            Ok(plover_text(&c, json))
+        }
+        StrokeCmd::PloverSet { mode } => {
+            let mut c = read_cfg(link, STENO_SLOT)?;
+            c.plover = *mode;
+            c.validate().map_err(str::to_owned)?;
+            ack(
+                link,
+                Request::SetStroke {
+                    slot: STENO_SLOT,
+                    cfg: c,
+                    reset: false,
+                },
+            )?;
+            let mut out = plover_text(&c, json);
+            if !json {
+                out.push_str("(RAM only; `profile save steno` keeps it)\n");
+            }
+            Ok(out)
         }
         StrokeCmd::Reach { slot } => {
             let c = read_cfg(link, *slot)?;
@@ -1063,6 +1137,55 @@ mod tests {
         assert!(go(&f, "reach-set steno R4C2=20").is_err());
         go(&f, "set steno --enable off").unwrap();
         assert!(go(&f, "reach steno").unwrap().contains("R4C2 77"));
+    }
+
+    #[test]
+    fn plover_get_set_session() {
+        let f = fake();
+        let out = go(&f, "plover get").unwrap();
+        assert!(out.contains("Plover HID off"), "{out}");
+        for (m, word) in [
+            ("mirror", "types every stroke a second time"),
+            ("machine", "bypassed"),
+        ] {
+            let out = go(&f, &format!("plover set {m}")).unwrap();
+            assert!(out.contains(word) && out.contains("RAM only"), "{out}");
+            assert!(
+                go(&f, "plover get")
+                    .unwrap()
+                    .contains(&format!("Plover HID {m}"))
+            );
+            // it is in the slot's stroke settings, and `stroke set` leaves it alone
+            assert_eq!(read_cfg(&f, 2).unwrap().plover.name(), m);
+            go(&f, "set steno --enable on").unwrap();
+            assert_eq!(read_cfg(&f, 2).unwrap().plover.name(), m, "set keeps it");
+            go(&f, "set steno --enable off").unwrap();
+            assert!(
+                go(&f, "get steno")
+                    .unwrap()
+                    .contains(&format!("Plover HID {m}"))
+            );
+        }
+        go(&f, "plover set off").unwrap();
+        assert_eq!(read_cfg(&f, 2).unwrap().plover.name(), "off");
+        // the other slots are untouched, and bad words are refused
+        assert_eq!(read_cfg(&f, 1).unwrap().plover.name(), "off");
+        for bad in [
+            "plover set on",
+            "plover set",
+            "plover",
+            "plover get 2",
+            "plover set mirror --x 1",
+        ] {
+            assert!(go(&f, bad).is_err(), "{bad}");
+        }
+        let a: Vec<String> = "plover set machine"
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect();
+        let (w, fl) = crate::profiles::split_pub(&a).unwrap();
+        let j = run(&f, &parse(&w, &fl).unwrap(), true).unwrap();
+        assert_eq!(j, "{\"ok\":true,\"slot\":2,\"plover\":\"machine\"}\n");
     }
 
     fn synth(strokes: &[(&[&str], f64)], peak: f64) -> String {

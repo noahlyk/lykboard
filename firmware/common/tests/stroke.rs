@@ -64,6 +64,54 @@ fn requests_and_responses_round_trip() {
 }
 
 #[test]
+fn the_plover_mode_travels_in_parameter_byte_1_and_is_kept_by_the_service() {
+    use steno_common::plover::Mode;
+    for mode in [Mode::Off, Mode::Mirror, Mode::Machine] {
+        let mut cfg = on();
+        cfg.plover = mode;
+        let r = Request::SetStroke {
+            slot: 2,
+            cfg,
+            reset: false,
+        };
+        let b = r.encode();
+        assert_eq!(b[0], cmd::SET_STROKE);
+        assert_eq!(b[2..4], [1, mode as u8], "flags, then the Plover HID mode");
+        assert_eq!(Request::decode_checked(&b), Ok(r));
+        let a = Response::Stroke { slot: 2, cfg };
+        assert_eq!(a.encode()[3..5], [1, mode as u8]);
+        assert_eq!(Response::decode(cmd::GET_STROKE, &a.encode()), Some(a));
+    }
+    // the service keeps it per slot, a reach edit does not touch it, and it reaches the page
+    let mut svc = ProfileService::from_page(&[0xFF; PAGE_BYTES]);
+    let mut cfg = DepthStrokeCfg::OFF;
+    cfg.plover = Mode::Machine;
+    svc.handle(&Request::SetStroke {
+        slot: 2,
+        cfg,
+        reset: false,
+    });
+    let mut vals = [0u8; REACH_CHUNK];
+    vals[0] = 61;
+    svc.handle(&Request::SetReach {
+        slot: 2,
+        first: 0,
+        count: 1,
+        values: vals,
+    });
+    assert_eq!(svc.engine.slot(2).unwrap().stroke.plover, Mode::Machine);
+    assert_eq!(svc.engine.slot(1).unwrap().stroke.plover, Mode::Off);
+    let Handled::Save { slot } = svc.handle(&Request::SaveProfile { slot: 2 }) else {
+        panic!()
+    };
+    let back = ProfileSet::deserialize(&svc.plan_save(slot, None).unwrap().serialize()).unwrap();
+    assert_eq!(back.slots[2].stroke.plover, Mode::Machine);
+    // loading the defaults puts it back to off
+    svc.handle(&Request::LoadDefaults { slot: 2 });
+    assert_eq!(svc.engine.slot(2).unwrap().stroke.plover, Mode::Off);
+}
+
+#[test]
 fn bad_stroke_requests_get_a_status() {
     let good = Request::SetStroke {
         slot: 2,
@@ -76,7 +124,8 @@ fn bad_stroke_requests_get_a_status() {
     raw[1] = NUM_SLOTS as u8;
     assert!(Request::decode_checked(&raw).is_err());
     // a value that does not validate (stop time 0), an unknown flag, a reserved byte, the reset byte
-    for (at, v) in [(3, 1u8), (2, 2), (2 + 14, 1), (2 + PARAMS_LEN, 2)] {
+    // (parameter byte 1 is the Plover HID mode: 1 is valid, 3 is not)
+    for (at, v) in [(3, 3u8), (4, 1), (2, 2), (2 + 14, 1), (2 + PARAMS_LEN, 2)] {
         let mut raw = good;
         raw[at] = v;
         assert!(Request::decode_checked(&raw).is_err(), "byte {at} = {v}");

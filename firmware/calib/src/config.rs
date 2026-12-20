@@ -15,6 +15,7 @@ use steno_common::extras::{DepthBind, MAX_BINDS, WasdMode, bind_flag};
 use steno_common::keymap::Action;
 use steno_common::keymaps::{KeyMode, LAYER_NAMES, MtSettings, NUM_LAYERS};
 use steno_common::keytable::{KEY_IDS, NUM_KEYS};
+use steno_common::plover::Mode as PloverMode;
 use steno_common::profile::{KeyParams, NUM_SLOTS, SLOT_NAMES, field};
 use steno_common::protocol::{KEYS_PER_STATUS, KeyStatus, Request, Response, Target, flag};
 use steno_common::protocol_keymap as pk;
@@ -122,6 +123,8 @@ pub struct SlotCfg {
     /// (index, bind); an empty bind clears the place.
     pub binds: Vec<(usize, DepthBind)>,
     pub stroke_on: Option<bool>,
+    /// Plover HID mode (only the steno slot's counts).
+    pub plover: Option<PloverMode>,
     pub reach: Vec<(usize, u8)>,
 }
 
@@ -352,6 +355,12 @@ const KEY_MODES: [(&str, KeyMode); 3] = [
     ("Stream", KeyMode::Stream),
     ("Raw", KeyMode::Raw),
 ];
+const PLOVER_MODES: [(&str, PloverMode); 3] = [
+    ("Off", PloverMode::Off),
+    ("Mirror", PloverMode::Mirror),
+    ("Machine", PloverMode::Machine),
+];
+
 const BIND_WHEN: [(&str, u8); 3] = [
     ("Down", 0),
     ("Up", bind_flag::ON_RELEASE),
@@ -512,6 +521,7 @@ fn parse_slot(name: &str, n: &Node, notes: &mut Vec<String>) -> Result<SlotCfg, 
                 for (sf, sv, sl) in v.as_struct("stroke")? {
                     match sf.as_str() {
                         "enabled" => sc.stroke_on = Some(sv.as_bool("enabled")?),
+                        "plover" => sc.plover = Some(ident_enum(sv, "plover", &PLOVER_MODES)?),
                         "reach" => {
                             sc.reach = pos_map(sv, "reach", |x| {
                                 Ok(x.as_int("a reach", i64::from(MIN_REACH), i64::from(MAX_REACH))? as u8)
@@ -1036,10 +1046,15 @@ fn dump_slot<L: ConfigLink>(link: &L, slot: u8, s: &mut String) -> Result<(), St
     c(
         s,
         i,
-        "enabled: judge the steno keys by their arrivals and departures instead of fixed depths and \"all keys up\".\nreach: per steno key, the depth (percent of travel, 30-100) of its shallowest deliberate press.",
+        "enabled: judge the steno keys by their arrivals and departures instead of fixed depths and \"all keys up\".\nplover: Plover HID on USB interface 7 (only the steno slot looks at it). Off: nothing is reported. Mirror: the steno keys\nare reported and the board still types steno through the brain (Plover on the PC set to this machine would type it twice).\nMachine: reported, and the board types nothing from the steno keys (the brain is bypassed): Plover does the steno.\nreach: per steno key, the depth (percent of travel, 30-100) of its shallowest deliberate press.",
     );
     let _ = writeln!(s, "{:i$}stroke: (", "");
     let _ = writeln!(s, "{:w$}enabled: {},", "", cfg.enabled, w = i + 4);
+    let plover = PLOVER_MODES
+        .iter()
+        .find(|(_, m)| *m == cfg.plover)
+        .map_or("Off", |(n, _)| *n);
+    let _ = writeln!(s, "{:w$}plover: {plover},", "", w = i + 4);
     let _ = writeln!(s, "{:w$}reach: {{", "", w = i + 4);
     let map = StenoMap::LYK;
     for k in (0..NUM_KEYS).filter(|&k| map.is_steno(k)) {
@@ -1362,20 +1377,32 @@ fn plan_slot<L: ConfigLink>(
             }));
         }
     }
-    if sc.stroke_on.is_some() || !sc.reach.is_empty() {
+    if sc.stroke_on.is_some() || sc.plover.is_some() || !sc.reach.is_empty() {
         let have = stroke::read_cfg(link, s)?;
         let mut want = have;
         if let Some(on) = sc.stroke_on {
             want.enabled = on;
         }
+        if let Some(m) = sc.plover {
+            want.plover = m;
+        }
         for (k, r) in &sc.reach {
             want.reach[*k] = *r;
+        }
+        if want.plover != have.plover {
+            p.lines.push(format!(
+                "stroke {name} plover: {} -> {}",
+                have.plover.name(),
+                want.plover.name()
+            ));
         }
         if want.enabled != have.enabled {
             p.lines.push(format!(
                 "stroke {name} enabled: {} -> {}",
                 have.enabled, want.enabled
             ));
+        }
+        if want.enabled != have.enabled || want.plover != have.plover {
             p.ops.push(Op::Prof(Request::SetStroke {
                 slot: s,
                 cfg: want,
@@ -1842,6 +1869,55 @@ mod tests {
         // the file explains itself
         assert!(
             text.contains("Recommended: true") && text.contains("// tapping_term_ms: how long")
+        );
+    }
+
+    /// The Plover HID mode is a field of every slot's `stroke` block: dumped, parsed, applied and read back.
+    #[test]
+    fn the_plover_mode_round_trips_through_the_config() {
+        let f = Fake::new();
+        let text = dump(&f).unwrap();
+        assert_eq!(text.matches("plover: Off,").count(), 4, "one per slot");
+        assert!(text.contains("Plover HID on USB interface 7"));
+        let steno = text.find("\"steno\": (").unwrap();
+        let at = text[steno..].find("plover: Off,").unwrap() + steno;
+        for (word, mode) in [
+            ("Mirror", PloverMode::Mirror),
+            ("Machine", PloverMode::Machine),
+        ] {
+            let t = format!(
+                "{}plover: {word},{}",
+                &text[..at],
+                &text[at + "plover: Off,".len()..]
+            );
+            assert_eq!(parse_config(&t).unwrap().slots[2].plover, Some(mode));
+            let out = apply(&f, &t, false, false).unwrap();
+            assert!(
+                out.contains(&format!("stroke steno plover: off -> {}", mode.name())),
+                "{out}"
+            );
+            assert_eq!(stroke::read_cfg(&f, 2).unwrap().plover, mode);
+            assert_eq!(stroke::read_cfg(&f, 1).unwrap().plover, PloverMode::Off);
+            assert!(dump(&f).unwrap().contains(&format!("plover: {word},")));
+            assert!(
+                apply(&f, &t, false, false)
+                    .unwrap()
+                    .contains("nothing to change")
+            );
+            // back to off
+            let back = apply(&f, &text, false, false).unwrap();
+            assert!(back.contains("plover:"), "{back}");
+        }
+        // a mode that does not exist is refused with the field named
+        let bad = format!(
+            "{}plover: Both,{}",
+            &text[..at],
+            &text[at + "plover: Off,".len()..]
+        );
+        let e = apply(&f, &bad, false, false).unwrap_err();
+        assert!(
+            e.contains("plover") && e.contains("Off, Mirror, Machine"),
+            "{e}"
         );
     }
 
