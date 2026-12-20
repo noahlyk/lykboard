@@ -12,7 +12,7 @@ Order this before the big order, from the service you intend to use for the big 
 | Dongle pocket corner (slot, roof, latch arm, mouth, scoop) | `kit-pocket-arm` (or `-pushpush`) | 1 | dongle shell slides in plug first, no rattle under the roof, the arm clicks |
 | Dongle shell bottom + top | `../dongle-shell-bottom`, `../dongle-shell-top` | 2 + 2 | collar, groove, pins 2.0 in 2.3, tail tongue; closes around a real dongle PCB. **Two sets: insert one each way up** (outer shape is mirror-symmetric) |
 | Button caps, 3 sizes | `../button-cap-socket-*` | 2 each | socket on the real plunger (SW700 / XKB5858) |
-| Push-push carrier + slot piece (only for that variant) | `../pushpush-*` | 2 + 1 | wire runs the cam, spring seats |
+| Push-push carrier + slot piece (the default dongle latch) | `../pushpush-*` | 2 + 1 | wire runs the cam, spring seats |
 
 ## What to measure on arrival, and pass criteria
 

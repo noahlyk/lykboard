@@ -85,7 +85,7 @@ G=[
 ("H. LEDs","Keep sealed until used (moisture-sensitive).",[
  ("SK6812MINI-E","through-board","LED1-LED76","C5149201"),
  ("100 n (CL10B104KB8NNNC)","0603","C601-C676","C14663")]),
-("I. Later: battery and charger","Rev C wireless power. Not before the radio work.",[
+("I. Power path: charger and battery","U700 (BQ24075) is the only path from USB to the board's supply, so it is needed for the first power-up. The cell connector J700, SW700 and Q703 can wait (a short wire across Q703 pads 2 and 3 stands in).",[
  ("BQ24075RGTR","VQFN-16","U700","C15464"),
  ("AO3401A","SOT-23","Q700 Q703","C15127"),
  ("2N7002","SOT-23","Q701 Q702","C8545"),
@@ -142,7 +142,7 @@ def mouser(key):
 need=collections.Counter(); 
 o=[]
 o.append("# Solder groups and parts counts\n")
-o.append("Sorting list for hand-assembling the keyboard board (rev C, 76 keys). One bag per group below, each LCSC line in exactly one group: take the **Need** count of every row into that group's bag and tick it. Solder A to H now; take bag K (the passives several blocks share) as you build each block; I and J wait for the wireless work.\n")
+o.append("Sorting list for hand-assembling the keyboard board (rev C, 76 keys). One bag per group below, each LCSC line in exactly one group: take the **Need** count of every row into that group's bag and tick it. Solder in the order A, I, B, C, D, E, F, G, H. I holds the charger IC, which the board needs for any power. Take bag K (the passives several blocks share) as you build each block. J (the radio) waits.\n")
 o.append("**How to read the counts**\n")
 o.append("- **Need** is the quantity on the board in this group, counted from `pcb/kicad/bom.csv` by reference designator.")
 o.append("- **Bought** is the quantity actually ordered on that line (`docs/order/lcsc.csv`, `docs/order/purchased.md`, the Mouser order). It is the whole line (the stock you pulled from); the totals table at the end shows what is left.")

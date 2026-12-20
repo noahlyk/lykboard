@@ -1,6 +1,6 @@
 # Solder groups and parts counts
 
-Sorting list for hand-assembling the keyboard board (rev C, 76 keys). One bag per group below, each LCSC line in exactly one group: take the **Need** count of every row into that group's bag and tick it. Solder A to H now; take bag K (the passives several blocks share) as you build each block; I and J wait for the wireless work.
+Sorting list for hand-assembling the keyboard board (rev C, 76 keys). One bag per group below, each LCSC line in exactly one group: take the **Need** count of every row into that group's bag and tick it. Solder in the order A, I, B, C, D, E, F, G, H. I holds the charger IC, which the board needs for any power. Take bag K (the passives several blocks share) as you build each block. J (the radio) waits.
 
 **How to read the counts**
 
@@ -97,9 +97,9 @@ Keep sealed until used (moisture-sensitive).
 |:---:|---|---|---|---:|---:|---|---|---|---|---|
 | ☐ | SK6812MINI-E | through-board | LED1-LED76 | 76 | 85 | LCSC C5149201 | SK6812MINI-E | (not recorded) | not found | received 12-17 |
 
-## I. Later: battery and charger
+## I. Power path: charger and battery
 
-Rev C wireless power. Not before the radio work.
+U700 (BQ24075) is the only path from USB to the board's supply, so it is needed for the first power-up. The cell connector J700, SW700 and Q703 can wait (a short wire across Q703 pads 2 and 3 stands in).
 
 | Done | Part | Package | Refs | Need | Bought | Source | MPN | Mouser PN | Match | Status |
 |:---:|---|---|---|---:|---:|---|---|---|---|---|
@@ -217,7 +217,7 @@ From `docs/order/tracker.csv`, as of the last update. Nothing here is bought yet
 | Top screw M2 x 6, button head ISO 7380-1, black | 25 | 0 | 25 | TO BUY |
 | Bottom screw M2 x 3, countersunk 90 deg ISO 7046-1 / DIN 965, black | 25 | 0 | 25 | TO BUY |
 | Double-sided film tape 0.15 mm, about 1.4 mm wide | 1 roll | 0 | 1 | TO BUY |
-| Adhesive feet, black, 1.0 mm high, about 10 mm dia. | 6 | 0 | 6 | TO BUY |
+| Adhesive feet, black, 0.6 mm high (FOOT_H; 1.0 mm adds 0.4 mm to the 25.05 mm height), about 10 mm dia. | 6 | 0 | 6 | TO BUY |
 | Black matte paint pen or acrylic paint | 1 | 0 | 1 | TO BUY |
 | Spring + pin for push-push eject (OPTIONAL) | 1 + 1 | 0 | 2 | OPTIONAL |
 

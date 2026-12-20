@@ -5,7 +5,7 @@ Item,Quantity,Notes
 "Upper stack, part 2 of 2: plain washer ISO 7092 (small series) M2, 2.2 x 4.5 x 0.3 mm, A2 stainless (Wurth eshop WSH-ISO7092-A2-200HV-2, SKU 515005202; McMaster ISO 7092 M2 also)",50,22 needed + spares; add or remove one washer to trim the stack after measuring a switch (docs/bringup.md). NOT ISO 7089 (OD 5.0 overlaps the switch housing at H22 by 0.07 mm; the 4.5 leaves 0.18)
 "Top screw: M2 x 6 button head, ISO 7380-1, black oxide (10.9 alloy steel or black A2)",25,22 needed + 3 spare; 2.3 mm of thread in the 8 mm standoff (3.7 mm of plate + spacer stack + PCB above it)
 "Bottom screw: M2 x 3 countersunk (90 deg flat head), ISO 7046-1 / DIN 965, black oxide",25,22 needed + 3 spare; 1.44 mm of thread (3 threads at 0.4 pitch = 1.2 needed); head sits in the printed 90 deg countersink
-"Adhesive pad feet, 1.0 mm high, about 10 mm diameter",6,
+"Adhesive pad feet, 0.6 mm high (CAD FOOT_H), about 10 mm diameter",6,1.0 mm feet make the keyboard 0.4 mm taller than the 25.05 mm in the CAD
 "Double-sided film tape 0.15 mm, 1.4 mm wide, black if you can find it",about 0.7 m,"plate edge, cad/ASSEMBLY.md; modelled black in the CAD"
 Matte black paint pen or acrylic paint (plate edge),1,"the routed FR4 edge of the black plate is raw tan: sand lightly, paint, docs/manufacturing.md section 3"
 "Compression spring, music wire, 3.56 mm (0.140 in) OD x 0.36 mm (0.014 in) wire x 16 mm free length, about 12 active coils, closed and ground ends (solid about 5.0, rate about 0.42 N/mm); family Lee Spring LC 014 (inch) or a metric equivalent, PART NUMBER NOT VERIFIED",3,"ONLY for the push-push dongle eject (RX_LATCH=pushpush, docs/wireless.md): 1 needed + 2 spare"
