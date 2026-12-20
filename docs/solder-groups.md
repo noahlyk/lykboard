@@ -205,7 +205,7 @@ From `docs/order/tracker.csv`, as of the last update. Nothing here is bought yet
 |---|---:|---:|---:|---|
 | E73-2G4M08S1C radio module | 2 | 0 | 2 | IN CART |
 | LiPo cell YDL 403450, 650 mAh, 4 x 34 x 52 mm, protected, JST PH2.0 | 1 | 0 | 1 | IN CART |
-| Raspberry Pi Pico H (SWD probe running probe firmware) | 1 | confirm | 1 | TO BUY |
+| Raspberry Pi Pico H (SWD probe running probe firmware) | 1 | confirm | 1 | OPTIONAL |
 | Jade switch 70-pack (80 with the 10 samples) | 70 | 10 | 70 | HOLD |
 | F5 flat 1u keycaps, sample | 5 | 0 | 5 | HOLD |
 | F5 flat 1u keycaps, rest to 76 | 71 | 0 | 71 | HOLD |
