@@ -18,11 +18,16 @@ use steno_protocol::link::{FRAME_LEN, Header, Message};
 pub const GAMING: usize = 0;
 pub const TYPING: usize = 1;
 pub const STENO: usize = 2;
-pub const PRACTICE: usize = 3;
+pub const RAW: usize = 3;
 
 pub const F1: &str = "R1C2";
 pub const F8: &str = "R1C9";
 pub const F10: &str = "R1C11";
+/// The top-left key: the base profile, in every profile.
+pub const TOP_LEFT: &str = "R1C1";
+/// The top-right key: steno (F12 with Fn).
+pub const TOP_RIGHT: &str = "R1C13";
+pub const SPACE: &str = "T1";
 pub const ESC: &str = "R4C1";
 pub const FN: &str = "R6C11";
 pub const THUMBS: [&str; 4] = ["T1", "T2", "T3", "T4"];
@@ -65,7 +70,11 @@ pub struct Board {
     pub link: HandsLink,
     brain: bool,
     pub held: [bool; NUM_KEYS],
+    /// A depth for a held key (thousandths) in place of the bottom; see `set_depth`.
+    pub partial: [Option<u16>; NUM_KEYS],
     pub ms: u32,
+    /// What the Fn + Space gesture did at the last scan.
+    pub tap: steno_common::rawgesture::Tap,
     /// The host asked for the boot protocol (a BIOS).
     pub boot_protocol: bool,
     /// Every distinct keyboard report since `clear`, usages in ascending order.
@@ -94,7 +103,9 @@ impl Board {
             link: link(brain),
             brain,
             held: [false; NUM_KEYS],
+            partial: [None; NUM_KEYS],
             ms: 1,
+            tap: steno_common::rawgesture::Tap::None,
             boot_protocol: false,
             reports: Vec::new(),
             consumers: Vec::new(),
@@ -128,8 +139,20 @@ impl Board {
             self.link.on_frame(self.ms, &frame);
         }
         let slot = self.svc.target_slot();
-        let depths = self.held.map(|d| if d { 1000 } else { 0 });
+        let mut depths = self.held.map(|d| if d { 1000 } else { 0 });
+        for (d, p) in depths.iter_mut().zip(&self.partial) {
+            if let (true, Some(p)) = (*d > 0, p) {
+                *d = *p;
+            }
+        }
         let scanned = *self.svc.engine.process(&depths);
+        self.tap = if self.boot_protocol {
+            steno_common::rawgesture::Tap::None
+        } else {
+            self.svc.raw_scan(&scanned)
+        };
+        let mut scanned = scanned;
+        steno_common::rawgesture::without_fn_space(&mut scanned);
         let steno = slot == STENO && !self.boot_protocol;
         let s = self
             .keys
@@ -155,7 +178,7 @@ impl Board {
             }
             self.svc.board_event(e);
         }
-        self.svc.on_scan(!s.any_down && self.kb.all_up());
+        self.svc.on_scan();
         let r = self.kb.reports();
         let usages: Vec<u8> = r.keyboard.usages().collect();
         if self
@@ -174,6 +197,16 @@ impl Board {
 
     pub fn set(&mut self, id: &str, down: bool) {
         self.held[idx(id)] = down;
+        if !down {
+            self.partial[idx(id)] = None;
+        }
+        self.scan();
+    }
+
+    /// Key `id` is held at depth `d` (thousandths of the travel, 0 to 1000) from now on, until it is let go.
+    pub fn set_depth(&mut self, id: &str, d: u16) {
+        self.held[idx(id)] = true;
+        self.partial[idx(id)] = Some(d);
         self.scan();
     }
 

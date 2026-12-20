@@ -2,8 +2,10 @@
 //!
 //! A `Raw` key is processed by the host from the depth stream, so the board sends nothing for it, but only while
 //! the host is there: its heartbeat (`HostHeartbeat`, about once a second) must have come within
-//! `HEARTBEAT_TIMEOUT_MS`. Without it raw keys act as `Normal` keys again. Either change happens only when **all
-//! keys are up** (ARCHITECTURE 6.1), so a held key never loses its release or gains a stray one.
+//! `HEARTBEAT_TIMEOUT_MS`. Without it raw keys act as `Normal` keys again. As with a key's action, **a key's mode is
+//! latched when it goes down**: a profile switch, an edit or a heartbeat that comes or goes changes the mode of the
+//! keys that are up, and a key that is held keeps its mode until it is let go. So a held key never loses its
+//! release or gains a stray press, and nothing waits for all keys to be up.
 
 use crate::keymaps::KeyMode;
 use crate::keytable::NUM_KEYS;
@@ -63,16 +65,23 @@ impl Modes {
         self.any_raw
     }
 
-    /// Once per scan: brings the keys in force to `modes` and the heartbeat, if every key is up.
-    pub fn update(&mut self, modes: &[KeyMode; NUM_KEYS], now: Ms, all_up: bool) -> Change {
-        if !all_up {
-            return Change::None;
-        }
+    /// Once per scan: brings the keys in force to `modes` and the heartbeat, for the keys that are up. `down` are the
+    /// keys the fingers hold (what the rapid-trigger engine says, raw keys included): they keep their mode.
+    pub fn update(
+        &mut self,
+        modes: &[KeyMode; NUM_KEYS],
+        now: Ms,
+        down: &[bool; NUM_KEYS],
+    ) -> Change {
         let alive = self.host_alive(now);
         let mut changed = false;
         let mut any = false;
-        for (r, m) in self.raw.iter_mut().zip(modes) {
-            let want = alive && *m == KeyMode::Raw;
+        for ((r, m), &held) in self.raw.iter_mut().zip(modes).zip(down) {
+            let want = if held {
+                *r
+            } else {
+                alive && *m == KeyMode::Raw
+            };
             changed |= *r != want;
             *r = want;
             any |= want;

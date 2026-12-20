@@ -1,4 +1,4 @@
-//! The LED keys on the Fn layer of every default profile: what they are, that they change no existing binding, and
+//! The LED keys on the Fn layer of every default profile but raw: what they are, that they change no existing binding, and
 //! that they reach the board (not the host) as events.
 
 #![allow(
@@ -44,7 +44,8 @@ fn the_defaults_are_the_four_fn_keys() {
         (TOGGLE, Action::Led(led::TOGGLE)),
     ];
     assert_eq!(LED_KEYS.len(), want.len());
-    for slot in 0..4 {
+    // raw has none: its keymap is the plain keys and nothing else
+    for slot in 0..RAW {
         let map = Keymap::default_for_slot(slot);
         for (id, action) in want {
             assert_eq!(
@@ -58,7 +59,7 @@ fn the_defaults_are_the_four_fn_keys() {
 
 #[test]
 fn no_existing_binding_changes() {
-    for slot in 0..4 {
+    for slot in 0..RAW {
         let old = without_led_keys(slot);
         let new = Keymap::default_for_slot(slot);
         let mut changed = Vec::new();
@@ -88,7 +89,7 @@ fn the_keys_had_no_fn_legend_in_the_layout() {
 
 #[test]
 fn fn_plus_key_is_an_led_event_and_types_nothing_in_every_slot() {
-    for slot in [GAMING, TYPING, STENO, PRACTICE] {
+    for slot in [GAMING, TYPING, STENO] {
         for brain in [false, true] {
             for (id, code) in [
                 // the brightness keys make no LED event: the knobs step them (`common/tests/knob.rs`)

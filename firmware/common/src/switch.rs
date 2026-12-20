@@ -1,12 +1,18 @@
 //! When a profile switch happens and who may ask for one.
 //!
-//! - A switch waits until **all keys are up** (no key latched, `set_keys_down(false)`), so no key changes meaning
-//!   under a finger and no stale press or release crosses profiles.
+//! - A switch happens **at once**, as keymux's does: the next scan runs on the new profile. A key that is down
+//!   keeps what it latched at its key-down (its action, and whether it was a raw key) until it comes up, and keys
+//!   pressed after the switch use the new profile. Nothing waits for the keys to come up, so no press or release
+//!   crosses profiles and no key can stay stuck. The rapid-trigger engine re-seeds every key from its depth on a
+//!   switch without reporting an edge (`engine`), so a held key's release comes from the new profile's thresholds,
+//!   exactly once. Only the steno mode (strokes to the brain, `steno_hands::mode`) still starts and ends at
+//!   all-keys-up, because a stroke is a chord and half of one is no stroke.
 //! - The host (`ActivateProfile`, keymux following the focused window) asks with `host_request`.
 //! - An on-board `Profile` key asks with `board_toggle`: it switches and sets the **override**; while it is
 //!   on, ordinary host requests are refused (`Status::Overridden`). The next on-board toggle ends it: pressing the
 //!   key of the slot that is already overriding hands control back to the host (no switch); pressing another slot's
-//!   key switches and keeps the override.
+//!   key switches and keeps the override. Entering the raw profile (`board_switch`) takes the override; leaving it
+//!   (`board_leave`) switches back and hands control back.
 //! - A host request marked as caused by a window or focus change (`focus_request`) ends the override.
 //! - Every switch that happens is reported once (`take_event`), for the event the board pushes to the host.
 
@@ -38,7 +44,6 @@ pub enum Refused {
 pub struct Switcher {
     pending: Option<(u8, Source)>,
     override_on: bool,
-    keys_down: bool,
     event: Option<Event>,
 }
 
@@ -47,7 +52,6 @@ impl Switcher {
         Self {
             pending: None,
             override_on: false,
-            keys_down: false,
             event: None,
         }
     }
@@ -56,20 +60,12 @@ impl Switcher {
         self.override_on
     }
 
-    /// The slot a switch is waiting to go to (keys still down).
+    /// The slot a switch has been asked for and the scan has not applied yet.
     pub const fn pending(&self) -> Option<u8> {
         match self.pending {
             Some((s, _)) => Some(s),
             None => None,
         }
-    }
-
-    pub const fn set_keys_down(&mut self, down: bool) {
-        self.keys_down = down;
-    }
-
-    pub const fn keys_down(&self) -> bool {
-        self.keys_down
     }
 
     pub const fn host_request(&mut self, slot: u8) -> Result<(), Refused> {
@@ -92,6 +88,12 @@ impl Switcher {
         self.pending = Some((slot, Source::Board));
     }
 
+    /// A switch back from the raw profile: to `slot`, and the override ends (the host may switch again).
+    pub const fn board_leave(&mut self, slot: u8) {
+        self.override_on = false;
+        self.pending = Some((slot, Source::Board));
+    }
+
     /// An on-board profile key for `slot` went down; `active` is the slot running now.
     pub const fn board_toggle(&mut self, slot: u8, active: u8) {
         let target = match self.pending {
@@ -111,16 +113,12 @@ impl Switcher {
         self.pending = Some((slot, source));
     }
 
-    /// The switch to apply now, if one is waiting and every key is up. `active` is the slot running now; a switch
-    /// to it is still reported (the host learns the state) but changes nothing.
-    pub const fn poll(&mut self, active: u8) -> Option<u8> {
-        if self.keys_down {
-            return None;
-        }
+    /// The switch to apply now, if one was asked for. A switch to the slot that runs is still reported (the host
+    /// learns the state) but changes nothing.
+    pub const fn poll(&mut self) -> Option<u8> {
         let Some((slot, source)) = self.pending.take() else {
             return None;
         };
-        let _ = active;
         self.event = Some(Event {
             slot,
             source,

@@ -3,7 +3,8 @@
 //! In the steno profile with the brain alive the steno keys are taken out and make strokes (`capture`, `mode`).
 //! While the calibration procedure runs every key is taken out: nothing is typed, stroked or switched, and a key
 //! still held when it ends stays out until it is let go. [`Scan::any_down`] is about the fingers, whatever was
-//! taken: profile and mode switches wait for it.
+//! taken: the steno mode (strokes) starts and ends only when it is false, i.e. with all keys up; a profile switch
+//! does not wait.
 
 use crate::capture::{Capture, StenoMap};
 use crate::depthstroke::DepthStroke;
@@ -21,10 +22,9 @@ const fn at(id: &str) -> usize {
     }
 }
 
-/// The two keys that are Esc in the default keymaps (R4C1, and the top-left Caps cap R1C1, which with Fn is the game
-/// mode key instead). In the steno profile they are keymux's escape on a steno layer (the stroke held is let go and
-/// the engine goes back to normal), besides what the keymap does with them.
-const ESC: usize = at("R4C1");
+/// The top-left key (with Fn it is the game mode key instead). It leaves steno for the base profile (keymap), and in
+/// the steno profile it is also keymux's escape on a steno layer (the stroke held is let go and the engine goes
+/// back to normal). Esc (R4C1) is not: it does nothing in steno.
 const TOP_LEFT: usize = at("R1C1");
 const FN: usize = at("R6C11");
 
@@ -59,7 +59,7 @@ pub struct ScanKeys {
     muted: [bool; NUM_KEYS],
     /// Strokes the brain never got
     pub dropped: u32,
-    /// An Esc key was down last scan
+    /// The top-left key was down last scan
     esc_down: bool,
 }
 
@@ -147,7 +147,7 @@ impl ScanKeys {
         if was == Mode::Plain {
             link.key(typed::ENTERED);
         }
-        let esc = keys[ESC] || (keys[TOP_LEFT] && !keys[FN]);
+        let esc = keys[TOP_LEFT] && !keys[FN];
         let pressed_esc = esc && !self.esc_down;
         self.esc_down = esc;
         if pressed_esc {

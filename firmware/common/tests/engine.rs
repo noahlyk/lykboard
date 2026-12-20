@@ -396,7 +396,7 @@ fn group_targets() {
     let m = field::ACTUATION | field::RELEASE_POINT;
     assert_eq!(e.set_key_params(3, m, KeyTarget::One(7), &p), Ok(1));
     assert_eq!(e.slot(3).unwrap().keys[7].actuation, 700);
-    assert_eq!(e.slot(3).unwrap().keys[8].actuation, 400);
+    assert_eq!(e.slot(3).unwrap().keys[8].actuation, 500, "the raw default");
     assert_eq!(e.set_key_params(3, m, KeyTarget::All, &p), Ok(NUM_KEYS));
     assert!(e.slot(3).unwrap().keys.iter().all(|k| k.actuation == 700));
     assert_eq!(

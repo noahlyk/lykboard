@@ -253,6 +253,7 @@ struct Rig {
     usb: Usb,
     layer: Layer,
     layer_keys: Mask,
+    hints: Hints,
     mod_keys: Mask,
     caps: Mask,
     cal: CalState,
@@ -271,6 +272,7 @@ impl Rig {
             usb: Usb::Configured,
             layer: Layer::Base,
             layer_keys: 0,
+            hints: Hints::default(),
             mod_keys: 0,
             caps: 0,
             cal: CalState::Ok,
@@ -290,6 +292,7 @@ impl Rig {
             slot: self.slot,
             layer: self.layer,
             layer_keys: self.layer_keys,
+            hints: self.hints,
             mod_keys: self.mod_keys,
             caps: self.caps,
             brain: self.brain,
@@ -468,6 +471,71 @@ fn layer_lights_its_keys() {
     r.layer = Layer::Mouse;
     let c = r.settle().0[7];
     assert!(c.r > c.g && c.b > c.g, "mouse is magenta: {c:?}");
+}
+
+/// A colour's distance from another, summed over the channels.
+fn dist(a: Rgb, b: Rgb) -> u32 {
+    u32::from(a.r.abs_diff(b.r)) + u32::from(a.g.abs_diff(b.g)) + u32::from(a.b.abs_diff(b.b))
+}
+
+#[test]
+fn the_special_fn_keys_each_have_a_colour_of_their_own() {
+    let mut r = Rig::new();
+    r.cfg.brightness = 255;
+    r.cfg.mode = Mode::Solid;
+    r.layer = Layer::Fn;
+    // LEDs 10 to 16: a plain layer key, Caps, F12, game mode, a knob key, the steno key and the raw key
+    r.layer_keys = (10..=16).fold(0, |m, i| m | bit(i));
+    r.hints = Hints {
+        caps: bit(11),
+        f12: bit(12),
+        game: bit(13),
+        knob: bit(14),
+        profile: [0, 0, bit(15), bit(16)],
+    };
+    let f = r.settle();
+    let plain = f.0[10];
+    let [caps, f12, game, knob, steno, raw] = [11, 12, 13, 14, 15, 16].map(|i| f.0[i]);
+    // all seven are told apart from each other, with some margin (the gamma curve squeezes the dim values)
+    let all = [plain, caps, f12, game, knob, steno, raw];
+    for (i, a) in all.iter().enumerate() {
+        for (j, b) in all.iter().enumerate().skip(i + 1) {
+            assert!(dist(*a, *b) > 40, "{i} and {j}: {a:?} {b:?}");
+        }
+    }
+    // and they are what they say: caps amber, F12 lime, game pink, knob violet, steno green, raw white
+    assert!(caps.r > caps.g && caps.g > caps.b * 2, "caps {caps:?}");
+    assert!(f12.g >= f12.r && f12.r > f12.b * 2, "f12 {f12:?}");
+    assert!(game.r > game.b && game.b > game.g * 2, "game {game:?}");
+    assert!(knob.b > knob.r && knob.r > knob.g, "knob {knob:?}");
+    assert!(steno.g > steno.r && steno.g > steno.b, "steno {steno:?}");
+    assert!(
+        raw.r.abs_diff(raw.g) < 20 && raw.g.abs_diff(raw.b) < 20 && raw.r > 60,
+        "raw {raw:?}"
+    );
+    // the dim rest of the keyboard stays dim
+    assert!(lum(plain) > lum(f.0[30]) * 2 && lum(caps) > lum(f.0[30]) * 2);
+}
+
+#[test]
+fn a_special_key_off_its_layer_looks_as_before() {
+    let mut r = Rig::new();
+    r.layer = Layer::Base;
+    r.hints.caps = bit(11);
+    let with = r.settle().0[11];
+    r.hints = Hints::default();
+    let without = r.settle().0[11];
+    assert_eq!(with, without, "hints only colour the keys of a layer");
+}
+
+#[test]
+fn the_default_profile_colours_are_distinct_and_raw_is_white() {
+    assert_eq!(DEFAULT_COLORS[3], Rgb::new(255, 255, 255));
+    for i in 0..SLOTS {
+        for j in i + 1..SLOTS {
+            assert!(dist(DEFAULT_COLORS[i], DEFAULT_COLORS[j]) > 200, "{i} {j}");
+        }
+    }
 }
 
 #[test]
@@ -746,6 +814,7 @@ fn slices_equal_a_whole_frame() {
             slot: 1,
             layer: Layer::Base,
             layer_keys: 0,
+            hints: Hints::default(),
             mod_keys: 0,
             caps: 0,
             brain: Brain::NotFitted,
@@ -767,6 +836,7 @@ fn slices_equal_a_whole_frame() {
             slot: 1,
             layer: Layer::Base,
             layer_keys: 0,
+            hints: Hints::default(),
             mod_keys: 0,
             caps: 0,
             brain: Brain::NotFitted,
@@ -778,4 +848,24 @@ fn slices_equal_a_whole_frame() {
         b.e.finish(&b.cfg, &mut fb);
         fb.0[3]
     });
+}
+
+#[test]
+fn a_stored_page_with_the_old_practice_purple_gets_raw_white_and_other_colours_stay() {
+    let mut old = LedConfig::DEFAULT;
+    old.colors[3] = Rgb::new(170, 0, 255); // practice, as the earlier firmware saved it
+    old.colors[0] = Rgb::new(1, 2, 3);
+    let loaded = LedConfig::from_page(&old.to_page()).expect("the page still loads");
+    assert_eq!(loaded.colors[3], Rgb::new(255, 255, 255));
+    assert_eq!(
+        loaded.colors[0],
+        Rgb::new(1, 2, 3),
+        "a colour the owner chose stays"
+    );
+    // a colour that was chosen for slot 3 is kept
+    old.colors[3] = Rgb::new(10, 200, 30);
+    assert_eq!(
+        LedConfig::from_page(&old.to_page()).unwrap().colors[3],
+        Rgb::new(10, 200, 30)
+    );
 }

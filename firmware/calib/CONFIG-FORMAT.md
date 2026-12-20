@@ -41,11 +41,11 @@ is a keymux field, below).
 (
     format_version: 1,
     slots: {
-        "typing": (            // gaming, typing, steno, practice
+        "typing": (            // gaming, typing, steno, raw
             tapping_term_ms: 130,  double_tap_window_ms: 250,  oneshot_timeout_ms: 5000,
             tap_scans: 8,  learn: true,                              // keyboard only
             mt_config: ( permissive_hold: true, enable_roll_detection: true, ... ),
-            remaps: { R1C1: KC_ESC, R3C4: MT(KC_E, KC_LCTL), ... },  // the base layer, every key
+            remaps: { R1C1: Profile("typing"), R3C4: MT(KC_E, KC_LCTL), ... },  // the base layer, every key
             layers: { "fn": ( priority: 2, remaps: { R1C2: KC_MUTE } ), "nav": (...), ... },
             key_modes: { R1C2: Raw },                                // keyboard only
             keys: { R1C1: (actuation: 400, release_point: 360, rapid_trigger: false, rt_press: 60,

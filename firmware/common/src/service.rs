@@ -11,8 +11,9 @@
 //!
 //! The slot's keymap is saved with it (`plan_keymap_save`, `commit_keymap_save`): both go into one store image.
 //!
-//! Profile switches go through `switch::Switcher`: they happen only when all keys are up (`on_scan`), and an
-//! on-board profile key (`board_toggle`) overrides host requests until the next on-board toggle. The keymap
+//! Profile switches go through `switch::Switcher`: they happen at once (`on_scan`), keys that are down keep what
+//! they latched, and an on-board profile key (`board_toggle`) overrides host requests until the next on-board
+//! toggle. The raw profile is entered and left by the Fn + Space gesture (`raw_scan`, `rawgesture`). The keymap
 //! commands of protocol 5 are `handle_keymap`.
 
 use crate::engine::{Engine, KeyTarget};
@@ -20,18 +21,22 @@ use crate::keymap::{BoardEvent, Keyboard};
 use crate::keymaps::{self, Keymap, KeymapSet};
 use crate::keytable::NUM_KEYS;
 use crate::modes::Modes;
-use crate::profile::{self, KEY_PARAMS_LEN, KeyParams, NUM_SLOTS, ProfileSet, page_error_code};
+use crate::profile::{
+    self, KEY_PARAMS_LEN, KeyParams, NUM_SLOTS, ProfileSet, RAW_SLOT, page_error_code,
+};
 use crate::protocol::{
     KEYS_PER_PROFILE_READ, PROTOCOL_VERSION, ProfileInfo, Request, Response, Status, cmd,
     profile_error_status,
 };
 use crate::protocol_keymap::{self as pk, ACTIONS_PER_REPORT, SwitchState};
+use crate::rawgesture::{RawGesture, Tap};
 use crate::socd::MAX_SOCD_PAIRS;
 use crate::stream;
 use crate::switch::{Event, Refused, Source, Switcher};
 
 const GAMING: usize = 0;
 const TYPING: usize = 1;
+const STENO: usize = 2;
 
 static BOOT_KEYMAP: Keymap = Keymap::boot();
 
@@ -68,6 +73,10 @@ pub struct ProfileService<K = [Keymap; NUM_SLOTS]> {
     /// What `sync_keyboard` last gave the `Keyboard`.
     synced_gen: u32,
     synced_slot: usize,
+    /// The slot that was running when raw was entered (where leaving raw goes back to).
+    before_raw: u8,
+    /// The Fn + Space gesture that enters and leaves raw.
+    raw_gesture: RawGesture,
     pub switch: Switcher,
     /// Per-key modes in force and the host heartbeat.
     pub modes: Modes,
@@ -151,6 +160,8 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
             synced_gen: 0,
             synced_slot: (set.boot_slot as usize).min(NUM_SLOTS - 1),
             boot_slot: set.boot_slot,
+            before_raw: TYPING as u8,
+            raw_gesture: RawGesture::new(),
             engine: Engine::new(set),
             page_error,
             keymaps,
@@ -187,20 +198,19 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
         self.keymap_page
     }
 
-    /// Once per scan: whether any key is down; applies a waiting profile switch when none is.
-    pub fn on_scan(&mut self, all_up: bool) {
-        self.switch.set_keys_down(!all_up);
+    /// Once per scan: applies a profile switch that was asked for (keys that are down are not waited for).
+    pub const fn on_scan(&mut self) {
         self.apply_switch();
     }
 
-    fn apply_switch(&mut self) {
-        if let Some(slot) = self.switch.poll(self.engine.active_slot() as u8) {
+    const fn apply_switch(&mut self) {
+        if let Some(slot) = self.switch.poll() {
             let _ = self.engine.activate(slot as usize);
             self.keymap_gen = self.keymap_gen.wrapping_add(1);
         }
     }
 
-    /// The slot being gone to: the one waiting for the keys to come up, else the active one.
+    /// The slot being gone to: the one a switch was asked for and the scan has not applied yet, else the active one.
     pub fn target_slot(&self) -> usize {
         self.switch
             .pending()
@@ -266,7 +276,7 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
         }
     }
 
-    /// The game mode key. In steno and practice only the mode changes, as in keymux, where those layers stay on top.
+    /// The game mode key. In steno and raw only the mode changes, as in keymux, where those layers stay on top.
     pub fn toggle_game(&mut self) {
         self.game = !self.game;
         let active = self.target_slot();
@@ -275,6 +285,58 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
             self.switch.board_switch(slot as u8);
             self.apply_switch();
         }
+    }
+
+    /// Once per scan, with the physical keys that are down (before the steno filter and the radio chords): the
+    /// Fn + Space gesture. Three taps in a row outside raw enter it (an on-board switch that takes the override);
+    /// one tap in raw leaves it for the profile it came from (typing, or gaming with the game mode on) and hands
+    /// control back to the host. Returns what the gesture did, so the radio chord can leave the tap alone.
+    pub fn raw_scan(&mut self, down: &[bool; NUM_KEYS]) -> Tap {
+        let tap = self.raw_gesture.scan(down, self.target_slot() == RAW_SLOT);
+        match tap {
+            Tap::Enter => self.enter_raw(),
+            Tap::Leave => self.leave_raw(),
+            Tap::None => {}
+        }
+        tap
+    }
+
+    /// Taps of the gesture counted so far.
+    pub const fn raw_taps(&self) -> u8 {
+        self.raw_gesture.count()
+    }
+
+    /// To the raw profile, on the board's own say-so: the override is on, so window changes on the host do not
+    /// pull the board out. Remembers where it came from.
+    pub fn enter_raw(&mut self) {
+        let from = self.target_slot();
+        if from == RAW_SLOT {
+            return;
+        }
+        self.before_raw = from as u8;
+        self.switch.board_switch(RAW_SLOT as u8);
+        self.layer = Some(0);
+        self.apply_switch();
+    }
+
+    /// Out of raw, back to the slot it was entered from (typing becomes gaming with the game mode on); the host
+    /// may switch again.
+    pub const fn leave_raw(&mut self) {
+        let back = match self.before_raw as usize {
+            TYPING | GAMING => {
+                if self.game {
+                    GAMING
+                } else {
+                    TYPING
+                }
+            }
+            STENO => STENO,
+            _ => TYPING,
+        };
+        self.switch.board_leave(back as u8);
+        self.layer = Some(0);
+        self.apply_switch();
+        self.raw_gesture.reset();
     }
 
     pub const fn game_mode(&self) -> bool {
@@ -296,7 +358,6 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
     /// Recovery combo: every slot and keymap back to its default (RAM; the app saves it), boot slot as with an
     /// empty page, override off.
     pub fn recover(&mut self) {
-        let keep = self.switch.keys_down();
         for n in 0..NUM_SLOTS {
             let _ = self.engine.load_defaults(n);
         }
@@ -305,7 +366,8 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
         self.layer = None;
         self.boot_slot = profile::DEFAULT_BOOT_SLOT as u8;
         self.switch = Switcher::new();
-        self.switch.set_keys_down(keep);
+        self.before_raw = TYPING as u8;
+        self.raw_gesture.reset();
         self.switch
             .force(profile::DEFAULT_BOOT_SLOT as u8, Source::Recovery);
         self.apply_switch();
@@ -485,14 +547,17 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
                         profile::ProfileError::BadSlot,
                     ));
                 }
-                let asked = if focus {
+                // A window change ends the on-board override, except the raw profile's: raw is for when nothing may
+                // change under the fingers, so only Fn + Space (or the top-left key) takes the board out of it.
+                let in_raw = self.target_slot() == RAW_SLOT && self.switch.override_on();
+                let asked = if focus && !in_raw {
                     self.switch.focus_request(slot);
                     Ok(())
                 } else {
                     self.switch.host_request(slot)
                 };
                 match asked {
-                    // Applied now if no key is down, else as soon as all keys are up.
+                    // Applied at the next scan: held keys keep what they latched.
                     Ok(()) => {
                         self.host_game(slot);
                         self.apply_switch();

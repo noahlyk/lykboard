@@ -1,4 +1,4 @@
-//! Protocol 5 on the device side: profile switches only with all keys up, the on-board override, events, recovery,
+//! Protocol 5 on the device side: profile switches at once (held keys keep what they latched), the on-board override, events, recovery,
 //! keymap commands over the wire, key modes and the host heartbeat, the stream's activity filter.
 
 // Same pedantic opt-outs as common/src/lib.rs.
@@ -77,9 +77,8 @@ const fn ok(c: u8, detail: u16) -> pk::Response {
 }
 
 #[test]
-fn a_host_switch_waits_until_every_key_is_up_and_is_reported_once() {
+fn a_host_switch_happens_at_once_and_is_reported_once() {
     let mut s = svc();
-    s.on_scan(false); // a key is down
     assert_eq!(
         activate(&mut s, 0),
         Response::Ack {
@@ -88,22 +87,19 @@ fn a_host_switch_waits_until_every_key_is_up_and_is_reported_once() {
             detail: 0
         }
     );
-    assert_eq!(s.engine.active_slot(), 1, "not while a key is down");
-    assert_eq!(s.switch_state().pending, Some(0));
-    assert_eq!(s.take_profile_event(), None);
-    s.on_scan(false);
-    assert_eq!(s.engine.active_slot(), 1);
-    s.on_scan(true);
-    assert_eq!(s.engine.active_slot(), 0);
+    assert_eq!(s.engine.active_slot(), 0, "no waiting for keys");
+    assert_eq!(s.switch_state().pending, None);
     let e = s.take_profile_event().unwrap();
     assert_eq!((e.slot, e.source, e.override_on), (0, Source::Host, false));
     assert_eq!(s.take_profile_event(), None, "once");
+    s.on_scan();
+    assert_eq!(s.take_profile_event(), None, "and a scan adds nothing");
 }
 
 #[test]
 fn an_on_board_toggle_overrides_the_host_until_the_next_on_board_toggle() {
     let mut s = svc();
-    s.on_scan(true);
+    s.on_scan();
     s.board_toggle(2);
     assert_eq!(s.engine.active_slot(), 2);
     let e = s.take_profile_event().unwrap();
@@ -465,22 +461,37 @@ fn tap_statistics_and_switch_state_over_the_wire() {
 }
 
 #[test]
-fn raw_keys_go_to_the_host_only_with_a_heartbeat_and_switch_only_with_all_keys_up() {
+fn raw_keys_go_to_the_host_only_with_a_heartbeat_and_a_key_keeps_its_mode_while_it_is_down() {
     let mut modes = [KeyMode::Normal; NUM_KEYS];
     modes[7] = KeyMode::Raw;
+    let none = [false; NUM_KEYS];
+    let mut held_8 = none;
+    held_8[8] = true;
+    let mut held_7 = none;
+    held_7[7] = true;
     let mut m = Modes::new();
-    assert_eq!(m.update(&modes, 0, true), Change::None, "no host yet");
+    assert_eq!(m.update(&modes, 0, &none), Change::None, "no host yet");
     assert!(!m.raw()[7]);
     m.heartbeat(100);
-    assert_eq!(m.update(&modes, 110, false), Change::None, "a key is down");
-    assert_eq!(m.update(&modes, 120, true), Change::RawOn);
+    // an unrelated key is down: the keys that are up still change, there is no waiting for all to be up
+    assert_eq!(m.update(&modes, 110, &held_8), Change::RawOn);
     assert!(m.raw()[7] && !m.raw()[8]);
-    // heartbeat stops: still raw while a key is held, normal once all are up
+    // heartbeat stops: the raw key stays raw while it is held, normal once it is up
     let late = 100 + HEARTBEAT_TIMEOUT_MS;
-    assert_eq!(m.update(&modes, late, false), Change::None);
+    assert_eq!(m.update(&modes, late, &held_7), Change::None);
     assert!(m.raw()[7]);
-    assert_eq!(m.update(&modes, late, true), Change::RawOff);
+    assert_eq!(m.update(&modes, late, &none), Change::RawOff);
     assert!(!m.raw()[7]);
+    // a key held with the host gone stays a normal key when the host comes back, until it is let go
+    m.heartbeat(late + 10);
+    assert_eq!(m.update(&modes, late + 10, &held_7), Change::None);
+    assert!(!m.raw()[7], "went down as a normal key");
+    assert_eq!(m.update(&modes, late + 20, &none), Change::RawOn);
+    // the profile changes the key's mode while it is down: the key keeps the old one
+    let normal = [KeyMode::Normal; NUM_KEYS];
+    assert_eq!(m.update(&normal, late + 30, &held_7), Change::None);
+    assert!(m.raw()[7], "still raw while down");
+    assert_eq!(m.update(&normal, late + 40, &none), Change::RawOff);
 }
 
 #[test]

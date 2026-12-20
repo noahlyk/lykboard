@@ -106,7 +106,7 @@ fn run_pair(
 
 #[test]
 fn other_profiles_and_a_lost_brain_are_byte_identical_with_the_engine_present() {
-    // gaming, typing, practice: not the steno profile
+    // gaming, typing, raw: not the steno profile
     for seed in 0..6 {
         let (a, b, pa, pb) = run_pair(false, true, &on(), 100 + seed);
         assert_eq!(a, b, "seed {seed}: not the steno profile");
@@ -209,7 +209,7 @@ fn leaving_steno_mid_stroke_leaves_no_stuck_key_or_state() {
             step(&mut sk, &mut link, true, &depth, ms, &cfg);
             ms += 1;
         }
-        // the profile is switched away (a pending switch waits for all keys up) with the keys still down
+        // the profile is switched away (at once; the steno mode itself only ends with all keys up) with the keys still down
         for _ in 0..40 {
             let sc = step(&mut sk, &mut link, false, &depth, ms, &cfg);
             ms += 1;
@@ -217,7 +217,7 @@ fn leaving_steno_mid_stroke_leaves_no_stuck_key_or_state() {
             if leave_after >= 12 {
                 assert!(
                     sc.any_down,
-                    "leave {leave_after} ms {ms}: a switch must wait for the fingers"
+                    "leave {leave_after} ms {ms}: the steno mode must wait for the fingers"
                 );
             }
         }

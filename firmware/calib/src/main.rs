@@ -1303,7 +1303,7 @@ mod tests {
             flags: flag::CALIBRATED | flag::NOISY | flag::PRESSED,
         };
         let t = format_status(&keys);
-        assert!(t.contains("R1C1 (Caps)"));
+        assert!(t.contains("R1C1 (Base)"));
         assert!(t.contains("CLIPPING"));
         assert!(t.contains("down noisy"));
         assert!(t.contains("76 keys: 74 uncalibrated, 1 clipping"));

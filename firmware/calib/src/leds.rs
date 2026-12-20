@@ -17,14 +17,14 @@ leds (the 76 key LEDs; vendor protocol 6 addition):
   leds on | off                  master switch (RAM; `leds save` keeps it)
   leds set [--brightness 0-255] [--mode solid|reactive|breathe|dark] [--idle MINUTES (0 = never)]
            [--sync gapped|free] [--cap MA (at most 250)] [--enabled on|off]
-           [--color gaming|typing|steno|practice=RRGGBB ...]
+           [--color gaming|typing|steno|raw=RRGGBB ...]
   leds save                      write the settings to flash (one flash write)
   leds defaults                  factory settings into RAM (not saved)
   leds test [walk|colors|stop]   test pattern for 15 s: `walk` moves one white LED along the chain (chain order check),
                                  `colors` cycles red, green, blue, white
 keys: Fn+U / Fn+I brightness down / up, Fn+' next mode, Fn+` LEDs on / off (RAM; `leds save` keeps them)";
 
-pub const SLOT_NAMES: [&str; SLOTS] = ["gaming", "typing", "steno", "practice"];
+pub const SLOT_NAMES: [&str; SLOTS] = ["gaming", "typing", "steno", "raw"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cmd {
@@ -123,7 +123,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
                     "--color" | "--colour" => {
                         let (slot, rgb) = v
                             .split_once('=')
-                            .ok_or("colour: gaming|typing|steno|practice=RRGGBB")?;
+                            .ok_or("colour: gaming|typing|steno|raw=RRGGBB")?;
                         let i = SLOT_NAMES
                             .iter()
                             .position(|n| *n == slot)

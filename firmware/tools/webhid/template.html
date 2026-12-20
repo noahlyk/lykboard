@@ -237,7 +237,7 @@ function renderTest() {
   else if (tm.state === 'starting') t = 'Starting test mode...';
   else if (tm.state === 'stopping') t = 'Putting the keys back...';
   else if (tm.error) t = 'Lost contact with the board: the keys type again ' + timeoutS + ' s after the last answer.';
-  else if (!tm.active) t = 'Release all keys: test mode starts when every key is up. Until then the keys still type.';
+  else if (!tm.active) t = 'Release all keys: a key keeps the mode it went down with, so a key that is held now still types until you let go of it.';
   else t = 'Keys are not typing: test mode (reverts ' + timeoutS + ' s after this page stops).';
   txt.textContent = t;
   bar.className = 'card testbar' + (on && tm.active && !tm.error ? ' on' : '');
@@ -449,7 +449,7 @@ async function calibrate() {
     // Calibration needs the key data, not keystrokes: it runs inside test mode so pressing every key types nothing.
     if (!tm || !tm.running) await startTest();
     if (!tm || !tm.running) throw new Error('test mode did not start');
-    if (!tm.active) $('step').textContent = 'Release all keys: test mode starts when every key is up.';
+    if (!tm.active) $('step').textContent = 'Release all keys: a key that is held now keeps typing until you let go of it.';
     await tm.waitActive(io.sleep, 20000);
     const r = await lib.calibrate(board, io);
     statuses = r.statuses;

@@ -81,6 +81,8 @@ fn the_committed_chain_file_is_the_table() {
         led_of(CAPS_KEY).is_some(),
         "the Caps indicator needs the Caps key's LED"
     );
+    // Caps Lock is Fn+Esc now: the indicator is on Esc, not on the top-left key
+    assert_eq!(CAPS_KEY, idx("R4C1"));
 }
 
 #[test]
@@ -129,7 +131,28 @@ fn roles_follow_the_layers() {
     for id in ["R1C2", "R4C7", "R3C8", "R3C9", "R4C12", "R2C1"] {
         assert!(fnl.layer_keys & bit(led(id)) != 0, "{id}");
     }
-    assert_eq!(fnl.layer_keys & bit(led("T1")), 0);
+    // Fn + Space is the raw profile's gesture, which no keymap says: it lights as the raw key
+    assert!(fnl.layer_keys & bit(led("T1")) != 0);
+    assert_eq!(fnl.layer_keys & bit(led("T2")), 0, "Enter is plain");
+    // the special keys of the Fn layer each have a hint of their own
+    assert_eq!(fnl.hints.caps, bit(led("R4C1")), "Fn+Esc is Caps Lock");
+    assert_eq!(fnl.hints.f12, bit(led("R1C13")), "Fn+top-right is F12");
+    assert_eq!(
+        fnl.hints.game,
+        bit(led("R1C1")),
+        "Fn+top-left is the game mode"
+    );
+    for id in ["R1C3", "R1C4", "R1C8", "R1C9", "R3C8", "R3C9"] {
+        assert!(fnl.hints.knob & bit(led(id)) != 0, "{id} is a knob key");
+    }
+    assert_eq!(fnl.hints.knob & bit(led("R4C7")), 0, "an arrow is not");
+    assert_eq!(fnl.hints.profile[3], bit(led("T1")), "the raw gesture key");
+    assert_eq!(fnl.hints.profile[2], 0);
+    assert_eq!(
+        base.hints,
+        steno_leds::engine::Hints::default(),
+        "no hints off a layer"
+    );
     // A S D F are plain modifiers while Fn is held
     for id in ["R4C2", "R4C3", "R4C4", "R4C5"] {
         assert!(fnl.mod_keys & bit(led(id)) != 0, "{id}");

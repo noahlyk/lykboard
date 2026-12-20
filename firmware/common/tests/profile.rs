@@ -67,7 +67,8 @@ fn resign(page: &mut [u8; PAGE_BYTES]) {
 
 #[test]
 fn named_defaults() {
-    assert_eq!(SLOT_NAMES, ["gaming", "typing", "steno", "practice"]);
+    assert_eq!(SLOT_NAMES, ["gaming", "typing", "steno", "raw"]);
+    assert_eq!(SLOT_NAMES[RAW_SLOT], "raw");
     assert_eq!(NUM_SLOTS, 4);
     let set = ProfileSet::defaults();
     assert_eq!(set.boot_slot as usize, DEFAULT_BOOT_SLOT);
@@ -77,7 +78,7 @@ fn named_defaults() {
         assert!(p.socd.iter().all(|s| s.mode == SocdMode::Off), "SOCD off");
         assert!(p.keys.iter().all(|k| *k == p.keys[0]), "uniform");
     }
-    let (gaming, typing, steno, practice) = (
+    let (gaming, typing, steno, raw) = (
         set.slots[0].keys[0],
         set.slots[1].keys[0],
         set.slots[2].keys[0],
@@ -85,7 +86,37 @@ fn named_defaults() {
     );
     // typing = today's static settings
     assert_eq!(typing.to_rt(), RT);
-    assert_eq!(practice, typing);
+    // raw: a little less sensitive than typing, but still rapid trigger: 50 % / 45 %, 10 % / 10 %
+    assert_eq!(raw, KeyParams::raw());
+    assert_eq!(
+        (
+            raw.actuation,
+            raw.release_point,
+            raw.rapid_trigger,
+            raw.rt_press,
+            raw.rt_release
+        ),
+        (500, 450, true, 100, 100)
+    );
+    assert_eq!(
+        (typing.actuation, typing.release_point, typing.rt_press),
+        (400, 350, 60)
+    );
+    assert!(raw.actuation > typing.actuation && raw.rt_press > typing.rt_press);
+    assert_eq!(
+        Profile::default_for_slot(RAW_SLOT).socd,
+        Profile::default_for_slot(1).socd,
+        "no SOCD"
+    );
+    assert_eq!(
+        Profile::default_for_slot(RAW_SLOT).extras,
+        Profile::default_for_slot(1).extras,
+        "no binds"
+    );
+    assert!(
+        !Profile::default_for_slot(RAW_SLOT).stroke.enabled,
+        "no depth strokes"
+    );
     // gaming: shallower than typing, rapid trigger on
     assert!(gaming.rapid_trigger && gaming.actuation < typing.actuation);
     // steno: no rapid trigger, deep actuation, release a little above bottom (fixed)
@@ -100,7 +131,12 @@ fn named_defaults() {
 
 #[test]
 fn key_params_wire_round_trip_and_reserved_bits() {
-    for k in [KeyParams::gaming(), KeyParams::typing(), KeyParams::steno()] {
+    for k in [
+        KeyParams::gaming(),
+        KeyParams::typing(),
+        KeyParams::steno(),
+        KeyParams::raw(),
+    ] {
         assert_eq!(KeyParams::decode(&k.encode()), Some(k));
     }
     let mut b = KeyParams::typing().encode();
@@ -577,11 +613,14 @@ fn a_version_2_page_still_loads_with_the_stroke_settings_off() {
         slot.stroke = steno_common::strokecfg::DepthStrokeCfg::OFF;
     }
     let old = page_v2(&set);
-    assert_eq!(ProfileSet::deserialize(&old), Ok(set.clone()));
+    // slot 3 was `practice` in every page before version 5: it comes back as the raw defaults
+    let mut migrated = set.clone();
+    migrated.slots[RAW_SLOT] = Profile::default_for_slot(RAW_SLOT);
+    assert_eq!(ProfileSet::deserialize(&old), Ok(migrated.clone()));
     // padded like a flash read of PAGE_BYTES
     let mut padded = old.clone();
     padded.resize(PAGE_BYTES, 0xFF);
-    assert_eq!(ProfileSet::deserialize(&padded), Ok(set));
+    assert_eq!(ProfileSet::deserialize(&padded), Ok(migrated));
     // a damaged one is still refused
     let mut bad = old;
     bad[HEADER_LEN + 5] ^= 1;
@@ -592,4 +631,86 @@ fn a_version_2_page_still_loads_with_the_stroke_settings_off() {
         ProfileSet::deserialize(&v3[..PAGE_LEN - 1]),
         Err(PageError::TooShort)
     );
+}
+
+/// A version 4 page as the firmware before the raw profile wrote it: the current layout with the old version
+/// number, slot 3 holding `practice` (typing's numbers, here tuned by the owner).
+fn page_v4(set: &ProfileSet) -> Vec<u8> {
+    let mut b = set.serialize().to_vec();
+    b[4..6].copy_from_slice(&PAGE_VERSION_V4.to_le_bytes());
+    resign_vec(&mut b);
+    b
+}
+
+fn resign_vec(b: &mut [u8]) {
+    let crc = crc32(&b[..PAGE_CRC_OFFSET]);
+    b[PAGE_CRC_OFFSET..PAGE_LEN].copy_from_slice(&crc.to_le_bytes());
+}
+
+#[test]
+fn the_page_version_is_5_and_a_version_5_page_keeps_slot_3() {
+    assert_eq!(PAGE_VERSION, 5);
+    let mut set = custom_set();
+    set.slots[RAW_SLOT]
+        .set_all_keys(
+            field::ACTUATION | field::RELEASE_POINT,
+            &KeyParams {
+                actuation: 600,
+                release_point: 500,
+                ..KeyParams::raw()
+            },
+        )
+        .unwrap();
+    let page = set.serialize();
+    assert_eq!(u16::from_le_bytes([page[4], page[5]]), 5);
+    assert_eq!(ProfileSet::deserialize(&page), Ok(set), "tuned raw is kept");
+}
+
+#[test]
+fn an_old_page_with_a_practice_slot_loads_and_slot_3_becomes_raw() {
+    let mut set = custom_set();
+    // the owner had tuned practice (slot 3): a key at 70 % and a SOCD pair
+    set.slots[RAW_SLOT]
+        .set_keys(
+            &[4],
+            field::ACTUATION | field::RELEASE_POINT,
+            &KeyParams {
+                actuation: 700,
+                release_point: 600,
+                ..KeyParams::typing()
+            },
+        )
+        .unwrap();
+    let old = page_v4(&set);
+    let loaded = ProfileSet::deserialize(&old).expect("an old page must not brick the board");
+    assert_eq!(loaded.slots[RAW_SLOT], Profile::default_for_slot(RAW_SLOT));
+    assert_eq!(loaded.slots[RAW_SLOT].keys[4], KeyParams::raw());
+    // every other slot and the boot slot are as saved
+    for n in 0..RAW_SLOT {
+        assert_eq!(loaded.slots[n], set.slots[n], "slot {n}");
+    }
+    assert_eq!(loaded.boot_slot, set.boot_slot);
+    // the next save writes version 5
+    assert_eq!(
+        u16::from_le_bytes([loaded.serialize()[4], loaded.serialize()[5]]),
+        5
+    );
+    // a page of a version nobody wrote is still refused
+    let mut bad = old.clone();
+    bad[4..6].copy_from_slice(&9u16.to_le_bytes());
+    resign_vec(&mut bad);
+    assert_eq!(ProfileSet::deserialize(&bad), Err(PageError::BadVersion(9)));
+    // and a damaged old page is refused, not half-read
+    let mut broken = old;
+    broken[HEADER_LEN + 7] ^= 1;
+    assert_eq!(ProfileSet::deserialize(&broken), Err(PageError::BadCrc));
+}
+
+#[test]
+fn a_service_on_an_old_page_boots_and_slot_3_runs_the_raw_numbers() {
+    use steno_common::service::ProfileService;
+    let old = page_v4(&custom_set());
+    let svc = ProfileService::from_pages(&old, &[0xFF; 64]);
+    assert_eq!(svc.page_error(), 0, "the old page was used");
+    assert_eq!(svc.engine.slot(RAW_SLOT).unwrap().keys[0], KeyParams::raw());
 }

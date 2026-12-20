@@ -1,16 +1,20 @@
 //! The LED service: settings, effects state and the keyboard-side inputs, with no hardware (`app` runs it from the LED
 //! task; the scan task only hands it key depths). Host-tested in `tests/ledsvc.rs`.
 
+use crate::hid::key as hk;
 use crate::keymap::{Action, led};
 use crate::keymaps::{Keymap, LAYER_BASE};
 use crate::keytable::NUM_KEYS;
-use crate::ledmap::{CAPS_KEY, LED_COUNT, led_of, mask_by_led, peak_by_led};
+use crate::ledmap::{CAPS_KEY, LED_COUNT, RAW_GESTURE_KEY, led_of, mask_by_led, peak_by_led};
+use crate::profile::RAW_SLOT;
 use crate::protocol::Status;
 use crate::protocol_led::{LedStatus, Request, TEST_STOP, apply, flag};
 use steno_leds::NUM_LEDS;
 use steno_leds::color::Frame;
 use steno_leds::config::LedConfig;
-use steno_leds::engine::{Alert, Brain, CalState, Engine, Inputs, Layer, Mask, Plan, Usb, bit};
+use steno_leds::engine::{
+    Alert, Brain, CalState, Engine, Hints, Inputs, Layer, Mask, Plan, Usb, bit,
+};
 
 /// What the active layers do to the keys' looks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -18,6 +22,8 @@ pub struct Roles {
     pub layer: Layer,
     /// Keys (as LEDs) with their own action on the top layer.
     pub layer_keys: Mask,
+    /// Which of those keys get a colour of their own (Caps, F12, game mode, profile keys, knob keys).
+    pub hints: Hints,
     /// Keys that are plain modifiers now.
     pub mod_keys: Mask,
 }
@@ -42,18 +48,40 @@ pub fn roles(map: &Keymap, layers: &[u8]) -> Roles {
         Action::OneShot(_) => true,
         _ => false,
     };
-    let layer_keys = if layer == Layer::Base {
+    let own = |k: usize| {
+        let a = resolve(map, layers, k);
+        a != map.layers[LAYER_BASE as usize][k] && a != Action::Transparent && a != Action::NoOp
+    };
+    let mut layer_keys = if layer == Layer::Base {
         0
     } else {
-        mask_by_led(|k| {
-            let a = resolve(map, layers, k);
-            a != map.layers[LAYER_BASE as usize][k] && a != Action::Transparent && a != Action::NoOp
-        })
+        mask_by_led(own)
     };
+    let mut hints = Hints::default();
+    if layer != Layer::Base {
+        let of = |pick: &dyn Fn(Action) -> bool| {
+            mask_by_led(|k| own(k) && pick(resolve(map, layers, k)))
+        };
+        hints.caps = of(&|a| a == Action::Key(hk::CAPS_LOCK));
+        hints.f12 = of(&|a| a == Action::Key(hk::F12));
+        hints.game = of(&|a| a == Action::GameMode);
+        hints.knob = of(&|a| matches!(a, Action::Knob(_)));
+        for (n, m) in hints.profile.iter_mut().enumerate() {
+            *m = of(&|a| matches!(a, Action::Profile(s, _) if s as usize == n));
+        }
+    }
+    // Fn + Space is the raw profile's gesture, read from the physical keys (`rawgesture`), so no keymap says so
+    if layer == Layer::Fn
+        && let Some(l) = led_of(RAW_GESTURE_KEY)
+    {
+        layer_keys |= bit(l);
+        hints.profile[RAW_SLOT] |= bit(l);
+    }
     let mod_keys = mask_by_led(|k| is_mod(resolve(map, layers, k)));
     Roles {
         layer,
         layer_keys,
+        hints,
         mod_keys,
     }
 }
@@ -90,6 +118,7 @@ const fn inputs<'a>(now_ms: u32, peak: &'a [u16; NUM_LEDS], kb: &KeyboardState) 
         slot: kb.slot,
         layer: kb.roles.layer,
         layer_keys: kb.roles.layer_keys,
+        hints: kb.roles.hints,
         mod_keys: kb.roles.mod_keys,
         caps: match (kb.caps, led_of(CAPS_KEY)) {
             (true, Some(l)) => bit(l),
@@ -125,6 +154,13 @@ impl LedService {
                 roles: Roles {
                     layer: Layer::Base,
                     layer_keys: 0,
+                    hints: Hints {
+                        caps: 0,
+                        f12: 0,
+                        game: 0,
+                        knob: 0,
+                        profile: [0; steno_leds::config::SLOTS],
+                    },
                     mod_keys: 0,
                 },
                 pressed: 0,

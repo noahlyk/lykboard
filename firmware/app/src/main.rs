@@ -944,11 +944,33 @@ async fn scan_task(
             // is about the fingers, whatever was taken.
             #[cfg_attr(not(feature = "wireless"), allow(unused_mut))]
             let mut scanned = *s.profiles.engine.process(&s.distance);
+            // Fn + Space, three taps in a row: the raw profile (one tap leaves it). Read from the physical keys, before
+            // the radio takes its chords out.
+            let raw_tap = if boot || calibrating {
+                steno_common::rawgesture::Tap::None
+            } else {
+                s.profiles.raw_scan(&scanned)
+            };
             // Fn + a thumb key runs the radio, and a BLE passkey is typed to it
             #[cfg(feature = "wireless")]
             if !calibrating {
-                rig.radio_keys(&mut scanned, &s.distance, ms);
+                rig.radio_keys(
+                    &mut scanned,
+                    &s.distance,
+                    ms,
+                    raw_tap != steno_common::rawgesture::Tap::None,
+                );
             }
+            // without the radio nothing else takes Fn + Space: it is the gesture's, not a space
+            #[cfg(not(feature = "wireless"))]
+            {
+                let _ = raw_tap;
+                steno_common::rawgesture::without_fn_space(&mut scanned);
+            }
+            // the keys the fingers hold, whatever the profile does with them (a key's mode is latched at key-down)
+            let fingers = scanned;
+            // `any_down` only feeds the wireless power plan now: a profile switch no longer waits for it
+            #[cfg_attr(not(feature = "wireless"), allow(unused_variables))]
             let steno::Scan {
                 keys: mut down,
                 any_down,
@@ -969,15 +991,13 @@ async fn scan_task(
                 )
             };
             let Shared { kb, profiles, .. } = s;
-            // A switch (only ever with all keys up), a keymap edit or a profile key's layer.
+            // A switch (keys that are down keep what they latched), a keymap edit or a profile key's layer.
             profiles.sync_keyboard(kb);
             let map = profiles.keymap_for(boot);
             kb.tick(map, ms);
-            // Raw-mode keys go to the host while its heartbeat lasts; they change only with all keys up.
+            // Raw-mode keys go to the host while its heartbeat lasts; a key keeps the mode it went down with.
             let modes = map.modes;
-            // "All keys up": no key past its actuation point (raw-mode keys included) and nothing latched.
-            let keys_up = !any_down && kb.all_up();
-            match profiles.modes.update(&modes, ms, keys_up) {
+            match profiles.modes.update(&modes, ms, &fingers) {
                 Change::RawOn => push_event(Event::Raw { on: true }),
                 Change::RawOff => push_event(Event::Raw { on: false }),
                 Change::None => {}
@@ -1009,8 +1029,8 @@ async fn scan_task(
                     BoardEvent::Led(code) => leds::key(code),
                 }
             }
-            // A waiting profile switch happens once every key is up; the host hears of every switch.
-            profiles.on_scan(!any_down && kb.all_up());
+            // A profile switch happens now, keys held or not; the host hears of every switch.
+            profiles.on_scan();
             if let Some(e) = profiles.take_profile_event() {
                 push_event(Event::Profile(e));
             }

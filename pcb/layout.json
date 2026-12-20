@@ -21,7 +21,7 @@
    "x": 9.645,
    "y": 9.645,
    "rot": 0,
-   "base": "Caps",
+   "base": "Base",
    "shifted": "",
    "fn": "",
    "steno": ""
@@ -177,9 +177,9 @@
    "x": 241.125,
    "y": 9.645,
    "rot": 0,
-   "base": "F12",
+   "base": "Steno",
    "shifted": "",
-   "fn": "Menu",
+   "fn": "F12",
    "steno": ""
   },
   {
@@ -530,7 +530,7 @@
    "rot": 0,
    "base": "Esc",
    "shifted": "",
-   "fn": "",
+   "fn": "Caps",
    "steno": ""
   },
   {
@@ -855,7 +855,7 @@
    "rot": 0,
    "base": "PgUp",
    "shifted": "",
-   "fn": "",
+   "fn": "Menu",
    "steno": ""
   },
   {

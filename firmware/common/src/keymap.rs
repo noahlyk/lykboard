@@ -69,9 +69,10 @@ pub enum Action {
     OneShot(u8),
     /// Sends command id to the host (keymux maps the id to a command); nothing else.
     Cmd(u16),
-    /// On-board profile toggle: switch to the slot (when all keys are up), leave every layer but the given one (0:
-    /// the base alone), and keep the host from switching until the next on-board toggle or a focus change. Slot 1
-    /// (typing) means the base: gaming while the game mode is on.
+    /// On-board profile toggle: switch to the slot (at once; keys that are down keep what they latched), leave every
+    /// layer but the given one and the layers held keys are holding (0: the base alone), and keep the host from
+    /// switching until the next on-board toggle or a focus change. Slot 1 (typing) means the base: gaming while the
+    /// game mode is on.
     Profile(u8, u8),
     /// Of this usage and the opposing one, the one pressed last is the only one down (keymux `SOCD`).
     Socd(u8, u8),
@@ -102,8 +103,11 @@ use Action::{
 
 /// (key id, base action, Fn-layer action). `None` on the Fn layer = transparent (base action).
 const BINDINGS: &[(&str, Action, Option<Action>)] = &[
-    // Row 1: Caps, F1-F12; Fn: the media and system keys stay on the F row; volume and brightness are analog knobs.
-    ("R1C1", K(k::CAPS_LOCK), None),
+    // Row 1: the base-profile key, F1-F11 and the steno key; Fn: the media and system keys stay on the F row;
+    // volume and brightness are analog knobs. The top-left key types nothing: it goes to the base profile (typing,
+    // or gaming with the game mode on) and out of every layer, in every profile, so it is the one key that is
+    // guaranteed not to be steno. The top-right key enters steno (F12 with Fn).
+    ("R1C1", Action::Profile(1, 0), None),
     ("R1C2", K(k::F1), Some(Cc(c::MUTE))),
     ("R1C3", K(k::F2), Some(Kn(codes::VOL_DOWN))),
     ("R1C4", K(k::F3), Some(Kn(codes::VOL_UP))),
@@ -115,7 +119,7 @@ const BINDINGS: &[(&str, Action, Option<Action>)] = &[
     ("R1C10", K(k::F9), Some(K(k::PRINT_SCREEN))),
     ("R1C11", K(k::F10), Some(K(k::SCROLL_LOCK))),
     ("R1C12", K(k::F11), Some(K(k::PAUSE))),
-    ("R1C13", K(k::F12), Some(K(k::APPLICATION))),
+    ("R1C13", Action::Profile(2, 0), Some(K(k::F12))),
     // Row 2: number row; Fn: F13-F24.
     ("R2C1", K(k::GRAVE), None),
     ("R2C2", K(k::N1), Some(K(k::F13))),
@@ -144,8 +148,8 @@ const BINDINGS: &[(&str, Action, Option<Action>)] = &[
     ("R3C11", K(k::P), Some(K(k::INSERT))),
     ("R3C12", K(k::LBRACKET), Some(Cc(c::AC_ZOOM_OUT))),
     ("R3C13", K(k::RBRACKET), Some(Cc(c::AC_ZOOM_IN))),
-    // Row 4: Esc, home row; Fn: modifiers on A S D F and ; (the keymux order), arrows on H J K L, lock screen on backslash.
-    ("R4C1", K(k::ESC), None),
+    // Row 4: Esc (Caps Lock with Fn), home row; Fn: modifiers on A S D F and ; (the keymux order), arrows on H J K L, lock screen on backslash.
+    ("R4C1", K(k::ESC), Some(K(k::CAPS_LOCK))),
     ("R4C2", K(k::A), Some(K(k::LGUI))),
     ("R4C3", K(k::S), Some(K(k::LALT))),
     ("R4C4", K(k::D), Some(K(k::LCTRL))),
@@ -171,7 +175,8 @@ const BINDINGS: &[(&str, Action, Option<Action>)] = &[
     ("R5C10", K(k::DOT), Some(Cc(c::AC_SEARCH))),
     ("R5C11", K(k::SLASH), Some(Cc(c::AC_HOME))),
     ("R5C12", K(k::RSHIFT), None),
-    ("R5C13", K(k::PAGE_UP), None),
+    // Fn+PgUp is the Application (menu) key, parked where the Fn layer had nothing (it was on the top-right key).
+    ("R5C13", K(k::PAGE_UP), Some(K(k::APPLICATION))),
     // Row 6: Ctrl Super Alt | Alt Fn Ctrl PgDn. No right Super.
     ("R6C1", K(k::LCTRL), None),
     ("R6C2", K(k::LGUI), None),
@@ -268,9 +273,7 @@ use Action::{Cmd, GameMode, ModTap as Mt, NoOp, Socd};
 
 /// "Back to base": every layer off, in typing, or in gaming while the game mode is on.
 const P_BASE: Action = Action::Profile(1, 0);
-const P_STENO: Action = Action::Profile(2, 0);
-const P_PRACTICE: Action = Action::Profile(3, 0);
-/// From steno and practice, F9 goes to the base slot with the layer without home-row mods on.
+/// From steno, F9 goes to the base slot with the layer without home-row mods on.
 const P_NOHRM: Action = Action::Profile(1, LAYER_NOHRM);
 
 const B: u8 = LAYER_BASE;
@@ -329,7 +332,7 @@ const NAV_LAYER: [SlotDefault; 19] = [
     (NAV, "T4", Cmd(1)),
 ];
 
-/// The layer without home-row mods (F9): F9 types F9, the Caps key leaves it.
+/// The layer without home-row mods (F9): F9 types F9, the top-left key leaves it (and goes to the base profile).
 const NOHRM_LAYER: [SlotDefault; 10] = [
     (NH, "R4C2", K(k::A)),
     (NH, "R4C3", K(k::S)),
@@ -340,7 +343,7 @@ const NOHRM_LAYER: [SlotDefault; 10] = [
     (NH, "R4C10", K(k::L)),
     (NH, "R4C11", K(k::SEMICOLON)),
     (NH, "R1C10", K(k::F9)),
-    (NH, "R1C1", Action::To(LAYER_BASE)),
+    (NH, "R1C1", P_BASE),
 ];
 
 /// The command layer (held by the right Shift key): Space, Bksp, a-z, 1-9, 0 send ids 2-39 to the host. What an id
@@ -395,28 +398,22 @@ pub const LED_KEYS: [SlotDefault; 4] = [
     (LAYER_FN, "R2C1", Action::Led(led::TOGGLE)),
 ];
 
-/// What typing and gaming share.
-const BASE_KEYS: [SlotDefault; 7] = [
-    (B, "R1C1", K(k::ESC)),
+/// What typing and gaming share. The top-left key (the base profile, in the common tables), the steno key at the
+/// top right (common tables too) and Fn+Esc (Caps Lock, common tables) need no entry here; F8 and F10 are plain.
+const BASE_KEYS: [SlotDefault; 4] = [
     (B, "R1C2", P_BASE),
-    (B, "R1C9", P_PRACTICE),
     (B, "R1C10", Action::To(LAYER_NOHRM)),
-    (B, "R1C11", P_STENO),
     (B, "R5C12", Action::Mo(LAYER_CMD)),
     (LAYER_FN, "R1C1", GameMode),
 ];
 
-const TYPING_OWN: [SlotDefault; 3] = [
-    (B, "R3C1", TAB_MOUSE),
-    (B, "R6C3", Action::Mo(LAYER_NAV)),
-    (LAYER_FN, "R4C1", P_STENO),
-];
+const TYPING_OWN: [SlotDefault; 2] = [(B, "R3C1", TAB_MOUSE), (B, "R6C3", Action::Mo(LAYER_NAV))];
 
-/// Fn+Esc leaves the game mode.
-const GAMING_OWN: [SlotDefault; 2] = [(B, "R3C1", K(k::TAB)), (LAYER_FN, "R4C1", GameMode)];
+const GAMING_OWN: [SlotDefault; 1] = [(B, "R3C1", K(k::TAB))];
 
 /// keymux swallows every key of a steno layer that neither strokes nor is remapped on it. The Fn key and the
-/// Tab / mouse key stay (the board's own); Esc and the Caps key leave.
+/// Tab / mouse key stay (the board's own). F1 and the top-left key leave to the base profile (the top-left key is
+/// the one that always does); Esc, F8, F10 and the top-right key do nothing here.
 const STENO_DEFAULTS: &[SlotDefault] = &[
     (B, "R1C1", P_BASE),
     (B, "R1C2", P_BASE),
@@ -426,9 +423,9 @@ const STENO_DEFAULTS: &[SlotDefault] = &[
     (B, "R1C6", NoOp),
     (B, "R1C7", NoOp),
     (B, "R1C8", NoOp),
-    (B, "R1C9", P_PRACTICE),
+    (B, "R1C9", NoOp),
     (B, "R1C10", P_NOHRM),
-    (B, "R1C11", P_STENO),
+    (B, "R1C11", NoOp),
     (B, "R1C12", NoOp),
     (B, "R1C13", NoOp),
     (B, "R2C1", NoOp),
@@ -436,7 +433,7 @@ const STENO_DEFAULTS: &[SlotDefault] = &[
     (B, "R2C13", NoOp),
     (B, "R3C1", TAB_MOUSE),
     (B, "R3C13", NoOp),
-    (B, "R4C1", P_BASE),
+    (B, "R4C1", NoOp),
     (B, "R4C13", NoOp),
     (B, "R5C1", NoOp),
     (B, "R5C2", NoOp),
@@ -458,28 +455,13 @@ const STENO_DEFAULTS: &[SlotDefault] = &[
     (B, "R6C12", NoOp),
     (B, "R6C13", NoOp),
     (LAYER_FN, "R1C1", GameMode),
-    (LAYER_FN, "R4C1", P_BASE),
 ];
 
-/// Steno practice on the host: no home-row mods, the vowel thumbs (A O E U) as C V N M, nav and commands as in
-/// typing. No capture on the board.
-const PRACTICE_OWN: [SlotDefault; 15] = [
-    (B, "R3C1", TAB_MOUSE),
-    (B, "R1C1", P_BASE),
-    (B, "R1C2", P_BASE),
-    (B, "R1C9", P_PRACTICE),
-    (B, "R1C10", P_NOHRM),
-    (B, "R1C11", P_STENO),
-    (B, "R4C1", P_BASE),
-    (B, "R5C12", Action::Mo(LAYER_CMD)),
-    (B, "R6C3", Action::Mo(LAYER_NAV)),
-    (B, "T1", K(k::C)),
-    (B, "T2", K(k::V)),
-    (B, "T3", K(k::N)),
-    (B, "T4", K(k::M)),
-    (LAYER_FN, "R1C1", GameMode),
-    (LAYER_FN, "R4C1", P_BASE),
-];
+/// The raw profile: the common tables on the base layer and nothing else. No layers (the Fn key turns an empty one
+/// on), no mod-tap, home-row mods or tap-dance, no nav, mouse or command layer, no SOCD, no game mode, no LED keys,
+/// no steno. Tab is Tab, the top-right key is F12, the top-left key leaves for the base profile. Everything else
+/// that leaves raw is the Fn+Space gesture (`rawgesture`).
+const RAW_BASE: [SlotDefault; 2] = [(B, "R3C1", K(k::TAB)), (B, "R1C13", K(k::F12))];
 
 /// What profile slot `slot` (`profile::SLOT_NAMES`) has on top of the common tables, in groups. Slots beyond the
 /// last get typing's.
@@ -495,7 +477,7 @@ pub const fn slot_defaults(slot: usize) -> &'static [&'static [SlotDefault]] {
             &CMD_LAYER,
         ],
         2 => &[STENO_DEFAULTS, &LED_KEYS],
-        3 => &[&PRACTICE_OWN, &NAV_LAYER, &CMD_LAYER, &LED_KEYS],
+        3 => &[&RAW_BASE],
         _ => &[
             &LED_KEYS,
             &BASE_KEYS,
@@ -592,6 +574,10 @@ pub const fn legend(a: Action) -> &'static str {
         Action::TapDance(..) => "DT",
         Action::OneShot(_) => "OSM",
         Action::Cmd(_) => "Cmd",
+        Action::Profile(0, _) => "Game",
+        Action::Profile(1, _) => "Base",
+        Action::Profile(2, _) => "Steno",
+        Action::Profile(3, _) => "Raw",
         Action::Profile(..) => "Prof",
         Action::Socd(u, _) => key_legend(u),
         Action::GameMode => "Game",
@@ -819,7 +805,7 @@ impl Keyboard {
             .set_tap_scans(self.tap_scans.div_ceil(self.scan_div));
     }
 
-    /// A profile switch (all keys up): `map`'s settings, and every layer off but the base.
+    /// A profile switch: `map`'s settings, and every layer off but the base and the layers held keys are holding.
     pub fn switch_to(&mut self, map: &Keymap) {
         self.configure(map);
         self.engine.leave_to_base();

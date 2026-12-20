@@ -84,6 +84,13 @@ fn defaults_are_the_compile_time_tables_plus_the_slot_defaults() {
         }
         for i in 0..NUM_KEYS {
             assert_eq!(k.layers[0][i], BASE[i]);
+            if slot == steno_common::profile::RAW_SLOT {
+                // raw has one layer: all the others are empty
+                for layer in &k.layers[1..] {
+                    assert_eq!(layer[i], Action::Transparent);
+                }
+                continue;
+            }
             assert_eq!(k.layers[1][i], FN_LAYER[i].unwrap_or(Action::Transparent));
             assert_eq!(
                 k.layers[2][i],
@@ -98,7 +105,11 @@ fn defaults_are_the_compile_time_tables_plus_the_slot_defaults() {
             k.priority[LAYER_FN as usize] > k.priority[LAYER_MOUSE as usize],
             "Fn wins over the mouse layer"
         );
-        assert_eq!(k.mt.learn, slot != 0, "no learning in the gaming slot");
+        assert_eq!(
+            k.mt.learn,
+            slot != 0 && slot != steno_common::profile::RAW_SLOT,
+            "no learning in the gaming and raw slots"
+        );
         assert!(k.modes.iter().all(|&m| m == KeyMode::Normal));
         assert_eq!(k.validate(), Ok(()));
     }
@@ -247,4 +258,75 @@ fn page_fits_the_store_with_its_neighbours() {
     let (image, page) = (steno_common::store::IMAGE_BYTES, PAGE_BYTES);
     assert!(image <= 16 * 1024, "{image}");
     assert_eq!(page % 16, 0);
+}
+
+/// Re-signs a keymap page after the test changed bytes in it.
+fn resign(page: &mut [u8]) {
+    let crc = steno_common::crc::crc32(&page[..PAGE_CRC_OFFSET]);
+    page[PAGE_CRC_OFFSET..PAGE_LEN].copy_from_slice(&crc.to_le_bytes());
+}
+
+#[test]
+fn the_keymap_page_version_is_2_and_a_version_2_page_keeps_slot_3() {
+    assert_eq!(PAGE_VERSION, 2);
+    let mut set = KeymapSet::defaults();
+    set.slots[3].layers[0][5] = Action::Key(key::Z);
+    let page = set.serialize();
+    assert_eq!(u16::from_le_bytes([page[4], page[5]]), 2);
+    assert_eq!(KeymapSet::deserialize(&page), Ok(set));
+}
+
+#[test]
+fn an_old_keymap_page_with_a_practice_slot_loads_and_slot_3_becomes_raw() {
+    let f8 = key_index("R1C9").unwrap();
+    let fn_key = key_index("R4C1").unwrap();
+    let mut set = KeymapSet::defaults();
+    // what the firmware before the raw profile saved: F8 was the practice key, Fn+Esc a profile key, slot 3 practice
+    set.slots[1].layers[0][f8] = Action::Profile(3, 0);
+    set.slots[0].layers[1][fn_key] = Action::Profile(3, 0);
+    set.slots[2].layers[0][f8] = Action::Profile(3, 0);
+    // a profile key to another slot stays
+    set.slots[1].layers[0][f8 + 1] = Action::Profile(2, 0);
+    set.slots[3].layers[0][7] = Action::Key(key::Q);
+    set.slots[3].layers[3][7] = Action::Key(key::W); // practice had a nav layer
+    let mut page = set.serialize();
+    page[4..6].copy_from_slice(&PAGE_VERSION_V1.to_le_bytes());
+    resign(&mut page);
+
+    let loaded = KeymapSet::deserialize(&page).expect("an old page must not brick the board");
+    assert_eq!(
+        loaded.slots[3],
+        Keymap::default_for_slot(3),
+        "slot 3 is raw"
+    );
+    // no key goes to the old slot 3 any more, which is the raw profile now: they are what the common tables say
+    assert_eq!(loaded.slots[1].layers[0][f8], BASE[f8]);
+    assert_eq!(loaded.slots[2].layers[0][f8], BASE[f8]);
+    assert_eq!(
+        loaded.slots[0].layers[1][fn_key],
+        FN_LAYER[fn_key].unwrap_or(Action::Transparent)
+    );
+    assert_eq!(loaded.slots[1].layers[0][f8 + 1], Action::Profile(2, 0));
+    // everything else as saved
+    for n in 0..3 {
+        for l in 0..NUM_LAYERS {
+            for k in 0..NUM_KEYS {
+                let was = set.slots[n].layers[l][k];
+                if !matches!(was, Action::Profile(3, _)) {
+                    assert_eq!(
+                        loaded.slots[n].layers[l][k], was,
+                        "slot {n} layer {l} key {k}"
+                    );
+                }
+            }
+        }
+    }
+    // a page of a version nobody wrote is still refused
+    let mut bad = page.to_vec();
+    bad[4..6].copy_from_slice(&7u16.to_le_bytes());
+    resign(&mut bad);
+    assert_eq!(KeymapSet::deserialize(&bad), Err(PageError::BadVersion(7)));
+    // and the service boots on it with the raw keymap in slot 3
+    let svc = steno_common::service::ProfileService::from_pages(&[0xFF; 64], &page);
+    assert_eq!(*svc.keymap(3).unwrap(), Keymap::default_for_slot(3));
 }

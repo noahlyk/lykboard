@@ -1065,7 +1065,7 @@ pub fn dump<L: ConfigLink>(link: &L) -> Result<String, String> {
     c(
         &mut s,
         4,
-        "One block per profile slot: gaming, typing, steno, practice. Each is a keymux config for that slot\n(timing, remaps, layers) plus the keyboard-only settings (keys, socd, wasd, binds, stroke).",
+        "One block per profile slot: gaming, typing, steno, raw. Each is a keymux config for that slot\n(timing, remaps, layers) plus the keyboard-only settings (keys, socd, wasd, binds, stroke).",
     );
     s.push_str("    slots: {\n");
     for slot in 0..NUM_SLOTS as u8 {
@@ -1868,8 +1868,8 @@ mod tests {
         t = edit_in_typing(&t, "permissive_hold: true", "permissive_hold: false");
         t = edit_in_typing(
             &t,
-            "remaps: {\n                R1C1: ",
-            "remaps: {\n                R1C1: MT(KC_ESC, KC_LCTL), // was ",
+            "\n                R4C1: ",
+            "\n                R4C1: MT(KC_ESC, KC_LCTL), // was ",
         );
         t = edit_in_typing(
             &t,
@@ -1910,7 +1910,7 @@ mod tests {
         for want in [
             "timing typing tapping_term_ms:",
             "timing typing permissive_hold: true -> false",
-            "remaps typing base R1C1: KC_ESC -> MT(KC_ESC, KC_LCTL)",
+            "remaps typing base R4C1: KC_ESC -> MT(KC_ESC, KC_LCTL)",
             "layers typing nav priority: 1 -> 3",
             "key_modes typing R1C2: normal -> raw",
             "keys typing R1C1:",
@@ -1930,7 +1930,8 @@ mod tests {
         let ty = |c: &Config| c.slots[1].clone();
         let (a, b) = (ty(&a), ty(&b));
         assert!(a.mt.len() >= 3);
-        assert_eq!(b.base[0].1, Action::ModTap(0x29, 0xE0));
+        let esc = steno_common::keytable::key_index("R4C1").unwrap();
+        assert_eq!(b.base[esc].1, Action::ModTap(0x29, 0xE0));
         assert_eq!(b.pairs[0].1.mode, SocdMode::DepthWins);
         assert_eq!(b.wasd.unwrap().0, WasdMode::Analog);
         assert!(b.binds[0].1.enabled() && b.binds[0].1.mutes_key());

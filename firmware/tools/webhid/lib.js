@@ -329,7 +329,7 @@ function makeLib(K) {
 
   // ---- test mode: the keyboard types nothing while the page looks at it.
   // Every key of every slot goes to `raw` (the board sends nothing for a raw key while the host's heartbeat came within
-  // heartbeat_timeout_ms, and acts normally again once it stops; a mode only changes while all keys are up). The modes
+  // heartbeat_timeout_ms, and acts normally again once it stops; a key keeps the mode it went down with, so held keys change when let go). The modes
   // before are read first and put back exactly. Modes are RAM only: nothing here is saved to flash.
   // timers: { setInterval(fn, ms), clearInterval(id) }, so a test can drive the clock.
   const BEAT_MS = Math.floor(K.heartbeat_timeout_ms / 3);
@@ -340,7 +340,7 @@ function makeLib(K) {
       this.timers = timers;
       this.onChange = onChange || (() => {});
       this.state = 'off'; // off, starting, on, stopping
-      this.active = false; // the board says the keys are with the host now (all keys were up)
+      this.active = false; // the board says the keys are with the host now
       this.error = null; // the last heartbeat failed: keys type again within the timeout
       this.prev = null; // [slot][key] mode before
       this.timer = null;

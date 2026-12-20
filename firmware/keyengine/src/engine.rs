@@ -214,14 +214,22 @@ impl<X: ExtraAction, const N: usize> Engine<X, N> {
         }
     }
 
-    /// Every layer off but the base and `layer` (a profile key; keymux `TO`).
+    /// Every layer off but the base and `layer` (a profile key; keymux `TO`), except the layers that a key still
+    /// held is holding on (`Mo`): that key's finger is still down, so its layer stays on until it comes up.
     pub fn go_to(&mut self, layer: LayerId) {
-        self.layers.to(layer);
+        self.leave_to_base();
+        self.layers.activate(layer);
     }
 
-    /// Every layer off but the base (a profile switch, with all keys up).
-    pub const fn leave_to_base(&mut self) {
+    /// Every layer off but the base (a profile switch), except the layers a held key (`Mo`) is holding on. With
+    /// all keys up that is the base alone.
+    pub fn leave_to_base(&mut self) {
         self.layers.leave_to_base();
+        for held in self.latched.iter().flatten() {
+            if let Held::Layer(l) = *held {
+                self.layers.activate(l);
+            }
+        }
     }
 
     /// Everything back to rest: layers to base, every key forgotten. The caller drops what its output holds.

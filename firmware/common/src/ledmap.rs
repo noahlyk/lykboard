@@ -52,10 +52,16 @@ pub const KEY_OF_LED: [u8; NUM_LEDS] = {
     t
 };
 
-/// The Caps Lock indicator: the Caps key (R1C1).
-pub const CAPS_KEY: usize = match key_index("R1C1") {
+/// The Caps Lock indicator: the key that toggles it (Fn+Esc, so Esc, R4C1).
+pub const CAPS_KEY: usize = match key_index("R4C1") {
     Some(k) => k,
-    None => panic!("no R1C1"),
+    None => panic!("no R4C1"),
+};
+
+/// The key whose Fn press is the raw profile's gesture (Space, T1): it shows in the raw colour while Fn is held.
+pub const RAW_GESTURE_KEY: usize = match key_index("T1") {
+    Some(k) => k,
+    None => panic!("no T1"),
 };
 
 /// A per-key value in key order laid out in chain order (what `steno_leds::engine::Inputs::depth` wants).

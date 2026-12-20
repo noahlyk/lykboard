@@ -5,7 +5,8 @@
 //!
 //! What the keys show, lowest to highest priority:
 //! 1. the mode's base (profile colour: steady, dim, breathing or dark), the steno link state (breathing while the
-//!    brain is not answering), the active layer (keys that do something on it in the layer's colour, the rest dim)
+//!    brain is not answering), the active layer (keys that do something on it in the layer's colour, the rest dim;
+//!    the special keys of the layer, [`Hints`], each in a colour of their own)
 //! 2. Caps Lock (the Caps key, amber)
 //! 3. key glow: proportional to the depth, instant on press, fading tail
 //! 4. a held modifier key: white, full
@@ -59,6 +60,52 @@ impl Layer {
             Self::Nav => Rgb::new(255, 210, 0),
             Self::NoHrm => Rgb::new(120, 255, 120),
             Self::Cmd => Rgb::new(255, 90, 0),
+        }
+    }
+}
+
+/// Colour of the Caps Lock key (Fn+Esc) on a layer that has it: amber.
+pub const HINT_CAPS: Rgb = Rgb::new(255, 170, 0);
+/// Colour of the F12 key (Fn+top-right): lime.
+pub const HINT_F12: Rgb = Rgb::new(190, 255, 0);
+/// Colour of the game mode key (Fn+top-left): pink.
+pub const HINT_GAME: Rgb = Rgb::new(255, 0, 150);
+/// Colour of the knob keys (volume, brightness, LED brightness, scroll): violet.
+pub const HINT_KNOB: Rgb = Rgb::new(200, 0, 255);
+
+/// Keys of the active layer that deserve a colour of their own, so they are told apart from the plain layer keys
+/// (which show the layer's colour). Profile keys use the colour of the profile they go to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Hints {
+    /// Caps Lock: [`HINT_CAPS`].
+    pub caps: Mask,
+    /// F12: [`HINT_F12`].
+    pub f12: Mask,
+    /// The game mode key: [`HINT_GAME`].
+    pub game: Mask,
+    /// Analog knob keys: [`HINT_KNOB`].
+    pub knob: Mask,
+    /// Keys that go to profile `n` (the base profile key, the steno key, the raw gesture's Space): that profile's
+    /// colour from the settings.
+    pub profile: [Mask; SLOTS],
+}
+
+impl Hints {
+    /// The colour of the hint on LED mask `b` (one bit), if it has one.
+    pub fn color(&self, cfg: &LedConfig, b: Mask) -> Option<Rgb> {
+        if self.caps & b != 0 {
+            Some(HINT_CAPS)
+        } else if self.f12 & b != 0 {
+            Some(HINT_F12)
+        } else if self.game & b != 0 {
+            Some(HINT_GAME)
+        } else if self.knob & b != 0 {
+            Some(HINT_KNOB)
+        } else {
+            self.profile
+                .iter()
+                .zip(cfg.colors)
+                .find_map(|(m, c)| (m & b != 0).then_some(c))
         }
     }
 }
@@ -128,6 +175,8 @@ pub struct Inputs<'a> {
     pub layer: Layer,
     /// Keys with their own action on `layer` (empty on the base layer).
     pub layer_keys: Mask,
+    /// Which of the `layer_keys` have a colour of their own.
+    pub hints: Hints,
     /// Keys that act as a modifier now.
     pub mod_keys: Mask,
     /// LEDs of the Caps Lock indicator while the host has Caps Lock on (else 0).
@@ -474,7 +523,10 @@ fn led_colour(cfg: &LedConfig, inp: &Inputs, i: usize, glow: u16, now: u32) -> (
     if inp.layer != Layer::Base {
         let lc = inp.layer.color();
         base = if inp.layer_keys & b != 0 {
-            lc.scale(110)
+            // a special key is a little brighter than the plain layer keys
+            inp.hints
+                .color(cfg, b)
+                .map_or_else(|| lc.scale(110), |hint| hint.scale(150))
         } else {
             base.scale(50)
         };

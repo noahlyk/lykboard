@@ -150,14 +150,15 @@ figcaption { font-size: 12px; color: var(--muted); margin-top: 8px; max-width: 8
     <div>
       <h2>Fn layer: grouped by hand and position</h2>
       <ul>
-        <li><b>Media and system stay on the F row:</b> <code>F1 to F8</code> Mute, Vol-, Vol+ | Prev, Play, Next | Brightness-, Brightness+. <code>F9 to F12</code> PrtSc, ScrLk, Pause, Menu.</li>
+        <li><b>Media and system stay on the F row:</b> <code>F1 to F8</code> Mute, Vol-, Vol+ | Prev, Play, Next | Brightness-, Brightness+. <code>F9 to F11</code> PrtSc, ScrLk, Pause. The top-left key is the base profile (types nothing) and the top-right key is steno; with Fn it is F12.</li>
         <li><b>Extra function keys on the number row:</b> <code>1 to =</code> = F13 to F24, for custom hotkeys such as keymux bindings.</li>
         <li><b>Navigation (right hand):</b> <code>H J K L</code> arrows; <code>Y</code> Home above Left and <code>O</code> End above Right; <code>P</code> Insert. PgUp, PgDn and Delete already have keys.</li>
         <li><b>Browser toolbar (right hand, directly under the arrows):</b> <code>N M , .</code> Back, Forward, Reload, Search; <code>/</code> browser home. <code>[ ]</code> Zoom out, Zoom in.</li>
         <li><b>Transport (left hand, top row):</b> <code>Q W E R T</code> Rewind, Stop, Fast-forward, Eject, Record. Prev, Play and Next are on the F row.</li>
         <li><b>Apps (left hand, bottom row):</b> <code>Z X C V</code> Mail, Files, Calculator, Task manager; <code>B</code> bootloader; <code>\</code> Lock screen.</li>
         <li><b>Modifiers (left hand, home row):</b> <code>A S D F</code> = Super, Alt, Ctrl, Shift and <code>;</code> = Super, the keymux home-row order. The one exception to "nothing duplicated": they are plain modifiers while Fn is held and have no tap role, so they are not dual-role keys. With the physical Right Shift, Right Ctrl and Right Alt next to Fn, every misc key can take any modifier from either hand.</li>
-        <li><b>Left transparent on purpose:</b> Esc (apart from the profile toggle), Caps, the backtick, U, I, the apostrophe, PgUp, PgDn, Space, Enter, Del, Bksp and the physical modifiers.</li>
+        <li><b>Caps Lock and Menu:</b> <code>Esc</code> is Caps Lock, <code>PgUp</code> is the Application (menu) key.</li>
+        <li><b>Left transparent on purpose:</b> the backtick, U, I, the apostrophe, PgDn, Space, Enter, Del, Bksp and the physical modifiers.</li>
         <li><b>Tab is Fn + the key left of Q</b> (hold Fn first); <code>G</code> toggles analog WASD.</li>
       </ul>
     </div>
@@ -165,7 +166,7 @@ figcaption { font-size: 12px; color: var(--muted); margin-top: 8px; max-width: 8
       <h2>Mouse layer and settings</h2>
       <ul>
         <li><b>Hold the key left of Q:</b> <code>H J K L</code> pointer, <code>Y U I O</code> pan left, scroll down, scroll up, pan right, <code>F D S</code> left, right, middle button, <code>A G</code> back, forward. Speed follows key depth.</li>
-        <li><b>Settings are live over USB</b> (<code>lykboard-calib</code>: actuation, rapid trigger, SOCD, profiles, keymaps, calibration), saved to flash. Default keys for board functions: Fn + <code>B</code> (bootloader), Fn + <code>G</code> (analog WASD), and the profile keys: <code>F1</code> typing, <code>F10</code> steno, <code>F8</code> steno practice (not in gaming), Fn + <code>Esc</code> typing / steno (docs/USAGE.md).</li>
+        <li><b>Settings are live over USB</b> (<code>lykboard-calib</code>: actuation, rapid trigger, SOCD, profiles, keymaps, calibration), saved to flash. Default keys for board functions: Fn + <code>B</code> (bootloader), Fn + <code>G</code> (analog WASD), and the profile keys: the top-left key (base profile, types nothing), <code>F1</code> (base, all layers off), the top-right key (steno), and Fn + Space three times for the raw profile (docs/USAGE.md).</li>
       </ul>
     </div>
     <div>
@@ -193,11 +194,11 @@ figcaption { font-size: 12px; color: var(--muted); margin-top: 8px; max-width: 8
 (function () {
   // main block, rows R1 to R5: [column, base, shifted, Fn-layer legend]. The Fn layer only holds things the board has no key for.
   var rows = [
-    [[1,'Caps'],[2,'F1','','Mute'],[3,'F2','','Vol-'],[4,'F3','','Vol+'],[5,'F4','','Prev'],[6,'F5','','Play'],[7,'F6','','Next'],[8,'F7','','Br-'],[9,'F8','','Br+'],[10,'F9','','PrtSc'],[11,'F10','','ScrLk'],[12,'F11','','Pause'],[13,'F12','','Menu']],
+    [[1,'Base'],[2,'F1','','Mute'],[3,'F2','','Vol-'],[4,'F3','','Vol+'],[5,'F4','','Prev'],[6,'F5','','Play'],[7,'F6','','Next'],[8,'F7','','Br-'],[9,'F8','','Br+'],[10,'F9','','PrtSc'],[11,'F10','','ScrLk'],[12,'F11','','Pause'],[13,'Steno','','F12']],
     [[1,'`','~'],[2,'1','!','F13'],[3,'2','@','F14'],[4,'3','#','F15'],[5,'4','$','F16'],[6,'5','%','F17'],[7,'6','^','F18'],[8,'7','&','F19'],[9,'8','*','F20'],[10,'9','(','F21'],[11,'0',')','F22'],[12,'-','_','F23'],[13,'=','+','F24']],
     [[1,'Mouse','','Tab'],[2,'Q','','Rew'],[3,'W','','Stop'],[4,'E','','FF'],[5,'R','','Eject'],[6,'T','','Rec'],[7,'Y','','Home'],[8,'U'],[9,'I'],[10,'O','','End'],[11,'P','','Ins'],[12,'[','{','Zoom-'],[13,']','}','Zoom+']],
-    [[1,'Esc'],[2,'A','','Super'],[3,'S','','Alt'],[4,'D','','Ctrl'],[5,'F','','Shift'],[6,'G','','Wasd'],[7,'H','','\u2190'],[8,'J','','\u2193'],[9,'K','','\u2191'],[10,'L','','\u2192'],[11,';',':','Super'],[12,"'",'"'],[13,'\\','|','Lock']],
-    [[1,'Shift'],[2,'Z','','Mail'],[3,'X','','Files'],[4,'C','','Calc'],[5,'V','','Tasks'],[6,'B','','Boot'],[7,'N','','Back'],[8,'M','','Fwd'],[9,',','<','Reload'],[10,'.','>','Search'],[11,'/','?','Web'],[12,'Shift'],[13,'PgUp']]
+    [[1,'Esc','','Caps'],[2,'A','','Super'],[3,'S','','Alt'],[4,'D','','Ctrl'],[5,'F','','Shift'],[6,'G','','Wasd'],[7,'H','','\u2190'],[8,'J','','\u2193'],[9,'K','','\u2191'],[10,'L','','\u2192'],[11,';',':','Super'],[12,"'",'"'],[13,'\\','|','Lock']],
+    [[1,'Shift'],[2,'Z','','Mail'],[3,'X','','Files'],[4,'C','','Calc'],[5,'V','','Tasks'],[6,'B','','Boot'],[7,'N','','Back'],[8,'M','','Fwd'],[9,',','<','Reload'],[10,'.','>','Search'],[11,'/','?','Web'],[12,'Shift'],[13,'PgUp','','Menu']]
   ];
 
   // bottom row, mirrored about the centre line. Per side, outer to inner: flat keys on the grid, half-tilt keys, then the full-tilt pair.

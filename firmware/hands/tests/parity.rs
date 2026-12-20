@@ -17,6 +17,7 @@ use steno_hands::capture::{StenoMap, bit};
 use steno_protocol::link::{FRAME_LEN, Header, Message, decode, keys as typed};
 use util::*;
 
+/// The top-left key: the base profile, types nothing.
 const CAPS: &str = "R1C1";
 const F9: &str = "R1C10";
 const NAV: &str = "R6C3";
@@ -61,7 +62,8 @@ fn hold(b: &mut Board, id: &str, ms: u32) {
 
 #[test]
 fn the_default_timing_is_the_owners_mt_config() {
-    for slot in 0..4 {
+    // raw has no mod-tap, so its timing is the plain defaults
+    for slot in 0..RAW {
         let m = Keymap::default_for_slot(slot).mt.mt;
         assert_eq!(m.tapping_term_ms, 130);
         assert!(m.permissive_hold);
@@ -224,10 +226,10 @@ fn command_keys_send_ids_and_type_nothing() {
 }
 
 #[test]
-fn caps_types_esc_and_f9_is_the_layer_without_home_row_mods() {
+fn the_top_left_key_types_nothing_and_f9_is_the_layer_without_home_row_mods() {
     let mut b = typing();
     b.tap(CAPS);
-    assert_eq!(b.reports, [vec![k::ESC], vec![]]);
+    assert!(b.reports.is_empty(), "the top-left key types nothing");
     b.clear();
     b.tap(F9);
     assert!(b.reports.is_empty());
@@ -236,7 +238,7 @@ fn caps_types_esc_and_f9_is_the_layer_without_home_row_mods() {
     assert_eq!(b.reports, [vec![k::A]], "plain, at once");
     b.set(A, false);
     b.clear();
-    // F9 on this layer types F9; the Caps key leaves it
+    // F9 on this layer types F9; the top-left key leaves it
     b.tap(F9);
     assert_eq!(b.reports, [vec![k::F9], vec![]]);
     b.clear();
@@ -277,13 +279,11 @@ fn nohrm_is_on(b: &mut Board) -> bool {
 }
 
 #[test]
-fn f9_from_steno_and_practice_goes_to_typing_without_home_row_mods() {
-    for from in [STENO, PRACTICE] {
-        let mut b = Board::in_slot(from, true);
-        b.tap(F9);
-        assert_eq!(b.slot(), TYPING);
-        assert!(nohrm_is_on(&mut b), "from {from}");
-    }
+fn f9_from_steno_goes_to_typing_without_home_row_mods() {
+    let mut b = Board::in_slot(STENO, true);
+    b.tap(F9);
+    assert_eq!(b.slot(), TYPING);
+    assert!(nohrm_is_on(&mut b));
 }
 
 #[test]
@@ -323,23 +323,30 @@ fn the_gaming_profile_is_the_base_layer_with_the_game_mode_remaps() {
     b.set(J, false);
     b.clear();
     b.tap(CAPS);
-    assert_eq!(b.reports, [vec![k::ESC], vec![]]);
+    assert!(b.reports.is_empty(), "the top-left key types nothing");
+    assert_eq!(b.slot(), GAMING, "and the game mode is still on");
 }
 
 #[test]
 fn the_profile_keys_work_in_gaming_and_f1_stays_in_game_mode() {
     let mut b = Board::in_slot(GAMING, false);
-    for id in [F1, F8, F9, F10] {
+    for id in [F1, F9] {
         let mut b = Board::in_slot(GAMING, false);
         b.tap(id);
         assert!(b.reports.is_empty(), "{id} types nothing");
     }
-    b.tap(F10);
+    for (id, usage) in [(F8, k::F8), (F10, k::F10)] {
+        let mut b = Board::in_slot(GAMING, false);
+        b.tap(id);
+        assert_eq!(b.reports, [vec![usage], vec![]], "{id} is a plain key");
+        assert_eq!(b.slot(), GAMING);
+    }
+    b.tap(TOP_RIGHT);
     assert_eq!(b.slot(), STENO);
     b.tap(F1);
     assert_eq!(b.slot(), GAMING, "the game mode is still on");
-    b.tap(F8);
-    assert_eq!(b.slot(), PRACTICE);
+    b.tap(TOP_RIGHT);
+    assert_eq!(b.slot(), STENO);
     b.tap(CAPS);
     assert_eq!(b.slot(), GAMING);
 }
@@ -353,8 +360,9 @@ fn fn_caps_turns_the_game_mode_on_and_off() {
     assert_eq!(b.slot(), TYPING);
     assert!(b.reports.is_empty());
     b.chord(&[FN, CAPS]);
-    b.fn_esc();
-    assert_eq!(b.slot(), TYPING, "Fn+Esc leaves the game mode");
+    assert_eq!(b.slot(), GAMING);
+    b.chord(&[FN, CAPS]);
+    assert_eq!(b.slot(), TYPING, "Fn+top-left again leaves the game mode");
     b.tap(F1);
     assert_eq!(b.slot(), TYPING);
     // the layer without home row mods stays through it, as keymux's layers do
@@ -379,7 +387,7 @@ fn a_host_switch_between_typing_and_gaming_keeps_the_layers() {
 #[test]
 fn a_focus_switch_ends_the_on_board_override() {
     let mut b = typing();
-    b.tap(F10);
+    b.tap(TOP_RIGHT);
     assert_eq!(
         b.host(GAMING),
         Status::Overridden,
@@ -390,29 +398,10 @@ fn a_focus_switch_ends_the_on_board_override() {
     assert_eq!(b.host(TYPING), Status::Ok, "the host has control again");
     // the focus switch also says whether a game is in front
     b.focus(GAMING);
-    b.tap(F10);
+    b.tap(TOP_RIGHT);
     b.focus(TYPING);
-    b.tap(F10);
+    b.tap(TOP_RIGHT);
     b.tap(F1);
-    assert_eq!(b.slot(), TYPING);
-}
-
-#[test]
-fn practice_has_no_home_row_mods_and_keeps_nav_and_commands() {
-    let mut b = Board::in_slot(PRACTICE, false);
-    for (id, tap, _) in HRM {
-        b.clear();
-        b.set(id, true);
-        b.wait(1);
-        assert_eq!(b.reports, [vec![tap]], "{id}");
-        b.set(id, false);
-    }
-    b.clear();
-    b.chord(&[NAV, J]);
-    assert_eq!(b.reports, [vec![k::DOWN], vec![]]);
-    b.chord(&[NAV, "T4"]);
-    assert_eq!(b.cmds, [1]);
-    b.tap(CAPS);
     assert_eq!(b.slot(), TYPING);
 }
 
@@ -422,7 +411,7 @@ fn the_steno_profile_types_nothing_from_keys_that_are_not_steno_keys() {
     for brain in [false, true] {
         for i in 0..steno_common::keytable::NUM_KEYS {
             let id = steno_common::keytable::KEY_IDS[i];
-            if StenoMap::LYK.is_steno(i) || [F1, F8, F9, F10, CAPS, ESC, FN, "R3C1"].contains(&id) {
+            if StenoMap::LYK.is_steno(i) || [F1, F9, CAPS, FN, "R3C1"].contains(&id) {
                 continue;
             }
             let mut b = Board::in_slot(STENO, brain);
@@ -498,8 +487,9 @@ fn under_the_boot_protocol_the_board_is_a_plain_keyboard() {
             (F8, k::F8),
             (F9, k::F9),
             (F10, k::F10),
+            (TOP_RIGHT, k::F12),
+            (ESC, k::ESC),
             (A, k::A),
-            (CAPS, k::CAPS_LOCK),
             (NAV, k::LALT),
             (CMDS, k::RSHIFT),
             ("T1", k::SPACE),
@@ -510,6 +500,10 @@ fn under_the_boot_protocol_the_board_is_a_plain_keyboard() {
             assert_eq!(b.reports, [vec![usage]], "{id} in {from}");
             b.set(id, false);
         }
+        // the profile key at the top left does nothing at all under the boot protocol
+        b.clear();
+        b.tap(CAPS);
+        assert!(b.reports.is_empty());
         assert_eq!(strokes(&b), 0);
         assert_eq!(b.slot(), from);
     }
@@ -535,7 +529,7 @@ const TABKEY: &str = "R3C1";
 /// The key left of Q: tap Tab, hold the mouse layer, with the home-row mods' timing and rules.
 #[test]
 fn the_key_left_of_q_taps_tab_and_holds_the_mouse_layer() {
-    for slot in [TYPING, PRACTICE, STENO] {
+    for slot in [TYPING, STENO, RAW] {
         let mut b = Board::in_slot(slot, false);
         b.clear();
         hold(&mut b, TABKEY, 40);
@@ -680,33 +674,39 @@ fn escapes(got: &[Told]) -> usize {
     got.iter().filter(|t| **t == escape).count()
 }
 
-/// Both Esc keys are `{:normal}` besides leaving, every time; Fn with the top-left key is the game mode, not Esc.
+/// The top-left key is `{:normal}` besides leaving, every time; Fn with it is the game mode, not a way out. Esc, F8
+/// and F10 do nothing in steno.
 #[test]
-fn the_esc_keys_put_the_engine_back_to_normal_and_leave() {
+fn the_top_left_key_puts_the_engine_back_to_normal_and_leaves() {
     let mut b = Board::in_slot(STENO, true);
     let mut seq = 1000;
-    for id in [ESC, ESC, CAPS, CAPS] {
-        b.tap(F10);
+    for _ in 0..2 {
+        b.tap(TOP_RIGHT);
         if b.slot() != STENO {
-            b.tap(F10);
+            b.tap(TOP_RIGHT);
         }
         assert_eq!(b.slot(), STENO);
         told(&mut b, &mut seq);
-        b.tap(id);
-        assert_eq!(escapes(&told(&mut b, &mut seq)), 1, "{id}");
-        assert_eq!(b.slot(), TYPING, "{id}");
+        b.tap(CAPS);
+        assert_eq!(escapes(&told(&mut b, &mut seq)), 1);
+        assert_eq!(b.slot(), TYPING);
     }
     let mut b = Board::in_slot(STENO, true);
     told(&mut b, &mut seq);
     b.chord(&[FN, CAPS]);
     assert_eq!(escapes(&told(&mut b, &mut seq)), 0);
     assert_eq!(b.slot(), STENO);
+    for id in [ESC, F8, F10, TOP_RIGHT] {
+        b.tap(id);
+        assert_eq!(escapes(&told(&mut b, &mut seq)), 0, "{id}");
+        assert_eq!(b.slot(), STENO, "{id} does not leave steno");
+    }
 }
 
 /// keymux's `leave_mid_stroke: Discard`: the keys held when steno is left, and any added to them, make no stroke.
 #[test]
 fn leaving_steno_mid_stroke_drops_the_stroke() {
-    for leave in [F1, F8, ESC] {
+    for leave in [F1, CAPS] {
         let mut b = Board::in_slot(STENO, true);
         let mut seq = 1000;
         told(&mut b, &mut seq);

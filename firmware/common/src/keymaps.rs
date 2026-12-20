@@ -20,6 +20,10 @@
 //! | `PAGE_CRC_OFFSET` | 4 | CRC-32 of everything before it |
 //!
 //! An action is 4 bytes: kind, then 3 bytes of arguments (`Action::encode`).
+//!
+//! Version 2 has the layout of version 1; its slot 3 is `raw`, where version 1 had `practice`. A version 1 page
+//! loads with slot 3 replaced by the raw keymap, and any `Profile(3, _)` key in another slot (the old practice key)
+//! turned back into what the common tables have on that key.
 
 use crate::crc::Crc32;
 use crate::keymap::{Action, BASE, FN_LAYER, MOUSE_LAYER, Sub, slot_defaults};
@@ -47,7 +51,9 @@ pub const ACTION_LEN: usize = 4;
 pub const MT_LEN: usize = 24;
 pub const SLOT_LEN: usize = 8 + MT_LEN + NUM_KEYS + NUM_LAYERS * NUM_KEYS * ACTION_LEN;
 pub const PAGE_MAGIC: u32 = u32::from_le_bytes(*b"STKM");
-pub const PAGE_VERSION: u16 = 1;
+pub const PAGE_VERSION: u16 = 2;
+/// The last version with a `practice` slot 3 (same layout).
+pub const PAGE_VERSION_V1: u16 = 1;
 pub const HEADER_LEN: usize = 16;
 pub const PAGE_CRC_OFFSET: usize = HEADER_LEN + NUM_SLOTS * SLOT_LEN;
 pub const PAGE_LEN: usize = PAGE_CRC_OFFSET + 4;
@@ -566,13 +572,18 @@ impl Keymap {
         }
     }
 
-    /// The boot protocol's keymap: the common tables, with Tab on the key left of Q (a BIOS needs it).
+    /// The boot protocol's keymap: the common tables, with Tab on the key left of Q (a BIOS needs it), F12 on the
+    /// top-right key (the boot menu key of many BIOSes) and nothing on the profile key top left.
     pub const fn boot() -> Self {
         let mut map = Self::plain();
-        let Some(key) = key_index("R3C1") else {
-            panic!("pcb/layout.json has no R3C1");
+        let (Some(tab), Some(f12), Some(base)) =
+            (key_index("R3C1"), key_index("R1C13"), key_index("R1C1"))
+        else {
+            panic!("pcb/layout.json has no R3C1, R1C13 or R1C1");
         };
-        map.layers[0][key] = Action::Key(crate::hid::key::TAB);
+        map.layers[0][tab] = Action::Key(crate::hid::key::TAB);
+        map.layers[0][f12] = Action::Key(crate::hid::key::F12);
+        map.layers[0][base] = Action::NoOp;
         map
     }
 
@@ -593,6 +604,17 @@ impl Keymap {
                 i += 1;
             }
             g += 1;
+        }
+        if slot == crate::profile::RAW_SLOT {
+            // raw has one layer: the Fn, mouse and user layers stay empty, and no timing feature is in use
+            let mut l = 1;
+            while l < NUM_LAYERS {
+                map.layers[l] = [Action::Transparent; NUM_KEYS];
+                l += 1;
+            }
+            map.mt = MtSettings::DEFAULT;
+            map.mt.learn = false;
+            return map;
         }
         map.mt = MtSettings::OWNER;
         map.mt.learn = slot != 0;
@@ -753,8 +775,9 @@ impl KeymapSet {
         if u32_at(0) != PAGE_MAGIC {
             return Err(PageError::BadMagic);
         }
-        if u16_at(4) != PAGE_VERSION {
-            return Err(PageError::BadVersion(u16_at(4)));
+        let version = u16_at(4);
+        if version != PAGE_VERSION && version != PAGE_VERSION_V1 {
+            return Err(PageError::BadVersion(version));
         }
         if u16_at(6) as usize != NUM_KEYS
             || b[12] as usize != NUM_SLOTS
@@ -776,7 +799,32 @@ impl KeymapSet {
             *k = Keymap::decode(&b[o..]).ok_or(PageError::BadContent(s))?;
             k.validate().map_err(|_| PageError::BadContent(s))?;
         }
+        if version == PAGE_VERSION_V1 {
+            set.migrate_from_practice();
+        }
         Ok(set)
+    }
+
+    /// A version 1 page: slot 3 was `practice`, and slots 0 to 2 may have a key that went there.
+    fn migrate_from_practice(&mut self) {
+        let raw = crate::profile::RAW_SLOT;
+        self.slots[raw] = Keymap::default_for_slot(raw);
+        for (n, map) in self.slots.iter_mut().enumerate() {
+            if n == raw {
+                continue;
+            }
+            for (l, layer) in map.layers.iter_mut().enumerate() {
+                for (key, a) in layer.iter_mut().enumerate() {
+                    if matches!(*a, Action::Profile(s, _) if s as usize == raw) {
+                        *a = match l {
+                            0 => BASE[key],
+                            1 => FN_LAYER[key].unwrap_or(Action::Transparent),
+                            _ => Action::Transparent,
+                        };
+                    }
+                }
+            }
+        }
     }
 
     /// `base` (stored, or defaults) with slot `slot` replaced by `keymap`.

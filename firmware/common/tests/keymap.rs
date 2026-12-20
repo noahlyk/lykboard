@@ -148,8 +148,11 @@ fn fn_layer_size_and_arrows() {
     let n = FN_LAYER.iter().filter(|a| a.is_some()).count();
     // 12 media/system on the F row + 12 F13-F24 + 5 transport (Q to T) + Home/End/Ins + 2 zoom ([ ]) + 4 modifiers (A S D F)
     // + ; Super + 4 arrows + Lock + 4 apps (Z to V) + Boot + 5 browser toolbar (N M , . /) + Wasd toggle on G
-    // + Tab (the mouse layer key sits on Tab, Tab moves to the Fn layer)
-    assert_eq!(n, 12 + 12 + 5 + 3 + 2 + 4 + 1 + 4 + 1 + 4 + 1 + 5 + 1 + 1);
+    // + Tab (the mouse layer key sits on Tab, Tab moves to the Fn layer) + Caps Lock on Esc + the Application key on PgUp
+    assert_eq!(
+        n,
+        12 + 12 + 5 + 3 + 2 + 4 + 1 + 4 + 1 + 4 + 1 + 5 + 1 + 1 + 1 + 1
+    );
     let arrows = [
         ("R4C7", key::LEFT),
         ("R4C8", key::DOWN),
@@ -220,9 +223,13 @@ fn fn_layer_groups_follow_the_layout() {
     assert_eq!(at("R4C6"), Some(Action::ToggleWasd));
     // Tab sits on the mouse layer key, so Tab itself is Fn + Tab.
     assert_eq!(at("R3C1"), Some(Action::Key(key::TAB)));
+    // Fn+Esc is Caps Lock, Fn+top-right is F12 (it was the Application key, now Fn+PgUp)
+    assert_eq!(at("R4C1"), Some(Action::Key(key::CAPS_LOCK)));
+    assert_eq!(at("R1C13"), Some(Action::Key(key::F12)));
+    assert_eq!(at("R5C13"), Some(Action::Key(key::APPLICATION)));
     // Left transparent on purpose so combinations still work under Fn.
     for id in [
-        "R1C1", "R2C1", "R4C1", "R3C8", "R3C9", "R4C12", "R5C13", "T1", "T2", "T3", "T4",
+        "R1C1", "R2C1", "R3C8", "R3C9", "R4C12", "T1", "T2", "T3", "T4",
     ] {
         assert_eq!(at(id), None, "{id} should stay transparent");
     }
@@ -380,8 +387,8 @@ fn all_76_keys_at_once_nkro() {
     }
     assert_eq!(
         expected,
-        NUM_KEYS - 2,
-        "every key but Fn and the mouse layer key sends a keyboard usage"
+        NUM_KEYS - 4,
+        "every key but Fn, the mouse layer key and the two profile keys (top left, top right) sends a keyboard usage"
     );
     // Fn is down by then, and Fn + the layer key is Tab: that is the one usage beyond the base layer's.
     assert!(r.contains(key::TAB));

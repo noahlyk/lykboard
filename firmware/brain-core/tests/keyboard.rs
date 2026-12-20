@@ -383,8 +383,8 @@ fn outline_and_wrap_commands_work_on_the_keyboard() {
     let mut b = Board::new();
     assert_eq!(b.strike("PHRO*PBT KAT"), "KAT");
     assert_eq!(b.strike("TKR* TKOG KAT"), "KAT `dog` `cat`");
-    // Esc is keymux's escape on a steno layer: back to normal
-    let esc = [key_index("R4C1").unwrap()];
+    // the top-left key is keymux's escape on a steno layer: back to normal
+    let esc = [key_index("R1C1").unwrap()];
     b.set(&esc, true);
     b.set(&esc, false);
     b.wait(20);

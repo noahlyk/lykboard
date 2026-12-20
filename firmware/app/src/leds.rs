@@ -145,6 +145,13 @@ impl RoleCache {
             roles: Roles {
                 layer: steno_leds::engine::Layer::Base,
                 layer_keys: 0,
+                hints: steno_leds::engine::Hints {
+                    caps: 0,
+                    f12: 0,
+                    game: 0,
+                    knob: 0,
+                    profile: [0; steno_leds::config::SLOTS],
+                },
                 mod_keys: 0,
             },
             valid: false,

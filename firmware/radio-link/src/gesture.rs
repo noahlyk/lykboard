@@ -27,6 +27,8 @@ enum Keys {
     Since(u32),
     /// Held long enough, not let go yet.
     Done,
+    /// The press was used for something else (the raw profile's gesture): it selects nothing when let go.
+    Spent,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -54,6 +56,12 @@ impl Confirm {
         down(travel, FN_KEY)
     }
 
+    /// The Fn + Space press that is going on was used up by the raw profile's gesture (`steno_common::rawgesture`):
+    /// letting go of it must not select the dongle (and it arms no pair/forget confirmation).
+    pub const fn consume(&mut self) {
+        self.keys = Keys::Spent;
+    }
+
     /// Call every scan. True when both were let go before the hold was complete.
     pub fn scan(&mut self, travel: &[u16; NUM_KEYS], now: u32) -> bool {
         let both = Self::fn_down(travel) && down(travel, SPACE_KEY);
@@ -72,6 +80,9 @@ impl Confirm {
             Keys::Since(t) if now.wrapping_sub(t) >= CONFIRM_HOLD_MS => {
                 self.keys = Keys::Done;
                 self.armed_at = Some(now);
+            }
+            Keys::Spent if !Self::fn_down(travel) && !down(travel, SPACE_KEY) => {
+                self.keys = Keys::Up;
             }
             // one of the two still down: not a new hold yet
             Keys::Done if !Self::fn_down(travel) && !down(travel, SPACE_KEY) => {

@@ -23,7 +23,9 @@
 //! | `PAGE_CRC_OFFSET` | 4     | CRC-32 of everything before it                                |
 //!
 //! A version 2 page (no stroke settings, `SLOT_LEN_V2` per slot) still loads: its slots get the stroke settings off, and
-//! the next save writes version 3.
+//! the next save writes the current version. So does a page of version 3 or 4. A page older than version 5 stored
+//! slot 3 as the removed `practice` profile (typing's numbers): it loads with slot 3 replaced by the `raw` defaults
+//! (`Profile::default_for_slot(3)`), everything else as saved.
 //!
 //! Anything wrong (erased, other version, other key table or key count, CRC, a value that does not validate)
 //! rejects the whole page and the firmware boots into the typing defaults.
@@ -38,7 +40,9 @@ use crate::strokecfg::{DepthStrokeCfg, STROKE_LEN};
 
 pub const NUM_SLOTS: usize = 4;
 /// Slot names (fixed; the host tool shows them).
-pub const SLOT_NAMES: [&str; NUM_SLOTS] = ["gaming", "typing", "steno", "practice"];
+pub const SLOT_NAMES: [&str; NUM_SLOTS] = ["gaming", "typing", "steno", "raw"];
+/// The raw profile's slot.
+pub const RAW_SLOT: usize = 3;
 /// Slot the board boots into when nothing valid is stored.
 pub const DEFAULT_BOOT_SLOT: usize = 1;
 
@@ -53,7 +57,11 @@ pub const PAGE_MAGIC: u32 = u32::from_le_bytes(*b"STPF");
 /// 2: every slot carries `Extras` (analog WASD, depth binds). Version 1 pages (never written on a real board) are refused.
 ///
 /// 4: every slot also carries the depth-stroke settings (enabled, slow press, settle, reach); versions 2 and 3 are read with those off.
-pub const PAGE_VERSION: u16 = 4;
+///
+/// 5: same layout; slot 3 is `raw` (it was `practice`). Older pages load with slot 3 reset to the raw defaults.
+pub const PAGE_VERSION: u16 = 5;
+/// The last version with a `practice` slot 3 (same layout as 5).
+pub const PAGE_VERSION_V4: u16 = 4;
 /// Version 3 carried the first depth-stroke settings (a dial and a grouping window, since removed): same layout, read
 /// with the feature off and only the per-key reach kept.
 pub const PAGE_VERSION_V3: u16 = 3;
@@ -245,6 +253,22 @@ impl KeyParams {
     }
 }
 
+impl KeyParams {
+    /// The raw profile: a little less sensitive than typing (actuation 50 %, release 45 %) but still rapid trigger,
+    /// 10 % / 10 %, the same dead zones as typing.
+    pub const fn raw() -> Self {
+        Self {
+            actuation: 500,
+            release_point: 450,
+            rapid_trigger: true,
+            rt_press: 100,
+            rt_release: 100,
+            top_deadzone: 40,
+            bottom_deadzone: 40,
+        }
+    }
+}
+
 /// One slot: parameters for every key, plus the SOCD pairs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Profile {
@@ -272,11 +296,12 @@ impl Profile {
         }
     }
 
-    /// The named default of a slot: gaming, typing, steno, practice (= typing). Slots beyond `NUM_SLOTS` get typing.
+    /// The named default of a slot: gaming, typing, steno, raw. Slots beyond `NUM_SLOTS` get typing.
     pub const fn default_for_slot(slot: usize) -> Self {
         Self::uniform(match slot {
             0 => KeyParams::gaming(),
             2 => KeyParams::steno(),
+            3 => KeyParams::raw(),
             _ => KeyParams::typing(),
         })
     }
@@ -434,7 +459,13 @@ impl ProfileSet {
         if u32_at(0) != PAGE_MAGIC {
             return Err(PageError::BadMagic);
         }
-        if u16_at(4) != PAGE_VERSION && u16_at(4) != PAGE_VERSION_V2 && u16_at(4) != PAGE_VERSION_V3
+        if ![
+            PAGE_VERSION,
+            PAGE_VERSION_V4,
+            PAGE_VERSION_V3,
+            PAGE_VERSION_V2,
+        ]
+        .contains(&u16_at(4))
         {
             return Err(PageError::BadVersion(u16_at(4)));
         }
@@ -478,12 +509,16 @@ impl ProfileSet {
             }
             slot.extras = Extras::decode(&b[o..]).ok_or(PageError::BadContent(s))?;
             o += EXTRAS_LEN;
-            if version == PAGE_VERSION {
+            if version == PAGE_VERSION || version == PAGE_VERSION_V4 {
                 slot.stroke = DepthStrokeCfg::decode(&b[o..]).ok_or(PageError::BadContent(s))?;
             } else if version == PAGE_VERSION_V3 {
                 slot.stroke = DepthStrokeCfg::decode_v3(&b[o..]).ok_or(PageError::BadContent(s))?;
             }
             slot.validate().map_err(|_| PageError::BadContent(s))?;
+        }
+        if version < PAGE_VERSION {
+            // slot 3 was `practice` (typing's numbers): it is `raw` now
+            set.slots[RAW_SLOT] = Profile::default_for_slot(RAW_SLOT);
         }
         Ok(set)
     }
@@ -547,5 +582,6 @@ const _: () = {
     assert!(KeyParams::gaming().validate().is_ok());
     assert!(KeyParams::typing().validate().is_ok());
     assert!(KeyParams::steno().validate().is_ok());
+    assert!(KeyParams::raw().validate().is_ok());
     assert!(NUM_KEYS <= 255, "key indices are one byte on the wire");
 };

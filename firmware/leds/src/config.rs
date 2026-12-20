@@ -3,7 +3,7 @@
 use crate::color::Rgb;
 use crate::power::MAX_TOTAL_MA;
 
-/// Profile slots with a colour (`gaming`, `typing`, `steno`, `practice`).
+/// Profile slots with a colour (`gaming`, `typing`, `steno`, `raw`).
 pub const SLOTS: usize = 4;
 
 /// What the keys look like when nothing special is going on.
@@ -82,13 +82,17 @@ impl Sync {
     }
 }
 
-/// Default colours per slot: gaming red, typing blue, steno green, practice purple.
+/// Default colours per slot: gaming red, typing blue, steno green, raw white.
 pub const DEFAULT_COLORS: [Rgb; SLOTS] = [
     Rgb::new(255, 24, 0),
     Rgb::new(0, 110, 255),
     Rgb::new(0, 255, 70),
-    Rgb::new(170, 0, 255),
+    Rgb::new(255, 255, 255),
 ];
+
+/// Slot 3 was `practice`, purple by default. A stored page that still has exactly that colour there gets the raw
+/// profile's default instead (the page layout is the same, so its version is not bumped).
+const OLD_PRACTICE_COLOR: Rgb = Rgb::new(170, 0, 255);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LedConfig {
@@ -195,6 +199,9 @@ impl LedConfig {
         let mut colors = [Rgb::BLACK; SLOTS];
         for (i, c) in colors.iter_mut().enumerate() {
             *c = Rgb::new(p[12 + i * 3], p[13 + i * 3], p[14 + i * 3]);
+        }
+        if colors[SLOTS - 1] == OLD_PRACTICE_COLOR {
+            colors[SLOTS - 1] = DEFAULT_COLORS[SLOTS - 1];
         }
         let cfg = Self {
             enabled: p[5] & 1 != 0,

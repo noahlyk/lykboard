@@ -471,3 +471,28 @@ fn a_uart_frame_lost_or_not_acknowledged_is_sent_again_and_applied_once() {
         (false, vec![])
     );
 }
+
+#[test]
+fn a_press_the_raw_gesture_used_up_does_not_select_the_dongle() {
+    let both = travel(&[FN_KEY, SPACE_KEY]);
+    // a plain short press selects the dongle
+    let mut c = Confirm::default();
+    assert!(!c.scan(&both, 0));
+    assert!(c.scan(&travel(&[]), 50), "the dongle chord");
+    // the same press, used by the raw profile's gesture (entering or leaving it): nothing on letting go
+    let mut c = Confirm::default();
+    assert!(!c.scan(&both, 0));
+    c.consume();
+    assert!(!c.scan(&both, 20));
+    assert!(!c.scan(&travel(&[FN_KEY]), 40), "one key let go");
+    assert!(!c.scan(&travel(&[]), 60), "both let go: no dongle");
+    // and the next press is a normal one again
+    assert!(!c.scan(&both, 100));
+    assert!(c.scan(&travel(&[]), 150));
+    // a held-for-2-s confirmation is not armed by a consumed press
+    let mut c = Confirm::default();
+    c.scan(&both, 0);
+    c.consume();
+    c.scan(&both, CONFIRM_HOLD_MS + 5);
+    assert!(!c.take(CONFIRM_HOLD_MS + 6));
+}

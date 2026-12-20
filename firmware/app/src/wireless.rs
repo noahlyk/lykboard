@@ -470,8 +470,20 @@ impl Rig {
     }
 
     /// Fn + thumb radio keys and the passkey: taken out of `down`. `travel`: how deep each physical key is.
-    pub fn radio_keys(&mut self, down: &mut [bool; NUM_KEYS], travel: &[u16; NUM_KEYS], ms: u32) {
+    ///
+    /// `raw_tap`: the Fn + Space press of this scan was the raw profile's gesture (enter or leave, `rawgesture`): it
+    /// is used up, so letting go of it does not select the dongle.
+    pub fn radio_keys(
+        &mut self,
+        down: &mut [bool; NUM_KEYS],
+        travel: &[u16; NUM_KEYS],
+        ms: u32,
+        raw_tap: bool,
+    ) {
         let mut confirm = CONFIRM.lock(Cell::get);
+        if raw_tap {
+            confirm.consume();
+        }
         if confirm.scan(travel, ms) {
             command(ToRadio::SetMode(Mode::Dongle));
         }

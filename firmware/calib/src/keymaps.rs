@@ -889,9 +889,8 @@ pub fn run(link: &dyn KeyLink, cmd: &Cmd, json: bool) -> Result<String, String> 
                     } else {
                         ""
                     },
-                    s.pending.map_or_else(String::new, |p| format!(
-                        ", switch to {p} waiting for all keys up"
-                    )),
+                    s.pending
+                        .map_or_else(String::new, |p| format!(", switch to {p} about to happen")),
                     if s.keymap_page == 0 {
                         "loaded from flash"
                     } else {

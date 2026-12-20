@@ -118,7 +118,7 @@ pub struct SwitchState {
     pub override_on: bool,
     /// Raw-mode keys are with the host now.
     pub raw_on: bool,
-    /// A switch waits for all keys to be up.
+    /// A switch has been asked for and the next scan applies it (switches no longer wait for the keys).
     pub pending: Option<u8>,
     /// Keymap page status (0 = loaded from flash, 2 = nothing saved, ...).
     pub keymap_page: u8,

@@ -12,7 +12,7 @@
 //! | 6 | sync (`steno_leds::config::Sync`) |
 //! | 7..9 | current cap in mA, at most 250 |
 //! | 9 | (request: colour slot mask; answer: 0) |
-//! | 10..22 | four RGB colours: gaming, typing, steno, practice |
+//! | 10..22 | four RGB colours: gaming, typing, steno, raw |
 //!
 //! `Set` (0xC1) byte 1 is the mask of fields to change (`field::*`); the others are ignored. The answer to `Get` and
 //! to a good `Set` is [`LedStatus`]: the settings and, from byte 22, the live state. Errors are the short form
