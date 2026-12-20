@@ -16,7 +16,9 @@
 use steno_common::crc::Crc32;
 
 use crate::air::PairKey;
+use crate::hosts::{Host, HostsView};
 use crate::report::{MAX_REPORT, Report};
+use crate::settings::SLOTS;
 use crate::update;
 
 pub const BAUD: u32 = 1_000_000;
@@ -170,7 +172,8 @@ pub enum ToRadio {
     Power(Power),
     SetMode(Mode),
     SetKey(PairKey),
-    /// Forget the BLE host and accept a new one.
+    /// Open pairing in the live Bluetooth slot (the old bond stays until a new one is complete). Version 1 of the link
+    /// had one slot and called this "forget the BLE host and accept a new one".
     PairBle,
     SetBatteryLeds(bool),
     /// The passkey typed on the keyboard.
@@ -182,6 +185,13 @@ pub enum ToRadio {
     SetTxPower(TxPower),
     /// Updating the radio module (`update`): `Enter` in normal mode, the rest in update mode.
     Update(update::Request),
+    /// Make this host the live one: the dongle, or a Bluetooth slot (from another mode the module resets into
+    /// Bluetooth). Link version 2 (`hosts::LINK_VERSION`).
+    SelectHost(Host),
+    /// Open pairing in this Bluetooth slot (0-based).
+    PairSlot(u8),
+    /// Delete the bond of this Bluetooth slot (0-based).
+    ForgetSlot(u8),
 }
 
 /// Messages from the radio.
@@ -192,6 +202,8 @@ pub enum ToHost {
     Ack(u8),
     /// The answer to an `Update` request.
     Update(update::Reply),
+    /// The slot table, said after every `Status` (link version 2). A radio that never says it has version 1.
+    Hosts(HostsView),
 }
 
 /// A message from the F723 with its sequence number.
@@ -251,9 +263,13 @@ mod ty {
     pub const GET_STATUS: u8 = 9;
     pub const TX_POWER: u8 = 10;
     pub const UPDATE: u8 = 11;
+    pub const SELECT_HOST: u8 = 12;
+    pub const PAIR_SLOT: u8 = 13;
+    pub const FORGET_SLOT: u8 = 14;
     pub const STATUS: u8 = 0x81;
     pub const ACK: u8 = 0x82;
     pub const UPDATE_REPLY: u8 = 0x83;
+    pub const HOSTS: u8 = 0x84;
 }
 
 /// A message that crosses the UART.
@@ -290,6 +306,9 @@ impl Message for ToRadio {
             Self::GetStatus => (ty::GET_STATUS, 0),
             Self::SetTxPower(t) => one(ty::TX_POWER, t as u8),
             Self::Update(r) => (ty::UPDATE, r.encode(out)),
+            Self::SelectHost(h) => one(ty::SELECT_HOST, h.code()),
+            Self::PairSlot(k) => one(ty::PAIR_SLOT, k),
+            Self::ForgetSlot(k) => one(ty::FORGET_SLOT, k),
         }
     }
 
@@ -308,6 +327,9 @@ impl Message for ToRadio {
             (ty::GET_STATUS, []) => Self::GetStatus,
             (ty::TX_POWER, &[v]) => Self::SetTxPower(TxPower::from_u8(v)?),
             (ty::UPDATE, _) => Self::Update(update::Request::decode(b)?),
+            (ty::SELECT_HOST, &[c]) => Self::SelectHost(Host::from_code(c)?),
+            (ty::PAIR_SLOT, &[k]) if usize::from(k) < SLOTS => Self::PairSlot(k),
+            (ty::FORGET_SLOT, &[k]) if usize::from(k) < SLOTS => Self::ForgetSlot(k),
             _ => return None,
         })
     }
@@ -338,6 +360,7 @@ impl Message for ToHost {
                 out[..update::REPLY_LEN].copy_from_slice(&r.encode());
                 return (ty::UPDATE_REPLY, update::REPLY_LEN);
             }
+            Self::Hosts(v) => return (ty::HOSTS, v.encode(out)),
         };
         out[..10].copy_from_slice(&[
             s.mode as u8,
@@ -369,6 +392,7 @@ impl Message for ToHost {
             }
             (ty::ACK, &[seq]) => Some(Self::Ack(seq)),
             (ty::UPDATE_REPLY, _) => Some(Self::Update(update::Reply::decode(b)?)),
+            (ty::HOSTS, _) => Some(Self::Hosts(HostsView::decode(b)?)),
             _ => None,
         }
     }

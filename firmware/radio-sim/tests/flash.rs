@@ -14,13 +14,24 @@ fn settings(i: u8) -> Settings {
         mode: Mode::from_u8(i % 3).unwrap(),
         battery_leds: i.is_multiple_of(2),
         key: (!i.is_multiple_of(5)).then_some([i; 32]),
-        bond: (i % 4 == 1).then_some(Bond {
-            ltk: [i; 16],
-            address: [i; 6],
-            address_random: true,
-            irk: None,
-            authenticated: false,
-        }),
+        bonds: [
+            (i % 4 == 1).then_some(Bond {
+                ltk: [i; 16],
+                address: [i; 6],
+                address_random: true,
+                irk: None,
+                authenticated: false,
+            }),
+            (i % 3 == 1).then_some(Bond {
+                ltk: [i ^ 0x55; 16],
+                address: [i ^ 0x55; 6],
+                address_random: false,
+                irk: Some([i; 16]),
+                authenticated: true,
+            }),
+            None,
+        ],
+        active: i % 3,
         tx_power: TxPower::from_u8(i % 5).unwrap(),
     }
 }

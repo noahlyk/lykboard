@@ -11,6 +11,8 @@
 //! - `queue`: reports waiting for a link, in order, without a stale backlog.
 //! - `settings`: what the radio chips keep in flash.
 //! - `ble`: the BLE HID report map, and when pairing is open.
+//! - `hosts`: several Bluetooth hosts (slots), the state machine behind switching, held keys across a switch.
+//! - `hostkeys`: the key chords that select a host or pair a slot.
 //! - `gesture`: the key hold that lets a program write the pair key or open pairing.
 //! - `vendor`: the wireless vendor HID commands (keyboard and dongle, `lykboard-calib radio`).
 //! - `layout`, `image`, `update`: the flash map, the signed update image, and updating the radio module over the F723.
@@ -43,6 +45,8 @@ pub mod air;
 pub mod ble;
 pub mod channels;
 pub mod gesture;
+pub mod hostkeys;
+pub mod hosts;
 pub mod image;
 pub mod layout;
 pub mod pins;

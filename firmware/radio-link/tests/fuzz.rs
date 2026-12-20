@@ -216,13 +216,24 @@ fn every_single_bit_flip_of_a_stored_record_reads_as_defaults() {
         mode: uart::Mode::Dongle,
         battery_leds: true,
         key: Some([0x5A; 32]),
-        bond: Some(radio_link::settings::Bond {
-            ltk: [1; 16],
-            address: [2; 6],
-            address_random: true,
-            irk: Some([3; 16]),
-            authenticated: true,
-        }),
+        bonds: [
+            Some(radio_link::settings::Bond {
+                ltk: [1; 16],
+                address: [2; 6],
+                address_random: true,
+                irk: Some([3; 16]),
+                authenticated: true,
+            }),
+            None,
+            Some(radio_link::settings::Bond {
+                ltk: [4; 16],
+                address: [5; 6],
+                address_random: false,
+                irk: None,
+                authenticated: false,
+            }),
+        ],
+        active: 2,
         tx_power: uart::TxPower::Minus4,
     };
     let b = s.serialize();
@@ -249,17 +260,20 @@ fn settings_round_trip_for_random_contents() {
             mode: uart::Mode::from_u8(r.below(3) as u8).unwrap(),
             battery_leds: r.chance(0.5),
             key: r.chance(0.7).then_some(key),
-            bond: r.chance(0.5).then(|| radio_link::settings::Bond {
-                ltk: take16(&mut r),
-                address: {
-                    let mut a = [0u8; 6];
-                    a.copy_from_slice(&r.bytes(6));
-                    a
-                },
-                address_random: r.chance(0.5),
-                irk: r.chance(0.5).then(|| take16(&mut r)),
-                authenticated: r.chance(0.5),
+            bonds: [(); 3].map(|()| {
+                r.chance(0.5).then(|| radio_link::settings::Bond {
+                    ltk: take16(&mut r),
+                    address: {
+                        let mut a = [0u8; 6];
+                        a.copy_from_slice(&r.bytes(6));
+                        a
+                    },
+                    address_random: r.chance(0.5),
+                    irk: r.chance(0.5).then(|| take16(&mut r)),
+                    authenticated: r.chance(0.5),
+                })
             }),
+            active: r.below(3) as u8,
             tx_power: uart::TxPower::from_u8(r.below(5) as u8).unwrap(),
         };
         assert_eq!(Settings::deserialize(&s.serialize()), s);

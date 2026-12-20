@@ -12,6 +12,8 @@ use std::mem::size_of;
 
 use radio_link::air::{Dongle, Keyboard, MAX_PACKET, Packet, Reply};
 use radio_link::gesture::Confirm;
+use radio_link::hostkeys::HostKeys;
+use radio_link::hosts::{Hosts, HostsView, Router, VIEW_LEN};
 use radio_link::queue::{DEPTH, ReportQueue};
 use radio_link::report::{Held, Report};
 use radio_link::settings::{LEN, Settings};
@@ -30,7 +32,12 @@ fn state_sizes_stay_under_their_budgets() {
         ("Decoder", size_of::<Decoder>(), 90),
         ("Outgoing", size_of::<Outgoing>(), 90),
         ("Inbox", size_of::<Inbox>(), 4),
-        ("Settings", size_of::<Settings>(), 96),
+        // three bonds of 42 B each in place of one
+        ("Settings", size_of::<Settings>(), 230),
+        ("Hosts", size_of::<Hosts>(), 200),
+        ("Router", size_of::<Router>(), 1700),
+        ("HostKeys", size_of::<HostKeys>(), 32),
+        ("HostsView", size_of::<HostsView>(), 24),
         ("Confirm", size_of::<Confirm>(), 24),
     ];
     for (name, got, limit) in sizes {
@@ -39,13 +46,21 @@ fn state_sizes_stay_under_their_budgets() {
     }
     // what the budgets add up to, against the two firmwares (static RAM from BUILD-STATUS.md)
     let keyboard_state = size_of::<Keyboard>() + size_of::<Decoder>() + size_of::<Outgoing>() + LEN;
+    // the BLE path: the router replaces the report queue it had, the slot machine is new
+    let ble_state = size_of::<Router>() + size_of::<Hosts>() + size_of::<Settings>() + LEN;
+    println!(
+        "BLE slot logic state {ble_state} B of 24,688 B static RAM (+ SoftDevice Controller memory)"
+    );
+    assert!(ble_state < 2400);
     let dongle_state = size_of::<Dongle>() + MAX_PACKET + LEN;
     println!("keyboard radio logic state {keyboard_state} B of 23,520 B static RAM");
     println!("dongle logic state {dongle_state} B of 4,332 B static RAM");
     assert!(keyboard_state < 2200);
+    // (was 700: the settings record grew from 96 to 224 B for the three Bluetooth slots, and the dongle's buffer for it
+    // with it; the dongle never uses the slots)
     assert!(
-        dongle_state < 700,
-        "the dongle's whole static RAM is 4,332 B"
+        dongle_state < 800,
+        "the dongle's whole static RAM is about 4.7 KB"
     );
 }
 
@@ -89,6 +104,29 @@ fn frames_and_packets_fit_their_buffers() {
             "the keyboard radio's UART transmit ring holds at least two frames"
         )
     };
+}
+
+#[test]
+fn the_host_messages_fit_the_uart_and_the_page() {
+    // a Hosts frame is a status-sized reply: the transmit ring holds the Status and the Hosts frames of one answer
+    const {
+        assert!(VIEW_LEN + 5 < MAX_FRAME);
+        assert!(2 * (MAX_FRAME) <= radio_link::uart::KB_TX_RING);
+        assert!(LEN <= 4096 && LEN.is_multiple_of(4));
+        // the nRF52840 writes a word at a time: the record is a whole number of them, and a page holds it
+        assert!(LEN >= 96);
+    }
+    // the answer to Status is two frames (Status 10 B, Hosts VIEW_LEN B): both fit in the ring at once
+    let status_frame = 1 + 10 + 2 + 2;
+    let hosts_frame = 1 + VIEW_LEN + 2 + 2;
+    println!(
+        "Status frame {status_frame} B, Hosts frame {hosts_frame} B, tx ring {} B",
+        radio_link::uart::KB_TX_RING
+    );
+    assert!(status_frame + hosts_frame <= radio_link::uart::KB_TX_RING);
+    // at 1 Mbaud (10 bits a byte) the two take well under a millisecond
+    let us = (status_frame + hosts_frame) * 10;
+    assert!(us < 1000);
 }
 
 const PAINT: usize = 400 * 1024;

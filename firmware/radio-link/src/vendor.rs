@@ -6,6 +6,7 @@
 //! one command, within 10 s. `SET_MODE` needs none: it never opens pairing.
 
 use crate::air::PairKey;
+use crate::hosts::{Host, HostsView};
 use crate::uart::{LinkState, Mode, ToRadio, TxPower};
 use crate::update;
 
@@ -33,7 +34,22 @@ pub mod cmd {
     /// Dongle only. Reboot into the bootloader's USB DFU mode (what `dfu-util -e` does through the runtime DFU
     /// interface); `dfu-util -D <image>` then writes a signed image. Needs no hand, for the same reason.
     pub const ENTER_DFU: u8 = 0xE8;
+    /// Keyboard only. Byte 1 is the operation (`host_op::*`), byte 2 the host code (`hosts::Host::code`: 0 the dongle,
+    /// 1.. a Bluetooth slot). `PAIR` and `FORGET` need a hand like `FORGET` does (and say which slot).
+    pub const HOST: u8 = 0xE9;
+    /// Keyboard only. The answer is the slot table (`HostsAnswer`).
+    pub const HOSTS: u8 = 0xEA;
     pub const LAST: u8 = 0xEF;
+}
+
+/// Operations of the `HOST` command.
+pub mod host_op {
+    /// Make the host (dongle or slot) the live one.
+    pub const SELECT: u8 = 0;
+    /// Open pairing in a Bluetooth slot (the old bond stays until the new one is complete).
+    pub const PAIR: u8 = 1;
+    /// Delete the bond of a Bluetooth slot.
+    pub const FORGET: u8 = 2;
 }
 
 /// Flags of the `BENCH` command. Every one is off at power-up and never stored.
@@ -70,6 +86,14 @@ pub enum Request {
     TxPower(TxPower),
     Update(update::Request),
     EnterDfu,
+    /// Make a host live (no hand needed: like `SetMode`, it never opens pairing).
+    SelectHost(Host),
+    /// Open pairing in a Bluetooth slot, 0-based (needs the hand).
+    PairSlot(u8),
+    /// Delete a slot's bond, 0-based (needs the hand).
+    ForgetSlot(u8),
+    /// Read the slot table.
+    Hosts,
 }
 
 impl Request {
@@ -91,6 +115,12 @@ impl Request {
                 r.encode(&mut b[1..]);
             }
             Self::EnterDfu => b[0] = cmd::ENTER_DFU,
+            Self::SelectHost(h) => {
+                b[..3].copy_from_slice(&[cmd::HOST, host_op::SELECT, h.code()]);
+            }
+            Self::PairSlot(k) => b[..3].copy_from_slice(&[cmd::HOST, host_op::PAIR, k + 1]),
+            Self::ForgetSlot(k) => b[..3].copy_from_slice(&[cmd::HOST, host_op::FORGET, k + 1]),
+            Self::Hosts => b[0] = cmd::HOSTS,
         }
         b
     }
@@ -98,7 +128,11 @@ impl Request {
     /// What the keyboard passes to its radio, or the `result` code to refuse with. `confirm` uses up the gesture and
     /// is asked only for the commands that need it.
     pub fn for_keyboard(self, confirm: impl FnOnce() -> bool) -> Result<ToRadio, u8> {
-        if matches!(self, Self::SetKey(_) | Self::Forget) && !confirm() {
+        if matches!(
+            self,
+            Self::SetKey(_) | Self::Forget | Self::PairSlot(_) | Self::ForgetSlot(_)
+        ) && !confirm()
+        {
             return Err(result::NEEDS_HAND);
         }
         Ok(match self {
@@ -109,8 +143,12 @@ impl Request {
             Self::Forget => ToRadio::PairBle,
             Self::TxPower(t) => ToRadio::SetTxPower(t),
             Self::Update(r) => ToRadio::Update(r),
+            Self::SelectHost(h) => ToRadio::SelectHost(h),
+            Self::PairSlot(k) => ToRadio::PairSlot(k),
+            Self::ForgetSlot(k) => ToRadio::ForgetSlot(k),
             // answered by the keyboard itself, never sent on
             Self::Bench(_) | Self::EnterDfu => return Err(result::BAD_ARGUMENT),
+            Self::Hosts => ToRadio::GetStatus,
         })
     }
 
@@ -132,6 +170,16 @@ impl Request {
                 b.get(1..)?.get(..update::Request::wire_len(&b[1..])?)?,
             )?),
             cmd::ENTER_DFU => Self::EnterDfu,
+            cmd::HOST => {
+                let host = Host::from_code(b[2])?;
+                match (b[1], host) {
+                    (host_op::SELECT, h) => Self::SelectHost(h),
+                    (host_op::PAIR, Host::Ble(k)) => Self::PairSlot(k),
+                    (host_op::FORGET, Host::Ble(k)) => Self::ForgetSlot(k),
+                    _ => return None,
+                }
+            }
+            cmd::HOSTS => Self::Hosts,
             _ => return None,
         })
     }
@@ -162,6 +210,38 @@ impl UpdateAnswer {
             result: b[1],
             reply: if b[2] == 1 {
                 update::Reply::decode(&b[3..])
+            } else {
+                None
+            },
+        }
+    }
+}
+
+/// The answer to `HOSTS`: the relay's result and the slot table if the radio has said it (a radio from before the
+/// slots never does).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HostsAnswer {
+    pub result: u8,
+    pub view: Option<HostsView>,
+}
+
+impl HostsAnswer {
+    pub fn encode(&self) -> [u8; REPORT_LEN] {
+        let mut b = [0; REPORT_LEN];
+        b[0] = cmd::HOSTS;
+        b[1] = self.result;
+        if let Some(v) = self.view {
+            b[2] = 1;
+            v.encode(&mut b[3..]);
+        }
+        b
+    }
+
+    pub fn decode(b: &[u8; REPORT_LEN]) -> Self {
+        Self {
+            result: b[1],
+            view: if b[2] == 1 {
+                HostsView::decode(&b[3..3 + crate::hosts::VIEW_LEN])
             } else {
                 None
             },

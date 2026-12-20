@@ -181,13 +181,24 @@ fn settings_round_trip_and_reject_damage() {
         mode: Mode::Dongle,
         battery_leds: true,
         key: Some([9; 32]),
-        bond: Some(Bond {
-            ltk: [1; 16],
-            address: [2; 6],
-            address_random: true,
-            irk: Some([3; 16]),
-            authenticated: true,
-        }),
+        bonds: [
+            Some(Bond {
+                ltk: [1; 16],
+                address: [2; 6],
+                address_random: true,
+                irk: Some([3; 16]),
+                authenticated: true,
+            }),
+            None,
+            Some(Bond {
+                ltk: [4; 16],
+                address: [5; 6],
+                address_random: false,
+                irk: None,
+                authenticated: false,
+            }),
+        ],
+        active: 2,
         tx_power: TxPower::Minus4,
     };
     let b = s.serialize();
@@ -196,7 +207,10 @@ fn settings_round_trip_and_reject_damage() {
         Settings::deserialize(&Settings::default().serialize()),
         Settings::default()
     );
-    assert_eq!(Settings::deserialize(&[0xFF; 96]), Settings::default());
+    assert_eq!(
+        Settings::deserialize(&[0xFF; radio_link::settings::LEN]),
+        Settings::default()
+    );
     for i in 0..b.len() {
         let mut bad = b;
         bad[i] ^= 4;
