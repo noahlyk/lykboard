@@ -21,7 +21,7 @@ cargo run -p lykboard-calib -- help
 
 | Hold while plugging in | Does |
 |---|---|
-| Caps (top-left, R1C1) | DFU bootloader (`1209:0002`) |
+| top-left (R1C1) | DFU bootloader (`1209:0002`) |
 | `` ` `` + `=` (both ends of the number row) | all profiles and keymaps back to defaults, saved; calibration kept |
 | PP1 pads bridged (underside) | STM32 ROM loader (`0483:df11`), for the first flash or a dead bootloader |
 
@@ -30,7 +30,7 @@ cargo run -p lykboard-calib -- help
 It behaves like the owner's keymux config (Glove80 overrides), so it is the same on any computer.
 
 ```
- Esc*  F1*  F2   F3   F4   F5   F6   F7   F8*  F9*  F10* F11  F12
+ Base* F1*  F2   F3   F4   F5   F6   F7   F8   F9*  F10  F11  Steno*
  `     1    2    3    4    5    6    7    8    9    0    -    =
  Tab*  Q    W    E    R    T    Y    U    I    O    P    [    ]
  Esc   A/Su S/Al D/Ct F/Sh G    H    J/Sh K/Ct L/AG ;/Su '    \
@@ -42,12 +42,14 @@ It behaves like the owner's keymux config (Glove80 overrides), so it is the same
 | Key | Does |
 |---|---|
 | `A S D F` / `J K L ;` held | Super Alt Ctrl Shift (left) / Shift Ctrl AltGr Super (right) |
-| top-left (Caps cap) | Esc. There is no Caps Lock |
+| top-left (R1C1, "Base") | the **base profile** (typing, or gaming while the game mode is on) with every layer off, in every profile, steno and raw included. It types nothing: it is no longer Esc or Caps Lock, and it is the one key that can never be steno. Esc is the `Esc` key; Caps Lock is Fn+Esc |
 | left Alt (NAV) held | nav layer |
 | right Shift (CMD) held | command layer. It is not a Shift |
 | F1 | back to base: every layer off |
 | F9 | no home-row mods. There F9 types F9; F1 or the top-left key leaves |
-| F10 / F8 | steno / practice |
+| top-right (R1C13, "Steno") | **steno**, from typing or gaming (a no-op in steno). F12 is Fn + it |
+| F8 / F10 | plain F8 / F10 (they used to switch to practice / steno) |
+| Fn + Space, 3 times in a row | the [raw profile](#raw) (Fn + Space once leaves it) |
 | key left of Q | tap = Tab, hold = [mouse layer](#mouse-layer-hold-the-key-left-of-q). Home-row mod rules: another key = mouse layer, held alone = Tab, tap then hold = Tab repeats. Fn + it is Tab too |
 
 Home-row mods: term 130 ms, another key = hold, no roll detection (a fast same-hand roll is a modifier), a hold that
@@ -77,9 +79,11 @@ Keys not listed do what they do without Fn. A key keeps the action it had when i
 | F1 F2 F3 | Mute, Vol-, Vol+ (F2 F3: [analog knob](#analog-knobs-volume-brightness-scroll-arrows)) |
 | F4 F5 F6 | Prev, Play, Next |
 | F7 F8 | Brightness -, + (analog knob) |
-| F9 F10 F11 F12 | PrtSc, ScrLk, Pause, Menu |
-| Esc | typing -> steno; elsewhere back to typing ([Profiles](#profiles)) |
-| top-left (Caps cap) | game mode on / off |
+| F9 F10 F11 | PrtSc, ScrLk, Pause |
+| top-right | F12 |
+| Esc | Caps Lock |
+| top-left | game mode on / off |
+| PgUp | Menu (the Application key; it was on the top-right key, which is F12 now) |
 | 1 ... 0 - = | F13 ... F24 |
 | key left of Q | Tab, at once |
 | Q W E R T | Rewind, Stop, Fast-forward, Eject, Record |
@@ -107,14 +111,15 @@ Deeper press = faster. Other keys type as usual; Fn wins over the mouse layer.
 
 ## Profiles
 
-4 slots, each with its own key settings and keymap. Travel in % of calibrated travel.
+4 slots (`0 gaming`, `1 typing`, `2 steno`, `3 raw`), each with its own key settings and keymap. Travel in % of
+calibrated travel.
 
 | Slot | Actuation | Release | Rapid trigger (press / release) |
 |---|---|---|---|
 | gaming | 12 % | 8 % | 4 / 4 % |
 | typing (boot default) | 40 % | 35 % | 6 / 6 % |
 | steno | 90 % | 85 % | off (optional [depth strokes](#depth-strokes-optional-off) judge the keys by depth and speed instead) |
-| practice | as typing | | |
+| raw | 50 % | 45 % | 10 / 10 % |
 
 **Gaming** = typing with keymux's game mode:
 
@@ -124,10 +129,26 @@ Deeper press = faster. Other keys type as usual; Fn wins over the mouse layer.
 | `A S D F`, left Alt | plain (no home-row mods, no nav) |
 | `J K L ;` | home-row mods stay on, as in keymux |
 | key left of Q | plain Tab (no mouse layer) |
-| everything else | as typing (Esc, F1/F8/F9/F10, command layer) |
+| everything else | as typing (Esc, F1, F9, command layer; F8 and F10 are plain keys) |
 
-**Practice** (steno practice on the PC): typing without home-row mods; the thumbs send `C V N M` (the steno `A O E U`
-keys); nav and command layers work; Esc and the top-left key go back to typing. The board captures no steno.
+<a id="raw"></a>**Raw**: the most basic profile, for when nothing clever may happen under the fingers. One layer, the plain
+QWERTY-position keys: no layers (the Fn key turns on an empty one), no home-row mods, mod-tap or tap-dance, no nav,
+mouse or command layer, no SOCD, no depth binds, no depth strokes, no steno, no game mode, no LED keys. Tab is Tab and
+the top-right key is F12. Actuation 50 %, release 45 %, rapid trigger on (10 / 10 %): a little less sensitive than typing,
+still rapid. LED colour white.
+
+- **Enter:** tap `Fn` + `Space` **three times in a row**, from typing, gaming or steno. "In a row" is a plain counter, no
+  clock: any other key going down in between starts the count again (the Fn key alone does not, and neither does waiting).
+  `Fn` may stay down for all three taps. The taps type no space. Entering is an on-board switch: it takes control from the
+  PC, so `calib profile activate` and even keymux's window changes are refused while you are in raw.
+- **Leave:** one `Fn` + `Space`, back to the profile you came from (typing, or gaming while the game mode is on; steno if
+  you came from steno), and control goes back to the PC. Leaving resets the counter: three more taps to enter again. The
+  top-left key leaves too (to the base profile; it is the only other key that does anything but type).
+- **Wireless:** `Fn` + `Space` is also the "the dongle is the live host" chord ([Wireless](#wireless-the-dongle-and-three-bluetooth-hosts)).
+  Outside raw it keeps working: it is idempotent when the dongle is already live, and means nothing on the cable. The
+  third tap of the three is taken by raw, so it does not also select the dongle, and in raw the chord leaves raw instead.
+  On a keyboard live on **Bluetooth**, the **first tap of the triple still switches to the dongle**: pick the dongle
+  first (or use the cable), then tap three times.
 
 **Steno**: see [Steno](#steno).
 
@@ -135,24 +156,32 @@ keys); nav and command layers work; Esc and the top-left key go back to typing. 
 
 "Base" = typing, or gaming while the game mode is on.
 
-| Key | in typing / gaming | in steno | in practice |
+| Key | in typing / gaming | in steno | in raw |
 |---|---|---|---|
-| F1 | base, all layers off | base | base |
-| F9 | no home-row mods | base + no home-row mods | base + no home-row mods |
-| F10 | steno | steno | steno |
-| F8 | practice | practice | practice |
-| top-left | Esc (leaves the F9 layer) | base | base |
-| Esc | Esc | base | base |
-| Fn+top-left | game mode on / off | mode only, no switch | mode only |
-| Fn+Esc | typing: steno. gaming: typing | base | base |
+| top-left | base, all layers off (types nothing) | base | base |
+| F1 | base, all layers off | base | F1 |
+| F9 | no home-row mods | base + no home-row mods | F9 |
+| top-right | steno | nothing | F12 |
+| F8, F10, Esc | plain keys | nothing | plain keys |
+| Fn+top-left | game mode on / off | mode only, no switch | nothing |
+| Fn+Esc | Caps Lock | Caps Lock | nothing |
+| Fn+Space x3 | raw | raw | (leaves raw with one tap) |
 
-- F1, F8, F9, F10 cannot be typed (F9 can, on its own layer). Fn on them is still Mute, Brightness+, PrtSc, ScrLk.
+- F1, F9 and the top-left key cannot be typed (F9 can, on its own layer). Fn on F1 and F9 is still Mute and PrtSc.
 - The game mode follows no window: use Fn+top-left, or a PC with keymux.
-- A switch waits until all keys are up. Typing <-> gaming keeps the F9 layer.
+- **A switch happens at once**, as in keymux. A key that is down keeps what it did when it went down (its action, and
+  whether it was a raw-mode key) until you let go of it; a layer key that is down (Fn, nav, command) keeps its layer
+  on; keys you press after the switch use the new profile. A held key is let go once by the new profile's own
+  thresholds (its release point, or its rapid trigger), so nothing sticks and nothing is released twice. Typing <->
+  gaming keeps the F9 layer. Steno is the one exception: strokes start and end only when every key is up. Switching
+  **into** steno with keys held, they make no stroke until let go and pressed again; switching **out** of steno with a
+  stroke held drops it.
 - **Control:** a profile key takes control from the PC, so `calib profile activate` is refused. A keymux window or game
-  change takes it back (it sends the focus flag). So does pressing the key of the profile you are on, or a replug.
-- These are defaults. A saved keymap replaces them (also one saved by older firmware); `calib keymap reset <slot>`
-  or the recovery combo brings them back.
+  change takes it back (it sends the focus flag), except in raw, where only Fn+Space (or the top-left key) takes the
+  board out. So does pressing the key of the profile you are on, or a replug.
+- These are defaults. A saved keymap replaces them (also one saved by older firmware, which still has the old Caps / Esc
+  / F8 / F10 keys: `calib keymap reset <slot>` or the recovery combo brings the new ones); slot 3 of an older saved
+  profile or keymap page is read as the new `raw` profile.
 
 ## Another computer
 
@@ -168,7 +197,7 @@ keys); nav and command layers work; Esc and the top-left key go back to typing. 
 - Do **not** add the board to `enabled_keyboards`: keymux would remap what the board already remapped.
 - Branch `lykboard-experimental` (not merged) must:
   - send `ActivateProfile` with **byte 2 = 1** for window / game switches, only when the wanted slot differs from the
-    last one it sent (else any alt-tab ends steno or practice); 0 for everything else;
+    last one it sent (else any alt-tab ends steno or raw); 0 for everything else;
   - map `devices.commands` ids 1-39 to your commands.
 
 ## Analog WASD
@@ -212,7 +241,7 @@ As in keymux:
   takes the whole run back. A command stroke runs once for the held press, at 300 ms.
 - **Hand typing** on this keyboard (any profile but gaming, the Tab tap in steno included) is followed: spacing carries
   on, `*` takes it back.
-- History, capitals and spacing survive a profile switch. Esc and the top-left key are also `{:normal}`.
+- History, capitals and spacing survive a profile switch. The top-left key is also `{:normal}`.
 - `{:outline:...}`, `{:surround:...}`, `{:normal}`, `{:retro_join}`, `{:engine:toggle}`, key combos and media keys
   work with no software on the PC.
 
@@ -220,16 +249,16 @@ As in keymux:
 
 - Keys that are not steno keys type nothing, as on a keymux steno layer (F row, `` ` - = ] \ ``, bottom row,
   modifiers, PgUp, PgDn).
-- Still work: F1, F8, F9, F10, the Fn layer (Fn+B, media) and the Tab / mouse key. Fn and mouse functions on steno keys
-  are gone while the brain captures them.
-- **Leave:** Esc, the top-left key, F1, Fn+Esc or your `{:engine:toggle}` stroke (base), F8 (practice), or replug. A
-  stroke still held is dropped.
+- Still work: F1, F9, the top-left key, the Fn layer (Fn+B, media) and the Tab / mouse key. Fn and mouse functions on
+  steno keys are gone while the brain captures them. Esc, F8, F10 and the top-right key do nothing here.
+- **Leave:** the top-left key (the one that always works), F1 or your `{:engine:toggle}` stroke (base), or replug. A
+  stroke still held is dropped. Esc, F8, F10 and Fn+Esc no longer leave. (Fn+Space three times goes to the raw profile.)
 
 ### Depth strokes (optional, off)
 
 Today a steno key counts when it is pressed past 90 % of the travel, and a stroke is sent when every key is up. Depth
 strokes judge the whole hand instead: how deep each key is, how fast it moves, and how much of the stroke has let go.
-They apply **only in the steno profile while the brain is alive**; typing, gaming, practice, and steno without a brain use
+They apply **only in the steno profile while the brain is alive**; typing, gaming, raw, and steno without a brain use
 the keys exactly as before. Off until you turn them on (`calib stroke set steno --enable on`); nothing here has been tried
 on a real board yet.
 
@@ -342,7 +371,7 @@ only to the live one. Every chord holds the physical `Fn` (right pinky), on the 
 
 | Keys | Does |
 |---|---|
-| `Fn` + `Space` (tap) | the dongle is the live host (the radio restarts, about a second) |
+| `Fn` + `Space` (tap) | the dongle is the live host (the radio restarts, about a second). Not in the [raw profile](#raw): there it leaves raw; and the third of three taps in a row enters raw instead |
 | `Fn` + `Enter` (tap) | Bluetooth, on the slot that was live last |
 | `Fn` + `Enter` held, then `1` / `2` / `3` | Bluetooth slot 1 / 2 / 3 is the live host (from the dongle too) |
 | `Fn` + `Del` held 2 s | pair a **new** host into the live slot |
@@ -395,7 +424,21 @@ They show even with the cell LEDs off, unless the LEDs are disabled in the LED s
 
 Most keys have an RGB LED (60 of 76; host-tested firmware, **not run on hardware**). It stays off until the PC has set the keyboard up,
 glows with how far you press (a short fading tail), and shows the profile by colour: gaming red, typing blue, steno green,
-practice purple. Holding Fn (or the nav, command or mouse layer) lights the keys that do something there.
+raw white. Holding Fn (or the nav, command or mouse layer) lights the keys that do something there, in the layer's
+colour (Fn cyan, mouse magenta, nav yellow, no home-row mods light green, command orange), the rest dim. **The special
+keys of a layer each get a colour of their own**, a little brighter:
+
+| key (Fn held) | colour |
+|---|---|
+| Esc (Caps Lock) | amber |
+| top-right (F12) | lime |
+| top-left (game mode) | pink |
+| volume, brightness, LED brightness, scroll keys (analog knobs) | violet |
+| a key that switches profile | that profile's colour (blue base, green steno) |
+| Space (the raw gesture) | raw's colour, white |
+
+Caps Lock **on** (as the PC reports it) lights the Esc key amber on every layer: the key that toggles it, since the
+top-left key no longer does.
 
 | keys | |
 |---|---|
@@ -540,8 +583,8 @@ the bottom as the key goes down (the board's calibrated depth, rest to bottom; n
 board counts it as held. Keys that are uncalibrated or disabled show no bar (there is no travel to measure); they keep
 their orange or dashed outline. While you are connected, **the keyboard does not type**: on Connect the page sets every
 key of every profile slot to key mode `raw` and sends the host heartbeat once a second, and a banner says "Keys are not
-typing: test mode (reverts 3 s after this page stops)". If a key is held, the banner says "Release all keys" (the board
-changes modes only with all keys up). **Off** stops the heartbeat and puts every key's previous mode back exactly;
+typing: test mode (reverts 3 s after this page stops)". If a key is held, the banner says "Release all keys" (a key keeps the mode it went down with, so a key that is held keeps
+typing until you let go). **Off** stops the heartbeat and puts every key's previous mode back exactly;
 Disconnect and leaving the page do the same, and if the tab crashes the board's 3 s heartbeat timeout makes the keys type
 again. Calibrate runs inside test mode (it turns it on first), so pressing every key types nothing. The modes are RAM
 only; the page never saves them. Run `lykboard-calib profile save` only with test mode off.
@@ -580,7 +623,7 @@ Full syntax: `calib help`, `firmware/docs/hid-profiles.md`.
 | Want | Do (from `firmware/`) |
 |---|---|
 | Update the keyboard | `cargo fw-flash` |
-| Enter the bootloader | Fn+B, Caps at plug-in, or `calib bootloader` |
+| Enter the bootloader | Fn+B, the top-left key at plug-in, or `calib bootloader` |
 | Keymap locked you out | `` ` `` + `=` at plug-in |
 | Bootloader dead | PP1 / SWD / UART: `firmware/README.md` "Flash" |
 | Update the brain | `calib brain flash brain-app.bin` (how to make it: `firmware/brain/README.md`) |

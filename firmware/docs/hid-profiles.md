@@ -35,8 +35,10 @@ not measured, so there are no millimetres.
 
 ## Concepts
 
-- **Slots**: 4 profiles, fixed names `0 gaming`, `1 typing`, `2 steno`, `3 practice`. Each slot holds the parameters of
-  every key (`KeyParams`) and 8 SOCD pair entries.
+- **Slots**: 4 profiles, fixed names `0 gaming`, `1 typing`, `2 steno`, `3 raw`. Each slot holds the parameters of
+  every key (`KeyParams`) and 8 SOCD pair entries. (Slot 3 was `practice` until profile page version 5 and keymap page
+  version 2; older pages load with slot 3 reset to the raw defaults, `profile::PAGE_VERSION_V4`,
+  `keymaps::PAGE_VERSION_V1`.)
 - **RAM versus flash**: every command changes RAM only, except `SaveProfile`. At power-up the board boots into the slot
   stored as boot slot, or into `typing` (everything at its named default) if the profile page is erased, corrupt or
   from another board revision.
@@ -68,7 +70,7 @@ Dead zones are stretched out, not clipped (thresholds apply to the stretched tra
 | 0 gaming | 120 | 80 | on | 40 / 40 | 30 / 30 |
 | 1 typing | 400 | 350 | on | 60 / 60 | 40 / 40 (= `settings::RT`) |
 | 2 steno | 900 | 850 | off | (unused) | 40 / 40 |
-| 3 practice | as typing | | | | |
+| 3 raw | 500 | 450 | on | 100 / 100 | 40 / 40 |
 
 All SOCD pairs off (the gaming keymap does SOCD itself, `socd:` actions). These are starting points to tune on the bench, like everything in `settings.rs`.
 
@@ -119,9 +121,12 @@ An ack is `[cmd, 0, detail lo, detail hi, 0...]`.
 - **SetSocd**: `mode` 0 off, 1 neutral, 2 last input wins, 3 first input wins, 4 depth wins. `hysteresis` (0..1000) is
   used by depth wins only. A pair needs two different keys (an off pair may be anything valid); a key may be in at most
   one pair that is not off, per slot. Turning a pair off frees its keys.
-- **ActivateProfile** (protocol 5): applied when every key is up (at once if none is down); refused with status 12
+- **ActivateProfile** (protocol 5): applied at the next scan, with keys held or not (a key that is down keeps what it
+  latched at key-down, a held layer key keeps its layer; the rapid-trigger state of every key is re-seeded from its
+  depth, so a held key's release comes from the new profile's thresholds, once); refused with status 12
   while an on-board profile key holds the override, unless byte 2 is 1 (a window or focus change on the host), which
-  ends the override. Older firmware ignores byte 2. Slots 0 / 1 also set the game mode on / off. The switch is
+  ends the override. In the **raw** profile entered on the board (Fn + Space three taps in a row, `rawgesture.rs`)
+  byte 2 does not end the override either: only Fn + Space (or the top-left key) takes the board out. Older firmware ignores byte 2. Slots 0 / 1 also set the game mode on / off. The switch is
   reported as event 0x70.
 - **SaveProfile**: writes slot `slot` **and its keymap** as they are in RAM into the store, keeps the other slots as they are stored
   (or their defaults if no valid page is stored; unsaved live edits to other slots are not written), and records the
@@ -428,8 +433,9 @@ one pressed last is the only one down; decides no mod-tap), 19 game mode on / of
 **Default keymaps** (`keymap::slot_defaults`): the tables are in `../../docs/USAGE.md`.
 
 **Key modes**: `stream` keys (and `raw` keys) drive the stream's activity filter; `raw` keys send nothing from the
-board while the host's heartbeat (0x62) came within 3 s, and act as normal keys again once it stops. Either change
-waits until all keys are up.
+board while the host's heartbeat (0x62) came within 3 s, and act as normal keys again once it stops. A key keeps the
+mode it went down with: a change (a profile switch, an edit, the heartbeat coming or going) reaches the keys that are
+up at once and the held ones when they are let go (`modes::Modes::update`).
 
 **Events** (board to host, unasked, byte 1 = 0; a host waiting for an answer skips them):
 

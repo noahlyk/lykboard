@@ -54,12 +54,13 @@ mux select (BSRR) → 1 µs settle → ADC1/2/3 scan + DMA → frontend: filter,
 | Feature | Where | Status |
 |---|---|---|
 | Per-key actuation, release point, rapid trigger, dead zones | `rt.rs`, `settings.rs` | exists |
-| 4 profiles (gaming, typing, steno, practice), live edits in RAM, `SaveProfile` to flash | `profile.rs`, `service.rs` | exists; a save erases one 16 KB store sector (about 0.25-0.5 s, not measured) |
+| 4 profiles (gaming, typing, steno, raw), live edits in RAM, `SaveProfile` to flash | `profile.rs`, `service.rs` | exists; a save erases one 16 KB store sector (about 0.25-0.5 s, not measured) |
 | SOCD per key pair (neutral, last, first, depth wins) | `socd.rs` | exists |
 | **Layers latched at key-down**: a held key keeps its layer until released | `keymap.rs` | exists; **reference behaviour**, any shared engine must keep it |
 | Fn layer (media, F13-F24, navigation, modifiers on the home row) | `keymap.rs` | exists; compile-time tables are the defaults of the run-time keymaps |
 | Run-time keymaps: 6 layers per slot, MO / TG / TO with priorities, mod-tap (keymux set), tap-dance, one-shot, keys with modifiers, tap statistics | `keyengine`, `keymaps.rs`, `keymap.rs` | exists, host-tested only |
-| Profile switch with all keys up, on-board override, switch / `CMD` / raw events to the host | `switch.rs`, `protocol_keymap.rs` | exists, host-tested only |
+| Profile switch at once (a held key keeps what it latched, as keymux), on-board override, switch / `CMD` / raw events to the host | `switch.rs`, `protocol_keymap.rs` | exists, host-tested only |
+| Raw profile (one plain layer, 50 / 45 %, rapid trigger 10 / 10 %): enter with Fn + Space three taps in a row, leave with one; a plain counter on the physical keys, before any keymap | `rawgesture.rs`, `service.rs` | exists, host-tested only |
 | Per-key modes normal / stream / raw (raw falls back on heartbeat loss) | `modes.rs` | exists, host-tested only |
 | Recovery combo R2C1 + R2C13 at plug-in: profiles and keymaps to defaults | `recovery.rs` | exists, host-tested only |
 | Mouse layer on held Tab: H J K L pointer, Y U I O wheel/pan, F D S buttons, A G back/forward, depth sets speed | `mouse.rs` | exists |
@@ -101,10 +102,10 @@ Items 1-10 exist and are host-tested only (branch `fw-roadmap`, 2026-12-05); not
 | 1 | Profile page in a 16 KB sector | exists: bootloader shrunk to 32 KB, store A/B in sectors 2-3 (§3.4) |
 | 2 | Runtime keymap and layers in flash (two copies + CRC), get / set / save over HID, per profile | exists: `keymaps.rs`, `store.rs`, protocol 0x63-0x6C |
 | 3 | keymux layer actions, mod-tap (full set), double-tap, one-shot, tap statistics | exists: `firmware/keyengine` (keymux tests ported), key-down latching kept |
-| 4 | Profile switch only when all keys are up; on-board toggle overrides the host until the next one, or a host focus change | exists: `Profile` and game mode actions; default keys in `docs/USAGE.md` |
+| 4 | Profile switch at once, keys that are down keep what they latched; on-board toggle overrides the host until the next one, or a host focus change | exists: `Profile` and game mode actions; default keys in `docs/USAGE.md` |
 | 5 | Profile-change event pushed to the host | exists: event 0x70 |
 | 6 | Depth stream: activity filter, 100 ms heartbeat, us timestamps | exists |
-| 7 | Per-key modes `normal`, `stream`, `raw`; raw falls back to normal on heartbeat loss | exists (switches with all keys up) |
+| 7 | Per-key modes `normal`, `stream`, `raw`; raw falls back to normal on heartbeat loss | exists (a key keeps the mode it went down with; no waiting for all keys) |
 | 8 | `CMD` keys send a command id only | exists: event 0x71 |
 | 9 | Recovery combo at plug-in | exists: R2C1 + R2C13 (R1C1 stays the DFU key) |
 | 10 | Editor | `lykboard-calib keymap / layer / modtap / mode / taps / heartbeat`; WebHID page not done |
@@ -193,7 +194,7 @@ merged and never run against a board.
 1. keymux sees the board (hotplug, bound to its USB serial) and opens the vendor interface.
 2. Both sides send protocol version, capability bits, firmware versions, solver blob id, dictionary version.
 3. Each capability is agreed on its own; a mismatch disables only that job.
-4. Heartbeat about 1 s. On loss: shared jobs stop at once; key behaviour switches when all keys are up; an in-flight
+4. Heartbeat about 1 s. On loss: shared jobs stop at once; key behaviour switches key by key as each is let go (a held key keeps its mode); an in-flight
    solver offload times out to the board's own answer.
 
 ### 6.2 Who does what
@@ -225,7 +226,7 @@ Steno, against keymux 1.22.0+24.g57a87ee (all host-tested, keymux's tests as the
 | lyk solver (lane after `#`, context, walls) | done; deadline 30 ms (keymux's `plugin_deadline_ms`), best-so-far past it. Speed on the chip is an estimate |
 | Plugins `06` sticky `+`, `07` outline join | done (built in); other `.rs` plugins cannot run |
 | `{:firstup}` / `except=`, hold to repeat and its single undo | done (first-up costs one link round trip) |
-| `{:outline:last/next/explain/raw}`, `:keys`, `:each`; `{:surround:next/last/once/each}`; `{:normal}` / `:next`; Esc | done |
+| `{:outline:last/next/explain/raw}`, `:keys`, `:each`; `{:surround:next/last/once/each}`; `{:normal}` / `:next`; the top-left key (Esc on a steno layer) | done |
 | `{:retro_join}`, hand typing followed (undo, spacing) | done for this keyboard's keys |
 | Held across a profile switch: history, capitals, spacing, raw / modal modes | done |
 | `{:engine:toggle/suspend}`, `set_config`, key combos, media keys | done (`unload` has nothing to free) |

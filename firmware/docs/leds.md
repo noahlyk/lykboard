@@ -111,10 +111,11 @@ Lowest priority first; higher rows draw over lower ones.
 | | |
 |---|---|
 | mode base | `reactive` (default): the profile colour dim; `solid`: steady at about 60 %; `breathe`: breathing, 4 s; `dark`: nothing |
-| profile colour | slot 0 gaming **red-orange** `ff1800`, 1 typing **blue** `006eff`, 2 steno **green** `00ff46`, 3 practice **purple** `aa00ff` |
+| profile colour | slot 0 gaming **red-orange** `ff1800`, 1 typing **blue** `006eff`, 2 steno **green** `00ff46`, 3 raw **white** `ffffff` (a stored page that still has the old practice purple `aa00ff` in slot 3 loads as white) |
 | steno, brain not answering | the colour breathes (steady once the link is up; nothing special without `brain`) |
 | layer held | keys that do something on the layer light in the layer colour, the others dim to half: Fn cyan `00c8ff`, mouse magenta `ff00c8`, nav yellow `ffd200`, no-home-row-mods light green `78ff78`, command orange `ff5a00` |
-| Caps Lock (host's LED report) | the Caps key amber `ff7800` |
+| special keys of the layer | a key that does something on the layer and is one of these gets its own colour, a little brighter (about 60 % against 43 % for plain layer keys): **Caps Lock** (Fn+Esc) amber `ffaa00`, **F12** (Fn+top-right) lime `beff00`, **game mode** (Fn+top-left) pink `ff0096`, **knob keys** (volume, brightness, LED brightness, scroll) violet `c800ff`, **a key that switches profile** the colour of the profile it goes to (so blue for the base key, green for steno), and **Space** while Fn is held, in raw's colour (Fn + Space is the raw profile's gesture, read from the physical keys, so no keymap lists it). `steno_leds::engine::Hints`, filled by `ledsvc::roles` from the keymap on the layers that are on |
+| Caps Lock (host's LED report) | the key that toggles it, Esc (Fn+Esc), amber `ff7800` on every layer. The firmware has the host's LED state (the keyboard LED output report, Caps and Num Lock bits), so this needs nothing new |
 | key glow | **depth-proportional**: instant on press, brightness follows the calibrated travel, fading tail of about 350 ms after release; below 2.5 % travel nothing (rest noise) |
 | modifier held | a plain modifier key that is down (Shift, Ctrl, Alt, Super, and A S D F on the Fn layer) turns **white** at full level |
 | calibration needed (no valid page) | whole board: two amber blinks every 2 s |

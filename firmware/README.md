@@ -78,8 +78,8 @@ firmware/
   `common/src/settings.rs`: actuation 40 %, rapid trigger 6 % / 6 %, release hysteresis 5 %, dead zones 4 % top and
   bottom.
 - **Profiles and SOCD** (`common/src/{profile,socd,engine,service,switch}.rs`, `protocol.rs`; host side
-  `calib/src/profiles.rs`): 4 slots, 8 SOCD pairs each, live over vendor HID. A switch waits until all keys are up; an
-  on-board `profile:N` key overrides the host until the next on-board toggle. Spec: `docs/hid-profiles.md`.
+  `calib/src/profiles.rs`): 4 slots (gaming, typing, steno, raw), 8 SOCD pairs each, live over vendor HID. A switch happens at once and held
+  keys keep what they latched; an on-board `profile:N` key overrides the host until the next on-board toggle. Spec: `docs/hid-profiles.md`.
 - **Store** (`common/src/store.rs`, `app/src/store.rs`): calibration, profile and keymap pages in one 12.7 KB image,
   sectors 2 and 3 written in turn; the newest valid image wins, a power cut keeps the previous one, an unchanged save
   writes nothing. Written only by `SaveProfile`, `CalSave`, `CalReset` and the recovery combo.
