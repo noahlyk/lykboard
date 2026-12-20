@@ -1,0 +1,37 @@
+# Publishes the WebHID page (docs/webhid/) as a GitHub Pages site.
+# The page is one static file; it talks to the keyboard only through the browser's WebHID, on the user's own
+# machine. Nothing is sent anywhere. WebHID needs HTTPS, which Pages provides.
+#
+# One-time setup in the repo (not done by this file): Settings -> Pages -> Source: GitHub Actions.
+name: pages
+on:
+  push:
+    branches: [main]
+    paths: ['docs/webhid/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Page matches its generator (no drift from the protocol)
+        run: |
+          python3 firmware/tools/build-webhid.py
+          git diff --exit-code docs/webhid/index.html
+          node firmware/tools/check-webhid.js
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs/webhid
+      - id: deployment
+        uses: actions/deploy-pages@v4
