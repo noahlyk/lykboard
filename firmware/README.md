@@ -5,6 +5,25 @@ Written and host-tested; **never run on hardware** (see "Hardware gate"). Why ST
 map, USB interfaces and roadmap: `../docs/ARCHITECTURE.md` section 3. Vendor protocol, profiles, SOCD, WASD, binds,
 stream, mouse keys, rest tracking: `docs/hid-profiles.md`. Measurement mode and test protocols: `docs/benchmarking.md`.
 
+## Commands (run from `firmware/`; `calib` = `cargo run -p lykboard-calib --`; none has run on a board)
+
+| What | Command |
+|---|---|
+| F723 bootloader, first time (bridge PP1, then remove it) | `dfu-util -d 0483:df11 -a 0 -s 0x08000000 -D lykboard-bootloader.bin` |
+| F723 app, first time and every update | `cargo fw-flash` |
+| Check, calibrate, per-key table | `calib info` / `calib calibrate` / `calib status` |
+| Settings: print, edit in `$EDITOR`, apply a file | `calib config dump` / `calib config edit` / `calib config apply FILE` |
+| Brain, first time (ROM loader) / update | `calib brain recover brain-merged.bin` / `calib brain flash brain-app.bin` |
+| Dictionary, lexicon to the brain | `calib dict push ...` / `calib lexicon push ...` |
+| E73 radio, first time (hold `Fn+Space` 2 s; dry run first) | `calib radio swd-flash --dry-run --khz 250`, then `calib radio swd-flash --bootloader B --app A` |
+| E73 radio, erase a locked chip / update | `calib radio swd-recover` / `calib radio update keyboard` |
+| Dongle, first time (wires to J800) / update | `calib radio swd-flash --kind dongle ...` / `dfu-util -d 1209:0004 -D dongle.bin` |
+| F723 back into DFU | hold R1C1 while plugging in, or `Fn+B` |
+
+`cargo fw-flash` flashes the app only. It finds a running board and reboots it into the bootloader by itself, and it works
+the same when the board is already in the bootloader. It does not do the first flash: a blank chip needs the bootloader
+line above first.
+
 ## Layout
 
 ```
