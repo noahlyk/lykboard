@@ -2,8 +2,8 @@
 
 **Nothing here is verified on hardware.** Every statement is one of three kinds, marked where it matters:
 
-- **Derived**: read from the routed board (`pcb/kicad/steno.kicad_pcb`, commit `203cabe`, rev C) by tracing nets, with `pcb/tools/min_population.py list` (it prints the rail and pin checks behind this page).
-- **Firmware**: read from branch `wireless-firmware` (`git show wireless-firmware:...`), not run.
+- **Derived**: read from the routed board (`pcb/kicad/steno.kicad_pcb`, rev C; the ordered board is commit `0c3fa01`) by tracing nets, with `pcb/tools/min_population.py list` (it prints the rail and pin checks behind this page). Re-run 2026-12-19: it still lists 62 parts and `pcb/kicad/netlist.md` and `bom.csv` are byte-identical to commit `203cabe` that this page was derived from.
+- **Firmware**: read from the repository (`firmware/`, branch `wireless-final`), not run on a board.
 - **Unverified datasheet behaviour**: BQ24075 without a cell and its pin defaults. The TI datasheet was not available offline; these are flagged "unverified" and are the first things to check if the first power-up misbehaves.
 
 Companion to `docs/bringup.md` (section B steps are reused, not repeated). This page changes neither the board nor the order files.
@@ -152,6 +152,24 @@ Order follows `docs/bringup.md` section B 1: smallest and hot-air parts first in
 | C601 | 100n | 0603 | C14663 | 56.6, 47.4 | LED1 5 V 100 nF |
 
 
+### 3a. Which bag of `docs/solder-groups.md` each part comes from (2026-12-19)
+
+The 62 parts above, matched to the bags of the sorting sheet by reference (computed from the sheet, checked against `min_population.py list`; "K" = the shared-passives stock bag, which each block draws from). **Bag I is "later" on the sheet, but its power-path parts are needed first**: VBUS reaches SYS only through U700 (netlist: VBUS on U700 pin 13, SYS on pins 10 and 11, U301 and U500 on SYS).
+
+| Bag | Parts of the minimum build | Count |
+|---|---|---:|
+| A | J1 U304 F1 (+ K: C330 R301 R302 C331) | 3 + 4 |
+| B | C301 FB1 R333 (+ K: U301 C303 C304 C305) | 3 + 4 |
+| C | U300 Y1 C314 C315 C316 C317 C319 R330 R332 (+ K: C310 C311 C320 C321 C322 C324 C325 C326 C327 C328 R331 R340 R341 R342) | 9 + 14 |
+| D | U201 (+ K: C201) | 1 + 1 |
+| F | U1 R1 C101 (+ K: C1) | 3 + 1 |
+| G | U500 R500 U501 R504 (+ K: R501 C500 C502 R503) | 4 + 4 |
+| H | LED1 (+ K: C601) | 1 + 1 |
+| I | U700 R700 R701 Q701 (+ K: C700 C701 C702 R702 R703) | 4 + 5 |
+| **Total** | | **62** |
+
+Not in the minimum: bag E (brain), J (radio), the rest of D and F, U303 and D300 (bag A, protection only), Q703 R713 R714 C704 (bag I; a wire across Q703 pads 2 and 3 replaces them). Both the full build and this one follow the bag order A, B, C, D, F, G, H with the bag I power path first: `docs/bringup.md` B0.
+
 ### Bridges, wires, left empty on purpose
 
 | Item | What | Why |
@@ -176,7 +194,7 @@ Power from a current-limited bench supply (5 V) on **TP1 (VBUS, 140.0, 53.5)** a
 
 **Group 5 (key).** Unpowered: SENSE of R1C1 (R1 pad 2) to GND: not a short; with the sensor not yet fitted it reads as the 22 nF cap. Powered: TP23 (+3V3S) = TP3 within the bridge's resistance; U1 pin 1 = +3V3S. U1 output (R1 pad 1) sits near mid-supply with no magnet (SC4702 zero-field output: not measured on this board), TP9 follows it once the MCU selects channel 0.
 
-**Flash (after groups 1 to 4; fit group 5 first if you can, `docs/bringup.md` B1 says so):** as `firmware/README.md` "Flash" (from branch `wireless-firmware`, all from `firmware/`; the udev rule once):
+**Flash (after groups 1 to 4; fit group 5 first if you can, `docs/bringup.md` B0 says so):** as `firmware/README.md` "Flash" (all from `firmware/`; the udev rule once):
 1. `cargo fw-build`
 2. **Bridge PP1.** Plug in the USB-C (a host; bench supply cannot enumerate).
 3. `dfu-util -d 0483:df11 -a 0 -s 0x08000000 -D lykboard-bootloader.bin` (the ROM loader appears as `0483:df11`; no such device: check PP1, then Y1, then U304).

@@ -34,7 +34,7 @@ cd firmware && cargo test && cargo fw-build && cargo fw-flash
 
 1. Samples first: 20 switches, 20 sensors, 5 caps, an STM32F723E-DISCO. Run `docs/bringup.md` section A.
 2. Only if they pass: order from `docs/order/SHOPPING.md` (CSV per shop in `docs/order/`; `docs/shopping-list.md` is the old list).
-3. Solder the underside, hot air for the fine parts, in this order (`docs/bringup.md` B1): the brain chips U400 (QFN-56,
+3. Solder the underside, hot air for the fine parts, in this order (`docs/bringup.md` B0 and `docs/solder-groups.md`): the brain chips U400 (QFN-56,
    0.4 mm) and U401 (WSON-8) with their 0402s while the board is bare; then the STM32 (LQFP-100), USB-C, the USB switch
    U304 and ESD part, crystals, power chain, muxes, decoupling and the R1C1 sensor stage. Check bridges under
    magnification, power up on a current-limited supply, run `docs/bringup.md` B2-B4 **before** the other 75 sensor
@@ -51,7 +51,7 @@ cd firmware && cargo test && cargo fw-build && cargo fw-flash
 |---|---|
 | `layout/` | the key layout page (`layout.html`) and 1:1 print |
 | `pcb/` | KiCad project (`kicad/`), generator, routing and checks (`tools/`), Rust router (`router/`); start at `README.md` (history: `HISTORY.md`) |
-| `firmware/` | Rust workspace; `docs/hid-profiles.md` (vendor protocol), `docs/benchmarking.md` |
+| `firmware/` | Rust workspace; `firmware/docs/hid-profiles.md` (vendor protocol), `firmware/docs/benchmarking.md` |
 | `cad/` | build123d model, STEP / STL / renders; `ASSEMBLY.md` for the stack-up |
 | `docs/` | `USAGE.md`, `STATUS.md`, `ARCHITECTURE.md`, `shopping-list.md` (superseded by `order/SHOPPING.md`), `bringup.md`, `manufacturing.md`, `CHANGELOG.md`, `SETUP.md`, `keycaps.md`, `research-hardware-gates.md` |
 | `tests/` | repo-level tests tying PCB, CAD and firmware together (`tests/README.md`) |
