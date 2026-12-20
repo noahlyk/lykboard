@@ -9,14 +9,18 @@
 
 // Test code: the pedantic lints add nothing here.
 #![allow(clippy::pedantic, clippy::nursery)]
+#![recursion_limit = "256"]
 
 use serde_json::{Value, json};
 use steno_common::calib::{ADC_MAX, CLIP_MARGIN, HELD_NOISY_PM, MIN_SPAN, NOISY_REST_P2P, Phase};
 use steno_common::extras::WasdMode;
 use steno_common::hid::VENDOR_REPORT_LEN;
+use steno_common::keymaps::KeyMode;
 use steno_common::keytable::{NUM_KEYS, TABLE_HASH};
+use steno_common::modes::HEARTBEAT_TIMEOUT_MS;
 use steno_common::profile::{KEY_PARAMS_LEN, KeyParams, NUM_SLOTS, SLOT_NAMES, field};
 use steno_common::protocol::*;
+use steno_common::protocol_keymap as km;
 use steno_common::protocol_keymap::cmd as ev;
 use steno_common::settings::TRAVEL_FULL;
 use steno_common::socd::{MAX_SOCD_PAIRS, SocdMode, SocdPair};
@@ -62,6 +66,12 @@ fn constants() -> Value {
         "noisy_rest_p2p": NOISY_REST_P2P,
         "held_noisy_pm": HELD_NOISY_PM,
         "min_span": MIN_SPAN,
+        "heartbeat_timeout_ms": HEARTBEAT_TIMEOUT_MS,
+        "key_mode": {
+            "normal": KeyMode::Normal as u8,
+            "stream": KeyMode::Stream as u8,
+            "raw": KeyMode::Raw as u8,
+        },
         "cmd": {
             "INFO": cmd::INFO,
             "KEY_STATUS": cmd::KEY_STATUS,
@@ -78,6 +88,9 @@ fn constants() -> Value {
             "SAVE_PROFILE": cmd::SAVE_PROFILE,
             "GET_EXTRAS": cmd::GET_EXTRAS,
             "SET_EXTRAS": cmd::SET_EXTRAS,
+            "HOST_HEARTBEAT": ev::HOST_HEARTBEAT,
+            "GET_KEY_MODES": ev::GET_KEY_MODES,
+            "SET_KEY_MODES": ev::SET_KEY_MODES,
         },
         "phase": {
             "Idle": Phase::Idle as u8,
@@ -212,6 +225,97 @@ fn ack(c: u8, status: Status, detail: u16) -> Response {
 /// for something else.
 fn step(req: Request, resp: &Response, sticky: bool) -> Value {
     json!({ "req": hex(&req.encode()), "resp": hex(&resp.encode()), "sticky": sticky })
+}
+
+/// Same for the protocol-5 messages (key modes, heartbeat).
+fn km_step(req: km::Request, resp: &km::Response) -> Value {
+    json!({ "req": hex(&req.encode()), "resp": hex(&resp.encode()), "sticky": false })
+}
+
+fn km_sticky(req: km::Request, resp: &km::Response) -> Value {
+    let mut v = km_step(req, resp);
+    v["sticky"] = json!(true);
+    v
+}
+
+fn modes_where(f: impl Fn(usize) -> KeyMode) -> [KeyMode; NUM_KEYS] {
+    core::array::from_fn(f)
+}
+
+fn heartbeat_answer(raw_on: bool) -> km::Response {
+    km::Response::Switch(km::SwitchState {
+        active: 2,
+        override_on: false,
+        raw_on,
+        pending: None,
+        keymap_page: 0,
+    })
+}
+
+fn set_modes_ack(n: usize) -> km::Response {
+    km::Response::Ack {
+        cmd: ev::SET_KEY_MODES,
+        status: Status::Ok,
+        detail: n as u16,
+    }
+}
+
+/// The page's test mode: read every slot's key modes, set every key raw, heartbeat, and on the way out put each key
+/// back (the modes it had that are not raw, grouped by slot and mode, normal first).
+fn test_mode_sessions(
+    prev: &[[KeyMode; NUM_KEYS]; 4],
+    beats: Vec<Value>,
+    fail_at: Option<usize>,
+) -> Vec<Value> {
+    let mut v = Vec::new();
+    for (s, m) in prev.iter().enumerate() {
+        v.push(km_step(
+            km::Request::GetKeyModes { slot: s as u8 },
+            &km::Response::KeyModes {
+                slot: s as u8,
+                modes: *m,
+            },
+        ));
+    }
+    for s in 0..4 {
+        let (status, n) = if fail_at == Some(s) {
+            (Status::Busy, 0)
+        } else {
+            (Status::Ok, NUM_KEYS)
+        };
+        v.push(km_step(
+            km::Request::SetKeyModes {
+                slot: s as u8,
+                mode: KeyMode::Raw,
+                target: Target::all(),
+            },
+            &km::Response::Ack {
+                cmd: ev::SET_KEY_MODES,
+                status,
+                detail: n as u16,
+            },
+        ));
+        if fail_at == Some(s) {
+            break;
+        }
+    }
+    v.extend(beats);
+    for (s, m) in prev.iter().enumerate() {
+        for mode in [KeyMode::Normal, KeyMode::Stream] {
+            let keys: Vec<usize> = (0..NUM_KEYS).filter(|&i| m[i] == mode).collect();
+            if !keys.is_empty() {
+                v.push(km_step(
+                    km::Request::SetKeyModes {
+                        slot: s as u8,
+                        mode,
+                        target: Target::keys(&keys),
+                    },
+                    &set_modes_ack(keys.len()),
+                ));
+            }
+        }
+    }
+    v
 }
 
 fn info_response(page_error: u8) -> Response {
@@ -384,7 +488,55 @@ fn sessions() -> Value {
         ),
     ];
 
+    // 6. test mode: slots with different previous modes (stream keys, a raw key), the first heartbeat says the keys
+    // are still down, the next ones that the host has them; then put back
+    let mixed = [
+        modes_where(|i| {
+            if i % 5 == 0 {
+                KeyMode::Stream
+            } else {
+                KeyMode::Normal
+            }
+        }),
+        modes_where(|_| KeyMode::Normal),
+        modes_where(|i| {
+            if i == 3 {
+                KeyMode::Raw
+            } else {
+                KeyMode::Normal
+            }
+        }),
+        modes_where(|i| {
+            if i == 0 || i == 75 {
+                KeyMode::Stream
+            } else {
+                KeyMode::Normal
+            }
+        }),
+    ];
+    let plain = [modes_where(|_| KeyMode::Normal); 4];
+    let test_mode = test_mode_sessions(
+        &mixed,
+        vec![
+            km_step(km::Request::HostHeartbeat, &heartbeat_answer(false)),
+            km_sticky(km::Request::HostHeartbeat, &heartbeat_answer(true)),
+        ],
+        None,
+    );
+    // 7. a key is held for good: the heartbeat never reports the keys as taken
+    let test_mode_blocked = test_mode_sessions(
+        &plain,
+        vec![km_sticky(
+            km::Request::HostHeartbeat,
+            &heartbeat_answer(false),
+        )],
+        None,
+    );
+    // 8. the board refuses the second slot: what was changed is put back
+    let test_mode_refused = test_mode_sessions(&plain, vec![], Some(1));
+
     json!({
+        "test_mode": test_mode, "test_mode_blocked": test_mode_blocked, "test_mode_refused": test_mode_refused,
         "clean": clean, "partial": partial, "give_up": give_up, "refused": refused, "missing": missing,
         "wrong_table": [step(Request::Info, &{
             let Response::Info(mut i) = info_response(0) else { unreachable!() };
@@ -454,10 +606,35 @@ fn vectors() -> Value {
             },
         ),
     ];
-    let requests: Vec<Value> = reqs
+    let mut requests: Vec<Value> = reqs
         .iter()
         .map(|(n, r)| json!({ "name": n, "bytes": hex(&r.encode()) }))
         .collect();
+    let km_reqs: Vec<(&str, km::Request)> = vec![
+        ("host_heartbeat", km::Request::HostHeartbeat),
+        ("get_key_modes_2", km::Request::GetKeyModes { slot: 2 }),
+        (
+            "set_key_modes_raw_all",
+            km::Request::SetKeyModes {
+                slot: 1,
+                mode: KeyMode::Raw,
+                target: Target::all(),
+            },
+        ),
+        (
+            "set_key_modes_stream_some",
+            km::Request::SetKeyModes {
+                slot: 3,
+                mode: KeyMode::Stream,
+                target: Target::keys(&[0, 9, 75]),
+            },
+        ),
+    ];
+    requests.extend(
+        km_reqs
+            .iter()
+            .map(|(n, r)| json!({ "name": n, "bytes": hex(&r.encode()) })),
+    );
 
     let mut answers = Vec::new();
     // Info with every field distinct
@@ -578,6 +755,60 @@ fn vectors() -> Value {
         "name": "extras", "request": cmd::GET_EXTRAS,
         "bytes": checked(cmd::GET_EXTRAS, &Response::Extras { slot: 2, mode: WasdMode::Analog, wasd: [4, 5, 6, 7], tap_hold: 0x0102 }),
         "expect": { "type": "extras", "slot": 2, "mode": 1, "wasd": [4, 5, 6, 7], "tap_hold": 0x0102 },
+    }));
+    // protocol 5: key modes, the heartbeat's answer, a mode change acknowledged
+    let modes = modes_where(|i| match i % 7 {
+        0 => KeyMode::Stream,
+        3 => KeyMode::Raw,
+        _ => KeyMode::Normal,
+    });
+    let b = km::Response::KeyModes { slot: 2, modes }.encode();
+    assert_eq!(
+        km::Response::decode(ev::GET_KEY_MODES, &b),
+        Some(km::Response::KeyModes { slot: 2, modes })
+    );
+    answers.push(json!({
+        "name": "key_modes", "request": ev::GET_KEY_MODES, "bytes": hex(&b),
+        "expect": { "type": "key_modes", "slot": 2, "modes": modes.iter().map(|m| *m as u8).collect::<Vec<_>>() },
+    }));
+    let mut bad_modes = b;
+    bad_modes[3] |= 3; // the value 3 is no mode
+    assert_eq!(km::Response::decode(ev::GET_KEY_MODES, &bad_modes), None);
+    answers.push(json!({ "name": "key_modes_bad_value", "request": ev::GET_KEY_MODES, "bytes": hex(&bad_modes), "expect": null }));
+    for (name, sw, expect) in [
+        (
+            "heartbeat_raw_on",
+            km::SwitchState {
+                active: 2,
+                override_on: true,
+                raw_on: true,
+                pending: None,
+                keymap_page: 2,
+            },
+            json!({ "type": "switch", "active": 2, "override": true, "raw_on": true, "pending": null, "keymap_page": 2 }),
+        ),
+        (
+            "heartbeat_pending",
+            km::SwitchState {
+                active: 1,
+                override_on: false,
+                raw_on: false,
+                pending: Some(3),
+                keymap_page: 0,
+            },
+            json!({ "type": "switch", "active": 1, "override": false, "raw_on": false, "pending": 3, "keymap_page": 0 }),
+        ),
+    ] {
+        let b = km::Response::Switch(sw).encode();
+        assert_eq!(
+            km::Response::decode(ev::HOST_HEARTBEAT, &b),
+            Some(km::Response::Switch(sw))
+        );
+        answers.push(json!({ "name": name, "request": ev::HOST_HEARTBEAT, "bytes": hex(&b), "expect": expect }));
+    }
+    answers.push(json!({
+        "name": "ack_set_key_modes", "request": ev::SET_KEY_MODES, "bytes": hex(&set_modes_ack(NUM_KEYS).encode()),
+        "expect": { "type": "ack", "cmd": ev::SET_KEY_MODES, "status": 0, "detail": NUM_KEYS },
     }));
     // reserved flag bits in a key's parameters: the decoder refuses the whole answer
     let mut reserved = resp.encode();
