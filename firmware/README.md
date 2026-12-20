@@ -210,7 +210,9 @@ cargo run -p lykboard-calib -- info        # firmware version, calibration state
 cargo run -p lykboard-calib -- calibrate   # hands off for ~4 s, then press every key to the bottom once
 cargo run -p lykboard-calib -- status      # per key: raw, rest, bottom, span, noise, clipping margin, flags
 cargo run -p lykboard-calib -- reset       # erase the stored page
-# WebHID page and the settings file: docs/USAGE.md "Settings file and the WebHID page"; rebuild the page with
+# settings (the board is the only truth; the file is a generated view): cargo run -p lykboard-calib -- config edit
+#   (also config dump / config apply FILE); format and keymux mapping: firmware/calib/CONFIG-FORMAT.md
+# WebHID page (status, calibration, read-only profile): docs/USAGE.md "Settings: config edit, and the WebHID page"; rebuild with
 #   python3 firmware/tools/build-webhid.py && node firmware/tools/check-webhid.js (after UPDATE_GOLDEN=1 cargo test -p steno-common --test webhid_golden)
 ```
 

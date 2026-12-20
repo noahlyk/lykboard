@@ -505,7 +505,24 @@ measures how fast each key's spring throws it back, which the [analog knobs](#an
 use to tell letting go from easing off. Slow releases are ignored; a key without a fast one uses a default
 (100 units/ms, the whole travel in 10 ms). Each calibration replaces the values; `calib knob speeds` shows them.
 
-## Settings file and the WebHID page
+## Settings: `config edit`, and the WebHID page
+
+The board is the only copy of its settings. A text file is a view of it, generated when you ask, in the style of
+keymux's `config.ron`: timing, remaps and layers in keymux's names, plus the keyboard-only parts (keys and rapid
+trigger, SOCD, analog WASD, depth binds, depth strokes, key modes, LEDs) and the calibration (read only). Every
+setting has a comment that says what it does and what is recommended.
+
+```
+calib config edit [--save] [--yes]      # opens $VISUAL / $EDITOR (vi) on the board's settings; on save it checks the
+                                        # whole file, shows the diff against the board and asks; y applies
+calib config dump [FILE]                # print the settings (pipes: calib config dump | grep ...)
+calib config apply FILE [--dry-run] [--save]
+```
+
+`edit` does nothing if you leave the file unchanged, if it does not check out (it names the line and keeps your file so
+you can fix it), or if you answer no. Writes go to RAM; `--save` also writes flash. There is no settings file to keep:
+`edit` always starts from the board, so there is nothing to drift. The format, the key notation and the keymux field
+mapping (and the keymux fields the board ignores, with a note on apply) are in `firmware/calib/CONFIG-FORMAT.md`.
 
 `docs/webhid/index.html` is one static page (no server, no network) for Chrome or Edge. Open it with
 `xdg-open docs/webhid/index.html`, or from a terminal in the repo `python3 -m http.server 8000 --directory docs/webhid`
@@ -514,19 +531,9 @@ and `http://localhost:8000/`. WebHID needs a secure context: `file://` and `loca
 nothing. On Linux the hidraw node needs the udev rule `firmware/tools/50-lykboard.rules` (it already covers the
 board, 1209:0001), and the browser's device chooser lists only the vendor interface. The page shows what
 `lykboard-calib info` and `status` show, runs the same calibration as `calibrate` (rest, then every key to the
-bottom; progress per key on the key map, live depth of pressed keys, a result per key with the held-down noise), reads
-the active profile (read only) and reads, downloads, loads and applies the settings file.
-
-```
-calib config dump [FILE]                    # every slot (keys, SOCD, WASD) and the calibration, as text
-calib config apply FILE [--dry-run] [--save] [--yes]
-calib config pull [--dir DIR] [--yes] [--save]   # newest lykboard-config-*.toml from the download folder
-```
-
-The file format is in `docs/webhid/FORMAT.md`. `pull` is the way back from the page: the page's "Download file" saves
-`lykboard-config-<date>.toml`, `pull` shows the diff against the board, asks, applies, and files it as
-`~/.config/lykboard/config.toml` (the old one as `config.toml.prev`). It only runs when you type it. The page's
-calibration and the CLI's are the same flow, except that the page leaves out the optional spring-speed step.
+bottom; progress per key on the key map, live depth of pressed keys, a result per key with the held-down noise) and
+reads the active profile (read only). It does not read, download or write the settings file. The page's calibration
+and the CLI's are the same flow, except that the page leaves out the optional spring-speed step.
 
 ## Everything else
 
