@@ -38,6 +38,8 @@ pub mod addr {
     pub const UICR_END: u32 = 0x1000_2000;
     pub const UICR_PSELRESET0: u32 = 0x1000_1200;
     pub const UICR_PSELRESET1: u32 = 0x1000_1204;
+    /// `UICR.APPROTECT`: from build code F on, the improved access port protection (see `needs_hw_disable`).
+    pub const UICR_APPROTECT: u32 = 0x1000_1208;
     pub const NVMC: u32 = 0x4001_E000;
     pub const NVMC_READY: u32 = NVMC + 0x400;
     pub const NVMC_CONFIG: u32 = NVMC + 0x504;
@@ -53,6 +55,19 @@ pub const NVMC_REN: u32 = 0;
 pub const NVMC_WEN: u32 = 1;
 pub const NVMC_EEN: u32 = 2;
 pub const PAGE_SIZE: u32 = 4096;
+/// `UICR.APPROTECT` = HwDisabled.
+pub const APPROTECT_HW_DISABLED: u32 = 0x0000_005A;
+/// The first nRF52840 build code with the improved access port protection (embassy-nrf's `APPROTECT_MIN_BUILD_CODE`).
+pub const APPROTECT_MIN_BUILD: u8 = b'F';
+
+/// Whether this chip needs `UICR.APPROTECT` = HwDisabled to stay open after a reset.
+///
+/// From FICR `INFO.VARIANT` (ASCII "AAF0": the third letter is the build code). Without the word the access port is closed again by every reset, and the app writes
+/// the word itself on its first boot (embassy-nrf `init`) and then resets once more.
+pub const fn needs_hw_disable(variant: u32) -> bool {
+    (variant >> 8) as u8 >= APPROTECT_MIN_BUILD
+}
+
 /// The value of `UICR.PSELRESET[n]` that makes P0.18 the reset pin: pin 18, port 0, connected (bit 31 clear).
 pub const PSELRESET_P0_18: u32 = 18;
 
@@ -347,8 +362,18 @@ impl<'a, 'p, P: SwdPort> Nrf<'a, 'p, P> {
         self.attempt(|n| Ok(n.swd.ap_read(CTRL_AP, ctrl::ERASEALLSTATUS)? & 1 == 1))
     }
 
-    /// After the erase: reset, reconnect (the debug domain is powered again) and check that the chip is open.
+    /// After the erase: makes sure the chip is open and reads it again.
+    ///
+    /// Newer silicon (build code F and later) leaves the access port open after the erase until the next reset, and
+    /// closes it again at that reset while `UICR.APPROTECT` is blank: so the port is looked at first and the chip is
+    /// reset only if it is still closed (older silicon opens at the reset). Either way the chip stays unreset when
+    /// it is open, and the caller writes `UICR.APPROTECT` before the next reset (`needs_hw_disable`).
     pub fn erase_all_finish(&mut self) -> Result<Info, NrfError> {
+        let open_now =
+            self.attempt(|n| Ok(n.swd.ap_read(CTRL_AP, ctrl::APPROTECTSTATUS)? & 1 == 1))?;
+        if open_now {
+            return self.attempt(|n| n.lock_and_ficr(DPIDR));
+        }
         self.attempt(Self::ctrl_reset)?;
         let info = self.probe()?;
         if info.lock == Lock::Locked {

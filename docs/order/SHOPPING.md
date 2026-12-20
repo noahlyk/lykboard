@@ -33,7 +33,7 @@ Placeholders inside NEXT/LATER that are not quotes: case + caps + dongle shells 
 6. **Switches and keycaps: priced, HOLD.** Buy the switches after the 10 samples pass and the board is assembled; keycap sample 5 first, then 71.
 7. **STM32F723E-DISCO: SKIP.** It was the gate before the PCB order; the PCB is bought.
 8. **Print order: HOLD until the manufacturability pass (docs/manufacturing-package/) is landed**; the case changes with the standoff length. Request text is below.
-9. **SWD probe: Pico H 5.50 (SparkFun)**, marked "skip if you own a probe".
+9. **SWD probe: Pico H 5.50 (SparkFun), now OPTIONAL (fallback).** The keyboard's own F723 can do the first flash of its E73 (`firmware/docs/swd-flash.md`, never run on a chip); buy the probe only if you want the dongle flashed without wiring it to J800, or as insurance until the F723 path has worked once.
 10. **Assumed owned** (confirm): iron, hot air, flux, solder, paste, wick, tweezers, magnifier, isopropyl, Kapton, 30 AWG wire. Soldering tools are not on any list.
 
 ## NOW: wired bring-up and first assembly
@@ -57,7 +57,7 @@ Subtotal required: 0.00. All electronics for the wired board are bought (coverag
 |---|---|---|---|---|---|---:|---:|---|---|---|---|
 | E73-2G4M08S1C radio module | U800 on the keyboard: 1 + 1 spare (the dongle v3 uses BC840M, so no third) | 2 | 0 | 2 | Ebyte direct (ebyteiot.com) or RobotShop | 6.54 | 13.08 | cart 2026-12-15; RobotShop 6.50 incl. tariffs (search summary 2026-12-17) | IN CART | https://ebyteiot.com/cart/48424537620685:1 (adds 1) | Code ebyteiot = 10% off (site banner read 2026-12-17). Free shipping only over 89.99 and China Post only; shipping for 13 USD not seen. Ebyte product URL guess returned 404: use the cart link. LCSC lists C356849 again (99 in stock in a search summary) but do not use LCSC (customs). |
 | LiPo cell YDL 403450, 650 mAh, 4 x 34 x 52 mm, protected, JST PH2.0 | J700 (cad/src/wireless.py bay) | 1 | 0 | 1 | YDL Battery | 3.73 | 3.73 | cart 2026-12-15 | IN CART | https://ydlbattery.com/cart/48361899360409:1 | Shipping not seen. Red wire = +; meter against J700 pin 1 before plugging. Charge only at 0-45 C. Seller figures, thickness unverified. |
-| Raspberry Pi Pico H (SWD probe running probe firmware) | first flash of E73 (J800) and BC840M (dongle SWD pads) | 1 | confirm | 1 | SparkFun | 5.50 | 5.50 | 2026-12-17 page read, in stock | TO BUY | https://www.sparkfun.com/raspberry-pi-pico-h.html | SKIP if you already own any SWD probe (CMSIS-DAP, ST-Link). Alternative: ST-Link V2 clone about 16 USD (eBay search summary). Shipping not seen. |
+| Raspberry Pi Pico H (SWD probe running probe firmware) | first flash of E73 (J800) and BC840M (dongle SWD pads) | 1 | confirm | 1 | SparkFun | 5.50 | 5.50 | 2026-12-17 page read, in stock | OPTIONAL | https://www.sparkfun.com/raspberry-pi-pico-h.html | OPTIONAL since 2026-12-20: the keyboard flashes its own E73 from the F723 (`lykboard-calib radio swd-flash`, `firmware/docs/swd-flash.md`; written and model-tested, never run on a chip). A probe is the fallback: the dongle first flash if you do not want to wire it to J800, a dead or unflashed F723, a chip the F723 path cannot unlock. SKIP if you already own any SWD probe (CMSIS-DAP, ST-Link). Alternative: ST-Link V2 clone about 16 USD (eBay search summary). Shipping not seen. |
 | Jade switch 70-pack (80 with the 10 samples) | 76 keys + 4 spare | 70 | 10 | 70 | Thock King | 56.00 | 56.00 | cart 2026-12-15; page read 2026-12-17: $8.00 per 10, ship 4.95, free over 99 | HOLD | https://www.thockking.com/cart/52285178544344:1 | Buy after the board is assembled AND the 10 samples pass the measurements (docs/bringup.md A). Code THOCK-HOLIDAY-2026 (10% off) may expire: check. Total about 60.95 with shipping (56.00 + 4.95). Alternative: NuPhy 70-count 55.95 (search summary). |
 | F5 flat 1u keycaps, sample | cap fit and bottom-out check | 5 | 0 | 5 | SP Keyboards | 1.50 | 7.50 | page read 2026-12-17: 1.50 each; colour options not read | HOLD | https://spkeyboards.com/cart/49974881878294:5 | Black availability unverified. Buy when the board is assembled (needs a switch in a plate to test). |
 | F5 flat 1u keycaps, rest to 76 | 76 keys | 71 | 0 | 71 | SP Keyboards | 1.50 | 106.50 | as above | HOLD | https://spkeyboards.com/products/f15-profile-flat-keycaps | Only after the sample fits. Shipping calculated at checkout. Largest single cost. |
@@ -74,7 +74,7 @@ Subtotal required: 0.00. All electronics for the wired board are bought (coverag
 | Spring + pin for push-push eject (OPTIONAL) | dongle eject, calculated only (cad/src/pushpush.py) | 1 + 1 | 0 | 2 | McMaster / Amazon / DigiKey | 7.00 | 7.00 | not verified | OPTIONAL | music-wire compression spring OD 5.0 x wire 0.50 x free 22 mm, closed and ground ends, 18 active coils; steel pin 0.6-0.8 mm | Spec read from pushpush.py; no catalogue number checked. Buy a few springs (rate 0.38 N/mm). Wait until the push-push design is printed and the dongle works. |
 | STM32F723E-DISCO (old gate board) | USB HS test before PCB order | 1 | 0 | 0 | ST estore | 39.46 | 0.00 | - | SKIP | https://estore.st.com | The PCB is already bought, so this gate is moot. Skip unless the real board fails HS USB. |
 
-Subtotal NEXT: 343.44 (of which 90.00 print placeholder, about 47 hardware estimates). Buy order inside NEXT: radio + cell + probe first (small, no dependency), switches + keycap sample after the board is assembled, print and hardware after the height job.
+Subtotal NEXT: 343.44 (of which 90.00 print placeholder, about 47 hardware estimates, 5.50 the now optional Pico). Buy order inside NEXT: radio + cell (+ the optional probe) first (small, no dependency), switches + keycap sample after the board is assembled, print and hardware after the height job.
 
 ## LATER: dongle (wireless, optional)
 
@@ -188,7 +188,7 @@ Full background and the Xometry field table: `docs/manufacturing.md` section 3b.
 | # | Order | When | Why | Est. USD |
 |---|---|---|---|---:|
 | 0 | Nothing | now | Wired bring-up needs no purchase. Confirm the NOW tools. | 0 |
-| 1 | Ebyte (2 E73) + YDL cell + SparkFun Pico H | when you start the wireless side | 3 small shops, no dependency; E73 and Pico are needed to flash the radio. Different shops, so 3 shipments. | about 22 + shipping |
+| 1 | Ebyte (2 E73) + YDL cell (+ SparkFun Pico H, optional) | when you start the wireless side | 2 small shops (3 with the probe), no dependency; the E73 is flashed by the keyboard itself (F723, `swd-flash`), the Pico is the fallback. Different shops, so separate shipments. | about 22 + shipping |
 | 2 | Thock King 70-pack, then SP Keyboards 5 caps | after the board is assembled and the samples pass | Cash: the two biggest parts spend only when the board is proven. Thock King is free shipping over 99, so it ships at 4.95. | 60.95 + 7.50 |
 | 3 | SP Keyboards 71 caps | after the sample caps fit | | 106.50 + ship |
 | 4 | Hardware (standoffs, spacers, washers, screws, tape, feet, paint) | now (sizes are final) | Lengths are final: 8.0 hex standoffs, 1.0 spacer + washer. If DigiKey/Mouser stock the standoffs, add them to order 5 and save a shipment. | about 47 |

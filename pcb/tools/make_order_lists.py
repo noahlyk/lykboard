@@ -92,7 +92,7 @@ elif not any(l[0] == "C780036" for l in lcsc):
     lcsc.append(["C780036", 5, "XKB5858-Z-F latching power button SW_XKB5858-Z-F (SW700; LCSC min 5)"])
 # other vendors: E73 (not at LCSC), the cell, and the Mouser parts (also in mouser.csv)
 other.append(["LiPo YDL 403450 650 mAh 4x34x52 protected, JST PH2.0", 1, 1, "https://ydlbattery.com/cart/48361899360409:1 (3.73); check red wire against J700 pin 1", "J700 cell"])
-other.append(["Raspberry Pi Pico H (SWD probe)", "-", 1, "SparkFun DEV-20172 5.50; skip if a probe is owned", "-"])
+other.append(["Raspberry Pi Pico H (SWD probe)", "-", 1, "OPTIONAL fallback (the F723 flashes the keyboard E73: firmware/docs/swd-flash.md); SparkFun DEV-20172 5.50; skip if a probe is owned", "-"])
 for old in ("maxgaming.csv", "lcsc-bom.csv", "mouser-paste.txt", "digikey-paste.txt", "digikey.csv"):      # earlier file names
     try:
         os.remove(os.path.join(OUT, old))

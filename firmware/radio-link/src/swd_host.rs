@@ -9,6 +9,7 @@
 //! already has, so a lost answer costs one report, not a second write of a flash word. An answer that says the
 //! service stands somewhere else (`BAD_OFFSET`) moves the sender there: a dropped window is resumed, not restarted.
 
+use crate::swd_nrf::{APPROTECT_HW_DISABLED, addr::UICR_APPROTECT, needs_hw_disable};
 use crate::swd_service::{Answer, CHUNK, Mode, Request, SERVICE_VERSION, WireInfo, code, op};
 use crate::vendor::result;
 
@@ -422,13 +423,25 @@ pub fn flash<L: Link>(
         say(Progress::Connected(before));
         let after = erase(l, &mut rep, say)?;
         rep.info = Some(after);
+        // newer silicon: keep the access port open across resets (written like any other UICR word)
+        let hw_disable = APPROTECT_HW_DISABLED.to_le_bytes();
+        let extra = Segment {
+            addr: UICR_APPROTECT,
+            data: &hw_disable,
+        };
+        let needs = needs_hw_disable(after.variant)
+            && !plan
+                .segments
+                .iter()
+                .any(|s| s.addr <= UICR_APPROTECT && UICR_APPROTECT < s.addr + s.data.len() as u32);
+        let total = total + if needs { 4 } else { 0 };
         let mut done = 0;
-        for s in plan.segments {
+        for s in plan.segments.iter().chain(needs.then_some(&extra)) {
             write_segment(l, s, done, total, &mut rep, say)?;
             done += s.data.len() as u32;
         }
         let mut done = 0;
-        for s in plan.segments {
+        for s in plan.segments.iter().chain(needs.then_some(&extra)) {
             verify_segment(l, s, done, total, &mut rep, say)?;
             done += s.data.len() as u32;
         }

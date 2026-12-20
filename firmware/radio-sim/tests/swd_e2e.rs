@@ -700,3 +700,48 @@ fn the_estimate_for_250_and_500_kilobytes() {
         let _ = op::STATUS;
     }
 }
+
+#[test]
+fn newer_silicon_gets_its_access_port_kept_open_and_older_does_not_need_it() {
+    let app = test_image(6000, 33);
+    let segs = [Segment {
+        addr: 0x7000,
+        data: &app,
+    }];
+    for improved in [false, true] {
+        let mut sim = SimNrf::locked();
+        sim.improved_approtect = improved;
+        let mut rig = Rig::new(sim);
+        flash_ok(&mut rig, &segs);
+        check_flash(&rig.sim, &segs);
+        // the module was reset into the image: on newer silicon the port would be closed now without the UICR word
+        assert!(
+            !rig.sim.approtect,
+            "improved {improved}: the access port is closed after the reset"
+        );
+        assert_eq!(
+            rig.sim.uicr_word(0x1000_1208),
+            if improved { 0x5A } else { 0xFFFF_FFFF },
+            "improved {improved}"
+        );
+        assert!(rig.sim.resets >= 2);
+        rig.assert_parked();
+        // and a second flash of the same chip works again
+        flash_ok(&mut rig, &segs);
+        check_flash(&rig.sim, &segs);
+    }
+}
+
+#[test]
+fn newer_silicon_without_the_uicr_word_closes_at_the_reset() {
+    // the model's own rule, so that the test above means something
+    let mut sim = SimNrf::new();
+    sim.improved_approtect = true;
+    let mut rig = Rig::new(sim);
+    let (mut say, mut wait) = quiet();
+    swd_host::recover(&mut rig, 1000, &mut say, &mut wait).unwrap();
+    // recover leaves the chip erased and open; the next reset closes it
+    rig.sim.nreset(true);
+    rig.sim.nreset(false);
+    assert!(rig.sim.approtect);
+}

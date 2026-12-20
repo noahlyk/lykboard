@@ -139,6 +139,10 @@ pub struct SimNrf {
     pub powerup_polls: u32,
     pub flash_word_ns: u64,
     pub reset_drops_dp: bool,
+    /// Silicon with the improved APPROTECT (nRF52840 build code F and later): an erase leaves the port open until the
+    /// next reset, every reset closes it again unless `UICR.APPROTECT` = 0x5A. Older silicon opens at the first reset
+    /// after an erase.
+    pub improved_approtect: bool,
     // ---- faults ----
     faults: VecDeque<(u64, Fault)>,
     wait_left: u32,
@@ -203,6 +207,7 @@ impl SimNrf {
             powerup_polls: 2,
             flash_word_ns: 41_000,
             reset_drops_dp: false,
+            improved_approtect: false,
             faults: VecDeque::new(),
             wait_left: 0,
             tear_next: false,
@@ -313,7 +318,11 @@ impl SimNrf {
             self.flash.fill(0xFF);
             self.uicr.fill(0xFF);
             self.writes.clear();
-            self.unlock_on_reset = true;
+            if self.improved_approtect {
+                self.approtect = false;
+            } else {
+                self.unlock_on_reset = true;
+            }
         }
     }
 
@@ -334,6 +343,10 @@ impl SimNrf {
         if self.unlock_on_reset && self.erase_until_ns.is_none() {
             self.approtect = false;
             self.unlock_on_reset = false;
+        }
+        if self.improved_approtect && self.erase_until_ns.is_none() {
+            // closed at every reset unless the UICR says HwDisabled
+            self.approtect = self.uicr_word(0x1000_1208) != 0x5A;
         }
         self.nvmc_config = 0;
         if self.reset_drops_dp {
@@ -377,7 +390,11 @@ impl SimNrf {
         match addr {
             0..0x0010_0000 => Ok(self.word(addr & !3)),
             0x1000_0100 => Ok(0x0005_2840),
-            0x1000_0104 => Ok(0x4141_4430),
+            0x1000_0104 => Ok(if self.improved_approtect {
+                0x4141_4630
+            } else {
+                0x4141_4430
+            }),
             0x1000_010C => Ok(256),
             0x1000_0110 => Ok(1024),
             0x1000_0000..0x1000_1000 => Ok(0),
