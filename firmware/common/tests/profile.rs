@@ -648,8 +648,8 @@ fn resign_vec(b: &mut [u8]) {
 }
 
 #[test]
-fn the_page_version_is_5_and_a_version_5_page_keeps_slot_3() {
-    assert_eq!(PAGE_VERSION, 5);
+fn the_page_version_is_6_and_a_version_6_page_keeps_slot_3() {
+    assert_eq!(PAGE_VERSION, 6);
     let mut set = custom_set();
     set.slots[RAW_SLOT]
         .set_all_keys(
@@ -662,8 +662,54 @@ fn the_page_version_is_5_and_a_version_5_page_keeps_slot_3() {
         )
         .unwrap();
     let page = set.serialize();
-    assert_eq!(u16::from_le_bytes([page[4], page[5]]), 5);
+    assert_eq!(u16::from_le_bytes([page[4], page[5]]), 6);
     assert_eq!(ProfileSet::deserialize(&page), Ok(set), "tuned raw is kept");
+}
+
+/// A version 5 page (before Plover HID) loads with every slot's mode off and slot 3 kept; a page of the current
+/// version keeps the mode; the next save writes version 6.
+#[test]
+fn a_version_5_page_loads_with_plover_off_and_a_version_6_page_keeps_the_mode() {
+    use steno_common::plover::Mode;
+    let mut set = custom_set();
+    set.slots[2].stroke.enabled = true;
+    set.slots[RAW_SLOT].keys[4].actuation = 650;
+    let mut v5 = set.serialize().to_vec();
+    v5[4..6].copy_from_slice(&PAGE_VERSION_V5.to_le_bytes());
+    resign_vec(&mut v5);
+    let loaded = ProfileSet::deserialize(&v5).expect("a version 5 page loads");
+    assert_eq!(loaded, set, "everything as saved, slot 3 included");
+    assert!(loaded.slots.iter().all(|s| s.stroke.plover == Mode::Off));
+    assert_eq!(
+        u16::from_le_bytes([loaded.serialize()[4], loaded.serialize()[5]]),
+        6
+    );
+    // version 5 never had a mode: a nonzero byte there is no version 5 page
+    let at = HEADER_LEN + 2 * SLOT_LEN + SLOT_LEN_V2 + 1;
+    let mut odd = set.serialize().to_vec();
+    odd[at] = 1;
+    odd[4..6].copy_from_slice(&PAGE_VERSION_V5.to_le_bytes());
+    resign_vec(&mut odd);
+    assert_eq!(
+        ProfileSet::deserialize(&odd),
+        Err(PageError::BadContent(2))
+    );
+    // version 6 keeps the mode, per slot
+    for mode in [Mode::Mirror, Mode::Machine] {
+        let mut set = custom_set();
+        set.slots[2].stroke.plover = mode;
+        let back = ProfileSet::deserialize(&set.serialize()).unwrap();
+        assert_eq!(back.slots[2].stroke.plover, mode);
+        assert_eq!(back.slots[1].stroke.plover, Mode::Off);
+    }
+    // a mode that does not exist is refused
+    let mut bad = custom_set().serialize().to_vec();
+    bad[at] = 3;
+    resign_vec(&mut bad);
+    assert_eq!(
+        ProfileSet::deserialize(&bad),
+        Err(PageError::BadContent(2))
+    );
 }
 
 #[test]
@@ -690,10 +736,10 @@ fn an_old_page_with_a_practice_slot_loads_and_slot_3_becomes_raw() {
         assert_eq!(loaded.slots[n], set.slots[n], "slot {n}");
     }
     assert_eq!(loaded.boot_slot, set.boot_slot);
-    // the next save writes version 5
+    // the next save writes the current version
     assert_eq!(
         u16::from_le_bytes([loaded.serialize()[4], loaded.serialize()[5]]),
-        5
+        PAGE_VERSION
     );
     // a page of a version nobody wrote is still refused
     let mut bad = old.clone();

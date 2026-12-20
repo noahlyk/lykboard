@@ -38,7 +38,7 @@ include!(concat!(env!("OUT_DIR"), "/keytable.rs"));
 /// Number of mux select states in one full scan.
 pub const SCAN_STEPS: usize = MUX_CHANNELS;
 
-const fn str_eq(a: &str, b: &str) -> bool {
+pub const fn str_eq(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     if a.len() != b.len() {
         return false;

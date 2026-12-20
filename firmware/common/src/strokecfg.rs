@@ -9,6 +9,9 @@
 //! deep somebody types enters only through measurement. What a slot holds:
 //!
 //! - `enabled`;
+//! - `plover`: what the slot does with Plover HID (`plover::Mode`: off, mirror, machine; default off). It is not a
+//!   depth-stroke setting, but it lives in the same per-slot block (parameter byte 1) and is edited with
+//!   `calib stroke plover`;
 //! - per key, `reach`: the depth (percent of travel) of the shallowest deliberate press of that key, measured from a
 //!   capture (`calib stroke reach-from`); a manual value is a correction of a wrong measurement;
 //!
@@ -20,6 +23,7 @@
 //! starting points, UNVERIFIED on hardware, flagged GUESS in the design note.
 
 use crate::keytable::{KEY_IDS, NUM_KEYS};
+pub use crate::plover::Mode as PloverMode;
 
 /// Bytes of the parameters on the wire and in the page, before the per-key reach.
 pub const PARAMS_LEN: usize = 16;
@@ -109,6 +113,8 @@ pub struct DepthStrokeCfg {
     pub enabled: bool,
     /// Per key: the depth (percent of travel) of the shallowest deliberate press of this key.
     pub reach: [u8; NUM_KEYS],
+    /// Plover HID (`plover`): off, mirror or machine. Only the steno slot looks at it.
+    pub plover: PloverMode,
 }
 
 impl DepthStrokeCfg {
@@ -118,6 +124,7 @@ impl DepthStrokeCfg {
         Self {
             enabled: false,
             reach: default_reach(),
+            plover: PloverMode::Off,
         }
     }
 
@@ -136,18 +143,20 @@ impl DepthStrokeCfg {
     pub fn encode_params(&self) -> [u8; PARAMS_LEN] {
         let mut b = [0u8; PARAMS_LEN];
         b[0] = u8::from(self.enabled);
+        b[1] = self.plover as u8;
         b
     }
 
     /// Structural decode of the parameters on top of `self` (the reach stays), then `validate`.
     pub fn decode_params(&self, b: &[u8]) -> Option<Self> {
         let b = b.get(..PARAMS_LEN)?;
-        if b[0] & !flag::ALL != 0 || b[1..].iter().any(|&x| x != 0) {
+        if b[0] & !flag::ALL != 0 || b[2..].iter().any(|&x| x != 0) {
             return None;
         }
         let c = Self {
             enabled: b[0] & flag::ENABLED != 0,
             reach: self.reach,
+            plover: PloverMode::from_u8(b[1])?,
         };
         c.validate().ok()?;
         Some(c)
@@ -167,6 +176,14 @@ impl DepthStrokeCfg {
         let mut base = Self::OFF;
         base.reach.copy_from_slice(&b[PARAMS_LEN..]);
         base.decode_params(&b[..PARAMS_LEN])
+    }
+
+    /// A block of a version 4 or 5 page (before Plover HID): parameter byte 1 must be 0 and the mode is off.
+    pub fn decode_v5(b: &[u8]) -> Option<Self> {
+        if *b.get(1)? != 0 {
+            return None;
+        }
+        Self::decode(b)
     }
 
     /// A version 3 page's block (it had a dial and a window): only its reach is kept, the feature is off and the
@@ -225,11 +242,30 @@ mod tests {
     }
 
     #[test]
+    fn plover_mode_is_parameter_byte_one() {
+        assert_eq!(DepthStrokeCfg::OFF.plover, PloverMode::Off);
+        for m in [PloverMode::Off, PloverMode::Mirror, PloverMode::Machine] {
+            let mut c = DepthStrokeCfg::OFF;
+            c.plover = m;
+            let b = c.encode();
+            assert_eq!(b[1], m as u8);
+            assert_eq!(b[0], 0, "the mode is not a depth-stroke flag");
+            assert_eq!(DepthStrokeCfg::decode(&b), Some(c));
+        }
+        // a block written before Plover HID has byte 1 = 0 and loads with the mode off; a nonzero one is no such block
+        let mut old = DepthStrokeCfg::OFF.encode();
+        assert_eq!(DepthStrokeCfg::decode_v5(&old), Some(DepthStrokeCfg::OFF));
+        old[1] = 1;
+        assert_eq!(DepthStrokeCfg::decode_v5(&old), None);
+    }
+
+    #[test]
     fn decode_refuses_bad_bytes() {
         let good = DepthStrokeCfg::OFF.encode();
         for (at, v) in [
             (0, 2u8),
-            (1, 1),
+            (1, 3),
+            (2, 1),
             (3, 255),
             (4, 1),
             (15, 1),

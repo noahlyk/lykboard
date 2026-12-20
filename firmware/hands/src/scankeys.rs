@@ -5,12 +5,20 @@
 //! still held when it ends stays out until it is let go. [`Scan::any_down`] is about the fingers, whatever was
 //! taken: the steno mode (strokes) starts and ends only when it is false, i.e. with all keys up; a profile switch
 //! does not wait.
+//!
+//! **Plover HID** (`steno_common::plover`): the steno slot's mode decides. `Off`: nothing changes. `Mirror`: the
+//! same strokes go to the brain as ever, and the state of the steno keys (the depth-stroke engine's arrived keys when
+//! the slot enables it, else the keys the rapid-trigger engine says are down: what the capture sees) is also reported
+//! as a bitmap whenever it changes ([`ScanKeys::take_plover`]), brain or no brain. `Machine`: the steno keys are
+//! taken out, so the board types nothing from them and the brain gets no stroke (it stays idle), and the bitmap is
+//! reported the same way. Reports stop (one all-zero report) when the slot is left or the mode goes off.
 
 use crate::capture::{Capture, StenoMap};
 use crate::depthstroke::DepthStroke;
 use crate::link::HandsLink;
 use crate::mode::{Mode, ModeSwitch};
 use steno_common::keytable::{NUM_KEYS, key_index};
+use steno_common::plover::{self, Mode as PloverMode, Reporter};
 use steno_common::refs::Refs;
 use steno_common::strokecfg::DepthStrokeCfg;
 use steno_protocol::link::{keys as typed, repeat};
@@ -61,6 +69,12 @@ pub struct ScanKeys {
     pub dropped: u32,
     /// The top-left key was down last scan
     esc_down: bool,
+    /// Plover HID: when a report is due
+    plover: Reporter,
+    /// A report waiting for [`Self::take_plover`]
+    plover_out: Option<[u8; plover::REPORT_LEN]>,
+    /// Machine mode ran last scan
+    machine: bool,
 }
 
 impl Default for ScanKeys {
@@ -79,6 +93,9 @@ impl ScanKeys {
             muted: [false; NUM_KEYS],
             dropped: 0,
             esc_down: false,
+            plover: Reporter::new(),
+            plover_out: None,
+            machine: false,
         }
     }
 
@@ -114,14 +131,47 @@ impl ScanKeys {
 
     /// One scan. `keys` are the keys the rapid-trigger engine says are down; with `depths` whose settings are enabled the
     /// steno keys are instead judged by depth and speed (`depthstroke`), and everything after that (chords, the
-    /// brain's first-up question, repeat) is as it was.
+    /// brain's first-up question, repeat) is as it was. Plover HID is off.
     pub fn scan_depth(
+        &mut self,
+        link: &mut HandsLink,
+        steno_profile: bool,
+        calibrating: bool,
+        keys: [bool; NUM_KEYS],
+        depths: Option<Depths<'_>>,
+        ms: u32,
+    ) -> Scan {
+        self.scan_plover(
+            link,
+            steno_profile,
+            calibrating,
+            keys,
+            depths,
+            PloverMode::Off,
+            ms,
+        )
+    }
+
+    /// The report for the host's Plover HID interface the last scan made, once.
+    pub const fn take_plover(&mut self) -> Option<[u8; plover::REPORT_LEN]> {
+        self.plover_out.take()
+    }
+
+    /// The Plover HID bitmap the host has now.
+    pub const fn plover_bitmap(&self) -> u64 {
+        self.plover.current()
+    }
+
+    /// [`Self::scan_depth`] with the steno slot's Plover HID `mode` (only looked at while `steno_profile`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn scan_plover(
         &mut self,
         link: &mut HandsLink,
         steno_profile: bool,
         calibrating: bool,
         mut keys: [bool; NUM_KEYS],
         depths: Option<Depths<'_>>,
+        mode: PloverMode,
         ms: u32,
     ) -> Scan {
         // A key still held after its stroke was committed (depth mode) is a finger on the board too
@@ -129,21 +179,64 @@ impl ScanKeys {
         if calibrating {
             self.muted = keys;
             self.clear();
+            self.plover_step(false, &keys);
+            self.machine = false;
             return Scan {
                 keys: [false; NUM_KEYS],
                 any_down,
             };
         }
+        let machine = steno_profile && mode == PloverMode::Machine;
+        // Machine mode ended with steno keys held: they were taken out, so they stay out until let go (they are
+        // not steno keys pressed now, and not plain keys that were never pressed)
+        if self.machine && !machine {
+            for (i, k) in keys.iter().enumerate() {
+                if *k && self.capture.map().is_steno(i) {
+                    self.muted[i] = true;
+                }
+            }
+        }
+        self.machine = machine;
         for (k, m) in keys.iter_mut().zip(self.muted.iter_mut()) {
             *m &= *k;
             *k &= !*m;
         }
+        let report = steno_profile && mode.reports();
         let was = self.mode.mode();
-        let mode = self.mode.update(steno_profile, link.alive(ms), !any_down);
-        if mode == Mode::Plain {
-            self.clear();
+        let steno_mode = self
+            .mode
+            .update(steno_profile && !machine, link.alive(ms), !any_down);
+        if machine || steno_mode == Mode::Plain {
+            // No strokes: plain keys (no brain, or not the steno profile), or the steno keys taken out (machine)
+            self.capture.clear();
+            self.down = [false; NUM_KEYS];
+            self.esc_down = false;
+            let depths = depths.filter(|d| d.cfg.enabled);
+            match (report, depths) {
+                (true, Some(d)) => {
+                    // the engine's arrived keys, as in steno with the brain
+                    let state = self.depth_state(&d);
+                    self.plover_step(true, &state);
+                }
+                (true, None) => {
+                    self.depth.reset_state();
+                    self.plover_step(true, &keys);
+                }
+                (false, _) => {
+                    self.depth.reset_state();
+                    self.plover_step(false, &keys);
+                }
+            }
+            if machine {
+                for (i, k) in keys.iter_mut().enumerate() {
+                    if self.capture.map().is_steno(i) {
+                        *k = false;
+                    }
+                }
+            }
             return Scan { keys, any_down };
         }
+        let steno_down = keys;
         if was == Mode::Plain {
             link.key(typed::ENTERED);
         }
@@ -172,25 +265,15 @@ impl ScanKeys {
                 }
                 *d = false;
             }
-            return self.finish(link, keys, any_down, ms);
+            let scan = self.finish(link, keys, any_down, ms);
+            self.plover_after(report, &steno_down);
+            return scan;
         };
         // Depth mode: the detector's key states stand in for the steno keys. Whatever calibration muted reads as up.
         if leaving || pressed_esc {
             self.depth.reset_state();
         }
-        let mut depth = *depths.depth;
-        for (x, m) in depth.iter_mut().zip(&self.muted) {
-            if *m {
-                *x = 0;
-            }
-        }
-        let virt = *self.depth.step(
-            depths.cfg,
-            depths.refs,
-            self.capture.map(),
-            &depth,
-            depths.now_us,
-        );
+        let virt = self.depth_state(&depths);
         // A stroke commits as one scan's key-ups, and a key that lands in the same scan starts the next one: the key-ups
         // go first
         for pass in [false, true] {
@@ -205,7 +288,43 @@ impl ScanKeys {
                 *d = false;
             }
         }
-        self.finish(link, keys, any_down, ms)
+        let scan = self.finish(link, keys, any_down, ms);
+        self.plover_after(report, &steno_down);
+        scan
+    }
+
+    /// The depth-stroke engine's key states for this scan (whatever calibration muted reads as up).
+    fn depth_state(&mut self, depths: &Depths<'_>) -> [bool; NUM_KEYS] {
+        let mut depth = *depths.depth;
+        for (x, m) in depth.iter_mut().zip(&self.muted) {
+            if *m {
+                *x = 0;
+            }
+        }
+        *self.depth.step(
+            depths.cfg,
+            depths.refs,
+            self.capture.map(),
+            &depth,
+            depths.now_us,
+        )
+    }
+
+    /// One scan's Plover HID step: `active` reports `state`, else everything is let go.
+    fn plover_step(&mut self, active: bool, state: &[bool; NUM_KEYS]) {
+        if let Some(r) = self.plover.step(active, state) {
+            self.plover_out = Some(r);
+        }
+    }
+
+    /// The Plover HID step after a scan that ran the strokes: the state the capture saw is `self.down`.
+    fn plover_after(&mut self, report: bool, fingers: &[bool; NUM_KEYS]) {
+        if report {
+            let state = self.down;
+            self.plover_step(true, &state);
+        } else {
+            self.plover_step(false, fingers);
+        }
     }
 
     /// One steno key changed to `down`.

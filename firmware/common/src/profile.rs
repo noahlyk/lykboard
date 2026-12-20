@@ -19,11 +19,11 @@
 //! | 12                | 1     | slot count                                                    |
 //! | 13                | 1     | boot slot (the slot that was active when the page was saved)  |
 //! | 14                | 2     | reserved, 0                                                   |
-//! | 16 + s * SLOT_LEN | ...   | slot s: `NUM_KEYS` x `KEY_PARAMS_LEN`, `MAX_SOCD_PAIRS` x `SOCD_PAIR_LEN`, `EXTRAS_LEN` (WASD mode, depth binds), `STROKE_LEN` (depth-aware stroke settings, version 3 and 4) |
+//! | 16 + s * SLOT_LEN | ...   | slot s: `NUM_KEYS` x `KEY_PARAMS_LEN`, `MAX_SOCD_PAIRS` x `SOCD_PAIR_LEN`, `EXTRAS_LEN` (WASD mode, depth binds), `STROKE_LEN` (depth-aware stroke settings and the Plover HID mode, version 3 and later) |
 //! | `PAGE_CRC_OFFSET` | 4     | CRC-32 of everything before it                                |
 //!
 //! A version 2 page (no stroke settings, `SLOT_LEN_V2` per slot) still loads: its slots get the stroke settings off, and
-//! the next save writes the current version. So does a page of version 3 or 4. A page older than version 5 stored
+//! the next save writes the current version. So does a page of version 3, 4 or 5 (version 6 added the Plover HID mode: older pages load with it off). A page older than version 5 stored
 //! slot 3 as the removed `practice` profile (typing's numbers): it loads with slot 3 replaced by the `raw` defaults
 //! (`Profile::default_for_slot(3)`), everything else as saved.
 //!
@@ -59,7 +59,12 @@ pub const PAGE_MAGIC: u32 = u32::from_le_bytes(*b"STPF");
 /// 4: every slot also carries the depth-stroke settings (enabled, slow press, settle, reach); versions 2 and 3 are read with those off.
 ///
 /// 5: same layout; slot 3 is `raw` (it was `practice`). Older pages load with slot 3 reset to the raw defaults.
-pub const PAGE_VERSION: u16 = 5;
+///
+/// 6: same layout; byte 1 of every slot's stroke parameters is the Plover HID mode (`plover::Mode`). Older pages load
+/// with it off (their byte 1 is 0).
+pub const PAGE_VERSION: u16 = 6;
+/// The last version before Plover HID (same layout as 6, byte 1 of the stroke parameters always 0).
+pub const PAGE_VERSION_V5: u16 = 5;
 /// The last version with a `practice` slot 3 (same layout as 5).
 pub const PAGE_VERSION_V4: u16 = 4;
 /// Version 3 carried the first depth-stroke settings (a dial and a grouping window, since removed): same layout, read
@@ -461,6 +466,7 @@ impl ProfileSet {
         }
         if ![
             PAGE_VERSION,
+            PAGE_VERSION_V5,
             PAGE_VERSION_V4,
             PAGE_VERSION_V3,
             PAGE_VERSION_V2,
@@ -509,14 +515,17 @@ impl ProfileSet {
             }
             slot.extras = Extras::decode(&b[o..]).ok_or(PageError::BadContent(s))?;
             o += EXTRAS_LEN;
-            if version == PAGE_VERSION || version == PAGE_VERSION_V4 {
+            if version == PAGE_VERSION {
                 slot.stroke = DepthStrokeCfg::decode(&b[o..]).ok_or(PageError::BadContent(s))?;
+            } else if version == PAGE_VERSION_V5 || version == PAGE_VERSION_V4 {
+                slot.stroke =
+                    DepthStrokeCfg::decode_v5(&b[o..]).ok_or(PageError::BadContent(s))?;
             } else if version == PAGE_VERSION_V3 {
                 slot.stroke = DepthStrokeCfg::decode_v3(&b[o..]).ok_or(PageError::BadContent(s))?;
             }
             slot.validate().map_err(|_| PageError::BadContent(s))?;
         }
-        if version < PAGE_VERSION {
+        if version < PAGE_VERSION_V5 {
             // slot 3 was `practice` (typing's numbers): it is `raw` now
             set.slots[RAW_SLOT] = Profile::default_for_slot(RAW_SLOT);
         }

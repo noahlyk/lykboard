@@ -86,6 +86,8 @@ pub struct Board {
     pub leds: Vec<u8>,
     /// Every keyboard usage seen in any report since `clear`.
     pub seen: Vec<u8>,
+    /// Every Plover HID report that went out (the wire bytes).
+    pub plover: Vec<[u8; 9]>,
 }
 
 impl Board {
@@ -112,6 +114,7 @@ impl Board {
             cmds: Vec::new(),
             leds: Vec::new(),
             seen: Vec::new(),
+            plover: Vec::new(),
         };
         b.scan();
         b
@@ -154,9 +157,16 @@ impl Board {
         let mut scanned = scanned;
         steno_common::rawgesture::without_fn_space(&mut scanned);
         let steno = slot == STENO && !self.boot_protocol;
+        // the steno slot's Plover HID mode, as the scan task reads it
+        let mode = self
+            .svc
+            .engine
+            .slot(STENO)
+            .map_or(steno_common::plover::Mode::Off, |p| p.stroke.plover);
         let s = self
             .keys
-            .scan(&mut self.link, steno, false, scanned, self.ms);
+            .scan_plover(&mut self.link, steno, false, scanned, None, mode, self.ms);
+        self.plover.extend(self.keys.take_plover());
         self.svc.sync_keyboard(&mut self.kb);
         let boot = self.boot_protocol;
         self.kb.tick(self.svc.keymap_for(boot), self.ms);

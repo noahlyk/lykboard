@@ -56,6 +56,7 @@ pub mod ledsvc;
 pub mod modes;
 pub mod mouse;
 pub mod noisefloor;
+pub mod plover;
 pub mod power;
 pub mod profile;
 pub mod protocol;
@@ -100,4 +101,6 @@ pub mod usb_ids {
     pub const IF_GAMEPAD: u8 = 4;
     pub const IF_STREAM: u8 = 5;
     pub const IF_MOUSE: u8 = 6;
+    /// Plover HID (`plover`): the steno keys that are down.
+    pub const IF_PLOVER: u8 = 7;
 }
