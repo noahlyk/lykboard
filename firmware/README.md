@@ -13,6 +13,7 @@ stream, mouse keys, rest tracking: `docs/hid-profiles.md`. Measurement mode and 
 | F723 app, first time and every update | `cargo fw-flash` |
 | Check, calibrate, per-key table | `calib info` / `calib calibrate` / `calib status` |
 | Settings: print, edit in `$EDITOR`, apply a file | `calib config dump` / `calib config edit` / `calib config apply FILE` |
+| Plover HID of the steno slot (off, mirror, machine; RAM until `profile save steno`) | `calib stroke plover get` / `calib stroke plover set mirror` |
 | Brain, first time (ROM loader) / update | `calib brain recover brain-merged.bin` / `calib brain flash brain-app.bin` |
 | Dictionary, lexicon to the brain | `calib dict push ...` / `calib lexicon push ...` |
 | E73 radio, first time (hold `Fn+Space` 2 s; dry run first) | `calib radio swd-flash --dry-run --khz 250`, then `calib radio swd-flash --bootloader B --app A` |
@@ -100,9 +101,9 @@ firmware/
   (`common/src/mouse.rs`): `docs/hid-profiles.md`.
 - **USB** (`board/src/usb.rs`, `app/src/main.rs`): OTG_HS on the internal UTMI PHY. embassy-stm32 0.6's `new_hs` does
   not set up the F72x/F73x PHY controller (and clears OTGHSULPIEN), so `board` drives the Synopsys core directly the
-  way ST's `USB_HS_PHYCInit` and the F723E-DISCO example do (module comment). Interfaces 0-6 (keyboard: boot subclass,
-  29-byte NKRO, boot report after SET_PROTOCOL; full table in `ARCHITECTURE.md` 3.3); FIFO about 240 of 1024 words
-  (counted, not measured). Keyboard and consumer bInterval 1 = 125 us. Consumer, gamepad, stream and mouse have their
+  way ST's `USB_HS_PHYCInit` and the F723E-DISCO example do (module comment). Interfaces 0-7 (keyboard: boot subclass,
+  29-byte NKRO, boot report after SET_PROTOCOL; interface 7 is Plover HID, 9-byte reports on change; full table in
+  `ARCHITECTURE.md` 3.3); 8 of 9 IN endpoints, FIFO 238 of 1024 words (counted again with interface 7, not measured). Keyboard and consumer bInterval 1 = 125 us. Consumer, gamepad, stream and mouse have their
   own tasks, so a host that never polls one cannot stall key reports or the Fn+B reboot (empty-report write times out
   at 20 ms). Bus reset returns to report protocol. Remote wakeup on (the board cannot meet the 2.5 mA suspend limit).
 - **Bootloader** (`bootloader/src/main.rs`): stays in DFU if the app asked (RAM word set by DFU DETACH, Fn+B or

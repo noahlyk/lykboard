@@ -254,6 +254,40 @@ As in keymux:
 - **Leave:** the top-left key (the one that always works), F1 or your `{:engine:toggle}` stroke (base), or replug. A
   stroke still held is dropped. Esc, F8, F10 and Fn+Esc no longer leave. (Fn+Space three times goes to the raw profile.)
 
+### Plover HID (optional, off)
+
+The board can tell the PC which steno keys are down, on its own USB interface (the one Plover calls "Plover HID": usage page
+`0xFF50`, usage `0x4C56`, report ID `0x50`, one 64-bit bitmap sent whenever a key goes down or up; the PC builds the strokes).
+Plover can then do the steno, or a tool can show the hand (keymux's diagram) while the brain does the steno on the board. Off
+until you turn it on, and **nothing here has run on a board or against a real Plover**.
+
+| Mode | Set with | What happens |
+|---|---|---|
+| `off` | `calib stroke plover set off` | nothing is reported (today) |
+| `mirror` | `calib stroke plover set mirror` | the keys are reported and the board still types steno through the brain |
+| `machine` | `calib stroke plover set machine` | the keys are reported and the board types **nothing** from the steno keys; the brain is not used, and Plover on the PC does the steno. Keys that are not steno keys (Tab, the Fn layer, the profile keys) work as before |
+
+- **Double typing:** in `mirror` the board already types every stroke. If Plover on the PC is set to "Plover HID" with the
+  steno profile in `mirror`, every stroke is typed twice. Use `mirror` for tools that only watch; use `machine` for Plover.
+- Only the steno profile reports. Leaving it (or turning the mode off) sends one all-keys-up report, so the PC never sees a
+  stuck key; keys already down when you enter steno wait until you let go of them.
+- With depth strokes on, the reported keys are the ones the depth engine has counted (so a diagram shows what the engine
+  counts); otherwise a key counts past 90 % of the travel, as for the brain.
+- `calib stroke plover get` shows the mode, `profile save steno` keeps it, `calib config dump` has it as `plover:` in each
+  slot's `stroke` block (only the steno slot's counts), the WebHID page shows it (read only).
+
+Which board key is which Plover HID key:
+
+| Board keys | Plover HID key |
+|---|---|
+| `Q` (top row) / `A` (home row) `S-` | `S1-` / `S2-` |
+| `W S E D R F` | `T- K- P- W- H- R-` |
+| thumbs `Space Enter` / `Del Bksp` | `A- O-` / `-E -U` |
+| `Y` / `H` `*` | `*1` / `*2` |
+| `U J I K O L P ; [ '` | `-F -R -P -B -L -G -T -S -D -Z` |
+| `1` .. `0` | `#1` .. `#9`, `#A` (Plover treats every `#` as its number key) |
+| the join keys `T` / `G` (`+`) | `X1` / `X2` (Plover leaves them unmapped; the board's engine owns what `+` means) |
+
 ### Depth strokes (optional, off)
 
 Today a steno key counts when it is pressed past 90 % of the travel, and a stroke is sent when every key is up. Depth

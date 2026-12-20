@@ -82,6 +82,7 @@ mux select (BSRR) → 1 µs settle → ADC1/2/3 scan + DMA → frontend: filter,
 | 4 | gamepad | analog WASD |
 | 5 | depth stream | input only, off until asked |
 | 6 | mouse | mouse keys |
+| 7 | Plover HID | input only, usage page 0xFF50 / usage 0x4C56, report ID 0x50, 64-bit key bitmap sent on change; per-slot mode off / mirror / machine, default off: `firmware/docs/hid-profiles.md` ("Plover HID"). 8 of 9 IN endpoints, 238 of 1024 FIFO words (counted, not measured) |
 
 Key LEDs (branch `leds-fw`, host-tested and compiled only): `../firmware/docs/leds.md`.
 

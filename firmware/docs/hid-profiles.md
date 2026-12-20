@@ -99,10 +99,14 @@ All SOCD pairs off (the gaming keymap does SOCD itself, `socd:` actions). These 
 
 An ack is `[cmd, 0, detail lo, detail hi, 0...]`.
 
-- **Depth-stroke parameters** (protocol 9, `common/src/strokecfg.rs`, 16 bytes): `[0]` flags (bit 0 enabled), `[1..15]` 0 (reserved:
+- **Depth-stroke parameters** (protocol 9, `common/src/strokecfg.rs`, 16 bytes): `[0]` flags (bit 0 enabled), `[1]` the
+  **Plover HID mode** (0 off, 1 mirror, 2 machine; "Plover HID" below; any other value is refused), `[2..15]` 0 (reserved:
   anything else is refused). There is no dial, window, policy or tuning field; a version 3 page's were ignored on load.
   A slot in the flash page (version 4) carries these 16 bytes and one reach byte per key (92 bytes); versions 2 and 3
-  still load, with the feature off (a version 3 page keeps its reach).
+  still load, with the feature off (a version 3 page keeps its reach). Page version 6 is the first that may carry a mode in
+  byte 1; versions 4 and 5 (byte 1 always 0) load with the mode off, and the next save writes version 6. The protocol
+  number stays 9: the byte was reserved and a firmware from before refuses a nonzero one with a status, so a host that sets
+  a mode on an old board is told, not ignored.
 - **KeyStatus** (protocol 9): 14 bytes a key, four keys a report: raw, distance, rest, bottom, rest noise, held-down noise
   (peak to peak LSB; 0: not measured), flags. The held-down noise is measured in the existing press step (lean on the key
   for about a second) and stored in calibration page version 2 (version 1 loads with it unmeasured).
@@ -287,9 +291,61 @@ Typical split: leave the firmware's keyboard and gamepad as they are for games, 
 (hidraw, `usage page 0xFF01`) for anything cleverer: its own analog axes through uinput, logging, plots, bind tables
 that change without a flash write.
 
-Untested on hardware: the USB endpoint and FIFO budget of the two new interfaces on the OTG_HS core (5 IN endpoints
-used, the driver is set up for 9; FIFO RAM is 4 KB for all of them), the 8 kHz stream rate, and how each game reads the
+Untested on hardware: the USB endpoint and FIFO budget of the new interfaces on the OTG_HS core (8 IN endpoints with
+Plover HID, the driver is set up for 9; FIFO RAM is 4 KB for all of them, 238 words in use, "Plover HID" below), the 8 kHz stream rate, and how each game reads the
 pad. The first bring-up checks are `lykboard-calib wasd toggle`, `lykboard-calib stream --seconds 2` and `evtest` on the pad.
+
+## Plover HID (interface 7)
+
+The eighth interface (number 7, `usb_ids::IF_PLOVER`, after the mouse) tells a host which steno keys are down, in the
+protocol of dnaq/plover-machine-hid (merged into mainline Plover; source of the descriptor and the key order). Code:
+`common/src/plover.rs` (descriptor, key table, report, when to send), `hands/src/scankeys.rs` (the key state and the modes),
+`app/src/main.rs` (`plover_task`). Nothing here has run on a board or against a real Plover.
+
+- **Descriptor** (25 bytes, the README's, byte for byte): `06 50 FF` usage page 0xFF50, `0A 56 4C` usage 0x4C56,
+  `A1 02` logical collection, `85 50` report ID 0x50, `25 01 75 01 95 40` 64 one-bit fields, `05 0A 19 00 29 3F` ordinal usages
+  0 to 63, `81 02` input, `C0`. One input report, no output report, no boot subclass. `bInterval` 1 (125 us), max packet 16.
+- **Report** (9 bytes on the wire): `[0]` 0x50, `[1..8]` a 64-bit bitmap, little endian, bit 0 = `S1-`. Key order, bit 0 first:
+  `S1- T- K- P- W- H- R- A- O- *1 -E -U -F -R -P -B -L -G -T -S -D -Z #1`, then `S2- *2 *3 *4 #2 #3 #4 #5 #6 #7 #8 #9 #A #B #C`,
+  then `X1` .. `X26`. Example: `S- T- K-` (Q, W, S) is `50 07 00 00 00 00 00 00 00`; the star on `Y` (`*1`) is
+  `50 00 02 00 00 00 00 00 00`.
+- **Our keys** (`plover::MAP`, the only table; a test compares it with the stroke map of `docs/USAGE.md` and another with the
+  capture's map):
+
+  | Key | Bit |
+  |---|---|
+  | `Q` / `A` (the two `S-`) | `S1-` (0) / `S2-` (23) |
+  | `W S E D R F` | `T- K- P- W- H- R-` (1-6) |
+  | thumbs `Space Enter` / `Del Bksp` | `A- O-` (7, 8) / `-E -U` (10, 11) |
+  | `Y` / `H` (the two `*`) | `*1` (9) / `*2` (24) |
+  | `U J I K O L P ; [ '` | `-F -R -P -B -L -G -T -S -D -Z` (12-21) |
+  | number row `1` .. `0` | `#1` (22), `#2` .. `#9` (27-34), `#A` (35) |
+  | the two `+` join keys, `T` / `G` | `X1` (38) / `X2` (39) |
+
+- **When**: only when the bitmap changes, never at the scan rate. A report is queued (32 deep, oldest first: each is a change
+  the host builds strokes from); if the host does not read the interface a write that takes more than 20 ms makes the queue
+  stale and the next report is the state as it is, so a host that starts reading is right from its first report.
+- **Which state**: the one the capture sees: with the slot's depth strokes on the depth-stroke engine's arrived keys, else the
+  keys the rapid-trigger engine says are down (the steno slot's 90 % / 85 %). The scan sends a report only in the steno slot.
+- **Modes** (the steno slot's stroke parameter byte 1; `calib stroke plover get|set off|mirror|machine`, `config` field
+  `plover`, default off):
+
+  | Mode | Reports | The board types steno | Brain |
+  |---|---|---|---|
+  | `off` | none | as ever (the brain) | as ever |
+  | `mirror` | yes | as ever | gets every stroke as in `off` (byte for byte, tested) |
+  | `machine` | yes | no | gets nothing; the steno profile is a plain steno machine for Plover. Keys that are not steno keys still work |
+
+  `mirror` with a Plover on the PC set to the board as its machine types every stroke twice. In `mirror` the reports go out
+  with or without the brain (without it the steno keys also type plain letters, as before).
+- **No stuck key**: while reports stop (the mode goes off, the profile leaves steno, the boot protocol, calibration) one
+  all-zero report goes out if anything was down. A key that was already down when reporting (re)starts, or when `machine`
+  ends, stays out of the reports (and of the typing) until it has come up. Profile switches stay immediate: the host sees
+  every key up at the switch, and the held key's release sends nothing.
+- **USB budget** (OTG_HS, embassy's rules, counted not measured): 8 of the 9 IN endpoints (EP0 and the interfaces 0, 1, 2, 4, 5, 6
+  and 7; the DFU runtime interface has none), 2 of 9 OUT (EP0, vendor). FIFO words: RX 30 + 16 + 16 = 62, IN 16 each for EP0 and
+  interfaces 0, 1, 2, 4, 6, 7 (the 16-word minimum) and 64 for the 256-byte stream = 176; 222 before interface 7, 238 with it, of
+  1024. The configuration descriptor grows by 25 bytes, about 209 of its 256-byte buffer.
 
 ## Mouse keys
 
