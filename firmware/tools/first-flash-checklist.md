@@ -6,14 +6,16 @@ behaviour) or from the simulation (`docs/wireless-sim-report.md`), and are what 
 Anything that differs is the news. Stop at the first step that does not match and tell the notes below.
 
 Machine: `cd firmware`. Order matters: the F723 first (the board's only USB path), the dongle before the keyboard radio
-(the dongle can be tested alone over USB), the radio before the link.
+(the dongle can be tested alone over USB), the radio before the link. **The keyboard's radio module no longer needs a probe**: the
+F723 flashes it itself (section 3, "3A"; written 2026-12-20 and tested against a software model only). The probe commands
+(3B, and section 2 for the dongle) remain the fallback.
 
 ## 0. On the PC, once
 
 | Step | Command | Expect |
 |---|---|---|
 | 0.1 udev rules (root, by hand) | `sudo cp tools/50-lykboard.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger` | no output; `udevadm verify tools/50-lykboard.rules` ended `0 failures` when checked |
-| 0.2 probe-rs | `cargo install probe-rs-tools --locked`, then `probe-rs chip list \| grep -i -e nrf52840 -e f723` | lines for `nRF52840_xxAA` and `STM32F723VETx` (the F723's name here is the repo's; `STM32F723VE` is the family) |
+| 0.2 probe-rs (only for the probe paths: the dongle, or 3B) | `cargo install probe-rs-tools --locked`, then `probe-rs chip list \| grep -i -e nrf52840 -e f723` | lines for `nRF52840_xxAA` and `STM32F723VETx` (the F723's name here is the repo's; `STM32F723VE` is the family). Skip it if you flash the keyboard's module with 3A and the dongle through J800 (design note `docs/swd-flash.md`) |
 | 0.3 tools for DFU | `dfu-util --version`, `arm-none-eabi-objcopy --version` | both print a version |
 | 0.4 the build the simulation checked | `git rev-parse --short HEAD`; `cargo test --locked` | a clean tree and all tests passing; note the hash: the firmware versions below carry it |
 
@@ -51,13 +53,33 @@ Nothing else is connected to the dongle during this: not the PC's USB.
 | 2.8 USB | unplug the probe, plug the dongle into the PC; `lsusb -d 1209:0003` | one device with a keyboard, consumer control, mouse, gamepad and a vendor HID. Flaky: replace R2 / R3 (22 ohm) by 0 ohm |
 | 2.9 status | `lykboard-calib radio status` | `dongle    link no key, 2.4 GHz key none` |
 
-## 3. nRF52840 keyboard radio (E73), over SWD (J800)
+## 3. nRF52840 keyboard radio (E73), over SWD
+
+Two ways. **3A: no probe, the F723 does it** (never run on a chip or a board: every "expect" below is from the model and the
+source, `docs/swd-flash.md`). **3B: the probe on J800** (the old way). Do 3.1 and 3.3 either way (3A needs the wireless F723 firmware
+first: it has the service).
+
+**3A. The F723 flashes the module (needs: the rev C board assembled with U800 soldered, USB-C to the PC, `+3V3` present)**
+
+| Step | Command | Expect, and what to do if not |
+|---|---|---|
+| 3.1 build the module's images | `cd radio-fw && cargo kb && cargo bl`; `T=$CARGO_TARGET_DIR/thumbv7em-none-eabihf/release; arm-none-eabi-objcopy -O binary $T/lykboard-radio kb.bin; arm-none-eabi-objcopy -O binary $T/lykboard-boot lykboard-boot.bin` | `Finished`; `kb.bin` about 222 KB, `lykboard-boot.bin` 3,848 B (an ELF works too: `--app $T/lykboard-radio --bootloader $T/lykboard-boot`) |
+| 3.3 F723 with the service | `cargo fw-build-wireless && cargo fw-flash --features wireless`; `lykboard-calib info` | `Finished`; DTCM 35,528 B (54.2 % of 64 KB); the new hash. Without it the next step says "no SWD service" |
+| 3A.1 power | USB only is enough (the module's VDD is the F723's `+3V3`, same net); meter on J800 pin 1 | 3.3 V. None: the board is not powered, stop |
+| 3A.2 **dry run** (changes nothing) | `lykboard-calib radio swd-flash --dry-run --khz 250`, hold `Fn+Space` 2 s when it asks | `debug port ID 0x2ba01477 (nRF52840 as expected)`, `FICR part 0x52840 (nRF52840)`, `flash / RAM 1024 KB / 256 KB`, `protection open` (or `LOCKED`: run 3A.3), `UICR.PSELRESET` blank (`0xffffffff`). **Pass = those four.** `no answer from the module on SWD`: check U800 is soldered and the keyboard is powered, then the PD3 / PD4 tracks and J800 with a scope (the first request is `0xA5` after 56 ones). `errors on the SWD line`: lower `--khz` (50), look for a bad joint. `not an nRF52840`: wrong part. `no SWD service`: the F723 has the old firmware. Nothing happens after 30 s: `Fn+Space` was not held 2 s |
+| 3A.3 locked chip only | `lykboard-calib radio swd-recover --khz 250` | `Full erase done ... the chip is open and blank` in about 1 s of model time (the real erase time is unknown: record it). `still locked after the full erase`: unplug USB, replug and run it again; if it repeats, use 3B (the probe) and tell the maintainer: the improved-APPROTECT reading is wrong |
+| 3A.4 erase, flash, verify, run | `lykboard-calib radio swd-flash --bootloader lykboard-boot.bin --app kb.bin --khz 1000`, `Fn+Space` 2 s | progress to `written 100 %` then `read back 100 %`, then `Flashed and verified N bytes in ...` (N about 226,000; the model says 10 to 25 s of SWD plus the USB round trips: record the real time). `read-back differs at 0x...`: do **not** run the module; run it again, then look at the solder joints of U800's edge pads; two failures at the same address are a chip problem. `the chip stopped taking data at ...`: lower `--khz`. A session left half done ends by itself after 60 s |
+| 3A.5 first boot | unplug and replug the keyboard USB; `lykboard-calib radio status` | `keyboard  mode ble, link ...`, `2.4 GHz key none`. The module wrote what it still needs (`NFCPINS`) and may reset once. `no answer from the radio module` after 10 s: the module is not running (the bootloader at 0, the app at `0x7000`: re-run 3A.4 with `--dry-run` first to see the part is still readable) |
+| 3A.6 UICR check | `lykboard-calib radio swd-flash --dry-run` | `UICR.PSELRESET  0x00000012 0x00000012 (set: the reset pin works)` |
+
+**3B. With the probe (fallback)**
 
 | Step | Command | Expect |
 |---|---|---|
-| 3.1 build | `cd radio-fw && cargo kb` | 197,252 B (19.2 % of 1 MB), static RAM 23,520 B |
 | 3.2 erase, flash, reset | the same three `probe-rs` commands as 2.3 to 2.5 with `target/thumbv7em-none-eabihf/release/lykboard-radio` | as 2.3 to 2.5; no LED on this module |
-| 3.3 F723 with the radio | `cargo fw-build-wireless && cargo fw-flash --features wireless` (rev C board) | `Finished`; DTCM 60,720 B (92.7 % of 64 KB); then `lykboard-calib info` shows the new hash |
+
+| Step | Command | Expect |
+|---|---|---|
 | 3.4 keyboard status | `lykboard-calib radio status` (keyboard on the cable) | `keyboard  mode ble, link ...` with `2.4 GHz key none`; if the F723 cannot reach the radio (UART8 1 Mbaud, WAKE/IRQ) the status says so |
 
 ## 4. The 2.4 GHz link

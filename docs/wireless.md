@@ -533,8 +533,22 @@ Mouser and DigiKey pages blocked my reads (Akamai / Cloudflare, connection reset
 ### First flash
 
 E73 modules ship blank (Ebyte manual), so USB does nothing yet. SWD pads on the dongle and on the keyboard
-(SWDIO, SWCLK, RESET, 3V3, GND). Once, with a Raspberry Pi Pico as debug probe (about $5, **?**) and `probe-rs`:
-erase-all if the chip arrives locked (APPROTECT), flash the app (there is no bootloader) and pair the 2.4 GHz key over
+(SWDIO, SWCLK, RESET, 3V3, GND).
+
+**The keyboard flashes its own module (2026-12-20, branch `swd-flash`; written and tested against a software model of the chip,
+never run on a chip, a pin or a board).** The F723 drives the module's SWD over PD3 / PD4 / PD7, the same nets as J800 (section 9.2):
+`lykboard-calib radio swd-flash --dry-run` (connects and prints the debug port ID, FICR part, flash size, lock state, UICR; changes
+nothing; run it first), then `radio swd-flash --bootloader <bin|elf> --app <bin|elf>` (full erase, write, read back every byte, reset
+the module) and `radio swd-recover` for a locked chip. It starts only after `Fn+Space` held 2 s, ends by itself after 60 s idle and
+leaves the pins parked. No debug probe needed for the keyboard. Design, protocol, gating, power (the module is on the F723's own
+`+3V3`), the 1 MHz clock (50 to 4000 kHz), the model's time for 250 KB (10 s) and 500 KB (20 s) plus the USB round trips, the first
+bench checks and every limit: `firmware/docs/swd-flash.md`; procedure with pass criteria: `firmware/tools/first-flash-checklist.md` 3.
+**The dongle has the same five pads and no F723**: wire its DIO, CLK, RST and GND to J800 pads 2, 3, 4, 5 of a keyboard whose U800 is
+**not fitted yet**, power the dongle from its own USB (never from both), and flash with `--kind dongle` (details in the design note).
+
+**The probe path stays as the fallback** (the dongle without wiring it to J800, a dead or unflashed F723, a chip the F723 cannot
+unlock): with a Raspberry Pi Pico as debug probe (about $5, **?**, now optional in `docs/order/SHOPPING.md`) and `probe-rs`:
+erase-all if the chip arrives locked (APPROTECT), flash the bootloader and the app and pair the 2.4 GHz key over
 the dongle's vendor HID. **After that first flash both nRF52840 firmwares update without a probe** (2026-12-18, built and host-tested, never run on a chip):
 both chips carry an embassy-boot bootloader (swap with trial boot and rollback) and take only signed images; the dongle through USB DFU
 (`dfu-util`), the keyboard module through the F723 (`lykboard-calib radio update keyboard`). Flash map, signing, failure
@@ -645,8 +659,8 @@ keep-out; charger U700 (79.5, 38). New parts keep 0.5 mm of soldering room to th
 | PE0 / PE1 | RADIO_TXD / RADIO_RXD | in / out | UART8 RX / TX (AF8), no flow control |
 | PB9 | RADIO_IRQ | in | module has something to send, high = yes, EXTI9 |
 | PB6 | RADIO_WAKE | out | high = bytes coming |
-| PD7 | RADIO_RST | out, open drain | low = module in reset (needs UICR PSELRESET, set at first flash) |
-| PD4 / PD3 | RADIO_SWDIO / RADIO_SWCLK | io / out | the F723 can flash the module; same nets on J800 |
+| PD7 | RADIO_RST | out, open drain | low = module in reset (needs UICR PSELRESET, set at first flash: `swd-flash` writes it); also nRESET of an SWD session |
+| PD4 / PD3 | RADIO_SWDIO / RADIO_SWCLK | io / out | parked (analog) except in an SWD session: the F723 flashes the module (`firmware/docs/swd-flash.md`, `lykboard-calib radio swd-flash`; never run on a chip); same nets on J800 |
 | PB11 | SENS_OFF | out | **low or floating = sensors on** (1 M pull-down), high = off |
 | PC13 | PWR_SENSE | in | **high = switch latched (on)**, low = off; 100 k series; EXTI13 |
 | PE14 | PGOOD_N | in, pull-up | low = USB power present; EXTI14 |

@@ -110,10 +110,10 @@ Open:
 
 | Decision | Recommendation |
 |---|---|
-| Buy the wireless parts (2 E73 at 6.54, the YDL 403450 cell 3.73, a Pico H probe 5.50) now or after the wired board works? | After the wired board enumerates (`docs/MONDAY.md` step 11): they only matter for rev C power-up with a cell and for the radio; shipping is cheapest as one order |
+| Buy the wireless parts (2 E73 at 6.54, the YDL 403450 cell 3.73; the Pico H probe 5.50 is optional since 12-20) now or after the wired board works? | After the wired board enumerates (`docs/MONDAY.md` step 11): they only matter for rev C power-up with a cell and for the radio; shipping is cheapest as one order |
 | Order the Jade 70-pack (56.00 with the holiday code) and the keycaps (F5 flat 1u, 5 samples first) | Hold until the 10 samples fit the real plate and board (`docs/bringup.md` A1 to A4); cheap blank set first, F5 stem fit unverified (`docs/keycaps.md`) |
 | Print order: first-article kit (about 70 cm3, estimated 40 to 100 USD, not quoted) before the case, caps and dongle shells; which service | Kit first from the service for the big order, PA12 MJF dyed black, then the big order (`docs/manufacturing-package/README.md`); nothing is uploaded without your yes for the exact files (Rule 0) |
-| Dongle board v3 (2 layers, 11.4 x 17.37 mm, ENIG, 5 pcs, 30 USD placeholder, not quoted), BC840M x2 and its Mouser / DigiKey parts | Order after the E73 first flash proves the probe path; the board is routed and checked (`pcb/receiver`), no order logged |
+| Dongle board v3 (2 layers, 11.4 x 17.37 mm, ENIG, 5 pcs, 30 USD placeholder, not quoted), BC840M x2 and its Mouser / DigiKey parts | Order after the E73 first flash works (the F723 can flash it itself, `firmware/docs/swd-flash.md`, never run; the probe is the fallback); the board is routed and checked (`pcb/receiver`), no order logged |
 | M2 hardware: standard sizes are set (25 hex standoffs 4.0 AF x 8.0 mm, 2 round H22, 25 spacers 1.0 mm, 50 ISO 7092 washers, 25 M2x6 button head, 25 M2x3 countersunk) | Buy with the print order; check the feet height first (CAD `FOOT_H` 0.6 mm; `docs/order/hardware.csv` and `tracker.csv` still say 1.0 mm) |
 | Dongle latch: push-push (default, never printed) or the click arm (`RX_LATCH=arm`) | Print the push-push kit pieces first (`docs/bringup.md` E2); fall back to the arm if the cam fails |
 | Cell lead comes within 8.8 mm of the antenna keep-out (WARN in `make cad`, `docs/wireless.md` 3.7) | Accept for the first build and check range; revisit after the radio bench test |

@@ -143,6 +143,8 @@ lykboard-calib radio verify kb.lykimg                      # against the built-i
 | dongle with an erased or broken app | the bootloader stays in DFU mode: `dfu-util` recovers it, no probe. The keyboard module has no such path (no USB wired): a broken active image with nothing staged needs the SWD probe |
 | update mode entered but no host follows | the module resets back to normal mode after 60 s |
 
+**The keyboard's module can be flashed by the F723 (2026-12-20, branch `swd-flash`; never run on a chip): `lykboard-calib radio swd-flash --dry-run`, then `radio swd-flash --bootloader <lykboard-boot> --app <lykboard-radio>`, `radio swd-recover` for a locked chip: `../docs/swd-flash.md`. The dongle can be flashed the same way through the keyboard's J800 pads (before U800 is fitted). The probe commands below stay as the fallback.**
+
 **What the owner must do (probe, once per chip):** `erase --allow-erase-all` if locked, then flash the bootloader and
 the app together, `reset` (commands below). After that, every update goes over USB. A new *bootloader* or a new *key* is
 the one thing that still needs the probe (the bootloader does not update itself).

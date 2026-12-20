@@ -2,7 +2,7 @@
 
 For the owner, when the parts and the boards arrive (boards and plate due 2026-12-21; the first day is `docs/MONDAY.md`). This page only orders the steps and says what "working" looks like at each one; the details stay where they are (linked). Nothing here has been done on hardware yet. Stop at the first step that fails, write the number down, and fix it before the next step.
 
-**In hand (2026-12-19):** Mouser parts (12-11), LCSC parcel of 47 lines (12-17), 10 Jade samples (12-16). **Not bought:** two E73-2G4M08S1C (keyboard U800 and a spare), the YDL 403450 cell, the SWD probe (Raspberry Pi Pico H), the 70 switches, the keycaps, the M2 hardware, the print order, the dongle PCB and its parts (`docs/order/SHOPPING.md`, `docs/solder-groups.md`). Steps 3 and 4 cannot start until the E73, the probe and the dongle parts are bought.
+**In hand (2026-12-19):** Mouser parts (12-11), LCSC parcel of 47 lines (12-17), 10 Jade samples (12-16). **Not bought:** two E73-2G4M08S1C (keyboard U800 and a spare), the YDL 403450 cell, the SWD probe (Raspberry Pi Pico H; optional since 12-20, see section 3), the 70 switches, the keycaps, the M2 hardware, the print order, the dongle PCB and its parts (`docs/order/SHOPPING.md`, `docs/solder-groups.md`). Steps 3 and 4 cannot start until the E73 and the dongle parts are bought (and the probe, if you take the probe path).
 
 ## 0. Before soldering anything: inspect the boards and measure (an evening, calipers and a sample switch)
 
@@ -28,17 +28,17 @@ Order = the bag order of `docs/solder-groups.md` (A to H now, I and J later), wi
 
 Working looks like: all 76 keys read and calibrate, wired typing with no missed or extra keys, LEDs follow the firmware. Calibrate = `lykboard-calib calibrate`: hands off for the rest step, press every key to the bottom and lean on it for about a second, optional flicks for the spring speed; then `lykboard-calib status` must show no key `CLIPPING`, `noisy`, `held-noise-unmeasured` or `held-noise-large` (what each flag and both noise columns mean: `docs/bringup.md` B10).
 
-## 3. Radio and dongle: first flash with an SWD probe
+## 3. Radio and dongle: first flash (the F723 flashes the keyboard's module; an SWD probe is the fallback)
 
-The keyboard's E73 (U800) and the dongle's BC840M (board v3) ship blank, so the dongle does nothing over USB until flashed. The E73, the probe and the dongle parts are not bought yet. Procedure: `docs/wireless.md` section 7 "First flash".
+The keyboard's E73 (U800) and the dongle's BC840M (board v3) ship blank, so the dongle does nothing over USB until flashed. The E73 and the dongle parts are not bought yet. Procedure: `docs/wireless.md` section 7 "First flash"; numbered steps with pass criteria: `firmware/tools/first-flash-checklist.md` section 3 (3A: the F723 does it, 3B: probe); design and limits: `firmware/docs/swd-flash.md`. **Written 2026-12-20 and tested against a software model of the chip only: nothing of it has run on a chip or a board.**
 
-1. Probe: a Raspberry Pi Pico running probe firmware, wired to the SWD pads (3V3, DIO, CLK, RST, GND): J800 on the keyboard, the pads on the dongle (`pcb/receiver/`). Do the dongle on the bare board, before the shell goes on.
-2. Software: `probe-rs` on the PC. Check that it sees the target first; erase-all if the chip is locked (APPROTECT); then flash bootloader, app and the shared 2.4 GHz key.
+1. Keyboard module, no probe: with the wireless F723 firmware flashed and USB-C plugged in, run `lykboard-calib radio swd-flash --dry-run --khz 250` first (hold `Fn+Space` 2 s when asked; it changes nothing and prints the debug port ID, part, flash size and lock state), then `radio swd-flash --bootloader ... --app ...` (full erase, write, read back everything, reset). `radio swd-recover` unlocks a locked chip.
+2. Dongle: it has the same five pads and no F723. Either wire it to the keyboard's J800 pads 2, 3, 4, 5 (DIO, CLK, RST, GND) **before U800 is soldered** and flash with `--kind dongle`, powering the dongle from its own USB only (`firmware/docs/swd-flash.md`, "Flashing a dongle"), or use a probe: a Raspberry Pi Pico running probe firmware on the dongle's pads (3V3, DIO, CLK, RST, GND) with `probe-rs`; erase-all if the chip is locked (APPROTECT), then flash bootloader, app and the shared 2.4 GHz key. Do the dongle on the bare board, before the shell goes on.
 3. Dongle into a PC: it should enumerate as a USB device; the LED shows through the 1.5 mm shell hole and the pair button works with a pin through the 2.0 mm hole. Then close the shell (`cad/receiver/`): the board drops into the bottom half, the plug is clamped by the collar.
 4. Dongle into the keyboard's back-wall pocket: push-push, it goes in either way up, latches on the first push and the spring ejects it on the second (`cad/ASSEMBLY.md` "Dongle latch variants"; tests: `docs/bringup.md` E2). The older click arm and the fingernail groove remain as the fallback.
 5. After this first flash, both nRF52840 images update without the probe (signed images, `lykboard-calib radio update keyboard | dongle`): `docs/wireless.md` section 7 "First flash". Not run on a chip.
 
-Working looks like: the probe reads the chip, flashing ends without error, the dongle shows up on the PC, a paired keyboard types over 2.4 GHz. The firmware for this is on branch `wireless-firmware` and has not run on hardware.
+Working looks like: the dry run (or the probe) reads the chip, flashing ends without error and reads back, the dongle shows up on the PC, a paired keyboard types over 2.4 GHz. The firmware for this is on branch `wireless-firmware` and has not run on hardware.
 
 ## 4. Noise bench test
 

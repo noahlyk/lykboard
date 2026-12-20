@@ -376,6 +376,10 @@ calib radio host 2                 slot 2 live (also: host dongle)
 calib radio pair-slot 3            open pairing in slot 3 (hold Fn+Space 2 s when asked)
 calib radio forget-slot 3          empty slot 3 (hold Fn+Space 2 s when asked)
 calib radio forget                 pair a new host into the live slot (as before)
+calib radio swd-flash --dry-run    first flash of the radio module without a probe: connect, print the chip's ID, part, flash size and
+                                   lock state, change nothing (hold Fn+Space 2 s when asked; never run on a chip: firmware/docs/swd-flash.md)
+calib radio swd-flash --bootloader B --app A   erase everything, write, read back every byte, reset the module (B, A: .bin or ELF)
+calib radio swd-recover            full erase of the module, a locked one too
 ```
 
 | LEDs (all keys, a few seconds) | Means |
