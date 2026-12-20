@@ -41,6 +41,7 @@
 
 mod brain;
 mod config;
+mod kc;
 mod keymaps;
 mod knobs;
 mod leds;
@@ -48,6 +49,7 @@ mod profiles;
 mod radio;
 mod radio_swd;
 mod radio_update;
+mod ronlite;
 mod stroke;
 
 use std::fmt::Write as _;

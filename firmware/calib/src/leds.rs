@@ -35,7 +35,7 @@ pub enum Cmd {
     Test(u8),
 }
 
-fn parse_color(v: &str) -> Result<Rgb, String> {
+pub fn parse_color(v: &str) -> Result<Rgb, String> {
     let h = v.trim_start_matches('#');
     if h.len() != 6 || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(format!("colour {v:?}: six hex digits, e.g. ff2000"));
@@ -148,7 +148,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
     }
 }
 
-fn call(w: &dyn Wire, req: Request) -> Result<[u8; REPORT_LEN], String> {
+pub fn call(w: &dyn Wire, req: Request) -> Result<[u8; REPORT_LEN], String> {
     let body = req.encode();
     let a = w.exchange(&body, Duration::from_secs(5))?;
     if a[1] != 0 {
@@ -167,7 +167,7 @@ fn call(w: &dyn Wire, req: Request) -> Result<[u8; REPORT_LEN], String> {
     Ok(a)
 }
 
-fn hex(c: Rgb) -> String {
+pub fn hex(c: Rgb) -> String {
     format!("{:02x}{:02x}{:02x}", c.r, c.g, c.b)
 }
 

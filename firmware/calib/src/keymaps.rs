@@ -498,7 +498,7 @@ pub fn parse(group: &str, args: &[String]) -> Result<Cmd, String> {
     })
 }
 
-fn apply_opts(mut s: MtSettings, opts: &[(String, String)]) -> Result<MtSettings, String> {
+pub fn apply_opts(mut s: MtSettings, opts: &[(String, String)]) -> Result<MtSettings, String> {
     for (k, v) in opts {
         let ms = || {
             v.parse::<u16>()
@@ -545,7 +545,7 @@ fn apply_opts(mut s: MtSettings, opts: &[(String, String)]) -> Result<MtSettings
     Ok(s)
 }
 
-fn ack(link: &dyn KeyLink, req: Request) -> Result<u16, String> {
+pub fn ack(link: &dyn KeyLink, req: Request) -> Result<u16, String> {
     match link.call5(req)? {
         Response::Ack {
             status: Status::Ok,
@@ -563,7 +563,7 @@ fn ack(link: &dyn KeyLink, req: Request) -> Result<u16, String> {
     }
 }
 
-fn read_layer(link: &dyn KeyLink, slot: u8, layer: u8) -> Result<Vec<Action>, String> {
+pub fn read_layer(link: &dyn KeyLink, slot: u8, layer: u8) -> Result<Vec<Action>, String> {
     let mut out = Vec::with_capacity(NUM_KEYS);
     while out.len() < NUM_KEYS {
         let first = out.len() as u8;
@@ -615,7 +615,7 @@ fn mt_json(s: &MtSettings) -> String {
     )
 }
 
-fn read_mt(link: &dyn KeyLink, slot: u8) -> Result<MtSettings, String> {
+pub fn read_mt(link: &dyn KeyLink, slot: u8) -> Result<MtSettings, String> {
     match link.call5(Request::GetModTap { slot })? {
         Response::ModTap { settings, .. } => Ok(settings),
         other => Err(format!("unexpected answer {other:?}")),

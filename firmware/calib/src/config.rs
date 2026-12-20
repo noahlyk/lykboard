@@ -1,49 +1,55 @@
-//! `lykboard-calib config dump [FILE]` and `config apply FILE [--dry-run] [--save]`: the board's profile settings as one
-//! plain text file you can edit, and back. The format is a small subset of TOML (the spec is `docs/webhid/FORMAT.md`
-//! and the WebHID page reads and writes exactly the same text):
+//! `lykboard-calib config dump | apply | edit`: every setting of the board as one text file in keymux's `config.ron`
+//! style, and back. The board is the only source of truth; the file is a view of it (`dump`), an edit of that view
+//! (`edit`, `apply`), never a second copy to keep in step. Format and the keymux field mapping: `firmware/calib/CONFIG-FORMAT.md`.
 //!
-//! ```text
-//! format = "lykboard-config"
-//! version = 1
-//! [profile.typing]            one section per slot name; one line per key (all seven fields)
-//! R1C1 = { actuation = 400, release_point = 360, rapid_trigger = false, rt_press = 60, rt_release = 60, top_deadzone = 30, bottom_deadzone = 30 }
-//! [socd.gaming]               pair0 .. pair7
-//! pair0 = { a = "R3C2", b = "R3C4", mode = "neutral", hysteresis = 0 }
-//! [wasd.gaming]
-//! mode = "digital"
-//! w = "R3C3"  ...             (a, s, d)  and  tap_scans = 80
-//! [calibration]               read only: `dump` writes it, `apply` never changes the board's calibration
-//! R1C1 = { rest = 1990, bottom = 3100, noise = 4, noise_bottom = 12 }
-//! ```
+//! The text is RON as keymux writes it (one `( ... )` struct, named fields, `//` comments, trailing commas); the
+//! small reader in `ronlite.rs` takes the same rules, so there is no `ron` or `serde` dependency. Key actions are
+//! keymux's notation (`kc.rs`). Calibration is written for reading only: `apply` never changes it.
 //!
-//! Every get and set goes through the same requests as `profile`, `socd` and `wasd`. Apply checks the whole file before
-//! it writes anything, prints what changes, and writes RAM only unless `--save`.
+//! `apply` and `edit` read and check the whole file first, print what changes, and write RAM only unless `--save`.
 
 use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 
-use steno_common::extras::{Extras, WasdMode};
+use steno_common::extras::{DepthBind, MAX_BINDS, WasdMode, bind_flag};
+use steno_common::keymap::Action;
+use steno_common::keymaps::{KeyMode, LAYER_NAMES, MtSettings, NUM_LAYERS};
 use steno_common::keytable::{KEY_IDS, NUM_KEYS};
 use steno_common::profile::{KeyParams, NUM_SLOTS, SLOT_NAMES, field};
 use steno_common::protocol::{KEYS_PER_STATUS, KeyStatus, Request, Response, Target, flag};
+use steno_common::protocol_keymap as pk;
+use steno_common::protocol_led as pl;
 use steno_common::socd::{MAX_SOCD_PAIRS, SocdMode, SocdPair, pairs_consistent};
+use steno_common::strokecfg::{MAX_REACH, MIN_REACH};
+use steno_hands::capture::StenoMap;
+use steno_leds::color::Rgb;
+use steno_leds::config::{LedConfig, Mode, SLOTS as LED_SLOTS, Sync};
 
+use crate::brain::Wire;
+use crate::kc;
+use crate::keymaps::{self, KeyLink};
+use crate::leds;
 use crate::profiles::{self, Link};
+use crate::ronlite::{self, Node, V, err};
+use crate::stroke;
 
-pub const FORMAT: &str = "lykboard-config";
-pub const VERSION: i64 = 1;
+pub const FORMAT_VERSION: i64 = 1;
+
+/// Everything `config` needs from the board: the profile requests, the keymap requests and the LED requests.
+pub trait ConfigLink: Link + KeyLink + Wire {}
+impl<T: Link + KeyLink + Wire> ConfigLink for T {}
 
 pub const USAGE: &str = "\
-config (the profile settings as one text file; docs/webhid/FORMAT.md):
-  config dump [FILE]                   read every slot (keys, SOCD pairs, WASD) and the calibration; to FILE or stdout
-  config pull [--dir DIR] [--yes] [--save]
-                                       take the newest lykboard-config-*.toml from the download folder (DIR, else the
-                                       XDG download dir, else ~/Downloads), check it, show the diff against the board,
-                                       apply it on y (or --yes), then move it to $XDG_CONFIG_HOME/lykboard/config.toml
-                                       (the old one stays as config.toml.prev). Only runs when you type it.
-  config apply FILE [--dry-run] [--save] [--yes]
-                                       check the whole file, print what changes, write it to the board (RAM only; with
-                                       --save also to flash, which also makes the active slot the boot slot);
-                                       the [calibration] section is read only (calibrate writes it)";
+config (every setting of the board as one text file in keymux's config.ron style; the board is the only truth,
+the file is a view of it; format and keymux mapping: firmware/calib/CONFIG-FORMAT.md):
+  config dump [FILE]                   read the board and print its settings (to FILE if given), so it can pipe
+  config edit [--save] [--yes]         dump to a private temp file, open $VISUAL / $EDITOR (default vi), check the
+                                       whole file when you save, show the diff against the board, apply on y (or
+                                       --yes). Does nothing if the file is unchanged, invalid or you decline.
+  config apply FILE [--dry-run] [--save]
+                                       check the whole file, print what changes, write it to the board (RAM only;
+                                       with --save also to flash, which also makes the active slot the boot slot);
+                                       the calibration section is read only (`calibrate` writes it)";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cmd {
@@ -54,295 +60,372 @@ pub enum Cmd {
         file: String,
         dry_run: bool,
         save: bool,
-        yes: bool,
     },
-    Pull {
-        dir: Option<String>,
-        yes: bool,
+    Edit {
         save: bool,
+        yes: bool,
     },
 }
 
-/// Name the page gives its downloads: `lykboard-config-<anything>.toml` (a browser may add " (1)" before the dot).
-pub const DOWNLOAD_PREFIX: &str = "lykboard-config-";
-pub const EXT: &str = "toml";
-
 pub fn parse(args: &[String]) -> Result<Cmd, String> {
-    if args.first().map(String::as_str) == Some("pull") {
-        let (mut dir, mut yes, mut save) = (None, false, false);
-        let mut it = args[1..].iter();
-        while let Some(a) = it.next() {
-            match a.as_str() {
-                "--dir" => dir = Some(it.next().ok_or("--dir needs a folder")?.clone()),
-                "--yes" | "-y" => yes = true,
-                "--save" => save = true,
-                o => return Err(format!("config pull: unknown option {o}")),
-            }
-        }
-        return Ok(Cmd::Pull { dir, yes, save });
-    }
     let words: Vec<&str> = args
         .iter()
         .map(String::as_str)
         .filter(|a| !a.starts_with("--"))
         .collect();
     let has = |f: &str| args.iter().any(|a| a == f);
+    let allowed: &[&str] = match words.first().copied() {
+        Some("apply") => &["--dry-run", "--save"],
+        Some("edit") => &["--save", "--yes"],
+        _ => &[],
+    };
     for a in args.iter().filter(|a| a.starts_with("--")) {
-        if !matches!(a.as_str(), "--dry-run" | "--save" | "--yes") {
+        if !allowed.contains(&a.as_str()) {
             return Err(format!("config: unknown option {a}"));
         }
     }
     match words.as_slice() {
-        ["dump"] if args.len() == 1 => Ok(Cmd::Dump { file: None }),
-        ["dump", f] if args.len() == 2 => Ok(Cmd::Dump { file: Some((*f).to_owned()) }),
-        ["apply", f] => Ok(Cmd::Apply { file: (*f).to_owned(), dry_run: has("--dry-run"), save: has("--save"), yes: has("--yes") }),
-        _ => Err("usage: config dump [FILE] | config apply FILE [--dry-run] [--save] [--yes] | config pull [--dir DIR] [--yes] [--save]".into()),
+        ["dump"] => Ok(Cmd::Dump { file: None }),
+        ["dump", f] => Ok(Cmd::Dump {
+            file: Some((*f).to_owned()),
+        }),
+        ["apply", f] => Ok(Cmd::Apply {
+            file: (*f).to_owned(),
+            dry_run: has("--dry-run"),
+            save: has("--save"),
+        }),
+        ["edit"] => Ok(Cmd::Edit {
+            save: has("--save"),
+            yes: has("--yes"),
+        }),
+        _ => Err("usage: config dump [FILE] | config edit [--save] [--yes] | config apply FILE [--dry-run] [--save]".into()),
     }
-}
-
-// ---- the text format: comments, [sections], `key = value`; values are integers, true/false, "strings" and { inline = tables }
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Value {
-    Int(i64),
-    Bool(bool),
-    Str(String),
-    Table(Vec<(String, Self)>),
-}
-
-/// One `key = value` line: key, value, line number.
-pub type Line = (String, Value, usize);
-/// A section: name, its lines, line number of the header.
-pub type Section = (String, Vec<Line>, usize);
-
-#[derive(Debug, Default)]
-pub struct Doc {
-    /// Lines before the first section.
-    pub top: Vec<Line>,
-    pub sections: Vec<Section>,
-}
-
-fn strip_comment(line: &str) -> &str {
-    let mut in_str = false;
-    for (i, c) in line.char_indices() {
-        match c {
-            '"' => in_str = !in_str,
-            '#' if !in_str => return &line[..i],
-            _ => {}
-        }
-    }
-    line
-}
-
-fn parse_value(s: &str) -> Result<Value, String> {
-    let s = s.trim();
-    if let Some(inner) = s.strip_prefix('{') {
-        let inner = inner
-            .strip_suffix('}')
-            .ok_or("a { table needs its closing }")?;
-        let mut items = Vec::new();
-        let mut rest = inner.trim();
-        while !rest.is_empty() {
-            let eq = rest.find('=').ok_or("expected key = value in the table")?;
-            let key = rest[..eq].trim();
-            if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-                return Err(format!("bad key {key:?} in the table"));
-            }
-            let after = rest[eq + 1..].trim_start();
-            // the value ends at the next comma outside a string
-            let mut end = after.len();
-            let mut in_str = false;
-            for (i, c) in after.char_indices() {
-                match c {
-                    '"' => in_str = !in_str,
-                    ',' if !in_str => {
-                        end = i;
-                        break;
-                    }
-                    _ => {}
-                }
-            }
-            items.push((key.to_owned(), parse_value(&after[..end])?));
-            rest = after[end..].trim_start_matches(',').trim();
-        }
-        return Ok(Value::Table(items));
-    }
-    if let Some(inner) = s.strip_prefix('"') {
-        let inner = inner
-            .strip_suffix('"')
-            .ok_or("a string needs its closing quote")?;
-        if inner.contains('"') || inner.contains('\\') {
-            return Err("strings take no quotes or backslashes".into());
-        }
-        return Ok(Value::Str(inner.to_owned()));
-    }
-    match s {
-        "true" => return Ok(Value::Bool(true)),
-        "false" => return Ok(Value::Bool(false)),
-        _ => {}
-    }
-    s.parse::<i64>()
-        .map(Value::Int)
-        .map_err(|_| format!("cannot read value {s:?}"))
-}
-
-pub fn parse_doc(text: &str) -> Result<Doc, String> {
-    let mut doc = Doc::default();
-    for (n, raw) in text.lines().enumerate() {
-        let n = n + 1;
-        let line = strip_comment(raw).trim();
-        if line.is_empty() {
-            continue;
-        }
-        let at = |e: String| format!("line {n}: {e}");
-        if let Some(h) = line.strip_prefix('[') {
-            let name = h
-                .strip_suffix(']')
-                .ok_or_else(|| at("a [section] needs its closing ]".into()))?
-                .trim();
-            if name.is_empty()
-                || !name
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
-            {
-                return Err(at(format!("bad section name {name:?}")));
-            }
-            doc.sections.push((name.to_owned(), Vec::new(), n));
-            continue;
-        }
-        let eq = line
-            .find('=')
-            .ok_or_else(|| at("expected key = value".into()))?;
-        let key = line[..eq].trim();
-        if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-            return Err(at(format!("bad key {key:?}")));
-        }
-        let v = parse_value(&line[eq + 1..]).map_err(at)?;
-        match doc.sections.last_mut() {
-            Some(s) => s.1.push((key.to_owned(), v, n)),
-            None => doc.top.push((key.to_owned(), v, n)),
-        }
-    }
-    Ok(doc)
 }
 
 // ---- what the file says
 
+/// A layer above the base: (layer, priority if given, actions).
+pub type LayerCfg = (u8, Option<u8>, Vec<(usize, Action)>);
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SlotCfg {
+    /// Mod-tap settings given, as `keymaps::apply_opts` takes them.
+    pub mt: Vec<(String, String)>,
+    /// The base layer (`remaps`).
+    pub base: Vec<(usize, Action)>,
+    /// (layer, priority if given, actions) for the layers above the base.
+    pub layers: Vec<LayerCfg>,
+    pub modes: Vec<(usize, KeyMode)>,
     pub keys: Vec<(usize, KeyParams)>,
     pub pairs: Vec<(usize, SocdPair)>,
     pub wasd: Option<(WasdMode, [u8; 4], u16)>,
+    /// (index, bind); an empty bind clears the place.
+    pub binds: Vec<(usize, DepthBind)>,
+    pub stroke_on: Option<bool>,
+    pub reach: Vec<(usize, u8)>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct LedCfg {
+    pub enabled: Option<bool>,
+    pub brightness: Option<u8>,
+    pub mode: Option<Mode>,
+    pub idle_minutes: Option<u8>,
+    pub sync: Option<Sync>,
+    pub cap_ma: Option<u16>,
+    pub colors: Vec<(usize, Rgb)>,
+}
+
+#[derive(Debug, Default)]
 pub struct Config {
     /// Indexed by slot.
     pub slots: [SlotCfg; NUM_SLOTS],
-    /// Lines of the read-only calibration section (key, rest, bottom), for the "not applied" note.
-    pub calibration_lines: usize,
+    pub leds: Option<LedCfg>,
+    /// The read-only calibration section: key and its value.
+    pub calibration: Vec<(usize, Node)>,
+    /// What was read and not used: keymux settings the board has no equivalent for.
+    pub notes: Vec<String>,
 }
 
-fn key_index(id: &str) -> Result<usize, String> {
-    KEY_IDS
-        .iter()
-        .position(|k| *k == id)
-        .ok_or_else(|| format!("unknown key {id:?}"))
+/// keymux settings with no firmware equivalent: read, reported, ignored.
+const KEYMUX_ONLY: &[&str] = &[
+    "enabled_keyboards",
+    "keyboard_groups",
+    "hot_config_reload",
+    "per_keyboard_inherits_global_layout",
+    "per_keyboard_merges_layers",
+    "per_keyboard_overrides",
+    "default_layer",
+    "overlay",
+    "commands",
+    "trusted_dictionaries",
+    "unicode_output",
+    "game_mode",
+];
+
+/// `mt_config` fields keymux has and the board does not.
+const KEYMUX_MT_ONLY: &[&str] = &[
+    "pause_learning_in_game_mode",
+    "ema_alpha",
+    "auto_save_interval_secs",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Num,
+    Bool,
 }
 
-fn slot_of(name: &str) -> Result<usize, String> {
-    SLOT_NAMES
-        .iter()
-        .position(|s| *s == name)
-        .ok_or_else(|| format!("unknown slot {name:?} (one of {})", SLOT_NAMES.join(", ")))
+/// (names the file may use, the option `keymaps::apply_opts` knows it by, kind). The first name is the one `dump` writes.
+const SLOT_MT: &[(&[&str], &str, Kind)] = &[
+    (&["tapping_term_ms"], "term", Kind::Num),
+    (&["double_tap_window_ms"], "dance-window", Kind::Num),
+    (&["oneshot_timeout_ms"], "oneshot-timeout", Kind::Num),
+    (&["tap_scans"], "tap-scans", Kind::Num),
+    (&["learn"], "learn", Kind::Bool),
+];
+const MT_CONFIG: &[(&[&str], &str, Kind)] = &[
+    (&["permissive_hold"], "permissive", Kind::Bool),
+    (
+        &["enable_roll_detection", "same_hand_roll_detection"],
+        "roll",
+        Kind::Bool,
+    ),
+    (
+        &["enable_chord_detection", "opposite_hand_chord_detection"],
+        "chord",
+        Kind::Bool,
+    ),
+    (
+        &["enable_multi_mod_detection", "multi_mod_detection"],
+        "multimod",
+        Kind::Bool,
+    ),
+    (&["multi_mod_threshold"], "multimod-threshold", Kind::Num),
+    (
+        &["enable_cross_hand_unwrap", "cross_hand_unwrap"],
+        "unwrap",
+        Kind::Bool,
+    ),
+    (
+        &["enable_double_tap_hold", "double_tap_then_hold"],
+        "double-tap-hold",
+        Kind::Bool,
+    ),
+    (&["double_tap_window_ms"], "double-tap-window", Kind::Num),
+    (
+        &["enable_adaptive_timing", "adaptive_timing"],
+        "adaptive",
+        Kind::Bool,
+    ),
+    (
+        &["enable_predictive_scoring", "predictive_scoring"],
+        "predictive",
+        Kind::Bool,
+    ),
+    (
+        &["roll_threshold_ms", "roll_detection_window_ms"],
+        "roll-window",
+        Kind::Num,
+    ),
+    (
+        &["chord_threshold_ms", "chord_detection_window_ms"],
+        "chord-window",
+        Kind::Num,
+    ),
+    (
+        &["target_margin_ms", "adaptive_target_margin_ms"],
+        "margin",
+        Kind::Num,
+    ),
+    (&["hold_do_nothing_emits_tap"], "hold-taps", Kind::Bool),
+];
+
+fn pos(n: &Node) -> Result<usize, String> {
+    let s = match &n.v {
+        V::Ident(s) | V::Str(s) => s.as_str(),
+        _ => {
+            return Err(err(
+                n.line,
+                format!("a key position like R3C4 is needed, not {}", n.kind()),
+            ));
+        }
+    };
+    KEY_IDS.iter().position(|k| *k == s).ok_or_else(|| {
+        if s.starts_with("KC_") {
+            err(
+                n.line,
+                format!("{s}: the board's keys are named by position (R1C1 .. R5C13), not by what they send; keymux's KC_ names go on the right of the colon"),
+            )
+        } else {
+            err(n.line, format!("unknown key position {s:?} (R1C1 .. R5C13)"))
+        }
+    })
 }
 
-fn table<'a>(v: &'a Value, what: &str) -> Result<&'a [(String, Value)], String> {
-    match v {
-        Value::Table(t) => Ok(t),
-        _ => Err(format!("{what} must be a {{ table }}")),
-    }
-}
-
-/// The field `name` of a table, which must be present exactly once; unknown fields are refused.
-fn fields<'a, const N: usize>(
-    t: &'a [(String, Value)],
-    names: [&str; N],
+/// A `{ R3C4: value, ... }` map of positions.
+fn pos_map<T>(
+    n: &Node,
     what: &str,
-) -> Result<[&'a Value; N], String> {
-    for (k, _) in t {
-        if !names.contains(&k.as_str()) {
-            return Err(format!("{what}: unknown field {k:?}"));
+    mut f: impl FnMut(&Node) -> Result<T, String>,
+) -> Result<Vec<(usize, T)>, String> {
+    let mut out: Vec<(usize, T)> = Vec::new();
+    for (k, v) in n.as_map(what)? {
+        let i = pos(k)?;
+        if out.iter().any(|(j, _)| *j == i) {
+            return Err(err(
+                k.line,
+                format!("{} is written twice in {what}", KEY_IDS[i]),
+            ));
         }
-    }
-    let mut out = [&Value::Int(0); N];
-    for (i, n) in names.iter().enumerate() {
-        let mut it = t.iter().filter(|(k, _)| k == n);
-        out[i] = &it.next().ok_or_else(|| format!("{what}: missing {n}"))?.1;
-        if it.next().is_some() {
-            return Err(format!("{what}: {n} given twice"));
-        }
+        out.push((i, f(v)?));
     }
     Ok(out)
 }
 
-fn int(v: &Value, what: &str, max: i64) -> Result<u16, String> {
-    match v {
-        Value::Int(i) if (0..=max).contains(i) => Ok(*i as u16),
-        _ => Err(format!("{what} must be a whole number from 0 to {max}")),
-    }
-}
-
-fn boolean(v: &Value, what: &str) -> Result<bool, String> {
-    match v {
-        Value::Bool(b) => Ok(*b),
-        _ => Err(format!("{what} must be true or false")),
-    }
-}
-
-fn string<'a>(v: &'a Value, what: &str) -> Result<&'a str, String> {
-    match v {
-        Value::Str(s) => Ok(s),
-        _ => Err(format!("{what} must be a \"string\"")),
-    }
-}
-
-/// Reads and checks the whole file; nothing is sent anywhere.
-pub fn parse_config(text: &str) -> Result<Config, String> {
-    let doc = parse_doc(text)?;
-    let mut fmt_ok = false;
-    for (k, v, n) in &doc.top {
-        match (k.as_str(), v) {
-            ("format", Value::Str(s)) if s == FORMAT => fmt_ok = true,
-            ("format", _) => return Err(format!("line {n}: format must be \"{FORMAT}\"")),
-            ("version", Value::Int(VERSION)) => {}
-            ("version", _) => {
-                return Err(format!(
-                    "line {n}: this tool reads version {VERSION} files only"
-                ));
-            }
-            _ => return Err(format!("line {n}: unknown top-level setting {k:?}")),
+fn named<'a>(
+    f: &'a [(String, Node, usize)],
+    what: &str,
+    names: &[&str],
+) -> Result<Vec<&'a Node>, String> {
+    for (n, _, line) in f {
+        if !names.contains(&n.as_str()) {
+            return Err(err(*line, format!("{what}: unknown field {n:?}")));
         }
     }
-    if !fmt_ok || !doc.top.iter().any(|(k, _, _)| k == "version") {
-        return Err("the file must start with format = \"lykboard-config\" and version = 1".into());
-    }
-    let mut cfg = Config::default();
-    for (name, lines, hline) in &doc.sections {
-        let (kind, slot) = match name.split_once('.') {
-            Some((k, s)) => (k, Some(s)),
-            None => (name.as_str(), None),
-        };
-        let err = |n: usize, e: String| format!("line {n}: {e}");
-        match (kind, slot) {
-            ("profile", Some(s)) => {
-                let slot = slot_of(s).map_err(|e| err(*hline, e))?;
-                for (k, v, n) in lines {
-                    let key = key_index(k).map_err(|e| err(*n, e))?;
-                    let t = table(v, k).map_err(|e| err(*n, e))?;
-                    let f = fields(
-                        t,
-                        [
+    names
+        .iter()
+        .map(|want| {
+            f.iter()
+                .find(|(n, _, _)| n == want)
+                .map(|(_, v, _)| v)
+                .ok_or_else(|| format!("{what}: missing field {want}"))
+        })
+        .collect()
+}
+
+fn mt_opt(
+    table: &[(&[&str], &str, Kind)],
+    name: &str,
+    v: &Node,
+    out: &mut Vec<(String, String)>,
+) -> Result<bool, String> {
+    let Some((names, opt, kind)) = table.iter().find(|(n, _, _)| n.contains(&name)) else {
+        return Ok(false);
+    };
+    let val = match kind {
+        Kind::Num => v.as_int(names[0], 0, 65535)?.to_string(),
+        Kind::Bool => (if v.as_bool(names[0])? { "on" } else { "off" }).to_owned(),
+    };
+    out.retain(|(o, _)| o != opt);
+    out.push(((*opt).to_owned(), val));
+    Ok(true)
+}
+
+fn ident_enum<T: Copy>(n: &Node, what: &str, all: &[(&str, T)]) -> Result<T, String> {
+    let s = n.as_ident(what)?;
+    all.iter()
+        .find(|(name, _)| *name == s)
+        .map(|(_, v)| *v)
+        .ok_or_else(|| {
+            err(
+                n.line,
+                format!(
+                    "{what}: {s} is not one of {}",
+                    all.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ")
+                ),
+            )
+        })
+}
+
+const SOCD_MODES: [(&str, SocdMode); 5] = [
+    ("Off", SocdMode::Off),
+    ("Neutral", SocdMode::Neutral),
+    ("LastInputWins", SocdMode::LastInputWins),
+    ("FirstInputWins", SocdMode::FirstInputWins),
+    ("DepthWins", SocdMode::DepthWins),
+];
+const WASD_MODES: [(&str, WasdMode); 2] =
+    [("Digital", WasdMode::Digital), ("Analog", WasdMode::Analog)];
+const KEY_MODES: [(&str, KeyMode); 3] = [
+    ("Normal", KeyMode::Normal),
+    ("Stream", KeyMode::Stream),
+    ("Raw", KeyMode::Raw),
+];
+const BIND_WHEN: [(&str, u8); 3] = [
+    ("Down", 0),
+    ("Up", bind_flag::ON_RELEASE),
+    ("Held", bind_flag::HOLD),
+];
+const LED_MODES: [(&str, Mode); 4] = [
+    ("Solid", Mode::Solid),
+    ("Reactive", Mode::Reactive),
+    ("Breathe", Mode::Breathe),
+    ("Dark", Mode::Dark),
+];
+const LED_SYNCS: [(&str, Sync); 2] = [("Gapped", Sync::Gapped), ("Free", Sync::Free)];
+
+fn socd_ident(m: SocdMode) -> &'static str {
+    SOCD_MODES
+        .iter()
+        .find(|(_, x)| *x == m)
+        .map_or("Off", |(n, _)| n)
+}
+
+fn parse_slot(name: &str, n: &Node, notes: &mut Vec<String>) -> Result<SlotCfg, String> {
+    let mut sc = SlotCfg::default();
+    for (field_name, v, line) in n.as_struct(&format!("slot {name}"))? {
+        let f = field_name.as_str();
+        if mt_opt(SLOT_MT, f, v, &mut sc.mt)? {
+            continue;
+        }
+        match f {
+            "mt_config" => {
+                for (mf, mv, ml) in v.as_struct("mt_config")? {
+                    if KEYMUX_MT_ONLY.contains(&mf.as_str()) {
+                        notes.push(format!(
+                            "line {ml}: mt_config.{mf} ignored: keymux learns on the computer; the board has no such setting"
+                        ));
+                    } else if !mt_opt(MT_CONFIG, mf, mv, &mut sc.mt)? {
+                        return Err(err(*ml, format!("mt_config: unknown field {mf:?}")));
+                    }
+                }
+            }
+            "remaps" => sc.base = pos_map(v, "remaps", kc::action_from)?,
+            "layers" => {
+                for (k, lv) in v.as_map("layers")? {
+                    let lname = k.as_str("a layer name")?;
+                    let l = kc::layer_of(k)?;
+                    if l == 0 {
+                        return Err(err(k.line, "the base layer is `remaps`, not a layer named \"base\""));
+                    }
+                    if sc.layers.iter().any(|(x, _, _)| *x == l) {
+                        return Err(err(k.line, format!("layer {lname:?} is written twice")));
+                    }
+                    let (mut prio, mut acts) = (None, Vec::new());
+                    for (lf, lfv, ll) in lv.as_struct(&format!("layer {lname}"))? {
+                        match lf.as_str() {
+                            "priority" => prio = Some(lfv.as_int("priority", 0, 255)? as u8),
+                            "remaps" => acts = pos_map(lfv, "remaps", kc::action_from)?,
+                            "kind" | "disabled_in_game_mode" => notes.push(format!(
+                                "line {ll}: layer {lname}: {lf} ignored: keymux's steno layers run on the computer"
+                            )),
+                            _ => return Err(err(*ll, format!("layer {lname}: unknown field {lf:?}"))),
+                        }
+                    }
+                    sc.layers.push((l, prio, acts));
+                }
+            }
+            "key_modes" => {
+                sc.modes = pos_map(v, "key_modes", |x| ident_enum(x, "a key mode", &KEY_MODES))?;
+            }
+            "keys" => {
+                sc.keys = pos_map(v, "keys", |x| {
+                    let f = x.as_struct("a key's settings")?;
+                    let g = named(
+                        f,
+                        "a key's settings",
+                        &[
                             "actuation",
                             "release_point",
                             "rapid_trigger",
@@ -351,103 +434,182 @@ pub fn parse_config(text: &str) -> Result<Config, String> {
                             "top_deadzone",
                             "bottom_deadzone",
                         ],
-                        k,
-                    )
-                    .map_err(|e| err(*n, e))?;
+                    )?;
                     let p = KeyParams {
-                        actuation: int(f[0], "actuation", 1000).map_err(|e| err(*n, e))?,
-                        release_point: int(f[1], "release_point", 1000).map_err(|e| err(*n, e))?,
-                        rapid_trigger: boolean(f[2], "rapid_trigger").map_err(|e| err(*n, e))?,
-                        rt_press: int(f[3], "rt_press", 1000).map_err(|e| err(*n, e))?,
-                        rt_release: int(f[4], "rt_release", 1000).map_err(|e| err(*n, e))?,
-                        top_deadzone: int(f[5], "top_deadzone", 1000).map_err(|e| err(*n, e))?,
-                        bottom_deadzone: int(f[6], "bottom_deadzone", 1000)
-                            .map_err(|e| err(*n, e))?,
+                        actuation: g[0].as_int("actuation", 0, 1000)? as u16,
+                        release_point: g[1].as_int("release_point", 0, 1000)? as u16,
+                        rapid_trigger: g[2].as_bool("rapid_trigger")?,
+                        rt_press: g[3].as_int("rt_press", 0, 1000)? as u16,
+                        rt_release: g[4].as_int("rt_release", 0, 1000)? as u16,
+                        top_deadzone: g[5].as_int("top_deadzone", 0, 1000)? as u16,
+                        bottom_deadzone: g[6].as_int("bottom_deadzone", 0, 1000)? as u16,
                     };
-                    p.validate().map_err(|e| err(*n, format!("{k}: {e}")))?;
-                    if cfg.slots[slot].keys.iter().any(|(i, _)| *i == key) {
-                        return Err(err(*n, format!("{k} given twice in [{name}]")));
-                    }
-                    cfg.slots[slot].keys.push((key, p));
-                }
+                    p.validate().map_err(|e| err(x.line, e))?;
+                    Ok(p)
+                })?;
             }
-            ("socd", Some(s)) => {
-                let slot = slot_of(s).map_err(|e| err(*hline, e))?;
-                for (k, v, n) in lines {
-                    let idx: usize = k
-                        .strip_prefix("pair")
-                        .and_then(|d| d.parse().ok())
-                        .filter(|&i| i < MAX_SOCD_PAIRS)
-                        .ok_or_else(|| {
-                            err(
-                                *n,
-                                format!("{k:?} is not pair0 .. pair{}", MAX_SOCD_PAIRS - 1),
-                            )
-                        })?;
-                    let t = table(v, k).map_err(|e| err(*n, e))?;
-                    let f =
-                        fields(t, ["a", "b", "mode", "hysteresis"], k).map_err(|e| err(*n, e))?;
-                    let mode = string(f[2], "mode").map_err(|e| err(*n, e))?;
+            "socd" => {
+                let l = v.as_list("socd")?;
+                if l.len() > MAX_SOCD_PAIRS {
+                    return Err(err(v.line, format!("socd holds at most {MAX_SOCD_PAIRS} pairs")));
+                }
+                for (i, x) in l.iter().enumerate() {
+                    let g = named(x.as_struct("a SOCD pair")?, "a SOCD pair", &["a", "b", "mode", "hysteresis"])?;
                     let pair = SocdPair {
-                        key_a: key_index(string(f[0], "a").map_err(|e| err(*n, e))?)
-                            .map_err(|e| err(*n, e))? as u8,
-                        key_b: key_index(string(f[1], "b").map_err(|e| err(*n, e))?)
-                            .map_err(|e| err(*n, e))? as u8,
-                        mode: SocdMode::from_name(mode)
-                            .ok_or_else(|| err(*n, format!("bad SOCD mode {mode:?}")))?,
-                        hysteresis: int(f[3], "hysteresis", 1000).map_err(|e| err(*n, e))?,
+                        key_a: pos(g[0])? as u8,
+                        key_b: pos(g[1])? as u8,
+                        mode: ident_enum(g[2], "mode", &SOCD_MODES)?,
+                        hysteresis: g[3].as_int("hysteresis", 0, 1000)? as u16,
                     };
-                    if cfg.slots[slot].pairs.iter().any(|(i, _)| *i == idx) {
-                        return Err(err(*n, format!("{k} given twice in [{name}]")));
-                    }
-                    cfg.slots[slot].pairs.push((idx, pair));
+                    sc.pairs.push((i, pair));
                 }
             }
-            ("wasd", Some(s)) => {
-                let slot = slot_of(s).map_err(|e| err(*hline, e))?;
-                let t: Vec<(String, Value)> = lines
-                    .iter()
-                    .map(|(k, v, _)| (k.clone(), v.clone()))
-                    .collect();
-                let f = fields(&t, ["mode", "w", "a", "s", "d", "tap_scans"], name)
-                    .map_err(|e| err(*hline, e))?;
-                let mode = string(f[0], "mode").map_err(|e| err(*hline, e))?;
+            "wasd" => {
+                let g = named(
+                    v.as_struct("wasd")?,
+                    "wasd",
+                    &["mode", "w", "a", "s", "d", "tap_scans"],
+                )?;
                 let mut keys = [0u8; 4];
-                for (d, v) in keys.iter_mut().zip(&f[1..5]) {
-                    *d = key_index(string(v, "a WASD key").map_err(|e| err(*hline, e))?)
-                        .map_err(|e| err(*hline, e))? as u8;
+                for (d, k) in keys.iter_mut().zip(&g[1..5]) {
+                    *d = pos(k)? as u8;
                 }
-                let tap = int(f[5], "tap_scans", u16::MAX.into()).map_err(|e| err(*hline, e))?;
-                Extras::validate_wasd(&keys, tap).map_err(|e| err(*hline, e.to_owned()))?;
-                cfg.slots[slot].wasd = Some((
-                    WasdMode::from_name(mode)
-                        .ok_or_else(|| err(*hline, format!("bad WASD mode {mode:?}")))?,
-                    keys,
-                    tap,
-                ));
+                let tap = g[5].as_int("tap_scans", 0, 65535)? as u16;
+                steno_common::extras::Extras::validate_wasd(&keys, tap).map_err(|e| err(v.line, e))?;
+                sc.wasd = Some((ident_enum(g[0], "mode", &WASD_MODES)?, keys, tap));
             }
-            ("calibration", None) => {
-                for (k, v, n) in lines {
-                    key_index(k).map_err(|e| err(*n, e))?;
-                    table(v, k).map_err(|e| err(*n, e))?;
-                    cfg.calibration_lines += 1;
+            "binds" => {
+                let l = v.as_list("binds")?;
+                if l.len() > MAX_BINDS {
+                    return Err(err(v.line, format!("binds holds at most {MAX_BINDS} entries")));
+                }
+                for (i, x) in l.iter().enumerate() {
+                    let bind = match x.as_option("a bind")? {
+                        None => DepthBind::default(),
+                        Some(b) => {
+                            let g = named(
+                                b.as_struct("a bind")?,
+                                "a bind",
+                                &["key", "depth", "usage", "mute", "when"],
+                            )?;
+                            let when = ident_enum(g[4], "when", &BIND_WHEN)?;
+                            let bind = DepthBind {
+                                key: pos(g[0])? as u8,
+                                depth: g[1].as_int("depth", 1, 1000)? as u16,
+                                usage: kc::usage_of(g[2])?,
+                                flags: bind_flag::ENABLED
+                                    | if g[3].as_bool("mute")? { bind_flag::MUTE_KEY } else { 0 }
+                                    | when,
+                            };
+                            bind.validate().map_err(|e| err(b.line, e))?;
+                            bind
+                        }
+                    };
+                    sc.binds.push((i, bind));
                 }
             }
-            _ => return Err(format!("line {hline}: unknown section [{name}]")),
+            "stroke" => {
+                for (sf, sv, sl) in v.as_struct("stroke")? {
+                    match sf.as_str() {
+                        "enabled" => sc.stroke_on = Some(sv.as_bool("enabled")?),
+                        "reach" => {
+                            sc.reach = pos_map(sv, "reach", |x| {
+                                Ok(x.as_int("a reach", i64::from(MIN_REACH), i64::from(MAX_REACH))? as u8)
+                            })?;
+                        }
+                        _ => return Err(err(*sl, format!("stroke: unknown field {sf:?}"))),
+                    }
+                }
+            }
+            _ if KEYMUX_ONLY.contains(&f) => notes.push(format!(
+                "line {line}: {f} ignored: a keymux setting for the computer, the board has no equivalent"
+            )),
+            _ => return Err(err(*line, format!("slot {name}: unknown setting {f:?}"))),
         }
     }
-    // the SOCD pairs of a slot are only valid together with the ones the board keeps; checked against the board below,
-    // here the pairs the file gives must at least be valid among themselves
-    for s in &cfg.slots {
-        let given: Vec<SocdPair> = s
-            .pairs
-            .iter()
-            .map(|(_, p)| *p)
-            .filter(|p| p.mode != SocdMode::Off)
-            .collect();
-        if !pairs_consistent(&given) {
-            return Err("a SOCD pair is invalid, or a key is in two active pairs".into());
+    // the mod-tap settings must be valid as given (checked again against what the board has when applying)
+    keymaps::apply_opts(MtSettings::DEFAULT, &sc.mt).map_err(|e| format!("slot {name}: {e}"))?;
+    let given: Vec<SocdPair> = sc
+        .pairs
+        .iter()
+        .map(|(_, p)| *p)
+        .filter(|p| p.mode != SocdMode::Off)
+        .collect();
+    if !pairs_consistent(&given) {
+        return Err(format!(
+            "slot {name}: a SOCD pair is invalid, or a key is in two active pairs"
+        ));
+    }
+    Ok(sc)
+}
+
+fn parse_leds(n: &Node) -> Result<LedCfg, String> {
+    let mut c = LedCfg::default();
+    for (f, v, line) in n.as_struct("leds")? {
+        match f.as_str() {
+            "enabled" => c.enabled = Some(v.as_bool("enabled")?),
+            "brightness" => c.brightness = Some(v.as_int("brightness", 0, 255)? as u8),
+            "mode" => c.mode = Some(ident_enum(v, "mode", &LED_MODES)?),
+            "idle_minutes" => c.idle_minutes = Some(v.as_int("idle_minutes", 0, 255)? as u8),
+            "sync" => c.sync = Some(ident_enum(v, "sync", &LED_SYNCS)?),
+            "cap_ma" => c.cap_ma = Some(v.as_int("cap_ma", 0, 250)? as u16),
+            "colors" => {
+                for (k, cv) in v.as_map("colors")? {
+                    let i = kc::slot_of(k)? as usize;
+                    c.colors.push((
+                        i,
+                        leds::parse_color(cv.as_str("a colour")?).map_err(|e| err(cv.line, e))?,
+                    ));
+                }
+            }
+            _ => return Err(err(*line, format!("leds: unknown field {f:?}"))),
         }
+    }
+    Ok(c)
+}
+
+/// Reads and checks the whole file; nothing is sent anywhere.
+pub fn parse_config(text: &str) -> Result<Config, String> {
+    let root = ronlite::parse(text)?;
+    let mut cfg = Config::default();
+    let mut seen_version = false;
+    let mut seen_slots = std::collections::BTreeSet::new();
+    for (name, v, line) in root.as_struct("the file")? {
+        match name.as_str() {
+            "format_version" => {
+                if v.as_int("format_version", 0, 1000)? != FORMAT_VERSION {
+                    return Err(err(*line, format!("this tool reads format_version {FORMAT_VERSION} files only")));
+                }
+                seen_version = true;
+            }
+            "slots" => {
+                for (k, sv) in v.as_map("slots")? {
+                    let i = kc::slot_of(k)? as usize;
+                    if !seen_slots.insert(i) {
+                        return Err(err(k.line, format!("slot {} is written twice", SLOT_NAMES[i])));
+                    }
+                    cfg.slots[i] = parse_slot(SLOT_NAMES[i], sv, &mut cfg.notes)?;
+                }
+            }
+            "leds" => cfg.leds = Some(parse_leds(v)?),
+            "calibration" => {
+                cfg.calibration = pos_map(v, "calibration", |x| Ok(x.clone()))?;
+            }
+            "remaps" | "layers" | "mt_config" | "tapping_term_ms" | "double_tap_window_ms"
+            | "oneshot_timeout_ms" => {
+                return Err(err(
+                    *line,
+                    format!("{name} belongs inside a slot: slots: {{ \"typing\": ( {name}: ... ) }} (the board keeps one set per slot)"),
+                ));
+            }
+            n if KEYMUX_ONLY.contains(&n) => cfg.notes.push(format!(
+                "line {line}: {n} ignored: a keymux setting for the computer, the board has no equivalent"
+            )),
+            _ => return Err(err(*line, format!("unknown setting {name:?}"))),
+        }
+    }
+    if !seen_version {
+        return Err("the file must have format_version: 1".into());
     }
     Ok(cfg)
 }
@@ -467,9 +629,69 @@ fn statuses(link: &dyn Link) -> Result<Vec<KeyStatus>, String> {
     Ok(all)
 }
 
+fn priorities(link: &dyn KeyLink, slot: u8) -> Result<[u8; NUM_LAYERS], String> {
+    match link.call5(pk::Request::GetLayers { slot })? {
+        pk::Response::Layers { priority, .. } => Ok(priority),
+        other => Err(format!("unexpected answer {other:?}")),
+    }
+}
+
+fn key_modes(link: &dyn KeyLink, slot: u8) -> Result<[KeyMode; NUM_KEYS], String> {
+    match link.call5(pk::Request::GetKeyModes { slot })? {
+        pk::Response::KeyModes { modes, .. } => Ok(modes),
+        other => Err(format!("unexpected answer {other:?}")),
+    }
+}
+
+fn led_status(link: &dyn Wire) -> Result<pl::LedStatus, String> {
+    let a = leds::call(link, pl::Request::Get)?;
+    pl::LedStatus::decode(&a).ok_or_else(|| "bad LED answer".to_owned())
+}
+
+/// (name as keymux writes it, value) for every mod-tap setting.
+fn mt_fields(s: &MtSettings) -> Vec<(&'static str, String)> {
+    let m = &s.mt;
+    let b = |v: bool| v.to_string();
+    vec![
+        ("tapping_term_ms", m.tapping_term_ms.to_string()),
+        ("double_tap_window_ms", s.dance_window_ms.to_string()),
+        ("oneshot_timeout_ms", s.oneshot_timeout_ms.to_string()),
+        ("tap_scans", s.tap_scans.to_string()),
+        ("learn", b(s.learn)),
+        ("permissive_hold", b(m.permissive_hold)),
+        ("enable_roll_detection", b(m.same_hand_roll_detection)),
+        ("enable_chord_detection", b(m.opposite_hand_chord_detection)),
+        ("enable_multi_mod_detection", b(m.multi_mod_detection)),
+        ("multi_mod_threshold", m.multi_mod_threshold.to_string()),
+        ("enable_cross_hand_unwrap", b(m.cross_hand_unwrap)),
+        ("enable_double_tap_hold", b(m.double_tap_then_hold)),
+        (
+            "mt_config.double_tap_window_ms",
+            m.double_tap_window_ms.to_string(),
+        ),
+        ("enable_adaptive_timing", b(m.adaptive_timing)),
+        ("enable_predictive_scoring", b(m.predictive_scoring)),
+        ("roll_threshold_ms", m.roll_detection_window_ms.to_string()),
+        (
+            "chord_threshold_ms",
+            m.chord_detection_window_ms.to_string(),
+        ),
+        ("target_margin_ms", m.adaptive_target_margin_ms.to_string()),
+        ("hold_do_nothing_emits_tap", b(m.hold_do_nothing_emits_tap)),
+    ]
+}
+
+// ---- the dump
+
+fn c(s: &mut String, ind: usize, text: &str) {
+    for line in text.lines() {
+        let _ = writeln!(s, "{:ind$}// {line}", "");
+    }
+}
+
 fn key_line(id: &str, k: &KeyParams) -> String {
     format!(
-        "{id} = {{ actuation = {}, release_point = {}, rapid_trigger = {}, rt_press = {}, rt_release = {}, top_deadzone = {}, bottom_deadzone = {} }}",
+        "{id}: (actuation: {}, release_point: {}, rapid_trigger: {}, rt_press: {}, rt_release: {}, top_deadzone: {}, bottom_deadzone: {}),",
         k.actuation,
         k.release_point,
         k.rapid_trigger,
@@ -480,73 +702,456 @@ fn key_line(id: &str, k: &KeyParams) -> String {
     )
 }
 
-fn pair_line(i: usize, p: SocdPair) -> String {
+const fn bind_when(b: DepthBind) -> &'static str {
+    if b.flags & bind_flag::ON_RELEASE != 0 {
+        "Up"
+    } else if b.flags & bind_flag::HOLD != 0 {
+        "Held"
+    } else {
+        "Down"
+    }
+}
+
+fn bind_ron(b: DepthBind) -> String {
+    if !b.enabled() {
+        return "None,".into();
+    }
     format!(
-        "pair{i} = {{ a = \"{}\", b = \"{}\", mode = \"{}\", hysteresis = {} }}",
-        KEY_IDS[p.key_a as usize],
-        KEY_IDS[p.key_b as usize],
-        p.mode.name(),
-        p.hysteresis
+        "Some((key: {}, depth: {}, usage: {}, mute: {}, when: {})),",
+        KEY_IDS[usize::from(b.key)],
+        b.depth,
+        kc::usage_text(b.usage),
+        b.mutes_key(),
+        bind_when(b)
     )
 }
 
-/// The whole board as a file.
-pub fn dump(link: &dyn Link) -> Result<String, String> {
-    let mut s = String::new();
-    let _ = writeln!(
+#[allow(clippy::too_many_lines)]
+fn dump_slot<L: ConfigLink>(link: &L, slot: u8, s: &mut String) -> Result<(), String> {
+    let name = SLOT_NAMES[usize::from(slot)];
+    let mt = keymaps::read_mt(link, slot)?;
+    let m = &mt.mt;
+    let _ = writeln!(s, "        \"{name}\": (");
+    let i = 12;
+    c(
         s,
-        "# lykboard settings. Edit and `lykboard-calib config apply FILE`, or open it in docs/webhid/index.html."
+        i,
+        "=== MOD-TAP TIMING (keymux names; same meaning, same values) ===",
     );
-    let _ = writeln!(
+    c(
         s,
-        "# Travel values are thousandths of the calibrated travel (0..1000). Format: docs/webhid/FORMAT.md."
+        i,
+        "tapping_term_ms: how long (ms) to hold before a tap becomes a hold.\n- lower (100-130): more sensitive to holds; higher (150-200): more sensitive to taps\n- recommended: 130 for home row mods",
     );
-    let _ = writeln!(s, "format = \"{FORMAT}\"\nversion = {VERSION}");
-    for slot in 0..NUM_SLOTS as u8 {
-        let name = SLOT_NAMES[slot as usize];
-        let _ = writeln!(s, "\n[profile.{name}]");
-        for (i, k) in profiles::read_keys(link, slot)?.iter().enumerate() {
-            let _ = writeln!(s, "{}", key_line(KEY_IDS[i], k));
-        }
-        let _ = writeln!(s, "\n[socd.{name}]");
-        for (i, p) in profiles::read_pairs(link, slot)?.iter().enumerate() {
-            let _ = writeln!(s, "{}", pair_line(i, *p));
-        }
-        let (mode, k, tap) = profiles::read_extras(link, slot)?;
-        let _ = writeln!(s, "\n[wasd.{name}]\nmode = \"{}\"", mode.name());
-        for (l, key) in ["w", "a", "s", "d"].iter().zip(k) {
-            let _ = writeln!(s, "{l} = \"{}\"", KEY_IDS[key as usize]);
-        }
-        let _ = writeln!(s, "tap_scans = {tap}");
+    let _ = writeln!(s, "{:i$}tapping_term_ms: {},", "", m.tapping_term_ms);
+    c(
+        s,
+        i,
+        "double_tap_window_ms: window (ms) for a tap dance's second tap (keymux: the top-level double_tap_window_ms).\nRecommended: 250",
+    );
+    let _ = writeln!(s, "{:i$}double_tap_window_ms: {},", "", mt.dance_window_ms);
+    c(
+        s,
+        i,
+        "oneshot_timeout_ms: how long (ms) a one-shot modifier waits for the next key.\nRecommended: 5000",
+    );
+    let _ = writeln!(s, "{:i$}oneshot_timeout_ms: {},", "", mt.oneshot_timeout_ms);
+    c(
+        s,
+        i,
+        "tap_scans (keyboard only): how many scans a tap made up by the board stays down. Recommended: leave it.",
+    );
+    let _ = writeln!(s, "{:i$}tap_scans: {},", "", mt.tap_scans);
+    c(
+        s,
+        i,
+        "learn (keyboard only): learn tap statistics and adaptive timing in this slot.\nkeymux pauses learning in game mode: off in the gaming slot, on elsewhere.",
+    );
+    let _ = writeln!(s, "{:i$}learn: {},", "", mt.learn);
+    s.push('\n');
+    c(
+        s,
+        i,
+        "=== MT (MOD-TAP) CONFIGURATION (keymux's mt_config) ===",
+    );
+    let _ = writeln!(s, "{:i$}mt_config: (", "");
+    let j = i + 4;
+    let bl = |s: &mut String, name: &str, v: bool, text: &str| {
+        c(s, j, text);
+        let _ = writeln!(s, "{:j$}{name}: {v},", "");
+    };
+    let nl = |s: &mut String, name: &str, v: u32, text: &str| {
+        c(s, j, text);
+        let _ = writeln!(s, "{:j$}{name}: {v},", "");
+    };
+    bl(
+        s,
+        "permissive_hold",
+        m.permissive_hold,
+        "Permissive hold: pressing another key while the MT key is pending resolves to hold.\n- true: faster typing; false: pure timing, waits for tapping_term_ms\nRecommended: true",
+    );
+    bl(
+        s,
+        "enable_roll_detection",
+        m.same_hand_roll_detection,
+        "Same-hand roll detection: rapid same-hand rolls favor tap.\nRecommended: true",
+    );
+    bl(
+        s,
+        "enable_chord_detection",
+        m.opposite_hand_chord_detection,
+        "Opposite-hand chord detection: opposite-hand chords favor hold.\nRecommended: true",
+    );
+    bl(
+        s,
+        "enable_multi_mod_detection",
+        m.multi_mod_detection,
+        "Multi-mod detection: several home row mods pressed together all become hold.\nRecommended: true",
+    );
+    nl(
+        s,
+        "multi_mod_threshold",
+        u32::from(m.multi_mod_threshold),
+        "How many MT keys must be held for multi-mod (at least 2). Recommended: 2",
+    );
+    bl(
+        s,
+        "enable_cross_hand_unwrap",
+        m.cross_hand_unwrap,
+        "Cross-hand unwrap: while an opposite-hand modifier is held, an MT key acts as its tap key.\nRecommended: true",
+    );
+    bl(
+        s,
+        "enable_double_tap_hold",
+        m.double_tap_then_hold,
+        "Double-tap-hold: tap twice, then hold to hold the tap key instead of the modifier.\nRecommended: true",
+    );
+    nl(
+        s,
+        "double_tap_window_ms",
+        u32::from(m.double_tap_window_ms),
+        "Window (ms) for that double tap. Recommended: 100-300",
+    );
+    bl(
+        s,
+        "enable_adaptive_timing",
+        m.adaptive_timing,
+        "Adaptive timing: learn your tap durations and personalize the threshold per key (needs learn: true).\nRecommended: true",
+    );
+    bl(
+        s,
+        "enable_predictive_scoring",
+        m.predictive_scoring,
+        "Predictive intent scoring on top of adaptive timing. Recommended: true",
+    );
+    nl(
+        s,
+        "roll_threshold_ms",
+        u32::from(m.roll_detection_window_ms),
+        "Roll window (ms): keys within it count as a same-hand roll. Lower = stricter. Recommended: 100-150",
+    );
+    nl(
+        s,
+        "chord_threshold_ms",
+        u32::from(m.chord_detection_window_ms),
+        "Chord window (ms): keys within it count as an opposite-hand chord. Recommended: 50-100",
+    );
+    nl(
+        s,
+        "target_margin_ms",
+        u32::from(m.adaptive_target_margin_ms),
+        "Safety margin (ms) added to the adaptive threshold (average tap + margin). Recommended: 15-30",
+    );
+    bl(
+        s,
+        "hold_do_nothing_emits_tap",
+        m.hold_do_nothing_emits_tap,
+        "Hold then release with nothing pressed in between sends the tap key (QMK behaviour).\nRecommended: true",
+    );
+    let _ = writeln!(s, "{:i$}),", "");
+    s.push('\n');
+
+    // keymap
+    let layers: Vec<Vec<Action>> = (0..NUM_LAYERS as u8)
+        .map(|l| keymaps::read_layer(link, slot, l))
+        .collect::<Result<_, _>>()?;
+    c(s, i, "=== BASE LAYER (keymux's remaps) ===");
+    c(
+        s,
+        i,
+        "What every key does when no other layer is on. The key on the left is the board's position (R3C4); the\naction on the right is keymux's notation: KC_A, MULTI([KC_LCTL, KC_C]), MT(KC_F, KC_LSFT), MO(\"nav\"),\nDT(KC_B, KC_C), OSM(KC_LSFT), SOCD(KC_W, [KC_S]), KC_NO. Board-only: Fn, Boot, Wasd, MouseLayer, GameMode,\nHostCmd(42), Profile(\"typing\"), Led(\"toggle\"), Knob(\"volup\"), Mouse(\"left\"), Consumer(0x..), HID(0x..).",
+    );
+    let _ = writeln!(s, "{:i$}remaps: {{", "");
+    for (k, a) in layers[0].iter().enumerate() {
+        let _ = writeln!(
+            s,
+            "{:w$}{}: {},",
+            "",
+            KEY_IDS[k],
+            kc::action_text(*a),
+            w = i + 4
+        );
     }
+    let _ = writeln!(s, "{:i$}}},", "");
+    s.push('\n');
+    c(s, i, "=== LAYERS ===");
+    c(
+        s,
+        i,
+        "The board has these layers: fn, mouse, nav, nohrm, cmd (names cannot be added). priority: higher sits above\nlower (base is 0). Only the keys that do something are listed: a key left out is not changed by `apply`;\nwrite Transparent to clear one.",
+    );
+    let prio = priorities(link, slot)?;
+    let _ = writeln!(s, "{:i$}layers: {{", "");
+    for l in 1..NUM_LAYERS {
+        let _ = writeln!(s, "{:w$}\"{}\": (", "", LAYER_NAMES[l], w = i + 4);
+        let _ = writeln!(s, "{:w$}priority: {},", "", prio[l], w = i + 8);
+        let _ = writeln!(s, "{:w$}remaps: {{", "", w = i + 8);
+        for (k, a) in layers[l]
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| **a != Action::Transparent)
+        {
+            let _ = writeln!(
+                s,
+                "{:w$}{}: {},",
+                "",
+                KEY_IDS[k],
+                kc::action_text(*a),
+                w = i + 12
+            );
+        }
+        let _ = writeln!(s, "{:w$}}},", "", w = i + 8);
+        let _ = writeln!(s, "{:w$}),", "", w = i + 4);
+    }
+    let _ = writeln!(s, "{:i$}}},", "");
+    s.push('\n');
+    c(s, i, "=== KEY MODES (keyboard only) ===");
+    c(
+        s,
+        i,
+        "Normal: a key. Stream: a key, and the depth stream reports it. Raw: the computer processes the key from the\ndepth stream and the board sends no key for it (falls back to Normal when the host stops answering).\nOnly keys that are not Normal are listed; write Normal to reset one.",
+    );
+    let modes = key_modes(link, slot)?;
+    let _ = writeln!(s, "{:i$}key_modes: {{", "");
+    for (k, m) in modes
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| **m != KeyMode::Normal)
+    {
+        let n = KEY_MODES
+            .iter()
+            .find(|(_, x)| x == m)
+            .map_or("Normal", |(n, _)| n);
+        let _ = writeln!(s, "{:w$}{}: {n},", "", KEY_IDS[k], w = i + 4);
+    }
+    let _ = writeln!(s, "{:i$}}},", "");
+    s.push('\n');
+
+    c(
+        s,
+        i,
+        "=== KEYS: ACTUATION AND RAPID TRIGGER (keyboard only) ===",
+    );
+    c(
+        s,
+        i,
+        "All depths are thousandths of the key's calibrated travel (0 = top, 1000 = bottom).\nactuation: depth where the key counts as pressed. release_point: depth where it counts as released (below actuation).\nrapid_trigger: press and release follow the finger instead of fixed depths (good for games).\nrt_press / rt_release: how far to move down / up from the turning point to press / release again.\ntop_deadzone / bottom_deadzone: travel ignored at the top / bottom.",
+    );
+    let _ = writeln!(s, "{:i$}keys: {{", "");
+    for (k, p) in profiles::read_keys(link, slot)?.iter().enumerate() {
+        let _ = writeln!(s, "{:w$}{}", "", key_line(KEY_IDS[k], p), w = i + 4);
+    }
+    let _ = writeln!(s, "{:i$}}},", "");
+    s.push('\n');
+    c(
+        s,
+        i,
+        "=== SOCD CLEANER (keyboard only; keymux has it as SOCD(..) actions) ===",
+    );
+    c(
+        s,
+        i,
+        "Up to 8 pairs of opposite keys, in order. mode: Off, Neutral (both down = neither), LastInputWins (the key\npressed last wins), FirstInputWins, DepthWins (the deeper key wins; it must lead by more than hysteresis).",
+    );
+    let _ = writeln!(s, "{:i$}socd: [", "");
+    for p in profiles::read_pairs(link, slot)? {
+        let _ = writeln!(
+            s,
+            "{:w$}(a: {}, b: {}, mode: {}, hysteresis: {}),",
+            "",
+            KEY_IDS[usize::from(p.key_a)],
+            KEY_IDS[usize::from(p.key_b)],
+            socd_ident(p.mode),
+            p.hysteresis,
+            w = i + 4
+        );
+    }
+    let _ = writeln!(s, "{:i$}],", "");
+    s.push('\n');
+    let (wm, wk, wt) = profiles::read_extras(link, slot)?;
+    c(s, i, "=== ANALOG WASD (keyboard only) ===");
+    c(
+        s,
+        i,
+        "mode: Digital (W A S D are keys) or Analog (they drive the left stick by depth). w a s d: the four keys.\ntap_scans: how long a quick tap on a key still counts as a tap (scans).",
+    );
+    let wn = WASD_MODES
+        .iter()
+        .find(|(_, x)| *x == wm)
+        .map_or("Digital", |(n, _)| n);
     let _ = writeln!(
         s,
-        "\n# Read only: `lykboard-calib calibrate` writes this; apply ignores it.\n[calibration]"
+        "{:i$}wasd: (mode: {wn}, w: {}, a: {}, s: {}, d: {}, tap_scans: {wt}),",
+        "",
+        KEY_IDS[usize::from(wk[0])],
+        KEY_IDS[usize::from(wk[1])],
+        KEY_IDS[usize::from(wk[2])],
+        KEY_IDS[usize::from(wk[3])],
     );
+    s.push('\n');
+    c(s, i, "=== DEPTH BINDS (keyboard only) ===");
+    c(
+        s,
+        i,
+        "Up to 12, in order; None = empty. Past `depth` (1-1000) on `key`, send `usage`. mute: true silences the key's\nown press. when: Down (tap on the way down), Up (tap on the way back up), Held (hold while past the depth).",
+    );
+    let _ = writeln!(s, "{:i$}binds: [", "");
+    for n in 0..MAX_BINDS as u8 {
+        let _ = writeln!(
+            s,
+            "{:w$}{}",
+            "",
+            bind_ron(profiles::read_bind(link, slot, n)?),
+            w = i + 4
+        );
+    }
+    let _ = writeln!(s, "{:i$}],", "");
+    s.push('\n');
+    let cfg = stroke::read_cfg(link, slot)?;
+    c(
+        s,
+        i,
+        "=== DEPTH STROKES (keyboard only; off by default) ===",
+    );
+    c(
+        s,
+        i,
+        "enabled: judge the steno keys by their arrivals and departures instead of fixed depths and \"all keys up\".\nreach: per steno key, the depth (percent of travel, 30-100) of its shallowest deliberate press.",
+    );
+    let _ = writeln!(s, "{:i$}stroke: (", "");
+    let _ = writeln!(s, "{:w$}enabled: {},", "", cfg.enabled, w = i + 4);
+    let _ = writeln!(s, "{:w$}reach: {{", "", w = i + 4);
+    let map = StenoMap::LYK;
+    for k in (0..NUM_KEYS).filter(|&k| map.is_steno(k)) {
+        let _ = writeln!(s, "{:w$}{}: {},", "", KEY_IDS[k], cfg.reach[k], w = i + 8);
+    }
+    let _ = writeln!(s, "{:w$}}},", "", w = i + 4);
+    let _ = writeln!(s, "{:i$}),", "");
+    let _ = writeln!(s, "        ),");
+    Ok(())
+}
+
+/// The whole board as a file.
+pub fn dump<L: ConfigLink>(link: &L) -> Result<String, String> {
+    let mut s = String::new();
+    s.push_str(
+        "// ============================================================================\n\
+         // lykboard settings: the board is the source of truth, this file is a view of it.\n\
+         // `lykboard-calib config edit` opens this, checks it and applies your changes;\n\
+         // `lykboard-calib config apply FILE` applies a saved copy. Same style as keymux's config.ron.\n\
+         // Format and the keymux field mapping: firmware/calib/CONFIG-FORMAT.md\n\
+         // ============================================================================\n\n(\n    format_version: 1,\n\n",
+    );
+    c(
+        &mut s,
+        4,
+        "One block per profile slot: gaming, typing, steno, practice. Each is a keymux config for that slot\n(timing, remaps, layers) plus the keyboard-only settings (keys, socd, wasd, binds, stroke).",
+    );
+    s.push_str("    slots: {\n");
+    for slot in 0..NUM_SLOTS as u8 {
+        dump_slot(link, slot, &mut s)?;
+    }
+    s.push_str("    },\n\n");
+    match led_status(link) {
+        Ok(st) => {
+            let cfg = st.cfg;
+            c(&mut s, 4, "=== LEDS (keyboard only) ===");
+            c(
+                &mut s,
+                4,
+                "enabled: master switch. brightness: 0-255. mode: Solid, Reactive, Breathe, Dark. idle_minutes: auto-off, 0 = never.\nsync: Gapped (safe for the sensors) or Free (try it if the LEDs flicker). cap_ma: current cap, at most 250 (lower it\non a bus-powered hub). colors: one RRGGBB per slot.",
+            );
+            s.push_str("    leds: (\n");
+            let mn = LED_MODES
+                .iter()
+                .find(|(_, x)| *x == cfg.mode)
+                .map_or("Reactive", |(n, _)| n);
+            let sn = LED_SYNCS
+                .iter()
+                .find(|(_, x)| *x == cfg.sync)
+                .map_or("Gapped", |(n, _)| n);
+            let _ = writeln!(
+                s,
+                "        enabled: {},\n        brightness: {},\n        mode: {mn},\n        idle_minutes: {},\n        sync: {sn},\n        cap_ma: {},",
+                cfg.enabled, cfg.brightness, cfg.idle_minutes, cfg.cap_ma
+            );
+            s.push_str("        colors: {\n");
+            for (n, col) in SLOT_NAMES.iter().zip(cfg.colors) {
+                let _ = writeln!(s, "            \"{n}\": \"{}\",", leds::hex(col));
+            }
+            s.push_str("        },\n    ),\n\n");
+        }
+        Err(e) => {
+            c(&mut s, 4, &format!("leds: not available ({e})"));
+            s.push('\n');
+        }
+    }
+    c(
+        &mut s,
+        4,
+        "=== CALIBRATION (read only) ===\n`lykboard-calib calibrate` writes this; apply and edit never change it.",
+    );
+    s.push_str("    calibration: {\n");
     for (i, k) in statuses(link)?.iter().enumerate() {
         let id = KEY_IDS[i];
         if k.flags & flag::DISABLED != 0 {
-            let _ = writeln!(s, "{id} = {{ disabled = true }}");
+            let _ = writeln!(s, "        {id}: Disabled,");
         } else if k.flags & flag::CALIBRATED == 0 {
-            let _ = writeln!(s, "{id} = {{ uncalibrated = true }}");
+            let _ = writeln!(s, "        {id}: Uncalibrated,");
         } else {
             let _ = writeln!(
                 s,
-                "{id} = {{ rest = {}, bottom = {}, noise = {}, noise_bottom = {} }}",
+                "        {id}: (rest: {}, bottom: {}, noise: {}, noise_bottom: {}),",
                 k.rest, k.bottom, k.noise, k.noise_bottom
             );
         }
     }
+    s.push_str("    },\n)\n");
     Ok(s)
 }
 
-// ---- writing it
+// ---- applying
+
+enum Op {
+    Prof(Request),
+    Key(pk::Request),
+    Reach(u8, [u8; NUM_KEYS]),
+    Led(pl::Request),
+}
+
+#[derive(Default)]
+struct Plan {
+    lines: Vec<String>,
+    ops: Vec<Op>,
+    slots: Vec<u8>,
+    leds: bool,
+}
 
 fn changes(k: &KeyParams, n: &KeyParams) -> String {
-    let mut c = Vec::new();
+    let mut out = Vec::new();
     let mut f = |name: &str, a: String, b: String| {
         if a != b {
-            c.push(format!("{name} {a} -> {b}"));
+            out.push(format!("{name} {a} -> {b}"));
         }
     };
     f(
@@ -580,120 +1185,331 @@ fn changes(k: &KeyParams, n: &KeyParams) -> String {
         k.bottom_deadzone.to_string(),
         n.bottom_deadzone.to_string(),
     );
-    c.join(", ")
+    out.join(", ")
+}
+
+fn wasd_text((mode, k, tap): (WasdMode, [u8; 4], u16)) -> String {
+    let names: Vec<&str> = k.iter().map(|&i| KEY_IDS[usize::from(i)]).collect();
+    format!("{} on {}, taps {tap}", mode.name(), names.join(" "))
+}
+
+#[allow(clippy::too_many_lines)]
+fn plan_slot<L: ConfigLink>(
+    link: &L,
+    slot: usize,
+    sc: &SlotCfg,
+    p: &mut Plan,
+) -> Result<(), String> {
+    let name = SLOT_NAMES[slot];
+    let s = slot as u8;
+    let start = p.ops.len();
+    if !sc.mt.is_empty() {
+        let have = keymaps::read_mt(link, s)?;
+        let want = keymaps::apply_opts(have, &sc.mt).map_err(|e| format!("slot {name}: {e}"))?;
+        if want != have {
+            for ((n, a), (_, b)) in mt_fields(&have).into_iter().zip(mt_fields(&want)) {
+                if a != b {
+                    p.lines.push(format!("timing {name} {n}: {a} -> {b}"));
+                }
+            }
+            p.ops.push(Op::Key(pk::Request::SetModTap {
+                slot: s,
+                settings: want,
+            }));
+        }
+    }
+    let mut maps: Vec<(u8, &[(usize, Action)])> = vec![(0, &sc.base)];
+    maps.extend(sc.layers.iter().map(|(l, _, a)| (*l, a.as_slice())));
+    for (l, list) in maps {
+        if list.is_empty() {
+            continue;
+        }
+        let have = keymaps::read_layer(link, s, l)?;
+        for (k, a) in list {
+            if have[*k] != *a {
+                p.lines.push(format!(
+                    "remaps {name} {} {}: {} -> {}",
+                    LAYER_NAMES[usize::from(l)],
+                    KEY_IDS[*k],
+                    kc::action_text(have[*k]),
+                    kc::action_text(*a)
+                ));
+                let mut actions = [Action::Transparent; pk::ACTIONS_PER_REPORT];
+                actions[0] = *a;
+                p.ops.push(Op::Key(pk::Request::SetKeymap {
+                    slot: s,
+                    layer: l,
+                    first: *k as u8,
+                    count: 1,
+                    actions,
+                }));
+            }
+        }
+    }
+    if sc.layers.iter().any(|(_, pr, _)| pr.is_some()) {
+        let have = priorities(link, s)?;
+        for (l, pr, _) in &sc.layers {
+            if let Some(pr) = pr.filter(|pr| *pr != have[usize::from(*l)]) {
+                p.lines.push(format!(
+                    "layers {name} {} priority: {} -> {pr}",
+                    LAYER_NAMES[usize::from(*l)],
+                    have[usize::from(*l)]
+                ));
+                p.ops.push(Op::Key(pk::Request::SetLayer {
+                    slot: s,
+                    layer: *l,
+                    priority: pr,
+                }));
+            }
+        }
+    }
+    if !sc.modes.is_empty() {
+        let have = key_modes(link, s)?;
+        for (k, m) in &sc.modes {
+            if have[*k] != *m {
+                p.lines.push(format!(
+                    "key_modes {name} {}: {} -> {}",
+                    KEY_IDS[*k],
+                    have[*k].name(),
+                    m.name()
+                ));
+                p.ops.push(Op::Key(pk::Request::SetKeyModes {
+                    slot: s,
+                    mode: *m,
+                    target: Target::keys(&[*k]),
+                }));
+            }
+        }
+    }
+    if !sc.keys.is_empty() {
+        let have = profiles::read_keys(link, s)?;
+        for (i, k) in &sc.keys {
+            if have[*i] != *k {
+                p.lines.push(format!(
+                    "keys {name} {}: {}",
+                    KEY_IDS[*i],
+                    changes(&have[*i], k)
+                ));
+                p.ops.push(Op::Prof(Request::SetKeyParams {
+                    slot: s,
+                    mask: field::ALL,
+                    target: Target::keys(&[*i]),
+                    params: *k,
+                }));
+            }
+        }
+    }
+    if !sc.pairs.is_empty() {
+        let have = profiles::read_pairs(link, s)?;
+        let mut all = have.clone();
+        for (i, pair) in &sc.pairs {
+            all[*i] = *pair;
+        }
+        let active: Vec<SocdPair> = all
+            .iter()
+            .copied()
+            .filter(|x| x.mode != SocdMode::Off)
+            .collect();
+        if !pairs_consistent(&active) {
+            return Err(format!(
+                "slot {name}: with the pairs the file does not mention, a key is in two active pairs"
+            ));
+        }
+        for (i, pair) in &sc.pairs {
+            if have[*i] != *pair {
+                p.lines.push(format!(
+                    "socd {name} {}: {} -> {}",
+                    i,
+                    profiles::pair_text(*i, have[*i]),
+                    profiles::pair_text(*i, *pair)
+                ));
+                p.ops.push(Op::Prof(Request::SetSocd {
+                    slot: s,
+                    pair: *i as u8,
+                    cfg: *pair,
+                }));
+            }
+        }
+    }
+    if let Some(w) = sc.wasd {
+        let have = profiles::read_extras(link, s)?;
+        if have != w {
+            p.lines.push(format!(
+                "wasd {name}: {} -> {}",
+                wasd_text(have),
+                wasd_text(w)
+            ));
+            p.ops.push(Op::Prof(Request::SetExtras {
+                slot: s,
+                mode: w.0,
+                wasd: w.1,
+                tap_hold: w.2,
+            }));
+        }
+    }
+    for (i, b) in &sc.binds {
+        let have = profiles::read_bind(link, s, *i as u8)?;
+        if have != *b && (have.enabled() || b.enabled()) {
+            p.lines.push(format!(
+                "binds {name}: {} -> {}",
+                profiles::bind_text(*i, have),
+                profiles::bind_text(*i, *b)
+            ));
+            p.ops.push(Op::Prof(Request::SetBind {
+                slot: s,
+                index: *i as u8,
+                bind: *b,
+            }));
+        }
+    }
+    if sc.stroke_on.is_some() || !sc.reach.is_empty() {
+        let have = stroke::read_cfg(link, s)?;
+        let mut want = have;
+        if let Some(on) = sc.stroke_on {
+            want.enabled = on;
+        }
+        for (k, r) in &sc.reach {
+            want.reach[*k] = *r;
+        }
+        if want.enabled != have.enabled {
+            p.lines.push(format!(
+                "stroke {name} enabled: {} -> {}",
+                have.enabled, want.enabled
+            ));
+            p.ops.push(Op::Prof(Request::SetStroke {
+                slot: s,
+                cfg: want,
+                reset: false,
+            }));
+        }
+        let mut reach_changed = false;
+        for (k, r) in &sc.reach {
+            if have.reach[*k] != *r {
+                p.lines.push(format!(
+                    "stroke {name} reach {}: {} -> {r}",
+                    KEY_IDS[*k], have.reach[*k]
+                ));
+                reach_changed = true;
+            }
+        }
+        if reach_changed {
+            p.ops.push(Op::Reach(s, want.reach));
+        }
+    }
+    if p.ops.len() != start {
+        p.slots.push(s);
+    }
+    Ok(())
+}
+
+fn plan_leds<L: ConfigLink>(link: &L, lc: &LedCfg, p: &mut Plan) -> Result<(), String> {
+    let have = led_status(link)?.cfg;
+    let mut want: LedConfig = have;
+    let mut mask = 0u8;
+    let mut colors = 0u8;
+    let mut lines: Vec<String> = Vec::new();
+    let mut note =
+        |name: &str, a: String, b: String| lines.push(format!("leds {name}: {a} -> {b}"));
+    if let Some(v) = lc.enabled.filter(|v| *v != have.enabled) {
+        want.enabled = v;
+        mask |= pl::field::ENABLED;
+        note("enabled", have.enabled.to_string(), v.to_string());
+    }
+    if let Some(v) = lc.brightness.filter(|v| *v != have.brightness) {
+        want.brightness = v;
+        mask |= pl::field::BRIGHTNESS;
+        note("brightness", have.brightness.to_string(), v.to_string());
+    }
+    if let Some(v) = lc.mode.filter(|v| *v != have.mode) {
+        want.mode = v;
+        mask |= pl::field::MODE;
+        note("mode", have.mode.name().into(), v.name().into());
+    }
+    if let Some(v) = lc.idle_minutes.filter(|v| *v != have.idle_minutes) {
+        want.idle_minutes = v;
+        mask |= pl::field::IDLE;
+        note("idle_minutes", have.idle_minutes.to_string(), v.to_string());
+    }
+    if let Some(v) = lc.sync.filter(|v| *v != have.sync) {
+        want.sync = v;
+        mask |= pl::field::SYNC;
+        note("sync", have.sync.name().into(), v.name().into());
+    }
+    if let Some(v) = lc.cap_ma.filter(|v| *v != have.cap_ma) {
+        want.cap_ma = v;
+        mask |= pl::field::CAP;
+        note("cap_ma", have.cap_ma.to_string(), v.to_string());
+    }
+    for (i, col) in &lc.colors {
+        if *i < LED_SLOTS && have.colors[*i] != *col {
+            want.colors[*i] = *col;
+            colors |= 1 << i;
+            mask |= pl::field::COLORS;
+            note(
+                &format!("colors {}", SLOT_NAMES[*i]),
+                leds::hex(have.colors[*i]),
+                leds::hex(*col),
+            );
+        }
+    }
+    p.lines.extend(lines);
+    if mask != 0 {
+        p.ops.push(Op::Led(pl::Request::Set {
+            mask,
+            cfg: want,
+            colors,
+        }));
+        p.leds = true;
+    }
+    Ok(())
 }
 
 /// Checks `text`, reads what the board has, prints the differences, and (unless `dry_run`) writes them.
-pub fn apply(link: &dyn Link, text: &str, dry_run: bool, save: bool) -> Result<String, String> {
+pub fn apply<L: ConfigLink>(
+    link: &L,
+    text: &str,
+    dry_run: bool,
+    save: bool,
+) -> Result<String, String> {
     let cfg = parse_config(text)?;
-    let mut out = String::new();
-    let mut writes: Vec<Request> = Vec::new();
-    let mut changed_slots = Vec::new();
+    let mut p = Plan::default();
     for (slot, sc) in cfg.slots.iter().enumerate() {
-        let name = SLOT_NAMES[slot];
-        let before = changed_slots.len();
-        let before_writes = writes.len();
-        if !sc.keys.is_empty() {
-            let have = profiles::read_keys(link, slot as u8)?;
-            for (i, p) in &sc.keys {
-                if have[*i] != *p {
-                    let _ = writeln!(
-                        out,
-                        "profile {name} {}: {}",
-                        KEY_IDS[*i],
-                        changes(&have[*i], p)
-                    );
-                    writes.push(Request::SetKeyParams {
-                        slot: slot as u8,
-                        mask: field::ALL,
-                        target: Target::keys(&[*i]),
-                        params: *p,
-                    });
-                }
-            }
-        }
-        if !sc.pairs.is_empty() {
-            let have = profiles::read_pairs(link, slot as u8)?;
-            let mut all = have.clone();
-            for (i, p) in &sc.pairs {
-                all[*i] = *p;
-            }
-            let active: Vec<SocdPair> = all
-                .iter()
-                .copied()
-                .filter(|p| p.mode != SocdMode::Off)
-                .collect();
-            if !pairs_consistent(&active) {
-                return Err(format!(
-                    "[socd.{name}]: with the pairs the file does not mention, a key is in two active pairs"
-                ));
-            }
-            for (i, p) in &sc.pairs {
-                if have[*i] != *p {
-                    let _ = writeln!(
-                        out,
-                        "socd {name} pair{i}: {} -> {}",
-                        profiles::pair_text(*i, have[*i]),
-                        profiles::pair_text(*i, *p)
-                    );
-                    writes.push(Request::SetSocd {
-                        slot: slot as u8,
-                        pair: *i as u8,
-                        cfg: *p,
-                    });
-                }
-            }
-        }
-        if let Some((mode, keys, tap)) = sc.wasd {
-            let have = profiles::read_extras(link, slot as u8)?;
-            if have != (mode, keys, tap) {
-                let _ = writeln!(
-                    out,
-                    "wasd {name}: {} -> {}",
-                    wasd_text(have),
-                    wasd_text((mode, keys, tap))
-                );
-                writes.push(Request::SetExtras {
-                    slot: slot as u8,
-                    mode,
-                    wasd: keys,
-                    tap_hold: tap,
-                });
-            }
-        }
-        if writes.len() != before_writes {
-            changed_slots.push(slot as u8);
-        }
-        let _ = before;
+        plan_slot(link, slot, sc, &mut p)?;
     }
-    if cfg.calibration_lines > 0 {
+    if let Some(lc) = &cfg.leds {
+        plan_leds(link, lc, &mut p)?;
+    }
+    let mut out = String::new();
+    for n in &cfg.notes {
+        let _ = writeln!(out, "note: {n}");
+    }
+    for l in &p.lines {
+        let _ = writeln!(out, "{l}");
+    }
+    if !cfg.calibration.is_empty() {
         let have = statuses(link)?;
-        let mut differ = 0;
-        let doc = parse_doc(text)?;
-        for (_, lines, _) in doc.sections.iter().filter(|s| s.0 == "calibration") {
-            for (k, v, _) in lines {
-                let (i, Value::Table(t)) = (key_index(k)?, v) else {
-                    continue;
+        let differ = cfg
+            .calibration
+            .iter()
+            .filter(|(i, n)| {
+                let b = &have[*i];
+                let num = |f: &str| match &n.v {
+                    V::Struct(fs) => {
+                        fs.iter()
+                            .find(|(x, _, _)| x == f)
+                            .and_then(|(_, v, _)| match v.v {
+                                V::Int(i) => Some(i),
+                                _ => None,
+                            })
+                    }
+                    _ => None,
                 };
-                let get = |n: &str| {
-                    t.iter().find(|(x, _)| x == n).and_then(|(_, v)| {
-                        if let Value::Int(i) = v {
-                            Some(*i)
-                        } else {
-                            None
-                        }
-                    })
-                };
-                let b = &have[i];
-                let same = match (get("rest"), get("bottom")) {
-                    (Some(r), Some(bt)) => i64::from(b.rest) == r && i64::from(b.bottom) == bt,
-                    _ => b.flags & flag::CALIBRATED == 0 || b.flags & flag::DISABLED != 0,
-                };
-                if !same {
-                    differ += 1;
+                match (num("rest"), num("bottom")) {
+                    (Some(r), Some(bt)) => !(i64::from(b.rest) == r && i64::from(b.bottom) == bt),
+                    _ => b.flags & flag::CALIBRATED != 0 && b.flags & flag::DISABLED == 0,
                 }
-            }
-        }
+            })
+            .count();
         if differ > 0 {
             let _ = writeln!(
                 out,
@@ -701,21 +1517,32 @@ pub fn apply(link: &dyn Link, text: &str, dry_run: bool, save: bool) -> Result<S
             );
         }
     }
-    if writes.is_empty() {
+    if p.ops.is_empty() {
         out.push_str("nothing to change on the board\n");
         return Ok(out);
     }
     if dry_run {
-        let _ = writeln!(out, "dry run: {} changes, nothing written", writes.len());
+        let _ = writeln!(out, "dry run: {} changes, nothing written", p.ops.len());
         return Ok(out);
     }
-    for w in &writes {
-        profiles::ack(link, *w)?;
+    for op in &p.ops {
+        match op {
+            Op::Prof(r) => {
+                profiles::ack(link, *r)?;
+            }
+            Op::Key(r) => {
+                keymaps::ack(link, *r)?;
+            }
+            Op::Reach(slot, reach) => stroke::write_reach(link, *slot, reach)?,
+            Op::Led(r) => {
+                leds::call(link, *r)?;
+            }
+        }
     }
     let _ = writeln!(
         out,
         "{} changes written (RAM only{})",
-        writes.len(),
+        p.ops.len(),
         if save {
             ""
         } else {
@@ -723,171 +1550,120 @@ pub fn apply(link: &dyn Link, text: &str, dry_run: bool, save: bool) -> Result<S
         }
     );
     if save {
-        for slot in changed_slots {
-            profiles::ack(link, Request::SaveProfile { slot })?;
+        for slot in &p.slots {
+            profiles::ack(link, Request::SaveProfile { slot: *slot })?;
             let _ = writeln!(
                 out,
                 "slot {slot} ({}) saved to flash",
-                SLOT_NAMES[slot as usize]
+                SLOT_NAMES[usize::from(*slot)]
             );
         }
+        if p.leds {
+            leds::call(link, pl::Request::Save)?;
+            out.push_str("leds saved to flash\n");
+        }
     }
     Ok(out)
 }
 
-fn wasd_text((mode, k, tap): (WasdMode, [u8; 4], u16)) -> String {
-    let names: Vec<&str> = k.iter().map(|&i| KEY_IDS[i as usize]).collect();
-    format!("{} on {}, taps {tap}", mode.name(), names.join(" "))
-}
+// ---- config edit
 
-/// The newest `lykboard-config-*.toml` in `dir`.
-pub fn newest_download(dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
-    let mut best: Option<(std::time::SystemTime, std::path::PathBuf)> = None;
-    for e in std::fs::read_dir(dir)
-        .map_err(|e| format!("read {}: {e}", dir.display()))?
-        .flatten()
-    {
-        let name = e.file_name().to_string_lossy().into_owned();
-        if !(name.starts_with(DOWNLOAD_PREFIX) && name.ends_with(&format!(".{EXT}"))) {
-            continue;
-        }
-        let Ok(t) = e.metadata().and_then(|m| m.modified()) else {
-            continue;
-        };
-        if best.as_ref().is_none_or(|(b, _)| t > *b) {
-            best = Some((t, e.path()));
-        }
-    }
-    best.map(|b| b.1)
-        .ok_or_else(|| format!("no {DOWNLOAD_PREFIX}*.{EXT} in {}", dir.display()))
-}
-
-/// Moves `file` to `<config_dir>/config.toml`, the old one to `config.toml.prev`.
-pub fn file_away(
-    file: &std::path::Path,
-    config_dir: &std::path::Path,
-) -> Result<std::path::PathBuf, String> {
-    std::fs::create_dir_all(config_dir)
-        .map_err(|e| format!("create {}: {e}", config_dir.display()))?;
-    let dest = config_dir.join(format!("config.{EXT}"));
-    if dest.exists() {
-        let prev = config_dir.join(format!("config.{EXT}.prev"));
-        std::fs::rename(&dest, &prev)
-            .map_err(|e| format!("keep the old config as {}: {e}", prev.display()))?;
-    }
-    if std::fs::rename(file, &dest).is_err() {
-        // another file system: copy, then remove
-        std::fs::copy(file, &dest).map_err(|e| format!("copy to {}: {e}", dest.display()))?;
-        std::fs::remove_file(file).map_err(|e| format!("remove {}: {e}", file.display()))?;
-    }
-    Ok(dest)
-}
-
-/// `config pull` with the folders given: find, check, diff, ask, apply, file away.
-/// What the board has that the last saved file (`config.toml` in `config_dir`) does not: the lines `apply` of that file
-/// would change. `None`: no saved file yet, or no difference.
-pub fn drift(link: &dyn Link, config_dir: &std::path::Path) -> Result<Option<String>, String> {
-    let saved = config_dir.join(format!("config.{EXT}"));
-    let Ok(text) = std::fs::read_to_string(&saved) else {
-        return Ok(None);
+/// Where the edit file lives: `$XDG_RUNTIME_DIR` (private, in memory), else the cache folder.
+fn scratch_dir() -> PathBuf {
+    let var = |n: &str| {
+        std::env::var_os(n)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
     };
-    let d = apply(link, &text, true, false).map_err(|e| {
-        format!(
-            "your saved file {} does not check out ({e}); fix or move it first",
-            saved.display()
-        )
-    })?;
-    if d.starts_with("nothing to change") {
-        return Ok(None);
-    }
-    let lines: Vec<&str> = d.lines().filter(|l| !l.starts_with("dry run")).collect();
-    Ok(Some(format!(
-        "WARNING: the device has changes that are not in your saved file ({}). Each line reads: device now -> your saved file. Going on overwrites the device values.\n{}\n",
-        saved.display(),
-        lines.join("\n")
-    )))
-}
-
-pub fn pull(
-    link: &dyn Link,
-    dir: &std::path::Path,
-    config_dir: &std::path::Path,
-    save: bool,
-    ask: &mut dyn FnMut() -> bool,
-) -> Result<String, String> {
-    let file = newest_download(dir)?;
-    let text =
-        std::fs::read_to_string(&file).map_err(|e| format!("read {}: {e}", file.display()))?;
-    let mut out = format!("{}\n", file.display());
-    out += "incoming changes:\n";
-    out += &apply(link, &text, true, false)?; // checks the whole file and shows what would change
-    if let Some(d) = drift(link, config_dir)? {
-        out += &d;
-    }
-    if !ask() {
-        out += "nothing applied; the file stays where it is\n";
-        return Ok(out);
-    }
-    out += &apply(link, &text, false, save)?;
-    let dest = file_away(&file, config_dir)?;
-    let _ = writeln!(out, "moved to {}", dest.display());
-    Ok(out)
-}
-
-/// `config apply` of a file, with the drift check first.
-pub fn apply_checked(
-    link: &dyn Link,
-    text: &str,
-    dry_run: bool,
-    save: bool,
-    config_dir: &std::path::Path,
-    ask: &mut dyn FnMut() -> bool,
-) -> Result<String, String> {
-    let mut out = String::new();
-    parse_config(text)?; // the whole file first
-    if let Some(d) = drift(link, config_dir)? {
-        out += &d;
-        if !dry_run && !ask() {
-            out += "nothing applied\n";
-            return Ok(out);
-        }
-    }
-    out += &apply(link, text, dry_run, save)?;
-    Ok(out)
-}
-
-fn download_dir() -> std::path::PathBuf {
-    let xdg = std::process::Command::new("xdg-user-dir")
-        .arg("DOWNLOAD")
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-        .filter(|s| !s.is_empty());
-    xdg.map_or_else(|| home().join("Downloads"), std::path::PathBuf::from)
-}
-
-fn home() -> std::path::PathBuf {
-    std::env::var_os("HOME").map_or_else(|| ".".into(), std::path::PathBuf::from)
-}
-
-fn config_dir() -> std::path::PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|v| !v.is_empty())
-        .map_or_else(|| home().join(".config"), std::path::PathBuf::from)
+    var("XDG_RUNTIME_DIR")
+        .or_else(|| var("XDG_CACHE_HOME"))
+        .or_else(|| var("HOME").map(|h| h.join(".cache")))
+        .unwrap_or_else(std::env::temp_dir)
         .join("lykboard")
 }
 
-pub fn run(link: &dyn Link, cmd: &Cmd) -> Result<String, String> {
-    match cmd {
-        Cmd::Pull { dir, yes, save } => {
-            let dir = dir
-                .as_ref()
-                .map_or_else(download_dir, std::path::PathBuf::from);
-            pull(link, &dir, &config_dir(), *save, &mut || {
-                *yes || crate::confirm("Apply this to the board?")
-            })
+fn write_private(path: &Path, text: &str) -> Result<(), String> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(|e| format!("create {}: {e}", path.display()))?;
+    f.write_all(text.as_bytes())
+        .map_err(|e| format!("write {}: {e}", path.display()))
+}
+
+/// `config edit`: dump to a private file in `dir`, run `editor` on it (a shell command line, like `git config -e`),
+/// check what comes back, and hand the diff to `ask`; apply when it says yes. The board is touched only then.
+pub fn edit<L: ConfigLink>(
+    link: &L,
+    editor: &str,
+    dir: &Path,
+    save: bool,
+    ask: &mut dyn FnMut(&str) -> bool,
+) -> Result<String, String> {
+    let original = dump(link)?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+    let path = dir.join(format!("lykboard-config-{}.ron", std::process::id()));
+    write_private(&path, &original)?;
+    let gone = |p: &Path| {
+        let _ = std::fs::remove_file(p);
+    };
+    let status = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(format!("{editor} \"$1\""))
+        .arg("sh")
+        .arg(&path)
+        .status();
+    match status {
+        Ok(s) if s.success() => {}
+        Ok(s) => {
+            gone(&path);
+            return Err(format!("the editor exited with {s}: nothing applied"));
         }
+        Err(e) => {
+            gone(&path);
+            return Err(format!("cannot run the editor {editor:?}: {e}"));
+        }
+    }
+    let edited =
+        std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    if edited == original {
+        gone(&path);
+        return Ok("unchanged: nothing to do\n".into());
+    }
+    let diff = match apply(link, &edited, true, false) {
+        Ok(d) => d,
+        Err(e) => {
+            return Err(format!(
+                "{e}\nnothing applied; your edited file is kept at {} (fix it, then `lykboard-calib config apply {}`)",
+                path.display(),
+                path.display()
+            ));
+        }
+    };
+    if diff.contains("nothing to change on the board") {
+        gone(&path);
+        return Ok(diff);
+    }
+    let diff = diff
+        .lines()
+        .filter(|l| !l.starts_with("dry run"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if !ask(&diff) {
+        gone(&path);
+        return Ok("nothing applied\n".into());
+    }
+    let out = apply(link, &edited, false, save);
+    gone(&path);
+    out
+}
+
+pub fn run<L: ConfigLink>(link: &L, cmd: &Cmd) -> Result<String, String> {
+    match cmd {
         Cmd::Dump { file } => {
             let text = dump(link)?;
             match file {
@@ -902,11 +1678,18 @@ pub fn run(link: &dyn Link, cmd: &Cmd) -> Result<String, String> {
             file,
             dry_run,
             save,
-            yes,
         } => {
             let text = std::fs::read_to_string(file).map_err(|e| format!("read {file}: {e}"))?;
-            apply_checked(link, &text, *dry_run, *save, &config_dir(), &mut || {
-                *yes || crate::confirm("Overwrite those device changes with the file?")
+            apply(link, &text, *dry_run, *save)
+        }
+        Cmd::Edit { save, yes } => {
+            let var = |n: &str| std::env::var(n).ok().filter(|v| !v.trim().is_empty());
+            let editor = var("VISUAL")
+                .or_else(|| var("EDITOR"))
+                .unwrap_or_else(|| "vi".into());
+            edit(link, &editor, &scratch_dir(), *save, &mut |diff| {
+                println!("{diff}");
+                *yes || crate::confirm("Apply this to the board?")
             })
         }
     }
@@ -915,21 +1698,30 @@ pub fn run(link: &dyn Link, cmd: &Cmd) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::time::Duration;
 
+    use steno_common::keymap::Keyboard;
+    use steno_common::ledsvc::{LedService, Reply};
     use steno_common::profile::ProfileSet;
+    use steno_common::protocol::{REPORT_LEN, Status};
     use steno_common::service::{Handled, ProfileService};
 
     use super::*;
 
-    /// The real device logic behind the `Link` (as in the `profiles` tests), plus fixed key statuses.
+    /// The real device logic behind all three links (profile, keymap, LED), plus fixed key statuses.
     struct Fake {
         svc: RefCell<ProfileService>,
+        kb: Keyboard,
+        led: RefCell<LedService>,
     }
 
     impl Fake {
         fn new() -> Self {
             Self {
                 svc: RefCell::new(ProfileService::from_set(ProfileSet::defaults(), 2)),
+                kb: Keyboard::new(),
+                led: RefCell::new(LedService::new(LedConfig::DEFAULT)),
             }
         }
     }
@@ -970,214 +1762,431 @@ mod tests {
         }
     }
 
+    impl KeyLink for Fake {
+        fn call5(&self, req: pk::Request) -> Result<pk::Response, String> {
+            let raw = req.encode();
+            let r = match pk::Request::decode_checked(&raw) {
+                Ok(req) => self.svc.borrow_mut().handle_keymap(&req, &self.kb, 0),
+                Err((status, detail)) => pk::Response::Ack {
+                    cmd: raw[0],
+                    status,
+                    detail,
+                },
+            };
+            pk::Response::decode(raw[0], &r.encode()).ok_or_else(|| "bad response".into())
+        }
+    }
+
+    impl Wire for Fake {
+        fn exchange(
+            &self,
+            body: &[u8; REPORT_LEN],
+            _t: Duration,
+        ) -> Result<[u8; REPORT_LEN], String> {
+            let cmd = body[0];
+            let ack = |status, detail| {
+                Response::Ack {
+                    cmd,
+                    status,
+                    detail,
+                }
+                .encode()
+            };
+            let req = match pl::Request::decode(body) {
+                Err((st, d)) => return Ok(ack(st, d)),
+                Ok(req) => req,
+            };
+            let reply = self.led.borrow_mut().handle(req, 0);
+            Ok(match reply {
+                Reply::Status(s) => s.encode(cmd),
+                Reply::Ack(st, d) => ack(st, d),
+                Reply::Save(cfg) => {
+                    self.led.borrow_mut().saved(cfg);
+                    ack(Status::Ok, 0)
+                }
+            })
+        }
+    }
+
+    /// A unique scratch folder under the cache, removed on drop.
+    struct Tmp(PathBuf);
+    impl Tmp {
+        fn new(tag: &str) -> Self {
+            let d = std::env::temp_dir()
+                .join(format!("lykboard-config-test-{}-{tag}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            Self(d)
+        }
+    }
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn dump_parses_and_applies_to_nothing() {
         let f = Fake::new();
         let text = dump(&f).unwrap();
         let cfg = parse_config(&text).unwrap();
         assert_eq!(cfg.slots[0].keys.len(), NUM_KEYS);
+        assert_eq!(cfg.slots[0].base.len(), NUM_KEYS);
         assert_eq!(cfg.slots[3].pairs.len(), MAX_SOCD_PAIRS);
+        assert_eq!(cfg.slots[1].binds.len(), MAX_BINDS);
+        assert_eq!(cfg.slots[2].layers.len(), NUM_LAYERS - 1);
+        assert!(cfg.leds.is_some() && cfg.calibration.len() == NUM_KEYS && cfg.notes.is_empty());
         let out = apply(&f, &text, false, false).unwrap();
         assert!(out.contains("nothing to change"), "{out}");
         assert_eq!(dump(&f).unwrap(), text, "dump, apply, dump is stable");
+        // the file explains itself
+        assert!(
+            text.contains("Recommended: true") && text.contains("// tapping_term_ms: how long")
+        );
     }
 
+    /// Edit one thing in each section of the dump, apply, and read it back through a second dump.
     #[test]
-    fn an_edit_is_diffed_and_written() {
+    fn every_section_round_trips() {
         let f = Fake::new();
         let text = dump(&f).unwrap();
-        let edited = text.replacen(
-            "[profile.typing]\nR1C1 = { actuation = ",
-            "[profile.typing]\nR1C1 = { actuation = 5",
-            1,
+        let slot = |name: &str| text.find(&format!("\"{name}\": (")).unwrap();
+        let typing = slot("typing");
+        let edit_in_typing = |t: &str, from: &str, to: &str| {
+            let at = t[typing..]
+                .find(from)
+                .unwrap_or_else(|| panic!("no {from:?}"))
+                + typing;
+            format!("{}{}{}", &t[..at], to, &t[at + from.len()..])
+        };
+        let mut t = text.clone();
+        t = edit_in_typing(
+            &t,
+            "\n            tapping_term_ms: ",
+            "\n            tapping_term_ms: 1",
         );
-        // actuation 5xxx is out of range: refused, and nothing is written
-        assert!(apply(&f, &edited, false, false).is_err());
-        assert_eq!(dump(&f).unwrap(), text);
-        let before = profiles::read_keys(&f, 1).unwrap()[0];
-        let new_act = before.actuation + 10;
-        let edited = text.replacen(
-            &format!("R1C1 = {{ actuation = {}", before.actuation),
-            &format!("R1C1 = {{ actuation = {new_act}"),
-            // first match is slot 0 (gaming): edit the typing section instead
-            1,
+        t = edit_in_typing(&t, "permissive_hold: true", "permissive_hold: false");
+        t = edit_in_typing(
+            &t,
+            "remaps: {\n                R1C1: ",
+            "remaps: {\n                R1C1: MT(KC_ESC, KC_LCTL), // was ",
         );
-        let out = apply(&f, &edited, true, false).unwrap();
-        assert!(out.contains("dry run"), "{out}");
-        assert_eq!(dump(&f).unwrap(), text, "a dry run writes nothing");
+        t = edit_in_typing(
+            &t,
+            "\"nav\": (\n                    priority: 1,",
+            "\"nav\": (\n                    priority: 3,",
+        );
+        t = edit_in_typing(
+            &t,
+            "key_modes: {\n",
+            "key_modes: {\n                R1C2: Raw,\n",
+        );
+        t = edit_in_typing(&t, "R1C3: (actuation: ", "R1C3: (actuation: 5");
+        let bad = t.clone();
+        assert!(
+            apply(&f, &bad, false, false).is_err(),
+            "actuation 5xxx is out of range"
+        );
+        t = edit_in_typing(&t, "R1C3: (actuation: 5", "R1C3: (actuation: ");
+        t = edit_in_typing(&t, "rt_press: ", "rt_press: 7"); // first key of typing: 7xx
+        t = edit_in_typing(
+            &t,
+            "socd: [\n",
+            "socd: [\n                (a: R3C2, b: R3C4, mode: DepthWins, hysteresis: 50),\n                //",
+        );
+        t = edit_in_typing(&t, "wasd: (mode: Digital", "wasd: (mode: Analog");
+        t = edit_in_typing(
+            &t,
+            "binds: [\n",
+            "binds: [\n                Some((key: R3C3, depth: 500, usage: KC_A, mute: true, when: Held)),\n                //",
+        );
+        t = edit_in_typing(&t, "enabled: false,", "enabled: true,");
+        t = edit_in_typing(&t, "reach: {\n", "reach: {\n                R1C1: 55,\n");
+        t = t
+            .replace("brightness: 160", "brightness: 99")
+            .replace("mode: Reactive", "mode: Dark");
+        t = t.replace("\"steno\": \"00ff46\"", "\"steno\": \"123456\"");
+        let out = apply(&f, &t, false, false).unwrap();
+        for want in [
+            "timing typing tapping_term_ms:",
+            "timing typing permissive_hold: true -> false",
+            "remaps typing base R1C1: KC_ESC -> MT(KC_ESC, KC_LCTL)",
+            "layers typing nav priority: 1 -> 3",
+            "key_modes typing R1C2: normal -> raw",
+            "keys typing R1C1:",
+            "socd typing 0:",
+            "wasd typing:",
+            "binds typing:",
+            "stroke typing enabled: false -> true",
+            "stroke typing reach R1C1:",
+            "leds brightness: 160 -> 99",
+            "leds mode: reactive -> dark",
+        ] {
+            assert!(out.contains(want), "{want:?} missing from:\n{out}");
+        }
+        let back = dump(&f).unwrap();
+        assert_ne!(back, text);
+        let (a, b) = (parse_config(&t).unwrap(), parse_config(&back).unwrap());
+        let ty = |c: &Config| c.slots[1].clone();
+        let (a, b) = (ty(&a), ty(&b));
+        assert!(a.mt.len() >= 3);
+        assert_eq!(b.base[0].1, Action::ModTap(0x29, 0xE0));
+        assert_eq!(b.pairs[0].1.mode, SocdMode::DepthWins);
+        assert_eq!(b.wasd.unwrap().0, WasdMode::Analog);
+        assert!(b.binds[0].1.enabled() && b.binds[0].1.mutes_key());
+        assert_eq!(b.stroke_on, Some(true));
+        assert!(back.contains("R1C2: Raw,") && back.contains("brightness: 99"));
+        // a second apply of the same file changes nothing, and the dump is stable
+        let again = apply(&f, &t, false, false).unwrap();
+        assert!(again.contains("nothing to change"), "{again}");
+        assert_eq!(dump(&f).unwrap(), back);
+        // saving writes the changed slot and the LEDs
+        let more = back.replace("brightness: 99", "brightness: 98");
+        let out = apply(&f, &more, false, true).unwrap();
+        assert!(out.contains("leds saved"), "{out}");
     }
 
     #[test]
-    fn the_whole_file_is_checked_before_anything_is_written() {
+    fn keymux_blocks_are_read_and_unknown_parts_are_reported() {
         let f = Fake::new();
-        let text = dump(&f).unwrap();
-        let bad = format!(
-            "{text}\n[wasd.typing]\nmode = \"digital\"\nw = \"R1C1\"\na = \"R1C1\"\ns = \"R1C3\"\nd = \"R1C4\"\ntap_scans = 80\n"
-        );
-        // a duplicate [wasd.typing] section is fine for the parser but the same four-key rule refuses the second
-        assert!(apply(&f, &bad, false, false).is_err());
-        assert_eq!(dump(&f).unwrap(), text);
-        assert!(parse_config("version = 1").is_err());
-        assert!(parse_config("format = \"lykboard-config\"\nversion = 2").is_err());
+        let t = "(format_version: 1, hot_config_reload: false, enabled_keyboards: [\"*\"], slots: { \"typing\": (\n\
+                 tapping_term_ms: 150, game_mode: (remaps: {}),\n\
+                 mt_config: ( permissive_hold: false, enable_roll_detection: true, roll_threshold_ms: 120, ema_alpha: 0.02, pause_learning_in_game_mode: true ),\n\
+                 remaps: { R3C3: Key(KC_A), R3C4: MT(KC_S, KC_LALT), R3C5: SOCD(KC_W, [KC_S]) },\n\
+        ) })";
+        let cfg = parse_config(t).unwrap();
+        assert_eq!(cfg.notes.len(), 5, "{:?}", cfg.notes);
+        let out = apply(&f, t, false, false).unwrap();
         assert!(
-            parse_config(&format!("{text}\n[bogus]\n"))
-                .unwrap_err()
-                .contains("unknown section")
-        );
-    }
-
-    #[test]
-    fn a_changed_wasd_and_socd_apply() {
-        let f = Fake::new();
-        let text = dump(&f).unwrap();
-        let edited = text.replace("[socd.gaming]\npair0 = {", "[socd.gaming]\npair0 = { a = \"R1C1\", b = \"R1C2\", mode = \"neutral\", hysteresis = 0 }\n#");
-        let out = apply(&f, &edited, false, false).unwrap();
-        assert!(out.contains("socd gaming pair0"), "{out}");
-        assert!(
-            dump(&f)
-                .unwrap()
-                .contains("pair0 = { a = \"R1C1\", b = \"R1C2\", mode = \"neutral\"")
-        );
-        let dry = text.replace("tap_scans = 64", "tap_scans = 65");
-        assert!(apply(&f, &dry, true, false).unwrap().contains("wasd"));
-    }
-
-    #[test]
-    fn parser_details() {
-        let d =
-            parse_doc("# c\nversion = 1 # trailing\n[a.b]\nx = { p = \"q#r\", n = 3, t = true }\n")
-                .unwrap();
-        assert_eq!(d.top[0].1, Value::Int(1));
-        assert_eq!(
-            d.sections[0].1[0].1,
-            Value::Table(vec![
-                ("p".into(), Value::Str("q#r".into())),
-                ("n".into(), Value::Int(3)),
-                ("t".into(), Value::Bool(true))
-            ])
-        );
-        assert!(parse_doc("x = {").is_err());
-        assert!(parse_doc("[a\n").is_err());
-        assert!(parse_doc("novalue\n").is_err());
-    }
-
-    #[test]
-    fn pull_takes_the_newest_download_and_files_it_away() {
-        let f = Fake::new();
-        let text = dump(&f).unwrap();
-        let tmp = std::env::temp_dir().join(format!("lykboard-config-test-{}", std::process::id()));
-        let (dl, cfg) = (tmp.join("dl"), tmp.join("cfg"));
-        std::fs::create_dir_all(&dl).unwrap();
-        std::fs::write(dl.join("other.toml"), "x").unwrap();
-        assert!(
-            pull(&f, &dl, &cfg, false, &mut || true).is_err(),
-            "no matching file"
-        );
-        let old = dl.join("lykboard-config-1.toml");
-        let newest = dl.join("lykboard-config-2 (1).toml");
-        std::fs::write(&old, &text).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(30));
-        let rt = profiles::read_keys(&f, 1).unwrap()[0].rt_press;
-        let sec = text.find("[profile.typing]").unwrap();
-        let edited = format!(
-            "{}{}",
-            &text[..sec],
-            text[sec..].replacen(
-                &format!("rt_press = {rt}"),
-                &format!("rt_press = {}", rt + 1),
-                1
-            )
-        );
-        std::fs::write(&newest, &edited).unwrap();
-        // declined: nothing applied, nothing moved
-        let out = pull(&f, &dl, &cfg, false, &mut || false).unwrap();
-        assert!(
-            out.contains("nothing applied") && out.contains("profile typing R1C1"),
+            out.contains("note:") && out.contains("tapping_term_ms: 130 -> 150"),
             "{out}"
         );
-        assert!(newest.exists() && !cfg.exists());
-        assert_eq!(profiles::read_keys(&f, 1).unwrap()[0].rt_press, rt);
-        // accepted: written, the newest file moved, the older download untouched
-        let out = pull(&f, &dl, &cfg, false, &mut || true).unwrap();
-        assert!(out.contains("moved to"), "{out}");
-        assert_eq!(profiles::read_keys(&f, 1).unwrap()[0].rt_press, rt + 1);
-        assert!(cfg.join("config.toml").exists() && !newest.exists() && old.exists());
-        assert!(!cfg.join("config.toml.prev").exists());
-        // the next pull takes the older file; the config.toml before it stays as .prev
-        pull(&f, &dl, &cfg, false, &mut || true).unwrap();
-        assert!(cfg.join("config.toml.prev").exists() && !old.exists());
-        // a file that does not check out: error, device and files untouched
-        let bad = dl.join("lykboard-config-3.toml");
-        std::fs::write(&bad, "format = \"lykboard-config\"\nversion = 9\n").unwrap();
-        assert!(pull(&f, &dl, &cfg, false, &mut || true).is_err());
-        assert!(bad.exists());
-        std::fs::remove_dir_all(&tmp).unwrap();
+        // keymux's own key names are not positions: refused, with the reason
+        let e =
+            parse_config("(format_version: 1, slots: { \"typing\": (remaps: { KC_A: KC_B }) })")
+                .unwrap_err();
+        assert!(e.contains("by position"), "{e}");
+        // a whole keymux config at the top is not a slot
+        let e = parse_config("(format_version: 1, remaps: {})").unwrap_err();
+        assert!(e.contains("belongs inside a slot"), "{e}");
+        for bad in [
+            "(slots: {})",
+            "(format_version: 2)",
+            "(format_version: 1, bogus: 1)",
+            "(format_version: 1, slots: { \"nope\": () })",
+            "(format_version: 1, slots: { \"typing\": (), \"typing\": () })",
+            "(format_version: 1, slots: { \"typing\": (remaps: { R1C1: CMD(\"x\") }) })",
+            "(format_version: 1, slots: { \"typing\": (remaps: { R1C1: MM(KC_A, KC_B, []) }) })",
+            "(format_version: 1, slots: { \"typing\": (layers: { \"base\": () }) })",
+            "(format_version: 1, slots: { \"typing\": (layers: { \"sym\": () }) })",
+            "(format_version: 1, slots: { \"typing\": (mt_config: (bogus: 1)) })",
+            "(format_version: 1, slots: { \"typing\": (tapping_term_ms: 0) })",
+        ] {
+            assert!(parse_config(bad).is_err(), "{bad}");
+        }
     }
 
-    /// `golden/config-default.toml` is what `dump` writes for a board with the default profiles; the WebHID page's
-    /// parser reads it and writes it back byte for byte (`firmware/tools/check-webhid.js`).
     #[test]
-    fn the_default_dump_matches_the_golden_file() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/golden/config-default.toml");
-        let now = dump(&Fake::new()).unwrap();
-        if std::env::var("UPDATE_GOLDEN").is_ok() {
-            std::fs::write(path, &now).unwrap();
+    fn actions_round_trip_in_keymux_notation() {
+        let f = Fake::new();
+        let t = |a: &str| {
+            let n = ronlite::parse(a).unwrap();
+            kc::action_from(&n)
+        };
+        // every action the default keymaps use survives text and back
+        for slot in 0..NUM_SLOTS as u8 {
+            for l in 0..NUM_LAYERS as u8 {
+                for a in keymaps::read_layer(&f, slot, l).unwrap() {
+                    let text = kc::action_text(a);
+                    assert_eq!(t(&text).unwrap(), a, "{text}");
+                }
+            }
         }
-        let stored = std::fs::read_to_string(path).expect("run once with UPDATE_GOLDEN=1");
-        assert!(
-            stored == now,
-            "the file format changed: regenerate with UPDATE_GOLDEN=1 and update the page (lib.js)"
+        for a in [
+            Action::KeyMods(0x06, 0x01 | 0x20),
+            Action::Consumer(0x1234),
+            Action::Key(0x9A),
+            Action::ModTap(0x2B, steno_common::keymap::layer_hold(3)),
+            Action::TapDance(
+                steno_common::keymap::Sub::OneShot(0xE1),
+                steno_common::keymap::Sub::Mo(2),
+            ),
+            Action::OneShot(0xE1),
+            Action::Socd(0x1A, 0x16),
+            Action::Cmd(42),
+            Action::Profile(2, 3),
+            Action::Profile(1, 0),
+            Action::GameMode,
+            Action::Led(2),
+            Action::Knob(steno_common::knob::by_name("volup").unwrap()),
+            Action::Mo(3),
+            Action::Tg(4),
+            Action::To(0),
+            Action::NoOp,
+            Action::Transparent,
+        ] {
+            let text = kc::action_text(a);
+            assert_eq!(t(&text).unwrap(), a, "{text}");
+        }
+        assert_eq!(t("Key(KC_A)").unwrap(), Action::Key(0x04));
+        assert_eq!(
+            t("MT(KC_TAB, TO(\"nav\"))").unwrap(),
+            Action::ModTap(0x2B, steno_common::keymap::layer_hold(3))
         );
     }
 
-    /// The same cases the page's parser is held to (`golden/config-cases.txt`).
+    /// A shell script standing in for $EDITOR: `body` runs with the file as `$1`.
+    fn fake_editor(dir: &Path, body: &str) -> String {
+        let p = dir.join("editor.sh");
+        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p.display().to_string()
+    }
+
     #[test]
-    fn the_shared_cases_parse_as_listed() {
-        let text = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/golden/config-cases.txt"
-        ))
+    fn edit_changed_unchanged_invalid_and_declined() {
+        let f = Fake::new();
+        let t = Tmp::new("edit");
+        let scratch = t.0.join("run");
+        let before = dump(&f).unwrap();
+        let mut asked = Vec::new();
+
+        // unchanged: the board is not asked about anything
+        let ed = fake_editor(&t.0, "true");
+        let out = edit(&f, &ed, &scratch, false, &mut |d| {
+            asked.push(d.to_owned());
+            true
+        })
         .unwrap();
-        let mut cases: Vec<(String, bool, String)> = Vec::new();
-        for line in text.split_inclusive('\n') {
-            if let Some(h) = line.strip_prefix("=== ") {
-                let (name, ok) = h.trim_end().rsplit_once(" | ").unwrap();
-                cases.push((name.to_owned(), ok == "ok", String::new()));
-            } else if let Some(c) = cases.last_mut() {
-                c.2.push_str(line);
-            }
+        assert!(out.contains("unchanged"), "{out}");
+        assert_eq!(asked.len(), 0);
+        assert_eq!(dump(&f).unwrap(), before);
+
+        // changed, then declined: device untouched, temp file gone
+        let ed = fake_editor(
+            &t.0,
+            "sed -i 's/tapping_term_ms: 130,/tapping_term_ms: 140,/' \"$1\"",
+        );
+        let out = edit(&f, &ed, &scratch, false, &mut |d| {
+            asked.push(d.to_owned());
+            false
+        })
+        .unwrap();
+        assert!(out.contains("nothing applied"), "{out}");
+        assert!(
+            asked[0].contains("tapping_term_ms: 130 -> 140"),
+            "{asked:?}"
+        );
+        assert_eq!(dump(&f).unwrap(), before);
+        assert_eq!(
+            std::fs::read_dir(&scratch).unwrap().count(),
+            0,
+            "temp file removed"
+        );
+
+        // invalid: refused, device untouched, the edited file is kept for fixing
+        let ed = fake_editor(
+            &t.0,
+            "sed -i 's/tapping_term_ms: 130,/tapping_term_ms: banana,/' \"$1\"",
+        );
+        let e = edit(&f, &ed, &scratch, false, &mut |_| panic!("must not ask")).unwrap_err();
+        assert!(e.contains("line ") && e.contains("kept at"), "{e}");
+        assert_eq!(dump(&f).unwrap(), before);
+        for e in std::fs::read_dir(&scratch).unwrap().flatten() {
+            assert_eq!(
+                e.metadata().unwrap().permissions().mode() & 0o077,
+                0,
+                "private file"
+            );
+            std::fs::remove_file(e.path()).unwrap();
         }
-        assert!(cases.len() > 20);
-        for (name, ok, body) in cases {
-            let r = parse_config(&body);
-            assert_eq!(r.is_ok(), ok, "case {name:?}: {r:?}");
-        }
+
+        // the editor fails: nothing happens
+        let ed = fake_editor(&t.0, "exit 3");
+        assert!(edit(&f, &ed, &scratch, false, &mut |_| panic!()).is_err());
+        assert_eq!(dump(&f).unwrap(), before);
+
+        // an edit that changes nothing on the board (a comment): no question
+        let ed = fake_editor(&t.0, "echo '// hello' >> \"$1\"");
+        let out = edit(&f, &ed, &scratch, false, &mut |_| panic!("must not ask")).unwrap();
+        assert!(out.contains("nothing to change"), "{out}");
+
+        // changed and accepted
+        let ed = fake_editor(
+            &t.0,
+            "sed -i 's/tapping_term_ms: 130,/tapping_term_ms: 140,/' \"$1\"",
+        );
+        let out = edit(&f, &ed, &scratch, false, &mut |_| true).unwrap();
+        assert!(out.contains("changes written"), "{out}");
+        assert!(dump(&f).unwrap().contains("tapping_term_ms: 140,"));
+        assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn dump_to_a_file_and_apply_it_back() {
+        let f = Fake::new();
+        let t = Tmp::new("file");
+        let file = t.0.join("c.ron");
+        let out = run(
+            &f,
+            &Cmd::Dump {
+                file: Some(file.display().to_string()),
+            },
+        )
+        .unwrap();
+        assert!(out.starts_with("wrote "));
+        let out = run(
+            &f,
+            &Cmd::Apply {
+                file: file.display().to_string(),
+                dry_run: false,
+                save: false,
+            },
+        )
+        .unwrap();
+        assert!(out.contains("nothing to change"), "{out}");
+        assert!(
+            run(&f, &Cmd::Dump { file: None })
+                .unwrap()
+                .starts_with("// ====")
+        );
     }
 
     #[test]
     fn parses_args() {
-        let a0 = |s: &str| s.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
-        assert_eq!(
-            parse(&a0("pull --dir /x -y")).unwrap(),
-            Cmd::Pull {
-                dir: Some("/x".into()),
-                yes: true,
-                save: false
-            }
-        );
         let a = |s: &str| s.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
         assert_eq!(parse(&a("dump")).unwrap(), Cmd::Dump { file: None });
         assert_eq!(
-            parse(&a("apply f.conf --dry-run --save")).unwrap(),
-            Cmd::Apply {
-                file: "f.conf".into(),
-                dry_run: true,
-                save: true,
-                yes: false
+            parse(&a("dump x.ron")).unwrap(),
+            Cmd::Dump {
+                file: Some("x.ron".into())
             }
         );
-        assert!(parse(&a("apply")).is_err());
-        assert!(parse(&a("dump a b")).is_err());
-        assert!(parse(&a("apply f --bogus")).is_err());
+        assert_eq!(
+            parse(&a("apply f.ron --dry-run --save")).unwrap(),
+            Cmd::Apply {
+                file: "f.ron".into(),
+                dry_run: true,
+                save: true
+            }
+        );
+        assert_eq!(
+            parse(&a("edit --yes --save")).unwrap(),
+            Cmd::Edit {
+                save: true,
+                yes: true
+            }
+        );
+        for bad in [
+            "apply",
+            "dump a b",
+            "apply f --bogus",
+            "edit --dry-run",
+            "pull",
+            "pull --dir x",
+            "edit x",
+        ] {
+            assert!(parse(&a(bad)).is_err(), "{bad}");
+        }
     }
 }

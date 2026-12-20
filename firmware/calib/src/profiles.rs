@@ -816,7 +816,7 @@ pub fn read_extras(link: &dyn Link, slot: u8) -> Result<(WasdMode, [u8; 4], u16)
     }
 }
 
-fn read_bind(link: &dyn Link, slot: u8, index: u8) -> Result<DepthBind, String> {
+pub fn read_bind(link: &dyn Link, slot: u8, index: u8) -> Result<DepthBind, String> {
     match link.call(Request::GetBind { slot, index })? {
         Response::Bind { bind, .. } => Ok(bind),
         Response::Ack { status, .. } => Err(format!("board refused: {status:?}")),
@@ -838,7 +838,7 @@ const fn bind_when(b: DepthBind) -> &'static str {
     }
 }
 
-fn bind_text(i: usize, b: DepthBind) -> String {
+pub fn bind_text(i: usize, b: DepthBind) -> String {
     if !b.enabled() {
         return format!("bind {i}: empty");
     }

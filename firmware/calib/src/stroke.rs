@@ -184,7 +184,7 @@ pub fn parse(words: &[&str], flags: &[(&str, &str)]) -> Result<StrokeCmd, String
     }
 }
 
-fn read_cfg(link: &dyn Link, slot: u8) -> Result<DepthStrokeCfg, String> {
+pub fn read_cfg(link: &dyn Link, slot: u8) -> Result<DepthStrokeCfg, String> {
     let mut cfg = match link.call(Request::GetStroke { slot })? {
         Response::Stroke { cfg, .. } => cfg,
         Response::Ack { status, .. } => return Err(format!("board refused: {status:?}")),
@@ -280,7 +280,7 @@ fn cfg_json(slot: u8, c: &DepthStrokeCfg) -> String {
     )
 }
 
-fn write_reach(link: &dyn Link, slot: u8, reach: &[u8; NUM_KEYS]) -> Result<(), String> {
+pub fn write_reach(link: &dyn Link, slot: u8, reach: &[u8; NUM_KEYS]) -> Result<(), String> {
     let mut first = 0usize;
     while first < NUM_KEYS {
         let count = (NUM_KEYS - first).min(REACH_CHUNK);
