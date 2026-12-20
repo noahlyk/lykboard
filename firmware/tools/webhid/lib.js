@@ -30,6 +30,14 @@ function makeLib(K) {
     getSocd: (slot, pair) => req(C.GET_SOCD, slot, pair),
     getExtras: (slot) => req(C.GET_EXTRAS, slot),
     saveProfile: (slot) => req(C.SAVE_PROFILE, slot),
+    // Protocol 5: the host is there (answers the switch state), and the per-key modes (Request::SetKeyModes: slot, mode, bitmap)
+    heartbeat: () => req(C.HOST_HEARTBEAT),
+    getKeyModes: (slot) => req(C.GET_KEY_MODES, slot),
+    setKeyModes: (slot, mode, keyList) => {
+      const b = req(C.SET_KEY_MODES, slot, mode);
+      for (const k of keyList) b[3 + (k >> 3)] |= 1 << (k & 7);
+      return b;
+    },
     // Request::SetKeyParams: slot, field mask, the 13 parameter bytes, then the bitmap of the keys
     setKeyParams: (slot, mask, p, keyList) => {
       const b = req(C.SET_KEY_PARAMS, slot, mask);
@@ -109,6 +117,20 @@ function makeLib(K) {
         }
         return { type: 'profile_keys', slot: b[2], first: b[3], count, keys };
       }
+      case C.GET_KEY_MODES: {
+        const modes = []; // 2 bits a key: 0 normal, 1 stream, 2 raw
+        for (let k = 0; k < K.num_keys; k++) {
+          const v = (b[3 + (k >> 2)] >> (2 * (k & 3))) & 3;
+          if (v > K.key_mode.raw) return null;
+          modes.push(v);
+        }
+        return { type: 'key_modes', slot: b[2], modes };
+      }
+      case C.HOST_HEARTBEAT:
+        return {
+          type: 'switch', active: b[2], override: (b[3] & 1) !== 0, raw_on: (b[3] & 2) !== 0,
+          pending: (b[3] & 4) !== 0 ? b[4] : null, keymap_page: b[5],
+        };
       case C.GET_SOCD:
         return { type: 'socd', slot: b[2], pair: b[3], key_a: b[4], key_b: b[5], mode: b[6], hysteresis: u16(b, 8) };
       case C.GET_EXTRAS:
@@ -293,8 +315,134 @@ function makeLib(K) {
     return { statuses, disabled, partial };
   }
 
+  // ---- the meter on a key: how far down it is, 0..1, or null when there is nothing to show.
+  // `distance` is the board's own calibrated depth (0 = rest, travel_full = bottom, from the key's calibrated rest and
+  // bottom), the number the depth stream and the actuation points use. An uncalibrated or disabled key has no
+  // calibrated travel, so it shows nothing. Below METER_FLOOR the key counts as at rest (sensor noise does not draw).
+  const METER_FLOOR = 0.01;
+  function meter(k) {
+    const c = keyCal(k);
+    if (c.disabled || !c.calibrated) return null;
+    const f = Math.min(1, Math.max(0, k.distance / K.travel_full));
+    return f < METER_FLOOR ? 0 : f;
+  }
 
-  return { enc, decode, isEvent, statusName, Board, keyCal, pressWait, calibrate };
+  // ---- test mode: the keyboard types nothing while the page looks at it.
+  // Every key of every slot goes to `raw` (the board sends nothing for a raw key while the host's heartbeat came within
+  // heartbeat_timeout_ms, and acts normally again once it stops; a mode only changes while all keys are up). The modes
+  // before are read first and put back exactly. Modes are RAM only: nothing here is saved to flash.
+  // timers: { setInterval(fn, ms), clearInterval(id) }, so a test can drive the clock.
+  const BEAT_MS = Math.floor(K.heartbeat_timeout_ms / 3);
+  const ALL_KEYS = Array.from({ length: K.num_keys }, (_, i) => i);
+  class TestMode {
+    constructor(board, timers, onChange) {
+      this.board = board;
+      this.timers = timers;
+      this.onChange = onChange || (() => {});
+      this.state = 'off'; // off, starting, on, stopping
+      this.active = false; // the board says the keys are with the host now (all keys were up)
+      this.error = null; // the last heartbeat failed: keys type again within the timeout
+      this.prev = null; // [slot][key] mode before
+      this.timer = null;
+      this.beating = false;
+    }
+    get running() { return this.state === 'starting' || this.state === 'on'; }
+    emit() { this.onChange(this); }
+    async start() {
+      if (this.state !== 'off') return;
+      this.state = 'starting'; this.active = false; this.error = null; this.prev = null;
+      this.emit();
+      try {
+        const prev = [];
+        for (let s = 0; s < K.num_slots; s++) {
+          const a = await this.board.call(enc.getKeyModes(s));
+          if (a.type !== 'key_modes') throw new Error('board refused: ' + (a.type === 'ack' ? statusName(a.status) : 'unexpected answer'));
+          prev.push(a.modes);
+        }
+        this.prev = prev;
+        for (let s = 0; s < K.num_slots; s++) {
+          const n = await this.board.expectOk(enc.setKeyModes(s, K.key_mode.raw, ALL_KEYS));
+          if (n !== K.num_keys) throw new Error('board set ' + n + ' of ' + K.num_keys + ' keys');
+        }
+        await this.beat();
+        this.timer = this.timers.setInterval(() => this.beat(), BEAT_MS);
+        this.state = 'on';
+      } catch (e) {
+        try { await this.restore(); } catch (_) { /* the heartbeat timeout is the net */ }
+        this.state = 'off'; this.prev = null; this.active = false;
+        this.emit();
+        throw e;
+      }
+      this.emit();
+    }
+    async beat() {
+      if (this.beating) return;
+      this.beating = true;
+      try {
+        const a = await this.board.call(enc.heartbeat());
+        if (a.type !== 'switch') throw new Error('board refused the heartbeat: ' + (a.type === 'ack' ? statusName(a.status) : 'unexpected answer'));
+        this.active = a.raw_on; this.error = null;
+      } catch (e) {
+        this.active = false; this.error = e;
+      }
+      this.beating = false;
+      if (this.state !== 'stopping') this.emit();
+    }
+    // Resolves once the board has the keys; rejects after `ms` (a key is still held).
+    async waitActive(sleep, ms) {
+      for (let t = 0; ; t += 200) {
+        if (this.state !== 'on') throw new Error('test mode is off');
+        if (this.active) return;
+        if (t >= ms) throw new Error('release all keys: test mode starts when every key is up');
+        await sleep(200);
+        await this.beat();
+      }
+    }
+    // The requests that put back what start() found: per slot the keys that were normal, then those that were stream.
+    // Keys that were raw before stay raw.
+    restoreRequests() {
+      const out = [];
+      (this.prev || []).forEach((modes, s) => {
+        for (const m of [K.key_mode.normal, K.key_mode.stream]) {
+          const ks = ALL_KEYS.filter((k) => modes[k] === m);
+          if (ks.length) out.push(enc.setKeyModes(s, m, ks));
+        }
+      });
+      return out;
+    }
+    async restore() {
+      let first = null;
+      for (const r of this.restoreRequests()) {
+        try { await this.board.expectOk(r); } catch (e) { first = first || e; }
+      }
+      if (first) throw first;
+    }
+    clear() { if (this.timer !== null) { this.timers.clearInterval(this.timer); this.timer = null; } }
+    // The Off button and Disconnect: stop the heartbeat, put the modes back and wait for the board to confirm.
+    async stop() {
+      if (this.state === 'off') return;
+      this.state = 'stopping'; this.clear(); this.emit();
+      try { await this.restore(); } finally {
+        this.state = 'off'; this.active = false; this.prev = null; this.emit();
+      }
+    }
+    // pagehide / beforeunload: send the restore without waiting for any answer.
+    stopFast() {
+      if (this.state === 'off') return;
+      this.clear();
+      for (const r of this.restoreRequests()) {
+        try { Promise.resolve(this.board.t.send(r)).catch(() => {}); } catch (_) { /* gone */ }
+      }
+      this.state = 'off'; this.active = false; this.prev = null;
+    }
+    // The board is gone: nothing can be sent.
+    abandon() {
+      this.clear();
+      this.state = 'off'; this.active = false; this.prev = null;
+    }
+  }
+
+  return { enc, decode, isEvent, statusName, Board, keyCal, pressWait, calibrate, meter, TestMode, BEAT_MS };
 }
 
 if (typeof module !== 'undefined') module.exports = { makeLib };

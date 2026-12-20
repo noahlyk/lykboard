@@ -5,6 +5,9 @@
 //   - its JavaScript codec writes the requests and reads the answers byte for byte as the Rust encoder/decoder
 //   - its calibration flow, run against a mock board that replays Rust-encoded exchanges, sends the same requests
 //     in the same order as the CLI and ends the same way
+//   - its test mode (keys not typing while the page watches), run against a mock board that replays Rust-encoded sessions:
+//     the modes read, every key set raw, the heartbeat, the exact previous modes put back, the wait for released keys
+//   - the meter on each key (fraction of calibrated travel)
 //   (The page no longer reads or writes the settings file: the board is the only source, `lykboard-calib config` the editor.)
 //   node firmware/tools/check-webhid.js [page.html]
 // What it cannot check: WebHID itself, the page's drawing and buttons (a browser and a board are needed).
@@ -65,6 +68,9 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     set_key_params: () => E.setKeyParams(2, K.field_all, { actuation: 333, release_point: 300, rapid_trigger: true, rt_press: 21, rt_release: 22, top_deadzone: 23, bottom_deadzone: 24 }, [0, 9, 75]),
     set_socd: () => E.setSocd(1, 5, { key_a: 3, key_b: 70, mode: K.socd_modes.indexOf('depth'), hysteresis: 150 }),
     set_extras: () => E.setExtras(3, 1, [4, 5, 6, 7], 0x0102),
+    host_heartbeat: () => E.heartbeat(), get_key_modes_2: () => E.getKeyModes(2),
+    set_key_modes_raw_all: () => E.setKeyModes(1, K.key_mode.raw, Array.from({ length: K.num_keys }, (_, i) => i)),
+    set_key_modes_stream_some: () => E.setKeyModes(3, K.key_mode.stream, [0, 9, 75]),
   };
   for (const v of golden.vectors.requests) {
     await test('request ' + v.name, () => {
@@ -162,6 +168,135 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     assert.strictEqual(lib.pressWait(K.max_skipped, s(K.skip_after_s) - 1), 'wait');
     assert.strictEqual(lib.pressWait(K.max_skipped + 1, s(K.skip_after_s)), 'wait');
     assert.strictEqual(lib.pressWait(K.max_skipped + 1, s(K.give_up_after_s)), 'give_up');
+  });
+
+  // ---- test mode against a mock board that replays the Rust sessions
+  const fakeTimers = () => {
+    const f = { fn: null, ms: 0, cleared: 0, set: 0 };
+    f.t = { setInterval: (fn, ms) => { f.fn = fn; f.ms = ms; f.set++; return 7; }, clearInterval: (id) => { assert.strictEqual(id, 7); f.fn = null; f.cleared++; } };
+    return f;
+  };
+  const clock2 = () => { const c = { t: 0 }; c.sleep = async (ms) => { c.t += ms; }; return c; };
+  const tmRun = (name) => {
+    const m = mockBoard(golden.sessions[name]);
+    const board = new lib.Board(m.t, { timeoutMs: 300 });
+    const f = fakeTimers();
+    const changes = [];
+    const tmode = new lib.TestMode(board, f.t, (x) => changes.push(x.state + (x.active ? '+active' : '')));
+    return { m, board, f, tmode, changes };
+  };
+  const reqs = (name) => golden.sessions[name].map((s) => s.req);
+  await test('test mode: heartbeat interval is a third of the timeout', () => {
+    assert.strictEqual(lib.BEAT_MS, K.heartbeat_timeout_ms / 3);
+    assert.ok(lib.BEAT_MS * 2 < K.heartbeat_timeout_ms, 'one lost heartbeat must not end the mode');
+  });
+  await test('test mode: modes read, all keys raw, heartbeat, exact previous modes put back, heartbeat stopped', async () => {
+    const { m, f, tmode, changes } = tmRun('test_mode');
+    await tmode.start();
+    assert.strictEqual(tmode.state, 'on');
+    assert.strictEqual(tmode.active, false, 'the first answer says the keys are not with the host yet');
+    assert.strictEqual(f.ms, lib.BEAT_MS);
+    assert.strictEqual(f.set, 1);
+    await f.fn(); // the next heartbeat
+    assert.strictEqual(tmode.active, true);
+    await f.fn(); // and another, the same answer
+    assert.strictEqual(tmode.active, true);
+    const sentBefore = m.st.sent.length;
+    await tmode.stop();
+    assert.strictEqual(f.cleared, 1);
+    assert.strictEqual(f.fn, null, 'the heartbeat timer must be gone');
+    assert.strictEqual(tmode.state, 'off');
+    assert.ok(m.done(), 'the page did not replay the whole Rust session (modes read, set, restore)');
+    // what was sent, in order: 4 reads, 4 sets, heartbeats, then only mode restores (no heartbeat after the off)
+    const sent = m.st.sent;
+    assert.deepStrictEqual(sent.slice(0, 8), reqs('test_mode').slice(0, 8));
+    assert.ok(sent.slice(8, sentBefore).every((h) => h === hex(E.heartbeat())));
+    assert.ok(sent.slice(sentBefore).every((h) => h !== hex(E.heartbeat())), 'heartbeat after Off');
+    assert.deepStrictEqual(sent.slice(sentBefore), reqs('test_mode').slice(10));
+    assert.ok(changes.includes('on+active'));
+    assert.strictEqual(changes[changes.length - 1], 'off');
+  });
+  await test('test mode: a key still held keeps it waiting, with the message to release all keys', async () => {
+    const { m, f, tmode } = tmRun('test_mode_blocked');
+    await tmode.start();
+    const c = clock2();
+    await assert.rejects(tmode.waitActive(c.sleep, 2000), /release all keys/);
+    assert.ok(c.t >= 2000 && c.t <= 2400, 'waited ' + c.t);
+    assert.strictEqual(tmode.active, false);
+    assert.ok(f.fn, 'still heartbeating while it waits');
+    await tmode.stop();
+    assert.ok(m.done());
+  });
+  await test('test mode: waitActive returns as soon as the board has the keys', async () => {
+    const { tmode } = tmRun('test_mode');
+    await tmode.start();
+    const c = clock2();
+    await tmode.waitActive(c.sleep, 5000);
+    assert.strictEqual(tmode.active, true);
+    assert.ok(c.t <= 200, 'waited ' + c.t);
+    await tmode.waitActive(c.sleep, 5000); // already active: no wait
+  });
+  await test('test mode: a refusal half way puts back what was changed and says why', async () => {
+    const { m, f, tmode } = tmRun('test_mode_refused');
+    await assert.rejects(tmode.start(), /Busy/);
+    assert.strictEqual(tmode.state, 'off');
+    assert.strictEqual(f.set, 0, 'no heartbeat timer after a failed start');
+    assert.ok(m.done(), 'the restore of the modes read before was not sent');
+  });
+  await test('test mode: leaving the page sends the restore without waiting, and stops the heartbeat', async () => {
+    const { m, f, tmode } = tmRun('test_mode_blocked');
+    await tmode.start();
+    const before = m.st.sent.length;
+    tmode.stopFast();
+    assert.strictEqual(f.fn, null);
+    assert.strictEqual(tmode.state, 'off');
+    assert.deepStrictEqual(m.st.sent.slice(before), reqs('test_mode_blocked').slice(-4));
+    await new Promise((r) => setTimeout(r, 10));
+    assert.ok(m.done());
+    tmode.stopFast(); // twice (pagehide, then beforeunload): nothing more is sent
+    assert.strictEqual(m.st.sent.length, before + 4);
+  });
+  await test('test mode: a board that is gone sends nothing more', async () => {
+    const { m, f, tmode } = tmRun('test_mode_blocked');
+    await tmode.start();
+    const n = m.st.sent.length;
+    tmode.abandon();
+    assert.strictEqual(f.fn, null);
+    assert.strictEqual(m.st.sent.length, n);
+  });
+  await test('test mode: a failed heartbeat is reported, not thrown, and clears the active flag', async () => {
+    const { m, f, tmode } = tmRun('test_mode');
+    await tmode.start();
+    await f.fn();
+    assert.strictEqual(tmode.active, true);
+    m.t.send = async () => { throw new Error('gone'); };
+    await f.fn();
+    assert.strictEqual(tmode.active, false);
+    assert.ok(tmode.error && /gone/.test(tmode.error.message));
+  });
+
+  // ---- the meter on a key
+  await test('meter: a fraction of the calibrated travel, nothing for keys without one', () => {
+    const cal = K.flag.CALIBRATED;
+    const key = (distance, flags) => ({ raw: 0, distance, rest: 2000, bottom: 3000, noise: 0, noise_bottom: 0, flags });
+    assert.strictEqual(lib.meter(key(0, cal)), 0);
+    assert.strictEqual(lib.meter(key(K.travel_full / 2, cal)), 0.5);
+    assert.strictEqual(lib.meter(key(K.travel_full, cal)), 1);
+    assert.strictEqual(lib.meter(key(K.travel_full * 3, cal)), 1, 'more than the travel is full, not more');
+    assert.strictEqual(lib.meter(key(K.travel_full / 1000 * 5, cal)), 0, 'sensor noise at rest draws nothing');
+    assert.strictEqual(lib.meter(key(K.travel_full / 100, cal)), 0.01, 'the floor itself draws');
+    assert.strictEqual(lib.meter(key(400, cal | K.flag.PRESSED)), 0.4, 'a held key shows its depth');
+    assert.strictEqual(lib.meter(key(400, 0)), null, 'uncalibrated: nothing');
+    assert.strictEqual(lib.meter(key(400, cal | K.flag.DISABLED)), null, 'disabled: nothing');
+  });
+  await test('meter: every key of the Rust answers gets a number in 0..1 or null', () => {
+    for (const v of golden.vectors.answers) {
+      if (v.expect && v.expect.type === 'key_status') for (const k of v.expect.keys) {
+        const m = lib.meter(k);
+        assert.ok(m === null || (m >= 0 && m <= 1), String(m));
+        assert.strictEqual(m === null, !(k.flags & K.flag.CALIBRATED) || !!(k.flags & K.flag.DISABLED));
+      }
+    }
   });
 
   console.log(checks - failures + ' of ' + checks + ' checks pass');

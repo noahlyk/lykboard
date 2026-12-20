@@ -3,18 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>lykboard calibration (WebHID)</title>
+<title>lykboard live view and calibration (WebHID)</title>
 <style>
 :root {
   --bg: #fbfaf7; --panel: #ffffff; --ink: #1d1d1b; --muted: #66645e; --line: #dcd8ce;
   --accent: #1f6feb; --good: #1a7f4b; --bad: #b3261e; --warn: #9a6700;
-  --key: #efece4; --keydone: #cfe9da;
+  --key: #efece4; --keydone: #cfe9da; --held: #dbe8fb; --testbg: #fff1d6;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #14151a; --panel: #1c1e25; --ink: #ecebe6; --muted: #a2a09a; --line: #34363f;
     --accent: #6ea8fe; --good: #4cc38a; --bad: #ff7b72; --warn: #e3b341;
-    --key: #262932; --keydone: #1f4a36;
+    --key: #262932; --keydone: #1f4a36; --held: #27395c; --testbg: #4a3a12;
   }
 }
 * { box-sizing: border-box; }
@@ -39,7 +39,7 @@ dt { color: var(--muted); }
 dd { margin: 0; }
 svg { width: 100%; height: auto; display: block; }
 .key rect.cap { fill: var(--key); stroke: var(--line); stroke-width: .6; }
-.key rect.depth { fill: var(--accent); opacity: .85; }
+.key rect.meter { fill: var(--accent); }
 .key text { font: 4.2px system-ui, sans-serif; fill: var(--ink); text-anchor: middle; pointer-events: none; }
 .key text.id { font-size: 3px; fill: var(--muted); }
 .key.sel rect.cap { stroke: var(--accent); stroke-width: 1.4; }
@@ -49,7 +49,12 @@ svg { width: 100%; height: auto; display: block; }
 .key.bad rect.cap { stroke: var(--bad); stroke-width: 1.4; }
 .key.off rect.cap { stroke-dasharray: 2 1.5; }
 .key.bad rect.cap, .key.warn rect.cap { fill: var(--key); }
-.legend span { margin-right: 14px; white-space: nowrap; }
+.key.held rect.cap { fill: var(--held); stroke: var(--accent); stroke-width: 1; }
+.testbar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
+.testbar.on { background: var(--testbg); border-color: var(--warn); }
+.testbar .t { font-weight: 600; }
+.legend { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.legend span { white-space: nowrap; }
 table { border-collapse: collapse; width: 100%; font-size: .85rem; font-variant-numeric: tabular-nums; }
 th, td { text-align: right; padding: 2px 8px; border-bottom: 1px solid var(--line); }
 th:first-child, td:first-child, th:last-child, td:last-child { text-align: left; }
@@ -60,8 +65,8 @@ progress { width: 100%; height: 10px; }
 </head>
 <body>
 <main>
-<h1>lykboard calibration</h1>
-<p class="muted">Talks to the board's vendor HID interface from this page (Chrome or Edge, WebHID). Nothing leaves your machine. The command line tool <code>lykboard-calib</code> stays the reference; this page runs the same calibration.</p>
+<h1>lykboard live view and calibration</h1>
+<p class="muted">Talks to the board's vendor HID interface from this page (Chrome or Edge, WebHID). Nothing leaves your machine. The command line tool <code>lykboard-calib</code> stays the reference; this page runs the same calibration. While it is connected the keyboard does not type (test mode, below).</p>
 
 <div id="unsupported" class="card err" hidden></div>
 
@@ -74,10 +79,9 @@ progress { width: 100%; height: 10px; }
   <p id="error" class="err" hidden></p>
 </div>
 
-<div class="card">
-  <h2 style="margin-top:0">Board</h2>
-  <dl id="info"><dt>info</dt><dd class="muted">connect first</dd></dl>
-  <p id="tablewarn" class="warn" hidden></p>
+<div id="testbar" class="card testbar" hidden>
+  <span id="testtext" class="t"></span>
+  <button id="testbtn">Off</button>
 </div>
 
 <div class="card">
@@ -93,6 +97,12 @@ progress { width: 100%; height: 10px; }
   <svg id="map" role="img" aria-label="key map"></svg>
   <p class="legend muted" id="legend"></p>
   <p id="keyinfo" class="muted">Click a key for its numbers.</p>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">Board</h2>
+  <dl id="info"><dt>info</dt><dd class="muted">connect first</dd></dl>
+  <p id="tablewarn" class="warn" hidden></p>
 </div>
 
 <div class="card">
@@ -115,7 +125,7 @@ progress { width: 100%; height: 10px; }
 <div class="card"><pre id="log"></pre></div>
 </main>
 
-<script type="application/json" id="data">{"K":{"adc_max":4095,"bitmap_bytes":10,"clip_margin":16,"cmd":{"CAL_ABORT":20,"CAL_PRESS":17,"CAL_PROGRESS":18,"CAL_REST":16,"CAL_SAVE":19,"GET_EXTRAS":72,"GET_PROFILE":66,"GET_SOCD":67,"INFO":1,"KEY_STATUS":2,"PROFILE_INFO":64,"SAVE_PROFILE":70,"SET_EXTRAS":73,"SET_KEY_PARAMS":68,"SET_SOCD":69},"events_first":112,"events_last":127,"field_all":127,"flag":{"CALIBRATED":2,"CLIPPING":4,"DISABLED":16,"NOISY":8,"PRESSED":1},"held_noisy_pm":100,"if_vendor":2,"key_params_len":13,"key_status_entry":14,"keys_per_profile_read":4,"keys_per_status":4,"max_socd_pairs":8,"min_span":200,"noisy_rest_p2p":48,"num_keys":76,"num_slots":4,"page_error_text":["calibrated","page too short","not calibrated (page erased)","page has a bad magic number","page from another firmware version","page for another key count","page for another mux mapping (board revision)","page CRC mismatch (corrupt)","page has an implausible key entry","unknown"],"phase":{"Done":4,"Idle":0,"Press":3,"Rest":1,"RestDone":2},"pid_app":1,"protocol_version":9,"report_len":64,"slot_names":["gaming","typing","steno","practice"],"socd_modes":["off","neutral","last","first","depth"],"status_names":["Ok","UnknownCommand","WrongPhase","KeysMissing","FlashError","BadArgument","BadSlot","BadKey","BadParams","BadPair","BadSocd","BadExtras","Overridden","BadAction","BadLayer","NoBrain","Busy","BrainRefused","Timeout"],"table_hash":3314177678,"travel_full":1000,"usage":1,"usage_page":65280,"vid":4617,"wasd_modes":["digital","analog"],"max_skipped":8,"skip_after_s":30,"give_up_after_s":120,"rest_wait_s":3,"key_ids":["R1C1","R1C2","R1C3","R1C4","R1C5","R1C6","R1C7","R1C8","R1C9","R1C10","R1C11","R1C12","R1C13","R2C1","R2C2","R2C3","R2C4","R2C5","R2C6","R2C7","R2C8","R2C9","R2C10","R2C11","R2C12","R2C13","R3C1","R3C2","R3C3","R3C4","R3C5","R3C6","R3C7","R3C8","R3C9","R3C10","R3C11","R3C12","R3C13","R4C1","R4C2","R4C3","R4C4","R4C5","R4C6","R4C7","R4C8","R4C9","R4C10","R4C11","R4C12","R4C13","R5C1","R5C2","R5C3","R5C4","R5C5","R5C6","R5C7","R5C8","R5C9","R5C10","R5C11","R5C12","R5C13","R6C1","R6C12","R6C2","R6C11","R6C3","R6C10","R6C13","T1","T2","T3","T4"]},"layout":{"pitch":19.29,"keycap":18.29,"area":{"width":250.76999999999998,"height":128.264},"keys":[{"id":"R1C1","base":"Caps","x":9.645,"y":9.645,"rot":0},{"id":"R1C2","base":"F1","x":28.935,"y":9.645,"rot":0},{"id":"R1C3","base":"F2","x":48.225,"y":9.645,"rot":0},{"id":"R1C4","base":"F3","x":67.515,"y":9.645,"rot":0},{"id":"R1C5","base":"F4","x":86.805,"y":9.645,"rot":0},{"id":"R1C6","base":"F5","x":106.095,"y":9.645,"rot":0},{"id":"R1C7","base":"F6","x":125.385,"y":9.645,"rot":0},{"id":"R1C8","base":"F7","x":144.675,"y":9.645,"rot":0},{"id":"R1C9","base":"F8","x":163.965,"y":9.645,"rot":0},{"id":"R1C10","base":"F9","x":183.255,"y":9.645,"rot":0},{"id":"R1C11","base":"F10","x":202.545,"y":9.645,"rot":0},{"id":"R1C12","base":"F11","x":221.835,"y":9.645,"rot":0},{"id":"R1C13","base":"F12","x":241.125,"y":9.645,"rot":0},{"id":"R2C1","base":"`","x":9.645,"y":28.935,"rot":0},{"id":"R2C2","base":"1","x":28.935,"y":28.935,"rot":0},{"id":"R2C3","base":"2","x":48.225,"y":28.935,"rot":0},{"id":"R2C4","base":"3","x":67.515,"y":28.935,"rot":0},{"id":"R2C5","base":"4","x":86.805,"y":28.935,"rot":0},{"id":"R2C6","base":"5","x":106.095,"y":28.935,"rot":0},{"id":"R2C7","base":"6","x":125.385,"y":28.935,"rot":0},{"id":"R2C8","base":"7","x":144.675,"y":28.935,"rot":0},{"id":"R2C9","base":"8","x":163.965,"y":28.935,"rot":0},{"id":"R2C10","base":"9","x":183.255,"y":28.935,"rot":0},{"id":"R2C11","base":"0","x":202.545,"y":28.935,"rot":0},{"id":"R2C12","base":"-","x":221.835,"y":28.935,"rot":0},{"id":"R2C13","base":"=","x":241.125,"y":28.935,"rot":0},{"id":"R3C1","base":"Mouse","x":9.645,"y":48.225,"rot":0},{"id":"R3C2","base":"Q","x":28.935,"y":48.225,"rot":0},{"id":"R3C3","base":"W","x":48.225,"y":48.225,"rot":0},{"id":"R3C4","base":"E","x":67.515,"y":48.225,"rot":0},{"id":"R3C5","base":"R","x":86.805,"y":48.225,"rot":0},{"id":"R3C6","base":"T","x":106.095,"y":48.225,"rot":0},{"id":"R3C7","base":"Y","x":125.385,"y":48.225,"rot":0},{"id":"R3C8","base":"U","x":144.675,"y":48.225,"rot":0},{"id":"R3C9","base":"I","x":163.965,"y":48.225,"rot":0},{"id":"R3C10","base":"O","x":183.255,"y":48.225,"rot":0},{"id":"R3C11","base":"P","x":202.545,"y":48.225,"rot":0},{"id":"R3C12","base":"[","x":221.835,"y":48.225,"rot":0},{"id":"R3C13","base":"]","x":241.125,"y":48.225,"rot":0},{"id":"R4C1","base":"Esc","x":9.645,"y":67.515,"rot":0},{"id":"R4C2","base":"A","x":28.935,"y":67.515,"rot":0},{"id":"R4C3","base":"S","x":48.225,"y":67.515,"rot":0},{"id":"R4C4","base":"D","x":67.515,"y":67.515,"rot":0},{"id":"R4C5","base":"F","x":86.805,"y":67.515,"rot":0},{"id":"R4C6","base":"G","x":106.095,"y":67.515,"rot":0},{"id":"R4C7","base":"H","x":125.385,"y":67.515,"rot":0},{"id":"R4C8","base":"J","x":144.675,"y":67.515,"rot":0},{"id":"R4C9","base":"K","x":163.965,"y":67.515,"rot":0},{"id":"R4C10","base":"L","x":183.255,"y":67.515,"rot":0},{"id":"R4C11","base":";","x":202.545,"y":67.515,"rot":0},{"id":"R4C12","base":"'","x":221.835,"y":67.515,"rot":0},{"id":"R4C13","base":"\\","x":241.125,"y":67.515,"rot":0},{"id":"R5C1","base":"Shift","x":9.645,"y":86.805,"rot":0},{"id":"R5C2","base":"Z","x":28.935,"y":86.805,"rot":0},{"id":"R5C3","base":"X","x":48.225,"y":86.805,"rot":0},{"id":"R5C4","base":"C","x":67.515,"y":86.805,"rot":0},{"id":"R5C5","base":"V","x":86.805,"y":86.805,"rot":0},{"id":"R5C6","base":"B","x":106.095,"y":86.805,"rot":0},{"id":"R5C7","base":"N","x":125.385,"y":86.805,"rot":0},{"id":"R5C8","base":"M","x":144.675,"y":86.805,"rot":0},{"id":"R5C9","base":",","x":163.965,"y":86.805,"rot":0},{"id":"R5C10","base":".","x":183.255,"y":86.805,"rot":0},{"id":"R5C11","base":"/","x":202.545,"y":86.805,"rot":0},{"id":"R5C12","base":"Shift","x":221.835,"y":86.805,"rot":0},{"id":"R5C13","base":"PgUp","x":241.125,"y":86.805,"rot":0},{"id":"R6C1","base":"Ctrl","x":9.645,"y":106.095,"rot":0},{"id":"R6C12","base":"Ctrl","x":221.835,"y":106.095,"rot":0},{"id":"R6C2","base":"Super","x":28.935,"y":106.095,"rot":0},{"id":"R6C11","base":"Fn","x":202.545,"y":106.095,"rot":0},{"id":"R6C3","base":"Alt","x":48.225,"y":106.095,"rot":0},{"id":"R6C10","base":"Alt","x":183.255,"y":106.095,"rot":0},{"id":"R6C13","base":"PgDn","x":241.125,"y":106.095,"rot":0},{"id":"T1","base":"Space","x":85.261,"y":109.945,"rot":20},{"id":"T2","base":"Enter","x":103.388,"y":116.543,"rot":20},{"id":"T3","base":"Del","x":128.092,"y":116.543,"rot":-20},{"id":"T4","base":"Bksp","x":146.219,"y":109.945,"rot":-20}]}}</script>
+<script type="application/json" id="data">{"K":{"adc_max":4095,"bitmap_bytes":10,"clip_margin":16,"cmd":{"CAL_ABORT":20,"CAL_PRESS":17,"CAL_PROGRESS":18,"CAL_REST":16,"CAL_SAVE":19,"GET_EXTRAS":72,"GET_KEY_MODES":105,"GET_PROFILE":66,"GET_SOCD":67,"HOST_HEARTBEAT":98,"INFO":1,"KEY_STATUS":2,"PROFILE_INFO":64,"SAVE_PROFILE":70,"SET_EXTRAS":73,"SET_KEY_MODES":106,"SET_KEY_PARAMS":68,"SET_SOCD":69},"events_first":112,"events_last":127,"field_all":127,"flag":{"CALIBRATED":2,"CLIPPING":4,"DISABLED":16,"NOISY":8,"PRESSED":1},"heartbeat_timeout_ms":3000,"held_noisy_pm":100,"if_vendor":2,"key_mode":{"normal":0,"raw":2,"stream":1},"key_params_len":13,"key_status_entry":14,"keys_per_profile_read":4,"keys_per_status":4,"max_socd_pairs":8,"min_span":200,"noisy_rest_p2p":48,"num_keys":76,"num_slots":4,"page_error_text":["calibrated","page too short","not calibrated (page erased)","page has a bad magic number","page from another firmware version","page for another key count","page for another mux mapping (board revision)","page CRC mismatch (corrupt)","page has an implausible key entry","unknown"],"phase":{"Done":4,"Idle":0,"Press":3,"Rest":1,"RestDone":2},"pid_app":1,"protocol_version":9,"report_len":64,"slot_names":["gaming","typing","steno","practice"],"socd_modes":["off","neutral","last","first","depth"],"status_names":["Ok","UnknownCommand","WrongPhase","KeysMissing","FlashError","BadArgument","BadSlot","BadKey","BadParams","BadPair","BadSocd","BadExtras","Overridden","BadAction","BadLayer","NoBrain","Busy","BrainRefused","Timeout"],"table_hash":3314177678,"travel_full":1000,"usage":1,"usage_page":65280,"vid":4617,"wasd_modes":["digital","analog"],"max_skipped":8,"skip_after_s":30,"give_up_after_s":120,"rest_wait_s":3,"key_ids":["R1C1","R1C2","R1C3","R1C4","R1C5","R1C6","R1C7","R1C8","R1C9","R1C10","R1C11","R1C12","R1C13","R2C1","R2C2","R2C3","R2C4","R2C5","R2C6","R2C7","R2C8","R2C9","R2C10","R2C11","R2C12","R2C13","R3C1","R3C2","R3C3","R3C4","R3C5","R3C6","R3C7","R3C8","R3C9","R3C10","R3C11","R3C12","R3C13","R4C1","R4C2","R4C3","R4C4","R4C5","R4C6","R4C7","R4C8","R4C9","R4C10","R4C11","R4C12","R4C13","R5C1","R5C2","R5C3","R5C4","R5C5","R5C6","R5C7","R5C8","R5C9","R5C10","R5C11","R5C12","R5C13","R6C1","R6C12","R6C2","R6C11","R6C3","R6C10","R6C13","T1","T2","T3","T4"]},"layout":{"pitch":19.29,"keycap":18.29,"area":{"width":250.76999999999998,"height":128.264},"keys":[{"id":"R1C1","base":"Caps","x":9.645,"y":9.645,"rot":0},{"id":"R1C2","base":"F1","x":28.935,"y":9.645,"rot":0},{"id":"R1C3","base":"F2","x":48.225,"y":9.645,"rot":0},{"id":"R1C4","base":"F3","x":67.515,"y":9.645,"rot":0},{"id":"R1C5","base":"F4","x":86.805,"y":9.645,"rot":0},{"id":"R1C6","base":"F5","x":106.095,"y":9.645,"rot":0},{"id":"R1C7","base":"F6","x":125.385,"y":9.645,"rot":0},{"id":"R1C8","base":"F7","x":144.675,"y":9.645,"rot":0},{"id":"R1C9","base":"F8","x":163.965,"y":9.645,"rot":0},{"id":"R1C10","base":"F9","x":183.255,"y":9.645,"rot":0},{"id":"R1C11","base":"F10","x":202.545,"y":9.645,"rot":0},{"id":"R1C12","base":"F11","x":221.835,"y":9.645,"rot":0},{"id":"R1C13","base":"F12","x":241.125,"y":9.645,"rot":0},{"id":"R2C1","base":"`","x":9.645,"y":28.935,"rot":0},{"id":"R2C2","base":"1","x":28.935,"y":28.935,"rot":0},{"id":"R2C3","base":"2","x":48.225,"y":28.935,"rot":0},{"id":"R2C4","base":"3","x":67.515,"y":28.935,"rot":0},{"id":"R2C5","base":"4","x":86.805,"y":28.935,"rot":0},{"id":"R2C6","base":"5","x":106.095,"y":28.935,"rot":0},{"id":"R2C7","base":"6","x":125.385,"y":28.935,"rot":0},{"id":"R2C8","base":"7","x":144.675,"y":28.935,"rot":0},{"id":"R2C9","base":"8","x":163.965,"y":28.935,"rot":0},{"id":"R2C10","base":"9","x":183.255,"y":28.935,"rot":0},{"id":"R2C11","base":"0","x":202.545,"y":28.935,"rot":0},{"id":"R2C12","base":"-","x":221.835,"y":28.935,"rot":0},{"id":"R2C13","base":"=","x":241.125,"y":28.935,"rot":0},{"id":"R3C1","base":"Mouse","x":9.645,"y":48.225,"rot":0},{"id":"R3C2","base":"Q","x":28.935,"y":48.225,"rot":0},{"id":"R3C3","base":"W","x":48.225,"y":48.225,"rot":0},{"id":"R3C4","base":"E","x":67.515,"y":48.225,"rot":0},{"id":"R3C5","base":"R","x":86.805,"y":48.225,"rot":0},{"id":"R3C6","base":"T","x":106.095,"y":48.225,"rot":0},{"id":"R3C7","base":"Y","x":125.385,"y":48.225,"rot":0},{"id":"R3C8","base":"U","x":144.675,"y":48.225,"rot":0},{"id":"R3C9","base":"I","x":163.965,"y":48.225,"rot":0},{"id":"R3C10","base":"O","x":183.255,"y":48.225,"rot":0},{"id":"R3C11","base":"P","x":202.545,"y":48.225,"rot":0},{"id":"R3C12","base":"[","x":221.835,"y":48.225,"rot":0},{"id":"R3C13","base":"]","x":241.125,"y":48.225,"rot":0},{"id":"R4C1","base":"Esc","x":9.645,"y":67.515,"rot":0},{"id":"R4C2","base":"A","x":28.935,"y":67.515,"rot":0},{"id":"R4C3","base":"S","x":48.225,"y":67.515,"rot":0},{"id":"R4C4","base":"D","x":67.515,"y":67.515,"rot":0},{"id":"R4C5","base":"F","x":86.805,"y":67.515,"rot":0},{"id":"R4C6","base":"G","x":106.095,"y":67.515,"rot":0},{"id":"R4C7","base":"H","x":125.385,"y":67.515,"rot":0},{"id":"R4C8","base":"J","x":144.675,"y":67.515,"rot":0},{"id":"R4C9","base":"K","x":163.965,"y":67.515,"rot":0},{"id":"R4C10","base":"L","x":183.255,"y":67.515,"rot":0},{"id":"R4C11","base":";","x":202.545,"y":67.515,"rot":0},{"id":"R4C12","base":"'","x":221.835,"y":67.515,"rot":0},{"id":"R4C13","base":"\\","x":241.125,"y":67.515,"rot":0},{"id":"R5C1","base":"Shift","x":9.645,"y":86.805,"rot":0},{"id":"R5C2","base":"Z","x":28.935,"y":86.805,"rot":0},{"id":"R5C3","base":"X","x":48.225,"y":86.805,"rot":0},{"id":"R5C4","base":"C","x":67.515,"y":86.805,"rot":0},{"id":"R5C5","base":"V","x":86.805,"y":86.805,"rot":0},{"id":"R5C6","base":"B","x":106.095,"y":86.805,"rot":0},{"id":"R5C7","base":"N","x":125.385,"y":86.805,"rot":0},{"id":"R5C8","base":"M","x":144.675,"y":86.805,"rot":0},{"id":"R5C9","base":",","x":163.965,"y":86.805,"rot":0},{"id":"R5C10","base":".","x":183.255,"y":86.805,"rot":0},{"id":"R5C11","base":"/","x":202.545,"y":86.805,"rot":0},{"id":"R5C12","base":"Shift","x":221.835,"y":86.805,"rot":0},{"id":"R5C13","base":"PgUp","x":241.125,"y":86.805,"rot":0},{"id":"R6C1","base":"Ctrl","x":9.645,"y":106.095,"rot":0},{"id":"R6C12","base":"Ctrl","x":221.835,"y":106.095,"rot":0},{"id":"R6C2","base":"Super","x":28.935,"y":106.095,"rot":0},{"id":"R6C11","base":"Fn","x":202.545,"y":106.095,"rot":0},{"id":"R6C3","base":"Alt","x":48.225,"y":106.095,"rot":0},{"id":"R6C10","base":"Alt","x":183.255,"y":106.095,"rot":0},{"id":"R6C13","base":"PgDn","x":241.125,"y":106.095,"rot":0},{"id":"T1","base":"Space","x":85.261,"y":109.945,"rot":20},{"id":"T2","base":"Enter","x":103.388,"y":116.543,"rot":20},{"id":"T3","base":"Del","x":128.092,"y":116.543,"rot":-20},{"id":"T4","base":"Bksp","x":146.219,"y":109.945,"rot":-20}]}}</script>
 <script id="lib">// The lykboard vendor HID protocol (firmware/common/src/protocol.rs) and the calibration flow
 // (firmware/calib/src/main.rs `calibrate`), without any browser API: the page gives it a transport, node gives it a mock.
 // All numbers come from K (the golden constants the Rust test writes, plus the CLI's timings); nothing is written twice.
@@ -148,6 +158,14 @@ function makeLib(K) {
     getSocd: (slot, pair) => req(C.GET_SOCD, slot, pair),
     getExtras: (slot) => req(C.GET_EXTRAS, slot),
     saveProfile: (slot) => req(C.SAVE_PROFILE, slot),
+    // Protocol 5: the host is there (answers the switch state), and the per-key modes (Request::SetKeyModes: slot, mode, bitmap)
+    heartbeat: () => req(C.HOST_HEARTBEAT),
+    getKeyModes: (slot) => req(C.GET_KEY_MODES, slot),
+    setKeyModes: (slot, mode, keyList) => {
+      const b = req(C.SET_KEY_MODES, slot, mode);
+      for (const k of keyList) b[3 + (k >> 3)] |= 1 << (k & 7);
+      return b;
+    },
     // Request::SetKeyParams: slot, field mask, the 13 parameter bytes, then the bitmap of the keys
     setKeyParams: (slot, mask, p, keyList) => {
       const b = req(C.SET_KEY_PARAMS, slot, mask);
@@ -227,6 +245,20 @@ function makeLib(K) {
         }
         return { type: 'profile_keys', slot: b[2], first: b[3], count, keys };
       }
+      case C.GET_KEY_MODES: {
+        const modes = []; // 2 bits a key: 0 normal, 1 stream, 2 raw
+        for (let k = 0; k < K.num_keys; k++) {
+          const v = (b[3 + (k >> 2)] >> (2 * (k & 3))) & 3;
+          if (v > K.key_mode.raw) return null;
+          modes.push(v);
+        }
+        return { type: 'key_modes', slot: b[2], modes };
+      }
+      case C.HOST_HEARTBEAT:
+        return {
+          type: 'switch', active: b[2], override: (b[3] & 1) !== 0, raw_on: (b[3] & 2) !== 0,
+          pending: (b[3] & 4) !== 0 ? b[4] : null, keymap_page: b[5],
+        };
       case C.GET_SOCD:
         return { type: 'socd', slot: b[2], pair: b[3], key_a: b[4], key_b: b[5], mode: b[6], hysteresis: u16(b, 8) };
       case C.GET_EXTRAS:
@@ -411,8 +443,134 @@ function makeLib(K) {
     return { statuses, disabled, partial };
   }
 
+  // ---- the meter on a key: how far down it is, 0..1, or null when there is nothing to show.
+  // `distance` is the board's own calibrated depth (0 = rest, travel_full = bottom, from the key's calibrated rest and
+  // bottom), the number the depth stream and the actuation points use. An uncalibrated or disabled key has no
+  // calibrated travel, so it shows nothing. Below METER_FLOOR the key counts as at rest (sensor noise does not draw).
+  const METER_FLOOR = 0.01;
+  function meter(k) {
+    const c = keyCal(k);
+    if (c.disabled || !c.calibrated) return null;
+    const f = Math.min(1, Math.max(0, k.distance / K.travel_full));
+    return f < METER_FLOOR ? 0 : f;
+  }
 
-  return { enc, decode, isEvent, statusName, Board, keyCal, pressWait, calibrate };
+  // ---- test mode: the keyboard types nothing while the page looks at it.
+  // Every key of every slot goes to `raw` (the board sends nothing for a raw key while the host's heartbeat came within
+  // heartbeat_timeout_ms, and acts normally again once it stops; a mode only changes while all keys are up). The modes
+  // before are read first and put back exactly. Modes are RAM only: nothing here is saved to flash.
+  // timers: { setInterval(fn, ms), clearInterval(id) }, so a test can drive the clock.
+  const BEAT_MS = Math.floor(K.heartbeat_timeout_ms / 3);
+  const ALL_KEYS = Array.from({ length: K.num_keys }, (_, i) => i);
+  class TestMode {
+    constructor(board, timers, onChange) {
+      this.board = board;
+      this.timers = timers;
+      this.onChange = onChange || (() => {});
+      this.state = 'off'; // off, starting, on, stopping
+      this.active = false; // the board says the keys are with the host now (all keys were up)
+      this.error = null; // the last heartbeat failed: keys type again within the timeout
+      this.prev = null; // [slot][key] mode before
+      this.timer = null;
+      this.beating = false;
+    }
+    get running() { return this.state === 'starting' || this.state === 'on'; }
+    emit() { this.onChange(this); }
+    async start() {
+      if (this.state !== 'off') return;
+      this.state = 'starting'; this.active = false; this.error = null; this.prev = null;
+      this.emit();
+      try {
+        const prev = [];
+        for (let s = 0; s < K.num_slots; s++) {
+          const a = await this.board.call(enc.getKeyModes(s));
+          if (a.type !== 'key_modes') throw new Error('board refused: ' + (a.type === 'ack' ? statusName(a.status) : 'unexpected answer'));
+          prev.push(a.modes);
+        }
+        this.prev = prev;
+        for (let s = 0; s < K.num_slots; s++) {
+          const n = await this.board.expectOk(enc.setKeyModes(s, K.key_mode.raw, ALL_KEYS));
+          if (n !== K.num_keys) throw new Error('board set ' + n + ' of ' + K.num_keys + ' keys');
+        }
+        await this.beat();
+        this.timer = this.timers.setInterval(() => this.beat(), BEAT_MS);
+        this.state = 'on';
+      } catch (e) {
+        try { await this.restore(); } catch (_) { /* the heartbeat timeout is the net */ }
+        this.state = 'off'; this.prev = null; this.active = false;
+        this.emit();
+        throw e;
+      }
+      this.emit();
+    }
+    async beat() {
+      if (this.beating) return;
+      this.beating = true;
+      try {
+        const a = await this.board.call(enc.heartbeat());
+        if (a.type !== 'switch') throw new Error('board refused the heartbeat: ' + (a.type === 'ack' ? statusName(a.status) : 'unexpected answer'));
+        this.active = a.raw_on; this.error = null;
+      } catch (e) {
+        this.active = false; this.error = e;
+      }
+      this.beating = false;
+      if (this.state !== 'stopping') this.emit();
+    }
+    // Resolves once the board has the keys; rejects after `ms` (a key is still held).
+    async waitActive(sleep, ms) {
+      for (let t = 0; ; t += 200) {
+        if (this.state !== 'on') throw new Error('test mode is off');
+        if (this.active) return;
+        if (t >= ms) throw new Error('release all keys: test mode starts when every key is up');
+        await sleep(200);
+        await this.beat();
+      }
+    }
+    // The requests that put back what start() found: per slot the keys that were normal, then those that were stream.
+    // Keys that were raw before stay raw.
+    restoreRequests() {
+      const out = [];
+      (this.prev || []).forEach((modes, s) => {
+        for (const m of [K.key_mode.normal, K.key_mode.stream]) {
+          const ks = ALL_KEYS.filter((k) => modes[k] === m);
+          if (ks.length) out.push(enc.setKeyModes(s, m, ks));
+        }
+      });
+      return out;
+    }
+    async restore() {
+      let first = null;
+      for (const r of this.restoreRequests()) {
+        try { await this.board.expectOk(r); } catch (e) { first = first || e; }
+      }
+      if (first) throw first;
+    }
+    clear() { if (this.timer !== null) { this.timers.clearInterval(this.timer); this.timer = null; } }
+    // The Off button and Disconnect: stop the heartbeat, put the modes back and wait for the board to confirm.
+    async stop() {
+      if (this.state === 'off') return;
+      this.state = 'stopping'; this.clear(); this.emit();
+      try { await this.restore(); } finally {
+        this.state = 'off'; this.active = false; this.prev = null; this.emit();
+      }
+    }
+    // pagehide / beforeunload: send the restore without waiting for any answer.
+    stopFast() {
+      if (this.state === 'off') return;
+      this.clear();
+      for (const r of this.restoreRequests()) {
+        try { Promise.resolve(this.board.t.send(r)).catch(() => {}); } catch (_) { /* gone */ }
+      }
+      this.state = 'off'; this.active = false; this.prev = null;
+    }
+    // The board is gone: nothing can be sent.
+    abandon() {
+      this.clear();
+      this.state = 'off'; this.active = false; this.prev = null;
+    }
+  }
+
+  return { enc, decode, isEvent, statusName, Board, keyCal, pressWait, calibrate, meter, TestMode, BEAT_MS };
 }
 
 if (typeof module !== 'undefined') module.exports = { makeLib };
@@ -428,9 +586,11 @@ const keys = DATA.layout.keys;
 const keyName = (i) => keys[i].id + ' (' + keys[i].base + ')';
 const pct = (v) => (v / 10).toFixed(1) + ' %';
 
-let device = null, board = null, busy = false, cancel = false, liveOn = false, liveRun = 0;
+let device = null, board = null, busy = false, cancel = false, liveRun = 0, tm = null, dirty = true;
 let statuses = null, profile = null, selected = -1, mode = 'idle', progressDone = [];
 const els = [];
+const timers = { setInterval: (f, ms) => setInterval(f, ms), clearInterval: (id) => clearInterval(id) };
+const timeoutS = K.heartbeat_timeout_ms / 1000;
 
 function log(t) { const l = $('log'); l.textContent += t + '\n'; l.scrollTop = l.scrollHeight; }
 function showError(t) { const e = $('error'); e.textContent = t || ''; e.hidden = !t; if (t) log('error: ' + t); }
@@ -444,6 +604,7 @@ function buttons() {
   $('refresh').disabled = !on || busy;
   $('profile').disabled = !on || busy;
   $('live').disabled = !on || busy;
+  renderTest();
 }
 
 // ---- the key map
@@ -456,17 +617,18 @@ function buildMap() {
     g.setAttribute('class', 'key');
     g.setAttribute('transform', 'translate(' + k.x + ' ' + k.y + ') rotate(' + k.rot + ')');
     g.innerHTML = '<rect class="cap" x="' + -w / 2 + '" y="' + -h / 2 + '" width="' + w + '" height="' + h + '" rx="1.5"/>' +
-      '<rect class="depth" x="' + -w / 2 + '" y="' + h / 2 + '" width="' + w + '" height="0" rx="1.5"/>' +
+      '<rect class="meter" x="' + (w / 2 - 3.6) + '" y="' + (h / 2 - 1.5) + '" width="1.8" height="0" rx=".6"/>' +
       '<text y="1.2"></text><text class="id" y="' + (h / 2 - 1.8) + '"></text>';
     g.querySelector('text:not(.id)').textContent = k.base;
     g.querySelector('text.id').textContent = k.id;
-    g.addEventListener('click', () => { selected = i; paint(); describe(i); });
+    g.addEventListener('click', () => { selected = i; dirty = true; describe(i); });
     svg.appendChild(g);
-    els.push({ g, depth: g.querySelector('.depth'), h });
+    els.push({ g, meter: g.querySelector('.meter'), h, cls: '', d: -1 });
   });
 }
 
 // Paints every key for the current mode: live depth, calibration progress, or the result.
+// Only what changed is written to the page. Called from the animation frame (one paint per frame at most).
 function paint() {
   keys.forEach((k, i) => {
     const e = els[i];
@@ -475,8 +637,10 @@ function paint() {
       if (progressDone.includes(i)) cls += ' done';
     } else if (statuses) {
       const s = statuses[i], c = lib.keyCal(s);
-      if (mode === 'live' && s.flags & K.flag.PRESSED) d = Math.min(1, s.distance / K.travel_full);
-      if (mode === 'live' && !(s.flags & K.flag.PRESSED)) d = Math.min(1, s.distance / K.travel_full);
+      if (mode === 'live') {
+        d = lib.meter(s) || 0;
+        if (c.pressed) cls += ' held';
+      }
       if (c.disabled) cls += ' off';
       else if (!c.calibrated) cls += ' warn';
       else if (c.notes.includes('clipping')) cls += ' bad';
@@ -484,17 +648,60 @@ function paint() {
       else cls += ' good';
     }
     if (i === selected) cls += ' sel';
-    e.g.setAttribute('class', cls);
-    e.depth.setAttribute('y', e.h / 2 - e.h * d);
-    e.depth.setAttribute('height', e.h * d);
+    if (cls !== e.cls) { e.cls = cls; e.g.setAttribute('class', cls); }
+    if (d !== e.d) {
+      e.d = d;
+      const mh = e.h - 3;
+      e.meter.setAttribute('y', e.h / 2 - 1.5 - mh * d);
+      e.meter.setAttribute('height', mh * d);
+    }
   });
   const legends = {
     progress: '<span>filled green: pressed far enough</span>',
-    live: '<span>blue fill: how deep the key is now</span><span>green: calibrated</span><span>orange outline: noisy, held-down noise unmeasured or large, or uncalibrated</span><span>red outline: clipping</span><span>dashed: disabled</span>',
+    live: '<span>bar: how far the key is pressed (calibrated keys only)</span><span>blue: held down</span><span>green: calibrated</span><span>orange outline: noisy, held-down noise unmeasured or large, or uncalibrated</span><span>red outline: clipping</span><span>dashed: disabled</span>',
     result: '<span>green: calibrated</span><span>orange outline: noisy, held-down noise unmeasured or large, or uncalibrated</span><span>red outline: clipping</span><span>dashed: disabled</span>',
     idle: '',
   };
-  $('legend').innerHTML = legends[mode] || '';
+  const lg = legends[mode] || '';
+  if (lg !== legendShown) { legendShown = lg; $('legend').innerHTML = lg; }
+}
+let legendShown = null;
+
+// One animation frame: paint what changed since the last one.
+function frame() {
+  if (dirty) { dirty = false; paint(); if (selected >= 0 && mode === 'live') describe(selected); }
+  requestAnimationFrame(frame);
+}
+
+// ---- test mode: the keyboard types nothing while this page is looking at it (lib.js TestMode)
+function renderTest() {
+  const bar = $('testbar'), btn = $('testbtn'), txt = $('testtext');
+  bar.hidden = !board;
+  if (!board) return;
+  const on = !!(tm && tm.running);
+  const wait = !!(tm && (tm.state === 'starting' || tm.state === 'stopping'));
+  let t;
+  if (!tm || tm.state === 'off') t = 'Test mode is off: the keyboard types normally.';
+  else if (tm.state === 'starting') t = 'Starting test mode...';
+  else if (tm.state === 'stopping') t = 'Putting the keys back...';
+  else if (tm.error) t = 'Lost contact with the board: the keys type again ' + timeoutS + ' s after the last answer.';
+  else if (!tm.active) t = 'Release all keys: test mode starts when every key is up. Until then the keys still type.';
+  else t = 'Keys are not typing: test mode (reverts ' + timeoutS + ' s after this page stops).';
+  txt.textContent = t;
+  bar.className = 'card testbar' + (on && tm.active && !tm.error ? ' on' : '');
+  btn.textContent = on ? 'Off' : 'Test mode on';
+  btn.disabled = wait || busy;
+}
+async function startTest() {
+  if (!board) return;
+  tm = new lib.TestMode(board, timers, renderTest);
+  try { await tm.start(); log('test mode on'); } catch (e) { showError('Test mode could not start: ' + (e.message || e) + '. The keyboard types normally.'); }
+  renderTest();
+}
+async function stopTest() {
+  if (!tm) return;
+  try { await tm.stop(); log('test mode off'); } catch (e) { showError('Putting the key modes back failed: ' + (e.message || e) + '. The keys type again ' + timeoutS + ' s after this page stops.'); }
+  renderTest();
 }
 
 function describe(i) {
@@ -562,7 +769,7 @@ function renderTable() {
     tds[0].textContent = keyName(i);
     cells.forEach((v, n) => { tds[n + 1].textContent = v; });
     tds[8].textContent = flags.join(' ');
-    tr.addEventListener('click', () => { selected = i; paint(); describe(i); });
+    tr.addEventListener('click', () => { selected = i; dirty = true; describe(i); });
     t.appendChild(tr);
   });
   let s = statuses.length + ' keys: ' + uncal + ' uncalibrated, ' + clipping + ' clipping (margin <= ' + K.clip_margin + ' LSB), ' +
@@ -601,12 +808,13 @@ async function readStatus() {
 function lost(e) {
   // the board went away or stopped answering
   liveRun++;
+  if (tm) { tm.abandon(); tm = null; }
   board = null; device = null; busy = false;
   mode = statuses ? 'result' : 'idle';
   setState('not connected', 'muted');
   showError(e);
   buttons();
-  paint();
+  dirty = true;
 }
 
 async function guarded(fn) {
@@ -619,11 +827,10 @@ async function guarded(fn) {
 async function liveLoop() {
   const run = ++liveRun;
   while (run === liveRun && board && !busy && $('live').checked) {
-    try { await readStatus(); } catch (e) { if (run === liveRun) { if (device && !device.opened) lost('The board disconnected.'); else showError(e.message); } return; }
+    try { statuses = await board.statuses(); } catch (e) { if (run === liveRun) { if (device && !device.opened) lost('The board disconnected.'); else showError(e.message); } return; }
     mode = 'live';
-    if (selected >= 0) describe(selected);
-    paint();
-    await new Promise((r) => setTimeout(r, 30));
+    dirty = true;
+    await new Promise((r) => setTimeout(r, 10));
   }
 }
 
@@ -653,24 +860,28 @@ async function connect() {
     renderInfo(await board.info());
     await readStatus();
     mode = 'live';
-    paint();
+    dirty = true;
   });
+  await startTest();
   startLive();
 }
 
-function disconnect() {
+async function disconnect() {
   liveRun++;
+  await stopTest();
+  tm = null;
   const d = device;
   board = null; device = null;
   if (d && d.opened) d.close().catch(() => {});
   setState('not connected', 'muted');
   buttons();
+  dirty = true;
 }
 
 async function calibrate() {
-  if (!confirm('Calibrate now?\n\nThe board types nothing until it is done, and the stored calibration is replaced.\nTake your hands off the board first.')) return;
+  if (!confirm('Calibrate now?\n\nThe keys do not type while this page is connected, and the stored calibration is replaced.\nTake your hands off the board first.')) return;
   busy = true; cancel = false; liveRun++; buttons();
-  mode = 'progress'; progressDone = []; paint();
+  mode = 'progress'; progressDone = []; dirty = true;
   $('bar').hidden = false; $('bar').max = K.num_keys; $('bar').value = 0;
   const io = {
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -679,10 +890,15 @@ async function calibrate() {
     log: (step, text) => { $('step').textContent = text; log(text); },
     progress: (p) => {
       if (p.phase === K.phase.Rest) { $('bar').max = p.rest_target || 1; $('bar').value = p.rest_samples; }
-      else { $('bar').max = K.num_keys; $('bar').value = p.keys_done; progressDone = p.done; $('step').textContent = (K.num_keys - p.keys_done) + ' keys left. Press each to the bottom and lean on it for about a second.'; paint(); }
+      else { $('bar').max = K.num_keys; $('bar').value = p.keys_done; progressDone = p.done; $('step').textContent = (K.num_keys - p.keys_done) + ' keys left. Press each to the bottom and lean on it for about a second.'; dirty = true; }
     },
   };
   try {
+    // Calibration needs the key data, not keystrokes: it runs inside test mode so pressing every key types nothing.
+    if (!tm || !tm.running) await startTest();
+    if (!tm || !tm.running) throw new Error('test mode did not start');
+    if (!tm.active) $('step').textContent = 'Release all keys: test mode starts when every key is up.';
+    await tm.waitActive(io.sleep, 20000);
     const r = await lib.calibrate(board, io);
     statuses = r.statuses;
     log(r.partial ? 'Saved to flash without the keys that never registered.' : 'Saved to flash.');
@@ -696,7 +912,7 @@ async function calibrate() {
     if (device && !device.opened) lost('The board disconnected during calibration.');
     else { showError('Calibration failed: ' + (e.message || e)); $('step').textContent = 'Not saved.'; }
   }
-  busy = false; $('bar').hidden = true; buttons(); paint();
+  busy = false; $('bar').hidden = true; buttons(); dirty = true;
   if (board) startLive();
 }
 
@@ -704,12 +920,16 @@ $('connect').addEventListener('click', connect);
 $('disconnect').addEventListener('click', disconnect);
 $('calibrate').addEventListener('click', calibrate);
 $('cancel').addEventListener('click', () => { cancel = true; });
-$('refresh').addEventListener('click', () => guarded(async () => { liveRun++; await readStatus(); mode = 'result'; paint(); startLive(); }));
+$('refresh').addEventListener('click', () => guarded(async () => { liveRun++; await readStatus(); mode = 'result'; dirty = true; startLive(); }));
 $('profile').addEventListener('click', () => guarded(async () => { profile = await board.profile(); renderProfile(); if (selected >= 0) describe(selected); }));
-$('live').addEventListener('change', () => { if ($('live').checked) startLive(); else { liveRun++; mode = 'result'; paint(); } });
+$('live').addEventListener('change', () => { if ($('live').checked) startLive(); else { liveRun++; mode = 'result'; dirty = true; } });
+$('testbtn').addEventListener('click', () => { if (tm && tm.running) stopTest(); else startTest(); });
+// Leaving the page: put the key modes back without waiting for an answer (the 3 s heartbeat timeout is the net).
+window.addEventListener('pagehide', () => { if (tm) tm.stopFast(); });
+window.addEventListener('beforeunload', () => { if (tm) tm.stopFast(); });
 
 buildMap();
-paint();
+requestAnimationFrame(frame);
 if (!navigator.hid) {
   const u = $('unsupported');
   u.hidden = false;

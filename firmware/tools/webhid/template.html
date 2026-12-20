@@ -3,18 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>lykboard calibration (WebHID)</title>
+<title>lykboard live view and calibration (WebHID)</title>
 <style>
 :root {
   --bg: #fbfaf7; --panel: #ffffff; --ink: #1d1d1b; --muted: #66645e; --line: #dcd8ce;
   --accent: #1f6feb; --good: #1a7f4b; --bad: #b3261e; --warn: #9a6700;
-  --key: #efece4; --keydone: #cfe9da;
+  --key: #efece4; --keydone: #cfe9da; --held: #dbe8fb; --testbg: #fff1d6;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #14151a; --panel: #1c1e25; --ink: #ecebe6; --muted: #a2a09a; --line: #34363f;
     --accent: #6ea8fe; --good: #4cc38a; --bad: #ff7b72; --warn: #e3b341;
-    --key: #262932; --keydone: #1f4a36;
+    --key: #262932; --keydone: #1f4a36; --held: #27395c; --testbg: #4a3a12;
   }
 }
 * { box-sizing: border-box; }
@@ -39,7 +39,7 @@ dt { color: var(--muted); }
 dd { margin: 0; }
 svg { width: 100%; height: auto; display: block; }
 .key rect.cap { fill: var(--key); stroke: var(--line); stroke-width: .6; }
-.key rect.depth { fill: var(--accent); opacity: .85; }
+.key rect.meter { fill: var(--accent); }
 .key text { font: 4.2px system-ui, sans-serif; fill: var(--ink); text-anchor: middle; pointer-events: none; }
 .key text.id { font-size: 3px; fill: var(--muted); }
 .key.sel rect.cap { stroke: var(--accent); stroke-width: 1.4; }
@@ -49,7 +49,12 @@ svg { width: 100%; height: auto; display: block; }
 .key.bad rect.cap { stroke: var(--bad); stroke-width: 1.4; }
 .key.off rect.cap { stroke-dasharray: 2 1.5; }
 .key.bad rect.cap, .key.warn rect.cap { fill: var(--key); }
-.legend span { margin-right: 14px; white-space: nowrap; }
+.key.held rect.cap { fill: var(--held); stroke: var(--accent); stroke-width: 1; }
+.testbar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
+.testbar.on { background: var(--testbg); border-color: var(--warn); }
+.testbar .t { font-weight: 600; }
+.legend { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.legend span { white-space: nowrap; }
 table { border-collapse: collapse; width: 100%; font-size: .85rem; font-variant-numeric: tabular-nums; }
 th, td { text-align: right; padding: 2px 8px; border-bottom: 1px solid var(--line); }
 th:first-child, td:first-child, th:last-child, td:last-child { text-align: left; }
@@ -60,8 +65,8 @@ progress { width: 100%; height: 10px; }
 </head>
 <body>
 <main>
-<h1>lykboard calibration</h1>
-<p class="muted">Talks to the board's vendor HID interface from this page (Chrome or Edge, WebHID). Nothing leaves your machine. The command line tool <code>lykboard-calib</code> stays the reference; this page runs the same calibration.</p>
+<h1>lykboard live view and calibration</h1>
+<p class="muted">Talks to the board's vendor HID interface from this page (Chrome or Edge, WebHID). Nothing leaves your machine. The command line tool <code>lykboard-calib</code> stays the reference; this page runs the same calibration. While it is connected the keyboard does not type (test mode, below).</p>
 
 <div id="unsupported" class="card err" hidden></div>
 
@@ -74,10 +79,9 @@ progress { width: 100%; height: 10px; }
   <p id="error" class="err" hidden></p>
 </div>
 
-<div class="card">
-  <h2 style="margin-top:0">Board</h2>
-  <dl id="info"><dt>info</dt><dd class="muted">connect first</dd></dl>
-  <p id="tablewarn" class="warn" hidden></p>
+<div id="testbar" class="card testbar" hidden>
+  <span id="testtext" class="t"></span>
+  <button id="testbtn">Off</button>
 </div>
 
 <div class="card">
@@ -93,6 +97,12 @@ progress { width: 100%; height: 10px; }
   <svg id="map" role="img" aria-label="key map"></svg>
   <p class="legend muted" id="legend"></p>
   <p id="keyinfo" class="muted">Click a key for its numbers.</p>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">Board</h2>
+  <dl id="info"><dt>info</dt><dd class="muted">connect first</dd></dl>
+  <p id="tablewarn" class="warn" hidden></p>
 </div>
 
 <div class="card">
@@ -128,9 +138,11 @@ const keys = DATA.layout.keys;
 const keyName = (i) => keys[i].id + ' (' + keys[i].base + ')';
 const pct = (v) => (v / 10).toFixed(1) + ' %';
 
-let device = null, board = null, busy = false, cancel = false, liveOn = false, liveRun = 0;
+let device = null, board = null, busy = false, cancel = false, liveRun = 0, tm = null, dirty = true;
 let statuses = null, profile = null, selected = -1, mode = 'idle', progressDone = [];
 const els = [];
+const timers = { setInterval: (f, ms) => setInterval(f, ms), clearInterval: (id) => clearInterval(id) };
+const timeoutS = K.heartbeat_timeout_ms / 1000;
 
 function log(t) { const l = $('log'); l.textContent += t + '\n'; l.scrollTop = l.scrollHeight; }
 function showError(t) { const e = $('error'); e.textContent = t || ''; e.hidden = !t; if (t) log('error: ' + t); }
@@ -144,6 +156,7 @@ function buttons() {
   $('refresh').disabled = !on || busy;
   $('profile').disabled = !on || busy;
   $('live').disabled = !on || busy;
+  renderTest();
 }
 
 // ---- the key map
@@ -156,17 +169,18 @@ function buildMap() {
     g.setAttribute('class', 'key');
     g.setAttribute('transform', 'translate(' + k.x + ' ' + k.y + ') rotate(' + k.rot + ')');
     g.innerHTML = '<rect class="cap" x="' + -w / 2 + '" y="' + -h / 2 + '" width="' + w + '" height="' + h + '" rx="1.5"/>' +
-      '<rect class="depth" x="' + -w / 2 + '" y="' + h / 2 + '" width="' + w + '" height="0" rx="1.5"/>' +
+      '<rect class="meter" x="' + (w / 2 - 3.6) + '" y="' + (h / 2 - 1.5) + '" width="1.8" height="0" rx=".6"/>' +
       '<text y="1.2"></text><text class="id" y="' + (h / 2 - 1.8) + '"></text>';
     g.querySelector('text:not(.id)').textContent = k.base;
     g.querySelector('text.id').textContent = k.id;
-    g.addEventListener('click', () => { selected = i; paint(); describe(i); });
+    g.addEventListener('click', () => { selected = i; dirty = true; describe(i); });
     svg.appendChild(g);
-    els.push({ g, depth: g.querySelector('.depth'), h });
+    els.push({ g, meter: g.querySelector('.meter'), h, cls: '', d: -1 });
   });
 }
 
 // Paints every key for the current mode: live depth, calibration progress, or the result.
+// Only what changed is written to the page. Called from the animation frame (one paint per frame at most).
 function paint() {
   keys.forEach((k, i) => {
     const e = els[i];
@@ -175,8 +189,10 @@ function paint() {
       if (progressDone.includes(i)) cls += ' done';
     } else if (statuses) {
       const s = statuses[i], c = lib.keyCal(s);
-      if (mode === 'live' && s.flags & K.flag.PRESSED) d = Math.min(1, s.distance / K.travel_full);
-      if (mode === 'live' && !(s.flags & K.flag.PRESSED)) d = Math.min(1, s.distance / K.travel_full);
+      if (mode === 'live') {
+        d = lib.meter(s) || 0;
+        if (c.pressed) cls += ' held';
+      }
       if (c.disabled) cls += ' off';
       else if (!c.calibrated) cls += ' warn';
       else if (c.notes.includes('clipping')) cls += ' bad';
@@ -184,17 +200,60 @@ function paint() {
       else cls += ' good';
     }
     if (i === selected) cls += ' sel';
-    e.g.setAttribute('class', cls);
-    e.depth.setAttribute('y', e.h / 2 - e.h * d);
-    e.depth.setAttribute('height', e.h * d);
+    if (cls !== e.cls) { e.cls = cls; e.g.setAttribute('class', cls); }
+    if (d !== e.d) {
+      e.d = d;
+      const mh = e.h - 3;
+      e.meter.setAttribute('y', e.h / 2 - 1.5 - mh * d);
+      e.meter.setAttribute('height', mh * d);
+    }
   });
   const legends = {
     progress: '<span>filled green: pressed far enough</span>',
-    live: '<span>blue fill: how deep the key is now</span><span>green: calibrated</span><span>orange outline: noisy, held-down noise unmeasured or large, or uncalibrated</span><span>red outline: clipping</span><span>dashed: disabled</span>',
+    live: '<span>bar: how far the key is pressed (calibrated keys only)</span><span>blue: held down</span><span>green: calibrated</span><span>orange outline: noisy, held-down noise unmeasured or large, or uncalibrated</span><span>red outline: clipping</span><span>dashed: disabled</span>',
     result: '<span>green: calibrated</span><span>orange outline: noisy, held-down noise unmeasured or large, or uncalibrated</span><span>red outline: clipping</span><span>dashed: disabled</span>',
     idle: '',
   };
-  $('legend').innerHTML = legends[mode] || '';
+  const lg = legends[mode] || '';
+  if (lg !== legendShown) { legendShown = lg; $('legend').innerHTML = lg; }
+}
+let legendShown = null;
+
+// One animation frame: paint what changed since the last one.
+function frame() {
+  if (dirty) { dirty = false; paint(); if (selected >= 0 && mode === 'live') describe(selected); }
+  requestAnimationFrame(frame);
+}
+
+// ---- test mode: the keyboard types nothing while this page is looking at it (lib.js TestMode)
+function renderTest() {
+  const bar = $('testbar'), btn = $('testbtn'), txt = $('testtext');
+  bar.hidden = !board;
+  if (!board) return;
+  const on = !!(tm && tm.running);
+  const wait = !!(tm && (tm.state === 'starting' || tm.state === 'stopping'));
+  let t;
+  if (!tm || tm.state === 'off') t = 'Test mode is off: the keyboard types normally.';
+  else if (tm.state === 'starting') t = 'Starting test mode...';
+  else if (tm.state === 'stopping') t = 'Putting the keys back...';
+  else if (tm.error) t = 'Lost contact with the board: the keys type again ' + timeoutS + ' s after the last answer.';
+  else if (!tm.active) t = 'Release all keys: test mode starts when every key is up. Until then the keys still type.';
+  else t = 'Keys are not typing: test mode (reverts ' + timeoutS + ' s after this page stops).';
+  txt.textContent = t;
+  bar.className = 'card testbar' + (on && tm.active && !tm.error ? ' on' : '');
+  btn.textContent = on ? 'Off' : 'Test mode on';
+  btn.disabled = wait || busy;
+}
+async function startTest() {
+  if (!board) return;
+  tm = new lib.TestMode(board, timers, renderTest);
+  try { await tm.start(); log('test mode on'); } catch (e) { showError('Test mode could not start: ' + (e.message || e) + '. The keyboard types normally.'); }
+  renderTest();
+}
+async function stopTest() {
+  if (!tm) return;
+  try { await tm.stop(); log('test mode off'); } catch (e) { showError('Putting the key modes back failed: ' + (e.message || e) + '. The keys type again ' + timeoutS + ' s after this page stops.'); }
+  renderTest();
 }
 
 function describe(i) {
@@ -262,7 +321,7 @@ function renderTable() {
     tds[0].textContent = keyName(i);
     cells.forEach((v, n) => { tds[n + 1].textContent = v; });
     tds[8].textContent = flags.join(' ');
-    tr.addEventListener('click', () => { selected = i; paint(); describe(i); });
+    tr.addEventListener('click', () => { selected = i; dirty = true; describe(i); });
     t.appendChild(tr);
   });
   let s = statuses.length + ' keys: ' + uncal + ' uncalibrated, ' + clipping + ' clipping (margin <= ' + K.clip_margin + ' LSB), ' +
@@ -301,12 +360,13 @@ async function readStatus() {
 function lost(e) {
   // the board went away or stopped answering
   liveRun++;
+  if (tm) { tm.abandon(); tm = null; }
   board = null; device = null; busy = false;
   mode = statuses ? 'result' : 'idle';
   setState('not connected', 'muted');
   showError(e);
   buttons();
-  paint();
+  dirty = true;
 }
 
 async function guarded(fn) {
@@ -319,11 +379,10 @@ async function guarded(fn) {
 async function liveLoop() {
   const run = ++liveRun;
   while (run === liveRun && board && !busy && $('live').checked) {
-    try { await readStatus(); } catch (e) { if (run === liveRun) { if (device && !device.opened) lost('The board disconnected.'); else showError(e.message); } return; }
+    try { statuses = await board.statuses(); } catch (e) { if (run === liveRun) { if (device && !device.opened) lost('The board disconnected.'); else showError(e.message); } return; }
     mode = 'live';
-    if (selected >= 0) describe(selected);
-    paint();
-    await new Promise((r) => setTimeout(r, 30));
+    dirty = true;
+    await new Promise((r) => setTimeout(r, 10));
   }
 }
 
@@ -353,24 +412,28 @@ async function connect() {
     renderInfo(await board.info());
     await readStatus();
     mode = 'live';
-    paint();
+    dirty = true;
   });
+  await startTest();
   startLive();
 }
 
-function disconnect() {
+async function disconnect() {
   liveRun++;
+  await stopTest();
+  tm = null;
   const d = device;
   board = null; device = null;
   if (d && d.opened) d.close().catch(() => {});
   setState('not connected', 'muted');
   buttons();
+  dirty = true;
 }
 
 async function calibrate() {
-  if (!confirm('Calibrate now?\n\nThe board types nothing until it is done, and the stored calibration is replaced.\nTake your hands off the board first.')) return;
+  if (!confirm('Calibrate now?\n\nThe keys do not type while this page is connected, and the stored calibration is replaced.\nTake your hands off the board first.')) return;
   busy = true; cancel = false; liveRun++; buttons();
-  mode = 'progress'; progressDone = []; paint();
+  mode = 'progress'; progressDone = []; dirty = true;
   $('bar').hidden = false; $('bar').max = K.num_keys; $('bar').value = 0;
   const io = {
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -379,10 +442,15 @@ async function calibrate() {
     log: (step, text) => { $('step').textContent = text; log(text); },
     progress: (p) => {
       if (p.phase === K.phase.Rest) { $('bar').max = p.rest_target || 1; $('bar').value = p.rest_samples; }
-      else { $('bar').max = K.num_keys; $('bar').value = p.keys_done; progressDone = p.done; $('step').textContent = (K.num_keys - p.keys_done) + ' keys left. Press each to the bottom and lean on it for about a second.'; paint(); }
+      else { $('bar').max = K.num_keys; $('bar').value = p.keys_done; progressDone = p.done; $('step').textContent = (K.num_keys - p.keys_done) + ' keys left. Press each to the bottom and lean on it for about a second.'; dirty = true; }
     },
   };
   try {
+    // Calibration needs the key data, not keystrokes: it runs inside test mode so pressing every key types nothing.
+    if (!tm || !tm.running) await startTest();
+    if (!tm || !tm.running) throw new Error('test mode did not start');
+    if (!tm.active) $('step').textContent = 'Release all keys: test mode starts when every key is up.';
+    await tm.waitActive(io.sleep, 20000);
     const r = await lib.calibrate(board, io);
     statuses = r.statuses;
     log(r.partial ? 'Saved to flash without the keys that never registered.' : 'Saved to flash.');
@@ -396,7 +464,7 @@ async function calibrate() {
     if (device && !device.opened) lost('The board disconnected during calibration.');
     else { showError('Calibration failed: ' + (e.message || e)); $('step').textContent = 'Not saved.'; }
   }
-  busy = false; $('bar').hidden = true; buttons(); paint();
+  busy = false; $('bar').hidden = true; buttons(); dirty = true;
   if (board) startLive();
 }
 
@@ -404,12 +472,16 @@ $('connect').addEventListener('click', connect);
 $('disconnect').addEventListener('click', disconnect);
 $('calibrate').addEventListener('click', calibrate);
 $('cancel').addEventListener('click', () => { cancel = true; });
-$('refresh').addEventListener('click', () => guarded(async () => { liveRun++; await readStatus(); mode = 'result'; paint(); startLive(); }));
+$('refresh').addEventListener('click', () => guarded(async () => { liveRun++; await readStatus(); mode = 'result'; dirty = true; startLive(); }));
 $('profile').addEventListener('click', () => guarded(async () => { profile = await board.profile(); renderProfile(); if (selected >= 0) describe(selected); }));
-$('live').addEventListener('change', () => { if ($('live').checked) startLive(); else { liveRun++; mode = 'result'; paint(); } });
+$('live').addEventListener('change', () => { if ($('live').checked) startLive(); else { liveRun++; mode = 'result'; dirty = true; } });
+$('testbtn').addEventListener('click', () => { if (tm && tm.running) stopTest(); else startTest(); });
+// Leaving the page: put the key modes back without waiting for an answer (the 3 s heartbeat timeout is the net).
+window.addEventListener('pagehide', () => { if (tm) tm.stopFast(); });
+window.addEventListener('beforeunload', () => { if (tm) tm.stopFast(); });
 
 buildMap();
-paint();
+requestAnimationFrame(frame);
 if (!navigator.hid) {
   const u = $('unsupported');
   u.hidden = false;
