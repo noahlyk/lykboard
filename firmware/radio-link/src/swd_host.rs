@@ -97,14 +97,24 @@ pub struct Plan<'a> {
 /// Plain words for the codes the tool shows. The advice is what to check first.
 pub const fn explain(c: u8) -> &'static str {
     match c {
-        code::NOT_IN_SERVICE => "the service is not running (it ended by itself, or Enter was never accepted)",
+        code::NOT_IN_SERVICE => {
+            "the service is not running (it ended by itself, or Enter was never accepted)"
+        }
         code::NOT_ARMED => "this session is read-only (--dry-run); start a normal one",
         code::BAD_ARGUMENT => "bad argument",
-        code::NO_TARGET => "no answer from the module on SWD: is the keyboard powered (USB cable or cell + switch), is U800 soldered, are the SWD nets (PD3, PD4) intact? The module's 3V3 is the same rail as the F723's",
-        code::LINE => "errors on the SWD line (noise, a bad joint on SWDIO or SWCLK, or a clock rate too high: try --khz 250)",
+        code::NO_TARGET => {
+            "no answer from the module on SWD: is the keyboard powered (USB cable or cell + switch), is U800 soldered, are the SWD nets (PD3, PD4) intact? The module's 3V3 is the same rail as the F723's"
+        }
+        code::LINE => {
+            "errors on the SWD line (noise, a bad joint on SWDIO or SWCLK, or a clock rate too high: try --khz 250)"
+        }
         code::NOT_NRF => "the debug port is not an nRF52840's: wrong chip or wrong wiring",
-        code::LOCKED => "the chip is locked (APPROTECT); `swd-flash` and `swd-recover` erase it first",
-        code::STILL_LOCKED => "still locked after the full erase: power-cycle the keyboard and run swd-recover again",
+        code::LOCKED => {
+            "the chip is locked (APPROTECT); `swd-flash` and `swd-recover` erase it first"
+        }
+        code::STILL_LOCKED => {
+            "still locked after the full erase: power-cycle the keyboard and run swd-recover again"
+        }
         code::WRONG_PART => "FICR says it is not an nRF52840",
         code::FLASH_SIZE => "FICR flash size is not 1024 KB",
         code::NVMC => "the flash controller did not finish a write",
@@ -293,14 +303,18 @@ fn write_segment<L: Link>(
                 break;
             }
             let n = CHUNK.min(len - sent);
-            let req = Request::write(seg.addr + sent as u32, &seg.data[sent..sent + n]).ok_or(HostError::BadImage)?;
+            let req = Request::write(seg.addr + sent as u32, &seg.data[sent..sent + n])
+                .ok_or(HostError::BadImage)?;
             match call(l, &req, rep) {
                 Ok(a) if a.next() == seg.addr + (sent + n) as u32 => sent += n,
                 Ok(_) | Err(HostError::Lost) => {
                     anomaly = true;
                     break;
                 }
-                Err(HostError::Refused { code: code::BAD_OFFSET, .. }) => {
+                Err(HostError::Refused {
+                    code: code::BAD_OFFSET,
+                    ..
+                }) => {
                     anomaly = true;
                     break;
                 }
@@ -312,7 +326,9 @@ fn write_segment<L: Link>(
             rep.resyncs += 1;
             resyncs += 1;
             if resyncs > RESYNC_TRIES {
-                return Err(HostError::Stuck { addr: seg.addr + pos as u32 });
+                return Err(HostError::Stuck {
+                    addr: seg.addr + pos as u32,
+                });
             }
             let st = match call(l, &Request::Status, rep) {
                 Ok(st) => st,
@@ -325,7 +341,13 @@ fn write_segment<L: Link>(
             let next = st.next();
             if next < seg.addr || next > seg.addr + len as u32 || !next.is_multiple_of(4) {
                 // the service forgot the segment: start it again from the byte it has
-                call(l, &Request::Segment { addr: seg.addr + pos as u32 }, rep)?;
+                call(
+                    l,
+                    &Request::Segment {
+                        addr: seg.addr + pos as u32,
+                    },
+                    rep,
+                )?;
             } else {
                 pos = (next - seg.addr) as usize;
             }
@@ -361,7 +383,11 @@ fn verify_segment<L: Link>(
             rep,
         )?;
         let got = a.data((n / 4) as u8);
-        for (i, (w, g)) in seg.data[pos..pos + n].chunks(4).zip(got.chunks(4)).enumerate() {
+        for (i, (w, g)) in seg.data[pos..pos + n]
+            .chunks(4)
+            .zip(got.chunks(4))
+            .enumerate()
+        {
             if w != g {
                 return Err(HostError::Mismatch {
                     addr: seg.addr + (pos + 4 * i) as u32,

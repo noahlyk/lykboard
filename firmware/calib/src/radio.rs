@@ -14,7 +14,7 @@ use radio_link::uart::{LinkState, Mode};
 use radio_link::vendor::{DeviceStatus, HostsAnswer, REPORT_LEN, Request, result};
 use steno_common::power::{Source, Tier};
 
-use crate::radio_update;
+use crate::{radio_swd, radio_update};
 
 pub const USAGE: &str = "\
 radio (wireless board and dongle):
@@ -36,7 +36,18 @@ radio (wireless board and dongle):
                                pad, sign and write an update image (fw.bin: arm-none-eabi-objcopy -O binary)
   radio verify <image> [--pub <file>]   check an image's signature and header (default key: the one built in)
   radio update keyboard <image>   update the keyboard's radio module over the F723 (keyboard plugged in by USB)
-  radio update dongle <image>     reboot the dongle into its DFU mode and run dfu-util -D (dfu-util installed)";
+  radio update dongle <image>     reboot the dongle into its DFU mode and run dfu-util -D (dfu-util installed)
+  radio swd-flash --dry-run [--khz N]
+                               connect to the keyboard's radio module through the F723's SWD pins and print the debug port
+                               ID, FICR part and flash size, lock state and UICR; changes nothing (the first thing to run on
+                               a real board). Hold Fn+Space 2 s on the keyboard when asked
+  radio swd-flash --bootloader <bin|elf> --app <bin|elf> [--kind keyboard|dongle] [--no-uicr] [--khz N]
+                  [--reset aircr|ctrl-ap|pin]
+                               first flash without a probe: full erase (recovers a locked chip), bootloader at 0, app at
+                               0x7000 (a .bin goes there; an ELF carries its own addresses), UICR.PSELRESET = 18, every byte
+                               read back, module reset. Hold Fn+Space 2 s when asked
+  radio swd-recover [--khz N]  full erase only, a locked chip too; writes nothing
+                               (--khz: SWCLK 50 to 4000 kHz, default 1000)";
 
 /// How long to wait for the hand on the button.
 const HAND_FOR: Duration = Duration::from_secs(30);
@@ -61,6 +72,8 @@ pub enum Cmd {
     BatteryLeds(bool),
     /// Signed images and updates (`radio_update`).
     Update(radio_update::Cmd),
+    /// The first flash and the recovery of the keyboard's module over SWD from the F723 (`radio_swd`).
+    Swd(radio_swd::Cmd),
 }
 
 impl Cmd {
@@ -81,6 +94,9 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     if radio_update::is_update(&words) {
         return radio_update::parse(&words).map(Cmd::Update);
+    }
+    if radio_swd::is_swd(&words) {
+        return radio_swd::parse(&words).map(Cmd::Swd);
     }
     Ok(match words.as_slice() {
         [] | ["status"] => Cmd::Status,
@@ -372,6 +388,7 @@ pub fn run(
         )
         .map(|()| format!("Slot {} is empty.\n", k + 1)),
         Cmd::Update(c) => radio_update::run(c, keyboard, dongle),
+        Cmd::Swd(c) => radio_swd::run(c, keyboard),
         Cmd::BatteryLeds(on) => ask(Request::BatteryLeds(on))
             .map(|_| format!("LEDs on battery {}.\n", if on { "on" } else { "off" })),
     }

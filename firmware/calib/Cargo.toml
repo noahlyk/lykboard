@@ -31,3 +31,5 @@ path = "../radio-link"
 steno-engine = { path = "../steno-engine", features = ["std"] }
 steno-hands = { workspace = true }
 steno-brain-core = { path = "../brain-core" }
+# the nRF52840 SWD model and a service in front of it: `radio swd-flash` end to end
+lykboard-radio-sim = { path = "../radio-sim" }

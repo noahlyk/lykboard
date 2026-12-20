@@ -61,7 +61,8 @@ impl F723Swd {
             let g = gpio(pin);
             g.ospeedr()
                 .modify(|w| w.set_ospeedr(pin.1 as usize, Ospeedr::VERY_HIGH_SPEED));
-            g.pupdr().modify(|w| w.set_pupdr(pin.1 as usize, Pupdr::FLOATING));
+            g.pupdr()
+                .modify(|w| w.set_pupdr(pin.1 as usize, Pupdr::FLOATING));
         }
     }
 }
@@ -93,7 +94,11 @@ impl SwdPort for F723Swd {
     }
 
     fn swdio_read(&mut self) -> bool {
-        gpio(pins::RADIO_SWDIO).idr().read().idr(pins::RADIO_SWDIO.1 as usize) == pac::gpio::vals::Idr::HIGH
+        gpio(pins::RADIO_SWDIO)
+            .idr()
+            .read()
+            .idr(pins::RADIO_SWDIO.1 as usize)
+            == pac::gpio::vals::Idr::HIGH
     }
 
     fn nreset(&mut self, asserted: bool) {

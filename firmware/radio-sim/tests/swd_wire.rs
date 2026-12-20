@@ -4,7 +4,7 @@
 #![allow(clippy::pedantic, clippy::nursery)]
 
 use radio_link::swd::{ACK_OK, Swd, SwdConfig, SwdError, SwdPort, dp, request_byte};
-use radio_link::swd_nrf::{Lock, Nrf, NrfConfig, NrfError, DPIDR};
+use radio_link::swd_nrf::{DPIDR, Lock, Nrf, NrfConfig, NrfError};
 use radio_sim::nrf_swd::{Fault, Recorder, SimNrf, test_image};
 
 fn bits_of(v: u64, n: u32) -> Vec<Option<bool>> {
@@ -82,7 +82,11 @@ fn power_up_waits_for_both_acknowledges() {
     sim.powerup_polls = 100_000;
     let mut swd = Swd::new(&mut sim, SwdConfig::default());
     assert_eq!(swd.connect(), Err(SwdError::PowerUp));
-    assert!(swd.stats.transactions < 3 * 260, "{}", swd.stats.transactions);
+    assert!(
+        swd.stats.transactions < 3 * 260,
+        "{}",
+        swd.stats.transactions
+    );
 }
 
 #[test]
@@ -92,7 +96,11 @@ fn no_chip_means_no_target_and_parked_pins() {
     {
         let mut swd = Swd::new(&mut sim, SwdConfig::default());
         assert_eq!(swd.connect(), Err(SwdError::NoTarget));
-        assert!(swd.stats.transactions <= 3 * 3, "{}", swd.stats.transactions);
+        assert!(
+            swd.stats.transactions <= 3 * 3,
+            "{}",
+            swd.stats.transactions
+        );
     }
     assert!(sim.parked, "dropping the host must park the pins");
 }
@@ -105,8 +113,15 @@ fn wait_is_retried_and_bounded() {
     swd.connect().unwrap();
     drop(swd);
     sim.schedule(0, Fault::Wait(50));
-    let mut swd = Swd::resume(&mut sim, SwdConfig::default(), radio_link::swd::SwdState::default());
-    assert_eq!(swd.dp_read(dp::CTRL_STAT).unwrap() & 0xA000_0000, 0xA000_0000);
+    let mut swd = Swd::resume(
+        &mut sim,
+        SwdConfig::default(),
+        radio_link::swd::SwdState::default(),
+    );
+    assert_eq!(
+        swd.dp_read(dp::CTRL_STAT).unwrap() & 0xA000_0000,
+        0xA000_0000
+    );
     assert_eq!(swd.stats.waits, 50, "every WAIT is retried, none lost");
     drop(swd);
 
@@ -122,7 +137,11 @@ fn wait_is_retried_and_bounded() {
     sim.schedule(0, Fault::Wait(u32::MAX));
     let mut swd = Swd::resume(&mut sim, cfg, radio_link::swd::SwdState::default());
     assert_eq!(swd.dp_read(dp::CTRL_STAT), Err(SwdError::WaitTimeout));
-    assert!(swd.stats.transactions < 600, "unbounded: {}", swd.stats.transactions);
+    assert!(
+        swd.stats.transactions < 600,
+        "unbounded: {}",
+        swd.stats.transactions
+    );
     drop(swd);
 }
 
@@ -138,7 +157,10 @@ fn probe_reads_the_part_and_the_lock_state() {
     assert_eq!(i.dpidr, DPIDR);
     assert_eq!(i.ctrl_ap_idr, 0x0288_0000);
     assert_eq!(i.lock, Lock::Open);
-    assert_eq!((i.part, i.flash_kb, i.ram_kb), (Some(0x52840), Some(1024), Some(256)));
+    assert_eq!(
+        (i.part, i.flash_kb, i.ram_kb),
+        (Some(0x52840), Some(1024), Some(256))
+    );
     clean(&sim);
 
     let mut sim = SimNrf::locked();
@@ -162,7 +184,11 @@ fn a_locked_chip_is_recovered_by_eraseall_and_not_otherwise() {
     assert_eq!(info.part, Some(0x52840));
     drop(swd);
     assert!(sim.flash.iter().all(|b| *b == 0xFF), "flash not blank");
-    assert!(sim.time_ms() >= 295.0, "erase took {} ms of model time", sim.time_ms());
+    assert!(
+        sim.time_ms() >= 295.0,
+        "erase took {} ms of model time",
+        sim.time_ms()
+    );
     clean(&sim);
 }
 
@@ -199,11 +225,25 @@ fn programmed(sim: &mut SimNrf, addr: u32, img: &[u8], cfg: NrfConfig) {
 
 #[test]
 fn images_of_odd_sizes_land_exactly_and_verify() {
-    for (n, base) in [(4usize, 0x7000u32), (8, 0x7000), (252, 0), (256, 0x7000), (1020, 0x7000), (1024, 0x7000), (4100, 0x6FF0), (12_345 / 4 * 4, 0x7100), (70_000, 0x7000)] {
+    for (n, base) in [
+        (4usize, 0x7000u32),
+        (8, 0x7000),
+        (252, 0),
+        (256, 0x7000),
+        (1020, 0x7000),
+        (1024, 0x7000),
+        (4100, 0x6FF0),
+        (12_345 / 4 * 4, 0x7100),
+        (70_000, 0x7000),
+    ] {
         let img = test_image(n, n as u32);
         let mut sim = SimNrf::new();
         programmed(&mut sim, base, &img, NrfConfig::default());
-        assert_eq!(&sim.flash[base as usize..base as usize + n], &img[..], "len {n} at {base:#x}");
+        assert_eq!(
+            &sim.flash[base as usize..base as usize + n],
+            &img[..],
+            "len {n} at {base:#x}"
+        );
         assert!(sim.flash[..base as usize].iter().all(|b| *b == 0xFF));
         assert!(sim.flash[base as usize + n..].iter().all(|b| *b == 0xFF));
         assert_eq!(sim.overwrites, 0);
@@ -294,5 +334,8 @@ fn a_chip_that_is_not_blank_is_refused_not_overwritten() {
     nrf.probe().unwrap();
     // WEN write of 0xF0 over 0x0F: the chip would give 0, never 0xF0; verify says so
     nrf.write(0x7000, &[0xF0, 0, 0, 0], false).unwrap();
-    assert!(matches!(nrf.verify(0x7000, &[0xF0, 0, 0, 0]), Err(NrfError::Verify { .. })));
+    assert!(matches!(
+        nrf.verify(0x7000, &[0xF0, 0, 0, 0]),
+        Err(NrfError::Verify { .. })
+    ));
 }

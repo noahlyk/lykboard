@@ -111,19 +111,33 @@ impl Mode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Request {
     /// Start a session. `armed`: erase / write / run allowed (needs the hand). `khz`: SWCLK, 0 = default.
-    Enter { armed: bool, khz: u16 },
+    Enter {
+        armed: bool,
+        khz: u16,
+    },
     Exit,
     Status,
     Connect,
     EraseStart,
     ErasePoll,
     /// The next `Write` goes to this address (word aligned; flash or UICR).
-    Segment { addr: u32 },
-    Write { addr: u32, len: u8, data: [u8; CHUNK] },
+    Segment {
+        addr: u32,
+    },
+    Write {
+        addr: u32,
+        len: u8,
+        data: [u8; CHUNK],
+    },
     /// `words` (1 to 12) from `addr`: flash, UICR or FICR only.
-    Read { addr: u32, words: u8 },
+    Read {
+        addr: u32,
+        words: u8,
+    },
     /// Reset the module so that it runs (`how`: 0 AIRCR SYSRESETREQ, 1 the CTRL-AP reset, 2 the nRESET pin).
-    Run { how: u8 },
+    Run {
+        how: u8,
+    },
 }
 
 impl Request {
@@ -253,7 +267,11 @@ pub struct Answer {
 impl Answer {
     pub const fn new(op: u8, mode: Mode, code: u8) -> Self {
         Self {
-            result: if code == code::OK { result::OK } else { result::SWD },
+            result: if code == code::OK {
+                result::OK
+            } else {
+                result::SWD
+            },
             op,
             mode,
             code,
@@ -288,7 +306,12 @@ impl Answer {
     }
 
     const fn word(&self, i: usize) -> u32 {
-        u32::from_le_bytes([self.body[i], self.body[i + 1], self.body[i + 2], self.body[i + 3]])
+        u32::from_le_bytes([
+            self.body[i],
+            self.body[i + 1],
+            self.body[i + 2],
+            self.body[i + 3],
+        ])
     }
 
     fn put(&mut self, i: usize, v: u32) {
@@ -578,7 +601,11 @@ impl Service {
         self.last_ms = now_ms;
         let destructive = matches!(
             req,
-            Request::EraseStart | Request::ErasePoll | Request::Segment { .. } | Request::Write { .. } | Request::Run { .. }
+            Request::EraseStart
+                | Request::ErasePoll
+                | Request::Segment { .. }
+                | Request::Write { .. }
+                | Request::Run { .. }
         );
         if destructive && self.mode != Mode::Armed {
             return self.answer(o, code::NOT_ARMED);
@@ -718,7 +745,9 @@ impl Service {
                     Err(e) => self.fail(o, e),
                 }
             }
-            Request::Enter { .. } | Request::Exit | Request::Status => unreachable!("handled before"),
+            Request::Enter { .. } | Request::Exit | Request::Status => {
+                unreachable!("handled before")
+            }
         }
     }
 }
@@ -730,8 +759,14 @@ mod tests {
     #[test]
     fn requests_round_trip() {
         let reqs = [
-            Request::Enter { armed: true, khz: 1000 },
-            Request::Enter { armed: false, khz: 0 },
+            Request::Enter {
+                armed: true,
+                khz: 1000,
+            },
+            Request::Enter {
+                armed: false,
+                khz: 0,
+            },
             Request::Exit,
             Request::Status,
             Request::Connect,
@@ -739,7 +774,10 @@ mod tests {
             Request::ErasePoll,
             Request::Segment { addr: 0x7000 },
             Request::write(0x7010, &[1, 2, 3, 4, 5, 6, 7, 8]).unwrap(),
-            Request::Read { addr: 0x1000_0100, words: 12 },
+            Request::Read {
+                addr: 0x1000_0100,
+                words: 12,
+            },
             Request::Run { how: 2 },
         ];
         for r in reqs {
@@ -755,13 +793,25 @@ mod tests {
             b[i] = v;
             assert_eq!(Request::decode(&b), None, "len {v}");
         }
-        let mut b = Request::Enter { armed: true, khz: 1000 }.encode();
+        let mut b = Request::Enter {
+            armed: true,
+            khz: 1000,
+        }
+        .encode();
         b[2] = 2;
         assert_eq!(Request::decode(&b), None);
-        let mut b = Request::Enter { armed: true, khz: 1000 }.encode();
+        let mut b = Request::Enter {
+            armed: true,
+            khz: 1000,
+        }
+        .encode();
         b[3..5].copy_from_slice(&10_000u16.to_le_bytes());
         assert_eq!(Request::decode(&b), None);
-        let mut b = Request::Enter { armed: true, khz: 1000 }.encode();
+        let mut b = Request::Enter {
+            armed: true,
+            khz: 1000,
+        }
+        .encode();
         b[3..5].copy_from_slice(&10u16.to_le_bytes());
         assert_eq!(Request::decode(&b), None);
         let mut b = Request::Read { addr: 0, words: 1 }.encode();
@@ -786,6 +836,9 @@ mod tests {
         a.body[47] = 9;
         assert_eq!(Answer::decode(&a.encode()), a);
         assert_eq!(a.result, result::SWD);
-        assert_eq!(Answer::new(op::STATUS, Mode::Off, code::OK).result, result::OK);
+        assert_eq!(
+            Answer::new(op::STATUS, Mode::Off, code::OK).result,
+            result::OK
+        );
     }
 }

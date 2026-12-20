@@ -76,9 +76,15 @@ pub enum NrfError {
     /// ERASEALL did not finish in time.
     EraseTimeout,
     /// The words that were read back differ from the image.
-    Verify { addr: u32, want: u32, got: u32 },
+    Verify {
+        addr: u32,
+        want: u32,
+        got: u32,
+    },
     /// A word cannot become the wanted value without an erase (it has a 0 where the image has a 1).
-    NeedsErase { addr: u32 },
+    NeedsErase {
+        addr: u32,
+    },
     /// Address or length not word aligned, or outside flash and UICR.
     Range,
 }
@@ -93,8 +99,14 @@ impl fmt::Display for NrfError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Swd(e) => write!(f, "{e}"),
-            Self::NotNrf(id) => write!(f, "debug port ID {id:#010x}: not an nRF52840 (expected {DPIDR:#010x})"),
-            Self::NoCtrlAp(id) => write!(f, "AP 1 ID {id:#010x}: no nRF CTRL-AP (expected {CTRL_AP_IDR:#010x})"),
+            Self::NotNrf(id) => write!(
+                f,
+                "debug port ID {id:#010x}: not an nRF52840 (expected {DPIDR:#010x})"
+            ),
+            Self::NoCtrlAp(id) => write!(
+                f,
+                "AP 1 ID {id:#010x}: no nRF CTRL-AP (expected {CTRL_AP_IDR:#010x})"
+            ),
             Self::Locked => f.write_str("the chip is locked (APPROTECT): run swd-recover"),
             Self::StillLocked => f.write_str("still locked after the full erase"),
             Self::WrongPart(p) => write!(f, "FICR part {p:#x}: not an nRF52840"),
@@ -102,7 +114,10 @@ impl fmt::Display for NrfError {
             Self::NvmcTimeout => f.write_str("the flash controller never became ready"),
             Self::EraseTimeout => f.write_str("the full erase did not finish"),
             Self::Verify { addr, want, got } => {
-                write!(f, "verify failed at {addr:#010x}: wrote {want:#010x}, read {got:#010x}")
+                write!(
+                    f,
+                    "verify failed at {addr:#010x}: wrote {want:#010x}, read {got:#010x}"
+                )
             }
             Self::NeedsErase { addr } => write!(f, "word at {addr:#010x} needs an erase first"),
             Self::Range => f.write_str("address out of range or not word aligned"),
@@ -222,7 +237,10 @@ impl<'a, 'p, P: SwdPort> Nrf<'a, 'p, P> {
 
     /// Runs `f`, again after a line error (the link reconnects by itself), at most `block_tries` times. Errors that
     /// say something about the chip (locked, wrong part, ...) are not repeated.
-    fn attempt<T>(&mut self, mut f: impl FnMut(&mut Self) -> Result<T, NrfError>) -> Result<T, NrfError> {
+    fn attempt<T>(
+        &mut self,
+        mut f: impl FnMut(&mut Self) -> Result<T, NrfError>,
+    ) -> Result<T, NrfError> {
         let mut r = f(self);
         for _ in 1..self.cfg.block_tries.max(1) {
             if !matches!(r, Err(NrfError::Swd(_))) {
@@ -529,7 +547,10 @@ impl<'a, 'p, P: SwdPort> Nrf<'a, 'p, P> {
         if !a.is_multiple_of(4) {
             return Err(NrfError::Range);
         }
-        for (n, block) in out.chunks_mut(self.cfg.verify_words.max(1) as usize).enumerate() {
+        for (n, block) in out
+            .chunks_mut(self.cfg.verify_words.max(1) as usize)
+            .enumerate()
+        {
             let ba = a + 4 * self.cfg.verify_words.max(1) as u32 * n as u32;
             let mut r = self.swd.mem_read(ba, block);
             for _ in 1..self.cfg.block_tries.max(1) {

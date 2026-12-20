@@ -31,10 +31,10 @@ use radio_link::hostkeys::{Action, HostKeys, Snapshot};
 use radio_link::hosts::{self, Host, HostsView, Indication};
 use radio_link::report::{Held, Report};
 use radio_link::settings::SLOTS;
+use radio_link::swd_service::{self, Hooks, Service};
 use radio_link::uart::{
     self, Decoder, LinkState, Mode, Outgoing, Power as LinkPower, Status, ToHost, ToRadio,
 };
-use radio_link::swd_service::{self, Hooks, Service};
 use radio_link::update;
 use radio_link::vendor::{DeviceStatus, HostsAnswer, Request, UpdateAnswer, bench, result};
 use steno_common::blanking::Blanking;
@@ -602,7 +602,10 @@ impl Hooks for SwdHooks {
 }
 
 /// An SWD service report (`radio_link::swd_service`). `Enter` is asked for the hand like the pair key.
-fn swd_request(r: &swd_service::Request, confirm: impl FnOnce() -> bool) -> [u8; VENDOR_REPORT_LEN] {
+fn swd_request(
+    r: &swd_service::Request,
+    confirm: impl FnOnce() -> bool,
+) -> [u8; VENDOR_REPORT_LEN] {
     lykboard_board::watchdog::pet();
     let now = super::now_ms();
     SWD.lock(|c| {

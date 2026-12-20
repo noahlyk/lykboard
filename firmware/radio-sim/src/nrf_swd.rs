@@ -69,7 +69,11 @@ enum Seq {
     /// Not in SWD mode (JTAG state): needs reset, switch, reset.
     Jtag,
     /// Reset seen, collecting the 16 switch bits.
-    Reset1 { n: u8, v: u16, started: bool },
+    Reset1 {
+        n: u8,
+        v: u16,
+        started: bool,
+    },
     SwitchSeen,
     Active,
 }
@@ -242,7 +246,11 @@ impl SimNrf {
     /// `Fault`s fire at the transaction `after` from now (0: the next one).
     pub fn schedule(&mut self, after: u64, f: Fault) {
         let at = self.txn + after;
-        let pos = self.faults.iter().position(|(t, _)| *t > at).unwrap_or(self.faults.len());
+        let pos = self
+            .faults
+            .iter()
+            .position(|(t, _)| *t > at)
+            .unwrap_or(self.faults.len());
         self.faults.insert(pos, (at, f));
     }
 
@@ -260,12 +268,22 @@ impl SimNrf {
 
     pub fn word(&self, addr: u32) -> u32 {
         let a = addr as usize;
-        u32::from_le_bytes([self.flash[a], self.flash[a + 1], self.flash[a + 2], self.flash[a + 3]])
+        u32::from_le_bytes([
+            self.flash[a],
+            self.flash[a + 1],
+            self.flash[a + 2],
+            self.flash[a + 3],
+        ])
     }
 
     pub fn uicr_word(&self, addr: u32) -> u32 {
         let a = (addr - UICR_BASE) as usize;
-        u32::from_le_bytes([self.uicr[a], self.uicr[a + 1], self.uicr[a + 2], self.uicr[a + 3]])
+        u32::from_le_bytes([
+            self.uicr[a],
+            self.uicr[a + 1],
+            self.uicr[a + 2],
+            self.uicr[a + 3],
+        ])
     }
 
     /// Sets a flash bit pattern directly (to arrange a state, or to flip a bit after programming).

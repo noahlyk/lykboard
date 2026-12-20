@@ -76,10 +76,12 @@ impl Rig {
         }
         let hand = self.enters >= self.hand_after;
         let confirms = &mut self.confirms;
-        let a = self.svc.handle(&mut self.sim, &mut self.hooks, self.now_ms, &r, || {
-            *confirms += 1;
-            hand
-        });
+        let a = self
+            .svc
+            .handle(&mut self.sim, &mut self.hooks, self.now_ms, &r, || {
+                *confirms += 1;
+                hand
+            });
         a.encode()
     }
 
@@ -87,7 +89,10 @@ impl Rig {
         assert!(self.sim.parked, "SWD pins left driven");
         assert!(!self.sim.nreset_asserted, "nRESET left low");
         assert!(!self.svc.active(), "service still active");
-        assert_eq!(self.hooks.enter, self.hooks.leave, "radio link not given back");
+        assert_eq!(
+            self.hooks.enter, self.hooks.leave,
+            "radio link not given back"
+        );
         assert_eq!(self.sim.contention, 0);
         assert_eq!(self.sim.violations, 0);
     }
@@ -173,7 +178,11 @@ fn nothing_works_without_enter_and_the_pins_stay_parked() {
         for x in &mut b {
             *x = rng.next_u32() as u8;
         }
-        b[0] = if rng.chance(0.8) { vendor::cmd::SWD } else { b[0] };
+        b[0] = if rng.chance(0.8) {
+            vendor::cmd::SWD
+        } else {
+            b[0]
+        };
         // a stray Enter still needs the hand, which is not there
         rig.hand_after = u32::MAX;
         let _ = rig.firmware(&b);
@@ -187,20 +196,42 @@ fn nothing_works_without_enter_and_the_pins_stay_parked() {
 fn enter_needs_the_hand_once_and_uses_it_up() {
     let mut rig = Rig::new(SimNrf::new());
     rig.hand_after = u32::MAX;
-    let a = Answer::decode(&rig.firmware(&Request::Enter { armed: true, khz: 0 }.encode()));
+    let a = Answer::decode(
+        &rig.firmware(
+            &Request::Enter {
+                armed: true,
+                khz: 0,
+            }
+            .encode(),
+        ),
+    );
     assert_eq!(a.result, result::NEEDS_HAND);
     assert_eq!(rig.svc.mode(), Mode::Off);
     assert_eq!(rig.hooks.enter, 0);
     assert!(rig.sim.parked);
     rig.hand_after = 1;
-    let a = Answer::decode(&rig.firmware(&Request::Enter { armed: true, khz: 0 }.encode()));
+    let a = Answer::decode(
+        &rig.firmware(
+            &Request::Enter {
+                armed: true,
+                khz: 0,
+            }
+            .encode(),
+        ),
+    );
     assert_eq!(a.result, result::OK);
     assert_eq!(rig.svc.mode(), Mode::Armed);
     assert_eq!(rig.hooks.enter, 1);
     assert_eq!(rig.sim.khz, 1000, "default clock");
     // asking again inside the session needs no hand
     let c = rig.confirms;
-    rig.firmware(&Request::Enter { armed: true, khz: 0 }.encode());
+    rig.firmware(
+        &Request::Enter {
+            armed: true,
+            khz: 0,
+        }
+        .encode(),
+    );
     assert_eq!(rig.confirms, c);
     rig.firmware(&Request::Exit.encode());
     rig.assert_parked();
@@ -210,7 +241,13 @@ fn enter_needs_the_hand_once_and_uses_it_up() {
 fn a_read_only_session_cannot_change_the_chip() {
     let mut rig = Rig::new(SimNrf::new());
     rig.sim.poke_flash(0x7000, &[1, 2, 3, 4]);
-    rig.firmware(&Request::Enter { armed: false, khz: 0 }.encode());
+    rig.firmware(
+        &Request::Enter {
+            armed: false,
+            khz: 0,
+        }
+        .encode(),
+    );
     assert_eq!(rig.svc.mode(), Mode::ReadOnly);
     for r in [
         Request::EraseStart,
@@ -226,7 +263,15 @@ fn a_read_only_session_cannot_change_the_chip() {
     let a = Answer::decode(&rig.firmware(&Request::Connect.encode()));
     assert_eq!(a.code, code::OK);
     rig.hand_after = u32::MAX;
-    let a = Answer::decode(&rig.firmware(&Request::Enter { armed: true, khz: 0 }.encode()));
+    let a = Answer::decode(
+        &rig.firmware(
+            &Request::Enter {
+                armed: true,
+                khz: 0,
+            }
+            .encode(),
+        ),
+    );
     assert_eq!(a.result, result::NEEDS_HAND);
     assert_eq!(rig.svc.mode(), Mode::ReadOnly);
     assert_eq!(rig.sim.word(0x7000), 0x0403_0201);
@@ -237,10 +282,19 @@ fn a_read_only_session_cannot_change_the_chip() {
 #[test]
 fn writes_need_an_erase_a_segment_and_order() {
     let mut rig = Rig::new(SimNrf::new());
-    rig.firmware(&Request::Enter { armed: true, khz: 0 }.encode());
+    rig.firmware(
+        &Request::Enter {
+            armed: true,
+            khz: 0,
+        }
+        .encode(),
+    );
     let w = |a: u32| Request::write(a, &[0x11; 8]).unwrap();
     let ask = |rig: &mut Rig, r: Request| Answer::decode(&rig.firmware(&r.encode()));
-    assert_eq!(ask(&mut rig, Request::Segment { addr: 0x7000 }).code, code::NOT_ERASED);
+    assert_eq!(
+        ask(&mut rig, Request::Segment { addr: 0x7000 }).code,
+        code::NOT_ERASED
+    );
     assert_eq!(ask(&mut rig, w(0x7000)).code, code::NOT_ERASED);
     ask(&mut rig, Request::Connect);
     ask(&mut rig, Request::EraseStart);
@@ -248,10 +302,22 @@ fn writes_need_an_erase_a_segment_and_order() {
         rig.sim.delay_us(5000);
     }
     assert_eq!(ask(&mut rig, w(0x7000)).code, code::NO_SEGMENT);
-    assert_eq!(ask(&mut rig, Request::Segment { addr: 0x7002 }).code, code::RANGE);
-    assert_eq!(ask(&mut rig, Request::Segment { addr: 0x1000_0100 }).code, code::RANGE);
-    assert_eq!(ask(&mut rig, Request::Segment { addr: 0x2000_0000 }).code, code::RANGE);
-    assert_eq!(ask(&mut rig, Request::Segment { addr: 0x7000 }).code, code::OK);
+    assert_eq!(
+        ask(&mut rig, Request::Segment { addr: 0x7002 }).code,
+        code::RANGE
+    );
+    assert_eq!(
+        ask(&mut rig, Request::Segment { addr: 0x1000_0100 }).code,
+        code::RANGE
+    );
+    assert_eq!(
+        ask(&mut rig, Request::Segment { addr: 0x2000_0000 }).code,
+        code::RANGE
+    );
+    assert_eq!(
+        ask(&mut rig, Request::Segment { addr: 0x7000 }).code,
+        code::OK
+    );
     // a gap is refused and says where the chip is
     let a = ask(&mut rig, w(0x7008));
     assert_eq!((a.code, a.detail), (code::BAD_OFFSET, 0x7000));
@@ -262,8 +328,28 @@ fn writes_need_an_erase_a_segment_and_order() {
     assert_eq!((a.code, a.next()), (code::OK, 0x7008));
     assert_eq!(rig.sim.overwrites, 0);
     // reads only inside flash, UICR and FICR
-    assert_eq!(ask(&mut rig, Request::Read { addr: 0x4000_0000, words: 1 }).code, code::RANGE);
-    assert_eq!(ask(&mut rig, Request::Read { addr: 0x1000_0100, words: 1 }).code, code::OK);
+    assert_eq!(
+        ask(
+            &mut rig,
+            Request::Read {
+                addr: 0x4000_0000,
+                words: 1
+            }
+        )
+        .code,
+        code::RANGE
+    );
+    assert_eq!(
+        ask(
+            &mut rig,
+            Request::Read {
+                addr: 0x1000_0100,
+                words: 1
+            }
+        )
+        .code,
+        code::OK
+    );
     // a full erase again takes the write permission away until it is done
     ask(&mut rig, Request::EraseStart);
     assert_eq!(ask(&mut rig, w(0x7008)).code, code::NOT_ERASED);
@@ -274,12 +360,20 @@ fn writes_need_an_erase_a_segment_and_order() {
 #[test]
 fn an_idle_session_ends_by_itself_and_says_so_once() {
     let mut rig = Rig::new(SimNrf::new());
-    rig.firmware(&Request::Enter { armed: true, khz: 0 }.encode());
+    rig.firmware(
+        &Request::Enter {
+            armed: true,
+            khz: 0,
+        }
+        .encode(),
+    );
     rig.firmware(&Request::Connect.encode());
     assert!(rig.svc.active());
-    rig.svc.tick(&mut rig.sim, &mut rig.hooks, rig.now_ms + 59_000);
+    rig.svc
+        .tick(&mut rig.sim, &mut rig.hooks, rig.now_ms + 59_000);
     assert!(rig.svc.active());
-    rig.svc.tick(&mut rig.sim, &mut rig.hooks, rig.now_ms + 60_001);
+    rig.svc
+        .tick(&mut rig.sim, &mut rig.hooks, rig.now_ms + 60_001);
     rig.assert_parked();
     let a = Answer::decode(&rig.firmware(&Request::Connect.encode()));
     assert_eq!(a.code, code::TIMED_OUT);
@@ -293,8 +387,12 @@ fn a_dry_run_reads_and_writes_nothing() {
     let before = rig.sim.flash.clone();
     let mut say = |_p: Progress| {};
     let mut waited = 0;
-    let (info, uicr, rep) = swd_host::dry_run(&mut rig, 1000, &mut say, &mut || waited += 1).unwrap();
-    assert_eq!((info.dpidr, info.part, info.flash_kb, info.ram_kb), (0x2BA0_1477, 0x52840, 1024, 256));
+    let (info, uicr, rep) =
+        swd_host::dry_run(&mut rig, 1000, &mut say, &mut || waited += 1).unwrap();
+    assert_eq!(
+        (info.dpidr, info.part, info.flash_kb, info.ram_kb),
+        (0x2BA0_1477, 0x52840, 1024, 256)
+    );
     assert!(!info.locked);
     assert_eq!(uicr, [0xFFFF_FFFF; 2]);
     assert!(rep.clocks > 0);
@@ -361,9 +459,18 @@ fn a_full_flash_lands_the_plan_and_runs_the_module() {
     let app = test_image(60_001 / 4 * 4, 2);
     let uicr = [18u32.to_le_bytes(), 18u32.to_le_bytes()].concat();
     let segs = [
-        Segment { addr: 0, data: &boot },
-        Segment { addr: 0x7000, data: &app },
-        Segment { addr: 0x1000_1200, data: &uicr },
+        Segment {
+            addr: 0,
+            data: &boot,
+        },
+        Segment {
+            addr: 0x7000,
+            data: &app,
+        },
+        Segment {
+            addr: 0x1000_1200,
+            data: &uicr,
+        },
     ];
     let mut rig = Rig::new(SimNrf::locked());
     rig.sim.poke_flash(0x9000, &[0u8; 64]); // old contents are erased, and a locked chip recovered
@@ -384,7 +491,16 @@ fn a_full_flash_lands_the_plan_and_runs_the_module() {
 fn a_lossy_link_still_gives_the_exact_image() {
     let app = test_image(30_000, 4);
     let boot = test_image(2048, 5);
-    let segs = [Segment { addr: 0, data: &boot }, Segment { addr: 0x7000, data: &app }];
+    let segs = [
+        Segment {
+            addr: 0,
+            data: &boot,
+        },
+        Segment {
+            addr: 0x7000,
+            data: &app,
+        },
+    ];
     let mut resends = 0;
     for seed in 0..30u64 {
         let mut rig = Rig::new(SimNrf::new());
@@ -393,7 +509,10 @@ fn a_lossy_link_still_gives_the_exact_image() {
         rig.lose_ans = 0.04;
         let rep = flash_ok(&mut rig, &segs);
         check_flash(&rig.sim, &segs);
-        assert_eq!(rig.sim.overwrites, 0, "seed {seed}: a word was written more than the chip allows");
+        assert_eq!(
+            rig.sim.overwrites, 0,
+            "seed {seed}: a word was written more than the chip allows"
+        );
         rig.assert_parked();
         resends += rep.resends;
     }
@@ -403,7 +522,10 @@ fn a_lossy_link_still_gives_the_exact_image() {
 #[test]
 fn a_dropped_window_is_resumed_not_restarted() {
     let app = test_image(20_000, 6);
-    let segs = [Segment { addr: 0x7000, data: &app }];
+    let segs = [Segment {
+        addr: 0x7000,
+        data: &app,
+    }];
     let mut quiet_rig = Rig::new(SimNrf::new());
     flash_ok(&mut quiet_rig, &segs);
     let base_calls = quiet_rig.calls;
@@ -415,14 +537,21 @@ fn a_dropped_window_is_resumed_not_restarted() {
     assert!(rep.resyncs >= 1, "no resync happened");
     assert_eq!(rig.sim.overwrites, 0);
     // it did not start over: the extra calls are about the burst, not about a second image
-    assert!(rig.calls < base_calls + 80, "{} calls against {base_calls}", rig.calls);
+    assert!(
+        rig.calls < base_calls + 80,
+        "{} calls against {base_calls}",
+        rig.calls
+    );
 }
 
 #[test]
 fn the_service_forgetting_a_session_is_survived_or_reported() {
     // the idle timeout fires between two reports: the sender is told, not left writing to nothing
     let app = test_image(8000, 7);
-    let segs = [Segment { addr: 0x7000, data: &app }];
+    let segs = [Segment {
+        addr: 0x7000,
+        data: &app,
+    }];
     let mut rig = Rig::new(SimNrf::new());
     let (mut say, mut wait) = quiet();
     rig.burst = None;
@@ -442,7 +571,13 @@ fn the_service_forgetting_a_session_is_survived_or_reported() {
     }
     let r = swd_host::flash(&mut Cut(&mut rig, 50), &plan(&segs), &mut say, &mut wait);
     assert!(
-        matches!(r, Err(HostError::Refused { code: code::NOT_IN_SERVICE | code::NOT_ERASED, .. })),
+        matches!(
+            r,
+            Err(HostError::Refused {
+                code: code::NOT_IN_SERVICE | code::NOT_ERASED,
+                ..
+            })
+        ),
         "{r:?}"
     );
     rig.assert_parked();
@@ -451,7 +586,10 @@ fn the_service_forgetting_a_session_is_survived_or_reported() {
 #[test]
 fn a_flipped_bit_in_flash_is_reported_with_its_address() {
     let app = test_image(5000, 8);
-    let segs = [Segment { addr: 0x7000, data: &app }];
+    let segs = [Segment {
+        addr: 0x7000,
+        data: &app,
+    }];
     let mut rig = Rig::new(SimNrf::new());
     // the model corrupts the word after it was written: a flash that does not hold
     struct Flip<'a>(&'a mut Rig, bool);
@@ -468,7 +606,12 @@ fn a_flipped_bit_in_flash_is_reported_with_its_address() {
         }
     }
     let (mut say, mut wait) = quiet();
-    let r = swd_host::flash(&mut Flip(&mut rig, false), &plan(&segs), &mut say, &mut wait);
+    let r = swd_host::flash(
+        &mut Flip(&mut rig, false),
+        &plan(&segs),
+        &mut say,
+        &mut wait,
+    );
     match r {
         Err(HostError::Mismatch { addr, want, got }) => {
             assert_eq!(addr, 0x7000 + 1232);
@@ -494,13 +637,23 @@ fn recover_unlocks_and_leaves_a_blank_chip() {
 #[test]
 fn faults_on_the_wire_during_a_whole_flash_are_survived() {
     let app = test_image(12_000, 12);
-    let segs = [Segment { addr: 0x7000, data: &app }];
+    let segs = [Segment {
+        addr: 0x7000,
+        data: &app,
+    }];
     for seed in 0..12u64 {
         let mut rig = Rig::new(SimNrf::new());
         let mut rng = Rng::new(seed);
-        let kinds = [Fault::Fault, Fault::NoAck, Fault::Wait(20), Fault::BadReadParity, Fault::FlipRequestBit(2)];
+        let kinds = [
+            Fault::Fault,
+            Fault::NoAck,
+            Fault::Wait(20),
+            Fault::BadReadParity,
+            Fault::FlipRequestBit(2),
+        ];
         for _ in 0..6 {
-            rig.sim.schedule(rng.range(10, 2500), kinds[rng.range(0, 4) as usize]);
+            rig.sim
+                .schedule(rng.range(10, 2500), kinds[rng.range(0, 4) as usize]);
         }
         flash_ok(&mut rig, &segs);
         check_flash(&rig.sim, &segs);
@@ -512,9 +665,17 @@ fn faults_on_the_wire_during_a_whole_flash_are_survived() {
 #[test]
 fn the_estimate_for_250_and_500_kilobytes() {
     // numbers for docs: model time of a whole flash (erase, write, verify, run) at two clocks and two READY periods
-    for (kb, khz, every) in [(250usize, 1000u16, 16u16), (500, 1000, 16), (500, 4000, 16), (500, 1000, 1)] {
+    for (kb, khz, every) in [
+        (250usize, 1000u16, 16u16),
+        (500, 1000, 16),
+        (500, 4000, 16),
+        (500, 1000, 1),
+    ] {
         let app = test_image(kb * 1000 / 4 * 4, 3);
-        let segs = [Segment { addr: 0x7000, data: &app }];
+        let segs = [Segment {
+            addr: 0x7000,
+            data: &app,
+        }];
         let mut rig = Rig::new(SimNrf::new());
         rig.svc = Service::with_config(
             radio_link::swd::SwdConfig::default(),

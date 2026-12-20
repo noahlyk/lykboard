@@ -172,7 +172,12 @@ pub const fn request_byte(apndp: bool, read: bool, addr: u8) -> u8 {
     let a2 = (addr >> 2) & 1;
     let a3 = (addr >> 3) & 1;
     let parity = (apndp as u8 ^ read as u8 ^ a2 ^ a3) & 1;
-    1 | ((apndp as u8) << 1) | ((read as u8) << 2) | (a2 << 3) | (a3 << 4) | (parity << 5) | (1 << 7)
+    1 | ((apndp as u8) << 1)
+        | ((read as u8) << 2)
+        | (a2 << 3)
+        | (a3 << 4)
+        | (parity << 5)
+        | (1 << 7)
 }
 
 /// Even parity of a word, as the wire carries it.
@@ -493,7 +498,12 @@ impl<'p, P: SwdPort> Swd<'p, P> {
     }
 
     fn power_up_raw(&mut self) -> Result<(), SwdError> {
-        self.once_retry(false, false, dp::CTRL_STAT, dp::CDBGPWRUPREQ | dp::CSYSPWRUPREQ)?;
+        self.once_retry(
+            false,
+            false,
+            dp::CTRL_STAT,
+            dp::CDBGPWRUPREQ | dp::CSYSPWRUPREQ,
+        )?;
         for _ in 0..self.cfg.powerup_polls {
             let v = self.once_retry(false, true, dp::CTRL_STAT, 0)?;
             if v & (dp::CDBGPWRUPACK | dp::CSYSPWRUPACK) == dp::CDBGPWRUPACK | dp::CSYSPWRUPACK {
@@ -505,7 +515,13 @@ impl<'p, P: SwdPort> Swd<'p, P> {
     }
 
     /// `once` that waits out WAIT answers (used before `transfer` can work: no recovery, no reconnect).
-    fn once_retry(&mut self, apndp: bool, read: bool, addr: u8, wdata: u32) -> Result<u32, SwdError> {
+    fn once_retry(
+        &mut self,
+        apndp: bool,
+        read: bool,
+        addr: u8,
+        wdata: u32,
+    ) -> Result<u32, SwdError> {
         for _ in 0..=self.cfg.wait_retries {
             match self.once(apndp, read, addr, wdata)? {
                 Raw::Done(v) => return Ok(v),

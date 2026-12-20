@@ -42,10 +42,10 @@ pub mod brain_link;
 pub mod clocks;
 pub mod leds;
 pub mod pins;
-pub mod usb;
-pub mod watchdog;
 #[cfg(feature = "wireless")]
 pub mod swd;
+pub mod usb;
+pub mod watchdog;
 #[cfg(feature = "wireless")]
 pub mod wireless;
 

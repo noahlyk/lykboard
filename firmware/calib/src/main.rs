@@ -45,6 +45,7 @@ mod knobs;
 mod leds;
 mod profiles;
 mod radio;
+mod radio_swd;
 mod radio_update;
 mod stroke;
 
