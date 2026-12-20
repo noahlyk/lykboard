@@ -13,7 +13,7 @@ Last updated: **2026-12-17** (branch `wireless-shop`). Nothing here is bought by
 
 | | USD |
 |---|---:|
-| **Spent so far** (`purchased.md`, as of 12-16, incl. 206.08 UPS import fees) | **596.78** |
+| **Spent so far**: kept locally in `private/purchased.md` (not in git) | |
 | NOW (wired bring-up and first assembly): required | **0.00** |
 | NOW: only if you own none of the tools (bench supply 65, spare ESP32 4) | up to 69.00 |
 | NEXT (finish the keyboard), subtotal, no shipping for most lines | 343.44 |
@@ -26,9 +26,9 @@ Placeholders inside NEXT/LATER that are not quotes: case + caps + dongle shells 
 ## Choices I made (you were asleep; change any of them)
 
 1. **Phases:** NOW = only what wired bring-up and first assembly still need. Every electronic part for that is bought, so NOW is measuring tools to confirm, not purchases. The E73 radio and the cell are NEXT (wireless parts, not needed to bring up the wired board).
-2. **E73: buy 2, not 3.** One for the keyboard U800, one spare. The dongle v3 uses the BC840M, so the third (dongle fallback) in `purchased.md` is dropped.
+2. **E73: buy 2, not 3.** One for the keyboard U800, one spare. The dongle v3 uses the BC840M, so the third (dongle fallback) in `private/purchased.md` is dropped.
 3. **BC840M: buy 2** (a hot-air accident on the only module would stall the dongle; 13.77 each).
-4. **Dongle parts: Mouser for six lines, and the five LCSC lines NOT by UPS parcel.** The 12-16 UPS bill was 206.08: 140.00 of it per-line after five, but also 17.50 disbursement, 26.00 FDA and 7.50 PGA fees that are not per line. A small LCSC parcel may repeat about 51 of those. Preferred: add the five LCSC part numbers to the **JLCPCB dongle PCB order as parts** (JLCPCB shipments were DDP, no fees). **Not verified** that JLCPCB's parts order accepts these numbers and ships with the board: check at checkout. Fallback: the 5-line LCSC order, knowing the fee risk.
+4. **Dongle parts: Mouser for six lines, and the five LCSC lines NOT by UPS parcel.** The 12-16 UPS bill charged brokerage per customs line past five, plus fixed fees (about 51 USD that are not per line). A small LCSC parcel may repeat those fixed fees. Preferred: add the five LCSC part numbers to the **JLCPCB dongle PCB order as parts** (JLCPCB shipments were DDP, no fees). **Not verified** that JLCPCB's parts order accepts these numbers and ships with the board: check at checkout. Fallback: the 5-line LCSC order, knowing the fee risk.
 5. **Hardware is now fixed to standard sizes by the CAD height job (2026-12-18).** The standard M2 hex is 4.0 mm across flats (the CAD now models it; H22 gets a round standoff).
 6. **Switches and keycaps: priced, HOLD.** Buy the switches after the 10 samples pass and the board is assembled; keycap sample 5 first, then 71.
 7. **STM32F723E-DISCO: SKIP.** It was the gate before the PCB order; the PCB is bought.
@@ -159,7 +159,7 @@ Method: every populated line of `pcb/kicad/bom.csv` (580 parts), summed per supp
 - **SW700 XKB5858-Z-F is missing from `pcb/kicad/bom.csv`** (the board has it; `lcsc.csv` C780036 qty 5 covers it). Not fixed here: the board and its generator are locked; fix the generator when the board is next touched.
 - **Zero or one spare on risky parts** (all 1 board only): ESP32-S3R8 U400 (1, QFN-56 by hand), SN74LV4051 U201-U210 (10, exact), TPS2553 (3), SC4702 sensors (80 for 76), LEDs (85 for 76). **The LCSC order covers ONE board.** A second board needs a new order for 76 sensors, 76 LEDs, 10 muxes, ESP32 and more: use Mouser/DigiKey for the ICs, and do not repeat the 47-line LCSC parcel.
 - J2, J400, J800 are pad rows (not fitted); J2 (1.27 mm 1x5) needs a header only if you want a plug for the probe.
-- Old `purchased.md`/`other-vendors.csv` asked for 3 E73: now 2.
+- Old `private/purchased.md`/`other-vendors.csv` asked for 3 E73: now 2.
 
 ## PRINT QUOTE: case, button caps, dongle shells (one order)
 
@@ -204,7 +204,7 @@ Combine: orders 4 and 5 if one distributor carries the standoffs. **Shipping/fee
 2. Polarity and orientation notes read: cell red wire to J700 pin 1 (+), meter first; ESD5Z cathode to VBUS.
 3. **Customs line count:** LCSC = never more than 5 distinct numbers and preferably none; JLCPCB DDP; Mouser/US shops none. Ebyte and YDL ship from China (customs): check the checkout for duties and a line count.
 4. Tariff: Mouser warns 15% (BC840M), 38% (AP2112K summary), 8% (resistor). Check the cart total.
-5. Cart total against the line in the table; update `purchased.md` and `status` the same day.
+5. Cart total against the line in the table; update `private/purchased.md` and `status` the same day.
 6. For order 1: Ebyte code `ebyteiot`; confirm shipping before paying (not seen).
 7. For HOLD items: the hold reason is gone (board assembled, samples passed, height job done).
 
@@ -221,4 +221,4 @@ Combine: orders 4 and 5 if one distributor carries the standoffs. **Shipping/fee
 | `print-quote.csv` | print files and quantities | plain list |
 | `thockking.csv`, `spkeyboards.csv`, `other-vendors.csv` | updated switches, caps, misc | plain |
 | `lcsc.csv`, `mouser.csv` | already bought (keyboard) | kept as history |
-| `purchased.md` | running purchase log | |
+| `private/purchased.md` | running purchase log | |

@@ -1,6 +1,6 @@
 # Monday 2026-12-21: first day with the boards
 
-JLCPCB shipped the 5 boards and 5 FR4 plates on 12-16 (`docs/order/purchased.md`). Nothing has been assembled or powered, and no firmware has run on a board. Stop at the first failing step, write the number down, then read the doc named in that step. Record readings in one table (step, number, pass or fail). Details live in the linked docs, not here.
+JLCPCB shipped the 5 boards and 5 FR4 plates on 12-16 (`private/purchased.md`). Nothing has been assembled or powered, and no firmware has run on a board. Stop at the first failing step, write the number down, then read the doc named in that step. Record readings in one table (step, number, pass or fail). Details live in the linked docs, not here.
 
 | # | Step | Use | Pass |
 |---|---|---|---|

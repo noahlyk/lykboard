@@ -1,6 +1,6 @@
 # Changelog
 
-From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits, from `docs/order/purchased.md` and from re-running the checks on the dates named; current status and open items are in `STATUS.md`. The keyboard PCB and the FR4 plate are ordered and shipped (12-13, 12-16); nothing has been assembled and no firmware has run on a board. `main` is pushed to the private `origin`; the repository is private and nothing is pushed without the owner's yes.
+From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits, from `private/purchased.md` and from re-running the checks on the dates named; current status and open items are in `STATUS.md`. The keyboard PCB and the FR4 plate are ordered and shipped (12-13, 12-16); nothing has been assembled and no firmware has run on a board. `main` is pushed to the private `origin`; the repository is private and nothing is pushed without the owner's yes.
 
 ## 2026-12-20 (branch `webhid2`)
 
@@ -37,18 +37,18 @@ From the first routed board (2026-11-27) to now, by day, newest first. Numbers a
 
 ## 2026-12-17
 
-- **Order status**: UPS import fee on the LCSC parcel paid (206.08, 12-16); the JLCPCB board and plate shipped 12-16 (UPS, DDP); the 10 Jade sample switches delivered 12-16 (`docs/order/purchased.md`). Running total 596.78 USD.
+- **Order status**: UPS import fee on the LCSC parcel paid (12-16); the JLCPCB board and plate shipped 12-16 (UPS, DDP); the 10 Jade sample switches delivered 12-16 (`private/purchased.md`, local only).
 - CAD: dongle pocket moved to the back wall, recessed power button (deep dish, tolerance checks), USB-C funnel, detailed XKB5858 / JST PH / E73 models; `lykboard.sc` rebuilt for rev C parts. Push-push eject variant first added (commit 3ad749e, then made the default on 12-18).
 - `docs/order/SHOPPING.md`: the living tracker (phases NOW / NEXT / LATER, coverage diff, buy order). E73 is 2 (keyboard + spare), not 3: the dongle v3 uses the BC840M.
 
 ## 2026-12-16
 
-- **Dongle board v3 routed** (`pcb/receiver`, BC840M, VBUS pi filter and ESD clamp, regenerated fab pack and buy list; pad orientation settled from Fanstel's Eagle package and the EV-BC840 Gerber). Shell and pocket rebuilt for it; cell bay for the YDL 403450 cell. No dongle PCB order is logged in `docs/order/purchased.md`.
-- Purchase log: UPS import fees 206.08 paid online; LCSC lines for the dongle kept to 5 (UPS charges per customs line).
+- **Dongle board v3 routed** (`pcb/receiver`, BC840M, VBUS pi filter and ESD clamp, regenerated fab pack and buy list; pad orientation settled from Fanstel's Eagle package and the EV-BC840 Gerber). Shell and pocket rebuilt for it; cell bay for the YDL 403450 cell. No dongle PCB order is logged in `private/purchased.md`.
+- Purchase log: UPS import fees paid online; LCSC lines for the dongle kept to 5 (UPS charges per customs line).
 
 ## 2026-12-13 to 12-15
 
-- **12-13: orders placed.** JLCPCB board (5 pcs, black mask, ENIG 1U", plugged vias: tented is not offered on 4 layers; built from commit `0c3fa01`, silk label `g2640680`) and FR4 plate (5 pcs, 76 milled windows); supplements paid 12-13: 38.35 (black mask + ENIG) and 32.54 (plate windows); LCSC parts (47 lines, quote matched the list); Mouser and the 10 sample switches were bought 12-09. `docs/order/purchased.md` has the log and totals.
+- **12-13: orders placed.** JLCPCB board (5 pcs, black mask, ENIG 1U", plugged vias: tented is not offered on 4 layers; built from commit `0c3fa01`, silk label `g2640680`) and FR4 plate (5 pcs, 76 milled windows); supplements paid 12-13 (black mask + ENIG, plate windows); LCSC parts (47 lines, quote matched the list); Mouser and the 10 sample switches were bought 12-09. The log with amounts is `private/purchased.md` (local only).
 - 12-13 to 12-14: first-boards checklist, radio noise study for phantom key inputs (`docs/wireless-noise-study.md`, paper estimates and a bench plan), per-key noise floor and two-scan press confirm in the engine (wireless mode only, off by default), radio-aware scan blanking (off), bench flag and TX power setting; receiver shell with 0.9 to 1.0 mm walls and its pocket in the case; 3D print quote text for case halves and caps (not ordered).
 - 12-15: dongle VBUS filter, ESD clamp, in-stock C-numbers; carts prepared but not bought (radios, cell, dongle parts, probe, held switches and keycaps).
 
