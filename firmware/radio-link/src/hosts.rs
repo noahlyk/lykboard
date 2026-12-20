@@ -938,6 +938,11 @@ impl Router {
         self.queue.reconnect(now);
     }
 
+    /// The connection ended by itself: whoever held keys is gone, so there is nothing left to release.
+    pub fn link_lost(&mut self) {
+        self.held = Held::default();
+    }
+
     /// What the live host still holds (to release it before it is left or the link is dropped).
     pub const fn holding(&self) -> bool {
         self.held.any()

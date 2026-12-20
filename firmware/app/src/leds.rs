@@ -13,7 +13,7 @@
 //! Not run on hardware yet. `firmware/docs/leds.md`.
 
 use core::cell::RefCell;
-use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use embassy_futures::yield_now;
 use embassy_sync::blocking_mutex::Mutex;
@@ -28,7 +28,7 @@ use steno_common::ledsvc::{KeyboardState, LedService, Roles, roles};
 use steno_leds::color::Frame;
 use steno_leds::config::{LedConfig, Sync};
 use steno_leds::encode::{FRAME_BYTES, GAP_CHUNK_BYTES, encode_range, frame_len};
-use steno_leds::engine::{Alert, CalState, Usb};
+use steno_leds::engine::{Alert, CalState, HostState, Usb};
 
 /// Sample period: key depths are read into a peak this often.
 const TICK_MS: u64 = 4;
@@ -47,8 +47,9 @@ static SVC: Mutex<ThreadModeRawMutex, RefCell<LedService>> =
     Mutex::new(RefCell::new(LedService::new(LedConfig::DEFAULT)));
 /// LED key codes (`keymap::led`) from the scan task, as bit flags: bit n = code n pressed since the task last looked.
 static LED_KEYS: AtomicU8 = AtomicU8::new(0);
-/// 0 none, 1 error, 2 DFU.
-static ALERT: AtomicU8 = AtomicU8::new(0);
+/// 0 none, 1 error, 2 DFU, 3 host (slot in bits 8-15, `HostState` in bits 16-23, milliseconds in `ALERT_MS`).
+static ALERT: AtomicU32 = AtomicU32::new(0);
+static ALERT_MS: AtomicU32 = AtomicU32::new(0);
 /// A frame is going out in pieces: the scan task signals after each scan.
 static GAP_ACTIVE: AtomicBool = AtomicBool::new(false);
 static SCAN_DONE: Signal<ThreadModeRawMutex, ()> = Signal::new();
@@ -82,9 +83,17 @@ pub fn alert(a: Alert) {
         match a {
             Alert::Error => 1,
             Alert::Dfu => 2,
+            Alert::Host { slot, state } => 3 | u32::from(slot) << 8 | (state as u32) << 16,
         },
         Ordering::Relaxed,
     );
+}
+
+/// Show the host indication for `ms` milliseconds.
+#[cfg(feature = "wireless")]
+pub fn alert_host(slot: u8, state: HostState, ms: u32) {
+    ALERT_MS.store(ms, Ordering::Relaxed);
+    alert(Alert::Host { slot, state });
 }
 
 /// Called by the scan task after every scan: lets a frame in pieces send the next piece (one relaxed load when no
@@ -180,7 +189,7 @@ fn usb_state() -> Usb {
     // Off the cable the LEDs are off unless the user turned them on and the power tier allows it
     #[cfg(feature = "wireless")]
     if !super::wireless::wired() {
-        return if super::wireless::battery_leds() {
+        return if super::wireless::battery_leds() || super::wireless::indicating() {
             Usb::Configured
         } else {
             Usb::Unconfigured
@@ -232,9 +241,21 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
                     s.on_key(code);
                 }
             }
-            match alert {
+            match alert & 0xFF {
                 1 => s.raise(Alert::Error, ERROR_MS),
                 2 => s.raise(Alert::Dfu, DFU_MS),
+                3 => {
+                    let state = match alert >> 16 & 0xFF {
+                        0 => HostState::Searching,
+                        1 => HostState::Connected,
+                        _ => HostState::Pairing,
+                    };
+                    let slot = (alert >> 8 & 0xFF) as u8;
+                    s.raise(
+                        Alert::Host { slot, state },
+                        ALERT_MS.load(Ordering::Relaxed),
+                    );
+                }
                 _ => {}
             }
             s.sample(&snap.depth);

@@ -552,6 +552,55 @@ fn alerts_override_and_expire() {
 }
 
 #[test]
+fn the_host_alert_blinks_the_slot_number_in_the_colour_of_its_state() {
+    use steno_leds::engine::{HOST_BLINK_PERIOD_MS, HostState};
+    for (slot, state, colour) in [
+        (1u8, HostState::Searching, (0u8, 80u8, 255u8)),
+        (2, HostState::Connected, (0, 255, 0)),
+        (3, HostState::Pairing, (255, 0, 255)),
+    ] {
+        let mut r = Rig::new();
+        r.settle();
+        r.e.raise(Alert::Host { slot, state }, r.now, 4 * HOST_BLINK_PERIOD_MS);
+        // count the dark-to-lit changes over one round, one frame at a time
+        let (mut lit, mut blinks, mut seen) = (false, 0, None);
+        let start = r.now;
+        while r.now - start < HOST_BLINK_PERIOD_MS {
+            let c = r.frame().1.0[10];
+            let on = !c.is_black();
+            if on && !lit {
+                blinks += 1;
+            }
+            if on {
+                seen = Some(c);
+            }
+            lit = on;
+        }
+        // a round that starts mid-way may cut the first blink: count a whole round
+        let c = seen.expect("lit at some time");
+        assert!(
+            blinks == u32::from(slot) || blinks == u32::from(slot) + 1,
+            "{blinks} blinks for slot {slot}"
+        );
+        // the colour is the state's: the channel that is lit most is the same (the overlay brightness scales it)
+        let strongest = |r: u8, g: u8, b: u8| {
+            if g >= r && g >= b {
+                'g'
+            } else if b > r {
+                'b'
+            } else {
+                'r'
+            }
+        };
+        assert_eq!(
+            strongest(c.r, c.g, c.b),
+            strongest(colour.0, colour.1, colour.2),
+            "{c:?} for {state:?}"
+        );
+    }
+}
+
+#[test]
 fn alert_shows_even_when_idle_but_not_when_disabled() {
     let mut r = Rig::new();
     r.cfg.idle_minutes = 1;

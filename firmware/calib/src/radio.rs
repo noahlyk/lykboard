@@ -8,8 +8,10 @@ use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use radio_link::air::{KEY_LEN, PairKey, fingerprint};
+use radio_link::hosts::{Host, HostsView, LINK_VERSION, SlotState};
+use radio_link::settings::SLOTS;
 use radio_link::uart::{LinkState, Mode};
-use radio_link::vendor::{DeviceStatus, REPORT_LEN, Request, result};
+use radio_link::vendor::{DeviceStatus, HostsAnswer, REPORT_LEN, Request, result};
 use steno_common::power::{Source, Tier};
 
 use crate::radio_update;
@@ -20,8 +22,13 @@ radio (wireless board and dongle):
   radio pair                   new 2.4 GHz key on keyboard and dongle (both plugged in; the dongle's button, then
                                Fn+Space held 2 s on the keyboard)
   radio mode off|ble|2g4       cable only, Bluetooth, or the dongle (also Fn+Enter = Bluetooth, a tap of Fn+Space = dongle)
-  radio forget                 Bluetooth: forget the host and pair a new one (hold Fn+Space 2 s when asked; the keys
-                               alone: Fn+Del held 2 s)
+  radio hosts                  the Bluetooth slots: which are paired, which one is live, the last error
+  radio host dongle|1|2|3      make the dongle or a Bluetooth slot the live host (Fn+Space tap = dongle, Fn+Enter held
+                               + 1/2/3 = slot)
+  radio pair-slot 1|2|3        open pairing in that slot, a minute; its old host stays until a new one is paired
+                               (hold Fn+Space 2 s when asked; the keys alone: Fn+Del + 1/2/3 held 2 s)
+  radio forget-slot 1|2|3      delete that slot's host (hold Fn+Space 2 s when asked)
+  radio forget                 pair a new Bluetooth host into the live slot (as pair-slot; Fn+Del held 2 s)
   radio battery-leds on|off    LEDs without a cable (also Fn+Backspace)
   radio keygen <seed-file>     new Ed25519 signing key (seed file, mode 600) and its public key (<seed-file>.pub, 32 bytes:
                                copy it to firmware/radio-fw/keys/update.pub, rebuild, flash the bootloader once)
@@ -43,6 +50,14 @@ pub enum Cmd {
     Pair,
     Mode(Mode),
     Forget,
+    /// The slot table.
+    Hosts,
+    /// Make this host live.
+    Host(Host),
+    /// Open pairing in this slot (0-based).
+    PairSlot(u8),
+    /// Delete this slot's bond (0-based).
+    ForgetSlot(u8),
     BatteryLeds(bool),
     /// Signed images and updates (`radio_update`).
     Update(radio_update::Cmd),
@@ -74,10 +89,25 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         ["mode", "ble"] => Cmd::Mode(Mode::Ble),
         ["mode", "2g4"] => Cmd::Mode(Mode::Dongle),
         ["forget"] => Cmd::Forget,
+        ["hosts"] => Cmd::Hosts,
+        ["host", h] => Cmd::Host(match *h {
+            "dongle" | "2g4" => Host::Dongle,
+            n => Host::Ble(slot_number(n)?),
+        }),
+        ["pair-slot", n] => Cmd::PairSlot(slot_number(n)?),
+        ["forget-slot", n] => Cmd::ForgetSlot(slot_number(n)?),
         ["battery-leds", "on"] => Cmd::BatteryLeds(true),
         ["battery-leds", "off"] => Cmd::BatteryLeds(false),
         _ => return Err(format!("radio: unknown command\n{USAGE}")),
     })
+}
+
+/// A slot as typed (1 to `SLOTS`), 0-based.
+fn slot_number(s: &str) -> Result<u8, String> {
+    match s.parse::<u8>() {
+        Ok(n) if (1..=SLOTS as u8).contains(&n) => Ok(n - 1),
+        _ => Err(format!("radio: a slot is 1 to {SLOTS}, not {s:?}")),
+    }
 }
 
 /// A device's vendor interface.
@@ -97,6 +127,40 @@ const fn explain(code: u8) -> &'static str {
         result::FLASH => "writing its flash failed",
         _ => "it does not know this command (an older firmware, or a wired board)",
     }
+}
+
+/// The slot table, for `radio hosts`.
+pub fn hosts_text(v: &HostsView) -> String {
+    let mut out = format!(
+        "Bluetooth slots (link version {}, live slot {})\n",
+        v.version,
+        v.active + 1
+    );
+    for i in 0..SLOTS {
+        let state = match v.slots[i] {
+            SlotState::Empty => "empty",
+            SlotState::Bonded => "paired",
+            SlotState::Active => "connected",
+            SlotState::Pairing => "open for pairing",
+        };
+        let t = v.tails[i];
+        let host = if v.slots[i] == SlotState::Empty {
+            String::new()
+        } else {
+            format!("  host ..:{:02x}:{:02x}:{:02x}", t[0], t[1], t[2])
+        };
+        let _ = writeln!(
+            out,
+            "  {}{} {state}{host}",
+            i + 1,
+            if usize::from(v.active) == i { "*" } else { " " }
+        );
+    }
+    let _ = writeln!(out, "last problem: {}", v.error.text());
+    if v.version != LINK_VERSION {
+        let _ = writeln!(out, "(this tool speaks link version {LINK_VERSION})");
+    }
+    out
 }
 
 fn hex(b: [u8; 4]) -> String {
@@ -268,6 +332,45 @@ pub fn run(
         .map(|()| {
             "Open for a new Bluetooth host for a minute (on USB: unplug the cable now).\n".into()
         }),
+        Cmd::Hosts => {
+            let k = keyboard?;
+            // the first answer asks the radio, the second has its reply
+            k.exchange(&Request::Hosts.encode())?;
+            std::thread::sleep(Duration::from_millis(100));
+            let a = HostsAnswer::decode(&k.exchange(&Request::Hosts.encode())?);
+            match (a.result, a.view) {
+                (result::OK, Some(v)) => Ok(hosts_text(&v)),
+                (result::OK | result::NO_RADIO, None) => Err(
+                    "the radio module has not sent its slot table: it runs a firmware from before the slots, or does not answer (update it: `radio update keyboard`)".into(),
+                ),
+                (code, _) => Err(explain(code).into()),
+            }
+        }
+        Cmd::Host(h) => ask(Request::SelectHost(h)).map(|_| {
+            match h {
+                Host::Dongle => "The dongle is the live host; the radio restarts.\n".to_string(),
+                Host::Ble(k) => format!("Bluetooth slot {} is the live host.\n", k + 1),
+            }
+        }),
+        Cmd::PairSlot(k) => insist(
+            *keyboard.as_ref().map_err(Clone::clone)?,
+            Request::PairSlot(k),
+            GESTURE,
+            HAND_FOR,
+        )
+        .map(|()| {
+            format!(
+                "Slot {} is open for a new Bluetooth host for a minute (its old host stays until the new one is paired).\n",
+                k + 1
+            )
+        }),
+        Cmd::ForgetSlot(k) => insist(
+            *keyboard.as_ref().map_err(Clone::clone)?,
+            Request::ForgetSlot(k),
+            GESTURE,
+            HAND_FOR,
+        )
+        .map(|()| format!("Slot {} is empty.\n", k + 1)),
         Cmd::Update(c) => radio_update::run(c, keyboard, dongle),
         Cmd::BatteryLeds(on) => ask(Request::BatteryLeds(on))
             .map(|_| format!("LEDs on battery {}.\n", if on { "on" } else { "off" })),
@@ -332,5 +435,102 @@ mod tests {
         assert_eq!(p("mode 2g4"), Ok(Cmd::Mode(Mode::Dongle)));
         assert_eq!(p("battery-leds on"), Ok(Cmd::BatteryLeds(true)));
         assert!(p("mode fast").is_err());
+        assert_eq!(p("hosts"), Ok(Cmd::Hosts));
+        assert_eq!(p("host dongle"), Ok(Cmd::Host(Host::Dongle)));
+        assert_eq!(p("host 2"), Ok(Cmd::Host(Host::Ble(1))));
+        assert_eq!(p("pair-slot 3"), Ok(Cmd::PairSlot(2)));
+        assert_eq!(p("forget-slot 1"), Ok(Cmd::ForgetSlot(0)));
+        for bad in [
+            "host 0",
+            "host 4",
+            "host x",
+            "pair-slot 9",
+            "forget-slot",
+            "forget-slot -1",
+        ] {
+            assert!(p(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_slot_table_reads_plainly() {
+        use radio_link::hosts::HostError;
+        let v = HostsView {
+            version: LINK_VERSION,
+            active: 1,
+            slots: [SlotState::Bonded, SlotState::Active, SlotState::Empty],
+            tails: [[1, 2, 3], [0xAA, 0xBB, 0xCC], [0; 3]],
+            error: HostError::NoHostFound,
+        };
+        let t = hosts_text(&v);
+        assert!(t.contains("live slot 2"));
+        assert!(t.contains("1  paired  host ..:01:02:03"));
+        assert!(t.contains("2* connected  host ..:aa:bb:cc"));
+        assert!(t.contains("3  empty\n"));
+        assert!(t.contains("did not answer"));
+    }
+
+    /// A keyboard that has a hand on it only when `hand` is set: the hosts commands reach it as vendor reports.
+    struct Hosty {
+        hand: bool,
+        seen: RefCell<Vec<Request>>,
+    }
+
+    impl Device for Hosty {
+        fn exchange(&self, body: &[u8; REPORT_LEN]) -> Result<[u8; REPORT_LEN], String> {
+            let r = Request::decode(body);
+            if let Some(r) = r {
+                self.seen.borrow_mut().push(r);
+            }
+            if r == Some(Request::Hosts) {
+                return Ok(HostsAnswer {
+                    result: result::OK,
+                    view: Some(HostsView {
+                        version: LINK_VERSION,
+                        ..HostsView::default()
+                    }),
+                }
+                .encode());
+            }
+            let needs = matches!(r, Some(Request::PairSlot(_) | Request::ForgetSlot(_)));
+            let code = if needs && !self.hand {
+                result::NEEDS_HAND
+            } else {
+                result::OK
+            };
+            Ok(DeviceStatus {
+                link: Some(LinkState::Searching),
+                ..DeviceStatus::default()
+            }
+            .encode(body[0], code))
+        }
+    }
+
+    #[test]
+    fn the_hosts_commands_reach_the_keyboard_and_the_hand_is_asked_for() {
+        let k = Hosty {
+            hand: true,
+            seen: RefCell::new(vec![]),
+        };
+        let none: Result<&dyn Device, String> = Err("no dongle".into());
+        run(Cmd::Host(Host::Ble(2)), Ok(&k), none.clone()).unwrap();
+        run(Cmd::PairSlot(1), Ok(&k), none.clone()).unwrap();
+        run(Cmd::ForgetSlot(0), Ok(&k), none.clone()).unwrap();
+        let out = run(Cmd::Hosts, Ok(&k), none.clone()).unwrap();
+        assert!(out.contains("Bluetooth slots"));
+        assert_eq!(
+            k.seen.borrow()[..3],
+            [
+                Request::SelectHost(Host::Ble(2)),
+                Request::PairSlot(1),
+                Request::ForgetSlot(0)
+            ]
+        );
+        // with no hand on it, pairing is refused after the wait
+        let k = Hosty {
+            hand: false,
+            seen: RefCell::new(vec![]),
+        };
+        assert!(insist(&k, Request::PairSlot(0), "", Duration::from_millis(1)).is_err());
     }
 }

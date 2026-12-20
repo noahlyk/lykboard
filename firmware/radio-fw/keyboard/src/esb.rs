@@ -170,7 +170,14 @@ pub async fn run(rng: Peri<'static, RNG>, nvmc: Peri<'static, NVMC>) -> ! {
                 save(&mut nvmc, false);
                 link = None;
             }
-            Either3::Second(Command::PairBle | Command::Passkey(_)) | Either3::Third(()) => {}
+            Either3::Second(
+                Command::PairBle
+                | Command::PairSlot(_)
+                | Command::ForgetSlot(_)
+                | Command::Select(_)
+                | Command::Passkey(_),
+            )
+            | Either3::Third(()) => {}
         }
     }
 }

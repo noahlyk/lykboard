@@ -1,11 +1,19 @@
-//! The Bluetooth mode: a HID keyboard (HOGP) with one bonded host, on Nordic's SoftDevice Controller and the TrouBLE
-//! host.
+//! The Bluetooth mode: a HID keyboard (HOGP) with `SLOTS` bonded hosts, one live at a time, on Nordic's SoftDevice
+//! Controller and the TrouBLE host. **Compiled and linted only; never run.**
 //!
-//! - **Pairing** is LE Secure Connections only (TrouBLE without its `legacy-pairing` feature). The keyboard declares "keyboard only", so a host with a screen shows
-//!   six digits to be typed on the keyboard (protected against a man in the middle); a host without one pairs
-//!   "just works".
-//! - **Who gets keys**: only an encrypted, bonded peer. With a bond stored, nothing else may pair (Fn + Del held
-//!   forgets it), and a stranger that connects is dropped.
+//! What to advertise, when to give up, what to do with a connection and with held keys is decided by
+//! `radio_link::hosts` (host-tested); this file does it with the real API.
+//!
+//! - **Slots.** The stack holds only the live slot's bond (`Hosts::stack_bond`): the other hosts cannot reconnect
+//!   while another is live, and a slot being paired holds none, so the same host can pair again and the old one
+//!   cannot walk in. A switch disconnects, then advertises directed to the new slot's host (`Advertise::Directed`),
+//!   later undirected under the slot's name (`lykboard N`) for a host with a private address, and checks who
+//!   connected against the bond.
+//! - **Pairing** is LE Secure Connections only (TrouBLE without its `legacy-pairing` feature), open only for
+//!   `PAIR_WINDOW_MS` after the F723 asked, in the slot it asked for. The keyboard declares "keyboard only", so a
+//!   host with a screen shows six digits to be typed on the keyboard (protected against a man in the middle); a host
+//!   without one pairs "just works". The slot's old bond stays in flash until a new one is complete.
+//! - **Who gets keys**: only an encrypted, bonded peer that is the live slot's host (`Hosts::accepts_hid`).
 //! - One report ID per kind (`radio_link::ble::REPORT_MAP`).
 
 use embassy_executor::Spawner;
@@ -23,8 +31,8 @@ use lykboard_nrf::store::{PAGE, PAGES};
 use nrf_sdc::mpsl::{Flash, MultiprotocolServiceLayer};
 use nrf_sdc::{self as sdc, mpsl};
 use radio_link::ble::{KEYBOARD_LEN, REPORT_MAP, REPORT_MAP_LEN};
-use radio_link::queue::ReportQueue;
-use radio_link::report::{Held, Report};
+use radio_link::hosts::{self, Advertise, PeerCheck, Router, Verdict};
+use radio_link::report::Report;
 use radio_link::settings::Bond;
 use radio_link::uart::{LinkState, Power};
 use static_cell::StaticCell;
@@ -41,9 +49,8 @@ bind_interrupts!(struct Irqs {
     RTC0 => nrf_sdc::mpsl::HighPrioInterruptHandler;
 });
 
+/// The name the GATT server reports (the advertisement carries the slot's name, `hosts::slot_name`).
 const NAME: &str = "lykboard";
-/// A peer that has not encrypted the link by now is not our host.
-const SECURE_WITHIN: Duration = Duration::from_secs(30);
 /// Sent keystrokes faster than this would pile up in the controller.
 const REPORT_GAP: Duration = Duration::from_millis(7);
 
@@ -189,6 +196,8 @@ async fn booted(flash: &mut Flash<'_>) {
 async fn save(flash: &mut Flash<'_>, reset: bool) {
     #[repr(align(4))]
     struct Aligned([u8; radio_link::settings::LEN]);
+    // the bonds and the active slot live in the slot machine; the rest of the settings are the state's own
+    state(|s| s.hosts.export(&mut s.settings));
     // the page that does not hold the newest good record: that one stays readable until the new one is complete
     let to = lykboard_nrf::store::slot().next();
     let b = Aligned(state(|s| s.settings.serialize_seq(to.seq)));
@@ -210,6 +219,52 @@ fn address() -> Address {
     let [a, b, c, d] = lo.to_le_bytes();
     let [e, f, ..] = hi.to_le_bytes();
     Address::random([a, b, c, d, e, f | 0xC0])
+}
+
+fn ms() -> u32 {
+    Instant::now().as_millis() as u32
+}
+
+fn peer_address(b: &Bond) -> Address {
+    to_stack(b).identity.addr
+}
+
+/// Whether the connecting host is the bonded one: its address is the bond's, or resolves with its IRK.
+fn check_peer<P: PacketPool>(bond: &Bond, conn: &Connection<'_, P>) -> PeerCheck {
+    let id = to_stack(bond).identity;
+    let peer = conn.peer_address();
+    if id.match_address(&peer) || id.match_identity(&conn.peer_identity()) {
+        PeerCheck::Match
+    } else if peer.kind == AddrKind::PUBLIC || peer.kind == AddrKind::RANDOM {
+        PeerCheck::Mismatch
+    } else {
+        // an address type the controller resolved or invented: decided by encryption
+        PeerCheck::Unknown
+    }
+}
+
+/// Makes the stack's bond table hold exactly what the slot machine wants (none, or the live slot's bond).
+///
+/// Called with no advertisement and no connection: TrouBLE brings the controller's resolving list in line the next time
+/// all three are idle.
+fn sync_bond<C: Controller, P: PacketPool>(stack: &Stack<'_, C, P>, want: Option<Bond>) {
+    let mut have: [Option<Identity>; 4] = [None; 4];
+    stack.with_bond_information(|bonds| {
+        for (slot, b) in have.iter_mut().zip(bonds) {
+            *slot = Some(b.identity);
+        }
+    });
+    let want = want.map(|b| to_stack(&b));
+    for id in have.iter().flatten() {
+        if want.as_ref().is_none_or(|w| w.identity != *id) {
+            let _ = stack.remove_bond_information(*id);
+        }
+    }
+    if let Some(w) = want
+        && !have.iter().flatten().any(|id| *id == w.identity)
+    {
+        let _ = stack.add_bond_information(w);
+    }
 }
 
 pub async fn run(spawner: Spawner, p: Peripherals) -> ! {
@@ -240,6 +295,7 @@ pub async fn run(spawner: Spawner, p: Peripherals) -> ! {
     let random = RANDOM.init(rng::Rng::new(p.rng, Irqs));
     static MEM: StaticCell<sdc::Mem<5000>> = StaticCell::new();
     let tx_dbm = state(|s| s.settings.tx_power).dbm();
+    // one link at a time, however many hosts are bonded: peripheral_count stays 1
     let controller = sdc::Builder::new()
         .and_then(|b| {
             b.default_tx_power(tx_dbm)?
@@ -252,14 +308,12 @@ pub async fn run(spawner: Spawner, p: Peripherals) -> ! {
         .expect("SoftDevice Controller");
     let mut flash = Flash::take(mpsl, p.nvmc);
 
+    // 1 connection, 4 channels, 1 advertising set, and room for 10 bonds (the stack holds one at a time)
     let mut resources: HostResources<DefaultPacketPool, 1, 4> = HostResources::new();
     let stack = trouble_host::new(controller, &mut resources)
         .set_random_address(address())
         .set_io_capabilities(IoCapabilities::KeyboardOnly)
         .build();
-    if let Some(bond) = state(|s| s.settings.bond) {
-        let _ = stack.add_bond_information(to_stack(&bond));
-    }
     let mut runner = stack.runner();
     let mut peripheral = stack.peripheral();
     let server = Server::new_with_config(GapConfig::Peripheral(PeripheralConfig {
@@ -270,68 +324,118 @@ pub async fn run(spawner: Spawner, p: Peripherals) -> ! {
     // only the host reads the device information
     let _ = &server.info;
 
-    let mut adv = [0; 31];
-    let adv_len = AdStructure::encode_slice(
-        &[
-            AdStructure::Flags(LE_GENERAL_DISCOVERABLE | BR_EDR_NOT_SUPPORTED),
-            AdStructure::IncompleteServiceUuids16(&[service::HUMAN_INTERFACE_DEVICE.to_le_bytes()]),
-            AdStructure::CompleteLocalName(NAME.as_bytes()),
-        ],
-        &mut adv,
-    )
-    .expect("advertising data fits");
-
-    let mut queue = ReportQueue::new();
+    let mut router = Router::new();
     let app = async {
+        let mut seen_active = state(|s| s.hosts.active());
+        let mut seen_pairing = false;
         loop {
-            // commands and reports are served connected or not
-            if state(|s| s.power) == Power::Off {
-                publish(|s| s.link = LinkState::Off);
-                idle_once(&mut queue, &mut flash, &stack).await;
+            let now = ms();
+            let on = state(|s| s.power) != Power::Off;
+            // timers, the F723's power level, and what must be written or restarted
+            let adv = state(|s| {
+                s.hosts.set_power(on, now);
+                s.hosts.tick(now);
+                s.hosts.advertise(now)
+            });
+            if state(|s| s.hosts.take_reset()) {
+                cortex_m::peripheral::SCB::sys_reset();
+            }
+            if state(|s| s.hosts.take_save(now)) {
+                save(&mut flash, false).await;
+            }
+            // nothing is connected or advertised here: the bond table may change
+            sync_bond(&stack, state(|s| s.hosts.stack_bond()));
+            // a new host (or a new pairing) starts clean: nothing typed for the old one reaches it
+            let (active, pairing) = state(|s| (s.hosts.active(), s.hosts.bondable()));
+            if active != seen_active || (pairing && !seen_pairing) {
+                for _ in router.leave() {}
+            }
+            (seen_active, seen_pairing) = (active, pairing);
+            publish(|s| s.link = s.hosts.link_state(now));
+            // when the advertisement must change by itself, or a save falls due
+            let wake = state(
+                |s| match (s.hosts.deadline(now), s.hosts.save_deadline(now)) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                },
+            );
+            if adv == Advertise::Quiet {
+                idle_once(&mut router, &mut flash, wake).await;
                 continue;
             }
-            // no bond and nobody asked to pair: not a sound, whatever switched the mode to Bluetooth
-            let bonded = state(|s| s.settings.bond.is_some());
-            let window = state(|s| s.pair.left(Instant::now().as_millis() as u32));
-            let Some(link) = radio_link::ble::advertising(bonded, window) else {
-                publish(|s| s.link = LinkState::Off);
-                idle_once(&mut queue, &mut flash, &stack).await;
-                continue;
-            };
-            publish(|s| s.link = link);
-            // pairing stops being offered when its time is up
-            let shut = async {
-                match window {
-                    Some(ms) if !bonded => Timer::after_millis(u64::from(ms)).await,
-                    _ => core::future::pending().await,
+            let slot = state(|s| s.hosts.active());
+            let mut buf = [0; 31];
+            let name = hosts::slot_name(slot);
+            let len = AdStructure::encode_slice(
+                &[
+                    AdStructure::Flags(LE_GENERAL_DISCOVERABLE | BR_EDR_NOT_SUPPORTED),
+                    AdStructure::IncompleteServiceUuids16(&[
+                        service::HUMAN_INTERFACE_DEVICE.to_le_bytes()
+                    ]),
+                    AdStructure::CompleteLocalName(name.as_bytes()),
+                ],
+                &mut buf,
+            )
+            .expect("advertising data fits");
+            let (interval, ad) = match adv {
+                Advertise::Directed { slot, fast } => {
+                    let peer = state(|s| s.hosts.bonds()[usize::from(slot)])
+                        .map_or_else(Address::default, |b| peer_address(&b));
+                    (
+                        interval(fast),
+                        Advertisement::ConnectableNonscannableDirected { peer },
+                    )
                 }
+                Advertise::Open { fast, .. } => (
+                    interval(fast),
+                    Advertisement::ConnectableScannableUndirected {
+                        adv_data: &buf[..len],
+                        scan_data: &[],
+                    },
+                ),
+                _ => (
+                    interval(true),
+                    Advertisement::ConnectableScannableUndirected {
+                        adv_data: &buf[..len],
+                        scan_data: &[],
+                    },
+                ),
+            };
+            let params = AdvertisementParameters {
+                interval_min: interval,
+                interval_max: interval,
+                ..AdvertisementParameters::default()
             };
             let advertise = async {
-                let advertiser = peripheral
-                    .advertise(
-                        &AdvertisementParameters::default(),
-                        Advertisement::ConnectableScannableUndirected {
-                            adv_data: &adv[..adv_len],
-                            scan_data: &[],
-                        },
-                    )
-                    .await?;
+                let advertiser = peripheral.advertise(&params, ad).await?;
                 Ok::<_, BleHostError<sdc::Error>>(advertiser.accept().await?)
             };
-            // a command or a power change drops the advertisement and starts the loop again
-            let other = select(idle_once(&mut queue, &mut flash, &stack), shut);
+            // a command, a report or a power change drops the advertisement and starts the loop again
+            let other = idle_once(&mut router, &mut flash, wake);
             let connection = match select(advertise, other).await {
                 Either::First(Ok(c)) => c,
                 Either::First(Err(_)) => {
+                    state(|s| s.hosts.adv_failed());
                     Timer::after_secs(1).await;
                     continue;
                 }
-                Either::Second(_) => continue,
+                Either::Second(()) => continue,
             };
+            // who is it? A stranger of a bonded slot goes at once (pairing accepts anyone, it is bonded only if asked)
+            let now = ms();
+            let check = state(|s| s.hosts.stack_bond())
+                .map_or(PeerCheck::Unknown, |b| check_peer(&b, &connection));
+            if state(|s| s.hosts.connected(check, now)) == Verdict::Drop {
+                connection.disconnect();
+                continue;
+            }
             let Ok(connection) = connection.with_attribute_server(&server) else {
+                state(|s| s.hosts.disconnected(ms()));
                 continue;
             };
-            connected(&server, &connection, &stack, &mut queue, &mut flash).await;
+            connected(&server, &connection, &stack, &mut router, &mut flash).await;
+            state(|s| s.hosts.disconnected(ms()));
+            router.link_lost();
             publish(|s| {
                 s.passkey_wanted = false;
                 s.leds = 0;
@@ -349,37 +453,57 @@ pub async fn run(spawner: Spawner, p: Peripherals) -> ! {
     unreachable!("both loop for ever")
 }
 
-/// Forgets the bonded host and opens pairing.
-async fn forget<C: Controller, P: PacketPool>(stack: &Stack<'_, C, P>, flash: &mut Flash<'_>) {
-    if let Some(bond) = state(|s| s.settings.bond.take()) {
-        let _ = stack.remove_bond_information(to_stack(&bond).identity);
-    }
-    state(|s| s.pair.open(Instant::now().as_millis() as u32));
-    save(flash, false).await;
+fn interval(fast: bool) -> Duration {
+    Duration::from_millis(u64::from(if fast {
+        hosts::FAST_INTERVAL_MS
+    } else {
+        hosts::SLOW_INTERVAL_MS
+    }))
 }
 
-/// One thing to do while no host is connected.
-async fn idle_once<C: Controller, P: PacketPool>(
-    queue: &mut ReportQueue,
-    flash: &mut Flash<'_>,
-    stack: &Stack<'_, C, P>,
-) {
-    match select4(
-        REPORTS.receive(),
-        COMMANDS.receive(),
-        CHANGED.wait(),
-        core::future::pending::<()>(),
-    )
-    .await
-    {
-        Either4::First(r) => queue.push(r, Instant::now().as_millis() as u32),
-        Either4::Second(Command::Save { reset }) => save(flash, reset).await,
-        Either4::Second(Command::SetKey(k)) => {
+/// Commands that mean the same connected or not.
+async fn common(c: Command, flash: &mut Flash<'_>) {
+    let now = ms();
+    match c {
+        Command::Save { reset } => save(flash, reset).await,
+        Command::SetKey(k) => {
             publish(|s| s.settings.key = Some(k));
             save(flash, false).await;
         }
-        Either4::Second(Command::PairBle) => forget(stack, flash).await,
-        Either4::Second(Command::MarkBooted) => booted(flash).await,
+        Command::MarkBooted => booted(flash).await,
+        Command::Select(k) => publish(|s| {
+            let _ = s.hosts.select(k, now);
+        }),
+        Command::PairBle => publish(|s| {
+            let live = s.hosts.active();
+            let _ = s.hosts.pair(live, now);
+        }),
+        Command::PairSlot(k) => publish(|s| {
+            let _ = s.hosts.pair(k, now);
+        }),
+        Command::ForgetSlot(k) => publish(|s| {
+            let _ = s.hosts.forget(k, now);
+        }),
+        Command::Passkey(_) => {}
+    }
+}
+
+/// One thing to do while no host is connected: a report to keep, a command, a change, or `wake_in` milliseconds.
+async fn idle_once(router: &mut Router, flash: &mut Flash<'_>, wake_in: Option<u32>) {
+    let timer = async {
+        match wake_in {
+            Some(ms) => Timer::after_millis(u64::from(ms)).await,
+            None => core::future::pending().await,
+        }
+    };
+    match select4(REPORTS.receive(), COMMANDS.receive(), CHANGED.wait(), timer).await {
+        Either4::First(r) => {
+            let now = ms();
+            router.push(r, now);
+            // someone is typing: a search that had gone quiet or slow starts again
+            state(|s| s.hosts.activity(now));
+        }
+        Either4::Second(c) => common(c, flash).await,
         _ => {}
     }
 }
@@ -388,16 +512,13 @@ async fn connected(
     server: &Server<'_>,
     conn: &GattConnection<'_, '_, DefaultPacketPool>,
     stack: &Stack<'_, sdc::SoftdeviceController<'_>, DefaultPacketPool>,
-    queue: &mut ReportQueue,
+    router: &mut Router,
     flash: &mut Flash<'_>,
 ) {
-    let pairing = state(|s| {
-        s.settings.bond.is_none() && s.pair.left(Instant::now().as_millis() as u32).is_some()
-    });
+    let pairing = state(|s| s.hosts.bondable());
     let _ = conn.raw().set_bondable(pairing);
-    let since = Instant::now();
-    let mut held = Held::default();
     let mut ready = false;
+    let mut released = false;
     let mut battery_sent = None;
     let mut next_send = Instant::now();
     let secure = |conn: &GattConnection<'_, '_, DefaultPacketPool>| {
@@ -407,35 +528,57 @@ async fn connected(
             && conn.raw().is_bonded_peer()
     };
     loop {
-        let now_ms = Instant::now().as_millis() as u32;
-        if !ready && secure(conn) {
-            ready = true;
-            publish(|s| s.link = LinkState::Connected);
-            // fast when typing; the latency lets the radio sleep through events with nothing to say
-            let params = RequestedConnParams {
-                min_connection_interval: Duration::from_micros(7500),
-                max_connection_interval: Duration::from_millis(15),
-                max_latency: 30,
-                min_event_length: Duration::from_micros(0),
-                max_event_length: Duration::from_micros(0),
-                supervision_timeout: Duration::from_secs(4),
-            };
-            let _ = conn.raw().update_connection_params(stack, &params).await;
-            queue.reconnect(now_ms);
+        let now_ms = ms();
+        let on = state(|s| s.power) != Power::Off;
+        state(|s| {
+            s.hosts.set_power(on, now_ms);
+            s.hosts.tick(now_ms);
+        });
+        if state(|s| s.hosts.take_reset()) {
+            cortex_m::peripheral::SCB::sys_reset();
         }
-        if !ready && since.elapsed() > SECURE_WITHIN {
-            conn.raw().disconnect();
+        // asked to leave (a switch, a pairing, a forget, power off, a timeout): let go of everything first
+        if state(|s| s.hosts.leaving()) {
+            if !released {
+                released = true;
+                if ready {
+                    for r in router.leave() {
+                        let _ = send(server, conn, r).await;
+                    }
+                    // let the notifications out before the link goes
+                    Timer::after_millis(30).await;
+                } else {
+                    for _ in router.leave() {}
+                }
+                conn.raw().disconnect();
+            }
+        } else if !ready && secure(conn) {
+            state(|s| s.hosts.secured());
+            if state(|s| s.hosts.accepts_hid()) {
+                ready = true;
+                publish(|s| s.link = LinkState::Connected);
+                // fast when typing; the latency lets the radio sleep through events with nothing to say
+                let params = RequestedConnParams {
+                    min_connection_interval: Duration::from_micros(7500),
+                    max_connection_interval: Duration::from_millis(15),
+                    max_latency: 30,
+                    min_event_length: Duration::from_micros(0),
+                    max_event_length: Duration::from_micros(0),
+                    supervision_timeout: Duration::from_secs(4),
+                };
+                let _ = conn.raw().update_connection_params(stack, &params).await;
+                router.connect(now_ms);
+            }
         }
-        // everything waiting goes into `queue`, where mouse motion adds up and key changes keep their order
+        // everything waiting goes into `router`, where mouse motion adds up and key changes keep their order
         while let Ok(r) = REPORTS.try_receive() {
-            queue.push(r, now_ms);
+            router.push(r, now_ms);
         }
-        if ready {
+        if ready && !released {
             // one report a connection interval at most
             if Instant::now() >= next_send
-                && let Some(r) = queue.pop(now_ms)
+                && let Some(r) = router.pop(now_ms)
             {
-                held.note(&r);
                 if send(server, conn, r).await.is_err() {
                     break;
                 }
@@ -447,16 +590,20 @@ async fn connected(
                 let _ = server.battery.level.notify(conn, &percent, true).await;
             }
         }
-        let wait = Timer::at(if queue.is_empty() || !ready {
+        let idle_wait = if router.is_empty() || !ready {
             Instant::now() + Duration::from_secs(1)
         } else {
             next_send
+        };
+        // the limits of the slot machine (encrypt in time, leave in time) are timers too
+        let wait = state(|s| s.hosts.tick_deadline(now_ms)).map_or(idle_wait, |ms| {
+            idle_wait.min(Instant::now() + Duration::from_millis(u64::from(ms)))
         });
         match select4(
             conn.next(),
             REPORTS.receive(),
             COMMANDS.receive(),
-            select(CHANGED.wait(), wait),
+            select(CHANGED.wait(), Timer::at(wait)),
         )
         .await
         {
@@ -467,20 +614,21 @@ async fn connected(
             Either4::First(GattConnectionEvent::PairingComplete { bond, .. }) => {
                 publish(|s| s.passkey_wanted = false);
                 match bond {
-                    Some(bond) if pairing => {
-                        publish(|s| {
-                            s.settings.bond = Some(from_stack(&bond));
-                            s.pair.close();
-                        });
-                        save(flash, false).await;
+                    Some(bond) => {
+                        let new = from_stack(&bond);
+                        if state(|s| s.hosts.pairing_complete(new)) == Verdict::Drop {
+                            // not asked for, or this host is bonded in another slot: the stack's copy goes too
+                            let _ = stack.remove_bond_information(bond.identity);
+                            conn.raw().disconnect();
+                        }
                     }
-                    _ if !conn.raw().is_bonded_peer() => conn.raw().disconnect(),
-                    _ => {}
+                    None if !conn.raw().is_bonded_peer() => conn.raw().disconnect(),
+                    None => {}
                 }
             }
             Either4::First(GattConnectionEvent::PairingFailed(_)) => {
                 publish(|s| s.passkey_wanted = false);
-                conn.raw().disconnect();
+                state(|s| s.hosts.pairing_failed(ms()));
             }
             Either4::First(GattConnectionEvent::Gatt { event }) => {
                 if let GattEvent::Write(w) = &event
@@ -499,31 +647,22 @@ async fn connected(
                 }
             }
             Either4::First(_) => {}
-            Either4::Second(r) => queue.push(r, Instant::now().as_millis() as u32),
+            Either4::Second(r) => router.push(r, ms()),
             Either4::Third(Command::Passkey(n)) => {
                 let _ = conn.pass_key_input(n);
             }
-            Either4::Third(Command::PairBle) => {
-                forget(stack, flash).await;
-                conn.raw().disconnect();
-            }
-            Either4::Third(Command::Save { reset }) => save(flash, reset).await,
-            Either4::Third(Command::MarkBooted) => booted(flash).await,
-            Either4::Third(Command::SetKey(k)) => {
-                publish(|s| s.settings.key = Some(k));
-                save(flash, false).await;
-            }
-            Either4::Fourth(_) => {
-                if state(|s| s.power) == Power::Off {
-                    if ready {
-                        for r in held.release() {
-                            let _ = send(server, conn, r).await;
-                        }
-                        Timer::after_millis(50).await;
+            Either4::Third(Command::Save { reset: true }) => {
+                // a mode change resets the module: let go of the keys first
+                if ready && !released {
+                    for r in router.leave() {
+                        let _ = send(server, conn, r).await;
                     }
-                    conn.raw().disconnect();
+                    Timer::after_millis(30).await;
                 }
+                save(flash, true).await;
             }
+            Either4::Third(c) => common(c, flash).await,
+            Either4::Fourth(_) => {}
         }
     }
 }

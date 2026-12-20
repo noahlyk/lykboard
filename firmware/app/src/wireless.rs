@@ -26,12 +26,15 @@ use embassy_time::{Duration, Instant, Timer, with_deadline, with_timeout};
 use embedded_io_async::{Read, Write};
 use lykboard_board::wireless as hw;
 use radio_link::gesture::Confirm;
+use radio_link::hostkeys::{Action, HostKeys, Snapshot};
+use radio_link::hosts::{self, Host, HostsView, Indication};
 use radio_link::report::{Held, Report};
+use radio_link::settings::SLOTS;
 use radio_link::uart::{
     self, Decoder, LinkState, Mode, Outgoing, Power as LinkPower, Status, ToHost, ToRadio,
 };
 use radio_link::update;
-use radio_link::vendor::{DeviceStatus, Request, UpdateAnswer, bench, result};
+use radio_link::vendor::{DeviceStatus, HostsAnswer, Request, UpdateAnswer, bench, result};
 use steno_common::blanking::Blanking;
 use steno_common::hid::{NkroReport, VENDOR_REPORT_LEN};
 use steno_common::keytable::{NUM_KEYS, key_index};
@@ -42,6 +45,7 @@ use steno_common::power::{
     Tier, WAKE_DEPTH,
 };
 use steno_common::settings::TRAVEL_FULL;
+use steno_leds::engine::{Alert, HostState};
 
 use crate::scan::Scanner;
 
@@ -61,8 +65,6 @@ const WAKE_HOLD_MS: u32 = 5;
 const STATUS_EVERY_MS: u32 = 1000;
 /// BLE hosts give a keyboard 7.5 to 15 ms intervals.
 const BLE_PULSE_MS: u32 = 15;
-/// A destructive radio key must be held this long.
-const HOLD_MS: u32 = 2000;
 
 /// Time spent in Stop mode, when the embassy clock stands still.
 static SLEPT_MS: AtomicU32 = AtomicU32::new(0);
@@ -95,6 +97,10 @@ static BENCH: AtomicU32 = AtomicU32::new(0);
 /// A calibration was saved: the noise floor is worked out again.
 static CAL_CHANGED: AtomicBool = AtomicBool::new(false);
 static PASSKEY_WANTED: AtomicBool = AtomicBool::new(false);
+/// The radio's slot table, as of its last answer (`None`: a radio from before the slots, or no answer yet).
+static HOSTS: Mutex<ThreadModeRawMutex, Cell<Option<HostsView>>> = Mutex::new(Cell::new(None));
+/// The host indication on the LEDs lasts until this time (ms); 0: none.
+static INDICATE_UNTIL: AtomicU32 = AtomicU32::new(0);
 /// `Fn+Space` held: fed by the scan task, used up by a vendor command.
 static CONFIRM: Mutex<ThreadModeRawMutex, Cell<Confirm>> = Mutex::new(Cell::new(Confirm::new()));
 /// The scan task has been round: look at the signals.
@@ -159,6 +165,15 @@ pub fn battery_leds() -> bool {
     LEDS_ALLOWED.load(Ordering::Relaxed) && STATUS.lock(Cell::get).battery_leds
 }
 
+/// A host change is being shown on the LEDs (`hosts::Indication`): they may light for it with no cable and with the
+/// battery LEDs off, as far as the power tier allows LEDs at all.
+pub fn indicating() -> bool {
+    let until = INDICATE_UNTIL.load(Ordering::Relaxed);
+    LEDS_ALLOWED.load(Ordering::Relaxed)
+        && until != 0
+        && (until.wrapping_sub(super::now_ms()) as i32) > 0
+}
+
 /// The keyboard is wired: the USB state decides the LEDs and the typing, as on the wired board.
 pub fn wired() -> bool {
     PLAN_SOURCE.load(Ordering::Relaxed) == Source::Wired as u32
@@ -171,7 +186,7 @@ pub fn wired() -> bool {
 /// whatever the keymap says. `Fn+Space` acts in `Confirm` (on release, or as the gesture).
 struct RadioKeys {
     taken: [bool; NUM_KEYS],
-    held_since: Option<u32>,
+    host: HostKeys,
     passkey: u32,
     digits: u8,
 }
@@ -179,11 +194,14 @@ struct RadioKeys {
 impl RadioKeys {
     const NONE: Self = Self {
         taken: [false; NUM_KEYS],
-        held_since: None,
+        host: HostKeys::new(),
         passkey: 0,
         digits: 0,
     };
 }
+
+/// The number row keys 1.. that choose a Bluetooth slot while Fn + Enter or Fn + Del is held (`hostkeys`).
+const SLOT_KEYS: [&str; 4] = ["R2C2", "R2C3", "R2C4", "R2C5"];
 
 fn idx(id: &str) -> usize {
     key_index(id).unwrap_or(0)
@@ -193,7 +211,10 @@ impl RadioKeys {
     /// Removes the keys it takes from `down`.
     fn filter(&mut self, down: &mut [bool; NUM_KEYS], fn_held: bool, ms: u32) {
         let [two_four, ble, pair, leds] = [idx("T1"), idx("T2"), idx("T3"), idx("T4")];
+        let slot_keys: [usize; SLOTS] = core::array::from_fn(|d| idx(SLOT_KEYS[d]));
         let passkey = PASSKEY_WANTED.load(Ordering::Relaxed);
+        // a slot digit counts while Fn and Enter or Del are held; never while the passkey is typed
+        let chord = fn_held && !passkey && (down[ble] || down[pair]);
         let mut fresh = [None; 2];
         let mut n = 0;
         for (i, &d) in down.iter().enumerate() {
@@ -202,10 +223,11 @@ impl RadioKeys {
             } else if !self.taken[i] {
                 let radio = fn_held && [two_four, ble, pair, leds].contains(&i);
                 let typed = passkey && Self::passkey_key(i).is_some();
-                if radio || typed {
+                let digit = chord && slot_keys.contains(&i);
+                if radio || typed || digit {
                     self.taken[i] = true;
                     if n < fresh.len() {
-                        fresh[n] = Some((i, radio));
+                        fresh[n] = Some((i, radio || digit));
                         n += 1;
                     }
                 }
@@ -216,23 +238,28 @@ impl RadioKeys {
                 if let Some(k) = Self::passkey_key(i) {
                     self.enter(k);
                 }
-            } else if i == ble {
-                command(ToRadio::SetMode(Mode::Ble));
             } else if i == leds {
                 command(ToRadio::SetBatteryLeds(
                     !STATUS.lock(Cell::get).battery_leds,
                 ));
             }
         }
-        // pairing forgets the old host: only after a hold
-        if self.taken[pair] && down[pair] && fn_held {
-            let since = *self.held_since.get_or_insert(ms);
-            if since != u32::MAX && ms.wrapping_sub(since) >= HOLD_MS {
-                command(ToRadio::PairBle);
-                self.held_since = Some(u32::MAX);
-            }
-        } else {
-            self.held_since = None;
+        // Enter (Bluetooth, or a slot with a digit) and Del (pairing, after a hold) are decided by `HostKeys`
+        let held = |i: usize| self.taken[i] && down[i];
+        let snap = Snapshot {
+            fn_held,
+            ble: held(ble),
+            pair: held(pair),
+            digits: core::array::from_fn(|d| held(slot_keys[d])),
+            passkey,
+        };
+        for a in self.host.scan(&snap, ms).into_iter().flatten() {
+            command(match a {
+                Action::Ble => ToRadio::SetMode(Mode::Ble),
+                Action::Select(d) => ToRadio::SelectHost(Host::Ble(d)),
+                Action::PairActive => ToRadio::PairBle,
+                Action::PairSlot(d) => ToRadio::PairSlot(d),
+            });
         }
         for (d, &t) in down.iter_mut().zip(&self.taken) {
             *d &= !t;
@@ -525,7 +552,7 @@ impl Rig {
             Ordering::Relaxed,
         );
         // out of the tier that may light them: now, not at the LED task's next tick (which may be in Stop)
-        if plan.source != Source::Wired && !battery_leds() {
+        if plan.source != Source::Wired && !battery_leds() && !indicating() {
             lykboard_board::leds::force_off();
         }
         update_status(|s| {
@@ -556,6 +583,17 @@ pub fn vendor_request(buf: &[u8; VENDOR_REPORT_LEN]) -> [u8; VENDOR_REPORT_LEN] 
             result::OK
         }
         Some(Request::Update(u)) => return update_request(u),
+        Some(Request::Hosts) => {
+            // the answer is the table the radio last said; asking again brings a fresher one next time
+            command(ToRadio::GetStatus);
+            let view = HOSTS.lock(Cell::get);
+            let code = if STATUS.lock(Cell::get).link.is_none() {
+                result::NO_RADIO
+            } else {
+                result::OK
+            };
+            return HostsAnswer { result: code, view }.encode();
+        }
         Some(Request::Bench(flags)) => {
             BENCH.store(u32::from(flags), Ordering::Relaxed);
             WORK.signal(());
@@ -669,6 +707,7 @@ impl Link<'_> {
                 Some(ToHost::Status(s)) => on_status(s),
                 Some(ToHost::Ack(n)) => acked = Some(n),
                 Some(ToHost::Update(r)) => UPDATE_REPLY.lock(|c| c.set(Some(r))),
+                Some(ToHost::Hosts(v)) => on_hosts(v),
                 None => {}
             }
         }
@@ -683,6 +722,29 @@ impl Link<'_> {
             self.awake = None;
             hw::radio_wake(false);
             UART_BUSY.store(false, Ordering::Relaxed);
+        }
+    }
+}
+
+/// The radio's slot table: kept for `calib radio hosts`, and a change is shown on the LEDs.
+fn on_hosts(v: HostsView) {
+    let prev = HOSTS.lock(|c| c.replace(Some(v)));
+    if wired() {
+        return;
+    }
+    if let Some(i) = hosts::indication(prev.as_ref(), &v) {
+        INDICATE_UNTIL.store(super::now_ms().wrapping_add(i.ms()), Ordering::Relaxed);
+        match i {
+            Indication::Searching(n) => {
+                crate::leds::alert_host(n, HostState::Searching, i.ms());
+            }
+            Indication::Connected(n) => {
+                crate::leds::alert_host(n, HostState::Connected, i.ms());
+            }
+            Indication::Pairing(n) => {
+                crate::leds::alert_host(n, HostState::Pairing, i.ms());
+            }
+            Indication::Error => crate::leds::alert(Alert::Error),
         }
     }
 }

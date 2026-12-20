@@ -18,7 +18,8 @@ pub mod cmd {
     pub const SET_KEY: u8 = 0xE1;
     /// Keyboard only.
     pub const SET_MODE: u8 = 0xE2;
-    /// Keyboard: forget the BLE host and accept a new one. Dongle: forget the pair key.
+    /// Keyboard: open Bluetooth pairing in the live slot (its old host stays until a new one has paired). Dongle: forget
+    /// the pair key.
     pub const FORGET: u8 = 0xE3;
     /// Keyboard only.
     pub const BATTERY_LEDS: u8 = 0xE4;

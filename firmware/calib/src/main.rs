@@ -80,7 +80,7 @@ commands:
   taps         tap statistics, heartbeat  host heartbeat and switch state (below)
   brain ...    the brain (rev B): status, flash, recover; dict push, lexicon push, unicode (below)
   leds ...     the key LEDs: get, on, off, set, save, defaults, test (below)
-  radio ...    wireless board and dongle: status, pair, mode, forget, battery-leds (below)
+  radio ...    wireless board and dongle: status, pair, mode, hosts, host, pair-slot, forget-slot, forget, battery-leds (below)
   stream       print the live depth stream (analog data for a host program)
                [--every N] [--seconds S] [--csv] [--deadband N --heartbeat MS: activity filter]
 

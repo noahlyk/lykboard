@@ -11,13 +11,15 @@ use embassy_nrf::peripherals::{PPI_CH0, PPI_CH1, PPI_GROUP0, TIMER1, UARTE0};
 use embassy_nrf::{Peri, bind_interrupts, uarte};
 use embassy_time::{Duration, Instant, with_timeout};
 use embedded_io_async::Write;
+use radio_link::hosts::Host;
 use radio_link::report::{Held, Report};
 use radio_link::uart::{
     self, Decoder, HOST_SILENT_MS, Inbox, Mode, Numbered, Power, ToHost, ToRadio,
 };
 
 use crate::{
-    CHANGED, COMMANDS, Command, NOTIFY, PAIR_AFTER_RESET, REPORTS, publish, state, status,
+    CHANGED, COMMANDS, Command, NOTIFY, PAIR_AFTER_RESET, REPORTS, hosts_view, publish, state,
+    status,
 };
 
 bind_interrupts!(struct Irqs {
@@ -52,6 +54,29 @@ fn command(c: Command) {
     let _ = COMMANDS.try_send(c);
 }
 
+fn handle_mode(mode: Mode) {
+    if state(|s| core::mem::replace(&mut s.settings.mode, mode)) != mode {
+        command(Command::Save { reset: true });
+    }
+}
+
+/// Opens pairing in `slot`. From another mode the module resets into Bluetooth with the window open (the old bond of
+/// the slot stays in flash until a new one is complete).
+fn pair(slot: u8) {
+    if state(|s| s.settings.mode) == Mode::Ble {
+        command(Command::PairSlot(slot));
+    } else {
+        state(|s| {
+            s.settings.mode = Mode::Ble;
+            s.settings.active = slot;
+        });
+        embassy_nrf::pac::POWER
+            .gpregret()
+            .write(|w| w.set_gpregret(PAIR_AFTER_RESET));
+        command(Command::Save { reset: true });
+    }
+}
+
 fn handle(m: ToRadio, held: &mut Held) -> bool {
     match m {
         ToRadio::Report(r) => {
@@ -63,25 +88,34 @@ fn handle(m: ToRadio, held: &mut Held) -> bool {
                 CHANGED.signal(());
             }
         }
-        ToRadio::SetMode(mode) => {
-            if state(|s| core::mem::replace(&mut s.settings.mode, mode)) != mode {
+        ToRadio::SetMode(mode) => handle_mode(mode),
+        ToRadio::SetKey(k) => command(Command::SetKey(k)),
+        ToRadio::PairBle => pair(state(|s| s.hosts.active())),
+        ToRadio::PairSlot(k) => pair(k),
+        ToRadio::SelectHost(Host::Dongle) => handle_mode(Mode::Dongle),
+        ToRadio::SelectHost(Host::Ble(k)) => {
+            if state(|s| s.settings.mode) == Mode::Ble {
+                command(Command::Select(k));
+            } else {
+                // another mode: the module resets into Bluetooth on that slot, which searches for its host
+                state(|s| {
+                    s.settings.mode = Mode::Ble;
+                    s.settings.active = k;
+                });
                 command(Command::Save { reset: true });
             }
         }
-        ToRadio::SetKey(k) => command(Command::SetKey(k)),
-        ToRadio::PairBle => {
-            // pairing means Bluetooth: from another mode, forget the host and switch
+        ToRadio::ForgetSlot(k) => {
             if state(|s| s.settings.mode) == Mode::Ble {
-                command(Command::PairBle);
+                command(Command::ForgetSlot(k));
             } else {
-                state(|s| {
-                    s.settings.mode = Mode::Ble;
-                    s.settings.bond = None;
+                // no Bluetooth stack runs: the table is edited and written
+                publish(|s| {
+                    let _ = s.hosts.forget(k, 0);
+                    let _ = s.hosts.take_save(0);
+                    s.hosts.export(&mut s.settings);
                 });
-                embassy_nrf::pac::POWER
-                    .gpregret()
-                    .write(|w| w.set_gpregret(PAIR_AFTER_RESET));
-                command(Command::Save { reset: true });
+                command(Command::Save { reset: false });
             }
         }
         ToRadio::SetBatteryLeds(on) => {
@@ -203,6 +237,7 @@ async fn task(mut pins: Pins) -> ! {
                 }
                 if handle(m, &mut held) {
                     write(&mut port, &ToHost::Status(status())).await;
+                    write(&mut port, &ToHost::Hosts(hosts_view())).await;
                     NOTIFY.reset();
                     irq.set_low();
                 }

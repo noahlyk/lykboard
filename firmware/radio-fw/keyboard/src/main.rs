@@ -3,7 +3,7 @@
 //!
 //! - `host`: the UART to the F723 (running only while it raises WAKE).
 //! - `esb`: the 2.4 GHz link (`radio_link::air`).
-//! - `ble`: BLE HID (Nordic's SoftDevice Controller under the TrouBLE host), one bonded host.
+//! - `ble`: BLE HID (Nordic's SoftDevice Controller under the TrouBLE host), `SLOTS` bonded hosts, one live.
 //!
 //! The mode is read at boot; changing it saves and resets, so only one radio stack is ever set up. Compiled only,
 //! never run.
@@ -49,7 +49,7 @@ use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
 use radio_link::air::{PairKey, fingerprint};
-use radio_link::ble::PairWindow;
+use radio_link::hosts::{Hosts, HostsView};
 use radio_link::report::Report;
 use radio_link::settings::Settings;
 use radio_link::uart::{LinkState, Mode, Power, Status};
@@ -60,8 +60,15 @@ pub const VERSION: &str = env!("STENO_FW_VERSION");
 /// What the F723 asks of the running link.
 pub enum Command {
     SetKey(PairKey),
+    /// Open pairing in the live slot.
     PairBle,
     Passkey(u32),
+    /// Make this Bluetooth slot the live one (0-based).
+    Select(u8),
+    /// Open pairing in this slot (0-based); the old bond stays until a new one is complete.
+    PairSlot(u8),
+    /// Delete this slot's bond.
+    ForgetSlot(u8),
     /// A setting changed: write it. `reset` afterwards for a new mode.
     Save {
         reset: bool,
@@ -81,8 +88,8 @@ pub struct State {
     /// The host's keyboard LEDs.
     pub leds: u8,
     pub passkey_wanted: bool,
-    /// BLE pairing, open for a while after the F723 asked.
-    pub pair: PairWindow,
+    /// The Bluetooth slots: bonds, the live one, pairing and the link's state machine (`radio_link::hosts`).
+    pub hosts: Hosts,
     pub power: Power,
     /// Percent, charging.
     pub battery: (u8, bool),
@@ -103,11 +110,16 @@ pub fn state<R>(f: impl FnOnce(&mut State) -> R) -> R {
 
 /// Changes what the F723 sees; it is told if anything differs.
 pub fn publish(f: impl FnOnce(&mut State)) {
-    let before = status();
+    let before = (status(), hosts_view());
     state(f);
-    if status() != before {
+    if (status(), hosts_view()) != before {
         NOTIFY.signal(());
     }
+}
+
+/// The slot table as the F723 and `calib radio hosts` see it.
+pub fn hosts_view() -> HostsView {
+    state(|s| s.hosts.view())
 }
 
 pub fn status() -> Status {
@@ -116,7 +128,7 @@ pub fn status() -> Status {
         state: Some(s.link),
         leds: s.leds,
         fingerprint: s.settings.key.map_or([0; 4], |k| fingerprint(&k)),
-        bonded: s.settings.bond.is_some(),
+        bonded: s.hosts.bonds()[usize::from(s.hosts.active())].is_some(),
         battery_leds: s.settings.battery_leds,
         passkey: s.passkey_wanted,
     })
@@ -171,9 +183,9 @@ async fn main(spawner: Spawner) {
     embassy_nrf::pac::POWER
         .gpregret()
         .write(|w| w.set_gpregret(0));
-    let mut pair = PairWindow::default();
+    let mut hosts = Hosts::new(&settings);
     if asked {
-        pair.open(0);
+        hosts.open_pairing_at_boot(0);
     }
     STATE.lock(|s| {
         *s.borrow_mut() = Some(State {
@@ -181,7 +193,7 @@ async fn main(spawner: Spawner) {
             link: LinkState::Off,
             leds: 0,
             passkey_wanted: false,
-            pair,
+            hosts,
             power: Power::Off,
             battery: (100, false),
         });

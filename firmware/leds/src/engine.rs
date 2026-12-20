@@ -95,7 +95,26 @@ pub enum Usb {
 pub enum Alert {
     Error,
     Dfu,
+    /// The wireless keyboard's host: `slot` (1-based) short blinks, then a pause, in the colour of `state`.
+    Host {
+        slot: u8,
+        state: HostState,
+    },
 }
+
+/// What the keyboard is doing about its Bluetooth host (`Alert::Host`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostState {
+    /// Blue: looking for the slot's host.
+    Searching,
+    /// Green: connected.
+    Connected,
+    /// Magenta: open for a new host.
+    Pairing,
+}
+
+/// One round of the host blinks: up to four blinks of 300 ms (120 ms lit), then a pause.
+pub const HOST_BLINK_PERIOD_MS: u32 = 1800;
 
 pub struct Inputs<'a> {
     pub now_ms: u32,
@@ -404,6 +423,24 @@ const fn alert_colour(a: Alert, now: u32) -> Rgb {
                 Rgb::WHITE
             } else {
                 Rgb::new(0, 0, 255)
+            }
+        }
+        Alert::Host { slot, state } => {
+            let t = now % HOST_BLINK_PERIOD_MS;
+            let blinks = if slot == 0 {
+                1
+            } else if slot > 4 {
+                4
+            } else {
+                slot as u32
+            };
+            if t >= blinks * 300 || t % 300 >= 120 {
+                return Rgb::BLACK;
+            }
+            match state {
+                HostState::Searching => Rgb::new(0, 80, 255),
+                HostState::Connected => Rgb::new(0, 255, 0),
+                HostState::Pairing => Rgb::new(255, 0, 255),
             }
         }
     }
