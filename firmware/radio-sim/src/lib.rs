@@ -22,6 +22,7 @@
 pub mod airmodel;
 pub mod fakeflash;
 pub mod metrics;
+pub mod nrf_swd;
 pub mod rng;
 pub mod scenarios;
 pub mod sim;

@@ -13,7 +13,7 @@
 //!
 //! Nothing here has run on hardware.
 
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use embassy_futures::select::select;
@@ -24,6 +24,7 @@ use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer, with_deadline, with_timeout};
 use embedded_io_async::{Read, Write};
+use lykboard_board::swd as hw_swd;
 use lykboard_board::wireless as hw;
 use radio_link::gesture::Confirm;
 use radio_link::hostkeys::{Action, HostKeys, Snapshot};
@@ -33,9 +34,11 @@ use radio_link::settings::SLOTS;
 use radio_link::uart::{
     self, Decoder, LinkState, Mode, Outgoing, Power as LinkPower, Status, ToHost, ToRadio,
 };
+use radio_link::swd_service::{self, Hooks, Service};
 use radio_link::update;
 use radio_link::vendor::{DeviceStatus, HostsAnswer, Request, UpdateAnswer, bench, result};
 use steno_common::blanking::Blanking;
+use steno_common::clocks;
 use steno_common::hid::{NkroReport, VENDOR_REPORT_LEN};
 use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::knob::Knobs;
@@ -103,6 +106,13 @@ static HOSTS: Mutex<ThreadModeRawMutex, Cell<Option<HostsView>>> = Mutex::new(Ce
 static INDICATE_UNTIL: AtomicU32 = AtomicU32::new(0);
 /// `Fn+Space` held: fed by the scan task, used up by a vendor command.
 static CONFIRM: Mutex<ThreadModeRawMutex, Cell<Confirm>> = Mutex::new(Cell::new(Confirm::new()));
+/// The SWD service owns the radio module's pins and UART lines (`swd_service`): `radio_task` keeps off them.
+static SWD_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// The SWD service and its pins. Both are touched only from the vendor task and (for the idle timeout) the radio task.
+static SWD: Mutex<ThreadModeRawMutex, RefCell<SwdRig>> = Mutex::new(RefCell::new(SwdRig {
+    service: Service::new(),
+    port: hw_swd::F723Swd::new(clocks::SYSCLK_HZ),
+}));
 /// The scan task has been round: look at the signals.
 static WORK: Signal<ThreadModeRawMutex, ()> = Signal::new();
 static COMMANDS: Channel<ThreadModeRawMutex, ToRadio, 4> = Channel::new();
@@ -568,6 +578,51 @@ impl Rig {
 // ---------------------------------------------------------------------------------------------------------------
 // Vendor commands
 
+struct SwdRig {
+    service: Service,
+    port: hw_swd::F723Swd,
+}
+
+/// What the app does around an SWD session: the radio link keeps quiet (`radio_task` looks at `SWD_ACTIVE`), WAKE
+/// goes low and the module's reset is released; afterwards the link starts over.
+struct SwdHooks;
+
+impl Hooks for SwdHooks {
+    fn enter(&mut self) {
+        SWD_ACTIVE.store(true, Ordering::Relaxed);
+        hw::radio_wake(false);
+        hw::radio_reset(false);
+    }
+
+    fn leave(&mut self) {
+        hw::radio_reset(false);
+        SWD_ACTIVE.store(false, Ordering::Relaxed);
+        WORK.signal(());
+    }
+}
+
+/// An SWD service report (`radio_link::swd_service`). `Enter` is asked for the hand like the pair key.
+fn swd_request(r: &swd_service::Request, confirm: impl FnOnce() -> bool) -> [u8; VENDOR_REPORT_LEN] {
+    lykboard_board::watchdog::pet();
+    let now = super::now_ms();
+    SWD.lock(|c| {
+        let mut rig = c.borrow_mut();
+        let rig = &mut *rig;
+        rig.service
+            .handle(&mut rig.port, &mut SwdHooks, now, r, confirm)
+            .encode()
+    })
+}
+
+/// Ends an idle SWD session (called by the radio task about every 20 ms).
+fn swd_tick(now: u32) {
+    SWD.lock(|c| {
+        let mut rig = c.borrow_mut();
+        let rig = &mut *rig;
+        rig.service.tick(&mut rig.port, &mut SwdHooks, now);
+    });
+}
+
 /// A wireless command from the vendor interface.
 pub fn vendor_request(buf: &[u8; VENDOR_REPORT_LEN]) -> [u8; VENDOR_REPORT_LEN] {
     let confirm = || {
@@ -583,6 +638,7 @@ pub fn vendor_request(buf: &[u8; VENDOR_REPORT_LEN]) -> [u8; VENDOR_REPORT_LEN] 
             result::OK
         }
         Some(Request::Update(u)) => return update_request(u),
+        Some(Request::Swd(r)) => return swd_request(&r, confirm),
         Some(Request::Hosts) => {
             // the answer is the table the radio last said; asking again brings a fresher one next time
             command(ToRadio::GetStatus);
@@ -810,6 +866,17 @@ pub async fn radio_task(uart: BufferedUart<'static>) -> ! {
             link.take(&buf[..n]);
         }
         let now = super::now_ms();
+        swd_tick(now);
+        if SWD_ACTIVE.load(Ordering::Relaxed) {
+            // the SWD service has the module: nothing is sent, what the module says is not listened to
+            link.awake = None;
+            link.decoder = Decoder::new();
+            UART_BUSY.store(false, Ordering::Relaxed);
+            while COMMANDS.try_receive().is_ok() {}
+            while KEYS.try_receive().is_ok() {}
+            was_on = false;
+            continue;
+        }
         let on = RADIO_ON.load(Ordering::Relaxed);
         let want = LINK_POWER.lock(Cell::get);
         if want != level {

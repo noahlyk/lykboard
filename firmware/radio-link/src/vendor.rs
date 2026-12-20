@@ -40,6 +40,11 @@ pub mod cmd {
     pub const HOST: u8 = 0xE9;
     /// Keyboard only. The answer is the slot table (`HostsAnswer`).
     pub const HOSTS: u8 = 0xEA;
+    /// Keyboard only. The SWD service that flashes the radio module from the F723 (`swd_service::Request`).
+    ///
+    /// Starting a session needs the hand like `SET_KEY`; the answer is `swd_service::Answer`. A firmware from before
+    /// answers `BAD_ARGUMENT` (wireless build) or the protocol's `UnknownCommand` (wired build).
+    pub const SWD: u8 = 0xEB;
     pub const LAST: u8 = 0xEF;
 }
 
@@ -74,6 +79,8 @@ pub mod result {
     pub const FLASH: u8 = 4;
     /// The relay's queue to the radio is full (`UPDATE`): ask again.
     pub const BUSY: u8 = 5;
+    /// `SWD`: see the answer's `code` (`swd_service::code`).
+    pub const SWD: u8 = 6;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +102,8 @@ pub enum Request {
     ForgetSlot(u8),
     /// Read the slot table.
     Hosts,
+    /// The F723's SWD service for the radio module (`Enter` needs the hand).
+    Swd(crate::swd_service::Request),
 }
 
 impl Request {
@@ -122,6 +131,7 @@ impl Request {
             Self::PairSlot(k) => b[..3].copy_from_slice(&[cmd::HOST, host_op::PAIR, k + 1]),
             Self::ForgetSlot(k) => b[..3].copy_from_slice(&[cmd::HOST, host_op::FORGET, k + 1]),
             Self::Hosts => b[0] = cmd::HOSTS,
+            Self::Swd(r) => return r.encode(),
         }
         b
     }
@@ -148,7 +158,7 @@ impl Request {
             Self::PairSlot(k) => ToRadio::PairSlot(k),
             Self::ForgetSlot(k) => ToRadio::ForgetSlot(k),
             // answered by the keyboard itself, never sent on
-            Self::Bench(_) | Self::EnterDfu => return Err(result::BAD_ARGUMENT),
+            Self::Bench(_) | Self::EnterDfu | Self::Swd(_) => return Err(result::BAD_ARGUMENT),
             Self::Hosts => ToRadio::GetStatus,
         })
     }
@@ -181,6 +191,7 @@ impl Request {
                 }
             }
             cmd::HOSTS => Self::Hosts,
+            cmd::SWD => Self::Swd(crate::swd_service::Request::decode(b)?),
             _ => return None,
         })
     }

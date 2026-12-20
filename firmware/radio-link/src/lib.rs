@@ -16,6 +16,7 @@
 //! - `gesture`: the key hold that lets a program write the pair key or open pairing.
 //! - `vendor`: the wireless vendor HID commands (keyboard and dongle, `lykboard-calib radio`).
 //! - `layout`, `image`, `update`: the flash map, the signed update image, and updating the radio module over the F723.
+//! - `swd`, `swd_nrf`, `swd_service`: flashing the radio module from the F723 over SWD (`firmware/docs/swd-flash.md`).
 //! - `pins`: the pin map (placeholders until the board exists).
 
 #![cfg_attr(not(test), no_std)]
@@ -53,6 +54,10 @@ pub mod pins;
 pub mod queue;
 pub mod report;
 pub mod settings;
+pub mod swd;
+pub mod swd_host;
+pub mod swd_nrf;
+pub mod swd_service;
 pub mod txauto;
 pub mod uart;
 pub mod update;

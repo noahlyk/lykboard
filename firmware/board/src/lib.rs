@@ -8,6 +8,7 @@
 //! - `pins`: unused pins to analog mode.
 //! - `boot_request`: the RAM word that asks the bootloader to stay in DFU mode after a reset.
 //! - `watchdog`: the independent watchdog and the crash counter.
+//! - `swd` (feature `wireless`): the SWD port to the radio module, for flashing it from the F723.
 //! - `wireless` (feature `wireless`): the wireless revision's pins, ADC extras, backup word and Stop mode.
 
 #![no_std]
@@ -43,6 +44,8 @@ pub mod leds;
 pub mod pins;
 pub mod usb;
 pub mod watchdog;
+#[cfg(feature = "wireless")]
+pub mod swd;
 #[cfg(feature = "wireless")]
 pub mod wireless;
 
