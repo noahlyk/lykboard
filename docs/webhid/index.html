@@ -108,23 +108,14 @@ progress { width: 100%; height: 10px; }
 </div>
 
 <div class="card">
-  <h2 style="margin-top:0">Settings file</h2>
-  <p class="muted">The profiles, SOCD pairs and WASD of every slot as one text file, the same file <code>lykboard-calib config</code> reads and writes. Download it, edit it if you like, then run <code>lykboard-calib config pull</code> (it takes the newest download, shows the diff and asks), or load a file here and apply it. The calibration section is read only.</p>
-  <div class="row">
-    <button id="cfgread" disabled>Read from device</button>
-    <button id="cfgdownload" disabled>Download file</button>
-    <label class="row muted">Load file: <input type="file" id="cfgfile" accept=".toml,.txt,text/plain"></label>
-    <button id="cfgapply" disabled>Apply to device</button>
-    <label class="muted"><input type="checkbox" id="cfgsave"> also save to flash</label>
-  </div>
-  <p id="cfgstate" class="muted">Nothing read yet.</p>
-  <pre id="cfgdiff"></pre>
+  <h2 style="margin-top:0">Settings</h2>
+  <p class="muted">The board is the only copy of its settings. Read and change them from a terminal: <code>lykboard-calib config dump</code> prints them as text, <code>lykboard-calib config edit</code> opens them in your editor and applies what you changed. This page shows status, calibration and the active profile, and does not write settings.</p>
 </div>
 
 <div class="card"><pre id="log"></pre></div>
 </main>
 
-<script type="application/json" id="data">{"K":{"adc_max":4095,"bitmap_bytes":10,"clip_margin":16,"cmd":{"CAL_ABORT":20,"CAL_PRESS":17,"CAL_PROGRESS":18,"CAL_REST":16,"CAL_SAVE":19,"GET_EXTRAS":72,"GET_PROFILE":66,"GET_SOCD":67,"INFO":1,"KEY_STATUS":2,"PROFILE_INFO":64,"SAVE_PROFILE":70,"SET_EXTRAS":73,"SET_KEY_PARAMS":68,"SET_SOCD":69},"events_first":112,"events_last":127,"field_all":127,"flag":{"CALIBRATED":2,"CLIPPING":4,"DISABLED":16,"NOISY":8,"PRESSED":1},"held_noisy_pm":100,"if_vendor":2,"key_params_len":13,"key_status_entry":14,"keys_per_profile_read":4,"keys_per_status":4,"max_socd_pairs":8,"min_span":200,"noisy_rest_p2p":48,"num_keys":76,"num_slots":4,"page_error_text":["calibrated","page too short","not calibrated (page erased)","page has a bad magic number","page from another firmware version","page for another key count","page for another mux mapping (board revision)","page CRC mismatch (corrupt)","page has an implausible key entry","unknown"],"phase":{"Done":4,"Idle":0,"Press":3,"Rest":1,"RestDone":2},"pid_app":1,"protocol_version":9,"report_len":64,"slot_names":["gaming","typing","steno","practice"],"socd_modes":["off","neutral","last","first","depth"],"status_names":["Ok","UnknownCommand","WrongPhase","KeysMissing","FlashError","BadArgument","BadSlot","BadKey","BadParams","BadPair","BadSocd","BadExtras","Overridden","BadAction","BadLayer","NoBrain","Busy","BrainRefused","Timeout"],"table_hash":3314177678,"travel_full":1000,"usage":1,"usage_page":65280,"vid":4617,"wasd_modes":["digital","analog"],"max_skipped":8,"skip_after_s":30,"give_up_after_s":120,"rest_wait_s":3,"config_format":"lykboard-config","config_version":1,"config_prefix":"lykboard-config-","config_ext":"toml","key_ids":["R1C1","R1C2","R1C3","R1C4","R1C5","R1C6","R1C7","R1C8","R1C9","R1C10","R1C11","R1C12","R1C13","R2C1","R2C2","R2C3","R2C4","R2C5","R2C6","R2C7","R2C8","R2C9","R2C10","R2C11","R2C12","R2C13","R3C1","R3C2","R3C3","R3C4","R3C5","R3C6","R3C7","R3C8","R3C9","R3C10","R3C11","R3C12","R3C13","R4C1","R4C2","R4C3","R4C4","R4C5","R4C6","R4C7","R4C8","R4C9","R4C10","R4C11","R4C12","R4C13","R5C1","R5C2","R5C3","R5C4","R5C5","R5C6","R5C7","R5C8","R5C9","R5C10","R5C11","R5C12","R5C13","R6C1","R6C12","R6C2","R6C11","R6C3","R6C10","R6C13","T1","T2","T3","T4"]},"layout":{"pitch":19.29,"keycap":18.29,"area":{"width":250.76999999999998,"height":128.264},"keys":[{"id":"R1C1","base":"Caps","x":9.645,"y":9.645,"rot":0},{"id":"R1C2","base":"F1","x":28.935,"y":9.645,"rot":0},{"id":"R1C3","base":"F2","x":48.225,"y":9.645,"rot":0},{"id":"R1C4","base":"F3","x":67.515,"y":9.645,"rot":0},{"id":"R1C5","base":"F4","x":86.805,"y":9.645,"rot":0},{"id":"R1C6","base":"F5","x":106.095,"y":9.645,"rot":0},{"id":"R1C7","base":"F6","x":125.385,"y":9.645,"rot":0},{"id":"R1C8","base":"F7","x":144.675,"y":9.645,"rot":0},{"id":"R1C9","base":"F8","x":163.965,"y":9.645,"rot":0},{"id":"R1C10","base":"F9","x":183.255,"y":9.645,"rot":0},{"id":"R1C11","base":"F10","x":202.545,"y":9.645,"rot":0},{"id":"R1C12","base":"F11","x":221.835,"y":9.645,"rot":0},{"id":"R1C13","base":"F12","x":241.125,"y":9.645,"rot":0},{"id":"R2C1","base":"`","x":9.645,"y":28.935,"rot":0},{"id":"R2C2","base":"1","x":28.935,"y":28.935,"rot":0},{"id":"R2C3","base":"2","x":48.225,"y":28.935,"rot":0},{"id":"R2C4","base":"3","x":67.515,"y":28.935,"rot":0},{"id":"R2C5","base":"4","x":86.805,"y":28.935,"rot":0},{"id":"R2C6","base":"5","x":106.095,"y":28.935,"rot":0},{"id":"R2C7","base":"6","x":125.385,"y":28.935,"rot":0},{"id":"R2C8","base":"7","x":144.675,"y":28.935,"rot":0},{"id":"R2C9","base":"8","x":163.965,"y":28.935,"rot":0},{"id":"R2C10","base":"9","x":183.255,"y":28.935,"rot":0},{"id":"R2C11","base":"0","x":202.545,"y":28.935,"rot":0},{"id":"R2C12","base":"-","x":221.835,"y":28.935,"rot":0},{"id":"R2C13","base":"=","x":241.125,"y":28.935,"rot":0},{"id":"R3C1","base":"Mouse","x":9.645,"y":48.225,"rot":0},{"id":"R3C2","base":"Q","x":28.935,"y":48.225,"rot":0},{"id":"R3C3","base":"W","x":48.225,"y":48.225,"rot":0},{"id":"R3C4","base":"E","x":67.515,"y":48.225,"rot":0},{"id":"R3C5","base":"R","x":86.805,"y":48.225,"rot":0},{"id":"R3C6","base":"T","x":106.095,"y":48.225,"rot":0},{"id":"R3C7","base":"Y","x":125.385,"y":48.225,"rot":0},{"id":"R3C8","base":"U","x":144.675,"y":48.225,"rot":0},{"id":"R3C9","base":"I","x":163.965,"y":48.225,"rot":0},{"id":"R3C10","base":"O","x":183.255,"y":48.225,"rot":0},{"id":"R3C11","base":"P","x":202.545,"y":48.225,"rot":0},{"id":"R3C12","base":"[","x":221.835,"y":48.225,"rot":0},{"id":"R3C13","base":"]","x":241.125,"y":48.225,"rot":0},{"id":"R4C1","base":"Esc","x":9.645,"y":67.515,"rot":0},{"id":"R4C2","base":"A","x":28.935,"y":67.515,"rot":0},{"id":"R4C3","base":"S","x":48.225,"y":67.515,"rot":0},{"id":"R4C4","base":"D","x":67.515,"y":67.515,"rot":0},{"id":"R4C5","base":"F","x":86.805,"y":67.515,"rot":0},{"id":"R4C6","base":"G","x":106.095,"y":67.515,"rot":0},{"id":"R4C7","base":"H","x":125.385,"y":67.515,"rot":0},{"id":"R4C8","base":"J","x":144.675,"y":67.515,"rot":0},{"id":"R4C9","base":"K","x":163.965,"y":67.515,"rot":0},{"id":"R4C10","base":"L","x":183.255,"y":67.515,"rot":0},{"id":"R4C11","base":";","x":202.545,"y":67.515,"rot":0},{"id":"R4C12","base":"'","x":221.835,"y":67.515,"rot":0},{"id":"R4C13","base":"\\","x":241.125,"y":67.515,"rot":0},{"id":"R5C1","base":"Shift","x":9.645,"y":86.805,"rot":0},{"id":"R5C2","base":"Z","x":28.935,"y":86.805,"rot":0},{"id":"R5C3","base":"X","x":48.225,"y":86.805,"rot":0},{"id":"R5C4","base":"C","x":67.515,"y":86.805,"rot":0},{"id":"R5C5","base":"V","x":86.805,"y":86.805,"rot":0},{"id":"R5C6","base":"B","x":106.095,"y":86.805,"rot":0},{"id":"R5C7","base":"N","x":125.385,"y":86.805,"rot":0},{"id":"R5C8","base":"M","x":144.675,"y":86.805,"rot":0},{"id":"R5C9","base":",","x":163.965,"y":86.805,"rot":0},{"id":"R5C10","base":".","x":183.255,"y":86.805,"rot":0},{"id":"R5C11","base":"/","x":202.545,"y":86.805,"rot":0},{"id":"R5C12","base":"Shift","x":221.835,"y":86.805,"rot":0},{"id":"R5C13","base":"PgUp","x":241.125,"y":86.805,"rot":0},{"id":"R6C1","base":"Ctrl","x":9.645,"y":106.095,"rot":0},{"id":"R6C12","base":"Ctrl","x":221.835,"y":106.095,"rot":0},{"id":"R6C2","base":"Super","x":28.935,"y":106.095,"rot":0},{"id":"R6C11","base":"Fn","x":202.545,"y":106.095,"rot":0},{"id":"R6C3","base":"Alt","x":48.225,"y":106.095,"rot":0},{"id":"R6C10","base":"Alt","x":183.255,"y":106.095,"rot":0},{"id":"R6C13","base":"PgDn","x":241.125,"y":106.095,"rot":0},{"id":"T1","base":"Space","x":85.261,"y":109.945,"rot":20},{"id":"T2","base":"Enter","x":103.388,"y":116.543,"rot":20},{"id":"T3","base":"Del","x":128.092,"y":116.543,"rot":-20},{"id":"T4","base":"Bksp","x":146.219,"y":109.945,"rot":-20}]}}</script>
+<script type="application/json" id="data">{"K":{"adc_max":4095,"bitmap_bytes":10,"clip_margin":16,"cmd":{"CAL_ABORT":20,"CAL_PRESS":17,"CAL_PROGRESS":18,"CAL_REST":16,"CAL_SAVE":19,"GET_EXTRAS":72,"GET_PROFILE":66,"GET_SOCD":67,"INFO":1,"KEY_STATUS":2,"PROFILE_INFO":64,"SAVE_PROFILE":70,"SET_EXTRAS":73,"SET_KEY_PARAMS":68,"SET_SOCD":69},"events_first":112,"events_last":127,"field_all":127,"flag":{"CALIBRATED":2,"CLIPPING":4,"DISABLED":16,"NOISY":8,"PRESSED":1},"held_noisy_pm":100,"if_vendor":2,"key_params_len":13,"key_status_entry":14,"keys_per_profile_read":4,"keys_per_status":4,"max_socd_pairs":8,"min_span":200,"noisy_rest_p2p":48,"num_keys":76,"num_slots":4,"page_error_text":["calibrated","page too short","not calibrated (page erased)","page has a bad magic number","page from another firmware version","page for another key count","page for another mux mapping (board revision)","page CRC mismatch (corrupt)","page has an implausible key entry","unknown"],"phase":{"Done":4,"Idle":0,"Press":3,"Rest":1,"RestDone":2},"pid_app":1,"protocol_version":9,"report_len":64,"slot_names":["gaming","typing","steno","practice"],"socd_modes":["off","neutral","last","first","depth"],"status_names":["Ok","UnknownCommand","WrongPhase","KeysMissing","FlashError","BadArgument","BadSlot","BadKey","BadParams","BadPair","BadSocd","BadExtras","Overridden","BadAction","BadLayer","NoBrain","Busy","BrainRefused","Timeout"],"table_hash":3314177678,"travel_full":1000,"usage":1,"usage_page":65280,"vid":4617,"wasd_modes":["digital","analog"],"max_skipped":8,"skip_after_s":30,"give_up_after_s":120,"rest_wait_s":3,"key_ids":["R1C1","R1C2","R1C3","R1C4","R1C5","R1C6","R1C7","R1C8","R1C9","R1C10","R1C11","R1C12","R1C13","R2C1","R2C2","R2C3","R2C4","R2C5","R2C6","R2C7","R2C8","R2C9","R2C10","R2C11","R2C12","R2C13","R3C1","R3C2","R3C3","R3C4","R3C5","R3C6","R3C7","R3C8","R3C9","R3C10","R3C11","R3C12","R3C13","R4C1","R4C2","R4C3","R4C4","R4C5","R4C6","R4C7","R4C8","R4C9","R4C10","R4C11","R4C12","R4C13","R5C1","R5C2","R5C3","R5C4","R5C5","R5C6","R5C7","R5C8","R5C9","R5C10","R5C11","R5C12","R5C13","R6C1","R6C12","R6C2","R6C11","R6C3","R6C10","R6C13","T1","T2","T3","T4"]},"layout":{"pitch":19.29,"keycap":18.29,"area":{"width":250.76999999999998,"height":128.264},"keys":[{"id":"R1C1","base":"Caps","x":9.645,"y":9.645,"rot":0},{"id":"R1C2","base":"F1","x":28.935,"y":9.645,"rot":0},{"id":"R1C3","base":"F2","x":48.225,"y":9.645,"rot":0},{"id":"R1C4","base":"F3","x":67.515,"y":9.645,"rot":0},{"id":"R1C5","base":"F4","x":86.805,"y":9.645,"rot":0},{"id":"R1C6","base":"F5","x":106.095,"y":9.645,"rot":0},{"id":"R1C7","base":"F6","x":125.385,"y":9.645,"rot":0},{"id":"R1C8","base":"F7","x":144.675,"y":9.645,"rot":0},{"id":"R1C9","base":"F8","x":163.965,"y":9.645,"rot":0},{"id":"R1C10","base":"F9","x":183.255,"y":9.645,"rot":0},{"id":"R1C11","base":"F10","x":202.545,"y":9.645,"rot":0},{"id":"R1C12","base":"F11","x":221.835,"y":9.645,"rot":0},{"id":"R1C13","base":"F12","x":241.125,"y":9.645,"rot":0},{"id":"R2C1","base":"`","x":9.645,"y":28.935,"rot":0},{"id":"R2C2","base":"1","x":28.935,"y":28.935,"rot":0},{"id":"R2C3","base":"2","x":48.225,"y":28.935,"rot":0},{"id":"R2C4","base":"3","x":67.515,"y":28.935,"rot":0},{"id":"R2C5","base":"4","x":86.805,"y":28.935,"rot":0},{"id":"R2C6","base":"5","x":106.095,"y":28.935,"rot":0},{"id":"R2C7","base":"6","x":125.385,"y":28.935,"rot":0},{"id":"R2C8","base":"7","x":144.675,"y":28.935,"rot":0},{"id":"R2C9","base":"8","x":163.965,"y":28.935,"rot":0},{"id":"R2C10","base":"9","x":183.255,"y":28.935,"rot":0},{"id":"R2C11","base":"0","x":202.545,"y":28.935,"rot":0},{"id":"R2C12","base":"-","x":221.835,"y":28.935,"rot":0},{"id":"R2C13","base":"=","x":241.125,"y":28.935,"rot":0},{"id":"R3C1","base":"Mouse","x":9.645,"y":48.225,"rot":0},{"id":"R3C2","base":"Q","x":28.935,"y":48.225,"rot":0},{"id":"R3C3","base":"W","x":48.225,"y":48.225,"rot":0},{"id":"R3C4","base":"E","x":67.515,"y":48.225,"rot":0},{"id":"R3C5","base":"R","x":86.805,"y":48.225,"rot":0},{"id":"R3C6","base":"T","x":106.095,"y":48.225,"rot":0},{"id":"R3C7","base":"Y","x":125.385,"y":48.225,"rot":0},{"id":"R3C8","base":"U","x":144.675,"y":48.225,"rot":0},{"id":"R3C9","base":"I","x":163.965,"y":48.225,"rot":0},{"id":"R3C10","base":"O","x":183.255,"y":48.225,"rot":0},{"id":"R3C11","base":"P","x":202.545,"y":48.225,"rot":0},{"id":"R3C12","base":"[","x":221.835,"y":48.225,"rot":0},{"id":"R3C13","base":"]","x":241.125,"y":48.225,"rot":0},{"id":"R4C1","base":"Esc","x":9.645,"y":67.515,"rot":0},{"id":"R4C2","base":"A","x":28.935,"y":67.515,"rot":0},{"id":"R4C3","base":"S","x":48.225,"y":67.515,"rot":0},{"id":"R4C4","base":"D","x":67.515,"y":67.515,"rot":0},{"id":"R4C5","base":"F","x":86.805,"y":67.515,"rot":0},{"id":"R4C6","base":"G","x":106.095,"y":67.515,"rot":0},{"id":"R4C7","base":"H","x":125.385,"y":67.515,"rot":0},{"id":"R4C8","base":"J","x":144.675,"y":67.515,"rot":0},{"id":"R4C9","base":"K","x":163.965,"y":67.515,"rot":0},{"id":"R4C10","base":"L","x":183.255,"y":67.515,"rot":0},{"id":"R4C11","base":";","x":202.545,"y":67.515,"rot":0},{"id":"R4C12","base":"'","x":221.835,"y":67.515,"rot":0},{"id":"R4C13","base":"\\","x":241.125,"y":67.515,"rot":0},{"id":"R5C1","base":"Shift","x":9.645,"y":86.805,"rot":0},{"id":"R5C2","base":"Z","x":28.935,"y":86.805,"rot":0},{"id":"R5C3","base":"X","x":48.225,"y":86.805,"rot":0},{"id":"R5C4","base":"C","x":67.515,"y":86.805,"rot":0},{"id":"R5C5","base":"V","x":86.805,"y":86.805,"rot":0},{"id":"R5C6","base":"B","x":106.095,"y":86.805,"rot":0},{"id":"R5C7","base":"N","x":125.385,"y":86.805,"rot":0},{"id":"R5C8","base":"M","x":144.675,"y":86.805,"rot":0},{"id":"R5C9","base":",","x":163.965,"y":86.805,"rot":0},{"id":"R5C10","base":".","x":183.255,"y":86.805,"rot":0},{"id":"R5C11","base":"/","x":202.545,"y":86.805,"rot":0},{"id":"R5C12","base":"Shift","x":221.835,"y":86.805,"rot":0},{"id":"R5C13","base":"PgUp","x":241.125,"y":86.805,"rot":0},{"id":"R6C1","base":"Ctrl","x":9.645,"y":106.095,"rot":0},{"id":"R6C12","base":"Ctrl","x":221.835,"y":106.095,"rot":0},{"id":"R6C2","base":"Super","x":28.935,"y":106.095,"rot":0},{"id":"R6C11","base":"Fn","x":202.545,"y":106.095,"rot":0},{"id":"R6C3","base":"Alt","x":48.225,"y":106.095,"rot":0},{"id":"R6C10","base":"Alt","x":183.255,"y":106.095,"rot":0},{"id":"R6C13","base":"PgDn","x":241.125,"y":106.095,"rot":0},{"id":"T1","base":"Space","x":85.261,"y":109.945,"rot":20},{"id":"T2","base":"Enter","x":103.388,"y":116.543,"rot":20},{"id":"T3","base":"Del","x":128.092,"y":116.543,"rot":-20},{"id":"T4","base":"Bksp","x":146.219,"y":109.945,"rot":-20}]}}</script>
 <script id="lib">// The lykboard vendor HID protocol (firmware/common/src/protocol.rs) and the calibration flow
 // (firmware/calib/src/main.rs `calibrate`), without any browser API: the page gives it a transport, node gives it a mock.
 // All numbers come from K (the golden constants the Rust test writes, plus the CLI's timings); nothing is written twice.
@@ -421,312 +412,7 @@ function makeLib(K) {
   }
 
 
-  // ======== the config file (firmware/calib/src/config.rs is the other implementation; docs/webhid/FORMAT.md)
-  // A small subset of TOML: # comments, [sections], key = value; values: integers, true/false, "strings", { tables }.
-  const NAME_CHARS = /^[A-Za-z0-9_]+$/;
-  const SECTION_CHARS = /^[A-Za-z0-9_.]+$/;
-  function stripComment(line) {
-    let q = false;
-    for (let i = 0; i < line.length; i++) {
-      if (line[i] === '"') q = !q;
-      else if (line[i] === '#' && !q) return line.slice(0, i);
-    }
-    return line;
-  }
-  function parseValue(str) {
-    const s = str.trim();
-    if (s.startsWith('{')) {
-      if (!s.endsWith('}')) throw new Error('a { table needs its closing }');
-      let rest = s.slice(1, -1).trim();
-      const items = [];
-      while (rest.length) {
-        const eq = rest.indexOf('=');
-        if (eq < 0) throw new Error('expected key = value in the table');
-        const key = rest.slice(0, eq).trim();
-        if (!NAME_CHARS.test(key)) throw new Error('bad key "' + key + '" in the table');
-        const after = rest.slice(eq + 1).replace(/^\s+/, '');
-        let end = after.length, q = false;
-        for (let i = 0; i < after.length; i++) {
-          if (after[i] === '"') q = !q;
-          else if (after[i] === ',' && !q) { end = i; break; }
-        }
-        items.push([key, parseValue(after.slice(0, end))]);
-        rest = after.slice(end).replace(/^,+/, '').trim();
-      }
-      return { t: 'table', v: items };
-    }
-    if (s.startsWith('"')) {
-      if (s.length < 2 || !s.endsWith('"')) throw new Error('a string needs its closing quote');
-      const inner = s.slice(1, -1);
-      if (inner.includes('"') || inner.includes('\\')) throw new Error('strings take no quotes or backslashes');
-      return { t: 'str', v: inner };
-    }
-    if (s === 'true') return { t: 'bool', v: true };
-    if (s === 'false') return { t: 'bool', v: false };
-    if (/^[+-]?[0-9]+$/.test(s)) return { t: 'int', v: parseInt(s, 10) };
-    throw new Error('cannot read value "' + s + '"');
-  }
-  function parseDoc(text) {
-    const doc = { top: [], sections: [] };
-    text.split('\n').forEach((raw, idx) => {
-      const n = idx + 1;
-      const line = stripComment(raw).trim();
-      if (!line) return;
-      try {
-        if (line.startsWith('[')) {
-          if (!line.endsWith(']')) throw new Error('a [section] needs its closing ]');
-          const name = line.slice(1, -1).trim();
-          if (!SECTION_CHARS.test(name)) throw new Error('bad section name "' + name + '"');
-          doc.sections.push({ name, lines: [], n });
-          return;
-        }
-        const eq = line.indexOf('=');
-        if (eq < 0) throw new Error('expected key = value');
-        const key = line.slice(0, eq).trim();
-        if (!NAME_CHARS.test(key)) throw new Error('bad key "' + key + '"');
-        const entry = { key, value: parseValue(line.slice(eq + 1)), n };
-        (doc.sections.length ? doc.sections[doc.sections.length - 1].lines : doc.top).push(entry);
-      } catch (e) { throw new Error('line ' + n + ': ' + e.message); }
-    });
-    return doc;
-  }
-
-  const keyIndex = (id) => { const i = K.key_ids.indexOf(id); if (i < 0) throw new Error('unknown key "' + id + '"'); return i; };
-  const slotOf = (name) => {
-    const i = K.slot_names.indexOf(name);
-    if (i < 0) throw new Error('unknown slot "' + name + '" (one of ' + K.slot_names.join(', ') + ')');
-    return i;
-  };
-  function tableFields(v, names, what) {
-    if (v.t !== 'table') throw new Error(what + ' must be a { table }');
-    for (const [k] of v.v) if (!names.includes(k)) throw new Error(what + ': unknown field "' + k + '"');
-    return names.map((n) => {
-      const m = v.v.filter(([k]) => k === n);
-      if (m.length === 0) throw new Error(what + ': missing ' + n);
-      if (m.length > 1) throw new Error(what + ': ' + n + ' given twice');
-      return m[0][1];
-    });
-  }
-  const asInt = (v, what, max) => {
-    if (v.t !== 'int' || v.v < 0 || v.v > max) throw new Error(what + ' must be a whole number from 0 to ' + max);
-    return v.v;
-  };
-  const asBool = (v, what) => { if (v.t !== 'bool') throw new Error(what + ' must be true or false'); return v.v; };
-  const asStr = (v, what) => { if (v.t !== 'str') throw new Error(what + ' must be a "string"'); return v.v; };
-
-  // KeyParams::validate (RtConfig::validate) of the firmware; config-cases.json holds cases both sides must agree on.
-  function validateKey(p) {
-    const T = K.travel_full;
-    if (p.release_point >= p.actuation) return 'release point must lie below the actuation point';
-    const hyst = p.actuation - p.release_point;
-    if (p.actuation > T || hyst > T || p.rt_press > T || p.rt_release > T || p.top_deadzone > T || p.bottom_deadzone > T) return 'value beyond the full travel';
-    if (hyst === 0 || p.rt_press === 0 || p.rt_release === 0) return 'hysteresis and sensitivities must be non-zero';
-    if (p.top_deadzone + p.bottom_deadzone >= T) return 'dead zones overlap';
-    if (p.actuation >= T - p.bottom_deadzone) return 'actuation point inside the bottom dead zone';
-    if (hyst >= p.actuation || p.actuation - hyst <= p.top_deadzone) return 'release point must lie below actuation and above the top dead zone';
-    return null;
-  }
-  const pairActive = (p) => p.mode !== 0;
-  function pairsConsistent(pairs) {
-    for (let i = 0; i < pairs.length; i++) {
-      const p = pairs[i];
-      if (p.key_a >= K.num_keys || p.key_b >= K.num_keys) return false;
-      if (pairActive(p) && p.key_a === p.key_b) return false;
-      if (p.hysteresis > K.travel_full) return false;
-      if (!pairActive(p)) continue;
-      for (const q of pairs.slice(i + 1)) {
-        if (pairActive(q) && (q.key_a === p.key_a || q.key_b === p.key_a || q.key_a === p.key_b || q.key_b === p.key_b)) return false;
-      }
-    }
-    return true;
-  }
-  function validateWasd(keys, tap) {
-    if (keys.some((k) => k >= K.num_keys)) return 'WASD key out of range';
-    for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) if (keys[i] === keys[j]) return 'WASD keys must be four different keys';
-    return null; // tap length is checked by the firmware too (extras.rs); the page only knows it is a u16
-  }
-
-  // Text -> { slots: [{ keys: Map, pairs: Map, wasd }], calibrationLines }. Nothing is sent anywhere; throws on the first problem.
-  function parseConfig(text) {
-    const doc = parseDoc(text);
-    let fmt = false, ver = false;
-    for (const { key, value, n } of doc.top) {
-      if (key === 'format') { if (value.t !== 'str' || value.v !== K.config_format) throw new Error('line ' + n + ': format must be "' + K.config_format + '"'); fmt = true; }
-      else if (key === 'version') { if (value.t !== 'int' || value.v !== K.config_version) throw new Error('line ' + n + ': this page reads version ' + K.config_version + ' files only'); ver = true; }
-      else throw new Error('line ' + n + ': unknown top-level setting "' + key + '"');
-    }
-    if (!fmt || !ver) throw new Error('the file must start with format = "' + K.config_format + '" and version = ' + K.config_version);
-    const cfg = { slots: K.slot_names.map(() => ({ keys: new Map(), pairs: new Map(), wasd: null })), calibrationLines: 0 };
-    for (const sec of doc.sections) {
-      const dot = sec.name.indexOf('.');
-      const kind = dot < 0 ? sec.name : sec.name.slice(0, dot);
-      const slotName = dot < 0 ? null : sec.name.slice(dot + 1);
-      const at = (n, f) => { try { return f(); } catch (e) { throw new Error('line ' + n + ': ' + e.message); } };
-      if (kind === 'profile' && slotName !== null) {
-        const slot = at(sec.n, () => slotOf(slotName));
-        for (const { key, value, n } of sec.lines) at(n, () => {
-          const idx = keyIndex(key);
-          const f = tableFields(value, ['actuation', 'release_point', 'rapid_trigger', 'rt_press', 'rt_release', 'top_deadzone', 'bottom_deadzone'], key);
-          const p = {
-            actuation: asInt(f[0], 'actuation', 1000), release_point: asInt(f[1], 'release_point', 1000),
-            rapid_trigger: asBool(f[2], 'rapid_trigger'), rt_press: asInt(f[3], 'rt_press', 1000),
-            rt_release: asInt(f[4], 'rt_release', 1000), top_deadzone: asInt(f[5], 'top_deadzone', 1000),
-            bottom_deadzone: asInt(f[6], 'bottom_deadzone', 1000),
-          };
-          const bad = validateKey(p);
-          if (bad) throw new Error(key + ': ' + bad);
-          if (cfg.slots[slot].keys.has(idx)) throw new Error(key + ' given twice in [' + sec.name + ']');
-          cfg.slots[slot].keys.set(idx, p);
-        });
-      } else if (kind === 'socd' && slotName !== null) {
-        const slot = at(sec.n, () => slotOf(slotName));
-        for (const { key, value, n } of sec.lines) at(n, () => {
-          const m = /^pair([0-9]+)$/.exec(key);
-          if (!m || +m[1] >= K.max_socd_pairs) throw new Error('"' + key + '" is not pair0 .. pair' + (K.max_socd_pairs - 1));
-          const idx = +m[1];
-          const f = tableFields(value, ['a', 'b', 'mode', 'hysteresis'], key);
-          const modeName = asStr(f[2], 'mode');
-          const mode = K.socd_modes.indexOf(modeName);
-          if (mode < 0) throw new Error('bad SOCD mode "' + modeName + '"');
-          const p = { key_a: keyIndex(asStr(f[0], 'a')), key_b: keyIndex(asStr(f[1], 'b')), mode, hysteresis: asInt(f[3], 'hysteresis', 1000) };
-          if (cfg.slots[slot].pairs.has(idx)) throw new Error(key + ' given twice in [' + sec.name + ']');
-          cfg.slots[slot].pairs.set(idx, p);
-        });
-      } else if (kind === 'wasd' && slotName !== null) {
-        const slot = at(sec.n, () => slotOf(slotName));
-        at(sec.n, () => {
-          const f = tableFields({ t: 'table', v: sec.lines.map((l) => [l.key, l.value]) }, ['mode', 'w', 'a', 's', 'd', 'tap_scans'], sec.name);
-          const modeName = asStr(f[0], 'mode');
-          const mode = K.wasd_modes.indexOf(modeName);
-          if (mode < 0) throw new Error('bad WASD mode "' + modeName + '"');
-          const keys = f.slice(1, 5).map((v) => keyIndex(asStr(v, 'a WASD key')));
-          const tap = asInt(f[5], 'tap_scans', 65535);
-          const bad = validateWasd(keys, tap);
-          if (bad) throw new Error(bad);
-          cfg.slots[slot].wasd = { mode, keys, tap };
-        });
-      } else if (kind === 'calibration' && slotName === null) {
-        for (const { key, value, n } of sec.lines) at(n, () => {
-          keyIndex(key);
-          if (value.t !== 'table') throw new Error(key + ' must be a { table }');
-          cfg.calibrationLines++;
-        });
-      } else throw new Error('line ' + sec.n + ': unknown section [' + sec.name + ']');
-    }
-    for (const s of cfg.slots) {
-      const given = [...s.pairs.values()].filter(pairActive);
-      if (!pairsConsistent(given)) throw new Error('a SOCD pair is invalid, or a key is in two active pairs');
-    }
-    return cfg;
-  }
-
-  // ---- reading the whole board (what `config dump` reads)
-  async function readDevice(board) {
-    const dev = { slots: [], statuses: null };
-    for (let slot = 0; slot < K.slot_names.length; slot++) {
-      const keys = [];
-      for (let first = 0; first < K.num_keys; first += K.keys_per_profile_read) {
-        const a = await board.call(enc.getProfile(slot, first));
-        if (a.type !== 'profile_keys') throw new Error('board refused: ' + (a.type === 'ack' ? statusName(a.status) : 'unexpected answer'));
-        keys.push(...a.keys.slice(0, a.count));
-      }
-      const pairs = [];
-      for (let p = 0; p < K.max_socd_pairs; p++) {
-        const a = await board.call(enc.getSocd(slot, p));
-        if (a.type !== 'socd') throw new Error('board refused: ' + (a.type === 'ack' ? statusName(a.status) : 'unexpected answer'));
-        pairs.push({ key_a: a.key_a, key_b: a.key_b, mode: a.mode, hysteresis: a.hysteresis });
-      }
-      const x = await board.call(enc.getExtras(slot));
-      if (x.type !== 'extras') throw new Error('board refused: ' + (x.type === 'ack' ? statusName(x.status) : 'unexpected answer'));
-      dev.slots.push({ keys, pairs, wasd: { mode: x.mode, keys: x.wasd, tap: x.tap_hold } });
-    }
-    dev.statuses = await board.statuses();
-    return dev;
-  }
-
-  const keyLine = (id, k) => id + ' = { actuation = ' + k.actuation + ', release_point = ' + k.release_point + ', rapid_trigger = ' + k.rapid_trigger +
-    ', rt_press = ' + k.rt_press + ', rt_release = ' + k.rt_release + ', top_deadzone = ' + k.top_deadzone + ', bottom_deadzone = ' + k.bottom_deadzone + ' }';
-  const pairLine = (i, p) => 'pair' + i + ' = { a = "' + K.key_ids[p.key_a] + '", b = "' + K.key_ids[p.key_b] + '", mode = "' + K.socd_modes[p.mode] + '", hysteresis = ' + p.hysteresis + ' }';
-
-  // The device (as readDevice returns it) as file text: byte for byte what `lykboard-calib config dump` writes.
-  function dumpText(dev) {
-    const out = [
-      '# lykboard settings. Edit and `lykboard-calib config apply FILE`, or open it in docs/webhid/index.html.',
-      '# Travel values are thousandths of the calibrated travel (0..1000). Format: docs/webhid/FORMAT.md.',
-      'format = "' + K.config_format + '"', 'version = ' + K.config_version,
-    ];
-    K.slot_names.forEach((name, slot) => {
-      const s = dev.slots[slot];
-      out.push('', '[profile.' + name + ']');
-      s.keys.forEach((k, i) => out.push(keyLine(K.key_ids[i], k)));
-      out.push('', '[socd.' + name + ']');
-      s.pairs.forEach((p, i) => out.push(pairLine(i, p)));
-      out.push('', '[wasd.' + name + ']', 'mode = "' + K.wasd_modes[s.wasd.mode] + '"');
-      ['w', 'a', 's', 'd'].forEach((l, n) => out.push(l + ' = "' + K.key_ids[s.wasd.keys[n]] + '"'));
-      out.push('tap_scans = ' + s.wasd.tap);
-    });
-    out.push('', '# Read only: `lykboard-calib calibrate` writes this; apply ignores it.', '[calibration]');
-    dev.statuses.forEach((k, i) => {
-      const id = K.key_ids[i];
-      if (k.flags & K.flag.DISABLED) out.push(id + ' = { disabled = true }');
-      else if (!(k.flags & K.flag.CALIBRATED)) out.push(id + ' = { uncalibrated = true }');
-      else out.push(id + ' = { rest = ' + k.rest + ', bottom = ' + k.bottom + ', noise = ' + k.noise + ', noise_bottom = ' + k.noise_bottom + ' }');
-    });
-    return out.join('\n') + '\n';
-  }
-
-  const keyChanges = (a, b) => ['actuation', 'release_point', 'rapid_trigger', 'rt_press', 'rt_release', 'top_deadzone', 'bottom_deadzone']
-    .filter((f) => a[f] !== b[f]).map((f) => f + ' ' + a[f] + ' -> ' + b[f]).join(', ');
-  const pairText = (p) => K.key_ids[p.key_a] + ' / ' + K.key_ids[p.key_b] + ' ' + K.socd_modes[p.mode] + ' (hysteresis ' + p.hysteresis + ')';
-  const wasdText = (w) => K.wasd_modes[w.mode] + ' on ' + w.keys.map((k) => K.key_ids[k]).join(' ') + ', taps ' + w.tap;
-
-  // What applying `cfg` to `dev` changes: { lines, writes: [Uint8Array], slots: [changed slot numbers] }. The same changes, in the
-  // same order, as `config apply` (the wording of the lines differs a little).
-  function plan(dev, cfg) {
-    const lines = [], writes = [], slots = [];
-    cfg.slots.forEach((sc, slot) => {
-      const name = K.slot_names[slot], before = writes.length, have = dev.slots[slot];
-      for (const [i, p] of [...sc.keys].sort((a, b) => a[0] - b[0])) {
-        if (keyChanges(have.keys[i], p)) {
-          lines.push('profile ' + name + ' ' + K.key_ids[i] + ': ' + keyChanges(have.keys[i], p));
-          writes.push(enc.setKeyParams(slot, K.field_all, p, [i]));
-        }
-      }
-      if (sc.pairs.size) {
-        const all = have.pairs.map((p) => ({ ...p }));
-        for (const [i, p] of sc.pairs) all[i] = p;
-        if (!pairsConsistent(all.filter(pairActive))) throw new Error('[socd.' + name + ']: with the pairs the file does not mention, a key is in two active pairs');
-        for (const [i, p] of [...sc.pairs].sort((a, b) => a[0] - b[0])) {
-          const h = have.pairs[i];
-          if (h.key_a !== p.key_a || h.key_b !== p.key_b || h.mode !== p.mode || h.hysteresis !== p.hysteresis) {
-            lines.push('socd ' + name + ' pair' + i + ': ' + pairText(h) + ' -> ' + pairText(p));
-            writes.push(enc.setSocd(slot, i, p));
-          }
-        }
-      }
-      if (sc.wasd) {
-        const h = have.wasd, w = sc.wasd;
-        if (h.mode !== w.mode || h.tap !== w.tap || h.keys.some((k, n) => k !== w.keys[n])) {
-          lines.push('wasd ' + name + ': ' + wasdText(h) + ' -> ' + wasdText(w));
-          writes.push(enc.setExtras(slot, w.mode, w.keys, w.tap));
-        }
-      }
-      if (writes.length !== before) slots.push(slot);
-    });
-    return { lines, writes, slots };
-  }
-
-  // Sends a plan; with `save` also saves each changed slot to flash (which makes the active slot the boot slot).
-  async function applyPlan(board, pl, save) {
-    for (const w of pl.writes) await board.expectOk(w);
-    if (save) for (const s of pl.slots) await board.expectOk(enc.saveProfile(s));
-  }
-
-  // The same text as the firmware's `config pull` file name: lykboard-config-<stamp>.toml
-  const downloadName = (d) => K.config_prefix + d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') +
-    '-' + String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0') + String(d.getSeconds()).padStart(2, '0') + '.' + K.config_ext;
-
-  return { parseDoc, parseConfig, readDevice, dumpText, plan, applyPlan, downloadName, validateKey, enc, decode, isEvent, statusName, Board, keyCal, pressWait, calibrate };
+  return { enc, decode, isEvent, statusName, Board, keyCal, pressWait, calibrate };
 }
 
 if (typeof module !== 'undefined') module.exports = { makeLib };
@@ -743,7 +429,7 @@ const keyName = (i) => keys[i].id + ' (' + keys[i].base + ')';
 const pct = (v) => (v / 10).toFixed(1) + ' %';
 
 let device = null, board = null, busy = false, cancel = false, liveOn = false, liveRun = 0;
-let configText = '', pending = null, statuses = null, profile = null, selected = -1, mode = 'idle', progressDone = [];
+let statuses = null, profile = null, selected = -1, mode = 'idle', progressDone = [];
 const els = [];
 
 function log(t) { const l = $('log'); l.textContent += t + '\n'; l.scrollTop = l.scrollHeight; }
@@ -758,9 +444,6 @@ function buttons() {
   $('refresh').disabled = !on || busy;
   $('profile').disabled = !on || busy;
   $('live').disabled = !on || busy;
-  $('cfgread').disabled = !on || busy;
-  $('cfgapply').disabled = !on || busy || !pending || pending.writes.length === 0;
-  $('cfgdownload').disabled = !configText;
 }
 
 // ---- the key map
@@ -918,7 +601,7 @@ async function readStatus() {
 function lost(e) {
   // the board went away or stopped answering
   liveRun++;
-  board = null; device = null; busy = false; pending = null;
+  board = null; device = null; busy = false;
   mode = statuses ? 'result' : 'idle';
   setState('not connected', 'muted');
   showError(e);
@@ -1016,60 +699,6 @@ async function calibrate() {
   busy = false; $('bar').hidden = true; buttons(); paint();
   if (board) startLive();
 }
-
-// ---- the settings file
-function cfgState(t, cls) { const e = $('cfgstate'); e.textContent = t; e.className = cls || 'muted'; }
-
-// Checks the text, compares it with a fresh read of the device, shows what applying would change.
-async function showPlan() {
-  pending = null; $('cfgdiff').textContent = '';
-  let cfg;
-  try { cfg = lib.parseConfig(configText); } catch (e) { cfgState('The file does not check out, nothing was sent: ' + e.message, 'err'); buttons(); return; }
-  if (!board) { cfgState('The file checks out. Connect to compare it with the board.', 'ok'); buttons(); return; }
-  const dev = await lib.readDevice(board);
-  pending = lib.plan(dev, cfg);
-  $('cfgdiff').textContent = pending.lines.join('\n');
-  cfgState(pending.writes.length ? pending.writes.length + ' changes would be written to the board.' : 'The board already has these settings.' +
-    (cfg.calibrationLines ? ' (The calibration section is not applied.)' : ''), pending.writes.length ? 'warn' : 'ok');
-  buttons();
-}
-
-$('cfgread').addEventListener('click', () => guarded(async () => {
-  liveRun++;
-  const dev = await lib.readDevice(board);
-  configText = lib.dumpText(dev);
-  cfgState('Read from the device (' + configText.split('\n').length + ' lines).', 'ok');
-  $('cfgdiff').textContent = '';
-  pending = null; buttons(); startLive();
-}));
-$('cfgdownload').addEventListener('click', () => {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([configText], { type: 'text/plain' }));
-  a.download = lib.downloadName(new Date());
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  cfgState('Downloaded ' + a.download + '. Run `lykboard-calib config pull` to take it.', 'ok');
-});
-$('cfgfile').addEventListener('change', async (ev) => {
-  const f = ev.target.files[0];
-  if (!f) return;
-  configText = await f.text();
-  buttons();
-  guarded(async () => { liveRun++; await showPlan(); startLive(); });
-});
-$('cfgapply').addEventListener('click', () => guarded(async () => {
-  if (!pending || !pending.writes.length) return;
-  const save = $('cfgsave').checked;
-  if (!confirm('Write ' + pending.writes.length + ' changes to the board' + (save ? ' and save them to flash' : ' (RAM only until saved)') + '?')) return;
-  liveRun++; busy = true; buttons();
-  try {
-    await lib.applyPlan(board, pending, save);
-    log('applied ' + pending.writes.length + ' changes' + (save ? ', saved' : ''));
-  } finally { busy = false; }
-  await showPlan();
-  if (profile) profile = await board.profile(), renderProfile();
-  startLive();
-}));
 
 $('connect').addEventListener('click', connect);
 $('disconnect').addEventListener('click', disconnect);

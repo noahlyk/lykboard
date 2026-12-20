@@ -30,31 +30,13 @@ timings = {
     "rest_wait_s": cli_number(r"Measuring rest levels in (\d+) s", "the hands-off wait"),
 }
 
-# The config file's identity, from the CLI's config.rs (the page names and reads files exactly like it).
-cfg_rs = (fw / "calib/src/config.rs").read_text()
-
-
-def cfg_const(name, kind):
-    m = re.search(rf'pub const {name}: {kind} = "?([^";]+)"?;', cfg_rs)
-    if not m:
-        sys.exit(f"build-webhid: cannot find {name} in firmware/calib/src/config.rs")
-    return m.group(1)
-
-
-config = {
-    "config_format": cfg_const("FORMAT", "&str"),
-    "config_version": int(cfg_const("VERSION", "i64")),
-    "config_prefix": cfg_const("DOWNLOAD_PREFIX", "&str"),
-    "config_ext": cfg_const("EXT", "&str"),
-}
-
 # Key index = position in layout.json (the firmware's key table is generated from the same file).
 keys = [{"id": k["id"], "base": k["base"], "x": k["x"], "y": k["y"], "rot": k["rot"]} for k in layout["keys"]]
 if len(keys) != golden["constants"]["num_keys"]:
     sys.exit("build-webhid: layout.json and the golden file disagree on the key count; regenerate the golden file")
 
 data = {
-    "K": {**golden["constants"], **timings, **config, "key_ids": [k["id"] for k in keys]},
+    "K": {**golden["constants"], **timings, "key_ids": [k["id"] for k in keys]},
     "layout": {"pitch": layout["pitch"], "keycap": layout["keycap"], "area": layout["keyArea"], "keys": keys},
 }
 

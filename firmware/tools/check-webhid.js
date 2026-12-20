@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 // Checks that docs/webhid/index.html cannot drift from the Rust side:
 //   - its constants are the ones the Rust test wrote (firmware/common/tests/golden/webhid.json), the CLI's calibration
-//     timings (firmware/calib/src/main.rs), the config file identity (config.rs) and pcb/layout.json
+//     timings (firmware/calib/src/main.rs) and pcb/layout.json
 //   - its JavaScript codec writes the requests and reads the answers byte for byte as the Rust encoder/decoder
 //   - its calibration flow, run against a mock board that replays Rust-encoded exchanges, sends the same requests
 //     in the same order as the CLI and ends the same way
-//   - its config parser agrees with the Rust one on firmware/calib/golden/config-cases.txt, reads and rewrites the
-//     Rust dump (firmware/calib/golden/config-default.toml) byte for byte
+//   (The page no longer reads or writes the settings file: the board is the only source, `lykboard-calib config` the editor.)
 //   node firmware/tools/check-webhid.js [page.html]
 // What it cannot check: WebHID itself, the page's drawing and buttons (a browser and a board are needed).
 'use strict';
@@ -33,7 +32,6 @@ const K = DATA.K;
 const golden = JSON.parse(read('firmware', 'common', 'tests', 'golden', 'webhid.json'));
 const layout = JSON.parse(read('pcb', 'layout.json'));
 const cli = read('firmware', 'calib', 'src', 'main.rs');
-const cfgRs = read('firmware', 'calib', 'src', 'config.rs');
 // the lib text the page carries is what runs here
 const mod = { exports: {} };
 new Function('module', grab('lib'))(mod);
@@ -51,11 +49,6 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     assert.strictEqual(K.skip_after_s, num(/const SKIP_AFTER: Duration = Duration::from_secs\((\d+)\);/, 'SKIP_AFTER'));
     assert.strictEqual(K.give_up_after_s, num(/const GIVE_UP_AFTER: Duration = Duration::from_secs\((\d+)\);/, 'GIVE_UP_AFTER'));
     assert.strictEqual(K.rest_wait_s, num(/Measuring rest levels in (\d+) s/, 'the hands-off wait'));
-    const c = (n) => cfgRs.match(new RegExp('pub const ' + n + ': [^=]+ = "?([^";]+)"?;'))[1];
-    assert.strictEqual(K.config_format, c('FORMAT'));
-    assert.strictEqual(K.config_version, +c('VERSION'));
-    assert.strictEqual(K.config_prefix, c('DOWNLOAD_PREFIX'));
-    assert.strictEqual(K.config_ext, c('EXT'));
     assert.deepStrictEqual(K.key_ids, layout.keys.map((k) => k.id));
     assert.deepStrictEqual(DATA.layout.keys.map((k) => [k.id, k.base, k.x, k.y, k.rot]), layout.keys.map((k) => [k.id, k.base, k.x, k.y, k.rot]));
     assert.strictEqual(layout.keys.length, K.num_keys);
@@ -169,84 +162,6 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     assert.strictEqual(lib.pressWait(K.max_skipped, s(K.skip_after_s) - 1), 'wait');
     assert.strictEqual(lib.pressWait(K.max_skipped + 1, s(K.skip_after_s)), 'wait');
     assert.strictEqual(lib.pressWait(K.max_skipped + 1, s(K.give_up_after_s)), 'give_up');
-  });
-
-  // ---- the config file
-  const goldenToml = fs.readFileSync(path.join(root, 'firmware', 'calib', 'golden', 'config-default.toml'), 'utf8');
-  // the device the default dump describes, rebuilt from the file
-  function deviceFrom(text) {
-    const cfg = lib.parseConfig(text);
-    const doc = lib.parseDoc(text);
-    const cal = doc.sections.find((s) => s.name === 'calibration').lines;
-    const field = (v, n) => (v.v.find(([k]) => k === n) || [0, { v: 0 }])[1].v;
-    return {
-      slots: cfg.slots.map((s) => ({
-        keys: [...s.keys].sort((a, b) => a[0] - b[0]).map((e) => e[1]),
-        pairs: [...s.pairs].sort((a, b) => a[0] - b[0]).map((e) => e[1]),
-        wasd: s.wasd,
-      })),
-      statuses: cal.map((l) => ({
-        flags: field(l.value, 'disabled') ? K.flag.DISABLED : field(l.value, 'uncalibrated') ? 0 : K.flag.CALIBRATED,
-        rest: field(l.value, 'rest'), bottom: field(l.value, 'bottom'), noise: field(l.value, 'noise'), noise_bottom: field(l.value, 'noise_bottom'),
-      })),
-    };
-  }
-  await test('config: reads the Rust dump and writes it back byte for byte', () => {
-    const dev = deviceFrom(goldenToml);
-    assert.strictEqual(dev.slots.length, K.slot_names.length);
-    assert.strictEqual(dev.slots[0].keys.length, K.num_keys);
-    assert.strictEqual(lib.dumpText(dev), goldenToml);
-  });
-  await test('config: the default dump changes nothing', () => {
-    const dev = deviceFrom(goldenToml);
-    assert.strictEqual(lib.plan(dev, lib.parseConfig(goldenToml)).writes.length, 0);
-  });
-  await test('config: an edit becomes the same bytes as the Rust encoder', () => {
-    const dev = deviceFrom(goldenToml);
-    const sec = goldenToml.indexOf('[profile.typing]');
-    const edited = goldenToml.slice(0, sec) + goldenToml.slice(sec).replace('actuation = ', 'actuation = 5');
-    // 5xxx is beyond the travel: refused before anything is planned
-    assert.throws(() => lib.parseConfig(edited), /actuation must be a whole number/);
-    const cur = dev.slots[1].keys[0];
-    const want = { ...cur, rt_press: cur.rt_press + 1 };
-    const t = goldenToml.slice(0, sec) + goldenToml.slice(sec).replace('rt_press = ' + cur.rt_press, 'rt_press = ' + want.rt_press);
-    const pl = lib.plan(dev, lib.parseConfig(t));
-    assert.strictEqual(pl.writes.length, 1);
-    assert.strictEqual(hex(pl.writes[0]), hex(E.setKeyParams(1, K.field_all, want, [0])));
-    assert.deepStrictEqual(pl.slots, [1]);
-    assert.ok(/^profile typing R1C1: rt_press \d+ -> \d+$/.test(pl.lines[0]), pl.lines[0]);
-  });
-  await test('config: apply runs through the board (writes, then saves on request)', async () => {
-    const dev = deviceFrom(goldenToml);
-    const cur = dev.slots[2].wasd;
-    const t = goldenToml.replace(new RegExp('(\\[wasd\\.steno\\][^\\[]*?)tap_scans = ' + cur.tap), '$1tap_scans = ' + (cur.tap + 1));
-    const pl = lib.plan(dev, lib.parseConfig(t));
-    assert.strictEqual(pl.writes.length, 1);
-    const steps = [
-      { req: hex(pl.writes[0]), resp: hex(frame(K.cmd.SET_EXTRAS, 0)) },
-      { req: hex(E.saveProfile(2)), resp: hex(frame(K.cmd.SAVE_PROFILE, 0)) },
-    ];
-    const m = mockBoard(steps);
-    await lib.applyPlan(new lib.Board(m.t, { timeoutMs: 300 }), pl, true);
-    assert.ok(m.done());
-  });
-  // the shared cases
-  const cases = [];
-  for (const line of read('firmware', 'calib', 'golden', 'config-cases.txt').split(/(?<=\n)/)) {
-    const h = /^=== (.*) \| (ok|err)\s*$/.exec(line);
-    if (h) cases.push({ name: h[1], ok: h[2] === 'ok', text: '' });
-    else if (cases.length) cases[cases.length - 1].text += line;
-  }
-  await test('config: enough shared cases', () => assert.ok(cases.length > 20));
-  for (const c of cases) {
-    await test('config case: ' + c.name, () => {
-      let err = null;
-      try { lib.parseConfig(c.text); } catch (e) { err = e; }
-      assert.strictEqual(err === null, c.ok, 'the Rust parser says ' + (c.ok ? 'ok' : 'error') + '; the page says ' + (err ? err.message : 'ok'));
-    });
-  }
-  await test('config: file name', () => {
-    assert.strictEqual(lib.downloadName(new Date(2026, 11, 20, 9, 5, 7)), 'lykboard-config-20261220-090507.toml');
   });
 
   console.log(checks - failures + ' of ' + checks + ' checks pass');

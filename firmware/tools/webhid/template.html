@@ -108,17 +108,8 @@ progress { width: 100%; height: 10px; }
 </div>
 
 <div class="card">
-  <h2 style="margin-top:0">Settings file</h2>
-  <p class="muted">The profiles, SOCD pairs and WASD of every slot as one text file, the same file <code>lykboard-calib config</code> reads and writes. Download it, edit it if you like, then run <code>lykboard-calib config pull</code> (it takes the newest download, shows the diff and asks), or load a file here and apply it. The calibration section is read only.</p>
-  <div class="row">
-    <button id="cfgread" disabled>Read from device</button>
-    <button id="cfgdownload" disabled>Download file</button>
-    <label class="row muted">Load file: <input type="file" id="cfgfile" accept=".toml,.txt,text/plain"></label>
-    <button id="cfgapply" disabled>Apply to device</button>
-    <label class="muted"><input type="checkbox" id="cfgsave"> also save to flash</label>
-  </div>
-  <p id="cfgstate" class="muted">Nothing read yet.</p>
-  <pre id="cfgdiff"></pre>
+  <h2 style="margin-top:0">Settings</h2>
+  <p class="muted">The board is the only copy of its settings. Read and change them from a terminal: <code>lykboard-calib config dump</code> prints them as text, <code>lykboard-calib config edit</code> opens them in your editor and applies what you changed. This page shows status, calibration and the active profile, and does not write settings.</p>
 </div>
 
 <div class="card"><pre id="log"></pre></div>
@@ -138,7 +129,7 @@ const keyName = (i) => keys[i].id + ' (' + keys[i].base + ')';
 const pct = (v) => (v / 10).toFixed(1) + ' %';
 
 let device = null, board = null, busy = false, cancel = false, liveOn = false, liveRun = 0;
-let configText = '', pending = null, statuses = null, profile = null, selected = -1, mode = 'idle', progressDone = [];
+let statuses = null, profile = null, selected = -1, mode = 'idle', progressDone = [];
 const els = [];
 
 function log(t) { const l = $('log'); l.textContent += t + '\n'; l.scrollTop = l.scrollHeight; }
@@ -153,9 +144,6 @@ function buttons() {
   $('refresh').disabled = !on || busy;
   $('profile').disabled = !on || busy;
   $('live').disabled = !on || busy;
-  $('cfgread').disabled = !on || busy;
-  $('cfgapply').disabled = !on || busy || !pending || pending.writes.length === 0;
-  $('cfgdownload').disabled = !configText;
 }
 
 // ---- the key map
@@ -313,7 +301,7 @@ async function readStatus() {
 function lost(e) {
   // the board went away or stopped answering
   liveRun++;
-  board = null; device = null; busy = false; pending = null;
+  board = null; device = null; busy = false;
   mode = statuses ? 'result' : 'idle';
   setState('not connected', 'muted');
   showError(e);
@@ -411,60 +399,6 @@ async function calibrate() {
   busy = false; $('bar').hidden = true; buttons(); paint();
   if (board) startLive();
 }
-
-// ---- the settings file
-function cfgState(t, cls) { const e = $('cfgstate'); e.textContent = t; e.className = cls || 'muted'; }
-
-// Checks the text, compares it with a fresh read of the device, shows what applying would change.
-async function showPlan() {
-  pending = null; $('cfgdiff').textContent = '';
-  let cfg;
-  try { cfg = lib.parseConfig(configText); } catch (e) { cfgState('The file does not check out, nothing was sent: ' + e.message, 'err'); buttons(); return; }
-  if (!board) { cfgState('The file checks out. Connect to compare it with the board.', 'ok'); buttons(); return; }
-  const dev = await lib.readDevice(board);
-  pending = lib.plan(dev, cfg);
-  $('cfgdiff').textContent = pending.lines.join('\n');
-  cfgState(pending.writes.length ? pending.writes.length + ' changes would be written to the board.' : 'The board already has these settings.' +
-    (cfg.calibrationLines ? ' (The calibration section is not applied.)' : ''), pending.writes.length ? 'warn' : 'ok');
-  buttons();
-}
-
-$('cfgread').addEventListener('click', () => guarded(async () => {
-  liveRun++;
-  const dev = await lib.readDevice(board);
-  configText = lib.dumpText(dev);
-  cfgState('Read from the device (' + configText.split('\n').length + ' lines).', 'ok');
-  $('cfgdiff').textContent = '';
-  pending = null; buttons(); startLive();
-}));
-$('cfgdownload').addEventListener('click', () => {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([configText], { type: 'text/plain' }));
-  a.download = lib.downloadName(new Date());
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  cfgState('Downloaded ' + a.download + '. Run `lykboard-calib config pull` to take it.', 'ok');
-});
-$('cfgfile').addEventListener('change', async (ev) => {
-  const f = ev.target.files[0];
-  if (!f) return;
-  configText = await f.text();
-  buttons();
-  guarded(async () => { liveRun++; await showPlan(); startLive(); });
-});
-$('cfgapply').addEventListener('click', () => guarded(async () => {
-  if (!pending || !pending.writes.length) return;
-  const save = $('cfgsave').checked;
-  if (!confirm('Write ' + pending.writes.length + ' changes to the board' + (save ? ' and save them to flash' : ' (RAM only until saved)') + '?')) return;
-  liveRun++; busy = true; buttons();
-  try {
-    await lib.applyPlan(board, pending, save);
-    log('applied ' + pending.writes.length + ' changes' + (save ? ', saved' : ''));
-  } finally { busy = false; }
-  await showPlan();
-  if (profile) profile = await board.profile(), renderProfile();
-  startLive();
-}));
 
 $('connect').addEventListener('click', connect);
 $('disconnect').addEventListener('click', disconnect);
