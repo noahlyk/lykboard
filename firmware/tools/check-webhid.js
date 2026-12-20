@@ -64,6 +64,7 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     cal_rest: () => E.calRest(), cal_press: () => E.calPress(), cal_progress: () => E.calProgress(),
     cal_save: () => E.calSave(false), cal_save_partial: () => E.calSave(true), cal_abort: () => E.calAbort(),
     profile_info: () => E.profileInfo(), get_profile_1_0: () => E.getProfile(1, 0), get_profile_2_72: () => E.getProfile(2, 72),
+    get_stroke_2: () => E.getStroke(2),
     get_socd_3_7: () => E.getSocd(3, 7), get_extras_2: () => E.getExtras(2), save_profile_1: () => E.saveProfile(1),
     set_key_params: () => E.setKeyParams(2, K.field_all, { actuation: 333, release_point: 300, rapid_trigger: true, rt_press: 21, rt_release: 22, top_deadzone: 23, bottom_deadzone: 24 }, [0, 9, 75]),
     set_socd: () => E.setSocd(1, 5, { key_a: 3, key_b: 70, mode: K.socd_modes.indexOf('depth'), hysteresis: 150 }),
@@ -81,6 +82,43 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
   for (const v of golden.vectors.answers) {
     await test('answer ' + v.name, () => assert.deepStrictEqual(lib.decode(v.request, unhex(v.bytes)), v.expect));
   }
+
+  // ---- Plover HID: the constants the page shows, and the steno slot's mode read through the codec
+  await test('plover: the descriptor is the Plover HID README\'s, byte for byte', () => {
+    const readme = [0x06, 0x50, 0xff, 0x0a, 0x56, 0x4c, 0xa1, 0x02, 0x85, 0x50, 0x25, 0x01, 0x75, 0x01, 0x95, 0x40,
+      0x05, 0x0a, 0x19, 0x00, 0x29, 0x3f, 0x81, 0x02, 0xc0];
+    assert.strictEqual(K.plover.descriptor, hex(Uint8Array.from(readme)));
+    assert.strictEqual(K.plover.usage_page, 0xff50);
+    assert.strictEqual(K.plover.usage, 0x4c56);
+    assert.strictEqual(K.plover.report_id, 0x50);
+    assert.strictEqual(K.plover.report_len, 9);
+    assert.strictEqual(K.plover.interface, 7);
+  });
+  await test('plover: the key order is the README\'s and the board map names only keys that exist', () => {
+    const first = 'S1- T- K- P- W- H- R- A- O- *1 -E -U -F -R -P -B -L -G -T -S -D -Z #1 S2- *2 *3 *4 #2 #3 #4 #5 #6 #7 #8 #9 #A #B #C'.split(' ');
+    assert.deepStrictEqual(K.plover.key_names.slice(0, first.length), first);
+    assert.strictEqual(K.plover.key_names.length, 64);
+    assert.strictEqual(K.plover.key_names[63], 'X26');
+    const seen = new Set();
+    for (const [id, name] of K.plover.map) {
+      assert.ok(K.key_ids.includes(id), id);
+      assert.ok(K.plover.key_names.includes(name), name);
+      assert.ok(!seen.has(name), name + ' twice');
+      seen.add(name);
+    }
+    assert.strictEqual(K.plover.map.length, 36);
+  });
+  await test('plover: the steno slot\'s mode is read with one request, as the Rust session says', async () => {
+    const m = mockBoard(golden.sessions.plover_read);
+    const board = new lib.Board(m.t, { timeoutMs: 300 });
+    assert.deepStrictEqual(await board.plover(), { slot: 2, enabled: false, mode: 'machine' });
+    assert.ok(m.done());
+  });
+  await test('plover: an older firmware that refuses the request reads as no support, not an error', async () => {
+    const t = { send: async () => { const b = new Uint8Array(K.report_len); b[0] = K.cmd.GET_STROKE; b[1] = K.status_names.indexOf('UnknownCommand'); t.cb(b); }, onReport: (cb) => { t.cb = cb; } };
+    assert.ok(K.status_names.includes('UnknownCommand'));
+    assert.strictEqual(await new lib.Board(t, { timeoutMs: 300 }).plover(), null);
+  });
 
   // ---- the calibration flow against a mock board
   const frame = (first, ...rest) => { const b = new Uint8Array(K.report_len); b[0] = first; rest.forEach((v, i) => { b[1 + i] = v; }); return b; };

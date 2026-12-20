@@ -96,14 +96,20 @@ fn reports_are_golden_bytes_for_a_stroke_a_star_a_number_and_the_join_keys() {
     b.tap(Y);
     assert_eq!(
         b.plover,
-        [[0x50, 0, 0b10, 0, 0, 0, 0, 0, 0], [0x50, 0, 0, 0, 0, 0, 0, 0, 0]]
+        [
+            [0x50, 0, 0b10, 0, 0, 0, 0, 0, 0],
+            [0x50, 0, 0, 0, 0, 0, 0, 0, 0]
+        ]
     );
     // the number key 2 is #2 (bit 27)
     b.plover.clear();
     b.tap(NUM2);
     assert_eq!(
         b.plover,
-        [[0x50, 0, 0, 0, 0b1000, 0, 0, 0, 0], [0x50, 0, 0, 0, 0, 0, 0, 0, 0]]
+        [
+            [0x50, 0, 0, 0, 0b1000, 0, 0, 0, 0],
+            [0x50, 0, 0, 0, 0, 0, 0, 0, 0]
+        ]
     );
     // the join keys: T is X1 (bit 38), G is X2 (bit 39)
     b.plover.clear();
@@ -126,7 +132,11 @@ fn no_report_without_a_change() {
     b.set(Q, true);
     assert_eq!(b.plover.len(), 1);
     b.wait(500);
-    assert_eq!(b.plover.len(), 1, "500 scans with the same key down: nothing");
+    assert_eq!(
+        b.plover.len(),
+        1,
+        "500 scans with the same key down: nothing"
+    );
     // a key that is not a steno key changes nothing
     b.set("R6C11", true);
     b.set("R6C11", false);
@@ -144,20 +154,29 @@ fn mirror_leaves_the_typing_and_the_brain_untouched() {
         let mut mirror = steno_board(brain, Mode::Mirror);
         script(&mut off);
         script(&mut mirror);
-        assert_eq!(off.reports, mirror.reports, "brain {brain}: keyboard reports");
+        assert_eq!(
+            off.reports, mirror.reports,
+            "brain {brain}: keyboard reports"
+        );
         assert_eq!(off.seen, mirror.seen, "brain {brain}");
         assert_eq!(off.consumers, mirror.consumers);
         assert_eq!(off.cmds, mirror.cmds);
         assert_eq!(off.link.pending(), mirror.link.pending(), "brain {brain}");
         assert_eq!(off.keys.dropped, mirror.keys.dropped);
-        assert_eq!(drain(&mut off.link, off.ms), drain(&mut mirror.link, mirror.ms));
+        assert_eq!(
+            drain(&mut off.link, off.ms),
+            drain(&mut mirror.link, mirror.ms)
+        );
         assert!(off.plover.is_empty());
         assert!(!mirror.plover.is_empty(), "brain {brain}: and it reports");
         if brain {
             assert!(mirror.link.pending() > 0, "the brain got its strokes");
             assert!(mirror.seen.is_empty(), "steno keys type nothing");
         } else {
-            assert!(!mirror.seen.is_empty(), "no brain: plain letters, as before");
+            assert!(
+                !mirror.seen.is_empty(),
+                "no brain: plain letters, as before"
+            );
         }
     }
 }
@@ -221,7 +240,11 @@ fn leaving_steno_with_a_key_down_lets_it_go_and_the_release_sends_nothing_more()
         // the profile switches at once (a focus change from the host)
         b.focus(TYPING);
         assert_eq!(b.slot(), TYPING);
-        assert_eq!(b.plover, [encode(0)], "{mode:?}: the host sees both keys up");
+        assert_eq!(
+            b.plover,
+            [encode(0)],
+            "{mode:?}: the host sees both keys up"
+        );
         b.set(Q, false);
         b.set(W, false);
         b.wait(20);
@@ -242,7 +265,10 @@ fn a_key_held_when_steno_is_entered_is_reported_only_after_it_has_come_up() {
     b.host(STENO);
     assert_eq!(b.slot(), STENO);
     b.wait(20);
-    assert!(b.plover.is_empty(), "held through the switch: no half stroke");
+    assert!(
+        b.plover.is_empty(),
+        "held through the switch: no half stroke"
+    );
     b.set(W, true);
     assert_eq!(b.plover, [encode(0b10)], "only the key pressed in steno");
     b.set(W, false);
@@ -259,7 +285,10 @@ fn leaving_machine_mode_with_a_key_held_does_not_type_it() {
     assert!(b.seen.is_empty());
     set_mode(&mut b, Mode::Off);
     b.wait(20);
-    assert!(b.seen.is_empty(), "the held key stays out until it is let go");
+    assert!(
+        b.seen.is_empty(),
+        "the held key stays out until it is let go"
+    );
     b.set(Q, false);
     b.set(Q, true);
     b.set(Q, false);
@@ -355,7 +384,8 @@ fn run_hand(mode: Mode, cfg: &DepthStrokeCfg, brain: bool) -> (Vec<(u32, u64)>, 
 }
 
 #[test]
-fn the_key_state_is_the_depth_engines_when_depth_strokes_are_on_and_the_90_percent_state_when_off() {
+fn the_key_state_is_the_depth_engines_when_depth_strokes_are_on_and_the_90_percent_state_when_off()
+{
     // S = S2- (bit 23), T = T- (bit 1)
     let (s2, t) = (1u64 << 23, 1u64 << 1);
     // depth strokes off: the 90 % keys, so T stays down after S lifts
@@ -370,14 +400,22 @@ fn the_key_state_is_the_depth_engines_when_depth_strokes_are_on_and_the_90_perce
     assert!((70..=78).contains(&commit), "at the lift, at {commit} ms");
     assert_eq!(pending, 1, "and the brain got the one stroke it always did");
     // the same in machine mode, and with no brain (the engine runs for the report alone)
-    for (mode, brain) in [(Mode::Machine, true), (Mode::Machine, false), (Mode::Mirror, false)] {
+    for (mode, brain) in [
+        (Mode::Machine, true),
+        (Mode::Machine, false),
+        (Mode::Mirror, false),
+    ] {
         let (r, pending) = run_hand(mode, &on(), brain);
         let bitmaps: Vec<u64> = r.iter().map(|x| x.1).collect();
         assert_eq!(bitmaps, [s2, s2 | t, 0], "{mode:?} brain {brain}: {r:?}");
         assert_eq!(pending, 0, "{mode:?} brain {brain}: no stroke to the brain");
         let (r, _) = run_hand(mode, &DepthStrokeCfg::OFF, brain);
         let bitmaps: Vec<u64> = r.iter().map(|x| x.1).collect();
-        assert_eq!(bitmaps, [s2, s2 | t, t, 0], "{mode:?} brain {brain} depth off");
+        assert_eq!(
+            bitmaps,
+            [s2, s2 | t, t, 0],
+            "{mode:?} brain {brain} depth off"
+        );
     }
 }
 

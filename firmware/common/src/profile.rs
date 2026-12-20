@@ -518,8 +518,7 @@ impl ProfileSet {
             if version == PAGE_VERSION {
                 slot.stroke = DepthStrokeCfg::decode(&b[o..]).ok_or(PageError::BadContent(s))?;
             } else if version == PAGE_VERSION_V5 || version == PAGE_VERSION_V4 {
-                slot.stroke =
-                    DepthStrokeCfg::decode_v5(&b[o..]).ok_or(PageError::BadContent(s))?;
+                slot.stroke = DepthStrokeCfg::decode_v5(&b[o..]).ok_or(PageError::BadContent(s))?;
             } else if version == PAGE_VERSION_V3 {
                 slot.stroke = DepthStrokeCfg::decode_v3(&b[o..]).ok_or(PageError::BadContent(s))?;
             }

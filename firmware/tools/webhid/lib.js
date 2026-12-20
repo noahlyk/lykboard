@@ -30,6 +30,8 @@ function makeLib(K) {
     getSocd: (slot, pair) => req(C.GET_SOCD, slot, pair),
     getExtras: (slot) => req(C.GET_EXTRAS, slot),
     saveProfile: (slot) => req(C.SAVE_PROFILE, slot),
+    // A slot's stroke settings: the depth-stroke flag and, in parameter byte 1, the Plover HID mode (read only here)
+    getStroke: (slot) => req(C.GET_STROKE, slot),
     // Protocol 5: the host is there (answers the switch state), and the per-key modes (Request::SetKeyModes: slot, mode, bitmap)
     heartbeat: () => req(C.HOST_HEARTBEAT),
     getKeyModes: (slot) => req(C.GET_KEY_MODES, slot),
@@ -133,6 +135,13 @@ function makeLib(K) {
         };
       case C.GET_SOCD:
         return { type: 'socd', slot: b[2], pair: b[3], key_a: b[4], key_b: b[5], mode: b[6], hysteresis: u16(b, 8) };
+      case C.GET_STROKE: {
+        // parameter bytes 3..18: [0] flags (bit 0 depth strokes), [1] Plover HID mode, the rest reserved zeros
+        if (b[3] & ~1) return null;
+        if (b[4] >= K.plover.modes.length) return null;
+        for (let i = 5; i < 19; i++) if (b[i] !== 0) return null;
+        return { type: 'stroke', slot: b[2], enabled: (b[3] & 1) !== 0, plover: b[4] };
+      }
       case C.GET_EXTRAS:
         return { type: 'extras', slot: b[2], mode: b[3], wasd: [b[4], b[5], b[6], b[7]], tap_hold: u16(b, 8) };
       default:
@@ -213,6 +222,15 @@ function makeLib(K) {
         all.push(...a.keys);
       }
       return all;
+    }
+    // The steno slot's depth-stroke flag and Plover HID mode (`modes[plover]`), or null when the firmware does not know
+    // the request (older firmware answers a refusal).
+    async plover() {
+      const slot = K.slot_names.indexOf('steno');
+      const a = await this.call(enc.getStroke(slot));
+      if (a.type === 'stroke') return { slot, enabled: a.enabled, mode: K.plover.modes[a.plover] };
+      if (a.type === 'ack') return null;
+      throw new Error('unexpected answer ' + a.type);
     }
     // The active slot's name, number and every key's profile parameters (read only).
     async profile() {

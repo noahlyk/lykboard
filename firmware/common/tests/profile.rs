@@ -690,10 +690,7 @@ fn a_version_5_page_loads_with_plover_off_and_a_version_6_page_keeps_the_mode() 
     odd[at] = 1;
     odd[4..6].copy_from_slice(&PAGE_VERSION_V5.to_le_bytes());
     resign_vec(&mut odd);
-    assert_eq!(
-        ProfileSet::deserialize(&odd),
-        Err(PageError::BadContent(2))
-    );
+    assert_eq!(ProfileSet::deserialize(&odd), Err(PageError::BadContent(2)));
     // version 6 keeps the mode, per slot
     for mode in [Mode::Mirror, Mode::Machine] {
         let mut set = custom_set();
@@ -706,10 +703,7 @@ fn a_version_5_page_loads_with_plover_off_and_a_version_6_page_keeps_the_mode() 
     let mut bad = custom_set().serialize().to_vec();
     bad[at] = 3;
     resign_vec(&mut bad);
-    assert_eq!(
-        ProfileSet::deserialize(&bad),
-        Err(PageError::BadContent(2))
-    );
+    assert_eq!(ProfileSet::deserialize(&bad), Err(PageError::BadContent(2)));
 }
 
 #[test]

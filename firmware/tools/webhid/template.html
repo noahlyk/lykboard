@@ -118,6 +118,11 @@ progress { width: 100%; height: 10px; }
 </div>
 
 <div class="card">
+  <h2 style="margin-top:0">Plover HID (read only)</h2>
+  <p id="ploverinfo" class="muted">Press "Read profile". The steno slot can report which steno keys are down on its own USB interface, for Plover or a key diagram. Change it with <code>lykboard-calib stroke plover set off|mirror|machine</code>.</p>
+</div>
+
+<div class="card">
   <h2 style="margin-top:0">Settings</h2>
   <p class="muted">The board is the only copy of its settings. Read and change them from a terminal: <code>lykboard-calib config dump</code> prints them as text, <code>lykboard-calib config edit</code> opens them in your editor and applies what you changed. This page shows status, calibration and the active profile, and does not write settings.</p>
 </div>
@@ -351,6 +356,20 @@ function renderProfile() {
   });
 }
 
+const PLOVER_WHAT = {
+  off: 'nothing is reported (the board types steno through the brain as ever).',
+  mirror: 'the steno keys are reported and the board still types steno through the brain. A Plover set to this machine would type every stroke twice: use it for tools that only watch.',
+  machine: 'the steno keys are reported and the board types nothing from them (the brain is bypassed): Plover does the steno.',
+};
+function renderPlover(p) {
+  const P = K.plover;
+  const where = 'USB interface ' + P.interface + ', usage page 0x' + P.usage_page.toString(16).toUpperCase() + ', usage 0x' +
+    P.usage.toString(16).toUpperCase() + ', report ID 0x' + P.report_id.toString(16) + ', ' + P.report_len + ' bytes a report.';
+  $('ploverinfo').textContent = p
+    ? 'Steno slot: Plover HID ' + p.mode + ': ' + (PLOVER_WHAT[p.mode] || '') + ' ' + where
+    : 'This firmware does not report Plover HID (the steno slot has no such setting). ' + where;
+}
+
 // ---- the board
 async function readStatus() {
   statuses = await board.statuses();
@@ -473,7 +492,7 @@ $('disconnect').addEventListener('click', disconnect);
 $('calibrate').addEventListener('click', calibrate);
 $('cancel').addEventListener('click', () => { cancel = true; });
 $('refresh').addEventListener('click', () => guarded(async () => { liveRun++; await readStatus(); mode = 'result'; dirty = true; startLive(); }));
-$('profile').addEventListener('click', () => guarded(async () => { profile = await board.profile(); renderProfile(); if (selected >= 0) describe(selected); }));
+$('profile').addEventListener('click', () => guarded(async () => { profile = await board.profile(); renderProfile(); renderPlover(await board.plover()); if (selected >= 0) describe(selected); }));
 $('live').addEventListener('change', () => { if ($('live').checked) startLive(); else { liveRun++; mode = 'result'; dirty = true; } });
 $('testbtn').addEventListener('click', () => { if (tm && tm.running) stopTest(); else startTest(); });
 // Leaving the page: put the key modes back without waiting for an answer (the 3 s heartbeat timeout is the net).

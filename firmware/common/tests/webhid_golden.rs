@@ -18,12 +18,14 @@ use steno_common::hid::VENDOR_REPORT_LEN;
 use steno_common::keymaps::KeyMode;
 use steno_common::keytable::{NUM_KEYS, TABLE_HASH};
 use steno_common::modes::HEARTBEAT_TIMEOUT_MS;
+use steno_common::plover::{self, Mode as PloverMode};
 use steno_common::profile::{KEY_PARAMS_LEN, KeyParams, NUM_SLOTS, SLOT_NAMES, field};
 use steno_common::protocol::*;
 use steno_common::protocol_keymap as km;
 use steno_common::protocol_keymap::cmd as ev;
 use steno_common::settings::TRAVEL_FULL;
 use steno_common::socd::{MAX_SOCD_PAIRS, SocdMode, SocdPair};
+use steno_common::strokecfg::DepthStrokeCfg;
 use steno_common::usb_ids;
 
 fn hex(b: &[u8]) -> String {
@@ -88,6 +90,7 @@ fn constants() -> Value {
             "SAVE_PROFILE": cmd::SAVE_PROFILE,
             "GET_EXTRAS": cmd::GET_EXTRAS,
             "SET_EXTRAS": cmd::SET_EXTRAS,
+            "GET_STROKE": cmd::GET_STROKE,
             "HOST_HEARTBEAT": ev::HOST_HEARTBEAT,
             "GET_KEY_MODES": ev::GET_KEY_MODES,
             "SET_KEY_MODES": ev::SET_KEY_MODES,
@@ -114,6 +117,18 @@ fn constants() -> Value {
         "socd_modes": SocdMode::ALL.iter().map(|m| m.name()).collect::<Vec<_>>(),
         "wasd_modes": [WasdMode::Digital.name(), WasdMode::Analog.name()],
         "num_slots": NUM_SLOTS,
+        "plover": {
+            "usage_page": plover::USAGE_PAGE,
+            "usage": plover::USAGE,
+            "report_id": plover::REPORT_ID,
+            "report_len": plover::REPORT_LEN,
+            "interface": usb_ids::IF_PLOVER,
+            "modes": PloverMode::NAMES,
+            "descriptor": hex(plover::REPORT_DESCRIPTOR),
+            "key_names": plover::BIT_NAMES.to_vec(),
+            // the keys of the board (key ids) with the protocol key each one is
+            "map": plover::MAP.iter().map(|(k, n)| json!([k, n])).collect::<Vec<_>>(),
+        },
     })
 }
 
@@ -535,7 +550,17 @@ fn sessions() -> Value {
     // 8. the board refuses the second slot: what was changed is put back
     let test_mode_refused = test_mode_sessions(&plain, vec![], Some(1));
 
+    // The page reads the steno slot's Plover HID mode with one request.
+    let mut cfg = DepthStrokeCfg::OFF;
+    cfg.plover = PloverMode::Machine;
+    let plover_read = vec![step(
+        Request::GetStroke { slot: 2 },
+        &Response::Stroke { slot: 2, cfg },
+        false,
+    )];
+
     json!({
+        "plover_read": plover_read,
         "test_mode": test_mode, "test_mode_blocked": test_mode_blocked, "test_mode_refused": test_mode_refused,
         "clean": clean, "partial": partial, "give_up": give_up, "refused": refused, "missing": missing,
         "wrong_table": [step(Request::Info, &{
@@ -565,6 +590,7 @@ fn vectors() -> Value {
         ),
         ("get_socd_3_7", Request::GetSocd { slot: 3, pair: 7 }),
         ("get_extras_2", Request::GetExtras { slot: 2 }),
+        ("get_stroke_2", Request::GetStroke { slot: 2 }),
         ("save_profile_1", Request::SaveProfile { slot: 1 }),
         (
             "set_key_params",
@@ -756,6 +782,38 @@ fn vectors() -> Value {
         "bytes": checked(cmd::GET_EXTRAS, &Response::Extras { slot: 2, mode: WasdMode::Analog, wasd: [4, 5, 6, 7], tap_hold: 0x0102 }),
         "expect": { "type": "extras", "slot": 2, "mode": 1, "wasd": [4, 5, 6, 7], "tap_hold": 0x0102 },
     }));
+    // the steno slot's stroke settings, Plover HID mode in parameter byte 1
+    for (name, enabled, mode) in [
+        ("stroke_off", false, PloverMode::Off),
+        ("stroke_depth_on_mirror", true, PloverMode::Mirror),
+        ("stroke_machine", false, PloverMode::Machine),
+    ] {
+        let mut cfg = DepthStrokeCfg::OFF;
+        cfg.enabled = enabled;
+        cfg.plover = mode;
+        answers.push(json!({
+            "name": name, "request": cmd::GET_STROKE,
+            "bytes": checked(cmd::GET_STROKE, &Response::Stroke { slot: 2, cfg }),
+            "expect": { "type": "stroke", "slot": 2, "enabled": enabled, "plover": mode as u8 },
+        }));
+    }
+    // a mode that does not exist, and a reserved parameter byte: the decoder refuses the answer
+    let good = Response::Stroke {
+        slot: 2,
+        cfg: DepthStrokeCfg::OFF,
+    }
+    .encode();
+    for (name, at, v) in [
+        ("stroke_bad_mode", 4usize, 3u8),
+        ("stroke_reserved_byte", 5, 1),
+    ] {
+        let mut b = good;
+        b[at] = v;
+        assert_eq!(Response::decode(cmd::GET_STROKE, &b), None);
+        answers.push(
+            json!({ "name": name, "request": cmd::GET_STROKE, "bytes": hex(&b), "expect": null }),
+        );
+    }
     // protocol 5: key modes, the heartbeat's answer, a mode change acknowledged
     let modes = modes_where(|i| match i % 7 {
         0 => KeyMode::Stream,

@@ -57,7 +57,7 @@ fn steno_key(protocol: &str) -> &str {
 fn the_table_is_the_usage_stroke_map() {
     let usage = usage_map();
     assert_eq!(usage.len(), 36, "{usage:?}");
-    let mut covered = vec![false; NUM_KEYS];
+    let mut covered = [false; NUM_KEYS];
     for (label, stroke) in &usage {
         // the key(s) whose base-layer legend is this label and that are in the table
         let keys: Vec<usize> = (0..NUM_KEYS)
@@ -68,7 +68,11 @@ fn the_table_is_the_usage_stroke_map() {
         assert!(!covered[k], "{label} twice");
         covered[k] = true;
         let name = BIT_NAMES[usize::from(bit_of(k).unwrap())];
-        assert_eq!(steno_key(name), stroke, "{label} is {name}, USAGE.md says {stroke}");
+        assert_eq!(
+            steno_key(name),
+            stroke,
+            "{label} is {name}, USAGE.md says {stroke}"
+        );
     }
     // and no key of the table is missing from the page
     for k in 0..NUM_KEYS {
@@ -87,11 +91,11 @@ fn the_two_keys_of_one_steno_key_take_its_two_protocol_keys() {
     assert_eq!((bit("R3C6"), bit("R4C6")), ("X1", "X2"));
     // number row: 1 is #1, 2 .. 9 are #2 .. #9, 0 is #A
     let names: Vec<&str> = (2..=11).map(|c| bit(&format!("R2C{c}"))).collect();
-    assert_eq!(names, ["#1", "#2", "#3", "#4", "#5", "#6", "#7", "#8", "#9", "#A"]);
-    // thumbs A O | E U
     assert_eq!(
-        ["T1", "T2", "T3", "T4"].map(bit),
-        ["A-", "O-", "-E", "-U"]
+        names,
+        ["#1", "#2", "#3", "#4", "#5", "#6", "#7", "#8", "#9", "#A"]
     );
+    // thumbs A O | E U
+    assert_eq!(["T1", "T2", "T3", "T4"].map(bit), ["A-", "O-", "-E", "-U"]);
     assert_eq!(MAP.len(), 36);
 }
