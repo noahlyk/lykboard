@@ -79,3 +79,31 @@ Nothing else is connected to the dongle during this: not the PC's USB.
    dongle's channel is the case to try (simulation: fine at 20 % airtime, p50 206 ms at 60 %).
 3. Current: the radio alone in Active and Idle (assumed 0.5 mA and 0.05 mA of average radio current in the simulation).
 4. Range with the real antennas (the BC840M's PCB antenna on the 11.4 mm board is unverified).
+
+## 6. Several Bluetooth hosts (branch `multihost-ble`; nothing below has ever run)
+
+Needs section 3 (keyboard module and F723 with `wireless`) and three Bluetooth hosts: say a phone, a Linux or Windows PC, a
+Mac or tablet, and an app such as nRF Connect on a spare phone for the stranger test. Write every time down: the point is
+numbers the simulation cannot give. Keys: `Fn+Enter` held + `1`/`2`/`3` selects, `Fn+Del` (+ digit) held 2 s pairs
+(`docs/USAGE.md`); `lykboard-calib radio hosts` after each step.
+
+| Step | Do | Expect (design; record what happens) |
+|---|---|---|
+| 6.1 an old page | flash a module with the **old** firmware, pair a host, update to this one | `radio hosts`: slot 1 paired (the version 1 record becomes slot 0), live slot 1, and the host reconnects without pairing again |
+| 6.2 pair three | pair host A into slot 1, B into 2, C into 3 | magenta blinks, passkey if shown, green; each host lists `lykboard N`; `radio hosts` three paired with different address tails |
+| 6.3 same host twice | try to pair host A into slot 2 | refused: red blink, `radio hosts` last problem "already paired in another slot"; slot 2 keeps B |
+| 6.4 switch 20 times | 1, 2, 3, 2, 1, ... 20 switches by the chord; note the time from the chord to the first key on the new host (stopwatch or the bench's timestamps) | every switch ends green; record median and worst reconnect (unknown: directed advertising 8 s, then the fallback), and any switch that needed more than one try |
+| 6.5 stuck keys | hold a letter on host A, switch to B, release; then the other way; also hold Shift | no key stays down on A (it stops repeating at the switch), nothing repeats on B, a key held at the switch types nothing on B until let go and pressed again |
+| 6.6 host off | switch to a slot whose host's Bluetooth is off; wait; turn it on at 1 min, again at 6 min | blue blinks at the switch; reconnects within the search (record how long); after 5 min the keyboard is quiet (`radio hosts`: "did not answer") and the next key press starts the search again |
+| 6.7 power cut | in each state (connected, searching, pairing open, 1 s after a switch, 15 s after a switch) pull the cell or press the switch | back on the slot that was live 10 s or more before the cut (a switch younger than 10 s may come back on the previous slot: the flash write waits 10 s, by design); bonds intact in all |
+| 6.8 pairing timeout | open pairing in slot 1 (which has a host) and do nothing for 70 s | the old host of slot 1 is connected again, one red blink at the 60 s, `radio hosts` says the window ran out |
+| 6.9 replace a host | pair a new host D into slot 3 | C is gone from slot 3 (cannot connect), D works; the other slots untouched |
+| 6.10 forget | `radio forget-slot 2` with `Fn+Space` held | slot 2 empty; selecting it: red blink and nothing advertises (check with nRF Connect that no `lykboard 2` shows) |
+| 6.11 stranger | with a bond in slot 1 and slot 1 live, scan and connect to it from nRF Connect | record what is advertised (a directed advertisement is not visible to a scanner; the undirected fallback after 8 s for a host with an IRK is, under the name `lykboard 1`); a connection from the stranger gets no keys, is dropped, and cannot pair |
+| 6.12 each OS | repeat 6.4 on Linux, Windows, macOS, Android, iOS | note which hosts reconnect during the directed phase (fast) and which only after the fallback (private addresses), and any that never do |
+| 6.13 dongle and back | `Fn+Space` tap, type, then `Fn+Enter` held + `1` | module restarts each time (about a second), no key stuck on either side |
+| 6.14 flash write while typing | change `radio battery-leds` while typing on a connected slot | no dropped link, no lost key (a write stalls the CPU for about 85 ms) |
+| 6.15 the dongle | update the dongle's firmware on a dongle with a stored key | it keeps the key (its old record is version 1) |
+| 6.16 range | walk away from the host and back, in the same room and through a wall | link loss, then recovery within the search; keys held at the loss are released on the host |
+| 6.17 current | measure the module while searching (fast, slow, quiet) and connected idle | fills the numbers behind "5 minutes then quiet" in `docs/wireless.md` 10.7 |
+

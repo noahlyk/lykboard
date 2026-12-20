@@ -331,6 +331,62 @@ espflash write-bin 0x3000000 lexicon.bin      # 64 MB flash: 0x1000000
 A dictionary over 10.9 MB does not fit over the link either (the packer says so): `espflash write-bin 0x520000
 dict.bin`.
 
+## Wireless: the dongle and three Bluetooth hosts
+
+**Written from the design and host tests. Nothing here has run on a board; the keys, the blinks and the timings below are
+what the firmware is built to do, not what was seen.** The cable always wins: with a USB host plugged in the keyboard is
+wired and none of this applies. Details and the reasons: `docs/wireless.md` section 10.
+
+The wireless keyboard has one **live** host at a time: the 2.4 GHz **dongle**, or **Bluetooth slot 1, 2 or 3**. Keys go
+only to the live one. Every chord holds the physical `Fn` (right pinky), on the thumb keys, and changes no layout:
+
+| Keys | Does |
+|---|---|
+| `Fn` + `Space` (tap) | the dongle is the live host (the radio restarts, about a second) |
+| `Fn` + `Enter` (tap) | Bluetooth, on the slot that was live last |
+| `Fn` + `Enter` held, then `1` / `2` / `3` | Bluetooth slot 1 / 2 / 3 is the live host (from the dongle too) |
+| `Fn` + `Del` held 2 s | pair a **new** host into the live slot |
+| `Fn` + `Del` held, then `1` / `2` / `3`, keep holding to 2 s | pair a new host into that slot |
+| `Fn` + `Backspace` | LEDs on the cell, on / off (unchanged) |
+
+The digit is taken only while `Enter` or `Del` is held with `Fn` (and not while a host is asking for its passkey): a digit
+alone, or `Fn` + digit (F13 to F24), does what it did.
+
+**Pair a host** (once per host): put the host's Bluetooth in pairing / "add device" mode, then hold `Fn` + `Del`, press the
+slot's digit, and keep holding for 2 s. The slot's LEDs blink **magenta** that many times; pairing stays open for **one
+minute**. Choose `lykboard 1` (or 2, 3) on the host; if it shows six digits, type them on the keyboard's number row and
+`Enter`. When it connects the LEDs blink **green**. A slot with a host already in it keeps that host until the new one has
+paired: if the minute runs out, or the pairing fails, the old host comes back and the LEDs blink red. The same host cannot
+sit in two slots (red blink; forget the other slot first: `radio forget-slot N`). Selecting a slot that is empty never
+opens pairing (red blink): pair it first.
+
+**Switch**: `Fn` + `Enter` held, press the slot's digit. The old host is let go of cleanly (nothing stays pressed on it),
+the new slot's LEDs blink **blue** while the keyboard looks for its host, then **green** when it is connected. Keys that
+are still held when you switch do not carry over to the new host: let go and press again.
+
+**When a host is off or out of reach**: the keyboard searches for it for 5 minutes (fast at first, then gently), then goes
+quiet to save the cell. The next key press starts the search again, and so does choosing the slot again. A host that comes
+back on its own while the keyboard is searching reconnects; after the 5 minutes press a key.
+
+**From a program** (`calib` below means `cargo run -p lykboard-calib --`, keyboard on the cable):
+
+```
+calib radio hosts                  the three slots: paired or empty, which is live (*), the last 3 address bytes, the last problem
+calib radio host 2                 slot 2 live (also: host dongle)
+calib radio pair-slot 3            open pairing in slot 3 (hold Fn+Space 2 s when asked)
+calib radio forget-slot 3          empty slot 3 (hold Fn+Space 2 s when asked)
+calib radio forget                 pair a new host into the live slot (as before)
+```
+
+| LEDs (all keys, a few seconds) | Means |
+|---|---|
+| N blue blinks | slot N is live, looking for its host |
+| N green blinks | slot N connected |
+| N magenta blinks | pairing is open in slot N |
+| red blinking | something failed: `calib radio hosts` says what |
+
+They show even with the cell LEDs off, unless the LEDs are disabled in the LED settings or the cell is too low for LEDs.
+
 ## Key LEDs
 
 Most keys have an RGB LED (60 of 76; host-tested firmware, **not run on hardware**). It stays off until the PC has set the keyboard up,

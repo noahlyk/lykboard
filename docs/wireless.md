@@ -702,6 +702,162 @@ cdebyte (Ebyte's own, about $5.60), ebyteiot.com (Ebyte's shop, about $5). Same 
 
 *Before the shrink (v2, E73):* inner depth 45.3 mm, slot 17.1 x 6.15, y 65 to 84.5 from the back, floor recess 0.7, top Z -3.75.
 
+## 10. Several hosts: three Bluetooth slots, the dongle, the cable (2026-12-19, branch `multihost-ble`)
+
+**Written and host-tested only. Nothing here has run on a chip or a board; TrouBLE's behaviour (reconnect timing,
+directed advertising, bond storage, resolving list) and every timing below are unverified.** Code: `firmware/radio-link/src/{hosts,hostkeys,settings}.rs`
+(pure, tested by `radio-link/tests/hosts.rs`), `firmware/radio-fw/keyboard/src/{ble,host,main}.rs` (glue, compiled and
+linted only), `firmware/app/src/wireless.rs` (keys, LEDs, status). Short design note: `firmware/docs/multihost-design.md`.
+
+### 10.1 What a host is
+
+| Host | Link | Always there? | Chosen with |
+|---|---|---|---|
+| Cable | USB, wired | yes, **not a slot**: a USB host wins over everything wireless (section 9 and `firmware/docs/wireless.md`, "The cable wins"); plugging or unplugging restarts the F723 as before | the cable |
+| Dongle | own 2.4 GHz link, one pair key | when paired | `Fn+Space` tap, `radio host dongle` |
+| Bluetooth slot 1, 2, 3 | BLE HID, one bond each | when paired | `Fn+Enter` held + `1`/`2`/`3`, `radio host 1..3` |
+
+Exactly one wireless host is live; reports go only to it. Changing between the dongle and Bluetooth resets the radio module
+(one radio stack at a time, as before, about a second); changing between two Bluetooth slots does not.
+**Owner's earlier decisions this keeps**: both 2.4 GHz and Bluetooth, the cable always wins, nothing sent to two hosts at
+once (the bench flag `RADIO_WHILE_WIRED` still only keeps the link up for noise tests; keystrokes stay on USB).
+
+**Why three slots.** Three is what Logitech and most multi-host keyboards ship (Glove80 has five). The record has room
+for four (`settings.rs`: 224-byte record, 40 bytes a bond, a compile-time assert), the F723's chord uses number-row keys
+1 to `SLOTS`, and the advertised names (`lykboard 1`..`4`) fit. More would need a bigger record and more keys, nothing
+else: the SoftDevice Controller is built for **one** connection (`peripheral_count(1)`, unchanged: only one host is
+ever connected, so bonds do not cost controller memory) and TrouBLE keeps room for 10 bonds in its table (`BONDS`
+default; we load one at a time). Flash: the settings page holds the 224-byte record in 4 KB, and a slot costs 40 bytes.
+`SLOTS` is one constant (`radio_link::settings::SLOTS`).
+
+### 10.2 Per slot
+
+| Stored (flash, `radio_link::settings`) | Volatile |
+|---|---|
+| LTK (16 B), peer identity address and type, IRK if the host sent one, "authenticated" (passkey) flag | state: Empty, Bonded, Active (connected), Pairing (`SlotState`) |
+| the live slot index (written when it has stood 10 s, not on every switch) | the last problem (`HostError`) |
+
+Name for advertising: `lykboard 1`..`lykboard 3` (the GATT device name stays `lykboard`; hosts may show either).
+**Settings record version 2** (`settings.rs`): version 1 (96 B, one bond) still loads, its bond becomes slot 0 and the live
+slot is 0; the first save writes version 2 into the other page (A/B pages with sequence numbers and CRC, as before, so a
+power cut at any step still leaves a good record: `radio-sim/tests/flash.rs`). **Downgrade**: an older firmware finds no
+good record in a version 2 page and starts from defaults (bonds and pair key forgotten).
+
+### 10.3 Switching and pairing: the state machine (`hosts.rs`)
+
+```
+Idle (quiet or advertising) --host connects--> Securing --encrypted, the bonded host--> Connected
+   ^                                              | timeout 5 s (30 s pairing), wrong peer, pairing failed
+   +---- Leaving <---- select / pair / forget / power off ----------------------------+---- (from Connected too)
+        (all keys released on the old host, then disconnect; 2 s at most, else the module resets)
+```
+
+| Situation | What advertises | How long | Then |
+|---|---|---|---|
+| bonded slot, host without IRK | directed to the bond (fast 50 ms interval, slow 1 s after 30 s) | 5 min | quiet |
+| bonded slot, host with IRK (may use private addresses) | directed 8 s, then undirected under the slot's name, fast to 30 s, slow to 5 min | 5 min | quiet |
+| quiet after 5 min | nothing | until a key is pressed (`activity`), a slot is selected, or the power tier changes | search starts again |
+| empty slot | **nothing**: selecting it never opens pairing | | needs `pair` |
+| pairing (explicit only) | undirected, name `lykboard N`, LE Secure Connections only, bondable | 60 s (`PAIR_WINDOW_MS`) | the old bond of that slot is back (`PairTimeout`) |
+| power off (Deep tier, switch, empty cell) | nothing, link dropped | | on Active/Idle the search starts again |
+
+Rules the tests hold (`tests/hosts.rs`, random events and a power cut at every step):
+
+- **Never silent for good**: a bonded slot always searches again after a key press; a switch that cannot complete resets the
+  module after 2 s; a connection that does not encrypt in 5 s is dropped.
+- **Never advertising to strangers when a bond exists**: with a bond only directed advertising, plus the undirected fallback
+  *only for a bond that has an IRK* (the host may use a private address that directed advertising to the identity address
+  cannot reach); whoever connects there is checked against the bond (`PeerCheck`) and dropped if not. **Open limit**: a
+  stranger can connect during the undirected fallback, it just never gets keys (encrypted characteristics, nobody is
+  bondable) and is dropped on the spot when the address does not resolve with the IRK.
+- **A bond is overwritten or deleted only on purpose**: `pair(k)` keeps the old bond in the table and in flash until the new
+  one is complete (a failed or timed-out pairing brings the old host back, and the stack holds *no* bond while pairing is
+  open so the old host cannot walk in and the same host can pair again). `forget(k)` is the only deletion. The same host
+  cannot be paired into two slots (`DuplicateHost`).
+- **Flash wear**: a bond change is written at once; a changed live slot only when it has stood 10 s (20 switches in a minute
+  are one write; about 2 x 10,000 erase cycles of the two pages is the limit otherwise).
+
+### 10.4 Keys (all with the physical `Fn`, on the thumb keys the radio keys already used)
+
+| Chord | Does |
+|---|---|
+| `Fn+Space` tap | dongle (unchanged) |
+| `Fn+Enter` tap | Bluetooth, live slot (unchanged, but acts on the release now) |
+| `Fn+Enter` held, press `1` / `2` / `3` | Bluetooth slot 1 / 2 / 3 (also from the dongle: the module resets into Bluetooth on that slot) |
+| `Fn+Del` held 2 s | pair a new host into the **live** slot (unchanged) |
+| `Fn+Del` held, press `1` / `2` / `3`, hold to 2 s | pair a new host into that slot |
+| `Fn+Space` held 2 s | allows one `radio pair-slot` / `forget-slot` / `forget` from a program (unchanged) |
+
+No layout changes: the Fn layer is full (checked in `docs/USAGE.md`: F1-F12, `1`..`=` are F13-F24, every letter row,
+`B` bootloader) apart from the bottom-left modifiers, which a chord on them would collide with (`Fn` + Ctrl + Home is a
+real combination). A digit is taken only while `Enter` or `Del` is held with `Fn` and the host is not asking for a
+passkey; alone or with `Fn` alone (F13-F24) it does what it did. The keys are taken out of the report before any keymap,
+as the other radio keys are.
+
+### 10.5 Messages
+
+UART (`radio_link::uart`, F723 <-> radio module), acknowledged and numbered like the others:
+
+| Type | Direction | Body | Meaning |
+|---|---|---|---|
+| 5 `PairBle` | to radio | | open pairing in the live slot (version 1 called it "forget the host") |
+| 12 `SelectHost` | to radio | host code (0 dongle, 1..3 slot) | make it the live host |
+| 13 `PairSlot` | to radio | slot 0..2 | open pairing in that slot |
+| 14 `ForgetSlot` | to radio | slot 0..2 | delete that bond |
+| 0x84 `Hosts` | to F723 | version, live slot, 3 x (state, 3 address bytes), last problem (15 B) | said after every `Status` |
+
+**Link version 2** (`hosts::LINK_VERSION`): the F723 and the radio are updated separately. Old numbers never change; an unknown
+type is dropped without an answer (the F723 gives up after its 10 tries), so a new F723 with an old radio does nothing
+harmful, and `Hosts` is simply never said (`radio hosts` then reports "a radio from before the slots"); an old F723 with a
+new radio uses `PairBle` and `SetMode` as before (it pairs into the live slot, which is slot 1 after an update).
+Vendor HID (`radio_link::vendor`, keyboard only):
+
+| Id | Name | Byte 1 | Byte 2 | Needs a hand |
+|---|---|---|---|---|
+| `0xE9` | `HOST` | 0 select, 1 pair, 2 forget | host code (0 dongle, 1..3 slot; pair and forget take 1..3) | pair and forget: yes (`Fn+Space` 2 s) |
+| `0xEA` | `HOSTS` | | | no; the answer is the slot table (`HostsAnswer`) |
+
+### 10.6 What it shows
+
+No LED showed the link before; the slot indication reuses the alert path (`steno_leds::engine::Alert`):
+
+| Event | LEDs (all keys) | For |
+|---|---|---|
+| slot N selected, looking for its host | N short **blue** blinks, repeated | 2.5 s |
+| the host connects | N **green** blinks | 1.5 s |
+| pairing open in slot N | N **magenta** blinks | 5 s (pairing stays open 60 s) |
+| any new problem (`SelectEmpty`, `PairTimeout`, `DuplicateHost`, ...) | the red error blink | 3 s |
+
+It shows even with the LEDs "off on battery" (the tier must allow LEDs at all: Active tier and the cell not low) but not with
+LEDs disabled in the LED settings. `lykboard-calib radio hosts` prints the table (slots, paired or empty, live `*`, the last
+three address bytes of each host, the last problem); `radio status` shows the live slot's host as paired or none.
+
+### 10.7 Interactions
+
+- **Held keys**: a switch releases everything on the old host (an all-up report per kind it was holding, then 30 ms, then
+  the disconnect), drops what was queued for it, and masks keys still down at that moment until they are let go (`Router`),
+  so nothing reaches the new host from before and nothing repeats on it. A Bluetooth reconnect after a link loss keeps the
+  old behaviour (the short history, then what is down). A mode change that resets the module releases first too.
+- **Modes**: `Fn+Space` / `radio mode 2g4` (dongle) and `Fn+Enter` (Bluetooth) behave as before; Bluetooth means "the live
+  slot". `Fn+Enter` pressed with no paired slot stays silent (pairing is never opened by it).
+- **Sleep and wake**: Power off (Deep tier, switch, empty cell) drops the link and cancels an open pairing window; Active
+  starts a fresh search on the live slot. A tap's report is kept 1 s as before.
+- **Update mode** (`radio update keyboard`): no radio stack runs, slot commands are not accepted; the settings page is not
+  touched. After the update the module boots into version 2, which reads the old record.
+- **Battery**: the battery service level goes to the live host only; searching 5 min then going quiet bounds the cost of an
+  absent host (a continuous search is not budgeted anywhere in section 3). The advertising intervals (50 ms / 1 s) are
+  estimates, not measured currents.
+- **Dongle**: one pair key, one "slot"; nothing about it changed except that the settings record is bigger (+128 B RAM).
+
+### 10.8 What is not known until a chip runs it
+
+TrouBLE 0.8 with the SoftDevice Controller: whether directed advertising reconnects hosts that use private addresses
+(Linux, Android, iOS, Windows each differ), whether the resolving list is in step when advertising restarts after a
+switch (TrouBLE syncs it "when idle"), how long a reconnect really takes, whether two bonds can be loaded one after the
+other without a stale resolving-list entry, whether a host shows `lykboard N` or `lykboard`, the real current of the
+search, and whether a flash write during a connection stalls the link past the supervision timeout (4 s is configured).
+The list for the first bench session: `firmware/tools/first-flash-checklist.md`, section 6.
+
 ## Push-push eject for the dongle (idea, 2026-12-17: calculated, NOT modelled in the case, NOT tested)
 
 Heart-cam carrier at the dead end of the back-wall slot, compression spring behind it, fixed 0.6 to 0.8 mm steel pin in the wall. Numbers (`python cad/src/pushpush.py`): stroke 9 = 6 proud (ejected) + 3 push; carrier 14 long; spring OD 5.0 x wire 0.50 x free 22 mm, 18 active coils, rate 0.38 N/mm, solid 10 (generic music-wire size, no catalog part number checked): force 0.76 N ejected, 3.0 N latched, 4.2 N pushed in; shear stress at latched 322 MPa = 16 % of the wire's tensile (set needs about 45 %): 2.8x margin for a spring held compressed for days; at release the net eject force is about 2.6 N. Extra slot behind the latched nose 28 mm, pocket depth 66.9 from the wall face. Free stretches at that depth: centre x 51.2 to 68.3 (between H7 and H1, middle 59.8) and 196.2 to 222.8 (middle 209.5); 22.2 to 29.8 and 167.2 to 174.8 are 7.6 wide. So it fits at x about 59.8 or 209.5 without moving anything. Open: cam friction, the heart groove geometry, spring catalog part, print tolerance on the 0.8 mm groove, the dongle's pushing face (a nose chamfer in shell.py).

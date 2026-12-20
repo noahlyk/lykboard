@@ -88,23 +88,21 @@ blanking flag must stay off on a real board until that module change exists. The
 window's start and end only (it cannot see a pulse inside a window shorter than the scan; the EXTI latch is left
 alone, the Stop-mode wake uses it).
 
-### Profile cycling (Glove80 style): design note, not built
+### Profile cycling (Glove80 style): several hosts, built 2026-12-19 (host-tested; never run on a chip)
 
-Wanted later: several stored Bluetooth hosts, one live at a time, switched from the keyboard. What it needs:
+Three Bluetooth slots plus the dongle, one live at a time, switched from the keyboard. The design and the reasons:
+`multihost-design.md` here and `../../docs/wireless.md` section 10; the keys: `../../docs/USAGE.md`. In short:
 
-- **Radio module** (`radio-fw/keyboard`, `radio-link/src/settings.rs`): N bonds instead of one (`Settings::bond`
-  becomes an array of N records of 56 bytes; the 96-byte record grows to about 4 x 56 + header, still one flash
-  page), each with its own address type and IRK; the active index stored too. Switching = disconnect, advertise
-  directed to the chosen bond (accept list of one), connect. A "pair new into slot k" action that clears only slot k.
-- **UART** (`radio-link/src/uart.rs`): `SetProfile(index)` and `PairSlot(index)` messages (acknowledged like the
-  others), and `Status` carrying the active index, which slots are bonded and whether the live link is up.
-- **F723** (`app/src/wireless.rs`, `common/src/gesture.rs`): the keys (for example Fn + 1..4 for the slot, Fn + Del
-  held for "pair into this slot", as `Fn+Del` is for the single bond now), sending `SetProfile`, and a visible
-  state (LED or status). The hold-to-allow gesture (`Confirm`) stays for pairing and forgetting.
-- **Tool and vendor commands**: `PROFILE` read / write beside `STATUS`.
-- **Not in the picture**: the 2.4 GHz dongle link has one pair key; "profile" there would be the key's slot.
-- The open point: held keys must be released on a switch (the radio already releases on link loss), and a report
-  queued for the old host must be dropped, not sent to the new one.
+- **Radio module** (`radio-fw/keyboard`, `radio-link/src/{settings,hosts}.rs`): the settings record is version 2 (224 B, three
+  bonds and the live slot; a version 1 record loads as slot 0); `radio_link::hosts::Hosts` is the state machine (directed
+  then open reconnect, 60 s pairing window, leave-then-switch, bond replaced only when a new one is complete), `Router` keeps
+  keys from crossing a switch; `ble.rs` is the glue to TrouBLE.
+- **UART** (`radio-link/src/uart.rs`): `SelectHost` (12), `PairSlot` (13), `ForgetSlot` (14), `Hosts` (0x84, said after every
+  `Status`); `PairBle` (5) now means "pair into the live slot". Link version 2 (`hosts::LINK_VERSION`).
+- **F723** (`app/src/wireless.rs`, `radio-link/src/hostkeys.rs`): `Fn+Enter` held + `1`/`2`/`3`, `Fn+Del` (+ digit) held 2 s;
+  the LED blinks (`Alert::Host`).
+- **Tool and vendor commands**: `HOST` `0xE9`, `HOSTS` `0xEA`; `lykboard-calib radio hosts | host | pair-slot | forget-slot`.
+- **Not in the picture**: the dongle has one pair key and is one host.
 
 ## Pin map
 
@@ -130,9 +128,12 @@ fit the firmware. Run `cargo test -p lykboard-radio-link --test pinmap -- --noca
 | Keys | Does | Tool |
 |---|---|---|
 | `Fn+Space` (tap) | 2.4 GHz dongle | `lykboard-calib radio mode 2g4` |
-| `Fn+Enter` | Bluetooth | `... radio mode ble` |
-| `Fn+Del` held 2 s | forget the Bluetooth host, pair a new one | `... radio forget`, then the hold below |
-| `Fn+Space` held 2 s | allow one `radio pair` or `radio forget` (within 10 s) | |
+| `Fn+Enter` (tap) | Bluetooth, on the live slot | `... radio mode ble` |
+| `Fn+Enter` held, then `1` / `2` / `3` | Bluetooth slot 1 / 2 / 3 live | `... radio host 1` |
+| `Fn+Del` held 2 s | pair a new Bluetooth host into the live slot (the old one stays until the new one has paired) | `... radio forget`, then the hold below |
+| `Fn+Del` held, then `1` / `2` / `3`, to 2 s | pair a new host into that slot | `... radio pair-slot 1`, then the hold below |
+| `Fn+Space` held 2 s | allow one `radio pair`, `radio forget`, `radio pair-slot` or `radio forget-slot` (within 10 s) | |
+| | the slot table | `... radio hosts` |
 | `Fn+Backspace` | LEDs on the cell, on / off | `... radio battery-leds on` |
 | | cable only | `... radio mode off` |
 
@@ -163,8 +164,11 @@ the button 5 s forgets the key. A tap of `Fn+Space` acts when let go; held 2 s i
   test key, replace it before use**).
 - Anyone with the opened device and an SWD probe can read the key: SWD is left open (no APPROTECT).
 
-Bluetooth: LE Secure Connections only (TrouBLE's own pairing code), one bonded host, keys notified only to it over an
-encrypted link, notification values not stored. A host without a screen pairs "just works", which does not stop an
+Bluetooth: LE Secure Connections only (TrouBLE's own pairing code), up to three bonded hosts (one live at a time; the stack
+holds only the live slot's bond), keys notified only to the live host over an encrypted link, notification values not stored.
+Pairing is open only for a minute after an explicit request and only for that slot; a connection that is not the live
+slot's host is dropped. Where the undirected reconnect fallback runs (bonds with an IRK) a stranger can connect briefly;
+it gets nothing. A host without a screen pairs "just works", which does not stop an
 active man in the middle during that one pairing. TrouBLE's security manager is young; treat BLE as the lesser link.
 
 ## Build
@@ -200,7 +204,8 @@ lykboard-calib radio update keyboard kb.lykimg        # through the F723 (keyboa
 lykboard-calib radio update dongle  rx.lykimg         # reboots the dongle into DFU, runs dfu-util -d 1209:0004 -D
 ```
 
-Vendor commands (64-byte HID reports, `radio_link::vendor`; the next free ids after `BENCH` and `TX_POWER`):
+Vendor commands (64-byte HID reports, `radio_link::vendor`; the next free ids after `BENCH` and `TX_POWER`; `HOST` `0xE9` and
+`HOSTS` `0xEA` are in `../../docs/wireless.md` 10.5):
 
 | Id | Name | Device | Byte 1 on | Needs a hand |
 |---|---|---|---|---|
@@ -240,7 +245,7 @@ board is built to its netlist).
    oscillator).
 3. The packet radio's turnaround and ack timing (`radio-fw/nrf/src/phy.rs`), range, Wi-Fi coexistence, latency.
 4. BLE: advertising, pairing with passkey, reconnection, intervals, report map on Linux / Windows / macOS / phones,
-   SoftDevice Controller memory (5000 bytes assumed).
+   SoftDevice Controller memory (5000 bytes assumed); several hosts: `tools/first-flash-checklist.md` section 6.
 5. Stop mode entry and exit (PLL, over-drive, RTC wakeup on the LSI, wake pins), the 108 MHz clock tree.
 6. Battery and VREFINT readings (the factory calibration address is from the datasheet), the 3.5 V cut-off.
 7. Restart on plug / unplug; USB enumeration afterwards.

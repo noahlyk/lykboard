@@ -4,7 +4,7 @@ Two crates, one chip family, own workspace (the F723 workspace and this one woul
 
 | Crate / binary | Chip and board | What it does |
 |---|---|---|
-| `keyboard` / `lykboard-radio` | E73-2G4M08S1C (U800) on the keyboard board (rev C), 32.768 kHz crystal, VDD = VDDH = 3.3 V | BLE HID or the 2.4 GHz link, driven by the F723 over UART (`radio-link`) |
+| `keyboard` / `lykboard-radio` | E73-2G4M08S1C (U800) on the keyboard board (rev C), 32.768 kHz crystal, VDD = VDDH = 3.3 V | BLE HID (three bonded hosts, one live: `../docs/multihost-design.md`) or the 2.4 GHz link, driven by the F723 over UART (`radio-link`) |
 | `receiver` / `lykboard-receiver` | Fanstel BC840M (U1) on the dongle, board v3 (`pcb/receiver`) | 2.4 GHz link in, USB HID (keyboard, consumer, mouse, gamepad, vendor) out |
 | `nrf` | both | PHY, settings pages, bootloader glue (image header, trial-boot confirmation, staging partition) |
 | `bootloader` / `lykboard-boot`, `lykboard-boot-dfu` | both (keyboard: first; dongle: second, with USB DFU) | embassy-boot swap, signed images, rollback counter |
@@ -66,7 +66,7 @@ checked against it by `cargo test -p lykboard-radio-link`):
 | state | `0x0000_6000`, one page | 4 KB | embassy-boot swap progress and magic |
 | active | `0x0000_7000` to `0x0008_2000` | 492 KB | the app; vectors at `0x7000` (the bootloader sets VTOR), image header at `0x7100` |
 | dfu (staging) | `0x0008_2000` to `0x000F_E000` | 496 KB (active + one page, the swap needs it) | the new image arrives here, then is swapped in |
-| settings | `0x000F_E000`, `0x000F_F000` | 2 x 4 KB | pair key, bond, mode (`lykboard_nrf::store`): A/B pages with a sequence number and a CRC, a save writes the page that does not hold the newest good record (`radio_link::settings::{load, save}`); records written before (zeros in the sequence bytes) still load |
+| settings | `0x000F_E000`, `0x000F_F000` | 2 x 4 KB | pair key, three Bluetooth bonds and the live slot, mode (`lykboard_nrf::store`, record version 2, 224 B; a version 1 record loads as slot 0): A/B pages with a sequence number and a CRC, a save writes the page that does not hold the newest good record (`radio_link::settings::{load, save}`); records written before (zeros in the sequence bytes) still load |
 | RAM | `0x2000_0000` | 256 KB | stack from the top |
 
 No MBR and no SoftDevice (the keyboard's BLE is the SoftDevice *Controller* linked into the app). UICR is not touched
@@ -96,6 +96,8 @@ bootloader stays 3.8 KB.
 | `lykboard-receiver` (dongle app) | 38,384 B | 3.7 | 7.6 % of 492 KB | 4,444 B = 1.7 % |
 
 (The keyboard app grew 15 KB: the signature check, the update receiver, the image header.)
+
+Multi-host Bluetooth (2026-12-19, same build): `lykboard-radio` 222,136 B flash and 25,432 B RAM (+8,728 B and +744 B over `wireless-final`), `lykboard-receiver` 42,936 B and 4,812 B (+860 B, +80 B), bootloaders unchanged. Never run.
 
 ## Signed images
 
