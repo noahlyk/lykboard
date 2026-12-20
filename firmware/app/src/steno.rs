@@ -109,6 +109,7 @@ pub static OUT: Signal<ThreadModeRawMutex, ()> = Signal::new();
 ///
 /// `stroke`: the calibrated depths, the steno slot's depth-stroke settings and the microsecond clock; they matter only
 /// in the steno profile with the brain alive and the settings enabled (`steno_hands::scankeys`, default off).
+/// `plover`: the steno slot's Plover HID mode (off, mirror, machine).
 pub fn filter(
     slot: usize,
     boot: bool,
@@ -120,6 +121,7 @@ pub fn filter(
         &steno_common::refs::Refs,
         u32,
     )>,
+    plover: steno_common::plover::Mode,
     ms: u32,
 ) -> Scan {
     STENO.lock(|s| {
@@ -132,15 +134,21 @@ pub fn filter(
             refs,
             now_us,
         });
-        s.keys.scan_depth(
+        s.keys.scan_plover(
             &mut s.link,
             slot == STENO_SLOT,
             calibrating,
             down,
             depths,
+            plover,
             ms,
         )
     })
+}
+
+/// The Plover HID report the last scan made, once (`steno_common::plover`).
+pub fn take_plover() -> Option<[u8; steno_common::plover::REPORT_LEN]> {
+    STENO.lock(|s| s.borrow_mut().keys.take_plover())
 }
 
 /// The host asked the depth-stroke engine to forget the stroke in progress.

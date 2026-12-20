@@ -10,6 +10,8 @@
 //!   profiles, SOCD, keymaps (RAM only, except `SaveProfile`, `CalSave` and `CalReset`, which write the settings
 //!   store in flash sectors 2-3), and sends the board's events (profile switches, command keys, raw-key handover);
 //!   the steno / tag-team range 0x80-0xBF (protocol 6) goes to `steno.rs`.
+//! - `plover_task`: Plover HID reports (`steno_common::plover`), one per change of the steno keys, queued in order; a
+//!   host that never reads the interface cannot stall it (a write that takes more than 20 ms makes the history stale).
 //! - `usb_task`: runs the USB device, which also carries a DFU runtime interface: `dfu-util -e` (or the Fn+B key)
 //!   reboots into the DFU bootloader. While the bus is suspended a key press requests a remote wakeup.
 //!
@@ -97,6 +99,9 @@ use steno_common::keytable::{MUX_CHANNELS, NUM_KEYS, NUM_MUX, TABLE_HASH};
 use steno_common::knob::{self, Knobs};
 use steno_common::modes::Change;
 use steno_common::mouse::{MOUSE_REPORT_DESCRIPTOR, MOUSE_REPORT_LEN, MouseKeys, MouseReport};
+use steno_common::plover::{
+    self, REPORT_DESCRIPTOR as PLOVER_REPORT_DESCRIPTOR, REPORT_LEN as PLOVER_REPORT_LEN,
+};
 use steno_common::profile::{KeyParams, NUM_SLOTS, ProfileSet};
 use steno_common::protocol::{
     self, Info, KEYS_PER_STATUS, KeyStatus, Progress, Request, Response, Status, flag,
@@ -186,6 +191,14 @@ static STREAM: Signal<ThreadModeRawMutex, [u8; STREAM_REPORT_LEN]> = Signal::new
 static MOUSE_PENDING: Mutex<ThreadModeRawMutex, Cell<MouseReport>> =
     Mutex::new(Cell::new(MouseReport::ZERO));
 static MOUSE_WAKE: Signal<ThreadModeRawMutex, ()> = Signal::new();
+/// Plover HID reports (`steno_common::plover`), oldest first: unlike the other reports each one is a change the host
+/// builds its strokes from, so they queue instead of overwriting each other.
+static PLOVER: Channel<ThreadModeRawMutex, [u8; PLOVER_REPORT_LEN], 32> = Channel::new();
+/// The bitmap of the newest report (the F7 has no 64-bit atomics).
+static PLOVER_LATEST: Mutex<ThreadModeRawMutex, Cell<u64>> = Mutex::new(Cell::new(0));
+/// The queue overflowed or a write timed out (nobody reads the interface): the history is stale, so the next report
+/// sent is the state as it is now, which is all a host needs to be right again.
+static PLOVER_STALE: AtomicBool = AtomicBool::new(false);
 /// Events for the host (vendor interface, sent unasked). A full queue drops the newest: they are hints, the host can
 /// always ask for the state.
 static EVENTS: Channel<ThreadModeRawMutex, Event, 8> = Channel::new();
@@ -595,6 +608,21 @@ fn start_usb(
         },
     );
 
+    // Plover HID: interface 7 (`usb_ids::IF_PLOVER`), after the mouse. The report is the ID and 8 bytes.
+    static PLOVER_STATE: StaticCell<hid::State> = StaticCell::new();
+    let plover_hid = HidWriter::<_, PLOVER_REPORT_LEN>::new(
+        &mut builder,
+        PLOVER_STATE.init(hid::State::new()),
+        hid::Config {
+            report_descriptor: PLOVER_REPORT_DESCRIPTOR,
+            request_handler: None,
+            poll_ms: 1,
+            max_packet_size: 16,
+            hid_subclass: HidSubclass::No,
+            hid_boot_protocol: HidBootProtocol::None,
+        },
+    );
+
     static USB_EVENTS: StaticCell<UsbEvents> = StaticCell::new();
     builder.handler(USB_EVENTS.init(UsbEvents));
 
@@ -606,6 +634,7 @@ fn start_usb(
     spawner.spawn(gamepad_task(pad).unwrap());
     spawner.spawn(stream_task(depth_stream).unwrap());
     spawner.spawn(mouse_task(mouse).unwrap());
+    spawner.spawn(plover_task(plover_hid).unwrap());
     spawner.spawn(vendor_task(vendor, store).unwrap());
 }
 
@@ -799,6 +828,39 @@ fn queue_mouse(m: MouseReport) {
     MOUSE_WAKE.signal(());
 }
 
+/// Plover HID reports (`steno_common::plover`): every change of the steno keys, in order. A host that never reads the
+/// interface cannot hold anything up: a write that does not complete in 20 ms marks the history stale, and what goes
+/// out next is the state as it is (the host is right again from that report on).
+#[embassy_executor::task]
+async fn plover_task(mut out: HidWriter<'static, UsbDriver, PLOVER_REPORT_LEN>) -> ! {
+    loop {
+        out.ready().await;
+        let queued = PLOVER.receive().await;
+        let r = if PLOVER_STALE.swap(false, Ordering::Relaxed) {
+            PLOVER.clear();
+            plover::encode(PLOVER_LATEST.lock(Cell::get))
+        } else {
+            queued
+        };
+        if with_timeout(Duration::from_millis(20), out.write(&r))
+            .await
+            .is_err()
+        {
+            PLOVER_STALE.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+/// A Plover HID report from the scan: queued for the plover task.
+fn queue_plover(r: [u8; PLOVER_REPORT_LEN]) {
+    if let Some(bitmap) = plover::decode(&r) {
+        PLOVER_LATEST.lock(|c| c.set(bitmap));
+    }
+    if PLOVER.try_send(r).is_err() {
+        PLOVER_STALE.store(true, Ordering::Relaxed);
+    }
+}
+
 /// Depth frames for the host (see `common/src/stream.rs`). Off until the host asks for them.
 #[embassy_executor::task]
 async fn stream_task(mut out: HidWriter<'static, UsbDriver, STREAM_REPORT_LEN>) -> ! {
@@ -981,14 +1043,21 @@ async fn scan_task(
                     steno::reset_engine();
                 }
                 let stroke = s.profiles.engine.slot(steno::STENO_SLOT).map(|p| &p.stroke);
-                steno::filter(
+                let plover_mode = stroke.map_or(plover::Mode::Off, |cfg| cfg.plover);
+                let scan = steno::filter(
                     if boot { 1 } else { slot },
                     boot,
                     calibrating,
                     scanned,
                     stroke.map(|cfg| (s.profiles.engine.scaled(), cfg, &s.refs, us)),
+                    plover_mode,
                     ms,
-                )
+                );
+                // Plover HID: a report when the steno keys changed (never at the scan rate)
+                if let Some(r) = steno::take_plover() {
+                    queue_plover(r);
+                }
+                scan
             };
             let Shared { kb, profiles, .. } = s;
             // A switch (keys that are down keep what they latched), a keymap edit or a profile key's layer.
