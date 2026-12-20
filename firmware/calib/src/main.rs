@@ -40,6 +40,7 @@
 )]
 
 mod brain;
+mod config;
 mod keymaps;
 mod knobs;
 mod leds;
@@ -111,6 +112,7 @@ enum Command {
     Brain(brain::Cmd),
     Leds(leds::Cmd),
     Knobs(knobs::Cmd),
+    Config(config::Cmd),
     Radio(radio::Cmd),
     Stream {
         every: u16,
@@ -149,6 +151,9 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
     }
     if args.first().map(String::as_str) == Some("radio") {
         return radio::parse(&args[1..]).map(Command::Radio);
+    }
+    if args.first().map(String::as_str) == Some("config") {
+        return config::parse(&args[1..]).map(Command::Config);
     }
     if args.first().map(String::as_str) == Some("knob") {
         return knobs::parse(&args[1..]).map(Command::Knobs);
@@ -843,14 +848,15 @@ fn calibrate(b: &Board) -> Result<(), String> {
 fn run(cmd_: Command) -> Result<(), String> {
     if cmd_ == Command::Help {
         println!(
-            "{USAGE}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}",
+            "{USAGE}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}",
             radio::USAGE,
             profiles::USAGE,
             stroke::USAGE,
             keymaps::USAGE,
             brain::USAGE,
             leds::USAGE,
-            knobs::USAGE
+            knobs::USAGE,
+            config::USAGE
         );
         return Ok(());
     }
@@ -970,6 +976,7 @@ fn run(cmd_: Command) -> Result<(), String> {
         Command::Brain(cmd) => run_brain(&b, cmd)?,
         Command::Leds(cmd) => print!("{}", leds::run(&b, &cmd)?),
         Command::Knobs(cmd) => print!("{}", knobs::run(&b, &cmd)?),
+        Command::Config(cmd) => print!("{}", config::run(&b, &cmd)?),
         Command::Help | Command::Radio(_) => unreachable!(),
     }
     Ok(())

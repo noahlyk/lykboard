@@ -484,7 +484,7 @@ fn info(link: &dyn Link) -> Result<ProfileInfo, String> {
 }
 
 /// All keys of a slot.
-fn read_keys(link: &dyn Link, slot: u8) -> Result<Vec<KeyParams>, String> {
+pub fn read_keys(link: &dyn Link, slot: u8) -> Result<Vec<KeyParams>, String> {
     let mut all = Vec::with_capacity(NUM_KEYS);
     while all.len() < NUM_KEYS {
         match link.call(Request::GetProfile {
@@ -503,7 +503,7 @@ fn read_keys(link: &dyn Link, slot: u8) -> Result<Vec<KeyParams>, String> {
     Ok(all)
 }
 
-fn read_pairs(link: &dyn Link, slot: u8) -> Result<Vec<SocdPair>, String> {
+pub fn read_pairs(link: &dyn Link, slot: u8) -> Result<Vec<SocdPair>, String> {
     (0..MAX_SOCD_PAIRS as u8)
         .map(|pair| match link.call(Request::GetSocd { slot, pair })? {
             Response::Socd { cfg, .. } => Ok(cfg),
@@ -574,7 +574,7 @@ fn key_text(k: &KeyParams) -> String {
     )
 }
 
-fn pair_text(p: usize, c: SocdPair) -> String {
+pub fn pair_text(p: usize, c: SocdPair) -> String {
     if c.mode == SocdMode::Off {
         format!("pair {p}: off")
     } else {
@@ -803,7 +803,7 @@ pub fn run(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> {
     }
 }
 
-fn read_extras(link: &dyn Link, slot: u8) -> Result<(WasdMode, [u8; 4], u16), String> {
+pub fn read_extras(link: &dyn Link, slot: u8) -> Result<(WasdMode, [u8; 4], u16), String> {
     match link.call(Request::GetExtras { slot })? {
         Response::Extras {
             mode,

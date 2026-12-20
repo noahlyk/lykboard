@@ -1,0 +1,205 @@
+# Cases for the config parser. `=== name | ok` or `=== name | err`, then the file text up to the next ===.
+# Read by firmware/calib/src/config.rs (tests) and firmware/tools/check-webhid.js: both parsers must agree.
+=== header only | ok
+format = "lykboard-config"
+version = 1
+=== comments and blank lines | ok
+# hi
+
+format = "lykboard-config"
+version = 1
+  # indented comment
+=== one key | ok
+format = "lykboard-config"
+version = 1
+[profile.typing]
+R1C1 = { actuation = 400, release_point = 360, rapid_trigger = false, rt_press = 60, rt_release = 60, top_deadzone = 30, bottom_deadzone = 30 }
+=== trailing comma and comment | ok
+format = "lykboard-config"
+version = 1
+[profile.gaming]
+R1C1 = { actuation = 400, release_point = 360, rapid_trigger = false, rt_press = 60, rt_release = 60, top_deadzone = 30, bottom_deadzone = 30, } # note
+=== crlf line endings | ok
+format = "lykboard-config"
+version = 1
+[profile.steno]
+R1C1 = { actuation = 400, release_point = 360, rapid_trigger = false, rt_press = 60, rt_release = 60, top_deadzone = 30, bottom_deadzone = 30 }
+=== calibration section | ok
+format = "lykboard-config"
+version = 1
+[calibration]
+R1C1 = { rest = 1990, bottom = 3100, noise = 4, noise_bottom = 12 }
+R1C2 = { disabled = true }
+R1C3 = { uncalibrated = true }
+=== wasd | ok
+format = "lykboard-config"
+version = 1
+[wasd.gaming]
+mode = "analog"
+w = "R3C3"
+a = "R4C2"
+s = "R4C3"
+d = "R4C4"
+tap_scans = 80
+=== socd pair | ok
+format = "lykboard-config"
+version = 1
+[socd.gaming]
+pair0 = { a = "R3C2", b = "R3C4", mode = "neutral", hysteresis = 0 }
+pair1 = { a = "R1C1", b = "R1C1", mode = "off", hysteresis = 0 }
+=== no header | err
+[profile.typing]
+R1C1 = { actuation = 400, release_point = 360, rapid_trigger = false, rt_press = 60, rt_release = 60, top_deadzone = 30, bottom_deadzone = 30 }
+=== no version | err
+format = "lykboard-config"
+=== future version | err
+format = "lykboard-config"
+version = 2
+=== wrong magic | err
+format = "other"
+version = 1
+=== unknown top level | err
+format = "lykboard-config"
+version = 1
+colour = 3
+=== unknown section | err
+format = "lykboard-config"
+version = 1
+[bogus]
+=== unknown slot | err
+format = "lykboard-config"
+version = 1
+[profile.nope]
+=== unknown key | err
+format = "lykboard-config"
+version = 1
+[profile.typing]
+R9C9 = { actuation = 400, release_point = 360, rapid_trigger = false, rt_press = 60, rt_release = 60, top_deadzone = 30, bottom_deadzone = 30 }
+=== duplicate key | err
+format = "lykboard-config"
+version = 1
+[profile.typing]
+R1C1 = { actuation = 400, release_point = 360, rapid_trigger = false, rt_press = 60, rt_release = 60, top_deadzone = 30, bottom_deadzone = 30 }
+R1C1 = { actuation = 400, release_point = 360, rapid_trigger = false, rt_press = 60, rt_release = 60, top_deadzone = 30, bottom_deadzone = 30 }
+=== release not below actuation | err
+format = "lykboard-config"
+version = 1
+[profile.typing]
+R1C1 = { actuation = 400, release_point = 400, rapid_trigger = false, rt_press = 60, rt_release = 60, top_deadzone = 30, bottom_deadzone = 30 }
+=== dead zones overlap | err
+format = "lykboard-config"
+version = 1
+[profile.typing]
+R1C1 = { actuation = 400, release_point = 360, rapid_trigger = false, rt_press = 60, rt_release = 60, top_deadzone = 500, bottom_deadzone = 500 }
+=== actuation in bottom dead zone | err
+format = "lykboard-config"
+version = 1
+[profile.typing]
+R1C1 = { actuation = 980, release_point = 900, rapid_trigger = false, rt_press = 60, rt_release = 60, top_deadzone = 30, bottom_deadzone = 30 }
+=== zero sensitivity | err
+format = "lykboard-config"
+version = 1
+[profile.typing]
+R1C1 = { actuation = 400, release_point = 360, rapid_trigger = false, rt_press = 0, rt_release = 60, top_deadzone = 30, bottom_deadzone = 30 }
+=== release inside top dead zone | err
+format = "lykboard-config"
+version = 1
+[profile.typing]
+R1C1 = { actuation = 400, release_point = 20, rapid_trigger = false, rt_press = 60, rt_release = 60, top_deadzone = 30, bottom_deadzone = 30 }
+=== release equal to top dead zone | err
+format = "lykboard-config"
+version = 1
+[profile.typing]
+R1C1 = { actuation = 400, release_point = 30, rapid_trigger = false, rt_press = 60, rt_release = 60, top_deadzone = 30, bottom_deadzone = 30 }
+=== value over travel | err
+format = "lykboard-config"
+version = 1
+[profile.typing]
+R1C1 = { actuation = 1001, release_point = 360, rapid_trigger = false, rt_press = 60, rt_release = 60, top_deadzone = 30, bottom_deadzone = 30 }
+=== negative number | err
+format = "lykboard-config"
+version = 1
+[profile.typing]
+R1C1 = { actuation = 400, release_point = 360, rapid_trigger = false, rt_press = -5, rt_release = 60, top_deadzone = 30, bottom_deadzone = 30 }
+=== missing field | err
+format = "lykboard-config"
+version = 1
+[profile.typing]
+R1C1 = { actuation = 400 }
+=== unknown field | err
+format = "lykboard-config"
+version = 1
+[profile.typing]
+R1C1 = { actuation = 400, release_point = 360, rapid_trigger = false, rt_press = 60, rt_release = 60, top_deadzone = 30, bottom_deadzone = 30, extra = 1 }
+=== unterminated table | err
+format = "lykboard-config"
+version = 1
+[profile.typing]
+R1C1 = { actuation = 400
+=== unterminated section | err
+format = "lykboard-config"
+version = 1
+[profile.typing
+=== not a table | err
+format = "lykboard-config"
+version = 1
+[profile.typing]
+R1C1 = 5
+=== bool as number | err
+format = "lykboard-config"
+version = 1
+[profile.typing]
+R1C1 = { actuation = true, release_point = 360, rapid_trigger = false, rt_press = 60, rt_release = 60, top_deadzone = 30, bottom_deadzone = 30 }
+=== wasd duplicate key | err
+format = "lykboard-config"
+version = 1
+[wasd.gaming]
+mode = "analog"
+w = "R3C3"
+a = "R3C3"
+s = "R4C3"
+d = "R4C4"
+tap_scans = 80
+=== wasd bad mode | err
+format = "lykboard-config"
+version = 1
+[wasd.gaming]
+mode = "sideways"
+w = "R3C3"
+a = "R4C2"
+s = "R4C3"
+d = "R4C4"
+tap_scans = 80
+=== wasd missing key | err
+format = "lykboard-config"
+version = 1
+[wasd.gaming]
+mode = "analog"
+w = "R3C3"
+tap_scans = 80
+=== socd same key active | err
+format = "lykboard-config"
+version = 1
+[socd.gaming]
+pair0 = { a = "R1C1", b = "R1C1", mode = "neutral", hysteresis = 0 }
+=== socd key in two active pairs | err
+format = "lykboard-config"
+version = 1
+[socd.gaming]
+pair0 = { a = "R1C1", b = "R1C2", mode = "neutral", hysteresis = 0 }
+pair1 = { a = "R1C2", b = "R1C3", mode = "last", hysteresis = 0 }
+=== socd bad pair index | err
+format = "lykboard-config"
+version = 1
+[socd.gaming]
+pair8 = { a = "R1C1", b = "R1C2", mode = "neutral", hysteresis = 0 }
+=== socd bad mode | err
+format = "lykboard-config"
+version = 1
+[socd.gaming]
+pair0 = { a = "R1C1", b = "R1C2", mode = "chaos", hysteresis = 0 }
+=== string with a quote | err
+format = "lykboard-config"
+version = 1
+[socd.gaming]
+pair0 = { a = "R1"C1", b = "R1C2", mode = "neutral", hysteresis = 0 }

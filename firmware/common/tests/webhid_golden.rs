@@ -1,0 +1,644 @@
+//! Golden byte vectors for the WebHID page (`docs/webhid/index.html`), written to `tests/golden/webhid.json`.
+//!
+//! The page has its own JavaScript copy of the vendor HID codec. This test takes the real encoder and decoder, writes
+//! the constants, a set of requests and answers (as hex) and a scripted calibration session, and fails when the file
+//! is out of date. `firmware/tools/check-webhid.js` then makes the page's codec and calibration state machine
+//! reproduce them, so a protocol change fails here until the file is regenerated
+//! (`UPDATE_GOLDEN=1 cargo test -p steno-common --test webhid_golden`) and fails the page check until the page
+//! follows (`python3 firmware/tools/build-webhid.py`).
+
+// Test code: the pedantic lints add nothing here.
+#![allow(clippy::pedantic, clippy::nursery)]
+
+use serde_json::{Value, json};
+use steno_common::calib::{ADC_MAX, CLIP_MARGIN, HELD_NOISY_PM, MIN_SPAN, NOISY_REST_P2P, Phase};
+use steno_common::extras::WasdMode;
+use steno_common::hid::VENDOR_REPORT_LEN;
+use steno_common::keytable::{NUM_KEYS, TABLE_HASH};
+use steno_common::profile::{KEY_PARAMS_LEN, KeyParams, NUM_SLOTS, SLOT_NAMES, field};
+use steno_common::protocol::*;
+use steno_common::protocol_keymap::cmd as ev;
+use steno_common::settings::TRAVEL_FULL;
+use steno_common::socd::{MAX_SOCD_PAIRS, SocdMode, SocdPair};
+use steno_common::usb_ids;
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// The answer's bytes, after checking that the real decoder reads them back as the same answer.
+fn checked(c: u8, r: &Response) -> String {
+    let b = r.encode();
+    assert_eq!(Response::decode(c, &b), Some(*r));
+    hex(&b)
+}
+
+fn constants() -> Value {
+    let statuses: Vec<String> = (0..=u8::MAX)
+        .map_while(Status::from_u8)
+        .map(|s| format!("{s:?}"))
+        .collect();
+    let page_errors: Vec<&str> = (0..=9).map(page_error_text).collect();
+    json!({
+        "vid": usb_ids::VID,
+        "pid_app": usb_ids::PID_APP,
+        "if_vendor": usb_ids::IF_VENDOR,
+        "usage_page": 0xFF00,
+        "usage": 1,
+        "report_len": VENDOR_REPORT_LEN,
+        "protocol_version": PROTOCOL_VERSION,
+        "num_keys": NUM_KEYS,
+        "table_hash": TABLE_HASH,
+        "keys_per_status": KEYS_PER_STATUS,
+        "key_status_entry": KEY_STATUS_ENTRY,
+        "keys_per_profile_read": KEYS_PER_PROFILE_READ,
+        "key_params_len": KEY_PARAMS_LEN,
+        "bitmap_bytes": BITMAP_BYTES,
+        "travel_full": TRAVEL_FULL,
+        "events_first": ev::EVENTS_FIRST,
+        "events_last": ev::EVENTS_LAST,
+        "adc_max": ADC_MAX,
+        "clip_margin": CLIP_MARGIN,
+        "noisy_rest_p2p": NOISY_REST_P2P,
+        "held_noisy_pm": HELD_NOISY_PM,
+        "min_span": MIN_SPAN,
+        "cmd": {
+            "INFO": cmd::INFO,
+            "KEY_STATUS": cmd::KEY_STATUS,
+            "CAL_REST": cmd::CAL_REST,
+            "CAL_PRESS": cmd::CAL_PRESS,
+            "CAL_PROGRESS": cmd::CAL_PROGRESS,
+            "CAL_SAVE": cmd::CAL_SAVE,
+            "CAL_ABORT": cmd::CAL_ABORT,
+            "PROFILE_INFO": cmd::PROFILE_INFO,
+            "GET_PROFILE": cmd::GET_PROFILE,
+            "GET_SOCD": cmd::GET_SOCD,
+            "SET_KEY_PARAMS": cmd::SET_KEY_PARAMS,
+            "SET_SOCD": cmd::SET_SOCD,
+            "SAVE_PROFILE": cmd::SAVE_PROFILE,
+            "GET_EXTRAS": cmd::GET_EXTRAS,
+            "SET_EXTRAS": cmd::SET_EXTRAS,
+        },
+        "phase": {
+            "Idle": Phase::Idle as u8,
+            "Rest": Phase::Rest as u8,
+            "RestDone": Phase::RestDone as u8,
+            "Press": Phase::Press as u8,
+            "Done": Phase::Done as u8,
+        },
+        "flag": {
+            "PRESSED": flag::PRESSED,
+            "CALIBRATED": flag::CALIBRATED,
+            "CLIPPING": flag::CLIPPING,
+            "NOISY": flag::NOISY,
+            "DISABLED": flag::DISABLED,
+        },
+        "status_names": statuses,
+        "page_error_text": page_errors,
+        "slot_names": SLOT_NAMES,
+        "max_socd_pairs": MAX_SOCD_PAIRS,
+        "field_all": field::ALL,
+        "socd_modes": SocdMode::ALL.iter().map(|m| m.name()).collect::<Vec<_>>(),
+        "wasd_modes": [WasdMode::Digital.name(), WasdMode::Analog.name()],
+        "num_slots": NUM_SLOTS,
+    })
+}
+
+fn key_json(k: &KeyStatus) -> Value {
+    json!({
+        "raw": k.raw, "distance": k.distance, "rest": k.rest, "bottom": k.bottom,
+        "noise": k.noise, "noise_bottom": k.noise_bottom, "flags": k.flags,
+    })
+}
+
+fn key_status(i: usize) -> KeyStatus {
+    // a mix: calibrated, pressed, clipping, noisy, held-down noise unmeasured, disabled, uncalibrated
+    let n = i as u16;
+    match i % 19 {
+        3 => KeyStatus {
+            raw: 4090,
+            distance: 1000,
+            rest: 1100,
+            bottom: 4085,
+            noise: 6,
+            noise_bottom: 0,
+            flags: flag::CALIBRATED | flag::CLIPPING | flag::PRESSED,
+        },
+        7 => KeyStatus {
+            raw: 2000,
+            distance: 0,
+            rest: 2001,
+            bottom: 2100,
+            noise: 60,
+            noise_bottom: 40,
+            flags: flag::CALIBRATED | flag::NOISY,
+        },
+        11 => KeyStatus {
+            raw: u16::MAX,
+            distance: 0,
+            rest: u16::MAX,
+            bottom: u16::MAX,
+            noise: 0,
+            noise_bottom: 0,
+            flags: flag::CALIBRATED | flag::DISABLED,
+        },
+        13 => KeyStatus {
+            raw: 1500,
+            distance: 0,
+            rest: 1500,
+            bottom: 0,
+            noise: 0,
+            noise_bottom: 0,
+            flags: 0,
+        },
+        _ => KeyStatus {
+            raw: 1990 + n,
+            distance: 10 * (n % 50),
+            rest: 1990 + n,
+            bottom: 3100 + n,
+            noise: 4 + n % 5,
+            noise_bottom: 12 + n % 9,
+            flags: flag::CALIBRATED | (n as u8 & 1),
+        },
+    }
+}
+
+/// All 19 `KeyStatus` answers for the board: (request, answer, the keys in the answer).
+fn status_pages() -> Vec<(Request, Response, Vec<KeyStatus>)> {
+    (0..NUM_KEYS)
+        .step_by(KEYS_PER_STATUS)
+        .map(|first| {
+            let count = (NUM_KEYS - first).min(KEYS_PER_STATUS);
+            let mut keys = [KeyStatus::default(); KEYS_PER_STATUS];
+            for (n, k) in keys.iter_mut().enumerate().take(count) {
+                *k = key_status(first + n);
+            }
+            (
+                Request::KeyStatus { first: first as u8 },
+                Response::KeyStatus {
+                    first: first as u8,
+                    count: count as u8,
+                    keys,
+                },
+                keys[..count].to_vec(),
+            )
+        })
+        .collect()
+}
+
+fn progress(phase: Phase, rest: u32, done_keys: &[usize]) -> Response {
+    let mut done = [0u8; BITMAP_BYTES];
+    for &k in done_keys {
+        done[k / 8] |= 1 << (k % 8);
+    }
+    Response::Progress(Progress {
+        phase,
+        rest_samples: rest,
+        rest_target: 8000,
+        keys_done: done_keys.len() as u8,
+        done,
+    })
+}
+
+fn ack(c: u8, status: Status, detail: u16) -> Response {
+    Response::Ack {
+        cmd: c,
+        status,
+        detail,
+    }
+}
+
+/// One scripted exchange. `sticky`: the board answers the same request again and again (a poll) until the host asks
+/// for something else.
+fn step(req: Request, resp: &Response, sticky: bool) -> Value {
+    json!({ "req": hex(&req.encode()), "resp": hex(&resp.encode()), "sticky": sticky })
+}
+
+fn info_response(page_error: u8) -> Response {
+    let mut version = [0u8; 24];
+    version[..13].copy_from_slice(b"1.2.3+7.gabcd");
+    Response::Info(Info {
+        protocol: PROTOCOL_VERSION,
+        num_keys: NUM_KEYS as u8,
+        num_mux: 10,
+        table_hash: TABLE_HASH,
+        page_error,
+        scan_ns_calc: 64_000,
+        scan_ns_measured: 61_234,
+        scan_errors: 0,
+        actuation: 400,
+        rt_press: 60,
+        rt_release: 40,
+        rapid_trigger: true,
+        version,
+    })
+}
+
+fn all_keys() -> Vec<usize> {
+    (0..NUM_KEYS).collect()
+}
+
+fn session_statuses(steps: &mut Vec<Value>) {
+    for (req, resp, _) in status_pages() {
+        steps.push(step(req, &resp, false));
+    }
+}
+
+fn sessions() -> Value {
+    let all = all_keys();
+    // 1. a clean run: info, rest (polled twice), press (0, 40, all), save, statuses
+    let mut clean = vec![
+        step(Request::Info, &info_response(2), false),
+        step(Request::CalRest, &ack(cmd::CAL_REST, Status::Ok, 0), false),
+        step(
+            Request::CalProgress,
+            &progress(Phase::Rest, 100, &[]),
+            false,
+        ),
+        step(
+            Request::CalProgress,
+            &progress(Phase::RestDone, 8000, &[]),
+            false,
+        ),
+        step(
+            Request::CalPress,
+            &ack(cmd::CAL_PRESS, Status::Ok, 0),
+            false,
+        ),
+        step(
+            Request::CalProgress,
+            &progress(Phase::Press, 8000, &[]),
+            false,
+        ),
+        step(
+            Request::CalProgress,
+            &progress(Phase::Press, 8000, &all[..40]),
+            false,
+        ),
+        step(
+            Request::CalProgress,
+            &progress(Phase::Press, 8000, &all),
+            false,
+        ),
+        step(
+            Request::CalSave { partial: false },
+            &ack(cmd::CAL_SAVE, Status::Ok, 0),
+            false,
+        ),
+    ];
+    session_statuses(&mut clean);
+
+    // 2. six keys never register: the board stays silent, the host saves without them after the wait
+    let some: Vec<usize> = (0..NUM_KEYS - 6).collect();
+    let mut partial = vec![
+        step(Request::Info, &info_response(2), false),
+        step(Request::CalRest, &ack(cmd::CAL_REST, Status::Ok, 0), false),
+        step(
+            Request::CalProgress,
+            &progress(Phase::RestDone, 8000, &[]),
+            false,
+        ),
+        step(
+            Request::CalPress,
+            &ack(cmd::CAL_PRESS, Status::Ok, 0),
+            false,
+        ),
+        step(
+            Request::CalProgress,
+            &progress(Phase::Press, 8000, &some),
+            true,
+        ),
+        step(
+            Request::CalSave { partial: true },
+            &ack(cmd::CAL_SAVE, Status::Ok, 0),
+            false,
+        ),
+    ];
+    session_statuses(&mut partial);
+
+    // 3. twenty keys never register: the host gives up and saves nothing
+    let few: Vec<usize> = (0..NUM_KEYS - 20).collect();
+    let give_up = vec![
+        step(Request::Info, &info_response(0), false),
+        step(Request::CalRest, &ack(cmd::CAL_REST, Status::Ok, 0), false),
+        step(
+            Request::CalProgress,
+            &progress(Phase::RestDone, 8000, &[]),
+            false,
+        ),
+        step(
+            Request::CalPress,
+            &ack(cmd::CAL_PRESS, Status::Ok, 0),
+            false,
+        ),
+        step(
+            Request::CalProgress,
+            &progress(Phase::Press, 8000, &few),
+            true,
+        ),
+        step(
+            Request::CalAbort,
+            &ack(cmd::CAL_ABORT, Status::Ok, 0),
+            false,
+        ),
+    ];
+
+    // 4. the board refuses to start (a calibration is already running)
+    let refused = vec![
+        step(Request::Info, &info_response(0), false),
+        step(
+            Request::CalRest,
+            &ack(cmd::CAL_REST, Status::WrongPhase, 0),
+            false,
+        ),
+    ];
+
+    // 5. the board says a key was not pressed far enough at save time
+    let missing = vec![
+        step(Request::Info, &info_response(0), false),
+        step(Request::CalRest, &ack(cmd::CAL_REST, Status::Ok, 0), false),
+        step(
+            Request::CalProgress,
+            &progress(Phase::RestDone, 8000, &[]),
+            false,
+        ),
+        step(
+            Request::CalPress,
+            &ack(cmd::CAL_PRESS, Status::Ok, 0),
+            false,
+        ),
+        step(
+            Request::CalProgress,
+            &progress(Phase::Press, 8000, &all),
+            false,
+        ),
+        step(
+            Request::CalSave { partial: false },
+            &ack(cmd::CAL_SAVE, Status::KeysMissing, 5),
+            false,
+        ),
+        step(
+            Request::CalAbort,
+            &ack(cmd::CAL_ABORT, Status::Ok, 0),
+            false,
+        ),
+    ];
+
+    json!({
+        "clean": clean, "partial": partial, "give_up": give_up, "refused": refused, "missing": missing,
+        "wrong_table": [step(Request::Info, &{
+            let Response::Info(mut i) = info_response(0) else { unreachable!() };
+            i.table_hash ^= 1;
+            Response::Info(i)
+        }, false)],
+    })
+}
+
+fn vectors() -> Value {
+    let reqs: Vec<(&str, Request)> = vec![
+        ("info", Request::Info),
+        ("key_status_0", Request::KeyStatus { first: 0 }),
+        ("key_status_72", Request::KeyStatus { first: 72 }),
+        ("cal_rest", Request::CalRest),
+        ("cal_press", Request::CalPress),
+        ("cal_progress", Request::CalProgress),
+        ("cal_save", Request::CalSave { partial: false }),
+        ("cal_save_partial", Request::CalSave { partial: true }),
+        ("cal_abort", Request::CalAbort),
+        ("profile_info", Request::ProfileInfo),
+        ("get_profile_1_0", Request::GetProfile { slot: 1, first: 0 }),
+        (
+            "get_profile_2_72",
+            Request::GetProfile { slot: 2, first: 72 },
+        ),
+        ("get_socd_3_7", Request::GetSocd { slot: 3, pair: 7 }),
+        ("get_extras_2", Request::GetExtras { slot: 2 }),
+        ("save_profile_1", Request::SaveProfile { slot: 1 }),
+        (
+            "set_key_params",
+            Request::SetKeyParams {
+                slot: 2,
+                mask: field::ALL,
+                target: Target::keys(&[0, 9, 75]),
+                params: KeyParams {
+                    actuation: 333,
+                    release_point: 300,
+                    rapid_trigger: true,
+                    rt_press: 21,
+                    rt_release: 22,
+                    top_deadzone: 23,
+                    bottom_deadzone: 24,
+                },
+            },
+        ),
+        (
+            "set_socd",
+            Request::SetSocd {
+                slot: 1,
+                pair: 5,
+                cfg: SocdPair {
+                    key_a: 3,
+                    key_b: 70,
+                    mode: SocdMode::DepthWins,
+                    hysteresis: 150,
+                },
+            },
+        ),
+        (
+            "set_extras",
+            Request::SetExtras {
+                slot: 3,
+                mode: WasdMode::Analog,
+                wasd: [4, 5, 6, 7],
+                tap_hold: 0x0102,
+            },
+        ),
+    ];
+    let requests: Vec<Value> = reqs
+        .iter()
+        .map(|(n, r)| json!({ "name": n, "bytes": hex(&r.encode()) }))
+        .collect();
+
+    let mut answers = Vec::new();
+    // Info with every field distinct
+    let mut version = [0u8; 24];
+    version[..16].copy_from_slice(b"1.16.2+45.g79dba");
+    let i = Info {
+        protocol: PROTOCOL_VERSION,
+        num_keys: NUM_KEYS as u8,
+        num_mux: 10,
+        table_hash: 0xDEAD_BEEF,
+        page_error: 7,
+        scan_ns_calc: 64_000,
+        scan_ns_measured: 61_234,
+        scan_errors: 0x0102_0304,
+        actuation: 400,
+        rt_press: 60,
+        rt_release: 45,
+        rapid_trigger: true,
+        version,
+    };
+    answers.push(json!({
+        "name": "info", "request": cmd::INFO, "bytes": checked(cmd::INFO, &Response::Info(i)),
+        "expect": {
+            "type": "info", "protocol": i.protocol, "num_keys": i.num_keys, "num_mux": i.num_mux,
+            "table_hash": i.table_hash, "page_error": i.page_error, "scan_ns_calc": i.scan_ns_calc,
+            "scan_ns_measured": i.scan_ns_measured, "scan_errors": i.scan_errors,
+            "actuation": i.actuation, "rt_press": i.rt_press, "rt_release": i.rt_release,
+            "rapid_trigger": true, "version": "1.16.2+45.g79dba",
+        },
+    }));
+    for (req, resp, keys) in status_pages() {
+        let Request::KeyStatus { first } = req else {
+            unreachable!()
+        };
+        answers.push(json!({
+            "name": format!("key_status_{first}"), "request": cmd::KEY_STATUS, "bytes": checked(cmd::KEY_STATUS, &resp),
+            "expect": { "type": "key_status", "first": first, "count": keys.len(),
+                        "keys": keys.iter().map(key_json).collect::<Vec<_>>() },
+        }));
+    }
+    for (name, phase, rest, done) in [
+        ("progress_rest", Phase::Rest, 123u32, vec![]),
+        (
+            "progress_press",
+            Phase::Press,
+            8000,
+            vec![0usize, 9, 74, 75],
+        ),
+        ("progress_done", Phase::Done, 8000, all_keys()),
+    ] {
+        answers.push(json!({
+            "name": name, "request": cmd::CAL_PROGRESS, "bytes": checked(cmd::CAL_PROGRESS, &progress(phase, rest, &done)),
+            "expect": { "type": "progress", "phase": phase as u8, "rest_samples": rest,
+                        "rest_target": 8000, "keys_done": done.len(), "done": done },
+        }));
+    }
+    for (name, c, status, detail) in [
+        ("ack_ok", cmd::CAL_REST, Status::Ok, 0u16),
+        ("ack_wrong_phase", cmd::CAL_PRESS, Status::WrongPhase, 0),
+        ("ack_keys_missing", cmd::CAL_SAVE, Status::KeysMissing, 12),
+        ("ack_flash_error", cmd::CAL_SAVE, Status::FlashError, 0),
+        ("ack_busy", cmd::GET_PROFILE, Status::Busy, 0),
+    ] {
+        answers.push(json!({
+            "name": name, "request": c, "bytes": checked(c, &ack(c, status, detail)),
+            "expect": { "type": "ack", "cmd": c, "status": status as u8, "detail": detail },
+        }));
+    }
+    let pi = ProfileInfo {
+        protocol: PROTOCOL_VERSION,
+        slots: NUM_SLOTS as u8,
+        active: 2,
+        boot: 1,
+        num_keys: NUM_KEYS as u8,
+        max_pairs: 4,
+        page_error: 0,
+        key_params_len: KEY_PARAMS_LEN as u8,
+    };
+    answers.push(json!({
+        "name": "profile_info", "request": cmd::PROFILE_INFO, "bytes": checked(cmd::PROFILE_INFO, &Response::ProfileInfo(pi)),
+        "expect": { "type": "profile_info", "protocol": pi.protocol, "slots": pi.slots, "active": pi.active,
+                    "boot": pi.boot, "num_keys": pi.num_keys, "max_pairs": pi.max_pairs,
+                    "page_error": pi.page_error, "key_params_len": pi.key_params_len },
+    }));
+    let mut pk = [KeyParams::typing(); KEYS_PER_PROFILE_READ];
+    pk[0] = KeyParams::gaming();
+    pk[2].actuation = 333;
+    pk[2].rt_press = 21;
+    pk[2].rapid_trigger = true;
+    let resp = Response::ProfileKeys {
+        slot: 2,
+        first: 72,
+        count: 4,
+        keys: pk,
+    };
+    answers.push(json!({
+        "name": "profile_keys", "request": cmd::GET_PROFILE, "bytes": checked(cmd::GET_PROFILE, &resp),
+        "expect": { "type": "profile_keys", "slot": 2, "first": 72, "count": 4,
+            "keys": pk.iter().map(|k| json!({
+                "actuation": k.actuation, "release_point": k.release_point, "rapid_trigger": k.rapid_trigger,
+                "rt_press": k.rt_press, "rt_release": k.rt_release,
+                "top_deadzone": k.top_deadzone, "bottom_deadzone": k.bottom_deadzone,
+            })).collect::<Vec<_>>() },
+    }));
+    let sp = SocdPair {
+        key_a: 3,
+        key_b: 70,
+        mode: SocdMode::LastInputWins,
+        hysteresis: 150,
+    };
+    answers.push(json!({
+        "name": "socd", "request": cmd::GET_SOCD,
+        "bytes": checked(cmd::GET_SOCD, &Response::Socd { slot: 3, pair: 7, cfg: sp }),
+        "expect": { "type": "socd", "slot": 3, "pair": 7, "key_a": 3, "key_b": 70,
+                    "mode": SocdMode::LastInputWins as u8, "hysteresis": 150 },
+    }));
+    answers.push(json!({
+        "name": "extras", "request": cmd::GET_EXTRAS,
+        "bytes": checked(cmd::GET_EXTRAS, &Response::Extras { slot: 2, mode: WasdMode::Analog, wasd: [4, 5, 6, 7], tap_hold: 0x0102 }),
+        "expect": { "type": "extras", "slot": 2, "mode": 1, "wasd": [4, 5, 6, 7], "tap_hold": 0x0102 },
+    }));
+    // reserved flag bits in a key's parameters: the decoder refuses the whole answer
+    let mut reserved = resp.encode();
+    reserved[5 + 12] |= 2;
+    assert_eq!(Response::decode(cmd::GET_PROFILE, &reserved), None);
+    answers.push(json!({ "name": "profile_keys_reserved_bit", "request": cmd::GET_PROFILE, "bytes": hex(&reserved), "expect": null }));
+    // a status that is not in the table decodes to nothing; an answer for another command too
+    let mut bad = [0u8; REPORT_LEN];
+    bad[0] = cmd::INFO;
+    bad[1] = 200;
+    assert_eq!(Response::decode(cmd::INFO, &bad), None);
+    answers.push(json!({ "name": "unknown_status", "request": cmd::INFO, "bytes": hex(&bad), "expect": null }));
+    assert_eq!(
+        Response::decode(cmd::CAL_REST, &ack(cmd::INFO, Status::Ok, 0).encode()),
+        None
+    );
+    answers.push(json!({
+        "name": "wrong_command", "request": cmd::CAL_REST, "bytes": hex(&ack(cmd::INFO, Status::Ok, 0).encode()),
+        "expect": null,
+    }));
+
+    json!({ "requests": requests, "answers": answers })
+}
+
+/// Object keys in order, whatever features other crates in the same build switch on for serde_json.
+fn sorted(v: Value) -> Value {
+    match v {
+        Value::Object(m) => {
+            let mut e: Vec<(String, Value)> = m.into_iter().map(|(k, v)| (k, sorted(v))).collect();
+            e.sort_by(|a, b| a.0.cmp(&b.0));
+            Value::Object(e.into_iter().collect())
+        }
+        Value::Array(a) => Value::Array(a.into_iter().map(sorted).collect()),
+        other => other,
+    }
+}
+
+fn build() -> String {
+    let doc = json!({
+        "note": "Written by firmware/common/tests/webhid_golden.rs. Do not edit by hand.",
+        "constants": constants(),
+        "vectors": vectors(),
+        "sessions": sessions(),
+    });
+    let mut s = serde_json::to_string_pretty(&sorted(doc)).unwrap();
+    s.push('\n');
+    s
+}
+
+#[test]
+fn the_golden_bytes_match_the_protocol() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden");
+    let path = format!("{dir}/webhid.json");
+    let now = build();
+    if std::env::var("UPDATE_GOLDEN").is_ok() {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(&path, &now).unwrap();
+    }
+    let stored = std::fs::read_to_string(&path).expect("run once with UPDATE_GOLDEN=1");
+    assert!(
+        stored == now,
+        "the protocol changed: regenerate with UPDATE_GOLDEN=1, then update the WebHID page (firmware/tools/build-webhid.py, check-webhid.js)"
+    );
+}
