@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>lykboard calibration (WebHID)</title>
+<style>
+:root {
+  --bg: #fbfaf7; --panel: #ffffff; --ink: #1d1d1b; --muted: #66645e; --line: #dcd8ce;
+  --accent: #1f6feb; --good: #1a7f4b; --bad: #b3261e; --warn: #9a6700;
+  --key: #efece4; --keydone: #cfe9da;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14151a; --panel: #1c1e25; --ink: #ecebe6; --muted: #a2a09a; --line: #34363f;
+    --accent: #6ea8fe; --good: #4cc38a; --bad: #ff7b72; --warn: #e3b341;
+    --key: #262932; --keydone: #1f4a36;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 0 16px 48px; background: var(--bg); color: var(--ink);
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 1000px; margin: 0 auto; }
+h1 { font-size: 1.5rem; margin: 24px 0 4px; }
+h2 { font-size: 1.1rem; margin: 24px 0 8px; }
+p { margin: 8px 0; }
+.muted { color: var(--muted); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 10px 0; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button:disabled { opacity: .45; cursor: default; }
+.state { font-weight: 600; }
+.err { color: var(--bad); }
+.warn { color: var(--warn); }
+.ok { color: var(--good); }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; margin: 0; }
+dt { color: var(--muted); }
+dd { margin: 0; }
+svg { width: 100%; height: auto; display: block; }
+.key rect.cap { fill: var(--key); stroke: var(--line); stroke-width: .6; }
+.key rect.depth { fill: var(--accent); opacity: .85; }
+.key text { font: 4.2px system-ui, sans-serif; fill: var(--ink); text-anchor: middle; pointer-events: none; }
+.key text.id { font-size: 3px; fill: var(--muted); }
+.key.sel rect.cap { stroke: var(--accent); stroke-width: 1.4; }
+.key.done rect.cap { fill: var(--keydone); }
+.key.good rect.cap { fill: var(--keydone); }
+.key.warn rect.cap { fill: none; stroke: var(--warn); stroke-width: 1.2; }
+.key.bad rect.cap { stroke: var(--bad); stroke-width: 1.4; }
+.key.off rect.cap { stroke-dasharray: 2 1.5; }
+.key.bad rect.cap, .key.warn rect.cap { fill: var(--key); }
+.legend span { margin-right: 14px; white-space: nowrap; }
+table { border-collapse: collapse; width: 100%; font-size: .85rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 2px 8px; border-bottom: 1px solid var(--line); }
+th:first-child, td:first-child, th:last-child, td:last-child { text-align: left; }
+.scroll { max-height: 420px; overflow: auto; }
+pre#log { margin: 0; max-height: 180px; overflow: auto; font-size: .8rem; white-space: pre-wrap; }
+progress { width: 100%; height: 10px; }
+</style>
+</head>
+<body>
+<main>
+<h1>lykboard calibration</h1>
+<p class="muted">Talks to the board's vendor HID interface from this page (Chrome or Edge, WebHID). Nothing leaves your machine. The command line tool <code>lykboard-calib</code> stays the reference; this page runs the same calibration.</p>
+
+<div id="unsupported" class="card err" hidden></div>
+
+<div class="card">
+  <div class="row">
+    <button id="connect" class="primary">Connect</button>
+    <button id="disconnect" disabled>Disconnect</button>
+    <span id="state" class="state muted">not connected</span>
+  </div>
+  <p id="error" class="err" hidden></p>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">Board</h2>
+  <dl id="info"><dt>info</dt><dd class="muted">connect first</dd></dl>
+  <p id="tablewarn" class="warn" hidden></p>
+</div>
+
+<div class="card">
+  <div class="row">
+    <button id="calibrate" disabled>Calibrate</button>
+    <button id="cancel" disabled>Cancel</button>
+    <button id="refresh" disabled>Read status</button>
+    <button id="profile" disabled>Read profile</button>
+    <label class="muted"><input type="checkbox" id="live" checked disabled> live depth</label>
+  </div>
+  <p id="step" class="muted">The board types nothing while it calibrates. Calibrating replaces the stored calibration in flash.</p>
+  <progress id="bar" value="0" max="1" hidden></progress>
+  <svg id="map" role="img" aria-label="key map"></svg>
+  <p class="legend muted" id="legend"></p>
+  <p id="keyinfo" class="muted">Click a key for its numbers.</p>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">Calibration per key</h2>
+  <p id="summary" class="muted">Read the status to fill this in.</p>
+  <div class="scroll"><table id="table"></table></div>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">Active profile (read only)</h2>
+  <p id="profileinfo" class="muted">Press "Read profile". Changing a profile is done with <code>lykboard-calib profile</code>.</p>
+  <div class="scroll"><table id="ptable"></table></div>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">Settings file</h2>
+  <p class="muted">The profiles, SOCD pairs and WASD of every slot as one text file, the same file <code>lykboard-calib config</code> reads and writes. Download it, edit it if you like, then run <code>lykboard-calib config pull</code> (it takes the newest download, shows the diff and asks), or load a file here and apply it. The calibration section is read only.</p>
+  <div class="row">
+    <button id="cfgread" disabled>Read from device</button>
+    <button id="cfgdownload" disabled>Download file</button>
+    <label class="row muted">Load file: <input type="file" id="cfgfile" accept=".toml,.txt,text/plain"></label>
+    <button id="cfgapply" disabled>Apply to device</button>
+    <label class="muted"><input type="checkbox" id="cfgsave"> also save to flash</label>
+  </div>
+  <p id="cfgstate" class="muted">Nothing read yet.</p>
+  <pre id="cfgdiff"></pre>
+</div>
+
+<div class="card"><pre id="log"></pre></div>
+</main>
+
+<script type="application/json" id="data">/*DATA*/</script>
+<script id="lib">/*LIB*/</script>
+<script id="app">
+'use strict';
+const DATA = JSON.parse(document.getElementById('data').textContent);
+const K = DATA.K;
+const lib = makeLib(K);
+const $ = (id) => document.getElementById(id);
+const SVGNS = 'http://www.w3.org/2000/svg';
+const keys = DATA.layout.keys;
+const keyName = (i) => keys[i].id + ' (' + keys[i].base + ')';
+const pct = (v) => (v / 10).toFixed(1) + ' %';
+
+let device = null, board = null, busy = false, cancel = false, liveOn = false, liveRun = 0;
+let configText = '', pending = null, statuses = null, profile = null, selected = -1, mode = 'idle', progressDone = [];
+const els = [];
+
+function log(t) { const l = $('log'); l.textContent += t + '\n'; l.scrollTop = l.scrollHeight; }
+function showError(t) { const e = $('error'); e.textContent = t || ''; e.hidden = !t; if (t) log('error: ' + t); }
+function setState(t, cls) { const s = $('state'); s.textContent = t; s.className = 'state ' + (cls || 'muted'); }
+function buttons() {
+  const on = !!board;
+  $('connect').disabled = on;
+  $('disconnect').disabled = !on;
+  $('calibrate').disabled = !on || busy;
+  $('cancel').disabled = !on || !busy;
+  $('refresh').disabled = !on || busy;
+  $('profile').disabled = !on || busy;
+  $('live').disabled = !on || busy;
+  $('cfgread').disabled = !on || busy;
+  $('cfgapply').disabled = !on || busy || !pending || pending.writes.length === 0;
+  $('cfgdownload').disabled = !configText;
+}
+
+// ---- the key map
+function buildMap() {
+  const L = DATA.layout, pad = 10, svg = $('map');
+  svg.setAttribute('viewBox', [-pad, -pad, L.area.width + 2 * pad, L.area.height + 2 * pad].join(' '));
+  const w = L.keycap, h = L.keycap;
+  keys.forEach((k, i) => {
+    const g = document.createElementNS(SVGNS, 'g');
+    g.setAttribute('class', 'key');
+    g.setAttribute('transform', 'translate(' + k.x + ' ' + k.y + ') rotate(' + k.rot + ')');
+    g.innerHTML = '<rect class="cap" x="' + -w / 2 + '" y="' + -h / 2 + '" width="' + w + '" height="' + h + '" rx="1.5"/>' +
+      '<rect class="depth" x="' + -w / 2 + '" y="' + h / 2 + '" width="' + w + '" height="0" rx="1.5"/>' +
+      '<text y="1.2"></text><text class="id" y="' + (h / 2 - 1.8) + '"></text>';
+    g.querySelector('text:not(.id)').textContent = k.base;
+    g.querySelector('text.id').textContent = k.id;
+    g.addEventListener('click', () => { selected = i; paint(); describe(i); });
+    svg.appendChild(g);
+    els.push({ g, depth: g.querySelector('.depth'), h });
+  });
+}
+
+// Paints every key for the current mode: live depth, calibration progress, or the result.
+function paint() {
+  keys.forEach((k, i) => {
+    const e = els[i];
+    let cls = 'key', d = 0;
+    if (mode === 'progress') {
+      if (progressDone.includes(i)) cls += ' done';
+    } else if (statuses) {
+      const s = statuses[i], c = lib.keyCal(s);
+      if (mode === 'live' && s.flags & K.flag.PRESSED) d = Math.min(1, s.distance / K.travel_full);
+      if (mode === 'live' && !(s.flags & K.flag.PRESSED)) d = Math.min(1, s.distance / K.travel_full);
+      if (c.disabled) cls += ' off';
+      else if (!c.calibrated) cls += ' warn';
+      else if (c.notes.includes('clipping')) cls += ' bad';
+      else if (c.notes.length) cls += ' warn';
+      else cls += ' good';
+    }
+    if (i === selected) cls += ' sel';
+    e.g.setAttribute('class', cls);
+    e.depth.setAttribute('y', e.h / 2 - e.h * d);
+    e.depth.setAttribute('height', e.h * d);
+  });
+  const legends = {
+    progress: '<span>filled green: pressed far enough</span>',
+    live: '<span>blue fill: how deep the key is now</span><span>green: calibrated</span><span>orange outline: noisy, held-down noise unmeasured or large, or uncalibrated</span><span>red outline: clipping</span><span>dashed: disabled</span>',
+    result: '<span>green: calibrated</span><span>orange outline: noisy, held-down noise unmeasured or large, or uncalibrated</span><span>red outline: clipping</span><span>dashed: disabled</span>',
+    idle: '',
+  };
+  $('legend').innerHTML = legends[mode] || '';
+}
+
+function describe(i) {
+  const k = keys[i];
+  let t = keyName(i) + ': ';
+  if (!statuses) { $('keyinfo').textContent = t + 'no status read yet.'; return; }
+  const s = statuses[i], c = lib.keyCal(s);
+  if (c.disabled) t += 'DISABLED (no working sensor found, types nothing).';
+  else if (!c.calibrated) t += 'uncalibrated, raw ' + s.raw + '.';
+  else t += 'raw ' + s.raw + ', rest ' + s.rest + ', bottom ' + s.bottom + ', span ' + c.span + ', rest noise ' + s.noise +
+    ', held-down noise ' + (s.noise_bottom ? s.noise_bottom : 'not measured') + ', margin to the rail ' + c.margin +
+    (c.notes.length ? ' (' + c.notes.join(', ') + ')' : '') + '.';
+  if (profile && profile.keys[i]) {
+    const p = profile.keys[i];
+    t += ' Profile ' + K.slot_names[profile.info.active] + ': actuation ' + pct(p.actuation) + ', release ' + pct(p.release_point) +
+      ', rapid trigger ' + (p.rapid_trigger ? 'on (' + pct(p.rt_press) + ' / ' + pct(p.rt_release) + ')' : 'off') + '.';
+  }
+  $('keyinfo').textContent = t;
+}
+
+// ---- the tables
+function renderInfo(i) {
+  const ver = i.version;
+  const rows = [
+    ['firmware', ver],
+    ['protocol', i.protocol + (i.protocol === K.protocol_version ? '' : ' (this page speaks ' + K.protocol_version + ')')],
+    ['keys', i.num_keys + ' on ' + i.num_mux + ' muxes, key table ' + i.table_hash.toString(16).padStart(8, '0')],
+    ['calibration', K.page_error_text[i.page_error] || 'unknown'],
+    ['scan', (i.scan_ns_measured / 1000).toFixed(1) + ' us measured, ' + (i.scan_ns_calc / 1000).toFixed(1) + ' us calculated'],
+    ['scan errors', i.scan_errors + ' since power-up'],
+    ['actuation', pct(i.actuation) + ' of travel, rapid trigger ' + (i.rapid_trigger ? 'on (' + pct(i.rt_press) + ' press / ' + pct(i.rt_release) + ' release)' : 'off')],
+  ];
+  $('info').innerHTML = rows.map((r) => '<dt>' + r[0] + '</dt><dd></dd>').join('');
+  $('info').querySelectorAll('dd').forEach((d, n) => { d.textContent = rows[n][1]; });
+  const warn = $('tablewarn');
+  const differs = i.table_hash !== K.table_hash || i.num_keys !== K.num_keys;
+  warn.hidden = !differs;
+  if (differs) warn.textContent = "The board's key table differs from this page's (rebuild the page and the firmware from the same checkout); key names may not match.";
+}
+
+function renderTable() {
+  const t = $('table');
+  t.innerHTML = '<tr><th>key</th><th>raw</th><th>rest</th><th>bottom</th><th>span</th><th>noise</th><th>held</th><th>margin</th><th>flags</th></tr>';
+  let uncal = 0, clipping = 0, noisy = 0, heldMissing = 0, heldLarge = 0, minMargin = Infinity, maxNoise = 0;
+  statuses.forEach((s, i) => {
+    const c = lib.keyCal(s);
+    const flags = [];
+    if (c.pressed) flags.push('down');
+    if (c.disabled) flags.push('DISABLED');
+    else if (!c.calibrated) { flags.push('uncalibrated'); uncal++; }
+    c.notes.forEach((n) => { if (n !== 'uncalibrated') flags.push(n); });
+    if (c.notes.includes('clipping')) clipping++;
+    if (c.notes.includes('noisy')) noisy++;
+    if (c.notes.includes('held-noise-unmeasured')) heldMissing++;
+    if (c.notes.includes('held-noise-large')) heldLarge++;
+    let cells;
+    if (c.calibrated && !c.disabled) {
+      minMargin = Math.min(minMargin, c.margin);
+      maxNoise = Math.max(maxNoise, s.noise);
+      cells = [s.raw, s.rest, s.bottom, c.span, s.noise, s.noise_bottom, c.margin];
+    } else cells = [s.raw, s.rest, '-', '-', '-', '-', '-'];
+    const tr = document.createElement('tr');
+    tr.innerHTML = '<td></td>' + cells.map(() => '<td></td>').join('') + '<td></td>';
+    const tds = tr.children;
+    tds[0].textContent = keyName(i);
+    cells.forEach((v, n) => { tds[n + 1].textContent = v; });
+    tds[8].textContent = flags.join(' ');
+    tr.addEventListener('click', () => { selected = i; paint(); describe(i); });
+    t.appendChild(tr);
+  });
+  let s = statuses.length + ' keys: ' + uncal + ' uncalibrated, ' + clipping + ' clipping (margin <= ' + K.clip_margin + ' LSB), ' +
+    noisy + ' noisy (rest p2p > ' + K.noisy_rest_p2p + ' LSB).';
+  if (uncal < statuses.length) {
+    s += ' Worst clipping margin ' + minMargin + ' LSB, worst rest noise ' + maxNoise + ' LSB p2p. Held-down noise: ' +
+      heldMissing + ' keys not measured (depth strokes then use a multiple of the rest noise: a guess), ' + heldLarge +
+      ' over ' + K.held_noisy_pm / 10 + ' % of the travel.';
+  }
+  const dis = statuses.map((x, i) => (x.flags & K.flag.DISABLED ? i : -1)).filter((i) => i >= 0);
+  if (dis.length) s += ' DISABLED, no working sensor found: ' + dis.map(keyName).join(', ') + '. These keys type nothing; check their sensor and solder, then calibrate again.';
+  $('summary').textContent = s;
+}
+
+function renderProfile() {
+  const p = profile, name = K.slot_names[p.info.active] || p.info.active;
+  $('profileinfo').textContent = 'Slot ' + p.info.active + ' (' + name + ') is active; boot slot ' + p.info.boot + ' (' +
+    (K.slot_names[p.info.boot] || '') + '). Percent of travel.';
+  const t = $('ptable');
+  t.innerHTML = '<tr><th>key</th><th>actuation</th><th>release</th><th>rapid trigger</th><th>RT press</th><th>RT release</th><th>top dead</th><th>bottom dead</th></tr>';
+  p.keys.forEach((k, i) => {
+    const tr = document.createElement('tr');
+    const cells = [keyName(i), pct(k.actuation), pct(k.release_point), k.rapid_trigger ? 'on' : 'off', pct(k.rt_press), pct(k.rt_release), pct(k.top_deadzone), pct(k.bottom_deadzone)];
+    tr.innerHTML = cells.map(() => '<td></td>').join('');
+    cells.forEach((v, n) => { tr.children[n].textContent = v; });
+    t.appendChild(tr);
+  });
+}
+
+// ---- the board
+async function readStatus() {
+  statuses = await board.statuses();
+  renderTable();
+}
+
+function lost(e) {
+  // the board went away or stopped answering
+  liveRun++;
+  board = null; device = null; busy = false; pending = null;
+  mode = statuses ? 'result' : 'idle';
+  setState('not connected', 'muted');
+  showError(e);
+  buttons();
+  paint();
+}
+
+async function guarded(fn) {
+  try { await fn(); showError(''); } catch (e) {
+    if (device && !device.opened) lost('The board disconnected.');
+    else showError(e.message || String(e));
+  }
+}
+
+async function liveLoop() {
+  const run = ++liveRun;
+  while (run === liveRun && board && !busy && $('live').checked) {
+    try { await readStatus(); } catch (e) { if (run === liveRun) { if (device && !device.opened) lost('The board disconnected.'); else showError(e.message); } return; }
+    mode = 'live';
+    if (selected >= 0) describe(selected);
+    paint();
+    await new Promise((r) => setTimeout(r, 30));
+  }
+}
+
+function startLive() { if ($('live').checked && board && !busy) liveLoop(); else liveRun++; }
+
+async function connect() {
+  showError('');
+  if (!navigator.hid) return;
+  let dev;
+  try {
+    const filter = { vendorId: K.vid, productId: K.pid_app, usagePage: K.usage_page, usage: K.usage };
+    const granted = (await navigator.hid.getDevices()).filter((d) => d.vendorId === K.vid && d.productId === K.pid_app && d.collections.some((c) => c.usagePage === K.usage_page));
+    dev = granted[0] || (await navigator.hid.requestDevice({ filters: [filter] }))[0];
+    if (!dev) { showError('No board chosen.'); return; }
+    if (!dev.opened) await dev.open();
+  } catch (e) { showError('Could not open the board: ' + (e.message || e) + '. On Linux the hidraw node needs the udev rule firmware/tools/50-lykboard.rules.'); return; }
+  device = dev;
+  let cb = null;
+  dev.addEventListener('inputreport', (ev) => { if (cb) cb(new Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength)); });
+  board = new lib.Board({
+    send: (bytes) => dev.sendReport(0, bytes),
+    onReport: (f) => { cb = f; },
+  });
+  setState('connected: ' + dev.productName, 'ok');
+  buttons();
+  await guarded(async () => {
+    renderInfo(await board.info());
+    await readStatus();
+    mode = 'live';
+    paint();
+  });
+  startLive();
+}
+
+function disconnect() {
+  liveRun++;
+  const d = device;
+  board = null; device = null;
+  if (d && d.opened) d.close().catch(() => {});
+  setState('not connected', 'muted');
+  buttons();
+}
+
+async function calibrate() {
+  if (!confirm('Calibrate now?\n\nThe board types nothing until it is done, and the stored calibration is replaced.\nTake your hands off the board first.')) return;
+  busy = true; cancel = false; liveRun++; buttons();
+  mode = 'progress'; progressDone = []; paint();
+  $('bar').hidden = false; $('bar').max = K.num_keys; $('bar').value = 0;
+  const io = {
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    now: () => Date.now(),
+    cancelled: () => cancel,
+    log: (step, text) => { $('step').textContent = text; log(text); },
+    progress: (p) => {
+      if (p.phase === K.phase.Rest) { $('bar').max = p.rest_target || 1; $('bar').value = p.rest_samples; }
+      else { $('bar').max = K.num_keys; $('bar').value = p.keys_done; progressDone = p.done; $('step').textContent = (K.num_keys - p.keys_done) + ' keys left. Press each to the bottom and lean on it for about a second.'; paint(); }
+    },
+  };
+  try {
+    const r = await lib.calibrate(board, io);
+    statuses = r.statuses;
+    log(r.partial ? 'Saved to flash without the keys that never registered.' : 'Saved to flash.');
+    $('step').textContent = 'Saved to flash.';
+    renderTable();
+    mode = 'result';
+    showError('');
+    renderInfo(await board.info());
+  } catch (e) {
+    mode = statuses ? 'result' : 'idle';
+    if (device && !device.opened) lost('The board disconnected during calibration.');
+    else { showError('Calibration failed: ' + (e.message || e)); $('step').textContent = 'Not saved.'; }
+  }
+  busy = false; $('bar').hidden = true; buttons(); paint();
+  if (board) startLive();
+}
+
+// ---- the settings file
+function cfgState(t, cls) { const e = $('cfgstate'); e.textContent = t; e.className = cls || 'muted'; }
+
+// Checks the text, compares it with a fresh read of the device, shows what applying would change.
+async function showPlan() {
+  pending = null; $('cfgdiff').textContent = '';
+  let cfg;
+  try { cfg = lib.parseConfig(configText); } catch (e) { cfgState('The file does not check out, nothing was sent: ' + e.message, 'err'); buttons(); return; }
+  if (!board) { cfgState('The file checks out. Connect to compare it with the board.', 'ok'); buttons(); return; }
+  const dev = await lib.readDevice(board);
+  pending = lib.plan(dev, cfg);
+  $('cfgdiff').textContent = pending.lines.join('\n');
+  cfgState(pending.writes.length ? pending.writes.length + ' changes would be written to the board.' : 'The board already has these settings.' +
+    (cfg.calibrationLines ? ' (The calibration section is not applied.)' : ''), pending.writes.length ? 'warn' : 'ok');
+  buttons();
+}
+
+$('cfgread').addEventListener('click', () => guarded(async () => {
+  liveRun++;
+  const dev = await lib.readDevice(board);
+  configText = lib.dumpText(dev);
+  cfgState('Read from the device (' + configText.split('\n').length + ' lines).', 'ok');
+  $('cfgdiff').textContent = '';
+  pending = null; buttons(); startLive();
+}));
+$('cfgdownload').addEventListener('click', () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([configText], { type: 'text/plain' }));
+  a.download = lib.downloadName(new Date());
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  cfgState('Downloaded ' + a.download + '. Run `lykboard-calib config pull` to take it.', 'ok');
+});
+$('cfgfile').addEventListener('change', async (ev) => {
+  const f = ev.target.files[0];
+  if (!f) return;
+  configText = await f.text();
+  buttons();
+  guarded(async () => { liveRun++; await showPlan(); startLive(); });
+});
+$('cfgapply').addEventListener('click', () => guarded(async () => {
+  if (!pending || !pending.writes.length) return;
+  const save = $('cfgsave').checked;
+  if (!confirm('Write ' + pending.writes.length + ' changes to the board' + (save ? ' and save them to flash' : ' (RAM only until saved)') + '?')) return;
+  liveRun++; busy = true; buttons();
+  try {
+    await lib.applyPlan(board, pending, save);
+    log('applied ' + pending.writes.length + ' changes' + (save ? ', saved' : ''));
+  } finally { busy = false; }
+  await showPlan();
+  if (profile) profile = await board.profile(), renderProfile();
+  startLive();
+}));
+
+$('connect').addEventListener('click', connect);
+$('disconnect').addEventListener('click', disconnect);
+$('calibrate').addEventListener('click', calibrate);
+$('cancel').addEventListener('click', () => { cancel = true; });
+$('refresh').addEventListener('click', () => guarded(async () => { liveRun++; await readStatus(); mode = 'result'; paint(); startLive(); }));
+$('profile').addEventListener('click', () => guarded(async () => { profile = await board.profile(); renderProfile(); if (selected >= 0) describe(selected); }));
+$('live').addEventListener('change', () => { if ($('live').checked) startLive(); else { liveRun++; mode = 'result'; paint(); } });
+
+buildMap();
+paint();
+if (!navigator.hid) {
+  const u = $('unsupported');
+  u.hidden = false;
+  u.textContent = 'This browser has no WebHID. Use Chrome or Edge (Firefox and Safari do not have it).';
+  $('connect').disabled = true;
+} else {
+  navigator.hid.addEventListener('disconnect', (ev) => { if (device && ev.device === device) lost('The board was unplugged.'); });
+}
+</script>
+</body>
+</html>

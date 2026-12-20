@@ -210,6 +210,8 @@ cargo run -p lykboard-calib -- info        # firmware version, calibration state
 cargo run -p lykboard-calib -- calibrate   # hands off for ~4 s, then press every key to the bottom once
 cargo run -p lykboard-calib -- status      # per key: raw, rest, bottom, span, noise, clipping margin, flags
 cargo run -p lykboard-calib -- reset       # erase the stored page
+# WebHID page and the settings file: docs/USAGE.md "Settings file and the WebHID page"; rebuild the page with
+#   python3 firmware/tools/build-webhid.py && node firmware/tools/check-webhid.js (after UPDATE_GOLDEN=1 cargo test -p steno-common --test webhid_golden)
 ```
 
 The board types nothing while calibrating and abandons it after 30 s of silence from the tool. `status` answers the

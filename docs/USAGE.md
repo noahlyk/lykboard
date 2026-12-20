@@ -505,6 +505,29 @@ measures how fast each key's spring throws it back, which the [analog knobs](#an
 use to tell letting go from easing off. Slow releases are ignored; a key without a fast one uses a default
 (100 units/ms, the whole travel in 10 ms). Each calibration replaces the values; `calib knob speeds` shows them.
 
+## Settings file and the WebHID page
+
+`docs/webhid/index.html` is one static page (no server, no network) for Chrome or Edge. Open it with
+`xdg-open docs/webhid/index.html`, or from a terminal in the repo `python3 -m http.server 8000 --directory docs/webhid`
+and `http://localhost:8000/`. WebHID needs a secure context: `file://` and `localhost` both count in Chrome, but
+`file://` was not tried on a real board (see `docs/STATUS.md`); use the localhost address if the Connect button does
+nothing. On Linux the hidraw node needs the udev rule `firmware/tools/50-lykboard.rules` (it already covers the
+board, 1209:0001), and the browser's device chooser lists only the vendor interface. The page shows what
+`lykboard-calib info` and `status` show, runs the same calibration as `calibrate` (rest, then every key to the
+bottom; progress per key on the key map, live depth of pressed keys, a result per key with the held-down noise), reads
+the active profile (read only) and reads, downloads, loads and applies the settings file.
+
+```
+calib config dump [FILE]                    # every slot (keys, SOCD, WASD) and the calibration, as text
+calib config apply FILE [--dry-run] [--save] [--yes]
+calib config pull [--dir DIR] [--yes] [--save]   # newest lykboard-config-*.toml from the download folder
+```
+
+The file format is in `docs/webhid/FORMAT.md`. `pull` is the way back from the page: the page's "Download file" saves
+`lykboard-config-<date>.toml`, `pull` shows the diff against the board, asks, applies, and files it as
+`~/.config/lykboard/config.toml` (the old one as `config.toml.prev`). It only runs when you type it. The page's
+calibration and the CLI's are the same flow, except that the page leaves out the optional spring-speed step.
+
 ## Everything else
 
 Edits are RAM only until `calib profile save <slot>`. Key ids are `R<row>C<column>`, thumbs `T1`-`T4`.
