@@ -26,6 +26,7 @@ step "No bottom parts through the top" python3 -I tools/check_tht_tops.py
 step "Standoffs"       python3 -I tools/check_standoffs.py
 step "Outline margin"  python3 -I tools/check_outline.py
 step "BOM vs board"    python3 -I tools/check_bom.py
+step "Parts index"      python3 -I tools/parts_index.py --check
 step "Silkscreen"      python3 -I tools/silk.py --check
 step "Connectivity"    python3 -I tools/check_connectivity.py
 step "Schematic parity" python3 -I tools/check_parity.py

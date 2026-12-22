@@ -2731,5 +2731,7 @@ with open(os.path.join(OUT, "netlist.md"), "w") as f:
 
 schematic.write(os.path.join(OUT, "steno.kicad_sch"), parts,
                 title="lykboard 76-key analog keyboard", power_flags=["VBUS_RAW", "VBUS", "GND", "+3V3A", "+3V3S", "VBAT_CELL"])
+import parts_index  # noqa: E402   (hidden LCSC / MPN / Description fields and a Datasheet link on every symbol: KiCad Find, Edit Symbol Fields, BOM export)
+parts_index.annotate_schematic(os.path.join(OUT, "steno.kicad_sch"))
 print("wrote", pcb_path, "layers", COPPER_LAYERS, "%.1f mm" % BOARD_THICKNESS, "board %.1f x %.1f" % (BOARD_W, BOARD_H), "keys", len(KEYS),
       "nets", len(nets), "parts", len(parts), "rim vias", RIM_VIAS, "usb pair w %.2f s %.2f z %.1f" % (USB_PAIR_WIDTH, USB_PAIR_GAP, USB_PAIR_ZDIFF))

@@ -67,6 +67,7 @@ TMPDIR=~/.cache/tmp make check          # every check in tools/check_all.sh (DRC
 make fab                                # Gerbers + drills into pcb/fab/ (not committed; never upload without the owner's yes)
 make cad && make fabpack                # cad/ checks, then the ready-to-send folder cad/fab/ (docs/manufacturing.md)
 python3 -I pcb/tools/check_tht_tops.py  # one check alone; the others are check_*.py in pcb/tools/
+python3 pcb/tools/part.py C151296         # find any part by LCSC number, MPN, reference or text (docs/kicad-lookup.md, docs/parts-index.md)
 ```
 
 Other tools: `tools/standoffs_for_pitch.py` (only after a pitch change in `layout.json`), `tools/check_standoffs.py
