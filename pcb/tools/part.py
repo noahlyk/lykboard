@@ -32,7 +32,11 @@ def match(r, q):
 def show(q, all_rows):
     hits = [r for r in all_rows if match(r, q)]
     if not hits:
-        print("%s: no match (try the LCSC number, a reference like D300, an MPN, or part of the description)" % q)
+        import difflib
+        names = sorted({n for r in all_rows for n in (r["mpn"], r["value"], r["lcsc"], r["mouser_pn"]) if n})
+        close = difflib.get_close_matches(q, names, n=3, cutoff=0.6) or difflib.get_close_matches(q.upper(), names, n=3, cutoff=0.6)
+        print("%s: no match%s" % (q, "; did you mean %s?" % ", ".join(close) if close else
+                                  " (try the LCSC number, a reference like D300, an MPN, or part of the description)"))
         return 1
     lines = {}
     for r in hits:

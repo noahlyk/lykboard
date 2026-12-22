@@ -55,6 +55,25 @@ class PartsIndex(unittest.TestCase):
         rows, _ = parts_index.load()
         self.assertEqual(len(re.findall(r'^\(property "LCSC" ', text, re.M)), len(rows))
 
+    def test_footprints_carry_the_fields(self):
+        text = open(os.path.join(KICAD, "steno.kicad_pcb"), encoding="utf-8").read()
+        i = text.index('(property "Reference" "D300"')
+        block = text[i:text.index("\n\t)\n", i)]
+        self.assertIn('(property "LCSC" "C151296"', block)
+        self.assertIn('(property "MPN" "SMF5.0A"', block)
+        self.assertIn('(property "Datasheet" "https://www.lcsc.com/product-detail/C151296.html"', block)
+        rows, _ = parts_index.load()
+        self.assertEqual(len(re.findall(r'^\t\t\(property "LCSC" ', text, re.M)), len(rows))
+
+    def test_annotating_the_board_twice_changes_nothing(self):
+        with tempfile.TemporaryDirectory() as t:
+            copy = os.path.join(t, "steno.kicad_pcb")
+            shutil.copy(os.path.join(KICAD, "steno.kicad_pcb"), copy)
+            before = open(copy, encoding="utf-8").read()
+            parts_index.annotate_pcb(copy)
+            parts_index.annotate_pcb(copy)
+            self.assertEqual(open(copy, encoding="utf-8").read(), before)
+
     def test_annotating_twice_changes_nothing(self):
         with tempfile.TemporaryDirectory() as t:
             copy = os.path.join(t, "steno.kicad_sch")
@@ -71,6 +90,8 @@ class PartsIndex(unittest.TestCase):
             self.assertIn("D300", out.stdout, query)
             self.assertIn("1 VBUS, 2 GND", out.stdout, query)
         self.assertNotEqual(run("part.py", "C99999999").returncode, 0)
+        typo = run("part.py", "BLM21A6601SN1D")
+        self.assertIn("did you mean BLM21AG601SN1D", typo.stdout)
 
 
 if __name__ == "__main__":
