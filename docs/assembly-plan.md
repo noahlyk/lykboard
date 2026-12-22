@@ -1,6 +1,6 @@
 # Assembly plan: zone by zone
 
-How to build one board after Monday's checks (`docs/MONDAY.md` steps 1 to 7). Part counts and bags: `docs/solder-groups.md`. Test steps and pass numbers: `docs/bringup.md`, `docs/minimal-bringup.md`. This page only fixes the order, the technique and the gate after each zone. Stop at the first failed gate, write the number down, read the doc named there.
+How to build one board after Monday's checks (`docs/MONDAY.md` steps 1 to 7). Part counts and bags: `docs/solder-groups.md`. Meter checks to run after every zone (shorts, polarity, rail readings): `docs/multimeter-audit.md`. Test steps and pass numbers: `docs/bringup.md`, `docs/minimal-bringup.md`. This page only fixes the order, the technique and the gate after each zone. Stop at the first failed gate, write the number down, read the doc named there.
 
 ## Rules for every zone
 
