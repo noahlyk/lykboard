@@ -2,6 +2,10 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits, from `private/purchased.md` and from re-running the checks on the dates named; current status and open items are in `STATUS.md`. The keyboard PCB and the FR4 plate are ordered and shipped (12-13, 12-16); nothing has been assembled and no firmware has run on a board. `main` is pushed to the private `origin`; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-12-22 (key LED depth view)
+
+- **Depth view, an optional LED look (off by default, RAM only):** every key shows its calibrated travel, red at rest to green at the bottom, never dark; keys without a calibrated depth (no page, or a disabled sensor) show dim blue. Calibration, alerts and test patterns still draw over it; leaving it gives back the normal frames exactly (tested frame for frame). Switch: `lykboard-calib leds depth on|off` (new LED command 0xC5, status flag 32) or the keymap action `led:depth` (Led code 4; not bound by default). Uses the depth the LED task already samples, same frame rate and cap. `firmware/docs/leds.md`. Host-tested and cross-compiled only.
+
 ## 2026-12-22 (USB identity)
 
 - **One name, no driver warning on Windows.** App, PoC image and bootloader all report the product `lykboard` (was `lykboard` / `lykboard PoC one key` / `lykboard DFU`); the bootloader's DFU interface is named `lykboard bootloader` (`dfu-util -l`). Every DFU interface carries Microsoft OS 2.0 descriptors (`common/src/winusb.rs`): Windows binds WinUSB to it by itself, only to that interface in the composite app and PoC image (the HID interfaces keep the inbox HID driver), device-wide in the bootloader. One interface GUID per mode (`usb_ids::GUID_DFU_RUNTIME`, `GUID_DFU_MODE`). bcdDevice 0x0010 -> 0x0110 (app, bootloader) / 0x0120 (PoC) so Windows re-reads descriptors it had cached as absent. `common/tests/winusb.rs` reads BOS, descriptor set, configuration and strings back from whole embassy-usb devices of the app's, PoC's and bootloader's shape through a scripted driver, and checks `dfu-util`'s GETSTATUS still works next to the vendor request.

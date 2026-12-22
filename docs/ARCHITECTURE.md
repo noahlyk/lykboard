@@ -70,6 +70,7 @@ mux select (BSRR) → 1 µs settle → ADC1/2/3 scan + DMA → frontend: filter,
 | Depth stream (all 76 depths per frame, up to 8 kHz; activity filter with deadband, 100 ms heartbeat, us timestamps) | `stream.rs` | exists (filter host-tested only) |
 | Measurement mode, `lykboard-bench` | `firmware/docs/benchmarking.md` | exists |
 | Boot key (R1C1 at power-up → DFU) | `bootloader` | exists |
+| Key LED depth view: every key red at rest to green at the bottom, dim blue without a calibrated depth; `leds depth on\|off` or action `led:depth`, RAM only | `leds/src/engine.rs`, `ledsvc.rs` | exists, host-tested only |
 
 ### 3.3 USB interfaces
 

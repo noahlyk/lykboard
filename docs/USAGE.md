@@ -480,6 +480,10 @@ top-left key no longer does.
 | Fn + `'` | next look: solid, reactive, breathe, dark |
 | Fn + `` ` `` | LEDs on / off |
 
+**Depth view** (off by default, not saved): every key shows how far it is pressed, red at rest to green at the bottom;
+a dim blue key has no calibrated depth (no calibration yet, or a disabled sensor). `lykboard-calib leds depth on` /
+`off`, or bind `led:depth` to a key with `keymap set` (none has it by default).
+
 ```
 lykboard-calib leds get                       settings and state
 lykboard-calib leds set --brightness 120 --mode breathe --idle 5 --color steno=00ff40
