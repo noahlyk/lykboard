@@ -357,10 +357,12 @@ impl Bus<'_> {
             });
             rcc.ahb1lpenr().modify(|w| {
                 w.set_usb_otg_hslpen(true);
-                // Set out of reset. No ULPI PHY clocks this part, and with the bit set the core waits for that clock
-                // while the executor sleeps (WFE), which breaks USB: embassy-stm32's driver clears it for internal
-                // PHYs too (usb/otg.rs).
-                w.set_usb_otg_hsulpilpen(false);
+                // Keep the ULPI clock running in Sleep: on the F723 the internal HS PHY's 60 MHz clock reaches the
+                // core through this gate (ST enables OTGHSULPIEN for the embedded PHY and leaves this LP bit at its
+                // reset value, 1). Cleared, the core stops whenever the executor sleeps (WFE): the host saw an attach
+                // and a reset, then no answer to any SETUP (first board, 2026-12-22). embassy-stm32 clears it only
+                // because its "internal PHY" there is the HS core's full-speed PHY, which has no ULPI clock.
+                w.set_usb_otg_hsulpilpen(true);
             });
             rcc.apb2enr().modify(|w| w.0 |= RCC_APB2ENR_OTGPHYCEN);
             cortex_m::asm::dsb();
