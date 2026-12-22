@@ -472,7 +472,10 @@ pub fn action_from(n: &Node) -> Result<Action, String> {
                             .iter()
                             .position(|x| *x == s)
                             .ok_or_else(|| {
-                                err(n.line, "Led(\"toggle\"), \"up\", \"down\" or \"mode\"")
+                                err(
+                                    n.line,
+                                    "Led(\"toggle\"), \"up\", \"down\", \"mode\" or \"depth\"",
+                                )
                             })? as u8,
                     )
                 }

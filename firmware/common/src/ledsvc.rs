@@ -96,6 +96,8 @@ pub struct KeyboardState {
     pub brain: Brain,
     pub cal: CalState,
     pub usb: Usb,
+    /// Keys (as LEDs) with a calibrated travel: the depth view shows the others as "no data".
+    pub has_depth: Mask,
 }
 
 /// What a request needs done besides answering.
@@ -109,7 +111,12 @@ pub enum Reply {
     Save(LedConfig),
 }
 
-const fn inputs<'a>(now_ms: u32, peak: &'a [u16; NUM_LEDS], kb: &KeyboardState) -> Inputs<'a> {
+const fn inputs<'a>(
+    now_ms: u32,
+    peak: &'a [u16; NUM_LEDS],
+    kb: &KeyboardState,
+    depth_view: bool,
+) -> Inputs<'a> {
     Inputs {
         now_ms,
         count: LED_COUNT,
@@ -127,6 +134,8 @@ const fn inputs<'a>(now_ms: u32, peak: &'a [u16; NUM_LEDS], kb: &KeyboardState) 
         brain: kb.brain,
         cal: kb.cal,
         usb: kb.usb,
+        depth_view,
+        has_depth: kb.has_depth,
     }
 }
 
@@ -137,6 +146,9 @@ pub struct LedService {
     pub saved: LedConfig,
     pub engine: Engine,
     pub kb: KeyboardState,
+    /// The depth view is on (`led::DEPTH_VIEW`, `Request::DepthView`). Not a setting: never saved, off at power-up,
+    /// and the settings are not touched by it, so turning it off gives back exactly the profile and layer colours.
+    pub depth_view: bool,
     /// Deepest travel of each LED's key since the last frame.
     peak: [u16; NUM_LEDS],
     plan: Plan,
@@ -168,7 +180,9 @@ impl LedService {
                 brain: Brain::NotFitted,
                 cal: CalState::Ok,
                 usb: Usb::Unconfigured,
+                has_depth: 0,
             },
+            depth_view: false,
             peak: [0; NUM_LEDS],
             plan: Plan {
                 power: false,
@@ -196,6 +210,7 @@ impl LedService {
             led::BRIGHTNESS_UP => self.cfg.step_brightness(true),
             led::BRIGHTNESS_DOWN => self.cfg.step_brightness(false),
             led::NEXT_MODE => self.cfg.mode = self.cfg.mode.next(),
+            led::DEPTH_VIEW => self.depth_view = !self.depth_view,
             _ => {}
         }
     }
@@ -208,7 +223,7 @@ impl LedService {
     pub fn begin(&mut self, now_ms: u32) -> Plan {
         self.now = now_ms;
         let cfg = self.cfg;
-        let inp = inputs(self.now, &self.peak, &self.kb);
+        let inp = inputs(self.now, &self.peak, &self.kb, self.depth_view);
         self.plan = self.engine.begin(&cfg, &inp);
         self.plan
     }
@@ -216,7 +231,7 @@ impl LedService {
     /// LEDs `first..last` of the frame begun with [`Self::begin`].
     pub fn render(&mut self, first: usize, last: usize, out: &mut Frame) {
         let cfg = self.cfg;
-        let inp = inputs(self.now, &self.peak, &self.kb);
+        let inp = inputs(self.now, &self.peak, &self.kb, self.depth_view);
         // LEDs past the end of the chain stay black (and out of the current estimate)
         self.engine
             .render(&cfg, &inp, first, last.min(LED_COUNT), out);
@@ -274,6 +289,9 @@ impl LedService {
         if self.cfg != self.saved {
             flags |= flag::UNSAVED;
         }
+        if self.depth_view {
+            flags |= flag::DEPTH_VIEW;
+        }
         LedStatus {
             cfg: self.cfg,
             flags,
@@ -309,6 +327,10 @@ impl LedService {
             }
             Request::Defaults => {
                 self.cfg = LedConfig::DEFAULT;
+                Reply::Status(self.status())
+            }
+            Request::DepthView(on) => {
+                self.depth_view = on;
                 Reply::Status(self.status())
             }
         }

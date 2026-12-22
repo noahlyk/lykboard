@@ -259,6 +259,8 @@ struct Rig {
     cal: CalState,
     slot: u8,
     brain: Brain,
+    depth_view: bool,
+    has_depth: Mask,
 }
 
 impl Rig {
@@ -278,6 +280,8 @@ impl Rig {
             cal: CalState::Ok,
             slot: 1,
             brain: Brain::NotFitted,
+            depth_view: false,
+            has_depth: !0,
         }
     }
 
@@ -298,6 +302,8 @@ impl Rig {
             brain: self.brain,
             cal: self.cal,
             usb: self.usb,
+            depth_view: self.depth_view,
+            has_depth: self.has_depth,
         };
         let plan = self.e.begin(&self.cfg, &inp);
         let mut f = Frame::BLACK;
@@ -820,6 +826,8 @@ fn slices_equal_a_whole_frame() {
             brain: Brain::NotFitted,
             cal: CalState::Ok,
             usb: Usb::Configured,
+            depth_view: false,
+            has_depth: 0,
         };
         b.e.begin(&b.cfg, &inp);
         b.e.render(&b.cfg, &inp, 0, NUM_LEDS, &mut fb);
@@ -842,6 +850,8 @@ fn slices_equal_a_whole_frame() {
             brain: Brain::NotFitted,
             cal: CalState::Ok,
             usb: Usb::Configured,
+            depth_view: false,
+            has_depth: 0,
         };
         b.e.begin(&b.cfg, &inp);
         b.e.render(&b.cfg, &inp, 0, NUM_LEDS, &mut fb);
@@ -868,4 +878,175 @@ fn a_stored_page_with_the_old_practice_purple_gets_raw_white_and_other_colours_s
         LedConfig::from_page(&old.to_page()).unwrap().colors[3],
         Rgb::new(10, 200, 30)
     );
+}
+
+// ---- depth view ----
+
+#[test]
+fn depth_colour_endpoints_clamp_and_never_off() {
+    assert_eq!(depth_colour(Some(0)), DEPTH_REST);
+    assert_eq!(depth_colour(Some(1000)), DEPTH_FULL);
+    assert_eq!(depth_colour(Some(1001)), DEPTH_FULL);
+    assert_eq!(depth_colour(Some(u16::MAX)), DEPTH_FULL);
+    let mid = depth_colour(Some(500));
+    assert!(mid.r > 100 && mid.g > 100 && mid.b == 0, "{mid:?}");
+    let mut last = depth_colour(Some(0));
+    for d in 0..=1100u16 {
+        let c = depth_colour(Some(d));
+        // red and green always add up to full: no depth is ever dark
+        assert_eq!(c.r as u32 + c.g as u32, 255, "{d}: {c:?}");
+        assert_eq!(c.b, 0);
+        assert!(c.g >= last.g && c.r <= last.r, "monotonic at {d}");
+        last = c;
+    }
+}
+
+#[test]
+fn no_data_is_its_own_dim_colour() {
+    let n = depth_colour(None);
+    assert_eq!(n, DEPTH_NO_DATA);
+    assert!(!n.is_black());
+    // no depth ever shows it (the travel has no blue), and it is dimmer than any depth
+    assert!((0..=1000).all(|d| depth_colour(Some(d)) != n));
+    assert!(lum(n) < lum(depth_colour(Some(500))) / 2);
+}
+
+#[test]
+fn depth_view_shows_each_keys_travel_and_no_data_keys() {
+    let mut r = Rig::new();
+    r.cfg.mode = Mode::Dark;
+    r.depth_view = true;
+    r.has_depth = !bit(7);
+    r.depth[3] = 1000;
+    r.depth[5] = 500;
+    r.depth[7] = 1000;
+    let f = r.settle();
+    let rest = f.0[0];
+    assert!(
+        rest.r > 0 && rest.g == 0 && rest.b == 0,
+        "rest is red: {rest:?}"
+    );
+    let full = f.0[3];
+    assert!(
+        full.g > 0 && full.r == 0 && full.b == 0,
+        "bottom is green: {full:?}"
+    );
+    let mid = f.0[5];
+    assert!(mid.r > 0 && mid.g > 0, "{mid:?}");
+    let none = f.0[7];
+    assert!(
+        none.b > 0 && none.r == 0 && none.g == 0,
+        "no data: {none:?}"
+    );
+    assert!(lum(none) < lum(rest));
+    // every LED lit, even in the dark mode
+    assert!(f.0.iter().all(|c| !c.is_black()), "{f:?}");
+    // no glow tail: the key that came back up is red again in the next frame
+    r.depth[3] = 0;
+    let g = r.frame().1;
+    assert_eq!(g.0[3], g.0[0]);
+}
+
+#[test]
+fn depth_view_lights_at_brightness_zero_and_idle_but_not_when_switched_off() {
+    let mut r = Rig::new();
+    r.cfg.brightness = 0;
+    let (p, _) = r.frame();
+    assert!(!p.power);
+    r.depth_view = true;
+    let f = r.settle();
+    assert!(f.0.iter().all(|c| !c.is_black()), "{f:?}");
+    // idle: still on
+    r.cfg.brightness = 160;
+    r.cfg.idle_minutes = 1;
+    r.now += 120_000;
+    let (p, f) = r.frame();
+    assert!(p.power && f.0.iter().all(|c| !c.is_black()));
+    r.cfg.enabled = false;
+    for _ in 0..60 {
+        r.frame();
+    }
+    let (p, f) = r.frame();
+    assert!(!p.power && f.all_black());
+}
+
+#[test]
+fn depth_view_respects_the_cap() {
+    let mut r = Rig::new();
+    r.depth_view = true;
+    r.cfg.brightness = 255;
+    for (i, d) in r.depth.iter_mut().enumerate() {
+        *d = (i as u16 * 13) % 1001;
+    }
+    // (the chips alone take about 46 mA, so the lowest cap that can hold is above that)
+    for cap in [250u16, 60] {
+        r.cfg.cap_ma = cap;
+        for _ in 0..80 {
+            let (_, f) = r.frame();
+            assert!(power::frame_ma(&f) <= u32::from(cap), "cap {cap}");
+        }
+    }
+}
+
+#[test]
+fn calibration_alerts_and_tests_still_draw_over_the_depth_view() {
+    let mut r = Rig::new();
+    r.depth_view = true;
+    r.cal = CalState::Running(bit(2));
+    let f = r.settle();
+    assert!(
+        f.0[2].g > 0 && f.0[2].r == 0,
+        "done key green: {:?}",
+        f.0[2]
+    );
+    assert!(f.0[4].r > 0 && f.0[4].g == 0);
+    // the not-done keys are the dim calibration red, not the depth view's full red
+    r.cal = CalState::Ok;
+    let g = r.frame().1;
+    assert!(g.0[4].r > f.0[4].r);
+    r.e.raise(Alert::Error, r.now, 3000);
+    let f = r.frame().1;
+    assert!(f.all_black() || f.0.iter().all(|c| c.g == 0 && c.b == 0));
+    r.e.start_test(1, r.now);
+    r.now += 2000; // blue second of the colour test
+    let f = r.frame().1;
+    assert!(
+        f.0.iter().all(|c| c.b > 0 && c.r == 0 && c.g == 0),
+        "{:?}",
+        f.0[0]
+    );
+}
+
+#[test]
+fn leaving_the_depth_view_gives_back_exactly_the_normal_frames() {
+    // two rigs fed the same: layer, hints, glow from presses, caps; one goes through the depth view and back
+    let setup = |r: &mut Rig| {
+        r.layer = Layer::Fn;
+        r.layer_keys = bit(10) | bit(11);
+        r.hints.caps = bit(11);
+        r.caps = bit(20);
+        r.mod_keys = bit(30);
+        r.has_depth = !bit(4);
+    };
+    let mut a = Rig::new();
+    let mut b = Rig::new();
+    setup(&mut a);
+    setup(&mut b);
+    for n in 0..200u32 {
+        let d = if (40..60).contains(&n) { 900 } else { 0 };
+        for r in [&mut a, &mut b] {
+            r.depth[30] = d;
+            r.pressed = if d > 0 { bit(30) } else { 0 };
+            r.depth[12] = (n * 7 % 1000) as u16;
+        }
+        b.depth_view = (30..90).contains(&n);
+        let fa = a.frame();
+        let fb = b.frame();
+        if b.depth_view {
+            assert_ne!(fa.1, fb.1, "frame {n}");
+        } else {
+            assert_eq!(fa, fb, "frame {n}");
+        }
+    }
+    assert_eq!(a.cfg, b.cfg);
 }

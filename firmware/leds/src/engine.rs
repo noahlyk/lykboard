@@ -13,6 +13,11 @@
 //! 5. calibration: a slow amber double blink over everything when it is needed; while it runs each key is red until
 //!    done, then green
 //! 6. alerts (error: red 4 Hz, DFU: white/blue 8 Hz) and the host's test patterns, over everything
+//!
+//! The depth view ([`Inputs::depth_view`], off unless asked for) replaces 1-4 and the calibration-needed blink: every
+//! key shows its own travel, red at rest to green at the bottom ([`depth_colour`]), or a dim blue when it has no
+//! usable depth. Calibration while it runs, alerts and test patterns still draw over it. It changes nothing that
+//! lasts (the settings, the glow tails), so leaving it shows exactly what would have shown without it.
 
 use crate::NUM_LEDS;
 use crate::color::{Frame, Rgb};
@@ -184,6 +189,31 @@ pub struct Inputs<'a> {
     pub brain: Brain,
     pub cal: CalState,
     pub usb: Usb,
+    /// Show every key's travel instead of the profile and layer colours ([`depth_colour`]).
+    pub depth_view: bool,
+    /// Keys whose `depth` is a calibrated travel (no calibration page, or a disabled sensor: not set). Read only by
+    /// the depth view.
+    pub has_depth: Mask,
+}
+
+/// Depth view: a key at rest.
+pub const DEPTH_REST: Rgb = Rgb::new(255, 0, 0);
+/// Depth view: a key at the bottom.
+pub const DEPTH_FULL: Rgb = Rgb::new(0, 255, 0);
+/// Depth view: a key without a usable depth (uncalibrated or disabled): dim blue, a colour the travel never shows.
+pub const DEPTH_NO_DATA: Rgb = Rgb::new(0, 0, 110);
+
+/// Depth view colour of one key, before brightness: `None` (no usable depth) is [`DEPTH_NO_DATA`]; a depth in
+/// thousandths of the travel blends [`DEPTH_REST`] into [`DEPTH_FULL`], clamped at 1000. Never black: red plus green
+/// is always 255.
+pub const fn depth_colour(depth: Option<u16>) -> Rgb {
+    match depth {
+        None => DEPTH_NO_DATA,
+        Some(d) => {
+            let d = if d > 1000 { 1000 } else { d as u32 };
+            DEPTH_REST.mix(DEPTH_FULL, (d * 255 / 1000) as u8)
+        }
+    }
 }
 
 /// Fade in / out time at the idle limit and when the LEDs are switched.
@@ -327,8 +357,9 @@ impl Engine {
         }
         let idle = cfg.idle_minutes != 0
             && now.wrapping_sub(self.last_activity) >= u32::from(cfg.idle_minutes) * 60_000;
-        let special = self.alert.is_some() || self.test.is_some();
-        // An alert or a test shows whatever the settings and the idle limit say; the USB state can always hide it.
+        let special = self.alert.is_some() || self.test.is_some() || inp.depth_view;
+        // An alert, a test or the depth view shows whatever the brightness and the idle limit say (the master switch
+        // and the USB state can always hide it).
         let lit = cfg.enabled && ((cfg.brightness > 0 && !idle) || special);
         let usb_ok = inp.usb == Usb::Configured;
         let target = if lit && usb_ok { 1000 } else { 0 };
@@ -393,6 +424,12 @@ impl Engine {
                 )
             } else if let Some(a) = self.alert_now() {
                 (alert_colour(a, ctx.now), true)
+            } else if inp.depth_view && !matches!(inp.cal, CalState::Running(_)) {
+                // the travel itself (the peak since the last frame, rest noise cut), not the glow's fading tail
+                (
+                    depth_colour((inp.has_depth & bit(i) != 0).then_some(d)),
+                    true,
+                )
             } else {
                 led_colour(cfg, inp, i, g, ctx.now)
             };

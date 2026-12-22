@@ -22,7 +22,10 @@ leds (the 76 key LEDs; vendor protocol 6 addition):
   leds defaults                  factory settings into RAM (not saved)
   leds test [walk|colors|stop]   test pattern for 15 s: `walk` moves one white LED along the chain (chain order check),
                                  `colors` cycles red, green, blue, white
-keys: Fn+U / Fn+I brightness down / up, Fn+' next mode, Fn+` LEDs on / off (RAM; `leds save` keeps them)";
+  leds depth on | off            depth view: every key shows its travel, red at rest to green at the bottom; dim blue =
+                                 no calibrated depth (RAM only, never saved, off at power-up)
+keys: Fn+U / Fn+I brightness down / up, Fn+' next mode, Fn+` LEDs on / off (RAM; `leds save` keeps them);
+      `led:depth` toggles the depth view (no key by default; `keymap set`)";
 
 pub const SLOT_NAMES: [&str; SLOTS] = ["gaming", "typing", "steno", "raw"];
 
@@ -83,6 +86,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         ["test"] | ["test", "walk"] => Ok(Cmd::Test(0)),
         ["test", "colors" | "colours"] => Ok(Cmd::Test(1)),
         ["test", "stop"] => Ok(Cmd::Test(TEST_STOP)),
+        ["depth", v] => Ok(Cmd::Set(Request::DepthView(parse_bool(v)?))),
         ["set", rest @ ..] => {
             let mut cfg = LedConfig::DEFAULT;
             let (mut mask, mut colors) = (0u8, 0u8);
@@ -196,7 +200,7 @@ pub fn describe(s: &LedStatus) -> String {
     o += "\n";
     let _ = writeln!(
         o,
-        "state    LED supply {}  frames {}  USB configured {}  test {}  est. current {} mA{}  slot shown {}",
+        "state    LED supply {}  frames {}  USB configured {}  test {}  depth view {}  est. current {} mA{}  slot shown {}",
         if s.flags & flag::POWERED != 0 {
             "on"
         } else {
@@ -205,6 +209,11 @@ pub fn describe(s: &LedStatus) -> String {
         yes(s.flags & flag::SENDING != 0),
         yes(s.flags & flag::USB_CONFIGURED != 0),
         yes(s.flags & flag::TESTING != 0),
+        if s.flags & flag::DEPTH_VIEW != 0 {
+            "on"
+        } else {
+            "off"
+        },
         s.ma,
         if s.limit < 256 {
             format!(" (capped to {}%)", u32::from(s.limit) * 100 / 256)
@@ -306,6 +315,14 @@ mod tests {
         assert_eq!(parse(&args("test")), Ok(Cmd::Test(0)));
         assert_eq!(parse(&args("test colors")), Ok(Cmd::Test(1)));
         assert_eq!(parse(&args("test stop")), Ok(Cmd::Test(TEST_STOP)));
+        assert_eq!(
+            parse(&args("depth on")),
+            Ok(Cmd::Set(Request::DepthView(true)))
+        );
+        assert_eq!(
+            parse(&args("depth off")),
+            Ok(Cmd::Set(Request::DepthView(false)))
+        );
         let Ok(Cmd::Set(Request::Set { mask, cfg, colors })) = parse(&args(
             "set --brightness 40 --mode dark --color steno=00ff40 --cap 120",
         )) else {
@@ -329,6 +346,8 @@ mod tests {
             "set --color steno=12",
             "set --color nobody=ff0000",
             "set --brightness",
+            "depth",
+            "depth maybe",
             "frobnicate",
         ] {
             assert!(parse(&args(bad)).is_err(), "{bad}");
@@ -369,6 +388,12 @@ mod tests {
         );
         let text = run(&sim, &Cmd::Defaults).unwrap();
         assert!(text.contains("brightness 160"));
+        assert!(text.contains("depth view off"), "{text}");
+        let text = run(&sim, &parse(&args("depth on")).unwrap()).unwrap();
+        assert!(text.contains("depth view on"), "{text}");
+        assert!(sim.0.borrow().depth_view);
+        let text = run(&sim, &parse(&args("depth off")).unwrap()).unwrap();
+        assert!(text.contains("depth view off"), "{text}");
     }
 
     #[test]

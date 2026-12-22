@@ -14,6 +14,8 @@
 //! | 9 | (request: colour slot mask; answer: 0) |
 //! | 10..22 | four RGB colours: gaming, typing, steno, raw |
 //!
+//! `DepthView` (0xC5) byte 1 is 1 (on) or 0 (off); it answers like `Set`.
+//!
 //! `Set` (0xC1) byte 1 is the mask of fields to change (`field::*`); the others are ignored. The answer to `Get` and
 //! to a good `Set` is [`LedStatus`]: the settings and, from byte 22, the live state. Errors are the short form
 //! `[cmd, status, detail lo, detail hi]` with `BadArgument` and the offending byte as detail.
@@ -35,6 +37,8 @@ pub mod cmd {
     pub const TEST: u8 = 0xC3;
     /// Defaults into RAM (not saved).
     pub const DEFAULTS: u8 = 0xC4;
+    /// Depth view: byte 1 = 1 on, 0 off (RAM only, never saved).
+    pub const DEPTH_VIEW: u8 = 0xC5;
     pub const FIRST: u8 = 0xC0;
     pub const LAST: u8 = 0xCF;
 }
@@ -62,6 +66,8 @@ pub mod flag {
     pub const USB_CONFIGURED: u8 = 1 << 3;
     /// The settings in RAM differ from the stored ones.
     pub const UNSAVED: u8 = 1 << 4;
+    /// The depth view is on.
+    pub const DEPTH_VIEW: u8 = 1 << 5;
 }
 
 pub const TEST_STOP: u8 = 0xFF;
@@ -77,6 +83,8 @@ pub enum Request {
     Save,
     Test(u8),
     Defaults,
+    /// The depth view on or off.
+    DepthView(bool),
 }
 
 fn put(cfg: &LedConfig, b: &mut [u8; REPORT_LEN]) {
@@ -122,6 +130,10 @@ impl Request {
                 b[1] = p;
             }
             Self::Defaults => b[0] = cmd::DEFAULTS,
+            Self::DepthView(on) => {
+                b[0] = cmd::DEPTH_VIEW;
+                b[1] = u8::from(on);
+            }
         }
         b
     }
@@ -133,6 +145,11 @@ impl Request {
             cmd::GET => Ok(Self::Get),
             cmd::SAVE => Ok(Self::Save),
             cmd::DEFAULTS => Ok(Self::Defaults),
+            cmd::DEPTH_VIEW => match b[1] {
+                0 => Ok(Self::DepthView(false)),
+                1 => Ok(Self::DepthView(true)),
+                _ => bad(1),
+            },
             cmd::TEST => {
                 if b[1] != TEST_STOP && b[1] >= TEST_PATTERNS {
                     return bad(1);

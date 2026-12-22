@@ -21,7 +21,7 @@ use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Timer, with_timeout};
 use lykboard_board::leds::Leds;
-use steno_common::calib::Phase;
+use steno_common::calib::{KeyCalibration, Phase};
 use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::ledmap::{LED_COUNT, mask_by_led};
 use steno_common::ledsvc::{KeyboardState, LedService, Roles, roles};
@@ -165,6 +165,8 @@ fn snapshot(cache: &mut RoleCache, snap: &mut Snapshot) {
         snap.depth = s.distance;
         let st = &mut snap.state;
         st.pressed = mask_by_led(|k| s.pressed[k]);
+        // the depth view's "no data": a key on the power-up guess (no page) or with a disabled sensor
+        st.has_depth = mask_by_led(|k| matches!(s.cal.keys[k], KeyCalibration::Calibrated(_)));
         let slot = s.profiles.engine.active_slot() as u8;
         st.slot = slot;
         let layers = s.kb.layers();

@@ -295,3 +295,86 @@ fn the_cap_and_power_rules_hold_through_the_service() {
     assert!(st.flags & flag::USB_CONFIGURED != 0);
     assert!(st.ma <= 250 && st.ma > 40);
 }
+
+#[test]
+fn the_depth_view_is_a_runtime_toggle_that_leaves_the_settings_alone() {
+    let mut s = LedService::new(LedConfig::DEFAULT);
+    s.kb.usb = Usb::Configured;
+    s.kb.has_depth = !0;
+    assert!(!s.depth_view, "off at power-up");
+    let cfg0 = s.cfg;
+    s.on_key(led::DEPTH_VIEW);
+    assert!(s.depth_view);
+    let st = s.status();
+    assert!(st.flags & flag::DEPTH_VIEW != 0);
+    assert_eq!(
+        st.flags & flag::UNSAVED,
+        0,
+        "not a setting: nothing to save"
+    );
+    assert_eq!(s.cfg, cfg0);
+    s.on_key(led::DEPTH_VIEW);
+    assert!(!s.depth_view);
+    assert_eq!(s.status().flags & flag::DEPTH_VIEW, 0);
+    // the host command answers with the status
+    let Reply::Status(st) = s.handle(Request::DepthView(true), 0) else {
+        panic!()
+    };
+    assert!(st.flags & flag::DEPTH_VIEW != 0);
+    // Defaults is about the settings: the view stays as it is
+    let Reply::Status(st) = s.handle(Request::Defaults, 0) else {
+        panic!()
+    };
+    assert!(st.flags & flag::DEPTH_VIEW != 0);
+    // a Save carries no depth view (the stored page cannot hold one)
+    assert_eq!(s.handle(Request::Save, 0), Reply::Save(LedConfig::DEFAULT));
+    let Reply::Status(st) = s.handle(Request::DepthView(false), 0) else {
+        panic!()
+    };
+    assert_eq!(st.flags & flag::DEPTH_VIEW, 0);
+}
+
+#[test]
+fn the_depth_view_follows_the_sampled_depth_through_the_service() {
+    let mut s = LedService::new(LedConfig::DEFAULT);
+    s.kb.usb = Usb::Configured;
+    let k = idx("R3C4");
+    let l = led_of(k).unwrap();
+    let nd = idx("R3C5");
+    let lnd = led_of(nd).unwrap();
+    s.kb.has_depth = !bit(lnd);
+    s.on_key(led::DEPTH_VIEW);
+    let mut now = 1000;
+    let mut f = Frame::BLACK;
+    let mut depth = [0u16; NUM_KEYS];
+    depth[k] = 1000;
+    depth[nd] = 1000;
+    for _ in 0..60 {
+        now += 16;
+        s.sample(&depth);
+        f = frame(&mut s, now).1;
+    }
+    assert!(
+        f.0[l].g > 0 && f.0[l].r == 0,
+        "full travel green: {:?}",
+        f.0[l]
+    );
+    assert!(
+        f.0[lnd].b > 0 && f.0[lnd].r == 0 && f.0[lnd].g == 0,
+        "no data: {:?}",
+        f.0[lnd]
+    );
+    let other = led("R4C4");
+    assert!(
+        f.0[other].r > 0 && f.0[other].g == 0,
+        "rest red: {:?}",
+        f.0[other]
+    );
+    assert!(f.0[..LED_COUNT].iter().all(|c| !c.is_black()));
+    // off again: the profile colour (typing blue, reactive) and the key's glow, no depth colours
+    s.on_key(led::DEPTH_VIEW);
+    now += 16;
+    s.sample(&depth);
+    let g = frame(&mut s, now).1;
+    assert!(g.0[other].b > g.0[other].r, "{:?}", g.0[other]);
+}

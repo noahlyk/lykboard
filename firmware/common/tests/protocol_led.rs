@@ -25,6 +25,8 @@ fn requests_round_trip() {
         Request::Defaults,
         Request::Test(1),
         Request::Test(TEST_STOP),
+        Request::DepthView(true),
+        Request::DepthView(false),
     ] {
         assert_eq!(Request::decode(&r.encode()), Ok(r));
     }
@@ -74,9 +76,13 @@ fn bad_values_say_which_byte() {
     let mut b = set(field::BRIGHTNESS, |c| c.brightness = 5);
     b[4] = 99;
     assert!(Request::decode(&b).is_ok());
+    let mut b = [0u8; REPORT_LEN];
+    b[0] = cmd::DEPTH_VIEW;
+    b[1] = 2;
+    assert_eq!(bad(b), (Status::BadArgument, 1));
     // the rest of the range is not ours
     let mut b = [0u8; REPORT_LEN];
-    b[0] = 0xC5;
+    b[0] = 0xC6;
     assert_eq!(bad(b), (Status::UnknownCommand, 0));
 }
 

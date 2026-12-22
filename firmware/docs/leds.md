@@ -124,7 +124,29 @@ Lowest priority first; higher rows draw over lower ones.
 | bootloader request (Fn+B, `calib bootloader`) | white / blue at 8 Hz for the 45 ms before the reboot (about one frame; the bootloader itself keeps the LEDs off: the reset drops `LED_EN`) |
 | test pattern | whole board, 15 s, `leds test` |
 
-Alerts, calibration states and test patterns are drawn at a brightness of at least 160 so they show at low settings.
+Alerts, calibration states, test patterns and the depth view are drawn at a brightness of at least 160 so they show at
+low settings.
+
+### Depth view (optional, off by default)
+
+A diagnostic look that replaces the profile and layer colours, the Caps Lock and modifier colours, the key glow and the
+calibration-needed blink: **every key shows its own travel**, red at rest blending linearly to green at the bottom
+(`steno_leds::engine::depth_colour`; red plus green is always 255, so a key with a depth is never dark). The depth is
+the one the LED task already samples for the glow: the calibrated travel the scan computes (`Shared::distance`,
+thousandths), as a peak since the last frame, below 2.5 % read as rest; no tail, so a key that comes up is red in the
+next frame. **Keys without a usable depth show dim blue `00006e`** (a colour the travel never shows): a key on the
+power-up guess because there is no calibration page, or a key whose sensor calibration marked disabled. Calibration
+while it runs (red / green per key), alerts and test patterns still draw over it.
+
+It lights the LEDs whatever the brightness and the idle limit say (like an alert; any brightness under 160 is raised to
+160), but the master switch, the USB state and the current cap rule it as always. Frame rate, slices and cap are the
+same code path. It is **not a setting**: RAM only, off at power-up, never in the stored page (`leds save` does not keep
+it, `leds defaults` does not turn it off), and turning it on or off changes no setting, so leaving it shows exactly what
+would have shown without it (glow tails included: tested frame for frame).
+
+Switch it with `lykboard-calib leds depth on | off`, or bind the keymap action `led:depth` (a toggle) to a key with
+`lykboard-calib keymap set` (no key has it by default: no Fn slot near the LED keys is free). `leds get` shows
+`depth view on | off`.
 Idle: after `idle` minutes (default 10) without a key the LEDs fade out over 0.6 s and the switch goes off; any key
 wakes them (fade in, first frame 10 ms after `LED_EN` rises). `idle 0` = never.
 
@@ -164,14 +186,15 @@ No existing binding changed: these four keys had no Fn binding (their Fn legend 
 | Fn + `'` | next mode (solid, reactive, breathe, dark) |
 | Fn + `` ` `` | LEDs on / off |
 
-Action `led:toggle`, `led:up`, `led:down`, `led:mode` in `lykboard-calib keymap set` (kind 20, 4 bytes, argument = code
-0-3). In **steno with the brain** the steno keys are taken before the keymap sees them, so there only Fn+`` ` `` works
+Action `led:toggle`, `led:up`, `led:down`, `led:mode`, `led:depth` (the depth view on / off; not bound by default) in
+`lykboard-calib keymap set` (kind 20, 4 bytes, argument = code 0-4; code 4 is new, a firmware from before it refuses the
+binding with `BadAction`). In **steno with the brain** the steno keys are taken before the keymap sees them, so there only Fn+`` ` `` works
 (leave steno or use `lykboard-calib leds`). Tests: `hands/tests/led_keys.rs` (every slot, with and without a brain, no
 existing binding changed, nothing typed, once per press), `hands/tests/{profile_keys,parity}.rs` unchanged and passing.
 
 ## Host commands
 
-Vendor HID, protocol 6 addition, `0xC0-0xCF` (`common/src/protocol_led.rs`; `0xC5-0xCF` answer `UnknownCommand`; a
+Vendor HID, protocol 6 addition, `0xC0-0xCF` (`common/src/protocol_led.rs`; `0xC6-0xCF` answer `UnknownCommand`; a
 firmware without LEDs answers `UnknownCommand` to all of them, which is how a tool finds out). The protocol number stays
 6; see `hid-profiles.md`.
 
@@ -182,10 +205,11 @@ firmware without LEDs answers `UnknownCommand` to all of them, which is how a to
 | `0xC2` Save | none | ack; `FlashError` if the write failed |
 | `0xC3` Test | `[1]` pattern: 0 chain walk, 1 colours, 0xFF stop | ack |
 | `0xC4` Defaults | none | settings + state (RAM only) |
+| `0xC5` DepthView | `[1]` 1 on, 0 off | settings + state; `BadArgument` (byte 1) for anything else |
 
 Settings layout (request and answer): `[2]` enabled, `[3]` brightness, `[4]` mode, `[5]` idle minutes, `[6]` sync,
 `[7..9]` cap mA, `[10..22]` four RGB colours. Answer extras: `[22]` flags (1 LED_EN high, 2 frames going out, 4 test,
-8 USB configured, 16 unsaved), `[23..25]` estimated mA of the last frame, `[25..27]` cap factor (256 = none), `[27]` slot
+8 USB configured, 16 unsaved, 32 depth view on), `[23..25]` estimated mA of the last frame, `[25..27]` cap factor (256 = none), `[27]` slot
 shown.
 
 ```
@@ -196,13 +220,16 @@ lykboard-calib leds set --sync free --cap 100
 lykboard-calib leds save
 lykboard-calib leds defaults
 lykboard-calib leds test walk | colors | stop
+lykboard-calib leds depth on | off          every key shows its travel (RAM only)
 ```
 
 ## Tests
 
-`cargo test -p steno-leds` (29: gamma, timing, encoder, power, settings page, effects, fades, idle, alerts, test
-patterns, USB gating), `-p steno-common` (`tests/{ledsvc,protocol_led,store}.rs`: chain table, roles from layers,
-requests, tap shorter than a frame, store trailer and old-reader compatibility), `-p steno-hands --test led_keys`,
+`cargo test -p steno-leds` (41: gamma, timing, encoder, power, settings page, effects, fades, idle, alerts, test
+patterns, USB gating; depth view: colour endpoints, clamping, never dark, the no-data colour, lit at brightness 0 and
+idle but not when switched off, the cap, what still draws over it, leaving it gives back the same frames),
+`-p steno-common` (`tests/{ledsvc,protocol_led,store}.rs`: chain table, roles from layers, requests, tap shorter than a
+frame, store trailer and old-reader compatibility, the depth view toggle and command), `-p steno-hands --test led_keys`,
 `-p lykboard-calib` (parsing, end to end against the service, an old firmware named).
 
 ## Not verified (all of it, on hardware)
@@ -216,7 +243,8 @@ requests, tap shorter than a frame, store trailer and old-reader compatibility),
 - The current figures (12 mA per channel, 0.6 mA quiescent), the 250 mA cap against the real USB draw, behaviour on a
   bus-powered hub.
 - That the LED task's slices keep the scan on time, and that the signal from the scan task wakes the task promptly.
-- The effects' look: brightness steps, gamma, colours next to the printed legends.
+- The effects' look: brightness steps, gamma, colours next to the printed legends; whether the depth view's mid-travel
+  (red plus green, after gamma) reads as yellow and the no-data blue as clearly dimmer.
 - The embassy `Spi::write` on SPI1 with DMA2 stream 5 next to the register-level ADC scan on the same DMA controller.
 
 ## Flash and RAM

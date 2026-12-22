@@ -78,7 +78,8 @@ pub enum Action {
     Socd(u8, u8),
     /// The game mode on or off (keymux's follows the focused window; this is the stand-in without a host).
     GameMode,
-    /// An LED control (`led::TOGGLE`, `BRIGHTNESS_UP`, `BRIGHTNESS_DOWN`, `NEXT_MODE`); acts once, at key-down.
+    /// An LED control (`led::TOGGLE`, `BRIGHTNESS_UP`, `BRIGHTNESS_DOWN`, `NEXT_MODE`, `DEPTH_VIEW`); acts once, at
+    /// key-down.
     Led(u8),
     /// One end of an analog knob (`knob::KNOBS`, by `knob::codes`): steps whose rate follows the key's depth.
     Knob(u8),
@@ -92,8 +93,10 @@ pub mod led {
     pub const BRIGHTNESS_DOWN: u8 = 2;
     /// The next mode (solid, reactive, breathe, dark).
     pub const NEXT_MODE: u8 = 3;
-    pub const COUNT: u8 = 4;
-    pub const NAMES: [&str; COUNT as usize] = ["toggle", "up", "down", "mode"];
+    /// The depth view on or off (every key shows its travel, red to green; RAM only, off at power-up).
+    pub const DEPTH_VIEW: u8 = 4;
+    pub const COUNT: u8 = 5;
+    pub const NAMES: [&str; COUNT as usize] = ["toggle", "up", "down", "mode", "depth"];
 }
 
 use Action::{
@@ -516,6 +519,7 @@ pub const fn legend(a: Action) -> &'static str {
             led::BRIGHTNESS_UP => "LED+",
             led::BRIGHTNESS_DOWN => "LED-",
             led::NEXT_MODE => "LEDm",
+            led::DEPTH_VIEW => "LEDd",
             _ => "?",
         },
         Action::Bootloader => "Boot",
