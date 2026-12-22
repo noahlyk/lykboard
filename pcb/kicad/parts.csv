@@ -290,6 +290,28 @@ C803,J,12p,C_0603_1608Metric,C1642,0603CG120J500NT,,12pF 50V C0G ±5% 0603 Multi
 D300,A,SMF5.0A,D_SOD-123F,C151296,SMF5.0A,,-65℃~+150℃ 200W@10/1000us 21.7A 400uA 5V 7V 9.2V IEC 61000-4-2 TVS Unidirectional SOD-123FL ESD and Surge Protection (TVS/ESD) ROHS,https://www.lcsc.com/product-detail/C151296.html,yes,,"1 VBUS, 2 GND"
 F1,A,MF-NSMF075-2,Fuse_1206_3216Metric_Pad1.42x1.75mm_HandSolder,C89653,MF-NSMF075-2,,-40℃~+85℃ 1.5A 1.6mm 100A 100mΩ 3.2mm 400mΩ 6V 1206 Resettable Fuses ROHS,https://www.lcsc.com/product-detail/C89653.html,yes,"Bourns 1206 PTC, 0.75 A hold / 1.5 A trip, 6 V (USB 5.25 V max), LCSC C89653. Replaced the 0.5 A MF-NSMF050-2 (C75464): that one derates to 0.35 A at 60 C against a ~250 mA load. 6 V rated: do not use above 6 V. 1206 like the old part (the 1812 MF-MSMF075-2 is too tall for the 2.3 mm power row)","1 VBUS_RAW, 2 VBUS"
 FB1,B,600R@100MHz,L_0805_2012Metric,C85837,BLM21AG601SN1D,,-55℃~+125℃ 1 210mΩ 600Ω@100MHz 700mA ±25% 0805 Ferrite Beads ROHS,https://www.lcsc.com/product-detail/C85837.html,yes,"Murata BLM21AG601SN1D, 600 ohm at 100 MHz, DCR 0.21 ohm, 700 mA (LCSC C85837; replaces the delisted Sunlord GZ2012D601TF, C1017)","1 +3V3, 2 FB_MID"
+H1,,standoff M2,Standoff_M2,,,,M2 standoff post hole (22 on the board),,n/a,,
+H2,,standoff M2,Standoff_M2,,,,M2 standoff post hole (22 on the board),,n/a,,
+H3,,standoff M2,Standoff_M2,,,,M2 standoff post hole (22 on the board),,n/a,,
+H4,,standoff M2,Standoff_M2,,,,M2 standoff post hole (22 on the board),,n/a,,
+H5,,standoff M2,Standoff_M2,,,,M2 standoff post hole (22 on the board),,n/a,,
+H6,,standoff M2,Standoff_M2,,,,M2 standoff post hole (22 on the board),,n/a,,
+H7,,standoff M2,Standoff_M2,,,,M2 standoff post hole (22 on the board),,n/a,,
+H8,,standoff M2,Standoff_M2,,,,M2 standoff post hole (22 on the board),,n/a,,
+H9,,standoff M2,Standoff_M2,,,,M2 standoff post hole (22 on the board),,n/a,,
+H10,,standoff M2,Standoff_M2,,,,M2 standoff post hole (22 on the board),,n/a,,
+H11,,standoff M2,Standoff_M2,,,,M2 standoff post hole (22 on the board),,n/a,,
+H12,,standoff M2,Standoff_M2,,,,M2 standoff post hole (22 on the board),,n/a,,
+H13,,standoff M2,Standoff_M2,,,,M2 standoff post hole (22 on the board),,n/a,,
+H14,,standoff M2,Standoff_M2,,,,M2 standoff post hole (22 on the board),,n/a,,
+H15,,standoff M2,Standoff_M2,,,,M2 standoff post hole (22 on the board),,n/a,,
+H16,,standoff M2,Standoff_M2,,,,M2 standoff post hole (22 on the board),,n/a,,
+H17,,standoff M2,Standoff_M2,,,,M2 standoff post hole (22 on the board),,n/a,,
+H18,,standoff M2,Standoff_M2,,,,M2 standoff post hole (22 on the board),,n/a,,
+H19,,standoff M2,Standoff_M2,,,,M2 standoff post hole (22 on the board),,n/a,,
+H20,,standoff M2,Standoff_M2,,,,M2 standoff post hole (22 on the board),,n/a,,
+H21,,standoff M2,Standoff_M2,,,,M2 standoff post hole (22 on the board),,n/a,,
+H22,,standoff M2,Standoff_M2,,,,M2 standoff post hole (22 on the board),,n/a,,
 J1,A,USB4105-GF-A-060,USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal,,USB4105-GF-A-060,640-USB4105-GF-A-060,"-40℃~+85℃ 1 12P 48V 5A Black Female Surface Mount, Right Angle Type-C USB 2.0 SMD USB Connectors ROHS",https://www.mouser.com/ProductDetail/640-USB4105-GF-A-060,yes,bought at Mouser; the LCSC line C3025063 was not bought.,"A1 GND, A12 GND, A4 VBUS_RAW, A5 CC1, A6 USB_DP_J, A7 USB_DM_J, A9 VBUS_RAW, B1 GND, B12 GND, B4 VBUS_RAW, B5 CC2, B6 USB_DP_J, B7 USB_DM_J, B9 VBUS_RAW, SH GND"
 J2,,SWD pads 1x5 (SWDIO SWCLK NRST 3V3 GND),PinHeader_1x05_P1.27mm_Vertical,,,,,,DNP,,"1 +3V3, 2 SWDIO, 3 SWCLK, 4 NRST, 5 GND"
 J400,,brain link pads (not fitted),PadRow_1x10_P1.20mm,,,,,,DNP,,"1 HOST_IRQ, 2 BRAIN_MISO, 3 BRAIN_SCK, 4 BRAIN_MOSI, 5 BRAIN_CS, 6 BRAIN_IRQ, 7 BRAIN_BOOT, 8 BRAIN_EN, 9 BRAIN_RXD, 10 BRAIN_TXD"
@@ -371,6 +393,8 @@ LED73,H,SK6812MINI-E,LED_SK6812MINI-E_ThroughBoard,C5149201,SK6812MINI-E,,-40℃
 LED74,H,SK6812MINI-E,LED_SK6812MINI-E_ThroughBoard,C5149201,SK6812MINI-E,,-40℃~+80℃ 0.6mA 1.78mm 120mcd~240mcd 120° 160mcd~320mcd 1kHz 2.8mm 2000V 3.2mm 3.7V~5.5V 460nm~470nm 515nm~525nm 620nm~625nm 800Kbit/s 815mcd~1275mcd Semi-transparent lens 矩形灯头 SMD RGB LEDs(Built-in IC) ROHS,https://www.lcsc.com/product-detail/C5149201.html,yes,"OPSCO SK6812MINI-E-012, 3.2 x 2.8 x 1.78 mm, 12 mA per colour, VIH 0.65 VDD (needs the 5 V shifter), 800 kbit/s, pack 5. Reverse mounted on the underside: lens up through a 3.6 x 3.2 mm routed window (corner reliefs, regular +-0.2 mm routing) in the board, leads on the pads (docs/leds.md). LCSC 274k pcs, $0.0805 (2026-12-09)","1 GND, 2 LED_LINK18, 3 LED_5V, 4 LED_LINK19"
 LED75,H,SK6812MINI-E,LED_SK6812MINI-E_ThroughBoard,C5149201,SK6812MINI-E,,-40℃~+80℃ 0.6mA 1.78mm 120mcd~240mcd 120° 160mcd~320mcd 1kHz 2.8mm 2000V 3.2mm 3.7V~5.5V 460nm~470nm 515nm~525nm 620nm~625nm 800Kbit/s 815mcd~1275mcd Semi-transparent lens 矩形灯头 SMD RGB LEDs(Built-in IC) ROHS,https://www.lcsc.com/product-detail/C5149201.html,yes,"OPSCO SK6812MINI-E-012, 3.2 x 2.8 x 1.78 mm, 12 mA per colour, VIH 0.65 VDD (needs the 5 V shifter), 800 kbit/s, pack 5. Reverse mounted on the underside: lens up through a 3.6 x 3.2 mm routed window (corner reliefs, regular +-0.2 mm routing) in the board, leads on the pads (docs/leds.md). LCSC 274k pcs, $0.0805 (2026-12-09)","1 GND, 2 LED_LINK19, 3 LED_5V, 4 LED_LINK20"
 LED76,H,SK6812MINI-E,LED_SK6812MINI-E_ThroughBoard,C5149201,SK6812MINI-E,,-40℃~+80℃ 0.6mA 1.78mm 120mcd~240mcd 120° 160mcd~320mcd 1kHz 2.8mm 2000V 3.2mm 3.7V~5.5V 460nm~470nm 515nm~525nm 620nm~625nm 800Kbit/s 815mcd~1275mcd Semi-transparent lens 矩形灯头 SMD RGB LEDs(Built-in IC) ROHS,https://www.lcsc.com/product-detail/C5149201.html,yes,"OPSCO SK6812MINI-E-012, 3.2 x 2.8 x 1.78 mm, 12 mA per colour, VIH 0.65 VDD (needs the 5 V shifter), 800 kbit/s, pack 5. Reverse mounted on the underside: lens up through a 3.6 x 3.2 mm routed window (corner reliefs, regular +-0.2 mm routing) in the board, leads on the pads (docs/leds.md). LCSC 274k pcs, $0.0805 (2026-12-09)","1 GND, 2 LED_LINK20, 3 LED_5V, 4 LED_LINK21"
+PP1,,pad pair,PadPair_P2.54mm,,,,two pads you bridge with a solder blob when a bring-up step says so,,n/a,BOOT0 - 3V3,"1 BOOT0_PAD, 2 +3V3"
+PP2,,pad pair,PadPair_P2.54mm,,,,two pads you bridge with a solder blob when a bring-up step says so,,n/a,NRST - GND,"1 NRST, 2 GND"
 Q700,I,AO3401A,SOT-23,C15127,AO3401A,,1 P-Channel 14nC@10V 30V 47mΩ@10V、60mΩ@4.5V、85mΩ@2.5V 4A 55pF 645pF 80pF 900mV SOT-23 MOSFETs ROHS,https://www.lcsc.com/product-detail/C15127.html,yes,,"1 GND, 2 VBAT, 3 VBAT_CELL"
 Q701,I,2N7002,SOT-23,C8545,2N7002,512-2N7002,1 N-channel 115mA 2.5V 225mW 25pF 50pF 5pF 5Ω@10V 60V N-Channel ±20V SOT-23 MOSFETs ROHS,https://www.lcsc.com/product-detail/C8545.html,yes,,"1 VBUS, 2 GND, 3 SYSOFF"
 Q702,I,2N7002,SOT-23,C8545,2N7002,512-2N7002,1 N-channel 115mA 2.5V 225mW 25pF 50pF 5pF 5Ω@10V 60V N-Channel ±20V SOT-23 MOSFETs ROHS,https://www.lcsc.com/product-detail/C8545.html,yes,,"1 PWR_ON, 2 GND, 3 SYSOFF"
@@ -479,6 +503,106 @@ R709,I,1M,R_0603_1608Metric,C22935,0603WAF1004T5E,,-55℃~+155℃ 100mW 1MΩ 75V
 R710,I,1M,R_0603_1608Metric,C22935,0603WAF1004T5E,,-55℃~+155℃ 100mW 1MΩ 75V Thick Film Resistor ±1% ±100ppm/℃ 0603 Chip Resistor - Surface Mount ROHS,https://www.lcsc.com/product-detail/C22935.html,yes,,"1 VBAT_SENSE, 2 GND"
 R713,I,10k,R_0603_1608Metric,C98220,RC0603FR-0710KL,603-RC0603FR-0710KL,-55℃~+155℃ 100mW 10kΩ 75V Thick Film Resistor ±1% ±100ppm/℃ 0603 Chip Resistor - Surface Mount ROHS,https://www.lcsc.com/product-detail/C98220.html,yes,"Yageo RC0603FR-0710KL, 1 % (LCSC C98220; C25804 was in a supply crunch on 2026-12-07)","1 SENS_OFF, 2 SENS_GATE"
 R714,I,1M,R_0603_1608Metric,C22935,0603WAF1004T5E,,-55℃~+155℃ 100mW 1MΩ 75V Thick Film Resistor ±1% ±100ppm/℃ 0603 Chip Resistor - Surface Mount ROHS,https://www.lcsc.com/product-detail/C22935.html,yes,,"1 SENS_OFF, 2 GND"
+SW1,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R1C1: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW2,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R1C2: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW3,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R1C3: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW4,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R1C4: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW5,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R1C5: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW6,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R1C6: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW7,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R1C7: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW8,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R1C8: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW9,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R1C9: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW10,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R1C10: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW11,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R1C11: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW12,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R1C12: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW13,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R1C13: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW14,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R2C1: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW15,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R2C2: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW16,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R2C3: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW17,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R2C4: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW18,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R2C5: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW19,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R2C6: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW20,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R2C7: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW21,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R2C8: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW22,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R2C9: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW23,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R2C10: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW24,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R2C11: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW25,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R2C12: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW26,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R2C13: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW27,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R3C1: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW28,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R3C2: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW29,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R3C3: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW30,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R3C4: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW31,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R3C5: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW32,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R3C6: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW33,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R3C7: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW34,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R3C8: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW35,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R3C9: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW36,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R3C10: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW37,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R3C11: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW38,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R3C12: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW39,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R3C13: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW40,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R4C1: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW41,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R4C2: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW42,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R4C3: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW43,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R4C4: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW44,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R4C5: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW45,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R4C6: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW46,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R4C7: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW47,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R4C8: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW48,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R4C9: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW49,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R4C10: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW50,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R4C11: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW51,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R4C12: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW52,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R4C13: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW53,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R5C1: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW54,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R5C2: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW55,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R5C3: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW56,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R5C4: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW57,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R5C5: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW58,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R5C6: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW59,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R5C7: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW60,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R5C8: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW61,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R5C9: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW62,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R5C10: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW63,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R5C11: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW64,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R5C12: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW65,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R5C13: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW66,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R6C1: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW67,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R6C2: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW68,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R6C3: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW69,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position T1: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW70,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position T2: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW71,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position T3: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW72,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position T4: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW73,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R6C10: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW74,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R6C11: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW75,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R6C12: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW76,,key switch,SW_PLACEHOLDER_GateronLP_Magnetic,,,,key position R6C13: Gateron low-profile magnetic switch (not an LCSC part),,switch,,
+SW700,I,XKB5858-Z-F,SW_XKB5858-Z-F,C780036,XKB5858-Z-F,,XKB5858-Z-F latching power button SW_XKB5858-Z-F (SW700; LCSC min 5),https://www.lcsc.com/product-detail/C780036.html,yes,not on bom.csv: fitted by hand (JLCPCB does not assemble it),"2 VBAT, 4 PWR_ON"
+TP1,,test point,TestPoint_Pad_D1.0mm,,,,"test point pad, 1.0 mm",,n/a,VBUS,1 VBUS
+TP2,,test point,TestPoint_Pad_D1.0mm,,,,"test point pad, 1.0 mm",,n/a,+3V3,1 +3V3
+TP3,,test point,TestPoint_Pad_D1.0mm,,,,"test point pad, 1.0 mm",,n/a,+3V3A,1 +3V3A
+TP4,,test point,TestPoint_Pad_D1.0mm,,,,"test point pad, 1.0 mm",,n/a,GND,1 GND
+TP5,,test point,TestPoint_Pad_D1.0mm,,,,"test point pad, 1.0 mm",,n/a,GND,1 GND
+TP6,,test point,TestPoint_Pad_D1.0mm,,,,"test point pad, 1.0 mm",,n/a,MUX_S0,1 MUX_S0
+TP7,,test point,TestPoint_Pad_D1.0mm,,,,"test point pad, 1.0 mm",,n/a,MUX_S1,1 MUX_S1
+TP8,,test point,TestPoint_Pad_D1.0mm,,,,"test point pad, 1.0 mm",,n/a,MUX_S2,1 MUX_S2
+TP9,,test point,TestPoint_Pad_D1.0mm,,,,"test point pad, 1.0 mm",,n/a,MUX0_OUT,1 MUX0_OUT
+TP10,,test point,TestPoint_Pad_D1.0mm,,,,"test point pad, 1.0 mm",,n/a,MUX9_OUT,1 MUX9_OUT
+TP11,,test point,TestPoint_Pad_D1.0mm,,,,"test point pad, 1.0 mm",,n/a,SCAN_STROBE,1 SCAN_STROBE
+TP12,,test point,TestPoint_Pad_D1.0mm,,,,"test point pad, 1.0 mm",,n/a,GND,1 GND
+TP13,,test point,TestPoint_Pad_D1.0mm,,,,"test point pad, 1.0 mm",,n/a,USB_FS_DP,1 USB_FS_DP
+TP14,,test point,TestPoint_Pad_D1.0mm,,,,"test point pad, 1.0 mm",,n/a,USB_FS_DM,1 USB_FS_DM
+TP15,,test point,TestPoint_Pad_D1.0mm,,,,"test point pad, 1.0 mm",,n/a,UART_RX,1 UART_RX
+TP16,,test point,TestPoint_Pad_D1.0mm,,,,"test point pad, 1.0 mm",,n/a,UART_TX,1 UART_TX
+TP17,,test point,TestPoint_Pad_D1.0mm,,,,"test point pad, 1.0 mm",,n/a,BRAIN_USB_DM,1 BRAIN_USB_DM
+TP18,,test point,TestPoint_Pad_D1.0mm,,,,"test point pad, 1.0 mm",,n/a,BRAIN_USB_DP,1 BRAIN_USB_DP
+TP19,,test point,TestPoint_Pad_D1.0mm,,,,"test point pad, 1.0 mm",,n/a,LED_5V,1 LED_5V
+TP20,,test point,TestPoint_Pad_D1.0mm,,,,"test point pad, 1.0 mm",,n/a,LED_DATA5V,1 LED_DATA5V
+TP21,,test point,TestPoint_Pad_D1.0mm,,,,"test point pad, 1.0 mm",,n/a,SYS,1 SYS
+TP22,,test point,TestPoint_Pad_D1.0mm,,,,"test point pad, 1.0 mm",,n/a,VBAT,1 VBAT
+TP23,,test point,TestPoint_Pad_D1.0mm,,,,"test point pad, 1.0 mm",,n/a,+3V3S,1 +3V3S
 U1,F,SC4702SO-N-TR,SOT-23,C52993621,SC4702SO-N-TR,,-40℃~+105℃ 0.04%/℃ 2.5V~5.5V 2mV/Gs 700uA ±0.5% ±72.5mT SOT-23-3L Linear Hall Sensors ROHS,https://www.lcsc.com/product-detail/C52993621.html,yes,"Semiment linear Hall, 2.0 mV/G at 3.3 V, +-725 G; pins p.3 Fig.2 (1 VDD, 2 OUT, 3 GND)","1 +3V3S, 3 GND"
 U2,F,SC4702SO-N-TR,SOT-23,C52993621,SC4702SO-N-TR,,-40℃~+105℃ 0.04%/℃ 2.5V~5.5V 2mV/Gs 700uA ±0.5% ±72.5mT SOT-23-3L Linear Hall Sensors ROHS,https://www.lcsc.com/product-detail/C52993621.html,yes,"Semiment linear Hall, 2.0 mV/G at 3.3 V, +-725 G; pins p.3 Fig.2 (1 VDD, 2 OUT, 3 GND)","1 +3V3S, 3 GND"
 U3,F,SC4702SO-N-TR,SOT-23,C52993621,SC4702SO-N-TR,,-40℃~+105℃ 0.04%/℃ 2.5V~5.5V 2mV/Gs 700uA ±0.5% ±72.5mT SOT-23-3L Linear Hall Sensors ROHS,https://www.lcsc.com/product-detail/C52993621.html,yes,"Semiment linear Hall, 2.0 mV/G at 3.3 V, +-725 G; pins p.3 Fig.2 (1 VDD, 2 OUT, 3 GND)","1 +3V3S, 3 GND"

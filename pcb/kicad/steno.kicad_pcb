@@ -193,11 +193,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "M2 standoff post hole (22 on the board)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "72887a00-f371-4371-a0be-8db4a781a387")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "043ee0fd-bf04-565a-a98d-54ab09b611c3")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "1fe7f7f3-f582-5aa6-9928-ea8f844be16e")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -273,11 +295,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R4C6: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "224d9be9-bda1-4b28-bf96-61a7c4e4d585")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "cf6c92f6-f15a-5e57-9552-a160e7dacd8d")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "c5912888-2901-576a-af15-78915b97b2a5")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -403,11 +447,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "M2 standoff post hole (22 on the board)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "f5f10717-93dd-49cb-916a-2ba4fbaa1b3c")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "767f374f-5cf5-5feb-9414-8bdbe1f1aae0")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "59e9cbff-6e3f-59d8-8ea7-10b62df5c3a4")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -485,11 +551,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "M2 standoff post hole (22 on the board)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "ce90207b-556e-4081-981a-cc5730513a4e")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "2b067e2b-d273-52ba-9806-12a0d2826941")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "a6882914-e4d1-55d5-bc92-d36e87397fa8")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -565,11 +653,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R1C10: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "a8381ef9-c1b7-44b6-b5f8-c1894df8db7b")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "8cd59007-6872-58cd-b07e-68bf674214a3")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "9a0ad8fe-5e2e-5fbc-a9d4-15514a35bac0")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -693,11 +803,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R3C11: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "06285d6a-5ea8-422d-a503-608384f67ef2")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "68d33810-1931-5a0f-b9d9-ea9be7c71065")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "8be78d16-3428-5910-86f2-10200f8c59cc")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -821,11 +953,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R2C12: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "cba44c0d-f092-4d06-9089-57146c3f4b09")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "7cad91c1-080b-56ff-9f3b-d0c4ce345f0b")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "a4f49a2d-0c00-51cc-bece-6d1e67397aed")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -949,11 +1103,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R1C7: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "7295fe47-b6bd-4891-b973-dfc4f4d143e7")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "175d502a-eba2-5071-8bf8-1c4bd2fe20b9")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "383e6aab-0ec5-5bfc-9dae-44a8be8fb2b3")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -1077,11 +1253,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R2C13: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "652bceb8-e8be-467c-afbf-0d73c7bfb18b")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "735ff90f-386c-5568-8b10-a8794d9a8fa7")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "15ba57fa-387e-59e6-831a-80101b16d5a1")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -1205,11 +1403,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R4C8: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "f7780a0c-94c8-4824-89ce-e578a73d4074")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "0579ea8d-0f70-5ff2-bba8-0758c0c671ff")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "ce1217c9-cfba-5e8a-9558-603be9d905e6")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -1333,11 +1553,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R5C6: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "3d476510-4095-4199-ba88-a0cc02fa87ca")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "c3794352-9bd1-59c1-9b40-6bfab717b487")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "38c62755-d98a-59de-829e-f29c132cd024")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -1461,11 +1703,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R3C7: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "859b5e09-7e24-4397-86d2-a6e947ea2ab7")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "e257ba33-016c-5c79-96fa-e7516af1903f")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "d48fb22b-afe9-5a0f-a4cf-2cddaa9dfd20")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -1589,11 +1853,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R5C2: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "147f3b8c-ee81-465c-9491-2955bfc7e68e")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "9b5cee84-7034-51ce-b9e8-2aceb0a5b874")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "334eb813-09aa-52c3-b721-dcd49e71e76e")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -1717,11 +2003,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R6C13: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "977d5dcd-01f5-403d-a78f-fd9432b701f7")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "2657e695-dfbd-5a36-85a2-c27c51c7947a")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "881bf6ca-06aa-5edc-b6a9-baa884089b62")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -1845,11 +2153,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R5C10: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "aefa5664-0fc5-4f92-88fd-eb7b077c3a45")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "7dcfafc7-2ccc-5658-9d34-e4c3491a9f8c")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "b37bc809-c015-5c67-9166-79b9ea86cc5b")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -1973,11 +2303,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R1C12: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "e75af30d-c8fc-4231-aa63-468d3d3fe184")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "89a323fd-23e6-548f-af06-766693844931")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "8ee4ae65-5ed8-59e6-a38f-9cc6316f0d31")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -2103,11 +2455,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "M2 standoff post hole (22 on the board)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "cfb7d525-4b45-4114-92b8-bfdb389caa97")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "8cb19335-8209-5c2d-9062-ce15935d8852")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "40f14916-4893-5e1a-99e2-b62425ab88ac")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -2185,11 +2559,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "M2 standoff post hole (22 on the board)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "6e34f2f4-85b1-4c89-ae57-d2e6a34e2004")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "6417d958-000f-5f20-ad5c-835491f08aac")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "f65814cf-9fb5-5f27-a087-8b652db35e28")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -2265,11 +2661,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R3C1: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "0cdb46a3-47c6-434b-b6fa-88597e509ece")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "574d8120-4847-52e9-9e62-c44263a8ec66")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "475de1f3-3cca-5161-a4fd-8d8a66819b7c")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -2393,11 +2811,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R5C4: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "22cf858e-5278-457d-bac1-6d329ef39d27")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "f3f3a95a-e88d-5a30-a4af-91a04f646669")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "87e7f17d-d8c0-5cd4-8a6f-f5003e898912")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -2521,11 +2961,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R2C9: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "a7d16359-a0ce-4939-89be-df098cdd5170")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "86b84c3d-0f70-501a-8696-c1001ac4cbca")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "93930efe-fe25-5374-83a5-e6566c394a40")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -2649,11 +3111,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R2C2: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "13a84138-5c27-4cbd-9341-0499892888b2")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "86c3de38-a07f-5038-8c2b-5932773145df")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "19c97441-d7a2-5bfd-b24f-3a9b2dbc5d99")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -2777,11 +3261,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R5C7: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "4dfdeef8-cc15-46dc-8bfc-1467d64f2c91")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "62be33dc-39d1-5a7a-b62c-b5329c507142")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "99e219fb-a5c2-56f7-8c1c-4a8fc8dfe14e")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -2905,11 +3411,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R2C3: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "166af3d1-b02a-4150-9cb4-0307894e7aed")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "0d9f47e0-c5d8-53c4-a1bc-a305eb47ccc2")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "f8a3ff56-40ac-54e1-adbf-db041526a71e")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -3033,11 +3561,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R5C12: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "e800b1d5-ed38-4476-ac21-f5508270bf04")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "b7e7f36e-3c97-505a-b472-4e598cc7f24d")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "f23b6881-498c-5636-a6f8-c259b76508e2")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -3161,11 +3711,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R1C11: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "d0953cd1-0795-4e42-ad35-4029c2692f61")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "84635db1-96c5-551c-b302-0a18e3dbf570")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "b6890b38-f2e2-5a24-a464-1b0d5858ba15")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -3289,11 +3861,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R1C8: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "059ac815-86e5-4e33-b9e1-ccd72f391f87")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "c1988b05-b886-5426-b172-d83148a6988d")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "bb084a47-a703-5221-bc73-147cf59d829c")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -3417,11 +4011,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position T4: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 20)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "1054463b-280d-43b9-b7fd-fa5d52dd18cb")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 20)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "d52b8f7d-a275-5739-89cf-bd90528c53cd")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 20)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "911120b5-b2db-5491-a60a-352f859aaf92")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -3547,11 +4163,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R1C6: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "ceb3b507-1a93-42b7-b351-b4ffe230eb70")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "2cadb0ac-2b85-5aff-b587-0dc5a21d0a45")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "0bc7e573-4033-5f21-ae9e-3699f71d0e4e")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -3675,11 +4313,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R6C11: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "90897333-afff-42a3-b0f6-1aa201e7973d")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "4e993bae-8511-5c18-959a-052ea44c4348")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "0b19a364-0754-549e-8282-cb817aa848ef")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -3803,11 +4463,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R5C1: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "ab578717-daae-49b5-bb8d-581ed1ee4d05")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "4a8aae98-f35f-593b-997c-37c5023201c0")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "0c0122e7-b2a3-57b1-ac02-ad124d36b9c4")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -3931,11 +4613,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R4C9: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "1b7b575f-eccc-4d6b-a1db-a5818d77def0")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "2c2e533f-b749-5b29-9fd2-c62c7096ab85")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "0f072368-5e68-5d79-b12e-06956b6c5207")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -4061,11 +4765,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "M2 standoff post hole (22 on the board)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "fa84f817-441e-45d2-b5ff-23223da96d48")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "bf09dc87-2d62-53e4-bf84-dcd47e75e206")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "71ccf747-7f6e-53fa-916d-e6f957cfa579")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -4143,11 +4869,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "M2 standoff post hole (22 on the board)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "d5a552f9-cf82-45e4-8bb5-65d80281c070")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "f2eb11de-8d3e-5ec8-8330-f28fd920aa6f")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "db0aa58c-d8bf-57c3-8323-1d016dc5200e")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -4223,11 +4971,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R4C11: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "17e00d17-27f0-4cf5-ada5-56929b74dde2")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "4fa75727-49a4-5620-9719-33635622fcf5")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "c83fce58-0da9-5dfc-8754-b7c935127fab")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -4351,11 +5121,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R1C2: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "0edbf4d1-d836-475e-b028-1deac1baed8a")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "06b3efdc-76de-5f0e-b79c-2b81eabaa858")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "ce9981aa-d8b7-5fac-929f-856b3ba46128")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -4479,11 +5271,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R6C3: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "e0d37cfb-a960-4f33-871b-f708511dc597")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "8ba68422-e2a8-5e1b-9549-967050290bb8")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "084cea92-91e3-5aed-b40f-2965bef748cf")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -4607,11 +5421,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R4C1: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "0c6992fb-aaa9-44f0-805f-f9fd35b738f9")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "cd910415-ecc1-597f-973b-36c7036e1b73")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "897a749a-389b-574f-b31a-a692ae9e63c1")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -4737,11 +5573,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "M2 standoff post hole (22 on the board)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "83901dd7-2b48-4eef-84fa-63305f6ce692")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "5e75ed69-e8f8-5bad-8e2d-a75602f935a5")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "d183f529-4568-59d2-b35b-eb20325bd9ff")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -4817,11 +5675,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R1C4: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "ed218b12-1694-40a0-8174-ba21fdb16225")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "ec7a2d0a-9b5c-5cac-aec2-f29bbeb0dd00")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "4721730f-f010-547f-930e-253f600753ff")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -4945,11 +5825,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R3C9: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "f2b600ac-c7f1-40ec-9879-5342103042f7")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "91e294da-8a4d-5c99-8e27-a507d248b92c")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "db296d79-9bf1-514b-932d-c1fc2766753a")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -5073,11 +5975,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R2C7: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "f028df96-cd34-4dea-a8c1-25a45b95c12f")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "c51a0b0c-cda9-574d-963c-79fd6287da47")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "946bd680-3012-5f58-9589-88859abfaadf")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -5201,11 +6125,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R1C13: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "e4d44ffa-a606-412d-b8e7-94da5bedff7f")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "77a9f086-5641-5774-be81-4551cbdb407d")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "796c9782-a55d-56fc-b870-b165b2e9302e")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -5329,11 +6275,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R3C5: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "2ea25528-ec04-4706-b39a-9a1bccb8b541")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "4b2c0651-a508-5949-af9f-1541e541535f")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "6b216f93-9ea2-5386-b54c-cb7c3a8f68de")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -5457,11 +6425,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R5C5: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "a556a5dc-ffb0-4802-b594-6c6141b826bb")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "2126aac6-9714-5344-a0cf-72091cdb592b")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "a5f7538a-d12c-51e1-9044-3aff733c7b6a")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -5587,11 +6577,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "M2 standoff post hole (22 on the board)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "6c033338-9308-4c75-a145-a7c05199880b")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "567fcf40-eb24-5b26-aa67-543d122cc01f")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "c27711f8-d464-5c99-9233-4ff8c84567b1")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -5667,11 +6679,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R6C10: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "fc86e489-6cdb-4168-aa5f-eb48eae0cfb4")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "7e601c78-0407-545d-8fbd-8d49cf231358")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "69fe4d97-ef56-5eaf-ae82-817970981c21")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -5795,11 +6829,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R6C2: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "5569d050-49cd-4b38-bb30-431154ce0afd")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "7107acf6-48a5-537f-bc94-67b06f261c93")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "a22a5844-0418-5d64-9c4a-8ecdceeb2a7b")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -5923,11 +6979,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R1C5: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "a7e04a09-b4c0-45fb-b2c7-1003df36e1c4")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "8b8e8968-de9c-54a9-bad2-390651810b6b")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "2626040d-eb69-5c86-8f56-f46789bca184")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -6051,11 +7129,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R5C8: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "c3594560-6e2c-49cb-803d-ca92b943d11f")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "77362230-f1ae-5879-a37c-6620d4cfec38")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "292fa1c6-5a09-5b6d-bc3a-e92901c6ba30")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -6179,11 +7279,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R6C12: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "7dc2879b-83ce-4cc7-9566-7de8ff2551a6")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "4fc581d2-1c86-5599-a55b-b3760f46be5c")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "6b6346eb-0989-5dca-8a72-afa5c38dcf63")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -6307,11 +7429,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R2C4: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "ba11724a-a614-4b65-bcc8-b90671b483e7")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "bc5885fa-2862-5251-a81b-749d1ba958e9")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "cde4baf7-17fa-5052-9742-5e3e87860c04")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -6435,11 +7579,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position T1: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 340)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "426c2bfc-e636-4055-ae1c-8d9d77e3f6b1")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 340)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "1f5e6478-4929-5705-82c0-8424a5bba634")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 340)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "88cf8338-027f-518d-9f1e-91ed98e73487")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -6567,11 +7733,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "M2 standoff post hole (22 on the board)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "fa2459c6-d917-4acf-964e-6e0f03f985cd")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "6ce08a0b-d5a3-579f-8164-a8466ac7afda")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "11f475c2-be60-50d5-9e5b-c368c1a580c5")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -6647,11 +7835,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R5C3: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "e05bddf2-2ac7-4443-b10f-ae4f6a937c76")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "5f20a911-fe1a-5923-a947-8a9dfa62b0f9")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "5cb5ad70-aad6-5ca7-84dd-152f726f539a")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -6777,11 +7987,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "M2 standoff post hole (22 on the board)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "1f88dc0b-66e6-44a8-9670-390f08315724")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "60e6384a-58b8-5bc3-b90b-518475a1c42c")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "f48306b0-73bf-5075-97e1-d2b5451c6f5f")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -6857,11 +8089,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R3C6: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "877af1a9-ca83-4ba4-9177-475fba58bb01")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "24f266cc-f9fb-54a4-9257-827204a38c35")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "04d8d713-62ff-5623-a57d-8c00b9f74ac0")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -6987,11 +8241,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "M2 standoff post hole (22 on the board)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "70ea4f0f-0cf4-42d6-badc-84dce327b00c")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "6beb5a4f-4810-58fe-a650-c2ef1c6d797f")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "8bc42d08-1792-5a06-970c-1b286aa8c2cb")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -7069,11 +8345,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "M2 standoff post hole (22 on the board)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "6d76d7f4-25a1-4850-b0be-4dd78434bdce")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "4bef71d9-7063-543a-b2c0-de59add86b3b")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "aded0edd-8b97-5651-b26c-65580dc82425")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -7151,11 +8449,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "M2 standoff post hole (22 on the board)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "d2ae462a-82ec-4439-b75e-a782613539d1")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "4cfaf71b-d93a-5048-9293-6f39d043e921")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "70f6a7c1-c95b-564a-b545-49f1dd1fa4a5")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -7233,11 +8553,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "M2 standoff post hole (22 on the board)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "b486c81a-df36-4ab4-9d62-1436ea3cf06e")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "143eec1d-21f9-5cb8-9178-b5ef20e8be6f")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "8dce8464-40c4-5724-9be8-4aca603cb939")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -7313,11 +8655,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R2C6: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "4049032b-025a-45e2-a6c8-236db0fc14c3")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "94f3c019-6b52-5f63-9419-ff4e7725a3bc")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "c68cee24-b482-5476-9d1a-06b0cd403d52")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -7441,11 +8805,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R3C12: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "dc97bf32-b85e-4f1f-b2f4-e35a8be6d321")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "8df8e96f-fe22-5559-89fd-1d51b0e2aea4")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "0f662f7f-dcac-514c-9af2-b1f3e2bd0eec")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -7569,11 +8955,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R3C4: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "af972633-4c81-42ae-898b-662382de9509")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "fcf4c136-3769-5e9f-a8e7-1b5830185694")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "cbf7385b-4f05-58e1-96d5-f1506baafbbe")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -7697,11 +9105,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R3C2: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "db4aad03-cd0c-4c51-bf5f-226a0cd361b5")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "259746af-d4f0-5d65-9586-f880f0fd0da3")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "eec09d3f-1e93-5f9b-a7bf-b1edd5adeee4")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -7825,11 +9255,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R3C10: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "3db4049d-1f11-468d-9946-89c547025649")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "c0d9e6f3-f2ce-5005-8ada-8c4bd3523729")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "81860cca-865f-5bfe-8c50-5a2087636c7c")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -7953,11 +9405,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R4C12: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "4b52717d-646a-4e20-8a8c-0a624d84f845")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "1fbc87b9-17a1-56bf-a834-93662a58fbf9")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "435a9323-eaaf-57bd-86ed-8f5bbad577ac")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -8083,11 +9557,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "M2 standoff post hole (22 on the board)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "bb50c103-6ebf-4bc4-8077-62a94b314b91")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "c3896db7-ff1a-51ae-a312-807bb010bebe")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "7a252146-f025-5c6f-a403-5145a988bd77")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -8163,11 +9659,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R1C3: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "6fc26274-ab14-4f81-b1a4-f967e036a8e9")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "a4c7eb95-8f7c-5c3a-a788-252b657d5962")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "0a32e318-5433-5417-a7e3-d3543c00626b")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -8291,11 +9809,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R4C13: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "26aa93e9-3b7b-4344-b8b2-6e459a5f33c6")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "30fbe6b2-21e9-5f47-95fe-2849df800acd")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "64094319-5023-5a43-8496-3e65f3f2f864")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -8419,11 +9959,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R4C5: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "5025789b-c309-467c-ac61-96c78688c8fa")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "bf601841-d781-567a-b447-74c2c58c1550")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "55989643-4c53-549c-b608-ecc8d2dc3bff")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -8547,11 +10109,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R5C9: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "5214a0a8-e474-4c21-924a-4b9718c7fe7f")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "e5c4783c-9ddb-5bfb-a665-4a7d1721265c")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "accb09b4-8cb6-5a70-bbf8-fc19bbdba039")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -8677,11 +10261,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "M2 standoff post hole (22 on the board)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "e25c6e27-8fbd-47a1-a6a8-068303d86196")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "aa7f6b95-4ca0-54e0-8119-8ecb342e40a8")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "aedc13a2-c9d9-5d1c-8f0f-d3decddc6668")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -8757,11 +10363,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R6C1: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "08eaabf6-51f4-4a44-b327-a3fbd1ea3d9b")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "be8560eb-d71b-5421-b9bc-46acb638e00a")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "b8c14e21-ce06-5226-bdbc-bc7a878a10c5")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -8885,11 +10513,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R5C13: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "92e7e152-039e-468c-b8af-e979c9fad798")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "bce54d36-4630-52ad-82ab-bacb6d7366b4")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "13189653-0d5c-5664-bd44-b9906dfdd34f")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -9013,11 +10663,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position T3: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 20)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "6b65ff2f-d437-4b9d-863a-babc29527b46")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 20)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "d4922b9a-a0a5-5992-9802-8a9c26403e36")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 20)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "2476465e-6ae7-5cbf-b26c-9f9afe2dcf36")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -9145,11 +10817,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "M2 standoff post hole (22 on the board)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "89c3710b-07b3-47b0-a46f-afbcdac8d02a")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "38d90d6a-d4a9-5d71-a926-01803a62a2d0")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "f7986f30-b132-597a-b44b-13bbe71a7cbe")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -9225,11 +10919,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R2C1: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "b0c30142-bbb6-412e-b39c-7ac4ba103bd9")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "02627846-550f-5bb7-8a40-2c6c92962a19")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "d389dd20-f962-5b62-81aa-5c6543f8b7cb")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -9353,11 +11069,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R2C8: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "c2151c7a-ad1c-4888-8a27-235d46a117cb")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "39dda103-a4c3-5646-84e2-c79a11eba0c5")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "06ad483f-a962-51eb-8e22-d8a1e67a06a2")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -9481,11 +11219,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R1C9: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "432d9b98-609b-43ba-8915-a724c6017e46")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "92e5e808-b4f4-581b-9033-f5e37f75e1bf")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "d7b91b9c-2495-5306-9be1-ce3c74e5b0ac")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -9611,11 +11371,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "M2 standoff post hole (22 on the board)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "c0779443-6294-4d37-bd53-06ea87bd0601")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "3a7772bd-038e-59a4-9563-4a26f8eb704c")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "6be46902-164a-5f07-a74f-69365afae239")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -9691,11 +11473,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R5C11: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "53c41189-d13a-415c-96ad-af66a89adc56")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "382ae157-661c-5992-b004-482b4ed23ad0")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "e4b9ff60-d16e-55da-826a-65a0070f2473")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -9819,11 +11623,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R2C5: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "780a6a31-bfd3-41fa-a90e-d82de2edfa42")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "b5cb22c1-133e-5207-b2f2-d32c0513dc30")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "48f5edca-aceb-53c0-9904-0ada8a41437b")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -9947,11 +11773,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R1C1: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "68b45f81-d41d-414b-a6c6-da67cdb61973")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "5daf9854-a58a-51ec-8df0-8da3f85f6109")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "6d3579a2-e0fa-53d1-8a01-e90de1ca465f")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -10075,11 +11923,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R4C4: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "b5630b32-87a0-44ec-848d-cc2b0c3eef4d")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "eb51dd9c-e8de-5031-86da-fc02d74a0d71")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "1698544e-72eb-53c0-a883-f37d51efe8c0")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -10203,11 +12073,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R3C8: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "b5d59e8d-f583-4030-b107-698a0e3b5ddc")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "5e924571-153b-5d9b-b44b-942d2fde8826")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "40602a11-ba2a-5fca-a38a-b0552a7c6e41")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -10333,11 +12225,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "M2 standoff post hole (22 on the board)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "71ec9057-0f6f-4db2-b7db-49ea238f5b08")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "9b804434-c76e-51a3-9b9e-bf3413c63daf")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "37412220-7d52-5e0e-97f9-a6a8672dd204")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -10415,11 +12329,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "M2 standoff post hole (22 on the board)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "57d397a2-6c75-4110-a691-4dde9597ce21")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "5ff6e211-cc30-5c77-b57a-844d033aa9b0")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "10cb4c33-22a8-599a-bef6-6cbbb64c8513")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -10495,11 +12431,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R2C10: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "70ae86fd-68aa-4c7e-87d0-846f149dee8c")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "35217d95-7058-5194-9161-9eddd2b43cda")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "c08a54fe-5ce4-5190-99cf-fef9cffda01c")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -10623,11 +12581,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R3C3: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "d98d162c-c7e8-41a7-beca-39b945694f6f")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "b54c93bb-2ec4-5220-bfe4-e2ab55a100d3")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "af3b0694-6ad0-5806-8359-1af5235e7366")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -10751,11 +12731,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R4C7: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "35751c59-a4b2-4022-af5b-af3246415516")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "082ef268-8f46-5f87-9d04-a1402c2b5cc4")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "9cb6234c-ffb8-5d94-ba4c-864e26518c49")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -10879,11 +12881,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R3C13: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "32eb0b03-6140-430c-926e-fe98f2a3a4e8")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "d6169874-7373-5aa3-9a67-2ebd28e1968b")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "ac277faf-e9bf-5800-9038-ff79c2fc3e5d")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -11007,11 +13031,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R4C10: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "d39fcd33-725c-4ec9-80ca-397a0ee5b376")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "21021065-6899-5c1d-9d58-87b8537aca63")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "30a7c4d6-daa4-5fc3-bbc5-30927b7dbf23")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -11135,11 +13181,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R4C3: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "47927842-83c7-4536-858e-422247c2551b")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "3df76495-b392-5b54-a85a-aa74ad09b2c5")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "3e86f203-0015-5311-9c49-5dd2c220702b")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -11265,11 +13333,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "M2 standoff post hole (22 on the board)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "5aaca6dc-b92a-49fe-ba60-5cfcf04d5ad1")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "0f516361-f7db-54dd-a531-5c91121d442a")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "a978a78f-93bb-5a0d-a75f-e9ab2507dce8")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -11345,11 +13435,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position T2: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 340)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "0489cf57-dc72-4fba-9cdc-681a1b5c944b")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 340)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "07e0f8ce-af73-551a-8f47-a030f3d8cefd")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 340)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "27a0aadb-87bc-54f5-b7bf-a615737db89f")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -11475,11 +13587,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R4C2: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "a40847f9-548f-440e-a61b-1af16028a563")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "e6a74a56-0ae7-571a-8501-fedb7ccb1102")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "dc4172df-613e-5fab-8818-6c5c4b4c2eb0")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -11603,11 +13737,33 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "key position R2C11: Gateron low-profile magnetic switch (not an LCSC part)"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "392a7ec6-ff75-4251-830a-3eb1f0d23673")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "3e389c15-d163-54e9-ac79-60180f104dcc")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "3ed6e439-0c38-51b7-9304-c9150df810d3")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -14237,12 +16393,40 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "test point pad, 1.0 mm"
 			(at 0 0 180)
 			(unlocked yes)
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "673de57a-a72a-4bf4-aa48-6348e8f8b33f")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "d6cacff4-dcea-518a-bb72-c0c356b42729")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "57378915-1177-5186-a26f-ddc0f76d41f5")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -20776,12 +22960,40 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "test point pad, 1.0 mm"
 			(at 0 0 180)
 			(unlocked yes)
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "b7f58b5e-f3fc-4f1f-bb81-d1eaf7f3e819")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "00a3af65-6835-5a21-8135-50a8aecac5c3")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "a2c31daf-7d38-5efc-986a-0ad2220cbd9d")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -23468,12 +25680,40 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "test point pad, 1.0 mm"
 			(at 0 0 180)
 			(unlocked yes)
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "8b1c7576-55ee-4d9f-98df-21799d7a1406")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "551f2527-f72c-5910-a678-cbeffd95d7b6")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "4a49d535-62c6-5a1a-b4f9-7522b48a9ad0")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -32652,12 +34892,40 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "test point pad, 1.0 mm"
 			(at 0 0 180)
 			(unlocked yes)
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "b1294511-4030-4ab3-9289-c027c12beee4")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "19404741-8a72-561a-88b8-5c674dbf22c7")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "3d71cfad-59bd-5099-9264-f7baaba8b9fe")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -33997,11 +36265,35 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "two pads you bridge with a solder blob when a bring-up step says so"
 			(at 0 0 180)
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "95b11442-49eb-4f92-b043-96b044fc2a73")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify mirror)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 180)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "bd3f92ea-b44f-5679-856b-74c98762686e")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify mirror)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 180)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "02cafe06-1f29-509a-b544-5c80be356c4b")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -43293,12 +45585,40 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "test point pad, 1.0 mm"
 			(at 0 0 180)
 			(unlocked yes)
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "bc78038f-30d0-40fd-9b56-806061477097")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "7ca18e6c-cd40-5d6a-ab15-7216ca9b466f")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "fbbdd769-e2fb-5363-8c47-867a6c71bb8f")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -43398,12 +45718,40 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "test point pad, 1.0 mm"
 			(at 0 0 180)
 			(unlocked yes)
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "27c2e9a5-91d8-4e94-8cba-4e2b22e151cb")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "4fcffa19-ae6a-5e1b-8c44-7e9ccec16e72")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "5c14dbb8-55e5-588e-8ad0-b488540800db")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -45334,12 +47682,40 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "test point pad, 1.0 mm"
 			(at 0 0 180)
 			(unlocked yes)
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "f282993e-3dea-4e1a-8197-5e80d21bc2a0")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "8123b565-2759-5578-a7b4-39a5c8b484e2")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "ecf44620-4cdf-5574-acbc-a66c03a03a65")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -55022,12 +57398,40 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "test point pad, 1.0 mm"
 			(at 0 0 180)
 			(unlocked yes)
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "97a02916-211c-4285-8245-b774ad249fcb")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "8d2c1599-3c41-51a8-b953-0f83568f709f")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "eaa38e25-5903-5646-afce-f1c6d86dfcf2")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -57444,12 +59848,40 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "test point pad, 1.0 mm"
 			(at 0 0 180)
 			(unlocked yes)
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "a4acf606-2fe6-41ca-a871-19a2a6dd5aa5")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "9885b250-9053-529b-b2c1-c9ce4c3606e1")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "4cf9f59c-fc88-59f3-bbaf-3021c6fcab82")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -63571,12 +66003,40 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "test point pad, 1.0 mm"
 			(at 0 0 180)
 			(unlocked yes)
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "395f959e-9cee-4b2c-9179-35f11f23e067")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "b3f40034-9d61-5f4d-afe6-86e7f3aa4b26")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "d4404d69-7446-5632-b4b1-e2478ba8cdf9")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -69289,12 +71749,40 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "test point pad, 1.0 mm"
 			(at 0 0 180)
 			(unlocked yes)
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "a0e51552-4e35-43e2-a962-af329a778948")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "f9a92217-5cba-5eb1-84a9-bdcc4c7f290c")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "e3a828ef-2fbf-559b-ae01-a899bd3726db")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -70149,12 +72637,40 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "test point pad, 1.0 mm"
 			(at 0 0 180)
 			(unlocked yes)
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "ef9cc9de-1d13-49fd-b082-5f266705463e")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "f470fef0-a007-59b7-8051-61dec49c7ee1")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "74f6be3b-a460-5d8c-82a6-7f829a389b0b")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -77473,12 +79989,40 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "test point pad, 1.0 mm"
 			(at 0 0 180)
 			(unlocked yes)
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "3f8fb6cd-aa9c-43a3-9919-701442b7f0fb")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "8f5c2277-d936-56bc-96ae-70ca3c3a124a")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "89bd5702-e0db-54b7-97da-834e067c2eaa")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -88633,12 +91177,40 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "test point pad, 1.0 mm"
 			(at 0 0 180)
 			(unlocked yes)
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "ac10b74d-ab25-4d97-88cf-646becab5b76")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "f2f9c759-b891-50ea-9c23-0339c3080af5")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "69a31f79-a297-5d51-9c9e-51f7d2c19440")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -90964,11 +93536,35 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "two pads you bridge with a solder blob when a bring-up step says so"
 			(at 0 0 180)
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "262f1df9-1c72-4790-953a-159d49dbbd17")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify mirror)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 180)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "1ee3ac70-e41d-5781-b9a6-af87642eb98e")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify mirror)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 180)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "04e7f547-fb51-5726-8340-4b938d7f1582")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -101490,12 +104086,40 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "test point pad, 1.0 mm"
 			(at 0 0 180)
 			(unlocked yes)
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "bd97b66d-54aa-4bad-97af-825c912cc60d")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "4f06bbc2-55d1-5d2a-b23f-fe4780227b78")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "c8382a34-00ff-5f01-85cc-6ca752d961f9")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -103068,12 +105692,40 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "test point pad, 1.0 mm"
 			(at 0 0 180)
 			(unlocked yes)
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "e27191b3-e504-4f78-9b6c-fe7722e5c276")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "3cc3b7cb-8356-56c2-ac07-415ea6c20472")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "bfbd0c50-9cd4-58ae-a979-0e699462ad55")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -104859,12 +107511,40 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "test point pad, 1.0 mm"
 			(at 0 0 180)
 			(unlocked yes)
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "5a709046-310b-4a16-8c4e-b0a508334f01")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "cb2330fe-a1ca-5682-a4ff-46d3d59130f7")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "e3ad700f-cc20-5a3d-8ae5-42d4aefbf1ec")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -109963,12 +112643,40 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "test point pad, 1.0 mm"
 			(at 0 0 180)
 			(unlocked yes)
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "07b5a124-c8a1-4ba9-840c-57796ae2ca83")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "a8701329-2464-5f2a-8f67-0d081e472461")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "b1eceb15-27d7-58f8-91fa-a32da660e097")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -110959,12 +113667,40 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "test point pad, 1.0 mm"
 			(at 0 0 180)
 			(unlocked yes)
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "379df1df-107c-41a2-ba53-2951db197cb7")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "8c71bb96-5124-5292-bf1c-81ef8950c123")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "6049649a-5910-5b42-ac14-1489046c7339")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -131377,12 +134113,40 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "test point pad, 1.0 mm"
 			(at 0 0 180)
 			(unlocked yes)
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "bcb73d13-b906-4134-b514-ccb8074e16d8")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "05bec4c9-cecd-5295-951d-757e7b8ad060")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "aa862261-9074-5d51-b4b2-a799dd76aea5")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -135251,12 +138015,40 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "test point pad, 1.0 mm"
 			(at 0 0 180)
 			(unlocked yes)
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "19d7a85d-706a-4d38-9125-bc0ada651404")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "6deab641-872d-525a-b7ec-d96959e6200f")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "81e29ad6-4ac5-5418-9db0-58b9ae8ba1c5")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -139142,12 +141934,40 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "test point pad, 1.0 mm"
 			(at 0 0 180)
 			(unlocked yes)
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "80d0f794-cadf-4c30-a6eb-c693c5417256")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "58c31ebf-f475-540a-b45d-9d66fe908c65")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "523d2670-88ee-56b3-8ff5-0629957ed9b5")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -144622,12 +147442,40 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "test point pad, 1.0 mm"
 			(at 0 0 180)
 			(unlocked yes)
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "ade3d8cc-6957-4051-9f6c-9efa01f433c1")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "LCSC" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "042e7113-2a47-5412-9a41-4da4b8385271")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "MPN" ""
+			(at 0 0 180)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "27a0c167-3e4c-5f2e-9f46-87c3a236f60b")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -145848,7 +148696,7 @@
 				(justify mirror)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://www.lcsc.com/product-detail/C780036.html"
 			(at 0 0 0)
 			(layer "B.Fab")
 			(hide yes)
@@ -145860,11 +148708,35 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "XKB5858-Z-F latching power button SW_XKB5858-Z-F (SW700; LCSC min 5)"
 			(at 0 0 0)
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "5cc4d442-62d3-4e70-9130-f38903b43b3d")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify mirror)
+			)
+		)
+		(property "LCSC" "C780036"
+			(at 0 0 0)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "fd2ef34a-9822-517d-8e84-a90ef45853d7")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify mirror)
+			)
+		)
+		(property "MPN" "XKB5858-Z-F"
+			(at 0 0 0)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "a3f3a99a-dcfb-5109-b6dd-d2e1f80adda7")
 			(effects
 				(font
 					(size 1.27 1.27)

@@ -29,8 +29,16 @@ class PartsIndex(unittest.TestCase):
         for d in csv.DictReader(open(os.path.join(KICAD, "bom.csv"), newline="", encoding="utf-8")):
             bom += parts_index.expand(d["refs"])
         rows = list(csv.DictReader(open(os.path.join(KICAD, "parts.csv"), newline="", encoding="utf-8")))
-        self.assertEqual(sorted(bom), sorted(r["ref"] for r in rows))
+        self.assertTrue(set(bom) <= {r["ref"] for r in rows})
         self.assertEqual(len({r["ref"] for r in rows}), len(rows), "a reference twice")
+
+    def test_every_footprint_on_the_board_has_a_row(self):
+        text = open(os.path.join(KICAD, "steno.kicad_pcb"), encoding="utf-8").read()
+        board = set(re.findall(r'^\t\t\(property "Reference" "([^"]+)"', text, re.M))
+        rows = {r["ref"]: r for r in csv.DictReader(open(os.path.join(KICAD, "parts.csv"), newline="", encoding="utf-8"))}
+        self.assertEqual(board - set(rows), set())
+        self.assertEqual(rows["SW700"]["lcsc"], "C780036")
+        self.assertEqual(rows["TP2"]["note"], "+3V3")
 
     def test_c151296_is_the_tvs_diode_in_bag_a(self):
         rows = {r["ref"]: r for r in csv.DictReader(open(os.path.join(KICAD, "parts.csv"), newline="", encoding="utf-8"))}
@@ -52,8 +60,8 @@ class PartsIndex(unittest.TestCase):
         self.assertIn('(property "LCSC" "C151296"', block)
         self.assertIn('(property "MPN" "SMF5.0A"', block)
         self.assertIn('(property "Datasheet" "https://www.lcsc.com/product-detail/C151296.html"', block)
-        rows, _ = parts_index.load()
-        self.assertEqual(len(re.findall(r'^\(property "LCSC" ', text, re.M)), len(rows))
+        refs = re.findall(r'^\(property "Reference" "([A-Za-z]+\d+)"', text, re.M)
+        self.assertEqual(len(re.findall(r'^\(property "LCSC" ', text, re.M)), len(refs))
 
     def test_footprints_carry_the_fields(self):
         text = open(os.path.join(KICAD, "steno.kicad_pcb"), encoding="utf-8").read()
@@ -62,8 +70,8 @@ class PartsIndex(unittest.TestCase):
         self.assertIn('(property "LCSC" "C151296"', block)
         self.assertIn('(property "MPN" "SMF5.0A"', block)
         self.assertIn('(property "Datasheet" "https://www.lcsc.com/product-detail/C151296.html"', block)
-        rows, _ = parts_index.load()
-        self.assertEqual(len(re.findall(r'^\t\t\(property "LCSC" ', text, re.M)), len(rows))
+        refs = re.findall(r'^\t\t\(property "Reference" "[^"]+"', text, re.M)
+        self.assertEqual(len(re.findall(r'^\t\t\(property "LCSC" ', text, re.M)), len(refs))
 
     def test_annotating_the_board_twice_changes_nothing(self):
         with tempfile.TemporaryDirectory() as t:

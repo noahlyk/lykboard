@@ -40,7 +40,7 @@ def show(q, all_rows):
         return 1
     lines = {}
     for r in hits:
-        lines.setdefault((r["lcsc"] or "Mouser " + r["mouser_pn"], r["value"], r["package"]), []).append(r)
+        lines.setdefault((r["lcsc"] or ("Mouser " + r["mouser_pn"] if r["mouser_pn"] else "(not ordered)"), r["value"], r["package"]), []).append(r)
     for (src, value, package), rs in lines.items():
         f = rs[0]
         print("%s  %s  (%s)" % (src, f["mpn"] or value, package))
