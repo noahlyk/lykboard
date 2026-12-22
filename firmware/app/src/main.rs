@@ -116,7 +116,7 @@ use steno_common::settings::{BOOT_REST_SAMPLES, CAL_REST_SAMPLES, CROSSTALK_K_Q1
 use steno_common::stream::{self, STREAM_REPORT_DESCRIPTOR, STREAM_REPORT_LEN};
 use steno_common::suspend::{Policy, Suspend};
 use steno_common::timing::{REPORT_PERIOD_NS, full_scan_ns};
-use steno_common::{clocks, usb_ids};
+use steno_common::{clocks, usb_ids, winusb};
 use steno_leds::engine::Alert;
 
 bind_interrupts!(struct Irqs {
@@ -491,6 +491,8 @@ fn start_usb(
     config.manufacturer = Some(usb_ids::MANUFACTURER);
     config.product = Some(usb_ids::PRODUCT_APP);
     config.serial_number = Some(VERSION);
+    // A new bcdDevice so Windows reads the MS OS descriptors it cached as absent (`usb_ids::RELEASE_APP`).
+    config.device_release = usb_ids::RELEASE_APP;
     config.max_power = 500;
     // Remote wakeup: a key press wakes a suspended host (see `usb_task`).
     config.supports_remote_wakeup = true;
@@ -500,15 +502,15 @@ fn start_usb(
     config.composite_with_iads = false;
 
     static CONFIG_DESC: StaticCell<[u8; 256]> = StaticCell::new();
-    static BOS_DESC: StaticCell<[u8; 64]> = StaticCell::new();
-    static MSOS_DESC: StaticCell<[u8; 0]> = StaticCell::new();
+    static BOS_DESC: StaticCell<[u8; winusb::BOS_LEN]> = StaticCell::new();
+    static MSOS_DESC: StaticCell<[u8; winusb::MSOS_LEN]> = StaticCell::new();
     static CONTROL_BUF: StaticCell<[u8; 128]> = StaticCell::new();
     let mut builder = Builder::new(
         driver,
         config,
         CONFIG_DESC.init([0; 256]),
-        BOS_DESC.init([0; 64]),
-        MSOS_DESC.init([]),
+        BOS_DESC.init([0; winusb::BOS_LEN]),
+        MSOS_DESC.init([0; winusb::MSOS_LEN]),
         CONTROL_BUF.init([0; 128]),
     );
 
@@ -556,14 +558,16 @@ fn start_usb(
     );
 
     static DFU_STATE: StaticCell<DfuState<DetachToBootloader>> = StaticCell::new();
-    app_mode::usb_dfu(
+    // WinUSB for this interface only on Windows; the HID interfaces keep the inbox HID driver (`winusb`).
+    winusb::dfu_runtime(
         &mut builder,
         DFU_STATE.init(DfuState::new(
             DetachToBootloader,
             DfuAttributes::CAN_DOWNLOAD | DfuAttributes::WILL_DETACH,
             Duration::from_millis(1000),
         )),
-        |_| {},
+        winusb::Scope::Function,
+        usb_ids::GUID_DFU_RUNTIME,
     );
 
     // Registered after DFU so the older interface numbers stay put (`usb_ids`).

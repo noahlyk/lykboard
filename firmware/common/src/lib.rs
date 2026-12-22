@@ -79,6 +79,7 @@ pub mod suspend;
 pub mod switch;
 pub mod timing;
 pub mod usbfs;
+pub mod winusb;
 
 /// USB identity. 0x1209 is pid.codes; 0x0001-0x0003 are pid.codes test PIDs (fine on one's own desk, not for
 /// distribution). Get a real PID from pid.codes before sharing the firmware.
@@ -89,8 +90,25 @@ pub mod usb_ids {
     /// The wireless revision's 2.4 GHz dongle.
     pub const PID_RECEIVER: u16 = 0x0003;
     pub const MANUFACTURER: &str = "lykboard";
+    /// The product name every OS shows: the same for the app, the PoC image and the bootloader.
     pub const PRODUCT_APP: &str = "lykboard";
-    pub const PRODUCT_BOOTLOADER: &str = "lykboard DFU";
+    pub const PRODUCT_BOOTLOADER: &str = "lykboard";
+    /// The bootloader's DFU interface string (`dfu-util -l`), so the two modes stay tellable apart.
+    pub const IF_NAME_BOOTLOADER: &str = "lykboard bootloader";
+    /// bcdDevice, new for the Microsoft OS descriptors (`winusb`).
+    ///
+    /// Windows remembers per VID, PID and bcdDevice whether a device has Microsoft OS descriptors (registry `usbflags`) and does not ask again; builds without them were plugged into Windows at the old 0x0010.
+    /// A new bcdDevice is a new device to Windows, which then reads the descriptors (`winusb`). Change these again
+    /// if the MS OS descriptors ever change shape. Nothing on the host parses them.
+    pub const RELEASE_APP: u16 = 0x0110;
+    pub const RELEASE_POC: u16 = 0x0120;
+    pub const RELEASE_BOOTLOADER: u16 = 0x0110;
+    // Device interface GUIDs WinUSB registers for the DFU interfaces (`winusb`), one per mode, generated once with
+    // `uuidgen` on 2026-12-22. Never change them: host software may look the board up by them.
+    /// DFU runtime interface (app and PoC image, PID_APP).
+    pub const GUID_DFU_RUNTIME: &str = "{FA0A45A7-ACB0-4DAD-9EE8-32E8D1E43715}";
+    /// DFU mode interface (bootloader, PID_BOOTLOADER).
+    pub const GUID_DFU_MODE: &str = "{DBFC941C-3E2B-41DD-8D1F-E2DB9A028BFB}";
     pub const PRODUCT_RECEIVER: &str = "lykboard receiver";
     /// USB interface numbers of the app, in the order the app registers them.
     pub const IF_KEYBOARD: u8 = 0;

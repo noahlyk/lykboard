@@ -42,8 +42,9 @@ constants below are **proof-of-concept values, not decisions**.
 - Only LED1 is driven: one pixel (15 bytes + latch). The pixel is the **first** one in the stream, which is LED1 only
   because of the flying wire from R504.2 (chain index 0 is T3/LED71, not fitted). Colours are linear drive values,
   no gamma, scaled so no channel exceeds 40 of 255 (15.7 %, 1.9 mA per colour, about 3.8 mA at yellow).
-- USB (`1209:0001`, product "lykboard PoC one key"): interface 0 is a boot keyboard (the standard 8-byte boot report
-  descriptor, so BIOS and OS see the same report), interface 1 the DFU runtime, so `dfu-util -e` and
+- USB (`1209:0001`, product "lykboard", bcdDevice 0x0120): interface 0 is a boot keyboard (the standard 8-byte boot
+  report descriptor, so BIOS and OS see the same report), interface 1 the DFU runtime (WinUSB on Windows by itself,
+  `firmware/common/src/winusb.rs`), so `dfu-util -e` and
   `cargo fw-poc-flash` can send it back to the bootloader. No brain link, no calib protocol.
 
 ## 2. Constants (all in `Tuning::POC`, `firmware/poc/src/lib.rs`; the glue ones in `firmware/app/src/poc/main.rs`)

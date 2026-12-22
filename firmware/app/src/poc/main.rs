@@ -255,8 +255,10 @@ fn start_usb(
 
     let mut config = embassy_usb::Config::new(usb_ids::VID, usb_ids::PID_APP);
     config.manufacturer = Some(usb_ids::MANUFACTURER);
-    config.product = Some("lykboard PoC one key");
+    config.product = Some(usb_ids::PRODUCT_APP);
     config.serial_number = Some(VERSION);
+    // A new bcdDevice so Windows reads the MS OS descriptors it cached as absent (`usb_ids::RELEASE_POC`).
+    config.device_release = usb_ids::RELEASE_POC;
     config.max_power = 500;
     config.device_class = 0;
     config.device_sub_class = 0;
@@ -264,15 +266,15 @@ fn start_usb(
     config.composite_with_iads = false;
 
     static CONFIG_DESC: StaticCell<[u8; 128]> = StaticCell::new();
-    static BOS_DESC: StaticCell<[u8; 64]> = StaticCell::new();
-    static MSOS_DESC: StaticCell<[u8; 0]> = StaticCell::new();
+    static BOS_DESC: StaticCell<[u8; steno_common::winusb::BOS_LEN]> = StaticCell::new();
+    static MSOS_DESC: StaticCell<[u8; steno_common::winusb::MSOS_LEN]> = StaticCell::new();
     static CONTROL_BUF: StaticCell<[u8; 128]> = StaticCell::new();
     let mut builder = Builder::new(
         driver,
         config,
         CONFIG_DESC.init([0; 128]),
-        BOS_DESC.init([0; 64]),
-        MSOS_DESC.init([]),
+        BOS_DESC.init([0; steno_common::winusb::BOS_LEN]),
+        MSOS_DESC.init([0; steno_common::winusb::MSOS_LEN]),
         CONTROL_BUF.init([0; 128]),
     );
 
@@ -294,14 +296,17 @@ fn start_usb(
     );
 
     static DFU_STATE: StaticCell<DfuState<DetachToBootloader>> = StaticCell::new();
-    app_mode::usb_dfu(
+    // Interface 1, after the keyboard: WinUSB for this interface only on Windows (function subset, bFirstInterface
+    // 1); the keyboard keeps the inbox HID driver (`winusb`).
+    steno_common::winusb::dfu_runtime(
         &mut builder,
         DFU_STATE.init(DfuState::new(
             DetachToBootloader,
             DfuAttributes::CAN_DOWNLOAD | DfuAttributes::WILL_DETACH,
             Duration::from_millis(1000),
         )),
-        |_| {},
+        steno_common::winusb::Scope::Function,
+        usb_ids::GUID_DFU_RUNTIME,
     );
     spawner.spawn(usb_task(builder.build()).unwrap());
     spawner.spawn(keyboard_task(kb).unwrap());

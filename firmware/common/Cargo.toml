@@ -13,14 +13,19 @@ name = "steno_common"
 [dependencies]
 steno-keyengine = { workspace = true }
 steno-leds = { workspace = true }
+# `winusb`: the DFU interfaces' Microsoft OS 2.0 descriptors, shared by app, PoC image and bootloader.
+embassy-usb = { workspace = true }
 
 [build-dependencies]
 serde_json = "1.0.145"
 
 [dev-dependencies]
-# the bootloader's DFU attributes are checked against the stack's own state machine (tests/dfu.rs)
-embassy-usb = { workspace = true }
+# the bootloader's DFU attributes are checked against the stack's own state machine (tests/dfu.rs); tests/winusb.rs
+# drives a whole embassy-usb device through a scripted driver
 embassy-usb-driver = { workspace = true }
+# the DFU runtime state reads the clock: the host clock for tests/winusb.rs
+embassy-time = { workspace = true, features = ["std"] }
+embassy-futures = { workspace = true }
 steno-protocol = { workspace = true }
 serde_json = "1.0.145"
 stm32-metapac = { version = "21.0.0", default-features = false, features = ["metadata", "stm32f723ve"] }

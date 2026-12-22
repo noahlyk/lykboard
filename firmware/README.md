@@ -197,6 +197,14 @@ dfu-util waits and downloads, the bootloader restarts into the new app. Works al
 valid app). `FLASH_DRY_RUN=1 cargo fw-flash` prints the command. USB IDs are pid.codes test IDs (1209:0001 app,
 1209:0002 bootloader): get real ones before sharing.
 
+Every mode is called just `lykboard` (product string); the bootloader's DFU interface is named `lykboard bootloader`
+(`dfu-util -l`). On Windows no driver install is needed: the DFU interfaces (app runtime, PoC image, bootloader) carry
+Microsoft OS 2.0 descriptors, so Windows binds its own WinUSB to them and `dfu-util` works there too; the keyboard's
+HID interfaces stay on the inbox HID driver (`common/src/winusb.rs`, `common/tests/winusb.rs`). bcdDevice is 0x0110
+(app, bootloader) / 0x0120 (PoC image), new because Windows remembers "no MS OS descriptor" per VID/PID/bcdDevice. A
+driver once forced onto `USB\VID_1209&PID_0001` or `PID_0002` by hand (Zadig, usbser) still wins over WinUSB: remove
+it (Device Manager, uninstall device with "delete the driver", or `pnputil /delete-driver oemNN.inf /uninstall`).
+
 **Recovery**, in order of effort:
 
 1. Bootloader intact: hold R1C1 while plugging in, `cargo fw-flash`.

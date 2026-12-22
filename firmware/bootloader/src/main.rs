@@ -65,6 +65,7 @@ use steno_common::flash_layout::{
     APP, FLASH_BASE, SECTORS, STORE_A, STORE_B, WRITE_SIZE, app_vectors_valid, dfu_write_allowed,
     sector_of,
 };
+use steno_common::winusb::{self, InterfaceName};
 use steno_common::{dfu, usb_ids};
 
 bind_interrupts!(struct Irqs {
@@ -133,6 +134,8 @@ async fn main(spawner: Spawner) {
     config.manufacturer = Some(usb_ids::MANUFACTURER);
     config.product = Some(usb_ids::PRODUCT_BOOTLOADER);
     config.serial_number = Some(VERSION);
+    // A new bcdDevice so Windows reads the MS OS descriptors it cached as absent (`usb_ids::RELEASE_BOOTLOADER`).
+    config.device_release = usb_ids::RELEASE_BOOTLOADER;
     // The board draws about 200-250 mA (76 sensors at 0.7 mA, the MCU at 216 MHz, the HS PHY), so ask for the same
     // 500 mA as the app; 100 mA would be below what the board really takes.
     config.max_power = 500;
@@ -142,15 +145,15 @@ async fn main(spawner: Spawner) {
     config.composite_with_iads = false;
 
     static CONFIG_DESC: StaticCell<[u8; 128]> = StaticCell::new();
-    static BOS_DESC: StaticCell<[u8; 64]> = StaticCell::new();
-    static MSOS_DESC: StaticCell<[u8; 0]> = StaticCell::new();
+    static BOS_DESC: StaticCell<[u8; winusb::BOS_LEN]> = StaticCell::new();
+    static MSOS_DESC: StaticCell<[u8; winusb::MSOS_LEN]> = StaticCell::new();
     static CONTROL_BUF: StaticCell<[u8; TRANSFER_SIZE]> = StaticCell::new();
     let mut builder = Builder::new(
         driver,
         config,
         CONFIG_DESC.init([0; 128]),
-        BOS_DESC.init([0; 64]),
-        MSOS_DESC.init([]),
+        BOS_DESC.init([0; winusb::BOS_LEN]),
+        MSOS_DESC.init([0; winusb::MSOS_LEN]),
         CONTROL_BUF.init([0; TRANSFER_SIZE]),
     );
 
@@ -164,7 +167,16 @@ async fn main(spawner: Spawner) {
         // Tell the host why we are here (dfu-util shows the status).
         state.set_to_firmware_error();
     }
-    dfu_mode::usb_dfu(&mut builder, state, TRANSFER_SIZE, |_| {});
+    // WinUSB on Windows without a driver install, and the interface name `dfu-util -l` shows.
+    static IF_NAME: StaticCell<InterfaceName> = StaticCell::new();
+    winusb::dfu_mode(
+        &mut builder,
+        state,
+        dfu::ATTRIBUTES,
+        TRANSFER_SIZE as u16,
+        IF_NAME.init(InterfaceName::new(usb_ids::IF_NAME_BOOTLOADER)),
+        usb_ids::GUID_DFU_MODE,
+    );
 
     let mut usb = builder.build();
     // After a download the host still has to be told it worked (`steno_common::dfu`): restart a little later
