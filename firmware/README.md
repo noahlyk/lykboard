@@ -87,8 +87,13 @@ firmware/
 - **Recovery** (`common/src/recovery.rs`): R2C1 + R2C13 held at plug-in resets every profile and keymap to its
   default and saves it; calibration kept. R1C1 at plug-in is still the DFU key.
 - **Calibration** (`common/src/calib.rs`): rest (1 s average + peak-to-peak noise), then each key to the bottom once;
-  either sensor direction. Page: magic, version, key count, table hash, 6 bytes per key, CRC-32; anything wrong falls
-  back to power-up rest levels with a guessed span. Lives in the store (sectors 2-3), which DFU never touches.
+  either sensor direction. Page: magic, version, key count, table hash, 6 bytes per key, CRC-32. Lives in the store
+  (sectors 2-3), which DFU never touches. Anything wrong falls back to **learning on the fly** (`common/src/learn.rs`,
+  in `common/src/frontend.rs`): a key whose power-up rest is credible (within 600 LSB of mid-scale, the bootloader's
+  uncalibrated rule, and at most 48 LSB p2p noise, `NOISY_REST_P2P`) takes that as rest and the farthest filtered
+  reading as bottom, direction fixed at `MIN_SPAN` (200 LSB), no depth before; then the same depth as a calibrated
+  key. Other keys are disabled. Nothing learned is stored; `calib status` flags such keys `learned`. The one-key
+  image (`poc/`) uses the same learner.
 - **Scan** (`app/src/scan.rs`): per step one BSRR write to PE7-PE9, cycle-counted 1 us settle, ADC1/2/3 convert 4/3/3
   inputs in scan mode, DMA2 streams 4/2/0 append to per-ADC buffers; 8 steps per scan, started every 125 us by an
   embassy `Ticker` (not tied to USB start-of-frame: phase arbitrary). PE10 (TP11) high during a scan. 48 us calculated

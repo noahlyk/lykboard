@@ -481,7 +481,8 @@ top-left key no longer does.
 | Fn + `` ` `` | LEDs on / off |
 
 **Depth view** (off by default, not saved): every key shows how far it is pressed, red at rest to green at the bottom;
-a dim blue key has no calibrated depth (no calibration yet, or a disabled sensor). `lykboard-calib leds depth on` /
+a dim blue key has no depth yet (no calibration and not pressed to the bottom once since plug-in, or a disabled
+sensor). `lykboard-calib leds depth on` /
 `off`, or bind `led:depth` to a key with `keymap set` (none has it by default).
 
 ```
@@ -581,6 +582,14 @@ calib reset         # erase the calibration
 A dead sensor does not block calibration: after 30 s without a new key (8 or fewer left, `calib calibrate` names
 them) the rest is saved and those keys are disabled. Keys stay silent while calibrating.
 
+**Before the first calibration** (or after `calib reset`) the keys learn their travel as you use them: keep hands off
+while plugging in, then press each key to the bottom once. Until a key has moved 200 ADC counts from where it rested at
+plug-in it sends nothing; from then on it uses your normal actuation, rapid trigger, profiles and steno, measured
+against the deepest it has been pressed (a harder press later makes the bottom deeper). `calib status` shows such keys
+as `learned`. A key that rests far from mid-scale or reads noisy at plug-in (an unfitted or dead sensor, or a key held
+down while plugging in) stays `DISABLED` until the next plug-in. Nothing learned is saved: run `calib calibrate` for
+the real thing, which always wins.
+
 Last step, optional: press keys to the bottom and let go as fast as you can, as often as you like, then Enter. This
 measures how fast each key's spring throws it back, which the [analog knobs](#analog-knobs-volume-brightness-scroll-arrows)
 use to tell letting go from easing off. Slow releases are ignored; a key without a fast one uses a default
@@ -618,7 +627,8 @@ and the CLI's are the same flow, except that the page leaves out the optional sp
 
 **Live view and test mode.** The key map is the main view: each key has a thin bar on its right edge that fills from
 the bottom as the key goes down (the board's calibrated depth, rest to bottom; no bar at rest) and a blue tint while the
-board counts it as held. Keys that are uncalibrated or disabled show no bar (there is no travel to measure); they keep
+board counts it as held. Keys that are uncalibrated or disabled show no bar (there is no travel to measure; the page
+does not read the `learned` flag yet, so a key that learned its travel without a calibration shows no bar either); they keep
 their orange or dashed outline. While you are connected, **the keyboard does not type**: on Connect the page sets every
 key of every profile slot to key mode `raw` and sends the host heartbeat once a second, and a banner says "Keys are not
 typing: test mode (reverts 3 s after this page stops)". If a key is held, the banner says "Release all keys" (a key keeps the mode it went down with, so a key that is held keeps

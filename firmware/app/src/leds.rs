@@ -165,8 +165,13 @@ fn snapshot(cache: &mut RoleCache, snap: &mut Snapshot) {
         snap.depth = s.distance;
         let st = &mut snap.state;
         st.pressed = mask_by_led(|k| s.pressed[k]);
-        // the depth view's "no data": a key on the power-up guess (no page) or with a disabled sensor
-        st.has_depth = mask_by_led(|k| matches!(s.cal.keys[k], KeyCalibration::Calibrated(_)));
+        // the depth view's "no data": a disabled sensor, or (no page) a key that has not learned its travel yet
+        // (`frontend`: rest not credible, or not yet `MIN_SPAN` of travel); a learned key has depth
+        st.has_depth = mask_by_led(|k| match s.cal.keys[k] {
+            KeyCalibration::Calibrated(_) => true,
+            KeyCalibration::Fallback { .. } => s.front.learned(k).is_some(),
+            KeyCalibration::Disabled => false,
+        });
         let slot = s.profiles.engine.active_slot() as u8;
         st.slot = slot;
         let layers = s.kb.layers();

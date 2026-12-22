@@ -24,18 +24,32 @@
 //! handful of instructions, not a pass over the keys. At power-up the offset starts from the rest reading taken
 //! during boot when that is within the limit. Every constant here is a starting point to tune on the bench.
 //!
+//! # Keys without a calibration: travel learned on the fly
+//!
+//! With no valid calibration page every key whose power-up rest is credible (`learn::RestLimits::FIRMWARE`: near
+//! mid-scale and quiet; the others are `Disabled` by `Calibration::fallback` and never type) learns its travel while
+//! it is used (`learn::Travel`, the same learner as the one-key image): rest = the power-up reading, bottom = the
+//! filtered reading farthest from it, the direction fixed once that is `MIN_SPAN` away, the bottom only growing.
+//! Until then the key has no travel (depth 0, it cannot press). Once learned, its rest and bottom are turned into the
+//! same rest, direction and span reciprocal a calibrated key has, so its depth is exactly `KeyCal::distance` of the
+//! learned entry and actuation, rapid trigger, profiles and steno use it unchanged; rest tracking then works as for a
+//! calibrated key. The hot path only keeps each key's lowest and highest filtered reading (two min/max, no branch);
+//! the learner runs on the key's round-robin visit (every 9.5 ms) from those. Nothing learned is stored.
+//!
 //! # A key held at plug-in, without a calibration
 //!
-//! Uncalibrated keys take their rest level from the power-up reading and count travel in either direction, so a key
-//! held at plug-in would read fully pressed from the moment it is let go. The sensors are all alike: a key whose
+//! Uncalibrated keys take their rest level from the power-up reading and learn their travel from it, so a key held
+//! at plug-in would learn its travel the wrong way round when it is let go and then read pressed at rest. The sensors are all alike: a key whose
 //! power-up reading is more than `SETTLE_BAND` from the median of all of them is not trusted. It sends nothing until
-//! its reading has come back near the median and stayed there (it was let go), which then is its rest level. A key
-//! that only rests a little off the others (within `bootkey::FALLBACK_DELTA`) is also settled by its first full
-//! press, which goes further from the median than where it rested.
+//! its reading has come back near the median and stayed there (it was let go), which then is its rest level (and it
+//! starts learning from there). A key that only rests a little off the others (within `bootkey::FALLBACK_DELTA`) is
+//! also settled by its first full press, which goes further from the median than where it rested. With a single
+//! credible key (a partly built board) the median is that key, so this guard does nothing there.
 
 use crate::bootkey::FALLBACK_DELTA;
-use crate::calib::{Calibration, FALLBACK_SPAN, KeyCalibration, MIN_SPAN};
+use crate::calib::{Calibration, KeyCal, KeyCalibration, MIN_SPAN};
 use crate::keytable::NUM_KEYS;
+use crate::learn::Travel;
 use crate::settings::{
     DRIFT_FAST_SHIFT, DRIFT_SLOW_SHIFT, DRIFT_TRACKING, FILTER_SHIFT, TRAVEL_FULL,
 };
@@ -49,8 +63,8 @@ const WINDOW_DIV: u16 = 32;
 const MIN_WINDOW: u16 = 3;
 /// The correction is limited to the span divided by this (12.5 % of travel).
 const LIMIT_DIV: u16 = 8;
-/// Uncalibrated: a power-up reading this far from the median is not taken as rest. Below the default actuation
-/// point in fallback travel (40 % of `FALLBACK_SPAN`), so a trusted rest can never read as a press.
+/// Uncalibrated: a power-up reading this far from the median is not taken as rest. Below `MIN_SPAN`, so a key held
+/// less than this at plug-in cannot learn its direction from being let go.
 const SETTLE_BAND: u16 = 150;
 /// Visits (9.5 ms each) a reading must hold still to count as a release.
 const SETTLE_VISITS: u8 = 5;
@@ -60,8 +74,18 @@ enum Dir {
     /// The reading rises as the key goes down.
     Rising,
     Falling,
-    /// Uncalibrated: direction unknown, either way counts as travel.
+    /// No travel (not learned yet, or disabled): the span reciprocal is 0, so the direction does not matter.
     Either,
+}
+
+impl Dir {
+    const fn of(c: KeyCal) -> Self {
+        if c.bottom >= c.rest {
+            Self::Rising
+        } else {
+            Self::Falling
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -81,6 +105,11 @@ struct KeyFront {
     limit: u16,
     /// `Some` while the rest level is not trusted: the key sends nothing.
     unsettled: Option<Unsettled>,
+    /// Lowest and highest filtered reading since the key's last visit: what the learner sees.
+    lo: u16,
+    hi: u16,
+    /// A key without a calibration: its travel, learned on the fly. `None`: calibrated or disabled.
+    learn: Option<Travel>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -92,40 +121,64 @@ struct Unsettled {
 
 impl KeyFront {
     const fn new(cal: KeyCalibration) -> Self {
-        let (rest, span, dir) = match cal {
-            KeyCalibration::Calibrated(c) => (
-                c.rest,
-                c.span(),
-                if c.bottom >= c.rest {
-                    Dir::Rising
-                } else {
-                    Dir::Falling
-                },
-            ),
-            KeyCalibration::Fallback { rest } => (rest, FALLBACK_SPAN, Dir::Either),
+        let (rest, span, dir, learn) = match cal {
+            KeyCalibration::Calibrated(c) => (c.rest, c.span(), Dir::of(c), None),
+            // no travel until it is learned
+            KeyCalibration::Fallback { rest } => {
+                (rest, 0, Dir::Either, Some(Travel::firmware(rest)))
+            }
             // span 0: depth 0 whatever the reading
-            KeyCalibration::Disabled => (0, 0, Dir::Either),
+            KeyCalibration::Disabled => (0, 0, Dir::Either, None),
         };
-        let window = span / WINDOW_DIV;
-        Self {
+        let mut k = Self {
             acc: (rest as i32) << FRAC,
-            // span 0 cannot come out of a valid page; the key then reads 0 for ever, as `KeyCal::distance` does
-            recip: if span == 0 {
-                0
-            } else {
-                ((TRAVEL_FULL as u64) << 32).div_ceil(span as u64)
-            },
+            recip: 0,
             rest,
             dir,
             rest0: rest,
             offset: 0,
-            window: if window < MIN_WINDOW {
-                MIN_WINDOW
-            } else {
-                window
-            },
-            limit: span / LIMIT_DIV,
+            window: MIN_WINDOW,
+            limit: 0,
             unsettled: None,
+            lo: rest,
+            hi: rest,
+            learn,
+        };
+        k.set_span(span);
+        k
+    }
+
+    /// Reciprocal, rest-tracking window and limit for a span. Span 0 cannot come out of a valid page; the key then
+    /// reads 0 for ever, as `KeyCal::distance` does (and an unlearned key has span 0).
+    const fn set_span(&mut self, span: u16) {
+        self.recip = if span == 0 {
+            0
+        } else {
+            ((TRAVEL_FULL as u64) << 32).div_ceil(span as u64)
+        };
+        let window = span / WINDOW_DIV;
+        self.window = if window < MIN_WINDOW {
+            MIN_WINDOW
+        } else {
+            window
+        };
+        self.limit = span / LIMIT_DIV;
+    }
+
+    /// One visit of a key that is learning its travel: feeds the learner the extremes since the last visit and, when
+    /// the travel is first learned or has grown, takes it over as the key's rest, direction and span.
+    fn learn(&mut self) {
+        let Some(t) = self.learn.as_mut() else {
+            return;
+        };
+        let before = t.travel();
+        t.feed(self.lo);
+        t.feed(self.hi);
+        if t.travel() != before
+            && let Some(c) = t.cal()
+        {
+            self.dir = Dir::of(c);
+            self.set_span(c.span());
         }
     }
 
@@ -162,8 +215,11 @@ impl KeyFront {
                 self.rest0 = now;
                 self.rest = now;
                 self.offset = 0;
+                if self.learn.is_some() {
+                    self.learn = Some(Travel::firmware(now));
+                }
             }
-            self.recip = ((TRAVEL_FULL as u64) << 32).div_ceil(FALLBACK_SPAN as u64);
+            // the depth comes back once the learner has a travel (the press that settled it teaches it at once)
             self.unsettled = None;
         }
     }
@@ -288,6 +344,8 @@ impl Frontend {
             let acc = k.acc;
             *k = KeyFront::new(cal.keys[i]);
             k.acc = acc;
+            k.lo = k.filtered();
+            k.hi = k.lo;
         }
         self.distrust_outliers(cal);
     }
@@ -313,21 +371,32 @@ impl Frontend {
             // The first reading is taken as-is; the filter has no history to smooth it with.
             for (k, &r) in self.keys.iter_mut().zip(raw) {
                 k.acc = (r as i32) << FRAC;
+                k.lo = r;
+                k.hi = r;
             }
             self.primed = true;
         }
         let shift = self.filter_shift;
         for ((k, &r), d) in self.keys.iter_mut().zip(raw).zip(depths.iter_mut()) {
             k.acc += (((r as i32) << FRAC) - k.acc) >> shift;
-            *d = k.depth(k.filtered());
+            let f = k.filtered();
+            k.lo = k.lo.min(f);
+            k.hi = k.hi.max(f);
+            *d = k.depth(f);
         }
         // One key a scan, round robin
         let c = self.cursor as usize;
-        if self.keys[c].unsettled.is_some() {
-            self.keys[c].settle();
-        } else if self.tracking {
-            self.keys[c].track(self.slow_shift, self.fast_shift);
+        let k = &mut self.keys[c];
+        if k.unsettled.is_some() {
+            k.settle();
+        } else {
+            k.learn();
+            if self.tracking {
+                k.track(self.slow_shift, self.fast_shift);
+            }
         }
+        k.lo = k.filtered();
+        k.hi = k.lo;
         self.cursor = if c + 1 == NUM_KEYS { 0 } else { c as u8 + 1 };
     }
 
@@ -339,6 +408,17 @@ impl Frontend {
     /// Rest level in use for a key now.
     pub const fn rest(&self, key: usize) -> u16 {
         self.keys[key].rest
+    }
+
+    /// The travel a key without a calibration has learned so far, as a calibration entry (rest, bottom; noise not
+    /// measured), once it has reached `MIN_SPAN`. `None` for calibrated and disabled keys and before that.
+    pub fn learned(&self, key: usize) -> Option<KeyCal> {
+        self.keys[key].learn.and_then(|t| t.cal())
+    }
+
+    /// The key learns its travel on the fly (no calibration, credible rest), learned yet or not.
+    pub const fn learning(&self, key: usize) -> bool {
+        self.keys[key].learn.is_some()
     }
 
     /// How far the rest level has moved from the calibrated one, LSB.
@@ -412,7 +492,7 @@ mod tests {
             } else if i % 3 == 1 {
                 calibrated(1200 + i as u16, 2900)
             } else {
-                KeyCalibration::Fallback { rest: 2000 }
+                KeyCalibration::Disabled
             }
         });
         let mut fe = Frontend::new(&cal, None);
@@ -537,14 +617,23 @@ mod tests {
         assert_eq!(fe.drift(3), 0);
     }
 
+    const QUIET: [u16; NUM_KEYS] = [0; NUM_KEYS];
+
     #[test]
-    fn uncalibrated_keys_track_only_inside_the_window() {
-        let cal = Calibration::fallback(&[2000; NUM_KEYS], PageError::BadMagic);
+    fn uncalibrated_keys_keep_their_rest_until_learned_then_track_like_calibrated_ones() {
+        let cal = Calibration::fallback(&[2000; NUM_KEYS], &QUIET, PageError::BadMagic);
         let mut fe = Frontend::new(&cal, None);
-        run(&mut fe, 30 * SECOND, |_| 2008); // window = 400 / 32 = 12
-        assert!((fe.drift(0) - 8).abs() <= 1);
-        run(&mut fe, 30 * SECOND, |_| 2300); // either direction is a press
-        assert!((fe.drift(0) - 8).abs() <= 1);
+        run(&mut fe, 30 * SECOND, |_| 2008);
+        assert_eq!(fe.drift(0), 0, "the learner's rest stays put");
+        // one press to 2800 and back: rising, span 800, window 25
+        run(&mut fe, 800, |_| 2800);
+        assert_eq!(
+            fe.learned(0).map(|c| (c.rest, c.bottom)),
+            Some((2000, 2800))
+        );
+        run(&mut fe, 30 * SECOND, |_| 2008);
+        assert!((fe.drift(0) - 8).abs() <= 1, "drift {}", fe.drift(0));
+        assert_eq!(run(&mut fe, 8, |_| 2008), [0; NUM_KEYS]);
     }
 
     #[test]
@@ -558,19 +647,22 @@ mod tests {
         assert_eq!(fe.filtered(0), 2030);
     }
 
-    /// Uncalibrated board with key 3 (and 20) held at plug-in: they read 1700 LSB from where the others rest.
+    /// Uncalibrated board with key 3 (and 20) held at plug-in, part way: they read 1600, about 500 LSB from where the
+    /// others rest (still a credible rest: a key held further than 600 from mid-scale is disabled until replug).
     fn held_at_boot() -> Frontend {
         let mut boot = [2100u16; NUM_KEYS];
         for (i, b) in boot.iter_mut().enumerate() {
             *b += (i % 7) as u16 * 20; // sensor to sensor spread
         }
-        boot[3] = 400;
-        boot[20] = 400;
+        boot[3] = HELD;
+        boot[20] = HELD;
         Frontend::new(
-            &Calibration::fallback(&boot, PageError::Erased),
+            &Calibration::fallback(&boot, &QUIET, PageError::Erased),
             Some(&boot),
         )
     }
+
+    const HELD: u16 = 1600;
 
     fn rest_level(i: usize) -> u16 {
         2100 + (i % 7) as u16 * 20
@@ -581,7 +673,7 @@ mod tests {
         let mut fe = held_at_boot();
         let held = |i| {
             if i == 3 || i == 20 {
-                400
+                HELD
             } else {
                 rest_level(i)
             }
@@ -589,7 +681,8 @@ mod tests {
         assert_eq!(run(&mut fe, SECOND, held), [0; NUM_KEYS], "held: silent");
         assert_eq!(run(&mut fe, 8, rest_level)[3], 0, "just let go: silent");
         assert_eq!(run(&mut fe, SECOND, rest_level), [0; NUM_KEYS]);
-        // and from then on it is a key like any other
+        assert_eq!(fe.learned(3), None, "letting go taught it nothing");
+        // and from then on it is a key like any other (it learns its travel from the first press)
         let d = run(&mut fe, 800, |i| if i == 3 { 400 } else { rest_level(i) });
         assert_eq!((d[3], d[20]), (TRAVEL_FULL, 0));
         assert_eq!(run(&mut fe, 800, rest_level), [0; NUM_KEYS]);
@@ -598,7 +691,7 @@ mod tests {
     #[test]
     fn a_held_key_that_is_only_wiggled_stays_silent() {
         let mut fe = held_at_boot();
-        for level in [900, 400, 1200, 400] {
+        for level in [1500, 1600, 1700, 1600] {
             let d = run(
                 &mut fe,
                 SECOND,
@@ -614,7 +707,7 @@ mod tests {
         let mut boot = [2100u16; NUM_KEYS];
         boot[5] = 2400;
         for pressed in [700, 4000] {
-            let cal = Calibration::fallback(&boot, PageError::Erased);
+            let cal = Calibration::fallback(&boot, &QUIET, PageError::Erased);
             let mut fe = Frontend::new(&cal, Some(&boot));
             let d = run(&mut fe, 800, |i| if i == 5 { pressed } else { 2100 });
             assert_eq!(d[5], TRAVEL_FULL, "pressed to {pressed}");
@@ -627,8 +720,9 @@ mod tests {
     fn resetting_the_calibration_with_a_key_down_does_not_latch_it() {
         let mut fe = Frontend::new(&cal_with(|_| calibrated(2100, 400)), None);
         let mut boot = [2100u16; NUM_KEYS];
-        boot[3] = 400;
-        fe.set_calibration(&Calibration::fallback(&boot, PageError::Erased));
+        boot[3] = HELD;
+        fe.set_calibration(&Calibration::fallback(&boot, &QUIET, PageError::Erased));
         assert_eq!(run(&mut fe, SECOND, |_| 2100), [0; NUM_KEYS]);
+        assert_eq!(fe.learned(3), None);
     }
 }

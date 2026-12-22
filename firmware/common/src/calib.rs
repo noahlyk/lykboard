@@ -24,11 +24,12 @@
 //! (rest and bottom 0xFFFF) and never types.
 //!
 //! Anything wrong (erased, other version, other key table, CRC, an implausible key) rejects the whole page and the
-//! firmware falls back to `Calibration::fallback`, which still types (with a guessed span) so the board is usable
-//! for running the calibration tool.
+//! firmware falls back to `Calibration::fallback`: every key whose power-up rest is credible (`learn::RestLimits`)
+//! learns its travel on the fly (`learn::Travel`, in `frontend`), the others never type. Nothing learned is stored.
 
 use crate::crc::Crc32;
 use crate::keytable::{NUM_KEYS, TABLE_HASH};
+use crate::learn::RestLimits;
 use crate::settings::{SCAN_HZ, TRAVEL_FULL};
 
 pub const ADC_MAX: u16 = 4095;
@@ -40,9 +41,6 @@ pub const MIN_SPAN: u16 = 200;
 pub const CLIP_MARGIN: u16 = 16;
 /// Rest noise (peak to peak, LSB) above which `calib status` flags a key as noisy.
 pub const NOISY_REST_P2P: u16 = 48;
-/// Span assumed for uncalibrated keys, in LSB either direction from rest. A guess, only for typing well enough to run
-/// the calibration.
-pub const FALLBACK_SPAN: u16 = 400;
 
 pub const PAGE_MAGIC: u32 = u32::from_le_bytes(*b"STCB");
 pub const PAGE_VERSION: u16 = 2;
@@ -139,23 +137,22 @@ impl KeyCal {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyCalibration {
     Calibrated(KeyCal),
-    /// No valid page: rest measured at power-up, direction unknown, span guessed.
+    /// No valid page: rest measured at power-up (credible, `learn::RestLimits::FIRMWARE`); direction and bottom are
+    /// learned on the fly by the front end (`learn::Travel`). No travel until then.
     Fallback {
         rest: u16,
     },
-    /// No working sensor found at calibration: the key never types.
+    /// No working sensor found at calibration, or (no valid page) a power-up rest no working sensor gives: the key
+    /// never types.
     Disabled,
 }
 
 impl KeyCalibration {
+    /// Travel for a reading. 0 for a fallback key: its travel is only known once learned (`frontend`).
     pub fn distance(&self, raw: u16) -> u16 {
         match self {
             Self::Calibrated(c) => c.distance(raw),
-            Self::Fallback { rest } => {
-                let moved = raw.abs_diff(*rest) as u32;
-                ((moved * TRAVEL_FULL as u32) / FALLBACK_SPAN as u32).min(TRAVEL_FULL as u32) as u16
-            }
-            Self::Disabled => 0,
+            Self::Fallback { .. } | Self::Disabled => 0,
         }
     }
 
@@ -297,11 +294,14 @@ impl Calibration {
         }
     }
 
-    /// Fallback from the rest readings taken at power-up.
-    pub fn fallback(rest: &[u16; NUM_KEYS], why: PageError) -> Self {
-        let mut keys = [KeyCalibration::Fallback { rest: 0 }; NUM_KEYS];
-        for (k, r) in keys.iter_mut().zip(rest.iter()) {
-            *k = KeyCalibration::Fallback { rest: *r };
+    /// Fallback from the rest readings taken at power-up (mean and peak-to-peak noise, raw): a key whose rest is
+    /// credible (`RestLimits::FIRMWARE`) learns its travel, the others are disabled.
+    pub fn fallback(rest: &[u16; NUM_KEYS], noise: &[u16; NUM_KEYS], why: PageError) -> Self {
+        let mut keys = [KeyCalibration::Disabled; NUM_KEYS];
+        for ((k, &r), &n) in keys.iter_mut().zip(rest).zip(noise) {
+            if RestLimits::FIRMWARE.credible(r, n) {
+                *k = KeyCalibration::Fallback { rest: r };
+            }
         }
         Self {
             keys,
@@ -310,11 +310,15 @@ impl Calibration {
         }
     }
 
-    /// Stored page if valid, otherwise the fallback.
-    pub fn load(page_bytes: &[u8], boot_rest: &[u16; NUM_KEYS]) -> Self {
+    /// Stored page if valid, otherwise the fallback from the power-up rest levels and noise.
+    pub fn load(
+        page_bytes: &[u8],
+        boot_rest: &[u16; NUM_KEYS],
+        boot_noise: &[u16; NUM_KEYS],
+    ) -> Self {
         match CalPage::deserialize(page_bytes) {
             Ok(p) => Self::from_page(&p),
-            Err(e) => Self::fallback(boot_rest, e),
+            Err(e) => Self::fallback(boot_rest, boot_noise, e),
         }
     }
 

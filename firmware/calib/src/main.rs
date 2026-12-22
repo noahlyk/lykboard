@@ -585,18 +585,22 @@ fn format_status(keys: &[KeyStatus]) -> String {
         "{:<18} {:>5} {:>5} {:>5} {:>5} {:>6} {:>6} {:>6}  flags",
         "key", "raw", "rest", "bott", "span", "noise", "held", "margin"
     );
-    let (mut clipping, mut noisy, mut uncal) = (0, 0, 0);
+    let (mut clipping, mut noisy, mut uncal, mut learned) = (0, 0, 0, 0);
     let (mut held_missing, mut held_large) = (0, 0);
     let mut min_margin = u16::MAX;
     let mut max_noise = 0;
     for (i, k) in keys.iter().enumerate() {
         let cal = k.flags & flag::CALIBRATED != 0;
+        let learnt = k.flags & flag::LEARNED != 0;
         let mut flags = String::new();
         if k.flags & flag::PRESSED != 0 {
             flags.push_str("down ");
         }
         if k.flags & flag::DISABLED != 0 {
             flags.push_str("DISABLED ");
+        } else if learnt {
+            flags.push_str("learned ");
+            learned += 1;
         } else if !cal {
             flags.push_str("uncalibrated ");
             uncal += 1;
@@ -639,6 +643,21 @@ fn format_status(keys: &[KeyStatus]) -> String {
                 margin,
                 flags.trim_end()
             );
+        } else if learnt {
+            // learned on the fly, no calibration: rest, bottom and span are the learned ones, no noise measured
+            let _ = writeln!(
+                s,
+                "{:<18} {:>5} {:>5} {:>5} {:>5} {:>6} {:>6} {:>6}  {}",
+                key_name(i),
+                k.raw,
+                k.rest,
+                k.bottom,
+                k.rest.abs_diff(k.bottom),
+                "-",
+                "-",
+                "-",
+                flags.trim_end()
+            );
         } else {
             let _ = writeln!(
                 s,
@@ -657,15 +676,16 @@ fn format_status(keys: &[KeyStatus]) -> String {
     }
     let _ = writeln!(
         s,
-        "\n{} keys: {} uncalibrated, {} clipping (margin <= {} LSB), {} noisy (rest p2p > {} LSB)",
+        "\n{} keys: {} uncalibrated, {} learned without a calibration, {} clipping (margin <= {} LSB), {} noisy (rest p2p > {} LSB)",
         keys.len(),
         uncal,
+        learned,
         clipping,
         CLIP_MARGIN,
         noisy,
         NOISY_REST_P2P
     );
-    if uncal < keys.len() {
+    if keys.iter().any(|k| k.flags & flag::CALIBRATED != 0) {
         let _ = writeln!(
             s,
             "worst clipping margin {min_margin} LSB, worst rest noise {max_noise} LSB p2p"
@@ -1306,8 +1326,35 @@ mod tests {
         assert!(t.contains("R1C1 (Base)"));
         assert!(t.contains("CLIPPING"));
         assert!(t.contains("down noisy"));
-        assert!(t.contains("76 keys: 74 uncalibrated, 1 clipping"));
+        assert!(
+            t.contains("76 keys: 74 uncalibrated, 0 learned without a calibration, 1 clipping")
+        );
         assert!(t.contains("worst clipping margin 5 LSB, worst rest noise 60 LSB p2p"));
+    }
+
+    #[test]
+    fn status_table_shows_learned_keys() {
+        let mut keys = vec![KeyStatus::default(); NUM_KEYS];
+        keys[0] = KeyStatus {
+            raw: 2400,
+            distance: 1000,
+            rest: 1900,
+            bottom: 2450,
+            noise: 0,
+            noise_bottom: 0,
+            flags: flag::LEARNED | flag::PRESSED,
+        };
+        keys[1].flags = flag::DISABLED;
+        let t = format_status(&keys);
+        let row = t.lines().find(|l| l.starts_with("R1C1")).unwrap();
+        assert!(row.contains(" 1900  2450   550"), "{row}");
+        assert!(row.ends_with("down learned"), "{row}");
+        assert!(!row.contains("uncalibrated"));
+        assert!(t.contains("76 keys: 74 uncalibrated, 1 learned without a calibration"));
+        assert!(
+            !t.contains("worst clipping margin"),
+            "no calibrated key: no margin line"
+        );
     }
 
     #[test]

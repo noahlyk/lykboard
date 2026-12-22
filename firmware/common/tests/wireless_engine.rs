@@ -128,7 +128,11 @@ fn a_quiet_board_is_left_alone_and_a_hopeless_key_is_capped() {
     assert!(c.validate().is_ok());
     assert!(u32::from(c.top_deadzone) <= MAX_DEADZONE.max(u32::from(base.top_deadzone)));
     // no calibration, no floor
-    let fallback = Calibration::fallback(&[2000; NUM_KEYS], steno_common::calib::PageError::Erased);
+    let fallback = Calibration::fallback(
+        &[2000; NUM_KEYS],
+        &[0; NUM_KEYS],
+        steno_common::calib::PageError::Erased,
+    );
     assert_eq!(NoiseFloor::from_calibration(&fallback).travel_noise(K), 0);
 }
 

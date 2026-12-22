@@ -97,6 +97,7 @@ use steno_common::keymap::{BoardEvent, Keyboard, Reports, led};
 use steno_common::keymaps::{Keymap, KeymapSet};
 use steno_common::keytable::{MUX_CHANNELS, NUM_KEYS, NUM_MUX, TABLE_HASH};
 use steno_common::knob::{self, Knobs};
+use steno_common::learn::Baseline;
 use steno_common::modes::Change;
 use steno_common::mouse::{MOUSE_REPORT_DESCRIPTOR, MOUSE_REPORT_LEN, MouseKeys, MouseReport};
 use steno_common::plover::{
@@ -144,6 +145,8 @@ struct Shared {
     front: Frontend,
     calibrator: Calibrator,
     boot_rest: [u16; NUM_KEYS],
+    /// Rest noise (peak to peak) at power-up: with `boot_rest`, which keys may learn without a calibration.
+    boot_noise: [u16; NUM_KEYS],
     raw: [u16; NUM_KEYS],
     distance: [u16; NUM_KEYS],
     pressed: [bool; NUM_KEYS],
@@ -308,9 +311,10 @@ async fn main(spawner: Spawner) {
     store.read(pages);
     leds::load(&pages.leds);
 
-    // Rest levels at power-up (keys untouched), used when there is no valid calibration page. The same samples
-    // tell whether the recovery combo is held.
-    let mut sum = [0u32; NUM_KEYS];
+    // Rest levels and rest noise at power-up (keys untouched), used when there is no valid calibration page: a key
+    // whose rest is credible learns its travel on the fly, the others stay disabled (`steno_common::learn`). The
+    // same samples tell whether the recovery combo is held.
+    let mut base = [Baseline::new(); NUM_KEYS];
     let mut keys = [0u16; NUM_KEYS];
     let mut good = 0u32;
     let mut grid: Grid = [[0; MUX_CHANNELS]; NUM_MUX];
@@ -320,9 +324,9 @@ async fn main(spawner: Spawner) {
         match scanner.scan(&mut grid) {
             Ok(()) => {
                 keys_from_grid(&grid, CROSSTALK_K_Q16, &mut keys);
-                sum.iter_mut()
+                base.iter_mut()
                     .zip(keys.iter())
-                    .for_each(|(s, &k)| *s += k as u32);
+                    .for_each(|(b, &k)| b.add(k));
                 good += 1;
                 combo.sample(&keys, &pages.cal);
             }
@@ -330,10 +334,12 @@ async fn main(spawner: Spawner) {
         }
     }
     steno::restore_unicode_mode(store.setting());
+    // No good scan: mid-scale, and noise u16::MAX (`Baseline::noise`), so no key learns.
     let boot_rest: [u16; NUM_KEYS] =
-        core::array::from_fn(|i| sum[i].checked_div(good).map_or(2048, |v| v as u16));
+        core::array::from_fn(|i| if good == 0 { 2048 } else { base[i].level() });
+    let boot_noise: [u16; NUM_KEYS] = core::array::from_fn(|i| base[i].noise());
 
-    let cal = Calibration::load(&pages.cal, &boot_rest);
+    let cal = Calibration::load(&pages.cal, &boot_rest, &boot_noise);
 
     // Profiles and keymaps: the saved pages if valid, otherwise the defaults (every slot at its named default).
     let keymap_store = sram::place!(KEYMAPS: [Keymap; NUM_SLOTS] = KeymapSet::defaults().slots);
@@ -365,6 +371,7 @@ async fn main(spawner: Spawner) {
         cal,
         calibrator: Calibrator::new(),
         boot_rest,
+        boot_noise,
         raw: boot_rest,
         distance: [0; NUM_KEYS],
         pressed: [false; NUM_KEYS],
@@ -1578,8 +1585,15 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                             flags |= flag::DISABLED;
                             (0, 0, 0, 0)
                         }
-                        // The rest level in use, which may have moved since power-up
-                        KeyCalibration::Fallback { .. } => (s.front.rest(i), 0, 0, 0),
+                        // Learned on the fly: the learned rest and bottom, noise not measured
+                        KeyCalibration::Fallback { .. } => match s.front.learned(i) {
+                            Some(c) => {
+                                flags |= flag::LEARNED;
+                                (c.rest, c.bottom, 0, 0)
+                            }
+                            // still learning: the rest level in use
+                            None => (s.front.rest(i), 0, 0, 0),
+                        },
                     };
                     *k = KeyStatus {
                         raw: s.raw[i],
@@ -1686,7 +1700,7 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
             }) {
                 with_shared(|s| {
                     s.knobs.speeds = [0; NUM_KEYS];
-                    s.cal = Calibration::fallback(&s.boot_rest, PageError::Erased);
+                    s.cal = Calibration::fallback(&s.boot_rest, &s.boot_noise, PageError::Erased);
                     refresh_refs(s);
                     s.front.set_calibration(&s.cal);
                     #[cfg(feature = "wireless")]

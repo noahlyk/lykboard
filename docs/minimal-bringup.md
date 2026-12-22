@@ -206,7 +206,7 @@ Power from a current-limited bench supply (5 V) on **TP1 (VBUS, 140.0, 53.5)** a
 ## 5. What "working" looks like (all expected, none seen)
 
 1. `lsusb`: `1209:0001`, 480M.
-2. `lykboard-calib status` (from `firmware/`, `cargo run -p lykboard-calib --`): key 1 (R1C1) shows a raw value that moves when a small magnet is brought to U1 on the underside (the Jade switch is not needed; polarity is unknown, try both poles). Other 75 keys show noise or fixed values: their inputs are open or the unfitted muxes are not there (the firmware parks unused pins). Nothing about them should hang the scan.
+2. `lykboard-calib status` (from `firmware/`, `cargo run -p lykboard-calib --`): key 1 (R1C1) shows a raw value that moves when a small magnet is brought to U1 on the underside (the Jade switch is not needed; polarity is unknown, try both poles). Other 75 keys show noise or fixed values: their inputs are open or the unfitted muxes are not there (the firmware parks unused pins). Nothing about them should hang the scan. With no calibration page, key 1 learns its travel (hands off at plug-in, then press it to the bottom once: flag `uncalibrated`, then `learned`, and it types); keys whose plug-in reading is more than 600 counts from mid-scale or noisier than 48 counts p2p show `DISABLED` and never type. An open input that happens to rest quiet near mid-scale would learn too if it later swings 200 counts on its own (not ruled out: what the open inputs read is unmeasured).
 3. Hold the magnet at U1 while plugging in: the board stays in the bootloader (`1209:0002`) if the deviation passes the guessed threshold (|raw - 2048| > 600 uncalibrated).
 4. LED1 lights in the firmware's colour for pixel 0 (plan a: LED71, which is also T3's own key). 12 mA per colour channel.
 

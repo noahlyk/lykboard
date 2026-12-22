@@ -135,7 +135,9 @@ calibration-needed blink: **every key shows its own travel**, red at rest blendi
 the one the LED task already samples for the glow: the calibrated travel the scan computes (`Shared::distance`,
 thousandths), as a peak since the last frame, below 2.5 % read as rest; no tail, so a key that comes up is red in the
 next frame. **Keys without a usable depth show dim blue `00006e`** (a colour the travel never shows): a key on the
-power-up guess because there is no calibration page, or a key whose sensor calibration marked disabled. Calibration
+key with no calibration page that has not learned its travel yet (or never will: its power-up rest is not credible,
+`common/src/learn.rs`), or a key whose sensor calibration marked disabled. A key that has learned its travel without a
+calibration shows its depth like a calibrated one. Calibration
 while it runs (red / green per key), alerts and test patterns still draw over it.
 
 It lights the LEDs whatever the brightness and the idle limit say (like an alert; any brightness under 160 is raised to

@@ -85,7 +85,7 @@ One struct per key, read by the stroke engine and by the knobs (`spring_or_defau
 
 | Quantity | Source | If missing |
 |---|---|---|
-| depth range (rest, bottom) | `calib calibrate` (existing); depths are thousandths of that travel | uncalibrated: the fallback span (flagged) |
+| depth range (rest, bottom) | `calib calibrate` (existing); depths are thousandths of that travel | uncalibrated: the travel learned on the fly (`learn.rs`, flagged `learned`); none until the key has moved `MIN_SPAN` |
 | rest noise, peak to peak | existing hands-off phase | none: 0 |
 | held-down noise, peak to peak | the existing press phase: press each key to the bottom and **lean on it for about a second** (windows of 100 ms, the first of a lean is the key arriving and is not counted; calibration page v2, `noise_bottom`) | 4 x the rest noise (**GUESS**), flagged by `calib status` and `calib stroke get` |
 | spring-return speed | the existing flick step (`KnobSettings::speeds`) | 100 per ms (**GUESS**, the knob's default), flagged |

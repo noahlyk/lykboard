@@ -145,12 +145,11 @@ fn clipping_and_noise_flags() {
 }
 
 #[test]
-fn fallback_distance_either_direction() {
+fn a_fallback_key_has_no_travel_until_the_front_end_learns_it() {
     let f = KeyCalibration::Fallback { rest: 2000 };
-    assert_eq!(f.distance(2000), 0);
-    assert_eq!(f.distance(2000 + FALLBACK_SPAN / 2), TRAVEL_FULL / 2);
-    assert_eq!(f.distance(2000 - FALLBACK_SPAN / 2), TRAVEL_FULL / 2);
-    assert_eq!(f.distance(0), TRAVEL_FULL);
+    for raw in [0, 1800, 2000, 2200, 4095] {
+        assert_eq!(f.distance(raw), 0);
+    }
 }
 
 #[test]
@@ -260,13 +259,14 @@ fn specific_errors() {
 
 #[test]
 fn load_falls_back_on_a_bad_page() {
-    let rest = [1234u16; NUM_KEYS];
-    let c = Calibration::load(&[0xFF; PAGE_BYTES], &rest);
+    let rest = [1834u16; NUM_KEYS];
+    let noise = [5u16; NUM_KEYS];
+    let c = Calibration::load(&[0xFF; PAGE_BYTES], &rest, &noise);
     assert!(!c.is_calibrated());
     assert_eq!(c.page_error, Some(PageError::Erased));
-    assert_eq!(c.keys[0], KeyCalibration::Fallback { rest: 1234 });
+    assert_eq!(c.keys[0], KeyCalibration::Fallback { rest: 1834 });
     let p = page(5);
-    let c = Calibration::load(&p.serialize(), &rest);
+    let c = Calibration::load(&p.serialize(), &rest, &noise);
     assert!(c.is_calibrated());
     assert_eq!(c.keys[7], KeyCalibration::Calibrated(p.keys[7]));
 }

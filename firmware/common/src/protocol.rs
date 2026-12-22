@@ -739,8 +739,14 @@ pub mod flag {
     pub const CALIBRATED: u8 = 1 << 1;
     pub const CLIPPING: u8 = 1 << 2;
     pub const NOISY: u8 = 1 << 3;
-    /// Calibrated as having no working sensor: never types.
+    /// Never types: calibrated as having no working sensor, or (no valid calibration page) its power-up rest is not
+    /// one a working sensor gives (`learn::RestLimits::FIRMWARE`).
     pub const DISABLED: u8 = 1 << 4;
+    /// No valid calibration page, and the key has learned its travel on the fly (`learn::Travel`).
+    ///
+    /// `rest` and `bottom` are the learned ones, `noise` and `noise_bottom` 0 (not measured). A spare bit of the
+    /// flags byte, so the protocol version is unchanged: a host that does not know it shows the key as uncalibrated.
+    pub const LEARNED: u8 = 1 << 5;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
