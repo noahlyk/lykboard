@@ -2,6 +2,10 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits, from `private/purchased.md` and from re-running the checks on the dates named; current status and open items are in `STATUS.md`. The keyboard PCB and the FR4 plate are ordered and shipped (12-13, 12-16); nothing has been assembled and no firmware has run on a board. `main` is pushed to the private `origin`; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-12-22 (branch `poc-one-key`)
+
+- **One-key proof-of-concept image** (`docs/poc-one-key.md`): a temporary app binary `lykboard-poc` (behind `--features poc`, `cargo fw-poc-build` / `fw-poc-flash`; the default `fw-build` app and bootloader are byte-identical to `main`) that proves sensor -> mux -> ADC -> LED1 -> level shifter on R1C1 with no calibration. Self-baseline for 500 ms, then LED1 blinks blue 0.5 s / 0.5 s at rest and shows depth red -> yellow -> green while the key is deflected (either polarity, auto-range span), back to blue after 300 ms of stillness; the raw value goes out on the UART pad TP16 every 100 ms. Reuses the app's scanner file unchanged, the board LED SPI/DMA path and the `steno_leds` encoder; USB carries only the DFU runtime interface. The logic is the host-tested crate `steno-poc` (19 tests). **Not run on a board.**
+
 ## 2026-12-20 (branch `plover-hid`)
 
 - **Plover HID: a USB interface that reports which steno keys are down** (USB interface 7, after the mouse): usage page 0xFF50, usage 0x4C56, report ID 0x50, a 64-bit key bitmap sent only when it changes, exactly the dnaq/plover-machine-hid descriptor and key order (`common/src/plover.rs`; the README was fetched and compared byte for byte). One key table (`plover::MAP`) checked against the stroke map in `docs/USAGE.md` and against the brain capture's map; the state reported is the capture's (the depth-stroke engine's arrived keys with depth strokes on, else the 90 % keys). USB budget counted from the driver's rules: 8 of 9 IN endpoints, 238 of 1024 FIFO words (222 before), about 209 of the 256-byte configuration descriptor buffer.

@@ -140,6 +140,7 @@ cargo clippy --all-targets -- -D warnings    # host crates
 cargo fw-build                               # app + bootloader, release, thumbv7em-none-eabihf
 cargo fw-clippy                              # board + app + bootloader, -D warnings
 cargo fmt --all --check
+cargo fw-poc-build                           # the temporary one-key image (docs/poc-one-key.md); fw-poc-clippy, fw-poc-flash
 ```
 
 - Clippy is clean with the user's global `RUSTFLAGS` (pedantic + nursery as warnings), same per-crate opt-outs as
