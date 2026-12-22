@@ -7,6 +7,14 @@ target-dir = "target"
 runner = "tools/flash.sh"
 # Linker scripts (link.x, memory.x) are passed by app/build.rs and bootloader/build.rs.
 
+[env]
+# embassy-usb's fixed-size tables (its build.rs reads these; they win over the max-*-count features in Cargo.toml,
+# whose largest value is 8). The app has 8 interfaces (usb_ids::IF_* 0-7) and 9 handlers (7 HID, DFU runtime,
+# UsbEvents); one more than the features allow panics in Builder at boot, before the board enumerates.
+# Checked on the host by common/tests/winusb.rs (app_shaped_device_fits), which builds the app's shape.
+EMBASSY_USB_MAX_INTERFACE_COUNT = "8"
+EMBASSY_USB_MAX_HANDLER_COUNT = "10"
+
 [alias]
 # Firmware for the board. The STM32F723 is a Cortex-M7 with a single-precision FPU.
 fw-build = "build --release --target thumbv7em-none-eabihf -p lykboard-app -p lykboard-bootloader"
