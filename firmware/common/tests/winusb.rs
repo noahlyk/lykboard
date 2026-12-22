@@ -462,6 +462,7 @@ fn app_shaped_device_fits_and_gets_winusb_on_the_dfu_interface_only() {
     let mut states: [hid::State<'_>; 7] = std::array::from_fn(|_| hid::State::new());
     let [kb, cc, vendor, pad, stream, mouse, plover] = &mut states;
     let mut state = runtime_state();
+    let mut guard = winusb::DetachGuard;
     let mut events = Events;
     let mut builder = Builder::new(
         MockDriver::new(&script),
@@ -480,6 +481,7 @@ fn app_shaped_device_fits_and_gets_winusb_on_the_dfu_interface_only() {
     winusb::dfu_runtime(
         &mut builder,
         &mut state,
+        &mut guard,
         Scope::Function,
         usb_ids::GUID_DFU_RUNTIME,
     );
@@ -558,6 +560,7 @@ fn poc_keyboard_stays_hid_and_dfu_runtime_gets_winusb() {
     );
     let mut kb = hid::State::new();
     let mut state = runtime_state();
+    let mut guard = winusb::DetachGuard;
     let mut builder = Builder::new(
         MockDriver::new(&script),
         config(usb_ids::PID_APP, usb_ids::RELEASE_POC),
@@ -573,6 +576,7 @@ fn poc_keyboard_stays_hid_and_dfu_runtime_gets_winusb() {
     winusb::dfu_runtime(
         &mut builder,
         &mut state,
+        &mut guard,
         Scope::Function,
         usb_ids::GUID_DFU_RUNTIME,
     );
@@ -617,6 +621,7 @@ fn single_dfu_runtime_gets_winusb_for_the_device() {
         [0; 128],
     );
     let mut state = runtime_state();
+    let mut guard = winusb::DetachGuard;
     let mut builder = Builder::new(
         MockDriver::new(&script),
         config(usb_ids::PID_APP, usb_ids::RELEASE_POC),
@@ -628,6 +633,7 @@ fn single_dfu_runtime_gets_winusb_for_the_device() {
     winusb::dfu_runtime(
         &mut builder,
         &mut state,
+        &mut guard,
         Scope::Device,
         usb_ids::GUID_DFU_RUNTIME,
     );
@@ -735,4 +741,49 @@ fn bootloader_dfu_mode_gets_winusb_and_a_name() {
         "GETSTATUS: OK, dfuIDLE"
     );
     assert_eq!(data(&r[7]), [2]);
+}
+
+/// usbser.sys (a COM driver forced onto the board on Windows) sent CDC SEND_ENCAPSULATED_COMMAND (class request 0,
+/// with data) to the DFU interface, which the runtime took as DFU_DETACH and rebooted into the bootloader. The guard
+/// rejects request 0 with a data stage; a real DETACH (no data) still works.
+#[test]
+fn request_zero_with_data_is_not_a_detach() {
+    let script = Shared::default();
+    let (mut cfg, mut bos, mut msos, mut ctrl) = (
+        [0; 128],
+        [0; winusb::BOS_LEN],
+        [0; winusb::MSOS_LEN],
+        [0; 128],
+    );
+    let mut state = runtime_state();
+    let mut guard = winusb::DetachGuard;
+    let mut builder = Builder::new(
+        MockDriver::new(&script),
+        config(usb_ids::PID_APP, usb_ids::RELEASE_POC),
+        &mut cfg,
+        &mut bos,
+        &mut msos,
+        &mut ctrl,
+    );
+    winusb::dfu_runtime(
+        &mut builder,
+        &mut state,
+        &mut guard,
+        Scope::Device,
+        usb_ids::GUID_DFU_RUNTIME,
+    );
+    let r = run(
+        builder,
+        &script,
+        &[
+            setup(0x21, winusb::DFU_DETACH, 0, 0, 1),
+            dfu_getstatus(0),
+            setup(0x21, winusb::DFU_DETACH, 1000, 0, 0),
+            dfu_getstatus(0),
+        ],
+    );
+    assert_eq!(r[0], Reply::Stall, "request 0 with data is rejected");
+    assert_eq!(data(&r[1])[4], 0, "still appIDLE");
+    assert_eq!(r[2], Reply::Ack, "a real DETACH is accepted");
+    assert_eq!(data(&r[3])[4], 1, "appDETACH");
 }

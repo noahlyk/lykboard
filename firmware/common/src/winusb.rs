@@ -20,6 +20,7 @@
 //! (vendor, device, [`VENDOR_CODE`], wIndex 7). DFU requests are (class, interface): untouched (`tests/winusb.rs`).
 
 use embassy_usb::class::dfu::{app_mode, dfu_mode};
+use embassy_usb::control::{OutResponse, Recipient, Request, RequestType};
 use embassy_usb::driver::Driver;
 use embassy_usb::msos::{
     CompatibleIdFeatureDescriptor, PropertyData, RegistryPropertyFeatureDescriptor, windows_version,
@@ -72,10 +73,13 @@ pub const BOS_LEN: usize = 5 + 7 + 28;
 pub fn dfu_runtime<'d, D: Driver<'d>, H: app_mode::Handler>(
     builder: &mut Builder<'d, D>,
     state: &'d mut app_mode::DfuState<H>,
+    guard: &'d mut DetachGuard,
     scope: Scope,
     guid: &'static str,
 ) {
     check_guid(guid);
+    // Before the DFU class: embassy-usb asks handlers in registration order and the first answer wins.
+    builder.handler(guard);
     builder.msos_descriptor(windows_version::WIN8_1, VENDOR_CODE);
     match scope {
         Scope::Device => {
@@ -165,4 +169,27 @@ fn check_guid(guid: &str) {
         guid.len() == GUID_LEN && guid.starts_with('{') && guid.ends_with('}'),
         "interface GUID must be {{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}}"
     );
+}
+
+/// Rejects class request 0 with a data stage, which is never a real DFU_DETACH.
+///
+/// DFU_DETACH (class request 0 to an interface) has no data stage (DFU 1.1, 6.1.1: wLength 0). A driver that is
+/// not ours can send request 0 with data: Windows' usbser.sys, forced onto the board, sends CDC
+/// SEND_ENCAPSULATED_COMMAND (also 0), which the DFU runtime took as a detach and rebooted into the bootloader (first
+/// board, 2026-12-22). This handler, registered before the DFU class, rejects such a request. No other class request
+/// of this device uses bRequest 0 (HID's are 1-3 and 9-11).
+#[derive(Debug, Default)]
+pub struct DetachGuard;
+
+/// `bRequest` of DFU_DETACH.
+pub const DFU_DETACH: u8 = 0;
+
+impl Handler for DetachGuard {
+    fn control_out(&mut self, req: Request, _data: &[u8]) -> Option<OutResponse> {
+        (req.request_type == RequestType::Class
+            && req.recipient == Recipient::Interface
+            && req.request == DFU_DETACH
+            && req.length != 0)
+            .then_some(OutResponse::Rejected)
+    }
 }

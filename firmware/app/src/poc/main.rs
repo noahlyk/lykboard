@@ -243,6 +243,11 @@ async fn main(spawner: Spawner) {
 
         // The supply: on once there is something to show, off on a sustained LED_FAULT.
         let on = guard.update(poc.lit(), fault.is_low(), now);
+        DIAG_FLAGS.store(
+            u32::from(on) | (u32::from(poc.lit()) << 1) | (u32::from(fault.is_low()) << 2),
+            core::sync::atomic::Ordering::Relaxed,
+        );
+        DIAG_RAW.store(u32::from(raw), core::sync::atomic::Ordering::Relaxed);
         if on != leds.is_powered() {
             leds.power(on);
             powered_at = on.then_some(now);
@@ -259,7 +264,22 @@ async fn main(spawner: Spawner) {
             encode_range(&frame, buf, 0, 1);
             let n = frame_len(1);
             tx[LEAD_BYTES..LEAD_BYTES + n].copy_from_slice(&buf[..n]);
-            let _ = leds.send(&tx[..LEAD_BYTES + n]).await;
+            let sent = leds.send(&tx[..LEAD_BYTES + n]).await;
+            {
+                use core::sync::atomic::Ordering::Relaxed;
+                DIAG_FRAMES.fetch_add(1, Relaxed);
+                if sent.is_err() {
+                    DIAG_ERRORS.fetch_add(1, Relaxed);
+                }
+                DIAG_COLOUR.store(
+                    (u32::from(colour.r) << 16) | (u32::from(colour.g) << 8) | u32::from(colour.b),
+                    Relaxed,
+                );
+                for (i, w) in DIAG_WIRE.iter().enumerate() {
+                    let b = &tx[LEAD_BYTES + 4 * i..LEAD_BYTES + 4 * i + 4];
+                    w.store(u32::from_be_bytes([b[0], b[1], b[2], b[3]]), Relaxed);
+                }
+            }
             last = colour;
             sent_at = now;
         }
@@ -334,6 +354,7 @@ fn start_usb(
     static DFU_STATE: StaticCell<DfuState<DetachToBootloader>> = StaticCell::new();
     // Interface 1, after the keyboard: WinUSB for this interface only on Windows (function subset, bFirstInterface
     // 1); the keyboard keeps the inbox HID driver (`winusb`).
+    static DETACH_GUARD: StaticCell<steno_common::winusb::DetachGuard> = StaticCell::new();
     steno_common::winusb::dfu_runtime(
         &mut builder,
         DFU_STATE.init(DfuState::new(
@@ -341,9 +362,12 @@ fn start_usb(
             DfuAttributes::CAN_DOWNLOAD | DfuAttributes::WILL_DETACH,
             Duration::from_millis(1000),
         )),
+        DETACH_GUARD.init(steno_common::winusb::DetachGuard),
         steno_common::winusb::Scope::Function,
         usb_ids::GUID_DFU_RUNTIME,
     );
+    static DIAG: StaticCell<DiagHandler> = StaticCell::new();
+    builder.handler(DIAG.init(DiagHandler));
     spawner.spawn(usb_task(builder.build()).unwrap());
     spawner.spawn(keyboard_task(kb).unwrap());
 }
@@ -442,4 +466,70 @@ impl app_mode::Handler for DetachToBootloader {
 #[embassy_executor::task]
 async fn usb_task(mut usb: UsbDevice<'static, Driver<'static>>) -> ! {
     usb.run().await
+}
+
+/// Diagnostic snapshot over USB (bring-up of the LED data line without a debug probe): a vendor IN request
+/// (device recipient, bRequest [`DIAG_REQUEST`]) returns little-endian words: magic, GPIOB MODER / AFRL / PUPDR /
+/// IDR / ODR, SPI1 CR1 / CR2 / SR, DMA2 stream 5 CR / NDTR, RCC AHB1ENR / APB2ENR, frames sent, send errors,
+/// last colour (0x00RRGGBB), flags (bit 0 LED supply on), last raw sample, then the first 16 wire bytes after the lead.
+const DIAG_REQUEST: u8 = 0x50;
+static DIAG_FRAMES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static DIAG_ERRORS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static DIAG_COLOUR: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static DIAG_FLAGS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static DIAG_RAW: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static DIAG_WIRE: [core::sync::atomic::AtomicU32; 4] =
+    [const { core::sync::atomic::AtomicU32::new(0) }; 4];
+
+struct DiagHandler;
+
+impl embassy_usb::Handler for DiagHandler {
+    fn control_in<'a>(
+        &'a mut self,
+        req: embassy_usb::control::Request,
+        buf: &'a mut [u8],
+    ) -> Option<embassy_usb::control::InResponse<'a>> {
+        use core::sync::atomic::Ordering::Relaxed;
+        use embassy_usb::control::{Recipient, RequestType};
+        if req.request_type != RequestType::Vendor
+            || req.recipient != Recipient::Device
+            || req.request != DIAG_REQUEST
+        {
+            return None;
+        }
+        // SAFETY: plain reads of peripheral registers (no read side effects on these).
+        let r = |a: usize| unsafe { core::ptr::read_volatile(a as *const u32) };
+        let words: [u32; 21] = [
+            0x4C45_4444,
+            r(0x4002_0400),
+            r(0x4002_0420),
+            r(0x4002_040C),
+            r(0x4002_0410),
+            r(0x4002_0414),
+            r(0x4001_3000),
+            r(0x4001_3004),
+            r(0x4001_3008),
+            r(0x4002_6488),
+            r(0x4002_648C),
+            r(0x4002_3830),
+            r(0x4002_3844),
+            DIAG_FRAMES.load(Relaxed),
+            DIAG_ERRORS.load(Relaxed),
+            DIAG_COLOUR.load(Relaxed),
+            DIAG_FLAGS.load(Relaxed),
+            DIAG_RAW.load(Relaxed),
+            DIAG_WIRE[0].load(Relaxed),
+            DIAG_WIRE[1].load(Relaxed),
+            DIAG_WIRE[2].load(Relaxed),
+        ];
+        let mut n = 0;
+        for w in words {
+            if n + 4 > buf.len() {
+                break;
+            }
+            buf[n..n + 4].copy_from_slice(&w.to_le_bytes());
+            n += 4;
+        }
+        Some(embassy_usb::control::InResponse::Accepted(&buf[..n]))
+    }
 }

@@ -565,6 +565,7 @@ fn start_usb(
     );
 
     static DFU_STATE: StaticCell<DfuState<DetachToBootloader>> = StaticCell::new();
+    static DETACH_GUARD: StaticCell<winusb::DetachGuard> = StaticCell::new();
     // WinUSB for this interface only on Windows; the HID interfaces keep the inbox HID driver (`winusb`).
     winusb::dfu_runtime(
         &mut builder,
@@ -573,6 +574,7 @@ fn start_usb(
             DfuAttributes::CAN_DOWNLOAD | DfuAttributes::WILL_DETACH,
             Duration::from_millis(1000),
         )),
+        DETACH_GUARD.init(winusb::DetachGuard),
         winusb::Scope::Function,
         usb_ids::GUID_DFU_RUNTIME,
     );
