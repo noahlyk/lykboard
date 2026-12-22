@@ -1479,6 +1479,7 @@ dependencies = [
 name = "steno-poc"
 version = "0.1.0"
 dependencies = [
+ "steno-common",
  "steno-leds",
 ]
 

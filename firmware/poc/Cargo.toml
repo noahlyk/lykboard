@@ -10,4 +10,5 @@ rust-version.workspace = true
 name = "steno_poc"
 
 [dependencies]
+steno-common = { workspace = true }
 steno-leds = { workspace = true }

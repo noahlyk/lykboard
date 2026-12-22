@@ -51,6 +51,7 @@ pub mod keymap;
 pub mod keymaps;
 pub mod keytable;
 pub mod knob;
+pub mod learn;
 pub mod ledmap;
 pub mod ledsvc;
 pub mod modes;

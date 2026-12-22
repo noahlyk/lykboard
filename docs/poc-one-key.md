@@ -49,6 +49,10 @@ constants below are **proof-of-concept values, not decisions**.
 
 ## 2. Constants (all in `Tuning::POC`, `firmware/poc/src/lib.rs`; the glue ones in `firmware/app/src/poc/main.rs`)
 
+The baseline (mean and peak-to-peak) and the travel learner are not the image's own: they are
+`firmware/common/src/learn.rs`, which the full firmware also uses for every key when there is no calibration page; the
+image only adds its timing, its rail/noise limits below, the LED and the `b` key's 96 / 92 % thresholds.
+
 They describe the key and its sensor, not timing: where rest is, how much noise is allowed there, how far the key
 must move before it counts, and where on the learned travel it presses and releases.
 

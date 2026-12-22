@@ -5,7 +5,9 @@
 //! host. The image itself (`app/src/poc/main.rs`) only feeds it the ADC value of R1C1 once per millisecond, sends the
 //! colour it returns to LED1 and the key state to the USB keyboard interface.
 //!
-//! - [`Poc`]: baseline (the rest reading), on-the-fly travel learning, depth, depth colour and the key state.
+//! - [`Poc`]: baseline (the rest reading), on-the-fly travel learning, depth, depth colour and the key state. The
+//!   baseline and the learner are the full firmware's (`steno_common::learn`); only the timing, the LED and the `b`
+//!   key's thresholds are the image's own.
 //! - [`SupplyGuard`]: when the LED supply may be on (the `LED_FAULT` pin switches it off).
 //! - [`format_line`]: the line printed on the UART test pads.
 //!
@@ -27,6 +29,7 @@
     clippy::uninlined_format_args
 )]
 
+use steno_common::learn::{Baseline, RestLimits, Travel};
 use steno_leds::color::Rgb;
 
 /// Largest value of the 12-bit ADC.
@@ -116,8 +119,9 @@ impl Phase {
     }
 }
 
-/// Depth is reported in thousandths of the learned travel.
+/// Depth is reported in thousandths of the learned travel (the firmware's `TRAVEL_FULL`, which the learner uses).
 pub const DEPTH_FULL: u16 = 1000;
+const _: () = assert!(DEPTH_FULL == steno_common::settings::TRAVEL_FULL);
 
 /// The state machine: a raw ADC sample and a millisecond tick in, an LED colour and the key state out.
 #[derive(Clone, Copy, Debug)]
@@ -127,15 +131,10 @@ pub struct Poc {
     first_ms: Option<u32>,
     /// Start of the current phase: anchors the baseline window and the retry.
     phase_ms: u32,
-    sum: u32,
-    n: u32,
-    lo: u16,
-    hi: u16,
-    rest: u16,
+    base: Baseline,
     noise: u16,
-    /// Signed distance of the learned bottom from rest. Its magnitude only grows; its sign (the direction the key
-    /// moves the reading) is free until the magnitude reaches `min_span`, then fixed.
-    far: i32,
+    /// Rest and the learned bottom (`steno_common::learn::Travel`).
+    travel: Travel,
     depth: u16,
     down: bool,
     /// The first baseline has finished: the LED is wanted from here on, for good.
@@ -149,13 +148,9 @@ impl Poc {
             phase: Phase::Startup,
             first_ms: None,
             phase_ms: 0,
-            sum: 0,
-            n: 0,
-            lo: ADC_MAX,
-            hi: 0,
-            rest: 0,
+            base: Baseline::new(),
             noise: 0,
-            far: 0,
+            travel: Travel::new(0, t.min_span),
             depth: 0,
             down: false,
             shown: false,
@@ -168,7 +163,7 @@ impl Poc {
 
     /// Rest reading from the baseline (0 before it): the top of the travel.
     pub const fn rest(&self) -> u16 {
-        self.rest
+        self.travel.rest()
     }
 
     /// Peak-to-peak noise of the baseline.
@@ -178,17 +173,17 @@ impl Poc {
 
     /// The learned bottom reading: the farthest reading from rest seen (equal to rest before any travel).
     pub const fn bottom(&self) -> u16 {
-        (self.rest as i32 + self.far) as u16
+        self.travel.bottom()
     }
 
     /// The learned travel, counts: |bottom - rest|. Only grows.
     pub const fn travel(&self) -> u16 {
-        self.far.unsigned_abs() as u16
+        self.travel.travel()
     }
 
     /// The travel has reached `min_span`: depth and key are live.
     pub const fn learned(&self) -> bool {
-        self.travel() >= self.t.min_span
+        self.travel.learned()
     }
 
     /// Depth of the last sample, 0..=[`DEPTH_FULL`] of the learned travel (0 until it is learned).
@@ -220,10 +215,7 @@ impl Poc {
             self.start_baseline(now_ms);
         }
         if self.phase == Phase::Baseline {
-            self.sum += u32::from(s);
-            self.n += 1;
-            self.lo = self.lo.min(s);
-            self.hi = self.hi.max(s);
+            self.base.add(s);
             if now_ms.wrapping_sub(self.phase_ms) >= self.t.baseline_ms {
                 self.finish_baseline(now_ms);
             }
@@ -241,45 +233,36 @@ impl Poc {
     const fn start_baseline(&mut self, now_ms: u32) {
         self.phase = Phase::Baseline;
         self.phase_ms = now_ms;
-        self.sum = 0;
-        self.n = 0;
-        self.lo = ADC_MAX;
-        self.hi = 0;
+        self.base = Baseline::new();
     }
 
-    fn finish_baseline(&mut self, now_ms: u32) {
+    const fn finish_baseline(&mut self, now_ms: u32) {
         self.phase_ms = now_ms;
         self.shown = true;
-        self.rest = ((self.sum + self.n / 2) / self.n.max(1)) as u16;
-        self.noise = self.hi.saturating_sub(self.lo);
-        self.far = 0;
+        let rest = self.base.level();
+        self.noise = self.base.noise();
+        self.travel = Travel::new(rest, self.t.min_span);
         self.depth = 0;
         self.down = false;
-        let railed = self.rest <= self.t.rail_margin || self.rest >= ADC_MAX - self.t.rail_margin;
-        self.phase = if railed || self.noise > self.t.max_rest_noise {
-            Phase::BadRest
-        } else {
+        let limits = RestLimits::off_the_rails(self.t.rail_margin, self.t.max_rest_noise);
+        self.phase = if limits.credible(rest, self.noise) {
             Phase::Learning
+        } else {
+            Phase::BadRest
         };
     }
 
     fn follow(&mut self, s: u16) {
-        let dev = i32::from(s) - i32::from(self.rest);
-        // The bottom: the farthest reading from rest. Either direction until the travel reaches `min_span`, then
-        // only further the same way.
-        let same_way = !self.learned() || (dev > 0) == (self.far > 0);
-        if same_way && dev.unsigned_abs() > self.far.unsigned_abs() {
-            self.far = dev;
-        }
+        self.travel.feed(s);
         if !self.learned() {
             self.depth = 0;
             return;
         }
         self.phase = Phase::Ready;
         // Position along the learned direction: 0 at rest, `travel` at the bottom; the other way counts as rest.
-        let along = if self.far > 0 { dev } else { -dev }.max(0) as u32;
+        let along = self.travel.along(s);
         let travel = u32::from(self.travel());
-        self.depth = (along * u32::from(DEPTH_FULL) / travel).min(u32::from(DEPTH_FULL)) as u16;
+        self.depth = self.travel.depth(s);
         // Compared on the counts, not the rounded depth: down at `press_percent` of the travel, up below `release_percent`.
         if self.down {
             self.down = along * 100 >= u32::from(self.t.release_percent) * travel;
