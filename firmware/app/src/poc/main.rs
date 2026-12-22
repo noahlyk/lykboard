@@ -75,9 +75,11 @@ use steno_common::crash::HEALTHY_MS;
 use steno_common::hid::{BOOT_REPORT_LEN, key};
 use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::usb_ids;
-use steno_leds::color::Frame;
-use steno_leds::encode::{FRAME_BYTES, encode_range, frame_len};
-use steno_poc::{LINE_MAX, Line, Poc, SupplyGuard, Tuning, format_line};
+use steno_leds::color::Rgb;
+use steno_leds::encode::RESET_BYTES;
+use steno_poc::{
+    LINE_MAX, Line, PIXEL_MAX, Poc, SupplyGuard, Symbols, Tuning, encode_pixel, format_line,
+};
 
 bind_interrupts!(struct Irqs {
     OTG_HS => InterruptHandler;
@@ -103,19 +105,25 @@ const SUPPLY_SETTLE_MS: u32 = 20;
 const REFRESH_MS: u32 = 100;
 /// UART line period.
 const PRINT_MS: u32 = 100;
-/// Low time sent in front of every frame, in the same DMA transfer: 42 bytes x 8 bits x 296 ns = 99.6 us, over the
-/// SK6812's 80 us reset. embassy's SPI write turns SPE off and on at the start of each transfer, and the data pin is
-/// undriven while SPE is off: a glitch there would be read as an extra bit and shift every colour. A reset right
-/// before the data throws such a bit away.
-const LEAD_BYTES: usize = 42;
-/// Power-up colour test, each colour this long: red, green, blue, then the depth colours. A wrong or noisy colour
-/// here means the data line (timing, level shifter, wiring), not the depth logic.
-const TEST_STEP_MS: u32 = 700;
-const TEST_COLOURS: [steno_leds::color::Rgb; 3] = [
-    steno_leds::color::Rgb::new(255, 0, 0),
-    steno_leds::color::Rgb::new(0, 255, 0),
-    steno_leds::color::Rgb::new(0, 0, 255),
+/// Low time sent in front of every frame, in the same DMA transfer: 128 bytes x 8 bits x 296 ns = 303 us, over the
+/// 280 us reset some WS2812-type clones want (the SK6812 needs 80). embassy's SPI write turns SPE off and on at the
+/// start of each transfer and the data pin is undriven while SPE is off (it now has a pull-down): a stray bit there
+/// is thrown away by the reset before the data.
+const LEAD_BYTES: usize = 128;
+/// Power-up encoding test: for each of [`Symbols::ALL`] the LED is sent that encoding's colour (red, green, blue) for
+/// [`TEST_SHOW_MS`], then black in every encoding until the step ends. An encoding the LED cannot read leaves it
+/// dark in its step, so the colours that appear name the encodings that work. Then the depth colours, in
+/// [`DEPTH_SYMBOLS`].
+const TEST_STEP_MS: u32 = 2_000;
+const TEST_SHOW_MS: u32 = 1_400;
+const TEST_COLOURS: [Rgb; 3] = [
+    Rgb::new(255, 0, 0),
+    Rgb::new(0, 255, 0),
+    Rgb::new(0, 0, 255),
 ];
+/// The encoding for the depth colours: the one whose times are all inside the SK6812 datasheet. The original
+/// (`Symbols::LONG_ONE`, T1H 889 ns) left the first board's LED dark.
+const DEPTH_SYMBOLS: Symbols = Symbols::IN_SPEC;
 /// The usage the key types (HID keyboard page): `b`.
 const KEY_USAGE: u8 = key::B;
 // The minimum travel is the calibration's own pass mark (`docs/bringup.md`), not a second guess.
@@ -124,11 +132,9 @@ const _: () = assert!(Tuning::POC.min_span == steno_common::calib::MIN_SPAN);
 /// The key state, latest wins: the main loop raises it on a change, the keyboard task sends it.
 static KEY_DOWN: Signal<CriticalSectionRawMutex, bool> = Signal::new();
 
-/// A frame buffer the SPI DMA reaches (SRAM1, section `.dma`), not the CPU-only DTCM (as in the app's LED task).
-#[unsafe(link_section = ".dma")]
-static mut FRAME_BUF: core::mem::MaybeUninit<[u8; FRAME_BYTES]> = core::mem::MaybeUninit::uninit();
-/// What goes on the wire: [`LEAD_BYTES`] of low, then the one-pixel frame (with its own reset tail).
-const TX_BYTES: usize = LEAD_BYTES + FRAME_BYTES;
+/// What goes on the wire: [`LEAD_BYTES`] of low, one pixel (padded to [`PIXEL_MAX`]) and the reset tail. In SRAM1
+/// (section `.dma`), which the SPI DMA reaches, not the CPU-only DTCM.
+const TX_BYTES: usize = LEAD_BYTES + PIXEL_MAX + RESET_BYTES;
 #[unsafe(link_section = ".dma")]
 static mut TX_BUF: core::mem::MaybeUninit<[u8; TX_BYTES]> = core::mem::MaybeUninit::uninit();
 
@@ -183,14 +189,8 @@ async fn main(spawner: Spawner) {
         .pupdr()
         .modify(|w| w.set_pupdr(5, embassy_stm32::pac::gpio::vals::Pupdr::PULL_DOWN));
     let mut leds = Leds::new(spi, led_en);
-    // SAFETY: the only reference to FRAME_BUF, taken once; the loader does not initialise `.dma`, so it is zeroed
-    // here before the reference exists. Zero bytes are a valid (all low) stream, and the reset tail stays zero.
-    let buf: &'static mut [u8; FRAME_BYTES] = unsafe {
-        let p = addr_of_mut!(FRAME_BUF);
-        p.write(core::mem::MaybeUninit::new([0; FRAME_BYTES]));
-        (*p).assume_init_mut()
-    };
-    // SAFETY: as FRAME_BUF: the only reference, zeroed before it exists. The first LEAD_BYTES are never written.
+    // SAFETY: the only reference to TX_BUF, taken once; the loader does not initialise `.dma`, so it is zeroed here
+    // before the reference exists. Only the pixel bytes are ever written: the lead and the reset tail stay low.
     let tx: &'static mut [u8; TX_BYTES] = unsafe {
         let p = addr_of_mut!(TX_BUF);
         p.write(core::mem::MaybeUninit::new([0; TX_BYTES]));
@@ -204,7 +204,8 @@ async fn main(spawner: Spawner) {
     let (mut acc, mut scans) = (0u32, 0u32);
     let mut healthy = false;
     let mut powered_at: Option<u32> = None;
-    let mut last = steno_leds::color::Rgb::BLACK;
+    let mut last = (Rgb::BLACK, DEPTH_SYMBOLS);
+    let mut black_turn = 0usize;
     let mut key_down = false;
     let mut sent_at = 0u32;
     let mut printed_at = 0u32;
@@ -230,10 +231,20 @@ async fn main(spawner: Spawner) {
         }
 
         let mut colour = poc.update(raw, now);
+        let mut symbols = DEPTH_SYMBOLS;
+        let mut testing = false;
         if let Some(at) = powered_at {
             let since = now.wrapping_sub(at).saturating_sub(SUPPLY_SETTLE_MS);
-            if let Some(c) = TEST_COLOURS.get((since / TEST_STEP_MS) as usize) {
-                colour = *c;
+            let step = (since / TEST_STEP_MS) as usize;
+            if let (Some(&c), Some(&s)) = (TEST_COLOURS.get(step), Symbols::ALL.get(step)) {
+                testing = true;
+                if since % TEST_STEP_MS < TEST_SHOW_MS {
+                    (colour, symbols) = (c, s);
+                } else {
+                    // Black in each encoding in turn, so whichever one the LED reads turns it off.
+                    black_turn = (black_turn + 1) % Symbols::ALL.len();
+                    (colour, symbols) = (Rgb::BLACK, Symbols::ALL[black_turn]);
+                }
             }
         }
         if poc.key_down() != key_down {
@@ -251,20 +262,19 @@ async fn main(spawner: Spawner) {
         if on != leds.is_powered() {
             leds.power(on);
             powered_at = on.then_some(now);
-            last = steno_leds::color::Rgb::BLACK;
+            last = (Rgb::BLACK, DEPTH_SYMBOLS);
             sent_at = now.wrapping_sub(REFRESH_MS);
         }
         // LED1 gets the colour as the first (only) pixel of the frame; every later LED of the chain is not fitted.
         if let Some(at) = powered_at
             && now.wrapping_sub(at) >= SUPPLY_SETTLE_MS
-            && (colour != last || now.wrapping_sub(sent_at) >= REFRESH_MS)
+            && ((colour, symbols) != last
+                || now.wrapping_sub(sent_at) >= if testing { 20 } else { REFRESH_MS })
         {
-            let mut frame = Frame::BLACK;
-            frame.0[0] = colour;
-            encode_range(&frame, buf, 0, 1);
-            let n = frame_len(1);
-            tx[LEAD_BYTES..LEAD_BYTES + n].copy_from_slice(&buf[..n]);
-            let sent = leds.send(&tx[..LEAD_BYTES + n]).await;
+            let mut px = [0u8; PIXEL_MAX];
+            encode_pixel(colour, symbols, &mut px);
+            tx[LEAD_BYTES..LEAD_BYTES + PIXEL_MAX].copy_from_slice(&px);
+            let sent = leds.send(&tx[..]).await;
             {
                 use core::sync::atomic::Ordering::Relaxed;
                 DIAG_FRAMES.fetch_add(1, Relaxed);
@@ -280,7 +290,7 @@ async fn main(spawner: Spawner) {
                     w.store(u32::from_be_bytes([b[0], b[1], b[2], b[3]]), Relaxed);
                 }
             }
-            last = colour;
+            last = (colour, symbols);
             sent_at = now;
         }
 

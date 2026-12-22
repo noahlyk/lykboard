@@ -407,3 +407,68 @@ const fn put_u32(out: &mut [u8; LINE_MAX], mut at: usize, v: u32) -> usize {
     }
     at
 }
+
+/// How one LED data bit is sent as SPI bits (MSB first, at 3.375 MHz one SPI bit is 296.3 ns).
+///
+/// The SK6812 datasheet gives T0H 300 ns, T1H 600 ns, T0L 900 ns, T1L 600 ns, each +-150 ns, and a reset of 80 us
+/// or more low. On the first board the LED stayed dark with [`Symbols::LONG_ONE`] (T1H 889 ns, over the 750 ns limit)
+/// although the chip sent correct frames: the power-up test tries all three so the one that works shows its colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Symbols {
+    /// SPI bits per LED bit.
+    pub bits: u8,
+    /// The pattern for a 0, right-aligned in `bits`.
+    pub zero: u8,
+    /// The pattern for a 1, right-aligned in `bits`.
+    pub one: u8,
+}
+
+impl Symbols {
+    /// T0H 296, T0L 1185, T1H 889, T1L 593 ns (period 1481): the encoding of `steno_leds::encode`.
+    pub const LONG_ONE: Self = Self {
+        bits: 5,
+        zero: 0b1_0000,
+        one: 0b1_1100,
+    };
+    /// T0H 296, T0L 889, T1H 593, T1L 593 ns (period 1185): every time within the datasheet's +-150 ns.
+    pub const IN_SPEC: Self = Self {
+        bits: 4,
+        zero: 0b1000,
+        one: 0b1100,
+    };
+    /// T0H 296, T0L 1185, T1H 593, T1L 889 ns: in-spec high times on the original 1481 ns period.
+    pub const SHORT_ONE: Self = Self {
+        bits: 5,
+        zero: 0b1_0000,
+        one: 0b1_1000,
+    };
+    /// All three, in the order of the power-up test (shown red, green, blue).
+    pub const ALL: [Self; 3] = [Self::LONG_ONE, Self::IN_SPEC, Self::SHORT_ONE];
+
+    /// Bytes one pixel takes (24 LED bits, padded with low bits to a whole byte).
+    pub const fn pixel_bytes(self) -> usize {
+        (24 * self.bits as usize).div_ceil(8)
+    }
+}
+
+/// Bytes of the longest pixel encoding.
+pub const PIXEL_MAX: usize = 15;
+
+/// One pixel in the SK6812's order (green, red, blue; most significant bit first) with `s`. Returns the bytes
+/// written; any padding bits at the end are low.
+pub fn encode_pixel(rgb: Rgb, s: Symbols, out: &mut [u8; PIXEL_MAX]) -> usize {
+    *out = [0; PIXEL_MAX];
+    let mut bit = 0usize;
+    for byte in [rgb.g, rgb.r, rgb.b] {
+        for i in (0..8).rev() {
+            let sym = if byte >> i & 1 == 1 { s.one } else { s.zero };
+            for k in (0..s.bits).rev() {
+                if sym >> k & 1 == 1 {
+                    out[bit / 8] |= 0x80 >> (bit % 8);
+                }
+                bit += 1;
+            }
+        }
+    }
+    s.pixel_bytes()
+}

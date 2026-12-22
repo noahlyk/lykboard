@@ -537,3 +537,71 @@ fn uart_line_of_the_machine() {
         }
     );
 }
+
+mod symbols {
+    use steno_leds::color::Rgb;
+    use steno_poc::{PIXEL_MAX, Symbols, encode_pixel};
+
+    /// Splits the SPI bit stream back into LED bits; panics on a pattern that is neither symbol.
+    fn decode(bytes: &[u8], s: Symbols) -> [u8; 3] {
+        let bit = |i: usize| (bytes[i / 8] >> (7 - i % 8)) & 1;
+        let mut out = [0u8; 3];
+        for led_bit in 0..24 {
+            let mut sym = 0u8;
+            for k in 0..s.bits as usize {
+                sym = sym << 1 | bit(led_bit * s.bits as usize + k);
+            }
+            let v = if sym == s.one {
+                1
+            } else {
+                assert_eq!(sym, s.zero, "bit {led_bit}");
+                0
+            };
+            out[led_bit / 8] |= v << (7 - led_bit % 8);
+        }
+        out
+    }
+
+    #[test]
+    fn every_encoding_round_trips_in_grb_order() {
+        for s in Symbols::ALL {
+            for rgb in [
+                Rgb::new(255, 0, 0),
+                Rgb::new(0, 255, 0),
+                Rgb::new(0, 0, 255),
+                Rgb::new(0x28, 0x81, 0x7e),
+            ] {
+                let mut out = [0u8; PIXEL_MAX];
+                let n = encode_pixel(rgb, s, &mut out);
+                assert_eq!(n, s.pixel_bytes());
+                assert_eq!(decode(&out[..n], s), [rgb.g, rgb.r, rgb.b], "{s:?} {rgb:?}");
+                assert!(out[n..].iter().all(|&b| b == 0), "nothing after the pixel");
+            }
+        }
+    }
+
+    #[test]
+    fn sizes_and_the_original_encoding() {
+        assert_eq!(Symbols::LONG_ONE.pixel_bytes(), 15);
+        assert_eq!(Symbols::IN_SPEC.pixel_bytes(), 12);
+        assert_eq!(Symbols::SHORT_ONE.pixel_bytes(), 15);
+        // The same bytes steno_leds::encode makes for green 0 (first byte of an all-zero pixel): 10000 x 8.
+        let mut out = [0u8; PIXEL_MAX];
+        encode_pixel(Rgb::new(0, 0, 0), Symbols::LONG_ONE, &mut out);
+        assert_eq!(&out[..5], &[0x84, 0x21, 0x08, 0x42, 0x10]);
+    }
+
+    #[test]
+    fn in_spec_times_are_within_the_datasheet() {
+        // 296.3 ns per SPI bit; datasheet: T0H 150-450, T1H 450-750, T0L 750-1050, T1L 450-750.
+        let ns = |n: u32| n * 2963 / 10;
+        let s = Symbols::IN_SPEC;
+        let highs = |p: u8| (p << (8 - s.bits)).leading_ones();
+        let (t0h, t1h) = (ns(highs(s.zero)), ns(highs(s.one)));
+        let (t0l, t1l) = (ns(u32::from(s.bits)) - t0h, ns(u32::from(s.bits)) - t1h);
+        assert!((150..=450).contains(&t0h), "{t0h}");
+        assert!((450..=750).contains(&t1h), "{t1h}");
+        assert!((750..=1050).contains(&t0l), "{t0l}");
+        assert!((450..=750).contains(&t1l), "{t1l}");
+    }
+}
