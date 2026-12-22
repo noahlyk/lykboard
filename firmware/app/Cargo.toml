@@ -12,6 +12,15 @@ path = "src/main.rs"
 test = false
 bench = false
 
+# The one-key proof-of-concept image (`docs/poc-one-key.md`): a separate binary that is only built with `--features poc`
+# (`cargo fw-poc-build`), so the default build, `cargo fw-flash` and the app's code are untouched.
+[[bin]]
+name = "lykboard-poc"
+path = "src/poc/main.rs"
+test = false
+bench = false
+required-features = ["poc"]
+
 [dependencies]
 steno-common = { workspace = true }
 steno-leds = { workspace = true }
@@ -28,9 +37,12 @@ critical-section = { workspace = true }
 static_cell = { workspace = true }
 steno-hands = { workspace = true }
 steno-protocol = { workspace = true }
+steno-poc = { workspace = true, optional = true }
 
 [features]
 default = ["brain"]
+# Builds `lykboard-poc`, the one-key proof-of-concept image (see above). Not in any default build.
+poc = ["dep:steno-poc"]
 # The ESP32-S3 brain's SPI link task (rev B). The board works without a brain fitted (steno keys are then plain
 # keys). Off (`--no-default-features`, `cargo fw-build-nobrain`): the brain's pins are not driven at all, for manual
 # work on the ESP32 through its ROM loader.

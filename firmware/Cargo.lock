@@ -963,6 +963,7 @@ dependencies = [
  "steno-common",
  "steno-hands",
  "steno-leds",
+ "steno-poc",
  "steno-protocol",
 ]
 
@@ -1469,6 +1470,13 @@ name = "steno-pages"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+]
+
+[[package]]
+name = "steno-poc"
+version = "0.1.0"
+dependencies = [
+ "steno-leds",
 ]
 
 [[package]]

@@ -19,3 +19,9 @@ fw-flash = "run --release --target thumbv7em-none-eabihf -p lykboard-app"
 # The app for the wireless board (rev C, feature `wireless`). The two radio chips: radio-fw/README.md.
 fw-build-wireless = "build --release --target thumbv7em-none-eabihf -p lykboard-app --features wireless"
 fw-clippy-wireless = "clippy --release --target thumbv7em-none-eabihf -p lykboard-board -p lykboard-app --features wireless -- -D warnings"
+
+# The one-key proof-of-concept image (docs/poc-one-key.md): a separate binary of lykboard-app behind the `poc` feature.
+fw-poc-build = "build --release --target thumbv7em-none-eabihf -p lykboard-app --no-default-features --features poc --bin lykboard-poc"
+fw-poc-clippy = "clippy --release --target thumbv7em-none-eabihf -p lykboard-app --no-default-features --features poc --bin lykboard-poc -- -D warnings"
+# Build it and flash it over USB DFU (the same runner as fw-flash).
+fw-poc-flash = "run --release --target thumbv7em-none-eabihf -p lykboard-app --no-default-features --features poc --bin lykboard-poc"

@@ -5,8 +5,8 @@
 # built through the aliases in .cargo/config.toml (`cargo fw-build`, `cargo fw-clippy`, `cargo fw-flash`).
 [workspace]
 resolver = "3"
-members = ["pages", "keyengine", "leds", "common", "calib", "bench", "board", "app", "bootloader", "protocol", "steno-engine", "steno-solver", "brain-tools", "hands", "brain-core", "radio-link", "radio-sim"]
-default-members = ["pages", "keyengine", "leds", "common", "calib", "bench", "protocol", "steno-engine", "steno-solver", "brain-tools", "hands", "brain-core", "radio-link", "radio-sim"]
+members = ["pages", "keyengine", "leds", "common", "calib", "bench", "board", "app", "bootloader", "protocol", "steno-engine", "steno-solver", "brain-tools", "hands", "brain-core", "radio-link", "radio-sim", "poc"]
+default-members = ["pages", "keyengine", "leds", "common", "calib", "bench", "protocol", "steno-engine", "steno-solver", "brain-tools", "hands", "brain-core", "radio-link", "radio-sim", "poc"]
 # `radio-fw` (the two nRF52840s) and `brain` (ESP32-S3, esp-hal) are their own workspaces (docs/wireless.md, brain/README.md).
 # `brain` (ESP32-S3, esp-hal) is its own workspace: it needs the Xtensa toolchain (`espup`), see brain/README.md.
 exclude = ["brain", "radio-fw"]
@@ -24,6 +24,7 @@ steno-leds = { path = "leds" }
 lykboard-board = { path = "board" }
 steno-protocol = { path = "protocol" }
 steno-hands = { path = "hands" }
+steno-poc = { path = "poc" }
 embassy-stm32 = { version = "0.6.0", default-features = false, features = ["rt", "stm32f723ve", "unstable-pac", "time-driver-any"] }
 embassy-executor = { version = "0.10.0", features = ["platform-cortex-m", "executor-thread"] }
 embassy-time = { version = "0.5.1", features = ["tick-hz-1_000_000"] }
