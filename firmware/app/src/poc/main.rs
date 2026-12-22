@@ -1,15 +1,18 @@
 //! One-key proof of concept (`docs/poc-one-key.md`): a TEMPORARY app image that proves sensor -> mux -> ADC -> LED ->
-//! level shifter on key R1C1 and LED1, with no calibration, no host tools and no keyboard function.
+//! level shifter on key R1C1 and LED1, with no calibration and no host tools, and types `b` with that key.
 //!
 //! - Scans with the app's own scanner (`../scan.rs`, included below, unchanged) every 125 us and averages 8 scans into
 //!   one sample per millisecond for R1C1.
-//! - `steno_poc::Poc` (host-tested) turns the sample into an LED colour: blue blink at rest, red -> green with depth.
+//! - `steno_poc::Poc` (host-tested) takes the rest reading at start, learns the bottom from the deepest reading seen
+//!   (either direction) and turns the sample into a depth: LED colour red (rest) -> green (learned bottom), always on,
+//!   and the key state (`b` down at 96 % of the learned travel, up below 92 %).
 //! - The colour goes to LED1 as the first pixel of a one-LED frame, through the app's own SPI + DMA path
 //!   (`lykboard_board::leds`) and the `steno_leds` encoder. LED_EN (PB8) is high only once the baseline is done and
 //!   goes low on a fault (LED_FAULT, PE13, active low).
-//! - The raw value is printed once per 100 ms on USART1 (PA9 = TP16 TX, 115200 8N1): `<raw> <deviation> <phase>`.
-//! - USB carries only the DFU runtime interface (1209:0001), so `dfu-util -e` and `cargo fw-poc-flash` get back to the
-//!   bootloader. The bootloader (R1C1 held at power-up, three crashes, no valid app) is untouched.
+//! - One line per 100 ms on USART1 (PA9 = TP16 TX, 115200 8N1): `<raw> <rest> <bottom> <depth>% <up|down> <phase>`.
+//! - USB (1209:0001): a boot keyboard (interface 0, 8-byte boot report, sent only when the key changes) and the DFU
+//!   runtime interface (1), so `dfu-util -e` and `cargo fw-poc-flash` get back to the bootloader. The bootloader
+//!   (R1C1 held at power-up, three crashes, no valid app) is untouched.
 //!
 //! Built only with `--features poc` (`cargo fw-poc-build`); the normal app does not contain any of this.
 //! Nothing here has run on hardware.
@@ -53,9 +56,15 @@ use embassy_stm32::bind_interrupts;
 use embassy_stm32::gpio::{Input, Pull};
 use embassy_stm32::spi::Spi;
 use embassy_stm32::usart::{Config as UartConfig, UartTx};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Ticker};
 use embassy_usb::class::dfu::app_mode::{self, DfuState};
 use embassy_usb::class::dfu::consts::DfuAttributes;
+use embassy_usb::class::hid::{
+    self, HidBootProtocol, HidProtocolMode, HidSubclass, HidWriter, ReportId, RequestHandler,
+};
+use embassy_usb::control::OutResponse;
 use embassy_usb::{Builder, UsbDevice};
 use lykboard_board::boot_request::reboot_into_bootloader;
 use lykboard_board::leds::Leds;
@@ -63,11 +72,12 @@ use lykboard_board::usb::{Driver, InterruptHandler};
 use lykboard_board::watchdog;
 use static_cell::StaticCell;
 use steno_common::crash::HEALTHY_MS;
+use steno_common::hid::{BOOT_REPORT_LEN, key};
 use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::usb_ids;
 use steno_leds::color::Frame;
 use steno_leds::encode::{FRAME_BYTES, encode_range, frame_len};
-use steno_poc::{LINE_MAX, Poc, SupplyGuard, Tuning, format_line};
+use steno_poc::{LINE_MAX, Line, Poc, SupplyGuard, Tuning, format_line};
 
 bind_interrupts!(struct Irqs {
     OTG_HS => InterruptHandler;
@@ -93,6 +103,13 @@ const SUPPLY_SETTLE_MS: u32 = 20;
 const REFRESH_MS: u32 = 100;
 /// UART line period.
 const PRINT_MS: u32 = 100;
+/// The usage the key types (HID keyboard page): `b`.
+const KEY_USAGE: u8 = key::B;
+// The minimum travel is the calibration's own pass mark (`docs/bringup.md`), not a second guess.
+const _: () = assert!(Tuning::POC.min_span == steno_common::calib::MIN_SPAN);
+
+/// The key state, latest wins: the main loop raises it on a change, the keyboard task sends it.
+static KEY_DOWN: Signal<CriticalSectionRawMutex, bool> = Signal::new();
 
 /// A frame buffer the SPI DMA reaches (SRAM1, section `.dma`), not the CPU-only DTCM (as in the app's LED task).
 #[unsafe(link_section = ".dma")]
@@ -130,7 +147,7 @@ async fn main(spawner: Spawner) {
 
     let mut scanner = scan::Scanner::new(p.ADC1, p.ADC2, p.ADC3, p.DMA2);
 
-    // USB: only the DFU runtime interface, so the board can be sent back to the bootloader from the host.
+    // USB: the keyboard, and the DFU runtime interface so the board can be sent back to the bootloader from the host.
     start_usb(spawner, p.USB_OTG_HS);
 
     // UART test pads: TX only, 115200 8N1, blocking (a line is about 1 ms).
@@ -160,6 +177,7 @@ async fn main(spawner: Spawner) {
     let mut healthy = false;
     let mut powered_at: Option<u32> = None;
     let mut last = steno_leds::color::Rgb::BLACK;
+    let mut key_down = false;
     let mut sent_at = 0u32;
     let mut printed_at = 0u32;
     let mut tick = Ticker::every(Duration::from_micros(125));
@@ -184,9 +202,13 @@ async fn main(spawner: Spawner) {
         }
 
         let colour = poc.update(raw, now);
+        if poc.key_down() != key_down {
+            key_down = poc.key_down();
+            KEY_DOWN.signal(key_down);
+        }
 
         // The supply: on once there is something to show, off on a sustained LED_FAULT.
-        let on = guard.update(poc.phase().lit(), fault.is_low(), now);
+        let on = guard.update(poc.lit(), fault.is_low(), now);
         if on != leds.is_powered() {
             leds.power(on);
             powered_at = on.then_some(now);
@@ -215,14 +237,15 @@ async fn main(spawner: Spawner) {
                 } else {
                     poc.phase().letter()
                 };
-                let n = format_line(raw, poc.deviation(), letter, &mut line);
+                let n = format_line(&Line::of(&poc, raw, letter), &mut line);
                 let _ = tx.blocking_write(&line[..n]);
             }
         }
     }
 }
 
-/// The USB device with only the DFU runtime interface (`dfu-util -e` reboots into the bootloader).
+/// The USB device: a boot keyboard (interface 0) and the DFU runtime interface (1; `dfu-util -e` reboots into the
+/// bootloader).
 fn start_usb(
     spawner: Spawner,
     otg: embassy_stm32::Peri<'static, embassy_stm32::peripherals::USB_OTG_HS>,
@@ -253,6 +276,23 @@ fn start_usb(
         CONTROL_BUF.init([0; 128]),
     );
 
+    // The keyboard first. Its report descriptor is the boot layout itself, so boot and report protocol send the
+    // same 8 bytes and SET_PROTOCOL needs no second format.
+    static KB_STATE: StaticCell<hid::State> = StaticCell::new();
+    static KB_HANDLER: StaticCell<KeyboardRequests> = StaticCell::new();
+    let kb = HidWriter::<_, BOOT_REPORT_LEN>::new(
+        &mut builder,
+        KB_STATE.init(hid::State::new()),
+        hid::Config {
+            report_descriptor: BOOT_KEYBOARD_REPORT_DESCRIPTOR,
+            request_handler: Some(KB_HANDLER.init(KeyboardRequests { boot: false })),
+            poll_ms: 1, // raw bInterval, as in the app: 1 at high speed = 125 us
+            max_packet_size: 8,
+            hid_subclass: HidSubclass::Boot,
+            hid_boot_protocol: HidBootProtocol::Keyboard,
+        },
+    );
+
     static DFU_STATE: StaticCell<DfuState<DetachToBootloader>> = StaticCell::new();
     app_mode::usb_dfu(
         &mut builder,
@@ -264,6 +304,87 @@ fn start_usb(
         |_| {},
     );
     spawner.spawn(usb_task(builder.build()).unwrap());
+    spawner.spawn(keyboard_task(kb).unwrap());
+}
+
+/// The standard boot keyboard report descriptor (HID 1.11 appendix B.1): modifiers, a reserved byte, the five LED
+/// output bits, six key slots.
+#[rustfmt::skip]
+const BOOT_KEYBOARD_REPORT_DESCRIPTOR: &[u8] = &[
+    0x05, 0x01,       // Usage Page (Generic Desktop)
+    0x09, 0x06,       // Usage (Keyboard)
+    0xA1, 0x01,       // Collection (Application)
+    0x05, 0x07,       //   Usage Page (Keyboard/Keypad)
+    0x19, 0xE0,       //   Usage Minimum (Left Control)
+    0x29, 0xE7,       //   Usage Maximum (Right GUI)
+    0x15, 0x00,       //   Logical Minimum (0)
+    0x25, 0x01,       //   Logical Maximum (1)
+    0x75, 0x01,       //   Report Size (1)
+    0x95, 0x08,       //   Report Count (8)
+    0x81, 0x02,       //   Input (Data, Variable, Absolute): modifiers
+    0x95, 0x01,       //   Report Count (1)
+    0x75, 0x08,       //   Report Size (8)
+    0x81, 0x01,       //   Input (Constant): reserved byte
+    0x95, 0x05,       //   Report Count (5)
+    0x75, 0x01,       //   Report Size (1)
+    0x05, 0x08,       //   Usage Page (LEDs)
+    0x19, 0x01,       //   Usage Minimum (Num Lock)
+    0x29, 0x05,       //   Usage Maximum (Kana)
+    0x91, 0x02,       //   Output (Data, Variable, Absolute): LEDs (accepted, unused)
+    0x95, 0x01,       //   Report Count (1)
+    0x75, 0x03,       //   Report Size (3)
+    0x91, 0x01,       //   Output (Constant): padding
+    0x95, 0x06,       //   Report Count (6)
+    0x75, 0x08,       //   Report Size (8)
+    0x15, 0x00,       //   Logical Minimum (0)
+    0x25, 0x65,       //   Logical Maximum (101)
+    0x05, 0x07,       //   Usage Page (Keyboard/Keypad)
+    0x19, 0x00,       //   Usage Minimum (0)
+    0x29, 0x65,       //   Usage Maximum (101)
+    0x81, 0x00,       //   Input (Data, Array): six key slots
+    0xC0,             // End Collection
+];
+
+/// Accepts the LED output report (caps lock: there is no LED for it) and either protocol (one report format).
+struct KeyboardRequests {
+    boot: bool,
+}
+
+impl RequestHandler for KeyboardRequests {
+    fn get_protocol(&self) -> HidProtocolMode {
+        if self.boot {
+            HidProtocolMode::Boot
+        } else {
+            HidProtocolMode::Report
+        }
+    }
+
+    fn set_protocol(&mut self, protocol: HidProtocolMode) -> OutResponse {
+        self.boot = protocol == HidProtocolMode::Boot;
+        OutResponse::Accepted
+    }
+
+    fn set_report(&mut self, _id: ReportId, _data: &[u8]) -> OutResponse {
+        OutResponse::Accepted
+    }
+}
+
+/// Sends the key state on every change. Only the latest state is kept, so a host that is not listening (unplugged,
+/// suspended) gets the current state when it comes back, never a stale backlog. Runs apart from the scan loop: a
+/// blocked endpoint cannot stall the scan or starve the watchdog.
+#[embassy_executor::task]
+async fn keyboard_task(mut kb: HidWriter<'static, Driver<'static>, BOOT_REPORT_LEN>) -> ! {
+    loop {
+        // configured by a host first, so the state sent is the one current then
+        kb.ready().await;
+        let down = KEY_DOWN.wait().await;
+        let mut report = [0u8; BOOT_REPORT_LEN];
+        if down {
+            report[2] = KEY_USAGE;
+        }
+        // an error is a bus reset or unplug; the next change is sent again
+        let _ = kb.write(&report).await;
+    }
 }
 
 /// DFU runtime: on DETACH, reboot into the bootloader (the same as the app).

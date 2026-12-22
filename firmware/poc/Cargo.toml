@@ -1,6 +1,6 @@
 [package]
 name = "steno-poc"
-description = "lykboard one-key proof-of-concept image: the pure logic (self-baseline, motion, blink, red-to-green colour, LED supply guard), host-tested, no_std"
+description = "lykboard one-key proof-of-concept image: the pure logic (self-baseline, on-the-fly travel learning, red-to-green depth colour, the `b` key with hysteresis, LED supply guard), host-tested, no_std"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

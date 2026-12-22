@@ -1,11 +1,11 @@
 //! The one-key proof of concept (`docs/poc-one-key.md`): the logic of the temporary image that proves
-//! sensor -> mux -> ADC -> LED -> level shifter on a single key (R1C1, LED1) with no calibration.
+//! sensor -> mux -> ADC -> LED -> level shifter on a single key (R1C1, LED1) with no calibration, and types `b` with it.
 //!
 //! Everything here is a pure function of the samples and the millisecond clock it is given, so it is tested on the
-//! host. The image itself (`app/src/poc/main.rs`) only feeds it the ADC value of R1C1 once per millisecond and
-//! sends the colour it returns to LED1.
+//! host. The image itself (`app/src/poc/main.rs`) only feeds it the ADC value of R1C1 once per millisecond, sends the
+//! colour it returns to LED1 and the key state to the USB keyboard interface.
 //!
-//! - [`Poc`]: baseline, motion, blink and depth colour.
+//! - [`Poc`]: baseline (the rest reading), on-the-fly travel learning, depth, depth colour and the key state.
 //! - [`SupplyGuard`]: when the LED supply may be on (the `LED_FAULT` pin switches it off).
 //! - [`format_line`]: the line printed on the UART test pads.
 //!
@@ -34,36 +34,29 @@ pub const ADC_MAX: u16 = 4095;
 
 /// Every constant of the image, in one place.
 ///
-/// **Proof-of-concept values, not decisions.** They are guesses made without a measurement: the SC4702's polarity,
-/// swing and noise under a Jade magnet are unknown (`docs/bringup.md` "Sensor range and polarity"), which is why the
-/// span follows what the key actually does (auto-range). Change them here and rebuild; nothing else names them.
+/// **Proof-of-concept values, not decisions.** The SC4702's polarity, swing and noise under a Jade magnet are unknown
+/// (`docs/bringup.md` "Sensor range and polarity"), so nothing here assumes them: the rest is measured at start, the
+/// bottom is learned from what the key actually does, either direction. Change them here and rebuild.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tuning {
     /// Samples before this long after the first one are ignored (the ADC, the sensor rail and the 22 nF filter settle).
     pub startup_ms: u32,
-    /// Hands-off window that gives the rest value and the noise.
+    /// Hands-off window that gives the rest reading (the top of the travel, depth 0) and the rest noise.
     pub baseline_ms: u32,
-    /// A rest value within this many counts of 0 or 4095 is a dead, unfitted or railed sensor, not a rest.
+    /// A rest reading within this many counts of 0 or 4095 is a dead, unfitted or railed sensor, not a rest.
     pub rail_margin: u16,
-    /// A baseline whose peak-to-peak noise is above this was not hands-off (or the input floats): measure again.
+    /// Noise floor: a baseline whose peak-to-peak spread is above this was not hands-off (or the input floats):
+    /// measure again after `retry_ms`.
     pub max_rest_noise: u16,
-    /// Motion starts when the deflection exceeds `noise_k` x the baseline peak-to-peak noise.
-    pub noise_k: u16,
-    /// ... but never below this many counts (a very quiet baseline must not make the key a hair trigger).
-    pub min_threshold: u16,
-    /// Hysteresis: the key counts as back at rest below this percentage of the start threshold.
-    pub release_percent: u16,
-    /// The deflection must stay under the release threshold this long before the blue blink returns.
-    pub still_ms: u32,
-    /// The colour span is at least this many counts (green is reached at this deflection or at the largest seen).
-    pub min_span: u16,
-    /// Idle blink: blue on for this long, then off for `blink_off_ms`.
-    pub blink_on_ms: u32,
-    pub blink_off_ms: u32,
-    /// A bad baseline (railed, or not still) blinks white, this long on and this long off, and tries again after
-    /// `retry_ms`.
-    pub bad_blink_ms: u32,
     pub retry_ms: u32,
+    /// Minimum travel, counts: until the farthest reading from rest is at least this far away there is no learned
+    /// bottom, the depth is 0 and the key cannot press. The calibration's `MIN_SPAN` (`common/src/calib.rs`, 200 LSB,
+    /// the `docs/bringup.md` pass mark); the image asserts they are equal.
+    pub min_span: u16,
+    /// The key goes down at this percentage of the learned travel (4 % above the learned bottom) ...
+    pub press_percent: u16,
+    /// ... and up again below this one (4 points of hysteresis).
+    pub release_percent: u16,
     /// Largest value of any colour channel sent to the LED (of 255). 40 is 15.7 %, well under a quarter.
     pub brightness: u8,
     /// `LED_FAULT` low for this long switches the LED supply off ...
@@ -79,15 +72,10 @@ impl Tuning {
         baseline_ms: 500,
         rail_margin: 32,
         max_rest_noise: 150,
-        noise_k: 4,
-        min_threshold: 24,
-        release_percent: 50,
-        still_ms: 300,
-        min_span: 300,
-        blink_on_ms: 500,
-        blink_off_ms: 500,
-        bad_blink_ms: 100,
         retry_ms: 2000,
+        min_span: 200,
+        press_percent: 96,
+        release_percent: 92,
         brightness: 40,
         fault_ms: 10,
         fault_retry_ms: 2000,
@@ -103,15 +91,15 @@ impl Default for Tuning {
 /// What the machine is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
-    /// The first `startup_ms`: samples ignored, LED off.
+    /// The first `startup_ms`: samples ignored.
     Startup,
-    /// Measuring rest and noise, LED off.
+    /// Measuring rest and noise.
     Baseline,
-    /// At rest: the blue blink.
-    Idle,
-    /// Deflected (pressed, moving or held): the depth colour.
-    Active,
-    /// The baseline was railed or not still: white blink, measures again after `retry_ms`.
+    /// Rest known, the travel not yet `min_span`: depth 0, the key cannot press.
+    Learning,
+    /// The travel is learned (it keeps growing if the key goes deeper): depth and key follow the reading.
+    Ready,
+    /// The baseline was railed or not still: measures again after `retry_ms`.
     BadRest,
 }
 
@@ -121,25 +109,23 @@ impl Phase {
         match self {
             Self::Startup => b'S',
             Self::Baseline => b'C',
-            Self::Idle => b'I',
-            Self::Active => b'A',
+            Self::Learning => b'L',
+            Self::Ready => b'R',
             Self::BadRest => b'X',
         }
     }
-
-    /// The LED has something to show (the supply is wanted).
-    pub const fn lit(self) -> bool {
-        matches!(self, Self::Idle | Self::Active | Self::BadRest)
-    }
 }
 
-/// The state machine: a raw ADC sample and a millisecond tick in, an LED colour out ([`Rgb::BLACK`] is off).
+/// Depth is reported in thousandths of the learned travel.
+pub const DEPTH_FULL: u16 = 1000;
+
+/// The state machine: a raw ADC sample and a millisecond tick in, an LED colour and the key state out.
 #[derive(Clone, Copy, Debug)]
 pub struct Poc {
     t: Tuning,
     phase: Phase,
     first_ms: Option<u32>,
-    /// Start of the current phase: anchors the baseline window, the blink and the retry.
+    /// Start of the current phase: anchors the baseline window and the retry.
     phase_ms: u32,
     sum: u32,
     n: u32,
@@ -147,12 +133,13 @@ pub struct Poc {
     hi: u16,
     rest: u16,
     noise: u16,
-    threshold: u16,
-    release: u16,
-    /// Largest deflection since boot.
-    seen: u16,
-    quiet_since: Option<u32>,
-    dev: i32,
+    /// Signed distance of the learned bottom from rest. Its magnitude only grows; its sign (the direction the key
+    /// moves the reading) is free until the magnitude reaches `min_span`, then fixed.
+    far: i32,
+    depth: u16,
+    down: bool,
+    /// The first baseline has finished: the LED is wanted from here on, for good.
+    shown: bool,
 }
 
 impl Poc {
@@ -168,11 +155,10 @@ impl Poc {
             hi: 0,
             rest: 0,
             noise: 0,
-            threshold: 0,
-            release: 0,
-            seen: 0,
-            quiet_since: None,
-            dev: 0,
+            far: 0,
+            depth: 0,
+            down: false,
+            shown: false,
         }
     }
 
@@ -180,7 +166,7 @@ impl Poc {
         self.phase
     }
 
-    /// Rest value from the baseline (0 before it).
+    /// Rest reading from the baseline (0 before it): the top of the travel.
     pub const fn rest(&self) -> u16 {
         self.rest
     }
@@ -190,39 +176,45 @@ impl Poc {
         self.noise
     }
 
-    /// Deflection that starts motion.
-    pub const fn threshold(&self) -> u16 {
-        self.threshold
+    /// The learned bottom reading: the farthest reading from rest seen (equal to rest before any travel).
+    pub const fn bottom(&self) -> u16 {
+        (self.rest as i32 + self.far) as u16
     }
 
-    /// Deflection below which the key counts as back at rest.
-    pub const fn release_threshold(&self) -> u16 {
-        self.release
+    /// The learned travel, counts: |bottom - rest|. Only grows.
+    pub const fn travel(&self) -> u16 {
+        self.far.unsigned_abs() as u16
     }
 
-    /// The colour span now: the fixed minimum or the largest deflection seen, whichever is larger.
-    pub const fn span(&self) -> u16 {
-        if self.seen > self.t.min_span {
-            self.seen
-        } else {
-            self.t.min_span
-        }
+    /// The travel has reached `min_span`: depth and key are live.
+    pub const fn learned(&self) -> bool {
+        self.travel() >= self.t.min_span
     }
 
-    /// Signed deflection of the last sample from rest (0 outside `Idle` and `Active`).
-    pub const fn deviation(&self) -> i32 {
-        self.dev
+    /// Depth of the last sample, 0..=[`DEPTH_FULL`] of the learned travel (0 until it is learned).
+    pub const fn depth(&self) -> u16 {
+        self.depth
+    }
+
+    /// The key (`b`) is down.
+    pub const fn key_down(&self) -> bool {
+        self.down
+    }
+
+    /// The LED has something to show (the supply is wanted): from the end of the first baseline on, always.
+    pub const fn lit(&self) -> bool {
+        self.shown
     }
 
     /// Feeds one sample (clamped to the ADC range) taken at `now_ms`; returns the LED colour, final brightness.
+    /// Black only before the first baseline has finished; from then on never black.
     pub fn update(&mut self, raw: u16, now_ms: u32) -> Rgb {
         let s = raw.min(ADC_MAX);
         if self.phase == Phase::Startup {
             let first = *self.first_ms.get_or_insert(now_ms);
-            if now_ms.wrapping_sub(first) < self.t.startup_ms {
-                return Rgb::BLACK;
+            if now_ms.wrapping_sub(first) >= self.t.startup_ms {
+                self.start_baseline(now_ms);
             }
-            self.start_baseline(now_ms);
         }
         if self.phase == Phase::BadRest && now_ms.wrapping_sub(self.phase_ms) >= self.t.retry_ms {
             self.start_baseline(now_ms);
@@ -232,22 +224,17 @@ impl Poc {
             self.n += 1;
             self.lo = self.lo.min(s);
             self.hi = self.hi.max(s);
-            if now_ms.wrapping_sub(self.phase_ms) < self.t.baseline_ms {
-                return Rgb::BLACK;
+            if now_ms.wrapping_sub(self.phase_ms) >= self.t.baseline_ms {
+                self.finish_baseline(now_ms);
             }
-            self.finish_baseline(now_ms);
         }
-        match self.phase {
-            Phase::BadRest => {
-                let period = (2 * self.t.bad_blink_ms).max(1);
-                if now_ms.wrapping_sub(self.phase_ms) % period < self.t.bad_blink_ms {
-                    Rgb::WHITE.scale(self.t.brightness)
-                } else {
-                    Rgb::BLACK
-                }
-            }
-            Phase::Idle | Phase::Active => self.follow(s, now_ms),
-            Phase::Startup | Phase::Baseline => Rgb::BLACK,
+        if matches!(self.phase, Phase::Learning | Phase::Ready) {
+            self.follow(s);
+        }
+        if self.shown {
+            depth_colour(self.depth).scale(self.t.brightness)
+        } else {
+            Rgb::BLACK
         }
     }
 
@@ -258,63 +245,54 @@ impl Poc {
         self.n = 0;
         self.lo = ADC_MAX;
         self.hi = 0;
-        self.dev = 0;
     }
 
     fn finish_baseline(&mut self, now_ms: u32) {
         self.phase_ms = now_ms;
+        self.shown = true;
         self.rest = ((self.sum + self.n / 2) / self.n.max(1)) as u16;
         self.noise = self.hi.saturating_sub(self.lo);
+        self.far = 0;
+        self.depth = 0;
+        self.down = false;
         let railed = self.rest <= self.t.rail_margin || self.rest >= ADC_MAX - self.t.rail_margin;
-        if railed || self.noise > self.t.max_rest_noise {
-            self.phase = Phase::BadRest;
-            return;
-        }
-        self.threshold = self
-            .noise
-            .saturating_mul(self.t.noise_k)
-            .max(self.t.min_threshold);
-        self.release = (u32::from(self.threshold) * u32::from(self.t.release_percent) / 100) as u16;
-        self.seen = 0;
-        self.quiet_since = None;
-        self.phase = Phase::Idle;
+        self.phase = if railed || self.noise > self.t.max_rest_noise {
+            Phase::BadRest
+        } else {
+            Phase::Learning
+        };
     }
 
-    fn follow(&mut self, s: u16, now_ms: u32) -> Rgb {
-        self.dev = i32::from(s) - i32::from(self.rest);
-        let dev = self.dev.unsigned_abs() as u16;
-        self.seen = self.seen.max(dev);
-        if self.phase == Phase::Idle {
-            if dev > self.threshold {
-                self.phase = Phase::Active;
-                self.quiet_since = None;
-            }
-        } else if dev <= self.release {
-            let since = *self.quiet_since.get_or_insert(now_ms);
-            if now_ms.wrapping_sub(since) >= self.t.still_ms {
-                self.phase = Phase::Idle;
-                self.phase_ms = now_ms;
-                self.quiet_since = None;
-            }
-        } else {
-            self.quiet_since = None;
+    fn follow(&mut self, s: u16) {
+        let dev = i32::from(s) - i32::from(self.rest);
+        // The bottom: the farthest reading from rest. Either direction until the travel reaches `min_span`, then
+        // only further the same way.
+        let same_way = !self.learned() || (dev > 0) == (self.far > 0);
+        if same_way && dev.unsigned_abs() > self.far.unsigned_abs() {
+            self.far = dev;
         }
-        if self.phase == Phase::Active {
-            depth_colour(dev, self.span()).scale(self.t.brightness)
+        if !self.learned() {
+            self.depth = 0;
+            return;
+        }
+        self.phase = Phase::Ready;
+        // Position along the learned direction: 0 at rest, `travel` at the bottom; the other way counts as rest.
+        let along = if self.far > 0 { dev } else { -dev }.max(0) as u32;
+        let travel = u32::from(self.travel());
+        self.depth = (along * u32::from(DEPTH_FULL) / travel).min(u32::from(DEPTH_FULL)) as u16;
+        // Compared on the counts, not the rounded depth: down at `press_percent` of the travel, up below `release_percent`.
+        if self.down {
+            self.down = along * 100 >= u32::from(self.t.release_percent) * travel;
         } else {
-            let period = (self.t.blink_on_ms + self.t.blink_off_ms).max(1);
-            if now_ms.wrapping_sub(self.phase_ms) % period < self.t.blink_on_ms {
-                Rgb::new(0, 0, 255).scale(self.t.brightness)
-            } else {
-                Rgb::BLACK
-            }
+            self.down = along * 100 >= u32::from(self.t.press_percent) * travel;
         }
     }
 }
 
-/// Full-scale colour of a deflection of `dev` counts in a `span`: red at 0, yellow at half, green at `span` or more.
-pub fn depth_colour(dev: u16, span: u16) -> Rgb {
-    let t = (u32::from(dev) * 510 / u32::from(span.max(1))).min(510);
+/// Full-scale colour of a depth in thousandths: red at 0, yellow at half, green at [`DEPTH_FULL`] or more. One channel
+/// is always at 255, so the LED is never dark.
+pub fn depth_colour(depth: u16) -> Rgb {
+    let t = (u32::from(depth) * 510 / u32::from(DEPTH_FULL)).min(510);
     if t <= 255 {
         Rgb::new(255, t as u8, 0)
     } else {
@@ -376,21 +354,52 @@ impl SupplyGuard {
 }
 
 /// Longest line [`format_line`] writes.
-pub const LINE_MAX: usize = 24;
+pub const LINE_MAX: usize = 40;
 
-/// `"<raw> <deviation> <phase letter>\r\n"`, for example `2048 -12 I`. Returns the length.
-pub fn format_line(raw: u16, dev: i32, letter: u8, out: &mut [u8; LINE_MAX]) -> usize {
+/// The fields of one UART line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Line {
+    pub raw: u16,
+    pub rest: u16,
+    pub bottom: u16,
+    /// Depth, thousandths ([`Poc::depth`]); printed as a whole percentage.
+    pub depth: u16,
+    pub down: bool,
+    pub letter: u8,
+}
+
+impl Line {
+    /// The machine's state with the sample `raw` and a phase letter (the image prints `F` for a tripped supply).
+    pub const fn of(p: &Poc, raw: u16, letter: u8) -> Self {
+        Self {
+            raw,
+            rest: p.rest(),
+            bottom: p.bottom(),
+            depth: p.depth(),
+            down: p.key_down(),
+            letter,
+        }
+    }
+}
+
+/// `"<raw> <rest> <bottom> <depth>% <down|up> <letter>\r\n"`, for example `1730 2048 1650 81% up R`. Returns the
+/// length.
+pub fn format_line(l: &Line, out: &mut [u8; LINE_MAX]) -> usize {
     let mut n = 0;
-    n = put_u32(out, n, u32::from(raw));
-    out[n] = b' ';
-    n += 1;
-    if dev < 0 {
-        out[n] = b'-';
+    for v in [l.raw, l.rest, l.bottom] {
+        n = put_u32(out, n, u32::from(v));
+        out[n] = b' ';
         n += 1;
     }
-    n = put_u32(out, n, dev.unsigned_abs());
+    n = put_u32(out, n, u32::from(l.depth / 10));
+    out[n] = b'%';
+    out[n + 1] = b' ';
+    n += 2;
+    let key: &[u8] = if l.down { b"down" } else { b"up" };
+    out[n..n + key.len()].copy_from_slice(key);
+    n += key.len();
     out[n] = b' ';
-    out[n + 1] = letter;
+    out[n + 1] = l.letter;
     out[n + 2] = b'\r';
     out[n + 3] = b'\n';
     n + 4
