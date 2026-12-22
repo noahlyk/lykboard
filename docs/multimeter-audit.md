@@ -54,7 +54,7 @@ Do this with magnification and the meter **before** the first power-up. USB-C pa
 | 2.2 | F1 pad 1 to pad 2 | well under 1 Ω | F1 not wetted | derived (a PTC, listing 0.1 to 0.4 Ω) |
 | 2.3 | `CC1` (R301 pad 1) to GND, `CC2` (R302 pad 1) to GND | about 5.1 kΩ each | open: bad R or J1 pin; low: a bridge to GND | derived (R301, R302 = 5.1 kΩ) |
 | 2.4 | `CC1` to `CC2` | about 10 kΩ (the two 5.1 kΩ resistors in series through GND), not a short | bridge between J1 A5 and B5 | rule of thumb |
-| 2.5 | `VBUS_RAW` to each of: CC1, CC2, `USB_DP_J` (U303 pin 3), `USB_DM_J` (U303 pin 1) | high or open, never near 0 Ω | a bridge from a power pin onto a signal pin: reflow and wick J1 | rule of thumb |
+| 2.5 | `VBUS_RAW` to each of: CC1, CC2, `USB_DP_J` (U303 pin 3), `USB_DM_J` (U303 pin 1) | high or open, never near 0 Ω | a bridge from a power pin onto a signal pin. Look first at U303 pins 4 and 5, which sit side by side (`USB_DP_J` next to `VBUS_RAW`), then at J1. Suspected cause of the first board never enumerating: D+ read 5 V powered, and Linux logged `Cannot enable. Maybe the USB cable is bad?` | rule of thumb; first board 2026-12-22 |
 | 2.6 | **`D300`, diode mode**: red on GND, black on `VBUS` (`TP1`) | about 0.4 to 0.8 V; reversed leads read OL | OL both ways = not soldered; about 0.6 V with black on GND = **fitted backwards: take it off now** | derived (pin 1 = `VBUS`, pin 2 = GND; pad 1 is the cathode on this footprint, check the silk) |
 | 2.7 | `USB_DP_J` and `USB_DM_J` (U303 pins 3 and 1) to GND | not a short | bridge on J1 or U303 | rule of thumb |
 | 2.8 | U304 pin 2 (`BOOT0`) to GND | not a short unless PP1 is bridged | stray solder at PP1 | repo (PP1 is the BOOT0 pad pair) |
