@@ -103,6 +103,19 @@ const SUPPLY_SETTLE_MS: u32 = 20;
 const REFRESH_MS: u32 = 100;
 /// UART line period.
 const PRINT_MS: u32 = 100;
+/// Low time sent in front of every frame, in the same DMA transfer: 42 bytes x 8 bits x 296 ns = 99.6 us, over the
+/// SK6812's 80 us reset. embassy's SPI write turns SPE off and on at the start of each transfer, and the data pin is
+/// undriven while SPE is off: a glitch there would be read as an extra bit and shift every colour. A reset right
+/// before the data throws such a bit away.
+const LEAD_BYTES: usize = 42;
+/// Power-up colour test, each colour this long: red, green, blue, then the depth colours. A wrong or noisy colour
+/// here means the data line (timing, level shifter, wiring), not the depth logic.
+const TEST_STEP_MS: u32 = 700;
+const TEST_COLOURS: [steno_leds::color::Rgb; 3] = [
+    steno_leds::color::Rgb::new(255, 0, 0),
+    steno_leds::color::Rgb::new(0, 255, 0),
+    steno_leds::color::Rgb::new(0, 0, 255),
+];
 /// The usage the key types (HID keyboard page): `b`.
 const KEY_USAGE: u8 = key::B;
 // The minimum travel is the calibration's own pass mark (`docs/bringup.md`), not a second guess.
@@ -114,6 +127,10 @@ static KEY_DOWN: Signal<CriticalSectionRawMutex, bool> = Signal::new();
 /// A frame buffer the SPI DMA reaches (SRAM1, section `.dma`), not the CPU-only DTCM (as in the app's LED task).
 #[unsafe(link_section = ".dma")]
 static mut FRAME_BUF: core::mem::MaybeUninit<[u8; FRAME_BYTES]> = core::mem::MaybeUninit::uninit();
+/// What goes on the wire: [`LEAD_BYTES`] of low, then the one-pixel frame (with its own reset tail).
+const TX_BYTES: usize = LEAD_BYTES + FRAME_BYTES;
+#[unsafe(link_section = ".dma")]
+static mut TX_BUF: core::mem::MaybeUninit<[u8; TX_BYTES]> = core::mem::MaybeUninit::uninit();
 
 /// A panic or a fault: count it and reset (three in a row leave the board in the bootloader).
 #[panic_handler]
@@ -160,12 +177,23 @@ async fn main(spawner: Spawner) {
         LedIrqs,
         lykboard_board::leds::spi_config(),
     );
+    // Hold the data pin low whenever the SPI does not drive it (SPE off: before the first frame and for a moment at
+    // the start of every transfer). The board has no pull-down on LED_DATA3V3.
+    embassy_stm32::pac::GPIOB
+        .pupdr()
+        .modify(|w| w.set_pupdr(5, embassy_stm32::pac::gpio::vals::Pupdr::PULL_DOWN));
     let mut leds = Leds::new(spi, led_en);
     // SAFETY: the only reference to FRAME_BUF, taken once; the loader does not initialise `.dma`, so it is zeroed
     // here before the reference exists. Zero bytes are a valid (all low) stream, and the reset tail stays zero.
     let buf: &'static mut [u8; FRAME_BYTES] = unsafe {
         let p = addr_of_mut!(FRAME_BUF);
         p.write(core::mem::MaybeUninit::new([0; FRAME_BYTES]));
+        (*p).assume_init_mut()
+    };
+    // SAFETY: as FRAME_BUF: the only reference, zeroed before it exists. The first LEAD_BYTES are never written.
+    let tx: &'static mut [u8; TX_BYTES] = unsafe {
+        let p = addr_of_mut!(TX_BUF);
+        p.write(core::mem::MaybeUninit::new([0; TX_BYTES]));
         (*p).assume_init_mut()
     };
 
@@ -201,7 +229,13 @@ async fn main(spawner: Spawner) {
             watchdog::healthy();
         }
 
-        let colour = poc.update(raw, now);
+        let mut colour = poc.update(raw, now);
+        if let Some(at) = powered_at {
+            let since = now.wrapping_sub(at).saturating_sub(SUPPLY_SETTLE_MS);
+            if let Some(c) = TEST_COLOURS.get((since / TEST_STEP_MS) as usize) {
+                colour = *c;
+            }
+        }
         if poc.key_down() != key_down {
             key_down = poc.key_down();
             KEY_DOWN.signal(key_down);
@@ -223,7 +257,9 @@ async fn main(spawner: Spawner) {
             let mut frame = Frame::BLACK;
             frame.0[0] = colour;
             encode_range(&frame, buf, 0, 1);
-            let _ = leds.send(&buf[..frame_len(1)]).await;
+            let n = frame_len(1);
+            tx[LEAD_BYTES..LEAD_BYTES + n].copy_from_slice(&buf[..n]);
+            let _ = leds.send(&tx[..LEAD_BYTES + n]).await;
             last = colour;
             sent_at = now;
         }
