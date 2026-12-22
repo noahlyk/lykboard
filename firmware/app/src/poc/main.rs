@@ -217,6 +217,9 @@ async fn main(spawner: Spawner) {
             scanner.recover();
             continue;
         }
+        for (d, &k) in DIAG_KEYS.iter().zip(keys.iter()) {
+            d.store(k, core::sync::atomic::Ordering::Relaxed);
+        }
         acc += u32::from(keys[KEY]);
         scans += 1;
         if scans < SCANS_PER_SAMPLE {
@@ -483,6 +486,11 @@ async fn usb_task(mut usb: UsbDevice<'static, Driver<'static>>) -> ! {
 /// IDR / ODR, SPI1 CR1 / CR2 / SR, DMA2 stream 5 CR / NDTR, RCC AHB1ENR / APB2ENR, frames sent, send errors,
 /// last colour (0x00RRGGBB), flags (bit 0 LED supply on), last raw sample, then the first 16 wire bytes after the lead.
 const DIAG_REQUEST: u8 = 0x50;
+/// Vendor IN request: the latest single-scan ADC reading of up to 32 keys from key `wIndex` on (u16 little-endian,
+/// key-table order), for measuring what fitted and empty sensor inputs read.
+const DIAG_KEYS_REQUEST: u8 = 0x51;
+static DIAG_KEYS: [core::sync::atomic::AtomicU16; NUM_KEYS] =
+    [const { core::sync::atomic::AtomicU16::new(0) }; NUM_KEYS];
 static DIAG_FRAMES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static DIAG_ERRORS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static DIAG_COLOUR: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
@@ -501,10 +509,23 @@ impl embassy_usb::Handler for DiagHandler {
     ) -> Option<embassy_usb::control::InResponse<'a>> {
         use core::sync::atomic::Ordering::Relaxed;
         use embassy_usb::control::{Recipient, RequestType};
-        if req.request_type != RequestType::Vendor
-            || req.recipient != Recipient::Device
-            || req.request != DIAG_REQUEST
-        {
+        if req.request_type != RequestType::Vendor || req.recipient != Recipient::Device {
+            return None;
+        }
+        if req.request == DIAG_KEYS_REQUEST {
+            let first = usize::from(req.index).min(NUM_KEYS);
+            let mut n = 0;
+            for k in DIAG_KEYS[first..].iter().take(32) {
+                if n + 2 > buf.len() {
+                    break;
+                }
+                buf[n..n + 2]
+                    .copy_from_slice(&k.load(core::sync::atomic::Ordering::Relaxed).to_le_bytes());
+                n += 2;
+            }
+            return Some(embassy_usb::control::InResponse::Accepted(&buf[..n]));
+        }
+        if req.request != DIAG_REQUEST {
             return None;
         }
         // SAFETY: plain reads of peripheral registers (no read side effects on these).
