@@ -1,56 +1,72 @@
-# One-key proof of concept: key R1C1 and LED1, no calibration
+# One-key proof of concept: key R1C1, LED1 and a `b` key, no calibration
 
 **Temporary image. Nothing here has run on a board** (host-tested logic, cross-compiled and linked only). It exists to
 prove the hardware chain on **one** key before the other 75 arrays are fitted: sensor U1 -> mux U201 -> ADC -> LED1 ->
-level shifter U501. The normal calibration cannot finish with 75 dead sensors (it tolerates 8), so this image has none.
+level shifter U501, and USB HID: the key types `b`. The normal calibration cannot finish with 75 dead sensors (it
+tolerates 8), so this image has none: it learns the key's travel while you use it.
 
 Companion to `docs/minimal-bringup.md` (plan b: R1C1 + LED1, the flying wire R504.2 -> LED1.2, the Q703 bridge). The
 constants below are **proof-of-concept values, not decisions**.
 
 ## 1. What it does
 
-| Situation | LED1 |
-|---|---|
-| first 50 ms (ADC and rail settle), then 500 ms hands-off baseline | off, `LED_EN` low |
-| at rest | **blue**, 0.5 s on / 0.5 s off (a 1 s period; "every .5 s" read as on 0.5 s, off 0.5 s) |
-| key deflected (pressed, moving, or held down) | **red** (barely) -> **yellow** (half) -> **green** (full), continuous |
-| back at rest for 300 ms | blue blink again (starts with the "on" half) |
-| baseline railed (reads at 0 or 4095) or not still | **white** fast blink (0.1 s / 0.1 s), measures again after 2 s |
-| `LED_FAULT` low for 10 ms | LED supply off, tried again after 2 s (UART letter `F`) |
+| Situation | LED1 | `b` |
+|---|---|---|
+| first 50 ms (ADC and rail settle), then 500 ms hands-off baseline | off, `LED_EN` low | up |
+| at rest, or travel not yet learned | **red**, steady | up |
+| pressed | **red** -> **yellow** (half the learned travel) -> **green** (learned bottom), continuous | down at 96 %, up below 92 % |
+| baseline railed (reads at 0 or 4095) or not still | red, steady (UART letter `X`), measures again after 2 s | up |
+| `LED_FAULT` low for 10 ms | LED supply off, tried again after 2 s (UART letter `F`) | unchanged |
 
-- **Self-baseline:** the mean of the first 500 ms is the rest value, its peak-to-peak is the noise. Hands off the key.
-- **Depth** = `|reading - rest|`. It works whichever way the sensor moves (polarity is unknown). It is mapped to 0..1
-  against a span = the larger of 300 counts and the **largest deflection seen since boot** (auto-range). Consequence: the
-  first deep press is green at its deepest point; a later, deeper press rescales everything; a swing smaller than
-  300 counts never reaches full green.
-- **Motion** = deflection above `4 x` the baseline peak-to-peak (at least 24 counts); **rest again** = below half of
-  that for 300 ms (hysteresis). A key that is held down keeps its depth colour.
+- **No blink, never dark.** From the end of the first baseline LED1 is always on; its colour is only the depth: red
+  at depth 0, green at depth 1, a linear blend in between (one channel always at the cap, so yellow at half). Only a
+  `LED_FAULT` trip switches it off.
+- **Top = rest:** the mean of the first 500 ms (hands off the key) is the rest reading, depth 0. Its peak-to-peak is
+  the rest noise; above 150 counts the baseline was not hands-off and is measured again.
+- **Bottom = the farthest reading seen.** Hall sensors can move either way with the press, so the bottom is the
+  reading farthest from rest in **either** direction until that distance (the learned travel) reaches the minimum span,
+  **200 counts** (`MIN_SPAN` of the calibration, `common/src/calib.rs`, the `docs/bringup.md` pass mark; the build
+  asserts they are equal). From then on the direction is fixed and the bottom only moves further that way: the
+  learned travel only grows, never shrinks. Until it reaches 200 counts the depth is 0 and the key cannot press, so
+  noise at rest can never type.
+- **Depth** = distance from rest along the learned direction / learned travel, clamped to 0..1 (a reading the other
+  way from rest is depth 0).
+- **The key:** a USB boot keyboard sends `b` (HID usage 0x05) down when the depth reaches 0.96 (within 4 % of the
+  learned bottom) and up when it falls below 0.92 (4 points of hysteresis), one report per change. **The very first
+  full press types:** while you press, the reading being the farthest yet makes it the bottom, so the depth is 1 as
+  soon as the travel passes 200 counts (on the first press `b` goes down there, before the key bottoms out); it goes
+  up when you let the key rise below 92 % of what that press learned. Later presses use the travel learned so far.
+- A press harder or deeper than any before moves the bottom further, and every later press must reach 96 % of that
+  new bottom. A one-off spike (a knock, a bad read) can therefore make the key harder to activate until replug; the
+  sample is already the mean of 8 scans. Replug re-learns everything.
 - Only LED1 is driven: one pixel (15 bytes + latch). The pixel is the **first** one in the stream, which is LED1 only
   because of the flying wire from R504.2 (chain index 0 is T3/LED71, not fitted). Colours are linear drive values,
   no gamma, scaled so no channel exceeds 40 of 255 (15.7 %, 1.9 mA per colour, about 3.8 mA at yellow).
-- USB carries **only** the DFU runtime interface (`1209:0001`, product "lykboard PoC one key"), so `dfu-util -e` and
-  `cargo fw-poc-flash` can send it back to the bootloader. No keyboard, no brain link, no calib protocol.
+- USB (`1209:0001`, product "lykboard PoC one key"): interface 0 is a boot keyboard (the standard 8-byte boot report
+  descriptor, so BIOS and OS see the same report), interface 1 the DFU runtime, so `dfu-util -e` and
+  `cargo fw-poc-flash` can send it back to the bootloader. No brain link, no calib protocol.
 
 ## 2. Constants (all in `Tuning::POC`, `firmware/poc/src/lib.rs`; the glue ones in `firmware/app/src/poc/main.rs`)
+
+They describe the key and its sensor, not timing: where rest is, how much noise is allowed there, how far the key
+must move before it counts, and where on the learned travel it presses and releases.
 
 | Constant | Value | Meaning |
 |---|---|---|
 | `startup_ms` | 50 | samples ignored after the first one |
 | `baseline_ms` | 500 | hands-off window for rest and noise |
 | `rail_margin` | 32 | rest within 32 counts of 0 / 4095 = bad (dead, unfitted or railed sensor) |
-| `max_rest_noise` | 150 | baseline peak-to-peak above this = not still: measure again |
-| `noise_k` | 4 | motion starts at `noise_k` x peak-to-peak |
-| `min_threshold` | 24 | ... but never below 24 counts |
-| `release_percent` | 50 | back at rest below 50 % of the start threshold |
-| `still_ms` | 300 | ... for this long |
-| `min_span` | 300 | smallest colour span (counts) |
-| `blink_on_ms` / `blink_off_ms` | 500 / 500 | idle blink |
-| `bad_blink_ms` / `retry_ms` | 100 / 2000 | white blink, and when it measures again |
+| `max_rest_noise` | 150 | noise floor: baseline peak-to-peak above this = not still: measure again ... |
+| `retry_ms` | 2000 | ... after this long |
+| `min_span` | 200 | minimum travel (counts) before depth and key are live; = `MIN_SPAN` |
+| `press_percent` | 96 | `b` down at this share of the learned travel |
+| `release_percent` | 92 | `b` up below this share |
 | `brightness` | 40 | largest colour channel value sent (of 255) |
 | `fault_ms` / `fault_retry_ms` | 10 / 2000 | `LED_FAULT` low this long: supply off; retry |
 | `SCANS_PER_SAMPLE` | 8 | one sample = mean of 8 scans 125 us apart = 1 ms |
 | `SUPPLY_SETTLE_MS` | 20 | after `LED_EN` high, before the first frame |
 | `REFRESH_MS` / `PRINT_MS` | 100 / 100 | LED resent at least this often; UART line period |
+| `KEY_USAGE` | 0x05 | the key's HID usage (`b`) |
 
 ## 3. Before you flash
 
@@ -66,7 +82,7 @@ constants below are **proof-of-concept values, not decisions**.
 From `firmware/` (`CARGO_BUILD_JOBS=4 nice -n 10` if the PC is busy):
 
 ```
-cargo fw-poc-build     # target/thumbv7em-none-eabihf/release/lykboard-poc (27 KB image)
+cargo fw-poc-build     # target/thumbv7em-none-eabihf/release/lykboard-poc (30 KB image)
 cargo fw-poc-flash     # builds, objcopy -> .bin, dfu-util -d 1209:0001,1209:0002 -w -D lykboard-poc.bin (tools/flash.sh)
 ```
 
@@ -99,27 +115,35 @@ U1, R1, C1, C101, U201, C201, R340-R342. The bootloader is not changed by this b
 **LED:** step by step, from plug-in (times from the app start; the bootloader adds a few ms):
 
 1. 0 to 0.55 s: LED dark, `TP19` (`LED_5V`) 0 V.
-2. At 0.55 s `LED_EN` goes high: `TP19` rises to about 4.5-5 V. About 20 ms later the first frame: LED1 blue.
-3. Blue 0.5 s on, 0.5 s off, forever, while the key is untouched.
-4. Press (or bring a magnet to U1): red as soon as the deflection passes the threshold, then yellow, then green at
-   the deepest point; it follows the key up and down.
-5. Let go and keep still: 0.3 s later the blue blink returns, starting "on".
-6. Rail faults: white fast blink = the baseline read 0 or 4095, or moved: see section 6.
+2. At 0.55 s `LED_EN` goes high: `TP19` rises to about 4.5-5 V. About 20 ms later the first frame: LED1 red, and it
+   stays on from now on.
+3. First press (or bring a magnet to U1): red until the reading is 200 counts from rest, then green at once (the
+   reading is the deepest yet, so it is the bottom) and `b` is typed; green follows the key to the bottom.
+4. Let the key rise: yellow, then red at rest; `b` is released below 92 % of the travel.
+5. Every later press: red -> yellow -> green against the travel learned so far; `b` at 96 %.
+6. Red forever and the UART letter stays `L` = the key never moved 200 counts; letter `X` = bad baseline: see
+   section 6.
 
-**UART (TP16):** one line per 100 ms, `<raw> <deviation> <letter>`, for example `2051 -3 I`.
+**Keyboard:** open any text field (or `sudo evtest`, `xev`, `wev`): each full press gives one `b`; a held key
+auto-repeats on the host, as any keyboard. `lsusb -v -d 1209:0001` lists interface 0 class 3 (HID, boot keyboard)
+and interface 1 class 0xFE (DFU runtime).
+
+**UART (TP16):** one line per 100 ms, `<raw> <rest> <bottom> <depth>% <up|down> <letter>`, for example
+`1730 2048 1650 79% up R`.
 
 | Letter | State |
 |---|---|
 | `S` | first 50 ms |
 | `C` | baseline (500 ms) |
-| `I` | idle (blue blink) |
-| `A` | active (depth colour) |
-| `X` | bad baseline (white blink) |
+| `L` | learning: rest known, the travel not yet 200 counts (depth 0, no key) |
+| `R` | ready: travel learned, depth and key live |
+| `X` | bad baseline (railed or not still), measured again after 2 s |
 | `F` | LED supply tripped by `LED_FAULT` |
 
-`raw` is the mean of 8 scans, 0..4095. **Polarity:** press the key; if `deviation` goes negative, the output falls with
-press. Write down rest, bottom reading and the sign: that answers `docs/bringup.md` B step 5 for this key (swing of at
-least 200 counts is the pass mark; `raw` at 0 or 4095 at the bottom means clipping).
+`raw` is the mean of 8 scans, 0..4095; `bottom` is the farthest reading seen (equal to `rest` before any travel).
+**Polarity:** if `bottom` is below `rest`, the output falls with press. Write down rest, bottom and the direction:
+that answers `docs/bringup.md` B step 5 for this key (swing `|bottom - rest|` of at least 200 counts is the pass
+mark; `raw` at 0 or 4095 at the bottom means clipping).
 
 ## 6. If nothing happens
 
@@ -129,21 +153,24 @@ section 4); nothing = power, USB-C, U304, crystal.
 | Symptom | Check (meter unless "scope") |
 |---|---|
 | no UART line | TP16 to adapter RX, GND TP12, 115200; the image running (`lsusb`); no line but `1209:0001` means PA9 / TP16 wiring |
-| `raw` 0 or 4095, letter `X` | **TP23** (`+3V3S`) must be about 3.3 V: 0 V = Q703 missing and not bridged, or `SENS_OFF` high. **TP3** (`+3V3A`) and **TP2** (`+3V3`): 3.2-3.4 V. Sensor output (C101 pad on `SENSE_R1C1`, or U1 pin 2): 0.2-3.1 V, moves with a magnet. U201 pin 16 = `+3V3S`, pins 6-8 GND |
+| `raw` 0 or 4095, letter `X` (LED red, steady) | **TP23** (`+3V3S`) must be about 3.3 V: 0 V = Q703 missing and not bridged, or `SENS_OFF` high. **TP3** (`+3V3A`) and **TP2** (`+3V3`): 3.2-3.4 V. Sensor output (C101 pad on `SENSE_R1C1`, or U1 pin 2): 0.2-3.1 V, moves with a magnet. U201 pin 16 = `+3V3S`, pins 6-8 GND |
 | `raw` frozen or jumping over the whole range | scope **TP11** (`SCAN_STROBE`): a pulse every 125 us, about 48 us high; no pulses = ADC / scan not running. Scope **TP9** (`MUX0_OUT`) against TP11: during the first eighth of the scan it shows the key's level; the other seven channels float (unfitted sensors) and may show anything, which does not matter. Selects **TP6 / TP7 / TP8** step through 000..111 |
-| `raw` steady but never moves | magnet missing or too far; sensor U1 orientation (SOT-23: pin 1 VDD, pin 2 OUT, pin 3 GND); R1 2.2 k / C101 22 n / C1 100 n fitted; U201 pin 13 = `SENSE_R1C1` |
-| `raw` fine, blue never shows, `TP19` stays 0 V | `LED_EN` (PB8, U500 pin 3, R501 100 k pull-down): 3.3 V at U500 pin 3 after 0.55 s? If yes, U500 (pin 1 `SYS` must be about 4.5-5 V, pin 2 GND) and R500 75 k on pin 5. UART letter `F` plus `TP19` pulsing every 2 s = `LED_FAULT` (U300 pin 43 = PE13, U500 pin 4) low: a short or overload on `LED_5V` |
+| `raw` steady but never moves (letter stays `L`) | magnet missing or too far; sensor U1 orientation (SOT-23: pin 1 VDD, pin 2 OUT, pin 3 GND); R1 2.2 k / C101 22 n / C1 100 n fitted; U201 pin 13 = `SENSE_R1C1` |
+| `raw` fine, LED never lights, `TP19` stays 0 V | `LED_EN` (PB8, U500 pin 3, R501 100 k pull-down): 3.3 V at U500 pin 3 after 0.55 s? If yes, U500 (pin 1 `SYS` must be about 4.5-5 V, pin 2 GND) and R500 75 k on pin 5. UART letter `F` plus `TP19` pulsing every 2 s = `LED_FAULT` (U300 pin 43 = PE13, U500 pin 4) low: a short or overload on `LED_5V` |
 | `TP19` fine, nothing on **TP20** | scope TP20 (`LED_DATA5V`): bursts of about 164 us (69 bytes at 3.375 MHz), idle low, 0 / 5 V. Flat low: PB5 (U501 pin 2 = `LED_DATA3V3`, R503), U501 supply (`LED_5V` on pin 5) and GND (pins 1 and 3) |
 | TP20 shows bursts but LED1 dark | the wire R504.2 -> LED1.2 (scope on LED1 pad 2: same burst, 330 ohm in front); LED1 5 V (pad 3) and GND (pad 1) at the pads; LED mounted the right way up (pad 4 = DOUT); C601 present |
-| LED1 lights the wrong colour | SK6812 wants G, R, B; the encoder sends G, R, B (`steno_leds::encode`). A swapped red and green means a different part order; blue only blinking with no red/green means pads |
+| LED1 lights the wrong colour | SK6812 wants G, R, B; the encoder sends G, R, B (`steno_leds::encode`). Green at rest turning red with the press means red and green are swapped (a different part order); blue anywhere means a wrong order or pads (the image never sends blue) |
+| LED and UART fine, no `b` | `lsusb -v -d 1209:0001`: interface 0 must be HID boot keyboard. Letter `R` and `down` on the UART but nothing typed = host side (another window has focus, a keyboard layout without `b` on usage 0x05). `down` never shows = the press does not reach 96 % of the learned bottom: a knock or spike learned a bottom the key cannot reach; replug |
 | LED flickers or random colours | data edges (scope TP20: `docs/leds.md` timing: T0H 296 ns, T1H 889 ns, period 1481 ns); 5 V droop at `TP19` during a frame |
 | board resets every few seconds | watchdog or crash loop (3 in a row = bootloader). Scope TP2 for a collapsing rail when the LED supply switches on (500 mA USB budget) |
 
 ## 7. What is NOT verified (all of it is unrun)
 
 - Nothing ran on a board: not the clock tree, the scan, the ADC, USB, the SPI/DMA LED path, `LED_EN`, the fault pin.
-- **Sensor polarity, rest level and swing** under a Jade magnet. Auto-range exists because of this; thresholds
-  (`noise_k`, `min_threshold`, `min_span`) are guesses.
+- **Sensor polarity, rest level and swing** under a Jade magnet. The travel learning exists because of this;
+  `min_span` (200, the calibration's own guess) and the 96 % / 92 % points are not measured.
+- **USB keyboard:** the HID interface and the boot descriptor never enumerated on a host. The report is sent from its
+  own task and only once a host configured the device; a blocked endpoint cannot stall the scan (not tested).
 - **Mux channel mapping** (R1C1 = U201 channel X0 = select 000) comes from the generated key table; the build asserts
   it, the board is not measured. The bootloader reads the same channel at power-up.
 - **Floating inputs.** The other nine muxes' outputs and U201's channels 1-7 float. The scan reads them and ignores the
@@ -161,7 +188,9 @@ section 4); nothing = power, USB-C, U304, crystal.
 - **USB HS PHY code**, the DFU runtime and `dfu-util -e` never ran. If the USB init wedged, the watchdog resets the board
   and after three the bootloader (which uses the same PHY code) takes over.
 - Supply current: SYS, U500's 350 mA limit and the BQ24075 without a cell (`docs/minimal-bringup.md`).
-- No drift tracking: a rest value that drifts by more than the threshold during a long session looks like a press;
-  replug to re-measure.
+- No drift tracking: a rest value that drifts during a long session shifts the depth (and could hold `b` down if it
+  drifts 92 % of the travel); replug to re-measure.
+- Learned bottom outliers: the bottom only grows, so one spike past the real bottom raises the activation point for
+  good (until replug). Not filtered beyond the 8-scan mean.
 - The bootloader's key rule (R1C1 "held" if more than 600 counts from 2048): not changed, depends on the unknown rest
   level.
