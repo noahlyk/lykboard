@@ -50,6 +50,7 @@ use embassy_executor::Spawner;
 use embassy_futures::select::select;
 use embassy_stm32::bind_interrupts;
 use embassy_stm32::flash::{Blocking, Flash};
+use embassy_stm32::pac;
 use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::Timer;
@@ -172,7 +173,57 @@ async fn main(spawner: Spawner) {
         Timer::after_millis(dfu::RESET_AFTER_MS).await;
     })
     .await;
+    if app_valid() {
+        start_new_app().await;
+    }
     cortex_m::peripheral::SCB::sys_reset();
+}
+
+/// Starts the freshly written app without a chip reset. On the first board a software reset right after a USB
+/// download latched BOOT0 high (SYSCFG_MEMRMP.MEM_BOOT = 1) and ran ST's ROM loader, which cannot do USB with a
+/// 25 MHz crystal: the board looked dead until replugged (2026-12-22). No reset means BOOT0 is not sampled.
+/// The app starts from a reset-like state: USB detached, every peripheral reset, no interrupt enabled or pending,
+/// SysTick off. The clocks stay on: embassy-stm32's RCC init switches to HSI before it reconfigures the PLL.
+async fn start_new_app() -> ! {
+    const OTG_HS_DCTL: *mut u32 = 0x4004_0804 as *mut u32;
+    const DCTL_SDIS: u32 = 1 << 1;
+    // SAFETY: soft disconnect of the OTG_HS core, which this bootloader owns; the USB future has been dropped.
+    unsafe { OTG_HS_DCTL.write_volatile(OTG_HS_DCTL.read_volatile() | DCTL_SDIS) };
+    // Let the host see the detach before the app attaches again.
+    Timer::after_millis(50).await;
+    cortex_m::interrupt::disable();
+    // SAFETY: interrupts are off and nothing runs after this but the jump. Same sequence as ST's HAL_DeInit
+    // (force-reset then release every bus), plus the NVIC and SysTick cleanup an app start needs.
+    unsafe {
+        let syst = &*cortex_m::peripheral::SYST::PTR;
+        syst.csr.write(0);
+        let nvic = &*cortex_m::peripheral::NVIC::PTR;
+        for i in 0..8 {
+            nvic.icer[i].write(u32::MAX);
+            nvic.icpr[i].write(u32::MAX);
+        }
+        let rcc = pac::RCC;
+        rcc.ahb1rstr()
+            .write_value(pac::rcc::regs::Ahb1rstr(u32::MAX));
+        rcc.ahb1rstr().write_value(pac::rcc::regs::Ahb1rstr(0));
+        rcc.ahb2rstr()
+            .write_value(pac::rcc::regs::Ahb2rstr(u32::MAX));
+        rcc.ahb2rstr().write_value(pac::rcc::regs::Ahb2rstr(0));
+        rcc.ahb3rstr()
+            .write_value(pac::rcc::regs::Ahb3rstr(u32::MAX));
+        rcc.ahb3rstr().write_value(pac::rcc::regs::Ahb3rstr(0));
+        rcc.apb1rstr()
+            .write_value(pac::rcc::regs::Apb1rstr(u32::MAX));
+        rcc.apb1rstr().write_value(pac::rcc::regs::Apb1rstr(0));
+        rcc.apb2rstr()
+            .write_value(pac::rcc::regs::Apb2rstr(u32::MAX));
+        rcc.apb2rstr().write_value(pac::rcc::regs::Apb2rstr(0));
+        cortex_m::asm::dsb();
+        cortex_m::asm::isb();
+        // The app's runtime does not clear PRIMASK: give it interrupts back (nothing is enabled in the NVIC).
+        cortex_m::interrupt::enable();
+    }
+    jump_to_app()
 }
 
 /// Writes the downloaded image into the app region, erasing each sector just before its first row is written.
