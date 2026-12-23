@@ -296,6 +296,21 @@ async fn main(spawner: Spawner) {
             last = (Rgb::BLACK, DEPTH_SYMBOLS);
             sent_at = now.wrapping_sub(REFRESH_MS);
         }
+        #[cfg(feature = "led-stb")]
+        {
+            static mut STEADY_ON: bool = false;
+            let want = DIAG_STEADY.load(core::sync::atomic::Ordering::Relaxed);
+            // SAFETY: only this loop touches STEADY_ON.
+            let on_now = unsafe { STEADY_ON };
+            if want != on_now {
+                leds.steady(if want { 128 } else { 0 }, 256);
+                // SAFETY: as above.
+                unsafe { STEADY_ON = want };
+            }
+            if want {
+                continue;
+            }
+        }
         // LED1 gets the colour as the first (only) pixel of the frame; every later LED of the chain is not fitted.
         if let Some(at) = powered_at
             && now.wrapping_sub(at) >= SUPPLY_SETTLE_MS
@@ -546,6 +561,10 @@ const DIAG_PB5_HOLD_REQUEST: u8 = 0x54;
 /// `wValue` 1 = drive high and release (for a pull-down), 0 = drive low and release (for a pull-up). One byte: bit k
 /// set = the pin still at the driven level at the k-th read (about 2, 5, 20, 100 and 500 us after release).
 const DIAG_DECAY_REQUEST: u8 = 0x55;
+/// Vendor IN request (led-stb): `wValue` = 1 runs the data line as a steady 50 % PWM (128 of 256 ticks, about 844 kHz)
+/// for a DC meter at R503.1 (expect about half of 3.3 V), LD and LED pad 2 (about half of 5 V); 0 goes back to frames.
+const DIAG_STEADY_REQUEST: u8 = 0x56;
+static DIAG_STEADY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 fn any_pin_decay(id: u16, high: bool) -> u8 {
     const US: u32 = 216;
@@ -765,6 +784,11 @@ impl embassy_usb::Handler for DiagHandler {
         use embassy_usb::control::{Recipient, RequestType};
         if req.request_type != RequestType::Vendor || req.recipient != Recipient::Device {
             return None;
+        }
+        if req.request == DIAG_STEADY_REQUEST {
+            DIAG_STEADY.store(req.value == 1, core::sync::atomic::Ordering::Relaxed);
+            buf[0] = u8::from(req.value == 1);
+            return Some(embassy_usb::control::InResponse::Accepted(&buf[..1]));
         }
         if req.request == DIAG_DECAY_REQUEST {
             buf[0] = any_pin_decay(req.index, req.value == 1);

@@ -1,9 +1,12 @@
 //! LED data on the STB test pad (PE10) from timer TIM1, for the first board (feature `led-stb`).
 //!
-//! That board's F723 PB5 (the SPI1 MOSI the LED chain is routed to) does not reach its pad (USB decay test
-//! 2026-12-23), so a wire joins the STB pad (TP11, PE10, LQFP-100 pin 40) to R503 pad 1 (LED_DATA3V3, before the
-//! level shifter U501). PE10 has no SPI function; it is TIM1_CH2N (AF1), so each LED bit is one PWM period whose high
-//! time says 0 or 1. CCR2 is preloaded: the next bit is written during the current one, polling the update flag, with
+//! Added while the first board's dark LED was blamed on PB5 (a decay test that relied on R503 pulling the line low;
+//! R503 does not). PB5 works: driven high and low with PE10 listening on the same line, PE10 followed. The real fault
+//! was a damaged level shifter U501, now replaced. The first board still has the wire from the STB pad (TP11, PE10,
+//! LQFP-100 pin 40) to R503 pad 1 (LED_DATA3V3, before U501), so with that wire fitted either this driver (PE10)
+//! or the SPI on PB5 must drive the line, never both (the scan strobe on PE10 would fight PB5).
+//!
+//! PE10 has no SPI function; it is TIM1_CH2N (AF1), so each LED bit is one PWM period whose high time says 0 or 1. CCR2 is preloaded: the next bit is written during the current one, polling the update flag, with
 //! interrupts off (24 bits x about 1.25 us per LED). Polled, so it suits a few LEDs (the one-key image), not the full
 //! 76-LED frame of the app (that would need the update DMA).
 //!
@@ -97,6 +100,18 @@ impl<'d> TimLeds<'d> {
         g.moder()
             .modify(|w| w.set_moder(10, pac::gpio::vals::Moder::ALTERNATE));
         Self { en }
+    }
+
+    /// Meter test: the data line runs a steady PWM with `high` ticks of `period` (0 stops it, line low), so a DC meter
+    /// reads the duty times the high level at every point of the data path. `send` must not run meanwhile.
+    pub fn steady(&mut self, high: u32, period: u32) {
+        // SAFETY: TIM1 registers only (owned by this driver).
+        unsafe {
+            let w = |off: usize, v: u32| ((TIM1 + off) as *mut u32).write_volatile(v);
+            w(ARR, period.max(2) - 1);
+            w(CCR2, high);
+            w(EGR, 1);
+        }
     }
 
     /// Switch the LED supply on or off.

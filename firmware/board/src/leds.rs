@@ -27,7 +27,9 @@ use steno_leds::encode::{self, pick_divisor};
 pub const LED_DATA: (u8, u8) = (b'B', 5);
 /// Data pin with `led-pe6`: SPI4 MOSI on PE6 (LQFP-100 pin 5).
 ///
-/// Wired to R503 pad 1 on the first board, whose PB5 does not reach its pad (USB decay test 2026-12-23: PB5 stays high like an unconnected pin, every other pulled pin drains).
+/// An alternative LED data pin, added while the first board's dark LED was blamed on PB5. That was wrong: PB5 works
+/// (driven high and low, PE10 on the same line followed it), the fault was a damaged level shifter U501. Kept as an
+/// option for a board whose PB5 really is lost; needs a wire from PE6 to R503 pad 1.
 #[cfg(feature = "led-pe6")]
 pub const LED_DATA: (u8, u8) = (b'E', 6);
 /// Load-switch enable: port letter, pin.
