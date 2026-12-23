@@ -130,8 +130,13 @@ bind_interrupts!(struct RadioIrqs {
 });
 
 // The LED chain's SPI1 TX DMA (DMA2 stream 5); the scan's ADC streams 0 / 2 / 4 are polled and untouched.
+#[cfg(not(feature = "led-pe6"))]
 bind_interrupts!(struct LedIrqs {
     DMA2_STREAM5 => embassy_stm32::dma::InterruptHandler<embassy_stm32::peripherals::DMA2_CH5>;
+});
+#[cfg(feature = "led-pe6")]
+bind_interrupts!(struct LedIrqs {
+    DMA2_STREAM1 => embassy_stm32::dma::InterruptHandler<embassy_stm32::peripherals::DMA2_CH1>;
 });
 
 const VERSION: &str = env!("STENO_FW_VERSION");

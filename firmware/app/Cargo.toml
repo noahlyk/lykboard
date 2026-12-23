@@ -53,6 +53,8 @@ wireless = ["lykboard-board/wireless", "dep:radio_link", "dep:embedded-io-async"
 # Lock the scan to the USB start-of-frame (`steno_common::sof`, app/src/sof.rs). Host-simulated only: OFF until the
 # bench shows it helps (`docs/bringup.md` B9a).
 sof_lock = ["lykboard-board/sof"]
+# First board: LED data on PE6 (SPI4) through a wire to R503 pad 1, because PB5 is dead (board/src/leds.rs).
+led-pe6 = ["lykboard-board/led-pe6"]
 
 [dependencies.radio_link]
 package = "lykboard-radio-link"

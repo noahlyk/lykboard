@@ -21,6 +21,9 @@ wireless = ["dep:radio_link"]
 # Stamp every USB start-of-frame with the cycle counter in the OTG interrupt (`sof_latest`), for the app's `sof_lock`.
 # Costs one short interrupt every 125 us; off by default.
 sof = []
+# First board only: the F723's PB5 (pin 91) does not reach its pad, so the LED data goes out on SPI4 MOSI = PE6
+# (pin 5, unconnected on the board) and a wire joins PE6 to R503 pad 1 (LED_DATA3V3). See board/src/leds.rs.
+led-pe6 = []
 
 [dependencies.radio_link]
 package = "lykboard-radio-link"

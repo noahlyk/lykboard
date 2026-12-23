@@ -23,15 +23,31 @@ use steno_common::clocks::PCLK2_HZ;
 use steno_leds::encode::{self, pick_divisor};
 
 /// Data pin: port letter, pin.
+#[cfg(not(feature = "led-pe6"))]
 pub const LED_DATA: (u8, u8) = (b'B', 5);
+/// Data pin with `led-pe6`: SPI4 MOSI on PE6 (LQFP-100 pin 5).
+///
+/// Wired to R503 pad 1 on the first board, whose PB5 does not reach its pad (USB decay test 2026-12-23: PB5 stays high like an unconnected pin, every other pulled pin drains).
+#[cfg(feature = "led-pe6")]
+pub const LED_DATA: (u8, u8) = (b'E', 6);
 /// Load-switch enable: port letter, pin.
 pub const LED_EN: (u8, u8) = (b'B', 8);
 
 /// `(SPI1, data pin, TX DMA stream, LED_EN pin)` from the peripherals. The one place that names them.
+#[cfg(not(feature = "led-pe6"))]
 #[macro_export]
 macro_rules! led_pins {
     ($p:ident) => {
         ($p.SPI1, $p.PB5, $p.DMA2_CH5, $p.PB8)
+    };
+}
+/// `led-pe6`: SPI4 (APB2 like SPI1, so the same divisor and timing), PE6, DMA2 stream 1 channel 4 (the ADCs use
+/// streams 0 / 2 / 4).
+#[cfg(feature = "led-pe6")]
+#[macro_export]
+macro_rules! led_pins {
+    ($p:ident) => {
+        ($p.SPI4, $p.PE6, $p.DMA2_CH1, $p.PB8)
     };
 }
 

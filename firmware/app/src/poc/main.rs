@@ -86,8 +86,13 @@ bind_interrupts!(struct Irqs {
 });
 
 // The LED chain's SPI1 TX DMA (DMA2 stream 5), as in the app.
+#[cfg(not(feature = "led-pe6"))]
 bind_interrupts!(struct LedIrqs {
     DMA2_STREAM5 => embassy_stm32::dma::InterruptHandler<embassy_stm32::peripherals::DMA2_CH5>;
+});
+#[cfg(feature = "led-pe6")]
+bind_interrupts!(struct LedIrqs {
+    DMA2_STREAM1 => embassy_stm32::dma::InterruptHandler<embassy_stm32::peripherals::DMA2_CH1>;
 });
 
 const VERSION: &str = env!("STENO_FW_VERSION");
@@ -185,9 +190,20 @@ async fn main(spawner: Spawner) {
     );
     // Hold the data pin low whenever the SPI does not drive it (SPE off: before the first frame and for a moment at
     // the start of every transfer). The board has no pull-down on LED_DATA3V3.
-    embassy_stm32::pac::GPIOB
-        .pupdr()
-        .modify(|w| w.set_pupdr(5, embassy_stm32::pac::gpio::vals::Pupdr::PULL_DOWN));
+    {
+        let (port, pin) = lykboard_board::leds::LED_DATA;
+        let gpio = if port == b'E' {
+            embassy_stm32::pac::GPIOE
+        } else {
+            embassy_stm32::pac::GPIOB
+        };
+        gpio.pupdr().modify(|w| {
+            w.set_pupdr(
+                usize::from(pin),
+                embassy_stm32::pac::gpio::vals::Pupdr::PULL_DOWN,
+            );
+        });
+    }
     let mut leds = Leds::new(spi, led_en);
     // SAFETY: the only reference to TX_BUF, taken once; the loader does not initialise `.dma`, so it is zeroed here
     // before the reference exists. Only the pixel bytes are ever written: the lead and the reset tail stay low.
@@ -489,6 +505,221 @@ const DIAG_REQUEST: u8 = 0x50;
 /// Vendor IN request: the latest single-scan ADC reading of up to 32 keys from key `wIndex` on (u16 little-endian,
 /// key-table order), for measuring what fitted and empty sensor inputs read.
 const DIAG_KEYS_REQUEST: u8 = 0x51;
+/// Vendor IN request: is the leg of PB5 (LED data) / PB8 (LED_EN) soldered to its trace? Three bytes (PB5, PB8 and
+/// the unconnected PB4 as a reference):
+/// bit k set = the pin still read high k-th read after being driven high and released (reads at about 2, 5, 20 and
+/// 100 us). Each trace has a 100 k pull-down (R503, R501), so a connected pin reads low within a few us; a lifted
+/// leg has nothing to discharge it and stays high.
+const DIAG_PIN_REQUEST: u8 = 0x52;
+/// Vendor IN request: bridge scan of every GPIO of ports A-E except [`SCAN_KEEP`]. Each test pin is driven high in turn
+/// with all others pulled down, then low with all others pulled up; every other pin that follows is reported as
+/// `[driver, follower, pass]` (pin id = port x 16 + pin, port A = 0; pass 0 = high, 1 = low). Interrupts are off for
+/// the few ms it takes; every register is restored.
+const DIAG_BRIDGE_REQUEST: u8 = 0x53;
+/// Vendor IN request: `wValue` 1 holds PB5 (LED data) as a plain output, high, so a meter on R503.1 shows whether the
+/// pin reaches the board; 0 gives it back to the SPI. Returns one byte, the PB5 input level.
+const DIAG_PB5_HOLD_REQUEST: u8 = 0x54;
+/// Vendor IN request: the decay test of [`DIAG_PIN_REQUEST`] on any pin. `wIndex` = pin id (port x 16 + pin, A = 0),
+/// `wValue` 1 = drive high and release (for a pull-down), 0 = drive low and release (for a pull-up). One byte: bit k
+/// set = the pin still at the driven level at the k-th read (about 2, 5, 20, 100 and 500 us after release).
+const DIAG_DECAY_REQUEST: u8 = 0x55;
+
+fn any_pin_decay(id: u16, high: bool) -> u8 {
+    const US: u32 = 216;
+    let (port, pin) = (usize::from(id / 16), usize::from(id % 16));
+    if port >= GPIO_BASES.len() || SCAN_KEEP.contains(&(port, pin)) {
+        return 0xFF;
+    }
+    let b = GPIO_BASES[port];
+    let field = 3u32 << (2 * pin);
+    let mut bits = 0u8;
+    // SAFETY: one GPIO pin's MODER / PUPDR / ODR bits, interrupts off, all put back.
+    cortex_m::interrupt::free(|_| unsafe {
+        let r = |off: usize| ((b + off) as *const u32).read_volatile();
+        let w = |off: usize, v: u32| ((b + off) as *mut u32).write_volatile(v);
+        let (moder, pupdr, odr) = (r(0x00), r(0x0C), r(0x14));
+        w(0x0C, pupdr & !field);
+        w(
+            0x14,
+            if high {
+                odr | 1 << pin
+            } else {
+                odr & !(1 << pin)
+            },
+        );
+        w(0x00, (moder & !field) | 1 << (2 * pin));
+        cortex_m::asm::delay(10 * US);
+        w(0x00, moder & !field);
+        for (k, wait) in [2u32, 3, 15, 80, 400].into_iter().enumerate() {
+            cortex_m::asm::delay(wait * US);
+            if (r(0x10) >> pin & 1 == 1) == high {
+                bits |= 1 << k;
+            }
+        }
+        w(0x14, odr);
+        w(0x0C, pupdr);
+        w(0x00, moder);
+    });
+    bits
+}
+/// Pins the scans never touch: USB FS (PA11 / PA12, behind the USB switch), SWD (PA13 / PA14), USB HS PHY (PB14 / PB15).
+const SCAN_KEEP: [(usize, usize); 6] = [(0, 11), (0, 12), (0, 13), (0, 14), (1, 14), (1, 15)];
+const GPIO_BASES: [usize; 5] = [
+    0x4002_0000,
+    0x4002_0400,
+    0x4002_0800,
+    0x4002_0C00,
+    0x4002_1000,
+];
+
+fn bridge_scan(out: &mut [u8]) -> usize {
+    const US: u32 = 216;
+    let mut mask = [0u32; 5];
+    for (p, m) in mask.iter_mut().enumerate() {
+        for n in 0..16 {
+            if !SCAN_KEEP.contains(&(p, n)) {
+                *m |= 1 << n;
+            }
+        }
+    }
+    let mut len = 0;
+    // SAFETY: GPIO registers of ports A-E only, interrupts off, every register saved first and restored at the end.
+    cortex_m::interrupt::free(|_| unsafe {
+        let rd = |b: usize, off: usize| ((b + off) as *const u32).read_volatile();
+        let wr = |b: usize, off: usize, v: u32| ((b + off) as *mut u32).write_volatile(v);
+        let saved: [[u32; 3]; 5] = core::array::from_fn(|p| {
+            let b = GPIO_BASES[p];
+            [rd(b, 0x00), rd(b, 0x0C), rd(b, 0x14)]
+        });
+        for (pass, pull, high) in [(0u8, 0b10u32, true), (1u8, 0b01u32, false)] {
+            for p in 0..5 {
+                let (mut moder, mut pupdr) = (saved[p][0], saved[p][1]);
+                for n in 0..16 {
+                    if mask[p] >> n & 1 == 1 {
+                        moder &= !(3 << (2 * n));
+                        pupdr = (pupdr & !(3 << (2 * n))) | pull << (2 * n);
+                    }
+                }
+                wr(GPIO_BASES[p], 0x0C, pupdr);
+                wr(GPIO_BASES[p], 0x00, moder);
+            }
+            // the key lines carry 22 nF: give every pull time to settle (40 k x 22 nF = 0.9 ms)
+            cortex_m::asm::delay(5_000 * US);
+            for dp in 0..5 {
+                for dn in 0..16 {
+                    if mask[dp] >> dn & 1 == 0 {
+                        continue;
+                    }
+                    let b = GPIO_BASES[dp];
+                    let before: [u32; 5] =
+                        core::array::from_fn(|p| rd(GPIO_BASES[p], 0x10) & mask[p]);
+                    let odr = rd(b, 0x14);
+                    wr(
+                        b,
+                        0x14,
+                        if high {
+                            odr | 1 << dn
+                        } else {
+                            odr & !(1 << dn)
+                        },
+                    );
+                    let m = rd(b, 0x00);
+                    wr(b, 0x00, (m & !(3 << (2 * dn))) | 1 << (2 * dn));
+                    cortex_m::asm::delay(5 * US);
+                    let during: [u32; 5] =
+                        core::array::from_fn(|p| rd(GPIO_BASES[p], 0x10) & mask[p]);
+                    wr(b, 0x00, m);
+                    wr(b, 0x14, odr);
+                    cortex_m::asm::delay(30 * US);
+                    let after: [u32; 5] =
+                        core::array::from_fn(|p| rd(GPIO_BASES[p], 0x10) & mask[p]);
+                    for rp in 0..5 {
+                        // followed the driver, and came back when it was released
+                        let toward = if high {
+                            during[rp]
+                        } else {
+                            !during[rp] & mask[rp]
+                        };
+                        let mut changed =
+                            (during[rp] ^ before[rp]) & toward & !(after[rp] ^ before[rp]);
+                        if rp == dp {
+                            changed &= !(1 << dn);
+                        }
+                        while changed != 0 {
+                            let rn = changed.trailing_zeros() as usize;
+                            changed &= changed - 1;
+                            if len + 3 <= out.len() {
+                                out[len] = (dp * 16 + dn) as u8;
+                                out[len + 1] = (rp * 16 + rn) as u8;
+                                out[len + 2] = pass;
+                                len += 3;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (p, sv) in saved.iter().enumerate() {
+            wr(GPIO_BASES[p], 0x14, sv[2]);
+            wr(GPIO_BASES[p], 0x0C, sv[1]);
+            wr(GPIO_BASES[p], 0x00, sv[0]);
+        }
+    });
+    len
+}
+
+/// Holds PB5 as a plain output high (`hold`), or gives it back to the SPI (alternate function). Returns PB5's level.
+fn pb5_hold(hold: bool) -> u8 {
+    const B: usize = 0x4002_0400;
+    // SAFETY: GPIOB MODER / ODR bit 5 only (PB5, the LED data pin, owned by this image).
+    unsafe {
+        let moder = (B as *mut u32).read_volatile() & !(3 << 10);
+        let odr = ((B + 0x14) as *mut u32).read_volatile();
+        if hold {
+            ((B + 0x14) as *mut u32).write_volatile(odr | 1 << 5);
+            (B as *mut u32).write_volatile(moder | 1 << 10);
+        } else {
+            (B as *mut u32).write_volatile(moder | 2 << 10);
+            ((B + 0x14) as *mut u32).write_volatile(odr & !(1 << 5));
+        }
+        (((B + 0x10) as *const u32).read_volatile() >> 5 & 1) as u8
+    }
+}
+
+/// Drives GPIOB `pin` high, releases it (input, no pull) and samples it; restores the pin's mode, pull and level.
+fn pin_decay(pin: usize) -> u8 {
+    const GPIOB: usize = 0x4002_0400;
+    const MODER: *mut u32 = GPIOB as *mut u32;
+    const PUPDR: *mut u32 = (GPIOB + 0x0C) as *mut u32;
+    const IDR: *const u32 = (GPIOB + 0x10) as *const u32;
+    const ODR: *mut u32 = (GPIOB + 0x14) as *mut u32;
+    const US: u32 = 216; // core cycles per microsecond at 216 MHz
+    let field = 3u32 << (2 * pin);
+    let mut bits = 0u8;
+    // SAFETY: GPIOB registers; interrupts are off for the ~130 us of the test, and every register is put back.
+    cortex_m::interrupt::free(|_| unsafe {
+        let (moder, pupdr, odr) = (
+            MODER.read_volatile(),
+            PUPDR.read_volatile(),
+            ODR.read_volatile(),
+        );
+        PUPDR.write_volatile(pupdr & !field);
+        ODR.write_volatile(odr | 1 << pin);
+        MODER.write_volatile((moder & !field) | 1 << (2 * pin)); // output, high
+        cortex_m::asm::delay(5 * US);
+        MODER.write_volatile(moder & !field); // input, floating
+        for (k, wait) in [2u32, 3, 15, 80].into_iter().enumerate() {
+            cortex_m::asm::delay(wait * US);
+            if IDR.read_volatile() >> pin & 1 == 1 {
+                bits |= 1 << k;
+            }
+        }
+        ODR.write_volatile(odr);
+        PUPDR.write_volatile(pupdr);
+        MODER.write_volatile(moder);
+    });
+    bits
+}
 static DIAG_KEYS: [core::sync::atomic::AtomicU16; NUM_KEYS] =
     [const { core::sync::atomic::AtomicU16::new(0) }; NUM_KEYS];
 static DIAG_FRAMES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
@@ -511,6 +742,24 @@ impl embassy_usb::Handler for DiagHandler {
         use embassy_usb::control::{Recipient, RequestType};
         if req.request_type != RequestType::Vendor || req.recipient != Recipient::Device {
             return None;
+        }
+        if req.request == DIAG_DECAY_REQUEST {
+            buf[0] = any_pin_decay(req.index, req.value == 1);
+            return Some(embassy_usb::control::InResponse::Accepted(&buf[..1]));
+        }
+        if req.request == DIAG_BRIDGE_REQUEST {
+            let n = bridge_scan(buf);
+            return Some(embassy_usb::control::InResponse::Accepted(&buf[..n]));
+        }
+        if req.request == DIAG_PB5_HOLD_REQUEST {
+            buf[0] = pb5_hold(req.value == 1);
+            return Some(embassy_usb::control::InResponse::Accepted(&buf[..1]));
+        }
+        if req.request == DIAG_PIN_REQUEST {
+            // PB4 (pin 90, next to PB5) is not connected on the board: the reference for a leg with nothing on it.
+            let r = [pin_decay(5), pin_decay(8), pin_decay(4)];
+            buf[..3].copy_from_slice(&r);
+            return Some(embassy_usb::control::InResponse::Accepted(&buf[..3]));
         }
         if req.request == DIAG_KEYS_REQUEST {
             let first = usize::from(req.index).min(NUM_KEYS);
