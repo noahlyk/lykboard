@@ -24,6 +24,9 @@ sof = []
 # First board only: the F723's PB5 (pin 91) does not reach its pad, so the LED data goes out on SPI4 MOSI = PE6
 # (pin 5, unconnected on the board) and a wire joins PE6 to R503 pad 1 (LED_DATA3V3). See board/src/leds.rs.
 led-pe6 = []
+# First board, the easier wire: LED data from TIM1_CH2N on the STB test pad (PE10, TP11) wired to R503 pad 1; polled,
+# for the one-key image (board/src/leds_tim.rs).
+led-stb = []
 
 [dependencies.radio_link]
 package = "lykboard-radio-link"

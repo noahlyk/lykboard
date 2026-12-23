@@ -54,6 +54,7 @@ use core::ptr::addr_of_mut;
 use embassy_executor::Spawner;
 use embassy_stm32::bind_interrupts;
 use embassy_stm32::gpio::{Input, Pull};
+#[cfg(not(feature = "led-stb"))]
 use embassy_stm32::spi::Spi;
 use embassy_stm32::usart::{Config as UartConfig, UartTx};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -67,6 +68,7 @@ use embassy_usb::class::hid::{
 use embassy_usb::control::OutResponse;
 use embassy_usb::{Builder, UsbDevice};
 use lykboard_board::boot_request::reboot_into_bootloader;
+#[cfg(not(feature = "led-stb"))]
 use lykboard_board::leds::Leds;
 use lykboard_board::usb::{Driver, InterruptHandler};
 use lykboard_board::watchdog;
@@ -86,11 +88,11 @@ bind_interrupts!(struct Irqs {
 });
 
 // The LED chain's SPI1 TX DMA (DMA2 stream 5), as in the app.
-#[cfg(not(feature = "led-pe6"))]
+#[cfg(not(any(feature = "led-pe6", feature = "led-stb")))]
 bind_interrupts!(struct LedIrqs {
     DMA2_STREAM5 => embassy_stm32::dma::InterruptHandler<embassy_stm32::peripherals::DMA2_CH5>;
 });
-#[cfg(feature = "led-pe6")]
+#[cfg(all(feature = "led-pe6", not(feature = "led-stb")))]
 bind_interrupts!(struct LedIrqs {
     DMA2_STREAM1 => embassy_stm32::dma::InterruptHandler<embassy_stm32::peripherals::DMA2_CH1>;
 });
@@ -165,7 +167,10 @@ async fn main(spawner: Spawner) {
     watchdog::start(p.IWDG);
     lykboard_board::pins::park_unused();
     // LED_EN low as an output at once; the supply comes on only after the baseline.
+    #[cfg(not(feature = "led-stb"))]
     let (led_spi, led_data, led_dma, led_en_pin) = lykboard_board::led_pins!(p);
+    #[cfg(feature = "led-stb")]
+    let (_, _, _, led_en_pin) = lykboard_board::led_pins!(p);
     let led_en = lykboard_board::leds::enable_pin(led_en_pin);
     // LED_FAULT (U500 pin 4, open drain, low = fault) has no pull-up on the board: the pin's own.
     let fault = Input::new(p.PE13, Pull::Up);
@@ -181,6 +186,7 @@ async fn main(spawner: Spawner) {
     // UART test pads: TX only, 115200 8N1, blocking (a line is about 1 ms).
     let mut uart = UartTx::new_blocking(p.USART1, p.PA9, UartConfig::default()).ok();
 
+    #[cfg(not(feature = "led-stb"))]
     let spi = Spi::new_txonly_nosck(
         led_spi,
         led_data,
@@ -190,6 +196,7 @@ async fn main(spawner: Spawner) {
     );
     // Hold the data pin low whenever the SPI does not drive it (SPE off: before the first frame and for a moment at
     // the start of every transfer). The board has no pull-down on LED_DATA3V3.
+    #[cfg(not(feature = "led-stb"))]
     {
         let (port, pin) = lykboard_board::leds::LED_DATA;
         let gpio = if port == b'E' {
@@ -204,7 +211,12 @@ async fn main(spawner: Spawner) {
             );
         });
     }
+    #[cfg(not(feature = "led-stb"))]
     let mut leds = Leds::new(spi, led_en);
+    // led-stb: the LED data comes from TIM1 on the STB pad (PE10), wired to R503 pad 1. After the scanner, which sets
+    // PE10 up as its strobe output.
+    #[cfg(feature = "led-stb")]
+    let mut leds = lykboard_board::leds_tim::TimLeds::new(led_en);
     // SAFETY: the only reference to TX_BUF, taken once; the loader does not initialise `.dma`, so it is zeroed here
     // before the reference exists. Only the pixel bytes are ever written: the lead and the reset tail stay low.
     let tx: &'static mut [u8; TX_BYTES] = unsafe {
@@ -293,7 +305,18 @@ async fn main(spawner: Spawner) {
             let mut px = [0u8; PIXEL_MAX];
             encode_pixel(colour, symbols, &mut px);
             tx[LEAD_BYTES..LEAD_BYTES + PIXEL_MAX].copy_from_slice(&px);
+            #[cfg(not(feature = "led-stb"))]
             let sent = leds.send(&tx[..]).await;
+            #[cfg(feature = "led-stb")]
+            let sent: Result<(), ()> = {
+                let t = lykboard_board::leds_tim::BitTicks::from_symbols(
+                    symbols.bits,
+                    symbols.zero,
+                    symbols.one,
+                );
+                leds.send(&[colour], t);
+                Ok(())
+            };
             {
                 use core::sync::atomic::Ordering::Relaxed;
                 DIAG_FRAMES.fetch_add(1, Relaxed);

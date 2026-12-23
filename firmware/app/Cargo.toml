@@ -55,6 +55,8 @@ wireless = ["lykboard-board/wireless", "dep:radio_link", "dep:embedded-io-async"
 sof_lock = ["lykboard-board/sof"]
 # First board: LED data on PE6 (SPI4) through a wire to R503 pad 1, because PB5 is dead (board/src/leds.rs).
 led-pe6 = ["lykboard-board/led-pe6"]
+# First board: LED data from TIM1 on the STB pad (PE10) wired to R503 pad 1. One-key image only for now.
+led-stb = ["lykboard-board/led-stb"]
 
 [dependencies.radio_link]
 package = "lykboard-radio-link"

@@ -41,6 +41,8 @@ pub mod bootkey;
 pub mod brain_link;
 pub mod clocks;
 pub mod leds;
+#[cfg(feature = "led-stb")]
+pub mod leds_tim;
 pub mod pins;
 #[cfg(feature = "wireless")]
 pub mod swd;
