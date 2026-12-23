@@ -234,6 +234,7 @@ async fn main(spawner: Spawner) {
     let mut powered_at: Option<u32> = None;
     let mut last = (Rgb::BLACK, DEPTH_SYMBOLS);
     let mut black_turn = 0usize;
+    let mut pressed_once = false;
     let mut key_down = false;
     let mut sent_at = 0u32;
     let mut printed_at = 0u32;
@@ -266,7 +267,15 @@ async fn main(spawner: Spawner) {
         let mut testing = false;
         if let Some(at) = powered_at {
             let since = now.wrapping_sub(at).saturating_sub(SUPPLY_SETTLE_MS);
-            let step = (since / TEST_STEP_MS) as usize;
+            // The test repeats until R1C1 is first pressed (watch as long as you like), then the depth colours.
+            if poc.key_down() {
+                pressed_once = true;
+            }
+            let step = if pressed_once {
+                usize::MAX
+            } else {
+                (since / TEST_STEP_MS) as usize % TEST_COLOURS.len()
+            };
             if let (Some(&c), Some(&s)) = (TEST_COLOURS.get(step), Symbols::ALL.get(step)) {
                 testing = true;
                 if since % TEST_STEP_MS < TEST_SHOW_MS {

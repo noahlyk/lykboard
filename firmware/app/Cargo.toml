@@ -56,7 +56,9 @@ sof_lock = ["lykboard-board/sof"]
 # Option: LED data on PE6 (SPI4) through a wire to R503 pad 1, for a board whose PB5 is lost (board/src/leds.rs).
 led-pe6 = ["lykboard-board/led-pe6"]
 # First board: LED data from TIM1 on the STB pad (PE10) wired to R503 pad 1. One-key image only for now.
-led-stb = ["lykboard-board/led-stb"]
+led-stb = ["lykboard-board/led-stb", "no-strobe"]
+# The scan strobe test pad (PE10) left undriven, for a board with a wire on STB.
+no-strobe = []
 
 [dependencies.radio_link]
 package = "lykboard-radio-link"

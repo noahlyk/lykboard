@@ -32,6 +32,9 @@ const DMA_MAP: [(usize, u8); 3] = [(4, 0), (2, 1), (0, 2)];
 /// Scan strobe test pad (pcb/README.md 5.1: "Scan strobe | 40 PE10").
 const STROBE_PORT: u8 = b'E';
 const STROBE_PIN: u8 = 10;
+/// Off with `no-strobe`: on the first board a wire joins the STB pad (PE10) to the LED data line, so the strobe must
+/// not drive it.
+const STROBE: bool = !cfg!(feature = "no-strobe");
 /// Give up on a step after this many polls (a full step is about 6 us).
 const STEP_TIMEOUT_SPINS: u32 = 20_000;
 
@@ -114,7 +117,11 @@ impl Scanner {
 
     fn init_pins(&self) {
         let rcc = pac::RCC;
-        let mut ports = 1u32 << (STROBE_PORT - b'A');
+        let mut ports = if STROBE {
+            1u32 << (STROBE_PORT - b'A')
+        } else {
+            0
+        };
         for i in &MUX_INPUTS {
             ports |= 1 << i.pin.port_index();
         }
@@ -131,7 +138,7 @@ impl Scanner {
         for p in SELECT_PINS
             .iter()
             .map(|p| (p.port, p.pin))
-            .chain([(STROBE_PORT, STROBE_PIN)])
+            .chain(STROBE.then_some((STROBE_PORT, STROBE_PIN)))
         {
             let g = gpio(p.0);
             g.bsrr().write(|w| w.set_br(p.1 as usize, true));
@@ -277,7 +284,9 @@ impl Scanner {
     fn convert(&mut self) -> Result<&DmaBuffers, ScanTimeout> {
         let sel = gpio(SELECT_PINS[0].port);
         let strobe = gpio(STROBE_PORT);
-        strobe.bsrr().write(|w| w.set_bs(STROBE_PIN as usize, true));
+        if STROBE {
+            strobe.bsrr().write(|w| w.set_bs(STROBE_PIN as usize, true));
+        }
         let mut result = Ok(());
         for (step, &select) in self.select_set.iter().enumerate() {
             sel.bsrr().write_value(pac::gpio::regs::Bsrr(select));
@@ -297,7 +306,9 @@ impl Scanner {
                 clear_flags(DMA_MAP[n].0);
             }
         }
-        strobe.bsrr().write(|w| w.set_br(STROBE_PIN as usize, true));
+        if STROBE {
+            strobe.bsrr().write(|w| w.set_br(STROBE_PIN as usize, true));
+        }
         result?;
         // The buffer was written by DMA, which the compiler cannot see: order the reads after the register polls.
         core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
