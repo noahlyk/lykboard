@@ -157,15 +157,32 @@ fn recovery_resets_profiles_and_keymaps_and_ends_the_override() {
 
 #[test]
 fn recovery_combo_detection() {
-    let cal = [0xFFu8; 16]; // no calibration: far from mid-scale counts as held
+    use steno_common::calib::{CalPage, KeyCal};
+    // No calibration: the combo keys' rest levels are unknown, so nothing counts as held (as for the boot key).
+    let erased = [0xFFu8; 16];
     let mut raw = [2048u16; NUM_KEYS];
-    let mut d = Detector::new();
-    for _ in 0..10 {
-        d.sample(&raw, &cal);
-    }
-    assert!(!d.requested());
     raw[COMBO[0]] = 3500;
     raw[COMBO[1]] = 500;
+    let mut d = Detector::new();
+    for _ in 0..10 {
+        d.sample(&raw, &erased);
+    }
+    assert!(!d.requested(), "uncalibrated keys never count as held");
+
+    // Calibrated: past half the travel counts, in either direction.
+    let mut keys = [KeyCal {
+        rest: 2048,
+        bottom: 3500,
+        noise: 4,
+        noise_bottom: 0,
+    }; NUM_KEYS];
+    keys[COMBO[1]].bottom = 500;
+    let cal = CalPage { keys, radio: false }.serialize();
+    let mut d = Detector::new();
+    for _ in 0..10 {
+        d.sample(&[2048u16; NUM_KEYS], &cal);
+    }
+    assert!(!d.requested());
     let mut d = Detector::new();
     for i in 0..10 {
         // one hand slipping off once in a while still counts

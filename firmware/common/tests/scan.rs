@@ -95,10 +95,16 @@ fn crosstalk_uses_previous_channel_of_same_mux() {
 fn bootloader_key_decision() {
     use steno_common::bootkey::*;
     let erased = [0xFFu8; PAGE_BYTES];
-    assert!(!held(2048, &erased));
-    assert!(!held(2048 + FALLBACK_DELTA, &erased));
-    assert!(held(2048 + FALLBACK_DELTA + 1, &erased));
-    assert!(held(100, &erased));
+    // no calibration: never held, wherever the reading is (the rest level is unknown)
+    for raw in [
+        2048,
+        2048 + FALLBACK_DELTA,
+        2048 + FALLBACK_DELTA + 1,
+        100,
+        967,
+    ] {
+        assert!(!held(raw, &erased), "uncalibrated {raw}");
+    }
     let mut keys = [KeyCal {
         rest: 1000,
         bottom: 1600,

@@ -46,10 +46,10 @@ fn an_unfitted_sensor_does_not_force_the_bootloader() {
 
 #[test]
 fn a_real_hold_still_counts() {
-    // SC4702 swing: about 1700 codes either way from mid-scale, whichever the magnet's polarity
+    // SC4702 swing: about 1700 codes either way from mid-scale, whichever the magnet's polarity; needs a calibration
     for raw in [450, 3800] {
-        assert!(held(raw, &ERASED));
-        assert!(held(raw, &page(KeyCal::DISABLED)));
+        assert!(!held(raw, &ERASED), "uncalibrated never counts");
+        assert!(!held(raw, &page(KeyCal::DISABLED)), "disabled never counts");
     }
     assert!(held(450, &page(cal(2100, 450))));
     assert!(
@@ -61,4 +61,13 @@ fn a_real_hold_still_counts() {
     assert!(held(2, &page(cal(2100, 20))));
     assert!(held(4095, &page(cal(2000, 4090))));
     assert!(!held(2100, &page(cal(2100, 450))), "at rest");
+}
+
+/// The first board (2026-12-23): no calibration, R1C1's magnet at rest reads about 967 (1081 from mid-scale). The old
+/// "far from mid-scale" rule sent most plug-ins to the bootloader.
+#[test]
+fn an_uncalibrated_key_at_rest_far_from_mid_scale_does_not_stop_at_the_bootloader() {
+    for raw in [967, 950, 980, 1500, 2600, 3100] {
+        assert!(!held(raw, &ERASED), "reading {raw}");
+    }
 }

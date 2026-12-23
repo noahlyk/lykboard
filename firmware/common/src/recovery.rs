@@ -5,8 +5,8 @@
 //!
 //! The keys are the two outer corners of the number row, `` ` `` (R2C1) and `=` (R2C13): far apart, so they are
 //! not pressed by accident, and neither is R1C1, which at plug-in sends the board to the DFU bootloader
-//! (`bootkey`). "Held" uses the bootloader key's rule (`bootkey::key_held`): past half the calibrated travel, or
-//! far from mid-scale when there is no calibration. The app reads them during its power-up rest samples and needs
+//! (`bootkey`). "Held" uses the bootloader key's rule (`bootkey::key_held`): past half the calibrated travel; an
+//! uncalibrated key never counts (its rest level is unknown). The app reads them during its power-up rest samples and needs
 //! them held in most of those samples.
 
 use crate::bootkey::key_held;
