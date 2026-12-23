@@ -33,3 +33,5 @@ fw-poc-build = "build --release --target thumbv7em-none-eabihf -p lykboard-app -
 fw-poc-clippy = "clippy --release --target thumbv7em-none-eabihf -p lykboard-app --no-default-features --features poc --bin lykboard-poc -- -D warnings"
 # Build it and flash it over USB DFU (the same runner as fw-flash).
 fw-poc-flash = "run --release --target thumbv7em-none-eabihf -p lykboard-app --no-default-features --features poc --bin lykboard-poc"
+# First board while its STB wire is fitted: the one-key image with the scan strobe (PE10) left undriven.
+fw-poc-flash-nostrobe = "run --release --target thumbv7em-none-eabihf -p lykboard-app --no-default-features --features poc,no-strobe --bin lykboard-poc"
