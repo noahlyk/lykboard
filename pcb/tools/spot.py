@@ -132,8 +132,9 @@ def main():
             p = fp.GetPosition()
             x, y = mm(p.x), mm(p.y)
             texts = back_silk if fp.GetLayer() == pcbnew.B_Cu else front_silk
+            texts = [t for t in texts if not re.match(r"R\dC\d+$|T\d$", t[0])]  # key-position labels are not pad labels
             best = min(texts, key=lambda t: math.dist((t[1], t[2]), (x, y)), default=None)
-            if best and math.dist((best[1], best[2]), (x, y)) < 4.5 and not re.match(r"R\dC\d+$|T\d$", best[0]):
+            if best and math.dist((best[1], best[2]), (x, y)) < 5.5:
                 tp_label[ref] = best[0]
     label_tp = {}
     for ref, lab in tp_label.items():
