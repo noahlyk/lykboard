@@ -1,18 +1,20 @@
-# One-key proof of concept: key R1C1, LED1 and a `b` key, no calibration
+# One-key proof of concept: key R1C1, LED1, and every fitted key types its name, no calibration
 
 **Temporary image. Nothing here has run on a board** (host-tested logic, cross-compiled and linked only). It exists to
 prove the hardware chain on **one** key before the other 75 arrays are fitted: sensor U1 -> mux U201 -> ADC -> LED1 ->
-level shifter U501, and USB HID: the key types `b`. The normal calibration cannot finish with 75 dead sensors (it
-tolerates 8), so this image has none: it learns the key's travel while you use it.
+level shifter U501, and USB HID. For bench testing while the other keys are soldered, **every fitted key types its
+own name and a space** when pressed (`R1C1 `, `R6C13 `, `T1 `; section 1a). The normal calibration cannot finish with
+dead sensors (it tolerates 8), so this image has none: it learns R1C1's travel while you use it, and the typing uses
+fixed bench thresholds.
 
 Companion to `docs/minimal-bringup.md` (plan b: R1C1 + LED1, the flying wire R504.2 -> LED1.2, the Q703 bridge). The
 constants below are **proof-of-concept values, not decisions**.
 
 ## 1. What it does
 
-| Situation | LED1 | `b` |
+| Situation | LED1 | R1C1 state (UART only) |
 |---|---|---|
-| first 50 ms (ADC and rail settle), then 500 ms hands-off baseline | off, `LED_EN` low | up |
+| first 50 ms (ADC and rail settle), then 500 ms hands-off baseline | off, `LED_EN` low (and no key types for the first 114 ms) | up |
 | at rest, or travel not yet learned | colour cycle **red**, **green**, **blue**, 500 ms each, no gaps, for ever | up |
 | pressed to 6 % of the learned travel or deeper | at once the depth gradient: **blue** (6 %) -> **magenta** -> **red** (learned bottom), continuous | down at 96 %, up below 92 % |
 | released | gradient (blue near the top) until 1 s below 4 % without a break, then the cycle again | up |
@@ -40,14 +42,13 @@ constants below are **proof-of-concept values, not decisions**.
   noise at rest can never type.
 - **Depth** = distance from rest along the learned direction / learned travel, clamped to 0..1 (a reading the other
   way from rest is depth 0).
-- **The key:** a USB boot keyboard sends `b` (HID usage 0x05) down when the depth reaches 0.96 (within 4 % of the
-  learned bottom) and up when it falls below 0.92 (4 points of hysteresis), one report per change. **The very first
-  full press types:** while you press, the reading being the farthest yet makes it the bottom, so the depth is 1 as
-  soon as the travel passes 200 counts (on the first press `b` goes down there, before the key bottoms out); it goes
-  up when you let the key rise below 92 % of what that press learned. Later presses use the travel learned so far.
-- A press harder or deeper than any before moves the bottom further, and every later press must reach 96 % of that
-  new bottom. A one-off spike (a knock, a bad read) can therefore make the key harder to activate until replug; the
-  sample is already the mean of 8 scans. Replug re-learns everything.
+- **R1C1's key state** (UART `up` / `down`, types nothing): down when the depth reaches 0.96 (within 4 % of the
+  learned bottom), up below 0.92. While you press, the reading being the farthest yet makes it the bottom, so the
+  depth is 1 as soon as the travel passes 200 counts; later presses use the travel learned so far. What R1C1 types
+  comes from section 1a, like every other key.
+- A press harder or deeper than any before moves the bottom further. A one-off spike (a knock, a bad read) can
+  therefore move the gradient's red end until replug; the sample is already the mean of 8 scans. Replug re-learns
+  everything.
 - Only LED1 is driven: one pixel (15 bytes + latch). The pixel is the **first** one in the stream, which is LED1 only
   because of the flying wire from R504.2 (chain index 0 is T3/LED71, not fitted). Colours are linear drive values,
   no gamma, scaled so no channel exceeds 40 of 255 (15.7 %, 1.9 mA per colour, about 3.8 mA at magenta) in the
@@ -57,11 +58,49 @@ constants below are **proof-of-concept values, not decisions**.
   `firmware/common/src/winusb.rs`), so `dfu-util -e` and
   `cargo fw-poc-flash` can send it back to the bootloader. No brain link, no calib protocol.
 
+## 1a. Every fitted key types its name
+
+For bench testing while keys are soldered: press any fitted key and it types its key-table name (`KEY_IDS`, the ids
+of `pcb/kicad/netlist.md`) and a space, e.g. `R6C1 R6C13 T1 R1C1 `. `steno_poc::KeyDetect`, one per key, host-tested
+(`firmware/poc/tests/keys.rs`):
+
+- **Sample:** each key's mean of the 8 scans of a millisecond (the same 1 ms sample R1C1 gets).
+- **Rest:** 50 samples ignored, then the mean of the next 64 (so about 0.11 s after start). Keep hands off the keys
+  while plugging in.
+- **Fitted:** rest of **1300 counts** or more (bench, first board: a fitted SC4702 rests at about 1400-1750 counts,
+  1.1-1.4 V; an empty socket floats about 430-1100; GND-tied mux inputs read 0). Only fitted keys type. A key that is
+  not fitted keeps following its reading (1/64 per ms, about 64 ms) and becomes fitted once it rests at 1300: a key
+  held down at power-up types after you let it go. Once fitted, a key stays fitted until replug. Solder with the board
+  off; a replug re-measures everything.
+- **Press:** the reading **500 counts** or more below rest (bottomed out reads about 300-400), for 2 samples in a row.
+  **Release:** back within **250 counts** of rest, for 2 samples in a row. One press types once, however long it is
+  held (no auto-repeat from the board; the host does not repeat either, because the key report is released after
+  every character).
+- **Drift:** while not pressed and within 60 counts of rest, rest follows the reading slowly (1/1024 per ms, about 1 s);
+  a press or a half press outside that band does not move it.
+- **Typing:** a press puts its name and a space on a 64-character queue (`TYPING`, an `embassy_sync` channel; the scan
+  loop only `try_send`s, so it never waits); a name that does not fit whole is dropped. The keyboard task types each
+  character as one boot report (capitals with left Shift, modifier 0x02; `A`-`Z` 0x04.., `1`-`9` 0x1E-0x26, `0` 0x27,
+  space 0x2C) and then an all-up report. Keys pressed together type their names in press order (within the same
+  millisecond, in key-table order). A USB write error (bus reset, unplug) drops what is still queued. US layout
+  assumed (usages, not characters).
+
+| Constant (`firmware/poc/src/lib.rs`) | Value | Meaning |
+|---|---|---|
+| `KEY_SETTLE_SAMPLES` / `KEY_REST_SAMPLES` | 50 / 64 | samples ignored, then averaged for the rest |
+| `FITTED_REST` | 1300 | rest at or above this = fitted (bench guess) |
+| `PRESS_DROP` | 500 | pressed at this many counts below rest (bench guess) |
+| `RELEASE_DROP` | 250 | released within this many counts of rest (bench guess) |
+| `CONFIRM_SAMPLES` | 2 | consecutive 1 ms samples for a press or a release |
+| `REST_BAND` | 60 | a fitted key's rest follows the reading only within this band (bench guess) |
+| `REST_SHIFT_FITTED` / `REST_SHIFT_UNFITTED` | 10 / 6 | rest filter, 1/2^n per sample |
+| `TYPE_QUEUE` (`app/src/poc/main.rs`) | 64 | characters waiting to be typed |
+
 ## 2. Constants (all in `Tuning::POC`, `firmware/poc/src/lib.rs`; the glue ones in `firmware/app/src/poc/main.rs`)
 
 The baseline (mean and peak-to-peak) and the travel learner are not the image's own: they are
 `firmware/common/src/learn.rs`, which the full firmware also uses for every key when there is no calibration page; the
-image only adds its timing, its rail/noise limits below, the LED and the `b` key's 96 / 92 % thresholds.
+image only adds its timing, its rail/noise limits below, the LED and the key state's 96 / 92 % thresholds (UART only).
 
 They describe the key and its sensor, not timing: where rest is, how much noise is allowed there, how far the key
 must move before it counts, and where on the learned travel it presses and releases.
@@ -74,14 +113,13 @@ must move before it counts, and where on the learned travel it presses and relea
 | `max_rest_noise` | 150 | noise floor: baseline peak-to-peak above this = not still: measure again ... |
 | `retry_ms` | 2000 | ... after this long |
 | `min_span` | 200 | minimum travel (counts) before depth and key are live; = `MIN_SPAN` |
-| `press_percent` | 96 | `b` down at this share of the learned travel |
-| `release_percent` | 92 | `b` up below this share |
+| `press_percent` | 96 | R1C1 state down at this share of the learned travel (UART only) |
+| `release_percent` | 92 | R1C1 state up below this share |
 | `brightness` | 40 | largest colour channel value sent (of 255) |
 | `fault_ms` / `fault_retry_ms` | 10 / 2000 | `LED_FAULT` low this long: supply off; retry |
 | `SCANS_PER_SAMPLE` | 8 | one sample = mean of 8 scans 125 us apart = 1 ms |
 | `SUPPLY_SETTLE_MS` | 20 | after `LED_EN` high, before the first frame |
 | `REFRESH_MS` / `PRINT_MS` | 100 / 100 | LED resent at least this often; UART line period |
-| `KEY_USAGE` | 0x05 | the key's HID usage (`b`) |
 
 ## 3. Before you flash
 
@@ -133,15 +171,15 @@ U1, R1, C1, C101, U201, C201, R340-R342. The bootloader is not changed by this b
 2. At 0.55 s `LED_EN` goes high: `TP19` rises to about 4.5-5 V. About 20 ms later the first frame: the colour cycle
    (red, green, blue, 500 ms each), and LED1 stays on from now on.
 3. First press (or bring a magnet to U1): the cycle until the reading is 200 counts from rest, then red at once (the
-   reading is the deepest yet, so it is the bottom, depth 100 %) and `b` is typed.
-4. Let the key rise: red -> magenta -> blue; `b` is released below 92 % of the travel. After 1 s at rest the cycle
-   comes back.
-5. Every later press: blue from 6 % -> magenta -> red at the travel learned so far; `b` at 96 %.
+   reading is the deepest yet, so it is the bottom, depth 100 %); `R1C1 ` is typed (section 1a).
+4. Let the key rise: red -> magenta -> blue. After 1 s at rest the cycle comes back.
+5. Every later press: blue from 6 % -> magenta -> red at the travel learned so far.
 6. The cycle forever through presses and the UART letter stays `L` = the key never moved 200 counts; letter `X` =
    bad baseline: see section 6.
 
-**Keyboard:** open any text field (or `sudo evtest`, `xev`, `wev`): each full press gives one `b`; a held key
-auto-repeats on the host, as any keyboard. `lsusb -v -d 1209:0001` lists interface 0 class 3 (HID, boot keyboard)
+**Keyboard:** open any text field (or `sudo evtest`, `xev`, `wev`): each press of a fitted key types its name and a
+space, once, even if held. A key that types nothing is not fitted (rest below 1300: read it with vendor request
+0x51) or does not drop 500 counts when pressed. `lsusb -v -d 1209:0001` lists interface 0 class 3 (HID, boot keyboard)
 and interface 1 class 0xFE (DFU runtime).
 
 **UART (TP16):** one line per 100 ms, `<raw> <rest> <bottom> <depth>% <up|down> <letter>`, for example
@@ -176,7 +214,7 @@ section 4); nothing = power, USB-C, U304, crystal.
 | `TP19` fine, nothing on **TP20** | scope TP20 (`LED_DATA5V`): bursts of about 164 us (69 bytes at 3.375 MHz), idle low, 0 / 5 V. Flat low: PB5 (U501 pin 2 = `LED_DATA3V3`, R503), U501 supply (`LED_5V` on pin 5) and GND (pins 1 and 3) |
 | TP20 shows bursts but LED1 dark | the wire R504.2 -> LED1.2 (scope on LED1 pad 2: same burst, 330 ohm in front); LED1 5 V (pad 3) and GND (pad 1) at the pads; LED mounted the right way up (pad 4 = DOUT); C601 present |
 | LED1 lights the wrong colour | SK6812 wants G, R, B; the encoder sends G, R, B (`steno_leds::encode`). The gradient never sends green: green while pressed means red and green are swapped (a different part order); the cycle's order (red, green, blue) shows the same thing at rest, unless an encoding is unreadable |
-| LED and UART fine, no `b` | `lsusb -v -d 1209:0001`: interface 0 must be HID boot keyboard. Letter `R` and `down` on the UART but nothing typed = host side (another window has focus, a keyboard layout without `b` on usage 0x05). `down` never shows = the press does not reach 96 % of the learned bottom: a knock or spike learned a bottom the key cannot reach; replug |
+| LED and UART fine, nothing typed | `lsusb -v -d 1209:0001`: interface 0 must be HID boot keyboard; focus on a text field. One key silent: its rest (request 0x51, single scans) below 1300 = treated as not fitted (sensor, R, C or mux input); rest fine but the press does not go 500 counts below it = magnet / sensor swing. Wrong characters = host keyboard layout (usages are US) |
 | LED flickers or random colours | data edges (scope TP20: `docs/leds.md` timing: T0H 296 ns, T1H 889 ns, period 1481 ns); 5 V droop at `TP19` during a frame |
 | board resets every few seconds | watchdog or crash loop (3 in a row = bootloader). Scope TP2 for a collapsing rail when the LED supply switches on (500 mA USB budget) |
 
@@ -185,6 +223,8 @@ section 4); nothing = power, USB-C, U304, crystal.
 - Nothing ran on a board: not the clock tree, the scan, the ADC, USB, the SPI/DMA LED path, `LED_EN`, the fault pin.
 - **Sensor polarity, rest level and swing** under a Jade magnet. The travel learning exists because of this;
   `min_span` (200, the calibration's own guess) and the 96 % / 92 % points are not measured.
+- **Key-name typing:** `FITTED_REST`, `PRESS_DROP`, `RELEASE_DROP` and `REST_BAND` are bench guesses from the first
+  board's readings, not measured per key. Typing speed (two reports per character, 125 us apart) not tried on a host.
 - **USB keyboard:** the HID interface and the boot descriptor never enumerated on a host. The report is sent from its
   own task and only once a host configured the device; a blocked endpoint cannot stall the scan (not tested).
 - **Mux channel mapping** (R1C1 = U201 channel X0 = select 000) comes from the generated key table; the build asserts
@@ -204,8 +244,8 @@ section 4); nothing = power, USB-C, U304, crystal.
 - **USB HS PHY code**, the DFU runtime and `dfu-util -e` never ran. If the USB init wedged, the watchdog resets the board
   and after three the bootloader (which uses the same PHY code) takes over.
 - Supply current: SYS, U500's 350 mA limit and the BQ24075 without a cell (`docs/minimal-bringup.md`).
-- No drift tracking: a rest value that drifts during a long session shifts the depth (and could hold `b` down if it
-  drifts 92 % of the travel); replug to re-measure.
+- No drift tracking for R1C1's depth (LED1): a rest value that drifts during a long session shifts the depth; replug to
+  re-measure. (The key-name typing does follow slow drift, section 1a.)
 - Learned bottom outliers: the bottom only grows, so one spike past the real bottom raises the activation point for
   good (until replug). Not filtered beyond the 8-scan mean.
 - The bootloader's key rule (R1C1 "held" if more than 600 counts from 2048): not changed, depends on the unknown rest

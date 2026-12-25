@@ -1,13 +1,16 @@
 //! The one-key proof of concept (`docs/poc-one-key.md`): the logic of the temporary image that proves
-//! sensor -> mux -> ADC -> LED -> level shifter on a single key (R1C1, LED1) with no calibration, and types `b` with it.
+//! sensor -> mux -> ADC -> LED -> level shifter on a single key (R1C1, LED1) with no calibration, and types every
+//! fitted key's name when it is pressed (bench test while the keys are fitted).
 //!
 //! Everything here is a pure function of the samples and the millisecond clock it is given, so it is tested on the
-//! host. The image itself (`app/src/poc/main.rs`) only feeds it the ADC value of R1C1 once per millisecond, sends the
-//! colour it returns to LED1 and the key state to the USB keyboard interface.
+//! host. The image itself (`app/src/poc/main.rs`) only feeds it the ADC values once per millisecond, sends the colour
+//! it returns to LED1 and the characters to type to the USB keyboard interface.
 //!
 //! - [`Poc`]: baseline (the rest reading), on-the-fly travel learning, depth, depth colour and the key state. The
-//!   baseline and the learner are the full firmware's (`steno_common::learn`); only the timing, the LED and the `b`
-//!   key's thresholds are the image's own.
+//!   baseline and the learner are the full firmware's (`steno_common::learn`); only the timing, the LED and the key
+//!   state's thresholds are the image's own. The key state is printed on the UART line; it types nothing.
+//! - [`KeyDetect`]: per key, fitted or not (rest level), press and release with hysteresis, for the bench test;
+//!   [`typed`] and [`char_report`] turn a pressed key's name into boot keyboard reports.
 //! - [`LedShow`]: what LED1 shows: the colour cycle at rest, the blue -> red [`depth_gradient`] once pressed past
 //!   [`GRADIENT_ENTER`], the cycle again after [`CYCLE_RETURN_MS`] at rest. (The image shows this, not
 //!   [`Poc::update`]'s red -> green [`depth_colour`].)
@@ -194,7 +197,7 @@ impl Poc {
         self.depth
     }
 
-    /// The key (`b`) is down.
+    /// R1C1's key state (96 / 92 % of the learned travel) is down; only printed on the UART line.
     pub const fn key_down(&self) -> bool {
         self.down
     }
@@ -592,4 +595,167 @@ pub fn encode_pixel(rgb: Rgb, s: Symbols, out: &mut [u8; PIXEL_MAX]) -> usize {
         }
     }
     s.pixel_bytes()
+}
+
+/// Bench guess: after the settle samples, a key's rest is the mean of this many 1 ms samples.
+pub const KEY_REST_SAMPLES: u16 = 64;
+/// Bench guess: samples ignored at start before the rest is measured (ADC, sensor rail and filter settle).
+pub const KEY_SETTLE_SAMPLES: u16 = 50;
+/// Bench guess: a key is fitted when its rest reads at least this. First board: a fitted SC4702 rests at about
+/// 1400-1750 counts, an empty socket floats about 430-1100, a GND-tied input reads 0.
+pub const FITTED_REST: u16 = 1300;
+/// Bench guess: pressed when the reading is at least this far below rest (bottomed out reads about 300-400) ...
+pub const PRESS_DROP: u16 = 500;
+/// ... and released again once it is back within this much of rest (hysteresis).
+pub const RELEASE_DROP: u16 = 250;
+/// A press or release counts after this many consecutive samples that meet it.
+pub const CONFIRM_SAMPLES: u8 = 2;
+/// Bench guess: a fitted key's rest follows the reading only while it is within this band of rest and not pressed.
+pub const REST_BAND: u16 = 60;
+/// Rest filter of a fitted key: each in-band sample moves rest by 1/2^10 of the difference (about 1 s).
+pub const REST_SHIFT_FITTED: u32 = 10;
+/// Rest filter of a key not (yet) fitted: every sample moves rest by 1/2^6 of the difference (about 64 ms).
+///
+/// So a key held down at power-up, or a sensor that comes alive later, becomes fitted once it rests at
+/// [`FITTED_REST`].
+pub const REST_SHIFT_UNFITTED: u32 = 6;
+const _: () =
+    assert!(RELEASE_DROP < PRESS_DROP && REST_BAND < RELEASE_DROP && PRESS_DROP < FITTED_REST);
+
+/// A change of a key's state from [`KeyDetect::update`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyEdge {
+    Press,
+    Release,
+}
+
+/// Press detection of one key without calibration, for the every-key bench test.
+///
+/// The rest is measured at start ([`KEY_SETTLE_SAMPLES`], then the mean of [`KEY_REST_SAMPLES`]); a key is fitted if
+/// its rest is at least [`FITTED_REST`] (empty sockets and GND-tied inputs read lower) and stays fitted. Only a fitted
+/// key presses: at [`PRESS_DROP`] below rest, released within [`RELEASE_DROP`] of rest, each confirmed by
+/// [`CONFIRM_SAMPLES`] samples in a row. One press is one [`KeyEdge::Press`], however long it is held.
+#[derive(Clone, Copy, Debug)]
+pub struct KeyDetect {
+    samples: u16,
+    sum: u32,
+    /// Rest in 16.16 fixed point.
+    rest_q: u32,
+    fitted: bool,
+    down: bool,
+    run: u8,
+}
+
+impl Default for KeyDetect {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl KeyDetect {
+    pub const fn new() -> Self {
+        Self {
+            samples: 0,
+            sum: 0,
+            rest_q: 0,
+            fitted: false,
+            down: false,
+            run: 0,
+        }
+    }
+
+    /// The rest is measured (until then nothing is fitted).
+    pub const fn ready(&self) -> bool {
+        self.samples >= KEY_SETTLE_SAMPLES + KEY_REST_SAMPLES
+    }
+
+    /// The rest reading (0 until [`Self::ready`]).
+    pub const fn rest(&self) -> u16 {
+        (self.rest_q >> 16) as u16
+    }
+
+    pub const fn fitted(&self) -> bool {
+        self.fitted
+    }
+
+    pub const fn down(&self) -> bool {
+        self.down
+    }
+
+    /// Feeds one sample (the mean of a millisecond's scans); returns a press or release when one is confirmed.
+    pub fn update(&mut self, raw: u16) -> Option<KeyEdge> {
+        let s = raw.min(ADC_MAX);
+        if !self.ready() {
+            self.samples += 1;
+            if self.samples > KEY_SETTLE_SAMPLES {
+                self.sum += u32::from(s);
+            }
+            if self.ready() {
+                self.rest_q = (self.sum / u32::from(KEY_REST_SAMPLES)) << 16;
+                self.fitted = self.rest() >= FITTED_REST;
+            }
+            return None;
+        }
+        if !self.fitted {
+            self.track(s, REST_SHIFT_UNFITTED);
+            self.fitted = self.rest() >= FITTED_REST;
+            return None;
+        }
+        let rest = self.rest();
+        let met = if self.down {
+            s >= rest.saturating_sub(RELEASE_DROP)
+        } else {
+            s <= rest.saturating_sub(PRESS_DROP)
+        };
+        if met {
+            self.run += 1;
+            if self.run >= CONFIRM_SAMPLES {
+                self.run = 0;
+                self.down = !self.down;
+                return Some(if self.down {
+                    KeyEdge::Press
+                } else {
+                    KeyEdge::Release
+                });
+            }
+        } else {
+            self.run = 0;
+        }
+        if !self.down && s.abs_diff(rest) <= REST_BAND {
+            self.track(s, REST_SHIFT_FITTED);
+        }
+        None
+    }
+
+    const fn track(&mut self, s: u16, shift: u32) {
+        let target = (s as i32) << 16;
+        let rest = self.rest_q as i32;
+        self.rest_q = (rest + ((target - rest) >> shift)) as u32;
+    }
+}
+
+/// The boot keyboard report (modifiers, reserved, six keys) that types `c`.
+///
+/// `A`-`Z` with left Shift, `a`-`z`, `0`-`9` and space; `None` for anything else (key names use nothing else).
+pub const fn char_report(c: u8) -> Option<[u8; steno_common::hid::BOOT_REPORT_LEN]> {
+    use steno_common::hid::key;
+    /// Left Shift in the modifier byte.
+    const SHIFT: u8 = 0x02;
+    let (modifiers, usage) = match c {
+        b'A'..=b'Z' => (SHIFT, key::A + (c - b'A')),
+        b'a'..=b'z' => (0, key::A + (c - b'a')),
+        b'1'..=b'9' => (0, key::N1 + (c - b'1')),
+        b'0' => (0, key::N0),
+        b' ' => (0, key::SPACE),
+        _ => return None,
+    };
+    let mut r = [0u8; steno_common::hid::BOOT_REPORT_LEN];
+    r[0] = modifiers;
+    r[2] = usage;
+    Some(r)
+}
+
+/// What a press of the key named `name` types: its name and a space.
+pub fn typed(name: &str) -> impl Iterator<Item = u8> + '_ {
+    name.bytes().chain(core::iter::once(b' '))
 }

@@ -1,11 +1,17 @@
 //! One-key proof of concept (`docs/poc-one-key.md`): a TEMPORARY app image that proves sensor -> mux -> ADC -> LED ->
-//! level shifter on key R1C1 and LED1, with no calibration and no host tools, and types `b` with that key.
+//! level shifter on key R1C1 and LED1, with no calibration and no host tools, and, for bench testing while keys are
+//! being fitted, types every fitted key's name and a space when it is pressed (`R1C1 `, `R6C13 `, `T1 `).
 //!
 //! - Scans with the app's own scanner (`../scan.rs`, included below, unchanged) every 125 us and averages 8 scans into
-//!   one sample per millisecond for R1C1.
-//! - `steno_poc::Poc` (host-tested) takes the rest reading at start, learns the bottom from the deepest reading seen
-//!   (either direction) and turns the sample into a depth and the key state (`b` down at 96 % of the learned travel,
-//!   up below 92 %).
+//!   one sample per millisecond for every key.
+//! - `steno_poc::KeyDetect` (host-tested), one per key: the rest at start (mean of 64 samples after 50), fitted if it
+//!   rests at 1300 counts or more (later too, once it rests there), pressed 500 counts below rest, released within 250
+//!   of rest, each for 2 samples in a row (bench guesses). A press puts the key's name and a space on a 64-character
+//!   queue (dropped if it does not fit whole); the keyboard task types them in order, one press report and one release
+//!   report per character (Shift for the capitals).
+//! - `steno_poc::Poc` (host-tested) takes R1C1's rest reading at start, learns the bottom from the deepest reading
+//!   seen (either direction) and turns the sample into a depth for LED1 (its key state, down at 96 % of the learned
+//!   travel and up below 92 %, is only printed on the UART line; it types nothing).
 //! - `steno_poc::LedShow` (host-tested) picks LED1's colour, always on once the baseline is done: at rest the colour
 //!   cycle (red, green, blue, 500 ms each, each in its own `Symbols::ALL` encoding, no gaps), for ever; a press to 6 %
 //!   of the learned travel or deeper switches at once to the depth gradient (blue just past 6 % -> magenta -> red at
@@ -15,7 +21,7 @@
 //!   (`lykboard_board::leds`) and the `steno_leds` encoder. LED_EN (PB8) is high only once the baseline is done and
 //!   goes low on a fault (LED_FAULT, PE13, active low).
 //! - One line per 100 ms on USART1 (PA9 = TP16 TX, 115200 8N1): `<raw> <rest> <bottom> <depth>% <up|down> <phase>`.
-//! - USB (1209:0001): a boot keyboard (interface 0, 8-byte boot report, sent only when the key changes) and the DFU
+//! - USB (1209:0001): a boot keyboard (interface 0, 8-byte boot report, two per typed character) and the DFU
 //!   runtime interface (1), so `dfu-util -e` and `cargo fw-poc-flash` get back to the bootloader. The bootloader
 //!   (R1C1 held at power-up, three crashes, no valid app) is untouched.
 //!
@@ -68,7 +74,7 @@ use embassy_stm32::gpio::{Input, Pull};
 use embassy_stm32::spi::Spi;
 use embassy_stm32::usart::{Config as UartConfig, UartTx};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::signal::Signal;
+use embassy_sync::channel::Channel;
 use embassy_time::{Duration, Instant, Ticker};
 use embassy_usb::class::dfu::app_mode::{self, DfuState};
 use embassy_usb::class::dfu::consts::DfuAttributes;
@@ -84,15 +90,15 @@ use lykboard_board::usb::{Driver, InterruptHandler};
 use lykboard_board::watchdog;
 use static_cell::StaticCell;
 use steno_common::crash::HEALTHY_MS;
-use steno_common::hid::{BOOT_REPORT_LEN, key};
-use steno_common::keytable::{MUX_CHANNELS, NUM_KEYS, NUM_MUX, key_index};
+use steno_common::hid::BOOT_REPORT_LEN;
+use steno_common::keytable::{KEY_IDS, MUX_CHANNELS, NUM_KEYS, NUM_MUX, key_index};
 use steno_common::power::Switch;
 use steno_common::usb_ids;
 use steno_leds::color::Rgb;
 use steno_leds::encode::RESET_BYTES;
 use steno_poc::{
-    DEPTH_SYMBOLS, LINE_MAX, LedShow, Line, PIXEL_MAX, Poc, SupplyGuard, Tuning, encode_pixel,
-    format_line,
+    DEPTH_SYMBOLS, KeyDetect, KeyEdge, LINE_MAX, LedShow, Line, PIXEL_MAX, Poc, SupplyGuard,
+    Tuning, char_report, encode_pixel, format_line, typed,
 };
 
 bind_interrupts!(struct Irqs {
@@ -111,7 +117,8 @@ bind_interrupts!(struct LedIrqs {
 
 const VERSION: &str = env!("STENO_FW_VERSION");
 
-/// The key and its place in the scan (from the generated key table; the build fails if there is no R1C1).
+/// The key that drives LED1 and its place in the scan (from the generated key table; the build fails if there is no
+/// R1C1).
 const KEY: usize = match key_index("R1C1") {
     Some(k) => k,
     None => panic!("no R1C1"),
@@ -129,13 +136,13 @@ const PRINT_MS: u32 = 100;
 /// start of each transfer and the data pin is undriven while SPE is off (it now has a pull-down): a stray bit there
 /// is thrown away by the reset before the data.
 const LEAD_BYTES: usize = 128;
-/// The usage the key types (HID keyboard page): `b`.
-const KEY_USAGE: u8 = key::B;
 // The minimum travel is the calibration's own pass mark (`docs/bringup.md`), not a second guess.
 const _: () = assert!(Tuning::POC.min_span == steno_common::calib::MIN_SPAN);
 
-/// The key state, latest wins: the main loop raises it on a change, the keyboard task sends it.
-static KEY_DOWN: Signal<CriticalSectionRawMutex, bool> = Signal::new();
+/// Characters still to type, in press order: the main loop puts a pressed key's name and a space here (never waits:
+/// a name that does not fit whole is dropped), the keyboard task types them one by one.
+const TYPE_QUEUE: usize = 64;
+static TYPING: Channel<CriticalSectionRawMutex, u8, TYPE_QUEUE> = Channel::new();
 
 /// What goes on the wire: [`LEAD_BYTES`] of low, one pixel (padded to [`PIXEL_MAX`]) and the reset tail. In SRAM1
 /// (section `.dma`), which the SPI DMA reaches, not the CPU-only DTCM.
@@ -255,12 +262,14 @@ async fn main(spawner: Spawner) {
     let mut grid = [[0u16; MUX_CHANNELS]; NUM_MUX];
     let mut grid_ticks = 0u32;
     let (mut frozen, mut freeze_ticks) = (0xFFu8, 0u32);
-    let (mut acc, mut scans) = (0u32, 0u32);
+    // Per key: the sum of this millisecond's scans, and its press detection.
+    let mut acc = [0u32; NUM_KEYS];
+    let mut scans = 0u32;
+    let mut detect = [KeyDetect::new(); NUM_KEYS];
     let mut healthy = false;
     let mut powered_at: Option<u32> = None;
     let mut last = (Rgb::BLACK, DEPTH_SYMBOLS);
     let mut show = LedShow::new(&tuning);
-    let mut key_down = false;
     let mut sent_at = 0u32;
     let mut printed_at = 0u32;
     // The switch, judged the same with or without a cell (`power::Switch`); `switch_since` is the raw sense's run for
@@ -294,13 +303,26 @@ async fn main(spawner: Spawner) {
                 scanner.recover();
             }
         }
-        acc += u32::from(keys[KEY]);
+        for (a, &k) in acc.iter_mut().zip(keys.iter()) {
+            *a += u32::from(k);
+        }
         scans += 1;
         if scans < SCANS_PER_SAMPLE {
             continue;
         }
-        let raw = (acc / scans) as u16;
-        (acc, scans) = (0, 0);
+        let raw = (acc[KEY] / scans) as u16;
+        // Every fitted key types its name and a space when pressed (`steno_poc::KeyDetect`), in key order within one
+        // sample.
+        for ((a, d), name) in acc.iter_mut().zip(detect.iter_mut()).zip(KEY_IDS.iter()) {
+            let sample = (*a / scans) as u16;
+            *a = 0;
+            if d.update(sample) == Some(KeyEdge::Press) && TYPING.free_capacity() > name.len() {
+                for c in typed(name) {
+                    let _ = TYPING.try_send(c);
+                }
+            }
+        }
+        scans = 0;
         let now = now_ms();
         if !healthy && now >= HEALTHY_MS {
             healthy = true;
@@ -378,10 +400,6 @@ async fn main(spawner: Spawner) {
             let since = now.wrapping_sub(at).saturating_sub(SUPPLY_SETTLE_MS);
             let shown = show.update(poc.depth(), now, since);
             (colour, symbols, testing) = (shown.colour, shown.symbols, shown.cycling);
-        }
-        if poc.key_down() != key_down {
-            key_down = poc.key_down();
-            KEY_DOWN.signal(key_down);
         }
 
         // The supply: on once there is something to show, off on a sustained LED_FAULT.
@@ -602,21 +620,21 @@ impl RequestHandler for KeyboardRequests {
     }
 }
 
-/// Sends the key state on every change. Only the latest state is kept, so a host that is not listening (unplugged,
-/// suspended) gets the current state when it comes back, never a stale backlog. Runs apart from the scan loop: a
-/// blocked endpoint cannot stall the scan or starve the watchdog.
+/// Types the queued characters ([`TYPING`]): each one as a press report, then an all-up report. Runs apart from the
+/// scan loop: a blocked endpoint cannot stall the scan or starve the watchdog (the loop only ever `try_send`s). A write
+/// error (bus reset, unplug) drops what is still queued, so a host that comes back gets no half-typed backlog.
 #[embassy_executor::task]
 async fn keyboard_task(mut kb: HidWriter<'static, Driver<'static>, BOOT_REPORT_LEN>) -> ! {
     loop {
-        // configured by a host first, so the state sent is the one current then
+        // configured by a host first
         kb.ready().await;
-        let down = KEY_DOWN.wait().await;
-        let mut report = [0u8; BOOT_REPORT_LEN];
-        if down {
-            report[2] = KEY_USAGE;
+        let c = TYPING.receive().await;
+        let Some(report) = char_report(c) else {
+            continue;
+        };
+        if kb.write(&report).await.is_err() || kb.write(&[0; BOOT_REPORT_LEN]).await.is_err() {
+            TYPING.clear();
         }
-        // an error is a bus reset or unplug; the next change is sent again
-        let _ = kb.write(&report).await;
     }
 }
 
