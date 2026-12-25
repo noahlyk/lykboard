@@ -316,8 +316,8 @@ fn restore_clocks() {
 /// The off loop wakes this often to feed the watchdog (`crash::WATCHDOG_TIMEOUT_US`, 4 s). Both run from the LSI, so
 /// its spread (17 to 47 kHz) stretches them alike.
 const OFF_WAKE_MS: u32 = 1000;
-/// The switch must still read in this long after the wake it caused.
-const ON_CONFIRM_MS: u32 = 20;
+/// The switch is read this often while it reads in, until it has for `power::SWITCH_ON_MS`.
+const ON_SAMPLE_MS: u32 = 10;
 /// The charge light (LED1, the first of the chain, under T3) while off on USB: dim red charging, dim green charged.
 #[cfg(not(feature = "led-stb"))]
 const CHARGE_LEVEL: u8 = 12;
@@ -431,7 +431,8 @@ const fn show(_: Light, _: &mut bool) {}
 /// holds the supply up.) So everything that draws or talks goes down: interrupts masked, LEDs off, USB detached (the
 /// host sees the keyboard unplugged), sensors and muxes off with the selects low, ADCs off, radio held in reset, brain
 /// off. The chip then waits in Stop mode (every clock but the LSI stopped, a fraction of a milliampere), waking about
-/// once a second for the watchdog. When the switch reads in again it resets and boots as from power-up.
+/// once a second for the watchdog. When the switch reads in again (for `power::SWITCH_ON_MS`) it resets and boots as
+/// from power-up.
 ///
 /// While USB is in, LED1 (under T3) is a dim charge light: red while the charger's CHG pin says charging, green when
 /// it has stopped (charged). Dark without USB, and never while the keyboard runs.
@@ -468,11 +469,15 @@ pub fn power_off() -> ! {
         crate::watchdog::pet();
         show(charge_state(), &mut led_on);
         stop(OFF_WAKE_MS);
-        if switch_on() {
-            stop(ON_CONFIRM_MS);
-            if switch_on() {
+        // back in (held briefly against a glitch)
+        let mut held = 0;
+        while switch_on() {
+            if held >= steno_common::power::SWITCH_ON_MS {
                 cortex_m::peripheral::SCB::sys_reset();
             }
+            crate::watchdog::pet();
+            stop(ON_SAMPLE_MS);
+            held += ON_SAMPLE_MS;
         }
     }
 }

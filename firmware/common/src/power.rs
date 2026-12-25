@@ -69,8 +69,17 @@ pub const IDLE_PERIOD_US: u32 = 25_000;
 pub const DEEP_PERIOD_US: u32 = 25_000;
 /// Switched off or empty: only the switch, the cable and the cell are watched.
 pub const HALT_PERIOD_US: u32 = 100_000;
-/// The switch must read out this long before the keyboard shuts down (a latching switch bounces for a few ms).
-pub const SWITCH_OFF_HOLD_MS: u32 = 50;
+/// The switch must read in this long, without a break, before an out can shut the keyboard down.
+///
+/// Its sense is `PWR_ON`, which the switch takes from the cell. With no cell fitted the charger drives it, with short
+/// dips (first board, 2026-12-25: one 2 ms dip at power-up, then steady for a minute; the 50 ms rule before this one
+/// boot-looped there). Out is a steady 0 V through the pull-down.
+pub const SWITCH_ARM_MS: u32 = 1000;
+/// Once armed, the switch reading out this long shuts the keyboard down: no noticeable delay, 15 times the longest
+/// dip measured with no cell.
+pub const SWITCH_OFF_MS: u32 = 30;
+/// Off, the switch reading in this long restarts the keyboard (out is a solid 0 V, so any high is the switch).
+pub const SWITCH_ON_MS: u32 = 50;
 
 pub const EMPTY_MV: u16 = 3500;
 pub const RECOVER_MV: u16 = 3650;
@@ -136,7 +145,10 @@ pub struct Power {
     bench_radio: bool,
     /// The switch out means off on USB too (the stored board flag; off: the cable wins).
     switch_off_wired: bool,
-    off_since: Option<u32>,
+    /// Since when the switch has read the way it does now, and which way.
+    switch_since: Option<(bool, u32)>,
+    /// The switch has read in for `SWITCH_ARM_MS`.
+    switch_armed: bool,
 }
 
 impl Power {
@@ -150,7 +162,8 @@ impl Power {
             led_ok: false,
             bench_radio: false,
             switch_off_wired: false,
-            off_since: None,
+            switch_since: None,
+            switch_armed: false,
         }
     }
 
@@ -164,13 +177,23 @@ impl Power {
         self.switch_off_wired
     }
 
-    /// The switch has read out for `SWITCH_OFF_HOLD_MS`.
-    fn switched_off(&mut self, i: &Inputs) -> bool {
+    /// The switch has read in for `SWITCH_ARM_MS` at some point, and has now read out for `SWITCH_OFF_MS`.
+    const fn switched_off(&mut self, i: &Inputs) -> bool {
+        let since = match self.switch_since {
+            Some((on, t)) if on == i.switch_on => t,
+            _ => {
+                self.switch_since = Some((i.switch_on, i.now));
+                i.now
+            }
+        };
+        let held = i.now.wrapping_sub(since);
         if i.switch_on {
-            self.off_since = None;
+            if held >= SWITCH_ARM_MS {
+                self.switch_armed = true;
+            }
             return false;
         }
-        i.now.wrapping_sub(*self.off_since.get_or_insert(i.now)) >= SWITCH_OFF_HOLD_MS
+        self.switch_armed && held >= SWITCH_OFF_MS
     }
 
     /// Bench switch (vendor command `BENCH`): the radio link stays up while a USB host is present, so that the noise

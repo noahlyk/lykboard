@@ -97,27 +97,18 @@ const fn regs() -> Otg {
     unsafe { Otg::from_ptr(pac::USB_OTG_HS.as_ptr()) }
 }
 
-/// Off the bus until the next chip reset.
+/// Off the bus until the next chip reset: soft disconnect, the PHY's D+ pull-up off, so the host sees the device
+/// unplugged.
 ///
-/// Soft disconnect (the PHY's D+ pull-up off, so the host sees the device unplugged), then the HS PHY off and the core held in reset with its clocks stopped. Harmless when USB never
-/// started. The caller has masked the OTG_HS interrupt (or every interrupt).
+/// Only that. Resetting the core or clearing PHYHSEN afterwards brought the pull-up back (first board, 2026-12-25:
+/// the host saw a device attach every few seconds that never answered). Stop mode halts the core's clocks anyway.
+/// Harmless when USB never started. The caller has masked the OTG_HS interrupt (or every interrupt).
 pub fn detach() {
-    let rcc = pac::RCC;
-    if rcc.ahb1enr().read().usb_otg_hsen() {
-        let r = regs();
-        r.dctl().modify(|w| w.set_sdis(true));
+    if pac::RCC.ahb1enr().read().usb_otg_hsen() {
+        regs().dctl().modify(|w| w.set_sdis(true));
         // a full-speed bit time is 83 ns: 1 ms is plenty for the line to fall
         cortex_m::asm::delay(216_000);
-        r.gccfg_v2().modify(|w| w.set_phyhsen(false));
     }
-    critical_section::with(|_| {
-        rcc.ahb1rstr().modify(|w| w.set_usb_otg_hsrst(true));
-        rcc.ahb1enr().modify(|w| {
-            w.set_usb_otg_hsen(false);
-            w.set_usb_otg_hsulpien(false);
-        });
-        rcc.apb2enr().modify(|w| w.0 &= !RCC_APB2ENR_OTGPHYCEN);
-    });
 }
 
 /// OTG_HS interrupt handler; bind it with `embassy_stm32::bind_interrupts!`.

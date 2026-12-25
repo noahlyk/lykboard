@@ -28,7 +28,9 @@ The default build (`cargo fw-build`) is the wired board's and has none of the F7
   mode, waking about once a second for the watchdog. Switch back in: it resets and boots. While off on USB the cell
   keeps charging and LED1 (under T3) is a dim charge light: red while the charger's CHG pin says charging, green once
   it stops (charged, or a charge timer fault: the pin cannot tell them apart). Dark without USB and while running. Plugged in while switched
-  off, it goes off before USB starts. Needs the cell fitted (with no cell `PWR_ON` has no supply and reads out).
+  off, it goes off before USB starts. Timing (`power::SWITCH_*_MS`): out for 30 ms = off, but only once the switch has
+  read in for 1 s without a break; back in for 50 ms = restart. With no cell the charger drives `PWR_ON` (measured on
+  the first board: one 2 ms dip at power-up, then steady high for a minute), so the switch works without a cell too.
 - **On the cell, switch out = off** in hardware. If the F723 still runs (something holds the supply up), it shuts
   down the same way, whatever the setting.
 - **Plugging or unplugging restarts the F723** (keys released, active profile kept; unsaved profile, keymap and LED

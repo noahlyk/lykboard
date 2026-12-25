@@ -160,10 +160,15 @@ pub fn off_at_boot(usb_boot: bool) {
     if (usb_boot && !SWITCH_OFF_WIRED.load(Ordering::Relaxed)) || hw::switch_on() {
         return;
     }
-    embassy_time::block_for(Duration::from_millis(u64::from(power::SWITCH_OFF_HOLD_MS)));
-    if !hw::switch_on() {
-        hw::power_off();
+    // out steadily for the arming time (a sense with no cell behind it dips at power-up)
+    for _ in 0..power::SWITCH_ARM_MS / 10 {
+        embassy_time::block_for(Duration::from_millis(10));
+        lykboard_board::watchdog::pet();
+        if hw::switch_on() {
+            return;
+        }
     }
+    hw::power_off();
 }
 
 /// The keyboard or consumer report changed.

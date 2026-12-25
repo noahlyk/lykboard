@@ -14,9 +14,9 @@
 //!   runtime interface (1), so `dfu-util -e` and `cargo fw-poc-flash` get back to the bootloader. The bootloader
 //!   (R1C1 held at power-up, three crashes, no valid app) is untouched.
 //!
-//! - The power switch: once it has read in, the switch out shuts the board down on USB too
-//!   (`lykboard_board::wireless::power_off`: USB detached, LEDs and sensors off, Stop mode until the switch is back
-//!   in, then a reset). Never before it has read in once, so a board whose switch sense does not work still runs.
+//! - The power switch: once it has read in steadily for a second, the switch out (30 ms) shuts the board down on USB
+//!   too (`lykboard_board::wireless::power_off`: USB detached, LEDs and sensors off, a dim charge
+//!   light, Stop mode until the switch is back in, then a reset). A sense that flickers (no cell fitted) never arms it.
 //!
 //! Built only with `--features poc` (`cargo fw-poc-build`); the normal app does not contain any of this.
 //! Nothing here has run on hardware.
@@ -80,7 +80,7 @@ use static_cell::StaticCell;
 use steno_common::crash::HEALTHY_MS;
 use steno_common::hid::{BOOT_REPORT_LEN, key};
 use steno_common::keytable::{NUM_KEYS, key_index};
-use steno_common::power::SWITCH_OFF_HOLD_MS;
+use steno_common::power::{SWITCH_ARM_MS, SWITCH_OFF_MS};
 use steno_common::usb_ids;
 use steno_leds::color::Rgb;
 use steno_leds::encode::RESET_BYTES;
@@ -126,8 +126,8 @@ const LEAD_BYTES: usize = 128;
 /// [`TEST_SHOW_MS`], then black in every encoding until the step ends. An encoding the LED cannot read leaves it
 /// dark in its step, so the colours that appear name the encodings that work. Then the depth colours, in
 /// [`DEPTH_SYMBOLS`].
-const TEST_STEP_MS: u32 = 2_000;
-const TEST_SHOW_MS: u32 = 1_400;
+const TEST_STEP_MS: u32 = 500;
+const TEST_SHOW_MS: u32 = 500;
 const TEST_COLOURS: [Rgb; 3] = [
     Rgb::new(255, 0, 0),
     Rgb::new(0, 255, 0),
@@ -175,6 +175,14 @@ async fn main(spawner: Spawner) {
     lykboard_board::wireless::input(
         radio_link::pins::f723::SWITCH_SENSE,
         embassy_stm32::pac::gpio::vals::Pupdr::FLOATING,
+    );
+    lykboard_board::wireless::input(
+        radio_link::pins::f723::CHARGING_N,
+        embassy_stm32::pac::gpio::vals::Pupdr::PULL_UP,
+    );
+    lykboard_board::wireless::input(
+        radio_link::pins::f723::USB_POWER_N,
+        embassy_stm32::pac::gpio::vals::Pupdr::PULL_UP,
     );
     // LED_EN low as an output at once; the supply comes on only after the baseline.
     #[cfg(not(feature = "led-stb"))]
@@ -248,8 +256,10 @@ async fn main(spawner: Spawner) {
     let mut key_down = false;
     let mut sent_at = 0u32;
     let mut printed_at = 0u32;
-    let mut switch_seen_on = false;
-    let mut switch_off_since: Option<u32> = None;
+    // The switch counts once it has read in for `SWITCH_ARM_MS` (no cell: it dips at power-up), then out for
+    // `SWITCH_OFF_MS`.
+    let mut switch_armed = false;
+    let mut switch_since: (bool, u32) = (false, 0);
     let mut tick = Ticker::every(Duration::from_micros(125));
     loop {
         tick.next().await;
@@ -273,13 +283,30 @@ async fn main(spawner: Spawner) {
             healthy = true;
             watchdog::healthy();
         }
-        // The power switch out (held past the bounce): off, on USB too.
-        if lykboard_board::wireless::switch_on() {
-            switch_seen_on = true;
-            switch_off_since = None;
-        } else if switch_seen_on
-            && now.wrapping_sub(*switch_off_since.get_or_insert(now)) >= SWITCH_OFF_HOLD_MS
-        {
+        // The power switch out: off, on USB too.
+        let switch_on = lykboard_board::wireless::switch_on();
+        if switch_on != switch_since.0 {
+            // the run that just ended, for DIAG_SWITCH_REQUEST
+            let run = now.wrapping_sub(switch_since.1);
+            let max = if switch_since.0 {
+                &SW_MAX_HIGH
+            } else {
+                &SW_MAX_LOW
+            };
+            max.fetch_max(run, core::sync::atomic::Ordering::Relaxed);
+            SW_TRANSITIONS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            switch_since = (switch_on, now);
+        }
+        SW_LEVEL.store(u32::from(switch_on), core::sync::atomic::Ordering::Relaxed);
+        SW_RUN.store(
+            now.wrapping_sub(switch_since.1),
+            core::sync::atomic::Ordering::Relaxed,
+        );
+        let held = now.wrapping_sub(switch_since.1);
+        if switch_on && held >= SWITCH_ARM_MS {
+            switch_armed = true;
+        }
+        if switch_armed && !switch_on && held >= SWITCH_OFF_MS {
             lykboard_board::wireless::power_off();
         }
 
@@ -595,6 +622,16 @@ const DIAG_DECAY_REQUEST: u8 = 0x55;
 /// for a DC meter at R503.1 (expect about half of 3.3 V), LD and LED pad 2 (about half of 5 V); 0 goes back to frames.
 const DIAG_STEADY_REQUEST: u8 = 0x56;
 static DIAG_STEADY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// Vendor IN request: the power switch's sense (PC13) since the last read, sampled every millisecond. Seven u32
+/// little-endian: level now, ms at that level so far, transitions, longest low run (ms), longest high run (ms), the
+/// charger's CHG pin (PC2, low = charging), its PGOOD (PE14, low = USB 5 V). Reading clears the counts and maxima.
+/// For telling "switch in, no cell" (the charger's battery detection pulses `PWR_ON`) from "switch out" (steady low).
+const DIAG_SWITCH_REQUEST: u8 = 0x57;
+static SW_LEVEL: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static SW_RUN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static SW_TRANSITIONS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static SW_MAX_LOW: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static SW_MAX_HIGH: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 fn any_pin_decay(id: u16, high: bool) -> u8 {
     const US: u32 = 216;
@@ -814,6 +851,25 @@ impl embassy_usb::Handler for DiagHandler {
         use embassy_usb::control::{Recipient, RequestType};
         if req.request_type != RequestType::Vendor || req.recipient != Recipient::Device {
             return None;
+        }
+        if req.request == DIAG_SWITCH_REQUEST {
+            let w = [
+                SW_LEVEL.load(Relaxed),
+                SW_RUN.load(Relaxed),
+                SW_TRANSITIONS.swap(0, Relaxed),
+                SW_MAX_LOW.swap(0, Relaxed),
+                SW_MAX_HIGH.swap(0, Relaxed),
+                u32::from(lykboard_board::wireless::read(
+                    radio_link::pins::f723::CHARGING_N,
+                )),
+                u32::from(lykboard_board::wireless::read(
+                    radio_link::pins::f723::USB_POWER_N,
+                )),
+            ];
+            for (i, v) in w.iter().enumerate() {
+                buf[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+            }
+            return Some(embassy_usb::control::InResponse::Accepted(&buf[..28]));
         }
         if req.request == DIAG_STEADY_REQUEST {
             DIAG_STEADY.store(req.value == 1, core::sync::atomic::Ordering::Relaxed);
