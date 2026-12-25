@@ -14,6 +14,7 @@ import math
 import os
 import re
 import subprocess
+import textwrap
 import sys
 from pathlib import Path
 
@@ -277,22 +278,25 @@ def main():
         px, py = rt(mx(c[0]), c[1])
         (left_col if px < (zpx0 + zpx1) / 2 else right_col).append((py, px, name, note, col))
 
-    def place(col_items, x_text, anchor):
+    def place(col_items, x_text, anchor, room):
+        # notes wrap to the room beside the zoom panel (26 px DejaVu Sans: about 14 px a character)
+        width = max(12, int(room / 14.5))
         col_items.sort()
         y = 120
         for py, px, name, note, colr in col_items:
+            lines = textwrap.wrap(note, width) if note else []
             y = max(y, py - 20)
             ty = y
-            y = ty + (90 if note else 62)
+            y = ty + 62 + 30 * len(lines)
             edge_x = x_text + (12 if anchor == "start" else -12)
             svg.append(f'<line x1="{edge_x:.0f}" y1="{ty - 12:.0f}" x2="{px:.0f}" y2="{py:.0f}" stroke="{colr}" stroke-width="4"/>')
             svg.append(f'<circle cx="{px:.0f}" cy="{py:.0f}" r="8" fill="{colr}" stroke="#fff" stroke-width="2"/>')
             svg.append(f'<text x="{x_text:.0f}" y="{ty:.0f}" font-size="44" font-weight="bold" fill="{colr}" text-anchor="{anchor}">{esc(name)}</text>')
-            if note:
-                svg.append(f'<text x="{x_text:.0f}" y="{ty + 34:.0f}" font-size="26" fill="#222" text-anchor="{anchor}">{esc(note)}</text>')
+            for n, line in enumerate(lines):
+                svg.append(f'<text x="{x_text:.0f}" y="{ty + 34 + 30 * n:.0f}" font-size="26" fill="#222" text-anchor="{anchor}">{esc(line)}</text>')
 
-    place(left_col, zpx0 - 20, "end")
-    place(right_col, zpx1 + 20, "start")
+    place(left_col, zpx0 - 20, "end", zpx0 - 20 - lw)
+    place(right_col, zpx1 + 20, "start", W - pad - (zpx1 + 20))
     svg.append("</svg>")
 
     out = Path(a.out)
