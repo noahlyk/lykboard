@@ -262,6 +262,7 @@ async fn main(spawner: Spawner) {
     let mut keys = [0u16; NUM_KEYS];
     let mut grid = [[0u16; MUX_CHANNELS]; NUM_MUX];
     let mut grid_ticks = 0u32;
+    let (mut frozen, mut freeze_ticks) = (0xFFu8, 0u32);
     let (mut acc, mut scans) = (0u32, 0u32);
     let mut healthy = false;
     let mut powered_at: Option<u32> = None;
@@ -279,6 +280,10 @@ async fn main(spawner: Spawner) {
     loop {
         tick.next().await;
         watchdog::pet();
+        // DIAG_FREEZE_REQUEST: while frozen no scans, one plain conversion of mux 0 a millisecond instead.
+        if freeze_tick(&mut scanner, &mut frozen, &mut freeze_ticks) {
+            continue;
+        }
         if scanner.scan_keys(&mut keys).is_err() {
             scanner.recover();
             continue;
@@ -704,6 +709,125 @@ const DIAG_GRID_REQUEST: u8 = 0x58;
 const GRID_EVERY_TICKS: u32 = 800;
 static DIAG_GRID: [core::sync::atomic::AtomicU16; NUM_MUX * MUX_CHANNELS] =
     [const { core::sync::atomic::AtomicU16::new(0) }; NUM_MUX * MUX_CHANNELS];
+/// Vendor IN request: freeze the scan on one mux state and read mux 0 (U201's output, `MUX_INPUTS[0]`, PA0 = ADC1
+/// IN0 on this board) with plain conversions, apart from the scanner's DMA.
+///
+/// `wValue` = select state 0-7 to hold (Y0 = 0), or 0xFF to go back to scanning (the scanner's ADCs and DMA are set
+/// up again from scratch, so typing carries on). `wIndex` = ADC sample time code (SMPR: 1 = 15 cycles, the scanner's,
+/// up to 7 = 480 cycles); 0 = 480 cycles. While frozen the main loop runs no scans (the select lines stay put, driven
+/// push-pull to the held state) and does one injected conversion of that channel every 8 ticks (about 1 ms); the
+/// power switch, charger and LED logic wait too. The watchdog is still fed.
+///
+/// Ten u32 little-endian: the state the loop held when the request came (0xFF = scanning; this request takes effect
+/// on the next tick), conversions since the last read, last, lowest, highest (12-bit counts; with no conversion since,
+/// lowest and highest are the last), GPIOA MODER, GPIOA PUPDR, PWR_CSR2 (bit 8 EWUP1 forces a pull-down on PA0),
+/// ADC1 SMPR2, ADC1 CR2. Reading clears the count and the extremes.
+const DIAG_FREEZE_REQUEST: u8 = 0x59;
+/// The mux input the freeze reads: the first one (U201 on this board).
+const FREEZE_INPUT: steno_common::keytable::AdcInput = steno_common::keytable::MUX_INPUTS[0];
+const _: () = assert!(FREEZE_INPUT.adc == 1, "the freeze converts on ADC1");
+/// Requested state (0-7, 0xFF = scanning) and sample time code, set by the request, applied by the main loop.
+static FZ_WANT: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0xFF);
+static FZ_SMP: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(7);
+static FZ_HELD: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0xFF);
+static FZ_COUNT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static FZ_LAST: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static FZ_MIN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(u32::MAX);
+static FZ_MAX: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// The main loop's freeze step for [`DIAG_FREEZE_REQUEST`]: `true` while frozen (the loop skips its scan and the rest
+/// of the tick). `held` is the state the loop holds (0xFF = scanning), `ticks` counts ticks to the next conversion.
+fn freeze_tick(scanner: &mut scan::Scanner, held: &mut u8, ticks: &mut u32) -> bool {
+    use core::sync::atomic::Ordering::Relaxed;
+    let want = FZ_WANT.load(Relaxed);
+    if want > 7 {
+        if *held != 0xFF {
+            // back to scanning: the scanner's ADCs (sample times, sequences, DMA mode) and DMA streams from scratch
+            scanner.recover();
+            *held = 0xFF;
+            FZ_HELD.store(0xFF, Relaxed);
+        }
+        return false;
+    }
+    let adc = embassy_stm32::pac::ADC1;
+    if *held == 0xFF {
+        // no regular conversions start while frozen; take ADC1 out of DMA mode anyway, and clear any overrun
+        adc.cr2().modify(|w| {
+            w.set_dma(false);
+            w.set_cont(false);
+        });
+        adc.sr().write(|w| w.0 = 0);
+        *ticks = 0;
+    }
+    if *held != want {
+        hold_selects(want);
+        *held = want;
+        FZ_HELD.store(u32::from(want), Relaxed);
+    }
+    *ticks += 1;
+    if *ticks >= SCANS_PER_SAMPLE {
+        *ticks = 0;
+        if let Some(v) = freeze_convert(FZ_SMP.load(Relaxed)) {
+            let v = u32::from(v);
+            FZ_LAST.store(v, Relaxed);
+            FZ_MIN.fetch_min(v, Relaxed);
+            FZ_MAX.fetch_max(v, Relaxed);
+            FZ_COUNT.fetch_add(1, Relaxed);
+        }
+    }
+    true
+}
+
+/// Drives the mux select lines to `state` (bit k on `SELECT_PINS[k]`), push-pull outputs as the scanner sets them.
+fn hold_selects(state: u8) {
+    let mut bsrr = 0u32;
+    for (bit, p) in steno_common::keytable::SELECT_PINS.iter().enumerate() {
+        bsrr |= if state & (1 << bit) != 0 {
+            1 << p.pin
+        } else {
+            1 << (p.pin + 16)
+        };
+    }
+    for p in &steno_common::keytable::SELECT_PINS {
+        let b = GPIO_BASES[p.port_index()];
+        let field = 3u32 << (2 * p.pin);
+        // SAFETY: the select pins' OTYPER / MODER bits (owned by the scanner, which is idle while frozen) and BSRR.
+        unsafe {
+            let otyper = (b + 0x04) as *mut u32;
+            otyper.write_volatile(otyper.read_volatile() & !(1 << p.pin));
+            let moder = b as *mut u32;
+            moder.write_volatile((moder.read_volatile() & !field) | 1 << (2 * p.pin));
+        }
+    }
+    let b = GPIO_BASES[steno_common::keytable::SELECT_PINS[0].port_index()];
+    // SAFETY: BSRR write, set/reset of the select pins only.
+    unsafe { ((b + 0x18) as *mut u32).write_volatile(bsrr) };
+}
+
+/// One injected conversion of [`FREEZE_INPUT`] on ADC1 with sample time code `smp` (as `wireless::convert` does for
+/// the cell). `None` if it does not finish.
+fn freeze_convert(smp: u8) -> Option<u16> {
+    let a = embassy_stm32::pac::ADC1;
+    let ch = usize::from(FREEZE_INPUT.channel);
+    let t = embassy_stm32::pac::adc::vals::SampleTime::from_bits(smp & 7);
+    if ch < 10 {
+        a.smpr2().modify(|w| w.set_smp(ch, t));
+    } else {
+        a.smpr1().modify(|w| w.set_smp(ch - 10, t));
+    }
+    a.jsqr().write(|w| {
+        w.set_jl(0);
+        w.set_jsq(3, FREEZE_INPUT.channel);
+    });
+    a.sr().modify(|w| w.set_jeoc(false));
+    a.cr2().modify(|w| w.set_jswstart(true));
+    for _ in 0..20_000 {
+        if a.sr().read().jeoc() {
+            return Some(a.jdr(0).read().0 as u16);
+        }
+    }
+    None
+}
 /// A cell-voltage conversion this often (two make a reading).
 const VBAT_STEP_MS: u32 = 10;
 static VB_NOW: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
@@ -964,6 +1088,47 @@ impl embassy_usb::Handler for DiagHandler {
                 CHG_TRANSITIONS.swap(0, Relaxed),
                 CELL_VERDICT.load(Relaxed),
                 vb_count,
+            ];
+            for (i, v) in w.iter().enumerate() {
+                buf[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+            }
+            return Some(embassy_usb::control::InResponse::Accepted(
+                &buf[..w.len() * 4],
+            ));
+        }
+        if req.request == DIAG_FREEZE_REQUEST {
+            FZ_SMP.store(
+                match req.index {
+                    1..=7 => req.index as u8,
+                    _ => 7,
+                },
+                Relaxed,
+            );
+            FZ_WANT.store(
+                if req.value <= 7 {
+                    req.value as u8
+                } else {
+                    0xFF
+                },
+                Relaxed,
+            );
+            let last = FZ_LAST.load(Relaxed);
+            let count = FZ_COUNT.swap(0, Relaxed);
+            let (min, max) = (FZ_MIN.swap(u32::MAX, Relaxed), FZ_MAX.swap(0, Relaxed));
+            let (min, max) = if count == 0 { (last, last) } else { (min, max) };
+            // SAFETY: plain reads of peripheral registers (no read side effects on these).
+            let r = |a: usize| unsafe { core::ptr::read_volatile(a as *const u32) };
+            let w = [
+                FZ_HELD.load(Relaxed),
+                count,
+                last,
+                min,
+                max,
+                r(0x4002_0000),
+                r(0x4002_000C),
+                r(0x4000_700C),
+                r(0x4001_2010),
+                r(0x4001_2008),
             ];
             for (i, v) in w.iter().enumerate() {
                 buf[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
