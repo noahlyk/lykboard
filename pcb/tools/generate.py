@@ -2100,7 +2100,11 @@ WIRELESS = [
     # 0.75 V, inside the charging window, so there is no temperature protection: charge at room temperature only.
     ("R702", "10k", "R", [("1", "BQ_TS"), ("2", "GND")], None),
     ("R703", "100k", "R", [("1", "CHG_EN1"), ("2", "VBUS")], None),     # EN2 (to GND) EN1 (to VBUS) = 01: fixed 500 mA input
-    ("R705", "100k", "R", [("1", "VBUS"), ("2", "GND")], None),         # VBUS bleed: Q701 lets go after unplugging
+    # VBUS bleed: keeps Q701 off on battery. Was 100k: on the first board (2026-12-23) about 20 uA leaks into VBUS on
+    # battery (source not found, likely U700's IN), 100k made it about 2 V, over the 2N7002's 1.0 V minimum threshold,
+    # and Q701 then held SYSOFF low against R706 (1M) plus the BQ24075's internal ~5M: the switch could not turn the
+    # board off. 10k keeps VBUS near 0.2 V; with USB in it costs 0.5 mA.
+    ("R705", "10k", "R", [("1", "VBUS"), ("2", "GND")], None),
     ("R706", "1M", "R", [("1", "SYSOFF"), ("2", "VBAT")], None),        # SYSOFF high = cell disconnected, no charging
     ("Q701", "2N7002", "Q", [("1", "VBUS"), ("2", "GND"), ("3", "SYSOFF")], _FET_N),     # USB present: charge, switch or not
     ("Q702", "2N7002", "Q", [("1", "PWR_ON"), ("2", "GND"), ("3", "SYSOFF")], _FET_N),   # switch in: cell connected

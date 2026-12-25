@@ -133,10 +133,10 @@ Stock bags used by several blocks, so each lives here once. Take from them as yo
 | ☐ | 100 n (CL10B104KB8NNNC) | 0603 | A: C331 / C: C310 C311 C313 C320 C321 C322 C324 C325 C326 / G: C500 C502 / H: C601-C676 / I: C703 / J: C801 | 90 | 200 | LCSC C14663 | CL10B104KB8NNNC | 187-CL10B104KB8NNNC | exact | received 12-17 |
 | ☐ | 10 u | 0805 | B: C303 C304 / E: C421 / I: C701 C702 / J: C800 | 6 | 20 | LCSC C15850 | CL21A106KAYNNNE | 187-CL21A106KAYNNNE | exact | received 12-17 |
 | ☐ | 5.1 k | 0603 | A: R301 R302 / C: R331 | 3 | 100 | LCSC C23186 | 0603WAF5101T5E | 303-0603WAF5101T5E | exact | received 12-17 |
-| ☐ | 100 k | 0603 | C: R340 R341 R342 / E: R400 / G: R501 R503 / I: R703 R705 R708 | 9 | 100 | LCSC C25803 | 0603WAF1003T5E | (not recorded) | not found | received 12-17 |
+| ☐ | 100 k | 0603 | C: R340 R341 R342 / E: R400 / G: R501 R503 / I: R703 R708 | 8 | 100 | LCSC C25803 | 0603WAF1003T5E | (not recorded) | not found | received 12-17 |
 | ☐ | 100 n | 0805 | B: C305 / D: C201-C210 / F: C1-C76 | 87 | 120 | LCSC C49678 | CC0805KRX7R9BB104 | 603-CC805KRX7R9BB104 | exact | received 12-17 |
 | ☐ | 1 u | 0805 | A: C330 / E: C420 / I: C700 | 3 | 20 | LCSC C91186 | CC0805KKX7R8BB105 | (not recorded) | not found | received 12-17 |
-| ☐ | 10 k | 0603 | E: R402 R403 / I: R702 R713 | 4 | 100 | LCSC C98220 | RC0603FR-0710KL | 603-RC0603FR-0710KL | exact | received 12-17 |
+| ☐ | 10 k | 0603 | E: R402 R403 / I: R702 R705 R713 | 5 | 100 | LCSC C98220 | RC0603FR-0710KL | 603-RC0603FR-0710KL | exact | received 12-17 |
 | ☐ | AP2114H-3.3TRG1 | SOT-223 | B: U301 / E: U402 | 2 | 5 | LCSC C150716 | AP2114H-3.3TRG1 | (not recorded) | exact | received 12-17 |
 
 ## Totals per order line (whole board)
@@ -171,7 +171,7 @@ Stock bags used by several blocks, so each lives here once. Take from them as yo
 | LCSC C23242 | 75 k (0603) | 1 | 100 | 99 |  |
 | LCSC C23630 | 2.2 u (0603) | 3 | 50 | 47 |  |
 | LCSC C25040 | 0.47 R (0805) | 1 | 100 | 99 |  |
-| LCSC C25803 | 100 k (0603) | 9 | 100 | 91 |  |
+| LCSC C25803 | 100 k (0603) | 8 | 100 | 92 |  |
 | LCSC C47647 | JST PH 2-pin SMD socket (no cell) (S2B-PH-SM4-TB) | 1 | 12 | 11 |  |
 | LCSC C49678 | 100 n (0805) | 87 | 120 | 33 |  |
 | LCSC C52923 | 1 u (0402) | 2 | 100 | 98 |  |
@@ -180,7 +180,7 @@ Stock bags used by several blocks, so each lives here once. Take from them as yo
 | LCSC C89653 | MF-NSMF075-2 (fuse 1206) | 1 | 20 | 19 |  |
 | LCSC C91186 | 1 u (0805) | 3 | 20 | 17 |  |
 | LCSC C96123 | 47 u (1206) | 1 | 10 | 9 |  |
-| LCSC C98220 | 10 k (0603) | 4 | 100 | 96 |  |
+| LCSC C98220 | 10 k (0603) | 5 | 100 | 95 |  |
 | LCSC C99010 | 32.768 kHz crystal (3215, 2-pin) | 1 | 5 | 4 |  |
 | LCSC C100024 | SN74LV1T34DBVR (SOT-23-5) | 1 | 5 | 4 |  |
 | LCSC C105881 | 330 R (0603) | 1 | 100 | 99 |  |

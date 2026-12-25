@@ -92311,7 +92311,7 @@
 				(justify mirror)
 			)
 		)
-		(property "Value" "100k"
+		(property "Value" "10k"
 			(at 0 -1.43 180)
 			(layer "B.Fab")
 			(hide yes)
@@ -92324,7 +92324,7 @@
 				(justify mirror)
 			)
 		)
-		(property "Datasheet" "https://www.lcsc.com/product-detail/C25803.html"
+		(property "Datasheet" "https://www.lcsc.com/product-detail/C98220.html"
 			(at 0 0 180)
 			(layer "B.Fab")
 			(hide yes)
@@ -92336,7 +92336,7 @@
 				(justify mirror)
 			)
 		)
-		(property "Description" "-55℃~+155℃ 100kΩ 100mW 75V Thick Film Resistor ±1% ±100ppm/℃ 0603 Chip Resistor - Surface Mount ROHS"
+		(property "Description" "-55℃~+155℃ 100mW 10kΩ 75V Thick Film Resistor ±1% ±100ppm/℃ 0603 Chip Resistor - Surface Mount ROHS"
 			(at 0 0 180)
 			(layer "B.Fab")
 			(hide yes)
@@ -92348,7 +92348,7 @@
 				(justify mirror)
 			)
 		)
-		(property "LCSC" "C25803"
+		(property "LCSC" "C98220"
 			(at 0 0 180)
 			(layer "B.Fab")
 			(hide yes)
@@ -92360,7 +92360,7 @@
 				(justify mirror)
 			)
 		)
-		(property "MPN" "0603WAF1003T5E"
+		(property "MPN" "RC0603FR-0710KL"
 			(at 0 0 180)
 			(layer "B.Fab")
 			(hide yes)

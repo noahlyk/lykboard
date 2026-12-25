@@ -125,7 +125,7 @@ OPTIONAL = [
     ("C704", "Q703 gate soft-start 4.7 nF (only with Q703)"),
     ("D300", "TVS on VBUS: protection only, the BQ24075 takes 28 V"),
     ("U303", "USBLC6 ESD: the D+/D- nets already connect J1 and U304 by copper, U303 is only a clamp"),
-    ("R705", "VBUS 100 k to GND: gate bleeder of Q701, not needed"),
+    ("R705", "VBUS 10 k to GND: keeps Q701 off on battery (was 100 k, too weak), not needed without a cell"),
     ("R706", "SYSOFF pull-up to VBAT: only matters with a cell and no USB"),
     ("C323", "second +3V3 bulk 4.7 uF"), ("C313", "spare VDD 100 nF"), ("C312", "VDD 1 uF"), ("C318", "VDDA 1 uF"),
     ("C501", "LED_5V 47 uF reservoir (76 LEDs; one LED does not need it)"),

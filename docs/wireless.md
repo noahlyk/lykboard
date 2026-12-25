@@ -682,6 +682,11 @@ USB pins unused, VBUS open, VDDH = VDD = +3V3.
 - SYSOFF (high = cell off, no charging) has a 1 M pull-up to VBAT and two pull-downs: Q701 (gate = VBUS) and Q702 (gate =
   `PWR_ON`, which the switch connects to VBAT). So: USB present = charge whatever the switch says; no USB = the switch
   decides. The F723 reads `PWR_ON` and keeps the radio in reset when it is low.
+- **R705 (VBUS to GND) is 10 k, not 100 k** (first board, 2026-12-23): on battery about 20 uA leaks into `VBUS` (source
+  not found; likely U700's IN). Through 100 k that made about 2 V, over the 2N7002's 1.0 V minimum threshold (onsemi
+  datasheet: 1.0 / 2.1 / 2.5 V), so Q701 held SYSOFF low against R706 plus the BQ24075's internal ~5 M pull-up (TI:
+  SYSOFF high needs 1.4 V) and the switch could not turn the board off. 10 k keeps `VBUS` near 0.2 V; with USB in it
+  costs 0.5 mA. The off current below did not include this leak: measure it on a board with R705 = 10 k.
 - Off, unplugged (calculated): BQ24075 6.5 uA max + cell divider 2.1 uA = **under 9 uA** (limit 15).
 - `+3V3S` (76 sensors **and the 10 muxes**) is Q703 after `+3V3A`; `+3V3A` keeps VDDA / VREF+. Edge about 70 us
   (10 k, 4.7 nF), so the inrush does not pull VDDA down; start the settling time after it. While off: do not drive the mux
