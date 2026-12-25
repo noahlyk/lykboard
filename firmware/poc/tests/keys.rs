@@ -14,7 +14,8 @@ use steno_common::keytable::{
 };
 use steno_poc::{
     CONFIRM_SAMPLES, FITTED_REST, KEY_REST_SAMPLES, KEY_SETTLE_SAMPLES, KeyBench, KeyDetect,
-    KeyEdge, PREDECESSORS, PRESS_DROP, RELEASE_DROP, REPRESS_MS, char_report, typed,
+    KeyEdge, PREDECESSORS, PRESS_DROP, RELEASE_DROP, REPRESS_MS, SOCKET_FITTED, SOCKET_FLOATING,
+    SOCKET_UNKNOWN, char_report, typed,
 };
 
 /// No edges.
@@ -348,6 +349,13 @@ fn first_board_every_press_types_one_name() {
     let ghosting = ["R6C3", "T3", "T4", "R6C13", "R1C1"];
     for ramp_ms in [8, 60, 300] {
         let mut b = Bench::new();
+        let socket = |b: &Bench, id: &str| b.keys.socket(key_index(id).unwrap());
+        assert_eq!(socket(&b, "R6C1"), SOCKET_UNKNOWN);
+        assert_eq!(
+            socket(&b, "R2C9"),
+            SOCKET_FLOATING,
+            "a chain from a GND spare floats low"
+        );
         for id in lines {
             let before = b.keys.ghosts();
             assert_eq!(b.press(&[id], ramp_ms), vec![id], "ramp {ramp_ms} ms");
@@ -358,6 +366,20 @@ fn first_board_every_press_types_one_name() {
                 );
             }
         }
+        for k in 0..NUM_KEYS {
+            let want = if lines.contains(&KEY_IDS[k]) {
+                SOCKET_FITTED
+            } else if b.keys.key(k).fitted() && b.keys.socket(k) == SOCKET_UNKNOWN {
+                // rests like a fitted key but never moved enough to press
+                SOCKET_UNKNOWN
+            } else {
+                SOCKET_FLOATING
+            };
+            assert_eq!(b.keys.socket(k), want, "{} ramp {ramp_ms}", KEY_IDS[k]);
+        }
+        // the empty sockets after T3 rest like fitted keys and were caught as ghosts
+        assert!(b.keys.key(key_index("R5C4").unwrap()).fitted());
+        assert_eq!(socket(&b, "R5C4"), SOCKET_FLOATING);
     }
 }
 

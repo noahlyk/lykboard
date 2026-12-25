@@ -793,6 +793,14 @@ const fn predecessors() -> [[Option<u8>; 2]; NUM_KEYS] {
     out
 }
 
+/// [`KeyBench::socket`]: the socket reads like an empty one (rest below [`FITTED_REST`]) or a press of it was a
+/// ghost and it has made no real press since.
+pub const SOCKET_FLOATING: u8 = 0;
+/// [`KeyBench::socket`]: the key has made a real (typed) press.
+pub const SOCKET_FITTED: u8 = 1;
+/// [`KeyBench::socket`]: not decided yet (rest not measured, or it rests like a fitted key but has not been pressed).
+pub const SOCKET_UNKNOWN: u8 = 2;
+
 /// Every key's [`KeyDetect`] with ghost suppression and a re-press guard: what the bench test types.
 ///
 /// A press is a **ghost** (not typed) when a predecessor slot's key ([`PREDECESSORS`]) has dropped from its rest at
@@ -813,6 +821,9 @@ pub struct KeyBench {
     typed_at: [Option<u32>; NUM_KEYS],
     /// Down, but suppressed as a ghost (so far).
     ghost_down: [bool; NUM_KEYS],
+    /// What each key's presses so far say about its socket: [`SOCKET_UNKNOWN`], a ghost made it
+    /// [`SOCKET_FLOATING`], a real press [`SOCKET_FITTED`].
+    seen: [u8; NUM_KEYS],
     /// Every key's drop below its rest in the previous sample ([`KeyDetect::drop`]).
     last_drop: [u16; NUM_KEYS],
     now: u32,
@@ -831,6 +842,7 @@ impl KeyBench {
             detect: [KeyDetect::new(); NUM_KEYS],
             typed_at: [None; NUM_KEYS],
             ghost_down: [false; NUM_KEYS],
+            seen: [SOCKET_UNKNOWN; NUM_KEYS],
             last_drop: [0; NUM_KEYS],
             now: 0,
             ghosts: 0,
@@ -839,6 +851,21 @@ impl KeyBench {
 
     pub const fn key(&self, k: usize) -> &KeyDetect {
         &self.detect[k]
+    }
+
+    /// What the readings say about key `k`'s socket so far: [`SOCKET_FITTED`] once it has made a real press,
+    /// [`SOCKET_FLOATING`] while it rests below [`FITTED_REST`] or its last press was a ghost, [`SOCKET_UNKNOWN`]
+    /// before that. Known gap: a real key whose only presses were with a pressed predecessor and no deeper reads
+    /// floating.
+    pub const fn socket(&self, k: usize) -> u8 {
+        let d = &self.detect[k];
+        if !d.ready() {
+            SOCKET_UNKNOWN
+        } else if !d.fitted() {
+            SOCKET_FLOATING
+        } else {
+            self.seen[k]
+        }
     }
 
     /// Presses suppressed as ghosts so far.
@@ -859,6 +886,9 @@ impl KeyBench {
                 Some(KeyEdge::Press) => {
                     self.ghost_down[k] = self.ghost(k, &drop);
                     self.ghosts += u32::from(self.ghost_down[k]);
+                    if self.ghost_down[k] {
+                        self.seen[k] = SOCKET_FLOATING;
+                    }
                     !self.ghost_down[k]
                 }
                 Some(KeyEdge::Release) => {
@@ -875,6 +905,7 @@ impl KeyBench {
             if !pressed {
                 continue;
             }
+            self.seen[k] = SOCKET_FITTED;
             if let Some(t) = self.typed_at[k]
                 && self.now.wrapping_sub(t) < REPRESS_MS
             {

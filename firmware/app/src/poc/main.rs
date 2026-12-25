@@ -328,6 +328,9 @@ async fn main(spawner: Spawner) {
                 }
             }
         });
+        for (k, d) in DIAG_SOCKETS.iter().enumerate() {
+            d.store(bench.socket(k), core::sync::atomic::Ordering::Relaxed);
+        }
         scans = 0;
         let now = now_ms();
         if !healthy && now >= HEALTHY_MS {
@@ -709,6 +712,15 @@ const DIAG_GRID_REQUEST: u8 = 0x58;
 const GRID_EVERY_TICKS: u32 = 800;
 static DIAG_GRID: [core::sync::atomic::AtomicU16; NUM_MUX * MUX_CHANNELS] =
     [const { core::sync::atomic::AtomicU16::new(0) }; NUM_MUX * MUX_CHANNELS];
+/// Vendor IN request: what each socket looks like from its readings (`steno_poc::KeyBench::socket`).
+///
+/// One byte per key in key-table order: 1 = fitted (it has made a real, typed press), 0 = floating (rests below 1300
+/// counts like an empty socket, or its last press was a ghost of a pressed neighbour), 2 = not decided yet (rests
+/// like a fitted key but not pressed yet). `wIndex` = first key; returns as many keys from there as fit the control
+/// buffer (64), so read keys 0-63 and then 64-75. Press every key once to fill it in.
+const DIAG_SOCKETS_REQUEST: u8 = 0x5A;
+static DIAG_SOCKETS: [core::sync::atomic::AtomicU8; NUM_KEYS] =
+    [const { core::sync::atomic::AtomicU8::new(steno_poc::SOCKET_UNKNOWN) }; NUM_KEYS];
 /// Vendor IN request: freeze the scan on one mux state and read mux 0 (U201's output, `MUX_INPUTS[0]`, PA0 = ADC1
 /// IN0 on this board) with plain conversions, apart from the scanner's DMA.
 ///
@@ -1169,6 +1181,15 @@ impl embassy_usb::Handler for DiagHandler {
                 }
                 buf[n..n + 2].copy_from_slice(&v.load(Relaxed).to_le_bytes());
                 n += 2;
+            }
+            return Some(embassy_usb::control::InResponse::Accepted(&buf[..n]));
+        }
+        if req.request == DIAG_SOCKETS_REQUEST {
+            let first = usize::from(req.index).min(NUM_KEYS);
+            let mut n = 0;
+            for (b, d) in buf.iter_mut().zip(&DIAG_SOCKETS[first..]) {
+                *b = d.load(Relaxed);
+                n += 1;
             }
             return Some(embassy_usb::control::InResponse::Accepted(&buf[..n]));
         }

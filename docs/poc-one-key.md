@@ -114,6 +114,15 @@ copies and a rest rule would mute a real key whose rest happens to be close. The
 spares on GND) and checks one name per press at 8, 60 and 300 ms presses; `a_copy_hovering_at_its_threshold_never_types`
 is the R5C6 flicker (it typed about 90 times).
 
+**Which sockets are fitted (vendor request `0x5A`).** One byte per key in key-table order, `wIndex` = first key (64
+per reply: read 0 and 64): `1` fitted (made a real, typed press), `0` floating (rests below 1300, or its last press
+was a ghost), `2` not decided (rests like a fitted key, not pressed yet). Press every key once, then read it. A direct
+test (scan once ascending, once descending, and call a key floating when its reading changes) was considered and left
+out: a floating socket in the middle of a chain copies a copy in both orders, and in the board model above the two
+orders differ by as little as about 40 counts there, so it cannot tell such a socket from a fitted key. A reliable
+direct test needs a known level on the mux output before each conversion (a GND-tied input exists only on muxes 1, 2
+and 8, or a weak pull on the ADC pin), which is unproven on the board.
+
 | Constant (`firmware/poc/src/lib.rs`) | Value | Meaning |
 |---|---|---|
 | `KEY_SETTLE_SAMPLES` / `KEY_REST_SAMPLES` | 50 / 64 | samples ignored, then averaged for the rest |
