@@ -25,7 +25,9 @@ The default build (`cargo fw-build`) is the wired board's and has none of the F7
   switch out means off on USB too. The board cannot cut its own supply with USB in (the charger's output follows USB;
   Q701 holds SYSOFF low, so the cell keeps charging), so the F723 shuts down instead (`board::wireless::power_off`):
   USB detached (the computer sees it unplugged), LEDs, sensors, muxes, ADCs, radio and brain off, the chip in Stop
-  mode, waking about once a second for the watchdog. Switch back in: it resets and boots. Plugged in while switched
+  mode, waking about once a second for the watchdog. Switch back in: it resets and boots. While off on USB the cell
+  keeps charging and LED1 (under T3) is a dim charge light: red while the charger's CHG pin says charging, green once
+  it stops (charged, or a charge timer fault: the pin cannot tell them apart). Dark without USB and while running. Plugged in while switched
   off, it goes off before USB starts. Needs the cell fitted (with no cell `PWR_ON` has no supply and reads out).
 - **On the cell, switch out = off** in hardware. If the F723 still runs (something holds the supply up), it shuts
   down the same way, whatever the setting.

@@ -318,6 +318,111 @@ fn restore_clocks() {
 const OFF_WAKE_MS: u32 = 1000;
 /// The switch must still read in this long after the wake it caused.
 const ON_CONFIRM_MS: u32 = 20;
+/// The charge light (LED1, the first of the chain, under T3) while off on USB: dim red charging, dim green charged.
+#[cfg(not(feature = "led-stb"))]
+const CHARGE_LEVEL: u8 = 12;
+/// The LED supply needs this long before the first frame (the one-key image's `SUPPLY_SETTLE_MS`).
+#[cfg(not(feature = "led-stb"))]
+const LED_SETTLE_MS: u32 = 20;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Light {
+    Dark,
+    Charging,
+    Charged,
+}
+
+/// What the charge light should show: nothing without USB, else the charger's CHG pin.
+fn charge_state() -> Light {
+    if !usb_power() {
+        Light::Dark
+    } else if charging() {
+        Light::Charging
+    } else {
+        Light::Charged
+    }
+}
+
+/// The core clock now, from the PLL factors and the AHB divider (the cell and USB boots differ).
+#[cfg(not(feature = "led-stb"))]
+fn hclk_hz() -> u32 {
+    let pll = pac::RCC.pllcfgr().read().0;
+    let (m, n, p) = (pll & 0x3F, (pll >> 6) & 0x1FF, 2 * (((pll >> 16) & 3) + 1));
+    let hpre = (pac::RCC.cfgr().read().0 >> 4) & 0xF;
+    let ahb = match hpre {
+        0..=7 => 1,
+        8..=11 => 2 << (hpre - 8),
+        h => 64 << (h - 12),
+    };
+    steno_common::keytable::HSE_HZ / m.max(1) * n / p / ahb
+}
+
+/// One pixel (G, R, B, MSB first) on the LED data pin, bit-banged against the cycle counter: interrupts are masked
+/// here, so the SPI and DMA path of `leds` cannot run. SK6812 timing: 0.3 / 0.6 us high for 0 / 1 in a 1.25 us bit,
+/// then over 80 us low to latch. Only LED1 gets a colour; the others keep the dark they powered up with.
+#[cfg(not(feature = "led-stb"))]
+fn send_pixel(g: u8, r: u8, b: u8) {
+    // SAFETY: the debug block's trace enable and the DWT cycle counter; nothing else uses them here.
+    let cyc = unsafe {
+        let mut cp = cortex_m::Peripherals::steal();
+        cp.DCB.enable_trace();
+        cortex_m::peripheral::DWT::unlock();
+        cp.DWT.enable_cycle_counter();
+        &(*cortex_m::peripheral::DWT::PTR).cyccnt
+    };
+    let per_us = hclk_hz() / 1_000_000;
+    let (t0h, t1h, bit) = (per_us * 3 / 10, per_us * 6 / 10, per_us * 5 / 4);
+    let (port_letter, pin) = crate::leds::LED_DATA;
+    let port = crate::bootkey::gpio(port_letter);
+    let pin = pin as usize;
+    let mut start = cyc.read().wrapping_sub(bit);
+    for byte in [g, r, b] {
+        for k in (0..8).rev() {
+            let high = if byte >> k & 1 == 1 { t1h } else { t0h };
+            while cyc.read().wrapping_sub(start) < bit {}
+            start = cyc.read();
+            port.bsrr().write(|w| w.set_bs(pin, true));
+            while cyc.read().wrapping_sub(start) < high {}
+            port.bsrr().write(|w| w.set_br(pin, true));
+        }
+    }
+    let latch = cyc.read();
+    while cyc.read().wrapping_sub(latch) < per_us * 100 {}
+}
+
+/// The LED supply and the light. `on`: the supply is up (after `LED_SETTLE_MS`).
+#[cfg(not(feature = "led-stb"))]
+fn show(light: Light, on: &mut bool) {
+    if light == Light::Dark {
+        if *on {
+            write(crate::leds::LED_DATA, false);
+            write(crate::leds::LED_EN, false);
+            *on = false;
+        }
+        return;
+    }
+    if !*on {
+        let data = crate::leds::LED_DATA;
+        output(data, false, false);
+        port(data)
+            .ospeedr()
+            .modify(|w| w.set_ospeedr(data.1 as usize, pac::gpio::vals::Ospeedr::VERY_HIGH_SPEED));
+        output(crate::leds::LED_EN, true, false);
+        stop(LED_SETTLE_MS);
+        *on = true;
+    }
+    let (g, r) = if light == Light::Charging {
+        (0, CHARGE_LEVEL)
+    } else {
+        (CHARGE_LEVEL, 0)
+    };
+    // sent at every wake: a pixel upset by noise is right again a second later
+    send_pixel(g, r, 0);
+}
+
+/// `led-stb` boards take the LED data from TIM1 on the STB pad: no charge light there.
+#[cfg(feature = "led-stb")]
+const fn show(_: Light, _: &mut bool) {}
 
 /// Switched off while the supply stays up. Never returns.
 ///
@@ -327,6 +432,9 @@ const ON_CONFIRM_MS: u32 = 20;
 /// host sees the keyboard unplugged), sensors and muxes off with the selects low, ADCs off, radio held in reset, brain
 /// off. The chip then waits in Stop mode (every clock but the LSI stopped, a fraction of a milliampere), waking about
 /// once a second for the watchdog. When the switch reads in again it resets and boots as from power-up.
+///
+/// While USB is in, LED1 (under T3) is a dim charge light: red while the charger's CHG pin says charging, green when
+/// it has stopped (charged). Dark without USB, and never while the keyboard runs.
 ///
 /// Stop, not Standby: Standby lets go of every pin, and SENSORS_OFF floating powers the sensors, RADIO_RESET floating
 /// runs the radio.
@@ -352,9 +460,13 @@ pub fn power_off() -> ! {
     output(pins::RADIO_RESET, false, true);
     output(pins::BRAIN_EN, false, false);
     input(pins::SWITCH_SENSE, Pupdr::FLOATING);
+    input(pins::USB_POWER_N, Pupdr::PULL_UP);
+    input(pins::CHARGING_N, Pupdr::PULL_UP);
     stop_init();
+    let mut led_on = false;
     loop {
         crate::watchdog::pet();
+        show(charge_state(), &mut led_on);
         stop(OFF_WAKE_MS);
         if switch_on() {
             stop(ON_CONFIRM_MS);
