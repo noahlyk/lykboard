@@ -19,8 +19,16 @@ The default build (`cargo fw-build`) is the wired board's and has none of the F7
 
 ## Behaviour
 
-- **The cable wins.** A USB host means a wired keyboard whatever the power switch says: 8 kHz, sensors always on,
-  radio off. USB 5 V without a host for 3 s (a charger) is wireless while charging.
+- **The cable wins** (default). A USB host means a wired keyboard whatever the power switch says: 8 kHz, sensors always
+  on, radio off. USB 5 V without a host for 3 s (a charger) is wireless while charging.
+- **Unless the switch is set to win** (`lykboard-calib radio switch-off-usb on`, stored on the keyboard): then the
+  switch out means off on USB too. The board cannot cut its own supply with USB in (the charger's output follows USB;
+  Q701 holds SYSOFF low, so the cell keeps charging), so the F723 shuts down instead (`board::wireless::power_off`):
+  USB detached (the computer sees it unplugged), LEDs, sensors, muxes, ADCs, radio and brain off, the chip in Stop
+  mode, waking about once a second for the watchdog. Switch back in: it resets and boots. Plugged in while switched
+  off, it goes off before USB starts. Needs the cell fitted (with no cell `PWR_ON` has no supply and reads out).
+- **On the cell, switch out = off** in hardware. If the F723 still runs (something holds the supply up), it shuts
+  down the same way, whatever the setting.
 - **Plugging or unplugging restarts the F723** (keys released, active profile kept; unsaved profile, keymap and LED
   edits are lost). Booted on the cell it never powers USB and runs the core at 108 MHz, with every peripheral clock
   unchanged.
@@ -135,6 +143,7 @@ fit the firmware. Run `cargo test -p lykboard-radio-link --test pinmap -- --noca
 | `Fn+Space` held 2 s | allow one `radio pair`, `radio forget`, `radio pair-slot` or `radio forget-slot` (within 10 s) | |
 | | the slot table | `... radio hosts` |
 | `Fn+Backspace` | LEDs on the cell, on / off | `... radio battery-leds on` |
+| power switch | switch out = off on USB too (keeps charging); default off | `... radio switch-off-usb on` |
 | | cable only | `... radio mode off` |
 
 `Fn` + the four thumb keys is fixed: the physical keys, not keymap actions, so no keymap can move them.
@@ -174,8 +183,8 @@ active man in the middle during that one pairing. TrouBLE's security manager is 
 ## Build
 
 ```
-cargo fw-build-wireless && cargo fw-clippy-wireless          # F723, from firmware/
-cargo fw-flash --features wireless                           # over USB DFU, rev C board only
+cargo fw-build && cargo fw-clippy                            # F723, from firmware/ (`wireless` is a default feature)
+cargo fw-flash                                               # over USB DFU
 
 cd radio-fw                                                  # needs clang (nrf-sdc builds its bindings)
 cargo build --release -p lykboard-radio-keyboard             # one -p at a time: their critical-section choices differ

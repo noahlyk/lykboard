@@ -8,7 +8,7 @@
 
 use embassy_stm32::flash::{Blocking, Flash};
 use steno_common::flash_layout::{FLASH_BASE, STORE_A, STORE_B};
-use steno_common::store::{self, FlashFault, IMAGE_BYTES, Image, SaveError, Saved};
+use steno_common::store::{self, Board, FlashFault, IMAGE_BYTES, Image, SaveError, Saved};
 
 pub struct Store {
     flash: Flash<'static, Blocking>,
@@ -109,23 +109,50 @@ impl Store {
         }
     }
 
-    /// The stored board setting (the Unicode input mode; 0 when never set).
-    pub fn setting(&self) -> u8 {
-        self.newest().map_or(0, |img| img.setting)
+    /// The stored board bytes (0 each when never set).
+    pub fn board(&self) -> Board {
+        self.newest().map_or_else(Board::default, |img| img.board)
     }
 
-    /// Writes the stored pages again with this board setting.
-    pub fn save_setting(&mut self, setting: u8) -> Result<Saved, SaveError> {
+    /// The stored board setting (the Unicode input mode; 0 when never set).
+    pub fn setting(&self) -> u8 {
+        self.board().setting
+    }
+
+    /// The stored board flags (`store::flag::*`; 0 when never set).
+    #[cfg(feature = "wireless")]
+    pub fn flags(&self) -> u8 {
+        self.board().flags
+    }
+
+    fn save_board(&mut self, board: Board) -> Result<Saved, SaveError> {
         let mut p = Pages::empty();
         self.read(&mut p);
         let mut buf = [0u8; IMAGE_BYTES];
-        store::save_with(self, &p.cal, &p.profiles, &p.keymaps, setting, &mut buf)
+        store::save_with(self, &p.cal, &p.profiles, &p.keymaps, board, &mut buf)
+    }
+
+    /// Writes the stored pages again with this board setting (the flags kept).
+    pub fn save_setting(&mut self, setting: u8) -> Result<Saved, SaveError> {
+        self.save_board(Board {
+            setting,
+            ..self.board()
+        })
+    }
+
+    /// Writes the stored pages again with these board flags (the setting kept).
+    #[cfg(feature = "wireless")]
+    pub fn save_flags(&mut self, flags: u8) -> Result<Saved, SaveError> {
+        self.save_board(Board {
+            flags,
+            ..self.board()
+        })
     }
 
     /// Writes a new image with these pages (the old one stays until it is verified).
     pub fn save(&mut self, p: &Pages) -> Result<Saved, SaveError> {
         let mut buf = [0u8; IMAGE_BYTES];
-        let setting = self.setting();
+        let board = self.board();
         // an all-0xFF LED page means "none": the image then carries no LED page
         let leds: &[u8] = if p.leds.iter().all(|&b| b == 0xFF) {
             &[]
@@ -142,7 +169,7 @@ impl Store {
             &p.cal,
             &p.profiles,
             &p.keymaps,
-            setting,
+            board,
             (leds, knobs),
             &mut buf,
         )

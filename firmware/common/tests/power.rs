@@ -41,6 +41,74 @@ fn the_cable_wins_whatever_the_switch_says() {
     }
 }
 
+/// The board flag: off (the default) the cable wins; on, the switch out shuts the keyboard down on USB too, after the
+/// bounce time. On the cell a switch that reads out always shuts down (the hardware should already have cut the power).
+#[test]
+fn the_switch_can_win_over_the_cable() {
+    let host = |now, switch_on| Inputs {
+        vbus: true,
+        configured: true,
+        switch_on,
+        ..inputs(now)
+    };
+    let mut p = Power::new();
+    assert!(!p.switch_off_wired() && !Power::default().switch_off_wired());
+    // default: switched off on a host, still the wired keyboard
+    for now in [1000, 1000 + SWITCH_OFF_HOLD_MS, 60_000] {
+        let plan = p.update(&host(now, false));
+        assert_eq!((plan.tier, plan.shut_down), (Tier::Full, false));
+    }
+    let mut p = Power::new();
+    p.set_switch_off_wired(true);
+    assert!(!p.update(&host(1000, true)).shut_down);
+    // the switch goes out: not before the bounce time, then off
+    assert!(!p.update(&host(2000, false)).shut_down);
+    assert!(
+        !p.update(&host(2000 + SWITCH_OFF_HOLD_MS - 1, false))
+            .shut_down
+    );
+    let off = p.update(&host(2000 + SWITCH_OFF_HOLD_MS, false));
+    assert!(off.shut_down);
+    assert_eq!(off.tier, Tier::Off);
+    assert!(!off.radio && !off.link && !off.brain && !off.leds && !off.stop);
+    // a bounce back in restarts the wait
+    assert!(!p.update(&host(3000, true)).shut_down);
+    assert!(!p.update(&host(3001, false)).shut_down);
+    assert!(p.update(&host(3001 + SWITCH_OFF_HOLD_MS, false)).shut_down);
+    // a charger with the flag: off too
+    let mut p = Power::new();
+    p.set_switch_off_wired(true);
+    let charger = |now| Inputs {
+        vbus: true,
+        switch_on: false,
+        ..inputs(now)
+    };
+    p.update(&charger(0));
+    assert!(p.update(&charger(ENUMERATE_MS + 10)).shut_down);
+    // a charger without it: charging only, as before (not shut down)
+    let mut p = Power::new();
+    p.update(&charger(0));
+    let plan = p.update(&charger(ENUMERATE_MS + 10));
+    assert_eq!(
+        (plan.source, plan.tier, plan.shut_down),
+        (Source::Charger, Tier::Off, false)
+    );
+    // the cell with the switch out: shut down with the flag or without
+    for flag in [false, true] {
+        let mut p = Power::new();
+        p.set_switch_off_wired(flag);
+        let cell = |now| Inputs {
+            switch_on: false,
+            ..inputs(now)
+        };
+        assert!(!p.update(&cell(500)).shut_down);
+        assert!(
+            p.update(&cell(500 + SWITCH_OFF_HOLD_MS)).shut_down,
+            "{flag}"
+        );
+    }
+}
+
 #[test]
 fn a_charger_is_told_from_a_host_by_waiting() {
     let mut p = Power::new();
@@ -309,6 +377,7 @@ fn the_bench_radio_flag_defaults_off_and_changes_only_the_link_of_the_wired_plan
             stop: false,
             brain: true,
             leds: false,
+            shut_down: false,
         }
     );
     p.set_bench_radio(true);

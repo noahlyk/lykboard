@@ -97,6 +97,11 @@ static STATUS: Mutex<ThreadModeRawMutex, Cell<DeviceStatus>> =
     }));
 /// Bench flags (`vendor::bench`), set by the `BENCH` vendor command. RAM only: every power-up starts with none.
 static BENCH: AtomicU32 = AtomicU32::new(0);
+/// The board flag `store::flag::SWITCH_OFF_WIRED`: the switch out turns the keyboard off on USB too.
+static SWITCH_OFF_WIRED: AtomicBool = AtomicBool::new(false);
+/// The vendor command changed the board flags: the vendor task stores them (`take_flags_save`).
+static FLAGS_SAVE: AtomicU32 = AtomicU32::new(NO_SAVE);
+const NO_SAVE: u32 = u32::MAX;
 /// A calibration was saved: the noise floor is worked out again.
 static CAL_CHANGED: AtomicBool = AtomicBool::new(false);
 static PASSKEY_WANTED: AtomicBool = AtomicBool::new(false);
@@ -125,6 +130,41 @@ static UPDATING_UNTIL: AtomicU32 = AtomicU32::new(0);
 const UPDATE_HOLD_MS: u32 = 2000;
 /// Keyboard and consumer states in order, so that a tap made while the UART is busy is not overwritten by its release.
 static KEYS: Channel<ThreadModeRawMutex, Report, 8> = Channel::new();
+
+/// The stored board flags, at boot.
+pub fn load_flags(flags: u8) {
+    SWITCH_OFF_WIRED.store(
+        flags & steno_common::store::flag::SWITCH_OFF_WIRED != 0,
+        Ordering::Relaxed,
+    );
+}
+
+/// The board flags to store, once, after the vendor command changed them.
+pub fn take_flags_save() -> Option<u8> {
+    let f = FLAGS_SAVE.swap(NO_SAVE, Ordering::Relaxed);
+    (f != NO_SAVE).then_some(f as u8)
+}
+
+fn flags() -> u8 {
+    if SWITCH_OFF_WIRED.load(Ordering::Relaxed) {
+        steno_common::store::flag::SWITCH_OFF_WIRED
+    } else {
+        0
+    }
+}
+
+/// Powered up with the switch out (the rules of `power::Power::update`: on USB only when the switch is set to win;
+/// on the cell always, since the hardware should have cut the power): off at once, before USB starts, so the host
+/// never sees the keyboard. Never returns then.
+pub fn off_at_boot(usb_boot: bool) {
+    if (usb_boot && !SWITCH_OFF_WIRED.load(Ordering::Relaxed)) || hw::switch_on() {
+        return;
+    }
+    embassy_time::block_for(Duration::from_millis(u64::from(power::SWITCH_OFF_HOLD_MS)));
+    if !hw::switch_on() {
+        hw::power_off();
+    }
+}
 
 /// The keyboard or consumer report changed.
 pub fn report(mut r: Report) {
@@ -354,6 +394,7 @@ impl Rig {
                 stop: false,
                 brain: true,
                 leds: false,
+                shut_down: false,
             },
             gain: GateGain::new(),
             usb_boot,
@@ -506,6 +547,8 @@ impl Rig {
         self.power.set_bench_radio(
             BENCH.load(Ordering::Relaxed) & u32::from(bench::RADIO_WHILE_WIRED) != 0,
         );
+        self.power
+            .set_switch_off_wired(SWITCH_OFF_WIRED.load(Ordering::Relaxed));
         let plan = self.power.update(&Inputs {
             now: ms,
             vbus,
@@ -514,6 +557,10 @@ impl Rig {
             battery_mv: self.battery_mv,
             activity: moving,
         });
+        if plan.shut_down {
+            // the host sees the keyboard unplugged and a Bluetooth host loses the link: both release every key
+            hw::power_off();
+        }
         self.blank
             .set_enabled(BENCH.load(Ordering::Relaxed) & u32::from(bench::BLANKING) != 0);
         // Wireless mode: thresholds raised to each key's rest noise, a press seen in two scans. Wired (the cable
@@ -670,6 +717,18 @@ pub fn vendor_request(buf: &[u8; VENDOR_REPORT_LEN]) -> [u8; VENDOR_REPORT_LEN] 
             WORK.signal(());
             result::OK
         }
+        Some(Request::SwitchOffUsb(set)) => {
+            // the keyboard's own setting: answered whether a radio is there or not
+            if let Some(on) = set {
+                SWITCH_OFF_WIRED.store(on, Ordering::Relaxed);
+                FLAGS_SAVE.store(u32::from(flags()), Ordering::Relaxed);
+                WORK.signal(());
+            }
+            let mut answer = STATUS.lock(Cell::get).encode(buf[0], result::OK);
+            answer[17] = BENCH.load(Ordering::Relaxed) as u8;
+            answer[18] = flags();
+            return answer;
+        }
         Some(r) => match r.for_keyboard(confirm) {
             Ok(m) => {
                 command(m);
@@ -685,8 +744,9 @@ pub fn vendor_request(buf: &[u8; VENDOR_REPORT_LEN]) -> [u8; VENDOR_REPORT_LEN] 
         code
     };
     let mut answer = status.encode(buf[0], code);
-    // byte 17 of every answer: the bench flags in force
+    // byte 17 of every answer: the bench flags in force; byte 18: the board flags
     answer[17] = BENCH.load(Ordering::Relaxed) as u8;
+    answer[18] = flags();
     answer
 }
 

@@ -160,6 +160,7 @@ mod tests {
             stop: false,
             brain: false,
             leds: false,
+            shut_down: false,
         }
     }
 

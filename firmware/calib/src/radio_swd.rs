@@ -294,7 +294,7 @@ fn hex(v: u32) -> String {
 pub fn describe(e: &HostError) -> String {
     match e {
         HostError::Lost => "the keyboard stopped answering on USB (cable? the service ends by itself after 60 s idle)".into(),
-        HostError::NotSupported => "this firmware has no SWD service: it is a wired build or a wireless build from before this feature. Update the F723 over USB first (`cargo fw-flash --features wireless`)".into(),
+        HostError::NotSupported => "this firmware has no SWD service: it is a wired build or a wireless build from before this feature. Update the F723 over USB first (`cargo fw-flash`)".into(),
         HostError::Version(v) => format!("the firmware speaks SWD service version {v}, this tool another: use the matching `lykboard-calib`"),
         HostError::NoHand => "nobody held Fn+Space for 2 s within 30 s".into(),
         HostError::Refused { op, code, detail } => format!(

@@ -1,7 +1,7 @@
 //! The wireless revision's hardware (rev C).
 //!
 //! Sense inputs, the sensor rail, the radio's pins, battery readings, the word kept across a deliberate reset,
-//! and Stop mode. Pins come from `radio_link::pins`.
+//! Stop mode, and off by the switch while the supply stays up (`power_off`). Pins come from `radio_link::pins`.
 //!
 //! Direct register access, like the scan. **None of it has run on a chip**; the Stop mode sequence, the injected
 //! conversions and the VREFINT calibration address are from the reference manual and datasheet and need a bench.
@@ -308,4 +308,59 @@ fn restore_clocks() {
         .cfgr()
         .modify(|w| w.set_sw(pac::rcc::vals::Sw::PLL1_P));
     while pac::RCC.cfgr().read().sws() != pac::rcc::vals::Sw::PLL1_P {}
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Off by the switch while the chip still has power
+
+/// The off loop wakes this often to feed the watchdog (`crash::WATCHDOG_TIMEOUT_US`, 4 s). Both run from the LSI, so
+/// its spread (17 to 47 kHz) stretches them alike.
+const OFF_WAKE_MS: u32 = 1000;
+/// The switch must still read in this long after the wake it caused.
+const ON_CONFIRM_MS: u32 = 20;
+
+/// Switched off while the supply stays up. Never returns.
+///
+/// With USB 5 V the board cannot cut its own supply: the charger's output follows USB, and Q701 holds SYSOFF low so
+/// the cell keeps charging. (On the cell the switch cuts the power in hardware; this runs there only if something
+/// holds the supply up.) So everything that draws or talks goes down: interrupts masked, LEDs off, USB detached (the
+/// host sees the keyboard unplugged), sensors and muxes off with the selects low, ADCs off, radio held in reset, brain
+/// off. The chip then waits in Stop mode (every clock but the LSI stopped, a fraction of a milliampere), waking about
+/// once a second for the watchdog. When the switch reads in again it resets and boots as from power-up.
+///
+/// Stop, not Standby: Standby lets go of every pin, and SENSORS_OFF floating powers the sensors, RADIO_RESET floating
+/// runs the radio.
+pub fn power_off() -> ! {
+    cortex_m::interrupt::disable();
+    // SAFETY: masks every NVIC line. Nothing runs after this but the loop below, and it ends in a reset.
+    unsafe {
+        let nvic = &*cortex_m::peripheral::NVIC::PTR;
+        for r in &nvic.icer {
+            r.write(!0);
+        }
+    }
+    crate::leds::force_off();
+    crate::usb::detach();
+    for a in [pac::ADC1, pac::ADC2, pac::ADC3] {
+        a.cr2().modify(|w| w.set_adon(false));
+    }
+    for p in &steno_common::keytable::SELECT_PINS {
+        output((p.port, p.pin), false, false);
+    }
+    output(pins::SENSORS_OFF, true, false);
+    output(pins::RADIO_WAKE, false, false);
+    output(pins::RADIO_RESET, false, true);
+    output(pins::BRAIN_EN, false, false);
+    input(pins::SWITCH_SENSE, Pupdr::FLOATING);
+    stop_init();
+    loop {
+        crate::watchdog::pet();
+        stop(OFF_WAKE_MS);
+        if switch_on() {
+            stop(ON_CONFIRM_MS);
+            if switch_on() {
+                cortex_m::peripheral::SCB::sys_reset();
+            }
+        }
+    }
 }

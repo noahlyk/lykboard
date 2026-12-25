@@ -315,6 +315,12 @@ async fn main(spawner: Spawner) {
     let pages = store::boot_pages();
     store.read(pages);
     leds::load(&pages.leds);
+    // The switch rule (a board flag), and off at once if the keyboard powered up switched off
+    #[cfg(feature = "wireless")]
+    {
+        wireless::load_flags(store.flags());
+        wireless::off_at_boot(usb_up);
+    }
 
     // Rest levels and rest noise at power-up (keys untouched), used when there is no valid calibration page: a key
     // whose rest is credible learns its travel on the fly, the others stay disabled (`steno_common::learn`). The
@@ -1382,6 +1388,10 @@ async fn vendor_task(
         #[cfg(feature = "wireless")]
         if (radio_link::vendor::cmd::FIRST..=radio_link::vendor::cmd::LAST).contains(&buf[0]) {
             let _ = writer.write(&wireless::vendor_request(&buf)).await;
+            // the switch rule changed (one flash sector, a few hundred ms)
+            if let Some(flags) = wireless::take_flags_save() {
+                let _ = store.save_flags(flags);
+            }
             continue;
         }
         // The knob settings (`protocol_knob`)

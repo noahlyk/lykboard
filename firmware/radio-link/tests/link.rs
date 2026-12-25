@@ -230,6 +230,9 @@ fn vendor_commands_round_trip() {
         Request::Bench(bench::ALL),
         Request::TxPower(TxPower::Dbm0),
         Request::TxPower(TxPower::Plus8),
+        Request::SwitchOffUsb(None),
+        Request::SwitchOffUsb(Some(false)),
+        Request::SwitchOffUsb(Some(true)),
     ] {
         assert_eq!(Request::decode(&r.encode()), Some(r));
         assert!((cmd::FIRST..=cmd::LAST).contains(&r.encode()[0]));
@@ -251,6 +254,21 @@ fn vendor_commands_round_trip() {
         DeviceStatus::decode(&s.encode(cmd::STATUS, result::OK)),
         (result::OK, s)
     );
+}
+
+/// The switch rule is the keyboard's own: never relayed to the radio, an unknown byte refused.
+#[test]
+fn the_switch_rule_is_answered_by_the_keyboard() {
+    for set in [None, Some(false), Some(true)] {
+        assert_eq!(
+            Request::SwitchOffUsb(set).for_keyboard(|| panic!("asked")),
+            Err(result::BAD_ARGUMENT)
+        );
+    }
+    let mut b = Request::SwitchOffUsb(None).encode();
+    assert_eq!(b[..2], [cmd::SWITCH_OFF_USB, 0]);
+    b[1] = 3;
+    assert_eq!(Request::decode(&b), None);
 }
 
 #[test]

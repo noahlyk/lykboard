@@ -235,7 +235,7 @@ fn the_led_page_rides_along_and_is_kept_by_other_saves() {
     let (c, p, k) = pages(1);
     let mut buf = [0u8; IMAGE_BYTES];
     let page = led_page(77);
-    save_full(&mut f, &c, &p, &k, 0, (&page, &[]), &mut buf).unwrap();
+    save_full(&mut f, &c, &p, &k, Board::default(), (&page, &[]), &mut buf).unwrap();
     let img = load(&f).unwrap();
     assert_eq!(img.leds, &page[..]);
     assert_eq!(
@@ -249,17 +249,17 @@ fn the_led_page_rides_along_and_is_kept_by_other_saves() {
     assert_eq!(load(&f).unwrap().leds, &page[..]);
     assert_eq!(load(&f).unwrap().cal[0], 2);
     let (c, p, k) = pages(2);
-    save_with(&mut f, &c, &p, &k, 5, &mut buf).unwrap();
-    assert_eq!(load(&f).unwrap().setting, 5);
+    save_with(&mut f, &c, &p, &k, setting(5), &mut buf).unwrap();
+    assert_eq!(load(&f).unwrap().board.setting, 5);
     assert_eq!(load(&f).unwrap().leds, &page[..]);
     // only the LED page changed: a new image; the same again: nothing written
     let other = led_page(80);
     assert!(matches!(
-        save_full(&mut f, &c, &p, &k, 5, (&other, &[]), &mut buf),
+        save_full(&mut f, &c, &p, &k, setting(5), (&other, &[]), &mut buf),
         Ok(Saved::Written { .. })
     ));
     assert_eq!(
-        save_full(&mut f, &c, &p, &k, 5, (&other, &[]), &mut buf),
+        save_full(&mut f, &c, &p, &k, setting(5), (&other, &[]), &mut buf),
         Ok(Saved::Unchanged)
     );
     assert_eq!(load(&f).unwrap().leds, &other[..]);
@@ -327,16 +327,64 @@ fn the_knob_page_follows_the_led_page_and_survives_other_saves() {
     let mut f = Sim::new();
     let mut buf = [0u8; IMAGE_BYTES];
     let knobs = steno_common::protocol_knob::to_page(&steno_common::knob::KnobSettings::DEFAULT);
-    save_full(&mut f, &c, &p, &k, 0, (&[7; 32], &knobs), &mut buf).unwrap();
+    save_full(
+        &mut f,
+        &c,
+        &p,
+        &k,
+        Board::default(),
+        (&[7; 32], &knobs),
+        &mut buf,
+    )
+    .unwrap();
     assert_eq!(load(&f).unwrap().leds, &[7; 32]);
     assert_eq!(load(&f).unwrap().knobs, &knobs[..]);
     // a save of the pages or of the setting byte keeps both
     let (c2, p2, k2) = pages(2);
     save(&mut f, &c2, &p2, &k2, &mut buf).unwrap();
-    save_with(&mut f, &c2, &p2, &k2, 3, &mut buf).unwrap();
+    save_with(&mut f, &c2, &p2, &k2, setting(3), &mut buf).unwrap();
     let img = load(&f).unwrap();
     assert_eq!(
-        (img.setting, img.leds, img.knobs),
+        (img.board.setting, img.leds, img.knobs),
         (3, &[7; 32][..], &knobs[..])
     );
+}
+
+/// The board bytes with this setting and no flags.
+const fn setting(s: u8) -> Board {
+    Board {
+        setting: s,
+        flags: 0,
+    }
+}
+
+#[test]
+fn the_board_flags_are_stored_and_kept_by_the_other_saves() {
+    let (c, p, k) = pages(1);
+    let mut f = Sim::new();
+    let mut buf = [0u8; IMAGE_BYTES];
+    save(&mut f, &c, &p, &k, &mut buf).unwrap();
+    // an image without them reads every flag off
+    assert_eq!(load(&f).unwrap().board, Board::default());
+    let on = Board {
+        setting: 2,
+        flags: flag::SWITCH_OFF_WIRED,
+    };
+    assert!(matches!(
+        save_with(&mut f, &c, &p, &k, on, &mut buf),
+        Ok(Saved::Written { .. })
+    ));
+    assert_eq!(load(&f).unwrap().board, on);
+    // only the flags changing is a new image; the same again writes nothing
+    assert_eq!(
+        save_with(&mut f, &c, &p, &k, on, &mut buf),
+        Ok(Saved::Unchanged)
+    );
+    // a plain save of new pages keeps them
+    let (c2, p2, k2) = pages(2);
+    save(&mut f, &c2, &p2, &k2, &mut buf).unwrap();
+    assert_eq!(load(&f).unwrap().board, on);
+    // and the calibration page the bootloader reads is still found
+    let s = [f.sector(0).to_vec(), f.sector(1).to_vec()];
+    assert_eq!(newest_calibration([&s[0], &s[1]]), &c2[..]);
 }

@@ -30,6 +30,10 @@ radio (wireless board and dongle):
   radio forget-slot 1|2|3      delete that slot's host (hold Fn+Space 2 s when asked)
   radio forget                 pair a new Bluetooth host into the live slot (as pair-slot; Fn+Del held 2 s)
   radio battery-leds on|off    LEDs without a cable (also Fn+Backspace)
+  radio switch-off-usb [on|off]
+                               on: the power switch out turns the keyboard off with USB in too (it disconnects from the
+                               computer and keeps charging); off (default): on USB the switch only connects the cell.
+                               Stored on the keyboard; no argument prints it
   radio keygen <seed-file>     new Ed25519 signing key (seed file, mode 600) and its public key (<seed-file>.pub, 32 bytes:
                                copy it to firmware/radio-fw/keys/update.pub, rebuild, flash the bootloader once)
   radio image <fw.bin> --kind keyboard|dongle --key <seed-file> -o <image>
@@ -70,6 +74,8 @@ pub enum Cmd {
     /// Delete this slot's bond (0-based).
     ForgetSlot(u8),
     BatteryLeds(bool),
+    /// The switch rule (`None`: print it).
+    SwitchOffUsb(Option<bool>),
     /// Signed images and updates (`radio_update`).
     Update(radio_update::Cmd),
     /// The first flash and the recovery of the keyboard's module over SWD from the F723 (`radio_swd`).
@@ -114,6 +120,9 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         ["forget-slot", n] => Cmd::ForgetSlot(slot_number(n)?),
         ["battery-leds", "on"] => Cmd::BatteryLeds(true),
         ["battery-leds", "off"] => Cmd::BatteryLeds(false),
+        ["switch-off-usb"] => Cmd::SwitchOffUsb(None),
+        ["switch-off-usb", "on"] => Cmd::SwitchOffUsb(Some(true)),
+        ["switch-off-usb", "off"] => Cmd::SwitchOffUsb(Some(false)),
         _ => return Err(format!("radio: unknown command\n{USAGE}")),
     })
 }
@@ -391,7 +400,26 @@ pub fn run(
         Cmd::Swd(c) => radio_swd::run(c, keyboard),
         Cmd::BatteryLeds(on) => ask(Request::BatteryLeds(on))
             .map(|_| format!("LEDs on battery {}.\n", if on { "on" } else { "off" })),
+        Cmd::SwitchOffUsb(set) => switch_off_usb(keyboard?, set),
     }
+}
+
+/// Reads or sets the switch rule. A firmware from before it answers `BAD_ARGUMENT` (or, wired, no wireless commands).
+fn switch_off_usb(k: &dyn Device, set: Option<bool>) -> Result<String, String> {
+    let a = k.exchange(&Request::SwitchOffUsb(set).encode())?;
+    if a[1] != result::OK {
+        return Err(format!(
+            "the keyboard refused ({}): its firmware is from before the switch rule; flash the current one",
+            explain(a[1])
+        ));
+    }
+    let on = a[18] & steno_common::store::flag::SWITCH_OFF_WIRED != 0;
+    Ok(if on {
+        "Switch out = off, on USB too (the keyboard disconnects from the computer and keeps charging).\n"
+    } else {
+        "Switch out = off on battery only; on USB the cable wins (default).\n"
+    }
+    .into())
 }
 
 #[cfg(test)]
@@ -451,6 +479,10 @@ mod tests {
         assert_eq!(p("pair"), Ok(Cmd::Pair));
         assert_eq!(p("mode 2g4"), Ok(Cmd::Mode(Mode::Dongle)));
         assert_eq!(p("battery-leds on"), Ok(Cmd::BatteryLeds(true)));
+        assert_eq!(p("switch-off-usb"), Ok(Cmd::SwitchOffUsb(None)));
+        assert_eq!(p("switch-off-usb on"), Ok(Cmd::SwitchOffUsb(Some(true))));
+        assert_eq!(p("switch-off-usb off"), Ok(Cmd::SwitchOffUsb(Some(false))));
+        assert!(p("switch-off-usb maybe").is_err());
         assert!(p("mode fast").is_err());
         assert_eq!(p("hosts"), Ok(Cmd::Hosts));
         assert_eq!(p("host dongle"), Ok(Cmd::Host(Host::Dongle)));

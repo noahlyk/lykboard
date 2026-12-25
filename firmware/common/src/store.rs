@@ -25,7 +25,7 @@
 //! | 18     | 1    | board setting: the Unicode input mode (`steno_protocol::tagteam::unicode_mode`) |
 //! | 19     | 2    | LED page length                                                  |
 //! | 21     | 2    | knob page length                                                 |
-//! | 23     | 1    | reserved, 0                                                      |
+//! | 23     | 1    | board flags (`flag::*`; images from before them hold 0 = every flag off) |
 //! | 24     | 4    | CRC-32 of the body (the three pages)                             |
 //! | 28     | 4    | CRC-32 of bytes 0..28                                            |
 //! | 32     | ...  | calibration page, profile page, keymap page, each as their module writes it (with its own CRC) |
@@ -54,6 +54,21 @@ pub const IMAGE_BYTES: usize = IMAGE_LEN.div_ceil(16) * 16;
 pub const SECTOR_BYTES: usize = crate::flash_layout::STORE_A.size() as usize;
 pub const SLOTS_PER_SECTOR: usize = SECTOR_BYTES / IMAGE_BYTES;
 
+/// The board flags (header byte 23). Every one is off in an image from before them.
+pub mod flag {
+    /// The power switch out turns the keyboard off with USB present too (`power::Power::set_switch_off_wired`).
+    pub const SWITCH_OFF_WIRED: u8 = 1;
+}
+
+/// The two board bytes of the header: the setting (byte 18) and the flags (byte 23).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Board {
+    /// The Unicode input mode (`steno_protocol::tagteam::unicode_mode`).
+    pub setting: u8,
+    /// `flag::*`.
+    pub flags: u8,
+}
+
 /// One valid image, borrowed from the flash bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Image<'a> {
@@ -61,8 +76,8 @@ pub struct Image<'a> {
     pub cal: &'a [u8],
     pub profiles: &'a [u8],
     pub keymaps: &'a [u8],
-    /// The board setting byte (0 when never set).
-    pub setting: u8,
+    /// The board setting and flag bytes (0 when never set).
+    pub board: Board,
     /// The LED settings page (empty when the image has none).
     pub leds: &'a [u8],
     /// The knob settings page (empty when the image has none).
@@ -135,7 +150,10 @@ pub fn parse(b: &[u8]) -> Option<Image<'_>> {
         cal: &body[..cl],
         profiles: &body[cl..cl + pl],
         keymaps: &body[cl + pl..],
-        setting: h[18],
+        board: Board {
+            setting: h[18],
+            flags: h[23],
+        },
         leds,
         knobs,
     })
@@ -257,9 +275,10 @@ pub fn build_with(
     total
 }
 
-/// Puts `setting` into an image [`build`] wrote.
-pub fn set_setting(image: &mut [u8], setting: u8) {
-    image[18] = setting;
+/// Puts the board bytes into an image [`build`] wrote.
+pub fn set_board(image: &mut [u8], board: Board) {
+    image[18] = board.setting;
+    image[23] = board.flags;
     let head = crc(&image[..28]);
     image[28..32].copy_from_slice(&head.to_le_bytes());
 }
@@ -312,7 +331,7 @@ pub enum Saved {
 }
 
 /// Saves these pages as the newest image (see the module comment for the order that keeps the old one safe).
-/// `buf` is scratch for the image. The board setting byte stays what it was.
+/// `buf` is scratch for the image. The board bytes stay what they were.
 pub fn save(
     f: &mut impl Flash,
     cal: &[u8],
@@ -320,17 +339,17 @@ pub fn save(
     keymaps: &[u8],
     buf: &mut [u8; IMAGE_BYTES],
 ) -> Result<Saved, SaveError> {
-    let setting = load(f).map_or(0, |img| img.setting);
-    save_with(f, cal, profiles, keymaps, setting, buf)
+    let board = load(f).map_or_else(Board::default, |img| img.board);
+    save_with(f, cal, profiles, keymaps, board, buf)
 }
 
-/// [`save`] with this board setting byte; the LED and knob pages stay what they were.
+/// [`save`] with these board bytes; the LED and knob pages stay what they were.
 pub fn save_with(
     f: &mut impl Flash,
     cal: &[u8],
     profiles: &[u8],
     keymaps: &[u8],
-    setting: u8,
+    board: Board,
     buf: &mut [u8; IMAGE_BYTES],
 ) -> Result<Saved, SaveError> {
     let mut leds = [0u8; LED_LEN];
@@ -343,22 +362,22 @@ pub fn save_with(
         (n, k)
     });
     let trailers = (&leds[..n], &knobs[..k]);
-    save_full(f, cal, profiles, keymaps, setting, trailers, buf)
+    save_full(f, cal, profiles, keymaps, board, trailers, buf)
 }
 
-/// Everything: the three pages, the board setting byte and the LED and knob pages (empty = none).
+/// Everything: the three pages, the board bytes and the LED and knob pages (empty = none).
 pub fn save_full(
     f: &mut impl Flash,
     cal: &[u8],
     profiles: &[u8],
     keymaps: &[u8],
-    setting: u8,
+    board: Board,
     (leds, knobs): (&[u8], &[u8]),
     buf: &mut [u8; IMAGE_BYTES],
 ) -> Result<Saved, SaveError> {
     let sectors = [f.sector(0), f.sector(1)];
     if let Some(cur) = newest(sectors)
-        && cur.image.setting == setting
+        && cur.image.board == board
         && cur.image.leds == leds
         && cur.image.knobs == knobs
         && same(&cur.image, cal, profiles, keymaps)
@@ -367,7 +386,7 @@ pub fn save_full(
     }
     let p = plan(sectors);
     let n = build_with(p.seq, cal, profiles, keymaps, leds, knobs, buf);
-    set_setting(buf, setting);
+    set_board(buf, board);
     if p.erase {
         f.erase(p.sector).map_err(|FlashFault| SaveError::Flash)?;
     }
@@ -377,6 +396,7 @@ pub fn save_full(
     match back {
         Some(img)
             if img.seq == p.seq
+                && img.board == board
                 && img.leds == leds
                 && img.knobs == knobs
                 && same(&img, cal, profiles, keymaps) =>

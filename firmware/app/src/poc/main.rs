@@ -14,6 +14,10 @@
 //!   runtime interface (1), so `dfu-util -e` and `cargo fw-poc-flash` get back to the bootloader. The bootloader
 //!   (R1C1 held at power-up, three crashes, no valid app) is untouched.
 //!
+//! - The power switch: once it has read in, the switch out shuts the board down on USB too
+//!   (`lykboard_board::wireless::power_off`: USB detached, LEDs and sensors off, Stop mode until the switch is back
+//!   in, then a reset). Never before it has read in once, so a board whose switch sense does not work still runs.
+//!
 //! Built only with `--features poc` (`cargo fw-poc-build`); the normal app does not contain any of this.
 //! Nothing here has run on hardware.
 
@@ -76,6 +80,7 @@ use static_cell::StaticCell;
 use steno_common::crash::HEALTHY_MS;
 use steno_common::hid::{BOOT_REPORT_LEN, key};
 use steno_common::keytable::{NUM_KEYS, key_index};
+use steno_common::power::SWITCH_OFF_HOLD_MS;
 use steno_common::usb_ids;
 use steno_leds::color::Rgb;
 use steno_leds::encode::RESET_BYTES;
@@ -166,6 +171,11 @@ async fn main(spawner: Spawner) {
     // From here on a hang resets the board (and three in a row leave it in the bootloader). The loop below feeds it.
     watchdog::start(p.IWDG);
     lykboard_board::pins::park_unused();
+    // The power switch's sense (PC13); park_unused made it analog.
+    lykboard_board::wireless::input(
+        radio_link::pins::f723::SWITCH_SENSE,
+        embassy_stm32::pac::gpio::vals::Pupdr::FLOATING,
+    );
     // LED_EN low as an output at once; the supply comes on only after the baseline.
     #[cfg(not(feature = "led-stb"))]
     let (led_spi, led_data, led_dma, led_en_pin) = lykboard_board::led_pins!(p);
@@ -238,6 +248,8 @@ async fn main(spawner: Spawner) {
     let mut key_down = false;
     let mut sent_at = 0u32;
     let mut printed_at = 0u32;
+    let mut switch_seen_on = false;
+    let mut switch_off_since: Option<u32> = None;
     let mut tick = Ticker::every(Duration::from_micros(125));
     loop {
         tick.next().await;
@@ -260,6 +272,15 @@ async fn main(spawner: Spawner) {
         if !healthy && now >= HEALTHY_MS {
             healthy = true;
             watchdog::healthy();
+        }
+        // The power switch out (held past the bounce): off, on USB too.
+        if lykboard_board::wireless::switch_on() {
+            switch_seen_on = true;
+            switch_off_since = None;
+        } else if switch_seen_on
+            && now.wrapping_sub(*switch_off_since.get_or_insert(now)) >= SWITCH_OFF_HOLD_MS
+        {
+            lykboard_board::wireless::power_off();
         }
 
         let mut colour = poc.update(raw, now);

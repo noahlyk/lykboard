@@ -97,6 +97,29 @@ const fn regs() -> Otg {
     unsafe { Otg::from_ptr(pac::USB_OTG_HS.as_ptr()) }
 }
 
+/// Off the bus until the next chip reset.
+///
+/// Soft disconnect (the PHY's D+ pull-up off, so the host sees the device unplugged), then the HS PHY off and the core held in reset with its clocks stopped. Harmless when USB never
+/// started. The caller has masked the OTG_HS interrupt (or every interrupt).
+pub fn detach() {
+    let rcc = pac::RCC;
+    if rcc.ahb1enr().read().usb_otg_hsen() {
+        let r = regs();
+        r.dctl().modify(|w| w.set_sdis(true));
+        // a full-speed bit time is 83 ns: 1 ms is plenty for the line to fall
+        cortex_m::asm::delay(216_000);
+        r.gccfg_v2().modify(|w| w.set_phyhsen(false));
+    }
+    critical_section::with(|_| {
+        rcc.ahb1rstr().modify(|w| w.set_usb_otg_hsrst(true));
+        rcc.ahb1enr().modify(|w| {
+            w.set_usb_otg_hsen(false);
+            w.set_usb_otg_hsulpien(false);
+        });
+        rcc.apb2enr().modify(|w| w.0 &= !RCC_APB2ENR_OTGPHYCEN);
+    });
+}
+
 /// OTG_HS interrupt handler; bind it with `embassy_stm32::bind_interrupts!`.
 pub struct InterruptHandler;
 

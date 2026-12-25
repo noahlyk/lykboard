@@ -45,6 +45,12 @@ pub mod cmd {
     /// Starting a session needs the hand like `SET_KEY`; the answer is `swd_service::Answer`. A firmware from before
     /// answers `BAD_ARGUMENT` (wireless build) or the protocol's `UnknownCommand` (wired build).
     pub const SWD: u8 = 0xEB;
+    /// Keyboard only. The switch rule, a board flag the F723 stores.
+    ///
+    /// Byte 1 is 0 to read it, 1 for "the cable wins" (the default: on USB the switch only connects the cell), 2 for
+    /// "the switch wins" (out = off on USB too, still charging). Answered by the keyboard whether a radio is there or not; byte 18 of the answer (of every answer
+    /// from a firmware that knows it) is the board flags, bit 0 this rule.
+    pub const SWITCH_OFF_USB: u8 = 0xEC;
     pub const LAST: u8 = 0xEF;
 }
 
@@ -104,6 +110,8 @@ pub enum Request {
     Hosts,
     /// The F723's SWD service for the radio module (`Enter` needs the hand).
     Swd(crate::swd_service::Request),
+    /// The switch rule: `None` reads it, `Some(true)`: the switch out turns the keyboard off on USB too.
+    SwitchOffUsb(Option<bool>),
 }
 
 impl Request {
@@ -132,6 +140,10 @@ impl Request {
             Self::ForgetSlot(k) => b[..3].copy_from_slice(&[cmd::HOST, host_op::FORGET, k + 1]),
             Self::Hosts => b[0] = cmd::HOSTS,
             Self::Swd(r) => return r.encode(),
+            Self::SwitchOffUsb(set) => {
+                b[..2]
+                    .copy_from_slice(&[cmd::SWITCH_OFF_USB, set.map_or(0, |on| 1 + u8::from(on))]);
+            }
         }
         b
     }
@@ -158,7 +170,9 @@ impl Request {
             Self::PairSlot(k) => ToRadio::PairSlot(k),
             Self::ForgetSlot(k) => ToRadio::ForgetSlot(k),
             // answered by the keyboard itself, never sent on
-            Self::Bench(_) | Self::EnterDfu | Self::Swd(_) => return Err(result::BAD_ARGUMENT),
+            Self::Bench(_) | Self::EnterDfu | Self::Swd(_) | Self::SwitchOffUsb(_) => {
+                return Err(result::BAD_ARGUMENT);
+            }
             Self::Hosts => ToRadio::GetStatus,
         })
     }
@@ -192,6 +206,12 @@ impl Request {
             }
             cmd::HOSTS => Self::Hosts,
             cmd::SWD => Self::Swd(crate::swd_service::Request::decode(b)?),
+            cmd::SWITCH_OFF_USB => Self::SwitchOffUsb(match b[1] {
+                0 => None,
+                1 => Some(false),
+                2 => Some(true),
+                _ => return None,
+            }),
             _ => return None,
         })
     }

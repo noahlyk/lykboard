@@ -7,8 +7,14 @@
 //!
 //! # Rules
 //!
-//! - **The cable wins.** With a USB host the keyboard is a wired keyboard whatever the power switch says: full scan
-//!   rate, sensors always on, radio off. The switch only decides whether the cell is connected.
+//! - **The cable wins** (the default). With a USB host the keyboard is a wired keyboard whatever the power switch says:
+//!   full scan rate, sensors always on, radio off. The switch only decides whether the cell is connected.
+//! - **Unless the switch is set to win** (`Power::set_switch_off_wired`, a stored board flag): then the switch out
+//!   means off on USB too. The board cannot cut its own supply with USB present (the charger's output follows USB, and
+//!   Q701 holds SYSOFF low so the cell keeps charging), so off is `Plan::shut_down`: the app disconnects from the host,
+//!   powers down the sensors, LEDs, radio and brain, and keeps the chip in Stop mode until the switch is back in.
+//! - On the cell with the switch out the hardware cuts the power. If the chip still runs (something holds the supply
+//!   up), it shuts down the same way, whatever the setting.
 //! - On a charger (5 V, no host after `ENUMERATE_MS`) it is wireless while charging, if the switch is in.
 //! - On the cell, the tier follows the time since a key last moved. Every tier keeps all features; the first key
 //!   after a pause is seen up to one scan period late.
@@ -40,7 +46,7 @@ pub enum Tier {
     Idle = 3,
     /// Nothing for `DEEP_AFTER_MS`: the link is dropped too.
     Deep = 4,
-    /// Switch out: nothing is sent. (Hardware disconnects the cell; this covers a charger.)
+    /// Switch out: nothing is sent. (Hardware disconnects the cell; this covers a charger, and every shut-down.)
     Off = 5,
     /// Battery empty.
     Empty = 6,
@@ -63,6 +69,8 @@ pub const IDLE_PERIOD_US: u32 = 25_000;
 pub const DEEP_PERIOD_US: u32 = 25_000;
 /// Switched off or empty: only the switch, the cable and the cell are watched.
 pub const HALT_PERIOD_US: u32 = 100_000;
+/// The switch must read out this long before the keyboard shuts down (a latching switch bounces for a few ms).
+pub const SWITCH_OFF_HOLD_MS: u32 = 50;
 
 pub const EMPTY_MV: u16 = 3500;
 pub const RECOVER_MV: u16 = 3650;
@@ -112,6 +120,8 @@ pub struct Plan {
     pub brain: bool,
     /// LEDs may light without a host (the user's setting is applied by the caller).
     pub leds: bool,
+    /// Switched off while the chip still has power: shut everything down and wait in Stop mode for the switch.
+    pub shut_down: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -124,6 +134,9 @@ pub struct Power {
     led_ok: bool,
     /// Bench only: keep the radio link up while wired. RAM only, off at every power-up.
     bench_radio: bool,
+    /// The switch out means off on USB too (the stored board flag; off: the cable wins).
+    switch_off_wired: bool,
+    off_since: Option<u32>,
 }
 
 impl Power {
@@ -136,7 +149,28 @@ impl Power {
             empty: false,
             led_ok: false,
             bench_radio: false,
+            switch_off_wired: false,
+            off_since: None,
         }
+    }
+
+    /// The board flag `store::flag::SWITCH_OFF_WIRED`: the power switch out turns the keyboard off with USB present
+    /// too (it keeps charging). Off, the cable wins.
+    pub const fn set_switch_off_wired(&mut self, on: bool) {
+        self.switch_off_wired = on;
+    }
+
+    pub const fn switch_off_wired(&self) -> bool {
+        self.switch_off_wired
+    }
+
+    /// The switch has read out for `SWITCH_OFF_HOLD_MS`.
+    fn switched_off(&mut self, i: &Inputs) -> bool {
+        if i.switch_on {
+            self.off_since = None;
+            return false;
+        }
+        i.now.wrapping_sub(*self.off_since.get_or_insert(i.now)) >= SWITCH_OFF_HOLD_MS
     }
 
     /// Bench switch (vendor command `BENCH`): the radio link stays up while a USB host is present, so that the noise
@@ -213,6 +247,20 @@ impl Power {
         if quiet > DEEP_AFTER_MS {
             self.last_activity = Some(i.now.wrapping_sub(DEEP_AFTER_MS));
         }
+        if self.switched_off(i) && (self.switch_off_wired || source == Source::Battery) {
+            return Plan {
+                source,
+                tier: Tier::Off,
+                period_us: HALT_PERIOD_US,
+                gate_sensors: true,
+                radio: false,
+                link: false,
+                stop: false,
+                brain: false,
+                leds: false,
+                shut_down: true,
+            };
+        }
         if source == Source::Wired {
             return Plan {
                 source,
@@ -224,6 +272,7 @@ impl Power {
                 stop: false,
                 brain: true,
                 leds: false,
+                shut_down: false,
             };
         }
         let tier = if !i.switch_on {
@@ -259,6 +308,7 @@ impl Power {
             stop: source == Source::Battery && tier != Tier::Active,
             brain: matches!(tier, Tier::Active | Tier::Pause | Tier::Idle),
             leds: tier == Tier::Active && (source == Source::Charger || self.led_ok),
+            shut_down: false,
         }
     }
 }

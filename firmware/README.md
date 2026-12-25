@@ -190,10 +190,10 @@ TP13 (D+, PA12), TP14 (D-, PA11), PP1 bridged, **USB-C unplugged** (with PP1 bri
 
 ```
 cargo fw-flash                          # = cargo run --release --target thumbv7em-none-eabihf -p lykboard-app
-cargo fw-flash --no-default-features    # without the brain link
+cargo fw-flash --no-default-features --features wireless    # without the brain link
 ```
 
-The `brain` feature is on by default. **Use `--no-default-features` before wiring a UART adapter to J400 or driving
+The `brain` feature is on by default. **Use `--no-default-features --features wireless` before wiring a UART adapter to J400 or driving
 the brain's pins by hand**: otherwise the F723 drives them too.
 
 `tools/flash.sh` converts the ELF to .bin, refuses anything not linked for 0x0801_0000 or larger than the 448 KB app
@@ -345,7 +345,7 @@ link task and the ROM loader behind feature `brain`, on by default; its DMA buff
 
 ```
 cargo fw-build                                                                                    # with `brain`
-cargo build --release --target thumbv7em-none-eabihf -p lykboard-app --no-default-features       # without
+cargo build --release --target thumbv7em-none-eabihf -p lykboard-app --no-default-features --features wireless   # without
 ```
 
 Flash / RAM (2026-12-07, `size -A` of the release ELF): with `brain` flash 141.3 KB of 448 (text 113.6 + rodata 14.3 +
