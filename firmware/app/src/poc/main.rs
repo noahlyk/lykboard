@@ -80,7 +80,7 @@ use lykboard_board::watchdog;
 use static_cell::StaticCell;
 use steno_common::crash::HEALTHY_MS;
 use steno_common::hid::{BOOT_REPORT_LEN, key};
-use steno_common::keytable::{NUM_KEYS, key_index};
+use steno_common::keytable::{MUX_CHANNELS, NUM_KEYS, NUM_MUX, key_index};
 use steno_common::power::{SWITCH_ARM_MS, SWITCH_OFF_MS};
 use steno_common::usb_ids;
 use steno_leds::color::Rgb;
@@ -260,6 +260,8 @@ async fn main(spawner: Spawner) {
     let mut poc = Poc::new(tuning);
     let mut guard = SupplyGuard::new(&tuning);
     let mut keys = [0u16; NUM_KEYS];
+    let mut grid = [[0u16; MUX_CHANNELS]; NUM_MUX];
+    let mut grid_ticks = 0u32;
     let (mut acc, mut scans) = (0u32, 0u32);
     let mut healthy = false;
     let mut powered_at: Option<u32> = None;
@@ -283,6 +285,18 @@ async fn main(spawner: Spawner) {
         }
         for (d, &k) in DIAG_KEYS.iter().zip(keys.iter()) {
             d.store(k, core::sync::atomic::Ordering::Relaxed);
+        }
+        // One extra full scan every `GRID_EVERY_TICKS` for the raw [mux][channel] grid of `DIAG_GRID_REQUEST`.
+        grid_ticks += 1;
+        if grid_ticks >= GRID_EVERY_TICKS {
+            grid_ticks = 0;
+            if scanner.scan(&mut grid).is_ok() {
+                for (d, &v) in DIAG_GRID.iter().zip(grid.iter().flatten()) {
+                    d.store(v, core::sync::atomic::Ordering::Relaxed);
+                }
+            } else {
+                scanner.recover();
+            }
         }
         acc += u32::from(keys[KEY]);
         scans += 1;
@@ -675,6 +689,17 @@ static DIAG_STEADY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicB
 /// the cell readings since the last read. Reading clears the counts and extremes (with no reading since, lowest and
 /// highest are the latest). For telling "switch in, no cell" from "switch out", and a missing cell from a fitted one.
 const DIAG_SWITCH_REQUEST: u8 = 0x57;
+/// Vendor IN request: the latest raw scan grid, straight from the scanner, not through the key table.
+///
+/// `NUM_MUX` x `MUX_CHANNELS` (10 x 8) u16 little-endian in [mux][channel] order: slot = mux x 8 + channel, where
+/// mux is the scanner's input index (U201 = 0) and channel the select state (Y0 = 0). `wIndex` = first slot; returns
+/// as many slots from there as fit the control buffer (64), so read slots 0-63 and then 64-79. Refreshed every
+/// `GRID_EVERY_TICKS` scans (about 100 ms).
+const DIAG_GRID_REQUEST: u8 = 0x58;
+/// The main loop's 125 us ticks between two grid snapshots for [`DIAG_GRID_REQUEST`] (about 100 ms).
+const GRID_EVERY_TICKS: u32 = 800;
+static DIAG_GRID: [core::sync::atomic::AtomicU16; NUM_MUX * MUX_CHANNELS] =
+    [const { core::sync::atomic::AtomicU16::new(0) }; NUM_MUX * MUX_CHANNELS];
 /// A cell-voltage conversion this often (two make a reading).
 const VBAT_STEP_MS: u32 = 10;
 static VB_NOW: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
@@ -965,6 +990,18 @@ impl embassy_usb::Handler for DiagHandler {
             let r = [pin_decay(5), pin_decay(8), pin_decay(4)];
             buf[..3].copy_from_slice(&r);
             return Some(embassy_usb::control::InResponse::Accepted(&buf[..3]));
+        }
+        if req.request == DIAG_GRID_REQUEST {
+            let first = usize::from(req.index).min(DIAG_GRID.len());
+            let mut n = 0;
+            for v in &DIAG_GRID[first..] {
+                if n + 2 > buf.len() {
+                    break;
+                }
+                buf[n..n + 2].copy_from_slice(&v.load(Relaxed).to_le_bytes());
+                n += 2;
+            }
+            return Some(embassy_usb::control::InResponse::Accepted(&buf[..n]));
         }
         if req.request == DIAG_KEYS_REQUEST {
             let first = usize::from(req.index).min(NUM_KEYS);
