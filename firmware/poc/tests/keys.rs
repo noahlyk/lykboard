@@ -1,15 +1,20 @@
-//! Every-key bench test logic on the host: fitted detection, press / release, typing.
+//! Every-key bench test logic on the host: fitted detection, press / release, typing, ghosts of empty sockets.
 
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
-    clippy::cast_sign_loss
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::needless_range_loop,
+    clippy::suboptimal_flops
 )]
 
-use steno_common::keytable::{KEY_IDS, NUM_KEYS};
+use steno_common::keytable::{
+    ADC_SEQ, ADC_SEQ_LEN, KEY_IDS, MUX_CHANNELS, NUM_KEYS, NUM_MUX, SCAN_MATRIX, key_index,
+};
 use steno_poc::{
-    CONFIRM_SAMPLES, FITTED_REST, KEY_REST_SAMPLES, KEY_SETTLE_SAMPLES, KeyDetect, KeyEdge,
-    PRESS_DROP, RELEASE_DROP, char_report, typed,
+    CONFIRM_SAMPLES, FITTED_REST, KEY_REST_SAMPLES, KEY_SETTLE_SAMPLES, KeyBench, KeyDetect,
+    KeyEdge, PREDECESSORS, PRESS_DROP, RELEASE_DROP, REPRESS_MS, char_report, typed,
 };
 
 /// No edges.
@@ -165,4 +170,256 @@ fn char_reports() {
     assert_eq!(char_report(b'0'), Some([0, 0, 0x27, 0, 0, 0, 0, 0]));
     assert_eq!(char_report(b' '), Some([0, 0, 0x2C, 0, 0, 0, 0, 0]));
     assert_eq!(char_report(b'-'), None);
+}
+
+// ---- Ghosts of empty sockets (docs/poc-one-key.md 1a) -------------------------------------------------------------
+
+/// A board model: fitted keys read their sensor; an empty socket floats and reads a mix of the mux output's previous
+/// conversion (same mux, previous select step), the ADC's previous conversion (previous mux in the ADC's sequence)
+/// and its own float level; a spare slot is tied to GND. Scanned in the scanner's order (steps 0..7, each converting
+/// every ADC's sequence).
+struct Board {
+    sensor: [Option<f32>; NUM_KEYS],
+    node: [f32; NUM_MUX],
+    adc_last: [f32; 3],
+    noise: u32,
+}
+
+/// Weight of the mux output's previous charge in a floating reading (bench guess; the first board's grid shows
+/// about 0.65-0.8).
+const A_MUX: f32 = 0.8;
+/// Weight of the ADC sample capacitor's previous charge.
+const A_ADC: f32 = 0.12;
+/// Float level of an empty socket left alone.
+const FLOAT: f32 = 700.0;
+const BOTTOM: f32 = 350.0;
+
+impl Board {
+    /// The first board on the bench: these keys fitted (rest in counts), every other socket empty.
+    fn bench() -> Self {
+        let fitted = [
+            ("R1C1", 1650.0),
+            ("R6C1", 1750.0),
+            ("R6C2", 1600.0),
+            ("R6C3", 1900.0),
+            ("T1", 1700.0),
+            ("T2", 1550.0),
+            ("T3", 1800.0),
+            ("T4", 1750.0),
+            ("R6C10", 1650.0),
+            ("R6C11", 1700.0),
+            ("R6C12", 1600.0),
+            ("R6C13", 1850.0),
+        ];
+        let mut sensor = [None; NUM_KEYS];
+        for (id, rest) in fitted {
+            sensor[key_index(id).unwrap()] = Some(rest);
+        }
+        Self {
+            sensor,
+            node: [0.0; NUM_MUX],
+            adc_last: [0.0; 3],
+            noise: 1,
+        }
+    }
+
+    fn jitter(&mut self) -> f32 {
+        self.noise = self.noise.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        ((self.noise >> 16) % 13) as f32 - 6.0
+    }
+
+    /// One full scan: every key's reading.
+    fn scan(&mut self) -> [u16; NUM_KEYS] {
+        let mut out = [0u16; NUM_KEYS];
+        for step in 0..MUX_CHANNELS {
+            for adc in 0..3 {
+                for &mux in &ADC_SEQ[adc][..ADC_SEQ_LEN[adc]] {
+                    let mux = mux as usize;
+                    let key = SCAN_MATRIX[mux][step].map(usize::from);
+                    let v = match key {
+                        None => 0.0,
+                        Some(k) => match self.sensor[k] {
+                            Some(s) => s + self.jitter(),
+                            None => {
+                                A_MUX * self.node[mux]
+                                    + A_ADC * self.adc_last[adc]
+                                    + (1.0 - A_MUX - A_ADC) * FLOAT
+                            }
+                        },
+                    }
+                    .clamp(0.0, 4095.0);
+                    self.node[mux] = v;
+                    self.adc_last[adc] = v;
+                    if let Some(k) = key {
+                        out[k] = v as u16;
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+/// A board and the bench filter, past the start.
+struct Bench {
+    board: Board,
+    rest: [Option<f32>; NUM_KEYS],
+    keys: KeyBench,
+    typed: Vec<&'static str>,
+}
+
+impl Bench {
+    fn new() -> Self {
+        let board = Board::bench();
+        let rest = board.sensor;
+        let mut b = Self {
+            board,
+            rest,
+            keys: KeyBench::new(),
+            typed: Vec::new(),
+        };
+        b.run(u32::from(START) + 100);
+        assert_eq!(b.typed, [""; 0], "typed at start");
+        b
+    }
+
+    /// One 1 ms sample.
+    fn sample(&mut self) {
+        let s = self.board.scan();
+        let typed = &mut self.typed;
+        self.keys.update(&s, |k| typed.push(KEY_IDS[k]));
+    }
+
+    fn run(&mut self, ms: u32) {
+        for _ in 0..ms {
+            self.sample();
+        }
+    }
+
+    /// Sets key `id` to `depth` (0 = rest, 1 = bottomed out).
+    fn set(&mut self, id: &str, depth: f32) {
+        let k = key_index(id).unwrap();
+        let rest = self.rest[k].expect("fitted");
+        self.board.sensor[k] = Some(rest - (rest - BOTTOM) * depth.clamp(0.0, 1.0));
+    }
+
+    /// Moves the keys from `from` to `to` depth linearly over `ms`.
+    fn ramp(&mut self, ids: &[&str], from: f32, to: f32, ms: u32) {
+        for t in 1..=ms {
+            for id in ids {
+                self.set(id, from + (to - from) * t as f32 / ms as f32);
+            }
+            self.sample();
+        }
+    }
+
+    /// A full press of `ids` together: down in `ramp_ms`, held, up in `ramp_ms`, rest. Returns what was typed.
+    fn press(&mut self, ids: &[&str], ramp_ms: u32) -> Vec<&'static str> {
+        self.typed.clear();
+        self.ramp(ids, 0.0, 1.0, ramp_ms);
+        self.run(80);
+        self.ramp(ids, 1.0, 0.0, ramp_ms);
+        self.run(300);
+        std::mem::take(&mut self.typed)
+    }
+}
+
+#[test]
+fn predecessors_are_the_previous_conversion_on_the_mux_and_on_the_adc() {
+    let p = |id: &str| PREDECESSORS[key_index(id).unwrap()].map(|o| o.map(|k| KEY_IDS[k as usize]));
+    // U208 = mux 7: R6C3 (Y3) after R6C1 (Y2) on the mux, after mux 6 (T3, Y3) on ADC2
+    assert_eq!(p("R6C3"), [Some("R6C1"), Some("T3")]);
+    // Y0 follows Y7 of the previous scan; mux 6 is first on ADC2, after mux 9 (Y7) of the previous step
+    assert_eq!(p("R5C6"), [Some("R4C5"), Some("R1C7")]);
+    // mux 5 follows mux 4 on ADC1 (the R6C13 -> R3C8 ghost on the bench)
+    assert_eq!(p("R3C8"), [Some("R4C8"), Some("R5C12")]);
+    // a spare slot (mux 1 Y7, GND) is no key; mux 1 is first on ADC3, after mux 3 (Y7) of the previous step
+    assert_eq!(p("R3C9"), [None, Some("R1C12")]);
+}
+
+/// The first board's bench run: one physical press per line typed these (real key and ghosts of the empty sockets
+/// after the last fitted input of its mux). With the filter each press types exactly its own name.
+#[test]
+fn first_board_every_press_types_one_name() {
+    let lines = [
+        "R6C1", "R6C2", "R6C3", "T1", "T2", "T3", "T4", "R6C10", "R6C11", "R6C12", "R6C13", "R1C1",
+    ];
+    // the inputs whose following sockets are empty: these made the ghosts on the board
+    let ghosting = ["R6C3", "T3", "T4", "R6C13", "R1C1"];
+    for ramp_ms in [8, 60, 300] {
+        let mut b = Bench::new();
+        for id in lines {
+            let before = b.keys.ghosts();
+            assert_eq!(b.press(&[id], ramp_ms), vec![id], "ramp {ramp_ms} ms");
+            if ghosting.contains(&id) {
+                assert!(
+                    b.keys.ghosts() > before,
+                    "{id}: the model made no ghost to suppress"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn ghosts_are_suppressed_whichever_key_is_seen_first() {
+    // T4 (key 75) is last in key order, its ghost R5C8 (key 59) is updated first in the same sample
+    assert!(key_index("R5C8").unwrap() < key_index("T4").unwrap());
+    let mut b = Bench::new();
+    assert_eq!(b.press(&["T4"], 1), vec!["T4"]);
+    assert_eq!(b.press(&["T4"], 2), vec!["T4"]);
+}
+
+#[test]
+fn real_keys_after_each_other_both_type_when_the_later_goes_deeper() {
+    // R6C3 (Y3) follows R6C1 (Y2); bottomed out R6C3 drops 1550, R6C1 1400. Pressed together, R6C3 first looks like
+    // a copy (it crosses its press level while R6C1 has dropped nearly as far) and types once it is clearly deeper.
+    for ramp_ms in [1, 8, 60] {
+        let mut b = Bench::new();
+        let mut t = b.press(&["R6C1", "R6C3"], ramp_ms);
+        t.sort_unstable();
+        assert_eq!(t, vec!["R6C1", "R6C3"], "ramp {ramp_ms} ms");
+    }
+    // R6C3 alone after R6C1 is held down
+    let mut b = Bench::new();
+    b.set("R6C1", 1.0);
+    b.run(20);
+    assert_eq!(b.typed, vec!["R6C1"]);
+    assert_eq!(b.press(&["R6C3"], 8), vec!["R6C3"]);
+}
+
+#[test]
+fn a_copy_hovering_at_its_threshold_never_types() {
+    // the bench's R5C6: T3 held part way with a shaky finger, its chain of copies crosses their press and release
+    // levels again and again
+    let mut b = Bench::new();
+    b.typed.clear();
+    b.ramp(&["T3"], 0.0, 1.0, 8);
+    for t in 0..5000u32 {
+        let wobble = [0.0, 0.25, 0.5, 0.25, 0.0, -0.1][(t / 37 % 6) as usize];
+        b.set("T3", 0.45 + wobble);
+        b.sample();
+    }
+    b.ramp(&["T3"], 0.45, 0.0, 8);
+    b.run(300);
+    assert_eq!(b.typed, vec!["T3"]);
+    assert!(b.keys.ghosts() > 1);
+}
+
+#[test]
+fn a_typed_key_does_not_type_again_within_the_repress_time() {
+    let mut b = Bench::new();
+    b.typed.clear();
+    let bounce = |b: &mut Bench| {
+        b.set("R6C1", 1.0);
+        b.run(3);
+        b.set("R6C1", 0.0);
+        b.run(3);
+    };
+    bounce(&mut b);
+    bounce(&mut b);
+    assert_eq!(b.typed, vec!["R6C1"]);
+    b.run(REPRESS_MS);
+    bounce(&mut b);
+    assert_eq!(b.typed, vec!["R6C1", "R6C1"]);
 }

@@ -6,9 +6,11 @@
 //!   one sample per millisecond for every key.
 //! - `steno_poc::KeyDetect` (host-tested), one per key: the rest at start (mean of 64 samples after 50), fitted if it
 //!   rests at 1300 counts or more (later too, once it rests there), pressed 500 counts below rest, released within 250
-//!   of rest, each for 2 samples in a row (bench guesses). A press puts the key's name and a space on a 64-character
-//!   queue (dropped if it does not fit whole); the keyboard task types them in order, one press report and one release
-//!   report per character (Shift for the capitals).
+//!   of rest, each for 2 samples in a row (bench guesses). `steno_poc::KeyBench` drops ghost presses: an empty socket
+//!   floats and copies the conversion before it on its mux and its ADC, so it "presses" with a pressed neighbour; a
+//!   press no deeper than a predecessor's drop (+80) is not typed, and a key types at most once per 60 ms. A press
+//!   puts the key's name and a space on a 64-character queue (dropped if it does not fit whole); the keyboard task
+//!   types them in order, one press report and one release report per character (Shift for the capitals).
 //! - `steno_poc::Poc` (host-tested) takes R1C1's rest reading at start, learns the bottom from the deepest reading
 //!   seen (either direction) and turns the sample into a depth for LED1 (its key state, down at 96 % of the learned
 //!   travel and up below 92 %, is only printed on the UART line; it types nothing).
@@ -97,8 +99,8 @@ use steno_common::usb_ids;
 use steno_leds::color::Rgb;
 use steno_leds::encode::RESET_BYTES;
 use steno_poc::{
-    DEPTH_SYMBOLS, KeyDetect, KeyEdge, LINE_MAX, LedShow, Line, PIXEL_MAX, Poc, SupplyGuard,
-    Tuning, char_report, encode_pixel, format_line, typed,
+    DEPTH_SYMBOLS, KeyBench, LINE_MAX, LedShow, Line, PIXEL_MAX, Poc, SupplyGuard, Tuning,
+    char_report, encode_pixel, format_line, typed,
 };
 
 bind_interrupts!(struct Irqs {
@@ -265,7 +267,8 @@ async fn main(spawner: Spawner) {
     // Per key: the sum of this millisecond's scans, and its press detection.
     let mut acc = [0u32; NUM_KEYS];
     let mut scans = 0u32;
-    let mut detect = [KeyDetect::new(); NUM_KEYS];
+    let mut bench = KeyBench::new();
+    let mut samples = [0u16; NUM_KEYS];
     let mut healthy = false;
     let mut powered_at: Option<u32> = None;
     let mut last = (Rgb::BLACK, DEPTH_SYMBOLS);
@@ -311,17 +314,20 @@ async fn main(spawner: Spawner) {
             continue;
         }
         let raw = (acc[KEY] / scans) as u16;
-        // Every fitted key types its name and a space when pressed (`steno_poc::KeyDetect`), in key order within one
-        // sample.
-        for ((a, d), name) in acc.iter_mut().zip(detect.iter_mut()).zip(KEY_IDS.iter()) {
-            let sample = (*a / scans) as u16;
+        // Every fitted key types its name and a space when pressed, in key order within one sample; the presses of
+        // empty sockets that copy a pressed neighbour are dropped (`steno_poc::KeyBench`).
+        for (s, a) in samples.iter_mut().zip(acc.iter_mut()) {
+            *s = (*a / scans) as u16;
             *a = 0;
-            if d.update(sample) == Some(KeyEdge::Press) && TYPING.free_capacity() > name.len() {
+        }
+        bench.update(&samples, |k| {
+            let name = KEY_IDS[k];
+            if TYPING.free_capacity() > name.len() {
                 for c in typed(name) {
                     let _ = TYPING.try_send(c);
                 }
             }
-        }
+        });
         scans = 0;
         let now = now_ms();
         if !healthy && now >= HEALTHY_MS {

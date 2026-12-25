@@ -10,7 +10,8 @@
 //!   baseline and the learner are the full firmware's (`steno_common::learn`); only the timing, the LED and the key
 //!   state's thresholds are the image's own. The key state is printed on the UART line; it types nothing.
 //! - [`KeyDetect`]: per key, fitted or not (rest level), press and release with hysteresis, for the bench test;
-//!   [`typed`] and [`char_report`] turn a pressed key's name into boot keyboard reports.
+//!   [`KeyBench`] runs one per key and drops the ghost presses of empty sockets ([`PREDECESSORS`]); [`typed`] and
+//!   [`char_report`] turn a pressed key's name into boot keyboard reports.
 //! - [`LedShow`]: what LED1 shows: the colour cycle at rest, the blue -> red [`depth_gradient`] once pressed past
 //!   [`GRADIENT_ENTER`], the cycle again after [`CYCLE_RETURN_MS`] at rest. (The image shows this, not
 //!   [`Poc::update`]'s red -> green [`depth_colour`].)
@@ -35,6 +36,7 @@
     clippy::uninlined_format_args
 )]
 
+use steno_common::keytable::{MUX_CHANNELS, NUM_KEYS};
 use steno_common::learn::{Baseline, RestLimits, Travel};
 use steno_leds::color::Rgb;
 
@@ -641,6 +643,8 @@ pub struct KeyDetect {
     sum: u32,
     /// Rest in 16.16 fixed point.
     rest_q: u32,
+    /// The rest measured at start (kept, unlike `rest_q`, which an unfitted key tracks fast).
+    start_rest: u16,
     fitted: bool,
     down: bool,
     run: u8,
@@ -658,6 +662,7 @@ impl KeyDetect {
             samples: 0,
             sum: 0,
             rest_q: 0,
+            start_rest: 0,
             fitted: false,
             down: false,
             run: 0,
@@ -682,6 +687,18 @@ impl KeyDetect {
         self.down
     }
 
+    /// How far `s` is below this key's rest, counts (0 above it, and before [`Self::ready`]): the fitted key's
+    /// tracked rest, or for a key that is not fitted the rest it had at start (its tracked rest follows it down
+    /// within about 64 ms, which would hide how far a floating copy moved).
+    pub const fn drop(&self, s: u16) -> u16 {
+        let rest = if self.fitted {
+            self.rest()
+        } else {
+            self.start_rest
+        };
+        rest.saturating_sub(s)
+    }
+
     /// Feeds one sample (the mean of a millisecond's scans); returns a press or release when one is confirmed.
     pub fn update(&mut self, raw: u16) -> Option<KeyEdge> {
         let s = raw.min(ADC_MAX);
@@ -692,6 +709,7 @@ impl KeyDetect {
             }
             if self.ready() {
                 self.rest_q = (self.sum / u32::from(KEY_REST_SAMPLES)) << 16;
+                self.start_rest = self.rest();
                 self.fitted = self.rest() >= FITTED_REST;
             }
             return None;
@@ -731,6 +749,149 @@ impl KeyDetect {
         let target = (s as i32) << 16;
         let rest = self.rest_q as i32;
         self.rest_q = (rest + ((target - rest) >> shift)) as u32;
+    }
+}
+
+/// Bench guess: a press is a ghost when one of the key's predecessors ([`PREDECESSORS`]) has dropped at least as
+/// far as the key, less this margin (noise).
+pub const GHOST_BAND: u16 = 80;
+/// Bench guess: a key that typed does not type again for this many samples (1 ms each), whatever its detector does.
+pub const REPRESS_MS: u32 = 60;
+
+/// Per key, the scan slots whose charge an empty (floating) socket in the key's slot copies.
+///
+/// The conversion just before it on the same mux output (the previous select step: channel - 1; channel 0 follows channel 7 of the
+/// previous scan) and the conversion just before it on the same ADC (the previous mux of the ADC's sequence in the
+/// same step, or for the first mux of the sequence the last one of the previous step). As key indices; `None` for a
+/// slot without a key (spare or GND-tied input), which counts as never moving.
+///
+/// Bench, first board (`docs/poc-one-key.md` 1a): an empty socket has no 22 nF cap, so the mux output and the ADC's
+/// sample capacitor still hold the previous conversion's charge and the floating input reads a mix of the two: a
+/// copy that drops when they drop.
+pub const PREDECESSORS: [[Option<u8>; 2]; NUM_KEYS] = predecessors();
+
+const fn predecessors() -> [[Option<u8>; 2]; NUM_KEYS] {
+    use steno_common::keytable::{
+        ADC_SEQ, ADC_SEQ_LEN, KEY_SLOTS, MUX_INPUTS, SCAN_MATRIX, seq_position,
+    };
+    let mut out = [[None; 2]; NUM_KEYS];
+    let mut k = 0;
+    while k < NUM_KEYS {
+        let mux = KEY_SLOTS[k].mux as usize;
+        let ch = KEY_SLOTS[k].channel as usize;
+        let prev_ch = (ch + MUX_CHANNELS - 1) % MUX_CHANNELS;
+        let adc = (MUX_INPUTS[mux].adc - 1) as usize;
+        let pos = seq_position(mux);
+        let (adc_mux, adc_ch) = if pos == 0 {
+            (ADC_SEQ[adc][ADC_SEQ_LEN[adc] - 1] as usize, prev_ch)
+        } else {
+            (ADC_SEQ[adc][pos - 1] as usize, ch)
+        };
+        out[k] = [SCAN_MATRIX[mux][prev_ch], SCAN_MATRIX[adc_mux][adc_ch]];
+        k += 1;
+    }
+    out
+}
+
+/// Every key's [`KeyDetect`] with ghost suppression and a re-press guard: what the bench test types.
+///
+/// A press is a **ghost** (not typed) when a predecessor slot's key ([`PREDECESSORS`]) has dropped from its rest at
+/// least as far as the pressed key has, less [`GHOST_BAND`], in this sample or the one before (channel 0 copies
+/// channel 7 of the previous scan, so it lags a fast release by one scan). A floating copy always drops less
+/// than what it copies (it is a mix of its predecessors and its own float level), whichever key's press is detected
+/// first, so the rule needs no ordering; chains of copies are caught link by link. A real key pressed alone is never
+/// a ghost: its predecessors are at rest. A ghost is checked again every sample while it stays down and types once it
+/// is past [`PRESS_DROP`] and has dropped more than [`GHOST_BAND`] farther than every predecessor (a copy never
+/// does): so a real key pressed
+/// together with its real predecessor still types if it ends up deeper. Known risk: one that stays no deeper than
+/// its pressed predecessor is not typed (one key at a time on the bench). A typed key does not type again within
+/// [`REPRESS_MS`].
+#[derive(Clone, Copy, Debug)]
+pub struct KeyBench {
+    detect: [KeyDetect; NUM_KEYS],
+    /// Sample number of each key's last typed press.
+    typed_at: [Option<u32>; NUM_KEYS],
+    /// Down, but suppressed as a ghost (so far).
+    ghost_down: [bool; NUM_KEYS],
+    /// Every key's drop below its rest in the previous sample ([`KeyDetect::drop`]).
+    last_drop: [u16; NUM_KEYS],
+    now: u32,
+    ghosts: u32,
+}
+
+impl Default for KeyBench {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl KeyBench {
+    pub const fn new() -> Self {
+        Self {
+            detect: [KeyDetect::new(); NUM_KEYS],
+            typed_at: [None; NUM_KEYS],
+            ghost_down: [false; NUM_KEYS],
+            last_drop: [0; NUM_KEYS],
+            now: 0,
+            ghosts: 0,
+        }
+    }
+
+    pub const fn key(&self, k: usize) -> &KeyDetect {
+        &self.detect[k]
+    }
+
+    /// Presses suppressed as ghosts so far.
+    pub const fn ghosts(&self) -> u32 {
+        self.ghosts
+    }
+
+    /// Feeds one sample of every key (by key index); calls `press` with the index of each key that should type, in
+    /// key order.
+    pub fn update(&mut self, s: &[u16; NUM_KEYS], mut press: impl FnMut(usize)) {
+        self.now = self.now.wrapping_add(1);
+        let mut drop = [0u16; NUM_KEYS];
+        for ((d, det), &v) in drop.iter_mut().zip(&self.detect).zip(s) {
+            *d = det.drop(v);
+        }
+        for k in 0..NUM_KEYS {
+            let pressed = match self.detect[k].update(s[k]) {
+                Some(KeyEdge::Press) => {
+                    self.ghost_down[k] = self.ghost(k, &drop);
+                    self.ghosts += u32::from(self.ghost_down[k]);
+                    !self.ghost_down[k]
+                }
+                Some(KeyEdge::Release) => {
+                    self.ghost_down[k] = false;
+                    false
+                }
+                // a suppressed key that has gone clearly deeper than what it could copy is a real press after all
+                None if self.ghost_down[k] && drop[k] >= PRESS_DROP && !self.ghost(k, &drop) => {
+                    self.ghost_down[k] = false;
+                    true
+                }
+                None => false,
+            };
+            if !pressed {
+                continue;
+            }
+            if let Some(t) = self.typed_at[k]
+                && self.now.wrapping_sub(t) < REPRESS_MS
+            {
+                continue;
+            }
+            self.typed_at[k] = Some(self.now);
+            press(k);
+        }
+        self.last_drop = drop;
+    }
+
+    /// Key `k`'s drop is explained by a predecessor's drop (this sample or the previous one).
+    fn ghost(&self, k: usize, drop: &[u16; NUM_KEYS]) -> bool {
+        PREDECESSORS[k].iter().flatten().any(|&p| {
+            let p = p as usize;
+            drop[p].max(self.last_drop[p]).saturating_add(GHOST_BAND) >= drop[k]
+        })
     }
 }
 

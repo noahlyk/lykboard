@@ -61,8 +61,8 @@ constants below are **proof-of-concept values, not decisions**.
 ## 1a. Every fitted key types its name
 
 For bench testing while keys are soldered: press any fitted key and it types its key-table name (`KEY_IDS`, the ids
-of `pcb/kicad/netlist.md`) and a space, e.g. `R6C1 R6C13 T1 R1C1 `. `steno_poc::KeyDetect`, one per key, host-tested
-(`firmware/poc/tests/keys.rs`):
+of `pcb/kicad/netlist.md`) and a space, e.g. `R6C1 R6C13 T1 R1C1 `. `steno_poc::KeyDetect`, one per key, behind
+`steno_poc::KeyBench` (ghosts, below), host-tested (`firmware/poc/tests/keys.rs`):
 
 - **Sample:** each key's mean of the 8 scans of a millisecond (the same 1 ms sample R1C1 gets).
 - **Rest:** 50 samples ignored, then the mean of the next 64 (so about 0.11 s after start). Keep hands off the keys
@@ -84,6 +84,35 @@ of `pcb/kicad/netlist.md`) and a space, e.g. `R6C1 R6C13 T1 R1C1 `. `steno_poc::
   space 0x2C) and then an all-up report. Keys pressed together type their names in press order (within the same
   millisecond, in key-table order). A USB write error (bus reset, unplug) drops what is still queued. US layout
   assumed (usages, not characters).
+- **Ghosts (empty sockets):** see below; a ghost press types nothing.
+- **Re-press guard:** a key that typed does not type again within **60 ms**, whatever its detector does.
+
+**Why empty sockets "press".** An empty socket has no sensor and no 22 nF cap, so its mux input floats. When the scan
+reaches it, the mux output node and the ADC's sample capacitor still hold the charge of the conversion before it: the
+same mux one select step earlier (channel - 1; channel 0 follows channel 7 of the previous scan) and the same ADC one
+conversion earlier (the previous mux in the ADC's sequence, `ADC_SEQ`; the first mux of a sequence follows the last
+one of the previous step). It reads a mix of the two plus its own float level: a copy. After a fitted key it rests
+near that key's rest (often above 1300, so "fitted") and drops when the key is pressed; the next empty socket copies
+the copy. First board, one press per line: `T3 R5C4 R5C5 R4C4 R4C5 R4C3 R5C6`, `R6C13 R5C10 R5C13 R5C11 R5C12 R3C8
+R4C8 R4C9` (mux 5 follows mux 4 on ADC1), `R5C8 T4 R5C7 R5C9`; only the last fitted input of each mux in select order
+made ghosts, keys followed by a fitted input made none, and a ghost can be typed before its source (same sample, key
+order). Raw grid: mux 1 Y7 (GND) 0, then Y0..Y6 23, 174, 292, 394, 439, 501, 523.
+
+**The rule (`KeyBench`, `PREDECESSORS`).** Per key, its two predecessor slots (above; a slot without a key, spare or
+GND, never counts as moving). Every sample, every key's *drop* = rest - reading (a key that is not fitted uses the rest
+it had at start, because its tracked rest follows it down in about 64 ms). A press is a **ghost** when a predecessor's
+drop, in this sample or the previous one, is at least the key's own drop minus **80 counts** (`GHOST_BAND`). A copy
+always drops less than what it copies (a mix of its predecessors and a fixed float level), so this holds whichever
+press is detected first, and chains are caught link by link. A real key pressed alone is never a ghost: its
+predecessors are at rest. A ghost is checked again every sample while it stays down: once it is past 500 below rest
+and more than 80 deeper than every predecessor (a copy never gets there) it types, so a real key pressed together with
+its real predecessor types if it ends up deeper. **Risk:** a real key that stays no deeper than its pressed predecessor
+(same mux, previous channel, or same ADC, previous mux) is not typed; on the bench press one key at a time. A
+rest-copy rule (mute a key whose rest equals its predecessor's) was left out: the drop rule already covers exact
+copies and a rest rule would mute a real key whose rest happens to be close. The host test
+`first_board_every_press_types_one_name` models this board (these fitted keys, every other socket a floating copy,
+spares on GND) and checks one name per press at 8, 60 and 300 ms presses; `a_copy_hovering_at_its_threshold_never_types`
+is the R5C6 flicker (it typed about 90 times).
 
 | Constant (`firmware/poc/src/lib.rs`) | Value | Meaning |
 |---|---|---|
@@ -94,6 +123,8 @@ of `pcb/kicad/netlist.md`) and a space, e.g. `R6C1 R6C13 T1 R1C1 `. `steno_poc::
 | `CONFIRM_SAMPLES` | 2 | consecutive 1 ms samples for a press or a release |
 | `REST_BAND` | 60 | a fitted key's rest follows the reading only within this band (bench guess) |
 | `REST_SHIFT_FITTED` / `REST_SHIFT_UNFITTED` | 10 / 6 | rest filter, 1/2^n per sample |
+| `GHOST_BAND` | 80 | a press is a ghost when a predecessor dropped at least this close to as far (bench guess) |
+| `REPRESS_MS` | 60 | a typed key does not type again for this many 1 ms samples (bench guess) |
 | `TYPE_QUEUE` (`app/src/poc/main.rs`) | 64 | characters waiting to be typed |
 
 ## 2. Constants (all in `Tuning::POC`, `firmware/poc/src/lib.rs`; the glue ones in `firmware/app/src/poc/main.rs`)
