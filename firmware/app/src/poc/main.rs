@@ -81,7 +81,7 @@ use static_cell::StaticCell;
 use steno_common::crash::HEALTHY_MS;
 use steno_common::hid::{BOOT_REPORT_LEN, key};
 use steno_common::keytable::{MUX_CHANNELS, NUM_KEYS, NUM_MUX, key_index};
-use steno_common::power::{SWITCH_ARM_MS, SWITCH_OFF_MS};
+use steno_common::power::Switch;
 use steno_common::usb_ids;
 use steno_leds::color::Rgb;
 use steno_leds::encode::RESET_BYTES;
@@ -271,9 +271,9 @@ async fn main(spawner: Spawner) {
     let mut key_down = false;
     let mut sent_at = 0u32;
     let mut printed_at = 0u32;
-    // The switch counts once it has read in for `SWITCH_ARM_MS` (no cell: it dips at power-up), then out for
-    // `SWITCH_OFF_MS`.
-    let mut switch_armed = false;
+    // The switch, judged the same with or without a cell (`power::Switch`); `switch_since` is the raw sense's run for
+    // DIAG_SWITCH_REQUEST.
+    let mut switch = Switch::new();
     let mut switch_since: (bool, u32) = (false, 0);
     let mut tick = Ticker::every(Duration::from_micros(125));
     loop {
@@ -333,10 +333,12 @@ async fn main(spawner: Spawner) {
         }
         // The cell voltage: one conversion (about 20 us) every `VBAT_STEP_MS`, a reading every second one. The off
         // loop's cell rule is fed at the off loop's own times, from the latest reading.
+        let mut cell_mv = None;
         if now.wrapping_sub(analog_at) >= VBAT_STEP_MS {
             analog_at = now;
             if let Some(r) = analog.step() {
                 use core::sync::atomic::Ordering::Relaxed;
+                cell_mv = Some(r.battery_mv);
                 let mv = u32::from(r.battery_mv);
                 VB_NOW.store(mv, Relaxed);
                 VB_MIN.fetch_min(mv, Relaxed);
@@ -361,11 +363,13 @@ async fn main(spawner: Spawner) {
             now.wrapping_sub(switch_since.1),
             core::sync::atomic::Ordering::Relaxed,
         );
-        let held = now.wrapping_sub(switch_since.1);
-        if switch_on && held >= SWITCH_ARM_MS {
-            switch_armed = true;
-        }
-        if switch_armed && !switch_on && held >= SWITCH_OFF_MS {
+        switch.update(
+            now,
+            switch_on,
+            cell_mv,
+            !lykboard_board::wireless::usb_power(),
+        );
+        if switch.off() {
             lykboard_board::wireless::power_off();
         }
 

@@ -1,6 +1,6 @@
 //! The wireless power rules, and the features that must keep working at battery scan rates.
 
-#![allow(clippy::cast_possible_truncation)]
+#![allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 
 use steno_common::engine::Engine;
 use steno_common::hid::key;
@@ -42,8 +42,8 @@ fn the_cable_wins_whatever_the_switch_says() {
 }
 
 /// The board flag: off (the default) the cable wins; on, the switch out shuts the keyboard down on USB too. The switch
-/// counts once it has read in for `SWITCH_ARM_MS` without a break (a cell-less sense dips at power-up), then out for
-/// `SWITCH_OFF_MS`. On the cell a switch that reads out always shuts down (the hardware should already have cut it).
+/// counts once it has been in for `SWITCH_ARM_MS`, then out for `SWITCH_OFF_MS` (the cell reading 3.9 V proves a
+/// cell). On the cell a switch that reads out always shuts down (the hardware should already have cut it).
 #[test]
 fn the_switch_can_win_over_the_cable() {
     const { assert!(SWITCH_OFF_MS <= 50, "off must feel instant") }
@@ -82,11 +82,15 @@ fn the_switch_can_win_over_the_cable() {
     assert_eq!(off.tier, Tier::Off);
     assert!(!off.radio && !off.link && !off.brain && !off.leds && !off.stop);
     // a dip shorter than SWITCH_OFF_MS while armed does nothing
-    let t = t + 1000;
+    let mut p = Power::new();
+    p.set_switch_off_wired(true);
+    p.update(&host(0, true));
+    let t = SWITCH_ARM_MS;
     assert!(!p.update(&host(t, true)).shut_down);
     assert!(!p.update(&host(t + 1, false)).shut_down);
     assert!(!p.update(&host(t + 1 + SWITCH_OFF_MS - 1, false)).shut_down);
     assert!(!p.update(&host(t + 1 + SWITCH_OFF_MS, true)).shut_down);
+    assert!(p.switch_in());
     // a charger with the flag: off too; without it: charging only, as before
     for flag in [true, false] {
         let mut p = Power::new();
@@ -137,12 +141,14 @@ fn a_charger_is_told_from_a_host_by_waiting() {
     let plan = p.update(&at(5000 + ENUMERATE_MS));
     assert_eq!(plan.source, Source::Charger);
     assert!(plan.radio && !plan.stop);
-    // switch out: charging only
-    let plan = p.update(&Inputs {
+    // switch out (for SWITCH_OFF_MS, the cell reading high): charging only
+    let out = |now| Inputs {
         switch_on: false,
-        ..at(9000)
-    });
-    assert!(!plan.radio);
+        ..at(now)
+    };
+    assert!(p.update(&out(9000)).radio);
+    let plan = p.update(&out(9000 + SWITCH_OFF_MS));
+    assert!(!plan.radio && !p.switch_in());
     // a host appears
     let plan = p.update(&Inputs {
         configured: true,
@@ -601,4 +607,336 @@ fn the_charge_light() {
     }
     assert_eq!(charge_light(true, false, Cell::Absent), Dark);
     assert_eq!(charge_light(true, true, Cell::Absent), Dark);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The power switch with and without a cell
+
+/// The charger's BAT pin with no cell (SLUS810N Figure 10-4): 4.2 V for `high` ms, then about 0 V for `low` ms, over
+/// and over, with instant edges (the worst case for the sense divider's lag).
+const fn detect_mv(t: u32, high: u32, low: u32) -> u16 {
+    if t % (high + low) < high { 4200 } else { 20 }
+}
+
+/// The switch sense reads in above this (the F723's VIH, about 0.45 VDD + 0.3 V).
+const VIH_MV: u16 = 1800;
+
+/// A bench: the BAT pin, the switch, the 1 M / 1 M + 100 nF divider (time constant `tau_ms`) and a reading of it every
+/// `every_ms`, fed with the sense every millisecond to a `Switch`.
+struct Bench {
+    switch: Switch,
+    /// The divider's output, times two (as the firmware reports it).
+    sense_mv: f64,
+    tau_ms: f64,
+    every_ms: u32,
+    on_cell: bool,
+}
+
+impl Bench {
+    fn new(switch: Switch, start_mv: u16, tau_ms: f64, every_ms: u32, on_cell: bool) -> Self {
+        Self {
+            switch,
+            sense_mv: f64::from(start_mv),
+            tau_ms,
+            every_ms,
+            on_cell,
+        }
+    }
+
+    /// One millisecond: `bat_mv` on the BAT pin, the switch in or out.
+    fn step(&mut self, t: u32, bat_mv: u16, switch_in: bool) {
+        self.sense_mv += (f64::from(bat_mv) - self.sense_mv) / self.tau_ms;
+        let on = switch_in && bat_mv >= VIH_MV;
+        let reading = t
+            .is_multiple_of(self.every_ms)
+            .then_some(self.sense_mv as u16);
+        self.switch.update(t, on, reading, self.on_cell);
+    }
+}
+
+/// The time constants: nominal, and the 10 % capacitor and 1 % resistors either way.
+const TAUS: [f64; 3] = [45.0, 50.0, 56.0];
+/// How often the firmware reads the cell while the switch reads out: the `PoC` every 20 ms, the app every 10 ms (2
+/// scans at the most, 50 ms in the Idle tier), the power-up checks every 10 ms; and every millisecond.
+const READ_EVERY: [u32; 4] = [10, 20, 50, 1];
+
+#[test]
+fn with_a_cell_off_is_instant() {
+    const { assert!(SWITCH_OFF_MS <= 50, "off must feel instant") }
+    for every in READ_EVERY {
+        for (usb, mv) in [
+            (true, 3900),
+            (true, 4200),
+            (true, 3050),
+            (false, 3900),
+            (false, 3400),
+        ] {
+            let mut b = Bench::new(Switch::new(), mv, 50.0, every, !usb);
+            let out_at = 5000;
+            let mut off = None;
+            for t in 0..out_at + 1000 {
+                b.step(t, mv, t < out_at);
+                if t < out_at {
+                    assert!(b.switch.is_in() && !b.switch.off(), "{t}");
+                }
+                if b.switch.off() && off.is_none() {
+                    off = Some(t - out_at);
+                }
+            }
+            let off = off.expect("off");
+            // off the cable a cell is certain: exactly SWITCH_OFF_MS; on it, at the first reading after that
+            let latest = if usb {
+                SWITCH_OFF_MS + every
+            } else {
+                SWITCH_OFF_MS
+            };
+            assert!(
+                (SWITCH_OFF_MS..=latest).contains(&off),
+                "usb {usb} {mv} mV every {every}: {off} ms"
+            );
+        }
+    }
+}
+
+#[test]
+fn with_no_cell_the_detection_dips_never_switch_off() {
+    for (high, low) in [(250, 250), (250, 500), (500, 250), (250, 600), (100, 600)] {
+        for tau in TAUS {
+            for every in READ_EVERY {
+                let mut b = Bench::new(Switch::new(), 0, tau, every, false);
+                for t in 0..60_000 {
+                    b.step(t, detect_mv(t, high, low), true);
+                    assert!(
+                        b.switch.is_in(),
+                        "{high}/{low} tau {tau} every {every}: out at {t}"
+                    );
+                }
+                assert!(b.switch.is_armed(), "the dips do not keep it from arming");
+            }
+        }
+    }
+}
+
+/// The first board held `PWR_ON` high for a minute with no cell, then (another day) ran the detection cycle: steady
+/// for long, then dips, must not look like the switch going out either.
+#[test]
+fn with_no_cell_dips_after_a_long_steady_spell_never_switch_off() {
+    for tau in TAUS {
+        for every in READ_EVERY {
+            let mut b = Bench::new(Switch::new(), 4200, tau, every, false);
+            for t in 0..120_000 {
+                let mv = if t < 60_000 {
+                    4200
+                } else {
+                    detect_mv(t - 60_000, 250, 600)
+                };
+                b.step(t, mv, true);
+                assert!(b.switch.is_in(), "tau {tau} every {every}: out at {t}");
+            }
+        }
+    }
+}
+
+#[test]
+fn with_no_cell_the_switch_out_is_off_within_the_longer_delay() {
+    for (high, low) in [(250, 250), (250, 500), (250, 600)] {
+        for tau in TAUS {
+            for every in READ_EVERY {
+                // out at every phase of the cycle
+                for phase in (0..high + low).step_by(37) {
+                    let mut b = Bench::new(Switch::new(), 0, tau, every, false);
+                    let out_at = 3000 + phase;
+                    let mut off = None;
+                    for t in 0..out_at + 2000 {
+                        b.step(t, detect_mv(t, high, low), t < out_at);
+                        if t < out_at {
+                            assert!(!b.switch.off(), "{t}");
+                        } else if b.switch.off() && off.is_none() {
+                            off = Some(t - out_at);
+                        }
+                    }
+                    let off = off.expect("off");
+                    assert!(
+                        (SWITCH_OFF_MS..=SWITCH_OFF_NOCELL_MS).contains(&off),
+                        "{high}/{low} tau {tau} every {every} phase {phase}: {off} ms"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn without_cell_readings_off_takes_the_longer_delay() {
+    let mut s = Switch::new();
+    s.update(0, true, None, false);
+    s.update(SWITCH_ARM_MS, true, None, false);
+    assert!(s.is_armed());
+    let t = SWITCH_ARM_MS + 10;
+    s.update(t, false, None, false);
+    s.update(t + SWITCH_OFF_NOCELL_MS - 1, false, None, false);
+    assert!(s.is_in());
+    s.update(t + SWITCH_OFF_NOCELL_MS, false, None, false);
+    assert!(s.off());
+    // a flat cell (under SWITCH_CELL_MV) proves nothing: the longer delay too
+    let mut s = Switch::armed();
+    s.update(0, false, Some(2900), false);
+    s.update(SWITCH_OFF_MS, false, Some(2900), false);
+    s.update(SWITCH_OFF_NOCELL_MS - 1, false, Some(2900), false);
+    assert!(!s.off());
+    s.update(SWITCH_OFF_NOCELL_MS, false, Some(2900), false);
+    assert!(s.off());
+}
+
+/// A high reading early in a low may still be the divider holding the last no-cell high: it proves nothing.
+#[test]
+fn an_early_high_reading_proves_no_cell() {
+    let mut s = Switch::armed();
+    s.update(0, false, None, false);
+    s.update(SWITCH_CELL_LAG_MS - 1, false, Some(4200), false);
+    s.update(SWITCH_OFF_MS + 100, false, None, false);
+    assert!(!s.off());
+    // a high reading taken after the lag does
+    s.update(SWITCH_OFF_MS + 101, false, Some(4200), false);
+    assert!(s.off());
+}
+
+#[test]
+fn not_armed_an_out_does_not_switch_off() {
+    let mut s = Switch::new();
+    s.update(0, true, None, true);
+    s.update(500, false, None, true);
+    s.update(500 + SWITCH_OFF_MS, false, None, true);
+    assert!(!s.is_in() && !s.off() && !s.is_armed());
+    // in again after SWITCH_ON_MS; armed SWITCH_ARM_MS after that run began
+    s.update(600, true, None, true);
+    s.update(600 + SWITCH_ON_MS - 1, true, None, true);
+    assert!(!s.is_in());
+    s.update(600 + SWITCH_ON_MS, true, None, true);
+    assert!(s.is_in() && !s.is_armed());
+    s.update(600 + SWITCH_ARM_MS, true, None, true);
+    assert!(s.is_armed());
+}
+
+#[test]
+fn powered_up_with_the_switch_out_goes_straight_to_off() {
+    for every in READ_EVERY {
+        // a cell: as fast as running
+        for usb in [true, false] {
+            let mut b = Bench::new(Switch::armed(), 3900, 50.0, every, !usb);
+            let off = (0..2000).find(|&t| {
+                b.step(t, 3900, false);
+                b.switch.off()
+            });
+            let latest = if usb {
+                SWITCH_OFF_MS + every
+            } else {
+                SWITCH_OFF_MS
+            };
+            assert!(
+                off.is_some_and(|t| (SWITCH_OFF_MS..=latest).contains(&t)),
+                "{off:?}"
+            );
+        }
+        // no cell: the BAT pin cycling, the divider starting empty
+        for tau in TAUS {
+            for phase in [0, 100, 250, 400] {
+                let mut b = Bench::new(Switch::armed(), 0, tau, every, false);
+                let off = (0..2000).find(|&t| {
+                    b.step(t, detect_mv(t + phase, 250, 600), false);
+                    b.switch.off()
+                });
+                assert!(off.is_some_and(|t| t <= SWITCH_OFF_NOCELL_MS), "{off:?}");
+            }
+        }
+    }
+}
+
+/// The power-up checks return "not off" at the first reading in; until then (a no-cell low at power-up, up to
+/// 600 ms) the judge must not say off.
+#[test]
+fn powered_up_with_the_switch_in_and_no_cell_stays_on() {
+    for tau in TAUS {
+        for every in READ_EVERY {
+            for phase in [0, 250, 300, 500, 800] {
+                for start_mv in [0, 4200] {
+                    let mut b = Bench::new(Switch::armed(), start_mv, tau, every, false);
+                    for t in 0..5000 {
+                        let mv = detect_mv(t + phase, 250, 600);
+                        b.step(t, mv, true);
+                        assert!(
+                            !b.switch.off(),
+                            "tau {tau} every {every} phase {phase} start {start_mv}: {t}"
+                        );
+                        if mv >= VIH_MV {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Off, a reading in for `SWITCH_ON_MS` is in again (the off loop restarts on the same rule): the no-cell highs are
+/// long enough, the switch out (a solid 0 V) never is.
+#[test]
+fn back_in_after_switch_on_ms() {
+    let mut s = Switch::armed();
+    s.update(0, false, Some(3900), false);
+    s.update(SWITCH_OFF_MS, false, Some(3900), false);
+    assert!(s.off());
+    s.update(100, true, None, false);
+    s.update(100 + SWITCH_ON_MS - 1, true, None, false);
+    assert!(s.off());
+    s.update(100 + SWITCH_ON_MS, true, None, false);
+    assert!(s.is_in() && !s.off());
+    // no cell, switched back in: in within the first high
+    let mut b = Bench::new(Switch::armed(), 0, 50.0, 10, false);
+    for t in 0..800 {
+        b.step(t, detect_mv(t, 250, 250), false);
+    }
+    assert!(b.switch.off());
+    let back = (800..3000).find(|&t| {
+        b.step(t, detect_mv(t, 250, 250), true);
+        b.switch.is_in()
+    });
+    assert!(
+        back.is_some_and(|t| t < 800 + 250 + 250 + SWITCH_ON_MS),
+        "{back:?}"
+    );
+    // the switch out stays out for good, whatever the charger does
+    let mut b = Bench::new(Switch::armed(), 0, 50.0, 10, false);
+    for t in 0..60_000 {
+        b.step(t, detect_mv(t, 250, 250), false);
+        if t > SWITCH_OFF_NOCELL_MS {
+            assert!(b.switch.off(), "{t}");
+        }
+    }
+}
+
+/// On a charger with no cell the radio stays up through the detection dips (the tier follows the judged switch).
+#[test]
+fn no_cell_on_a_charger_keeps_the_radio_through_the_dips() {
+    let mut p = Power::new();
+    let mut sense = 0.0f64;
+    for t in 0..60_000u32 {
+        let bat = detect_mv(t, 250, 500);
+        sense += (f64::from(bat) - sense) / 50.0;
+        let plan = p.update(&Inputs {
+            now: t,
+            vbus: true,
+            configured: false,
+            switch_on: bat >= VIH_MV,
+            battery_mv: t.is_multiple_of(20).then_some(sense as u16),
+            activity: false,
+        });
+        if t >= ENUMERATE_MS {
+            assert_eq!(plan.source, Source::Charger);
+            assert!(
+                plan.radio && !plan.shut_down && plan.tier != Tier::Off,
+                "{t}"
+            );
+        }
+    }
 }

@@ -350,20 +350,35 @@ fn restore_clocks() {
 // ---------------------------------------------------------------------------------------------------------------
 // Off by the switch while the chip still has power
 
-/// At power-up: true when the switch reads out for `power::SWITCH_BOOT_OFF_MS` without a break.
+/// At power-up: true when the switch is out, judged by `power::Switch` (armed from the start).
 ///
-/// Sampled every 10 ms at `cpu_hz`, the watchdog fed. The caller then goes straight to `power_off`, before USB starts.
+/// Out is `power::SWITCH_OFF_MS` of low with a cell known (no USB 5 V, or the cell voltage high during the out), else
+/// `power::SWITCH_OFF_NOCELL_MS` without a break. False at the first reading in. So at most about 0.7 s.
+///
+/// The sense and the cell voltage are read every `BOOT_SAMPLE_MS` at `cpu_hz`, the watchdog fed; ADC1 is set up for
+/// each reading and left off (call before the scan claims it). The caller then goes straight to `power_off`, before
+/// USB starts.
 pub fn switched_off_at_boot(cpu_hz: u32) -> bool {
     input(pins::SWITCH_SENSE, Pupdr::FLOATING);
-    for _ in 0..steno_common::power::SWITCH_BOOT_OFF_MS / 10 {
+    let on_cell = !usb_power_at_boot(cpu_hz);
+    let mut switch = steno_common::power::Switch::armed();
+    let mut t = 0;
+    loop {
         if switch_on() {
             return false;
         }
+        switch.update(t, false, battery_mv_once(), on_cell);
+        if switch.off() {
+            return true;
+        }
         crate::watchdog::pet();
-        crate::delay_us(10_000, cpu_hz);
+        crate::delay_us(BOOT_SAMPLE_MS * 1000, cpu_hz);
+        t += BOOT_SAMPLE_MS;
     }
-    !switch_on()
 }
+
+/// How often the power-up check reads the switch and the cell.
+const BOOT_SAMPLE_MS: u32 = 10;
 
 // The off loop wakes every `power::CELL_WAKE_MIN_MS` to `CELL_WAKE_MAX_MS` (at most 1 s) to feed the watchdog
 // (`crash::WATCHDOG_TIMEOUT_US`, 4 s) and read the cell. Both run from the LSI, so its spread (17 to 47 kHz) stretches

@@ -21,6 +21,9 @@
 //! - LEDs are off without a USB host unless the user turned them on, and then only while typing and above `LED_MIN_MV`.
 //! - Below `EMPTY_MV` the keyboard stops (releases everything, drops the link) until it has recharged past
 //!   `RECOVER_MV`.
+//! - The switch is judged by `Switch` the same with or without a cell: out for 30 ms is off when a cell is known (no
+//!   USB, or the cell voltage reads high while the sense is low), else out for 700 ms without a break (no cell: the
+//!   charger's battery detection makes the sense dip for about 250 ms twice a second).
 //! - Switched off on USB, the charge light is dark when the cell voltage shows the charger's no-battery pattern
 //!   (`CellWatch`), else red / green from the charger's CHG pin (`charge_light`).
 
@@ -71,20 +74,146 @@ pub const IDLE_PERIOD_US: u32 = 25_000;
 pub const DEEP_PERIOD_US: u32 = 25_000;
 /// Switched off or empty: only the switch, the cable and the cell are watched.
 pub const HALT_PERIOD_US: u32 = 100_000;
-/// The switch must read in this long, without a break, before an out can shut the keyboard down.
+// The power switch (`Switch`). Its sense `PWR_ON` is the cell voltage through the switch: out it is a solid 0 V
+// through the pull-down (R707) whatever the cell; in it is VBAT, steady with a cell, but with no cell fitted the
+// charger's battery detection pulls it to about 0 V for about 250 ms at about 2 Hz (TI SLUS810N 9.3.5.4, Figure 10-4;
+// first board, 2026-12-25: VBAT 24 to 4180 mV), and at other times leaves it high for a minute. The cell voltage
+// (VBAT_SENSE, the cell side of the switch, 1 M / 1 M with 100 nF: 50 ms time constant) tells the two apart.
+
+/// Out this long, with a cell known to be there, is off: no noticeable delay.
 ///
-/// Its sense is `PWR_ON`, which the switch takes from the cell. With no cell fitted the charger drives it, with short
-/// dips (first board, 2026-12-25: one 2 ms dip at power-up, then steady for a minute; the 50 ms rule before this one
-/// boot-looped there). Out is a steady 0 V through the pull-down.
-pub const SWITCH_ARM_MS: u32 = 1000;
-/// Once armed, the switch reading out this long shuts the keyboard down: no noticeable delay, 15 times the longest
-/// dip measured with no cell.
+/// A cell is known when the board runs without USB 5 V, or when a cell reading taken during this out reads at least
+/// [`SWITCH_CELL_MV`]: the sense low while the cell is high can only be the switch.
 pub const SWITCH_OFF_MS: u32 = 30;
-/// Powered up with the switch reading out this long without a break (before USB starts): straight to off. Out is a
-/// solid 0 V; a cell-less sense dips for about 2 ms at most.
-pub const SWITCH_BOOT_OFF_MS: u32 = 200;
-/// Off, the switch reading in this long restarts the keyboard (out is a solid 0 V, so any high is the switch).
+/// Out this long without a break is off whatever the cell readings say (no cell fitted, or no reading): longer than
+/// the charger's longest no-cell low.
+///
+/// Guess: the datasheet gives `tDET` 250 ms typical and no maximum; lows up to 600 ms are allowed for. The PoC's
+/// request 0x57 reports the longest low seen, to check it on the board.
+pub const SWITCH_OFF_NOCELL_MS: u32 = 700;
+/// A cell reading at least this high during an out proves a cell.
+///
+/// Above the 2.46 V that the sense divider can still show 30 ms into a no-cell low (4.2 V decaying with up to 56 ms:
+/// 50 ms nominal, 10 % capacitor and 1 % resistors), below a cell in normal use (a deeply discharged one under 3 V
+/// gets the longer [`SWITCH_OFF_NOCELL_MS`], which is still correct). Margin chosen, not measured.
+pub const SWITCH_CELL_MV: u16 = 3000;
+/// ... and taken at least this long into the out: before that the divider's capacitor may still hold the high phase
+/// of a no-cell cycle (see [`SWITCH_CELL_MV`]).
+pub const SWITCH_CELL_LAG_MS: u32 = 30;
+/// The switch must be judged in this long before an out can shut the keyboard down.
+///
+/// Against power-up noise; the [`Switch::armed`] power-up check covers an out at power-up. A no-cell low does not
+/// count as out, so it does not break this.
+pub const SWITCH_ARM_MS: u32 = 1000;
+/// Out (judged), the switch reading in this long is in again; the off loop restarts the keyboard after the same time
+/// (out is a solid 0 V, so any high is the switch; a no-cell high lasts about 250 ms).
 pub const SWITCH_ON_MS: u32 = 50;
+const _: () =
+    assert!(SWITCH_CELL_LAG_MS <= SWITCH_OFF_NOCELL_MS && SWITCH_OFF_MS < SWITCH_OFF_NOCELL_MS);
+
+/// The power switch, judged from its sense and the cell voltage, the same with or without a cell.
+///
+/// - Out: the sense low for [`SWITCH_OFF_MS`] when a cell is known (no USB 5 V, or a cell reading of at least
+///   [`SWITCH_CELL_MV`] taken [`SWITCH_CELL_LAG_MS`] or more into the low), else for [`SWITCH_OFF_NOCELL_MS`] without a
+///   break.
+/// - In again: the sense high for [`SWITCH_ON_MS`].
+/// - Armed: judged in for [`SWITCH_ARM_MS`] (or from the start, [`Switch::armed`]). Only an armed switch is
+///   [`off`](Switch::off).
+///
+/// Readings may come in any order with the sense: the divider's capacitor is slower (a no-cell high needs about 55 ms
+/// or more to read 3 V) than any caller samples the sense (25 ms at most), so a high reading cannot slip into a
+/// no-cell low.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Switch {
+    /// The sense's current run: its level and since when (`None` before the first reading).
+    run: Option<(bool, u32)>,
+    /// A cell reading during this low proved a cell.
+    cell_seen: bool,
+    out: bool,
+    /// Judged in since (the start of the high run that brought it in); `None` while out or before the first reading.
+    in_since: Option<u32>,
+    armed: bool,
+}
+
+impl Switch {
+    /// At power-up, before the switch has been in for [`SWITCH_ARM_MS`]: an out does not shut down yet.
+    pub const fn new() -> Self {
+        Self {
+            run: None,
+            cell_seen: false,
+            out: false,
+            in_since: None,
+            armed: false,
+        }
+    }
+
+    /// The power-up check: an out shuts down at once.
+    pub const fn armed() -> Self {
+        Self {
+            armed: true,
+            ..Self::new()
+        }
+    }
+
+    /// One reading of the sense (`on`: it reads in) at `now` ms. `cell_mv`: a cell voltage reading taken since the
+    /// last call, if any (a reading from before must not be passed again). `on_cell`: no USB 5 V, so the board runs
+    /// from a cell and one is fitted.
+    pub const fn update(&mut self, now: u32, on: bool, cell_mv: Option<u16>, on_cell: bool) {
+        if self.run.is_none() && !self.out {
+            self.in_since = Some(now);
+        }
+        let since = match self.run {
+            Some((level, t)) if level == on => t,
+            _ => {
+                self.run = Some((on, now));
+                self.cell_seen = false;
+                now
+            }
+        };
+        let held = now.wrapping_sub(since);
+        if on {
+            if self.out && held >= SWITCH_ON_MS {
+                self.out = false;
+                self.in_since = Some(since);
+            }
+        } else if !self.out {
+            if let Some(mv) = cell_mv
+                && held >= SWITCH_CELL_LAG_MS
+                && mv >= SWITCH_CELL_MV
+            {
+                self.cell_seen = true;
+            }
+            let delay = if on_cell || self.cell_seen {
+                SWITCH_OFF_MS
+            } else {
+                SWITCH_OFF_NOCELL_MS
+            };
+            if held >= delay {
+                self.out = true;
+                self.in_since = None;
+            }
+        }
+        if let Some(t) = self.in_since
+            && now.wrapping_sub(t) >= SWITCH_ARM_MS
+        {
+            self.armed = true;
+        }
+    }
+
+    /// Judged in (also while a no-cell low has not lasted long enough to count).
+    pub const fn is_in(&self) -> bool {
+        !self.out
+    }
+
+    pub const fn is_armed(&self) -> bool {
+        self.armed
+    }
+
+    /// Armed and judged out: shut the keyboard down.
+    pub const fn off(&self) -> bool {
+        self.armed && self.out
+    }
+}
 
 pub const EMPTY_MV: u16 = 3500;
 pub const RECOVER_MV: u16 = 3650;
@@ -109,8 +238,10 @@ pub struct Inputs {
     pub vbus: bool,
     /// A host configured the device.
     pub configured: bool,
+    /// The switch's sense reads in (judged by [`Switch`]).
     pub switch_on: bool,
-    /// The cell's voltage, if measured.
+    /// A reading of the cell's voltage taken since the last call, if any (each reading is passed once: the switch
+    /// rule needs to know when it was taken).
     pub battery_mv: Option<u16>,
     /// A key is down or deeper than `WAKE_DEPTH`.
     pub activity: bool,
@@ -150,10 +281,7 @@ pub struct Power {
     bench_radio: bool,
     /// The switch out means off on USB too (the stored board flag; off: the cable wins).
     switch_off_wired: bool,
-    /// Since when the switch has read the way it does now, and which way.
-    switch_since: Option<(bool, u32)>,
-    /// The switch has read in for `SWITCH_ARM_MS`.
-    switch_armed: bool,
+    switch: Switch,
 }
 
 impl Power {
@@ -167,8 +295,7 @@ impl Power {
             led_ok: false,
             bench_radio: false,
             switch_off_wired: false,
-            switch_since: None,
-            switch_armed: false,
+            switch: Switch::new(),
         }
     }
 
@@ -182,23 +309,9 @@ impl Power {
         self.switch_off_wired
     }
 
-    /// The switch has read in for `SWITCH_ARM_MS` at some point, and has now read out for `SWITCH_OFF_MS`.
-    const fn switched_off(&mut self, i: &Inputs) -> bool {
-        let since = match self.switch_since {
-            Some((on, t)) if on == i.switch_on => t,
-            _ => {
-                self.switch_since = Some((i.switch_on, i.now));
-                i.now
-            }
-        };
-        let held = i.now.wrapping_sub(since);
-        if i.switch_on {
-            if held >= SWITCH_ARM_MS {
-                self.switch_armed = true;
-            }
-            return false;
-        }
-        self.switch_armed && held >= SWITCH_OFF_MS
+    /// The power switch as judged (in, also during a no-cell low too short to count as out).
+    pub const fn switch_in(&self) -> bool {
+        self.switch.is_in()
     }
 
     /// Bench switch (vendor command `BENCH`): the radio link stays up while a USB host is present, so that the noise
@@ -275,7 +388,9 @@ impl Power {
         if quiet > DEEP_AFTER_MS {
             self.last_activity = Some(i.now.wrapping_sub(DEEP_AFTER_MS));
         }
-        if self.switched_off(i) && (self.switch_off_wired || source == Source::Battery) {
+        self.switch
+            .update(i.now, i.switch_on, i.battery_mv, !i.vbus);
+        if self.switch.off() && (self.switch_off_wired || source == Source::Battery) {
             return Plan {
                 source,
                 tier: Tier::Off,
@@ -303,7 +418,7 @@ impl Power {
                 shut_down: false,
             };
         }
-        let tier = if !i.switch_on {
+        let tier = if !self.switch.is_in() {
             Tier::Off
         } else if self.empty {
             Tier::Empty

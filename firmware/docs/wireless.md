@@ -36,10 +36,24 @@ The default build (`cargo fw-build`) is the wired board's and has none of the F7
   a fitted cell never loses its light. The 700 mV and 1 V are guesses not yet checked on the board: the first
   board's switch sense stayed high for a minute with no cell, so its BAT may not swing as the datasheet shows, and
   then the light stays green as before. The PoC's request 0x57 reports the cell voltage, its range and the verdict
-  for that bench check. The switch works the same with or without a cell. Plugged in while switched
-  off, it goes off before USB starts. Timing (`power::SWITCH_*_MS`): out for 30 ms = off, but only once the switch has
-  read in for 1 s without a break; back in for 50 ms = restart. With no cell the charger drives `PWR_ON` (measured on
-  the first board: one 2 ms dip at power-up, then steady high for a minute), so the switch works without a cell too.
+  for that bench check. Plugged in while switched off, it goes off before USB starts.
+- **The switch works the same with or without a cell** (`power::Switch`, used by the app, the PoC and both
+  power-up checks). Its sense `PWR_ON` is the cell voltage through the switch: out is a solid 0 V through R707; in,
+  with no cell, the charger's battery detection pulls it to about 0 V for about 250 ms twice a second (first board,
+  2026-12-25: VBAT 24 to 4180 mV; another day it stayed high for a minute). The cell voltage (`VBAT_SENSE`, on the
+  cell side of the switch) tells the two apart: the sense low while the cell reads high can only be the switch.
+  Timing (`power::SWITCH_*`):
+
+| Rule | Time | Why |
+|---|---|---|
+| Out = off, a cell known | 30 ms | no USB (the board runs from a cell), or a cell reading of 3.0 V or more taken 30 ms or more into the out (the 1 M / 1 M + 100 nF divider can still show 2.46 V 30 ms into a no-cell dip); while the switch reads out on USB the app reads the cell every 10 ms (every second scan in the slower tiers: up to 50 ms in Idle), the PoC every 20 ms, so off comes 30 to 50 ms after the switch (up to 80 ms in Idle on a charger) |
+| Out = off, no cell (or a cell under 3.0 V, or no reading) | 700 ms without a break | longer than the charger's longest dip; **guess** (datasheet `tDET` 250 ms typical, no maximum; dips up to 600 ms allowed for; the PoC's request 0x57 reports the longest low seen) |
+| Armed | judged in for 1 s | before that an out does not shut down; a no-cell dip is not an out, so it does not break this |
+| Power-up check | same rules, armed at once | at most about 0.7 s, then straight to off; returns at the first reading in |
+| Back in (off loop restart, or the charger's Off tier ending) | 50 ms in | out is a solid 0 V, so any high is the switch; a no-cell high lasts about 250 ms |
+
+  On a charger the Off tier follows the judged switch too, so a no-cell dip no longer drops the radio. A deeply
+  discharged cell (under 3.0 V) on USB gets the 700 ms delay: still correct, just slower.
 - **On the cell, switch out = off** in hardware. If the F723 still runs (something holds the supply up), it shuts
   down the same way, whatever the setting.
 - **Plugging or unplugging restarts the F723** (keys released, active profile kept; unsaved profile, keymap and LED

@@ -61,6 +61,8 @@ const STOP_OVERHEAD_US: u64 = 3000;
 const GAIN_EVERY_MS: u32 = 10_000;
 /// One analog conversion this often (four make a reading of cell and CC pins).
 const ANALOG_EVERY_MS: u32 = 250;
+/// The cell conversions while the switch reads out on USB: a reading every 10 ms (or every second scan, if slower).
+const SWITCH_ANALOG_MS: u32 = 5;
 const PLUG_DEBOUNCE_MS: u32 = 100;
 /// The WAKE line goes up this long before the first byte, and stays this long after the last.
 const WAKE_LEAD_US: u64 = 100;
@@ -156,20 +158,34 @@ fn flags() -> u8 {
 /// Powered up with the switch out (the rules of `power::Power::update`: on USB only when the switch is set to win;
 /// on the cell always, since the hardware should have cut the power): off at once, before USB starts, so the host
 /// never sees the keyboard. Never returns then.
+///
+/// Judged by `power::Switch`, armed from the start: out for `SWITCH_OFF_MS` with a cell known (no USB, or the cell
+/// voltage high during the out), else for `SWITCH_OFF_NOCELL_MS` without a break (a no-cell sense dips for about
+/// 250 ms). Returns at the first reading in, so at most about 0.7 s. After `Scanner::new` (ADC1 on) and
+/// `wireless::init` (the battery sense set up).
 pub fn off_at_boot(usb_boot: bool) {
     if (usb_boot && !SWITCH_OFF_WIRED.load(Ordering::Relaxed)) || hw::switch_on() {
         return;
     }
-    // out without a break (a sense with no cell behind it dips for a few ms)
-    for _ in 0..power::SWITCH_BOOT_OFF_MS / 10 {
-        embassy_time::block_for(Duration::from_millis(10));
+    let mut switch = power::Switch::armed();
+    let mut analog = hw::Analog::new();
+    loop {
+        // one conversion a step: a cell reading every second step
+        let mv = analog.step().map(|r| r.battery_mv);
+        switch.update(super::now_ms(), false, mv, !usb_boot);
+        if switch.off() {
+            hw::power_off();
+        }
+        embassy_time::block_for(Duration::from_millis(BOOT_STEP_MS));
         lykboard_board::watchdog::pet();
         if hw::switch_on() {
             return;
         }
     }
-    hw::power_off();
 }
+
+/// How often `off_at_boot` reads the switch (and takes one of the two conversions of a cell reading).
+const BOOT_STEP_MS: u64 = 5;
 
 /// The keyboard or consumer report changed.
 pub fn report(mut r: Report) {
@@ -362,7 +378,10 @@ pub struct Rig {
     changed_since: Option<u32>,
     gain_at: u32,
     analog_at: u32,
-    battery_mv: Option<u16>,
+    /// The last cell reading reported (status and radio).
+    reported_at: u32,
+    /// A cell reading not yet given to `Power` (each is given once: the switch rule needs to know when it was taken).
+    battery_new: Option<u16>,
     analog: hw::Analog,
     keys: RadioKeys,
     /// Nothing is moving: the readings may be used to measure the gain.
@@ -406,7 +425,8 @@ impl Rig {
             changed_since: None,
             gain_at: now,
             analog_at: now.wrapping_sub(ANALOG_EVERY_MS),
-            battery_mv: None,
+            reported_at: now.wrapping_sub(ANALOG_EVERY_MS),
+            battery_new: None,
             analog: hw::Analog::new(),
             keys: RadioKeys::NONE,
             idle: false,
@@ -493,15 +513,27 @@ impl Rig {
                 self.blank.enabled() && self.plan.link && (self.busy_start || hw::radio_irq());
             self.blank.filter(overlapped, keys);
         }
-        // the ADCs are on here
-        if now.wrapping_sub(self.analog_at) >= ANALOG_EVERY_MS {
+        // the ADCs are on here. Faster while the switch reads out on USB: a high cell reading then tells the switch out
+        // from a no-cell dip at once (`power::Switch`).
+        let every = if hw::usb_power() && !hw::switch_on() {
+            SWITCH_ANALOG_MS
+        } else {
+            ANALOG_EVERY_MS
+        };
+        if now.wrapping_sub(self.analog_at) >= every {
             self.analog_at = now;
             if let Some(a) = self.analog.step() {
-                self.battery_mv = Some(a.battery_mv);
-                let percent = power::percent(a.battery_mv);
+                self.battery_new = Some(a.battery_mv);
+            }
+            // reported at the usual pace however fast the readings come
+            if let Some(mv) = self.battery_new
+                && now.wrapping_sub(self.reported_at) >= ANALOG_EVERY_MS
+            {
+                self.reported_at = now;
+                let percent = power::percent(mv);
                 let charging = hw::charging();
                 update_status(|s| {
-                    s.battery_mv = a.battery_mv;
+                    s.battery_mv = mv;
                     s.battery_percent = percent;
                     s.charging = charging;
                 });
@@ -559,7 +591,7 @@ impl Rig {
             vbus,
             configured: crate::leds::USB_CONFIGURED.load(Ordering::Relaxed),
             switch_on: hw::switch_on(),
-            battery_mv: self.battery_mv,
+            battery_mv: self.battery_new.take(),
             activity: moving,
         });
         if plan.shut_down {
@@ -632,7 +664,7 @@ impl Rig {
         update_status(|s| {
             s.source = plan.source as u8;
             s.tier = plan.tier as u8;
-            s.switch_on = hw::switch_on();
+            s.switch_on = self.power.switch_in();
         });
         WORK.signal(());
         false
