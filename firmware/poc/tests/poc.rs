@@ -11,7 +11,9 @@
 
 use steno_leds::color::Rgb;
 use steno_poc::{
-    ADC_MAX, DEPTH_FULL, LINE_MAX, Line, Phase, Poc, SupplyGuard, Tuning, depth_colour, format_line,
+    ADC_MAX, CYCLE_COLOURS, CYCLE_RETURN_MS, CYCLE_STEP_MS, DEPTH_FULL, DEPTH_SYMBOLS,
+    GRADIENT_ENTER, LINE_MAX, LedShow, Line, Phase, Poc, REST_BELOW, SupplyGuard, Symbols, Tuning,
+    depth_colour, depth_gradient, format_line,
 };
 
 const T: Tuning = Tuning::POC;
@@ -237,6 +239,134 @@ fn once_lit_the_led_is_never_dark() {
     }
     let (c, _) = hold(&mut p, 2048, t, 60_000);
     assert_eq!(c, RED);
+}
+
+/// The cycle step (colour and encoding) at cycle time `ms`.
+const fn cycle_at(ms: u32) -> (Rgb, Symbols) {
+    let i = (ms / CYCLE_STEP_MS) as usize % 3;
+    (CYCLE_COLOURS[i], Symbols::ALL[i])
+}
+
+#[test]
+fn at_rest_the_cycle_runs_for_ever_with_no_gaps() {
+    let mut s = LedShow::new(&T);
+    assert_eq!(
+        CYCLE_COLOURS,
+        [
+            Rgb::new(255, 0, 0),
+            Rgb::new(0, 255, 0),
+            Rgb::new(0, 0, 255)
+        ]
+    );
+    for ms in 0..20_000 {
+        let depth = [0, REST_BELOW - 1, GRADIENT_ENTER - 1][(ms % 3) as usize];
+        let out = s.update(depth, 5000 + ms, ms);
+        assert!(out.cycling && !s.deep(), "{ms}");
+        assert_eq!((out.colour, out.symbols), cycle_at(ms), "{ms}");
+        assert_ne!(out.colour, Rgb::BLACK);
+    }
+    assert_eq!(cycle_at(0).1, Symbols::LONG_ONE);
+    assert_eq!(cycle_at(CYCLE_STEP_MS).0, Rgb::new(0, 255, 0));
+    assert_eq!(cycle_at(2 * CYCLE_STEP_MS).0, Rgb::new(0, 0, 255));
+    assert_eq!(cycle_at(3 * CYCLE_STEP_MS).0, Rgb::new(255, 0, 0));
+}
+
+#[test]
+fn a_press_past_the_threshold_shows_the_gradient_at_once() {
+    let mut s = LedShow::new(&T);
+    assert!(s.update(GRADIENT_ENTER - 1, 0, 0).cycling);
+    let out = s.update(GRADIENT_ENTER, 1, 1);
+    assert!(!out.cycling && s.deep());
+    assert_eq!(
+        out.colour,
+        Rgb::new(0, 0, 40),
+        "just past the threshold: blue"
+    );
+    assert_eq!(out.symbols, DEPTH_SYMBOLS);
+    assert_eq!(
+        s.update(DEPTH_FULL, 2, 2).colour,
+        Rgb::new(40, 0, 0),
+        "bottom: red"
+    );
+}
+
+#[test]
+fn the_cycle_comes_back_after_a_second_at_rest() {
+    assert_eq!(CYCLE_RETURN_MS, 1000);
+    let mut s = LedShow::new(&T);
+    s.update(DEPTH_FULL, 100, 100);
+    // at rest from t = 200: 999 ms later still the depth view, at 1000 ms the cycle
+    for t in 200..200 + CYCLE_RETURN_MS {
+        let out = s.update(0, t, t);
+        assert!(!out.cycling, "{t}");
+        assert_eq!(
+            out.colour,
+            Rgb::new(0, 0, 40),
+            "rest in the depth view is blue"
+        );
+    }
+    let out = s.update(0, 200 + CYCLE_RETURN_MS, 1200);
+    assert!(out.cycling && !s.deep());
+    // the cycle continued its phase on the clock it is given
+    assert_eq!((out.colour, out.symbols), cycle_at(1200));
+}
+
+#[test]
+fn a_press_or_a_half_lift_during_the_wait_restarts_it() {
+    let mut s = LedShow::new(&T);
+    s.update(500, 0, 0);
+    for t in 1..900 {
+        s.update(0, t, t);
+    }
+    s.update(GRADIENT_ENTER, 900, 900); // pressed again: the wait starts over
+    for t in 901..901 + CYCLE_RETURN_MS {
+        assert!(!s.update(0, t, t).cycling, "{t}");
+    }
+    assert!(s.update(0, 901 + CYCLE_RETURN_MS, 0).cycling);
+
+    // between REST_BELOW and GRADIENT_ENTER is not rest: no cycle, and the rest timer restarts
+    let mut s = LedShow::new(&T);
+    s.update(DEPTH_FULL, 0, 0);
+    for t in 1..5000 {
+        assert!(!s.update(REST_BELOW, t, t).cycling, "{t}");
+    }
+    for t in 5000..5000 + CYCLE_RETURN_MS {
+        assert!(!s.update(REST_BELOW - 1, t, t).cycling, "{t}");
+    }
+    assert!(s.update(REST_BELOW - 1, 5000 + CYCLE_RETURN_MS, 0).cycling);
+}
+
+#[test]
+fn the_return_survives_the_clock_wrap() {
+    let mut s = LedShow::new(&T);
+    let t0 = u32::MAX - 400;
+    s.update(DEPTH_FULL, t0, 0);
+    s.update(0, t0 + 1, 0);
+    assert!(!s.update(0, t0.wrapping_add(CYCLE_RETURN_MS), 0).cycling);
+    assert!(s.update(0, t0.wrapping_add(1 + CYCLE_RETURN_MS), 0).cycling);
+}
+
+#[test]
+fn depth_gradient_blue_to_red() {
+    assert_eq!(depth_gradient(0), Rgb::new(0, 0, 255));
+    assert_eq!(depth_gradient(GRADIENT_ENTER), Rgb::new(0, 0, 255));
+    assert_eq!(depth_gradient(DEPTH_FULL), Rgb::new(255, 0, 0));
+    assert_eq!(
+        depth_gradient(u16::MAX),
+        Rgb::new(255, 0, 0),
+        "past full stays red"
+    );
+    let mid = depth_gradient(GRADIENT_ENTER + (DEPTH_FULL - GRADIENT_ENTER) / 2);
+    assert_eq!(mid, Rgb::new(255, 0, 255), "magenta halfway");
+    let mut prev = depth_gradient(GRADIENT_ENTER);
+    for d in GRADIENT_ENTER + 1..=DEPTH_FULL {
+        let c = depth_gradient(d);
+        assert!(c.r >= prev.r && c.b <= prev.b, "{d}: {prev:?} -> {c:?}");
+        assert_eq!(c.g, 0);
+        assert!(c.r == 255 || c.b == 255, "one channel always full");
+        assert!(c.scale(T.brightness) != Rgb::BLACK);
+        prev = c;
+    }
 }
 
 #[test]

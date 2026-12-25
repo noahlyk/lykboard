@@ -8,6 +8,9 @@
 //! - [`Poc`]: baseline (the rest reading), on-the-fly travel learning, depth, depth colour and the key state. The
 //!   baseline and the learner are the full firmware's (`steno_common::learn`); only the timing, the LED and the `b`
 //!   key's thresholds are the image's own.
+//! - [`LedShow`]: what LED1 shows: the colour cycle at rest, the blue -> red [`depth_gradient`] once pressed past
+//!   [`GRADIENT_ENTER`], the cycle again after [`CYCLE_RETURN_MS`] at rest. (The image shows this, not
+//!   [`Poc::update`]'s red -> green [`depth_colour`].)
 //! - [`SupplyGuard`]: when the LED supply may be on (the `LED_FAULT` pin switches it off).
 //! - [`format_line`]: the line printed on the UART test pads.
 //!
@@ -280,6 +283,124 @@ pub fn depth_colour(depth: u16) -> Rgb {
         Rgb::new(255, t as u8, 0)
     } else {
         Rgb::new((510 - t) as u8, 255, 0)
+    }
+}
+
+/// The colour cycle: one step per colour of [`CYCLE_COLOURS`], each in its own encoding ([`Symbols::ALL`]), so the
+/// colours that appear name the encodings the LED reads.
+pub const CYCLE_STEP_MS: u32 = 500;
+/// Each step shows its colour this long, then black (in each encoding in turn) until the step ends. Equal to the step:
+/// no black gaps.
+pub const CYCLE_SHOW_MS: u32 = 500;
+/// The cycle's colours, full scale (not capped by [`Tuning::brightness`]), shown red, green, blue.
+pub const CYCLE_COLOURS: [Rgb; 3] = [
+    Rgb::new(255, 0, 0),
+    Rgb::new(0, 255, 0),
+    Rgb::new(0, 0, 255),
+];
+const _: () = assert!(CYCLE_COLOURS.len() == Symbols::ALL.len() && CYCLE_SHOW_MS <= CYCLE_STEP_MS);
+/// The encoding of the depth gradient: the one whose times are all inside the SK6812 datasheet. The original
+/// (`Symbols::LONG_ONE`, T1H 889 ns) left the first board's LED dark.
+pub const DEPTH_SYMBOLS: Symbols = Symbols::IN_SPEC;
+/// A depth at or past this (thousandths of the learned travel, 6 %) leaves the cycle for the depth gradient at once.
+pub const GRADIENT_ENTER: u16 = 60;
+/// Below this depth (4 %) the key is at rest; at rest for [`CYCLE_RETURN_MS`] without a break brings the cycle back.
+pub const REST_BELOW: u16 = 40;
+/// How long the key must stay at rest after a press before the cycle comes back.
+pub const CYCLE_RETURN_MS: u32 = 1000;
+const _: () = assert!(REST_BELOW < GRADIENT_ENTER && GRADIENT_ENTER < DEPTH_FULL);
+
+/// What LED1 shows: the colour cycle at rest, the depth gradient while pressed (and for [`CYCLE_RETURN_MS`] after).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub colour: Rgb,
+    pub symbols: Symbols,
+    /// The cycle is showing (the image refreshes faster then).
+    pub cycling: bool,
+}
+
+/// Picks LED1's colour from the depth.
+///
+/// The colour cycle while the key rests, the blue -> red [`depth_gradient`] from [`GRADIENT_ENTER`] on, back to the
+/// cycle once the depth has stayed below [`REST_BELOW`] for [`CYCLE_RETURN_MS`]. The cycle runs on the clock it is
+/// given, so it continues its phase after a press.
+#[derive(Clone, Copy, Debug)]
+pub struct LedShow {
+    brightness: u8,
+    /// Showing the depth (pressed, or not yet at rest for `CYCLE_RETURN_MS`).
+    deep: bool,
+    /// Start of the current unbroken rest while `deep`.
+    rest_since: Option<u32>,
+    black_turn: usize,
+}
+
+impl LedShow {
+    pub const fn new(t: &Tuning) -> Self {
+        Self {
+            brightness: t.brightness,
+            deep: false,
+            rest_since: None,
+            black_turn: 0,
+        }
+    }
+
+    /// The depth gradient is showing.
+    pub const fn deep(&self) -> bool {
+        self.deep
+    }
+
+    /// One call per sample: `depth` from [`Poc::depth`], `now_ms` the clock, `cycle_ms` the time the cycle has run
+    /// (the image counts it from when the LED supply settled).
+    pub fn update(&mut self, depth: u16, now_ms: u32, cycle_ms: u32) -> Shown {
+        if depth >= GRADIENT_ENTER {
+            self.deep = true;
+            self.rest_since = None;
+        } else if self.deep {
+            if depth < REST_BELOW {
+                let since = *self.rest_since.get_or_insert(now_ms);
+                if now_ms.wrapping_sub(since) >= CYCLE_RETURN_MS {
+                    self.deep = false;
+                    self.rest_since = None;
+                }
+            } else {
+                self.rest_since = None;
+            }
+        }
+        if self.deep {
+            return Shown {
+                colour: depth_gradient(depth).scale(self.brightness),
+                symbols: DEPTH_SYMBOLS,
+                cycling: false,
+            };
+        }
+        let step = (cycle_ms / CYCLE_STEP_MS) as usize % CYCLE_COLOURS.len();
+        let (colour, symbols) = if cycle_ms % CYCLE_STEP_MS < CYCLE_SHOW_MS {
+            (CYCLE_COLOURS[step], Symbols::ALL[step])
+        } else {
+            // Black in each encoding in turn, so whichever one the LED reads turns it off.
+            self.black_turn = (self.black_turn + 1) % Symbols::ALL.len();
+            (Rgb::BLACK, Symbols::ALL[self.black_turn])
+        };
+        Shown {
+            colour,
+            symbols,
+            cycling: true,
+        }
+    }
+}
+
+/// Full-scale colour of a pressed depth in thousandths.
+///
+/// Blue at [`GRADIENT_ENTER`] or less, magenta halfway to the bottom, red at [`DEPTH_FULL`] or more. Red only rises
+/// and blue only falls with depth; one channel is always at 255, the same level as [`depth_colour`].
+pub fn depth_gradient(depth: u16) -> Rgb {
+    let past = u32::from(depth.saturating_sub(GRADIENT_ENTER));
+    let span = u32::from(DEPTH_FULL - GRADIENT_ENTER);
+    let t = (past * 510 / span).min(510);
+    if t <= 255 {
+        Rgb::new(t as u8, 0, 255)
+    } else {
+        Rgb::new(255, 0, (510 - t) as u8)
     }
 }
 

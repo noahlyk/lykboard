@@ -13,14 +13,23 @@ constants below are **proof-of-concept values, not decisions**.
 | Situation | LED1 | `b` |
 |---|---|---|
 | first 50 ms (ADC and rail settle), then 500 ms hands-off baseline | off, `LED_EN` low | up |
-| at rest, or travel not yet learned | **red**, steady | up |
-| pressed | **red** -> **yellow** (half the learned travel) -> **green** (learned bottom), continuous | down at 96 %, up below 92 % |
-| baseline railed (reads at 0 or 4095) or not still | red, steady (UART letter `X`), measures again after 2 s | up |
+| at rest, or travel not yet learned | colour cycle **red**, **green**, **blue**, 500 ms each, no gaps, for ever | up |
+| pressed to 6 % of the learned travel or deeper | at once the depth gradient: **blue** (6 %) -> **magenta** -> **red** (learned bottom), continuous | down at 96 %, up below 92 % |
+| released | gradient (blue near the top) until 1 s below 4 % without a break, then the cycle again | up |
+| baseline railed (reads at 0 or 4095) or not still | colour cycle (UART letter `X`), measures again after 2 s | up |
 | `LED_FAULT` low for 10 ms | LED supply off, tried again after 2 s (UART letter `F`) | unchanged |
 
-- **No blink, never dark.** From the end of the first baseline LED1 is always on; its colour is only the depth: red
-  at depth 0, green at depth 1, a linear blend in between (one channel always at the cap, so yellow at half). Only a
-  `LED_FAULT` trip switches it off.
+- **Never dark.** From the end of the first baseline LED1 is always on (`steno_poc::LedShow`); only a `LED_FAULT` trip
+  switches it off.
+  - **At rest: the colour cycle**, for ever: red, green, blue for 500 ms each (`CYCLE_STEP_MS` / `CYCLE_SHOW_MS`),
+    each sent in its own encoding (`Symbols::ALL`: `LONG_ONE`, `IN_SPEC`, `SHORT_ONE`), so a colour that never shows
+    names an encoding the LED cannot read. Full scale (not capped).
+  - **Pressed: the depth gradient**, from the moment the depth reaches 6 % (`GRADIENT_ENTER`, 60 thousandths): blue
+    at 6 % or less, magenta halfway, red at the learned bottom; red rises and blue falls linearly with the depth from
+    6 % to 100 % (one channel always at the cap of 40), sent in `IN_SPEC` (`DEPTH_SYMBOLS`).
+  - **Back to the cycle** once the depth has stayed below 4 % (`REST_BELOW`) for 1 s (`CYCLE_RETURN_MS`) without a
+    break; any press past 4 % in that second starts the wait again, past 6 % shows its depth at once. The cycle
+    resumes in the phase it would have reached (it runs on the clock).
 - **Top = rest:** the mean of the first 500 ms (hands off the key) is the rest reading, depth 0. Its peak-to-peak is
   the rest noise; above 150 counts the baseline was not hands-off and is measured again.
 - **Bottom = the farthest reading seen.** Hall sensors can move either way with the press, so the bottom is the
@@ -41,7 +50,8 @@ constants below are **proof-of-concept values, not decisions**.
   sample is already the mean of 8 scans. Replug re-learns everything.
 - Only LED1 is driven: one pixel (15 bytes + latch). The pixel is the **first** one in the stream, which is LED1 only
   because of the flying wire from R504.2 (chain index 0 is T3/LED71, not fitted). Colours are linear drive values,
-  no gamma, scaled so no channel exceeds 40 of 255 (15.7 %, 1.9 mA per colour, about 3.8 mA at yellow).
+  no gamma, scaled so no channel exceeds 40 of 255 (15.7 %, 1.9 mA per colour, about 3.8 mA at magenta) in the
+  gradient; the cycle's colours are full scale (255, one channel at a time).
 - USB (`1209:0001`, product "lykboard", bcdDevice 0x0120): interface 0 is a boot keyboard (the standard 8-byte boot
   report descriptor, so BIOS and OS see the same report), interface 1 the DFU runtime (WinUSB on Windows by itself,
   `firmware/common/src/winusb.rs`), so `dfu-util -e` and
@@ -120,14 +130,15 @@ U1, R1, C1, C101, U201, C201, R340-R342. The bootloader is not changed by this b
 **LED:** step by step, from plug-in (times from the app start; the bootloader adds a few ms):
 
 1. 0 to 0.55 s: LED dark, `TP19` (`LED_5V`) 0 V.
-2. At 0.55 s `LED_EN` goes high: `TP19` rises to about 4.5-5 V. About 20 ms later the first frame: LED1 red, and it
-   stays on from now on.
-3. First press (or bring a magnet to U1): red until the reading is 200 counts from rest, then green at once (the
-   reading is the deepest yet, so it is the bottom) and `b` is typed; green follows the key to the bottom.
-4. Let the key rise: yellow, then red at rest; `b` is released below 92 % of the travel.
-5. Every later press: red -> yellow -> green against the travel learned so far; `b` at 96 %.
-6. Red forever and the UART letter stays `L` = the key never moved 200 counts; letter `X` = bad baseline: see
-   section 6.
+2. At 0.55 s `LED_EN` goes high: `TP19` rises to about 4.5-5 V. About 20 ms later the first frame: the colour cycle
+   (red, green, blue, 500 ms each), and LED1 stays on from now on.
+3. First press (or bring a magnet to U1): the cycle until the reading is 200 counts from rest, then red at once (the
+   reading is the deepest yet, so it is the bottom, depth 100 %) and `b` is typed.
+4. Let the key rise: red -> magenta -> blue; `b` is released below 92 % of the travel. After 1 s at rest the cycle
+   comes back.
+5. Every later press: blue from 6 % -> magenta -> red at the travel learned so far; `b` at 96 %.
+6. The cycle forever through presses and the UART letter stays `L` = the key never moved 200 counts; letter `X` =
+   bad baseline: see section 6.
 
 **Keyboard:** open any text field (or `sudo evtest`, `xev`, `wev`): each full press gives one `b`; a held key
 auto-repeats on the host, as any keyboard. `lsusb -v -d 1209:0001` lists interface 0 class 3 (HID, boot keyboard)
@@ -158,13 +169,13 @@ section 4); nothing = power, USB-C, U304, crystal.
 | Symptom | Check (meter unless "scope") |
 |---|---|
 | no UART line | TP16 to adapter RX, GND TP12, 115200; the image running (`lsusb`); no line but `1209:0001` means PA9 / TP16 wiring |
-| `raw` 0 or 4095, letter `X` (LED red, steady) | **TP23** (`+3V3S`) must be about 3.3 V: 0 V = Q703 missing and not bridged, or `SENS_OFF` high. **TP3** (`+3V3A`) and **TP2** (`+3V3`): 3.2-3.4 V. Sensor output (C101 pad on `SENSE_R1C1`, or U1 pin 2): 0.2-3.1 V, moves with a magnet. U201 pin 16 = `+3V3S`, pins 6-8 GND |
+| `raw` 0 or 4095, letter `X` (LED cycling) | **TP23** (`+3V3S`) must be about 3.3 V: 0 V = Q703 missing and not bridged, or `SENS_OFF` high. **TP3** (`+3V3A`) and **TP2** (`+3V3`): 3.2-3.4 V. Sensor output (C101 pad on `SENSE_R1C1`, or U1 pin 2): 0.2-3.1 V, moves with a magnet. U201 pin 16 = `+3V3S`, pins 6-8 GND |
 | `raw` frozen or jumping over the whole range | scope **TP11** (`SCAN_STROBE`): a pulse every 125 us, about 48 us high; no pulses = ADC / scan not running. Scope **TP9** (`MUX0_OUT`) against TP11: during the first eighth of the scan it shows the key's level; the other seven channels float (unfitted sensors) and may show anything, which does not matter. Selects **TP6 / TP7 / TP8** step through 000..111 |
 | `raw` steady but never moves (letter stays `L`) | magnet missing or too far; sensor U1 orientation (SOT-23: pin 1 VDD, pin 2 OUT, pin 3 GND); R1 2.2 k / C101 22 n / C1 100 n fitted; U201 pin 13 = `SENSE_R1C1` |
 | `raw` fine, LED never lights, `TP19` stays 0 V | `LED_EN` (PB8, U500 pin 3, R501 100 k pull-down): 3.3 V at U500 pin 3 after 0.55 s? If yes, U500 (pin 1 `SYS` must be about 4.5-5 V, pin 2 GND) and R500 75 k on pin 5. UART letter `F` plus `TP19` pulsing every 2 s = `LED_FAULT` (U300 pin 43 = PE13, U500 pin 4) low: a short or overload on `LED_5V` |
 | `TP19` fine, nothing on **TP20** | scope TP20 (`LED_DATA5V`): bursts of about 164 us (69 bytes at 3.375 MHz), idle low, 0 / 5 V. Flat low: PB5 (U501 pin 2 = `LED_DATA3V3`, R503), U501 supply (`LED_5V` on pin 5) and GND (pins 1 and 3) |
 | TP20 shows bursts but LED1 dark | the wire R504.2 -> LED1.2 (scope on LED1 pad 2: same burst, 330 ohm in front); LED1 5 V (pad 3) and GND (pad 1) at the pads; LED mounted the right way up (pad 4 = DOUT); C601 present |
-| LED1 lights the wrong colour | SK6812 wants G, R, B; the encoder sends G, R, B (`steno_leds::encode`). Green at rest turning red with the press means red and green are swapped (a different part order); blue anywhere means a wrong order or pads (the image never sends blue) |
+| LED1 lights the wrong colour | SK6812 wants G, R, B; the encoder sends G, R, B (`steno_leds::encode`). The gradient never sends green: green while pressed means red and green are swapped (a different part order); the cycle's order (red, green, blue) shows the same thing at rest, unless an encoding is unreadable |
 | LED and UART fine, no `b` | `lsusb -v -d 1209:0001`: interface 0 must be HID boot keyboard. Letter `R` and `down` on the UART but nothing typed = host side (another window has focus, a keyboard layout without `b` on usage 0x05). `down` never shows = the press does not reach 96 % of the learned bottom: a knock or spike learned a bottom the key cannot reach; replug |
 | LED flickers or random colours | data edges (scope TP20: `docs/leds.md` timing: T0H 296 ns, T1H 889 ns, period 1481 ns); 5 V droop at `TP19` during a frame |
 | board resets every few seconds | watchdog or crash loop (3 in a row = bootloader). Scope TP2 for a collapsing rail when the LED supply switches on (500 mA USB budget) |

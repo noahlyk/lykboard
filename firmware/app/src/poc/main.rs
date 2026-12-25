@@ -4,8 +4,13 @@
 //! - Scans with the app's own scanner (`../scan.rs`, included below, unchanged) every 125 us and averages 8 scans into
 //!   one sample per millisecond for R1C1.
 //! - `steno_poc::Poc` (host-tested) takes the rest reading at start, learns the bottom from the deepest reading seen
-//!   (either direction) and turns the sample into a depth: LED colour red (rest) -> green (learned bottom), always on,
-//!   and the key state (`b` down at 96 % of the learned travel, up below 92 %).
+//!   (either direction) and turns the sample into a depth and the key state (`b` down at 96 % of the learned travel,
+//!   up below 92 %).
+//! - `steno_poc::LedShow` (host-tested) picks LED1's colour, always on once the baseline is done: at rest the colour
+//!   cycle (red, green, blue, 500 ms each, each in its own `Symbols::ALL` encoding, no gaps), for ever; a press to 6 %
+//!   of the learned travel or deeper switches at once to the depth gradient (blue just past 6 % -> magenta -> red at
+//!   the learned bottom, `DEPTH_SYMBOLS`, capped at 40 of 255); 1 s at rest (below 4 %) without a break brings the
+//!   cycle back, in the phase it would have reached.
 //! - The colour goes to LED1 as the first pixel of a one-LED frame, through the app's own SPI + DMA path
 //!   (`lykboard_board::leds`) and the `steno_leds` encoder. LED_EN (PB8) is high only once the baseline is done and
 //!   goes low on a fault (LED_FAULT, PE13, active low).
@@ -86,7 +91,8 @@ use steno_common::usb_ids;
 use steno_leds::color::Rgb;
 use steno_leds::encode::RESET_BYTES;
 use steno_poc::{
-    LINE_MAX, Line, PIXEL_MAX, Poc, SupplyGuard, Symbols, Tuning, encode_pixel, format_line,
+    DEPTH_SYMBOLS, LINE_MAX, LedShow, Line, PIXEL_MAX, Poc, SupplyGuard, Tuning, encode_pixel,
+    format_line,
 };
 
 bind_interrupts!(struct Irqs {
@@ -123,20 +129,6 @@ const PRINT_MS: u32 = 100;
 /// start of each transfer and the data pin is undriven while SPE is off (it now has a pull-down): a stray bit there
 /// is thrown away by the reset before the data.
 const LEAD_BYTES: usize = 128;
-/// Power-up encoding test: for each of [`Symbols::ALL`] the LED is sent that encoding's colour (red, green, blue) for
-/// [`TEST_SHOW_MS`], then black in every encoding until the step ends. An encoding the LED cannot read leaves it
-/// dark in its step, so the colours that appear name the encodings that work. Then the depth colours, in
-/// [`DEPTH_SYMBOLS`].
-const TEST_STEP_MS: u32 = 500;
-const TEST_SHOW_MS: u32 = 500;
-const TEST_COLOURS: [Rgb; 3] = [
-    Rgb::new(255, 0, 0),
-    Rgb::new(0, 255, 0),
-    Rgb::new(0, 0, 255),
-];
-/// The encoding for the depth colours: the one whose times are all inside the SK6812 datasheet. The original
-/// (`Symbols::LONG_ONE`, T1H 889 ns) left the first board's LED dark.
-const DEPTH_SYMBOLS: Symbols = Symbols::IN_SPEC;
 /// The usage the key types (HID keyboard page): `b`.
 const KEY_USAGE: u8 = key::B;
 // The minimum travel is the calibration's own pass mark (`docs/bringup.md`), not a second guess.
@@ -267,8 +259,7 @@ async fn main(spawner: Spawner) {
     let mut healthy = false;
     let mut powered_at: Option<u32> = None;
     let mut last = (Rgb::BLACK, DEPTH_SYMBOLS);
-    let mut black_turn = 0usize;
-    let mut pressed_once = false;
+    let mut show = LedShow::new(&tuning);
     let mut key_down = false;
     let mut sent_at = 0u32;
     let mut printed_at = 0u32;
@@ -382,26 +373,11 @@ async fn main(spawner: Spawner) {
         let mut symbols = DEPTH_SYMBOLS;
         let mut testing = false;
         if let Some(at) = powered_at {
+            // The colour cycle at rest (red, green, blue, each in its own encoding), the blue -> red depth gradient
+            // from 6 % of the travel on, back to the cycle after 1 s at rest (`steno_poc::LedShow`).
             let since = now.wrapping_sub(at).saturating_sub(SUPPLY_SETTLE_MS);
-            // The test repeats until R1C1 is first pressed (watch as long as you like), then the depth colours.
-            if poc.key_down() {
-                pressed_once = true;
-            }
-            let step = if pressed_once {
-                usize::MAX
-            } else {
-                (since / TEST_STEP_MS) as usize % TEST_COLOURS.len()
-            };
-            if let (Some(&c), Some(&s)) = (TEST_COLOURS.get(step), Symbols::ALL.get(step)) {
-                testing = true;
-                if since % TEST_STEP_MS < TEST_SHOW_MS {
-                    (colour, symbols) = (c, s);
-                } else {
-                    // Black in each encoding in turn, so whichever one the LED reads turns it off.
-                    black_turn = (black_turn + 1) % Symbols::ALL.len();
-                    (colour, symbols) = (Rgb::BLACK, Symbols::ALL[black_turn]);
-                }
-            }
+            let shown = show.update(poc.depth(), now, since);
+            (colour, symbols, testing) = (shown.colour, shown.symbols, shown.cycling);
         }
         if poc.key_down() != key_down {
             key_down = poc.key_down();
