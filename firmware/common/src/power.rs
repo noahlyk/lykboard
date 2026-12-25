@@ -78,6 +78,9 @@ pub const SWITCH_ARM_MS: u32 = 1000;
 /// Once armed, the switch reading out this long shuts the keyboard down: no noticeable delay, 15 times the longest
 /// dip measured with no cell.
 pub const SWITCH_OFF_MS: u32 = 30;
+/// Powered up with the switch reading out this long without a break (before USB starts): straight to off. Out is a
+/// solid 0 V; a cell-less sense dips for about 2 ms at most.
+pub const SWITCH_BOOT_OFF_MS: u32 = 200;
 /// Off, the switch reading in this long restarts the keyboard (out is a solid 0 V, so any high is the switch).
 pub const SWITCH_ON_MS: u32 = 50;
 

@@ -313,6 +313,21 @@ fn restore_clocks() {
 // ---------------------------------------------------------------------------------------------------------------
 // Off by the switch while the chip still has power
 
+/// At power-up: true when the switch reads out for `power::SWITCH_BOOT_OFF_MS` without a break.
+///
+/// Sampled every 10 ms at `cpu_hz`, the watchdog fed. The caller then goes straight to `power_off`, before USB starts.
+pub fn switched_off_at_boot(cpu_hz: u32) -> bool {
+    input(pins::SWITCH_SENSE, Pupdr::FLOATING);
+    for _ in 0..steno_common::power::SWITCH_BOOT_OFF_MS / 10 {
+        if switch_on() {
+            return false;
+        }
+        crate::watchdog::pet();
+        crate::delay_us(10_000, cpu_hz);
+    }
+    !switch_on()
+}
+
 /// The off loop wakes this often to feed the watchdog (`crash::WATCHDOG_TIMEOUT_US`, 4 s). Both run from the LSI, so
 /// its spread (17 to 47 kHz) stretches them alike.
 const OFF_WAKE_MS: u32 = 1000;

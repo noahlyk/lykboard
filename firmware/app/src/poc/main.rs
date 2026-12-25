@@ -17,6 +17,7 @@
 //! - The power switch: once it has read in steadily for a second, the switch out (30 ms) shuts the board down on USB
 //!   too (`lykboard_board::wireless::power_off`: USB detached, LEDs and sensors off, a dim charge
 //!   light, Stop mode until the switch is back in, then a reset). A sense that flickers (no cell fitted) never arms it.
+//!   Powered up with the switch out (200 ms without a break): straight to off, before USB starts.
 //!
 //! Built only with `--features poc` (`cargo fw-poc-build`); the normal app does not contain any of this.
 //! Nothing here has run on hardware.
@@ -176,6 +177,10 @@ async fn main(spawner: Spawner) {
         radio_link::pins::f723::SWITCH_SENSE,
         embassy_stm32::pac::gpio::vals::Pupdr::FLOATING,
     );
+    // Plugged in with the switch out: off (charge light) at once, before USB starts, so the host never sees it.
+    if lykboard_board::wireless::switched_off_at_boot(steno_common::clocks::SYSCLK_HZ) {
+        lykboard_board::wireless::power_off();
+    }
     lykboard_board::wireless::input(
         radio_link::pins::f723::CHARGING_N,
         embassy_stm32::pac::gpio::vals::Pupdr::PULL_UP,
