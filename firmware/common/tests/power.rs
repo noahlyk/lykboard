@@ -424,3 +424,181 @@ fn the_bench_radio_flag_defaults_off_and_changes_only_the_link_of_the_wired_plan
         assert_eq!(a.update(&i), b.update(&i));
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Is a cell fitted? (the charge light while switched off on USB)
+
+fn watch(readings: &[u16]) -> CellWatch {
+    let mut w = CellWatch::new();
+    for &mv in readings {
+        w.push(mv);
+    }
+    w
+}
+
+/// The BQ24075's battery detection with nothing on BAT (SLUS810N Figure 10-4): about 0 V and 4.2 V in turns, each
+/// about 250 ms (the 50 ms RC of the sense divider left out: it only adds readings in between).
+const fn no_cell_mv(t_ms: u32) -> u16 {
+    if (t_ms / 250).is_multiple_of(2) {
+        4200
+    } else {
+        150
+    }
+}
+
+#[test]
+fn a_steady_cell_is_present_charging_or_full() {
+    for base in [3000u16, 3400, 3700, 3900, 4100, 4200] {
+        // charging: creeping up a few mV a reading, with ADC noise of +-15 mV
+        let r: Vec<u16> = (0..CELL_WINDOW as u16)
+            .map(|k| base + k * 3 + [0, 15, 7, 0, 12][k as usize % 5] - 7)
+            .collect();
+        assert_eq!(watch(&r).verdict(), Cell::Present, "cell at {base} mV");
+    }
+    // full and resting: flat
+    assert_eq!(watch(&[4180; CELL_WINDOW]).verdict(), Cell::Present);
+}
+
+#[test]
+fn charging_starting_or_stopping_does_not_hide_a_cell() {
+    // the cell's internal resistance: a step of a couple of hundred mV when the charge current comes or goes
+    let mut r = vec![3800u16; 8];
+    r.extend([4050u16; 8]);
+    assert_ne!(watch(&r).verdict(), Cell::Absent);
+    let mut r = vec![4200u16; 8];
+    r.extend([3950u16; 8]);
+    assert_ne!(watch(&r).verdict(), Cell::Absent);
+}
+
+#[test]
+fn the_detection_cycle_of_a_missing_cell_is_absent() {
+    // the start-up burst alone settles it, whatever the phase of the cycle
+    for phase in (0..500).step_by(10) {
+        let mut w = CellWatch::new();
+        let mut t = phase;
+        while !w.ready() {
+            w.push(no_cell_mv(t));
+            t += w.wake_ms();
+        }
+        assert_eq!(w.verdict(), Cell::Absent, "phase {phase} ms");
+        // and the readings a second or so apart keep it absent
+        for _ in 0..200 {
+            w.push(no_cell_mv(t));
+            t += w.wake_ms();
+            assert_eq!(w.verdict(), Cell::Absent, "phase {phase} ms, t {t} ms");
+        }
+    }
+}
+
+#[test]
+fn a_swing_that_stops_short_of_zero_is_absent_too() {
+    // if the sink stops at VLOWV (3.0 V) rather than at 0 V, the swing is still over 1 V
+    let r: Vec<u16> = (0..12)
+        .map(|k| if k % 2 == 0 { 4200 } else { 2900 })
+        .collect();
+    assert_eq!(watch(&r).verdict(), Cell::Absent);
+}
+
+#[test]
+fn nothing_on_bat_is_absent() {
+    assert_eq!(watch(&[40, 0, 120, 60, 30, 10]).verdict(), Cell::Absent);
+    // one stray high reading does not change it
+    assert_eq!(watch(&[40, 0, 4100, 60, 30, 10]).verdict(), Cell::Absent);
+}
+
+#[test]
+fn one_stray_reading_decides_nothing() {
+    let mut r = [3900u16; CELL_WINDOW];
+    r[5] = 0;
+    assert_eq!(watch(&r).verdict(), Cell::Present);
+    r[5] = 4095 * 2;
+    assert_eq!(watch(&r).verdict(), Cell::Present);
+    let mut r = [3900u16; CELL_WINDOW];
+    r[3] = 100;
+    r[9] = 8000;
+    assert_eq!(watch(&r).verdict(), Cell::Present);
+}
+
+#[test]
+fn too_few_or_unclear_readings_are_unknown() {
+    assert_eq!(CellWatch::new().verdict(), Cell::Unknown);
+    assert!(CellWatch::new().is_empty());
+    assert_eq!(watch(&[0, 4200, 0]).verdict(), Cell::Unknown);
+    // a spread between "a cell moving" and "the detection cycle"
+    assert_eq!(
+        watch(&[3600, 4100, 3600, 4100, 3600, 4100]).verdict(),
+        Cell::Unknown
+    );
+    // steady but too low for a cell the charger would take (1.5 V): not called absent either
+    assert_eq!(watch(&[1500; 8]).verdict(), Cell::Unknown);
+}
+
+#[test]
+fn old_readings_leave_the_window() {
+    // a missing cell's cycle, then a cell (refitted while off): present once the cycle is out of the window
+    let mut w = watch(&[4200, 100, 4200, 100, 4200, 100]);
+    assert_eq!(w.verdict(), Cell::Absent);
+    for _ in 0..CELL_WINDOW - 4 {
+        w.push(3900);
+    }
+    assert_eq!(
+        w.verdict(),
+        Cell::Absent,
+        "still two lows and two highs in the window"
+    );
+    w.push(3900);
+    w.push(3900);
+    assert_eq!(w.len(), CELL_WINDOW);
+    assert_eq!(w.verdict(), Cell::Present);
+}
+
+#[test]
+fn the_reading_times_burst_then_wander() {
+    let mut w = CellWatch::new();
+    for k in 0..CELL_BURST {
+        assert!(!w.ready());
+        assert_eq!(w.wake_ms(), CELL_BURST_MS, "burst reading {k}");
+        w.push(3900);
+    }
+    assert!(w.ready());
+    // the burst covers more than one 500 ms detection cycle
+    const { assert!((CELL_BURST as u32 - 1) * CELL_BURST_MS > 500) }
+    let waits: Vec<u32> = (0..1000).map(|_| w.wake_ms()).collect();
+    assert!(
+        waits
+            .iter()
+            .all(|&ms| (CELL_WAKE_MIN_MS..=CELL_WAKE_MAX_MS).contains(&ms))
+    );
+    // spread over the range, not stuck
+    let (min, max) = (waits.iter().min().unwrap(), waits.iter().max().unwrap());
+    assert!(*min < CELL_WAKE_MIN_MS + 30 && *max > CELL_WAKE_MAX_MS - 30);
+    // the watchdog (4 s) is fed at every wake
+    const { assert!(CELL_WAKE_MAX_MS < 2000) }
+}
+
+#[test]
+fn failed_readings_still_end_the_burst() {
+    let mut w = CellWatch::new();
+    for _ in 0..CELL_BURST {
+        w.missed();
+    }
+    assert!(w.ready() && w.is_empty());
+    assert_eq!(w.verdict(), Cell::Unknown, "the light shows as before");
+    assert!(w.wake_ms() >= CELL_WAKE_MIN_MS);
+}
+
+#[test]
+fn the_charge_light() {
+    use ChargeLight::{Charged, Charging, Dark};
+    for cell in [Cell::Unknown, Cell::Present, Cell::Absent] {
+        assert_eq!(charge_light(false, true, cell), Dark);
+        assert_eq!(charge_light(false, false, cell), Dark);
+    }
+    // as before unless the cell is clearly missing
+    for cell in [Cell::Unknown, Cell::Present] {
+        assert_eq!(charge_light(true, true, cell), Charging);
+        assert_eq!(charge_light(true, false, cell), Charged);
+    }
+    assert_eq!(charge_light(true, false, Cell::Absent), Dark);
+    assert_eq!(charge_light(true, true, Cell::Absent), Dark);
+}

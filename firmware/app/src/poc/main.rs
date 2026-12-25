@@ -202,6 +202,14 @@ async fn main(spawner: Spawner) {
     cp.SCB.enable_icache();
 
     let mut scanner = scan::Scanner::new(p.ADC1, p.ADC2, p.ADC3, p.DMA2);
+    // The cell voltage (VBAT_SENSE, PA5) for DIAG_SWITCH_REQUEST: injected conversions on ADC1 between scans.
+    lykboard_board::wireless::battery_sense_init();
+    let mut analog = lykboard_board::wireless::Analog::new();
+    let mut cell = steno_common::power::CellWatch::new();
+    let mut analog_at = 0u32;
+    let mut cell_at = 0u32;
+    let mut cell_wait = 0u32;
+    let mut chg_low = false;
 
     // USB: the keyboard, and the DFU runtime interface so the board can be sent back to the bootloader from the host.
     start_usb(spawner, p.USB_OTG_HS);
@@ -303,6 +311,38 @@ async fn main(spawner: Spawner) {
             switch_since = (switch_on, now);
         }
         SW_LEVEL.store(u32::from(switch_on), core::sync::atomic::Ordering::Relaxed);
+        // The charger's CHG pin, every millisecond: changes since the last read.
+        let chg = lykboard_board::wireless::charging();
+        if chg != chg_low {
+            chg_low = chg;
+            CHG_TRANSITIONS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        }
+        // The cell voltage: one conversion (about 20 us) every `VBAT_STEP_MS`, a reading every second one. The off
+        // loop's cell rule is fed at the off loop's own times, from the latest reading.
+        if now.wrapping_sub(analog_at) >= VBAT_STEP_MS {
+            analog_at = now;
+            if let Some(r) = analog.step() {
+                use core::sync::atomic::Ordering::Relaxed;
+                let mv = u32::from(r.battery_mv);
+                VB_NOW.store(mv, Relaxed);
+                VB_MIN.fetch_min(mv, Relaxed);
+                VB_MAX.fetch_max(mv, Relaxed);
+                VB_COUNT.fetch_add(1, Relaxed);
+                if now.wrapping_sub(cell_at) >= cell_wait {
+                    cell_at = now;
+                    cell.push(r.battery_mv);
+                    cell_wait = cell.wake_ms();
+                    CELL_VERDICT.store(
+                        if cell.ready() {
+                            cell.verdict() as u32
+                        } else {
+                            0
+                        },
+                        Relaxed,
+                    );
+                }
+            }
+        }
         SW_RUN.store(
             now.wrapping_sub(switch_since.1),
             core::sync::atomic::Ordering::Relaxed,
@@ -627,11 +667,22 @@ const DIAG_DECAY_REQUEST: u8 = 0x55;
 /// for a DC meter at R503.1 (expect about half of 3.3 V), LD and LED pad 2 (about half of 5 V); 0 goes back to frames.
 const DIAG_STEADY_REQUEST: u8 = 0x56;
 static DIAG_STEADY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-/// Vendor IN request: the power switch's sense (PC13) since the last read, sampled every millisecond. Seven u32
+/// Vendor IN request: the power switch's sense (PC13) since the last read, sampled every millisecond. Thirteen u32
 /// little-endian: level now, ms at that level so far, transitions, longest low run (ms), longest high run (ms), the
-/// charger's CHG pin (PC2, low = charging), its PGOOD (PE14, low = USB 5 V). Reading clears the counts and maxima.
-/// For telling "switch in, no cell" (the charger's battery detection pulses `PWR_ON`) from "switch out" (steady low).
+/// charger's CHG pin (PC2, low = charging), its PGOOD (PE14, low = USB 5 V); then the cell voltage (VBAT_SENSE, mV,
+/// a reading every 20 ms): now, lowest and highest since the last read, CHG changes since the last read (sampled every
+/// ms), the off loop's cell verdict (`power::Cell`: 0 unknown, 1 present, 2 absent; fed at the off loop's times), and
+/// the cell readings since the last read. Reading clears the counts and extremes (with no reading since, lowest and
+/// highest are the latest). For telling "switch in, no cell" from "switch out", and a missing cell from a fitted one.
 const DIAG_SWITCH_REQUEST: u8 = 0x57;
+/// A cell-voltage conversion this often (two make a reading).
+const VBAT_STEP_MS: u32 = 10;
+static VB_NOW: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static VB_MIN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(u32::MAX);
+static VB_MAX: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static VB_COUNT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static CHG_TRANSITIONS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static CELL_VERDICT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static SW_LEVEL: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static SW_RUN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static SW_TRANSITIONS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
@@ -858,6 +909,14 @@ impl embassy_usb::Handler for DiagHandler {
             return None;
         }
         if req.request == DIAG_SWITCH_REQUEST {
+            let vb_now = VB_NOW.load(Relaxed);
+            let vb_count = VB_COUNT.swap(0, Relaxed);
+            let (vb_min, vb_max) = (VB_MIN.swap(u32::MAX, Relaxed), VB_MAX.swap(0, Relaxed));
+            let (vb_min, vb_max) = if vb_count == 0 {
+                (vb_now, vb_now)
+            } else {
+                (vb_min, vb_max)
+            };
             let w = [
                 SW_LEVEL.load(Relaxed),
                 SW_RUN.load(Relaxed),
@@ -870,11 +929,19 @@ impl embassy_usb::Handler for DiagHandler {
                 u32::from(lykboard_board::wireless::read(
                     radio_link::pins::f723::USB_POWER_N,
                 )),
+                vb_now,
+                vb_min,
+                vb_max,
+                CHG_TRANSITIONS.swap(0, Relaxed),
+                CELL_VERDICT.load(Relaxed),
+                vb_count,
             ];
             for (i, v) in w.iter().enumerate() {
                 buf[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
             }
-            return Some(embassy_usb::control::InResponse::Accepted(&buf[..28]));
+            return Some(embassy_usb::control::InResponse::Accepted(
+                &buf[..w.len() * 4],
+            ));
         }
         if req.request == DIAG_STEADY_REQUEST {
             DIAG_STEADY.store(req.value == 1, core::sync::atomic::Ordering::Relaxed);

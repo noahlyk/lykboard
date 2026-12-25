@@ -21,6 +21,8 @@
 //! - LEDs are off without a USB host unless the user turned them on, and then only while typing and above `LED_MIN_MV`.
 //! - Below `EMPTY_MV` the keyboard stops (releases everything, drops the link) until it has recharged past
 //!   `RECOVER_MV`.
+//! - Switched off on USB, the charge light is dark when the cell voltage shows the charger's no-battery pattern
+//!   (`CellWatch`), else red / green from the charger's CHG pin (`charge_light`).
 
 /// Where the power and the keystrokes go.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -336,6 +338,182 @@ impl Power {
             leds: tier == Tier::Active && (source == Source::Charger || self.led_ok),
             shut_down: false,
         }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Is a cell fitted? (for the charge light while switched off on USB)
+
+/// Whether a cell is fitted, as far as the voltage on the charger's BAT pin shows it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Cell {
+    /// Too few readings, or readings that fit neither pattern.
+    #[default]
+    Unknown = 0,
+    /// Steady, in a cell's range. A charger that held BAT steady with no cell would look the same.
+    Present = 1,
+    /// The charger's battery detection at work, or nothing on BAT at all.
+    Absent = 2,
+}
+
+/// Readings of the cell voltage that [`CellWatch`] keeps (the newest replace the oldest).
+pub const CELL_WINDOW: usize = 16;
+/// Readings before any verdict: the two extremes on each side, so one stray reading cannot decide.
+pub const CELL_MIN_READINGS: usize = 4;
+/// Absent: the second-highest and second-lowest reading are this far apart.
+///
+/// The BQ24075 without a battery (datasheet SLUS810N, 9.3.5.4 and Figure 10-4) runs its detection over and over: a
+/// sink pulls BAT under VLOWV (3.0 V), the pre-charge current lifts it back over VRCH (4.1 V), about 250 ms each
+/// (`tDET`); the figure shows 0 V to about 4.2 V at roughly 2 Hz. A cell moves a few hundred mV at most when charging
+/// starts or stops (its internal resistance), never this much in seconds. The value is a guess between the two.
+pub const CELL_ABSENT_SWING_MV: u16 = 700;
+/// Absent: every reading but one is below this. No cell under 1 V takes a charge; the BAT pin with nothing on it does.
+pub const CELL_ABSENT_FLOOR_MV: u16 = 1000;
+/// Present: the second-highest and second-lowest reading are closer than this, and the second-lowest is at least
+/// [`CELL_PRESENT_MIN_MV`].
+pub const CELL_PRESENT_SPREAD_MV: u16 = 300;
+/// The pre-charge range starts here (a protected cell cuts off at about 2.5 V).
+pub const CELL_PRESENT_MIN_MV: u16 = 2000;
+/// The start-up burst: [`CELL_BURST`] readings this far apart.
+///
+/// 10 readings over 540 ms cover a whole cycle of the datasheet's detection pattern, so a cell-less board is known
+/// before the light first shows.
+pub const CELL_BURST_MS: u32 = 60;
+pub const CELL_BURST: usize = 10;
+/// After the burst, the wait between readings is chosen at random from here to [`CELL_WAKE_MAX_MS`].
+///
+/// A fixed interval could stay in step with the detection cycle and see only its high half. The longest stays well
+/// inside the 4 s watchdog.
+pub const CELL_WAKE_MIN_MS: u32 = 700;
+pub const CELL_WAKE_MAX_MS: u32 = 1000;
+const _: () = assert!(CELL_BURST <= CELL_WINDOW && CELL_BURST >= CELL_MIN_READINGS);
+const _: () = assert!(CELL_WAKE_MAX_MS * 1000 * 2 < crate::crash::WATCHDOG_TIMEOUT_US);
+const _: () = assert!(CELL_PRESENT_SPREAD_MV < CELL_ABSENT_SWING_MV);
+
+/// Decides from the cell voltage whether a cell is fitted.
+///
+/// Used while switched off on USB, where the charger's CHG pin cannot tell "charged" from "no cell" (it is high
+/// impedance in both, SLUS810N Table 9-2). When in doubt the answer is [`Cell::Unknown`], and the light shows as
+/// before (red / green): only a clear no-cell pattern turns it dark, so a fitted cell never loses its light to a
+/// wrong guess.
+#[derive(Clone, Debug, Default)]
+pub struct CellWatch {
+    mv: [u16; CELL_WINDOW],
+    len: usize,
+    next: usize,
+    /// Readings so far, up to [`CELL_BURST`].
+    taken: usize,
+    rng: u32,
+}
+
+impl CellWatch {
+    pub const fn new() -> Self {
+        Self {
+            mv: [0; CELL_WINDOW],
+            len: 0,
+            next: 0,
+            taken: 0,
+            rng: 0x2545_F491,
+        }
+    }
+
+    /// One reading of the cell voltage.
+    pub const fn push(&mut self, mv: u16) {
+        self.mv[self.next] = mv;
+        self.next = (self.next + 1) % CELL_WINDOW;
+        if self.len < CELL_WINDOW {
+            self.len += 1;
+        }
+        if self.taken < CELL_BURST {
+            self.taken += 1;
+        }
+    }
+
+    /// A reading that failed (the ADC did not finish): it counts towards the burst, so the light still shows.
+    pub const fn missed(&mut self) {
+        if self.taken < CELL_BURST {
+            self.taken += 1;
+        }
+    }
+
+    pub const fn len(&self) -> usize {
+        self.len
+    }
+
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// The start-up burst is done: the verdict is worth showing.
+    pub const fn ready(&self) -> bool {
+        self.taken >= CELL_BURST
+    }
+
+    /// How long to wait before the next reading: [`CELL_BURST_MS`] during the burst, then a random time in
+    /// [`CELL_WAKE_MIN_MS`]..=[`CELL_WAKE_MAX_MS`].
+    pub const fn wake_ms(&mut self) -> u32 {
+        if !self.ready() {
+            return CELL_BURST_MS;
+        }
+        // xorshift32
+        let mut x = self.rng;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.rng = x;
+        CELL_WAKE_MIN_MS + x % (CELL_WAKE_MAX_MS - CELL_WAKE_MIN_MS + 1)
+    }
+
+    /// The verdict over the readings kept.
+    pub fn verdict(&self) -> Cell {
+        if self.len < CELL_MIN_READINGS {
+            return Cell::Unknown;
+        }
+        let r = &self.mv[..self.len];
+        // the second-lowest and second-highest: one stray reading on either side changes nothing
+        let (mut lo, mut hi) = ([u16::MAX; 2], [0u16; 2]);
+        for &v in r {
+            if v < lo[0] {
+                lo = [v, lo[0]];
+            } else if v < lo[1] {
+                lo[1] = v;
+            }
+            if v > hi[0] {
+                hi = [v, hi[0]];
+            } else if v > hi[1] {
+                hi[1] = v;
+            }
+        }
+        let (lo, hi) = (lo[1], hi[1]);
+        if hi < CELL_ABSENT_FLOOR_MV || hi.saturating_sub(lo) >= CELL_ABSENT_SWING_MV {
+            Cell::Absent
+        } else if lo >= CELL_PRESENT_MIN_MV && hi - lo < CELL_PRESENT_SPREAD_MV {
+            Cell::Present
+        } else {
+            Cell::Unknown
+        }
+    }
+}
+
+/// The charge light while switched off on USB (LED1, under T3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChargeLight {
+    Dark,
+    /// Dim red.
+    Charging,
+    /// Dim green: CHG says not charging (charged, or a charge timer fault: the pin cannot tell them apart).
+    Charged,
+}
+
+/// Dark without USB or when the cell is clearly absent; otherwise the charger's CHG pin (`charging` = CHG low).
+pub const fn charge_light(usb: bool, charging: bool, cell: Cell) -> ChargeLight {
+    if !usb || matches!(cell, Cell::Absent) {
+        ChargeLight::Dark
+    } else if charging {
+        ChargeLight::Charging
+    } else {
+        ChargeLight::Charged
     }
 }
 

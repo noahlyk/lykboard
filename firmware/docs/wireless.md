@@ -27,7 +27,16 @@ The default build (`cargo fw-build`) is the wired board's and has none of the F7
   USB detached (the computer sees it unplugged), LEDs, sensors, muxes, ADCs, radio and brain off, the chip in Stop
   mode, waking about once a second for the watchdog. Switch back in: it resets and boots. While off on USB the cell
   keeps charging and LED1 (under T3) is a dim charge light: red while the charger's CHG pin says charging, green once
-  it stops (charged, or a charge timer fault: the pin cannot tell them apart). Dark without USB and while running. Plugged in while switched
+  it stops (charged, or a charge timer fault: the pin cannot tell them apart). Dark without USB and while running, and
+  dark with no cell fitted: CHG reads "not charging" then too, so the cell voltage decides (`power::CellWatch`, read
+  10 times over the first half second before the light first shows, then every 0.7 to 1 s at random). Without a
+  battery the BQ24075 runs its battery detection over and over (datasheet SLUS810N, 9.3.5.4 and Figure 10-4: BAT
+  pulled under 3.0 V, then lifted over 4.1 V, about 250 ms each); the second-highest and second-lowest of the last 16
+  readings 700 mV or more apart, or all but one under 1 V, means no cell. Anything less clear keeps red / green, so
+  a fitted cell never loses its light. The 700 mV and 1 V are guesses not yet checked on the board: the first
+  board's switch sense stayed high for a minute with no cell, so its BAT may not swing as the datasheet shows, and
+  then the light stays green as before. The PoC's request 0x57 reports the cell voltage, its range and the verdict
+  for that bench check. The switch works the same with or without a cell. Plugged in while switched
   off, it goes off before USB starts. Timing (`power::SWITCH_*_MS`): out for 30 ms = off, but only once the switch has
   read in for 1 s without a break; back in for 50 ms = restart. With no cell the charger drives `PWR_ON` (measured on
   the first board: one 2 ms dip at power-up, then steady high for a minute), so the switch works without a cell too.

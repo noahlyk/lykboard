@@ -11,6 +11,7 @@ use core::ptr;
 use embassy_stm32::pac;
 use pac::gpio::vals::{Moder, Ot, Pupdr};
 use radio_link::pins::f723 as pins;
+use steno_common::power::{CellWatch, ChargeLight as Light};
 
 /// `(UART8, RX pin, TX pin)` from the peripherals (`pins::RADIO_RX`, `RADIO_TX`).
 #[macro_export]
@@ -111,8 +112,17 @@ pub fn init() {
     output(pins::SENSORS_OFF, false, false);
     output(pins::RADIO_WAKE, false, false);
     output(pins::RADIO_RESET, true, true);
-    // the internal reference, for the ADC readings (the prescaler bits beside it are set by the scan)
-    pac::ADC123_COMMON.ccr().modify(|w| w.set_tsvrefe(true));
+    battery_sense_init();
+}
+
+/// What the battery readings need besides ADC1 being on: the internal reference, the ADC clock divider and the sense
+/// pin as analog. Also for images that do not call `init` (the PoC).
+pub fn battery_sense_init() {
+    // ADC1's clock divider, as the scan sets it: APB2 (108 MHz at most) / 4, inside the ADC's 36 MHz
+    pac::ADC123_COMMON.ccr().modify(|w| {
+        w.set_tsvrefe(true);
+        w.set_adcpre(pac::adccommon::vals::Adcpre::DIV4);
+    });
     clock(pins::BATTERY);
     mode(pins::BATTERY, Moder::ANALOG);
 }
@@ -179,16 +189,43 @@ impl Analog {
         if self.step != 0 {
             return None;
         }
-        let [vref, battery] = self.raw.map(u32::from);
-        // SAFETY: a factory-programmed half word in system memory.
-        let cal = u32::from(unsafe { ptr::read_volatile(VREFINT_CAL) });
-        let vdda = 3300 * cal / vref.max(1);
-        let pin_mv = |v: u32| v * vdda / 4095;
-        let (num, den) = pins::BATTERY_DIVIDER;
+        let [vref, battery] = self.raw;
         Some(Readings {
-            battery_mv: (pin_mv(battery) * num / den) as u16,
+            battery_mv: battery_mv(vref, battery),
         })
     }
+}
+
+/// The cell voltage from a VREFINT and a sense pin conversion.
+fn battery_mv(vref: u16, battery: u16) -> u16 {
+    // SAFETY: a factory-programmed half word in system memory.
+    let cal = u32::from(unsafe { ptr::read_volatile(VREFINT_CAL) });
+    let vdda = 3300 * cal / u32::from(vref).max(1);
+    let pin_mv = u32::from(battery) * vdda / 4095;
+    let (num, den) = pins::BATTERY_DIVIDER;
+    (pin_mv * num / den).min(u32::from(u16::MAX)) as u16
+}
+
+/// The cell voltage once, with ADC1 off before and after (the off loop: interrupts masked, the scan gone).
+///
+/// ADC1 is set up from scratch (no scan, no DMA), switched on, given its start-up time, and off again after the two
+/// conversions (about 40 us).
+fn battery_mv_once() -> Option<u16> {
+    pac::RCC.apb2enr().modify(|w| w.set_adc1en(true));
+    cortex_m::asm::dsb();
+    battery_sense_init();
+    let a = pac::ADC1;
+    a.cr2().write(|w| w.set_adon(false));
+    a.cr1().write(|w| w.set_res(pac::adc::vals::Res::BITS12));
+    a.cr2().write(|w| w.set_adon(true));
+    // tSTAB (3 us) and VREFINT's start-up (10 us): 4000 cycles is 18 us at 216 MHz, more at a slower clock
+    cortex_m::asm::delay(4000);
+    let mv = match (convert(VREFINT_CHANNEL), convert(pins::BATTERY_ADC_CHANNEL)) {
+        (Some(v), Some(b)) => Some(battery_mv(v, b)),
+        _ => None,
+    };
+    a.cr2().write(|w| w.set_adon(false));
+    mv
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -328,9 +365,9 @@ pub fn switched_off_at_boot(cpu_hz: u32) -> bool {
     !switch_on()
 }
 
-/// The off loop wakes this often to feed the watchdog (`crash::WATCHDOG_TIMEOUT_US`, 4 s). Both run from the LSI, so
-/// its spread (17 to 47 kHz) stretches them alike.
-const OFF_WAKE_MS: u32 = 1000;
+// The off loop wakes every `power::CELL_WAKE_MIN_MS` to `CELL_WAKE_MAX_MS` (at most 1 s) to feed the watchdog
+// (`crash::WATCHDOG_TIMEOUT_US`, 4 s) and read the cell. Both run from the LSI, so its spread (17 to 47 kHz) stretches
+// them alike.
 /// The switch is read this often while it reads in, until it has for `power::SWITCH_ON_MS`.
 const ON_SAMPLE_MS: u32 = 10;
 /// The charge light (LED1, the first of the chain, under T3) while off on USB: dim red charging, dim green charged.
@@ -339,24 +376,6 @@ const CHARGE_LEVEL: u8 = 12;
 /// The LED supply needs this long before the first frame (the one-key image's `SUPPLY_SETTLE_MS`).
 #[cfg(not(feature = "led-stb"))]
 const LED_SETTLE_MS: u32 = 20;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Light {
-    Dark,
-    Charging,
-    Charged,
-}
-
-/// What the charge light should show: nothing without USB, else the charger's CHG pin.
-fn charge_state() -> Light {
-    if !usb_power() {
-        Light::Dark
-    } else if charging() {
-        Light::Charging
-    } else {
-        Light::Charged
-    }
-}
 
 /// The core clock now, from the PLL factors and the AHB divider (the cell and USB boots differ).
 #[cfg(not(feature = "led-stb"))]
@@ -408,7 +427,7 @@ fn send_pixel(g: u8, r: u8, b: u8) {
 /// The LED supply and the light. `on`: the supply is up (after `LED_SETTLE_MS`).
 #[cfg(not(feature = "led-stb"))]
 fn show(light: Light, on: &mut bool) {
-    if light == Light::Dark {
+    if matches!(light, Light::Dark) {
         if *on {
             write(crate::leds::LED_DATA, false);
             write(crate::leds::LED_EN, false);
@@ -426,7 +445,7 @@ fn show(light: Light, on: &mut bool) {
         stop(LED_SETTLE_MS);
         *on = true;
     }
-    let (g, r) = if light == Light::Charging {
+    let (g, r) = if matches!(light, Light::Charging) {
         (0, CHARGE_LEVEL)
     } else {
         (CHARGE_LEVEL, 0)
@@ -450,7 +469,9 @@ const fn show(_: Light, _: &mut bool) {}
 /// from power-up.
 ///
 /// While USB is in, LED1 (under T3) is a dim charge light: red while the charger's CHG pin says charging, green when
-/// it has stopped (charged). Dark without USB, and never while the keyboard runs.
+/// it has stopped (charged). Dark without USB, with no cell fitted (`power::CellWatch` on the cell voltage, read at
+/// every wake: a burst of readings over the first half second, before the light first shows, then one about every
+/// second), and never while the keyboard runs. The switch works the same with or without a cell.
 ///
 /// Stop, not Standby: Standby lets go of every pin, and SENSORS_OFF floating powers the sensors, RADIO_RESET floating
 /// runs the radio.
@@ -480,10 +501,19 @@ pub fn power_off() -> ! {
     input(pins::CHARGING_N, Pupdr::PULL_UP);
     stop_init();
     let mut led_on = false;
+    let mut cell = CellWatch::new();
     loop {
         crate::watchdog::pet();
-        show(charge_state(), &mut led_on);
-        stop(OFF_WAKE_MS);
+        match battery_mv_once() {
+            Some(mv) => cell.push(mv),
+            None => cell.missed(),
+        }
+        // dark until the burst is in (the LEDs are off already), so a cell-less board never flashes green
+        if cell.ready() {
+            let light = steno_common::power::charge_light(usb_power(), charging(), cell.verdict());
+            show(light, &mut led_on);
+        }
+        stop(cell.wake_ms());
         // back in (held briefly against a glitch)
         let mut held = 0;
         while switch_on() {
