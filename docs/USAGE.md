@@ -477,7 +477,7 @@ top-left key no longer does.
 | keys | |
 |---|---|
 | Fn + U / Fn + I | dimmer / brighter: one step a press, deeper repeats ([analog knob](#analog-knobs-volume-brightness-scroll-arrows)) |
-| Fn + `'` | next look: solid, reactive, breathe, dark |
+| Fn + `'` | next look: solid, reactive, breathe, dark, wave, aurora, ripple (the last three: pastel effects over the whole board) |
 | Fn + `` ` `` | LEDs on / off |
 
 **Depth view** (off by default, not saved): every key shows how far it is pressed, red at rest to green at the bottom;
