@@ -1,6 +1,7 @@
 //! One-key proof of concept (`docs/poc-one-key.md`): a TEMPORARY app image that proves sensor -> mux -> ADC -> LED ->
-//! level shifter on key R1C1 and LED1, with no calibration and no host tools, and, for bench testing while keys are
-//! being fitted, types every fitted key's name and a space when it is pressed (`R1C1 `, `R6C13 `, `T1 `).
+//! level shifter on key R1C1 and LED1, with no calibration and no host tools, and, for bench testing while keys and
+//! LEDs are being fitted, types every fitted key's name and a space when it is pressed (`R1C1 `, `R6C13 `, `T1 `) and
+//! drives the whole LED chain.
 //!
 //! - Scans with the app's own scanner (`../scan.rs`, included below, unchanged) every 125 us and averages 8 scans into
 //!   one sample per millisecond for every key.
@@ -14,14 +15,16 @@
 //! - `steno_poc::Poc` (host-tested) takes R1C1's rest reading at start, learns the bottom from the deepest reading
 //!   seen (either direction) and turns the sample into a depth for LED1 (its key state, down at 96 % of the learned
 //!   travel and up below 92 %, is only printed on the UART line; it types nothing).
-//! - `steno_poc::LedShow` (host-tested) picks LED1's colour, always on once the baseline is done: at rest the colour
-//!   cycle (red, green, blue, 500 ms each, each in its own `Symbols::ALL` encoding, no gaps), for ever; a press to 6 %
-//!   of the learned travel or deeper switches at once to the depth gradient (blue just past 6 % -> magenta -> red at
-//!   the learned bottom, `DEPTH_SYMBOLS`, capped at 40 of 255); 1 s at rest (below 4 %) without a break brings the
-//!   cycle back, in the phase it would have reached.
-//! - The colour goes to LED1 as the first pixel of a one-LED frame, through the app's own SPI + DMA path
-//!   (`lykboard_board::leds`) and the `steno_leds` encoder. LED_EN (PB8) is high only once the baseline is done and
-//!   goes low on a fault (LED_FAULT, PE13, active low).
+//! - `steno_poc::ChainShow` (host-tested) makes the frame for all 76 LEDs in chain order, every 20 ms once the
+//!   baseline is done: at rest the pastel wave (`steno_leds::fx::wave`, level 64 before gamma, about 120 mA estimated
+//!   for the chain, capped at 150 mA); a key pressed to 6 % of its travel or deeper shows the depth gradient on its own
+//!   LED at once (blue just past 6 % -> magenta -> red at the bottom, capped at 40 of 255); 1 s at rest (below 4 %)
+//!   without a break fades it back into the wave over 0.3 s. R1C1's depth is `Poc`'s learned travel, every other
+//!   key's `KeyBench::depth` (fitted keys only, floating copies get none).
+//! - The frame goes out in one `DEPTH_SYMBOLS` (`IN_SPEC`) transfer through the app's own SPI + DMA path
+//!   (`lykboard_board::leds`): 128 low lead bytes, 76 x 12 pixel bytes, the latch (2.6 ms on the wire; the scan loop
+//!   waits for it and catches up). LED_EN (PB8) is high only once the baseline is done and goes low on a fault
+//!   (LED_FAULT, PE13, active low).
 //! - One line per 100 ms on USART1 (PA9 = TP16 TX, 115200 8N1): `<raw> <rest> <bottom> <depth>% <up|down> <phase>`.
 //! - USB (1209:0001): a boot keyboard (interface 0, 8-byte boot report, two per typed character) and the DFU
 //!   runtime interface (1), so `dfu-util -e` and `cargo fw-poc-flash` get back to the bootloader. The bootloader
@@ -94,13 +97,15 @@ use static_cell::StaticCell;
 use steno_common::crash::HEALTHY_MS;
 use steno_common::hid::BOOT_REPORT_LEN;
 use steno_common::keytable::{KEY_IDS, MUX_CHANNELS, NUM_KEYS, NUM_MUX, key_index};
+use steno_common::ledmap::{LED_COUNT, led_of};
 use steno_common::power::Switch;
 use steno_common::usb_ids;
-use steno_leds::color::Rgb;
+use steno_leds::NUM_LEDS;
+use steno_leds::color::Frame;
 use steno_leds::encode::RESET_BYTES;
 use steno_poc::{
-    DEPTH_SYMBOLS, KeyBench, LINE_MAX, LedShow, Line, PIXEL_MAX, Poc, SupplyGuard, Tuning,
-    char_report, encode_pixel, format_line, typed,
+    ChainShow, DEPTH_SYMBOLS, FRAME_MS, KeyBench, LINE_MAX, Line, Poc, SupplyGuard, Tuning,
+    char_report, encode_frame, format_line, typed,
 };
 
 bind_interrupts!(struct Irqs {
@@ -129,8 +134,6 @@ const KEY: usize = match key_index("R1C1") {
 const SCANS_PER_SAMPLE: u32 = 8;
 /// Time the LED supply gets after LED_EN goes high before the first frame (TPS2553 soft start, U501's supply).
 const SUPPLY_SETTLE_MS: u32 = 20;
-/// The LED is sent again at least this often even when the colour has not changed (cheap insurance against a glitch).
-const REFRESH_MS: u32 = 100;
 /// UART line period.
 const PRINT_MS: u32 = 100;
 /// Low time sent in front of every frame, in the same DMA transfer: 128 bytes x 8 bits x 296 ns = 303 us, over the
@@ -146,9 +149,10 @@ const _: () = assert!(Tuning::POC.min_span == steno_common::calib::MIN_SPAN);
 const TYPE_QUEUE: usize = 64;
 static TYPING: Channel<CriticalSectionRawMutex, u8, TYPE_QUEUE> = Channel::new();
 
-/// What goes on the wire: [`LEAD_BYTES`] of low, one pixel (padded to [`PIXEL_MAX`]) and the reset tail. In SRAM1
-/// (section `.dma`), which the SPI DMA reaches, not the CPU-only DTCM.
-const TX_BYTES: usize = LEAD_BYTES + PIXEL_MAX + RESET_BYTES;
+/// What goes on the wire: [`LEAD_BYTES`] of low, the chain's `LED_COUNT` pixels in `DEPTH_SYMBOLS` and the reset tail.
+/// In SRAM1 (section `.dma`), which the SPI DMA reaches, not the CPU-only DTCM.
+const PIXELS_BYTES: usize = LED_COUNT * DEPTH_SYMBOLS.pixel_bytes();
+const TX_BYTES: usize = LEAD_BYTES + PIXELS_BYTES + RESET_BYTES;
 #[unsafe(link_section = ".dma")]
 static mut TX_BUF: core::mem::MaybeUninit<[u8; TX_BYTES]> = core::mem::MaybeUninit::uninit();
 
@@ -271,8 +275,9 @@ async fn main(spawner: Spawner) {
     let mut samples = [0u16; NUM_KEYS];
     let mut healthy = false;
     let mut powered_at: Option<u32> = None;
-    let mut last = (Rgb::BLACK, DEPTH_SYMBOLS);
-    let mut show = LedShow::new(&tuning);
+    let mut chain = ChainShow::new(&tuning);
+    let mut frame = Frame::BLACK;
+    let mut led_depth = [0u16; NUM_LEDS];
     let mut sent_at = 0u32;
     let mut printed_at = 0u32;
     // The switch, judged the same with or without a cell (`power::Switch`); `switch_since` is the raw sense's run for
@@ -400,16 +405,7 @@ async fn main(spawner: Spawner) {
             lykboard_board::wireless::power_off();
         }
 
-        let mut colour = poc.update(raw, now);
-        let mut symbols = DEPTH_SYMBOLS;
-        let mut testing = false;
-        if let Some(at) = powered_at {
-            // The colour cycle at rest (red, green, blue, each in its own encoding), the blue -> red depth gradient
-            // from 6 % of the travel on, back to the cycle after 1 s at rest (`steno_poc::LedShow`).
-            let since = now.wrapping_sub(at).saturating_sub(SUPPLY_SETTLE_MS);
-            let shown = show.update(poc.depth(), now, since);
-            (colour, symbols, testing) = (shown.colour, shown.symbols, shown.cycling);
-        }
+        poc.update(raw, now);
 
         // The supply: on once there is something to show, off on a sustained LED_FAULT.
         let on = guard.update(poc.lit(), fault.is_low(), now);
@@ -421,8 +417,7 @@ async fn main(spawner: Spawner) {
         if on != leds.is_powered() {
             leds.power(on);
             powered_at = on.then_some(now);
-            last = (Rgb::BLACK, DEPTH_SYMBOLS);
-            sent_at = now.wrapping_sub(REFRESH_MS);
+            sent_at = now.wrapping_sub(FRAME_MS);
         }
         #[cfg(feature = "led-stb")]
         {
@@ -439,25 +434,32 @@ async fn main(spawner: Spawner) {
                 continue;
             }
         }
-        // LED1 gets the colour as the first (only) pixel of the frame; every later LED of the chain is not fitted.
+        // The whole chain, every FRAME_MS: the wave, and each pressed key's depth on its own LED (`ChainShow`).
         if let Some(at) = powered_at
             && now.wrapping_sub(at) >= SUPPLY_SETTLE_MS
-            && ((colour, symbols) != last
-                || now.wrapping_sub(sent_at) >= if testing { 20 } else { REFRESH_MS })
+            && now.wrapping_sub(sent_at) >= FRAME_MS
         {
-            let mut px = [0u8; PIXEL_MAX];
-            encode_pixel(colour, symbols, &mut px);
-            tx[LEAD_BYTES..LEAD_BYTES + PIXEL_MAX].copy_from_slice(&px);
+            for k in 0..NUM_KEYS {
+                if let Some(l) = led_of(k) {
+                    led_depth[l] = if k == KEY {
+                        poc.depth()
+                    } else {
+                        bench.depth(k)
+                    };
+                }
+            }
+            chain.frame(&led_depth, now, &mut frame);
+            encode_frame(&frame.0[..LED_COUNT], DEPTH_SYMBOLS, &mut tx[LEAD_BYTES..]);
             #[cfg(not(feature = "led-stb"))]
             let sent = leds.send(&tx[..]).await;
             #[cfg(feature = "led-stb")]
             let sent: Result<(), ()> = {
                 let t = lykboard_board::leds_tim::BitTicks::from_symbols(
-                    symbols.bits,
-                    symbols.zero,
-                    symbols.one,
+                    DEPTH_SYMBOLS.bits,
+                    DEPTH_SYMBOLS.zero,
+                    DEPTH_SYMBOLS.one,
                 );
-                leds.send(&[colour], t);
+                leds.send(&frame.0[..LED_COUNT], t);
                 Ok(())
             };
             {
@@ -466,8 +468,10 @@ async fn main(spawner: Spawner) {
                 if sent.is_err() {
                     DIAG_ERRORS.fetch_add(1, Relaxed);
                 }
+                // the first pixel on the wire (chain index 0), as the wire words below
+                let first = frame.0[0];
                 DIAG_COLOUR.store(
-                    (u32::from(colour.r) << 16) | (u32::from(colour.g) << 8) | u32::from(colour.b),
+                    (u32::from(first.r) << 16) | (u32::from(first.g) << 8) | u32::from(first.b),
                     Relaxed,
                 );
                 for (i, w) in DIAG_WIRE.iter().enumerate() {
@@ -475,7 +479,6 @@ async fn main(spawner: Spawner) {
                     w.store(u32::from_be_bytes([b[0], b[1], b[2], b[3]]), Relaxed);
                 }
             }
-            last = (colour, symbols);
             sent_at = now;
         }
 
@@ -666,7 +669,8 @@ async fn usb_task(mut usb: UsbDevice<'static, Driver<'static>>) -> ! {
 /// Diagnostic snapshot over USB (bring-up of the LED data line without a debug probe): a vendor IN request
 /// (device recipient, bRequest [`DIAG_REQUEST`]) returns little-endian words: magic, GPIOB MODER / AFRL / PUPDR /
 /// IDR / ODR, SPI1 CR1 / CR2 / SR, DMA2 stream 5 CR / NDTR, RCC AHB1ENR / APB2ENR, frames sent, send errors,
-/// last colour (0x00RRGGBB), flags (bit 0 LED supply on), last raw sample, then the first 16 wire bytes after the lead.
+/// the first pixel's colour (chain index 0, 0x00RRGGBB), flags (bit 0 LED supply on), last raw sample, then the first
+/// 16 wire bytes after the lead.
 const DIAG_REQUEST: u8 = 0x50;
 /// Vendor IN request: the latest single-scan ADC reading of up to 32 keys from key `wIndex` on (u16 little-endian,
 /// key-table order), for measuring what fitted and empty sensor inputs read.

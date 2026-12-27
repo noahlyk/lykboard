@@ -13,9 +13,9 @@ use steno_common::keytable::{
     ADC_SEQ, ADC_SEQ_LEN, KEY_IDS, MUX_CHANNELS, NUM_KEYS, NUM_MUX, SCAN_MATRIX, key_index,
 };
 use steno_poc::{
-    CONFIRM_SAMPLES, FITTED_REST, KEY_REST_SAMPLES, KEY_SETTLE_SAMPLES, KeyBench, KeyDetect,
-    KeyEdge, PREDECESSORS, PRESS_DROP, RELEASE_DROP, REPRESS_MS, SOCKET_FITTED, SOCKET_FLOATING,
-    SOCKET_UNKNOWN, char_report, typed,
+    CONFIRM_SAMPLES, DEPTH_FULL, FITTED_REST, FULL_DROP_GUESS, GRADIENT_ENTER, KEY_REST_SAMPLES,
+    KEY_SETTLE_SAMPLES, KeyBench, KeyDetect, KeyEdge, PREDECESSORS, PRESS_DROP, RELEASE_DROP,
+    REPRESS_MS, SOCKET_FITTED, SOCKET_FLOATING, SOCKET_UNKNOWN, char_report, typed,
 };
 
 /// No edges.
@@ -444,4 +444,61 @@ fn a_typed_key_does_not_type_again_within_the_repress_time() {
     b.run(REPRESS_MS);
     bounce(&mut b);
     assert_eq!(b.typed, vec!["R6C1", "R6C1"]);
+}
+
+#[test]
+fn only_real_keys_get_a_depth_and_it_learns_each_keys_bottom() {
+    let mut b = Bench::new();
+    let k = |id: &str| key_index(id).unwrap();
+    // at rest nothing has a depth: fitted keys, floating copies, GND-tied spares
+    assert!(
+        (0..NUM_KEYS).all(|i| b.keys.depth(i) == 0),
+        "a depth at rest"
+    );
+    // T3 half way: its own depth against the guess, none for its copies (R5C4, R5C5 ... rest like fitted keys)
+    b.set("T3", 0.5);
+    b.run(5);
+    let drop = (1800.0 - BOTTOM) * 0.5;
+    let want = (drop / f32::from(FULL_DROP_GUESS) * f32::from(DEPTH_FULL)) as u16;
+    assert!(
+        b.keys.depth(k("T3")).abs_diff(want) <= 15,
+        "{} vs {want}",
+        b.keys.depth(k("T3"))
+    );
+    for i in (0..NUM_KEYS).filter(|&i| i != k("T3")) {
+        assert!(
+            b.keys.depth(i) < GRADIENT_ENTER,
+            "{} {}",
+            KEY_IDS[i],
+            b.keys.depth(i)
+        );
+    }
+    // bottomed out: past the guess, so the deepest drop is learned and is the full depth ...
+    b.set("T3", 1.0);
+    b.run(5);
+    // (within the noise: the deepest sample is the full scale)
+    assert!(
+        b.keys.depth(k("T3")) >= DEPTH_FULL - 10,
+        "{}",
+        b.keys.depth(k("T3"))
+    );
+    // ... and the half press now reads half of the learned travel
+    b.set("T3", 0.5);
+    b.run(5);
+    assert!(
+        b.keys.depth(k("T3")).abs_diff(DEPTH_FULL / 2) <= 15,
+        "{}",
+        b.keys.depth(k("T3"))
+    );
+    b.set("T3", 0.0);
+    b.run(5);
+    assert_eq!(b.keys.depth(k("T3")), 0);
+    // a key held at power-up (not fitted yet) has no depth
+    let mut d = KeyBench::new();
+    let mut s = [0u16; NUM_KEYS];
+    s[k("R1C1")] = 400;
+    for _ in 0..u32::from(START) + 50 {
+        d.update(&s, |_| {});
+    }
+    assert_eq!(d.depth(k("R1C1")), 0);
 }

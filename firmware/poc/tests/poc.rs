@@ -6,14 +6,18 @@
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
+    clippy::needless_range_loop,
     clippy::range_plus_one
 )]
 
-use steno_leds::color::Rgb;
+use steno_common::keytable::key_index;
+use steno_common::ledmap::{LED_COUNT, led_of};
+use steno_leds::NUM_LEDS;
+use steno_leds::color::{Frame, Rgb};
 use steno_poc::{
-    ADC_MAX, CYCLE_COLOURS, CYCLE_RETURN_MS, CYCLE_STEP_MS, DEPTH_FULL, DEPTH_SYMBOLS,
-    GRADIENT_ENTER, LINE_MAX, LedShow, Line, Phase, Poc, REST_BELOW, SupplyGuard, Symbols, Tuning,
-    depth_colour, depth_gradient, format_line,
+    ADC_MAX, AMBIENT_FADE_MS, AMBIENT_RETURN_MS, ChainShow, DEPTH_FULL, DEPTH_SYMBOLS, FRAME_MS,
+    GRADIENT_ENTER, LINE_MAX, LedShow, Line, PIXEL_MAX, Phase, Poc, REST_BELOW, SupplyGuard,
+    Tuning, depth_colour, depth_gradient, encode_frame, encode_pixel, format_line,
 };
 
 const T: Tuning = Tuning::POC;
@@ -241,109 +245,226 @@ fn once_lit_the_led_is_never_dark() {
     assert_eq!(c, RED);
 }
 
-/// The cycle step (colour and encoding) at cycle time `ms`.
-const fn cycle_at(ms: u32) -> (Rgb, Symbols) {
-    let i = (ms / CYCLE_STEP_MS) as usize % 3;
-    (CYCLE_COLOURS[i], Symbols::ALL[i])
-}
+/// A wave-like stand-in for what the LED shows at rest.
+const CALM: Rgb = Rgb::new(9, 5, 3);
 
 #[test]
-fn at_rest_the_cycle_runs_for_ever_with_no_gaps() {
+fn at_rest_the_led_shows_the_ambient_for_ever() {
     let mut s = LedShow::new(&T);
-    assert_eq!(
-        CYCLE_COLOURS,
-        [
-            Rgb::new(255, 0, 0),
-            Rgb::new(0, 255, 0),
-            Rgb::new(0, 0, 255)
-        ]
-    );
     for ms in 0..20_000 {
         let depth = [0, REST_BELOW - 1, GRADIENT_ENTER - 1][(ms % 3) as usize];
-        let out = s.update(depth, 5000 + ms, ms);
-        assert!(out.cycling && !s.deep(), "{ms}");
-        assert_eq!((out.colour, out.symbols), cycle_at(ms), "{ms}");
-        assert_ne!(out.colour, Rgb::BLACK);
+        let a = Rgb::new((ms % 7) as u8 + 1, 4, 2);
+        assert_eq!(s.update(depth, 5000 + ms, a), a, "{ms}");
+        assert!(!s.deep());
     }
-    assert_eq!(cycle_at(0).1, Symbols::LONG_ONE);
-    assert_eq!(cycle_at(CYCLE_STEP_MS).0, Rgb::new(0, 255, 0));
-    assert_eq!(cycle_at(2 * CYCLE_STEP_MS).0, Rgb::new(0, 0, 255));
-    assert_eq!(cycle_at(3 * CYCLE_STEP_MS).0, Rgb::new(255, 0, 0));
 }
 
 #[test]
 fn a_press_past_the_threshold_shows_the_gradient_at_once() {
     let mut s = LedShow::new(&T);
-    assert!(s.update(GRADIENT_ENTER - 1, 0, 0).cycling);
-    let out = s.update(GRADIENT_ENTER, 1, 1);
-    assert!(!out.cycling && s.deep());
+    assert_eq!(s.update(GRADIENT_ENTER - 1, 0, CALM), CALM);
+    let out = s.update(GRADIENT_ENTER, 1, CALM);
+    assert!(s.deep());
+    assert_eq!(out, Rgb::new(0, 0, 40), "just past the threshold: blue");
     assert_eq!(
-        out.colour,
-        Rgb::new(0, 0, 40),
-        "just past the threshold: blue"
-    );
-    assert_eq!(out.symbols, DEPTH_SYMBOLS);
-    assert_eq!(
-        s.update(DEPTH_FULL, 2, 2).colour,
+        s.update(DEPTH_FULL, 2, CALM),
         Rgb::new(40, 0, 0),
         "bottom: red"
     );
 }
 
 #[test]
-fn the_cycle_comes_back_after_a_second_at_rest() {
-    assert_eq!(CYCLE_RETURN_MS, 1000);
+fn the_ambient_comes_back_after_a_second_at_rest_with_a_fade() {
+    assert_eq!((AMBIENT_RETURN_MS, AMBIENT_FADE_MS), (1000, 300));
     let mut s = LedShow::new(&T);
-    s.update(DEPTH_FULL, 100, 100);
-    // at rest from t = 200: 999 ms later still the depth view, at 1000 ms the cycle
-    for t in 200..200 + CYCLE_RETURN_MS {
-        let out = s.update(0, t, t);
-        assert!(!out.cycling, "{t}");
+    s.update(DEPTH_FULL, 100, CALM);
+    // at rest from t = 200: 999 ms later still the depth view, at 1000 ms the fade starts
+    for t in 200..200 + AMBIENT_RETURN_MS {
         assert_eq!(
-            out.colour,
+            s.update(0, t, CALM),
             Rgb::new(0, 0, 40),
-            "rest in the depth view is blue"
+            "rest in the depth view is blue: {t}"
         );
     }
-    let out = s.update(0, 200 + CYCLE_RETURN_MS, 1200);
-    assert!(out.cycling && !s.deep());
-    // the cycle continued its phase on the clock it is given
-    assert_eq!((out.colour, out.symbols), cycle_at(1200));
+    let back = 200 + AMBIENT_RETURN_MS;
+    assert_eq!(
+        s.update(0, back, CALM),
+        Rgb::new(0, 0, 40),
+        "the fade starts at the depth colour"
+    );
+    assert!(!s.deep());
+    let mut prev = Rgb::new(0, 0, 40);
+    for t in back + 1..back + AMBIENT_FADE_MS {
+        let c = s.update(0, t, CALM);
+        // (one count of rounding either way in the mix)
+        assert!(
+            c.b <= prev.b + 1 && c.r + 1 >= prev.r,
+            "{t}: {prev:?} -> {c:?}"
+        );
+        assert_ne!(c, Rgb::BLACK);
+        prev = c;
+    }
+    assert_eq!(s.update(0, back + AMBIENT_FADE_MS, CALM), CALM);
+    assert_eq!(s.update(0, back + 5000, CALM), CALM);
 }
 
 #[test]
 fn a_press_or_a_half_lift_during_the_wait_restarts_it() {
     let mut s = LedShow::new(&T);
-    s.update(500, 0, 0);
+    s.update(500, 0, CALM);
     for t in 1..900 {
-        s.update(0, t, t);
+        s.update(0, t, CALM);
     }
-    s.update(GRADIENT_ENTER, 900, 900); // pressed again: the wait starts over
-    for t in 901..901 + CYCLE_RETURN_MS {
-        assert!(!s.update(0, t, t).cycling, "{t}");
+    s.update(GRADIENT_ENTER, 900, CALM); // pressed again: the wait starts over
+    for t in 901..901 + AMBIENT_RETURN_MS {
+        s.update(0, t, CALM);
+        assert!(s.deep(), "{t}");
     }
-    assert!(s.update(0, 901 + CYCLE_RETURN_MS, 0).cycling);
+    s.update(0, 901 + AMBIENT_RETURN_MS, CALM);
+    assert!(!s.deep());
+    // a press during the fade shows the depth again at once
+    assert_eq!(
+        s.update(DEPTH_FULL, 902 + AMBIENT_RETURN_MS, CALM),
+        Rgb::new(40, 0, 0)
+    );
 
-    // between REST_BELOW and GRADIENT_ENTER is not rest: no cycle, and the rest timer restarts
+    // between REST_BELOW and GRADIENT_ENTER is not rest: the depth view stays, and the rest timer restarts
     let mut s = LedShow::new(&T);
-    s.update(DEPTH_FULL, 0, 0);
+    s.update(DEPTH_FULL, 0, CALM);
     for t in 1..5000 {
-        assert!(!s.update(REST_BELOW, t, t).cycling, "{t}");
+        s.update(REST_BELOW, t, CALM);
+        assert!(s.deep(), "{t}");
     }
-    for t in 5000..5000 + CYCLE_RETURN_MS {
-        assert!(!s.update(REST_BELOW - 1, t, t).cycling, "{t}");
+    for t in 5000..5000 + AMBIENT_RETURN_MS {
+        s.update(REST_BELOW - 1, t, CALM);
+        assert!(s.deep(), "{t}");
     }
-    assert!(s.update(REST_BELOW - 1, 5000 + CYCLE_RETURN_MS, 0).cycling);
+    s.update(REST_BELOW - 1, 5000 + AMBIENT_RETURN_MS, CALM);
+    assert!(!s.deep());
 }
 
 #[test]
 fn the_return_survives_the_clock_wrap() {
     let mut s = LedShow::new(&T);
     let t0 = u32::MAX - 400;
-    s.update(DEPTH_FULL, t0, 0);
-    s.update(0, t0 + 1, 0);
-    assert!(!s.update(0, t0.wrapping_add(CYCLE_RETURN_MS), 0).cycling);
-    assert!(s.update(0, t0.wrapping_add(1 + CYCLE_RETURN_MS), 0).cycling);
+    s.update(DEPTH_FULL, t0, CALM);
+    s.update(0, t0 + 1, CALM);
+    s.update(0, t0.wrapping_add(AMBIENT_RETURN_MS), CALM);
+    assert!(s.deep());
+    s.update(0, t0.wrapping_add(1 + AMBIENT_RETURN_MS), CALM);
+    assert!(!s.deep());
+    assert_eq!(
+        s.update(
+            0,
+            t0.wrapping_add(1 + AMBIENT_RETURN_MS + AMBIENT_FADE_MS),
+            CALM
+        ),
+        CALM
+    );
+}
+
+// ---- the whole chain (ChainShow) ----
+
+/// R1C1's LED (LED1; chain index from the generated table).
+const fn led1() -> usize {
+    led_of(key_index("R1C1").unwrap()).unwrap()
+}
+
+#[test]
+fn the_frame_drives_every_led_of_the_chain_with_the_wave() {
+    assert_eq!(LED_COUNT, NUM_LEDS);
+    assert_eq!(LED_COUNT, 76);
+    let mut c = ChainShow::new(&T);
+    let rest = [0u16; NUM_LEDS];
+    let mut f = Frame::BLACK;
+    let mut worst = 0;
+    for t in (0..60_000).step_by(FRAME_MS as usize) {
+        let ma = c.frame(&rest, t, &mut f);
+        worst = worst.max(ma);
+        for i in 0..LED_COUNT {
+            assert_ne!(f.0[i], Rgb::BLACK, "LED {i} dark at {t} ms");
+            // at rest every LED is the wave itself: the cap never has to cut in
+            assert_eq!(f.0[i], c.ambient(i, t), "LED {i} at {t} ms");
+            assert!(
+                f.0[i].r.max(f.0[i].g).max(f.0[i].b) <= 16,
+                "dim: {:?}",
+                f.0[i]
+            );
+        }
+        assert!(ma <= T.cap_ma);
+    }
+    println!("ChainShow at rest: at most {worst} mA (estimate, {LED_COUNT} LEDs)");
+    // deterministic: the same time gives the same frame
+    let mut again = ChainShow::new(&T);
+    let mut g = Frame::BLACK;
+    c.frame(&rest, 12_345, &mut f);
+    again.frame(&rest, 12_345, &mut g);
+    assert_eq!(f, g);
+    // the wave is not one flat colour: neighbouring keys differ, and it moves
+    let mut later = Frame::BLACK;
+    c.frame(&rest, 14_345, &mut later);
+    assert!((0..LED_COUNT).filter(|&i| f.0[i] != later.0[i]).count() > LED_COUNT / 2);
+}
+
+#[test]
+fn a_pressed_key_shows_its_depth_and_the_others_keep_the_wave() {
+    let mut c = ChainShow::new(&T);
+    let mut depth = [0u16; NUM_LEDS];
+    let mut f = Frame::BLACK;
+    let l = led1();
+    depth[l] = DEPTH_FULL;
+    c.frame(&depth, 1000, &mut f);
+    assert_eq!(
+        f.0[l],
+        depth_gradient(DEPTH_FULL).scale(T.brightness),
+        "LED1 red at the bottom"
+    );
+    for i in (0..LED_COUNT).filter(|&i| i != l) {
+        assert_eq!(f.0[i], c.ambient(i, 1000), "LED {i}");
+    }
+    // a key in the middle of the chain too, and every key at once stays under the cap
+    depth[40] = GRADIENT_ENTER;
+    c.frame(&depth, 1020, &mut f);
+    assert_eq!(f.0[40], Rgb::new(0, 0, T.brightness));
+    let all = [DEPTH_FULL / 2 + GRADIENT_ENTER / 2; NUM_LEDS];
+    let ma = c.frame(&all, 1040, &mut f);
+    assert!(ma <= T.cap_ma, "{ma}");
+    assert!(f.0[..LED_COUNT].iter().all(|&p| p != Rgb::BLACK));
+    // released: back to the wave after the wait and the fade
+    let rest = [0u16; NUM_LEDS];
+    for t in (1060..1060 + AMBIENT_RETURN_MS + AMBIENT_FADE_MS + 40).step_by(20) {
+        c.frame(&rest, t, &mut f);
+    }
+    let t = 1060 + AMBIENT_RETURN_MS + AMBIENT_FADE_MS + 40;
+    c.frame(&rest, t, &mut f);
+    for i in 0..LED_COUNT {
+        assert_eq!(f.0[i], c.ambient(i, t), "LED {i}");
+        assert!(!c.led(i).deep());
+    }
+}
+
+#[test]
+fn the_frame_goes_on_the_wire_in_chain_order() {
+    let mut c = ChainShow::new(&T);
+    let mut f = Frame::BLACK;
+    let mut depth = [0u16; NUM_LEDS];
+    depth[led1()] = DEPTH_FULL;
+    c.frame(&depth, 777, &mut f);
+    let n = DEPTH_SYMBOLS.pixel_bytes();
+    let mut wire = vec![0xAAu8; LED_COUNT * n + 7];
+    assert_eq!(
+        encode_frame(&f.0[..LED_COUNT], DEPTH_SYMBOLS, &mut wire),
+        LED_COUNT * n
+    );
+    for i in 0..LED_COUNT {
+        let mut px = [0u8; PIXEL_MAX];
+        encode_pixel(f.0[i], DEPTH_SYMBOLS, &mut px);
+        assert_eq!(&wire[i * n..(i + 1) * n], &px[..n], "pixel {i}");
+    }
+    assert!(
+        wire[LED_COUNT * n..].iter().all(|&b| b == 0xAA),
+        "nothing written past the frame"
+    );
 }
 
 #[test]

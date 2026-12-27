@@ -3,18 +3,20 @@
 //! fitted key's name when it is pressed (bench test while the keys are fitted).
 //!
 //! Everything here is a pure function of the samples and the millisecond clock it is given, so it is tested on the
-//! host. The image itself (`app/src/poc/main.rs`) only feeds it the ADC values once per millisecond, sends the colour
-//! it returns to LED1 and the characters to type to the USB keyboard interface.
+//! host. The image itself (`app/src/poc/main.rs`) only feeds it the ADC values once per millisecond, sends the frame
+//! it returns to the whole LED chain and the characters to type to the USB keyboard interface.
 //!
 //! - [`Poc`]: baseline (the rest reading), on-the-fly travel learning, depth, depth colour and the key state. The
 //!   baseline and the learner are the full firmware's (`steno_common::learn`); only the timing, the LED and the key
 //!   state's thresholds are the image's own. The key state is printed on the UART line; it types nothing.
 //! - [`KeyDetect`]: per key, fitted or not (rest level), press and release with hysteresis, for the bench test;
-//!   [`KeyBench`] runs one per key and drops the ghost presses of empty sockets ([`PREDECESSORS`]); [`typed`] and
-//!   [`char_report`] turn a pressed key's name into boot keyboard reports.
-//! - [`LedShow`]: what LED1 shows: the colour cycle at rest, the blue -> red [`depth_gradient`] once pressed past
-//!   [`GRADIENT_ENTER`], the cycle again after [`CYCLE_RETURN_MS`] at rest. (The image shows this, not
-//!   [`Poc::update`]'s red -> green [`depth_colour`].)
+//!   [`KeyBench`] runs one per key, drops the ghost presses of empty sockets ([`PREDECESSORS`]) and gives each
+//!   fitted key a depth ([`KeyBench::depth`]); [`typed`] and [`char_report`] turn a pressed key's name into boot
+//!   keyboard reports.
+//! - [`ChainShow`]: the frame for all 76 LEDs, chain order: the pastel wave (`steno_leds::fx::wave`) at rest, and per
+//!   key ([`LedShow`]) the blue -> red [`depth_gradient`] once pressed past [`GRADIENT_ENTER`], back to the wave
+//!   after [`AMBIENT_RETURN_MS`] at rest. (The image shows this, not [`Poc::update`]'s red -> green
+//!   [`depth_colour`].) [`encode_frame`] puts it on the wire.
 //! - [`SupplyGuard`]: when the LED supply may be on (the `LED_FAULT` pin switches it off).
 //! - [`format_line`]: the line printed on the UART test pads.
 //!
@@ -38,7 +40,9 @@
 
 use steno_common::keytable::{MUX_CHANNELS, NUM_KEYS};
 use steno_common::learn::{Baseline, RestLimits, Travel};
-use steno_leds::color::Rgb;
+use steno_common::ledmap::{LED_COUNT, LED_POS};
+use steno_leds::NUM_LEDS;
+use steno_leds::color::{Frame, Rgb};
 
 /// Largest value of the 12-bit ADC.
 pub const ADC_MAX: u16 = 4095;
@@ -68,8 +72,14 @@ pub struct Tuning {
     pub press_percent: u16,
     /// ... and up again below this one (4 points of hysteresis).
     pub release_percent: u16,
-    /// Largest value of any colour channel sent to the LED (of 255). 40 is 15.7 %, well under a quarter.
+    /// Largest value of any colour channel of a pressed key's depth gradient (of 255, linear, no gamma). 40 is 15.7 %,
+    /// well under a quarter.
     pub brightness: u8,
+    /// Level of the wave at rest (of 255, before the gamma 2.2 table): 64 gives final channel values of about 2 to 13
+    /// of 255, about 1.6 mA per LED with its quiescent current, about 120 mA for the 76 (estimate).
+    pub ambient: u8,
+    /// The frame's estimated current is scaled down to at most this (mA, `steno_leds::power`; quiescent included).
+    pub cap_ma: u32,
     /// `LED_FAULT` low for this long switches the LED supply off ...
     pub fault_ms: u32,
     /// ... and it is tried again after this long.
@@ -88,6 +98,8 @@ impl Tuning {
         press_percent: 96,
         release_percent: 92,
         brightness: 40,
+        ambient: 64,
+        cap_ma: 150,
         fault_ms: 10,
         fault_retry_ms: 2000,
     };
@@ -291,52 +303,37 @@ pub fn depth_colour(depth: u16) -> Rgb {
     }
 }
 
-/// The colour cycle: one step per colour of [`CYCLE_COLOURS`], each in its own encoding ([`Symbols::ALL`]), so the
-/// colours that appear name the encodings the LED reads.
-pub const CYCLE_STEP_MS: u32 = 500;
-/// Each step shows its colour this long, then black (in each encoding in turn) until the step ends. Equal to the step:
-/// no black gaps.
-pub const CYCLE_SHOW_MS: u32 = 500;
-/// The cycle's colours, full scale (not capped by [`Tuning::brightness`]), shown red, green, blue.
-pub const CYCLE_COLOURS: [Rgb; 3] = [
-    Rgb::new(255, 0, 0),
-    Rgb::new(0, 255, 0),
-    Rgb::new(0, 0, 255),
-];
-const _: () = assert!(CYCLE_COLOURS.len() == Symbols::ALL.len() && CYCLE_SHOW_MS <= CYCLE_STEP_MS);
-/// The encoding of the depth gradient: the one whose times are all inside the SK6812 datasheet. The original
+/// The encoding of every frame: the one whose times are all inside the SK6812 datasheet. The original
 /// (`Symbols::LONG_ONE`, T1H 889 ns) left the first board's LED dark.
 pub const DEPTH_SYMBOLS: Symbols = Symbols::IN_SPEC;
-/// A depth at or past this (thousandths of the learned travel, 6 %) leaves the cycle for the depth gradient at once.
+/// A depth at or past this (thousandths of the learned travel, 6 %) shows the depth gradient at once.
 pub const GRADIENT_ENTER: u16 = 60;
-/// Below this depth (4 %) the key is at rest; at rest for [`CYCLE_RETURN_MS`] without a break brings the cycle back.
+/// Below this depth (4 %) the key is at rest; at rest for [`AMBIENT_RETURN_MS`] without a break brings the wave back.
 pub const REST_BELOW: u16 = 40;
-/// How long the key must stay at rest after a press before the cycle comes back.
-pub const CYCLE_RETURN_MS: u32 = 1000;
+/// How long the key must stay at rest after a press before its LED goes back to the wave ...
+pub const AMBIENT_RETURN_MS: u32 = 1000;
+/// ... over this long (a crossfade from its last depth colour).
+pub const AMBIENT_FADE_MS: u32 = 300;
+/// How often the image sends a frame (the wave moves; 50 frames a second).
+pub const FRAME_MS: u32 = 20;
 const _: () = assert!(REST_BELOW < GRADIENT_ENTER && GRADIENT_ENTER < DEPTH_FULL);
 
-/// What LED1 shows: the colour cycle at rest, the depth gradient while pressed (and for [`CYCLE_RETURN_MS`] after).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Shown {
-    pub colour: Rgb,
-    pub symbols: Symbols,
-    /// The cycle is showing (the image refreshes faster then).
-    pub cycling: bool,
-}
-
-/// Picks LED1's colour from the depth.
+/// What one key's LED shows: the wave at rest, its depth while pressed.
 ///
-/// The colour cycle while the key rests, the blue -> red [`depth_gradient`] from [`GRADIENT_ENTER`] on, back to the
-/// cycle once the depth has stayed below [`REST_BELOW`] for [`CYCLE_RETURN_MS`]. The cycle runs on the clock it is
-/// given, so it continues its phase after a press.
+/// `ambient` (the wave) while the key rests, the blue -> red [`depth_gradient`] from [`GRADIENT_ENTER`] on, and back
+/// to `ambient` once the depth has stayed below [`REST_BELOW`] for [`AMBIENT_RETURN_MS`], fading over
+/// [`AMBIENT_FADE_MS`].
 #[derive(Clone, Copy, Debug)]
 pub struct LedShow {
     brightness: u8,
-    /// Showing the depth (pressed, or not yet at rest for `CYCLE_RETURN_MS`).
+    /// Showing the depth (pressed, or not yet at rest for `AMBIENT_RETURN_MS`).
     deep: bool,
     /// Start of the current unbroken rest while `deep`.
     rest_since: Option<u32>,
-    black_turn: usize,
+    /// Left the depth view at this time, from this colour: fading into the wave.
+    fade: Option<(u32, Rgb)>,
+    /// The last depth colour shown.
+    last: Rgb,
 }
 
 impl LedShow {
@@ -345,7 +342,8 @@ impl LedShow {
             brightness: t.brightness,
             deep: false,
             rest_since: None,
-            black_turn: 0,
+            fade: None,
+            last: Rgb::BLACK,
         }
     }
 
@@ -354,43 +352,88 @@ impl LedShow {
         self.deep
     }
 
-    /// One call per sample: `depth` from [`Poc::depth`], `now_ms` the clock, `cycle_ms` the time the cycle has run
-    /// (the image counts it from when the LED supply settled).
-    pub fn update(&mut self, depth: u16, now_ms: u32, cycle_ms: u32) -> Shown {
+    /// One call per frame: `depth` the key's depth (thousandths), `now_ms` the clock, `ambient` what the LED shows at
+    /// rest now (final drive values). Returns the LED's colour.
+    pub fn update(&mut self, depth: u16, now_ms: u32, ambient: Rgb) -> Rgb {
         if depth >= GRADIENT_ENTER {
             self.deep = true;
             self.rest_since = None;
+            self.fade = None;
         } else if self.deep {
             if depth < REST_BELOW {
                 let since = *self.rest_since.get_or_insert(now_ms);
-                if now_ms.wrapping_sub(since) >= CYCLE_RETURN_MS {
+                if now_ms.wrapping_sub(since) >= AMBIENT_RETURN_MS {
                     self.deep = false;
                     self.rest_since = None;
+                    self.fade = Some((now_ms, self.last));
                 }
             } else {
                 self.rest_since = None;
             }
         }
         if self.deep {
-            return Shown {
-                colour: depth_gradient(depth).scale(self.brightness),
-                symbols: DEPTH_SYMBOLS,
-                cycling: false,
+            self.last = depth_gradient(depth).scale(self.brightness);
+            return self.last;
+        }
+        if let Some((at, from)) = self.fade {
+            let e = now_ms.wrapping_sub(at);
+            if e < AMBIENT_FADE_MS {
+                return from.mix(ambient, (e * 255 / AMBIENT_FADE_MS) as u8);
+            }
+            self.fade = None;
+        }
+        ambient
+    }
+}
+
+/// The frame for the whole chain (`LED_COUNT` LEDs, chain order).
+///
+/// Every LED the wave at [`Tuning::ambient`] through the gamma table, each key's own LED its [`LedShow`], then the
+/// current cap ([`Tuning::cap_ma`]). An LED whose key is not fitted just shows the wave.
+#[derive(Clone, Copy, Debug)]
+pub struct ChainShow {
+    leds: [LedShow; NUM_LEDS],
+    ambient: u8,
+    cap_ma: u32,
+}
+
+impl ChainShow {
+    pub const fn new(t: &Tuning) -> Self {
+        Self {
+            leds: [LedShow::new(t); NUM_LEDS],
+            ambient: t.ambient,
+            cap_ma: t.cap_ma,
+        }
+    }
+
+    /// LED `led`'s [`LedShow`].
+    pub const fn led(&self, led: usize) -> &LedShow {
+        &self.leds[led]
+    }
+
+    /// The wave on LED `led` at `now_ms`, final drive values (level [`Tuning::ambient`], gamma 2.2; never black).
+    pub const fn ambient(&self, led: usize, now_ms: u32) -> Rgb {
+        let c = steno_leds::fx::wave(LED_POS[led], now_ms).scale(self.ambient);
+        Rgb::new(
+            steno_leds::gamma::correct(c.r),
+            steno_leds::gamma::correct(c.g),
+            steno_leds::gamma::correct(c.b),
+        )
+    }
+
+    /// Fills `out` (chain order; past `LED_COUNT` black) for `now_ms` from each LED's key depth (thousandths, chain
+    /// order, 0 for a key that is not fitted). Returns the estimated current after the cap, mA.
+    pub fn frame(&mut self, depth: &[u16; NUM_LEDS], now_ms: u32, out: &mut Frame) -> u32 {
+        for i in 0..NUM_LEDS {
+            out.0[i] = if i < LED_COUNT {
+                let a = self.ambient(i, now_ms);
+                self.leds[i].update(depth[i], now_ms, a)
+            } else {
+                Rgb::BLACK
             };
         }
-        let step = (cycle_ms / CYCLE_STEP_MS) as usize % CYCLE_COLOURS.len();
-        let (colour, symbols) = if cycle_ms % CYCLE_STEP_MS < CYCLE_SHOW_MS {
-            (CYCLE_COLOURS[step], Symbols::ALL[step])
-        } else {
-            // Black in each encoding in turn, so whichever one the LED reads turns it off.
-            self.black_turn = (self.black_turn + 1) % Symbols::ALL.len();
-            (Rgb::BLACK, Symbols::ALL[self.black_turn])
-        };
-        Shown {
-            colour,
-            symbols,
-            cycling: true,
-        }
+        steno_leds::power::limit(out, self.cap_ma);
+        steno_leds::power::frame_ma(out)
     }
 }
 
@@ -580,6 +623,30 @@ impl Symbols {
 /// Bytes of the longest pixel encoding.
 pub const PIXEL_MAX: usize = 15;
 
+/// `pixels` one after the other with `s` into the start of `out`; returns the bytes written.
+///
+/// Every encoding is a whole number of bytes per pixel, so they join with no gap. The rest of `out` is not touched;
+/// `out` must hold them.
+pub fn encode_frame(pixels: &[Rgb], s: Symbols, out: &mut [u8]) -> usize {
+    let n = s.pixel_bytes();
+    let mut px = [0u8; PIXEL_MAX];
+    for (i, &c) in pixels.iter().enumerate() {
+        encode_pixel(c, s, &mut px);
+        out[i * n..(i + 1) * n].copy_from_slice(&px[..n]);
+    }
+    pixels.len() * n
+}
+const _: () = {
+    let mut i = 0;
+    while i < Symbols::ALL.len() {
+        assert!(
+            (24 * Symbols::ALL[i].bits as usize).is_multiple_of(8)
+                && Symbols::ALL[i].pixel_bytes() <= PIXEL_MAX
+        );
+        i += 1;
+    }
+};
+
 /// One pixel in the SK6812's order (green, red, blue; most significant bit first) with `s`. Returns the bytes
 /// written; any padding bits at the end are low.
 pub fn encode_pixel(rgb: Rgb, s: Symbols, out: &mut [u8; PIXEL_MAX]) -> usize {
@@ -757,6 +824,11 @@ impl KeyDetect {
 pub const GHOST_BAND: u16 = 80;
 /// Bench guess: a key that typed does not type again for this many samples (1 ms each), whatever its detector does.
 pub const REPRESS_MS: u32 = 60;
+/// Bench guess: a key's drop from rest to the bottom before it has gone deeper.
+///
+/// First board: rest about 1400-1750, bottomed out about 300-400. [`KeyBench::depth`] learns each key's own: the
+/// deepest real drop seen.
+pub const FULL_DROP_GUESS: u16 = 1000;
 
 /// Per key, the scan slots whose charge an empty (floating) socket in the key's slot copies.
 ///
@@ -826,6 +898,10 @@ pub struct KeyBench {
     seen: [u8; NUM_KEYS],
     /// Every key's drop below its rest in the previous sample ([`KeyDetect::drop`]).
     last_drop: [u16; NUM_KEYS],
+    /// Each key's deepest real drop so far (at least [`FULL_DROP_GUESS`]): its depth's full scale.
+    deepest: [u16; NUM_KEYS],
+    /// Each key's depth in the last sample, thousandths ([`Self::depth`]).
+    depth: [u16; NUM_KEYS],
     now: u32,
     ghosts: u32,
 }
@@ -844,6 +920,8 @@ impl KeyBench {
             ghost_down: [false; NUM_KEYS],
             seen: [SOCKET_UNKNOWN; NUM_KEYS],
             last_drop: [0; NUM_KEYS],
+            deepest: [FULL_DROP_GUESS; NUM_KEYS],
+            depth: [0; NUM_KEYS],
             now: 0,
             ghosts: 0,
         }
@@ -871,6 +949,13 @@ impl KeyBench {
     /// Presses suppressed as ghosts so far.
     pub const fn ghosts(&self) -> u32 {
         self.ghosts
+    }
+
+    /// Key `k`'s depth in the last sample, thousandths of its learned drop (the deepest real drop seen, at least
+    /// [`FULL_DROP_GUESS`]): 0 for a key that is not fitted, and 0 while its drop is explained by a predecessor's (a
+    /// floating copy, the same rule as the ghost presses), so only a real key's LED shows a depth.
+    pub const fn depth(&self, k: usize) -> u16 {
+        self.depth[k]
     }
 
     /// Feeds one sample of every key (by key index); calls `press` with the index of each key that should type, in
@@ -913,6 +998,14 @@ impl KeyBench {
             }
             self.typed_at[k] = Some(self.now);
             press(k);
+        }
+        for k in 0..NUM_KEYS {
+            self.depth[k] = if self.detect[k].fitted() && !self.ghost(k, &drop) {
+                self.deepest[k] = self.deepest[k].max(drop[k]);
+                (u32::from(drop[k]) * u32::from(DEPTH_FULL) / u32::from(self.deepest[k])) as u16
+            } else {
+                0
+            };
         }
         self.last_drop = drop;
     }
