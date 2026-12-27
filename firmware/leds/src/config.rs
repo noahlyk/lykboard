@@ -19,10 +19,16 @@ pub enum Mode {
     Breathe = 2,
     /// Dark; only the keys being pressed glow.
     Dark = 3,
+    /// A slow pastel hue wave travelling across the board (`fx::wave`); keys glow as in `Reactive`.
+    Wave = 4,
+    /// Drifting pastel clouds with a gentle brightness swell (`fx::aurora`); keys glow as in `Reactive`.
+    Aurora = 5,
+    /// The wave, dimmer, and every press starts a soft ring that grows from its key (`fx::Ripples`).
+    Ripple = 6,
 }
 
 impl Mode {
-    pub const COUNT: u8 = 4;
+    pub const COUNT: u8 = 7;
 
     pub const fn from_u8(v: u8) -> Option<Self> {
         match v {
@@ -30,6 +36,9 @@ impl Mode {
             1 => Some(Self::Reactive),
             2 => Some(Self::Breathe),
             3 => Some(Self::Dark),
+            4 => Some(Self::Wave),
+            5 => Some(Self::Aurora),
+            6 => Some(Self::Ripple),
             _ => None,
         }
     }
@@ -40,6 +49,9 @@ impl Mode {
             Self::Reactive => "reactive",
             Self::Breathe => "breathe",
             Self::Dark => "dark",
+            Self::Wave => "wave",
+            Self::Aurora => "aurora",
+            Self::Ripple => "ripple",
         }
     }
 

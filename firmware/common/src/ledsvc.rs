@@ -5,7 +5,9 @@ use crate::hid::key as hk;
 use crate::keymap::{Action, led};
 use crate::keymaps::{Keymap, LAYER_BASE};
 use crate::keytable::NUM_KEYS;
-use crate::ledmap::{CAPS_KEY, LED_COUNT, RAW_GESTURE_KEY, led_of, mask_by_led, peak_by_led};
+use crate::ledmap::{
+    CAPS_KEY, LED_COUNT, LED_POS, RAW_GESTURE_KEY, led_of, mask_by_led, peak_by_led,
+};
 use crate::profile::RAW_SLOT;
 use crate::protocol::Status;
 use crate::protocol_led::{LedStatus, Request, TEST_STOP, apply, flag};
@@ -136,6 +138,7 @@ const fn inputs<'a>(
         usb: kb.usb,
         depth_view,
         has_depth: kb.has_depth,
+        pos: &LED_POS,
     }
 }
 

@@ -4,8 +4,9 @@
 //! (in slices if the caller wants to yield between them), then [`Engine::finish`] (gamma and the current cap).
 //!
 //! What the keys show, lowest to highest priority:
-//! 1. the mode's base (profile colour: steady, dim, breathing or dark), the steno link state (breathing while the
-//!    brain is not answering), the active layer (keys that do something on it in the layer's colour, the rest dim;
+//! 1. the mode's base (profile colour: steady, dim, breathing or dark; or an ambient effect from each LED's position,
+//!    [`crate::fx`]: the pastel wave, the aurora, the wave with press ripples), the steno link state (breathing while
+//!    the brain is not answering), the active layer (keys that do something on it in the layer's colour, the rest dim;
 //!    the special keys of the layer, [`Hints`], each in a colour of their own)
 //! 2. Caps Lock (the Caps key, amber)
 //! 3. key glow: proportional to the depth, instant on press, fading tail
@@ -22,6 +23,7 @@
 use crate::NUM_LEDS;
 use crate::color::{Frame, Rgb};
 use crate::config::{LedConfig, Mode, SLOTS};
+use crate::fx::{self, Pos, Ripples};
 use crate::power;
 
 /// One bit per LED, chain order.
@@ -194,7 +196,18 @@ pub struct Inputs<'a> {
     /// Keys whose `depth` is a calibrated travel (no calibration page, or a disabled sensor: not set). Read only by
     /// the depth view.
     pub has_depth: Mask,
+    /// Where each LED sits on the board (chain order; `steno_common::ledmap::LED_POS`). Read by the ambient modes.
+    pub pos: &'a [Pos; NUM_LEDS],
 }
+
+/// Level (of 255) of the wave mode's colours before the brightness: about as bright as `solid`.
+pub const WAVE_LEVEL: u8 = 160;
+/// Level of the aurora at its brightest (its swell goes down to about two thirds of this).
+pub const AURORA_LEVEL: u8 = 180;
+/// Level of the wave under the ripple mode's rings ...
+pub const RIPPLE_BASE: u8 = 110;
+/// ... and of a ring at its strongest.
+pub const RIPPLE_RING: u8 = 220;
 
 /// Depth view: a key at rest.
 pub const DEPTH_REST: Rgb = Rgb::new(255, 0, 0);
@@ -261,6 +274,9 @@ pub struct Engine {
     alert: Option<(Alert, u32)>,
     test: Option<(u8, u32)>,
     started: bool,
+    /// Keys down in the last frame (a new one starts a ripple).
+    prev_pressed: Mask,
+    ripples: Ripples,
     ctx: Ctx,
     /// Cap applied to the last frame (256 = none), for status.
     pub last_limit: u32,
@@ -292,6 +308,8 @@ impl Engine {
             alert: None,
             test: None,
             started: false,
+            prev_pressed: 0,
+            ripples: Ripples::new(),
             ctx: Ctx {
                 now: 0,
                 decay: 1,
@@ -324,6 +342,11 @@ impl Engine {
 
     pub const fn testing(&self) -> bool {
         self.test.is_some()
+    }
+
+    /// The press rings of the ripple mode.
+    pub const fn ripples(&self) -> &Ripples {
+        &self.ripples
     }
 
     fn alert_now(&self) -> Option<Alert> {
@@ -379,6 +402,17 @@ impl Engine {
         } else {
             self.powered_since = None;
             self.glow = [0; NUM_LEDS];
+            self.ripples.clear();
+        }
+        // every key that went down since the last frame starts a ring (ripple mode only)
+        let new = inp.pressed & !self.prev_pressed;
+        self.prev_pressed = inp.pressed;
+        if power && cfg.mode == Mode::Ripple && new != 0 {
+            for (i, &p) in inp.pos.iter().enumerate().take(inp.count) {
+                if new & bit(i) != 0 {
+                    self.ripples.start(p, now);
+                }
+            }
         }
         let up = self
             .powered_since
@@ -431,7 +465,7 @@ impl Engine {
                     true,
                 )
             } else {
-                led_colour(cfg, inp, i, g, ctx.now)
+                led_colour(cfg, inp, &self.ripples, i, g, ctx.now)
             };
             out.0[i] = c.scale(if overlay { ctx.k_overlay } else { ctx.k });
         }
@@ -543,7 +577,14 @@ const fn cal_pulse(now: u32) -> u8 {
 }
 
 /// One LED's colour before brightness. Second value: drawn at the overlay brightness floor.
-fn led_colour(cfg: &LedConfig, inp: &Inputs, i: usize, glow: u16, now: u32) -> (Rgb, bool) {
+fn led_colour(
+    cfg: &LedConfig,
+    inp: &Inputs,
+    ripples: &Ripples,
+    i: usize,
+    glow: u16,
+    now: u32,
+) -> (Rgb, bool) {
     let col = cfg.colors[usize::from(inp.slot).min(SLOTS - 1)];
     let b = bit(i);
     let mut base = match cfg.mode {
@@ -551,6 +592,7 @@ fn led_colour(cfg: &LedConfig, inp: &Inputs, i: usize, glow: u16, now: u32) -> (
         Mode::Reactive => col.scale(64),
         Mode::Breathe => col.scale(40 + (u32::from(breath(now)) * 130 / 255) as u8),
         Mode::Dark => Rgb::BLACK,
+        Mode::Wave | Mode::Aurora | Mode::Ripple => ambient(cfg.mode, ripples, inp.pos[i], now),
     };
     // steno without its brain: the colour breathes until the link is up
     if inp.slot == 2 && inp.brain == Brain::Down {
@@ -593,4 +635,20 @@ fn led_colour(cfg: &LedConfig, inp: &Inputs, i: usize, glow: u16, now: u32) -> (
         overlay = true;
     }
     (c, overlay)
+}
+
+/// The base colour of an ambient mode at `p`, before the brightness (`Wave`, `Aurora`, `Ripple`; black otherwise).
+pub fn ambient(mode: Mode, ripples: &Ripples, p: Pos, now: u32) -> Rgb {
+    match mode {
+        Mode::Wave => fx::wave(p, now).scale(WAVE_LEVEL),
+        Mode::Aurora => fx::aurora(p, now).scale(AURORA_LEVEL),
+        Mode::Ripple => {
+            let hue = fx::wave_hue(p, now);
+            let base = fx::pastel(hue, RIPPLE_BASE);
+            // the ring is the opposite side of the wheel, so it reads against the wave under it
+            let ring = fx::pastel(hue.wrapping_add((fx::TURN / 2) as u16), RIPPLE_RING);
+            base.mix(ring, ripples.level(p, now))
+        }
+        Mode::Solid | Mode::Reactive | Mode::Breathe | Mode::Dark => Rgb::BLACK,
+    }
 }

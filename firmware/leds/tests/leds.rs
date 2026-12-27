@@ -18,10 +18,23 @@ use steno_leds::encode::{
     self, BYTES_PER_LED, FRAME_BYTES, RESET_BYTES, Timing, decode, pick_divisor, spi_hz, wire_us,
 };
 use steno_leds::engine::*;
+use steno_leds::fx::Pos;
 use steno_leds::gamma::{self, GAMMA};
 use steno_leds::power;
 
 const APB2: u32 = 108_000_000;
+
+/// A stand-in board for the engine tests: 13 columns x 6 rows at the 19.29 mm pitch (the real table is generated in
+/// `steno-common`, `ledmap::LED_POS`).
+const GRID: [Pos; NUM_LEDS] = {
+    let mut t = [Pos::new(0, 0); NUM_LEDS];
+    let mut i = 0;
+    while i < NUM_LEDS {
+        t[i] = Pos::new((96 + (i % 13) * 193) as u16, (96 + (i / 13) * 193) as u16);
+        i += 1;
+    }
+    t
+};
 
 #[test]
 fn gamma_table_is_the_formula() {
@@ -238,7 +251,8 @@ fn brightness_steps_clamp() {
         c.step_brightness(false);
     }
     assert_eq!(c.brightness, 0);
-    assert_eq!(Mode::Dark.next(), Mode::Solid);
+    assert_eq!(Mode::Dark.next(), Mode::Wave);
+    assert_eq!(Mode::Ripple.next(), Mode::Solid);
     assert_eq!(Mode::Solid.next(), Mode::Reactive);
 }
 
@@ -304,6 +318,7 @@ impl Rig {
             usb: self.usb,
             depth_view: self.depth_view,
             has_depth: self.has_depth,
+            pos: &GRID,
         };
         let plan = self.e.begin(&self.cfg, &inp);
         let mut f = Frame::BLACK;
@@ -828,6 +843,7 @@ fn slices_equal_a_whole_frame() {
             usb: Usb::Configured,
             depth_view: false,
             has_depth: 0,
+            pos: &GRID,
         };
         b.e.begin(&b.cfg, &inp);
         b.e.render(&b.cfg, &inp, 0, NUM_LEDS, &mut fb);
@@ -852,6 +868,7 @@ fn slices_equal_a_whole_frame() {
             usb: Usb::Configured,
             depth_view: false,
             has_depth: 0,
+            pos: &GRID,
         };
         b.e.begin(&b.cfg, &inp);
         b.e.render(&b.cfg, &inp, 0, NUM_LEDS, &mut fb);
@@ -1049,4 +1066,151 @@ fn leaving_the_depth_view_gives_back_exactly_the_normal_frames() {
         }
     }
     assert_eq!(a.cfg, b.cfg);
+}
+
+// ---- ambient modes (wave, aurora, ripple) ----
+
+#[test]
+fn every_mode_has_a_name_and_survives_the_page() {
+    let names: Vec<&str> = (0..Mode::COUNT)
+        .map(|v| Mode::from_u8(v).unwrap().name())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "solid", "reactive", "breathe", "dark", "wave", "aurora", "ripple"
+        ]
+    );
+    assert_eq!(Mode::from_u8(Mode::COUNT), None);
+    assert_eq!(LedConfig::DEFAULT.mode, Mode::Reactive, "the default stays");
+    for v in 0..Mode::COUNT {
+        let mut c = LedConfig::DEFAULT;
+        c.mode = Mode::from_u8(v).unwrap();
+        assert_eq!(LedConfig::from_page(&c.to_page()), Some(c));
+    }
+}
+
+#[test]
+fn ambient_modes_light_every_led_and_stay_under_the_cap() {
+    for mode in [Mode::Wave, Mode::Aurora, Mode::Ripple] {
+        for brightness in [LedConfig::DEFAULT.brightness, 40, 255] {
+            let mut r = Rig::new();
+            r.cfg.mode = mode;
+            r.cfg.brightness = brightness;
+            r.settle();
+            for _ in 0..200 {
+                let (plan, f) = r.frame();
+                assert!(plan.send);
+                assert!(
+                    f.0.iter().all(|c| !c.is_black()),
+                    "{mode:?} at {brightness}: a dark LED"
+                );
+                assert!(power::frame_ma(&f) <= power::MAX_TOTAL_MA, "{mode:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn ambient_base_colours_are_pastel_before_the_brightness() {
+    let rip = steno_leds::fx::Ripples::new();
+    for t in (0..60_000).step_by(250) {
+        for &p in &GRID {
+            for mode in [Mode::Wave, Mode::Aurora, Mode::Ripple] {
+                let c = ambient(mode, &rip, p, t);
+                let s = steno_leds::fx::saturation_pct(c);
+                assert!((30..=60).contains(&s), "{mode:?} {p:?} {t}: {c:?} {s} %");
+            }
+        }
+    }
+    assert_eq!(ambient(Mode::Reactive, &rip, GRID[0], 0), Rgb::BLACK);
+}
+
+#[test]
+fn the_wave_moves_smoothly_frame_to_frame_on_the_wire() {
+    for mode in [Mode::Wave, Mode::Aurora] {
+        let mut r = Rig::new();
+        r.cfg.mode = mode;
+        let mut prev = r.settle();
+        let mut changed = 0;
+        for _ in 0..1000 {
+            let f = r.frame().1;
+            for (a, b) in prev.0.iter().zip(f.0.iter()) {
+                let step =
+                    a.r.abs_diff(b.r)
+                        .max(a.g.abs_diff(b.g))
+                        .max(a.b.abs_diff(b.b));
+                assert!(step <= 2, "{mode:?}: {a:?} -> {b:?}");
+                changed += usize::from(a != b);
+            }
+            prev = f;
+        }
+        assert!(changed > 1000, "{mode:?} hardly moves: {changed}");
+    }
+}
+
+#[test]
+fn a_press_in_ripple_mode_starts_a_ring_at_its_key() {
+    let mut r = Rig::new();
+    let mut calm = Rig::new();
+    r.cfg.mode = Mode::Ripple;
+    calm.cfg.mode = Mode::Ripple;
+    r.settle();
+    calm.settle();
+    assert_eq!(r.e.ripples().live(r.now), 0);
+    let key = 13 * 2 + 6;
+    r.pressed = bit(key);
+    let (f, base) = (r.frame().1, calm.frame().1);
+    assert_eq!(r.e.ripples().live(r.now), 1);
+    assert_eq!(
+        r.e.ripples().level(GRID[key], r.now),
+        255,
+        "the ring starts at the key"
+    );
+    assert_ne!(f.0[key], base.0[key]);
+    assert_eq!(f.0[0], base.0[0], "far keys untouched at the start");
+    // held: no new ring; a release and a new press: a second one
+    r.frame();
+    calm.frame();
+    assert_eq!(r.e.ripples().live(r.now), 1);
+    r.pressed = 0;
+    r.frame();
+    calm.frame();
+    // about 260 ms on, the ring is two keys out and the pressed key is back to the wave
+    for _ in 0..13 {
+        r.frame();
+        calm.frame();
+    }
+    let (f, base) = (r.frame().1, calm.frame().1);
+    assert!(
+        lum(f.0[key + 2]) > lum(base.0[key + 2]),
+        "{:?} vs {:?}",
+        f.0[key + 2],
+        base.0[key + 2]
+    );
+    assert_eq!(f.0[key], base.0[key]);
+    r.pressed = bit(key);
+    r.frame();
+    calm.frame();
+    assert_eq!(r.e.ripples().live(r.now), 2);
+    // gone after its life
+    r.pressed = 0;
+    for _ in 0..120 {
+        r.frame();
+        calm.frame();
+    }
+    assert_eq!(r.e.ripples().live(r.now), 0);
+    assert_eq!(r.frame().1, calm.frame().1);
+}
+
+#[test]
+fn presses_start_no_ring_in_the_other_modes() {
+    for mode in [Mode::Wave, Mode::Aurora, Mode::Reactive] {
+        let mut r = Rig::new();
+        r.cfg.mode = mode;
+        r.settle();
+        r.pressed = bit(3);
+        r.frame();
+        assert_eq!(r.e.ripples().live(r.now), 0, "{mode:?}");
+    }
 }

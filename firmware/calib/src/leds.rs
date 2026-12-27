@@ -15,7 +15,7 @@ pub const USAGE: &str = "\
 leds (the 76 key LEDs; vendor protocol 6 addition):
   leds get                       settings and live state (power, current estimate, what is unsaved)
   leds on | off                  master switch (RAM; `leds save` keeps it)
-  leds set [--brightness 0-255] [--mode solid|reactive|breathe|dark] [--idle MINUTES (0 = never)]
+  leds set [--brightness 0-255] [--mode solid|reactive|breathe|dark|wave|aurora|ripple] [--idle MINUTES (0 = never)]
            [--sync gapped|free] [--cap MA (at most 250)] [--enabled on|off]
            [--color gaming|typing|steno|raw=RRGGBB ...]
   leds save                      write the settings to flash (one flash write)
@@ -56,10 +56,11 @@ fn parse_bool(v: &str) -> Result<bool, String> {
 }
 
 fn parse_mode(v: &str) -> Result<Mode, String> {
-    (0..Mode::COUNT)
-        .filter_map(Mode::from_u8)
-        .find(|m| m.name() == v)
-        .ok_or_else(|| format!("unknown mode {v:?} (solid, reactive, breathe, dark)"))
+    let modes = || (0..Mode::COUNT).filter_map(Mode::from_u8);
+    modes().find(|m| m.name() == v).ok_or_else(|| {
+        let names: Vec<&str> = modes().map(Mode::name).collect();
+        format!("unknown mode {v:?} ({})", names.join(", "))
+    })
 }
 
 fn parse_sync(v: &str) -> Result<Sync, String> {
@@ -352,6 +353,20 @@ mod tests {
         ] {
             assert!(parse(&args(bad)).is_err(), "{bad}");
         }
+        for (name, mode) in [
+            ("wave", Mode::Wave),
+            ("aurora", Mode::Aurora),
+            ("ripple", Mode::Ripple),
+        ] {
+            let Ok(Cmd::Set(Request::Set { mask, cfg, .. })) =
+                parse(&args(&format!("set --mode {name}")))
+            else {
+                panic!("{name}")
+            };
+            assert_eq!((mask, cfg.mode), (field::MODE, mode));
+        }
+        let err = parse(&args("set --mode plaid")).unwrap_err();
+        assert!(err.contains("wave, aurora, ripple"), "{err}");
     }
 
     #[test]

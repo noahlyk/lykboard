@@ -5,7 +5,11 @@
     clippy::missing_const_for_fn,
     clippy::too_many_lines
 )]
-#![allow(clippy::cast_possible_truncation, clippy::needless_range_loop)]
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::needless_range_loop
+)]
 
 use steno_common::keymap::led;
 use steno_common::keymaps::{KeymapSet, LAYER_BASE, LAYER_CMD, LAYER_FN, LAYER_MOUSE, LAYER_NAV};
@@ -47,6 +51,37 @@ fn the_chain_table_is_a_partial_permutation_and_has_the_inverse() {
         assert_eq!(KEY_OF_LED[l], NO_LED);
     }
     println!("LED chain: {LED_CHAIN_SOURCE}, {LED_COUNT} LEDs");
+}
+
+/// `LED_POS` is the chain file's `x`, `y` (tenths of a mm), chain order; every LED has its own place on the board.
+#[test]
+fn led_positions_are_the_chain_files() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../pcb/led-chain.json"
+    ))
+    .unwrap();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    for e in v.as_array().unwrap() {
+        let i = e["index"].as_u64().unwrap() as usize;
+        let tenths = |k: &str| (e[k].as_f64().unwrap() * 10.0).round() as u16;
+        assert_eq!(
+            (LED_POS[i].x, LED_POS[i].y),
+            (tenths("x"), tenths("y")),
+            "{e}"
+        );
+    }
+    // R1C1 (LED1) is the top-left key, half a pitch in from the key area's corner
+    assert_eq!((LED_POS[led("R1C1")].x, LED_POS[led("R1C1")].y), (96, 96));
+    for a in 0..LED_COUNT {
+        assert!(LED_POS[a].x < 2600 && LED_POS[a].y < 1300, "{a}");
+        for b in 0..a {
+            assert_ne!(LED_POS[a], LED_POS[b], "LEDs {a} and {b}");
+        }
+    }
+    for p in LED_POS.iter().skip(LED_COUNT) {
+        assert_eq!((p.x, p.y), (0, 0));
+    }
 }
 
 /// The committed chain file (`pcb/led-chain.json`) is the table: every entry, and no LED for any key it leaves out.

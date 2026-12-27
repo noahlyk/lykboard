@@ -67,16 +67,24 @@ fn main() {
     // The LED chain: key index -> LED index on the daisy chain (`ledmap.rs`).
     let chain_path = input("STENO_LED_CHAIN_JSON", "../../pcb/led-chain.json");
     println!("cargo:rerun-if-changed={}", chain_path.display());
-    let ids: Vec<String> = {
+    let (ids, key_pos): (Vec<String>, Vec<(f64, f64)>) = {
         let v: serde_json::Value = serde_json::from_str(&read(&layout_path)).unwrap();
         v["keys"]
             .as_array()
             .expect("layout.json keys")
             .iter()
-            .map(|k| k["id"].as_str().expect("key id").to_string())
-            .collect()
+            .map(|k| {
+                (
+                    k["id"].as_str().expect("key id").to_string(),
+                    (
+                        k["x"].as_f64().expect("key x"),
+                        k["y"].as_f64().expect("key y"),
+                    ),
+                )
+            })
+            .unzip()
     };
-    let (map, count, source) = led_chain(&ids, &chain_path);
+    let (map, count, source, chain_pos) = led_chain(&ids, &chain_path);
     let mut text = format!(
         "/// Where the table came from: `pcb/led-chain.json` or the layout order.\npub const LED_CHAIN_SOURCE: &str = {source:?};\n/// LEDs on the chain.\npub const LED_COUNT: usize = {count};\n/// Chain index of each key (key index = position in `layout.json`); `NO_LED` for a key without one.\npub const LED_OF_KEY: [u8; {}] = [",
         ids.len()
@@ -93,6 +101,34 @@ fn main() {
         .collect();
     text.push_str(&items.join(", "));
     text.push_str("];\n");
+    // Where each LED sits, chain order, tenths of a mm: the chain file's `x`, `y` when it has them, else the key's
+    // place in `layout.json` (the same coordinates: x right, y down from the top-left of the key area).
+    let tenths = |v: f64| {
+        assert!(
+            (0.0..6500.0).contains(&v),
+            "LED position {v} mm out of range"
+        );
+        (v * 10.0).round() as u16
+    };
+    let pos: Vec<String> = (0..count)
+        .map(|led| {
+            let (x, y) = chain_pos[led].unwrap_or_else(|| {
+                let k = map
+                    .iter()
+                    .position(|&m| m == led)
+                    .expect("every chain index has a key");
+                key_pos[k]
+            });
+            format!("({}, {})", tenths(x), tenths(y))
+        })
+        .collect();
+    text.push_str(
+        "/// Each LED's place on the board, chain order: (x, y) in tenths of a millimetre.\npub const LED_POS_CHAIN: [(u16, u16); ",
+    );
+    text.push_str(&count.to_string());
+    text.push_str("] = [");
+    text.push_str(&pos.join(", "));
+    text.push_str("];\n");
     fs::write(
         PathBuf::from(env::var("OUT_DIR").unwrap()).join("ledchain.rs"),
         text,
@@ -100,15 +136,18 @@ fn main() {
     .unwrap();
 }
 
-/// Key index -> chain index, the LED count, and where it came from. `pcb/led-chain.json` (a list of `{index, key,
-/// ref}`, the key as its id such as `R3C4`; a key may have no LED) when it exists, else the identity: chain order =
-/// row-major order of `layout.json`. Checked: indices are 0..count once each, keys at most once.
-fn led_chain(ids: &[String], path: &PathBuf) -> (Vec<usize>, usize, String) {
+/// Key index -> chain index, the LED count, where it came from, and each chain index's `x`, `y` (mm) if the file has
+/// them. `pcb/led-chain.json` (a list of `{index, key, ref}`, optionally `x`, `y`; the key as its id such as `R3C4`;
+/// a key may have no LED) when it exists, else the identity: chain order = row-major order of `layout.json`. Checked:
+/// indices are 0..count once each, keys at most once.
+type Chain = (Vec<usize>, usize, String, Vec<Option<(f64, f64)>>);
+fn led_chain(ids: &[String], path: &PathBuf) -> Chain {
     let Ok(text) = fs::read_to_string(path) else {
         return (
             (0..ids.len()).collect(),
             ids.len(),
             "layout order (no pcb/led-chain.json)".into(),
+            vec![None; ids.len()],
         );
     };
     let v: serde_json::Value =
@@ -124,6 +163,7 @@ fn led_chain(ids: &[String], path: &PathBuf) -> (Vec<usize>, usize, String) {
     let count = list.len();
     let mut map = vec![usize::MAX; ids.len()];
     let mut seen = vec![false; count];
+    let mut pos = vec![None; count];
     for e in list {
         let idx = e["index"]
             .as_u64()
@@ -142,6 +182,7 @@ fn led_chain(ids: &[String], path: &PathBuf) -> (Vec<usize>, usize, String) {
         assert!(!seen[idx], "{}: LED index {idx} used twice", path.display());
         seen[idx] = true;
         map[k] = idx;
+        pos[idx] = e["x"].as_f64().zip(e["y"].as_f64());
     }
-    (map, count, "pcb/led-chain.json".into())
+    (map, count, "pcb/led-chain.json".into(), pos)
 }

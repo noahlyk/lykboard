@@ -91,7 +91,7 @@ pub mod led {
     pub const TOGGLE: u8 = 0;
     pub const BRIGHTNESS_UP: u8 = 1;
     pub const BRIGHTNESS_DOWN: u8 = 2;
-    /// The next mode (solid, reactive, breathe, dark).
+    /// The next mode (solid, reactive, breathe, dark, wave, aurora, ripple, then solid again).
     pub const NEXT_MODE: u8 = 3;
     /// The depth view on or off (every key shows its travel, red to green; RAM only, off at power-up).
     pub const DEPTH_VIEW: u8 = 4;
