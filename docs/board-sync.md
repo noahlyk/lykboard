@@ -31,6 +31,7 @@ the board answers with its own. A job runs only when both sides set its bit.
 | 9 | `STROKE_HANDOFF` | the firmware drives a brain: while the brain cannot translate it sends strokes to keymux (below) |
 | 10 | `SETTINGS_SYNC` | always: the board answers `0x8D` (settings fingerprint) |
 | 11 | `STROKE_ECHO` | the firmware drives a brain: it reports what each stroke typed (`0x8F`, below) |
+| 12 | `KEYS_MIRROR` | the firmware drives a brain: the steno keys are mirrored on Plover HID for keymux's overlay (below) |
 
 **The caps are not fixed for a connection.** `STENO_ON_BOARD`, `DICT_OVERLAY` and `SOLVER_OFFLOAD` follow the brain,
 which is up seconds after the board and can reset on its own. keymux sends the hello again every second while
@@ -298,6 +299,29 @@ The board withdraws `STENO_ON_BOARD` from the agreed set for the push (`BrainSta
 over from the first stroke after the push's begin to the last before the brain comes back; strokes queued for a brain
 that was lost go too. keymux types nothing of the board's otherwise. Without keymux, the steno keys are plain keys
 while the brain is down, as before.
+
+### The keys as they go down: keymux's overlay
+
+With `KEYS_MIRROR` agreed the steno profile's Plover HID mode `off` (the default) acts as `mirror`: the brain
+translates and types as ever, and every change of the steno keys is also a Plover HID report on USB interface 7
+(`firmware/docs/hid-profiles.md`), sent from the scan that saw it. keymux reads that interface on a thread of its own
+for its overlay only: each key lights as it goes down and the chord stays lit when it comes up, until the stroke's
+0x8F echo puts what it typed on the tape. keymux types nothing from the reports.
+
+- keymux asks for the bit only while its reader has the board's Plover HID node open, and says hello again without it
+  when it stops; keymux gone (3 s without a request) turns the mirror off too.
+- Starting or stopping mid-chord splits nothing: a key already down when the reports start stays out until it is up,
+  and stopping sends one all-up report. The brain's strokes are the same with or without the mirror.
+- The mirror carries the board's lyk keys, not only Plover's 23: the join key `+` on `T`/`G` as `X1`/`X2`, the vowel
+  key `ə` on `Q` as `X3`, every `*` and `#` as their key (`steno_common::plover::MAP`). keymux maps them onto its lyk
+  layer's keys, so the overlay draws the chord in lyk notation exactly as for keymux's own steno (W E R F with the
+  thumbs and J: `FLOUR`, not `TPHROUR`); `hands/tests/scankeys.rs` checks every key against `StenoMap::LYK`, and
+  keymux's `lykboard::mirror` tests the rendering.
+- A steno profile set to `machine` or `mirror` on the board (`lykboard-calib stroke plover set`, for Plover on another
+  PC) keeps that mode.
+- The board's profile switches reach keymux at once as event `0x70` (`[2]` the slot), on the vendor interface:
+  keymux shows the overlay's steno layer on a switch into the steno slot and hides it on a switch out, without
+  waiting for its heartbeat.
 
 ### What the board's strokes typed: keymux's overlay
 

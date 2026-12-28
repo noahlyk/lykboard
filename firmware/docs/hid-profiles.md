@@ -575,7 +575,8 @@ fitted), `NoBrain` (15) to updates and the ROM loader. Without keymux nothing wa
 **Capabilities** (hello `[2..6]`; a job runs only when both sides set its bit): bit 0 `CMD` keys, 1 profile
 events, 2 Unicode, 3 steno on the board (the brain is up with a dictionary: keymux passes the board's keys
 through), 4 solver offload, 5 brain update, 6 ROM loader; tag-team version 3 adds 7 dictionary overlay, 8 board
-keymap (the board's typing is final: keymux backs off), 9 stroke handoff, 10 settings sync (`docs/board-sync.md`). keymux counts as there for 3 s after any request or
+keymap (the board's typing is final: keymux backs off), 9 stroke handoff, 10 settings sync, 11 stroke echo, 12 keys mirror
+(the steno keys also on Plover HID while keymux asks, for its overlay; `docs/board-sync.md`). keymux counts as there for 3 s after any request or
 heartbeat (0x62); then the agreed set is 0 and the brain is told so.
 
 **Updates** (0x83): begin, then chunks of up to 56 bytes in order (`offset` = bytes sent before), then commit. The

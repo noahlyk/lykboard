@@ -145,6 +145,12 @@ pub mod caps {
     pub const SETTINGS_SYNC: u32 = 1 << 10;
     /// The board sends each stroke its brain translated with what it typed (0x8F), so keymux can show it.
     pub const STROKE_ECHO: u32 = 1 << 11;
+    /// The board mirrors its steno keys on Plover HID (USB interface 7) as they go down and come up, while its brain
+    /// translates and types as ever: the steno profile's Plover HID mode is `Mirror` where it was `Off`. keymux
+    /// reads the reports for its overlay only (each key lit as it goes down) and types nothing from them; what the
+    /// stroke typed still comes as 0x8F. Off again when keymux stops asking (a hello without the bit, or keymux
+    /// gone).
+    pub const KEYS_MIRROR: u32 = 1 << 12;
 }
 
 /// Text bytes one [`StrokeEcho`] carries.

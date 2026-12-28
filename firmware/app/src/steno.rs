@@ -139,6 +139,8 @@ pub fn filter(
             now_us,
         });
         s.keys.set_quiet(quiet);
+        // keymux's overlay asks for the steno keys as they change: Plover HID mirrors them
+        s.keys.set_keys_mirror(s.tagteam.keys_mirror(ms));
         s.keys.scan_layers(
             &mut s.link,
             slot == STENO_SLOT,

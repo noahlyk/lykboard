@@ -138,6 +138,8 @@ pub struct ScanKeys {
     machine: bool,
     /// Nothing may reach the host (dry mode)
     quiet: bool,
+    /// keymux's overlay wants the steno keys on Plover HID: `Off` reads as `Mirror`
+    keys_mirror: bool,
 }
 
 impl Default for ScanKeys {
@@ -162,7 +164,16 @@ impl ScanKeys {
             plover_out: None,
             machine: false,
             quiet: false,
+            keys_mirror: false,
         }
+    }
+
+    /// keymux's overlay asks for the steno keys (`caps::KEYS_MIRROR`, `TagTeam::keys_mirror`): the steno profile's
+    /// Plover HID mode `Off` is `Mirror` meanwhile (the brain types as ever, the keys are also reported as they
+    /// change). Mid-chord is fine both ways: a key already down when the reports start stays out until it is up, and
+    /// stopping sends one all-up report.
+    pub const fn set_keys_mirror(&mut self, on: bool) {
+        self.keys_mirror = on;
     }
 
     /// Dry mode (or the hold-off after it): from the next scan on no strokes and no Plover keys, see the module.
@@ -304,6 +315,11 @@ impl ScanKeys {
         layers: &mut impl Layers,
         ms: u32,
     ) -> Scan {
+        let mode = if self.keys_mirror && mode == PloverMode::Off {
+            PloverMode::Mirror
+        } else {
+            mode
+        };
         // A key still held after its stroke was committed (depth mode) is a finger on the board too
         let any_down = keys.contains(&true) || self.depth.busy();
         if calibrating {

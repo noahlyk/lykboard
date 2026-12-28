@@ -259,7 +259,11 @@ impl TagTeam {
             | caps::BOARD_KEYMAP
             | caps::SETTINGS_SYNC;
         if self.fitted {
-            c |= caps::BRAIN_UPDATE | caps::ROM_LOADER | caps::STROKE_HANDOFF | caps::STROKE_ECHO;
+            c |= caps::BRAIN_UPDATE
+                | caps::ROM_LOADER
+                | caps::STROKE_HANDOFF
+                | caps::STROKE_ECHO
+                | caps::KEYS_MIRROR;
         }
         // The brain cannot translate while its dictionary is rewritten: steno is not on the board then
         if alive && self.brain.caps & sl::caps::ENGINE != 0 && !self.dict_updating() {
@@ -324,6 +328,12 @@ impl TagTeam {
             .encode();
             self.push(report);
         }
+    }
+
+    /// keymux wants the steno keys mirrored on Plover HID for its overlay (`caps::KEYS_MIRROR` agreed, keymux there):
+    /// [`crate::scankeys::ScanKeys::set_keys_mirror`].
+    pub fn keys_mirror(&self, now_ms: u32) -> bool {
+        self.agreed(true, now_ms) & caps::KEYS_MIRROR != 0
     }
 
     /// The jobs agreed with keymux now (0 when keymux is not there).
