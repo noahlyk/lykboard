@@ -11,7 +11,7 @@ use core::ptr;
 use embassy_stm32::pac;
 use pac::gpio::vals::{Moder, Ot, Pupdr};
 use radio_link::pins::f723 as pins;
-use steno_common::power::{CellWatch, ChargeLight as Light};
+use steno_common::power::{Boot, BootCheck, CellWatch, ChargeLight as Light, Switch};
 
 /// `(UART8, RX pin, TX pin)` from the peripherals (`pins::RADIO_RX`, `RADIO_TX`).
 #[macro_export]
@@ -295,6 +295,15 @@ pub fn stop_init() {
 /// Stop mode for about `ms` (or until a wake pin changes), then the PLL back as it was. Every clock but the LSI
 /// stands still, the embassy time driver included: the caller adds `ms` to its own clock.
 pub fn stop(ms: u32) {
+    stop_unless(ms, || false);
+}
+
+/// [`stop`], unless `awake` says otherwise just before the chip would stop: then it returns at once.
+///
+/// `awake` is asked after the event register has been cleared, so a wake pin that changes after it was asked ends the
+/// Stop (the change sets the event register again), and one that changed before is in what it reads. Nothing that
+/// `awake` watches through a wake pin can be slept through.
+pub fn stop_unless(ms: u32, awake: impl Fn() -> bool) {
     let rtc = pac::RTC;
     rtc.wpr().write(|w| w.set_key(0xCA));
     rtc.wpr().write(|w| w.set_key(0x53));
@@ -318,10 +327,12 @@ pub fn stop(ms: u32) {
         // SAFETY: the system control block's SLEEPDEEP bit only chooses what WFE enters.
         let mut scb = unsafe { cortex_m::Peripherals::steal() }.SCB;
         scb.set_sleepdeep();
-        // clear a stale event, then wait for ours
+        // clear a stale event (with the event register set, WFE only clears it), then wait for ours
         cortex_m::asm::sev();
         cortex_m::asm::wfe();
-        cortex_m::asm::wfe();
+        if !awake() {
+            cortex_m::asm::wfe();
+        }
         scb.clear_sleepdeep();
         restore_clocks();
     });
@@ -350,7 +361,7 @@ fn restore_clocks() {
 // ---------------------------------------------------------------------------------------------------------------
 // Off by the switch while the chip still has power
 
-/// At power-up: true when the switch is out, judged by `power::Switch` (armed from the start).
+/// At power-up: true when the switch is out, judged by `power::BootCheck`.
 ///
 /// Out is `power::SWITCH_OFF_MS` of low with a cell known (no USB 5 V, or the cell voltage high during the out), else
 /// `power::SWITCH_OFF_NOCELL_MS` without a break. False at the first reading in. So at most about 0.7 s.
@@ -361,15 +372,14 @@ fn restore_clocks() {
 pub fn switched_off_at_boot(cpu_hz: u32) -> bool {
     input(pins::SWITCH_SENSE, Pupdr::FLOATING);
     let on_cell = !usb_power_at_boot(cpu_hz);
-    let mut switch = steno_common::power::Switch::armed();
+    let mut check = BootCheck::new();
     let mut t = 0;
     loop {
-        if switch_on() {
-            return false;
-        }
-        switch.update(t, false, battery_mv_once(), on_cell);
-        if switch.off() {
-            return true;
+        let on = switch_on();
+        match check.update(t, on, if on { None } else { battery_mv_once() }, on_cell) {
+            Boot::On => return false,
+            Boot::Off => return true,
+            Boot::Undecided => {}
         }
         crate::watchdog::pet();
         crate::delay_us(BOOT_SAMPLE_MS * 1000, cpu_hz);
@@ -381,10 +391,11 @@ pub fn switched_off_at_boot(cpu_hz: u32) -> bool {
 const BOOT_SAMPLE_MS: u32 = 10;
 
 // The off loop wakes every `power::CELL_WAKE_MIN_MS` to `CELL_WAKE_MAX_MS` (at most 1 s) to feed the watchdog
-// (`crash::WATCHDOG_TIMEOUT_US`, 4 s) and read the cell. Both run from the LSI, so its spread (17 to 47 kHz) stretches
-// them alike.
-/// The switch is read this often while it reads in, until it has for `power::SWITCH_ON_MS`.
-const ON_SAMPLE_MS: u32 = 10;
+// (`crash::WATCHDOG_TIMEOUT_US`, 4 s) and read the cell, and at once when the switch moves (its EXTI event, which
+// `stop_unless` cannot sleep through). Both timers run from the LSI, so its spread (17 to 47 kHz) stretches them alike.
+/// While the switch reads in the off loop stays awake and reads it this often (busy-waiting on the core clock, so the
+/// time is exact), until it has read in for `power::SWITCH_ON_MS` without a break.
+const ON_SAMPLE_MS: u32 = 1;
 /// The charge light (LED1, the first of the chain, under T3) while off on USB: dim red charging, dim green charged.
 #[cfg(not(feature = "led-stb"))]
 const CHARGE_LEVEL: u8 = 12;
@@ -393,7 +404,6 @@ const CHARGE_LEVEL: u8 = 12;
 const LED_SETTLE_MS: u32 = 20;
 
 /// The core clock now, from the PLL factors and the AHB divider (the cell and USB boots differ).
-#[cfg(not(feature = "led-stb"))]
 fn hclk_hz() -> u32 {
     let pll = pac::RCC.pllcfgr().read().0;
     let (m, n, p) = (pll & 0x3F, (pll >> 6) & 0x1FF, 2 * (((pll >> 16) & 3) + 1));
@@ -480,8 +490,9 @@ const fn show(_: Light, _: &mut bool) {}
 /// holds the supply up.) So everything that draws or talks goes down: interrupts masked, LEDs off, USB detached (the
 /// host sees the keyboard unplugged), sensors and muxes off with the selects low, ADCs off, radio held in reset, brain
 /// off. The chip then waits in Stop mode (every clock but the LSI stopped, a fraction of a milliampere), waking about
-/// once a second for the watchdog. When the switch reads in again (for `power::SWITCH_ON_MS`) it resets and boots as
-/// from power-up.
+/// once a second for the watchdog, and at once when the switch moves. When the switch reads in again (for
+/// `power::SWITCH_ON_MS` without a break, judged by `power::Switch`) it resets and boots as from power-up; the
+/// power-up check then reads the switch again, so a press out during the restart still ends off.
 ///
 /// While USB is in, LED1 (under T3) is a dim charge light: red while the charger's CHG pin says charging, green when
 /// it has stopped (charged). Dark without USB, with no cell fitted (`power::CellWatch` on the cell voltage, read at
@@ -528,16 +539,22 @@ pub fn power_off() -> ! {
             let light = steno_common::power::charge_light(usb_power(), charging(), cell.verdict());
             show(light, &mut led_on);
         }
-        stop(cell.wake_ms());
-        // back in (held briefly against a glitch)
-        let mut held = 0;
-        while switch_on() {
-            if held >= steno_common::power::SWITCH_ON_MS {
+        // asleep until the next cell reading, or at once when the switch moves; not at all if it already reads in
+        stop_unless(cell.wake_ms(), switch_on);
+        // back in: judged by `power::Switch` (in for SWITCH_ON_MS without a break), awake, read every millisecond
+        let (mut switch, mut t) = (Switch::out(), 0);
+        loop {
+            let on = switch_on();
+            switch.update(t, on, None, true);
+            if switch.is_in() {
                 cortex_m::peripheral::SCB::sys_reset();
             }
+            if !on {
+                break;
+            }
             crate::watchdog::pet();
-            stop(ON_SAMPLE_MS);
-            held += ON_SAMPLE_MS;
+            crate::delay_us(ON_SAMPLE_MS * 1000, hclk_hz());
+            t += ON_SAMPLE_MS;
         }
     }
 }

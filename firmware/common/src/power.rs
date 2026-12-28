@@ -23,7 +23,12 @@
 //!   `RECOVER_MV`.
 //! - The switch is judged by `Switch` the same with or without a cell: out for 30 ms is off when a cell is known (no
 //!   USB, or the cell voltage reads high while the sense is low), else out for 700 ms without a break (no cell: the
-//!   charger's battery detection makes the sense dip for about 250 ms twice a second).
+//!   charger's battery detection makes the sense dip for about 250 ms twice a second). A judged out counts from the
+//!   first reading after power-up (no "armed" wait), so the last of a quick run of presses always wins.
+//! - A shutdown waits for flash work in flight (`Drain`, `Inputs::flash_busy`): a brain flash step not yet answered,
+//!   a board flags save not yet done. At most `DRAIN_MAX_MS`, nothing when nothing is in flight; meanwhile everything
+//!   runs on and no new flash work starts (`Plan::closing`). The switch back in during the wait cancels it.
+//! - The power-up check is `BootCheck`; the off loop judges the way back in with `Switch::out`.
 //! - Switched off on USB, the charge light is dark when the cell voltage shows the charger's no-battery pattern
 //!   (`CellWatch`), else red / green from the charger's CHG pin (`charge_light`).
 
@@ -100,11 +105,6 @@ pub const SWITCH_CELL_MV: u16 = 3000;
 /// ... and taken at least this long into the out: before that the divider's capacitor may still hold the high phase
 /// of a no-cell cycle (see [`SWITCH_CELL_MV`]).
 pub const SWITCH_CELL_LAG_MS: u32 = 30;
-/// The switch must be judged in this long before an out can shut the keyboard down.
-///
-/// Against power-up noise; the [`Switch::armed`] power-up check covers an out at power-up. A no-cell low does not
-/// count as out, so it does not break this.
-pub const SWITCH_ARM_MS: u32 = 1000;
 /// Out (judged), the switch reading in this long is in again; the off loop restarts the keyboard after the same time
 /// (out is a solid 0 V, so any high is the switch; a no-cell high lasts about 250 ms).
 pub const SWITCH_ON_MS: u32 = 50;
@@ -117,8 +117,11 @@ const _: () =
 ///   [`SWITCH_CELL_MV`] taken [`SWITCH_CELL_LAG_MS`] or more into the low), else for [`SWITCH_OFF_NOCELL_MS`] without a
 ///   break.
 /// - In again: the sense high for [`SWITCH_ON_MS`].
-/// - Armed: judged in for [`SWITCH_ARM_MS`] (or from the start, [`Switch::armed`]). Only an armed switch is
-///   [`off`](Switch::off).
+///
+/// A judged out is [`off`](Switch::off) at once, from the first reading on: there is no "armed" wait after power-up.
+/// (There was one, 1 s in before an out counted: an out within the first second after a boot, the last of a quick run
+/// of presses, then left the keyboard on with the switch out for good. The debounce times above already ignore every
+/// glitch and every no-cell dip.)
 ///
 /// Readings may come in any order with the sense: the divider's capacitor is slower (a no-cell high needs about 55 ms
 /// or more to read 3 V) than any caller samples the sense (25 ms at most), so a high reading cannot slip into a
@@ -130,27 +133,22 @@ pub struct Switch {
     /// A cell reading during this low proved a cell.
     cell_seen: bool,
     out: bool,
-    /// Judged in since (the start of the high run that brought it in); `None` while out or before the first reading.
-    in_since: Option<u32>,
-    armed: bool,
 }
 
 impl Switch {
-    /// At power-up, before the switch has been in for [`SWITCH_ARM_MS`]: an out does not shut down yet.
+    /// Judged in until the readings say otherwise.
     pub const fn new() -> Self {
         Self {
             run: None,
             cell_seen: false,
             out: false,
-            in_since: None,
-            armed: false,
         }
     }
 
-    /// The power-up check: an out shuts down at once.
-    pub const fn armed() -> Self {
+    /// Judged out until the sense has read in for [`SWITCH_ON_MS`]: the off loop's judge.
+    pub const fn out() -> Self {
         Self {
-            armed: true,
+            out: true,
             ..Self::new()
         }
     }
@@ -159,9 +157,6 @@ impl Switch {
     /// last call, if any (a reading from before must not be passed again). `on_cell`: no USB 5 V, so the board runs
     /// from a cell and one is fitted.
     pub const fn update(&mut self, now: u32, on: bool, cell_mv: Option<u16>, on_cell: bool) {
-        if self.run.is_none() && !self.out {
-            self.in_since = Some(now);
-        }
         let since = match self.run {
             Some((level, t)) if level == on => t,
             _ => {
@@ -174,7 +169,6 @@ impl Switch {
         if on {
             if self.out && held >= SWITCH_ON_MS {
                 self.out = false;
-                self.in_since = Some(since);
             }
         } else if !self.out {
             if let Some(mv) = cell_mv
@@ -190,13 +184,7 @@ impl Switch {
             };
             if held >= delay {
                 self.out = true;
-                self.in_since = None;
             }
-        }
-        if let Some(t) = self.in_since
-            && now.wrapping_sub(t) >= SWITCH_ARM_MS
-        {
-            self.armed = true;
         }
     }
 
@@ -205,13 +193,112 @@ impl Switch {
         !self.out
     }
 
-    pub const fn is_armed(&self) -> bool {
-        self.armed
+    /// Judged out: shut the keyboard down.
+    pub const fn off(&self) -> bool {
+        self.out
+    }
+}
+
+/// What the power-up check says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Boot {
+    /// Not yet: read again.
+    Undecided,
+    /// The switch reads in: boot.
+    On,
+    /// The switch is out: off at once, before USB starts.
+    Off,
+}
+
+/// The power-up check (the app's and the one-key image's): the switch's first reading in boots at once; an out is
+/// judged by [`Switch`] (so at most [`SWITCH_OFF_NOCELL_MS`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BootCheck {
+    switch: Switch,
+}
+
+impl BootCheck {
+    pub const fn new() -> Self {
+        Self {
+            switch: Switch::new(),
+        }
     }
 
-    /// Armed and judged out: shut the keyboard down.
-    pub const fn off(&self) -> bool {
-        self.armed && self.out
+    /// One reading, as [`Switch::update`].
+    pub const fn update(
+        &mut self,
+        now: u32,
+        on: bool,
+        cell_mv: Option<u16>,
+        on_cell: bool,
+    ) -> Boot {
+        if on {
+            return Boot::On;
+        }
+        self.switch.update(now, false, cell_mv, on_cell);
+        if self.switch.off() {
+            Boot::Off
+        } else {
+            Boot::Undecided
+        }
+    }
+}
+
+/// The longest a shutdown (or the restart that follows a plug or unplug) waits for flash work in flight.
+///
+/// The work: a step of a brain update (begin, chunk, commit) or a dictionary overlay write or clear the brain has
+/// not answered yet, or a save of the board flags not yet done. The F723 gives each brain step 3 s
+/// (`steno_hands::tagteam::STEP_MS`, `DICT_MS`) before it calls it failed, so waiting longer could not help. Nothing in
+/// flight: no wait at all.
+pub const DRAIN_MAX_MS: u32 = 3000;
+
+/// What to do about a shutdown (or a restart) the power rules ask for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Go {
+    /// Nothing asked: run on.
+    Run,
+    /// Asked, flash work in flight: run on, start no new flash work, ask again.
+    Wait,
+    /// Go now.
+    Now,
+}
+
+/// Holds a shutdown back while flash work is in flight, at most [`DRAIN_MAX_MS`].
+///
+/// Asked again after it stopped being asked (the switch back in, then out again), the wait starts over: it never
+/// carries over a press.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Drain {
+    since: Option<u32>,
+}
+
+impl Drain {
+    pub const fn new() -> Self {
+        Self { since: None }
+    }
+
+    /// `want`: the rules ask to go; `busy`: flash work is in flight that a cut would interrupt.
+    pub const fn step(&mut self, now: u32, want: bool, busy: bool) -> Go {
+        if !want {
+            self.since = None;
+            return Go::Run;
+        }
+        let since = if let Some(t) = self.since {
+            t
+        } else {
+            self.since = Some(now);
+            now
+        };
+        if !busy || now.wrapping_sub(since) >= DRAIN_MAX_MS {
+            Go::Now
+        } else {
+            Go::Wait
+        }
+    }
+
+    /// Asked and waiting: no new flash work may start.
+    pub const fn waiting(&self) -> bool {
+        self.since.is_some()
     }
 }
 
@@ -245,6 +332,9 @@ pub struct Inputs {
     pub battery_mv: Option<u16>,
     /// A key is down or deeper than `WAKE_DEPTH`.
     pub activity: bool,
+    /// Flash work is in flight that a cut would interrupt (a brain flash step not yet answered, a board flags save
+    /// not yet done): a shutdown waits for it, at most [`DRAIN_MAX_MS`] ([`Drain`]).
+    pub flash_busy: bool,
 }
 
 /// What to do until the next call.
@@ -267,6 +357,8 @@ pub struct Plan {
     pub leds: bool,
     /// Switched off while the chip still has power: shut everything down and wait in Stop mode for the switch.
     pub shut_down: bool,
+    /// A shutdown waits for flash work in flight: start no new flash work (brain updates, dictionary writes).
+    pub closing: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -282,6 +374,7 @@ pub struct Power {
     /// The switch out means off on USB too (the stored board flag; off: the cable wins).
     switch_off_wired: bool,
     switch: Switch,
+    drain: Drain,
 }
 
 impl Power {
@@ -296,6 +389,7 @@ impl Power {
             bench_radio: false,
             switch_off_wired: false,
             switch: Switch::new(),
+            drain: Drain::new(),
         }
     }
 
@@ -390,7 +484,8 @@ impl Power {
         }
         self.switch
             .update(i.now, i.switch_on, i.battery_mv, !i.vbus);
-        if self.switch.off() && (self.switch_off_wired || source == Source::Battery) {
+        let off = self.switch.off() && (self.switch_off_wired || source == Source::Battery);
+        if self.drain.step(i.now, off, i.flash_busy) == Go::Now {
             return Plan {
                 source,
                 tier: Tier::Off,
@@ -402,8 +497,13 @@ impl Power {
                 brain: false,
                 leds: false,
                 shut_down: true,
+                closing: true,
             };
         }
+        // Waiting for flash work before a shutdown: everything runs on as if the switch were still in (the brain
+        // above all, so that it can finish), only no new flash work starts.
+        let closing = self.drain.waiting();
+        let switch_in = self.switch.is_in() || closing;
         if source == Source::Wired {
             return Plan {
                 source,
@@ -416,9 +516,10 @@ impl Power {
                 brain: true,
                 leds: false,
                 shut_down: false,
+                closing,
             };
         }
-        let tier = if !self.switch.is_in() {
+        let tier = if !switch_in {
             Tier::Off
         } else if self.empty {
             Tier::Empty
@@ -452,6 +553,7 @@ impl Power {
             brain: matches!(tier, Tier::Active | Tier::Pause | Tier::Idle),
             leds: tier == Tier::Active && (source == Source::Charger || self.led_ok),
             shut_down: false,
+            closing,
         }
     }
 }

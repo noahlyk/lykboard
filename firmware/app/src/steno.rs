@@ -311,6 +311,17 @@ pub fn set_settings(fp: steno_protocol::dict::Fingerprint) {
     STENO.lock(|s| s.borrow_mut().tagteam.settings = fp);
 }
 
+/// A step that writes the brain's flash is in flight (`TagTeam::flash_busy`): a shutdown or a restart waits for it,
+/// at most `power::DRAIN_MAX_MS`.
+pub fn brain_flash_busy() -> bool {
+    STENO.lock(|s| s.borrow().tagteam.flash_busy())
+}
+
+/// A shutdown or a restart waits for the brain's flash work: no new work is taken meanwhile (`TagTeam::set_closing`).
+pub fn set_closing(on: bool) {
+    STENO.lock(|s| s.borrow_mut().tagteam.set_closing(on));
+}
+
 /// keymux's heartbeat (0x62) counts as keymux being there.
 pub fn host_seen(ms: u32) {
     STENO.lock(|s| s.borrow_mut().tagteam.host_seen(ms));
@@ -332,10 +343,18 @@ mod task {
     use embassy_stm32::{bind_interrupts, dma, exti, interrupt, mode::Async, peripherals, usart};
     use embassy_time::{Duration, Timer, with_timeout};
     use lykboard_board::brain_link::{BrainLink, ROM_BAUD};
+    #[cfg(feature = "wireless")]
+    use steno_common::power::{Drain, Go};
     use steno_hands::link::Event;
     use steno_hands::tagteam::RomCmd;
     use steno_hands::watch::BrainWatch;
     use steno_protocol::link::{CommandKind, FRAME_LEN};
+
+    /// Wireless: the power plan lets the brain run.
+    #[cfg(feature = "wireless")]
+    fn wanted() -> bool {
+        crate::wireless::BRAIN_WANTED.load(core::sync::atomic::Ordering::Relaxed)
+    }
 
     /// What DMA1 moves for the brain: SPI frames both ways, the ROM loader's UART out and its receive ring. In
     /// SRAM1 (section `.dma`, memory.x): DMA1 cannot reach the DTCM where statics and task state live.
@@ -390,17 +409,25 @@ mod task {
     ) -> ! {
         restart(&mut link, false).await;
         let mut watch = BrainWatch::new();
+        // The brain's reset waits for a flash step in flight (at most `power::DRAIN_MAX_MS`)
+        #[cfg(feature = "wireless")]
+        let mut drain = Drain::new();
         loop {
-            // Wireless on the cell: the brain is in reset unless the steno profile needs it
+            // Wireless on the cell: the brain is in reset unless the steno profile needs it. A flash step in flight
+            // finishes first: the link keeps running below until it is answered.
             #[cfg(feature = "wireless")]
-            if !crate::wireless::BRAIN_WANTED.load(core::sync::atomic::Ordering::Relaxed) {
-                link.hold_reset();
-                while !crate::wireless::BRAIN_WANTED.load(core::sync::atomic::Ordering::Relaxed) {
-                    Timer::after_millis(20).await;
+            {
+                let busy = STENO.lock(|s| s.borrow().tagteam.flash_busy());
+                if drain.step(super::super::now_ms(), !wanted(), busy) == Go::Now {
+                    link.hold_reset();
+                    while !wanted() {
+                        Timer::after_millis(20).await;
+                    }
+                    drain = Drain::new();
+                    restart(&mut link, false).await;
+                    watch = BrainWatch::new();
+                    continue;
                 }
-                restart(&mut link, false).await;
-                watch = BrainWatch::new();
-                continue;
             }
             // A brain that stopped answering is reset (bounded, and never during an update or recovery)
             let now = super::super::now_ms();

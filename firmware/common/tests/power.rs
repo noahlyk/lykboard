@@ -19,6 +19,7 @@ const fn inputs(now: u32) -> Inputs {
         switch_on: true,
         battery_mv: Some(3900),
         activity: false,
+        flash_busy: false,
     }
 }
 
@@ -41,9 +42,9 @@ fn the_cable_wins_whatever_the_switch_says() {
     }
 }
 
-/// The board flag: off (the default) the cable wins; on, the switch out shuts the keyboard down on USB too. The switch
-/// counts once it has been in for `SWITCH_ARM_MS`, then out for `SWITCH_OFF_MS` (the cell reading 3.9 V proves a
-/// cell). On the cell a switch that reads out always shuts down (the hardware should already have cut it).
+/// The board flag: off (the default) the cable wins; on, the switch out shuts the keyboard down on USB too, out for
+/// `SWITCH_OFF_MS` (the cell reading 3.9 V proves a cell). On the cell a switch that reads out always shuts down (the
+/// hardware should already have cut it).
 #[test]
 fn the_switch_can_win_over_the_cable() {
     const { assert!(SWITCH_OFF_MS <= 50, "off must feel instant") }
@@ -57,20 +58,14 @@ fn the_switch_can_win_over_the_cable() {
     assert!(!p.switch_off_wired() && !Power::default().switch_off_wired());
     // default: switched off on a host, still the wired keyboard
     p.update(&host(0, true));
-    for now in [SWITCH_ARM_MS, SWITCH_ARM_MS + 1, 60_000] {
+    for now in [1000, 1001, 60_000] {
         let plan = p.update(&host(now, false));
         assert_eq!((plan.tier, plan.shut_down), (Tier::Full, false));
     }
     let mut p = Power::new();
     p.set_switch_off_wired(true);
-    // not armed yet: in, a dip, in again, then out before a full second in: nothing
-    assert!(!p.update(&host(0, true)).shut_down);
-    assert!(!p.update(&host(500, false)).shut_down);
-    assert!(!p.update(&host(500 + SWITCH_OFF_MS, false)).shut_down);
-    assert!(!p.update(&host(600, true)).shut_down);
-    assert!(!p.update(&host(600 + SWITCH_ARM_MS - 1, true)).shut_down);
-    // armed now; out: not before SWITCH_OFF_MS, then off
-    let t = 600 + SWITCH_ARM_MS;
+    // in, then out: not before SWITCH_OFF_MS, then off
+    let t = 600;
     assert!(!p.update(&host(t, true)).shut_down);
     assert!(!p.update(&host(t + 100, false)).shut_down);
     assert!(
@@ -81,11 +76,11 @@ fn the_switch_can_win_over_the_cable() {
     assert!(off.shut_down);
     assert_eq!(off.tier, Tier::Off);
     assert!(!off.radio && !off.link && !off.brain && !off.leds && !off.stop);
-    // a dip shorter than SWITCH_OFF_MS while armed does nothing
+    // a dip shorter than SWITCH_OFF_MS does nothing
     let mut p = Power::new();
     p.set_switch_off_wired(true);
     p.update(&host(0, true));
-    let t = SWITCH_ARM_MS;
+    let t = 1000;
     assert!(!p.update(&host(t, true)).shut_down);
     assert!(!p.update(&host(t + 1, false)).shut_down);
     assert!(!p.update(&host(t + 1 + SWITCH_OFF_MS - 1, false)).shut_down);
@@ -101,8 +96,8 @@ fn the_switch_can_win_over_the_cable() {
             ..inputs(now)
         };
         p.update(&charger(0, true));
-        p.update(&charger(ENUMERATE_MS + SWITCH_ARM_MS, true));
-        let at = ENUMERATE_MS + SWITCH_ARM_MS + 10;
+        p.update(&charger(ENUMERATE_MS + 1000, true));
+        let at = ENUMERATE_MS + 1000 + 10;
         p.update(&charger(at, false));
         let plan = p.update(&charger(at + SWITCH_OFF_MS, false));
         assert_eq!(
@@ -119,11 +114,10 @@ fn the_switch_can_win_over_the_cable() {
             ..inputs(now)
         };
         p.update(&cell(0, true));
-        p.update(&cell(SWITCH_ARM_MS, true));
-        assert!(!p.update(&cell(SWITCH_ARM_MS + 5, false)).shut_down);
+        p.update(&cell(1000, true));
+        assert!(!p.update(&cell(1005, false)).shut_down);
         assert!(
-            p.update(&cell(SWITCH_ARM_MS + 5 + SWITCH_OFF_MS, false))
-                .shut_down,
+            p.update(&cell(1005 + SWITCH_OFF_MS, false)).shut_down,
             "{flag}"
         );
     }
@@ -400,6 +394,7 @@ fn the_bench_radio_flag_defaults_off_and_changes_only_the_link_of_the_wired_plan
             brain: true,
             leds: false,
             shut_down: false,
+            closing: false,
         }
     );
     p.set_bench_radio(true);
@@ -711,7 +706,6 @@ fn with_no_cell_the_detection_dips_never_switch_off() {
                         "{high}/{low} tau {tau} every {every}: out at {t}"
                     );
                 }
-                assert!(b.switch.is_armed(), "the dips do not keep it from arming");
             }
         }
     }
@@ -770,16 +764,15 @@ fn with_no_cell_the_switch_out_is_off_within_the_longer_delay() {
 fn without_cell_readings_off_takes_the_longer_delay() {
     let mut s = Switch::new();
     s.update(0, true, None, false);
-    s.update(SWITCH_ARM_MS, true, None, false);
-    assert!(s.is_armed());
-    let t = SWITCH_ARM_MS + 10;
+    s.update(1000, true, None, false);
+    let t = 1010;
     s.update(t, false, None, false);
     s.update(t + SWITCH_OFF_NOCELL_MS - 1, false, None, false);
     assert!(s.is_in());
     s.update(t + SWITCH_OFF_NOCELL_MS, false, None, false);
     assert!(s.off());
     // a flat cell (under SWITCH_CELL_MV) proves nothing: the longer delay too
-    let mut s = Switch::armed();
+    let mut s = Switch::new();
     s.update(0, false, Some(2900), false);
     s.update(SWITCH_OFF_MS, false, Some(2900), false);
     s.update(SWITCH_OFF_NOCELL_MS - 1, false, Some(2900), false);
@@ -791,7 +784,7 @@ fn without_cell_readings_off_takes_the_longer_delay() {
 /// A high reading early in a low may still be the divider holding the last no-cell high: it proves nothing.
 #[test]
 fn an_early_high_reading_proves_no_cell() {
-    let mut s = Switch::armed();
+    let mut s = Switch::new();
     s.update(0, false, None, false);
     s.update(SWITCH_CELL_LAG_MS - 1, false, Some(4200), false);
     s.update(SWITCH_OFF_MS + 100, false, None, false);
@@ -801,21 +794,38 @@ fn an_early_high_reading_proves_no_cell() {
     assert!(s.off());
 }
 
+/// Regression: the judge used to need 1 s in after power-up ("armed") before an out counted, so an out that came
+/// sooner (the last press of a quick run, made while the keyboard was booting) left it on with the switch out.
 #[test]
-fn not_armed_an_out_does_not_switch_off() {
-    let mut s = Switch::new();
-    s.update(0, true, None, true);
-    s.update(500, false, None, true);
-    s.update(500 + SWITCH_OFF_MS, false, None, true);
-    assert!(!s.is_in() && !s.off() && !s.is_armed());
-    // in again after SWITCH_ON_MS; armed SWITCH_ARM_MS after that run began
-    s.update(600, true, None, true);
-    s.update(600 + SWITCH_ON_MS - 1, true, None, true);
-    assert!(!s.is_in());
-    s.update(600 + SWITCH_ON_MS, true, None, true);
-    assert!(s.is_in() && !s.is_armed());
-    s.update(600 + SWITCH_ARM_MS, true, None, true);
-    assert!(s.is_armed());
+fn an_out_soon_after_power_up_switches_off() {
+    for in_for in [0, 1, SWITCH_ON_MS, 200, 999] {
+        let mut s = Switch::new();
+        s.update(0, true, None, true);
+        s.update(in_for, false, None, true);
+        s.update(in_for + SWITCH_OFF_MS - 1, false, None, true);
+        assert!(s.is_in() && !s.off(), "{in_for}");
+        s.update(in_for + SWITCH_OFF_MS, false, None, true);
+        assert!(!s.is_in() && s.off(), "{in_for}");
+        // in again after SWITCH_ON_MS
+        let t = in_for + 100;
+        s.update(t, true, None, true);
+        s.update(t + SWITCH_ON_MS - 1, true, None, true);
+        assert!(s.off());
+        s.update(t + SWITCH_ON_MS, true, None, true);
+        assert!(s.is_in() && !s.off());
+    }
+    // the same through `Power`, on USB with the switch set to win
+    let mut p = Power::new();
+    p.set_switch_off_wired(true);
+    let host = |now, switch_on| Inputs {
+        vbus: true,
+        configured: true,
+        switch_on,
+        ..inputs(now)
+    };
+    assert!(!p.update(&host(0, true)).shut_down);
+    assert!(!p.update(&host(100, false)).shut_down);
+    assert!(p.update(&host(100 + SWITCH_OFF_MS, false)).shut_down);
 }
 
 #[test]
@@ -823,7 +833,7 @@ fn powered_up_with_the_switch_out_goes_straight_to_off() {
     for every in READ_EVERY {
         // a cell: as fast as running
         for usb in [true, false] {
-            let mut b = Bench::new(Switch::armed(), 3900, 50.0, every, !usb);
+            let mut b = Bench::new(Switch::new(), 3900, 50.0, every, !usb);
             let off = (0..2000).find(|&t| {
                 b.step(t, 3900, false);
                 b.switch.off()
@@ -841,7 +851,7 @@ fn powered_up_with_the_switch_out_goes_straight_to_off() {
         // no cell: the BAT pin cycling, the divider starting empty
         for tau in TAUS {
             for phase in [0, 100, 250, 400] {
-                let mut b = Bench::new(Switch::armed(), 0, tau, every, false);
+                let mut b = Bench::new(Switch::new(), 0, tau, every, false);
                 let off = (0..2000).find(|&t| {
                     b.step(t, detect_mv(t + phase, 250, 600), false);
                     b.switch.off()
@@ -860,7 +870,7 @@ fn powered_up_with_the_switch_in_and_no_cell_stays_on() {
         for every in READ_EVERY {
             for phase in [0, 250, 300, 500, 800] {
                 for start_mv in [0, 4200] {
-                    let mut b = Bench::new(Switch::armed(), start_mv, tau, every, false);
+                    let mut b = Bench::new(Switch::new(), start_mv, tau, every, false);
                     for t in 0..5000 {
                         let mv = detect_mv(t + phase, 250, 600);
                         b.step(t, mv, true);
@@ -882,7 +892,7 @@ fn powered_up_with_the_switch_in_and_no_cell_stays_on() {
 /// long enough, the switch out (a solid 0 V) never is.
 #[test]
 fn back_in_after_switch_on_ms() {
-    let mut s = Switch::armed();
+    let mut s = Switch::new();
     s.update(0, false, Some(3900), false);
     s.update(SWITCH_OFF_MS, false, Some(3900), false);
     assert!(s.off());
@@ -892,7 +902,7 @@ fn back_in_after_switch_on_ms() {
     s.update(100 + SWITCH_ON_MS, true, None, false);
     assert!(s.is_in() && !s.off());
     // no cell, switched back in: in within the first high
-    let mut b = Bench::new(Switch::armed(), 0, 50.0, 10, false);
+    let mut b = Bench::new(Switch::new(), 0, 50.0, 10, false);
     for t in 0..800 {
         b.step(t, detect_mv(t, 250, 250), false);
     }
@@ -906,7 +916,7 @@ fn back_in_after_switch_on_ms() {
         "{back:?}"
     );
     // the switch out stays out for good, whatever the charger does
-    let mut b = Bench::new(Switch::armed(), 0, 50.0, 10, false);
+    let mut b = Bench::new(Switch::new(), 0, 50.0, 10, false);
     for t in 0..60_000 {
         b.step(t, detect_mv(t, 250, 250), false);
         if t > SWITCH_OFF_NOCELL_MS {
@@ -930,6 +940,7 @@ fn no_cell_on_a_charger_keeps_the_radio_through_the_dips() {
             switch_on: bat >= VIH_MV,
             battery_mv: t.is_multiple_of(20).then_some(sense as u16),
             activity: false,
+            flash_busy: false,
         });
         if t >= ENUMERATE_MS {
             assert_eq!(plan.source, Source::Charger);

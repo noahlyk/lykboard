@@ -161,6 +161,7 @@ mod tests {
             brain: false,
             leds: false,
             shut_down: false,
+            closing: false,
         }
     }
 

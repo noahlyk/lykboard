@@ -44,8 +44,8 @@ use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::knob::Knobs;
 use steno_common::noisefloor::NoiseFloor;
 use steno_common::power::{
-    self, FULL_PERIOD_US, GateGain, Inputs, Plan, Power, RAIL_RAMP_US, SENSOR_SETTLE_US, Source,
-    Tier, WAKE_DEPTH,
+    self, Boot, Drain, FULL_PERIOD_US, GateGain, Go, Inputs, Plan, Power, RAIL_RAMP_US,
+    SENSOR_SETTLE_US, Source, Tier, WAKE_DEPTH,
 };
 use steno_common::settings::TRAVEL_FULL;
 use steno_leds::engine::{Alert, HostState};
@@ -159,28 +159,31 @@ fn flags() -> u8 {
 /// on the cell always, since the hardware should have cut the power): off at once, before USB starts, so the host
 /// never sees the keyboard. Never returns then.
 ///
-/// Judged by `power::Switch`, armed from the start: out for `SWITCH_OFF_MS` with a cell known (no USB, or the cell
-/// voltage high during the out), else for `SWITCH_OFF_NOCELL_MS` without a break (a no-cell sense dips for about
-/// 250 ms). Returns at the first reading in, so at most about 0.7 s. After `Scanner::new` (ADC1 on) and
-/// `wireless::init` (the battery sense set up).
+/// Judged by `power::BootCheck`: out for `SWITCH_OFF_MS` with a cell known (no USB, or the cell voltage high during
+/// the out), else for `SWITCH_OFF_NOCELL_MS` without a break (a no-cell sense dips for about 250 ms). Returns at the
+/// first reading in, so at most about 0.7 s. After `Scanner::new` (ADC1 on) and `wireless::init` (the battery sense
+/// set up). A press out after it returned is the running judge's (`Power`), which counts it from its first reading.
 pub fn off_at_boot(usb_boot: bool) {
-    if (usb_boot && !SWITCH_OFF_WIRED.load(Ordering::Relaxed)) || hw::switch_on() {
+    if usb_boot && !SWITCH_OFF_WIRED.load(Ordering::Relaxed) {
         return;
     }
-    let mut switch = power::Switch::armed();
+    let mut check = power::BootCheck::new();
     let mut analog = hw::Analog::new();
     loop {
+        let on = hw::switch_on();
         // one conversion a step: a cell reading every second step
-        let mv = analog.step().map(|r| r.battery_mv);
-        switch.update(super::now_ms(), false, mv, !usb_boot);
-        if switch.off() {
-            hw::power_off();
+        let mv = if on {
+            None
+        } else {
+            analog.step().map(|r| r.battery_mv)
+        };
+        match check.update(super::now_ms(), on, mv, !usb_boot) {
+            Boot::On => return,
+            Boot::Off => hw::power_off(),
+            Boot::Undecided => {}
         }
         embassy_time::block_for(Duration::from_millis(BOOT_STEP_MS));
         lykboard_board::watchdog::pet();
-        if hw::switch_on() {
-            return;
-        }
     }
 }
 
@@ -376,6 +379,8 @@ pub struct Rig {
     /// The chip was started with USB 5 V present (and so with USB up and the full clock).
     usb_boot: bool,
     changed_since: Option<u32>,
+    /// The restart for a plug or unplug waits for flash work in flight, like a shutdown.
+    restart: Drain,
     gain_at: u32,
     analog_at: u32,
     /// The last cell reading reported (status and radio).
@@ -419,10 +424,12 @@ impl Rig {
                 brain: true,
                 leds: false,
                 shut_down: false,
+                closing: false,
             },
             gain: GateGain::new(),
             usb_boot,
             changed_since: None,
+            restart: Drain::new(),
             gain_at: now,
             analog_at: now.wrapping_sub(ANALOG_EVERY_MS),
             reported_at: now.wrapping_sub(ANALOG_EVERY_MS),
@@ -570,7 +577,9 @@ impl Rig {
     }
 
     /// After the engine: the new plan, applied. `activity`: a key is down. `steno`: the steno profile is active.
-    /// Returns the plan when the cable has been plugged or unplugged (the caller restarts the chip).
+    /// Returns true when the cable has been plugged or unplugged (the caller restarts the chip), after any flash work
+    /// in flight (`power::Drain`, at most `power::DRAIN_MAX_MS`). Switched off, it shuts down here, after the same
+    /// wait.
     pub fn update(
         &mut self,
         shared: &mut super::Shared,
@@ -586,6 +595,10 @@ impl Rig {
         );
         self.power
             .set_switch_off_wired(SWITCH_OFF_WIRED.load(Ordering::Relaxed));
+        // flash work a cut would interrupt: the brain's step in flight, the board flags not saved yet (the vendor task
+        // saves them right after its answer)
+        let flash_busy =
+            crate::steno::brain_flash_busy() || FLAGS_SAVE.load(Ordering::Relaxed) != NO_SAVE;
         let plan = self.power.update(&Inputs {
             now: ms,
             vbus,
@@ -593,6 +606,7 @@ impl Rig {
             switch_on: hw::switch_on(),
             battery_mv: self.battery_new.take(),
             activity: moving,
+            flash_busy,
         });
         if plan.shut_down {
             // the host sees the keyboard unplugged and a Bluetooth host loses the link: both release every key
@@ -616,11 +630,17 @@ impl Rig {
             .engine
             .set_confirm(wireless && plan.tier == Tier::Active);
         self.idle = !moving && shared.distance.iter().all(|&d| d < TRAVEL_FULL / 50);
-        if vbus == self.usb_boot {
+        let plugged = if vbus == self.usb_boot {
             self.changed_since = None;
-        } else if ms.wrapping_sub(*self.changed_since.get_or_insert(ms)) >= PLUG_DEBOUNCE_MS {
+            false
+        } else {
+            ms.wrapping_sub(*self.changed_since.get_or_insert(ms)) >= PLUG_DEBOUNCE_MS
+        };
+        if self.restart.step(ms, plugged, flash_busy) == Go::Now {
             return true;
         }
+        // waiting to shut down or restart: no new brain flash work
+        crate::steno::set_closing(plan.closing || self.restart.waiting());
         // USB suspend with the sensors gated (policy `GateSensors`): the power plan, slowed and gated
         let plan = super::with_suspend(|s| {
             s.bus(super::SUSPENDED.load(Ordering::Relaxed), ms);

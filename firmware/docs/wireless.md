@@ -48,9 +48,10 @@ The default build (`cargo fw-build`) is the wired board's and has none of the F7
 |---|---|---|
 | Out = off, a cell known | 30 ms | no USB (the board runs from a cell), or a cell reading of 3.0 V or more taken 30 ms or more into the out (the 1 M / 1 M + 100 nF divider can still show 2.46 V 30 ms into a no-cell dip); while the switch reads out on USB the app reads the cell every 10 ms (every second scan in the slower tiers: up to 50 ms in Idle), the PoC every 20 ms, so off comes 30 to 50 ms after the switch (up to 80 ms in Idle on a charger) |
 | Out = off, no cell (or a cell under 3.0 V, or no reading) | 700 ms without a break | longer than the charger's longest dip; **guess** (datasheet `tDET` 250 ms typical, no maximum; dips up to 600 ms allowed for; the PoC's request 0x57 reports the longest low seen) |
-| Armed | judged in for 1 s | before that an out does not shut down; a no-cell dip is not an out, so it does not break this |
-| Power-up check | same rules, armed at once | at most about 0.7 s, then straight to off; returns at the first reading in |
-| Back in (off loop restart, or the charger's Off tier ending) | 50 ms in | out is a solid 0 V, so any high is the switch; a no-cell high lasts about 250 ms |
+| From power-up | no wait | a judged out counts from the first reading (`power::Switch`). There used to be a 1 s "armed" wait: an out within the first second after a boot (the last press of a quick run) left the keyboard on with the switch out |
+| Power-up check | same rules (`power::BootCheck`) | at most about 0.7 s, then straight to off; returns at the first reading in |
+| Flash work in flight | up to 3 s (`power::DRAIN_MAX_MS`) | the shutdown (and the restart after a plug or unplug) waits while a brain flash step is unanswered (update begin, chunk or commit; overlay write or clear) or the board flags are not saved yet; nothing in flight, no wait. Meanwhile the keyboard runs on and no new brain flash work is taken (`BUSY`); the switch back in cancels it. The brain's own reset on the cell (leaving steno) waits the same way |
+| Back in (off loop restart, or the charger's Off tier ending) | 50 ms in | out is a solid 0 V, so any high is the switch; a no-cell high lasts about 250 ms. The off loop wakes on the switch's edge (`stop_unless` checks the switch after clearing the event register, so an edge cannot be slept through) and reads it every millisecond while it reads in; the boot after the restart reads the switch again, so a press out during it still ends off |
 
   On a charger the Off tier follows the judged switch too, so a no-cell dip no longer drops the radio. A deeply
   discharged cell (under 3.0 V) on USB gets the 700 ms delay: still correct, just slower.
