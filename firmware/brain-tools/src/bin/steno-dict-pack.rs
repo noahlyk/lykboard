@@ -1,9 +1,13 @@
 //! Pack a keymux steno folder (or dictionary files) into the brain's dictionary image.
 //!
 //! ```text
-//! steno-dict-pack [--layout lyk|plover] [--version N] [--spaces-after] [--start-capitalized] [--space-first-word]
+//! steno-dict-pack [--layout lyk|plover] [--dict-version N] [--spaces-after] [--start-capitalized] [--space-first-word]
 //!                 [--no-board-commands] [--window SLOTS,...] -o dict.bin FOLDER_OR_FILE...
+//! steno-dict-pack --version
 //! ```
+//!
+//! `--dict-version N` (or `--version N`, as keymux passes it) is the dictionary image's version; `--version` alone
+//! prints this tool's version.
 //!
 //! Give it what keymux reads: your steno folder (`lyk deploy`'s target, with `00-user.json`, the lyk files and
 //! `.keymux-notation.json`). Priority, notation and the word list are as keymux's (`steno_brain_tools`). Earlier
@@ -30,6 +34,12 @@ use steno_engine::translate::Dictionary;
 const OVER_LINK: usize = 0x100_0000 - 0x52_0000;
 
 fn main() {
+    // alone, it is this tool's version; followed by a number, the dictionary's (keymux passes `--version N`)
+    if matches!(std::env::args().skip(1).collect::<Vec<_>>().as_slice(), [a] if a == "--version" || a == "-V")
+    {
+        println!("steno-dict-pack {}", env!("LYKBOARD_VERSION"));
+        return;
+    }
     let mut args = std::env::args().skip(1);
     let mut options = Options::default();
     let (mut out, mut roots, mut windows) = (None, Vec::new(), Vec::<usize>::new());
@@ -43,11 +53,11 @@ fn main() {
                     other => fail(&format!("unknown layout {other:?}")),
                 }
             }
-            "--version" => {
+            "--version" | "--dict-version" => {
                 options.version = args
                     .next()
                     .and_then(|v| v.parse().ok())
-                    .unwrap_or_else(|| fail("--version N"));
+                    .unwrap_or_else(|| fail("--dict-version N"));
             }
             "--spaces-after" => spaces_after = true,
             "--start-capitalized" => start_capitalized = true,
@@ -62,8 +72,9 @@ fn main() {
             }
             "-h" | "--help" => {
                 println!(
-                    "steno-dict-pack [--layout lyk|plover] [--version N] [--spaces-after] [--start-capitalized] \
-                     [--space-first-word] [--no-board-commands] -o OUT FOLDER_OR_FILE..."
+                    "steno-dict-pack [--layout lyk|plover] [--dict-version N] [--spaces-after] [--start-capitalized] \
+                     [--space-first-word] [--no-board-commands] -o OUT FOLDER_OR_FILE...\n\
+                     steno-dict-pack --version      this tool's version"
                 );
                 return;
             }

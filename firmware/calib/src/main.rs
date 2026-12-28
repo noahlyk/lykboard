@@ -73,6 +73,7 @@ use steno_common::usb_ids;
 
 const USAGE: &str = "\
 usage: lykboard-calib <command> [--yes]
+       lykboard-calib --version     this tool's version (the board's firmware version: `info`)
 
 commands:
   info         board, firmware version, calibration state, scan time
@@ -129,6 +130,11 @@ enum Command {
         heartbeat: u16,
     },
     Help,
+}
+
+/// `--version` or `-V` alone (`dict push FILE --version N` is the dictionary's version, so only on its own).
+fn is_version_request(args: &[String]) -> bool {
+    matches!(args, [a] if a == "--version" || a == "-V")
 }
 
 fn parse_args(args: &[String]) -> Result<Command, String> {
@@ -1217,6 +1223,10 @@ fn stream(b: &Board, every: u16, seconds: f32, csv: bool) -> Result<(), String> 
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if is_version_request(&args) {
+        println!("lykboard-calib {}", env!("LYKBOARD_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     let command = match parse_args(&args) {
         Ok(c) => c,
         Err(e) => {
@@ -1253,6 +1263,18 @@ mod tests {
 
     fn args(s: &str) -> Vec<String> {
         s.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn version_only_on_its_own() {
+        assert!(is_version_request(&args("--version")));
+        assert!(is_version_request(&args("-V")));
+        assert!(!is_version_request(&args("dict push d.bin --version 3")));
+        assert!(!is_version_request(&args("info --version")));
+        assert!(!is_version_request(&args("")));
+        // a git-hash build version, or the plain release version on a tag
+        let v = env!("LYKBOARD_VERSION");
+        assert!(v.starts_with(|c: char| c.is_ascii_digit()), "{v}");
     }
 
     #[test]

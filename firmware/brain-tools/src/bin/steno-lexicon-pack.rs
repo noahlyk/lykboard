@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! steno-lexicon-pack 05-lyk-solver.bin -o lexicon.bin
+//! steno-lexicon-pack --version
 //! ```
 
 #![allow(clippy::cast_precision_loss, clippy::too_many_lines)]
@@ -10,13 +11,20 @@ use std::time::Instant;
 use steno_solver::{Aligned, Model};
 
 fn main() {
+    if matches!(std::env::args().skip(1).collect::<Vec<_>>().as_slice(), [a] if a == "--version" || a == "-V")
+    {
+        println!("steno-lexicon-pack {}", env!("LYKBOARD_VERSION"));
+        return;
+    }
     let mut args = std::env::args().skip(1);
     let (mut input, mut out) = (None, None);
     while let Some(a) = args.next() {
         match a.as_str() {
             "-o" | "--out" => out = args.next(),
             "-h" | "--help" => {
-                println!("steno-lexicon-pack BLOB -o OUT");
+                println!(
+                    "steno-lexicon-pack BLOB -o OUT\nsteno-lexicon-pack --version      this tool's version"
+                );
                 return;
             }
             _ => input = Some(a),
