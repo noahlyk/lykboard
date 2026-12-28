@@ -29,7 +29,7 @@ there is no exception. The LED sits 4.95 mm north of the centre, on the clear li
 | Enable | **PB8 = pin 95** (the firmware agent's choice, free), net `LED_EN`, 100 k pull-down on the board: LEDs are off at reset and while the pin is not driven high. High = 5 V on. |
 | Fault | PE13 = pin 43 (PB7 before rev C), net `LED_FAULT`, open drain, active low, no external pull-up (enable the internal one). The firmware does not read it; it is wired anyway. |
 | Chain | `pcb/led-chain.json`, 76 entries `{index, key, ref, key_number, x, y}`, one per key, index 0 = T3 (next to the shifter). The order changed with the 76-LED layout: firmware built from the 60-entry file must be rebuilt. |
-| LED | SK6812MINI-E-012: 12 mA per colour (36 mA white), 0.6 mA quiescent, 800 kbit/s, 24 bit per LED, 76 LEDs = 1824 bits = 2.3 ms per frame plus 80 us reset. VIH is 0.65 x VDD, so the shifter is required. |
+| LED | SK6812MINI-E-012: 12 mA per colour (36 mA white), 1 mA quiescent (OPSCO datasheet Rev 02, IDD typical; the firmware estimate takes 13 mA and 1 mA, `firmware/docs/leds.md` Power), 800 kbit/s, 24 bit per LED, 76 LEDs = 1824 bits = 2.3 ms per frame plus 80 us reset. VIH is 0.65 x VDD, so the shifter is required. |
 | Current | the load switch limits at 314 / 352 / 397 mA (min / nominal / max). Full white on all 76 would ask for 2.8 A: the switch clamps and the rail sags (see 5.3). Keep the firmware cap (120 mA since 2026-12-28, was 250: rev C runs from the charger's 450-500 mA USB500 input, see 5.2). |
 
 ## 1. The decision in one paragraph
@@ -154,7 +154,7 @@ Sag below 3.7 V also drops the shifter's VCC (it needs 4.5 V min): LED data stop
 
 ### 5.4 Suspend
 
-The load switch is off (EN pull-down) and the shifter unpowered: the LED branch adds the TPS2553's off leakage (about 1 uA) and the 100 k pull-downs on 3.3 V only when driven high. The 60 x 0.6 mA = 36 mA
+The load switch is off (EN pull-down) and the shifter unpowered: the LED branch adds the TPS2553's off leakage (about 1 uA) and the 100 k pull-downs on 3.3 V only when driven high. The 76 x 1 mA = 76 mA
 quiescent of the LEDs would break the 2.5 mA suspend limit, which is why they are switched off (the board's 53 mA of sensors already breaks it, `STATUS.md` 2.5).
 
 ## 6. Noise next to 76 Hall sensors

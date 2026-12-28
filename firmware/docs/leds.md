@@ -85,7 +85,9 @@ The task (`app/src/leds.rs`) runs on the same thread-mode executor as the scan, 
   in four slices (about 8 us each, estimated from the compiled code: 54 instructions per LED for the dither, 38 for
   the encode, about 7 000 for the frame, 32 us at one per cycle), then the **whole frame in one DMA transfer** (lead,
   LEDs, latch: 2.59 ms). The CPU is free during it. Only the work is sliced, **never the send**. When no channel of
-  the content sits between two counts the ticks between content frames send nothing (62 Hz as before). The tick is a
+  the content sits between two counts the ticks between content frames send the same frame again (since 2026-12-28;
+  it used to send nothing then): a chain garbled by a glitch on its supply or data line is rewritten within 4 ms
+  instead of 16. The tick is a
   fixed 4 ms schedule (`Timer::at`), so the 2.59 ms send does not stretch it; a tick that runs late starts the next
   at once, never a burst;
 - the scan task is changed only by a relaxed atomic load per scan (`leds::scan_finished`), by one event push on an LED
@@ -120,9 +122,12 @@ fix the analog front end; never send in pieces.
 
 ## Power
 
-SK6812MINI-E: constant-current channels, **12 mA per colour** at full duty (the OPSCO datasheet lists a "5 / 12 mA
-current version"; 12 mA is assumed, so a 5 mA part makes the estimate conservative), 36 mA for a white LED. **0.6 mA per
-LED** with everything off is an assumption (a distributor listing, not the datasheet text): 46 mA for the 76 LEDs. The estimate is linear in the 8-bit value after gamma (the chip dims by PWM).
+SK6812MINI-E, OPSCO datasheet Rev 02: constant-current channels at **12 mA per colour** (section 9, the 12 mA
+version of a "5 / 12 mA current version" part, no tolerance given), PWM **1.2 kHz** and static consumption **IDD 1 mA**
+typical (section 10). The estimate takes **13 mA per channel** (1 mA of headroom; the datasheet's switching test runs
+at IOUT 13 mA) and **1 mA per chip** at rest: 40 mA for a white LED, **76 mA for the 76 dark chips**. It is linear in the
+8-bit value after gamma (the chip dims by PWM). Until 2026-12-28 it took 12 mA and 0.6 mA (a distributor listing),
+about 30 mA under the datasheet at every frame: at the 120 mA cap the chain could really draw about 150 mA.
 
 - **Cap: 120 mA** (`steno_leds::power::MAX_TOTAL_MA`, the one place; it was 250 until 2026-12-28). A frame over the cap
   is scaled down uniformly (colours keep their ratios) before it is encoded. Settings can only lower the cap
@@ -145,10 +150,37 @@ LED** with everything off is an assumption (a distributor listing, not the datas
 - **LEDs stay off until the host has configured the USB device** (the 500 mA budget exists only then; the unconfigured
   limit is 100 mA) and go off at once on suspend.
 - **Bus-powered hub:** the device cannot tell whether it sits behind a bus-powered hub (whose ports give each device
-  one unit load, 100 mA, unless the hub is self-powered). On such a hub set `leds set --cap 40` (or `leds off`); the
-  board itself already declares 500 mA, so this is only a guard for the LEDs. Not detected.
-- An all-black frame still costs the quiescent figure (about 36 mA) while the load switch is on, so the switch goes off when the
+  one unit load, 100 mA, unless the hub is self-powered). On such a hub use `leds off`: a cap under the dark chips'
+  76 mA (`leds set --cap 40`, say) draws every frame black but keeps the chips powered. Not detected.
+- An all-black frame still costs the quiescent figure (about 76 mA) while the load switch is on, so the switch goes off when the
   LEDs are disabled, idle, or suspended (a brightness edit lights them for as long as it lasts).
+- **Bursts** (`steno_leds::power::Counts`, `burst_factor`): the cap holds the average, not the instant. Every chip
+  turns its lit channels on together at the start of its 1.2 kHz PWM period, and the chips' oscillators drift, so now
+  and then many periods start together and every lit channel draws its 13 mA at once (only the load switch's limit,
+  397 mA at most, stops it). What the LEDs take above their share (`power::SHARE_MA`, 120 mA: the input limit less the
+  board and the margin) then comes out of the capacitance on SYS and LED_5V (`power::RESERVE_NF`: C501, C701, C301,
+  C420 and the LEDs' 100 nF, assumed 35 uF left at 5 V bias). The firmware adds that charge up per PWM period for the
+  worst case (every period starting together) and scales a frame whose burst would sag SYS by more than 0.8 V
+  (`power::BURST_NC`, 28 uC), with the average cap, whichever is lower. The resting steno look (short pulses) is never
+  touched; a full stroke at the top brightness is ruled by the average cap (host test `a_stroke_at_the_cap`: 229 mA
+  asked, scaled to 116 mA, burst 20.6 uC of 28). The capacitance and the PWM alignment are assumptions, not measured.
+
+### Brown-outs: what the board records
+
+The brown-out guard (`lykboard_board::pvd`, VDD under 2.85-2.99 V) records its trip as the stop reason
+`brown-out guard` with the LED estimate of the frame on the wire then (`board::leds::ON_WIRE`, 2 mA steps, or "LED
+supply off"). Before 2026-12-28 it reset without a record: `lykboard-calib diag` read "reset pin, software" and
+"last stop none recorded", which on this firmware means exactly that guard. `lykboard-calib diag` also prints the LED
+page (`Request::Diag` page 2, `steno_common::diag::DiagLeds`, since boot): frames sent, SPI errors, slow transfers
+(over the wire time + 50 us: the only place a stall inside a frame could hide; the time includes the task's own
+wake-up, so an upper bound) and the longest, LED_EN rises, the worst frame estimate (mA), the worst burst (uC, against
+the 28 uC limit), and how many content frames the cap and the burst limit scaled.
+
+**What firmware cannot do:** a chip that loses its supply or ground for a moment (a cracked joint flexed by a key
+press) garbles the data for every LED after it, and those LEDs then show whatever they decoded, at any brightness,
+until the next frame (4 ms). Their current ignores the cap; only the load switch's limit (R500, 314-397 mA) bounds it,
+and that plus the board is over the charger's limit without a cell: SYS sags and the guard resets the board. A larger
+R500 is the only bound on that (hardware).
 
 Worst cases from the tests: every look the engine draws (solid white on every key, every key pressed to the bottom and
 held as a modifier, the Fn layer lit, Caps, the calibration blink and run, the depth view, the test pattern, the DFU
@@ -179,7 +211,7 @@ Lowest priority first; higher rows draw over lower ones.
 | brightness edit (a `knob:ledup` / `leddown` key held, or a brighter / dimmer key, and about 1.4 s after) | the edited brightness is what shows, whatever would hide it: LEDs switched off, idle-faded or in `dark` mode light up (dark mode as `solid`, the profile colour) and go back afterwards; the rescue light stands back. **The meter** ([below](#brightness-knob)) covers row R5. Alerts, test patterns, the depth view and a running calibration still cover the board. A key press wakes idle-faded LEDs as always, so after an edit they stay on for the idle time |
 | end of the brightness range | **T3 only**: blinks towards dark while a knob key pushes past the limit ([below](#brightness-knob)); over the calibration-needed pulse |
 | board being updated | **T3 only**, over everything on it: magenta / black at 4 Hz (brightness 160 at least) while the brain is updated or recovered over the link (`brain flash`, `brain recover`, a dictionary or lexicon push; stops on the end, an abort, a failed step, ROM exit, or 10 s after an abandoned session), and from the DFU alert to the reset (about 45 ms, so only the magenta half shows). Switched-off LEDs and an unconfigured or suspended USB still keep it dark. The bootloader drives no LEDs |
-| rescue light (Fn tapped twice, pressed again and held) | replaces the mode base, steno look and depth view: the Fn layer's keys in their usual colours, the LED keys white, the rest dark, at no less than brightness 96 (`engine::RESCUE_BRIGHTNESS`), with the LEDs off, in `dark` mode or idle too. Letting go shows what was there; no setting changes and nothing is saved. Still needs a configured, awake USB (off the cable: the power tier allowing LEDs) and stays under the current cap. About 89 mA estimated, 46 mA of it the 76 chips at rest (48 mA in raw, which has no Fn layer keys to show). While held, LEDs on / off switches the LEDs visibly back on (at 96 at least), and that stays. A brightness edit (below) takes precedence: the rescue light stands back and nothing is raised or switched. The Fn taps count as key activity, so idle-faded LEDs are awake afterwards |
+| rescue light (Fn tapped twice, pressed again and held) | replaces the mode base, steno look and depth view: the Fn layer's keys in their usual colours, the LED keys white, the rest dark, at no less than brightness 96 (`engine::RESCUE_BRIGHTNESS`), with the LEDs off, in `dark` mode or idle too. Letting go shows what was there; no setting changes and nothing is saved. Still needs a configured, awake USB (off the cable: the power tier allowing LEDs) and stays under the current cap. About 116 mA estimated (at the cap), 76 mA of it the 76 chips at rest (78 mA in raw, which has no Fn layer keys to show). While held, LEDs on / off switches the LEDs visibly back on (at 96 at least), and that stays. A brightness edit (below) takes precedence: the rescue light stands back and nothing is raised or switched. The Fn taps count as key activity, so idle-faded LEDs are awake afterwards |
 
 Alerts, calibration states, test patterns and the depth view are drawn at a brightness of at least 160 so they show at
 low settings.
@@ -458,8 +490,10 @@ frame, store trailer and old-reader compatibility, the depth view toggle and com
   the load switch's rise time and inrush on VBUS.
 - **EMI on the sensors**: whether either `sync` mode changes the Hall readings (compare `lykboard-bench noise` with LEDs
   off and `leds test colors`); the scan's cost with the LED task running (PE10 pulse period, `scan_ns_measured`).
-- The current figures (12 mA per channel, 0.6 mA quiescent), the 120 mA cap against the real draw of the board and the
-  charger's 450 mA floor (measure the SYS current with the LEDs at the cap and no cell), behaviour on a bus-powered hub.
+- The current figures (13 mA per channel, 1 mA quiescent, from the datasheet's typical values), the 120 mA cap against
+  the real draw of the board and the charger's 450 mA floor (measure the SYS current with the LEDs at the cap and no
+  cell), behaviour on a bus-powered hub. The burst model: whether the chips' PWM periods line up at all, the
+  capacitance left on SYS and LED_5V, and how far SYS really sags (scope TP21 SYS while typing at the cap).
 - That the LED task's slices keep the scan on time.
 - **The dither on the board:** whether 62.5 Hz components one count deep are invisible through the caps (in a dark
   room, in peripheral vision, with the eyes moving), whether 250 Hz frames keep the chain clean and the scan on time
