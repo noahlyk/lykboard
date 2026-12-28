@@ -14,6 +14,10 @@
 //! - **The commit's CRC pass is done in pieces** ([`VERIFY_BYTES`] per [`Session::service`]), so the link goes on
 //!   (heartbeats, the F723's resends acknowledged) while up to 37.7 MB are read back. Its ack comes when the pass
 //!   ends.
+//! - **A stroke the solver needs long for is answered after its ack.** Its first reading has
+//!   [`crate::steno::SOLVER_BUDGET_US`]; one that runs out is taken back untyped ([`Brain::reading_slow`]), every frame
+//!   says the brain is busy (`flags::BUSY`: the F723 waits patiently) and the glue reads it again with
+//!   [`crate::steno::SOLVER_SLOW_BUDGET_US`] in [`Session::work`], once the frame with the stroke's ack is armed.
 //! - **Dictionary overlay requests** (tag-team 0x88-0x8C, relayed whole) are answered at once from the overlay
 //!   ([`crate::overlay`]); a change is read by the next stroke. They work during an update too (other flash).
 //! - **The restart after a committed update waits** until that ack (and everything else queued) has been delivered,
@@ -124,6 +128,14 @@ impl Session {
         }
     }
 
+    /// A stroke the solver needs long for ([`Brain::reading_slow`]): read it now. The glue calls this once the next frame
+    /// (with the stroke's ack and `flags::BUSY`) is armed, so the F723 has the ack while the brain reads; [`Self::on_frame`]
+    /// calls it first too, so nothing is ever read out of order.
+    pub fn work(&mut self, brain: &mut Brain<'_>, now: u32) {
+        brain.read_slow(&mut self.link, now);
+        self.link.set_busy(brain.reading_slow());
+    }
+
     /// A frame clocked in from the F723 at `now` ms.
     pub fn on_frame<F: Flash>(
         &mut self,
@@ -133,6 +145,8 @@ impl Session {
         now: u32,
         frame: &[u8; FRAME_LEN],
     ) {
+        // A stroke waiting to be read again comes before what this frame brings
+        self.work(brain, now);
         // A stroke held for keymux past its deadline types the brain's own reading
         brain.poll(&mut self.link, now);
         let busy = self.updater.busy();
@@ -224,5 +238,6 @@ impl Session {
         if busy != self.updater.busy() {
             self.status(id, now);
         }
+        self.link.set_busy(brain.reading_slow());
     }
 }

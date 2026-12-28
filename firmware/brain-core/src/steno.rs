@@ -11,6 +11,14 @@
 //! question goes to keymux through the F723, and the brain waits up to [`OFFLOAD_WAIT_MS`]: keymux's answer, when
 //! it comes in time and differs, replaces the brain's (the stroke is struck again from the history before it, with
 //! keymux's reading given for that run); else the brain's own is typed. Strokes after it wait behind it, in order.
+//!
+//! **Time** (no keymux to ask): a stroke's first reading has [`SOLVER_BUDGET_US`], keymux's 30 ms. One that runs out
+//! of it (most solver strokes on the ESP32-S3, where lyk's solver takes tens to hundreds of milliseconds a stroke) is
+//! taken back untyped, the engine as it was before it, and read again with [`SOLVER_SLOW_BUDGET_US`] by
+//! [`Brain::read_slow`], which the glue calls once the frame acknowledging the stroke is armed (`Session::work`;
+//! the F723 is told to wait, `flags::BUSY`). Strokes and keys after it wait behind it, in order. A reading cut short
+//! types what was read and the rest of the keys read back as sounds (`STWI` as "stwih" for *city*): keymux, whose
+//! plugin answers in a few milliseconds on a PC, never does.
 
 use crate::link::{BrainLink, Out};
 use crate::overlay::{Layered, Overlay, Region};
@@ -32,6 +40,18 @@ pub const JOIN: u32 = 1 << 23;
 /// How long a held stroke waits for keymux's answer to its solver question.
 pub const OFFLOAD_WAIT_MS: u32 = 30;
 
+/// How long a stroke's first solver reading may take, in microseconds on the brain's clock: keymux's
+/// `plugin_deadline_ms`. A stroke read in time is answered as fast as ever, and the F723 never waits for it.
+pub const SOLVER_BUDGET_US: u64 = 30_000;
+
+/// How long the second reading of a stroke whose first ran out of time may take, in microseconds
+/// ([`Brain::read_slow`]): its ack goes out first and the F723 is told to wait (`flags::BUSY`). lyk's solver at beam 512
+/// takes tens to hundreds of milliseconds a stroke on the ESP32-S3 (a desktop core's 0.5 ms mean, 8 ms p99, times
+/// 50-70), and a reading cut short types the stroke's keys read back as sounds (`STWI` as "stwih" for *city*), which
+/// keymux never does. Below the F723's patience with a busy brain (`steno_hands::link::PATIENT_RESEND_MS` times
+/// `PATIENT_TRIES`, 2 s).
+pub const SOLVER_SLOW_BUDGET_US: u64 = 1_500_000;
+
 /// A run the solver was asked to read: what an offload question carries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Question {
@@ -52,6 +72,15 @@ pub struct Solver<'a> {
     scratch: RefCell<Scratch>,
     /// The hard deadline per question (`None`: none): a clock and how long a question may take in its unit
     pub clock: Option<(fn() -> u64, u64)>,
+    /// How long a question of a stroke's second reading may take, in the clock's unit ([`Brain::read_slow`];
+    /// `None`: a stroke whose reading ran out of time is typed with what was read, never read again)
+    pub slow_budget: Option<u64>,
+    /// The questions now are a second reading's
+    slow: core::cell::Cell<bool>,
+    /// A question since [`Self::begin_stroke`] ran out of time
+    ran_out: core::cell::Cell<bool>,
+    /// This stroke is taken back and read again if a question runs out of time ([`Self::begin_stroke`])
+    retrying: core::cell::Cell<bool>,
     /// Questions asked and answered, and how many ran out of time
     pub asked: core::cell::Cell<u32>,
     pub late: core::cell::Cell<u32>,
@@ -72,6 +101,10 @@ impl<'a> Solver<'a> {
             model,
             scratch: RefCell::new(scratch),
             clock: None,
+            slow_budget: None,
+            slow: core::cell::Cell::new(false),
+            ran_out: core::cell::Cell::new(false),
+            retrying: core::cell::Cell::new(false),
             asked: core::cell::Cell::new(0),
             late: core::cell::Cell::new(0),
             question: RefCell::new(None),
@@ -101,6 +134,31 @@ impl<'a> Solver<'a> {
 
     pub const fn model(&self) -> Option<&Model<'a, Paged>> {
         self.model.as_ref()
+    }
+
+    /// Whether a stroke whose reading runs out of time can be read again: a model to read, a clock, a second budget.
+    pub fn reads_again(&self) -> bool {
+        self.model.is_some()
+            && !self.paused.get()
+            && self.clock.is_some()
+            && self.slow_budget.is_some()
+    }
+
+    /// A new stroke: nothing has run out of time yet. `retrying`: the stroke is taken back and read again if a
+    /// question runs out (its other questions then get no reading, not being worth the wait).
+    pub fn begin_stroke(&self, retrying: bool) {
+        self.ran_out.set(false);
+        self.retrying.set(retrying);
+    }
+
+    /// Whether a question since [`Self::begin_stroke`] ran out of time.
+    pub const fn ran_out(&self) -> bool {
+        self.ran_out.get()
+    }
+
+    /// The next questions are a second reading's ([`Self::slow_budget`]), or not.
+    pub fn set_slow(&self, on: bool) {
+        self.slow.set(on);
     }
 }
 
@@ -135,20 +193,33 @@ impl Reader for Solver<'_> {
             return Some(text.clone());
         }
         let lane = prev_stroke == Some(NUMBER);
+        // A stroke's first reading that ran out of time is taken back and read again (`Brain::read_slow`): its other
+        // questions are not worth the wait
+        if self.retrying.get() && self.ran_out.get() {
+            return None;
+        }
         let model = self.model.as_ref().filter(|_| !self.paused.get());
         // Asked as keymux asks lyk's plugin: the outline as keymux writes it, parsed by lyk (a stroke written with
         // digits, `+ə`, ... is no stroke to lyk, so the run gets no reading)
         let outline = Layout::lyk().render_strokes(strokes);
         let answer = model.and_then(|model| {
             let mut sc = self.scratch.borrow_mut();
-            sc.set_deadline(self.clock.map(|(now, budget)| Deadline {
-                now,
-                until: now().saturating_add(budget),
+            sc.set_deadline(self.clock.map(|(now, budget)| {
+                let budget = if self.slow.get() {
+                    self.slow_budget.unwrap_or(budget)
+                } else {
+                    budget
+                };
+                Deadline {
+                    now,
+                    until: now().saturating_add(budget),
+                }
             }));
             self.asked.set(self.asked.get() + 1);
             let answer = model.answer_in(&mut sc, &outline, before, lane);
             if sc.expired() {
                 self.late.set(self.late.get() + 1);
+                self.ran_out.set(true);
             }
             answer
         });
@@ -181,6 +252,14 @@ enum Held {
     Keys(String),
 }
 
+/// A stroke read again with more time ([`Brain::read_slow`]).
+#[derive(Clone, Copy, Debug)]
+struct Slow {
+    seq: u16,
+    bits: u32,
+    repeat: u8,
+}
+
 /// The engine on the brain.
 pub struct Brain<'a> {
     /// The packed dictionary with the overlay in front (`crate::overlay`)
@@ -188,12 +267,17 @@ pub struct Brain<'a> {
     /// keymux agreed to read solver misses too
     offload: bool,
     pending: Option<Pending>,
-    /// What came after a held stroke, in order
+    /// A stroke whose first reading ran out of time, nothing of it typed: read again by [`Self::read_slow`]
+    slow: Option<Slow>,
+    /// What came after a held stroke (or one read again), in order
     held: VecDeque<Held>,
     /// Questions sent to keymux, answers of keymux's typed, questions keymux did not answer in time
     pub offloaded: u32,
     pub keymux_won: u32,
     pub offload_late: u32,
+    /// Strokes read again with more time, and how many of those ran out of it too (typed with what was read)
+    pub read_again: u32,
+    pub read_again_late: u32,
 }
 
 impl<'a> Brain<'a> {
@@ -224,7 +308,10 @@ impl<'a> Brain<'a> {
             engine: Engine::new(translator, notation),
             offload: false,
             pending: None,
+            slow: None,
             held: VecDeque::new(),
+            read_again: 0,
+            read_again_late: 0,
             offloaded: 0,
             keymux_won: 0,
             offload_late: 0,
@@ -320,7 +407,7 @@ impl<'a> Brain<'a> {
 
     /// What reached the PC outside steno (`link::keys`): keymux's journal of hand typing.
     pub fn keys(&mut self, text: &str) {
-        if self.pending.is_some() {
+        if self.waits() {
             self.held.push_back(Held::Keys(String::from(text)));
             return;
         }
@@ -341,11 +428,45 @@ impl<'a> Brain<'a> {
     /// A stroke from the F723 (frame `seq`): translate it and queue what it types (held behind a stroke that waits
     /// for keymux).
     pub fn stroke(&mut self, link: &mut BrainLink, seq: u16, bits: u32, repeat: u8, now_ms: u32) {
-        if self.pending.is_some() {
+        if self.waits() {
             self.held.push_back(Held::Stroke(seq, bits, repeat));
             return;
         }
         self.run_stroke(link, seq, bits, repeat, now_ms);
+    }
+
+    /// A stroke waits (for keymux, or to be read again): what comes after it waits behind it.
+    const fn waits(&self) -> bool {
+        self.pending.is_some() || self.slow.is_some()
+    }
+
+    /// Whether a stroke waits to be read again ([`Self::read_slow`]).
+    pub const fn reading_slow(&self) -> bool {
+        self.slow.is_some()
+    }
+
+    /// Read the stroke whose first reading ran out of time again, the solver given [`Solver::slow_budget`], and queue
+    /// what it types, then what waited behind it. The glue calls it once the stroke's ack is on its way
+    /// (`Session::work`), so the F723 is not left waiting for it. False with nothing to read.
+    pub fn read_slow(&mut self, link: &mut BrainLink, now_ms: u32) -> bool {
+        let Some(slow) = self.slow.take() else {
+            return false;
+        };
+        let reader = self.engine.translator.reader();
+        let _ = reader.take_question();
+        reader.begin_stroke(false);
+        reader.set_slow(true);
+        let ops = self.translate(slow.bits, slow.repeat);
+        let reader = self.engine.translator.reader();
+        reader.set_slow(false);
+        let _ = reader.take_question();
+        self.read_again += 1;
+        if reader.ran_out() {
+            self.read_again_late += 1;
+        }
+        Self::queue_ops(link, slow.seq, ops);
+        self.release_held(link, now_ms);
+        true
     }
 
     fn translate(&mut self, bits: u32, kind: u8) -> Vec<OutputOp> {
@@ -360,8 +481,22 @@ impl<'a> Brain<'a> {
     fn run_stroke(&mut self, link: &mut BrainLink, seq: u16, bits: u32, repeat: u8, now_ms: u32) {
         // Only a stroke no mode takes is asked about: the outline modes read on a copy
         let before = (self.offload && self.engine.modes().plain()).then(|| self.engine.snapshot());
-        let _ = self.engine.translator.reader().take_question();
+        // Without keymux to answer, a stroke whose reading runs out of time is taken back untyped and read again
+        // with more time once its ack is out (`read_slow`): a reading cut short types the keys read back as sounds
+        let reader = self.engine.translator.reader();
+        let rewind = (!self.offload && reader.reads_again()).then(|| self.engine.snapshot());
+        let reader = self.engine.translator.reader();
+        let _ = reader.take_question();
+        reader.begin_stroke(rewind.is_some());
         let ops = self.translate(bits, repeat);
+        if let Some(rewind) = rewind
+            && self.engine.translator.reader().ran_out()
+        {
+            self.engine.restore(rewind);
+            let _ = self.engine.translator.reader().take_question();
+            self.slow = Some(Slow { seq, bits, repeat });
+            return;
+        }
         let question = self.engine.translator.reader().take_question();
         if let (Some(before), Some(question)) = (before, question) {
             link.send(Out::SolverOffload {
@@ -419,7 +554,7 @@ impl<'a> Brain<'a> {
     }
 
     fn release_held(&mut self, link: &mut BrainLink, now_ms: u32) {
-        while self.pending.is_none()
+        while !self.waits()
             && let Some(held) = self.held.pop_front()
         {
             match held {
@@ -471,6 +606,7 @@ impl<'a> Brain<'a> {
     /// it are dropped: they belong to the old place.
     pub fn reset(&mut self) {
         self.pending = None;
+        self.slow = None;
         self.held.clear();
         self.engine.translator.start_fresh();
     }

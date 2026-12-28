@@ -22,7 +22,9 @@
 //!   long the link sat idle.
 //!
 //! - While an update runs the caller sets the link *patient* ([`HandsLink::set_patient`]): the brain erases and
-//!   writes flash for up to a few hundred milliseconds at a time without answering, which is not a lost brain.
+//!   writes flash for up to a few hundred milliseconds at a time without answering, which is not a lost brain. The
+//!   same timeouts hold while the brain's last frame said it is busy (`flags::BUSY`: its solver reads a slow stroke
+//!   again, up to 1.5 s, after acknowledging it).
 //!
 //! Times are the caller's milliseconds (wrapping `u32`).
 
@@ -167,6 +169,8 @@ pub struct HandsLink {
     extras_len: usize,
     /// An update runs: longer timeouts
     patient: bool,
+    /// The brain's last frame said it is busy reading a slow stroke (`flags::BUSY`): longer timeouts too
+    brain_busy: bool,
     /// The brain's uptime in its last heartbeat: a smaller one means it restarted
     last_uptime: Option<u32>,
     /// Strokes go to keymux instead of the brain (stroke handoff during a dictionary push, `tagteam`)
@@ -273,6 +277,7 @@ impl HandsLink {
             extras_head: 0,
             extras_len: 0,
             patient: false,
+            brain_busy: false,
             last_uptime: None,
             divert: false,
             handed: [(0, 0, 0); HANDOFF],
@@ -317,8 +322,19 @@ impl HandsLink {
         self.patient = on;
     }
 
+    /// The patient timeouts apply: an update runs, or the brain said it is busy with a slow stroke (`flags::BUSY`; its
+    /// solver's second reading takes up to 1.5 s, `steno_brain_core::steno::SOLVER_SLOW_BUDGET_US`).
+    const fn patient_now(&self) -> bool {
+        self.patient || self.brain_busy
+    }
+
+    /// Whether the brain's last frame said it is busy.
+    pub const fn brain_busy(&self) -> bool {
+        self.brain_busy
+    }
+
     const fn resend_ms(&self) -> u32 {
-        if self.patient {
+        if self.patient_now() {
             PATIENT_RESEND_MS
         } else {
             RESEND_MS
@@ -326,11 +342,15 @@ impl HandsLink {
     }
 
     const fn tries(&self) -> u8 {
-        if self.patient { PATIENT_TRIES } else { TRIES }
+        if self.patient_now() {
+            PATIENT_TRIES
+        } else {
+            TRIES
+        }
     }
 
     const fn lost_ms(&self) -> u32 {
-        if self.patient {
+        if self.patient_now() {
             PATIENT_LOST_MS
         } else {
             LOST_MS
@@ -473,6 +493,7 @@ impl HandsLink {
 
     fn lose(&mut self) {
         self.up = false;
+        self.brain_busy = false;
         self.last_uptime = None;
         self.hello_sent_ms = None;
         self.heard_seq = None;
@@ -646,6 +667,15 @@ impl HandsLink {
             }
         };
         self.last_heard_ms = Some(now_ms);
+        let busy = header.flags & link::flags::BUSY != 0;
+        // The brain is done reading a slow stroke: the sends it could not hear meanwhile do not count against it
+        if self.brain_busy
+            && !busy
+            && let Some(f) = self.in_flight.as_mut()
+        {
+            f.tries = 1;
+        }
+        self.brain_busy = busy;
         // A heartbeat's uptime that went back: the brain restarted (a committed update, a crash) inside the time
         // it takes to be called lost, so it has not heard our Hello: say it again
         if let Message::Heartbeat { uptime_ms } = message {

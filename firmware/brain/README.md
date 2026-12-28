@@ -184,6 +184,15 @@ die of the command just sent.
   pushes. `brain recover` erases the overlay (its merged image pads the gap with 0xFF), not the dictionary.
 - Solver offload: with keymux there and agreed (`In::Host`), a miss the solver read is held up to 30 ms for keymux's
   reading (`In::OffloadAnswer`); keymux's wins when it comes in time.
+- Slow solver strokes (no keymux to ask): a stroke's first reading has keymux's 30 ms (`SOLVER_BUDGET_US`). lyk's
+  solver at beam 512 needs more for most solver strokes on this core (a desktop core's 0.5 ms median, 8 ms p99 a
+  stroke, times an estimated 50-70), and a reading cut short types the keys read back as sounds (`STWI` came out
+  "stwih" for *city*, 2026-12-28). So a stroke that runs out is taken back untyped and read again with up to 1.5 s
+  (`SOLVER_SLOW_BUDGET_US`) once the frame that acknowledges it is armed (`Session::work` in the transfer wait);
+  meanwhile every frame carries `flags::BUSY` and the F723 uses its patient timeouts (100 ms resends, 2 s), so a
+  long read is not a lost brain. Strokes struck meanwhile queue on the F723 and are typed after it, in order. The
+  real per-stroke time on the chip is not measured yet (`brain-core/tests/slow_solver.rs` models it at 2.5 ms per
+  deadline check).
 - Recovery: the F723 holds GPIO0 low and pulses EN (`lykboard_board::brain_link`), the brain starts in its mask-ROM
   loader, and the host streams an image through the F723's USART2 on PD5 / PD6 (vendor HID 0x85, `lykboard-calib
   brain recover target/brain-merged.bin`: SLIP, sync, optional baud change, flash begin / data / end, `otadata` erased so it

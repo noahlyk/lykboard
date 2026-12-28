@@ -52,7 +52,7 @@ use esp_hal::{dma_rx_buffer, dma_tx_buffer};
 use flash::Source;
 use steno_brain_core::diag::LinkStats;
 use steno_brain_core::session::{Identity, Session};
-use steno_brain_core::steno::{Brain, Solver};
+use steno_brain_core::steno::{Brain, SOLVER_BUDGET_US, SOLVER_SLOW_BUDGET_US, Solver};
 use steno_protocol::link::FRAME_LEN;
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -60,9 +60,6 @@ esp_bootloader_esp_idf::esp_app_desc!();
 /// The firmware version, stamped by `build.rs` like the F723's (`x+g<hash>[.dirty]`; `STENO_FW_VERSION` wins).
 const VERSION: &str = env!("STENO_FW_VERSION");
 
-/// The solver's deadline per question, in microseconds: keymux's `plugin_deadline_ms`. Shorter, and the board would
-/// answer best-so-far where keymux answers in full (the beam is 512, tens of ms estimated on this core).
-const SOLVER_BUDGET_US: u64 = 30_000;
 
 /// The virtual range's 320 pages (20 MB, `flash.rs`), shared out (`docs/solver-bench.md`, "Page window"): the
 /// lexicon's hottest sections mapped whole in 14 MB (the trie's nodes, 10.4 MB, and the hottest tables after them,
@@ -140,7 +137,10 @@ async fn main(_spawner: Spawner) {
         .map_or(0, steno_engine::dict::PackedDict::version);
     log::info!("dictionary {have_dict}, solver {have_solver}");
     let mut solver = Solver::new(model);
+    // A stroke's first reading has keymux's 30 ms; one that runs out is read again with up to 1.5 s once its ack
+    // is out (`Session::work` below): lyk's solver at beam 512 takes tens to hundreds of ms a stroke on this core
     solver.clock = Some((now_us, SOLVER_BUDGET_US));
+    solver.slow_budget = Some(SOLVER_SLOW_BUDGET_US);
     // Without a dictionary the brain still answers: an empty one types every stroke as its keys
     let dict = dict.unwrap_or_else(|| {
         let image = alloc::boxed::Box::leak(
@@ -255,6 +255,11 @@ async fn main(_spawner: Spawner) {
             beat(&mut stats, irq_out.is_set_low());
             let now = now_ms();
             session.service(&mut store.data, &identity, now);
+            // A stroke the solver needs long for, read now that the frame with its ack (and the busy flag) is armed:
+            // the F723 has the ack while the brain reads, and waits patiently for the answer
+            if brain.reading_slow() {
+                session.work(&mut brain, now);
+            }
             if session.reboot_due(now) {
                 esp_hal::system::software_reset();
             }

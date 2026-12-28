@@ -135,6 +135,8 @@ pub struct BrainLink {
     queue: VecDeque<Out>,
     pub errors: u32,
     pub last_heard_ms: u32,
+    /// A stroke is being read slowly (`Session::work`): every frame says so (`flags::BUSY`)
+    busy: bool,
 }
 
 impl BrainLink {
@@ -171,9 +173,20 @@ impl BrainLink {
         }
     }
 
-    /// Something waits to go out: the IRQ line to the F723.
+    /// Something waits to go out: the IRQ line to the F723. A busy brain asks too, so the F723 soon has the frame that
+    /// acknowledges the stroke and says the brain is busy.
     pub fn wants_irq(&self) -> bool {
-        self.unacked.is_some() || !self.queue.is_empty()
+        self.unacked.is_some() || !self.queue.is_empty() || self.busy
+    }
+
+    /// The brain is reading a stroke that takes long (or is done): the frames say so (`flags::BUSY`), and the F723 waits
+    /// patiently for the answer instead of calling the brain lost.
+    pub const fn set_busy(&mut self, on: bool) {
+        self.busy = on;
+    }
+
+    pub const fn busy(&self) -> bool {
+        self.busy
     }
 
     /// Messages waiting (the one unacknowledged included).
@@ -197,21 +210,23 @@ impl BrainLink {
             self.unacked = Some((seq, out));
         }
         let ack = self.heard.unwrap_or(0);
+        let busy = if self.busy { flags::BUSY } else { 0 };
         let _ = match &self.unacked {
             None => Message::Heartbeat { uptime_ms }.encode(
                 Header {
                     seq: self.seq.last(),
                     ack,
-                    flags: 0,
+                    flags: busy,
                 },
                 frame,
             ),
             Some((seq, out)) => {
-                let mut fl = if self.queue.is_empty() {
-                    0
-                } else {
-                    flags::PENDING
-                };
+                let mut fl = busy
+                    | if self.queue.is_empty() {
+                        0
+                    } else {
+                        flags::PENDING
+                    };
                 let message = match out {
                     Out::HelloReply {
                         caps,

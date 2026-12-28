@@ -39,6 +39,15 @@ beam 32-64 about 8-15 ms plus cache misses. Accuracy costs 4.6 points from 512 d
 (`Scratch::set_deadline`, best-so-far, resumes on the next stroke) is needed on the brain, beam 32-64 is the
 starting point, keymux offload stays useful, and check 5 (a dev board reading the mapped lexicon) decides.
 
+**What the board does (2026-12-28):** beam 512, as keymux. A best-so-far answer is no answer for a word read inside
+one stroke: cut short there, the stroke is its keys read back as sounds (`STWI` typed "stwih" for *city* on the
+board), and keymux never types that. Through the brain's own path (dictionary lookups included, 26,159 strokes of
+lyk's backups, every 700th, this machine loaded): per stroke mean 1.0 ms, p50 0.4, p90 3.1, p99 7.5, max 22 ms;
+30 deadline checks a stroke on average, 434 at most, 35 us apart. Times 50-70, 40-49 % of strokes pass 30 ms, 18-26 %
+pass 80 ms. A narrower beam is no way out for parity: at beam 32 only 58 % of those runs type exactly what beam 512
+types. So the brain gives a stroke keymux's 30 ms first and, when that runs out, takes it back and reads it again
+with up to 1.5 s once its ack is out, the F723 waiting patiently (`brain/README.md`, "Slow solver strokes").
+
 ## Flash and address space
 
 | Image | Size |

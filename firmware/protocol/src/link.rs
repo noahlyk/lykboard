@@ -68,6 +68,10 @@ pub mod flags {
     pub const MORE: u8 = 1 << 0;
     /// The sender has more frames queued: poll again without waiting for the IRQ line.
     pub const PENDING: u8 = 1 << 1;
+    /// (brain) It is reading a stroke that takes long (the solver's second reading) and answers nothing until it is
+    /// done: the F723 waits with its patient timeouts (`PATIENT_RESEND_MS`) instead of calling it lost. An older F723
+    /// ignores it.
+    pub const BUSY: u8 = 1 << 2;
 }
 
 /// Capability bits of the brain, sent in [`Message::HelloReply`].

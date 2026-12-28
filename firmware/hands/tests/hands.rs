@@ -600,3 +600,92 @@ fn a_stroke_waits_behind_at_most_one_first_up_question() {
         Message::Stroke { bits: 9, .. }
     ));
 }
+
+#[test]
+fn a_busy_brain_is_waited_for_and_its_silence_while_busy_does_not_count() {
+    use steno_hands::link::{PATIENT_RESEND_MS, PATIENT_TRIES};
+    use steno_protocol::link::flags;
+    let busy = |seq: u16, ack: u16| {
+        let mut f = [0u8; FRAME_LEN];
+        Message::Heartbeat { uptime_ms: 1 }
+            .encode(
+                Header {
+                    seq,
+                    ack,
+                    flags: flags::BUSY,
+                },
+                &mut f,
+            )
+            .unwrap();
+        f
+    };
+    let mut l = HandsLink::new(b"x", 0);
+    let mut out = [0u8; FRAME_LEN];
+    l.next_frame(0, &mut out);
+    let h = decode(&out).unwrap().0;
+    let hello = Message::HelloReply {
+        caps: 0,
+        slot: 0,
+        blob_id: 0,
+        dict_version: 0,
+        fw: b"",
+    };
+    l.on_frame(0, &reply(1, h.seq, &hello));
+    // A stroke the brain acknowledges with its busy flag: it reads it slowly
+    assert!(l.stroke(1, 0, 0));
+    l.next_frame(1, &mut out);
+    let first = decode(&out).unwrap().0.seq;
+    l.on_frame(2, &busy(1, first));
+    assert!(l.brain_busy());
+    // The next stroke goes out and the busy brain hears nothing for 1.5 s: resent at the patient pace, never lost
+    assert!(l.stroke(2, 0, 3));
+    let mut t = 3;
+    let mut sends = 0;
+    while t < 1_500 {
+        if l.wants_transfer(t) {
+            l.next_frame(t, &mut out);
+            if matches!(decode(&out).unwrap().1, Message::Stroke { bits: 2, .. }) {
+                sends += 1;
+            }
+        }
+        assert!(l.alive(t), "lost at {t} ms");
+        t += 1;
+    }
+    assert!(
+        sends <= 1_500 / PATIENT_RESEND_MS as usize + 1,
+        "{sends} sends"
+    );
+    assert!(
+        sends > TRIES as usize,
+        "more sends than a brain not busy is given"
+    );
+    // Done: a frame without the flag, the stroke not yet acknowledged. Those sends do not count: the stroke is sent
+    // again at the usual pace, the brain is not lost
+    l.on_frame(t, &reply(2, first, &Message::Heartbeat { uptime_ms: 2 }));
+    assert!(!l.brain_busy());
+    for _ in 0..2 {
+        t += RESEND_MS;
+        l.next_frame(t, &mut out);
+        assert!(l.alive(t));
+    }
+    // And a busy brain that never answers again is lost once the patient tries are used up
+    let mut l = HandsLink::new(b"x", 0);
+    l.next_frame(0, &mut out);
+    let h = decode(&out).unwrap().0;
+    l.on_frame(0, &reply(1, h.seq, &hello));
+    l.stroke(1, 0, 0);
+    l.next_frame(1, &mut out);
+    let first = decode(&out).unwrap().0.seq;
+    l.on_frame(2, &busy(1, first));
+    l.stroke(2, 0, 3);
+    let mut t = 3;
+    while l.alive(t) && t < 10_000 {
+        l.next_frame(t, &mut out);
+        t += 1;
+    }
+    assert!(!l.alive(t));
+    assert!(
+        t >= u32::from(PATIENT_TRIES) * PATIENT_RESEND_MS,
+        "lost at {t} ms"
+    );
+}
