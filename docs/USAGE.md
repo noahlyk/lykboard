@@ -57,8 +57,10 @@ Timing of a single press (no extra delay on top):
 - **Brain writing flash** (a `dict push`, an overlay edit, a brain update): switched off on USB, the keyboard waits for
   the step in flight, **at most 3 s**, then goes. Meanwhile it keeps typing and refuses new brain writes (`BUSY`);
   pressed back in meanwhile, nothing happens. The overlay survives any cut. A `dict push` cut half way (off after
-  the 3 s, or the cable pulled) leaves a half-written dictionary that the brain still opens: push it again before
-  you write steno. On the cell the button cuts the power in hardware, so nothing can wait there.
+  the 3 s, or the cable pulled) leaves the dictionary partition erased in part, but the brain writes the first 4 bytes (the `SDCT` magic) last,
+  after the CRC of the whole is checked, so a cut push is never opened as a half dictionary: at the next boot the brain has
+  no dictionary (`calib brain status` says so, steno types strokes as their keys) until you push again. The old
+  dictionary is not kept either, it was already erased in place. The lexicon works the same (`LYKF`). On the cell the button cuts the power in hardware, so nothing can wait there.
 - Plugging or unplugging restarts the keyboard after the same wait.
 - **Supply dips** (the cell cut by a press while the chip still runs, a weak cell): when the 3.3 V rail falls below
   2.85 to 2.99 V the F723 locks its flash, drops to 16 MHz, turns the LEDs off and waits; once the rail is back
