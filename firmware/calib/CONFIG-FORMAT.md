@@ -73,8 +73,13 @@ is a keymux field, below).
 - **Layers** are the board's six: `base` (the `remaps` field), `fn`, `mouse`, `nav`, `nohrm`, `cmd`. Names cannot be
   added; `priority` is a number (higher sits above, base is 0).
 - **Calibration is read only.** `apply` and `edit` never change it; if the file's numbers differ from the board's
-  they say "calibration: N keys differ; not applied". Only `lykboard-calib calibrate` writes it.
-- **Depths** (`actuation`, `rt_press`, `depth`, ...) are thousandths of a key's calibrated travel (0-1000);
+  they say "calibration: N keys differ; not applied". The board writes it itself as keys lock in
+  (`docs/USAGE.md` "Calibration"); `lykboard-calib wipe` and `calibrate` change it on purpose.
+- **Depths** (`actuation`, `release_point`, `rt_press`, `rt_release`, `top_deadzone`, `bottom_deadzone`, a bind's
+  `depth`) are millimetres when written with a decimal point (`1.40`, 0.00-3.50: the Jade's 3.5 mm travel, linear
+  over each key's calibrated or learned range) or thousandths of the key's travel when written as a whole number
+  (`400`, 0-1000; older files). Both mean the same: `1.40` = `400`. A dump writes thousandths (exact) with the same
+  values in mm in a comment at the end of each key's line (`// mm: 1.40 1.26 ...`, in field order);
   `reach` is a percent of travel (30-100).
 - SOCD `mode`: `Off`, `Neutral`, `LastInputWins`, `FirstInputWins`, `DepthWins`. WASD `mode`: `Digital`, `Analog`.
   Bind `when`: `Down`, `Up`, `Held`. Key mode: `Normal`, `Stream`, `Raw`. LED `mode`: `Solid`, `Reactive`, `Breathe`,

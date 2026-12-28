@@ -467,14 +467,14 @@ fn parse_slot(name: &str, n: &Node, notes: &mut Vec<String>) -> Result<SlotCfg, 
                         ],
                     )?;
                     let p = KeyParams {
-                        actuation: g[0].as_int("actuation", 0, 1000)? as u16,
-                        release_point: g[1].as_int("release_point", 0, 1000)? as u16,
+                        actuation: g[0].as_depth("actuation", 0, 1000)? as u16,
+                        release_point: g[1].as_depth("release_point", 0, 1000)? as u16,
                         rapid_trigger: rt_mode_of(g[2])? != RtMode::Off,
                         rt_auto: rt_mode_of(g[2])? == RtMode::Auto,
-                        rt_press: g[3].as_int("rt_press", 0, 1000)? as u16,
-                        rt_release: g[4].as_int("rt_release", 0, 1000)? as u16,
-                        top_deadzone: g[5].as_int("top_deadzone", 0, 1000)? as u16,
-                        bottom_deadzone: g[6].as_int("bottom_deadzone", 0, 1000)? as u16,
+                        rt_press: g[3].as_depth("rt_press", 0, 1000)? as u16,
+                        rt_release: g[4].as_depth("rt_release", 0, 1000)? as u16,
+                        top_deadzone: g[5].as_depth("top_deadzone", 0, 1000)? as u16,
+                        bottom_deadzone: g[6].as_depth("bottom_deadzone", 0, 1000)? as u16,
                     };
                     p.validate().map_err(|e| err(x.line, e))?;
                     Ok(p)
@@ -527,7 +527,7 @@ fn parse_slot(name: &str, n: &Node, notes: &mut Vec<String>) -> Result<SlotCfg, 
                             let when = ident_enum(g[4], "when", &BIND_WHEN)?;
                             let bind = DepthBind {
                                 key: pos(g[0])? as u8,
-                                depth: g[1].as_int("depth", 1, 1000)? as u16,
+                                depth: g[1].as_depth("depth", 1, 1000)? as u16,
                                 usage: kc::usage_of(g[2])?,
                                 flags: bind_flag::ENABLED
                                     | if g[3].as_bool("mute")? { bind_flag::MUTE_KEY } else { 0 }
@@ -731,15 +731,22 @@ fn c(s: &mut String, ind: usize, text: &str) {
 }
 
 fn key_line(id: &str, k: &KeyParams) -> String {
+    let mm = |pm: u16| crate::profiles::mm_text(pm);
     format!(
-        "{id}: (actuation: {}, release_point: {}, rapid_trigger: {}, rt_press: {}, rt_release: {}, top_deadzone: {}, bottom_deadzone: {}),",
+        "{id}: (actuation: {}, release_point: {}, rapid_trigger: {}, rt_press: {}, rt_release: {}, top_deadzone: {}, bottom_deadzone: {}), // mm: {} {} {} {} {} {}",
         k.actuation,
         k.release_point,
         k.mode().name(),
         k.rt_press,
         k.rt_release,
         k.top_deadzone,
-        k.bottom_deadzone
+        k.bottom_deadzone,
+        mm(k.actuation),
+        mm(k.release_point),
+        mm(k.rt_press),
+        mm(k.rt_release),
+        mm(k.top_deadzone),
+        mm(k.bottom_deadzone)
     )
 }
 
@@ -996,7 +1003,7 @@ fn dump_slot<L: ConfigLink>(link: &L, slot: u8, s: &mut String) -> Result<(), St
     c(
         s,
         i,
-        "All depths are thousandths of the key's calibrated travel (0 = top, 1000 = bottom).\nactuation: depth where the key counts as pressed. release_point: depth where it counts as released (below actuation).\nrapid_trigger: press and release follow the finger instead of fixed depths (good for games). auto (the default): on for keys you tap again and again (letters, numbers, punctuation, space, arrows, F-keys), off for modifiers, mod-taps, layer, profile, LED and media keys; on / off force it for the key (true / false also work). A line `rapid_trigger: auto` in the slot (outside `keys`) sets every key of the slot at once.\nrt_press / rt_release: how far to move down / up from the turning point to press / release again.\ntop_deadzone / bottom_deadzone: travel ignored at the top / bottom.",
+        "All depths are thousandths of the key's calibrated travel (0 = top, 1000 = bottom), or millimetres written with a decimal point (1.40 = 400; the travel is 3.50 mm, linear). The comment after each key gives its values in mm.\nactuation: depth where the key counts as pressed. release_point: depth where it counts as released (below actuation).\nrapid_trigger: press and release follow the finger instead of fixed depths (good for games). auto (the default): on for keys you tap again and again (letters, numbers, punctuation, space, arrows, F-keys), off for modifiers, mod-taps, layer, profile, LED and media keys; on / off force it for the key (true / false also work). A line `rapid_trigger: auto` in the slot (outside `keys`) sets every key of the slot at once.\nrt_press / rt_release: how far to move down / up from the turning point to press / release again.\ntop_deadzone / bottom_deadzone: travel ignored at the top / bottom.",
     );
     let _ = writeln!(s, "{:i$}keys: {{", "");
     for (k, p) in profiles::read_keys(link, slot)?.iter().enumerate() {

@@ -17,6 +17,7 @@ use steno_common::protocol::{
     KEYS_PER_PROFILE_READ, ProfileInfo, Request, Response, Status, Target,
 };
 use steno_common::rtauto;
+use steno_common::settings::{TRAVEL_FULL, TRAVEL_MM100, travel_mm100};
 use steno_common::socd::{MAX_SOCD_PAIRS, SocdMode, SocdPair};
 
 /// A connection that answers one request with one response.
@@ -216,6 +217,7 @@ profile / socd commands (travel values are thousandths of the calibrated travel,
   profile list                      slots, active and boot slot
   profile get <slot>                every key's parameters and the SOCD pairs of a slot
   profile set <slot> [--keys all|R3C4,R3C5,12,...] [--actuation N] [--release-point N] [--rapid-trigger auto|on|off]
+      (every depth: thousandths of the travel, or millimetres with the unit: --actuation 1.40mm; travel 3.50 mm)
                      [--rt-press N] [--rt-release N] [--top-deadzone N] [--bottom-deadzone N]
                                     live, RAM only; keys default to all
   profile activate <slot>           make a slot active now (RAM only)
@@ -263,10 +265,24 @@ pub fn parse_key(s: &str) -> Result<usize, String> {
     }
 }
 
+/// A depth on the command line: thousandths of the travel (`400`), or millimetres with a unit (`1.40mm`; the travel
+/// is 3.50 mm, linear), rounded to the nearest thousandth.
 fn parse_travel(flag: &str, s: &str) -> Result<u16, String> {
-    match s.parse::<u16>() {
-        Ok(v) if v <= 1000 => Ok(v),
-        _ => Err(format!("{flag}: {s:?} is not a number from 0 to 1000")),
+    let pm = s.strip_suffix("mm").map_or_else(
+        || s.parse::<u16>().ok().map(f64::from),
+        |mm| {
+            mm.trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .map(|v| (v * f64::from(TRAVEL_FULL) / (f64::from(TRAVEL_MM100) / 100.0)).round())
+        },
+    );
+    match pm {
+        Some(v) if v <= 1000.0 => Ok(v as u16),
+        _ => Err(format!(
+            "{flag}: {s:?} is not a depth: a number from 0 to 1000 (thousandths), or 0.00mm to 3.50mm"
+        )),
     }
 }
 
@@ -277,6 +293,12 @@ pub fn parse_rt_mode(flag: &str, s: &str) -> Result<RtMode, String> {
         "off" | "false" | "0" => Ok(RtMode::Off),
         _ => Err(format!("{flag}: expected auto, on or off, got {s:?}")),
     }
+}
+
+/// Thousandths of the travel in millimetres, `1.40`.
+pub fn mm_text(pm: u16) -> String {
+    let v = travel_mm100(pm);
+    format!("{}.{:02}", v / 100, v % 100)
 }
 
 pub fn parse_bool(flag: &str, s: &str) -> Result<bool, String> {
@@ -635,14 +657,20 @@ fn pair_json(p: usize, c: SocdPair) -> String {
 
 fn key_text(k: &KeyParams, st: &(bool, &'static str, String)) -> String {
     format!(
-        "actuation {} release {} rapid trigger {} (press {} / release {}) dead zones {} / {}",
+        "actuation {} release {} rapid trigger {} (press {} / release {}) dead zones {} / {}; in mm: {} / {}, rt {} / {}, dead zones {} / {}",
         k.actuation,
         k.release_point,
         status_text(st),
         k.rt_press,
         k.rt_release,
         k.top_deadzone,
-        k.bottom_deadzone
+        k.bottom_deadzone,
+        mm_text(k.actuation),
+        mm_text(k.release_point),
+        mm_text(k.rt_press),
+        mm_text(k.rt_release),
+        mm_text(k.top_deadzone),
+        mm_text(k.bottom_deadzone)
     )
 }
 
@@ -1410,5 +1438,18 @@ mod tests {
             j,
             "{\"ok\":false,\"error\":\"board refused: \\\"x\\\"\\nline\"}\n"
         );
+    }
+
+    #[test]
+    fn depths_in_millimetres() {
+        assert_eq!(parse_travel("--actuation", "1.40mm"), Ok(400));
+        assert_eq!(parse_travel("--actuation", "3.5mm"), Ok(1000));
+        assert_eq!(parse_travel("--actuation", "0.21mm"), Ok(60));
+        assert_eq!(parse_travel("--actuation", "400"), Ok(400));
+        assert!(parse_travel("--actuation", "3.6mm").is_err());
+        assert!(parse_travel("--actuation", "-1mm").is_err());
+        assert_eq!(mm_text(400), "1.40");
+        assert_eq!(mm_text(900), "3.15");
+        assert_eq!(mm_text(1000), "3.50");
     }
 }

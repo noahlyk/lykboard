@@ -400,6 +400,29 @@ impl Node {
         }
     }
 
+    /// A depth: a whole number is thousandths of the key's travel (older files), a decimal is millimetres of the
+    /// 3.50 mm travel (`1.40` = 400 thousandths), rounded to the nearest thousandth.
+    pub fn as_depth(&self, what: &str, min: i64, max: i64) -> Result<i64, String> {
+        let v = match self.v {
+            V::Int(i) => Some(i),
+            V::Float(mm) if mm.is_finite() && mm >= 0.0 => Some(
+                (mm * f64::from(steno_common::settings::TRAVEL_FULL)
+                    / (f64::from(steno_common::settings::TRAVEL_MM100) / 100.0))
+                    .round() as i64,
+            ),
+            _ => None,
+        };
+        match v {
+            Some(i) if (min..=max).contains(&i) => Ok(i),
+            _ => Err(err(
+                self.line,
+                format!(
+                    "{what} must be millimetres (a decimal, 0.00 to 3.50) or thousandths of the travel (a whole number from {min} to {max})"
+                ),
+            )),
+        }
+    }
+
     pub fn as_str(&self, what: &str) -> Result<&str, String> {
         match &self.v {
             V::Str(s) => Ok(s),
@@ -468,5 +491,15 @@ mod tests {
             assert!(parse(bad).is_err(), "{bad}");
         }
         assert!(parse("(\n\n  a: ?)").unwrap_err().starts_with("line 3:"));
+    }
+
+    #[test]
+    fn depths_are_thousandths_or_millimetres() {
+        let d = |t: &str| parse(t).unwrap().as_depth("actuation", 0, 1000);
+        assert_eq!(d("400"), Ok(400));
+        assert_eq!(d("1.40"), Ok(400));
+        assert_eq!(d("0.21"), Ok(60));
+        assert_eq!(d("3.50"), Ok(1000));
+        assert!(d("3.6").is_err() && d("1001").is_err() && d("\"1.4\"").is_err());
     }
 }

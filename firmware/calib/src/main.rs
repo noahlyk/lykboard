@@ -6,6 +6,9 @@
 //! lykboard-calib diag         the board's fault counters, self-test, USB and SOF-lock state, suspend policy
 //! lykboard-calib calibrate    rest (hands off), then press every key to the bottom once; stores the page in flash
 //! lykboard-calib reset        erase the stored calibration
+//! lykboard-calib learn        per key: what the range learner knows (state, rest, bottom, span in mm, presses, noise,
+//!                             spring speed); live
+//! lykboard-calib wipe [KEY..] wipe the calibration of the keys (all without a key): back to learning
 //! lykboard-calib bootloader   reboot the board into its DFU bootloader
 //! lykboard-calib profile ...  live sensitivity profiles (list, get, set, activate, save, defaults)
 //! lykboard-calib socd ...     SOCD pairs (get, set); see `profile` and `socd` in the usage text
@@ -65,10 +68,13 @@ use hidapi::{HidApi, HidDevice};
 use steno_common::calib::{ADC_MAX, CLIP_MARGIN, HELD_NOISY_PM, NOISY_REST_P2P, Phase};
 use steno_common::keymap::{BASE, legend};
 use steno_common::keytable::{KEY_IDS, NUM_KEYS, TABLE_HASH};
+use steno_common::learn::LearnState;
 use steno_common::protocol::{
-    self, Info, KEYS_PER_STATUS, KeyStatus, REPORT_LEN, Request, Response, Status, flag,
+    self, Info, KEYS_PER_LEARN, KEYS_PER_STATUS, KeyStatus, LearnEntry, REPORT_LEN, Request,
+    Response, Status, flag,
 };
 use steno_common::protocol_keymap as pk;
+use steno_common::settings::{TRAVEL_FULL, TRAVEL_MM100, travel_mm100};
 use steno_common::usb_ids;
 
 const USAGE: &str = "\
@@ -84,6 +90,10 @@ commands:
                `dry on [--seconds N]` keeps it on while it runs (the board ends dry 2 s after the last beat)
   calibrate    rest (hands off the board), then press every key to the bottom and lean on it for a second; saves to flash
   reset        erase the stored calibration (asks first unless --yes)
+  learn        per key, live: the range learner's state (learning, confident, clamped, locked), direction, rest,
+               bottom, span, presses, rest and held-down noise, spring speed; distances also in mm (3.50 mm travel)
+  wipe [KEY..] wipe the calibration of the named keys (R1C1 or an index; all keys without one, asks first unless --yes):
+               they learn again from the next presses and lock in on their own
   bootloader   reboot the board into its DFU bootloader
   profile ...  live sensitivity profiles, socd ...  SOCD pairs, wasd ...  analog WASD, bind ...  depth binds (below)
   keymap ...   keymaps, layer ...  layer priorities, modtap ...  mod-tap settings, mode ...  key modes,
@@ -112,6 +122,12 @@ enum Command {
     },
     Calibrate,
     Reset {
+        yes: bool,
+    },
+    Learn,
+    /// Keys to wipe; empty: every key.
+    Wipe {
+        keys: Vec<usize>,
         yes: bool,
     },
     Bootloader,
@@ -275,6 +291,14 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
         ))),
         ["calibrate"] => Ok(Command::Calibrate),
         ["reset"] => Ok(Command::Reset { yes }),
+        ["learn"] => Ok(Command::Learn),
+        ["wipe", keys @ ..] => Ok(Command::Wipe {
+            keys: keys
+                .iter()
+                .map(|k| profiles::parse_key(k))
+                .collect::<Result<_, _>>()?,
+            yes,
+        }),
         ["bootloader"] => Ok(Command::Bootloader),
         _ => Err(format!("unknown command: {}", words.join(" "))),
     }
@@ -457,6 +481,28 @@ impl Board {
             Response::Progress(p) => Ok(p),
             other => Err(format!("unexpected answer {other:?}")),
         }
+    }
+
+    /// Every key's learner (`LearnStatus`) and the board's median span (0: too few confident keys).
+    fn learn(&self) -> Result<(Vec<LearnEntry>, u16), String> {
+        let mut all = Vec::with_capacity(NUM_KEYS);
+        let mut median = 0;
+        for first in (0..NUM_KEYS).step_by(KEYS_PER_LEARN) {
+            match self.call(Request::LearnStatus { first: first as u8 })? {
+                Response::LearnStatus {
+                    count, median: m, keys, ..
+                } => {
+                    all.extend_from_slice(&keys[..count as usize]);
+                    median = m;
+                }
+                Response::Ack {
+                    status: Status::UnknownCommand,
+                    ..
+                } => return Err("the board does not answer LearnStatus (firmware from before the range learner)".into()),
+                other => return Err(format!("unexpected answer {other:?}")),
+            }
+        }
+        Ok((all, median))
     }
 
     fn statuses(&self) -> Result<Vec<KeyStatus>, String> {
@@ -645,6 +691,107 @@ fn format_info(i: &Info) -> String {
     s
 }
 
+/// Hundredths of a millimetre as text, `1.23`.
+fn mm(mm100: u16) -> String {
+    format!("{}.{:02}", mm100 / 100, mm100 % 100)
+}
+
+/// The `learn` table: one row per key, then counts per state.
+fn format_learn((keys, median): &(Vec<LearnEntry>, u16)) -> String {
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        "{:<18} {:<9} {:<4} {:>5} {:>5} {:>5} {:>5} {:>7} {:>6} {:>5} {:>4} {:>6}",
+        "key",
+        "state",
+        "dir",
+        "rest",
+        "bott",
+        "span",
+        "own",
+        "presses",
+        "noise",
+        "held",
+        "mm",
+        "spring"
+    );
+    let mut counts = [0usize; 5];
+    for (i, k) in keys.iter().enumerate() {
+        let state = LearnState::from_u8(k.state);
+        counts[state.map_or(0, |st| st as usize)] += 1;
+        let Some(state) = state else {
+            let _ = writeln!(s, "{:<18} {:<9}", key_name(i), "disabled");
+            continue;
+        };
+        let dir = match k.way {
+            LearnEntry::WAY_RISING => "up",
+            LearnEntry::WAY_FALLING => "down",
+            _ => "?",
+        };
+        let bottom = k
+            .bottom()
+            .map_or_else(|| "-".to_string(), |b| b.to_string());
+        let unsettled = if k.settled { "" } else { " (held at plug-in?)" };
+        // the held-down noise in mm of travel: what a depth threshold must leave room for
+        let held_mm = if k.span == 0 {
+            "-".to_string()
+        } else {
+            mm(travel_mm100(
+                (u32::from(k.bottom_noise) * u32::from(TRAVEL_FULL) / u32::from(k.span)).min(1000)
+                    as u16,
+            ))
+        };
+        let spring = if k.spring == 0 {
+            "-".to_string()
+        } else {
+            // thousandths of travel per ms = 3.5 mm per second per unit
+            format!(
+                "{}mm/s",
+                u32::from(k.spring) * u32::from(TRAVEL_MM100) / 100
+            )
+        };
+        let _ = writeln!(
+            s,
+            "{:<18} {:<9} {:<4} {:>5} {:>5} {:>5} {:>5} {:>7} {:>6} {:>5} {:>4} {:>6}{}",
+            key_name(i),
+            state.name(),
+            dir,
+            k.rest,
+            bottom,
+            k.span,
+            k.estimate,
+            k.presses,
+            k.rest_noise,
+            k.bottom_noise,
+            held_mm,
+            spring,
+            unsettled
+        );
+    }
+    let _ = writeln!(
+        s,
+        "\n{} keys: {} locked, {} confident, {} learning, {} clamped (own estimate outside the sanity bounds), {} disabled",
+        keys.len(),
+        counts[LearnState::Locked as usize],
+        counts[LearnState::Confident as usize],
+        counts[LearnState::Learning as usize],
+        counts[LearnState::Clamped as usize],
+        counts[0]
+    );
+    let _ = writeln!(
+        s,
+        "spans in LSB (span = in use, own = the key's estimate); noise and held = LSB p2p over 9.5 ms (mm = held as travel); \
+         depth 1000 = {} mm. Board median span: {}",
+        mm(TRAVEL_MM100),
+        if *median == 0 {
+            "not yet (fewer than 8 confident keys)".to_string()
+        } else {
+            median.to_string()
+        }
+    );
+    s
+}
+
 fn format_status(keys: &[KeyStatus]) -> String {
     let mut s = String::new();
     let _ = writeln!(
@@ -671,6 +818,10 @@ fn format_status(keys: &[KeyStatus]) -> String {
         } else if !cal {
             flags.push_str("uncalibrated ");
             uncal += 1;
+        }
+        if let Some(st) = flag::learn_state(k.flags) {
+            flags.push_str(st.name());
+            flags.push(' ');
         }
         if k.flags & flag::CLIPPING != 0 {
             flags.push_str("CLIPPING ");
@@ -711,7 +862,8 @@ fn format_status(keys: &[KeyStatus]) -> String {
                 flags.trim_end()
             );
         } else if learnt {
-            // learned on the fly, no calibration: rest, bottom and span are the learned ones, no noise measured
+            // learned on the fly, no calibration yet: rest, bottom and span are the learned ones, the noise as measured
+            // so far (0: not yet)
             let _ = writeln!(
                 s,
                 "{:<18} {:>5} {:>5} {:>5} {:>5} {:>6} {:>6} {:>6}  {}",
@@ -720,8 +872,8 @@ fn format_status(keys: &[KeyStatus]) -> String {
                 k.rest,
                 k.bottom,
                 k.rest.abs_diff(k.bottom),
-                "-",
-                "-",
+                k.noise,
+                k.noise_bottom,
                 "-",
                 flags.trim_end()
             );
@@ -969,6 +1121,24 @@ fn run(cmd_: Command) -> Result<(), String> {
     let b = Board::open()?;
     match cmd_ {
         Command::Info => print!("{}", format_info(&b.info()?)),
+        Command::Learn => print!("{}", format_learn(&b.learn()?)),
+        Command::Wipe { keys, yes } => {
+            if keys.is_empty() {
+                if !yes && !confirm("Wipe the calibration of every key (they learn again)?") {
+                    println!("Nothing changed.");
+                    return Ok(());
+                }
+                b.expect_ok(Request::CalWipe { key: None })?;
+                println!(
+                    "Every key wiped: they learn from the next presses and lock in on their own."
+                );
+            } else {
+                for &k in &keys {
+                    b.expect_ok(Request::CalWipe { key: Some(k as u8) })?;
+                    println!("{} wiped: it learns again.", key_name(k));
+                }
+            }
+        }
         Command::Status => {
             print!("{}", format_status(&b.statuses()?));
             // faults after the table; a firmware older than protocol 7 has none
@@ -1501,6 +1671,73 @@ mod tests {
             t.contains("76 keys: 74 uncalibrated, 0 learned without a calibration, 1 clipping")
         );
         assert!(t.contains("worst clipping margin 5 LSB, worst rest noise 60 LSB p2p"));
+    }
+
+    #[test]
+    fn learn_and_wipe_parse() {
+        assert_eq!(parse_args(&args("learn")), Ok(Command::Learn));
+        assert_eq!(
+            parse_args(&args("wipe --yes")),
+            Ok(Command::Wipe {
+                keys: vec![],
+                yes: true
+            })
+        );
+        assert_eq!(
+            parse_args(&args("wipe R1C1 5")),
+            Ok(Command::Wipe {
+                keys: vec![0, 5],
+                yes: false
+            })
+        );
+        assert!(parse_args(&args("wipe R99C99")).is_err());
+    }
+
+    #[test]
+    fn learn_table_shows_state_bottom_noise_and_mm() {
+        let mut keys = vec![LearnEntry::default(); NUM_KEYS];
+        keys[0] = LearnEntry {
+            state: LearnState::Locked as u8,
+            way: LearnEntry::WAY_FALLING,
+            settled: true,
+            rest: 1600,
+            span: 1200,
+            estimate: 1200,
+            presses: 9,
+            rest_noise: 11,
+            bottom_noise: 24,
+            spring: 200,
+        };
+        keys[1] = LearnEntry {
+            state: LearnState::Learning as u8,
+            way: LearnEntry::WAY_UNKNOWN,
+            settled: false,
+            rest: 1500,
+            span: 600,
+            estimate: 600,
+            ..LearnEntry::default()
+        };
+        let t = format_learn(&(keys, 1180));
+        let row0 = t.lines().nth(1).unwrap();
+        assert!(
+            row0.contains("locked") && row0.contains(" 400 ") && row0.contains("700mm/s"),
+            "{row0}"
+        );
+        // 24 LSB of 1200 = 20 thousandths = 0.07 mm
+        assert!(row0.contains("0.07"), "{row0}");
+        let row1 = t.lines().nth(2).unwrap();
+        assert!(
+            row1.contains("learning") && row1.contains("held at plug-in"),
+            "{row1}"
+        );
+        assert!(
+            t.contains("1 locked, 0 confident, 1 learning, 0 clamped"),
+            "{t}"
+        );
+        assert!(
+            t.contains("74 disabled") && t.contains("median span: 1180"),
+            "{t}"
+        );
     }
 
     #[test]
