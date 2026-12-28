@@ -9,7 +9,8 @@
 //! Timeline: a tick every 4 ms on a fixed schedule (16 ms while the LEDs are off) reads the key depths into a peak per
 //! key (a tap shorter than a frame still glows). Every fourth tick renders new content: the effects in four slices
 //! into a frame in 1/256 counts, the current cap in slices (counted for the dither). **Every tick** then sends one
-//! dither step of that content (`steno_leds::dither`, 250 Hz, while any channel has a fraction; 62 Hz otherwise):
+//! dither step of that content (`steno_leds::dither`, 250 Hz; with no channel between two counts the same frame again,
+//! so a chain garbled by a glitch is rewritten within 4 ms):
 //! dither and encode in four slices, then the whole frame in ONE DMA transfer: the 303 us low lead, the chain's LEDs
 //! in the in-spec 4-bit encoding, the latch (`steno_leds::encode::frame_len`, 2.59 ms), byte for byte the layout the
 //! one-key image sends (it drives all 76 LEDs on the first board). Only the work is sliced, never the send: a frame
@@ -339,10 +340,8 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
     let mut tick = 0u32;
     let mut powered = false;
     let mut tick_ms = TICK_MS;
-    // the last content frame goes out (and some channel of it sits between two counts: the ticks between send more
-    // dither steps of it)
+    // the last content frame goes out: every tick between content frames sends it again (its next dither step)
     let mut sending = false;
-    let mut fractional = false;
     let mut sync = Sync::Gapped;
     let mut next = Instant::now();
     loop {
@@ -398,8 +397,9 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
             s.sample(&snap.depth);
         });
         if !tick.is_multiple_of(TICKS_PER_FRAME) && powered {
-            // between two content frames: the next dither step of the same one
-            if sending && fractional {
+            // between two content frames: the next dither step of the same one, or the same frame again when no channel
+            // has a fraction, so a chain garbled by a glitch on its supply or data line is rewritten within a tick
+            if sending {
                 send(&mut hw, &mut dither, &hi, &mut frame, buf, sync).await;
             }
             continue;
@@ -462,7 +462,6 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
         }
         on_wire(true, ma);
         sending = true;
-        fractional = after.fractional != 0;
         send(&mut hw, &mut dither, &hi, &mut frame, buf, sync).await;
     }
 }
