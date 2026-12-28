@@ -8,13 +8,13 @@
 :root {
   --bg: #fbfaf7; --panel: #ffffff; --ink: #1d1d1b; --muted: #66645e; --line: #dcd8ce;
   --accent: #1f6feb; --good: #1a7f4b; --bad: #b3261e; --warn: #9a6700;
-  --key: #efece4; --keydone: #cfe9da; --held: #dbe8fb; --testbg: #fff1d6;
+  --key: #efece4; --held: #dbe8fb; --testbg: #fff1d6;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #14151a; --panel: #1c1e25; --ink: #ecebe6; --muted: #a2a09a; --line: #34363f;
     --accent: #6ea8fe; --good: #4cc38a; --bad: #ff7b72; --warn: #e3b341;
-    --key: #262932; --keydone: #1f4a36; --held: #27395c; --testbg: #4a3a12;
+    --key: #262932; --held: #27395c; --testbg: #4a3a12;
   }
 }
 * { box-sizing: border-box; }
@@ -40,19 +40,15 @@ dd { margin: 0; }
 svg { width: 100%; height: auto; display: block; }
 .key rect.cap { fill: var(--key); stroke: var(--line); stroke-width: .6; }
 .key rect.meter { fill: var(--accent); }
-.key.learned rect.cap { stroke-dasharray: none; }
 .key text { font: 4.2px system-ui, sans-serif; fill: var(--ink); text-anchor: middle; pointer-events: none; }
 .key text.sub { fill: var(--muted); }
 svg#map, svg#map * { user-select: none; -webkit-user-select: none; }
 .key text.id { font-size: 3px; fill: var(--muted); }
-.key.alt rect.cap { stroke: var(--accent); stroke-width: .9; }
+.key.alt rect.cap { stroke: var(--accent); stroke-width: .6; }
 .key.sel rect.cap { stroke: var(--accent); stroke-width: 1.4; }
-.key.done rect.cap { fill: var(--keydone); }
-.key.good rect.cap { fill: var(--keydone); }
-.key.warn rect.cap { fill: none; stroke: var(--warn); stroke-width: 1.2; }
-.key.bad rect.cap { stroke: var(--bad); stroke-width: 1.4; }
-.key.off rect.cap { stroke-dasharray: 2 1.5; }
-.key.bad rect.cap, .key.warn rect.cap { fill: var(--key); }
+.key.done text { opacity: .5; }
+.key text.mark { font-size: 3.6px; fill: var(--muted); }
+.key.done text.mark { opacity: 1; fill: var(--good); }
 .key.held rect.cap { fill: var(--held); stroke: var(--accent); stroke-width: 1; }
 .pill { display: inline-block; padding: 1px 10px; border-radius: 999px; border: 1px solid var(--line); font-size: .85rem; color: var(--muted); }
 .pill.dry { background: var(--testbg); border-color: var(--warn); color: var(--ink); }
@@ -182,12 +178,14 @@ function buildMap() {
     g.setAttribute('transform', 'translate(' + k.x + ' ' + k.y + ') rotate(' + k.rot + ')');
     g.innerHTML = '<title></title><rect class="cap" x="' + -w / 2 + '" y="' + -h / 2 + '" width="' + w + '" height="' + h + '" rx="1.5"/>' +
       '<rect class="meter" x="' + (w / 2 - 4.4) + '" y="' + (h / 2 - 1.5) + '" width="2.8" height="0" rx=".6"/>' +
-      '<text y="1.2"></text><text class="sub" y="4.6"></text><text class="id" y="' + (h / 2 - 1.8) + '"></text>';
+      '<text y="1.2"></text><text class="sub" y="4.6"></text><text class="id" y="' + (h / 2 - 1.8) + '"></text>' +
+      '<text class="mark" x="' + (w / 2 - 2.6) + '" y="' + (-h / 2 + 3.8) + '"></text>';
     g.querySelector('text:not(.id)').textContent = k.base;
     g.querySelector('text.id').textContent = k.id;
     g.addEventListener('click', () => select(i));
     svg.appendChild(g);
     els.push({ g, meter: g.querySelector('.meter'), h, cls: '', d: -1, txt: g.querySelector('text:not(.id)'), sub: g.querySelector('text.sub'),
+      mark: g.querySelector('text.mark'), sign: '',
       tip: g.querySelector('title'), label: null, shown: '' });
   });
   svg.addEventListener('click', (ev) => { if (!ev.target.closest || !ev.target.closest('.key')) select(null); });
@@ -215,24 +213,13 @@ function select(i) { selected = lib.nextSelection(selected, i); dirty = true; de
 function paint() {
   keys.forEach((k, i) => {
     const e = els[i];
-    let cls = 'key', d = 0;
-    if (mode === 'progress') {
-      if (progressDone.includes(i)) cls += ' done';
-    } else if (statuses) {
-      const s = statuses[i], c = lib.keyCal(s);
-      if (mode === 'live') {
-        d = lib.meter(s) || 0;
-        if (c.pressed) cls += ' held';
-      }
-      if (c.disabled) cls += ' off';
-      else if (c.learned) cls += ' learned';
-      else if (!c.calibrated) { if (mode !== 'live') cls += ' warn'; }
-      else if (c.notes.includes('clipping')) cls += ' bad';
-      else if (c.notes.length) cls += ' warn';
-      else cls += ' good';
+    let c = null, d = 0;
+    if (mode !== 'progress' && statuses) {
+      c = lib.keyCal(statuses[i]);
+      if (mode === 'live') d = lib.meter(statuses[i]) || 0;
     }
-    if (legend && legend[i].layer > 0) cls += ' alt';
-    if (i === selected) cls += ' sel';
+    const look = lib.keyLook(mode, c, progressDone.includes(i), !!(legend && legend[i].layer > 0), i === selected), cls = look.cls;
+    if (look.mark !== e.sign) { e.sign = look.mark; e.mark.textContent = look.mark; }
     setLegend(e, k, legend ? legend[i] : null);
     if (cls !== e.cls) { e.cls = cls; e.g.setAttribute('class', cls); }
     if (d !== e.d) {
@@ -243,8 +230,8 @@ function paint() {
     }
   });
   const legends = {
-    progress: '<span>filled green: pressed far enough</span>',
-    live: '<span>bar: how far the key is pressed (solid: calibrated, lighter: learned since plug-in, not calibrated)</span><span>blue: held down</span><span>blue outline: the key does something else on the layer that is on (the legend shows it)</span><span>green: calibrated</span><span>orange outline: noisy, held-down noise unmeasured or large, or uncalibrated</span><span>red outline: clipping</span><span>dashed: disabled</span>',
+    progress: '<span>\u2713: pressed far enough (lean on it for a second before letting go)</span>',
+    live: '<span>bar: how far the key is pressed (solid: calibrated, lighter: learned since plug-in, not calibrated)</span><span>blue: held down</span><span>blue outline: the key does something else on the layer that is on (the legend shows it)</span><span>\u00d7: disabled (no working sensor)</span>',
     idle: '',
   };
   const lg = legends[mode] || '';
@@ -290,7 +277,7 @@ function describe(i) {
   else if (!c.calibrated) t += 'uncalibrated, still learning its travel, raw ' + s.raw + '.';
   else t += 'raw ' + s.raw + ', rest ' + s.rest + ', bottom ' + s.bottom + ', span ' + c.span + ', rest noise ' + s.noise +
     ', held-down noise ' + (s.noise_bottom ? s.noise_bottom : 'not measured') + ', margin to the rail ' + c.margin +
-    (c.notes.length ? ' (' + c.notes.join(', ') + ')' : '') + '.';
+    '.' + (c.notes.length ? ' ' + lib.noteText(c.notes) : '');
   // Learner state (flag bits 6-7) and millimetres: shown once the firmware reports them (K.learn_conf_names, K.key_status_mm).
   if (K.learn_conf_names && c.learned && K.learn_conf_names[c.conf]) t += ' Learner: ' + K.learn_conf_names[c.conf] + '.';
   if (legend) t += ' Does now: ' + (legend[i].label || '(nothing)') + ' (layer ' + (K.layer_names[legend[i].layer] || legend[i].layer) + ').';

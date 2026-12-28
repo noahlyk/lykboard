@@ -310,6 +310,33 @@ function makeLib(K) {
     return out;
   }
 
+  // How a key is drawn on the map. Calibrated or not, clean or with notes, a key looks the same (the notes are words in
+  // its details and in the table); the classes only say what is happening to it now. mode: 'progress' (calibrating,
+  // `done` says the key has registered) or anything else with `c` = keyCal (null: nothing read yet).
+  // mark: the small sign inside the cap.
+  function keyLook(mode, c, done, alt, selected) {
+    let cls = 'key', mark = '';
+    if (mode === 'progress') {
+      if (done) { cls += ' done'; mark = '\u2713'; }
+    } else if (c) {
+      if (c.disabled) { cls += ' off'; mark = '\u00d7'; }
+      else if (c.learned) cls += ' learned';
+      if (mode === 'live' && c.pressed) cls += ' held';
+    }
+    if (alt) cls += ' alt';
+    if (selected) cls += ' sel';
+    return { cls, mark };
+  }
+
+  // What is worth saying about a calibrated key's notes, in words ('' when there is nothing).
+  const NOTE_TEXT = {
+    clipping: 'The sensor reaches the end of its range near the bottom (clipping).',
+    noisy: 'Its reading at rest is noisy.',
+    'held-noise-unmeasured': 'Its noise while held down was not measured: lean on it for a second the next time you calibrate.',
+    'held-noise-large': 'Its reading moves a lot while held down.',
+  };
+  const noteText = (notes) => notes.map((n) => NOTE_TEXT[n]).filter(Boolean).join(' ');
+
   // ---- the calibration, as the CLI runs it (spring speeds, an optional last step there, are not part of it here)
   // What to do in the press phase with `left` keys missing and no new one for `idleMs`.
   function pressWait(left, idleMs) {
@@ -715,7 +742,7 @@ function makeLib(K) {
     manualDisconnect() { this.manualOff = true; this.dev = null; }
   }
 
-  return { enc, decode, isEvent, statusName, Board, keyCal, pressWait, calibrate, meter, DryMode, DryFollow, DRY_BEAT_MS, actionLabel, actionLegend, fitLegend, textWidth, resolveLegend, nextSelection, Poller, Connector, POLL };
+  return { enc, decode, isEvent, statusName, Board, keyCal, keyLook, noteText, pressWait, calibrate, meter, DryMode, DryFollow, DRY_BEAT_MS, actionLabel, actionLegend, fitLegend, textWidth, resolveLegend, nextSelection, Poller, Connector, POLL };
 }
 
 if (typeof module !== 'undefined') module.exports = { makeLib };

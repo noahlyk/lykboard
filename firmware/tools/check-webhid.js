@@ -355,6 +355,37 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     assert.ok(html.includes('dry: keyboard sends nothing') && html.includes('keyboard typing'));
     assert.ok(!/confirm\(/.test(grab('app')), 'Calibrate must not open a dialog');
   });
+  // ---- no yellow on the keys
+  await test('keys: no state gets a warning class or a yellow style, calibrated looks like uncalibrated', () => {
+    const F = K.flag;
+    const key = (flags, over) => lib.keyCal(Object.assign({ raw: 4095, distance: 500, rest: 2000, bottom: 4095, noise: 4000, noise_bottom: 0, flags }, over));
+    const states = [null];
+    for (let flags = 0; flags < 256; flags++) for (const noise_bottom of [0, 1, 4000]) states.push(key(flags, { noise_bottom }));
+    const allowed = ['key', 'done', 'off', 'learned', 'held', 'alt', 'sel'];
+    const seen = new Set();
+    for (const mode of ['idle', 'live', 'progress']) for (const c of states) for (const done of [false, true]) for (const alt of [false, true]) for (const sel of [false, true]) {
+      const look = lib.keyLook(mode, c, done, alt, sel);
+      look.cls.split(' ').forEach((x) => seen.add(x));
+      assert.ok(['', '\u2713', '\u00d7'].includes(look.mark), look.mark);
+    }
+    assert.deepStrictEqual([...seen].filter((x) => !allowed.includes(x)), []);
+    // a calibrated key with every note there is looks like an uncalibrated one
+    const noted = key(F.CALIBRATED | F.CLIPPING | F.NOISY);
+    assert.deepStrictEqual(noted.notes, ['clipping', 'noisy', 'held-noise-unmeasured']);
+    for (const mode of ['idle', 'live']) assert.deepStrictEqual(lib.keyLook(mode, noted, false, false, false), lib.keyLook(mode, key(0), false, false, false));
+    assert.strictEqual(lib.noteText(noted.notes).split('. ').length, 3, 'every note has its words');
+    assert.ok(lib.noteText(['held-noise-large']));
+    // the key map's styles: none uses the warning colours or a literal colour, and no key rule is dashed
+    const css = html.match(/<style>([\s\S]*?)<\/style>/)[1];
+    const rules = css.split('\n').filter((l) => /\.key\b|svg#map/.test(l));
+    assert.ok(rules.length > 5);
+    for (const r of rules) assert.ok(!/--warn|--testbg|#[0-9a-f]{3}|yellow|orange|amber|gold|rgb|hsl|dasharray/i.test(r), r);
+    // nothing else puts a class or a style on a key or its cap
+    const app = grab('app');
+    assert.ok(app.includes('lib.keyLook('));
+    assert.strictEqual(app.split("e.g.setAttribute('class'").length, 2);
+    assert.ok(!/\.(g|meter)\.(style|classList)|setAttribute\('(stroke|fill)/.test(app));
+  });
   // ---- legends fit their key caps
   await test('legend: every form fits the cap (width estimate), long ones shrink then get cut, full text stays whole', () => {
     const capW = JSON.parse(grab('data')).layout.keycap;

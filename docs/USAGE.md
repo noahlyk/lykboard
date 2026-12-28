@@ -714,8 +714,10 @@ and the CLI's are the same flow, except that the page leaves out the optional sp
 
 **Live view and dry mode.** The key map is the main view: each key has a thin bar on its right edge that fills from
 the bottom as the key goes down (the board's calibrated depth, rest to bottom; no bar at rest) and a blue tint while the
-board counts it as held. Keys that are uncalibrated or disabled show no bar (there is no travel to measure); they keep
-their orange or dashed outline. Each key shows what it does on the layers that are on now, and the legend follows the board
+board counts it as held. Keys that are uncalibrated or disabled show no bar (there is no travel to measure); a disabled
+one has a small `×` in the cap. Calibrated and uncalibrated keys otherwise look alike, with no warning outlines: what is
+worth knowing about a key (noisy, clipping, held-down noise) is in its details and in the table. While calibrating, a
+`✓` marks each key that has registered. Each key shows what it does on the layers that are on now, and the legend follows the board
 live (hold Fn and the keys change): the big line is what the key sends, a small second line the extra (a mod-tap shows its
 tap key big and its hold mod small, a layer key "hold / toggle / to" over the layer name, a profile key an arrow over
 the profile name). Long legends shrink to fit the cap; hover a key for the full text, click it for the details. Legend
