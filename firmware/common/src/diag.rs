@@ -86,9 +86,12 @@ impl ResetCause {
         self.0 & flag != 0
     }
 
-    /// A reset the keyboard did not ask for: a watchdog, the low-power or brown-out reset.
+    /// A reset the keyboard did not ask for: a watchdog, the low-power reset, or a brown-out without a power-on. (The
+    /// F723 sets BORRSTF at every power-on too: a plain plug-in reads "power-on, brown-out, reset pin", seen on the
+    /// board 2026-12-28.)
     pub const fn unexpected(self) -> bool {
-        self.0 & (Self::LOW_POWER | Self::WINDOW_WATCHDOG | Self::WATCHDOG | Self::BROWN_OUT) != 0
+        self.0 & (Self::LOW_POWER | Self::WINDOW_WATCHDOG | Self::WATCHDOG) != 0
+            || (self.has(Self::BROWN_OUT) && !self.has(Self::POWER_ON))
     }
 
     /// Names of the flags set, for the host.
@@ -106,6 +109,65 @@ impl ResetCause {
             .into_iter()
             .filter(move |&(f, _)| self.0 & f != 0)
             .map(|(_, n)| n)
+    }
+}
+
+/// Why the app stopped itself last time, if it did.
+///
+/// Written just before its own resets (the bootloader request, a panic or a fault, the cable restart, the power switch)
+/// into a reserved RAM word
+/// (`flash_layout::STOP_REASON_ADDR`), and read and cleared at the next boot. It survives the reset, the bootloader
+/// and a DFU download (the bootloader starts the new app without a reset), not a power cycle. A watchdog reset or a
+/// brown-out cannot write it: then it reads [`StopReason::NONE`] and the reset cause says the rest. This is what tells
+/// a board found in DFU mode by a stray Fn+B (`BOOT_KEY`) from one sent there by crashes (`PANIC` / `FAULT`, with the
+/// crash-loop rule).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StopReason(pub u8);
+
+impl StopReason {
+    pub const NONE: u8 = 0;
+    /// The bootloader key combination (Fn+B, `keymap::Extra::Bootloader`).
+    pub const BOOT_KEY: u8 = 1;
+    /// The vendor command (`lykboard-calib bootloader`).
+    pub const BOOT_COMMAND: u8 = 2;
+    /// A DFU detach from the host (`cargo fw-flash`, `dfu-util`).
+    pub const DFU_DETACH: u8 = 3;
+    /// A panic (the crash counter counted it).
+    pub const PANIC: u8 = 4;
+    /// A HardFault (counted as a crash too).
+    pub const FAULT: u8 = 5;
+    /// The cable was plugged or unplugged: the app restarts as the other keyboard.
+    pub const CABLE: u8 = 6;
+    /// The power switch was out and is back in (`power_off`, then a reset).
+    pub const SWITCH: u8 = 7;
+
+    const MARK: u32 = 0x570F_5100;
+
+    /// The RAM word for this reason.
+    pub const fn pack(self) -> u32 {
+        Self::MARK | self.0 as u32
+    }
+
+    /// The reason in a RAM word; [`Self::NONE`] for anything this module did not write (power-up garbage).
+    pub const fn unpack(word: u32) -> Self {
+        if word & 0xFFFF_FF00 == Self::MARK && word as u8 <= Self::SWITCH {
+            Self(word as u8)
+        } else {
+            Self(Self::NONE)
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self.0 {
+            Self::BOOT_KEY => "bootloader key (Fn+B)",
+            Self::BOOT_COMMAND => "bootloader command (lykboard-calib bootloader)",
+            Self::DFU_DETACH => "DFU detach (a flash tool)",
+            Self::PANIC => "panic",
+            Self::FAULT => "hard fault",
+            Self::CABLE => "restart for the cable",
+            Self::SWITCH => "power switch off and on",
+            _ => "none recorded",
+        }
     }
 }
 
@@ -238,6 +300,8 @@ pub fn self_test(i: &SelfTestInput, usb_up: bool) -> SelfTest {
 pub struct DiagFaults {
     pub self_test: SelfTest,
     pub reset: ResetCause,
+    /// Why the app stopped itself before this boot (0 also from firmware that does not record it).
+    pub stop: StopReason,
     /// 3V3A at boot, from the internal reference (0 = not measured).
     pub vdda_mv: u16,
     /// Steps that timed out, per ADC (the first ADC that did not finish in a timed-out step).
@@ -392,6 +456,31 @@ mod tests {
     }
 
     #[test]
+    fn stop_reasons_round_trip_and_garbage_is_none() {
+        for r in 0..=StopReason::SWITCH {
+            assert_eq!(StopReason::unpack(StopReason(r).pack()), StopReason(r));
+            assert_ne!(StopReason(r).name(), "", "{r}");
+        }
+        for w in [
+            0,
+            u32::MAX,
+            0xDEAD_BEEF,
+            StopReason::MARK | 0xFF,
+            0x570F_5000 | 1,
+        ] {
+            assert_eq!(
+                StopReason::unpack(w),
+                StopReason(StopReason::NONE),
+                "{w:#x}"
+            );
+        }
+        assert_eq!(
+            StopReason(StopReason::BOOT_KEY).name(),
+            "bootloader key (Fn+B)"
+        );
+    }
+
+    #[test]
     fn reset_causes() {
         // POR sets PORRSTF and PINRSTF together on the F7
         let c = ResetCause::from_csr((1 << 27) | (1 << 26));
@@ -402,6 +491,13 @@ mod tests {
         assert!(c.unexpected() && c.has(ResetCause::WATCHDOG));
         let c = ResetCause::from_csr(1 << 25);
         assert!(c.has(ResetCause::BROWN_OUT) && c.unexpected());
+        // a plain plug-in on the F723 (read on the board): power-on, brown-out and pin together
+        let c = ResetCause::from_csr((1 << 27) | (1 << 26) | (1 << 25));
+        assert!(!c.unexpected());
+        assert_eq!(
+            c.names().collect::<Vec<_>>(),
+            ["power-on", "brown-out", "reset pin"]
+        );
         assert_eq!(ResetCause::from_csr(0), ResetCause(0));
         assert_eq!(
             ResetCause::from_csr(1 << 28).names().collect::<Vec<_>>(),

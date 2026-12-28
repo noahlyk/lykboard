@@ -245,12 +245,12 @@ static REPORT_END: AtomicU32 = AtomicU32::new(0);
 /// device go and releases everything). After several in a row the bootloader stays in DFU mode.
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
-    watchdog::crash_reset()
+    watchdog::crash_reset(steno_common::diag::StopReason::PANIC)
 }
 
 #[cortex_m_rt::exception]
 unsafe fn HardFault(_: &cortex_m_rt::ExceptionFrame) -> ! {
-    watchdog::crash_reset()
+    watchdog::crash_reset(steno_common::diag::StopReason::FAULT)
 }
 
 fn push_event(e: Event) {
@@ -683,7 +683,7 @@ struct DetachToBootloader;
 
 impl app_mode::Handler for DetachToBootloader {
     fn enter_dfu(&mut self) {
-        reboot_into_bootloader();
+        reboot_into_bootloader(steno_common::diag::StopReason::DFU_DETACH);
     }
 }
 
@@ -792,7 +792,7 @@ async fn hid_task(mut kb: HidWriter<'static, UsbDriver, NKRO_REPORT_LEN>) -> ! {
             // them off (the reset drops LED_EN)
             leds::alert(Alert::Dfu);
             Timer::after_millis(if leds::lit() { 45 } else { 5 }).await;
-            reboot_into_bootloader();
+            reboot_into_bootloader(steno_common::diag::StopReason::BOOT_KEY);
         }
         let _ = if BOOT_PROTOCOL.load(Ordering::Relaxed) {
             kb.write(&r.keyboard.to_boot().0).await
@@ -1235,6 +1235,7 @@ async fn scan_task(
                 if rig.update(s, &mut knobs, any_down, slot == steno::STENO_SLOT, ms) {
                     // the cable was plugged or unplugged: start over as the other keyboard
                     lykboard_board::wireless::keep(slot as u8);
+                    lykboard_board::boot_request::note_stop(steno_common::diag::StopReason::CABLE);
                     cortex_m::peripheral::SCB::sys_reset();
                 }
             }
@@ -1453,7 +1454,7 @@ async fn vendor_task(
                 if req == Request::Bootloader {
                     leds::alert(Alert::Dfu);
                     Timer::after_millis(50).await;
-                    reboot_into_bootloader();
+                    reboot_into_bootloader(steno_common::diag::StopReason::BOOT_COMMAND);
                 }
                 continue;
             }

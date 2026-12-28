@@ -89,6 +89,8 @@ pub const BOOT_REQUEST_MAGIC: u32 = 0xB007_DF11;
 pub const CRASH_COUNT_ADDR: u32 = BOOT_REQUEST_ADDR + 4;
 /// The reset cause the bootloader read and cleared from RCC_CSR, handed to the app (`diag::pack_cause`).
 pub const RESET_CAUSE_ADDR: u32 = BOOT_REQUEST_ADDR + 8;
+/// Why the app stopped itself (`diag::StopReason`), written by the app before its own resets, read at its next boot.
+pub const STOP_REASON_ADDR: u32 = BOOT_REQUEST_ADDR + 12;
 
 /// Index of the sector that starts at `addr`, if any.
 pub const fn sector_starting_at(addr: u32) -> Option<usize> {

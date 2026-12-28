@@ -8,7 +8,7 @@
 use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering::Relaxed};
 use embassy_stm32::pac;
 use steno_common::diag::{
-    self, DiagBus, DiagFaults, ResetCause, STACK_PAINT, SelfTest, SelfTestInput, sat16,
+    self, DiagBus, DiagFaults, ResetCause, STACK_PAINT, SelfTest, SelfTestInput, StopReason, sat16,
 };
 use steno_common::flash_layout::RESET_CAUSE_ADDR;
 
@@ -31,6 +31,7 @@ pub static GATED: AtomicU8 = AtomicU8::new(0);
 
 static SELF_TEST: AtomicU32 = AtomicU32::new(0);
 static RESET: AtomicU8 = AtomicU8::new(0);
+static STOP: AtomicU8 = AtomicU8::new(0);
 static VDDA_MV: AtomicU16 = AtomicU16::new(0);
 static OTG_ID: AtomicU32 = AtomicU32::new(0);
 static PHY: AtomicU8 = AtomicU8::new(0);
@@ -112,6 +113,7 @@ fn read_vrefint() -> u16 {
 /// early in `main`, after the clocks are up and before the scanner exists.
 pub fn boot() {
     RESET.store(reset_cause().0, Relaxed);
+    STOP.store(lykboard_board::boot_request::take_stop().0, Relaxed);
     paint_stack();
     let cr = pac::RCC.cr().read().0;
     let cfgr = pac::RCC.cfgr().read().0;
@@ -221,6 +223,7 @@ pub fn faults() -> DiagFaults {
     DiagFaults {
         self_test: SelfTest(SELF_TEST.load(Relaxed)),
         reset: ResetCause(RESET.load(Relaxed)),
+        stop: StopReason(STOP.load(Relaxed)),
         vdda_mv: VDDA_MV.load(Relaxed),
         adc_timeouts: [
             ADC_TIMEOUTS[0].load(Relaxed),

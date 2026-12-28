@@ -499,6 +499,16 @@ fn format_diag(f: &steno_common::diag::DiagFaults, u: &steno_common::diag::DiagB
             ""
         }
     );
+    let _ = writeln!(
+        s,
+        "last stop     {}{}",
+        f.stop.name(),
+        if f.stop.0 == steno_common::diag::StopReason::NONE {
+            "   (the app did not stop itself: power-up, watchdog, brown-out, or older firmware)"
+        } else {
+            ""
+        }
+    );
     let failed: Vec<&str> = f.self_test.failed().collect();
     let _ = writeln!(
         s,
@@ -1398,6 +1408,22 @@ mod tests {
         };
         assert!(format_diag(&ok, &u).contains("all passed"));
         assert!(format_diag(&DiagFaults::default(), &u).contains("did not run"));
+        assert!(format_diag(&DiagFaults::default(), &u).contains("last stop     none recorded"));
+        let fnb = DiagFaults {
+            stop: steno_common::diag::StopReason(steno_common::diag::StopReason::BOOT_KEY),
+            ..f
+        };
+        assert!(
+            format_diag(&fnb, &u).contains("last stop     bootloader key (Fn+B)\n"),
+            "{}",
+            format_diag(&fnb, &u)
+        );
+        // a plain plug-in on the F723 sets the brown-out flag too: not flagged
+        let plug = DiagFaults {
+            reset: ResetCause(ResetCause::POWER_ON | ResetCause::BROWN_OUT | ResetCause::PIN),
+            ..f
+        };
+        assert!(!format_diag(&plug, &u).contains("not a power-up"));
     }
 
     #[test]

@@ -8,7 +8,7 @@ use crate::debug::{
     Config as DebugConfig, Counters, DrainKind, REPORTS_PER_DRAIN, ReportStamp, SAMPLES_PER_DRAIN,
     STAMPS_PER_DRAIN, Sample, Select, Stamp,
 };
-use crate::diag::{DIAG_VERSION, DiagBus, DiagFaults, ResetCause, SelfTest};
+use crate::diag::{DIAG_VERSION, DiagBus, DiagFaults, ResetCause, SelfTest, StopReason};
 use crate::extras::{DepthBind, MAX_BINDS, WasdKeys, WasdMode};
 use crate::keytable::NUM_KEYS;
 use crate::profile::{KEY_PARAMS_LEN, KeyParams, NUM_SLOTS, ProfileError, field};
@@ -1044,6 +1044,7 @@ impl Response {
                 put32(&mut b, 35, d.report_drops);
                 put32(&mut b, 39, d.stack_used);
                 put32(&mut b, 43, d.stack_total);
+                b[47] = d.stop.0;
             }
             Self::DiagBus(d) => {
                 b[0] = cmd::DIAG;
@@ -1280,6 +1281,7 @@ impl Response {
                         report_drops: get32(b, 35),
                         stack_used: get32(b, 39),
                         stack_total: get32(b, 43),
+                        stop: StopReason(b[47]),
                     }),
                     1 => Self::DiagBus(DiagBus {
                         otg_id: get32(b, 4),

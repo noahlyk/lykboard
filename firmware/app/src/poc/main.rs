@@ -161,12 +161,12 @@ static mut TX_BUF: core::mem::MaybeUninit<[u8; TX_BYTES]> = core::mem::MaybeUnin
 /// A panic or a fault: count it and reset (three in a row leave the board in the bootloader).
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
-    watchdog::crash_reset()
+    watchdog::crash_reset(steno_common::diag::StopReason::PANIC)
 }
 
 #[cortex_m_rt::exception]
 unsafe fn HardFault(_: &cortex_m_rt::ExceptionFrame) -> ! {
-    watchdog::crash_reset()
+    watchdog::crash_reset(steno_common::diag::StopReason::FAULT)
 }
 
 fn now_ms() -> u32 {
@@ -648,7 +648,7 @@ impl app_mode::Handler for DetachToBootloader {
     fn enter_dfu(&mut self) {
         // the LED supply drops with the reset (LED_EN's pull-down); switch it off first anyway
         lykboard_board::leds::force_off();
-        reboot_into_bootloader();
+        reboot_into_bootloader(steno_common::diag::StopReason::DFU_DETACH);
     }
 }
 

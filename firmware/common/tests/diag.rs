@@ -24,7 +24,7 @@
     clippy::unused_self
 )]
 
-use steno_common::diag::{DIAG_VERSION, DiagBus, DiagFaults, ResetCause, SelfTest};
+use steno_common::diag::{DIAG_VERSION, DiagBus, DiagFaults, ResetCause, SelfTest, StopReason};
 use steno_common::protocol::{PROTOCOL_VERSION, Request, Response, Status, cmd};
 use steno_common::suspend::Policy;
 
@@ -32,6 +32,7 @@ const fn faults() -> DiagFaults {
     DiagFaults {
         self_test: SelfTest(SelfTest::RAN | SelfTest::ALL),
         reset: ResetCause(ResetCause::POWER_ON | ResetCause::PIN),
+        stop: StopReason(StopReason::BOOT_KEY),
         vdda_mv: 3291,
         adc_timeouts: [1, 22, 333],
         dma_restarts: 4,
@@ -120,9 +121,11 @@ fn a_page_with_another_layout_version_is_not_misread() {
 
 #[test]
 fn pages_fit_in_the_report_with_room_to_grow() {
-    // the last byte used: page 0 ends at 47, page 1 at 45 of 64
+    // the last byte used: page 0 ends at 48 (the stop reason, byte 47, came after the first layout: firmware without
+    // it sends 0 there, "none recorded"), page 1 at 45 of 64
     let b = Response::DiagFaults(faults()).encode();
-    assert!(b[47..].iter().all(|&x| x == 0));
+    assert_eq!(b[47], StopReason::BOOT_KEY);
+    assert!(b[48..].iter().all(|&x| x == 0));
     let b = Response::DiagBus(bus()).encode();
     assert!(b[45..].iter().all(|&x| x == 0));
 }

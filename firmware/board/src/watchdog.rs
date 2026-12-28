@@ -38,11 +38,12 @@ pub fn pet() {
         .write(|w| w.set_key(pac::iwdg::vals::Key::RESET));
 }
 
-/// A panic or a fault: count it and reset. Never returns.
-pub fn crash_reset() -> ! {
+/// A panic or a fault (`why`: `StopReason::PANIC` or `FAULT`): count it, record it and reset. Never returns.
+pub fn crash_reset(why: u8) -> ! {
     // the LED supply goes off first (the reset would do it too)
     crate::leds::force_off();
     write(crash::record(read()));
+    crate::boot_request::note_stop(why);
     cortex_m::peripheral::SCB::sys_reset()
 }
 

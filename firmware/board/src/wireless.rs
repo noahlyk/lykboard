@@ -547,6 +547,7 @@ pub fn power_off() -> ! {
             let on = switch_on();
             switch.update(t, on, None, true);
             if switch.is_in() {
+                crate::boot_request::note_stop(steno_common::diag::StopReason::SWITCH);
                 cortex_m::peripheral::SCB::sys_reset();
             }
             if !on {
