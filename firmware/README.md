@@ -88,12 +88,14 @@ firmware/
   default and saves it; calibration kept. R1C1 at plug-in is still the DFU key.
 - **Calibration** (`common/src/calib.rs`): rest (1 s average + peak-to-peak noise), then each key to the bottom once;
   either sensor direction. Page: magic, version, key count, table hash, 6 bytes per key, CRC-32. Lives in the store
-  (sectors 2-3), which DFU never touches. Anything wrong falls back to **learning on the fly** (`common/src/learn.rs`,
-  in `common/src/frontend.rs`): a key whose power-up rest is credible (within 600 LSB of mid-scale, the bootloader's
-  uncalibrated rule, and at most 48 LSB p2p noise, `NOISY_REST_P2P`) takes that as rest and the farthest filtered
-  reading as bottom, direction fixed at `MIN_SPAN` (200 LSB), no depth before; then the same depth as a calibrated
-  key. Other keys are disabled. Nothing learned is stored; `calib status` flags such keys `learned`. The one-key
-  image (`poc/`) uses the same learner.
+  (sectors 2-3), which DFU never touches. A key with no calibration (no page, a bad page, or an `AUTO` entry)
+  **learns on the fly** (`common/src/learn.rs`, in `common/src/frontend.rs`): a key whose power-up rest is credible
+  (1300..=2648 LSB, at most 48 LSB p2p noise) types at once on a default span, then learns direction and span from
+  whole presses (spikes, bumps, crowds of keys, resting fingers and held keys rejected; lower median of the last 8
+  peaks; sanity bounds; presses that fall short pull it in), measures rest noise, held-down noise and spring speed,
+  and locks in once sure; `app/src/autocal.rs` stores locked keys (batched, at most every 10 min, 12 a power-up).
+  A locked key is only watched and unlocks when its presses fall short. Other keys are disabled. `calib learn`
+  shows it all, `calib wipe` sends keys back to learning. The one-key image (`poc/`) uses the same learner.
 - **Scan** (`app/src/scan.rs`): per step one BSRR write to PE7-PE9, cycle-counted 1 us settle, ADC1/2/3 convert 4/3/3
   inputs in scan mode, DMA2 streams 4/2/0 append to per-ADC buffers; 8 steps per scan, started every 125 us by an
   embassy `Ticker` (not tied to USB start-of-frame: phase arbitrary). PE10 (TP11) high during a scan. 48 us calculated

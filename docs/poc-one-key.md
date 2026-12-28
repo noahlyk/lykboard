@@ -40,21 +40,19 @@ constants below are **proof-of-concept values, not decisions**.
     colour cycle through `Symbols::ALL` is gone).
 - **Top = rest:** the mean of the first 500 ms (hands off the key) is the rest reading, depth 0. Its peak-to-peak is
   the rest noise; above 150 counts the baseline was not hands-off and is measured again.
-- **Bottom = the farthest reading seen.** Hall sensors can move either way with the press, so the bottom is the
-  reading farthest from rest in **either** direction until that distance (the learned travel) reaches the minimum span,
-  **200 counts** (`MIN_SPAN` of the calibration, `common/src/calib.rs`, the `docs/bringup.md` pass mark; the build
-  asserts they are equal). From then on the direction is fixed and the bottom only moves further that way: the
-  learned travel only grows, never shrinks. Until it reaches 200 counts the depth is 0 and the key cannot press, so
-  noise at rest can never type.
+- **Bottom = typical presses** (`common/src/learn.rs`, the full firmware's learner, fed 8 ms windows). Before the
+  first press the travel is a default 600 counts either way past a 150-count dead zone; a whole press (held at least
+  two windows, released) sets the direction, and the travel is the lower median of the last 8 presses' held peaks
+  (at least 200 counts, `MIN_SPAN`; the build asserts they are equal), so a spike or one hard press does not stretch
+  it and presses that fall short pull it in.
 - **Depth** = distance from rest along the learned direction / learned travel, clamped to 0..1 (a reading the other
   way from rest is depth 0).
 - **R1C1's key state** (UART `up` / `down`, types nothing): down when the depth reaches 0.96 (within 4 % of the
-  learned bottom), up below 0.92. While you press, the reading being the farthest yet makes it the bottom, so the
-  depth is 1 as soon as the travel passes 200 counts; later presses use the travel learned so far. What R1C1 types
-  comes from section 1a, like every other key.
-- A press harder or deeper than any before moves the bottom further. A one-off spike (a knock, a bad read) can
-  therefore move the gradient's red end until replug; the sample is already the mean of 8 scans. Replug re-learns
-  everything.
+  learned bottom), up below 0.92. The first press is judged on the default travel (a full press reaches 1 on it);
+  later presses on the travel learned so far. What R1C1 types comes from section 1a, like every other key.
+- A one-off spike, a knock or one hard press does not move the bottom (it is learned from whole presses, the lower
+  median of the last 8). The other keys' LED depth (`KeyBench`) still uses the deepest real drop seen. Replug re-learns
+  everything (the image stores nothing).
 - **The whole chain is driven**: `LED_COUNT` (76) pixels in chain order every 20 ms (`FRAME_MS`): 128 low lead bytes,
   76 x 12 pixel bytes, the 54-byte latch, 2.6 ms on the wire in one DMA transfer (the scan loop waits for it and
   catches up; `led-stb` sends the same pixels from TIM1 with interrupts off for about 2.2 ms). The frame is byte for

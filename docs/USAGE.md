@@ -682,22 +682,52 @@ Other desktops: bind the same two chords to the same `wpctl` commands. Not tried
 ## Calibration
 
 ```
-calib info          # firmware version, calibration state, scan time
-calib calibrate     # hands off about 4 s, press every key to the bottom once, then (optional) flick keys; saves
+calib learn         # per key, live: learning / confident / clamped / locked, rest, bottom, span, noise, spring speed
+calib wipe R1C1 T2  # these keys learn again (lock in again on their own); `calib wipe` alone: every key
 calib status        # per key; a clipping margin near 0 = sensor saturates
-calib reset         # erase the calibration
+calib info          # firmware version, calibration state, scan time
+calib calibrate     # optional fast path: hands off about 4 s, press every key to the bottom once, then flick keys
+calib reset         # erase the calibration (same as `calib wipe` for every key)
 ```
+
+**Calibration is automatic.** Just type. Every key without a stored calibration learns its range from your real
+presses, and once it is sure it **locks in**: the values are saved and the key stops learning. Nothing to run.
+
+- **From the first keystroke** a key types: until its first press is learned it uses a default range (about half of a
+  real key's, either direction past a small dead zone), so a full press always actuates and a light touch does not.
+- **Learning** uses whole presses only: down, a stay of at least about 20 ms, back up. A single glitch, a bump, a
+  magnet near the board, many keys moving at once, a finger resting on a key or a key held for seconds teaches
+  nothing. The bottom is the lower median of the last 8 presses, so one hard bottom-out cannot stretch it, and presses
+  that stop short pull it in within about 4 presses so they actuate. A key's range stays inside physical limits (and,
+  once 8 keys are sure, within a quarter to twice the board's typical one; `calib learn` says `clamped` then).
+- **Lock-in**: 8 presses that agree within 12.5 %, the rest noise and the held-down noise measured. The key then keeps
+  the second smallest of those 8 (7 of 8 reached it), plus its noise and spring speed, and the board saves them:
+  batched (it waits a minute for the keys that lock in with it, saves at most every 10 minutes and 12 times a power-up,
+  never while a key is down). After a replug the key is calibrated straight away.
+- **Unlocking** is automatic too: 3 presses in a row that stop below 85 % of a locked key's range (you press lighter
+  now), 2 presses the other way, or a rest that has moved for good (half a minute at the drift limit) send the key
+  back to learning, starting from those presses. A manual calibration is watched the same way.
+- **Noise sets the thresholds.** Each calibrated key's measured rest noise raises its top dead zone, rapid-trigger
+  sensitivity, release hysteresis and actuation to what its noise needs (never lowers them, wired and wireless), so
+  noise cannot actuate or chatter.
+- `calib wipe KEY...` sends keys back to learning (stored at once); `calib wipe` with no key, or `calib reset`, all of
+  them. The manual `calib calibrate` still works and writes the same store.
+
+A key whose plug-in reading is not a fitted sensor's (below 1300 or above 2648 counts, or noisier than 48 counts) is
+`DISABLED` until the next plug-in. A key held down while plugging in stays silent until it is let go (or has sat still
+for about 10 s).
+
+**Millimetres.** The Jade's travel is 3.5 mm (+-0.2 mm, Gateron's drawing). Every depth (actuation, release, rapid
+trigger, dead zones, binds) can be given in mm: `calib profile set 2 --actuation 3.15mm`, or a decimal in the config
+file (`actuation: 1.40`); a whole number is still thousandths of the key's travel (1000 = 3.50 mm). The mapping is
+linear over each key's calibrated or learned range (the magnet's field curve is not published): 0.01 mm = 2.9
+thousandths. The board stores thousandths, so old settings files and pages are unchanged.
 
 A dead sensor does not block calibration: after 30 s without a new key (8 or fewer left, `calib calibrate` names
 them) the rest is saved and those keys are disabled. Keys stay silent while calibrating.
 
-**Before the first calibration** (or after `calib reset`) the keys learn their travel as you use them: keep hands off
-while plugging in, then press each key to the bottom once. Until a key has moved 200 ADC counts from where it rested at
-plug-in it sends nothing; from then on it uses your normal actuation, rapid trigger, profiles and steno, measured
-against the deepest it has been pressed (a harder press later makes the bottom deeper). `calib status` shows such keys
-as `learned`. A key that rests far from mid-scale or reads noisy at plug-in (an unfitted or dead sensor, or a key held
-down while plugging in) stays `DISABLED` until the next plug-in. Nothing learned is saved: run `calib calibrate` for
-the real thing, which always wins. Until then T3 pulses soft amber ([Key LEDs](#key-leds)).
+`calib status` shows keys still learning as `learned` (with `learning`, `confident` or `clamped`) and locked ones as
+calibrated. Until the board has a stored calibration T3 pulses soft amber ([Key LEDs](#key-leds)).
 
 Last step, optional: press keys to the bottom and let go as fast as you can, as often as you like, then Enter. This
 measures how fast each key's spring throws it back, which the [analog knobs](#analog-knobs-volume-brightness-scroll-arrows)
