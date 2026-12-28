@@ -1,41 +1,82 @@
 #!/usr/bin/env python3
-"""Push-push eject for the dongle pocket: numbers (spring, stroke, depth), the free stretches of the back wall at the deeper slot, and the
-carrier test print (carrier with its heart cam groove, plus a short slot piece).
+"""Push-push eject for the dongle pocket: spring loads at the three states, spring buckling check, pocket depth.
 
-    ~/.cache/steno-cad-venv/bin/python cad/src/pushpush.py [--print]
+    python3 cad/src/pushpush.py
+
+The numbers are NOT duplicated: they are read from cad/src/model.py (PP_* constants, parsed with ast, so no build123d is needed), the single source
+the CAD model, the checks and cad/ASSEMBLY.md use.  The free stretches of the back wall are in rx_search.py, the carrier test print in fab/pushpush/.
 
 CALCULATED ONLY: nothing here is tested on a print.  Cam friction, spring set and print tolerance are the open points (see docs/wireless.md)."""
+import ast
 import math
 import os
-import sys
 
 SRC = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, SRC)
 
-# ---- stroke (mm, measured along the slot from the latched position) ----
-PROUD = 6.0           # ejected: the tail stands this far out of the wall face (a 13.6 wide, 5 thick tail is gripped with two fingertips at 5 to 6)
-PUSH = 3.0            # pushed-in: how much further than latched the cam needs to release (classic heart: 2.5 to 3.5)
+
+def _model_constants():
+    """PP_* / RX_* literals from model.py (module level assignments only; tuples and dicts of numbers)"""
+    out = {}
+    tree = ast.parse(open(os.path.join(SRC, "model.py")).read())
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            try:
+                v = node.value
+                if isinstance(v, ast.Call) and getattr(v.func, "id", "") == "dict":      # dict(od=3.56, ...)
+                    val = {k.arg: ast.literal_eval(k.value) for k in v.keywords}
+                else:
+                    val = ast.literal_eval(v)
+            except Exception:
+                continue
+            for t in node.targets:
+                names = t.elts if isinstance(t, ast.Tuple) else [t]
+                vals = val if isinstance(t, ast.Tuple) else [val]
+                for n, v in zip(names, vals):
+                    if isinstance(n, ast.Name):
+                        out[n.id] = v
+    return out
+
+
+M = _model_constants()
+PROUD, PUSH = M["PP_PROUD"], M["PP_PUSH"]
 STROKE = PROUD + PUSH
-CARRIER_L = 14.0      # carrier: 12 mm of heart groove (stroke 9 + 3 for the notch and the lead-in) + 2 mm of nose plate
-# ---- spring: generic music-wire compression spring, closed and ground ends ----
-D_WIRE, OD, FREE, NA = 0.5, 5.0, 22.0, 18        # wire, outer diameter, free length, active coils
-G = 79300.0                                      # N/mm2, music wire
+CARRIER_L, CARRIER_W, CARRIER_H = M["PP_CARRIER_L"], M["PP_CARRIER_W"], M["PP_CARRIER_H"]
+SP = M["PP_SPRING"]
+D_WIRE, OD, FREE, NA, G = SP["wire"], SP["od"], SP["free"], SP["na"], SP["g"]
+PRELOAD = M["PP_PRELOAD"]                        # compression at the ejected position
 DM = OD - D_WIRE
 RATE = G * D_WIRE ** 4 / (8 * DM ** 3 * NA)      # N/mm
 SOLID = (NA + 2) * D_WIRE
-PRELOAD = 2.0                                    # compression at the ejected position (the spring never relaxes fully)
+E_WIRE = 207000.0                                # N/mm2, music wire (G above is 79300)
+BOSS = 2.0                                       # carrier's rear boss inside the spring (pp.py seat boss), mm of spring it guides
+U_WALL = FREE - PRELOAD + (CARRIER_L - PROUD)    # same as model.PP_U_WALL
+SLOT_DEPTH = round(M["RX_L"] - M["RX_NOSE"] + U_WALL, 3) if "RX_L" in M and "RX_NOSE" in M else None
 
 
 def spring():
     rows = []
+    c = DM / D_WIRE
+    kw = (4 * c - 1) / (4 * c - 4) + 0.615 / c
     for name, comp in (("ejected", PRELOAD), ("latched", PRELOAD + PROUD), ("pushed in", PRELOAD + STROKE)):
-        L = FREE - comp
         F = RATE * comp
-        tau = 8 * F * DM / (math.pi * D_WIRE ** 3) * (4 * DM / D_WIRE - 1) / (4 * DM / D_WIRE - 4) + 0.615 / (DM / D_WIRE) * 0  # Wahl factor below
-        c = DM / D_WIRE
-        kw = (4 * c - 1) / (4 * c - 4) + 0.615 / c
         tau = 8 * F * DM / (math.pi * D_WIRE ** 3) * kw
-        rows.append((name, L, comp, F, tau, L - SOLID))
+        rows.append((name, FREE - comp, comp, F, tau, FREE - comp - SOLID))
+    return rows
+
+
+def buckling():
+    """Shigley 'absolute stability' and critical deflection for a compression spring.
+    alpha = end condition: 0.5 both ends on flat parallel seats (guided, no tilt), 0.707 one end flat, one tilting/pivoting, 1.0 one end free (no guide)."""
+    c1 = E_WIRE / (2 * (E_WIRE - G))
+    c2 = 2 * math.pi ** 2 * (E_WIRE - G) / (2 * E_WIRE + G)
+    rows = []
+    for label, alpha, l0 in (("both ends flat + 2 mm boss guide", 0.5, FREE), ("one end tilts (no guide)", 0.707, FREE), ("one end free (no guide, worst)", 1.0, FREE),
+                             ("boss guide leaves free length", 0.707, FREE - BOSS)):
+        lam = alpha * l0 / DM
+        stable_l0 = 2.63 * DM / alpha
+        arg = 1 - c2 / lam ** 2
+        crit = c1 * (1 - math.sqrt(arg)) if arg > 0 else None      # None: stable at any deflection
+        rows.append((label, alpha, l0, lam, stable_l0, crit))
     return rows
 
 
@@ -45,20 +86,44 @@ def depth_behind_latched_nose():
 
 
 def report():
-    print("push-push eject, calculated")
-    print("  stroke %.1f = %.1f proud + %.1f push; carrier %.1f; spring OD %.1f x wire %.2f x free %.0f, %d active coils, rate %.2f N/mm, solid %.1f"
-          % (STROKE, PROUD, PUSH, CARRIER_L, OD, D_WIRE, FREE, NA, RATE, SOLID))
+    print("push-push eject, calculated (numbers read from cad/src/model.py)")
+    print("  stroke %.1f = %.1f out + %.1f push; carrier %.1f x %.1f x %.1f; spring OD %.2f x wire %.2f x free %.0f, %d active coils, rate %.2f N/mm, solid %.2f"
+          % (STROKE, PROUD, PUSH, CARRIER_L, CARRIER_W, CARRIER_H, OD, D_WIRE, FREE, NA, RATE, SOLID))
     print("  %-10s %7s %9s %7s %9s %12s" % ("state", "length", "compress", "force N", "stress", "to solid"))
-    for n, L, comp, F, tau, gap in spring():
-        print("  %-10s %7.1f %9.1f %7.2f %7.0f MPa %9.1f mm" % (n, L, comp, F, tau, gap))
-    print("  music wire 0.5 mm: tensile about 2000 MPa, so the latched stress is %.0f %% of it (set is a problem above about 45 %%: margin %.1fx)"
-          % (100 * spring()[1][4] / 2000, 0.45 * 2000 / spring()[1][4]))
-    print("  holding: spring %.1f N at latched vs a 3 g dongle (0.03 N) and a 10 g knock (0.3 N) and the rib friction (0.15 mm crush, about 0.5 N): the cam notch "
-          "holds it, the force on the pin is %.1f N" % (spring()[1][3], spring()[1][3]))
+    rows = spring()
+    for n, L, comp, F, tau, gap in rows:
+        print("  %-10s %7.1f %9.1f %7.2f %7.0f MPa %9.2f mm" % (n, L, comp, F, tau, gap))
+    print("  music wire 0.36 mm: tensile about 2000 MPa, so the latched stress is %.0f %% of it (set is a problem above about 45 %%: margin %.1fx)"
+          % (100 * rows[1][4] / 2000, 0.45 * 2000 / rows[1][4]))
+    cam = math.cos(math.radians(30)) * 0.3
+    print("  holding: spring %.1f N at latched vs a 3 g dongle (0.03 N) and a 10 g knock (0.3 N) and the rib friction (about 0.5 N): the cam notch holds it" % rows[1][3])
     print("  ejecting: at release the spring pushes with %.1f N against rib friction about 0.5 N and cam friction (mu 0.3 on a 30 deg ramp: %.1f N): net %.1f N"
-          % (spring()[2][3], spring()[2][3] * 0.3 * math.cos(math.radians(30)), spring()[2][3] - 0.5 - spring()[2][3] * 0.3 * math.cos(math.radians(30))))
-    print("  extra slot behind the latched nose: %.1f push + %.1f carrier + %.1f spring at its shortest = %.1f (+1.2 end wall); total pocket depth %.1f from the wall face"
-          % (PUSH, CARRIER_L, FREE - PRELOAD - STROKE, depth_behind_latched_nose(), 37.65 + depth_behind_latched_nose() + 1.2))
+          % (rows[2][3], rows[2][3] * cam, rows[2][3] - 0.5 - rows[2][3] * cam))
+    if SLOT_DEPTH:
+        print("  slot behind the latched nose: %.1f push + %.1f carrier + %.1f spring at its shortest = %.1f; pocket depth %.2f from the wall face (model RX_SLOT_DEPTH)"
+              % (PUSH, CARRIER_L, FREE - PRELOAD - STROKE, depth_behind_latched_nose(), SLOT_DEPTH))
+    # ---- buckling ----
+    max_ratio = rows[2][2] / FREE
+    print("  buckling: free length / mean diameter = %.1f / %.2f = %.2f; largest compression ratio (pushed in) %.1f / %.1f = %.2f"
+          % (FREE, DM, FREE / DM, rows[2][2], FREE, max_ratio))
+    flag = False
+    print("    %-34s %5s %6s %7s %14s %s" % ("support", "alpha", "L0", "L0/Dm*a", "stable if L0<", "critical deflection / L0"))
+    for label, a, l0, lam, lim, crit in buckling():
+        ok = l0 < lim or crit is None or max_ratio < crit
+        flag |= not ok
+        print("    %-34s %5.3f %6.1f %7.2f %11.1f mm %s -> %s"
+              % (label, a, l0, lam, lim, "none (stable)" if crit is None else "%.2f" % crit, "ok" if ok else "BUCKLES"))
+    guided = buckling()[0]
+    unguided = buckling()[1]
+    if guided[2] < guided[4] and unguided[2] < unguided[4]:
+        print("    verdict: stable with and without the %.0f mm boss; a guide rod is not needed." % BOSS)
+    elif guided[2] < guided[4]:
+        print("    verdict: stable only while BOTH ends sit square on their seats (the boss and the end-wall seat hold the ends); an end that can tilt exceeds the limit "
+              "(%.1f mm free vs %.1f mm stable) and buckles above a compression ratio of %s." % (FREE, unguided[4], "%.2f" % unguided[5] if unguided[5] else "n/a"))
+        print("    NOTE: keep the end-wall seat flat and square to the slot axis and keep the 2 mm boss in the coil at every stroke; if print tolerance lets the carrier tilt,")
+        print("          a guide rod (or a sleeve of the slot wall around the spring, bore about 3.8) is needed.  Not tested on a print.")
+    else:
+        print("    NOTE: flagged even with square ends: add a guide rod or shorten the spring.")
 
 
 if __name__ == "__main__":
