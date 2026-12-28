@@ -252,7 +252,7 @@ fn the_led_keys_are_known_on_the_fn_layer() {
 }
 
 /// What the LEDs add while the rescue light is held, per profile, as the firmware computes it (the brightest dithered
-/// frame; 0.6 mA a chip at rest is in it). All settings at the defaults but the thing that is off.
+/// frame; 1 mA a chip at rest is in it). All settings at the defaults but the thing that is off.
 #[test]
 fn rescue_current_is_small() {
     let set = KeymapSet::defaults();
@@ -275,7 +275,9 @@ fn rescue_current_is_small() {
         }
     }
     assert!(worst > idle_ma(), "something is lit");
-    assert!(worst < 100, "{worst} mA");
+    // under the cap, and the light itself (over the dark chips) a few tens of mA
+    assert!(worst <= steno_leds::power::MAX_TOTAL_MA, "{worst} mA");
+    assert!(worst - idle_ma() <= 45, "{worst} mA");
 }
 
 /// Editing the brightness with the rescue light held (Fn+I, or a brighter key) takes one ordinary step and leaves the

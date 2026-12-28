@@ -74,8 +74,9 @@ pub struct Tuning {
     /// Largest value of any colour channel of a pressed key's depth gradient (of 255, linear, no gamma). 40 is 15.7 %,
     /// well under a quarter.
     pub brightness: u8,
-    /// Level of the wave at rest (of 255, before the gamma 2.2 table): 64 gives final channel values of about 2 to 13
-    /// of 255, about 1.6 mA per LED with its quiescent current, about 120 mA for the 76 (estimate).
+    /// Level of the wave at rest (of 255, before the gamma 2.2 table): 44 gives final channel values of a few counts
+    /// of 255, about 1.5 mA per LED with its 1 mA quiescent current, under 120 mA for the 76 (estimate,
+    /// `steno_leds::power`; it was 64 under the old 0.6 mA quiescent figure).
     pub ambient: u8,
     /// The frame's estimated current is scaled down to at most this (mA, `steno_leds::power`; quiescent included).
     pub cap_ma: u32,
@@ -97,7 +98,7 @@ impl Tuning {
         press_percent: 96,
         release_percent: 92,
         brightness: 40,
-        ambient: 64,
+        ambient: 44,
         cap_ma: 150,
         fault_ms: 10,
         fault_retry_ms: 2000,

@@ -518,3 +518,59 @@ fn the_depth_view_follows_the_sampled_depth_through_the_service() {
     let g = frame(&mut s, now).1;
     assert!(g.0[other].b > g.0[other].r, "{:?}", g.0[other]);
 }
+
+/// The firmware's path (`render16` and `load_slice` in four slices, `cap16`, `scale16_slice`, `done`) gives the
+/// frame, the burst and the cap of the one-call path (`finish16`): the slices' counts add up to the frame's.
+#[test]
+fn the_sliced_cap_matches_the_one_call_cap_burst_included() {
+    use steno_leds::color::Frame16;
+    use steno_leds::power::{BURST_NC, Load};
+    for (brightness, mode, pressed) in [
+        (192u8, Mode::Solid, 0u128),
+        (192, Mode::Reactive, !0u128),
+        (100, Mode::Reactive, 0xFF00),
+        (24, Mode::Breathe, 0),
+    ] {
+        let mut cfg = LedConfig::DEFAULT;
+        cfg.brightness = brightness;
+        cfg.mode = mode;
+        let mut a = LedService::new(cfg);
+        a.kb.usb = Usb::Configured;
+        let mut depth = [0u16; NUM_KEYS];
+        for k in 0..NUM_KEYS {
+            if let Some(l) = led_of(k)
+                && pressed & (1u128 << l) != 0
+            {
+                depth[k] = 900;
+            }
+        }
+        let mut b = a.clone();
+        for now in (1000..3000).step_by(16) {
+            a.sample(&depth);
+            b.sample(&depth);
+            a.begin(now);
+            b.begin(now);
+            let mut one = Frame16::BLACK;
+            a.render16(0, LED_COUNT, &mut one);
+            let ma_one = a.finish16(&mut one);
+            let slice = LED_COUNT.div_ceil(4);
+            let mut sliced = Frame16::BLACK;
+            let mut load = Load::default();
+            for i in 0..4 {
+                b.render16(i * slice, (i + 1) * slice, &mut sliced);
+                load = load.add(b.load_slice(&sliced, i * slice, (i + 1) * slice));
+            }
+            let k = b.cap16(load);
+            let mut after = Load::default();
+            for i in 0..4 {
+                after = after.add(b.scale16_slice(&mut sliced, i * slice, (i + 1) * slice, k));
+            }
+            let ma_sliced = b.done(after.peak_ua());
+            assert_eq!(sliced, one, "{brightness} {mode:?} at {now}");
+            assert_eq!(ma_sliced, ma_one);
+            assert_eq!(b.engine.last_burst_nc, a.engine.last_burst_nc);
+            assert_eq!(b.engine.last_limit, a.engine.last_limit);
+            assert!(a.engine.last_burst_nc <= BURST_NC);
+        }
+    }
+}

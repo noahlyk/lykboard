@@ -354,6 +354,10 @@ pub struct Engine {
     /// Cap applied to the last frame (256 = none), for status.
     pub last_limit: u32,
     pub last_ma: u32,
+    /// The worst-case burst of the last frame as it goes out (`power::Counts::burst_nc`), nanocoulombs.
+    pub last_burst_nc: u32,
+    /// The burst, not the average, set the last frame's scaling.
+    pub last_burst_limited: bool,
 }
 
 impl Default for Engine {
@@ -427,6 +431,8 @@ impl Engine {
             shown_set: false,
             last_limit: 256,
             last_ma: 0,
+            last_burst_nc: 0,
+            last_burst_limited: false,
         }
     }
 
@@ -668,15 +674,30 @@ impl Engine {
     /// same in slices: `power::range_load`, [`Self::cap16`], `power::scale16_range`, [`Self::done`].)
     pub fn finish16(&mut self, cfg: &LedConfig, out: &mut Frame16) -> u32 {
         let load = power::range_load(out, 0, NUM_LEDS);
-        let k = self.cap16(cfg, load);
+        let mut counts = power::Counts::new();
+        counts.add16(out, 0, NUM_LEDS);
+        let k = self.cap16(cfg, load, &counts);
         let after = power::scale16_range(out, 0, NUM_LEDS, k);
         self.done(after.peak_ua())
     }
 
-    /// The factor that keeps every dithered frame of a frame with `load` under the cap ([`power::FULL`] = none). The
-    /// status keeps it in 256ths.
-    pub fn cap16(&mut self, cfg: &LedConfig, load: power::Load) -> u32 {
-        let k = power::factor16(load, u32::from(cfg.cap_ma));
+    /// The factor that keeps every dithered frame of a frame with `load` under the cap and its burst
+    /// (`counts`, `power::Counts::burst_nc`) under `power::BURST_NC` ([`power::FULL`] = none). The status keeps it in
+    /// 256ths; [`Self::last_burst_nc`] and [`Self::last_burst_limited`] say what the burst was and whether it ruled.
+    pub fn cap16(&mut self, cfg: &LedConfig, load: power::Load, counts: &power::Counts) -> u32 {
+        let k_avg = power::factor16(load, u32::from(cfg.cap_ma));
+        let e = counts.burst_nc();
+        let k_burst = power::burst_factor_nc(e);
+        let k = k_avg.min(k_burst);
+        // the burst of the frame as it goes out: it shrinks with the factor (`power::burst_factor`)
+        self.last_burst_nc = if k >= power::FULL {
+            e
+        } else {
+            ((u64::from(e) * u64::from(k)).div_ceil(u64::from(power::FULL)) as u32
+                + power::BURST_SLACK_NC)
+                .min(e)
+        };
+        self.last_burst_limited = k_burst < k_avg;
         self.last_limit = k >> 8;
         k
     }

@@ -1,28 +1,40 @@
 //! Current estimate and the budget.
 //!
-//! Figures, OPSCO SK6812MINI-E datasheet (a "5 / 12 mA current version" part; the 12 mA one is assumed: if the 5 mA
-//! one is fitted the estimate is conservative): constant-current channels, **12 mA per colour at full duty**, 36 mA
-//! for a white LED; the quiescent current of the chip itself with all channels off is **assumed 0.6 mA** (a
-//! distributor lists 0.6 mA for the part; not confirmed against the datasheet text). The estimate is linear in the
-//! 8-bit channel value (the chip dims by PWM, so average current follows the value).
+//! Figures, OPSCO SK6812MINI-E datasheet Rev 02 (the "12 mA" version of a "5 / 12 mA current version" part; if the 5 mA
+//! one is fitted the estimate is conservative): constant-current channels at **12 mA** per colour at full duty (section
+//! 9, no tolerance given), PWM **1.2 kHz** typical, static consumption **IDD 1 mA** typical (section 10). The estimate
+//! takes [`CHANNEL_UA`] = 13 mA (the nominal 12 plus 1 mA of headroom for the spread the datasheet does not state; its
+//! switching test runs at IOUT 13 mA) and [`QUIESCENT_UA`] = 1 mA, 40 mA for a white LED, 76 mA for the 76 chips with
+//! every channel off. Until 2026-12-28 it took 12 mA and 0.6 mA (a distributor listing), about 30 mA under the
+//! datasheet at every frame: at the 120 mA cap the chain could draw about 150 mA, and the board reset while typing at
+//! normal brightness (the brown-out guard tripped, `lykboard_board::pvd`). The estimate is linear in the 8-bit channel
+//! value (the chip dims by PWM, so average current follows the value).
 //!
-//! The cap ([`MAX_TOTAL_MA`], 120 mA) is what the LEDs may add to the rest of the board without going over the
-//! charger's input limit. On the wireless board (rev C) everything runs from the BQ24075's OUT ("SYS"), and its input
-//! is fixed at USB500 (EN2 EN1 = 0 1, R703): [`INPUT_LIMIT_MIN_MA`] at the low end of the datasheet range. The rest of the
-//! board takes about [`BOARD_TYPICAL_MA`] (F723 at 216 MHz with the HS PHY, 76 Hall sensors, the brain;
-//! `docs/wireless.md` 3.1, estimated, not measured). Over the limit the charger lets OUT sag and only a fitted cell can
-//! make up the difference; without one the 3.3 V rail follows it down and the MCU faults or browns out. The old 250 mA
-//! cap put the board at about 550 mA: over the limit (2026-12-28, the board reset when the brightness was raised).
-//! A frame whose estimate is over the cap is scaled down uniformly (colours keep their ratios).
+//! The cap ([`MAX_TOTAL_MA`], 120 mA, the chips' quiescent current included) is what the LEDs may add to the rest of
+//! the board without going over the charger's input limit. On the wireless board (rev C) everything runs from the
+//! BQ24075's OUT ("SYS"), and its input is fixed at USB500 (EN2 EN1 = 0 1, R703): [`INPUT_LIMIT_MIN_MA`] at the low end
+//! of the datasheet range. The rest of the board takes about [`BOARD_TYPICAL_MA`] (F723 at 216 MHz with the HS PHY, 76
+//! Hall sensors, the brain; `docs/wireless.md` 3.1, estimated, not measured). Over the limit the charger lets OUT sag
+//! and only a fitted cell can make up the difference; without one the 3.3 V rail follows it down and the MCU faults or
+//! browns out. The old 250 mA cap put the board at about 550 mA: over the limit (2026-12-28, the board reset when the
+//! brightness was raised). A frame whose estimate is over the cap is scaled down uniformly (colours keep their ratios).
+//!
+//! **Bursts.** The cap holds the average; the instant is another matter. Each chip switches its channels by a 1.2 kHz
+//! PWM that turns every lit channel on at the start of its period, and the chips' oscillators drift against each
+//! other, so now and then many periods start together: for that moment every lit channel draws its full 13 mA at once
+//! (only the load switch's current limit stops it, [`SWITCH_LIMIT_MA`]). Whatever the LEDs take above their share of
+//! the input limit then comes out of the few tens of microfarads on SYS and LED_5V ([`RESERVE_NF`]), and SYS sags.
+//! [`Counts::burst_nc`] adds that charge up over one PWM period for the worst case (every period starting together),
+//! and [`burst_factor`] scales a frame whose burst would sag SYS by more than [`SAG_MV`].
 
 use crate::NUM_LEDS;
 use crate::color::{Frame, Frame16, Rgb16};
 use crate::dither;
 
-/// Per colour channel at value 255, microamps.
-pub const CHANNEL_UA: u32 = 12_000;
-/// Per LED with every channel at 0, microamps (assumed).
-pub const QUIESCENT_UA: u32 = 600;
+/// Per colour channel at value 255, microamps: the datasheet's 12 mA plus 1 mA of headroom (see the module text).
+pub const CHANNEL_UA: u32 = 13_000;
+/// Per LED with every channel at 0, microamps: the datasheet's static consumption, IDD 1 mA typical.
+pub const QUIESCENT_UA: u32 = 1_000;
 /// The LED current cap, milliamps. The one place to change it; the settings may only lower it (a higher value from a
 /// stored page, a host or a config file is clamped to this).
 pub const MAX_TOTAL_MA: u32 = 120;
@@ -34,6 +46,10 @@ pub const BOARD_TYPICAL_MA: u32 = 300;
 /// Margin left under the input limit with the LEDs at the cap.
 pub const BUDGET_MARGIN_MA: u32 = 30;
 const _: () = assert!(BOARD_TYPICAL_MA + MAX_TOTAL_MA + BUDGET_MARGIN_MA <= INPUT_LIMIT_MIN_MA);
+/// The LEDs' share of the input limit at any instant (the rest of the board and the margin taken off), milliamps.
+pub const SHARE_MA: u32 = INPUT_LIMIT_MIN_MA - BOARD_TYPICAL_MA - BUDGET_MARGIN_MA;
+// the cap lights the keys at all: more than the dark chips take
+const _: () = assert!(MAX_TOTAL_MA * 1000 > NUM_LEDS as u32 * QUIESCENT_UA);
 
 /// Estimated current of one LED, microamps.
 pub const fn led_ua(c: crate::color::Rgb) -> u32 {
@@ -201,4 +217,126 @@ pub fn limit16(f: &mut Frame16, cap_ma: u32) -> u32 {
     let k = factor16(range_load(f, 0, NUM_LEDS), cap_ma);
     scale16_range(f, 0, NUM_LEDS, k);
     k
+}
+
+/// The chip's PWM frequency, hertz (datasheet section 10, typical).
+pub const PWM_HZ: u32 = 1200;
+/// One of the PWM's 256 steps, nanoseconds (3255).
+pub const PWM_STEP_NS: u32 = 1_000_000_000 / PWM_HZ / 256;
+/// The most the LED branch can take from SYS at any instant: the load switch's current limit at the top of its range
+/// (TPS2553 with R500 = 75 k: 314 / 352 / 397 mA, `docs/leds.md` 5).
+pub const SWITCH_LIMIT_MA: u32 = 397;
+/// Capacitance that carries SYS and LED_5V through a burst (one node through the switch's 85 mOhm), what is left of it
+/// at 5 V DC bias: C501 47 uF (about 25-30 uF left), C701 10 uF, C301 4.7 uF, C420 1 uF and the LEDs' 76 x 100 nF.
+/// Assumed 35 uF (no capacitor curve checked, not measured), nanofarads.
+pub const RESERVE_NF: u32 = 35_000;
+/// How far SYS may sag in one PWM period while the LEDs take more than their share: from about 4.8 V to 4.0 V, still
+/// above what the 3.3 V LDO needs (about 3.55 V) and the LEDs' 3.7 V minimum. Millivolts.
+pub const SAG_MV: u32 = 800;
+/// The charge the reservoir may give in one PWM period: [`RESERVE_NF`] x [`SAG_MV`], nanocoulombs (28 uC).
+pub const BURST_NC: u32 = RESERVE_NF * SAG_MV / 1000;
+/// What scaling a frame can add to its burst beyond the factor (each channel's count rounds up by about one step,
+/// and the step grid adds one more): three PWM steps of the largest excess, nanocoulombs.
+pub const BURST_SLACK_NC: u32 =
+    ((3 * (SWITCH_LIMIT_MA - SHARE_MA) as u64 * 1000 * PWM_STEP_NS as u64).div_ceil(1_000_000))
+        as u32;
+const _: () = assert!(BURST_SLACK_NC < BURST_NC / 4);
+
+/// The brightest count the dither can send on every channel of a frame, as a histogram: what a burst needs.
+/// Slices add up ([`Self::add16`] per slice).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Counts {
+    /// Channels per count.
+    n: [u16; 256],
+    leds: u32,
+}
+
+impl Default for Counts {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Counts {
+    pub const fn new() -> Self {
+        Self {
+            n: [0; 256],
+            leds: 0,
+        }
+    }
+
+    pub const fn clear(&mut self) {
+        *self = Self::new();
+    }
+
+    /// LEDs `first..last` of a frame in 1/256 counts, at the count the dither shows at most ([`dither::peak`]).
+    pub fn add16(&mut self, f: &Frame16, first: usize, last: usize) {
+        for c in &f.0[first.min(NUM_LEDS)..last.min(NUM_LEDS)] {
+            self.leds += 1;
+            for v in c.channels() {
+                self.n[usize::from(dither::peak(v))] += 1;
+            }
+        }
+    }
+
+    /// LEDs `first..last` of an 8-bit frame (as it goes out).
+    pub fn add8(&mut self, f: &Frame, first: usize, last: usize) {
+        for c in &f.0[first.min(NUM_LEDS)..last.min(NUM_LEDS)] {
+            self.leds += 1;
+            for v in [c.r, c.g, c.b] {
+                self.n[usize::from(v)] += 1;
+            }
+        }
+    }
+
+    /// Channels that are lit (count above 0).
+    pub fn lit(&self) -> u32 {
+        self.n[1..].iter().map(|&n| u32::from(n)).sum()
+    }
+
+    /// The current at PWM step `s` of the worst case (every chip's period starting at the same instant) with `on`
+    /// channels still on, microamps: the chips' quiescent draw plus the channels, at most the load switch's limit.
+    const fn at(&self, on: u32) -> u32 {
+        let i = self.leds * QUIESCENT_UA + on * CHANNEL_UA;
+        if i > SWITCH_LIMIT_MA * 1000 {
+            SWITCH_LIMIT_MA * 1000
+        } else {
+            i
+        }
+    }
+
+    /// The charge the LEDs take above their share ([`SHARE_MA`]) in one PWM period when every chip's period starts at
+    /// the same instant, nanocoulombs (rounded up): channel `c` with count `v` is on for steps `0..v`, so step `s`
+    /// has every channel whose count is above `s` on.
+    pub fn burst_nc(&self) -> u32 {
+        let share = SHARE_MA * 1000;
+        let mut on = self.lit();
+        let mut fc = 0u64; // microamps x nanoseconds = femtocoulombs
+        for s in 0..255 {
+            let i = self.at(on);
+            if i <= share {
+                // the channels only go off from here on
+                break;
+            }
+            fc += u64::from(i - share) * u64::from(PWM_STEP_NS);
+            on -= u32::from(self.n[s + 1]);
+        }
+        fc.div_ceil(1_000_000) as u32
+    }
+}
+
+/// The scale factor ([`FULL`] = none) that keeps the burst ([`Counts::burst_nc`]) of a frame under [`BURST_NC`],
+/// from its counts before any scaling. Scaling every channel by `k` stretches the worst case's on-times by `k`, so
+/// the burst shrinks with `k` too; [`BURST_SLACK_NC`] covers the rounding.
+pub fn burst_factor(c: &Counts) -> u32 {
+    burst_factor_nc(c.burst_nc())
+}
+
+/// [`burst_factor`] from the burst itself (nanocoulombs, before any scaling).
+pub const fn burst_factor_nc(e: u32) -> u32 {
+    if e <= BURST_NC {
+        return FULL;
+    }
+    let room = BURST_NC - BURST_SLACK_NC;
+    (room as u64 * FULL as u64 / e as u64) as u32
 }

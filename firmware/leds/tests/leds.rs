@@ -343,10 +343,10 @@ fn partial_encode_touches_only_its_range() {
 
 #[test]
 fn power_estimate_and_cap() {
-    assert_eq!(power::led_ua(Rgb::WHITE), 36_600);
-    assert_eq!(power::idle_ma(), 46);
+    assert_eq!(power::led_ua(Rgb::WHITE), 40_000);
+    assert_eq!(power::idle_ma(), 76);
     let mut f = Frame::BLACK;
-    assert_eq!(power::frame_ma(&f), 46);
+    assert_eq!(power::frame_ma(&f), 76);
     assert_eq!(
         power::limit(&mut f, 250),
         power::FULL,
@@ -486,8 +486,8 @@ fn the_cap_fits_the_charger_input_limit() {
                 <= power::INPUT_LIMIT_MIN_MA
         );
     };
-    // and the cap still lights more than the dark chips take
-    assert!(power::MAX_TOTAL_MA > power::idle_ma() * 2);
+    // and the cap still lights the keys over what the dark chips take (76 mA at the datasheet's 1 mA)
+    assert!(power::MAX_TOTAL_MA >= power::idle_ma() + 40);
 }
 
 #[test]
@@ -867,6 +867,8 @@ fn the_default_profile_colours_are_distinct_and_raw_is_white() {
 #[test]
 fn held_modifier_is_white() {
     let mut r = Rig::new();
+    // the look, not the current cap (which takes the whole board down at this brightness)
+    r.uncapped = true;
     r.cfg.brightness = 255;
     r.mod_keys = bit(11);
     r.pressed = bit(11) | bit(12);
@@ -1091,7 +1093,8 @@ fn alerts_override_and_expire() {
         "back to normal after it expires"
     );
     assert!(c.r <= c.b, "not the red alert any more");
-    // DFU alert alternates white and blue
+    // DFU alert alternates white and blue (the look: the current cap takes a board-wide alert down to a few counts)
+    r.uncapped = true;
     r.e.raise(Alert::Dfu, r.now, 500);
     let mut white = false;
     let mut blue = false;
@@ -1347,6 +1350,11 @@ fn the_brightest_frames_at_the_top_stay_under_the_cap() {
                             "{brightness} {mode:?} slot {slot} case {case}: {ma} mA"
                         );
                         assert!(plan.power);
+                        assert!(
+                            r.e.last_burst_nc <= power::BURST_NC,
+                            "{brightness} {mode:?} slot {slot} case {case}: burst {} nC",
+                            r.e.last_burst_nc
+                        );
                         worst = worst.max(ma);
                     }
                 }
@@ -1404,6 +1412,8 @@ fn colour_and_cap_arithmetic_cannot_overflow() {
 #[test]
 fn steno_without_brain_breathes() {
     let mut r = Rig::new();
+    // the look, not the current cap
+    r.uncapped = true;
     r.slot = 2;
     r.brain = Brain::Up;
     let steady = r.settle().0[0];
@@ -1602,8 +1612,8 @@ fn depth_view_respects_the_cap() {
     for (i, d) in r.depth.iter_mut().enumerate() {
         *d = (i as u16 * 13) % 1001;
     }
-    // (the chips alone take about 46 mA, so the lowest cap that can hold is above that)
-    for cap in [250u16, 60] {
+    // (the chips alone take about 76 mA, so the lowest cap that can hold is above that)
+    for cap in [250u16, 90] {
         r.cfg.cap_ma = cap;
         for _ in 0..80 {
             let (_, f) = r.frame();
@@ -2154,13 +2164,13 @@ fn rescue_keeps_the_usb_rule_and_the_cap() {
     }
     let mut r = fn_rig(|c| {
         c.brightness = 0;
-        c.cap_ma = 50;
+        c.cap_ma = 90;
     });
     r.layer_keys = !0;
     r.led_keys = !0;
     r.rescue = true;
     r.settle();
-    assert!(r.e.last_ma <= 50);
+    assert!(r.e.last_ma <= 90);
     assert!(r.e.last_limit < 256, "the cap did scale it");
 }
 

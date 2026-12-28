@@ -221,10 +221,11 @@ fn the_meter_follows_the_brightness() {
             .iter()
             .map(|&l| u64::from(f.0[usize::from(l)].max()))
             .sum();
-        // (at the current cap the bar stands still within its rounding)
+        // (at the current cap the bar stands still within its rounding, or dims a little: the cap takes the whole
+        // board down as the rest of it brightens with the step)
         let capped = r.s.status().limit < 256;
         assert!(
-            sum > last || (capped && sum + 64 >= last),
+            sum > last || (capped && sum * 10 >= last * 9),
             "at {}: {sum} {last}",
             r.s.cfg.brightness
         );
@@ -249,10 +250,15 @@ fn the_meter_overrides_only_its_row_holds_then_fades() {
     assert!(row_changed(&on));
     // the right end of the bar is dark at this brightness
     assert_eq!(on.0[usize::from(METER_ROW[12])], Rgb16::BLACK);
-    // the rest of the board only got a step brighter
+    // the rest of the board only got a step brighter (or, with the lit meter over the current cap, the cap's share of
+    // that)
+    let limit = u32::from(r.s.status().limit);
     for l in 0..NUM_LEDS {
         if !METER_ROW.iter().any(|&m| usize::from(m) == l) {
-            assert!(on.0[l].max() >= before.0[l].max());
+            assert!(
+                u32::from(on.0[l].max()) + 256 >= u32::from(before.0[l].max()) * limit / 256,
+                "LED {l} (limit {limit})"
+            );
             assert!(on.0[l].max() < before.0[l].max() + before.0[l].max() / 4 + 256);
         }
     }
@@ -480,11 +486,20 @@ fn edit_shows_then_returns(r: &mut Rig, brightness: u8) {
     r.run(64);
     assert_eq!(r.s.cfg.brightness, brightness - LedConfig::KNOB_STEP);
     let got = r.run(400);
-    assert_eq!(
-        got.0[other()],
-        plain(r.s.cfg.brightness, Mode::Solid),
-        "true level"
-    );
+    // the true level, or (the lit meter taking the frame over the current cap) that level scaled by the cap
+    let want = plain(r.s.cfg.brightness, Mode::Solid);
+    let limit = u32::from(r.s.status().limit);
+    if limit >= 256 {
+        assert_eq!(got.0[other()], want, "true level");
+    } else {
+        let g = got.0[other()];
+        for (g, w) in g.channels().into_iter().zip(want.channels()) {
+            assert!(
+                g <= w && u32::from(g) + 256 >= u32::from(w) * limit / 256,
+                "{g} {w} (limit {limit})"
+            );
+        }
+    }
     assert_ne!(got.0[usize::from(METER_ROW[0])], Rgb16::BLACK);
     // let go: the meter's tail keeps it, then the board goes back
     r.s.knob_held([0, 0]);

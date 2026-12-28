@@ -217,6 +217,8 @@ pub struct LedService {
     peak: [u16; NUM_LEDS],
     plan: Plan,
     now: u32,
+    /// The frame's counts, added up by [`Self::load_slice`] for its burst (`power::Counts`).
+    counts: power::Counts,
 }
 
 impl LedService {
@@ -258,6 +260,7 @@ impl LedService {
                 send: false,
             },
             now: 0,
+            counts: power::Counts::new(),
         }
     }
 
@@ -332,6 +335,7 @@ impl LedService {
     /// Start of a frame: fades, idle, the power decision.
     pub fn begin(&mut self, now_ms: u32) -> Plan {
         self.now = now_ms;
+        self.counts.clear();
         let cfg = self.cfg;
         let inp = inputs(self.now, &self.peak, &self.kb, self.depth_view);
         self.engine.flashing = self.kb.flashing;
@@ -374,15 +378,18 @@ impl LedService {
         ma
     }
 
-    /// [`Self::finish16`] in slices (the firmware yields between them): the load of a slice.
-    pub fn load_slice(&self, out: &Frame16, first: usize, last: usize) -> Load {
+    /// [`Self::finish16`] in slices (the firmware yields between them): the load of a slice (its counts are kept for
+    /// the burst, [`Self::cap16`]).
+    pub fn load_slice(&mut self, out: &Frame16, first: usize, last: usize) -> Load {
+        self.counts.add16(out, first, last);
         power::range_load(out, first, last)
     }
 
-    /// The cap factor for the whole frame's load (the slices' [`Load`]s added up).
+    /// The cap factor for the whole frame's load (the slices' [`Load`]s added up) and its burst (the counts of the
+    /// slices since [`Self::begin`]).
     pub fn cap16(&mut self, load: Load) -> u32 {
         let cfg = self.cfg;
-        self.engine.cap16(&cfg, load)
+        self.engine.cap16(&cfg, load, &self.counts)
     }
 
     /// Applies the cap to a slice; returns its load after.
