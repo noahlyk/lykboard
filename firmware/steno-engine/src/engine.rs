@@ -68,6 +68,9 @@ pub struct Modes {
     wrap_each: Option<Surround>,
     /// Raw mode's copy, to keep undo in step
     raw_shadow: Option<History>,
+    /// The history's length when a one-shot wrap was armed (see [`Engine::drop_undone_wrap`]); `{:normal}` keeps it,
+    /// as keymux's does
+    once_armed_at: Option<usize>,
 }
 
 impl Modes {
@@ -125,6 +128,10 @@ impl<D: Dictionary + Spellings, R: Reader> Engine<D, R> {
             Repeat::Again if self.translator.is_command(stroke) => return Vec::new(),
             Repeat::First | Repeat::Again => true,
         };
+        let history = self
+            .modes
+            .once_armed_at
+            .map(|_| self.translator.history_len());
         // The wrap mode wraps each word: armed afresh before each stroke
         if let Some(wrap) = &self.modes.wrap_each {
             self.translator.arm_surround(wrap);
@@ -145,6 +152,7 @@ impl<D: Dictionary + Spellings, R: Reader> Engine<D, R> {
             Mode::Following(following) => self.follow_outline(following, stroke),
             Mode::Raw(keys) => self.raw_stroke(keys, stroke),
         };
+        self.drop_undone_wrap(history);
         let output = self.run_commands(output);
         // The modal form is armed again for the next word
         if let (Some((verb, keys)), Mode::Off) = (self.modes.outline_each, &self.modes.outline) {
@@ -155,8 +163,25 @@ impl<D: Dictionary + Spellings, R: Reader> Engine<D, R> {
 
     /// `{:normal}` and Escape: every mode and everything armed is let go. What is typed and undo are not touched.
     pub fn normal(&mut self) {
-        self.modes = Modes::default();
+        self.modes = Modes {
+            once_armed_at: self.modes.once_armed_at,
+            ..Modes::default()
+        };
         self.translator.clear_pending();
+    }
+
+    /// A one-shot wrap (`{:surround:once:...}`) is not in the history, so taking back what it wrapped would arm it
+    /// again for the next word: once undo is back where it was armed, it goes too. `before` is the history's length
+    /// before the stroke.
+    fn drop_undone_wrap(&mut self, before: Option<usize>) {
+        let (Some(armed_at), Some(before)) = (self.modes.once_armed_at, before) else {
+            return;
+        };
+        let now = self.translator.history_len();
+        if now < before && now <= armed_at {
+            self.translator.disarm_surround();
+            self.modes.once_armed_at = None;
+        }
     }
 
     /// The steno layer was entered again. The history carries on; raw mode and the modal forms were switched on on
@@ -203,6 +228,7 @@ impl<D: Dictionary + Spellings, R: Reader> Engine<D, R> {
                         "surround" => {
                             if let Some(once) = surround_once(args) {
                                 self.translator.arm_surround(&once);
+                                self.modes.once_armed_at = Some(self.translator.history_len());
                             } else {
                                 self.modes.wrap_each = surround_each(args);
                                 if self.modes.wrap_each.is_none() {

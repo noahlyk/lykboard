@@ -229,7 +229,7 @@ Steno, against keymux 1.22.0+24.g57a87ee (all host-tested, keymux's tests as the
 | Plugins `06` sticky `+`, `07` outline join | done (built in); other `.rs` plugins cannot run |
 | `{:firstup}` / `except=`, hold to repeat and its single undo | done (first-up costs one link round trip) |
 | `{:outline:last/next/explain/raw}`, `:keys`, `:each`; `{:surround:next/last/once/each}`; `{:normal}` / `:next`; the top-left key (Esc on a steno layer) | done |
-| `{:retro_join}`, hand typing followed (undo, spacing) | done for this keyboard's keys |
+| `{:retro_join}`, `{:retro_space}`, hand typing followed (undo, spacing) | done for this keyboard's keys |
 | Held across a profile switch: history, capitals, spacing, raw / modal modes | done |
 | `{:engine:toggle/suspend}`, `set_config`, key combos, media keys | done (`unload` has nothing to free) |
 | Unicode output | done (not on hardware): `hands::unicode`; auto by detected OS, or Linux / Windows / macOS / ASCII by hand; keymux when connected |

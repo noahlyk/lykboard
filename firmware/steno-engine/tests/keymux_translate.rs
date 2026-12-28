@@ -1168,6 +1168,73 @@ fn retro_join_takes_the_nearest_space_each_time_and_undo_puts_it_back() {
     assert_eq!(t.text(), "catdbdogging");
 }
 
+const SPACE_JSON: &str = r#"{"KAT": "cat", "TKOG": "dog", "SP-S": "{^^}", "SP-LS": "{:retro_space}",
+    "R-R": "{^\n^}", "*": "=undo"}"#;
+
+/// keymux d04a0d9 (`{:retro_space}`), its test unchanged.
+#[test]
+fn retro_space_puts_a_space_before_the_last_word_each_time_and_undo_takes_it_back() {
+    let mut t = class_translator(SPACE_JSON, "retro-space");
+    run(&mut t, &["KAT", "SP-S", "TKOG"]);
+    assert_eq!(t.text(), "catdog");
+    run(&mut t, &["SP-LS"]);
+    assert_eq!(t.text(), "cat dog");
+    run(&mut t, &["SP-LS", "SP-LS", "SP-LS", "SP-LS"]);
+    assert_eq!(t.text(), "cat     dog", "five spaces in all");
+    run(&mut t, &["*"]);
+    assert_eq!(t.text(), "cat    dog");
+    run(&mut t, &["TKOG"]);
+    assert_eq!(t.text(), "cat    dog dog");
+}
+
+/// keymux d04a0d9, its test unchanged.
+#[test]
+fn retro_space_stays_on_its_line() {
+    let mut t = class_translator(SPACE_JSON, "retro-space-line");
+    run(&mut t, &["KAT", "R-R", "SP-S", "TKOG", "SP-LS"]);
+    assert_eq!(t.text(), "cat\n dog");
+    let mut t = class_translator(SPACE_JSON, "retro-space-none");
+    run(&mut t, &["SP-LS"]);
+    assert_eq!(t.text(), "");
+}
+
+/// keymux's `history_window`: text a `{:retro_join}` or `{:retro_space}` typed again ends the outline a later stroke may
+/// grow, so `SP-LS/TKOG` is not looked up across it.
+#[test]
+fn an_outline_does_not_grow_across_a_retro_join_or_retro_space() {
+    for meta in ["{:retro_join}", "{:retro_space}"] {
+        let json = format!(
+            r#"{{"KAT": "cat", "TKOG": "dog", "SP-S": "{{^^}}", "SP-LS": "{meta}", "SP-LS/TKOG": "never",
+                "KAT/SP-LS/TKOG": "never"}}"#
+        );
+        let mut t = class_translator(&json, "retro-window");
+        run(&mut t, &["TKOG", "KAT", "SP-LS", "TKOG"]);
+        assert!(!t.text().contains("never"), "{meta}: {:?}", t.text());
+        assert!(t.text().ends_with(" dog"), "{meta}: {:?}", t.text());
+    }
+}
+
+/// `{:add_translation}` (keymux 4947f54): an engine command for keymux's add window, and a transparent stroke.
+#[test]
+fn add_translation_is_a_command_for_keymux_and_types_nothing() {
+    let mut t = class_translator(
+        r#"{"KAT": "cat", "PHRO*D": "{:add_translation}", "TPHRO*D": "{PLOVER:ADD_TRANSLATION}",
+            "PHRO*LT": "{:tape:peek}"}"#,
+        "add-translation",
+    );
+    run(&mut t, &["KAT"]);
+    let before = history_len(&t);
+    assert_eq!(commands_of(&mut t, "PHRO*D"), ["add_translation"]);
+    assert_eq!(history_len(&t), before, "transparent: not in the history");
+    // the legacy spelling keeps its case; keymux's engine reads commands in any case
+    assert_eq!(commands_of(&mut t, "TPHRO*D"), ["ADD_TRANSLATION"]);
+    assert_eq!(
+        commands_of(&mut t, "PHRO*LT"),
+        ["overlay_control:tape:peek"]
+    );
+    assert_eq!(t.text(), "cat");
+}
+
 #[test]
 fn retro_join_reaches_hand_typed_text_but_nothing_it_cannot_rely_on() {
     let typed = type_by_hand;

@@ -73,6 +73,8 @@ pub struct Translation {
     pub run: Option<u32>,
     /// `{:retro_join}`: the text that followed the space it took out, typed again without it
     pub rejoin: Option<String>,
+    /// `{:retro_space}`: the text it erased and typed again with a space in front of it
+    pub respace: Option<String>,
 }
 
 impl Translation {
@@ -88,6 +90,7 @@ impl Translation {
             begins: None,
             run: None,
             rejoin: None,
+            respace: None,
         }
     }
 
@@ -204,6 +207,7 @@ pub(crate) mod macro_name {
     pub const RETROSPECTIVE_DELETE_SPACE: &str = "retrospective_delete_space";
     pub const RETRO_INSERT_SPACE: &str = "retro_insert_space";
     pub const RETRO_JOIN: &str = "retro_join";
+    pub const RETRO_SPACE: &str = "retro_space";
     pub const RETROSPECTIVE_INSERT_SPACE: &str = "retrospective_insert_space";
     pub const RETROSPECTIVE_TOGGLE_ASTERISK: &str = "retrospective_toggle_asterisk";
 }
@@ -310,6 +314,7 @@ pub fn is_transparent_mapping(text: &str) -> bool {
     text.contains("{:transparent}")
         || text.trim().eq_ignore_ascii_case("{plover:lookup}")
         || text.trim().eq_ignore_ascii_case("{:lookup}")
+        || text.trim().eq_ignore_ascii_case("{:add_translation}")
         || overlay_control::is_in(text)
         || engine_control::is_transparent(text)
         || outline_control::is_in(text)
@@ -676,6 +681,11 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
     }
 
     /// Forget what was typed: the next word starts a sentence.
+    /// How many translations the history holds.
+    pub const fn history_len(&self) -> usize {
+        self.hist.state.translations.len()
+    }
+
     pub fn start_fresh(&mut self) {
         self.hist.fence();
     }
@@ -1164,6 +1174,7 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
                 self.macro_insert_space(found.stroke);
             }
             macro_name::RETRO_JOIN => self.macro_retro_join(found.stroke),
+            macro_name::RETRO_SPACE => self.macro_retro_space(found.stroke),
             // An unknown macro does nothing (keymux logs it)
             _ => {}
         }
@@ -1466,6 +1477,48 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
         self.translate_translation(t);
     }
 
+    /// `{:retro_space}`: put a space in front of the last word, whatever joined it to the text before it, and another
+    /// each time it is struck. The last word is what the last stroke typed; a space it already starts with stays, so a
+    /// second strike makes two. It looks only at text that is still known to be before the cursor, like
+    /// [`Self::macro_retro_join`], and not further back than [`RETRO_JOIN_CHARS`]. `*` takes a space back.
+    fn macro_retro_space(&mut self, stroke: u32) {
+        let translations = &self.hist.state.translations;
+        let Some(last) = translations.last() else {
+            return;
+        };
+        // Struck again: the same word gets one more space
+        let tail = if let Some(tail) = &last.respace {
+            tail.clone()
+        } else {
+            if last.is_retrospective_command || !last.origin.is_stroke() {
+                return;
+            }
+            let Some(begins) = last.begins else {
+                return;
+            };
+            let screen = self.hist.screen.as_str();
+            let known = self.before(Some(screen.len()));
+            let floor = (screen.len() - known.len())
+                .max(self.hist.sure_from)
+                .max(self.hist.keys_at.unwrap_or(0))
+                .min(screen.len());
+            let Some(tail) = screen.get(begins.max(floor)..) else {
+                return;
+            };
+            if begins < floor || tail.contains(['\n', '\t']) {
+                return;
+            }
+            tail.to_string()
+        };
+        if tail.is_empty() || tail.chars().count() >= RETRO_JOIN_CHARS {
+            return;
+        }
+        let mut t = Translation::new(vec![stroke], Some(String::new()));
+        t.respace = Some(tail);
+        t.is_retrospective_command = true;
+        self.translate_translation(t);
+    }
+
     fn macro_insert_space(&mut self, stroke: u32) {
         let Some(last) = self.hist.state.translations.last().cloned() else {
             return;
@@ -1541,7 +1594,13 @@ impl<D: Dictionary, R: Reader> Translator<D, R> {
         let mut num_strokes = 1;
         let mut count = 0;
         for t in self.hist.state.translations.iter().rev() {
-            if !t.origin.is_stroke() || t.strokes.is_empty() {
+            // Outlines are written for one set of dictionaries: text typed by hand, or a retro_join / retro_space
+            // (text typed again), ends the run
+            if !t.origin.is_stroke()
+                || t.strokes.is_empty()
+                || t.rejoin.is_some()
+                || t.respace.is_some()
+            {
                 break;
             }
             if self.classes_enabled && (is_barrier(t) || (joined && is_separator(t))) {

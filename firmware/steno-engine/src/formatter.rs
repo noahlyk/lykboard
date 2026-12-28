@@ -560,6 +560,12 @@ impl Formatter {
                     translation.formatting = vec![action];
                     continue;
                 }
+                if let Some(tail) = &translation.respace {
+                    let action = respace_action(tail, &ctx);
+                    ctx.translated(action.clone());
+                    translation.formatting = vec![action];
+                    continue;
+                }
                 let first_action = ctx.translated.len();
                 let surround = ctx.last_action.surround_next.take();
                 translation.formatting = match translation.english.as_deref() {
@@ -660,6 +666,16 @@ impl Formatter {
         self.last_output_spaces_after = self.options.spaces_after;
         ops
     }
+}
+
+/// `{:retro_space}`'s action: erase `tail` and type it again with a space in front. Everything armed for the next
+/// word stays as it was.
+fn respace_action(tail: &str, ctx: &Context) -> Action {
+    let mut action = ctx.copy_last_action();
+    action.prev_attach = true;
+    action.prev_replace = tail.to_string();
+    action.text = Some(format!(" {tail}"));
+    action
 }
 
 /// `{:retro_join}`'s action: erase the space and `tail`, type `tail` again. Everything armed for the next word

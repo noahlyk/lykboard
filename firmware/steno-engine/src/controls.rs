@@ -43,6 +43,7 @@ pub mod overlay_control {
     pub fn is_in(text: &str) -> bool {
         let lower = text.to_ascii_lowercase();
         lower.contains("{:lookup}")
+            || lower.contains("{:add_translation}")
             || NAMES
                 .iter()
                 .any(|name| lower.contains(&format!("{{:{name}:")))
@@ -53,7 +54,8 @@ pub mod overlay_control {
         let view = matches!(param.as_str(), "show" | "hide" | "toggle");
         match name.trim().to_ascii_lowercase().as_str() {
             "overlay" | "keyboard" => view,
-            "tape" => view || param == "clear",
+            // `peek` shows the tape while the stroke is held: keymux acts on it at press time, so it does nothing here
+            "tape" => view || param == "clear" || param == "peek",
             "lookup" => matches!(param.as_str(), "open" | "close" | "toggle"),
             _ => false,
         }

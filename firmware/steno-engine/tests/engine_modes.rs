@@ -460,3 +460,18 @@ fn first_up_sends_when_a_key_outside_the_exceptions_comes_up() {
     assert!(e.sends_early(bits("-G"), bits("TKO*G")));
     assert!(!e.sends_early(k, bits("KO*G")));
 }
+
+/// keymux 366571b: a one-shot wrap is not in the history, so undoing the word it wrapped drops it instead of
+/// arming it again for the next word (keymux's test unchanged).
+#[test]
+#[allow(clippy::literal_string_with_formatting_args)] // commands, not formats
+fn undoing_what_a_one_shot_wrap_wrapped_drops_the_wrap() {
+    let mut e = engine(
+        false,
+        &[r#"{"WR*P": "{:transparent}{:surround:once:`}"}"#],
+        None,
+    );
+    assert_eq!(typed(&mut e, "KAT WR*P TKOG"), "cat `dog`");
+    assert_eq!(typed(&mut e, "*"), "cat");
+    assert_eq!(typed(&mut e, "TKOG"), "cat dog");
+}

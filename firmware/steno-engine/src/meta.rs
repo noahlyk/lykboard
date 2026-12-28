@@ -223,6 +223,14 @@ fn run_lookup(ctx: &Context, param: &str) -> Action {
     crate::controls::overlay_control::meta_action(ctx, "lookup", param)
 }
 
+/// `{:add_translation}` opens keymux's add form, as its legacy alias `{PLOVER:ADD_TRANSLATION}` does (the board
+/// hands the engine command to keymux).
+fn run_add_translation(ctx: &Context, _: &str) -> Action {
+    let mut action = ctx.copy_last_action();
+    action.command = Some("add_translation".to_owned());
+    action
+}
+
 /// `{:normal}`: back to normal, everything armed or switched on let go (see
 /// [`super::StenoEngine::normal`]).
 fn run_normal(ctx: &Context, param: &str) -> Action {
@@ -263,14 +271,7 @@ pub const ENGINE_COMMANDS: [&str; 18] = [
 /// The legacy commands keymux has no counterpart for: written through the legacy spelling they
 /// are accepted and do nothing (`set_config` is the one other legacy-only command, and it does
 /// set the options of a session).
-pub const NO_EFFECT: [&str; 6] = [
-    "resume",
-    "add_translation",
-    "suggestions",
-    "configure",
-    "focus",
-    "quit",
-];
+pub const NO_EFFECT: [&str; 5] = ["resume", "suggestions", "configure", "focus", "quit"];
 
 /// The native spelling of an engine command (the text an action carries, or what follows the
 /// legacy `{PLOVER:`), or `None` for a command keymux has no native name for.
@@ -282,6 +283,7 @@ pub fn native_spelling(command: &str) -> Option<String> {
     match name.as_str() {
         "suspend" | "toggle" => Some(format!("{{:engine:{name}}}")),
         "lookup" => Some("{:lookup}".to_string()),
+        "add_translation" => Some("{:add_translation}".to_string()),
         "normal" if args.trim().is_empty() => Some("{:normal}".to_string()),
         "normal" | "surround" => Some(format!("{{:{name}:{args}}}")),
         "deleted" => Some("{:deleted}".to_string()),
@@ -470,6 +472,11 @@ pub static KNOWN: &[KnownMeta] = &[
         run: run_lookup,
         whole_entry: false,
     },
+    KnownMeta {
+        name: "add_translation",
+        run: run_add_translation,
+        whole_entry: false,
+    },
     // keymux's own runtime overlay controls: `{:overlay:hide}`, `{:tape:clear}`, ...
     // (see `overlay_control`; they type nothing)
     KnownMeta {
@@ -511,7 +518,12 @@ pub static KNOWN: &[KnownMeta] = &[
     },
     KnownMeta {
         name: "retro_join",
-        run: marker,
+        run: nothing,
+        whole_entry: true,
+    },
+    KnownMeta {
+        name: "retro_space",
+        run: nothing,
         whole_entry: true,
     },
     KnownMeta {
