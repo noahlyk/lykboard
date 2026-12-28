@@ -1,4 +1,4 @@
-//! The F723's side of the tag-team reports (vendor protocol 6, 0x80-0x86), without the hardware.
+//! The F723's side of the tag-team reports (vendor protocol 6, 0x80-0x8E), without the hardware.
 //!
 //! The handshake with keymux, brain updates relayed to the brain over the link, the brain's status, the ROM
 //! loader's byte streams, and the reports the board sends unasked (Unicode, solver offload questions, engine
@@ -9,6 +9,11 @@
 //! unasked reports. The link task hands every [`Event`] to [`TagTeam::on_event`] and calls [`TagTeam::poll`] often
 //! (timeouts, keymux gone, the host's capabilities passed to the brain). In ROM-loader mode the link task stops the
 //! SPI link and moves bytes between the UART and [`TagTeam::rom_tx`] / [`TagTeam::rom_rx_push`].
+//!
+//! Board sync (tag-team version 3, `docs/board-sync.md`): dictionary overlay requests (0x88-0x8C) are relayed to
+//! the brain unchanged, one in flight, and its answer passed back; the settings fingerprint (0x8D) is answered from
+//! [`TagTeam::settings`], which the app keeps current; during a dictionary push with keymux agreed to it, strokes go
+//! to keymux (0x8E) instead of the brain.
 //!
 //! A board without a brain (`fitted` false) still answers: the hello (with the capabilities it has), the status (not
 //! fitted), and `NO_BRAIN` to updates and the ROM loader.
@@ -35,6 +40,9 @@ pub const GATHER: usize = MAX_CHUNK - UPDATE_DATA;
 pub const ROM_BUF: usize = 512;
 /// Reports waiting for the vendor task.
 pub const OUTBOX: usize = 8;
+/// A dictionary overlay request the brain has not answered after this long fails (a compaction erases 7 sectors:
+/// about 0.3 s, 2.8 s at the flash's worst).
+pub const DICT_MS: u32 = 3_000;
 
 /// A byte ring.
 pub struct Ring<const N: usize> {
@@ -173,6 +181,10 @@ pub struct TagTeam {
     /// Engine commands no one runs (keymux not there), reports dropped on a full outbox
     pub commands_dropped: u32,
     pub reports_dropped: u32,
+    /// The dictionary overlay request relayed to the brain and not answered yet: command, id, since
+    dict: Option<(u8, u8, u32)>,
+    /// The stored settings' fingerprint (0x8D), kept current by the app (at boot and after every save)
+    pub settings: steno_protocol::dict::Fingerprint,
 }
 
 const fn short(command: u8, st: u8) -> [u8; REPORT_LEN] {
@@ -216,6 +228,12 @@ impl TagTeam {
             leave: false,
             commands_dropped: 0,
             reports_dropped: 0,
+            dict: None,
+            settings: steno_protocol::dict::Fingerprint {
+                crc: 0,
+                image_seq: 0,
+                stored: false,
+            },
         }
     }
 
@@ -231,17 +249,42 @@ impl TagTeam {
 
     /// What the board offers keymux now.
     pub const fn board_caps(&self, alive: bool) -> u32 {
-        let mut c = caps::CMD_KEYS | caps::PROFILE_EVENTS | caps::UNICODE;
+        // The board's typing is final (its own keymaps): keymux backs off; it answers the settings fingerprint
+        let mut c = caps::CMD_KEYS
+            | caps::PROFILE_EVENTS
+            | caps::UNICODE
+            | caps::BOARD_KEYMAP
+            | caps::SETTINGS_SYNC;
         if self.fitted {
-            c |= caps::BRAIN_UPDATE | caps::ROM_LOADER;
+            c |= caps::BRAIN_UPDATE | caps::ROM_LOADER | caps::STROKE_HANDOFF;
         }
-        if alive && self.brain.caps & sl::caps::ENGINE != 0 {
+        // The brain cannot translate while its dictionary is rewritten: steno is not on the board then
+        if alive && self.brain.caps & sl::caps::ENGINE != 0 && !self.dict_updating() {
             c |= caps::STENO_ON_BOARD;
+        }
+        if alive && self.brain.caps & sl::caps::DICT_OVERLAY != 0 {
+            c |= caps::DICT_OVERLAY;
         }
         if alive && self.brain.caps & sl::caps::SOLVER_OFFLOAD != 0 {
             c |= caps::SOLVER_OFFLOAD;
         }
         c
+    }
+
+    /// A dictionary partition update runs.
+    pub const fn dict_updating(&self) -> bool {
+        matches!(
+            self.update,
+            Some(Update {
+                part: Part::Dict,
+                ..
+            })
+        )
+    }
+
+    /// Strokes go to keymux now: a dictionary update runs and keymux agreed to the handoff.
+    pub fn handing_off(&self, now_ms: u32) -> bool {
+        self.dict_updating() && self.agreed(true, now_ms) & caps::STROKE_HANDOFF != 0
     }
 
     /// The jobs agreed with keymux now (0 when keymux is not there).
@@ -435,9 +478,36 @@ impl TagTeam {
                 reply[3] = self.os.code();
                 Some(reply)
             }
-            cmd::UNICODE | cmd::STENO_COMMAND => Some(short(r[0], status::BAD_ARGUMENT)),
+            cmd::DICT_STATUS..=cmd::DICT_CLEAR => self.dict_request(link, r, alive, now_ms),
+            cmd::SETTINGS_FINGERPRINT => Some(self.settings.encode(r[1])),
+            cmd::UNICODE | cmd::STENO_COMMAND | cmd::HANDOFF_STROKE => {
+                Some(short(r[0], status::BAD_ARGUMENT))
+            }
             other => Some(short(other, status::UNKNOWN_COMMAND)),
         }
+    }
+
+    /// A dictionary overlay request: relayed to the brain as it is; its answer comes through the outbox.
+    fn dict_request(
+        &mut self,
+        link: &mut HandsLink,
+        r: &[u8; REPORT_LEN],
+        alive: bool,
+        now_ms: u32,
+    ) -> Option<[u8; REPORT_LEN]> {
+        let no = |st: u8| Some(steno_protocol::dict::answer(r[0], st, 0, r[1]));
+        if !self.fitted || !alive || !self.up || self.rom {
+            return no(status::NO_BRAIN);
+        }
+        if self.brain.caps & sl::caps::DICT_OVERLAY == 0 {
+            return no(status::UNSUPPORTED);
+        }
+        if self.dict.is_some() || link.extras_free() == 0 {
+            return no(status::BUSY);
+        }
+        let _ = link.send(Extra::DictRequest { report: *r });
+        self.dict = Some((r[0], r[1], now_ms));
+        None
     }
 
     fn rom_request(&mut self, r: &[u8; REPORT_LEN]) -> [u8; REPORT_LEN] {
@@ -662,6 +732,10 @@ impl TagTeam {
             } => {
                 // An update's commit makes the brain restart: coming back with what it was given is the answer
                 self.resolve_commit_on_up(slot, blob_id, dict_version);
+                // A dictionary request the old session had is not answered any more
+                if let Some((c, id, _)) = self.dict.take() {
+                    self.push(steno_protocol::dict::answer(c, status::NO_BRAIN, 0, id));
+                }
                 let n = fw.len().min(tt::STATUS_FW);
                 let mut n2 = n;
                 while !fw.is_char_boundary(n2) {
@@ -688,6 +762,16 @@ impl TagTeam {
                 self.brain.detail = detail;
             }
             Event::Ack { code, .. } => self.on_ack(link, code, now_ms),
+            Event::DictReply { report } => {
+                // The answer to the request in flight (a late one, after a timeout, is dropped)
+                if self
+                    .dict
+                    .take_if(|(c, id, _)| report[0] == *c && report[3] == *id)
+                    .is_some()
+                {
+                    self.push(*report);
+                }
+            }
             Event::Offload {
                 stroke_seq,
                 lane,
@@ -829,8 +913,34 @@ impl TagTeam {
     /// Time passing: update steps that timed out, keymux gone, the brain told what keymux agreed to.
     pub fn poll(&mut self, link: &mut HandsLink, now_ms: u32) {
         let alive = link.alive(now_ms);
-        // The brain erases and writes flash for a while without answering while an update runs
-        link.set_patient(self.update.is_some());
+        if let Some((c, id, since)) = self.dict {
+            let st = if !alive {
+                Some(status::NO_BRAIN)
+            } else if now_ms.wrapping_sub(since) >= DICT_MS {
+                Some(status::TIMEOUT)
+            } else {
+                None
+            };
+            if let Some(st) = st {
+                self.dict = None;
+                self.push(steno_protocol::dict::answer(c, st, 0, id));
+            }
+        }
+        // Stroke handoff: while the brain's dictionary is rewritten and keymux takes them, strokes go to keymux
+        link.set_divert(self.handing_off(now_ms));
+        while let Some((bits, repeat, time_ms)) = link.take_handed() {
+            self.push(
+                steno_protocol::dict::HandoffStroke {
+                    bits,
+                    repeat,
+                    time_ms,
+                }
+                .encode(),
+            );
+        }
+        // The brain erases and writes flash for a while without answering while an update runs, and while a
+        // dictionary overlay request compacts (7 sector erases, about 0.3 s)
+        link.set_patient(self.update.is_some() || self.dict.is_some());
         if let Some(part) = self.abort
             && alive
             && link.send(Extra::PartAbort { part })

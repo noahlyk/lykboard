@@ -411,6 +411,26 @@ pub fn save_full(
     }
 }
 
+/// The settings fingerprint keymux compares (tag-team 0x8D, `docs/board-sync.md` "Settings sync").
+///
+/// FNV-1a (32 bits) over the profile, keymap, LED and knob pages and the board setting and flag bytes of `img`,
+/// without the calibration (never applied from a settings file). Changes with every save that changes a setting. Not a CRC-32:
+/// each page ends in its own CRC-32, and a CRC-32 over data followed by its CRC is the same constant for any data.
+pub fn settings_fingerprint(img: &Image<'_>) -> u32 {
+    let mut h: u32 = 0x811c_9dc5;
+    let mut eat = |bytes: &[u8]| {
+        for &b in bytes {
+            h = (h ^ u32::from(b)).wrapping_mul(0x0100_0193);
+        }
+    };
+    for page in [img.profiles, img.keymaps, img.leds, img.knobs] {
+        eat(&(page.len() as u32).to_le_bytes());
+        eat(page);
+    }
+    eat(&[img.board.setting, img.board.flags]);
+    h
+}
+
 /// The pages of the newest image, or "nothing stored" (empty slices) for each.
 pub fn load<F: Flash + ?Sized>(f: &F) -> Option<Image<'_>> {
     newest([f.sector(0), f.sector(1)]).map(|l| l.image)

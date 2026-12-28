@@ -388,3 +388,23 @@ fn the_board_flags_are_stored_and_kept_by_the_other_saves() {
     let s = [f.sector(0).to_vec(), f.sector(1).to_vec()];
     assert_eq!(newest_calibration([&s[0], &s[1]]), &c2[..]);
 }
+
+#[test]
+fn the_settings_fingerprint_follows_settings_and_ignores_calibration() {
+    let mut f = Sim::new();
+    let (cal, p, k) = pages(1);
+    let mut buf = [0u8; IMAGE_BYTES];
+    save(&mut f, &cal, &p, &k, &mut buf).unwrap();
+    let first = settings_fingerprint(&load(&f).unwrap());
+    // Another calibration, the same settings: the same fingerprint
+    let mut cal2 = cal.clone();
+    cal2[0] = 9;
+    save(&mut f, &cal2, &p, &k, &mut buf).unwrap();
+    assert_eq!(settings_fingerprint(&load(&f).unwrap()), first);
+    // Another profile page: another fingerprint
+    let (_, p3, _) = pages(2);
+    assert_ne!(p3, p);
+    save(&mut f, &cal2, &p3, &k, &mut buf).unwrap();
+    assert_eq!(load(&f).unwrap().profiles, &p3[..]);
+    assert_ne!(settings_fingerprint(&load(&f).unwrap()), first);
+}

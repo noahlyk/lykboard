@@ -109,6 +109,16 @@ impl Store {
         }
     }
 
+    /// The stored settings' fingerprint for keymux's settings sync (tag-team 0x8D, `docs/board-sync.md`).
+    pub fn fingerprint(&self) -> steno_protocol::dict::Fingerprint {
+        self.newest()
+            .map_or_else(Default::default, |img| steno_protocol::dict::Fingerprint {
+                crc: store::settings_fingerprint(&img),
+                image_seq: img.seq,
+                stored: true,
+            })
+    }
+
     /// The stored board bytes (0 each when never set).
     pub fn board(&self) -> Board {
         self.newest().map_or_else(Board::default, |img| img.board)

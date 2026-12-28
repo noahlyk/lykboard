@@ -129,6 +129,10 @@ pub enum Event<'a> {
     },
     /// Answer to an update step.
     Ack { of_seq: u16, code: u8 },
+    /// The brain's answer to a dictionary overlay request: the report for the host.
+    DictReply {
+        report: &'a [u8; steno_protocol::tagteam::REPORT_LEN],
+    },
 }
 
 /// Extras queued at most (update steps, offload answers, options, host caps).
@@ -165,7 +169,15 @@ pub struct HandsLink {
     patient: bool,
     /// The brain's uptime in its last heartbeat: a smaller one means it restarted
     last_uptime: Option<u32>,
+    /// Strokes go to keymux instead of the brain (stroke handoff during a dictionary push, `tagteam`)
+    divert: bool,
+    /// Strokes handed off and not yet taken: bits, repeat, time
+    handed: [(u32, u8, u32); HANDOFF],
+    handed_len: usize,
 }
+
+/// Handed-off strokes held until the tag-team handler takes them.
+pub const HANDOFF: usize = 8;
 
 /// One of the less frequent messages, owned (an update chunk's data is copied in).
 #[derive(Clone, Copy, Debug)]
@@ -203,6 +215,10 @@ pub enum Extra {
         for_seq: u16,
         len: u8,
         text: [u8; steno_protocol::tagteam::OFFLOAD_TEXT],
+    },
+    /// A dictionary overlay request from the host, as it came (`steno_protocol::dict`).
+    DictRequest {
+        report: [u8; steno_protocol::tagteam::REPORT_LEN],
     },
 }
 
@@ -250,7 +266,34 @@ impl HandsLink {
             extras_len: 0,
             patient: false,
             last_uptime: None,
+            divert: false,
+            handed: [(0, 0, 0); HANDOFF],
+            handed_len: 0,
         }
+    }
+
+    /// Hand strokes to keymux instead of the brain (or stop): the brain's dictionary is being rewritten.
+    pub const fn set_divert(&mut self, on: bool) {
+        self.divert = on;
+    }
+
+    pub const fn diverting(&self) -> bool {
+        self.divert
+    }
+
+    /// The oldest stroke handed off and not taken yet: bits, repeat, time.
+    pub const fn take_handed(&mut self) -> Option<(u32, u8, u32)> {
+        if self.handed_len == 0 {
+            return None;
+        }
+        let first = self.handed[0];
+        let mut i = 1;
+        while i < self.handed_len {
+            self.handed[i - 1] = self.handed[i];
+            i += 1;
+        }
+        self.handed_len -= 1;
+        Some(first)
     }
 
     /// Longer timeouts while the brain is writing flash (an update runs): see [`PATIENT_RESEND_MS`].
@@ -309,6 +352,14 @@ impl HandsLink {
     pub const fn stroke(&mut self, bits: u32, repeat: u8, time_ms: u32) -> bool {
         // A question not sent yet is moot once its chord is a stroke
         self.drop_question();
+        if self.divert {
+            if self.handed_len == HANDOFF {
+                return false;
+            }
+            self.handed[self.handed_len] = (bits, repeat, time_ms);
+            self.handed_len += 1;
+            return true;
+        }
         self.push(Item::Stroke {
             bits,
             repeat,
@@ -658,6 +709,9 @@ impl HandsLink {
                 context: text(context),
             },
             Message::Ack { of_seq, code } => Event::Ack { of_seq, code },
+            Message::DictReply { report } => report
+                .try_into()
+                .map_or(Event::None, |report| Event::DictReply { report }),
             _ => Event::None,
         }
     }
@@ -703,5 +757,6 @@ fn extra_message(e: &Extra) -> Message<'_> {
             for_seq: *for_seq,
             text: &text[..*len as usize],
         },
+        Extra::DictRequest { report } => Message::DictRequest { report },
     }
 }

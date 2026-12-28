@@ -568,7 +568,9 @@ fn start_usb(
         hid::Config {
             report_descriptor: VENDOR_REPORT_DESCRIPTOR,
             request_handler: None,
-            poll_ms: 4, // 2^(4-1) microframes = 1 ms
+            // 2^(1-1) microframes = 125 us: a request and its answer in about 0.3 ms (a dictionary push makes 171,000
+            // of them; docs/board-sync.md "Full pushes faster")
+            poll_ms: 1,
             max_packet_size: 64,
             hid_subclass: HidSubclass::No,
             hid_boot_protocol: HidBootProtocol::None,
@@ -1373,6 +1375,9 @@ async fn vendor_task(
         // Protocol 6: the steno / tag-team range (`steno.rs`, `steno_hands::tagteam`). Some answers come later,
         // through the outbox; some reports get none.
         if (pk::cmd::STENO_FIRST..=pk::cmd::STENO_LAST).contains(&buf[0]) {
+            if buf[0] == steno_protocol::tagteam::cmd::SETTINGS_FINGERPRINT {
+                steno::set_settings(store.fingerprint());
+            }
             if let Some(a) = steno::vendor_request(&buf, now_ms()) {
                 let _ = writer.write(&a).await;
             }

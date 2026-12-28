@@ -306,6 +306,11 @@ pub fn vendor_request(buf: &[u8; REPORT_LEN], ms: u32) -> Option<[u8; REPORT_LEN
     })
 }
 
+/// The stored settings' fingerprint, for the next 0x8D (the vendor task reads it from the store just before).
+pub fn set_settings(fp: steno_protocol::dict::Fingerprint) {
+    STENO.lock(|s| s.borrow_mut().tagteam.settings = fp);
+}
+
 /// keymux's heartbeat (0x62) counts as keymux being there.
 pub fn host_seen(ms: u32) {
     STENO.lock(|s| s.borrow_mut().tagteam.host_seen(ms));
