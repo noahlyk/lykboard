@@ -640,13 +640,36 @@ impl keymaps::KeyLink for Board {
     }
 }
 
-impl brain::Wire for Board {
+impl<D: Hid> brain::Wire for Board<D> {
     fn exchange(
         &self,
         body: &[u8; REPORT_LEN],
         timeout: Duration,
     ) -> Result<[u8; REPORT_LEN], String> {
         self.exchange_within(body, timeout)
+    }
+
+    fn exchange_step(
+        &self,
+        body: &[u8; REPORT_LEN],
+        timeout: Duration,
+        accept: &dyn Fn(&[u8; REPORT_LEN]) -> bool,
+    ) -> Result<[u8; REPORT_LEN], String> {
+        let mut out = [0u8; REPORT_LEN + 1]; // byte 0: report ID 0 (the interface has none)
+        out[1..].copy_from_slice(body);
+        Hid::write(&self.dev, &out)?;
+        let deadline = Instant::now() + timeout;
+        let mut buf = [0u8; REPORT_LEN];
+        while Instant::now() < deadline {
+            let n = Hid::read_timeout(&self.dev, &mut buf, 500)?;
+            if n == REPORT_LEN && buf[0] == body[0] && accept(&buf) {
+                return Ok(buf);
+            }
+        }
+        Err(format!(
+            "no answer from the board within {} s",
+            timeout.as_secs()
+        ))
     }
 }
 
@@ -2021,6 +2044,75 @@ mod tests {
                 buf.copy_from_slice(&r);
                 r.len()
             }))
+        }
+    }
+
+    /// A board that answers update chunks, with a late answer to the step before and another program's report queued
+    /// ahead of each answer.
+    #[derive(Default)]
+    struct UpdateNode {
+        inbox: std::cell::RefCell<std::collections::VecDeque<[u8; REPORT_LEN]>>,
+        writes: std::cell::Cell<u32>,
+    }
+
+    impl Hid for UpdateNode {
+        fn write(&self, data: &[u8]) -> Result<(), String> {
+            use steno_protocol::tagteam::{BrainUpdate, UpdateReply};
+            let mut r = [0u8; REPORT_LEN];
+            r.copy_from_slice(&data[1..]);
+            let req = BrainUpdate::decode(&r).map_err(|e| format!("{e:?}"))?;
+            self.writes.set(self.writes.get() + 1);
+            let reply = |taken: u32| {
+                UpdateReply {
+                    status: 0,
+                    code: 0,
+                    target: req.target,
+                    op: req.op,
+                    taken,
+                }
+                .encode()
+            };
+            let mut inbox = self.inbox.borrow_mut();
+            // the step before's answer, arriving late, and a report for another program
+            inbox.push_back(reply(req.offset));
+            inbox.push_back(status_page(0));
+            inbox.push_back(reply(req.offset + req.data.len() as u32));
+            Ok(())
+        }
+
+        fn read_timeout(&self, buf: &mut [u8], _ms: i32) -> Result<usize, String> {
+            Ok(self.inbox.borrow_mut().pop_front().map_or(0, |r| {
+                buf.copy_from_slice(&r);
+                r.len()
+            }))
+        }
+    }
+
+    #[test]
+    fn an_update_step_takes_its_own_answer_without_draining_first() {
+        use steno_protocol::link::Part;
+        use steno_protocol::tagteam::{BrainUpdate, UpdateOp, UpdateReply};
+        let board = Board {
+            dev: UpdateNode::default(),
+        };
+        let wire: &dyn brain::Wire = &board;
+        for (i, at) in [0u32, 56, 112].into_iter().enumerate() {
+            let body = BrainUpdate {
+                target: Part::Image,
+                op: UpdateOp::Chunk,
+                offset: at,
+                data: &[7; 56],
+            }
+            .encode()
+            .unwrap();
+            let end = at + 56;
+            let a = wire
+                .exchange_step(&body, Duration::from_secs(1), &|a| {
+                    UpdateReply::decode(a).is_ok_and(|r| r.taken == end)
+                })
+                .unwrap();
+            assert_eq!(UpdateReply::decode(&a).unwrap().taken, end);
+            assert_eq!(board.dev.writes.get(), i as u32 + 1, "one write a step");
         }
     }
 

@@ -161,6 +161,21 @@ pub trait Wire {
         body: &[u8; REPORT_LEN],
         timeout: Duration,
     ) -> Result<[u8; REPORT_LEN], String>;
+
+    /// An update step ([`push`]): write `body` and return the first report `accept` takes, waiting up to `timeout`.
+    /// Reports already queued are not thrown away first: only this tool sends `0x83`, so nothing queued can be
+    /// another program's answer, and `accept` (the step's target, op and, for a chunk, the bytes taken) tells a late
+    /// answer to an earlier step from this one's. Draining before every one of a push's 32,000 steps cost it about 7x
+    /// its speed on the board (2026-12-28: 37 KB/s without, 5 KB/s with).
+    fn exchange_step(
+        &self,
+        body: &[u8; REPORT_LEN],
+        timeout: Duration,
+        accept: &dyn Fn(&[u8; REPORT_LEN]) -> bool,
+    ) -> Result<[u8; REPORT_LEN], String> {
+        let _ = accept;
+        self.exchange(body, timeout)
+    }
 }
 
 const fn status_name(st: u8) -> &'static str {
@@ -323,7 +338,14 @@ pub fn require_lexicon_update(w: &dyn Wire) -> Result<(), String> {
     Ok(())
 }
 
+/// A push that ran out of time this many times is given up (each try starts over: the brain's half is dropped).
+pub const PUSH_TRIES: usize = 3;
+
 /// Send `bytes` into partition `part` of the brain: begin, 56-byte chunks, commit. `progress` gets bytes sent.
+///
+/// A step the brain did not answer in time (the board's `TIMEOUT`, or no answer at all: a stall on either chip) ends
+/// that try: the half written is dropped on both sides and the push starts over, up to [`PUSH_TRIES`] times. A
+/// refusal (the brain said no, out of order, does not fit) ends it at once.
 pub fn push(
     w: &dyn Wire,
     part: Part,
@@ -331,7 +353,28 @@ pub fn push(
     version: u32,
     progress: &mut dyn FnMut(usize),
 ) -> Result<(), String> {
-    let size = u32::try_from(bytes.len()).map_err(|_| "image too big".to_string())?;
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        match push_once(w, part, bytes, version, progress) {
+            Ok(()) => return Ok(()),
+            Err((e, true)) if tries < PUSH_TRIES => {
+                eprintln!("{e}; starting over (try {} of {PUSH_TRIES})", tries + 1);
+            }
+            Err((e, _)) => return Err(e),
+        }
+    }
+}
+
+/// One try of [`push`]: the error, and whether trying again may help (a step out of time).
+fn push_once(
+    w: &dyn Wire,
+    part: Part,
+    bytes: &[u8],
+    version: u32,
+    progress: &mut dyn FnMut(usize),
+) -> Result<(), (String, bool)> {
+    let size = u32::try_from(bytes.len()).map_err(|_| ("image too big".to_string(), false))?;
     let crc = steno_protocol::crc::crc32(bytes);
     let mut head = [0u8; 8];
     head[..4].copy_from_slice(&crc.to_le_bytes());
@@ -340,7 +383,7 @@ pub fn push(
                 offset: u32,
                 data: &[u8],
                 timeout: Duration|
-     -> Result<UpdateReply, String> {
+     -> Result<UpdateReply, (String, bool)> {
         let report = BrainUpdate {
             target: part,
             op,
@@ -348,27 +391,48 @@ pub fn push(
             data,
         }
         .encode()
-        .map_err(|e| format!("{e:?}"))?;
+        .map_err(|e| (format!("{e:?}"), false))?;
+        // This step's answer: its target and op, and for a chunk taken in, the bytes up to its end
+        let end = offset + data.len() as u32;
+        let accept = |a: &[u8; REPORT_LEN]| {
+            UpdateReply::decode(a).is_ok_and(|r| {
+                r.target == part
+                    && r.op == op
+                    && (op != UpdateOp::Chunk || r.status != status::OK || r.taken == end)
+            })
+        };
         let deadline = Instant::now() + timeout;
         loop {
-            let a = w.exchange(&report, timeout)?;
-            let r = UpdateReply::decode(&a).map_err(|e| format!("bad answer: {e:?}"))?;
+            // No answer at all (the board stalled past the tool's wait): the try is over, another may go through
+            let a = w
+                .exchange_step(&report, timeout, &accept)
+                .map_err(|e| (format!("{op:?} at {offset}: {e}"), op != UpdateOp::Abort))?;
+            let r = UpdateReply::decode(&a).map_err(|e| (format!("bad answer: {e:?}"), false))?;
             match r.status {
                 status::OK => return Ok(r),
                 status::BUSY if Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(1));
                 }
                 status::BRAIN => {
-                    return Err(format!(
-                        "{op:?} at {offset}: the brain refused: {}",
-                        ack_name(r.code)
+                    return Err((
+                        format!(
+                            "{op:?} at {offset}: the brain refused: {}",
+                            ack_name(r.code)
+                        ),
+                        false,
                     ));
                 }
                 st => {
-                    return Err(format!(
-                        "{op:?} at {offset}: {} (the board took {} bytes)",
-                        status_name(st),
-                        r.taken
+                    // Out of time, or the link to the brain lost half way: worth another try
+                    let again =
+                        st == status::TIMEOUT || (st == status::NO_BRAIN && op != UpdateOp::Begin);
+                    return Err((
+                        format!(
+                            "{op:?} at {offset}: {} (the board took {} bytes)",
+                            status_name(st),
+                            r.taken
+                        ),
+                        again,
                     ));
                 }
             }
@@ -377,10 +441,12 @@ pub fn push(
     let abort = || {
         let _ = step(UpdateOp::Abort, 0, &[], Duration::from_secs(2));
     };
-    step(UpdateOp::Begin, size, &head, Duration::from_secs(10))?;
+    // Each wait is longer than the board's own for the brain (`steno_hands::tagteam::STEP_MS`, 10 s): its answer,
+    // even a `TIMEOUT`, comes first
+    step(UpdateOp::Begin, size, &head, STEP_WAIT)?;
     let mut at = 0usize;
     for chunk in bytes.chunks(UPDATE_DATA) {
-        if let Err(e) = step(UpdateOp::Chunk, at as u32, chunk, Duration::from_secs(10)) {
+        if let Err(e) = step(UpdateOp::Chunk, at as u32, chunk, STEP_WAIT) {
             abort();
             return Err(e);
         }
@@ -394,6 +460,9 @@ pub fn push(
     }
     Ok(())
 }
+
+/// How long the tool waits for the answer to a begin or a chunk: past the board's own wait for the brain.
+const STEP_WAIT: Duration = Duration::from_secs(20);
 
 /// Where the partition table sits in a merged image, and the size of one entry.
 const PARTITION_TABLE: (usize, usize) = (0x8000, 32);
@@ -1014,6 +1083,12 @@ mod tests {
         typed: RefCell<String>,
         /// What the brain says about itself
         caps: Cell<u32>,
+        /// Other programs on the vendor interface (keymux, the web page): their requests every few milliseconds,
+        /// their answers going to every reader as the board sends them
+        others: Cell<bool>,
+        /// The F723's brain task gets no turn from `.0` to `.1` ms (a busy executor, a flash stall): no transfer,
+        /// only the vendor task's `poll`
+        starved: Cell<(u32, u32)>,
     }
 
     impl Sim {
@@ -1063,6 +1138,8 @@ mod tests {
                         | steno_protocol::link::caps::LEXICON_UPDATE
                         | steno_protocol::link::caps::DICT_OVERLAY,
                 ),
+                others: Cell::new(false),
+                starved: Cell::new((0, 0)),
             }
         }
 
@@ -1130,6 +1207,11 @@ mod tests {
                 assert_eq!(pushed, out.len(), "the board's ROM buffer overflowed");
                 return;
             }
+            let (from, to) = self.starved.get();
+            if (from..to).contains(&now) {
+                tt.poll(&mut hands, now);
+                return;
+            }
             let (mut btx, mut htx) = ([0u8; FRAME_LEN], [0u8; FRAME_LEN]);
             let brain_on = now >= self.off_until.get();
             let mut session = self.session.borrow_mut();
@@ -1177,6 +1259,54 @@ mod tests {
             }
             tt.on_event(&mut hands, &ev, now);
             tt.poll(&mut hands, now);
+            if self.others.get() {
+                Self::others_ask(&mut tt, &mut hands, now);
+            }
+        }
+
+        /// What keymux's lykboard session and the web page ask, at their pace: keymux's heartbeat, hello and brain
+        /// status, the overlay's status (a brain request), the board's brain status for the page. Their answers are
+        /// not this tool's: the immediate ones go to them, the later ones wait in the outbox for every reader.
+        fn others_ask(tt: &mut TagTeam, hands: &mut HandsLink, now: u32) {
+            tt.host_seen(now);
+            let mut asks: Vec<[u8; REPORT_LEN]> = Vec::new();
+            if now.is_multiple_of(1000) {
+                asks.push(
+                    tagteam::Hello {
+                        version: tagteam::TAGTEAM_VERSION,
+                        caps: tagteam::caps::STENO_ON_BOARD
+                            | tagteam::caps::STROKE_HANDOFF
+                            | tagteam::caps::DICT_OVERLAY
+                            | tagteam::caps::BOARD_KEYMAP
+                            | tagteam::caps::SETTINGS_SYNC
+                            | tagteam::caps::STROKE_ECHO
+                            | tagteam::caps::KEYS_MIRROR,
+                        blob_id: 0,
+                        dict_version: 0,
+                        board_fw: b"keymux 2.0",
+                        brain_fw: &[],
+                    }
+                    .encode(),
+                );
+            }
+            if now.is_multiple_of(7) {
+                let mut r = [0u8; REPORT_LEN];
+                r[0] = cmd::BRAIN_STATUS;
+                asks.push(r);
+            }
+            if now.is_multiple_of(97) {
+                asks.push(
+                    steno_protocol::dict::Request::Status {
+                        id: (now / 97) as u8,
+                        time: now,
+                    }
+                    .encode()
+                    .unwrap(),
+                );
+            }
+            for r in asks {
+                let _ = tt.request(hands, &r, b"board-test", 0, now);
+            }
         }
 
         /// After a restart: until the brain answers again.
@@ -1252,6 +1382,62 @@ mod tests {
             let chunks = data.len().div_ceil(UPDATE_DATA);
             assert!(*sim.frames.borrow() > (chunks / 4) as u32);
         }
+    }
+
+    /// The app image (1.78 MB) pushed while keymux and the web page poll the vendor interface; `stall` sets up a
+    /// stall (the brain's or the F723's) before the push. The push, its progress and what went live.
+    fn flash_with_others(stall: impl FnOnce(&Sim)) -> Result<(), String> {
+        let sim = Sim::new(true, 0);
+        sim.run_until_up();
+        sim.others.set(true);
+        sim.settle(1500);
+        stall(&sim);
+        let img = image(1_788_336, 9);
+        let mut last = 0;
+        push(&sim, Part::Image, &img, 2, &mut |at| last = at)?;
+        assert_eq!(last, img.len());
+        assert_eq!(sim.flash.borrow().live[Part::Image as usize], Some(2));
+        assert_eq!(
+            &sim.flash.borrow().parts[Part::Image as usize][..img.len()],
+            &img[..]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_image_flash_completes_when_a_flash_erase_holds_the_brain_up_for_seconds() {
+        // A 64 KB block erase at the W25Q01JV's worst (2 s), and then some: 4 s
+        flash_with_others(|sim| sim.flash.borrow_mut().erase_ms = 250).unwrap();
+    }
+
+    #[test]
+    fn an_image_flash_completes_when_the_f723_cannot_clock_the_brain_for_seconds() {
+        // The F723's brain task gets no turn for 4 s in the middle of the push (a store erase, a busy executor)
+        flash_with_others(|sim| {
+            let now = *sim.now.borrow();
+            sim.starved.set((now + 3_000, now + 7_000));
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn an_image_flash_completes_with_keymux_and_the_web_page_polling() {
+        let sim = Sim::new(true, 0);
+        sim.run_until_up();
+        sim.others.set(true);
+        sim.settle(1500);
+        // The brain's flash as it is: a sector erase about 45 ms
+        sim.flash.borrow_mut().erase_ms = 45;
+        // The size of the brain's app image
+        let img = image(1_788_336, 9);
+        let mut last = 0;
+        push(&sim, Part::Image, &img, 2, &mut |at| last = at).unwrap();
+        assert_eq!(last, img.len());
+        assert_eq!(sim.flash.borrow().live[Part::Image as usize], Some(2));
+        assert_eq!(
+            &sim.flash.borrow().parts[Part::Image as usize][..img.len()],
+            &img[..]
+        );
     }
 
     #[test]
