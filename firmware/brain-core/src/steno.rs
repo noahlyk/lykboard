@@ -29,18 +29,6 @@ use steno_solver::{Deadline, Model, Paged, Scratch};
 /// lyk's join key in keymux's stroke bits.
 pub const JOIN: u32 = 1 << 23;
 
-/// The slots that are digits with `#` (Plover's number keys).
-const DIGIT_SLOTS: u32 = (1 << 0)
-    | (1 << 1)
-    | (1 << 3)
-    | (1 << 5)
-    | (1 << 7)
-    | (1 << 8)
-    | (1 << 12)
-    | (1 << 14)
-    | (1 << 16)
-    | (1 << 18);
-
 /// How long a held stroke waits for keymux's answer to its solver question.
 pub const OFFLOAD_WAIT_MS: u32 = 30;
 
@@ -141,12 +129,6 @@ impl Reader for Solver<'_> {
     }
 
     fn read(&self, strokes: &[u32], before: &str, prev_stroke: Option<u32>) -> Option<String> {
-        if strokes
-            .iter()
-            .any(|&s| s & NUMBER != 0 && s & DIGIT_SLOTS != 0)
-        {
-            return None;
-        }
         if let Some((run, text)) = self.preset.borrow().as_ref()
             && run.as_slice() == strokes
         {
@@ -154,18 +136,17 @@ impl Reader for Solver<'_> {
         }
         let lane = prev_stroke == Some(NUMBER);
         let model = self.model.as_ref().filter(|_| !self.paused.get());
+        // Asked as keymux asks lyk's plugin: the outline as keymux writes it, parsed by lyk (a stroke written with
+        // digits, `+ə`, ... is no stroke to lyk, so the run gets no reading)
+        let outline = Layout::lyk().render_strokes(strokes);
         let answer = model.and_then(|model| {
-            let run: alloc::vec::Vec<u32> = strokes
-                .iter()
-                .map(|&s| steno_solver::from_host(s))
-                .collect();
             let mut sc = self.scratch.borrow_mut();
             sc.set_deadline(self.clock.map(|(now, budget)| Deadline {
                 now,
                 until: now().saturating_add(budget),
             }));
             self.asked.set(self.asked.get() + 1);
-            let answer = model.answer_bits(&mut sc, &run, before, lane);
+            let answer = model.answer_in(&mut sc, &outline, before, lane);
             if sc.expired() {
                 self.late.set(self.late.get() + 1);
             }
@@ -216,7 +197,7 @@ pub struct Brain<'a> {
 }
 
 impl<'a> Brain<'a> {
-    /// lyk's layout (`+` is a key), the notation and session options packed with the dictionary (keymux's defaults
+    /// The notation and session options packed with the dictionary (keymux's defaults
     /// when none are: the first word attaches to what is there).
     pub fn new(dict: PackedDict<'a>, solver: Solver<'a>) -> Self {
         Self::with_overlay(dict, Overlay::none(), solver)
@@ -227,7 +208,7 @@ impl<'a> Brain<'a> {
         let (spaces_after, start_attached, start_capitalized) =
             dict.session_options().unwrap_or((false, true, false));
         let notation = dict.notation(Layout::lyk());
-        let mut translator = Translator::with_reader(
+        let translator = Translator::with_reader(
             Layered::new(dict, overlay),
             solver,
             Options {
@@ -237,7 +218,8 @@ impl<'a> Brain<'a> {
                 ..Options::default()
             },
         );
-        translator.set_layout(Layout::lyk());
+        // A stroke nothing reads is typed as keymux types it: in Plover's 23 keys (its default layout), so `+` and `ə`
+        // drop out and a number stroke with them is still digits
         Self {
             engine: Engine::new(translator, notation),
             offload: false,

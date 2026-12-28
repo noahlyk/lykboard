@@ -423,6 +423,47 @@ fn untranslated_strokes_type_their_keys_as_keymux_does() {
     assert_eq!(b.last, NkroReport::default(), "every key up after");
 }
 
+impl Board {
+    /// The board keys `ids` pressed together and let go.
+    fn chord_ids(&mut self, ids: &[&str]) -> &str {
+        let keys: Vec<usize> = ids.iter().map(|id| key_index(id).unwrap()).collect();
+        self.set(&keys, true);
+        self.set(&keys, false);
+        self.wait(40);
+        &self.screen
+    }
+}
+
+/// The owner's keymux steno layer (`layout_overrides`, the Glove80's too): `Q` is lyk's vowel key `ə`, `S-` is `A`
+/// alone, `Z` is a second `#`.
+#[test]
+fn q_is_the_vowel_key_and_z_a_number_bar_as_in_the_owners_keymux() {
+    let mut b = Board::with_dict(r##"{"əTABG": "attack", "STABG": "stack", "#T": "two"}"##);
+    // Q W, the left thumb, K L: əTABG
+    assert_eq!(
+        b.chord_ids(&["R3C2", "R3C3", "T1", "R4C9", "R4C10"]),
+        "attack"
+    );
+    // A W, the left thumb, K L: STABG
+    assert_eq!(
+        b.chord_ids(&["R4C2", "R3C3", "T1", "R4C9", "R4C10"]),
+        "attack stack"
+    );
+    // Z W: #T, as the number row's 1 W is
+    assert_eq!(b.chord_ids(&["R5C2", "R3C3"]), "attack stack two");
+    assert_eq!(b.chord_ids(&["R2C2", "R3C3"]), "attack stack two two");
+}
+
+/// keymux types a stroke nothing reads in Plover's 23 keys (its formatter's default layout): the join key and the
+/// vowel key drop out, and a number stroke with them is still its digits.
+#[test]
+fn an_untranslated_stroke_is_written_without_lyks_extra_keys_as_keymux_writes_it() {
+    let mut b = Board::with_dict("{}");
+    // ə W, then Z + W (#T with the join key: the digit 2, spaced as keymux spaces a stroke nothing reads)
+    assert_eq!(b.chord_ids(&["R3C2", "R3C3"]), "T-");
+    assert_eq!(b.chord_ids(&["R5C2", "R3C6", "R3C3"]), "T- 2");
+}
+
 #[test]
 fn an_untranslated_stroke_held_repeats_whole_and_one_undo_takes_the_run() {
     let mut b = Board::new();
