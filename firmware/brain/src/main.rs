@@ -39,6 +39,7 @@
 extern crate alloc;
 
 mod flash;
+mod spi_nor;
 
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Instant, Timer};
@@ -150,8 +151,9 @@ async fn main(_spawner: Spawner) {
         steno_engine::dict::PackedDict::open(image, true).expect("an empty dictionary")
     });
     // The dictionary overlay: live edits in front of the packed dictionary (docs/board-sync.md)
-    let overlay =
-        steno_brain_core::overlay::Overlay::open(&mut steno_brain_core::overlay::Via(&mut store));
+    let overlay = steno_brain_core::overlay::Overlay::open(&mut steno_brain_core::overlay::Via(
+        &mut store.data,
+    ));
     log::info!(
         "overlay: {} entries, seq {}{}",
         overlay.len(),
@@ -186,7 +188,8 @@ async fn main(_spawner: Spawner) {
     link_hw::setup();
 
     let mut caps = steno_brain_core::caps(have_dict, have_solver);
-    if flash::FLASH_4BYTE_WRITES {
+    // The lexicon lies above 16 MB: writable once the 4-byte commands passed their check at start
+    if store.four_byte() {
         caps |= steno_protocol::link::caps::LEXICON_UPDATE;
     }
     if have_overlay {
@@ -251,7 +254,7 @@ async fn main(_spawner: Spawner) {
             stats.sample(link_hw::pads());
             beat(&mut stats, irq_out.is_set_low());
             let now = now_ms();
-            session.service(&mut store, &identity, now);
+            session.service(&mut store.data, &identity, now);
             if session.reboot_due(now) {
                 esp_hal::system::software_reset();
             }
@@ -271,7 +274,7 @@ async fn main(_spawner: Spawner) {
                 &incoming[..8]
             );
         }
-        session.on_frame(&mut brain, &mut store, &identity, now_ms(), &incoming);
+        session.on_frame(&mut brain, &mut store.data, &identity, now_ms(), &incoming);
     }
 }
 

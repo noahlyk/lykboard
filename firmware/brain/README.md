@@ -59,8 +59,9 @@ recover` refuses it, and `espflash write-bin 0x0` of it **erases the dictionary 
 Both: `overlay` (the dictionary overlay, 60 KB at 0x11000, the gap between `otadata` and `ota_0`; added 2026-12-27
 without moving anything: a chip whose table predates it uses the same range unlisted when no partition overlaps it,
 so the app-only `brain flash` is enough and the dictionary stays; `docs/board-sync.md`). Two 2.5 MB app slots below 16 MB (ROM loader, 3-byte flash commands). One firmware runs on both: it reads the
-table from the flash and cuts it to the size in the chip's JEDEC id. Over the link a dictionary must end below 16 MB
-(10.9 MB, either table) until `FLASH_4BYTE_WRITES` is on: that limit is the 3-byte flash address, not a setting. `dict` and `lexicon` are a custom partition type (0x40,
+table from the flash and cuts it to the size in the chip's JEDEC id. Above 16 MB (the lexicon, a dictionary over
+10.9 MB) the brain writes with the chip's 4-byte commands, on only when their check at start passes (below, "Writing
+above 16 MB"); a brain firmware without them takes a dictionary only up to 16 MB (10.9 MB) and no lexicon. `dict` and `lexicon` are a custom partition type (0x40,
 subtypes 0x01 and 0x02), not `data` with a custom subtype: `espflash` (esp-idf-part 0.6) panics on the latter, as does
 `esp-bootloader-esp-idf`'s `partition_type()`.
 
@@ -72,6 +73,9 @@ Data partitions (your keymux steno folder, `docs/USAGE.md`):
 ```
 cargo run --release -p steno-brain-tools --bin steno-dict-pack -- -o dict.bin STENO_FOLDER
 cargo run --release -p steno-brain-tools --bin steno-lexicon-pack -- STENO_FOLDER/05-lyk-solver.bin -o lexicon.bin
+lykboard-calib dict push dict.bin            # over the board's link
+lykboard-calib lexicon push lexicon.bin      # likewise; lands at 0x3000000 (0x1000000 on the 64 MB table)
+# or over the brain's own USB:
 espflash write-bin 0x520000 dict.bin
 espflash write-bin 0x3000000 lexicon.bin    # 0x1000000 on the 64 MB table
 ```
@@ -120,10 +124,49 @@ rodata and the 8 MB of PSRAM: check on the chip) and maps:
   least recently used page remapped: ROM `Cache_Dbus_MMU_Set` + `Cache_Invalidate_Addr`).
 
 A partition whose image fits its pages is mapped whole instead. Page-miss counts and their estimated cost:
-`../docs/solver-bench.md`. Open on the chip: the virtual range next to PSRAM; the SPI0 cache in 32-bit address mode
-for the lexicon above 16 MB (ESP-IDF `BOOTLOADER_CACHE_32BIT_ADDR_QUAD_FLASH`, experimental, in the bootloader
-espflash writes); 4-byte writes above 16 MB (`FLASH_4BYTE_WRITES` is off: a lexicon update over the link is refused
-until it is checked; `espflash write-bin` meanwhile).
+`../docs/solver-bench.md`. Open on the chip: the virtual range next to PSRAM.
+
+Above 16 MB the cache needs 32-bit addresses: the SPI0 controller sends 24 address bits by default, so a page mapped
+at 0x3000000 would read 0x0 (the bootloader). ESP-IDF sets this in its bootloader (`BOOTLOADER_CACHE_32BIT_ADDR_QUAD_FLASH`,
+`bootloader_flash_32bits_address_map_enable`); the bootloader espflash writes is not built with it, so the brain does
+it itself (`src/spi_nor.rs`, `cache_four_byte`) the first time it opens an image that reaches above 16 MB: with both
+caches suspended, from IRAM, it gives SPI0 a 32-bit address (`USER1` bit length 31, `CACHE_FCTRL`
+`CACHE_USR_CMD_4BYTE`) and the 4-byte read command of the bus mode the bootloader left (`0xBC` for DIO, `0xEC` QIO,
+...; the dummy clocks stay, the same for both forms), as the ROM's `esp_rom_opiflash_cache_mode_config` does
+(disassembled from Espressif's `esp32s3_rev0_rom.elf`). Then it compares 64 mapped bytes above 16 MB with a 4-byte
+read of the same bytes; on a mismatch nothing above 16 MB is mapped (no solver, the log says why). A board without a
+lexicon never switches.
+
+## Writing above 16 MB (`src/spi_nor.rs`, `steno-brain-core` `nor` and `store`)
+
+The ROM routines `esp-storage` calls build 3-byte addresses: a write at 0x3000000 would land at 0x0. Below 16 MB the
+brain keeps using them (the dictionary push and the overlay, unchanged); at and above 16 MB it sends the W25Q01JV's
+own 4-byte commands through SPI1, one transaction each (64 bytes at most, SPI1's buffer): Fast Read `0Ch`, Page
+Program `12h`, Sector Erase `21h`, 64 KB Block Erase `DCh` (datasheet rev E). The chip stays in its power-up 3-byte
+mode (`B7h` is never sent), so the ROM loader and the bootloader are never surprised, whatever is cut off when. Both
+dies of the W25Q01JV work the same: the address picks the die, Write Enable goes to both, Read Status answers for the
+die of the command just sent.
+
+- Each program or erase: Write Enable, Read Status must show WEL (else: refused, the chip is protected or silent), the
+  command, then Read Status until not busy (timeouts twice the datasheet maximum: 10 ms, 800 ms, 4 s). It all runs from
+  IRAM with interrupts off and touches only registers and the stack, as `esp-storage` does around the ROM routines:
+  nothing is fetched through the cache while the chip cannot answer (one core runs). SPI1's registers are put back
+  after every transaction.
+- At start the brain reads 64 bytes of the partition table both ways (ROM, 3-byte; SPI1, 4-byte): only when they match
+  (and are not blank) are 4-byte commands used, and the brain says so with cap `LEXICON_UPDATE`
+  (`lykboard-calib brain status`: `lexicon-update yes`). Log line: `flash above 16 MB: 4-byte commands checked`.
+- Every 4-byte program is read back at once (a byte that did not take fails its chunk), and the commit reads the whole
+  partition back for its CRC, as for every update.
+- Every write and erase is placed by `steno_brain_core::partitions::Parts::place`: inside its partition, past the
+  bootloader and table (0x9000), and clear of every other entry (app slots, dictionary, overlay, `otadata`), else
+  refused before anything is erased.
+- Lexicon push time, computed (not measured): about 610,000 host reports of 56 bytes at about 0.3 ms (3 minutes),
+  153,000 link frames at 0.5-1.5 ms (1.3-3.8 minutes, programs included: 0.7 ms per 256 bytes), 523 block erases of
+  150 ms (78 s), the CRC pass 5-10 s (SPI1 at 40-80 MHz, under the F723's 60 s commit timeout): 6-9 minutes. The same
+  begin / chunk / commit and 64 KB block erases as the dictionary push; the proposed streaming push
+  (`docs/board-sync.md`, phase 2) would bring it near 2.5 minutes.
+- While the lexicon is rewritten the solver is paused, and stays paused after a push that failed or was given up
+  until the restart (the mapping would read an erased lexicon).
 
 ## On the board
 
@@ -133,7 +176,8 @@ until it is checked; `espflash write-bin` meanwhile).
   checks the CRC (in pieces, between SPI transfers) and reboots into it once its ack is out. Strokes keep being typed
   during an update (raw keys while the dictionary is rewritten, or handed to keymux when it takes them). About 40 KB/s
   seen on the board (9.6 MB in about 4 minutes); with 64 KB block erases and the vendor interface polled every 125 us,
-  computed 1.5-2.5 minutes (`docs/board-sync.md`, "Full pushes faster"; not measured yet).
+  computed 1.5-2.5 minutes (`docs/board-sync.md`, "Full pushes faster"; not measured yet). The 34 MB lexicon: 6-9
+  minutes computed ("Writing above 16 MB" above); about 14 minutes at the 40 KB/s seen.
 - Live dictionary edits: the overlay (`brain-core/src/overlay.rs`, two banks of 28 KB in the `overlay` range) holds
   put / delete records over the packed dictionary, read first by every lookup; requests 0x88-0x8C come relayed by the
   F723 (`lykboard-calib dict put KAT cat`, `docs/board-sync.md`). A block erase (64 KB, about 150 ms) speeds up full
@@ -154,10 +198,14 @@ until it is checked; `espflash write-bin` meanwhile).
 - ROM `Cache_Dbus_MMU_Set` / `Cache_Invalidate_Addr` (both symbols exist in `esp-rom-sys`'s ESP32-S3 ROM linker script;
   the signatures are ESP-IDF's) on the 0x3CC0_0000-0x3DFF_FFFF range: that it does not collide with rodata or the PSRAM
   mapping, and that `booted_partition()` (which reads MMU entry 0) is untouched.
-- The SPI0 cache in 32-bit address mode for the lexicon above 16 MB (the bootloader espflash writes is the plain ESP-IDF
-  one: its `SPI Flash Size` line follows the image header, 32-bit cache addressing is not known to be on).
-- 4-byte flash commands: `esp-storage` calls the ROM `esp_rom_spiflash_*` routines, which very likely use 24-bit
-  addresses; `FLASH_4BYTE_WRITES` stays off, a lexicon update over the link is refused, `espflash write-bin` meanwhile.
+- The 4-byte path above 16 MB (`src/spi_nor.rs`): SPI1 user transactions set as ESP-IDF's `spimem_flash_ll.h` does
+  (the encodings are host-tested), the ROM's extra SPI1 read dummy (`g_rom_spiflash_dummy_len_plus[1]`) read from the
+  ROM's data; guarded by the start-up check against the ROM's read, so a wrong setup turns lexicon writes off instead
+  of writing somewhere else.
+- The SPI0 cache's switch to 4-byte reads while the app runs from flash (ESP-IDF does it in its bootloader, before
+  any code runs from flash): the riskiest call. If it were wrong the brain would stop at the log line `SPI0 cache:
+  switching to 4-byte reads` on every boot with a lexicon present: `lykboard-calib brain recover` with an older image
+  (which never switches) brings it back; the lexicon stays.
 - The overlay range (0x11000-0x20000) on the chip: that espflash and the bootloader leave it alone (they write only
   bootloader, table and app), and `esp-storage`'s 64 KB block erase for an aligned range (`erase_block`).
 - OTA: `Ota::set_current_app_partition` on this table and the bootloader's A/B choice (host-tested logic in
