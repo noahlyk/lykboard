@@ -762,7 +762,7 @@ fn led_brightness_is_a_knob_that_stays_on_the_board() {
     let mut input = KnobInput::default();
     input.0[6].pressed[0] = Some(key);
     input.hold(codes::LED_UP, key, 1000);
-    // the press is a step at once; resting at the bottom, 8 a second after the spin-up
+    // the press is a step at once; resting at the bottom, 28 a second after the spin-up
     let mut steps = 0;
     for t in 0..2000 {
         let out = r.step(&input, &b.engine, &b.settings, false, t);
@@ -771,8 +771,8 @@ fn led_brightness_is_a_knob_that_stays_on_the_board() {
         assert!(t > 0 || out.led == 1);
         steps += i32::from(out.led);
     }
-    // 1 + 8 * (0.4 / 2 + 1.6)
-    assert!((14..=16).contains(&steps), "{steps}");
+    // 1 + 28 * (0.4 / 2 + 1.6): the 48 fine steps from dark to the top in under two seconds
+    assert!((49..=53).contains(&steps), "{steps}");
     // let go: nothing is left over
     let rest: i32 = (2000..3000)
         .map(|t| {

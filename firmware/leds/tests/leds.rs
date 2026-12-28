@@ -349,19 +349,19 @@ fn power_estimate_and_cap() {
     assert_eq!(power::frame_ma(&f), 46);
     assert_eq!(
         power::limit(&mut f, 250),
-        256,
+        power::FULL,
         "dark frame: nothing to scale"
     );
     f.fill(Rgb::WHITE);
     assert!(power::frame_ma(&f) > 2000);
     let k = power::limit(&mut f, power::MAX_TOTAL_MA);
-    assert!(k < 256);
+    assert!(k < power::FULL);
     assert!(
         power::frame_ma(&f) <= power::MAX_TOTAL_MA,
         "{}",
         power::frame_ma(&f)
     );
-    // the factor is in 256ths: at this cap a white frame needs about 7, so a step is worth over 10 %
+    // at this cap a white LED is down to about 7 of 255 per channel: the 8-bit floor is worth over 10 %
     assert!(
         power::frame_ma(&f) >= power::MAX_TOTAL_MA * 3 / 4,
         "not scaled further than needed: {}",
@@ -526,6 +526,9 @@ struct Rig {
     brain: Brain,
     depth_view: bool,
     has_depth: Mask,
+    /// Frames without the current cap: for tests that compare looks key by key between two rigs whose totals differ
+    /// (the cap scales a whole frame by its total).
+    uncapped: bool,
 }
 
 impl Rig {
@@ -548,6 +551,7 @@ impl Rig {
             brain: Brain::NotFitted,
             depth_view: false,
             has_depth: !0,
+            uncapped: false,
         }
     }
 
@@ -579,7 +583,12 @@ impl Rig {
         for s in 0..4 {
             self.e.render(&self.cfg, &inp, s * 19, (s + 1) * 19, &mut f);
         }
-        self.e.finish(&self.cfg, &mut f);
+        if self.uncapped {
+            let ua = self.e.gamma_range(&mut f, 0, NUM_LEDS);
+            self.e.done(ua);
+        } else {
+            self.e.finish(&self.cfg, &mut f);
+        }
         (plan, f)
     }
 
@@ -872,6 +881,10 @@ fn cal_rigs(mode: Mode) -> (Rig, Rig) {
     let mut r = Rig::new();
     r.cfg.mode = mode;
     r.cal = CalState::Needed;
+    // the keys are compared with the other rig's one by one: the 120 mA cap (a solid frame at the default brightness
+    // is over it) would scale each by its own total
+    ok.uncapped = true;
+    r.uncapped = true;
     (r, ok)
 }
 
@@ -1298,7 +1311,7 @@ fn the_brightest_frames_at_the_top_stay_under_the_cap() {
             }
         }
     }
-    // the cap is what holds the worst of these, not luck (256ths of a white frame: within a step)
+    // the cap is what holds the worst of these, not luck (within the 8-bit floor of a dim white frame)
     assert!(worst >= cap * 3 / 4, "{worst}");
 }
 
@@ -1336,7 +1349,7 @@ fn colour_and_cap_arithmetic_cannot_overflow() {
     for total_ma in (0..=3000u32).step_by(7) {
         for cap in [0u32, 10, 46, 47, 100, 120, 250, 5000, u32::MAX / 1000] {
             let k = power::factor(total_ma * 1000, cap);
-            assert!(k <= 256);
+            assert!(k <= power::FULL);
         }
     }
     let mut f = Frame::BLACK;
@@ -1703,6 +1716,9 @@ fn a_press_in_ripple_mode_starts_a_ring_at_its_key() {
     let mut calm = Rig::new();
     r.cfg.mode = Mode::Ripple;
     calm.cfg.mode = Mode::Ripple;
+    // compared key by key: without the cap, which scales each frame by its own total
+    r.uncapped = true;
+    calm.uncapped = true;
     r.settle();
     calm.settle();
     assert_eq!(r.e.ripples().live(r.now), 0);
@@ -1761,4 +1777,180 @@ fn presses_start_no_ring_in_the_other_modes() {
         r.frame();
         assert_eq!(r.e.ripples().live(r.now), 0, "{mode:?}");
     }
+}
+
+// ---- brightness: hue, glide, knob steps ----
+
+/// The exact final value of channel `v` at brightness `b` (gamma 2.2 on both).
+fn ideal(v: u8, b: f64) -> f64 {
+    255.0 * (f64::from(v) / 255.0).powf(2.2) * (b / 255.0).powf(2.2)
+}
+
+#[test]
+fn the_linear_table_is_the_formula() {
+    for i in 0..256 {
+        let want = (f64::from(gamma::LINEAR_ONE) * (i as f64 / 255.0).powf(2.2)).round() as u32;
+        assert_eq!(gamma::LINEAR[i], want, "{i}");
+    }
+    assert_eq!(gamma::LINEAR[256], gamma::LINEAR[255]);
+    assert_eq!(gamma::linear_of_level(255 << 8), gamma::LINEAR_ONE);
+    // interpolated levels rise with the level
+    let mut last = 0;
+    for l in 0..=(255u32 << 8) {
+        let v = gamma::linear_of_level(l as u16);
+        assert!(v >= last, "{l}");
+        last = v;
+    }
+    // at full brightness the colour is the gamma table's, within a count
+    for v in 0..=255u8 {
+        let c = gamma::scale_lit(Rgb::new(v, v, v), 255 << 8);
+        assert!(c.r.abs_diff(GAMMA[v as usize]) <= 1, "{v}: {c:?}");
+    }
+}
+
+/// 2026-12-28 (owner): "the brightness hard changes the colours rather than scaling right". Every channel of the
+/// profile colours (and of every level the looks use) is the exact value rounded, from the top down to the dimmest
+/// step, so the hue is what 8 bits can hold; a weak channel is never lifted on its own (the old path made a dim
+/// red-orange orange, a dim blue cyan).
+#[test]
+fn a_colour_keeps_its_hue_at_every_brightness() {
+    let mut colours: Vec<Rgb> = DEFAULT_COLORS.to_vec();
+    colours.extend(DEFAULT_COLORS.iter().map(|c| c.scale(64)));
+    colours.extend(DEFAULT_COLORS.iter().map(|c| c.scale(160)));
+    colours.push(Rgb::new(0, 200, 255));
+    colours.push(Rgb::new(255, 170, 0));
+    for c in colours {
+        for level in (1..=(u32::from(LedConfig::MAX_BRIGHTNESS) << 8)).step_by(37) {
+            let b = f64::from(level) / 256.0;
+            let out = gamma::scale_lit(c, level as u16);
+            let want = [ideal(c.r, b), ideal(c.g, b), ideal(c.b, b)];
+            let got = [out.r, out.g, out.b];
+            if want.iter().all(|&w| w < 0.5) {
+                // the dimmest visible step: the strongest channel at 1, any within half of it too, the rest dark
+                let max = want.iter().copied().fold(0.0, f64::max);
+                for (w, g) in want.iter().zip(got) {
+                    let lit = *w > 0.0 && *w * 2.0 >= max;
+                    assert_eq!(g, u8::from(lit), "{c:?} at {b:.2}: {out:?}");
+                }
+                continue;
+            }
+            for (w, g) in want.iter().zip(got) {
+                assert!(
+                    (f64::from(g) - w).abs() <= 0.51,
+                    "{c:?} at {b:.2}: {out:?}, want {want:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Through the engine: the gaming colour (red-orange) at every brightness from the top down keeps its green share,
+/// so it never turns orange as it dims.
+#[test]
+fn the_engine_dims_a_profile_colour_without_shifting_it() {
+    for b in (8..=LedConfig::MAX_BRIGHTNESS).rev().step_by(8) {
+        let mut r = Rig::new();
+        r.uncapped = true;
+        r.slot = 0;
+        r.cfg.mode = Mode::Solid;
+        r.cfg.brightness = b;
+        let c = r.settle().0[30];
+        let base = DEFAULT_COLORS[0].scale(160);
+        let want = [ideal(base.r, f64::from(b)), ideal(base.g, f64::from(b))];
+        if want[0] < 0.5 {
+            // the dimmest visible step: red alone, the weak green not lifted
+            assert_eq!((c.r, c.g, c.b), (1, 0, 0), "{b}");
+            continue;
+        }
+        assert!(
+            (f64::from(c.r) - want[0]).abs() <= 0.51,
+            "{b}: {c:?} {want:?}"
+        );
+        assert!(
+            (f64::from(c.g) - want[1]).abs() <= 0.51,
+            "{b}: {c:?} {want:?}"
+        );
+    }
+}
+
+/// A jump of the setting is a short fade: the light rises every frame without a cut, and lands on the setting.
+#[test]
+fn a_brightness_change_glides() {
+    let mut r = Rig::new();
+    r.uncapped = true;
+    r.cfg.mode = Mode::Solid;
+    r.cfg.brightness = 8;
+    let start = lum(r.settle().0[30]);
+    r.cfg.brightness = LedConfig::MAX_BRIGHTNESS;
+    let mut last = start;
+    let mut frames = 0;
+    for _ in 0..60 {
+        let l = lum(r.frame().1.0[30]);
+        assert!(l >= last, "never back down");
+        last = l;
+        frames += 1;
+        if frames == 1 {
+            assert!(
+                l < start + (lum(Rig::new().settle().0[30]) - start) / 2,
+                "not a cut"
+            );
+        }
+    }
+    let mut top = Rig::new();
+    top.uncapped = true;
+    top.cfg.mode = Mode::Solid;
+    top.cfg.brightness = LedConfig::MAX_BRIGHTNESS;
+    assert_eq!(last, lum(top.settle().0[30]), "lands on the setting");
+}
+
+/// Holding the knob deep (a step of `KNOB_STEP` every 36 ms, the knob's top rate) is a ramp: the light changes a
+/// little every frame, the largest change of one frame far below the jump of the old 24-step key.
+#[test]
+fn the_knob_ramp_has_no_visible_jumps() {
+    let mut r = Rig::new();
+    r.uncapped = true;
+    r.cfg.mode = Mode::Solid;
+    r.cfg.colors[1] = Rgb::WHITE;
+    r.cfg.brightness = 0;
+    r.settle();
+    // from where a white key is about 10 counts a channel: below that every count is itself a visible step (8-bit
+    // PWM in the LED; dithering would be needed there)
+    r.cfg.brightness = 96;
+    let mut prev = lum(r.settle().0[30]);
+    let mut worst_rel = 0.0f64;
+    let mut t = 0;
+    while r.cfg.brightness < LedConfig::MAX_BRIGHTNESS {
+        if t % 36 < 16 {
+            r.cfg.nudge_brightness(1);
+        }
+        t += 16;
+        let l = lum(r.frame().1.0[30]);
+        assert!(l >= prev);
+        worst_rel = worst_rel.max(f64::from(l - prev) / f64::from(prev.max(1)));
+        prev = l;
+    }
+    // one frame never brightens by more than a sixth (the 24-step key from 96 to 120 made it about 1.6 times as bright)
+    assert!(worst_rel < 0.17, "{worst_rel}");
+}
+
+#[test]
+fn knob_steps_stop_cleanly_at_both_ends() {
+    let mut c = LedConfig::DEFAULT;
+    for _ in 0..500 {
+        c.nudge_brightness(1);
+        assert!(c.brightness <= LedConfig::MAX_BRIGHTNESS);
+    }
+    assert_eq!(c.brightness, LedConfig::MAX_BRIGHTNESS);
+    c.nudge_brightness(i32::MAX);
+    assert_eq!(c.brightness, LedConfig::MAX_BRIGHTNESS);
+    for _ in 0..500 {
+        c.nudge_brightness(-1);
+    }
+    assert_eq!(c.brightness, 0);
+    c.nudge_brightness(i32::MIN);
+    assert_eq!(c.brightness, 0);
+    assert_eq!(
+        u32::from(LedConfig::MAX_BRIGHTNESS) / u32::from(LedConfig::KNOB_STEP),
+        48
+    );
 }

@@ -578,7 +578,7 @@ normal. `calib info` shows the state.
 
 | keys | |
 |---|---|
-| Fn + U / Fn + I | dimmer / brighter: one step a press, deeper repeats ([analog knob](#analog-knobs-volume-brightness-scroll-arrows)); off to the brightest in eight steps (0-192, default 160) |
+| Fn + U / Fn + I | dimmer / brighter: one step a press, deeper repeats ([analog knob](#analog-knobs-volume-brightness-scroll-arrows)); 48 fine steps from off to the brightest (0-192, default 160), the light glides between them |
 | Fn + `'` | next look: solid, reactive, breathe, dark, wave, aurora, ripple (the last three: pastel effects over the whole board) |
 | Fn + `` ` `` | LEDs on / off |
 
@@ -644,7 +644,7 @@ calib keymap set typing nav R4C10 knob:right
 | brightness | 50 %, 90 % | 10/s | 0.4 s |
 | scroll (sideways) | 45 %, 95 % | 40/s (30/s) | 0.3 s |
 | arrows (square spin-up) | 75 %, 95 % | 120/s | 0.3 s |
-| led (11 steps dark to full, stops at both ends) | 50 %, 90 % | 8/s | 0.4 s |
+| led (48 fine steps dark to the top, about 1.7 s held at the bottom; the shown brightness glides between them; stops at both ends) | 50 %, 90 % | 28/s | 0.4 s |
 
 Letting go is told from easing off by speed: a key rising near the speed its own spring would throw it back at sends
 nothing; slower, the finger is in control and the rate just follows the depth. With **both** keys of a pair down they

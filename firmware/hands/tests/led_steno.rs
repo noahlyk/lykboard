@@ -285,3 +285,30 @@ fn a_page_from_before_the_look_has_it_on_and_off_is_kept() {
     assert_eq!(LedConfig::from_page(&off), Some(cfg));
     assert_eq!(LedConfig::from_page(&on), Some(LedConfig::DEFAULT));
 }
+
+/// The steno look draws with the clamped brightness: a service told 255 (and one whose setting was forced past the
+/// clamp) shows exactly what the top of the range shows, the whole board in the stroke stays under the cap.
+#[test]
+fn the_steno_look_keeps_to_the_top_brightness_and_the_cap() {
+    let top = LedConfig::MAX_BRIGHTNESS;
+    let mut a = Rig::new(top);
+    let mut b = Rig::new(255);
+    let mut c = Rig::new(top);
+    c.s.cfg.brightness = 255;
+    assert_eq!(b.s.cfg.brightness, top, "clamped on the way in");
+    for r in [&mut a, &mut b, &mut c] {
+        r.settle();
+        r.press(&["R4C2", "T1", "R3C7"]);
+    }
+    for _ in 0..40 {
+        let (fa, fb, fc) = (a.frame().1, b.frame().1, c.frame().1);
+        assert_eq!(fa, fb);
+        assert_eq!(fa, fc);
+        assert!(steno_leds::power::frame_ma(&fa) <= steno_leds::power::MAX_TOTAL_MA);
+    }
+    c.s.kb.pressed = !0;
+    for _ in 0..40 {
+        let f = c.frame().1;
+        assert!(steno_leds::power::frame_ma(&f) <= steno_leds::power::MAX_TOTAL_MA);
+    }
+}

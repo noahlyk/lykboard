@@ -217,6 +217,11 @@ impl LedService {
             .sample(&self.cfg, kb.slot, kb.roles.layer, kb.cal, kb.pressed);
     }
 
+    /// `steps` steps of the LED brightness knob (`knob:ledup` / `leddown`; `LedConfig::KNOB_STEP` each).
+    pub const fn nudge(&mut self, steps: i32) {
+        self.cfg.nudge_brightness(steps);
+    }
+
     /// An LED key went down (`keymap::led`).
     pub const fn on_key(&mut self, code: u8) {
         match code {

@@ -394,7 +394,10 @@ mod tests {
     fn the_limits_in_the_help_are_the_firmware_ones() {
         assert!(USAGE.contains(&format!("--brightness 0-{}", LedConfig::MAX_BRIGHTNESS)));
         assert!(USAGE.contains(&format!("(at most {MAX_TOTAL_MA})")));
-        let top = format!("set --brightness {} --cap {MAX_TOTAL_MA}", LedConfig::MAX_BRIGHTNESS);
+        let top = format!(
+            "set --brightness {} --cap {MAX_TOTAL_MA}",
+            LedConfig::MAX_BRIGHTNESS
+        );
         assert!(parse(&args(&top)).is_ok(), "{top}");
     }
 

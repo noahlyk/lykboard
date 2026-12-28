@@ -157,6 +157,25 @@ impl LedConfig {
         };
     }
 
+    /// One knob step of the brightness (`knob:ledup` / `leddown`): fine, so a held knob sweeps 0 to the top in
+    /// 48 steps. The brightness is a perceptual scale (the gamma follows it), so equal steps look about equal; the shown
+    /// brightness also glides between them (`engine::GLIDE_MS`).
+    pub const KNOB_STEP: u8 = 4;
+
+    /// `steps` knob steps up (positive) or down, clamped to 0 ..= [`Self::MAX_BRIGHTNESS`] (never wraps).
+    pub const fn nudge_brightness(&mut self, steps: i32) {
+        let b =
+            (self.brightness as i32).saturating_add(steps.saturating_mul(Self::KNOB_STEP as i32));
+        let top = Self::MAX_BRIGHTNESS as i32;
+        self.brightness = if b < 0 {
+            0
+        } else if b > top {
+            Self::MAX_BRIGHTNESS
+        } else {
+            b as u8
+        };
+    }
+
     /// The settings with the brightness and the cap inside their limits ([`Self::MAX_BRIGHTNESS`],
     /// [`MAX_TOTAL_MA`]). Everything that comes from outside (the stored page, a host's `Set`) goes through this.
     pub const fn clamped(mut self) -> Self {

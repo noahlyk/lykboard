@@ -404,7 +404,7 @@ shared numbers `KNOB_*` in `common/src/settings.rs`. Depths are scaled travel (0
 | 6, 7 | `scrollright`, `scrollleft` | horizontal notch | hscroll 450, 950, 30 |
 | 8, 9 | `up`, `down` | arrow key | arrows 750, 950, 120 |
 | 10, 11 | `right`, `left` | arrow key | arrows |
-| 12, 13 | `ledup`, `leddown` | nothing to the host: key LED brightness (RAM; `leds save`) | led 500, 900, 8 |
+| 12, 13 | `ledup`, `leddown` | nothing to the host: key LED brightness in fine steps of 4, 0-192 (RAM; `leds save`) | led 500, 900, 28 |
 
 `knob::KNOBS` lists the pairs. One engine runs every pair, independently; only the pulse that presses a usage is
 shared, so steps take turns. Held modifiers stay in the keyboard report (Shift+volume, see `docs/USAGE.md`). Bound by

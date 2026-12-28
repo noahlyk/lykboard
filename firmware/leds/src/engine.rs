@@ -277,9 +277,9 @@ pub struct Plan {
 struct Ctx {
     now: u32,
     decay: u16,
-    /// Brightness 0-255 including the fade.
-    k: u8,
-    k_overlay: u8,
+    /// Brightness including the fade, in 1/256 steps (0 ..= 255 * 256; `gamma::scale_lit`).
+    k: u16,
+    k_overlay: u16,
     /// Calibration needed: time since the indicator started (`Engine::cal_since`).
     cal_t: Option<u32>,
 }
@@ -305,6 +305,9 @@ pub struct Engine {
     /// The steno slot's look: its keys and the stroke in progress.
     pub steno: StenoLook,
     ctx: Ctx,
+    /// The brightness the frames show, in 1/256 steps: it glides to the setting ([`GLIDE_MS`]).
+    shown: u32,
+    shown_set: bool,
     /// Cap applied to the last frame (256 = none), for status.
     pub last_limit: u32,
     pub last_ma: u32,
@@ -313,6 +316,32 @@ pub struct Engine {
 impl Default for Engine {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// The brightness the frames show follows the setting with this time constant: the knob's small steps (one every
+/// few tens of milliseconds while it is held deep) become one smooth ramp, and a jump of the setting (a key step, a
+/// host's `Set`) is a short fade instead of a cut.
+pub const GLIDE_MS: u32 = 80;
+
+/// One frame (`dt` ms) of the glide from `shown` towards `target` (both in 1/256 brightness steps): a share
+/// `dt / GLIDE_MS` of the way, at least one 1/256 step, never past the target.
+const fn glide(shown: u32, target: u32, dt: u32) -> u32 {
+    let diff = shown.abs_diff(target);
+    if diff == 0 || dt == 0 {
+        return shown;
+    }
+    let mut step = diff * dt / GLIDE_MS;
+    if step == 0 {
+        step = 1;
+    }
+    if step > diff {
+        step = diff;
+    }
+    if target > shown {
+        shown + step
+    } else {
+        shown - step
     }
 }
 
@@ -346,6 +375,8 @@ impl Engine {
                 k_overlay: 0,
                 cal_t: None,
             },
+            shown: 0,
+            shown_set: false,
             last_limit: 256,
             last_ma: 0,
         }
@@ -454,16 +485,24 @@ impl Engine {
         } else if self.level >= 1000 && up {
             self.cal_since.get_or_insert(now);
         }
-        let fade = (self.level * 255 / 1000) as u8;
         // the settings are clamped where they come in; this keeps the top even if one path forgot (the steno look and
         // the ambient modes draw with `k` too)
         let brightness = cfg.brightness.min(LedConfig::MAX_BRIGHTNESS);
-        let base_k = crate::color::mul(brightness, fade);
+        // the brightness the frames show glides to the setting, so the knob's steps read as one smooth ramp
+        let target = u32::from(brightness) << 8;
+        self.shown = if self.shown_set {
+            glide(self.shown, target, dt)
+        } else {
+            target
+        };
+        self.shown_set = true;
+        let level = self.level;
+        let k = |b: u32| (b * level / 1000) as u16;
         self.ctx = Ctx {
             now,
             decay: (dt * 1000 / TAIL_MS).max(u32::from(dt > 0)) as u16,
-            k: base_k,
-            k_overlay: crate::color::mul(brightness.max(OVERLAY_MIN_BRIGHTNESS), fade),
+            k: k(self.shown),
+            k_overlay: k(self.shown.max(u32::from(OVERLAY_MIN_BRIGHTNESS) << 8)),
             cal_t: self.cal_since.map(|s| now.wrapping_sub(s)),
         };
         Plan {
@@ -472,7 +511,7 @@ impl Engine {
         }
     }
 
-    /// Colours of LEDs `first..last` into `out`, before gamma and the cap.
+    /// Colours of LEDs `first..last` into `out`: final values (gamma and brightness applied), before the cap.
     pub fn render(
         &mut self,
         cfg: &LedConfig,
@@ -510,18 +549,13 @@ impl Engine {
                 let s = steno.as_ref();
                 led_colour(cfg, inp, &self.ripples, s, i, g, ctx.now, ctx.cal_t)
             };
-            out.0[i] = if overlay {
-                c.scale(ctx.k_overlay)
-            } else if steno.is_some() {
-                steno_look::scale_lit(c, ctx.k)
-            } else {
-                c.scale(ctx.k)
-            };
+            // gamma and the brightness in one step, the colour as a whole (`gamma::scale_lit`)
+            out.0[i] = crate::gamma::scale_lit(c, if overlay { ctx.k_overlay } else { ctx.k });
         }
     }
 
-    /// Gamma and the current cap, on the finished frame. Returns the estimated current in mA after the cap. (The
-    /// firmware does the same in slices with the four functions below.)
+    /// The current cap, on the finished frame. Returns the estimated current in mA after the cap. (The firmware does the
+    /// same in slices with the four functions below.)
     pub fn finish(&mut self, cfg: &LedConfig, out: &mut Frame) -> u32 {
         let total = self.gamma_range(out, 0, NUM_LEDS);
         let k = self.cap(cfg, total);
@@ -529,21 +563,17 @@ impl Engine {
         self.done(ua)
     }
 
-    /// Gamma on LEDs `first..last`; returns their estimated current (microamps).
+    /// The estimated current of LEDs `first..last` (microamps). The gamma is already in the rendered values
+    /// (`render`); the name stays for the firmware's slices.
     pub fn gamma_range(&mut self, out: &mut Frame, first: usize, last: usize) -> u32 {
-        let last = last.min(NUM_LEDS);
-        for c in &mut out.0[first..last] {
-            c.r = crate::gamma::correct(c.r);
-            c.g = crate::gamma::correct(c.g);
-            c.b = crate::gamma::correct(c.b);
-        }
         power::range_ua(out, first, last)
     }
 
-    /// The factor that keeps a frame of `total_ua` under the cap (256 = none).
+    /// The factor that keeps a frame of `total_ua` under the cap ([`power::FULL`] = none). The status keeps it in
+    /// 256ths.
     pub fn cap(&mut self, cfg: &LedConfig, total_ua: u32) -> u32 {
         let k = power::factor(total_ua, u32::from(cfg.cap_ma));
-        self.last_limit = k;
+        self.last_limit = k >> 8;
         k
     }
 

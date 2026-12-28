@@ -250,6 +250,19 @@ fn the_brightness_knob_held_past_the_top_stays_in_range() {
         s.on_key(led::BRIGHTNESS_DOWN);
     }
     assert_eq!(s.cfg.brightness, 0);
+    // the knob's fine steps, many at once (the LED task takes what the scan task added since its last tick)
+    for _ in 0..100 {
+        s.nudge(3);
+        assert!(s.cfg.brightness <= LedConfig::MAX_BRIGHTNESS);
+    }
+    assert_eq!(s.cfg.brightness, LedConfig::MAX_BRIGHTNESS);
+    s.nudge(-1);
+    assert_eq!(
+        s.cfg.brightness,
+        LedConfig::MAX_BRIGHTNESS - LedConfig::KNOB_STEP
+    );
+    s.nudge(-1000);
+    assert_eq!(s.cfg.brightness, 0);
     // a page from older firmware
     let mut old = LedConfig::DEFAULT;
     old.brightness = 255;

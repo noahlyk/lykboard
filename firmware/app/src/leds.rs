@@ -16,7 +16,7 @@
 //! `firmware/docs/leds.md`.
 
 use core::cell::RefCell;
-use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, Ordering};
 
 use embassy_futures::yield_now;
 use embassy_sync::blocking_mutex::Mutex;
@@ -75,6 +75,14 @@ pub fn load(page: &[u8]) {
     // the steno profile's look lights the keys of the map the capture uses (`ScanKeys`)
     svc.engine.steno.keys = steno_hands::lights::steno_keys(&StenoMap::LYK);
     SVC.lock(|s| *s.borrow_mut() = svc);
+}
+
+/// Knob steps of the LED brightness not yet applied (scan task adds, the LED task takes them all at its tick).
+static KNOB_STEPS: AtomicI32 = AtomicI32::new(0);
+
+/// `n` steps of the LED brightness knob (scan task): every step counts, however many come between two ticks.
+pub fn knob(n: i8) {
+    KNOB_STEPS.fetch_add(i32::from(n), Ordering::Relaxed);
 }
 
 /// An LED key went down (scan task).
@@ -251,6 +259,7 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
         snap.state.usb = usb_state();
         // keys, alerts
         let codes = LED_KEYS.swap(0, Ordering::Relaxed);
+        let knob_steps = KNOB_STEPS.swap(0, Ordering::Relaxed);
         let alert = ALERT.swap(0, Ordering::Relaxed);
         let now = super::now_ms();
         SVC.lock(|s| {
@@ -260,6 +269,9 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
                 if codes & (1 << code) != 0 {
                     s.on_key(code);
                 }
+            }
+            if knob_steps != 0 {
+                s.nudge(knob_steps);
             }
             match alert & 0xFF {
                 1 => s.raise(Alert::Error, ERROR_MS),

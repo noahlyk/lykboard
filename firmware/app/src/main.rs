@@ -93,7 +93,7 @@ use steno_common::hid::{
     CONSUMER_REPORT_DESCRIPTOR, CONSUMER_REPORT_LEN, ConsumerReport, NKRO_REPORT_DESCRIPTOR,
     NKRO_REPORT_LEN, NkroReport, VENDOR_REPORT_DESCRIPTOR, VENDOR_REPORT_LEN,
 };
-use steno_common::keymap::{BoardEvent, Keyboard, Reports, led};
+use steno_common::keymap::{BoardEvent, Keyboard, Reports};
 use steno_common::keymaps::{Keymap, KeymapSet};
 use steno_common::keytable::{MUX_CHANNELS, NUM_KEYS, NUM_MUX, TABLE_HASH};
 use steno_common::knob::{self, Knobs};
@@ -1179,11 +1179,7 @@ async fn scan_task(
                 let shift = modifiers & 0x22 != 0;
                 knob = knobs.step(&input, &s.profiles.engine, &s.knobs, shift, ms);
                 if knob.led != 0 {
-                    leds::key(if knob.led > 0 {
-                        led::BRIGHTNESS_UP
-                    } else {
-                        led::BRIGHTNESS_DOWN
-                    });
+                    leds::knob(knob.led);
                 }
             }
             // Measurement mode: read-only, after everything above has run; one load and branch when it is off.

@@ -228,9 +228,10 @@ pub const TUNES: [Tune; NUM_TUNES] = [
         stab: false,
         ..Tune::DEFAULT
     },
-    // the LEDs have 11 steps from dark to full
+    // the LEDs have 48 fine steps from dark to the top (`LedConfig::KNOB_STEP`, 4 each), and the shown brightness
+    // glides between them: about 1.7 s for the whole sweep at full depth, one step for a light tap
     Tune {
-        rate: 8,
+        rate: 28,
         stab: false,
         ..Tune::DEFAULT
     },

@@ -130,10 +130,8 @@ LED** with everything off is an assumption (a distributor listing, not the datas
   protection (OUT more than 250 mV under BAT for 250 us) switches the whole board off for 60 ms. With the old 250 mA cap
   the board could ask about 550 mA: the likely reason the board reset on 2026-12-28 when the brightness was raised (no
   cell fitted, the brain up; not measured). The firmware arithmetic was checked and is not the cause
-  (`leds/tests/leds.rs`). The same day the board also lost power once in the bootloader, with the LEDs off (LED_EN is
-  parked and held low by R501 there, the brain held off by R400; the board then takes about 160 to 230 mA): if that was
-  not a replug, the supply path itself (no cell, connector, cable) is marginal too, and the lower cap only takes the
-  LEDs out of it.
+  (`leds/tests/leds.rs`). In the bootloader the LEDs are off (LED_EN is parked and held low by R501, the brain held
+  off by R400).
 - The TPS2553 load switch (R500 75 k: 314 / 352 / 397 mA) is the hardware backstop for a firmware fault; it is above the
   charger's limit, so it protects the switch and the LEDs, not the board's supply.
 - **LEDs stay off until the host has configured the USB device** (the 500 mA budget exists only then; the unconfigured
@@ -255,10 +253,28 @@ Switch it with `lykboard-calib leds depth on | off`, or bind the keymap action `
 Idle: after `idle` minutes (default 10) without a key the LEDs fade out over 0.6 s and the switch goes off; any key
 wakes them (fade in, first frame 20 ms after `LED_EN` rises). `idle 0` = never.
 
-Brightness is linear 0-192 and is followed by a gamma 2.2 table (a non-zero value never becomes 0); the default is 160.
-The top was 255 until 2026-12-28 ("way too bright"); 192 gives about half the light of 255 after the gamma. The keys step
-by 24: off to the top in eight steps, 0 (fully off) still allowed. A stored page or a host asking for more gets 192.
-Every look (the modes, the ambient effects, the steno look) draws with the clamped brightness.
+Brightness is a perceptual scale 0-192 (the gamma 2.2 follows it); the default is 160. The top was 255 until 2026-12-28
+("way too bright"); 192 gives about half the light of 255 after the gamma. 0 (fully off) is still allowed. A stored page
+or a host asking for more gets 192. Every look (the modes, the ambient effects, the steno look, alerts) draws with the
+clamped brightness.
+
+**How a colour dims** (`gamma::scale_lit`, since 2026-12-28): the look's colour is gamma-corrected first and then
+scaled as a whole by the brightness in linear light, at 2^24 precision, and only then rounded to 8 bits. The gamma is a
+power law, so every channel keeps its share: a colour keeps its hue at every brightness, within one count of the exact
+value (`a_colour_keeps_its_hue_at_every_brightness`). The old path scaled the 8-bit value first and then sent each
+channel through the gamma table on its own, lifting any channel that rounded to 0 to 1: a dim red-orange (`ff1800`)
+turned orange, a dim blue went cyan. A lit colour still never goes dark while the brightness is not 0: when every
+channel rounds to 0, the strongest channel (and any within half of it) shows 1. The cap then scales the whole frame in
+1/65536 (`power::FULL`).
+
+**Smooth changes:** the brightness the frames show glides to the setting (`engine::GLIDE_MS`, 80 ms time constant), in
+1/256 steps of the scale, so the knob's steps and a jump from a host read as one ramp. The knob (Fn+U / Fn+I,
+`knob:leddown` / `ledup`) moves the setting in fine steps of 4 (`LedConfig::KNOB_STEP`: 48 from off to the top): a
+light press is one step, held deep it repeats up to 28 a second (about 1.7 s for the whole sweep; the knob's usual
+depth curve and spin-up, `knob set led ...` tunes it), and it stops at 0 and at 192. The key actions `led:up` /
+`led:down` still step by 24 (`BRIGHTNESS_STEP`). The dimmest few levels still step visibly: the LED itself has
+8-bit PWM, so near the bottom one count is a large part of the light (1 to 2 doubles it); temporal dithering would be
+needed there and is not done.
 
 ## Settings
 
@@ -274,7 +290,7 @@ Every look (the modes, the ambient effects, the steno look) draws with the clamp
 | sync | gapped | gapped, free |
 
 Held in RAM, changed live, **saved only by `leds save`** (the LED keys do not save, so a held brightness key writes no flash). Fn+U / Fn+I are
-analog knob keys by default (`knob:leddown` / `ledup`, `hid-profiles.md`); `led:up` / `led:down` still work as actions. Stored as a 32-byte page (`"STLD"`,
+analog knob keys by default (`knob:leddown` / `ledup`, `hid-profiles.md`; fine steps of 4, above); `led:up` / `led:down` still work as actions (steps of 24). Stored as a 32-byte page (`"STLD"`,
 version, fields, four colours, CRC-32; the steno look is bit 1 of the flags byte, set = off, so an older page has it on and older firmware ignores it) in the settings image (`common/src/store.rs`): a **trailer after the keymap page,
 outside the body CRC**, its length in header bytes 19-20 (reserved before). The image version stays 1, so the bootloader
 and firmware from before the LEDs read the image exactly as before and ignore the trailer (tested:

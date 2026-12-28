@@ -171,13 +171,5 @@ impl Look {
     }
 }
 
-/// `c` at brightness `k`, but a lit key never rounds to dark while `k` is not 0 (the lowest brightness steps).
-pub const fn scale_lit(c: Rgb, k: u8) -> Rgb {
-    let s = c.scale(k);
-    if k == 0 || c.is_black() || !s.is_black() {
-        return s;
-    }
-    let max = if c.r > c.g { c.r } else { c.g };
-    let max = if c.b > max { c.b } else { max };
-    Rgb::new((c.r == max) as u8, (c.g == max) as u8, (c.b == max) as u8)
-}
+// A lit key never rounds to dark while the brightness is not 0: `gamma::scale_lit` keeps the whole colour at its
+// dimmest visible step (every look goes through it).
