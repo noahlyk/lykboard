@@ -43,7 +43,6 @@ svg { width: 100%; height: auto; display: block; }
 .key text { font: 4.2px system-ui, sans-serif; fill: var(--ink); text-anchor: middle; pointer-events: none; }
 .key text.sub { fill: var(--muted); }
 svg#map, svg#map * { user-select: none; -webkit-user-select: none; }
-.key text.id { font-size: 3px; fill: var(--muted); }
 .key.alt rect.cap { stroke: var(--accent); stroke-width: .6; }
 .key.sel rect.cap { stroke: var(--accent); stroke-width: 1.4; }
 .key.done text { opacity: .5; }
@@ -178,13 +177,12 @@ function buildMap() {
     g.setAttribute('transform', 'translate(' + k.x + ' ' + k.y + ') rotate(' + k.rot + ')');
     g.innerHTML = '<title></title><rect class="cap" x="' + -w / 2 + '" y="' + -h / 2 + '" width="' + w + '" height="' + h + '" rx="1.5"/>' +
       '<rect class="meter" x="' + (w / 2 - 4.4) + '" y="' + (h / 2 - 1.5) + '" width="2.8" height="0" rx=".6"/>' +
-      '<text y="1.2"></text><text class="sub" y="4.6"></text><text class="id" y="' + (h / 2 - 1.8) + '"></text>' +
+      '<text y="1.2"></text><text class="sub" y="4.6"></text>' +
       '<text class="mark" x="' + (w / 2 - 2.6) + '" y="' + (-h / 2 + 3.8) + '"></text>';
-    g.querySelector('text:not(.id)').textContent = k.base;
-    g.querySelector('text.id').textContent = k.id;
+    g.querySelector('text').textContent = k.base;
     g.addEventListener('click', () => select(i));
     svg.appendChild(g);
-    els.push({ g, meter: g.querySelector('.meter'), h, cls: '', d: -1, txt: g.querySelector('text:not(.id)'), sub: g.querySelector('text.sub'),
+    els.push({ g, meter: g.querySelector('.meter'), h, cls: '', d: -1, txt: g.querySelector('text'), sub: g.querySelector('text.sub'),
       mark: g.querySelector('text.mark'), sign: '',
       tip: g.querySelector('title'), label: null, shown: '' });
   });
@@ -194,8 +192,10 @@ function buildMap() {
 // With a second line the big one sits higher. The full text is the tooltip.
 const CAP_W = DATA.layout.keycap;
 function setLegend(e, k, l) {
-  const main = l ? l.main : k.base, sub = l ? l.sub : '';
-  const full = l ? l.label : k.base;
+  // no keymap read yet (or nothing on the key): the name printed in the layout
+  const known = l && l.main;
+  const main = known ? l.main : k.base, sub = known ? l.sub : '';
+  const full = known ? l.label : k.base;
   const sig = main + '\u0001' + sub + '\u0001' + full;
   if (sig === e.shown) return;
   e.shown = sig;
@@ -203,7 +203,7 @@ function setLegend(e, k, l) {
   e.txt.textContent = m.text; e.txt.setAttribute('style', 'font-size:' + m.size + 'px'); e.txt.setAttribute('y', sub ? -0.6 : 1.2);
   e.sub.textContent = t ? t.text : ''; e.sub.setAttribute('style', 'font-size:' + (t ? t.size : 3) + 'px');
   e.fits = { main: m, sub: t };
-  e.tip.textContent = (full ? full + ' (' + k.id + ')' : k.id);
+  e.tip.textContent = full;
 }
 // A click selects a key, the same key again lets go, another key switches; Esc and the empty space let go.
 function select(i) { selected = lib.nextSelection(selected, i); dirty = true; describe(selected); }
@@ -280,7 +280,7 @@ function describe(i) {
     '.' + (c.notes.length ? ' ' + lib.noteText(c.notes) : '');
   // Learner state (flag bits 6-7) and millimetres: shown once the firmware reports them (K.learn_conf_names, K.key_status_mm).
   if (K.learn_conf_names && c.learned && K.learn_conf_names[c.conf]) t += ' Learner: ' + K.learn_conf_names[c.conf] + '.';
-  if (legend) t += ' Does now: ' + (legend[i].label || '(nothing)') + ' (layer ' + (K.layer_names[legend[i].layer] || legend[i].layer) + ').';
+  if (legend) t += ' Does now: ' + (legend[i].label || '(nothing)') + ' (' + lib.layerName(legend[i].layer) + ' layer).';
   if (profile && profile.keys[i]) {
     const p = profile.keys[i];
     t += ' Profile ' + K.slot_names[profile.info.active] + ': actuation ' + pct(p.actuation) + ', release ' + pct(p.release_point) +
@@ -395,8 +395,8 @@ function renderPlover(p) {
 function renderLayers() {
   if (!layerNow) { $('layers').textContent = 'Layers: connect first.'; return; }
   const names = [];
-  for (let l = 0; l < K.num_layers; l++) if (l === 0 || (layerNow.on & (1 << l))) names.push(K.layer_names[l]);
-  $('layers').textContent = 'Profile ' + (K.slot_names[layerNow.slot] || layerNow.slot) + ', layers on now: ' + names.join(' + ') + '. The key legends show what each key does right now.';
+  for (let l = 0; l < K.num_layers; l++) if (l === 0 || (layerNow.on & (1 << l))) names.push(lib.layerName(l));
+  $('layers').textContent = 'Profile ' + lib.slotName(layerNow.slot) + ', layers on now: ' + names.join(' + ') + '. The key legends show what each key does right now.';
 }
 
 function renderSettings() {
@@ -456,7 +456,7 @@ function startPoller() {
 }
 let keymapsNow = null, keymapSlot = -1;
 function updateLegend() {
-  legend = keymapsNow && layerNow && keymapSlot === layerNow.slot ? lib.resolveLegend(keymapsNow, layerNow.on, layerNow.priority) : null;
+  legend = keymapsNow && layerNow && keymapSlot === layerNow.slot ? lib.resolveLegend(keymapsNow, layerNow.on, layerNow.priority, layerNow.slot) : null;
   dirty = true;
 }
 

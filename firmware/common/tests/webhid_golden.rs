@@ -15,9 +15,9 @@ use serde_json::{Value, json};
 use steno_common::calib::{ADC_MAX, CLIP_MARGIN, HELD_NOISY_PM, MIN_SPAN, NOISY_REST_P2P, Phase};
 use steno_common::extras::WasdMode;
 use steno_common::hid::VENDOR_REPORT_LEN;
-use steno_common::keymap::Action;
 use steno_common::keymap::Sub;
-use steno_common::keymaps::{KeyMode, LAYER_NAMES, NUM_LAYERS, kind as akind};
+use steno_common::keymap::{Action, layer_hold};
+use steno_common::keymaps::{KeyMode, Keymap, LAYER_NAMES, NUM_LAYERS, kind as akind};
 use steno_common::keytable::{NUM_KEYS, TABLE_HASH};
 use steno_common::modes::HEARTBEAT_TIMEOUT_MS;
 use steno_common::plover::{self, Mode as PloverMode};
@@ -29,6 +29,7 @@ use steno_common::settings::TRAVEL_FULL;
 use steno_common::socd::{MAX_SOCD_PAIRS, SocdMode, SocdPair};
 use steno_common::strokecfg::DepthStrokeCfg;
 use steno_common::usb_ids;
+use steno_hands::capture::{StenoMap, bit};
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -103,6 +104,8 @@ fn constants() -> Value {
         },
         "num_layers": NUM_LAYERS,
         "layer_names": LAYER_NAMES,
+        "layer_hold": layer_hold(0),
+        "steno_keys": steno_keys(),
         "actions_per_report": km::ACTIONS_PER_REPORT,
         "action_kind": {
             "TRANSPARENT": akind::TRANSPARENT, "NO_OP": akind::NO_OP, "KEY": akind::KEY,
@@ -149,6 +152,69 @@ fn constants() -> Value {
             "map": plover::MAP.iter().map(|(k, n)| json!([k, n])).collect::<Vec<_>>(),
         },
     })
+}
+
+/// The steno sound of every key in key order ("" for a key that is no steno key), from the stroke map the board runs
+/// with (`steno_hands::capture::StenoMap::LYK`).
+fn steno_keys() -> Vec<&'static str> {
+    const NOTATION: [(u32, &str); 25] = [
+        (bit::S, "S-"),
+        (bit::T, "T-"),
+        (bit::K, "K-"),
+        (bit::P, "P-"),
+        (bit::W, "W-"),
+        (bit::H, "H-"),
+        (bit::R, "R-"),
+        (bit::A, "A"),
+        (bit::O, "O"),
+        (bit::STAR, "*"),
+        (bit::E, "E"),
+        (bit::U, "U"),
+        (bit::RF, "-F"),
+        (bit::RR, "-R"),
+        (bit::RP, "-P"),
+        (bit::RB, "-B"),
+        (bit::RL, "-L"),
+        (bit::RG, "-G"),
+        (bit::RT, "-T"),
+        (bit::RS, "-S"),
+        (bit::RD, "-D"),
+        (bit::RZ, "-Z"),
+        (bit::NUM, "#"),
+        (bit::JOIN, "+"),
+        (bit::SCHWA, "ə"),
+    ];
+    (0..NUM_KEYS)
+        .map(|k| match StenoMap::LYK.bits(k) {
+            0 => "",
+            b => {
+                NOTATION
+                    .iter()
+                    .find(|(n, _)| *n == b)
+                    .expect("a stroke bit")
+                    .1
+            }
+        })
+        .collect()
+}
+
+/// Every slot's default keymap, a string of 4-byte actions per layer (what `GetKeymap` sends), so the page check can
+/// look at the legend of every key the board ships with.
+fn default_keymaps() -> Value {
+    let slots: Vec<Vec<String>> = (0..NUM_SLOTS)
+        .map(|s| {
+            Keymap::default_for_slot(s)
+                .layers
+                .iter()
+                .map(|l| {
+                    l.iter()
+                        .map(|a| hex(&a.encode().expect("a default action can be stored")))
+                        .collect()
+                })
+                .collect()
+        })
+        .collect();
+    json!(slots)
 }
 
 fn key_json(k: &KeyStatus) -> Value {
@@ -906,6 +972,7 @@ fn build() -> String {
     let doc = json!({
         "note": "Written by firmware/common/tests/webhid_golden.rs. Do not edit by hand.",
         "constants": constants(),
+        "default_keymaps": default_keymaps(),
         "vectors": vectors(),
         "sessions": sessions(),
     });

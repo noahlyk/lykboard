@@ -43,7 +43,6 @@ svg { width: 100%; height: auto; display: block; }
 .key text { font: 4.2px system-ui, sans-serif; fill: var(--ink); text-anchor: middle; pointer-events: none; }
 .key text.sub { fill: var(--muted); }
 svg#map, svg#map * { user-select: none; -webkit-user-select: none; }
-.key text.id { font-size: 3px; fill: var(--muted); }
 .key.alt rect.cap { stroke: var(--accent); stroke-width: .6; }
 .key.sel rect.cap { stroke: var(--accent); stroke-width: 1.4; }
 .key.done text { opacity: .5; }
@@ -126,7 +125,7 @@ progress { width: 100%; height: 10px; }
 <div class="card"><pre id="log"></pre></div>
 </main>
 
-<script type="application/json" id="data">{"K":{"action_kind":{"BOOTLOADER":7,"CMD":16,"CONSUMER":4,"FN":5,"GAME_MODE":19,"KEY":2,"KEY_MODS":3,"KNOB":21,"LED":20,"MO":10,"MOD_TAP":13,"MOUSE":9,"MOUSE_LAYER":6,"NO_OP":1,"ONE_SHOT":15,"PROFILE":17,"SOCD":18,"TAP_DANCE":14,"TG":11,"TO":12,"TOGGLE_WASD":8,"TRANSPARENT":0},"actions_per_report":14,"adc_max":4095,"bitmap_bytes":10,"clip_margin":16,"cmd":{"CAL_ABORT":20,"CAL_PRESS":17,"CAL_PROGRESS":18,"CAL_REST":16,"CAL_SAVE":19,"DRY":109,"GET_EXTRAS":72,"GET_KEYMAP":99,"GET_KEY_MODES":105,"GET_LAYERS":101,"GET_PROFILE":66,"GET_SOCD":67,"GET_STROKE":77,"HOST_HEARTBEAT":98,"INFO":1,"KEY_STATUS":2,"PROFILE_INFO":64,"SAVE_PROFILE":70,"SET_EXTRAS":73,"SET_KEY_MODES":106,"SET_KEY_PARAMS":68,"SET_SOCD":69},"dry_timeout_ms":2000,"events_first":112,"events_last":127,"field_all":127,"flag":{"CALIBRATED":2,"CLIPPING":4,"DISABLED":16,"LEARNED":32,"NOISY":8,"PRESSED":1},"heartbeat_timeout_ms":3000,"held_noisy_pm":100,"if_vendor":2,"key_mode":{"normal":0,"raw":2,"stream":1},"key_params_len":13,"key_status_entry":14,"keys_per_profile_read":4,"keys_per_status":4,"layer_names":["base","fn","mouse","nav","nohrm","cmd"],"max_socd_pairs":8,"min_span":200,"noisy_rest_p2p":48,"num_keys":76,"num_layers":6,"num_slots":4,"page_error_text":["calibrated","page too short","not calibrated (page erased)","page has a bad magic number","page from another firmware version","page for another key count","page for another mux mapping (board revision)","page CRC mismatch (corrupt)","page has an implausible key entry","unknown"],"phase":{"Done":4,"Idle":0,"Press":3,"Rest":1,"RestDone":2},"pid_app":1,"plover":{"descriptor":"0650ff0a564ca1028550250175019540050a1900293f8102c0","interface":7,"key_names":["S1-","T-","K-","P-","W-","H-","R-","A-","O-","*1","-E","-U","-F","-R","-P","-B","-L","-G","-T","-S","-D","-Z","#1","S2-","*2","*3","*4","#2","#3","#4","#5","#6","#7","#8","#9","#A","#B","#C","X1","X2","X3","X4","X5","X6","X7","X8","X9","X10","X11","X12","X13","X14","X15","X16","X17","X18","X19","X20","X21","X22","X23","X24","X25","X26"],"map":[["R4C2","S1-"],["R3C3","T-"],["R4C3","K-"],["R3C4","P-"],["R4C4","W-"],["R3C5","H-"],["R4C5","R-"],["T1","A-"],["T2","O-"],["T3","-E"],["T4","-U"],["R3C7","*1"],["R4C7","*2"],["R3C8","-F"],["R4C8","-R"],["R3C9","-P"],["R4C9","-B"],["R3C10","-L"],["R4C10","-G"],["R3C11","-T"],["R4C11","-S"],["R3C12","-D"],["R4C12","-Z"],["R2C2","#1"],["R2C3","#2"],["R2C4","#3"],["R2C5","#4"],["R2C6","#5"],["R2C7","#6"],["R2C8","#7"],["R2C9","#8"],["R2C10","#9"],["R2C11","#A"],["R5C2","#B"],["R3C6","X1"],["R4C6","X2"],["R3C2","X3"]],"modes":["off","mirror","machine"],"report_id":80,"report_len":9,"usage":19542,"usage_page":65360},"protocol_version":9,"report_len":64,"slot_names":["gaming","typing","steno","raw"],"socd_modes":["off","neutral","last","first","depth"],"status_names":["Ok","UnknownCommand","WrongPhase","KeysMissing","FlashError","BadArgument","BadSlot","BadKey","BadParams","BadPair","BadSocd","BadExtras","Overridden","BadAction","BadLayer","NoBrain","Busy","BrainRefused","Timeout"],"table_hash":3314177678,"travel_full":1000,"usage":1,"usage_page":65280,"vid":4617,"wasd_modes":["digital","analog"],"max_skipped":8,"skip_after_s":30,"give_up_after_s":120,"rest_wait_s":3,"key_ids":["R1C1","R1C2","R1C3","R1C4","R1C5","R1C6","R1C7","R1C8","R1C9","R1C10","R1C11","R1C12","R1C13","R2C1","R2C2","R2C3","R2C4","R2C5","R2C6","R2C7","R2C8","R2C9","R2C10","R2C11","R2C12","R2C13","R3C1","R3C2","R3C3","R3C4","R3C5","R3C6","R3C7","R3C8","R3C9","R3C10","R3C11","R3C12","R3C13","R4C1","R4C2","R4C3","R4C4","R4C5","R4C6","R4C7","R4C8","R4C9","R4C10","R4C11","R4C12","R4C13","R5C1","R5C2","R5C3","R5C4","R5C5","R5C6","R5C7","R5C8","R5C9","R5C10","R5C11","R5C12","R5C13","R6C1","R6C12","R6C2","R6C11","R6C3","R6C10","R6C13","T1","T2","T3","T4"]},"layout":{"pitch":19.29,"keycap":18.29,"area":{"width":250.76999999999998,"height":128.264},"keys":[{"id":"R1C1","base":"Base","x":9.645,"y":9.645,"rot":0},{"id":"R1C2","base":"F1","x":28.935,"y":9.645,"rot":0},{"id":"R1C3","base":"F2","x":48.225,"y":9.645,"rot":0},{"id":"R1C4","base":"F3","x":67.515,"y":9.645,"rot":0},{"id":"R1C5","base":"F4","x":86.805,"y":9.645,"rot":0},{"id":"R1C6","base":"F5","x":106.095,"y":9.645,"rot":0},{"id":"R1C7","base":"F6","x":125.385,"y":9.645,"rot":0},{"id":"R1C8","base":"F7","x":144.675,"y":9.645,"rot":0},{"id":"R1C9","base":"F8","x":163.965,"y":9.645,"rot":0},{"id":"R1C10","base":"F9","x":183.255,"y":9.645,"rot":0},{"id":"R1C11","base":"F10","x":202.545,"y":9.645,"rot":0},{"id":"R1C12","base":"F11","x":221.835,"y":9.645,"rot":0},{"id":"R1C13","base":"Steno","x":241.125,"y":9.645,"rot":0},{"id":"R2C1","base":"`","x":9.645,"y":28.935,"rot":0},{"id":"R2C2","base":"1","x":28.935,"y":28.935,"rot":0},{"id":"R2C3","base":"2","x":48.225,"y":28.935,"rot":0},{"id":"R2C4","base":"3","x":67.515,"y":28.935,"rot":0},{"id":"R2C5","base":"4","x":86.805,"y":28.935,"rot":0},{"id":"R2C6","base":"5","x":106.095,"y":28.935,"rot":0},{"id":"R2C7","base":"6","x":125.385,"y":28.935,"rot":0},{"id":"R2C8","base":"7","x":144.675,"y":28.935,"rot":0},{"id":"R2C9","base":"8","x":163.965,"y":28.935,"rot":0},{"id":"R2C10","base":"9","x":183.255,"y":28.935,"rot":0},{"id":"R2C11","base":"0","x":202.545,"y":28.935,"rot":0},{"id":"R2C12","base":"-","x":221.835,"y":28.935,"rot":0},{"id":"R2C13","base":"=","x":241.125,"y":28.935,"rot":0},{"id":"R3C1","base":"Mouse","x":9.645,"y":48.225,"rot":0},{"id":"R3C2","base":"Q","x":28.935,"y":48.225,"rot":0},{"id":"R3C3","base":"W","x":48.225,"y":48.225,"rot":0},{"id":"R3C4","base":"E","x":67.515,"y":48.225,"rot":0},{"id":"R3C5","base":"R","x":86.805,"y":48.225,"rot":0},{"id":"R3C6","base":"T","x":106.095,"y":48.225,"rot":0},{"id":"R3C7","base":"Y","x":125.385,"y":48.225,"rot":0},{"id":"R3C8","base":"U","x":144.675,"y":48.225,"rot":0},{"id":"R3C9","base":"I","x":163.965,"y":48.225,"rot":0},{"id":"R3C10","base":"O","x":183.255,"y":48.225,"rot":0},{"id":"R3C11","base":"P","x":202.545,"y":48.225,"rot":0},{"id":"R3C12","base":"[","x":221.835,"y":48.225,"rot":0},{"id":"R3C13","base":"]","x":241.125,"y":48.225,"rot":0},{"id":"R4C1","base":"Esc","x":9.645,"y":67.515,"rot":0},{"id":"R4C2","base":"A","x":28.935,"y":67.515,"rot":0},{"id":"R4C3","base":"S","x":48.225,"y":67.515,"rot":0},{"id":"R4C4","base":"D","x":67.515,"y":67.515,"rot":0},{"id":"R4C5","base":"F","x":86.805,"y":67.515,"rot":0},{"id":"R4C6","base":"G","x":106.095,"y":67.515,"rot":0},{"id":"R4C7","base":"H","x":125.385,"y":67.515,"rot":0},{"id":"R4C8","base":"J","x":144.675,"y":67.515,"rot":0},{"id":"R4C9","base":"K","x":163.965,"y":67.515,"rot":0},{"id":"R4C10","base":"L","x":183.255,"y":67.515,"rot":0},{"id":"R4C11","base":";","x":202.545,"y":67.515,"rot":0},{"id":"R4C12","base":"'","x":221.835,"y":67.515,"rot":0},{"id":"R4C13","base":"\\","x":241.125,"y":67.515,"rot":0},{"id":"R5C1","base":"Shift","x":9.645,"y":86.805,"rot":0},{"id":"R5C2","base":"Z","x":28.935,"y":86.805,"rot":0},{"id":"R5C3","base":"X","x":48.225,"y":86.805,"rot":0},{"id":"R5C4","base":"C","x":67.515,"y":86.805,"rot":0},{"id":"R5C5","base":"V","x":86.805,"y":86.805,"rot":0},{"id":"R5C6","base":"B","x":106.095,"y":86.805,"rot":0},{"id":"R5C7","base":"N","x":125.385,"y":86.805,"rot":0},{"id":"R5C8","base":"M","x":144.675,"y":86.805,"rot":0},{"id":"R5C9","base":",","x":163.965,"y":86.805,"rot":0},{"id":"R5C10","base":".","x":183.255,"y":86.805,"rot":0},{"id":"R5C11","base":"/","x":202.545,"y":86.805,"rot":0},{"id":"R5C12","base":"Shift","x":221.835,"y":86.805,"rot":0},{"id":"R5C13","base":"PgUp","x":241.125,"y":86.805,"rot":0},{"id":"R6C1","base":"Ctrl","x":9.645,"y":106.095,"rot":0},{"id":"R6C12","base":"Ctrl","x":221.835,"y":106.095,"rot":0},{"id":"R6C2","base":"Super","x":28.935,"y":106.095,"rot":0},{"id":"R6C11","base":"Fn","x":202.545,"y":106.095,"rot":0},{"id":"R6C3","base":"Alt","x":48.225,"y":106.095,"rot":0},{"id":"R6C10","base":"Alt","x":183.255,"y":106.095,"rot":0},{"id":"R6C13","base":"PgDn","x":241.125,"y":106.095,"rot":0},{"id":"T1","base":"Space","x":85.261,"y":109.945,"rot":20},{"id":"T2","base":"Enter","x":103.388,"y":116.543,"rot":20},{"id":"T3","base":"Del","x":128.092,"y":116.543,"rot":-20},{"id":"T4","base":"Bksp","x":146.219,"y":109.945,"rot":-20}]}}</script>
+<script type="application/json" id="data">{"K":{"action_kind":{"BOOTLOADER":7,"CMD":16,"CONSUMER":4,"FN":5,"GAME_MODE":19,"KEY":2,"KEY_MODS":3,"KNOB":21,"LED":20,"MO":10,"MOD_TAP":13,"MOUSE":9,"MOUSE_LAYER":6,"NO_OP":1,"ONE_SHOT":15,"PROFILE":17,"SOCD":18,"TAP_DANCE":14,"TG":11,"TO":12,"TOGGLE_WASD":8,"TRANSPARENT":0},"actions_per_report":14,"adc_max":4095,"bitmap_bytes":10,"clip_margin":16,"cmd":{"CAL_ABORT":20,"CAL_PRESS":17,"CAL_PROGRESS":18,"CAL_REST":16,"CAL_SAVE":19,"DRY":109,"GET_EXTRAS":72,"GET_KEYMAP":99,"GET_KEY_MODES":105,"GET_LAYERS":101,"GET_PROFILE":66,"GET_SOCD":67,"GET_STROKE":77,"HOST_HEARTBEAT":98,"INFO":1,"KEY_STATUS":2,"PROFILE_INFO":64,"SAVE_PROFILE":70,"SET_EXTRAS":73,"SET_KEY_MODES":106,"SET_KEY_PARAMS":68,"SET_SOCD":69},"dry_timeout_ms":2000,"events_first":112,"events_last":127,"field_all":127,"flag":{"CALIBRATED":2,"CLIPPING":4,"DISABLED":16,"LEARNED":32,"NOISY":8,"PRESSED":1},"heartbeat_timeout_ms":3000,"held_noisy_pm":100,"if_vendor":2,"key_mode":{"normal":0,"raw":2,"stream":1},"key_params_len":13,"key_status_entry":14,"keys_per_profile_read":4,"keys_per_status":4,"layer_hold":240,"layer_names":["base","fn","mouse","nav","nohrm","cmd"],"max_socd_pairs":8,"min_span":200,"noisy_rest_p2p":48,"num_keys":76,"num_layers":6,"num_slots":4,"page_error_text":["calibrated","page too short","not calibrated (page erased)","page has a bad magic number","page from another firmware version","page for another key count","page for another mux mapping (board revision)","page CRC mismatch (corrupt)","page has an implausible key entry","unknown"],"phase":{"Done":4,"Idle":0,"Press":3,"Rest":1,"RestDone":2},"pid_app":1,"plover":{"descriptor":"0650ff0a564ca1028550250175019540050a1900293f8102c0","interface":7,"key_names":["S1-","T-","K-","P-","W-","H-","R-","A-","O-","*1","-E","-U","-F","-R","-P","-B","-L","-G","-T","-S","-D","-Z","#1","S2-","*2","*3","*4","#2","#3","#4","#5","#6","#7","#8","#9","#A","#B","#C","X1","X2","X3","X4","X5","X6","X7","X8","X9","X10","X11","X12","X13","X14","X15","X16","X17","X18","X19","X20","X21","X22","X23","X24","X25","X26"],"map":[["R4C2","S1-"],["R3C3","T-"],["R4C3","K-"],["R3C4","P-"],["R4C4","W-"],["R3C5","H-"],["R4C5","R-"],["T1","A-"],["T2","O-"],["T3","-E"],["T4","-U"],["R3C7","*1"],["R4C7","*2"],["R3C8","-F"],["R4C8","-R"],["R3C9","-P"],["R4C9","-B"],["R3C10","-L"],["R4C10","-G"],["R3C11","-T"],["R4C11","-S"],["R3C12","-D"],["R4C12","-Z"],["R2C2","#1"],["R2C3","#2"],["R2C4","#3"],["R2C5","#4"],["R2C6","#5"],["R2C7","#6"],["R2C8","#7"],["R2C9","#8"],["R2C10","#9"],["R2C11","#A"],["R5C2","#B"],["R3C6","X1"],["R4C6","X2"],["R3C2","X3"]],"modes":["off","mirror","machine"],"report_id":80,"report_len":9,"usage":19542,"usage_page":65360},"protocol_version":9,"report_len":64,"slot_names":["gaming","typing","steno","raw"],"socd_modes":["off","neutral","last","first","depth"],"status_names":["Ok","UnknownCommand","WrongPhase","KeysMissing","FlashError","BadArgument","BadSlot","BadKey","BadParams","BadPair","BadSocd","BadExtras","Overridden","BadAction","BadLayer","NoBrain","Busy","BrainRefused","Timeout"],"steno_keys":["","","","","","","","","","","","","","","#","#","#","#","#","#","#","#","#","#","","","","\u0259","T-","P-","H-","+","*","-F","-P","-L","-T","-D","","","S-","K-","W-","R-","+","*","-R","-B","-G","-S","-Z","","","#","","","","","","","","","","","","","","","","","","","A","O","E","U"],"table_hash":3314177678,"travel_full":1000,"usage":1,"usage_page":65280,"vid":4617,"wasd_modes":["digital","analog"],"max_skipped":8,"skip_after_s":30,"give_up_after_s":120,"rest_wait_s":3,"key_ids":["R1C1","R1C2","R1C3","R1C4","R1C5","R1C6","R1C7","R1C8","R1C9","R1C10","R1C11","R1C12","R1C13","R2C1","R2C2","R2C3","R2C4","R2C5","R2C6","R2C7","R2C8","R2C9","R2C10","R2C11","R2C12","R2C13","R3C1","R3C2","R3C3","R3C4","R3C5","R3C6","R3C7","R3C8","R3C9","R3C10","R3C11","R3C12","R3C13","R4C1","R4C2","R4C3","R4C4","R4C5","R4C6","R4C7","R4C8","R4C9","R4C10","R4C11","R4C12","R4C13","R5C1","R5C2","R5C3","R5C4","R5C5","R5C6","R5C7","R5C8","R5C9","R5C10","R5C11","R5C12","R5C13","R6C1","R6C12","R6C2","R6C11","R6C3","R6C10","R6C13","T1","T2","T3","T4"]},"layout":{"pitch":19.29,"keycap":18.29,"area":{"width":250.76999999999998,"height":128.264},"keys":[{"id":"R1C1","base":"Base","x":9.645,"y":9.645,"rot":0},{"id":"R1C2","base":"F1","x":28.935,"y":9.645,"rot":0},{"id":"R1C3","base":"F2","x":48.225,"y":9.645,"rot":0},{"id":"R1C4","base":"F3","x":67.515,"y":9.645,"rot":0},{"id":"R1C5","base":"F4","x":86.805,"y":9.645,"rot":0},{"id":"R1C6","base":"F5","x":106.095,"y":9.645,"rot":0},{"id":"R1C7","base":"F6","x":125.385,"y":9.645,"rot":0},{"id":"R1C8","base":"F7","x":144.675,"y":9.645,"rot":0},{"id":"R1C9","base":"F8","x":163.965,"y":9.645,"rot":0},{"id":"R1C10","base":"F9","x":183.255,"y":9.645,"rot":0},{"id":"R1C11","base":"F10","x":202.545,"y":9.645,"rot":0},{"id":"R1C12","base":"F11","x":221.835,"y":9.645,"rot":0},{"id":"R1C13","base":"Steno","x":241.125,"y":9.645,"rot":0},{"id":"R2C1","base":"`","x":9.645,"y":28.935,"rot":0},{"id":"R2C2","base":"1","x":28.935,"y":28.935,"rot":0},{"id":"R2C3","base":"2","x":48.225,"y":28.935,"rot":0},{"id":"R2C4","base":"3","x":67.515,"y":28.935,"rot":0},{"id":"R2C5","base":"4","x":86.805,"y":28.935,"rot":0},{"id":"R2C6","base":"5","x":106.095,"y":28.935,"rot":0},{"id":"R2C7","base":"6","x":125.385,"y":28.935,"rot":0},{"id":"R2C8","base":"7","x":144.675,"y":28.935,"rot":0},{"id":"R2C9","base":"8","x":163.965,"y":28.935,"rot":0},{"id":"R2C10","base":"9","x":183.255,"y":28.935,"rot":0},{"id":"R2C11","base":"0","x":202.545,"y":28.935,"rot":0},{"id":"R2C12","base":"-","x":221.835,"y":28.935,"rot":0},{"id":"R2C13","base":"=","x":241.125,"y":28.935,"rot":0},{"id":"R3C1","base":"Mouse","x":9.645,"y":48.225,"rot":0},{"id":"R3C2","base":"Q","x":28.935,"y":48.225,"rot":0},{"id":"R3C3","base":"W","x":48.225,"y":48.225,"rot":0},{"id":"R3C4","base":"E","x":67.515,"y":48.225,"rot":0},{"id":"R3C5","base":"R","x":86.805,"y":48.225,"rot":0},{"id":"R3C6","base":"T","x":106.095,"y":48.225,"rot":0},{"id":"R3C7","base":"Y","x":125.385,"y":48.225,"rot":0},{"id":"R3C8","base":"U","x":144.675,"y":48.225,"rot":0},{"id":"R3C9","base":"I","x":163.965,"y":48.225,"rot":0},{"id":"R3C10","base":"O","x":183.255,"y":48.225,"rot":0},{"id":"R3C11","base":"P","x":202.545,"y":48.225,"rot":0},{"id":"R3C12","base":"[","x":221.835,"y":48.225,"rot":0},{"id":"R3C13","base":"]","x":241.125,"y":48.225,"rot":0},{"id":"R4C1","base":"Esc","x":9.645,"y":67.515,"rot":0},{"id":"R4C2","base":"A","x":28.935,"y":67.515,"rot":0},{"id":"R4C3","base":"S","x":48.225,"y":67.515,"rot":0},{"id":"R4C4","base":"D","x":67.515,"y":67.515,"rot":0},{"id":"R4C5","base":"F","x":86.805,"y":67.515,"rot":0},{"id":"R4C6","base":"G","x":106.095,"y":67.515,"rot":0},{"id":"R4C7","base":"H","x":125.385,"y":67.515,"rot":0},{"id":"R4C8","base":"J","x":144.675,"y":67.515,"rot":0},{"id":"R4C9","base":"K","x":163.965,"y":67.515,"rot":0},{"id":"R4C10","base":"L","x":183.255,"y":67.515,"rot":0},{"id":"R4C11","base":";","x":202.545,"y":67.515,"rot":0},{"id":"R4C12","base":"'","x":221.835,"y":67.515,"rot":0},{"id":"R4C13","base":"\\","x":241.125,"y":67.515,"rot":0},{"id":"R5C1","base":"Shift","x":9.645,"y":86.805,"rot":0},{"id":"R5C2","base":"Z","x":28.935,"y":86.805,"rot":0},{"id":"R5C3","base":"X","x":48.225,"y":86.805,"rot":0},{"id":"R5C4","base":"C","x":67.515,"y":86.805,"rot":0},{"id":"R5C5","base":"V","x":86.805,"y":86.805,"rot":0},{"id":"R5C6","base":"B","x":106.095,"y":86.805,"rot":0},{"id":"R5C7","base":"N","x":125.385,"y":86.805,"rot":0},{"id":"R5C8","base":"M","x":144.675,"y":86.805,"rot":0},{"id":"R5C9","base":",","x":163.965,"y":86.805,"rot":0},{"id":"R5C10","base":".","x":183.255,"y":86.805,"rot":0},{"id":"R5C11","base":"/","x":202.545,"y":86.805,"rot":0},{"id":"R5C12","base":"Shift","x":221.835,"y":86.805,"rot":0},{"id":"R5C13","base":"PgUp","x":241.125,"y":86.805,"rot":0},{"id":"R6C1","base":"Ctrl","x":9.645,"y":106.095,"rot":0},{"id":"R6C12","base":"Ctrl","x":221.835,"y":106.095,"rot":0},{"id":"R6C2","base":"Super","x":28.935,"y":106.095,"rot":0},{"id":"R6C11","base":"Fn","x":202.545,"y":106.095,"rot":0},{"id":"R6C3","base":"Alt","x":48.225,"y":106.095,"rot":0},{"id":"R6C10","base":"Alt","x":183.255,"y":106.095,"rot":0},{"id":"R6C13","base":"PgDn","x":241.125,"y":106.095,"rot":0},{"id":"T1","base":"Space","x":85.261,"y":109.945,"rot":20},{"id":"T2","base":"Enter","x":103.388,"y":116.543,"rot":20},{"id":"T3","base":"Del","x":128.092,"y":116.543,"rot":-20},{"id":"T4","base":"Bksp","x":146.219,"y":109.945,"rot":-20}]}}</script>
 <script id="lib">// The lykboard vendor HID protocol (firmware/common/src/protocol.rs) and the calibration flow
 // (firmware/calib/src/main.rs `calibrate`), without any browser API: the page gives it a transport, node gives it a mock.
 // All numbers come from K (the golden constants the Rust test writes, plus the CLI's timings); nothing is written twice.
@@ -650,74 +649,137 @@ function makeLib(K) {
 
 
   // ---- what a key does on the layers that are on now (the legend on the key map)
+  // Every action the board can put on a key has a readable legend: never a hex code, a number standing for itself, an
+  // internal name or a key position. check-webhid.js checks that over every layer of the default keymaps.
+  // USAGE: keyboard page usage -> [big line, small line, full text]; small and full are optional.
   const USAGE = {};
-  'abcdefghijklmnopqrstuvwxyz'.split('').forEach((c, i) => { USAGE[4 + i] = c; });
-  '1234567890'.split('').forEach((c, i) => { USAGE[0x1e + i] = c; });
-  Object.assign(USAGE, { 0x28: 'Ent', 0x29: 'Esc', 0x2a: 'Bksp', 0x2b: 'Tab', 0x2c: 'Spc', 0x2d: '-', 0x2e: '=', 0x2f: '[', 0x30: ']',
-    0x31: '\\', 0x33: ';', 0x34: "'", 0x35: '`', 0x36: ',', 0x37: '.', 0x38: '/', 0x39: 'Caps', 0x46: 'PrSc', 0x47: 'ScLk',
-    0x48: 'Paus', 0x49: 'Ins', 0x4a: 'Home', 0x4b: 'PgUp', 0x4c: 'Del', 0x4d: 'End', 0x4e: 'PgDn', 0x4f: 'Right', 0x50: 'Left',
-    0x51: 'Down', 0x52: 'Up', 0x65: 'Menu', 0xe0: 'Ctrl', 0xe1: 'Shift', 0xe2: 'Alt', 0xe3: 'Gui', 0xe4: 'RCtl', 0xe5: 'RShf',
-    0xe6: 'RAlt', 0xe7: 'RGui' });
-  for (let i = 0; i < 12; i++) USAGE[0x3a + i] = 'F' + (i + 1);
-  const CONSUMER = { 0xe2: 'Mute', 0xe9: 'Vol+', 0xea: 'Vol-', 0xcd: 'Play', 0xb5: 'Next', 0xb6: 'Prev', 0xb7: 'Stop', 0x6f: 'Br+', 0x70: 'Br-' };
-  const MOUSE = ['Ms L', 'Ms R', 'Ms Up', 'Ms Dn', 'Whl+', 'Whl-', 'Pan L', 'Pan R'];
-  const usageLabel = (u) => USAGE[u] || ('0x' + u.toString(16));
-  const layerLabel = (l) => K.layer_names[l] || ('L' + l);
-  // A short text for an action [kind, a, b, c]; '' for a transparent key (it shows what is below).
-  function actionLabel(a) {
+  const usage = (u, main, sub, label) => { USAGE[u] = [main, sub || '', label || (sub ? main + ' ' + sub : main)]; };
+  'abcdefghijklmnopqrstuvwxyz'.split('').forEach((c, i) => usage(4 + i, c));
+  '1234567890'.split('').forEach((c, i) => usage(0x1e + i, c));
+  [[0x28, 'Enter'], [0x29, 'Esc'], [0x2a, 'Bksp', '', 'Backspace'], [0x2b, 'Tab'], [0x2c, 'Space'], [0x2d, '-'], [0x2e, '='],
+    [0x2f, '['], [0x30, ']'], [0x31, '\\'], [0x32, '#', 'ISO', '# (ISO key)'], [0x33, ';'], [0x34, "'"], [0x35, '`'], [0x36, ','],
+    [0x37, '.'], [0x38, '/'], [0x39, 'Caps', 'Lock'], [0x46, 'Print', 'screen'], [0x47, 'Scroll', 'Lock'], [0x48, 'Pause'],
+    [0x49, 'Insert'], [0x4a, 'Home'], [0x4b, 'PgUp', '', 'Page up'], [0x4c, 'Del', '', 'Delete'], [0x4d, 'End'],
+    [0x4e, 'PgDn', '', 'Page down'], [0x4f, '→', '', 'Right arrow'], [0x50, '←', '', 'Left arrow'],
+    [0x51, '↓', '', 'Down arrow'], [0x52, '↑', '', 'Up arrow'], [0x53, 'Num', 'Lock'], [0x54, '/', 'numpad'],
+    [0x55, '*', 'numpad'], [0x56, '−', 'numpad', 'Minus (numpad)'], [0x57, '+', 'numpad'], [0x58, 'Enter', 'numpad'],
+    [0x63, '.', 'numpad'], [0x64, '\\', 'ISO', '\\ (ISO key)'], [0x65, 'Menu'], [0x66, 'Power'], [0x67, '=', 'numpad'],
+    [0x74, 'Run'], [0x75, 'Help'], [0x76, 'Menu'], [0x77, 'Select'], [0x78, 'Stop'], [0x79, 'Again'], [0x7a, 'Undo'],
+    [0x7b, 'Cut'], [0x7c, 'Copy'], [0x7d, 'Paste'], [0x7e, 'Find'], [0x7f, 'Mute'], [0x80, 'Vol+'], [0x81, 'Vol−'],
+    [0x85, ',', 'numpad'],
+    [0xe0, 'Ctrl'], [0xe1, 'Shift'], [0xe2, 'Alt'], [0xe3, 'Super'], [0xe4, 'Ctrl', 'right', 'Right Ctrl'],
+    [0xe5, 'Shift', 'right', 'Right Shift'], [0xe6, 'AltGr', '', 'Right Alt (AltGr)'], [0xe7, 'Super', 'right', 'Right Super'],
+  ].forEach((x) => usage(...x));
+  for (let i = 0; i < 12; i++) { usage(0x3a + i, 'F' + (i + 1)); usage(0x68 + i, 'F' + (i + 13)); }
+  '1234567890'.split('').forEach((c, i) => usage(0x59 + i, c, 'numpad'));
+  for (let i = 0; i < 9; i++) { usage(0x87 + i, 'Intl', 'key', 'International key'); usage(0x90 + i, 'Lang', 'key', 'Language key'); }
+  const CONSUMER = {
+    0x30: ['Power'], 0x32: ['Sleep'], 0x6f: ['Bright+', 'screen'], 0x70: ['Bright−', 'screen'],
+    0xb0: ['Play'], 0xb1: ['Pause'], 0xb2: ['Record'], 0xb3: ['Fast', 'forward'], 0xb4: ['Rewind'], 0xb5: ['Next', 'track'],
+    0xb6: ['Prev', 'track'], 0xb7: ['Stop'], 0xb8: ['Eject'], 0xb9: ['Shuffle'], 0xbc: ['Repeat'], 0xcd: ['Play', 'Pause', 'Play/Pause'],
+    0xe2: ['Mute'], 0xe9: ['Vol+'], 0xea: ['Vol−'], 0x183: ['Media', 'player'], 0x18a: ['Mail'], 0x18f: ['Task', 'manager'],
+    0x192: ['Calc', '', 'Calculator'], 0x194: ['Files'], 0x196: ['Browser'], 0x19e: ['Lock', 'screen'],
+    0x221: ['Search', 'web'], 0x223: ['Web', 'home', 'Browser home'], 0x224: ['Back', 'web', 'Browser back'],
+    0x225: ['Forward', 'web', 'Browser forward'], 0x227: ['Reload'], 0x22a: ['Book', 'marks', 'Bookmarks'],
+    0x22d: ['Zoom in'], 0x22e: ['Zoom out'],
+  };
+  const part = (main, sub, label) => ({ main, sub: sub || '', label: label || (sub ? main + ' ' + sub : main) });
+  // The layers and profiles as they are written on the page (the firmware's names are internal).
+  const LAYER_TEXT = { base: 'Base', fn: 'Fn', mouse: 'Mouse', nav: 'Nav', nohrm: 'No mods', cmd: 'Command' };
+  const layerName = (l) => LAYER_TEXT[K.layer_names[l]] || 'Layer';
+  const SLOT_TEXT = { gaming: 'Gaming', typing: 'Typing', steno: 'Steno', raw: 'Raw' };
+  const slotName = (s) => SLOT_TEXT[K.slot_names[s]] || 'Profile';
+  const usagePart = (u) => {
+    // a mod-tap's hold may name a layer instead of a key
+    if (u >= K.layer_hold) return part(layerName(u - K.layer_hold));
+    const x = USAGE[u];
+    return x ? { main: x[0], sub: x[1], label: x[2] } : part('Other', 'key', 'A key without a name here');
+  };
+  // Mouse codes: 0-3 pointer, 4-5 wheel, 6-7 sideways wheel, 0x10 + n button n.
+  const MOUSE = [['Mouse ←'], ['Mouse →'], ['Mouse ↑'], ['Mouse ↓'], ['Wheel ↑'], ['Wheel ↓'], ['Wheel ←'], ['Wheel →']];
+  const BUTTONS = [['Click L', '', 'Left click'], ['Click R', '', 'Right click'], ['Click M', '', 'Middle click'],
+    ['Mouse', 'back', 'Mouse back button'], ['Mouse', 'forward', 'Mouse forward button']];
+  // Knob codes (knob::codes): keys whose repeat speed follows how deep they are pressed.
+  const KNOB = [['Vol+'], ['Vol−'], ['Bright+', 'screen'], ['Bright−', 'screen'], ['Scroll ↑'], ['Scroll ↓'],
+    ['Scroll →'], ['Scroll ←'], ['↑', '', 'Up arrow'], ['↓', '', 'Down arrow'], ['→', '', 'Right arrow'],
+    ['←', '', 'Left arrow'], ['LED+', 'brighter', 'LED brighter'], ['LED−', 'dimmer', 'LED dimmer']];
+  // Led codes (keymap::led).
+  const LED = [['LED', 'on/off', 'LEDs on/off'], ['LED+', 'brighter', 'LED brighter'], ['LED−', 'dimmer', 'LED dimmer'],
+    ['LED', 'mode', 'Next LED mode'], ['LED', 'depth', 'LED depth view']];
+  // Command ids the default command and nav layers send. What an id does is decided on the computer (keymux), so the
+  // legend names the command by the key it sits on by default.
+  const CMD_KEYS = ['Bksp', 'Space', 'Bksp', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ', ...'1234567890'];
+  const MODS = ['Ctrl', 'Shift', 'Alt', 'Super'];
+  const table = (t, i, other) => (t[i] ? part(...t[i]) : part(other));
+
+  // One action [kind, a, b, c] as { main, sub, label }: the big line on the cap, the small one ('' for none) and the
+  // full text (tooltip and key details).
+  function actionPart(a) {
     const k = K.action_kind;
     switch (a[0]) {
-      case k.TRANSPARENT: return '';
-      case k.NO_OP: return 'none';
-      case k.KEY: return usageLabel(a[1]);
+      case k.TRANSPARENT: return part('');
+      case k.NO_OP: return part('—', '', 'Does nothing');
+      case k.KEY: return usagePart(a[1]);
+      case k.SOCD: {
+        const p = usagePart(a[1]);
+        return { ...p, label: p.label + ' (against ' + usagePart(a[2]).label + ', the one pressed last wins)' };
+      }
       case k.KEY_MODS: {
-        const m = a[2];
-        const p = (m & 0x11 ? 'C+' : '') + (m & 0x22 ? 'S+' : '') + (m & 0x44 ? 'A+' : '') + (m & 0x88 ? 'G+' : '');
-        return p + usageLabel(a[1]);
+        const mods = MODS.filter((_, i) => a[2] & (0x11 << i)).join('+');
+        const p = usagePart(a[1]);
+        return part(p.main, mods, mods ? mods + '+' + p.label : p.label);
       }
-      case k.CONSUMER: { const u = a[1] | (a[2] << 8); return CONSUMER[u] || ('C' + u.toString(16)); }
-      case k.FN: return 'Fn';
-      case k.MOUSE_LAYER: return 'Mouse';
-      case k.BOOTLOADER: return 'Boot';
-      case k.TOGGLE_WASD: return 'WASD';
-      case k.MOUSE: return a[1] >= 0x10 ? 'Btn' + (a[1] - 0x10) : (MOUSE[a[1]] || 'Ms');
-      case k.MO: return 'MO ' + layerLabel(a[1]);
-      case k.TG: return 'TG ' + layerLabel(a[1]);
-      case k.TO: return 'TO ' + layerLabel(a[1]);
-      case k.MOD_TAP: return usageLabel(a[1]);
+      case k.CONSUMER: return table(CONSUMER, a[1] | (a[2] << 8), 'Media key');
+      case k.FN: return part('Fn', '', 'Fn (hold)');
+      case k.MOUSE_LAYER: return part('Mouse', 'hold', 'Mouse layer (hold)');
+      case k.BOOTLOADER: return part('Boot', 'loader', 'Bootloader (for flashing)');
+      case k.TOGGLE_WASD: return part('WASD', 'stick', 'WASD as analog stick on/off');
+      case k.MOUSE: return a[1] > 0x10 ? table(BUTTONS, a[1] - 0x11, 'Mouse button') : table(MOUSE, a[1], 'Mouse');
+      case k.MO: return part(layerName(a[1]), 'hold', layerName(a[1]) + ' layer (hold)');
+      case k.TG: return part(layerName(a[1]), 'toggle', layerName(a[1]) + ' layer (toggle)');
+      case k.TO: return part(layerName(a[1]), 'go to', 'Go to the ' + layerName(a[1]) + ' layer');
+      case k.MOD_TAP: {
+        const t = usagePart(a[1]), h = usagePart(a[2]);
+        return part(t.main, h.main, t.label + ' (tap), ' + h.label + ' (hold)');
+      }
       case k.TAP_DANCE: {
-        const v = a[1] | (a[2] << 8) | (a[3] << 16), p = v & 0xfff, kd = p >> 8, arg = p & 255;
-        return kd === 0 ? usageLabel(arg) : ['', 'MO ', 'TG ', 'TO ', 'OS '][kd] + (kd === 4 ? usageLabel(arg) : layerLabel(arg));
+        const v = a[1] | (a[2] << 8) | (a[3] << 16);
+        const one = (p) => {
+          const kd = p >> 8, arg = p & 255;
+          if (kd === 0) return usagePart(arg).main;
+          if (kd === 4) return 'one-shot ' + usagePart(arg).main;
+          return ['', 'hold', 'toggle', 'go to'][kd] + ' ' + layerName(arg);
+        };
+        const first = one(v & 0xfff), second = one(v >> 12);
+        return part(first, '2× ' + second, first + ', twice: ' + second);
       }
-      case k.ONE_SHOT: return 'OS ' + usageLabel(a[1]);
-      case k.CMD: return 'Cmd';
-      case k.PROFILE: return 'Prof ' + (K.slot_names[a[1]] || a[1]);
-      case k.SOCD: return usageLabel(a[1]);
-      case k.GAME_MODE: return 'Game';
-      case k.LED: return 'LED';
-      case k.KNOB: return 'Knob';
-      default: return '?';
+      case k.ONE_SHOT: { const p = usagePart(a[1]); return part(p.main, 'one-shot', p.label + ' (one-shot)'); }
+      case k.CMD: {
+        const key = CMD_KEYS[(a[1] | (a[2] << 8)) - 1];
+        return key ? part('PC cmd', key, 'Command "' + key + '" for the computer (keymux runs what you map to it)')
+          : part('PC cmd', 'custom', 'A command of your own for the computer (keymux)');
+      }
+      case k.PROFILE: {
+        const name = slotName(a[1]);
+        if (K.slot_names[a[1]] === 'typing') {
+          if (!a[2]) return part(name, 'profile', 'Typing profile (Gaming while game mode is on)');
+          const plain = K.layer_names[a[2]] === 'nohrm';
+          return part(name, plain ? 'no mods' : layerName(a[2]), name + ' profile, ' + (plain ? 'without home-row mods' : 'with the ' + layerName(a[2]) + ' layer'));
+        }
+        return part(name, 'profile', name + ' profile');
+      }
+      case k.GAME_MODE: return part('Game', 'mode', 'Game mode on/off');
+      case k.LED: return table(LED, a[1], 'LED');
+      case k.KNOB: return table(KNOB, a[1], 'Analog key');
+      default: return part('Other', '', 'An action this page does not know');
     }
   }
-  // The short form drawn on a key cap: { main, sub }. `main` is the big line (what the key sends, or the verb), `sub` a small
-  // second line ('' for none): a mod-tap shows its tap key big and its hold mod small, a layer key "hold" / "toggle" / "to"
-  // over the layer name, a profile key an arrow over the profile name. The full text is actionLabel (tooltip, key details).
-  function actionLegend(a) {
-    const k = K.action_kind;
-    switch (a[0]) {
-      case k.MO: return { main: 'hold', sub: layerLabel(a[1]) };
-      case k.TG: return { main: 'toggle', sub: layerLabel(a[1]) };
-      case k.TO: return { main: 'to', sub: layerLabel(a[1]) };
-      case k.MOD_TAP: return { main: usageLabel(a[1]), sub: usageLabel(a[2]) };
-      case k.TAP_DANCE: {
-        const v = a[1] | (a[2] << 8) | (a[3] << 16), p = v & 0xfff, kd = p >> 8, arg = p & 255;
-        return { main: kd === 0 ? usageLabel(arg) : ['', 'hold', 'toggle', 'to', 'one-shot'][kd], sub: kd === 0 ? 'dance' : (kd === 4 ? usageLabel(arg) : layerLabel(arg)) };
-      }
-      case k.ONE_SHOT: return { main: usageLabel(a[1]), sub: 'one-shot' };
-      case k.PROFILE: return { main: '\u2192', sub: K.slot_names[a[1]] || String(a[1]) };
-      default: return { main: actionLabel(a), sub: '' };
-    }
-  }
+  const actionLabel = (a) => actionPart(a).label;
+  const actionLegend = (a) => { const p = actionPart(a); return { main: p.main, sub: p.sub }; };
+
+  // A steno key's sound in the usual notation (K.steno_keys: the board's own stroke map, by key; '' is no steno key).
+  const STENO_WHAT = { '#': 'number key', '*': 'star', '+': 'join key', 'ə': 'schwa vowel' };
+  const stenoLegend = (s) => ({ label: 'Steno ' + s + (STENO_WHAT[s] ? ' (' + STENO_WHAT[s] + ')' : ''), layer: 0, main: s, sub: '' });
   // ---- fitting a legend to its cap: an estimate of the text width (an average glyph is GLYPH_EM of the font size, wide
   // enough for the widest letters), the largest size that fits (at most `base`, at least `min`), and when even the minimum
   // is too wide the text is cut with an ellipsis. Full text stays in the tooltip.
@@ -733,16 +795,20 @@ function makeLib(K) {
   }
   // Per key the action that wins on the layers that are on now (`on` bit mask), highest priority first, a later layer on
   // top at equal priority (the board's rule: the newest layer wins; the page cannot see the order, so the higher number).
-  // maps[layer][key] = [kind, a, b, c], null while a layer is not read yet. Returns [{ label, layer }] per key.
-  function resolveLegend(maps, on, priority) {
+  // maps[layer][key] = [kind, a, b, c], null while a layer is not read yet. Returns [{ label, layer, main, sub }] per key.
+  // In the steno slot the board takes its steno keys before any layer, so those show their sound whatever is held.
+  function resolveLegend(maps, on, priority, slot) {
     const order = [];
     for (let l = 0; l < K.num_layers; l++) if (l === 0 || (on & (1 << l))) order.push(l);
     order.sort((x, y) => (priority[y] - priority[x]) || (y - x));
+    const steno = K.slot_names[slot] === 'steno';
     return Array.from({ length: K.num_keys }, (_, i) => {
+      if (steno && K.steno_keys[i]) return stenoLegend(K.steno_keys[i]);
       for (const l of order) {
         const a = maps[l] && maps[l][i];
         if (!a || a[0] === K.action_kind.TRANSPARENT) continue;
-        return { label: actionLabel(a), layer: l, ...actionLegend(a) };
+        const { label, main, sub } = actionPart(a);
+        return { label, layer: l, main, sub };
       }
       return { label: '', layer: 0, main: '', sub: '' };
     });
@@ -871,7 +937,7 @@ function makeLib(K) {
     manualDisconnect() { this.manualOff = true; this.dev = null; }
   }
 
-  return { enc, decode, isEvent, statusName, Board, keyCal, keyLook, noteText, pressWait, calibrate, meter, DryMode, DryFollow, DRY_BEAT_MS, actionLabel, actionLegend, fitLegend, textWidth, resolveLegend, nextSelection, Poller, Connector, POLL };
+  return { enc, decode, isEvent, statusName, Board, keyCal, keyLook, noteText, pressWait, calibrate, meter, DryMode, DryFollow, DRY_BEAT_MS, actionLabel, actionLegend, layerName, slotName, fitLegend, textWidth, resolveLegend, nextSelection, Poller, Connector, POLL };
 }
 
 if (typeof module !== 'undefined') module.exports = { makeLib };
@@ -926,13 +992,12 @@ function buildMap() {
     g.setAttribute('transform', 'translate(' + k.x + ' ' + k.y + ') rotate(' + k.rot + ')');
     g.innerHTML = '<title></title><rect class="cap" x="' + -w / 2 + '" y="' + -h / 2 + '" width="' + w + '" height="' + h + '" rx="1.5"/>' +
       '<rect class="meter" x="' + (w / 2 - 4.4) + '" y="' + (h / 2 - 1.5) + '" width="2.8" height="0" rx=".6"/>' +
-      '<text y="1.2"></text><text class="sub" y="4.6"></text><text class="id" y="' + (h / 2 - 1.8) + '"></text>' +
+      '<text y="1.2"></text><text class="sub" y="4.6"></text>' +
       '<text class="mark" x="' + (w / 2 - 2.6) + '" y="' + (-h / 2 + 3.8) + '"></text>';
-    g.querySelector('text:not(.id)').textContent = k.base;
-    g.querySelector('text.id').textContent = k.id;
+    g.querySelector('text').textContent = k.base;
     g.addEventListener('click', () => select(i));
     svg.appendChild(g);
-    els.push({ g, meter: g.querySelector('.meter'), h, cls: '', d: -1, txt: g.querySelector('text:not(.id)'), sub: g.querySelector('text.sub'),
+    els.push({ g, meter: g.querySelector('.meter'), h, cls: '', d: -1, txt: g.querySelector('text'), sub: g.querySelector('text.sub'),
       mark: g.querySelector('text.mark'), sign: '',
       tip: g.querySelector('title'), label: null, shown: '' });
   });
@@ -942,8 +1007,10 @@ function buildMap() {
 // With a second line the big one sits higher. The full text is the tooltip.
 const CAP_W = DATA.layout.keycap;
 function setLegend(e, k, l) {
-  const main = l ? l.main : k.base, sub = l ? l.sub : '';
-  const full = l ? l.label : k.base;
+  // no keymap read yet (or nothing on the key): the name printed in the layout
+  const known = l && l.main;
+  const main = known ? l.main : k.base, sub = known ? l.sub : '';
+  const full = known ? l.label : k.base;
   const sig = main + '\u0001' + sub + '\u0001' + full;
   if (sig === e.shown) return;
   e.shown = sig;
@@ -951,7 +1018,7 @@ function setLegend(e, k, l) {
   e.txt.textContent = m.text; e.txt.setAttribute('style', 'font-size:' + m.size + 'px'); e.txt.setAttribute('y', sub ? -0.6 : 1.2);
   e.sub.textContent = t ? t.text : ''; e.sub.setAttribute('style', 'font-size:' + (t ? t.size : 3) + 'px');
   e.fits = { main: m, sub: t };
-  e.tip.textContent = (full ? full + ' (' + k.id + ')' : k.id);
+  e.tip.textContent = full;
 }
 // A click selects a key, the same key again lets go, another key switches; Esc and the empty space let go.
 function select(i) { selected = lib.nextSelection(selected, i); dirty = true; describe(selected); }
@@ -1028,7 +1095,7 @@ function describe(i) {
     '.' + (c.notes.length ? ' ' + lib.noteText(c.notes) : '');
   // Learner state (flag bits 6-7) and millimetres: shown once the firmware reports them (K.learn_conf_names, K.key_status_mm).
   if (K.learn_conf_names && c.learned && K.learn_conf_names[c.conf]) t += ' Learner: ' + K.learn_conf_names[c.conf] + '.';
-  if (legend) t += ' Does now: ' + (legend[i].label || '(nothing)') + ' (layer ' + (K.layer_names[legend[i].layer] || legend[i].layer) + ').';
+  if (legend) t += ' Does now: ' + (legend[i].label || '(nothing)') + ' (' + lib.layerName(legend[i].layer) + ' layer).';
   if (profile && profile.keys[i]) {
     const p = profile.keys[i];
     t += ' Profile ' + K.slot_names[profile.info.active] + ': actuation ' + pct(p.actuation) + ', release ' + pct(p.release_point) +
@@ -1143,8 +1210,8 @@ function renderPlover(p) {
 function renderLayers() {
   if (!layerNow) { $('layers').textContent = 'Layers: connect first.'; return; }
   const names = [];
-  for (let l = 0; l < K.num_layers; l++) if (l === 0 || (layerNow.on & (1 << l))) names.push(K.layer_names[l]);
-  $('layers').textContent = 'Profile ' + (K.slot_names[layerNow.slot] || layerNow.slot) + ', layers on now: ' + names.join(' + ') + '. The key legends show what each key does right now.';
+  for (let l = 0; l < K.num_layers; l++) if (l === 0 || (layerNow.on & (1 << l))) names.push(lib.layerName(l));
+  $('layers').textContent = 'Profile ' + lib.slotName(layerNow.slot) + ', layers on now: ' + names.join(' + ') + '. The key legends show what each key does right now.';
 }
 
 function renderSettings() {
@@ -1204,7 +1271,7 @@ function startPoller() {
 }
 let keymapsNow = null, keymapSlot = -1;
 function updateLegend() {
-  legend = keymapsNow && layerNow && keymapSlot === layerNow.slot ? lib.resolveLegend(keymapsNow, layerNow.on, layerNow.priority) : null;
+  legend = keymapsNow && layerNow && keymapSlot === layerNow.slot ? lib.resolveLegend(keymapsNow, layerNow.on, layerNow.priority, layerNow.slot) : null;
   dirty = true;
 }
 

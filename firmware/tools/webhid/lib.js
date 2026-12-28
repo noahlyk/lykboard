@@ -521,74 +521,137 @@ function makeLib(K) {
 
 
   // ---- what a key does on the layers that are on now (the legend on the key map)
+  // Every action the board can put on a key has a readable legend: never a hex code, a number standing for itself, an
+  // internal name or a key position. check-webhid.js checks that over every layer of the default keymaps.
+  // USAGE: keyboard page usage -> [big line, small line, full text]; small and full are optional.
   const USAGE = {};
-  'abcdefghijklmnopqrstuvwxyz'.split('').forEach((c, i) => { USAGE[4 + i] = c; });
-  '1234567890'.split('').forEach((c, i) => { USAGE[0x1e + i] = c; });
-  Object.assign(USAGE, { 0x28: 'Ent', 0x29: 'Esc', 0x2a: 'Bksp', 0x2b: 'Tab', 0x2c: 'Spc', 0x2d: '-', 0x2e: '=', 0x2f: '[', 0x30: ']',
-    0x31: '\\', 0x33: ';', 0x34: "'", 0x35: '`', 0x36: ',', 0x37: '.', 0x38: '/', 0x39: 'Caps', 0x46: 'PrSc', 0x47: 'ScLk',
-    0x48: 'Paus', 0x49: 'Ins', 0x4a: 'Home', 0x4b: 'PgUp', 0x4c: 'Del', 0x4d: 'End', 0x4e: 'PgDn', 0x4f: 'Right', 0x50: 'Left',
-    0x51: 'Down', 0x52: 'Up', 0x65: 'Menu', 0xe0: 'Ctrl', 0xe1: 'Shift', 0xe2: 'Alt', 0xe3: 'Gui', 0xe4: 'RCtl', 0xe5: 'RShf',
-    0xe6: 'RAlt', 0xe7: 'RGui' });
-  for (let i = 0; i < 12; i++) USAGE[0x3a + i] = 'F' + (i + 1);
-  const CONSUMER = { 0xe2: 'Mute', 0xe9: 'Vol+', 0xea: 'Vol-', 0xcd: 'Play', 0xb5: 'Next', 0xb6: 'Prev', 0xb7: 'Stop', 0x6f: 'Br+', 0x70: 'Br-' };
-  const MOUSE = ['Ms L', 'Ms R', 'Ms Up', 'Ms Dn', 'Whl+', 'Whl-', 'Pan L', 'Pan R'];
-  const usageLabel = (u) => USAGE[u] || ('0x' + u.toString(16));
-  const layerLabel = (l) => K.layer_names[l] || ('L' + l);
-  // A short text for an action [kind, a, b, c]; '' for a transparent key (it shows what is below).
-  function actionLabel(a) {
+  const usage = (u, main, sub, label) => { USAGE[u] = [main, sub || '', label || (sub ? main + ' ' + sub : main)]; };
+  'abcdefghijklmnopqrstuvwxyz'.split('').forEach((c, i) => usage(4 + i, c));
+  '1234567890'.split('').forEach((c, i) => usage(0x1e + i, c));
+  [[0x28, 'Enter'], [0x29, 'Esc'], [0x2a, 'Bksp', '', 'Backspace'], [0x2b, 'Tab'], [0x2c, 'Space'], [0x2d, '-'], [0x2e, '='],
+    [0x2f, '['], [0x30, ']'], [0x31, '\\'], [0x32, '#', 'ISO', '# (ISO key)'], [0x33, ';'], [0x34, "'"], [0x35, '`'], [0x36, ','],
+    [0x37, '.'], [0x38, '/'], [0x39, 'Caps', 'Lock'], [0x46, 'Print', 'screen'], [0x47, 'Scroll', 'Lock'], [0x48, 'Pause'],
+    [0x49, 'Insert'], [0x4a, 'Home'], [0x4b, 'PgUp', '', 'Page up'], [0x4c, 'Del', '', 'Delete'], [0x4d, 'End'],
+    [0x4e, 'PgDn', '', 'Page down'], [0x4f, '→', '', 'Right arrow'], [0x50, '←', '', 'Left arrow'],
+    [0x51, '↓', '', 'Down arrow'], [0x52, '↑', '', 'Up arrow'], [0x53, 'Num', 'Lock'], [0x54, '/', 'numpad'],
+    [0x55, '*', 'numpad'], [0x56, '−', 'numpad', 'Minus (numpad)'], [0x57, '+', 'numpad'], [0x58, 'Enter', 'numpad'],
+    [0x63, '.', 'numpad'], [0x64, '\\', 'ISO', '\\ (ISO key)'], [0x65, 'Menu'], [0x66, 'Power'], [0x67, '=', 'numpad'],
+    [0x74, 'Run'], [0x75, 'Help'], [0x76, 'Menu'], [0x77, 'Select'], [0x78, 'Stop'], [0x79, 'Again'], [0x7a, 'Undo'],
+    [0x7b, 'Cut'], [0x7c, 'Copy'], [0x7d, 'Paste'], [0x7e, 'Find'], [0x7f, 'Mute'], [0x80, 'Vol+'], [0x81, 'Vol−'],
+    [0x85, ',', 'numpad'],
+    [0xe0, 'Ctrl'], [0xe1, 'Shift'], [0xe2, 'Alt'], [0xe3, 'Super'], [0xe4, 'Ctrl', 'right', 'Right Ctrl'],
+    [0xe5, 'Shift', 'right', 'Right Shift'], [0xe6, 'AltGr', '', 'Right Alt (AltGr)'], [0xe7, 'Super', 'right', 'Right Super'],
+  ].forEach((x) => usage(...x));
+  for (let i = 0; i < 12; i++) { usage(0x3a + i, 'F' + (i + 1)); usage(0x68 + i, 'F' + (i + 13)); }
+  '1234567890'.split('').forEach((c, i) => usage(0x59 + i, c, 'numpad'));
+  for (let i = 0; i < 9; i++) { usage(0x87 + i, 'Intl', 'key', 'International key'); usage(0x90 + i, 'Lang', 'key', 'Language key'); }
+  const CONSUMER = {
+    0x30: ['Power'], 0x32: ['Sleep'], 0x6f: ['Bright+', 'screen'], 0x70: ['Bright−', 'screen'],
+    0xb0: ['Play'], 0xb1: ['Pause'], 0xb2: ['Record'], 0xb3: ['Fast', 'forward'], 0xb4: ['Rewind'], 0xb5: ['Next', 'track'],
+    0xb6: ['Prev', 'track'], 0xb7: ['Stop'], 0xb8: ['Eject'], 0xb9: ['Shuffle'], 0xbc: ['Repeat'], 0xcd: ['Play', 'Pause', 'Play/Pause'],
+    0xe2: ['Mute'], 0xe9: ['Vol+'], 0xea: ['Vol−'], 0x183: ['Media', 'player'], 0x18a: ['Mail'], 0x18f: ['Task', 'manager'],
+    0x192: ['Calc', '', 'Calculator'], 0x194: ['Files'], 0x196: ['Browser'], 0x19e: ['Lock', 'screen'],
+    0x221: ['Search', 'web'], 0x223: ['Web', 'home', 'Browser home'], 0x224: ['Back', 'web', 'Browser back'],
+    0x225: ['Forward', 'web', 'Browser forward'], 0x227: ['Reload'], 0x22a: ['Book', 'marks', 'Bookmarks'],
+    0x22d: ['Zoom in'], 0x22e: ['Zoom out'],
+  };
+  const part = (main, sub, label) => ({ main, sub: sub || '', label: label || (sub ? main + ' ' + sub : main) });
+  // The layers and profiles as they are written on the page (the firmware's names are internal).
+  const LAYER_TEXT = { base: 'Base', fn: 'Fn', mouse: 'Mouse', nav: 'Nav', nohrm: 'No mods', cmd: 'Command' };
+  const layerName = (l) => LAYER_TEXT[K.layer_names[l]] || 'Layer';
+  const SLOT_TEXT = { gaming: 'Gaming', typing: 'Typing', steno: 'Steno', raw: 'Raw' };
+  const slotName = (s) => SLOT_TEXT[K.slot_names[s]] || 'Profile';
+  const usagePart = (u) => {
+    // a mod-tap's hold may name a layer instead of a key
+    if (u >= K.layer_hold) return part(layerName(u - K.layer_hold));
+    const x = USAGE[u];
+    return x ? { main: x[0], sub: x[1], label: x[2] } : part('Other', 'key', 'A key without a name here');
+  };
+  // Mouse codes: 0-3 pointer, 4-5 wheel, 6-7 sideways wheel, 0x10 + n button n.
+  const MOUSE = [['Mouse ←'], ['Mouse →'], ['Mouse ↑'], ['Mouse ↓'], ['Wheel ↑'], ['Wheel ↓'], ['Wheel ←'], ['Wheel →']];
+  const BUTTONS = [['Click L', '', 'Left click'], ['Click R', '', 'Right click'], ['Click M', '', 'Middle click'],
+    ['Mouse', 'back', 'Mouse back button'], ['Mouse', 'forward', 'Mouse forward button']];
+  // Knob codes (knob::codes): keys whose repeat speed follows how deep they are pressed.
+  const KNOB = [['Vol+'], ['Vol−'], ['Bright+', 'screen'], ['Bright−', 'screen'], ['Scroll ↑'], ['Scroll ↓'],
+    ['Scroll →'], ['Scroll ←'], ['↑', '', 'Up arrow'], ['↓', '', 'Down arrow'], ['→', '', 'Right arrow'],
+    ['←', '', 'Left arrow'], ['LED+', 'brighter', 'LED brighter'], ['LED−', 'dimmer', 'LED dimmer']];
+  // Led codes (keymap::led).
+  const LED = [['LED', 'on/off', 'LEDs on/off'], ['LED+', 'brighter', 'LED brighter'], ['LED−', 'dimmer', 'LED dimmer'],
+    ['LED', 'mode', 'Next LED mode'], ['LED', 'depth', 'LED depth view']];
+  // Command ids the default command and nav layers send. What an id does is decided on the computer (keymux), so the
+  // legend names the command by the key it sits on by default.
+  const CMD_KEYS = ['Bksp', 'Space', 'Bksp', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ', ...'1234567890'];
+  const MODS = ['Ctrl', 'Shift', 'Alt', 'Super'];
+  const table = (t, i, other) => (t[i] ? part(...t[i]) : part(other));
+
+  // One action [kind, a, b, c] as { main, sub, label }: the big line on the cap, the small one ('' for none) and the
+  // full text (tooltip and key details).
+  function actionPart(a) {
     const k = K.action_kind;
     switch (a[0]) {
-      case k.TRANSPARENT: return '';
-      case k.NO_OP: return 'none';
-      case k.KEY: return usageLabel(a[1]);
+      case k.TRANSPARENT: return part('');
+      case k.NO_OP: return part('—', '', 'Does nothing');
+      case k.KEY: return usagePart(a[1]);
+      case k.SOCD: {
+        const p = usagePart(a[1]);
+        return { ...p, label: p.label + ' (against ' + usagePart(a[2]).label + ', the one pressed last wins)' };
+      }
       case k.KEY_MODS: {
-        const m = a[2];
-        const p = (m & 0x11 ? 'C+' : '') + (m & 0x22 ? 'S+' : '') + (m & 0x44 ? 'A+' : '') + (m & 0x88 ? 'G+' : '');
-        return p + usageLabel(a[1]);
+        const mods = MODS.filter((_, i) => a[2] & (0x11 << i)).join('+');
+        const p = usagePart(a[1]);
+        return part(p.main, mods, mods ? mods + '+' + p.label : p.label);
       }
-      case k.CONSUMER: { const u = a[1] | (a[2] << 8); return CONSUMER[u] || ('C' + u.toString(16)); }
-      case k.FN: return 'Fn';
-      case k.MOUSE_LAYER: return 'Mouse';
-      case k.BOOTLOADER: return 'Boot';
-      case k.TOGGLE_WASD: return 'WASD';
-      case k.MOUSE: return a[1] >= 0x10 ? 'Btn' + (a[1] - 0x10) : (MOUSE[a[1]] || 'Ms');
-      case k.MO: return 'MO ' + layerLabel(a[1]);
-      case k.TG: return 'TG ' + layerLabel(a[1]);
-      case k.TO: return 'TO ' + layerLabel(a[1]);
-      case k.MOD_TAP: return usageLabel(a[1]);
+      case k.CONSUMER: return table(CONSUMER, a[1] | (a[2] << 8), 'Media key');
+      case k.FN: return part('Fn', '', 'Fn (hold)');
+      case k.MOUSE_LAYER: return part('Mouse', 'hold', 'Mouse layer (hold)');
+      case k.BOOTLOADER: return part('Boot', 'loader', 'Bootloader (for flashing)');
+      case k.TOGGLE_WASD: return part('WASD', 'stick', 'WASD as analog stick on/off');
+      case k.MOUSE: return a[1] > 0x10 ? table(BUTTONS, a[1] - 0x11, 'Mouse button') : table(MOUSE, a[1], 'Mouse');
+      case k.MO: return part(layerName(a[1]), 'hold', layerName(a[1]) + ' layer (hold)');
+      case k.TG: return part(layerName(a[1]), 'toggle', layerName(a[1]) + ' layer (toggle)');
+      case k.TO: return part(layerName(a[1]), 'go to', 'Go to the ' + layerName(a[1]) + ' layer');
+      case k.MOD_TAP: {
+        const t = usagePart(a[1]), h = usagePart(a[2]);
+        return part(t.main, h.main, t.label + ' (tap), ' + h.label + ' (hold)');
+      }
       case k.TAP_DANCE: {
-        const v = a[1] | (a[2] << 8) | (a[3] << 16), p = v & 0xfff, kd = p >> 8, arg = p & 255;
-        return kd === 0 ? usageLabel(arg) : ['', 'MO ', 'TG ', 'TO ', 'OS '][kd] + (kd === 4 ? usageLabel(arg) : layerLabel(arg));
+        const v = a[1] | (a[2] << 8) | (a[3] << 16);
+        const one = (p) => {
+          const kd = p >> 8, arg = p & 255;
+          if (kd === 0) return usagePart(arg).main;
+          if (kd === 4) return 'one-shot ' + usagePart(arg).main;
+          return ['', 'hold', 'toggle', 'go to'][kd] + ' ' + layerName(arg);
+        };
+        const first = one(v & 0xfff), second = one(v >> 12);
+        return part(first, '2× ' + second, first + ', twice: ' + second);
       }
-      case k.ONE_SHOT: return 'OS ' + usageLabel(a[1]);
-      case k.CMD: return 'Cmd';
-      case k.PROFILE: return 'Prof ' + (K.slot_names[a[1]] || a[1]);
-      case k.SOCD: return usageLabel(a[1]);
-      case k.GAME_MODE: return 'Game';
-      case k.LED: return 'LED';
-      case k.KNOB: return 'Knob';
-      default: return '?';
+      case k.ONE_SHOT: { const p = usagePart(a[1]); return part(p.main, 'one-shot', p.label + ' (one-shot)'); }
+      case k.CMD: {
+        const key = CMD_KEYS[(a[1] | (a[2] << 8)) - 1];
+        return key ? part('PC cmd', key, 'Command "' + key + '" for the computer (keymux runs what you map to it)')
+          : part('PC cmd', 'custom', 'A command of your own for the computer (keymux)');
+      }
+      case k.PROFILE: {
+        const name = slotName(a[1]);
+        if (K.slot_names[a[1]] === 'typing') {
+          if (!a[2]) return part(name, 'profile', 'Typing profile (Gaming while game mode is on)');
+          const plain = K.layer_names[a[2]] === 'nohrm';
+          return part(name, plain ? 'no mods' : layerName(a[2]), name + ' profile, ' + (plain ? 'without home-row mods' : 'with the ' + layerName(a[2]) + ' layer'));
+        }
+        return part(name, 'profile', name + ' profile');
+      }
+      case k.GAME_MODE: return part('Game', 'mode', 'Game mode on/off');
+      case k.LED: return table(LED, a[1], 'LED');
+      case k.KNOB: return table(KNOB, a[1], 'Analog key');
+      default: return part('Other', '', 'An action this page does not know');
     }
   }
-  // The short form drawn on a key cap: { main, sub }. `main` is the big line (what the key sends, or the verb), `sub` a small
-  // second line ('' for none): a mod-tap shows its tap key big and its hold mod small, a layer key "hold" / "toggle" / "to"
-  // over the layer name, a profile key an arrow over the profile name. The full text is actionLabel (tooltip, key details).
-  function actionLegend(a) {
-    const k = K.action_kind;
-    switch (a[0]) {
-      case k.MO: return { main: 'hold', sub: layerLabel(a[1]) };
-      case k.TG: return { main: 'toggle', sub: layerLabel(a[1]) };
-      case k.TO: return { main: 'to', sub: layerLabel(a[1]) };
-      case k.MOD_TAP: return { main: usageLabel(a[1]), sub: usageLabel(a[2]) };
-      case k.TAP_DANCE: {
-        const v = a[1] | (a[2] << 8) | (a[3] << 16), p = v & 0xfff, kd = p >> 8, arg = p & 255;
-        return { main: kd === 0 ? usageLabel(arg) : ['', 'hold', 'toggle', 'to', 'one-shot'][kd], sub: kd === 0 ? 'dance' : (kd === 4 ? usageLabel(arg) : layerLabel(arg)) };
-      }
-      case k.ONE_SHOT: return { main: usageLabel(a[1]), sub: 'one-shot' };
-      case k.PROFILE: return { main: '\u2192', sub: K.slot_names[a[1]] || String(a[1]) };
-      default: return { main: actionLabel(a), sub: '' };
-    }
-  }
+  const actionLabel = (a) => actionPart(a).label;
+  const actionLegend = (a) => { const p = actionPart(a); return { main: p.main, sub: p.sub }; };
+
+  // A steno key's sound in the usual notation (K.steno_keys: the board's own stroke map, by key; '' is no steno key).
+  const STENO_WHAT = { '#': 'number key', '*': 'star', '+': 'join key', 'ə': 'schwa vowel' };
+  const stenoLegend = (s) => ({ label: 'Steno ' + s + (STENO_WHAT[s] ? ' (' + STENO_WHAT[s] + ')' : ''), layer: 0, main: s, sub: '' });
   // ---- fitting a legend to its cap: an estimate of the text width (an average glyph is GLYPH_EM of the font size, wide
   // enough for the widest letters), the largest size that fits (at most `base`, at least `min`), and when even the minimum
   // is too wide the text is cut with an ellipsis. Full text stays in the tooltip.
@@ -604,16 +667,20 @@ function makeLib(K) {
   }
   // Per key the action that wins on the layers that are on now (`on` bit mask), highest priority first, a later layer on
   // top at equal priority (the board's rule: the newest layer wins; the page cannot see the order, so the higher number).
-  // maps[layer][key] = [kind, a, b, c], null while a layer is not read yet. Returns [{ label, layer }] per key.
-  function resolveLegend(maps, on, priority) {
+  // maps[layer][key] = [kind, a, b, c], null while a layer is not read yet. Returns [{ label, layer, main, sub }] per key.
+  // In the steno slot the board takes its steno keys before any layer, so those show their sound whatever is held.
+  function resolveLegend(maps, on, priority, slot) {
     const order = [];
     for (let l = 0; l < K.num_layers; l++) if (l === 0 || (on & (1 << l))) order.push(l);
     order.sort((x, y) => (priority[y] - priority[x]) || (y - x));
+    const steno = K.slot_names[slot] === 'steno';
     return Array.from({ length: K.num_keys }, (_, i) => {
+      if (steno && K.steno_keys[i]) return stenoLegend(K.steno_keys[i]);
       for (const l of order) {
         const a = maps[l] && maps[l][i];
         if (!a || a[0] === K.action_kind.TRANSPARENT) continue;
-        return { label: actionLabel(a), layer: l, ...actionLegend(a) };
+        const { label, main, sub } = actionPart(a);
+        return { label, layer: l, main, sub };
       }
       return { label: '', layer: 0, main: '', sub: '' };
     });
@@ -742,7 +809,7 @@ function makeLib(K) {
     manualDisconnect() { this.manualOff = true; this.dev = null; }
   }
 
-  return { enc, decode, isEvent, statusName, Board, keyCal, keyLook, noteText, pressWait, calibrate, meter, DryMode, DryFollow, DRY_BEAT_MS, actionLabel, actionLegend, fitLegend, textWidth, resolveLegend, nextSelection, Poller, Connector, POLL };
+  return { enc, decode, isEvent, statusName, Board, keyCal, keyLook, noteText, pressWait, calibrate, meter, DryMode, DryFollow, DRY_BEAT_MS, actionLabel, actionLegend, layerName, slotName, fitLegend, textWidth, resolveLegend, nextSelection, Poller, Connector, POLL };
 }
 
 if (typeof module !== 'undefined') module.exports = { makeLib };

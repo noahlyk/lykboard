@@ -1436,6 +1436,7 @@ dependencies = [
  "embassy-usb",
  "embassy-usb-driver",
  "serde_json",
+ "steno-hands",
  "steno-keyengine",
  "steno-leds",
  "steno-protocol",

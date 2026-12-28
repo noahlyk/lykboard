@@ -2,6 +2,10 @@
 
 From the first routed board (2026-11-27) to now, by day, newest first. Numbers are from the commits, from `private/purchased.md` and from re-running the checks on the dates named; current status and open items are in `STATUS.md`. The keyboard PCB and the FR4 plate are ordered and shipped (12-13, 12-16); nothing has been assembled and no firmware has run on a board. `main` is pushed to the private `origin`; the repository is private and nothing is pushed without the owner's yes.
 
+## 2026-12-28 (WebHID page: readable key legends)
+
+- **Key legends are words.** No position names on the caps; the steno profile shows each key's sound (from `StenoMap::LYK`); every action (media, mouse, knob, LED, layer, profile, command keys) has a short legend instead of `Knob`, hex codes or internal layer names. The golden file now carries the steno map and every slot's default keymap, and `check-webhid.js` (119 -> 123 checks) checks every key of every layer. Page rendered in headless Firefox from the default keymaps; **not looked at against the board**.
+
 ## 2026-12-28 (board identity, brown-out guard, host tools package)
 
 - **USB serial = the board, not the firmware.** App, PoC image and bootloader report `LYK-` + the STM32's 96-bit unique ID in hex (28 characters, `usb_ids::serial`) instead of the firmware version, so keymux's per-board back-off and sync state (`docs/board-sync.md`) survives updates and two boards never share one. Older keymux `boards.json` entries named after a version are stale (`keymux board forget`). The version stays visible: `calib info` (app), the DFU interface name `lykboard bootloader <version>` (`dfu-util -l`), PoC vendor request `0x5F`. Host-tested (`common/tests/usb_serial.rs`, `winusb.rs` reads the serial back), compiled; **not run on a board**.

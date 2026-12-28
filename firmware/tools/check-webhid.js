@@ -43,6 +43,8 @@ const lib = mod.exports.makeLib(K);
 
 const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 const unhex = (h) => Uint8Array.from(h.match(/../g).map((x) => parseInt(x, 16)));
+// A key's position on the board (R3C12, T1): never written on a cap.
+const POSITION = /R\d+C\d+|^T[1-4]$/;
 const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('cannot find ' + what + ' in main.rs'); return +m[1]; };
 
 (async () => {
@@ -407,8 +409,8 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
       assert.ok(lib.actionLabel(a).length >= (g.main + g.sub).length - 3 || g.sub, 'the full label is kept');
     }
     assert.deepStrictEqual(lib.actionLegend([kind.MOD_TAP, 0x04, 0xe1, 0]), { main: 'a', sub: 'Shift' }, 'tap big, hold small');
-    assert.deepStrictEqual(lib.actionLegend([kind.MO, 5, 0, 0]), { main: 'hold', sub: 'cmd' });
-    assert.deepStrictEqual(lib.actionLegend([kind.PROFILE, 1, 0, 0]), { main: '\u2192', sub: 'typing' });
+    assert.deepStrictEqual(lib.actionLegend([kind.MO, 5, 0, 0]), { main: 'Command', sub: 'hold' });
+    assert.deepStrictEqual(lib.actionLegend([kind.PROFILE, 1, 0, 0]), { main: 'Typing', sub: 'profile' });
     const cut = lib.fitLegend('a-very-long-legend-text', capW, 4.2, 2.6);
     assert.ok(cut.text.endsWith('\u2026') && cut.size === 2.6);
     assert.deepStrictEqual(lib.fitLegend('a', capW, 4.2, 2.6), { text: 'a', size: 4.2 });
@@ -428,12 +430,92 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
   });
 
 
+  // ---- what the board ships with: every key of every layer of every profile reads as words
+  // Every slot's default layers as GetKeymap would give them (the Rust side wrote them): defaults[slot][layer][key].
+  const defaults = golden.default_keymaps.map((slot) => slot.map((hexLayer) => hexLayer.match(/.{8}/g).map((h) => Array.from(unhex(h)))));
+  const BAD = [
+    [/0x[0-9a-f]+/i, 'a hex code'], [/knob/i, '"Knob"'], [POSITION, 'a position name'], [/KC_|_|nohrm|\bMO\b|\bTG\b|\bTO\b|\bOS\b|HostCmd/, 'an internal name'],
+    [/^(base|fn|mouse|nav|cmd|gaming|typing|steno|raw|none|\?)$/, 'an internal name'], [/undefined|null|NaN|object/, 'a broken value'],
+  ];
+  const readable = (texts, what) => {
+    for (const t of texts) for (const [re, why] of BAD) assert.ok(!re.test(t), what + ' shows ' + why + ': ' + JSON.stringify(t));
+  };
+  const PRIO = [0, 2, 1, 1, 1, 1];
+  await test('legend: every key of every layer of every default profile is a readable word that fits its cap', () => {
+    const capW = JSON.parse(grab('data')).layout.keycap;
+    assert.strictEqual(defaults.length, K.num_slots);
+    defaults.forEach((maps, slot) => {
+      assert.strictEqual(maps.length, K.num_layers);
+      maps.forEach((layer, l) => {
+        assert.strictEqual(layer.length, K.num_keys);
+        lib.resolveLegend(maps, 1 | (1 << l), PRIO, slot).forEach((g, i) => {
+          const what = K.slot_names[slot] + '/' + K.layer_names[l] + ' key ' + K.key_ids[i];
+          assert.ok(g.main && g.label, what + ' has no legend');
+          // the action itself too: in the steno slot the sound hides what the layer holds
+          const own = layer[i][0] === K.action_kind.TRANSPARENT ? [] : [lib.actionLabel(layer[i]), lib.actionLegend(layer[i]).main, lib.actionLegend(layer[i]).sub];
+          readable([g.main, g.sub, g.label, ...own], what);
+          assert.ok(g.main !== 'Other' && !/Media key|does not know|without a name/.test(g.label), what + ' fell back: ' + g.label);
+          for (const [text, base, min] of [[g.main, g.sub ? 4.4 : 4.2, 2.6], [g.sub, 3, 2.2]]) {
+            if (text) assert.strictEqual(lib.fitLegend(text, capW, base, min).text, text, what + ' is cut off on the cap');
+          }
+        });
+      });
+    });
+  });
+  await test('legend: any action on any key reads as words (every kind and argument, unknown ones too)', () => {
+    const kind = K.action_kind;
+    const acts = [];
+    for (const kd of Object.values(kind)) {
+      for (let u = 0; u < 256; u++) acts.push([kd, u, 0, 0], [kd, u, 0x11, 0]);
+      for (let u = 0x100; u < 0x300; u++) acts.push([kd, u & 255, u >> 8, 0]);
+    }
+    for (let u = 0; u < 256; u++) acts.push([kind.MOD_TAP, 4, u, 0]);
+    for (let kd = 0; kd < 5; kd++) {
+      for (let u = 0; u < 256; u += 5) { const v = ((kd << 8) | u) * 4097; acts.push([kind.TAP_DANCE, v & 255, (v >> 8) & 255, v >> 16]); }
+    }
+    for (const a of acts) readable([lib.actionLabel(a), lib.actionLegend(a).main, lib.actionLegend(a).sub], JSON.stringify(a));
+  });
+  await test('legend: every keycode, media, LED, knob and mouse code the firmware and the CLI name has its own legend', () => {
+    const kc = fs.readFileSync(path.join(root, 'firmware/calib/src/kc.rs'), 'utf8');
+    const hidRs = fs.readFileSync(path.join(root, 'firmware/common/src/hid.rs'), 'utf8');
+    const list = (name) => kc.slice(kc.indexOf('const ' + name), kc.indexOf('\n];', kc.indexOf('const ' + name)));
+    const hkConst = (n) => Number(new RegExp('pub const ' + n + ': u8 = (0x[0-9A-F]+);').exec(hidRs)[1]);
+    const usages = [...list('KEYS:').matchAll(/\(\s*(0x[0-9A-F]+|hk::(\w+)),\s*"KC_/g)].map((m) => (m[2] ? hkConst(m[2]) : Number(m[1])));
+    const consumers = [...list('CONSUMER:').matchAll(/\((0x[0-9A-F]+),/g)].map((m) => Number(m[1]));
+    const mod = hidRs.slice(hidRs.indexOf('pub mod consumer'), hidRs.indexOf('\n}', hidRs.indexOf('pub mod consumer')));
+    consumers.push(...[...mod.matchAll(/: u16 = (0x[0-9A-F]+);/g)].map((m) => Number(m[1])));
+    assert.ok(usages.length > 100 && consumers.length > 35, 'the lists were read: ' + usages.length + ', ' + consumers.length);
+    const kind = K.action_kind;
+    for (const u of usages) assert.notStrictEqual(lib.actionLegend([kind.KEY, u, 0, 0]).main, 'Other', 'usage ' + u);
+    for (const u of consumers) assert.notStrictEqual(lib.actionLabel([kind.CONSUMER, u & 255, u >> 8, 0]), 'Media key', 'consumer ' + u);
+    for (let n = 0; n < 5; n++) assert.notStrictEqual(lib.actionLabel([kind.LED, n, 0, 0]), 'LED', 'LED code ' + n);
+    for (let n = 0; n < 14; n++) assert.notStrictEqual(lib.actionLabel([kind.KNOB, n, 0, 0]), 'Analog key', 'knob code ' + n);
+    for (const n of [0, 1, 2, 3, 4, 5, 6, 7, 0x11, 0x12, 0x13, 0x14, 0x15]) assert.ok(!/^Mouse( button)?$/.test(lib.actionLabel([kind.MOUSE, n, 0, 0])), 'mouse code ' + n);
+  });
+  await test('legend: the steno slot shows the steno sounds of the board, on every layer', () => {
+    const steno = K.slot_names.indexOf('steno'), typing = K.slot_names.indexOf('typing');
+    const shown = lib.resolveLegend(defaults[steno], 1, PRIO, steno);
+    const fn = lib.resolveLegend(defaults[steno], 3, PRIO, steno);
+    const at = (id) => K.key_ids.indexOf(id);
+    const want = { R4C2: 'S-', R3C3: 'T-', R4C3: 'K-', R3C4: 'P-', R4C4: 'W-', R3C5: 'H-', R4C5: 'R-', T1: 'A', T2: 'O', T3: 'E', T4: 'U',
+      R3C7: '*', R4C7: '*', R3C8: '-F', R4C8: '-R', R3C9: '-P', R4C9: '-B', R3C10: '-L', R4C10: '-G', R3C11: '-T', R4C11: '-S', R3C12: '-D',
+      R4C12: '-Z', R2C2: '#', R2C11: '#', R5C2: '#', R3C2: 'ə', R3C6: '+', R4C6: '+' };
+    for (const [id, sound] of Object.entries(want)) {
+      assert.strictEqual(shown[at(id)].main, sound, id);
+      assert.strictEqual(fn[at(id)].main, sound, id + ' with Fn held');
+    }
+    assert.strictEqual(K.steno_keys.filter(Boolean).length, 37, 'and no other key');
+    // outside the steno slot the same keys are what they type
+    assert.strictEqual(lib.resolveLegend(defaults[typing], 1, PRIO, typing)[at('R4C3')].main, 's');
+  });
+
   // ---- live page: layers and legends, selection, polling, connecting by itself
   const ans = (name) => golden.vectors.answers.find((a) => a.name === name);
   await test('layers: the active layers and the legend of a key come from the keymap pages the Rust side wrote', () => {
     const km = lib.decode(K.cmd.GET_KEYMAP, unhex(ans('keymap_page').bytes));
     assert.deepStrictEqual(km.actions.map(lib.actionLabel),
-      ['a', 'C+c', 'Mute', 'Fn', 'MO nav', 'Tab', '', 'none', 'Ms L', 'Prof typing', 'a', 'OS Shift', 'Cmd', 'Knob']);
+      ['a', 'Ctrl+c', 'Mute', 'Fn (hold)', 'Nav layer (hold)', 'Tab (tap), Shift (hold)', '', 'Does nothing', 'Mouse ←',
+        'Typing profile (Gaming while game mode is on)', 'a, twice: hold Fn', 'Shift (one-shot)', 'Command "D" for the computer (keymux runs what you map to it)', 'Bright+ screen']);
     const ly = lib.decode(K.cmd.GET_LAYERS, unhex(ans('layers').bytes));
     assert.strictEqual(ly.on, 3);
     assert.strictEqual(ly.priority.length, K.num_layers);
@@ -691,9 +773,9 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     await settle(600);
     assert.ok(d1.opened, 'the board opened without a click');
     assert.ok(/^connected/.test(ids.state.textContent), ids.state.textContent);
-    assert.ok(/layers on now: base \+ fn/.test(ids.layers.textContent), ids.layers.textContent);
+    assert.ok(/layers on now: Base \+ Fn/.test(ids.layers.textContent), ids.layers.textContent);
     const key0 = ids.map.children[0];
-    assert.strictEqual(key0.querySelector('text:not(.id)').textContent, 'a', 'the legend shows the Fn layer, live');
+    assert.strictEqual(key0.querySelector('text').textContent, 'a', 'the legend shows the Fn layer, live');
     assert.ok(!ids.connect.hidden, 'connect exists');
     assert.ok(ids.connect.disabled, 'connect is greyed out while connected');
     // dry mode, not raw keys: the board was asked for dry, never for key modes, and the pill says so
@@ -702,14 +784,14 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     assert.strictEqual(ids.dry.textContent, 'dry: keyboard sends nothing');
     assert.ok(/\bdry\b/.test(ids.dry.className));
     // holding Fn in dry mode: the layers answer changes and the legends follow live; letting go brings them back
-    const fnLegend = key0.querySelector('text:not(.id)').textContent;
+    const fnLegend = key0.querySelector('text').textContent;
     layerOn = 1; await settle(1500);
-    assert.notStrictEqual(key0.querySelector('text:not(.id)').textContent, fnLegend, 'the legend left the Fn layer');
+    assert.notStrictEqual(key0.querySelector('text').textContent, fnLegend, 'the legend left the Fn layer');
     layerOn = 3; await settle(1500);
-    assert.strictEqual(key0.querySelector('text:not(.id)').textContent, fnLegend, 'and back');
+    assert.strictEqual(key0.querySelector('text').textContent, fnLegend, 'and back');
     // every legend fits its cap, none is selectable
     for (const g of ids.map.children) {
-      const t = g.querySelector('text:not(.id)');
+      const t = g.querySelector('text');
       assert.ok(t.attrs.style && /font-size:[\d.]+px/.test(t.attrs.style), 'legend sized');
     }
     // Calibrate: no dialog; Cancel works during the rest countdown and tells the board
@@ -725,6 +807,13 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     assert.ok(/Cancelled/.test(ids.step.textContent), ids.step.textContent);
     assert.ok(!ids.calibrate.disabled && ids.cancel.disabled, 'back to idle');
     assert.ok(ids.dry.textContent === 'dry: keyboard sends nothing', 'dry stayed on');
+    // no cap carries a position name, and the tooltip on a key does not either
+    for (const g of ids.map.children) {
+      for (const q of ['text', 'text.sub', 'title']) assert.ok(!POSITION.test(g.querySelector(q).textContent), 'position name on a key: ' + g.querySelector(q).textContent);
+      assert.ok(!('text.id' in g._q) && !/class="id"/.test(g.innerHTML), 'the caps carry no id line');
+    }
+    // the fake board's active slot is steno: its steno keys show their sounds
+    assert.deepStrictEqual(ids.map.children.map((g) => g.querySelector('text').textContent).filter((t, i) => K.steno_keys[i]), K.steno_keys.filter(Boolean));
     // selection: click, click again, another key, Esc
     key0.fire('click'); await settle(60);
     assert.ok(/^R/.test(ids.keyinfo.textContent) || ids.keyinfo.textContent.includes(':'), ids.keyinfo.textContent);
@@ -741,7 +830,7 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     const d2 = mkDev();
     hidL.connect.forEach((f) => f({ device: d2 })); await settle(600);
     assert.ok(d2.opened && /^connected/.test(ids.state.textContent), 'reconnected by itself: ' + ids.state.textContent);
-    assert.ok(ids.map.children[0].querySelector('text:not(.id)').textContent === 'a', 'legend is back');
+    assert.ok(ids.map.children[0].querySelector('text').textContent === 'a', 'legend is back');
   });
 
   console.log(checks - failures + ' of ' + checks + ' checks pass');

@@ -27,5 +27,7 @@ embassy-usb-driver = { workspace = true }
 embassy-time = { workspace = true, features = ["std"] }
 embassy-futures = { workspace = true }
 steno-protocol = { workspace = true }
+# the page's golden file carries the board's steno stroke map (tests/webhid_golden.rs)
+steno-hands = { workspace = true }
 serde_json = "1.0.145"
 stm32-metapac = { version = "21.0.0", default-features = false, features = ["metadata", "stm32f723ve"] }

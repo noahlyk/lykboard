@@ -719,8 +719,11 @@ one has a small `×` in the cap. Calibrated and uncalibrated keys otherwise look
 worth knowing about a key (noisy, clipping, held-down noise) is in its details and in the table. While calibrating, a
 `✓` marks each key that has registered. Each key shows what it does on the layers that are on now, and the legend follows the board
 live (hold Fn and the keys change): the big line is what the key sends, a small second line the extra (a mod-tap shows its
-tap key big and its hold mod small, a layer key "hold / toggle / to" over the layer name, a profile key an arrow over
-the profile name). Long legends shrink to fit the cap; hover a key for the full text, click it for the details. Legend
+tap key big and its hold mod small, a layer key the layer name over "hold / toggle / go to", a profile key the profile
+name). Every action has a word for a legend (never a code or a key position; `check-webhid.js` fails otherwise). In the
+steno profile the steno keys show their sounds (`S- T- K- ... -Z`, `#`, `*`, `+`, `ə`) from the board's own stroke map,
+whatever layer is on; `—` is a key that does nothing. A command key reads "PC cmd" with the key it sits on by default:
+what it runs is set on the computer. Key positions (`R3C12`) are only in the details and the tables. Long legends shrink to fit the cap; hover a key for the full text, click it for the details. Legend
 text cannot be selected.
 
 While you are connected and the tab is in front, the board is in **dry mode** (yellow pill "dry: keyboard sends
