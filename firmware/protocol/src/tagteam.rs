@@ -52,6 +52,9 @@ pub mod cmd {
     /// Board to host, unasked: a stroke for keymux while the brain's dictionary is rewritten
     /// (`crate::dict::HandoffStroke`).
     pub const HANDOFF_STROKE: u8 = 0x8E;
+    /// Board to host, unasked: what a stroke the brain translated typed, for keymux's overlay only
+    /// ([`super::StrokeEcho`]).
+    pub const STROKE_ECHO: u8 = 0x8F;
     /// The range this module owns.
     pub const FIRST: u8 = 0x80;
     pub const LAST: u8 = 0xBF;
@@ -140,6 +143,38 @@ pub mod caps {
     pub const STROKE_HANDOFF: u32 = 1 << 9;
     /// The board answers 0x8D, its settings fingerprint (version 3).
     pub const SETTINGS_SYNC: u32 = 1 << 10;
+    /// The board sends each stroke its brain translated with what it typed (0x8F), so keymux can show it.
+    pub const STROKE_ECHO: u32 = 1 << 11;
+}
+
+/// Text bytes one [`StrokeEcho`] carries.
+pub const ECHO_TEXT: usize = REPORT_LEN - 9;
+
+/// What a stroke typed on the board (0x8F, unasked, only with [`caps::STROKE_ECHO`] agreed; display only):
+/// `[1]` flags (bit 0 more pieces of the same output follow, bit 1 the text is a key combination)
+/// `[2..6]` stroke bits (keymux's; 0: not known) `[6..8]` backspaces `[8]` length `[9..]` UTF-8.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StrokeEcho<'a> {
+    pub more: bool,
+    pub combo: bool,
+    pub bits: u32,
+    pub backspaces: u16,
+    pub text: &'a [u8],
+}
+
+impl StrokeEcho<'_> {
+    /// Text past [`ECHO_TEXT`] bytes is cut.
+    pub fn encode(&self) -> [u8; REPORT_LEN] {
+        let mut r = [0u8; REPORT_LEN];
+        r[0] = cmd::STROKE_ECHO;
+        r[1] = u8::from(self.more) | u8::from(self.combo) << 1;
+        r[2..6].copy_from_slice(&self.bits.to_le_bytes());
+        r[6..8].copy_from_slice(&self.backspaces.to_le_bytes());
+        let n = self.text.len().min(ECHO_TEXT);
+        r[8] = n as u8;
+        r[9..9 + n].copy_from_slice(&self.text[..n]);
+        r
+    }
 }
 
 /// The capabilities both sides have.

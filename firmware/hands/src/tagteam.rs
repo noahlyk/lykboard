@@ -259,7 +259,7 @@ impl TagTeam {
             | caps::BOARD_KEYMAP
             | caps::SETTINGS_SYNC;
         if self.fitted {
-            c |= caps::BRAIN_UPDATE | caps::ROM_LOADER | caps::STROKE_HANDOFF;
+            c |= caps::BRAIN_UPDATE | caps::ROM_LOADER | caps::STROKE_HANDOFF | caps::STROKE_ECHO;
         }
         // The brain cannot translate while its dictionary is rewritten: steno is not on the board then
         if alive && self.brain.caps & sl::caps::ENGINE != 0 && !self.dict_updating() {
@@ -285,9 +285,45 @@ impl TagTeam {
         )
     }
 
-    /// Strokes go to keymux now: a dictionary update runs and keymux agreed to the handoff.
-    pub fn handing_off(&self, now_ms: u32) -> bool {
-        self.dict_updating() && self.agreed(true, now_ms) & caps::STROKE_HANDOFF != 0
+    /// Strokes go to keymux now: the brain cannot translate them (booting, reset, silent, no dictionary, or its
+    /// dictionary being rewritten) and keymux agreed to the handoff. `alive`: the link to the brain is up.
+    pub fn handing_off(&self, alive: bool, now_ms: u32) -> bool {
+        let ready =
+            alive && self.up && self.brain.caps & sl::caps::ENGINE != 0 && !self.dict_updating();
+        !ready && self.agreed(alive, now_ms) & caps::STROKE_HANDOFF != 0
+    }
+
+    /// What a brain answer typed, for keymux's overlay. Display only: dropped rather than crowding out the other
+    /// reports.
+    fn echo(
+        &mut self,
+        bits: u32,
+        backspaces: u16,
+        text: &str,
+        more: bool,
+        combo: bool,
+        now_ms: u32,
+    ) {
+        if self.agreed(true, now_ms) & caps::STROKE_ECHO == 0 {
+            return;
+        }
+        let count = sl::text_pieces(text, tt::ECHO_TEXT).count().max(1);
+        if self.out_len + count > OUTBOX - 2 {
+            self.reports_dropped += 1;
+            return;
+        }
+        let mut pieces = sl::text_pieces(text, tt::ECHO_TEXT);
+        for i in 0..count {
+            let report = tt::StrokeEcho {
+                more: more || i + 1 < count,
+                combo,
+                bits,
+                backspaces: if i == 0 { backspaces } else { 0 },
+                text: pieces.next().unwrap_or("").as_bytes(),
+            }
+            .encode();
+            self.push(report);
+        }
     }
 
     /// The jobs agreed with keymux now (0 when keymux is not there).
@@ -509,7 +545,7 @@ impl TagTeam {
             }
             cmd::DICT_STATUS..=cmd::DICT_CLEAR => self.dict_request(link, r, alive, now_ms),
             cmd::SETTINGS_FINGERPRINT => Some(self.settings.encode(r[1])),
-            cmd::UNICODE | cmd::STENO_COMMAND | cmd::HANDOFF_STROKE => {
+            cmd::UNICODE | cmd::STENO_COMMAND | cmd::HANDOFF_STROKE | cmd::STROKE_ECHO => {
                 Some(short(r[0], status::BAD_ARGUMENT))
             }
             other => Some(short(other, status::UNKNOWN_COMMAND)),
@@ -794,6 +830,22 @@ impl TagTeam {
                 self.brain.detail = detail;
             }
             Event::Ack { code, .. } => self.on_ack(link, code, now_ms),
+            Event::Output {
+                backspaces,
+                text,
+                more,
+            } => self.echo(
+                link.answered_stroke(),
+                backspaces,
+                text,
+                more,
+                false,
+                now_ms,
+            ),
+            Event::Command {
+                kind: sl::CommandKind::KeyCombo,
+                text,
+            } => self.echo(link.answered_stroke(), 0, text, false, true, now_ms),
             Event::DictReply { report } => {
                 // The answer to the request in flight (a late one, after a timeout, is dropped)
                 if self
@@ -958,8 +1010,20 @@ impl TagTeam {
                 self.push(steno_protocol::dict::answer(c, st, 0, id));
             }
         }
-        // Stroke handoff: while the brain's dictionary is rewritten and keymux takes them, strokes go to keymux
-        link.set_divert(self.handing_off(now_ms));
+        // Stroke handoff: while the brain cannot translate and keymux takes them, strokes go to keymux
+        let handing_off = self.handing_off(alive, now_ms);
+        link.set_divert(handing_off);
+        // Strokes queued for a brain that was lost go first: they are older
+        while handing_off && let Some(bits) = link.take_unsent() {
+            self.push(
+                steno_protocol::dict::HandoffStroke {
+                    bits,
+                    repeat: 0,
+                    time_ms: now_ms,
+                }
+                .encode(),
+            );
+        }
         while let Some((bits, repeat, time_ms)) = link.take_handed() {
             self.push(
                 steno_protocol::dict::HandoffStroke {

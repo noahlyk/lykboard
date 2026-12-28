@@ -28,8 +28,13 @@ the board answers with its own. A job runs only when both sides set its bit.
 | 0-6 | `CMD_KEYS`, `PROFILE_EVENTS`, `UNICODE`, `STENO_ON_BOARD`, `SOLVER_OFFLOAD`, `BRAIN_UPDATE`, `ROM_LOADER` | as before (protocol 6) |
 | 7 | `DICT_OVERLAY` | the brain is up and reports link cap `DICT_OVERLAY` (it has an overlay) |
 | 8 | `BOARD_KEYMAP` | always: the board's typed output is final (it runs the owner's keymaps, layers, mod-taps itself) |
-| 9 | `STROKE_HANDOFF` | the firmware drives a brain: during a full dictionary push it sends strokes to keymux (below) |
+| 9 | `STROKE_HANDOFF` | the firmware drives a brain: while the brain cannot translate it sends strokes to keymux (below) |
 | 10 | `SETTINGS_SYNC` | always: the board answers `0x8D` (settings fingerprint) |
+| 11 | `STROKE_ECHO` | the firmware drives a brain: it reports what each stroke typed (`0x8F`, below) |
+
+**The caps are not fixed for a connection.** `STENO_ON_BOARD`, `DICT_OVERLAY` and `SOLVER_OFFLOAD` follow the brain,
+which is up seconds after the board and can reset on its own. keymux sends the hello again every second while
+`STENO_ON_BOARD` is missing and every 5 s otherwise, and takes the new set and brain firmware as they come.
 
 Version 3 adds bits 7-10 and the commands 0x88-0x8E. A version-2 peer sets none of them and ignores them; nothing
 else in the hello changed. The vendor protocol stays 6 (these are additions in its tag-team range, as the LED
@@ -279,10 +284,10 @@ overlay.
 on a computer without keymux) counts as newer. The loser stays in the log. **Offline edits**: the overlay keeps the
 board's state on any computer; board edits are pulled at the next connect, file edits go out in step 4.
 
-### Steno during a full push: stroke handoff
+### Steno while the brain cannot translate: stroke handoff
 
-While the brain rewrites `dict` it cannot translate (today it types each stroke as its raw keys). With
-`STROKE_HANDOFF` agreed, the board instead sends each stroke to keymux and keymux translates it with its own engine
+The brain cannot translate while it boots or is reset, while it is silent, without a dictionary, and while `dict` is
+rewritten. With `STROKE_HANDOFF` agreed, the board sends each stroke to keymux and keymux translates it with its own engine
 and types the result through its own virtual keyboard (the board's keyboard is not grabbed):
 
 | code | name | board to host, unasked, no answer |
@@ -290,8 +295,21 @@ and types the result through its own virtual keyboard (the board's keyboard is n
 | 0x8E | Stroke | `[1]` 0 `[2..6]` stroke bits (keymux's bits, as on the SPI link) `[6]` repeat (0 struck, 1 first repeat, 2 later) `[7..11]` the board's clock, ms |
 
 The board withdraws `STENO_ON_BOARD` from the agreed set for the push (`BrainStatus` `[31..35]`) and hands strokes
-over from the first stroke after the push's begin to the last before the brain comes back. keymux types nothing of
-the board's otherwise. Without keymux, strokes stay raw keys as before.
+over from the first stroke after the push's begin to the last before the brain comes back; strokes queued for a brain
+that was lost go too. keymux types nothing of the board's otherwise. Without keymux, the steno keys are plain keys
+while the brain is down, as before.
+
+### What the board's strokes typed: keymux's overlay
+
+With `STROKE_ECHO` agreed the board sends, after it has queued the typing, what the brain's answer did:
+
+| code | name | board to host, unasked, no answer |
+|---|---|---|
+| 0x8F | StrokeEcho | `[1]` bit 0 more pieces follow, bit 1 the text is a key combination `[2..6]` stroke bits (0: not known) `[6..8]` backspaces `[8]` length `[9..]` UTF-8 (55 bytes a report) |
+
+keymux only shows it (overlay tape and keyboard); it types nothing from it. A stroke that types nothing and presses
+nothing (a mode change) is not echoed; engine commands come as `0x86`, and keymux runs the overlay's own
+(`overlay_control:...`) itself. The overlay shows the steno layer while the heartbeat reports the steno profile.
 
 ## Full pushes faster
 

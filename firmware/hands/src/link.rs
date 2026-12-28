@@ -174,7 +174,15 @@ pub struct HandsLink {
     /// Strokes handed off and not yet taken: bits, repeat, time
     handed: [(u32, u8, u32); HANDOFF],
     handed_len: usize,
+    /// The strokes last sent, by frame `seq`: which stroke an answer is for
+    sent: [(u16, u32); SENT],
+    sent_at: usize,
+    /// The stroke the last [`Event::Output`] or command was for (0: not known)
+    answered: u32,
 }
+
+/// Sent strokes remembered for [`HandsLink::answered_stroke`] (the brain holds a few behind one keymux reads).
+const SENT: usize = 8;
 
 /// Handed-off strokes held until the tag-team handler takes them.
 pub const HANDOFF: usize = 8;
@@ -269,7 +277,15 @@ impl HandsLink {
             divert: false,
             handed: [(0, 0, 0); HANDOFF],
             handed_len: 0,
+            sent: [(0, 0); SENT],
+            sent_at: 0,
+            answered: 0,
         }
+    }
+
+    /// The stroke bits the brain's last output or command answered (0: not known).
+    pub const fn answered_stroke(&self) -> u32 {
+        self.answered
     }
 
     /// Hand strokes to keymux instead of the brain (or stop): the brain's dictionary is being rewritten.
@@ -551,6 +567,10 @@ impl HandsLink {
                 .or_else(|| self.pop().map(Carried::Item));
             if let Some(w) = next {
                 seq = self.seq.next();
+                if let Carried::Item(Item::Stroke { bits, .. }) = w {
+                    self.sent[self.sent_at] = (seq, bits);
+                    self.sent_at = (self.sent_at + 1) % SENT;
+                }
                 self.in_flight = Some(InFlight {
                     what: w,
                     seq,
@@ -650,6 +670,13 @@ impl HandsLink {
             && header.ack == f.seq
         {
             self.in_flight = None;
+        }
+        if let Message::Output { stroke_seq, .. } | Message::Command { stroke_seq, .. } = message {
+            self.answered = self
+                .sent
+                .iter()
+                .find(|(seq, bits)| *seq == stroke_seq && *bits != 0)
+                .map_or(0, |&(_, bits)| bits);
         }
         let text = |b: &'a [u8]| core::str::from_utf8(b).unwrap_or("");
         match message {

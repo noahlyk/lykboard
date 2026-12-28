@@ -557,6 +557,8 @@ mod task {
             }
             // Engine commands, offload questions, update acks, the brain's state
             tagteam.on_event(hands, &ev, now);
+            // A brain lost in this exchange: what it never got goes to keymux, if it takes strokes
+            tagteam.poll(hands, now);
             // The vendor task sends reports and saves a changed setting
             if tagteam.reports_waiting() > 0 || matches!(ev, Event::Command { .. }) {
                 OUT.signal(());

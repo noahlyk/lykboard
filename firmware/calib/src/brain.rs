@@ -1746,6 +1746,121 @@ mod tests {
         assert_eq!(sim.type_stroke("TKOG"), "dog");
     }
 
+    /// keymux's hello with `caps`; the board's caps in answer.
+    fn keymux_hello(sim: &Sim, caps: u32) -> u32 {
+        let h = tagteam::Hello {
+            version: tagteam::TAGTEAM_VERSION,
+            caps,
+            blob_id: 0,
+            dict_version: 0,
+            board_fw: b"keymux 2.0",
+            brain_fw: &[],
+        };
+        tagteam::Hello::decode(&sim.exchange(&h.encode(), Duration::from_secs(1)).unwrap())
+            .unwrap()
+            .caps
+    }
+
+    /// The board for `ms` with keymux's heartbeat going, and what it sent unasked.
+    fn reports_for(sim: &Sim, ms: u32) -> Vec<[u8; REPORT_LEN]> {
+        let mut seen = Vec::new();
+        for _ in 0..ms {
+            sim.step();
+            let now = *sim.now.borrow();
+            sim.tt.borrow_mut().host_seen(now);
+            while let Some(r) = sim.tt.borrow_mut().take_report() {
+                seen.push(r);
+            }
+        }
+        seen
+    }
+
+    fn handed(reports: &[[u8; REPORT_LEN]]) -> Vec<u32> {
+        reports
+            .iter()
+            .filter_map(|r| steno_protocol::dict::HandoffStroke::decode(r).ok())
+            .map(|h| h.bits)
+            .collect()
+    }
+
+    fn lyk(stroke: &str) -> u32 {
+        steno_engine::layout::Layout::lyk()
+            .parse_stroke(stroke)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_brain_that_is_not_up_hands_strokes_to_keymux_and_takes_them_back_when_it_is() {
+        let caps = tagteam::caps::STENO_ON_BOARD
+            | tagteam::caps::STROKE_HANDOFF
+            | tagteam::caps::BOARD_KEYMAP;
+        // The board just booted: keymux's hello comes before the brain's
+        let sim = Sim::new(true, 0);
+        sim.off_until.set(500);
+        assert_eq!(keymux_hello(&sim, caps) & tagteam::caps::STENO_ON_BOARD, 0);
+        assert_eq!(reports_for(&sim, 5), Vec::<[u8; REPORT_LEN]>::new());
+        assert!(
+            sim.hands.borrow().diverting(),
+            "steno keys still make strokes"
+        );
+        assert!(sim.hands.borrow_mut().stroke(lyk("KAT"), 0, 6));
+        assert_eq!(handed(&reports_for(&sim, 50)), [lyk("KAT")]);
+        // The brain comes up: the same hello now says steno is on the board, and it translates
+        sim.run_until_up();
+        assert_eq!(reports_for(&sim, 50), Vec::<[u8; REPORT_LEN]>::new());
+        assert!(!sim.hands.borrow().diverting());
+        assert_ne!(keymux_hello(&sim, caps) & tagteam::caps::STENO_ON_BOARD, 0);
+        assert_eq!(sim.type_stroke("TKOG"), "dog");
+        // The brain resets under a running keymux: a stroke it never answered is not lost
+        let now = *sim.now.borrow();
+        sim.off_until.set(now + 6000);
+        assert!(sim.hands.borrow_mut().stroke(lyk("KAT"), 0, now));
+        assert_eq!(handed(&reports_for(&sim, 4000)), [lyk("KAT")]);
+        assert!(sim.hands.borrow().diverting());
+        assert_eq!(keymux_hello(&sim, caps) & tagteam::caps::STENO_ON_BOARD, 0);
+    }
+
+    #[test]
+    fn without_keymux_a_brain_that_is_not_up_takes_no_strokes_elsewhere() {
+        let sim = Sim::new(true, 0);
+        sim.off_until.set(u32::MAX);
+        sim.settle(100);
+        assert!(!sim.hands.borrow().diverting(), "plain keys, as before");
+    }
+
+    #[test]
+    fn what_a_stroke_typed_on_the_board_is_echoed_for_keymux_when_it_asks() {
+        let sim = Sim::new(true, 0);
+        sim.run_until_up();
+        let without = tagteam::caps::STENO_ON_BOARD | tagteam::caps::STROKE_HANDOFF;
+        let echoes = |sim: &Sim, stroke: &str| {
+            let now = *sim.now.borrow();
+            assert!(sim.hands.borrow_mut().stroke(lyk(stroke), 0, now));
+            reports_for(sim, 100)
+                .into_iter()
+                .filter(|r| r[0] == tagteam::cmd::STROKE_ECHO)
+                .collect::<Vec<_>>()
+        };
+        keymux_hello(&sim, without);
+        assert!(echoes(&sim, "KAT").is_empty(), "an older keymux gets none");
+        keymux_hello(&sim, without | tagteam::caps::STROKE_ECHO);
+        let got = echoes(&sim, "TKOG");
+        assert_eq!(got.len(), 1);
+        let want = tagteam::StrokeEcho {
+            more: false,
+            combo: false,
+            bits: lyk("TKOG"),
+            backspaces: 0,
+            text: b" dog",
+        };
+        assert_eq!(got[0], want.encode());
+        // An undo: the characters it takes back
+        let got = echoes(&sim, "*");
+        assert_eq!(got.len(), 1);
+        assert_eq!(&got[0][2..6], &lyk("*").to_le_bytes());
+        assert_eq!(u16::from_le_bytes([got[0][6], got[0][7]]), 4);
+    }
+
     #[test]
     fn a_failed_chunk_ends_the_job_and_steno_goes_on() {
         let sim = Sim::new(true, 0);

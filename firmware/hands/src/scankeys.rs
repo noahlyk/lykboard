@@ -345,9 +345,11 @@ impl ScanKeys {
         }
         let report = steno_profile && mode.reports();
         let was = self.mode.mode();
-        let steno_mode = self
-            .mode
-            .update(steno_profile && !machine, link.alive(ms), !any_down);
+        let steno_mode = self.mode.update(
+            steno_profile && !machine,
+            link.alive(ms) || link.diverting(),
+            !any_down,
+        );
         if was == Mode::Plain && steno_mode == Mode::Steno {
             link.key(typed::ENTERED);
         }
