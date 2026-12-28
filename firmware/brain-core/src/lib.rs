@@ -2,6 +2,7 @@
 //! the SPI slave, the IRQ line, flash mapping and the partitions around it.
 //!
 //! - [`link`]: the brain's side of the SPI link.
+//! - [`diag`]: the link's counters and pads for the brain's UART log.
 //! - [`steno`]: strokes through keymux's translator and lyk's solver into what to type.
 //! - [`update`]: A/B images and data partitions written from link chunks.
 //! - [`ota`]: which app slot an image update writes and activates.
@@ -22,6 +23,7 @@
 
 extern crate alloc;
 
+pub mod diag;
 pub mod link;
 pub mod ota;
 pub mod partitions;

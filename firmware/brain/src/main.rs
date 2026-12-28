@@ -2,8 +2,9 @@
 //! the STM32F723 (ARCHITECTURE.md 5). Everything that is not the chip is `steno-brain-core` and is tested on the
 //! host; this file is the glue: clocks, heap, SPI slave with DMA, the IRQ line, the flash partitions.
 //!
-//! COMPILED, NOT RUN (2026-12-06: esp-hal 1.2.3, esp-rtos 0.4, esp-storage 0.10, esp-bootloader-esp-idf 0.6, Xtensa
-//! toolchain from `espup`): `make brain-build`. Nothing here has run on a chip: README.md lists what is unverified.
+//! esp-hal 1.2.3, esp-rtos 0.4, esp-storage 0.10, esp-bootloader-esp-idf 0.6, Xtensa toolchain from `espup`:
+//! `make brain-build`. Boots on the chip (2026-12-27, `brain bootlog`) up to the link; the SPI link itself is not
+//! yet seen working: its `link:` log lines (README.md) say where it stops. README.md lists what is unverified.
 //!
 //! Pins (brain side; must match pcb/brain-pins.md): SPI2 (FSPI) slave on GPIO12 SCK, GPIO11 MOSI (from the F723),
 //! GPIO13 MISO, GPIO10 CS; GPIO9 IRQ out (low: a frame waits), GPIO14 IRQ in from the F723. GPIO0 and EN are the
@@ -48,6 +49,7 @@ use esp_hal::spi::slave::Spi;
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal::{dma_rx_buffer, dma_tx_buffer};
 use flash::Source;
+use steno_brain_core::diag::LinkStats;
 use steno_brain_core::session::{Identity, Session};
 use steno_brain_core::steno::{Brain, Solver};
 use steno_protocol::link::FRAME_LEN;
@@ -150,6 +152,8 @@ async fn main(_spawner: Spawner) {
     let mut brain = Brain::new(dict, solver);
     let mut session = Session::new();
 
+    log::info!("engine ready");
+
     // The link: SPI slave with DMA, full duplex, one FRAME_LEN frame each way per transfer
     let mut rx = dma_rx_buffer!(FRAME_LEN).expect("rx buffer");
     let mut tx = dma_tx_buffer!(FRAME_LEN).expect("tx buffer");
@@ -165,6 +169,7 @@ async fn main(_spawner: Spawner) {
         peripherals.GPIO14,
         InputConfig::default().with_pull(Pull::Up),
     );
+    link_hw::setup();
 
     let mut caps = steno_brain_core::caps(have_dict, have_solver);
     if flash::FLASH_4BYTE_WRITES {
@@ -179,6 +184,7 @@ async fn main(_spawner: Spawner) {
         have_dict,
     };
     let mut frame = [0u8; FRAME_LEN];
+    let mut stats = LinkStats::new();
     loop {
         // Have the next frame ready before the F723 clocks
         session.link.next_frame(now_ms(), &mut frame);
@@ -192,14 +198,28 @@ async fn main(_spawner: Spawner) {
         }
         let transfer = match spi.transfer(FRAME_LEN, rx, FRAME_LEN, tx) {
             Ok(t) => t,
-            Err((_, s, r, t)) => {
+            Err((e, s, r, t)) => {
                 spi = s;
                 rx = r;
                 tx = t;
+                if stats.on_arm_error() {
+                    log::warn!(
+                        "link: spi.transfer failed: {e:?} (error {} of these)",
+                        stats.arm_errors
+                    );
+                }
+                stats.sample(link_hw::pads());
+                beat(&mut stats, irq_out.is_set_low());
                 Timer::after(Duration::from_millis(1)).await;
                 continue;
             }
         };
+        if stats.on_armed() {
+            log::info!(
+                "link: SPI2 slave armed (mode 0, {FRAME_LEN} B each way), pads {}",
+                link_hw::pads()
+            );
+        }
         // Only now, with the slave armed, tell the F723 that a frame waits (an IRQ before this would have it clock
         // into a slave that is not listening)
         if session.link.wants_irq() {
@@ -211,6 +231,8 @@ async fn main(_spawner: Spawner) {
         // a commit's CRC pass, a silent F723 ending an update, the restart once a committed update's ack is out
         while !transfer.is_done() {
             Timer::after(Duration::from_micros(50)).await;
+            stats.sample(link_hw::pads());
+            beat(&mut stats, irq_out.is_set_low());
             let now = now_ms();
             session.service(&mut store, &identity, now);
             if session.reboot_due(now) {
@@ -225,6 +247,124 @@ async fn main(_spawner: Spawner) {
         irq_out.set_high();
         let mut incoming = [0u8; FRAME_LEN];
         incoming.copy_from_slice(&rx.as_slice()[..FRAME_LEN]);
+        if stats.on_done(&incoming, link_hw::last_bits()) {
+            log::info!(
+                "link: first transfer done, {} bits, F723 sent {:02x?}",
+                stats.last_bits,
+                &incoming[..8]
+            );
+        }
         session.on_frame(&mut brain, &mut store, &identity, now_ms(), &incoming);
+    }
+}
+
+/// The link's heartbeat line on the UART log, when one is due ([`LinkStats::beat_due`]).
+fn beat(stats: &mut LinkStats, irq_out_low: bool) {
+    if !stats.beat_due(now_ms()) {
+        return;
+    }
+    log::info!(
+        "link: armed {} done {} framed {} arm-errors {} | samples {} CS-low {} HOST_IRQ-low {} SCK-high {} \
+         MISO-low-in-CS {} | last {} bits, began {:02x?} | pads {} IRQ_OUT {} | {}",
+        stats.armed,
+        stats.done,
+        stats.framed,
+        stats.arm_errors,
+        stats.polls,
+        stats.cs_low,
+        stats.host_irq_low,
+        stats.sck_high,
+        stats.miso_low_in_cs,
+        stats.last_bits,
+        stats.last_head,
+        link_hw::pads(),
+        u8::from(!irq_out_low),
+        stats.verdict()
+    );
+}
+
+/// The link's registers, read (and two bits set) without the driver: what esp-hal configured, checked on the chip.
+mod link_hw {
+    use esp_hal::gpio::{InputSignal, OutputSignal};
+    use esp_hal::peripherals::{GPIO, IO_MUX, RTC_IO, SPI2};
+    use steno_brain_core::diag::{Pads, pin};
+
+    /// The link's pads now (`GPIO_IN_REG`; a read, nothing changes).
+    pub fn pads() -> Pads {
+        Pads::from_gpio_in(GPIO::regs().in_().read().bits())
+    }
+
+    /// The SPI2 slave's bit count of the last transfer (`SPI_SLV_DATA_BITLEN`).
+    pub fn last_bits() -> u32 {
+        SPI2::regs().slave1().read().slv_data_bitlen().bits()
+    }
+
+    /// After the driver set the link up: log the routing it chose (IO_MUX function, input enable, the GPIO
+    /// matrix entries, the RTC mux, SPI2's registers) and make two changes ESP-IDF's slave driver makes and esp-hal
+    /// 1.2.3 leaves out on the S3: `SPI_USR_MISO` / `SPI_USR_MOSI` on (`spi_slave_hal_enable_data_line`), and
+    /// MISO's pad input enabled so the pads read back what the brain drives (input only, the output is untouched).
+    pub fn setup() {
+        let io = IO_MUX::regs();
+        let rtc = RTC_IO::regs();
+        for (n, name) in [
+            (pin::IRQ_OUT, "IRQ_OUT"),
+            (pin::CS, "CS"),
+            (pin::MOSI, "MOSI"),
+            (pin::SCK, "SCK"),
+            (pin::MISO, "MISO"),
+            (pin::HOST_IRQ, "HOST_IRQ"),
+        ] {
+            let r = io.gpio(n as usize).read();
+            let t = rtc.touch_pad(n as usize).read();
+            log::info!(
+                "link: GPIO{n} {name}: IO_MUX function {} input {} pull-up {} pull-down {} drive {}, RTC mux {}",
+                r.mcu_sel().bits(),
+                u8::from(r.fun_ie().bit()),
+                u8::from(r.fun_wpu().bit()),
+                u8::from(r.fun_wpd().bit()),
+                r.fun_drv().bits(),
+                u8::from(t.mux_sel().bit())
+            );
+        }
+        let gpio = GPIO::regs();
+        for (sig, name) in [
+            (InputSignal::FSPICS0 as usize, "FSPICS0"),
+            (InputSignal::FSPICLK as usize, "FSPICLK"),
+            (InputSignal::FSPID as usize, "FSPID"),
+        ] {
+            let c = gpio.func_in_sel_cfg(sig).read();
+            log::info!(
+                "link: {name} in: through the matrix {} from GPIO{} inverted {}",
+                u8::from(c.sel().bit()),
+                c.in_sel().bits(),
+                u8::from(c.in_inv_sel().bit())
+            );
+        }
+        let o = gpio.func_out_sel_cfg(pin::MISO as usize).read();
+        log::info!(
+            "link: GPIO13 out: signal {} (FSPIQ {}), output enable from {}",
+            o.out_sel().bits(),
+            OutputSignal::FSPIQ as usize,
+            if o.oen_sel().bit() {
+                "GPIO_ENABLE"
+            } else {
+                "the peripheral"
+            }
+        );
+        let spi = SPI2::regs();
+        spi.user()
+            .modify(|_, w| w.usr_miso().set_bit().usr_mosi().set_bit());
+        io.gpio(pin::MISO as usize)
+            .modify(|_, w| w.fun_ie().set_bit());
+        log::info!(
+            "link: SPI2 user {:#010x} ctrl {:#010x} slave {:#010x} misc {:#010x} dma_conf {:#010x} clk_gate {:#010x}",
+            spi.user().read().bits(),
+            spi.ctrl().read().bits(),
+            spi.slave().read().bits(),
+            spi.misc().read().bits(),
+            spi.dma_conf().read().bits(),
+            spi.clk_gate().read().bits()
+        );
+        log::info!("link: pads {}", pads());
     }
 }

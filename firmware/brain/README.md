@@ -157,3 +157,19 @@ until it is checked; `espflash write-bin` meanwhile).
 - Log output: `esp-println` `auto` prints on USB Serial/JTAG once a host is seen on it, else on UART0, which is wired to
   the F723's USART2.
 
+## The link in the log (`lykboard-calib brain bootlog`)
+
+The board keeps clocking the SPI link while `brain bootlog` reads the UART, so the boot log shows the brain's side of a
+running link (`src/main.rs`, counters in `steno-brain-core::diag`):
+
+- once at start: `engine ready`, then each link pad's IO_MUX function, input enable, pulls and RTC mux, the GPIO
+  matrix entries for FSPICS0 / FSPICLK / FSPID and GPIO13's output, SPI2's registers, the pads' levels;
+- `link: SPI2 slave armed` the first time `spi.transfer` arms; `link: spi.transfer failed: <error>` (the first 5);
+  `link: first transfer done, N bits, F723 sent [..]` when the F723 first clocks a frame through;
+- every second (every 10 s after 2 min): armed / done / framed / arm-error counts, pad samples taken while armed with
+  CS low, HOST_IRQ low, SCK high and MISO low while CS was low, the last transfer's bit count and first bytes, the
+  pads now, and a one-line verdict naming the line that never moves.
+
+Two settings esp-hal 1.2.3 leaves out and ESP-IDF's slave driver makes are set after the driver: `SPI_USR_MISO` and
+`SPI_USR_MOSI` (`spi_slave_hal_enable_data_line`); MISO's pad input is enabled so the pads read back what is driven.
+
