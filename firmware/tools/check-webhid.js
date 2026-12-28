@@ -106,7 +106,7 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
       assert.ok(!seen.has(name), name + ' twice');
       seen.add(name);
     }
-    assert.strictEqual(K.plover.map.length, 36);
+    assert.strictEqual(K.plover.map.length, 37);
   });
   await test('plover: the steno slot\'s mode is read with one request, as the Rust session says', async () => {
     const m = mockBoard(golden.sessions.plover_read);

@@ -426,7 +426,9 @@ fn the_steno_profile_types_nothing_from_keys_that_are_not_steno_keys() {
     assert_eq!(b.slot(), TYPING);
 }
 
-/// keymux's `qwerty` preset with the owner's overrides: the star on Y and H, the join key on T and G.
+/// keymux's `qwerty` preset with the owner's overrides (`config.ron`'s steno layer `layout_overrides`, the Glove80's
+/// too): the star on Y and H, the join key on T and G, the vowel key ə on Q (the preset's `S-|Q` gives way), `#` on Z
+/// as well as on the number row.
 #[test]
 fn the_steno_keys_are_keymuxes() {
     let at = |id: &str| StenoMap::LYK.bits(idx(id));
@@ -434,7 +436,11 @@ fn the_steno_keys_are_keymuxes() {
     assert_eq!(at(H), bit::STAR);
     assert_eq!(at("R3C6"), bit::JOIN);
     assert_eq!(at(G), bit::JOIN);
-    assert_eq!(at("R3C2"), bit::S);
+    assert_eq!(at("R3C2"), bit::SCHWA);
+    assert_eq!(at("R4C2"), bit::S);
+    assert_eq!(at("R5C2"), bit::NUM);
+    // keymux's default keeps Q as S-
+    assert_eq!(StenoMap::PLOVER.bits(idx("R3C2")), bit::S);
 }
 
 fn strokes(b: &Board) -> usize {

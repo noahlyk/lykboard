@@ -267,12 +267,14 @@ Without a live brain the steno profile types plain letters (so keymux or Plover 
 
 ```
  1..0 = #
- Q S-   W T-   E P-   R H-   T +    Y *    U -F   I -P   O -L   P -T   [ -D
+ Q ə    W T-   E P-   R H-   T +    Y *    U -F   I -P   O -L   P -T   [ -D
  A S-   S K-   D W-   F R-   G +    H *    J -R   K -B   L -G   ; -S   ' -Z
+ Z #
  thumbs:  Space A   Enter O   |   Del E   Bksp U
 ```
 
-`+` is the join key. A stroke is sent when all its keys are up. Text is typed as US QWERTY keycodes
+As the owner's keymux steno layer has it (its `layout_overrides`, the Glove80's too): `+` is the join key, `ə` (on `Q`)
+is lyk's vowel key, `S-` is `A` alone and `Z` is a second `#`. A stroke is sent when all its keys are up. Text is typed as US QWERTY keycodes
 ([other characters](#text-on-another-computer)).
 
 As in keymux:
@@ -284,7 +286,7 @@ As in keymux:
 - **Hand typing** on this keyboard (any profile but gaming, the Tab tap in steno included) is followed: spacing carries
   on, `*` takes it back.
 - History, capitals and spacing survive a profile switch. The top-left key is also `{:normal}`.
-- `{:outline:...}`, `{:surround:...}`, `{:normal}`, `{:retro_join}`, `{:engine:toggle}`, key combos and media keys
+- `{:outline:...}`, `{:surround:...}`, `{:normal}`, `{:retro_join}`, `{:retro_space}`, `{:engine:toggle}`, key combos and media keys
   work with no software on the PC.
 
 ### While in steno
@@ -300,7 +302,7 @@ As in keymux:
 
 The board can tell the PC which steno keys are down, on its own USB interface (the one Plover calls "Plover HID": usage page
 `0xFF50`, usage `0x4C56`, report ID `0x50`, one 64-bit bitmap sent whenever a key goes down or up; the PC builds the strokes).
-The 8 bytes are one big-endian number with `S1-` as the top bit, as Plover and QMK read them: `S- T- K-` is
+The 8 bytes are one big-endian number with `S1-` as the top bit, as Plover and QMK read them: `S- T- K-` (`A W S`) is
 `50 E0 00 00 00 00 00 00 00`, `*` on `Y` is `50 00 40 00 00 00 00 00 00`.
 Plover can then do the steno, or a tool can show the hand (keymux's diagram) while the brain does the steno on the board. Off
 until you turn it on, and **nothing here has run on a board or against a real Plover**.
@@ -324,13 +326,16 @@ Which board key is which Plover HID key:
 
 | Board keys | Plover HID key |
 |---|---|
-| `Q` (top row) / `A` (home row) `S-` | `S1-` / `S2-` |
+| `A` (`S-`) | `S1-` |
 | `W S E D R F` | `T- K- P- W- H- R-` |
 | thumbs `Space Enter` / `Del Bksp` | `A- O-` / `-E -U` |
 | `Y` / `H` `*` | `*1` / `*2` |
 | `U J I K O L P ; [ '` | `-F -R -P -B -L -G -T -S -D -Z` |
-| `1` .. `0` | `#1` .. `#9`, `#A` (Plover treats every `#` as its number key) |
+| `1` .. `0`, `Z` | `#1` .. `#9`, `#A`, `#B` (Plover treats every `#` as its number key) |
 | the join keys `T` / `G` (`+`) | `X1` / `X2` (Plover leaves them unmapped; the board's engine owns what `+` means) |
+| the vowel key `Q` (`ə`) | `X3` (unmapped too) |
+
+keymux reads the `X` keys once its `plover_hid` keys name them: `"X1": "+", "X2": "+", "X3": "ə"`.
 
 ### Depth strokes (optional, off)
 
@@ -410,6 +415,7 @@ Only with the PC (they type nothing without it):
 |---|---|
 | `{:run:NAME}` (your screenshot stroke) | the command runs on the PC; the name goes to keymux when connected |
 | `{:shell:...}` | never leaves the board |
+| `{:add_translation}` (your add stroke) | keymux opens its add window and saves the entry; the board sync brings it back to the board |
 | lookup, suggestions, tape, overlay, preview strokes | no screen |
 | forgetting text on window change or mouse click | the board sees only its own keys: after clicking elsewhere, `*` and `{:retro_join}` still think the old text is there; tap an arrow key to clear it |
 

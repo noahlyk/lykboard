@@ -2,8 +2,9 @@
 //!
 //! The map follows keymux's default QWERTY steno layout (`keymux/src/steno/layouts/qwerty.ron`, Plover's keyboard
 //! machine) on this board's keys, with the vowels on the tilted thumb pairs as `layout/layout.html` marks them
-//! (`A O | E U`). [`StenoMap::LYK`] is lyk's, as the owner's keymux builds it: the star on `Y` and `H`, the
-//! join key `+` (bit 23) on `T` and `G`.
+//! (`A O | E U`). [`StenoMap::LYK`] is lyk's, as the owner's keymux builds it (`config.ron`'s steno layer, the
+//! Glove80's too): the star on `Y` and `H`, the join key `+` (bit 23) on `T` and `G`, the vowel key `ə` (bit 24) on
+//! `Q` (`S-` is `A` alone) and the number bar `#` also on `Z`.
 //!
 //! A stroke ends when every key is up (keymux's `ChordState`); a key that shares its bits with another held key
 //! (`Q` and `A` are both `S-`) releases only the bits no other held key still presses.
@@ -46,12 +47,13 @@ pub mod bit {
     pub const NUM: u32 = 1 << 22;
     /// lyk's join key.
     pub const JOIN: u32 = 1 << 23;
+    /// lyk's vowel key `ə` (keymux's second extra key).
+    pub const SCHWA: u32 = 1 << 24;
 }
 
 /// (key id, stroke bits) shared by both maps.
 const COMMON: &[(&str, u32)] = &[
     ("R4C2", bit::S),   // A
-    ("R3C2", bit::S),   // Q
     ("R3C3", bit::T),   // W
     ("R4C3", bit::K),   // S
     ("R3C4", bit::P),   // E
@@ -84,19 +86,22 @@ const COMMON: &[(&str, u32)] = &[
     ("R2C11", bit::NUM),
 ];
 
-/// keymux's default: the star on T, G, H and Y.
-const PLOVER_STAR: &[(&str, u32)] = &[
+/// keymux's default: `Q` is `S-` too, the star on T, G, H and Y.
+const PLOVER_KEYS: &[(&str, u32)] = &[
+    ("R3C2", bit::S),
     ("R3C6", bit::STAR),
     ("R4C6", bit::STAR),
     ("R4C7", bit::STAR),
     ("R3C7", bit::STAR),
 ];
-/// lyk's: the star on Y and H, the join key on T and G.
+/// lyk's (the owner's keymux `layout_overrides`): the star on Y and H, the join key on T and G, `ə` on Q, `#` on Z too.
 const LYK_KEYS: &[(&str, u32)] = &[
     ("R3C7", bit::STAR),
     ("R4C7", bit::STAR),
     ("R3C6", bit::JOIN),
     ("R4C6", bit::JOIN),
+    ("R3C2", bit::SCHWA),
+    ("R5C2", bit::NUM),
 ];
 
 /// Stroke bits by key index; 0 for a key that is not a steno key.
@@ -122,7 +127,7 @@ const fn build(a: &[(&str, u32)], b: &[(&str, u32)]) -> StenoMap {
 
 impl StenoMap {
     /// keymux's default QWERTY steno layout on this board.
-    pub const PLOVER: Self = build(COMMON, PLOVER_STAR);
+    pub const PLOVER: Self = build(COMMON, PLOVER_KEYS);
     /// lyk's.
     pub const LYK: Self = build(COMMON, LYK_KEYS);
 

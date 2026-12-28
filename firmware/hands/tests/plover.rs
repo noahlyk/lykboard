@@ -19,7 +19,7 @@ use steno_hands::scankeys::{Depths, ScanKeys};
 use steno_protocol::link::FRAME_LEN;
 use util::*;
 
-const Q: &str = "R3C2"; // S1-
+const SL: &str = "R4C2"; // A: S1-
 const W: &str = "R3C3"; // T-
 const S: &str = "R4C3"; // K-
 const Y: &str = "R3C7"; // *1
@@ -52,7 +52,7 @@ fn drain(link: &mut HandsLink, from_ms: u32) -> Vec<[u8; FRAME_LEN]> {
 
 /// A hand's worth of strokes: a stroke, a star, a number, the join key, a held key with another tapped over it.
 fn script(b: &mut Board) {
-    b.chord(&[Q, W, S]);
+    b.chord(&[SL, W, S]);
     b.tap(Y);
     b.chord(&[NUM2, W]);
     b.tap(JOIN);
@@ -80,7 +80,7 @@ fn reports_are_golden_bytes_for_a_stroke_a_star_a_number_and_the_join_keys() {
     let mut b = steno_board(true, Mode::Machine);
     // S- T- K-, pressed in order and let go in reverse: keys 0, 1, 2 are the top bits of byte 1 (Plover reads the
     // 8 bytes as one big-endian number, key 0 the most significant bit)
-    b.chord(&[Q, W, S]);
+    b.chord(&[SL, W, S]);
     assert_eq!(
         b.plover,
         [
@@ -130,7 +130,7 @@ fn reports_are_golden_bytes_for_a_stroke_a_star_a_number_and_the_join_keys() {
 #[test]
 fn no_report_without_a_change() {
     let mut b = steno_board(true, Mode::Mirror);
-    b.set(Q, true);
+    b.set(SL, true);
     assert_eq!(b.plover.len(), 1);
     b.wait(500);
     assert_eq!(
@@ -142,7 +142,7 @@ fn no_report_without_a_change() {
     b.set("R6C11", true);
     b.set("R6C11", false);
     assert_eq!(b.plover.len(), 1);
-    b.set(Q, false);
+    b.set(SL, false);
     assert_eq!(b.plover.len(), 2);
     b.wait(500);
     assert_eq!(b.plover.len(), 2);
@@ -216,7 +216,7 @@ fn every_report_pairs_up_with_a_key_change_and_the_stream_ends_at_zero() {
 #[test]
 fn turning_the_mode_off_with_a_key_down_lets_it_go_once() {
     let mut b = steno_board(true, Mode::Mirror);
-    b.set(Q, true);
+    b.set(SL, true);
     b.set(W, true);
     assert_eq!(b.plover.last(), Some(&encode(0b11)));
     b.plover.clear();
@@ -225,7 +225,7 @@ fn turning_the_mode_off_with_a_key_down_lets_it_go_once() {
     assert_eq!(b.plover, [encode(0)], "one all-zero report");
     b.wait(20);
     b.set(W, false);
-    b.set(Q, false);
+    b.set(SL, false);
     b.wait(20);
     assert_eq!(b.plover, [encode(0)], "and nothing after it");
 }
@@ -234,7 +234,7 @@ fn turning_the_mode_off_with_a_key_down_lets_it_go_once() {
 fn leaving_steno_with_a_key_down_lets_it_go_and_the_release_sends_nothing_more() {
     for mode in [Mode::Mirror, Mode::Machine] {
         let mut b = steno_board(false, mode);
-        b.set(Q, true);
+        b.set(SL, true);
         b.set(W, true);
         assert_eq!(b.plover.last(), Some(&encode(0b11)));
         b.plover.clear();
@@ -246,13 +246,13 @@ fn leaving_steno_with_a_key_down_lets_it_go_and_the_release_sends_nothing_more()
             [encode(0)],
             "{mode:?}: the host sees both keys up"
         );
-        b.set(Q, false);
+        b.set(SL, false);
         b.set(W, false);
         b.wait(20);
         assert_eq!(b.plover, [encode(0)], "{mode:?}: the releases send nothing");
         // typing works again, and sends no reports
         b.plover.clear();
-        b.tap(Q);
+        b.tap(SL);
         assert!(b.plover.is_empty());
         assert!(!b.seen.is_empty());
     }
@@ -262,7 +262,7 @@ fn leaving_steno_with_a_key_down_lets_it_go_and_the_release_sends_nothing_more()
 fn a_key_held_when_steno_is_entered_is_reported_only_after_it_has_come_up() {
     let mut b = Board::in_slot(TYPING, false);
     set_mode(&mut b, Mode::Mirror);
-    b.set(Q, true);
+    b.set(SL, true);
     b.host(STENO);
     assert_eq!(b.slot(), STENO);
     b.wait(20);
@@ -273,16 +273,16 @@ fn a_key_held_when_steno_is_entered_is_reported_only_after_it_has_come_up() {
     b.set(W, true);
     assert_eq!(b.plover, [encode(0b10)], "only the key pressed in steno");
     b.set(W, false);
-    b.set(Q, false);
+    b.set(SL, false);
     b.plover.clear();
-    b.set(Q, true);
+    b.set(SL, true);
     assert_eq!(b.plover, [encode(0b1)]);
 }
 
 #[test]
 fn leaving_machine_mode_with_a_key_held_does_not_type_it() {
     let mut b = steno_board(false, Mode::Machine);
-    b.set(Q, true);
+    b.set(SL, true);
     assert!(b.seen.is_empty());
     set_mode(&mut b, Mode::Off);
     b.wait(20);
@@ -290,16 +290,16 @@ fn leaving_machine_mode_with_a_key_held_does_not_type_it() {
         b.seen.is_empty(),
         "the held key stays out until it is let go"
     );
-    b.set(Q, false);
-    b.set(Q, true);
-    b.set(Q, false);
+    b.set(SL, false);
+    b.set(SL, true);
+    b.set(SL, false);
     assert!(!b.seen.is_empty(), "then it types again");
 }
 
 #[test]
 fn the_boot_protocol_and_calibration_report_nothing_and_let_go() {
     let mut b = steno_board(false, Mode::Mirror);
-    b.set(Q, true);
+    b.set(SL, true);
     b.plover.clear();
     b.boot_protocol = true;
     b.scan();
@@ -309,7 +309,7 @@ fn the_boot_protocol_and_calibration_report_nothing_and_let_go() {
     let mut link = util::link(true);
     let mut sk = ScanKeys::new();
     let mut keys = [false; NUM_KEYS];
-    keys[key_index(Q).unwrap()] = true;
+    keys[key_index(SL).unwrap()] = true;
     sk.scan_plover(&mut link, true, false, keys, None, Mode::Mirror, 2);
     assert_eq!(sk.take_plover(), Some(encode(1)));
     sk.scan_plover(&mut link, true, true, keys, None, Mode::Mirror, 3);
@@ -387,8 +387,8 @@ fn run_hand(mode: Mode, cfg: &DepthStrokeCfg, brain: bool) -> (Vec<(u32, u64)>, 
 #[test]
 fn the_key_state_is_the_depth_engines_when_depth_strokes_are_on_and_the_90_percent_state_when_off()
 {
-    // S = S2- (bit 23), T = T- (bit 1)
-    let (s2, t) = (1u64 << 23, 1u64 << 1);
+    // S (A) = S1- (bit 0), T = T- (bit 1)
+    let (s2, t) = (1u64 << 0, 1u64 << 1);
     // depth strokes off: the 90 % keys, so T stays down after S lifts
     let (off, _) = run_hand(Mode::Mirror, &DepthStrokeCfg::OFF, true);
     let bitmaps: Vec<u64> = off.iter().map(|x| x.1).collect();
@@ -444,6 +444,7 @@ fn the_table_agrees_with_the_capture_map() {
             "S1-" | "S2-" => bit::S,
             "*1" | "*2" => bit::STAR,
             "X1" | "X2" => bit::JOIN,
+            "X3" => bit::SCHWA,
             n if n.starts_with('#') => bit::NUM,
             "T-" => bit::T,
             "K-" => bit::K,

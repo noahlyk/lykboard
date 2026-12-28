@@ -120,13 +120,13 @@ pub const fn bit_named(name: &str) -> u8 {
 /// Our key (by id) to the protocol's key (by name). The only place this mapping lives; `docs/USAGE.md` ("Stroke map")
 /// has the same keys, and a test compares the two.
 ///
-/// Two keys of one steno key (`S-`, `*`) take the two protocol keys of it: the Q-row `S-` is `S1-` and the A-row
-/// `S-` is `S2-`; the `*` on `Y` is `*1`, on `H` it is `*2`. The ten number-row keys `1` .. `0` are `#1` and then
-/// `#2` .. `#A` (Plover treats every `#` as the number key). The two `+` join keys have no protocol key of their
-/// own: they take `X1` (`T`) and `X2` (`G`), which Plover leaves unmapped by default.
+/// Two keys of one steno key (`*`, `#`) take the protocol keys of it: the `*` on `Y` is `*1`, on `H` it is `*2`. The
+/// ten number-row keys `1` .. `0` are `#1` and then `#2` .. `#A`, the `#` on `Z` is `#B` (Plover treats every `#` as
+/// the number key). `S-` is `A` alone (`S1-`). lyk's keys have no protocol key of their own: the two `+` join keys
+/// take `X1` (`T`) and `X2` (`G`), the vowel key `ə` (`Q`) takes `X3`; Plover leaves them unmapped by default, and
+/// keymux reads them once its `plover_hid` keys name them (`"X1": "+", "X2": "+", "X3": "ə"`).
 pub const MAP: &[(&str, &str)] = &[
-    ("R3C2", "S1-"), // Q
-    ("R4C2", "S2-"), // A
+    ("R4C2", "S1-"), // A
     ("R3C3", "T-"),  // W
     ("R4C3", "K-"),  // S
     ("R3C4", "P-"),  // E
@@ -159,8 +159,10 @@ pub const MAP: &[(&str, &str)] = &[
     ("R2C9", "#8"),  // 8
     ("R2C10", "#9"), // 9
     ("R2C11", "#A"), // 0
+    ("R5C2", "#B"),  // Z
     ("R3C6", "X1"),  // T, the join key
     ("R4C6", "X2"),  // G, the join key
+    ("R3C2", "X3"),  // Q, the vowel key ə
 ];
 
 const NONE: u8 = 0xFF;
@@ -320,8 +322,8 @@ mod tests {
     }
 
     #[test]
-    fn map_has_thirty_six_distinct_keys_and_bits() {
-        assert_eq!(MAP.len(), 36);
+    fn map_has_thirty_seven_distinct_keys_and_bits() {
+        assert_eq!(MAP.len(), 37);
         let mut seen = 0u64;
         for (id, name) in MAP {
             assert!(key_index(id).is_some(), "{id}");
@@ -329,7 +331,7 @@ mod tests {
             assert_eq!(seen & (1 << b), 0, "{name} twice");
             seen |= 1 << b;
         }
-        assert_eq!((0..NUM_KEYS).filter(|k| is_key(*k)).count(), 36);
+        assert_eq!((0..NUM_KEYS).filter(|k| is_key(*k)).count(), 37);
     }
 
     /// Plover's own reading of a report (opensteno/plover `plover/machine/plover_hid.py`, `_parse` and `_send`):
@@ -362,14 +364,21 @@ mod tests {
 
     #[test]
     fn golden_reports() {
-        // S- T- K-: the Q-row S-, W (T-), S (K-): keys 0, 1, 2 are the top three bits of byte 1
-        let stroke = bitmap(&keys(&["R3C2", "R3C3", "R4C3"]));
+        // S- T- K-: A (S-), W (T-), S (K-): keys 0, 1, 2 are the top three bits of byte 1
+        let stroke = bitmap(&keys(&["R4C2", "R3C3", "R4C3"]));
         assert_eq!(stroke, named(&["S1-", "T-", "K-"]));
         assert_eq!(encode(stroke), [0x50, 0xE0, 0, 0, 0, 0, 0, 0, 0]);
-        // the A-row S- is S2- (key 23): the low bit of byte 3
+        // nothing is S2- (key 23)
+        assert!(MAP.iter().all(|(_, name)| *name != "S2-"));
+        // the vowel key ə on Q is X3 (key 40): the top bit of byte 6
         assert_eq!(
-            encode(bitmap(&keys(&["R4C2"]))),
-            [0x50, 0, 0, 0x01, 0, 0, 0, 0, 0]
+            encode(bitmap(&keys(&["R3C2"]))),
+            [0x50, 0, 0, 0, 0, 0, 0x80, 0, 0]
+        );
+        // the # on Z is #B (key 36): byte 5 0x08
+        assert_eq!(
+            encode(bitmap(&keys(&["R5C2"]))),
+            [0x50, 0, 0, 0, 0, 0x08, 0, 0, 0]
         );
         // a star: Y is *1 (key 9, byte 2 0x40), H is *2 (key 24, the top bit of byte 4)
         assert_eq!(
@@ -509,12 +518,12 @@ mod tests {
         let mut r = Reporter::new();
         let none = keys(&[]);
         assert_eq!(r.step(true, &none), None, "nothing down, nothing sent");
-        let a = keys(&["R3C2"]);
+        let a = keys(&["R4C2"]);
         assert_eq!(r.step(true, &a), Some(encode(1)));
         for _ in 0..100 {
             assert_eq!(r.step(true, &a), None, "same keys, no report");
         }
-        let ab = keys(&["R3C2", "R3C3"]);
+        let ab = keys(&["R4C2", "R3C3"]);
         assert_eq!(r.step(true, &ab), Some(encode(0b11)));
         assert_eq!(r.step(true, &a), Some(encode(1)));
         assert_eq!(r.step(true, &none), Some(encode(0)));
@@ -543,12 +552,12 @@ mod tests {
     #[test]
     fn a_key_held_when_reporting_starts_stays_out_until_up() {
         let mut r = Reporter::new();
-        let held = keys(&["R3C2"]);
+        let held = keys(&["R4C2"]);
         assert_eq!(r.step(false, &held), None);
         // reporting starts with the key still down: nothing
         assert_eq!(r.step(true, &held), None);
         // another key goes down: only that one is reported
-        let two = keys(&["R3C2", "R3C3"]);
+        let two = keys(&["R4C2", "R3C3"]);
         assert_eq!(r.step(true, &two), Some(encode(0b10)));
         // the first key comes up and goes down again: it counts now
         assert_eq!(r.step(true, &keys(&["R3C3"])), None);

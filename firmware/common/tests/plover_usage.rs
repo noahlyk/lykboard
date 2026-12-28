@@ -43,6 +43,7 @@ fn steno_key(protocol: &str) -> &str {
         "S1-" | "S2-" => "S-",
         "*1" | "*2" => "*",
         "X1" | "X2" => "+",
+        "X3" => "ə",
         // the page writes the vowels bare
         "A-" => "A",
         "O-" => "O",
@@ -56,7 +57,7 @@ fn steno_key(protocol: &str) -> &str {
 #[test]
 fn the_table_is_the_usage_stroke_map() {
     let usage = usage_map();
-    assert_eq!(usage.len(), 36, "{usage:?}");
+    assert_eq!(usage.len(), 37, "{usage:?}");
     let mut covered = [false; NUM_KEYS];
     for (label, stroke) in &usage {
         // the key(s) whose base-layer legend is this label and that are in the table
@@ -83,8 +84,8 @@ fn the_table_is_the_usage_stroke_map() {
 #[test]
 fn the_two_keys_of_one_steno_key_take_its_two_protocol_keys() {
     let bit = |id: &str| BIT_NAMES[usize::from(bit_of(key_index(id).unwrap()).unwrap())];
-    // Q row S- is S1-, A row S- is S2-
-    assert_eq!((bit("R3C2"), bit("R4C2")), ("S1-", "S2-"));
+    // S- is A alone (S1-); Q is lyk's vowel key ə (X3)
+    assert_eq!((bit("R4C2"), bit("R3C2")), ("S1-", "X3"));
     // the star on Y is *1, on H is *2
     assert_eq!((bit("R3C7"), bit("R4C7")), ("*1", "*2"));
     // the join keys: T is X1, G is X2
@@ -95,7 +96,9 @@ fn the_two_keys_of_one_steno_key_take_its_two_protocol_keys() {
         names,
         ["#1", "#2", "#3", "#4", "#5", "#6", "#7", "#8", "#9", "#A"]
     );
+    // and Z is #B
+    assert_eq!(bit("R5C2"), "#B");
     // thumbs A O | E U
     assert_eq!(["T1", "T2", "T3", "T4"].map(bit), ["A-", "O-", "-E", "-U"]);
-    assert_eq!(MAP.len(), 36);
+    assert_eq!(MAP.len(), 37);
 }
