@@ -11,6 +11,9 @@
 //!   merged flash image (bootloader, partition table, app: `espflash save-image --merge`) written at `--offset`
 //!   (default 0); `otadata` is erased so the brain boots the first app slot (`--keep-otadata` keeps it). Both are
 //!   read back as an MD5 by the ROM and compared.
+//! - `brain bootlog`: what the brain prints on its UART while it boots from flash (ROM, ESP-IDF bootloader, the app's
+//!   log or panic), through the same path: ROM loader, sync, an RTC watchdog reset (registers only, no flash
+//!   command), then the UART read for `--seconds`. Writes nothing to the flash.
 //!
 //! Every image is checked here before it is sent (the dictionary and the lexicon open with their CRC).
 
@@ -28,6 +31,7 @@ brain (rev B, through the board; vendor protocol 6):
   brain flash IMAGE            app image (espflash save-image) into the other A/B slot; the brain restarts into it
   brain recover IMAGE [--offset 0x0] [--baud 921600] [--keep-otadata] [--flash-mb 128]
                                through the brain's ROM loader: a merged image (bootloader + table + app) at OFFSET
+  brain bootlog [--seconds 5]  the brain's boot log from its UART (ROM, bootloader, app log or panic); writes no flash
   dict push DICT [--version N] packed dictionary (steno-dict-pack) into the dict partition
   lexicon push FILE            solver lexicon: a flat image (steno-lexicon-pack) or lyk's 05-lyk-solver.bin
   unicode [auto|linux|windows|mac|ascii]
@@ -50,6 +54,9 @@ pub enum Cmd {
         baud: u32,
         keep_otadata: bool,
         flash_mb: u32,
+    },
+    BootLog {
+        seconds: u32,
     },
     DictPush {
         file: String,
@@ -94,7 +101,10 @@ pub fn parse(group: &str, args: &[String]) -> Result<Cmd, String> {
     let mut positional = None;
     let mut i = 1;
     while i < words.len() {
-        if matches!(words[i], "--offset" | "--baud" | "--version" | "--flash-mb") {
+        if matches!(
+            words[i],
+            "--offset" | "--baud" | "--version" | "--flash-mb" | "--seconds"
+        ) {
             i += 2;
             continue;
         }
@@ -125,6 +135,9 @@ pub fn parse(group: &str, args: &[String]) -> Result<Cmd, String> {
             baud: flag("--baud")?.unwrap_or(921_600),
             keep_otadata: words.contains(&"--keep-otadata"),
             flash_mb: flag("--flash-mb")?.unwrap_or(128),
+        }),
+        ("brain", Some("bootlog")) => Ok(Cmd::BootLog {
+            seconds: flag("--seconds")?.unwrap_or(5).clamp(1, 120),
         }),
         ("dict", Some("push")) => Ok(Cmd::DictPush {
             file: need(positional)?,
@@ -415,6 +428,8 @@ struct Rom<'a> {
     slip: Slip<4096>,
     /// Responses read but not yet asked for
     responses: std::collections::VecDeque<Response>,
+    /// Every byte read while waiting for responses, when set (the boot log that follows a reset)
+    capture: Option<Vec<u8>>,
 }
 
 impl Rom<'_> {
@@ -454,6 +469,9 @@ impl Rom<'_> {
                 }
             }
             let data = self.call(RomOp::Read, 0, &[])?;
+            if let Some(c) = self.capture.as_mut() {
+                c.extend_from_slice(&data);
+            }
             for b in data.iter().copied() {
                 if let Some(frame) = self.slip.feed(b)
                     && let Some(r) = Response::parse(frame)
@@ -490,6 +508,39 @@ impl Rom<'_> {
                 r.error
             ))
         }
+    }
+
+    /// Sync with the ROM loader (it prints its banner first; sync until it answers), then drop the extra answers.
+    fn sync(&mut self) -> Result<(), String> {
+        let mut synced = false;
+        for _ in 0..20 {
+            let mut bytes = Vec::new();
+            esp_rom::sync(&mut |b| bytes.push(b));
+            self.send(&bytes)?;
+            if self
+                .response(esp_rom::op::SYNC, Duration::from_millis(150))
+                .is_ok_and(|r| r.ok())
+            {
+                synced = true;
+                break;
+            }
+        }
+        if !synced {
+            return Err("the ROM loader does not answer (EN / GPIO0 / UART wiring?)".into());
+        }
+        // It answers a sync several times: let the rest come and drop them
+        std::thread::sleep(Duration::from_millis(50));
+        for _ in 0..64 {
+            let data = self.call(RomOp::Read, 0, &[])?;
+            if data.is_empty() {
+                break;
+            }
+            for b in data {
+                let _ = self.slip.feed(b);
+            }
+        }
+        self.responses.clear();
+        Ok(())
     }
 
     /// Asks the ROM for the MD5 of what the flash now holds at `offset` and compares it with `data`'s.
@@ -565,30 +616,11 @@ pub fn recover(
         w,
         slip: Slip::new(),
         responses: std::collections::VecDeque::new(),
+        capture: None,
     };
     rom.call(RomOp::Enter, ROM_BAUD, &[])?;
     let result = (|| -> Result<(), String> {
-        // The ROM prints its banner first; sync until it answers
-        let mut synced = false;
-        for _ in 0..20 {
-            let mut bytes = Vec::new();
-            esp_rom::sync(&mut |b| bytes.push(b));
-            rom.send(&bytes)?;
-            if rom
-                .response(esp_rom::op::SYNC, Duration::from_millis(150))
-                .is_ok_and(|r| r.ok())
-            {
-                synced = true;
-                break;
-            }
-        }
-        if !synced {
-            return Err("the ROM loader does not answer (EN / GPIO0 / UART wiring?)".into());
-        }
-        // It answers a sync several times: let the rest come and drop them
-        std::thread::sleep(Duration::from_millis(50));
-        let _ = rom.call(RomOp::Read, 0, &[]);
-        rom.responses.clear();
+        rom.sync()?;
         if baud != ROM_BAUD {
             rom.command(
                 esp_rom::op::CHANGE_BAUDRATE,
@@ -624,6 +656,77 @@ pub fn recover(
         Ok(())
     })();
     // Always let the brain go back to a normal boot
+    let exit = rom.call(RomOp::Exit, 0, &[]);
+    result?;
+    exit.map(|_| ())
+}
+
+/// `bytes` without the SLIP frames in them (the loader's answers, `0xC0` to `0xC0`): the text around them.
+/// `in_frame` carries a frame cut between two reads over to the next.
+fn without_frames(in_frame: &mut bool, bytes: &[u8]) -> Vec<u8> {
+    let mut text = Vec::with_capacity(bytes.len());
+    for &b in bytes {
+        if b == esp_rom::END {
+            *in_frame = !*in_frame;
+        } else if !*in_frame {
+            text.push(b);
+        }
+    }
+    text
+}
+
+/// The brain's boot log: into the ROM loader (the F723 restarts it with GPIO0 low, then lets GPIO0 go), sync,
+/// then an RTC watchdog reset of the whole chip (`esp_rom::RTC_WDT_RESET`, registers only), which samples the
+/// straps again and boots from flash while the board still passes the UART through. Whatever the ROM, the
+/// bootloader and the app print in the next `seconds` goes to `out` as it comes; then the board restarts the brain
+/// normally (the SPI link was stopped meanwhile). No flash command is sent.
+pub fn boot_log(w: &dyn Wire, seconds: u32, out: &mut dyn FnMut(&[u8])) -> Result<(), String> {
+    let mut rom = Rom {
+        w,
+        slip: Slip::new(),
+        responses: std::collections::VecDeque::new(),
+        capture: None,
+    };
+    rom.call(RomOp::Enter, ROM_BAUD, &[])?;
+    let result = (|| -> Result<(), String> {
+        rom.sync()?;
+        // From here every byte is the log: the reset may come while the last writes wait for their answers
+        rom.capture = Some(Vec::new());
+        for (i, (addr, value)) in esp_rom::RTC_WDT_RESET.iter().copied().enumerate() {
+            let mut bytes = Vec::new();
+            esp_rom::write_reg(addr, value, &mut |b| bytes.push(b));
+            rom.send(&bytes)?;
+            // The watchdog may fire before the last answers: only the unlock and the timeout must be answered
+            let r = rom.response(esp_rom::op::WRITE_REG, Duration::from_millis(300));
+            if i < 2 {
+                match r {
+                    Ok(r) if r.ok() => {}
+                    Ok(r) => {
+                        return Err(format!(
+                            "ROM loader refused WRITE_REG {addr:#010x} (error {:#04x})",
+                            r.error
+                        ));
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        let mut in_frame = false;
+        if let Some(early) = rom.capture.take() {
+            out(&without_frames(&mut in_frame, &early));
+        }
+        let end = Instant::now() + Duration::from_secs(u64::from(seconds));
+        while Instant::now() < end {
+            let data = rom.call(RomOp::Read, 0, &[])?;
+            if data.is_empty() {
+                std::thread::sleep(Duration::from_millis(2));
+            } else {
+                out(&without_frames(&mut in_frame, &data));
+            }
+        }
+        Ok(())
+    })();
+    // Always let the brain go back to a normal boot and the link
     let exit = rom.call(RomOp::Exit, 0, &[]);
     result?;
     exit.map(|_| ())
@@ -722,6 +825,12 @@ mod tests {
         ended: bool,
         /// A flash cell that does not take its write
         bad_bit_at: Option<usize>,
+        /// The RTC watchdog's registers are unlocked; a reset is armed; the chip booted from flash after one
+        wdt_unlocked: bool,
+        wdt_reset: bool,
+        booted: bool,
+        /// Any `FLASH_BEGIN` seen
+        erased: bool,
     }
 
     impl FakeRom {
@@ -750,6 +859,7 @@ mod tests {
                     esp_rom::op::SPI_SET_PARAMS => ok = word(1) == 128 << 20,
                     esp_rom::op::FLASH_BEGIN => {
                         ok = self.attached && data.len() == 20;
+                        self.erased = true;
                         let (size, offset) = (word(0), word(3));
                         let end = (offset + size).div_ceil(esp_rom::SECTOR) * esp_rom::SECTOR;
                         self.flash[offset as usize..end as usize].fill(0xFF);
@@ -774,6 +884,18 @@ mod tests {
                         }
                     }
                     esp_rom::op::FLASH_END => self.ended = true,
+                    esp_rom::op::WRITE_REG => {
+                        ok = data.len() == 16;
+                        let (addr, value) = (word(0), word(1));
+                        if addr == esp_rom::RTC_WDT_WPROTECT {
+                            self.wdt_unlocked = value == esp_rom::RTC_WDT_KEY;
+                        } else if addr == esp_rom::RTC_WDT_CONFIG0
+                            && self.wdt_unlocked
+                            && value & (1 << 31) != 0
+                        {
+                            self.wdt_reset = true;
+                        }
+                    }
                     esp_rom::op::SPI_FLASH_MD5 => {
                         let (at, n) = (word(0) as usize, word(1) as usize);
                         let digest: [u8; 16] = md5::Md5::digest(&self.flash[at..at + n]).into();
@@ -787,6 +909,14 @@ mod tests {
                 });
                 if let Some(baud) = after_baud {
                     self.baud = baud;
+                }
+                // The chip resets after the answer and boots from flash: what it prints comes raw
+                if std::mem::take(&mut self.wdt_reset) {
+                    self.out.extend_from_slice(
+                        b"ESP-ROM:esp32s3-20210327\r\nrst:0x10 (RTCWDT_RTC_RST),boot:0x8 (SPI_FAST_FLASH_BOOT)\r\n\
+                          I (40) boot: ESP-IDF 2nd stage bootloader\r\nsteno-brain 0.1.0\r\n",
+                    );
+                    self.booted = true;
                 }
             }
         }
@@ -855,6 +985,10 @@ mod tests {
                     out: Vec::new(),
                     ended: false,
                     bad_bit_at: None,
+                    wdt_unlocked: false,
+                    wdt_reset: false,
+                    booted: false,
+                    erased: false,
                 }),
                 uart_baud: RefCell::new(0),
                 in_rom: RefCell::new(false),
@@ -1193,6 +1327,28 @@ mod tests {
     }
 
     #[test]
+    fn the_boot_log_comes_through_without_touching_the_flash() {
+        let sim = Sim::new(true, 0);
+        sim.run_until_up();
+        let before = sim.rom.borrow().flash.clone();
+        let mut log = Vec::new();
+        boot_log(&sim, 1, &mut |b| log.extend_from_slice(b)).unwrap();
+        let text = String::from_utf8_lossy(&log);
+        assert!(text.contains("SPI_FAST_FLASH_BOOT"), "{text}");
+        assert!(text.contains("steno-brain 0.1.0"), "{text}");
+        assert!(
+            !log.contains(&esp_rom::END),
+            "the loader's answers are left out"
+        );
+        let rom = sim.rom.borrow();
+        assert!(rom.booted);
+        assert!(!rom.erased && !rom.ended, "no flash command");
+        assert!(rom.flash == before);
+        drop(rom);
+        assert!(!sim.tt.borrow().rom_active(), "the brain is let go");
+    }
+
+    #[test]
     fn commands_parse() {
         let a = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
         assert_eq!(parse("brain", &a("status")), Ok(Cmd::Status));
@@ -1217,6 +1373,14 @@ mod tests {
             })
         );
         assert!(parse("lexicon", &a("push")).is_err());
+        assert_eq!(
+            parse("brain", &a("bootlog --seconds 9")),
+            Ok(Cmd::BootLog { seconds: 9 })
+        );
+        assert_eq!(
+            parse("brain", &a("bootlog")),
+            Ok(Cmd::BootLog { seconds: 5 })
+        );
         assert!(check_app(&[0xE9, 0]).is_ok());
         assert!(check_app(&[0x7F, b'E']).is_err());
     }

@@ -24,6 +24,7 @@ pub mod op {
     pub const FLASH_DATA: u8 = 0x03;
     pub const FLASH_END: u8 = 0x04;
     pub const SYNC: u8 = 0x08;
+    pub const WRITE_REG: u8 = 0x09;
     pub const READ_REG: u8 = 0x0A;
     pub const SPI_SET_PARAMS: u8 = 0x0B;
     pub const SPI_ATTACH: u8 = 0x0D;
@@ -132,6 +133,29 @@ pub fn flash_data(seq: u32, data: &[u8], out: &mut impl FnMut(u8)) {
 pub fn flash_end(reboot: bool, out: &mut impl FnMut(u8)) {
     command(op::FLASH_END, &[&u32::from(!reboot).to_le_bytes()], 0, out);
 }
+
+/// `WRITE_REG`: `value` into the 32-bit register at `addr` (every bit, no delay after).
+pub fn write_reg(addr: u32, value: u32, out: &mut impl FnMut(u8)) {
+    let w: [u8; 16] = words(&[addr, value, 0xFFFF_FFFF, 0]);
+    command(op::WRITE_REG, &[&w], 0, out);
+}
+
+/// The ESP32-S3's RTC watchdog as esptool's `watchdog_reset` sets it to reset the whole chip (`rtc_cntl` 0x98,
+/// 0x9C, 0xB0; esp32s3 PAC 0.36): the straps are sampled again, so with GPIO0 released the chip boots from flash
+/// with the ROM loader's UART still in place. Write [`RTC_WDT_RESET`] in order; the reset follows about 40 ms later
+/// (5000 slow-clock cycles). Registers only: nothing in the flash changes.
+pub const RTC_WDT_WPROTECT: u32 = 0x6000_80B0;
+pub const RTC_WDT_CONFIG0: u32 = 0x6000_8098;
+pub const RTC_WDT_CONFIG1: u32 = 0x6000_809C;
+/// The key that unlocks the RTC watchdog's registers.
+pub const RTC_WDT_KEY: u32 = 0x50D8_3AA1;
+/// Unlock, timeout, enable with a whole-chip reset at stage 0, lock again.
+pub const RTC_WDT_RESET: [(u32, u32); 4] = [
+    (RTC_WDT_WPROTECT, RTC_WDT_KEY),
+    (RTC_WDT_CONFIG1, 5000),
+    (RTC_WDT_CONFIG0, (1 << 31) | (5 << 28) | (1 << 8) | 2),
+    (RTC_WDT_WPROTECT, 0),
+];
 
 /// `SPI_FLASH_MD5` of `size` bytes at `offset`. The ROM answers 32 hex digits before the status bytes
 /// ([`Response::md5`]).

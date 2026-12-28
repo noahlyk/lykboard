@@ -9,7 +9,7 @@
 //! lykboard-calib bootloader   reboot the board into its DFU bootloader
 //! lykboard-calib profile ...  live sensitivity profiles (list, get, set, activate, save, defaults)
 //! lykboard-calib socd ...     SOCD pairs (get, set); see `profile` and `socd` in the usage text
-//! lykboard-calib brain ...    the brain (rev B): status, flash, recover; `dict push`, `lexicon push` (brain.rs)
+//! lykboard-calib brain ...    the brain (rev B): status, flash, recover, bootlog; `dict push`, `lexicon push` (brain.rs)
 //! ```
 //!
 //! Key names come from the same generated key table as the firmware; `info` warns when the board was built from a
@@ -82,7 +82,7 @@ commands:
   profile ...  live sensitivity profiles, socd ...  SOCD pairs, wasd ...  analog WASD, bind ...  depth binds (below)
   keymap ...   keymaps, layer ...  layer priorities, modtap ...  mod-tap settings, mode ...  key modes,
   taps         tap statistics, heartbeat  host heartbeat and switch state (below)
-  brain ...    the brain (rev B): status, flash, recover; dict push, lexicon push, unicode (below)
+  brain ...    the brain (rev B): status, flash, recover, bootlog; dict push, lexicon push, unicode (below)
   leds ...     the key LEDs: get, on, off, set, save, defaults, test (below)
   radio ...    wireless board and dongle: status, pair, mode, hosts, host, pair-slot, forget-slot, forget, battery-leds (below)
   stream       print the live depth stream (analog data for a host program)
@@ -1094,6 +1094,17 @@ fn run_brain(b: &Board, cmd: brain::Cmd) -> Result<(), String> {
                 },
             )?;
             println!("Recovery image written at {offset:#x} and verified; the brain restarts.");
+        }
+        brain::Cmd::BootLog { seconds } => {
+            use std::io::Write as _;
+            eprintln!("brain boot log ({seconds} s, through the ROM loader; no flash is written):");
+            let mut stdout = std::io::stdout();
+            brain::boot_log(b, seconds, &mut |bytes| {
+                let _ = stdout.write_all(bytes);
+                let _ = stdout.flush();
+            })?;
+            println!();
+            eprintln!("The board restarted the brain normally.");
         }
     }
     Ok(())
