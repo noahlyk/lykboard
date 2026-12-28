@@ -71,6 +71,7 @@ fn constants() -> Value {
         "held_noisy_pm": HELD_NOISY_PM,
         "min_span": MIN_SPAN,
         "heartbeat_timeout_ms": HEARTBEAT_TIMEOUT_MS,
+        "dry_timeout_ms": steno_common::dry::TIMEOUT_MS,
         "key_mode": {
             "normal": KeyMode::Normal as u8,
             "stream": KeyMode::Stream as u8,
@@ -94,6 +95,7 @@ fn constants() -> Value {
             "SET_EXTRAS": cmd::SET_EXTRAS,
             "GET_STROKE": cmd::GET_STROKE,
             "HOST_HEARTBEAT": ev::HOST_HEARTBEAT,
+            "DRY": ev::DRY,
             "GET_KEY_MODES": ev::GET_KEY_MODES,
             "SET_KEY_MODES": ev::SET_KEY_MODES,
             "GET_KEYMAP": ev::GET_KEYMAP,
@@ -274,80 +276,12 @@ fn modes_where(f: impl Fn(usize) -> KeyMode) -> [KeyMode; NUM_KEYS] {
     core::array::from_fn(f)
 }
 
-fn heartbeat_answer(raw_on: bool) -> km::Response {
-    km::Response::Switch(km::SwitchState {
-        active: 2,
-        override_on: false,
-        raw_on,
-        pending: None,
-        keymap_page: 0,
-    })
-}
-
 fn set_modes_ack(n: usize) -> km::Response {
     km::Response::Ack {
         cmd: ev::SET_KEY_MODES,
         status: Status::Ok,
         detail: n as u16,
     }
-}
-
-/// The page's test mode: read every slot's key modes, set every key raw, heartbeat, and on the way out put each key
-/// back (the modes it had that are not raw, grouped by slot and mode, normal first).
-fn test_mode_sessions(
-    prev: &[[KeyMode; NUM_KEYS]; 4],
-    beats: Vec<Value>,
-    fail_at: Option<usize>,
-) -> Vec<Value> {
-    let mut v = Vec::new();
-    for (s, m) in prev.iter().enumerate() {
-        v.push(km_step(
-            km::Request::GetKeyModes { slot: s as u8 },
-            &km::Response::KeyModes {
-                slot: s as u8,
-                modes: *m,
-            },
-        ));
-    }
-    for s in 0..4 {
-        let (status, n) = if fail_at == Some(s) {
-            (Status::Busy, 0)
-        } else {
-            (Status::Ok, NUM_KEYS)
-        };
-        v.push(km_step(
-            km::Request::SetKeyModes {
-                slot: s as u8,
-                mode: KeyMode::Raw,
-                target: Target::all(),
-            },
-            &km::Response::Ack {
-                cmd: ev::SET_KEY_MODES,
-                status,
-                detail: n as u16,
-            },
-        ));
-        if fail_at == Some(s) {
-            break;
-        }
-    }
-    v.extend(beats);
-    for (s, m) in prev.iter().enumerate() {
-        for mode in [KeyMode::Normal, KeyMode::Stream] {
-            let keys: Vec<usize> = (0..NUM_KEYS).filter(|&i| m[i] == mode).collect();
-            if !keys.is_empty() {
-                v.push(km_step(
-                    km::Request::SetKeyModes {
-                        slot: s as u8,
-                        mode,
-                        target: Target::keys(&keys),
-                    },
-                    &set_modes_ack(keys.len()),
-                ));
-            }
-        }
-    }
-    v
 }
 
 fn info_response(page_error: u8) -> Response {
@@ -520,52 +454,26 @@ fn sessions() -> Value {
         ),
     ];
 
-    // 6. test mode: slots with different previous modes (stream keys, a raw key), the first heartbeat says the keys
-    // are still down, the next ones that the host has them; then put back
-    let mixed = [
-        modes_where(|i| {
-            if i % 5 == 0 {
-                KeyMode::Stream
-            } else {
-                KeyMode::Normal
-            }
-        }),
-        modes_where(|_| KeyMode::Normal),
-        modes_where(|i| {
-            if i == 3 {
-                KeyMode::Raw
-            } else {
-                KeyMode::Normal
-            }
-        }),
-        modes_where(|i| {
-            if i == 0 || i == 75 {
-                KeyMode::Stream
-            } else {
-                KeyMode::Normal
-            }
-        }),
+    // 6. dry mode: on, the heartbeat that keeps it on (the same answer every time), then off
+    let dry_ack = |detail: u16| km::Response::Ack {
+        cmd: ev::DRY,
+        status: Status::Ok,
+        detail,
+    };
+    let dry = vec![
+        km_step(km::Request::Dry { mode: 1 }, &dry_ack(1)),
+        km_sticky(km::Request::Dry { mode: 1 }, &dry_ack(1)),
+        km_step(km::Request::Dry { mode: 0 }, &dry_ack(0)),
     ];
-    let plain = [modes_where(|_| KeyMode::Normal); 4];
-    let test_mode = test_mode_sessions(
-        &mixed,
-        vec![
-            km_step(km::Request::HostHeartbeat, &heartbeat_answer(false)),
-            km_sticky(km::Request::HostHeartbeat, &heartbeat_answer(true)),
-        ],
-        None,
-    );
-    // 7. a key is held for good: the heartbeat never reports the keys as taken
-    let test_mode_blocked = test_mode_sessions(
-        &plain,
-        vec![km_sticky(
-            km::Request::HostHeartbeat,
-            &heartbeat_answer(false),
-        )],
-        None,
-    );
-    // 8. the board refuses the second slot: what was changed is put back
-    let test_mode_refused = test_mode_sessions(&plain, vec![], Some(1));
+    // 7. the board does not know the command (older firmware): the page says so and the keyboard types
+    let dry_refused = vec![km_step(
+        km::Request::Dry { mode: 1 },
+        &km::Response::Ack {
+            cmd: ev::DRY,
+            status: Status::UnknownCommand,
+            detail: 0,
+        },
+    )];
 
     // The page reads the steno slot's Plover HID mode with one request.
     let mut cfg = DepthStrokeCfg::OFF;
@@ -578,7 +486,7 @@ fn sessions() -> Value {
 
     json!({
         "plover_read": plover_read,
-        "test_mode": test_mode, "test_mode_blocked": test_mode_blocked, "test_mode_refused": test_mode_refused,
+        "dry": dry, "dry_refused": dry_refused,
         "clean": clean, "partial": partial, "give_up": give_up, "refused": refused, "missing": missing,
         "wrong_table": [step(Request::Info, &{
             let Response::Info(mut i) = info_response(0) else { unreachable!() };
@@ -666,6 +574,8 @@ fn vectors() -> Value {
             },
         ),
         ("get_layers_2", km::Request::GetLayers { slot: 2 }),
+        ("dry_on", km::Request::Dry { mode: 1 }),
+        ("dry_off", km::Request::Dry { mode: 0 }),
         (
             "set_key_modes_raw_all",
             km::Request::SetKeyModes {
@@ -869,8 +779,9 @@ fn vectors() -> Value {
                 raw_on: true,
                 pending: None,
                 keymap_page: 2,
+                dry_on: false,
             },
-            json!({ "type": "switch", "active": 2, "override": true, "raw_on": true, "pending": null, "keymap_page": 2 }),
+            json!({ "type": "switch", "active": 2, "override": true, "raw_on": true, "pending": null, "keymap_page": 2, "dry_on": false }),
         ),
         (
             "heartbeat_pending",
@@ -880,8 +791,21 @@ fn vectors() -> Value {
                 raw_on: false,
                 pending: Some(3),
                 keymap_page: 0,
+                dry_on: false,
             },
-            json!({ "type": "switch", "active": 1, "override": false, "raw_on": false, "pending": 3, "keymap_page": 0 }),
+            json!({ "type": "switch", "active": 1, "override": false, "raw_on": false, "pending": 3, "keymap_page": 0, "dry_on": false }),
+        ),
+        (
+            "heartbeat_dry",
+            km::SwitchState {
+                active: 1,
+                override_on: false,
+                raw_on: false,
+                pending: None,
+                keymap_page: 0,
+                dry_on: true,
+            },
+            json!({ "type": "switch", "active": 1, "override": false, "raw_on": false, "pending": null, "keymap_page": 0, "dry_on": true }),
         ),
     ] {
         let b = km::Response::Switch(sw).encode();

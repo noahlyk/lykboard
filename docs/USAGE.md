@@ -712,17 +712,23 @@ bottom; progress per key on the key map, live depth of pressed keys, a result pe
 reads the active profile (read only). It does not read, download or write the settings file. The page's calibration
 and the CLI's are the same flow, except that the page leaves out the optional spring-speed step.
 
-**Live view and test mode.** The key map is the main view: each key has a thin bar on its right edge that fills from
+**Live view and dry mode.** The key map is the main view: each key has a thin bar on its right edge that fills from
 the bottom as the key goes down (the board's calibrated depth, rest to bottom; no bar at rest) and a blue tint while the
-board counts it as held. Keys that are uncalibrated or disabled show no bar (there is no travel to measure; the page
-does not read the `learned` flag yet, so a key that learned its travel without a calibration shows no bar either); they keep
-their orange or dashed outline. While you are connected, **the keyboard does not type**: on Connect the page sets every
-key of every profile slot to key mode `raw` and sends the host heartbeat once a second, and a banner says "Keys are not
-typing: test mode (reverts 3 s after this page stops)". If a key is held, the banner says "Release all keys" (a key keeps the mode it went down with, so a key that is held keeps
-typing until you let go). **Off** stops the heartbeat and puts every key's previous mode back exactly;
-Disconnect and leaving the page do the same, and if the tab crashes the board's 3 s heartbeat timeout makes the keys type
-again. Calibrate runs inside test mode (it turns it on first), so pressing every key types nothing. The modes are RAM
-only; the page never saves them. Run `lykboard-calib profile save` only with test mode off.
+board counts it as held. Keys that are uncalibrated or disabled show no bar (there is no travel to measure); they keep
+their orange or dashed outline. Each key shows what it does on the layers that are on now, and the legend follows the board
+live (hold Fn and the keys change): the big line is what the key sends, a small second line the extra (a mod-tap shows its
+tap key big and its hold mod small, a layer key "hold / toggle / to" over the layer name, a profile key an arrow over
+the profile name). Long legends shrink to fit the cap; hover a key for the full text, click it for the details. Legend
+text cannot be selected.
+
+While you are connected and the tab is in front, the board is in **dry mode** (yellow pill "dry: keyboard sends
+nothing"): it works exactly as normal, layers, Fn, mod-taps, profile switches, LEDs and the live view all update, but it
+sends no keys, mouse or steno to the computer, so you can press everything without typing. The pill reads "keyboard
+typing" when you switch to another tab or window, disconnect or leave the page. If the tab crashes, the board ends dry
+mode by itself 2 s after the last beat, and a USB reset or replug clears it. Dry mode is RAM only and changes no key
+settings. From a terminal: `lykboard-calib dry on [--seconds N]`, `dry off`, `dry status`. **Calibrate** starts at
+once, with no dialog: hands off for 3 s, then every key to the bottom. **Cancel** works at every step, including the 3 s
+countdown, and tells the board to stop; nothing is saved.
 
 ## Everything else
 

@@ -34,6 +34,8 @@ function makeLib(K) {
     getStroke: (slot) => req(C.GET_STROKE, slot),
     // Protocol 5: the host is there (answers the switch state), and the per-key modes (Request::SetKeyModes: slot, mode, bitmap)
     heartbeat: () => req(C.HOST_HEARTBEAT),
+    // Dry mode (RAM only): 1 on (and the beat that keeps it on), 0 off, 2 only ask; the answer's detail is 1 while dry is on
+    dry: (mode) => req(C.DRY, mode),
     getKeyModes: (slot) => req(C.GET_KEY_MODES, slot),
     getKeymap: (slot, layer, first) => req(C.GET_KEYMAP, slot, layer, first),
     getLayers: (slot) => req(C.GET_LAYERS, slot),
@@ -144,7 +146,7 @@ function makeLib(K) {
       case C.HOST_HEARTBEAT:
         return {
           type: 'switch', active: b[2], override: (b[3] & 1) !== 0, raw_on: (b[3] & 2) !== 0,
-          pending: (b[3] & 4) !== 0 ? b[4] : null, keymap_page: b[5],
+          pending: (b[3] & 4) !== 0 ? b[4] : null, keymap_page: b[5], dry_on: (b[3] & 8) !== 0,
         };
       case C.GET_SOCD:
         return { type: 'socd', slot: b[2], pair: b[3], key_a: b[4], key_b: b[5], mode: b[6], hysteresis: u16(b, 8) };
@@ -360,10 +362,15 @@ function makeLib(K) {
       throw new Error("the board's key table differs from this page's; rebuild both from the same checkout");
     }
     io.log('rest', 'Take your hands off the board. Measuring rest levels in ' + K.rest_wait_s + ' s...');
-    await io.sleep(K.rest_wait_s * 1000);
-    await board.expectOk(enc.calRest());
     let partial;
     try {
+      // The countdown can be cancelled too: it sleeps in short steps, and the board is told to stop at once.
+      for (let t = 0; t < K.rest_wait_s * 1000; t += 100) {
+        if (io.cancelled()) throw new Error('cancelled');
+        await io.sleep(100);
+      }
+      if (io.cancelled()) throw new Error('cancelled');
+      await board.expectOk(enc.calRest());
       partial = await measure(board, io);
     } catch (e) {
       try { await board.call(enc.calAbort()); } catch (_) { /* the board may be gone */ }
@@ -388,131 +395,81 @@ function makeLib(K) {
     return f < METER_FLOOR ? 0 : f;
   }
 
-  // ---- test mode: the keyboard types nothing while the page looks at it.
-  // Every key of every slot goes to `raw` (the board sends nothing for a raw key while the host's heartbeat came within
-  // heartbeat_timeout_ms, and acts normally again once it stops; a key keeps the mode it went down with, so held keys change when let go). The modes
-  // before are read first and put back exactly. Modes are RAM only: nothing here is saved to flash.
+  // ---- dry mode: the board runs as usual (layers, Fn, mod-taps, profiles, LEDs, depth) but sends nothing to the computer
+  // while the page looks at it. The board ends it by itself dry_timeout_ms after the last beat (and on a USB reset), so a
+  // page that dies cannot leave the keyboard mute. RAM only: nothing is saved, no key mode changes.
   // timers: { setInterval(fn, ms), clearInterval(id) }, so a test can drive the clock.
-  const BEAT_MS = Math.floor(K.heartbeat_timeout_ms / 3);
-  const ALL_KEYS = Array.from({ length: K.num_keys }, (_, i) => i);
-  class TestMode {
+  const DRY_BEAT_MS = Math.floor(K.dry_timeout_ms / 3);
+  class DryMode {
     constructor(board, timers, onChange) {
       this.board = board;
       this.timers = timers;
       this.onChange = onChange || (() => {});
       this.state = 'off'; // off, starting, on, stopping
-      this.active = false; // the board says the keys are with the host now
-      this.error = null; // the last heartbeat failed: keys type again within the timeout
-      this.prev = null; // [slot][key] mode before
+      this.active = false; // the board says it is dry
+      this.error = null; // the last beat failed: the board types again within dry_timeout_ms
       this.timer = null;
       this.beating = false;
     }
     get running() { return this.state === 'starting' || this.state === 'on'; }
     emit() { this.onChange(this); }
+    async ask(mode) {
+      const a = await this.board.call(enc.dry(mode));
+      if (a.type !== 'ack' || a.status !== 0) throw new Error('board refused dry mode: ' + (a.type === 'ack' ? statusName(a.status) : 'unexpected answer'));
+      return a.detail === 1;
+    }
     async start() {
       if (this.state !== 'off') return;
-      this.state = 'starting'; this.active = false; this.error = null; this.prev = null;
+      this.state = 'starting'; this.active = false; this.error = null;
       this.emit();
       try {
-        const prev = [];
-        for (let s = 0; s < K.num_slots; s++) {
-          const a = await this.board.call(enc.getKeyModes(s));
-          if (a.type !== 'key_modes') throw new Error('board refused: ' + (a.type === 'ack' ? statusName(a.status) : 'unexpected answer'));
-          prev.push(a.modes);
-        }
-        this.prev = prev;
-        for (let s = 0; s < K.num_slots; s++) {
-          const n = await this.board.expectOk(enc.setKeyModes(s, K.key_mode.raw, ALL_KEYS));
-          if (n !== K.num_keys) throw new Error('board set ' + n + ' of ' + K.num_keys + ' keys');
-        }
-        await this.beat();
-        this.timer = this.timers.setInterval(() => this.beat(), BEAT_MS);
+        this.active = await this.ask(1);
+        this.timer = this.timers.setInterval(() => this.beat(), DRY_BEAT_MS);
         this.state = 'on';
       } catch (e) {
-        try { await this.restore(); } catch (_) { /* the heartbeat timeout is the net */ }
-        this.state = 'off'; this.prev = null; this.active = false;
+        this.state = 'off'; this.active = false;
         this.emit();
         throw e;
       }
       this.emit();
     }
     async beat() {
-      if (this.beating) return;
+      if (this.beating || this.state !== 'on') return;
       this.beating = true;
-      try {
-        const a = await this.board.call(enc.heartbeat());
-        if (a.type !== 'switch') throw new Error('board refused the heartbeat: ' + (a.type === 'ack' ? statusName(a.status) : 'unexpected answer'));
-        this.active = a.raw_on; this.error = null;
-      } catch (e) {
-        this.active = false; this.error = e;
-      }
+      try { this.active = await this.ask(1); this.error = null; } catch (e) { this.active = false; this.error = e; }
       this.beating = false;
-      if (this.state !== 'stopping') this.emit();
-    }
-    // Resolves once the board has the keys; rejects after `ms` (a key is still held).
-    async waitActive(sleep, ms) {
-      for (let t = 0; ; t += 200) {
-        if (this.state !== 'on') throw new Error('test mode is off');
-        if (this.active) return;
-        if (t >= ms) throw new Error('release all keys: test mode starts when every key is up');
-        await sleep(200);
-        await this.beat();
-      }
-    }
-    // The requests that put back what start() found: per slot the keys that were normal, then those that were stream.
-    // Keys that were raw before stay raw.
-    restoreRequests() {
-      const out = [];
-      (this.prev || []).forEach((modes, s) => {
-        for (const m of [K.key_mode.normal, K.key_mode.stream]) {
-          const ks = ALL_KEYS.filter((k) => modes[k] === m);
-          if (ks.length) out.push(enc.setKeyModes(s, m, ks));
-        }
-      });
-      return out;
-    }
-    async restore() {
-      let first = null;
-      for (const r of this.restoreRequests()) {
-        try { await this.board.expectOk(r); } catch (e) { first = first || e; }
-      }
-      if (first) throw first;
+      if (this.state === 'on') this.emit();
     }
     clear() { if (this.timer !== null) { this.timers.clearInterval(this.timer); this.timer = null; } }
-    // The Off button and Disconnect: stop the heartbeat, put the modes back and wait for the board to confirm.
+    // The Off button and Disconnect: stop the beat, tell the board.
     async stop() {
       if (this.state === 'off') return;
       this.state = 'stopping'; this.clear(); this.emit();
-      try { await this.restore(); } finally {
-        this.state = 'off'; this.active = false; this.prev = null; this.emit();
+      try { await this.ask(0); } catch (_) { /* the board ends dry by itself */ } finally {
+        this.state = 'off'; this.active = false; this.emit();
       }
     }
-    // pagehide / beforeunload: send the restore without waiting for any answer.
+    // pagehide / beforeunload: send the off without waiting for any answer.
     stopFast() {
       if (this.state === 'off') return;
       this.clear();
-      for (const r of this.restoreRequests()) {
-        try { Promise.resolve(this.board.t.send(r)).catch(() => {}); } catch (_) { /* gone */ }
-      }
-      this.state = 'off'; this.active = false; this.prev = null;
+      try { Promise.resolve(this.board.t.send(enc.dry(0))).catch(() => {}); } catch (_) { /* gone */ }
+      this.state = 'off'; this.active = false;
     }
     // The board is gone: nothing can be sent.
-    abandon() {
-      this.clear();
-      this.state = 'off'; this.active = false; this.prev = null;
-    }
+    abandon() { this.clear(); this.state = 'off'; this.active = false; }
   }
 
-  // ---- quiet: test mode follows the page. `want` is true while the page is connected, visible and focused (and
-  // automatic quiet is on); the keyboard then types nothing, and types normally again as soon as it is false.
-  // One start or stop at a time; whatever `want` is when one finishes decides the next.
-  class Quiet {
+  // ---- dry follows the page. `want` is true while the page is connected, visible and focused; the keyboard then sends
+  // nothing, and types normally again as soon as it is false. One start or stop at a time; whatever `want` is when
+  // one finishes decides the next.
+  class DryFollow {
     constructor(make, onError) {
-      this.make = make; // () => TestMode, a new one per start
+      this.make = make; // () => DryMode, a new one per start
       this.onError = onError || (() => {});
-      this.tm = null; this.want = false; this.working = false;
+      this.dm = null; this.want = false; this.working = false;
     }
-    get running() { return !!this.tm && this.tm.running; }
+    get running() { return !!this.dm && this.dm.running; }
     async set(want) {
       this.want = want;
       if (this.working) return;
@@ -520,10 +477,10 @@ function makeLib(K) {
       try {
         while (this.want !== this.running) {
           if (this.want) {
-            this.tm = this.make();
-            try { await this.tm.start(); } catch (e) { this.onError(e, 'start'); this.want = false; }
+            this.dm = this.make();
+            try { await this.dm.start(); } catch (e) { this.onError(e, 'start'); this.want = false; }
           } else {
-            try { await this.tm.stop(); } catch (e) { this.onError(e, 'stop'); }
+            try { await this.dm.stop(); } catch (e) { this.onError(e, 'stop'); }
             if (this.running) break;
           }
         }
@@ -582,6 +539,38 @@ function makeLib(K) {
       default: return '?';
     }
   }
+  // The short form drawn on a key cap: { main, sub }. `main` is the big line (what the key sends, or the verb), `sub` a small
+  // second line ('' for none): a mod-tap shows its tap key big and its hold mod small, a layer key "hold" / "toggle" / "to"
+  // over the layer name, a profile key an arrow over the profile name. The full text is actionLabel (tooltip, key details).
+  function actionLegend(a) {
+    const k = K.action_kind;
+    switch (a[0]) {
+      case k.MO: return { main: 'hold', sub: layerLabel(a[1]) };
+      case k.TG: return { main: 'toggle', sub: layerLabel(a[1]) };
+      case k.TO: return { main: 'to', sub: layerLabel(a[1]) };
+      case k.MOD_TAP: return { main: usageLabel(a[1]), sub: usageLabel(a[2]) };
+      case k.TAP_DANCE: {
+        const v = a[1] | (a[2] << 8) | (a[3] << 16), p = v & 0xfff, kd = p >> 8, arg = p & 255;
+        return { main: kd === 0 ? usageLabel(arg) : ['', 'hold', 'toggle', 'to', 'one-shot'][kd], sub: kd === 0 ? 'dance' : (kd === 4 ? usageLabel(arg) : layerLabel(arg)) };
+      }
+      case k.ONE_SHOT: return { main: usageLabel(a[1]), sub: 'one-shot' };
+      case k.PROFILE: return { main: '\u2192', sub: K.slot_names[a[1]] || String(a[1]) };
+      default: return { main: actionLabel(a), sub: '' };
+    }
+  }
+  // ---- fitting a legend to its cap: an estimate of the text width (an average glyph is GLYPH_EM of the font size, wide
+  // enough for the widest letters), the largest size that fits (at most `base`, at least `min`), and when even the minimum
+  // is too wide the text is cut with an ellipsis. Full text stays in the tooltip.
+  const GLYPH_EM = 0.62, CAP_FILL = 0.88;
+  const textWidth = (text, size) => Array.from(text).length * size * GLYPH_EM;
+  function fitLegend(text, capW, base, min) {
+    const room = capW * CAP_FILL;
+    const chars = Array.from(text);
+    let size = Math.min(base, room / (Math.max(1, chars.length) * GLYPH_EM));
+    if (size >= min) return { text, size: Math.round(size * 100) / 100 };
+    const keep = Math.max(1, Math.floor(room / (min * GLYPH_EM)));
+    return { text: chars.length <= keep ? text : chars.slice(0, keep - 1).join('') + '\u2026', size: min };
+  }
   // Per key the action that wins on the layers that are on now (`on` bit mask), highest priority first, a later layer on
   // top at equal priority (the board's rule: the newest layer wins; the page cannot see the order, so the higher number).
   // maps[layer][key] = [kind, a, b, c], null while a layer is not read yet. Returns [{ label, layer }] per key.
@@ -593,9 +582,9 @@ function makeLib(K) {
       for (const l of order) {
         const a = maps[l] && maps[l][i];
         if (!a || a[0] === K.action_kind.TRANSPARENT) continue;
-        return { label: actionLabel(a), layer: l };
+        return { label: actionLabel(a), layer: l, ...actionLegend(a) };
       }
-      return { label: '', layer: 0 };
+      return { label: '', layer: 0, main: '', sub: '' };
     });
   }
 
@@ -708,7 +697,7 @@ function makeLib(K) {
     manualDisconnect() { this.manualOff = true; this.dev = null; }
   }
 
-  return { enc, decode, isEvent, statusName, Board, keyCal, pressWait, calibrate, meter, TestMode, Quiet, BEAT_MS, actionLabel, resolveLegend, nextSelection, Poller, Connector, POLL };
+  return { enc, decode, isEvent, statusName, Board, keyCal, pressWait, calibrate, meter, DryMode, DryFollow, DRY_BEAT_MS, actionLabel, actionLegend, fitLegend, textWidth, resolveLegend, nextSelection, Poller, Connector, POLL };
 }
 
 if (typeof module !== 'undefined') module.exports = { makeLib };

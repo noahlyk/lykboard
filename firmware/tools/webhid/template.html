@@ -42,6 +42,8 @@ svg { width: 100%; height: auto; display: block; }
 .key rect.meter { fill: var(--accent); }
 .key.learned rect.cap { stroke-dasharray: none; }
 .key text { font: 4.2px system-ui, sans-serif; fill: var(--ink); text-anchor: middle; pointer-events: none; }
+.key text.sub { fill: var(--muted); }
+svg#map, svg#map * { user-select: none; -webkit-user-select: none; }
 .key text.id { font-size: 3px; fill: var(--muted); }
 .key.alt rect.cap { stroke: var(--accent); stroke-width: .9; }
 .key.sel rect.cap { stroke: var(--accent); stroke-width: 1.4; }
@@ -53,7 +55,7 @@ svg { width: 100%; height: auto; display: block; }
 .key.bad rect.cap, .key.warn rect.cap { fill: var(--key); }
 .key.held rect.cap { fill: var(--held); stroke: var(--accent); stroke-width: 1; }
 .pill { display: inline-block; padding: 1px 10px; border-radius: 999px; border: 1px solid var(--line); font-size: .85rem; color: var(--muted); }
-.pill.quiet { background: var(--testbg); border-color: var(--warn); color: var(--ink); }
+.pill.dry { background: var(--testbg); border-color: var(--warn); color: var(--ink); }
 .key.learned rect.meter { opacity: .55; }
 .legend { display: flex; flex-wrap: wrap; gap: 2px 14px; }
 .legend span { white-space: nowrap; }
@@ -68,7 +70,7 @@ progress { width: 100%; height: 10px; }
 <body>
 <main>
 <h1>lykboard live view and calibration</h1>
-<p class="muted">Talks to the board's vendor HID interface from this page (Chrome or Edge, WebHID). Nothing leaves your machine. The command line tool <code>lykboard-calib</code> stays the reference; this page runs the same calibration. Everything on this page is live: it connects by itself once the board has been allowed, and keeps status, layers, calibration and profile up to date without a refresh. While this tab is connected and in front, the keyboard types nothing to the computer (it types again when you switch away).</p>
+<p class="muted">Talks to the board's vendor HID interface from this page (Chrome or Edge, WebHID). Nothing leaves your machine. The command line tool <code>lykboard-calib</code> stays the reference; this page runs the same calibration. Everything on this page is live: it connects by itself once the board has been allowed, and keeps status, layers, calibration and profile up to date without a refresh. While this tab is connected and in front the board is in dry mode: it works as usual (layers, Fn, depth, LEDs) but sends no keys, mouse or steno to the computer; it types again when you switch away.</p>
 
 <div id="unsupported" class="card err" hidden></div>
 
@@ -77,7 +79,7 @@ progress { width: 100%; height: 10px; }
     <button id="connect" class="primary">Connect</button>
     <button id="disconnect" disabled>Disconnect</button>
     <span id="state" class="state muted">not connected</span>
-    <span id="quiet" class="pill" hidden></span>
+    <span id="dry" class="pill" hidden></span>
   </div>
   <p id="testtext" class="muted" hidden></p>
   <p id="error" class="err" hidden></p>
@@ -88,7 +90,7 @@ progress { width: 100%; height: 10px; }
     <button id="calibrate" disabled>Calibrate</button>
     <button id="cancel" disabled>Cancel</button>
   </div>
-  <p id="step" class="muted">The board types nothing while it calibrates. Calibrating replaces the stored calibration in flash.</p>
+  <p id="step" class="muted">Calibrate starts at once: hands off the board for 3 s, then press every key. The board sends nothing while it calibrates; Cancel works at any point. Calibrating replaces the stored calibration in flash.</p>
   <progress id="bar" value="0" max="1" hidden></progress>
   <p id="layers" class="muted">Layers: connect first.</p>
   <svg id="map" role="img" aria-label="key map"></svg>
@@ -141,12 +143,12 @@ const keys = DATA.layout.keys;
 const keyName = (i) => keys[i].id + ' (' + keys[i].base + ')';
 const pct = (v) => (v / 10).toFixed(1) + ' %';
 
-let device = null, board = null, busy = false, cancel = false, poller = null, tm = null, dirty = true, connector = null, inputHandler = null;
+let device = null, board = null, busy = false, cancel = false, poller = null, dm = null, dirty = true, connector = null, inputHandler = null;
 let statuses = null, profile = null, selected = -1, mode = 'idle', progressDone = [];
 let layerNow = null, legend = null, extras = null, ploverNow, infoNow = null;
 const els = [];
 const timers = { setInterval: (f, ms) => setInterval(f, ms), clearInterval: (id) => clearInterval(id) };
-const timeoutS = K.heartbeat_timeout_ms / 1000;
+const timeoutS = K.dry_timeout_ms / 1000;
 
 function log(t) { const l = $('log'); l.textContent += t + '\n'; l.scrollTop = l.scrollHeight; }
 function showError(t) { const e = $('error'); e.textContent = t || ''; e.hidden = !t; if (t) log('error: ' + t); }
@@ -157,28 +159,53 @@ function buttons() {
   $('disconnect').disabled = !on;
   $('calibrate').disabled = !on || busy;
   $('cancel').disabled = !on || !busy;
-  renderTest();
+  renderDry();
 }
 
 // ---- the key map
 function buildMap() {
-  const L = DATA.layout, pad = 10, svg = $('map');
-  svg.setAttribute('viewBox', [-pad, -pad, L.area.width + 2 * pad, L.area.height + 2 * pad].join(' '));
+  const L = DATA.layout, pad = 4, svg = $('map');
   const w = L.keycap, h = L.keycap;
+  // The view box holds every key as it sits (rotated thumb keys reach past the key area), plus a margin.
+  let x0 = 0, y0 = 0, x1 = L.area.width, y1 = L.area.height;
+  keys.forEach((k) => {
+    const r = (k.rot || 0) * Math.PI / 180, c = Math.cos(r), s2 = Math.sin(r);
+    for (const [dx, dy] of [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]]) {
+      const x = k.x + dx * c - dy * s2, y = k.y + dx * s2 + dy * c;
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+  });
+  svg.setAttribute('viewBox', [x0 - pad, y0 - pad, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad].map((v) => Math.round(v * 10) / 10).join(' '));
   keys.forEach((k, i) => {
     const g = document.createElementNS(SVGNS, 'g');
     g.setAttribute('class', 'key');
     g.setAttribute('transform', 'translate(' + k.x + ' ' + k.y + ') rotate(' + k.rot + ')');
-    g.innerHTML = '<rect class="cap" x="' + -w / 2 + '" y="' + -h / 2 + '" width="' + w + '" height="' + h + '" rx="1.5"/>' +
+    g.innerHTML = '<title></title><rect class="cap" x="' + -w / 2 + '" y="' + -h / 2 + '" width="' + w + '" height="' + h + '" rx="1.5"/>' +
       '<rect class="meter" x="' + (w / 2 - 4.4) + '" y="' + (h / 2 - 1.5) + '" width="2.8" height="0" rx=".6"/>' +
-      '<text y="1.2"></text><text class="id" y="' + (h / 2 - 1.8) + '"></text>';
+      '<text y="1.2"></text><text class="sub" y="4.6"></text><text class="id" y="' + (h / 2 - 1.8) + '"></text>';
     g.querySelector('text:not(.id)').textContent = k.base;
     g.querySelector('text.id').textContent = k.id;
     g.addEventListener('click', () => select(i));
     svg.appendChild(g);
-    els.push({ g, meter: g.querySelector('.meter'), h, cls: '', d: -1, txt: g.querySelector('text:not(.id)'), label: k.base });
+    els.push({ g, meter: g.querySelector('.meter'), h, cls: '', d: -1, txt: g.querySelector('text:not(.id)'), sub: g.querySelector('text.sub'),
+      tip: g.querySelector('title'), label: null, shown: '' });
   });
   svg.addEventListener('click', (ev) => { if (!ev.target.closest || !ev.target.closest('.key')) select(null); });
+}
+// The legend on a key cap: the big line (shrunk to fit, never past the cap) and an optional small second line.
+// With a second line the big one sits higher. The full text is the tooltip.
+const CAP_W = DATA.layout.keycap;
+function setLegend(e, k, l) {
+  const main = l ? l.main : k.base, sub = l ? l.sub : '';
+  const full = l ? l.label : k.base;
+  const sig = main + '\u0001' + sub + '\u0001' + full;
+  if (sig === e.shown) return;
+  e.shown = sig;
+  const m = lib.fitLegend(main, CAP_W, sub ? 4.4 : 4.2, 2.6), t = sub ? lib.fitLegend(sub, CAP_W, 3, 2.2) : null;
+  e.txt.textContent = m.text; e.txt.setAttribute('style', 'font-size:' + m.size + 'px'); e.txt.setAttribute('y', sub ? -0.6 : 1.2);
+  e.sub.textContent = t ? t.text : ''; e.sub.setAttribute('style', 'font-size:' + (t ? t.size : 3) + 'px');
+  e.fits = { main: m, sub: t };
+  e.tip.textContent = (full ? full + ' (' + k.id + ')' : k.id);
 }
 // A click selects a key, the same key again lets go, another key switches; Esc and the empty space let go.
 function select(i) { selected = lib.nextSelection(selected, i); dirty = true; describe(selected); }
@@ -206,8 +233,7 @@ function paint() {
     }
     if (legend && legend[i].layer > 0) cls += ' alt';
     if (i === selected) cls += ' sel';
-    const label = legend ? legend[i].label : k.base;
-    if (label !== e.label) { e.label = label; e.txt.textContent = label; }
+    setLegend(e, k, legend ? legend[i] : null);
     if (cls !== e.cls) { e.cls = cls; e.g.setAttribute('class', cls); }
     if (d !== e.d) {
       e.d = d;
@@ -232,24 +258,24 @@ function frame() {
   requestAnimationFrame(frame);
 }
 
-// ---- quiet: the keyboard types nothing to the computer while this tab is connected, visible and focused (lib.js Quiet)
-const quiet = new lib.Quiet(() => { tm = new lib.TestMode(board, timers, renderTest); return tm; }, (e, what) => {
-  showError((what === 'start' ? 'Quiet mode could not start: ' : 'Putting the key modes back failed: ') + (e.message || e) + '. ' +
-    (what === 'start' ? 'The keyboard types normally.' : 'The keys type again ' + timeoutS + ' s after this page stops.'));
+// ---- dry: the board works as usual but sends nothing to the computer while this tab is connected, visible and focused
+// (lib.js DryFollow). Nothing about the keys changes: layers, Fn and the legends follow the board live.
+const dry = new lib.DryFollow(() => { dm = new lib.DryMode(board, timers, renderDry); return dm; }, (e, what) => {
+  showError((what === 'start' ? 'Dry mode could not start: ' : 'Leaving dry mode failed: ') + (e.message || e) + '. ' +
+    (what === 'start' ? 'The keyboard types normally.' : 'The keyboard types again ' + timeoutS + ' s after this page stops.'));
 });
-const wantQuiet = () => !!board && document.visibilityState === 'visible' && document.hasFocus();
-// Calibration runs inside quiet mode, so nothing may switch it off meanwhile.
-function applyQuiet() { return quiet.set(busy ? !!board : wantQuiet()); }
-function renderTest() {
-  const pill = $('quiet'), txt = $('testtext');
+const wantDry = () => !!board && document.visibilityState === 'visible' && document.hasFocus();
+// Calibration runs inside dry mode, so nothing may switch it off meanwhile.
+function applyDry() { return dry.set(busy ? !!board : wantDry()); }
+function renderDry() {
+  const pill = $('dry'), txt = $('testtext');
   pill.hidden = !board;
   if (!board) { txt.hidden = true; return; }
-  const on = !!(tm && tm.running);
+  const on = !!(dm && dm.running);
   let t = '';
-  if (on && tm.error) t = 'Lost contact with the board: the keys type again ' + timeoutS + ' s after the last answer.';
-  else if (on && !tm.active) t = 'Release all keys: a key keeps the mode it went down with, so a key held now still types until you let go of it.';
-  pill.textContent = on && tm.active && !tm.error ? 'keyboard quiet' : on ? 'keyboard quiet: waiting' : 'keyboard typing';
-  pill.className = 'pill' + (on ? ' quiet' : '');
+  if (on && dm.error) t = 'Lost contact with the board: the keyboard types again ' + timeoutS + ' s after the last answer.';
+  pill.textContent = on && dm.active && !dm.error ? 'dry: keyboard sends nothing' : on ? 'dry: starting' : 'keyboard typing';
+  pill.className = 'pill' + (on ? ' dry' : '');
   txt.textContent = t; txt.hidden = !t;
 }
 
@@ -401,7 +427,7 @@ function renderSettings() {
 function lost(e) {
   // the board went away or stopped answering: the page waits for it to come back (the browser's connect event)
   if (poller) { poller.stop(); poller = null; }
-  if (tm) { tm.abandon(); tm = null; }
+  if (dm) { dm.abandon(); dm = null; }
   if (device && inputHandler) device.removeEventListener('inputreport', inputHandler);
   const d = device;
   board = null; device = null; busy = false; inputHandler = null;
@@ -470,7 +496,7 @@ async function attach(dev) {
   setState('connected: ' + dev.productName, 'ok');
   mode = 'live';
   buttons(); renderTable(true);
-  await applyQuiet();
+  await applyDry();
   startPoller();
   dirty = true;
 }
@@ -486,8 +512,8 @@ async function connect() {
 async function disconnect() {
   connector.manualDisconnect();
   if (poller) { poller.stop(); poller = null; }
-  await quiet.set(false);
-  tm = null;
+  await dry.set(false);
+  dm = null;
   const d = device;
   if (d && inputHandler) d.removeEventListener('inputreport', inputHandler);
   board = null; device = null; inputHandler = null; layerNow = null; legend = null;
@@ -499,7 +525,6 @@ async function disconnect() {
 }
 
 async function calibrate() {
-  if (!confirm('Calibrate now?\n\nThe keys do not type while this page is connected, and the stored calibration is replaced.\nTake your hands off the board first.')) return;
   busy = true; cancel = false; if (poller) { poller.stop(); poller = null; } buttons();
   mode = 'progress'; progressDone = []; dirty = true;
   $('bar').hidden = false; $('bar').max = K.num_keys; $('bar').value = 0;
@@ -514,11 +539,8 @@ async function calibrate() {
     },
   };
   try {
-    // Calibration needs the key data, not keystrokes: it runs inside test mode so pressing every key types nothing.
-    await quiet.set(true); renderTest();
-    if (!tm || !tm.running) throw new Error('test mode did not start');
-    if (!tm.active) $('step').textContent = 'Release all keys: a key that is held now keeps typing until you let go of it.';
-    await tm.waitActive(io.sleep, 20000);
+    // The board sends nothing while it calibrates, and dry mode stays on meanwhile.
+    await dry.set(true); renderDry();
     const r = await lib.calibrate(board, io);
     statuses = r.statuses;
     log(r.partial ? 'Saved to flash without the keys that never registered.' : 'Saved to flash.');
@@ -528,24 +550,25 @@ async function calibrate() {
     renderInfo(await board.info());
   } catch (e) {
     if (device && !device.opened) lost('The board disconnected during calibration.');
+    else if (cancel) { showError(''); $('step').textContent = 'Cancelled. Nothing saved.'; log('Calibration cancelled.'); }
     else { showError('Calibration failed: ' + (e.message || e)); $('step').textContent = 'Not saved.'; }
   }
   busy = false; $('bar').hidden = true; buttons(); dirty = true;
   mode = 'live';
-  if (board) { startPoller(); applyQuiet(); }
+  if (board) { startPoller(); applyDry(); }
 }
 
 $('connect').addEventListener('click', connect);
 $('disconnect').addEventListener('click', disconnect);
 $('calibrate').addEventListener('click', calibrate);
-$('cancel').addEventListener('click', () => { cancel = true; });
+$('cancel').addEventListener('click', () => { cancel = true; $('step').textContent = 'Cancelling...'; });
 document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') select(null); });
-document.addEventListener('visibilitychange', applyQuiet);
-window.addEventListener('focus', applyQuiet);
-window.addEventListener('blur', applyQuiet);
+document.addEventListener('visibilitychange', applyDry);
+window.addEventListener('focus', applyDry);
+window.addEventListener('blur', applyDry);
 // Leaving the page: put the key modes back without waiting for an answer (the 3 s heartbeat timeout is the net).
-window.addEventListener('pagehide', () => { if (tm) tm.stopFast(); });
-window.addEventListener('beforeunload', () => { if (tm) tm.stopFast(); });
+window.addEventListener('pagehide', () => { if (dm) dm.stopFast(); });
+window.addEventListener('beforeunload', () => { if (dm) dm.stopFast(); });
 
 buildMap();
 renderSettings();
