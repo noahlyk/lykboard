@@ -578,7 +578,7 @@ normal. `calib info` shows the state.
 
 | keys | |
 |---|---|
-| Fn + U / Fn + I | dimmer / brighter: one step a press, deeper repeats ([analog knob](#analog-knobs-volume-brightness-scroll-arrows)) |
+| Fn + U / Fn + I | dimmer / brighter: one step a press, deeper repeats ([analog knob](#analog-knobs-volume-brightness-scroll-arrows)); off to the brightest in eight steps (0-192, default 160) |
 | Fn + `'` | next look: solid, reactive, breathe, dark, wave, aurora, ripple (the last three: pastel effects over the whole board) |
 | Fn + `` ` `` | LEDs on / off |
 
@@ -600,7 +600,8 @@ lykboard-calib leds save                      the keys and `set` change RAM only
 lykboard-calib leds test walk                 one white LED walks the chain (order check); `leds test stop`
 ```
 
-After 10 idle minutes they fade out (`--idle 0` = never) and any key wakes them. Behind a bus-powered USB hub use
+After 10 idle minutes they fade out (`--idle 0` = never) and any key wakes them. The LEDs together draw at most 120 mA
+(the board's supply has no more to spare without a cell); a brighter look is dimmed to fit. Behind a bus-powered USB hub use
 `leds set --cap 40`. In steno with the brain only Fn + `` ` `` works (the steno keys are taken first). Details, colours and
 limits: `../firmware/docs/leds.md`.
 

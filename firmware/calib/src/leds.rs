@@ -8,6 +8,7 @@ use steno_common::protocol::{REPORT_LEN, Status};
 use steno_common::protocol_led::{LedStatus, Request, TEST_STOP, field, flag};
 use steno_leds::color::Rgb;
 use steno_leds::config::{LedConfig, Mode, SLOTS, Sync};
+use steno_leds::power::MAX_TOTAL_MA;
 
 use crate::brain::Wire;
 
@@ -15,8 +16,8 @@ pub const USAGE: &str = "\
 leds (the 76 key LEDs; vendor protocol 6 addition):
   leds get                       settings and live state (power, current estimate, what is unsaved)
   leds on | off                  master switch (RAM; `leds save` keeps it)
-  leds set [--brightness 0-255] [--mode solid|reactive|breathe|dark|wave|aurora|ripple] [--idle MINUTES (0 = never)]
-           [--sync gapped|free] [--cap MA (at most 250)] [--enabled on|off] [--steno-look on|off]
+  leds set [--brightness 0-192] [--mode solid|reactive|breathe|dark|wave|aurora|ripple] [--idle MINUTES (0 = never)]
+           [--sync gapped|free] [--cap MA (at most 120)] [--enabled on|off] [--steno-look on|off]
            [--color gaming|typing|steno|raw=RRGGBB ...]
   leds save                      write the settings to flash (one flash write)
   leds defaults                  factory settings into RAM (not saved)
@@ -101,7 +102,11 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
                     .ok_or_else(|| format!("{flag_} needs a value"))?;
                 match flag_ {
                     "--brightness" => {
-                        cfg.brightness = v.parse().map_err(|_| "brightness: 0-255")?;
+                        let range = || format!("brightness: 0-{}", LedConfig::MAX_BRIGHTNESS);
+                        cfg.brightness = v.parse().map_err(|_| range())?;
+                        if cfg.brightness > LedConfig::MAX_BRIGHTNESS {
+                            return Err(range());
+                        }
                         mask |= field::BRIGHTNESS;
                     }
                     "--mode" => {
@@ -117,9 +122,10 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
                         mask |= field::SYNC;
                     }
                     "--cap" => {
-                        cfg.cap_ma = v.parse().map_err(|_| "cap: milliamps, at most 250")?;
-                        if cfg.cap_ma > 250 {
-                            return Err("cap: at most 250 mA".into());
+                        let most = || format!("cap: milliamps, at most {MAX_TOTAL_MA}");
+                        cfg.cap_ma = v.parse().map_err(|_| most())?;
+                        if u32::from(cfg.cap_ma) > MAX_TOTAL_MA {
+                            return Err(most());
                         }
                         mask |= field::CAP;
                     }
@@ -354,8 +360,10 @@ mod tests {
         for bad in [
             "set",
             "set --brightness 300",
+            "set --brightness 193",
             "set --mode plaid",
             "set --cap 400",
+            "set --cap 121",
             "set --color steno=12",
             "set --steno-look maybe",
             "set --color nobody=ff0000",
@@ -380,6 +388,14 @@ mod tests {
         }
         let err = parse(&args("set --mode plaid")).unwrap_err();
         assert!(err.contains("wave, aurora, ripple"), "{err}");
+    }
+
+    #[test]
+    fn the_limits_in_the_help_are_the_firmware_ones() {
+        assert!(USAGE.contains(&format!("--brightness 0-{}", LedConfig::MAX_BRIGHTNESS)));
+        assert!(USAGE.contains(&format!("(at most {MAX_TOTAL_MA})")));
+        let top = format!("set --brightness {} --cap {MAX_TOTAL_MA}", LedConfig::MAX_BRIGHTNESS);
+        assert!(parse(&args(&top)).is_ok(), "{top}");
     }
 
     #[test]

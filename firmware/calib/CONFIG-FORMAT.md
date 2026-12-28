@@ -57,7 +57,7 @@ is a keymux field, below).
             stroke: ( enabled: false, plover: Off, reach: { R4C2: 80, ... } ),
         ),
     },
-    leds: ( enabled: true, brightness: 160, mode: Reactive, idle_minutes: 10, sync: Gapped, cap_ma: 250,
+    leds: ( enabled: true, brightness: 160, mode: Reactive, idle_minutes: 10, sync: Gapped, cap_ma: 120,
             colors: { "gaming": "ff1800", ... } ),
     calibration: { R1C1: (rest: 1990, bottom: 3100, noise: 4, noise_bottom: 12), R1C2: Disabled, ... },  // read only
 )
@@ -78,7 +78,7 @@ is a keymux field, below).
   `reach` is a percent of travel (30-100).
 - SOCD `mode`: `Off`, `Neutral`, `LastInputWins`, `FirstInputWins`, `DepthWins`. WASD `mode`: `Digital`, `Analog`.
   Bind `when`: `Down`, `Up`, `Held`. Key mode: `Normal`, `Stream`, `Raw`. LED `mode`: `Solid`, `Reactive`, `Breathe`,
-  `Dark`; `sync`: `Gapped`, `Free`; `cap_ma` at most 250; colours are `"rrggbb"`.
+  `Dark`; `sync`: `Gapped`, `Free`; `brightness` 0-192 and `cap_ma` at most 120 (a file with more, up to 255 / 250, still applies: the values are clamped); colours are `"rrggbb"`.
 
 ## Key actions (keymux's notation)
 

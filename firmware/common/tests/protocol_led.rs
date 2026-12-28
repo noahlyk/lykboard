@@ -63,10 +63,6 @@ fn bad_values_say_which_byte() {
     let mut b = set(field::SYNC, |_| {});
     b[6] = 2;
     assert_eq!(bad(b), (Status::BadArgument, 6));
-    assert_eq!(
-        bad(set(field::CAP, |c| c.cap_ma = 251)),
-        (Status::BadArgument, 7)
-    );
     let mut b = set(field::COLORS, |_| {});
     b[9] = 0;
     assert_eq!(bad(b), (Status::BadArgument, 9));
@@ -113,6 +109,49 @@ fn a_partial_set_changes_only_what_it_names() {
     want.brightness = 7;
     want.colors[2] = Rgb::new(1, 2, 3);
     assert_eq!(cfg, want, "mode and colour 0 stay: not selected");
+}
+
+/// keymux's settings sync and old config files may still send brightness 255 and a 250 mA cap: the request is taken
+/// (nothing else in it is lost), and the two values are clamped to what the board keeps.
+#[test]
+fn a_set_over_the_limits_is_clamped_not_refused() {
+    let req = Request::decode(&set(field::ALL, |c| {
+        c.brightness = 255;
+        c.cap_ma = 250;
+        c.mode = Mode::Solid;
+    }))
+    .expect("taken");
+    let Request::Set {
+        mask,
+        cfg: new,
+        colors,
+    } = req
+    else {
+        panic!()
+    };
+    let mut cfg = LedConfig::DEFAULT;
+    apply(&mut cfg, mask, &new, colors);
+    assert_eq!(cfg.brightness, LedConfig::MAX_BRIGHTNESS);
+    assert_eq!(u32::from(cfg.cap_ma), steno_leds::power::MAX_TOTAL_MA);
+    assert_eq!(cfg.mode, Mode::Solid);
+    assert!(cfg.valid());
+    for cap in [0u16, 99, 120, 121, 251, u16::MAX] {
+        let r = Request::decode(&set(field::CAP, |c| c.cap_ma = cap)).unwrap();
+        let Request::Set {
+            mask,
+            cfg: new,
+            colors,
+        } = r
+        else {
+            panic!()
+        };
+        let mut cfg = LedConfig::DEFAULT;
+        apply(&mut cfg, mask, &new, colors);
+        assert_eq!(
+            u32::from(cfg.cap_ma),
+            u32::from(cap).min(steno_leds::power::MAX_TOTAL_MA)
+        );
+    }
 }
 
 #[test]

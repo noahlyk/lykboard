@@ -116,10 +116,26 @@ SK6812MINI-E: constant-current channels, **12 mA per colour** at full duty (the 
 current version"; 12 mA is assumed, so a 5 mA part makes the estimate conservative), 36 mA for a white LED. **0.6 mA per
 LED** with everything off is an assumption (a distributor listing, not the datasheet text): 46 mA for the 76 LEDs. The estimate is linear in the 8-bit value after gamma (the chip dims by PWM).
 
-- **Cap: 250 mA** (`steno_leds::power::MAX_TOTAL_MA`, the one place). A frame over the cap is scaled down uniformly
-  (colours keep their ratios) before it is encoded. Settings can only lower the cap (`leds set --cap 100`).
-- Why 250: the board declares 500 mA (`config.max_power`); the sensors take about 53 mA, the MCU and the brain the rest;
-  real draw is unmeasured.
+- **Cap: 120 mA** (`steno_leds::power::MAX_TOTAL_MA`, the one place; it was 250 until 2026-12-28). A frame over the cap
+  is scaled down uniformly (colours keep their ratios) before it is encoded. Settings can only lower the cap
+  (`leds set --cap 100`); a higher value from a stored page, a host's `Set` (keymux's settings sync) or a config file
+  is clamped to 120, not refused, so the rest of those settings still applies.
+- Why 120: on the wireless board (rev C) the whole board runs from the BQ24075 charger's output, and its input is fixed
+  at USB500 (EN2 EN1 = 0 1, R703): **450 / 475 / 500 mA** min / typ / max (TI SLUS810, electrical characteristics,
+  `IINmax`). The rest of the board takes about 300 mA typical (`docs/wireless.md` 3.1: F723 at 216 MHz 99, ADCs 5, 76
+  sensors 53, brain 100, plus the radio and leakage; estimated, not measured). 300 + 120 + 30 mA margin = 450 mA, the
+  low end of the limit (`power::BOARD_TYPICAL_MA`, `BUDGET_MARGIN_MA`, a compile-time check). Over the limit the
+  charger lets its output sag and only a fitted cell makes up the rest (battery supplement mode); **without a cell**
+  nothing does, the 3.3 V rail follows it down and the MCU faults, or the charger's supplement-mode short-circuit
+  protection (OUT more than 250 mV under BAT for 250 us) switches the whole board off for 60 ms. With the old 250 mA cap
+  the board could ask about 550 mA: the likely reason the board reset on 2026-12-28 when the brightness was raised (no
+  cell fitted, the brain up; not measured). The firmware arithmetic was checked and is not the cause
+  (`leds/tests/leds.rs`). The same day the board also lost power once in the bootloader, with the LEDs off (LED_EN is
+  parked and held low by R501 there, the brain held off by R400; the board then takes about 160 to 230 mA): if that was
+  not a replug, the supply path itself (no cell, connector, cable) is marginal too, and the lower cap only takes the
+  LEDs out of it.
+- The TPS2553 load switch (R500 75 k: 314 / 352 / 397 mA) is the hardware backstop for a firmware fault; it is above the
+  charger's limit, so it protects the switch and the LEDs, not the board's supply.
 - **LEDs stay off until the host has configured the USB device** (the 500 mA budget exists only then; the unconfigured
   limit is 100 mA) and go off at once on suspend.
 - **Bus-powered hub:** the device cannot tell whether it sits behind a bus-powered hub (whose ports give each device
@@ -128,7 +144,11 @@ LED** with everything off is an assumption (a distributor listing, not the datas
 - An all-black frame still costs the quiescent figure (about 36 mA) while the load switch is on, so the switch goes off when the
   LEDs are disabled, at brightness 0, idle, or suspended.
 
-Worst cases from the tests: full white at brightness 255 estimates 250 mA after the cap.
+Worst cases from the tests: every look the engine draws (solid white on every key, every key pressed to the bottom and
+held as a modifier, the Fn layer lit, Caps, the calibration blink and run, the depth view, the test pattern, the DFU
+alert) at the top brightness and at an unclamped 255 stays at or under 120 mA after the cap, frame after frame
+(`the_brightest_frames_at_the_top_stay_under_the_cap`). The cap factor is in 256ths, so a frame far over the cap may
+land up to about 20 % under it.
 
 ## What the LEDs show
 
@@ -235,19 +255,22 @@ Switch it with `lykboard-calib leds depth on | off`, or bind the keymap action `
 Idle: after `idle` minutes (default 10) without a key the LEDs fade out over 0.6 s and the switch goes off; any key
 wakes them (fade in, first frame 20 ms after `LED_EN` rises). `idle 0` = never.
 
-Brightness is linear 0-255 and is followed by a gamma 2.2 table (a non-zero value never becomes 0); the default is 160.
+Brightness is linear 0-192 and is followed by a gamma 2.2 table (a non-zero value never becomes 0); the default is 160.
+The top was 255 until 2026-12-28 ("way too bright"); 192 gives about half the light of 255 after the gamma. The keys step
+by 24: off to the top in eight steps, 0 (fully off) still allowed. A stored page or a host asking for more gets 192.
+Every look (the modes, the ambient effects, the steno look) draws with the clamped brightness.
 
 ## Settings
 
 | setting | default | note |
 |---|---|---|
 | enabled | on | master switch; off = switch low |
-| brightness | 160 | 0-255; 0 also switches the supply off |
+| brightness | 160 | 0-192 (more is clamped); 0 also switches the supply off |
 | mode | reactive | solid, reactive, breathe, dark, wave, aurora, ripple |
 | colours | per profile, above | RGB, 4 slots |
 | steno look | on | the steno profile shows the [steno look](#steno-look) instead of the mode |
 | idle minutes | 10 | 0 = never |
-| cap mA | 250 | at most 250 |
+| cap mA | 120 | at most 120 (more is clamped) |
 | sync | gapped | gapped, free |
 
 Held in RAM, changed live, **saved only by `leds save`** (the LED keys do not save, so a held brightness key writes no flash). Fn+U / Fn+I are
@@ -335,8 +358,8 @@ frame, store trailer and old-reader compatibility, the depth view toggle and com
   the load switch's rise time and inrush on VBUS.
 - **EMI on the sensors**: whether either `sync` mode changes the Hall readings (compare `lykboard-bench noise` with LEDs
   off and `leds test colors`); the scan's cost with the LED task running (PE10 pulse period, `scan_ns_measured`).
-- The current figures (12 mA per channel, 0.6 mA quiescent), the 250 mA cap against the real USB draw, behaviour on a
-  bus-powered hub.
+- The current figures (12 mA per channel, 0.6 mA quiescent), the 120 mA cap against the real draw of the board and the
+  charger's 450 mA floor (measure the SYS current with the LEDs at the cap and no cell), behaviour on a bus-powered hub.
 - That the LED task's slices keep the scan on time.
 - The steno look on the board: whether the dim tints are visible and told apart through the keycaps, the fade timing.
   Its render cost: host release build, 76 LEDs with every steno key in the stroke, 1.5 us a frame against 1.0 us for

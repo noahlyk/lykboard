@@ -6,11 +6,11 @@
 //! | byte | field |
 //! |---|---|
 //! | 2 | enabled (0 / 1) |
-//! | 3 | brightness 0-255 |
+//! | 3 | brightness 0-255; the board keeps at most `LedConfig::MAX_BRIGHTNESS` (192), a higher value is clamped |
 //! | 4 | mode (`steno_leds::config::Mode`) |
 //! | 5 | idle minutes, 0 = never |
 //! | 6 | sync (`steno_leds::config::Sync`) |
-//! | 7..9 | current cap in mA, at most 250 |
+//! | 7..9 | current cap in mA; the board keeps at most `steno_leds::power::MAX_TOTAL_MA` (120), a higher value is clamped |
 //! | 9 | (request: colour slot mask; answer: 0) |
 //! | 10..22 | four RGB colours: gaming, typing, steno, raw |
 //! | 28 | steno look: 0 on, 1 OFF (a firmware or tool from before it sends 0) |
@@ -25,7 +25,6 @@ use crate::protocol::{REPORT_LEN, Status};
 use steno_leds::color::Rgb;
 use steno_leds::config::{LedConfig, Mode, SLOTS, Sync};
 use steno_leds::engine::TEST_PATTERNS;
-use steno_leds::power::MAX_TOTAL_MA;
 
 pub mod cmd {
     /// Settings and state.
@@ -174,11 +173,6 @@ impl Request {
                 if mask & field::SYNC != 0 && Sync::from_u8(b[6]).is_none() {
                     return bad(6);
                 }
-                if mask & field::CAP != 0
-                    && u32::from(u16::from_le_bytes([b[7], b[8]])) > MAX_TOTAL_MA
-                {
-                    return bad(7);
-                }
                 if mask & field::COLORS != 0 && (b[9] & 0xF0 != 0 || b[9] == 0) {
                     return bad(9);
                 }
@@ -194,6 +188,9 @@ impl Request {
 }
 
 /// Applies the fields a `Set` selects.
+///
+/// A brightness or cap above the limits is clamped, not refused: a host that keeps older settings (keymux's settings
+/// sync, a config file) still gets everything else through.
 pub fn apply(cfg: &mut LedConfig, mask: u8, new: &LedConfig, colors: u8) {
     if mask & field::ENABLED != 0 {
         cfg.enabled = new.enabled;
@@ -223,6 +220,7 @@ pub fn apply(cfg: &mut LedConfig, mask: u8, new: &LedConfig, colors: u8) {
             }
         }
     }
+    *cfg = cfg.clamped();
 }
 
 /// The answer to `Get` and `Set`.

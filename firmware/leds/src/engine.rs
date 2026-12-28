@@ -455,12 +455,15 @@ impl Engine {
             self.cal_since.get_or_insert(now);
         }
         let fade = (self.level * 255 / 1000) as u8;
-        let base_k = crate::color::mul(cfg.brightness, fade);
+        // the settings are clamped where they come in; this keeps the top even if one path forgot (the steno look and
+        // the ambient modes draw with `k` too)
+        let brightness = cfg.brightness.min(LedConfig::MAX_BRIGHTNESS);
+        let base_k = crate::color::mul(brightness, fade);
         self.ctx = Ctx {
             now,
             decay: (dt * 1000 / TAIL_MS).max(u32::from(dt > 0)) as u16,
             k: base_k,
-            k_overlay: crate::color::mul(cfg.brightness.max(OVERLAY_MIN_BRIGHTNESS), fade),
+            k_overlay: crate::color::mul(brightness.max(OVERLAY_MIN_BRIGHTNESS), fade),
             cal_t: self.cal_since.map(|s| now.wrapping_sub(s)),
         };
         Plan {

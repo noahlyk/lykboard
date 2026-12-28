@@ -163,7 +163,9 @@ pub struct LedService {
 }
 
 impl LedService {
+    /// The service with `cfg`, clamped to the brightness and current limits.
     pub const fn new(cfg: LedConfig) -> Self {
+        let cfg = cfg.clamped();
         Self {
             cfg,
             saved: cfg,

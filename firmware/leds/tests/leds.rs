@@ -354,10 +354,19 @@ fn power_estimate_and_cap() {
     );
     f.fill(Rgb::WHITE);
     assert!(power::frame_ma(&f) > 2000);
-    let k = power::limit(&mut f, 250);
+    let k = power::limit(&mut f, power::MAX_TOTAL_MA);
     assert!(k < 256);
-    assert!(power::frame_ma(&f) <= 250, "{}", power::frame_ma(&f));
-    assert!(power::frame_ma(&f) >= 225, "not scaled further than needed");
+    assert!(
+        power::frame_ma(&f) <= power::MAX_TOTAL_MA,
+        "{}",
+        power::frame_ma(&f)
+    );
+    // the factor is in 256ths: at this cap a white frame needs about 7, so a step is worth over 10 %
+    assert!(
+        power::frame_ma(&f) >= power::MAX_TOTAL_MA * 3 / 4,
+        "not scaled further than needed: {}",
+        power::frame_ma(&f)
+    );
     // colours keep their ratio
     let mut g = Frame::BLACK;
     g.fill(Rgb::new(255, 128, 0));
@@ -386,7 +395,8 @@ fn config_defaults_and_page() {
     let d = LedConfig::DEFAULT;
     assert!(d.enabled && d.valid());
     assert_eq!(d.sync, Sync::Gapped);
-    assert_eq!(d.cap_ma, 250);
+    assert_eq!(u32::from(d.cap_ma), power::MAX_TOTAL_MA);
+    assert!(d.brightness <= LedConfig::MAX_BRIGHTNESS);
     // four distinct, readable colours
     for a in 0..SLOTS {
         for b in a + 1..SLOTS {
@@ -403,7 +413,7 @@ fn config_defaults_and_page() {
     c.mode = Mode::Breathe;
     c.idle_minutes = 0;
     c.sync = Sync::Free;
-    c.cap_ma = 120;
+    c.cap_ma = 100;
     c.colors[2] = Rgb::new(1, 2, 3);
     c.enabled = false;
     assert_eq!(LedConfig::from_page(&c.to_page()), Some(c));
@@ -419,10 +429,65 @@ fn config_page_rejects_damage() {
         p[i] ^= 0x01;
         assert_eq!(LedConfig::from_page(&p), None, "flipped bit in byte {i}");
     }
-    // out of range value with a valid CRC (a cap over the limit): built by hand
+    // an unknown mode with a valid CRC: built by hand
+    let mut p = page;
+    p[7] = 9;
+    let crc = {
+        let mut c = !0u32;
+        for &x in &p[..28] {
+            c ^= u32::from(x);
+            for _ in 0..8 {
+                c = if c & 1 != 0 {
+                    (c >> 1) ^ 0xEDB8_8320
+                } else {
+                    c >> 1
+                };
+            }
+        }
+        !c
+    };
+    p[28..].copy_from_slice(&crc.to_le_bytes());
+    assert_eq!(LedConfig::from_page(&p), None, "mode 9");
+}
+
+/// A page saved by older firmware (brightness up to 255, cap up to 250 mA) loads with both clamped and everything
+/// else kept: the settings are not thrown away, and nothing over the limits is trusted.
+#[test]
+fn an_old_page_over_the_limits_is_clamped_not_refused() {
     let mut c = LedConfig::DEFAULT;
-    c.cap_ma = 251;
-    assert_eq!(LedConfig::from_page(&c.to_page()), None);
+    c.brightness = 255;
+    c.cap_ma = 250;
+    c.mode = Mode::Solid;
+    c.colors[1] = Rgb::new(9, 8, 7);
+    let loaded = LedConfig::from_page(&c.to_page()).expect("kept");
+    assert_eq!(loaded.brightness, LedConfig::MAX_BRIGHTNESS);
+    assert_eq!(u32::from(loaded.cap_ma), power::MAX_TOTAL_MA);
+    assert_eq!(
+        (loaded.mode, loaded.colors[1]),
+        (Mode::Solid, Rgb::new(9, 8, 7))
+    );
+    assert!(loaded.valid() && !c.valid());
+    assert_eq!(c.clamped(), loaded);
+    for cap in [0u16, 1, 46, 120, 121, 250, 1000, u16::MAX] {
+        let mut c = LedConfig::DEFAULT;
+        c.cap_ma = cap;
+        let k = LedConfig::from_page(&c.to_page()).unwrap();
+        assert_eq!(u32::from(k.cap_ma), u32::from(cap).min(power::MAX_TOTAL_MA));
+    }
+}
+
+/// The owner's budget: the rest of the board plus the LEDs at the cap stay under the charger's USB500 input limit.
+#[test]
+fn the_cap_fits_the_charger_input_limit() {
+    assert_eq!(power::INPUT_LIMIT_MIN_MA, 450);
+    const {
+        assert!(
+            power::BOARD_TYPICAL_MA + power::MAX_TOTAL_MA + power::BUDGET_MARGIN_MA
+                <= power::INPUT_LIMIT_MIN_MA
+        );
+    };
+    // and the cap still lights more than the dark chips take
+    assert!(power::MAX_TOTAL_MA > power::idle_ma() * 2);
 }
 
 #[test]
@@ -431,7 +496,7 @@ fn brightness_steps_clamp() {
     for _ in 0..20 {
         c.step_brightness(true);
     }
-    assert_eq!(c.brightness, 255);
+    assert_eq!(c.brightness, LedConfig::MAX_BRIGHTNESS);
     for _ in 0..20 {
         c.step_brightness(false);
     }
@@ -709,7 +774,8 @@ fn the_special_fn_keys_each_have_a_colour_of_their_own() {
     let all = [plain, caps, f12, game, knob, steno, raw];
     for (i, a) in all.iter().enumerate() {
         for (j, b) in all.iter().enumerate().skip(i + 1) {
-            assert!(dist(*a, *b) > 40, "{i} and {j}: {a:?} {b:?}");
+            // (at the top of the range, 192: the gamma leaves these as about half the counts they had at 255)
+            assert!(dist(*a, *b) > 20, "{i} and {j}: {a:?} {b:?}");
         }
     }
     // and they are what they say: caps amber, F12 lime, game pink, knob violet, steno green, raw white
@@ -719,7 +785,7 @@ fn the_special_fn_keys_each_have_a_colour_of_their_own() {
     assert!(knob.b > knob.r && knob.r > knob.g, "knob {knob:?}");
     assert!(steno.g > steno.r && steno.g > steno.b, "steno {steno:?}");
     assert!(
-        raw.r.abs_diff(raw.g) < 20 && raw.g.abs_diff(raw.b) < 20 && raw.r > 60,
+        raw.r.abs_diff(raw.g) < 20 && raw.g.abs_diff(raw.b) < 20 && raw.r > 30,
         "raw {raw:?}"
     );
     // the dim rest of the keyboard stays dim
@@ -959,7 +1025,8 @@ fn alerts_override_and_expire() {
     let mut dark = false;
     for _ in 0..30 {
         let c = r.frame().1.0[10];
-        red |= c.r > 40 && c.g == 0 && c.b == 0;
+        // the whole board red is held by the cap: a dim red, but red
+        red |= c.r > 10 && c.g == 0 && c.b == 0;
         dark |= c.is_black();
     }
     assert!(red && dark, "error blinks red");
@@ -1134,11 +1201,149 @@ fn the_cap_holds_for_the_worst_frame() {
     r.depth = [1000; NUM_LEDS];
     r.pressed = !0;
     r.settle();
-    assert!(r.e.last_ma <= 250, "{}", r.e.last_ma);
+    assert!(r.e.last_ma <= power::MAX_TOTAL_MA, "{}", r.e.last_ma);
     assert!(r.e.last_limit < 256);
     r.cfg.cap_ma = 100;
     r.settle();
     assert!(r.e.last_ma <= 100, "{}", r.e.last_ma);
+}
+
+/// 2026-12-28: raising the brightness with the LED knob reset the board. From off, step far past the top: the value
+/// rises in equal steps to the top in eight steps and stays there, comes back down to off, and a step from any stored
+/// value (an old page could hold up to 255) lands inside the range.
+#[test]
+fn brightness_keys_from_off_past_the_top_stay_in_range() {
+    const TOP: u8 = LedConfig::MAX_BRIGHTNESS;
+    assert!(TOP.is_multiple_of(LedConfig::BRIGHTNESS_STEP));
+    let mut c = LedConfig::DEFAULT;
+    c.brightness = 0;
+    let mut seen = vec![0u8];
+    for _ in 0..1000 {
+        c.step_brightness(true);
+        assert!(c.brightness <= TOP, "{}", c.brightness);
+        assert!(c.brightness >= *seen.last().unwrap(), "never wraps");
+        seen.push(c.brightness);
+    }
+    assert_eq!(seen.iter().position(|&b| b == TOP), Some(8), "{seen:?}");
+    assert!(
+        seen.windows(2)
+            .take(8)
+            .all(|w| w[1] - w[0] == LedConfig::BRIGHTNESS_STEP)
+    );
+    for _ in 0..1000 {
+        c.step_brightness(false);
+    }
+    assert_eq!(c.brightness, 0, "fully off is still allowed");
+    for b in 0..=255u8 {
+        for up in [true, false] {
+            let mut c = LedConfig::DEFAULT;
+            c.brightness = b;
+            c.step_brightness(up);
+            assert!(c.brightness <= TOP, "{b} {up}: {}", c.brightness);
+        }
+    }
+}
+
+/// Every look the engine can draw, at the top of the range and with an unclamped 255 the engine must not trust, with
+/// every key pressed to the bottom: no panic (debug build: overflow checks on), and the estimate after the cap never
+/// over it, frame after frame.
+#[test]
+fn the_brightest_frames_at_the_top_stay_under_the_cap() {
+    let cap = power::MAX_TOTAL_MA;
+    let mut worst = 0;
+    for brightness in [LedConfig::MAX_BRIGHTNESS, 255] {
+        for mode in [Mode::Solid, Mode::Reactive, Mode::Breathe, Mode::Dark] {
+            for slot in 0..4u8 {
+                for case in 0..8 {
+                    let mut r = Rig::new();
+                    r.cfg.brightness = brightness;
+                    r.cfg.mode = mode;
+                    r.cfg.colors = [Rgb::WHITE; SLOTS];
+                    r.slot = slot;
+                    r.depth = [1000; NUM_LEDS];
+                    r.pressed = !0;
+                    r.mod_keys = !0;
+                    match case {
+                        0 => {}
+                        1 => {
+                            r.layer = Layer::Fn;
+                            r.layer_keys = !0;
+                            r.hints.knob = !0;
+                            r.mod_keys = 0;
+                        }
+                        2 => r.caps = !0,
+                        3 => r.cal = CalState::Needed,
+                        4 => r.depth_view = true,
+                        5 => {
+                            let now = r.now;
+                            let _ = r.e.start_test(1, now);
+                        }
+                        6 => {
+                            let now = r.now;
+                            r.e.raise(Alert::Dfu, now, 60_000);
+                        }
+                        _ => r.cal = CalState::Running(!0),
+                    }
+                    for _ in 0..80 {
+                        let (plan, f) = r.frame();
+                        let ma = power::frame_ma(&f);
+                        assert!(
+                            ma <= cap && r.e.last_ma <= cap,
+                            "{brightness} {mode:?} slot {slot} case {case}: {ma} mA"
+                        );
+                        assert!(plan.power);
+                        worst = worst.max(ma);
+                    }
+                }
+            }
+        }
+    }
+    // the cap is what holds the worst of these, not luck (256ths of a white frame: within a step)
+    assert!(worst >= cap * 3 / 4, "{worst}");
+}
+
+/// A brightness over the top (a path that forgot to clamp) draws exactly what the top draws.
+#[test]
+fn the_engine_does_not_trust_a_brightness_over_the_top() {
+    for mode in [Mode::Solid, Mode::Reactive, Mode::Breathe] {
+        let mut a = Rig::new();
+        let mut b = Rig::new();
+        a.cfg.mode = mode;
+        b.cfg.mode = mode;
+        a.cfg.cap_ma = 1000;
+        b.cfg.cap_ma = 1000;
+        a.cfg.brightness = LedConfig::MAX_BRIGHTNESS;
+        b.cfg.brightness = 255;
+        a.depth[3] = 600;
+        b.depth[3] = 600;
+        for _ in 0..80 {
+            assert_eq!(a.frame().1, b.frame().1, "{mode:?}");
+        }
+    }
+}
+
+/// The arithmetic under every frame, exhaustively where it is cheap: no input overflows (the tests run with overflow
+/// checks on).
+#[test]
+fn colour_and_cap_arithmetic_cannot_overflow() {
+    for a in 0..=255u8 {
+        for k in 0..=255u8 {
+            let m = steno_leds::color::mul(a, k);
+            assert!(m <= a.max(k));
+        }
+        let _ = gamma::correct(a);
+    }
+    for total_ma in (0..=3000u32).step_by(7) {
+        for cap in [0u32, 10, 46, 47, 100, 120, 250, 5000, u32::MAX / 1000] {
+            let k = power::factor(total_ma * 1000, cap);
+            assert!(k <= 256);
+        }
+    }
+    let mut f = Frame::BLACK;
+    f.fill(Rgb::WHITE);
+    let k = power::factor(power::range_ua(&f, 0, NUM_LEDS), u32::MAX / 1000);
+    power::scale_range(&mut f, 0, NUM_LEDS, k);
+    assert!(power::frame_ma(&f) <= power::MAX_TOTAL_MA);
 }
 
 #[test]

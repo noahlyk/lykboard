@@ -30,7 +30,7 @@ there is no exception. The LED sits 4.95 mm north of the centre, on the clear li
 | Fault | PE13 = pin 43 (PB7 before rev C), net `LED_FAULT`, open drain, active low, no external pull-up (enable the internal one). The firmware does not read it; it is wired anyway. |
 | Chain | `pcb/led-chain.json`, 76 entries `{index, key, ref, key_number, x, y}`, one per key, index 0 = T3 (next to the shifter). The order changed with the 76-LED layout: firmware built from the 60-entry file must be rebuilt. |
 | LED | SK6812MINI-E-012: 12 mA per colour (36 mA white), 0.6 mA quiescent, 800 kbit/s, 24 bit per LED, 76 LEDs = 1824 bits = 2.3 ms per frame plus 80 us reset. VIH is 0.65 x VDD, so the shifter is required. |
-| Current | the load switch limits at 314 / 352 / 397 mA (min / nominal / max). Full white on all 76 would ask for 2.8 A: the switch clamps and the rail sags (see 5.3). Keep the firmware cap (250 mA). |
+| Current | the load switch limits at 314 / 352 / 397 mA (min / nominal / max). Full white on all 76 would ask for 2.8 A: the switch clamps and the rail sags (see 5.3). Keep the firmware cap (120 mA since 2026-12-28, was 250: rev C runs from the charger's 450-500 mA USB500 input, see 5.2). |
 
 ## 1. The decision in one paragraph
 
@@ -133,6 +133,12 @@ VBUS_RAW -> PTC F1 (0.75 A hold) -> VBUS (TVS D300 SMF5.0A, 1 + 4.7 uF) -> U301 
 branch from VBUS after the PTC and the TVS, so the TVS protects the TPS2553 (abs max 7 V on IN).
 
 ### 5.2 Budget
+
+**Rev C (2026-12-28):** the LEDs and everything else now run from the BQ24075's OUT, whose input is fixed at USB500
+(450 / 475 / 500 mA, TI SLUS810). Board about 300 mA typical + LEDs must stay under 450 mA without a cell (with one, the
+cell supplements), so the firmware cap is now **120 mA** (`steno_leds::power::MAX_TOTAL_MA`, reasoning in
+`firmware/docs/leds.md` "Power"). The board reset when the brightness was raised under the old 250 mA cap. The figures
+below are the rev B (VBUS) budget as it was written.
 
 LED supply: 250 mA firmware cap (about 7 LEDs at full white, or all 76 at about 16 %), 352 mA hard limit (397 mA worst case). Total VBUS: 330 + 250 = 580 mA typical,
 530 + 397 = 930 mA worst. **This is above the 500 mA of USB 2.0** and above the PTC's hold current when warm (the Bourns MF-NSMF075-2 holds 0.75 A at 23 C

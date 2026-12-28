@@ -6,9 +6,14 @@
 //! distributor lists 0.6 mA for the part; not confirmed against the datasheet text). The estimate is linear in the
 //! 8-bit channel value (the chip dims by PWM, so average current follows the value).
 //!
-//! The cap ([`MAX_TOTAL_MA`], 250 mA) is the LED share of the 500 mA the board declares: the sensors take about
-//! 53 mA and the brain and MCU the rest (`docs/ARCHITECTURE.md`; real draw unmeasured). A frame whose estimate is over
-//! the cap is scaled down uniformly (colours keep their ratios).
+//! The cap ([`MAX_TOTAL_MA`], 120 mA) is what the LEDs may add to the rest of the board without going over the
+//! charger's input limit. On the wireless board (rev C) everything runs from the BQ24075's OUT ("SYS"), and its input
+//! is fixed at USB500 (EN2 EN1 = 0 1, R703): [`INPUT_LIMIT_MIN_MA`] at the low end of the datasheet range. The rest of the
+//! board takes about [`BOARD_TYPICAL_MA`] (F723 at 216 MHz with the HS PHY, 76 Hall sensors, the brain;
+//! `docs/wireless.md` 3.1, estimated, not measured). Over the limit the charger lets OUT sag and only a fitted cell can
+//! make up the difference; without one the 3.3 V rail follows it down and the MCU faults or browns out. The old 250 mA
+//! cap put the board at about 550 mA: over the limit (2026-12-28, the board reset when the brightness was raised).
+//! A frame whose estimate is over the cap is scaled down uniformly (colours keep their ratios).
 
 use crate::NUM_LEDS;
 use crate::color::{Frame, Rgb};
@@ -17,8 +22,17 @@ use crate::color::{Frame, Rgb};
 pub const CHANNEL_UA: u32 = 12_000;
 /// Per LED with every channel at 0, microamps (assumed).
 pub const QUIESCENT_UA: u32 = 600;
-/// The LED current cap, milliamps. The one place to change it; the settings may only lower it.
-pub const MAX_TOTAL_MA: u32 = 250;
+/// The LED current cap, milliamps. The one place to change it; the settings may only lower it (a higher value from a
+/// stored page, a host or a config file is clamped to this).
+pub const MAX_TOTAL_MA: u32 = 120;
+/// The charger's input current limit in USB500 mode, the low end of its range (TI SLUS810, BQ24075).
+pub const INPUT_LIMIT_MIN_MA: u32 = 450;
+/// The board without its LEDs, typical (`docs/wireless.md` 3.1: MCU 99, ADCs 5, sensors 53, brain 100, radio and
+/// leakage; estimated, not measured), rounded up.
+pub const BOARD_TYPICAL_MA: u32 = 300;
+/// Margin left under the input limit with the LEDs at the cap.
+pub const BUDGET_MARGIN_MA: u32 = 30;
+const _: () = assert!(BOARD_TYPICAL_MA + MAX_TOTAL_MA + BUDGET_MARGIN_MA <= INPUT_LIMIT_MIN_MA);
 
 /// Estimated current of one LED, microamps.
 pub const fn led_ua(c: Rgb) -> u32 {
@@ -52,7 +66,8 @@ pub fn factor(total_ua: u32, cap_ma: u32) -> u32 {
         return 256;
     }
     let quiescent = NUM_LEDS as u32 * QUIESCENT_UA;
-    let drive = total_ua - quiescent;
+    // a partial frame (fewer LEDs than the chain) can be under the quiescent figure: nothing to drive then
+    let drive = total_ua.saturating_sub(quiescent);
     let room = cap_ua.saturating_sub(quiescent);
     if drive == 0 {
         0

@@ -111,7 +111,7 @@ const OLD_PRACTICE_COLOR: Rgb = Rgb::new(170, 0, 255);
 pub struct LedConfig {
     /// Master switch (the load switch stays off when false).
     pub enabled: bool,
-    /// Global brightness, 0-255 (linear, before gamma).
+    /// Global brightness, 0 to [`LedConfig::MAX_BRIGHTNESS`] (linear, before gamma); a higher value is clamped.
     pub brightness: u8,
     pub mode: Mode,
     pub colors: [Rgb; SLOTS],
@@ -138,19 +138,40 @@ impl LedConfig {
 
     /// Brightness steps of the brightness keys.
     pub const BRIGHTNESS_STEP: u8 = 24;
+    /// The top of the brightness range: eight steps up from off. After the gamma it is about half the light of the
+    /// old top (255), which was far too bright; the current cap rules below it as always.
+    pub const MAX_BRIGHTNESS: u8 = 192;
 
-    /// One step up or down, clamped (never wraps).
+    /// One step up or down, clamped to 0 ..= [`Self::MAX_BRIGHTNESS`] (never wraps; a value above the top, from an
+    /// old page, comes down to it).
     pub const fn step_brightness(&mut self, up: bool) {
-        self.brightness = if up {
+        let b = if up {
             self.brightness.saturating_add(Self::BRIGHTNESS_STEP)
         } else {
             self.brightness.saturating_sub(Self::BRIGHTNESS_STEP)
         };
+        self.brightness = if b > Self::MAX_BRIGHTNESS {
+            Self::MAX_BRIGHTNESS
+        } else {
+            b
+        };
     }
 
-    /// Values the firmware accepts (the cap above [`MAX_TOTAL_MA`] is refused, not clamped).
+    /// The settings with the brightness and the cap inside their limits ([`Self::MAX_BRIGHTNESS`],
+    /// [`MAX_TOTAL_MA`]). Everything that comes from outside (the stored page, a host's `Set`) goes through this.
+    pub const fn clamped(mut self) -> Self {
+        if self.brightness > Self::MAX_BRIGHTNESS {
+            self.brightness = Self::MAX_BRIGHTNESS;
+        }
+        if self.cap_ma as u32 > MAX_TOTAL_MA {
+            self.cap_ma = MAX_TOTAL_MA as u16;
+        }
+        self
+    }
+
+    /// Inside the limits already (what [`Self::clamped`] would leave unchanged).
     pub const fn valid(&self) -> bool {
-        self.cap_ma as u32 <= MAX_TOTAL_MA
+        self.brightness <= Self::MAX_BRIGHTNESS && self.cap_ma as u32 <= MAX_TOTAL_MA
     }
 }
 
@@ -203,8 +224,9 @@ impl LedConfig {
         p
     }
 
-    /// `None` for nothing stored (all 0xFF), another version, a bad CRC or a value out of range: the caller uses
-    /// [`LedConfig::DEFAULT`].
+    /// `None` for nothing stored (all 0xFF), another version, a bad CRC or an unknown mode or sync: the caller uses
+    /// [`LedConfig::DEFAULT`]. A brightness or cap above the limits (a page saved by older firmware) is clamped, so the
+    /// rest of the page is kept.
     pub fn from_page(p: &[u8]) -> Option<Self> {
         let p = p.get(..PAGE_LEN)?;
         if p[0..4] != PAGE_MAGIC || p[4] != PAGE_VERSION {
@@ -230,6 +252,6 @@ impl LedConfig {
             colors,
             steno_look: p[5] & 2 == 0,
         };
-        cfg.valid().then_some(cfg)
+        Some(cfg.clamped())
     }
 }

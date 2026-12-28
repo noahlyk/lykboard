@@ -228,6 +228,58 @@ fn led_keys_change_the_settings() {
     assert!(s.status().flags & flag::UNSAVED != 0);
 }
 
+/// The LED brightness knob held deep sends step after step: from off, a thousand steps up end at the top of the range,
+/// and every frame on the way stays under the cap; a stored page or a host asking for more gets the top.
+#[test]
+fn the_brightness_knob_held_past_the_top_stays_in_range() {
+    let mut s = LedService::new(LedConfig::DEFAULT);
+    s.kb.usb = Usb::Configured;
+    s.cfg.mode = Mode::Solid;
+    s.cfg.brightness = 0;
+    let mut now = 100;
+    for _ in 0..1000 {
+        s.on_key(led::BRIGHTNESS_UP);
+        assert!(s.cfg.brightness <= LedConfig::MAX_BRIGHTNESS);
+        now += 16;
+        let (_, f) = frame(&mut s, now);
+        assert!(steno_leds::power::frame_ma(&f) <= steno_leds::power::MAX_TOTAL_MA);
+    }
+    assert_eq!(s.cfg.brightness, LedConfig::MAX_BRIGHTNESS);
+    assert!(u32::from(s.status().ma) <= steno_leds::power::MAX_TOTAL_MA);
+    for _ in 0..1000 {
+        s.on_key(led::BRIGHTNESS_DOWN);
+    }
+    assert_eq!(s.cfg.brightness, 0);
+    // a page from older firmware
+    let mut old = LedConfig::DEFAULT;
+    old.brightness = 255;
+    old.cap_ma = 250;
+    let s = LedService::from_page(&old.to_page());
+    assert_eq!(s.cfg.brightness, LedConfig::MAX_BRIGHTNESS);
+    assert_eq!(u32::from(s.cfg.cap_ma), steno_leds::power::MAX_TOTAL_MA);
+    assert_eq!(
+        s.status().flags & flag::UNSAVED,
+        0,
+        "clamped is what counts as saved"
+    );
+    // a constructed config that skipped the page
+    let s = LedService::new(old);
+    assert!(s.cfg.valid());
+    // a host's Set
+    let mut s = LedService::new(LedConfig::DEFAULT);
+    let mut want = LedConfig::DEFAULT;
+    want.brightness = 255;
+    let _ = s.handle(
+        Request::Set {
+            mask: field::BRIGHTNESS,
+            cfg: want,
+            colors: 0,
+        },
+        0,
+    );
+    assert_eq!(s.cfg.brightness, LedConfig::MAX_BRIGHTNESS);
+}
+
 #[test]
 fn requests_set_get_save_defaults_and_test() {
     let mut s = LedService::new(LedConfig::DEFAULT);
@@ -363,12 +415,12 @@ fn the_cap_and_power_rules_hold_through_the_service() {
     for _ in 0..100 {
         now += 16;
         let (_, f) = frame(&mut s, now);
-        assert!(steno_leds::power::frame_ma(&f) <= 250);
+        assert!(steno_leds::power::frame_ma(&f) <= steno_leds::power::MAX_TOTAL_MA);
     }
     let st = s.status();
     assert!(st.flags & flag::POWERED != 0 && st.flags & flag::SENDING != 0);
     assert!(st.flags & flag::USB_CONFIGURED != 0);
-    assert!(st.ma <= 250 && st.ma > 40);
+    assert!(u32::from(st.ma) <= steno_leds::power::MAX_TOTAL_MA && st.ma > 40);
 }
 
 #[test]
