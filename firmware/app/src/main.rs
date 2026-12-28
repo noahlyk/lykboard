@@ -77,7 +77,7 @@ use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
-use embassy_usb::class::dfu::app_mode::{self, DfuState};
+use embassy_usb::class::dfu::app_mode;
 use embassy_usb::class::dfu::consts::DfuAttributes;
 use embassy_usb::class::hid::{
     self, HidBootProtocol, HidProtocolMode, HidReaderWriter, HidSubclass, HidWriter, ReportId,
@@ -608,17 +608,15 @@ fn start_usb(
         },
     );
 
-    static DFU_STATE: StaticCell<DfuState<DetachToBootloader>> = StaticCell::new();
-    static DETACH_GUARD: StaticCell<winusb::DetachGuard> = StaticCell::new();
+    static DFU: StaticCell<winusb::DfuRuntime<DetachToBootloader>> = StaticCell::new();
     // WinUSB for this interface only on Windows; the HID interfaces keep the inbox HID driver (`winusb`).
     winusb::dfu_runtime(
         &mut builder,
-        DFU_STATE.init(DfuState::new(
+        DFU.init(winusb::DfuRuntime::new(
             DetachToBootloader,
             DfuAttributes::CAN_DOWNLOAD | DfuAttributes::WILL_DETACH,
-            Duration::from_millis(1000),
+            1000,
         )),
-        DETACH_GUARD.init(winusb::DetachGuard),
         winusb::Scope::Function,
         usb_ids::GUID_DFU_RUNTIME,
     );

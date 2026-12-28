@@ -83,6 +83,7 @@ pub mod strokecfg;
 pub mod suspend;
 pub mod switch;
 pub mod timing;
+pub mod usbctl;
 pub mod usbfs;
 pub mod winusb;
 

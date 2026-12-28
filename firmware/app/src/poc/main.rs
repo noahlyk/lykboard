@@ -81,7 +81,7 @@ use embassy_stm32::usart::{Config as UartConfig, UartTx};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_time::{Duration, Instant, Ticker};
-use embassy_usb::class::dfu::app_mode::{self, DfuState};
+use embassy_usb::class::dfu::app_mode;
 use embassy_usb::class::dfu::consts::DfuAttributes;
 use embassy_usb::class::hid::{
     self, HidBootProtocol, HidProtocolMode, HidSubclass, HidWriter, ReportId, RequestHandler,
@@ -540,18 +540,17 @@ fn start_usb(
         },
     );
 
-    static DFU_STATE: StaticCell<DfuState<DetachToBootloader>> = StaticCell::new();
     // Interface 1, after the keyboard: WinUSB for this interface only on Windows (function subset, bFirstInterface
     // 1); the keyboard keeps the inbox HID driver (`winusb`).
-    static DETACH_GUARD: StaticCell<steno_common::winusb::DetachGuard> = StaticCell::new();
+    static DFU: StaticCell<steno_common::winusb::DfuRuntime<DetachToBootloader>> =
+        StaticCell::new();
     steno_common::winusb::dfu_runtime(
         &mut builder,
-        DFU_STATE.init(DfuState::new(
+        DFU.init(steno_common::winusb::DfuRuntime::new(
             DetachToBootloader,
             DfuAttributes::CAN_DOWNLOAD | DfuAttributes::WILL_DETACH,
-            Duration::from_millis(1000),
+            1000,
         )),
-        DETACH_GUARD.init(steno_common::winusb::DetachGuard),
         steno_common::winusb::Scope::Function,
         usb_ids::GUID_DFU_RUNTIME,
     );

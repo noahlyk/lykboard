@@ -13,7 +13,10 @@
 //! "LDO_DISABLE", which ST's driver sets to *enable* the LDO); RCC_APB2ENR.OTGPHYCEN bit 31; RCC_AHB1ENR.OTGHSULPIEN
 //! bit 30; OTG GCCFG.PHYHSEN bit 23.
 //!
-//! At full speed the driver also makes the oversize depth-stream endpoint valid (`steno_common::usbfs`).
+//! At full speed the driver also makes the oversize depth-stream endpoint valid (`steno_common::usbfs`). The control
+//! pipe is wrapped in `steno_common::usbctl::Control`: a control transfer the host abandons (a new SETUP or a bus
+//! reset before its status stage) ends instead of hanging the device, and the other-speed configuration is answered.
+//! The interrupt handler counts what ends a transfer ([`CONTROL_EVENTS`]).
 //!
 //! None of this has run on hardware. It is milestone 1 in firmware/README.md (prove HS on an STM32F723E-DISCO).
 
@@ -31,7 +34,8 @@ use embassy_usb_synopsys_otg::{
 };
 use steno_common::clocks::{SYSCLK_HZ, usb_phyc_pllsel};
 use steno_common::keytable::HSE_HZ;
-use steno_common::usbfs::{FS_MAX_PACKET, FsClamp};
+use steno_common::usbctl::{self, ControlEvents, Ep0};
+use steno_common::usbfs::FS_MAX_PACKET;
 
 /// The USB serial number of this chip (`usb_ids::serial`: `LYK-` and its 96-bit unique ID in hex), written into
 /// `buf`. The same in the app, the PoC image and the bootloader, and across firmware versions.
@@ -64,6 +68,9 @@ const PHY_PLLSEL: u32 = match usb_phyc_pllsel(HSE_HZ) {
 };
 
 static STATE: State<EP_COUNT> = State::new();
+
+/// SETUP packets and bus resets / suspends, counted by the interrupt for the control pipe (`steno_common::usbctl`).
+pub static CONTROL_EVENTS: ControlEvents = ControlEvents::new();
 
 /// GINTSTS.SOF.
 #[cfg(feature = "sof")]
@@ -138,9 +145,68 @@ impl Handler<OTG_HS> for InterruptHandler {
                 }
             }
         }
+        count_control_events();
         // SAFETY: called from the OTG_HS interrupt only, with the matching state and endpoint count.
         unsafe { on_interrupt(regs(), &STATE, EP_COUNT) }
     }
+}
+
+/// Counts what ends a control transfer in progress, before the Synopsys handler clears or masks it: a SETUP on endpoint
+/// 0 (its STUP interrupt, which the handler turns into "SETUP ready") and the start of a bus reset or suspend (counted
+/// once: the handler masks them until `Bus::poll` has handled them).
+fn count_control_events() {
+    let r = regs();
+    let ints = r.gintsts().read();
+    let mask = r.gintmsk().read();
+    // the mask register names the suspend bit USBSUSPM, the reset bit USBRST
+    let reset = ints.usbrst() && mask.usbrst();
+    let suspend = ints.usbsusp() && mask.usbsuspm();
+    if reset || suspend {
+        CONTROL_EVENTS.bus();
+    }
+    if ints.oepint() && r.daint().read().oepint() & 1 != 0 && r.doepint(0).read().stup() {
+        CONTROL_EVENTS.setup();
+    }
+}
+
+/// Register reads while waiting for endpoint 0 IN to stop: each is an AHB access of several cycles, so this is well
+/// over the 125 us of a microframe at 216 MHz and still short as a critical section.
+const EP0_STOP_SPINS: u32 = 5_000;
+
+fn spin_until(mut done: impl FnMut() -> bool) -> bool {
+    for _ in 0..EP0_STOP_SPINS {
+        if done() {
+            return true;
+        }
+    }
+    done()
+}
+
+/// Stops endpoint 0 IN and empties its FIFO: a packet the host never collected keeps EPENA set, and the driver's next
+/// write waits for EPENA to clear for ever. The disable sequence of RM0431 (OTG "IN endpoint disable": SNAK, wait for
+/// INEPNE, EPDIS, wait for EPDISD) and a TX FIFO 0 flush, with the interrupt held off so it does not clear the bits
+/// waited for.
+fn stop_ep0_in() {
+    let r = regs();
+    critical_section::with(|_| {
+        let ctl = r.diepctl(0);
+        let int = r.diepint(0);
+        if ctl.read().epena() {
+            ctl.modify(|w| w.set_snak(true));
+            spin_until(|| int.read().inepne());
+            ctl.modify(|w| {
+                w.set_snak(true);
+                w.set_epdis(true);
+            });
+            spin_until(|| int.read().epdisd() || !ctl.read().epena());
+            int.write(|w| w.set_epdisd(true));
+        }
+        r.grstctl().modify(|w| {
+            w.set_txfnum(0);
+            w.set_txfflsh(true);
+        });
+        spin_until(|| !r.grstctl().read().txfflsh());
+    });
 }
 
 const fn calculate_trdt(speed: Dspd) -> u8 {
@@ -265,13 +331,14 @@ impl<'d> embassy_usb_driver::Driver<'d> for Driver<'d> {
                 inner: bus,
                 inited: false,
             },
-            Control {
-                inner: cp,
-                clamp: FsClamp::new(self.big_in),
-                big_in: self.big_in,
-                configuration: false,
-                on_setup: self.on_setup,
-            },
+            Control::new(
+                cp,
+                Ep0Regs {
+                    on_setup: self.on_setup,
+                },
+                &CONTROL_EVENTS,
+                self.big_in,
+            ),
         )
     }
 }
@@ -304,64 +371,28 @@ impl embassy_usb_driver::EndpointIn for EndpointIn<'_> {
     }
 }
 
-/// The control pipe, rewriting the configuration descriptor at full speed.
-pub struct Control<'d> {
-    inner: ControlPipe<'d>,
-    clamp: FsClamp,
-    big_in: u16,
-    /// The request being answered is GET_DESCRIPTOR(configuration).
-    configuration: bool,
+/// Endpoint 0 of this core, for `usbctl::Control`.
+pub struct Ep0Regs {
     on_setup: fn([u8; 8]),
 }
 
-impl embassy_usb_driver::ControlPipe for Control<'_> {
-    fn max_packet_size(&self) -> usize {
-        self.inner.max_packet_size()
+impl Ep0 for Ep0Regs {
+    fn full_speed(&self) -> bool {
+        full_speed()
     }
 
-    async fn setup(&mut self) -> [u8; 8] {
-        let s = self.inner.setup().await;
-        (self.on_setup)(s);
-        // bmRequestType device-to-host standard device, GET_DESCRIPTOR, descriptor type 2
-        self.configuration = s[0] == 0x80 && s[1] == 6 && s[3] == 2;
-        s
+    fn abort(&mut self) {
+        stop_ep0_in();
     }
 
-    async fn data_out(
-        &mut self,
-        buf: &mut [u8],
-        first: bool,
-        last: bool,
-    ) -> Result<usize, EndpointError> {
-        self.inner.data_out(buf, first, last).await
-    }
-
-    async fn data_in(&mut self, data: &[u8], first: bool, last: bool) -> Result<(), EndpointError> {
-        if first {
-            self.clamp = FsClamp::new(self.big_in);
-        }
-        if !self.configuration || !full_speed() {
-            return self.inner.data_in(data, first, last).await;
-        }
-        let mut piece = [0u8; FS_MAX_PACKET as usize];
-        let n = data.len().min(piece.len());
-        piece[..n].copy_from_slice(&data[..n]);
-        self.clamp.feed(&mut piece[..n]);
-        self.inner.data_in(&piece[..n], first, last).await
-    }
-
-    async fn accept(&mut self) {
-        self.inner.accept().await;
-    }
-
-    async fn reject(&mut self) {
-        self.inner.reject().await;
-    }
-
-    async fn accept_set_address(&mut self, addr: u8) {
-        self.inner.accept_set_address(addr).await;
+    fn observe(&mut self, setup: [u8; 8]) {
+        (self.on_setup)(setup);
     }
 }
+
+/// The control pipe: abandoned transfers end, the other-speed configuration is answered, the configuration descriptor
+/// is clamped at full speed (`steno_common::usbctl`).
+pub type Control<'d> = usbctl::Control<'static, ControlPipe<'d>, Ep0Regs>;
 
 /// USB bus; does the chip-level init on the first poll, like embassy-stm32's bus.
 pub struct Bus<'d> {

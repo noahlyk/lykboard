@@ -1432,7 +1432,9 @@ dependencies = [
 name = "steno-common"
 version = "0.1.0"
 dependencies = [
+ "critical-section",
  "embassy-futures",
+ "embassy-sync",
  "embassy-time",
  "embassy-usb",
  "embassy-usb-driver",

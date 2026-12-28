@@ -2,6 +2,10 @@
 //! embassy-usb device the way Windows and `dfu-util` read them: a scripted driver feeds control requests to
 //! `UsbDevice::run_until_suspend` and records the answers. Same builder calls and buffer sizes as app, PoC image
 //! and bootloader.
+//!
+//! The control pipe is the board's (`steno_common::usbctl::Control` around the scripted one), so the replay of a
+//! Windows enumeration with the app's real descriptors (`windows_enumerates_the_app`) and the transfers a host
+//! abandons go through the same code as on the board.
 
 // Same pedantic opt-outs as common/src/lib.rs, plus what the mock driver's trait signatures force (async methods that
 // never await, single-threaded futures).
@@ -16,25 +20,36 @@
     clippy::missing_const_for_fn,
     clippy::needless_lifetimes,
     clippy::elidable_lifetime_names,
-    clippy::option_if_let_else
+    clippy::option_if_let_else,
+    clippy::too_many_lines,
+    clippy::items_after_statements,
+    clippy::type_complexity
 )]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::future::poll_fn;
+use std::pin::pin;
 use std::rc::Rc;
-use std::task::Poll;
+use std::task::{Context, Poll, Waker};
 
 use embassy_usb::class::dfu::consts::{DfuAttributes, Status};
 use embassy_usb::class::dfu::{app_mode, dfu_mode};
-use embassy_usb::class::hid::{self, HidBootProtocol, HidReaderWriter, HidSubclass, HidWriter};
+use embassy_usb::class::hid::{
+    self, HidBootProtocol, HidProtocolMode, HidReaderWriter, HidSubclass, HidWriter, ReportId,
+    RequestHandler,
+};
+use embassy_usb::control::OutResponse;
 use embassy_usb::{Builder, Config};
 use embassy_usb_driver::{
     Bus, ControlPipe, Direction, Driver, Endpoint, EndpointAddress, EndpointAllocError,
     EndpointError, EndpointIn, EndpointInfo, EndpointOut, EndpointType, Event, Unsupported,
 };
+use steno_common::hid as board_hid;
+use steno_common::usbctl::{self, ControlEvents, Ep0};
+use steno_common::usbfs::FS_MAX_PACKET;
 use steno_common::winusb::{self, InterfaceName, Scope};
-use steno_common::{dfu, usb_ids};
+use steno_common::{dfu, gamepad, mouse, plover, stream, usb_ids};
 
 // ---- scripted driver ----
 
@@ -43,22 +58,59 @@ enum Reply {
     Data(Vec<u8>),
     Ack,
     Stall,
+    /// IN data the host took and then gave up on: no status stage came (a new SETUP or a bus reset instead).
+    Abandoned(Vec<u8>),
+}
+
+/// What the host does next.
+#[derive(Clone, Debug)]
+enum Step {
+    Setup([u8; 8]),
+    /// A SETUP with an OUT data stage.
+    Out([u8; 8], Vec<u8>),
+    /// A SETUP whose IN transfer the host abandons before the status stage: it goes on with the next step.
+    Abandon([u8; 8]),
+    /// A bus reset.
+    Reset,
 }
 
 #[derive(Default)]
 struct Script {
-    setups: VecDeque<[u8; 8]>,
+    steps: VecDeque<Step>,
     replies: Vec<Reply>,
     data_in: Vec<u8>,
+    out_data: Vec<u8>,
+    abandon: bool,
+    /// The bus runs at full speed.
+    full_speed: bool,
+    /// The interrupt misses what the host does after an abandoned transfer (to show the hang it would be).
+    blind: bool,
+    aborts: u32,
+    resets: u32,
 }
 
 type Shared = Rc<RefCell<Script>>;
 
-struct MockDriver(Shared, usize);
+/// The control pipe as the board has it: the scripted pipe in `usbctl::Control`, with the events the interrupt
+/// would count.
+type Pipe = usbctl::Control<'static, MockPipe, MockEp0>;
+
+struct MockDriver {
+    script: Shared,
+    next_ep: usize,
+    big_in: u16,
+    events: &'static ControlEvents,
+}
 
 impl MockDriver {
     fn new(script: &Shared) -> Self {
-        Self(script.clone(), 0)
+        Self {
+            script: script.clone(),
+            next_ep: 0,
+            big_in: 0,
+            // one per device: tests run in parallel
+            events: Box::leak(Box::new(ControlEvents::new())),
+        }
     }
     fn endpoint(
         &mut self,
@@ -67,9 +119,12 @@ impl MockDriver {
         max_packet_size: u16,
         interval_ms: u8,
     ) -> NoEndpoint {
-        self.1 += 1;
+        self.next_ep += 1;
+        if dir == Direction::In && max_packet_size > FS_MAX_PACKET {
+            self.big_in |= 1 << self.next_ep;
+        }
         NoEndpoint(EndpointInfo {
-            addr: EndpointAddress::from_parts(self.1, dir),
+            addr: EndpointAddress::from_parts(self.next_ep, dir),
             ep_type,
             max_packet_size,
             interval_ms,
@@ -77,7 +132,8 @@ impl MockDriver {
     }
 }
 struct MockBus(Shared);
-struct MockPipe(Shared);
+struct MockPipe(Shared, &'static ControlEvents);
+struct MockEp0(Shared);
 struct NoEndpoint(EndpointInfo);
 
 impl Endpoint for NoEndpoint {
@@ -100,7 +156,7 @@ impl EndpointOut for NoEndpoint {
 impl<'a> Driver<'a> for MockDriver {
     type EndpointOut = NoEndpoint;
     type EndpointIn = NoEndpoint;
-    type ControlPipe = MockPipe;
+    type ControlPipe = Pipe;
     type Bus = MockBus;
 
     fn alloc_endpoint_out(
@@ -121,21 +177,34 @@ impl<'a> Driver<'a> for MockDriver {
     ) -> Result<NoEndpoint, EndpointAllocError> {
         Ok(self.endpoint(Direction::In, ep_type, max_packet_size, interval_ms))
     }
-    fn start(self, _control_max_packet_size: u16) -> (MockBus, MockPipe) {
-        (MockBus(self.0.clone()), MockPipe(self.0))
+    fn start(self, _control_max_packet_size: u16) -> (MockBus, Pipe) {
+        (
+            MockBus(self.script.clone()),
+            usbctl::Control::new(
+                MockPipe(self.script.clone(), self.events),
+                MockEp0(self.script),
+                self.events,
+                self.big_in,
+            ),
+        )
     }
 }
 
 impl Bus for MockBus {
     async fn enable(&mut self) {}
     async fn disable(&mut self) {}
-    /// Suspends the bus (ends `run_until_suspend`) once every scripted request has been answered.
+    /// A scripted bus reset; suspends the bus (ends `run_until_suspend`) once the script is done.
     async fn poll(&mut self) -> Event {
         poll_fn(|_| {
-            if self.0.borrow().setups.is_empty() {
-                Poll::Ready(Event::Suspend)
-            } else {
-                Poll::Pending
+            let mut s = self.0.borrow_mut();
+            match s.steps.front() {
+                None => Poll::Ready(Event::Suspend),
+                Some(Step::Reset) => {
+                    s.steps.pop_front();
+                    s.resets += 1;
+                    Poll::Ready(Event::Reset)
+                }
+                Some(_) => Poll::Pending,
             }
         })
         .await
@@ -150,24 +219,51 @@ impl Bus for MockBus {
     }
 }
 
+impl Ep0 for MockEp0 {
+    fn full_speed(&self) -> bool {
+        self.0.borrow().full_speed
+    }
+    fn abort(&mut self) {
+        self.0.borrow_mut().aborts += 1;
+    }
+}
+
 impl ControlPipe for MockPipe {
     fn max_packet_size(&self) -> usize {
         64
     }
     async fn setup(&mut self) -> [u8; 8] {
-        poll_fn(|_| match self.0.borrow_mut().setups.pop_front() {
-            Some(s) => Poll::Ready(s),
-            None => Poll::Pending,
+        poll_fn(|_| {
+            let mut s = self.0.borrow_mut();
+            let setup = match s.steps.front() {
+                Some(Step::Setup(setup)) => *setup,
+                Some(Step::Out(setup, data)) => {
+                    let (setup, data) = (*setup, data.clone());
+                    s.out_data = data;
+                    setup
+                }
+                Some(Step::Abandon(setup)) => {
+                    let setup = *setup;
+                    s.abandon = true;
+                    setup
+                }
+                Some(Step::Reset) | None => return Poll::Pending,
+            };
+            s.steps.pop_front();
+            Poll::Ready(setup)
         })
         .await
     }
     async fn data_out(
         &mut self,
-        _buf: &mut [u8],
+        buf: &mut [u8],
         _first: bool,
         _last: bool,
     ) -> Result<usize, EndpointError> {
-        Ok(0)
+        let data = std::mem::take(&mut self.0.borrow_mut().out_data);
+        let n = data.len().min(buf.len());
+        buf[..n].copy_from_slice(&data[..n]);
+        Ok(n)
     }
     async fn data_in(
         &mut self,
@@ -175,13 +271,30 @@ impl ControlPipe for MockPipe {
         _first: bool,
         last: bool,
     ) -> Result<(), EndpointError> {
-        let mut s = self.0.borrow_mut();
-        s.data_in.extend_from_slice(data);
-        if last {
+        {
+            let mut s = self.0.borrow_mut();
+            s.data_in.extend_from_slice(data);
+            if !last {
+                return Ok(());
+            }
             let d = std::mem::take(&mut s.data_in);
-            s.replies.push(Reply::Data(d));
+            if !s.abandon {
+                s.replies.push(Reply::Data(d));
+                return Ok(());
+            }
+            s.abandon = false;
+            s.replies.push(Reply::Abandoned(d));
+            // the host's next move, as the interrupt sees it (board/src/usb.rs `count_control_events`)
+            if !s.blind {
+                match s.steps.front() {
+                    Some(Step::Reset) => self.1.bus(),
+                    Some(_) => self.1.setup(),
+                    None => {}
+                }
+            }
         }
-        Ok(())
+        // the status stage never comes: like the OTG driver's wait for it
+        std::future::pending().await
     }
     async fn accept(&mut self) {
         self.0.borrow_mut().replies.push(Reply::Ack);
@@ -229,8 +342,13 @@ fn dfu_getstate(interface: u8) -> [u8; 8] {
 }
 
 fn run<'d>(builder: Builder<'d, MockDriver>, script: &Shared, setups: &[[u8; 8]]) -> Vec<Reply> {
+    let steps: Vec<Step> = setups.iter().copied().map(Step::Setup).collect();
+    run_steps(builder, script, &steps)
+}
+
+fn run_steps<'d>(builder: Builder<'d, MockDriver>, script: &Shared, steps: &[Step]) -> Vec<Reply> {
     let mut usb = builder.build();
-    script.borrow_mut().setups.extend(setups.iter().copied());
+    script.borrow_mut().steps.extend(steps.iter().cloned());
     embassy_futures::block_on(usb.run_until_suspend());
     std::mem::take(&mut script.borrow_mut().replies)
 }
@@ -362,11 +480,11 @@ impl dfu_mode::Handler for Writer {
     fn system_reset(&mut self) {}
 }
 
-fn runtime_state() -> app_mode::DfuState<Detach> {
-    app_mode::DfuState::new(
+fn runtime() -> winusb::DfuRuntime<Detach> {
+    winusb::DfuRuntime::new(
         Detach,
         DfuAttributes::CAN_DOWNLOAD | DfuAttributes::WILL_DETACH,
-        embassy_time::Duration::from_millis(1000),
+        1000,
     )
 }
 
@@ -467,8 +585,7 @@ fn app_shaped_device_fits_and_gets_winusb_on_the_dfu_interface_only() {
     );
     let mut states: [hid::State<'_>; 7] = std::array::from_fn(|_| hid::State::new());
     let [kb, cc, vendor, pad, stream, mouse, plover] = &mut states;
-    let mut state = runtime_state();
-    let mut guard = winusb::DetachGuard;
+    let mut dfu = runtime();
     let mut events = Events;
     let mut builder = Builder::new(
         MockDriver::new(&script),
@@ -486,8 +603,7 @@ fn app_shaped_device_fits_and_gets_winusb_on_the_dfu_interface_only() {
     HidReaderWriter::<_, 64, 64>::new(&mut builder, vendor, hid_config(64));
     winusb::dfu_runtime(
         &mut builder,
-        &mut state,
-        &mut guard,
+        &mut dfu,
         Scope::Function,
         usb_ids::GUID_DFU_RUNTIME,
     );
@@ -565,8 +681,7 @@ fn poc_keyboard_stays_hid_and_dfu_runtime_gets_winusb() {
         [0; 128],
     );
     let mut kb = hid::State::new();
-    let mut state = runtime_state();
-    let mut guard = winusb::DetachGuard;
+    let mut dfu = runtime();
     let mut builder = Builder::new(
         MockDriver::new(&script),
         config(usb_ids::PID_APP, usb_ids::RELEASE_POC),
@@ -581,8 +696,7 @@ fn poc_keyboard_stays_hid_and_dfu_runtime_gets_winusb() {
     HidWriter::<_, 8>::new(&mut builder, &mut kb, boot);
     winusb::dfu_runtime(
         &mut builder,
-        &mut state,
-        &mut guard,
+        &mut dfu,
         Scope::Function,
         usb_ids::GUID_DFU_RUNTIME,
     );
@@ -626,8 +740,7 @@ fn single_dfu_runtime_gets_winusb_for_the_device() {
         [0; winusb::MSOS_LEN],
         [0; 128],
     );
-    let mut state = runtime_state();
-    let mut guard = winusb::DetachGuard;
+    let mut dfu = runtime();
     let mut builder = Builder::new(
         MockDriver::new(&script),
         config(usb_ids::PID_APP, usb_ids::RELEASE_POC),
@@ -638,8 +751,7 @@ fn single_dfu_runtime_gets_winusb_for_the_device() {
     );
     winusb::dfu_runtime(
         &mut builder,
-        &mut state,
-        &mut guard,
+        &mut dfu,
         Scope::Device,
         usb_ids::GUID_DFU_RUNTIME,
     );
@@ -771,8 +883,7 @@ fn request_zero_with_data_is_not_a_detach() {
         [0; winusb::MSOS_LEN],
         [0; 128],
     );
-    let mut state = runtime_state();
-    let mut guard = winusb::DetachGuard;
+    let mut dfu = runtime();
     let mut builder = Builder::new(
         MockDriver::new(&script),
         config(usb_ids::PID_APP, usb_ids::RELEASE_POC),
@@ -783,8 +894,7 @@ fn request_zero_with_data_is_not_a_detach() {
     );
     winusb::dfu_runtime(
         &mut builder,
-        &mut state,
-        &mut guard,
+        &mut dfu,
         Scope::Device,
         usb_ids::GUID_DFU_RUNTIME,
     );
@@ -802,4 +912,488 @@ fn request_zero_with_data_is_not_a_detach() {
     assert_eq!(data(&r[1])[4], 0, "still appIDLE");
     assert_eq!(r[2], Reply::Ack, "a real DETACH is accepted");
     assert_eq!(data(&r[3])[4], 1, "appDETACH");
+}
+
+// ---- Windows ----
+
+fn leak<T>(t: T) -> &'static mut T {
+    Box::leak(Box::new(t))
+}
+
+/// Stands in for the app's `KeyboardRequests`: takes the LED output report and either protocol.
+struct KeyboardStandIn(Rc<Cell<Option<u8>>>);
+impl RequestHandler for KeyboardStandIn {
+    fn set_report(&mut self, _id: ReportId, data: &[u8]) -> OutResponse {
+        self.0.set(data.first().copied());
+        OutResponse::Accepted
+    }
+    fn set_protocol(&mut self, _protocol: HidProtocolMode) -> OutResponse {
+        OutResponse::Accepted
+    }
+}
+
+/// The app's HID interfaces: number, report descriptor, IN wMaxPacketSize (high speed).
+const APP_HID: [(u8, &[u8], u16); 7] = [
+    (usb_ids::IF_KEYBOARD, board_hid::NKRO_REPORT_DESCRIPTOR, 64),
+    (
+        usb_ids::IF_CONSUMER,
+        board_hid::CONSUMER_REPORT_DESCRIPTOR,
+        8,
+    ),
+    (usb_ids::IF_VENDOR, board_hid::VENDOR_REPORT_DESCRIPTOR, 64),
+    (usb_ids::IF_GAMEPAD, gamepad::GAMEPAD_REPORT_DESCRIPTOR, 16),
+    (usb_ids::IF_STREAM, stream::STREAM_REPORT_DESCRIPTOR, 256),
+    (usb_ids::IF_MOUSE, mouse::MOUSE_REPORT_DESCRIPTOR, 8),
+    (usb_ids::IF_PLOVER, plover::REPORT_DESCRIPTOR, 16),
+];
+
+/// The app's device as `app/src/main.rs` `start_usb` builds it: its config, report descriptors, packet sizes,
+/// subclasses, buffer sizes and registration order. The keyboard's LED report lands in `leds`.
+fn app_device(script: &Shared, leds: Rc<Cell<Option<u8>>>) -> Builder<'static, MockDriver> {
+    let mut c = config(usb_ids::PID_APP, usb_ids::RELEASE_APP);
+    c.max_power = 500;
+    c.supports_remote_wakeup = true;
+    let mut builder = Builder::new(
+        MockDriver::new(script),
+        c,
+        leak([0; 256]),
+        leak([0; winusb::BOS_LEN]),
+        leak([0; winusb::MSOS_LEN]),
+        leak([0; 128]),
+    );
+    let cfg = |report: &'static [u8], max_packet_size: u16| hid::Config {
+        report_descriptor: report,
+        request_handler: None,
+        poll_ms: 1,
+        max_packet_size,
+        hid_subclass: HidSubclass::No,
+        hid_boot_protocol: HidBootProtocol::None,
+    };
+    let mut kb = cfg(board_hid::NKRO_REPORT_DESCRIPTOR, 64);
+    kb.request_handler = Some(leak(KeyboardStandIn(leds)));
+    kb.hid_subclass = HidSubclass::Boot;
+    kb.hid_boot_protocol = HidBootProtocol::Keyboard;
+    HidWriter::<_, { board_hid::NKRO_REPORT_LEN }>::new(&mut builder, leak(hid::State::new()), kb);
+    HidWriter::<_, { board_hid::CONSUMER_REPORT_LEN }>::new(
+        &mut builder,
+        leak(hid::State::new()),
+        cfg(board_hid::CONSUMER_REPORT_DESCRIPTOR, 8),
+    );
+    HidReaderWriter::<_, { board_hid::VENDOR_REPORT_LEN }, { board_hid::VENDOR_REPORT_LEN }>::new(
+        &mut builder,
+        leak(hid::State::new()),
+        cfg(board_hid::VENDOR_REPORT_DESCRIPTOR, 64),
+    );
+    winusb::dfu_runtime(
+        &mut builder,
+        leak(runtime()),
+        Scope::Function,
+        usb_ids::GUID_DFU_RUNTIME,
+    );
+    HidWriter::<_, { gamepad::GAMEPAD_REPORT_LEN }>::new(
+        &mut builder,
+        leak(hid::State::new()),
+        cfg(gamepad::GAMEPAD_REPORT_DESCRIPTOR, 16),
+    );
+    HidWriter::<_, { stream::STREAM_REPORT_LEN }>::new(
+        &mut builder,
+        leak(hid::State::new()),
+        cfg(stream::STREAM_REPORT_DESCRIPTOR, 256),
+    );
+    HidWriter::<_, { mouse::MOUSE_REPORT_LEN }>::new(
+        &mut builder,
+        leak(hid::State::new()),
+        cfg(mouse::MOUSE_REPORT_DESCRIPTOR, 8),
+    );
+    HidWriter::<_, { plover::REPORT_LEN }>::new(
+        &mut builder,
+        leak(hid::State::new()),
+        cfg(plover::REPORT_DESCRIPTOR, 16),
+    );
+    builder.handler(leak(Events));
+    builder
+}
+
+const SET_ADDRESS: u8 = 5;
+const SET_CONFIGURATION: u8 = 9;
+const DEVICE_QUALIFIER: u8 = 6;
+const OTHER_SPEED_CONFIGURATION: u8 = 7;
+/// The Microsoft OS 1.0 string descriptor index, which Windows may ask for.
+const MS_OS_10_STRING: u8 = 0xEE;
+
+fn set_address(addr: u8) -> [u8; 8] {
+    setup(0x00, SET_ADDRESS, addr as u16, 0, 0)
+}
+fn set_configuration(value: u8) -> [u8; 8] {
+    setup(0x00, SET_CONFIGURATION, value as u16, 0, 0)
+}
+/// HID GET_DESCRIPTOR(report): standard, interface recipient.
+fn hid_report_descriptor(interface: u8, length: u16) -> [u8; 8] {
+    setup(0x81, GET_DESCRIPTOR, 0x2200, interface as u16, length)
+}
+fn hid_set_idle(interface: u8) -> [u8; 8] {
+    setup(0x21, 0x0A, 0, interface as u16, 0)
+}
+fn hid_get_protocol(interface: u8) -> [u8; 8] {
+    setup(0xA1, 0x03, 0, interface as u16, 1)
+}
+
+/// The configuration descriptor's endpoints: (interface, address, wMaxPacketSize, bInterval); its HID descriptors:
+/// (interface, wDescriptorLength of the report descriptor).
+fn endpoints_and_hid(config: &[u8]) -> (Vec<(u8, u8, usize, u8)>, Vec<(u8, usize)>) {
+    let (mut eps, mut hids) = (Vec::new(), Vec::new());
+    let (mut p, mut iface, mut class) = (0, 0, 0);
+    while p < config.len() {
+        let d = &config[p..p + config[p] as usize];
+        match d[1] {
+            4 => (iface, class) = (d[2], d[5]),
+            5 => eps.push((iface, d[2], le16(&d[4..]), d[6])),
+            // 0x21 is the HID descriptor in a HID interface (and the DFU functional descriptor in the DFU one)
+            0x21 if class == 3 => hids.push((iface, le16(&d[7..]))),
+            _ => {}
+        }
+        p += d[0] as usize;
+    }
+    (eps, hids)
+}
+
+/// The configuration descriptor as it is at the other speed: the depth stream's endpoint at the full-speed 64 bytes.
+fn clamped(config: &[u8]) -> Vec<u8> {
+    let mut c = config.to_vec();
+    let mut p = 0;
+    while p < c.len() {
+        if c[p + 1] == 5 && le16(&c[p + 4..]) > usize::from(FS_MAX_PACKET) {
+            c[p + 4..p + 6].copy_from_slice(&FS_MAX_PACKET.to_le_bytes());
+        }
+        p += c[p] as usize;
+    }
+    c
+}
+
+/// The app's enumeration the way Windows does it (usbhub3 and the inbox composite and HID drivers; the order is
+/// from Microsoft's documentation of the USB 2.0 enumeration and the usual traces, not captured from the owner's PC):
+/// the 64-byte device descriptor read at address 0, a port reset, SET_ADDRESS, the full reads, string 0, the
+/// Microsoft OS 1.0 string (stalled: the device has the 2.0 set), the BOS and the MS OS 2.0 set, the device
+/// qualifier and other-speed configuration, SET_CONFIGURATION, then per HID interface SET_IDLE and the report
+/// descriptor with wLength 64 over its length, the keyboard's LED report, and the class requests a HID application
+/// sends. The answers are checked against what the live board sent on Linux (`firmware 79795ec`, 2026-12-28).
+#[test]
+fn windows_enumerates_the_app() {
+    let script = Shared::default();
+    let leds = Rc::new(Cell::new(None));
+    let builder = app_device(&script, leds.clone());
+    let set_len = winusb::msos_len(Scope::Function) as u16;
+    let mut steps = vec![
+        Step::Setup(get_descriptor(DEVICE, 0, 64)),
+        Step::Reset,
+        Step::Setup(set_address(7)),
+        Step::Setup(get_descriptor(DEVICE, 0, 18)),
+        Step::Setup(get_descriptor(CONFIGURATION, 0, 9)),
+        Step::Setup(get_descriptor(CONFIGURATION, 0, 255)),
+        Step::Setup(setup(0x80, GET_DESCRIPTOR, (STRING as u16) << 8, 0, 255)),
+        Step::Setup(get_descriptor(STRING, 2, 255)),
+        Step::Setup(get_descriptor(STRING, 3, 255)),
+        Step::Setup(setup(
+            0x80,
+            GET_DESCRIPTOR,
+            (STRING as u16) << 8 | MS_OS_10_STRING as u16,
+            0,
+            0x12,
+        )),
+        Step::Setup(get_descriptor(BOS, 0, 5)),
+        Step::Setup(get_descriptor(BOS, 0, 255)),
+        Step::Setup(msos_request(winusb::VENDOR_CODE, set_len)),
+        Step::Setup(get_descriptor(DEVICE_QUALIFIER, 0, 10)),
+        Step::Setup(get_descriptor(OTHER_SPEED_CONFIGURATION, 0, 255)),
+        Step::Setup(set_configuration(1)),
+        Step::Setup(setup(0x80, 0, 0, 0, 2)), // GET_STATUS (device)
+    ];
+    for (i, report, _) in APP_HID {
+        steps.push(Step::Setup(hid_set_idle(i)));
+        steps.push(Step::Setup(hid_report_descriptor(
+            i,
+            report.len() as u16 + 64,
+        )));
+    }
+    steps.extend([
+        // the keyboard's LED output report (Num Lock on), as hidclass sends it
+        Step::Out(
+            setup(0x21, 0x09, 0x0200, usb_ids::IF_KEYBOARD as u16, 1),
+            vec![0x01],
+        ),
+        Step::Setup(hid_get_protocol(usb_ids::IF_KEYBOARD)),
+        // GET_PROTOCOL to the interfaces after the DFU one: the DFU runtime answered these as its GETSTATUS
+        Step::Setup(hid_get_protocol(usb_ids::IF_GAMEPAD)),
+        Step::Setup(hid_get_protocol(usb_ids::IF_PLOVER)),
+        // GET_REPORT(input) on the vendor interface: no handler, stalled (Windows does not ask at enumeration)
+        Step::Setup(setup(0xA1, 0x01, 0x0100, usb_ids::IF_VENDOR as u16, 64)),
+        Step::Setup(dfu_getstatus(usb_ids::IF_DFU_RUNTIME)),
+        Step::Setup(setup(0xA1, 3, 0, usb_ids::IF_DFU_RUNTIME as u16, 255)),
+        // request 0 with no data to the depth stream: not a DFU_DETACH any more
+        Step::Setup(setup(
+            0x21,
+            winusb::DFU_DETACH,
+            1000,
+            usb_ids::IF_STREAM as u16,
+            0,
+        )),
+        Step::Setup(dfu_getstatus(usb_ids::IF_DFU_RUNTIME)),
+    ]);
+    let r = run_steps(builder, &script, &steps);
+    let mut r = r.iter();
+    let mut next = || r.next().expect("an answer");
+
+    // the device descriptor, byte for byte as the live board sent it
+    const LIVE_DEVICE: [u8; 18] = [
+        0x12, 0x01, 0x10, 0x02, 0x00, 0x00, 0x00, 0x40, 0x09, 0x12, 0x01, 0x00, 0x10, 0x01, 0x01,
+        0x02, 0x03, 0x01,
+    ];
+    assert_eq!(
+        data(next()),
+        LIVE_DEVICE,
+        "first read at address 0: all 18 bytes in one packet"
+    );
+    assert_eq!(*next(), Reply::Ack, "SET_ADDRESS after the reset");
+    assert_eq!(data(next()), LIVE_DEVICE);
+    let head = data(next()).to_vec();
+    assert_eq!(head.len(), 9);
+    let config = data(next()).to_vec();
+    assert_eq!(config[..9], head[..]);
+    assert_eq!(
+        (
+            le16(&config[2..]),
+            config.len(),
+            config[4],
+            config[5],
+            config[7],
+            config[8]
+        ),
+        (209, 209, 8, 1, 0xA0, 250),
+        "wTotalLength 209, 8 interfaces, value 1, bus powered + remote wakeup, 500 mA (as live)"
+    );
+    assert_eq!(
+        interfaces(&config),
+        [
+            (0, 3, 1, 1, 0),
+            (1, 3, 0, 0, 0),
+            (2, 3, 0, 0, 0),
+            (3, 0xFE, 1, 1, 0),
+            (4, 3, 0, 0, 0),
+            (5, 3, 0, 0, 0),
+            (6, 3, 0, 0, 0),
+            (7, 3, 0, 0, 0),
+        ],
+        "classes as live, no IADs"
+    );
+    let (eps, hids) = endpoints_and_hid(&config);
+    let mut want_eps = Vec::new();
+    for (i, _, mps) in APP_HID {
+        want_eps.push((i, usize::from(mps), 1));
+        if i == usb_ids::IF_VENDOR {
+            want_eps.push((i, 64, 1)); // its OUT endpoint
+        }
+    }
+    assert_eq!(
+        eps.iter().map(|e| (e.0, e.2, e.3)).collect::<Vec<_>>(),
+        want_eps,
+        "endpoints: packet sizes as live, bInterval 1"
+    );
+    assert_eq!(
+        hids,
+        APP_HID
+            .iter()
+            .map(|(i, d, _)| (*i, d.len()))
+            .collect::<Vec<_>>(),
+        "each HID descriptor gives its report descriptor's length"
+    );
+    // DFU runtime functional descriptor as live: will detach + can download, 1000 ms, 64-byte transfers, DFU 1.1
+    let dfu_if = config.windows(9).position(|w| w[..3] == [9, 4, 3]).unwrap();
+    assert_eq!(
+        config[dfu_if + 9..dfu_if + 18],
+        [9, 0x21, 0x09, 0xE8, 0x03, 0x40, 0x00, 0x10, 0x01]
+    );
+
+    assert_eq!(data(next()), [4, 3, 0x09, 0x04], "string 0: US English");
+    assert_eq!(data(next())[2..], utf16("lykboard")[..16]);
+    assert_eq!(
+        data(next())[2..],
+        utf16(usb_ids::serial_str(&TEST_SERIAL))[..2 * usb_ids::SERIAL_LEN]
+    );
+    assert_eq!(
+        *next(),
+        Reply::Stall,
+        "MS OS 1.0 string 0xEE: stalled, Windows then uses the 2.0 set"
+    );
+    let bos_head = data(next()).to_vec();
+    assert_eq!(bos_head.len(), 5);
+    let bos = data(next()).to_vec();
+    assert_eq!(bos[..5], bos_head[..]);
+    let (len, code) = check_bos(&LIVE_DEVICE, &bos);
+    assert_eq!((len, code), (usize::from(set_len), winusb::VENDOR_CODE));
+    check_function_set(
+        data(next()),
+        usb_ids::IF_DFU_RUNTIME,
+        usb_ids::GUID_DFU_RUNTIME,
+    );
+    let qualifier = data(next());
+    assert_eq!(
+        (
+            qualifier.len(),
+            qualifier[0],
+            qualifier[1],
+            qualifier[7],
+            qualifier[8]
+        ),
+        (10, 10, DEVICE_QUALIFIER, 64, 1),
+        "device qualifier: EP0 64 bytes, one configuration"
+    );
+    let other = data(next());
+    let mut want = clamped(&config);
+    want[1] = OTHER_SPEED_CONFIGURATION;
+    assert_eq!(
+        other, want,
+        "other speed: the configuration at full speed, type 7"
+    );
+    assert_eq!(*next(), Reply::Ack, "SET_CONFIGURATION");
+    assert_eq!(data(next()).len(), 2, "GET_STATUS");
+    for (i, report, _) in APP_HID {
+        assert_eq!(*next(), Reply::Ack, "SET_IDLE on interface {i}");
+        assert_eq!(
+            data(next()),
+            report,
+            "report descriptor of interface {i}, exactly, for wLength + 64"
+        );
+    }
+    assert_eq!(*next(), Reply::Ack, "keyboard LED report");
+    assert_eq!(leds.get(), Some(0x01));
+    assert_eq!(data(next()), [1], "keyboard: report protocol");
+    assert_eq!(
+        data(next()),
+        [1],
+        "gamepad: its own GET_PROTOCOL answer (report), not a DFU status"
+    );
+    assert_eq!(data(next()), [1], "Plover HID: report protocol");
+    assert_eq!(*next(), Reply::Stall, "GET_REPORT without a handler");
+    let status = data(next());
+    assert_eq!(
+        (status.len(), status[0], status[4]),
+        (6, 0, 0),
+        "DFU: OK, appIDLE"
+    );
+    assert_eq!(
+        data(next()).len(),
+        6,
+        "GETSTATUS is 6 bytes whatever wLength"
+    );
+    assert_eq!(
+        *next(),
+        Reply::Stall,
+        "request 0 to the depth stream: HID refuses it, no detach"
+    );
+    assert_eq!(data(next())[4], 0, "DFU still appIDLE");
+    assert!(r.next().is_none());
+    let s = script.borrow();
+    assert_eq!((s.resets, s.aborts), (1, 0));
+}
+
+/// At full speed (a full-speed hub) the configuration is the clamped one and the other speed is high speed.
+#[test]
+fn full_speed_clamps_the_configuration_and_other_speed_is_high_speed() {
+    let script = Shared::default();
+    let hs = run(
+        app_device(&script, Rc::default()),
+        &script,
+        &[get_descriptor(CONFIGURATION, 0, 255)],
+    );
+    let hs = data(&hs[0]).to_vec();
+    let script = Shared::default();
+    script.borrow_mut().full_speed = true;
+    let r = run(
+        app_device(&script, Rc::default()),
+        &script,
+        &[
+            get_descriptor(CONFIGURATION, 0, 255),
+            get_descriptor(OTHER_SPEED_CONFIGURATION, 0, 255),
+            get_descriptor(CONFIGURATION, 0, 9),
+        ],
+    );
+    assert_eq!(data(&r[0]), clamped(&hs), "the depth stream at 64 bytes");
+    let mut other = hs.clone();
+    other[1] = OTHER_SPEED_CONFIGURATION;
+    assert_eq!(data(&r[1]), other, "other speed: high speed as built");
+    assert_eq!(data(&r[2]), &hs[..9]);
+}
+
+/// The host takes the device descriptor and, instead of the status stage, sends the next SETUP (a host that timed
+/// out, or Windows going on with SET_ADDRESS). The transfer ends and the next SETUP is answered.
+#[test]
+fn a_new_setup_before_the_status_stage_ends_the_transfer() {
+    let script = Shared::default();
+    let r = run_steps(
+        app_device(&script, Rc::default()),
+        &script,
+        &[
+            Step::Abandon(get_descriptor(DEVICE, 0, 64)),
+            Step::Setup(set_address(3)),
+            Step::Setup(get_descriptor(DEVICE, 0, 18)),
+            Step::Abandon(get_descriptor(CONFIGURATION, 0, 255)),
+            Step::Setup(get_descriptor(CONFIGURATION, 0, 9)),
+            Step::Setup(set_configuration(1)),
+        ],
+    );
+    assert!(matches!(&r[0], Reply::Abandoned(d) if d.len() == 18));
+    assert_eq!(r[1], Reply::Ack, "SET_ADDRESS answered");
+    assert_eq!(data(&r[2]).len(), 18);
+    assert!(matches!(&r[3], Reply::Abandoned(d) if d.len() == 209));
+    assert_eq!(data(&r[4]).len(), 9);
+    assert_eq!(r[5], Reply::Ack);
+    assert_eq!(r.len(), 6);
+    assert_eq!(script.borrow().aborts, 2, "endpoint 0 stopped twice");
+}
+
+/// The host resets the bus instead of the status stage (Windows' port reset after its first descriptor read). The
+/// reset is handled and enumeration goes on.
+#[test]
+fn a_bus_reset_before_the_status_stage_ends_the_transfer() {
+    let script = Shared::default();
+    let r = run_steps(
+        app_device(&script, Rc::default()),
+        &script,
+        &[
+            Step::Abandon(get_descriptor(DEVICE, 0, 64)),
+            Step::Reset,
+            Step::Setup(set_address(9)),
+            Step::Setup(get_descriptor(CONFIGURATION, 0, 255)),
+        ],
+    );
+    assert!(matches!(&r[0], Reply::Abandoned(d) if d.len() == 18));
+    assert_eq!(r[1], Reply::Ack);
+    assert_eq!(data(&r[2]).len(), 209);
+    let s = script.borrow();
+    assert_eq!((s.resets, s.aborts), (1, 1));
+}
+
+/// What the abort prevents: if nothing tells the control pipe (the interrupt does not count the SETUP), the
+/// abandoned transfer waits for its status stage for ever and SET_ADDRESS is never answered.
+#[test]
+fn without_the_events_an_abandoned_transfer_hangs_the_device() {
+    let script = Shared::default();
+    script.borrow_mut().blind = true;
+    let mut usb = app_device(&script, Rc::default()).build();
+    script.borrow_mut().steps.extend([
+        Step::Abandon(get_descriptor(DEVICE, 0, 64)),
+        Step::Setup(set_address(3)),
+    ]);
+    let mut run = pin!(usb.run_until_suspend());
+    let mut cx = Context::from_waker(Waker::noop());
+    for _ in 0..10_000 {
+        assert!(run.as_mut().poll(&mut cx).is_pending());
+    }
+    let s = script.borrow();
+    assert_eq!(
+        s.replies.len(),
+        1,
+        "only the abandoned descriptor: SET_ADDRESS never answered"
+    );
+    assert_eq!(s.steps.len(), 1);
 }

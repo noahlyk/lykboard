@@ -15,6 +15,10 @@ steno-keyengine = { workspace = true }
 steno-leds = { workspace = true }
 # `winusb`: the DFU interfaces' Microsoft OS 2.0 descriptors, shared by app, PoC image and bootloader.
 embassy-usb = { workspace = true }
+# `winusb::DfuRuntime` builds embassy-usb's DFU runtime state (its detach timeout)
+embassy-time = { workspace = true }
+# `usbctl`: the waker the USB interrupt wakes when a control transfer is abandoned
+embassy-sync = { workspace = true }
 
 [build-dependencies]
 serde_json = "1.0.145"
@@ -26,6 +30,8 @@ embassy-usb-driver = { workspace = true }
 # the DFU runtime state reads the clock: the host clock for tests/winusb.rs
 embassy-time = { workspace = true, features = ["std"] }
 embassy-futures = { workspace = true }
+# embassy-sync's waker cell (`usbctl`) takes a critical section: the host's
+critical-section = { workspace = true, features = ["std"] }
 steno-protocol = { workspace = true }
 # the page's golden file carries the board's steno stroke map (tests/webhid_golden.rs)
 steno-hands = { workspace = true }

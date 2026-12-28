@@ -19,13 +19,14 @@
 //! embassy-usb answers the vendor request itself, before any class handler sees it, and only for
 //! (vendor, device, [`VENDOR_CODE`], wIndex 7). DFU requests are (class, interface): untouched (`tests/winusb.rs`).
 
+use embassy_usb::class::dfu::consts::DfuAttributes;
 use embassy_usb::class::dfu::{app_mode, dfu_mode};
-use embassy_usb::control::{OutResponse, Recipient, Request, RequestType};
+use embassy_usb::control::{InResponse, OutResponse, Recipient, Request, RequestType};
 use embassy_usb::driver::Driver;
 use embassy_usb::msos::{
     CompatibleIdFeatureDescriptor, PropertyData, RegistryPropertyFeatureDescriptor, windows_version,
 };
-use embassy_usb::types::StringIndex;
+use embassy_usb::types::{InterfaceNumber, StringIndex};
 use embassy_usb::{Builder, FunctionBuilder, Handler};
 
 /// bRequest of the vendor request that reads the descriptor set. Any value works; nothing else in the firmware uses
@@ -69,26 +70,56 @@ pub const BOS_LEN: usize = 5 + 7 + 28;
 
 /// The DFU runtime interface (app, PoC image) with WinUSB on Windows.
 ///
-/// Writes the descriptor set header, so call it once per device and add no other MS OS descriptors.
+/// Writes the descriptor set header, so call it once per device and add no other MS OS descriptors. The interface
+/// and its functional descriptor are the ones embassy-usb's `app_mode::usb_dfu` writes (DFU 1.1, 64-byte transfers);
+/// the handler is [`DfuRuntime`], which answers for this interface only.
 pub fn dfu_runtime<'d, D: Driver<'d>, H: app_mode::Handler>(
     builder: &mut Builder<'d, D>,
-    state: &'d mut app_mode::DfuState<H>,
-    guard: &'d mut DetachGuard,
+    runtime: &'d mut DfuRuntime<H>,
     scope: Scope,
     guid: &'static str,
 ) {
+    // USB DFU 1.1 section 4.2.1 and table 4.2 (run-time mode).
+    const CLASS_APPLICATION_SPECIFIC: u8 = 0xFE;
+    const SUBCLASS_DFU: u8 = 0x01;
+    const PROTOCOL_RUNTIME: u8 = 0x01;
+    const DESC_DFU_FUNCTIONAL: u8 = 0x21;
+    const TRANSFER_SIZE: u16 = 64;
+
     check_guid(guid);
-    // Before the DFU class: embassy-usb asks handlers in registration order and the first answer wins.
-    builder.handler(guard);
     builder.msos_descriptor(windows_version::WIN8_1, VENDOR_CODE);
-    match scope {
-        Scope::Device => {
-            builder.msos_feature(CompatibleIdFeatureDescriptor::new("WINUSB", ""));
-            builder.msos_feature(guid_property(&[guid]));
-            app_mode::usb_dfu(builder, state, |_| {});
-        }
-        Scope::Function => app_mode::usb_dfu(builder, state, |func| winusb_function(func, guid)),
+    if scope == Scope::Device {
+        builder.msos_feature(CompatibleIdFeatureDescriptor::new("WINUSB", ""));
+        builder.msos_feature(guid_property(&[guid]));
     }
+    let mut func = builder.function(0, 0, 0);
+    if scope == Scope::Function {
+        winusb_function(&mut func, guid);
+    }
+    let mut iface = func.interface();
+    runtime.interface = Some(iface.interface_number());
+    let mut alt = iface.alt_setting(
+        CLASS_APPLICATION_SPECIFIC,
+        SUBCLASS_DFU,
+        PROTOCOL_RUNTIME,
+        None,
+    );
+    let [timeout_lo, timeout_hi] = runtime.timeout_ms.to_le_bytes();
+    let [size_lo, size_hi] = TRANSFER_SIZE.to_le_bytes();
+    alt.descriptor(
+        DESC_DFU_FUNCTIONAL,
+        &[
+            runtime.attrs,
+            timeout_lo,
+            timeout_hi,
+            size_lo,
+            size_hi,
+            0x10,
+            0x01,
+        ],
+    );
+    drop(func);
+    builder.handler(runtime);
 }
 
 /// The bootloader's DFU mode interface (its only interface) with WinUSB on Windows and an interface string.
@@ -171,25 +202,110 @@ fn check_guid(guid: &str) {
     );
 }
 
-/// Rejects class request 0 with a data stage, which is never a real DFU_DETACH.
-///
-/// DFU_DETACH (class request 0 to an interface) has no data stage (DFU 1.1, 6.1.1: wLength 0). A driver that is
-/// not ours can send request 0 with data: Windows' usbser.sys, forced onto the board, sends CDC
-/// SEND_ENCAPSULATED_COMMAND (also 0), which the DFU runtime took as a detach and rebooted into the bootloader (first
-/// board, 2026-12-22). This handler, registered before the DFU class, rejects such a request. No other class request
-/// of this device uses bRequest 0 (HID's are 1-3 and 9-11).
-#[derive(Debug, Default)]
-pub struct DetachGuard;
-
 /// `bRequest` of DFU_DETACH.
 pub const DFU_DETACH: u8 = 0;
+/// `bRequest` of DFU_GETSTATUS.
+pub const DFU_GETSTATUS: u8 = 3;
+/// Bytes of the GETSTATUS answer (DFU 1.1, 6.1.2).
+const STATUS_LEN: usize = 6;
 
-impl Handler for DetachGuard {
-    fn control_out(&mut self, req: Request, _data: &[u8]) -> Option<OutResponse> {
-        (req.request_type == RequestType::Class
+/// The DFU runtime interface's request handler: embassy-usb's `app_mode::DfuState`, held to its own interface.
+///
+/// - **Its interface only.** `DfuState` answers every class request to any interface (it ignores wIndex): HID
+///   GET_PROTOCOL (request 3) to the gamepad, stream, mouse or Plover interface got a DFU status back, and a request 0
+///   with no data to any interface detached the board into the bootloader. The HID interfaces after the DFU one are
+///   asked after it, so they never saw their own requests. Here only (class, interface, wIndex = this interface) goes
+///   to `DfuState`; everything else passes on to the next handler.
+/// - **No detach from request 0 with data.** DFU_DETACH has no data stage (DFU 1.1, 6.1.1: wLength 0). A driver that
+///   is not ours can send request 0 with data: Windows' usbser.sys, forced onto the board, sends CDC
+///   SEND_ENCAPSULATED_COMMAND (also 0), which the runtime took as a detach and rebooted into the bootloader (first
+///   board, 2026-12-22). Rejected.
+/// - **GETSTATUS is 6 bytes.** `DfuState` hands back the whole control buffer, so a longer wLength got the
+///   buffer's stale bytes after the status.
+pub struct DfuRuntime<H: app_mode::Handler> {
+    state: app_mode::DfuState<H>,
+    /// bmAttributes.
+    attrs: u8,
+    timeout_ms: u16,
+    interface: Option<InterfaceNumber>,
+}
+
+impl<H: app_mode::Handler> DfuRuntime<H> {
+    /// `attrs` go into the functional descriptor and decide how a detach goes (`WILL_DETACH`: at once).
+    pub fn new(handler: H, attrs: DfuAttributes, timeout_ms: u16) -> Self {
+        let bits = attrs.bits();
+        Self {
+            state: app_mode::DfuState::new(
+                handler,
+                attrs,
+                embassy_time::Duration::from_millis(u64::from(timeout_ms)),
+            ),
+            attrs: bits,
+            timeout_ms,
+            interface: None,
+        }
+    }
+
+    /// A class request to this interface.
+    fn mine(&self, req: &Request) -> bool {
+        req.request_type == RequestType::Class
             && req.recipient == Recipient::Interface
-            && req.request == DFU_DETACH
-            && req.length != 0)
-            .then_some(OutResponse::Rejected)
+            && self.interface.is_some_and(|i| req.index == u16::from(i.0))
+    }
+}
+
+impl<H: app_mode::Handler> Handler for DfuRuntime<H> {
+    fn enabled(&mut self, enabled: bool) {
+        self.state.enabled(enabled);
+    }
+
+    fn reset(&mut self) {
+        self.state.reset();
+    }
+
+    fn addressed(&mut self, addr: u8) {
+        self.state.addressed(addr);
+    }
+
+    fn configured(&mut self, configured: bool) {
+        self.state.configured(configured);
+    }
+
+    fn suspended(&mut self, suspended: bool) {
+        self.state.suspended(suspended);
+    }
+
+    fn remote_wakeup_enabled(&mut self, enabled: bool) {
+        self.state.remote_wakeup_enabled(enabled);
+    }
+
+    fn set_alternate_setting(&mut self, iface: InterfaceNumber, alternate_setting: u8) {
+        self.state.set_alternate_setting(iface, alternate_setting);
+    }
+
+    fn control_out(&mut self, req: Request, data: &[u8]) -> Option<OutResponse> {
+        if !self.mine(&req) {
+            return None;
+        }
+        if req.request == DFU_DETACH && req.length != 0 {
+            return Some(OutResponse::Rejected);
+        }
+        self.state.control_out(req, data)
+    }
+
+    fn control_in<'a>(&'a mut self, req: Request, buf: &'a mut [u8]) -> Option<InResponse<'a>> {
+        if !self.mine(&req) {
+            return None;
+        }
+        match self.state.control_in(req, buf) {
+            Some(InResponse::Accepted(data)) if req.request == DFU_GETSTATUS => {
+                Some(InResponse::Accepted(&data[..data.len().min(STATUS_LEN)]))
+            }
+            other => other,
+        }
+    }
+
+    fn get_string(&mut self, index: StringIndex, lang_id: u16) -> Option<&str> {
+        self.state.get_string(index, lang_id)
     }
 }
