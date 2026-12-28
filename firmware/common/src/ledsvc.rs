@@ -6,7 +6,7 @@ use crate::keymap::{Action, led};
 use crate::keymaps::{Keymap, LAYER_BASE};
 use crate::keytable::NUM_KEYS;
 use crate::ledmap::{
-    CAPS_KEY, LED_COUNT, LED_POS, RAW_GESTURE_KEY, led_of, mask_by_led, peak_by_led,
+    CAL_KEY, CAPS_KEY, LED_COUNT, LED_POS, RAW_GESTURE_KEY, led_of, mask_by_led, peak_by_led,
 };
 use crate::profile::RAW_SLOT;
 use crate::protocol::Status;
@@ -132,6 +132,10 @@ const fn inputs<'a>(
         caps: match (kb.caps, led_of(CAPS_KEY)) {
             (true, Some(l)) => bit(l),
             _ => 0,
+        },
+        cal_keys: match led_of(CAL_KEY) {
+            Some(l) => bit(l),
+            None => 0,
         },
         brain: kb.brain,
         cal: kb.cal,

@@ -455,6 +455,7 @@ struct Rig {
     hints: Hints,
     mod_keys: Mask,
     caps: Mask,
+    cal_keys: Mask,
     cal: CalState,
     slot: u8,
     brain: Brain,
@@ -476,6 +477,7 @@ impl Rig {
             hints: Hints::default(),
             mod_keys: 0,
             caps: 0,
+            cal_keys: bit(0),
             cal: CalState::Ok,
             slot: 1,
             brain: Brain::NotFitted,
@@ -498,6 +500,7 @@ impl Rig {
             hints: self.hints,
             mod_keys: self.mod_keys,
             caps: self.caps,
+            cal_keys: self.cal_keys,
             brain: self.brain,
             cal: self.cal,
             usb: self.usb,
@@ -770,28 +773,181 @@ fn caps_lock_lights_the_caps_key() {
     assert!(c.r > c.b && c.g > c.b && lum(c) > lum(off));
 }
 
-#[test]
-fn calibration_states() {
-    let mut r = Rig::new();
-    r.cal = CalState::Needed;
-    let mut seen_amber = false;
-    let mut seen_plain = false;
-    for _ in 0..200 {
-        let c = r.frame().1.0[0];
-        if c.r > c.b && c.g > c.b {
-            seen_amber = true;
-        } else {
-            seen_plain = true;
+/// Rising edges of the hard (bright) blink on LED 0 and the frames of the soft pulse, over `ms`, beside a board that
+/// needs no calibration (every other LED must match it).
+fn cal_run(r: &mut Rig, ok: &mut Rig, ms: u32) -> (Vec<u32>, Vec<u32>) {
+    let (mut hard, mut soft) = (Vec::new(), Vec::new());
+    let mut was_hard = false;
+    let start = r.now;
+    for _ in 0..ms / 16 {
+        let a = ok.frame().1;
+        let f = r.frame().1;
+        for i in 1..NUM_LEDS {
+            assert_eq!(f.0[i], a.0[i], "LED {i} shows the normal mode");
+        }
+        let c = f.0[0];
+        let t = r.now - start;
+        // hard: full amber at the alert floor (red about 50 after gamma); soft: a few counts at most
+        let is_hard = c.r >= 30 && c.r > a.0[0].r + 20 && c.g > c.b;
+        if is_hard && !was_hard {
+            hard.push(t);
+        }
+        was_hard = is_hard;
+        if !is_hard && c != a.0[0] {
+            soft.push(t);
         }
     }
-    assert!(seen_amber && seen_plain, "blinks, does not stay lit");
+    (hard, soft)
+}
+
+fn cal_rigs(mode: Mode) -> (Rig, Rig) {
+    let mut ok = Rig::new();
+    ok.cfg.mode = mode;
+    let mut r = Rig::new();
+    r.cfg.mode = mode;
+    r.cal = CalState::Needed;
+    (r, ok)
+}
+
+#[test]
+fn calibration_needed_is_five_hard_rounds_then_a_soft_pulse_on_its_key_only() {
+    let (mut r, mut ok) = cal_rigs(Mode::Dark);
+    let (hard, soft) = cal_run(&mut r, &mut ok, 30_000);
+    // two blinks a round, exactly five rounds, all in the first 10 s (plus the fade-in)
+    assert_eq!(hard.len() as u32, 2 * CAL_HARD_CYCLES, "{hard:?}");
+    let end = *hard.last().unwrap();
+    assert!(
+        end < CAL_HARD_CYCLES * CAL_HARD_PERIOD_MS + FADE_MS + 100,
+        "{hard:?}"
+    );
+    // then the soft pulse, only after the hard rounds, and it keeps going (seen in the last period of the run)
+    assert!(!soft.is_empty() && soft[0] > end, "{soft:?}");
+    assert!(*soft.last().unwrap() > 30_000 - CAL_PERIOD_MS);
+    // the soft pulse is dim: at most the dim amber, before the brightness, after gamma
+    let mut brightest = Rgb::BLACK;
+    for _ in 0..(CAL_PERIOD_MS / 16) {
+        let c = r.frame().1.0[0];
+        if c.r > brightest.r {
+            brightest = c;
+        }
+    }
+    assert!(brightest.r > 0 && brightest.r > brightest.g && brightest.b == 0);
+    assert!(brightest.r <= gamma::correct(CAL_LEVEL), "{brightest:?}");
+    // the shapes
+    assert_eq!(cal_look(0), CalLook::Hard(200));
+    assert_eq!(cal_look(200), CalLook::Hard(0));
+    assert_eq!(
+        cal_look(CAL_HARD_CYCLES * CAL_HARD_PERIOD_MS - 1),
+        CalLook::Hard(0)
+    );
+    assert_eq!(
+        cal_look(CAL_HARD_CYCLES * CAL_HARD_PERIOD_MS),
+        CalLook::Soft(0)
+    );
+    assert_eq!(cal_pulse(CAL_PULSE_MS / 2), 255);
+    assert_eq!(cal_pulse(CAL_PULSE_MS), 0);
+    assert_eq!(cal_pulse(CAL_PERIOD_MS - 1), 0);
+    const { assert!(CAL_LEVEL <= 80 && CAL_PERIOD_MS >= 3000) };
+}
+
+#[test]
+fn calibration_needed_soft_pulse_keeps_the_mode_and_its_brightness() {
+    // over a lit mode: the soft pulse never outshines the key's normal colour; the hard blinks are brighter
+    let (mut r, mut ok) = cal_rigs(Mode::Solid);
+    let (hard, soft) = cal_run(&mut r, &mut ok, 20_000);
+    assert_eq!(hard.len() as u32, 2 * CAL_HARD_CYCLES);
+    assert_ne!(soft, [] as [u32; 0], "the soft pulse follows");
+    let lit = ok.settle().0[0];
+    for _ in 0..(CAL_PERIOD_MS / 16) {
+        let c = r.frame().1.0[0];
+        assert!(
+            lum(c) <= lum(lit) + 2,
+            "{c:?} vs {lit:?} (2 counts of rounding)"
+        );
+    }
+    // no alert floor: brightness 0 is dark
+    r.cfg.brightness = 0;
+    assert!(r.settle().all_black());
+}
+
+#[test]
+fn calibration_needed_restarts_on_plug_in_and_on_a_new_reset_not_on_suspend() {
+    let (mut r, mut ok) = cal_rigs(Mode::Dark);
+    let (hard, _) = cal_run(&mut r, &mut ok, 15_000);
+    assert_eq!(hard.len() as u32, 2 * CAL_HARD_CYCLES);
+    // a suspend and a wake: still the soft pulse
+    r.usb = Usb::Suspended;
+    ok.usb = Usb::Suspended;
+    cal_run(&mut r, &mut ok, 1000);
+    r.usb = Usb::Configured;
+    ok.usb = Usb::Configured;
+    let (hard, soft) = cal_run(&mut r, &mut ok, 6000);
+    assert!(hard.is_empty() && !soft.is_empty(), "{hard:?}");
+    // unplugged and plugged in again: the hard rounds again
+    r.usb = Usb::Unconfigured;
+    ok.usb = Usb::Unconfigured;
+    cal_run(&mut r, &mut ok, 1000);
+    r.usb = Usb::Configured;
+    ok.usb = Usb::Configured;
+    let (hard, _) = cal_run(&mut r, &mut ok, 15_000);
+    assert_eq!(hard.len() as u32, 2 * CAL_HARD_CYCLES, "{hard:?}");
+    // a valid page, then `calib reset` takes it away again: the hard rounds again
+    r.cal = CalState::Ok;
+    let (hard, soft) = cal_run(&mut r, &mut ok, 5000);
+    assert!(hard.is_empty() && soft.is_empty(), "a page: nothing shows");
+    r.cal = CalState::Needed;
+    let (hard, _) = cal_run(&mut r, &mut ok, 15_000);
+    assert_eq!(hard.len() as u32, 2 * CAL_HARD_CYCLES, "{hard:?}");
+}
+
+#[test]
+fn calibration_needed_never_shows_with_a_page_or_under_other_states() {
+    // a valid page (Ok): the key is the plain mode at every phase of the pulse
+    let mut ok = Rig::new();
+    let mut other = Rig::new();
+    other.cal_keys = 0;
+    other.cal = CalState::Needed;
+    for _ in 0..(CAL_PERIOD_MS / 16) {
+        let a = ok.frame().1;
+        assert_eq!(other.frame().1, a, "no indicator key: nothing changes");
+    }
+    // calibration running wins: red / green, at the overlay floor
+    let mut r = Rig::new();
     r.cal = CalState::Running(bit(2));
     let f = r.settle();
     assert!(f.0[2].g > f.0[2].r, "done = green");
     assert!(f.0[3].r > f.0[3].g, "not done = red");
-    // visible even at a low brightness setting
+    assert!(
+        f.0[0].r > f.0[0].g,
+        "the indicator key is a key like the others"
+    );
     r.cfg.brightness = 8;
-    assert!(lum(r.settle().0[3]) > 0);
+    assert!(lum(r.settle().0[3]) > 0, "visible even at a low brightness");
+    // an alert, a test pattern and the depth view still cover it
+    let mut r = Rig::new();
+    r.cal = CalState::Needed;
+    r.settle();
+    r.e.raise(Alert::Error, r.now, 10_000);
+    for _ in 0..(CAL_PERIOD_MS / 16) {
+        let c = r.frame().1.0[0];
+        assert!(c.g == 0 && c.b == 0, "the error blink: {c:?}");
+    }
+    r.e.raise(Alert::Error, r.now, 0);
+    r.e.start_test(1, r.now).unwrap();
+    for _ in 0..30 {
+        let (_, f) = r.frame();
+        assert_eq!(f.0[0], f.0[1], "the test pattern is the same on every LED");
+    }
+    r.e.stop_test();
+    r.depth_view = true;
+    r.depth[0] = 0;
+    for _ in 0..(CAL_PERIOD_MS / 16) {
+        let c = r.frame().1.0[0];
+        assert!(
+            c.r > 0 && c.g == 0 && c.b == 0,
+            "depth view: red at rest, {c:?}"
+        );
+    }
 }
 
 #[test]
@@ -1023,6 +1179,7 @@ fn slices_equal_a_whole_frame() {
             hints: Hints::default(),
             mod_keys: 0,
             caps: 0,
+            cal_keys: 0,
             brain: Brain::NotFitted,
             cal: CalState::Ok,
             usb: Usb::Configured,
@@ -1048,6 +1205,7 @@ fn slices_equal_a_whole_frame() {
             hints: Hints::default(),
             mod_keys: 0,
             caps: 0,
+            cal_keys: 0,
             brain: Brain::NotFitted,
             cal: CalState::Ok,
             usb: Usb::Configured,

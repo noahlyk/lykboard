@@ -8,16 +8,18 @@
 //!    [`crate::fx`]: the pastel wave, the aurora, the wave with press ripples), the steno link state (breathing while
 //!    the brain is not answering), the active layer (keys that do something on it in the layer's colour, the rest dim;
 //!    the special keys of the layer, [`Hints`], each in a colour of their own)
-//! 2. Caps Lock (the Caps key, amber)
+//! 2. Caps Lock (the Caps key, amber); calibration needed (no valid page): one key ([`Inputs::cal_keys`], T3) gives
+//!    [`CAL_HARD_CYCLES`] rounds of the bright amber double blink once the LEDs are up (power-up, plug-in, `calib
+//!    reset`), then pulses softly to a dim amber every few seconds for as long as there is no page; the rest of the
+//!    board shows the normal mode throughout ([`cal_look`]; the bright blinks draw over 3 and 4)
 //! 3. key glow: proportional to the depth, instant on press, fading tail
 //! 4. a held modifier key: white, full
-//! 5. calibration: a slow amber double blink over everything when it is needed; while it runs each key is red until
-//!    done, then green
+//! 5. calibration while it runs: each key is red until done, then green
 //! 6. alerts (error: red 4 Hz, DFU: white/blue 8 Hz) and the host's test patterns, over everything
 //!
-//! The depth view ([`Inputs::depth_view`], off unless asked for) replaces 1-4 and the calibration-needed blink: every
-//! key shows its own travel, red at rest to green at the bottom ([`depth_colour`]), or a dim blue when it has no
-//! usable depth. Calibration while it runs, alerts and test patterns still draw over it. It changes nothing that
+//! The depth view ([`Inputs::depth_view`], off unless asked for) replaces 1-4 (the calibration-needed indicator
+//! too): every key shows its own travel, red at rest to green at the bottom ([`depth_colour`]), or a dim blue when it
+//! has no usable depth. Calibration while it runs, alerts and test patterns still draw over it. It changes nothing that
 //! lasts (the settings, the glow tails), so leaving it shows exactly what would have shown without it.
 
 use crate::NUM_LEDS;
@@ -188,6 +190,8 @@ pub struct Inputs<'a> {
     pub mod_keys: Mask,
     /// LEDs of the Caps Lock indicator while the host has Caps Lock on (else 0).
     pub caps: Mask,
+    /// LEDs that show [`CalState::Needed`] (the T3 key; `steno_common::ledmap::CAL_KEY`). Read only then.
+    pub cal_keys: Mask,
     pub brain: Brain,
     pub cal: CalState,
     pub usb: Usb,
@@ -241,10 +245,20 @@ pub const POWER_UP_MS: u32 = 20;
 /// Test pattern length.
 pub const TEST_MS: u32 = 15_000;
 pub const TEST_PATTERNS: u8 = 2;
-/// Calibration-needed and alert/test brightness floor.
+/// Alert/test brightness floor (also calibration while it runs).
 const OVERLAY_MIN_BRIGHTNESS: u8 = 160;
 
 const AMBER: Rgb = Rgb::new(255, 120, 0);
+/// Calibration needed: level (of 255, before the brightness and gamma) of the amber the indicator key pulses to.
+pub const CAL_LEVEL: u8 = 70;
+/// ... one soft pulse every this long ...
+pub const CAL_PERIOD_MS: u32 = 4000;
+/// ... lasting this long (up and down again); the key shows its normal colour the rest of the time.
+pub const CAL_PULSE_MS: u32 = 1600;
+/// Calibration needed, first: this many rounds of the hard blink (two short amber blinks at the alert brightness) ...
+pub const CAL_HARD_CYCLES: u32 = 5;
+/// ... one round this long.
+pub const CAL_HARD_PERIOD_MS: u32 = 2000;
 
 /// What the hardware has to do after [`Engine::begin`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -262,6 +276,8 @@ struct Ctx {
     /// Brightness 0-255 including the fade.
     k: u8,
     k_overlay: u8,
+    /// Calibration needed: time since the indicator started (`Engine::cal_since`).
+    cal_t: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -274,6 +290,10 @@ pub struct Engine {
     powered_since: Option<u32>,
     alert: Option<(Alert, u32)>,
     test: Option<(u8, u32)>,
+    /// Calibration needed: when the indicator started (the first frame fully faded in with [`CalState::Needed`]).
+    /// Cleared by any other state and by an unconfigured USB (unplugged, LEDs off the cable), so a plug-in or a
+    /// `calib reset` starts the hard blinks again; an idle fade or a suspend keeps it.
+    cal_since: Option<u32>,
     started: bool,
     /// Keys down in the last frame (a new one starts a ripple).
     prev_pressed: Mask,
@@ -308,6 +328,7 @@ impl Engine {
             powered_since: None,
             alert: None,
             test: None,
+            cal_since: None,
             started: false,
             prev_pressed: 0,
             ripples: Ripples::new(),
@@ -316,6 +337,7 @@ impl Engine {
                 decay: 1,
                 k: 0,
                 k_overlay: 0,
+                cal_t: None,
             },
             last_limit: 256,
             last_ma: 0,
@@ -418,6 +440,11 @@ impl Engine {
         let up = self
             .powered_since
             .is_some_and(|s| now.wrapping_sub(s) >= POWER_UP_MS);
+        if inp.cal != CalState::Needed || inp.usb == Usb::Unconfigured {
+            self.cal_since = None;
+        } else if self.level >= 1000 && up {
+            self.cal_since.get_or_insert(now);
+        }
         let fade = (self.level * 255 / 1000) as u8;
         let base_k = crate::color::mul(cfg.brightness, fade);
         self.ctx = Ctx {
@@ -425,6 +452,7 @@ impl Engine {
             decay: (dt * 1000 / TAIL_MS).max(u32::from(dt > 0)) as u16,
             k: base_k,
             k_overlay: crate::color::mul(cfg.brightness.max(OVERLAY_MIN_BRIGHTNESS), fade),
+            cal_t: self.cal_since.map(|s| now.wrapping_sub(s)),
         };
         Plan {
             power,
@@ -466,7 +494,7 @@ impl Engine {
                     true,
                 )
             } else {
-                led_colour(cfg, inp, &self.ripples, i, g, ctx.now)
+                led_colour(cfg, inp, &self.ripples, i, g, ctx.now, ctx.cal_t)
             };
             out.0[i] = c.scale(if overlay { ctx.k_overlay } else { ctx.k });
         }
@@ -567,14 +595,41 @@ const fn alert_colour(a: Alert, now: u32) -> Rgb {
     }
 }
 
-/// Calibration-needed pulse strength 0-255: two short blinks every two seconds.
-const fn cal_pulse(now: u32) -> u8 {
-    let t = now % 2000;
-    if t < 150 || (t >= 300 && t < 450) {
-        200
+/// What the calibration-needed key shows `t` ms after the indicator started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalLook {
+    /// The first [`CAL_HARD_CYCLES`] rounds: mixed this far (0-255) into full amber, at the alert brightness when > 0.
+    Hard(u8),
+    /// Then: mixed this far into the dim amber ([`CAL_LEVEL`]), at the normal brightness.
+    Soft(u8),
+}
+
+/// The calibration-needed indicator's look `t` ms after it started: two short blinks (150 ms, 150 ms apart) every
+/// [`CAL_HARD_PERIOD_MS`] for [`CAL_HARD_CYCLES`] rounds, then the soft pulse ([`cal_pulse`]).
+pub const fn cal_look(t: u32) -> CalLook {
+    let hard = CAL_HARD_CYCLES * CAL_HARD_PERIOD_MS;
+    if t < hard {
+        let p = t % CAL_HARD_PERIOD_MS;
+        CalLook::Hard(if p < 150 || (p >= 300 && p < 450) {
+            200
+        } else {
+            0
+        })
     } else {
-        0
+        CalLook::Soft(cal_pulse(t - hard))
     }
+}
+
+/// Soft calibration-needed pulse 0-255: a squared triangle [`CAL_PULSE_MS`] long every [`CAL_PERIOD_MS`], 0 between.
+pub const fn cal_pulse(t: u32) -> u8 {
+    let t = t % CAL_PERIOD_MS;
+    if t >= CAL_PULSE_MS {
+        return 0;
+    }
+    let half = CAL_PULSE_MS / 2;
+    let tri = if t < half { t } else { CAL_PULSE_MS - t };
+    let x = tri * 255 / half;
+    (x * x / 255) as u8
 }
 
 /// One LED's colour before brightness. Second value: drawn at the overlay brightness floor.
@@ -585,6 +640,7 @@ fn led_colour(
     i: usize,
     glow: u16,
     now: u32,
+    cal_t: Option<u32>,
 ) -> (Rgb, bool) {
     let col = cfg.colors[usize::from(inp.slot).min(SLOTS - 1)];
     let b = bit(i);
@@ -615,6 +671,13 @@ fn led_colour(
     if inp.caps & b != 0 {
         base = AMBER.scale(200);
     }
+    let look = match cal_t {
+        Some(t) if inp.cal == CalState::Needed && inp.cal_keys & b != 0 => Some(cal_look(t)),
+        _ => None,
+    };
+    if let Some(CalLook::Soft(w)) = look {
+        base = base.mix(AMBER.scale(CAL_LEVEL), w);
+    }
     let mut overlay = false;
     match inp.cal {
         CalState::Running(done) => {
@@ -631,8 +694,10 @@ fn led_colour(
     if inp.mod_keys & b != 0 && inp.pressed & b != 0 {
         c = Rgb::WHITE;
     }
-    if inp.cal == CalState::Needed {
-        c = c.mix(AMBER, cal_pulse(now));
+    if let Some(CalLook::Hard(w)) = look
+        && w > 0
+    {
+        c = c.mix(AMBER, w);
         overlay = true;
     }
     (c, overlay)

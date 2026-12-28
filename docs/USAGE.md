@@ -474,6 +474,10 @@ keys of a layer each get a colour of their own**, a little brighter:
 Caps Lock **on** (as the PC reports it) lights the Esc key amber on every layer: the key that toggles it, since the
 top-left key no longer does.
 
+**No calibration yet** (or after `calib reset`): T3 (right inner thumb) blinks amber twice every 2 s, five times, after
+plug-in, then only pulses softly to a dim amber every 4 s until you run `calib calibrate`. The rest of the board looks
+normal. `calib info` shows the state.
+
 | keys | |
 |---|---|
 | Fn + U / Fn + I | dimmer / brighter: one step a press, deeper repeats ([analog knob](#analog-knobs-volume-brightness-scroll-arrows)) |
@@ -588,7 +592,7 @@ plug-in it sends nothing; from then on it uses your normal actuation, rapid trig
 against the deepest it has been pressed (a harder press later makes the bottom deeper). `calib status` shows such keys
 as `learned`. A key that rests far from mid-scale or reads noisy at plug-in (an unfitted or dead sensor, or a key held
 down while plugging in) stays `DISABLED` until the next plug-in. Nothing learned is saved: run `calib calibrate` for
-the real thing, which always wins.
+the real thing, which always wins. Until then T3 pulses soft amber ([Key LEDs](#key-leds)).
 
 Last step, optional: press keys to the bottom and let go as fast as you can, as often as you like, then Enter. This
 measures how fast each key's spring throws it back, which the [analog knobs](#analog-knobs-volume-brightness-scroll-arrows)

@@ -21,7 +21,7 @@ use steno_common::protocol_led::{Request, TEST_STOP, field, flag};
 use steno_leds::NUM_LEDS;
 use steno_leds::color::Frame;
 use steno_leds::config::{LedConfig, Mode};
-use steno_leds::engine::{Layer, Usb, bit};
+use steno_leds::engine::{CAL_PERIOD_MS, CalState, Layer, Usb, bit};
 
 fn idx(id: &str) -> usize {
     key_index(id).unwrap()
@@ -118,6 +118,12 @@ fn the_committed_chain_file_is_the_table() {
     );
     // Caps Lock is Fn+Esc now: the indicator is on Esc, not on the top-left key
     assert_eq!(CAPS_KEY, idx("R4C1"));
+    // the calibration-needed indicator is T3 (LED1)
+    assert_eq!(CAL_KEY, idx("T3"));
+    assert!(
+        led_of(CAL_KEY).is_some(),
+        "the calibration indicator needs T3's LED"
+    );
 }
 
 #[test]
@@ -308,6 +314,40 @@ fn a_tap_shorter_than_a_frame_still_lights_the_key() {
     now += 16;
     let g = frame(&mut s, now).1;
     assert!(lum(g.0[l]) < lum(f.0[l]));
+}
+
+#[test]
+fn calibration_needed_shows_on_t3_only_through_the_service() {
+    let mut ok = LedService::new(LedConfig::DEFAULT);
+    let mut s = LedService::new(LedConfig::DEFAULT);
+    ok.kb.usb = Usb::Configured;
+    s.kb.usb = Usb::Configured;
+    s.kb.cal = CalState::Needed;
+    let t3 = led("T3");
+    let mut differs = false;
+    let mut now = 1000;
+    for _ in 0..(2 * CAL_PERIOD_MS / 16) {
+        now += 16;
+        let a = frame(&mut ok, now).1;
+        let f = frame(&mut s, now).1;
+        for l in 0..NUM_LEDS {
+            if l != t3 {
+                assert_eq!(f.0[l], a.0[l], "LED {l} shows the normal mode");
+            }
+        }
+        differs |= f.0[t3] != a.0[t3];
+    }
+    assert!(differs, "T3 blinks, then pulses");
+    // the state is still reported: the status tool reads the calibration page, not the LEDs
+    s.kb.cal = CalState::Ok;
+    for _ in 0..(CAL_PERIOD_MS / 16) {
+        now += 16;
+        assert_eq!(
+            frame(&mut s, now).1,
+            frame(&mut ok, now).1,
+            "a page: nothing shows"
+        );
+    }
 }
 
 #[test]

@@ -144,7 +144,7 @@ Lowest priority first; higher rows draw over lower ones.
 | Caps Lock (host's LED report) | the key that toggles it, Esc (Fn+Esc), amber `ff7800` on every layer. The firmware has the host's LED state (the keyboard LED output report, Caps and Num Lock bits), so this needs nothing new |
 | key glow | **depth-proportional**: instant on press, brightness follows the calibrated travel, fading tail of about 350 ms after release; below 2.5 % travel nothing (rest noise) |
 | modifier held | a plain modifier key that is down (Shift, Ctrl, Alt, Super, and A S D F on the Fn layer) turns **white** at full level |
-| calibration needed (no valid page) | whole board: two amber blinks every 2 s |
+| calibration needed (no valid page) | **T3 only** (right inner thumb, LED1; `ledmap::CAL_KEY`), the rest of the board shows the normal mode: once the LEDs are up after power-up, plug-in or `calib reset`, **5 rounds of two bright amber blinks every 2 s** (at the alert brightness floor), then a **soft amber pulse** (1.6 s up and down every 4 s, level 70 of 255 at the normal brightness) for as long as there is no page. A suspend or an idle fade does not restart the bright rounds. `steno_leds::engine::cal_look` |
 | calibrating | every key red until its press is done, then green |
 | error | whole board red, 4 Hz, 3 s: scan failure (all keys released), a failed flash write |
 | bootloader request (Fn+B, `calib bootloader`) | white / blue at 8 Hz for the 45 ms before the reboot (about one frame; the bootloader itself keeps the LEDs off: the reset drops `LED_EN`) |
@@ -183,7 +183,7 @@ file has none), in tenths of a millimetre; nothing is typed in by hand.
 ### Depth view (optional, off by default)
 
 A diagnostic look that replaces the profile and layer colours, the Caps Lock and modifier colours, the key glow and the
-calibration-needed blink: **every key shows its own travel**, red at rest blending linearly to green at the bottom
+calibration-needed indicator on T3: **every key shows its own travel**, red at rest blending linearly to green at the bottom
 (`steno_leds::engine::depth_colour`; red plus green is always 255, so a key with a depth is never dark). The depth is
 the one the LED task already samples for the glow: the calibrated travel the scan computes (`Shared::distance`,
 thousandths), as a peak since the last frame, below 2.5 % read as rest; no tail, so a key that comes up is red in the

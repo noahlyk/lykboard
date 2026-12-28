@@ -74,6 +74,15 @@ pub const CAPS_KEY: usize = match key_index("R4C1") {
     None => panic!("no R4C1"),
 };
 
+/// The calibration-needed indicator (no valid calibration page): the right inner thumb key (T3, LED1).
+///
+/// Five rounds of bright amber blinks, then a soft amber pulse (`steno_leds::engine::cal_look`); the rest of the board
+/// is unchanged.
+pub const CAL_KEY: usize = match key_index("T3") {
+    Some(k) => k,
+    None => panic!("no T3"),
+};
+
 /// The key whose Fn press is the raw profile's gesture (Space, T1): it shows in the raw colour while Fn is held.
 pub const RAW_GESTURE_KEY: usize = match key_index("T1") {
     Some(k) => k,
