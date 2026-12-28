@@ -29,7 +29,11 @@ use steno_protocol::tagteam::{
 /// keymux counts as gone after this long without a request or heartbeat from it.
 pub const HOST_LOST_MS: u32 = 3_000;
 /// An update step (begin, chunk) the brain has not acknowledged after this long fails.
-pub const STEP_MS: u32 = 3_000;
+///
+/// A 64 KB block erase at the flash's worst (2 s) and a store erase on this side (0.25-0.5 s, the whole F723
+/// stalls) fit with room. Time this
+/// side could not clock the brain (`steno_hands::link::STALL_MS`) does not count ([`TagTeam::on_event`]).
+pub const STEP_MS: u32 = 10_000;
 /// A commit: the brain reads the whole partition back for its CRC (the lexicon: 37.7 MB) before it answers.
 pub const COMMIT_MS: u32 = 60_000;
 /// After a commit the brain restarts: how long to wait for it to come back (its new version is the answer).
@@ -159,6 +163,8 @@ pub struct TagTeam {
     host_seen: Option<u32>,
     /// The caps the brain was last told (`None`: not since it came up)
     told: Option<u32>,
+    /// When the link last exchanged a frame with the brain ([`Self::on_event`]): a long gap is this side stalled
+    last_exchange: Option<u32>,
     brain: BrainInfo,
     up: bool,
     update: Option<Update>,
@@ -204,6 +210,7 @@ impl TagTeam {
             host_caps: 0,
             host_seen: None,
             told: None,
+            last_exchange: None,
             brain: BrainInfo {
                 caps: 0,
                 slot: 0,
@@ -800,6 +807,22 @@ impl TagTeam {
 
     /// An event from the link (the caller types `Output` and key combinations itself).
     pub fn on_event(&mut self, link: &mut HandsLink, ev: &Event<'_>, now_ms: u32) {
+        // Called after every exchange. A long gap since the last one is time this side could not clock the brain (a
+        // store erase stalls the whole F723, a busy executor): the step in flight was not the brain's to answer
+        // meanwhile, so its wait starts that much later
+        if let Some(prev) = self.last_exchange.replace(now_ms) {
+            let gap = now_ms.wrapping_sub(prev);
+            if gap >= crate::link::STALL_MS {
+                if let Some(u) = self.update.as_mut()
+                    && let Some((w, since)) = u.waiting
+                {
+                    u.waiting = Some((w, since.wrapping_add(gap)));
+                }
+                if let Some((c, id, since)) = self.dict {
+                    self.dict = Some((c, id, since.wrapping_add(gap)));
+                }
+            }
+        }
         match *ev {
             Event::Up {
                 caps,

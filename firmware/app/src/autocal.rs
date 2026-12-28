@@ -10,7 +10,8 @@
 //!   sector and the CPU stalls through it (single-bank F7, code runs from the same flash; about 0.25-0.5 s by the
 //!   datasheet class figure in `steno_common::store`, not measured on this board yet: `calib diag` "saves" shows the
 //!   last and longest stall once one has run), so the scan stops that long and a press in it would be missed or split.
-//!   The first change waits `BATCH_MS` for the others that come with it, saves are `GAP_MS` apart, at most
+//!   Never while a brain update or recovery runs over the link (`steno::brain_update_running`): the stall would hold
+//!   up its steps. The first change waits `BATCH_MS` for the others that come with it, saves are `GAP_MS` apart, at most
 //!   `SAVES_PER_BOOT` a power-up. One save writes one store image.
 //! - `calib wipe` (`wipe`): a key, or all, back to learning, stored at once.
 //! - `CalSaveDone` (`save_done`): a manual calibration ended early (Cancel, `calibrate save`) keeps what it measured:
@@ -112,6 +113,11 @@ pub fn maybe_store(st: &mut store::Store) {
     let Some((cal, speeds, generation)) = snapshot else {
         return;
     };
+    // Not while the brain is being written over the link: the erase stalls the whole F723 (its link to the brain and
+    // USB too) for 0.25-0.5 s, enough for a step to miss its time (the save waits for the next tick)
+    if crate::steno::brain_update_running() {
+        return;
+    }
     let ok = write(st, &cal, &speeds);
     with_shared(|s| {
         let a = &mut s.autocal;

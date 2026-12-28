@@ -34,6 +34,9 @@ use steno_protocol::link::{self, FRAME_LEN, Header, Message, Seq};
 pub const HEARTBEAT_MS: u32 = 100;
 /// Nothing valid from the brain for this long: it is lost (5 heartbeats).
 pub const LOST_MS: u32 = 500;
+/// This side clocked no frame for this long (it sends one at least every [`HEARTBEAT_MS`]): it was stalled, and the
+/// time does not count as the brain's silence.
+pub const STALL_MS: u32 = 250;
 /// A stroke not acknowledged after this long is sent again.
 pub const RESEND_MS: u32 = 30;
 /// Sends of one stroke before the brain counts as lost.
@@ -357,12 +360,24 @@ impl HandsLink {
         }
     }
 
-    /// Whether the brain is up: it answered a Hello and has been heard within [`LOST_MS`].
+    /// Whether the brain is up: it answered a Hello and has been heard within [`LOST_MS`] of being clocked. While this
+    /// side has clocked nothing for [`STALL_MS`] or more (stalled itself), its silence counts only up to the last frame
+    /// this side sent.
     pub fn alive(&self, now_ms: u32) -> bool {
-        self.up
-            && self
-                .last_heard_ms
-                .is_some_and(|t| now_ms.wrapping_sub(t) < self.lost_ms())
+        self.up && self.silence(now_ms).is_some_and(|s| s < self.lost_ms())
+    }
+
+    /// How long the brain has not been heard, as far as this side gave it the chance to be.
+    fn silence(&self, now_ms: u32) -> Option<u32> {
+        let heard = self.last_heard_ms?;
+        let until = if now_ms.wrapping_sub(self.last_sent_ms) >= STALL_MS {
+            self.last_sent_ms
+        } else {
+            now_ms
+        };
+        // Heard after the last frame sent (its answer): no silence at all
+        let s = until.wrapping_sub(heard);
+        Some(if s > u32::MAX / 2 { 0 } else { s })
     }
 
     const fn push(&mut self, item: Item) -> bool {
@@ -551,11 +566,19 @@ impl HandsLink {
 
     /// The frame to clock out next.
     pub fn next_frame(&mut self, now_ms: u32, frame: &mut [u8; FRAME_LEN]) {
+        // This side clocked nothing for a while (its task got no turn: a store erase stalls the whole F723, a busy
+        // executor): the brain could not be heard meanwhile, so that time is not its silence
+        let gap = now_ms.wrapping_sub(self.last_sent_ms);
         if self.up
-            && self
-                .last_heard_ms
-                .is_some_and(|t| now_ms.wrapping_sub(t) >= self.lost_ms())
+            && gap >= STALL_MS
+            && let Some(heard) = self.last_heard_ms.as_mut()
         {
+            let behind = now_ms.wrapping_sub(*heard);
+            if behind <= u32::MAX / 2 {
+                *heard = heard.wrapping_add(gap.min(behind));
+            }
+        }
+        if self.up && !self.alive(now_ms) {
             self.lose();
         }
         let seq;

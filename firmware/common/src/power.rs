@@ -247,9 +247,11 @@ impl BootCheck {
 /// The longest a shutdown (or the restart that follows a plug or unplug) waits for flash work in flight.
 ///
 /// The work: a step of a brain update (begin, chunk, commit) or a dictionary overlay write or clear the brain has
-/// not answered yet, or a save of the board flags not yet done. The F723 gives each brain step 3 s
-/// (`steno_hands::tagteam::STEP_MS`, `DICT_MS`) before it calls it failed, so waiting longer could not help. Nothing in
-/// flight: no wait at all.
+/// not answered yet, or a save of the board flags not yet done. A step normally ends within milliseconds (a block
+/// erase within 2 s at the flash's worst); the F723 waits up to 10 s for a stalled one (`steno_hands::tagteam::STEP_MS`)
+/// and 3 s for an overlay request (`DICT_MS`), but a shutdown does not wait that long: past 3 s the step is torn
+/// (an image lands in the slot not running, a dictionary push opens as none: nothing half-written is ever used).
+/// Nothing in flight: no wait at all.
 pub const DRAIN_MAX_MS: u32 = 3000;
 
 /// What to do about a shutdown (or a restart) the power rules ask for.

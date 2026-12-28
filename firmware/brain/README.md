@@ -178,6 +178,12 @@ die of the command just sent.
   seen on the board (9.6 MB in about 4 minutes); with 64 KB block erases and the vendor interface polled every 125 us,
   computed 1.5-2.5 minutes (`docs/board-sync.md`, "Full pushes faster"; not measured yet). The 34 MB lexicon: 6-9
   minutes computed ("Writing above 16 MB" above); about 14 minutes at the 40 KB/s seen.
+- A stalled step (2026-12-28: `brain flash` failed with "the brain did not answer in time" at random offsets): the
+  F723 waits 10 s for each step's ack (`STEP_MS`, was 3 s); time it could not clock the brain itself (a store
+  erase stalls the whole F723 for 0.25-0.5 s, a busy executor: `steno_hands::link::STALL_MS`) counts neither as the
+  brain's silence nor against the step; the learner's store saves wait while an update runs; the tool starts a push
+  over (up to 3 tries) when a step still runs out of time, and no longer drains the queue before each of a push's
+  32,000 steps (that cost it about 7x its speed).
 - Live dictionary edits: the overlay (`brain-core/src/overlay.rs`, two banks of 28 KB in the `overlay` range) holds
   put / delete records over the packed dictionary, read first by every lookup; requests 0x88-0x8C come relayed by the
   F723 (`lykboard-calib dict put KAT cat`, `docs/board-sync.md`). A block erase (64 KB, about 150 ms) speeds up full

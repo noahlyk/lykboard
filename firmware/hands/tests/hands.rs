@@ -561,8 +561,44 @@ fn a_silent_brain_is_lost_and_unsent_strokes_come_back() {
             },
         ),
     );
+    // The board keeps clocking (a heartbeat every 100 ms) and hears nothing
+    let mut t = 0;
+    while t + 100 < LOST_MS {
+        t += 100;
+        l.next_frame(t, &mut out);
+    }
     assert!(l.alive(LOST_MS - 1));
     assert!(!l.alive(LOST_MS));
+    // A board that clocked nothing for a while (stalled itself) does not count that as the brain's silence
+    let mut l = HandsLink::new(b"x", 0);
+    l.next_frame(0, &mut out);
+    let h = decode(&out).unwrap().0;
+    l.on_frame(
+        0,
+        &reply(
+            1,
+            h.seq,
+            &Message::HelloReply {
+                caps: 0,
+                slot: 0,
+                blob_id: 0,
+                dict_version: 0,
+                fw: b"",
+            },
+        ),
+    );
+    assert!(l.alive(2_000), "stalled 2 s: not the brain's silence");
+    l.next_frame(2_000, &mut out);
+    assert!(l.alive(2_001));
+    let mut t = 2_000;
+    while t + 100 < 2_000 + LOST_MS {
+        t += 100;
+        l.next_frame(t, &mut out);
+    }
+    assert!(
+        !l.alive(2_000 + LOST_MS),
+        "clocked again and silent for LOST_MS: lost"
+    );
 }
 
 #[test]

@@ -327,6 +327,11 @@ pub fn set_settings(fp: steno_protocol::dict::Fingerprint) {
     STENO.lock(|s| s.borrow_mut().tagteam.settings = fp);
 }
 
+/// A brain update or a ROM-loader recovery runs (`TagTeam::busy`): the board's own store saves wait (`autocal`).
+pub fn brain_update_running() -> bool {
+    STENO.lock(|s| s.borrow().tagteam.busy())
+}
+
 /// A step that writes the brain's flash is in flight (`TagTeam::flash_busy`): a shutdown or a restart waits for it,
 /// at most `power::DRAIN_MAX_MS`.
 pub fn brain_flash_busy() -> bool {
