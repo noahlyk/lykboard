@@ -6,6 +6,10 @@
 //! taken: the steno mode (strokes) starts and ends only when it is false, i.e. with all keys up; a profile switch
 //! does not wait.
 //!
+//! Quiet (dry mode, `steno_common::dry`, [`ScanKeys::set_quiet`]): the keys are divided as ever (the steno keys are
+//! still taken out in steno and machine mode, every other key reaches the keymap), but no stroke is made, nothing
+//! about the keys goes to the brain's input and Plover lets go.
+//!
 //! **Plover HID** (`steno_common::plover`): the steno slot's mode decides. `Off`: nothing changes. `Mirror`: the
 //! same strokes go to the brain as ever, and the state of the steno keys (the depth-stroke engine's arrived keys when
 //! the slot enables it, else the keys the rapid-trigger engine says are down: what the capture sees) is also reported
@@ -75,6 +79,8 @@ pub struct ScanKeys {
     plover_out: Option<[u8; plover::REPORT_LEN]>,
     /// Machine mode ran last scan
     machine: bool,
+    /// Nothing may reach the host (dry mode)
+    quiet: bool,
 }
 
 impl Default for ScanKeys {
@@ -96,7 +102,13 @@ impl ScanKeys {
             plover: Reporter::new(),
             plover_out: None,
             machine: false,
+            quiet: false,
         }
+    }
+
+    /// Dry mode (or the hold-off after it): from the next scan on no strokes and no Plover keys, see the module.
+    pub const fn set_quiet(&mut self, on: bool) {
+        self.quiet = on;
     }
 
     /// Forgets the chord being held.
@@ -206,13 +218,16 @@ impl ScanKeys {
         let steno_mode = self
             .mode
             .update(steno_profile && !machine, link.alive(ms), !any_down);
-        if machine || steno_mode == Mode::Plain {
-            // No strokes: plain keys (no brain, or not the steno profile), or the steno keys taken out (machine)
+        if was == Mode::Plain && steno_mode == Mode::Steno {
+            link.key(typed::ENTERED);
+        }
+        if self.quiet || machine || steno_mode == Mode::Plain {
+            // No strokes: plain keys (no brain, or not the steno profile), the steno keys taken out (machine), or quiet
             self.capture.clear();
             self.down = [false; NUM_KEYS];
             self.esc_down = false;
             let depths = depths.filter(|d| d.cfg.enabled);
-            match (report, depths) {
+            match (report && !self.quiet, depths) {
                 (true, Some(d)) => {
                     // the engine's arrived keys, as in steno with the brain
                     let state = self.depth_state(&d);
@@ -227,7 +242,7 @@ impl ScanKeys {
                     self.plover_step(false, &keys);
                 }
             }
-            if machine {
+            if machine || steno_mode == Mode::Steno {
                 for (i, k) in keys.iter_mut().enumerate() {
                     if self.capture.map().is_steno(i) {
                         *k = false;
@@ -237,9 +252,6 @@ impl ScanKeys {
             return Scan { keys, any_down };
         }
         let steno_down = keys;
-        if was == Mode::Plain {
-            link.key(typed::ENTERED);
-        }
         let esc = keys[TOP_LEFT] && !keys[FN];
         let pressed_esc = esc && !self.esc_down;
         self.esc_down = esc;

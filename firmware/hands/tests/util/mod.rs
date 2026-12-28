@@ -7,7 +7,7 @@
     clippy::needless_range_loop
 )]
 
-use steno_common::keymap::{BoardEvent, Keyboard};
+use steno_common::keymap::{BoardEvent, Keyboard, Reports};
 use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::protocol::{Request, Response, Status};
 use steno_common::service::{Handled, ProfileService};
@@ -163,6 +163,7 @@ impl Board {
             .engine
             .slot(STENO)
             .map_or(steno_common::plover::Mode::Off, |p| p.stroke.plover);
+        self.keys.set_quiet(self.svc.dry.quiet(self.ms));
         let s = self
             .keys
             .scan_plover(&mut self.link, steno, false, scanned, None, mode, self.ms);
@@ -180,7 +181,10 @@ impl Board {
             }
         }
         while let Some(e) = self.kb.take_event() {
-            if let BoardEvent::Cmd { id, down: true } = e {
+            if let BoardEvent::Cmd { id, down } = e
+                && self.svc.dry.command(id, down, self.ms)
+                && down
+            {
                 self.cmds.push(id);
             }
             if let BoardEvent::Led(c) = e {
@@ -189,7 +193,16 @@ impl Board {
             self.svc.board_event(e);
         }
         self.svc.on_scan();
-        let r = self.kb.reports();
+        // the output gate, as the scan task has it
+        let quiet = self
+            .svc
+            .dry
+            .suppress(self.ms, s.any_down || self.kb.pending());
+        let r = if quiet {
+            Reports::default()
+        } else {
+            self.kb.reports()
+        };
         let usages: Vec<u8> = r.keyboard.usages().collect();
         if self
             .reports
@@ -202,7 +215,7 @@ impl Board {
         if c != 0 && self.consumers.last() != Some(&c) {
             self.consumers.push(c);
         }
-        self.seen.extend(self.kb.reports().keyboard.usages());
+        self.seen.extend(r.keyboard.usages());
     }
 
     pub fn set(&mut self, id: &str, down: bool) {

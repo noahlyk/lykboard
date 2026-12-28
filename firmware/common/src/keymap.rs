@@ -926,6 +926,11 @@ impl Keyboard {
         self.out.queue.busy()
     }
 
+    /// Output is still on its way: a tap being stepped out, or a tap dance / one-shot waiting on time.
+    pub fn pending(&self) -> bool {
+        self.busy() || self.next_deadline().is_some()
+    }
+
     /// When time next decides something (tap-dance, one-shot), if anything waits on it.
     pub fn next_deadline(&self) -> Option<Millis> {
         self.engine.next_deadline()

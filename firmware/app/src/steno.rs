@@ -105,15 +105,18 @@ const fn new_steno() -> Steno {
 pub static OUT: Signal<ThreadModeRawMutex, ()> = Signal::new();
 
 /// The scan's keys with the steno keys taken out while steno runs, and every key while calibrating
-/// (`steno_hands::scankeys`). `slot` is the active profile, `boot` the boot protocol, `ms` the clock.
+/// (`steno_hands::scankeys`). `slot` is the active profile, `boot` the boot protocol, `ms` the clock, `quiet` dry
+/// mode (no strokes and no Plover keys, the other keys as ever).
 ///
 /// `stroke`: the calibrated depths, the steno slot's depth-stroke settings and the microsecond clock; they matter only
 /// in the steno profile with the brain alive and the settings enabled (`steno_hands::scankeys`, default off).
 /// `plover`: the steno slot's Plover HID mode (off, mirror, machine).
+#[allow(clippy::too_many_arguments)]
 pub fn filter(
     slot: usize,
     boot: bool,
     calibrating: bool,
+    quiet: bool,
     down: [bool; NUM_KEYS],
     stroke: Option<(
         &[u16; NUM_KEYS],
@@ -134,6 +137,7 @@ pub fn filter(
             refs,
             now_us,
         });
+        s.keys.set_quiet(quiet);
         s.keys.scan_plover(
             &mut s.link,
             slot == STENO_SLOT,

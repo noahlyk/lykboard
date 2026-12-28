@@ -1028,14 +1028,14 @@ async fn scan_task(
         let mut mouse_input = None;
         let mut knob = knob::KnobOut::default();
         let mut gaming = false;
-        // Dry mode: everything runs, nothing goes to the host. Steno chords are not formed (the keys pass as plain keys).
+        // Dry mode: everything runs, only the output to the host is cut (`steno_common::dry`).
         let dry = with_shared(|s| {
             if DRY_CLEAR.swap(false, Ordering::Relaxed) {
                 s.profiles.dry.reset();
             }
-            s.profiles.dry.is_on(ms)
+            s.profiles.dry.quiet(ms)
         });
-        let (calibrating, reports, fingers_down) = with_shared(|s| {
+        let (calibrating, reports, unsettled) = with_shared(|s| {
             s.calibrator.feed(&keys);
             let calibrating = matches!(
                 s.calibrator.phase(),
@@ -1096,16 +1096,15 @@ async fn scan_task(
                 let scan = steno::filter(
                     if boot { 1 } else { slot },
                     boot,
-                    calibrating || dry,
+                    calibrating,
+                    dry,
                     scanned,
                     stroke.map(|cfg| (s.profiles.engine.scaled(), cfg, &s.refs, us)),
                     plover_mode,
                     ms,
                 );
-                // Plover HID: a report when the steno keys changed (never at the scan rate)
-                if let Some(r) = steno::take_plover()
-                    && !dry
-                {
+                // Plover HID: a report when the steno keys changed (never at the scan rate); quiet, only the release
+                if let Some(r) = steno::take_plover() {
                     queue_plover(r);
                 }
                 scan
@@ -1146,8 +1145,11 @@ async fn scan_task(
             // Command keys and on-board profile keys.
             while let Some(e) = kb.take_event() {
                 match e {
-                    BoardEvent::Cmd { id, down } if !dry => push_event(Event::Cmd { id, down }),
-                    BoardEvent::Cmd { .. } => {}
+                    BoardEvent::Cmd { id, down } => {
+                        if profiles.dry.command(id, down, ms) {
+                            push_event(Event::Cmd { id, down });
+                        }
+                    }
                     e @ (BoardEvent::Profile(..) | BoardEvent::GameMode) => profiles.board_event(e),
                     BoardEvent::Led(code) => leds::key(code),
                 }
@@ -1236,7 +1238,8 @@ async fn scan_task(
                     cortex_m::peripheral::SCB::sys_reset();
                 }
             }
-            (calibrating, reports, any_down)
+            // for the dry hold-off: a finger on a key, or a tap still to come from one
+            (calibrating, reports, any_down || s.kb.pending())
         });
         if let Some(f) = frame {
             STREAM.signal(f);
@@ -1249,7 +1252,7 @@ async fn scan_task(
         let mut m = MouseReport::ZERO;
         let mut wake = false;
         // Nothing goes out while dry, nor after it until every finger is up (`dry::Dry::suppress`)
-        let quiet = with_shared(|s| s.profiles.dry.suppress(ms, fingers_down));
+        let quiet = with_shared(|s| s.profiles.dry.suppress(ms, unsettled));
         let r = if calibrating || quiet {
             steno::interrupt();
             pad = GamepadReport::ZERO;
