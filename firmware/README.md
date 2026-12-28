@@ -250,6 +250,21 @@ ROM picks USB DFU instead. Reset by re-plugging power or shorting PP2. Remove PP
 stm32flash -w lykboard-bootloader.bin -v -S 0x08000000 /dev/ttyUSB0
 ```
 
+## Host tools package (`lykboard-tools`)
+
+`lykboard-calib`, `steno-dict-pack` and `steno-lexicon-pack`, plus `tools/50-lykboard.rules`; no firmware images.
+`../PKGBUILD` (Arch, built from the checkout, `../lykboard.install` prints the next steps) and `Makefile` here:
+
+```
+make build | install | uninstall | version | check | pkg | clean   # PREFIX=/usr/local, DESTDIR, UDEVDIR
+make version          # lykboard-calib 0.1.0+g1234567 (and the two packers)
+```
+
+Each tool's `--version` (alone; `steno-dict-pack --version N` and `calib dict push FILE --version N` are still the
+dictionary's version) prints the version from git, the same scheme as the firmware (`tools/build_version.rs`):
+`1.2.0+8.g0587d41`, `0.1.0+g<hash>` before the first `v*` tag, `.dirty` with uncommitted changes; `LYKBOARD_VERSION`
+overrides it, and the PKGBUILD's `pkgver()` computes the same string and passes it.
+
 ## Calibrate
 
 ```

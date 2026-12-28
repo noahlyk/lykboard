@@ -1,0 +1,29 @@
+post_install() {
+    echo ""
+    echo "==> lykboard-tools installed: lykboard-calib, steno-dict-pack, steno-lexicon-pack"
+    echo "    lykboard-calib --version        this build (the board's own firmware: lykboard-calib info)"
+    echo ""
+    echo "==> The udev rule (/usr/lib/udev/rules.d/50-lykboard.rules) lets you reach the board without root."
+    echo "    Load it now, then replug the board:"
+    echo "    sudo udevadm control --reload && sudo udevadm trigger"
+    echo "    (a copy in /etc/udev/rules.d/50-lykboard.rules wins over the packaged one: delete it if it is old)"
+    echo ""
+    echo "==> Next: lykboard-calib info     (board, firmware version, calibration)"
+    echo "    keymux finds the tools on PATH by itself; nothing to configure."
+    echo "    The tools keep no data; lykboard-calib config edit uses a temp file in \$XDG_RUNTIME_DIR."
+    echo ""
+}
+
+post_upgrade() {
+    post_install
+    echo "==> keymux runs the tools fresh for each job: no restart needed."
+    echo ""
+}
+
+pre_remove() {
+    echo ""
+    echo "==> Removing lykboard-tools: the board keeps its settings and dictionary."
+    echo "    keymux can no longer push settings or dictionaries to it until the tools are back."
+    echo "    sudo udevadm control --reload   (after removal, so the board's hidraw access rule is gone)"
+    echo ""
+}

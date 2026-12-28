@@ -13,6 +13,10 @@ __pycache__/
 pcb/fab/
 # firmware build output
 firmware/target/
+# makepkg in the checkout (PKGBUILD): work folders and packages
+/src/
+/pkg/
+*.pkg.tar.zst
 firmware/brain/target/
 cad/out/
 # competitor research and other private notes: never tracked, never published

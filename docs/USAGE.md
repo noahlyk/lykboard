@@ -11,7 +11,16 @@ sudo cp firmware/tools/50-lykboard.rules /etc/udev/rules.d/ && sudo udevadm cont
 
 Without it the host tools find no board and `cargo fw-flash` waits for ever.
 
-Host tools run from `firmware/`. `calib` below means `cargo run -p lykboard-calib --`:
+Or install the host tools as a package (Arch; `lykboard-calib`, `steno-dict-pack`, `steno-lexicon-pack` on PATH and
+the udev rule, no firmware images), from the repo root:
+
+```
+makepkg -si                                     # firmware/Makefile has build / install / pkg too
+lykboard-calib --version                        # 0.1.0+g<hash>: the commit it was built from
+```
+
+Otherwise host tools run from `firmware/`. `calib` below means `cargo run -p lykboard-calib --` (or the installed
+`lykboard-calib`):
 
 ```
 cargo run -p lykboard-calib -- help

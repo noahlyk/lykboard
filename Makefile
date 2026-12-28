@@ -21,6 +21,7 @@ help:
 	@echo "make minimal-view  write pcb/kicad/steno-minimal.kicad_pcb: a COPY with a Stage field on every part and DNP on all but the minimum-population set (docs/minimal-bringup.md section 7); the real board is not touched"
 	@echo "make minimal-svg   redraw the placement images docs/img/min-*.svg of the minimum-population guide"
 	@echo "make clean    remove pcb/fab/ and pcb/tools/__pycache__"
+	@echo "make -C firmware build|install|version|check|pkg   host tools package lykboard-tools (firmware/Makefile, PKGBUILD)"
 	@echo "make cad      3D CAD of the whole keyboard + case: cad/step, cad/stl, cad/renders, then cad/src/check.py (venv: cad/README.md)"
 
 layout:
