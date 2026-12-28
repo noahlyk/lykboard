@@ -687,6 +687,7 @@ calib wipe R1C1 T2  # these keys learn again (lock in again on their own); `cali
 calib status        # per key; a clipping margin near 0 = sensor saturates
 calib info          # firmware version, calibration state, scan time
 calib calibrate     # optional fast path: hands off about 4 s, press every key to the bottom once, then flick keys
+calib calibrate save  # end a running calibration early: store the keys done so far, leave the others as they were
 calib reset         # erase the calibration (same as `calib wipe` for every key)
 ```
 
@@ -697,21 +698,30 @@ presses, and once it is sure it **locks in**: the values are saved and the key s
   real key's, either direction past a small dead zone), so a full press always actuates and a light touch does not.
 - **Learning** uses whole presses only: down, a stay of at least about 20 ms, back up. A single glitch, a bump, a
   magnet near the board, many keys moving at once, a finger resting on a key or a key held for seconds teaches
-  nothing. The bottom is the lower median of the last 8 presses, so one hard bottom-out cannot stretch it, and presses
-  that stop short pull it in within about 4 presses so they actuate. A key's range stays inside physical limits (and,
-  once 8 keys are sure, within a quarter to twice the board's typical one; `calib learn` says `clamped` then).
-- **Lock-in**: 8 presses that agree within 12.5 %, the rest noise and the held-down noise measured. The key then keeps
-  the second smallest of those 8 (7 of 8 reached it), plus its noise and spring speed, and the board saves them:
-  batched (it waits a minute for the keys that lock in with it, saves at most every 10 minutes and 12 times a power-up,
-  never while a key is down). After a replug the key is calibrated straight away.
-- **Unlocking** is automatic too: 3 presses in a row that stop below 85 % of a locked key's range (you press lighter
-  now), 2 presses the other way, or a rest that has moved for good (half a minute at the drift limit) send the key
-  back to learning, starting from those presses. A manual calibration is watched the same way.
+  nothing. Most presses on these switches stop part way, so the bottom is taken from your *deepest* presses (the
+  ceiling of the last 8 deep ones; two or three hard hits cannot stretch it), not from typical ones. A press that
+  typed never makes the range smaller, however light: light typing and rapid-trigger gaming leave it alone. Only
+  presses that did not type (3 in a row) pull it in, so the next one types. A key's range stays inside physical limits
+  (and, once 8 keys are sure, within a quarter to twice the board's typical one; `calib learn` says `clamped` then).
+- **Lock-in** needs evidence of the switch's floor: at least 16 presses, the 8 deepest agreeing within 10 %, hardly
+  any press past them, the range at least three quarters of the board's typical one, the rest noise and the held-down
+  noise measured. The key then keeps the median of its deepest presses, plus its noise and spring speed, and the board
+  saves them: batched (it waits a minute for the keys that lock in with it, saves at most every 10 minutes and 12
+  times a power-up, never while a key is down). After a replug the key is calibrated straight away. `calib learn`
+  says what a key still waits for.
+- **Unlocking** happens only when a locked key fails you: 3 clear presses in a row that did not type, 2 presses the
+  other way, or a rest that has moved for good (half a minute at the drift limit) send it back to learning, sized so
+  those presses type. A press that typed never unlocks a key. When 3 of your last 8 presses go more than an eighth
+  past a locked key's range (it was locked shallow), the range grows, an eighth at most per press, and is saved again.
+  A manual calibration is watched the same way.
 - **Noise sets the thresholds.** Each calibrated key's measured rest noise raises its top dead zone, rapid-trigger
   sensitivity, release hysteresis and actuation to what its noise needs (never lowers them, wired and wireless), so
   noise cannot actuate or chatter.
 - `calib wipe KEY...` sends keys back to learning (stored at once); `calib wipe` with no key, or `calib reset`, all of
-  them. The manual `calib calibrate` still works and writes the same store.
+  them. The manual `calib calibrate` still works and writes the same store. Ending it early keeps what you did:
+  `calib calibrate save` (or Save on the WebHID page) stores the keys pressed in that run and leaves every other key
+  as it was (its calibration, or learning); if too many keys never register, `calib calibrate` does the same. Cancel
+  (or `Ctrl+C`) still discards the run.
 
 A key whose plug-in reading is not a fitted sensor's (below 1300 or above 2648 counts, or noisier than 48 counts) is
 `DISABLED` until the next plug-in. A key held down while plugging in stays silent until it is let go (or has sat still
