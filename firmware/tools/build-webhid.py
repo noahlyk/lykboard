@@ -28,6 +28,7 @@ timings = {
     "skip_after_s": cli_number(r"const SKIP_AFTER: Duration = Duration::from_secs\((\d+)\);", "SKIP_AFTER"),
     "give_up_after_s": cli_number(r"const GIVE_UP_AFTER: Duration = Duration::from_secs\((\d+)\);", "GIVE_UP_AFTER"),
     "rest_wait_s": cli_number(r"Measuring rest levels in (\d+) s", "the hands-off wait"),
+    "last_key_lean_ms": cli_number(r"const LAST_KEY_LEAN: Duration = Duration::from_millis\((\d+)\);", "LAST_KEY_LEAN"),
 }
 
 # Key index = position in layout.json (the firmware's key table is generated from the same file).

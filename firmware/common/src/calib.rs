@@ -377,6 +377,105 @@ impl Calibration {
     }
 }
 
+/// What a calibration run ended early measured of one key (`Calibrator::finish_done`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Measured {
+    /// The rest level and rest noise only: the key was not pressed far enough in this run.
+    Rest { rest: u16, noise: u16 },
+    /// A whole entry: the key's press finished (`Calibrator::key_leant`).
+    Key(KeyCal),
+}
+
+impl Measured {
+    /// The calibration one key gets from what was measured, merged with the one it has; `None`: it keeps it.
+    ///
+    /// - A key whose press finished takes the whole new entry. Its held-down noise is the old one when this run's reads
+    ///   0 and the old key was calibrated (0 means "not measured" on the page).
+    /// - A calibrated key with only its rest measured takes the new rest and rest noise and keeps its span (an offset
+    ///   drift moves rest and bottom together, as rest tracking in `frontend` assumes) and its held-down noise. It
+    ///   keeps the old entry when the moved bottom would leave the ADC range so far that the span is implausible.
+    /// - A key still learning (`Fallback`, stored as `AUTO`) or disabled keeps what it has when only its rest was
+    ///   measured: the page has no place for a rest without a bottom, and the learner measures its own.
+    pub fn merge(self, old: KeyCalibration) -> Option<KeyCalibration> {
+        match (self, old) {
+            (Self::Key(mut c), old) => {
+                if let KeyCalibration::Calibrated(o) = old
+                    && c.noise_bottom == 0
+                {
+                    c.noise_bottom = o.noise_bottom;
+                }
+                Some(KeyCalibration::Calibrated(c))
+            }
+            (Self::Rest { rest, noise }, KeyCalibration::Calibrated(o)) => {
+                let span = i32::from(o.span());
+                let bottom = if o.bottom >= o.rest {
+                    i32::from(rest) + span
+                } else {
+                    i32::from(rest) - span
+                };
+                let c = KeyCal {
+                    rest,
+                    bottom: bottom.clamp(0, i32::from(ADC_MAX)) as u16,
+                    noise,
+                    noise_bottom: o.noise_bottom,
+                };
+                c.plausible().then_some(KeyCalibration::Calibrated(c))
+            }
+            (Self::Rest { .. }, KeyCalibration::Fallback { .. } | KeyCalibration::Disabled) => None,
+        }
+    }
+}
+
+/// What `keep_measured` changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kept {
+    /// Keys whose rest level is the new one (those with a new bottom included).
+    pub rest: u8,
+    /// Keys whose bottom is the new one.
+    pub bottom: u8,
+    /// Bit k: key k's calibration changed.
+    pub changed: u128,
+}
+
+impl Kept {
+    /// The `CalSaveDone` answer's detail: rest count in the high byte, bottom count in the low byte.
+    pub const fn detail(&self) -> u16 {
+        ((self.rest as u16) << 8) | self.bottom as u16
+    }
+
+    /// `(rest, bottom)` from a `CalSaveDone` answer's detail.
+    pub const fn counts(detail: u16) -> (u8, u8) {
+        ((detail >> 8) as u8, detail as u8)
+    }
+
+    pub const fn changed(&self, key: usize) -> bool {
+        self.changed & (1 << key) != 0
+    }
+}
+
+const _: () = assert!(NUM_KEYS <= 128 && NUM_KEYS <= u8::MAX as usize);
+
+/// Merges what a calibration run ended early measured into the calibration in use (`Measured::merge` per key);
+/// every key not measured keeps what it has.
+pub fn keep_measured(cal: &mut Calibration, measured: &[Measured; NUM_KEYS]) -> Kept {
+    let mut kept = Kept {
+        rest: 0,
+        bottom: 0,
+        changed: 0,
+    };
+    for (i, (k, m)) in cal.keys.iter_mut().zip(measured).enumerate() {
+        if let Some(c) = m.merge(*k) {
+            *k = c;
+            kept.changed |= 1 << i;
+            kept.rest += 1;
+            if matches!(m, Measured::Key(_)) {
+                kept.bottom += 1;
+            }
+        }
+    }
+    kept
+}
+
 /// Release speed: a spring return is timed from this much travel (thousandths) down to `RELEASE_TO`.
 const RELEASE_FROM: u16 = 800;
 const RELEASE_TO: u16 = 200;
@@ -523,6 +622,8 @@ struct Held {
     windows: u32,
     /// Largest peak-to-peak of a counted window.
     best: u16,
+    /// A window was counted: the key was pressed to the bottom and leant on (the whole press, not only a tap).
+    leant: bool,
 }
 
 impl Held {
@@ -532,6 +633,7 @@ impl Held {
         scans: 0,
         windows: 0,
         best: 0,
+        leant: false,
     };
 
     const fn clear_window(&mut self) {
@@ -558,6 +660,7 @@ impl Held {
             if self.scans >= HELD_WINDOW {
                 if self.windows >= 1 {
                     self.best = self.best.max(self.hi - self.lo);
+                    self.leant = true;
                 }
                 self.windows += 1;
                 self.clear_window();
@@ -667,6 +770,12 @@ impl Calibrator {
             && self.extreme[key].abs_diff(self.rest[key]) >= MIN_SPAN
     }
 
+    /// The key's press is finished: pressed far enough (`key_done`) and leant on at the bottom for a counted
+    /// held-down window (`HELD_WINDOW` after the one it arrived in), so its bottom and held-down noise are measured.
+    pub const fn key_leant(&self, key: usize) -> bool {
+        self.key_done(key) && self.held[key].leant
+    }
+
     pub fn keys_done(&self) -> usize {
         (0..NUM_KEYS).filter(|&k| self.key_done(k)).count()
     }
@@ -693,29 +802,27 @@ impl Calibrator {
         self.build(NUM_KEYS / 2)
     }
 
-    /// Ends the run early: the entries of the keys done so far (pressed far enough in this run; `None` for every
-    /// other key, which keeps whatever calibration it had or learns). Refused (`WrongPhase`) outside the press phase,
-    /// and (`KeysMissing`, count = all keys) while no key is done.
-    pub fn finish_done(&mut self) -> Result<[Option<KeyCal>; NUM_KEYS], CalError> {
-        if self.phase != Phase::Press {
+    /// Ends the run early (a partial save: Cancel or Ctrl-C after the rest phase, `calibrate save`, or keys that never
+    /// register) with what it finished: every key's rest level and rest noise once the hands-off rest phase has
+    /// finished, and the whole entry of the keys whose press finished (`key_leant`: pressed far enough and leant on at
+    /// the bottom). A key only tapped, or still on its way down, gets its rest only. Refused (`WrongPhase`) before the
+    /// rest phase has finished: nothing is measured then. `keep_measured` merges the result into the calibration in use.
+    pub fn finish_done(&mut self) -> Result<[Measured; NUM_KEYS], CalError> {
+        if !matches!(self.phase, Phase::RestDone | Phase::Press) {
             return Err(CalError::WrongPhase);
         }
-        if self.keys_done() == 0 {
-            return Err(CalError::KeysMissing {
-                count: NUM_KEYS,
-                first: 0,
-            });
-        }
         let keys = core::array::from_fn(|i| {
-            self.key_done(i).then(|| {
-                let (rest, noise) = self.rest_of(i);
-                KeyCal {
+            let (rest, noise) = self.rest_of(i);
+            if self.key_leant(i) {
+                Measured::Key(KeyCal {
                     rest,
                     bottom: self.extreme[i],
                     noise,
                     noise_bottom: self.held[i].best,
-                }
-            })
+                })
+            } else {
+                Measured::Rest { rest, noise }
+            }
         });
         self.phase = Phase::Done;
         Ok(keys)

@@ -54,6 +54,7 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     assert.strictEqual(K.skip_after_s, num(/const SKIP_AFTER: Duration = Duration::from_secs\((\d+)\);/, 'SKIP_AFTER'));
     assert.strictEqual(K.give_up_after_s, num(/const GIVE_UP_AFTER: Duration = Duration::from_secs\((\d+)\);/, 'GIVE_UP_AFTER'));
     assert.strictEqual(K.rest_wait_s, num(/Measuring rest levels in (\d+) s/, 'the hands-off wait'));
+    assert.strictEqual(K.last_key_lean_ms, num(/const LAST_KEY_LEAN: Duration = Duration::from_millis\((\d+)\);/, 'LAST_KEY_LEAN'));
     assert.deepStrictEqual(K.key_ids, layout.keys.map((k) => k.id));
     assert.deepStrictEqual(DATA.layout.keys.map((k) => [k.id, k.base, k.x, k.y, k.rot]), layout.keys.map((k) => [k.id, k.base, k.x, k.y, k.rot]));
     assert.strictEqual(layout.keys.length, K.num_keys);
@@ -64,7 +65,7 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
   const encoders = {
     info: () => E.info(), key_status_0: () => E.keyStatus(0), key_status_72: () => E.keyStatus(72),
     cal_rest: () => E.calRest(), cal_press: () => E.calPress(), cal_progress: () => E.calProgress(),
-    cal_save: () => E.calSave(false), cal_save_partial: () => E.calSave(true), cal_abort: () => E.calAbort(),
+    cal_save: () => E.calSave(false), cal_save_partial: () => E.calSave(true), cal_abort: () => E.calAbort(), cal_save_done: () => E.calSaveDone(),
     profile_info: () => E.profileInfo(), get_profile_1_0: () => E.getProfile(1, 0), get_profile_2_72: () => E.getProfile(2, 72),
     get_stroke_2: () => E.getStroke(2),
     get_socd_3_7: () => E.getSocd(3, 7), get_extras_2: () => E.getExtras(2), save_profile_1: () => E.saveProfile(1),
@@ -142,15 +143,16 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     };
     return { t, st, done: () => st.i === steps.length };
   }
-  const clock = () => {
+  // cancelAt: Cancel is pressed once the clock reaches it (ms)
+  const clock = (cancelAt) => {
     const c = { t: 0, log: [] };
-    c.io = { sleep: async (ms) => { c.t += ms; }, now: () => c.t, cancelled: () => false, log: (s, text) => c.log.push(s), progress: () => {} };
+    c.io = { sleep: async (ms) => { c.t += ms; }, now: () => c.t, cancelled: () => cancelAt !== undefined && c.t >= cancelAt, log: (s, text) => c.log.push(s), progress: () => {} };
     return c;
   };
-  const run = async (name, noise) => {
+  const run = async (name, noise, cancelAt) => {
     const m = mockBoard(golden.sessions[name], { noise });
     const board = new lib.Board(m.t, { timeoutMs: 300 });
-    const c = clock();
+    const c = clock(cancelAt);
     let res, err;
     try { res = await lib.calibrate(board, c.io); } catch (e) { err = e; }
     return { m, c, res, err };
@@ -161,7 +163,12 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     assert.ok(m.done(), 'the page left part of the Rust session unused');
     assert.strictEqual(res.statuses.length, K.num_keys);
     assert.strictEqual(res.partial, false);
+    assert.strictEqual(res.kept, null);
     assert.ok(c.t >= K.rest_wait_s * 1000);
+    // the last key gets its lean before the save: the save comes at least last_key_lean_ms after it registered
+    assert.ok(K.last_key_lean_ms >= 1000, 'lean time ' + K.last_key_lean_ms);
+    assert.ok(c.log.includes('lean'), 'the page asked to keep leaning on the last key');
+    assert.ok(c.t >= K.rest_wait_s * 1000 + K.last_key_lean_ms, 'saved before the last key had its lean: ' + c.t);
     assert.deepStrictEqual(res.disabled, res.statuses.map((s, i) => (s.flags & K.flag.DISABLED ? i : -1)).filter((i) => i >= 0));
     assert.ok(res.disabled.length > 0);
   });
@@ -178,11 +185,34 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     assert.ok(c.t >= K.rest_wait_s * 1000 + K.skip_after_s * 1000, 'saved too early: ' + c.t);
     assert.ok(c.t < K.rest_wait_s * 1000 + K.skip_after_s * 1000 + 2000, 'waited too long: ' + c.t);
   });
-  await test('calibration: too many keys missing, gives up and aborts', async () => {
-    const { m, c, err } = await run('give_up');
-    assert.ok(err && /never registered/.test(err.message), String(err));
-    assert.ok(m.done(), 'no abort sent');
+  await test('calibration: too many keys missing, gives up and keeps what was measured', async () => {
+    const { m, c, res, err } = await run('give_up');
+    assert.ifError(err);
+    assert.ok(m.done(), 'the keep request or the statuses were not sent');
     assert.ok(c.t >= K.give_up_after_s * 1000);
+    assert.strictEqual(res.left.length, 20);
+    assert.deepStrictEqual(res.kept, { rest: K.num_keys, bottom: K.num_keys - 20 });
+  });
+  await test('calibration: Cancel in the press phase keeps the rests and the bottoms pressed', async () => {
+    const { m, res, err } = await run('cancel_press', false, K.rest_wait_s * 1000 + 1500);
+    assert.ifError(err);
+    assert.ok(m.done(), 'the keep request or the statuses were not sent');
+    assert.strictEqual(res.left, null);
+    assert.deepStrictEqual(res.kept, { rest: K.num_keys, bottom: 12 });
+    assert.strictEqual(lib.keptText(res.kept), 'rest for ' + K.num_keys + ' keys, bottom for 12; the rest keep their old calibration');
+    assert.ok(/still learning/.test(lib.keptText({ rest: 50, bottom: 0 })));
+    assert.ok(/^nothing saved/.test(lib.keptText({ rest: 0, bottom: 0 })));
+  });
+  await test('calibration: Cancel while leaning on the last key keeps every key', async () => {
+    const { m, res, err } = await run('cancel_lean', false, K.rest_wait_s * 1000 + 700);
+    assert.ifError(err);
+    assert.ok(m.done());
+    assert.deepStrictEqual(res.kept, { rest: K.num_keys, bottom: K.num_keys });
+  });
+  await test('calibration: Cancel during the rest measurement saves nothing', async () => {
+    const { m, err } = await run('cancel_rest', false, K.rest_wait_s * 1000 + 300);
+    assert.ok(err && /cancelled/.test(err.message), String(err));
+    assert.ok(m.done(), 'no abort sent');
   });
   await test('calibration: the board refuses', async () => {
     const { m, err } = await run('refused');
@@ -730,7 +760,7 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     const doc = { getElementById: (i) => (ids[i] = ids[i] || mkEl(i)), createElementNS: (_, t) => mkEl(t), createElement: (t) => mkEl(t),
       addEventListener(n, f) { (doc._l[n] = doc._l[n] || []).push(f); }, _l: {}, visibilityState: 'visible', hasFocus: () => true };
     const hidL = { connect: [], disconnect: [] };
-    let layerOn = 3; const sentCmds = []; let confirms = 0;
+    let layerOn = 3; const sentCmds = []; let confirms = 0; let progressPolls = 0;
     const answerFor = (b) => {
       const a = (name) => unhex(golden.vectors.answers.find((x) => x.name === name).bytes);
       switch (b[0]) {
@@ -739,7 +769,10 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
         case K.cmd.PROFILE_INFO: return a('profile_info');
         case K.cmd.GET_LAYERS: { const r = a('layers'); r[4 + K.num_layers] = layerOn; return r; }
         case K.cmd.DRY: { const r = new Uint8Array(K.report_len); r[0] = b[0]; r[2] = b[1] === 1 ? 1 : 0; return r; }
-        case K.cmd.CAL_ABORT: { const r = new Uint8Array(K.report_len); r[0] = b[0]; return r; }
+        case K.cmd.CAL_ABORT: case K.cmd.CAL_REST: case K.cmd.CAL_PRESS: { const r = new Uint8Array(K.report_len); r[0] = b[0]; return r; }
+        // the rest is done at the first poll, then twelve keys are done (the press phase)
+        case K.cmd.CAL_PROGRESS: { const r = a('progress_press'); r[2] = progressPolls++ ? K.phase.Press : K.phase.RestDone; return r; }
+        case K.cmd.CAL_SAVE_DONE: { const r = new Uint8Array(K.report_len); r[0] = b[0]; r[2] = 12; r[3] = K.num_keys; return r; }
         case K.cmd.GET_KEYMAP: { const r = a('keymap_page'); r[2] = b[1]; r[3] = b[2]; r[4] = b[3]; if (b[2] === 0 && b[3] === 0) { r[6] = K.action_kind.KEY; r[7] = 0x1b; r[8] = 0; r[9] = 0; } return r; }
         case K.cmd.HOST_HEARTBEAT: return a('heartbeat_raw_on');
         case K.cmd.GET_KEY_MODES: return a('key_modes');
@@ -804,7 +837,8 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     ids.cancel.fire('click'); await settle(500);
     assert.ok(sentCmds.filter((c) => c === K.cmd.CAL_ABORT).length > abortsBefore, 'the board was told to stop');
     assert.ok(!sentCmds.includes(K.cmd.CAL_REST), 'nothing was started on the board');
-    assert.ok(/Cancelled/.test(ids.step.textContent), ids.step.textContent);
+    assert.strictEqual(ids.step.textContent, 'Cancelled, nothing saved.');
+    assert.ok(!sentCmds.includes(K.cmd.CAL_SAVE_DONE), 'a cancelled countdown keeps nothing');
     assert.ok(!ids.calibrate.disabled && ids.cancel.disabled, 'back to idle');
     assert.ok(ids.dry.textContent === 'dry: keyboard sends nothing', 'dry stayed on');
     // no cap carries a position name, and the tooltip on a key does not either
@@ -814,6 +848,19 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     }
     // the fake board's active slot is steno: its steno keys show their sounds
     assert.deepStrictEqual(ids.map.children.map((g) => g.querySelector('text').textContent).filter((t, i) => K.steno_keys[i]), K.steno_keys.filter(Boolean));
+    // Once the rest is measured the button is Partial save: only what finished is kept, and the page says so
+    ids.calibrate.fire('click'); await settle(300);
+    assert.strictEqual(ids.cancel.textContent, 'Cancel', 'Cancel during the countdown');
+    await settle(K.rest_wait_s * 1000 + 600);
+    assert.ok(sentCmds.includes(K.cmd.CAL_PRESS), 'the press phase started: ' + ids.step.textContent + ' / ' + ids.error.textContent);
+    assert.strictEqual(ids.cancel.textContent, 'Partial save');
+    ids.cancel.fire('click'); await settle(600);
+    assert.ok(sentCmds.includes(K.cmd.CAL_SAVE_DONE), 'the partial save was asked for');
+    assert.strictEqual(sentCmds.filter((c) => c === K.cmd.CAL_SAVE).length, 0, 'never the whole-page save');
+    assert.strictEqual(ids.step.textContent, 'Partial save: rest for ' + K.num_keys + ' keys, bottom for 12; the rest keep their old calibration.');
+    assert.ok(!/ancel/.test(ids.step.textContent));
+    assert.strictEqual(ids.cancel.textContent, 'Cancel', 'the button is Cancel again');
+    assert.ok(!ids.calibrate.disabled && ids.cancel.disabled, 'back to idle after the partial save');
     // selection: click, click again, another key, Esc
     key0.fire('click'); await settle(60);
     assert.ok(/^R/.test(ids.keyinfo.textContent) || ids.keyinfo.textContent.includes(':'), ids.keyinfo.textContent);

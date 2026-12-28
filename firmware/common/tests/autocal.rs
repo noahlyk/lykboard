@@ -132,40 +132,196 @@ fn millimetres_map_linearly_onto_the_3_5_mm_travel() {
 }
 
 #[test]
-fn ending_a_calibration_early_keeps_only_the_keys_done_in_it() {
-    use steno_common::calib::{CalError, Calibrator, MIN_SPAN, Phase};
+fn ending_a_calibration_early_keeps_every_rest_and_the_bottoms_of_the_keys_done() {
+    use steno_common::calib::{CalError, Calibrator, HELD_WINDOW, MIN_SPAN, Measured, Phase};
     let mut c = Calibrator::new();
-    // not in the press phase: refused
+    // nothing started: refused
     assert_eq!(c.finish_done(), Err(CalError::WrongPhase));
-    c.start_rest(10);
-    for _ in 0..10 {
-        c.feed(&[2000; NUM_KEYS]);
+    // the rest countdown not finished: refused (nothing half-measured is kept), and the run goes on
+    // key 0 a little noisy (2004 and 1996: mean 2000, 8 p2p), the others at 2004
+    let mut low = [2004u16; NUM_KEYS];
+    low[0] = 1996;
+    c.start_rest(4);
+    for scan in [[2004; NUM_KEYS], low, [2004; NUM_KEYS]] {
+        c.feed(&scan);
     }
+    assert_eq!(c.finish_done(), Err(CalError::WrongPhase));
+    assert_eq!(c.phase(), Phase::Rest);
+    c.feed(&low);
+    assert_eq!(c.phase(), Phase::RestDone);
+    // rest done, the press phase not started: every rest is kept
+    let mut early = c.clone();
+    let m = early.finish_done().expect("rest done");
+    assert_eq!(
+        m[0],
+        Measured::Rest {
+            rest: 2000,
+            noise: 8
+        }
+    );
+    assert!(m.iter().all(|k| matches!(k, Measured::Rest { .. })));
     c.start_press().unwrap();
-    // nothing pressed yet: refused, and the run goes on
-    assert!(matches!(
-        c.finish_done(),
-        Err(CalError::KeysMissing {
-            count: NUM_KEYS,
-            ..
-        })
-    ));
-    assert_eq!(c.phase(), Phase::Press);
-    // keys 3 and 9 pressed far enough, key 4 not quite
-    let mut raw = [2000u16; NUM_KEYS];
+    // key 3 pressed and leant on (two held-down windows), key 9 only tapped to the bottom, key 4 not far enough
+    let mut raw = [2004u16; NUM_KEYS];
     raw[3] = 800;
     raw[9] = 3300;
-    raw[4] = 2000 - (MIN_SPAN - 1);
+    raw[4] = 2004 - (MIN_SPAN - 1);
     c.feed(&raw);
-    c.feed(&[2000; NUM_KEYS]);
-    let keys = c.finish_done().expect("two keys done");
+    raw[9] = 2004;
+    for _ in 0..2 * HELD_WINDOW {
+        c.feed(&raw);
+    }
+    c.feed(&[2004; NUM_KEYS]);
+    assert!(c.key_done(3) && c.key_done(9) && !c.key_done(4));
+    assert!(c.key_leant(3) && !c.key_leant(9));
+    let m = c.finish_done().expect("rest done");
     assert_eq!(c.phase(), Phase::Done);
-    assert_eq!(keys.iter().filter(|k| k.is_some()).count(), 2);
-    assert_eq!(keys[3].map(|k| (k.rest, k.bottom)), Some((2000, 800)));
-    assert_eq!(keys[9].map(|k| (k.rest, k.bottom)), Some((2000, 3300)));
-    assert_eq!(keys[4], None);
+    let full: Vec<usize> = (0..NUM_KEYS)
+        .filter(|&i| matches!(m[i], Measured::Key(_)))
+        .collect();
+    assert_eq!(full, [3], "only the finished press keeps its bottom");
+    assert!(matches!(m[3], Measured::Key(k) if (k.rest, k.bottom) == (2004, 800)));
+    assert_eq!(
+        m[9],
+        Measured::Rest {
+            rest: 2004,
+            noise: 0
+        }
+    );
+    assert_eq!(
+        m[4],
+        Measured::Rest {
+            rest: 2004,
+            noise: 0
+        }
+    );
+    // the partial save: key 3 takes its new entry; key 9 (tapped, unfinished) keeps its old span and held-down noise
+    let old = KeyCal {
+        rest: 1990,
+        bottom: 3400,
+        noise: 7,
+        noise_bottom: 21,
+    };
+    let mut cal = Calibration::from_page(&CalPage {
+        keys: [old; NUM_KEYS],
+        radio: false,
+    });
+    let kept = steno_common::calib::keep_measured(&mut cal, &m);
+    assert_eq!((kept.rest as usize, kept.bottom), (NUM_KEYS, 1));
+    let KeyCalibration::Calibrated(k9) = cal.keys[9] else {
+        panic!("key 9 lost its calibration")
+    };
+    assert_eq!(
+        (k9.rest, k9.span(), k9.noise_bottom),
+        (2004, old.span(), 21)
+    );
+    let KeyCalibration::Calibrated(k3) = cal.keys[3] else {
+        panic!("key 3 not calibrated")
+    };
+    assert_eq!((k3.rest, k3.bottom), (2004, 800));
     // and on the wire
     let r = Request::CalSaveDone;
     assert_eq!(r.encode()[0], cmd::CAL_SAVE_DONE);
     assert_eq!(Request::decode(&r.encode()), Some(r));
+}
+
+#[test]
+fn what_an_early_end_measured_merges_into_the_calibration_in_use() {
+    use steno_common::calib::{Kept, Measured, keep_measured};
+    let mut cal = Calibration::from_page(&CalPage {
+        keys: [CAL; NUM_KEYS],
+        radio: false,
+    });
+    cal.keys[10] = KeyCalibration::Fallback { rest: 1500 };
+    cal.keys[11] = KeyCalibration::Disabled;
+    cal.keys[12] = KeyCalibration::Disabled;
+    let rising = KeyCal {
+        rest: 500,
+        bottom: 3900,
+        noise: 3,
+        noise_bottom: 9,
+    };
+    cal.keys[13] = KeyCalibration::Calibrated(rising);
+    let mut m = [Measured::Rest {
+        rest: 1620,
+        noise: 6,
+    }; NUM_KEYS];
+    let pressed = KeyCal {
+        rest: 1620,
+        bottom: 300,
+        noise: 6,
+        noise_bottom: 0,
+    };
+    m[2] = Measured::Key(pressed); // pressed, only tapped (no held-down noise this run)
+    m[10] = Measured::Key(KeyCal {
+        noise_bottom: 14,
+        ..pressed
+    }); // learning, pressed
+    m[12] = Measured::Key(pressed); // disabled, works now
+    m[13] = Measured::Rest {
+        rest: 800,
+        noise: 4,
+    }; // rising: the bottom would pass the rail
+    let before = cal.clone();
+    let kept = keep_measured(&mut cal, &m);
+    // a calibrated key with its rest only: new rest and noise, span and held-down noise kept
+    assert_eq!(
+        cal.keys[0],
+        KeyCalibration::Calibrated(KeyCal {
+            rest: 1620,
+            bottom: 420,
+            noise: 6,
+            noise_bottom: 20,
+        })
+    );
+    // a pressed key takes the new entry; the held-down noise stays the old one when none was measured
+    assert_eq!(
+        cal.keys[2],
+        KeyCalibration::Calibrated(KeyCal {
+            noise_bottom: 20,
+            ..pressed
+        })
+    );
+    assert_eq!(
+        cal.keys[10],
+        KeyCalibration::Calibrated(KeyCal {
+            noise_bottom: 14,
+            ..pressed
+        })
+    );
+    assert_eq!(cal.keys[12], KeyCalibration::Calibrated(pressed));
+    // learning or disabled with a rest only: unchanged
+    assert_eq!(cal.keys[11], before.keys[11]);
+    // the moved bottom clamps at the rail; still a plausible span, so it is kept
+    assert_eq!(
+        cal.keys[13],
+        KeyCalibration::Calibrated(KeyCal {
+            rest: 800,
+            bottom: 4095,
+            noise: 4,
+            noise_bottom: 9,
+        })
+    );
+    assert_eq!(kept.bottom, 3);
+    assert_eq!(kept.rest as usize, NUM_KEYS - 1);
+    assert!(!kept.changed(11) && kept.changed(0) && kept.changed(13));
+    assert_eq!(Kept::counts(kept.detail()), (kept.rest, kept.bottom));
+    // a rest so far off that the kept span would not fit the ADC: the old entry stays
+    let mut cal2 = before;
+    cal2.keys[13] = KeyCalibration::Calibrated(rising);
+    let mut m2 = m;
+    m2[13] = Measured::Rest {
+        rest: 3950,
+        noise: 4,
+    };
+    keep_measured(&mut cal2, &m2);
+    assert_eq!(cal2.keys[13], KeyCalibration::Calibrated(rising));
+    // nothing measured but rests on a board that is still learning: nothing changes
+    let mut learning = Calibration::fallback(&[1600; NUM_KEYS], &[4; NUM_KEYS], PageError::Erased);
+    let all_rest = [Measured::Rest {
+        rest: 1610,
+        noise: 5,
+    }; NUM_KEYS];
+    let k = keep_measured(&mut learning, &all_rest);
+    assert_eq!((k.rest, k.bottom, k.changed), (0, 0, 0));
 }

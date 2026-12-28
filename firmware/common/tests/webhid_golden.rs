@@ -12,7 +12,9 @@
 #![recursion_limit = "256"]
 
 use serde_json::{Value, json};
-use steno_common::calib::{ADC_MAX, CLIP_MARGIN, HELD_NOISY_PM, MIN_SPAN, NOISY_REST_P2P, Phase};
+use steno_common::calib::{
+    ADC_MAX, CLIP_MARGIN, HELD_NOISY_PM, Kept, MIN_SPAN, NOISY_REST_P2P, Phase,
+};
 use steno_common::extras::WasdMode;
 use steno_common::hid::VENDOR_REPORT_LEN;
 use steno_common::keymap::Sub;
@@ -86,6 +88,7 @@ fn constants() -> Value {
             "CAL_PROGRESS": cmd::CAL_PROGRESS,
             "CAL_SAVE": cmd::CAL_SAVE,
             "CAL_ABORT": cmd::CAL_ABORT,
+            "CAL_SAVE_DONE": cmd::CAL_SAVE_DONE,
             "PROFILE_INFO": cmd::PROFILE_INFO,
             "GET_PROFILE": cmd::GET_PROFILE,
             "GET_SOCD": cmd::GET_SOCD,
@@ -452,9 +455,18 @@ fn sessions() -> Value {
     ];
     session_statuses(&mut partial);
 
-    // 3. twenty keys never register: the host gives up and saves nothing
+    // the answer to CalSaveDone: every rest kept, `bottom` bottoms
+    let kept = |bottom: usize| {
+        let k = Kept {
+            rest: NUM_KEYS as u8,
+            bottom: bottom as u8,
+            changed: 0,
+        };
+        ack(cmd::CAL_SAVE_DONE, Status::Ok, k.detail())
+    };
+    // 3. twenty keys never register: the host gives up and keeps what was measured
     let few: Vec<usize> = (0..NUM_KEYS - 20).collect();
-    let give_up = vec![
+    let mut give_up = vec![
         step(Request::Info, &info_response(0), false),
         step(Request::CalRest, &ack(cmd::CAL_REST, Status::Ok, 0), false),
         step(
@@ -472,6 +484,59 @@ fn sessions() -> Value {
             &progress(Phase::Press, 8000, &few),
             true,
         ),
+        step(Request::CalSaveDone, &kept(NUM_KEYS - 20), false),
+    ];
+    session_statuses(&mut give_up);
+
+    // 3b. Cancel in the press phase with twelve keys done: every rest and those bottoms kept
+    let mut cancel_press = vec![
+        step(Request::Info, &info_response(2), false),
+        step(Request::CalRest, &ack(cmd::CAL_REST, Status::Ok, 0), false),
+        step(
+            Request::CalProgress,
+            &progress(Phase::RestDone, 8000, &[]),
+            false,
+        ),
+        step(
+            Request::CalPress,
+            &ack(cmd::CAL_PRESS, Status::Ok, 0),
+            false,
+        ),
+        step(
+            Request::CalProgress,
+            &progress(Phase::Press, 8000, &all[..12]),
+            true,
+        ),
+        step(Request::CalSaveDone, &kept(12), false),
+    ];
+    session_statuses(&mut cancel_press);
+    // 3c. Cancel while leaning on the last key: every key kept
+    let mut cancel_lean = vec![
+        step(Request::Info, &info_response(2), false),
+        step(Request::CalRest, &ack(cmd::CAL_REST, Status::Ok, 0), false),
+        step(
+            Request::CalProgress,
+            &progress(Phase::RestDone, 8000, &[]),
+            false,
+        ),
+        step(
+            Request::CalPress,
+            &ack(cmd::CAL_PRESS, Status::Ok, 0),
+            false,
+        ),
+        step(
+            Request::CalProgress,
+            &progress(Phase::Press, 8000, &all),
+            false,
+        ),
+        step(Request::CalSaveDone, &kept(NUM_KEYS), false),
+    ];
+    session_statuses(&mut cancel_lean);
+    // 3d. Cancel during the rest measurement: the board is told to stop, nothing kept
+    let cancel_rest = vec![
+        step(Request::Info, &info_response(2), false),
+        step(Request::CalRest, &ack(cmd::CAL_REST, Status::Ok, 0), false),
+        step(Request::CalProgress, &progress(Phase::Rest, 100, &[]), true),
         step(
             Request::CalAbort,
             &ack(cmd::CAL_ABORT, Status::Ok, 0),
@@ -553,7 +618,8 @@ fn sessions() -> Value {
     json!({
         "plover_read": plover_read,
         "dry": dry, "dry_refused": dry_refused,
-        "clean": clean, "partial": partial, "give_up": give_up, "refused": refused, "missing": missing,
+        "clean": clean, "partial": partial, "give_up": give_up,
+        "cancel_press": cancel_press, "cancel_lean": cancel_lean, "cancel_rest": cancel_rest, "refused": refused, "missing": missing,
         "wrong_table": [step(Request::Info, &{
             let Response::Info(mut i) = info_response(0) else { unreachable!() };
             i.table_hash ^= 1;
@@ -573,6 +639,7 @@ fn vectors() -> Value {
         ("cal_save", Request::CalSave { partial: false }),
         ("cal_save_partial", Request::CalSave { partial: true }),
         ("cal_abort", Request::CalAbort),
+        ("cal_save_done", Request::CalSaveDone),
         ("profile_info", Request::ProfileInfo),
         ("get_profile_1_0", Request::GetProfile { slot: 1, first: 0 }),
         (

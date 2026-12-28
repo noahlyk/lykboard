@@ -53,7 +53,8 @@ pub mod cmd {
     pub const CAL_PROGRESS: u8 = 0x12;
     pub const CAL_SAVE: u8 = 0x13;
     pub const CAL_ABORT: u8 = 0x14;
-    /// End the press phase early and store only the keys done in this run (`CalSaveDone`).
+    /// End a calibration early and keep what it measured: every rest once the rest phase is done, the bottoms of the
+    /// keys done (`CalSaveDone`, `calib::keep_measured`).
     pub const CAL_SAVE_DONE: u8 = 0x15;
     pub const CAL_RESET: u8 = 0x20;
     pub const BOOTLOADER: u8 = 0x30;

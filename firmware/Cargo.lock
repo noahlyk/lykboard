@@ -1016,6 +1016,7 @@ dependencies = [
  "ed25519-dalek",
  "getrandom 0.3.4",
  "hidapi",
+ "libc",
  "lykboard-radio-link",
  "lykboard-radio-sim",
  "md-5",

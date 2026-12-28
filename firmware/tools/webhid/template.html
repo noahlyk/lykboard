@@ -85,7 +85,7 @@ progress { width: 100%; height: 10px; }
     <button id="calibrate" disabled>Calibrate</button>
     <button id="cancel" disabled>Cancel</button>
   </div>
-  <p id="step" class="muted">Calibrate starts at once: hands off the board for 3 s, then press every key. The board sends nothing while it calibrates; Cancel works at any point. Calibrating replaces the stored calibration in flash.</p>
+  <p id="step" class="muted">Calibrate starts at once: hands off the board for 3 s, then press every key. The board sends nothing while it calibrates; During the countdown and the rest measurement Cancel stops it and saves nothing; once the rest is measured the button becomes Partial save: it saves only what finished (every key's rest, the bottom of each key you pressed and leant on) and every other key keeps its stored calibration. A finished calibration replaces the stored one in flash.</p>
   <progress id="bar" value="0" max="1" hidden></progress>
   <p id="layers" class="muted">Layers: connect first.</p>
   <svg id="map" role="img" aria-label="key map"></svg>
@@ -512,14 +512,15 @@ async function disconnect() {
 }
 
 async function calibrate() {
-  busy = true; cancel = false; if (poller) { poller.stop(); poller = null; } buttons();
+  busy = true; cancel = false; if (poller) { poller.stop(); poller = null; } $('cancel').textContent = 'Cancel'; buttons();
   mode = 'progress'; progressDone = []; dirty = true;
   $('bar').hidden = false; $('bar').max = K.num_keys; $('bar').value = 0;
   const io = {
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     now: () => Date.now(),
     cancelled: () => cancel,
-    log: (step, text) => { $('step').textContent = text; log(text); },
+    // once the rest is measured there is something to keep: Cancel becomes Partial save
+    log: (step, text) => { if (step === 'press') $('cancel').textContent = 'Partial save'; $('step').textContent = text; log(text); },
     progress: (p) => {
       if (p.phase === K.phase.Rest) { $('bar').max = p.rest_target || 1; $('bar').value = p.rest_samples; }
       else { $('bar').max = K.num_keys; $('bar').value = p.keys_done; progressDone = p.done; $('step').textContent = (K.num_keys - p.keys_done) + ' keys left. Press each to the bottom and lean on it for about a second.'; dirty = true; }
@@ -530,17 +531,24 @@ async function calibrate() {
     await dry.set(true); renderDry();
     const r = await lib.calibrate(board, io);
     statuses = r.statuses;
-    log(r.partial ? 'Saved to flash without the keys that never registered.' : 'Saved to flash.');
-    $('step').textContent = 'Saved to flash.';
+    if (r.kept) {
+      // ended early (Cancel, or keys that never registered): the board kept what was measured
+      const why = r.left ? r.left.length + ' keys never registered (' + r.left.map(keyName).join(', ') + '). ' : '';
+      const msg = why + 'Partial save: ' + lib.keptText(r.kept) + '.';
+      $('step').textContent = msg; log(msg);
+    } else {
+      log(r.partial ? 'Saved to flash without the keys that never registered.' : 'Saved to flash.');
+      $('step').textContent = 'Saved to flash.';
+    }
     renderTable(true);
     showError('');
     renderInfo(await board.info());
   } catch (e) {
     if (device && !device.opened) lost('The board disconnected during calibration.');
-    else if (cancel) { showError(''); $('step').textContent = 'Cancelled. Nothing saved.'; log('Calibration cancelled.'); }
+    else if (cancel) { showError(''); $('step').textContent = 'Cancelled, nothing saved.'; log('Calibration cancelled, nothing saved.'); }
     else { showError('Calibration failed: ' + (e.message || e)); $('step').textContent = 'Not saved.'; }
   }
-  busy = false; $('bar').hidden = true; buttons(); dirty = true;
+  busy = false; $('bar').hidden = true; $('cancel').textContent = 'Cancel'; buttons(); dirty = true;
   mode = 'live';
   if (board) { startPoller(); applyDry(); }
 }
@@ -548,7 +556,7 @@ async function calibrate() {
 $('connect').addEventListener('click', connect);
 $('disconnect').addEventListener('click', disconnect);
 $('calibrate').addEventListener('click', calibrate);
-$('cancel').addEventListener('click', () => { cancel = true; $('step').textContent = 'Cancelling...'; });
+$('cancel').addEventListener('click', () => { cancel = true; $('step').textContent = $('cancel').textContent === 'Partial save' ? 'Saving what finished...' : 'Cancelling...'; });
 document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') select(null); });
 document.addEventListener('visibilitychange', applyDry);
 window.addEventListener('focus', applyDry);

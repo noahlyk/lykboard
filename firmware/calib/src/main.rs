@@ -65,7 +65,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use hidapi::{HidApi, HidDevice};
-use steno_common::calib::{ADC_MAX, CLIP_MARGIN, HELD_NOISY_PM, NOISY_REST_P2P, Phase};
+use steno_common::calib::{ADC_MAX, CLIP_MARGIN, HELD_NOISY_PM, Kept, NOISY_REST_P2P, Phase};
 use steno_common::keymap::{BASE, legend};
 use steno_common::keytable::{KEY_IDS, NUM_KEYS, TABLE_HASH};
 use steno_common::learn::LearnState;
@@ -89,8 +89,9 @@ commands:
   dry on|off|status   dry mode (RAM only): the board keeps working (layers, depth, LEDs) but sends nothing to the host;
                `dry on [--seconds N]` keeps it on while it runs (the board ends dry 2 s after the last beat)
   calibrate    rest (hands off the board), then press every key to the bottom and lean on it for a second; saves to flash
-  calibrate save   end a running calibration (also one started on the web page) and store only the keys done
-               so far; every other key keeps its calibration or keeps learning
+  calibrate save   partial save of a running calibration (also one started on the web page): every key's rest once
+               the hands-off phase is done, the bottom of each key pressed and leant on; the others keep theirs.
+               Ctrl-C in `calibrate` does the same (before the rest is done it cancels and saves nothing)
   reset        erase the stored calibration (asks first unless --yes)
   learn        per key, live: the range learner's state (learning, confident, clamped, locked), direction, rest,
                bottom, span, presses, rest and held-down noise, spring speed; distances also in mm (3.50 mm travel)
@@ -923,24 +924,82 @@ fn format_status(keys: &[KeyStatus]) -> String {
     s
 }
 
-/// `CalSaveDone`: ends the press phase and stores the keys done in it; how many.
-fn save_done(b: &Board) -> Result<u16, String> {
+/// `CalSaveDone`: ends a running calibration and keeps what it measured; `(rest, bottom)`: how many keys got a new rest
+/// and how many a new bottom.
+fn save_done(b: &Board) -> Result<(u8, u8), String> {
     match b.call(Request::CalSaveDone)? {
         Response::Ack {
             status: Status::Ok,
             detail,
             ..
-        } => Ok(detail),
-        Response::Ack {
-            status: Status::KeysMissing,
-            ..
-        } => Err("no key is done in this calibration yet: nothing stored".into()),
+        } => Ok(Kept::counts(detail)),
         Response::Ack {
             status: Status::WrongPhase,
             ..
-        } => Err("no calibration is waiting for key presses (start one with `calibrate`)".into()),
+        } => Err(
+            "no calibration has measured the rest yet (start one with `calibrate`; one still in its hands-off \
+             rest phase keeps nothing)"
+                .into(),
+        ),
         other => Err(format!("saving failed: {other:?}")),
     }
+}
+
+/// What a partial save kept, in words (the web page says the same after "Partial save: ").
+fn kept_text(rest: u8, bottom: u8) -> String {
+    if rest == 0 {
+        return "nothing saved (no key finished its press, and keys still learning have no stored rest); every key \
+                keeps what it had"
+            .into();
+    }
+    let mut s =
+        format!("rest for {rest} keys, bottom for {bottom}; the rest keep their old calibration");
+    if usize::from(rest) < NUM_KEYS {
+        s.push_str(" (keys still learning keep learning)");
+    }
+    s
+}
+
+/// Ctrl-C during `calibrate`: the run ends and keeps what it measured; a second Ctrl-C quits at once.
+mod interrupt {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static HIT: AtomicBool = AtomicBool::new(false);
+
+    extern "C" fn on_sigint(_: libc::c_int) {
+        if HIT.swap(true, Ordering::SeqCst) {
+            // SAFETY: `_exit` is async-signal-safe.
+            unsafe { libc::_exit(130) };
+        }
+    }
+
+    /// Ctrl-C is caught until this is dropped.
+    pub struct Caught;
+
+    pub fn catch() -> Caught {
+        HIT.store(false, Ordering::SeqCst);
+        let handler: extern "C" fn(libc::c_int) = on_sigint;
+        // SAFETY: the handler only touches an atomic and calls `_exit`, both async-signal-safe.
+        unsafe { libc::signal(libc::SIGINT, handler as libc::sighandler_t) };
+        Caught
+    }
+
+    impl Drop for Caught {
+        fn drop(&mut self) {
+            // SAFETY: back to the default action.
+            unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
+        }
+    }
+
+    pub fn hit() -> bool {
+        HIT.load(Ordering::SeqCst)
+    }
+}
+
+/// Ctrl-C after the rest phase: a partial save, and what it kept (as an error: the calibration did not finish).
+fn cancel_keeping(b: &Board) -> Result<(), String> {
+    let (rest, bottom) = save_done(b)?;
+    Err(format!("partial save: {}", kept_text(rest, bottom)))
 }
 
 fn confirm(question: &str) -> bool {
@@ -956,6 +1015,9 @@ const MAX_SKIPPED: usize = 8;
 const SKIP_AFTER: Duration = Duration::from_secs(30);
 /// ... and with more than that left, the run is given up after this long.
 const GIVE_UP_AFTER: Duration = Duration::from_secs(120);
+/// Once the last key registers, it gets this long to reach the bottom and be leant on (its bottom and held-down noise),
+/// like every other key, before the run moves on.
+const LAST_KEY_LEAN: Duration = Duration::from_millis(1500);
 
 #[derive(Debug, PartialEq, Eq)]
 enum PressWait {
@@ -1003,7 +1065,7 @@ fn spring_speeds(b: &Board) -> Result<(), String> {
     });
     let mut shown = usize::MAX;
     // each answer from the board also keeps its calibration alive
-    while wait.recv_timeout(Duration::from_millis(500)).is_err() {
+    while wait.recv_timeout(Duration::from_millis(500)).is_err() && !interrupt::hit() {
         let n = knobs::speeds(b)?.iter().filter(|&&v| v > 0).count();
         if n != shown {
             shown = n;
@@ -1021,11 +1083,24 @@ fn calibrate(b: &Board) -> Result<(), String> {
                 .into(),
         );
     }
-    println!("Calibration. The board types nothing until it is done.");
+    let _ctrl_c = interrupt::catch();
+    println!(
+        "Calibration. The board types nothing until it is done. Ctrl-C: before the rest measurement is done it \
+         cancels and saves nothing; after it, a partial save (every rest, the bottom of each key pressed and leant on)."
+    );
     println!("1/3  Take your hands off the board. Measuring rest levels in 3 s...");
-    sleep(Duration::from_secs(3));
+    let countdown = Instant::now();
+    while countdown.elapsed() < Duration::from_secs(3) {
+        if interrupt::hit() {
+            return Err("cancelled, nothing saved".into());
+        }
+        sleep(Duration::from_millis(100));
+    }
     b.expect_ok(Request::CalRest)?;
     loop {
+        if interrupt::hit() {
+            return Err("cancelled during the rest measurement, nothing saved".into());
+        }
         let p = b.progress()?;
         if p.phase == Phase::RestDone {
             break;
@@ -1049,6 +1124,9 @@ fn calibrate(b: &Board) -> Result<(), String> {
     let mut shown = usize::MAX;
     let mut last_new = Instant::now();
     let partial = loop {
+        if interrupt::hit() {
+            return cancel_keeping(b);
+        }
         let p = b.progress()?;
         if p.phase != Phase::Press {
             return Err(format!("calibration stopped ({:?}); run it again", p.phase));
@@ -1058,6 +1136,14 @@ fn calibrate(b: &Board) -> Result<(), String> {
             shown = left.len();
             last_new = Instant::now();
             if left.is_empty() {
+                println!("     all keys registered; keep leaning on the last one for a moment");
+                let lean = Instant::now();
+                while lean.elapsed() < LAST_KEY_LEAN {
+                    if interrupt::hit() {
+                        return cancel_keeping(b);
+                    }
+                    sleep(Duration::from_millis(100));
+                }
                 break false;
             }
             let names: Vec<String> = left.iter().take(12).map(|&k| key_name(k)).collect();
@@ -1072,18 +1158,21 @@ fn calibrate(b: &Board) -> Result<(), String> {
             PressWait::Wait => sleep(Duration::from_millis(100)),
             PressWait::SaveWithout => break true,
             PressWait::GiveUp => {
-                // too many keys left for a whole page: keep the ones that were done, leave the others as they were
-                let stored = save_done(b)?;
+                // too many keys left for a whole page: keep what was measured, leave the others as they were
+                let (rest, bottom) = save_done(b)?;
                 return Err(format!(
-                    "{} keys never registered ({}): stored the {stored} keys done, the others keep their calibration \
-                     (or keep learning)",
+                    "{} keys never registered ({}); partial save: {}",
                     left.len(),
-                    names_of(&left)
+                    names_of(&left),
+                    kept_text(rest, bottom)
                 ));
             }
         }
     };
     spring_speeds(b)?;
+    if interrupt::hit() {
+        return cancel_keeping(b);
+    }
     match b.call(Request::CalSave { partial })? {
         Response::Ack {
             status: Status::Ok, ..
@@ -1151,10 +1240,8 @@ fn run(cmd_: Command) -> Result<(), String> {
         Command::Info => print!("{}", format_info(&b.info()?)),
         Command::Learn => print!("{}", format_learn(&b.learn()?)),
         Command::CalibrateSave => {
-            let stored = save_done(&b)?;
-            println!(
-                "Calibration ended: {stored} keys done in this run stored; the others keep their calibration (or keep learning)."
-            );
+            let (rest, bottom) = save_done(&b)?;
+            println!("Partial save: {}.", kept_text(rest, bottom));
         }
         Command::Wipe { keys, yes } => {
             if keys.is_empty() {
@@ -1705,6 +1792,16 @@ mod tests {
             t.contains("76 keys: 74 uncalibrated, 0 learned without a calibration, 1 clipping")
         );
         assert!(t.contains("worst clipping margin 5 LSB, worst rest noise 60 LSB p2p"));
+    }
+
+    #[test]
+    fn what_an_early_end_kept_in_words() {
+        assert_eq!(
+            kept_text(76, 12),
+            "rest for 76 keys, bottom for 12; the rest keep their old calibration"
+        );
+        assert!(kept_text(70, 0).ends_with("(keys still learning keep learning)"));
+        assert!(kept_text(0, 0).starts_with("nothing saved"));
     }
 
     #[test]

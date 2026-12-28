@@ -25,6 +25,8 @@ function makeLib(K) {
     calProgress: () => req(C.CAL_PROGRESS),
     calSave: (partial) => req(C.CAL_SAVE, partial ? 1 : 0),
     calAbort: () => req(C.CAL_ABORT),
+    // End a calibration early and keep what it measured (Request::CalSaveDone)
+    calSaveDone: () => req(C.CAL_SAVE_DONE),
     profileInfo: () => req(C.PROFILE_INFO),
     getProfile: (slot, first) => req(C.GET_PROFILE, slot, first),
     getSocd: (slot, pair) => req(C.GET_SOCD, slot, pair),
@@ -345,8 +347,26 @@ function makeLib(K) {
     return 'wait';
   }
 
+  // What a partial save kept, in the CLI's words (`kept_text`). k: { rest, bottom } key counts.
+  function keptText(k) {
+    if (k.rest === 0) return 'nothing saved (no key finished its press, and keys still learning have no stored rest); every key keeps what it had';
+    let s = 'rest for ' + k.rest + ' keys, bottom for ' + k.bottom + '; the rest keep their old calibration';
+    if (k.rest < K.num_keys) s += ' (keys still learning keep learning)';
+    return s;
+  }
+
+  // The partial save (CalSaveDone): ends the run and keeps what finished: every key's rest once the hands-off phase is
+  // done, the bottom of each key pressed and leant on; every other key keeps its calibration. Answer detail: rest count << 8 | bottoms.
+  async function keepMeasured(board) {
+    const a = await board.call(enc.calSaveDone());
+    if (a.type !== 'ack') throw new Error('keeping what was measured failed: unexpected answer');
+    if (a.status !== 0) throw new Error('keeping what was measured failed: ' + statusName(a.status));
+    return { rest: a.detail >> 8, bottom: a.detail & 255 };
+  }
+
   // io: { sleep(ms), now(), log(step, text), progress(p), cancelled() }
-  // The steps after the rest command was accepted; any error is thrown to `calibrate`, which aborts the board.
+  // The steps after the rest command was accepted. Cancel before the rest phase has finished throws (`calibrate` aborts
+  // the board, nothing is saved); from then on Cancel is a partial save, as is giving up ({ kept, left }).
   async function measure(board, io) {
     for (;;) {
       if (io.cancelled()) throw new Error('cancelled');
@@ -356,13 +376,14 @@ function makeLib(K) {
       io.progress(p);
       await io.sleep(200);
     }
+    if (io.cancelled()) return { kept: await keepMeasured(board) };
     io.log('press', 'Press every key to the bottom, one at a time (any order), and lean on it with your finger for about a second.');
     await board.expectOk(enc.calPress());
     let shown = -1;
     let lastNew = io.now();
     let partial;
     for (;;) {
-      if (io.cancelled()) throw new Error('cancelled');
+      if (io.cancelled()) return { kept: await keepMeasured(board) };
       const p = await board.progress();
       if (p.phase !== K.phase.Press) throw new Error('calibration stopped (phase ' + p.phase + '); run it again');
       io.progress(p);
@@ -371,12 +392,23 @@ function makeLib(K) {
       if (left.length !== shown) {
         shown = left.length;
         lastNew = io.now();
-        if (left.length === 0) { partial = false; break; }
+        if (left.length === 0) {
+          // A key counts as done as soon as it is pressed far enough: the last one gets the same time to reach the
+          // bottom and be leant on as the others had (its bottom and held-down noise), as in the CLI.
+          io.log('lean', 'All keys registered. Keep leaning on the last one for a moment...');
+          const until = io.now() + K.last_key_lean_ms;
+          while (io.now() < until) {
+            if (io.cancelled()) return { kept: await keepMeasured(board) };
+            await io.sleep(100);
+          }
+          partial = false;
+          break;
+        }
       }
       const w = pressWait(left.length, io.now() - lastNew);
       if (w === 'wait') await io.sleep(100);
       else if (w === 'save_without') { partial = true; break; }
-      else throw new Error(left.length + ' keys never registered (' + left.join(', ') + '): nothing saved');
+      else return { kept: await keepMeasured(board), left };
     }
     const a = await board.call(enc.calSave(partial));
     if (a.type !== 'ack') throw new Error('saving failed: unexpected answer');
@@ -384,7 +416,7 @@ function makeLib(K) {
       throw new Error('board says key ' + a.detail + ' was not pressed far enough');
     }
     if (a.status !== 0) throw new Error('saving failed: ' + statusName(a.status));
-    return partial;
+    return { partial };
   }
 
   async function calibrate(board, io) {
@@ -393,7 +425,7 @@ function makeLib(K) {
       throw new Error("the board's key table differs from this page's; rebuild both from the same checkout");
     }
     io.log('rest', 'Take your hands off the board. Measuring rest levels in ' + K.rest_wait_s + ' s...');
-    let partial;
+    let r;
     try {
       // The countdown can be cancelled too: it sleeps in short steps, and the board is told to stop at once.
       for (let t = 0; t < K.rest_wait_s * 1000; t += 100) {
@@ -402,7 +434,7 @@ function makeLib(K) {
       }
       if (io.cancelled()) throw new Error('cancelled');
       await board.expectOk(enc.calRest());
-      partial = await measure(board, io);
+      r = await measure(board, io);
     } catch (e) {
       try { await board.call(enc.calAbort()); } catch (_) { /* the board may be gone */ }
       throw e;
@@ -410,7 +442,8 @@ function makeLib(K) {
     const statuses = await board.statuses();
     const disabled = [];
     statuses.forEach((k, i) => { if (k.flags & K.flag.DISABLED) disabled.push(i); });
-    return { statuses, disabled, partial };
+    // kept: { rest, bottom } when the run ended early (Cancel, or `left` keys never registered) and kept what it measured
+    return { statuses, disabled, partial: !!r.partial, kept: r.kept || null, left: r.left || null };
   }
 
   // ---- the meter on a key: how far down it is, 0..1, or null when there is nothing to show.
@@ -809,7 +842,7 @@ function makeLib(K) {
     manualDisconnect() { this.manualOff = true; this.dev = null; }
   }
 
-  return { enc, decode, isEvent, statusName, Board, keyCal, keyLook, noteText, pressWait, calibrate, meter, DryMode, DryFollow, DRY_BEAT_MS, actionLabel, actionLegend, layerName, slotName, fitLegend, textWidth, resolveLegend, nextSelection, Poller, Connector, POLL };
+  return { enc, decode, isEvent, statusName, Board, keyCal, keyLook, noteText, pressWait, calibrate, keptText, meter, DryMode, DryFollow, DRY_BEAT_MS, actionLabel, actionLegend, layerName, slotName, fitLegend, textWidth, resolveLegend, nextSelection, Poller, Connector, POLL };
 }
 
 if (typeof module !== 'undefined') module.exports = { makeLib };
