@@ -375,6 +375,29 @@ fn fn_caps_turns_the_game_mode_on_and_off() {
 }
 
 #[test]
+fn fn_top_left_leaves_a_games_gaming_profile_from_every_layer() {
+    // F9's layer stays on, right Shift holds the command layer; Fn's layer wins over both
+    for (tapped, held) in [(None, None), (Some(F9), None), (None, Some("R5C12"))] {
+        let mut b = typing();
+        // as keymux does when a game window is focused
+        assert_eq!(b.focus(GAMING), Status::Ok);
+        if let Some(id) = tapped {
+            b.tap(id);
+        }
+        if let Some(id) = held {
+            b.set(id, true);
+            b.wait(5);
+        }
+        b.chord(&[FN, CAPS]);
+        assert_eq!(b.slot(), TYPING, "{tapped:?} {held:?}");
+        // the override keymux reads the key press from, which also refuses a plain host switch
+        assert_eq!(b.host(GAMING), Status::Overridden);
+        b.chord(&[FN, CAPS]);
+        assert_eq!(b.slot(), GAMING, "and back: {tapped:?} {held:?}");
+    }
+}
+
+#[test]
 fn a_host_switch_between_typing_and_gaming_keeps_the_layers() {
     let mut b = typing();
     b.tap(F9);

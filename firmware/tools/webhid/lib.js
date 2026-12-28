@@ -640,7 +640,7 @@ function makeLib(K) {
         }
         return part(name, 'profile', name + ' profile');
       }
-      case k.GAME_MODE: return part('Game', 'mode', 'Game mode on/off');
+      case k.GAME_MODE: return part('Game', 'mode', 'Game mode on/off (also leaves a running game\'s game mode)');
       case k.LED: return table(LED, a[1], 'LED');
       case k.KNOB: return table(KNOB, a[1], 'Analog key');
       default: return part('Other', '', 'An action this page does not know');

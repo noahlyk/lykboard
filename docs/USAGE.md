@@ -212,7 +212,8 @@ still rapid. LED colour white.
 | Fn+Space x3 | raw | raw | (leaves raw with one tap) |
 
 - F1, F9 and the top-left key cannot be typed (F9 can, on its own layer). Fn on F1 and F9 is still Mute and PrtSc.
-- The game mode follows no window: use Fn+top-left, or a PC with keymux.
+- Without keymux the game mode follows no window: Fn+top-left turns it on and off.
+- With keymux it follows the game window, and **Fn+top-left wins**: see [Leaving game mode](#leaving-game-mode).
 - **A switch happens at once**, as in keymux. A key that is down keeps what it did when it went down (its action, and
   whether it was a raw-mode key) until you let go of it; a layer key that is down (Fn, nav, command) keeps its layer
   on; keys you press after the switch use the new profile. A held key is let go once by the new profile's own
@@ -226,6 +227,20 @@ still rapid. LED colour white.
 - These are defaults. A saved keymap replaces them (also one saved by older firmware, which still has the old Caps / Esc
   / F8 / F10 keys: `calib keymap reset <slot>` or the recovery combo brings the new ones); slot 3 of an older saved
   profile or keymap page is read as the new `raw` profile.
+
+### Leaving game mode
+
+**Fn+top-left** ("Game mode" on the [web page](#settings-config-edit-and-the-webhid-page)) always leaves game mode: you
+are in typing at once, from the gaming profile and whatever layer is on. Press it again to go back. The top-left key
+*without* Fn does not leave: it goes to the base profile, which is gaming while the game mode is on.
+
+With keymux, which turns game mode on while a game window is in front:
+
+- after Fn+top-left, keymux keeps the game mode off **for that game**, through alt-tabs and reconnects, until the
+  game's window closes (seen under niri) or Fn+top-left is pressed again;
+- another game still gets game mode; a `keymux gamemode window` or `global` command drops what the key said;
+- keymux reads the key from the board's heartbeat: an alt-tab within half a second of the press still counts it;
+- `keymux board` says `left on the board (Fn+top-left)`.
 
 ## Another computer
 
