@@ -126,6 +126,23 @@ it wins, and a layer that leaves it transparent lets it fall through** to the on
 
 A key's action is fixed when it goes down and lasts until it is up, whatever the layers do meanwhile.
 
+The rules are keymux's (`layer_stack.rs`, `actions/layer.rs`, `HeldAction`); `firmware/keyengine/tests/keymux_parity.rs`
+replays keymux's own output for the same key sequences (`tests/golden/keymux_layers.txt`, written by keymux's
+`lykboard_parity` test) and must match it event for event.
+
+| Rule | keymux | board |
+|---|---|---|
+| Lookup | layers on, top down; first non-transparent binding wins; then the game mode remaps; then the base | the same; the gaming profile's base layer is typing's with the game mode remaps in it |
+| Order of the layers on | by priority (base 0, default 1), newest on top among equal priority; a layer turned on again is raised | the same (`LayerStack::activate`) |
+| `MO(l)` (Fn, nav, command, mouse) | on at key-down, off at that key's release | the same |
+| `TG(l)` | toggles at key-down, release does nothing | the same |
+| `TO(l)` | every layer off (a held `MO` layer too), `l` on and staying on | the same |
+| Action of a key | latched at key-down (`HeldAction`); its release lets go of that action, whatever the layers are then | the same; a layer key let go before its key leaves the key's action alone |
+| Fires | once per key-down: a toggle, a profile key, the game mode key never fire on release or again while held | the same; the rapid-trigger engine adds no key-down of its own (below) |
+| Game mode on / off (keymux: `set_game_mode`, a base layer switch) | only the base remaps change: layers on stay on, held keys keep their action | typing <-> gaming: the same, layers and held keys untouched |
+| Other profile switches (steno, raw; keymux: `TO` a steno layer) | `TO` turns a held `MO` layer off | every layer off **except** a layer a key still holds (Fn held through the switch stays on until it is let go); held keys keep their action |
+| A key held through a switch (board only: depth) | - | judged by the thresholds of the profile it went down in until it is fully up, then the new profile's: a switch never lets a held key go and never presses it again |
+
 Board gestures sit above the whole stack and are not keymap bindings: `Fn`+`Space` (raw), `Fn`+thumb keys (wireless),
 calibration and test mode.
 
@@ -231,8 +248,10 @@ still rapid. LED colour white.
 - With keymux it follows the game window, and **Fn+top-left wins**: see [Leaving game mode](#leaving-game-mode).
 - **A switch happens at once**, as in keymux. A key that is down keeps what it did when it went down (its action, and
   whether it was a raw-mode key) until you let go of it; a layer key that is down (Fn, nav, command) keeps its layer
-  on; keys you press after the switch use the new profile. A held key is let go once by the new profile's own
-  thresholds (its release point, or its rapid trigger), so nothing sticks and nothing is released twice. Typing <->
+  on; keys you press after the switch use the new profile. A held key also keeps the actuation, release point and rapid
+  trigger of the profile it went down in until you let go of it (a light press in gaming is not let go by typing's
+  deeper release point and pressed again at typing's actuation, which made Fn + top-left change the game mode twice),
+  so nothing sticks and nothing is pressed or released twice. Typing <->
   gaming keeps the F9 layer. Steno is the one exception: strokes start and end only when every key is up. Switching
   **into** steno with keys held, they make no stroke until let go and pressed again; switching **out** of steno with a
   stroke held drops it.
