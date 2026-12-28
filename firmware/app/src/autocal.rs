@@ -4,9 +4,14 @@
 //! - The scan task asks the frontend after every scan for keys that locked in or went back to learning
 //!   (`on_scan`): the calibration in use changes at once (depth, actuation, noise floor, depth-stroke references), and
 //!   the store is marked as behind.
-//! - The vendor task writes the store when it is behind (`maybe_store`), batched and rarely, never while a key is
-//!   down: the first change waits `BATCH_MS` for the others that come with it, saves are `GAP_MS` apart, at most
-//!   `SAVES_PER_BOOT` a power-up. One save writes one store image (one 16 KB flash sector).
+//! - The vendor task writes the store when it is behind (`maybe_store`, on its own `TICK` as well as after
+//!   requests, so a host that polls all the time or no USB at all does not hold it off), batched and rarely, and only
+//!   once the board has been idle for `IDLE_MS` (no key down, no press in progress): a save erases one 16 KB flash
+//!   sector and the CPU stalls through it (single-bank F7, code runs from the same flash; about 0.25-0.5 s by the
+//!   datasheet class figure in `steno_common::store`, not measured on this board yet: `calib diag` "saves" shows the
+//!   last and longest stall once one has run), so the scan stops that long and a press in it would be missed or split.
+//!   The first change waits `BATCH_MS` for the others that come with it, saves are `GAP_MS` apart, at most
+//!   `SAVES_PER_BOOT` a power-up. One save writes one store image.
 //! - `calib wipe` (`wipe`): a key, or all, back to learning, stored at once.
 //! - `CalSaveDone` (`save_done`): a manual calibration ended early (Cancel, `calibrate save`) keeps what it measured:
 //!   the rest of every key once the rest phase has finished, the bottom of the keys pressed far enough.
@@ -25,6 +30,8 @@ pub const BATCH_MS: u32 = 60_000;
 pub const GAP_MS: u32 = 10 * 60_000;
 /// ... and at most this many a power-up (each erases and writes one 16 KB sector; the A/B store alternates two).
 pub const SAVES_PER_BOOT: u8 = 12;
+/// ... and only after this long without a key down or a press in progress (ms): the erase stalls the scan.
+pub const IDLE_MS: u32 = 5_000;
 
 /// What the store still lacks.
 #[derive(Clone, Copy, Debug, Default)]
@@ -35,6 +42,8 @@ pub struct State {
     generation: u32,
     last_save: Option<u32>,
     saves: u8,
+    /// The last scan with a key down or a press in progress, ms (`None`: none since power-up).
+    last_active: Option<u32>,
 }
 
 impl State {
@@ -44,6 +53,7 @@ impl State {
             generation: 0,
             last_save: None,
             saves: 0,
+            last_active: None,
         }
     }
 
@@ -55,6 +65,9 @@ impl State {
 
 /// After a scan: takes over the keys the frontend locked in or unlocked.
 pub fn on_scan(s: &mut Shared) {
+    if s.front.keys_in_press() > 0 || s.pressed.iter().any(|&p| p) {
+        s.autocal.last_active = Some(now_ms());
+    }
     let mut changed = false;
     while let Some((k, e)) = s.front.take_event() {
         match e {
@@ -87,6 +100,7 @@ pub fn maybe_store(st: &mut store::Store) {
             && a.last_save.is_none_or(|t| now.wrapping_sub(t) >= GAP_MS)
             && a.saves < SAVES_PER_BOOT
             && !s.pressed.iter().any(|&p| p)
+            && a.last_active.is_none_or(|t| now.wrapping_sub(t) >= IDLE_MS)
             && s.calibrator.phase() == steno_common::calib::Phase::Idle;
         due.then(|| (s.cal.clone(), s.knobs.speeds, a.generation))
     });
@@ -112,9 +126,12 @@ fn write(
     save_pages(st, |p| {
         let stored = CalPage::deserialize(&p.cal).ok();
         p.cal = CalPage::of_calibration(cal, stored.as_ref()).serialize();
+        // the knob page only when a spring speed changed (the rest of it is the owner's settings, untouched)
         let mut knobs = knobp::from_page(&p.knobs);
-        knobs.speeds = *speeds;
-        p.knobs = knobp::to_page(&knobs);
+        if knobs.speeds != *speeds {
+            knobs.speeds = *speeds;
+            p.knobs = knobp::to_page(&knobs);
+        }
     })
 }
 

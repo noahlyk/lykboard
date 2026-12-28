@@ -414,7 +414,9 @@ pub fn save_full(
 /// The settings fingerprint keymux compares (tag-team 0x8D, `docs/board-sync.md` "Settings sync").
 ///
 /// FNV-1a (32 bits) over the profile, keymap, LED and knob pages and the board setting and flag bytes of `img`,
-/// without the calibration (never applied from a settings file). Changes with every save that changes a setting. Not a CRC-32:
+/// without the calibration (never applied from a settings file) and without the knob page's measured spring speeds
+/// and CRC (the range learner writes speeds as keys lock in; they are measurements, not settings, so keymux does not
+/// see a "changed on the board" for them). Changes with every save that changes a setting. Not a CRC-32:
 /// each page ends in its own CRC-32, and a CRC-32 over data followed by its CRC is the same constant for any data.
 pub fn settings_fingerprint(img: &Image<'_>) -> u32 {
     let mut h: u32 = 0x811c_9dc5;
@@ -423,7 +425,12 @@ pub fn settings_fingerprint(img: &Image<'_>) -> u32 {
             h = (h ^ u32::from(b)).wrapping_mul(0x0100_0193);
         }
     };
-    for page in [img.profiles, img.keymaps, img.leds, img.knobs] {
+    let knobs = if img.knobs.len() == crate::protocol_knob::PAGE_LEN {
+        &img.knobs[..crate::protocol_knob::SPEEDS_AT]
+    } else {
+        img.knobs
+    };
+    for page in [img.profiles, img.keymaps, img.leds, knobs] {
         eat(&(page.len() as u32).to_le_bytes());
         eat(page);
     }

@@ -19,7 +19,10 @@
 //! - beyond the window on the pressed side: the key is being pressed, hold still.
 //!
 //! The span is kept (an offset drift moves rest and bottom together) and the correction is limited to `limit` either
-//! way from the calibrated rest, so a key that is held down for an hour cannot walk its own rest level away. One key
+//! way from the calibrated rest (span / 8, for good: the limit is never re-centred), so a key that is held down for an
+//! hour, or a magnet next to the board, cannot walk its rest level away. A reading that holds still just on the pressed
+//! side of rest, inside that limit, for `STUCK_VISITS` (about 10 s) is followed as rest after all: a rest a field
+//! dragged to the limit reads as a shallow press once the field is gone, and this lets it go. One key
 //! is visited per scan, round robin (each key every 76 scans = 9.5 ms), so tracking costs the hot path a constant
 //! handful of instructions, not a pass over the keys. At power-up the offset starts from the rest reading taken
 //! during boot when that is within the limit. Every constant here is a starting point to tune on the bench.
@@ -61,8 +64,8 @@ use crate::bootkey::FALLBACK_DELTA;
 use crate::calib::{Calibration, KeyCal, KeyCalibration, MIN_SPAN};
 use crate::keytable::NUM_KEYS;
 use crate::learn::{
-    CROWD_KEYS, EITHER_DEAD, LearnState, Learner, Measured, NO_BIN, RETURN_FROM_PM, RETURN_SCANS,
-    RETURN_TO_PM, SpanMedian, Way,
+    CROWD_KEYS, EITHER_DEAD, LearnState, Learner, MISS_MARGIN_PM, MISS_MAX_PM, Measured, NO_BIN,
+    RETURN_FROM_PM, RETURN_SCANS, RETURN_TO_PM, SpanMedian, Way,
 };
 use crate::settings::{
     DRIFT_FAST_SHIFT, DRIFT_SLOW_SHIFT, DRIFT_TRACKING, FILTER_SHIFT, SCAN_HZ, TRAVEL_FULL,
@@ -86,9 +89,12 @@ const SETTLE_VISITS: u16 = 5;
 /// after all: nobody holds a key perfectly still that long, and a key that simply rests further from the others than
 /// `SETTLE_BAND` (a weak key whose press does not reach past the band) is not silent for ever.
 const PATIENT_VISITS: u16 = 1000;
-/// Visits (9.5 ms each) the drift offset may sit at its limit before the rest level is taken as having moved for good
-/// (about 28 s): the limit is re-centred there and a locked key learns again.
+/// Visits (9.5 ms each) the drift offset may sit at its limit before a key the learner locked in learns again (about
+/// 28 s). The limit itself is never re-centred: the rest stays within `span / LIMIT_DIV` of the calibrated rest.
 const PIN_UNLOCK: u16 = 3000;
+/// Visits (about 9.5 s) a reading must hold still just on the pressed side of rest, inside the drift limit, before it
+/// is taken as rest after all (see `KeyFront::track`).
+const STUCK_VISITS: u16 = 1000;
 /// Keys whose spring return is timed scan by scan at once (keys in a press).
 const WATCH_SLOTS: usize = 4;
 const NO_KEY: u8 = u8::MAX;
@@ -140,8 +146,14 @@ struct KeyFront {
     learn: Option<Learner>,
     /// Visits the drift offset has sat at its limit.
     pinned: u16,
+    /// Visits the reading has held still (within `window` of `still_at`) just on the pressed side of rest, inside the
+    /// drift limit: a rest pushed there by a field that has gone away, not a press (`STUCK_VISITS`).
+    stuck: u16,
+    still_at: u16,
     /// The engine had the key down at a scan since its last visit (`Frontend::note_down`).
     down_seen: bool,
+    /// The key's actuation point in force, thousandths (`Frontend::note_down`; 1000 until told).
+    act: u16,
     /// The learner is in a press (counted in `Frontend::active`).
     active: bool,
     /// The key's bin in the board's span median (`learn::NO_BIN`: not counted).
@@ -188,7 +200,10 @@ impl KeyFront {
             },
             learn,
             pinned: 0,
+            stuck: 0,
+            still_at: rest,
             down_seen: false,
+            act: TRAVEL_FULL,
             active: false,
             bin: NO_BIN,
         };
@@ -235,6 +250,11 @@ impl KeyFront {
         let Some(l) = self.learn.as_mut() else {
             return;
         };
+        // a press that did not type counts as missed only past the actuation point on the board's scale
+        l.set_miss_at(median.median().map_or(u16::MAX, |m| {
+            let pm = (u32::from(self.act) + MISS_MARGIN_PM).min(MISS_MAX_PM);
+            (u32::from(m) * pm / 1000) as u16
+        }));
         if l.visit(self.lo, self.hi, self.rest, crowd, typed, median.bounds()) {
             self.program();
         }
@@ -315,8 +335,28 @@ impl KeyFront {
             Dir::Either => err.abs(),
         };
         let window = self.window as i32;
+        if toward_press <= window {
+            self.stuck = 0;
+            self.still_at = self.filtered();
+        }
         let shift = if toward_press > window {
-            return; // pressed
+            // Pressed, unless the reading holds still just past rest, inside the drift limit, for `STUCK_VISITS`: a rest
+            // that a magnetic field dragged to the limit reads as a shallow press once the field is gone, and would
+            // hold a low actuation point down for ever. Followed slowly from there (a finger resting that still,
+            // that shallow, for 10 s is not a keystroke either).
+            let now = self.filtered();
+            if toward_press <= self.limit as i32 + window
+                && now.abs_diff(self.still_at) <= self.window
+            {
+                self.stuck = self.stuck.saturating_add(1);
+            } else {
+                self.stuck = 0;
+                self.still_at = now;
+            }
+            if self.stuck < STUCK_VISITS {
+                return;
+            }
+            slow
         } else if toward_press < -window {
             fast
         } else {
@@ -327,8 +367,9 @@ impl KeyFront {
         self.offset = (self.offset + ((target - self.offset) >> shift)).clamp(-limit, limit);
         self.rest =
             (self.rest0 as i32 + ((self.offset + (1 << (OFF_FRAC - 1))) >> OFF_FRAC)) as u16;
-        // A rest level held at the limit for long has moved for good (a key with a learner: a calibrated one learns
-        // again, from here). A disabled key has no learner and no span.
+        // A rest level held at the limit for long: a key this learner locked in learns again (its range may have
+        // moved). The rest itself stays within the limit of the calibrated rest, however long (a magnet next to the
+        // board must not walk it away), and a stored or manual calibration is kept. A disabled key has no learner.
         if let Some(l) = self.learn.as_mut()
             && limit != 0
             && self.offset.abs() == limit
@@ -337,9 +378,9 @@ impl KeyFront {
             self.pinned = self.pinned.saturating_add(1);
             if self.pinned >= PIN_UNLOCK {
                 self.pinned = 0;
-                self.rest0 = self.rest;
-                self.offset = 0;
-                l.unlock();
+                if l.locked() && !l.manual() {
+                    l.unlock();
+                }
             }
         } else {
             self.pinned = 0;
@@ -488,10 +529,15 @@ impl Frontend {
     /// After the engine has run on this scan's depths: the keys it has down (rapid trigger, SOCD, the noise floor and
     /// the slot in use all applied). A press during which its key never went down did not type; only such presses
     /// shrink or unlock a key. Without this call presses are judged by depth alone (`learn::SHORT_PM`).
-    pub fn note_down(&mut self, down: &[bool; NUM_KEYS]) {
+    ///
+    /// `down`: the keys the engine actuated (rapid trigger per key, before SOCD, Fn gestures, the radio's keys or
+    /// anything else takes keys out: a consumed key did type). `actuation`: each key's actuation point in force,
+    /// thousandths; a press that did not type counts as missed only past it on the board's scale (`learn::MISS_MARGIN_PM`).
+    pub fn note_down(&mut self, down: &[bool; NUM_KEYS], actuation: &[u16; NUM_KEYS]) {
         self.typed_known = true;
-        for (k, &d) in self.keys.iter_mut().zip(down) {
+        for ((k, &d), &a) in self.keys.iter_mut().zip(down).zip(actuation) {
             k.down_seen |= d;
+            k.act = a;
         }
     }
 
@@ -686,6 +732,7 @@ impl Frontend {
             presses: l.presses(),
             settled: k.unsettled.is_none(),
             measured: *l.measured(),
+            misfit: l.misfit(),
         })
     }
 
@@ -701,6 +748,11 @@ impl Frontend {
             .learn
             .filter(|l| !l.locked())
             .and_then(|l| l.lock_wait(self.median.median()))
+    }
+
+    /// Keys whose learner is in a press now (any key moving: the board is not idle).
+    pub const fn keys_in_press(&self) -> u8 {
+        self.active
     }
 
     /// The board's median span of the confident learning keys, once there are enough of them.
@@ -729,6 +781,8 @@ pub struct LearnInfo {
     pub settled: bool,
     /// Rest noise, held-down noise and spring returns measured so far.
     pub measured: Measured,
+    /// A stored or manual calibration that presses past the actuation point no longer type on (`Learner::misfit`).
+    pub misfit: bool,
 }
 
 /// A change of a key's calibration the frontend made on its own (`Frontend::take_event`).
@@ -952,15 +1006,12 @@ mod tests {
         }
         assert_eq!(fe.drift(0), 200);
         assert_eq!(fe.take_event(), None);
-        // past the limit for about half a minute: the rest has moved, the limit is re-centred there, and the key
-        // (locked at its calibration) learns again
-        run(&mut fe, 40 * SECOND, |_| 2240);
-        assert!(fe.rest(0).abs_diff(2240) <= 2, "rest {}", fe.rest(0));
-        assert!(fe.learning(0));
-        assert!(matches!(
-            fe.take_event(),
-            Some((0, KeyEvent::Unlocked { .. }))
-        ));
+        // past the limit for a long time (a magnet next to the board): the rest stays at the limit, never further, and a
+        // stored or manual calibration is kept (only a key the learner locked in itself learns again)
+        run(&mut fe, 60 * SECOND, |_| 2240);
+        assert_eq!(fe.rest(0), 2200);
+        assert!(!fe.learning(0));
+        assert_eq!(fe.take_event(), None);
         // a key held half way for a minute still does not move it
         let r = fe.rest(1);
         run(&mut fe, 60 * SECOND, |_| 3040);

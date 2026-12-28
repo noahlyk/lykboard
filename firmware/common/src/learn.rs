@@ -28,10 +28,15 @@
 //!   press goes down, stays, comes back up), lasted at most [`MAX_PRESS_VISITS`] (a resting finger or a held key is
 //!   not a keystroke), and fewer than [`CROWD_KEYS`] keys were in a press with it (a bump, a hand on the board or a
 //!   magnet moves many keys at once; a steno chord is at most a dozen). Its *peak* is the deepest held level.
-//! - **Typed or not.** The engine tells the frontend which keys it has down (`Frontend::note_down`: actuation after
-//!   the noise floor, rapid trigger, the slot in use), so every press is known to have typed or not. Only clear
-//!   presses that did *not* type ([`UNLOCK_PRESSES`] in a row) shrink a key or unlock a locked one; a press that typed
-//!   never does, however light. Without that word (the one-key image's own key state stands in) a press short of
+//! - **Typed or not.** The engine tells the frontend which keys actuated by their own thresholds (`Frontend::note_down`:
+//!   rapid trigger after the noise floor, the slot in use; before SOCD, the Fn gestures or the radio take keys out, so
+//!   a key they consumed did type) and each key's actuation point. A press that did not type counts as *missed* only
+//!   when it went clearly past that actuation point on the board's scale (`miss_at`: the board's median span at the
+//!   actuation point plus [`MISS_MARGIN_PM`], at most [`MISS_MAX_PM`]; no median, no miss), so a brush or a
+//!   deliberate half press at a deep (steno) point never counts. Exception: a learning key with fewer than
+//!   [`CONFIDENT_PRESSES`] deep presses counts every press that did not type (the fast start of a weak key). Only
+//!   missed presses ([`UNLOCK_PRESSES`] in a row) shrink a key or unlock a locked one; a press that typed never does,
+//!   however light. Without the engine's word (the one-key image's own key state stands in) a press short of
 //!   [`SHORT_PM`] of the span counts as not typed.
 //! - **Bottom = the ceiling of the deepest presses.** On magnetic switches most presses stop part way, so the bottom
 //!   is not a typical press: the [`RING`] deepest recent presses are kept (a press joins when it reaches
@@ -69,11 +74,14 @@
 //!   ever pressed lightly while the others bottom out does not lock. A whole board pressed lightly locks shallow, and
 //!   the growth rule below corrects it once deeper presses come. The plateau's flatness was not used: tremor is too
 //!   slow to show in a 9.5 ms window.
-//! - **Locked** keys (also one calibrated by hand) are only watched: [`UNLOCK_PRESSES`] clear presses in a row that did
-//!   not type, two the other way, or a rest level that sat at the drift limit for half a minute (`frontend`) send it
-//!   back to learning, capped at those presses so they type. When three of the last eight presses go more than an
-//!   eighth past the locked span ([`GROW_DIV`]) it grows by at most an eighth a press and is stored again: a lock that
-//!   came out shallow corrects itself, one or two hard hits do not.
+//! - **Locked** keys are only watched. A key this learner locked in goes back to learning on [`UNLOCK_PRESSES`]
+//!   missed presses in a row (capped at those presses so they type), two the other way, or a rest level that sat at
+//!   the drift limit for half a minute (`frontend`). A stored or manual calibration (`Learner::locked_at`, which is
+//!   every calibrated key after a replug) is never thrown away by presses: missed presses only set
+//!   `Learner::misfit` (`calib learn` says so; recalibrate or `calib wipe` it), a rest at the limit is kept there;
+//!   two presses the other way still turn it round. When three of the last eight presses go more than an eighth past
+//!   the locked span ([`GROW_DIV`]) it grows by at most an eighth a press and is stored again: a lock that came out
+//!   shallow corrects itself, one or two hard hits do not.
 //!
 //! A stored calibration (locked in, or the manual one) is used as it is at the next plug-in; `calib wipe` sends a key
 //! back to learning.
@@ -263,6 +271,12 @@ pub const LOCK_BOTTOM_PRESSES: u8 = 3;
 /// Without word from the engine whether a press typed (`visit`'s `typed` = `None`, the one-key image), a press that
 /// peaks below this share of the span (thousandths) counts as one that did not.
 pub const SHORT_PM: u32 = 850;
+/// A press that did not type counts as missed only past the key's actuation point plus this (thousandths).
+///
+/// Measured on the board's median span, at most `MISS_MAX_PM` of it: keys differ from the median by a few percent, a
+/// brush or a half press stays short of it.
+pub const MISS_MARGIN_PM: u32 = 100;
+pub const MISS_MAX_PM: u32 = 950;
 /// Clear presses in a row that did not type (the engine never had the key down) cap or unlock a key.
 ///
 /// They cap a confident key to them, and unlock a locked one, which then learns again starting from those presses. A
@@ -494,6 +508,15 @@ pub struct Learner {
     unlocked: bool,
     /// A locked key's span grew since the caller last asked (`take_regrown`): store it again.
     regrown: bool,
+    /// Locked from a stored or manual calibration (`locked_at`), not by this learner: presses that did not type never
+    /// unlock it, they only set `misfit`.
+    manual: bool,
+    /// `UNLOCK_PRESSES` presses in a row went clearly past the actuation point on the board's scale and did not type:
+    /// the calibration no longer fits the key (shown by `calib learn`; `calib wipe` or a calibration fixes it).
+    misfit: bool,
+    /// A press that did not type counts as missed only when its peak reaches this, LSB (`set_miss_at`; `u16::MAX`:
+    /// never, as while the board has no median).
+    miss_at: u16,
     press: Press,
     measured: Measured,
 }
@@ -530,6 +553,9 @@ impl Learner {
             short_peaks: [0; UNLOCK_PRESSES as usize],
             unlocked: false,
             regrown: false,
+            manual: false,
+            misfit: false,
+            miss_at: u16::MAX,
             press: Press::NONE,
             measured: Measured::NONE,
         }
@@ -543,6 +569,7 @@ impl Learner {
         l.span = c.span();
         l.ceil = c.span();
         l.locked = true;
+        l.manual = true;
         l.measured.rest_noise = c.noise;
         l.measured.bottom_noise = c.noise_bottom;
         l
@@ -633,6 +660,22 @@ impl Learner {
     }
 
     /// The key went back from locked to learning since the last call.
+    /// Locked from a stored or manual calibration (not by this learner since plug-in).
+    pub const fn manual(&self) -> bool {
+        self.manual
+    }
+
+    /// Presses that went clearly past the actuation point did not type (see the field).
+    pub const fn misfit(&self) -> bool {
+        self.misfit
+    }
+
+    /// The peak (LSB) a press that did not type must reach to count as missed: the board's median span at the key's
+    /// actuation point plus `MISS_MARGIN_PM` (`Frontend` sets it every visit). `u16::MAX`: no press counts.
+    pub const fn set_miss_at(&mut self, lsb: u16) {
+        self.miss_at = lsb;
+    }
+
     pub const fn take_unlocked(&mut self) -> bool {
         let u = self.unlocked;
         self.unlocked = false;
@@ -722,6 +765,8 @@ impl Learner {
         self.est = sorted(&self.deep, RING)[3];
         self.apply(rest, Bounds::with_median(median));
         self.locked = true;
+        self.manual = false;
+        self.misfit = false;
         self.short = 0;
         let mut c = self.cal(rest)?;
         c.noise = self.measured.rest_noise;
@@ -859,9 +904,15 @@ impl Learner {
         }
         self.way = way;
         self.against = 0;
-        // a clear press that did not type: the engine's word, or without it a press short of a deep actuation
+        // A clear press that did not type. With the engine's word: one that went clearly past the actuation point on
+        // the board's scale (`miss_at`), so a brush or a deliberate half press never counts; while a learning key has
+        // fewer than `CONFIDENT_PRESSES` deep presses any press that did not type counts (the fast start: a key whose
+        // span is far below the default types from its second press). Without the engine's word (the one-key image),
+        // a press short of a deep actuation.
         let missed = match typed {
-            Some(t) => !t,
+            Some(t) => {
+                !t && (peak >= self.miss_at || (!self.locked && self.dn < CONFIDENT_PRESSES))
+            }
             None => u32::from(peak) * 1000 < u32::from(self.span) * SHORT_PM,
         };
         if missed {
@@ -872,7 +923,11 @@ impl Learner {
         }
         push(&mut self.peaks, &mut self.n, &mut self.head, peak);
         if self.locked {
-            if self.short >= UNLOCK_PRESSES {
+            if self.short >= UNLOCK_PRESSES && self.manual {
+                // a stored or manual calibration is never thrown away by presses: say it no longer fits
+                self.misfit = true;
+                self.short = 0;
+            } else if self.short >= UNLOCK_PRESSES {
                 // the calibration no longer fits how the key is pressed: learn again from those presses
                 self.locked = false;
                 self.unlocked = true;
@@ -916,9 +971,9 @@ impl Learner {
             } else {
                 c
             }
-        } else if typed == Some(true) {
-            // a press that typed only lets the ceiling settle slowly (a thirty-second a press): light presses that
-            // register never drag the span down; ones that do not type cap it (below)
+        } else if typed.is_some() && !missed {
+            // a press that typed, or a light one that was not meant to (not past `miss_at`), only lets the ceiling
+            // settle slowly (a thirty-second a press): light presses never drag the span down; missed ones cap it (below)
             self.ceil - (self.ceil - c).min(self.ceil / FALL_DIV)
         } else {
             c

@@ -303,7 +303,9 @@ impl Poc {
         self.win_n += 1;
         if self.win_n >= LEARN_WINDOW {
             // one board, one key: no median, no crowd
-            // whether the press typed: R1C1's own key state (96 / 92 % of the travel)
+            // whether the press typed: R1C1's own key state (96 / 92 % of the travel); one key, no board scale to
+            // judge a miss on, so every press that did not type counts
+            self.learner.set_miss_at(0);
             self.learner.visit(
                 self.win_lo,
                 self.win_hi,

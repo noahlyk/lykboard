@@ -737,7 +737,14 @@ fn format_learn((keys, median): &(Vec<LearnEntry>, u16)) -> String {
         let bottom = k
             .bottom()
             .map_or_else(|| "-".to_string(), |b| b.to_string());
-        let unsettled = if k.settled { "" } else { " (held at plug-in?)" };
+        let unsettled = match (k.settled, k.misfit) {
+            (false, _) => " (held at plug-in?)",
+            // a stored calibration the presses no longer type on: it is kept, the owner decides
+            (true, true) => {
+                " (calibration no longer fits: deep presses did not type; calibrate or wipe it)"
+            }
+            (true, false) => "",
+        };
         // the held-down noise in mm of travel: what a depth threshold must leave room for
         let held_mm = if k.span == 0 {
             "-".to_string()
@@ -1835,6 +1842,7 @@ mod tests {
             state: LearnState::Locked as u8,
             way: LearnEntry::WAY_FALLING,
             settled: true,
+            misfit: true,
             rest: 1600,
             span: 1200,
             estimate: 1200,
@@ -1860,6 +1868,7 @@ mod tests {
         );
         // 24 LSB of 1200 = 20 thousandths = 0.07 mm
         assert!(row0.contains("0.07"), "{row0}");
+        assert!(row0.contains("no longer fits"), "{row0}");
         let row1 = t.lines().nth(2).unwrap();
         assert!(
             row1.contains("learning") && row1.contains("held at plug-in"),

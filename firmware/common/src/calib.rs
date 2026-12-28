@@ -393,7 +393,9 @@ impl Measured {
     ///   0 and the old key was calibrated (0 means "not measured" on the page).
     /// - A calibrated key with only its rest measured takes the new rest and rest noise and keeps its span (an offset
     ///   drift moves rest and bottom together, as rest tracking in `frontend` assumes) and its held-down noise. It
-    ///   keeps the old entry when the moved bottom would leave the ADC range so far that the span is implausible.
+    ///   keeps the old entry when the new rest is noisy (`NOISY_REST_P2P`), moved more than `REST_MOVE_DIV` of the
+    ///   span from the stored one (a hand or a magnet near the board during the hands-off step), or the moved bottom
+    ///   would leave the ADC range so far that the span is implausible.
     /// - A key still learning (`Fallback`, stored as `AUTO`) or disabled keeps what it has when only its rest was
     ///   measured: the page has no place for a rest without a bottom, and the learner measures its own.
     pub fn merge(self, old: KeyCalibration) -> Option<KeyCalibration> {
@@ -407,6 +409,9 @@ impl Measured {
                 Some(KeyCalibration::Calibrated(c))
             }
             (Self::Rest { rest, noise }, KeyCalibration::Calibrated(o)) => {
+                if noise > NOISY_REST_P2P || rest.abs_diff(o.rest) > o.span() / REST_MOVE_DIV {
+                    return None;
+                }
                 let span = i32::from(o.span());
                 let bottom = if o.bottom >= o.rest {
                     i32::from(rest) + span
@@ -425,6 +430,10 @@ impl Measured {
         }
     }
 }
+
+/// A partial save keeps a key's stored rest when the new one moved more than the span divided by this (12.5 %, the
+/// rest tracking's own limit, `frontend`).
+pub const REST_MOVE_DIV: u16 = 8;
 
 /// What `keep_measured` changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

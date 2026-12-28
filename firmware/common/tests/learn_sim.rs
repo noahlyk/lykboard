@@ -164,7 +164,7 @@ impl Sim {
             }
         }
         let down = self.down;
-        self.fe.note_down(&down);
+        self.fe.note_down(&down, &[self.act; NUM_KEYS]);
     }
 
     fn wait(&mut self, ms: usize) {
@@ -402,14 +402,16 @@ fn a_wrong_way_glitch_before_the_first_press_does_not_lock_the_key_backwards() {
 }
 
 #[test]
-fn presses_that_fall_short_shrink_the_span_until_they_type() {
+fn light_presses_of_a_confident_key_do_not_shrink_it() {
     for seed in 1..=10 {
         let mut s = taught(seed, 10);
-        // from now on only light presses, 60 % of the travel
+        let before = s.span(K);
+        // from now on only light presses, 60 % of the travel, at the steno point (900): deliberate half presses or
+        // brushes, not a span that is too large; they do not type and do not pull the span down
         let typed: Vec<bool> = (0..10).map(|_| s.press(K, 0.6)).collect();
-        let first = typed.iter().position(|&t| t).expect("never typed");
-        assert!(first <= 4, "seed {seed}: {typed:?}");
-        assert!(typed[first..].iter().all(|&t| t), "seed {seed}: {typed:?}");
+        assert!(typed.iter().all(|&t| !t), "seed {seed}: {typed:?}");
+        assert_eq!(s.span(K), before, "seed {seed}");
+        assert!(s.press(K, 1.0), "seed {seed}: a full press still types");
     }
 }
 
@@ -544,7 +546,7 @@ fn drift_is_followed_and_a_held_key_is_not_taken_for_rest() {
 }
 
 #[test]
-fn consistent_presses_lock_in_with_the_noise_and_spring_measured_then_short_presses_unlock() {
+fn consistent_presses_lock_in_with_the_noise_and_spring_measured_and_half_presses_do_not_unlock() {
     let mut s = Sim::board(11);
     s.wait(300);
     // the board's median needs eight confident keys first
@@ -579,13 +581,16 @@ fn consistent_presses_lock_in_with_the_noise_and_spring_measured_then_short_pres
     assert!(s.press(K, 1.0));
     s.press(K, 1.3);
     assert_eq!(s.span(K), cal.span());
-    // presses that stop at 70 % (the user lightened up): three in a row unlock it and it types them
+    // presses that stop at 70 % (half presses, brushes): never typed at 900, never unlock it, the span stays
     let typed: Vec<bool> = (0..6).map(|_| s.press(K, 0.7)).collect();
-    assert!(matches!(
+    assert!(typed.iter().all(|&t| !t), "{typed:?}");
+    assert!(!matches!(
         s.fe.take_event(),
         Some((K, KeyEvent::Unlocked { .. }))
     ));
-    assert!(typed[3..].iter().all(|&t| t), "{typed:?}");
+    assert_eq!(s.fe.learn_info(K).unwrap().state, LearnState::Locked);
+    assert_eq!(s.span(K), cal.span());
+    assert!(s.press(K, 1.0));
 }
 
 #[test]
@@ -848,13 +853,15 @@ fn a_key_locked_shallow_grows_to_its_real_bottom() {
 }
 
 #[test]
-fn a_locked_key_whose_presses_truly_do_not_type_recovers_in_a_few_presses() {
+fn a_manual_calibration_far_too_deep_is_flagged_not_thrown_away() {
     let mut s = Sim::board(505);
     s.wait(300);
-    let truth = -s.keys[K].span;
+    teach_others(&mut s, 10);
+    let median = f64::from(s.fe.median_span().unwrap());
+    // the key goes as deep as the board's typical key; its stored calibration says 50 % deeper (the steno point, 900)
+    s.keys[K].span = -median;
     let rest = s.fe.rest(K);
-    // a stale calibration 50 % deeper than the key goes, and the steno point (900)
-    let deep = ((1.5 * truth) as u16).min(rest - 1);
+    let deep = ((1.5 * median) as u16).min(rest - 1);
     s.fe.set_key(
         K,
         KeyCalibration::Calibrated(KeyCal {
@@ -864,11 +871,49 @@ fn a_locked_key_whose_presses_truly_do_not_type_recovers_in_a_few_presses() {
             noise_bottom: 8,
         }),
     );
-    let typed: Vec<bool> = (0..10).map(|_| s.press(K, 1.0)).collect();
-    assert!(typed[3..].iter().all(|&t| t), "{typed:?}");
-    assert!(s.fe.learning(K));
-    // presses that typed: a locked key is never unlocked by them, however light, at a low actuation point
+    let typed: Vec<bool> = (0..6).map(|_| s.press(K, 1.0)).collect();
+    assert!(typed.iter().all(|&t| !t), "{typed:?}");
+    // presses never throw a stored or manual calibration away: it stays, and says it no longer fits
+    let info = s.fe.learn_info(K).unwrap();
+    assert_eq!(info.state, LearnState::Locked);
+    assert_eq!(info.span, deep);
+    assert!(info.misfit);
+    assert!(s.fe.take_event().is_none_or(|(k, _)| k != K));
+}
+
+#[test]
+fn brushes_never_unlock_or_shrink_a_manual_calibration() {
+    let mut s = Sim::board(707);
+    s.wait(300);
+    teach_others(&mut s, 10);
+    let truth = (-s.keys[K].span) as u16;
+    let rest = s.fe.rest(K);
+    s.fe.set_key(
+        K,
+        KeyCalibration::Calibrated(KeyCal {
+            rest,
+            bottom: rest - truth,
+            noise: 8,
+            noise_bottom: 8,
+        }),
+    );
+    // brushing the key on the way to its neighbour, 45-50 % deep, at the steno point
+    for _ in 0..12 {
+        let to = s.rng.range(0.45, 0.5);
+        assert!(!s.press(K, to), "a brush typed");
+    }
+    let info = s.fe.learn_info(K).unwrap();
+    assert_eq!(info.state, LearnState::Locked);
+    assert_eq!(info.span, truth);
+    assert!(!info.misfit);
+    assert!(s.press(K, 1.0));
+}
+
+#[test]
+fn presses_that_typed_never_unlock_a_locked_key_at_a_low_actuation_point() {
     let mut s = taught(606, 4);
+    let truth = -s.keys[K].span;
+    let rest = s.fe.rest(K);
     s.act = 120;
     s.rel = 80;
     s.fe.set_key(
@@ -884,4 +929,73 @@ fn a_locked_key_whose_presses_truly_do_not_type_recovers_in_a_few_presses() {
         assert!(s.press(K, 0.4));
     }
     assert_eq!(s.fe.learn_info(K).unwrap().state, LearnState::Locked);
+}
+
+#[test]
+fn a_key_locked_by_the_learner_whose_full_presses_stop_typing_learns_again() {
+    let mut s = Sim::board(808);
+    s.wait(300);
+    teach_others(&mut s, 10);
+    let median = f64::from(s.fe.median_span().unwrap());
+    // the key locks in on its own at 1.2 x the board's typical span ...
+    s.keys[K].span = -1.2 * median;
+    let mut locked = false;
+    for _ in 0..60 {
+        let to = s.full();
+        s.press_with(&[K], to, 15, 80, 4);
+        s.wait(250);
+        while let Some((k, e)) = s.fe.take_event() {
+            locked |= k == K && matches!(e, KeyEvent::Locked { .. });
+        }
+        if locked {
+            break;
+        }
+    }
+    assert!(locked, "locked in");
+    // ... then goes only as deep as the typical key (its magnet moved): full presses, past the steno point on the
+    // board's scale, no longer type; three in a row and it learns again and types them
+    s.keys[K].span = -median;
+    let typed: Vec<bool> = (0..8).map(|_| s.press(K, 1.0)).collect();
+    assert!(
+        !typed[0],
+        "the scenario: the stale lock does not type: {typed:?}"
+    );
+    assert!(typed[4..].iter().all(|&t| t), "{typed:?}");
+    assert!(s.fe.learning(K));
+}
+
+#[test]
+fn a_magnet_held_next_to_the_board_for_a_minute_cannot_leave_a_key_down() {
+    let mut s = Sim::board(909);
+    s.wait(300);
+    let truth = (-s.keys[K].span) as u16;
+    let rest = s.fe.rest(K);
+    s.fe.set_key(
+        K,
+        KeyCalibration::Calibrated(KeyCal {
+            rest,
+            bottom: rest - truth,
+            noise: 8,
+            noise_bottom: 8,
+        }),
+    );
+    // a low actuation point (rapid trigger style), where a rest dragged off by the field would read as a press
+    s.act = 120;
+    s.rel = 80;
+    // a field that lifts every reading 600 LSB (the side a press never goes) for a minute
+    s.shift = 600.0;
+    s.wait(60_000);
+    // the rest followed, but never further than the drift limit (an eighth of the span) from the calibrated one
+    let limit = truth / 8;
+    assert!(
+        s.fe.rest(K).abs_diff(rest) <= limit + 2,
+        "rest {} calibrated {rest} limit {limit}",
+        s.fe.rest(K)
+    );
+    s.shift = 0.0;
+    // the field is gone: the key may read as a shallow press for a moment, but it lets go by itself
+    s.wait(12_000);
+    assert!(!s.down[K], "still down, depth {}", s.depth[K]);
+    assert!(s.depth[K] < s.rel, "depth {}", s.depth[K]);
+    assert!(s.press(K, 1.0), "and it types");
 }

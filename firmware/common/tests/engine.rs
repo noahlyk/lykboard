@@ -304,6 +304,22 @@ fn only_listed_pairs_are_touched_and_off_is_the_default() {
 }
 
 #[test]
+fn actuated_is_each_key_by_its_own_thresholds_before_socd() {
+    let mut s = Sim::new();
+    s.e.set_socd(1, 0, socd(SocdMode::Neutral, 0)).unwrap();
+    s.scan();
+    s.depth.fill(800);
+    let out = s.scan();
+    assert!(!out[A] && !out[B], "the pair is cancelled");
+    // the range learner hears that both keys actuated (SOCD only picked what goes out)
+    assert!(s.e.actuated(A) && s.e.actuated(B));
+    assert_eq!(s.e.actuation(A), KeyParams::typing().to_rt().actuation);
+    s.depth.fill(0);
+    s.scan();
+    assert!(!s.e.actuated(A));
+}
+
+#[test]
 fn activation_is_deferred_to_the_next_scan_and_ram_only() {
     let mut s = Sim::new();
     s.walk(A, 500);

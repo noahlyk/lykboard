@@ -408,3 +408,30 @@ fn the_settings_fingerprint_follows_settings_and_ignores_calibration() {
     assert_eq!(load(&f).unwrap().profiles, &p3[..]);
     assert_ne!(settings_fingerprint(&load(&f).unwrap()), first);
 }
+
+#[test]
+fn the_settings_fingerprint_ignores_the_measured_spring_speeds() {
+    use steno_common::knob::KnobSettings;
+    use steno_common::protocol_knob as knobp;
+    let img = Image {
+        seq: 1,
+        cal: &[],
+        profiles: &[1, 2, 3],
+        keymaps: &[4, 5],
+        board: Board::default(),
+        leds: &[],
+        knobs: &[],
+    };
+    let mut s = KnobSettings::DEFAULT;
+    let a = knobp::to_page(&s);
+    // the range learner timed a spring: a measurement, not a setting
+    s.speeds[3] = 200;
+    let b = knobp::to_page(&s);
+    assert_ne!(a, b);
+    let fp = |k: &[u8]| settings_fingerprint(&Image { knobs: k, ..img });
+    assert_eq!(fp(&a), fp(&b));
+    // a tuning is a setting
+    let mut c = a;
+    c[knobp::SPEEDS_AT - 1] ^= 1;
+    assert_ne!(fp(&a), fp(&c));
+}

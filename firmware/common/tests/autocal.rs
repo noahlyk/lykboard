@@ -83,6 +83,7 @@ fn learn_status_and_wipe_round_trip() {
         state: LearnState::Confident as u8,
         way: LearnEntry::WAY_RISING,
         settled: true,
+        misfit: true,
         rest: 2000,
         span: 1234,
         estimate: 1300,
@@ -226,6 +227,7 @@ fn ending_a_calibration_early_keeps_every_rest_and_the_bottoms_of_the_keys_done(
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn what_an_early_end_measured_merges_into_the_calibration_in_use() {
     use steno_common::calib::{Kept, Measured, keep_measured};
     let mut cal = Calibration::from_page(&CalPage {
@@ -262,6 +264,14 @@ fn what_an_early_end_measured_merges_into_the_calibration_in_use() {
         rest: 800,
         noise: 4,
     }; // rising: the bottom would pass the rail
+    m[5] = Measured::Rest {
+        rest: 1620,
+        noise: 60,
+    }; // noisy: a hand near it during the hands-off step
+    m[6] = Measured::Rest {
+        rest: 1800,
+        noise: 6,
+    }; // moved 200 of a 1200 span: more than an eighth
     let before = cal.clone();
     let kept = keep_measured(&mut cal, &m);
     // a calibrated key with its rest only: new rest and noise, span and held-down noise kept
@@ -292,6 +302,9 @@ fn what_an_early_end_measured_merges_into_the_calibration_in_use() {
     assert_eq!(cal.keys[12], KeyCalibration::Calibrated(pressed));
     // learning or disabled with a rest only: unchanged
     assert_eq!(cal.keys[11], before.keys[11]);
+    // a noisy or far-moved new rest is refused: the stored entry stays whole
+    assert_eq!(cal.keys[5], before.keys[5]);
+    assert_eq!(cal.keys[6], before.keys[6]);
     // the moved bottom clamps at the rail; still a plausible span, so it is kept
     assert_eq!(
         cal.keys[13],
@@ -303,7 +316,8 @@ fn what_an_early_end_measured_merges_into_the_calibration_in_use() {
         })
     );
     assert_eq!(kept.bottom, 3);
-    assert_eq!(kept.rest as usize, NUM_KEYS - 1);
+    assert_eq!(kept.rest as usize, NUM_KEYS - 3);
+    assert!(!kept.changed(5) && !kept.changed(6));
     assert!(!kept.changed(11) && kept.changed(0) && kept.changed(13));
     assert_eq!(Kept::counts(kept.detail()), (kept.rest, kept.bottom));
     // a rest so far off that the kept span would not fit the ADC: the old entry stays

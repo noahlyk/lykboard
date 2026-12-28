@@ -142,6 +142,21 @@ impl Engine {
         &self.out
     }
 
+    /// Key `i` actuated at the last `process` by its own thresholds (rapid trigger, the noise floor, the confirm scan),
+    /// before SOCD, binds or WASD masking pick what goes out: what the range learner counts as "typed".
+    pub const fn actuated(&self, i: usize) -> bool {
+        if self.confirm {
+            self.conf[i]
+        } else {
+            self.rt[i].pressed()
+        }
+    }
+
+    /// Key `i`'s actuation point in force, thousandths of travel after the dead zones.
+    pub const fn actuation(&self, i: usize) -> u16 {
+        self.cfg[i].actuation
+    }
+
     /// Calibrated depths after the dead zones of the last `process`, 0..=`TRAVEL_FULL`.
     pub const fn scaled(&self) -> &[u16; NUM_KEYS] {
         &self.scaled

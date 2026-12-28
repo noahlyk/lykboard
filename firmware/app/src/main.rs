@@ -149,6 +149,8 @@ bind_interrupts!(struct LedIrqs {
 const VERSION: &str = env!("STENO_FW_VERSION");
 /// Calibration is abandoned after this long without a request from the host tool.
 const CAL_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+/// The vendor task's beat (`vendor_tick`).
+const VENDOR_TICK: Duration = Duration::from_secs(2);
 
 /// State shared between the scan task and the vendor task.
 struct Shared {
@@ -1062,6 +1064,13 @@ async fn scan_task(
             // is about the fingers, whatever was taken.
             #[cfg_attr(not(feature = "wireless"), allow(unused_mut))]
             let mut scanned = *s.profiles.engine.process(&s.distance);
+            // The range learner judges presses by whether the key actuated by its own thresholds, before SOCD, the
+            // Fn gestures or the radio take keys out (a key they consumed did type) (`frontend::note_down`).
+            let actuated: [bool; NUM_KEYS] =
+                core::array::from_fn(|i| s.profiles.engine.actuated(i));
+            let actuation: [u16; NUM_KEYS] =
+                core::array::from_fn(|i| s.profiles.engine.actuation(i));
+            s.front.note_down(&actuated, &actuation);
             // Fn + Space, three taps in a row: the raw profile (one tap leaves it). Read from the physical keys, before
             // the radio takes its chords out.
             let raw_tap = if boot || calibrating {
@@ -1087,8 +1096,6 @@ async fn scan_task(
             }
             // the keys the fingers hold, whatever the profile does with them (a key's mode is latched at key-down)
             let fingers = scanned;
-            // the range learner judges presses by whether they typed (`frontend::note_down`)
-            s.front.note_down(&fingers);
             // `any_down` feeds the wireless power plan and the dry-mode hold-off
             #[cfg_attr(not(feature = "wireless"), allow(unused_variables))]
             let steno::Scan {
@@ -1360,6 +1367,20 @@ fn release_all() {
     queue_mouse(MouseReport::ZERO);
 }
 
+/// The vendor task's beat: a calibration whose host went quiet for `CAL_IDLE_TIMEOUT` (calib killed, cable out) is
+/// aborted, so the board does not stay mute (it types nothing while calibrating); the learner's store is written
+/// when a save is due (`autocal::maybe_store`).
+fn vendor_tick(store: &mut store::Store, last_request: Instant) {
+    if last_request.elapsed() >= CAL_IDLE_TIMEOUT {
+        with_shared(|s| {
+            if s.calibrator.phase() != Phase::Idle {
+                s.calibrator.abort();
+            }
+        });
+    }
+    autocal::maybe_store(store);
+}
+
 #[embassy_executor::task]
 async fn vendor_task(
     rw: HidReaderWriter<'static, UsbDriver, VENDOR_REPORT_LEN, VENDOR_REPORT_LEN>,
@@ -1367,21 +1388,30 @@ async fn vendor_task(
 ) -> ! {
     let (mut reader, mut writer) = rw.split();
     let mut buf = [0u8; VENDOR_REPORT_LEN];
+    let mut last_request = Instant::now();
+    // The vendor task's own beat (`vendor_tick`): not reset by requests, so a host that polls all the time
+    // (keymux's heartbeat) or no USB at all does not hold off the learner's saves or the calibration timeout.
+    let mut next_tick = Instant::now() + VENDOR_TICK;
     loop {
-        // The calib tool polls every few hundred ms while calibrating. If it goes quiet (killed, unplugged
-        // cable), abort, so the board does not stay mute (it types nothing during calibration). Events for the host
-        // go out in between requests.
+        // Events for the host go out in between requests.
         match select4(
             reader.read(&mut buf),
-            Timer::after(CAL_IDLE_TIMEOUT),
+            Timer::at(next_tick),
             EVENTS.receive(),
             steno::OUT.wait(),
         )
         .await
         {
-            Either4::First(Ok(n)) if n > 0 => {}
+            Either4::First(Ok(n)) if n > 0 => last_request = Instant::now(),
             Either4::First(_) => {
-                reader.ready().await;
+                // not configured (no USB, wireless on battery): wait for it, and keep the beat meanwhile
+                if matches!(
+                    select(reader.ready(), Timer::at(next_tick)).await,
+                    Either::Second(())
+                ) {
+                    vendor_tick(&mut store, last_request);
+                    next_tick = Instant::now() + VENDOR_TICK;
+                }
                 continue;
             }
             Either4::Fourth(()) => {
@@ -1396,12 +1426,8 @@ async fn vendor_task(
                 continue;
             }
             Either4::Second(()) => {
-                with_shared(|s| {
-                    if s.calibrator.phase() != Phase::Idle {
-                        s.calibrator.abort();
-                    }
-                });
-                autocal::maybe_store(&mut store);
+                vendor_tick(&mut store, last_request);
+                next_tick = Instant::now() + VENDOR_TICK;
                 continue;
             }
             Either4::Third(e) => {
@@ -1801,6 +1827,7 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                             state: l.state as u8,
                             way: LearnEntry::way_code(l.way),
                             settled: l.settled,
+                            misfit: l.misfit,
                             rest: s.front.rest(i),
                             span: l.span,
                             estimate: l.estimate,

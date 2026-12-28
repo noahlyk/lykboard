@@ -36,6 +36,8 @@ const MAGIC: [u8; 4] = *b"STKN";
 const VERSION: u16 = 1;
 const HEADER_LEN: usize = 8;
 const CRC_AT: usize = HEADER_LEN + NUM_TUNES * TUNE_LEN + NUM_KEYS;
+/// Where the measured spring speeds start in a page (`NUM_KEYS` bytes, then the CRC): what is not a setting.
+pub const SPEEDS_AT: usize = CRC_AT - NUM_KEYS;
 pub const PAGE_LEN: usize = CRC_AT + 4;
 /// Speeds in one answer.
 pub const SPEEDS_PER_REPORT: usize = 60;

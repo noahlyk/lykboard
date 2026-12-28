@@ -207,9 +207,11 @@ pub enum Request {
         partial: bool,
     },
     CalAbort,
-    /// End the press phase early: store only the keys done so far in this run (`Progress::done`), every other key
-    /// keeps its calibration (or keeps learning). `Ack` detail = the keys stored; `KeysMissing` while none is done,
-    /// `WrongPhase` outside the press phase. `CalAbort` still discards the run.
+    /// The partial save: end a calibration early and keep what finished (`calib::keep_measured`): every key's rest
+    /// once the rest phase is done, the bottom of each key pressed and leant on (`Calibrator::key_leant`); every other
+    /// key keeps its calibration (or keeps learning). `Ack` `Ok` with detail = keys with a new rest << 8 | keys with a
+    /// new bottom (0 when nothing changed, nothing written); `WrongPhase` before the rest phase has finished (the run
+    /// goes on); `FlashError`. `CalAbort` still discards the run.
     CalSaveDone,
     /// Erase the stored calibration (the board falls back to power-up rest levels).
     CalReset,
@@ -823,7 +825,8 @@ pub mod flag {
 ///
 /// Wire layout, `LEARN_ENTRY` bytes: state u8 (0 = disabled; else
 /// `learn::LearnState`: 1 learning, 2 confident, 3 clamped, 4 locked), direction u8 (bits 0-1: 0 unknown, 1 rising,
-/// 2 falling; bit 7: the rest level is trusted), rest u16, span in use u16, the key's own estimate u16, accepted
+/// 2 falling; bit 6: a stored or manual calibration no longer fits, presses past the actuation point did not type
+/// (`misfit`); bit 7: the rest level is trusted), rest u16, span in use u16, the key's own estimate u16, accepted
 /// presses since plug-in u16, rest noise u8, held-down noise u8 (both LSB peak to peak over a 9.5 ms window,
 /// saturating at 255; 0 = not measured yet), spring speed u8 (thousandths of travel per ms, 80 % to 20 %; 0 = not
 /// timed yet).
@@ -832,6 +835,8 @@ pub struct LearnEntry {
     pub state: u8,
     pub way: u8,
     pub settled: bool,
+    /// `learn::Learner::misfit`
+    pub misfit: bool,
     pub rest: u16,
     pub span: u16,
     pub estimate: u16,
@@ -1069,7 +1074,9 @@ impl Response {
                 for (n, k) in keys.iter().enumerate() {
                     let o = LEARN_AT + n * LEARN_ENTRY;
                     b[o] = k.state;
-                    b[o + 1] = (k.way & 0b11) | if k.settled { 0x80 } else { 0 };
+                    b[o + 1] = (k.way & 0b11)
+                        | if k.settled { 0x80 } else { 0 }
+                        | if k.misfit { 0x40 } else { 0 };
                     put16(&mut b, o + 2, k.rest);
                     put16(&mut b, o + 4, k.span);
                     put16(&mut b, o + 6, k.estimate);
@@ -1465,6 +1472,7 @@ impl Response {
                         state: b[o],
                         way: b[o + 1] & 0b11,
                         settled: b[o + 1] & 0x80 != 0,
+                        misfit: b[o + 1] & 0x40 != 0,
                         rest: get16(b, o + 2),
                         span: get16(b, o + 4),
                         estimate: get16(b, o + 6),
