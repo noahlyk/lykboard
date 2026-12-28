@@ -111,7 +111,8 @@ const OLD_PRACTICE_COLOR: Rgb = Rgb::new(170, 0, 255);
 pub struct LedConfig {
     /// Master switch (the load switch stays off when false).
     pub enabled: bool,
-    /// Global brightness, 0 to [`LedConfig::MAX_BRIGHTNESS`] (linear, before gamma); a higher value is clamped.
+    /// Global brightness, [`LedConfig::MIN_BRIGHTNESS`] to [`LedConfig::MAX_BRIGHTNESS`] (linear, before gamma); a
+    /// value outside is clamped. Off is [`Self::enabled`], never a brightness.
     pub brightness: u8,
     pub mode: Mode,
     pub colors: [Rgb; SLOTS],
@@ -141,9 +142,13 @@ impl LedConfig {
     /// The top of the brightness range: eight steps up from off. After the gamma it is about half the light of the
     /// old top (255), which was far too bright; the current cap rules below it as always.
     pub const MAX_BRIGHTNESS: u8 = 192;
+    /// The bottom of the range: the knob and the brightness keys never go under it (off is the toggle). The lowest
+    /// step at which a full channel is more than one whole count (255 * (24/255)^2.2 = 1.4, dithered as 1.5), so the
+    /// board is dim but plainly lit; one [`Self::BRIGHTNESS_STEP`].
+    pub const MIN_BRIGHTNESS: u8 = 24;
 
-    /// One step up or down, clamped to 0 ..= [`Self::MAX_BRIGHTNESS`] (never wraps; a value above the top, from an
-    /// old page, comes down to it).
+    /// One step up or down, clamped to [`Self::MIN_BRIGHTNESS`] ..= [`Self::MAX_BRIGHTNESS`] (never wraps; a value
+    /// outside comes into it).
     pub const fn step_brightness(&mut self, up: bool) {
         let b = if up {
             self.brightness.saturating_add(Self::BRIGHTNESS_STEP)
@@ -152,23 +157,25 @@ impl LedConfig {
         };
         self.brightness = if b > Self::MAX_BRIGHTNESS {
             Self::MAX_BRIGHTNESS
+        } else if b < Self::MIN_BRIGHTNESS {
+            Self::MIN_BRIGHTNESS
         } else {
             b
         };
     }
 
-    /// One knob step of the brightness (`knob:ledup` / `leddown`): fine, so a held knob sweeps 0 to the top in
-    /// 48 steps. The brightness is a perceptual scale (the gamma follows it), so equal steps look about equal; the shown
+    /// One knob step of the brightness (`knob:ledup` / `leddown`): fine, so a held knob sweeps the range in
+    /// 42 steps. The brightness is a perceptual scale (the gamma follows it), so equal steps look about equal; the shown
     /// brightness also glides between them (`engine::GLIDE_MS`).
     pub const KNOB_STEP: u8 = 4;
 
-    /// `steps` knob steps up (positive) or down, clamped to 0 ..= [`Self::MAX_BRIGHTNESS`] (never wraps).
+    /// `steps` knob steps up (positive) or down, clamped to the range (never wraps).
     pub const fn nudge_brightness(&mut self, steps: i32) {
         let b =
             (self.brightness as i32).saturating_add(steps.saturating_mul(Self::KNOB_STEP as i32));
         let top = Self::MAX_BRIGHTNESS as i32;
-        self.brightness = if b < 0 {
-            0
+        self.brightness = if b < Self::MIN_BRIGHTNESS as i32 {
+            Self::MIN_BRIGHTNESS
         } else if b > top {
             Self::MAX_BRIGHTNESS
         } else {
@@ -176,11 +183,14 @@ impl LedConfig {
         };
     }
 
-    /// The settings with the brightness and the cap inside their limits ([`Self::MAX_BRIGHTNESS`],
-    /// [`MAX_TOTAL_MA`]). Everything that comes from outside (the stored page, a host's `Set`) goes through this.
+    /// The settings with the brightness and the cap inside their limits ([`Self::MIN_BRIGHTNESS`],
+    /// [`Self::MAX_BRIGHTNESS`], [`MAX_TOTAL_MA`]). Everything that comes from outside (the stored page, a host's `Set`) goes through this.
     pub const fn clamped(mut self) -> Self {
         if self.brightness > Self::MAX_BRIGHTNESS {
             self.brightness = Self::MAX_BRIGHTNESS;
+        }
+        if self.brightness < Self::MIN_BRIGHTNESS {
+            self.brightness = Self::MIN_BRIGHTNESS;
         }
         if self.cap_ma as u32 > MAX_TOTAL_MA {
             self.cap_ma = MAX_TOTAL_MA as u16;
@@ -190,7 +200,9 @@ impl LedConfig {
 
     /// Inside the limits already (what [`Self::clamped`] would leave unchanged).
     pub const fn valid(&self) -> bool {
-        self.brightness <= Self::MAX_BRIGHTNESS && self.cap_ma as u32 <= MAX_TOTAL_MA
+        self.brightness >= Self::MIN_BRIGHTNESS
+            && self.brightness <= Self::MAX_BRIGHTNESS
+            && self.cap_ma as u32 <= MAX_TOTAL_MA
     }
 }
 
@@ -245,7 +257,8 @@ impl LedConfig {
 
     /// `None` for nothing stored (all 0xFF), another version, a bad CRC or an unknown mode or sync: the caller uses
     /// [`LedConfig::DEFAULT`]. A brightness or cap above the limits (a page saved by older firmware) is clamped, so the
-    /// rest of the page is kept.
+    /// rest of the page is kept. A brightness of 0 (older firmware's "dark") loads as switched off, so the toggle turns
+    /// the LEDs on at the bottom of the range.
     pub fn from_page(p: &[u8]) -> Option<Self> {
         let p = p.get(..PAGE_LEN)?;
         if p[0..4] != PAGE_MAGIC || p[4] != PAGE_VERSION {
@@ -262,7 +275,7 @@ impl LedConfig {
             colors[SLOTS - 1] = DEFAULT_COLORS[SLOTS - 1];
         }
         let cfg = Self {
-            enabled: p[5] & 1 != 0,
+            enabled: p[5] & 1 != 0 && p[6] != 0,
             brightness: p[6],
             mode: Mode::from_u8(p[7])?,
             idle_minutes: p[8],

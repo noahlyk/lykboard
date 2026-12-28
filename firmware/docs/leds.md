@@ -148,7 +148,7 @@ LED** with everything off is an assumption (a distributor listing, not the datas
   one unit load, 100 mA, unless the hub is self-powered). On such a hub set `leds set --cap 40` (or `leds off`); the
   board itself already declares 500 mA, so this is only a guard for the LEDs. Not detected.
 - An all-black frame still costs the quiescent figure (about 36 mA) while the load switch is on, so the switch goes off when the
-  LEDs are disabled, at brightness 0, idle, or suspended.
+  LEDs are disabled, idle, or suspended (a brightness edit lights them for as long as it lasts).
 
 Worst cases from the tests: every look the engine draws (solid white on every key, every key pressed to the bottom and
 held as a modifier, the Fn layer lit, Caps, the calibration blink and run, the depth view, the test pattern, the DFU
@@ -176,10 +176,27 @@ Lowest priority first; higher rows draw over lower ones.
 | error | whole board red, 4 Hz, 3 s: scan failure (all keys released), a failed flash write |
 | bootloader request (Fn+B, `calib bootloader`) | white / blue at 8 Hz for the 45 ms before the reboot (about one frame; the bootloader itself keeps the LEDs off: the reset drops `LED_EN`) |
 | test pattern | whole board, 15 s, `leds test` |
-| rescue light (Fn tapped twice, pressed again and held) | replaces the mode base, steno look and depth view: the Fn layer's keys in their usual colours, the LED keys white, the rest dark, at no less than brightness 96 (`engine::RESCUE_BRIGHTNESS`), with the LEDs off, at 0, in `dark` mode or idle too. Letting go shows what was there; no setting changes and nothing is saved. Still needs a configured, awake USB (off the cable: the power tier allowing LEDs) and stays under the current cap. About 89 mA estimated, 46 mA of it the 76 chips at rest (48 mA in raw, which has no Fn layer keys to show). While held, brighter and LEDs on / off switch the LEDs visibly back on (from below 96, brighter goes to 120), and that stays. The Fn taps count as key activity, so idle-faded LEDs are awake afterwards |
+| brightness edit (a `knob:ledup` / `leddown` key held, or a brighter / dimmer key, and about 1.4 s after) | the edited brightness is what shows, whatever would hide it: LEDs switched off, idle-faded or in `dark` mode light up (dark mode as `solid`, the profile colour) and go back afterwards; the rescue light stands back. **The meter** ([below](#brightness-knob)) covers row R5. Alerts, test patterns, the depth view and a running calibration still cover the board. A key press wakes idle-faded LEDs as always, so after an edit they stay on for the idle time |
+| end of the brightness range | **T3 only**: blinks towards dark while a knob key pushes past the limit ([below](#brightness-knob)); over the calibration-needed pulse |
+| board being updated | **T3 only**, over everything on it: magenta / black at 4 Hz (brightness 160 at least) while the brain is updated or recovered over the link (`brain flash`, `brain recover`, a dictionary or lexicon push; stops on the end, an abort, a failed step, ROM exit, or 10 s after an abandoned session), and from the DFU alert to the reset (about 45 ms, so only the magenta half shows). Switched-off LEDs and an unconfigured or suspended USB still keep it dark. The bootloader drives no LEDs |
+| rescue light (Fn tapped twice, pressed again and held) | replaces the mode base, steno look and depth view: the Fn layer's keys in their usual colours, the LED keys white, the rest dark, at no less than brightness 96 (`engine::RESCUE_BRIGHTNESS`), with the LEDs off, in `dark` mode or idle too. Letting go shows what was there; no setting changes and nothing is saved. Still needs a configured, awake USB (off the cable: the power tier allowing LEDs) and stays under the current cap. About 89 mA estimated, 46 mA of it the 76 chips at rest (48 mA in raw, which has no Fn layer keys to show). While held, LEDs on / off switches the LEDs visibly back on (at 96 at least), and that stays. A brightness edit (below) takes precedence: the rescue light stands back and nothing is raised or switched. The Fn taps count as key activity, so idle-faded LEDs are awake afterwards |
 
 Alerts, calibration states, test patterns and the depth view are drawn at a brightness of at least 160 so they show at
 low settings.
+
+### Brightness knob
+
+The range is 24 to 192 (`LedConfig::MIN_BRIGHTNESS`, `MAX_BRIGHTNESS`): no brightness is off, only the on / off key
+and `leds off` are. At 24 a full channel is 1.4 counts (dithered as 1.5): dim, plainly lit. A lower value from a host
+or a config is raised to 24; a stored page with brightness 0 (older firmware) loads switched off.
+
+- **Meter:** R5C1 to R5C13 (left to right) show where the brightness is in the range (24 = 0 %, 192 = 100 %). Keys
+  left of the fill point are full, keys right of it dark, the one it falls in at the fractional part, perceptually
+  (74 %: nine keys full, the tenth at 62 %, three dark), dithered. It is drawn in the profile's colour (steno look:
+  amber, blue, purple in thirds) at brightness 96 at least, under the current cap. It stays 1 s after the last change,
+  then fades over 0.4 s.
+- **At an end:** while a knob key is held against the limit it pushes into, T3 blinks: about 0.7 s a blink down to
+  half for a light press, 0.14 s down to dark for a deep one.
 
 ### Ambient modes: `wave`, `aurora`, `ripple`
 
@@ -283,16 +300,16 @@ dither shows it in quarter counts. The gamma is a power law, so every channel ke
 at every brightness, each channel's average within an eighth of a count of the exact value (8 bits alone: half a
 count; `the_dithered_colour_keeps_its_hue`). The old path scaled the 8-bit value first and then sent each channel
 through the gamma table on its own, lifting any channel that rounded to 0 to 1: a dim red-orange (`ff1800`) turned
-orange, a dim blue went cyan. A lit colour never goes dark while the brightness is not 0: below one count on its
+orange, a dim blue went cyan. A lit colour never goes dark while the brightness is not 0 (a level inside the engine; the setting is never under 24): below one count on its
 strongest channel the colour is held at its dimmest step, the strongest channel at one steady count and the others at
 their share of it (rounded to 8 bits that is the old rule: the strongest at 1, any with half its share at 1). The cap
 then scales the whole frame in 1/65536 (`power::FULL`).
 
 **Smooth changes:** the brightness the frames show glides to the setting (`engine::GLIDE_MS`, 80 ms time constant), in
 1/256 steps of the scale, so the knob's steps and a jump from a host read as one ramp. The knob (Fn+U / Fn+I,
-`knob:leddown` / `ledup`) moves the setting in fine steps of 4 (`LedConfig::KNOB_STEP`: 48 from off to the top): a
-light press is one step, held deep it repeats up to 28 a second (about 1.7 s for the whole sweep; the knob's usual
-depth curve and spin-up, `knob set led ...` tunes it), and it stops at 0 and at 192. The key actions `led:up` /
+`knob:leddown` / `ledup`) moves the setting in fine steps of 4 (`LedConfig::KNOB_STEP`: 42 from the bottom to the top): a
+light press is one step, held deep it repeats up to 28 a second (about 1.5 s for the whole sweep; the knob's usual
+depth curve and spin-up, `knob set led ...` tunes it), and it stops at 24 and at 192. The key actions `led:up` /
 `led:down` still step by 24 (`BRIGHTNESS_STEP`). The glide works in 1/256 steps of the scale and the light follows
 in quarter counts ([dithering](#dithering-finer-than-8-bits)), so the dim end of the sweep changes in about four times
 as many steps as before: holding the knob from 8 to the top, a dim key's largest change in one frame is 20-25 % of its

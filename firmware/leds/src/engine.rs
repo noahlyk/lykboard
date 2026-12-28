@@ -17,6 +17,15 @@
 //! 3. key glow: proportional to the depth, instant on press, fading tail
 //! 4. a held modifier key: white, full
 //! 5. calibration while it runs: each key is red until done, then green
+//!
+//! While the brightness is being edited (a knob key held, and the meter's tail) the edited value is what shows: the
+//! rescue light stands back, and LEDs that are switched off, idle or in `dark` mode light up (dark mode as `solid`).
+//! Alerts, test patterns, the depth view and a running calibration still cover the board.
+//!
+//! An update of the board ([`Engine::flashing`], or the DFU alert) blinks T3 magenta over all of it.
+//!
+//! While the brightness is being adjusted, [`crate::knob_ui`] draws its meter and end blink over 1-4.
+//!
 //! 6. alerts (error: red 4 Hz, DFU: white/blue 8 Hz) and the host's test patterns, over everything
 //!
 //! In the steno slot the base (1) is [`crate::steno_look`]: only the steno keys lit, in keymux's overlay colours, the
@@ -33,9 +42,10 @@
 //! lasts (the settings, the glow tails), so leaving it shows exactly what would have shown without it.
 
 use crate::NUM_LEDS;
-use crate::color::{Frame, Frame16, Rgb};
+use crate::color::{Frame, Frame16, Rgb, Rgb16};
 use crate::config::{LedConfig, Mode, SLOTS};
 use crate::fx::{self, Pos, Ripples};
+use crate::knob_ui::KnobUi;
 use crate::power;
 use crate::steno_look::{Look, StenoLook};
 
@@ -268,6 +278,11 @@ pub const RESCUE_LED_KEY: Rgb = Rgb::WHITE;
 /// Alert/test brightness floor (also calibration while it runs).
 const OVERLAY_MIN_BRIGHTNESS: u8 = 160;
 
+/// The update indicator's colour (the missing-texture magenta) ...
+pub const FLASH_COLOUR: Rgb = Rgb::new(255, 0, 255);
+/// ... and one magenta-black round of it: 4 Hz.
+pub const FLASH_PERIOD_MS: u32 = 250;
+
 const AMBER: Rgb = Rgb::new(255, 120, 0);
 /// Calibration needed: level (of 255, before the brightness and gamma) of the amber the indicator key pulses to.
 pub const CAL_LEVEL: u8 = 70;
@@ -291,6 +306,8 @@ pub struct Plan {
 
 #[derive(Clone, Copy, Debug)]
 struct Ctx {
+    /// The brightness is being edited ([`KnobUi::editing`]): no rescue light, and dark mode shows the profile.
+    editing: bool,
     now: u32,
     decay: u16,
     /// Brightness including the fade, in 1/256 steps (0 ..= 255 * 256; `gamma::scale_lit`).
@@ -320,7 +337,17 @@ pub struct Engine {
     ripples: Ripples,
     /// The steno slot's look: its keys and the stroke in progress.
     pub steno: StenoLook,
+    /// The brightness meter and the end-of-range blink ([`crate::knob_ui`]).
+    pub knob_ui: KnobUi,
     ctx: Ctx,
+    /// The board is being updated (the brain over the link); [`Alert::Dfu`] counts too. [`Engine::flash_key`] then
+    /// alternates [`FLASH_COLOUR`] and black, over everything, at no less than the alerts' brightness. The USB state,
+    /// the master switch and the current cap rule as for any alert.
+    pub flashing: bool,
+    /// The LED that shows it (chain index; [`knob_ui::NO_KEY`](crate::knob_ui::NO_KEY): none).
+    pub flash_key: u8,
+    /// Since when the update shows.
+    flash_since: Option<u32>,
     /// The brightness the frames show, in 1/256 steps: it glides to the setting ([`GLIDE_MS`]).
     shown: u32,
     shown_set: bool,
@@ -384,7 +411,12 @@ impl Engine {
             prev_pressed: 0,
             ripples: Ripples::new(),
             steno: StenoLook::new(),
+            knob_ui: KnobUi::new(),
+            flashing: false,
+            flash_key: crate::knob_ui::NO_KEY,
+            flash_since: None,
             ctx: Ctx {
+                editing: false,
                 now: 0,
                 decay: 1,
                 k: 0,
@@ -451,16 +483,27 @@ impl Engine {
         {
             self.test = None;
         }
+        // While the brightness is being edited the board shows the edited value, whatever would hide it
+        let editing = self.knob_ui.editing(now);
+        let rescue = inp.rescue && !editing;
         let active = inp.pressed != 0 || inp.depth.iter().any(|&d| d >= GLOW_FLOOR * 2);
         if active {
             self.last_activity = now;
         }
         let idle = cfg.idle_minutes != 0
             && now.wrapping_sub(self.last_activity) >= u32::from(cfg.idle_minutes) * 60_000;
-        let special = self.alert.is_some() || self.test.is_some() || inp.depth_view;
+        if self.flashing || matches!(self.alert_now(), Some(Alert::Dfu)) {
+            self.flash_since.get_or_insert(now);
+        } else {
+            self.flash_since = None;
+        }
+        let special = self.alert.is_some()
+            || self.test.is_some()
+            || inp.depth_view
+            || self.flash_since.is_some();
         // An alert, a test or the depth view shows whatever the brightness and the idle limit say (the master switch
         // and the USB state can always hide it).
-        let lit = cfg.enabled && ((cfg.brightness > 0 && !idle) || special);
+        let lit = editing || (cfg.enabled && ((cfg.brightness > 0 && !idle) || special));
         let usb_ok = inp.usb == Usb::Configured;
         let target = if lit && usb_ok { 1000 } else { 0 };
         if inp.usb == Usb::Suspended || inp.usb == Usb::Unconfigured {
@@ -474,7 +517,11 @@ impl Engine {
             };
         }
         // the rescue light does not move `level`: letting go gives back the fade as it would have been
-        let power = usb_ok && (inp.rescue || target > 0 || self.level > 0);
+        // an edit shows at once, without the fade in; afterwards the usual fade takes the board back
+        if editing && usb_ok {
+            self.level = 1000;
+        }
+        let power = usb_ok && (rescue || target > 0 || self.level > 0);
         if power {
             self.powered_since.get_or_insert(now);
         } else {
@@ -514,15 +561,17 @@ impl Engine {
         };
         self.shown_set = true;
         // The rescue light is drawn over the setting's glide and the fade without moving either: at least its floor,
-        // at once. A switched-off board counts as brightness 0.
-        let (shown, level) = if inp.rescue {
+        // at once. A switched-off board counts as dark.
+        let (shown, level) = if rescue {
             let set = if cfg.enabled { self.shown } else { 0 };
             (set.max(u32::from(RESCUE_BRIGHTNESS) << 8), 1000)
         } else {
             (self.shown, self.level)
         };
+        self.knob_ui.begin(cfg, inp.slot, now, self.shown, level);
         let k = |b: u32| (b * level / 1000) as u16;
         self.ctx = Ctx {
+            editing,
             now,
             decay: (dt * 1000 / TAIL_MS).max(u32::from(dt > 0)) as u16,
             k: k(shown),
@@ -562,6 +611,15 @@ impl Engine {
         out: &mut Frame16,
     ) {
         let ctx = self.ctx;
+        let mut cfg = *cfg;
+        let mut inp = Inputs { ..*inp };
+        if ctx.editing {
+            inp.rescue = false;
+            if cfg.mode == Mode::Dark {
+                cfg.mode = Mode::Solid;
+            }
+        }
+        let (cfg, inp) = (&cfg, &inp);
         let steno = self.steno.frame(cfg, inp.slot, ctx.now);
         for i in first..last.min(NUM_LEDS) {
             let d = inp.depth[i].min(1000);
@@ -592,6 +650,16 @@ impl Engine {
             };
             // gamma and the brightness in one step, the colour as a whole (`gamma::scale_lit`)
             out.0[i] = crate::gamma::scale_lit16(c, if overlay { ctx.k_overlay } else { ctx.k });
+            // the knob's meter and end blink: over the normal look, under alerts, tests, the depth view and a
+            // running calibration
+            if !overlay && !matches!(inp.cal, CalState::Running(_)) {
+                out.0[i] = self.knob_ui.apply(i, out.0[i]);
+            }
+            if let Some(since) = self.flash_since
+                && i == self.flash_key as usize
+            {
+                out.0[i] = flash_colour(self.shown, ctx.now.wrapping_sub(since));
+            }
         }
     }
 
@@ -645,6 +713,17 @@ impl Engine {
         self.last_ma = total_ua.div_ceil(1000);
         self.last_ma
     }
+}
+
+/// The update indicator `t` ms after it started: [`FLASH_COLOUR`] for the first half of every [`FLASH_PERIOD_MS`],
+/// black for the second, at the alert brightness at least and without the idle fade.
+const fn flash_colour(shown: u32, t: u32) -> Rgb16 {
+    if t % FLASH_PERIOD_MS >= FLASH_PERIOD_MS / 2 {
+        return Rgb16::BLACK;
+    }
+    let min = (OVERLAY_MIN_BRIGHTNESS as u32) << 8;
+    let level = if shown > min { shown } else { min };
+    crate::gamma::scale_lit16(FLASH_COLOUR, level as u16)
 }
 
 const fn test_colour(pattern: u8, i: usize, count: usize, t: u32) -> Rgb {

@@ -86,7 +86,7 @@ is a keymux field, below).
   `reach` is a percent of travel (30-100).
 - SOCD `mode`: `Off`, `Neutral`, `LastInputWins`, `FirstInputWins`, `DepthWins`. WASD `mode`: `Digital`, `Analog`.
   Bind `when`: `Down`, `Up`, `Held`. Key mode: `Normal`, `Stream`, `Raw`. LED `mode`: `Solid`, `Reactive`, `Breathe`,
-  `Dark`; `sync`: `Gapped`, `Free`; `brightness` 0-192 and `cap_ma` at most 120 (a file with more, up to 255 / 250, still applies: the values are clamped); colours are `"rrggbb"`.
+  `Dark`; `sync`: `Gapped`, `Free`; `brightness` 24-192 and `cap_ma` at most 120 (a file with more, up to 255 / 250, or a brightness under 24, still applies: the values are clamped; off is `enabled: false`); colours are `"rrggbb"`.
 
 ## Key actions (keymux's notation)
 

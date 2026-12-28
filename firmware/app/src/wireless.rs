@@ -241,11 +241,13 @@ pub fn battery_leds() -> bool {
 }
 
 /// A host change is being shown on the LEDs (`hosts::Indication`): they may light for it with no cable and with the
-/// battery LEDs off, as far as the power tier allows LEDs at all. The held rescue light (`leds::rescue`) counts too.
+/// battery LEDs off, as far as the power tier allows LEDs at all. The held rescue light (`leds::rescue`) and a
+/// brightness edit (`leds::editing`) count too.
 pub fn indicating() -> bool {
     let until = INDICATE_UNTIL.load(Ordering::Relaxed);
     let host = until != 0 && (until.wrapping_sub(super::now_ms()) as i32) > 0;
-    LEDS_ALLOWED.load(Ordering::Relaxed) && (host || super::leds::rescue())
+    LEDS_ALLOWED.load(Ordering::Relaxed)
+        && (host || super::leds::rescue() || super::leds::editing())
 }
 
 /// The keyboard is wired: the USB state decides the LEDs and the typing, as on the wired board.

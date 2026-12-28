@@ -5,6 +5,7 @@ use crate::hid::key as hk;
 use crate::keymap::{Action, led};
 use crate::keymaps::{Keymap, LAYER_BASE};
 use crate::keytable::NUM_KEYS;
+use crate::keytable::key_index;
 use crate::knob::codes;
 use crate::ledmap::{
     CAL_KEY, CAPS_KEY, LED_COUNT, LED_POS, RAW_GESTURE_KEY, led_of, mask_by_led, peak_by_led,
@@ -18,6 +19,7 @@ use steno_leds::config::LedConfig;
 use steno_leds::engine::{
     Alert, Brain, CalState, Engine, Hints, Inputs, Layer, Mask, Plan, RESCUE_BRIGHTNESS, Usb, bit,
 };
+use steno_leds::knob_ui::{KnobUi, METER_KEYS};
 use steno_leds::power::{self, Load};
 
 /// What the active layers do to the keys' looks.
@@ -111,6 +113,48 @@ pub struct KeyboardState {
     pub has_depth: Mask,
     /// The rescue light is held (`fnlight`).
     pub rescue: bool,
+    /// The board's brain is being updated or recovered (`TagTeam::flashing`).
+    pub flashing: bool,
+}
+
+/// The brightness meter's LEDs: row R5, left to right by where they sit on the board.
+pub const METER_ROW: [u8; METER_KEYS] = {
+    const IDS: [&str; METER_KEYS] = [
+        "R5C1", "R5C2", "R5C3", "R5C4", "R5C5", "R5C6", "R5C7", "R5C8", "R5C9", "R5C10", "R5C11",
+        "R5C12", "R5C13",
+    ];
+    let mut row = [0u8; METER_KEYS];
+    let mut n = 0;
+    while n < METER_KEYS {
+        let Some(k) = key_index(IDS[n]) else {
+            panic!("no such R5 key")
+        };
+        let Some(l) = led_of(k) else {
+            panic!("an R5 key has no LED")
+        };
+        // insert by x
+        let mut at = n;
+        while at > 0 && LED_POS[row[at - 1] as usize].x > LED_POS[l].x {
+            row[at] = row[at - 1];
+            at -= 1;
+        }
+        row[at] = l as u8;
+        n += 1;
+    }
+    row
+};
+
+/// The engine with the board's meter row and end key (T3) filled in.
+const fn board_engine() -> Engine {
+    let mut engine = Engine::new();
+    let mut ui = KnobUi::new();
+    ui.row = METER_ROW;
+    if let Some(l) = led_of(CAL_KEY) {
+        ui.end_key = l as u8;
+        engine.flash_key = l as u8;
+    }
+    engine.knob_ui = ui;
+    engine
 }
 
 /// What a request needs done besides answering.
@@ -182,7 +226,7 @@ impl LedService {
         Self {
             cfg,
             saved: cfg,
-            engine: Engine::new(),
+            engine: board_engine(),
             kb: KeyboardState {
                 slot: 1,
                 roles: Roles {
@@ -205,6 +249,7 @@ impl LedService {
                 usb: Usb::Unconfigured,
                 has_depth: 0,
                 rescue: false,
+                flashing: false,
             },
             depth_view: false,
             peak: [0; NUM_LEDS],
@@ -232,49 +277,48 @@ impl LedService {
             .sample(&self.cfg, kb.slot, kb.roles.layer, kb.cal, kb.pressed);
     }
 
-    /// `steps` steps of the LED brightness knob (`knob:ledup` / `leddown`; `LedConfig::KNOB_STEP` each). Up with the
-    /// rescue light held: see [`Self::on_key`].
+    /// `steps` steps of the LED brightness knob (`knob:ledup` / `leddown`; `LedConfig::KNOB_STEP` each). Editing never
+    /// switches the LEDs on or off, rescue light or not: while it runs they show the edited value anyway.
     pub const fn nudge(&mut self, steps: i32) {
-        if self.kb.rescue && steps > 0 && self.turn_on() {
-            return;
-        }
         self.cfg.nudge_brightness(steps);
+        self.engine.knob_ui.touch();
     }
 
-    /// Up with the rescue light held: the LEDs switch on, and from below the floor the brightness jumps one key step
-    /// above it (true: that was the step).
-    const fn turn_on(&mut self) -> bool {
-        self.cfg.enabled = true;
-        if self.cfg.brightness >= RESCUE_BRIGHTNESS {
-            return false;
-        }
-        self.cfg.brightness = RESCUE_BRIGHTNESS + LedConfig::BRIGHTNESS_STEP;
-        true
+    /// The LED brightness knob keys held now (`knob::KnobOut::led_held`): they keep the meter up and, at an end of
+    /// the range, blink T3.
+    pub const fn knob_held(&mut self, held: [u16; 2]) {
+        self.engine.knob_ui.hold(held);
+    }
+
+    /// The brightness is being edited as of the last frame (`KnobUi::editing`): off the cable it may light then, like
+    /// the rescue light (`wireless::indicating`).
+    pub fn editing(&self) -> bool {
+        self.engine.knob_ui.editing(self.now)
     }
 
     /// An LED key went down (`keymap::led`).
     ///
-    /// With the rescue light held the user may not have seen the LEDs for a while, so "on" means visibly on: up from
-    /// below the floor jumps one step above it and switches the LEDs on, and the on / off key switches on whatever
-    /// is off (switch or brightness 0).
+    /// With the rescue light held the user may not have seen the LEDs for a while, so the on / off key switching on
+    /// means visibly on: at least at the rescue light's level.
     pub const fn on_key(&mut self, code: u8) {
         if self.kb.rescue {
             match code {
-                led::TOGGLE if !self.cfg.enabled || self.cfg.brightness == 0 => {
+                led::TOGGLE if !self.cfg.enabled => {
                     self.cfg.enabled = true;
                     if self.cfg.brightness < RESCUE_BRIGHTNESS {
                         self.cfg.brightness = RESCUE_BRIGHTNESS;
                     }
                     return;
                 }
-                led::BRIGHTNESS_UP if self.turn_on() => return,
                 _ => {}
             }
         }
         match code {
             led::TOGGLE => self.cfg.enabled = !self.cfg.enabled,
-            led::BRIGHTNESS_UP => self.cfg.step_brightness(true),
-            led::BRIGHTNESS_DOWN => self.cfg.step_brightness(false),
+            led::BRIGHTNESS_UP | led::BRIGHTNESS_DOWN => {
+                self.cfg.step_brightness(code == led::BRIGHTNESS_UP);
+                self.engine.knob_ui.touch();
+            }
             led::NEXT_MODE => self.cfg.mode = self.cfg.mode.next(),
             led::DEPTH_VIEW => self.depth_view = !self.depth_view,
             _ => {}
@@ -290,6 +334,7 @@ impl LedService {
         self.now = now_ms;
         let cfg = self.cfg;
         let inp = inputs(self.now, &self.peak, &self.kb, self.depth_view);
+        self.engine.flashing = self.kb.flashing;
         self.plan = self.engine.begin(&cfg, &inp);
         self.plan
     }

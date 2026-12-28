@@ -332,6 +332,11 @@ pub fn brain_update_running() -> bool {
     STENO.lock(|s| s.borrow().tagteam.busy())
 }
 
+/// The brain is being updated or recovered (`TagTeam::flashing`): T3 blinks magenta.
+pub fn brain_flashing(now_ms: u32) -> bool {
+    STENO.lock(|s| s.borrow().tagteam.flashing(now_ms))
+}
+
 /// A step that writes the brain's flash is in flight (`TagTeam::flash_busy`): a shutdown or a restart waits for it,
 /// at most `power::DRAIN_MAX_MS`.
 pub fn brain_flash_busy() -> bool {

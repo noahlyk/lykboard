@@ -693,6 +693,7 @@ fn start_usb(
     spawner.spawn(mouse_task(mouse).unwrap());
     spawner.spawn(plover_task(plover_hid).unwrap());
     spawner.spawn(vendor_task(vendor, store).unwrap());
+    spawner.spawn(dfu_task().unwrap());
 }
 
 /// DFU runtime: on DETACH, reboot into the bootloader (bitWillDetach: no USB reset needed from the host).
@@ -700,8 +701,20 @@ struct DetachToBootloader;
 
 impl app_mode::Handler for DetachToBootloader {
     fn enter_dfu(&mut self) {
-        reboot_into_bootloader(steno_common::diag::StopReason::DFU_DETACH);
+        DFU_DETACHED.signal(());
     }
+}
+
+/// DETACH was asked: [`dfu_task`] reboots once the LEDs had a frame.
+static DFU_DETACHED: Signal<ThreadModeRawMutex, ()> = Signal::new();
+
+/// The reboot of a DFU DETACH, after one frame of the update indicator (as the other ways into the bootloader do).
+#[embassy_executor::task]
+async fn dfu_task() -> ! {
+    DFU_DETACHED.wait().await;
+    leds::alert(Alert::Dfu);
+    Timer::after_millis(if leds::lit() { 45 } else { 5 }).await;
+    reboot_into_bootloader(steno_common::diag::StopReason::DFU_DETACH);
 }
 
 /// Keyboard interface control requests: boot/report protocol switch, LED output reports (no LEDs on the board; steno
@@ -1025,6 +1038,7 @@ async fn scan_task(
                 was_busy = false;
                 mouse.reset();
                 knobs.reset();
+                leds::knob_held([0; 2]);
                 last_buttons = 0;
                 last_pad = GamepadReport::ZERO;
                 continue;
@@ -1232,6 +1246,7 @@ async fn scan_task(
                     leds::knob(knob.led);
                 }
             }
+            leds::knob_held(knob.led_held);
             // Measurement mode: read-only, after everything above has run; one load and branch when it is off.
             if DEBUG_ON.load(Ordering::Relaxed) {
                 let end = cortex_m::peripheral::DWT::cycle_count();

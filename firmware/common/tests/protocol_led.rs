@@ -90,7 +90,7 @@ fn bad_values_say_which_byte() {
 fn a_partial_set_changes_only_what_it_names() {
     let mut cfg = LedConfig::DEFAULT;
     let req = Request::decode(&set(field::BRIGHTNESS | field::COLORS, |c| {
-        c.brightness = 7;
+        c.brightness = 70;
         c.mode = Mode::Dark;
         c.colors[2] = Rgb::new(1, 2, 3);
         c.colors[0] = Rgb::new(4, 4, 4);
@@ -106,7 +106,7 @@ fn a_partial_set_changes_only_what_it_names() {
     };
     apply(&mut cfg, mask, &new, colors);
     let mut want = LedConfig::DEFAULT;
-    want.brightness = 7;
+    want.brightness = 70;
     want.colors[2] = Rgb::new(1, 2, 3);
     assert_eq!(cfg, want, "mode and colour 0 stay: not selected");
 }

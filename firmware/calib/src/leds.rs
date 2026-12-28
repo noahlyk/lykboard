@@ -16,7 +16,7 @@ pub const USAGE: &str = "\
 leds (the 76 key LEDs; vendor protocol 6 addition):
   leds get                       settings and live state (power, current estimate, what is unsaved)
   leds on | off                  master switch (RAM; `leds save` keeps it)
-  leds set [--brightness 0-192] [--mode solid|reactive|breathe|dark|wave|aurora|ripple] [--idle MINUTES (0 = never)]
+  leds set [--brightness 24-192] [--mode solid|reactive|breathe|dark|wave|aurora|ripple] [--idle MINUTES (0 = never)]
            [--sync gapped|free] [--cap MA (at most 120)] [--enabled on|off] [--steno-look on|off]
            [--color gaming|typing|steno|raw=RRGGBB ...]
   leds save                      write the settings to flash (one flash write)
@@ -102,9 +102,17 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
                     .ok_or_else(|| format!("{flag_} needs a value"))?;
                 match flag_ {
                     "--brightness" => {
-                        let range = || format!("brightness: 0-{}", LedConfig::MAX_BRIGHTNESS);
+                        let range = || {
+                            format!(
+                                "brightness: {}-{} (`leds off` turns the LEDs off)",
+                                LedConfig::MIN_BRIGHTNESS,
+                                LedConfig::MAX_BRIGHTNESS
+                            )
+                        };
                         cfg.brightness = v.parse().map_err(|_| range())?;
-                        if cfg.brightness > LedConfig::MAX_BRIGHTNESS {
+                        if !(LedConfig::MIN_BRIGHTNESS..=LedConfig::MAX_BRIGHTNESS)
+                            .contains(&cfg.brightness)
+                        {
                             return Err(range());
                         }
                         mask |= field::BRIGHTNESS;
@@ -361,6 +369,8 @@ mod tests {
             "set",
             "set --brightness 300",
             "set --brightness 193",
+            "set --brightness 0",
+            "set --brightness 23",
             "set --mode plaid",
             "set --cap 400",
             "set --cap 121",
@@ -392,7 +402,11 @@ mod tests {
 
     #[test]
     fn the_limits_in_the_help_are_the_firmware_ones() {
-        assert!(USAGE.contains(&format!("--brightness 0-{}", LedConfig::MAX_BRIGHTNESS)));
+        assert!(USAGE.contains(&format!(
+            "--brightness {}-{}",
+            LedConfig::MIN_BRIGHTNESS,
+            LedConfig::MAX_BRIGHTNESS
+        )));
         assert!(USAGE.contains(&format!("(at most {MAX_TOTAL_MA})")));
         let top = format!(
             "set --brightness {} --cap {MAX_TOTAL_MA}",
@@ -412,11 +426,11 @@ mod tests {
         assert!(text.contains("gaming ff1800"), "{text}");
         let text = run(
             &sim,
-            &parse(&args("set --brightness 20 --color gaming=00ff00")).unwrap(),
+            &parse(&args("set --brightness 30 --color gaming=00ff00")).unwrap(),
         )
         .unwrap();
         assert!(
-            text.contains("brightness 20") && text.contains("gaming 00ff00"),
+            text.contains("brightness 30") && text.contains("gaming 00ff00"),
             "{text}"
         );
         assert!(text.contains("unsaved"));
@@ -424,7 +438,7 @@ mod tests {
         assert!(text.contains("enabled no"));
         assert_eq!(run(&sim, &Cmd::Save).unwrap(), "saved\n");
         let saved = sim.1.borrow().unwrap();
-        assert!(!saved.enabled && saved.brightness == 20);
+        assert!(!saved.enabled && saved.brightness == 30);
         let text = run(&sim, &Cmd::Get).unwrap();
         assert!(!text.contains("unsaved"));
         assert!(run(&sim, &Cmd::Test(0)).unwrap().contains("15 s"));

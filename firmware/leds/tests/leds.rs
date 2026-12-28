@@ -409,7 +409,7 @@ fn config_defaults_and_page() {
     assert_eq!(page.len(), PAGE_LEN);
     assert_eq!(LedConfig::from_page(&page), Some(d));
     let mut c = d;
-    c.brightness = 17;
+    c.brightness = 70;
     c.mode = Mode::Breathe;
     c.idle_minutes = 0;
     c.sync = Sync::Free;
@@ -500,7 +500,7 @@ fn brightness_steps_clamp() {
     for _ in 0..20 {
         c.step_brightness(false);
     }
-    assert_eq!(c.brightness, 0);
+    assert_eq!(c.brightness, LedConfig::MIN_BRIGHTNESS);
     assert_eq!(Mode::Dark.next(), Mode::Wave);
     assert_eq!(Mode::Ripple.next(), Mode::Solid);
     assert_eq!(Mode::Solid.next(), Mode::Reactive);
@@ -1288,7 +1288,7 @@ fn brightness_keys_from_off_past_the_top_stay_in_range() {
     for _ in 0..1000 {
         c.step_brightness(false);
     }
-    assert_eq!(c.brightness, 0, "fully off is still allowed");
+    assert_eq!(c.brightness, LedConfig::MIN_BRIGHTNESS, "never off");
     for b in 0..=255u8 {
         for up in [true, false] {
             let mut c = LedConfig::DEFAULT;
@@ -1993,9 +1993,9 @@ fn knob_steps_stop_cleanly_at_both_ends() {
     for _ in 0..500 {
         c.nudge_brightness(-1);
     }
-    assert_eq!(c.brightness, 0);
+    assert_eq!(c.brightness, LedConfig::MIN_BRIGHTNESS);
     c.nudge_brightness(i32::MIN);
-    assert_eq!(c.brightness, 0);
+    assert_eq!(c.brightness, LedConfig::MIN_BRIGHTNESS);
     assert_eq!(
         u32::from(LedConfig::MAX_BRIGHTNESS) / u32::from(LedConfig::KNOB_STEP),
         48

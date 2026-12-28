@@ -584,7 +584,7 @@ fn parse_leds(n: &Node) -> Result<LedCfg, String> {
             // a file written for older firmware may say up to 255 / 250: taken, and clamped to what the board keeps
             "brightness" => {
                 let b = v.as_int("brightness", 0, 255)? as u8;
-                c.brightness = Some(b.min(LedConfig::MAX_BRIGHTNESS));
+                c.brightness = Some(b.clamp(LedConfig::MIN_BRIGHTNESS, LedConfig::MAX_BRIGHTNESS));
             }
             "mode" => c.mode = Some(ident_enum(v, "mode", &LED_MODES)?),
             "idle_minutes" => c.idle_minutes = Some(v.as_int("idle_minutes", 0, 255)? as u8),
@@ -1132,7 +1132,7 @@ pub fn dump<L: ConfigLink>(link: &L) -> Result<String, String> {
             c(
                 &mut s,
                 4,
-                "enabled: master switch. brightness: 0-192 (more is taken as 192). mode: Solid, Reactive, Breathe, Dark. idle_minutes:\nauto-off, 0 = never. sync: Gapped (safe for the sensors) or Free (try it if the LEDs flicker). cap_ma: current cap, at\nmost 120 (more is taken as 120; lower it on a bus-powered hub). steno_look: the steno profile lights only the steno\nkeys and the stroke. colors: one RRGGBB per slot.",
+                "enabled: master switch. brightness: 24-192 (outside is taken as the nearer end; off is enabled: false). mode: Solid, Reactive, Breathe, Dark. idle_minutes:\nauto-off, 0 = never. sync: Gapped (safe for the sensors) or Free (try it if the LEDs flicker). cap_ma: current cap, at\nmost 120 (more is taken as 120; lower it on a bus-powered hub). steno_look: the steno profile lights only the steno\nkeys and the stroke. colors: one RRGGBB per slot.",
             );
             s.push_str("    leds: (\n");
             let mn = LED_MODES

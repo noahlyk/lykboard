@@ -241,18 +241,12 @@ fn fn_shows_the_layer_hints() {
 
 #[test]
 fn dark_when_off_and_overrides_still_draw() {
-    let mut r = Rig::new(0);
-    r.press(&["R4C2"]);
-    let (p, f) = {
-        r.settle();
-        r.frame()
-    };
-    assert!(!p.power && f.all_black());
     let mut r = Rig::new(160);
     r.s.cfg.enabled = false;
     r.press(&["R4C2"]);
     r.settle();
-    assert!(r.frame().1.all_black());
+    let (p, f) = r.frame();
+    assert!(!p.power && f.all_black());
 
     let mut r = Rig::new(160);
     r.settle();

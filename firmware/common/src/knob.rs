@@ -228,8 +228,8 @@ pub const TUNES: [Tune; NUM_TUNES] = [
         stab: false,
         ..Tune::DEFAULT
     },
-    // the LEDs have 48 fine steps from dark to the top (`LedConfig::KNOB_STEP`, 4 each), and the shown brightness
-    // glides between them: about 1.7 s for the whole sweep at full depth, one step for a light tap
+    // the LEDs have 42 fine steps from the bottom to the top (`LedConfig::KNOB_STEP`, 4 each), and the shown brightness
+    // glides between them: about 1.5 s for the whole sweep at full depth, one step for a light tap
     Tune {
         rate: 28,
         stab: false,
@@ -496,6 +496,9 @@ pub struct KnobOut {
     pub wheel: i8,
     pub pan: i8,
     pub led: i8,
+    /// The deepest held key of each end of the LED brightness pair (`UP`, `DOWN`; scaled depth, 0: none), for the
+    /// board's end-of-range blink.
+    pub led_held: [u16; 2],
 }
 
 /// A press whose speed is still being read.
@@ -720,6 +723,9 @@ impl Knobs {
             pair.sum_up(i, t, &settings.speeds, &self.history, dt, now);
         }
         let mut out = KnobOut::default();
+        if let Some((pair, _)) = find(codes::LED_UP) {
+            out.led_held = input.0[pair].held.map(|h| h.map_or(0, |(_, d)| d.max(1)));
+        }
         let hold = tune.map(|t| t.hold);
         self.notches(hold, &mut out, now);
         self.pulse(hold, now);

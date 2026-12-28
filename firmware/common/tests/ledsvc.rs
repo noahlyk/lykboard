@@ -228,14 +228,14 @@ fn led_keys_change_the_settings() {
     assert!(s.status().flags & flag::UNSAVED != 0);
 }
 
-/// The LED brightness knob held deep sends step after step: from off, a thousand steps up end at the top of the range,
+/// The LED brightness knob held deep sends step after step: from the bottom, a thousand steps up end at the top of the range,
 /// and every frame on the way stays under the cap; a stored page or a host asking for more gets the top.
 #[test]
 fn the_brightness_knob_held_past_the_top_stays_in_range() {
     let mut s = LedService::new(LedConfig::DEFAULT);
     s.kb.usb = Usb::Configured;
     s.cfg.mode = Mode::Solid;
-    s.cfg.brightness = 0;
+    s.cfg.brightness = LedConfig::MIN_BRIGHTNESS;
     let mut now = 100;
     for _ in 0..1000 {
         s.on_key(led::BRIGHTNESS_UP);
@@ -249,7 +249,7 @@ fn the_brightness_knob_held_past_the_top_stays_in_range() {
     for _ in 0..1000 {
         s.on_key(led::BRIGHTNESS_DOWN);
     }
-    assert_eq!(s.cfg.brightness, 0);
+    assert_eq!(s.cfg.brightness, LedConfig::MIN_BRIGHTNESS);
     // the knob's fine steps, many at once (the LED task takes what the scan task added since its last tick)
     for _ in 0..100 {
         s.nudge(3);
@@ -262,7 +262,7 @@ fn the_brightness_knob_held_past_the_top_stays_in_range() {
         LedConfig::MAX_BRIGHTNESS - LedConfig::KNOB_STEP
     );
     s.nudge(-1000);
-    assert_eq!(s.cfg.brightness, 0);
+    assert_eq!(s.cfg.brightness, LedConfig::MIN_BRIGHTNESS);
     // a page from older firmware
     let mut old = LedConfig::DEFAULT;
     old.brightness = 255;
@@ -297,7 +297,7 @@ fn the_brightness_knob_held_past_the_top_stays_in_range() {
 fn requests_set_get_save_defaults_and_test() {
     let mut s = LedService::new(LedConfig::DEFAULT);
     let mut cfg = LedConfig::DEFAULT;
-    cfg.brightness = 10;
+    cfg.brightness = 40;
     let Reply::Status(st) = s.handle(
         Request::Set {
             mask: field::BRIGHTNESS,
@@ -308,12 +308,12 @@ fn requests_set_get_save_defaults_and_test() {
     ) else {
         panic!()
     };
-    assert_eq!(st.cfg.brightness, 10);
+    assert_eq!(st.cfg.brightness, 40);
     assert!(st.flags & flag::UNSAVED != 0);
     let Reply::Save(c) = s.handle(Request::Save, 0) else {
         panic!()
     };
-    assert_eq!(c.brightness, 10);
+    assert_eq!(c.brightness, 40);
     s.saved(c);
     let Reply::Status(st) = s.handle(Request::Get, 0) else {
         panic!()

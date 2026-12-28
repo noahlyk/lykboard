@@ -6,7 +6,7 @@
 //! | byte | field |
 //! |---|---|
 //! | 2 | enabled (0 / 1) |
-//! | 3 | brightness 0-255; the board keeps at most `LedConfig::MAX_BRIGHTNESS` (192), a higher value is clamped |
+//! | 3 | brightness 0-255; the board keeps `LedConfig::MIN_BRIGHTNESS` (24) to `MAX_BRIGHTNESS` (192), a value outside is clamped |
 //! | 4 | mode (`steno_leds::config::Mode`) |
 //! | 5 | idle minutes, 0 = never |
 //! | 6 | sync (`steno_leds::config::Sync`) |

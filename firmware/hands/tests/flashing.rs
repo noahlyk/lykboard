@@ -1,0 +1,154 @@
+//! The brain-update indicator's start and stop (`TagTeam::flashing`): begin, abort, a failed step, a session nobody
+//! drives any more, and the ROM loader's enter and exit.
+
+use steno_hands::link::{Event, HandsLink};
+use steno_hands::tagteam::{FLASH_QUIET_MS, TagTeam};
+use steno_protocol::link::{self as sl, FRAME_LEN, Header, Message, Part, ack};
+use steno_protocol::tagteam::{BrainUpdate, REPORT_LEN, RomLoader, RomOp, UpdateOp};
+
+/// A link with a live brain, and a board that knows it.
+fn up() -> (TagTeam, HandsLink) {
+    let mut link = HandsLink::new(b"test", 0);
+    let mut team = TagTeam::new(true);
+    let mut frame = [0u8; FRAME_LEN];
+    link.next_frame(0, &mut frame);
+    Message::HelloReply {
+        caps: sl::caps::ENGINE,
+        slot: 0,
+        blob_id: 0,
+        dict_version: 0,
+        fw: b"brain",
+    }
+    .encode(
+        Header {
+            seq: 1,
+            ack: 1,
+            flags: 0,
+        },
+        &mut frame,
+    )
+    .unwrap();
+    let ev = link.on_frame(0, &frame);
+    team.on_event(&mut link, &ev, 0);
+    assert!(link.alive(1));
+    (team, link)
+}
+
+/// The brain acknowledges the step in flight.
+fn acked(team: &mut TagTeam, link: &mut HandsLink, now: u32) {
+    team.on_event(
+        link,
+        &Event::Ack {
+            of_seq: 0,
+            code: ack::OK,
+        },
+        now,
+    );
+}
+
+fn ask(team: &mut TagTeam, link: &mut HandsLink, r: [u8; REPORT_LEN], now: u32) {
+    team.request(link, &r, b"test", 0, now);
+}
+
+fn update(op: UpdateOp, offset: u32, data: &[u8]) -> [u8; REPORT_LEN] {
+    BrainUpdate {
+        target: Part::Image,
+        op,
+        offset,
+        data,
+    }
+    .encode()
+    .unwrap()
+}
+
+fn rom(op: RomOp) -> [u8; REPORT_LEN] {
+    RomLoader {
+        op,
+        baud: 115_200,
+        data: &[],
+    }
+    .encode()
+    .unwrap()
+}
+
+#[test]
+fn an_update_shows_from_begin_to_abort() {
+    let (mut team, mut link) = up();
+    assert!(!team.flashing(5));
+    ask(
+        &mut team,
+        &mut link,
+        update(UpdateOp::Begin, 100, &[0; 8]),
+        10,
+    );
+    assert!(team.flashing(11));
+    acked(&mut team, &mut link, 15);
+    assert!(team.flashing(16), "between two steps");
+    ask(&mut team, &mut link, update(UpdateOp::Abort, 0, &[]), 20);
+    assert!(!team.busy() && !team.flashing(21));
+}
+
+/// A whole update: begin, commit, the brain's answers.
+#[test]
+fn an_update_shows_until_its_commit_is_answered() {
+    let (mut team, mut link) = up();
+    ask(
+        &mut team,
+        &mut link,
+        update(UpdateOp::Begin, 0, &[0; 8]),
+        10,
+    );
+    acked(&mut team, &mut link, 15);
+    ask(&mut team, &mut link, update(UpdateOp::Commit, 0, &[]), 20);
+    assert!(team.flashing(21));
+    acked(&mut team, &mut link, 30);
+    assert!(!team.flashing(31));
+}
+
+/// A step the brain refuses ends it at once.
+#[test]
+fn a_failed_step_ends_the_indicator() {
+    let (mut team, mut link) = up();
+    ask(
+        &mut team,
+        &mut link,
+        update(UpdateOp::Begin, 100, &[0; 8]),
+        10,
+    );
+    team.on_event(
+        &mut link,
+        &Event::Ack {
+            of_seq: 0,
+            code: ack::UNSUPPORTED,
+        },
+        15,
+    );
+    assert!(!team.flashing(16));
+}
+
+#[test]
+fn a_step_the_brain_never_answers_ends_the_indicator() {
+    let (mut team, mut link) = up();
+    ask(
+        &mut team,
+        &mut link,
+        update(UpdateOp::Begin, 100, &[0; 8]),
+        10,
+    );
+    team.poll(&mut link, 60_000);
+    assert!(!team.busy() && !team.flashing(60_001));
+}
+
+#[test]
+fn the_rom_loader_shows_from_enter_to_exit_and_not_once_abandoned() {
+    let (mut team, mut link) = up();
+    ask(&mut team, &mut link, rom(RomOp::Enter), 10);
+    assert!(team.flashing(11));
+    ask(&mut team, &mut link, rom(RomOp::Read), 9_000);
+    assert!(team.flashing(9_000 + FLASH_QUIET_MS - 1), "still driven");
+    assert!(!team.flashing(9_000 + FLASH_QUIET_MS), "the tool is gone");
+    ask(&mut team, &mut link, rom(RomOp::Read), 40_000);
+    assert!(team.flashing(40_001));
+    ask(&mut team, &mut link, rom(RomOp::Exit), 40_010);
+    assert!(!team.flashing(40_011));
+}

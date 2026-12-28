@@ -28,6 +28,9 @@ use steno_protocol::tagteam::{
 
 /// keymux counts as gone after this long without a request or heartbeat from it.
 pub const HOST_LOST_MS: u32 = 3_000;
+/// An update or ROM session with no step in flight and no request for it this long is taken as abandoned (the host
+/// tool was killed): the board stops showing it ([`TagTeam::flashing`]).
+pub const FLASH_QUIET_MS: u32 = 10_000;
 /// An update step (begin, chunk) the brain has not acknowledged after this long fails.
 ///
 /// A 64 KB block erase at the flash's worst (2 s) and a store erase on this side (0.25-0.5 s, the whole F723
@@ -193,6 +196,8 @@ pub struct TagTeam {
     pub settings: steno_protocol::dict::Fingerprint,
     /// A shutdown waits for the brain's flash work in flight: no new work is taken ([`TagTeam::set_closing`])
     closing: bool,
+    /// The last brain update or ROM loader request ([`TagTeam::flashing`])
+    flash_asked: Option<u32>,
 }
 
 const fn short(command: u8, st: u8) -> [u8; REPORT_LEN] {
@@ -244,6 +249,7 @@ impl TagTeam {
                 stored: false,
             },
             closing: false,
+            flash_asked: None,
         }
     }
 
@@ -379,6 +385,17 @@ impl TagTeam {
         self.rom || self.update.is_some()
     }
 
+    /// The brain is being updated or recovered now, for the board's indicator (the T3 LED): [`Self::busy`], minus a
+    /// session nobody drives any more (no step waiting for the brain and no request for [`FLASH_QUIET_MS`]). An end,
+    /// an abort, a failed step and a ROM exit stop it at once.
+    pub fn flashing(&self, now_ms: u32) -> bool {
+        self.busy()
+            && (self.update.is_some_and(|u| u.waiting.is_some())
+                || self
+                    .flash_asked
+                    .is_some_and(|t| now_ms.wrapping_sub(t) < FLASH_QUIET_MS))
+    }
+
     /// A step that writes the brain's flash has been sent and not answered: an update's begin, chunk or commit (the
     /// commit: its CRC pass, then the partition made live), or a dictionary overlay write or clear. Cutting the
     /// brain's power or reset now could tear it; each such step ends within [`STEP_MS`] / [`DICT_MS`] (answered or
@@ -482,6 +499,9 @@ impl TagTeam {
         now_ms: u32,
     ) -> Option<[u8; REPORT_LEN]> {
         self.host_seen(now_ms);
+        if matches!(r[0], cmd::BRAIN_UPDATE | cmd::ROM_LOADER) {
+            self.flash_asked = Some(now_ms);
+        }
         let alive = link.alive(now_ms);
         match r[0] {
             cmd::HELLO => {

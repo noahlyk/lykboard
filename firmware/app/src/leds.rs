@@ -99,6 +99,26 @@ pub fn knob(n: i8) {
     KNOB_STEPS.fetch_add(i32::from(n), Ordering::Relaxed);
 }
 
+/// The brightness is being edited (`LedService::editing`, set by the LED task).
+static EDITING: AtomicBool = AtomicBool::new(false);
+
+/// The brightness is being edited: it may light off the cable like a host indication (`wireless::indicating`).
+#[cfg(feature = "wireless")]
+pub fn editing() -> bool {
+    EDITING.load(Ordering::Relaxed)
+}
+
+/// The LED knob keys held now: the up end's depth in the low half, the down end's in the high half.
+static KNOB_HELD: AtomicU32 = AtomicU32::new(0);
+
+/// `knob::KnobOut::led_held` of this scan (scan task).
+pub fn knob_held(held: [u16; 2]) {
+    let v = u32::from(held[0]) | u32::from(held[1]) << 16;
+    if KNOB_HELD.load(Ordering::Relaxed) != v {
+        KNOB_HELD.store(v, Ordering::Relaxed);
+    }
+}
+
 /// An LED key went down (scan task).
 pub fn key(code: u8) {
     if code < 8 {
@@ -301,6 +321,7 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
         snap.state.caps = super::steno::caps_lock();
         snap.state.rescue = RESCUE.load(Ordering::Relaxed);
         snap.state.usb = usb_state();
+        snap.state.flashing = super::steno::brain_flashing(super::now_ms());
         // keys, alerts
         let codes = LED_KEYS.swap(0, Ordering::Relaxed);
         let knob_steps = KNOB_STEPS.swap(0, Ordering::Relaxed);
@@ -317,6 +338,8 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
             if knob_steps != 0 {
                 s.nudge(knob_steps);
             }
+            let held = KNOB_HELD.load(Ordering::Relaxed);
+            s.knob_held([held as u16, (held >> 16) as u16]);
             match alert & 0xFF {
                 1 => s.raise(Alert::Error, ERROR_MS),
                 2 => s.raise(Alert::Dfu, DFU_MS),
@@ -347,7 +370,9 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
         let plan;
         (plan, sync) = SVC.lock(|s| {
             let s = &mut *s.borrow_mut();
-            (s.begin(now), s.cfg.sync)
+            let plan = s.begin(now);
+            EDITING.store(s.editing(), Ordering::Relaxed);
+            (plan, s.cfg.sync)
         });
         if plan.power != powered {
             hw.power(plan.power);

@@ -235,9 +235,9 @@ fn off() -> LedConfig {
     }
 }
 
-fn zero() -> LedConfig {
+fn bottom() -> LedConfig {
     LedConfig {
-        brightness: 0,
+        brightness: LedConfig::MIN_BRIGHTNESS,
         ..LedConfig::DEFAULT
     }
 }
@@ -258,7 +258,7 @@ fn rescue_current_is_small() {
     let set = KeymapSet::defaults();
     let mut worst = 0;
     for (slot, map) in set.slots.iter().enumerate() {
-        for cfg in [off(), zero()] {
+        for cfg in [off(), bottom()] {
             let mut s = service(cfg, true);
             s.kb.slot = u8::try_from(slot).unwrap();
             s.kb.roles = roles(map, &[LAYER_BASE, LAYER_FN]);
@@ -278,70 +278,41 @@ fn rescue_current_is_small() {
     assert!(worst < 100, "{worst} mA");
 }
 
+/// Editing the brightness with the rescue light held (Fn+I, or a brighter key) takes one ordinary step and leaves the
+/// switch alone: the LEDs show the edited value while it lasts.
 #[test]
-fn brightness_up_from_off_shows_at_once_and_stays() {
-    for cfg in [off(), zero()] {
-        let mut s = service(cfg, true);
-        let mut now = 1000;
-        let before = frames(&mut s, &mut now).1;
-        s.on_key(led::BRIGHTNESS_UP);
-        assert!(s.cfg.enabled);
-        // from 0: one step above the floor; switched off at a brightness above it: one step above that
-        assert_eq!(
-            s.cfg.brightness,
-            cfg.brightness.max(RESCUE_BRIGHTNESS) + LedConfig::BRIGHTNESS_STEP
-        );
-        let after = frames(&mut s, &mut now).1;
-        let l = led_of(k("R3C9")).unwrap();
-        assert!(after.0[l].r > before.0[l].r, "visibly brighter");
-        s.kb.rescue = false;
-        assert!(frames(&mut s, &mut now).0, "stays on after release");
-    }
-}
-
-/// The default Fn+I is the brightness knob, not an LED key: the same rule through `nudge`.
-#[test]
-fn the_brightness_knob_up_from_off_shows_at_once_and_stays() {
-    for cfg in [off(), zero()] {
-        let mut s = service(cfg, true);
-        let mut now = 1000;
-        let l = led_of(k("R3C9")).unwrap();
-        let before = frames(&mut s, &mut now).1.0[l];
-        s.nudge(1);
-        assert!(s.cfg.enabled);
-        if cfg.brightness == 0 {
+fn an_edit_under_the_rescue_light_raises_nothing() {
+    for cfg in [off(), bottom()] {
+        for knob in [true, false] {
+            let mut s = service(cfg, true);
+            let mut now = 1000;
+            frames(&mut s, &mut now);
+            if knob {
+                s.nudge(1);
+            } else {
+                s.on_key(led::BRIGHTNESS_UP);
+            }
+            let step = if knob {
+                LedConfig::KNOB_STEP
+            } else {
+                LedConfig::BRIGHTNESS_STEP
+            };
             assert_eq!(
-                s.cfg.brightness,
-                RESCUE_BRIGHTNESS + LedConfig::BRIGHTNESS_STEP
+                (s.cfg.enabled, s.cfg.brightness),
+                (cfg.enabled, cfg.brightness + step)
             );
-            assert!(
-                frames(&mut s, &mut now).1.0[l].r > before.r,
-                "visibly brighter"
-            );
-        } else {
-            // switched off at a brightness above the floor: that brightness comes back, one step up
-            assert_eq!(s.cfg.brightness, cfg.brightness + LedConfig::KNOB_STEP);
+            assert!(frames(&mut s, &mut now).0, "lit during the edit");
         }
-        s.kb.rescue = false;
-        assert!(frames(&mut s, &mut now).0, "stays on after release");
     }
-    // without the rescue light the knob never touches the switch
-    let mut s = service(off(), false);
-    s.nudge(1);
-    assert!(!s.cfg.enabled);
-    // down is as ever
-    let mut s = service(off(), true);
-    s.nudge(-1);
-    assert!(!s.cfg.enabled);
-    assert_eq!(
-        s.cfg.brightness,
-        LedConfig::DEFAULT.brightness - LedConfig::KNOB_STEP
-    );
 }
 
 #[test]
 fn the_toggle_key_switches_on_whatever_is_off() {
-    for cfg in [off(), zero()] {
+    // switched off, also as older firmware saved it (brightness 0 loads switched off)
+    let mut old = LedConfig::DEFAULT;
+    old.brightness = 0;
+    let saved_dark = LedService::from_page(&old.to_page()).cfg;
+    for cfg in [off(), saved_dark] {
         let mut s = service(cfg, true);
         s.on_key(led::TOGGLE);
         assert!(s.cfg.enabled);
@@ -356,14 +327,17 @@ fn the_toggle_key_switches_on_whatever_is_off() {
 
 #[test]
 fn other_led_keys_and_a_normal_hold_act_as_ever() {
-    let mut s = service(zero(), true);
+    let mut s = service(bottom(), true);
     s.on_key(led::BRIGHTNESS_DOWN);
-    assert_eq!(s.cfg.brightness, 0);
+    assert_eq!(s.cfg.brightness, LedConfig::MIN_BRIGHTNESS);
     s.on_key(led::NEXT_MODE);
     assert_eq!(s.cfg.mode, Mode::Breathe);
-    let mut s = service(zero(), false);
+    let mut s = service(bottom(), false);
     s.on_key(led::BRIGHTNESS_UP);
-    assert_eq!(s.cfg.brightness, LedConfig::BRIGHTNESS_STEP);
+    assert_eq!(
+        s.cfg.brightness,
+        LedConfig::MIN_BRIGHTNESS + LedConfig::BRIGHTNESS_STEP
+    );
     let mut s = service(off(), false);
     s.on_key(led::BRIGHTNESS_UP);
     assert!(!s.cfg.enabled);
@@ -371,7 +345,7 @@ fn other_led_keys_and_a_normal_hold_act_as_ever() {
 
 #[test]
 fn a_rescue_hold_changes_no_setting_and_asks_for_no_save() {
-    for cfg in [off(), zero(), LedConfig::DEFAULT] {
+    for cfg in [off(), bottom(), LedConfig::DEFAULT] {
         let mut s = service(cfg, true);
         let mut now = 1000;
         frames(&mut s, &mut now);

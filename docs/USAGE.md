@@ -620,10 +620,11 @@ normal. `calib info` shows the state.
 
 | keys | |
 |---|---|
-| Fn + U / Fn + I | dimmer / brighter: one step a press, deeper repeats ([analog knob](#analog-knobs-volume-brightness-scroll-arrows)); 48 fine steps from off to the brightest (0-192, default 160), the light glides between them in quarter steps of the LED's own (dithered, so the dim end does not jump) |
+| Fn + U / Fn + I | dimmer / brighter: one step a press, deeper repeats ([analog knob](#analog-knobs-volume-brightness-scroll-arrows)); 42 fine steps from the dimmest to the brightest (24-192, default 160; never off), the light glides between them in quarter steps of the LED's own (dithered, so the dim end does not jump). While you edit, the board shows the edited brightness even if it was off, idle or dark; row R5 is a meter of it; T3 blinks while you push past an end (harder the deeper you press) |
 | Fn + `'` | next look: solid, reactive, breathe, dark, wave, aurora, ripple (the last three: pastel effects over the whole board) |
 | Fn + `` ` `` | LEDs on / off |
-| tap Fn twice, then press it again and hold | lost in the dark: the Fn layer lights up dimly (LED keys white) even with the LEDs off or at brightness 0, until you let go; the LED keys work meanwhile (brighter or on / off brings the LEDs back for good) |
+| tap Fn twice, then press it again and hold | lost in the dark: the Fn layer lights up dimly (LED keys white) even with the LEDs off, until you let go; the LED keys work meanwhile (on / off brings the LEDs back for good; brighter / dimmer only changes the brightness) |
+| T3 blinking magenta / black | the board is being updated (brain flash or recover, or about to enter the bootloader) |
 
 **In steno** only the steno keys are lit, in the colours of keymux's steno overlay; everything else is off. At rest
 they are dim: the left hand (and ə on Q) amber, the vowels (A O E U) blue, the right hand purple, star, `+` and the
@@ -687,7 +688,7 @@ calib keymap set typing nav R4C10 knob:right
 | brightness | 50 %, 90 % | 10/s | 0.4 s |
 | scroll (sideways) | 45 %, 95 % | 40/s (30/s) | 0.3 s |
 | arrows (square spin-up) | 75 %, 95 % | 120/s | 0.3 s |
-| led (48 fine steps dark to the top, about 1.7 s held at the bottom; the shown brightness glides between them; stops at both ends) | 50 %, 90 % | 28/s | 0.4 s |
+| led (42 fine steps bottom to top, about 1.5 s held at the bottom; the shown brightness glides between them; stops at both ends) | 50 %, 90 % | 28/s | 0.4 s |
 
 Letting go is told from easing off by speed: a key rising near the speed its own spring would throw it back at sends
 nothing; slower, the finger is in control and the rate just follows the depth. With **both** keys of a pair down they
