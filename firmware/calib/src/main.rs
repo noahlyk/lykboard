@@ -89,6 +89,8 @@ commands:
   dry on|off|status   dry mode (RAM only): the board keeps working (layers, depth, LEDs) but sends nothing to the host;
                `dry on [--seconds N]` keeps it on while it runs (the board ends dry 2 s after the last beat)
   calibrate    rest (hands off the board), then press every key to the bottom and lean on it for a second; saves to flash
+  calibrate save   end a running calibration (also one started on the web page) and store only the keys done
+               so far; every other key keeps its calibration or keeps learning
   reset        erase the stored calibration (asks first unless --yes)
   learn        per key, live: the range learner's state (learning, confident, clamped, locked), direction, rest,
                bottom, span, presses, rest and held-down noise, spring speed; distances also in mm (3.50 mm travel)
@@ -121,6 +123,8 @@ enum Command {
         millis: Option<u32>,
     },
     Calibrate,
+    /// End a running calibration (started here, in another terminal or on the web page) and store the keys done.
+    CalibrateSave,
     Reset {
         yes: bool,
     },
@@ -290,6 +294,7 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             steno_common::suspend::Policy::GateSensors,
         ))),
         ["calibrate"] => Ok(Command::Calibrate),
+        ["calibrate", "save"] => Ok(Command::CalibrateSave),
         ["reset"] => Ok(Command::Reset { yes }),
         ["learn"] => Ok(Command::Learn),
         ["wipe", keys @ ..] => Ok(Command::Wipe {
@@ -918,6 +923,26 @@ fn format_status(keys: &[KeyStatus]) -> String {
     s
 }
 
+/// `CalSaveDone`: ends the press phase and stores the keys done in it; how many.
+fn save_done(b: &Board) -> Result<u16, String> {
+    match b.call(Request::CalSaveDone)? {
+        Response::Ack {
+            status: Status::Ok,
+            detail,
+            ..
+        } => Ok(detail),
+        Response::Ack {
+            status: Status::KeysMissing,
+            ..
+        } => Err("no key is done in this calibration yet: nothing stored".into()),
+        Response::Ack {
+            status: Status::WrongPhase,
+            ..
+        } => Err("no calibration is waiting for key presses (start one with `calibrate`)".into()),
+        other => Err(format!("saving failed: {other:?}")),
+    }
+}
+
 fn confirm(question: &str) -> bool {
     print!("{question} [y/N] ");
     let _ = std::io::stdout().flush();
@@ -1047,8 +1072,11 @@ fn calibrate(b: &Board) -> Result<(), String> {
             PressWait::Wait => sleep(Duration::from_millis(100)),
             PressWait::SaveWithout => break true,
             PressWait::GiveUp => {
+                // too many keys left for a whole page: keep the ones that were done, leave the others as they were
+                let stored = save_done(b)?;
                 return Err(format!(
-                    "{} keys never registered ({}): nothing saved",
+                    "{} keys never registered ({}): stored the {stored} keys done, the others keep their calibration \
+                     (or keep learning)",
                     left.len(),
                     names_of(&left)
                 ));
@@ -1122,6 +1150,12 @@ fn run(cmd_: Command) -> Result<(), String> {
     match cmd_ {
         Command::Info => print!("{}", format_info(&b.info()?)),
         Command::Learn => print!("{}", format_learn(&b.learn()?)),
+        Command::CalibrateSave => {
+            let stored = save_done(&b)?;
+            println!(
+                "Calibration ended: {stored} keys done in this run stored; the others keep their calibration (or keep learning)."
+            );
+        }
         Command::Wipe { keys, yes } => {
             if keys.is_empty() {
                 if !yes && !confirm("Wipe the calibration of every key (they learn again)?") {
@@ -1676,6 +1710,10 @@ mod tests {
     #[test]
     fn learn_and_wipe_parse() {
         assert_eq!(parse_args(&args("learn")), Ok(Command::Learn));
+        assert_eq!(
+            parse_args(&args("calibrate save")),
+            Ok(Command::CalibrateSave)
+        );
         assert_eq!(
             parse_args(&args("wipe --yes")),
             Ok(Command::Wipe {
