@@ -1,16 +1,19 @@
 //! The LED task: reads the keyboard's state, runs the effects (`steno_common::ledsvc`), encodes the frame and sends it
 //! over SPI1 + DMA2 stream 5. Never touches the scan's ADC DMA streams.
 //!
-//! Hot path: the scan task is not changed except for two relaxed atomic loads per scan (`GAP_ACTIVE`: signal that a
-//! scan has finished while a frame is being sent in pieces) and one on a key edge (`LED_KEYS`, only a send). The LED
+//! Hot path: the scan task is not changed except for a relaxed atomic load per scan (`SCAN_WAIT`: signal that a scan
+//! has finished while a `gapped` frame waits for one) and one on a key edge (`LED_KEYS`, only a send). The LED
 //! task runs on the same thread-mode executor, so it is written as short slices with an `await` between them:
 //! no slice is longer than about 10 us (counted, not measured), so the scan can start at most that late.
 //!
 //! Timeline: a tick every 4 ms (16 ms while the LEDs are off) reads the key depths into a peak per key (a tap
 //! shorter than a frame still glows); every fourth tick is a frame: effects in four slices, gamma and the current cap
-//! in slices, encode, send.
+//! in slices, encode, then the whole frame in ONE DMA transfer: the 303 us low lead, the chain's LEDs in the in-spec
+//! 4-bit encoding, the latch (`steno_leds::encode::frame_len`), byte for byte what the one-key image sends (it drives
+//! all 76 LEDs on the first board). Only the rendering is sliced, never the send: a frame sent in pieces with the line
+//! low between them reset the chain at every gap, so only the first LEDs lit and flickered (2026-12-27).
 //!
-//! Not run on hardware yet. `firmware/docs/leds.md`.
+//! `firmware/docs/leds.md`.
 
 use core::cell::RefCell;
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
@@ -27,7 +30,7 @@ use steno_common::ledmap::{LED_COUNT, mask_by_led};
 use steno_common::ledsvc::{KeyboardState, LedService, Roles, roles};
 use steno_leds::color::Frame;
 use steno_leds::config::{LedConfig, Sync};
-use steno_leds::encode::{FRAME_BYTES, GAP_CHUNK_BYTES, encode_range, frame_len};
+use steno_leds::encode::{FRAME_BYTES, encode_range, frame_len};
 use steno_leds::engine::{Alert, CalState, HostState, Usb};
 
 /// Sample period: key depths are read into a peak this often.
@@ -39,7 +42,7 @@ const OFF_TICK_MS: u64 = 16;
 const SLICES: usize = 4;
 /// LEDs per slice.
 const SLICE: usize = LED_COUNT.div_ceil(SLICES);
-/// Bytes sent per frame: the chain's LEDs and the latch (the buffer holds up to 76 LEDs).
+/// Bytes sent per frame, in one transfer: the low lead, the chain's LEDs and the latch (the buffer holds 76 LEDs).
 const FRAME_LEN: usize = frame_len(LED_COUNT);
 
 /// The one LED state; the LED task is its only writer except for the vendor task (`handle`).
@@ -50,8 +53,8 @@ static LED_KEYS: AtomicU8 = AtomicU8::new(0);
 /// 0 none, 1 error, 2 DFU, 3 host (slot in bits 8-15, `HostState` in bits 16-23, milliseconds in `ALERT_MS`).
 static ALERT: AtomicU32 = AtomicU32::new(0);
 static ALERT_MS: AtomicU32 = AtomicU32::new(0);
-/// A frame is going out in pieces: the scan task signals after each scan.
-static GAP_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// A `gapped` frame waits for the end of a scan: the scan task signals after each scan.
+static SCAN_WAIT: AtomicBool = AtomicBool::new(false);
 static SCAN_DONE: Signal<ThreadModeRawMutex, ()> = Signal::new();
 /// The LED task wants a frame sent now / LEDs are on (for the DFU path to wait for a frame).
 static LIGHT: AtomicBool = AtomicBool::new(false);
@@ -96,11 +99,10 @@ pub fn alert_host(slot: u8, state: HostState, ms: u32) {
     alert(Alert::Host { slot, state });
 }
 
-/// Called by the scan task after every scan: lets a frame in pieces send the next piece (one relaxed load when no
-/// frame is going out).
+/// Called by the scan task after every scan: lets a `gapped` frame start (one relaxed load when none waits).
 #[inline]
 pub fn scan_finished() {
-    if GAP_ACTIVE.load(Ordering::Relaxed) {
+    if SCAN_WAIT.load(Ordering::Relaxed) {
         SCAN_DONE.signal(());
     }
 }
@@ -221,7 +223,7 @@ fn usb_state() -> Usb {
 #[embassy_executor::task]
 pub async fn led_task(mut hw: Leds<'static>) -> ! {
     // SAFETY: the only reference to FRAME_BUF, taken once; the loader does not initialise `.dma`, so it is zeroed
-    // here before the reference exists. Zero bytes are a valid (all low) stream.
+    // here before the reference exists. Zero bytes are a valid (all low) stream; the lead and the latch stay zero.
     let buf: &'static mut [u8; FRAME_BYTES] = unsafe {
         let p = core::ptr::addr_of_mut!(FRAME_BUF);
         p.write(core::mem::MaybeUninit::new([0; FRAME_BYTES]));
@@ -314,7 +316,7 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
                 s.borrow_mut()
                     .scale_slice(&mut frame, i * SLICE, (i + 1) * SLICE, k)
             });
-            // only the chain's LEDs: the bytes after them are the latch and stay zero
+            // only the chain's LEDs: the lead before them and the latch after them stay zero
             encode_range(
                 &frame,
                 buf,
@@ -324,24 +326,15 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
             yield_now().await;
         }
         SVC.lock(|s| s.borrow_mut().done(after));
-        match sync {
-            Sync::Free => {
-                let _ = hw.send(&buf[..FRAME_LEN]).await;
-            }
-            Sync::Gapped => {
-                GAP_ACTIVE.store(true, Ordering::Relaxed);
-                let mut o = 0;
-                while o < FRAME_LEN {
-                    // The next piece goes after the next scan; without scans (the scan failed) after 5 ms.
-                    SCAN_DONE.reset();
-                    let _ = with_timeout(Duration::from_millis(5), SCAN_DONE.wait()).await;
-                    let end = (o + GAP_CHUNK_BYTES).min(FRAME_LEN);
-                    let _ = hw.send(&buf[o..end]).await;
-                    o = end;
-                }
-                GAP_ACTIVE.store(false, Ordering::Relaxed);
-            }
+        if sync == Sync::Gapped {
+            // the frame starts right after a scan; without scans (the scan failed) after 5 ms
+            SCAN_DONE.reset();
+            SCAN_WAIT.store(true, Ordering::Relaxed);
+            let _ = with_timeout(Duration::from_millis(5), SCAN_DONE.wait()).await;
+            SCAN_WAIT.store(false, Ordering::Relaxed);
         }
+        // The whole frame in one transfer, in both modes: no gap inside it (see the module comment).
+        let _ = hw.send(&buf[..FRAME_LEN]).await;
     }
 }
 

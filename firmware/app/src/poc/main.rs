@@ -102,7 +102,7 @@ use steno_common::power::Switch;
 use steno_common::usb_ids;
 use steno_leds::NUM_LEDS;
 use steno_leds::color::Frame;
-use steno_leds::encode::RESET_BYTES;
+use steno_leds::encode::{LEAD_BYTES, frame_len};
 use steno_poc::{
     ChainShow, DEPTH_SYMBOLS, FRAME_MS, KeyBench, LINE_MAX, Line, Poc, SupplyGuard, Tuning,
     char_report, encode_frame, format_line, typed,
@@ -132,15 +132,11 @@ const KEY: usize = match key_index("R1C1") {
 };
 /// One sample is the mean of this many scans (125 us apart): 8 scans = 1 ms.
 const SCANS_PER_SAMPLE: u32 = 8;
-/// Time the LED supply gets after LED_EN goes high before the first frame (TPS2553 soft start, U501's supply).
-const SUPPLY_SETTLE_MS: u32 = 20;
+/// Time the LED supply gets after LED_EN goes high before the first frame (TPS2553 soft start, U501's supply): the
+/// full firmware's wait.
+const SUPPLY_SETTLE_MS: u32 = steno_leds::engine::POWER_UP_MS;
 /// UART line period.
 const PRINT_MS: u32 = 100;
-/// Low time sent in front of every frame, in the same DMA transfer: 128 bytes x 8 bits x 296 ns = 303 us, over the
-/// 280 us reset some WS2812-type clones want (the SK6812 needs 80). embassy's SPI write turns SPE off and on at the
-/// start of each transfer and the data pin is undriven while SPE is off (it now has a pull-down): a stray bit there
-/// is thrown away by the reset before the data.
-const LEAD_BYTES: usize = 128;
 // The minimum travel is the calibration's own pass mark (`docs/bringup.md`), not a second guess.
 const _: () = assert!(Tuning::POC.min_span == steno_common::calib::MIN_SPAN);
 
@@ -149,10 +145,16 @@ const _: () = assert!(Tuning::POC.min_span == steno_common::calib::MIN_SPAN);
 const TYPE_QUEUE: usize = 64;
 static TYPING: Channel<CriticalSectionRawMutex, u8, TYPE_QUEUE> = Channel::new();
 
-/// What goes on the wire: [`LEAD_BYTES`] of low, the chain's `LED_COUNT` pixels in `DEPTH_SYMBOLS` and the reset tail.
-/// In SRAM1 (section `.dma`), which the SPI DMA reaches, not the CPU-only DTCM.
-const PIXELS_BYTES: usize = LED_COUNT * DEPTH_SYMBOLS.pixel_bytes();
-const TX_BYTES: usize = LEAD_BYTES + PIXELS_BYTES + RESET_BYTES;
+/// What goes on the wire, the full firmware's frame layout (`steno_leds::encode::frame_len`): [`LEAD_BYTES`] of low
+/// (303 us, in the same DMA transfer: embassy's SPI write turns SPE off and on at the start of each transfer and the
+/// data pin is undriven then, held low by its pull-down; any stray bit there is thrown away by the reset before the
+/// data), the chain's `LED_COUNT` pixels in `DEPTH_SYMBOLS` and the reset tail. In SRAM1 (section `.dma`), which the
+/// SPI DMA reaches, not the CPU-only DTCM.
+const TX_BYTES: usize = frame_len(LED_COUNT);
+const _: () = assert!(
+    TX_BYTES
+        == LEAD_BYTES + LED_COUNT * DEPTH_SYMBOLS.pixel_bytes() + steno_leds::encode::RESET_BYTES
+);
 #[unsafe(link_section = ".dma")]
 static mut TX_BUF: core::mem::MaybeUninit<[u8; TX_BYTES]> = core::mem::MaybeUninit::uninit();
 
@@ -230,23 +232,8 @@ async fn main(spawner: Spawner) {
         LedIrqs,
         lykboard_board::leds::spi_config(),
     );
-    // Hold the data pin low whenever the SPI does not drive it (SPE off: before the first frame and for a moment at
-    // the start of every transfer). The board has no pull-down on LED_DATA3V3.
-    #[cfg(not(feature = "led-stb"))]
-    {
-        let (port, pin) = lykboard_board::leds::LED_DATA;
-        let gpio = if port == b'E' {
-            embassy_stm32::pac::GPIOE
-        } else {
-            embassy_stm32::pac::GPIOB
-        };
-        gpio.pupdr().modify(|w| {
-            w.set_pupdr(
-                usize::from(pin),
-                embassy_stm32::pac::gpio::vals::Pupdr::PULL_DOWN,
-            );
-        });
-    }
+    // `Leds::new` holds the data pin low whenever the SPI does not drive it (a pull-down: SPE off, before the first
+    // frame and for a moment at the start of every transfer), as in the full firmware.
     #[cfg(not(feature = "led-stb"))]
     let mut leds = Leds::new(spi, led_en);
     // led-stb: the LED data comes from TIM1 on the STB pad (PE10), wired to R503 pad 1. After the scanner, which sets

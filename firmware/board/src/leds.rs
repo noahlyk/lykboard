@@ -1,6 +1,9 @@
 //! The LED chain's wires: SPI1 MOSI (data, through the level shifter) and LED_EN (the 5 V load switch).
 //!
-//! Logic and timing are in `steno-leds`; this is only the hardware. Not run on hardware yet.
+//! Logic and timing are in `steno-leds`; this is only the hardware. On the first board the in-spec 4-bit encoding,
+//! the frame's low lead, the data pin's pull-down ([`hold_data_low`]) and one transfer per frame drive all 76 LEDs
+//! (one-key image, 2026-12-27); the old 5-bit encoding (T1H 889 ns) left LED1 dark (2026-12-22). Both images send
+//! frames through [`Leds`].
 //!
 //! PIN MAP (to change a pin, change the constants here, the [`led_pins!`] macro and `docs/leds.md` together):
 //!
@@ -20,7 +23,7 @@ use embassy_stm32::mode::Async;
 use embassy_stm32::spi::{self, Spi, mode::Master};
 use embassy_stm32::time::Hertz;
 use steno_common::clocks::PCLK2_HZ;
-use steno_leds::encode::{self, pick_divisor};
+use steno_leds::encode::{self, LEAD_BYTES, RESET_BYTES, pick_divisor};
 
 /// Data pin: port letter, pin.
 #[cfg(not(feature = "led-pe6"))]
@@ -78,6 +81,16 @@ const _: () = assert!(
     "the SPI driver would not use the divisor the LED timing needs"
 );
 const _: () = assert!(encode::Timing::of(PCLK2_HZ, DIV).within_spec());
+// The frame's low lead and latch at the real bit time (truncated to whole nanoseconds, so a little short: safe side).
+const BIT_NS: u32 = encode::Timing::of(PCLK2_HZ, DIV).bit_ns;
+const _: () = assert!(
+    LEAD_BYTES as u32 * 8 * BIT_NS >= 280_000,
+    "the lead must be at least 280 us low"
+);
+const _: () = assert!(
+    RESET_BYTES as u32 * 8 * BIT_NS >= 80_000,
+    "the latch must be at least 80 us low"
+);
 
 /// SPI configuration: mode 0, MSB first, [`SPI_HZ`].
 ///
@@ -97,6 +110,20 @@ pub fn enable_pin(pin: embassy_stm32::Peri<'_, impl embassy_stm32::gpio::Pin>) -
     Output::new(pin, Level::Low, Speed::Low)
 }
 
+/// Pull-down on the data pin (PB5): holds the chain's input low whenever the SPI does not drive it.
+///
+/// embassy's SPI write clears SPE at the start of every transfer (and `finish_dma` at its end) and the pin floats
+/// while SPE is 0; the board's R503 (100 k) alone does not hold it. The SPI constructor sets the pin's pull to none,
+/// so this goes after it; [`Leds::new`] calls it (both images).
+pub fn hold_data_low() {
+    crate::bootkey::gpio(LED_DATA.0).pupdr().modify(|w| {
+        w.set_pupdr(
+            LED_DATA.1 as usize,
+            embassy_stm32::pac::gpio::vals::Pupdr::PULL_DOWN,
+        );
+    });
+}
+
 /// The LED outputs.
 pub struct Leds<'d> {
     spi: Spi<'d, Async, Master>,
@@ -104,7 +131,10 @@ pub struct Leds<'d> {
 }
 
 impl<'d> Leds<'d> {
-    pub const fn new(spi: Spi<'d, Async, Master>, en: Output<'d>) -> Self {
+    /// `spi` is SPI1 on the data pin, made with [`spi_config`]; this also puts the pull-down on the pin
+    /// ([`hold_data_low`]).
+    pub fn new(spi: Spi<'d, Async, Master>, en: Output<'d>) -> Self {
+        hold_data_low();
         Self { spi, en }
     }
 
@@ -118,7 +148,8 @@ impl<'d> Leds<'d> {
     }
 
     /// Sends `bytes` by DMA (the buffer must be in SRAM the DMA reaches: the `.dma` section). Returns when the
-    /// transfer is done.
+    /// transfer is done. Each call is a new transfer (SPE off and on): a frame should start with
+    /// `steno_leds::encode::LEAD_BYTES` of zeros in the same call (`encode::frame_len`).
     #[allow(clippy::future_not_send)]
     pub async fn send(&mut self, bytes: &[u8]) -> Result<(), spi::Error> {
         self.spi.write(bytes).await

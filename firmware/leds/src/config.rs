@@ -64,16 +64,17 @@ impl Mode {
     }
 }
 
-/// How frames meet the scan: the Hall sensors are read by the ADC while the SPI edges run, which may couple in.
+/// When a frame starts against the scan. In both modes the frame goes out as one DMA transfer (`encode::frame_len`):
+/// the earlier `Gapped`, the frame in 25-byte pieces between scans, reset the chain at every gap on the first board
+/// (only the first LEDs lit, flickering), so no mode sends in pieces any more. The values and their names stay: a
+/// stored page and the host tool keep working.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[repr(u8)]
 pub enum Sync {
-    /// A frame is sent in short pieces, one after each scan, so no SPI clock edge runs while the ADCs sample (the
-    /// pieces are short enough that the gap between them stays under the chips' 80 us latch). Default: safe for the
-    /// sensors; if the LEDs flicker, try `Free`.
+    /// The frame starts right after a scan finishes (or after 5 ms without scans). Default.
     #[default]
     Gapped = 0,
-    /// A frame goes out in one DMA transfer whenever one is due, over the scans.
+    /// The frame starts whenever one is due.
     Free = 1,
 }
 

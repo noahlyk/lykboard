@@ -4,7 +4,7 @@
 //!
 //! - [`color`]: [`color::Rgb`], the [`color::Frame`] and the colour helpers.
 //! - [`gamma`]: gamma table.
-//! - [`encode`]: SPI bit encoder (5 SPI bits per LED bit) and the timing math from the APB2 clock.
+//! - [`encode`]: SPI bit encoder (4 SPI bits per LED bit, lead and latch), timing math from the APB2 clock.
 //! - [`power`]: current estimate and the cap.
 //! - [`config`]: settings, their stored page, defaults.
 //! - [`fx`]: the ambient effects (wave, aurora, ripples) from each LED's position and the time, integer maths.

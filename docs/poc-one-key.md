@@ -57,9 +57,11 @@ constants below are **proof-of-concept values, not decisions**.
   everything.
 - **The whole chain is driven**: `LED_COUNT` (76) pixels in chain order every 20 ms (`FRAME_MS`): 128 low lead bytes,
   76 x 12 pixel bytes, the 54-byte latch, 2.6 ms on the wire in one DMA transfer (the scan loop waits for it and
-  catches up; `led-stb` sends the same pixels from TIM1 with interrupts off for about 2.2 ms). Chain index 0 is
-  T3/LED71 (`pcb/led-chain.json`), R1C1/LED1 is index 63. **The flying wire R504.2 -> LED1.2 (plan b) must come off
-  once the LEDs before LED1 on the chain are fitted:** with it, LED1 gets the stream's first pixel and fights the
+  catches up; `led-stb` sends the same pixels from TIM1 with interrupts off for about 2.2 ms). The frame is byte for
+  byte the full firmware's (`steno_leds::encode`, one definition, host-tested); the data pin's pull-down is
+  `lykboard_board::leds::hold_data_low`, set by `Leds::new` in both images. Chain index 0 is T3/LED71
+  (`pcb/led-chain.json`), R1C1/LED1 is index 63. **The flying wire R504.2 -> LED1.2 (plan b) must come off once the
+  LEDs before LED1 on the chain are fitted:** with it, LED1 gets the stream's first pixel and fights the
   previous LED's DOUT, and LEDs 1-13 show the colours meant for T3, T2, T1 and so on. A key without an LED or a
   socket that is not fitted still gets its pixel (the wave).
 - **Current:** the wave estimates at most **116 mA** for the 76 LEDs (host test; 0.6 mA quiescent per LED included,

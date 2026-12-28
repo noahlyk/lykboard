@@ -235,8 +235,9 @@ pub const FADE_MS: u32 = 600;
 pub const TAIL_MS: u32 = 350;
 /// Depth below this (thousandths) does not glow (rest noise).
 pub const GLOW_FLOOR: u16 = 25;
-/// Wait after LED_EN goes high before the first frame (load switch rise, chip start).
-pub const POWER_UP_MS: u32 = 10;
+/// Wait after LED_EN goes high before the first frame (load switch soft start, the level shifter's and the chips'
+/// supply). The one-key image waits the same before its first frame.
+pub const POWER_UP_MS: u32 = 20;
 /// Test pattern length.
 pub const TEST_MS: u32 = 15_000;
 pub const TEST_PATTERNS: u8 = 2;

@@ -2,8 +2,9 @@ LED_EN pin: PB8
 
 # Key LEDs
 
-One addressable RGB LED under each key (SK6812MINI-E class), one daisy chain, driven from the F723. **Host-tested and
-compiled only: nothing here has run on hardware.** The board side (level shifter, load switch, LED placement) is the PCB
+One addressable RGB LED under each key (SK6812MINI-E class), one daisy chain, driven from the F723. On hardware so
+far: the one-key image drives all 76 LEDs on the first board with the frame described under Timing; the full
+firmware sends the same bytes since 2026-12-27 (**its effects and modes on the board: not seen yet**). The board side (level shifter, load switch, LED placement) is the PCB
 work on branch `leds-pcb`; this file is the firmware side. Code: `leds/` (crate `steno-leds`: encoder, effects, the
 ambient effects `fx.rs`, settings, no hardware), `common/src/{ledmap,ledsvc,protocol_led}.rs` (chain table, service, commands), `board/src/leds.rs`
 (pins), `app/src/leds.rs` (the task), `calib/src/leds.rs` (`lykboard-calib leds`).
@@ -38,25 +39,40 @@ along the chain (it should follow the file's order; a wrong order or a dead LED 
 
 ## Timing
 
-SK6812MINI-E (OPSCO datasheet; copies disagree slightly, the narrowest window is used): code period at least 1.20 us,
-T0H 0.2-0.4 us, T0L at least 0.8 us, T1H 0.58-1.0 us, T1L at least 0.2 us, reset (low) over 80 us.
+SK6812 datasheet windows: T0H 300, T1H 600, T0L 900, T1L 600 ns, each +-150 ns; code period 1.25 us +-600 ns; reset
+(low) at least 80 us (`steno_leds::encode::Timing::within_spec`).
 
 The bit clock comes from the APB2 clock in `steno_common::clocks` (216 MHz / 2 = 108 MHz), never typed in:
 `steno_leds::encode::pick_divisor(PCLK2_HZ)` searches the SPI divisors for the fastest that meets every window; the
-build asserts the result (`board/src/leds.rs`) and that embassy's baud-rate mapping would pick the same divisor.
+build asserts the result (`board/src/leds.rs`), that embassy's baud-rate mapping would pick the same divisor, and that
+the lead is at least 280 us and the latch at least 80 us at the real bit time.
 
 | | value |
 |---|---|
 | SPI divisor | 32: 108 MHz / 32 = **3.375 MHz**, one SPI bit 296 ns |
-| encoding | **5 SPI bits per LED bit**: `0` = `10000`, `1` = `11100` |
-| result | period 1480 ns, T0H 296, T0L 1184, T1H 888, T1L 592 ns: all inside the windows |
-| per LED | 24 bits x 5 = 120 SPI bits = 15 bytes (G, R, B, MSB first) |
-| frame | n x 15 + 54 zero bytes; the 54 zero bytes are the 128 us latch. **76 LEDs: 1194 bytes = 2.83 ms** |
+| encoding | **4 SPI bits per LED bit** (`encode::SYMBOLS` = `Symbols::IN_SPEC`): `0` = `1000`, `1` = `1100` |
+| result | period 1185 ns, T0H 296, T0L 889, T1H 593, T1L 593 ns: all inside the windows |
+| per LED | 24 bits x 4 = 96 SPI bits = 12 bytes (G, R, B, MSB first); a colour byte is 4 SPI bytes, every SPI byte two whole LED bits, so every byte ends low |
+| frame | **128 zero bytes (the lead, 303 us)**, n x 12, **54 zero bytes (the latch, 128 us)**, in one buffer (`encode::frame_len`). **76 LEDs: 1094 bytes = 2.59 ms** |
 
-The obvious 4-bit scheme (`1000` / `1100` at 3.33 MHz, period 1.185 us) is 1.2 % under the 1.20 us minimum period at
-the only divisor the APB2 clock gives, so 5 bits are used. 3 bits per LED bit would need a 2.4-3.2 MHz clock; 108 MHz
-has no divisor there that also meets the windows. Tests: `leds/tests/leds.rs` (timing for 108 MHz and other clocks, the
-neighbouring divisors fail, encode and decode round trip, bit patterns).
+The same bytes in both images: the one-key image (`steno_poc`, `encode_frame` with `DEPTH_SYMBOLS` = `SYMBOLS` after
+`LEAD_BYTES`) and the full firmware (`encode_range` in the LED task's slices) make the identical frame, tested
+(`poc/tests/poc.rs::the_image_sends_the_full_firmwares_frame_bytes`, `leds/tests/leds.rs::every_encoder_gives_the_same_frame`,
+`known_colour_bytes`). This is what drives all 76 LEDs cleanly on the first board (one-key image, 2026-12-27).
+
+- **Why 4 bits:** the encoding before it, 5 bits (`10000` / `11100`, `Symbols::LONG_ONE`, period 1481 ns), had T1H
+  889 ns, over the 750 ns limit; on the first board LED1 stayed dark with it (2026-12-22). Its symbols also straddled
+  SPI bytes, so a late DMA byte could stretch a high pulse; with 4 bits a stall only stretches a low.
+- **Why the lead:** embassy's `Spi::write` clears SPE at the start of every transfer and the data pin is undriven while
+  SPE is 0. `lykboard_board::leds::hold_data_low` puts the pin's pull-down on (the board's R503 alone does not hold
+  the line; `Leds::new` calls it, after the SPI constructor that sets the pull to none), and whatever the line does
+  there, 303 us of low follow before the first data bit: every chip resets (280 us for WS2812B-V5 type clones, 80 us
+  for the SK6812). Between two frames the line is low for latch + idle + lead, at least 431 us.
+- The first frame after `LED_EN` rises waits `engine::POWER_UP_MS` (20 ms, the one-key image's wait too).
+
+Tests: `leds/tests/leds.rs` (timing for 108 MHz and other clocks, the neighbouring divisors fail, the old encodings
+fail the windows, encode and decode round trip, bit patterns, known colour bytes, one buffer with no reset-length low
+inside the data, every encoder the same frame).
 
 ## Frames, and the scan
 
@@ -64,25 +80,35 @@ The task (`app/src/leds.rs`) runs on the same thread-mode executor as the scan, 
 
 - every 4 ms (16 ms while off) it reads the key depths into a **peak per key**: a tap shorter than a frame still glows;
 - every 16 ms (62 Hz) it renders a frame: effects, gamma, current cap and encode in **four slices with an `await`
-  between them** (each about 10 us of CPU, counted, not measured), then sends by DMA. The CPU is free during the 2.83 ms
-  transfer;
+  between them** (each about 10 us of CPU, counted, not measured);
+- then it sends the **whole frame in one DMA transfer** (lead, LEDs, latch: 2.59 ms). The CPU is free during it. Only
+  the rendering is sliced, **never the send**;
 - the scan task is changed only by a relaxed atomic load per scan (`leds::scan_finished`), by one event push on an LED
   key, and by two alert hooks. Scan timing is otherwise as before: nothing is added to the ADC path, nothing touches the
-  ADC DMA streams. A slice can delay the next scan start by up to its length (jitter of at most about 10 us once per
-  4 ms; **not measured**: look at PE10 / `lykboard-calib info` once on hardware).
+  ADC DMA streams (the scanner clears only its own streams' flags, 0 / 2 / 4; the LEDs use stream 5). A slice can
+  delay the next scan start by up to its length (jitter of at most about 10 us once per 4 ms; **not measured**).
 
-**Sensor interference knob: `sync`** (`leds set --sync gapped|free`, default `gapped`). The PCB side noted that SPI edges
-might couple into the Hall ADC readings; nobody has measured it.
+**Why one transfer (the first board, 2026-12-27):** the full firmware used to send a frame in 25-byte pieces, one after
+each scan (`sync gapped`, the default), with the line low and SPE off between pieces for at least 66 us, longer
+whenever the scan or another task ran late. With all 76 LEDs fitted the first LEDs (T3, T2: chain index 0 and 1)
+flickered through orange, green, light blue and white "like an activity light", while the one-key image drove the
+whole chain cleanly. That is what a reset at every gap does (the analysis, not a scope trace): each piece (5 colour
+bytes, 1.7 LEDs of 5-bit data) lands on LED 0 and 1 again, so T3 and T2 show a different slice of the frame every few
+hundred microseconds and little reaches the rest of the chain. The old 5-bit encoding (T1H out of spec) and the
+undriven pin while SPE is off at each piece's start add to it. A low inside a frame that any chip takes for a reset
+breaks the chain, so there is none now.
+
+**`sync`** (`leds set --sync gapped|free`, default `gapped`) stays as a setting (stored page and host tool unchanged)
+but no longer splits the frame:
 
 | `sync` | what it does |
 |---|---|
-| `gapped` (default) | the frame goes out in pieces of 25 bytes (59 us on the wire), one after each scan finishes (the scan task signals right after its ADC work). A piece ends before the next scan starts if the scan task yields within about 65 us of its start; the gap between pieces is 65 us, under the 80 us latch time (a piece boundary is always between colour bytes, where the line is low). A 76 LED frame takes 48 pieces = about 6 ms (computed). If scans stop, a piece goes out after 5 ms anyway. |
-| `free` | one DMA transfer per frame, 2.83 ms, over about 23 scans. |
+| `gapped` (default) | the frame starts right after a scan finishes (the scan task signals after its ADC work; after 5 ms without scans it starts anyway), then goes out in one transfer over about 21 scans |
+| `free` | the frame goes out in one transfer as soon as it is encoded |
 
-Gapped is the default because a flicker is visible and harmless, while a disturbed sensor is invisible and harmful.
-If the LEDs flicker (a gap longer than the chain's latch), set `free`. Whether the SPI peripheral keeps MOSI low
-while it is disabled between pieces (`embassy` clears SPE for each `write`) is unknown; both modes depend on it at least
-at the frame ends.
+The PCB side noted that SPI edges might couple into the Hall ADC readings; nobody has measured it. With one transfer
+per frame the edges run during about 21 of every 128 scans in either mode; if that shows in the readings, the fix is in
+the analog front end or the frame rate, not in pieces.
 
 ## Power
 
@@ -177,7 +203,7 @@ Switch it with `lykboard-calib leds depth on | off`, or bind the keymap action `
 `lykboard-calib keymap set` (no key has it by default: no Fn slot near the LED keys is free). `leds get` shows
 `depth view on | off`.
 Idle: after `idle` minutes (default 10) without a key the LEDs fade out over 0.6 s and the switch goes off; any key
-wakes them (fade in, first frame 10 ms after `LED_EN` rises). `idle 0` = never.
+wakes them (fade in, first frame 20 ms after `LED_EN` rises). `idle 0` = never.
 
 Brightness is linear 0-255 and is followed by a gamma 2.2 table (a non-zero value never becomes 0); the default is 160.
 
@@ -268,14 +294,18 @@ frame, store trailer and old-reader compatibility, the depth view toggle and com
 ## Not verified (all of it, on hardware)
 
 - **SPI timing on a scope**: that SPI1 at 3.375 MHz gives the pulses above on the shifter's output, the pin speed
-  (`Medium`) and the level shifter's edges, whether the line idles low between frames and between gapped pieces.
-- Power-on and reset states: LED_EN low through reset, the first frame after `LED_EN` rises (10 ms wait is a guess),
+  (`Medium`) and the level shifter's edges (the one-key image's clean chain on the first board says they work; no scope
+  trace yet).
+- **The full firmware's frames on the board**: the same bytes as the one-key image (tested on the host), but sent from
+  the LED task while the scan's ADC DMA (DMA2 streams 0 / 2 / 4, very high priority) runs; the image's scan loop waits
+  for its transfer instead. A late DMA byte only stretches a low (every SPI byte ends low).
+- Power-on and reset states: LED_EN low through reset, the first frame after `LED_EN` rises (20 ms, the one-key image's wait),
   the load switch's rise time and inrush on VBUS.
 - **EMI on the sensors**: whether either `sync` mode changes the Hall readings (compare `lykboard-bench noise` with LEDs
   off and `leds test colors`); the scan's cost with the LED task running (PE10 pulse period, `scan_ns_measured`).
 - The current figures (12 mA per channel, 0.6 mA quiescent), the 250 mA cap against the real USB draw, behaviour on a
   bus-powered hub.
-- That the LED task's slices keep the scan on time, and that the signal from the scan task wakes the task promptly.
+- That the LED task's slices keep the scan on time.
 - The effects' look: brightness steps, gamma, colours next to the printed legends; whether the ambient modes read as
   pastel through the keycaps and whether `ripple`'s rings are visible at the default brightness; whether the depth view's mid-travel
   (red plus green, after gamma) reads as yellow and the no-data blue as clearly dimmer.
@@ -285,5 +315,6 @@ frame, store trailer and old-reader compatibility, the depth view toggle and com
 
 Release builds, `size -A` of the app ELF (before = `leds-experimental`, 6fa4acb): with `brain` 154 244 to 165 636 bytes
 (+11 392, 36 % of the 448 KB app region); without `brain` 133 812 to 146 444 (+12 632). DTCM (data + bss) 54 312 to
-55 572 bytes of 65 536; `.dma` +1 196 (the 1 194 byte frame buffer); the bootloader is unchanged (22 552 bytes of its
+55 572 bytes of 65 536; `.dma` +1 196 (the 1 194 byte frame buffer; 1 094 bytes since the 4-bit encoding and the
+lead, `.dma` 1 288 bytes in all, 2026-12-27); the bootloader is unchanged (22 552 bytes of its
 32 KB).

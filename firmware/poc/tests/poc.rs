@@ -443,6 +443,49 @@ fn a_pressed_key_shows_its_depth_and_the_others_keep_the_wave() {
     }
 }
 
+/// What the image sends (its `TX_BUF`: the lead, `encode_frame` with `DEPTH_SYMBOLS`, the latch) is byte for byte the
+/// full firmware's transfer for the same colours (`steno_leds::encode`, encoded in the LED task's four slices, sent as
+/// `buf[..frame_len(LED_COUNT)]`).
+#[test]
+fn the_image_sends_the_full_firmwares_frame_bytes() {
+    use steno_leds::encode::{FRAME_BYTES, LEAD_BYTES, RESET_BYTES, encode_range, frame_len};
+    let mut c = ChainShow::new(&T);
+    let mut f = Frame::BLACK;
+    let mut depth = [0u16; NUM_LEDS];
+    depth[led1()] = DEPTH_FULL / 2;
+    c.frame(&depth, 4321, &mut f);
+    // the image's buffer
+    let len = frame_len(LED_COUNT);
+    let mut image = vec![0u8; len];
+    encode_frame(&f.0[..LED_COUNT], DEPTH_SYMBOLS, &mut image[LEAD_BYTES..]);
+    // the full firmware's, as its LED task fills it (slices of 19, clamped to the chain)
+    let mut app = [0u8; FRAME_BYTES];
+    let slice = LED_COUNT.div_ceil(4);
+    for s in 0..4 {
+        encode_range(
+            &f,
+            &mut app,
+            (s * slice).min(LED_COUNT),
+            ((s + 1) * slice).min(LED_COUNT),
+        );
+    }
+    assert_eq!(&app[..len], &image[..], "one transfer, the same bytes");
+    assert!(
+        image[..LEAD_BYTES].iter().all(|&b| b == 0),
+        "the 303 us lead"
+    );
+    assert!(
+        image[len - RESET_BYTES..].iter().all(|&b| b == 0),
+        "the latch"
+    );
+    assert!(
+        image[LEAD_BYTES..len - RESET_BYTES]
+            .iter()
+            .any(|&b| b != 0x88),
+        "a lit frame"
+    );
+}
+
 #[test]
 fn the_frame_goes_on_the_wire_in_chain_order() {
     let mut c = ChainShow::new(&T);
@@ -836,10 +879,14 @@ mod symbols {
         assert_eq!(Symbols::LONG_ONE.pixel_bytes(), 15);
         assert_eq!(Symbols::IN_SPEC.pixel_bytes(), 12);
         assert_eq!(Symbols::SHORT_ONE.pixel_bytes(), 15);
-        // The same bytes steno_leds::encode makes for green 0 (first byte of an all-zero pixel): 10000 x 8.
+        // The bytes the full firmware's encoder made before it moved to IN_SPEC, for green 0: 10000 x 8.
         let mut out = [0u8; PIXEL_MAX];
         encode_pixel(Rgb::new(0, 0, 0), Symbols::LONG_ONE, &mut out);
         assert_eq!(&out[..5], &[0x84, 0x21, 0x08, 0x42, 0x10]);
+        // The image's depth encoding is the full firmware's: 1000 x 8 for green 0.
+        assert_eq!(steno_leds::encode::SYMBOLS, Symbols::IN_SPEC);
+        encode_pixel(Rgb::new(0, 0, 0), Symbols::IN_SPEC, &mut out);
+        assert_eq!(&out[..4], &[0x88; 4]);
     }
 
     #[test]

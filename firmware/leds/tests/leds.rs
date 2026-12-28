@@ -15,7 +15,9 @@ use steno_leds::NUM_LEDS;
 use steno_leds::color::{Frame, Rgb};
 use steno_leds::config::{DEFAULT_COLORS, LedConfig, Mode, PAGE_LEN, SLOTS, Sync};
 use steno_leds::encode::{
-    self, BYTES_PER_LED, FRAME_BYTES, RESET_BYTES, Timing, decode, pick_divisor, spi_hz, wire_us,
+    self, BYTES_PER_LED, FRAME_BYTES, LEAD_BYTES, PIXEL_MAX, RESET_BYTES, SYMBOLS, Symbols, Timing,
+    decode, encode_frame, encode_pixel, encode_range, frame_len, led_offset, pick_divisor, spi_hz,
+    wire_us,
 };
 use steno_leds::engine::*;
 use steno_leds::fx::Pos;
@@ -55,14 +57,96 @@ fn timing_from_the_apb2_clock() {
     assert_eq!(spi_hz(APB2), Some(3_375_000));
     let t = Timing::of(APB2, 32);
     assert_eq!(t.bit_ns, 296);
-    assert_eq!((t.t0h, t.t0l, t.t1h, t.t1l), (296, 1184, 888, 592));
-    assert_eq!(t.period, 1480);
+    assert_eq!((t.t0h, t.t0l, t.t1h, t.t1l), (296, 888, 592, 592));
+    assert_eq!(t.period, 1184);
     assert!(t.within_spec());
     // the neighbours are out: /16 is too fast, /64 too slow
     assert!(!Timing::of(APB2, 16).within_spec());
     assert!(!Timing::of(APB2, 64).within_spec());
-    // the 4-bit scheme at /32 would be under the 1.2 us period
-    assert!(4 * t.bit_ns < 1200);
+}
+
+#[test]
+fn the_firmware_sends_the_in_spec_encoding() {
+    assert_eq!(SYMBOLS, Symbols::IN_SPEC);
+    assert_eq!(
+        (encode::BITS_PER_LED_BIT, encode::ZERO, encode::ONE),
+        (4, (1, 3), (2, 2))
+    );
+    for s in Symbols::ALL {
+        assert!(s.well_formed(), "{s:?}");
+    }
+    // Of the one-key image's three encodings only IN_SPEC is inside the datasheet at 3.375 MHz: the old 5-bit one
+    // (the first board's LED stayed dark with it) has T1H 888 ns, over 750; SHORT_ONE has T0L 1184, over 1050.
+    let at = |s| Timing::of_symbols(APB2, 32, s);
+    assert!(at(Symbols::IN_SPEC).within_spec());
+    assert_eq!(at(Symbols::LONG_ONE).t1h, 888);
+    assert!(!at(Symbols::LONG_ONE).within_spec());
+    assert_eq!(at(Symbols::SHORT_ONE).t0l, 1184);
+    assert!(!at(Symbols::SHORT_ONE).within_spec());
+    // a pattern that is not a pulse (high, low, high) or a 1 no longer than the 0 is refused
+    assert!(
+        !Symbols {
+            bits: 4,
+            zero: 0b1000,
+            one: 0b1010
+        }
+        .well_formed()
+    );
+    assert!(
+        !Symbols {
+            bits: 4,
+            zero: 0b1100,
+            one: 0b1000
+        }
+        .well_formed()
+    );
+}
+
+#[test]
+fn within_spec_edges() {
+    let ok = Timing {
+        bit_ns: 300,
+        period: 1200,
+        t0h: 300,
+        t0l: 900,
+        t1h: 600,
+        t1l: 600,
+    };
+    assert!(ok.within_spec());
+    let lo = Timing {
+        bit_ns: 0,
+        period: 650,
+        t0h: 150,
+        t0l: 750,
+        t1h: 450,
+        t1l: 450,
+    };
+    let hi = Timing {
+        bit_ns: 0,
+        period: 1850,
+        t0h: 450,
+        t0l: 1050,
+        t1h: 750,
+        t1l: 750,
+    };
+    assert!(
+        lo.within_spec() && hi.within_spec(),
+        "the window ends are inside"
+    );
+    for t in [
+        Timing { t0h: 149, ..ok },
+        Timing { t0h: 451, ..ok },
+        Timing { t1h: 449, ..ok },
+        Timing { t1h: 751, ..ok },
+        Timing { t0l: 749, ..ok },
+        Timing { t0l: 1051, ..ok },
+        Timing { t1l: 449, ..ok },
+        Timing { t1l: 751, ..ok },
+        Timing { period: 649, ..ok },
+        Timing { period: 1851, ..ok },
+    ] {
+        assert!(!t.within_spec(), "{t:?}");
+    }
 }
 
 #[test]
@@ -71,24 +155,131 @@ fn timing_picks_a_divisor_for_other_clocks() {
     assert_eq!(pick_divisor(54_000_000), Some(16));
     // a clock too slow for any divisor to land in the windows
     assert_eq!(pick_divisor(1_000_000), None);
-    // 100 MHz: /32 = 320 ns, in spec
+    // 100 MHz: /32 = 320 ns, in spec (/16 = 160 ns gives T0L 480, too short)
     assert_eq!(pick_divisor(100_000_000), Some(32));
 }
 
 #[test]
 fn frame_size_and_time() {
-    assert_eq!(BYTES_PER_LED, 15);
-    assert_eq!(FRAME_BYTES, 76 * 15 + RESET_BYTES);
+    assert_eq!(BYTES_PER_LED, 12);
+    assert_eq!(FRAME_BYTES, 128 + 76 * 12 + 54);
+    assert_eq!(FRAME_BYTES, 1094);
+    assert_eq!(led_offset(0), LEAD_BYTES);
     let hz = 3_375_000;
-    // 1194 bytes: about 2.83 ms, of which the reset is 128 us
-    assert_eq!(wire_us(FRAME_BYTES, hz), 2831);
-    assert!(wire_us(RESET_BYTES, hz) > 80);
-    // 2 LEDs in a piece: 71 us, fits the 125 us period beside a 48 us scan
-    assert!(wire_us(2 * BYTES_PER_LED, hz) < 77);
+    // 1094 bytes: about 2.59 ms, of which the lead is 303 us, the LEDs 2.16 ms and the latch 128 us
+    assert_eq!(wire_us(FRAME_BYTES, hz), 2594);
+    assert_eq!(wire_us(76 * BYTES_PER_LED, hz), 2162);
     assert!(
-        125 - wire_us(2 * BYTES_PER_LED, hz) < 80,
-        "gap stays under the latch time"
+        wire_us(LEAD_BYTES, hz) >= 280,
+        "the lead resets 280 us clones"
     );
+    assert!(wire_us(RESET_BYTES, hz) > 80);
+}
+
+/// One transfer per frame: lead, data, latch, back to back in one buffer of `frame_len` bytes; nothing inside the
+/// data is a reset.
+#[test]
+fn a_frame_is_one_buffer_with_no_low_run_inside_the_data() {
+    let mut f = Frame::BLACK;
+    for (i, c) in f.0.iter_mut().enumerate() {
+        *c = Rgb::new(i as u8, 0, 0); // LED 0 all black: the darkest data the chain gets
+    }
+    let mut out = [0xAAu8; FRAME_BYTES];
+    encode::encode(&f, &mut out);
+    for count in [1, 2, 40, 75, 76] {
+        let len = frame_len(count);
+        assert_eq!(len, LEAD_BYTES + count * BYTES_PER_LED + RESET_BYTES);
+        let data = &out[LEAD_BYTES..len - RESET_BYTES];
+        // every LED bit, 0 or 1, starts with a high SPI bit: the longest low inside the data is a 0's 3 bits plus
+        // nothing (the next bit starts high), far from a reset
+        let mut longest = 0;
+        let mut run = 0;
+        for &b in data {
+            for k in (0..8).rev() {
+                if b >> k & 1 == 0 {
+                    run += 1;
+                    longest = longest.max(run);
+                } else {
+                    run = 0;
+                }
+            }
+        }
+        assert_eq!(longest, 3, "{count}");
+    }
+    // Every SPI byte ends low (two whole LED bits, each ending low): if the DMA is late with the next byte, the SPI
+    // holds the line low, stretching a low time, never a high one (the old 5-bit symbols straddled bytes).
+    assert!(out[LEAD_BYTES..].iter().all(|&b| b & 0x11 == 0));
+}
+
+/// The whole-frame encoder (`encode`), the sliced one the firmware's LED task uses (`encode_range`, four slices) and
+/// the one-key image's (`encode_frame` with `SYMBOLS` after the lead) give the same bytes.
+#[test]
+fn every_encoder_gives_the_same_frame() {
+    let mut f = Frame::BLACK;
+    for (i, c) in f.0.iter_mut().enumerate() {
+        *c = Rgb::new((i * 3) as u8, 255 - i as u8, (i * 11) as u8);
+    }
+    let mut whole = [0xAAu8; FRAME_BYTES];
+    encode::encode(&f, &mut whole);
+    let mut sliced = [0u8; FRAME_BYTES];
+    for s in 0..4 {
+        encode_range(&f, &mut sliced, s * 19, (s + 1) * 19);
+    }
+    assert_eq!(whole, sliced);
+    let mut image = [0u8; FRAME_BYTES];
+    let n = encode_frame(&f.0, SYMBOLS, &mut image[LEAD_BYTES..]);
+    assert_eq!(n, NUM_LEDS * BYTES_PER_LED);
+    assert_eq!(whole, image);
+}
+
+/// A known colour on the wire, byte for byte.
+#[test]
+fn known_colour_bytes() {
+    let mut f = Frame::BLACK;
+    f.0[0] = Rgb::new(0x00, 0xFF, 0x80); // wire order G 0xFF, R 0x00, B 0x80
+    f.0[1] = Rgb::new(0xA5, 0x0F, 0xF0);
+    let mut out = [0u8; FRAME_BYTES];
+    encode::encode(&f, &mut out);
+    let want0: [u8; 12] = [
+        0xCC, 0xCC, 0xCC, 0xCC, // G 0xFF: 1100 x 8
+        0x88, 0x88, 0x88, 0x88, // R 0x00: 1000 x 8
+        0xC8, 0x88, 0x88, 0x88, // B 0x80: 1100 then 1000 x 7
+    ];
+    let want1: [u8; 12] = [
+        0x88, 0x88, 0xCC, 0xCC, // G 0x0F
+        0xC8, 0xC8, 0x8C, 0x8C, // R 0xA5 = 1010 0101
+        0xCC, 0xCC, 0x88, 0x88, // B 0xF0
+    ];
+    assert_eq!(&out[led_offset(0)..led_offset(1)], &want0);
+    assert_eq!(&out[led_offset(1)..led_offset(2)], &want1);
+    assert!(out[..LEAD_BYTES].iter().all(|&b| b == 0));
+    assert!(
+        out[led_offset(2)..led_offset(3)].iter().all(|&b| b == 0x88),
+        "black"
+    );
+}
+
+#[test]
+fn table_encoder_matches_the_bit_by_bit_one() {
+    let mut f = Frame::BLACK;
+    let colours = [
+        Rgb::new(0x80, 0x00, 0xFF),
+        Rgb::new(0x28, 0x81, 0x7e),
+        Rgb::WHITE,
+        Rgb::BLACK,
+        Rgb::new(1, 2, 254),
+    ];
+    for (i, &c) in colours.iter().enumerate() {
+        f.0[i] = c;
+    }
+    let mut out = [0u8; FRAME_BYTES];
+    encode::encode(&f, &mut out);
+    for (i, &c) in colours.iter().enumerate() {
+        let mut px = [0u8; PIXEL_MAX];
+        let n = encode_pixel(c, SYMBOLS, &mut px);
+        assert_eq!(n, BYTES_PER_LED);
+        assert_eq!(&out[led_offset(i)..led_offset(i + 1)], &px[..n], "LED {i}");
+    }
 }
 
 #[test]
@@ -108,10 +299,14 @@ fn encoder_round_trips() {
             "GRB order, LED {i}"
         );
     }
+    assert!(out[..LEAD_BYTES].iter().all(|&b| b == 0), "lead is low");
     assert!(
-        out[NUM_LEDS * BYTES_PER_LED..].iter().all(|&b| b == 0),
+        out[led_offset(NUM_LEDS)..].iter().all(|&b| b == 0),
         "reset tail is low"
     );
+    // a lead that is not low is not a frame
+    out[0] = 1;
+    assert!(decode(&out).is_none());
 }
 
 #[test]
@@ -120,25 +315,19 @@ fn encoder_bit_patterns() {
     f.0[0] = Rgb::new(0x80, 0x00, 0xFF); // wire order G, R, B: green 0x00 first, then red 0x80
     let mut out = [0u8; FRAME_BYTES];
     encode::encode(&f, &mut out);
-    // green 0x00: eight `10000` = 1000 0100 0010 0001 0000 ... 40 bits
-    assert_eq!(
-        &out[0..5],
-        &[
-            0b1000_0100,
-            0b0010_0001,
-            0b0000_1000,
-            0b0100_0010,
-            0b0001_0000
-        ]
-    );
-    // red = 0x80: 11100 then seven 10000
-    assert_eq!(out[5], 0b1110_0100);
-    // no run of high longer than 3 or of low longer than 4 inside a colour byte
+    let o = led_offset(0);
+    // green 0x00: eight `1000` = 1000 1000 ... 32 bits
+    assert_eq!(&out[o..o + 4], &[0b1000_1000; 4]);
+    // red = 0x80: 1100 then seven 1000
+    assert_eq!(&out[o + 4..o + 8], &[0b1100_1000, 0x88, 0x88, 0x88]);
+    // blue 0xFF: eight `1100`
+    assert_eq!(&out[o + 8..o + 12], &[0b1100_1100; 4]);
+    // no run of high longer than 2 or of low longer than 3 inside the LED's data
     let mut bits = String::new();
-    for b in &out[..NUM_LEDS * 0 + 15] {
+    for b in &out[o..o + BYTES_PER_LED] {
         bits.push_str(&format!("{b:08b}"));
     }
-    assert!(!bits.contains("1111") && !bits.contains("100000"));
+    assert!(!bits.contains("111") && !bits.contains("10000"));
 }
 
 #[test]
@@ -147,13 +336,9 @@ fn partial_encode_touches_only_its_range() {
     f.0[3] = Rgb::new(9, 9, 9);
     let mut out = [0u8; FRAME_BYTES];
     encode::encode_range(&f, &mut out, 3, 4);
-    assert!(out[..3 * BYTES_PER_LED].iter().all(|&b| b == 0));
-    assert!(
-        out[3 * BYTES_PER_LED..4 * BYTES_PER_LED]
-            .iter()
-            .any(|&b| b != 0)
-    );
-    assert!(out[4 * BYTES_PER_LED..].iter().all(|&b| b == 0));
+    assert!(out[..led_offset(3)].iter().all(|&b| b == 0));
+    assert!(out[led_offset(3)..led_offset(4)].iter().any(|&b| b != 0));
+    assert!(out[led_offset(4)..].iter().all(|&b| b == 0));
 }
 
 #[test]

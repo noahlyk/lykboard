@@ -969,7 +969,7 @@ async fn scan_task(
                 .scan(&mut grid)
                 .map(|()| keys_from_grid(&grid, CROSSTALK_K_Q16, &mut keys))
         };
-        // the ADCs are done: a frame sent in pieces may send its next piece now
+        // the ADCs are done: a `gapped` LED frame may start now
         leds::scan_finished();
         if let Err(e) = scanned {
             SCAN_ERRORS.fetch_add(1, Ordering::Relaxed);
