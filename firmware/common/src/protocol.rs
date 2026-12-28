@@ -32,8 +32,11 @@ pub const REPORT_LEN: usize = crate::hid::VENDOR_REPORT_LEN;
 /// profile page) and adds the held-down noise to `KeyStatus` (14 bytes an entry, 4 keys a report). Without a version
 /// change (an older board answers `UnknownCommand`, an older host never asks or ignores spare bits): `LearnStatus`
 /// (0x56) and `CalWipe` (0x57) for the range learner, its state in `KeyStatus` flag bits 6-7, and the measured rest
-/// and held-down noise in `KeyStatus` for keys still learning.
-pub const PROTOCOL_VERSION: u8 = 9;
+/// and held-down noise in `KeyStatus` for keys still learning. Version 10 adds `CalNoSwitch` (0x16: keys with no
+/// switch fitted get a fixed calibration, stored; or go back to learning), the second flags byte of a `KeyStatus`
+/// entry (`flag2`, its byte 13, spare until now: `flag2::NO_SWITCH`) and the `LearnStatus` state
+/// `LearnEntry::STATE_NO_SWITCH`; an older board answers `CalNoSwitch` with `UnknownCommand` and sends 0 there.
+pub const PROTOCOL_VERSION: u8 = 10;
 /// Reach values per `GetReach` / `SetReach`.
 pub const REACH_CHUNK: usize = 40;
 /// Key statuses per `KeyStatus` response.
@@ -56,6 +59,9 @@ pub mod cmd {
     /// End a calibration early and keep what it measured: every rest once the rest phase is done, the bottoms of the
     /// keys done (`CalSaveDone`, `calib::keep_measured`).
     pub const CAL_SAVE_DONE: u8 = 0x15;
+    /// Keys with no switch fitted: a fixed calibration (rest and bottom in mV), stored; or back to learning
+    /// (`CalNoSwitch`, protocol 10).
+    pub const CAL_NO_SWITCH: u8 = 0x16;
     pub const CAL_RESET: u8 = 0x20;
     pub const BOOTLOADER: u8 = 0x30;
     pub const PROFILE_INFO: u8 = 0x40;
@@ -173,6 +179,17 @@ impl Target {
     pub fn all() -> Self {
         let all: [usize; NUM_KEYS] = core::array::from_fn(|i| i);
         Self::keys(&all)
+    }
+
+    /// `BadKey` for an empty selection or bits set beyond the last key.
+    pub fn check(&self) -> Result<(), Status> {
+        let mut probe = [0usize; NUM_KEYS];
+        let n = self.indices(&mut probe);
+        let bits: u32 = self.0.iter().map(|x| x.count_ones()).sum();
+        if n == 0 || n as u32 != bits {
+            return Err(Status::BadKey);
+        }
+        Ok(())
     }
 
     /// The key indices selected, ascending; returns how many were written to `out`. Indices at or beyond
@@ -334,8 +351,26 @@ pub enum Request {
     CalWipe {
         key: Option<u8>,
     },
+    /// Keys with no switch fitted (protocol 10). Set (`clear` false): the selected keys get the fixed calibration
+    /// `calib::no_switch_cal(rest_mv, bottom_mv, 3V3A)` and are stored at once; refused (`BadKey`, detail = the key,
+    /// nothing changed) when a key reads within `calib::NO_SWITCH_MARGIN` of that rest or past it toward the bottom,
+    /// unless `force`; `BadArgument` when the two voltages make no plausible entry; `WrongPhase` while a calibration
+    /// runs. Clear: the selected keys that have no switch go back to learning from their reading now (a switch was
+    /// fitted), stored. Answered by an `Ack` whose detail is the number of keys changed.
+    ///
+    /// Wire: byte 1 bit 0 = clear, bit 1 = force (other bits refused), bytes 2-3 rest mV, 4-5 bottom mV (ignored by a
+    /// clear), bytes 6.. the key bitmap (as `SetKeyParams`).
+    CalNoSwitch {
+        clear: bool,
+        force: bool,
+        rest_mv: u16,
+        bottom_mv: u16,
+        target: Target,
+    },
 }
 
+/// Offset of the key bitmap in a `CalNoSwitch` request.
+const NO_SWITCH_TARGET_AT: usize = 6;
 /// Offset of the key parameters in a `SetKeyParams` request, and of the key index or bitmap after them.
 const SET_PARAMS_AT: usize = 3;
 const SET_TARGET_AT: usize = SET_PARAMS_AT + KEY_PARAMS_LEN;
@@ -495,6 +530,20 @@ impl Request {
                 b[1] = key.unwrap_or(0xFF);
                 cmd::CAL_WIPE
             }
+            Self::CalNoSwitch {
+                clear,
+                force,
+                rest_mv,
+                bottom_mv,
+                target,
+            } => {
+                b[1] = u8::from(clear) | (u8::from(force) << 1);
+                put16(&mut b, 2, rest_mv);
+                put16(&mut b, 4, bottom_mv);
+                b[NO_SWITCH_TARGET_AT..NO_SWITCH_TARGET_AT + BITMAP_BYTES]
+                    .copy_from_slice(&target.0);
+                cmd::CAL_NO_SWITCH
+            }
         };
         b
     }
@@ -589,13 +638,7 @@ impl Request {
                         .ok_or(Status::BadArgument)?,
                 );
                 let target = Target(bitmap);
-                let mut probe = [0usize; NUM_KEYS];
-                let n = target.indices(&mut probe);
-                let bits: u32 = bitmap.iter().map(|x| x.count_ones()).sum();
-                // Empty selection, or bits set beyond the last key.
-                if n == 0 || n as u32 != bits {
-                    return Err(Status::BadKey);
-                }
+                target.check()?;
                 Self::SetKeyParams {
                     slot: s,
                     mask,
@@ -740,6 +783,26 @@ impl Request {
                     _ => return Err(Status::BadArgument),
                 },
             },
+            cmd::CAL_NO_SWITCH => {
+                let flags = at(1)?;
+                if flags & !0b11 != 0 {
+                    return Err(Status::BadArgument);
+                }
+                let mut bitmap = [0u8; BITMAP_BYTES];
+                bitmap.copy_from_slice(
+                    b.get(NO_SWITCH_TARGET_AT..NO_SWITCH_TARGET_AT + BITMAP_BYTES)
+                        .ok_or(Status::BadArgument)?,
+                );
+                let target = Target(bitmap);
+                target.check()?;
+                Self::CalNoSwitch {
+                    clear: flags & 1 != 0,
+                    force: flags & 2 != 0,
+                    rest_mv: u16::from_le_bytes([at(2)?, at(3)?]),
+                    bottom_mv: u16::from_le_bytes([at(4)?, at(5)?]),
+                    target,
+                }
+            }
             _ => return Err(Status::UnknownCommand),
         })
     }
@@ -783,6 +846,17 @@ pub struct KeyStatus {
     /// Held-down noise, peak to peak LSB; 0: not measured.
     pub noise_bottom: u16,
     pub flags: u8,
+    /// Protocol 10: more flags (`flag2`), byte 13 of the entry (0 from an older board).
+    pub flags2: u8,
+}
+
+/// `KeyStatus::flags2`.
+pub mod flag2 {
+    /// No switch fitted (`calib::KeyCalibration::NoSwitch`).
+    ///
+    /// `rest` and `bottom` are the fixed ones, the key reads depth 0 without a magnet and never learns. `flag::CALIBRATED` is set as well (it has a stored calibration), so
+    /// an older host shows the fixed numbers.
+    pub const NO_SWITCH: u8 = 1 << 0;
 }
 
 pub mod flag {
@@ -823,7 +897,7 @@ pub mod flag {
 
 /// What one key's learner knows (`LearnStatus`).
 ///
-/// Wire layout, `LEARN_ENTRY` bytes: state u8 (0 = disabled; else
+/// Wire layout, `LEARN_ENTRY` bytes: state u8 (0 = disabled; `STATE_NO_SWITCH` = no switch fitted; else
 /// `learn::LearnState`: 1 learning, 2 confident, 3 clamped, 4 locked), direction u8 (bits 0-1: 0 unknown, 1 rising,
 /// 2 falling; bit 6: a stored or manual calibration no longer fits, presses past the actuation point did not type
 /// (`misfit`); bit 7: the rest level is trusted), rest u16, span in use u16, the key's own estimate u16, accepted
@@ -847,6 +921,8 @@ pub struct LearnEntry {
 }
 
 impl LearnEntry {
+    /// `state` of a key with no switch fitted (protocol 10; nothing learns it). An older host shows it as disabled.
+    pub const STATE_NO_SWITCH: u8 = 5;
     pub const WAY_UNKNOWN: u8 = 0;
     pub const WAY_RISING: u8 = 1;
     pub const WAY_FALLING: u8 = 2;
@@ -1058,6 +1134,7 @@ impl Response {
                     put16(&mut b, o + 8, k.noise);
                     put16(&mut b, o + 10, k.noise_bottom);
                     b[o + 12] = k.flags;
+                    b[o + 13] = k.flags2;
                 }
             }
             Self::LearnStatus {
@@ -1332,6 +1409,7 @@ impl Response {
                         noise: get16(b, o + 8),
                         noise_bottom: get16(b, o + 10),
                         flags: b[o + 12],
+                        flags2: b[o + 13],
                     };
                 }
                 Self::KeyStatus {

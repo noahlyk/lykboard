@@ -115,7 +115,7 @@ use steno_common::plover::{
 use steno_common::profile::{KeyParams, NUM_SLOTS, ProfileSet};
 use steno_common::protocol::{
     self, Info, KEYS_PER_LEARN, KEYS_PER_STATUS, KeyStatus, LearnEntry, Progress, Request,
-    Response, Status, flag,
+    Response, Status, flag, flag2,
 };
 use steno_common::protocol_keymap::{self as pk, Event};
 use steno_common::protocol_knob as knobp;
@@ -1678,7 +1678,14 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                 for (n, k) in keys.iter_mut().take(count).enumerate() {
                     let i = first + n;
                     let mut flags = if s.pressed[i] { flag::PRESSED } else { 0 };
+                    let mut flags2 = 0;
                     let (rest, bottom, noise, noise_bottom) = match s.cal.keys[i] {
+                        // a fixed calibration: shown as calibrated (an older host shows its numbers), and as no switch
+                        KeyCalibration::NoSwitch(c) => {
+                            flags |= flag::CALIBRATED;
+                            flags2 |= flag2::NO_SWITCH;
+                            (c.rest, c.bottom, c.noise, c.noise_bottom)
+                        }
                         KeyCalibration::Calibrated(c) => {
                             flags |= flag::CALIBRATED;
                             if c.clipping() {
@@ -1721,6 +1728,7 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                         noise,
                         noise_bottom,
                         flags,
+                        flags2,
                     };
                 }
             });
@@ -1755,13 +1763,9 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
         }),
         Request::CalSaveDone => autocal::save_done(store),
         Request::CalSave { partial } => {
-            let page: Result<CalPage, CalError> = with_shared(|s| {
-                if partial {
-                    s.calibrator.finish_partial()
-                } else {
-                    s.calibrator.finish()
-                }
-            });
+            // keys without a switch that this run did not register are not missing and keep their entry
+            let page: Result<CalPage, CalError> =
+                with_shared(|s| s.calibrator.finish_keeping(&s.cal, partial));
             match page {
                 Err(CalError::WrongPhase) => ack(cmd::CAL_SAVE, Status::WrongPhase, 0),
                 Err(CalError::KeysMissing { first, .. }) => {
@@ -1842,7 +1846,21 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
             let median = with_shared(|s| {
                 for (n, k) in keys.iter_mut().take(count).enumerate() {
                     let i = first + n;
-                    if let Some(l) = s.front.learn_info(i) {
+                    if let KeyCalibration::NoSwitch(c) = s.cal.keys[i] {
+                        *k = LearnEntry {
+                            state: LearnEntry::STATE_NO_SWITCH,
+                            way: if c.bottom >= c.rest {
+                                LearnEntry::WAY_RISING
+                            } else {
+                                LearnEntry::WAY_FALLING
+                            },
+                            settled: true,
+                            rest: c.rest,
+                            span: c.span(),
+                            estimate: c.span(),
+                            ..LearnEntry::default()
+                        };
+                    } else if let Some(l) = s.front.learn_info(i) {
                         let sat = |v: u16| v.min(255) as u8;
                         *k = LearnEntry {
                             state: l.state as u8,
@@ -1872,6 +1890,13 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
             }
         }
         Request::CalWipe { key: Some(k) } => autocal::wipe(usize::from(k), store),
+        Request::CalNoSwitch {
+            clear,
+            force,
+            rest_mv,
+            bottom_mv,
+            target,
+        } => autocal::no_switch(clear, force, rest_mv, bottom_mv, &target, store),
         Request::CalWipe { key: None } => match handle(Request::CalReset, store) {
             Response::Ack { status, .. } => ack(cmd::CAL_WIPE, status, 0xFF),
             other => other,

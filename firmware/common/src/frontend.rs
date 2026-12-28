@@ -48,6 +48,13 @@
 //! `WATCH_SLOTS` keys in a press have their spring return timed scan by scan (a few instructions each, at full scan
 //! rate only). `set_key` replaces one key's calibration (`calib wipe`, a locked-in key from the store).
 //!
+//! # Keys without a switch
+//!
+//! A key marked as having no switch (`KeyCalibration::NoSwitch`) has a fixed rest and bottom like a calibrated key
+//! but no learner and no rest tracking (`KeyFront::fixed`): its rest level never follows the reading, so a bare
+//! sensor, which reads beyond that rest on the side a key cannot be pressed toward, stays at depth 0 for good, and
+//! nothing locks in, unlocks or reports an event for it.
+//!
 //! # A key held at plug-in, without a calibration
 //!
 //! Uncalibrated keys take their rest level from the power-up reading and learn their travel from it, so a key held
@@ -150,6 +157,8 @@ struct KeyFront {
     /// drift limit: a rest pushed there by a field that has gone away, not a press (`STUCK_VISITS`).
     stuck: u16,
     still_at: u16,
+    /// No switch fitted: the rest level stays where it is set (no rest tracking, no boot seed, no learner).
+    fixed: bool,
     /// The engine had the key down at a scan since its last visit (`Frontend::note_down`).
     down_seen: bool,
     /// The key's actuation point in force, thousandths (`Frontend::note_down`; 1000 until told).
@@ -180,6 +189,8 @@ impl KeyFront {
             }
             // span 0: depth 0 whatever the reading
             KeyCalibration::Disabled => (0, 0, Dir::Either, None),
+            // a fixed range and nothing that learns or tracks it
+            KeyCalibration::NoSwitch(c) => (c.rest, c.span(), Dir::of(c), None),
         };
         let mut k = Self {
             acc: (rest as i32) << FRAC,
@@ -202,6 +213,7 @@ impl KeyFront {
             pinned: 0,
             stuck: 0,
             still_at: rest,
+            fixed: matches!(cal, KeyCalibration::NoSwitch(_)),
             down_seen: false,
             act: TRAVEL_FULL,
             active: false,
@@ -325,8 +337,11 @@ impl KeyFront {
         }
     }
 
-    /// One rest-tracking step from the current filtered reading.
+    /// One rest-tracking step from the current filtered reading (none for a key without a switch).
     fn track(&mut self, slow: u8, fast: u8) {
+        if self.fixed {
+            return;
+        }
         let err = self.filtered() as i32 - self.rest as i32;
         // Positive = toward a press.
         let toward_press = match self.dir {
@@ -388,6 +403,9 @@ impl KeyFront {
     }
 
     const fn seed(&mut self, boot_rest: u16) {
+        if self.fixed {
+            return;
+        }
         let off = boot_rest as i32 - self.rest0 as i32;
         if off.abs() <= self.limit as i32 {
             self.offset = off << OFF_FRAC;

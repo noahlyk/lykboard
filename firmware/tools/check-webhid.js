@@ -66,6 +66,9 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     info: () => E.info(), key_status_0: () => E.keyStatus(0), key_status_72: () => E.keyStatus(72),
     cal_rest: () => E.calRest(), cal_press: () => E.calPress(), cal_progress: () => E.calProgress(),
     cal_save: () => E.calSave(false), cal_save_partial: () => E.calSave(true), cal_abort: () => E.calAbort(), cal_save_done: () => E.calSaveDone(),
+    cal_no_switch_set: () => E.calNoSwitch([12], false, false, K.no_switch.rest_mv, K.no_switch.bottom_mv),
+    cal_no_switch_force: () => E.calNoSwitch([0, 37, 75], false, true, K.no_switch.rest_mv, K.no_switch.bottom_mv),
+    cal_no_switch_clear: () => E.calNoSwitch([12], true, false),
     profile_info: () => E.profileInfo(), get_profile_1_0: () => E.getProfile(1, 0), get_profile_2_72: () => E.getProfile(2, 72),
     get_stroke_2: () => E.getStroke(2),
     get_socd_3_7: () => E.getSocd(3, 7), get_extras_2: () => E.getExtras(2), save_profile_1: () => E.saveProfile(1),
@@ -149,10 +152,11 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     c.io = { sleep: async (ms) => { c.t += ms; }, now: () => c.t, cancelled: () => cancelAt !== undefined && c.t >= cancelAt, log: (s, text) => c.log.push(s), progress: () => {} };
     return c;
   };
-  const run = async (name, noise, cancelAt) => {
+  const run = async (name, noise, cancelAt, skip) => {
     const m = mockBoard(golden.sessions[name], { noise });
     const board = new lib.Board(m.t, { timeoutMs: 300 });
     const c = clock(cancelAt);
+    if (skip) c.io.skip = skip;
     let res, err;
     try { res = await lib.calibrate(board, c.io); } catch (e) { err = e; }
     return { m, c, res, err };
@@ -184,6 +188,76 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     assert.strictEqual(res.partial, true);
     assert.ok(c.t >= K.rest_wait_s * 1000 + K.skip_after_s * 1000, 'saved too early: ' + c.t);
     assert.ok(c.t < K.rest_wait_s * 1000 + K.skip_after_s * 1000 + 2000, 'waited too long: ' + c.t);
+  });
+  await test('calibration: keys with no switch fitted are not waited for, the page is saved whole at once', async () => {
+    // the keys the Rust session's statuses mark as having no switch
+    const st = golden.vectors.answers.filter((a) => a.expect && a.expect.type === 'key_status').flatMap((a) => a.expect.keys);
+    const skip = st.map((k, i) => (lib.keyCal(k).noSwitch ? i : -1)).filter((i) => i >= 0);
+    assert.deepStrictEqual(skip, [17, 36, 55, 74]);
+    const { m, c, res, err } = await run('no_switch', false, undefined, skip);
+    assert.ifError(err);
+    assert.ok(m.done(), 'the page left part of the Rust session unused');
+    assert.strictEqual(res.partial, false);
+    assert.strictEqual(res.kept, null);
+    assert.ok(c.t < K.rest_wait_s * 1000 + K.skip_after_s * 1000, 'it waited for the keys with no switch: ' + c.t);
+    // without the skip list the same board would be a partial save after the wait
+    const r2 = await run('no_switch', false, undefined, []);
+    assert.ok(r2.err, 'without skipping them the session cannot match');
+  });
+  await test('no switch: the key reads as such, has no meter, is dim and has no mark; the request and its answers', async () => {
+    const F = K.flag, F2 = K.flag2;
+    const answer = (n) => golden.vectors.answers.find((a) => a.name === n);
+    const k = { raw: 2110, distance: 0, rest: 1888, bottom: 503, noise: 8, noise_bottom: 0, flags: F.CALIBRATED, flags2: F2.NO_SWITCH };
+    const c = lib.keyCal(k);
+    assert.ok(c.noSwitch && !c.calibrated && !c.learned && !c.disabled);
+    assert.strictEqual(c.span, 1385);
+    assert.deepStrictEqual(c.notes, []);
+    assert.strictEqual(lib.meter(Object.assign({}, k, { distance: 700 })), null, 'no depth drawn, whatever the board says');
+    for (const mode of ['idle', 'live', 'progress']) {
+      const look = lib.keyLook(mode, c, false, false, false);
+      assert.ok(look.cls.split(' ').includes('noswitch'), mode);
+      assert.strictEqual(look.mark, '');
+    }
+    assert.ok(lib.keyLook('progress', c, true, false, false).cls.includes('done'), 'pressed with a magnet during a calibration: done');
+    assert.ok(!lib.keyCal(Object.assign({}, k, { flags2: 0 })).noSwitch, 'an older board sends 0 there');
+    assert.ok(!lib.keyCal({ raw: 0, distance: 0, rest: 0, bottom: 0, noise: 0, noise_bottom: 0, flags: 0 }).noSwitch, 'no flags2 at all');
+    assert.deepStrictEqual([K.no_switch.rest_mv, K.no_switch.bottom_mv], [1500, 400]);
+    assert.ok(lib.noSwitchSupported({ protocol: 10 }) && !lib.noSwitchSupported({ protocol: 9 }) && !lib.noSwitchSupported(null));
+    // a bare sensor at 1.55 V (1923 counts at 3.3 V) is too close to the 1.5 V rest: 1.40 V fits it; one at the rest's
+    // level or past it toward the bottom gets no offer
+    assert.strictEqual(lib.noSwitchRestBelow(1923), 1400);
+    assert.strictEqual(lib.noSwitchRestBelow(2100), null, 'the default already fits: no lower rest');
+    assert.strictEqual(lib.noSwitchRestBelow(900), null, 'within 300 mV of the bottom');
+    assert.strictEqual(lib.noSwitchRestBelow(218), null);
+    // set, refused (the board says which key), forced, cleared, an older board
+    const answers = [];
+    const t = { send: async (b) => { t.sent.push(hex(b)); t.cb(answers.shift()); }, onReport: (cb) => { t.cb = cb; }, sent: [] };
+    const board = new lib.Board(t, { timeoutMs: 300 });
+    answers.push(unhex(answer('ack_no_switch_set').bytes));
+    assert.deepStrictEqual(await lib.setNoSwitch(board, [12], true, false), { changed: 1 });
+    assert.strictEqual(t.sent[0], golden.vectors.requests.find((r) => r.name === 'cal_no_switch_set').bytes);
+    answers.push(unhex(answer('ack_no_switch_bad_key').bytes));
+    assert.deepStrictEqual(await lib.setNoSwitch(board, [12], true, false), { refused: 12 });
+    const refused = (status) => { const b = new Uint8Array(K.report_len); b[0] = K.cmd.CAL_NO_SWITCH; b[1] = K.status_names.indexOf(status); return b; };
+    answers.push(refused('UnknownCommand'));
+    await assert.rejects(lib.setNoSwitch(board, [12], true, false), /protocol 10/);
+    answers.push(refused('WrongPhase'));
+    await assert.rejects(lib.setNoSwitch(board, [12], false, false), /calibration is running/);
+    answers.push(unhex(answer('ack_no_switch_set').bytes));
+    await lib.setNoSwitch(board, [12], false, false);
+    assert.strictEqual(t.sent[t.sent.length - 1], golden.vectors.requests.find((r) => r.name === 'cal_no_switch_clear').bytes);
+    answers.push(unhex(answer('ack_no_switch_set').bytes));
+    await lib.setNoSwitch(board, [12], true, false, 1400);
+    assert.strictEqual(t.sent[t.sent.length - 1], hex(E.calNoSwitch([12], false, false, 1400, K.no_switch.bottom_mv)));
+  });
+  await test('page: a "No switch fitted" toggle in the key details, one key at a time, no dialog, no yellow', () => {
+    assert.ok(/<input type="checkbox" id="noswitch">/.test(html), 'the toggle');
+    assert.ok(/id="keyctl"/.test(html) && /id="noswitchlower"/.test(html));
+    const app = grab('app');
+    for (const s of ['lib.setNoSwitch(board, [i], on, false, restMv)', 'lib.noSwitchRestBelow(raw)', "$('noswitch').addEventListener('change'", 'lib.noSwitchSupported(infoNow)', 'skip,']) assert.ok(app.includes(s), s);
+    assert.ok(!/Mark all|untouched keys/i.test(html), 'no "mark all untouched keys" button');
+    const css = html.match(/<style>([\s\S]*?)<\/style>/)[1];
+    assert.ok(/\.key\.noswitch rect\.cap \{ opacity/.test(css), 'dim');
   });
   await test('calibration: too many keys missing, gives up and keeps what was measured', async () => {
     const { m, c, res, err } = await run('give_up');
@@ -393,7 +467,8 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     const key = (flags, over) => lib.keyCal(Object.assign({ raw: 4095, distance: 500, rest: 2000, bottom: 4095, noise: 4000, noise_bottom: 0, flags }, over));
     const states = [null];
     for (let flags = 0; flags < 256; flags++) for (const noise_bottom of [0, 1, 4000]) states.push(key(flags, { noise_bottom }));
-    const allowed = ['key', 'done', 'off', 'learned', 'held', 'alt', 'sel'];
+    for (const flags of [0, F.CALIBRATED, F.CALIBRATED | F.PRESSED]) states.push(key(flags, { flags2: K.flag2.NO_SWITCH }));
+    const allowed = ['key', 'done', 'off', 'learned', 'held', 'alt', 'sel', 'noswitch'];
     const seen = new Set();
     for (const mode of ['idle', 'live', 'progress']) for (const c of states) for (const done of [false, true]) for (const alt of [false, true]) for (const sel of [false, true]) {
       const look = lib.keyLook(mode, c, done, alt, sel);
@@ -454,7 +529,7 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
       if (v.expect && v.expect.type === 'key_status') for (const k of v.expect.keys) {
         const m = lib.meter(k);
         assert.ok(m === null || (m >= 0 && m <= 1), String(m));
-        assert.strictEqual(m === null, !(k.flags & (K.flag.CALIBRATED | K.flag.LEARNED)) || !!(k.flags & K.flag.DISABLED));
+        assert.strictEqual(m === null, !(k.flags & (K.flag.CALIBRATED | K.flag.LEARNED)) || !!(k.flags & K.flag.DISABLED) || !!(k.flags2 & K.flag2.NO_SWITCH));
       }
     }
   });

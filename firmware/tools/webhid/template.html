@@ -52,6 +52,9 @@ svg#map, svg#map * { user-select: none; -webkit-user-select: none; }
 .pill { display: inline-block; padding: 1px 10px; border-radius: 999px; border: 1px solid var(--line); font-size: .85rem; color: var(--muted); }
 .pill.dry { background: var(--testbg); border-color: var(--warn); color: var(--ink); }
 .key.learned rect.meter { opacity: .55; }
+.key.noswitch rect.cap { opacity: .4; }
+.key.noswitch text { opacity: .45; }
+.key.noswitch rect.meter { display: none; }
 .legend { display: flex; flex-wrap: wrap; gap: 2px 14px; }
 .legend span { white-space: nowrap; }
 table { border-collapse: collapse; width: 100%; font-size: .85rem; font-variant-numeric: tabular-nums; }
@@ -91,6 +94,11 @@ progress { width: 100%; height: 10px; }
   <svg id="map" role="img" aria-label="key map"></svg>
   <p class="legend muted" id="legend"></p>
   <p id="keyinfo" class="muted">Click a key for its numbers; click it again or press Esc to let go.</p>
+  <div id="keyctl" class="row" hidden>
+    <label><input type="checkbox" id="noswitch"> No switch fitted</label>
+    <span id="noswitchnote" class="muted"></span>
+    <button id="noswitchlower" hidden></button>
+  </div>
 </div>
 
 <div class="card">
@@ -118,7 +126,7 @@ progress { width: 100%; height: 10px; }
 
 <div class="card">
   <h2 style="margin-top:0">Settings</h2>
-  <p class="muted">The board is the only copy of its settings. This page shows them live and does not write them. Read and change them from a terminal: <code>lykboard-calib config dump</code> prints them as text, <code>lykboard-calib config edit</code> opens them in your editor and applies what you changed.</p>
+  <p class="muted">The board is the only copy of its settings. This page shows them live and does not write them (it writes only the calibration, and the "No switch fitted" mark in a key's details). Read and change them from a terminal: <code>lykboard-calib config dump</code> prints them as text, <code>lykboard-calib config edit</code> opens them in your editor and applies what you changed.</p>
   <dl id="settings"><dt>settings</dt><dd class="muted">connect first</dd></dl>
 </div>
 
@@ -214,7 +222,7 @@ function paint() {
   keys.forEach((k, i) => {
     const e = els[i];
     let c = null, d = 0;
-    if (mode !== 'progress' && statuses) {
+    if (statuses) {
       c = lib.keyCal(statuses[i]);
       if (mode === 'live') d = lib.meter(statuses[i]) || 0;
     }
@@ -230,8 +238,8 @@ function paint() {
     }
   });
   const legends = {
-    progress: '<span>\u2713: pressed far enough (lean on it for a second before letting go)</span>',
-    live: '<span>bar: how far the key is pressed (solid: calibrated, lighter: learned since plug-in, not calibrated)</span><span>blue: held down</span><span>blue outline: the key does something else on the layer that is on (the legend shows it)</span><span>\u00d7: disabled (no working sensor)</span>',
+    progress: '<span>\u2713: pressed far enough (lean on it for a second before letting go)</span><span>dim: no switch fitted, not waited for</span>',
+    live: '<span>bar: how far the key is pressed (solid: calibrated, lighter: learned since plug-in, not calibrated)</span><span>blue: held down</span><span>blue outline: the key does something else on the layer that is on (the legend shows it)</span><span>\u00d7: disabled (no working sensor)</span><span>dim: no switch fitted (no depth, never types without a magnet)</span>',
     idle: '',
   };
   const lg = legends[mode] || '';
@@ -268,11 +276,14 @@ function renderDry() {
 
 const CLICK_HINT = 'Click a key for its numbers; click it again or press Esc to let go.';
 function describe(i) {
+  renderKeyCtl(i);
   if (i < 0) { $('keyinfo').textContent = CLICK_HINT; return; }
   let t = keyName(i) + ': ';
   if (!statuses) { $('keyinfo').textContent = t + 'no status read yet.'; return; }
   const s = statuses[i], c = lib.keyCal(s);
   if (c.disabled) t += 'DISABLED (no working sensor found, types nothing).';
+  else if (c.noSwitch) t += 'no switch fitted: a fixed calibration (rest ' + s.rest + ', bottom ' + s.bottom + '; ' + K.no_switch.rest_mv / 1000 +
+    ' V and ' + K.no_switch.bottom_mv / 1000 + ' V) that the bare sensor (raw ' + s.raw + ') sits beyond, so it reads no depth and never types; only a magnet held to it moves it. Untick "No switch fitted" once a switch is in.';
   else if (c.learned) t += 'not calibrated; travel learned since plug-in: raw ' + s.raw + ', rest ' + s.rest + ', deepest ' + s.bottom + ', span ' + c.span + '.';
   else if (!c.calibrated) t += 'uncalibrated, still learning its travel, raw ' + s.raw + '.';
   else t += 'raw ' + s.raw + ', rest ' + s.rest + ', bottom ' + s.bottom + ', span ' + c.span + ', rest noise ' + s.noise +
@@ -328,11 +339,13 @@ function renderTable(force) {
     });
   }
   let uncal = 0, clipping = 0, noisy = 0, heldMissing = 0, heldLarge = 0, minMargin = Infinity, maxNoise = 0;
+  const noSwitch = [];
   statuses.forEach((s, i) => {
     const c = lib.keyCal(s);
     const flags = [];
     if (c.pressed) flags.push('down');
     if (c.disabled) flags.push('DISABLED');
+    else if (c.noSwitch) { flags.push('no switch'); noSwitch.push(i); }
     else if (c.learned) flags.push('learned');
     else if (!c.calibrated) { flags.push('uncalibrated'); uncal++; }
     c.notes.forEach((n) => { if (n !== 'uncalibrated' && n !== 'learned') flags.push(n); });
@@ -345,7 +358,7 @@ function renderTable(force) {
       minMargin = Math.min(minMargin, c.margin);
       maxNoise = Math.max(maxNoise, s.noise);
       cells = [s.raw, s.rest, s.bottom, c.span, s.noise, s.noise_bottom, c.margin];
-    } else if (c.learned) cells = [s.raw, s.rest, s.bottom, c.span, '-', '-', '-'];
+    } else if (c.learned || c.noSwitch) cells = [s.raw, s.rest, s.bottom, c.span, '-', '-', '-'];
     else cells = [s.raw, s.rest, '-', '-', '-', '-', '-'];
     cells.push(flags.join(' '));
     cells.forEach((v, n) => { const td = rows[i][n + 1]; const txt = String(v); if (td.textContent !== txt) td.textContent = txt; });
@@ -357,6 +370,7 @@ function renderTable(force) {
       heldMissing + ' keys not measured (depth strokes then use a multiple of the rest noise: a guess), ' + heldLarge +
       ' over ' + K.held_noisy_pm / 10 + ' % of the travel.';
   }
+  if (noSwitch.length) s += ' No switch fitted: ' + noSwitch.map(keyName).join(', ') + ' (a fixed calibration: no depth, they never type without a magnet).';
   const dis = statuses.map((x, i) => (x.flags & K.flag.DISABLED ? i : -1)).filter((i) => i >= 0);
   if (dis.length) s += ' DISABLED, no working sensor found: ' + dis.map(keyName).join(', ') + '. These keys type nothing; check their sensor and solder, then calibrate again.';
   if ($('summary').textContent !== s) $('summary').textContent = s;
@@ -514,8 +528,12 @@ async function disconnect() {
 async function calibrate() {
   busy = true; cancel = false; if (poller) { poller.stop(); poller = null; } $('cancel').textContent = 'Cancel'; buttons();
   mode = 'progress'; progressDone = []; dirty = true;
-  $('bar').hidden = false; $('bar').max = K.num_keys; $('bar').value = 0;
+  // keys with no switch fitted never register: not waited for
+  const skip = statuses ? statuses.map((s, i) => (lib.keyCal(s).noSwitch ? i : -1)).filter((i) => i >= 0) : [];
+  const wanted = K.num_keys - skip.length;
+  $('bar').hidden = false; $('bar').max = wanted; $('bar').value = 0;
   const io = {
+    skip,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     now: () => Date.now(),
     cancelled: () => cancel,
@@ -523,7 +541,12 @@ async function calibrate() {
     log: (step, text) => { if (step === 'press') $('cancel').textContent = 'Partial save'; $('step').textContent = text; log(text); },
     progress: (p) => {
       if (p.phase === K.phase.Rest) { $('bar').max = p.rest_target || 1; $('bar').value = p.rest_samples; }
-      else { $('bar').max = K.num_keys; $('bar').value = p.keys_done; progressDone = p.done; $('step').textContent = (K.num_keys - p.keys_done) + ' keys left. Press each to the bottom and lean on it for about a second.'; dirty = true; }
+      else {
+        const done = p.done.filter((k) => !skip.includes(k)).length;
+        $('bar').max = wanted; $('bar').value = done; progressDone = p.done;
+        $('step').textContent = (wanted - done) + ' keys left' + (skip.length ? ' (' + skip.length + ' with no switch fitted are not waited for)' : '') + '. Press each to the bottom and lean on it for about a second.';
+        dirty = true;
+      }
     },
   };
   try {
@@ -552,6 +575,48 @@ async function calibrate() {
   mode = 'live';
   if (board) { startPoller(); applyDry(); }
 }
+
+// ---- "No switch fitted" in a key's details (protocol 10): the key gets the fixed calibration, or goes back to learning
+let nsBusy = false, nsRefused = -1, nsNote = '', nsLower = null;
+function renderKeyCtl(i) {
+  const ctl = $('keyctl'), box = $('noswitch');
+  const show = i >= 0 && !!board && !!statuses && !busy && lib.noSwitchSupported(infoNow);
+  if (ctl.hidden !== !show) ctl.hidden = !show;
+  if (!show) return;
+  const on = lib.keyCal(statuses[i]).noSwitch;
+  if (!nsBusy && box.checked !== on) box.checked = on;
+  if (box.disabled !== nsBusy) box.disabled = nsBusy;
+  const note = nsRefused === i ? nsNote : on ? 'reads no depth, never types without a magnet' : '';
+  if ($('noswitchnote').textContent !== note) $('noswitchnote').textContent = note;
+  const lower = nsRefused === i && nsLower !== null;
+  if ($('noswitchlower').hidden !== !lower) $('noswitchlower').hidden = !lower;
+  const label = lower ? 'Mark it with a ' + (nsLower / 1000).toFixed(2) + ' V rest' : '';
+  if ($('noswitchlower').textContent !== label) $('noswitchlower').textContent = label;
+}
+// restMv: a lower fixed rest for a key whose bare sensor sits too close to the default one
+async function noSwitch(on, restMv) {
+  const i = selected;
+  if (i < 0 || !board || nsBusy) return;
+  nsBusy = true; nsRefused = -1; dirty = true;
+  try {
+    const r = await lib.setNoSwitch(board, [i], on, false, restMv);
+    if (r.refused !== undefined) {
+      const raw = statuses[r.refused].raw;
+      nsRefused = r.refused;
+      nsLower = restMv ? null : lib.noSwitchRestBelow(raw);
+      nsNote = 'not marked: it reads ' + raw + ', too close to the fixed rest or past it, so it would read pressed or flicker' +
+        (nsLower !== null ? '. If no switch is fitted, a lower rest fits it:' : ' (is a switch or a magnet on it?)');
+    } else {
+      log(keyName(i) + (on ? ': marked as having no switch (stored).' : ': no switch mark cleared, it learns again (stored).'));
+      statuses = await board.statuses();
+      renderTable(true);
+    }
+    showError('');
+  } catch (e) { showError('No switch: ' + (e.message || e)); }
+  nsBusy = false; dirty = true;
+}
+$('noswitch').addEventListener('change', () => noSwitch($('noswitch').checked));
+$('noswitchlower').addEventListener('click', () => noSwitch(true, nsLower));
 
 $('connect').addEventListener('click', connect);
 $('disconnect').addEventListener('click', disconnect);

@@ -69,8 +69,8 @@ const fn bus() -> DiagBus {
 }
 
 #[test]
-fn protocol_is_version_9() {
-    assert_eq!(PROTOCOL_VERSION, 9);
+fn protocol_is_version_10() {
+    assert_eq!(PROTOCOL_VERSION, 10);
 }
 
 #[test]

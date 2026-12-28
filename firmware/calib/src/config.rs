@@ -17,7 +17,7 @@ use steno_common::keymaps::{KeyMode, LAYER_NAMES, MtSettings, NUM_LAYERS};
 use steno_common::keytable::{KEY_IDS, NUM_KEYS};
 use steno_common::plover::Mode as PloverMode;
 use steno_common::profile::{KeyParams, NUM_SLOTS, RtMode, SLOT_NAMES, field};
-use steno_common::protocol::{KEYS_PER_STATUS, KeyStatus, Request, Response, Target, flag};
+use steno_common::protocol::{KEYS_PER_STATUS, KeyStatus, Request, Response, Target, flag, flag2};
 use steno_common::protocol_keymap as pk;
 use steno_common::protocol_led as pl;
 use steno_common::socd::{MAX_SOCD_PAIRS, SocdMode, SocdPair, pairs_consistent};
@@ -1167,7 +1167,13 @@ pub fn dump<L: ConfigLink>(link: &L) -> Result<String, String> {
     s.push_str("    calibration: {\n");
     for (i, k) in statuses(link)?.iter().enumerate() {
         let id = KEY_IDS[i];
-        if k.flags & flag::DISABLED != 0 {
+        if k.flags2 & flag2::NO_SWITCH != 0 {
+            let _ = writeln!(
+                s,
+                "        {id}: NoSwitch(rest: {}, bottom: {}),",
+                k.rest, k.bottom
+            );
+        } else if k.flags & flag::DISABLED != 0 {
             let _ = writeln!(s, "        {id}: Disabled,");
         } else if k.flags & flag::CALIBRATED == 0 {
             let _ = writeln!(s, "        {id}: Uncalibrated,");
@@ -1582,19 +1588,32 @@ pub fn apply<L: ConfigLink>(
             .iter()
             .filter(|(i, n)| {
                 let b = &have[*i];
-                let num = |f: &str| match &n.v {
-                    V::Struct(fs) => {
+                // `(rest: .., ..)` or `NoSwitch(rest: .., bottom: ..)`
+                let (fields, no_switch) = match &n.v {
+                    V::Struct(fs) => (Some(fs), false),
+                    V::Call(name, args) if name == "NoSwitch" => match args.first().map(|a| &a.v) {
+                        Some(V::Struct(fs)) => (Some(fs), true),
+                        _ => (None, true),
+                    },
+                    _ => (None, false),
+                };
+                let num = |f: &str| {
+                    fields.and_then(|fs| {
                         fs.iter()
                             .find(|(x, _, _)| x == f)
                             .and_then(|(_, v, _)| match v.v {
                                 V::Int(i) => Some(i),
                                 _ => None,
                             })
-                    }
-                    _ => None,
+                    })
                 };
+                let board_no_switch = b.flags2 & flag2::NO_SWITCH != 0;
                 match (num("rest"), num("bottom")) {
-                    (Some(r), Some(bt)) => !(i64::from(b.rest) == r && i64::from(b.bottom) == bt),
+                    (Some(r), Some(bt)) => {
+                        !(i64::from(b.rest) == r
+                            && i64::from(b.bottom) == bt
+                            && no_switch == board_no_switch)
+                    }
                     _ => b.flags & flag::CALIBRATED != 0 && b.flags & flag::DISABLED == 0,
                 }
             })
@@ -1830,6 +1849,17 @@ mod tests {
                         flags: flag::CALIBRATED,
                         ..KeyStatus::default()
                     };
+                    // key 6 has no switch fitted (a fixed calibration)
+                    if first as usize + n == 6 {
+                        *k = KeyStatus {
+                            rest: 1888,
+                            bottom: 503,
+                            noise: 8,
+                            flags: flag::CALIBRATED,
+                            flags2: flag2::NO_SWITCH,
+                            ..KeyStatus::default()
+                        };
+                    }
                 }
                 return Ok(Response::KeyStatus {
                     first,
@@ -1925,6 +1955,13 @@ mod tests {
         assert_eq!(cfg.slots[1].binds.len(), MAX_BINDS);
         assert_eq!(cfg.slots[2].layers.len(), NUM_LAYERS - 1);
         assert!(cfg.leds.is_some() && cfg.calibration.len() == NUM_KEYS && cfg.notes.is_empty());
+        assert!(
+            text.contains(&format!(
+                "{}: NoSwitch(rest: 1888, bottom: 503),",
+                KEY_IDS[6]
+            )),
+            "a key with no switch is dumped as such"
+        );
         let out = apply(&f, &text, false, false).unwrap();
         assert!(out.contains("nothing to change"), "{out}");
         assert_eq!(dump(&f).unwrap(), text, "dump, apply, dump is stable");

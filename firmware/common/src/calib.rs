@@ -23,6 +23,13 @@
 //! A key that never registered during calibration (a dead or unsoldered sensor) is stored as `KeyCal::DISABLED`
 //! (rest and bottom 0xFFFF) and never types.
 //!
+//! A key with no switch fitted (`KeyCalibration::NoSwitch`, set by the host with `CalNoSwitch`) is stored as a whole
+//! entry with bit 15 of its rest set (`NO_SWITCH_FLAG`; the entry without that bit is plausible). Its rest and bottom
+//! are fixed values (`no_switch_cal`: by default 1.5 V and 0.4 V) on the far side of mid-rail from a bare sensor, so
+//! a sensor with no magnet over it reads past its rest (depth 0) and only a magnet brought to it can move it. Nothing
+//! learns it, rest tracking leaves it alone, and only a calibration in which the key is really pressed replaces it. A
+//! firmware from before it rejects a page holding one (implausible entry), and every key learns there.
+//!
 //! Anything wrong (erased, other version, other key table, CRC, an implausible key) rejects the whole page and the
 //! firmware falls back to `Calibration::fallback`: every key whose power-up rest is credible (`learn::RestLimits`)
 //! learns its range on the fly (`learn::Learner`, in `frontend`), the others never type. A page may also hold `AUTO`
@@ -43,6 +50,90 @@ pub const MIN_SPAN: u16 = 200;
 pub const CLIP_MARGIN: u16 = 16;
 /// Rest noise (peak to peak, LSB) above which `calib status` flags a key as noisy.
 pub const NOISY_REST_P2P: u16 = 48;
+
+/// Bit 15 of a page entry's rest: the key has no switch fitted (`KeyCal::no_switch`).
+///
+/// Rest and bottom are 12-bit
+/// readings, so the bit is free; `DISABLED` and `AUTO` (0xFFFF, 0xFFFE) are not no-switch entries.
+pub const NO_SWITCH_FLAG: u16 = 0x8000;
+/// The fixed calibration of a key without a switch, by default: rest 1.5 V, bottom 0.4 V.
+///
+/// A bare SC4702 with no magnet
+/// near reads about half the supply (1.6 to 1.8 V on the first board, 2000 to 2200 counts), above this rest, so it
+/// reads depth 0; a magnet brought to it (the pole that pulls the reading down) moves it through the travel.
+pub const NO_SWITCH_REST_MV: u16 = 1500;
+pub const NO_SWITCH_BOTTOM_MV: u16 = 400;
+/// Rest noise stored for a key without a switch (LSB peak to peak): a quiet key's, so `calib status` flags nothing.
+///
+/// Nothing reads it to set a threshold (the wireless noise floor and the depth-stroke references skip such keys).
+pub const NO_SWITCH_NOISE: u16 = 8;
+/// How far past the fixed rest (away from the bottom) a key must read to be marked as having no switch: about 50 mV.
+///
+/// Sensor noise (some 50 LSB peak to peak at worst, the filtered reading much less) can then
+/// never reach the travel. A key that reads closer would read pressed or flicker; the host may force it.
+pub const NO_SWITCH_MARGIN: u16 = 64;
+/// The analog supply assumed when the firmware has not measured it (`diag`'s 3V3A).
+pub const VDDA_DEFAULT_MV: u16 = 3300;
+
+/// ADC counts (12-bit, full scale = the analog supply `vdda_mv`) of a voltage, rounded, clamped to `ADC_MAX`.
+/// `vdda_mv` 0 means not measured: `VDDA_DEFAULT_MV`.
+pub const fn mv_to_counts(mv: u16, vdda_mv: u16) -> u16 {
+    let vdda = if vdda_mv == 0 {
+        VDDA_DEFAULT_MV
+    } else {
+        vdda_mv
+    } as u32;
+    let c = (mv as u32 * ADC_MAX as u32 + vdda / 2) / vdda;
+    if c > ADC_MAX as u32 {
+        ADC_MAX
+    } else {
+        c as u16
+    }
+}
+
+/// Millivolts of a reading (the inverse of `mv_to_counts`, rounded).
+pub const fn counts_to_mv(counts: u16, vdda_mv: u16) -> u16 {
+    let vdda = if vdda_mv == 0 {
+        VDDA_DEFAULT_MV
+    } else {
+        vdda_mv
+    } as u32;
+    ((counts as u32 * vdda + ADC_MAX as u32 / 2) / ADC_MAX as u32) as u16
+}
+
+/// A rest (mV, a multiple of 50) that a key reading `reading_mv` now sits at least 100 mV above.
+///
+/// For a falling fixed calibration with `bottom_mv` (the default's polarity): what to offer when the default rest is
+/// too close to a bare sensor's level. `None` when it would come within 300 mV of the bottom.
+pub const fn no_switch_rest_below(reading_mv: u16, bottom_mv: u16) -> Option<u16> {
+    if reading_mv < 100 {
+        return None;
+    }
+    let r = (reading_mv - 100) / 50 * 50;
+    if r < bottom_mv + 300 { None } else { Some(r) }
+}
+
+/// The fixed calibration of a key without a switch: rest and bottom in millivolts, converted with the analog supply.
+///
+/// `vdda_mv` 0: not measured. `None` when the two do not make a plausible entry (equal, too close: under
+/// `MIN_SPAN` apart, or beyond the supply).
+pub const fn no_switch_cal(rest_mv: u16, bottom_mv: u16, vdda_mv: u16) -> Option<KeyCal> {
+    let vdda = if vdda_mv == 0 {
+        VDDA_DEFAULT_MV
+    } else {
+        vdda_mv
+    };
+    if rest_mv > vdda || bottom_mv > vdda {
+        return None;
+    }
+    let c = KeyCal {
+        rest: mv_to_counts(rest_mv, vdda_mv),
+        bottom: mv_to_counts(bottom_mv, vdda_mv),
+        noise: NO_SWITCH_NOISE,
+        noise_bottom: 0,
+    };
+    if c.plausible() { Some(c) } else { None }
+}
 
 pub const PAGE_MAGIC: u32 = u32::from_le_bytes(*b"STCB");
 pub const PAGE_VERSION: u16 = 2;
@@ -100,6 +191,43 @@ impl KeyCal {
 
     pub const fn auto(&self) -> bool {
         self.rest == u16::MAX - 1 && self.bottom == u16::MAX - 1
+    }
+
+    /// A page entry of a key with no switch fitted (`NO_SWITCH_FLAG` in the rest; not `DISABLED` or `AUTO`).
+    pub const fn no_switch(&self) -> bool {
+        self.rest & NO_SWITCH_FLAG != 0 && !self.disabled() && !self.auto()
+    }
+
+    /// The page entry that stores this calibration as a key with no switch fitted.
+    #[must_use]
+    pub const fn as_no_switch(self) -> Self {
+        Self {
+            rest: self.rest | NO_SWITCH_FLAG,
+            ..self
+        }
+    }
+
+    /// The calibration of a no-switch page entry (the flag cleared); any other entry as it is.
+    #[must_use]
+    pub const fn without_flag(self) -> Self {
+        if self.no_switch() {
+            Self {
+                rest: self.rest & !NO_SWITCH_FLAG,
+                ..self
+            }
+        } else {
+            self
+        }
+    }
+
+    /// A key at `reading` reads depth 0 with `margin` to spare: the reading is at least `margin` past the rest on the
+    /// side away from the bottom (the side a key cannot be pressed toward).
+    pub const fn quiet_at(&self, reading: u16, margin: u16) -> bool {
+        if self.bottom >= self.rest {
+            reading as u32 + margin as u32 <= self.rest as u32
+        } else {
+            reading as u32 >= self.rest as u32 + margin as u32
+        }
     }
 
     pub const fn span(&self) -> u16 {
@@ -160,20 +288,27 @@ pub enum KeyCalibration {
     /// No working sensor found at calibration, or (no valid page) a power-up rest no working sensor gives: the key
     /// never types.
     Disabled,
+    /// No switch fitted (`CalNoSwitch`): a fixed rest and bottom (`no_switch_cal`) that a bare sensor sits beyond, so
+    /// its depth is 0. Nothing learns it and rest tracking leaves it alone; a magnet held to the sensor still moves it.
+    NoSwitch(KeyCal),
 }
 
 impl KeyCalibration {
     /// Travel for a reading. 0 for a fallback key: its travel is only known once learned (`frontend`).
     pub fn distance(&self, raw: u16) -> u16 {
         match self {
-            Self::Calibrated(c) => c.distance(raw),
+            Self::Calibrated(c) | Self::NoSwitch(c) => c.distance(raw),
             Self::Fallback { .. } | Self::Disabled => 0,
         }
     }
 
+    pub const fn no_switch(&self) -> bool {
+        matches!(self, Self::NoSwitch(_))
+    }
+
     pub const fn rest(&self) -> u16 {
         match self {
-            Self::Calibrated(c) => c.rest,
+            Self::Calibrated(c) | Self::NoSwitch(c) => c.rest,
             Self::Fallback { rest } => *rest,
             Self::Disabled => 0,
         }
@@ -207,11 +342,13 @@ pub enum PageError {
 
 impl CalPage {
     /// The page that stores a calibration in use: calibrated keys (locked in, or calibrated by hand) as they are,
-    /// keys still learning as `AUTO`, and a disabled key as disabled only if the stored page says so (a manual
-    /// calibration found no sensor); one disabled for this power-up only (its rest was not credible) learns next time.
+    /// keys without a switch as no-switch entries, keys still learning as `AUTO`, and a disabled key as disabled only
+    /// if the stored page says so (a manual calibration found no sensor); one disabled for this power-up only (its
+    /// rest was not credible) learns next time.
     pub fn of_calibration(cal: &Calibration, stored: Option<&Self>) -> Self {
         let keys = core::array::from_fn(|i| match cal.keys[i] {
             KeyCalibration::Calibrated(c) => c,
+            KeyCalibration::NoSwitch(c) => c.as_no_switch(),
             KeyCalibration::Fallback { .. } => KeyCal::AUTO,
             KeyCalibration::Disabled => {
                 if stored.is_some_and(|p| p.keys[i].disabled()) {
@@ -292,7 +429,7 @@ impl CalPage {
                     u16::from(b[o + 5])
                 },
             };
-            if !k.plausible() && !k.disabled() && !k.auto() {
+            if !k.plausible() && !k.disabled() && !k.auto() && !k.without_flag().plausible() {
                 return Err(PageError::BadEntry(i));
             }
         }
@@ -327,6 +464,8 @@ impl Calibration {
         for (i, (k, c)) in keys.iter_mut().zip(p.keys.iter()).enumerate() {
             *k = if c.disabled() {
                 KeyCalibration::Disabled
+            } else if c.no_switch() {
+                KeyCalibration::NoSwitch(c.without_flag())
             } else if c.auto() {
                 if RestLimits::FIRMWARE.credible(rest[i], noise[i]) {
                     KeyCalibration::Fallback { rest: rest[i] }
@@ -375,6 +514,57 @@ impl Calibration {
     pub const fn is_calibrated(&self) -> bool {
         self.page_error.is_none()
     }
+
+    /// Bit k: key k has no switch fitted.
+    pub fn no_switch_mask(&self) -> u128 {
+        self.keys
+            .iter()
+            .enumerate()
+            .filter(|(_, k)| k.no_switch())
+            .fold(0, |m, (i, _)| m | 1 << i)
+    }
+
+    /// Marks `keys` as having no switch, with the fixed calibration `cal` (`no_switch_cal`). All or nothing: unless
+    /// `force`, a key whose reading now (`reading(key)`, the filtered one) is not `quiet_at` the fixed rest with
+    /// `NO_SWITCH_MARGIN` to spare refuses the whole request (`Err(key)`, the first such key; nothing changes): it
+    /// would read pressed, or flicker on its noise. Returns the keys whose calibration changed (bit k).
+    pub fn set_no_switch(
+        &mut self,
+        keys: &[usize],
+        cal: KeyCal,
+        reading: impl Fn(usize) -> u16,
+        force: bool,
+    ) -> Result<u128, usize> {
+        if !force
+            && let Some(&k) = keys
+                .iter()
+                .find(|&&k| !cal.quiet_at(reading(k), NO_SWITCH_MARGIN))
+        {
+            return Err(k);
+        }
+        let mut changed = 0;
+        for &k in keys {
+            let new = KeyCalibration::NoSwitch(cal);
+            if self.keys[k] != new {
+                self.keys[k] = new;
+                changed |= 1u128 << k;
+            }
+        }
+        Ok(changed)
+    }
+
+    /// The keys of `keys` that have no switch go back to learning (`Fallback`), from their reading now (a switch
+    /// was fitted: that is its rest); the others are left as they are. Returns the keys changed (bit k).
+    pub fn clear_no_switch(&mut self, keys: &[usize], reading: impl Fn(usize) -> u16) -> u128 {
+        let mut changed = 0;
+        for &k in keys {
+            if self.keys[k].no_switch() {
+                self.keys[k] = KeyCalibration::Fallback { rest: reading(k) };
+                changed |= 1u128 << k;
+            }
+        }
+        changed
+    }
 }
 
 /// What a calibration run ended early measured of one key (`Calibrator::finish_done`).
@@ -398,6 +588,8 @@ impl Measured {
     ///   would leave the ADC range so far that the span is implausible.
     /// - A key still learning (`Fallback`, stored as `AUTO`) or disabled keeps what it has when only its rest was
     ///   measured: the page has no place for a rest without a bottom, and the learner measures its own.
+    /// - A key without a switch (`NoSwitch`) keeps its fixed calibration unless its press finished (it was really
+    ///   pressed, so a switch is fitted now).
     pub fn merge(self, old: KeyCalibration) -> Option<KeyCalibration> {
         match (self, old) {
             (Self::Key(mut c), old) => {
@@ -426,7 +618,12 @@ impl Measured {
                 };
                 c.plausible().then_some(KeyCalibration::Calibrated(c))
             }
-            (Self::Rest { .. }, KeyCalibration::Fallback { .. } | KeyCalibration::Disabled) => None,
+            (
+                Self::Rest { .. },
+                KeyCalibration::Fallback { .. }
+                | KeyCalibration::Disabled
+                | KeyCalibration::NoSwitch(_),
+            ) => None,
         }
     }
 }
@@ -811,6 +1008,34 @@ impl Calibrator {
         self.build(NUM_KEYS / 2)
     }
 
+    /// `finish` (or `finish_partial`) around the keys without a switch in `cal` (the calibration in use): such a key
+    /// that this run did not register is not missing and keeps its no-switch entry; one that was pressed far enough
+    /// has a switch now and gets its measured entry like any other key.
+    pub fn finish_keeping(
+        &mut self,
+        cal: &Calibration,
+        partial: bool,
+    ) -> Result<CalPage, CalError> {
+        let skip = cal.no_switch_mask() & !self.done_mask();
+        let allowed = if partial { NUM_KEYS / 2 } else { 0 };
+        let mut page = self.build_skipping(allowed, skip)?;
+        for (i, k) in page.keys.iter_mut().enumerate() {
+            if skip & (1 << i) != 0
+                && let KeyCalibration::NoSwitch(c) = cal.keys[i]
+            {
+                *k = c.as_no_switch();
+            }
+        }
+        Ok(page)
+    }
+
+    /// Bit k: key k was pressed far enough in this run (`key_done`).
+    pub fn done_mask(&self) -> u128 {
+        (0..NUM_KEYS)
+            .filter(|&k| self.key_done(k))
+            .fold(0, |m, k| m | 1 << k)
+    }
+
     /// Ends the run early (a partial save: Cancel or Ctrl-C after the rest phase, `calibrate save`, or keys that never
     /// register) with what it finished: every key's rest level and rest noise once the hands-off rest phase has
     /// finished, and the whole entry of the keys whose press finished (`key_leant`: pressed far enough and leant on at
@@ -838,10 +1063,16 @@ impl Calibrator {
     }
 
     fn build(&mut self, allowed_missing: usize) -> Result<CalPage, CalError> {
+        self.build_skipping(allowed_missing, 0)
+    }
+
+    /// `build`; the keys in `skip` (bit k) do not count as missing (their entry is disabled here, for the caller to
+    /// replace).
+    fn build_skipping(&mut self, allowed_missing: usize, skip: u128) -> Result<CalPage, CalError> {
         if self.phase != Phase::Press {
             return Err(CalError::WrongPhase);
         }
-        let missing = (0..NUM_KEYS).filter(|&k| !self.key_done(k));
+        let missing = (0..NUM_KEYS).filter(|&k| !self.key_done(k) && skip & (1 << k) == 0);
         if let Some(first) = missing.clone().next() {
             let count = missing.count();
             if count > allowed_missing {

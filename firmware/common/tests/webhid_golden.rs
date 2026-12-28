@@ -13,7 +13,8 @@
 
 use serde_json::{Value, json};
 use steno_common::calib::{
-    ADC_MAX, CLIP_MARGIN, HELD_NOISY_PM, Kept, MIN_SPAN, NOISY_REST_P2P, Phase,
+    ADC_MAX, CLIP_MARGIN, HELD_NOISY_PM, Kept, MIN_SPAN, NO_SWITCH_BOTTOM_MV, NO_SWITCH_MARGIN,
+    NO_SWITCH_REST_MV, NOISY_REST_P2P, Phase,
 };
 use steno_common::extras::WasdMode;
 use steno_common::hid::VENDOR_REPORT_LEN;
@@ -89,6 +90,7 @@ fn constants() -> Value {
             "CAL_SAVE": cmd::CAL_SAVE,
             "CAL_ABORT": cmd::CAL_ABORT,
             "CAL_SAVE_DONE": cmd::CAL_SAVE_DONE,
+            "CAL_NO_SWITCH": cmd::CAL_NO_SWITCH,
             "PROFILE_INFO": cmd::PROFILE_INFO,
             "GET_PROFILE": cmd::GET_PROFILE,
             "GET_SOCD": cmd::GET_SOCD,
@@ -133,6 +135,15 @@ fn constants() -> Value {
             "NOISY": flag::NOISY,
             "DISABLED": flag::DISABLED,
             "LEARNED": flag::LEARNED,
+        },
+        "flag2": {
+            "NO_SWITCH": flag2::NO_SWITCH,
+        },
+        // the fixed calibration of a key with no switch fitted (millivolts), and the margin it must read past its rest
+        "no_switch": {
+            "rest_mv": NO_SWITCH_REST_MV,
+            "bottom_mv": NO_SWITCH_BOTTOM_MV,
+            "margin": NO_SWITCH_MARGIN,
         },
         "status_names": statuses,
         "page_error_text": page_errors,
@@ -223,7 +234,7 @@ fn default_keymaps() -> Value {
 fn key_json(k: &KeyStatus) -> Value {
     json!({
         "raw": k.raw, "distance": k.distance, "rest": k.rest, "bottom": k.bottom,
-        "noise": k.noise, "noise_bottom": k.noise_bottom, "flags": k.flags,
+        "noise": k.noise, "noise_bottom": k.noise_bottom, "flags": k.flags, "flags2": k.flags2,
     })
 }
 
@@ -239,6 +250,7 @@ fn key_status(i: usize) -> KeyStatus {
             noise: 6,
             noise_bottom: 0,
             flags: flag::CALIBRATED | flag::CLIPPING | flag::PRESSED,
+            flags2: 0,
         },
         7 => KeyStatus {
             raw: 2000,
@@ -248,6 +260,7 @@ fn key_status(i: usize) -> KeyStatus {
             noise: 60,
             noise_bottom: 40,
             flags: flag::CALIBRATED | flag::NOISY,
+            flags2: 0,
         },
         11 => KeyStatus {
             raw: u16::MAX,
@@ -257,6 +270,18 @@ fn key_status(i: usize) -> KeyStatus {
             noise: 0,
             noise_bottom: 0,
             flags: flag::CALIBRATED | flag::DISABLED,
+            flags2: 0,
+        },
+        // no switch fitted: the fixed calibration (1.5 V / 0.4 V at 3.25 V), a bare sensor above its rest
+        17 => KeyStatus {
+            raw: 2110,
+            distance: 0,
+            rest: 1888,
+            bottom: 503,
+            noise: 8,
+            noise_bottom: 0,
+            flags: flag::CALIBRATED,
+            flags2: flag2::NO_SWITCH,
         },
         13 => KeyStatus {
             raw: 1500,
@@ -266,6 +291,7 @@ fn key_status(i: usize) -> KeyStatus {
             noise: 0,
             noise_bottom: 0,
             flags: 0,
+            flags2: 0,
         },
         _ => KeyStatus {
             raw: 1990 + n,
@@ -275,6 +301,7 @@ fn key_status(i: usize) -> KeyStatus {
             noise: 4 + n % 5,
             noise_bottom: 12 + n % 9,
             flags: flag::CALIBRATED | (n as u8 & 1),
+            flags2: 0,
         },
     }
 }
@@ -464,6 +491,40 @@ fn sessions() -> Value {
         };
         ack(cmd::CAL_SAVE_DONE, Status::Ok, k.detail())
     };
+    // 2b. the keys with no switch fitted (key_status: every 19th from 17) never register and are not waited for: the
+    // run saves as soon as every other key is done, as a whole page (the board keeps their entries)
+    let fitted: Vec<usize> = (0..NUM_KEYS).filter(|k| k % 19 != 17).collect();
+    let mut no_switch = vec![
+        step(Request::Info, &info_response(0), false),
+        step(Request::CalRest, &ack(cmd::CAL_REST, Status::Ok, 0), false),
+        step(
+            Request::CalProgress,
+            &progress(Phase::RestDone, 8000, &[]),
+            false,
+        ),
+        step(
+            Request::CalPress,
+            &ack(cmd::CAL_PRESS, Status::Ok, 0),
+            false,
+        ),
+        step(
+            Request::CalProgress,
+            &progress(Phase::Press, 8000, &fitted[..30]),
+            false,
+        ),
+        step(
+            Request::CalProgress,
+            &progress(Phase::Press, 8000, &fitted),
+            false,
+        ),
+        step(
+            Request::CalSave { partial: false },
+            &ack(cmd::CAL_SAVE, Status::Ok, 0),
+            false,
+        ),
+    ];
+    session_statuses(&mut no_switch);
+
     // 3. twenty keys never register: the host gives up and keeps what was measured
     let few: Vec<usize> = (0..NUM_KEYS - 20).collect();
     let mut give_up = vec![
@@ -618,7 +679,7 @@ fn sessions() -> Value {
     json!({
         "plover_read": plover_read,
         "dry": dry, "dry_refused": dry_refused,
-        "clean": clean, "partial": partial, "give_up": give_up,
+        "clean": clean, "partial": partial, "give_up": give_up, "no_switch": no_switch,
         "cancel_press": cancel_press, "cancel_lean": cancel_lean, "cancel_rest": cancel_rest, "refused": refused, "missing": missing,
         "wrong_table": [step(Request::Info, &{
             let Response::Info(mut i) = info_response(0) else { unreachable!() };
@@ -640,6 +701,36 @@ fn vectors() -> Value {
         ("cal_save_partial", Request::CalSave { partial: true }),
         ("cal_abort", Request::CalAbort),
         ("cal_save_done", Request::CalSaveDone),
+        (
+            "cal_no_switch_set",
+            Request::CalNoSwitch {
+                clear: false,
+                force: false,
+                rest_mv: NO_SWITCH_REST_MV,
+                bottom_mv: NO_SWITCH_BOTTOM_MV,
+                target: Target::keys(&[12]),
+            },
+        ),
+        (
+            "cal_no_switch_force",
+            Request::CalNoSwitch {
+                clear: false,
+                force: true,
+                rest_mv: NO_SWITCH_REST_MV,
+                bottom_mv: NO_SWITCH_BOTTOM_MV,
+                target: Target::keys(&[0, 37, 75]),
+            },
+        ),
+        (
+            "cal_no_switch_clear",
+            Request::CalNoSwitch {
+                clear: true,
+                force: false,
+                rest_mv: 0,
+                bottom_mv: 0,
+                target: Target::keys(&[12]),
+            },
+        ),
         ("profile_info", Request::ProfileInfo),
         ("get_profile_1_0", Request::GetProfile { slot: 1, first: 0 }),
         (
@@ -793,6 +884,13 @@ fn vectors() -> Value {
         ("ack_keys_missing", cmd::CAL_SAVE, Status::KeysMissing, 12),
         ("ack_flash_error", cmd::CAL_SAVE, Status::FlashError, 0),
         ("ack_busy", cmd::GET_PROFILE, Status::Busy, 0),
+        ("ack_no_switch_set", cmd::CAL_NO_SWITCH, Status::Ok, 1),
+        (
+            "ack_no_switch_bad_key",
+            cmd::CAL_NO_SWITCH,
+            Status::BadKey,
+            12,
+        ),
     ] {
         answers.push(json!({
             "name": name, "request": c, "bytes": checked(c, &ack(c, status, detail)),

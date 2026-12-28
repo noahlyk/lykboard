@@ -9,6 +9,8 @@
 //! lykboard-calib learn        per key: what the range learner knows (state, rest, bottom, span in mm, presses, noise,
 //!                             spring speed); live
 //! lykboard-calib wipe [KEY..] wipe the calibration of the keys (all without a key): back to learning
+//! lykboard-calib calibrate noswitch [--clear] KEY..   keys with no switch fitted: a fixed calibration (1.5 V / 0.4 V)
+//!                             that never types without a magnet; `--clear` sends them back to learning
 //! lykboard-calib bootloader   reboot the board into its DFU bootloader
 //! lykboard-calib profile ...  live sensitivity profiles (list, get, set, activate, save, defaults)
 //! lykboard-calib socd ...     SOCD pairs (get, set); see `profile` and `socd` in the usage text
@@ -65,13 +67,16 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use hidapi::{HidApi, HidDevice};
-use steno_common::calib::{ADC_MAX, CLIP_MARGIN, HELD_NOISY_PM, Kept, NOISY_REST_P2P, Phase};
+use steno_common::calib::{
+    ADC_MAX, CLIP_MARGIN, HELD_NOISY_PM, Kept, NO_SWITCH_BOTTOM_MV, NO_SWITCH_MARGIN,
+    NO_SWITCH_REST_MV, NOISY_REST_P2P, Phase, counts_to_mv, no_switch_rest_below,
+};
 use steno_common::keymap::{BASE, legend};
 use steno_common::keytable::{KEY_IDS, NUM_KEYS, TABLE_HASH};
 use steno_common::learn::LearnState;
 use steno_common::protocol::{
     self, Info, KEYS_PER_LEARN, KEYS_PER_STATUS, KeyStatus, LearnEntry, REPORT_LEN, Request,
-    Response, Status, flag,
+    Response, Status, Target, flag, flag2,
 };
 use steno_common::protocol_keymap as pk;
 use steno_common::settings::{TRAVEL_FULL, TRAVEL_MM100, travel_mm100};
@@ -97,6 +102,14 @@ commands:
                bottom, span, presses, rest and held-down noise, spring speed; distances also in mm (3.50 mm travel)
   wipe [KEY..] wipe the calibration of the named keys (R1C1 or an index; all keys without one, asks first unless --yes):
                they learn again from the next presses and lock in on their own
+  calibrate noswitch KEY.. [--rest-mv 1500] [--bottom-mv 400] [--force]
+               keys with no switch fitted: a fixed calibration (rest 1.5 V, bottom 0.4 V by default, converted with the
+               board's measured 3V3A), stored. A bare sensor reads about half the supply, past that rest, so the key
+               reads depth 0 and never types; only a magnet held to it moves it. Nothing learns it, and `calibrate`
+               does not wait for it (pressing it there does replace it). Refused for a key that reads within 64
+               counts (about 50 mV) of the rest or past it (it would read pressed) unless --force
+  calibrate noswitch --clear KEY..
+               a switch was fitted: those keys go back to learning (from their reading now), stored
   bootloader   reboot the board into its DFU bootloader
   profile ...  live sensitivity profiles, socd ...  SOCD pairs, wasd ...  analog WASD, bind ...  depth binds (below)
   keymap ...   keymaps, layer ...  layer priorities, modtap ...  mod-tap settings, mode ...  key modes,
@@ -134,6 +147,14 @@ enum Command {
     Wipe {
         keys: Vec<usize>,
         yes: bool,
+    },
+    /// Keys with no switch fitted: a fixed calibration (`clear`: back to learning).
+    NoSwitch {
+        keys: Vec<usize>,
+        clear: bool,
+        force: bool,
+        rest_mv: u16,
+        bottom_mv: u16,
     },
     Bootloader,
     Profiles {
@@ -276,6 +297,11 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             millis: seconds,
         });
     }
+    if args.first().map(String::as_str) == Some("calibrate")
+        && args.get(1).map(String::as_str) == Some("noswitch")
+    {
+        return parse_no_switch(&args[2..]);
+    }
     let yes = args.iter().any(|a| a == "--yes" || a == "-y");
     let words: Vec<&str> = args
         .iter()
@@ -308,6 +334,193 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
         ["bootloader"] => Ok(Command::Bootloader),
         _ => Err(format!("unknown command: {}", words.join(" "))),
     }
+}
+
+/// `calibrate noswitch [--clear] [--force] [--rest-mv N] [--bottom-mv N] KEY..`.
+fn parse_no_switch(args: &[String]) -> Result<Command, String> {
+    let (mut clear, mut force) = (false, false);
+    let (mut rest_mv, mut bottom_mv) = (NO_SWITCH_REST_MV, NO_SWITCH_BOTTOM_MV);
+    let mut keys = Vec::new();
+    let mut it = args.iter();
+    let mv = |v: Option<&String>, what: &str| {
+        v.and_then(|v| v.parse::<u16>().ok())
+            .filter(|&v| v <= 3600)
+            .ok_or_else(|| format!("{what} needs millivolts (0-3600)"))
+    };
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--clear" => clear = true,
+            "--force" => force = true,
+            "--rest-mv" => rest_mv = mv(it.next(), "--rest-mv")?,
+            "--bottom-mv" => bottom_mv = mv(it.next(), "--bottom-mv")?,
+            o if o.starts_with('-') => {
+                return Err(format!("calibrate noswitch: unknown option {o}"));
+            }
+            k => keys.push(profiles::parse_key(k)?),
+        }
+    }
+    if keys.is_empty() {
+        return Err("calibrate noswitch: name the keys (R1C13 R3C3 ...)".into());
+    }
+    if clear && (force || rest_mv != NO_SWITCH_REST_MV || bottom_mv != NO_SWITCH_BOTTOM_MV) {
+        return Err("calibrate noswitch --clear takes only keys".into());
+    }
+    if !clear && rest_mv.abs_diff(bottom_mv) < 300 {
+        return Err("calibrate noswitch: rest and bottom must be at least 300 mV apart".into());
+    }
+    keys.sort_unstable();
+    keys.dedup();
+    Ok(Command::NoSwitch {
+        keys,
+        clear,
+        force,
+        rest_mv,
+        bottom_mv,
+    })
+}
+
+/// Volts with two decimals, from millivolts.
+fn volts(mv: u16) -> String {
+    let cv = (u32::from(mv) + 5) / 10;
+    format!("{}.{:02} V", cv / 100, cv % 100)
+}
+
+/// `calibrate noswitch`: sends the request and says what the board did.
+fn no_switch(
+    b: &Board,
+    keys: &[usize],
+    clear: bool,
+    force: bool,
+    rest_mv: u16,
+    bottom_mv: u16,
+) -> Result<String, String> {
+    let req = Request::CalNoSwitch {
+        clear,
+        force,
+        rest_mv,
+        bottom_mv,
+        target: Target::keys(keys),
+    };
+    let vdda = b.diag().map_or(0, |(f, _)| f.vdda_mv);
+    match b.call(req)? {
+        Response::Ack {
+            status: Status::Ok,
+            detail,
+            ..
+        } => {
+            let statuses = b.statuses()?;
+            Ok(no_switch_report(&statuses, keys, clear, detail as usize, vdda))
+        }
+        Response::Ack {
+            status: Status::BadKey,
+            detail,
+            ..
+        } => {
+            let k = detail as usize;
+            let raw = b.statuses().ok().and_then(|v| v.get(k).map(|s| s.raw));
+            // a bare sensor only a little above the default rest: a lower rest fits it
+            let lower = raw
+                .filter(|_| bottom_mv < rest_mv)
+                .and_then(|r| no_switch_rest_below(counts_to_mv(r, vdda), bottom_mv))
+                .filter(|&r| r < rest_mv)
+                .map_or_else(String::new, |r| {
+                    format!(" If no switch is fitted, a lower rest fits this key: --rest-mv {r}.")
+                });
+            Err(format!(
+                "{} reads {} now: a key without a switch must read at least {NO_SWITCH_MARGIN} counts (about {} mV) \
+                 {} the fixed rest ({}), or it would read pressed. Is a switch or a magnet on it? Nothing changed; \
+                 --force sets it anyway.{lower}",
+                key_name(k),
+                raw.map_or_else(|| "?".into(), |r| format!("{r} ({})", volts(counts_to_mv(r, vdda)))),
+                counts_to_mv(NO_SWITCH_MARGIN, vdda),
+                if bottom_mv < rest_mv { "above" } else { "below" },
+                volts(rest_mv)
+            ))
+        }
+        Response::Ack {
+            status: Status::BadArgument,
+            ..
+        } => Err(format!(
+            "the board refused rest {} / bottom {} (beyond its supply, or too close together)",
+            volts(rest_mv),
+            volts(bottom_mv)
+        )),
+        Response::Ack {
+            status: Status::WrongPhase,
+            ..
+        } => Err("a calibration is running (here, in another terminal or on the web page); finish it first".into()),
+        Response::Ack {
+            status: Status::UnknownCommand,
+            ..
+        } => Err("the board does not know CalNoSwitch (firmware older than protocol 10): update it".into()),
+        other => Err(format!("unexpected answer {other:?}")),
+    }
+}
+
+/// What `calibrate noswitch` did, from the statuses read after it: `changed` keys changed (the answer's detail).
+fn no_switch_report(
+    statuses: &[KeyStatus],
+    keys: &[usize],
+    clear: bool,
+    changed: usize,
+    vdda: u16,
+) -> String {
+    let mut s = String::new();
+    let marked: Vec<usize> = keys
+        .iter()
+        .copied()
+        .filter(|&k| statuses[k].flags2 & flag2::NO_SWITCH != 0)
+        .collect();
+    if clear {
+        let _ = writeln!(
+            s,
+            "{changed} keys back to learning (stored): they learn their range from the next presses."
+        );
+        let others = keys.len().saturating_sub(changed + marked.len());
+        if others > 0 {
+            let _ = writeln!(s, "{others} of the keys named had no such mark: unchanged.");
+        }
+        if !marked.is_empty() {
+            let _ = writeln!(s, "still marked no switch: {}", names_of(&marked));
+        }
+        return s;
+    }
+    let _ = writeln!(
+        s,
+        "{changed} keys changed, {} already so; stored. No switch: they read depth 0 and never type without a magnet \
+         held to the sensor.",
+        keys.len().saturating_sub(changed)
+    );
+    for &k in keys {
+        let st = &statuses[k];
+        let _ = writeln!(
+            s,
+            "  {:<18} rest {} ({}), bottom {} ({}), reads {} ({}) now",
+            key_name(k),
+            st.rest,
+            volts(counts_to_mv(st.rest, vdda)),
+            st.bottom,
+            volts(counts_to_mv(st.bottom, vdda)),
+            st.raw,
+            volts(counts_to_mv(st.raw, vdda))
+        );
+    }
+    let _ = writeln!(
+        s,
+        "When a switch is fitted: `lykboard-calib calibrate noswitch --clear {}`",
+        keys.iter()
+            .map(|&k| KEY_IDS[k])
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+    s
+}
+
+/// Keys with no switch fitted (`flag2::NO_SWITCH`).
+fn no_switch_keys(statuses: &[KeyStatus]) -> Vec<usize> {
+    (0..statuses.len())
+        .filter(|&k| statuses[k].flags2 & flag2::NO_SWITCH != 0)
+        .collect()
 }
 
 struct Board {
@@ -722,7 +935,27 @@ fn format_learn((keys, median): &(Vec<LearnEntry>, u16)) -> String {
         "spring"
     );
     let mut counts = [0usize; 5];
+    let mut no_switch = 0;
     for (i, k) in keys.iter().enumerate() {
+        if k.state == LearnEntry::STATE_NO_SWITCH {
+            no_switch += 1;
+            let _ = writeln!(
+                s,
+                "{:<18} {:<9} {:<4} {:>5} {:>5} {:>5}",
+                key_name(i),
+                "no switch",
+                if k.way == LearnEntry::WAY_RISING {
+                    "up"
+                } else {
+                    "down"
+                },
+                k.rest,
+                k.bottom()
+                    .map_or_else(|| "-".to_string(), |b| b.to_string()),
+                k.span
+            );
+            continue;
+        }
         let state = LearnState::from_u8(k.state);
         counts[state.map_or(0, |st| st as usize)] += 1;
         let Some(state) = state else {
@@ -783,13 +1016,18 @@ fn format_learn((keys, median): &(Vec<LearnEntry>, u16)) -> String {
     }
     let _ = writeln!(
         s,
-        "\n{} keys: {} locked, {} confident, {} learning, {} clamped (own estimate outside the sanity bounds), {} disabled",
+        "\n{} keys: {} locked, {} confident, {} learning, {} clamped (own estimate outside the sanity bounds), {} disabled{}",
         keys.len(),
         counts[LearnState::Locked as usize],
         counts[LearnState::Confident as usize],
         counts[LearnState::Learning as usize],
         counts[LearnState::Clamped as usize],
-        counts[0]
+        counts[0],
+        if no_switch > 0 {
+            format!(", {no_switch} no switch (fixed, never learned)")
+        } else {
+            String::new()
+        }
     );
     let _ = writeln!(
         s,
@@ -812,7 +1050,7 @@ fn format_status(keys: &[KeyStatus]) -> String {
         "{:<18} {:>5} {:>5} {:>5} {:>5} {:>6} {:>6} {:>6}  flags",
         "key", "raw", "rest", "bott", "span", "noise", "held", "margin"
     );
-    let (mut clipping, mut noisy, mut uncal, mut learned) = (0, 0, 0, 0);
+    let (mut clipping, mut noisy, mut uncal, mut learned, mut no_switch) = (0, 0, 0, 0, 0);
     let (mut held_missing, mut held_large) = (0, 0);
     let mut min_margin = u16::MAX;
     let mut max_noise = 0;
@@ -822,6 +1060,25 @@ fn format_status(keys: &[KeyStatus]) -> String {
         let mut flags = String::new();
         if k.flags & flag::PRESSED != 0 {
             flags.push_str("down ");
+        }
+        if k.flags2 & flag2::NO_SWITCH != 0 {
+            // a fixed calibration: no margin, noise or held-down noise to judge
+            no_switch += 1;
+            flags.push_str("no switch");
+            let _ = writeln!(
+                s,
+                "{:<18} {:>5} {:>5} {:>5} {:>5} {:>6} {:>6} {:>6}  {}",
+                key_name(i),
+                k.raw,
+                k.rest,
+                k.bottom,
+                k.rest.abs_diff(k.bottom),
+                "-",
+                "-",
+                "-",
+                flags
+            );
+            continue;
         }
         if k.flags & flag::DISABLED != 0 {
             flags.push_str("DISABLED ");
@@ -917,7 +1174,17 @@ fn format_status(keys: &[KeyStatus]) -> String {
         noisy,
         NOISY_REST_P2P
     );
-    if keys.iter().any(|k| k.flags & flag::CALIBRATED != 0) {
+    if no_switch > 0 {
+        let _ = writeln!(
+            s,
+            "{no_switch} keys have no switch (a fixed calibration: depth 0, they never type without a magnet; \
+             `calibrate noswitch --clear KEY..` once a switch is fitted)"
+        );
+    }
+    if keys
+        .iter()
+        .any(|k| k.flags & flag::CALIBRATED != 0 && k.flags2 & flag2::NO_SWITCH == 0)
+    {
         let _ = writeln!(
             s,
             "worst clipping margin {min_margin} LSB, worst rest noise {max_noise} LSB p2p"
@@ -1118,7 +1385,17 @@ fn calibrate(b: &Board) -> Result<(), String> {
         sleep(Duration::from_millis(200));
     }
     println!("     rest done.");
+    // keys with no switch fitted never register: not waited for (the board keeps their entry; one pressed with a
+    // magnet over it is measured like any other)
+    let skip = no_switch_keys(&b.statuses()?);
     b.expect_ok(Request::CalPress)?;
+    if !skip.is_empty() {
+        println!(
+            "     not waiting for {} keys with no switch fitted: {}",
+            skip.len(),
+            names_of(&skip)
+        );
+    }
     println!(
         "2/3  Press every key to the bottom, one at a time (any order), and lean on it with your finger for about a \
          second (the bottom's held-down noise is measured while you do; a key you only tap has none measured)."
@@ -1138,7 +1415,9 @@ fn calibrate(b: &Board) -> Result<(), String> {
         if p.phase != Phase::Press {
             return Err(format!("calibration stopped ({:?}); run it again", p.phase));
         }
-        let left: Vec<usize> = (0..NUM_KEYS).filter(|&k| !p.is_done(k)).collect();
+        let left: Vec<usize> = (0..NUM_KEYS)
+            .filter(|&k| !p.is_done(k) && !skip.contains(&k))
+            .collect();
         if left.len() != shown {
             shown = left.len();
             last_new = Instant::now();
@@ -1267,6 +1546,16 @@ fn run(cmd_: Command) -> Result<(), String> {
                 }
             }
         }
+        Command::NoSwitch {
+            keys,
+            clear,
+            force,
+            rest_mv,
+            bottom_mv,
+        } => print!(
+            "{}",
+            no_switch(&b, &keys, clear, force, rest_mv, bottom_mv)?
+        ),
         Command::Status => {
             print!("{}", format_status(&b.statuses()?));
             // faults after the table; a firmware older than protocol 7 has none
@@ -1781,6 +2070,7 @@ mod tests {
             noise: 3,
             noise_bottom: 0,
             flags: flag::CALIBRATED | flag::CLIPPING,
+            flags2: 0,
         };
         keys[1] = KeyStatus {
             raw: 1800,
@@ -1790,6 +2080,7 @@ mod tests {
             noise: 60,
             noise_bottom: 0,
             flags: flag::CALIBRATED | flag::NOISY | flag::PRESSED,
+            flags2: 0,
         };
         let t = format_status(&keys);
         assert!(t.contains("R1C1 (Base)"));
@@ -1799,6 +2090,111 @@ mod tests {
             t.contains("76 keys: 74 uncalibrated, 0 learned without a calibration, 1 clipping")
         );
         assert!(t.contains("worst clipping margin 5 LSB, worst rest noise 60 LSB p2p"));
+    }
+
+    #[test]
+    fn calibrate_noswitch_parses() {
+        let ns = |s: &str| parse_args(&args(s));
+        assert_eq!(
+            ns("calibrate noswitch R3C3 R1C13 R3C3"),
+            Ok(Command::NoSwitch {
+                keys: vec![
+                    profiles::parse_key("R1C13").unwrap(),
+                    profiles::parse_key("R3C3").unwrap()
+                ],
+                clear: false,
+                force: false,
+                rest_mv: 1500,
+                bottom_mv: 400,
+            })
+        );
+        assert_eq!(
+            ns("calibrate noswitch --rest-mv 1600 --bottom-mv 300 --force 5"),
+            Ok(Command::NoSwitch {
+                keys: vec![5],
+                clear: false,
+                force: true,
+                rest_mv: 1600,
+                bottom_mv: 300,
+            })
+        );
+        assert!(matches!(
+            ns("calibrate noswitch --clear R1C13"),
+            Ok(Command::NoSwitch {
+                clear: true,
+                force: false,
+                ..
+            })
+        ));
+        assert!(ns("calibrate noswitch").is_err(), "no key");
+        assert!(ns("calibrate noswitch --clear --force 3").is_err());
+        assert!(ns("calibrate noswitch --rest-mv 5000 3").is_err());
+        assert!(
+            ns("calibrate noswitch --rest-mv 1500 --bottom-mv 1400 3").is_err(),
+            "too close"
+        );
+        assert!(ns("calibrate noswitch --bogus 3").is_err());
+        assert!(ns("calibrate noswitch R9C99").is_err());
+        assert_eq!(
+            ns("calibrate"),
+            Ok(Command::Calibrate),
+            "plain calibrate unchanged"
+        );
+    }
+
+    #[test]
+    fn status_and_learn_show_keys_without_a_switch() {
+        let mut keys = vec![KeyStatus::default(); NUM_KEYS];
+        keys[12] = KeyStatus {
+            raw: 2110,
+            distance: 0,
+            rest: 1888,
+            bottom: 503,
+            noise: 8,
+            noise_bottom: 0,
+            flags: flag::CALIBRATED,
+            flags2: flag2::NO_SWITCH,
+        };
+        let t = format_status(&keys);
+        let row = t.lines().find(|l| l.starts_with(KEY_IDS[12])).unwrap();
+        assert!(
+            row.contains(" 1888   503  1385") && row.ends_with("no switch"),
+            "{row}"
+        );
+        assert!(!row.contains("held-noise"), "{row}");
+        assert!(t.contains("1 keys have no switch"), "{t}");
+        assert!(
+            !t.contains("worst clipping margin"),
+            "a fixed calibration is no measured one"
+        );
+        assert_eq!(no_switch_keys(&keys), vec![12]);
+        let report = no_switch_report(&keys, &[12], false, 1, 3254);
+        assert!(
+            report.contains("1 keys changed, 0 already so; stored"),
+            "{report}"
+        );
+        assert!(
+            report.contains("rest 1888 (1.50 V), bottom 503 (0.40 V), reads 2110 (1.68 V) now"),
+            "{report}"
+        );
+        assert!(report.contains(&format!("calibrate noswitch --clear {}", KEY_IDS[12])));
+        let mut learn = vec![LearnEntry::default(); NUM_KEYS];
+        learn[12] = LearnEntry {
+            state: LearnEntry::STATE_NO_SWITCH,
+            way: LearnEntry::WAY_FALLING,
+            settled: true,
+            rest: 1888,
+            span: 1385,
+            estimate: 1385,
+            ..LearnEntry::default()
+        };
+        let l = format_learn(&(learn, 0));
+        let row = l.lines().find(|r| r.starts_with(KEY_IDS[12])).unwrap();
+        assert!(
+            row.contains("no switch") && row.contains(" 1888   503  1385"),
+            "{row}"
+        );
+        assert!(l.contains(", 1 no switch (fixed, never learned)"), "{l}");
     }
 
     #[test]
@@ -1895,6 +2291,7 @@ mod tests {
             noise: 0,
             noise_bottom: 0,
             flags: flag::LEARNED | flag::PRESSED,
+            flags2: 0,
         };
         keys[1].flags = flag::DISABLED;
         let t = format_status(&keys);

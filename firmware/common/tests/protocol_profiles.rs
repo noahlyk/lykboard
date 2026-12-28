@@ -552,7 +552,7 @@ fn status_codes_are_stable() {
         assert_eq!(s as u8, v);
     }
     assert_eq!(Status::from_u8(19), None);
-    assert_eq!(PROTOCOL_VERSION, 9);
+    assert_eq!(PROTOCOL_VERSION, 10);
     // The tag-team statuses are these numbers
     use steno_protocol::tagteam::status as tt;
     for (s, v) in [

@@ -184,7 +184,8 @@ fn snapshot(cache: &mut RoleCache, snap: &mut Snapshot) {
         st.has_depth = mask_by_led(|k| match s.cal.keys[k] {
             KeyCalibration::Calibrated(_) => true,
             KeyCalibration::Fallback { .. } => s.front.live(k),
-            KeyCalibration::Disabled => false,
+            // no switch fitted: nothing to show (its depth is 0 without a magnet)
+            KeyCalibration::Disabled | KeyCalibration::NoSwitch(_) => false,
         });
         let slot = s.profiles.engine.active_slot() as u8;
         st.slot = slot;

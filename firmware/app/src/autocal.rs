@@ -15,11 +15,16 @@
 //! - `calib wipe` (`wipe`): a key, or all, back to learning, stored at once.
 //! - `CalSaveDone` (`save_done`): a manual calibration ended early (Cancel, `calibrate save`) keeps what it measured:
 //!   the rest of every key once the rest phase has finished, the bottom of the keys pressed far enough.
+//! - `CalNoSwitch` (`no_switch`): keys with no switch fitted get a fixed calibration, or go back to learning, stored
+//!   at once (one save per request, whatever the number of keys; a host request, never a loop).
 
-use steno_common::calib::{CalError, CalPage, KeyCalibration, Measured, keep_measured};
+use steno_common::calib::{
+    CalError, CalPage, KeyCalibration, Measured, Phase, VDDA_DEFAULT_MV, keep_measured,
+    no_switch_cal,
+};
 use steno_common::frontend::KeyEvent;
 use steno_common::keytable::NUM_KEYS;
-use steno_common::protocol::{Response, Status, cmd};
+use steno_common::protocol::{Response, Status, Target, cmd};
 use steno_common::protocol_knob as knobp;
 
 use crate::{Shared, ack, now_ms, refresh_refs, save_pages, store, with_shared};
@@ -101,7 +106,7 @@ pub fn maybe_store(st: &mut store::Store) {
             && a.saves < SAVES_PER_BOOT
             && !s.pressed.iter().any(|&p| p)
             && a.last_active.is_none_or(|t| now.wrapping_sub(t) >= IDLE_MS)
-            && s.calibrator.phase() == steno_common::calib::Phase::Idle;
+            && s.calibrator.phase() == Phase::Idle;
         due.then(|| (s.cal.clone(), s.knobs.speeds, a.generation))
     });
     let Some((cal, speeds, generation)) = snapshot else {
@@ -141,6 +146,8 @@ pub fn wipe(key: usize, st: &mut store::Store) -> Response {
     let (cal, speeds) = with_shared(|s| {
         let rest = match s.cal.keys[key] {
             KeyCalibration::Disabled => s.boot_rest[key],
+            // a fixed rest is no rest level: the reading now is
+            KeyCalibration::NoSwitch(_) => s.front.filtered(key),
             _ => s.front.rest(key),
         };
         let c = KeyCalibration::Fallback { rest };
@@ -207,6 +214,79 @@ pub fn save_done(st: &mut store::Store) -> Response {
             )
         }
     }
+}
+
+/// `CalNoSwitch`: marks the selected keys as having no switch (the fixed calibration from `rest_mv` and `bottom_mv`,
+/// converted with the 3V3A measured at boot) or, `clear`, sends those that have none back to learning. All or nothing
+/// (`Calibration::set_no_switch`: a key that reads near or past the fixed rest refuses the request unless `force`).
+/// Refused while a calibration runs. Stored at once when anything changed; the answer's detail is how many keys did.
+pub fn no_switch(
+    clear: bool,
+    force: bool,
+    rest_mv: u16,
+    bottom_mv: u16,
+    target: &Target,
+    st: &mut store::Store,
+) -> Response {
+    let mut list = [0usize; NUM_KEYS];
+    let n = target.indices(&mut list);
+    let keys = &list[..n];
+    // the ADC's full scale is 3V3A; an implausible measurement (or none) is not used
+    let vdda = match crate::diag::vdda_mv() {
+        v @ 3000..=3600 => v,
+        _ => VDDA_DEFAULT_MV,
+    };
+    let cal = if clear {
+        None
+    } else {
+        match no_switch_cal(rest_mv, bottom_mv, vdda) {
+            Some(c) => Some(c),
+            None => return ack(cmd::CAL_NO_SWITCH, Status::BadArgument, 0),
+        }
+    };
+    let changed = with_shared(|s| {
+        if s.calibrator.phase() != Phase::Idle {
+            return Err(ack(cmd::CAL_NO_SWITCH, Status::WrongPhase, 0));
+        }
+        let front = &s.front;
+        let changed = match cal {
+            Some(c) => s
+                .cal
+                .set_no_switch(keys, c, |k| front.filtered(k), force)
+                .map_err(|k| ack(cmd::CAL_NO_SWITCH, Status::BadKey, k as u16))?,
+            None => s.cal.clear_no_switch(keys, |k| front.filtered(k)),
+        };
+        for &k in keys {
+            if changed & (1u128 << k) != 0 {
+                s.front.set_key(k, s.cal.keys[k]);
+                s.knobs.speeds[k] = 0;
+            }
+        }
+        if changed != 0 {
+            refresh_refs(s);
+            #[cfg(feature = "wireless")]
+            crate::wireless::calibration_changed();
+            s.autocal.touch(now_ms());
+        }
+        Ok((changed, s.cal.clone(), s.knobs.speeds))
+    });
+    let (changed, cal, speeds) = match changed {
+        Ok(c) => c,
+        Err(refused) => return refused,
+    };
+    let count = changed.count_ones() as u16;
+    if changed == 0 {
+        return ack(cmd::CAL_NO_SWITCH, Status::Ok, 0);
+    }
+    let ok = write(st, &cal, &speeds);
+    if ok {
+        with_shared(|s| s.autocal.dirty_since = None);
+    }
+    ack(
+        cmd::CAL_NO_SWITCH,
+        if ok { Status::Ok } else { Status::FlashError },
+        count,
+    )
 }
 
 // the frontend's event masks are u128

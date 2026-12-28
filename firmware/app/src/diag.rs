@@ -217,6 +217,11 @@ fn stack_use() -> (u32, u32) {
     (((top - a) as u32), (top - lo) as u32)
 }
 
+/// 3V3A measured at boot (mV; 0: not measured), the ADC's full scale.
+pub fn vdda_mv() -> u16 {
+    VDDA_MV.load(Relaxed)
+}
+
 /// The fault page.
 pub fn faults() -> DiagFaults {
     let (used, total) = stack_use();

@@ -27,6 +27,15 @@ function makeLib(K) {
     calAbort: () => req(C.CAL_ABORT),
     // End a calibration early and keep what it measured (Request::CalSaveDone)
     calSaveDone: () => req(C.CAL_SAVE_DONE),
+    // Protocol 10, Request::CalNoSwitch: keys with no switch fitted get the fixed calibration (rest and bottom in mV,
+    // stored), or (clear) go back to learning. Byte 1: bit 0 clear, bit 1 force; 2-3 rest mV, 4-5 bottom mV; 6.. bitmap.
+    calNoSwitch: (keyList, clear, force, restMv, bottomMv) => {
+      const b = req(C.CAL_NO_SWITCH, (clear ? 1 : 0) | (force ? 2 : 0));
+      const r = clear ? 0 : restMv, bt = clear ? 0 : bottomMv;
+      b[2] = r & 255; b[3] = r >> 8; b[4] = bt & 255; b[5] = bt >> 8;
+      for (const k of keyList) b[6 + (k >> 3)] |= 1 << (k & 7);
+      return b;
+    },
     profileInfo: () => req(C.PROFILE_INFO),
     getProfile: (slot, first) => req(C.GET_PROFILE, slot, first),
     getSocd: (slot, pair) => req(C.GET_SOCD, slot, pair),
@@ -92,7 +101,7 @@ function makeLib(K) {
           const o = 4 + n * K.key_status_entry;
           keys.push({
             raw: u16(b, o), distance: u16(b, o + 2), rest: u16(b, o + 4), bottom: u16(b, o + 6),
-            noise: u16(b, o + 8), noise_bottom: u16(b, o + 10), flags: b[o + 12],
+            noise: u16(b, o + 8), noise_bottom: u16(b, o + 10), flags: b[o + 12], flags2: b[o + 13],
           });
         }
         return { type: 'key_status', first: b[2], count, keys };
@@ -296,11 +305,14 @@ function makeLib(K) {
 
   // ---- what to say about one key's calibration (`format_status` in the CLI)
   function keyCal(k) {
-    const cal = (k.flags & K.flag.CALIBRATED) !== 0;
+    // no switch fitted (protocol 10, flags2): a fixed calibration that reads depth 0 without a magnet, never learned
+    const noSwitch = ((k.flags2 || 0) & K.flag2.NO_SWITCH) !== 0;
+    const cal = (k.flags & K.flag.CALIBRATED) !== 0 && !noSwitch;
     const disabled = (k.flags & K.flag.DISABLED) !== 0;
-    const learned = !cal && !disabled && (k.flags & K.flag.LEARNED) !== 0;
-    const out = { calibrated: cal, learned, disabled, pressed: (k.flags & K.flag.PRESSED) !== 0, conf: (k.flags >> 6) & 3, notes: [] };
+    const learned = !cal && !disabled && !noSwitch && (k.flags & K.flag.LEARNED) !== 0;
+    const out = { calibrated: cal, learned, disabled, noSwitch, pressed: (k.flags & K.flag.PRESSED) !== 0, conf: (k.flags >> 6) & 3, notes: [] };
     if (disabled) return out;
+    if (noSwitch) { out.span = Math.abs(k.rest - k.bottom); return out; }
     if (learned) { out.span = Math.abs(k.rest - k.bottom); out.notes.push('learned'); return out; }
     if (!cal) { out.notes.push('uncalibrated'); return out; }
     out.span = Math.abs(k.rest - k.bottom);
@@ -316,12 +328,15 @@ function makeLib(K) {
   // its details and in the table); the classes only say what is happening to it now. mode: 'progress' (calibrating,
   // `done` says the key has registered) or anything else with `c` = keyCal (null: nothing read yet).
   // mark: the small sign inside the cap.
+  // A key with no switch fitted is dim in every mode (it has no depth to show, and the calibration does not wait for it).
   function keyLook(mode, c, done, alt, selected) {
     let cls = 'key', mark = '';
     if (mode === 'progress') {
       if (done) { cls += ' done'; mark = '\u2713'; }
+      else if (c && c.noSwitch) cls += ' noswitch';
     } else if (c) {
       if (c.disabled) { cls += ' off'; mark = '\u00d7'; }
+      else if (c.noSwitch) cls += ' noswitch';
       else if (c.learned) cls += ' learned';
       if (mode === 'live' && c.pressed) cls += ' held';
     }
@@ -368,6 +383,8 @@ function makeLib(K) {
   // The steps after the rest command was accepted. Cancel before the rest phase has finished throws (`calibrate` aborts
   // the board, nothing is saved); from then on Cancel is a partial save, as is giving up ({ kept, left }).
   async function measure(board, io) {
+    // keys with no switch fitted never register: not waited for (the board keeps their entry), as in the CLI
+    const skip = io.skip || [];
     for (;;) {
       if (io.cancelled()) throw new Error('cancelled');
       const p = await board.progress();
@@ -388,7 +405,7 @@ function makeLib(K) {
       if (p.phase !== K.phase.Press) throw new Error('calibration stopped (phase ' + p.phase + '); run it again');
       io.progress(p);
       const left = [];
-      for (let k = 0; k < K.num_keys; k++) if (!p.done.includes(k)) left.push(k);
+      for (let k = 0; k < K.num_keys; k++) if (!p.done.includes(k) && !skip.includes(k)) left.push(k);
       if (left.length !== shown) {
         shown = left.length;
         lastNew = io.now();
@@ -446,15 +463,40 @@ function makeLib(K) {
     return { statuses, disabled, partial: !!r.partial, kept: r.kept || null, left: r.left || null };
   }
 
+  // ---- keys with no switch fitted (protocol 10). on: mark them (the fixed calibration K.no_switch, stored), off: back
+  // to learning. Resolves { changed } (keys that changed), or { refused: key } when the board refuses a key that reads
+  // near or past the fixed rest (it would read pressed; `force` marks it anyway). Other refusals throw.
+  const noSwitchSupported = (info) => !!info && info.protocol >= 10;
+  // restMv: the fixed rest (default K.no_switch.rest_mv), e.g. noSwitchRestBelow's for a key the default does not fit.
+  async function setNoSwitch(board, keyList, on, force, restMv) {
+    const a = await board.call(enc.calNoSwitch(keyList, !on, !!force, restMv || K.no_switch.rest_mv, K.no_switch.bottom_mv));
+    if (a.type !== 'ack') throw new Error('unexpected answer ' + a.type);
+    if (a.status === 0) return { changed: a.detail };
+    if (a.status === K.status_names.indexOf('BadKey') && on) return { refused: a.detail };
+    if (a.status === K.status_names.indexOf('UnknownCommand')) throw new Error('this firmware has no "no switch" setting (protocol 10): update it');
+    if (a.status === K.status_names.indexOf('WrongPhase')) throw new Error('a calibration is running: finish it first');
+    throw new Error('the board refused: ' + statusName(a.status));
+  }
+
+  // A lower fixed rest (mV, a multiple of 50) for a key the default refused: 100 mV below what it reads now (raw counts,
+  // taken at a nominal 3.3 V: the page does not know the measured 3V3A, and 100 mV leaves room for the difference),
+  // as `calib::no_switch_rest_below`; null when that comes within 300 mV of the bottom or is no lower than the default.
+  function noSwitchRestBelow(raw) {
+    const mv = Math.floor(raw * 3300 / K.adc_max);
+    if (mv < 100) return null;
+    const r = Math.floor((mv - 100) / 50) * 50;
+    return r >= K.no_switch.bottom_mv + 300 && r < K.no_switch.rest_mv ? r : null;
+  }
+
   // ---- the meter on a key: how far down it is, 0..1, or null when there is nothing to show.
   // `distance` is the board's own calibrated depth (0 = rest, travel_full = bottom, from the key's calibrated rest and
   // bottom), the number the depth stream and the actuation points use. A key with no calibration but a learned travel
   // (flag LEARNED: measured against the deepest press since plug-in, used for actuation) reports the same `distance`.
-  // A key still learning (no travel yet) or a disabled one shows nothing. Below METER_FLOOR the key counts as at rest (sensor noise does not draw).
+  // A key still learning (no travel yet), a disabled one or one with no switch shows nothing. Below METER_FLOOR the key counts as at rest (sensor noise does not draw).
   const METER_FLOOR = 0.01;
   function meter(k) {
     const c = keyCal(k);
-    if (c.disabled || !(c.calibrated || c.learned)) return null;
+    if (c.disabled || c.noSwitch || !(c.calibrated || c.learned)) return null;
     const f = Math.min(1, Math.max(0, k.distance / K.travel_full));
     return f < METER_FLOOR ? 0 : f;
   }
@@ -843,7 +885,7 @@ function makeLib(K) {
     manualDisconnect() { this.manualOff = true; this.dev = null; }
   }
 
-  return { enc, decode, isEvent, statusName, Board, keyCal, keyLook, noteText, pressWait, calibrate, keptText, meter, DryMode, DryFollow, DRY_BEAT_MS, actionLabel, actionLegend, layerName, slotName, fitLegend, textWidth, resolveLegend, nextSelection, Poller, Connector, POLL };
+  return { enc, decode, isEvent, statusName, Board, keyCal, keyLook, setNoSwitch, noSwitchSupported, noSwitchRestBelow, noteText, pressWait, calibrate, keptText, meter, DryMode, DryFollow, DRY_BEAT_MS, actionLabel, actionLegend, layerName, slotName, fitLegend, textWidth, resolveLegend, nextSelection, Poller, Connector, POLL };
 }
 
 if (typeof module !== 'undefined') module.exports = { makeLib };

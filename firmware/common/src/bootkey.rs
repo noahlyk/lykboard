@@ -2,7 +2,7 @@
 //!
 //! With a valid calibration page the key counts as held past half its travel, and the reading must be one a working
 //! sensor can give (an unfitted or dead sensor reads at a rail and must not send every boot to the bootloader).
-//! Without a calibration for the key (no page, or the key disabled) it never counts as held: the rest level is not
+//! Without a calibration for the key (no page, the key disabled, or marked as having no switch) it never counts as held: the rest level is not
 //! known, and a resting magnet can sit far from mid-scale (the first board's R1C1 rests at about 967 counts, 1081
 //! from mid-scale), which the old "far from mid-scale = held" rule took for a press and so stopped at the bootloader
 //! on most plug-ins (2026-12-23). An uncalibrated board reaches the bootloader through DFU detach from the running
@@ -34,7 +34,7 @@ pub fn key_held(raw: u16, page_bytes: &[u8], key: usize) -> bool {
     let calibrated: Option<KeyCal> = CalPage::deserialize(page_bytes)
         .ok()
         .and_then(|p| p.keys.get(key).copied())
-        .filter(|k| !k.disabled());
+        .filter(|k| !k.disabled() && !k.no_switch());
     calibrated.is_some_and(|k| {
         k.distance(raw) >= HELD_DISTANCE && (live(raw) || raw.abs_diff(k.bottom) < LIVE_MARGIN)
     })

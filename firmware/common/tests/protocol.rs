@@ -81,6 +81,7 @@ fn responses_round_trip() {
             noise: 7,
             noise_bottom: 19 + i as u16,
             flags: flag::CALIBRATED | (i as u8 & 1),
+            flags2: if i == 2 { flag2::NO_SWITCH } else { 0 },
         };
     }
     let ks = Response::KeyStatus {
