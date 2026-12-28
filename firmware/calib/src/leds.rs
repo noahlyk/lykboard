@@ -16,7 +16,7 @@ leds (the 76 key LEDs; vendor protocol 6 addition):
   leds get                       settings and live state (power, current estimate, what is unsaved)
   leds on | off                  master switch (RAM; `leds save` keeps it)
   leds set [--brightness 0-255] [--mode solid|reactive|breathe|dark|wave|aurora|ripple] [--idle MINUTES (0 = never)]
-           [--sync gapped|free] [--cap MA (at most 250)] [--enabled on|off]
+           [--sync gapped|free] [--cap MA (at most 250)] [--enabled on|off] [--steno-look on|off]
            [--color gaming|typing|steno|raw=RRGGBB ...]
   leds save                      write the settings to flash (one flash write)
   leds defaults                  factory settings into RAM (not saved)
@@ -24,6 +24,8 @@ leds (the 76 key LEDs; vendor protocol 6 addition):
                                  `colors` cycles red, green, blue, white
   leds depth on | off            depth view: every key shows its travel, red at rest to green at the bottom; dim blue =
                                  no calibrated depth (RAM only, never saved, off at power-up)
+steno look (on by default): in the steno profile only the steno keys are lit, dim, and the keys of the stroke being
+built are white; off = the mode, as in the other profiles
 keys: Fn+U / Fn+I brightness down / up, Fn+' next mode, Fn+` LEDs on / off (RAM; `leds save` keeps them);
       `led:depth` toggles the depth view (no key by default; `keymap set`)";
 
@@ -125,6 +127,10 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
                         cfg.enabled = parse_bool(v)?;
                         mask |= field::ENABLED;
                     }
+                    "--steno-look" => {
+                        cfg.steno_look = parse_bool(v)?;
+                        mask |= field::STENO_LOOK;
+                    }
                     "--color" | "--colour" => {
                         let (slot, rgb) = v
                             .split_once('=')
@@ -194,6 +200,7 @@ pub fn describe(s: &LedStatus) -> String {
         c.sync.name(),
         c.cap_ma
     );
+    let _ = writeln!(o, "steno look {}", if c.steno_look { "on" } else { "off" });
     o += "colours ";
     for (n, col) in SLOT_NAMES.iter().zip(c.colors) {
         let _ = write!(o, " {n} {}", hex(col));
@@ -339,12 +346,18 @@ mod tests {
         );
         assert_eq!(colors, 0b0100);
         assert_eq!(cfg.colors[2], Rgb::new(0, 255, 64));
+        let Ok(Cmd::Set(Request::Set { mask, cfg, .. })) = parse(&args("set --steno-look off"))
+        else {
+            panic!()
+        };
+        assert_eq!((mask, cfg.steno_look), (field::STENO_LOOK, false));
         for bad in [
             "set",
             "set --brightness 300",
             "set --mode plaid",
             "set --cap 400",
             "set --color steno=12",
+            "set --steno-look maybe",
             "set --color nobody=ff0000",
             "set --brightness",
             "depth",

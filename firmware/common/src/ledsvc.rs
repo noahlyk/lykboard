@@ -208,6 +208,11 @@ impl LedService {
     /// shows. Call every few milliseconds.
     pub fn sample(&mut self, depth: &[u16; NUM_KEYS]) {
         peak_by_led(depth, &mut self.peak);
+        // the steno stroke, from `kb` as of this read
+        let kb = &self.kb;
+        self.engine
+            .steno
+            .sample(&self.cfg, kb.slot, kb.roles.layer, kb.cal, kb.pressed);
     }
 
     /// An LED key went down (`keymap::led`).

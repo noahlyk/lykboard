@@ -1459,6 +1459,7 @@ name = "steno-hands"
 version = "0.1.0"
 dependencies = [
  "steno-common",
+ "steno-leds",
  "steno-protocol",
 ]
 

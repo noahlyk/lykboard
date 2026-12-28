@@ -13,6 +13,7 @@
 //! | 7..9 | current cap in mA, at most 250 |
 //! | 9 | (request: colour slot mask; answer: 0) |
 //! | 10..22 | four RGB colours: gaming, typing, steno, raw |
+//! | 28 | steno look: 0 on, 1 OFF (a firmware or tool from before it sends 0) |
 //!
 //! `DepthView` (0xC5) byte 1 is 1 (on) or 0 (off); it answers like `Set`.
 //!
@@ -52,7 +53,8 @@ pub mod field {
     pub const SYNC: u8 = 1 << 4;
     pub const CAP: u8 = 1 << 5;
     pub const COLORS: u8 = 1 << 6;
-    pub const ALL: u8 = 0x7F;
+    pub const STENO_LOOK: u8 = 1 << 7;
+    pub const ALL: u8 = 0xFF;
 }
 
 /// `LedStatus::flags`.
@@ -97,6 +99,7 @@ fn put(cfg: &LedConfig, b: &mut [u8; REPORT_LEN]) {
     for (i, c) in cfg.colors.iter().enumerate() {
         b[10 + 3 * i..13 + 3 * i].copy_from_slice(&c.to_bytes());
     }
+    b[28] = u8::from(!cfg.steno_look);
 }
 
 fn read(b: &[u8; REPORT_LEN]) -> LedConfig {
@@ -107,6 +110,7 @@ fn read(b: &[u8; REPORT_LEN]) -> LedConfig {
     cfg.idle_minutes = b[5];
     cfg.sync = Sync::from_u8(b[6]).unwrap_or(cfg.sync);
     cfg.cap_ma = u16::from_le_bytes([b[7], b[8]]);
+    cfg.steno_look = b[28] == 0;
     for (i, c) in cfg.colors.iter_mut().enumerate() {
         *c = Rgb::new(b[10 + 3 * i], b[11 + 3 * i], b[12 + 3 * i]);
     }
@@ -158,8 +162,8 @@ impl Request {
             }
             cmd::SET => {
                 let mask = b[1];
-                if mask & !field::ALL != 0 {
-                    return bad(1);
+                if mask & field::STENO_LOOK != 0 && b[28] > 1 {
+                    return bad(28);
                 }
                 if mask & field::ENABLED != 0 && b[2] > 1 {
                     return bad(2);
@@ -208,6 +212,9 @@ pub fn apply(cfg: &mut LedConfig, mask: u8, new: &LedConfig, colors: u8) {
     }
     if mask & field::CAP != 0 {
         cfg.cap_ma = new.cap_ma;
+    }
+    if mask & field::STENO_LOOK != 0 {
+        cfg.steno_look = new.steno_look;
     }
     if mask & field::COLORS != 0 {
         for s in 0..SLOTS {

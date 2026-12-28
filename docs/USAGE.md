@@ -541,7 +541,7 @@ They show even with the cell LEDs off, unless the LEDs are disabled in the LED s
 
 Most keys have an RGB LED (60 of 76; host-tested firmware, **not run on hardware**). It stays off until the PC has set the keyboard up,
 glows with how far you press (a short fading tail), and shows the profile by colour: gaming red, typing blue, steno green,
-raw white. Holding Fn (or the nav, command or mouse layer) lights the keys that do something there, in the layer's
+raw white. **Steno has its own look** (below). Holding Fn (or the nav, command or mouse layer) lights the keys that do something there, in the layer's
 colour (Fn cyan, mouse magenta, nav yellow, no home-row mods light green, command orange), the rest dim. **The special
 keys of a layer each get a colour of their own**, a little brighter:
 
@@ -566,6 +566,12 @@ normal. `calib info` shows the state.
 | Fn + U / Fn + I | dimmer / brighter: one step a press, deeper repeats ([analog knob](#analog-knobs-volume-brightness-scroll-arrows)) |
 | Fn + `'` | next look: solid, reactive, breathe, dark, wave, aurora, ripple (the last three: pastel effects over the whole board) |
 | Fn + `` ` `` | LEDs on / off |
+
+**In steno** only the steno keys are lit; everything else is off. At rest they are dim: consonants green, vowels
+(A O E U and ə on Q) bluer, star and `+` whiter, number keys (number row and Z) dimmer green. As you build a stroke,
+every key in it turns white at your brightness and stays white, even if you lift it, until all keys are up; then it
+fades out in 0.3 s. Holding Fn shows the Fn hints. `lykboard-calib leds set --steno-look off` turns this off
+(`leds save` keeps it).
 
 **Depth view** (off by default, not saved): every key shows how far it is pressed, red at rest to green at the bottom;
 a dim blue key has no depth yet (no calibration and not pressed to the bottom once since plug-in, or a disabled

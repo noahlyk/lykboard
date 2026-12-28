@@ -38,6 +38,7 @@ fn requests_round_trip() {
     cfg.idle_minutes = 0;
     cfg.enabled = false;
     cfg.colors[2] = Rgb::new(9, 8, 7);
+    cfg.steno_look = false;
     let r = Request::Set {
         mask: field::ALL,
         cfg,
@@ -49,7 +50,10 @@ fn requests_round_trip() {
 #[test]
 fn bad_values_say_which_byte() {
     let bad = |b: [u8; REPORT_LEN]| Request::decode(&b).unwrap_err();
-    assert_eq!(bad(set(0x80, |_| {})), (Status::BadArgument, 1));
+    // the steno look's byte is 0 (on, also what a tool from before it sends) or 1 (off)
+    let mut b = set(field::STENO_LOOK, |_| {});
+    b[28] = 2;
+    assert_eq!(bad(b), (Status::BadArgument, 28));
     let mut b = set(field::ENABLED, |_| {});
     b[2] = 2;
     assert_eq!(bad(b), (Status::BadArgument, 2));

@@ -17,6 +17,9 @@
 //! 5. calibration while it runs: each key is red until done, then green
 //! 6. alerts (error: red 4 Hz, DFU: white/blue 8 Hz) and the host's test patterns, over everything
 //!
+//! In the steno slot the base (1) is [`crate::steno_look`]: only the steno keys lit, the stroke being built in white
+//! (keys that are not steno keys stay dark, without glow or modifier white).
+//!
 //! The depth view ([`Inputs::depth_view`], off unless asked for) replaces 1-4 (the calibration-needed indicator
 //! too): every key shows its own travel, red at rest to green at the bottom ([`depth_colour`]), or a dim blue when it
 //! has no usable depth. Calibration while it runs, alerts and test patterns still draw over it. It changes nothing that
@@ -27,6 +30,7 @@ use crate::color::{Frame, Rgb};
 use crate::config::{LedConfig, Mode, SLOTS};
 use crate::fx::{self, Pos, Ripples};
 use crate::power;
+use crate::steno_look::{self, Look, StenoLook};
 
 /// One bit per LED, chain order.
 pub type Mask = u128;
@@ -298,6 +302,8 @@ pub struct Engine {
     /// Keys down in the last frame (a new one starts a ripple).
     prev_pressed: Mask,
     ripples: Ripples,
+    /// The steno slot's look: its keys and the stroke in progress.
+    pub steno: StenoLook,
     ctx: Ctx,
     /// Cap applied to the last frame (256 = none), for status.
     pub last_limit: u32,
@@ -332,6 +338,7 @@ impl Engine {
             started: false,
             prev_pressed: 0,
             ripples: Ripples::new(),
+            steno: StenoLook::new(),
             ctx: Ctx {
                 now: 0,
                 decay: 1,
@@ -437,6 +444,8 @@ impl Engine {
                 }
             }
         }
+        self.steno
+            .sample(cfg, inp.slot, inp.layer, inp.cal, inp.pressed);
         let up = self
             .powered_since
             .is_some_and(|s| now.wrapping_sub(s) >= POWER_UP_MS);
@@ -470,6 +479,7 @@ impl Engine {
         out: &mut Frame,
     ) {
         let ctx = self.ctx;
+        let steno = self.steno.frame(cfg, inp.slot, ctx.now);
         for i in first..last.min(NUM_LEDS) {
             let d = inp.depth[i].min(1000);
             let d = if d < GLOW_FLOOR { 0 } else { d };
@@ -494,9 +504,16 @@ impl Engine {
                     true,
                 )
             } else {
-                led_colour(cfg, inp, &self.ripples, i, g, ctx.now, ctx.cal_t)
+                let s = steno.as_ref();
+                led_colour(cfg, inp, &self.ripples, s, i, g, ctx.now, ctx.cal_t)
             };
-            out.0[i] = c.scale(if overlay { ctx.k_overlay } else { ctx.k });
+            out.0[i] = if overlay {
+                c.scale(ctx.k_overlay)
+            } else if steno.is_some() {
+                steno_look::scale_lit(c, ctx.k)
+            } else {
+                c.scale(ctx.k)
+            };
         }
     }
 
@@ -632,11 +649,13 @@ pub const fn cal_pulse(t: u32) -> u8 {
     (x * x / 255) as u8
 }
 
+#[allow(clippy::too_many_arguments)]
 /// One LED's colour before brightness. Second value: drawn at the overlay brightness floor.
 fn led_colour(
     cfg: &LedConfig,
     inp: &Inputs,
     ripples: &Ripples,
+    steno: Option<&Look>,
     i: usize,
     glow: u16,
     now: u32,
@@ -655,6 +674,13 @@ fn led_colour(
     if inp.slot == 2 && inp.brain == Brain::Down {
         base = col.scale(40 + (u32::from(breath(now)) * 180 / 255) as u8);
     }
+    // the steno look replaces the base; on its base layer also the glow and the modifier white
+    let stroking = steno.filter(|_| inp.layer == Layer::Base);
+    if let Some(s) = steno {
+        let breathing = (inp.brain == Brain::Down).then(|| breath(now));
+        base = s.rest(b, col, breathing);
+    }
+    let glow = if stroking.is_some() { 0 } else { glow };
     let mut hot = col.mix(Rgb::WHITE, 128);
     if inp.layer != Layer::Base {
         let lc = inp.layer.color();
@@ -691,7 +717,11 @@ fn led_colour(
         CalState::Ok | CalState::Needed => {}
     }
     let mut c = base.add(hot.scale(((u32::from(glow) * 255) / 1000) as u8));
-    if inp.mod_keys & b != 0 && inp.pressed & b != 0 {
+    if let Some(s) = stroking {
+        if s.chord & b != 0 {
+            c = c.mix(steno_look::CHORD, s.weight);
+        }
+    } else if inp.mod_keys & b != 0 && inp.pressed & b != 0 {
         c = Rgb::WHITE;
     }
     if let Some(CalLook::Hard(w)) = look

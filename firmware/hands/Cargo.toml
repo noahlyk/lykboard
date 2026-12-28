@@ -11,4 +11,5 @@ name = "steno_hands"
 
 [dependencies]
 steno-common = { workspace = true }
+steno-leds = { workspace = true }
 steno-protocol = { workspace = true }

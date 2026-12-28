@@ -138,6 +138,7 @@ pub struct LedCfg {
     pub idle_minutes: Option<u8>,
     pub sync: Option<Sync>,
     pub cap_ma: Option<u16>,
+    pub steno_look: Option<bool>,
     pub colors: Vec<(usize, Rgb)>,
 }
 
@@ -585,6 +586,7 @@ fn parse_leds(n: &Node) -> Result<LedCfg, String> {
             "idle_minutes" => c.idle_minutes = Some(v.as_int("idle_minutes", 0, 255)? as u8),
             "sync" => c.sync = Some(ident_enum(v, "sync", &LED_SYNCS)?),
             "cap_ma" => c.cap_ma = Some(v.as_int("cap_ma", 0, 250)? as u16),
+            "steno_look" => c.steno_look = Some(v.as_bool("steno_look")?),
             "colors" => {
                 for (k, cv) in v.as_map("colors")? {
                     let i = kc::slot_of(k)? as usize;
@@ -1116,7 +1118,7 @@ pub fn dump<L: ConfigLink>(link: &L) -> Result<String, String> {
             c(
                 &mut s,
                 4,
-                "enabled: master switch. brightness: 0-255. mode: Solid, Reactive, Breathe, Dark. idle_minutes: auto-off, 0 = never.\nsync: Gapped (safe for the sensors) or Free (try it if the LEDs flicker). cap_ma: current cap, at most 250 (lower it\non a bus-powered hub). colors: one RRGGBB per slot.",
+                "enabled: master switch. brightness: 0-255. mode: Solid, Reactive, Breathe, Dark. idle_minutes: auto-off, 0 = never.\nsync: Gapped (safe for the sensors) or Free (try it if the LEDs flicker). cap_ma: current cap, at most 250 (lower it\non a bus-powered hub). steno_look: the steno profile lights only the steno keys and the stroke. colors: one RRGGBB per slot.",
             );
             s.push_str("    leds: (\n");
             let mn = LED_MODES
@@ -1129,8 +1131,8 @@ pub fn dump<L: ConfigLink>(link: &L) -> Result<String, String> {
                 .map_or("Gapped", |(n, _)| n);
             let _ = writeln!(
                 s,
-                "        enabled: {},\n        brightness: {},\n        mode: {mn},\n        idle_minutes: {},\n        sync: {sn},\n        cap_ma: {},",
-                cfg.enabled, cfg.brightness, cfg.idle_minutes, cfg.cap_ma
+                "        enabled: {},\n        brightness: {},\n        mode: {mn},\n        idle_minutes: {},\n        sync: {sn},\n        cap_ma: {},\n        steno_look: {},",
+                cfg.enabled, cfg.brightness, cfg.idle_minutes, cfg.cap_ma, cfg.steno_look
             );
             s.push_str("        colors: {\n");
             for (n, col) in SLOT_NAMES.iter().zip(cfg.colors) {
@@ -1507,6 +1509,11 @@ fn plan_leds<L: ConfigLink>(link: &L, lc: &LedCfg, p: &mut Plan) -> Result<(), S
         want.cap_ma = v;
         mask |= pl::field::CAP;
         note("cap_ma", have.cap_ma.to_string(), v.to_string());
+    }
+    if let Some(v) = lc.steno_look.filter(|v| *v != have.steno_look) {
+        want.steno_look = v;
+        mask |= pl::field::STENO_LOOK;
+        note("steno_look", have.steno_look.to_string(), v.to_string());
     }
     for (i, col) in &lc.colors {
         if *i < LED_SLOTS && have.colors[*i] != *col {

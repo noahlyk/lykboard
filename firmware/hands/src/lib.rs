@@ -10,6 +10,7 @@
 //!   link, the brain's status, the ROM loader's byte streams, Unicode / offload / engine command reports.
 //! - [`depthstroke`]: judging the steno keys by depth and speed (brush rejection, grouping, early commit), a profile
 //!   setting that is off by default.
+//! - [`lights`]: the steno keys for the steno LED look.
 //! - [`mode`]: steno on the board, or plain keys (keymux does steno) when the brain is absent: switched only with
 //!   every key up.
 //! - [`scankeys`]: one scan's keys through steno and the calibration mute.
@@ -31,6 +32,7 @@ pub mod capture;
 pub mod chord;
 pub mod combo;
 pub mod depthstroke;
+pub mod lights;
 pub mod link;
 pub mod mode;
 pub mod release;

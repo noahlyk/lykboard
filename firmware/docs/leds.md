@@ -139,6 +139,7 @@ Lowest priority first; higher rows draw over lower ones.
 | mode base | `reactive` (default): the profile colour dim; `solid`: steady at about 60 %; `breathe`: breathing, 4 s; `dark`: nothing; `wave`, `aurora`, `ripple`: pastel ambient effects over the whole board (below), not the profile colour |
 | profile colour | slot 0 gaming **red-orange** `ff1800`, 1 typing **blue** `006eff`, 2 steno **green** `00ff46`, 3 raw **white** `ffffff` (a stored page that still has the old practice purple `aa00ff` in slot 3 loads as white) |
 | steno, brain not answering | the colour breathes (steady once the link is up; nothing special without `brain`) |
+| steno profile | **instead of the mode base**: only the steno keys lit, the stroke in white ([below](#steno-look)) |
 | layer held | keys that do something on the layer light in the layer colour, the others dim to half: Fn cyan `00c8ff`, mouse magenta `ff00c8`, nav yellow `ffd200`, no-home-row-mods light green `78ff78`, command orange `ff5a00` |
 | special keys of the layer | a key that does something on the layer and is one of these gets its own colour, a little brighter (about 60 % against 43 % for plain layer keys): **Caps Lock** (Fn+Esc) amber `ffaa00`, **F12** (Fn+top-right) lime `beff00`, **game mode** (Fn+top-left) pink `ff0096`, **knob keys** (volume, brightness, LED brightness, scroll) violet `c800ff`, **a key that switches profile** the colour of the profile it goes to (so blue for the base key, green for steno), and **Space** while Fn is held, in raw's colour (Fn + Space is the raw profile's gesture, read from the physical keys, so no keymap lists it). `steno_leds::engine::Hints`, filled by `ledsvc::roles` from the keymap on the layers that are on |
 | Caps Lock (host's LED report) | the key that toggles it, Esc (Fn+Esc), amber `ff7800` on every layer. The firmware has the host's LED state (the keyboard LED output report, Caps and Num Lock bits), so this needs nothing new |
@@ -180,6 +181,35 @@ file has none), in tenths of a millimetre; nothing is typed in by hand.
 - A firmware from before these modes refuses mode 4-6 in `leds set` (`BadArgument`), and reads a stored page with one
   of them as no page (LED defaults; the other pages are untouched).
 
+### Steno look
+
+In the steno profile (slot 2), with or without the brain, `steno_leds::steno_look` replaces the mode's base. It is on by
+default: `leds set --steno-look off` gives the steno slot the mode again. The other profiles are not touched.
+
+| keys | at rest | in the stroke |
+|---|---|---|
+| `S- T- K- P- W- H- R-`, `-F` to `-Z` | the steno slot's colour (green), dim: level 56 of 255 (22 %) before the brightness | white, full brightness |
+| `A O E U`, `ə` (Q) | the colour mixed towards blue, same level | white |
+| `*` (Y, H), `+` (T, G) | the colour mixed towards white, same level | white |
+| `#` (number row, Z) | the colour, level 44 | white |
+| every other key | **off** | off |
+
+- **Which keys:** every key the capture's map (`StenoMap::LYK`) gives a stroke bit, grouped by the bit
+  (`steno_hands::lights::steno_keys`). No list of positions of its own.
+- **Why these tints:** the two consonant banks are apart on the board already, so they share the slot colour. The vowels,
+  the star / join column between the hands and the number row are the edges a hand has to find. At this level the gamma
+  table leaves only a few steps per channel, so finer tints would look the same. The number keys are the largest group
+  and are dimmer.
+- **Stroke:** every steno key down from the first until all are up, read every 4 ms; a key that came up again stays
+  white. When the last key is up the stroke stays for 80 ms and fades to rest over 220 ms; a new stroke cancels that. It
+  shows the physical keys: with depth strokes on (off by default) the engine may count a different set.
+- **No depth glow and no modifier white** here: a key is either in the stroke or not.
+- **Draws over it:** the Fn (or another) layer's hints (the other steno keys drop to half, no stroke is shown while a
+  layer is held), Caps Lock on Esc, calibration needed and running, alerts, test patterns, the depth view.
+- **Brain not answering:** the resting keys breathe (half to one and a half times their level).
+- Brightness, LEDs off, idle, USB state and the current cap apply as ever. A resting key never rounds to dark while the
+  brightness is above 0 (at the cap with most of the board white it is scaled down with everything else).
+
 ### Depth view (optional, off by default)
 
 A diagnostic look that replaces the profile and layer colours, the Caps Lock and modifier colours, the key glow and the
@@ -215,13 +245,14 @@ Brightness is linear 0-255 and is followed by a gamma 2.2 table (a non-zero valu
 | brightness | 160 | 0-255; 0 also switches the supply off |
 | mode | reactive | solid, reactive, breathe, dark, wave, aurora, ripple |
 | colours | per profile, above | RGB, 4 slots |
+| steno look | on | the steno profile shows the [steno look](#steno-look) instead of the mode |
 | idle minutes | 10 | 0 = never |
 | cap mA | 250 | at most 250 |
 | sync | gapped | gapped, free |
 
 Held in RAM, changed live, **saved only by `leds save`** (the LED keys do not save, so a held brightness key writes no flash). Fn+U / Fn+I are
 analog knob keys by default (`knob:leddown` / `ledup`, `hid-profiles.md`); `led:up` / `led:down` still work as actions. Stored as a 32-byte page (`"STLD"`,
-version, fields, four colours, CRC-32) in the settings image (`common/src/store.rs`): a **trailer after the keymap page,
+version, fields, four colours, CRC-32; the steno look is bit 1 of the flags byte, set = off, so an older page has it on and older firmware ignores it) in the settings image (`common/src/store.rs`): a **trailer after the keymap page,
 outside the body CRC**, its length in header bytes 19-20 (reserved before). The image version stays 1, so the bootloader
 and firmware from before the LEDs read the image exactly as before and ignore the trailer (tested:
 `common/tests/store.rs::the_led_page_is_invisible_to_a_reader_from_before_it`); the sector still holds one image
@@ -256,14 +287,14 @@ firmware without LEDs answers `UnknownCommand` to all of them, which is how a to
 | cmd | request | answer |
 |---|---|---|
 | `0xC0` Get | none | settings + state |
-| `0xC1` Set | `[1]` field mask (bit 0 enabled, 1 brightness, 2 mode, 3 idle, 4 sync, 5 cap, 6 colours), then the values in the answer's layout; `[9]` colour slot mask | settings + state; `BadArgument` with the byte as detail |
+| `0xC1` Set | `[1]` field mask (bit 0 enabled, 1 brightness, 2 mode, 3 idle, 4 sync, 5 cap, 6 colours, 7 steno look; a firmware from before it refuses bit 7 with `BadArgument`), then the values in the answer's layout; `[9]` colour slot mask | settings + state; `BadArgument` with the byte as detail |
 | `0xC2` Save | none | ack; `FlashError` if the write failed |
 | `0xC3` Test | `[1]` pattern: 0 chain walk, 1 colours, 0xFF stop | ack |
 | `0xC4` Defaults | none | settings + state (RAM only) |
 | `0xC5` DepthView | `[1]` 1 on, 0 off | settings + state; `BadArgument` (byte 1) for anything else |
 
 Settings layout (request and answer): `[2]` enabled, `[3]` brightness, `[4]` mode, `[5]` idle minutes, `[6]` sync,
-`[7..9]` cap mA, `[10..22]` four RGB colours. Answer extras: `[22]` flags (1 LED_EN high, 2 frames going out, 4 test,
+`[7..9]` cap mA, `[10..22]` four RGB colours, `[28]` steno look (**0 on, 1 off**). Answer extras: `[22]` flags (1 LED_EN high, 2 frames going out, 4 test,
 8 USB configured, 16 unsaved, 32 depth view on), `[23..25]` estimated mA of the last frame, `[25..27]` cap factor (256 = none), `[27]` slot
 shown.
 
@@ -272,6 +303,7 @@ lykboard-calib leds get                     settings and state
 lykboard-calib leds on | off
 lykboard-calib leds set --brightness 120 --mode breathe --idle 5 --color steno=00ff40
 lykboard-calib leds set --mode wave            or aurora, ripple (ambient modes, above)
+lykboard-calib leds set --steno-look off       the steno profile shows the mode like the others
 lykboard-calib leds set --sync free --cap 100
 lykboard-calib leds save
 lykboard-calib leds defaults
@@ -288,7 +320,7 @@ modes, `tests/fx.rs` and the end of `tests/leds.rs`: the sine table, the pastel 
 deterministic, pastel, never dark and bounded frame to frame, the wave travels, a ripple starts at its key and grows,
 presses start no ring in other modes, every mode survives the page),
 `-p steno-common` (`tests/{ledsvc,protocol_led,store}.rs`: chain table, LED positions, roles from layers, requests, tap shorter than a
-frame, store trailer and old-reader compatibility, the depth view toggle and command), `-p steno-hands --test led_keys`,
+frame, store trailer and old-reader compatibility, the depth view toggle and command), `-p steno-hands --test led_keys --test led_steno` (the steno look through the service),
 `-p lykboard-calib` (parsing, end to end against the service, an old firmware named).
 
 ## Not verified (all of it, on hardware)
@@ -306,6 +338,9 @@ frame, store trailer and old-reader compatibility, the depth view toggle and com
 - The current figures (12 mA per channel, 0.6 mA quiescent), the 250 mA cap against the real USB draw, behaviour on a
   bus-powered hub.
 - That the LED task's slices keep the scan on time.
+- The steno look on the board: whether the dim tints are visible and told apart through the keycaps, the fade timing.
+  Its render cost: host release build, 76 LEDs with every steno key in the stroke, 1.5 us a frame against 1.0 us for
+  `reactive`; on the F723 not measured (estimated a few microseconds more per render slice).
 - The effects' look: brightness steps, gamma, colours next to the printed legends; whether the ambient modes read as
   pastel through the keycaps and whether `ripple`'s rings are visible at the default brightness; whether the depth view's mid-travel
   (red plus green, after gamma) reads as yellow and the no-data blue as clearly dimmer.

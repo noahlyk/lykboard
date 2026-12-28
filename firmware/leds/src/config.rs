@@ -120,6 +120,8 @@ pub struct LedConfig {
     /// Current cap in mA, at most [`MAX_TOTAL_MA`]. Lower it on a bus-powered hub (the device cannot tell).
     pub cap_ma: u16,
     pub sync: Sync,
+    /// The steno slot shows [`crate::steno_look`] instead of the mode (on by default).
+    pub steno_look: bool,
 }
 
 impl LedConfig {
@@ -131,6 +133,7 @@ impl LedConfig {
         idle_minutes: 10,
         cap_ma: MAX_TOTAL_MA as u16,
         sync: Sync::Gapped,
+        steno_look: true,
     };
 
     /// Brightness steps of the brightness keys.
@@ -179,13 +182,14 @@ fn crc32(b: &[u8]) -> u32 {
 }
 
 impl LedConfig {
-    /// Page bytes: `"STLD"`, version, flags (bit 0 enabled), brightness, mode, idle minutes, 0, cap (u16 LE), four
+    /// Page bytes: `"STLD"`, version, flags (bit 0 enabled, bit 1 steno look OFF, so that a page
+    /// from before it has it on), brightness, mode, idle minutes, 0, cap (u16 LE), four
     /// colours (RGB), 4 zero bytes, CRC-32 of bytes 0..28.
     pub fn to_page(&self) -> [u8; PAGE_LEN] {
         let mut p = [0u8; PAGE_LEN];
         p[0..4].copy_from_slice(&PAGE_MAGIC);
         p[4] = PAGE_VERSION;
-        p[5] = u8::from(self.enabled);
+        p[5] = u8::from(self.enabled) | (u8::from(!self.steno_look) << 1);
         p[6] = self.brightness;
         p[7] = self.mode as u8;
         p[8] = self.idle_minutes;
@@ -224,6 +228,7 @@ impl LedConfig {
             sync: Sync::from_u8(p[9])?,
             cap_ma: u16::from_le_bytes([p[10], p[11]]),
             colors,
+            steno_look: p[5] & 2 == 0,
         };
         cfg.valid().then_some(cfg)
     }

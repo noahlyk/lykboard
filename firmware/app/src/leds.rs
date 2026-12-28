@@ -28,6 +28,7 @@ use steno_common::calib::{KeyCalibration, Phase};
 use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::ledmap::{LED_COUNT, mask_by_led};
 use steno_common::ledsvc::{KeyboardState, LedService, Roles, roles};
+use steno_hands::capture::StenoMap;
 use steno_leds::color::Frame;
 use steno_leds::config::{LedConfig, Sync};
 use steno_leds::encode::{FRAME_BYTES, encode_range, frame_len};
@@ -70,7 +71,10 @@ static mut FRAME_BUF: core::mem::MaybeUninit<[u8; FRAME_BYTES]> = core::mem::May
 
 /// The settings from the store, at boot.
 pub fn load(page: &[u8]) {
-    SVC.lock(|s| *s.borrow_mut() = LedService::from_page(page));
+    let mut svc = LedService::from_page(page);
+    // the steno profile's look lights the keys of the map the capture uses (`ScanKeys`)
+    svc.engine.steno.keys = steno_hands::lights::steno_keys(&StenoMap::LYK);
+    SVC.lock(|s| *s.borrow_mut() = svc);
 }
 
 /// An LED key went down (scan task).

@@ -8,6 +8,7 @@
 //! - [`power`]: current estimate and the cap.
 //! - [`config`]: settings, their stored page, defaults.
 //! - [`fx`]: the ambient effects (wave, aurora, ripples) from each LED's position and the time, integer maths.
+//! - [`steno_look`]: the steno slot's look (steno keys only, the stroke being built).
 //! - [`engine`]: effects and state, a pure function of time, key states and the keyboard's state.
 
 #![cfg_attr(not(test), no_std)]
@@ -39,6 +40,7 @@ pub mod engine;
 pub mod fx;
 pub mod gamma;
 pub mod power;
+pub mod steno_look;
 
 /// LEDs on the chain (one per key).
 pub const NUM_LEDS: usize = 76;
