@@ -117,6 +117,9 @@ impl Scratch {
     pub fn set_deadline(&mut self, deadline: Option<Deadline>) {
         self.deadline = deadline;
         self.expired = false;
+        if let Some(names) = self.names.as_mut() {
+            names.expired = false;
+        }
     }
 
     /// A budget of beam steps for the next runs (`None`: none): the deadline in work instead of time, for tests and
@@ -124,11 +127,15 @@ impl Scratch {
     pub fn set_step_budget(&mut self, steps: Option<u64>) {
         self.step_budget = steps;
         self.expired = false;
+        if let Some(names) = self.names.as_mut() {
+            names.expired = false;
+        }
     }
 
-    /// Whether the last run read ran out of time or steps.
-    pub const fn expired(&self) -> bool {
-        self.expired
+    /// Whether the last run read ran out of time or steps, the names lane's included (it reads with a working
+    /// memory of its own, [`Self::names_scratch`]).
+    pub fn expired(&self) -> bool {
+        self.expired || self.names.as_ref().is_some_and(|names| names.expired)
     }
 
     /// How many strokes of the last run were read (all of them unless [`Self::expired`]).
