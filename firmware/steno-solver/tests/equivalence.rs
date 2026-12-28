@@ -143,3 +143,51 @@ fn the_rank_costs_of_libm_are_std_s() {
         assert_eq!(std, libm, "rank {rank}");
     }
 }
+
+/// lyk's own `the_vowel_key_reads_as_a_vowel_before_the_stroke` (lyk 8a83394, src/rules/solve/mod.rs), on the real
+/// blob: the vowel key `ə` is a vowel sound before the stroke's own.
+#[test]
+#[ignore = "needs LYK_SOLVER_BLOB"]
+fn the_vowel_key_reads_as_a_vowel_before_the_stroke() {
+    for (outline, word) in [
+        ("əTABG/+-S", "attacks"),
+        ("əTABG/+-D", "attacked"),
+        ("əHROU/+-D", "allowed"),
+        ("'TABG/+-S", "attacks"),
+    ] {
+        assert_eq!(answer(outline).as_deref(), Some(word), "{outline}");
+    }
+    assert_ne!(answer("TABG/+-D").as_deref(), Some("attacked"));
+    let m = model();
+    let groups = m
+        .groups_after("əTABG/+-S", "", false)
+        .expect("a reading's groups");
+    assert_eq!(
+        groups[0],
+        vec![steno_solver::parse_stroke("-BG").unwrap()],
+        "the vowel key is no group of keys"
+    );
+}
+
+/// The vowel key as lyk parses it, and keymux's bits for it (bit 24) as the solver's `WEAK`, not its spelling mark.
+#[test]
+fn the_vowel_key_parses_as_lyk_and_comes_from_keymuxs_bit_24() {
+    use steno_solver::core::{JOIN, SPELL, WEAK};
+    let keys = |text: &str| steno_solver::parse_stroke(text).expect("keys");
+    assert_eq!(keys("əTABG"), keys("TABG") | WEAK);
+    assert_eq!(keys("'TABG"), keys("əTABG"));
+    assert_eq!(keys("+ə#S"), keys("+#əS"));
+    assert_eq!(keys("ə"), WEAK);
+    assert_eq!(steno_solver::parse_stroke("'"), None);
+    assert_eq!(steno_solver::parse_stroke("Sə"), None);
+    assert_eq!(steno_solver::parse_stroke("+ə"), None);
+    // keymux: S- bit 0, T- 1, A- 7, -B 15, -G 17, # 22, + 23, ə 24
+    let host = (1 << 1) | (1 << 7) | (1 << 15) | (1 << 17) | (1 << 24);
+    assert_eq!(steno_solver::from_host(host), keys("əTABG"));
+    assert_eq!(steno_solver::from_host(host) & SPELL, 0);
+    assert_eq!(
+        steno_solver::from_host((1 << 23) | (1 << 22) | 1),
+        keys("+#S")
+    );
+    assert_eq!(steno_solver::from_host(1 << 23), JOIN);
+}

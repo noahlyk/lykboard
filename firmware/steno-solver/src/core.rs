@@ -36,6 +36,14 @@ use steno_pages::{Column, Mapped, Store, Txt};
 
 pub const JOIN: u32 = 1 << 23;
 pub const SPELL: u32 = 1 << 24;
+/// The vowel key `ə`: the word starts with a vowel the stroke does not write (`əTAK`, *attack*).
+/// Read as one vowel sound, any, before the stroke's own: the keys after it are the rest of the
+/// word. keymux's second extra key; its bit in keymux is 24, but the run reaches the
+/// solver as text, so only this layout's bit matters here.
+pub const WEAK: u32 = 1 << 25;
+/// The vowel keys' slot ([`vowel_index`]) the vowel key reads with: no vowel keys at all,
+/// which no vowel entry uses, hearing every vowel sound.
+const WEAK_VOWEL: u32 = 0;
 pub const NUMBER: u32 = 1;
 /// The number bar in keymux's own stroke bits (what `joins` and `history_stroke` carry; the
 /// solver's own layout above puts it at bit 0).
@@ -1118,6 +1126,12 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                 spelled[k * 64 + sound as usize].push(letters);
             }
         }
+        // The weak-vowel key's slot hears every vowel sound
+        heard[vowel_index(WEAK_VOWEL)] = sound_vowel
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| **v)
+            .fold(0, |m, (s, _)| m | (1u64 << s));
         let n = r.u32() as usize;
         let vowel_coda = (0..n).map(|_| (r.u32(), r.u8(), r.u8(), r.u8())).collect();
         let n = r.u32() as usize;
@@ -1326,7 +1340,13 @@ impl<'a, S: Store<'a>> Model<'a, S> {
     /// one sound, and the vowel keys, as the decoder read them. `None` if no way of reading the
     /// stroke gives exactly those sounds.
     fn groups_of(&self, stroke: u32, first: bool, toks: &[Tok]) -> Option<Vec<u32>> {
-        let bits = stroke & !(JOIN | SPELL | NUMBER);
+        // The vowel key's vowel is no group of keys
+        let toks = if stroke & WEAK != 0 {
+            toks.strip_prefix(&[Tok::V(WEAK_VOWEL)]).unwrap_or(toks)
+        } else {
+            toks
+        };
+        let bits = stroke & !(JOIN | SPELL | WEAK | NUMBER);
         let left = bits & LEFT;
         let toks: Vec<Tok> = toks.iter().copied().filter(|&t| t != FOLD).collect();
         let sorted = |t: &[Tok]| {
@@ -1407,7 +1427,7 @@ impl<'a, S: Store<'a>> Model<'a, S> {
 
     /// [`Self::readings`], and the few with a prefix chord that are kept past the cap on them.
     fn readings_kept(&self, stroke: u32, first: bool) -> (Vec<StrokeReading>, Vec<StrokeReading>) {
-        let bits = stroke & !(JOIN | SPELL | NUMBER);
+        let bits = stroke & !(JOIN | SPELL | WEAK | NUMBER);
         let left = bits & LEFT;
         let vowel_bits = bits & VOWELS;
         let right_all = bits & (RIGHT | STAR);
@@ -1494,7 +1514,7 @@ impl<'a, S: Store<'a>> Model<'a, S> {
             with_prefix.iter().take(PREFIX_READINGS).cloned().collect();
         out.extend(with_prefix);
         order(&mut out);
-        (out, kept)
+        (weak_first(stroke, out), weak_first(stroke, kept))
     }
 
     /// `coda` as struck, and (for three consonants or fewer) in every other order with what the
@@ -2783,7 +2803,7 @@ impl<'a, S: Store<'a>> Model<'a, S> {
     /// keys or more that wrote one sound, and the vowel keys): [`Self::readings`] with the chords
     /// kept, consonants after the vowel in steno order.
     fn readings_grouped(&self, stroke: u32, first: bool) -> Vec<(Vec<Tok>, Vec<u32>)> {
-        let bits = stroke & !(JOIN | SPELL | NUMBER);
+        let bits = stroke & !(JOIN | SPELL | WEAK | NUMBER);
         let left = bits & LEFT;
         let big = |k: &u32| (k & !STAR).count_ones() >= 2;
         let cover_of = |left: u32| -> Vec<(Vec<Tok>, Vec<u32>)> {
@@ -2838,6 +2858,11 @@ impl<'a, S: Store<'a>> Model<'a, S> {
                         onset_groups.iter().chain(right_groups).copied().collect(),
                     ));
                 }
+            }
+        }
+        if stroke & WEAK != 0 {
+            for (toks, _) in &mut out {
+                toks.insert(0, Tok::V(WEAK_VOWEL));
             }
         }
         out
@@ -3054,7 +3079,7 @@ impl<'a, S: Store<'a>> Model<'a, S> {
     pub fn spelled(&self, run: &[u32]) -> Option<String> {
         let mut text = String::new();
         for &stroke in run {
-            let bits = stroke & !(JOIN | SPELL);
+            let bits = stroke & !(JOIN | SPELL | WEAK);
             text.push_str(&self.spelling.iter().find(|(b, _)| *b == bits)?.1);
         }
         Some(text)
@@ -3076,6 +3101,11 @@ impl<'a, S: Store<'a>> Model<'a, S> {
             for tok in toks {
                 let sound = match tok {
                     Tok::C(s) | Tok::S(s, _) => s,
+                    // The vowel key reads back as the commonest weak vowel's letter
+                    Tok::V(WEAK_VOWEL) => {
+                        text.push('a');
+                        continue;
+                    }
                     Tok::V(keys) => {
                         self.vowel_readings
                             .iter()
@@ -3107,6 +3137,16 @@ impl<'a, S: Store<'a>> Model<'a, S> {
             })
             .collect()
     }
+}
+
+/// A stroke's readings with the vowel key's vowel first in each, when the key is down.
+fn weak_first(stroke: u32, mut readings: Vec<(Vec<Tok>, u32)>) -> Vec<(Vec<Tok>, u32)> {
+    if stroke & WEAK != 0 {
+        for (toks, _) in &mut readings {
+            toks.insert(0, Tok::V(WEAK_VOWEL));
+        }
+    }
+    readings
 }
 
 /// The four vowel keys (`A O E U`) as a number 0..16.
@@ -3157,7 +3197,8 @@ fn join_suffix(text: &mut String, next: &str) {
     }
 }
 
-/// One stroke's notation (`KAT`, `-T`, `+AO`, `~S`, `#KOPL`) as its bits.
+/// One stroke's notation (`KAT`, `-T`, `+AO`, `~S`, `əTAK`, `#KOPL`) as its bits. The vowel key
+/// is `ə` (or `'`), before every key but `#` (keymux writes it before `#`, lyk after).
 pub fn parse_stroke(text: &str) -> Option<u32> {
     let (mut bits, text) = text
         .strip_prefix('+')
@@ -3165,17 +3206,26 @@ pub fn parse_stroke(text: &str) -> Option<u32> {
         .or_else(|| text.strip_prefix('~').map(|rest| (SPELL, rest)))
         .unwrap_or((0, text));
     let mut cursor = 0usize;
-    for c in text.bytes() {
-        if c == b'-' {
+    for c in text.chars() {
+        if c == 'ə' || c == '\'' {
+            if bits & WEAK != 0 || cursor > 1 {
+                return None;
+            }
+            bits |= WEAK;
+            continue;
+        }
+        if c == '-' {
             cursor = cursor.max(RIGHT_START);
             continue;
         }
+        let c = u8::try_from(c).ok()?;
         let at = KEYS[cursor..].iter().position(|&k| k == c)? + cursor;
         bits |= 1 << at;
         cursor = at + 1;
     }
     // No keys is no stroke, but for the join key alone: the lone `+` that locks a run's text in
-    (bits & !(JOIN | SPELL) != 0 || bits == JOIN).then_some(bits)
+    (bits & !(JOIN | SPELL | WEAK) != 0 || bits == JOIN || (bits == WEAK && text == "ə"))
+        .then_some(bits)
 }
 
 // --- The board's additions (lykboard `firmware/steno-solver`): the flat image read in place, a working memory

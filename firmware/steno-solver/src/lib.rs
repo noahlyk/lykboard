@@ -1,9 +1,9 @@
 //! lyk's solver on the board's brain: a run of strokes that missed every dictionary, read as the word it most
 //! likely meant (ARCHITECTURE.md 5.3).
 //!
-//! [`core`] is lyk-steno-theory's `src/rules/solve/core.rs` (GPL-3.0-or-later, same author; revision 294958c,
-//! 2026-12-03), which lyk keeps self-contained so it can be spliced into keymux's plugin unchanged. The board's
-//! changes to it, all marked:
+//! [`core`] is lyk-steno-theory's `src/rules/solve/core.rs` (GPL-3.0-or-later, same author; revision 5d9d4e2,
+//! 2026-12-11, with the vowel key `ə`: the core of the deployed `05-lyk-solver.rs`), which lyk keeps self-contained
+//! so it can be spliced into keymux's plugin unchanged. The board's changes to it, all marked:
 //!
 //! - `no_std` + `alloc`: `alloc` types, `libm` for the one `log2` (checked equal to `std`'s for every rank in the
 //!   real blob), no environment tuning (the constants, as in the plugin), no `Mutex`ed working memory (callers pass
@@ -76,9 +76,13 @@ pub fn crc32(data: &[u8]) -> u32 {
 }
 
 /// keymux's stroke bits (`S-` bit 0 ... `#` bit 22, lyk's `+` bit 23 and `ə` bit 24) as the solver's (`#` bit 0,
-/// every key one bit higher, `+` and `ə` where they are).
+/// every key one bit higher, `+` where it is, `ə` at [`core::WEAK`]: the solver's bit 24 is lyk's spelling mark
+/// `~`, which keymux has no key for). keymux hands lyk's plugin the outline as text, where `ə` parses as `WEAK`.
 pub const fn from_host(bits: u32) -> u32 {
-    ((bits & 0x3F_FFFF) << 1) | ((bits >> 22) & 1) | (bits & (3 << 23))
+    ((bits & 0x3F_FFFF) << 1)
+        | ((bits >> 22) & 1)
+        | (bits & core::JOIN)
+        | if bits & (1 << 24) != 0 { core::WEAK } else { 0 }
 }
 
 /// A byte image kept 8-aligned (the flat image needs it): what the brain gets from mapped flash, on the host.
