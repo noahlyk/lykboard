@@ -6,7 +6,9 @@
 //! - [`steno`]: strokes through keymux's translator and lyk's solver into what to type.
 //! - [`update`]: A/B images and data partitions written from link chunks.
 //! - [`ota`]: which app slot an image update writes and activates.
-//! - [`partitions`]: the flash layout.
+//! - [`partitions`]: the flash layout, and where each update may write.
+//! - [`nor`]: the flash chip's commands by address (4-byte above 16 MB) and the read-back after a write.
+//! - [`store`]: the partitions over the chip, as the updater and the overlay write them.
 //! - [`overlay`]: the dictionary overlay: live edits over the packed dictionary (`docs/board-sync.md`).
 //! - [`session`]: what the brain does with each frame that comes in (the loop of `brain/src/main.rs`).
 
@@ -26,11 +28,13 @@ extern crate alloc;
 
 pub mod diag;
 pub mod link;
+pub mod nor;
 pub mod ota;
 pub mod overlay;
 pub mod partitions;
 pub mod session;
 pub mod steno;
+pub mod store;
 pub mod update;
 
 /// Capabilities the brain reports, from what it has loaded.

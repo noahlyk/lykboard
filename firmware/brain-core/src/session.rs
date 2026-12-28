@@ -6,7 +6,8 @@
 //! waits), then [`Session::on_frame`] with what came in, and a restart when [`Session::reboot_due`].
 //!
 //! - **Strokes are never dropped while an update runs.** An image update does not touch what the engine reads: strokes
-//!   are answered as ever. A lexicon update pauses the solver (the dictionary still answers). A dictionary update
+//!   are answered as ever. A lexicon update pauses the solver (the dictionary still answers), and once its first
+//!   chunk is in, until the restart: an update cut off half way leaves an erased lexicon under the mapping. A dictionary update
 //!   leaves nothing to translate with: the stroke is typed as its keys, like a brain without a dictionary.
 //! - **An update never outlives its use**: a failed chunk, an abort, a new hello and a F723 that went silent
 //!   ([`LINK_SILENT_MS`]) all end it.
@@ -52,11 +53,19 @@ pub struct Session {
     commit_seq: Option<u16>,
     /// A commit went through: restart once its ack is out (since when)
     reboot_since: Option<u32>,
+    /// A lexicon update wrote (or erased) its partition: the solver stays paused until the restart opens what is
+    /// there, even when the update failed or was given up
+    lexicon_rewritten: bool,
 }
 
 impl Session {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The lexicon's partition has been written since the start: the solver is paused until the restart.
+    pub const fn lexicon_rewritten(&self) -> bool {
+        self.lexicon_rewritten
     }
 
     /// A committed update waits for its ack to go out, then a restart.
@@ -147,7 +156,7 @@ impl Session {
                 // The dictionary's partition is being rewritten: it is not read
                 Some(Part::Dict) => brain.stroke_unavailable(&mut self.link, seq, bits),
                 part => {
-                    brain.set_solver_paused(part == Some(Part::Lexicon));
+                    brain.set_solver_paused(part == Some(Part::Lexicon) || self.lexicon_rewritten);
                     brain.stroke(&mut self.link, seq, bits, repeat, now);
                 }
             },
@@ -186,6 +195,9 @@ impl Session {
                 offset,
                 data,
             } => {
+                if part == Part::Lexicon && self.updater.part() == Some(Part::Lexicon) {
+                    self.lexicon_rewritten = true;
+                }
                 let code = self.updater.chunk(flash, part, offset, data);
                 self.link.send(Out::Ack { of_seq: seq, code });
             }
