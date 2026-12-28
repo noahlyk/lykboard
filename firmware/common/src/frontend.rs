@@ -24,17 +24,26 @@
 //! handful of instructions, not a pass over the keys. At power-up the offset starts from the rest reading taken
 //! during boot when that is within the limit. Every constant here is a starting point to tune on the bench.
 //!
-//! # Keys without a calibration: travel learned on the fly
+//! # Keys without a calibration: range learned on the fly
 //!
-//! With no valid calibration page every key whose power-up rest is credible (`learn::RestLimits::FIRMWARE`: near
-//! mid-scale and quiet; the others are `Disabled` by `Calibration::fallback` and never type) learns its travel while
-//! it is used (`learn::Travel`, the same learner as the one-key image): rest = the power-up reading, bottom = the
-//! filtered reading farthest from it, the direction fixed once that is `MIN_SPAN` away, the bottom only growing.
-//! Until then the key has no travel (depth 0, it cannot press). Once learned, its rest and bottom are turned into the
-//! same rest, direction and span reciprocal a calibrated key has, so its depth is exactly `KeyCal::distance` of the
-//! learned entry and actuation, rapid trigger, profiles and steno use it unchanged; rest tracking then works as for a
-//! calibrated key. The hot path only keeps each key's lowest and highest filtered reading (two min/max, no branch);
-//! the learner runs on the key's round-robin visit (every 9.5 ms) from those. Nothing learned is stored.
+//! With no valid calibration page every key whose power-up rest is credible (`learn::RestLimits::FIRMWARE`: a fitted
+//! sensor's level and quiet; the others are `Disabled` by `Calibration::fallback` and never type) learns its
+//! direction and span from its own presses (`learn::Learner`, the same learner as the one-key image; the module
+//! comment there says how it rejects glitches, hard bottom-outs and bumps). It types from the first keystroke: until
+//! the first press is learned it has `learn::DEFAULT_SPAN` either way, past a dead zone of `learn::EITHER_DEAD`.
+//! Whenever the learned direction or span changes, they are turned into the same rest, direction and span reciprocal
+//! a calibrated key has, so its depth is exactly `KeyCal::distance` of the learned entry and actuation, rapid
+//! trigger, profiles and steno use it unchanged; rest tracking works as for a calibrated key. The hot path only
+//! keeps each key's lowest and highest filtered reading (two min/max, no branch); the learner runs on the key's
+//! round-robin visit (every 9.5 ms) from those, the board's median span (`learn::SpanMedian`) and the number of keys
+//! in a press (for the crowd rule) are kept up to date there.
+//!
+//! Calibrated keys (stored, locked in or by hand) carry a locked learner that only watches (`learn` module comment:
+//! presses that fall short or go the other way unlock it). A key whose learner becomes sure locks in here: its depth
+//! keeps the locked span, and `take_event` hands the calibration entry (rest and held-down noise measured) and the
+//! spring speed to the firmware, which stores them; a key that unlocks is reported the same way. Up to
+//! `WATCH_SLOTS` keys in a press have their spring return timed scan by scan (a few instructions each, at full scan
+//! rate only). `set_key` replaces one key's calibration (`calib wipe`, a locked-in key from the store).
 //!
 //! # A key held at plug-in, without a calibration
 //!
@@ -44,14 +53,19 @@
 //! its reading has come back near the median and stayed there (it was let go), which then is its rest level (and it
 //! starts learning from there). A key that only rests a little off the others (within `bootkey::FALLBACK_DELTA`) is
 //! also settled by its first full press, which goes further from the median than where it rested. With a single
-//! credible key (a partly built board) the median is that key, so this guard does nothing there.
+//! credible key (a partly built board) the median is that key, so this guard does nothing there. A key that sits still
+//! at its power-up level for about 10 s (`PATIENT_VISITS`) is trusted too: nobody holds a key that still for that long,
+//! and a weak key resting off the others whose press stays inside the band would otherwise never type.
 
 use crate::bootkey::FALLBACK_DELTA;
 use crate::calib::{Calibration, KeyCal, KeyCalibration, MIN_SPAN};
 use crate::keytable::NUM_KEYS;
-use crate::learn::Travel;
+use crate::learn::{
+    CROWD_KEYS, EITHER_DEAD, LearnState, Learner, Measured, NO_BIN, RETURN_FROM_PM, RETURN_SCANS,
+    RETURN_TO_PM, SpanMedian, Way,
+};
 use crate::settings::{
-    DRIFT_FAST_SHIFT, DRIFT_SLOW_SHIFT, DRIFT_TRACKING, FILTER_SHIFT, TRAVEL_FULL,
+    DRIFT_FAST_SHIFT, DRIFT_SLOW_SHIFT, DRIFT_TRACKING, FILTER_SHIFT, SCAN_HZ, TRAVEL_FULL,
 };
 
 /// Fractional bits of the filter accumulator (as `filter::Ema`).
@@ -67,7 +81,17 @@ const LIMIT_DIV: u16 = 8;
 /// less than this at plug-in cannot learn its direction from being let go.
 const SETTLE_BAND: u16 = 150;
 /// Visits (9.5 ms each) a reading must hold still to count as a release.
-const SETTLE_VISITS: u8 = 5;
+const SETTLE_VISITS: u16 = 5;
+/// Visits (about 9.5 s) an untrusted key may sit still where it was at power-up before that is taken as its rest
+/// after all: nobody holds a key perfectly still that long, and a key that simply rests further from the others than
+/// `SETTLE_BAND` (a weak key whose press does not reach past the band) is not silent for ever.
+const PATIENT_VISITS: u16 = 1000;
+/// Visits (9.5 ms each) the drift offset may sit at its limit before the rest level is taken as having moved for good
+/// (about 28 s): the limit is re-centred there and a locked key learns again.
+const PIN_UNLOCK: u16 = 3000;
+/// Keys whose spring return is timed scan by scan at once (keys in a press).
+const WATCH_SLOTS: usize = 4;
+const NO_KEY: u8 = u8::MAX;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Dir {
@@ -108,24 +132,37 @@ struct KeyFront {
     /// Lowest and highest filtered reading since the key's last visit: what the learner sees.
     lo: u16,
     hi: u16,
-    /// A key without a calibration: its travel, learned on the fly. `None`: calibrated or disabled.
-    learn: Option<Travel>,
+    /// Subtracted from the distance before scaling, `Dir::Either` only (`learn::EITHER_DEAD` while a key's direction
+    /// is not learned yet), otherwise 0.
+    dead: u16,
+    /// The key's learner: learning its range (no calibration), or locked at its calibration and only watching.
+    /// `None`: disabled.
+    learn: Option<Learner>,
+    /// Visits the drift offset has sat at its limit.
+    pinned: u16,
+    /// The learner is in a press (counted in `Frontend::active`).
+    active: bool,
+    /// The key's bin in the board's span median (`learn::NO_BIN`: not counted).
+    bin: u8,
 }
 
 #[derive(Clone, Copy, Debug)]
 struct Unsettled {
     median: u16,
     last: u16,
-    still: u8,
+    still: u16,
 }
 
 impl KeyFront {
     const fn new(cal: KeyCalibration) -> Self {
         let (rest, span, dir, learn) = match cal {
-            KeyCalibration::Calibrated(c) => (c.rest, c.span(), Dir::of(c), None),
-            // no travel until it is learned
+            KeyCalibration::Calibrated(c) => {
+                (c.rest, c.span(), Dir::of(c), Some(Learner::locked_at(&c)))
+            }
+            // nothing learned yet: the default span either way, past the dead zone
             KeyCalibration::Fallback { rest } => {
-                (rest, 0, Dir::Either, Some(Travel::firmware(rest)))
+                let l = Learner::new();
+                (rest, l.span(), Dir::Either, Some(l))
             }
             // span 0: depth 0 whatever the reading
             KeyCalibration::Disabled => (0, 0, Dir::Either, None),
@@ -142,19 +179,27 @@ impl KeyFront {
             unsettled: None,
             lo: rest,
             hi: rest,
+            dead: if matches!(cal, KeyCalibration::Fallback { .. }) {
+                EITHER_DEAD
+            } else {
+                0
+            },
             learn,
+            pinned: 0,
+            active: false,
+            bin: NO_BIN,
         };
         k.set_span(span);
         k
     }
 
     /// Reciprocal, rest-tracking window and limit for a span. Span 0 cannot come out of a valid page; the key then
-    /// reads 0 for ever, as `KeyCal::distance` does (and an unlearned key has span 0).
+    /// reads 0 for ever, as `KeyCal::distance` does. The reciprocal is of the span past the dead zone.
     const fn set_span(&mut self, span: u16) {
-        self.recip = if span == 0 {
+        self.recip = if span <= self.dead {
             0
         } else {
-            ((TRAVEL_FULL as u64) << 32).div_ceil(span as u64)
+            ((TRAVEL_FULL as u64) << 32).div_ceil((span - self.dead) as u64)
         };
         let window = span / WINDOW_DIV;
         self.window = if window < MIN_WINDOW {
@@ -165,20 +210,30 @@ impl KeyFront {
         self.limit = span / LIMIT_DIV;
     }
 
-    /// One visit of a key that is learning its travel: feeds the learner the extremes since the last visit and, when
-    /// the travel is first learned or has grown, takes it over as the key's rest, direction and span.
-    fn learn(&mut self) {
-        let Some(t) = self.learn.as_mut() else {
+    /// Direction, dead zone and span from the learner (silent while the rest level is not trusted).
+    const fn program(&mut self) {
+        let Some(l) = self.learn else {
             return;
         };
-        let before = t.travel();
-        t.feed(self.lo);
-        t.feed(self.hi);
-        if t.travel() != before
-            && let Some(c) = t.cal()
-        {
-            self.dir = Dir::of(c);
-            self.set_span(c.span());
+        (self.dir, self.dead) = match l.way() {
+            Way::Unknown => (Dir::Either, EITHER_DEAD),
+            Way::Rising => (Dir::Rising, 0),
+            Way::Falling => (Dir::Falling, 0),
+        };
+        self.set_span(l.span());
+        if self.unsettled.is_some() {
+            self.recip = 0;
+        }
+    }
+
+    /// One visit of a key that is learning its range: feeds the learner the extremes since the last visit and takes
+    /// over a changed direction or span.
+    fn learn(&mut self, crowd: bool, median: &SpanMedian) {
+        let Some(l) = self.learn.as_mut() else {
+            return;
+        };
+        if l.visit(self.lo, self.hi, self.rest, crowd, median.bounds()) {
+            self.program();
         }
     }
 
@@ -208,19 +263,22 @@ impl KeyFront {
         u.last = now;
         let (off, boot_off) = (now.abs_diff(u.median), self.rest0.abs_diff(u.median));
         let released = off <= SETTLE_BAND && u.still >= SETTLE_VISITS;
+        // still at its power-up level all along: that was rest
+        let patient = u.still >= PATIENT_VISITS && now.abs_diff(self.rest0) <= self.window;
         // pressed from where it rested at power-up, so that was rest after all
         let pressed = boot_off <= FALLBACK_DELTA && off >= boot_off + MIN_SPAN;
-        if released || pressed {
+        if released || pressed || patient {
             if released {
                 self.rest0 = now;
                 self.rest = now;
                 self.offset = 0;
                 if self.learn.is_some() {
-                    self.learn = Some(Travel::firmware(now));
+                    self.learn = Some(Learner::new());
                 }
             }
-            // the depth comes back once the learner has a travel (the press that settled it teaches it at once)
+            // the depth comes back at once (the default span until a press is learned)
             self.unsettled = None;
+            self.program();
         }
     }
 
@@ -234,7 +292,7 @@ impl KeyFront {
         let moved = match self.dir {
             Dir::Rising => reading.saturating_sub(self.rest),
             Dir::Falling => self.rest.saturating_sub(reading),
-            Dir::Either => reading.abs_diff(self.rest),
+            Dir::Either => reading.abs_diff(self.rest).saturating_sub(self.dead),
         };
         let d = (moved as u64 * self.recip) >> 32;
         if d > TRAVEL_FULL as u64 {
@@ -266,6 +324,23 @@ impl KeyFront {
         self.offset = (self.offset + ((target - self.offset) >> shift)).clamp(-limit, limit);
         self.rest =
             (self.rest0 as i32 + ((self.offset + (1 << (OFF_FRAC - 1))) >> OFF_FRAC)) as u16;
+        // A rest level held at the limit for long has moved for good (a key with a learner: a calibrated one learns
+        // again, from here). A disabled key has no learner and no span.
+        if let Some(l) = self.learn.as_mut()
+            && limit != 0
+            && self.offset.abs() == limit
+            && (target - self.offset).abs() > 0
+        {
+            self.pinned = self.pinned.saturating_add(1);
+            if self.pinned >= PIN_UNLOCK {
+                self.pinned = 0;
+                self.rest0 = self.rest;
+                self.offset = 0;
+                l.unlock();
+            }
+        } else {
+            self.pinned = 0;
+        }
     }
 
     const fn seed(&mut self, boot_rest: u16) {
@@ -281,6 +356,17 @@ impl KeyFront {
 #[derive(Clone, Debug)]
 pub struct Frontend {
     keys: [KeyFront; NUM_KEYS],
+    /// Keys whose spring return is being timed.
+    watch: [Watch; WATCH_SLOTS],
+    /// Keys that locked in, and keys that went back to learning, since the caller last asked (`take_event`).
+    locked_evt: u128,
+    unlocked_evt: u128,
+    /// The learners run (off while the calibration procedure runs).
+    learning_on: bool,
+    /// Median span of the confident learning keys (bounds the others).
+    median: SpanMedian,
+    /// Learning keys in a press now (the crowd rule).
+    active: u8,
     primed: bool,
     cursor: u8,
     tracking: bool,
@@ -304,6 +390,12 @@ impl Frontend {
         }
         let mut s = Self {
             keys,
+            watch: [Watch::NONE; WATCH_SLOTS],
+            locked_evt: 0,
+            unlocked_evt: 0,
+            learning_on: true,
+            median: SpanMedian::new(),
+            active: 0,
             primed: false,
             cursor: 0,
             tracking: DRIFT_TRACKING,
@@ -347,7 +439,83 @@ impl Frontend {
             k.lo = k.filtered();
             k.hi = k.lo;
         }
+        self.median = SpanMedian::new();
+        self.active = 0;
+        self.watch = [Watch::NONE; WATCH_SLOTS];
+        self.locked_evt = 0;
+        self.unlocked_evt = 0;
+        self.recount();
         self.distrust_outliers(cal);
+    }
+
+    /// The median and crowd count from scratch (after keys were replaced).
+    fn recount(&mut self) {
+        self.median = SpanMedian::new();
+        self.active = 0;
+        for k in &mut self.keys {
+            k.active = false;
+            k.bin = k.learn.map_or(NO_BIN, |l| SpanMedian::bin_of(&l));
+            self.median.change(NO_BIN, k.bin);
+        }
+    }
+
+    /// Replaces one key's calibration (a key locked in or wiped by the host, `calib wipe`): the filter keeps its
+    /// history, the rest level starts from the given one.
+    pub fn set_key(&mut self, key: usize, cal: KeyCalibration) {
+        let k = &mut self.keys[key];
+        let acc = k.acc;
+        *k = KeyFront::new(cal);
+        k.acc = acc;
+        k.lo = k.filtered();
+        k.hi = k.lo;
+        k.program();
+        for w in &mut self.watch {
+            if w.key as usize == key {
+                *w = Watch::NONE;
+            }
+        }
+        self.locked_evt &= !(1u128 << key);
+        self.unlocked_evt &= !(1u128 << key);
+        self.recount();
+    }
+
+    /// Learners on or off (off while the calibration procedure runs: it measures the keys itself).
+    pub const fn set_learning(&mut self, on: bool) {
+        self.learning_on = on;
+    }
+
+    /// The next key that locked in (its calibration entry, noise measured, and its spring speed in thousandths of
+    /// travel per ms, 0 if not timed) or went back to learning, since the last call.
+    pub fn take_event(&mut self) -> Option<(usize, KeyEvent)> {
+        if self.locked_evt != 0 {
+            let k = self.locked_evt.trailing_zeros() as usize;
+            self.locked_evt &= !(1u128 << k);
+            let f = &self.keys[k];
+            if let Some(l) = f.learn
+                && l.locked()
+                && let Some(cal) = l.cal(f.rest)
+            {
+                return Some((
+                    k,
+                    KeyEvent::Locked {
+                        cal,
+                        spring: l.measured().spring_speed(SCAN_HZ),
+                    },
+                ));
+            }
+            return self.take_event();
+        }
+        if self.unlocked_evt != 0 {
+            let k = self.unlocked_evt.trailing_zeros() as usize;
+            self.unlocked_evt &= !(1u128 << k);
+            return Some((
+                k,
+                KeyEvent::Unlocked {
+                    rest: self.keys[k].rest,
+                },
+            ));
+        }
+        None
     }
 
     /// Rest tracking on or off (off while the calibration procedure runs: it measures the rest itself).
@@ -384,15 +552,76 @@ impl Frontend {
             k.hi = k.hi.max(f);
             *d = k.depth(f);
         }
+        // Spring returns of the keys in a press, timed scan by scan (at full rate only)
+        if shift == FILTER_SHIFT {
+            for w in &mut self.watch {
+                if w.key != NO_KEY {
+                    let k = &mut self.keys[w.key as usize];
+                    if let Some(scans) = w.feed(k.filtered())
+                        && let Some(l) = k.learn.as_mut()
+                    {
+                        l.spring_return(scans);
+                    }
+                }
+            }
+        }
         // One key a scan, round robin
         let c = self.cursor as usize;
         let k = &mut self.keys[c];
         if k.unsettled.is_some() {
             k.settle();
         } else {
-            k.learn();
+            if self.learning_on {
+                k.learn(self.active > CROWD_KEYS, &self.median);
+            }
             if self.tracking {
                 k.track(self.slow_shift, self.fast_shift);
+            }
+        }
+        if let Some(l) = k.learn.as_mut() {
+            if l.take_unlocked() {
+                self.unlocked_evt |= 1u128 << c;
+            }
+            if self.learning_on && l.lock_ready() && l.lock(k.rest, self.median.bounds()).is_some()
+            {
+                self.locked_evt |= 1u128 << c;
+                self.unlocked_evt &= !(1u128 << c);
+                k.program();
+            }
+        }
+        // a key in a press with a known direction gets a watch slot for its spring return; one that let go gives it back
+        if let Some(l) = k.learn {
+            let watched = self.watch.iter().position(|w| w.key as usize == c);
+            match (l.in_press(), watched) {
+                (true, None) if !matches!(l.way(), Way::Unknown) => {
+                    if let Some(w) = self.watch.iter_mut().find(|w| w.key == NO_KEY) {
+                        *w = Watch::new(c as u8, k.rest, l.way(), l.span());
+                    }
+                }
+                (false, Some(i)) => self.watch[i] = Watch::NONE,
+                _ => {}
+            }
+        }
+        if let Some(l) = k.learn {
+            let active = l.in_press();
+            if active != k.active {
+                k.active = active;
+                if active {
+                    self.active += 1;
+                } else {
+                    self.active -= 1;
+                }
+            }
+            let bin = SpanMedian::bin_of(&l);
+            if bin != k.bin {
+                self.median.change(k.bin, bin);
+                k.bin = bin;
+                // the bounds of every key may have moved: this key's at once, the others at their visit
+                if let Some(l) = k.learn.as_mut()
+                    && l.rebound(k.rest, self.median.bounds())
+                {
+                    k.program();
+                }
             }
         }
         k.lo = k.filtered();
@@ -410,20 +639,132 @@ impl Frontend {
         self.keys[key].rest
     }
 
-    /// The travel a key without a calibration has learned so far, as a calibration entry (rest, bottom; noise not
-    /// measured), once it has reached `MIN_SPAN`. `None` for calibrated and disabled keys and before that.
+    /// The range a key without a calibration uses now, as a calibration entry (the rest level in use, the bottom
+    /// that far from it; noise not measured), once its direction is learned (its first accepted press). `None` for
+    /// calibrated and disabled keys, while the rest level is not trusted, and before that press.
     pub fn learned(&self, key: usize) -> Option<KeyCal> {
-        self.keys[key].learn.and_then(|t| t.cal())
+        let k = &self.keys[key];
+        if k.unsettled.is_some() {
+            return None;
+        }
+        k.learn.filter(|l| !l.locked()).and_then(|l| l.cal(k.rest))
     }
 
-    /// The key learns its travel on the fly (no calibration, credible rest), learned yet or not.
-    pub const fn learning(&self, key: usize) -> bool {
-        self.keys[key].learn.is_some()
+    /// The key learns its range on the fly (not locked in, not disabled), learned yet or not.
+    pub fn learning(&self, key: usize) -> bool {
+        self.keys[key].learn.is_some_and(|l| !l.locked())
+    }
+
+    /// What the learner knows about a key without a calibration (`None` for calibrated and disabled keys).
+    pub fn learn_info(&self, key: usize) -> Option<LearnInfo> {
+        let k = &self.keys[key];
+        k.learn.map(|l| LearnInfo {
+            state: l.state(),
+            way: l.way(),
+            span: l.span(),
+            estimate: l.estimate(),
+            presses: l.presses(),
+            settled: k.unsettled.is_none(),
+            measured: *l.measured(),
+        })
+    }
+
+    /// The key has a depth: calibrated, or learning with a trusted rest level (disabled keys never do).
+    pub const fn live(&self, key: usize) -> bool {
+        let k = &self.keys[key];
+        k.recip != 0
+    }
+
+    /// The board's median span of the confident learning keys, once there are enough of them.
+    pub const fn median_span(&self) -> Option<u16> {
+        self.median.median()
     }
 
     /// How far the rest level has moved from the calibrated one, LSB.
     pub const fn drift(&self, key: usize) -> i16 {
         (self.keys[key].rest as i32 - self.keys[key].rest0 as i32) as i16
+    }
+}
+
+/// A learning key's state, for the key status and `calib learn`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LearnInfo {
+    pub state: LearnState,
+    pub way: Way,
+    /// Span in use, LSB.
+    pub span: u16,
+    /// The key's own estimate before the bounds, LSB.
+    pub estimate: u16,
+    /// Accepted presses since plug-in or the last reset.
+    pub presses: u16,
+    /// The rest level is trusted (a key held at plug-in is not, until it is let go).
+    pub settled: bool,
+    /// Rest noise, held-down noise and spring returns measured so far.
+    pub measured: Measured,
+}
+
+/// A change of a key's calibration the frontend made on its own (`Frontend::take_event`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyEvent {
+    /// Learned with confidence and locked in: store it as the key's calibration.
+    Locked { cal: KeyCal, spring: u8 },
+    /// A locked key's presses fell short, its rest wandered off, or it was pressed the other way: it learns again.
+    Unlocked { rest: u16 },
+}
+
+/// One key's spring return timed scan by scan: from `from` (80 % of the span) to `to` (20 %).
+#[derive(Clone, Copy, Debug)]
+struct Watch {
+    key: u8,
+    rest: u16,
+    rising: bool,
+    from: u16,
+    to: u16,
+    /// Scans since it left `from`; `u8::MAX`: not timing.
+    scans: u8,
+}
+
+impl Watch {
+    const NONE: Self = Self {
+        key: NO_KEY,
+        rest: 0,
+        rising: true,
+        from: 0,
+        to: 0,
+        scans: u8::MAX,
+    };
+
+    const fn new(key: u8, rest: u16, way: Way, span: u16) -> Self {
+        Self {
+            key,
+            rest,
+            rising: matches!(way, Way::Rising),
+            from: (span as u32 * RETURN_FROM_PM as u32 / 1000) as u16,
+            to: (span as u32 * RETURN_TO_PM as u32 / 1000) as u16,
+            scans: u8::MAX,
+        }
+    }
+
+    /// One scan's filtered reading; the scans a return took when one finished.
+    const fn feed(&mut self, f: u16) -> Option<u8> {
+        let moved = if self.rising {
+            f.saturating_sub(self.rest)
+        } else {
+            self.rest.saturating_sub(f)
+        };
+        if moved >= self.from {
+            self.scans = 0;
+        } else if self.scans != u8::MAX {
+            self.scans += 1;
+            if moved <= self.to {
+                let s = self.scans;
+                self.scans = u8::MAX;
+                return Some(s);
+            } else if self.scans > *RETURN_SCANS.end() {
+                self.scans = u8::MAX;
+            }
+        }
+        None
     }
 }
 
@@ -477,10 +818,11 @@ mod tests {
                 );
             }
         }
-        let fb = KeyCalibration::Fallback { rest: 2000 };
-        let f = KeyFront::new(fb);
+        // a key learning its range, before its first press: the learner's own depth (default span, dead zone)
+        let f = KeyFront::new(KeyCalibration::Fallback { rest: 2000 });
+        let l = Learner::new();
         for raw in 0..=4095u16 {
-            assert_eq!(f.depth(raw), fb.distance(raw));
+            assert_eq!(f.depth(raw), l.depth(raw, 2000), "raw {raw}");
         }
     }
 
@@ -573,18 +915,28 @@ mod tests {
     }
 
     #[test]
-    fn the_correction_is_limited() {
+    fn the_correction_is_limited_until_the_rest_has_moved_for_good() {
         let cal = cal_with(|_| calibrated(2000, 3600));
         let mut fe = Frontend::new(&cal, None);
-        // creep away in steps that always stay inside the window, far beyond the limit (span / 8 = 200)
-        for step in 1..=40u16 {
+        // creep away in steps that always stay inside the window, beyond the limit (span / 8 = 200): held there
+        for step in 1..=12u16 {
             run(&mut fe, 10 * SECOND, |_| 2000 + step * 20);
         }
         assert_eq!(fe.drift(0), 200);
-        for step in 1..=40u16 {
-            run(&mut fe, 10 * SECOND, |_| 2000 - step * 20);
-        }
-        assert_eq!(fe.drift(0), -200);
+        assert_eq!(fe.take_event(), None);
+        // past the limit for about half a minute: the rest has moved, the limit is re-centred there, and the key
+        // (locked at its calibration) learns again
+        run(&mut fe, 40 * SECOND, |_| 2240);
+        assert!(fe.rest(0).abs_diff(2240) <= 2, "rest {}", fe.rest(0));
+        assert!(fe.learning(0));
+        assert!(matches!(
+            fe.take_event(),
+            Some((0, KeyEvent::Unlocked { .. }))
+        ));
+        // a key held half way for a minute still does not move it
+        let r = fe.rest(1);
+        run(&mut fe, 60 * SECOND, |_| 3040);
+        assert_eq!(fe.rest(1), r);
     }
 
     #[test]
@@ -623,17 +975,20 @@ mod tests {
     fn uncalibrated_keys_keep_their_rest_until_learned_then_track_like_calibrated_ones() {
         let cal = Calibration::fallback(&[2000; NUM_KEYS], &QUIET, PageError::BadMagic);
         let mut fe = Frontend::new(&cal, None);
-        run(&mut fe, 30 * SECOND, |_| 2008);
-        assert_eq!(fe.drift(0), 0, "the learner's rest stays put");
-        // one press to 2800 and back: rising, span 800, window 25
-        run(&mut fe, 800, |_| 2800);
-        assert_eq!(
-            fe.learned(0).map(|c| (c.rest, c.bottom)),
-            Some((2000, 2800))
-        );
+        // the default span's window (600 / 32 = 18) holds the drift: followed before any press
         run(&mut fe, 30 * SECOND, |_| 2008);
         assert!((fe.drift(0) - 8).abs() <= 1, "drift {}", fe.drift(0));
-        assert_eq!(run(&mut fe, 8, |_| 2008), [0; NUM_KEYS]);
+        // one press to 2800 and back: rising, span 792 from the tracked rest (one key: all of them at once would be
+        // a bump, not a press)
+        run(&mut fe, 800, |i| if i == 0 { 2800 } else { 2008 });
+        run(&mut fe, 800, |_| 2008);
+        assert_eq!(
+            fe.learned(0).map(|c| (c.rest, c.bottom)),
+            Some((2008, 2800))
+        );
+        run(&mut fe, 30 * SECOND, |_| 2012);
+        assert!((fe.drift(0) - 12).abs() <= 1, "drift {}", fe.drift(0));
+        assert_eq!(run(&mut fe, 8, |_| 2012), [0; NUM_KEYS]);
     }
 
     #[test]
@@ -682,7 +1037,7 @@ mod tests {
         assert_eq!(run(&mut fe, 8, rest_level)[3], 0, "just let go: silent");
         assert_eq!(run(&mut fe, SECOND, rest_level), [0; NUM_KEYS]);
         assert_eq!(fe.learned(3), None, "letting go taught it nothing");
-        // and from then on it is a key like any other (it learns its travel from the first press)
+        // and from then on it is a key like any other (it learns its range from its first press)
         let d = run(&mut fe, 800, |i| if i == 3 { 400 } else { rest_level(i) });
         assert_eq!((d[3], d[20]), (TRAVEL_FULL, 0));
         assert_eq!(run(&mut fe, 800, rest_level), [0; NUM_KEYS]);

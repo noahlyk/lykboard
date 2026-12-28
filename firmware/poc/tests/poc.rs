@@ -11,6 +11,7 @@
 )]
 
 use steno_common::keytable::key_index;
+use steno_common::learn::{DEFAULT_SPAN, EITHER_DEAD};
 use steno_common::ledmap::{LED_COUNT, led_of};
 use steno_leds::NUM_LEDS;
 use steno_leds::color::{Frame, Rgb};
@@ -57,12 +58,21 @@ fn at(p: &mut Poc, rest: u16, dev: i32, t: &mut u32) -> Rgb {
     c
 }
 
-/// Rest 2048 with a learned travel of `dev` (either sign), back at rest afterwards.
+/// One whole press of the key at rest + `dev`: held 60 ms (a few learner windows), then 30 ms back at rest.
+fn press(p: &mut Poc, rest: u16, dev: i32, t: &mut u32) {
+    let (_, t1) = hold(p, (rest as i32 + dev) as u16, *t, 60);
+    let (_, t2) = hold(p, rest, t1, 30);
+    *t = t2;
+}
+
+/// Rest 2048 with a learned travel of `dev` (either sign) from three presses, back at rest afterwards.
 fn learned(dev: i32) -> (Poc, u32) {
     let (mut p, mut t) = at_rest(2048);
-    at(&mut p, 2048, dev, &mut t);
-    at(&mut p, 2048, 0, &mut t);
+    for _ in 0..3 {
+        press(&mut p, 2048, dev, &mut t);
+    }
     assert!(p.learned());
+    assert_eq!(p.travel(), dev.unsigned_abs() as u16);
     assert!(!p.key_down());
     (p, t)
 }
@@ -83,7 +93,7 @@ fn startup_and_baseline_are_dark_then_the_led_is_red_at_rest() {
     assert_eq!(p.rest(), 2000);
     assert_eq!(p.noise(), 6);
     assert_eq!(p.bottom(), 2000);
-    assert_eq!((p.travel(), p.depth()), (0, 0));
+    assert_eq!((p.travel(), p.depth()), (DEFAULT_SPAN, 0));
     assert_eq!(c, RED, "depth 0 is red, steady (no blink)");
     let (c, _) = hold(&mut p, 2000, T.startup_ms + T.baseline_ms + 1, 5000);
     assert_eq!(c, RED);
@@ -109,12 +119,14 @@ fn startup_samples_are_ignored() {
 #[test]
 fn a_reading_that_rises_with_the_press_is_learned() {
     let (mut p, mut t) = at_rest(2048);
+    // the first press: full depth on the default span either way, at once
     let c = at(&mut p, 2048, 800, &mut t);
-    assert_eq!(p.phase(), Phase::Ready);
-    assert_eq!((p.bottom(), p.travel()), (2848, 800));
     assert_eq!(p.depth(), DEPTH_FULL);
     assert!(p.key_down());
     assert_eq!(c, GREEN);
+    press(&mut p, 2048, 800, &mut t);
+    assert_eq!(p.phase(), Phase::Ready);
+    assert_eq!((p.bottom(), p.travel()), (2848, 800));
     let c = at(&mut p, 2048, 400, &mut t);
     assert_eq!(p.depth(), 500);
     assert_eq!(c, YELLOW);
@@ -127,8 +139,9 @@ fn a_reading_that_rises_with_the_press_is_learned() {
 #[test]
 fn a_reading_that_falls_with_the_press_is_learned_the_same() {
     let (mut p, mut t) = at_rest(2048);
-    let c = at(&mut p, 2048, -800, &mut t);
+    press(&mut p, 2048, -800, &mut t);
     assert_eq!((p.bottom(), p.travel()), (1248, 800));
+    let c = at(&mut p, 2048, -800, &mut t);
     assert_eq!(p.depth(), DEPTH_FULL);
     assert!(p.key_down());
     assert_eq!(c, GREEN);
@@ -143,67 +156,61 @@ fn a_reading_that_falls_with_the_press_is_learned_the_same() {
 }
 
 #[test]
-fn nothing_is_live_until_the_travel_reaches_the_minimum_span() {
-    assert_eq!(T.min_span, 200);
+fn small_moves_inside_the_dead_zone_show_nothing_and_teach_nothing() {
     for sign in [1, -1] {
         let (mut p, mut t) = at_rest(2048);
-        for dev in 0..T.min_span as i32 {
+        for dev in 0..=EITHER_DEAD as i32 {
             let c = at(&mut p, 2048, sign * dev, &mut t);
             assert_eq!(c, RED, "dev {}", sign * dev);
             assert_eq!(p.depth(), 0);
             assert!(!p.key_down());
             assert_eq!(p.phase(), Phase::Learning);
         }
-        assert_eq!(p.travel(), 199);
-        // held just short of the span for a long time: still nothing
-        let (_, mut t) = hold(&mut p, (2048 + sign * 199) as u16, t, 10_000);
+        // held just short of a press for a long time: nothing learned
+        let (_, mut t) = hold(&mut p, (2048 + sign * 190) as u16, t, 10_000);
+        hold(&mut p, 2048, t, 50);
+        t += 50;
         assert!(!p.key_down() && !p.learned());
-        at(&mut p, 2048, sign * 200, &mut t);
+        press(&mut p, 2048, sign * 600, &mut t);
         assert!(p.learned());
         assert_eq!(p.phase(), Phase::Ready);
-        assert!(
-            p.key_down(),
-            "the sample that reaches the span is the learned bottom: full depth"
-        );
     }
 }
 
 #[test]
-fn before_the_span_is_reached_the_farthest_reading_either_way_is_the_bottom() {
+fn single_samples_never_teach_a_direction_or_a_bottom() {
     let (mut p, mut t) = at_rest(2048);
-    at(&mut p, 2048, -150, &mut t);
-    assert_eq!(p.bottom(), 1898);
-    at(&mut p, 2048, 120, &mut t);
-    assert_eq!(
-        p.bottom(),
-        1898,
-        "a smaller excursion the other way does not move it"
-    );
-    at(&mut p, 2048, 180, &mut t);
-    assert_eq!(p.bottom(), 2228, "a larger one does");
-    at(&mut p, 2048, 250, &mut t);
+    // glitches of one or a few samples either way: depth while they last, nothing learned
+    for dev in [-900, 1500, -2000, 700] {
+        at(&mut p, 2048, dev, &mut t);
+        at(&mut p, 2048, dev, &mut t);
+        hold(&mut p, 2048, t, 20);
+        t += 20;
+    }
+    assert!(!p.learned());
+    assert_eq!(p.travel(), DEFAULT_SPAN);
+    // a real press teaches it
+    press(&mut p, 2048, 250, &mut t);
     assert!(p.learned());
-    // the direction is now fixed: a larger excursion the other way is not a bottom
-    at(&mut p, 2048, -900, &mut t);
     assert_eq!(p.bottom(), 2298);
+    // and the direction is now known: the other way is rest
+    at(&mut p, 2048, -900, &mut t);
     assert_eq!(p.depth(), 0);
     assert!(!p.key_down());
 }
 
 #[test]
-fn the_learned_bottom_only_grows() {
+fn one_deep_press_does_not_stretch_the_bottom() {
     let (mut p, mut t) = learned(800);
-    let mut prev = p.travel();
-    // shallower presses, rest, the other way, deeper presses: the travel never shrinks
-    for dev in [500, 0, -300, 790, 900, 600, 1000, -1500, 0, 950] {
-        at(&mut p, 2048, dev, &mut t);
-        assert!(p.travel() >= prev, "{dev}: {prev} -> {}", p.travel());
-        prev = p.travel();
-    }
-    assert_eq!(p.travel(), 1000);
-    assert_eq!(p.bottom(), 3048);
-    // a shallower press against the larger travel
-    at(&mut p, 2048, 500, &mut t);
+    press(&mut p, 2048, 1000, &mut t);
+    assert_eq!(p.travel(), 800, "the lower median of the presses");
+    let (_, t2) = hold(&mut p, 2048 + 800, t, 5);
+    t = t2;
+    assert!(p.key_down(), "an ordinary press still reaches the bottom");
+    hold(&mut p, 2048, t, 30);
+    t += 30;
+    // a shallower press against it
+    at(&mut p, 2048, 400, &mut t);
     assert_eq!(p.depth(), 500);
 }
 
@@ -556,7 +563,7 @@ fn press_at_96_release_below_92_percent() {
         at(&mut p, 2048, dev, &mut t);
         assert_eq!(p.key_down(), down, "dev {dev}");
     }
-    assert_eq!(p.travel(), 1000, "nothing above the bottom was pressed");
+    assert_eq!(p.travel(), 1000, "nothing changed the learned span");
 }
 
 #[test]
@@ -593,24 +600,17 @@ fn the_very_first_full_press_types() {
                 assert_eq!(p.depth(), DEPTH_FULL);
             }
         }
-        assert_eq!(
-            went_down,
-            Some(200),
-            "down as soon as the travel reaches the minimum span"
-        );
+        // the default span either way: 96 % of the 450 counts past the 150 dead zone
+        assert_eq!(went_down, Some(582), "down on the default span");
         assert_eq!(downs, 1, "one press, no chatter");
         assert!(!p.key_down());
-        assert_eq!(p.travel(), 800);
+        // the level held for a whole 8 ms window at the turn, a few counts short of the peak sample
+        assert!(
+            (790..=800).contains(&p.travel()),
+            "learned from that press: {}",
+            p.travel()
+        );
     }
-    // and released below 92 % of what was learned during that press
-    let (mut p, mut t) = at_rest(2048);
-    for dev in 0..=800 {
-        at(&mut p, 2048, dev, &mut t);
-    }
-    at(&mut p, 2048, 736, &mut t);
-    assert!(p.key_down(), "736 = 92 % of 800");
-    at(&mut p, 2048, 735, &mut t);
-    assert!(!p.key_down());
 }
 
 #[test]
@@ -633,8 +633,7 @@ fn noise_at_rest_never_presses() {
         assert_eq!(c, RED);
     }
     // learn 800 counts, then the same noise at rest
-    at(&mut p, 2048, 800, &mut t);
-    at(&mut p, 2048, 0, &mut t);
+    press(&mut p, 2048, 800, &mut t);
     for _ in 0..20_000 {
         p.update((2048 + noise(t)) as u16, t);
         t += 1;
@@ -695,22 +694,21 @@ fn the_clock_may_wrap() {
         t = t.wrapping_add(1);
     }
     assert_eq!(p.phase(), Phase::Learning);
-    let (c, _) = hold(&mut p, 2048 + 500, t, 2);
-    assert_eq!(p.phase(), Phase::Ready);
+    let (c, t) = hold(&mut p, 2048 + 800, t, 60);
     assert!(p.key_down());
     assert_eq!(c, GREEN);
+    hold(&mut p, 2048, t, 30);
+    assert_eq!(p.phase(), Phase::Ready);
 }
 
 #[test]
 fn adc_values_past_12_bits_are_clamped() {
     let (mut p, mut t) = at_rest(2048);
-    p.update(65_535, t);
-    t += 1;
-    assert_eq!(p.bottom(), ADC_MAX);
-    assert_eq!(p.travel(), 2047);
+    press(&mut p, 2048, 65_535 - 2048, &mut t);
+    assert_eq!(p.travel(), 2000, "within the largest credible span");
+    assert_eq!(p.bottom(), 2048 + 2000);
     let c = p.update(0, t);
     assert_eq!(c, RED, "the other way from rest");
-    assert_eq!(p.bottom(), ADC_MAX);
 }
 
 #[test]
@@ -817,6 +815,7 @@ fn uart_line_format() {
 #[test]
 fn uart_line_of_the_machine() {
     let (mut p, mut t) = at_rest(2048);
+    press(&mut p, 2048, -400, &mut t);
     at(&mut p, 2048, -400, &mut t);
     let l = Line::of(&p, 1648, p.phase().letter());
     assert_eq!(

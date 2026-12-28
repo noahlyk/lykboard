@@ -45,6 +45,7 @@
     clippy::future_not_send
 )]
 
+mod autocal;
 mod diag;
 mod leds;
 mod scan;
@@ -105,7 +106,8 @@ use steno_common::plover::{
 };
 use steno_common::profile::{KeyParams, NUM_SLOTS, ProfileSet};
 use steno_common::protocol::{
-    self, Info, KEYS_PER_STATUS, KeyStatus, Progress, Request, Response, Status, flag,
+    self, Info, KEYS_PER_LEARN, KEYS_PER_STATUS, KeyStatus, LearnEntry, Progress, Request,
+    Response, Status, flag,
 };
 use steno_common::protocol_keymap::{self as pk, Event};
 use steno_common::protocol_knob as knobp;
@@ -174,6 +176,8 @@ struct Shared {
     /// The measured reference frame of every key (`steno_common::refs`): rest and held-down noise, spring speed. Rebuilt
     /// whenever the calibration or the spring speeds change; read by the depth-stroke engine.
     refs: steno_common::refs::Refs,
+    /// Keys locked in or unlocked since the store was written (`autocal`).
+    autocal: autocal::State,
 }
 
 /// Rebuilds `Shared::refs` from the calibration in use and the measured spring speeds.
@@ -333,7 +337,7 @@ async fn main(spawner: Spawner) {
     }
 
     // Rest levels and rest noise at power-up (keys untouched), used when there is no valid calibration page: a key
-    // whose rest is credible learns its travel on the fly, the others stay disabled (`steno_common::learn`). The
+    // whose rest is credible learns its range on the fly, the others stay disabled (`steno_common::learn`). The
     // same samples tell whether the recovery combo is held.
     let mut base = [Baseline::new(); NUM_KEYS];
     let mut keys = [0u16; NUM_KEYS];
@@ -408,6 +412,7 @@ async fn main(spawner: Spawner) {
         kb,
         knobs: knob_settings,
         refs,
+        autocal: autocal::State::new(),
     });
     SHARED.lock(|s| s.replace(Some(shared)));
 
@@ -1044,7 +1049,9 @@ async fn scan_task(
             // Filter, calibrated depth and rest tracking: one pass, no division (`frontend`). The calibration
             // procedure measures the rest itself, so tracking pauses while it runs.
             s.front.set_tracking(!calibrating);
+            s.front.set_learning(!calibrating);
             s.front.process(&keys, &mut s.distance);
+            autocal::on_scan(s);
             s.raw = keys;
             // Pending profile switches and live edits take effect here, between scans, never in the middle of one;
             // then rapid trigger per key and SOCD per pair give the keys that are down.
@@ -1392,6 +1399,7 @@ async fn vendor_task(
                         s.calibrator.abort();
                     }
                 });
+                autocal::maybe_store(&mut store);
                 continue;
             }
             Either4::Third(e) => {
@@ -1447,6 +1455,7 @@ async fn vendor_task(
                 let resp = handle(req, &mut store);
                 let a = resp.encode();
                 let _ = writer.write(&a).await;
+                autocal::maybe_store(&mut store);
                 if req == Request::Bootloader {
                     leds::alert(Alert::Dfu);
                     Timer::after_millis(50).await;
@@ -1635,15 +1644,25 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                             flags |= flag::DISABLED;
                             (0, 0, 0, 0)
                         }
-                        // Learned on the fly: the learned rest and bottom, noise not measured
-                        KeyCalibration::Fallback { .. } => match s.front.learned(i) {
-                            Some(c) => {
-                                flags |= flag::LEARNED;
-                                (c.rest, c.bottom, 0, 0)
+                        // Learned on the fly: the learned rest and bottom, noise not measured; the learner's state in
+                        // flag bits 6-7
+                        KeyCalibration::Fallback { .. } => {
+                            if let Some(l) = s.front.learn_info(i) {
+                                flags |= flag::learn_state_bits(l.state);
                             }
-                            // still learning: the rest level in use
-                            None => (s.front.rest(i), 0, 0, 0),
-                        },
+                            // the measured noise is live as well
+                            let (n, nb) = s.front.learn_info(i).map_or((0, 0), |l| {
+                                (l.measured.rest_noise, l.measured.bottom_noise)
+                            });
+                            match s.front.learned(i) {
+                                Some(c) => {
+                                    flags |= flag::LEARNED;
+                                    (c.rest, c.bottom, n, nb)
+                                }
+                                // no press learned yet: the rest level in use
+                                None => (s.front.rest(i), 0, n, nb),
+                            }
+                        }
                     };
                     *k = KeyStatus {
                         raw: s.raw[i],
@@ -1766,6 +1785,46 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
             with_shared(|s| s.stream.set(every));
             ack(cmd::STREAM, Status::Ok, every)
         }
+        Request::LearnStatus { first } => {
+            let first = first as usize;
+            let count = (NUM_KEYS - first).min(KEYS_PER_LEARN);
+            let mut keys = [LearnEntry::default(); KEYS_PER_LEARN];
+            let median = with_shared(|s| {
+                for (n, k) in keys.iter_mut().take(count).enumerate() {
+                    let i = first + n;
+                    if let Some(l) = s.front.learn_info(i) {
+                        let sat = |v: u16| v.min(255) as u8;
+                        *k = LearnEntry {
+                            state: l.state as u8,
+                            way: LearnEntry::way_code(l.way),
+                            settled: l.settled,
+                            rest: s.front.rest(i),
+                            span: l.span,
+                            estimate: l.estimate,
+                            presses: l.presses,
+                            rest_noise: sat(l.measured.rest_noise),
+                            bottom_noise: sat(l.measured.bottom_noise),
+                            spring: match l.measured.spring_speed(steno_common::settings::SCAN_HZ) {
+                                0 => s.knobs.speeds[i],
+                                v => v,
+                            },
+                        };
+                    }
+                }
+                s.front.median_span().unwrap_or(0)
+            });
+            Response::LearnStatus {
+                first: first as u8,
+                count: count as u8,
+                median,
+                keys,
+            }
+        }
+        Request::CalWipe { key: Some(k) } => autocal::wipe(usize::from(k), store),
+        Request::CalWipe { key: None } => match handle(Request::CalReset, store) {
+            Response::Ack { status, .. } => ack(cmd::CAL_WIPE, status, 0xFF),
+            other => other,
+        },
         Request::Bootloader => ack(cmd::BOOTLOADER, Status::Ok, 0),
         // Answered above by `ProfileService`; kept here so the match stays exhaustive without a panic path.
         Request::ProfileInfo

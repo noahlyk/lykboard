@@ -29,13 +29,20 @@ pub const REPORT_LEN: usize = crate::hid::VENDOR_REPORT_LEN;
 /// self-test, reset cause, bus and SOF-lock state, two pages with a layout version byte) and `SuspendPolicy` (0x54);
 /// nothing else changed, an older host just never asks. Version 8 adds the depth-aware stroke settings of a slot
 /// (`GetStroke` 0x4D, `SetStroke` 0x4E, per-key reach `GetReach` 0x4F, `SetReach` 0x55, `strokecfg`); a version 3 profile page carries them. Version 9 redefines the stroke settings (events and distances, no window; a version 4
-/// profile page) and adds the held-down noise to `KeyStatus` (14 bytes an entry, 4 keys a report).
+/// profile page) and adds the held-down noise to `KeyStatus` (14 bytes an entry, 4 keys a report). Without a version
+/// change (an older board answers `UnknownCommand`, an older host never asks or ignores spare bits): `LearnStatus`
+/// (0x56) and `CalWipe` (0x57) for the range learner, its state in `KeyStatus` flag bits 6-7, and the measured rest
+/// and held-down noise in `KeyStatus` for keys still learning.
 pub const PROTOCOL_VERSION: u8 = 9;
 /// Reach values per `GetReach` / `SetReach`.
 pub const REACH_CHUNK: usize = 40;
 /// Key statuses per `KeyStatus` response.
 pub const KEYS_PER_STATUS: usize = 4;
 pub const KEY_STATUS_ENTRY: usize = 14;
+/// Keys per `LearnStatus` response, and the size of one on the wire.
+pub const KEYS_PER_LEARN: usize = 4;
+pub const LEARN_ENTRY: usize = 13;
+const LEARN_AT: usize = 6;
 pub const BITMAP_BYTES: usize = NUM_KEYS.div_ceil(8);
 
 pub mod cmd {
@@ -72,6 +79,11 @@ pub mod cmd {
     pub const DIAG: u8 = 0x53;
     /// Read or set the USB suspend policy (`suspend`), RAM only.
     pub const SUSPEND_POLICY: u8 = 0x54;
+    /// What every key's learner knows (`learn`): state (learning, confident, clamped, locked), direction, rest,
+    /// span, presses, rest and held-down noise, spring speed. Live: read it at any time.
+    pub const LEARN_STATUS: u8 = 0x56;
+    /// Wipe the calibration of one key or of every key: it goes back to learning (auto) and the store says so.
+    pub const CAL_WIPE: u8 = 0x57;
     pub const STREAM: u8 = 0x60;
 }
 
@@ -304,6 +316,15 @@ pub enum Request {
     SuspendPolicy {
         policy: Option<crate::suspend::Policy>,
     },
+    /// What keys `first .. first + KEYS_PER_LEARN` learned (no calibration page).
+    LearnStatus {
+        first: u8,
+    },
+    /// Wipe the calibration (locked in or manual) of one key, or of every key (`None`, the same as `CalReset`): back
+    /// to learning, stored. Answered by an `Ack` (`FlashError` if the store could not be written; RAM changed anyway).
+    CalWipe {
+        key: Option<u8>,
+    },
 }
 
 /// Offset of the key parameters in a `SetKeyParams` request, and of the key index or bitmap after them.
@@ -455,6 +476,14 @@ impl Request {
             Self::DebugDrain { kind } => {
                 b[1] = kind as u8;
                 cmd::DEBUG_DRAIN
+            }
+            Self::LearnStatus { first } => {
+                b[1] = first;
+                cmd::LEARN_STATUS
+            }
+            Self::CalWipe { key } => {
+                b[1] = key.unwrap_or(0xFF);
+                cmd::CAL_WIPE
             }
         };
         b
@@ -689,6 +718,17 @@ impl Request {
             cmd::DEBUG_DRAIN => Self::DebugDrain {
                 kind: DrainKind::from_u8(at(1)?).ok_or(Status::BadArgument)?,
             },
+            cmd::LEARN_STATUS => match at(1)? {
+                first if (first as usize) < NUM_KEYS => Self::LearnStatus { first },
+                _ => return Err(Status::BadArgument),
+            },
+            cmd::CAL_WIPE => Self::CalWipe {
+                key: match at(1)? {
+                    0xFF => None,
+                    k if (k as usize) < NUM_KEYS => Some(k),
+                    _ => return Err(Status::BadArgument),
+                },
+            },
             _ => return Err(Status::UnknownCommand),
         })
     }
@@ -742,11 +782,77 @@ pub mod flag {
     /// Never types: calibrated as having no working sensor, or (no valid calibration page) its power-up rest is not
     /// one a working sensor gives (`learn::RestLimits::FIRMWARE`).
     pub const DISABLED: u8 = 1 << 4;
-    /// No valid calibration page, and the key has learned its travel on the fly (`learn::Travel`).
+    /// The key is learning its range on the fly (no calibration for it) and its direction is known (`learn::Learner`).
     ///
     /// `rest` and `bottom` are the learned ones, `noise` and `noise_bottom` 0 (not measured). A spare bit of the
     /// flags byte, so the protocol version is unchanged: a host that does not know it shows the key as uncalibrated.
+    ///
+    /// Set from the key's first accepted press (its direction is known) on; before that the key already types with
+    /// the learner's default span, `rest` is the rest level in use and `bottom` 0.
     pub const LEARNED: u8 = 1 << 5;
+    /// Bits 6-7: the learner's state for a key without a calibration.
+    ///
+    /// `learn::LearnState`: 1 learning, 2 confident, 3 clamped; 0 for a calibrated (locked in, or calibrated by hand) or disabled key. `learn_state` reads it.
+    pub const LEARN_STATE_SHIFT: u8 = 6;
+    pub const LEARN_STATE_MASK: u8 = 0b11 << LEARN_STATE_SHIFT;
+
+    /// The flag bits of a learner state.
+    pub const fn learn_state_bits(state: crate::learn::LearnState) -> u8 {
+        match state {
+            crate::learn::LearnState::Locked => 0,
+            s => (s as u8) << LEARN_STATE_SHIFT,
+        }
+    }
+
+    /// The learner state in a key's flags (`None`: calibrated, disabled, or an older board).
+    pub const fn learn_state(flags: u8) -> Option<crate::learn::LearnState> {
+        crate::learn::LearnState::from_u8((flags & LEARN_STATE_MASK) >> LEARN_STATE_SHIFT)
+    }
+}
+
+/// What one key's learner knows (`LearnStatus`).
+///
+/// Wire layout, `LEARN_ENTRY` bytes: state u8 (0 = disabled; else
+/// `learn::LearnState`: 1 learning, 2 confident, 3 clamped, 4 locked), direction u8 (bits 0-1: 0 unknown, 1 rising,
+/// 2 falling; bit 7: the rest level is trusted), rest u16, span in use u16, the key's own estimate u16, accepted
+/// presses since plug-in u16, rest noise u8, held-down noise u8 (both LSB peak to peak over a 9.5 ms window,
+/// saturating at 255; 0 = not measured yet), spring speed u8 (thousandths of travel per ms, 80 % to 20 %; 0 = not
+/// timed yet).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct LearnEntry {
+    pub state: u8,
+    pub way: u8,
+    pub settled: bool,
+    pub rest: u16,
+    pub span: u16,
+    pub estimate: u16,
+    pub presses: u16,
+    pub rest_noise: u8,
+    pub bottom_noise: u8,
+    pub spring: u8,
+}
+
+impl LearnEntry {
+    pub const WAY_UNKNOWN: u8 = 0;
+    pub const WAY_RISING: u8 = 1;
+    pub const WAY_FALLING: u8 = 2;
+
+    pub const fn way_code(w: crate::learn::Way) -> u8 {
+        match w {
+            crate::learn::Way::Unknown => Self::WAY_UNKNOWN,
+            crate::learn::Way::Rising => Self::WAY_RISING,
+            crate::learn::Way::Falling => Self::WAY_FALLING,
+        }
+    }
+
+    /// The learned bottom reading, once the direction is known.
+    pub const fn bottom(&self) -> Option<u16> {
+        match self.way {
+            Self::WAY_RISING => Some(self.rest.saturating_add(self.span)),
+            Self::WAY_FALLING => Some(self.rest.saturating_sub(self.span)),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -774,6 +880,13 @@ pub enum Response {
         keys: [KeyStatus; KEYS_PER_STATUS],
     },
     Progress(Progress),
+    /// Answer to `LearnStatus`: `median` is the board's median span of the confident keys, 0 while there are too few.
+    LearnStatus {
+        first: u8,
+        count: u8,
+        median: u16,
+        keys: [LearnEntry; KEYS_PER_LEARN],
+    },
     ProfileInfo(ProfileInfo),
     /// Parameters of keys `first .. first + count` of a slot.
     ProfileKeys {
@@ -931,6 +1044,30 @@ impl Response {
                     put16(&mut b, o + 8, k.noise);
                     put16(&mut b, o + 10, k.noise_bottom);
                     b[o + 12] = k.flags;
+                }
+            }
+            Self::LearnStatus {
+                first,
+                count,
+                median,
+                keys,
+            } => {
+                b[0] = cmd::LEARN_STATUS;
+                b[1] = Status::Ok as u8;
+                b[2] = *first;
+                b[3] = *count;
+                put16(&mut b, 4, *median);
+                for (n, k) in keys.iter().enumerate() {
+                    let o = LEARN_AT + n * LEARN_ENTRY;
+                    b[o] = k.state;
+                    b[o + 1] = (k.way & 0b11) | if k.settled { 0x80 } else { 0 };
+                    put16(&mut b, o + 2, k.rest);
+                    put16(&mut b, o + 4, k.span);
+                    put16(&mut b, o + 6, k.estimate);
+                    put16(&mut b, o + 8, k.presses);
+                    b[o + 10] = k.rest_noise;
+                    b[o + 11] = k.bottom_noise;
+                    b[o + 12] = k.spring;
                 }
             }
             Self::Progress(p) => {
@@ -1307,6 +1444,34 @@ impl Response {
                     _ => return None,
                 }
             }
+            cmd::LEARN_STATUS => {
+                let count = b[3];
+                if count as usize > KEYS_PER_LEARN {
+                    return None;
+                }
+                let mut keys = [LearnEntry::default(); KEYS_PER_LEARN];
+                for (n, k) in keys.iter_mut().enumerate() {
+                    let o = LEARN_AT + n * LEARN_ENTRY;
+                    *k = LearnEntry {
+                        state: b[o],
+                        way: b[o + 1] & 0b11,
+                        settled: b[o + 1] & 0x80 != 0,
+                        rest: get16(b, o + 2),
+                        span: get16(b, o + 4),
+                        estimate: get16(b, o + 6),
+                        presses: get16(b, o + 8),
+                        rest_noise: b[o + 10],
+                        bottom_noise: b[o + 11],
+                        spring: b[o + 12],
+                    };
+                }
+                Self::LearnStatus {
+                    first: b[2],
+                    count,
+                    median: get16(b, 4),
+                    keys,
+                }
+            }
             cmd::DEBUG_DRAIN => {
                 let count = b[3];
                 match DrainKind::from_u8(b[2])? {
@@ -1408,6 +1573,7 @@ pub const fn page_error_text(code: u8) -> &'static str {
 
 const _: () = {
     assert!(4 + KEYS_PER_STATUS * KEY_STATUS_ENTRY <= REPORT_LEN);
+    assert!(LEARN_AT + KEYS_PER_LEARN * LEARN_ENTRY <= REPORT_LEN);
     assert!(12 + BITMAP_BYTES <= REPORT_LEN);
     assert!(NUM_KEYS <= 255);
     assert!(PROFILE_KEYS_AT + KEYS_PER_PROFILE_READ * KEY_PARAMS_LEN <= REPORT_LEN);

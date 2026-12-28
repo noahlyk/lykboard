@@ -11,7 +11,7 @@ use steno_common::calib::{
 };
 use steno_common::frontend::Frontend;
 use steno_common::keytable::NUM_KEYS;
-use steno_common::learn::{Baseline, MID_SCALE, RestLimits, Travel};
+use steno_common::learn::{Baseline, DEFAULT_SPAN, EITHER_DEAD, MID_SCALE, RestLimits};
 use steno_common::settings::TRAVEL_FULL;
 
 #[test]
@@ -27,13 +27,15 @@ fn baseline_mean_and_spread() {
 }
 
 #[test]
-fn the_firmware_band_is_bootkeys_600_counts_around_mid_scale_and_the_noisy_limit() {
+fn the_firmware_band_starts_at_the_measured_fitted_rest_and_the_noisy_limit() {
     let l = RestLimits::FIRMWARE;
-    assert_eq!((l.min, l.max, l.max_noise), (1448, 2648, NOISY_REST_P2P));
+    assert_eq!((l.min, l.max, l.max_noise), (1300, 2648, NOISY_REST_P2P));
     assert_eq!(MID_SCALE, 2048);
-    assert!(l.credible(1448, 48) && l.credible(2648, 0) && l.credible(2048, 10));
+    // the first board's fitted keys rest at 1400-1750: all of them learn
+    assert!(l.credible(1400, 48) && l.credible(1750, 0) && l.credible(2648, 0));
     for (level, noise) in [
-        (1447, 0),
+        (1299, 0),
+        (1100, 0), // an empty socket floats at 430-1100
         (2649, 0),
         (0, 0),
         (4095, 0),
@@ -45,35 +47,6 @@ fn the_firmware_band_is_bootkeys_600_counts_around_mid_scale_and_the_noisy_limit
     let poc = RestLimits::off_the_rails(32, 150);
     assert!(!poc.credible(32, 0) && poc.credible(33, 0) && poc.credible(4062, 150));
     assert!(!poc.credible(4063, 0) && !poc.credible(2000, 151));
-}
-
-#[test]
-fn travel_locks_its_direction_at_min_span_and_only_grows() {
-    for sign in [1i32, -1] {
-        let at = |d: i32| (2000 + sign * d) as u16;
-        let mut t = Travel::firmware(2000);
-        t.feed(at(-150)); // the other way, before the lock: counts
-        assert_eq!(t.bottom(), at(-150));
-        assert!(!t.learned());
-        assert_eq!(t.depth(at(-150)), 0);
-        t.feed(at(199));
-        assert_eq!((t.travel(), t.learned()), (199, false));
-        assert_eq!(t.depth(at(199)), 0, "no depth before min_span");
-        t.feed(at(200));
-        assert!(t.learned());
-        assert_eq!(t.depth(at(200)), TRAVEL_FULL);
-        t.feed(at(-900)); // the other way after the lock: ignored
-        assert_eq!(t.bottom(), at(200));
-        t.feed(at(150)); // shallower: ignored
-        t.feed(at(800));
-        assert_eq!(t.travel(), 800);
-        assert_eq!(t.depth(at(400)), TRAVEL_FULL / 2);
-        assert_eq!(t.depth(at(-100)), 0, "the other way counts as rest");
-        let c = t.cal().unwrap();
-        for d in (-300..1000).step_by(7) {
-            assert_eq!(t.depth(at(d)), c.distance(at(d)), "sign {sign} dev {d}");
-        }
-    }
 }
 
 const QUIET: [u16; NUM_KEYS] = [3; NUM_KEYS];
@@ -112,8 +85,10 @@ fn a_learned_key_reaches_the_calibrated_depth_in_both_polarities() {
         fe.set_tracking(false);
         assert!(fe.learning(KEY));
         assert_eq!(hold(&mut fe, rest, SETTLE), 0);
-        // the first full press: the depth is full as soon as the travel passes MIN_SPAN
+        // the first full press: full depth on the default span, either way
         assert_eq!(hold(&mut fe, bottom, SETTLE), TRAVEL_FULL);
+        assert_eq!(fe.learned(KEY), None, "learned when the press is over");
+        assert_eq!(hold(&mut fe, rest, SETTLE), 0);
         let learned = fe.learned(KEY).expect("learned");
         assert_eq!((learned.rest, learned.bottom), (rest, bottom));
         // from then on the depth is exactly the one a calibration with the same rest and bottom gives
@@ -141,10 +116,11 @@ fn a_learned_key_reaches_the_calibrated_depth_in_both_polarities() {
 }
 
 #[test]
-fn no_depth_before_min_span() {
+fn no_depth_inside_the_dead_zone_and_nothing_learned_from_small_moves() {
+    const { assert!(DEFAULT_SPAN > EITHER_DEAD && EITHER_DEAD < MIN_SPAN) };
     for dir in [1i32, -1] {
         let mut fe = Frontend::new(&fallback(2000, 10), None);
-        for dev in (0..i32::from(MIN_SPAN) - 8).step_by(10) {
+        for dev in (0..i32::from(EITHER_DEAD)).step_by(10) {
             assert_eq!(
                 hold(&mut fe, (2000 + dir * dev) as u16, 100),
                 0,
@@ -209,7 +185,7 @@ fn implausible_or_noisy_rests_stay_disabled_and_never_press() {
         (0, 0),
         (4095, 0),
         (40, 2),
-        (1447, 5),
+        (1299, 5),
         (2649, 5),
         (3800, 1),
         (2048, NOISY_REST_P2P + 1),
@@ -228,7 +204,7 @@ fn implausible_or_noisy_rests_stay_disabled_and_never_press() {
         assert_eq!(fe.learned(KEY), None);
     }
     // the edges of the band are credible
-    for rest in [1448, 2648] {
+    for rest in [1300, 2648] {
         assert_eq!(
             fallback(rest, NOISY_REST_P2P).keys[KEY],
             KeyCalibration::Fallback { rest }

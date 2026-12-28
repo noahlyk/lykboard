@@ -25,7 +25,9 @@
 //!
 //! Anything wrong (erased, other version, other key table, CRC, an implausible key) rejects the whole page and the
 //! firmware falls back to `Calibration::fallback`: every key whose power-up rest is credible (`learn::RestLimits`)
-//! learns its travel on the fly (`learn::Travel`, in `frontend`), the others never type. Nothing learned is stored.
+//! learns its range on the fly (`learn::Learner`, in `frontend`), the others never type. A page may also hold `AUTO`
+//! entries (`KeyCal::AUTO`: a key wiped back to learning, or not locked in yet), which learn the same way; the firmware
+//! writes keys that lock in into the page (`app/src/autocal.rs`).
 
 use crate::crc::Crc32;
 use crate::keytable::{NUM_KEYS, TABLE_HASH};
@@ -87,6 +89,19 @@ impl KeyCal {
         self.rest == u16::MAX && self.bottom == u16::MAX
     }
 
+    /// The page entry of a key that learns its range on the fly (wiped, or not locked in yet): rest and bottom
+    /// 0xFFFE. A firmware from before it rejects a page holding one (implausible entry) and every key learns there.
+    pub const AUTO: Self = Self {
+        rest: u16::MAX - 1,
+        bottom: u16::MAX - 1,
+        noise: 0,
+        noise_bottom: 0,
+    };
+
+    pub const fn auto(&self) -> bool {
+        self.rest == u16::MAX - 1 && self.bottom == u16::MAX - 1
+    }
+
     pub const fn span(&self) -> u16 {
         self.rest.abs_diff(self.bottom)
     }
@@ -138,7 +153,7 @@ impl KeyCal {
 pub enum KeyCalibration {
     Calibrated(KeyCal),
     /// No valid page: rest measured at power-up (credible, `learn::RestLimits::FIRMWARE`); direction and bottom are
-    /// learned on the fly by the front end (`learn::Travel`). No travel until then.
+    /// learned on the fly by the front end (`learn::Learner`), on the default span until the first press.
     Fallback {
         rest: u16,
     },
@@ -191,6 +206,27 @@ pub enum PageError {
 }
 
 impl CalPage {
+    /// The page that stores a calibration in use: calibrated keys (locked in, or calibrated by hand) as they are,
+    /// keys still learning as `AUTO`, and a disabled key as disabled only if the stored page says so (a manual
+    /// calibration found no sensor); one disabled for this power-up only (its rest was not credible) learns next time.
+    pub fn of_calibration(cal: &Calibration, stored: Option<&Self>) -> Self {
+        let keys = core::array::from_fn(|i| match cal.keys[i] {
+            KeyCalibration::Calibrated(c) => c,
+            KeyCalibration::Fallback { .. } => KeyCal::AUTO,
+            KeyCalibration::Disabled => {
+                if stored.is_some_and(|p| p.keys[i].disabled()) {
+                    KeyCal::DISABLED
+                } else {
+                    KeyCal::AUTO
+                }
+            }
+        });
+        Self {
+            keys,
+            radio: cal.radio,
+        }
+    }
+
     pub fn serialize(&self) -> [u8; PAGE_BYTES] {
         let mut b = [0xFFu8; PAGE_BYTES];
         b[0..4].copy_from_slice(&PAGE_MAGIC.to_le_bytes());
@@ -256,7 +292,7 @@ impl CalPage {
                     u16::from(b[o + 5])
                 },
             };
-            if !k.plausible() && !k.disabled() {
+            if !k.plausible() && !k.disabled() && !k.auto() {
                 return Err(PageError::BadEntry(i));
             }
         }
@@ -278,11 +314,25 @@ pub struct Calibration {
 }
 
 impl Calibration {
+    /// A page without `AUTO` entries (the manual calibration writes none). An `AUTO` entry here learns from mid-scale;
+    /// `from_page_with` gives it the power-up rest instead.
     pub fn from_page(p: &CalPage) -> Self {
+        Self::from_page_with(p, &[crate::learn::MID_SCALE; NUM_KEYS], &[0; NUM_KEYS])
+    }
+
+    /// A page whose `AUTO` entries learn from the power-up rest (or are disabled for this power-up when it is not
+    /// credible, as with no page at all).
+    pub fn from_page_with(p: &CalPage, rest: &[u16; NUM_KEYS], noise: &[u16; NUM_KEYS]) -> Self {
         let mut keys = [KeyCalibration::Fallback { rest: 0 }; NUM_KEYS];
-        for (k, c) in keys.iter_mut().zip(p.keys.iter()) {
+        for (i, (k, c)) in keys.iter_mut().zip(p.keys.iter()).enumerate() {
             *k = if c.disabled() {
                 KeyCalibration::Disabled
+            } else if c.auto() {
+                if RestLimits::FIRMWARE.credible(rest[i], noise[i]) {
+                    KeyCalibration::Fallback { rest: rest[i] }
+                } else {
+                    KeyCalibration::Disabled
+                }
             } else {
                 KeyCalibration::Calibrated(*c)
             };
@@ -295,7 +345,7 @@ impl Calibration {
     }
 
     /// Fallback from the rest readings taken at power-up (mean and peak-to-peak noise, raw): a key whose rest is
-    /// credible (`RestLimits::FIRMWARE`) learns its travel, the others are disabled.
+    /// credible (`RestLimits::FIRMWARE`) learns its range, the others are disabled.
     pub fn fallback(rest: &[u16; NUM_KEYS], noise: &[u16; NUM_KEYS], why: PageError) -> Self {
         let mut keys = [KeyCalibration::Disabled; NUM_KEYS];
         for ((k, &r), &n) in keys.iter_mut().zip(rest).zip(noise) {
@@ -317,7 +367,7 @@ impl Calibration {
         boot_noise: &[u16; NUM_KEYS],
     ) -> Self {
         match CalPage::deserialize(page_bytes) {
-            Ok(p) => Self::from_page(&p),
+            Ok(p) => Self::from_page_with(&p, boot_rest, boot_noise),
             Err(e) => Self::fallback(boot_rest, boot_noise, e),
         }
     }

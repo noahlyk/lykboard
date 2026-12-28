@@ -39,7 +39,7 @@
 )]
 
 use steno_common::keytable::{MUX_CHANNELS, NUM_KEYS};
-use steno_common::learn::{Baseline, RestLimits, Travel};
+use steno_common::learn::{Baseline, Bounds, Learner, RestLimits, Way};
 use steno_common::ledmap::{LED_COUNT, LED_POS};
 use steno_leds::NUM_LEDS;
 use steno_leds::color::{Frame, Rgb};
@@ -64,9 +64,8 @@ pub struct Tuning {
     /// measure again after `retry_ms`.
     pub max_rest_noise: u16,
     pub retry_ms: u32,
-    /// Minimum travel, counts: until the farthest reading from rest is at least this far away there is no learned
-    /// bottom, the depth is 0 and the key cannot press. The calibration's `MIN_SPAN` (`common/src/calib.rs`, 200 LSB,
-    /// the `docs/bringup.md` pass mark); the image asserts they are equal.
+    /// Smallest span the learner uses, counts: the calibration's `MIN_SPAN` (`common/src/calib.rs`, 200 LSB, the
+    /// `docs/bringup.md` pass mark) and `steno_common::learn::SPAN_MIN`; the image asserts they are equal.
     pub min_span: u16,
     /// The key goes down at this percentage of the learned travel (4 % above the learned bottom) ...
     pub press_percent: u16,
@@ -118,9 +117,9 @@ pub enum Phase {
     Startup,
     /// Measuring rest and noise.
     Baseline,
-    /// Rest known, the travel not yet `min_span`: depth 0, the key cannot press.
+    /// Rest known, no press learned yet: depth on the learner's default span, either way past its dead zone.
     Learning,
-    /// The travel is learned (it keeps growing if the key goes deeper): depth and key follow the reading.
+    /// The direction is learned from a whole press (the span follows typical presses): depth along it.
     Ready,
     /// The baseline was railed or not still: measures again after `retry_ms`.
     BadRest,
@@ -139,6 +138,9 @@ impl Phase {
     }
 }
 
+/// Samples (1 ms each) per learner window: a level held this long counts, a shorter spike does not.
+pub const LEARN_WINDOW: u8 = 8;
+
 /// Depth is reported in thousandths of the learned travel (the firmware's `TRAVEL_FULL`, which the learner uses).
 pub const DEPTH_FULL: u16 = 1000;
 const _: () = assert!(DEPTH_FULL == steno_common::settings::TRAVEL_FULL);
@@ -153,8 +155,14 @@ pub struct Poc {
     phase_ms: u32,
     base: Baseline,
     noise: u16,
-    /// Rest and the learned bottom (`steno_common::learn::Travel`).
-    travel: Travel,
+    /// Rest reading from the baseline.
+    rest: u16,
+    /// Direction and span, learned from whole presses (`steno_common::learn::Learner`), fed a window of
+    /// `LEARN_WINDOW` samples at a time.
+    learner: Learner,
+    win_lo: u16,
+    win_hi: u16,
+    win_n: u8,
     depth: u16,
     down: bool,
     /// The first baseline has finished: the LED is wanted from here on, for good.
@@ -170,7 +178,11 @@ impl Poc {
             phase_ms: 0,
             base: Baseline::new(),
             noise: 0,
-            travel: Travel::new(0, t.min_span),
+            rest: 0,
+            learner: Learner::new(),
+            win_lo: ADC_MAX,
+            win_hi: 0,
+            win_n: 0,
             depth: 0,
             down: false,
             shown: false,
@@ -183,7 +195,7 @@ impl Poc {
 
     /// Rest reading from the baseline (0 before it): the top of the travel.
     pub const fn rest(&self) -> u16 {
-        self.travel.rest()
+        self.rest
     }
 
     /// Peak-to-peak noise of the baseline.
@@ -191,19 +203,27 @@ impl Poc {
         self.noise
     }
 
-    /// The learned bottom reading: the farthest reading from rest seen (equal to rest before any travel).
+    /// The learned bottom reading: rest plus the span along the learned direction (rest before a press is learned).
     pub const fn bottom(&self) -> u16 {
-        self.travel.bottom()
+        match self.learner.cal(self.rest) {
+            Some(c) => c.bottom,
+            None => self.rest,
+        }
     }
 
-    /// The learned travel, counts: |bottom - rest|. Only grows.
+    /// The span in use, counts (the learner's default before a press is learned).
     pub const fn travel(&self) -> u16 {
-        self.travel.travel()
+        self.learner.span()
     }
 
-    /// The travel has reached `min_span`: depth and key are live.
+    /// A press has been learned: the direction is known.
     pub const fn learned(&self) -> bool {
-        self.travel.learned()
+        !matches!(self.learner.way(), Way::Unknown)
+    }
+
+    /// The learner itself (state, presses, measured noise).
+    pub const fn learner(&self) -> &Learner {
+        &self.learner
     }
 
     /// Depth of the last sample, 0..=[`DEPTH_FULL`] of the learned travel (0 until it is learned).
@@ -261,7 +281,9 @@ impl Poc {
         self.shown = true;
         let rest = self.base.level();
         self.noise = self.base.noise();
-        self.travel = Travel::new(rest, self.t.min_span);
+        self.rest = rest;
+        self.learner = Learner::new();
+        (self.win_lo, self.win_hi, self.win_n) = (ADC_MAX, 0, 0);
         self.depth = 0;
         self.down = false;
         let limits = RestLimits::off_the_rails(self.t.rail_margin, self.t.max_rest_noise);
@@ -273,16 +295,22 @@ impl Poc {
     }
 
     fn follow(&mut self, s: u16) {
-        self.travel.feed(s);
-        if !self.learned() {
-            self.depth = 0;
-            return;
+        self.win_lo = self.win_lo.min(s);
+        self.win_hi = self.win_hi.max(s);
+        self.win_n += 1;
+        if self.win_n >= LEARN_WINDOW {
+            // one board, one key: no median, no crowd
+            self.learner
+                .visit(self.win_lo, self.win_hi, self.rest, false, Bounds::PRIOR);
+            (self.win_lo, self.win_hi, self.win_n) = (ADC_MAX, 0, 0);
         }
-        self.phase = Phase::Ready;
-        // Position along the learned direction: 0 at rest, `travel` at the bottom; the other way counts as rest.
-        let along = self.travel.along(s);
-        let travel = u32::from(self.travel());
-        self.depth = self.travel.depth(s);
+        if self.learned() {
+            self.phase = Phase::Ready;
+        }
+        // Position toward a press: 0 at rest, the full distance at the bottom; the other way counts as rest.
+        let (along, full) = self.learner.along(s, self.rest);
+        let (along, travel) = (u32::from(along), u32::from(full));
+        self.depth = self.learner.depth(s, self.rest);
         // Compared on the counts, not the rounded depth: down at `press_percent` of the travel, up below `release_percent`.
         if self.down {
             self.down = along * 100 >= u32::from(self.t.release_percent) * travel;

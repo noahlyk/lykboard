@@ -10,6 +10,30 @@ use crate::rt::RtConfig;
 /// Full calibrated travel in `distance` units.
 pub const TRAVEL_FULL: u16 = 1000;
 
+/// The switch's total travel in hundredths of a millimetre.
+///
+/// Gateron Low Profile Magnetic Jade, 3.5 +/-0.2 mm (the manufacturer's drawing, `docs/research-hardware-gates.md`). Depth 1000 (each key's calibrated or learned bottom)
+/// is taken as this. The field-versus-travel curve is not published, so the mapping is linear: 1 thousandth =
+/// 0.0035 mm. Host tools show and take millimetres through `travel_mm100` / `travel_from_mm100`; the board, its
+/// pages and the wire keep thousandths.
+pub const TRAVEL_MM100: u16 = 350;
+
+/// Thousandths of travel to hundredths of a millimetre (rounded).
+pub const fn travel_mm100(pm: u16) -> u16 {
+    ((pm as u32 * TRAVEL_MM100 as u32 + TRAVEL_FULL as u32 / 2) / TRAVEL_FULL as u32) as u16
+}
+
+/// Hundredths of a millimetre to thousandths of travel (rounded, at most `TRAVEL_FULL` for anything up to the full
+/// travel; more saturates at what fits).
+pub const fn travel_from_mm100(mm100: u16) -> u16 {
+    let v = (mm100 as u32 * TRAVEL_FULL as u32 + TRAVEL_MM100 as u32 / 2) / TRAVEL_MM100 as u32;
+    if v > u16::MAX as u32 {
+        u16::MAX
+    } else {
+        v as u16
+    }
+}
+
 /// Rapid trigger and actuation settings.
 pub const RT: RtConfig = RtConfig {
     actuation: 400,

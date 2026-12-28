@@ -104,8 +104,9 @@ static SWITCH_OFF_WIRED: AtomicBool = AtomicBool::new(false);
 /// The vendor command changed the board flags: the vendor task stores them (`take_flags_save`).
 static FLAGS_SAVE: AtomicU32 = AtomicU32::new(NO_SAVE);
 const NO_SAVE: u32 = u32::MAX;
-/// A calibration was saved: the noise floor is worked out again.
-static CAL_CHANGED: AtomicBool = AtomicBool::new(false);
+/// The calibration in use changed (saved, locked in, wiped): the noise floor is worked out again. True at power-up,
+/// so the floor is set wired too.
+static CAL_CHANGED: AtomicBool = AtomicBool::new(true);
 static PASSKEY_WANTED: AtomicBool = AtomicBool::new(false);
 /// The radio's slot table, as of its last answer (`None`: a radio from before the slots, or no answer yet).
 static HOSTS: Mutex<ThreadModeRawMutex, Cell<Option<HostsView>>> = Mutex::new(Cell::new(None));
@@ -614,16 +615,18 @@ impl Rig {
         }
         self.blank
             .set_enabled(BENCH.load(Ordering::Relaxed) & u32::from(bench::BLANKING) != 0);
-        // Wireless mode: thresholds raised to each key's rest noise, a press seen in two scans. Wired (the cable
-        // won) the engine is untouched. The confirm is for the Active tier only: at the Pause and Idle rates a
-        // second scan would be 8 to 25 ms away and could lose a quick tap.
+        // Thresholds raised to each key's measured noise (rest and held-down, from the calibration in use: a key
+        // locked in by the learner or calibrated by hand), wired and wireless alike, so noise never actuates or
+        // chatters; a quiet key is not touched. Recompiled when the calibration changes. Wireless also sees a press
+        // in two scans; the confirm is for the Active tier only: at the Pause and Idle rates a second scan would be 8
+        // to 25 ms away and could lose a quick tap.
         let wireless = plan.source != Source::Wired;
         if wireless != self.floor_on || CAL_CHANGED.swap(false, Ordering::Relaxed) {
             self.floor_on = wireless;
             shared
                 .profiles
                 .engine
-                .set_noise_floor(wireless.then(|| NoiseFloor::from_calibration(&shared.cal)));
+                .set_noise_floor(Some(NoiseFloor::from_calibration(&shared.cal)));
         }
         shared
             .profiles

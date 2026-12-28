@@ -179,11 +179,11 @@ fn snapshot(cache: &mut RoleCache, snap: &mut Snapshot) {
         snap.depth = s.distance;
         let st = &mut snap.state;
         st.pressed = mask_by_led(|k| s.pressed[k]);
-        // the depth view's "no data": a disabled sensor, or (no page) a key that has not learned its travel yet
-        // (`frontend`: rest not credible, or not yet `MIN_SPAN` of travel); a learned key has depth
+        // the depth view's "no data": a disabled sensor, or (no page) a key whose rest level is not trusted yet (held
+        // at plug-in, `frontend`); a learning key has a depth from the start (the learner's default span)
         st.has_depth = mask_by_led(|k| match s.cal.keys[k] {
             KeyCalibration::Calibrated(_) => true,
-            KeyCalibration::Fallback { .. } => s.front.learned(k).is_some(),
+            KeyCalibration::Fallback { .. } => s.front.live(k),
             KeyCalibration::Disabled => false,
         });
         let slot = s.profiles.engine.active_slot() as u8;
