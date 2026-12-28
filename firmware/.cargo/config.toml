@@ -3,7 +3,8 @@
 target-dir = "target"
 
 [target.thumbv7em-none-eabihf]
-# `cargo fw-flash` (and plain `cargo run --target thumbv7em-none-eabihf`) hands the ELF to the DFU runner.
+# `cargo fw-flash` (and plain `cargo run --target thumbv7em-none-eabihf -p lykboard-app --bin lykboard-app`) hands the
+# ELF to the DFU runner.
 runner = "tools/flash.sh"
 # Linker scripts (link.x, memory.x) are passed by app/build.rs and bootloader/build.rs.
 
@@ -25,7 +26,8 @@ fw-clippy-nobrain = "clippy --release --target thumbv7em-none-eabihf -p lykboard
 # Build the app and flash it over USB DFU (detach the running app, then download). See tools/flash.sh.
 # One firmware: `wireless` (rev C: radio, battery, power switch) is a default feature, so fw-build / fw-flash are it.
 # The two radio chips: radio-fw/README.md.
-fw-flash = "run --release --target thumbv7em-none-eabihf -p lykboard-app"
+# `--bin lykboard-app`: the package has a second binary (`lykboard-poc`, below), and `run` must be told which.
+fw-flash = "run --release --target thumbv7em-none-eabihf -p lykboard-app --bin lykboard-app"
 
 # The one-key proof-of-concept image (docs/poc-one-key.md): a separate binary of lykboard-app behind the `poc` feature.
 fw-poc-build = "build --release --target thumbv7em-none-eabihf -p lykboard-app --no-default-features --features poc --bin lykboard-poc"

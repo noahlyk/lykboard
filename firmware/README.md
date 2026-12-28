@@ -189,7 +189,7 @@ TP13 (D+, PA12), TP14 (D-, PA11), PP1 bridged, **USB-C unplugged** (with PP1 bri
 **Updates:**
 
 ```
-cargo fw-flash                          # = cargo run --release --target thumbv7em-none-eabihf -p lykboard-app
+cargo fw-flash                          # = cargo run --release --target thumbv7em-none-eabihf -p lykboard-app --bin lykboard-app
 cargo fw-flash --no-default-features --features wireless    # without the brain link
 ```
 
