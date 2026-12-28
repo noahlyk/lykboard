@@ -48,7 +48,8 @@ DM = OD - D_WIRE
 RATE = G * D_WIRE ** 4 / (8 * DM ** 3 * NA)      # N/mm
 SOLID = (NA + 2) * D_WIRE
 E_WIRE = 207000.0                                # N/mm2, music wire (G above is 79300)
-BOSS = 2.0                                       # carrier's rear boss inside the spring (pp.py seat boss), mm of spring it guides
+BOSS = M.get("PP_GUIDE_L", 2.0)                  # carrier's guide pin inside the spring (pp.py), mm of spring it guides
+SEAT = M.get("PP_SEAT_L", 2.0)                   # seat boss on the end wall, mm of spring it guides
 U_WALL = FREE - PRELOAD + (CARRIER_L - PROUD)    # same as model.PP_U_WALL
 SLOT_DEPTH = round(M["RX_L"] - M["RX_NOSE"] + U_WALL, 3) if "RX_L" in M and "RX_NOSE" in M else None
 
@@ -80,6 +81,33 @@ def buckling():
     return rows
 
 
+def guided_spans():
+    """v2: the spring runs on a pin on the carrier (BOSS long) and on a seat boss on the end wall (SEAT long): what is left unguided at each state is the span
+    between them; it is stable if shorter than 2.63 Dm / alpha (alpha 1.0 = worst, both ends of that span free)"""
+    rows = []
+    for name, comp in (("ejected", PRELOAD), ("latched", PRELOAD + PROUD), ("pushed in", PRELOAD + STROKE)):
+        length = FREE - comp
+        span = max(length - BOSS - SEAT, 0.0)
+        rows.append((name, length, span, 2.63 * DM / 1.0, span < 2.63 * DM / 1.0))
+    return rows
+
+
+def arm():
+    """snap arm of the carrier on the dongle's side-wall notch (numbers as in wireless_checks.pocket_pp): stiffness, strain, insertion and pull-out force"""
+    t, h, bend = M["PP_ARM_T"], M["PP_ARM_H"], M["PP_ARM_BEND"]
+    notch_at = M.get("RX_NOTCH_AT", 2.2)
+    L = CARRIER_L - 1.6 + notch_at
+    E, mu = 1300.0, 0.3
+    k = 3 * E * (h * t ** 3 / 12) / L ** 3
+    F = k * bend
+    b = M["PP_BUMP"]
+    a_in = math.atan(b["h"] / ((b["base"] - b["tip"]) / 2))
+    a_out = math.atan(0.55 / ((2.4 - 1.3) / 2))
+    f_in = F * (math.tan(a_in) + mu) / (1 - mu * math.tan(a_in))
+    f_out = F * (math.tan(a_out) + mu) / (1 - mu * math.tan(a_out))
+    return dict(L=L, k=k, F=F, eps=1.5 * t * bend / L ** 2, f_in=f_in, f_out=f_out, a_in=math.degrees(a_in), a_out=math.degrees(a_out))
+
+
 def depth_behind_latched_nose():
     """slot length behind the dongle's nose when it is latched: the push distance, the carrier, the spring at its shortest, one end wall"""
     return PUSH + CARRIER_L + (FREE - (PRELOAD + STROKE))
@@ -102,6 +130,10 @@ def report():
     if SLOT_DEPTH:
         print("  slot behind the latched nose: %.1f push + %.1f carrier + %.1f spring at its shortest = %.1f; pocket depth %.2f from the wall face (model RX_SLOT_DEPTH)"
               % (PUSH, CARRIER_L, FREE - PRELOAD - STROKE, depth_behind_latched_nose(), SLOT_DEPTH))
+    a = arm()
+    print("  snap arm (carrier -> dongle notch): free length %.1f, %.2f N/mm, bends %.1f mm = %.1f N sideways, strain %.1f %% (PETG about 3); push-in over the bump %.1f N (%.0f deg), "
+          "pull-out of the dongle %.1f N (%.0f deg flank); the carrier front face pushes the dongle out, the bump only holds it in"
+          % (a["L"], a["k"], M["PP_ARM_BEND"], a["F"], 100 * a["eps"], a["f_in"], a["a_in"], a["f_out"], a["a_out"]))
     # ---- buckling ----
     max_ratio = rows[2][2] / FREE
     print("  buckling: free length / mean diameter = %.1f / %.2f = %.2f; largest compression ratio (pushed in) %.1f / %.1f = %.2f"
@@ -113,6 +145,9 @@ def report():
         flag |= not ok
         print("    %-34s %5.3f %6.1f %7.2f %11.1f mm %s -> %s"
               % (label, a, l0, lam, lim, "none (stable)" if crit is None else "%.2f" % crit, "ok" if ok else "BUCKLES"))
+    print("    GUIDED (v2): pin on the carrier %.1f + seat boss %.1f, bore of the spring 2.84, pin dia %.1f:" % (BOSS, SEAT, 2 * M["PP_GUIDE_R"]))
+    for name, length, span, lim, ok in guided_spans():
+        print("      %-10s spring %.1f long, unguided span %.1f mm, worst-case limit %.1f mm (alpha 1.0) -> %s" % (name, length, span, lim, "stable" if ok else "BUCKLES"))
     guided = buckling()[0]
     unguided = buckling()[1]
     if guided[2] < guided[4] and unguided[2] < unguided[4]:

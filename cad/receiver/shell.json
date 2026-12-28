@@ -11,5 +11,9 @@
  "NOSE_S": -4.45,
  "TIP_S": -11.25,
  "DIMPLE_FROM_TAIL": 1.0,
- "DIMPLE_Z": 2.5
+ "DIMPLE_Z": 2.5,
+ "NOTCH_AT": 2.2,
+ "NOTCH_D": 0.55,
+ "NOTCH_OPEN": 2.4,
+ "NOTCH_FLOOR": 1.3
 }

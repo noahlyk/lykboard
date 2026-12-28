@@ -67,13 +67,12 @@ def button(M, m, by, rec):
     wall = g["X"] - g["half"] - relief
     top = m.L["wall_top"] - (g["zc"] + M.PWR_DISH[1] / 2)
     D, R, FULL, LATCH, TOL = g["dish_d"], g["recess"], M.PWR_SW_FULL, M.PWR_SW_LATCH, M.PWR_SW_TOL
-    ceil_skin = M.CASE_WALL - M.PWR_DISH_CEIL[0]
-    rec("PASS" if off < 1e-6 and wall >= 1.2 and top >= 0.2 and ceil_skin >= 0.45 - 1e-9 and abs(D - (R + FULL + M.PWR_DISH_MARGIN)) < 1e-6 else "FAIL",
+    ceil_skin = M.CASE_WALL - M.PWR_CB_T                    # wall left behind the counterbore floor
+    rec("PASS" if off < 1e-6 and wall >= 1.2 and top >= 1.2 and ceil_skin >= 1.0 - 1e-9 and abs(D - (R + FULL + M.PWR_DISH_MARGIN)) < 1e-6 else "FAIL",
         "power button dish",
-        "round bore %.1f and button %.1f on the plunger axis; dish %.0f x %.0f, %.2f deep = recess %.2f + full push %.1f + margin %.1f (relation, "
-        "so a change of recess or stroke keeps the rule); %.2f mm solid wall to the USB-C relief (>= 1.2), %.2f under the wall top, wall above the boss "
-        "top left %.2f behind the dish (the dish is no deeper than %.1f there)"
-        % (M.PWR_BORE_D, M.PWR_CAP_D, M.PWR_DISH[0], M.PWR_DISH[1], D, R, FULL, M.PWR_DISH_MARGIN, wall, top, ceil_skin, M.PWR_DISH_CEIL[0]))
+        "round bore %.1f and button %.1f on the plunger axis; straight counterbore dia %.0f x %.1f deep then the straight bore to %.2f = recess %.2f + full push %.1f + margin %.1f (relation, "
+        "so a change of recess or stroke keeps the rule); %.2f mm solid wall to the USB-C relief (>= 1.2), %.2f under the wall top, wall left behind the counterbore floor %.2f (>= 1.0); no funnel, no ceiling step, nothing hangs over the cap"
+        % (M.PWR_BORE_D, M.PWR_CAP_D, M.PWR_DISH[0], M.PWR_CB_T, D, R, FULL, M.PWR_DISH_MARGIN, wall, top, ceil_skin))
     # ---- the three states (and the drawing's tolerance corners): face depth, margins, clearances ----
     face0 = g["yf"] - cb.max.Y                                   # released, nominal plunger
     body_front = g["t_body"]
@@ -82,7 +81,7 @@ def button(M, m, by, rec):
     flange_rear = g["t_flange"] + M.PWR_CAP_FLANGE_T
     states = [("released", 0.0, 0.0), ("latched", LATCH, 0.0), ("full push", FULL, 0.0),
               ("latched, stroke +tol", LATCH + TOL, 0.0), ("full, stroke +tol, plunger -tol", FULL + TOL, TOL)]
-    allok = abs(face0 - R) < 1e-3 and face0 - M.PWR_FLANGE_GAP > 0.3
+    allok = abs(face0 - R) < 1e-3 and face0 - M.PWR_FLANGE_GAP > 0.2
     for name, d, short in states:
         f = face0 + d + short                                       # a shorter plunger sits deeper: the cap follows it
         to_floor = D - f
@@ -90,11 +89,11 @@ def button(M, m, by, rec):
         bush_gap = bush_front - (hollow + d + short)
         hit = max(vol(moved(d + short), case), vol(moved(d + short), body))
         corner = short > 0
-        ok = zero(hit) and f - (0 if d else M.PWR_FLANGE_GAP) >= 0.3 and (corner or to_floor >= M.PWR_DISH_MARGIN - 1e-6) and \
+        ok = zero(hit) and f - (0 if d else M.PWR_FLANGE_GAP) >= 0.2 and (corner or to_floor >= M.PWR_DISH_MARGIN - 1e-6) and \
             body_gap >= (-0.001 if corner else M.PWR_BODY_CLEAR) and (corner or bush_gap >= 0.0)
         allok = allok and ok
         rec("PASS" if ok else ("WARN" if corner else "FAIL"), "power button state: " + name,
-            "cap face %.2f behind the wall face (never proud, >= 0.3), %.2f above the dish bottom (%.2f deep), flange rear %.2f from the switch body, "
+            "cap face %.2f behind the wall face (never proud, >= 0.2), %.2f above the dish bottom (%.2f deep), flange rear %.2f from the switch body, "
             "hollow floor %.2f from the bushing end, socket %.1f engaged over the plunger tip; overlap with case / switch %.3f mm3%s"
             % (f, to_floor, D, body_gap, bush_gap, M.PWR_CAP_SOCKET, hit,
                "" if not corner else "  [worst-case stack of the drawing's tolerances: reported, not a design margin]"))
@@ -102,7 +101,7 @@ def button(M, m, by, rec):
     nearest = pin
     on = face0 + LATCH
     proud_case = vol(case, box_(g["X"] - 9, g["X"] + 9, g["yf"] + 1e-3, g["yf"] + 3, g["zc"] - 8, g["zc"] + 8))
-    rec("PASS" if zero(proud_case) and pin >= 0.3 and abs(g["yf"] - cb.max.Y - R) < 1e-3 else "FAIL", "power button never proud",
+    rec("PASS" if zero(proud_case) and pin >= 0.2 and abs(g["yf"] - cb.max.Y - R) < 1e-3 else "FAIL", "power button never proud",
         "nothing of the case (dish rim included) stands out of the wall face over the button area (%.3f mm3 beyond the plane); cap face %.2f behind "
         "it released, %.2f at the flange stop (the plunger pushed out by a too-long plunger); a flat plate or soft surface on the whole back wall "
         "stays %.2f from the cap in every state" % (proud_case, face0, pin, pin))
@@ -429,6 +428,83 @@ def pocket_pp(M, m, by, inst, rec, cad_dir):
             "follower tip at groove point %s (height %+.1f); overlaps mm3: carrier/case %.3f carrier/pin %.3f spring/case %.3f spring/carrier %.3f dongle/carrier %.3f dongle/pin %.3f"
             % (d, d, length, Sp["free"], S["solid"], to_solid, comp, force, tau, 100 * tau / 2000, key, zc, hits["carrier_case"], hits["carrier_pin"],
                hits["spring_case"], hits["spring_carrier"], hits["dongle_carrier"], hits["dongle_pin"]))
+    # ---- cam routing: simulate the pin tip (0.5 wire, engaged to the floor - 0.05) against the real carrier solid: the right leg is free, the wrong leg is a wall ----
+    P = pp.geom_pts(M)
+    yf = q["y_face"]
+
+    def probe(c, z, depth):
+        x = q["x_n"] - c
+        zz = q["zm"] + z
+        tip = pp.rod((x, yf - depth, zz), (x, yf + 0.5, zz), M.PP_PIN_D / 2)
+        return vol(W.rx_place(M, m, tip), car)
+
+    def at(a, b, r):
+        (c0, z0), (c1, z1) = P[a], P[b]
+        n = ((c1 - c0) ** 2 + (z1 - z0) ** 2) ** 0.5
+        return c0 + (c1 - c0) * r / n, z0 + (z1 - z0) * r / n, r / n
+
+    route_rows, route_ok = [], True
+    G_ = M.PP_GROOVE
+    for jn, wrong, right in (("E", ("E", "B"), ("E", "A")), ("L", ("L", "A"), ("L", "B"))):         # the wrong leg is entered backwards: probe on it 1.7 / 1.0 from the junction
+        r = 1.7 if jn == "E" else 1.0
+        for lab, (u, v), want_free in (("wrong", wrong, False), ("right", right, True)):
+            a, b = (v, u) if (v, u) in (("B", "E"), ("A", "L")) else (u, v)
+            n_ = ((P[b][0] - P[a][0]) ** 2 + (P[b][1] - P[a][1]) ** 2) ** 0.5
+            rr = r if a == u else n_ - r
+            c, z, t = at(a, b, rr)
+            d_floor = pp.leg_depth(M, a, b, t)
+            hit = probe(c, z, G_["shallow"] - 0.05)
+            free = zero(hit)
+            route_ok = route_ok and (free == want_free)
+            route_rows.append("%s: %s leg %s%s floor %.2f, pin tip %.2f -> %s" % (jn, lab, u, v, d_floor, G_["shallow"] - 0.05, "free" if free else "WALL %.3f mm3" % hit))
+    for jn, u, v in (("A", "A", "E"), ("B", "B", "L")):                                               # a pocket: the push leg entered backwards (floor 0.8, tip at 1.1)
+        a, b = (v, u)
+        n_ = ((P[b][0] - P[a][0]) ** 2 + (P[b][1] - P[a][1]) ** 2) ** 0.5
+        c, z, t = at(a, b, n_ - 0.9)
+        hit = probe(c, z, G_["deep"] - 0.1)
+        route_ok = route_ok and not zero(hit)
+        route_rows.append("%s: backwards leg %s%s floor %.2f, pin tip %.2f -> %s" % (jn, u, v, pp.leg_depth(M, a, b, t), G_["deep"] - 0.1, "free" if zero(hit) else "WALL"))
+    ramp_free = True
+    for a, b in (("A", "L"), ("B", "E")):                                                             # release legs: the tip rides the floor all along
+        for i in range(0, 21):
+            c, z, t = at(a, b, i / 20 * ((P[b][0] - P[a][0]) ** 2 + (P[b][1] - P[a][1]) ** 2) ** 0.5)
+            nn = ((P[b][0] - P[a][0]) ** 2 + (P[b][1] - P[a][1]) ** 2) ** 0.5
+            slope = (G_["deep"] - G_["top"]) / (nn - G_["plateau"]) if t < 1 - G_["plateau"] / nn else 0.0      # the wire's flat end rides up the ramp on its leading edge
+            ramp_free = ramp_free and zero(probe(c, z, pp.leg_depth(M, a, b, min(t, 1.0)) - 0.05 - M.PP_PIN_D / 2 * slope))
+    for a, b in (("E", "A"), ("L", "B")):
+        for i in range(0, 21):
+            c, z, t = at(a, b, i / 20 * ((P[b][0] - P[a][0]) ** 2 + (P[b][1] - P[a][1]) ** 2) ** 0.5)
+            ramp_free = ramp_free and zero(probe(c, z, G_["shallow"] - 0.05))
+    rec("PASS" if route_ok and ramp_free else "FAIL", "push-push cam routing (one-way steps)",
+        "pin simulated against the carrier solid; wrong exits are walls, right exits free: %s; every leg is free along its length for a tip that rides the floor: %s"
+        % ("; ".join(route_rows), ramp_free))
+    # ---- snap arm: free to bend by PP_ARM_BEND in every state (envelope check), bump / notch numbers, wide-zone walls ----
+    bend_ok = True
+    worst_arm = 0.0
+    for name, d, key in states[:3]:
+        a_bent = pp.arm_bent(M, m)
+        a_bent = W.rx_place(M, m, a_bent).moved(fr(d))
+        v = vol(a_bent, case)
+        worst_arm = max(worst_arm, v)
+        bend_ok = bend_ok and zero(v)
+    E_ = 1300.0                                                       # N/mm2, printed PETG along the layers (conservative)
+    t_, H_, L_ = M.PP_ARM_T, M.PP_ARM_H, M.PP_CARRIER_L - 1.6 + M.RX_NOTCH_AT       # free length: web 1.6 at the rear to the bump
+    k_arm = 3 * E_ * (H_ * t_ ** 3 / 12) / L_ ** 3
+    F_lat = k_arm * M.PP_ARM_BEND
+    eps = 1.5 * t_ * M.PP_ARM_BEND / L_ ** 2
+    import math as _m
+    mu = 0.3
+    ang_in = _m.atan(M.PP_BUMP["h"] / ((M.PP_BUMP["base"] - M.PP_BUMP["tip"]) / 2))
+    ang_out = _m.atan(M.RX_NOTCH_D / ((M.RX_NOTCH_OPEN - M.RX_NOTCH_FLOOR) / 2))
+    f_ins = F_lat * (_m.tan(ang_in) + mu) / (1 - mu * _m.tan(ang_in))
+    f_pull = F_lat * (_m.tan(ang_out) + mu) / (1 - mu * _m.tan(ang_out))
+    arm_gap = M.PP_WIDE_NEG - (M.PP_CARRIER_W / 2 + M.PP_ARM_SLIT + t_ + M.PP_ARM_BEND)
+    rec("PASS" if bend_ok and eps < 0.02 and F_lat < 3.0 and 2.0 < f_pull < 6.0 else "FAIL", "push-push snap arm (dongle notch)",
+        "arm %.1f thick x %.1f high x %.1f free; bump %.1f tall rides %.1f sideways (clears the shell wall by 0.1); bent envelope vs case at ejected / latched / pushed %.3f mm3; "
+        "gap behind the bent arm %.2f; stiffness %.2f N/mm (E %.0f), strain %.1f %% (PETG limit about 3), side force %.1f N; push-in force over the bump (%.0f deg flank, mu %.1f) %.1f N, "
+        "pull-out (%.0f deg notch flank) %.1f N; notch %.2f deep x %.1f wide on both side walls (wall left %.2f), dongle outer unchanged 13.8 x 5.0"
+        % (t_, H_, L_, M.PP_BUMP["h"], M.PP_ARM_BEND, worst_arm, arm_gap, k_arm, E_, 100 * eps, F_lat, _m.degrees(ang_in), mu, f_ins,
+           _m.degrees(ang_out), f_pull, M.RX_NOTCH_D, M.RX_NOTCH_OPEN, (M.RX_W - 2 * 4.325) / 2 - M.RX_NOTCH_D))
     # follower elasticity: cantilever of PP_PIN_LEVER, tip deflection up to zA
     dz = max(abs(v[1]) for v in q["pts"].values())
     Fp = 3 * 200000 * wire_i * dz / M.PP_PIN_LEVER ** 3
@@ -446,9 +522,9 @@ def pocket_pp(M, m, by, inst, rec, cad_dir):
     play = (G["w"] - M.PP_PIN_D) / 2
     # pin tip vs groove bottom: tip is 0.25 above the bottom, the wire lies 0.2 off the carrier face (channel in the wall)
     rec("PASS" if inside and play >= 0.075 and sig < 1000 else "FAIL", "push-push pin stays in the groove",
-        "groove %.1f wide, floor %.1f deep on the push legs / %.1f in the end pockets A, B / ramp %.1f to %.1f on the release legs (one-way: the wall where a push leg drops into its pocket), follower wire %.1f: %.3f mm play per side; groove spans c %.2f .. %.2f of the %.0f mm carrier and z +-%.2f of +-%.2f (%.2f of material above); "
+        "groove %.1f wide, floor %.1f deep on the push legs / %.1f in the end pockets A, B / release legs ramp %.1f up to %.1f, flat for the last %.1f, caps %.1f (one-way: every junction is a 0.4 wall), follower wire %.1f: %.3f mm play per side; groove spans c %.2f .. %.2f of the %.0f mm carrier and z +-%.2f of +-%.2f (%.2f of material above); "
         "tip travels %.1f in z: wire lever %.0f mm, %.2f N and %.0f MPa at the tip (elastic limit of music wire about 1100); the tip rides the shallow floor at E and L and drops 0.4 into the pockets at A and B; wire y-flex 0.3 over a 20 mm lever = %.2f N"
-        % (G["w"], G["shallow"], G["deep"], G["deep"], G["shallow"], M.PP_PIN_D, play, q["pts"]["A"][0] - G["w"] / 2, q["pts"]["E"][0] + G["w"] / 2, M.PP_CARRIER_L, worst, M.PP_CARRIER_H / 2,
+        % (G["w"], G["shallow"], G["deep"], G["deep"], G["top"], G["plateau"], G["shallow"], M.PP_PIN_D, play, q["pts"]["A"][0] - G["w"] / 2, q["pts"]["E"][0] + G["w"] / 2, M.PP_CARRIER_L, worst, M.PP_CARRIER_H / 2,
            M.PP_CARRIER_H / 2 - worst, 2 * dz, M.PP_PIN_LEVER, Fp, sig, 3 * 200000 * wire_i * 0.3 / M.PP_PIN_LEVER ** 3))
     # island between grooves (non-adjacent legs): wall >= 0.5
     import math

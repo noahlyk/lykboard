@@ -109,18 +109,14 @@ def probe_reach(M, m, r, dx=0.0, dz=0.0):
 
 
 def dish(M, m):
-    """the finger dish: an ellipse on the wall face sloping down to the bore"""
+    """the finger counterbore + bore: two straight round bores on the button axis (Ø PWR_DISH[0] x PWR_CB_T deep, then Ø PWR_BORE_D down to the web), and above
+    the bore, below the wall's inner face, a U channel of the same width up through the boss (the bore's top touches the PCB plane): no lip, no step above the cap"""
     g = switch_geom(M, m)
-
-    def at(t):
-        return Plane(origin=(g["X"], g["yf"] - t, g["zc"]), x_dir=(1, 0, 0), z_dir=(0, -1, 0))
-    a, b, r, d = M.PWR_DISH[0] / 2, M.PWR_DISH[1] / 2, M.PWR_BORE_D / 2, g["dish_d"]
-    face = Wire([Edge.make_ellipse(a, b, at(0.0))])
-    cone = Solid.make_loft([face, Wire([Edge.make_circle(r, at(d))])], True)
-    tool = cone + extrude(Face(face), amount=1.0, dir=(0, 1, 0))
-    depth, zmin = M.PWR_DISH_CEIL                                   # above the boss top the wall behind the dish stays (the PCB edge is just inside)
-    tool -= box(g["X"] - a - 1, g["X"] + a + 1, g["yf"] - d - 2, g["yf"] - depth, zmin, g["zc"] + b + 1)
-    return tool
+    cb = back(g, g["X"], g["zc"], -1.0, M.PWR_CB_T, M.PWR_DISH[0] / 2)
+    bore = back(g, g["X"], g["zc"], -1.0, g["dish_d"], M.PWR_BORE_D / 2)
+    inner = M.CASE_WALL
+    u = box(g["X"] - M.PWR_BORE_D / 2, g["X"] + M.PWR_BORE_D / 2, g["yf"] - g["t_web"] - 0.01, g["yf"] - inner, g["zc"], M.PWR_BOSS_TOP + 0.3)
+    return cb + bore + u
 
 
 # ---------------------------------------------------------------- receiver pocket
@@ -181,7 +177,14 @@ def receiver_shape(M, m):
     pw, ph = M.RX_PLUG
     s += box(tail - M.RX_L, shell0, yc - pw / 2, yc + pw / 2, z0 + M.RX_PLUG_Z - ph / 2, z0 + M.RX_PLUG_Z + ph / 2)
     r = M.RX_DIMPLE_R
-    for sy in (-1, 1):                                                      # latch dimple on both side walls: the dongle goes in either way up
+    if M.RX_LATCH == "pushpush":                                            # snap notch on both side walls (same on both: the dongle goes in either way up)
+        xn = shell0 + M.RX_NOTCH_AT
+        for sy in (-1, 1):
+            o, i = M.RX_W / 2 + 0.2, M.RX_W / 2 - M.RX_NOTCH_D
+            pts = [(xn + M.RX_NOTCH_OPEN / 2 + 0.2, yc + sy * o), (xn - M.RX_NOTCH_OPEN / 2 - 0.2, yc + sy * o), (xn - M.RX_NOTCH_OPEN / 2, yc + sy * M.RX_W / 2),
+                   (xn - M.RX_NOTCH_FLOOR / 2, yc + sy * i), (xn + M.RX_NOTCH_FLOOR / 2, yc + sy * i), (xn + M.RX_NOTCH_OPEN / 2, yc + sy * M.RX_W / 2)]
+            s -= prism(pts, z0 - 1, z0 + M.RX_T + 1)
+    for sy in ((-1, 1) if M.RX_LATCH != "pushpush" else ()):
         s -= Sphere(r).rotate(Axis.Y, 90).moved(Location((g["dimple_x"], yc + sy * (M.RX_W / 2 + (r - M.RX_DIMPLE_DEPTH)), g["dimple_z"])))
     s -= box(tail - 2.0, tail - 1.0, yc - 4.5, yc + 4.5, z0 + M.RX_T - 0.6, z0 + M.RX_T + 1)       # fingernail groove on both faces
     s -= box(tail - 2.0, tail - 1.0, yc - 4.5, yc + 4.5, z0 - 1, z0 + 0.6)
@@ -330,10 +333,13 @@ def rx_cut_and_add(M, m, case):
     if M.RX_LATCH == "pushpush":
         import pp
         ridge, seat, channel = pp.case_add_cut(M, m, case)
+        wadd, wcut = pp.wide_zone(M, m)
+        case += rx_place(M, m, wadd)
+        case -= rx_place(M, m, wcut)
         case += rx_place(M, m, ridge)
         case += rx_place(M, m, seat)
         case -= rx_place(M, m, channel)
-        for d in M.RX_RIB_AT:
+        for d in (6.0, 14.0):                                               # crush ribs: both in front of the arm's wide zone
             case += B(face - d - 0.5, face - d + 0.5, yc - half - 0.02, yc - half + M.RX_RIB, floor, floor + M.RX_SLOT_H * 0.8)
         return case
     # latch: free a cantilever arm in the local +y side wall (slits through the floor on both sides, one above, tip at the face)
@@ -527,7 +533,7 @@ def case_features(M, m, case):
     case += box(g["X"] - M.PWR_BOSS_HALF, g["X"] + M.PWR_BOSS_HALF, g["yf"] - M.PWR_BOSS_BACK, inner + 0.05, L["floor_top"] - 0.05,
                 M.PWR_BOSS_TOP)
     case -= dish(M, m)
-    case -= back(g, g["X"], g["zc"], g["dish_d"] - 0.1, g["t_web"] + 0.01, M.PWR_BORE_D / 2)
+    case -= back(g, g["X"], g["zc"], g["dish_d"] - 0.1, g["t_web"] + 0.01, M.PWR_BORE_D / 2)           # the bore through the web
     case -= flange_profile(M, g, g["t_web"], M.PWR_BOSS_BACK + 1, M.PWR_FLANGE_FIT)
     case = rx_cut_and_add(M, m, case)
     case = batt_add(M, m, case)

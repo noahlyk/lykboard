@@ -233,7 +233,7 @@
   "plate_window": 14.0
  },
  "split": {
-  "x": 159.6,
+  "x": 142.6,
   "lap": 8.0,
   "fit_gap": 0.2
  },
@@ -253,7 +253,7 @@
  },
  "pcb_source": {
   "files": {
-   "steno.kicad_pcb": "e4cd431c631c7f2f1ef5fd81c71866beb5fe93e6caaa08d768a905cf522988d4",
+   "steno.kicad_pcb": "0179c83668d18e64f620d6b9921836b3fff7281032e5699db5e786dc353a42f7",
    "plate.kicad_pcb": "71187cc1dbc29b544e1877141a3098cf24af3acc87836ae463c653aee8b2c482",
    "plate-outline.json": "f65021b9f6fdcfcdd8f0cf867f0bfcab81ee7915837be56c5c26a7ada9234fa2"
   },
@@ -273,7 +273,7 @@
   "step_sha256": {
    "pcb.step": "c42610403601e1419834b93ce4c3e4e51f6f6c4dc57b005e2bc0e58d8c0ed128",
    "plate.step": "a9dc442994ee853f5faf8e9129b9271c8ff77cba424eb1e3b4e6647829f63966",
-   "lykboard-assembly.step": "18af344f9ab104820409d17c9c6266f8fb0b2663837e793b5d86c06e4f52ca95"
+   "lykboard-assembly.step": "6c853acf91649e5b127c1a29f6d2f710bd1f162e61fc57eaf454cd80aa5c5327"
   }
  },
  "travel": 3.5,
@@ -283,9 +283,9 @@
    4.5
   ],
   "button_dish": [
-   14.0,
-   10.0,
-   2.849999999999977
+   8.0,
+   8.0,
+   2.6099999999999772
   ],
   "button_diameter": 5.4,
   "cell": [
@@ -339,7 +339,7 @@
    49.9
   ],
   "button_full_push": 2.0,
-  "receiver_slot_x": 209.8,
+  "receiver_slot_x": 208.8,
   "receiver_wall": "back"
  },
  "colors": {

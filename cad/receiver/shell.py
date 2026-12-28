@@ -18,7 +18,7 @@ import subprocess
 import sys
 import tempfile
 
-from build123d import (Align, Axis, Box, Color, Cylinder, Location, Sphere, export_step, export_stl, fillet,
+from build123d import (Align, Axis, Box, Color, Cylinder, Edge, Face, Location, Sphere, Vector, Wire, export_step, export_stl, extrude, fillet,
                        import_step)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -38,6 +38,8 @@ SPLIT = 0.8                   # PCB top face (the halves meet here)
 RAIL_Z = 0.82                 # top half rails sit 0.02 above the PCB top
 TONGUE_H, TONGUE_GAP = 0.8, 0.3
 PIN_D, PIN_FIT = 2.0, 0.15           # location pins: 2.0 is the smallest pin JLC3DP lists for nylon (D2.0 x H2-4); 0.15 per side in the hole
+NOTCH_AT, NOTCH_D, NOTCH_OPEN, NOTCH_FLOOR = 2.2, 0.55, 2.4, 1.3   # snap notch of the push-push eject (v2): vertical groove, full height, on BOTH side walls, centre 2.2 behind the nose face,
+                              # 0.55 deep, 2.4 wide at the surface, 1.3 at the floor (45 deg flanks).  Symmetric about the mid-plane and about the axis: the dongle stays reversible.
 TAIL_WALL = 3.3               # 1.0 wall, 1.1 groove for the tail tongue, 1.0 wall
 
 
@@ -143,6 +145,13 @@ def shell(g):
         body -= Sphere(1.0).rotate(Axis.Y, 90).moved(Location((sx * (out_x + 0.55), -(tail - 1.0), mid)))   # (rotated: OCC's boolean mishandles the seam of the plain sphere on the -x face)
     body -= box(-(out_x - 2.3), out_x - 2.3, tail - 2.0, tail - 1.0, out_z1 - 0.6, out_z1 + 1)   # fingernail groove, top face (1.0 lip behind it)
     body -= box(-(out_x - 2.3), out_x - 2.3, tail - 2.0, tail - 1.0, OUT_Z0 - 1, OUT_Z0 + 0.6)   # ... and the same on the bottom face
+    sn = nose + NOTCH_AT                                                    # notch centre (s); the collar there is solid (nose .. nose + 4.4)
+    for sx in (-1, 1):
+        o, i = out_x + 0.2, out_x - NOTCH_D
+        pts = [(sx * o, -(sn - NOTCH_OPEN / 2 - 0.2)), (sx * o, -(sn + NOTCH_OPEN / 2 + 0.2)), (sx * (out_x), -(sn + NOTCH_OPEN / 2)),
+               (sx * i, -(sn + NOTCH_FLOOR / 2)), (sx * i, -(sn - NOTCH_FLOOR / 2)), (sx * out_x, -(sn - NOTCH_OPEN / 2))]
+        v = [Vector(a, b, OUT_Z0 - 1) for a, b in pts]
+        body -= extrude(Face(Wire([Edge.make_line(v[k], v[(k + 1) % len(v)]) for k in range(len(v))])), amount=out_z1 - OUT_Z0 + 2, dir=(0, 0, 1))
     mid = (plug_hx + out_x) / 2
     # nose tongues are 0.9 wide in the middle of the collar wall (plug_hx to out_x): the wall left beside their groove is about 0.8
     # DFM (docs/manufacturing.md 3d): the two 0.9 wide nose tongues are gone (below every bureau's 1.0 wall / 0.8 feature minimum, and the
@@ -214,7 +223,8 @@ def main():
     dims = dict(W=round(outer_w, 3), T=round(outer_t, 3), L=round(length, 3), NOSE=BARE_PLUG, TAIL_S=round(d["TAIL"], 3), Z0=OUT_Z0,
                 PLUG_W=round(2 * g["PLUG_HX"], 3), PLUG_H=round(g["PLUG_ZHI"] - g["PLUG_ZLO"], 3),
                 PLUG_Z=round((g["PLUG_ZHI"] + g["PLUG_ZLO"]) / 2 - OUT_Z0, 3), NOSE_S=round(d["NOSE"], 3), TIP_S=round(g["TIP"], 3),
-                DIMPLE_FROM_TAIL=1.0, DIMPLE_Z=round((d["OUT_Z1"] - OUT_Z0) / 2, 3))
+                DIMPLE_FROM_TAIL=1.0, DIMPLE_Z=round((d["OUT_Z1"] - OUT_Z0) / 2, 3),
+                NOTCH_AT=NOTCH_AT, NOTCH_D=NOTCH_D, NOTCH_OPEN=NOTCH_OPEN, NOTCH_FLOOR=NOTCH_FLOOR)
     json.dump(dims, open(os.path.join(HERE, "shell.json"), "w"), indent=1)
     return 1 if bad else 0
 

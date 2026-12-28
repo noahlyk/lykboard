@@ -168,7 +168,7 @@ def main():
     t0 = time.time()
     extract()
     import render, stepasm
-    from build123d import export_step, export_stl
+    from build123d import Align, Compound, Cylinder, Pos, export_step, export_stl
     m = M.Model().build()
     print("real 3D models: %d placed, %d rejected %s" % (m.real_used, len(m.real_rejected), m.real_rejected[:6]))
     print("model built (%.1f s)" % (time.time() - t0))
@@ -218,12 +218,16 @@ def main():
         car = next(p["shape"] for p in m.parts if p["name"] == "pp carrier")
         q = pp.geom(M, m)
         gg = q["g"]
-        piece = m.case & wireless.lbox(M, m, q["x_w"] - 2.0, q["x_p"] + 4.0, -gg["outer"] - M.PP_WALL_EXTRA - 1.0, gg["outer"] + 1.0, m.L["floor_bot"] - 1, gg["top"] + 1.0)
+        piece = m.case & wireless.lbox(M, m, q["x_w"] - 2.0, q["x_p"] + 4.0, -(M.PP_WIDE_NEG + M.RX_SLOT_WALL) - 1.0, gg["outer"] + M.PP_WALL_EXTRA + 1.0, m.L["floor_bot"] - 1, gg["top"] + 1.0)
         for name, shp in (("pushpush-carrier", car), ("pushpush-slot-piece", piece)):
             shp.label = name
             export_step(shp, step(name + ".step"))
             stepasm.fix_timestamp(step(name + ".step"))
             export_stl(shp, stl(name + ".stl"), tolerance=0.02, angular_tolerance=0.2)
+    # one-piece printed upper spacer (owner 2026-12-28: no 1.0 spacers / thin washers to be had): STANDOFF_HEIGHT thick, OD 4.0, bore 2.3, 22 + 8 spares on one plate
+    plate = Compound(children=[Pos(6.0 * (i % 6), 6.0 * (i // 6), 0) * (Cylinder(M.SPACER_OD / 2, M.STANDOFF_HEIGHT, align=(Align.CENTER, Align.CENTER, Align.MIN))
+                                                                       - Cylinder(1.15, 3 * M.STANDOFF_HEIGHT)) for i in range(30)])
+    export_stl(plate, stl("spacer-1.30-plate.stl"), tolerance=0.01, angular_tolerance=0.1)
     print("STEP / STL written (%.1f s)" % (time.time() - t0))
 
     if "--no-renders" not in sys.argv:

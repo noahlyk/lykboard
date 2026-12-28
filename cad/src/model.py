@@ -245,19 +245,20 @@ PWR_SW_TOL = 0.2                  # the drawing's tolerance on both strokes and 
 # face, so the cap face can be recessed at most t_tip - PWR_CAP_FACE_T; the recess is DERIVED (PWR_CAP_RECESS None) and the dish depth is
 # a relation: dish_depth = recess + full push + PWR_DISH_MARGIN, so the cap face at full push always stays PWR_DISH_MARGIN above the dish bottom.
 PWR_CAP_D = 5.4                   # button diameter (limited by the PCB: the plunger axis is only 2.9 under it)
-PWR_CAP_FACE_T = 0.6              # face plate in front of the plunger tip (printable minimum)
-PWR_CAP_RECESS = None             # face behind the wall face when released = t_tip - PWR_CAP_FACE_T (0.55); a number overrides
+PWR_CAP_FACE_T = 0.84             # face plate in front of the plunger tip: a LONGER button (was 0.6), so the face sits only 0.31 behind the wall face (was 0.55)
+PWR_CAP_RECESS = None             # face behind the wall face when released = t_tip - PWR_CAP_FACE_T (0.31); a number overrides
 PWR_CAP_SOCKET = 0.2              # depth of the socket over the plunger tip (short: the hollow floor must not meet the bushing at full push)
 PWR_CAP_SOCKET_FIT = 0.10         # per side
 PWR_CAP_HOLLOW = (3.9, 3.3)       # rear cavity, clears the switch bushing over the travel (W x H)
 PWR_CAP_FLANGE_R, PWR_CAP_FLANGE_X, PWR_CAP_FLANGE_T = 3.5, 3.4, 0.55     # flange radius, side flats at +-X, thickness (top flat = the button radius)
-PWR_FLANGE_GAP = 0.15             # flange to web when released (< recess, so the face can never be proud)
+PWR_FLANGE_GAP = 0.10             # flange to web when released (< recess, so the face can never be proud)
 PWR_FLANGE_FIT = 0.2             # per side, flange in its pocket
 PWR_BORE_D = 5.8                  # bore through the web
-PWR_DISH = (14.0, 10.0)           # finger dish in the wall face: ellipse W x H, centred on the button ...
-PWR_DISH_D = None                 # ... sloping down to the bore at this depth = recess + full push + PWR_DISH_MARGIN (a number overrides)
+PWR_DISH = (8.0, 8.0)             # finger counterbore in the wall face: a straight round bore of this diameter (W x H, equal), centred on the button, PWR_CB_T deep, flat floor;
+PWR_CB_T = 1.0                    # ... then the straight 5.8 bore down to PWR_DISH_D.  No funnel, no ceiling step: nothing overhangs the cap (owner 2026-12-28)
+PWR_DISH_D = None                 # bore depth to the web = recess + full push + PWR_DISH_MARGIN (a number overrides)
 PWR_DISH_MARGIN = 0.3             # dish bottom below the cap face at full push (owner: 0.3 to 0.5)
-PWR_DISH_CEIL = (1.5, -1.3)       # above Z -1.3 (the boss top, PCB side) the dish is no deeper than 1.5: keeps 0.5 of wall
+PWR_DISH_CEIL = (1.5, -1.3)       # UNUSED since 2026-12-28 (the dish with its ceiling step is gone)
 PWR_WEB_T = 0.55                  # wall left behind the dish floor (the flange stop); the flange must stay clear of the switch body at full push
 PWR_BODY_CLEAR = 0.1              # check: flange rear to the switch body front at full push + tolerance
 PWR_BOSS_BACK = 3.5               # the wall is thickened inward (below the PCB) to this depth ...
@@ -311,6 +312,7 @@ RX_PLUG = (_RX["PLUG_W"], _RX["PLUG_H"])          # USB-C plug shell W x H (the 
 RX_PLUG_Z = _RX["PLUG_Z"]         # plug axis above the shell bottom
 RX_SHELL_TAIL, RX_SHELL_Z0 = _RX["TAIL_S"], _RX["Z0"]    # the shell STEP's frame: tail at s, bottom at z (to seat the real halves in the pocket)
 RX_DIMPLE_FROM_TAIL, RX_DIMPLE_Z, RX_DIMPLE_DEPTH, RX_DIMPLE_R = _RX["DIMPLE_FROM_TAIL"], _RX["DIMPLE_Z"], 0.45, 1.0
+RX_NOTCH_AT, RX_NOTCH_D, RX_NOTCH_OPEN, RX_NOTCH_FLOOR = _RX.get("NOTCH_AT", 2.2), _RX.get("NOTCH_D", 0.55), _RX.get("NOTCH_OPEN", 2.4), _RX.get("NOTCH_FLOOR", 1.3)  # snap notch on both side walls, mm behind the nose face
 RX_CLEAR_SIDE, RX_CLEAR_UP, RX_CLEAR_END = 0.15, 0.15, 0.15     # slot over the shell: per side, above, at the plug end (print tolerance is the open question)
 RX_SLOT_W, RX_SLOT_H, RX_SLOT_DEPTH = round(RX_W + 2 * RX_CLEAR_SIDE, 3), round(RX_T + RX_CLEAR_UP, 3), round(RX_L + RX_CLEAR_END, 3)
 RX_SLOT_X = 45.0                  # centre of the slot along the back wall, CAD X (= board x, origin at the PCB's front-left corner).  Chosen with cad/src/rx_search.py:
@@ -333,13 +335,23 @@ PP_PROUD, PP_PUSH = 5.0, 1.5      # dongle tail out of the wall face when ejecte
 PP_CARRIER_L, PP_CARRIER_W, PP_CARRIER_H = 11.0, 13.4, 4.9    # printed carrier: prongs push the shell nose, the plug passes through the window
 PP_WINDOW = (8.65, 3.4, 8.8)      # plug window in the carrier: W x H x deep (plug 8.25 x 2.40, tip 6.8 in front of the nose, +1.5 push, 0.5 gap)
 PP_C_LATCH = 3.5                  # latch notch of the groove, mm behind the carrier front
-PP_GROOVE = dict(w=0.69, depth=1.2, shallow=0.8, deep=1.2, zA=1.6, zL=0.0)           # heart cam groove on the carrier's +y side face: width, depth, A/B height, notch height
+PP_GROOVE = dict(w=0.69, depth=1.2, shallow=0.8, deep=1.2, top=0.4, plateau=0.9, zA=1.6, zL=0.0)           # heart cam groove on the carrier's +y side face: width, depth, A/B height, notch height
 PP_PIN_D, PP_PIN_LEVER = 0.5, 20.0    # steel follower wire (music wire / paperclip piece), free lever length along the wall
 PP_SPRING = dict(od=3.56, wire=0.36, free=16.0, na=12, g=79300.0)    # generic music-wire spring, family: Lee Spring LC 014 (0.140 in OD x 0.014 in wire); part number NOT verified
 PP_PRELOAD = 3.0                  # spring compression when ejected
 PP_WALL_EXTRA = 0.6               # the +y slot wall is 0.6 thicker over the pin channel
+# Snap arm (v2, 2026-12-28): the carrier is a PERMANENT part of the case pocket; the dongle shell only has a vertical notch (RX_NOTCH_*) on BOTH side walls
+# near the nose, so it stays smooth, flush and reversible.  ONE arm on the carrier's -y side (the asymmetry), root at the carrier's rear, free over its length,
+# a trapezoid bump at its tip snaps into the notch of the -y side wall (the +y side notch only serves reversibility and the cam side).
+PP_ARM_T, PP_ARM_SLIT, PP_ARM_H = 1.6, 0.5, 4.2      # arm thickness, slit between carrier body and arm (the arm bends into it), arm height (z)
+PP_ARM_TIP = 3.8                  # arm tip beyond the carrier front face (bump centre at RX_NOTCH_AT, tip = bump + 1.2 + 0.4)
+PP_BUMP = dict(base=2.4, tip=0.6, h=0.8, z=4.0)       # bump on the arm: base width, tip width, height above the arm face, height (z)
+PP_GUIDE_R, PP_GUIDE_L, PP_SEAT_L = 1.3, 4.0, 2.0      # spring guide: pin on the carrier (r 1.3 in the spring's 1.42 inner radius, 4.0 long) and seat boss on the end wall (2.0): the spring is guided at both ends
+PP_ARM_BEND = 0.6                 # sideways deflection while the bump rides over the shell wall (0.5 wall + 0.1)
+PP_ARM_PLAY = 0.15                # arm (bent) to pocket wall
+PP_WIDE_NEG = round(PP_CARRIER_W / 2 + PP_ARM_SLIT + PP_ARM_T + PP_ARM_BEND + PP_ARM_PLAY, 3)    # half width of the pocket over the arm's zone, -y side: 9.6
 PP_U_WALL = PP_SPRING["free"] - PP_PRELOAD + (PP_CARRIER_L - PP_PROUD)     # shell nose face to the spring seat on the end wall: 19.0
-PP_SLOT_X = 209.8                 # centre of the pushpush pocket: middle of the free stretch 196.8 .. 222.8 between standoffs H6 and H4 (26 wide; the other stretch is 51.3 .. 68.3, middle 59.8)
+PP_SLOT_X = 208.8                 # centre of the pushpush pocket: middle of the free stretch 196.8 .. 222.8 between standoffs H6 and H4 (26 wide; the other stretch is 51.3 .. 68.3, middle 59.8)
 if RX_LATCH == "pushpush":
     RX_SLOT_DEPTH = round(RX_L - RX_NOSE + PP_U_WALL, 3)
     RX_SLOT_X = PP_SLOT_X

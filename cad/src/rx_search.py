@@ -92,7 +92,8 @@ def evaluate(m, xc, obs, feats):
     half = M.RX_SLOT_W / 2 + M.RX_SLOT_WALL
     yb = m.case_box[3]
     extra = M.PP_WALL_EXTRA if M.RX_LATCH == "pushpush" else 0.0          # the push-push variant thickens the CAD -X wall
-    foot = (xc - half - extra, xc + half, yb - M.RX_SLOT_DEPTH - M.RX_SLOT_WALL, yb)
+    wide = (M.PP_WIDE_NEG + M.RX_SLOT_WALL - half) if M.RX_LATCH == "pushpush" else 0.0   # the push-push pocket is wider on the arm side (CAD +X)
+    foot = (xc - half - extra, xc + half + wide, yb - M.RX_SLOT_DEPTH - M.RX_SLOT_WALL, yb)
     res = []
     for n, kind, d in obs:
         if kind == "rect":
