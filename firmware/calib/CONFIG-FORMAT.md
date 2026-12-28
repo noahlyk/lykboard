@@ -59,7 +59,8 @@ is a keymux field, below).
     },
     leds: ( enabled: true, brightness: 160, mode: Reactive, idle_minutes: 10, sync: Gapped, cap_ma: 120,
             colors: { "gaming": "ff1800", ... } ),
-    calibration: { R1C1: (rest: 1990, bottom: 3100, noise: 4, noise_bottom: 12), R1C2: Disabled, ... },  // read only
+    calibration: { R1C1: (rest: 1990, bottom: 3100, noise: 4, noise_bottom: 12), R1C2: Disabled,
+                   R1C13: NoSwitch(rest: 1888, bottom: 503), ... },  // read only
 )
 ```
 
@@ -74,7 +75,9 @@ is a keymux field, below).
   added; `priority` is a number (higher sits above, base is 0).
 - **Calibration is read only.** `apply` and `edit` never change it; if the file's numbers differ from the board's
   they say "calibration: N keys differ; not applied". The board writes it itself as keys lock in
-  (`docs/USAGE.md` "Calibration"); `lykboard-calib wipe` and `calibrate` change it on purpose.
+  (`docs/USAGE.md` "Calibration"); `lykboard-calib wipe`, `calibrate` and `calibrate noswitch` change it on purpose.
+  `NoSwitch(rest, bottom)` is a key marked as having no switch fitted (a fixed calibration, never learned; `calibrate
+  noswitch --clear KEY` undoes it).
 - **Depths** (`actuation`, `release_point`, `rt_press`, `rt_release`, `top_deadzone`, `bottom_deadzone`, a bind's
   `depth`) are millimetres when written with a decimal point (`1.40`, 0.00-3.50: the Jade's 3.5 mm travel, linear
   over each key's calibrated or learned range) or thousandths of the key's travel when written as a whole number

@@ -708,6 +708,8 @@ calib status        # per key; a clipping margin near 0 = sensor saturates
 calib info          # firmware version, calibration state, scan time
 calib calibrate     # optional fast path: hands off about 4 s, press every key to the bottom once, then flick keys
 calib calibrate save  # partial save of a running calibration: every rest, the bottoms of keys pressed and leant on
+calib calibrate noswitch R1C13 R3C3   # keys with no switch fitted: a fixed calibration, never type without a magnet
+calib calibrate noswitch --clear R1C13  # a switch was fitted: the key learns again
 calib reset         # erase the calibration (same as `calib wipe` for every key)
 ```
 
@@ -752,6 +754,18 @@ presses, and once it is sure it **locks in**: the values are saved and the key s
   was kept ("Partial save: rest for 76 keys, bottom for 12; the rest keep their old calibration"). Cancelled during
   the countdown or the rest step, nothing is saved. If too many keys never register, the page and `calib calibrate`
   do a partial save the same way. The last key gets the same 1.5 s lean as the others before a full save.
+
+**Keys with no switch fitted** (a partly built board): `calib calibrate noswitch KEY...` (or "No switch fitted" in a
+key's details on the WebHID page) gives them a fixed calibration, rest 1.5 V and bottom 0.4 V (`--rest-mv`,
+`--bottom-mv`; converted with the board's measured 3V3A). A bare sensor reads about half the supply, above that rest,
+so the key reads no depth and never types; only a magnet held right at the sensor (the pole that pulls the reading
+down) moves it into its travel. It is stored at once, nothing learns it, its rest level never drifts, `calib calibrate` does not wait for it
+(press it there with a switch fitted and it is measured like any other key), and a partial save keeps it. A key that
+reads within about 50 mV of that rest or below it (a switch or a magnet is there) is refused unless `--force`; when
+its bare reading is only a little above 1.5 V the refusal names a lower `--rest-mv` that fits it (the page offers
+"Mark it with a 1.40 V rest").
+`calib calibrate noswitch --clear KEY...` (or untick it on the page) sends it back to learning once a switch is in.
+`calib status` and `calib learn` show "no switch", `calib config dump` writes `NoSwitch(rest: .., bottom: ..)`.
 
 A key whose plug-in reading is not a fitted sensor's (below 1300 or above 2648 counts, or noisier than 48 counts) is
 `DISABLED` until the next plug-in. A key held down while plugging in stays silent until it is let go (or has sat still
