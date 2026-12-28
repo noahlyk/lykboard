@@ -205,6 +205,8 @@ impl Board {
                 }
             }
         }
+        // auto rapid trigger follows the layers now on, as the scan task does it
+        self.svc.sync_rt(&self.kb, boot);
         while let Some(e) = self.kb.take_event() {
             if let BoardEvent::Cmd { id, down } = e
                 && self.svc.dry.command(id, down, self.ms)

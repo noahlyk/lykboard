@@ -143,8 +143,9 @@ An ack is `[cmd, 0, detail lo, detail hi, 0...]`.
   used by depth wins only. A pair needs two different keys (an off pair may be anything valid); a key may be in at most
   one pair that is not off, per slot. Turning a pair off frees its keys.
 - **ActivateProfile** (protocol 5): applied at the next scan, with keys held or not (a key that is down keeps what it
-  latched at key-down, a held layer key keeps its layer; the rapid-trigger state of every key is re-seeded from its
-  depth, so a held key's release comes from the new profile's thresholds, once); refused with status 12
+  latched at key-down, a held layer key keeps its layer, and a key that is down keeps the thresholds of the profile it
+  went down in until it is fully up and above the new release point, so the switch neither releases it nor presses it
+  again); refused with status 12
   while an on-board profile key holds the override, unless byte 2 is 1 (a window or focus change on the host), which
   ends the override. In the **raw** profile entered on the board (Fn + Space three taps in a row, `rawgesture.rs`)
   byte 2 does not end the override either: only Fn + Space (or the top-left key) takes the board out. Older firmware ignores byte 2. Slots 0 / 1 also set the game mode on / off. The switch is
@@ -236,9 +237,12 @@ Interaction examples (last input wins, A deeper than B throughout):
 3. Depth wins: with both on, a key does not take over because rapid trigger turned it on; only depth decides, with the
    band. When the winner's rapid trigger releases it, the other key, if on, is output.
 
-**Profile switch and live edits**: at the next scan boundary each key whose parameters changed is re-seeded from its
-current depth (a key still beyond the new release point stays down, a key not beyond the new actuation point is up; no
-release or press is emitted just for the switch, but a key that no longer qualifies releases), pairs whose
+**Profile switch and live edits**: at the next scan boundary each key whose parameters changed takes them. On a **slot
+switch** a key that is down (or in its rapid trigger zone) is held over: it keeps the thresholds it went down with until
+it is up and back above the new release point (`Engine::held_over`), so the switch never releases or presses it. On an
+**edit** of the active slot a changed key is re-seeded from its current depth (a key still beyond the new release point
+stays down, a key not beyond the new actuation point is up; no release or press is emitted just for the edit, but a key
+that no longer qualifies releases), a held-over key excepted; pairs whose
 configuration changed restart from scratch (both keys on at once count as pressed in the same scan).
 
 ## Flash and save

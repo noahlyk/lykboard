@@ -9,10 +9,14 @@
 //!
 //! Profile management stays out of the per-key work: `activate`, edits to the active slot and `load_defaults` only
 //! mark the engine; the first thing `process` does is two flag tests and, if something is pending, `compile`: it
-//! precomputes every key's thresholds and scaler and the list of active pairs from the new slot, and re-seeds the
-//! state of the keys and pairs that changed (`KeyState::resync`: a key still held beyond its new release point stays
-//! down, nothing is released or pressed just because the profile changed). So a scan always runs entirely on one
-//! configuration, and switching costs one O(keys + pairs) pass between two scans, never inside one.
+//! precomputes every key's thresholds and scaler and the list of active pairs from the new slot. A key that is down
+//! (or in its rapid trigger zone) when the **slot** changes keeps the thresholds it went down with until it is up
+//! again and back above the new slot's release point ("held over"), as a keymux key keeps the action it latched: a
+//! switch never releases a held key, and never presses it again (a light press in gaming, 12 %, is not let go by
+//! typing's 35 % release point and pressed again at its 40 % actuation). An **edit** of the active slot re-seeds the
+//! state of the keys and pairs it changed (`KeyState::resync`: a key still held beyond its new release point stays
+//! down), except a key still held over. So a scan always runs entirely on one configuration, and switching costs one
+//! O(keys + pairs) pass between two scans, never inside one.
 //!
 //! Extras (`extras`): in analog WASD mode the four WASD keys send no keyboard output and their scaled depths become the
 //! left stick (`gamepad()`); depth binds add taps to the keyboard report (`taps()`), optionally muting the key's own
@@ -81,6 +85,9 @@ pub struct Engine {
     confirm: bool,
     /// Rapid trigger said "pressed" at the previous scan (confirm mode).
     seen: [bool; NUM_KEYS],
+    /// Keys still on the thresholds of the slot they went down in (see the module), and whether any is.
+    held_over: [bool; NUM_KEYS],
+    any_held_over: bool,
     /// Pressed and confirmed (confirm mode), what SOCD sees.
     conf: [bool; NUM_KEYS],
 }
@@ -118,6 +125,8 @@ impl Engine {
             confirm: false,
             seen: [false; NUM_KEYS],
             conf: [false; NUM_KEYS],
+            held_over: [false; NUM_KEYS],
+            any_held_over: false,
         };
         e.compile(None);
         e
@@ -347,6 +356,10 @@ impl Engine {
     fn apply_allow(&mut self) {
         let mut left = false;
         for i in 0..NUM_KEYS {
+            // a held-over key takes its whole configuration, rapid trigger included, once it is up
+            if self.held_over[i] {
+                continue;
+            }
             let want = self.rt_wanted(i);
             if self.cfg[i].rapid_trigger != want {
                 if self.rt[i].idle() {
@@ -359,19 +372,60 @@ impl Engine {
         self.allow_dirty = left;
     }
 
+    /// Key `i`'s configuration in the active slot as things are now: its parameters, the noise floor, its rapid
+    /// trigger mode.
+    fn key_cfg(&self, i: usize) -> RtConfig {
+        let k = self.slots[self.active].keys[i].to_rt();
+        let mut c = self.noise.as_ref().map_or(k, |floor| floor.apply(i, k));
+        c.rapid_trigger = self.rt_wanted(i);
+        c
+    }
+
+    /// Whether key `i` still runs on the thresholds of the slot it went down in (see the module).
+    pub const fn held_over(&self, i: usize) -> bool {
+        i < NUM_KEYS && self.held_over[i]
+    }
+
+    /// The held-over keys that are up again, and back above the active slot's release point, take its
+    /// configuration (so the new thresholds cannot press a key on its way up). Before the scan's samples.
+    fn apply_held_over(&mut self, depths: &[u16; NUM_KEYS]) {
+        let mut left = false;
+        for i in 0..NUM_KEYS {
+            if !self.held_over[i] {
+                continue;
+            }
+            let new = self.key_cfg(i);
+            let scaler = Scaler::new(&new);
+            let d = scaler.apply(depths[i]);
+            if self.rt[i].idle() && d <= new.reset_point() {
+                self.held_over[i] = false;
+                self.cfg[i] = new;
+                self.scaler[i] = scaler;
+                self.rt[i].resync(&new, d);
+            } else {
+                left = true;
+            }
+        }
+        self.any_held_over = left;
+    }
+
     /// Compiles the active slot into the running configuration. With `reseed = Some((depths, all))`, keys and pairs
     /// that differ from the old configuration (every one if `all`) get their state re-seeded from `depths`.
     fn compile(&mut self, reseed: Option<(&[u16; NUM_KEYS], bool)>) {
-        let want: [bool; NUM_KEYS] = core::array::from_fn(|i| self.rt_wanted(i));
         self.allow_dirty = false;
-        let slot = &self.slots[self.active];
+        let switched = reseed.is_some_and(|(_, all)| all);
+        self.any_held_over = false;
         for i in 0..NUM_KEYS {
-            let mut new = self.noise.as_ref().map_or_else(
-                || slot.keys[i].to_rt(),
-                |floor| floor.apply(i, slot.keys[i].to_rt()),
-            );
-            new.rapid_trigger = want[i];
+            let new = self.key_cfg(i);
             let changed = new != self.cfg[i];
+            // A key that is down when the slot changes stays on what it went down with, until it is up
+            if reseed.is_some() && changed && !self.rt[i].idle() && (switched || self.held_over[i])
+            {
+                self.held_over[i] = true;
+                self.any_held_over = true;
+                continue;
+            }
+            self.held_over[i] = false;
             self.cfg[i] = new;
             self.scaler[i] = Scaler::new(&new);
             if let Some((depths, all)) = reseed
@@ -381,6 +435,7 @@ impl Engine {
                 self.rt[i].resync(&new, d);
             }
         }
+        let slot = &self.slots[self.active];
         self.n_active = 0;
         for p in 0..MAX_SOCD_PAIRS {
             let new = slot.socd[p];
@@ -433,6 +488,9 @@ impl Engine {
         }
         if self.allow_dirty {
             self.apply_allow();
+        }
+        if self.any_held_over {
+            self.apply_held_over(depths);
         }
         if self.confirm {
             self.scan_confirmed(depths);

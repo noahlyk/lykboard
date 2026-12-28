@@ -81,26 +81,28 @@ fn a_held_key_keeps_its_action_across_a_host_switch_and_releases_once() {
     assert_eq!(edges(&b.reports, key::Z), (1, 1));
 }
 
+/// keymux's held key keeps what it latched until it is let go; here that includes the thresholds: a key down at the
+/// switch comes up by the profile it went down in, and the new profile's thresholds take it once it is fully up.
 #[test]
-fn the_new_profiles_actuation_and_release_decide_when_a_held_key_comes_up() {
+fn a_held_key_comes_up_by_the_thresholds_it_went_down_with() {
     let mut b = board_with_different_profiles();
     b.set_depth(E, 1000);
     assert_eq!(b.reports, [vec![key::E]]);
     assert_eq!(b.host(GAMING), Status::Ok);
-    // typing's rapid trigger would have let go after 6 % of the way up; gaming has none, it releases at 70 %
+    b.wait(5);
+    assert_eq!(b.reports, [vec![key::E]], "not let go by the switch");
+    // gaming would hold it down to 70 %; typing's rapid trigger lets go after 6 % of the way up
     b.set_depth(E, 900);
-    b.set_depth(E, 700);
-    assert_eq!(
-        b.reports,
-        [vec![key::E]],
-        "still down above gaming's release point"
-    );
-    b.set_depth(E, 650);
     assert_eq!(
         b.reports,
         [vec![key::E], vec![]],
-        "released once, by the new thresholds"
+        "released once, by the thresholds it went down with"
     );
+    b.set_depth(E, 700);
+    b.set_depth(E, 300);
+    b.set(E, false);
+    b.wait(5);
+    assert_eq!(b.reports.len(), 2, "nothing more on the way up");
     // pressing again needs gaming's 80 % and is gaming's key
     b.set_depth(E, 750);
     assert_eq!(b.reports.len(), 2, "not yet");
@@ -113,8 +115,11 @@ fn the_new_profiles_actuation_and_release_decide_when_a_held_key_comes_up() {
     assert_eq!(b.reports.last(), Some(&vec![]));
 }
 
+/// A light press in gaming (12 %) held through a switch to typing (release 35 %, actuation 40 %): typing's
+/// thresholds would let it go at the switch and press it again at 40 % (a second key-down, which on the game mode
+/// key was a second game mode change). It stays one press.
 #[test]
-fn a_held_key_below_the_new_release_point_releases_exactly_once_at_the_switch() {
+fn a_light_press_held_into_typing_is_neither_let_go_nor_pressed_again() {
     let mut b = board_with_different_profiles();
     // E is the odd one out; W has gaming's default feel
     let w = "R3C3"; // W
@@ -122,18 +127,24 @@ fn a_held_key_below_the_new_release_point_releases_exactly_once_at_the_switch() 
     b.set_depth(w, 300); // gaming actuates at 12 %
     assert_eq!(b.reports, [vec![key::W]]);
     assert_eq!(b.host(TYPING), Status::Ok);
-    // typing's release point is 35 % and its actuation 40 %: the key at 30 % is let go once ...
+    assert_eq!(b.reports, [vec![key::W]], "held through the switch");
+    for d in [350, 380, 500, 900] {
+        b.set_depth(w, d);
+    }
+    assert_eq!(
+        b.reports,
+        [vec![key::W]],
+        "not pressed again past typing's 40 %"
+    );
+    b.set(w, false);
+    b.wait(10);
     assert_eq!(b.reports, [vec![key::W], vec![]]);
-    // ... and is not pressed again by anything until it goes past 40 %
-    b.set_depth(w, 350);
-    b.set_depth(w, 380);
+    assert_eq!(edges(&b.reports, key::W), (1, 1));
+    // the next press is typing's: 40 %
+    b.set_depth(w, 300);
     assert_eq!(b.reports.len(), 2);
     b.set_depth(w, 500);
     assert_eq!(b.reports.last(), Some(&vec![key::W]));
-    b.set(w, false);
-    b.wait(10);
-    assert_eq!(b.reports.last(), Some(&vec![]));
-    assert_eq!(edges(&b.reports, key::W), (2, 2));
 }
 
 #[test]

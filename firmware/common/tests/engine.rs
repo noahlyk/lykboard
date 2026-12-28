@@ -332,15 +332,32 @@ fn activation_is_deferred_to_the_next_scan_and_ram_only() {
         "the running configuration has not changed yet"
     );
     s.scan();
-    assert_eq!(*s.e.running_config(A).unwrap(), KeyParams::steno().to_rt());
+    assert_eq!(*s.e.running_config(B).unwrap(), KeyParams::steno().to_rt());
+    assert_eq!(
+        *s.e.running_config(A).unwrap(),
+        KeyParams::typing().to_rt(),
+        "a key held through the switch keeps what it went down with"
+    );
+    assert!(s.e.held_over(A) && !s.e.held_over(B));
+    s.walk(A, 0);
+    s.scan();
+    assert_eq!(
+        *s.e.running_config(A).unwrap(),
+        KeyParams::steno().to_rt(),
+        "up: the new slot's"
+    );
+    assert!(!s.e.held_over(A));
     assert_eq!(s.e.activate(NUM_SLOTS), Err(ProfileError::BadSlot));
     assert_eq!(s.e.active_slot(), 2, "a refused activation changes nothing");
 }
 
+/// keymux's rule for a key held through a layer change (it keeps the action it latched, until it is let go), for
+/// the thresholds: a key down when the slot changes is judged by the slot it went down in until it is up again, so
+/// a switch never releases a held key or presses it a second time.
 #[test]
-fn switching_keeps_a_held_key_that_is_still_valid_and_releases_one_that_is_not() {
+fn a_key_held_through_a_switch_keeps_its_thresholds_until_it_is_up() {
     let mut s = Sim::new();
-    // typing: key A at 500 is pressed. Gaming has a lower release point (80): still held.
+    // typing: key A at 500 is pressed. Gaming has a lower release point (80): held, on typing's 350
     s.walk(A, 500);
     assert!(s.scan()[A]);
     s.e.activate(0).unwrap();
@@ -348,14 +365,76 @@ fn switching_keeps_a_held_key_that_is_still_valid_and_releases_one_that_is_not()
         s.scan()[A],
         "held through the switch, no release/press glitch"
     );
-    // steno: actuation 900, so a key at 500 is not pressed in steno: released at the switch
+    // steno: actuation 900, a key at 500 would not be pressed there: still held, it went down in typing
     s.e.activate(2).unwrap();
-    assert!(!s.scan()[A]);
-    // and a key at the bottom is pressed in steno right away
-    s.walk(B, 1000);
-    assert!(s.scan()[B]);
+    assert!(s.scan()[A]);
+    assert!(s.e.held_over(A));
+    // let go at typing's release point (35 %, 350 after the dead zones), not before
+    let out = s.walk(A, 300);
+    let up = out
+        .iter()
+        .position(|&o| !o)
+        .expect("released on the way up");
+    assert!(out[up..].iter().all(|&o| !o), "released once: {out:?}");
+    // typing's rapid trigger (6 % up from the deepest point), not steno's 85 % release point
+    let released_at = 499 - up as u16;
+    assert!(
+        (430..=460).contains(&released_at),
+        "typing's rapid trigger: {released_at}"
+    );
+    // up again and below steno's release point: steno's thresholds from now on
+    s.walk(A, 0);
+    assert!(!s.e.held_over(A));
+    assert_eq!(*s.e.running_config(A).unwrap(), KeyParams::steno().to_rt());
+    // a key pressed in steno is read by steno's thresholds
+    assert!(!s.walk(B, 850).contains(&true), "steno's 90 %");
+    assert!(s.walk(B, 1000).contains(&true));
     s.e.activate(1).unwrap();
-    assert!(s.scan()[B], "typing: still deep");
+    assert!(s.scan()[B], "typing: still held");
+}
+
+/// A light press in gaming (12 %) through a switch to typing (40 % actuation, 35 % release): neither let go at the
+/// switch nor pressed again when it goes on past 40 %, and nothing on the way up.
+#[test]
+fn a_light_press_held_into_a_deeper_profile_is_one_press() {
+    let mut s = Sim::new();
+    s.e.activate(0).unwrap();
+    s.scan();
+    let mut out = s.walk(A, 250);
+    s.e.activate(1).unwrap();
+    out.extend(s.walk(A, 700));
+    out.extend(s.walk(A, 0));
+    let edges = out.windows(2).filter(|w| w[0] != w[1]).count();
+    assert_eq!(edges, 2, "one press, one release");
+    assert!(!s.e.held_over(A));
+    assert_eq!(
+        s.e.running_config(A).unwrap().actuation,
+        400,
+        "typing's now"
+    );
+}
+
+/// A key that was released under the old slot's thresholds and sits between the new slot's release and actuation
+/// points (gaming's 8 % and 12 %) keeps waiting: the new thresholds would press it on its way up.
+#[test]
+fn a_held_over_key_on_its_way_up_is_not_pressed_by_the_new_thresholds() {
+    let mut s = Sim::new();
+    s.walk(A, 600);
+    s.e.activate(0).unwrap();
+    s.scan();
+    let out = s.walk(A, 110);
+    assert_eq!(
+        out.windows(2).filter(|w| w[0] != w[1]).count(),
+        1,
+        "released once"
+    );
+    for _ in 0..5 {
+        assert!(!s.scan()[A]);
+    }
+    assert!(s.e.held_over(A), "not above gaming's release point yet");
+    assert!(!s.walk(A, 0).contains(&true));
+    assert!(!s.e.held_over(A));
+    assert!(s.walk(A, 200).contains(&true), "gaming's 12 % now");
 }
 
 #[test]
