@@ -396,6 +396,25 @@ espflash write-bin 0x3000000 lexicon.bin      # 64 MB flash: 0x1000000
 A dictionary over 10.9 MB does not fit over the link either (the packer says so): `espflash write-bin 0x520000
 dict.bin`.
 
+### Editing the dictionary live
+
+An edit does not need a new `dict push`: the brain keeps a small overlay in front of the packed dictionary (about 700
+entries, kept through power-off) and types an edited outline from the next stroke. keymux will do this by itself from
+your steno folder when it supports it (`docs/board-sync.md`); until then, by hand:
+
+```
+calib dict put KAT/HROG catalogue     # outline as in your dictionary files, then the text
+calib dict del TKOG                   # hide an outline (also the packed dictionary's)
+calib dict revert TKOG                # back to the packed dictionary's
+calib dict get KAT/HROG               # what it types now, and from where
+calib dict list                       # every overlay entry, oldest first
+calib dict overlay status             # entries, room left, which packed dictionary is under it
+calib dict overlay clear              # after a new dict push that has the edits
+```
+
+One edit takes a few milliseconds. When the overlay is full (`full` from `put`), pack and `dict push` again, then
+`dict overlay clear`. `brain recover` clears the overlay too.
+
 ## Wireless: the dongle and three Bluetooth hosts
 
 **Written from the design and host tests. Nothing here has run on a board; the keys, the blinks and the timings below are

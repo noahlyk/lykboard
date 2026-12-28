@@ -534,7 +534,7 @@ fitted), `NoBrain` (15) to updates and the ROM loader. Without keymux nothing wa
 | 0x86 | StenoCommand | (board to host) `[1]` more `[2]` kind (0 engine) `[3]` len `[4..]` UTF-8 (`run:browser`) | none |
 | 0x87 | UnicodeMode | `[1]` 0 ascii, 1 linux, 2 windows, 3 mac, 0xFF only ask (saved on the board; used without keymux) | `[2]` mode |
 | 0x88-0x8C | DictStatus, DictWrite, DictGet, DictList, DictClear | the brain's dictionary overlay: [`docs/board-sync.md`](../../docs/board-sync.md) "Reports" | `[2]` brain code `[3]` request id, then fields |
-| 0x8D | SettingsFingerprint | `[1]` id | `[2]` 0 `[3]` id `[4..8]` CRC-32 of the stored settings (calibration excluded) `[8..12]` image sequence `[12]` bit 0 stored |
+| 0x8D | SettingsFingerprint | `[1]` id | `[2]` 0 `[3]` id `[4..8]` FNV-1a hash of the stored settings (calibration excluded) `[8..12]` image sequence `[12]` bit 0 stored |
 | 0x8E | Stroke | (board to host, during a full dictionary push with `STROKE_HANDOFF` agreed) `[2..6]` stroke bits `[6]` repeat `[7..11]` board ms | none |
 
 **Capabilities** (hello `[2..6]`; a job runs only when both sides set its bit): bit 0 `CMD` keys, 1 profile

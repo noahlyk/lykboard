@@ -1,7 +1,9 @@
 # Board sync: keymux and the lykboard over the handshake
 
-Status: spec. Phase 1 (lykboard repo: brain, F723, `lykboard-calib`) is implemented and host-tested as marked;
-phase 2 (keymux) is to be written against this. Tag-team version 3. All numbers little-endian.
+Status: phase 1 (lykboard repo: brain, F723, `lykboard-calib`) implemented and host-tested
+(`brain-core/tests/overlay.rs`, `brain-core/tests/update_blocks.rs`, `calib/src/brain.rs` tests through the board's
+handler, the SPI link and the brain, `protocol/src/dict.rs`, `common/tests/store.rs`); not yet run on the board.
+Phase 2 (keymux) is to be written against this. Tag-team version 3. All numbers little-endian.
 
 What it covers, in the order keymux runs it on connect:
 
@@ -77,9 +79,10 @@ settings.
 |---|---|---|---|
 | 0x8D | SettingsFingerprint | `[1]` id | `[1]` status `[2]` 0 `[3]` id `[4..8]` fingerprint `[8..12]` the stored image's sequence number `[12]` flags (bit 0 an image is stored) |
 
-The fingerprint is a CRC-32 over the newest stored settings image's profile, keymap, LED and knob pages and its
+The fingerprint is a 32-bit FNV-1a hash over the newest stored settings image's profile, keymap, LED and knob pages and its
 board setting and flag bytes, without the calibration page (`steno_common::store::settings_fingerprint`); 0 when
-nothing is stored. It changes with every save that changes a setting, from any source (keymux, `lykboard-calib`, a
+nothing is stored (not a CRC-32: each page ends in its own CRC-32, and a CRC-32 over data followed by its CRC is the
+same for any data). It changes with every save that changes a setting, from any source (keymux, `lykboard-calib`, a
 key on the board, the recovery combo), and not with RAM-only edits (keymux always saves).
 
 **keymux side** (phase 2): it keeps per board serial `{fingerprint, block_hash}` from its last apply.
@@ -232,7 +235,8 @@ it was given in DictStatus or DictWrite plus its uptime since; 0 when it has had
 | answer back to the host | the next transfer and IN report, under 1 ms |
 | **one edit, end to end** | **about 2-5 ms** (computed); a compaction adds about 0.3 s, once per ~28 KB of edits |
 
-The F723 gives a request 3 s before answering `TIMEOUT`.
+The F723 gives a request 3 s before answering `TIMEOUT`, and keeps the SPI link patient meanwhile (a brain busy
+compacting is not a lost brain). Strokes struck during a compaction wait for it.
 
 ### Board-side edits
 
