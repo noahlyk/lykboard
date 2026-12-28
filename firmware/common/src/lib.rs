@@ -44,6 +44,7 @@ pub mod engine;
 pub mod extras;
 pub mod filter;
 pub mod flash_layout;
+pub mod fnlight;
 pub mod frontend;
 pub mod gamepad;
 pub mod health;

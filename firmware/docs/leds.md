@@ -176,6 +176,7 @@ Lowest priority first; higher rows draw over lower ones.
 | error | whole board red, 4 Hz, 3 s: scan failure (all keys released), a failed flash write |
 | bootloader request (Fn+B, `calib bootloader`) | white / blue at 8 Hz for the 45 ms before the reboot (about one frame; the bootloader itself keeps the LEDs off: the reset drops `LED_EN`) |
 | test pattern | whole board, 15 s, `leds test` |
+| rescue light (Fn tapped twice, pressed again and held) | replaces the mode base, steno look and depth view: the Fn layer's keys in their usual colours, the LED keys white, the rest dark, at no less than brightness 96 (`engine::RESCUE_BRIGHTNESS`), with the LEDs off, at 0, in `dark` mode or idle too. Letting go shows what was there; no setting changes and nothing is saved. Still needs a configured, awake USB (off the cable: the power tier allowing LEDs) and stays under the current cap. About 89 mA estimated, 46 mA of it the 76 chips at rest (48 mA in raw, which has no Fn layer keys to show). While held, brighter and LEDs on / off switch the LEDs visibly back on (from below 96, brighter goes to 120), and that stays. The Fn taps count as key activity, so idle-faded LEDs are awake afterwards |
 
 Alerts, calibration states, test patterns and the depth view are drawn at a brightness of at least 160 so they show at
 low settings.

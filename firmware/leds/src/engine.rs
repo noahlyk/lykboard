@@ -22,6 +22,11 @@
 //! In the steno slot the base (1) is [`crate::steno_look`]: only the steno keys lit, in keymux's overlay colours, the
 //! stroke being built at their full level (keys that are not steno keys stay dark, without glow or modifier white).
 //!
+//! The rescue light ([`Inputs::rescue`], Fn tapped twice and held) powers the LEDs at no less than
+//! [`RESCUE_BRIGHTNESS`] whatever the settings and the idle limit say, and replaces 1 (and the depth view) with: the
+//! keys that do something on the layer in their usual colours, the LED keys ([`Inputs::led_keys`]) white, the rest
+//! dark. It changes nothing that lasts, so letting go shows exactly what would have shown without it.
+//!
 //! The depth view ([`Inputs::depth_view`], off unless asked for) replaces 1-4 (the calibration-needed indicator
 //! too): every key shows its own travel, red at rest to green at the bottom ([`depth_colour`]), or a dim blue when it
 //! has no usable depth. Calibration while it runs, alerts and test patterns still draw over it. It changes nothing that
@@ -203,6 +208,10 @@ pub struct Inputs<'a> {
     pub usb: Usb,
     /// Show every key's travel instead of the profile and layer colours ([`depth_colour`]).
     pub depth_view: bool,
+    /// The rescue light is held.
+    pub rescue: bool,
+    /// Keys (as LEDs) that control the LEDs on `layer`. Read only by the rescue light.
+    pub led_keys: Mask,
     /// Keys whose `depth` is a calibrated travel (no calibration page, or a disabled sensor: not set). Read only by
     /// the depth view.
     pub has_depth: Mask,
@@ -251,6 +260,11 @@ pub const POWER_UP_MS: u32 = 20;
 /// Test pattern length.
 pub const TEST_MS: u32 = 15_000;
 pub const TEST_PATTERNS: u8 = 2;
+/// The rescue light's brightness floor (of 255, before gamma): dim, but readable in a dark room. Brightness settings
+/// at or above it are used as they are.
+pub const RESCUE_BRIGHTNESS: u8 = 96;
+/// Rescue light: the LED keys, the brightest thing on the board.
+pub const RESCUE_LED_KEY: Rgb = Rgb::WHITE;
 /// Alert/test brightness floor (also calibration while it runs).
 const OVERLAY_MIN_BRIGHTNESS: u8 = 160;
 
@@ -459,7 +473,8 @@ impl Engine {
                 self.level.saturating_sub(step).max(target)
             };
         }
-        let power = usb_ok && (target > 0 || self.level > 0);
+        // the rescue light does not move `level`: letting go gives back the fade as it would have been
+        let power = usb_ok && (inp.rescue || target > 0 || self.level > 0);
         if power {
             self.powered_since.get_or_insert(now);
         } else {
@@ -498,13 +513,20 @@ impl Engine {
             target
         };
         self.shown_set = true;
-        let level = self.level;
+        // The rescue light is drawn over the setting's glide and the fade without moving either: at least its floor,
+        // at once. A switched-off board counts as brightness 0.
+        let (shown, level) = if inp.rescue {
+            let set = if cfg.enabled { self.shown } else { 0 };
+            (set.max(u32::from(RESCUE_BRIGHTNESS) << 8), 1000)
+        } else {
+            (self.shown, self.level)
+        };
         let k = |b: u32| (b * level / 1000) as u16;
         self.ctx = Ctx {
             now,
             decay: (dt * 1000 / TAIL_MS).max(u32::from(dt > 0)) as u16,
-            k: k(self.shown),
-            k_overlay: k(self.shown.max(u32::from(OVERLAY_MIN_BRIGHTNESS) << 8)),
+            k: k(shown),
+            k_overlay: k(shown.max(u32::from(OVERLAY_MIN_BRIGHTNESS) << 8)),
             cal_t: self.cal_since.map(|s| now.wrapping_sub(s)),
         };
         Plan {
@@ -558,7 +580,7 @@ impl Engine {
                 )
             } else if let Some(a) = self.alert_now() {
                 (alert_colour(a, ctx.now), true)
-            } else if inp.depth_view && !matches!(inp.cal, CalState::Running(_)) {
+            } else if inp.depth_view && !inp.rescue && !matches!(inp.cal, CalState::Running(_)) {
                 // the travel itself (the peak since the last frame, rest noise cut), not the glow's fading tail
                 (
                     depth_colour((inp.has_depth & bit(i) != 0).then_some(d)),
@@ -751,13 +773,18 @@ fn led_colour(
     }
     let glow = if stroking.is_some() { 0 } else { glow };
     let mut hot = col.mix(Rgb::WHITE, 128);
-    if inp.layer != Layer::Base {
+    if inp.rescue && inp.led_keys & b != 0 {
+        base = RESCUE_LED_KEY;
+        hot = RESCUE_LED_KEY;
+    } else if inp.layer != Layer::Base {
         let lc = inp.layer.color();
         base = if inp.layer_keys & b != 0 {
             // a special key is a little brighter than the plain layer keys
             inp.hints
                 .color(cfg, b)
                 .map_or_else(|| lc.scale(110), |hint| hint.scale(150))
+        } else if inp.rescue {
+            Rgb::BLACK
         } else {
             base.scale(50)
         };

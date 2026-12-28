@@ -71,6 +71,8 @@ static SCAN_WAIT: AtomicBool = AtomicBool::new(false);
 static SCAN_DONE: Signal<ThreadModeRawMutex, ()> = Signal::new();
 /// The LED task wants a frame sent now / LEDs are on (for the DFU path to wait for a frame).
 static LIGHT: AtomicBool = AtomicBool::new(false);
+/// The rescue light is held (`steno_common::fnlight`, set by the scan task).
+static RESCUE: AtomicBool = AtomicBool::new(false);
 /// The host configured the USB device (0 / 1).
 pub static USB_CONFIGURED: AtomicBool = AtomicBool::new(false);
 
@@ -102,6 +104,18 @@ pub fn key(code: u8) {
     if code < 8 {
         LED_KEYS.fetch_or(1 << code, Ordering::Relaxed);
     }
+}
+
+/// The rescue light on or off (scan task, every scan).
+#[inline]
+pub fn set_rescue(on: bool) {
+    RESCUE.store(on, Ordering::Relaxed);
+}
+
+/// The rescue light is held: it may light off the cable like a host indication (`wireless::indicating`).
+#[cfg(feature = "wireless")]
+pub fn rescue() -> bool {
+    RESCUE.load(Ordering::Relaxed)
 }
 
 /// Show an alert (error: red blink; DFU: white / blue).
@@ -179,6 +193,7 @@ impl RoleCache {
                     profile: [0; steno_leds::config::SLOTS],
                 },
                 mod_keys: 0,
+                led_keys: 0,
             },
             valid: false,
         }
@@ -284,6 +299,7 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
         snapshot(&mut cache, &mut snap);
         snap.state.brain = super::steno::brain_state();
         snap.state.caps = super::steno::caps_lock();
+        snap.state.rescue = RESCUE.load(Ordering::Relaxed);
         snap.state.usb = usb_state();
         // keys, alerts
         let codes = LED_KEYS.swap(0, Ordering::Relaxed);

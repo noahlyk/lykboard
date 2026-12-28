@@ -620,6 +620,7 @@ normal. `calib info` shows the state.
 | Fn + U / Fn + I | dimmer / brighter: one step a press, deeper repeats ([analog knob](#analog-knobs-volume-brightness-scroll-arrows)); 48 fine steps from off to the brightest (0-192, default 160), the light glides between them in quarter steps of the LED's own (dithered, so the dim end does not jump) |
 | Fn + `'` | next look: solid, reactive, breathe, dark, wave, aurora, ripple (the last three: pastel effects over the whole board) |
 | Fn + `` ` `` | LEDs on / off |
+| tap Fn twice, then press it again and hold | lost in the dark: the Fn layer lights up dimly (LED keys white) even with the LEDs off or at brightness 0, until you let go; the LED keys work meanwhile (brighter or on / off brings the LEDs back for good) |
 
 **In steno** only the steno keys are lit, in the colours of keymux's steno overlay; everything else is off. At rest
 they are dim: the left hand (and ə on Q) amber, the vowels (A O E U) blue, the right hand purple, star, `+` and the

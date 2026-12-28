@@ -95,6 +95,7 @@ use steno_common::calib::{
 use steno_common::crash::HEALTHY_MS;
 use steno_common::debug::DebugState;
 use steno_common::extras::WasdMode;
+use steno_common::fnlight::{self, FnLight};
 use steno_common::frontend::Frontend;
 use steno_common::gamepad::{GAMEPAD_REPORT_DESCRIPTOR, GAMEPAD_REPORT_LEN, GamepadReport};
 use steno_common::health::{ScanHealth, ScanStep};
@@ -950,6 +951,7 @@ async fn scan_task(
     let period = (REPORT_PERIOD_NS / 1000) as u64;
     let mut deadline = Instant::now().as_micros();
     let mut health = ScanHealth::new();
+    let mut fn_light = FnLight::new();
     let mut healthy = false;
     #[cfg(feature = "sof_lock")]
     let mut sof = sof::Sched::new();
@@ -1016,6 +1018,8 @@ async fn scan_task(
             ScanStep::ReleaseAll => {
                 leds::alert(Alert::Error);
                 release_all();
+                fn_light.reset();
+                leds::set_rescue(false);
                 held = Reports::default();
                 last = Reports::default();
                 was_busy = false;
@@ -1080,6 +1084,7 @@ async fn scan_task(
             let actuation: [u16; NUM_KEYS] =
                 core::array::from_fn(|i| s.profiles.engine.actuation(i));
             s.front.note_down(&actuated, &actuation);
+            let physical = scanned;
             // Fn + Space, three taps in a row: the raw profile (one tap leaves it). Read from the physical keys, before
             // the radio takes its chords out.
             let raw_tap = if boot || calibrating {
@@ -1160,6 +1165,14 @@ async fn scan_task(
             }
             let raw = *profiles.modes.raw();
             let map = profiles.keymap_for(boot);
+            // Fn tapped twice and held: the rescue light. It only watches the keys (`fnlight`).
+            if calibrating {
+                fn_light.reset();
+            }
+            let layers = kb.layers();
+            leds::set_rescue(
+                !calibrating && fn_light.scan(&physical, |i| fnlight::is_fn(map, layers, i), ms),
+            );
             // Knob keys let go at the release point, not by rapid trigger: easing off slows the repeat.
             knob::keep_down(&mut down, kb, &profiles.engine);
             for (i, &d) in down.iter().enumerate() {

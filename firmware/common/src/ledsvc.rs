@@ -5,6 +5,7 @@ use crate::hid::key as hk;
 use crate::keymap::{Action, led};
 use crate::keymaps::{Keymap, LAYER_BASE};
 use crate::keytable::NUM_KEYS;
+use crate::knob::codes;
 use crate::ledmap::{
     CAL_KEY, CAPS_KEY, LED_COUNT, LED_POS, RAW_GESTURE_KEY, led_of, mask_by_led, peak_by_led,
 };
@@ -15,7 +16,7 @@ use steno_leds::NUM_LEDS;
 use steno_leds::color::{Frame, Frame16};
 use steno_leds::config::LedConfig;
 use steno_leds::engine::{
-    Alert, Brain, CalState, Engine, Hints, Inputs, Layer, Mask, Plan, Usb, bit,
+    Alert, Brain, CalState, Engine, Hints, Inputs, Layer, Mask, Plan, RESCUE_BRIGHTNESS, Usb, bit,
 };
 use steno_leds::power::{self, Load};
 
@@ -29,6 +30,8 @@ pub struct Roles {
     pub hints: Hints,
     /// Keys that are plain modifiers now.
     pub mod_keys: Mask,
+    /// Keys of the top layer that control the LEDs.
+    pub led_keys: Mask,
 }
 
 /// The action a key has through the layers that are on (`layers` bottom first): the topmost that is not transparent.
@@ -58,6 +61,7 @@ pub fn roles(map: &Keymap, layers: &[u8]) -> Roles {
         mask_by_led(own)
     };
     let mut hints = Hints::default();
+    let mut led_keys = 0;
     if layer != Layer::Base {
         let of = |pick: &dyn Fn(Action) -> bool| {
             mask_by_led(|k| own(k) && pick(resolve(map, layers, k)))
@@ -66,6 +70,12 @@ pub fn roles(map: &Keymap, layers: &[u8]) -> Roles {
         hints.f12 = of(&|a| a == Action::Key(hk::F12));
         hints.game = of(&|a| a == Action::GameMode);
         hints.knob = of(&|a| matches!(a, Action::Knob(_)));
+        led_keys = of(&|a| {
+            matches!(
+                a,
+                Action::Led(_) | Action::Knob(codes::LED_UP | codes::LED_DOWN)
+            )
+        });
         for (n, m) in hints.profile.iter_mut().enumerate() {
             *m = of(&|a| matches!(a, Action::Profile(s, _) if s as usize == n));
         }
@@ -83,6 +93,7 @@ pub fn roles(map: &Keymap, layers: &[u8]) -> Roles {
         layer_keys,
         hints,
         mod_keys,
+        led_keys,
     }
 }
 
@@ -98,6 +109,8 @@ pub struct KeyboardState {
     pub usb: Usb,
     /// Keys (as LEDs) with a calibrated travel: the depth view shows the others as "no data".
     pub has_depth: Mask,
+    /// The rescue light is held (`fnlight`).
+    pub rescue: bool,
 }
 
 /// What a request needs done besides answering.
@@ -139,6 +152,8 @@ const fn inputs<'a>(
         cal: kb.cal,
         usb: kb.usb,
         depth_view,
+        rescue: kb.rescue,
+        led_keys: kb.roles.led_keys,
         has_depth: kb.has_depth,
         pos: &LED_POS,
     }
@@ -181,6 +196,7 @@ impl LedService {
                         profile: [0; steno_leds::config::SLOTS],
                     },
                     mod_keys: 0,
+                    led_keys: 0,
                 },
                 pressed: 0,
                 caps: false,
@@ -188,6 +204,7 @@ impl LedService {
                 cal: CalState::Ok,
                 usb: Usb::Unconfigured,
                 has_depth: 0,
+                rescue: false,
             },
             depth_view: false,
             peak: [0; NUM_LEDS],
@@ -215,13 +232,45 @@ impl LedService {
             .sample(&self.cfg, kb.slot, kb.roles.layer, kb.cal, kb.pressed);
     }
 
-    /// `steps` steps of the LED brightness knob (`knob:ledup` / `leddown`; `LedConfig::KNOB_STEP` each).
+    /// `steps` steps of the LED brightness knob (`knob:ledup` / `leddown`; `LedConfig::KNOB_STEP` each). Up with the
+    /// rescue light held: see [`Self::on_key`].
     pub const fn nudge(&mut self, steps: i32) {
+        if self.kb.rescue && steps > 0 && self.turn_on() {
+            return;
+        }
         self.cfg.nudge_brightness(steps);
     }
 
+    /// Up with the rescue light held: the LEDs switch on, and from below the floor the brightness jumps one key step
+    /// above it (true: that was the step).
+    const fn turn_on(&mut self) -> bool {
+        self.cfg.enabled = true;
+        if self.cfg.brightness >= RESCUE_BRIGHTNESS {
+            return false;
+        }
+        self.cfg.brightness = RESCUE_BRIGHTNESS + LedConfig::BRIGHTNESS_STEP;
+        true
+    }
+
     /// An LED key went down (`keymap::led`).
+    ///
+    /// With the rescue light held the user may not have seen the LEDs for a while, so "on" means visibly on: up from
+    /// below the floor jumps one step above it and switches the LEDs on, and the on / off key switches on whatever
+    /// is off (switch or brightness 0).
     pub const fn on_key(&mut self, code: u8) {
+        if self.kb.rescue {
+            match code {
+                led::TOGGLE if !self.cfg.enabled || self.cfg.brightness == 0 => {
+                    self.cfg.enabled = true;
+                    if self.cfg.brightness < RESCUE_BRIGHTNESS {
+                        self.cfg.brightness = RESCUE_BRIGHTNESS;
+                    }
+                    return;
+                }
+                led::BRIGHTNESS_UP if self.turn_on() => return,
+                _ => {}
+            }
+        }
         match code {
             led::TOGGLE => self.cfg.enabled = !self.cfg.enabled,
             led::BRIGHTNESS_UP => self.cfg.step_brightness(true),

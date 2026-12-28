@@ -525,6 +525,8 @@ struct Rig {
     slot: u8,
     brain: Brain,
     depth_view: bool,
+    rescue: bool,
+    led_keys: Mask,
     has_depth: Mask,
     /// Frames without the current cap: for tests that compare looks key by key between two rigs whose totals differ
     /// (the cap scales a whole frame by its total).
@@ -550,6 +552,8 @@ impl Rig {
             slot: 1,
             brain: Brain::NotFitted,
             depth_view: false,
+            rescue: false,
+            led_keys: 0,
             has_depth: !0,
             uncapped: false,
         }
@@ -574,6 +578,8 @@ impl Rig {
             cal: self.cal,
             usb: self.usb,
             depth_view: self.depth_view,
+            rescue: self.rescue,
+            led_keys: self.led_keys,
             has_depth: self.has_depth,
             pos: &GRID,
         };
@@ -611,6 +617,8 @@ impl Rig {
             cal: self.cal,
             usb: self.usb,
             depth_view: self.depth_view,
+            rescue: self.rescue,
+            led_keys: self.led_keys,
             has_depth: self.has_depth,
             pos: &GRID,
         };
@@ -1436,6 +1444,8 @@ fn slices_equal_a_whole_frame() {
             cal: CalState::Ok,
             usb: Usb::Configured,
             depth_view: false,
+            rescue: false,
+            led_keys: 0,
             has_depth: 0,
             pos: &GRID,
         };
@@ -1462,6 +1472,8 @@ fn slices_equal_a_whole_frame() {
             cal: CalState::Ok,
             usb: Usb::Configured,
             depth_view: false,
+            rescue: false,
+            led_keys: 0,
             has_depth: 0,
             pos: &GRID,
         };
@@ -2036,4 +2048,129 @@ fn the_dithered_knob_ramp_is_finer_at_the_dim_end() {
             "{colour:?}: worst step {worst:.3} (8 bits {worst8:.3}), {steps} steps (8 bits {steps8})"
         );
     }
+}
+
+// ---- the rescue light (Fn tapped twice and held) ----
+
+const LED_KEY: usize = 3;
+const LAYER_KEY: usize = 5;
+const OTHER_KEY: usize = 7;
+
+/// The Fn layer held: a LED key, another layer key.
+fn fn_rig(cfg: impl FnOnce(&mut LedConfig)) -> Rig {
+    let mut r = Rig::new();
+    cfg(&mut r.cfg);
+    r.layer = Layer::Fn;
+    r.led_keys = bit(LED_KEY);
+    r.layer_keys = bit(LED_KEY) | bit(LAYER_KEY);
+    r
+}
+
+/// What the rescue light shows at brightness `b`, after gamma.
+fn assert_rescue_look(f: &Frame, b: u8) {
+    let fix = |c: Rgb| gamma::scale_lit(c, u16::from(b) << 8);
+    assert_eq!(f.0[LED_KEY], fix(RESCUE_LED_KEY), "LED keys white");
+    assert_eq!(f.0[LAYER_KEY], fix(Layer::Fn.color().scale(110)));
+    assert_eq!(f.0[OTHER_KEY], Rgb::BLACK, "keys without an Fn action");
+    assert!(lum(f.0[LED_KEY]) > 2 * lum(f.0[LAYER_KEY]));
+    assert!(!f.0[LAYER_KEY].is_black());
+}
+
+#[test]
+fn rescue_raises_only_what_is_below_the_floor() {
+    let floor = RESCUE_BRIGHTNESS;
+    for (set, shown) in [
+        (0, floor),
+        (24, floor),
+        (floor - 1, floor),
+        (floor, floor),
+        (160, 160),
+        (192, 192),
+    ] {
+        let mut r = fn_rig(|c| c.brightness = set);
+        r.settle();
+        r.rescue = true;
+        let f = r.settle();
+        assert_rescue_look(&f, shown);
+        assert_eq!(r.cfg.brightness, set, "the setting is not touched");
+    }
+}
+
+#[test]
+fn rescue_lights_when_switched_off_dark_or_idle() {
+    type Set = fn(&mut LedConfig);
+    let cases: [(Set, u8); 3] = [
+        (|c| c.enabled = false, RESCUE_BRIGHTNESS),
+        (|c| c.mode = Mode::Dark, 160),
+        (|c| c.idle_minutes = 1, 160),
+    ];
+    for (n, (set, shown)) in cases.into_iter().enumerate() {
+        let mut r = fn_rig(set);
+        r.settle();
+        r.now += 120_000;
+        r.rescue = true;
+        // lit at once (after the supply's 20 ms), with no fade
+        r.frame();
+        r.frame();
+        let (plan, f) = r.frame();
+        assert!(plan.power && plan.send, "case {n}");
+        assert_rescue_look(&f, shown);
+    }
+}
+
+#[test]
+fn letting_go_of_rescue_restores_what_was_there() {
+    type Set = fn(&mut LedConfig);
+    let cases: [Set; 4] = [
+        |_| {},
+        |c| c.brightness = 0,
+        |c| c.enabled = false,
+        |c| c.brightness = 24,
+    ];
+    for (n, set) in cases.into_iter().enumerate() {
+        let mut plain = fn_rig(set);
+        plain.settle();
+        let (want_plan, want) = plain.frame();
+        let mut r = fn_rig(set);
+        r.settle();
+        r.rescue = true;
+        r.settle();
+        r.rescue = false;
+        // the very next frame, no fade out of the rescue light
+        let (after, f) = r.frame();
+        assert_eq!(after, want_plan, "case {n}");
+        assert_eq!(f, want, "case {n}");
+    }
+}
+
+#[test]
+fn rescue_keeps_the_usb_rule_and_the_cap() {
+    for usb in [Usb::Unconfigured, Usb::Suspended] {
+        let mut r = fn_rig(|c| c.enabled = false);
+        r.usb = usb;
+        r.rescue = true;
+        r.settle();
+        assert!(!r.frame().0.power);
+    }
+    let mut r = fn_rig(|c| {
+        c.brightness = 0;
+        c.cap_ma = 50;
+    });
+    r.layer_keys = !0;
+    r.led_keys = !0;
+    r.rescue = true;
+    r.settle();
+    assert!(r.e.last_ma <= 50);
+    assert!(r.e.last_limit < 256, "the cap did scale it");
+}
+
+/// The steno slot's look gives way too: on the Fn layer only the layer's keys and the LED keys are lit.
+#[test]
+fn rescue_shows_the_fn_layer_in_the_steno_slot() {
+    let mut r = fn_rig(|c| c.brightness = 0);
+    r.slot = 2;
+    r.settle();
+    r.rescue = true;
+    let f = r.settle();
+    assert_rescue_look(&f, RESCUE_BRIGHTNESS);
 }
