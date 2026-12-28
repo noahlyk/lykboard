@@ -922,6 +922,37 @@ fn one_undo_takes_back_a_held_run_and_the_tap_before_it() {
 }
 
 #[test]
+fn an_untranslated_stroke_types_its_keys_and_repeats_and_undoes_whole() {
+    // keymux's `raw_to_actions`: the keys as typed (`render_raw_stroke`: left hand, `-`, star, right hand), spaced
+    // like a word, never capitalised or attached by the rules
+    let mut t = translator(HISTORY_DICT);
+    for (outline, text) in [
+        ("A", "A-"),
+        ("O", "O-"),
+        ("AO", "AO-"),
+        ("E", "-E"),
+        ("U", "-U"),
+        ("AOEU", "AO-EU"),
+        ("A*", "A-*"),
+    ] {
+        let mut fresh = translator(r#"{"*": "=undo"}"#);
+        fresh.stroke(stroke(outline));
+        assert_eq!(fresh.text(), text, "{outline}");
+    }
+    t.stroke(stroke("TKOG"));
+    hold(&mut t, "A", 4);
+    assert_eq!(
+        t.text(),
+        "dog A- A- A- A- A-",
+        "each repeat is the whole stroke"
+    );
+    // One undo takes back the tap and its repeats, character for character
+    let ops = t.stroke(stroke("*"));
+    assert_eq!(ops, vec![OutputOp::Backspaces(15)]);
+    assert_eq!(t.text(), "dog");
+}
+
+#[test]
 fn a_stroke_after_a_held_run_ends_it() {
     let mut t = translator(HISTORY_DICT);
     hold(&mut t, "KAT", 3);

@@ -81,7 +81,11 @@ struct Board {
 
 impl Board {
     fn new() -> Self {
-        let (entries, bad) = steno_engine::dict::json::read(DICT, &Layout::lyk()).unwrap();
+        Self::with_dict(DICT)
+    }
+
+    fn with_dict(dict: &str) -> Self {
+        let (entries, bad) = steno_engine::dict::json::read(dict, &Layout::lyk()).unwrap();
         assert_eq!(bad, 0);
         let mut b = Builder::new();
         b.add_table(entries);
@@ -397,4 +401,93 @@ fn commands_that_need_the_pc_type_nothing_and_a_command_line_stays_on_the_board(
     assert_eq!(b.strike("KAT R-R R-RB TKOG"), "cat dog");
     // keymux is not there: `run:screenshot` is dropped; the shell line never left the brain
     assert_eq!(b.tagteam.commands_dropped, 1);
+}
+
+/// The screen as strokes: every word one of `allowed`.
+fn only_strokes<'a>(screen: &'a str, allowed: &[&str]) -> Vec<&'a str> {
+    let words: Vec<&str> = screen.split(' ').filter(|w| !w.is_empty()).collect();
+    for w in &words {
+        assert!(allowed.contains(w), "{w:?} in {screen:?}");
+    }
+    words
+}
+
+#[test]
+fn untranslated_strokes_type_their_keys_as_keymux_does() {
+    // No dictionary yet: every stroke is typed as its keys, `A-` `-E` `AO-EU`, uppercase, spaced like words
+    let mut b = Board::with_dict("{}");
+    assert_eq!(
+        b.strike("A- O- A- AO- -E -U AO-EU"),
+        "A- O- A- AO- -E -U AO-EU"
+    );
+    assert_eq!(b.last, NkroReport::default(), "every key up after");
+}
+
+#[test]
+fn an_untranslated_stroke_held_repeats_whole_and_one_undo_takes_the_run() {
+    let mut b = Board::new();
+    b.strike("KAT A-");
+    let keys = Board::keys_of("A-");
+    b.set(&keys, true);
+    b.wait(500);
+    b.set(&keys, false);
+    b.wait(50);
+    let repeats = only_strokes(&b.screen, &["cat", "A-"]).len() - 2;
+    assert!(repeats >= 4, "{:?}", b.screen);
+    assert_eq!(b.strike("*"), "cat");
+}
+
+#[test]
+fn presses_that_barely_overlap_make_one_stroke() {
+    let mut b = Board::with_dict("{}");
+    let (a, o) = (Board::keys_of("A-")[0], Board::keys_of("O-")[0]);
+    // A down, O down a scan before A comes up: one stroke
+    b.held[a] = true;
+    b.wait(30);
+    b.held[o] = true;
+    b.step();
+    b.held[a] = false;
+    b.wait(30);
+    b.held[o] = false;
+    b.wait(40);
+    assert_eq!(b.screen, "AO-");
+    // A up a scan before O goes down: two
+    b.held[a] = true;
+    b.wait(30);
+    b.held[a] = false;
+    b.step();
+    b.held[o] = true;
+    b.wait(30);
+    b.held[o] = false;
+    b.wait(40);
+    assert_eq!(b.screen, "AO- A- O-");
+}
+
+#[test]
+fn a_key_flickering_across_the_actuation_line_types_whole_strokes() {
+    // A thumb held near the actuation point on an uncalibrated board: it comes up and goes down again every few
+    // milliseconds, then is held still past the repeat delay (each flicker is a new press within the double-tap
+    // window). Every stroke is typed whole, a repeat included, and nothing is left held.
+    for (period, down) in [(2u32, 1u32), (6, 3), (20, 15), (100, 90)] {
+        let mut b = Board::with_dict("{}");
+        let a = Board::keys_of("A-")[0];
+        for i in 0..600u32 {
+            b.held[a] = i % period < down;
+            b.step();
+        }
+        b.held[a] = true;
+        b.wait(500);
+        b.held[a] = false;
+        b.wait(200);
+        let strokes = only_strokes(&b.screen, &["A-"]).len();
+        assert!(
+            strokes >= (600 / period + 4) as usize,
+            "period {period}: {strokes}"
+        );
+        assert_eq!(
+            b.last,
+            NkroReport::default(),
+            "period {period}: a key left down"
+        );
+    }
 }
