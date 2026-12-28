@@ -163,6 +163,8 @@ pub struct Poc {
     win_lo: u16,
     win_hi: u16,
     win_n: u8,
+    /// The key state was down at a sample of the window.
+    win_down: bool,
     depth: u16,
     down: bool,
     /// The first baseline has finished: the LED is wanted from here on, for good.
@@ -183,6 +185,7 @@ impl Poc {
             win_lo: ADC_MAX,
             win_hi: 0,
             win_n: 0,
+            win_down: false,
             depth: 0,
             down: false,
             shown: false,
@@ -300,8 +303,16 @@ impl Poc {
         self.win_n += 1;
         if self.win_n >= LEARN_WINDOW {
             // one board, one key: no median, no crowd
-            self.learner
-                .visit(self.win_lo, self.win_hi, self.rest, false, Bounds::PRIOR);
+            // whether the press typed: R1C1's own key state (96 / 92 % of the travel)
+            self.learner.visit(
+                self.win_lo,
+                self.win_hi,
+                self.rest,
+                false,
+                Some(self.win_down),
+                Bounds::PRIOR,
+            );
+            self.win_down = false;
             (self.win_lo, self.win_hi, self.win_n) = (ADC_MAX, 0, 0);
         }
         if self.learned() {
@@ -317,6 +328,7 @@ impl Poc {
         } else {
             self.down = along * 100 >= u32::from(self.t.press_percent) * travel;
         }
+        self.win_down |= self.down;
     }
 }
 

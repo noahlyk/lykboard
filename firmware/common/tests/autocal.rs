@@ -130,3 +130,42 @@ fn millimetres_map_linearly_onto_the_3_5_mm_travel() {
         assert_eq!(travel_mm100(travel_from_mm100(mm)), mm, "{mm}");
     }
 }
+
+#[test]
+fn ending_a_calibration_early_keeps_only_the_keys_done_in_it() {
+    use steno_common::calib::{CalError, Calibrator, MIN_SPAN, Phase};
+    let mut c = Calibrator::new();
+    // not in the press phase: refused
+    assert_eq!(c.finish_done(), Err(CalError::WrongPhase));
+    c.start_rest(10);
+    for _ in 0..10 {
+        c.feed(&[2000; NUM_KEYS]);
+    }
+    c.start_press().unwrap();
+    // nothing pressed yet: refused, and the run goes on
+    assert!(matches!(
+        c.finish_done(),
+        Err(CalError::KeysMissing {
+            count: NUM_KEYS,
+            ..
+        })
+    ));
+    assert_eq!(c.phase(), Phase::Press);
+    // keys 3 and 9 pressed far enough, key 4 not quite
+    let mut raw = [2000u16; NUM_KEYS];
+    raw[3] = 800;
+    raw[9] = 3300;
+    raw[4] = 2000 - (MIN_SPAN - 1);
+    c.feed(&raw);
+    c.feed(&[2000; NUM_KEYS]);
+    let keys = c.finish_done().expect("two keys done");
+    assert_eq!(c.phase(), Phase::Done);
+    assert_eq!(keys.iter().filter(|k| k.is_some()).count(), 2);
+    assert_eq!(keys[3].map(|k| (k.rest, k.bottom)), Some((2000, 800)));
+    assert_eq!(keys[9].map(|k| (k.rest, k.bottom)), Some((2000, 3300)));
+    assert_eq!(keys[4], None);
+    // and on the wire
+    let r = Request::CalSaveDone;
+    assert_eq!(r.encode()[0], cmd::CAL_SAVE_DONE);
+    assert_eq!(Request::decode(&r.encode()), Some(r));
+}

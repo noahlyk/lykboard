@@ -88,7 +88,9 @@ struct Sim {
     down: [bool; NUM_KEYS],
     act: u16,
     rel: u16,
-    /// Actuations while the key was up (x < 0.1), per key.
+    /// A press of the key is in progress (`press_with`).
+    pressing: [bool; NUM_KEYS],
+    /// Actuations while no press of the key was in progress and nothing moved the board, per key.
     ghosts: [u32; NUM_KEYS],
     /// Single-scan spikes per scan (probability) and their size, LSB.
     spike_p: f64,
@@ -115,6 +117,7 @@ impl Sim {
             act: STENO,
             rel: 850,
             ghosts: [0; NUM_KEYS],
+            pressing: [false; NUM_KEYS],
             spike_p: 0.0,
             spike: 0.0,
         }
@@ -144,17 +147,24 @@ impl Sim {
             *r = v.round().clamp(0.0, 4095.0) as u16;
         }
         self.fe.process(&raw, &mut self.depth);
+        self.update_down();
+    }
+
+    /// The engine stand-in: actuation with a fixed release point, and the frontend told which keys are down.
+    fn update_down(&mut self) {
         for i in 0..NUM_KEYS {
             let d = self.depth[i];
             if self.down[i] {
                 self.down[i] = d >= self.rel;
             } else if d >= self.act {
                 self.down[i] = true;
-                if self.x[i] < 0.1 && self.shift == 0.0 {
+                if !self.pressing[i] && self.shift == 0.0 {
                     self.ghosts[i] += 1;
                 }
             }
         }
+        let down = self.down;
+        self.fe.note_down(&down);
     }
 
     fn wait(&mut self, ms: usize) {
@@ -174,6 +184,9 @@ impl Sim {
         up_ms: usize,
     ) -> Vec<bool> {
         let mut hit = vec![false; keys.len()];
+        for &k in keys {
+            self.pressing[k] = true;
+        }
         let mut step = |s: &mut Self, x: f64| {
             for &k in keys {
                 s.x[k] = x;
@@ -198,6 +211,13 @@ impl Sim {
         }
         for &k in keys {
             self.x[k] = 0.0;
+        }
+        // the filter's tail of the release still belongs to the press
+        for _ in 0..2 * MS {
+            self.scan();
+        }
+        for &k in keys {
+            self.pressing[k] = false;
         }
         hit
     }
@@ -225,6 +245,17 @@ impl Sim {
 }
 
 const K: usize = 20;
+
+/// Three full presses on each of `n` keys other than `K`: enough confident keys for the board's median.
+fn teach_others(s: &mut Sim, n: usize) {
+    for k in (0..NUM_KEYS).filter(|&k| k != K).take(n) {
+        for _ in 0..4 {
+            let to = s.full();
+            s.press(k, to);
+        }
+    }
+    assert!(s.fe.median_span().is_some(), "median after teaching");
+}
 
 /// Teaches key `K` with `n` ordinary full presses.
 fn taught(seed: u64, n: usize) -> Sim {
@@ -278,15 +309,19 @@ fn no_single_event_makes_a_key_untypeable() {
         ("single-scan spike to the rail at the bottom", |s| {
             s.press_with(&[K], 1.0, 15, 40, 5);
             s.keys[K].sigma = 3.0;
+            s.pressing[K] = true;
             s.x[K] = 1.0;
             let r = s.keys[K];
             s.keys[K].rest = -5000.0; // one scan at 0
             s.scan();
             s.keys[K] = r;
             s.x[K] = 0.0;
-            s.wait(200);
+            s.wait(20);
+            s.pressing[K] = false;
+            s.wait(180);
         }),
         ("mux glitch: three scans 300 LSB deeper", |s| {
+            s.pressing[K] = true;
             s.x[K] = 1.0;
             s.wait(20);
             s.keys[K].rest -= 300.0;
@@ -296,7 +331,9 @@ fn no_single_event_makes_a_key_untypeable() {
             s.keys[K].rest += 300.0;
             s.wait(20);
             s.x[K] = 0.0;
-            s.wait(200);
+            s.wait(20);
+            s.pressing[K] = false;
+            s.wait(180);
         }),
         ("hard bottom-out (plate flex, 8 % past the bottom)", |s| {
             s.press(K, 1.08);
@@ -510,8 +547,10 @@ fn drift_is_followed_and_a_held_key_is_not_taken_for_rest() {
 fn consistent_presses_lock_in_with_the_noise_and_spring_measured_then_short_presses_unlock() {
     let mut s = Sim::board(11);
     s.wait(300);
+    // the board's median needs eight confident keys first
+    teach_others(&mut s, 10);
     let mut locked = None;
-    for _ in 0..30 {
+    for _ in 0..40 {
         let to = s.full();
         s.press_with(&[K], to, 15, 80, 4);
         s.wait(250);
@@ -624,4 +663,225 @@ fn random_traces_never_lose_a_full_press_and_never_ghost() {
         assert_eq!(s.ghosts, [0; NUM_KEYS], "seed {seed}");
         let _ = TRAVEL_FULL;
     }
+}
+
+/// A quick keystroke of key `K` to `to` (a bottom-out stops at the switch's floor, `to` >= 1), then a short gap.
+fn quick(s: &mut Sim, to: f64, fast: bool) -> bool {
+    let (d, h, u, gap) = if fast {
+        (
+            s.rng.range(5.0, 10.0),
+            s.rng.range(20.0, 40.0),
+            s.rng.range(3.0, 6.0),
+            s.rng.range(30.0, 80.0),
+        )
+    } else {
+        (
+            s.rng.range(8.0, 20.0),
+            s.rng.range(25.0, 80.0),
+            s.rng.range(3.0, 8.0),
+            s.rng.range(40.0, 120.0),
+        )
+    };
+    let hit = s.press_with(&[K], to, d as usize, h as usize, u as usize)[0];
+    s.wait(gap as usize);
+    hit
+}
+
+/// Locked-in events of key `K` since the last call (each one asks for a store write; the firmware batches them).
+fn locks_of_k(s: &mut Sim) -> usize {
+    let mut n = 0;
+    while let Some((k, e)) = s.fe.take_event() {
+        n += usize::from(k == K && matches!(e, KeyEvent::Locked { .. }));
+    }
+    n
+}
+
+/// A typist on magnetic switches: most presses stop part way (45 to 100 % of the travel), `bottom` of them bottom
+/// out; actuation 400. Thousands of presses: every one types, nothing ghosts, the span ends within 10 % of the truth,
+/// the key locks in and stays locked with at most two store writes.
+fn typist(seed: u64, bottom: f64, presses: usize) {
+    let mut s = Sim::board(seed);
+    s.act = TYPING;
+    s.rel = TYPING - 50;
+    s.wait(300);
+    teach_others(&mut s, 10);
+    locks_of_k(&mut s);
+    let truth = -s.keys[K].span;
+    let (mut missed, mut locks) = (0, 0);
+    for n in 0..presses {
+        let to = if s.rng.f() < bottom {
+            1.0 + 0.02 * s.rng.f()
+        } else {
+            s.rng.range(0.45, 1.0)
+        };
+        if !quick(&mut s, to, false) {
+            missed += 1;
+            eprintln!(
+                "seed {seed}: press {n} at {to:.2} missed, span {}",
+                s.span(K)
+            );
+        }
+        locks += locks_of_k(&mut s);
+    }
+    let span = f64::from(s.span(K));
+    let info = s.fe.learn_info(K).unwrap();
+    assert_eq!(missed, 0, "seed {seed}");
+    assert_eq!(s.ghosts, [0; NUM_KEYS], "seed {seed}");
+    assert!(
+        (span - truth).abs() <= 0.10 * truth,
+        "seed {seed}: span {span} truth {truth:.0}"
+    );
+    assert_eq!(info.state, LearnState::Locked, "seed {seed}");
+    assert!(
+        (1..=2).contains(&locks),
+        "seed {seed}: {locks} store writes asked"
+    );
+}
+
+#[test]
+fn a_typist_with_few_bottom_outs_keeps_an_accurate_locked_span() {
+    typist(101, 0.10, 2500);
+}
+
+#[test]
+fn a_typist_with_more_bottom_outs_keeps_an_accurate_locked_span() {
+    typist(202, 0.30, 2500);
+}
+
+/// A rapid-trigger gamer at actuation 120: quick partial presses (20 to 65 % of the travel), a few bottom-outs.
+#[test]
+fn a_rapid_trigger_gamer_keeps_an_accurate_locked_span() {
+    let mut s = Sim::board(303);
+    s.act = 120;
+    s.rel = 80;
+    s.wait(300);
+    teach_others(&mut s, 10);
+    locks_of_k(&mut s);
+    let truth = -s.keys[K].span;
+    let (mut missed, mut locks) = (0, 0);
+    for _ in 0..3000 {
+        let to = if s.rng.f() < 0.12 {
+            1.0 + 0.02 * s.rng.f()
+        } else {
+            s.rng.range(0.2, 0.65)
+        };
+        missed += usize::from(!quick(&mut s, to, true));
+        locks += locks_of_k(&mut s);
+        if std::env::var("SIMDBG").is_ok() {
+            let i = s.fe.learn_info(K).unwrap();
+            eprintln!(
+                "to {to:.2} span {} est {} state {:?} ghosts {} wait {:?}",
+                i.span,
+                i.estimate,
+                i.state,
+                s.ghosts[K],
+                s.fe.lock_wait(K)
+            );
+        }
+    }
+    let span = f64::from(s.span(K));
+    assert_eq!(missed, 0);
+    assert_eq!(s.ghosts, [0; NUM_KEYS]);
+    assert!(
+        (span - truth).abs() <= 0.10 * truth,
+        "span {span} truth {truth:.0}"
+    );
+    assert_eq!(s.fe.learn_info(K).unwrap().state, LearnState::Locked);
+    assert!((1..=2).contains(&locks), "{locks} store writes asked");
+}
+
+#[test]
+fn a_key_locked_shallow_grows_to_its_real_bottom() {
+    let mut s = Sim::board(404);
+    s.act = TYPING;
+    s.rel = TYPING - 50;
+    s.wait(300);
+    let truth = -s.keys[K].span;
+    let rest = s.fe.rest(K);
+    // locked at 60 % of the travel (a calibration from light presses)
+    let shallow = (0.6 * truth) as u16;
+    s.fe.set_key(
+        K,
+        KeyCalibration::Calibrated(KeyCal {
+            rest,
+            bottom: rest - shallow,
+            noise: 8,
+            noise_bottom: 8,
+        }),
+    );
+    let mut grew = 0;
+    for _ in 0..300 {
+        let to = if s.rng.f() < 0.3 {
+            1.0
+        } else {
+            s.rng.range(0.45, 1.0)
+        };
+        assert!(
+            quick(&mut s, to, false),
+            "a press that typed never shrinks it"
+        );
+        grew += locks_of_k(&mut s);
+    }
+    let span = f64::from(s.span(K));
+    assert!(
+        span >= 0.85 * truth && span <= 1.05 * truth,
+        "span {span} truth {truth:.0}"
+    );
+    assert_eq!(
+        s.fe.learn_info(K).unwrap().state,
+        LearnState::Locked,
+        "it grew locked"
+    );
+    assert!(
+        grew <= 8,
+        "{grew} growth steps (each asks for a write; the firmware batches them)"
+    );
+    // and hard hits on a correctly locked key do not stretch it
+    let before = s.span(K);
+    for _ in 0..2 {
+        quick(&mut s, 1.15, false);
+    }
+    for _ in 0..6 {
+        quick(&mut s, 0.7, false);
+    }
+    assert_eq!(s.span(K), before);
+}
+
+#[test]
+fn a_locked_key_whose_presses_truly_do_not_type_recovers_in_a_few_presses() {
+    let mut s = Sim::board(505);
+    s.wait(300);
+    let truth = -s.keys[K].span;
+    let rest = s.fe.rest(K);
+    // a stale calibration 50 % deeper than the key goes, and the steno point (900)
+    let deep = ((1.5 * truth) as u16).min(rest - 1);
+    s.fe.set_key(
+        K,
+        KeyCalibration::Calibrated(KeyCal {
+            rest,
+            bottom: rest - deep,
+            noise: 8,
+            noise_bottom: 8,
+        }),
+    );
+    let typed: Vec<bool> = (0..10).map(|_| s.press(K, 1.0)).collect();
+    assert!(typed[3..].iter().all(|&t| t), "{typed:?}");
+    assert!(s.fe.learning(K));
+    // presses that typed: a locked key is never unlocked by them, however light, at a low actuation point
+    let mut s = taught(606, 4);
+    s.act = 120;
+    s.rel = 80;
+    s.fe.set_key(
+        K,
+        KeyCalibration::Calibrated(KeyCal {
+            rest,
+            bottom: rest - truth as u16,
+            noise: 8,
+            noise_bottom: 8,
+        }),
+    );
+    for _ in 0..40 {
+        assert!(s.press(K, 0.4));
+    }
+    assert_eq!(s.fe.learn_info(K).unwrap().state, LearnState::Locked);
 }

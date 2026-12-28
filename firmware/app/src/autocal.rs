@@ -8,8 +8,9 @@
 //!   down: the first change waits `BATCH_MS` for the others that come with it, saves are `GAP_MS` apart, at most
 //!   `SAVES_PER_BOOT` a power-up. One save writes one store image (one 16 KB flash sector).
 //! - `calib wipe` (`wipe`): a key, or all, back to learning, stored at once.
+//! - `CalSaveDone` (`save_done`): the manual calibration ended early stores the keys done in that run only.
 
-use steno_common::calib::{CalPage, KeyCalibration};
+use steno_common::calib::{CalError, CalPage, KeyCalibration};
 use steno_common::frontend::KeyEvent;
 use steno_common::keytable::NUM_KEYS;
 use steno_common::protocol::{Response, Status, cmd};
@@ -143,6 +144,49 @@ pub fn wipe(key: usize, st: &mut store::Store) -> Response {
         if ok { Status::Ok } else { Status::FlashError },
         key as u16,
     )
+}
+
+/// `CalSaveDone`: ends the manual calibration's press phase and stores the keys done in it (with the spring speeds
+/// it timed for them); every other key keeps its calibration, or keeps learning. Stored at once.
+pub fn save_done(st: &mut store::Store) -> Response {
+    let done = with_shared(|s| {
+        let keys = s.calibrator.finish_done()?;
+        let speeds = s.calibrator.release_speeds();
+        let mut stored = 0u16;
+        for (i, k) in keys.iter().enumerate() {
+            if let Some(c) = *k {
+                // done = pressed at least `MIN_SPAN` from its rest in this run
+                let c = KeyCalibration::Calibrated(c);
+                s.cal.keys[i] = c;
+                s.front.set_key(i, c);
+                if speeds[i] != 0 {
+                    s.knobs.speeds[i] = speeds[i];
+                }
+                stored += 1;
+            }
+        }
+        refresh_refs(s);
+        #[cfg(feature = "wireless")]
+        crate::wireless::calibration_changed();
+        s.calibrator.abort();
+        s.autocal.touch(now_ms());
+        Ok::<_, CalError>((stored, s.cal.clone(), s.knobs.speeds))
+    });
+    match done {
+        Err(CalError::WrongPhase) => ack(cmd::CAL_SAVE_DONE, Status::WrongPhase, 0),
+        Err(CalError::KeysMissing { .. }) => ack(cmd::CAL_SAVE_DONE, Status::KeysMissing, 0),
+        Ok((stored, cal, speeds)) => {
+            let ok = write(st, &cal, &speeds);
+            if ok {
+                with_shared(|s| s.autocal.dirty_since = None);
+            }
+            ack(
+                cmd::CAL_SAVE_DONE,
+                if ok { Status::Ok } else { Status::FlashError },
+                stored,
+            )
+        }
+    }
 }
 
 // the frontend's event masks are u128

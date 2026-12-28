@@ -693,6 +693,34 @@ impl Calibrator {
         self.build(NUM_KEYS / 2)
     }
 
+    /// Ends the run early: the entries of the keys done so far (pressed far enough in this run; `None` for every
+    /// other key, which keeps whatever calibration it had or learns). Refused (`WrongPhase`) outside the press phase,
+    /// and (`KeysMissing`, count = all keys) while no key is done.
+    pub fn finish_done(&mut self) -> Result<[Option<KeyCal>; NUM_KEYS], CalError> {
+        if self.phase != Phase::Press {
+            return Err(CalError::WrongPhase);
+        }
+        if self.keys_done() == 0 {
+            return Err(CalError::KeysMissing {
+                count: NUM_KEYS,
+                first: 0,
+            });
+        }
+        let keys = core::array::from_fn(|i| {
+            self.key_done(i).then(|| {
+                let (rest, noise) = self.rest_of(i);
+                KeyCal {
+                    rest,
+                    bottom: self.extreme[i],
+                    noise,
+                    noise_bottom: self.held[i].best,
+                }
+            })
+        });
+        self.phase = Phase::Done;
+        Ok(keys)
+    }
+
     fn build(&mut self, allowed_missing: usize) -> Result<CalPage, CalError> {
         if self.phase != Phase::Press {
             return Err(CalError::WrongPhase);

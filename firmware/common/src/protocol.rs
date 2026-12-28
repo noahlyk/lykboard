@@ -53,6 +53,8 @@ pub mod cmd {
     pub const CAL_PROGRESS: u8 = 0x12;
     pub const CAL_SAVE: u8 = 0x13;
     pub const CAL_ABORT: u8 = 0x14;
+    /// End the press phase early and store only the keys done in this run (`CalSaveDone`).
+    pub const CAL_SAVE_DONE: u8 = 0x15;
     pub const CAL_RESET: u8 = 0x20;
     pub const BOOTLOADER: u8 = 0x30;
     pub const PROFILE_INFO: u8 = 0x40;
@@ -204,6 +206,10 @@ pub enum Request {
         partial: bool,
     },
     CalAbort,
+    /// End the press phase early: store only the keys done so far in this run (`Progress::done`), every other key
+    /// keeps its calibration (or keeps learning). `Ack` detail = the keys stored; `KeysMissing` while none is done,
+    /// `WrongPhase` outside the press phase. `CalAbort` still discards the run.
+    CalSaveDone,
     /// Erase the stored calibration (the board falls back to power-up rest levels).
     CalReset,
     /// Reboot into the DFU bootloader.
@@ -348,6 +354,7 @@ impl Request {
                 cmd::CAL_SAVE
             }
             Self::CalAbort => cmd::CAL_ABORT,
+            Self::CalSaveDone => cmd::CAL_SAVE_DONE,
             Self::CalReset => cmd::CAL_RESET,
             Self::Bootloader => cmd::BOOTLOADER,
             Self::ProfileInfo => cmd::PROFILE_INFO,
@@ -543,6 +550,7 @@ impl Request {
                 },
             },
             cmd::CAL_ABORT => Self::CalAbort,
+            cmd::CAL_SAVE_DONE => Self::CalSaveDone,
             cmd::CAL_RESET => Self::CalReset,
             cmd::BOOTLOADER => Self::Bootloader,
             cmd::PROFILE_INFO => Self::ProfileInfo,

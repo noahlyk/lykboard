@@ -140,6 +140,8 @@ struct KeyFront {
     learn: Option<Learner>,
     /// Visits the drift offset has sat at its limit.
     pinned: u16,
+    /// The engine had the key down at a scan since its last visit (`Frontend::note_down`).
+    down_seen: bool,
     /// The learner is in a press (counted in `Frontend::active`).
     active: bool,
     /// The key's bin in the board's span median (`learn::NO_BIN`: not counted).
@@ -186,6 +188,7 @@ impl KeyFront {
             },
             learn,
             pinned: 0,
+            down_seen: false,
             active: false,
             bin: NO_BIN,
         };
@@ -228,11 +231,11 @@ impl KeyFront {
 
     /// One visit of a key that is learning its range: feeds the learner the extremes since the last visit and takes
     /// over a changed direction or span.
-    fn learn(&mut self, crowd: bool, median: &SpanMedian) {
+    fn learn(&mut self, crowd: bool, median: &SpanMedian, typed: Option<bool>) {
         let Some(l) = self.learn.as_mut() else {
             return;
         };
-        if l.visit(self.lo, self.hi, self.rest, crowd, median.bounds()) {
+        if l.visit(self.lo, self.hi, self.rest, crowd, typed, median.bounds()) {
             self.program();
         }
     }
@@ -363,6 +366,8 @@ pub struct Frontend {
     unlocked_evt: u128,
     /// The learners run (off while the calibration procedure runs).
     learning_on: bool,
+    /// The engine reports which keys are down (`note_down`): presses are judged by whether they typed.
+    typed_known: bool,
     /// Median span of the confident learning keys (bounds the others).
     median: SpanMedian,
     /// Learning keys in a press now (the crowd rule).
@@ -394,6 +399,7 @@ impl Frontend {
             locked_evt: 0,
             unlocked_evt: 0,
             learning_on: true,
+            typed_known: false,
             median: SpanMedian::new(),
             active: 0,
             primed: false,
@@ -477,6 +483,16 @@ impl Frontend {
         self.locked_evt &= !(1u128 << key);
         self.unlocked_evt &= !(1u128 << key);
         self.recount();
+    }
+
+    /// After the engine has run on this scan's depths: the keys it has down (rapid trigger, SOCD, the noise floor and
+    /// the slot in use all applied). A press during which its key never went down did not type; only such presses
+    /// shrink or unlock a key. Without this call presses are judged by depth alone (`learn::SHORT_PM`).
+    pub fn note_down(&mut self, down: &[bool; NUM_KEYS]) {
+        self.typed_known = true;
+        for (k, &d) in self.keys.iter_mut().zip(down) {
+            k.down_seen |= d;
+        }
     }
 
     /// Learners on or off (off while the calibration procedure runs: it measures the keys itself).
@@ -572,18 +588,22 @@ impl Frontend {
             k.settle();
         } else {
             if self.learning_on {
-                k.learn(self.active > CROWD_KEYS, &self.median);
+                let typed = self.typed_known.then_some(k.down_seen);
+                k.learn(self.active > CROWD_KEYS, &self.median, typed);
             }
             if self.tracking {
                 k.track(self.slow_shift, self.fast_shift);
             }
         }
+        k.down_seen = false;
         if let Some(l) = k.learn.as_mut() {
             if l.take_unlocked() {
                 self.unlocked_evt |= 1u128 << c;
             }
-            if self.learning_on && l.lock_ready() && l.lock(k.rest, self.median.bounds()).is_some()
-            {
+            let median = self.median.median();
+            let regrown = l.take_regrown();
+            if regrown || (self.learning_on && l.lock(k.rest, median).is_some()) {
+                // locked in, or a locked key grew: store it (again)
                 self.locked_evt |= 1u128 << c;
                 self.unlocked_evt &= !(1u128 << c);
                 k.program();
@@ -673,6 +693,14 @@ impl Frontend {
     pub const fn live(&self, key: usize) -> bool {
         let k = &self.keys[key];
         k.recip != 0
+    }
+
+    /// Why a learning key is not locked in yet (`None`: locked, disabled, or it may lock now).
+    pub fn lock_wait(&self, key: usize) -> Option<&'static str> {
+        self.keys[key]
+            .learn
+            .filter(|l| !l.locked())
+            .and_then(|l| l.lock_wait(self.median.median()))
     }
 
     /// The board's median span of the confident learning keys, once there are enough of them.

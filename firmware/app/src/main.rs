@@ -1087,6 +1087,8 @@ async fn scan_task(
             }
             // the keys the fingers hold, whatever the profile does with them (a key's mode is latched at key-down)
             let fingers = scanned;
+            // the range learner judges presses by whether they typed (`frontend::note_down`)
+            s.front.note_down(&fingers);
             // `any_down` feeds the wireless power plan and the dry-mode hold-off
             #[cfg_attr(not(feature = "wireless"), allow(unused_variables))]
             let steno::Scan {
@@ -1704,6 +1706,7 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
                 done,
             })
         }),
+        Request::CalSaveDone => autocal::save_done(store),
         Request::CalSave { partial } => {
             let page: Result<CalPage, CalError> = with_shared(|s| {
                 if partial {

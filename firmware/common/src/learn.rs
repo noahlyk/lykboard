@@ -28,12 +28,19 @@
 //!   press goes down, stays, comes back up), lasted at most [`MAX_PRESS_VISITS`] (a resting finger or a held key is
 //!   not a keystroke), and fewer than [`CROWD_KEYS`] keys were in a press with it (a bump, a hand on the board or a
 //!   magnet moves many keys at once; a steno chord is at most a dozen). Its *peak* is the deepest held level.
-//! - **Bottom from typical presses.** The last [`RING`] accepted peaks are kept; the span is their lower median (the
-//!   4th smallest of 8), so up to half of them can be outliers (hard bottom-outs, glitches) without moving it, and at
-//!   least five of the last eight presses reach full depth. Once [`CONFIDENT_PRESSES`] presses are in, it rises by at
-//!   most an eighth per press; it may fall at once (falling only makes presses reach further).
-//! - **Self-healing.** Old peaks leave the ring, so an over-extended span comes back to what presses reach within a
-//!   few presses (four presses that all fall short pull it down to the deepest of them, so they reach full depth).
+//! - **Typed or not.** The engine tells the frontend which keys it has down (`Frontend::note_down`: actuation after
+//!   the noise floor, rapid trigger, the slot in use), so every press is known to have typed or not. Only clear
+//!   presses that did *not* type ([`UNLOCK_PRESSES`] in a row) shrink a key or unlock a locked one; a press that typed
+//!   never does, however light. Without that word (the one-key image's own key state stands in) a press short of
+//!   [`SHORT_PM`] of the span counts as not typed.
+//! - **Bottom = the ceiling of the deepest presses.** On magnetic switches most presses stop part way, so the bottom
+//!   is not a typical press: the [`RING`] deepest recent presses are kept (a press joins when it reaches
+//!   [`DEEP_ADMIT_PM`] of the ceiling, or as the deepest of [`DEEP_REFRESH`] presses that did not), and the ceiling is
+//!   their 5th smallest (their lower median while the ring fills), so three outliers of eight (hard hits) do not move
+//!   it. Once [`CONFIDENT_PRESSES`] are in, it rises by at most an eighth a press; it falls at once on presses that did
+//!   not type, by at most a thirty-second a press on presses that typed (light presses never drag it down).
+//! - **Presses that do not type** ([`UNLOCK_PRESSES`] in a row): the span is capped at the smallest of them, so the
+//!   next one types; typed presses an eighth past the cap let it rise again.
 //! - **Sanity bounds.** The span in use stays within [`SPAN_MIN`]..=[`SPAN_MAX`] (the calibration's minimum swing,
 //!   and the SC4702's full swing under the Jade magnet plus margin), within the distance from rest to the ADC rail the
 //!   key moves toward, and, once [`MEDIAN_KEYS`] keys are confident, within a quarter to twice the board's median
@@ -48,14 +55,26 @@
 //! - **Measured on the way.** The rest noise (peak to peak over the quiet windows, biased toward the larger ones),
 //!   the held-down noise (the windows near the bottom of each press) and the spring speed (80 % to 20 % of the
 //!   travel, timed scan by scan by `frontend` for the keys in a press, as the calibration procedure times it).
-//! - **Lock-in.** Once eight presses in the learned direction agree (the middle four within 12.5 % of the span), no
-//!   press the other way is pending, the key is inside the sanity bounds and both noises are measured
-//!   ([`Learner::lock_ready`]), the key locks at the second smallest of the eight peaks: it becomes a calibrated key,
-//!   the firmware stores it (`app/src/autocal.rs`, batched and rarely) and learning stops. A locked key (also one
-//!   calibrated by hand) is only watched: [`UNLOCK_PRESSES`] presses in a row that peak below [`SHORT_PM`] of its span,
-//!   two the other way, or a rest level that sat at the drift limit for half a minute (`frontend`) send it back to
-//!   learning, starting from those presses, so a stale calibration fixes itself instead of losing keystrokes.
+//! - **Lock-in** ([`Learner::lock_wait`] says what is missing). At least [`LOCK_MIN_PRESSES`] presses, eight deep
+//!   ones; the deep presses agree within 10 % ([`LOCK_SPREAD_DIV`]); at most one of the last eight presses goes more
+//!   than 6 % past the ceiling ([`LOCK_CEILING_DIV`]: a stop, not a habit); the ceiling is at least three quarters of
+//!   the board's median ceiling ([`LOCK_MEDIAN_PM`]; no median yet, no lock); nothing pending (a press the other way,
+//!   presses that did not type, a cap); inside the sanity bounds; rest noise and held-down noise measured. The key
+//!   locks at the lower median of its deep presses and becomes a calibrated key; the firmware stores it
+//!   (`app/src/autocal.rs`, batched and rarely) and the span no longer follows presses.
 //!
+//!   How well this tells a bottom-out from a habitually light press: the peak alone cannot (a light presser who
+//!   always stops at the same depth looks like a stop). What separates them is that the switch's floor caps the
+//!   deepest presses tightly while partial presses spread, and that the keys are alike (the board median): a key only
+//!   ever pressed lightly while the others bottom out does not lock. A whole board pressed lightly locks shallow, and
+//!   the growth rule below corrects it once deeper presses come. The plateau's flatness was not used: tremor is too
+//!   slow to show in a 9.5 ms window.
+//! - **Locked** keys (also one calibrated by hand) are only watched: [`UNLOCK_PRESSES`] clear presses in a row that did
+//!   not type, two the other way, or a rest level that sat at the drift limit for half a minute (`frontend`) send it
+//!   back to learning, capped at those presses so they type. When three of the last eight presses go more than an
+//!   eighth past the locked span ([`GROW_DIV`]) it grows by at most an eighth a press and is stored again: a lock that
+//!   came out shallow corrects itself, one or two hard hits do not.
+
 //! A stored calibration (locked in, or the manual one) is used as it is at the next plug-in; `calib wipe` sends a key
 //! back to learning.
 
@@ -214,16 +233,36 @@ pub const CROWD_KEYS: u8 = 20;
 /// While the direction is unknown, the depth counts only past this distance from rest either way (the frontend's
 /// `SETTLE_BAND`: a key slightly held at plug-in is let go by at most that much).
 pub const EITHER_DEAD: u16 = 150;
-/// Locking: the middle half of the eight kept peaks (3rd to 6th smallest) must lie within `1 / LOCK_SPREAD_DIV` of
-/// the span (12.5 %): the presses agree.
-pub const LOCK_SPREAD_DIV: u16 = 8;
+/// Locking: the deepest presses (the `deep` ring, 3rd to 7th smallest of 8) lie within `1 / LOCK_SPREAD_DIV` of the
+/// ceiling (10 %): the bottom-outs agree.
+pub const LOCK_SPREAD_DIV: u16 = 10;
+/// Locking: accepted presses seen in all (the ceiling has had time to settle on the bottom-outs).
+pub const LOCK_MIN_PRESSES: u16 = 16;
+/// Locking: the ceiling is at least this share (thousandths) of the board's median ceiling (the sensors and magnets
+/// are alike; a key that only ever saw light presses is not locked shallow). No median yet: no lock.
+pub const LOCK_MEDIAN_PM: u32 = 750;
+/// Locking: at most one of the last 8 presses goes more than `1 / LOCK_CEILING_DIV` (6 %) past the ceiling: it is a
+/// stop, not a typical depth.
+pub const LOCK_CEILING_DIV: u16 = 16;
+/// A confident key admits a press to its `deep` ring when it reaches this share of the ceiling (thousandths) ...
+pub const DEEP_ADMIT_PM: u32 = 900;
+/// ... or, after this many presses that did not, the deepest of them (so a ceiling that is too high comes down).
+pub const DEEP_REFRESH: u8 = 16;
+/// Once the engine says whether presses type, a press that typed lowers the ceiling by at most `1 / FALL_DIV` of it.
+pub const FALL_DIV: u16 = 32;
+/// Locked: when 3 of the last 8 presses go more than `1 / GROW_DIV` (12.5 %) past the locked span, it grows by at most
+/// that much per press (a lock that came out shallow corrects itself; one or two hard hits do not).
+pub const GROW_DIV: u16 = 8;
 /// Locking: rest windows seen (quiet, not in a press), so the rest noise is measured: 200 x 9.5 ms = 1.9 s in all.
 pub const LOCK_QUIET_WINDOWS: u16 = 200;
 /// Locking: presses whose held-down noise was measured.
 pub const LOCK_BOTTOM_PRESSES: u8 = 3;
-/// Locked: a press that peaks below this share of the span (thousandths) falls short of a deep actuation point ...
+/// Without word from the engine whether a press typed (`visit`'s `typed` = `None`, the one-key image), a press that
+/// peaks below this share of the span (thousandths) counts as one that did not.
 pub const SHORT_PM: u32 = 850;
-/// ... and this many in a row unlock the key: it learns again, starting from those presses.
+/// Clear presses in a row that did not type (the engine never had the key down) cap a confident key to them, and
+/// unlock a locked one, which then learns again starting from those presses. A press that typed never shrinks or
+/// unlocks a key.
 pub const UNLOCK_PRESSES: u8 = 3;
 
 const _: () = assert!(
@@ -339,6 +378,8 @@ struct Press {
     /// Sum and count of the peak-to-peak spread of the windows near the peak (the held-down noise).
     bottom_sum: u32,
     bottom_n: u8,
+    /// The engine had the key down at some point of the press (`None`: no word from the engine).
+    typed: Option<bool>,
 }
 
 impl Press {
@@ -350,7 +391,17 @@ impl Press {
         crowded: false,
         bottom_sum: 0,
         bottom_n: 0,
+        typed: None,
     };
+}
+
+/// Folds one window's word from the engine into a press's.
+const fn fold_typed(acc: Option<bool>, w: Option<bool>) -> Option<bool> {
+    match (acc, w) {
+        (Some(true), _) | (_, Some(true)) => Some(true),
+        (_, Some(false)) => Some(false),
+        (a, None) => a,
+    }
 }
 
 /// What the learner measured of a key besides its range.
@@ -405,15 +456,26 @@ pub const RETURN_SCANS: core::ops::RangeInclusive<u8> = 8..=96;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Learner {
     way: Way,
-    /// The key's own estimate, LSB.
+    /// The key's own estimate (the ceiling, or the cap under it), LSB.
     est: u16,
     /// The span in use: `est` within the bounds (a locked key: the calibrated span).
     span: u16,
     clamped: bool,
-    /// Peaks of the last accepted presses in `way`, LSB (a ring, `n` of them valid).
+    /// Peaks of the last accepted presses in `way`, LSB (a ring, `n` of them valid): what the key is pressed to.
     peaks: [u16; RING],
     n: u8,
     head: u8,
+    /// Peaks of the deepest recent presses (a ring, `dn` valid): its lower median is the ceiling, the bottom-out.
+    deep: [u16; RING],
+    dn: u8,
+    dhead: u8,
+    /// Presses since one was admitted to `deep`, and the deepest of them.
+    since_deep: u8,
+    since_max: u16,
+    /// The ceiling in use (risen by at most an eighth a press once confident).
+    ceil: u16,
+    /// Upper limit from presses that did not type (`u16::MAX`: none).
+    cap: u16,
     /// Accepted presses since the start (any direction), saturating.
     presses: u16,
     /// Accepted presses in a row the other way, and their peaks.
@@ -421,11 +483,13 @@ pub struct Learner {
     against_peaks: [u16; FLIP_PRESSES as usize],
     /// Locked in (calibrated): the range is fixed, presses are only watched.
     locked: bool,
-    /// Locked: presses in a row that fell short, and their peaks.
+    /// Clear presses in a row that did not type, and their peaks.
     short: u8,
     short_peaks: [u16; UNLOCK_PRESSES as usize],
     /// A locked key turned back to learning since the caller last asked (`take_unlocked`).
     unlocked: bool,
+    /// A locked key's span grew since the caller last asked (`take_regrown`): store it again.
+    regrown: bool,
     press: Press,
     measured: Measured,
 }
@@ -447,6 +511,13 @@ impl Learner {
             peaks: [0; RING],
             n: 0,
             head: 0,
+            deep: [0; RING],
+            dn: 0,
+            dhead: 0,
+            since_deep: 0,
+            since_max: 0,
+            ceil: DEFAULT_SPAN,
+            cap: u16::MAX,
             presses: 0,
             against: 0,
             against_peaks: [0; FLIP_PRESSES as usize],
@@ -454,6 +525,7 @@ impl Learner {
             short: 0,
             short_peaks: [0; UNLOCK_PRESSES as usize],
             unlocked: false,
+            regrown: false,
             press: Press::NONE,
             measured: Measured::NONE,
         }
@@ -465,6 +537,7 @@ impl Learner {
         l.way = Way::of(c);
         l.est = c.span();
         l.span = c.span();
+        l.ceil = c.span();
         l.locked = true;
         l.measured.rest_noise = c.noise;
         l.measured.bottom_noise = c.noise_bottom;
@@ -490,7 +563,7 @@ impl Learner {
         self.presses
     }
 
-    /// Accepted peaks in the learned direction that the span comes from (at most `RING`).
+    /// Recent accepted peaks kept in the learned direction (at most `RING`).
     pub const fn samples(&self) -> u8 {
         self.n
     }
@@ -503,19 +576,24 @@ impl Learner {
         self.locked
     }
 
-    /// Enough presses in the learned direction for the board's median (or locked).
+    /// Enough deep presses in the learned direction for the board's median (or locked).
     pub const fn confident(&self) -> bool {
-        self.locked || self.n >= CONFIDENT_PRESSES
+        self.locked || self.dn >= CONFIDENT_PRESSES
+    }
+
+    /// The ceiling for the board's median: the locked span, or the lower median of the deep presses.
+    pub const fn ceiling(&self) -> u16 {
+        if self.locked { self.span } else { self.ceil }
     }
 
     pub const fn state(&self) -> LearnState {
         if self.locked {
             LearnState::Locked
-        } else if self.n == 0 {
+        } else if self.dn == 0 {
             LearnState::Learning
         } else if self.clamped {
             LearnState::Clamped
-        } else if self.n >= CONFIDENT_PRESSES {
+        } else if self.dn >= CONFIDENT_PRESSES {
             LearnState::Confident
         } else {
             LearnState::Learning
@@ -557,6 +635,13 @@ impl Learner {
         u
     }
 
+    /// The locked span grew since the last call.
+    pub const fn take_regrown(&mut self) -> bool {
+        let g = self.regrown;
+        self.regrown = false;
+        g
+    }
+
     /// One timed spring return (`RETURN_FROM_PM` to `RETURN_TO_PM` of the span), in scans.
     pub const fn spring_return(&mut self, scans: u8) {
         if scans < *RETURN_SCANS.start() || scans > *RETURN_SCANS.end() {
@@ -572,31 +657,66 @@ impl Learner {
         }
     }
 
-    /// Everything needed to lock in is there: eight presses in the learned direction that agree within 12.5 %, no
-    /// press the other way pending, inside the sanity bounds, the rest noise and the held-down noise measured.
-    pub fn lock_ready(&self) -> bool {
-        if self.locked
-            || matches!(self.way, Way::Unknown)
-            || self.n as usize != RING
-            || self.against != 0
-            || self.clamped
-            || self.measured.quiet < LOCK_QUIET_WINDOWS
-            || self.measured.bottoms < LOCK_BOTTOM_PRESSES
-        {
-            return false;
-        }
-        let v = self.sorted();
-        v[5] - v[2] <= v[3] / LOCK_SPREAD_DIV
+    /// Everything needed to lock in is there (see the module comment): enough presses, the deep presses agree within
+    /// 10 % and hardly any press goes past them (a stop, not a habit), the ceiling is at least three quarters of the
+    /// board's median, nothing pending (a press the other way, presses that did not type), inside the sanity bounds,
+    /// the rest noise and the held-down noise measured.
+    pub fn lock_ready(&self, median: Option<u16>) -> bool {
+        self.lock_wait(median).is_none()
     }
 
-    /// Locks in at the second smallest kept peak (seven of the eight presses reached it, the eighth was within the
-    /// 12.5 % spread of the middle ones), within the bounds and the rail. Returns the calibration entry to store.
-    pub fn lock(&mut self, rest: u16, bounds: Bounds) -> Option<KeyCal> {
-        if !self.lock_ready() {
+    /// Why the key is not locked in yet (`None`: it may lock now), for diagnosis.
+    pub fn lock_wait(&self, median: Option<u16>) -> Option<&'static str> {
+        let Some(m) = median else {
+            return Some("no board median yet");
+        };
+        let checks: [(bool, &'static str); 11] = [
+            (self.locked, "locked"),
+            (matches!(self.way, Way::Unknown), "no direction"),
+            (
+                (self.dn as usize) < RING || (self.n as usize) < RING,
+                "too few presses kept",
+            ),
+            (self.presses < LOCK_MIN_PRESSES, "too few presses"),
+            (self.against != 0, "a press the other way pending"),
+            (self.short != 0, "presses that did not type pending"),
+            (self.cap != u16::MAX, "capped by presses that did not type"),
+            (self.clamped, "clamped"),
+            (
+                self.measured.quiet < LOCK_QUIET_WINDOWS,
+                "rest noise not measured",
+            ),
+            (
+                self.measured.bottoms < LOCK_BOTTOM_PRESSES,
+                "held-down noise not measured",
+            ),
+            (false, ""),
+        ];
+        if let Some(&(_, why)) = checks.iter().find(|c| c.0) {
+            return Some(why);
+        }
+        let c = self.ceil;
+        let d = sorted(&self.deep, RING);
+        let p = sorted(&self.peaks, RING);
+        if d[6] - d[2] > c / LOCK_SPREAD_DIV {
+            Some("the deepest presses do not agree")
+        } else if p[6] > c + c / LOCK_CEILING_DIV {
+            Some("presses go past the ceiling")
+        } else if u32::from(c) * 1000 < u32::from(m) * LOCK_MEDIAN_PM {
+            Some("ceiling far under the board median")
+        } else {
+            None
+        }
+    }
+
+    /// Locks in at the lower median of the deep presses (five of the eight deepest presses reached it), within the
+    /// bounds and the rail. Returns the calibration entry to store.
+    pub fn lock(&mut self, rest: u16, median: Option<u16>) -> Option<KeyCal> {
+        if !self.lock_ready(median) {
             return None;
         }
-        self.est = self.sorted()[1];
-        self.apply(rest, bounds);
+        self.est = sorted(&self.deep, RING)[3];
+        self.apply(rest, Bounds::with_median(median));
         self.locked = true;
         self.short = 0;
         let mut c = self.cal(rest)?;
@@ -606,9 +726,18 @@ impl Learner {
     }
 
     /// One visit: `lo` and `hi` are the lowest and highest (filtered) reading since the last one, `rest` the rest
-    /// level in use now, `crowd` whether more than `CROWD_KEYS` keys are in a press. True when the direction or the
-    /// span in use changed.
-    pub fn visit(&mut self, lo: u16, hi: u16, rest: u16, crowd: bool, bounds: Bounds) -> bool {
+    /// level in use now, `crowd` whether more than `CROWD_KEYS` keys are in a press, `typed` whether the engine had
+    /// the key down at any scan since the last visit (`None`: no word from the engine). True when the direction or
+    /// the span in use changed.
+    pub fn visit(
+        &mut self,
+        lo: u16,
+        hi: u16,
+        rest: u16,
+        crowd: bool,
+        typed: Option<bool>,
+        bounds: Bounds,
+    ) -> bool {
         let before = (self.way, self.span);
         let (lo, hi) = (lo.min(ADC_MAX), hi.min(ADC_MAX));
         // the level held for the whole window, each way
@@ -635,6 +764,7 @@ impl Learner {
                     held: 1,
                     visits: 1,
                     crowded: crowd,
+                    typed,
                     ..Press::NONE
                 };
             }
@@ -646,6 +776,7 @@ impl Learner {
                 _ => (down_held, rest.saturating_sub(lo)),
             };
             p.visits = p.visits.saturating_add(1);
+            p.typed = fold_typed(p.typed, typed);
             if held >= start {
                 p.held = p.held.saturating_add(1);
                 // near the deepest held so far, after the first window: leaning on the key
@@ -667,7 +798,7 @@ impl Learner {
                     if done.bottom_n > 0 {
                         self.bottom_window((done.bottom_sum / u32::from(done.bottom_n)) as u16);
                     }
-                    self.accept(done.way, done.peak);
+                    self.accept(done.way, done.peak, done.typed);
                 }
             }
         }
@@ -705,64 +836,127 @@ impl Learner {
     }
 
     /// Learns from one accepted press.
-    fn accept(&mut self, way: Way, peak: u16) {
+    fn accept(&mut self, way: Way, peak: u16, typed: Option<bool>) {
         self.presses = self.presses.saturating_add(1);
-        if self.locked {
-            if way == self.way {
-                self.against = 0;
-                if u32::from(peak) * 1000 < u32::from(self.span) * SHORT_PM {
-                    self.short_peaks[self.short as usize] = peak;
-                    self.short += 1;
-                    if self.short >= UNLOCK_PRESSES {
-                        // the calibration no longer fits how the key is pressed: learn again from those presses
-                        self.locked = false;
-                        self.unlocked = true;
-                        self.short = 0;
-                        self.n = 0;
-                        self.head = 0;
-                        let peaks = self.short_peaks;
-                        for p in peaks {
-                            self.push(p);
-                        }
-                        self.est = self.lower_median();
-                    }
-                } else {
-                    self.short = 0;
+        if way != self.way && !matches!(self.way, Way::Unknown) {
+            // the other way: a bump or a backwards start; enough of them in a row turn the key round
+            self.against_peaks[self.against as usize] = peak;
+            self.against += 1;
+            if self.against >= FLIP_PRESSES {
+                if self.locked {
+                    self.locked = false;
+                    self.unlocked = true;
                 }
-                return;
+                self.way = way;
+                let peaks = self.against_peaks;
+                self.restart_from(&peaks);
             }
-        } else if self.way == way || matches!(self.way, Way::Unknown) {
-            self.way = way;
-            self.against = 0;
-            let was_confident = self.confident();
-            self.push(peak);
-            let target = self.lower_median();
-            self.est = if was_confident && target > self.est {
-                target.min(self.est.saturating_add(self.est / RISE_DIV))
-            } else {
-                target
-            };
             return;
         }
-        // the other way: a bump or a backwards start; enough of them in a row turn the key round
-        self.against_peaks[self.against as usize] = peak;
-        self.against += 1;
-        if self.against >= FLIP_PRESSES {
-            if self.locked {
+        self.way = way;
+        self.against = 0;
+        // a clear press that did not type: the engine's word, or without it a press short of a deep actuation
+        let missed = match typed {
+            Some(t) => !t,
+            None => u32::from(peak) * 1000 < u32::from(self.span) * SHORT_PM,
+        };
+        if missed {
+            self.short_peaks[self.short as usize] = peak;
+            self.short += 1;
+        } else {
+            self.short = 0;
+        }
+        push(&mut self.peaks, &mut self.n, &mut self.head, peak);
+        if self.locked {
+            if self.short >= UNLOCK_PRESSES {
+                // the calibration no longer fits how the key is pressed: learn again from those presses
                 self.locked = false;
                 self.unlocked = true;
+                let peaks = self.short_peaks;
+                self.restart_from(&peaks);
+            } else if !missed && self.n as usize == RING {
+                // three of the last eight presses well past the locked bottom: it was locked shallow, grow
+                let p6 = sorted(&self.peaks, RING)[5];
+                let step = self.span / GROW_DIV;
+                if p6 >= self.span.saturating_add(step) {
+                    self.span = p6.min(self.span.saturating_add(step)).min(SPAN_MAX);
+                    self.est = self.span;
+                    self.ceil = self.span;
+                    self.regrown = true;
+                }
             }
-            self.way = way;
-            self.n = 0;
-            self.head = 0;
-            self.against = 0;
-            self.short = 0;
-            let peaks = self.against_peaks;
-            for p in peaks {
-                self.push(p);
-            }
-            self.est = self.lower_median();
+            return;
         }
+        // learning: the deepest presses make the ceiling
+        let confident = self.dn >= CONFIDENT_PRESSES;
+        if (self.dn as usize) < RING
+            || u32::from(peak) * 1000 >= u32::from(self.ceil) * DEEP_ADMIT_PM
+        {
+            push(&mut self.deep, &mut self.dn, &mut self.dhead, peak);
+            self.since_deep = 0;
+            self.since_max = 0;
+        } else {
+            self.since_deep += 1;
+            self.since_max = self.since_max.max(peak);
+            if self.since_deep >= DEEP_REFRESH {
+                let m = self.since_max;
+                push(&mut self.deep, &mut self.dn, &mut self.dhead, m);
+                self.since_deep = 0;
+                self.since_max = 0;
+            }
+        }
+        let c = ceiling_of(&self.deep, self.dn as usize, self.ceil);
+        self.ceil = if c > self.ceil {
+            if confident {
+                c.min(self.ceil.saturating_add(self.ceil / RISE_DIV))
+            } else {
+                c
+            }
+        } else if typed == Some(true) {
+            // a press that typed only lets the ceiling settle slowly (a thirty-second a press): light presses that
+            // register never drag the span down; ones that do not type cap it (below)
+            self.ceil - (self.ceil - c).min(self.ceil / FALL_DIV)
+        } else {
+            c
+        };
+        if confident && self.short >= UNLOCK_PRESSES {
+            // presses that did not type: no more than the smallest of them
+            let m = self.short_peaks.iter().copied().fold(u16::MAX, u16::min);
+            self.cap = self.cap.min(m);
+            self.short = 0;
+        } else if !missed
+            && self.cap != u16::MAX
+            && peak >= self.cap.saturating_add(self.cap / GROW_DIV)
+        {
+            // typed presses well past the cap: it was a passing habit, let it rise again
+            self.cap = self.cap.saturating_add(self.cap / GROW_DIV);
+        }
+        if self.cap >= self.ceil {
+            self.cap = u16::MAX;
+        }
+        self.est = self.ceil.min(self.cap);
+    }
+
+    /// Learning again in the current direction from a few presses (unlocked, or turned round).
+    fn restart_from(&mut self, peaks: &[u16]) {
+        self.n = 0;
+        self.head = 0;
+        self.dn = 0;
+        self.dhead = 0;
+        self.since_deep = 0;
+        self.since_max = 0;
+        self.against = 0;
+        self.short = 0;
+        self.cap = u16::MAX;
+        for &p in peaks {
+            push(&mut self.peaks, &mut self.n, &mut self.head, p);
+            push(&mut self.deep, &mut self.dn, &mut self.dhead, p);
+        }
+        // every one of them reaches full depth, until presses well past them say otherwise
+        let least = peaks.iter().copied().fold(u16::MAX, u16::min);
+        self.ceil = ceiling_of(&self.deep, self.dn as usize, self.ceil);
+        self.cap = if least < self.ceil { least } else { u16::MAX };
+        self.est = self.ceil.min(least);
     }
 
     /// Back to learning from scratch in the same direction (a locked key whose rest wandered off): the span stays
@@ -774,44 +968,13 @@ impl Learner {
         }
         self.n = 0;
         self.head = 0;
+        self.dn = 0;
+        self.dhead = 0;
+        self.ceil = self.span;
+        self.est = self.span;
         self.short = 0;
         self.against = 0;
-    }
-
-    const fn push(&mut self, peak: u16) {
-        self.peaks[self.head as usize] = peak;
-        self.head = if self.head as usize + 1 == RING {
-            0
-        } else {
-            self.head + 1
-        };
-        if (self.n as usize) < RING {
-            self.n += 1;
-        }
-    }
-
-    /// The kept peaks, smallest first (the first `n` are valid).
-    fn sorted(&self) -> [u16; RING] {
-        let n = self.n as usize;
-        let mut v = self.peaks;
-        // insertion sort: at most 8 values, once per accepted press
-        for i in 1..n {
-            let mut j = i;
-            while j > 0 && v[j - 1] > v[j] {
-                v.swap(j - 1, j);
-                j -= 1;
-            }
-        }
-        v
-    }
-
-    /// The `(n - 1) / 2`-th smallest kept peak (the one peak, the smaller of two, the 4th smallest of 8).
-    fn lower_median(&self) -> u16 {
-        let n = self.n as usize;
-        if n == 0 {
-            return self.est;
-        }
-        self.sorted()[(n - 1) / 2]
+        self.cap = u16::MAX;
     }
 
     /// Applies new bounds (the board's median moved); true when the span in use changed. A locked key keeps its own.
@@ -899,6 +1062,46 @@ impl Learner {
     }
 }
 
+/// Pushes a peak into a ring of `RING`.
+const fn push(ring: &mut [u16; RING], n: &mut u8, head: &mut u8, peak: u16) {
+    ring[*head as usize] = peak;
+    *head = if *head as usize + 1 == RING {
+        0
+    } else {
+        *head + 1
+    };
+    if (*n as usize) < RING {
+        *n += 1;
+    }
+}
+
+/// The first `n` values of a ring, smallest first (the rest after them as they were).
+fn sorted(ring: &[u16; RING], n: usize) -> [u16; RING] {
+    let mut v = *ring;
+    // insertion sort: at most 8 values, once per accepted press
+    for i in 1..n {
+        let mut j = i;
+        while j > 0 && v[j - 1] > v[j] {
+            v.swap(j - 1, j);
+            j -= 1;
+        }
+    }
+    v
+}
+
+/// The ceiling of the deep presses: while the ring fills, their lower median (`(n - 1) / 2`-th smallest: the one
+/// value, the smaller of two); full, the 6th smallest of 8 (three deep presses past it, two outliers ignored).
+/// `none` for an empty ring.
+fn ceiling_of(ring: &[u16; RING], n: usize, none: u16) -> u16 {
+    if n == 0 {
+        none
+    } else if n == RING {
+        sorted(ring, n)[4]
+    } else {
+        sorted(ring, n)[(n - 1) / 2]
+    }
+}
+
 /// The board's median span of the confident keys, from a histogram (`MEDIAN_BIN` LSB per bin), kept up to date as
 /// keys change their estimate: no sort on the scan path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -934,7 +1137,8 @@ impl SpanMedian {
         if !l.confident() {
             return NO_BIN;
         }
-        let e = if l.est > SPAN_MAX { SPAN_MAX } else { l.est };
+        let c = l.ceiling();
+        let e = if c > SPAN_MAX { SPAN_MAX } else { c };
         (e / MEDIAN_BIN) as u8
     }
 
