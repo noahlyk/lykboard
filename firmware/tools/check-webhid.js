@@ -489,6 +489,35 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     const maps = []; for (let l = 0; l < K.num_layers; l++) maps.push(await f.board.keymapLayer(0, l));
     assert.strictEqual(lib.resolveLegend(maps, 3, [0, 2, 1, 1, 1, 1])[10].label, 'F1');
   });
+  // A board whose key status is slow (19 requests of `chunk` ms each, on the fake clock); Fn goes down and up mid-sweep
+  await test('live: a held layer key shows its layer within 50 ms, also while a key status read is slow', async () => {
+    for (const chunk of [2, 30]) {
+      const f = fakeLive();
+      const tick = (ms) => { f.st.clock += ms; f.st.on = f.st.clock >= 1000 && f.st.clock < 1200 ? 3 : 1; };
+      f.board.statuses = async (between) => { for (let i = 0; i < 19; i++) { tick(chunk); await between(); } return []; };
+      f.board.activeSlot = async () => { tick(1); return 0; };
+      const layers = f.board.layers;
+      f.board.layers = async () => { tick(1); return layers(); };
+      f.io.sleep = async (ms) => tick(ms);
+      const seen = [];
+      let p;
+      p = new lib.Poller(f.board, f.io, {
+        status() { if (f.st.clock > 2500) p.stop(); }, layers: (l) => seen.push([f.st.clock, l.on]), keymaps() {}, info() {},
+        profile() {}, plover() {}, extras() {}, error: (e) => assert.fail(e.message),
+      });
+      await p.run();
+      const shown = seen.find((x) => x[1] === 3), left = seen.find((x) => x[0] >= 1200 && x[1] === 1);
+      assert.ok(shown && shown[0] - 1000 <= 50 + chunk, 'held, chunk ' + chunk + ': ' + JSON.stringify(shown));
+      assert.ok(left && left[0] - 1200 <= 50 + chunk, 'let go, chunk ' + chunk + ': ' + JSON.stringify(left));
+    }
+  });
+  await test('live: the board reads run the in-between step after every request', async () => {
+    const t = { send: () => t.cb(unhex(ans('key_status_' + t.first).bytes)), onReport: (f) => { t.cb = f; } };
+    const board = new lib.Board({ send: (b) => { t.first = b[1]; t.send(); }, onReport: t.onReport });
+    let n = 0;
+    try { await board.statuses(async () => { n++; if (n === 2) throw new Error('enough'); }); } catch (e) { assert.strictEqual(e.message, 'enough'); }
+    assert.strictEqual(n, 2);
+  });
   await test('live: an error stops the poller and is reported once; stop() ends it quietly', async () => {
     const f = fakeLive();
     const errs = [];

@@ -361,13 +361,15 @@ function makeLib(K) {
       if (a.type !== 'progress') throw new Error(a.type === 'ack' ? 'board refused: ' + statusName(a.status) : 'unexpected answer');
       return a;
     }
-    // Every key's status (19 requests of 4 keys).
-    async statuses() {
+    // Every key's status (19 requests of 4 keys). `between`, here and in the other long reads, runs after each
+    // request: the poller reads the layers there.
+    async statuses(between) {
       const all = [];
       for (let first = 0; first < K.num_keys; first += K.keys_per_status) {
         const a = await this.call(enc.keyStatus(first));
         if (a.type !== 'key_status') throw new Error(a.type === 'ack' ? 'board refused: ' + statusName(a.status) : 'unexpected answer');
         all.push(...a.keys);
+        if (between) await between();
       }
       return all;
     }
@@ -393,12 +395,13 @@ function makeLib(K) {
       return a;
     }
     // One layer of a slot's keymap: K.num_keys actions as [kind, a, b, c].
-    async keymapLayer(slot, layer) {
+    async keymapLayer(slot, layer, between) {
       const out = [];
       for (let first = 0; first < K.num_keys; first += K.actions_per_report) {
         const a = await this.call(enc.getKeymap(slot, layer, first));
         if (a.type !== 'keymap') throw new Error('board refused: ' + (a.type === 'ack' ? statusName(a.status) : 'unexpected answer'));
         out.push(...a.actions);
+        if (between) await between();
       }
       return out.slice(0, K.num_keys);
     }
@@ -408,7 +411,7 @@ function makeLib(K) {
       return a;
     }
     // The active slot's name, number and every key's profile parameters (read only).
-    async profile() {
+    async profile(between) {
       const pi = await this.call(enc.profileInfo());
       if (pi.type !== 'profile_info') throw new Error('board refused: ' + (pi.type === 'ack' ? statusName(pi.status) : 'unexpected answer'));
       const keys = [];
@@ -416,6 +419,7 @@ function makeLib(K) {
         const a = await this.call(enc.getProfile(pi.active, first));
         if (a.type !== 'profile_keys') throw new Error('board refused: ' + (a.type === 'ack' ? statusName(a.status) : 'unexpected answer'));
         keys.push(...a.keys.slice(0, a.count));
+        if (between) await between();
       }
       return { info: pi, keys };
     }
@@ -730,30 +734,44 @@ function makeLib(K) {
   // info(i), profile(p), plover(p), extras(e), error(e) }. Each sweep reads every key's status, the active slot and its
   // layers; the slower things are read when their period is up (the first time at once). Stops at the first error
   // (it is reported to on.error: the board is gone or stopped answering) or when stop() is called.
-  const POLL = { info_ms: 2000, profile_ms: 2000, plover_ms: 3000, extras_ms: 3000, keymap_ms: 6000 };
+  const POLL = { layers_ms: 20, info_ms: 2000, profile_ms: 2000, plover_ms: 3000, extras_ms: 3000, keymap_ms: 6000 };
   class Poller {
     constructor(board, io, on, periods) {
       this.board = board; this.io = io; this.on = on;
       this.per = Object.assign({}, POLL, periods || {});
       this.stopped = false; this.sweeps = 0;
+      this.slot = -1; this.layersSig = ''; this.layersDue = 0;
       this.due = { info: 0, profile: 0, plover: 0, extras: 0, keymap: 0 };
       this.maps = null; this.mapSlot = -1; this.keymapLayer = 0;
     }
     stop() { this.stopped = true; }
     isDue(what) { return this.io.now() >= this.due[what]; }
     done(what) { this.due[what] = this.io.now() + this.per[what + '_ms']; }
+    // The active slot and the layers on in it. `always`: tell the page even when nothing changed.
+    async readLayers(always) {
+      const slot = await this.board.activeSlot();
+      const ly = await this.board.layers(slot);
+      if (this.stopped) return;
+      this.layersDue = this.io.now() + this.per.layers_ms;
+      if (slot !== this.slot) { this.slot = slot; this.due.profile = 0; }
+      const sig = slot + ':' + ly.on + ':' + ly.priority.join();
+      if (!always && sig === this.layersSig) return;
+      this.layersSig = sig;
+      this.on.layers({ slot, on: ly.on, priority: ly.priority });
+    }
     async step() {
       const b = this.board, on = this.on;
-      on.status(await b.statuses());
+      // a sweep of all keys takes long: the layers are read between its requests, so a short hold shows
+      const between = async () => { if (!this.stopped && this.io.now() >= this.layersDue) await this.readLayers(false); };
+      on.status(await b.statuses(between));
       if (this.stopped) return;
-      const slot = await b.activeSlot();
-      const ly = await b.layers(slot);
-      on.layers({ slot, on: ly.on, priority: ly.priority });
+      await this.readLayers(true);
       if (this.stopped) return;
+      const slot = this.slot;
       // keymaps: one layer a step, all six every keymap_ms; a new active slot starts over at once
       if (slot !== this.mapSlot) { this.maps = new Array(K.num_layers).fill(null); this.mapSlot = slot; this.keymapLayer = 0; this.due.keymap = 0; }
       if (this.keymapLayer > 0 || this.isDue('keymap')) {
-        this.maps[this.keymapLayer] = await b.keymapLayer(slot, this.keymapLayer);
+        this.maps[this.keymapLayer] = await b.keymapLayer(slot, this.keymapLayer, between);
         this.keymapLayer++;
         if (this.keymapLayer >= K.num_layers) { this.keymapLayer = 0; this.done('keymap'); }
         on.keymaps(slot, this.maps.slice());
@@ -761,7 +779,7 @@ function makeLib(K) {
       }
       // one slow read a sweep at most, so a sweep stays short
       if (this.isDue('info')) { on.info(await b.info()); this.done('info'); }
-      else if (this.isDue('profile')) { on.profile(await b.profile()); this.done('profile'); }
+      else if (this.isDue('profile')) { on.profile(await b.profile(between)); this.done('profile'); }
       else if (this.isDue('plover')) { on.plover(await b.plover()); this.done('plover'); }
       else if (this.isDue('extras')) { on.extras(Object.assign({ slot }, await b.extras(slot))); this.done('extras'); }
     }
