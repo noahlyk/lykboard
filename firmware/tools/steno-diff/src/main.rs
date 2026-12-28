@@ -22,6 +22,12 @@
 //!   - `metas`: each meta or macro entry in turn, `COUNT` sequences, between words, `*` and other metas.
 //!   - `solver`: lyk's backups (`RUNS=out/lyk/02-lyk-backups.json`, every `STEP`th, default 97), each run after a
 //!     word or alone; `SCHWA=1` adds the vowel key to each run's first stroke.
+//! - `BOARD=1` (any mode): the brain's side runs as the board runs it, not straight into its translator: each stroke
+//!   is struck on the board's keys (lyk's map, `steno_hands::capture`: the bits the keyboard chip sends), goes to
+//!   `Brain::stroke` and comes back as the link's frames, and the solver has the brain's own budgets
+//!   (`SOLVER_BUDGET_US`, a stroke that runs out read again with `SOLVER_SLOW_BUDGET_US`) on a clock that is this
+//!   machine's time times `SLOWDOWN` (default 60, the ESP32-S3's estimated 50-70). Without it the brain's solver never
+//!   runs out of time, which hid the board typing `STWI` as "stwih" (2026-12-28).
 //!
 //! A sequence stops at its first difference (printed with its strokes, up to 60), so the counts are sequences that
 //! differ. Prints aggregates, outlines and the two outputs of a difference; nothing is written anywhere.
@@ -32,11 +38,17 @@ use keymux::steno::answer::EngineSetup;
 use keymux::steno::translate::{OutputOp as KOp, StenoOutput, Translator as KTranslator};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
-use steno_brain_core::steno::{Brain, Solver};
+use std::time::Instant;
+use steno_brain_core::link::BrainLink;
+use steno_brain_core::steno::{Brain, SOLVER_BUDGET_US, SOLVER_SLOW_BUDGET_US, Solver};
 use steno_engine::dict::{META, PackedDict};
 use steno_engine::layout::{Layout, UNDO_STROKE};
 use steno_engine::translate::OutputOp as BOp;
+use steno_hands::capture::{Capture, StenoMap};
+use steno_protocol::link::{self as wire, CommandKind, FRAME_LEN, Header, Message};
 
 const JOIN: u32 = 1 << 23;
 const SCHWA: u32 = 1 << 24;
@@ -123,6 +135,95 @@ impl Rng {
     }
 }
 
+/// The brain's clock on this machine: its time since the start times [`SLOWDOWN`], in microseconds.
+static SLOWDOWN: AtomicU64 = AtomicU64::new(60);
+static START: OnceLock<Instant> = OnceLock::new();
+
+fn board_us() -> u64 {
+    let since = START.get_or_init(Instant::now).elapsed().as_micros() as u64;
+    since * SLOWDOWN.load(Ordering::Relaxed)
+}
+
+/// The board's key for a stroke bit (lyk's map), the first key that has it.
+fn board_key(bit: u32) -> Option<usize> {
+    (0..steno_common::keytable::NUM_KEYS).find(|&key| StenoMap::LYK.bits(key) == 1 << bit)
+}
+
+/// The stroke the keyboard chip sends for the keys that make `bits`: pressed in key order, let go in the same order
+/// (`None`: a key the board does not have).
+fn struck(bits: u32) -> Option<u32> {
+    let keys: Vec<usize> = (0..32)
+        .filter(|b| bits & (1 << b) != 0)
+        .map(board_key)
+        .collect::<Option<_>>()?;
+    let mut capture = Capture::new(StenoMap::LYK);
+    for (i, &key) in keys.iter().enumerate() {
+        capture.press_at(key, i as u32);
+    }
+    let mut stroke = None;
+    for (i, &key) in keys.iter().enumerate() {
+        let up = capture.release_at(key, 1000 + i as u32);
+        stroke = stroke.or(up);
+    }
+    stroke
+}
+
+/// The brain's side as the board runs it (`BOARD=1`).
+struct BoardPath {
+    link: BrainLink,
+    seq: u16,
+    /// Strokes the board's keys cannot strike, and strokes whose keys made other bits
+    no_keys: usize,
+    other_bits: usize,
+}
+
+impl BoardPath {
+    /// What the brain sent for a stroke: every frame read and acknowledged, as the F723 does.
+    fn drain(&mut self) -> Vec<Op> {
+        let mut ops = Vec::new();
+        let mut guard = 0;
+        while self.link.pending() > 0 && guard < 10_000 {
+            guard += 1;
+            let mut frame = [0u8; FRAME_LEN];
+            self.link.next_frame(0, &mut frame);
+            let Ok((header, message)) = wire::decode(&frame) else {
+                break;
+            };
+            match message {
+                Message::Output {
+                    backspaces, text, ..
+                } => {
+                    ops.push(Op::Back(usize::from(backspaces)));
+                    ops.push(Op::Text(String::from_utf8_lossy(text).into_owned()));
+                }
+                Message::Command { kind, text, .. } => {
+                    let text = String::from_utf8_lossy(text).into_owned();
+                    ops.push(if kind == CommandKind::KeyCombo {
+                        Op::Keys(match keymux::steno::keycombo::key_events(&text) {
+                            Ok(k) => format!("{k:?}"),
+                            Err(e) => format!("unparsed {text}: {e}"),
+                        })
+                    } else {
+                        Op::Command(text)
+                    });
+                }
+                _ => {}
+            }
+            let mut ack = [0u8; FRAME_LEN];
+            let _ = Message::Heartbeat { uptime_ms: 0 }.encode(
+                Header {
+                    seq: 0,
+                    ack: header.seq,
+                    flags: 0,
+                },
+                &mut ack,
+            );
+            let _ = self.link.on_frame(0, &ack);
+        }
+        merge(ops)
+    }
+}
+
 /// Both translators and what they found.
 struct Diff<'a> {
     keymux: KTranslator,
@@ -134,6 +235,7 @@ struct Diff<'a> {
     differ: usize,
     shown: usize,
     kinds: BTreeMap<String, usize>,
+    board: Option<BoardPath>,
 }
 
 impl Diff<'_> {
@@ -141,7 +243,13 @@ impl Diff<'_> {
     fn run(&mut self, seq: &[u32]) -> bool {
         self.sequences += 1;
         self.keymux = self.fresh.clone();
-        self.brain.engine.translator.start_fresh();
+        if self.board.is_some() {
+            // The board's engine runs engine commands itself (an outline or wrap mode stays on): a fresh start
+            // has none on
+            self.brain.restart();
+        } else {
+            self.brain.engine.translator.start_fresh();
+        }
         for (i, &stroke) in seq.iter().enumerate() {
             self.strokes += 1;
             if self.layout.render_stroke(stroke) != Layout::lyk().render_stroke(stroke) {
@@ -151,7 +259,37 @@ impl Diff<'_> {
                     .or_default() += 1;
             }
             let k = keymux_ops(self.keymux.stroke(stroke));
-            let b = board_ops(self.brain.engine.translator.stroke(stroke));
+            let b = match self.board.as_mut() {
+                None => board_ops(self.brain.engine.translator.stroke(stroke)),
+                Some(board) => {
+                    let bits = if let Some(bits) = struck(stroke) {
+                        if bits != stroke {
+                            board.other_bits += 1;
+                        }
+                        bits
+                    } else {
+                        board.no_keys += 1;
+                        stroke
+                    };
+                    board.seq = board.seq.wrapping_add(1);
+                    self.brain.stroke(&mut board.link, board.seq, bits, 0, 0);
+                    // `Session::work`: a stroke that ran out of time is read again, its ack out
+                    self.brain.read_slow(&mut board.link, 0);
+                    board.drain()
+                }
+            };
+            // An engine command keymux's translator hands its engine is run by the board's engine itself: what
+            // follows is that mode's, which the translator alone does not have
+            if self.board.is_some()
+                && k.iter().any(|op| matches!(op, Op::Command(_)))
+                && b.is_empty()
+            {
+                *self
+                    .kinds
+                    .entry("engine commands the board runs itself (sequence stopped there)".into())
+                    .or_default() += 1;
+                return true;
+            }
             if k != b {
                 self.differ += 1;
                 let kind = format!("{} vs {}", shape(&k), shape(&b));
@@ -178,6 +316,19 @@ impl Diff<'_> {
             "{what}: sequences {}, strokes {}, sequences that differ {}",
             self.sequences, self.strokes, self.differ
         );
+        if let Some(board) = &self.board {
+            let reader = self.brain.engine.translator.reader();
+            println!(
+                "  board path: solver questions {}, out of time {}; strokes read again {}, out of time again {}; \
+                 strokes the keys cannot strike {}, keys that made other bits {}",
+                reader.asked.get(),
+                reader.late.get(),
+                self.brain.read_again,
+                self.brain.read_again_late,
+                board.no_keys,
+                board.other_bits
+            );
+        }
         for (kind, n) in &self.kinds {
             println!("  {kind}: {n}");
         }
@@ -226,9 +377,32 @@ fn main() {
         &std::fs::read(&args[2]).expect("the lexicon image"),
     ));
     let model = steno_solver::Model::open_whole(lexicon.bytes(), false).expect("the lexicon opens");
+    let mut solver = Solver::new(Some(model));
+    let board = std::env::var("BOARD").is_ok().then(|| {
+        if let Some(slow) = std::env::var("SLOWDOWN").ok().and_then(|v| v.parse().ok()) {
+            SLOWDOWN.store(slow, Ordering::Relaxed);
+        }
+        solver.clock = Some((board_us as fn() -> u64, SOLVER_BUDGET_US));
+        // `NO_SLOW=1`: the brain before 2026-12-28, one budget and a reading cut short typed as it is
+        if std::env::var("NO_SLOW").is_err() {
+            solver.slow_budget = Some(SOLVER_SLOW_BUDGET_US);
+        }
+        println!(
+            "board path: the keys, Brain::stroke and the link; the brain's budgets ({} / {} ms) on this machine's time x{}",
+            SOLVER_BUDGET_US / 1000,
+            SOLVER_SLOW_BUDGET_US / 1000,
+            SLOWDOWN.load(Ordering::Relaxed)
+        );
+        BoardPath {
+            link: BrainLink::new(),
+            seq: 0,
+            no_keys: 0,
+            other_bits: 0,
+        }
+    });
     let brain = Brain::new(
         PackedDict::open(image.bytes(), true).expect("the dictionary opens"),
-        Solver::new(Some(model)),
+        solver,
     );
 
     let layout = &setup.layout;
@@ -260,6 +434,7 @@ fn main() {
         differ: 0,
         shown: 0,
         kinds: BTreeMap::new(),
+        board,
     };
     let word = |rng: &mut Rng| entries[rng.below(entries.len())].0.clone();
 

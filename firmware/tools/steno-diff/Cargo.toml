@@ -13,6 +13,9 @@ steno-engine = { path = "../../steno-engine", features = ["std"] }
 steno-solver = { path = "../../steno-solver", features = ["std"] }
 steno-brain-tools = { path = "../../brain-tools" }
 steno-brain-core = { path = "../../brain-core" }
+steno-hands = { path = "../../hands" }
+steno-common = { path = "../../common" }
+steno-protocol = { path = "../../protocol" }
 
 [profile.release]
 opt-level = 2
