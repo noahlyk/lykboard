@@ -224,6 +224,11 @@ HID interfaces stay on the inbox HID driver (`common/src/winusb.rs`, `common/tes
 (app, bootloader) / 0x0120 (PoC image), new because Windows remembers "no MS OS descriptor" per VID/PID/bcdDevice. A
 driver once forced onto `USB\VID_1209&PID_0001` or `PID_0002` by hand (Zadig, usbser) still wins over WinUSB: remove
 it (Device Manager, uninstall device with "delete the driver", or `pnputil /delete-driver oemNN.inf /uninstall`).
+A control transfer the host abandons (a new SETUP or a bus reset before its status stage) ends instead of hanging the
+board until a replug, the other-speed configuration descriptor is answered, and the DFU runtime answers class requests
+to its own interface only (`common/src/usbctl.rs`, `common/src/winusb.rs`); `common/tests/winusb.rs` replays a
+Windows enumeration of the app with its real descriptors, `common/tests/hid_descriptors.rs` checks every report
+descriptor strictly.
 
 **Recovery**, in order of effort:
 

@@ -328,7 +328,8 @@ fallback. DRV5055/56 are not a preset: 6 mA typ each (456 mA, up to 760 mA for 7
 | Rev B brain on U402 (ESP32-S3 240 MHz dual core, radio off, PSRAM + flash active) | about 100 mA | 200 mA | ESP32-S3 datasheet v2.2 Table 5-9 (81 mA typ, all peripherals) + PSRAM (about 20 mA, estimate) + flash up to 100 mA reading (W25Q01JV) |
 | **Total with the brain (VBUS)** | **about 330 mA** | **about 530 mA** | typ headroom 170 mA; the worst case is about 30 mA over USB 2.0's 500 mA (every maximum at once): measure (`docs/bringup.md` step 6). U402 (1 A) at 200 mA: 0.39 W at 5.25 V in, fine; the brain stays in reset until the F723 releases `BRAIN_EN` |
 
-Before enumeration USB 2.0 allows 100 mA; the board draws more from the first millisecond (`STATUS.md` 2.2).
+Before enumeration USB 2.0 allows 100 mA; the board draws more from the first millisecond (`STATUS.md` 2.2): about 230 mA
+typ, the brain held in reset by the app until the host has configured the board.
 
 - **Chain**: VBUS_RAW -> F1 PTC (current part `STATUS.md` 2.2) -> VBUS (TVS D300 SMF5.0A SOD-123FL C151296, 1 uF + 4.7
   uF; total VBUS C <= 10 uF) -> U301 -> +3V3 -> FB1 600 ohm (C85837, DCR 0.21 ohm) + R333 0.47 ohm 0805 (C25040) ->
