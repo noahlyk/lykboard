@@ -52,6 +52,14 @@ mod scan;
 mod sof;
 mod sram;
 mod steno;
+
+/// The key printed as Space: part of a steno chord, the Fn + Space gesture does not take it back.
+#[cfg(not(feature = "wireless"))]
+const SPACE_KEY: usize = match steno_common::keytable::key_index(steno_common::rawgesture::SPACE_ID)
+{
+    Some(k) => k,
+    None => panic!("no Space key in pcb/layout.json"),
+};
 mod store;
 #[cfg(feature = "wireless")]
 mod wireless;
@@ -120,6 +128,7 @@ use steno_common::stream::{self, STREAM_REPORT_DESCRIPTOR, STREAM_REPORT_LEN};
 use steno_common::suspend::{Policy, Suspend};
 use steno_common::timing::{REPORT_PERIOD_NS, full_scan_ns};
 use steno_common::{clocks, usb_ids, winusb};
+use steno_hands::scankeys::KeymapLayers;
 use steno_leds::engine::Alert;
 
 bind_interrupts!(struct Irqs {
@@ -1079,11 +1088,13 @@ async fn scan_task(
                 s.profiles.raw_scan(&scanned)
             };
             // Fn + a thumb key runs the radio, and a BLE passkey is typed to it
+            let stroke_keys = steno::stroke_keys();
             #[cfg(feature = "wireless")]
             if !calibrating {
                 rig.radio_keys(
                     &mut scanned,
                     &s.distance,
+                    &stroke_keys,
                     ms,
                     raw_tap != steno_common::rawgesture::Tap::None,
                 );
@@ -1092,8 +1103,12 @@ async fn scan_task(
             #[cfg(not(feature = "wireless"))]
             {
                 let _ = raw_tap;
-                steno_common::rawgesture::without_fn_space(&mut scanned);
+                if !stroke_keys[SPACE_KEY] {
+                    steno_common::rawgesture::without_fn_space(&mut scanned);
+                }
             }
+            #[cfg(feature = "wireless")]
+            let _ = &stroke_keys;
             // the keys the fingers hold, whatever the profile does with them (a key's mode is latched at key-down)
             let fingers = scanned;
             // `any_down` feeds the wireless power plan and the dry-mode hold-off
@@ -1107,7 +1122,15 @@ async fn scan_task(
                 if s.profiles.engine.take_stroke_reset() {
                     steno::reset_engine();
                 }
-                let stroke = s.profiles.engine.slot(steno::STENO_SLOT).map(|p| &p.stroke);
+                let Shared {
+                    kb, profiles, refs, ..
+                } = &mut *s;
+                // The layers the steno capture sits under, as they are this scan: a switch and the time first
+                profiles.sync_keyboard(kb);
+                let map = profiles.keymap_for(boot);
+                kb.tick(map, ms);
+                let mut layers = KeymapLayers { kb, map, ms };
+                let stroke = profiles.engine.slot(steno::STENO_SLOT).map(|p| &p.stroke);
                 let plover_mode = stroke.map_or(plover::Mode::Off, |cfg| cfg.plover);
                 let scan = steno::filter(
                     if boot { 1 } else { slot },
@@ -1115,8 +1138,9 @@ async fn scan_task(
                     calibrating,
                     dry,
                     scanned,
-                    stroke.map(|cfg| (s.profiles.engine.scaled(), cfg, &s.refs, us)),
+                    stroke.map(|cfg| (profiles.engine.scaled(), cfg, &*refs, us)),
                     plover_mode,
+                    &mut layers,
                     ms,
                 );
                 // Plover HID: a report when the steno keys changed (never at the scan rate); quiet, only the release
@@ -1126,10 +1150,7 @@ async fn scan_task(
                 scan
             };
             let Shared { kb, profiles, .. } = s;
-            // A switch (keys that are down keep what they latched), a keymap edit or a profile key's layer.
-            profiles.sync_keyboard(kb);
             let map = profiles.keymap_for(boot);
-            kb.tick(map, ms);
             // Raw-mode keys go to the host while its heartbeat lasts; a key keeps the mode it went down with.
             let modes = map.modes;
             match profiles.modes.update(&modes, ms, &fingers) {

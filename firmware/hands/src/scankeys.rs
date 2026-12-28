@@ -10,6 +10,11 @@
 //! still taken out in steno and machine mode, every other key reaches the keymap), but no stroke is made, nothing
 //! about the keys goes to the brain's input and Plover lets go.
 //!
+//! **Layers**: the keymap's layers are one stack and the capture is part of the steno profile's base layer, the
+//! bottom of it. A key that a layer above binds when it goes down ([`Layers`]) stays with the keymap until it is up
+//! and never joins a chord; one those layers leave transparent is a steno key as ever, and a key already down when a
+//! layer comes on stays in its chord.
+//!
 //! **Plover HID** (`steno_common::plover`): the steno slot's mode decides. `Off`: nothing changes. `Mirror`: the
 //! same strokes go to the brain as ever, and the state of the steno keys (the depth-stroke engine's arrived keys when
 //! the slot enables it, else the keys the rapid-trigger engine says are down: what the capture sees) is also reported
@@ -21,6 +26,8 @@ use crate::capture::{Capture, StenoMap};
 use crate::depthstroke::DepthStroke;
 use crate::link::HandsLink;
 use crate::mode::{Mode, ModeSwitch};
+use steno_common::keymap::Keyboard;
+use steno_common::keymaps::Keymap;
 use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::plover::{self, Mode as PloverMode, Reporter};
 use steno_common::refs::Refs;
@@ -39,6 +46,52 @@ const fn at(id: &str) -> usize {
 /// back to normal). Esc (R4C1) is not: it does nothing in steno.
 const TOP_LEFT: usize = at("R1C1");
 const FN: usize = at("R6C11");
+
+/// What the keymap's layers above the base say about a key.
+pub trait Layers {
+    /// The keymap has the key down.
+    fn holds(&self, key: usize) -> bool;
+    /// The key is about to go down: what waits for another key's press (a layer-tap) is decided.
+    fn press(&mut self, key: usize);
+    /// A layer above the base binds the key, as things are now.
+    fn binds(&self, key: usize) -> bool;
+}
+
+/// No layers: every steno key is the capture's.
+pub struct NoLayers;
+
+impl Layers for NoLayers {
+    fn holds(&self, _: usize) -> bool {
+        false
+    }
+
+    fn press(&mut self, _: usize) {}
+
+    fn binds(&self, _: usize) -> bool {
+        false
+    }
+}
+
+/// The layers of the running keymap. Call `Keyboard::tick` for this scan first.
+pub struct KeymapLayers<'a> {
+    pub kb: &'a mut Keyboard,
+    pub map: &'a Keymap,
+    pub ms: u32,
+}
+
+impl Layers for KeymapLayers<'_> {
+    fn holds(&self, key: usize) -> bool {
+        self.kb.is_pressed(key)
+    }
+
+    fn press(&mut self, key: usize) {
+        self.kb.decide_layer_taps(self.map, key, self.ms);
+    }
+
+    fn binds(&self, key: usize) -> bool {
+        self.kb.layer_binds(self.map, key)
+    }
+}
 
 /// A scan after the filter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +122,10 @@ pub struct ScanKeys {
     down: [bool; NUM_KEYS],
     /// Keys down since calibration ran
     muted: [bool; NUM_KEYS],
+    /// Keys that went down for a layer above the base, until they are up
+    layered: [bool; NUM_KEYS],
+    /// The keys last scan (less the muted ones)
+    was: [bool; NUM_KEYS],
     /// Strokes the brain never got
     pub dropped: u32,
     /// The top-left key was down last scan
@@ -97,6 +154,8 @@ impl ScanKeys {
             depth: DepthStroke::new(),
             down: [false; NUM_KEYS],
             muted: [false; NUM_KEYS],
+            layered: [false; NUM_KEYS],
+            was: [false; NUM_KEYS],
             dropped: 0,
             esc_down: false,
             plover: Reporter::new(),
@@ -117,6 +176,40 @@ impl ScanKeys {
         self.depth.reset_state();
         self.down = [false; NUM_KEYS];
         self.esc_down = false;
+        self.layered = [false; NUM_KEYS];
+        self.was = [false; NUM_KEYS];
+    }
+
+    /// Whether `key` is part of the stroke being held: a board gesture that comes on now (Fn + thumb) leaves it
+    /// alone.
+    pub fn in_stroke(&self, key: usize) -> bool {
+        key < NUM_KEYS
+            && self.mode.mode() != Mode::Plain
+            && self.capture.map().is_steno(key)
+            && (self.down[key] || (self.was[key] && !self.layered[key]))
+    }
+
+    /// Who each key goes to, decided when it goes down: `layered` marks the layers'. Returns the keys the depth
+    /// engine must not see: the layered ones, and those not down yet that a layer binds.
+    fn route(
+        &mut self,
+        keys: &[bool; NUM_KEYS],
+        depth: Option<&[u16; NUM_KEYS]>,
+        layers: &mut impl Layers,
+    ) -> [bool; NUM_KEYS] {
+        let mut hidden = [false; NUM_KEYS];
+        for (i, &d) in keys.iter().enumerate() {
+            let held = layers.holds(i);
+            if d && !self.was[i] && !self.down[i] && !held {
+                layers.press(i);
+                self.layered[i] = layers.binds(i);
+            } else if !d && !held && depth.is_none_or(|x| x[i] == 0) {
+                self.layered[i] = false;
+            }
+            hidden[i] = self.layered[i] || (!d && !self.down[i] && layers.binds(i));
+        }
+        self.was = *keys;
+        hidden
     }
 
     /// Forgets the depth-aware detection's stroke in progress (the host asked, or a profile was reloaded).
@@ -181,9 +274,34 @@ impl ScanKeys {
         link: &mut HandsLink,
         steno_profile: bool,
         calibrating: bool,
+        keys: [bool; NUM_KEYS],
+        depths: Option<Depths<'_>>,
+        mode: PloverMode,
+        ms: u32,
+    ) -> Scan {
+        self.scan_layers(
+            link,
+            steno_profile,
+            calibrating,
+            keys,
+            depths,
+            mode,
+            &mut NoLayers,
+            ms,
+        )
+    }
+
+    /// [`Self::scan_plover`] with the keymap's layers above the steno capture.
+    #[allow(clippy::too_many_arguments)]
+    pub fn scan_layers(
+        &mut self,
+        link: &mut HandsLink,
+        steno_profile: bool,
+        calibrating: bool,
         mut keys: [bool; NUM_KEYS],
         depths: Option<Depths<'_>>,
         mode: PloverMode,
+        layers: &mut impl Layers,
         ms: u32,
     ) -> Scan {
         // A key still held after its stroke was committed (depth mode) is a finger on the board too
@@ -203,7 +321,7 @@ impl ScanKeys {
         // not steno keys pressed now, and not plain keys that were never pressed)
         if self.machine && !machine {
             for (i, k) in keys.iter().enumerate() {
-                if *k && self.capture.map().is_steno(i) {
+                if *k && self.capture.map().is_steno(i) && !self.layered[i] {
                     self.muted[i] = true;
                 }
             }
@@ -212,6 +330,18 @@ impl ScanKeys {
         for (k, m) in keys.iter_mut().zip(self.muted.iter_mut()) {
             *m &= *k;
             *k &= !*m;
+        }
+        let depth_in = depths.as_ref().filter(|d| d.cfg.enabled).map(|d| d.depth);
+        // Outside the steno profile there is no capture for the layers to sit on
+        let hidden = if steno_profile {
+            self.route(&keys, depth_in, layers)
+        } else {
+            self.route(&keys, depth_in, &mut NoLayers)
+        };
+        // The keys no layer above took
+        let mut own = keys;
+        for (k, l) in own.iter_mut().zip(&self.layered) {
+            *k &= !*l;
         }
         let report = steno_profile && mode.reports();
         let was = self.mode.mode();
@@ -230,29 +360,29 @@ impl ScanKeys {
             match (report && !self.quiet, depths) {
                 (true, Some(d)) => {
                     // the engine's arrived keys, as in steno with the brain
-                    let state = self.depth_state(&d);
+                    let state = self.depth_state(&d, &hidden);
                     self.plover_step(true, &state);
                 }
                 (true, None) => {
                     self.depth.reset_state();
-                    self.plover_step(true, &keys);
+                    self.plover_step(true, &own);
                 }
                 (false, _) => {
                     self.depth.reset_state();
-                    self.plover_step(false, &keys);
+                    self.plover_step(false, &own);
                 }
             }
             if machine || steno_mode == Mode::Steno {
                 for (i, k) in keys.iter_mut().enumerate() {
-                    if self.capture.map().is_steno(i) {
+                    if self.capture.map().is_steno(i) && !self.layered[i] {
                         *k = false;
                     }
                 }
             }
             return Scan { keys, any_down };
         }
-        let steno_down = keys;
-        let esc = keys[TOP_LEFT] && !keys[FN];
+        let steno_down = own;
+        let esc = own[TOP_LEFT] && !keys[FN];
         let pressed_esc = esc && !self.esc_down;
         self.esc_down = esc;
         if pressed_esc {
@@ -268,7 +398,7 @@ impl ScanKeys {
         let Some(depths) = depths else {
             self.depth.reset_state();
             for (i, d) in keys.iter_mut().enumerate() {
-                if !self.capture.map().is_steno(i) {
+                if !self.capture.map().is_steno(i) || self.layered[i] {
                     continue;
                 }
                 if *d != self.down[i] {
@@ -285,12 +415,12 @@ impl ScanKeys {
         if leaving || pressed_esc {
             self.depth.reset_state();
         }
-        let virt = self.depth_state(&depths);
+        let virt = self.depth_state(&depths, &hidden);
         // A stroke commits as one scan's key-ups, and a key that lands in the same scan starts the next one: the key-ups
         // go first
         for pass in [false, true] {
             for (i, d) in keys.iter_mut().enumerate() {
-                if !self.capture.map().is_steno(i) {
+                if !self.capture.map().is_steno(i) || self.layered[i] {
                     continue;
                 }
                 if virt[i] != self.down[i] && virt[i] == pass {
@@ -305,11 +435,12 @@ impl ScanKeys {
         scan
     }
 
-    /// The depth-stroke engine's key states for this scan (whatever calibration muted reads as up).
-    fn depth_state(&mut self, depths: &Depths<'_>) -> [bool; NUM_KEYS] {
+    /// The depth-stroke engine's key states for this scan (whatever calibration muted, or the layers hide, reads
+    /// as up).
+    fn depth_state(&mut self, depths: &Depths<'_>, hidden: &[bool; NUM_KEYS]) -> [bool; NUM_KEYS] {
         let mut depth = *depths.depth;
-        for (x, m) in depth.iter_mut().zip(&self.muted) {
-            if *m {
+        for ((x, m), h) in depth.iter_mut().zip(&self.muted).zip(hidden) {
+            if *m || *h {
                 *x = 0;
             }
         }

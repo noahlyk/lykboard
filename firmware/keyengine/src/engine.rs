@@ -9,7 +9,7 @@
 
 use crate::buf::Buf;
 use crate::dt::{DtProcessor, Due};
-use crate::layers::{LayerId, LayerStack, MAX_LAYERS};
+use crate::layers::{self, LayerId, LayerStack, MAX_LAYERS};
 use crate::mt::{MtAction, MtConfig, MtProcessor, MtResolution};
 use crate::osm::OsmProcessor;
 use crate::stats::TapStats;
@@ -245,13 +245,42 @@ impl<X: ExtraAction, const N: usize> Engine<X, N> {
 
     /// The action `key` would latch if it went down now.
     pub fn lookup(&self, map: &impl Keymap<X>, key: u8) -> Action<X> {
-        for &l in self.layers.layers().iter().rev() {
-            let a = map.action(l, key);
-            if !matches!(a, Action::Transparent) {
-                return a;
-            }
+        Self::resolve_on(self.layers.layers().iter().copied(), map, key)
+            .map_or(Action::NoOp, |(_, a)| a)
+    }
+
+    /// `layers::resolve` over a stack of this keymap's layers.
+    fn resolve_on(
+        stack: impl DoubleEndedIterator<Item = LayerId>,
+        map: &impl Keymap<X>,
+        key: u8,
+    ) -> Option<(LayerId, Action<X>)> {
+        layers::resolve(stack, |l| {
+            Some(map.action(l, key)).filter(|a| !matches!(a, Action::Transparent))
+        })
+    }
+
+    /// Whether a layer above the base takes `key`: one that is on, or one an undecided layer-tap holds. What
+    /// sits in the base layer outside the keymap (the board's steno capture) gets the key only if not.
+    pub fn bound_above_base(&self, map: &impl Keymap<X>, key: u8) -> bool {
+        let stack = self.layers.layers().iter().copied();
+        Self::resolve_on(stack.chain(self.mt.undecided_layers()), map, key)
+            .is_some_and(|(l, _)| l != 0)
+    }
+
+    /// `key`, which the engine may never see, goes down at `at`: undecided layer-taps are decided first, as
+    /// `press` does.
+    pub fn decide_layer_taps(
+        &mut self,
+        map: &impl Keymap<X>,
+        key: u8,
+        at: Ms,
+        sink: &mut impl Sink<X>,
+    ) {
+        // Layer keys decide nothing, as in `press`
+        if self.mt.any_undecided_layer() && !self.lookup(map, key).is_layer() {
+            self.resolve_mod_taps(map, key, at, sink);
         }
-        Action::NoOp
     }
 
     /// Time passed: tap-dances past their term or window and one-shots past their timeout are decided.

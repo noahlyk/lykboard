@@ -12,7 +12,6 @@ use steno_common::keymap::{Action, LED_KEYS, led, slot_defaults};
 use steno_common::keymaps::{KeyMode, Keymap, LAYER_FN, NUM_LAYERS};
 use steno_common::keytable::{KEY_LEGENDS, NUM_KEYS, key_index};
 use steno_common::knob::codes;
-use steno_hands::capture::StenoMap;
 use util::*;
 
 const BRIGHT_DOWN: &str = "R3C8";
@@ -98,11 +97,6 @@ fn fn_plus_key_is_an_led_event_and_types_nothing_in_every_slot() {
                 (MODE, Some(led::NEXT_MODE)),
                 (TOGGLE, Some(led::TOGGLE)),
             ] {
-                // In steno with the brain the steno keys are taken before the keymap sees them (Fn + a steno
-                // key is a chord): there only Fn+` reaches the LEDs.
-                if slot == STENO && brain && StenoMap::LYK.is_steno(idx(id)) {
-                    continue;
-                }
                 let mut b = Board::in_slot(slot, brain);
                 b.chord(&[FN, id]);
                 let want: Vec<u8> = code.into_iter().collect();

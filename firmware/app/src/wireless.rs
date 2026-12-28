@@ -284,7 +284,13 @@ fn idx(id: &str) -> usize {
 
 impl RadioKeys {
     /// Removes the keys it takes from `down`.
-    fn filter(&mut self, down: &mut [bool; NUM_KEYS], fn_held: bool, ms: u32) {
+    fn filter(
+        &mut self,
+        down: &mut [bool; NUM_KEYS],
+        stroke: &[bool; NUM_KEYS],
+        fn_held: bool,
+        ms: u32,
+    ) {
         let [two_four, ble, pair, leds] = [idx("T1"), idx("T2"), idx("T3"), idx("T4")];
         let slot_keys: [usize; SLOTS] = core::array::from_fn(|d| idx(SLOT_KEYS[d]));
         let passkey = PASSKEY_WANTED.load(Ordering::Relaxed);
@@ -296,9 +302,10 @@ impl RadioKeys {
             if !d {
                 self.taken[i] = false;
             } else if !self.taken[i] {
-                let radio = fn_held && [two_four, ble, pair, leds].contains(&i);
+                // a key already in a steno chord stays in it
+                let radio = fn_held && !stroke[i] && [two_four, ble, pair, leds].contains(&i);
                 let typed = passkey && Self::passkey_key(i).is_some();
-                let digit = chord && slot_keys.contains(&i);
+                let digit = chord && !stroke[i] && slot_keys.contains(&i);
                 if radio || typed || digit {
                     self.taken[i] = true;
                     if n < fresh.len() {
@@ -563,6 +570,7 @@ impl Rig {
         &mut self,
         down: &mut [bool; NUM_KEYS],
         travel: &[u16; NUM_KEYS],
+        stroke: &[bool; NUM_KEYS],
         ms: u32,
         raw_tap: bool,
     ) {
@@ -574,7 +582,7 @@ impl Rig {
             command(ToRadio::SetMode(Mode::Dongle));
         }
         CONFIRM.lock(|c| c.set(confirm));
-        self.keys.filter(down, Confirm::fn_down(travel), ms);
+        self.keys.filter(down, stroke, Confirm::fn_down(travel), ms);
     }
 
     /// After the engine: the new plan, applied. `activity`: a key is down. `steno`: the steno profile is active.

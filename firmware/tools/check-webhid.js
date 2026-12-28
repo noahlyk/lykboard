@@ -522,7 +522,7 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     for (let n = 0; n < 14; n++) assert.notStrictEqual(lib.actionLabel([kind.KNOB, n, 0, 0]), 'Analog key', 'knob code ' + n);
     for (const n of [0, 1, 2, 3, 4, 5, 6, 7, 0x11, 0x12, 0x13, 0x14, 0x15]) assert.ok(!/^Mouse( button)?$/.test(lib.actionLabel([kind.MOUSE, n, 0, 0])), 'mouse code ' + n);
   });
-  await test('legend: the steno slot shows the steno sounds of the board, on every layer', () => {
+  await test('legend: in the steno slot a steno key shows its sound unless a layer above binds it', () => {
     const steno = K.slot_names.indexOf('steno'), typing = K.slot_names.indexOf('typing');
     const shown = lib.resolveLegend(defaults[steno], 1, PRIO, steno);
     const fn = lib.resolveLegend(defaults[steno], 3, PRIO, steno);
@@ -532,8 +532,12 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
       R4C12: '-Z', R2C2: '#', R2C11: '#', R5C2: '#', R3C2: 'ə', R3C6: '+', R4C6: '+' };
     for (const [id, sound] of Object.entries(want)) {
       assert.strictEqual(shown[at(id)].main, sound, id);
-      assert.strictEqual(fn[at(id)].main, sound, id + ' with Fn held');
+      const own = defaults[steno][1][at(id)];
+      if (own[0] === K.action_kind.TRANSPARENT) assert.strictEqual(fn[at(id)].main, sound, id + ' falls through with Fn held');
+      else assert.deepStrictEqual(fn[at(id)], lib.resolveLegend(defaults[typing], 3, PRIO, typing)[at(id)], id + ' shows its Fn action');
     }
+    assert.strictEqual(fn[at('R3C7')].main, 'Home');
+    assert.strictEqual(fn[at('T2')].main, 'O');
     assert.strictEqual(K.steno_keys.filter(Boolean).length, 37, 'and no other key');
     // outside the steno slot the same keys are what they type
     assert.strictEqual(lib.resolveLegend(defaults[typing], 1, PRIO, typing)[at('R4C3')].main, 's');
@@ -846,8 +850,10 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
       for (const q of ['text', 'text.sub', 'title']) assert.ok(!POSITION.test(g.querySelector(q).textContent), 'position name on a key: ' + g.querySelector(q).textContent);
       assert.ok(!('text.id' in g._q) && !/class="id"/.test(g.innerHTML), 'the caps carry no id line');
     }
-    // the fake board's active slot is steno: its steno keys show their sounds
+    // the fake board's active slot is steno: its steno keys show their sounds with only the base layer on
+    layerOn = 1; await settle(1500);
     assert.deepStrictEqual(ids.map.children.map((g) => g.querySelector('text').textContent).filter((t, i) => K.steno_keys[i]), K.steno_keys.filter(Boolean));
+    layerOn = 3; await settle(1500);
     // Once the rest is measured the button is Partial save: only what finished is kept, and the page says so
     ids.calibrate.fire('click'); await settle(300);
     assert.strictEqual(ids.cancel.textContent, 'Cancel', 'Cancel during the countdown');

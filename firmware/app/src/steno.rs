@@ -27,7 +27,7 @@ use steno_common::hid::NkroReport;
 use steno_common::keytable::NUM_KEYS;
 use steno_hands::link::HandsLink;
 pub use steno_hands::scankeys::Scan;
-use steno_hands::scankeys::ScanKeys;
+use steno_hands::scankeys::{KeymapLayers, ScanKeys};
 use steno_hands::tagteam::TagTeam;
 use steno_hands::typing::Typer;
 use steno_hands::typist::Typist;
@@ -125,6 +125,7 @@ pub fn filter(
         u32,
     )>,
     plover: steno_common::plover::Mode,
+    layers: &mut KeymapLayers<'_>,
     ms: u32,
 ) -> Scan {
     STENO.lock(|s| {
@@ -138,15 +139,24 @@ pub fn filter(
             now_us,
         });
         s.keys.set_quiet(quiet);
-        s.keys.scan_plover(
+        s.keys.scan_layers(
             &mut s.link,
             slot == STENO_SLOT,
             calibrating,
             down,
             depths,
             plover,
+            layers,
             ms,
         )
+    })
+}
+
+/// The keys of the stroke being held (`ScanKeys::in_stroke`): the Fn + thumb gestures leave them alone.
+pub fn stroke_keys() -> [bool; NUM_KEYS] {
+    STENO.lock(|s| {
+        let s = s.borrow();
+        core::array::from_fn(|k| s.keys.in_stroke(k))
     })
 }
 

@@ -8,7 +8,7 @@ the map.
 
 | Part | Role | Status |
 |---|---|---|
-| **STM32F723 ("hands")** | Hall scan, calibration, rapid trigger, drift; layers, binds, mod-tap, SOCD, profiles, mouse keys, analog WASD; all USB (HS, 8 kHz); steno chord capture and typing the text the brain returns | exists (steno capture, link and typing: host-tested only, `hands`, `app` feature `brain`) |
+| **STM32F723 ("hands")** | Hall scan, calibration, rapid trigger, drift; layers, binds, mod-tap, SOCD, profiles, mouse keys, analog WASD; all USB (HS, 8 kHz); steno chord capture (part of the steno profile's base layer, under every other layer) and typing the text the brain returns | exists (steno capture, link and typing: host-tested only, `hands`, `app` feature `brain`) |
 | **ESP32-S3R8 ("brain")** | Steno engine only: dictionaries, orthography, capitalisation, undo, the lyk solver. Talks only to the F723 (SPI), never USB | engine, solver and link logic exist, host-tested only; chip glue compiled, boots in QEMU, not run on a chip (`firmware/brain`); hardware rev B routed (`pcb/brain-pins.md`) |
 | **keymux on the PC** | Only what needs the OS: `CMD()` keys, window / game detection → profile switch, overlay, tape file, Unicode typing, optional solver help | exists as a daemon; the board protocol side is on an experimental keymux branch (`lykboard-experimental`, not merged) |
 | **Host tools** | `lykboard-calib` (calibration, profiles, SOCD, WASD, stream), `lykboard-bench` (measurements) | exist |

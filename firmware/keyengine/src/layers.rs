@@ -17,6 +17,15 @@ pub const DEFAULT_PRIORITY: u8 = 1;
 
 pub type LayerId = u8;
 
+/// **The** rule of the stack, the same in every profile: `stack` is walked from its top, and the first layer whose
+/// `binding` is not transparent (`None`) wins. Returns that layer and its binding.
+pub fn resolve<T>(
+    stack: impl DoubleEndedIterator<Item = LayerId>,
+    binding: impl Fn(LayerId) -> Option<T>,
+) -> Option<(LayerId, T)> {
+    stack.rev().find_map(|l| binding(l).map(|b| (l, b)))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LayerStack {
     /// Layers that are on, bottom first; `on[0]` is always 0.

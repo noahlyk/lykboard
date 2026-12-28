@@ -184,6 +184,16 @@ impl<const N: usize> MtProcessor<N> {
         })
     }
 
+    /// The layers that the undecided layer-taps hold if they are decided as holds, oldest first.
+    pub fn undecided_layers(&self) -> impl DoubleEndedIterator<Item = u8> {
+        self.order
+            .iter()
+            .filter_map(|&k| match self.slots[k as usize] {
+                Slot::Undecided(m) => crate::held_layer(m.hold),
+                _ => None,
+            })
+    }
+
     /// Any mod-tap undecided.
     pub const fn any_undecided(&self) -> bool {
         !self.order.is_empty()

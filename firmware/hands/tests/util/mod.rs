@@ -12,7 +12,7 @@ use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::protocol::{Request, Response, Status};
 use steno_common::service::{Handled, ProfileService};
 use steno_hands::link::HandsLink;
-use steno_hands::scankeys::ScanKeys;
+use steno_hands::scankeys::{Depths, KeymapLayers, ScanKeys};
 use steno_protocol::link::{FRAME_LEN, Header, Message};
 
 pub const GAMING: usize = 0;
@@ -69,6 +69,8 @@ pub struct Board {
     pub keys: ScanKeys,
     pub link: HandsLink,
     brain: bool,
+    /// The keys' reference frames for the depth-stroke engine (used when the steno slot enables it).
+    pub refs: steno_common::refs::Refs,
     pub held: [bool; NUM_KEYS],
     /// A depth for a held key (thousandths) in place of the bottom; see `set_depth`.
     pub partial: [Option<u16>; NUM_KEYS],
@@ -104,6 +106,7 @@ impl Board {
             keys: ScanKeys::new(),
             link: link(brain),
             brain,
+            refs: steno_common::refs::DEFAULT_REFS,
             held: [false; NUM_KEYS],
             partial: [None; NUM_KEYS],
             ms: 1,
@@ -124,6 +127,7 @@ impl Board {
         self.svc.engine.active_slot()
     }
 
+    #[allow(clippy::too_many_lines)]
     pub fn scan(&mut self) {
         self.ms += 1;
         // the made-up brain keeps saying it is there, and never takes a stroke
@@ -155,7 +159,9 @@ impl Board {
             self.svc.raw_scan(&scanned)
         };
         let mut scanned = scanned;
-        steno_common::rawgesture::without_fn_space(&mut scanned);
+        if !self.keys.in_stroke(idx(SPACE)) {
+            steno_common::rawgesture::without_fn_space(&mut scanned);
+        }
         let steno = slot == STENO && !self.boot_protocol;
         // the steno slot's Plover HID mode, as the scan task reads it
         let mode = self
@@ -164,13 +170,32 @@ impl Board {
             .slot(STENO)
             .map_or(steno_common::plover::Mode::Off, |p| p.stroke.plover);
         self.keys.set_quiet(self.svc.dry.quiet(self.ms));
-        let s = self
-            .keys
-            .scan_plover(&mut self.link, steno, false, scanned, None, mode, self.ms);
-        self.plover.extend(self.keys.take_plover());
         self.svc.sync_keyboard(&mut self.kb);
         let boot = self.boot_protocol;
         self.kb.tick(self.svc.keymap_for(boot), self.ms);
+        let mut layers = KeymapLayers {
+            kb: &mut self.kb,
+            map: self.svc.keymap_for(boot),
+            ms: self.ms,
+        };
+        let cfg = self.svc.engine.slot(STENO).map(|p| p.stroke);
+        let depths = cfg.as_ref().map(|cfg| Depths {
+            depth: self.svc.engine.scaled(),
+            cfg,
+            refs: &self.refs,
+            now_us: self.ms * 1000,
+        });
+        let s = self.keys.scan_layers(
+            &mut self.link,
+            steno,
+            false,
+            scanned,
+            depths,
+            mode,
+            &mut layers,
+            self.ms,
+        );
+        self.plover.extend(self.keys.take_plover());
         for (i, &d) in s.keys.iter().enumerate() {
             if d != self.kb.is_pressed(i) {
                 if d {

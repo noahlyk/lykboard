@@ -829,15 +829,16 @@ function makeLib(K) {
   // Per key the action that wins on the layers that are on now (`on` bit mask), highest priority first, a later layer on
   // top at equal priority (the board's rule: the newest layer wins; the page cannot see the order, so the higher number).
   // maps[layer][key] = [kind, a, b, c], null while a layer is not read yet. Returns [{ label, layer, main, sub }] per key.
-  // In the steno slot the board takes its steno keys before any layer, so those show their sound whatever is held.
+  // The same rule in every slot; in steno the capture is part of the base layer, so a steno key shows its sound unless
+  // a layer above binds it (`keyengine::layers::resolve` on the board).
   function resolveLegend(maps, on, priority, slot) {
     const order = [];
     for (let l = 0; l < K.num_layers; l++) if (l === 0 || (on & (1 << l))) order.push(l);
     order.sort((x, y) => (priority[y] - priority[x]) || (y - x));
     const steno = K.slot_names[slot] === 'steno';
     return Array.from({ length: K.num_keys }, (_, i) => {
-      if (steno && K.steno_keys[i]) return stenoLegend(K.steno_keys[i]);
       for (const l of order) {
+        if (l === 0 && steno && K.steno_keys[i]) return stenoLegend(K.steno_keys[i]);
         const a = maps[l] && maps[l][i];
         if (!a || a[0] === K.action_kind.TRANSPARENT) continue;
         const { label, main, sub } = actionPart(a);

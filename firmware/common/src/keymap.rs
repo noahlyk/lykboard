@@ -841,6 +841,19 @@ impl Keyboard {
         }
     }
 
+    /// Whether a layer above the base binds `key` as things are now (`Engine::bound_above_base`).
+    pub fn layer_binds(&self, map: &Keymap, key: usize) -> bool {
+        key < NUM_KEYS && self.engine.bound_above_base(map, key as u8)
+    }
+
+    /// `key` goes down where the keymap may never see it: an undecided layer-tap is decided first.
+    pub fn decide_layer_taps(&mut self, map: &Keymap, key: usize, now: Millis) {
+        if key < NUM_KEYS {
+            self.engine
+                .decide_layer_taps(map, key as u8, now, &mut self.out);
+        }
+    }
+
     /// `press_in` on the default keymap.
     pub fn press(&mut self, key: usize) {
         self.press_in(&DEFAULT_KEYMAP, key);

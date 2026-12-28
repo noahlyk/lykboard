@@ -32,13 +32,10 @@ pub struct Roles {
 
 /// The action a key has through the layers that are on (`layers` bottom first): the topmost that is not transparent.
 pub fn resolve(map: &Keymap, layers: &[u8], key: usize) -> Action {
-    for &l in layers.iter().rev() {
-        let a = map.layers[l as usize][key];
-        if a != Action::Transparent {
-            return a;
-        }
-    }
-    Action::Transparent
+    keyengine::layers::resolve(layers.iter().copied(), |l| {
+        Some(map.layers[l as usize][key]).filter(|&a| a != Action::Transparent)
+    })
+    .map_or(Action::Transparent, |(_, a)| a)
 }
 
 /// Layer indicator and modifier keys for the layers that are on.

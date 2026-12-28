@@ -313,8 +313,8 @@ No existing binding changed: these four keys had no Fn binding (their Fn legend 
 
 Action `led:toggle`, `led:up`, `led:down`, `led:mode`, `led:depth` (the depth view on / off; not bound by default) in
 `lykboard-calib keymap set` (kind 20, 4 bytes, argument = code 0-4; code 4 is new, a firmware from before it refuses the
-binding with `BadAction`). In **steno with the brain** the steno keys are taken before the keymap sees them, so there only Fn+`` ` `` works
-(leave steno or use `lykboard-calib leds`). Tests: `hands/tests/led_keys.rs` (every slot, with and without a brain, no
+binding with `BadAction`). In steno they work the same: the capture sits in
+the base layer, under Fn (`hands/tests/layer_stack.rs`). Tests: `hands/tests/led_keys.rs` (every slot, with and without a brain, no
 existing binding changed, nothing typed, once per press), `hands/tests/{profile_keys,parity}.rs` unchanged and passing.
 
 ## Host commands

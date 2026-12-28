@@ -114,6 +114,21 @@ cross-hand unwrap, chord window 50 ms. Fn is the key under the right pinky (R6C1
 **Command** (right Shift held): Space, Bksp, `a`-`z`, `1`-`9`, `0` send command ids 2-39 in that order (a = 4, z = 29,
 1 = 30, 0 = 39). A PC with keymux maps ids to commands; without one nothing happens.
 
+## The layer stack
+
+There is one rule, in every profile. The layers that are on form a stack; for each key, **the highest layer that binds
+it wins, and a layer that leaves it transparent lets it fall through** to the one below.
+
+| Level (top first) | On while | Notes |
+|---|---|---|
+| Fn, mouse, nav, command, layers 3-5 | held, or toggled (`TG` / `TO`) | ordered by priority, the newest on top at equal priority. By default Fn is above the others |
+| the profile's base layer | always | in **steno** the stroke capture is part of it: a steno key that nothing above binds goes into the chord |
+
+A key's action is fixed when it goes down and lasts until it is up, whatever the layers do meanwhile.
+
+Board gestures sit above the whole stack and are not keymap bindings: `Fn`+`Space` (raw), `Fn`+thumb keys (wireless),
+calibration and test mode.
+
 ## Fn layer (hold Fn)
 
 Keys not listed do what they do without Fn. A key keeps the action it had when it went down.
@@ -310,8 +325,13 @@ As in keymux:
 
 - Keys that are not steno keys type nothing, as on a keymux steno layer (F row, `` ` - = ] \ ``, bottom row,
   modifiers, PgUp, PgDn).
-- Still work: F1, F9, the top-left key, the Fn layer (Fn+B, media) and the Tab / mouse key. Fn and mouse functions on
-  steno keys are gone while the brain captures them. Esc, F8, F10 and the top-right key do nothing here.
+- Still work: F1, F9, the top-left key, and every [layer](#the-layer-stack): hold `Fn` and the steno keys do their Fn
+  things (`Fn`+`U`/`I` LED brightness, `Fn`+`H J K L` arrows, `Fn`+number row F13-F22), hold the Tab / mouse key and
+  they move the pointer. A key with nothing on that layer still strokes (the thumbs, except `Fn`+`Space`, the raw
+  profile's gesture). Who a key belongs to is fixed when it goes down: one already down stays in its chord when `Fn`
+  comes on, one pressed under `Fn` keeps its Fn action until it is up and never joins a chord. The steno slot's
+  actuation point applies to the Fn actions of steno keys too (press deep). Esc, F8, F10 and the top-right key do
+  nothing here.
 - **Leave:** the top-left key (the one that always works), F1 or your `{:engine:toggle}` stroke (base), or replug. A
   stroke still held is dropped. Esc, F8, F10 and Fn+Esc no longer leave. (Fn+Space three times goes to the raw profile.)
 
@@ -602,7 +622,7 @@ lykboard-calib leds test walk                 one white LED walks the chain (ord
 
 After 10 idle minutes they fade out (`--idle 0` = never) and any key wakes them. The LEDs together draw at most 120 mA
 (the board's supply has no more to spare without a cell); a brighter look is dimmed to fit. Behind a bus-powered USB hub use
-`leds set --cap 40`. In steno with the brain only Fn + `` ` `` works (the steno keys are taken first). Details, colours and
+`leds set --cap 40`. In steno they work the same (the [layer stack](#the-layer-stack)). Details, colours and
 limits: `../firmware/docs/leds.md`.
 
 ## Analog knobs (volume, brightness, scroll, arrows)
