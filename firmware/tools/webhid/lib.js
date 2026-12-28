@@ -35,6 +35,8 @@ function makeLib(K) {
     // Protocol 5: the host is there (answers the switch state), and the per-key modes (Request::SetKeyModes: slot, mode, bitmap)
     heartbeat: () => req(C.HOST_HEARTBEAT),
     getKeyModes: (slot) => req(C.GET_KEY_MODES, slot),
+    getKeymap: (slot, layer, first) => req(C.GET_KEYMAP, slot, layer, first),
+    getLayers: (slot) => req(C.GET_LAYERS, slot),
     setKeyModes: (slot, mode, keyList) => {
       const b = req(C.SET_KEY_MODES, slot, mode);
       for (const k of keyList) b[3 + (k >> 3)] |= 1 << (k & 7);
@@ -127,6 +129,17 @@ function makeLib(K) {
           modes.push(v);
         }
         return { type: 'key_modes', slot: b[2], modes };
+      }
+      case C.GET_KEYMAP: {
+        const count = b[5];
+        if (count < 1 || count > K.actions_per_report) return null;
+        const actions = [];
+        for (let n = 0; n < count; n++) actions.push(Array.from(b.slice(6 + 4 * n, 10 + 4 * n)));
+        return { type: 'keymap', slot: b[2], layer: b[3], first: b[4], count, actions };
+      }
+      case C.GET_LAYERS: {
+        if (b[3] !== K.num_layers) return null;
+        return { type: 'layers', slot: b[2], priority: Array.from(b.slice(4, 4 + K.num_layers)), on: b[4 + K.num_layers] };
       }
       case C.HOST_HEARTBEAT:
         return {
@@ -232,6 +245,33 @@ function makeLib(K) {
       if (a.type === 'ack') return null;
       throw new Error('unexpected answer ' + a.type);
     }
+    // The active slot number (one request, no side effects).
+    async activeSlot() {
+      const pi = await this.call(enc.profileInfo());
+      if (pi.type !== 'profile_info') throw new Error('board refused: ' + (pi.type === 'ack' ? statusName(pi.status) : 'unexpected answer'));
+      return pi.active;
+    }
+    // Which layers are on now in `slot` (bit l = layer l; 0 when the slot is not the active one) and their priorities.
+    async layers(slot) {
+      const a = await this.call(enc.getLayers(slot));
+      if (a.type !== 'layers') throw new Error('board refused: ' + (a.type === 'ack' ? statusName(a.status) : 'unexpected answer'));
+      return a;
+    }
+    // One layer of a slot's keymap: K.num_keys actions as [kind, a, b, c].
+    async keymapLayer(slot, layer) {
+      const out = [];
+      for (let first = 0; first < K.num_keys; first += K.actions_per_report) {
+        const a = await this.call(enc.getKeymap(slot, layer, first));
+        if (a.type !== 'keymap') throw new Error('board refused: ' + (a.type === 'ack' ? statusName(a.status) : 'unexpected answer'));
+        out.push(...a.actions);
+      }
+      return out.slice(0, K.num_keys);
+    }
+    async extras(slot) {
+      const a = await this.call(enc.getExtras(slot));
+      if (a.type !== 'extras') throw new Error('board refused: ' + (a.type === 'ack' ? statusName(a.status) : 'unexpected answer'));
+      return a;
+    }
     // The active slot's name, number and every key's profile parameters (read only).
     async profile() {
       const pi = await this.call(enc.profileInfo());
@@ -251,7 +291,7 @@ function makeLib(K) {
     const cal = (k.flags & K.flag.CALIBRATED) !== 0;
     const disabled = (k.flags & K.flag.DISABLED) !== 0;
     const learned = !cal && !disabled && (k.flags & K.flag.LEARNED) !== 0;
-    const out = { calibrated: cal, learned, disabled, pressed: (k.flags & K.flag.PRESSED) !== 0, notes: [] };
+    const out = { calibrated: cal, learned, disabled, pressed: (k.flags & K.flag.PRESSED) !== 0, conf: (k.flags >> 6) & 3, notes: [] };
     if (disabled) return out;
     if (learned) { out.span = Math.abs(k.rest - k.bottom); out.notes.push('learned'); return out; }
     if (!cal) { out.notes.push('uncalibrated'); return out; }
@@ -491,7 +531,184 @@ function makeLib(K) {
     }
   }
 
-  return { enc, decode, isEvent, statusName, Board, keyCal, pressWait, calibrate, meter, TestMode, Quiet, BEAT_MS };
+
+  // ---- what a key does on the layers that are on now (the legend on the key map)
+  const USAGE = {};
+  'abcdefghijklmnopqrstuvwxyz'.split('').forEach((c, i) => { USAGE[4 + i] = c; });
+  '1234567890'.split('').forEach((c, i) => { USAGE[0x1e + i] = c; });
+  Object.assign(USAGE, { 0x28: 'Ent', 0x29: 'Esc', 0x2a: 'Bksp', 0x2b: 'Tab', 0x2c: 'Spc', 0x2d: '-', 0x2e: '=', 0x2f: '[', 0x30: ']',
+    0x31: '\\', 0x33: ';', 0x34: "'", 0x35: '`', 0x36: ',', 0x37: '.', 0x38: '/', 0x39: 'Caps', 0x46: 'PrSc', 0x47: 'ScLk',
+    0x48: 'Paus', 0x49: 'Ins', 0x4a: 'Home', 0x4b: 'PgUp', 0x4c: 'Del', 0x4d: 'End', 0x4e: 'PgDn', 0x4f: 'Right', 0x50: 'Left',
+    0x51: 'Down', 0x52: 'Up', 0x65: 'Menu', 0xe0: 'Ctrl', 0xe1: 'Shift', 0xe2: 'Alt', 0xe3: 'Gui', 0xe4: 'RCtl', 0xe5: 'RShf',
+    0xe6: 'RAlt', 0xe7: 'RGui' });
+  for (let i = 0; i < 12; i++) USAGE[0x3a + i] = 'F' + (i + 1);
+  const CONSUMER = { 0xe2: 'Mute', 0xe9: 'Vol+', 0xea: 'Vol-', 0xcd: 'Play', 0xb5: 'Next', 0xb6: 'Prev', 0xb7: 'Stop', 0x6f: 'Br+', 0x70: 'Br-' };
+  const MOUSE = ['Ms L', 'Ms R', 'Ms Up', 'Ms Dn', 'Whl+', 'Whl-', 'Pan L', 'Pan R'];
+  const usageLabel = (u) => USAGE[u] || ('0x' + u.toString(16));
+  const layerLabel = (l) => K.layer_names[l] || ('L' + l);
+  // A short text for an action [kind, a, b, c]; '' for a transparent key (it shows what is below).
+  function actionLabel(a) {
+    const k = K.action_kind;
+    switch (a[0]) {
+      case k.TRANSPARENT: return '';
+      case k.NO_OP: return 'none';
+      case k.KEY: return usageLabel(a[1]);
+      case k.KEY_MODS: {
+        const m = a[2];
+        const p = (m & 0x11 ? 'C+' : '') + (m & 0x22 ? 'S+' : '') + (m & 0x44 ? 'A+' : '') + (m & 0x88 ? 'G+' : '');
+        return p + usageLabel(a[1]);
+      }
+      case k.CONSUMER: { const u = a[1] | (a[2] << 8); return CONSUMER[u] || ('C' + u.toString(16)); }
+      case k.FN: return 'Fn';
+      case k.MOUSE_LAYER: return 'Mouse';
+      case k.BOOTLOADER: return 'Boot';
+      case k.TOGGLE_WASD: return 'WASD';
+      case k.MOUSE: return a[1] >= 0x10 ? 'Btn' + (a[1] - 0x10) : (MOUSE[a[1]] || 'Ms');
+      case k.MO: return 'MO ' + layerLabel(a[1]);
+      case k.TG: return 'TG ' + layerLabel(a[1]);
+      case k.TO: return 'TO ' + layerLabel(a[1]);
+      case k.MOD_TAP: return usageLabel(a[1]);
+      case k.TAP_DANCE: {
+        const v = a[1] | (a[2] << 8) | (a[3] << 16), p = v & 0xfff, kd = p >> 8, arg = p & 255;
+        return kd === 0 ? usageLabel(arg) : ['', 'MO ', 'TG ', 'TO ', 'OS '][kd] + (kd === 4 ? usageLabel(arg) : layerLabel(arg));
+      }
+      case k.ONE_SHOT: return 'OS ' + usageLabel(a[1]);
+      case k.CMD: return 'Cmd';
+      case k.PROFILE: return 'Prof ' + (K.slot_names[a[1]] || a[1]);
+      case k.SOCD: return usageLabel(a[1]);
+      case k.GAME_MODE: return 'Game';
+      case k.LED: return 'LED';
+      case k.KNOB: return 'Knob';
+      default: return '?';
+    }
+  }
+  // Per key the action that wins on the layers that are on now (`on` bit mask), highest priority first, a later layer on
+  // top at equal priority (the board's rule: the newest layer wins; the page cannot see the order, so the higher number).
+  // maps[layer][key] = [kind, a, b, c], null while a layer is not read yet. Returns [{ label, layer }] per key.
+  function resolveLegend(maps, on, priority) {
+    const order = [];
+    for (let l = 0; l < K.num_layers; l++) if (l === 0 || (on & (1 << l))) order.push(l);
+    order.sort((x, y) => (priority[y] - priority[x]) || (y - x));
+    return Array.from({ length: K.num_keys }, (_, i) => {
+      for (const l of order) {
+        const a = maps[l] && maps[l][i];
+        if (!a || a[0] === K.action_kind.TRANSPARENT) continue;
+        return { label: actionLabel(a), layer: l };
+      }
+      return { label: '', layer: 0 };
+    });
+  }
+
+  // ---- the selection on the key map: a click selects, the same key again deselects, another key switches,
+  // Escape and the empty space deselect.
+  const nextSelection = (cur, clicked) => (clicked === null || clicked === cur ? -1 : clicked);
+
+  // ---- everything live: one loop that keeps the page's numbers current while the board is connected.
+  // board: Board; io: { sleep(ms), now() }; on: callbacks { status(keys), layers({slot,on,priority}), keymaps(slot, maps),
+  // info(i), profile(p), plover(p), extras(e), error(e) }. Each sweep reads every key's status, the active slot and its
+  // layers; the slower things are read when their period is up (the first time at once). Stops at the first error
+  // (it is reported to on.error: the board is gone or stopped answering) or when stop() is called.
+  const POLL = { info_ms: 2000, profile_ms: 2000, plover_ms: 3000, extras_ms: 3000, keymap_ms: 6000 };
+  class Poller {
+    constructor(board, io, on, periods) {
+      this.board = board; this.io = io; this.on = on;
+      this.per = Object.assign({}, POLL, periods || {});
+      this.stopped = false; this.sweeps = 0;
+      this.due = { info: 0, profile: 0, plover: 0, extras: 0, keymap: 0 };
+      this.maps = null; this.mapSlot = -1; this.keymapLayer = 0;
+    }
+    stop() { this.stopped = true; }
+    isDue(what) { return this.io.now() >= this.due[what]; }
+    done(what) { this.due[what] = this.io.now() + this.per[what + '_ms']; }
+    async step() {
+      const b = this.board, on = this.on;
+      on.status(await b.statuses());
+      if (this.stopped) return;
+      const slot = await b.activeSlot();
+      const ly = await b.layers(slot);
+      on.layers({ slot, on: ly.on, priority: ly.priority });
+      if (this.stopped) return;
+      // keymaps: one layer a step, all six every keymap_ms; a new active slot starts over at once
+      if (slot !== this.mapSlot) { this.maps = new Array(K.num_layers).fill(null); this.mapSlot = slot; this.keymapLayer = 0; this.due.keymap = 0; }
+      if (this.keymapLayer > 0 || this.isDue('keymap')) {
+        this.maps[this.keymapLayer] = await b.keymapLayer(slot, this.keymapLayer);
+        this.keymapLayer++;
+        if (this.keymapLayer >= K.num_layers) { this.keymapLayer = 0; this.done('keymap'); }
+        on.keymaps(slot, this.maps.slice());
+        if (this.stopped) return;
+      }
+      // one slow read a sweep at most, so a sweep stays short
+      if (this.isDue('info')) { on.info(await b.info()); this.done('info'); }
+      else if (this.isDue('profile')) { on.profile(await b.profile()); this.done('profile'); }
+      else if (this.isDue('plover')) { on.plover(await b.plover()); this.done('plover'); }
+      else if (this.isDue('extras')) { on.extras(Object.assign({ slot }, await b.extras(slot))); this.done('extras'); }
+    }
+    async run() {
+      try {
+        while (!this.stopped) {
+          await this.step();
+          this.sweeps++;
+          if (!this.stopped) await this.io.sleep(10);
+        }
+      } catch (e) {
+        if (!this.stopped) this.on.error(e);
+      }
+    }
+  }
+
+  // ---- connecting by itself: a board the page was allowed before opens when the page opens, and again after an
+  // unplug and replug or a reflash. hid: navigator.hid (getDevices, requestDevice, addEventListener); match(dev) says
+  // whether a device is the board; attach(dev) opens it and starts everything, and rejects when that fails (retried
+  // up to `retries` times, `retryMs` apart: a board that has just restarted is not ready at once).
+  class Connector {
+    constructor(hid, match, attach, timers, opts) {
+      this.hid = hid; this.match = match; this.attachFn = attach; this.timers = timers;
+      this.retryMs = (opts && opts.retryMs) || 1000;
+      this.retries = (opts && opts.retries) || 5;
+      this.dev = null; this.attaching = false; this.manualOff = false; this.retryTimer = null;
+      this.onError = (opts && opts.onError) || (() => {});
+    }
+    async start() {
+      this.hid.addEventListener('connect', (ev) => { if (this.match(ev.device)) this.consider(ev.device); });
+      this.hid.addEventListener('disconnect', (ev) => { if (this.dev && ev.device === this.dev) this.dev = null; });
+      return this.rescan();
+    }
+    // Looks at the boards the page may already use and opens the first one (on load, and while waiting for a board).
+    async rescan() {
+      const have = (await this.hid.getDevices()).filter((d) => this.match(d));
+      if (have.length) await this.consider(have[0]);
+      return have.length > 0;
+    }
+    // The page's own state says the board went away (an error from the device); allow the next connect event in.
+    detached() { this.dev = null; }
+    async consider(dev, force) {
+      if (this.dev || this.attaching) return;
+      if (this.manualOff && !force) return;
+      this.attaching = true;
+      try {
+        for (let n = 0; ; n++) {
+          try { await this.attachFn(dev); this.dev = dev; return; } catch (e) {
+            this.onError(e);
+            if (n + 1 >= this.retries) return;
+            await new Promise((r) => { this.retryTimer = this.timers.setTimeout(r, this.retryMs); });
+          }
+        }
+      } finally { this.attaching = false; }
+    }
+    // The Connect button: the first time (or after Disconnect) the browser asks which board; a board already allowed
+    // is used without asking.
+    async request(filters) {
+      this.manualOff = false;
+      const have = (await this.hid.getDevices()).filter((d) => this.match(d));
+      const dev = have[0] || (await this.hid.requestDevice({ filters }))[0];
+      if (!dev) return false;
+      await this.consider(dev, true);
+      return true;
+    }
+    manualDisconnect() { this.manualOff = true; this.dev = null; }
+  }
+
+  return { enc, decode, isEvent, statusName, Board, keyCal, pressWait, calibrate, meter, TestMode, Quiet, BEAT_MS, actionLabel, resolveLegend, nextSelection, Poller, Connector, POLL };
 }
 
 if (typeof module !== 'undefined') module.exports = { makeLib };

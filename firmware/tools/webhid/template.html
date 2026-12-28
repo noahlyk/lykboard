@@ -43,6 +43,7 @@ svg { width: 100%; height: auto; display: block; }
 .key.learned rect.cap { stroke-dasharray: none; }
 .key text { font: 4.2px system-ui, sans-serif; fill: var(--ink); text-anchor: middle; pointer-events: none; }
 .key text.id { font-size: 3px; fill: var(--muted); }
+.key.alt rect.cap { stroke: var(--accent); stroke-width: .9; }
 .key.sel rect.cap { stroke: var(--accent); stroke-width: 1.4; }
 .key.done rect.cap { fill: var(--keydone); }
 .key.good rect.cap { fill: var(--keydone); }
@@ -67,7 +68,7 @@ progress { width: 100%; height: 10px; }
 <body>
 <main>
 <h1>lykboard live view and calibration</h1>
-<p class="muted">Talks to the board's vendor HID interface from this page (Chrome or Edge, WebHID). Nothing leaves your machine. The command line tool <code>lykboard-calib</code> stays the reference; this page runs the same calibration. While this tab is connected and in front, the keyboard types nothing to the computer (it types again when you switch away).</p>
+<p class="muted">Talks to the board's vendor HID interface from this page (Chrome or Edge, WebHID). Nothing leaves your machine. The command line tool <code>lykboard-calib</code> stays the reference; this page runs the same calibration. Everything on this page is live: it connects by itself once the board has been allowed, and keeps status, layers, calibration and profile up to date without a refresh. While this tab is connected and in front, the keyboard types nothing to the computer (it types again when you switch away).</p>
 
 <div id="unsupported" class="card err" hidden></div>
 
@@ -77,7 +78,6 @@ progress { width: 100%; height: 10px; }
     <button id="disconnect" disabled>Disconnect</button>
     <span id="state" class="state muted">not connected</span>
     <span id="quiet" class="pill" hidden></span>
-    <label class="muted" id="autowrap" hidden><input type="checkbox" id="auto" checked> quiet while this tab is in front</label>
   </div>
   <p id="testtext" class="muted" hidden></p>
   <p id="error" class="err" hidden></p>
@@ -87,15 +87,13 @@ progress { width: 100%; height: 10px; }
   <div class="row">
     <button id="calibrate" disabled>Calibrate</button>
     <button id="cancel" disabled>Cancel</button>
-    <button id="refresh" disabled>Read status</button>
-    <button id="profile" disabled>Read profile</button>
-    <label class="muted"><input type="checkbox" id="live" checked disabled> live depth</label>
   </div>
   <p id="step" class="muted">The board types nothing while it calibrates. Calibrating replaces the stored calibration in flash.</p>
   <progress id="bar" value="0" max="1" hidden></progress>
+  <p id="layers" class="muted">Layers: connect first.</p>
   <svg id="map" role="img" aria-label="key map"></svg>
   <p class="legend muted" id="legend"></p>
-  <p id="keyinfo" class="muted">Click a key for its numbers.</p>
+  <p id="keyinfo" class="muted">Click a key for its numbers; click it again or press Esc to let go.</p>
 </div>
 
 <div class="card">
@@ -106,24 +104,25 @@ progress { width: 100%; height: 10px; }
 
 <div class="card">
   <h2 style="margin-top:0">Calibration per key</h2>
-  <p id="summary" class="muted">Read the status to fill this in.</p>
+  <p id="summary" class="muted">Connect to fill this in (it follows the board live).</p>
   <div class="scroll"><table id="table"></table></div>
 </div>
 
 <div class="card">
   <h2 style="margin-top:0">Active profile (read only)</h2>
-  <p id="profileinfo" class="muted">Press "Read profile". Changing a profile is done with <code>lykboard-calib profile</code>.</p>
+  <p id="profileinfo" class="muted">Fills in when connected, and follows the board. Changing a profile is done with <code>lykboard-calib profile</code>.</p>
   <div class="scroll"><table id="ptable"></table></div>
 </div>
 
 <div class="card">
   <h2 style="margin-top:0">Plover HID (read only)</h2>
-  <p id="ploverinfo" class="muted">Press "Read profile". The steno slot can report which steno keys are down on its own USB interface, for Plover or a key diagram. Change it with <code>lykboard-calib stroke plover set off|mirror|machine</code>.</p>
+  <p id="ploverinfo" class="muted">Fills in when connected. The steno slot can report which steno keys are down on its own USB interface, for Plover or a key diagram. Change it with <code>lykboard-calib stroke plover set off|mirror|machine</code>.</p>
 </div>
 
 <div class="card">
   <h2 style="margin-top:0">Settings</h2>
-  <p class="muted">The board is the only copy of its settings. Read and change them from a terminal: <code>lykboard-calib config dump</code> prints them as text, <code>lykboard-calib config edit</code> opens them in your editor and applies what you changed. This page shows status, calibration and the active profile, and does not write settings.</p>
+  <p class="muted">The board is the only copy of its settings. This page shows them live and does not write them. Read and change them from a terminal: <code>lykboard-calib config dump</code> prints them as text, <code>lykboard-calib config edit</code> opens them in your editor and applies what you changed.</p>
+  <dl id="settings"><dt>settings</dt><dd class="muted">connect first</dd></dl>
 </div>
 
 <div class="card"><pre id="log"></pre></div>
@@ -142,8 +141,9 @@ const keys = DATA.layout.keys;
 const keyName = (i) => keys[i].id + ' (' + keys[i].base + ')';
 const pct = (v) => (v / 10).toFixed(1) + ' %';
 
-let device = null, board = null, busy = false, cancel = false, liveRun = 0, tm = null, dirty = true;
+let device = null, board = null, busy = false, cancel = false, poller = null, tm = null, dirty = true, connector = null, inputHandler = null;
 let statuses = null, profile = null, selected = -1, mode = 'idle', progressDone = [];
+let layerNow = null, legend = null, extras = null, ploverNow, infoNow = null;
 const els = [];
 const timers = { setInterval: (f, ms) => setInterval(f, ms), clearInterval: (id) => clearInterval(id) };
 const timeoutS = K.heartbeat_timeout_ms / 1000;
@@ -153,13 +153,10 @@ function showError(t) { const e = $('error'); e.textContent = t || ''; e.hidden 
 function setState(t, cls) { const s = $('state'); s.textContent = t; s.className = 'state ' + (cls || 'muted'); }
 function buttons() {
   const on = !!board;
-  $('connect').disabled = on;
+  $('connect').disabled = on || !navigator.hid;
   $('disconnect').disabled = !on;
   $('calibrate').disabled = !on || busy;
   $('cancel').disabled = !on || !busy;
-  $('refresh').disabled = !on || busy;
-  $('profile').disabled = !on || busy;
-  $('live').disabled = !on || busy;
   renderTest();
 }
 
@@ -177,11 +174,14 @@ function buildMap() {
       '<text y="1.2"></text><text class="id" y="' + (h / 2 - 1.8) + '"></text>';
     g.querySelector('text:not(.id)').textContent = k.base;
     g.querySelector('text.id').textContent = k.id;
-    g.addEventListener('click', () => { selected = i; dirty = true; describe(i); });
+    g.addEventListener('click', () => select(i));
     svg.appendChild(g);
-    els.push({ g, meter: g.querySelector('.meter'), h, cls: '', d: -1 });
+    els.push({ g, meter: g.querySelector('.meter'), h, cls: '', d: -1, txt: g.querySelector('text:not(.id)'), label: k.base });
   });
+  svg.addEventListener('click', (ev) => { if (!ev.target.closest || !ev.target.closest('.key')) select(null); });
 }
+// A click selects a key, the same key again lets go, another key switches; Esc and the empty space let go.
+function select(i) { selected = lib.nextSelection(selected, i); dirty = true; describe(selected); }
 
 // Paints every key for the current mode: live depth, calibration progress, or the result.
 // Only what changed is written to the page. Called from the animation frame (one paint per frame at most).
@@ -204,7 +204,10 @@ function paint() {
       else if (c.notes.length) cls += ' warn';
       else cls += ' good';
     }
+    if (legend && legend[i].layer > 0) cls += ' alt';
     if (i === selected) cls += ' sel';
+    const label = legend ? legend[i].label : k.base;
+    if (label !== e.label) { e.label = label; e.txt.textContent = label; }
     if (cls !== e.cls) { e.cls = cls; e.g.setAttribute('class', cls); }
     if (d !== e.d) {
       e.d = d;
@@ -215,8 +218,7 @@ function paint() {
   });
   const legends = {
     progress: '<span>filled green: pressed far enough</span>',
-    live: '<span>bar: how far the key is pressed (solid: calibrated, lighter: learned since plug-in, not calibrated)</span><span>blue: held down</span><span>green: calibrated</span><span>orange outline: noisy, held-down noise unmeasured or large, or uncalibrated</span><span>red outline: clipping</span><span>dashed: disabled</span>',
-    result: '<span>green: calibrated</span><span>no outline: learned, not calibrated</span><span>orange outline: noisy, held-down noise unmeasured or large, or uncalibrated</span><span>red outline: clipping</span><span>dashed: disabled</span>',
+    live: '<span>bar: how far the key is pressed (solid: calibrated, lighter: learned since plug-in, not calibrated)</span><span>blue: held down</span><span>blue outline: the key does something else on the layer that is on (the legend shows it)</span><span>green: calibrated</span><span>orange outline: noisy, held-down noise unmeasured or large, or uncalibrated</span><span>red outline: clipping</span><span>dashed: disabled</span>',
     idle: '',
   };
   const lg = legends[mode] || '';
@@ -226,7 +228,7 @@ let legendShown = null;
 
 // One animation frame: paint what changed since the last one.
 function frame() {
-  if (dirty) { dirty = false; paint(); if (selected >= 0 && mode === 'live') describe(selected); }
+  if (dirty) { dirty = false; paint(); describe(selected); }
   requestAnimationFrame(frame);
 }
 
@@ -235,12 +237,12 @@ const quiet = new lib.Quiet(() => { tm = new lib.TestMode(board, timers, renderT
   showError((what === 'start' ? 'Quiet mode could not start: ' : 'Putting the key modes back failed: ') + (e.message || e) + '. ' +
     (what === 'start' ? 'The keyboard types normally.' : 'The keys type again ' + timeoutS + ' s after this page stops.'));
 });
-const wantQuiet = () => !!board && $('auto').checked && document.visibilityState === 'visible' && document.hasFocus();
+const wantQuiet = () => !!board && document.visibilityState === 'visible' && document.hasFocus();
 // Calibration runs inside quiet mode, so nothing may switch it off meanwhile.
 function applyQuiet() { return quiet.set(busy ? !!board : wantQuiet()); }
 function renderTest() {
   const pill = $('quiet'), txt = $('testtext');
-  pill.hidden = $('autowrap').hidden = !board;
+  pill.hidden = !board;
   if (!board) { txt.hidden = true; return; }
   const on = !!(tm && tm.running);
   let t = '';
@@ -250,11 +252,10 @@ function renderTest() {
   pill.className = 'pill' + (on ? ' quiet' : '');
   txt.textContent = t; txt.hidden = !t;
 }
-async function startTest() { await quiet.set(true); renderTest(); }
-async function stopTest() { await quiet.set(false); renderTest(); }
 
+const CLICK_HINT = 'Click a key for its numbers; click it again or press Esc to let go.';
 function describe(i) {
-  const k = keys[i];
+  if (i < 0) { $('keyinfo').textContent = CLICK_HINT; return; }
   let t = keyName(i) + ': ';
   if (!statuses) { $('keyinfo').textContent = t + 'no status read yet.'; return; }
   const s = statuses[i], c = lib.keyCal(s);
@@ -264,6 +265,9 @@ function describe(i) {
   else t += 'raw ' + s.raw + ', rest ' + s.rest + ', bottom ' + s.bottom + ', span ' + c.span + ', rest noise ' + s.noise +
     ', held-down noise ' + (s.noise_bottom ? s.noise_bottom : 'not measured') + ', margin to the rail ' + c.margin +
     (c.notes.length ? ' (' + c.notes.join(', ') + ')' : '') + '.';
+  // Learner state (flag bits 6-7) and millimetres: shown once the firmware reports them (K.learn_conf_names, K.key_status_mm).
+  if (K.learn_conf_names && c.learned && K.learn_conf_names[c.conf]) t += ' Learner: ' + K.learn_conf_names[c.conf] + '.';
+  if (legend) t += ' Does now: ' + (legend[i].label || '(nothing)') + ' (layer ' + (K.layer_names[legend[i].layer] || legend[i].layer) + ').';
   if (profile && profile.keys[i]) {
     const p = profile.keys[i];
     t += ' Profile ' + K.slot_names[profile.info.active] + ': actuation ' + pct(p.actuation) + ', release ' + pct(p.release_point) +
@@ -292,9 +296,24 @@ function renderInfo(i) {
   if (differs) warn.textContent = "The board's key table differs from this page's (rebuild the page and the firmware from the same checkout); key names may not match.";
 }
 
-function renderTable() {
+// The table is built once and its cells rewritten as the status changes (about 4 times a second at most).
+let rows = null, tableAt = 0;
+function renderTable(force) {
+  const nowMs = Date.now();
+  if (!force && nowMs - tableAt < 250) return;
+  tableAt = nowMs;
   const t = $('table');
-  t.innerHTML = '<tr><th>key</th><th>raw</th><th>rest</th><th>bottom</th><th>span</th><th>noise</th><th>held</th><th>margin</th><th>flags</th></tr>';
+  if (!rows) {
+    t.innerHTML = '<tr><th>key</th><th>raw</th><th>rest</th><th>bottom</th><th>span</th><th>noise</th><th>held</th><th>margin</th><th>flags</th></tr>';
+    rows = statuses.map((_, i) => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = '<td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>';
+      tr.children[0].textContent = keyName(i);
+      tr.addEventListener('click', () => select(i));
+      t.appendChild(tr);
+      return Array.from(tr.children);
+    });
+  }
   let uncal = 0, clipping = 0, noisy = 0, heldMissing = 0, heldLarge = 0, minMargin = Infinity, maxNoise = 0;
   statuses.forEach((s, i) => {
     const c = lib.keyCal(s);
@@ -315,14 +334,8 @@ function renderTable() {
       cells = [s.raw, s.rest, s.bottom, c.span, s.noise, s.noise_bottom, c.margin];
     } else if (c.learned) cells = [s.raw, s.rest, s.bottom, c.span, '-', '-', '-'];
     else cells = [s.raw, s.rest, '-', '-', '-', '-', '-'];
-    const tr = document.createElement('tr');
-    tr.innerHTML = '<td></td>' + cells.map(() => '<td></td>').join('') + '<td></td>';
-    const tds = tr.children;
-    tds[0].textContent = keyName(i);
-    cells.forEach((v, n) => { tds[n + 1].textContent = v; });
-    tds[8].textContent = flags.join(' ');
-    tr.addEventListener('click', () => { selected = i; dirty = true; describe(i); });
-    t.appendChild(tr);
+    cells.push(flags.join(' '));
+    cells.forEach((v, n) => { const td = rows[i][n + 1]; const txt = String(v); if (td.textContent !== txt) td.textContent = txt; });
   });
   let s = statuses.length + ' keys: ' + uncal + ' uncalibrated, ' + clipping + ' clipping (margin <= ' + K.clip_margin + ' LSB), ' +
     noisy + ' noisy (rest p2p > ' + K.noisy_rest_p2p + ' LSB).';
@@ -333,7 +346,7 @@ function renderTable() {
   }
   const dis = statuses.map((x, i) => (x.flags & K.flag.DISABLED ? i : -1)).filter((i) => i >= 0);
   if (dis.length) s += ' DISABLED, no working sensor found: ' + dis.map(keyName).join(', ') + '. These keys type nothing; check their sensor and solder, then calibrate again.';
-  $('summary').textContent = s;
+  if ($('summary').textContent !== s) $('summary').textContent = s;
 }
 
 function renderProfile() {
@@ -366,87 +379,128 @@ function renderPlover(p) {
 }
 
 // ---- the board
-async function readStatus() {
-  statuses = await board.statuses();
-  renderTable();
+function renderLayers() {
+  if (!layerNow) { $('layers').textContent = 'Layers: connect first.'; return; }
+  const names = [];
+  for (let l = 0; l < K.num_layers; l++) if (l === 0 || (layerNow.on & (1 << l))) names.push(K.layer_names[l]);
+  $('layers').textContent = 'Profile ' + (K.slot_names[layerNow.slot] || layerNow.slot) + ', layers on now: ' + names.join(' + ') + '. The key legends show what each key does right now.';
+}
+
+function renderSettings() {
+  const rowsS = [];
+  if (infoNow) rowsS.push(['calibration page', K.page_error_text[infoNow.page_error] || 'unknown']);
+  if (profile) rowsS.push(['active profile', (K.slot_names[profile.info.active] || profile.info.active) + ', boot profile ' + (K.slot_names[profile.info.boot] || profile.info.boot)]);
+  if (extras) rowsS.push(['WASD', (K.wasd_modes[extras.mode] || extras.mode) + ', tap-hold ' + extras.tap_hold + ' ms']);
+  if (ploverNow !== undefined) rowsS.push(['Plover HID', ploverNow ? ploverNow.mode : 'not in this firmware']);
+  if (layerNow) rowsS.push(['layers on', String(layerNow.on.toString(2).padStart(K.num_layers, '0'))]);
+  const dl = $('settings');
+  dl.innerHTML = rowsS.length ? rowsS.map(() => '<dt></dt><dd></dd>').join('') : '<dt>settings</dt><dd class="muted">connect first</dd>';
+  rowsS.forEach((r, n) => { dl.children[2 * n].textContent = r[0]; dl.children[2 * n + 1].textContent = r[1]; });
 }
 
 function lost(e) {
-  // the board went away or stopped answering
-  liveRun++;
+  // the board went away or stopped answering: the page waits for it to come back (the browser's connect event)
+  if (poller) { poller.stop(); poller = null; }
   if (tm) { tm.abandon(); tm = null; }
-  board = null; device = null; busy = false;
-  mode = statuses ? 'result' : 'idle';
-  setState('not connected', 'muted');
+  if (device && inputHandler) device.removeEventListener('inputreport', inputHandler);
+  const d = device;
+  board = null; device = null; busy = false; inputHandler = null;
+  if (d && d.opened) d.close().catch(() => {});
+  if (connector) connector.detached();
+  mode = 'idle';
+  layerNow = null; legend = null;
+  setState(e ? 'not connected: waiting for the board' : 'not connected', 'muted');
   showError(e);
-  buttons();
+  buttons(); renderLayers(); renderSettings();
+  els.forEach((x) => { x.label = null; });
+  dirty = true;
+  if (!navigator.hid || !e || (connector && connector.manualOff)) return;
+  // the board may be unplugged for good, or restarting: look for an allowed one again every couple of seconds
+  scanLater();
+}
+
+function scanLater() {
+  setTimeout(() => {
+    if (board || !connector || connector.manualOff) return;
+    connector.rescan().then(() => { if (!board) scanLater(); }, () => scanLater());
+  }, 2000);
+}
+
+function startPoller() {
+  if (poller) poller.stop();
+  const p = new lib.Poller(board, { sleep: (ms) => new Promise((r) => setTimeout(r, ms)), now: () => Date.now() }, {
+    status: (st) => { statuses = st; mode = 'live'; renderTable(); dirty = true; },
+    layers: (l) => { layerNow = l; renderLayers(); updateLegend(); },
+    keymaps: (slot, maps) => { keymapsNow = maps; keymapSlot = slot; updateLegend(); },
+    info: (i) => { infoNow = i; renderInfo(i); renderSettings(); },
+    profile: (pr) => { profile = pr; renderProfile(); renderSettings(); dirty = true; },
+    plover: (pl) => { ploverNow = pl; renderPlover(pl); renderSettings(); },
+    extras: (x) => { extras = x; renderSettings(); },
+    error: (e) => { if (poller === p) { if (device && !device.opened) lost('The board disconnected.'); else lost('Lost contact with the board: ' + (e.message || e)); } },
+  });
+  poller = p;
+  p.run();
+}
+let keymapsNow = null, keymapSlot = -1;
+function updateLegend() {
+  legend = keymapsNow && layerNow && keymapSlot === layerNow.slot ? lib.resolveLegend(keymapsNow, layerNow.on, layerNow.priority) : null;
   dirty = true;
 }
 
-async function guarded(fn) {
-  try { await fn(); showError(''); } catch (e) {
-    if (device && !device.opened) lost('The board disconnected.');
-    else showError(e.message || String(e));
+async function attach(dev) {
+  showError('');
+  if (!dev.opened) await dev.open();
+  const b = new lib.Board({
+    send: (bytes) => dev.sendReport(0, bytes),
+    onReport: (f) => {
+      inputHandler = (ev) => f(new Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength));
+      dev.addEventListener('inputreport', inputHandler);
+    },
+  });
+  try {
+    renderInfo(await b.info());
+    statuses = await b.statuses();
+  } catch (e) {
+    if (inputHandler) dev.removeEventListener('inputreport', inputHandler);
+    inputHandler = null;
+    if (dev.opened) dev.close().catch(() => {});
+    throw e;
   }
+  device = dev; board = b;
+  setState('connected: ' + dev.productName, 'ok');
+  mode = 'live';
+  buttons(); renderTable(true);
+  await applyQuiet();
+  startPoller();
+  dirty = true;
 }
-
-async function liveLoop() {
-  const run = ++liveRun;
-  while (run === liveRun && board && !busy && $('live').checked) {
-    try { statuses = await board.statuses(); } catch (e) { if (run === liveRun) { if (device && !device.opened) lost('The board disconnected.'); else showError(e.message); } return; }
-    mode = 'live';
-    dirty = true;
-    await new Promise((r) => setTimeout(r, 10));
-  }
-}
-
-function startLive() { if ($('live').checked && board && !busy) liveLoop(); else liveRun++; }
 
 async function connect() {
   showError('');
-  if (!navigator.hid) return;
-  let dev;
   try {
     const filter = { vendorId: K.vid, productId: K.pid_app, usagePage: K.usage_page, usage: K.usage };
-    const granted = (await navigator.hid.getDevices()).filter((d) => d.vendorId === K.vid && d.productId === K.pid_app && d.collections.some((c) => c.usagePage === K.usage_page));
-    dev = granted[0] || (await navigator.hid.requestDevice({ filters: [filter] }))[0];
-    if (!dev) { showError('No board chosen.'); return; }
-    if (!dev.opened) await dev.open();
-  } catch (e) { showError('Could not open the board: ' + (e.message || e) + '. On Linux the hidraw node needs the udev rule firmware/tools/50-lykboard.rules.'); return; }
-  device = dev;
-  let cb = null;
-  dev.addEventListener('inputreport', (ev) => { if (cb) cb(new Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength)); });
-  board = new lib.Board({
-    send: (bytes) => dev.sendReport(0, bytes),
-    onReport: (f) => { cb = f; },
-  });
-  setState('connected: ' + dev.productName, 'ok');
-  buttons();
-  await guarded(async () => {
-    renderInfo(await board.info());
-    await readStatus();
-    mode = 'live';
-    dirty = true;
-  });
-  await applyQuiet();
-  startLive();
+    if (!(await connector.request([filter]))) showError('No board chosen.');
+  } catch (e) { showError('Could not open the board: ' + (e.message || e) + '. On Linux the hidraw node needs the udev rule firmware/tools/50-lykboard.rules.'); }
 }
 
 async function disconnect() {
-  liveRun++;
-  await stopTest();
+  connector.manualDisconnect();
+  if (poller) { poller.stop(); poller = null; }
+  await quiet.set(false);
   tm = null;
   const d = device;
-  board = null; device = null;
+  if (d && inputHandler) d.removeEventListener('inputreport', inputHandler);
+  board = null; device = null; inputHandler = null; layerNow = null; legend = null;
   if (d && d.opened) d.close().catch(() => {});
   setState('not connected', 'muted');
-  buttons();
+  buttons(); renderLayers(); renderSettings();
+  els.forEach((x) => { x.label = null; });
   dirty = true;
 }
 
 async function calibrate() {
   if (!confirm('Calibrate now?\n\nThe keys do not type while this page is connected, and the stored calibration is replaced.\nTake your hands off the board first.')) return;
-  busy = true; cancel = false; liveRun++; buttons();
+  busy = true; cancel = false; if (poller) { poller.stop(); poller = null; } buttons();
   mode = 'progress'; progressDone = []; dirty = true;
   $('bar').hidden = false; $('bar').max = K.num_keys; $('bar').value = 0;
   const io = {
@@ -461,7 +515,7 @@ async function calibrate() {
   };
   try {
     // Calibration needs the key data, not keystrokes: it runs inside test mode so pressing every key types nothing.
-    if (!tm || !tm.running) await startTest();
+    await quiet.set(true); renderTest();
     if (!tm || !tm.running) throw new Error('test mode did not start');
     if (!tm.active) $('step').textContent = 'Release all keys: a key that is held now keeps typing until you let go of it.';
     await tm.waitActive(io.sleep, 20000);
@@ -469,27 +523,23 @@ async function calibrate() {
     statuses = r.statuses;
     log(r.partial ? 'Saved to flash without the keys that never registered.' : 'Saved to flash.');
     $('step').textContent = 'Saved to flash.';
-    renderTable();
-    mode = 'result';
+    renderTable(true);
     showError('');
     renderInfo(await board.info());
   } catch (e) {
-    mode = statuses ? 'result' : 'idle';
     if (device && !device.opened) lost('The board disconnected during calibration.');
     else { showError('Calibration failed: ' + (e.message || e)); $('step').textContent = 'Not saved.'; }
   }
   busy = false; $('bar').hidden = true; buttons(); dirty = true;
-  if (board) { startLive(); applyQuiet(); }
+  mode = 'live';
+  if (board) { startPoller(); applyQuiet(); }
 }
 
 $('connect').addEventListener('click', connect);
 $('disconnect').addEventListener('click', disconnect);
 $('calibrate').addEventListener('click', calibrate);
 $('cancel').addEventListener('click', () => { cancel = true; });
-$('refresh').addEventListener('click', () => guarded(async () => { liveRun++; await readStatus(); mode = 'result'; dirty = true; startLive(); }));
-$('profile').addEventListener('click', () => guarded(async () => { profile = await board.profile(); renderProfile(); renderPlover(await board.plover()); if (selected >= 0) describe(selected); }));
-$('live').addEventListener('change', () => { if ($('live').checked) startLive(); else { liveRun++; mode = 'result'; dirty = true; } });
-$('auto').addEventListener('change', applyQuiet);
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') select(null); });
 document.addEventListener('visibilitychange', applyQuiet);
 window.addEventListener('focus', applyQuiet);
 window.addEventListener('blur', applyQuiet);
@@ -498,6 +548,7 @@ window.addEventListener('pagehide', () => { if (tm) tm.stopFast(); });
 window.addEventListener('beforeunload', () => { if (tm) tm.stopFast(); });
 
 buildMap();
+renderSettings();
 requestAnimationFrame(frame);
 if (!navigator.hid) {
   const u = $('unsupported');
@@ -505,6 +556,12 @@ if (!navigator.hid) {
   u.textContent = 'This browser has no WebHID. Use Chrome or Edge (Firefox and Safari do not have it).';
   $('connect').disabled = true;
 } else {
+  const isBoard = (d) => d.vendorId === K.vid && d.productId === K.pid_app && d.collections.some((c) => c.usagePage === K.usage_page);
+  connector = new lib.Connector(navigator.hid, isBoard, attach, { setTimeout: (f, ms) => setTimeout(f, ms) }, {
+    retryMs: 1000, retries: 5, onError: (e) => showError('Could not open the board: ' + (e.message || e) + '. On Linux the hidraw node needs the udev rule firmware/tools/50-lykboard.rules.'),
+  });
+  // A board allowed before connects right away; the Connect button is only for the first permission.
+  connector.start().catch((e) => showError(e.message || String(e)));
   navigator.hid.addEventListener('disconnect', (ev) => { if (device && ev.device === device) lost('The board was unplugged.'); });
 }
 </script>

@@ -69,6 +69,7 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     set_key_params: () => E.setKeyParams(2, K.field_all, { actuation: 333, release_point: 300, rapid_trigger: true, rt_press: 21, rt_release: 22, top_deadzone: 23, bottom_deadzone: 24 }, [0, 9, 75]),
     set_socd: () => E.setSocd(1, 5, { key_a: 3, key_b: 70, mode: K.socd_modes.indexOf('depth'), hysteresis: 150 }),
     set_extras: () => E.setExtras(3, 1, [4, 5, 6, 7], 0x0102),
+    get_keymap_2_1_14: () => E.getKeymap(2, 1, 14), get_layers_2: () => E.getLayers(2),
     host_heartbeat: () => E.heartbeat(), get_key_modes_2: () => E.getKeyModes(2),
     set_key_modes_raw_all: () => E.setKeyModes(1, K.key_mode.raw, Array.from({ length: K.num_keys }, (_, i) => i)),
     set_key_modes_stream_some: () => E.setKeyModes(3, K.key_mode.stream, [0, 9, 75]),
@@ -397,6 +398,261 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
         assert.strictEqual(m === null, !(k.flags & (K.flag.CALIBRATED | K.flag.LEARNED)) || !!(k.flags & K.flag.DISABLED));
       }
     }
+  });
+
+
+  // ---- live page: layers and legends, selection, polling, connecting by itself
+  const ans = (name) => golden.vectors.answers.find((a) => a.name === name);
+  await test('layers: the active layers and the legend of a key come from the keymap pages the Rust side wrote', () => {
+    const km = lib.decode(K.cmd.GET_KEYMAP, unhex(ans('keymap_page').bytes));
+    assert.deepStrictEqual(km.actions.map(lib.actionLabel),
+      ['a', 'C+c', 'Mute', 'Fn', 'MO nav', 'Tab', '', 'none', 'Ms L', 'Prof typing', 'a', 'OS Shift', 'Cmd', 'Knob']);
+    const ly = lib.decode(K.cmd.GET_LAYERS, unhex(ans('layers').bytes));
+    assert.strictEqual(ly.on, 3);
+    assert.strictEqual(ly.priority.length, K.num_layers);
+    // base has 'x' on every key, the fn layer (priority 2) overrides key 0 and is transparent elsewhere
+    const key = (u) => [K.action_kind.KEY, u, 0, 0], clear = [K.action_kind.TRANSPARENT, 0, 0, 0];
+    const maps = Array.from({ length: K.num_layers }, () => null);
+    maps[0] = Array.from({ length: K.num_keys }, () => key(0x1b));
+    maps[1] = Array.from({ length: K.num_keys }, (_, i) => (i === 0 ? key(0x3a) : clear));
+    const base = lib.resolveLegend(maps, 1, ly.priority);
+    assert.strictEqual(base[0].label, 'x'); assert.strictEqual(base[0].layer, 0);
+    const fn = lib.resolveLegend(maps, 3, ly.priority);
+    assert.deepStrictEqual(fn[0], { label: 'F1', layer: 1 });
+    assert.deepStrictEqual(fn[1], { label: 'x', layer: 0 });
+    assert.strictEqual(lib.resolveLegend([null, null, null, null, null, null], 3, ly.priority)[0].label, '', 'layers not read yet: nothing');
+    assert.ok(K.layer_names.length === K.num_layers && K.layer_names[1] === 'fn');
+  });
+  await test('layers: the board reads a whole layer in pages and the active slot with one request', async () => {
+    const page = unhex(ans('keymap_page').bytes);
+    const prof = unhex(golden.vectors.answers.find((a) => a.name === 'profile_info').bytes);
+    const t = { send: async (b) => {
+      if (b[0] === K.cmd.GET_KEYMAP) { const r = Uint8Array.from(page); r[2] = b[1]; r[3] = b[2]; r[4] = b[3]; t.cb(r); }
+      else if (b[0] === K.cmd.PROFILE_INFO) t.cb(prof);
+      else if (b[0] === K.cmd.GET_LAYERS) t.cb(unhex(ans('layers').bytes));
+    }, onReport: (cb) => { t.cb = cb; } };
+    const board = new lib.Board(t, { timeoutMs: 300 });
+    const l = await board.keymapLayer(2, 1);
+    assert.strictEqual(l.length, K.num_keys);
+    assert.strictEqual(typeof (await board.activeSlot()), 'number');
+    assert.strictEqual((await board.layers(2)).on, 3);
+  });
+  await test('selection: click selects, the same key again lets go, another key switches, Esc and empty space let go', () => {
+    let sel = -1;
+    sel = lib.nextSelection(sel, 5); assert.strictEqual(sel, 5);
+    sel = lib.nextSelection(sel, 5); assert.strictEqual(sel, -1);
+    sel = lib.nextSelection(sel, 5); sel = lib.nextSelection(sel, 6); assert.strictEqual(sel, 6);
+    sel = lib.nextSelection(sel, null); assert.strictEqual(sel, -1, 'Esc / empty space');
+    assert.strictEqual(lib.nextSelection(-1, null), -1);
+  });
+  await test('page: no toggles or read buttons are left, selection and live wiring are there', () => {
+    for (const id of ['auto', 'live', 'refresh', 'profile']) assert.ok(!new RegExp('id="' + id + '"').test(html), 'element ' + id + ' is still there');
+    for (const s of ["ev.key === 'Escape'", 'lib.nextSelection', 'navigator.hid.getDevices'.replace('navigator.hid.', ''), 'new lib.Connector', 'new lib.Poller', 'connector.start()']) assert.ok(html.includes(s), s);
+    assert.ok(!/Read status|Read profile/.test(html));
+    assert.ok(!/\$\('auto'\)|\$\('live'\)/.test(html));
+  });
+
+  // the Poller against a fake board whose state the test changes between sweeps
+  const fakeLive = () => {
+    const st = { slot: 0, on: 1, keyDown: false, calibrated: false, fail: null, calls: [], clock: 0 };
+    const key = (i) => ({ raw: 1000, distance: st.keyDown && i === 0 ? 500 : 0, rest: 1000, bottom: 2000, noise: 1, noise_bottom: 2,
+      flags: (st.calibrated ? K.flag.CALIBRATED : 0) | (st.keyDown && i === 0 ? K.flag.PRESSED : 0) });
+    const board = {
+      statuses: async () => { st.calls.push('statuses'); if (st.fail) throw st.fail; return Array.from({ length: K.num_keys }, (_, i) => key(i)); },
+      activeSlot: async () => st.slot,
+      layers: async () => ({ slot: st.slot, on: st.on, priority: [0, 2, 1, 1, 1, 1] }),
+      keymapLayer: async (slot, l) => { st.calls.push('keymap' + l); return Array.from({ length: K.num_keys }, () => (l === 1 ? [K.action_kind.KEY, 0x3a, 0, 0] : [K.action_kind.KEY, 4 + slot, 0, 0])); },
+      info: async () => { st.calls.push('info'); return { page_error: 0 }; },
+      profile: async () => { st.calls.push('profile'); return { info: { active: st.slot }, keys: [] }; },
+      plover: async () => { st.calls.push('plover'); return null; },
+      extras: async () => { st.calls.push('extras'); return { mode: 0, wasd: [0, 0, 0, 0], tap_hold: 150 }; },
+    };
+    return { st, board, io: { now: () => st.clock, sleep: async (ms) => { st.clock += ms + 50; } } };
+  };
+  await test('live: layers, status, calibration and slow reads follow the board without any button, and repeat', async () => {
+    const f = fakeLive();
+    const got = { status: [], layers: [], keymaps: 0, info: 0, profile: 0, plover: 0, extras: 0, err: null };
+    let p;
+    const on = {
+      status: (s) => { got.status.push(s); if (got.status.length === 3) { f.st.on = 3; f.st.keyDown = true; } if (got.status.length === 5) f.st.calibrated = true;
+        if (got.status.length === 7) f.st.slot = 2; if (got.status.length >= 400) p.stop(); },
+      layers: (l) => got.layers.push(l), keymaps: () => { got.keymaps++; }, info: () => { got.info++; }, profile: () => { got.profile++; },
+      plover: () => { got.plover++; }, extras: () => { got.extras++; }, error: (e) => { got.err = e; },
+    };
+    p = new lib.Poller(f.board, f.io, on);
+    await p.run();
+    assert.ifError(got.err);
+    assert.strictEqual(got.layers[0].on, 1);
+    assert.ok(got.layers.some((l) => l.on === 3), 'holding Fn shows up in the next sweep');
+    assert.ok(got.status.some((s) => s[0].flags & K.flag.PRESSED));
+    assert.ok(got.status.some((s) => !(s[0].flags & K.flag.CALIBRATED)) && got.status[got.status.length - 1][5].flags & K.flag.CALIBRATED, 'calibration shows without reconnecting');
+    assert.ok(got.layers.some((l) => l.slot === 2), 'a profile switch shows');
+    assert.ok(f.st.calls.includes('keymap5') && f.st.calls.filter((c) => c === 'keymap1').length >= 2, 'keymaps are read again');
+    assert.ok(got.info >= 2 && got.profile >= 2 && got.plover >= 1 && got.extras >= 1, JSON.stringify(got.info + ',' + got.profile + ',' + got.plover + ',' + got.extras));
+    // the legend the page would draw, holding Fn
+    const maps = []; for (let l = 0; l < K.num_layers; l++) maps.push(await f.board.keymapLayer(0, l));
+    assert.strictEqual(lib.resolveLegend(maps, 3, [0, 2, 1, 1, 1, 1])[10].label, 'F1');
+  });
+  await test('live: an error stops the poller and is reported once; stop() ends it quietly', async () => {
+    const f = fakeLive();
+    const errs = [];
+    const p = new lib.Poller(f.board, f.io, { status: () => { f.st.fail = new Error('gone'); }, layers() {}, keymaps() {}, info() {}, profile() {}, plover() {}, extras() {}, error: (e) => errs.push(e.message) });
+    await p.run();
+    assert.deepStrictEqual(errs, ['gone']); // the first sweep succeeded; the second fails, once
+    const f2 = fakeLive(); f2.st.fail = new Error('gone');
+    const errs2 = [];
+    await new lib.Poller(f2.board, f2.io, { status() {}, layers() {}, keymaps() {}, info() {}, profile() {}, plover() {}, extras() {}, error: (e) => errs2.push(e.message) }).run();
+    assert.deepStrictEqual(errs2, ['gone']);
+    const f3 = fakeLive(); f3.st.fail = new Error('x');
+    const q = new lib.Poller(f3.board, f3.io, { error: () => assert.fail('reported after stop') }); q.stop(); await q.run();
+  });
+
+  // connecting by itself
+  const fakeHid = (granted) => {
+    const h = { granted, handlers: { connect: [], disconnect: [] }, requested: 0, nextPick: null };
+    h.getDevices = async () => h.granted.slice();
+    h.requestDevice = async () => { h.requested++; return h.nextPick ? [h.nextPick] : []; };
+    h.addEventListener = (n, f) => h.handlers[n].push(f);
+    h.fire = (n, device) => h.handlers[n].forEach((f) => f({ device }));
+    return h;
+  };
+  const dev = (name) => ({ name, vendorId: K.vid, productId: K.pid_app });
+  const connTimers = { setTimeout: (f) => setTimeout(f, 1) };
+  await test('connect: a board allowed before opens on load without a click, no permission prompt', async () => {
+    const d = dev('a'); const hid = fakeHid([d]); const seen = [];
+    const c = new lib.Connector(hid, () => true, async (x) => { seen.push(x.name); }, connTimers);
+    assert.strictEqual(await c.start(), true);
+    assert.deepStrictEqual(seen, ['a']);
+    assert.strictEqual(hid.requested, 0);
+  });
+  await test('connect: first time (nothing allowed) waits for the button, which asks once', async () => {
+    const hid = fakeHid([]); const seen = [];
+    const c = new lib.Connector(hid, () => true, async (x) => { seen.push(x.name); }, connTimers);
+    assert.strictEqual(await c.start(), false);
+    assert.deepStrictEqual(seen, []);
+    hid.nextPick = dev('b');
+    assert.strictEqual(await c.request([{}]), true);
+    assert.deepStrictEqual(seen, ['b']);
+    assert.strictEqual(hid.requested, 1);
+  });
+  await test('connect: unplug and replug (or a reflash) reconnects by itself', async () => {
+    const d = dev('a'); const hid = fakeHid([d]); const seen = [];
+    const c = new lib.Connector(hid, (x) => x.vendorId === K.vid, async (x) => { seen.push(x.name); }, connTimers);
+    await c.start();
+    hid.fire('disconnect', d); c.detached();
+    hid.fire('connect', dev('a2')); // the same board back, a new device object
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepStrictEqual(seen, ['a', 'a2']);
+    hid.fire('connect', dev('a3')); // already connected: ignored
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepStrictEqual(seen, ['a', 'a2']);
+    hid.fire('connect', { name: 'mouse', vendorId: 1, productId: 2 });
+    const c2 = new lib.Connector(fakeHid([]), (x) => x.vendorId === K.vid, async () => assert.fail('other device'), connTimers);
+    await c2.start();
+  });
+  await test('connect: a board that is still starting is retried, then the page gives up and reports', async () => {
+    const hid = fakeHid([dev('a')]); let n = 0; const errs = [];
+    const c = new lib.Connector(hid, () => true, async () => { if (++n < 3) throw new Error('busy'); }, connTimers, { retryMs: 1, retries: 5, onError: (e) => errs.push(e.message) });
+    await c.start();
+    assert.strictEqual(n, 3); assert.strictEqual(errs.length, 2);
+    const c2 = new lib.Connector(fakeHid([dev('a')]), () => true, async () => { throw new Error('never'); }, connTimers, { retryMs: 1, retries: 3 });
+    await c2.start(); // returns, does not loop forever
+  });
+  await test('connect: after Disconnect nothing reconnects until Connect is pressed (and that needs no prompt)', async () => {
+    const d = dev('a'); const hid = fakeHid([d]); const seen = [];
+    const c = new lib.Connector(hid, () => true, async (x) => { seen.push(x.name); }, connTimers);
+    await c.start();
+    c.manualDisconnect();
+    hid.fire('connect', d); await c.rescan();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepStrictEqual(seen, ['a']);
+    await c.request([{}]);
+    assert.deepStrictEqual(seen, ['a', 'a']);
+    assert.strictEqual(hid.requested, 0);
+  });
+
+
+  // ---- the page's own script, run against a stub DOM and a fake WebHID board that answers from the Rust golden bytes
+  await test('page: opens by itself, shows the live legend, selection toggles, replug reconnects', async () => {
+    const mkEl = (tag) => {
+      const el = { tag, children: [], style: {}, _l: {}, _q: {}, textContent: '', _h: '', hidden: false, disabled: false, className: '', value: 0, max: 1,
+        scrollTop: 0, scrollHeight: 0, attrs: {},
+        setAttribute(k, v) { this.attrs[k] = v; }, addEventListener(n, f) { (this._l[n] = this._l[n] || []).push(f); }, removeEventListener() {},
+        appendChild(c) { this.children.push(c); return c; },
+        querySelector(q) { return (this._q[q] = this._q[q] || mkEl(q)); }, querySelectorAll() { return []; }, closest() { return null; },
+        fire(n, ev) { (this._l[n] || []).forEach((f) => f(ev || { target: this })); } };
+      Object.defineProperty(el, 'innerHTML', { get() { return this._h; }, set(v) {
+        this._h = v; if (/<(td|dt|dd)/.test(v)) el.children = (v.match(/<(td|dt|dd)\b/g) || []).map(() => mkEl('c'));
+      } });
+      return el;
+    };
+    const ids = {};
+    const preset = () => { ids.data = mkEl('data'); ids.data.textContent = grab('data'); };
+    preset();
+    const doc = { getElementById: (i) => (ids[i] = ids[i] || mkEl(i)), createElementNS: (_, t) => mkEl(t), createElement: (t) => mkEl(t),
+      addEventListener(n, f) { (doc._l[n] = doc._l[n] || []).push(f); }, _l: {}, visibilityState: 'visible', hasFocus: () => true };
+    const hidL = { connect: [], disconnect: [] };
+    const answerFor = (b) => {
+      const a = (name) => unhex(golden.vectors.answers.find((x) => x.name === name).bytes);
+      switch (b[0]) {
+        case K.cmd.INFO: return a('info');
+        case K.cmd.KEY_STATUS: return a('key_status_' + b[1]);
+        case K.cmd.PROFILE_INFO: return a('profile_info');
+        case K.cmd.GET_LAYERS: return a('layers');
+        case K.cmd.GET_KEYMAP: { const r = a('keymap_page'); r[2] = b[1]; r[3] = b[2]; r[4] = b[3]; return r; }
+        case K.cmd.HOST_HEARTBEAT: return a('heartbeat_raw_on');
+        case K.cmd.GET_KEY_MODES: return a('key_modes');
+        case K.cmd.SET_KEY_MODES: return a('ack_set_key_modes');
+        case K.cmd.GET_PROFILE: return a('profile_keys');
+        case K.cmd.GET_EXTRAS: return a('extras');
+        default: { const r = new Uint8Array(K.report_len); r[0] = b[0]; r[1] = K.status_names.indexOf('UnknownCommand'); return r; }
+      }
+    };
+    const mkDev = () => {
+      const d = { vendorId: K.vid, productId: K.pid_app, collections: [{ usagePage: K.usage_page }], opened: false, productName: 'lykboard', _l: [], opens: 0,
+        async open() { d.opened = true; d.opens++; }, async close() { d.opened = false; },
+        addEventListener(n, f) { if (n === 'inputreport') d._l.push(f); }, removeEventListener(n, f) { d._l = d._l.filter((x) => x !== f); },
+        async sendReport(id, bytes) {
+          if (!d.opened) throw new Error('closed');
+          const r = answerFor(bytes);
+          setTimeout(() => d._l.forEach((f) => f({ data: new DataView(r.buffer, r.byteOffset, r.byteLength) })), 0);
+        } };
+      return d;
+    };
+    const d1 = mkDev();
+    const hid = { getDevices: async () => [d1], requestDevice: async () => assert.fail('asked for permission'),
+      addEventListener: (n, f) => hidL[n].push(f) };
+    const nav = { hid };
+    const win = { addEventListener() {} };
+    const frames = [];
+    new Function('document', 'window', 'navigator', 'requestAnimationFrame', 'confirm', 'makeLib', 'setInterval', 'clearInterval',
+      grab('app'))(doc, win, nav, (f) => { frames.push(f); }, () => true, mod.exports.makeLib, () => 0, () => {});
+    const settle = async (ms) => { for (let t = 0; t < ms; t += 20) { await new Promise((r) => setTimeout(r, 20)); const f = frames.splice(0); f.forEach((x) => x()); } };
+    await settle(600);
+    assert.ok(d1.opened, 'the board opened without a click');
+    assert.ok(/^connected/.test(ids.state.textContent), ids.state.textContent);
+    assert.ok(/layers on now: base \+ fn/.test(ids.layers.textContent), ids.layers.textContent);
+    const key0 = ids.map.children[0];
+    assert.strictEqual(key0.querySelector('text:not(.id)').textContent, 'a', 'the legend shows the Fn layer, live');
+    assert.ok(!ids.connect.hidden, 'connect exists');
+    assert.ok(ids.connect.disabled, 'connect is greyed out while connected');
+    // selection: click, click again, another key, Esc
+    key0.fire('click'); await settle(60);
+    assert.ok(/^R/.test(ids.keyinfo.textContent) || ids.keyinfo.textContent.includes(':'), ids.keyinfo.textContent);
+    const sel = ids.keyinfo.textContent;
+    key0.fire('click'); await settle(60);
+    assert.ok(/Click a key/.test(ids.keyinfo.textContent), 'the second click lets go');
+    key0.fire('click'); ids.map.children[3].fire('click'); await settle(60);
+    assert.notStrictEqual(ids.keyinfo.textContent, sel, 'another key switches');
+    doc._l.keydown.forEach((f) => f({ key: 'Escape' })); await settle(60);
+    assert.ok(/Click a key/.test(ids.keyinfo.textContent), 'Esc lets go');
+    // unplug, replug
+    d1.opened = false; hidL.disconnect.forEach((f) => f({ device: d1 })); await settle(100);
+    assert.ok(/^not connected/.test(ids.state.textContent), ids.state.textContent);
+    const d2 = mkDev();
+    hidL.connect.forEach((f) => f({ device: d2 })); await settle(600);
+    assert.ok(d2.opened && /^connected/.test(ids.state.textContent), 'reconnected by itself: ' + ids.state.textContent);
+    assert.ok(ids.map.children[0].querySelector('text:not(.id)').textContent === 'a', 'legend is back');
   });
 
   console.log(checks - failures + ' of ' + checks + ' checks pass');

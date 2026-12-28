@@ -15,7 +15,9 @@ use serde_json::{Value, json};
 use steno_common::calib::{ADC_MAX, CLIP_MARGIN, HELD_NOISY_PM, MIN_SPAN, NOISY_REST_P2P, Phase};
 use steno_common::extras::WasdMode;
 use steno_common::hid::VENDOR_REPORT_LEN;
-use steno_common::keymaps::KeyMode;
+use steno_common::keymap::Action;
+use steno_common::keymap::Sub;
+use steno_common::keymaps::{KeyMode, LAYER_NAMES, NUM_LAYERS, kind as akind};
 use steno_common::keytable::{NUM_KEYS, TABLE_HASH};
 use steno_common::modes::HEARTBEAT_TIMEOUT_MS;
 use steno_common::plover::{self, Mode as PloverMode};
@@ -94,6 +96,20 @@ fn constants() -> Value {
             "HOST_HEARTBEAT": ev::HOST_HEARTBEAT,
             "GET_KEY_MODES": ev::GET_KEY_MODES,
             "SET_KEY_MODES": ev::SET_KEY_MODES,
+            "GET_KEYMAP": ev::GET_KEYMAP,
+            "GET_LAYERS": ev::GET_LAYERS,
+        },
+        "num_layers": NUM_LAYERS,
+        "layer_names": LAYER_NAMES,
+        "actions_per_report": km::ACTIONS_PER_REPORT,
+        "action_kind": {
+            "TRANSPARENT": akind::TRANSPARENT, "NO_OP": akind::NO_OP, "KEY": akind::KEY,
+            "KEY_MODS": akind::KEY_MODS, "CONSUMER": akind::CONSUMER, "FN": akind::FN,
+            "MOUSE_LAYER": akind::MOUSE_LAYER, "BOOTLOADER": akind::BOOTLOADER,
+            "TOGGLE_WASD": akind::TOGGLE_WASD, "MOUSE": akind::MOUSE, "MO": akind::MO, "TG": akind::TG,
+            "TO": akind::TO, "MOD_TAP": akind::MOD_TAP, "TAP_DANCE": akind::TAP_DANCE,
+            "ONE_SHOT": akind::ONE_SHOT, "CMD": akind::CMD, "PROFILE": akind::PROFILE,
+            "SOCD": akind::SOCD, "GAME_MODE": akind::GAME_MODE, "LED": akind::LED, "KNOB": akind::KNOB,
         },
         "phase": {
             "Idle": Phase::Idle as u8,
@@ -641,6 +657,15 @@ fn vectors() -> Value {
         ("host_heartbeat", km::Request::HostHeartbeat),
         ("get_key_modes_2", km::Request::GetKeyModes { slot: 2 }),
         (
+            "get_keymap_2_1_14",
+            km::Request::GetKeymap {
+                slot: 2,
+                layer: 1,
+                first: 14,
+            },
+        ),
+        ("get_layers_2", km::Request::GetLayers { slot: 2 }),
+        (
             "set_key_modes_raw_all",
             km::Request::SetKeyModes {
                 slot: 1,
@@ -865,6 +890,53 @@ fn vectors() -> Value {
         );
         answers.push(json!({ "name": name, "request": ev::HOST_HEARTBEAT, "bytes": hex(&b), "expect": expect }));
     }
+    // keymap page: a mix of actions, and the layers that are on now
+    let acts = [
+        Action::Key(0x04),
+        Action::KeyMods(0x06, 0x01),
+        Action::Consumer(0xE2),
+        Action::Fn,
+        Action::Mo(3),
+        Action::ModTap(0x2B, 0xE1),
+        Action::Transparent,
+        Action::NoOp,
+        Action::Mouse(steno_common::mouse::MouseAction::Left),
+        Action::Profile(1, 0),
+        Action::TapDance(Sub::Key(4), Sub::Mo(1)),
+        Action::OneShot(0xE1),
+        Action::Cmd(7),
+        Action::Knob(2),
+    ];
+    let mut actions = [Action::Transparent; km::ACTIONS_PER_REPORT];
+    actions.copy_from_slice(&acts);
+    let km_resp = km::Response::Keymap {
+        slot: 2,
+        layer: 1,
+        first: 14,
+        count: 14,
+        actions,
+    };
+    let b = km_resp.encode();
+    assert_eq!(km::Response::decode(ev::GET_KEYMAP, &b), Some(km_resp));
+    let raw_actions: Vec<Value> = acts
+        .iter()
+        .map(|a| json!(a.encode().unwrap().to_vec()))
+        .collect();
+    answers.push(json!({
+        "name": "keymap_page", "request": ev::GET_KEYMAP, "bytes": hex(&b),
+        "expect": { "type": "keymap", "slot": 2, "layer": 1, "first": 14, "count": 14, "actions": raw_actions },
+    }));
+    let layers_resp = km::Response::Layers {
+        slot: 2,
+        priority: [0, 2, 1, 1, 1, 1],
+        on: 0b11,
+    };
+    let b = layers_resp.encode();
+    assert_eq!(km::Response::decode(ev::GET_LAYERS, &b), Some(layers_resp));
+    answers.push(json!({
+        "name": "layers", "request": ev::GET_LAYERS, "bytes": hex(&b),
+        "expect": { "type": "layers", "slot": 2, "priority": [0, 2, 1, 1, 1, 1], "on": 3 },
+    }));
     answers.push(json!({
         "name": "ack_set_key_modes", "request": ev::SET_KEY_MODES, "bytes": hex(&set_modes_ack(NUM_KEYS).encode()),
         "expect": { "type": "ack", "cmd": ev::SET_KEY_MODES, "status": 0, "detail": NUM_KEYS },

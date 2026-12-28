@@ -496,6 +496,8 @@ one pressed last is the only one down; decides no mod-tap), 19 game mode on / of
 
 **Key status of a raw key**: `KeyStatus` bit 0 (pressed) is what the fingers hold (the rapid-trigger result), not what was typed, so a raw key (test mode) still shows pressed and keeps reporting `distance`. A key with no calibration reports `distance` from its learned travel with flag bit 5 (`LEARNED`, rest and bottom the learned ones; 0 while still learning); no new field, a learner confidence state may use the spare flag bits 6-7 later.
 
+**The WebHID page's live view** (`docs/webhid/index.html`) needs no extra field: the active layers are `GetLayers` `[10]` (the board's own layer stack, polled each sweep), the legends are `GetKeymap` pages of the active slot (each layer re-read every 6 s), the active slot is `ProfileInfo` `[4]`. The learner's per-key state (flag bits 6-7) and millimetres are shown by the page as soon as the constants `learn_conf_names` / `key_status_mm` exist in the golden file; until then it ignores them.
+
 **Key modes**: `stream` keys (and `raw` keys) drive the stream's activity filter; `raw` keys send nothing from the
 board while the host's heartbeat (0x62) came within 3 s, and act as normal keys again once it stops. A key keeps the
 mode it went down with: a change (a profile switch, an edit, the heartbeat coming or going) reaches the keys that are
