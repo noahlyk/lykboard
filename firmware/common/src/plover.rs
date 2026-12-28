@@ -2,8 +2,14 @@
 //!
 //! The protocol is dnaq/plover-machine-hid's (merged into mainline Plover): a vendor-defined input report, usage page
 //! `0xFF50`, usage `0x4C56`, report ID `0x50`, and a 64-bit bitmap with one bit per key, sent on every change of
-//! the bitmap (the host builds the strokes itself). On the wire a report is the ID byte and the bitmap, little
-//! endian: byte 1 bit 0 is `S1-`, byte 8 bit 7 is `X26`. [`REPORT_DESCRIPTOR`] is the README's, byte for byte.
+//! the bitmap (the host builds the strokes itself). [`REPORT_DESCRIPTOR`] is the README's, byte for byte.
+//!
+//! Two numberings, one table: in this crate a bitmap (`u64`) has bit `k` = key `k` of [`BIT_NAMES`] (`S1-` is bit 0).
+//! On the wire Plover reads the 8 bytes after the ID as ONE big-endian 64-bit number with key `k` at bit `63 - k`
+//! (opensteno/plover `plover/machine/plover_hid.py`: `int.from_bytes(report[1:9], "big")`, then
+//! `key_state >> (63 - i) & 1` over `STENO_KEY_CHART`; QMK's `plover_hid.c` writes the same). So `S1-` is the
+//! top bit of byte 1 (`50 80 00 ..`) and `X26` the low bit of byte 8. [`encode`] / [`decode`] are the only
+//! conversion between the two.
 //!
 //! What is here (no hardware, host-tested):
 //! - [`Mode`]: the per-slot setting (off, mirror, machine), kept in the steno slot's stroke parameters;
@@ -89,7 +95,7 @@ impl Mode {
     }
 }
 
-/// The protocol's key order, bit 0 first.
+/// The protocol's key order, key 0 first (our bitmap's bit 0; on the wire the top bit of byte 1).
 #[rustfmt::skip]
 pub const BIT_NAMES: [&str; 64] = [
     "S1-", "T-", "K-", "P-", "W-", "H-", "R-", "A-", "O-", "*1", "-E", "-U", "-F", "-R", "-P", "-B", "-L", "-G",
@@ -198,18 +204,20 @@ pub fn bitmap(down: &[bool; NUM_KEYS]) -> u64 {
         .fold(0, |acc, b| acc | (1u64 << b))
 }
 
-/// A report on the wire: the ID, then the bitmap, little endian.
+/// A report on the wire: the ID, then the bitmap as Plover reads it: one big-endian 64-bit number with key `k` (our
+/// bit `k`) at bit `63 - k`, so key 0 (`S1-`) is the most significant bit of byte 1.
 pub fn encode(bitmap: u64) -> [u8; REPORT_LEN] {
     let mut r = [0u8; REPORT_LEN];
     r[0] = REPORT_ID;
-    r[1..].copy_from_slice(&bitmap.to_le_bytes());
+    r[1..].copy_from_slice(&bitmap.reverse_bits().to_be_bytes());
     r
 }
 
-/// The bitmap of a report on the wire, if it is one.
+/// The bitmap (bit `k` = key `k`) of a report on the wire, if it is one; the inverse of [`encode`].
 pub fn decode(report: &[u8]) -> Option<u64> {
     let r: &[u8; REPORT_LEN] = report.try_into().ok()?;
-    (r[0] == REPORT_ID).then(|| u64::from_le_bytes(r[1..].try_into().unwrap_or([0; BITMAP_LEN])))
+    (r[0] == REPORT_ID)
+        .then(|| u64::from_be_bytes(r[1..].try_into().unwrap_or([0; BITMAP_LEN])).reverse_bits())
 }
 
 /// When a report is due.
@@ -324,60 +332,164 @@ mod tests {
         assert_eq!((0..NUM_KEYS).filter(|k| is_key(*k)).count(), 36);
     }
 
+    /// Plover's own reading of a report (opensteno/plover `plover/machine/plover_hid.py`, `_parse` and `_send`):
+    /// `key_state = int.from_bytes(report[1:9], "big")`, then key `i` of `STENO_KEY_CHART` is down when
+    /// `key_state >> (63 - i) & 1`. Written out here so the tests check the wire bytes against Plover, not against
+    /// [`decode`].
+    fn plover_reads(report: &[u8; REPORT_LEN]) -> Vec<&'static str> {
+        assert_eq!(report[0], 0x50);
+        let key_state = u64::from_be_bytes(report[1..].try_into().unwrap());
+        (0..64)
+            .filter(|i| key_state >> (63 - i) & 1 == 1)
+            .map(|i| BIT_NAMES[i])
+            .collect()
+    }
+
+    /// QMK's writer (`quantum/plover_hid.c`, `plover_hid_update`): button `b` sets
+    /// `data[b / 8] |= 1 << (7 - (b % 8))`, data being the 8 bytes after the report ID.
+    fn qmk_writes(buttons: &[usize]) -> [u8; REPORT_LEN] {
+        let mut r = [0u8; REPORT_LEN];
+        r[0] = 0x50;
+        for &b in buttons {
+            r[1 + b / 8] |= 1 << (7 - (b % 8));
+        }
+        r
+    }
+
+    fn named(names: &[&str]) -> u64 {
+        names.iter().fold(0, |acc, n| acc | (1u64 << bit_named(n)))
+    }
+
     #[test]
     fn golden_reports() {
-        // S- T- K-: the Q-row S-, W (T-), S (K-)
+        // S- T- K-: the Q-row S-, W (T-), S (K-): keys 0, 1, 2 are the top three bits of byte 1
         let stroke = bitmap(&keys(&["R3C2", "R3C3", "R4C3"]));
-        assert_eq!(encode(stroke), [0x50, 0b0000_0111, 0, 0, 0, 0, 0, 0, 0]);
-        // the A-row S- is S2-: byte 3, bit 7 of byte 3 is bit 23
+        assert_eq!(stroke, named(&["S1-", "T-", "K-"]));
+        assert_eq!(encode(stroke), [0x50, 0xE0, 0, 0, 0, 0, 0, 0, 0]);
+        // the A-row S- is S2- (key 23): the low bit of byte 3
         assert_eq!(
             encode(bitmap(&keys(&["R4C2"]))),
-            [0x50, 0, 0, 0b1000_0000, 0, 0, 0, 0, 0]
+            [0x50, 0, 0, 0x01, 0, 0, 0, 0, 0]
         );
-        // a star: Y is *1 (bit 9), H is *2 (bit 24)
+        // a star: Y is *1 (key 9, byte 2 0x40), H is *2 (key 24, the top bit of byte 4)
         assert_eq!(
             encode(bitmap(&keys(&["R3C7"]))),
-            [0x50, 0, 0b0000_0010, 0, 0, 0, 0, 0, 0]
+            [0x50, 0, 0x40, 0, 0, 0, 0, 0, 0]
         );
         assert_eq!(
             encode(bitmap(&keys(&["R4C7"]))),
-            [0x50, 0, 0, 0, 0b0000_0001, 0, 0, 0, 0]
+            [0x50, 0, 0, 0, 0x80, 0, 0, 0, 0]
         );
-        // a number key: 1 is #1 (bit 22), 2 is #2 (bit 27), 0 is #A (bit 35)
+        // -Z, the last of the right hand (key 21)
+        assert_eq!(bitmap(&keys(&["R4C12"])), 1 << 21);
+        assert_eq!(
+            encode(bitmap(&keys(&["R4C12"]))),
+            [0x50, 0, 0, 0x04, 0, 0, 0, 0, 0]
+        );
+        // the number bar: 1 is #1 (key 22), 2 is #2 (key 27), 0 is #A (key 35)
         assert_eq!(
             encode(bitmap(&keys(&["R2C2"]))),
-            [0x50, 0, 0, 0b0100_0000, 0, 0, 0, 0, 0]
+            [0x50, 0, 0, 0x02, 0, 0, 0, 0, 0]
         );
         assert_eq!(
             encode(bitmap(&keys(&["R2C3"]))),
-            [0x50, 0, 0, 0, 0b0000_1000, 0, 0, 0, 0]
+            [0x50, 0, 0, 0, 0x10, 0, 0, 0, 0]
         );
         assert_eq!(
             encode(bitmap(&keys(&["R2C11"]))),
-            [0x50, 0, 0, 0, 0, 0b0000_1000, 0, 0, 0]
+            [0x50, 0, 0, 0, 0, 0x10, 0, 0, 0]
         );
-        // the join keys: X1 (bit 38) and X2 (bit 39)
+        // the join keys: X1 (key 38) and X2 (key 39), the two low bits of byte 5
         assert_eq!(
             encode(bitmap(&keys(&["R3C6"]))),
-            [0x50, 0, 0, 0, 0, 0b0100_0000, 0, 0, 0]
+            [0x50, 0, 0, 0, 0, 0x02, 0, 0, 0]
         );
         assert_eq!(
             encode(bitmap(&keys(&["R4C6"]))),
-            [0x50, 0, 0, 0, 0, 0b1000_0000, 0, 0, 0]
+            [0x50, 0, 0, 0, 0, 0x01, 0, 0, 0]
         );
-        // thumbs A O | E U: bits 7, 8, 10, 11
+        // thumbs A O | E U: keys 7, 8, 10, 11
         assert_eq!(
             bitmap(&keys(&["T1", "T2", "T3", "T4"])),
             (1 << 7) | (1 << 8) | (1 << 10) | (1 << 11)
         );
-        // the right hand, -Z the last of the ten: bit 21
-        assert_eq!(bitmap(&keys(&["R4C12"])), 1 << 21);
+        assert_eq!(
+            encode(bitmap(&keys(&["T1", "T2", "T3", "T4"]))),
+            [0x50, 0x01, 0xB0, 0, 0, 0, 0, 0, 0]
+        );
+        // the last key, X26 (63), is the low bit of byte 8
+        assert_eq!(encode(1 << 63), [0x50, 0, 0, 0, 0, 0, 0, 0, 0x01]);
         // nothing down, and keys that are not steno keys (Fn, Esc)
         assert_eq!(encode(bitmap(&keys(&[]))), [0x50, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(bitmap(&keys(&["R6C11", "R1C1"])), 0);
-        assert_eq!(decode(&encode(stroke)), Some(stroke));
         assert_eq!(decode(&[0x51, 0, 0, 0, 0, 0, 0, 0, 0]), None);
         assert_eq!(decode(&[0x50, 0]), None);
+    }
+
+    #[test]
+    fn decode_is_the_inverse_of_encode() {
+        assert_eq!(
+            decode(&[0x50, 0xE0, 0, 0, 0, 0, 0, 0, 0]),
+            Some(named(&["S1-", "T-", "K-"]))
+        );
+        assert_eq!(
+            decode(&[0x50, 0, 0x40, 0, 0, 0, 0, 0, 0]),
+            Some(named(&["*1"]))
+        );
+        assert_eq!(
+            decode(&[0x50, 0, 0, 0, 0, 0, 0, 0, 0x01]),
+            Some(named(&["X26"]))
+        );
+        // every single key, all keys, none
+        for k in 0..64 {
+            assert_eq!(decode(&encode(1 << k)), Some(1 << k), "key {k}");
+        }
+        assert_eq!(
+            encode(u64::MAX),
+            [0x50, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]
+        );
+        assert_eq!(decode(&encode(u64::MAX)), Some(u64::MAX));
+        assert_eq!(decode(&encode(0)), Some(0));
+        // random bitmaps (xorshift64, fixed seed), each also against Plover's own reading
+        let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+        for _ in 0..10_000 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let r = encode(x);
+            assert_eq!(decode(&r), Some(x));
+            let want: Vec<&str> = (0..64)
+                .filter(|k| x >> k & 1 == 1)
+                .map(|k| BIT_NAMES[k])
+                .collect();
+            assert_eq!(plover_reads(&r), want);
+        }
+    }
+
+    #[test]
+    fn reports_read_as_plover_reads_them_and_match_qmks_bytes() {
+        // Plover (plover_hid.py) reads S- T- K- from QMK's report for buttons 0, 1, 2: 50 E0 00 ..
+        assert_eq!(qmk_writes(&[0, 1, 2]), [0x50, 0xE0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(plover_reads(&qmk_writes(&[0, 1, 2])), ["S1-", "T-", "K-"]);
+        // every key of our map: our report is QMK's for the same button, and Plover reads the key's name
+        for (id, name) in MAP {
+            let k = key_index(id).unwrap();
+            let b = usize::from(bit_of(k).unwrap());
+            let mut s = [false; NUM_KEYS];
+            s[k] = true;
+            let r = encode(bitmap(&s));
+            assert_eq!(r, qmk_writes(&[b]), "{id}");
+            assert_eq!(plover_reads(&r), [*name], "{id}");
+        }
+        // a whole stroke with both hands, the star and the number bar: STKPWHR-AO*EU-FRPBLGTSDZ #
+        let all: Vec<&str> = MAP.iter().map(|(id, _)| *id).collect();
+        let r = encode(bitmap(&keys(&all)));
+        let mut buttons: Vec<usize> = MAP.iter().map(|(_, n)| usize::from(bit_named(n))).collect();
+        buttons.sort_unstable();
+        assert_eq!(r, qmk_writes(&buttons));
+        let mut names: Vec<&str> = MAP.iter().map(|(_, n)| *n).collect();
+        names.sort_by_key(|n| bit_named(n));
+        assert_eq!(plover_reads(&r), names);
     }
 
     #[test]

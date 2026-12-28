@@ -78,49 +78,50 @@ fn off_sends_nothing() {
 fn reports_are_golden_bytes_for_a_stroke_a_star_a_number_and_the_join_keys() {
     // machine mode: nothing else is going on
     let mut b = steno_board(true, Mode::Machine);
-    // S- T- K-, pressed in order and let go in reverse
+    // S- T- K-, pressed in order and let go in reverse: keys 0, 1, 2 are the top bits of byte 1 (Plover reads the
+    // 8 bytes as one big-endian number, key 0 the most significant bit)
     b.chord(&[Q, W, S]);
     assert_eq!(
         b.plover,
         [
-            [0x50, 0b001, 0, 0, 0, 0, 0, 0, 0],
-            [0x50, 0b011, 0, 0, 0, 0, 0, 0, 0],
-            [0x50, 0b111, 0, 0, 0, 0, 0, 0, 0],
-            [0x50, 0b011, 0, 0, 0, 0, 0, 0, 0],
-            [0x50, 0b001, 0, 0, 0, 0, 0, 0, 0],
+            [0x50, 0x80, 0, 0, 0, 0, 0, 0, 0],
+            [0x50, 0xC0, 0, 0, 0, 0, 0, 0, 0],
+            [0x50, 0xE0, 0, 0, 0, 0, 0, 0, 0],
+            [0x50, 0xC0, 0, 0, 0, 0, 0, 0, 0],
+            [0x50, 0x80, 0, 0, 0, 0, 0, 0, 0],
             [0x50, 0, 0, 0, 0, 0, 0, 0, 0],
         ]
     );
-    // the star on Y is *1 (bit 9)
+    // the star on Y is *1 (key 9; Plover's big-endian order: byte 2, 0x40)
     b.plover.clear();
     b.tap(Y);
     assert_eq!(
         b.plover,
         [
-            [0x50, 0, 0b10, 0, 0, 0, 0, 0, 0],
+            [0x50, 0, 0x40, 0, 0, 0, 0, 0, 0],
             [0x50, 0, 0, 0, 0, 0, 0, 0, 0]
         ]
     );
-    // the number key 2 is #2 (bit 27)
+    // the number key 2 is #2 (key 27: byte 4, 0x10)
     b.plover.clear();
     b.tap(NUM2);
     assert_eq!(
         b.plover,
         [
-            [0x50, 0, 0, 0, 0b1000, 0, 0, 0, 0],
+            [0x50, 0, 0, 0, 0x10, 0, 0, 0, 0],
             [0x50, 0, 0, 0, 0, 0, 0, 0, 0]
         ]
     );
-    // the join keys: T is X1 (bit 38), G is X2 (bit 39)
+    // the join keys: T is X1 (key 38), G is X2 (key 39): byte 5, 0x02 and 0x01
     b.plover.clear();
     b.tap(JOIN);
     b.tap("R4C6");
     assert_eq!(
         b.plover,
         [
-            [0x50, 0, 0, 0, 0, 0b0100_0000, 0, 0, 0],
+            [0x50, 0, 0, 0, 0, 0x02, 0, 0, 0],
             [0x50, 0, 0, 0, 0, 0, 0, 0, 0],
-            [0x50, 0, 0, 0, 0, 0b1000_0000, 0, 0, 0],
+            [0x50, 0, 0, 0, 0, 0x01, 0, 0, 0],
             [0x50, 0, 0, 0, 0, 0, 0, 0, 0],
         ]
     );

@@ -258,6 +258,8 @@ As in keymux:
 
 The board can tell the PC which steno keys are down, on its own USB interface (the one Plover calls "Plover HID": usage page
 `0xFF50`, usage `0x4C56`, report ID `0x50`, one 64-bit bitmap sent whenever a key goes down or up; the PC builds the strokes).
+The 8 bytes are one big-endian number with `S1-` as the top bit, as Plover and QMK read them: `S- T- K-` is
+`50 E0 00 00 00 00 00 00 00`, `*` on `Y` is `50 00 40 00 00 00 00 00 00`.
 Plover can then do the steno, or a tool can show the hand (keymux's diagram) while the brain does the steno on the board. Off
 until you turn it on, and **nothing here has run on a board or against a real Plover**.
 

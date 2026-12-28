@@ -305,14 +305,19 @@ protocol of dnaq/plover-machine-hid (merged into mainline Plover; source of the 
 - **Descriptor** (25 bytes, the README's, byte for byte): `06 50 FF` usage page 0xFF50, `0A 56 4C` usage 0x4C56,
   `A1 02` logical collection, `85 50` report ID 0x50, `25 01 75 01 95 40` 64 one-bit fields, `05 0A 19 00 29 3F` ordinal usages
   0 to 63, `81 02` input, `C0`. One input report, no output report, no boot subclass. `bInterval` 1 (125 us), max packet 16.
-- **Report** (9 bytes on the wire): `[0]` 0x50, `[1..8]` a 64-bit bitmap, little endian, bit 0 = `S1-`. Key order, bit 0 first:
-  `S1- T- K- P- W- H- R- A- O- *1 -E -U -F -R -P -B -L -G -T -S -D -Z #1`, then `S2- *2 *3 *4 #2 #3 #4 #5 #6 #7 #8 #9 #A #B #C`,
-  then `X1` .. `X26`. Example: `S- T- K-` (Q, W, S) is `50 07 00 00 00 00 00 00 00`; the star on `Y` (`*1`) is
-  `50 00 02 00 00 00 00 00 00`.
+- **Report** (9 bytes on the wire): `[0]` 0x50, `[1..8]` one 64-bit number, **big endian**, key 0 (`S1-`) = its most
+  significant bit (bit 7 of byte 1), key 63 (`X26`) = bit 0 of byte 8: key `k` is bit `7 - k % 8` of byte `1 + k / 8`.
+  This is how Plover reads it (opensteno/plover `plover/machine/plover_hid.py`: `int.from_bytes(report[1:9], "big")`,
+  key `i` down when `key_state >> (63 - i) & 1`) and how QMK (`quantum/plover_hid.c`) writes it. Key order, key 0
+  first: `S1- T- K- P- W- H- R- A- O- *1 -E -U -F -R -P -B -L -G -T -S -D -Z #1`, then
+  `S2- *2 *3 *4 #2 #3 #4 #5 #6 #7 #8 #9 #A #B #C`, then `X1` .. `X26`. Examples: `S- T- K-` (Q, W, S) is
+  `50 E0 00 00 00 00 00 00 00`; the star on `Y` (`*1`) is `50 00 40 00 00 00 00 00 00`; `-Z` is
+  `50 00 00 04 00 00 00 00 00`; the number key `1` (`#1`) is `50 00 00 02 00 00 00 00 00`. Inside the firmware a bitmap
+  (`u64`) has bit `k` = key `k`; `plover::encode` / `decode` are the only conversion.
 - **Our keys** (`plover::MAP`, the only table; a test compares it with the stroke map of `docs/USAGE.md` and another with the
   capture's map):
 
-  | Key | Bit |
+  | Key | Key index (0 = `S1-`) |
   |---|---|
   | `Q` / `A` (the two `S-`) | `S1-` (0) / `S2-` (23) |
   | `W S E D R F` | `T- K- P- W- H- R-` (1-6) |
