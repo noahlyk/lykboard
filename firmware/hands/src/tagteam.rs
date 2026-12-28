@@ -93,7 +93,8 @@ impl<const N: usize> Default for Ring<N> {
 /// What the link task must do to the brain's pins and UART for the ROM loader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RomCmd {
-    /// Stop the SPI link; GPIO0 low, pulse EN (the brain starts its ROM loader); UART open at `baud`.
+    /// GPIO0 low, pulse EN (the brain starts its ROM loader); UART open at `baud`. The SPI link keeps clocking (the
+    /// brain's app logs what it sees of it during `brain bootlog`).
     Enter { baud: u32 },
     /// The UART to `baud`.
     Baud { baud: u32 },

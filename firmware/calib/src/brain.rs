@@ -695,7 +695,8 @@ fn without_frames(in_frame: &mut bool, bytes: &[u8]) -> Vec<u8> {
 /// then an RTC watchdog reset of the whole chip (`esp_rom::RTC_WDT_RESET`, registers only), which samples the
 /// straps again and boots from flash while the board still passes the UART through. Whatever the ROM, the
 /// bootloader and the app print in the next `seconds` goes to `out` as it comes; then the board restarts the brain
-/// normally (the SPI link was stopped meanwhile). No flash command is sent.
+/// normally. The board keeps clocking the SPI link meanwhile, so the app's `link:` lines show the link as the brain
+/// sees it (armed, CS / SCK / HOST_IRQ seen, transfers done, a verdict). No flash command is sent.
 pub fn boot_log(w: &dyn Wire, seconds: u32, out: &mut dyn FnMut(&[u8])) -> Result<(), String> {
     let mut rom = Rom {
         w,

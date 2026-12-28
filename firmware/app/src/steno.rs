@@ -406,7 +406,7 @@ mod task {
                 restart(&mut link, false).await;
                 continue;
             }
-            // ROM loader (recovery): the host's bytes to the UART and back, the SPI link stopped
+            // ROM loader (recovery): the host's bytes to the UART and back, the SPI link kept going (below)
             let cmd = STENO.lock(|s| s.borrow_mut().tagteam.take_rom_cmd());
             if let Some(cmd) = cmd {
                 match cmd {
@@ -439,6 +439,13 @@ mod task {
                     // A host that does not read loses what does not fit (it reads every few ms)
                     STENO.lock(|s| s.borrow_mut().tagteam.rom_rx_push(&got[..m]));
                 }
+                // The link keeps going (Hello every 200 ms while the brain is not up): `brain bootlog` then shows
+                // the brain's own view of a link being clocked (its `link:` lines), not of an idle bus. The ROM loader
+                // ignores its SPI pads; the UART is DMA-fed, so the ~150 us of a frame loses nothing.
+                let now = super::super::now_ms();
+                if STENO.lock(|s| s.borrow().link.wants_transfer(now)) {
+                    exchange(&mut link, tx, rx).await;
+                }
                 continue;
             }
 
@@ -456,51 +463,62 @@ mod task {
                 select(link.wait_irq(), Timer::after(Duration::from_millis(1))).await;
                 continue;
             }
-            let now = super::super::now_ms();
-            STENO.lock(|s| s.borrow_mut().link.next_frame(now, tx));
-            if link.transfer(&tx[..], &mut rx[..]).await.is_err() {
-                continue;
-            }
-            STENO.lock(|s| {
-                let Steno {
-                    link: hands,
-                    typer,
-                    tagteam,
-                    keys,
-                    ..
-                } = &mut **s.borrow_mut();
-                let ev = hands.on_frame(now, rx);
-                match ev {
-                    Event::Output {
-                        backspaces, text, ..
-                    } => {
-                        // A full queue cuts the text; the next stroke's answer types on
-                        let _ = typer.backspaces(usize::from(backspaces));
-                        let _ = typer.text(text);
-                    }
-                    Event::Command {
-                        kind: CommandKind::KeyCombo,
-                        text,
-                    } => {
-                        let _ = typer.combo(text);
-                    }
-                    Event::SendEarly { stroke, send } => {
-                        keys.send_early(hands, stroke, send, now);
-                    }
-                    _ => {}
-                }
-                // Engine commands, offload questions, update acks, the brain's state
-                tagteam.on_event(hands, &ev, now);
-                // The vendor task sends reports and saves a changed setting
-                if tagteam.reports_waiting() > 0 || matches!(ev, Event::Command { .. }) {
-                    OUT.signal(());
-                }
-                while !hands.alive(now)
-                    && let Some(_) = hands.take_unsent()
-                {
-                    keys.dropped += 1;
-                }
-            });
+            exchange(&mut link, tx, rx).await;
         }
+    }
+
+    /// One frame each way with the brain, and what came back handled: typed text, engine commands, offload
+    /// questions, update acks.
+    #[allow(clippy::future_not_send)]
+    async fn exchange(
+        link: &mut BrainLink<'static>,
+        tx: &mut [u8; FRAME_LEN],
+        rx: &mut [u8; FRAME_LEN],
+    ) {
+        let now = super::super::now_ms();
+        STENO.lock(|s| s.borrow_mut().link.next_frame(now, tx));
+        if link.transfer(&tx[..], &mut rx[..]).await.is_err() {
+            return;
+        }
+        STENO.lock(|s| {
+            let Steno {
+                link: hands,
+                typer,
+                tagteam,
+                keys,
+                ..
+            } = &mut **s.borrow_mut();
+            let ev = hands.on_frame(now, rx);
+            match ev {
+                Event::Output {
+                    backspaces, text, ..
+                } => {
+                    // A full queue cuts the text; the next stroke's answer types on
+                    let _ = typer.backspaces(usize::from(backspaces));
+                    let _ = typer.text(text);
+                }
+                Event::Command {
+                    kind: CommandKind::KeyCombo,
+                    text,
+                } => {
+                    let _ = typer.combo(text);
+                }
+                Event::SendEarly { stroke, send } => {
+                    keys.send_early(hands, stroke, send, now);
+                }
+                _ => {}
+            }
+            // Engine commands, offload questions, update acks, the brain's state
+            tagteam.on_event(hands, &ev, now);
+            // The vendor task sends reports and saves a changed setting
+            if tagteam.reports_waiting() > 0 || matches!(ev, Event::Command { .. }) {
+                OUT.signal(());
+            }
+            while !hands.alive(now)
+                && let Some(_) = hands.take_unsent()
+            {
+                keys.dropped += 1;
+            }
+        });
     }
 }
