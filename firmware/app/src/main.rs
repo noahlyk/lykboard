@@ -230,6 +230,8 @@ fn with_suspend<R>(f: impl FnOnce(&mut Suspend) -> R) -> R {
         r
     })
 }
+/// A USB reset or suspend clears dry mode (`steno_common::dry`): set by the bus handler, taken by the scan.
+static DRY_CLEAR: AtomicBool = AtomicBool::new(false);
 static BOOT_PROTOCOL: AtomicBool = AtomicBool::new(false);
 static SCAN_CYCLES: AtomicU32 = AtomicU32::new(0);
 static SCAN_ERRORS: AtomicU32 = AtomicU32::new(0);
@@ -726,10 +728,12 @@ impl Handler for UsbEvents {
         diag::BUS_RESETS.fetch_add(1, Ordering::Relaxed);
         with_suspend(|s| s.bus(false, now_ms()));
         steno::bus_reset();
+        DRY_CLEAR.store(true, Ordering::Relaxed);
     }
 
     fn suspended(&mut self, suspended: bool) {
         SUSPENDED.store(suspended, Ordering::Relaxed);
+        DRY_CLEAR.store(true, Ordering::Relaxed);
         with_suspend(|s| s.bus(suspended, now_ms()));
         let (n, c) = with_suspend(|s| (s.suspends, s.resumes));
         diag::SUSPENDS.store(n, Ordering::Relaxed);
@@ -1024,7 +1028,14 @@ async fn scan_task(
         let mut mouse_input = None;
         let mut knob = knob::KnobOut::default();
         let mut gaming = false;
-        let (calibrating, reports) = with_shared(|s| {
+        // Dry mode: everything runs, nothing goes to the host. Steno chords are not formed (the keys pass as plain keys).
+        let dry = with_shared(|s| {
+            if DRY_CLEAR.swap(false, Ordering::Relaxed) {
+                s.profiles.dry.reset();
+            }
+            s.profiles.dry.is_on(ms)
+        });
+        let (calibrating, reports, fingers_down) = with_shared(|s| {
             s.calibrator.feed(&keys);
             let calibrating = matches!(
                 s.calibrator.phase(),
@@ -1069,7 +1080,7 @@ async fn scan_task(
             }
             // the keys the fingers hold, whatever the profile does with them (a key's mode is latched at key-down)
             let fingers = scanned;
-            // `any_down` only feeds the wireless power plan now: a profile switch no longer waits for it
+            // `any_down` feeds the wireless power plan and the dry-mode hold-off
             #[cfg_attr(not(feature = "wireless"), allow(unused_variables))]
             let steno::Scan {
                 keys: mut down,
@@ -1085,14 +1096,16 @@ async fn scan_task(
                 let scan = steno::filter(
                     if boot { 1 } else { slot },
                     boot,
-                    calibrating,
+                    calibrating || dry,
                     scanned,
                     stroke.map(|cfg| (s.profiles.engine.scaled(), cfg, &s.refs, us)),
                     plover_mode,
                     ms,
                 );
                 // Plover HID: a report when the steno keys changed (never at the scan rate)
-                if let Some(r) = steno::take_plover() {
+                if let Some(r) = steno::take_plover()
+                    && !dry
+                {
                     queue_plover(r);
                 }
                 scan
@@ -1133,7 +1146,8 @@ async fn scan_task(
             // Command keys and on-board profile keys.
             while let Some(e) = kb.take_event() {
                 match e {
-                    BoardEvent::Cmd { id, down } => push_event(Event::Cmd { id, down }),
+                    BoardEvent::Cmd { id, down } if !dry => push_event(Event::Cmd { id, down }),
+                    BoardEvent::Cmd { .. } => {}
                     e @ (BoardEvent::Profile(..) | BoardEvent::GameMode) => profiles.board_event(e),
                     BoardEvent::Led(code) => leds::key(code),
                 }
@@ -1222,7 +1236,7 @@ async fn scan_task(
                     cortex_m::peripheral::SCB::sys_reset();
                 }
             }
-            (calibrating, reports)
+            (calibrating, reports, any_down)
         });
         if let Some(f) = frame {
             STREAM.signal(f);
@@ -1234,7 +1248,9 @@ async fn scan_task(
         }
         let mut m = MouseReport::ZERO;
         let mut wake = false;
-        let r = if calibrating {
+        // Nothing goes out while dry, nor after it until every finger is up (`dry::Dry::suppress`)
+        let quiet = with_shared(|s| s.profiles.dry.suppress(ms, fingers_down));
+        let r = if calibrating || quiet {
             steno::interrupt();
             pad = GamepadReport::ZERO;
             mouse.reset();

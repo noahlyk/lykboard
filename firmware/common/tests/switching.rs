@@ -88,7 +88,7 @@ fn a_host_switch_happens_at_once_and_is_reported_once() {
         }
     );
     assert_eq!(s.engine.active_slot(), 0, "no waiting for keys");
-    assert_eq!(s.switch_state().pending, None);
+    assert_eq!(s.switch_state(0).pending, None);
     let e = s.take_profile_event().unwrap();
     assert_eq!((e.slot, e.source, e.override_on), (0, Source::Host, false));
     assert_eq!(s.take_profile_event(), None, "once");
@@ -117,11 +117,11 @@ fn an_on_board_toggle_overrides_the_host_until_the_next_on_board_toggle() {
     // another on-board slot: switches, override stays
     s.board_toggle(3);
     assert_eq!(s.engine.active_slot(), 3);
-    assert!(s.switch_state().override_on);
+    assert!(s.switch_state(0).override_on);
     // the overriding slot's key again: hands control back, no switch
     s.board_toggle(3);
     assert_eq!(s.engine.active_slot(), 3);
-    assert!(!s.switch_state().override_on);
+    assert!(!s.switch_state(0).override_on);
     activate(&mut s, 0);
     assert_eq!(s.engine.active_slot(), 0);
 }
@@ -147,7 +147,7 @@ fn recovery_resets_profiles_and_keymaps_and_ends_the_override() {
     s.board_toggle(0);
     s.recover();
     assert_eq!(*s.keymap(1).unwrap(), Keymap::default_for_slot(1));
-    assert!(!s.switch_state().override_on);
+    assert!(!s.switch_state(0).override_on);
     assert_eq!(s.engine.active_slot(), 1);
     assert_eq!(s.boot_slot(), 1);
     let e = s.take_profile_event().unwrap();

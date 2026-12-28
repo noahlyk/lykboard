@@ -86,6 +86,8 @@ pub struct ProfileService<K = [Keymap; NUM_SLOTS]> {
     pub modes: Modes,
     /// The depth stream's activity filter.
     pub stream_filter: stream::Filter,
+    /// Dry mode (RAM only): the output gate the scan asks.
+    pub dry: crate::dry::Dry,
 }
 
 const fn ack(c: u8, status: Status, detail: u16) -> Response {
@@ -177,6 +179,7 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
             switch: Switcher::new(),
             modes: Modes::new(),
             stream_filter: stream::Filter::new(),
+            dry: crate::dry::Dry::new(),
         }
     }
 
@@ -408,13 +411,14 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
     }
 
     /// The switch state, as the heartbeat answers it.
-    pub fn switch_state(&self) -> SwitchState {
+    pub fn switch_state(&self, now: keyengine::Ms) -> SwitchState {
         SwitchState {
             active: self.engine.active_slot() as u8,
             override_on: self.switch.override_on(),
             raw_on: self.modes.any_raw(),
             pending: self.switch.pending(),
             keymap_page: self.keymap_page,
+            dry_on: self.dry.is_on(now),
         }
     }
 
@@ -441,7 +445,13 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
             }
             R::HostHeartbeat => {
                 self.modes.heartbeat(now);
-                A::Switch(self.switch_state())
+                A::Switch(self.switch_state(now))
+            }
+            R::Dry { mode } => {
+                if mode < 2 {
+                    self.dry.set(mode == 1, now);
+                }
+                ack(c::DRY, Status::Ok, u16::from(self.dry.is_on(now)))
             }
             R::GetKeymap { slot, layer, first } => {
                 let k = &self.km()[slot as usize];

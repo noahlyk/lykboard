@@ -29,6 +29,8 @@ pub mod cmd {
     pub const SET_KEY_MODES: u8 = 0x6A;
     pub const GET_TAP_STATS: u8 = 0x6B;
     pub const KEYMAP_DEFAULTS: u8 = 0x6C;
+    /// Dry mode (`dry`): the board runs but sends nothing to the host.
+    pub const DRY: u8 = 0x6D;
     /// Events (board to host, unasked): 0x70-0x7F.
     pub const EVENT_PROFILE: u8 = 0x70;
     pub const EVENT_CMD: u8 = 0x71;
@@ -98,6 +100,11 @@ pub enum Request {
     KeymapDefaults {
         slot: u8,
     },
+    /// Dry mode (`dry`): byte 1 = 0 off, 1 on (also refreshes the 2 s countdown), 2 only ask. Answers an `Ack` with
+    /// `Ok` and detail 1 when dry is on afterwards, 0 when off. RAM only.
+    Dry {
+        mode: u8,
+    },
 }
 
 /// One key's tap statistics on the wire.
@@ -122,6 +129,8 @@ pub struct SwitchState {
     pub pending: Option<u8>,
     /// Keymap page status (0 = loaded from flash, 2 = nothing saved, ...).
     pub keymap_page: u8,
+    /// Dry mode is on: the board sends nothing to the host (`dry`).
+    pub dry_on: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -267,6 +276,10 @@ impl Request {
                 b[1] = slot;
                 cmd::KEYMAP_DEFAULTS
             }
+            Self::Dry { mode } => {
+                b[1] = mode;
+                cmd::DRY
+            }
         };
         b
     }
@@ -368,6 +381,10 @@ impl Request {
                 Self::GetTapStats { first: f }
             }
             cmd::KEYMAP_DEFAULTS => Self::KeymapDefaults { slot: slot()? },
+            cmd::DRY => match at(1)? {
+                m @ 0..=2 => Self::Dry { mode: m },
+                _ => return Err((Status::BadArgument, 0)),
+            },
             _ => return Err((Status::UnknownCommand, 0)),
         })
     }
@@ -451,7 +468,8 @@ impl Response {
                 b[2] = s.active;
                 b[3] = u8::from(s.override_on)
                     | u8::from(s.raw_on) << 1
-                    | u8::from(s.pending.is_some()) << 2;
+                    | u8::from(s.pending.is_some()) << 2
+                    | u8::from(s.dry_on) << 3;
                 b[4] = s.pending.unwrap_or(0xFF);
                 b[5] = s.keymap_page;
             }
@@ -556,6 +574,7 @@ impl Response {
                 raw_on: b[3] & 2 != 0,
                 pending: (b[3] & 4 != 0).then_some(b[4]),
                 keymap_page: b[5],
+                dry_on: b[3] & 8 != 0,
             }),
             _ => return None,
         })

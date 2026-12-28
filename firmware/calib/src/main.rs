@@ -80,6 +80,8 @@ commands:
   status       per key: raw, rest, bottom, span, rest noise, held-down noise, clipping margin; then the board's faults (as `diag`)
   diag         faults and counters: ADC timeouts, DMA restarts, late scans, report drops, boot self-test, reset cause,
                stack, USB core and PHY, SOF lock, suspend, save stall (protocol 7); `diag suspend [keep|gate]`
+  dry on|off|status   dry mode (RAM only): the board keeps working (layers, depth, LEDs) but sends nothing to the host;
+               `dry on [--seconds N]` keeps it on while it runs (the board ends dry 2 s after the last beat)
   calibrate    rest (hands off the board), then press every key to the bottom and lean on it for a second; saves to flash
   reset        erase the stored calibration (asks first unless --yes)
   bootloader   reboot the board into its DFU bootloader
@@ -103,6 +105,11 @@ enum Command {
     Diag,
     /// Read (`None`) or set the USB suspend policy (RAM only).
     Suspend(Option<steno_common::suspend::Policy>),
+    /// Dry mode (RAM only): `on` beats until the end of `seconds` (or until the tool is stopped), `off`, `status`.
+    Dry {
+        mode: u8,
+        millis: Option<u32>,
+    },
     Calibrate,
     Reset {
         yes: bool,
@@ -218,6 +225,34 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             csv,
             deadband,
             heartbeat,
+        });
+    }
+    if args.first().map(String::as_str) == Some("dry") {
+        let mode = match args.get(1).map(String::as_str) {
+            Some("on") => 1,
+            Some("off") => 0,
+            Some("status") => 2,
+            _ => return Err("dry: on [--seconds N] | off | status".into()),
+        };
+        let mut seconds = None;
+        let mut it = args[2..].iter();
+        while let Some(a) = it.next() {
+            match a.as_str() {
+                "--seconds" if mode == 1 => {
+                    seconds = Some(
+                        it.next()
+                            .and_then(|v| v.parse::<f64>().ok())
+                            .filter(|&v| v > 0.0)
+                            .map(|v| (v * 1000.0) as u32)
+                            .ok_or("--seconds needs a positive number")?,
+                    );
+                }
+                other => return Err(format!("dry: unknown option {other}")),
+            }
+        }
+        return Ok(Command::Dry {
+            mode,
+            millis: seconds,
         });
     }
     let yes = args.iter().any(|a| a == "--yes" || a == "-y");
@@ -939,6 +974,46 @@ fn run(cmd_: Command) -> Result<(), String> {
                 );
             }
         },
+        Command::Dry { mode, millis } => {
+            let ask = |m: u8| keymaps::KeyLink::call5(&b, pk::Request::Dry { mode: m });
+            let on = |r: Result<pk::Response, String>| match r? {
+                pk::Response::Ack {
+                    status: Status::Ok,
+                    detail,
+                    ..
+                } => Ok(detail == 1),
+                other => Err(format!(
+                    "unexpected answer {other:?} (firmware without dry mode?)"
+                )),
+            };
+            if mode == 1 {
+                // the board ends dry 2 s after the last command: keep asking, so a stopped tool leaves it mute for
+                // 2 s at most
+                let start = Instant::now();
+                println!(
+                    "dry: the board sends nothing to the host while this runs{}; Ctrl-C ends it (typing is back within 2 s)",
+                    millis.map_or(String::new(), |ms| format!(
+                        " ({} s)",
+                        f64::from(ms) / 1000.0
+                    ))
+                );
+                loop {
+                    if !on(ask(1))? {
+                        return Err("the board did not turn dry on".into());
+                    }
+                    if millis
+                        .is_some_and(|ms| start.elapsed() >= Duration::from_millis(u64::from(ms)))
+                    {
+                        break;
+                    }
+                    sleep(Duration::from_millis(500));
+                }
+                let now = on(ask(0))?;
+                println!("dry: {}", if now { "on" } else { "off" });
+            } else {
+                println!("dry: {}", if on(ask(mode))? { "on" } else { "off" });
+            }
+        }
         Command::Suspend(policy) => match b.call(Request::SuspendPolicy { policy })? {
             Response::Ack {
                 status: Status::Ok,
@@ -1342,6 +1417,21 @@ mod tests {
                 steno_common::suspend::Policy::GateSensors
             )))
         );
+        assert_eq!(
+            parse_args(&args("dry on --seconds 1.5")),
+            Ok(Command::Dry {
+                mode: 1,
+                millis: Some(1500)
+            })
+        );
+        assert_eq!(
+            parse_args(&args("dry status")),
+            Ok(Command::Dry {
+                mode: 2,
+                millis: None
+            })
+        );
+        assert!(parse_args(&args("dry maybe")).is_err());
         assert_eq!(parse_args(&args("calibrate")), Ok(Command::Calibrate));
         assert_eq!(
             parse_args(&args("reset")),

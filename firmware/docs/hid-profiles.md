@@ -11,7 +11,7 @@ range 0x80-0x87 and statuses 15-18 ("Protocol 6" below).
 | 0x01-0x30 | calibration, info, bootloader |
 | 0x40-0x4F, 0x55 | profiles, SOCD, WASD, binds, depth-stroke settings and reach |
 | 0x50-0x52 | measurement |
-| 0x60-0x6C | stream, stream filter, heartbeat, keymaps (protocol 5) |
+| 0x60-0x6D | stream, stream filter, heartbeat, keymaps (protocol 5), dry mode |
 | 0x70-0x7F | events: board to host, unasked (protocol 5) |
 | 0x80-0x87 | steno / tag-team (protocol 6): hello, Unicode, solver offload, brain update, brain status, ROM loader, steno command, Unicode mode |
 | 0x88-0x8E | board sync (tag-team version 3): dictionary overlay, settings fingerprint, stroke handoff; [`docs/board-sync.md`](../../docs/board-sync.md) |
@@ -463,7 +463,7 @@ report the old decoder does not know is tried here. Slots 0-3, layers 0-5 (base,
 | code | name | request (after byte 0) | answer |
 |---|---|---|---|
 | 0x61 | StreamFilter | `[1..2]` deadband (0 = filter off), `[3..4]` heartbeat ms (0 = none) | ack |
-| 0x62 | HostHeartbeat | none | `[2]` active slot, `[3]` bit 0 override, bit 1 raw keys with host, bit 2 switch pending, `[4]` pending slot (0xFF), `[5]` keymap page status |
+| 0x62 | HostHeartbeat | none | `[2]` active slot, `[3]` bit 0 override, bit 1 raw keys with host, bit 2 switch pending, bit 3 dry mode on, `[4]` pending slot (0xFF), `[5]` keymap page status |
 | 0x63 | GetKeymap | `[1]` slot, `[2]` layer, `[3]` first key | `[2]` slot, `[3]` layer, `[4]` first, `[5]` count (1..14), `[6..]` count x action |
 | 0x64 | SetKeymap | `[1]` slot, `[2]` layer, `[3]` first, `[4]` count (1..14), `[5..]` count x action | ack, detail = count; all or nothing |
 | 0x65 | GetLayers | `[1]` slot | `[2]` slot, `[3]` layer count (6), `[4..9]` priorities, `[10]` layers on now (bitmap, active slot only) |
@@ -474,6 +474,7 @@ report the old decoder does not know is tried here. Slots 0-3, layers 0-5 (base,
 | 0x6A | SetKeyModes | `[1]` slot, `[2]` mode, `[3..12]` key bitmap | ack, detail = keys |
 | 0x6B | GetTapStats | `[1]` first key | `[2]` first, `[3]` count (1..7), per key 4 x u16: average tap (0.1 ms), samples, threshold ms, mod-tap threshold ms |
 | 0x6C | KeymapDefaults | `[1]` slot | ack (RAM only) |
+| 0x6D | Dry | `[1]` 0 off, 1 on (also the beat), 2 only ask; other values `BadArgument` | ack, detail = 1 when dry is on afterwards, 0 when off |
 
 Everything is RAM only until `SaveProfile`. A keymap edit applies to keys pressed afterwards (held keys keep what
 they latched).
@@ -512,6 +513,8 @@ one pressed last is the only one down; decides no mod-tap), 19 game mode on / of
 **Key status of a raw key**: `KeyStatus` bit 0 (pressed) is what the fingers hold (the rapid-trigger result), not what was typed, so a raw key (test mode) still shows pressed and keeps reporting `distance`. A key with no calibration reports `distance` from its learned travel with flag bit 5 (`LEARNED`, rest and bottom the learned ones; 0 while still learning); no new field, a learner confidence state may use the spare flag bits 6-7 later.
 
 **The WebHID page's live view** (`docs/webhid/index.html`) needs no extra field: the active layers are `GetLayers` `[10]` (the board's own layer stack, polled each sweep), the legends are `GetKeymap` pages of the active slot (each layer re-read every 6 s), the active slot is `ProfileInfo` `[4]`. The learner's per-key state (flag bits 6-7) and millimetres are shown by the page as soon as the constants `learn_conf_names` / `key_status_mm` exist in the golden file; until then it ignores them.
+
+**Dry mode** (0x6D, `common/src/dry.rs`): the board runs as normal (actuation, rapid trigger, mod-taps, layers, Fn / MO / TO / TG, profile switches, LEDs, depth stream, key status and its pressed flags) but sends nothing to the host: no keyboard, NKRO, consumer, gamepad, mouse or Plover HID reports, no steno strokes (the keys pass as plain keys, no chords are formed), no `Cmd` events, no remote wakeup. The vendor interface keeps answering. RAM only, never saved. It lasts 2 s (`dry::TIMEOUT_MS`) after the last `Dry` on, so a host repeats it about every 0.7 s; without a beat typing is back. A USB reset, suspend or replug clears it at once. Status: `HostHeartbeat` answer `[3]` bit 3, and the `Dry` answer's detail. Entering dry sends one all-released report (nothing sticks). Leaving it (off, expiry, reset) keeps the output empty until every finger is up, so a key that is still held does not type until it is pressed again (no phantom keys). `lykboard-calib dry on [--seconds N] | off | status`; the WebHID page keeps dry on while connected and in front. It replaces the page's old "quiet" (every key set `raw`).
 
 **Key modes**: `stream` keys (and `raw` keys) drive the stream's activity filter; `raw` keys send nothing from the
 board while the host's heartbeat (0x62) came within 3 s, and act as normal keys again once it stops. A key keeps the

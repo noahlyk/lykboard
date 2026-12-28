@@ -352,6 +352,21 @@ fn calibrator_reports_missing_keys() {
     assert_eq!(cal.phase(), Phase::Idle);
 }
 
+/// The page's Cancel works in every phase, the rest measurement included (`CalAbort` calls `abort`).
+#[test]
+fn abort_stops_the_run_in_the_rest_phase() {
+    let mut cal = Calibrator::new();
+    cal.start_rest(1000);
+    cal.feed(&[2000; NUM_KEYS]);
+    assert_eq!(cal.phase(), Phase::Rest);
+    cal.abort();
+    assert_eq!(cal.phase(), Phase::Idle);
+    assert_eq!(cal.start_press(), Err(CalError::WrongPhase));
+    // and the board starts again from nothing
+    cal.start_rest(1);
+    assert_eq!(cal.phase(), Phase::Rest);
+}
+
 /// A calibration run in which every key but `dead` is pressed.
 fn run_without(dead: &[usize]) -> Calibrator {
     let mut c = Calibrator::new();
