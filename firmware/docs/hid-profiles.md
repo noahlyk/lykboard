@@ -14,7 +14,8 @@ range 0x80-0x87 and statuses 15-18 ("Protocol 6" below).
 | 0x60-0x6C | stream, stream filter, heartbeat, keymaps (protocol 5) |
 | 0x70-0x7F | events: board to host, unasked (protocol 5) |
 | 0x80-0x87 | steno / tag-team (protocol 6): hello, Unicode, solver offload, brain update, brain status, ROM loader, steno command, Unicode mode |
-| 0x88-0xBF | reserved for steno / tag-team; answered `UnknownCommand` |
+| 0x88-0x8E | board sync (tag-team version 3): dictionary overlay, settings fingerprint, stroke handoff; [`docs/board-sync.md`](../../docs/board-sync.md) |
+| 0x8F-0xBF | reserved for steno / tag-team; answered `UnknownCommand` |
 | 0xC0-0xC5 | key LEDs: get, set, save, test, defaults, depth view (protocol 6 addition, below; 0xC6-0xCF answered `UnknownCommand`) |
 
 Written and tested on the host only (`common/tests/protocol_profiles.rs`,
@@ -532,10 +533,14 @@ fitted), `NoBrain` (15) to updates and the ROM loader. Without keymux nothing wa
 | 0x85 | RomLoader | `[1]` op (0 enter, 1 data, 2 read, 3 exit, 4 baud) `[2..6]` baud `[6]` len `[7..64]` data | `[2]` op `[3]` len `[4..64]` data (read) |
 | 0x86 | StenoCommand | (board to host) `[1]` more `[2]` kind (0 engine) `[3]` len `[4..]` UTF-8 (`run:browser`) | none |
 | 0x87 | UnicodeMode | `[1]` 0 ascii, 1 linux, 2 windows, 3 mac, 0xFF only ask (saved on the board; used without keymux) | `[2]` mode |
+| 0x88-0x8C | DictStatus, DictWrite, DictGet, DictList, DictClear | the brain's dictionary overlay: [`docs/board-sync.md`](../../docs/board-sync.md) "Reports" | `[2]` brain code `[3]` request id, then fields |
+| 0x8D | SettingsFingerprint | `[1]` id | `[2]` 0 `[3]` id `[4..8]` CRC-32 of the stored settings (calibration excluded) `[8..12]` image sequence `[12]` bit 0 stored |
+| 0x8E | Stroke | (board to host, during a full dictionary push with `STROKE_HANDOFF` agreed) `[2..6]` stroke bits `[6]` repeat `[7..11]` board ms | none |
 
 **Capabilities** (hello `[2..6]`; a job runs only when both sides set its bit): bit 0 `CMD` keys, 1 profile
 events, 2 Unicode, 3 steno on the board (the brain is up with a dictionary: keymux passes the board's keys
-through), 4 solver offload, 5 brain update, 6 ROM loader. keymux counts as there for 3 s after any request or
+through), 4 solver offload, 5 brain update, 6 ROM loader; tag-team version 3 adds 7 dictionary overlay, 8 board
+keymap (the board's typing is final: keymux backs off), 9 stroke handoff, 10 settings sync (`docs/board-sync.md`). keymux counts as there for 3 s after any request or
 heartbeat (0x62); then the agreed set is 0 and the brain is told so.
 
 **Updates** (0x83): begin, then chunks of up to 56 bytes in order (`offset` = bytes sent before), then commit. The
