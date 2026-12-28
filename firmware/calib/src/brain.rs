@@ -185,12 +185,14 @@ const fn ack_name(code: u8) -> &'static str {
         ack::BAD_CRC => "CRC mismatch",
         ack::FLASH_ERROR => "flash erase or write failed",
         ack::TOO_BIG => {
-            "does not fit the partition (over the link a dictionary must end below 16 MB: 10.9 MB)"
+            "does not fit the partition (a brain without 4-byte flash writes takes a dictionary only up to 16 MB: \
+             10.9 MB; `brain status` says `lexicon-update yes` when it has them)"
         }
         ack::REJECTED => "rejected after the write (not a valid image)",
         ack::UNSUPPORTED => {
-            "not supported by this brain firmware (the lexicon partition lies above 16 MB, which needs 4-byte flash \
-             commands: write it with `espflash write-bin 0x3000000 FILE` meanwhile; 0x1000000 on the 64 MB table)"
+            "not supported by this brain (the lexicon partition lies above 16 MB, which needs 4-byte flash commands: \
+             an older brain firmware, or its 4-byte check at start failed, see `brain bootlog`; `espflash write-bin \
+             0x3000000 FILE` meanwhile, 0x1000000 on the 64 MB table)"
         }
         _ => "unknown",
     }
@@ -260,6 +262,15 @@ pub fn status_text(w: &dyn Wire) -> Result<String, String> {
         );
         let _ = writeln!(
             out,
+            "lexicon-update {} (4-byte flash writes above 16 MB: `lexicon push`, a dictionary over 10.9 MB)",
+            if s.caps & steno_protocol::link::caps::LEXICON_UPDATE != 0 {
+                "yes"
+            } else {
+                "no"
+            }
+        );
+        let _ = writeln!(
+            out,
             "link errors {}, strokes dropped {}",
             s.errors, s.dropped
         );
@@ -286,9 +297,10 @@ pub fn status_text(w: &dyn Wire) -> Result<String, String> {
     Ok(out)
 }
 
-/// Before a lexicon push: does the brain say it can write the lexicon partition? Without it every write above
-/// 16 MB is refused (3-byte flash commands would land at the bottom of the flash), so the push would only fail
-/// after the first chunk: refused up front with the way round it.
+/// Before a lexicon push: does the brain say it can write the lexicon partition (cap `LEXICON_UPDATE`: a brain
+/// firmware with 4-byte flash commands whose check at start passed)? Without it every write above 16 MB is refused
+/// (3-byte flash commands would land at the bottom of the flash), so the push would only fail after the first
+/// chunk: refused up front with the way round it.
 pub fn require_lexicon_update(w: &dyn Wire) -> Result<(), String> {
     let mut r = [0u8; REPORT_LEN];
     r[0] = cmd::BRAIN_STATUS;
@@ -301,10 +313,10 @@ pub fn require_lexicon_update(w: &dyn Wire) -> Result<(), String> {
         && s.caps & steno_protocol::link::caps::LEXICON_UPDATE == 0
     {
         return Err(
-            "this brain firmware cannot write the lexicon over the link yet: the lexicon partition lies above \
-             16 MB, which needs 4-byte flash commands (FLASH_4BYTE_WRITES in brain/src/flash.rs, not checked on \
-             hardware). Write it with espflash instead: `espflash write-bin 0x3000000 FILE`, 0x1000000 on the 64 MB table \
-             (brain/README.md)"
+            "this brain cannot write the lexicon over the link: the lexicon partition lies above 16 MB, which \
+             needs 4-byte flash commands. Either its firmware predates them (`brain flash` a newer brain-app.bin) or \
+             their check at start failed (`brain bootlog` says `4-byte read does NOT match`). Meanwhile: \
+             `espflash write-bin 0x3000000 FILE`, 0x1000000 on the 64 MB table (brain/README.md)"
                 .into(),
         );
     }

@@ -25,7 +25,8 @@ use steno_engine::dict::{META, PackedDict};
 use steno_engine::layout::Layout;
 use steno_engine::translate::Dictionary;
 
-/// The biggest dictionary the link can write: the partition starts at 0x520000 and writes stop at 16 MB.
+/// The biggest dictionary a brain without 4-byte flash writes takes over the link: the partition starts at 0x520000
+/// and its writes stop at 16 MB. A brain with them (`brain status`: `lexicon-update yes`) takes the whole partition.
 const OVER_LINK: usize = 0x100_0000 - 0x52_0000;
 
 fn main() {
@@ -129,7 +130,8 @@ fn main() {
     );
     if image.len() > OVER_LINK {
         println!(
-            "TOO BIG for `lykboard-calib dict push` ({OVER_LINK} bytes): write it with espflash (firmware/brain/README.md)"
+            "over {OVER_LINK} bytes: `lykboard-calib dict push` needs a brain with 4-byte flash writes (`brain status`: \
+             lexicon-update yes), else write it with espflash (firmware/brain/README.md)"
         );
     }
     for &slots in &windows {

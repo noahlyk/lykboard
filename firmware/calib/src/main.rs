@@ -1069,7 +1069,7 @@ fn run_brain(b: &Board, cmd: brain::Cmd) -> Result<(), String> {
         }
         brain::Cmd::LexiconPush { file } => {
             let (flat, version) = brain::lexicon_image(&read_file(&file)?)?;
-            // Refused before the first byte when the brain cannot write it (4-byte flash writes are off)
+            // Refused before the first byte when the brain cannot write it (no 4-byte flash writes)
             brain::require_lexicon_update(b)?;
             brain::push(
                 b,
@@ -1078,6 +1078,10 @@ fn run_brain(b: &Board, cmd: brain::Cmd) -> Result<(), String> {
                 version,
                 &mut progress("lexicon", flat.len()),
             )?;
+            println!(
+                "Lexicon version {version:#010x} written and checked; the brain restarts to open it (`brain status`: \
+                 solver)."
+            );
             println!(
                 "Lexicon ({:.1} MB) written and checked; the brain restarts to open it.",
                 flat.len() as f64 / 1e6
