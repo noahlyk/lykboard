@@ -25,6 +25,33 @@ cargo run -p lykboard-calib -- help
 | `` ` `` + `=` (both ends of the number row) | all profiles and keymaps back to defaults, saved; calibration kept |
 | PP1 pads bridged (underside) | STM32 ROM loader (`0483:df11`), for the first flash or a dead bootloader |
 
+## Power button (SW700, back wall)
+
+A latching button: each press flips it between **in = on** and **out = off**. Press it as often and as fast as you
+like: the keyboard always ends in the state of the **last** press (host-tested: spam at 20 to 100 presses a second,
+presses during the boot and during a shutdown, contact bounce, with and without a cell).
+
+| Power | Button out | Button in |
+|---|---|---|
+| cell only | off at once (the button cuts the supply) | boots |
+| USB, default (`calib radio switch-off-usb off`) | stays the wired keyboard, cell charging | the wired keyboard |
+| USB, `calib radio switch-off-usb on` | off: USB disconnects, cell keeps charging, LED1 dim red / green charge light | boots again |
+| charger, no host | radio off, charging | wireless while charging |
+
+Timing of a single press (no extra delay on top):
+
+- **Out**: 30 ms with a cell (up to 40 ms on USB). With **no cell fitted** on USB 30 ms to 0.7 s: the charger's
+  battery detection pulls the sense low for about 250 ms twice a second, so a low is trusted only once the cell
+  side reads high (its next high phase) or after 0.7 s. Fitting a cell makes it 30 ms always.
+- **In**: 50 ms held, then a normal boot (the off state wakes on the press itself).
+- Bounce and glitches shorter than those are ignored.
+- **Brain writing flash** (a `dict push`, an overlay edit, a brain update): switched off on USB, the keyboard waits for
+  the step in flight, **at most 3 s**, then goes. Meanwhile it keeps typing and refuses new brain writes (`BUSY`);
+  pressed back in meanwhile, nothing happens. The overlay survives any cut. A `dict push` cut half way (off after
+  the 3 s, or the cable pulled) leaves a half-written dictionary that the brain still opens: push it again before
+  you write steno. On the cell the button cuts the power in hardware, so nothing can wait there.
+- Plugging or unplugging restarts the keyboard after the same wait.
+
 ## Typing (boot default)
 
 It behaves like the owner's keymux config (Glove80 overrides), so it is the same on any computer.
