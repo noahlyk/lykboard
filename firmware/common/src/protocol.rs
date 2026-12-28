@@ -8,7 +8,7 @@ use crate::debug::{
     Config as DebugConfig, Counters, DrainKind, REPORTS_PER_DRAIN, ReportStamp, SAMPLES_PER_DRAIN,
     STAMPS_PER_DRAIN, Sample, Select, Stamp,
 };
-use crate::diag::{DIAG_VERSION, DiagBus, DiagFaults, ResetCause, SelfTest, StopReason};
+use crate::diag::{DIAG_VERSION, DiagBus, DiagFaults, DiagLeds, ResetCause, SelfTest, StopReason};
 use crate::extras::{DepthBind, MAX_BINDS, WasdKeys, WasdMode};
 use crate::keytable::NUM_KEYS;
 use crate::profile::{KEY_PARAMS_LEN, KeyParams, NUM_SLOTS, ProfileError, field};
@@ -86,7 +86,8 @@ pub mod cmd {
     pub const DEBUG_CONFIG: u8 = 0x50;
     pub const DEBUG_STATUS: u8 = 0x51;
     pub const DEBUG_DRAIN: u8 = 0x52;
-    /// Fault counters, boot self-test, bus and SOF-lock state (`diag`), two pages.
+    /// Fault counters, boot self-test, bus and SOF-lock state, the LED chain (`diag`), three pages (page 2 since
+    /// 2026-12-28: older firmware answers it `BadArgument`).
     pub const DIAG: u8 = 0x53;
     /// Read or set the USB suspend policy (`suspend`), RAM only.
     pub const SUSPEND_POLICY: u8 = 0x54;
@@ -383,7 +384,7 @@ pub enum Request {
     DebugDrain {
         kind: DrainKind,
     },
-    /// Fault page `page` (0: faults and counters, 1: bus, SOF lock, suspend, saves).
+    /// Fault page `page` (0: faults and counters, 1: bus, SOF lock, suspend, saves, 2: the LED chain).
     Diag {
         page: u8,
     },
@@ -810,7 +811,7 @@ impl Request {
             }
             cmd::DEBUG_STATUS => Self::DebugStatus,
             cmd::DIAG => match at(1)? {
-                page @ 0..=1 => Self::Diag { page },
+                page @ 0..=2 => Self::Diag { page },
                 _ => return Err(Status::BadArgument),
             },
             cmd::SUSPEND_POLICY => Self::SuspendPolicy {
@@ -1064,6 +1065,7 @@ pub enum Response {
     DebugCounters(Counters),
     DiagFaults(DiagFaults),
     DiagBus(DiagBus),
+    DiagLeds(DiagLeds),
     DebugSamples {
         count: u8,
         items: [Sample; SAMPLES_PER_DRAIN],
@@ -1325,6 +1327,22 @@ impl Response {
                 put32(&mut b, 39, d.stack_used);
                 put32(&mut b, 43, d.stack_total);
                 b[47] = d.stop.0;
+                b[48] = d.stop_detail;
+            }
+            Self::DiagLeds(d) => {
+                b[0] = cmd::DIAG;
+                b[1] = Status::Ok as u8;
+                b[2] = DIAG_VERSION;
+                b[3] = 2;
+                put32(&mut b, 4, d.frames);
+                put32(&mut b, 8, d.send_errors);
+                put32(&mut b, 12, d.slow_sends);
+                put32(&mut b, 16, d.max_send_us);
+                put16(&mut b, 20, d.power_ons);
+                put16(&mut b, 22, d.max_ma);
+                put32(&mut b, 24, d.max_burst_nc);
+                put32(&mut b, 28, d.capped);
+                put32(&mut b, 32, d.burst_capped);
             }
             Self::DiagBus(d) => {
                 b[0] = cmd::DIAG;
@@ -1563,6 +1581,7 @@ impl Response {
                         stack_used: get32(b, 39),
                         stack_total: get32(b, 43),
                         stop: StopReason(b[47]),
+                        stop_detail: b[48],
                     }),
                     1 => Self::DiagBus(DiagBus {
                         otg_id: get32(b, 4),
@@ -1584,6 +1603,17 @@ impl Response {
                         save_last_us: get32(b, 35),
                         save_max_us: get32(b, 39),
                         saves: get16(b, 43),
+                    }),
+                    2 => Self::DiagLeds(DiagLeds {
+                        frames: get32(b, 4),
+                        send_errors: get32(b, 8),
+                        slow_sends: get32(b, 12),
+                        max_send_us: get32(b, 16),
+                        power_ons: get16(b, 20),
+                        max_ma: get16(b, 22),
+                        max_burst_nc: get32(b, 24),
+                        capped: get32(b, 28),
+                        burst_capped: get32(b, 32),
                     }),
                     _ => return None,
                 }

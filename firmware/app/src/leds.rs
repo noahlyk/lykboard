@@ -28,6 +28,7 @@ use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use lykboard_board::leds::Leds;
 use steno_common::calib::{KeyCalibration, Phase};
+use steno_common::diag::{DiagLeds, SLOW_SEND_US, StopReason, sat16};
 use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::ledmap::{LED_COUNT, mask_by_led};
 use steno_common::ledsvc::{KeyboardState, LedService, Roles, roles};
@@ -75,6 +76,43 @@ static LIGHT: AtomicBool = AtomicBool::new(false);
 static RESCUE: AtomicBool = AtomicBool::new(false);
 /// The host configured the USB device (0 / 1).
 pub static USB_CONFIGURED: AtomicBool = AtomicBool::new(false);
+
+/// Counted since boot for `Request::Diag` page 2 (`diag`).
+static FRAMES: AtomicU32 = AtomicU32::new(0);
+static SEND_ERRORS: AtomicU32 = AtomicU32::new(0);
+static SLOW_SENDS: AtomicU32 = AtomicU32::new(0);
+static MAX_SEND_US: AtomicU32 = AtomicU32::new(0);
+static POWER_ONS: AtomicU32 = AtomicU32::new(0);
+static MAX_MA: AtomicU32 = AtomicU32::new(0);
+static MAX_BURST_NC: AtomicU32 = AtomicU32::new(0);
+static CAPPED: AtomicU32 = AtomicU32::new(0);
+static BURST_CAPPED: AtomicU32 = AtomicU32::new(0);
+/// The frame on the wire, microseconds (lead, LEDs, latch).
+const WIRE_US: u32 = match steno_leds::encode::spi_hz(steno_common::clocks::PCLK2_HZ) {
+    Some(hz) => steno_leds::encode::wire_us(FRAME_LEN, hz),
+    None => 0,
+};
+
+/// The LED page of the diagnostics.
+pub fn diag() -> DiagLeds {
+    let l = |a: &AtomicU32| a.load(Ordering::Relaxed);
+    DiagLeds {
+        frames: l(&FRAMES),
+        send_errors: l(&SEND_ERRORS),
+        slow_sends: l(&SLOW_SENDS),
+        max_send_us: l(&MAX_SEND_US),
+        power_ons: sat16(l(&POWER_ONS)),
+        max_ma: sat16(l(&MAX_MA)),
+        max_burst_nc: l(&MAX_BURST_NC),
+        capped: l(&CAPPED),
+        burst_capped: l(&BURST_CAPPED),
+    }
+}
+
+/// What the brown-out guard records if it trips now (`lykboard_board::leds::ON_WIRE`).
+fn on_wire(powered: bool, ma: u32) {
+    lykboard_board::leds::ON_WIRE.store(StopReason::led_detail(powered, ma), Ordering::Relaxed);
+}
 
 const ERROR_MS: u32 = 3000;
 const DFU_MS: u32 = 2000;
@@ -377,6 +415,11 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
         if plan.power != powered {
             hw.power(plan.power);
             powered = plan.power;
+            if powered {
+                POWER_ONS.fetch_add(1, Ordering::Relaxed);
+            }
+            // the chips at rest until the first frame
+            on_wire(powered, steno_leds::power::idle_ma());
         }
         LIGHT.store(plan.power, Ordering::Relaxed);
         tick_ms = if powered { TICK_MS } else { OFF_TICK_MS };
@@ -403,7 +446,21 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
             }));
             yield_now().await;
         }
-        SVC.lock(|s| s.borrow_mut().done(after.peak_ua()));
+        let (ma, burst_nc, burst_limited, limit) = SVC.lock(|s| {
+            let s = &mut *s.borrow_mut();
+            let ma = s.done(after.peak_ua());
+            let e = &s.engine;
+            (ma, e.last_burst_nc, e.last_burst_limited, e.last_limit)
+        });
+        MAX_MA.fetch_max(ma, Ordering::Relaxed);
+        MAX_BURST_NC.fetch_max(burst_nc, Ordering::Relaxed);
+        if limit < 256 {
+            CAPPED.fetch_add(1, Ordering::Relaxed);
+            if burst_limited {
+                BURST_CAPPED.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        on_wire(true, ma);
         sending = true;
         fractional = after.fractional != 0;
         send(&mut hw, &mut dither, &hi, &mut frame, buf, sync).await;
@@ -434,7 +491,17 @@ async fn send(
         let _ = with_timeout(Duration::from_millis(5), SCAN_DONE.wait()).await;
         SCAN_WAIT.store(false, Ordering::Relaxed);
     }
-    let _ = hw.send(&buf[..FRAME_LEN]).await;
+    let start = Instant::now();
+    let r = hw.send(&buf[..FRAME_LEN]).await;
+    let us = start.elapsed().as_micros() as u32;
+    FRAMES.fetch_add(1, Ordering::Relaxed);
+    MAX_SEND_US.fetch_max(us, Ordering::Relaxed);
+    if us > WIRE_US + SLOW_SEND_US {
+        SLOW_SENDS.fetch_add(1, Ordering::Relaxed);
+    }
+    if r.is_err() {
+        SEND_ERRORS.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 /// The key table must have the keys the effects name.

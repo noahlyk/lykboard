@@ -759,6 +759,14 @@ impl Board {
         }
     }
 
+    /// The LED page of the fault report; `None` from a firmware without it (before 2026-12-28).
+    fn diag_leds(&self) -> Option<steno_common::diag::DiagLeds> {
+        match self.call(Request::Diag { page: 2 }) {
+            Ok(Response::DiagLeds(l)) => Some(l),
+            _ => None,
+        }
+    }
+
     fn progress(&self) -> Result<protocol::Progress, String> {
         match self.call(Request::CalProgress)? {
             Response::Progress(p) => Ok(p),
@@ -819,10 +827,17 @@ fn format_diag(f: &steno_common::diag::DiagFaults, u: &steno_common::diag::DiagB
         s,
         "last stop     {}{}",
         f.stop.name(),
-        if f.stop.0 == steno_common::diag::StopReason::NONE {
-            "   (the app did not stop itself: power-up, watchdog, brown-out, or older firmware)"
-        } else {
-            ""
+        match f.stop.0 {
+            steno_common::diag::StopReason::NONE => {
+                "   (the app did not stop itself: power-up, watchdog, power-down, or older firmware, whose brown-out guard did not record itself)".to_owned()
+            }
+            steno_common::diag::StopReason::BROWN_OUT => {
+                steno_common::diag::StopReason::led_ma(f.stop_detail).map_or_else(
+                    || "   LED supply off then".to_owned(),
+                    |ma| format!("   LEDs on then, about {ma} mA estimated on the wire"),
+                )
+            }
+            _ => String::new(),
         }
     );
     let failed: Vec<&str> = f.self_test.failed().collect();
@@ -916,6 +931,32 @@ fn format_diag(f: &steno_common::diag::DiagFaults, u: &steno_common::diag::DiagB
         u.saves,
         f64::from(u.save_last_us) / 1000.0,
         f64::from(u.save_max_us) / 1000.0
+    );
+    s
+}
+
+/// The LED page of the fault report as text.
+fn format_diag_leds(l: &steno_common::diag::DiagLeds) -> String {
+    use steno_leds::power::BURST_NC;
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        "leds          frames {}  send errors {}  slow sends {} (over the wire time + {} us)  longest {} us",
+        l.frames,
+        l.send_errors,
+        l.slow_sends,
+        steno_common::diag::SLOW_SEND_US,
+        l.max_send_us
+    );
+    let _ = writeln!(
+        s,
+        "              supply on {}x  worst frame {} mA est.  worst burst {:.1} uC (limit {:.1})  capped {} (by the burst {})",
+        l.power_ons,
+        l.max_ma,
+        f64::from(l.max_burst_nc) / 1000.0,
+        f64::from(BURST_NC) / 1000.0,
+        l.capped,
+        l.burst_capped
     );
     s
 }
@@ -1615,7 +1656,12 @@ fn run(cmd_: Command) -> Result<(), String> {
             }
         }
         Command::Diag => match b.diag() {
-            Some((f, u)) => print!("{}", format_diag(&f, &u)),
+            Some((f, u)) => {
+                print!("{}", format_diag(&f, &u));
+                if let Some(l) = b.diag_leds() {
+                    print!("{}", format_diag_leds(&l));
+                }
+            }
             None => {
                 return Err(
                     "the board does not answer Diag (firmware older than protocol 7)".into(),
@@ -2203,6 +2249,40 @@ mod tests {
             "{}",
             format_diag(&fnb, &u)
         );
+        // the brown-out guard's own record, with the LEDs' estimate then
+        let bo = DiagFaults {
+            stop: steno_common::diag::StopReason(steno_common::diag::StopReason::BROWN_OUT),
+            stop_detail: steno_common::diag::StopReason::led_detail(true, 151),
+            ..f
+        };
+        assert!(
+            format_diag(&bo, &u).contains(
+                "last stop     brown-out guard (VDD fell below about 2.9 V)   LEDs on then, about 150 mA estimated"
+            ),
+            "{}",
+            format_diag(&bo, &u)
+        );
+        let bo_dark = DiagFaults {
+            stop_detail: 0,
+            ..bo
+        };
+        assert!(format_diag(&bo_dark, &u).contains("LED supply off then"));
+        let l = format_diag_leds(&steno_common::diag::DiagLeds {
+            frames: 9000,
+            slow_sends: 2,
+            max_send_us: 2650,
+            power_ons: 1,
+            max_ma: 118,
+            max_burst_nc: 20_650,
+            capped: 300,
+            burst_capped: 4,
+            ..Default::default()
+        });
+        assert!(
+            l.contains("frames 9000  send errors 0  slow sends 2"),
+            "{l}"
+        );
+        assert!(l.contains("worst frame 118 mA est.  worst burst 20.6 uC (limit 28.0)  capped 300 (by the burst 4)"), "{l}");
         // a plain plug-in on the F723 sets the brown-out flag too: not flagged
         let plug = DiagFaults {
             reset: ResetCause(ResetCause::POWER_ON | ResetCause::BROWN_OUT | ResetCause::PIN),

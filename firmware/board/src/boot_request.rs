@@ -17,13 +17,25 @@ pub fn note_stop(why: u8) {
     cortex_m::asm::dsb();
 }
 
-/// Reads and clears the reason the app last stopped itself (app, once at boot).
-pub fn take_stop() -> StopReason {
+/// [`note_stop`] with a detail byte (`StopReason::pack_detail`).
+pub fn note_stop_detail(why: u8, detail: u8) {
+    // SAFETY: as in `note_stop`.
+    unsafe {
+        core::ptr::write_volatile(
+            STOP_REASON_ADDR as *mut u32,
+            StopReason(why).pack_detail(detail),
+        );
+    }
+    cortex_m::asm::dsb();
+}
+
+/// Reads and clears the reason the app last stopped itself and its detail byte (app, once at boot).
+pub fn take_stop() -> (StopReason, u8) {
     // SAFETY: as in `note_stop`.
     unsafe {
         let w = core::ptr::read_volatile(STOP_REASON_ADDR as *const u32);
         core::ptr::write_volatile(STOP_REASON_ADDR as *mut u32, 0);
-        StopReason::unpack(w)
+        StopReason::unpack_detail(w)
     }
 }
 

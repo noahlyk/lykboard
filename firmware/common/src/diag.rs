@@ -114,11 +114,11 @@ impl ResetCause {
 
 /// Why the app stopped itself last time, if it did.
 ///
-/// Written just before its own resets (the bootloader request, a panic or a fault, the cable restart, the power switch)
-/// into a reserved RAM word
+/// Written just before its own resets (the bootloader request, a panic or a fault, the cable restart, the power switch,
+/// a trip of the brown-out guard) into a reserved RAM word
 /// (`flash_layout::STOP_REASON_ADDR`), and read and cleared at the next boot. It survives the reset, the bootloader
 /// and a DFU download (the bootloader starts the new app without a reset), not a power cycle. A watchdog reset or a
-/// brown-out cannot write it: then it reads [`StopReason::NONE`] and the reset cause says the rest. This is what tells
+/// power-down reset cannot write it: then it reads [`StopReason::NONE`] and the reset cause says the rest. This is what tells
 /// a board found in DFU mode by a stray Fn+B (`BOOT_KEY`) from one sent there by crashes (`PANIC` / `FAULT`, with the
 /// crash-loop rule).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -140,20 +140,64 @@ impl StopReason {
     pub const CABLE: u8 = 6;
     /// The power switch was out and is back in (`power_off`, then a reset).
     pub const SWITCH: u8 = 7;
+    /// The brown-out guard tripped: VDD fell below the PVD level (`pvd::LEVEL`, 2.85-2.99 V) and came back, then a
+    /// reset (`lykboard_board::pvd`). The detail byte is the LED estimate on the wire then ([`Self::led_ma`]).
+    pub const BROWN_OUT: u8 = 8;
+    const LAST: u8 = Self::BROWN_OUT;
 
-    const MARK: u32 = 0x570F_5100;
+    /// Marker in bits 16-31; bits 8-15 hold the detail ([`Self::pack_detail`]), [`Self::NO_DETAIL`] otherwise.
+    const MARK: u32 = 0x570F_0000;
+    /// The detail byte of a reason without one (the word is then what older firmware wrote: `0x570F_51xx`).
+    pub const NO_DETAIL: u8 = 0x51;
 
     /// The RAM word for this reason.
     pub const fn pack(self) -> u32 {
-        Self::MARK | self.0 as u32
+        self.pack_detail(Self::NO_DETAIL)
+    }
+
+    /// The RAM word for this reason with a detail byte.
+    pub const fn pack_detail(self, detail: u8) -> u32 {
+        Self::MARK | (detail as u32) << 8 | self.0 as u32
     }
 
     /// The reason in a RAM word; [`Self::NONE`] for anything this module did not write (power-up garbage).
     pub const fn unpack(word: u32) -> Self {
-        if word & 0xFFFF_FF00 == Self::MARK && word as u8 <= Self::SWITCH {
-            Self(word as u8)
+        Self::unpack_detail(word).0
+    }
+
+    /// The reason and its detail byte (0 with [`Self::NONE`]). Only [`Self::BROWN_OUT`] carries a detail; the other
+    /// reasons must have [`Self::NO_DETAIL`] there, so a garbage word is still very unlikely to read as one.
+    pub const fn unpack_detail(word: u32) -> (Self, u8) {
+        let (reason, detail) = (word as u8, (word >> 8) as u8);
+        if word & 0xFFFF_0000 == Self::MARK
+            && (reason == Self::BROWN_OUT || reason <= Self::LAST && detail == Self::NO_DETAIL)
+        {
+            (Self(reason), detail)
         } else {
-            Self(Self::NONE)
+            (Self(Self::NONE), 0)
+        }
+    }
+
+    /// The detail byte for [`Self::BROWN_OUT`]: the LEDs' estimated current (`steno_leds::power`) of the frame on
+    /// the wire, in 2 mA steps (254 = 508 mA or more), or 0 with the LED supply off.
+    pub const fn led_detail(powered: bool, ma: u32) -> u8 {
+        if !powered {
+            0
+        } else if ma >= 508 {
+            254
+        } else if ma < 2 {
+            1
+        } else {
+            (ma / 2) as u8
+        }
+    }
+
+    /// [`Self::led_detail`] back: `None` with the LED supply off, else the estimate in mA (to 2 mA).
+    pub const fn led_ma(detail: u8) -> Option<u32> {
+        if detail == 0 {
+            None
+        } else {
+            Some(detail as u32 * 2)
         }
     }
 
@@ -166,6 +210,7 @@ impl StopReason {
             Self::FAULT => "hard fault",
             Self::CABLE => "restart for the cable",
             Self::SWITCH => "power switch off and on",
+            Self::BROWN_OUT => "brown-out guard (VDD fell below about 2.9 V)",
             _ => "none recorded",
         }
     }
@@ -302,6 +347,8 @@ pub struct DiagFaults {
     pub reset: ResetCause,
     /// Why the app stopped itself before this boot (0 also from firmware that does not record it).
     pub stop: StopReason,
+    /// The stop's detail byte (`StopReason::led_detail` for a brown-out; 0 from firmware that does not send it).
+    pub stop_detail: u8,
     /// 3V3A at boot, from the internal reference (0 = not measured).
     pub vdda_mv: u16,
     /// Steps that timed out, per ADC (the first ADC that did not finish in a timed-out step).
@@ -351,6 +398,34 @@ pub struct DiagBus {
     pub save_max_us: u32,
     pub saves: u16,
 }
+
+/// Page 2: the LED chain (`app/src/leds.rs`, `steno_leds::power`), counted since boot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DiagLeds {
+    /// Frames sent, each one DMA transfer.
+    pub frames: u32,
+    /// Transfers the SPI driver ended with an error (that frame may not have gone out whole).
+    pub send_errors: u32,
+    /// Transfers that took more than the frame's time on the wire plus [`SLOW_SEND_US`]. A stall inside a frame (a low
+    /// longer than the chips' 20 us breaks it) can only hide in these; the time includes the LED task's own wake-up
+    /// after the DMA, so it is an upper bound.
+    pub slow_sends: u32,
+    /// The longest transfer, microseconds (a 76-LED frame is about 2590 on the wire).
+    pub max_send_us: u32,
+    /// LED_EN rises since boot (each one charges the LED supply's capacitors through the load switch).
+    pub power_ons: u16,
+    /// The worst estimate since boot of the brightest dithered frame sent, mA (`steno_leds::power`).
+    pub max_ma: u16,
+    /// The worst burst of a frame sent since boot (`steno_leds::power::Counts::burst_nc`), nanocoulombs.
+    pub max_burst_nc: u32,
+    /// Content frames the cap scaled down ...
+    pub capped: u32,
+    /// ... and those of them the burst limit scaled further than the average needed.
+    pub burst_capped: u32,
+}
+
+/// Margin over the wire time before a transfer counts as slow ([`DiagLeds::slow_sends`]), microseconds.
+pub const SLOW_SEND_US: u32 = 50;
 
 /// PHY flag bits of [`DiagBus::phy`].
 pub mod phy {
@@ -457,7 +532,7 @@ mod tests {
 
     #[test]
     fn stop_reasons_round_trip_and_garbage_is_none() {
-        for r in 0..=StopReason::SWITCH {
+        for r in 0..=StopReason::BROWN_OUT {
             assert_eq!(StopReason::unpack(StopReason(r).pack()), StopReason(r));
             assert_ne!(StopReason(r).name(), "", "{r}");
         }

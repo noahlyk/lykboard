@@ -2,8 +2,9 @@
 //! rules).
 //!
 //! `enable` turns the detector on at `pvd::LEVEL` and arms its interrupt at the highest priority. On a trip the
-//! handler never returns: flash locked, core on the HSI, LED supply off, then a reset once VDD has been back above the
-//! level for `pvd::STEADY_MS` (the watchdog fed meanwhile). If VDD keeps falling the power-down reset ends it.
+//! handler never returns: flash locked, core on the HSI, LED supply off, the stop reason `BROWN_OUT` recorded (with the
+//! LED estimate on the wire, `leds::ON_WIRE`), then a reset once VDD has been back above the level for
+//! `pvd::STEADY_MS` (the watchdog fed meanwhile). If VDD keeps falling the power-down reset ends it.
 
 use embassy_stm32::interrupt::Priority;
 use embassy_stm32::interrupt::typelevel::{Binding, Handler, Interrupt, PVD};
@@ -74,6 +75,11 @@ fn safe_state() -> ! {
     while pac::RCC.cfgr().read().sws() != pac::rcc::vals::Sw::HSI {}
     // the biggest load off the rail (the reset would do it too)
     crate::leds::force_off();
+    // the next boot's diagnostics: a brown-out, and how much the LEDs were asked to draw then
+    crate::boot_request::note_stop_detail(
+        steno_common::diag::StopReason::BROWN_OUT,
+        crate::leds::ON_WIRE.load(core::sync::atomic::Ordering::Relaxed),
+    );
     pac::EXTI.pr(0).write(|w| w.set_line(pvd::EXTI_LINE, true));
     let mut recovery = Recovery::new();
     loop {

@@ -156,6 +156,12 @@ impl<'d> Leds<'d> {
     }
 }
 
+/// The LED estimate of the frame on the wire, for the brown-out guard's record.
+///
+/// `steno_common::diag::StopReason::led_detail` (0 = supply off, else mA / 2), kept by the LED task; the brown-out
+/// guard (`crate::pvd`) records it with its stop reason.
+pub static ON_WIRE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
 /// LED_EN low, right now, without the HAL: for a panic or a fault (`watchdog::crash_reset`), where the pin may be
 /// any mode. The load switch's pull-down and the reset state do the same a moment later.
 pub fn force_off() {

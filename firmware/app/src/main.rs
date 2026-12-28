@@ -1624,10 +1624,10 @@ fn handle(req: Request, store: &mut store::Store) -> Response {
     use protocol::cmd;
     match req {
         Request::Diag { page } => {
-            return if page == 0 {
-                Response::DiagFaults(diag::faults())
-            } else {
-                Response::DiagBus(diag::bus())
+            return match page {
+                0 => Response::DiagFaults(diag::faults()),
+                1 => Response::DiagBus(diag::bus()),
+                _ => Response::DiagLeds(leds::diag()),
             };
         }
         Request::SuspendPolicy { policy } => {

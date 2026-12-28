@@ -24,7 +24,9 @@
     clippy::unused_self
 )]
 
-use steno_common::diag::{DIAG_VERSION, DiagBus, DiagFaults, ResetCause, SelfTest, StopReason};
+use steno_common::diag::{
+    DIAG_VERSION, DiagBus, DiagFaults, DiagLeds, ResetCause, SelfTest, StopReason,
+};
 use steno_common::protocol::{PROTOCOL_VERSION, Request, Response, Status, cmd};
 use steno_common::suspend::Policy;
 
@@ -33,6 +35,7 @@ const fn faults() -> DiagFaults {
         self_test: SelfTest(SelfTest::RAN | SelfTest::ALL),
         reset: ResetCause(ResetCause::POWER_ON | ResetCause::PIN),
         stop: StopReason(StopReason::BOOT_KEY),
+        stop_detail: 0,
         vdda_mv: 3291,
         adc_timeouts: [1, 22, 333],
         dma_restarts: 4,
@@ -68,6 +71,20 @@ const fn bus() -> DiagBus {
     }
 }
 
+const fn leds() -> DiagLeds {
+    DiagLeds {
+        frames: 1_000_001,
+        send_errors: 2,
+        slow_sends: 3,
+        max_send_us: 2_640,
+        power_ons: 4,
+        max_ma: 119,
+        max_burst_nc: 27_500,
+        capped: 70_000,
+        burst_capped: 1_234,
+    }
+}
+
 #[test]
 fn protocol_is_version_10() {
     assert_eq!(PROTOCOL_VERSION, 10);
@@ -78,6 +95,7 @@ fn diag_requests_round_trip() {
     for r in [
         Request::Diag { page: 0 },
         Request::Diag { page: 1 },
+        Request::Diag { page: 2 },
         Request::SuspendPolicy { policy: None },
         Request::SuspendPolicy {
             policy: Some(Policy::KeepSensors),
@@ -90,7 +108,7 @@ fn diag_requests_round_trip() {
     }
     assert_eq!(Request::Diag { page: 0 }.encode()[0], cmd::DIAG);
     let mut b = Request::Diag { page: 0 }.encode();
-    b[1] = 2;
+    b[1] = 3;
     assert_eq!(Request::decode_checked(&b), Err(Status::BadArgument));
     let mut b = Request::SuspendPolicy { policy: None }.encode();
     b[1] = 7;
@@ -107,6 +125,56 @@ fn diag_pages_round_trip_exactly() {
     let b = f.encode();
     assert_eq!((b[0], b[1], b[2], b[3]), (cmd::DIAG, 0, DIAG_VERSION, 0));
     assert_eq!(u.encode()[3], 1);
+    let l = Response::DiagLeds(leds());
+    assert_eq!(Response::decode(cmd::DIAG, &l.encode()), Some(l));
+    assert_eq!(l.encode()[3], 2);
+    // the stop's detail byte (a brown-out with the LEDs at 118 mA)
+    let mut d = faults();
+    d.stop = StopReason(StopReason::BROWN_OUT);
+    d.stop_detail = StopReason::led_detail(true, 118);
+    let f = Response::DiagFaults(d);
+    assert_eq!(Response::decode(cmd::DIAG, &f.encode()), Some(f));
+}
+
+/// The brown-out guard's record survives the reset word: the reason and the LED estimate, and a word from older
+/// firmware (`0x570F_51xx`) still reads as its reason.
+#[test]
+fn the_stop_word_carries_a_brown_out_and_the_led_estimate() {
+    for (powered, ma, back) in [
+        (false, 0, None),
+        (false, 300, None),
+        (true, 0, Some(2)),
+        (true, 1, Some(2)),
+        (true, 76, Some(76)),
+        (true, 151, Some(150)),
+        (true, 2000, Some(508)),
+    ] {
+        let d = StopReason::led_detail(powered, ma);
+        let w = StopReason(StopReason::BROWN_OUT).pack_detail(d);
+        assert_eq!(
+            StopReason::unpack_detail(w),
+            (StopReason(StopReason::BROWN_OUT), d)
+        );
+        assert_eq!(StopReason::led_ma(d), back, "{powered} {ma}");
+    }
+    for r in 0..=StopReason::SWITCH {
+        let old = 0x570F_5100 | u32::from(r);
+        assert_eq!(StopReason::unpack(old), StopReason(r));
+        assert_eq!(
+            StopReason(r).pack(),
+            old,
+            "the words without a detail are unchanged"
+        );
+    }
+    assert_ne!(StopReason(StopReason::BROWN_OUT).name(), "none recorded");
+    // garbage is still nothing
+    for w in [0u32, 0xFFFF_FFFF, 0x570E_5108, 0x570F_5109, 0x1234_5678] {
+        assert_eq!(
+            StopReason::unpack(w),
+            StopReason(StopReason::NONE),
+            "{w:#x}"
+        );
+    }
 }
 
 #[test]
@@ -121,13 +189,15 @@ fn a_page_with_another_layout_version_is_not_misread() {
 
 #[test]
 fn pages_fit_in_the_report_with_room_to_grow() {
-    // the last byte used: page 0 ends at 48 (the stop reason, byte 47, came after the first layout: firmware without
-    // it sends 0 there, "none recorded"), page 1 at 45 of 64
+    // the last byte used: page 0 ends at 49 (the stop reason, byte 47, and its detail, byte 48, came after the first
+    // layout: firmware without them sends 0 there, "none recorded"), page 1 at 45, page 2 at 36 of 64
     let b = Response::DiagFaults(faults()).encode();
     assert_eq!(b[47], StopReason::BOOT_KEY);
-    assert!(b[48..].iter().all(|&x| x == 0));
+    assert!(b[49..].iter().all(|&x| x == 0));
     let b = Response::DiagBus(bus()).encode();
     assert!(b[45..].iter().all(|&x| x == 0));
+    let b = Response::DiagLeds(leds()).encode();
+    assert!(b[36..].iter().all(|&x| x == 0));
 }
 
 #[test]
