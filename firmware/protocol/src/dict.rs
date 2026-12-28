@@ -1,0 +1,807 @@
+//! Board sync reports of tag-team version 3 (`docs/board-sync.md`): the brain's dictionary overlay (0x88-0x8C),
+//! the board's settings fingerprint (0x8D) and strokes handed to keymux during a full dictionary push (0x8E).
+//!
+//! Every answer is `[0] cmd [1] status (tagteam::status) [2] brain code ([`code`]) [3] the request's id [4..]
+//! fields`. The F723 relays 0x88-0x8C to the brain unchanged (link `DictRequest` / `DictReply`); the brain makes
+//! the answers. 0x8D the F723 answers itself; 0x8E it sends unasked.
+
+use crate::tagteam::{REPORT_LEN, cmd};
+
+/// The overlay's on-flash and wire format.
+pub const FORMAT: u8 = 1;
+/// Strokes in an overlay outline.
+pub const MAX_STROKES: usize = 10;
+/// Text bytes of one overlay entry.
+pub const MAX_TEXT: usize = 1024;
+/// Bytes of one write batch (time and items), over all its pieces.
+pub const MAX_BATCH: usize = 2048;
+/// Batch bytes in one write report.
+pub const WRITE_PIECE: usize = REPORT_LEN - 4;
+/// Text bytes in one get answer.
+pub const GET_PIECE: usize = REPORT_LEN - 15;
+/// Strokes at or above this are the packed dictionary's metadata keys (`steno_engine::dict::META`): refused.
+pub const META: u32 = 0xFFFF_FF00;
+
+/// The brain's codes (`[2]` of an answer; with tag-team status `BRAIN` when not OK).
+pub mod code {
+    pub const OK: u8 = 0;
+    /// Malformed, bad UTF-8, a stroke 0 or a metadata key.
+    pub const BAD_REQUEST: u8 = 1;
+    /// Does not fit even after compaction.
+    pub const FULL: u8 = 2;
+    pub const FLASH: u8 = 3;
+    /// A clear's seq did not match.
+    pub const CONFLICT: u8 = 4;
+    /// No overlay region on this brain's flash.
+    pub const NO_REGION: u8 = 5;
+    /// A write piece without a first piece before it.
+    pub const BATCH: u8 = 6;
+    /// Over [`super::MAX_STROKES`], [`super::MAX_TEXT`] or [`super::MAX_BATCH`].
+    pub const TOO_LONG: u8 = 7;
+}
+
+/// What an item does.
+pub mod op {
+    /// Outline -> text.
+    pub const PUT: u8 = 1;
+    /// A tombstone: the main dictionary's entry is hidden.
+    pub const DELETE: u8 = 2;
+    /// Drop the overlay's entry: the main dictionary's shows again.
+    pub const REVERT: u8 = 3;
+}
+
+/// Who made a change.
+pub mod origin {
+    pub const HOST: u8 = 0;
+    pub const BOARD: u8 = 1;
+}
+
+/// `[2]` of a write request.
+pub mod write_flags {
+    pub const FIRST: u8 = 1 << 0;
+    pub const LAST: u8 = 1 << 1;
+}
+
+/// `[6]` of a list request.
+pub mod filter {
+    pub const ALL: u8 = 0;
+    pub const HOST: u8 = 1;
+    pub const BOARD: u8 = 2;
+}
+
+/// `[4]` of a get answer.
+pub mod place {
+    pub const NOWHERE: u8 = 0;
+    pub const OVERLAY_PUT: u8 = 1;
+    /// An overlay delete hides it.
+    pub const OVERLAY_DELETE: u8 = 2;
+    pub const MAIN: u8 = 3;
+}
+
+/// `[5]` of a status answer.
+pub mod status_flags {
+    pub const REGION: u8 = 1 << 0;
+    pub const MAIN_LOADED: u8 = 1 << 1;
+    pub const REPAIRED: u8 = 1 << 2;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    WrongCommand,
+    Malformed,
+    TooLong,
+}
+
+const fn u16_at(b: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes([b[at], b[at + 1]])
+}
+
+const fn u32_at(b: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
+}
+
+/// An outline: up to [`MAX_STROKES`] strokes, no allocation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Outline {
+    strokes: [u32; MAX_STROKES],
+    len: u8,
+}
+
+impl Outline {
+    pub fn new(strokes: &[u32]) -> Result<Self, Error> {
+        if strokes.is_empty() {
+            return Err(Error::Malformed);
+        }
+        if strokes.len() > MAX_STROKES {
+            return Err(Error::TooLong);
+        }
+        let mut o = Self::default();
+        o.strokes[..strokes.len()].copy_from_slice(strokes);
+        o.len = strokes.len() as u8;
+        Ok(o)
+    }
+
+    pub fn strokes(&self) -> &[u32] {
+        &self.strokes[..self.len as usize]
+    }
+
+    /// Every stroke is one a keyboard can make (not 0, not a metadata key).
+    pub fn valid(&self) -> bool {
+        self.strokes().iter().all(|&s| s != 0 && s < META)
+    }
+
+    fn read(b: &[u8], n: usize) -> Result<Self, Error> {
+        if n == 0 {
+            return Err(Error::Malformed);
+        }
+        if n > MAX_STROKES {
+            return Err(Error::TooLong);
+        }
+        if b.len() < 4 * n {
+            return Err(Error::Malformed);
+        }
+        let mut o = Self {
+            len: n as u8,
+            ..Self::default()
+        };
+        for (i, s) in o.strokes[..n].iter_mut().enumerate() {
+            *s = u32_at(b, 4 * i);
+        }
+        Ok(o)
+    }
+
+    fn write(&self, out: &mut [u8]) {
+        for (i, s) in self.strokes().iter().enumerate() {
+            out[4 * i..4 * i + 4].copy_from_slice(&s.to_le_bytes());
+        }
+    }
+}
+
+/// One change of a write batch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Item<'a> {
+    pub op: u8,
+    pub origin: u8,
+    pub outline: Outline,
+    pub text: &'a [u8],
+}
+
+impl<'a> Item<'a> {
+    /// Bytes it takes in a batch.
+    pub const fn len(&self) -> usize {
+        5 + 4 * self.outline.len as usize + self.text.len()
+    }
+
+    pub const fn is_empty(&self) -> bool {
+        false
+    }
+
+    /// Append to `out`, `Err` when it does not fit.
+    pub fn encode(&self, out: &mut [u8]) -> Result<usize, Error> {
+        let n = self.len();
+        if n > out.len() || self.text.len() > MAX_TEXT {
+            return Err(Error::TooLong);
+        }
+        out[0] = self.op;
+        out[1] = self.origin;
+        out[2] = self.outline.len;
+        out[3..5].copy_from_slice(&(self.text.len() as u16).to_le_bytes());
+        let s = 5 + 4 * self.outline.len as usize;
+        self.outline.write(&mut out[5..s]);
+        out[s..n].copy_from_slice(self.text);
+        Ok(n)
+    }
+
+    /// One item from the front of `b`, checked (op, origin, lengths, UTF-8, strokes), and the bytes it took.
+    #[allow(clippy::many_single_char_names)] // the record's fields, as the format names them
+    pub fn decode(b: &'a [u8]) -> Result<(Self, usize), Error> {
+        if b.len() < 5 {
+            return Err(Error::Malformed);
+        }
+        let (o, origin, n, t) = (b[0], b[1], b[2] as usize, u16_at(b, 3) as usize);
+        if !matches!(o, op::PUT | op::DELETE | op::REVERT) || origin > origin::BOARD {
+            return Err(Error::Malformed);
+        }
+        if t > MAX_TEXT {
+            return Err(Error::TooLong);
+        }
+        let outline = Outline::read(&b[5..], n)?;
+        let s = 5 + 4 * n;
+        let text = b.get(s..s + t).ok_or(Error::Malformed)?;
+        if (o != op::PUT && t != 0) || core::str::from_utf8(text).is_err() || !outline.valid() {
+            return Err(Error::Malformed);
+        }
+        Ok((
+            Self {
+                op: o,
+                origin,
+                outline,
+                text,
+            },
+            s + t,
+        ))
+    }
+}
+
+/// A whole batch: its time and its items, each checked. `Err` on the first bad item.
+pub fn batch_items(batch: &[u8]) -> Result<(u32, BatchItems<'_>), Error> {
+    if batch.len() < 4 {
+        return Err(Error::Malformed);
+    }
+    if batch.len() > MAX_BATCH {
+        return Err(Error::TooLong);
+    }
+    let mut it = BatchItems { rest: &batch[4..] };
+    // Check every item before any is used
+    let mut probe = it.clone();
+    for r in &mut probe {
+        r?;
+    }
+    it.rest = &batch[4..];
+    Ok((u32_at(batch, 0), it))
+}
+
+#[derive(Clone)]
+pub struct BatchItems<'a> {
+    rest: &'a [u8],
+}
+
+impl<'a> Iterator for BatchItems<'a> {
+    type Item = Result<Item<'a>, Error>;
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.rest.is_empty() {
+            return None;
+        }
+        match Item::decode(self.rest) {
+            Ok((item, n)) => {
+                self.rest = &self.rest[n..];
+                Some(Ok(item))
+            }
+            Err(e) => {
+                self.rest = &[];
+                Some(Err(e))
+            }
+        }
+    }
+}
+
+/// A request from the host, decoded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Request<'a> {
+    Status {
+        id: u8,
+        time: u32,
+    },
+    Write {
+        id: u8,
+        flags: u8,
+        piece: &'a [u8],
+    },
+    Get {
+        id: u8,
+        offset: u16,
+        outline: Outline,
+    },
+    List {
+        id: u8,
+        after: u32,
+        filter: u8,
+    },
+    Clear {
+        id: u8,
+        if_seq: u32,
+    },
+}
+
+impl<'a> Request<'a> {
+    pub const fn command(&self) -> u8 {
+        match self {
+            Self::Status { .. } => cmd::DICT_STATUS,
+            Self::Write { .. } => cmd::DICT_WRITE,
+            Self::Get { .. } => cmd::DICT_GET,
+            Self::List { .. } => cmd::DICT_LIST,
+            Self::Clear { .. } => cmd::DICT_CLEAR,
+        }
+    }
+
+    pub const fn id(&self) -> u8 {
+        match *self {
+            Self::Status { id, .. }
+            | Self::Write { id, .. }
+            | Self::Get { id, .. }
+            | Self::List { id, .. }
+            | Self::Clear { id, .. } => id,
+        }
+    }
+
+    pub fn encode(&self) -> Result<[u8; REPORT_LEN], Error> {
+        let mut r = [0u8; REPORT_LEN];
+        r[0] = self.command();
+        r[1] = self.id();
+        match *self {
+            Self::Status { time, .. } => r[2..6].copy_from_slice(&time.to_le_bytes()),
+            Self::Write { flags, piece, .. } => {
+                if piece.len() > WRITE_PIECE {
+                    return Err(Error::TooLong);
+                }
+                r[2] = flags;
+                r[3] = piece.len() as u8;
+                r[4..4 + piece.len()].copy_from_slice(piece);
+            }
+            Self::Get {
+                offset, outline, ..
+            } => {
+                r[2..4].copy_from_slice(&offset.to_le_bytes());
+                r[4] = outline.len;
+                outline.write(&mut r[5..5 + 4 * outline.len as usize]);
+            }
+            Self::List { after, filter, .. } => {
+                r[2..6].copy_from_slice(&after.to_le_bytes());
+                r[6] = filter;
+            }
+            Self::Clear { if_seq, .. } => r[2..6].copy_from_slice(&if_seq.to_le_bytes()),
+        }
+        Ok(r)
+    }
+
+    pub fn decode(r: &'a [u8; REPORT_LEN]) -> Result<Self, Error> {
+        let id = r[1];
+        Ok(match r[0] {
+            cmd::DICT_STATUS => Self::Status {
+                id,
+                time: u32_at(r, 2),
+            },
+            cmd::DICT_WRITE => {
+                let n = r[3] as usize;
+                if n > WRITE_PIECE || r[2] & !(write_flags::FIRST | write_flags::LAST) != 0 {
+                    return Err(Error::Malformed);
+                }
+                Self::Write {
+                    id,
+                    flags: r[2],
+                    piece: &r[4..4 + n],
+                }
+            }
+            cmd::DICT_GET => {
+                let n = r[4] as usize;
+                // 5 + 4n must fit the report
+                if n > (REPORT_LEN - 5) / 4 {
+                    return Err(Error::TooLong);
+                }
+                Self::Get {
+                    id,
+                    offset: u16_at(r, 2),
+                    outline: Outline::read(&r[5..], n)?,
+                }
+            }
+            cmd::DICT_LIST => {
+                if r[6] > filter::BOARD {
+                    return Err(Error::Malformed);
+                }
+                Self::List {
+                    id,
+                    after: u32_at(r, 2),
+                    filter: r[6],
+                }
+            }
+            cmd::DICT_CLEAR => Self::Clear {
+                id,
+                if_seq: u32_at(r, 2),
+            },
+            _ => return Err(Error::WrongCommand),
+        })
+    }
+}
+
+/// The common head of an answer: `[0] cmd [1] status [2] code [3] id`. A code other than OK makes the status
+/// `BRAIN` when `status` is OK.
+pub const fn answer(command: u8, status: u8, code: u8, id: u8) -> [u8; REPORT_LEN] {
+    let mut r = [0u8; REPORT_LEN];
+    r[0] = command;
+    r[1] = if status == crate::tagteam::status::OK && code != code::OK {
+        crate::tagteam::status::BRAIN
+    } else {
+        status
+    };
+    r[2] = code;
+    r[3] = id;
+    r
+}
+
+/// The answer's head: status, code, id.
+pub const fn head(r: &[u8; REPORT_LEN]) -> (u8, u8, u8) {
+    (r[1], r[2], r[3])
+}
+
+/// The fields of a DictStatus answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Status {
+    pub format: u8,
+    pub flags: u8,
+    pub seq: u32,
+    pub puts: u16,
+    pub deletes: u16,
+    pub used: u32,
+    pub free: u32,
+    pub main_version: u32,
+    pub main_crc: u32,
+    pub main_len: u32,
+    pub main_entries: u32,
+    pub generation: u32,
+    pub board_high: u32,
+}
+
+impl Status {
+    pub fn encode(&self, id: u8) -> [u8; REPORT_LEN] {
+        let mut r = answer(cmd::DICT_STATUS, 0, code::OK, id);
+        r[4] = self.format;
+        r[5] = self.flags;
+        r[6..10].copy_from_slice(&self.seq.to_le_bytes());
+        r[10..12].copy_from_slice(&self.puts.to_le_bytes());
+        r[12..14].copy_from_slice(&self.deletes.to_le_bytes());
+        for (at, v) in [
+            (14, self.used),
+            (18, self.free),
+            (22, self.main_version),
+            (26, self.main_crc),
+            (30, self.main_len),
+            (34, self.main_entries),
+            (38, self.generation),
+            (42, self.board_high),
+        ] {
+            r[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        r
+    }
+
+    pub const fn decode(r: &[u8; REPORT_LEN]) -> Result<Self, Error> {
+        if r[0] != cmd::DICT_STATUS {
+            return Err(Error::WrongCommand);
+        }
+        Ok(Self {
+            format: r[4],
+            flags: r[5],
+            seq: u32_at(r, 6),
+            puts: u16_at(r, 10),
+            deletes: u16_at(r, 12),
+            used: u32_at(r, 14),
+            free: u32_at(r, 18),
+            main_version: u32_at(r, 22),
+            main_crc: u32_at(r, 26),
+            main_len: u32_at(r, 30),
+            main_entries: u32_at(r, 34),
+            generation: u32_at(r, 38),
+            board_high: u32_at(r, 42),
+        })
+    }
+}
+
+/// The fields of a DictWrite answer (`seq`, `applied`, `free` only for the last piece).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct WriteReply {
+    pub taken: u16,
+    pub seq: u32,
+    pub applied: u16,
+    pub free: u32,
+}
+
+impl WriteReply {
+    pub fn encode(&self, code: u8, id: u8) -> [u8; REPORT_LEN] {
+        let mut r = answer(cmd::DICT_WRITE, 0, code, id);
+        r[4..6].copy_from_slice(&self.taken.to_le_bytes());
+        r[6..10].copy_from_slice(&self.seq.to_le_bytes());
+        r[10..12].copy_from_slice(&self.applied.to_le_bytes());
+        r[12..16].copy_from_slice(&self.free.to_le_bytes());
+        r
+    }
+
+    pub const fn decode(r: &[u8; REPORT_LEN]) -> Result<Self, Error> {
+        if r[0] != cmd::DICT_WRITE {
+            return Err(Error::WrongCommand);
+        }
+        Ok(Self {
+            taken: u16_at(r, 4),
+            seq: u32_at(r, 6),
+            applied: u16_at(r, 10),
+            free: u32_at(r, 12),
+        })
+    }
+}
+
+/// The fields of a DictGet answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GetReply<'a> {
+    pub place: u8,
+    pub origin: u8,
+    pub seq: u32,
+    pub total: u16,
+    pub offset: u16,
+    pub piece: &'a [u8],
+}
+
+impl<'a> GetReply<'a> {
+    pub fn encode(&self, id: u8) -> Result<[u8; REPORT_LEN], Error> {
+        if self.piece.len() > GET_PIECE {
+            return Err(Error::TooLong);
+        }
+        let mut r = answer(cmd::DICT_GET, 0, code::OK, id);
+        r[4] = self.place;
+        r[5] = self.origin;
+        r[6..10].copy_from_slice(&self.seq.to_le_bytes());
+        r[10..12].copy_from_slice(&self.total.to_le_bytes());
+        r[12..14].copy_from_slice(&self.offset.to_le_bytes());
+        r[14] = self.piece.len() as u8;
+        r[15..15 + self.piece.len()].copy_from_slice(self.piece);
+        Ok(r)
+    }
+
+    pub fn decode(r: &'a [u8; REPORT_LEN]) -> Result<Self, Error> {
+        if r[0] != cmd::DICT_GET {
+            return Err(Error::WrongCommand);
+        }
+        let n = r[14] as usize;
+        if n > GET_PIECE {
+            return Err(Error::Malformed);
+        }
+        Ok(Self {
+            place: r[4],
+            origin: r[5],
+            seq: u32_at(r, 6),
+            total: u16_at(r, 10),
+            offset: u16_at(r, 12),
+            piece: &r[15..15 + n],
+        })
+    }
+}
+
+/// The fields of a DictList answer (`None`: no entry left).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ListEntry<'a> {
+    pub op: u8,
+    pub origin: u8,
+    pub seq: u32,
+    pub time: u32,
+    pub outline: Outline,
+    /// The whole text's length
+    pub total: u16,
+    /// Its start, as much as fits
+    pub text: &'a [u8],
+}
+
+/// Room for the text in a list answer after `n` strokes.
+pub const fn list_text_room(n: usize) -> usize {
+    REPORT_LEN - 19 - 4 * n
+}
+
+impl<'a> ListEntry<'a> {
+    pub fn encode(entry: Option<&Self>, id: u8) -> [u8; REPORT_LEN] {
+        let mut r = answer(cmd::DICT_LIST, 0, code::OK, id);
+        let Some(e) = entry else { return r };
+        let n = e.outline.len as usize;
+        let room = list_text_room(n).min(e.text.len());
+        r[4] = 1;
+        r[5] = e.op;
+        r[6] = e.origin;
+        r[7..11].copy_from_slice(&e.seq.to_le_bytes());
+        r[11..15].copy_from_slice(&e.time.to_le_bytes());
+        r[15] = e.outline.len;
+        r[16..18].copy_from_slice(&e.total.to_le_bytes());
+        r[18] = room as u8;
+        e.outline.write(&mut r[19..19 + 4 * n]);
+        r[19 + 4 * n..19 + 4 * n + room].copy_from_slice(&e.text[..room]);
+        r
+    }
+
+    pub fn decode(r: &'a [u8; REPORT_LEN]) -> Result<Option<Self>, Error> {
+        if r[0] != cmd::DICT_LIST {
+            return Err(Error::WrongCommand);
+        }
+        if r[4] == 0 {
+            return Ok(None);
+        }
+        let n = r[15] as usize;
+        if n == 0 || n > MAX_STROKES || r[18] as usize > list_text_room(n) {
+            return Err(Error::Malformed);
+        }
+        let at = 19 + 4 * n;
+        Ok(Some(Self {
+            op: r[5],
+            origin: r[6],
+            seq: u32_at(r, 7),
+            time: u32_at(r, 11),
+            outline: Outline::read(&r[19..], n)?,
+            total: u16_at(r, 16),
+            text: &r[at..at + r[18] as usize],
+        }))
+    }
+}
+
+/// A DictClear answer: the new seq.
+pub fn clear_reply(code: u8, id: u8, seq: u32) -> [u8; REPORT_LEN] {
+    let mut r = answer(cmd::DICT_CLEAR, 0, code, id);
+    r[4..8].copy_from_slice(&seq.to_le_bytes());
+    r
+}
+
+/// The seq of a DictClear answer.
+pub const fn clear_seq(r: &[u8; REPORT_LEN]) -> u32 {
+    u32_at(r, 4)
+}
+
+/// The answer to 0x8D: the stored settings' fingerprint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Fingerprint {
+    /// FNV-1a hash of the stored settings without calibration (`steno_common::store::settings_fingerprint`), 0 none.
+    pub crc: u32,
+    /// The stored image's sequence number.
+    pub image_seq: u32,
+    /// An image is stored.
+    pub stored: bool,
+}
+
+impl Fingerprint {
+    pub const fn request(id: u8) -> [u8; REPORT_LEN] {
+        let mut r = [0u8; REPORT_LEN];
+        r[0] = cmd::SETTINGS_FINGERPRINT;
+        r[1] = id;
+        r
+    }
+
+    pub fn encode(&self, id: u8) -> [u8; REPORT_LEN] {
+        let mut r = answer(cmd::SETTINGS_FINGERPRINT, 0, code::OK, id);
+        r[4..8].copy_from_slice(&self.crc.to_le_bytes());
+        r[8..12].copy_from_slice(&self.image_seq.to_le_bytes());
+        r[12] = u8::from(self.stored);
+        r
+    }
+
+    pub const fn decode(r: &[u8; REPORT_LEN]) -> Result<Self, Error> {
+        if r[0] != cmd::SETTINGS_FINGERPRINT {
+            return Err(Error::WrongCommand);
+        }
+        Ok(Self {
+            crc: u32_at(r, 4),
+            image_seq: u32_at(r, 8),
+            stored: r[12] & 1 != 0,
+        })
+    }
+}
+
+/// 0x8E, board to host: a stroke for keymux to translate while the brain's dictionary is being rewritten.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HandoffStroke {
+    pub bits: u32,
+    pub repeat: u8,
+    pub time_ms: u32,
+}
+
+impl HandoffStroke {
+    pub fn encode(&self) -> [u8; REPORT_LEN] {
+        let mut r = [0u8; REPORT_LEN];
+        r[0] = cmd::HANDOFF_STROKE;
+        r[2..6].copy_from_slice(&self.bits.to_le_bytes());
+        r[6] = self.repeat;
+        r[7..11].copy_from_slice(&self.time_ms.to_le_bytes());
+        r
+    }
+
+    pub const fn decode(r: &[u8; REPORT_LEN]) -> Result<Self, Error> {
+        if r[0] != cmd::HANDOFF_STROKE {
+            return Err(Error::WrongCommand);
+        }
+        Ok(Self {
+            bits: u32_at(r, 2),
+            repeat: r[6],
+            time_ms: u32_at(r, 7),
+        })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::many_single_char_names)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn items_round_trip_and_are_checked() {
+        let mut buf = [0u8; 200];
+        buf[..4].copy_from_slice(&1234u32.to_le_bytes());
+        let a = Item {
+            op: op::PUT,
+            origin: origin::HOST,
+            outline: Outline::new(&[0x123, 0x456]).unwrap(),
+            text: "café".as_bytes(),
+        };
+        let b = Item {
+            op: op::DELETE,
+            origin: origin::BOARD,
+            outline: Outline::new(&[0x9]).unwrap(),
+            text: b"",
+        };
+        let mut n = 4;
+        n += a.encode(&mut buf[n..]).unwrap();
+        n += b.encode(&mut buf[n..]).unwrap();
+        let (time, items) = batch_items(&buf[..n]).unwrap();
+        assert_eq!(time, 1234);
+        let got: Vec<Item<'_>> = items.map(Result::unwrap).collect();
+        assert_eq!(got, vec![a, b]);
+        // Broken: a metadata key, a delete with text, bad UTF-8, a cut item
+        for bad in [
+            Item {
+                outline: Outline::new(&[META]).unwrap(),
+                ..a
+            },
+            Item { text: b"x", ..b },
+            Item {
+                text: &[0xFF, 0xFE],
+                ..a
+            },
+        ] {
+            let mut buf = [0u8; 64];
+            let m = 4 + bad.encode(&mut buf[4..]).unwrap();
+            assert!(batch_items(&buf[..m]).is_err());
+        }
+        assert!(batch_items(&buf[..n - 1]).is_err());
+        assert_eq!(Outline::new(&[1; 11]), Err(Error::TooLong));
+    }
+
+    #[test]
+    fn requests_and_answers_round_trip() {
+        let o = Outline::new(&[1, 2, 3]).unwrap();
+        for req in [
+            Request::Status { id: 1, time: 99 },
+            Request::Write {
+                id: 2,
+                flags: write_flags::FIRST | write_flags::LAST,
+                piece: b"abc",
+            },
+            Request::Get {
+                id: 3,
+                offset: 49,
+                outline: o,
+            },
+            Request::List {
+                id: 4,
+                after: 7,
+                filter: filter::BOARD,
+            },
+            Request::Clear { id: 5, if_seq: 8 },
+        ] {
+            let r = req.encode().unwrap();
+            assert_eq!(Request::decode(&r).unwrap(), req);
+        }
+        let s = Status {
+            format: FORMAT,
+            seq: 5,
+            board_high: 4,
+            main_crc: 0xDEAD_BEEF,
+            ..Status::default()
+        };
+        assert_eq!(Status::decode(&s.encode(9)).unwrap(), s);
+        let e = ListEntry {
+            op: op::PUT,
+            origin: origin::BOARD,
+            seq: 3,
+            time: 10,
+            outline: Outline::new(&[5; MAX_STROKES]).unwrap(),
+            total: 100,
+            text: &[b'x'; 100],
+        };
+        let r = ListEntry::encode(Some(&e), 1);
+        let d = ListEntry::decode(&r).unwrap().unwrap();
+        assert_eq!(d.text.len(), list_text_room(MAX_STROKES));
+        assert_eq!((d.seq, d.total, d.outline), (3, 100, e.outline));
+        assert_eq!(
+            ListEntry::decode(&ListEntry::encode(None, 1)).unwrap(),
+            None
+        );
+        let a = answer(cmd::DICT_WRITE, 0, code::FULL, 7);
+        assert_eq!(head(&a), (crate::tagteam::status::BRAIN, code::FULL, 7));
+        let f = Fingerprint {
+            crc: 1,
+            image_seq: 2,
+            stored: true,
+        };
+        assert_eq!(Fingerprint::decode(&f.encode(0)).unwrap(), f);
+    }
+}

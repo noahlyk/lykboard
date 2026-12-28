@@ -24,7 +24,9 @@
 /// Report length (the vendor interface's).
 pub const REPORT_LEN: usize = 64;
 /// Version of the tag-team messages.
-pub const TAGTEAM_VERSION: u8 = 2;
+/// Version of the tag-team messages. 3: board sync (`docs/board-sync.md`): caps 7-10, commands 0x88-0x8E, status
+/// 19; a version-2 peer sets none of the new bits, nothing else changed.
+pub const TAGTEAM_VERSION: u8 = 3;
 
 pub mod cmd {
     pub const HELLO: u8 = 0x80;
@@ -38,6 +40,18 @@ pub mod cmd {
     /// request `[0x87, mode]` (0xFF: only ask), answer
     /// `[0x87, status, mode, detected OS ([`super::host_os`])]`.
     pub const UNICODE_MODE: u8 = 0x87;
+    /// The brain's dictionary overlay (`crate::dict`, relayed to the brain): status, write a batch, get an outline,
+    /// list entries by seq, clear.
+    pub const DICT_STATUS: u8 = 0x88;
+    pub const DICT_WRITE: u8 = 0x89;
+    pub const DICT_GET: u8 = 0x8A;
+    pub const DICT_LIST: u8 = 0x8B;
+    pub const DICT_CLEAR: u8 = 0x8C;
+    /// The board's stored settings fingerprint (`crate::dict::Fingerprint`), answered by the F723.
+    pub const SETTINGS_FINGERPRINT: u8 = 0x8D;
+    /// Board to host, unasked: a stroke for keymux while the brain's dictionary is rewritten
+    /// (`crate::dict::HandoffStroke`).
+    pub const HANDOFF_STROKE: u8 = 0x8E;
     /// The range this module owns.
     pub const FIRST: u8 = 0x80;
     pub const LAST: u8 = 0xBF;
@@ -97,6 +111,8 @@ pub mod status {
     pub const BRAIN: u8 = 17;
     /// The brain did not answer the step in time.
     pub const TIMEOUT: u8 = 18;
+    /// The brain's firmware does not have it (a dictionary overlay request to a brain without the link cap).
+    pub const UNSUPPORTED: u8 = 19;
 }
 
 /// Capability bits (6.1 step 2). A job runs only when both sides have its bit.
@@ -115,6 +131,15 @@ pub mod caps {
     pub const BRAIN_UPDATE: u32 = 1 << 5;
     /// The host may stream a recovery image into the brain's ROM loader.
     pub const ROM_LOADER: u32 = 1 << 6;
+    /// The brain's dictionary overlay answers 0x88-0x8C (version 3).
+    pub const DICT_OVERLAY: u32 = 1 << 7;
+    /// The board's typed output is final (it runs the owner's keymaps, layers, mod-taps): keymux backs off from its
+    /// keyboard (version 3).
+    pub const BOARD_KEYMAP: u32 = 1 << 8;
+    /// During a full dictionary push the board sends strokes to keymux (0x8E) instead of typing raw keys (version 3).
+    pub const STROKE_HANDOFF: u32 = 1 << 9;
+    /// The board answers 0x8D, its settings fingerprint (version 3).
+    pub const SETTINGS_SYNC: u32 = 1 << 10;
 }
 
 /// The capabilities both sides have.

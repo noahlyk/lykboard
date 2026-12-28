@@ -26,6 +26,8 @@ pub const MAGIC: u8 = 0xB7;
 /// Version of this frame format and its messages. Both chips refuse frames of another version. 2: [`Message::Host`],
 /// the name-lane flag in [`Message::SolverOffload`]. 3: the repeat kind in [`Message::Stroke`], [`Message::Keys`],
 /// [`Message::KeyUp`] and [`Message::SendEarly`].
+/// New kinds since 3 ([`Message::DictRequest`], [`Message::DictReply`]) are gated by a brain cap, not by the version: a
+/// version bump would stop the link until both chips are updated, and `brain flash` runs over this link.
 pub const LINK_VERSION: u8 = 3;
 /// Header bytes before the payload.
 pub const HEADER_LEN: usize = 10;
@@ -83,6 +85,9 @@ pub mod caps {
     /// The lexicon partition (above 16 MB of flash) can be written over the link: set only when the brain's flash
     /// driver uses 4-byte commands there. Without it `lexicon push` is refused before anything is sent.
     pub const LEXICON_UPDATE: u32 = 1 << 5;
+    /// The brain has a dictionary overlay and answers [`super::Message::DictRequest`] (`docs/board-sync.md`). The F723
+    /// sends that kind only to a brain with this bit.
+    pub const DICT_OVERLAY: u32 = 1 << 6;
 }
 
 /// The partitions a [`Message::PartBegin`] can write.
@@ -230,8 +235,12 @@ pub enum Message<'a> {
     PartAbort { part: Part },
     /// keymux's answer to a [`Message::SolverOffload`], relayed: the text, or empty for none.
     OffloadAnswer { for_seq: u16, text: &'a [u8] },
+    /// A dictionary overlay request from the host (`crate::dict`, tag-team 0x88-0x8C), the whole 64-byte report.
+    DictRequest { report: &'a [u8] },
 
     // --- Brain to F723 ---
+    /// The brain's answer to a [`Message::DictRequest`]: the whole 64-byte report for the host.
+    DictReply { report: &'a [u8] },
     /// The answer to [`Message::KeyUp`]: `send` the stroke now, with keys still down.
     SendEarly { stroke: u32, send: bool },
     /// Answer to [`Message::Hello`]: capabilities, the brain's firmware version, the running slot, the solver blob
@@ -292,6 +301,8 @@ mod kind {
     pub const PART_COMMIT: u8 = 0x22;
     pub const PART_ABORT: u8 = 0x23;
     pub const OFFLOAD_ANSWER: u8 = 0x24;
+    pub const DICT_REQUEST: u8 = 0x25;
+    pub const DICT_REPLY: u8 = 0x96;
     pub const HELLO_REPLY: u8 = 0x90;
     pub const OUTPUT: u8 = 0x91;
     pub const COMMAND: u8 = 0x92;
@@ -428,6 +439,8 @@ impl Message<'_> {
             Self::PartCommit { .. } => kind::PART_COMMIT,
             Self::PartAbort { .. } => kind::PART_ABORT,
             Self::OffloadAnswer { .. } => kind::OFFLOAD_ANSWER,
+            Self::DictRequest { .. } => kind::DICT_REQUEST,
+            Self::DictReply { .. } => kind::DICT_REPLY,
             Self::HelloReply { .. } => kind::HELLO_REPLY,
             Self::Output { .. } => kind::OUTPUT,
             Self::Command { .. } => kind::COMMAND,
@@ -503,6 +516,12 @@ impl Message<'_> {
             Self::OffloadAnswer { for_seq, text } => {
                 w.u16(for_seq)?;
                 w.put(text)?;
+            }
+            Self::DictRequest { report } | Self::DictReply { report } => {
+                if report.len() != crate::tagteam::REPORT_LEN {
+                    return Err(Error::TooLong);
+                }
+                w.put(report)?;
             }
             Self::HelloReply {
                 caps,
@@ -667,6 +686,17 @@ pub fn decode(frame: &[u8; FRAME_LEN]) -> Result<(Header, Message<'_>), Error> {
             for_seq: r.u16()?,
             text: r.rest(),
         },
+        kind::DICT_REQUEST | kind::DICT_REPLY => {
+            let report = r.rest();
+            if report.len() != crate::tagteam::REPORT_LEN {
+                return Err(Error::Malformed);
+            }
+            if frame[2] == kind::DICT_REQUEST {
+                Message::DictRequest { report }
+            } else {
+                Message::DictReply { report }
+            }
+        }
         kind::HELLO_REPLY => Message::HelloReply {
             caps: r.u32()?,
             slot: r.u8()?,

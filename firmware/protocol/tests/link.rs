@@ -107,6 +107,12 @@ fn every_message_round_trips() {
             for_seq: 5,
             text: b"computer",
         },
+        Message::DictRequest {
+            report: &[0x89; tagteam::REPORT_LEN],
+        },
+        Message::DictReply {
+            report: &[0x8B; tagteam::REPORT_LEN],
+        },
         Message::HelloReply {
             caps: 3,
             slot: 1,
@@ -591,4 +597,38 @@ fn esp_rom_packets_frame_and_parse() {
     let r = Response::parse(&refused).unwrap();
     assert_eq!((r.ok(), r.error, r.md5), (false, 5, None));
     assert_eq!(esp_rom::checksum(&[]), 0xEF);
+}
+
+#[test]
+fn dictionary_reports_travel_whole_or_not_at_all() {
+    let mut frame = [0u8; FRAME_LEN];
+    let short = Message::DictRequest { report: &[1; 10] };
+    assert!(
+        short
+            .encode(
+                Header {
+                    seq: 1,
+                    ack: 0,
+                    flags: 0
+                },
+                &mut frame
+            )
+            .is_err()
+    );
+    let r = [7u8; tagteam::REPORT_LEN];
+    Message::DictReply { report: &r }
+        .encode(
+            Header {
+                seq: 2,
+                ack: 1,
+                flags: 0,
+            },
+            &mut frame,
+        )
+        .unwrap();
+    // A length that is not a report's is refused (the CRC fixed up after the change)
+    frame[8] = 63;
+    let crc = steno_protocol::crc::crc32(&frame[..FRAME_LEN - 4]);
+    frame[FRAME_LEN - 4..].copy_from_slice(&crc.to_le_bytes());
+    assert!(decode(&frame).is_err());
 }
