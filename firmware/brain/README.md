@@ -201,7 +201,7 @@ die of the command just sent.
   deadline check).
 - Recovery: the F723 holds GPIO0 low and pulses EN (`lykboard_board::brain_link`), the brain starts in its mask-ROM
   loader, and the host streams an image through the F723's USART2 on PD5 / PD6 (vendor HID 0x85, `lykboard-calib
-  brain recover target/brain-merged.bin`: SLIP, sync, optional baud change, flash begin / data / end, `otadata` erased so it
+  brain recover target/brain-merged.bin`: SLIP, sync, optional baud change, flash begin / data, an MD5 check (no flash end), `otadata` erased so it
   boots the first slot). The ROM loader cannot be erased, so the brain cannot be bricked. Image: `make brain-image`.
 - Manual ROM loader (adapter on J400 pads 9 / 10): F723 built `--no-default-features`, hold J400 pad 7 (`BRAIN_BOOT`) to
   GND, then connect pad 8 (`BRAIN_EN`) to +3V3B (C421). R400 only pulls EN **down**: remove the wire to reset. Never

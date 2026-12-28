@@ -745,11 +745,8 @@ pub fn recover(
             rom.write(OTADATA.0, &blank, &mut |n| progress("otadata", n))?;
             rom.verify(OTADATA.0, &blank)?;
         }
-        rom.command(
-            esp_rom::op::FLASH_END,
-            |out| esp_rom::flash_end(false, &mut |b| out(b)),
-            Duration::from_secs(2),
-        )?;
+        // No FLASH_END: the ESP32-S3 ROM refuses it after the SPI_FLASH_MD5 check (error 0x06, seen on the real
+        // board 2026-12-28), esptool sends none, and the board's reset (RomOp::Exit) ends the session
         Ok(())
     })();
     // Always let the brain go back to a normal boot
@@ -1003,7 +1000,11 @@ mod tests {
                             _ => ok = false,
                         }
                     }
-                    esp_rom::op::FLASH_END => self.ended = true,
+                    // Like the real ROM: refused once an MD5 check ended the write
+                    esp_rom::op::FLASH_END => {
+                        ok = self.writing.is_some();
+                        self.ended = true;
+                    }
                     esp_rom::op::WRITE_REG => {
                         ok = data.len() == 16;
                         let (addr, value) = (word(0), word(1));
@@ -1020,6 +1021,7 @@ mod tests {
                         let (at, n) = (word(0) as usize, word(1) as usize);
                         let digest: [u8; 16] = md5::Md5::digest(&self.flash[at..at + n]).into();
                         esp_rom::md5_response(&digest, &mut |b| self.out.push(b));
+                        self.writing = None;
                         continue;
                     }
                     _ => ok = false,
@@ -1564,7 +1566,7 @@ mod tests {
                     .iter()
                     .all(|&b| b == 0xFF)
             );
-            assert!(rom.ended);
+            assert!(!rom.ended);
             assert_eq!(rom.baud, baud);
             assert!(!sim.tt.borrow().rom_active());
         }
