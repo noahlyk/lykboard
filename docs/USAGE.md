@@ -707,13 +707,17 @@ presses, and once it is sure it **locks in**: the values are saved and the key s
   any press past them, the range at least three quarters of the board's typical one, the rest noise and the held-down
   noise measured. The key then keeps the median of its deepest presses, plus its noise and spring speed, and the board
   saves them: batched (it waits a minute for the keys that lock in with it, saves at most every 10 minutes and 12
-  times a power-up, never while a key is down). After a replug the key is calibrated straight away. `calib learn`
+  times a power-up, only after 5 s with no key down: a save stalls the keyboard for a fraction of a second). After a
+  replug the key is calibrated straight away. `calib learn`
   says what a key still waits for.
-- **Unlocking** happens only when a locked key fails you: 3 clear presses in a row that did not type, 2 presses the
-  other way, or a rest that has moved for good (half a minute at the drift limit) send it back to learning, sized so
-  those presses type. A press that typed never unlocks a key. When 3 of your last 8 presses go more than an eighth
-  past a locked key's range (it was locked shallow), the range grows, an eighth at most per press, and is saved again.
-  A manual calibration is watched the same way.
+- **Unlocking** happens only when a key the board locked in itself fails you: 3 presses in a row that went clearly
+  past its actuation point (judged on the board's typical key) and did not type, 2 presses the other way, or a rest
+  half a minute at the drift limit send it back to learning, sized so those presses type. Brushes and half presses
+  never count, and a press that typed never unlocks a key. A stored or manual calibration (every calibrated key
+  after a replug) is never thrown away by presses: `calib learn` says "calibration no longer fits" instead; calibrate
+  or `calib wipe` that key. When 3 of your last 8 presses go more than an eighth past a locked key's range (it was
+  locked shallow), the range grows, an eighth at most per press, and is saved again. The rest level follows
+  temperature drift but never more than an eighth of the travel from the calibrated one.
 - **Noise sets the thresholds.** Each calibrated key's measured rest noise raises its top dead zone, rapid-trigger
   sensitivity, release hysteresis and actuation to what its noise needs (never lowers them, wired and wireless), so
   noise cannot actuate or chatter.
@@ -721,7 +725,9 @@ presses, and once it is sure it **locks in**: the values are saved and the key s
   them. The manual `calib calibrate` still works and writes the same store. Ending it early is a **partial save**:
   once the hands-off rest step has finished, the page's Cancel button reads Partial save, and it, `Ctrl+C` in
   `calib calibrate` and `calib calibrate save` keep the rest level and rest noise of every key and the bottom of every
-  key whose press finished (pressed to the bottom and leant on; a key only tapped keeps its old bottom). Every other
+  key whose press finished (pressed to the bottom and leant on; a key only tapped keeps its old bottom). A key whose
+  new rest is noisy (over 48 counts) or moved more than an eighth of its travel (a hand near it) keeps its stored
+  rest and is not counted in "rest for N keys". Every other
   key keeps its stored calibration (a key still learning keeps learning); nothing else is overwritten. Both say what
   was kept ("Partial save: rest for 76 keys, bottom for 12; the rest keep their old calibration"). Cancelled during
   the countdown or the rest step, nothing is saved. If too many keys never register, the page and `calib calibrate`

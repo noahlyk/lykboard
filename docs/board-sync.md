@@ -82,7 +82,9 @@ settings.
 | 0x8D | SettingsFingerprint | `[1]` id | `[1]` status `[2]` 0 `[3]` id `[4..8]` fingerprint `[8..12]` the stored image's sequence number `[12]` flags (bit 0 an image is stored) |
 
 The fingerprint is a 32-bit FNV-1a hash over the newest stored settings image's profile, keymap, LED and knob pages and its
-board setting and flag bytes, without the calibration page (`steno_common::store::settings_fingerprint`); 0 when
+board setting and flag bytes, without the calibration page and without the knob page's measured spring speeds and CRC
+(the range learner writes speeds as keys lock in; they are measurements, not settings)
+(`steno_common::store::settings_fingerprint`); 0 when
 nothing is stored (not a CRC-32: each page ends in its own CRC-32, and a CRC-32 over data followed by its CRC is the
 same for any data). It changes with every save that changes a setting, from any source (keymux, `lykboard-calib`, a
 key on the board, the recovery combo), and not with RAM-only edits (keymux always saves).
