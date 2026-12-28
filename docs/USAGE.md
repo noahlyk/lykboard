@@ -687,7 +687,7 @@ calib wipe R1C1 T2  # these keys learn again (lock in again on their own); `cali
 calib status        # per key; a clipping margin near 0 = sensor saturates
 calib info          # firmware version, calibration state, scan time
 calib calibrate     # optional fast path: hands off about 4 s, press every key to the bottom once, then flick keys
-calib calibrate save  # end a running calibration early: store the keys done so far, leave the others as they were
+calib calibrate save  # partial save of a running calibration: every rest, the bottoms of keys pressed and leant on
 calib reset         # erase the calibration (same as `calib wipe` for every key)
 ```
 
@@ -718,10 +718,14 @@ presses, and once it is sure it **locks in**: the values are saved and the key s
   sensitivity, release hysteresis and actuation to what its noise needs (never lowers them, wired and wireless), so
   noise cannot actuate or chatter.
 - `calib wipe KEY...` sends keys back to learning (stored at once); `calib wipe` with no key, or `calib reset`, all of
-  them. The manual `calib calibrate` still works and writes the same store. Ending it early keeps what you did:
-  `calib calibrate save` (or Save on the WebHID page) stores the keys pressed in that run and leaves every other key
-  as it was (its calibration, or learning); if too many keys never register, `calib calibrate` does the same. Cancel
-  (or `Ctrl+C`) still discards the run.
+  them. The manual `calib calibrate` still works and writes the same store. Ending it early is a **partial save**:
+  once the hands-off rest step has finished, the page's Cancel button reads Partial save, and it, `Ctrl+C` in
+  `calib calibrate` and `calib calibrate save` keep the rest level and rest noise of every key and the bottom of every
+  key whose press finished (pressed to the bottom and leant on; a key only tapped keeps its old bottom). Every other
+  key keeps its stored calibration (a key still learning keeps learning); nothing else is overwritten. Both say what
+  was kept ("Partial save: rest for 76 keys, bottom for 12; the rest keep their old calibration"). Cancelled during
+  the countdown or the rest step, nothing is saved. If too many keys never register, the page and `calib calibrate`
+  do a partial save the same way. The last key gets the same 1.5 s lean as the others before a full save.
 
 A key whose plug-in reading is not a fitted sensor's (below 1300 or above 2648 counts, or noisier than 48 counts) is
 `DISABLED` until the next plug-in. A key held down while plugging in stays silent until it is let go (or has sat still
@@ -794,8 +798,10 @@ sends no keys, mouse or steno to the computer, so you can press everything witho
 typing" when you switch to another tab or window, disconnect or leave the page. If the tab crashes, the board ends dry
 mode by itself 2 s after the last beat, and a USB reset or replug clears it. Dry mode is RAM only and changes no key
 settings. From a terminal: `lykboard-calib dry on [--seconds N]`, `dry off`, `dry status`. **Calibrate** starts at
-once, with no dialog: hands off for 3 s, then every key to the bottom. **Cancel** works at every step, including the 3 s
-countdown, and tells the board to stop; nothing is saved.
+once, with no dialog: hands off for 3 s, then every key to the bottom. **Cancel** works during the 3 s countdown and the
+rest measurement: it tells the board to stop and nothing is saved ("Cancelled, nothing saved"). After that the button
+reads **Partial save**: it keeps every key's rest and the bottom of each key pressed and leant on, says so, and every
+other key keeps its old calibration.
 
 ## Everything else
 
