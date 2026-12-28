@@ -51,6 +51,12 @@ Timing of a single press (no extra delay on top):
   the 3 s, or the cable pulled) leaves a half-written dictionary that the brain still opens: push it again before
   you write steno. On the cell the button cuts the power in hardware, so nothing can wait there.
 - Plugging or unplugging restarts the keyboard after the same wait.
+- **Supply dips** (the cell cut by a press while the chip still runs, a weak cell): when the 3.3 V rail falls below
+  2.85 to 2.99 V the F723 locks its flash, drops to 16 MHz, turns the LEDs off and waits; once the rail is back
+  above 2.96 to 3.10 V for 50 ms it restarts (about the same as a replug). Below that it stays waiting until the
+  chip's own power-down reset at about 1.7 V. So a dip never runs the 216 MHz code or a flash write out of spec
+  (both need 2.7 V). No option byte is changed: the chip's brown-out reset stays as shipped (off). Host-tested
+  logic, **not tried on a board**.
 
 ## Typing (boot default)
 

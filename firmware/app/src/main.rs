@@ -124,6 +124,11 @@ bind_interrupts!(struct Irqs {
     OTG_HS => InterruptHandler;
 });
 
+// The brown-out guard (`lykboard_board::pvd`, `steno_common::pvd`).
+bind_interrupts!(struct PvdIrqs {
+    PVD => lykboard_board::pvd::InterruptHandler;
+});
+
 #[cfg(feature = "wireless")]
 bind_interrupts!(struct RadioIrqs {
     UART8 => embassy_stm32::usart::BufferedInterruptHandler<embassy_stm32::peripherals::UART8>;
@@ -292,6 +297,9 @@ async fn main(spawner: Spawner) {
     diag::boot();
     // From here on a hang resets the board. The scan task feeds it; so does every flash erase.
     watchdog::start(p.IWDG);
+    // Brown-out guard before any flash write: below about 2.9 V lock the flash, drop to the HSI and wait for a good
+    // supply, then reset (`steno_common::pvd`). Not armed when the supply already reads low here.
+    let _ = lykboard_board::pvd::enable(PvdIrqs);
     lykboard_board::pins::park_unused();
     #[cfg(feature = "wireless")]
     lykboard_board::wireless::init();

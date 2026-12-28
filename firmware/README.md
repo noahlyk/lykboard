@@ -148,6 +148,13 @@ cargo fmt --all --check
 cargo fw-poc-build                           # the temporary one-key image (docs/poc-one-key.md); fw-poc-clippy, fw-poc-flash
 ```
 
+- Brown-out guard (`common/src/pvd.rs`, `board/src/pvd.rs`): the app turns on the F723's programmable voltage
+  detector at PLS 6 (trips at 2.85 to 2.99 V falling, clears at 2.96 to 3.10 V, DS11853 Table 22): worst case 150 mV
+  above the 2.7 V that 216 MHz with 7 wait states and 32-bit flash writes need, and 150 mV below the AP2114H's lowest
+  3.25 V. Its interrupt (priority 0) locks the flash controller, switches the core to the HSI, turns LED_EN off,
+  feeds the watchdog and resets once VDD has been good for 50 ms. Not armed when VDD already reads low at boot (the
+  next boot checks again). No option bytes are written; BOR stays as shipped. The bootloader and the PoC image do not
+  use it.
 - USB serial number: `LYK-` and the STM32's 96-bit unique ID in hex, 28 characters (`usb_ids::serial`; for example
   `LYK-2C0041001251333431383739`). The same in the app, the PoC image and the bootloader and across every firmware
   version, so each board keeps one identity (keymux keys its back-off and sync state by it, `../docs/board-sync.md`).

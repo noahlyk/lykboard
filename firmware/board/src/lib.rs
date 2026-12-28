@@ -6,6 +6,7 @@
 //! - `bootkey`: reads the bootloader key once, straight after reset, before any HAL set-up.
 //! - `leds`: the LED chain's SPI1 data line and the LED_EN load switch.
 //! - `pins`: unused pins to analog mode.
+//! - `pvd`: the brown-out guard on the programmable voltage detector (no option bytes).
 //! - `boot_request`: the RAM word that asks the bootloader to stay in DFU mode after a reset.
 //! - `watchdog`: the independent watchdog and the crash counter.
 //! - `swd` (feature `wireless`): the SWD port to the radio module, for flashing it from the F723.
@@ -44,6 +45,7 @@ pub mod leds;
 #[cfg(feature = "led-stb")]
 pub mod leds_tim;
 pub mod pins;
+pub mod pvd;
 #[cfg(feature = "wireless")]
 pub mod swd;
 pub mod usb;
