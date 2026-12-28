@@ -64,6 +64,8 @@ struct Rig {
     /// Seq of the brain's last frame, to acknowledge
     brain_seq: u16,
     got: Vec<Got>,
+    /// Each status's detail, in order
+    details: Vec<u16>,
 }
 
 const ID: Identity<'static> = Identity {
@@ -101,6 +103,7 @@ impl Rig {
             seq: 0,
             brain_seq: 0,
             got: Vec::new(),
+            details: Vec::new(),
         };
         r.send(&Message::Hello { caps: 0, fw: b"f" });
         r
@@ -114,7 +117,10 @@ impl Rig {
         let (h, m) = decode(&out).unwrap();
         match m {
             Message::Ack { of_seq, code } => self.got.push(Got::Ack(of_seq, code)),
-            Message::Status { state, .. } => self.got.push(Got::Status(state)),
+            Message::Status { state, detail, .. } => {
+                self.got.push(Got::Status(state));
+                self.details.push(detail);
+            }
             Message::Command { .. } => self.got.push(Got::Command),
             Message::Output { text, .. } => {
                 self.got
@@ -361,4 +367,25 @@ fn the_brain_restarts_anyway_when_the_ack_cannot_be_delivered() {
     let at = r.now;
     assert!(!r.session.reboot_due(at + REBOOT_GRACE_MS - 1));
     assert!(r.session.reboot_due(at + REBOOT_GRACE_MS));
+}
+
+#[test]
+fn the_longest_hold_up_of_the_loop_is_in_the_status() {
+    let mut r = Rig::new();
+    r.pump(4);
+    r.details.clear();
+    // Short: kept, not reported on its own
+    r.session.held_up(40, &ID, r.now);
+    r.pump(4);
+    assert!(r.details.is_empty(), "{:?}", r.details);
+    assert_eq!(r.session.longest_held_up(), 40);
+    // Long: a status at once
+    r.session.held_up(2500, &ID, r.now);
+    r.pump(4);
+    assert_eq!(r.details, [2500]);
+    // Never down
+    r.session.held_up(300, &ID, r.now);
+    r.pump(4);
+    assert_eq!(r.details, [2500]);
+    assert_eq!(r.session.longest_held_up(), 2500);
 }

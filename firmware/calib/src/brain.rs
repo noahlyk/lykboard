@@ -265,7 +265,8 @@ pub fn status_text(w: &dyn Wire) -> Result<String, String> {
         );
         let _ = writeln!(
             out,
-            "state {state} (detail {}), app slot {}, firmware {}",
+            "state {state} (detail {}: the longest the brain's loop was held up, ms, on firmware after 29b849c), \
+             app slot {}, firmware {}",
             s.detail,
             s.slot,
             String::from_utf8_lossy(s.fw)

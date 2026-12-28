@@ -35,6 +35,9 @@ pub const LINK_SILENT_MS: u32 = 3_000;
 pub const REBOOT_GRACE_MS: u32 = 1_000;
 /// Bytes of a commit's CRC pass read per [`Session::service`] call (about a millisecond of flash).
 pub const VERIFY_BYTES: u32 = 16 << 10;
+/// A new longest hold-up of the brain's loop from this many ms on is reported in a status at once
+/// ([`Session::held_up`]).
+pub const HELD_UP_REPORT_MS: u32 = 100;
 
 /// What the brain knows about itself, for its hello reply.
 #[derive(Clone, Copy, Debug)]
@@ -60,6 +63,8 @@ pub struct Session {
     /// A lexicon update wrote (or erased) its partition: the solver stays paused until the restart opens what is
     /// there, even when the update failed or was given up
     lexicon_rewritten: bool,
+    /// The longest the glue's loop was held up since the start, in ms (the status's `detail`)
+    longest_ms: u32,
 }
 
 impl Session {
@@ -98,9 +103,25 @@ impl Session {
         self.link.send(Out::Status {
             state,
             slot: id.slot,
-            detail: 0,
+            detail: u16::try_from(self.longest_ms).unwrap_or(u16::MAX),
             uptime_ms: now,
         });
+    }
+
+    /// The glue's loop could not serve the link for `ms` (a flash erase, a long read of the solver): kept when it is
+    /// the longest yet, and reported at once from [`HELD_UP_REPORT_MS`].
+    pub fn held_up(&mut self, ms: u32, id: &Identity<'_>, now: u32) {
+        if ms > self.longest_ms {
+            self.longest_ms = ms;
+            if ms >= HELD_UP_REPORT_MS {
+                self.status(id, now);
+            }
+        }
+    }
+
+    /// The longest hold-up of the glue's loop since the start, in ms.
+    pub const fn longest_held_up(&self) -> u32 {
+        self.longest_ms
     }
 
     /// Between transfers (the glue calls it while it waits for the F723 to clock): the next piece of a commit's CRC

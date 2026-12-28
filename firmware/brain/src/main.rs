@@ -259,6 +259,7 @@ async fn main(_spawner: Spawner) {
             // the F723 has the ack while the brain reads, and waits patiently for the answer
             if brain.reading_slow() {
                 session.work(&mut brain, now);
+                session.held_up(now_ms().wrapping_sub(now), &identity, now_ms());
             }
             if session.reboot_due(now) {
                 esp_hal::system::software_reset();
@@ -279,7 +280,10 @@ async fn main(_spawner: Spawner) {
                 &incoming[..8]
             );
         }
-        session.on_frame(&mut brain, &mut store.data, &identity, now_ms(), &incoming);
+        let began = now_ms();
+        session.on_frame(&mut brain, &mut store.data, &identity, began, &incoming);
+        // A flash erase or write of an update holds the loop up: how long at most is in the status
+        session.held_up(now_ms().wrapping_sub(began), &identity, now_ms());
     }
 }
 
