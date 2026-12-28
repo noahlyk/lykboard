@@ -1,7 +1,9 @@
 //! Effects and state: a pure function of time, key states and the keyboard's state (no hardware, no clock of its own).
 //!
-//! Call order per frame: [`Engine::begin`] once (fades, idle, power request), then [`Engine::render`] for every LED
-//! (in slices if the caller wants to yield between them), then [`Engine::finish`] (gamma and the current cap).
+//! Call order per frame: [`Engine::begin`] once (fades, idle, power request), then [`Engine::render16`] for every LED
+//! (in slices if the caller wants to yield between them), then [`Engine::finish16`] (the current cap, counted for the
+//! dither). The result is in 1/256 counts; [`crate::dither::Dither`] sends it as 8-bit frames. [`Engine::render`] and
+//! [`Engine::finish`] are the same frame rounded to 8 bits (tests and tools).
 //!
 //! What the keys show, lowest to highest priority:
 //! 1. the mode's base (profile colour: steady, dim, breathing or dark; or an ambient effect from each LED's position,
@@ -17,8 +19,8 @@
 //! 5. calibration while it runs: each key is red until done, then green
 //! 6. alerts (error: red 4 Hz, DFU: white/blue 8 Hz) and the host's test patterns, over everything
 //!
-//! In the steno slot the base (1) is [`crate::steno_look`]: only the steno keys lit, the stroke being built in white
-//! (keys that are not steno keys stay dark, without glow or modifier white).
+//! In the steno slot the base (1) is [`crate::steno_look`]: only the steno keys lit, in keymux's overlay colours, the
+//! stroke being built at their full level (keys that are not steno keys stay dark, without glow or modifier white).
 //!
 //! The depth view ([`Inputs::depth_view`], off unless asked for) replaces 1-4 (the calibration-needed indicator
 //! too): every key shows its own travel, red at rest to green at the bottom ([`depth_colour`]), or a dim blue when it
@@ -26,11 +28,11 @@
 //! lasts (the settings, the glow tails), so leaving it shows exactly what would have shown without it.
 
 use crate::NUM_LEDS;
-use crate::color::{Frame, Rgb};
+use crate::color::{Frame, Frame16, Rgb};
 use crate::config::{LedConfig, Mode, SLOTS};
 use crate::fx::{self, Pos, Ripples};
 use crate::power;
-use crate::steno_look::{self, Look, StenoLook};
+use crate::steno_look::{Look, StenoLook};
 
 /// One bit per LED, chain order.
 pub type Mask = u128;
@@ -511,7 +513,7 @@ impl Engine {
         }
     }
 
-    /// Colours of LEDs `first..last` into `out`: final values (gamma and brightness applied), before the cap.
+    /// Colours of LEDs `first..last` into `out`, rounded to 8 bits ([`Self::render16`] without the fraction).
     pub fn render(
         &mut self,
         cfg: &LedConfig,
@@ -519,6 +521,23 @@ impl Engine {
         first: usize,
         last: usize,
         out: &mut Frame,
+    ) {
+        let mut hi = Frame16::BLACK;
+        self.render16(cfg, inp, first, last, &mut hi);
+        for i in first..last.min(NUM_LEDS) {
+            out.0[i] = hi.0[i].rounded();
+        }
+    }
+
+    /// Colours of LEDs `first..last` into `out`: final values (gamma and brightness applied) in 1/256 counts, before
+    /// the cap.
+    pub fn render16(
+        &mut self,
+        cfg: &LedConfig,
+        inp: &Inputs,
+        first: usize,
+        last: usize,
+        out: &mut Frame16,
     ) {
         let ctx = self.ctx;
         let steno = self.steno.frame(cfg, inp.slot, ctx.now);
@@ -550,12 +569,29 @@ impl Engine {
                 led_colour(cfg, inp, &self.ripples, s, i, g, ctx.now, ctx.cal_t)
             };
             // gamma and the brightness in one step, the colour as a whole (`gamma::scale_lit`)
-            out.0[i] = crate::gamma::scale_lit(c, if overlay { ctx.k_overlay } else { ctx.k });
+            out.0[i] = crate::gamma::scale_lit16(c, if overlay { ctx.k_overlay } else { ctx.k });
         }
     }
 
-    /// The current cap, on the finished frame. Returns the estimated current in mA after the cap. (The firmware does the
-    /// same in slices with the four functions below.)
+    /// The current cap on the finished frame in 1/256 counts, so that every dithered frame of it stays under the cap
+    /// (`power::factor16`). Returns the estimated current of the brightest dithered frame in mA. (The firmware does the
+    /// same in slices: `power::range_load`, [`Self::cap16`], `power::scale16_range`, [`Self::done`].)
+    pub fn finish16(&mut self, cfg: &LedConfig, out: &mut Frame16) -> u32 {
+        let load = power::range_load(out, 0, NUM_LEDS);
+        let k = self.cap16(cfg, load);
+        let after = power::scale16_range(out, 0, NUM_LEDS, k);
+        self.done(after.peak_ua())
+    }
+
+    /// The factor that keeps every dithered frame of a frame with `load` under the cap ([`power::FULL`] = none). The
+    /// status keeps it in 256ths.
+    pub fn cap16(&mut self, cfg: &LedConfig, load: power::Load) -> u32 {
+        let k = power::factor16(load, u32::from(cfg.cap_ma));
+        self.last_limit = k >> 8;
+        k
+    }
+
+    /// The current cap on an 8-bit frame ([`Self::render`]'s). Returns the estimated current in mA after the cap.
     pub fn finish(&mut self, cfg: &LedConfig, out: &mut Frame) -> u32 {
         let total = self.gamma_range(out, 0, NUM_LEDS);
         let k = self.cap(cfg, total);
@@ -711,7 +747,7 @@ fn led_colour(
     let stroking = steno.filter(|_| inp.layer == Layer::Base);
     if let Some(s) = steno {
         let breathing = (inp.brain == Brain::Down).then(|| breath(now));
-        base = s.rest(b, col, breathing);
+        base = s.rest(b, breathing);
     }
     let glow = if stroking.is_some() { 0 } else { glow };
     let mut hot = col.mix(Rgb::WHITE, 128);
@@ -752,7 +788,7 @@ fn led_colour(
     let mut c = base.add(hot.scale(((u32::from(glow) * 255) / 1000) as u8));
     if let Some(s) = stroking {
         if s.chord & b != 0 {
-            c = c.mix(steno_look::CHORD, s.weight);
+            c = c.mix(s.lit(b), s.weight);
         }
     } else if inp.mod_keys & b != 0 && inp.pressed & b != 0 {
         c = Rgb::WHITE;

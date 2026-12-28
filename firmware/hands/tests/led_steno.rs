@@ -12,10 +12,12 @@ use steno_common::ledmap::{LED_COUNT, led_of, mask_by_led};
 use steno_common::ledsvc::{LedService, roles};
 use steno_hands::capture::StenoMap;
 use steno_hands::lights::steno_keys;
-use steno_leds::color::{Frame, Rgb};
+use steno_leds::color::{Frame, Frame16, Rgb, Rgb16};
 use steno_leds::config::{LedConfig, Mode, PAGE_LEN};
 use steno_leds::engine::{Alert, CalState, Mask, Plan, Usb, bit};
-use steno_leds::steno_look::{FADE_MS, HOLD_MS, StenoKeys};
+use steno_leds::steno_look::{
+    FADE_MS, Group, HOLD_MS, IDLE_LEVEL, NUMBER_LEVEL, OVERLAY_SRGB, PALETTE, StenoKeys,
+};
 
 const STENO: u8 = 2;
 
@@ -61,6 +63,25 @@ impl Rig {
         (plan, f)
     }
 
+    /// One frame in 1/256 counts (what the firmware renders and dithers), capped for the dither.
+    fn frame16(&mut self) -> Frame16 {
+        self.now += 16;
+        self.s.sample(&[0; NUM_KEYS]);
+        self.s.begin(self.now);
+        let mut f = Frame16::BLACK;
+        self.s.render16(0, LED_COUNT, &mut f);
+        self.s.finish16(&mut f);
+        f
+    }
+
+    fn run16(&mut self, ms: u32) -> Frame16 {
+        let mut f = Frame16::BLACK;
+        for _ in 0..ms.div_ceil(16) {
+            f = self.frame16();
+        }
+        f
+    }
+
     fn run(&mut self, ms: u32) -> Frame {
         let mut f = Frame::BLACK;
         for _ in 0..ms.div_ceil(16) {
@@ -82,17 +103,17 @@ impl Rig {
 fn the_lit_keys_are_the_steno_maps_keys_in_their_groups() {
     let k = keys();
     assert_eq!(k.all(), mask_by_led(|i| StenoMap::LYK.is_steno(i)));
-    for (a, b) in [
-        (k.consonant, k.vowel),
-        (k.consonant, k.star),
-        (k.consonant, k.number),
-        (k.vowel, k.star),
-        (k.vowel, k.number),
-        (k.star, k.number),
-    ] {
-        assert_eq!(a & b, 0);
+    let groups = [k.left, k.vowel, k.right, k.star, k.number];
+    for (i, a) in groups.iter().enumerate() {
+        assert_ne!(*a, 0);
+        for b in &groups[i + 1..] {
+            assert_eq!(a & b, 0);
+        }
     }
-    assert_eq!(k.vowel, mask(&["T1", "T2", "T3", "T4", "R3C2"]));
+    assert_eq!(k.vowel, mask(&["T1", "T2", "T3", "T4"]));
+    // `ə` (Q) is drawn in the left hand's colour on keymux's overlay (`extra_colors: {"ə": Left}`)
+    assert_ne!(k.left & bit(led("R3C2")), 0, "ə is in the left group");
+    assert_ne!(k.left & bit(led("R4C2")), 0, "S- (A)");
     assert_eq!(k.star, mask(&["R3C6", "R4C6", "R3C7", "R4C7"]));
     assert_eq!(k.number & bit(led("R5C2")), bit(led("R5C2")), "Z is a #");
 }
@@ -129,18 +150,21 @@ fn a_stroke_stays_lit_until_every_key_is_up_then_fades() {
     r.press(&["R4C2", "T1"]);
     let f = r.run(32);
     let full = f.0[a];
+    // the overlay's colours at the full level: S- amber, A blue
     assert!(
-        full.r == full.g && full.g == full.b && full.r > 60,
+        full.r > full.g && full.g > full.b && full.r > 60,
         "{full:?}"
     );
-    assert_eq!(f.0[t], full);
+    let vowel = f.0[t];
+    assert!(vowel.b > vowel.g && vowel.g > vowel.r, "{vowel:?}");
     assert_eq!(f.0[led("R3C3")], rest.0[led("R3C3")], "not in the stroke");
     // A comes up while the thumb is held, another key joins
     r.press(&["T1"]);
     let f = r.run(1000);
-    assert_eq!((f.0[a], f.0[t]), (full, full));
+    assert_eq!((f.0[a], f.0[t]), (full, vowel));
     r.press(&["T1", "R3C3"]);
     let f = r.run(32);
+    // T- is a left-hand key too: the same colour as S-
     assert_eq!((f.0[a], f.0[led("R3C3")]), (full, full));
     // all up: held, then fading, then at rest
     r.press(&[]);
@@ -310,5 +334,97 @@ fn the_steno_look_keeps_to_the_top_brightness_and_the_cap() {
     for _ in 0..40 {
         let f = c.frame().1;
         assert!(steno_leds::power::frame_ma(&f) <= steno_leds::power::MAX_TOTAL_MA);
+    }
+}
+
+/// 2026-12-28 (owner): "lighting way better, though I hate the green; can you have similar colours to the diagram".
+/// The diagram is keymux's steno overlay: its lit-key colours by part of the keyboard are keymux
+/// `src/overlay/render.rs` lines 149-152 (`Theme::default`, main 4dfeb50). The look's colours come from that one
+/// table (`steno_look::OVERLAY_SRGB`), slightly desaturated for the LED's purer primaries, and keep its hues.
+#[test]
+fn the_steno_colours_are_the_overlays() {
+    assert_eq!(
+        OVERLAY_SRGB,
+        [
+            [232, 162, 74],  // left: amber
+            [91, 155, 213],  // vowel: blue
+            [160, 122, 216], // right: purple
+            [111, 174, 126], // misc (*, #, join): green
+        ]
+    );
+    // what `firmware/docs/leds.md` lists
+    assert_eq!(
+        PALETTE.map(Rgb::to_bytes),
+        [
+            [0xdc, 0xa4, 0x5d],
+            [0x66, 0x99, 0xc7],
+            [0x9b, 0x7d, 0xc8],
+            [0x78, 0xaa, 0x84]
+        ]
+    );
+    for (src, led) in OVERLAY_SRGB.iter().zip(PALETTE) {
+        let [r, g, b] = *src;
+        let order = |x: [u8; 3]| {
+            let mut i = [0, 1, 2];
+            i.sort_by_key(|&k| std::cmp::Reverse(x[k]));
+            i
+        };
+        assert_eq!(order(*src), order(led.to_bytes()), "{src:?} -> {led:?}");
+        let spread = |x: [u8; 3]| u32::from(x.iter().max().unwrap() - x.iter().min().unwrap());
+        assert!(spread(led.to_bytes()) < spread([r, g, b]), "less saturated");
+        assert!(
+            spread(led.to_bytes()) * 10 >= spread([r, g, b]) * 7,
+            "not washed out"
+        );
+    }
+    // at rest and in the stroke, every group shows its own colour's hue (in 1/256 counts: the dither's average; at
+    // rest the keys are only a few counts, where 8 bits alone cannot hold a hue)
+    let mut r = Rig::new(160);
+    let rest = r.run16(1500);
+    let keys = [
+        ("R4C2", Group::Left),
+        ("T1", Group::Vowel),
+        ("R4C9", Group::Right),
+        ("R3C7", Group::Misc),
+    ];
+    r.press(&keys.map(|(id, _)| id));
+    let lit = r.run16(32);
+    let order = |x: [u16; 3]| {
+        let mut i = [0, 1, 2];
+        i.sort_by_key(|&k| std::cmp::Reverse(x[k]));
+        i
+    };
+    let wide = |c: Rgb| Rgb16::from_rgb(c).channels();
+    let sum = |c: Rgb16| c.channels().iter().map(|&v| u32::from(v)).sum::<u32>();
+    for (id, g) in keys {
+        let want = order(wide(PALETTE[g as usize]));
+        let (a, b) = (rest.0[led(id)], lit.0[led(id)]);
+        assert_eq!(order(b.channels()), want, "{id} lit {b:?}");
+        assert_eq!(order(a.channels()), want, "{id} at rest {a:?}");
+        assert!(sum(b) > sum(a) * 8, "{id}: {a:?} -> {b:?}");
+    }
+    const { assert!(NUMBER_LEVEL < IDLE_LEVEL) };
+}
+
+/// What the firmware sends: the whole board in the stroke at the top, rendered in 1/256 counts, capped for the dither
+/// and dithered: every 8-bit frame on the wire stays under the cap.
+#[test]
+fn every_dithered_frame_of_the_steno_look_stays_under_the_cap() {
+    let mut r = Rig::new(LedConfig::MAX_BRIGHTNESS);
+    r.run16(1500);
+    let mut d = steno_leds::dither::Dither::new();
+    for pressed in [0, keys().all(), !0] {
+        r.s.kb.pressed = pressed;
+        for _ in 0..40 {
+            let hi = r.frame16();
+            for _ in 0..steno_leds::dither::FRAMES_PER_CONTENT {
+                let mut f = Frame::BLACK;
+                d.step(&hi, &mut f, 0, LED_COUNT);
+                assert!(steno_leds::power::frame_ma(&f) <= steno_leds::power::MAX_TOTAL_MA);
+                for l in 0..LED_COUNT {
+                    assert_eq!(f.0[l].is_black(), keys().all() & bit(l) == 0, "LED {l}");
+                }
+            }
+        }
     }
 }

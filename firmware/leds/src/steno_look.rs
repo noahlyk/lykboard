@@ -1,12 +1,17 @@
-//! The steno profile's look: only the steno keys are lit, and the stroke being built stands out.
+//! The steno profile's look: only the steno keys are lit, in the colours of keymux's steno overlay (the diagram on
+//! the screen), and the stroke being built stands out.
 //!
 //! - Keys the steno map does not use are **off**. Layer hints, Caps Lock, calibration, alerts, tests and the depth
 //!   view draw over that as over any base (`engine`).
-//! - At rest the steno keys glow dim, grouped by [`StenoKeys`]: consonants in the slot's colour, vowels bluer, star
-//!   and join whiter, the number keys in the slot's colour but dimmer still (they are the largest group).
-//! - A **stroke** is every steno key that was down from the first key down until all of them are up. Its keys are
-//!   [`CHORD`] white at the full brightness while it is built, a key that has come up again included. When the last
-//!   key is up they stay for [`HOLD_MS`], then fade back to rest over [`FADE_MS`]; a new stroke cancels that.
+//! - Every steno key has its overlay group's colour ([`PALETTE`], from keymux's [`OVERLAY_SRGB`]): the left hand
+//!   (and `ə`) amber, the vowels blue, the right hand purple, star, join and number green. At rest they glow dim
+//!   ([`IDLE_LEVEL`]; the number keys, the largest group, dimmer still: [`NUMBER_LEVEL`]).
+//! - A **stroke** is every steno key that was down from the first key down until all of them are up. Its keys show
+//!   their colour at the full level while it is built (as the overlay lights a key in the stroke), a key that has
+//!   come up again included. When the last key is up they stay for [`HOLD_MS`], then fade back to rest over
+//!   [`FADE_MS`]; a new stroke cancels that.
+//! - The steno slot's colour setting is not used here (it stays the profile key's hint colour, and the colour of the
+//!   steno slot with the look off).
 //!
 //! Which keys are steno keys is not known here: `steno_hands::lights` builds [`StenoKeys`] from the firmware's steno
 //! map. With none set ([`StenoKeys::EMPTY`]) the steno slot looks like every other slot.
@@ -17,28 +22,72 @@ use crate::engine::{CalState, Layer, Mask};
 
 /// The profile slot this look belongs to (`profile::STENO_SLOT`).
 pub const STENO_SLOT: u8 = 2;
-/// Level (of 255, before the brightness) of a resting consonant, vowel or star key: about 22 %.
+/// Level (of 255, before the brightness) of a resting key: about 22 %.
 pub const IDLE_LEVEL: u8 = 56;
 /// ... and of a resting number key.
 pub const NUMBER_LEVEL: u8 = 44;
-/// A key in the stroke.
-pub const CHORD: Rgb = Rgb::WHITE;
 /// A sent stroke stays fully lit this long ...
 pub const HOLD_MS: u32 = 80;
 /// ... then fades back to rest over this long.
 pub const FADE_MS: u32 = 220;
-/// Vowels: the slot colour mixed this far towards blue.
-const VOWEL_TINT: (Rgb, u8) = (Rgb::new(0, 60, 255), 200);
-/// Star and join: the slot colour mixed this far towards white.
-const STAR_TINT: (Rgb, u8) = (Rgb::WHITE, 180);
+
+/// A part of the keyboard, as keymux's overlay colours it (`overlay::geometry::KeyGroup`, `config::KeyColor`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Group {
+    /// `S- T- K- P- W- H- R-`, and `ə` (the owner's keymux config: `extra_colors: {"ə": Left}`).
+    Left = 0,
+    /// `A O E U`.
+    Vowel = 1,
+    /// `-F -R -P -B -L -G -T -S -D -Z`.
+    Right = 2,
+    /// `*`, `#` and the join key `+` (an extra key without an `extra_colors` entry is `Misc`).
+    Misc = 3,
+}
+
+/// keymux's overlay: the colour of a lit key by its part of the keyboard ([`Group`] order), sRGB as the overlay
+/// draws it. **Source: keymux `src/overlay/render.rs` lines 149-152** (`Theme::default`: `left`, `vowel`, `right`,
+/// `misc`; keymux main 4dfeb50), "left hand amber, thumb vowels blue, right hand purple, and `*`, `#` and the join
+/// key green (Lapwing Lab's palette)". A theme file (`overlay-theme.ron`) can replace them on the screen; the board
+/// keeps these.
+pub const OVERLAY_SRGB: [[u8; 3]; 4] = [
+    [232, 162, 74],
+    [91, 155, 213],
+    [160, 122, 216],
+    [111, 174, 126],
+];
+
+/// How far (of 255) each overlay colour is mixed towards its own grey before it is shown: about 20 %. The values
+/// already mean the same light on both (the LED path applies gamma 2.2, `gamma::scale_lit16`, as a screen applies
+/// sRGB's), but the LED's primaries (red about 625 nm, green 520, blue 465) are purer than a screen's, so the same
+/// values look more saturated through the caps. An estimate, not measured against the screen.
+pub const DESATURATE: u8 = 51;
+
+/// An overlay colour as the LEDs show it: mixed [`DESATURATE`] towards its luma (Rec. 709 weights, 54 / 183 / 19 of
+/// 256).
+pub const fn led_colour(srgb: [u8; 3]) -> Rgb {
+    let [r, g, b] = srgb;
+    let y = ((54 * r as u32 + 183 * g as u32 + 19 * b as u32 + 128) >> 8) as u8;
+    Rgb::new(r, g, b).mix(Rgb::new(y, y, y), DESATURATE)
+}
+
+/// The steno look's colour of each [`Group`], full level: [`OVERLAY_SRGB`] through [`led_colour`].
+pub const PALETTE: [Rgb; 4] = [
+    led_colour(OVERLAY_SRGB[0]),
+    led_colour(OVERLAY_SRGB[1]),
+    led_colour(OVERLAY_SRGB[2]),
+    led_colour(OVERLAY_SRGB[3]),
+];
 
 /// The steno keys as LEDs, by group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct StenoKeys {
-    /// `S- T- K- P- W- H- R-` and `-F -R -P -B -L -G -T -S -D -Z`.
-    pub consonant: Mask,
-    /// `A O E U` and the vowel key `ə`.
+    /// `S- T- K- P- W- H- R-` and the vowel key `ə`.
+    pub left: Mask,
+    /// `A O E U`.
     pub vowel: Mask,
+    /// `-F -R -P -B -L -G -T -S -D -Z`.
+    pub right: Mask,
     /// `*` and the join key `+`.
     pub star: Mask,
     /// `#`.
@@ -47,14 +96,32 @@ pub struct StenoKeys {
 
 impl StenoKeys {
     pub const EMPTY: Self = Self {
-        consonant: 0,
+        left: 0,
         vowel: 0,
+        right: 0,
         star: 0,
         number: 0,
     };
 
     pub const fn all(&self) -> Mask {
-        self.consonant | self.vowel | self.star | self.number
+        self.left | self.vowel | self.right | self.star | self.number
+    }
+
+    /// The group and resting level of the key on LED mask `b`, or `None` for a key that is not a steno key.
+    pub const fn group(&self, b: Mask) -> Option<(Group, u8)> {
+        if self.left & b != 0 {
+            Some((Group::Left, IDLE_LEVEL))
+        } else if self.vowel & b != 0 {
+            Some((Group::Vowel, IDLE_LEVEL))
+        } else if self.right & b != 0 {
+            Some((Group::Right, IDLE_LEVEL))
+        } else if self.star & b != 0 {
+            Some((Group::Misc, IDLE_LEVEL))
+        } else if self.number & b != 0 {
+            Some((Group::Misc, NUMBER_LEVEL))
+        } else {
+            None
+        }
     }
 }
 
@@ -75,7 +142,7 @@ pub struct Look {
     pub keys: StenoKeys,
     /// Keys of the stroke.
     pub chord: Mask,
-    /// How much of [`CHORD`] they show (255 while the stroke is built, then fading).
+    /// How much of their full colour ([`Look::lit`]) they show (255 while the stroke is built, then fading).
     pub weight: u8,
 }
 
@@ -148,18 +215,10 @@ impl StenoLook {
 }
 
 impl Look {
-    /// The resting colour of the key on LED mask `b` (black for a key that is not a steno key). `col`: the steno
-    /// slot's colour. `breath`: the breathing level while the brain is not answering.
-    pub const fn rest(&self, b: Mask, col: Rgb, breath: Option<u8>) -> Rgb {
-        let (c, level) = if self.keys.consonant & b != 0 {
-            (col, IDLE_LEVEL)
-        } else if self.keys.vowel & b != 0 {
-            (col.mix(VOWEL_TINT.0, VOWEL_TINT.1), IDLE_LEVEL)
-        } else if self.keys.star & b != 0 {
-            (col.mix(STAR_TINT.0, STAR_TINT.1), IDLE_LEVEL)
-        } else if self.keys.number & b != 0 {
-            (col, NUMBER_LEVEL)
-        } else {
+    /// The resting colour of the key on LED mask `b` (black for a key that is not a steno key). `breath`: the
+    /// breathing level while the brain is not answering.
+    pub const fn rest(&self, b: Mask, breath: Option<u8>) -> Rgb {
+        let Some((group, level)) = self.keys.group(b) else {
             return Rgb::BLACK;
         };
         let level = match breath {
@@ -167,9 +226,18 @@ impl Look {
             Some(x) => mul(level, 128) + mul(level, x),
             None => level,
         };
-        c.scale(level)
+        PALETTE[group as usize].scale(level)
+    }
+
+    /// The colour of the key on LED mask `b` in the stroke: its group's colour at the full level (black for a key that
+    /// is not a steno key).
+    pub const fn lit(&self, b: Mask) -> Rgb {
+        match self.keys.group(b) {
+            Some((group, _)) => PALETTE[group as usize],
+            None => Rgb::BLACK,
+        }
     }
 }
 
-// A lit key never rounds to dark while the brightness is not 0: `gamma::scale_lit` keeps the whole colour at its
+// A lit key never rounds to dark while the brightness is not 0: `gamma::scale_lit16` keeps the whole colour at its
 // dimmest visible step (every look goes through it).

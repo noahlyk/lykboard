@@ -12,11 +12,12 @@ use crate::profile::RAW_SLOT;
 use crate::protocol::Status;
 use crate::protocol_led::{LedStatus, Request, TEST_STOP, apply, flag};
 use steno_leds::NUM_LEDS;
-use steno_leds::color::Frame;
+use steno_leds::color::{Frame, Frame16};
 use steno_leds::config::LedConfig;
 use steno_leds::engine::{
     Alert, Brain, CalState, Engine, Hints, Inputs, Layer, Mask, Plan, Usb, bit,
 };
+use steno_leds::power::{self, Load};
 
 /// What the active layers do to the keys' looks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -253,7 +254,16 @@ impl LedService {
             .render(&cfg, &inp, first, last.min(LED_COUNT), out);
     }
 
-    /// End of a frame: gamma, the cap, and the peaks are consumed. Returns the estimated mA.
+    /// LEDs `first..last` of the frame begun with [`Self::begin`], in 1/256 counts (what the firmware renders; the
+    /// dither sends it).
+    pub fn render16(&mut self, first: usize, last: usize, out: &mut Frame16) {
+        let cfg = self.cfg;
+        let inp = inputs(self.now, &self.peak, &self.kb, self.depth_view);
+        self.engine
+            .render16(&cfg, &inp, first, last.min(LED_COUNT), out);
+    }
+
+    /// End of an 8-bit frame ([`Self::render`]'s): the cap, and the peaks are consumed. Returns the estimated mA.
     pub fn finish(&mut self, out: &mut Frame) -> u32 {
         let cfg = self.cfg;
         let ma = self.engine.finish(&cfg, out);
@@ -261,20 +271,29 @@ impl LedService {
         ma
     }
 
-    /// [`Self::finish`] in slices (the firmware yields between them): gamma on a slice; returns its microamps.
-    pub fn gamma_slice(&mut self, out: &mut Frame, first: usize, last: usize) -> u32 {
-        self.engine.gamma_range(out, first, last)
-    }
-
-    /// The cap factor for the whole frame's microamps (after every slice has had its gamma).
-    pub fn cap(&mut self, total_ua: u32) -> u32 {
+    /// End of a frame in 1/256 counts ([`Self::render16`]'s): the cap that holds for every dithered frame of it, and
+    /// the peaks are consumed. Returns the estimated mA of the brightest dithered frame.
+    pub fn finish16(&mut self, out: &mut Frame16) -> u32 {
         let cfg = self.cfg;
-        self.engine.cap(&cfg, total_ua)
+        let ma = self.engine.finish16(&cfg, out);
+        self.peak = [0; NUM_LEDS];
+        ma
     }
 
-    /// Applies the cap to a slice; returns its microamps after.
-    pub fn scale_slice(&mut self, out: &mut Frame, first: usize, last: usize, k: u32) -> u32 {
-        self.engine.scale_range(out, first, last, k)
+    /// [`Self::finish16`] in slices (the firmware yields between them): the load of a slice.
+    pub fn load_slice(&self, out: &Frame16, first: usize, last: usize) -> Load {
+        power::range_load(out, first, last)
+    }
+
+    /// The cap factor for the whole frame's load (the slices' [`Load`]s added up).
+    pub fn cap16(&mut self, load: Load) -> u32 {
+        let cfg = self.cfg;
+        self.engine.cap16(&cfg, load)
+    }
+
+    /// Applies the cap to a slice; returns its load after.
+    pub fn scale16_slice(&mut self, out: &mut Frame16, first: usize, last: usize, k: u32) -> Load {
+        power::scale16_range(out, first, last, k)
     }
 
     /// The frame is complete (total microamps after the cap): the peaks are consumed.

@@ -1,6 +1,6 @@
 //! Gamma 2.2 table: `GAMMA[v] = round(255 * (v / 255)^2.2)`. Generated once (python3), checked by tests.
 
-use crate::color::Rgb;
+use crate::color::{Rgb, Rgb16};
 
 pub const GAMMA: [u8; 256] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2,
@@ -66,39 +66,54 @@ pub const fn linear_of_level(level: u16) -> u32 {
     a + (b - a) * frac / 256
 }
 
-/// One channel at linear brightness `k` (1/2^24), rounded.
-const fn lit(v: u8, k: u64) -> u8 {
-    ((LINEAR[v as usize] as u64 * k * 255 + (1 << 47)) >> 48) as u8
+/// One channel at linear brightness `k` (1/2^24), in 1/256 counts, rounded. `LINEAR * k` is at most 2^48; its top 32
+/// bits are kept (the dropped part is under 2^-32 of a count) before the scale to 255 * 256.
+const fn lit16(v: u8, k: u64) -> u16 {
+    let p = (LINEAR[v as usize] as u64 * k) >> 16;
+    ((p * (255 * 256) + (1 << 31)) >> 32) as u16
 }
 
-/// The final channel values (gamma applied) of colour `c` at brightness `level` (1/256 steps, 0 ..= 255 * 256).
+/// The final channel values (gamma applied) of colour `c` at brightness `level` (1/256 steps, 0 ..= 255 * 256), in
+/// 1/256 of a count ([`Rgb16`]): the dither ([`crate::dither`]) shows the fraction, so a brightness that glides in
+/// fine steps changes the light in steps of a quarter count instead of a whole one.
 ///
 /// The gamma is a power law, so the colour is gamma-corrected first and then scaled as a whole, in linear light at
 /// 2^24 precision: every channel keeps its share at every brightness, and the colour does not change hue as it dims
 /// (the old path scaled the 8-bit value, then rounded each channel through the gamma table on its own, and lifted any
-/// channel that rounded to 0 to 1: dim colours drifted, a red-orange went orange). A lit colour never goes dark while
-/// `level` is not 0: when every channel rounds to 0, the strongest channel (and any within half of it) shows 1.
-pub const fn scale_lit(c: Rgb, level: u16) -> Rgb {
+/// channel that rounded to 0 to 1: dim colours drifted, a red-orange went orange).
+///
+/// **The floor:** a lit colour never goes dark while `level` is not 0. Below one count on its strongest channel the
+/// colour is held at the dimmest step: the strongest channel at exactly one count (steady, never dithered to dark)
+/// and the others at their share of it (rounded down). So the light never drops as `level` rises (the floor is the
+/// colour at one count), and rounded to 8 bits the floor is what it always was: the strongest channel at 1 and any
+/// channel with at least half its share at 1.
+pub const fn scale_lit16(c: Rgb, level: u16) -> Rgb16 {
     if level == 0 || c.is_black() {
-        return Rgb::BLACK;
+        return Rgb16::BLACK;
     }
     // the lowest levels round to 0 in the table: still lit (the floor below)
     let k = linear_of_level(level) as u64;
     let k = if k == 0 { 1 } else { k };
-    let out = Rgb::new(lit(c.r, k), lit(c.g, k), lit(c.b, k));
-    if !out.is_black() || k == 0 {
+    let out = Rgb16::new(lit16(c.r, k), lit16(c.g, k), lit16(c.b, k));
+    if out.max() >= 256 {
         return out;
     }
     let (lr, lg, lb) = (
-        LINEAR[c.r as usize],
-        LINEAR[c.g as usize],
-        LINEAR[c.b as usize],
+        LINEAR[c.r as usize] as u64,
+        LINEAR[c.g as usize] as u64,
+        LINEAR[c.b as usize] as u64,
     );
     let max = if lr > lg { lr } else { lg };
     let max = if lb > max { lb } else { max };
-    Rgb::new(
-        (lr * 2 >= max && lr > 0) as u8,
-        (lg * 2 >= max && lg > 0) as u8,
-        (lb * 2 >= max && lb > 0) as u8,
+    Rgb16::new(
+        (lr * 256 / max) as u16,
+        (lg * 256 / max) as u16,
+        (lb * 256 / max) as u16,
     )
+}
+
+/// [`scale_lit16`] rounded to 8 bits: one frame of it without the dither (within one count of the exact value; at the
+/// floor the strongest channel, and any within half of it, shows 1).
+pub const fn scale_lit(c: Rgb, level: u16) -> Rgb {
+    scale_lit16(c, level).rounded()
 }

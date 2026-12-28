@@ -592,6 +592,40 @@ impl Rig {
         (plan, f)
     }
 
+    /// One 16 ms frame in 1/256 counts, as the firmware renders and caps it for the dither.
+    fn frame16(&mut self) -> steno_leds::color::Frame16 {
+        self.now += 16;
+        let inp = Inputs {
+            now_ms: self.now,
+            count: NUM_LEDS,
+            depth: &self.depth,
+            pressed: self.pressed,
+            slot: self.slot,
+            layer: self.layer,
+            layer_keys: self.layer_keys,
+            hints: self.hints,
+            mod_keys: self.mod_keys,
+            caps: self.caps,
+            cal_keys: self.cal_keys,
+            brain: self.brain,
+            cal: self.cal,
+            usb: self.usb,
+            depth_view: self.depth_view,
+            has_depth: self.has_depth,
+            pos: &GRID,
+        };
+        self.e.begin(&self.cfg, &inp);
+        let mut f = steno_leds::color::Frame16::BLACK;
+        for s in 0..4 {
+            self.e
+                .render16(&self.cfg, &inp, s * 19, (s + 1) * 19, &mut f);
+        }
+        if !self.uncapped {
+            self.e.finish16(&self.cfg, &mut f);
+        }
+        f
+    }
+
     /// Runs until the fade-in is over; the last frame.
     fn settle(&mut self) -> Frame {
         let mut f = Frame::BLACK;
@@ -1825,9 +1859,10 @@ fn a_colour_keeps_its_hue_at_every_brightness() {
             let out = gamma::scale_lit(c, level as u16);
             let want = [ideal(c.r, b), ideal(c.g, b), ideal(c.b, b)];
             let got = [out.r, out.g, out.b];
-            if want.iter().all(|&w| w < 0.5) {
-                // the dimmest visible step: the strongest channel at 1, any within half of it too, the rest dark
-                let max = want.iter().copied().fold(0.0, f64::max);
+            let max = want.iter().copied().fold(0.0, f64::max);
+            if max * 256.0 < 255.5 {
+                // under one count: the dimmest visible step, the strongest channel at 1, any with half its share too,
+                // the rest dark (a weak channel is not lifted on its own)
                 for (w, g) in want.iter().zip(got) {
                     let lit = *w > 0.0 && *w * 2.0 >= max;
                     assert_eq!(g, u8::from(lit), "{c:?} at {b:.2}: {out:?}");
@@ -1953,4 +1988,52 @@ fn knob_steps_stop_cleanly_at_both_ends() {
         u32::from(LedConfig::MAX_BRIGHTNESS) / u32::from(LedConfig::KNOB_STEP),
         48
     );
+}
+
+/// 2026-12-28 (owner): "the LED brightness still kinda steps". Holding the knob from the dim end, the light of a dim
+/// key (the reactive base, the steno look's resting level) changes in quarter counts with the dither instead of whole
+/// counts: the largest change of one frame is a fraction of what 8 bits alone give, and it changes in more steps.
+#[test]
+fn the_dithered_knob_ramp_is_finer_at_the_dim_end() {
+    use steno_leds::dither::quantize;
+    for colour in [
+        Rgb::WHITE,
+        steno_leds::steno_look::PALETTE[0],
+        DEFAULT_COLORS[1],
+    ] {
+        let mut r = Rig::new();
+        r.uncapped = true;
+        r.cfg.mode = Mode::Reactive;
+        r.cfg.colors[1] = colour;
+        r.cfg.brightness = 8;
+        for _ in 0..80 {
+            r.frame16();
+        }
+        let light = |c: steno_leds::color::Rgb16| -> (u32, u32) {
+            let q: u32 = c.channels().iter().map(|&v| u32::from(quantize(v))).sum();
+            let e = c.rounded();
+            (q, 4 * (u32::from(e.r) + u32::from(e.g) + u32::from(e.b)))
+        };
+        let (mut prev, mut prev8) = light(r.frame16().0[30]);
+        let (mut worst, mut worst8) = (0.0f64, 0.0f64);
+        let (mut steps, mut steps8) = (0, 0);
+        let mut t = 0;
+        while r.cfg.brightness < LedConfig::MAX_BRIGHTNESS {
+            if t % 36 < 16 {
+                r.cfg.nudge_brightness(1);
+            }
+            t += 16;
+            let (l, l8) = light(r.frame16().0[30]);
+            assert!(l >= prev && l8 >= prev8, "{colour:?}");
+            worst = worst.max(f64::from(l - prev) / f64::from(prev.max(4)));
+            worst8 = worst8.max(f64::from(l8 - prev8) / f64::from(prev8.max(4)));
+            steps += u32::from(l != prev);
+            steps8 += u32::from(l8 != prev8);
+            (prev, prev8) = (l, l8);
+        }
+        assert!(
+            worst * 2.0 <= worst8 && steps >= steps8 * 2,
+            "{colour:?}: worst step {worst:.3} (8 bits {worst8:.3}), {steps} steps (8 bits {steps8})"
+        );
+    }
 }

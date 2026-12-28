@@ -79,14 +79,20 @@ inside the data, every encoder the same frame).
 The task (`app/src/leds.rs`) runs on the same thread-mode executor as the scan, so it is built to never hold the CPU:
 
 - every 4 ms (16 ms while off) it reads the key depths into a **peak per key**: a tap shorter than a frame still glows;
-- every 16 ms (62 Hz) it renders a frame: effects, gamma, current cap and encode in **four slices with an `await`
-  between them** (each about 10 us of CPU, counted, not measured);
-- then it sends the **whole frame in one DMA transfer** (lead, LEDs, latch: 2.59 ms). The CPU is free during it. Only
-  the rendering is sliced, **never the send**;
+- every 16 ms (62 Hz) it renders new content: effects (gamma and brightness in 1/256 of a count) and the current cap in
+  **four slices with an `await` between them** (each about 10 us of CPU, counted, not measured);
+- **every 4 ms (250 Hz)** it sends one [dither](#dithering-finer-than-8-bits) step of that content: dither and encode
+  in four slices (about 8 us each, estimated from the compiled code: 54 instructions per LED for the dither, 38 for
+  the encode, about 7 000 for the frame, 32 us at one per cycle), then the **whole frame in one DMA transfer** (lead,
+  LEDs, latch: 2.59 ms). The CPU is free during it. Only the work is sliced, **never the send**. When no channel of
+  the content sits between two counts the ticks between content frames send nothing (62 Hz as before). The tick is a
+  fixed 4 ms schedule (`Timer::at`), so the 2.59 ms send does not stretch it; a tick that runs late starts the next
+  at once, never a burst;
 - the scan task is changed only by a relaxed atomic load per scan (`leds::scan_finished`), by one event push on an LED
   key, and by two alert hooks. Scan timing is otherwise as before: nothing is added to the ADC path, nothing touches the
   ADC DMA streams (the scanner clears only its own streams' flags, 0 / 2 / 4; the LEDs use stream 5). A slice can
-  delay the next scan start by up to its length (jitter of at most about 10 us once per 4 ms; **not measured**).
+  delay the next scan start by up to its length (jitter of at most about 10 us, now at up to four slices every 4 ms
+  for the dither and eight more every 16 ms for the content; **not measured**).
 
 **Why one transfer (the first board, 2026-12-27):** the full firmware used to send a frame in 25-byte pieces, one after
 each scan (`sync gapped`, the default), with the line low and SPE off between pieces for at least 66 us, longer
@@ -107,8 +113,10 @@ but no longer splits the frame:
 | `free` | the frame goes out in one transfer as soon as it is encoded |
 
 The PCB side noted that SPI edges might couple into the Hall ADC readings; nobody has measured it. With one transfer
-per frame the edges run during about 21 of every 128 scans in either mode; if that shows in the readings, the fix is in
-the analog front end or the frame rate, not in pieces.
+per frame at 62 Hz the edges ran during about 21 of every 128 scans; with the dither at 250 Hz the line is busy 64 %
+of the time (about 82 of every 128 scans). If that shows in the readings (`lykboard-bench noise` with the LEDs on
+and off), set `dither::FRAMES_PER_CONTENT` to 1 (one frame per content frame, the old 62 Hz, no dither between) or
+fix the analog front end; never send in pieces.
 
 ## Power
 
@@ -157,7 +165,7 @@ Lowest priority first; higher rows draw over lower ones.
 | mode base | `reactive` (default): the profile colour dim; `solid`: steady at about 60 %; `breathe`: breathing, 4 s; `dark`: nothing; `wave`, `aurora`, `ripple`: pastel ambient effects over the whole board (below), not the profile colour |
 | profile colour | slot 0 gaming **red-orange** `ff1800`, 1 typing **blue** `006eff`, 2 steno **green** `00ff46`, 3 raw **white** `ffffff` (a stored page that still has the old practice purple `aa00ff` in slot 3 loads as white) |
 | steno, brain not answering | the colour breathes (steady once the link is up; nothing special without `brain`) |
-| steno profile | **instead of the mode base**: only the steno keys lit, the stroke in white ([below](#steno-look)) |
+| steno profile | **instead of the mode base**: only the steno keys lit, in the steno overlay's colours, the stroke bright ([below](#steno-look)) |
 | layer held | keys that do something on the layer light in the layer colour, the others dim to half: Fn cyan `00c8ff`, mouse magenta `ff00c8`, nav yellow `ffd200`, no-home-row-mods light green `78ff78`, command orange `ff5a00` |
 | special keys of the layer | a key that does something on the layer and is one of these gets its own colour, a little brighter (about 60 % against 43 % for plain layer keys): **Caps Lock** (Fn+Esc) amber `ffaa00`, **F12** (Fn+top-right) lime `beff00`, **game mode** (Fn+top-left) pink `ff0096`, **knob keys** (volume, brightness, LED brightness, scroll) violet `c800ff`, **a key that switches profile** the colour of the profile it goes to (so blue for the base key, green for steno), and **Space** while Fn is held, in raw's colour (Fn + Space is the raw profile's gesture, read from the physical keys, so no keymap lists it). `steno_leds::engine::Hints`, filled by `ledsvc::roles` from the keymap on the layers that are on |
 | Caps Lock (host's LED report) | the key that toggles it, Esc (Fn+Esc), amber `ff7800` on every layer. The firmware has the host's LED state (the keyboard LED output report, Caps and Num Lock bits), so this needs nothing new |
@@ -204,22 +212,32 @@ file has none), in tenths of a millimetre; nothing is typed in by hand.
 In the steno profile (slot 2), with or without the brain, `steno_leds::steno_look` replaces the mode's base. It is on by
 default: `leds set --steno-look off` gives the steno slot the mode again. The other profiles are not touched.
 
-| keys | at rest | in the stroke |
-|---|---|---|
-| `S- T- K- P- W- H- R-`, `-F` to `-Z` | the steno slot's colour (green), dim: level 56 of 255 (22 %) before the brightness | white, full brightness |
-| `A O E U`, `ə` (Q) | the colour mixed towards blue, same level | white |
-| `*` (Y, H), `+` (T, G) | the colour mixed towards white, same level | white |
-| `#` (number row, Z) | the colour, level 44 | white |
-| every other key | **off** | off |
+Colours: keymux's steno overlay (`keymux overlay`, the diagram on the screen), from one table that cites its source,
+`steno_look::OVERLAY_SRGB` = keymux `src/overlay/render.rs` lines 149-152 (`Theme::default`, main 4dfeb50; Lapwing
+Lab's palette). Groups as the overlay draws them; `ə` in the left hand's colour as in the owner's keymux config
+(`extra_colors: {"ə": Left}`).
 
+| keys | overlay colour | LED colour (`PALETTE`) | at rest | in the stroke |
+|---|---|---|---|---|
+| `S- T- K- P- W- H- R-`, `ə` (Q) | amber `e8a24a` | `dca45d` | level 56 of 255 (22 %) before the brightness | the colour at the full level |
+| `A O E U` | blue `5b9bd5` | `6699c7` | level 56 | full |
+| `-F` to `-Z` | purple `a07ad8` | `9b7dc8` | level 56 | full |
+| `*` (Y, H), `+` (T, G) | green `6fae7e` | `78aa84` | level 56 | full |
+| `#` (number row, Z) | green | `78aa84` | level 44 | full |
+| every other key | | | **off** | off |
+
+- **sRGB to the LEDs:** the values already mean the same light on both (the LED path applies gamma 2.2, a screen
+  sRGB's curve), but the LED's primaries are purer than a screen's, so each colour is mixed 20 % towards its own grey
+  (`steno_look::DESATURATE`, Rec. 709 luma). An estimate, not compared side by side with the screen. A theme file
+  (`overlay-theme.ron`, matugen) recolours the overlay on the screen; the board keeps the built-in palette.
+- The steno slot's colour setting is not used by the look (it stays the steno profile key's hint colour and the
+  steno slot's colour with the look off).
 - **Which keys:** every key the capture's map (`StenoMap::LYK`) gives a stroke bit, grouped by the bit
   (`steno_hands::lights::steno_keys`). No list of positions of its own.
-- **Why these tints:** the two consonant banks are apart on the board already, so they share the slot colour. The vowels,
-  the star / join column between the hands and the number row are the edges a hand has to find. At this level the gamma
-  table leaves only a few steps per channel, so finer tints would look the same. The number keys are the largest group
-  and are dimmer.
+- **Levels:** the number keys are the largest group and are dimmer. At rest the keys sit at a few counts of the 8-bit
+  PWM; the [dither](#dithering-finer-than-8-bits) keeps their hue there (8 bits alone round a dim amber to grey).
 - **Stroke:** every steno key down from the first until all are up, read every 4 ms; a key that came up again stays
-  white. When the last key is up the stroke stays for 80 ms and fades to rest over 220 ms; a new stroke cancels that. It
+  lit. When the last key is up the stroke stays for 80 ms and fades to rest over 220 ms; a new stroke cancels that. It
   shows the physical keys: with depth strokes on (off by default) the engine may count a different set.
 - **No depth glow and no modifier white** here: a key is either in the stroke or not.
 - **Draws over it:** the Fn (or another) layer's hints (the other steno keys drop to half, no stroke is shown while a
@@ -258,23 +276,68 @@ Brightness is a perceptual scale 0-192 (the gamma 2.2 follows it); the default i
 or a host asking for more gets 192. Every look (the modes, the ambient effects, the steno look, alerts) draws with the
 clamped brightness.
 
-**How a colour dims** (`gamma::scale_lit`, since 2026-12-28): the look's colour is gamma-corrected first and then
-scaled as a whole by the brightness in linear light, at 2^24 precision, and only then rounded to 8 bits. The gamma is a
-power law, so every channel keeps its share: a colour keeps its hue at every brightness, within one count of the exact
-value (`a_colour_keeps_its_hue_at_every_brightness`). The old path scaled the 8-bit value first and then sent each
-channel through the gamma table on its own, lifting any channel that rounded to 0 to 1: a dim red-orange (`ff1800`)
-turned orange, a dim blue went cyan. A lit colour still never goes dark while the brightness is not 0: when every
-channel rounds to 0, the strongest channel (and any within half of it) shows 1. The cap then scales the whole frame in
-1/65536 (`power::FULL`).
+**How a colour dims** (`gamma::scale_lit16`, since 2026-12-28): the look's colour is gamma-corrected first and then
+scaled as a whole by the brightness in linear light, at 2^24 precision, and kept in 1/256 of a count (`Rgb16`); the
+dither shows it in quarter counts. The gamma is a power law, so every channel keeps its share: a colour keeps its hue
+at every brightness, each channel's average within an eighth of a count of the exact value (8 bits alone: half a
+count; `the_dithered_colour_keeps_its_hue`). The old path scaled the 8-bit value first and then sent each channel
+through the gamma table on its own, lifting any channel that rounded to 0 to 1: a dim red-orange (`ff1800`) turned
+orange, a dim blue went cyan. A lit colour never goes dark while the brightness is not 0: below one count on its
+strongest channel the colour is held at its dimmest step, the strongest channel at one steady count and the others at
+their share of it (rounded to 8 bits that is the old rule: the strongest at 1, any with half its share at 1). The cap
+then scales the whole frame in 1/65536 (`power::FULL`).
 
 **Smooth changes:** the brightness the frames show glides to the setting (`engine::GLIDE_MS`, 80 ms time constant), in
 1/256 steps of the scale, so the knob's steps and a jump from a host read as one ramp. The knob (Fn+U / Fn+I,
 `knob:leddown` / `ledup`) moves the setting in fine steps of 4 (`LedConfig::KNOB_STEP`: 48 from off to the top): a
 light press is one step, held deep it repeats up to 28 a second (about 1.7 s for the whole sweep; the knob's usual
 depth curve and spin-up, `knob set led ...` tunes it), and it stops at 0 and at 192. The key actions `led:up` /
-`led:down` still step by 24 (`BRIGHTNESS_STEP`). The dimmest few levels still step visibly: the LED itself has
-8-bit PWM, so near the bottom one count is a large part of the light (1 to 2 doubles it); temporal dithering would be
-needed there and is not done.
+`led:down` still step by 24 (`BRIGHTNESS_STEP`). The glide works in 1/256 steps of the scale and the light follows
+in quarter counts ([dithering](#dithering-finer-than-8-bits)), so the dim end of the sweep changes in about four times
+as many steps as before: holding the knob from 8 to the top, a dim key's largest change in one frame is 20-25 % of its
+light against 50-100 % with 8 bits (`the_dithered_knob_ramp_is_finer_at_the_dim_end`; the largest is at the floor,
+one count to one and a quarter).
+
+### Dithering (finer than 8 bits)
+
+2026-12-28 (owner): "the LED brightness still kinda steps: are we not using power input but actually editing the
+colour? I would prefer we actually manipulate the input power if we can."
+
+**There is no hardware brightness control on this board.** What exists:
+
+| | what it does | dims the LEDs? |
+|---|---|---|
+| SK6812MINI-E channels | constant-current drivers, 12 mA each (the part comes as a 5 mA or a 12 mA version: fixed at manufacture), switched by an **8-bit PWM** per channel (the repo's datasheet notes, `../../docs/leds.md` 0 and 5.3: 4 kHz) | only through the PWM value |
+| the chip's protocol | 24 bits per LED: G, R, B, nothing else (`encode.rs`); no global brightness or current field (an APA102 has a 5-bit one; the SK6812 has none) | no |
+| `LED_EN` (PB8) -> TPS2553 load switch U500 | on or off, soft start 0.2-1.5 ms into a 47 uF reservoir (`../../docs/leds.md` 3) | no: switching it off resets every chip (their data is lost), and the soft start and reservoir make it far too slow to pulse |
+| R500 75 k on the switch's ILIM | the switch's **protection** limit, 314 / 352 / 397 mA for the whole chain | no: a fault limit, not a drive current; a lower limit would only make the rail sag |
+
+So the colour value is the LED's power input: the PWM duty is the only handle the chips have, and the firmware already
+sets it from the brightness in linear light (`scale_lit16`). What made the steps is that 8 bits are coarse at the
+bottom: the steno look's resting keys and the `reactive` base sit at 1-6 counts, where one count is 15-100 % of the
+light.
+
+**Temporal dithering** (`steno_leds::dither`) adds two bits below the count: each channel of each LED shows `n` or
+`n + 1` from frame to frame, an accumulator carrying the remainder (first-order error diffusion), so the average is the
+value in quarter counts: **10 effective bits**.
+
+| | value |
+|---|---|
+| dithered frames | **250 Hz** (one every 4 ms; a frame is 2.59 ms on the wire, 1.4 ms left for the slices) |
+| content (effects, glide, keys) | 62 Hz as before (every 4th frame) |
+| resolution | quarter counts (2 bits): 10 bits per channel |
+| slowest flicker it adds | **62.5 Hz** (a quarter or three quarters; a half is 125 Hz), one count deep, above the flicker fusion of a dim light; 3 bits would add 31 Hz, visible on dim keys, so it is 2 |
+| the floor | the dimmest step is one **steady** count on the strongest channel: no LED blinks between dark and lit |
+| phases | every LED starts at its own phase (3 x chain index + channel, mod 4), so keys of one colour do not step together |
+| hue | each channel's average within 1/8 count of the exact value |
+| CPU | about 32 us a frame in four slices (estimated from the compiled code, not measured), 0.8 % of the core at 250 Hz |
+| RAM | the task's state grows by the 456-byte content frame, the 228-byte accumulators and the 228-byte wire frame (task pool 1 768 bytes) |
+
+**The cap with the dither:** a dithered frame can show each lit channel one count above its average, so the cap counts
+that (`power::factor16`): a frame whose brightest dithered frame is under the cap is not scaled; one over it is
+scaled so that its average is under the cap less one count per lit channel, so **every** frame on the wire stays under
+120 mA (tested frame by frame, `the_cap_holds_for_every_dithered_frame`). With every key white at the top that leaves
+about 109 mA on average.
 
 ## Settings
 
@@ -352,7 +415,10 @@ lykboard-calib leds depth on | off          every key shows its travel (RAM only
 
 ## Tests
 
-`cargo test -p steno-leds` (59: gamma, timing, encoder, power, settings page, effects, fades, idle, alerts, test
+`cargo test -p steno-leds` (`tests/dither.rs`: the quarter-count grid and the peak, the error under one count for steady
+and gliding values, exact every four frames, the average light never falls as the setting rises and has at least twice
+the steps of 8 bits, hue within 1/8 count, the floor steady and lit, every dithered frame under the cap at every cap,
+the frame timing; `tests/leds.rs`: the knob ramp from the dim end; and the rest, 59 before: gamma, timing, encoder, power, settings page, effects, fades, idle, alerts, test
 patterns, USB gating; depth view: colour endpoints, clamping, never dark, the no-data colour, lit at brightness 0 and
 idle but not when switched off, the cap, what still draws over it, leaving it gives back the same frames; ambient
 modes, `tests/fx.rs` and the end of `tests/leds.rs`: the sine table, the pastel band at every hue, wave and aurora
@@ -377,7 +443,12 @@ frame, store trailer and old-reader compatibility, the depth view toggle and com
 - The current figures (12 mA per channel, 0.6 mA quiescent), the 120 mA cap against the real draw of the board and the
   charger's 450 mA floor (measure the SYS current with the LEDs at the cap and no cell), behaviour on a bus-powered hub.
 - That the LED task's slices keep the scan on time.
-- The steno look on the board: whether the dim tints are visible and told apart through the keycaps, the fade timing.
+- **The dither on the board:** whether 62.5 Hz components one count deep are invisible through the caps (in a dark
+  room, in peripheral vision, with the eyes moving), whether 250 Hz frames keep the chain clean and the scan on time
+  (`lykboard-calib diag`: late scans; the slices' CPU is estimated from the compiled code, not measured), and whether
+  the SPI line busy 64 % of the time shows in the sensor noise.
+- The steno look on the board: whether the overlay's colours read the same through the keycaps as on the screen
+  (the 20 % desaturation is a guess), whether the groups are told apart at rest, the fade timing.
   Its render cost: host release build, 76 LEDs with every steno key in the stroke, 1.5 us a frame against 1.0 us for
   `reactive`; on the F723 not measured (estimated a few microseconds more per render slice).
 - The effects' look: brightness steps, gamma, colours next to the printed legends; whether the ambient modes read as

@@ -6,6 +6,7 @@
 //! - [`gamma`]: gamma table.
 //! - [`encode`]: SPI bit encoder (4 SPI bits per LED bit, lead and latch), timing math from the APB2 clock.
 //! - [`power`]: current estimate and the cap.
+//! - [`dither`]: temporal dithering, 10-bit brightness from the LED's 8-bit PWM.
 //! - [`config`]: settings, their stored page, defaults.
 //! - [`fx`]: the ambient effects (wave, aurora, ripples) from each LED's position and the time, integer maths.
 //! - [`steno_look`]: the steno slot's look (steno keys only, the stroke being built).
@@ -35,6 +36,7 @@
 
 pub mod color;
 pub mod config;
+pub mod dither;
 pub mod encode;
 pub mod engine;
 pub mod fx;

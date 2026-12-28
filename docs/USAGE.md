@@ -617,14 +617,14 @@ normal. `calib info` shows the state.
 
 | keys | |
 |---|---|
-| Fn + U / Fn + I | dimmer / brighter: one step a press, deeper repeats ([analog knob](#analog-knobs-volume-brightness-scroll-arrows)); 48 fine steps from off to the brightest (0-192, default 160), the light glides between them |
+| Fn + U / Fn + I | dimmer / brighter: one step a press, deeper repeats ([analog knob](#analog-knobs-volume-brightness-scroll-arrows)); 48 fine steps from off to the brightest (0-192, default 160), the light glides between them in quarter steps of the LED's own (dithered, so the dim end does not jump) |
 | Fn + `'` | next look: solid, reactive, breathe, dark, wave, aurora, ripple (the last three: pastel effects over the whole board) |
 | Fn + `` ` `` | LEDs on / off |
 
-**In steno** only the steno keys are lit; everything else is off. At rest they are dim: consonants green, vowels
-(A O E U and ə on Q) bluer, star and `+` whiter, number keys (number row and Z) dimmer green. As you build a stroke,
-every key in it turns white at your brightness and stays white, even if you lift it, until all keys are up; then it
-fades out in 0.3 s. Holding Fn shows the Fn hints. `lykboard-calib leds set --steno-look off` turns this off
+**In steno** only the steno keys are lit, in the colours of keymux's steno overlay; everything else is off. At rest
+they are dim: the left hand (and ə on Q) amber, the vowels (A O E U) blue, the right hand purple, star, `+` and the
+number keys green (the number keys dimmer). As you build a stroke, every key in it lights up in its colour at your
+brightness and stays lit, even if you lift it, until all keys are up; then it fades out in 0.3 s. Holding Fn shows the Fn hints. `lykboard-calib leds set --steno-look off` turns this off
 (`leds save` keeps it).
 
 **Depth view** (off by default, not saved): every key shows how far it is pressed, red at rest to green at the bottom;

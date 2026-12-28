@@ -6,12 +6,15 @@
 //! task runs on the same thread-mode executor, so it is written as short slices with an `await` between them:
 //! no slice is longer than about 10 us (counted, not measured), so the scan can start at most that late.
 //!
-//! Timeline: a tick every 4 ms (16 ms while the LEDs are off) reads the key depths into a peak per key (a tap
-//! shorter than a frame still glows); every fourth tick is a frame: effects in four slices, gamma and the current cap
-//! in slices, encode, then the whole frame in ONE DMA transfer: the 303 us low lead, the chain's LEDs in the in-spec
-//! 4-bit encoding, the latch (`steno_leds::encode::frame_len`), byte for byte what the one-key image sends (it drives
-//! all 76 LEDs on the first board). Only the rendering is sliced, never the send: a frame sent in pieces with the line
-//! low between them reset the chain at every gap, so only the first LEDs lit and flickered (2026-12-27).
+//! Timeline: a tick every 4 ms on a fixed schedule (16 ms while the LEDs are off) reads the key depths into a peak per
+//! key (a tap shorter than a frame still glows). Every fourth tick renders new content: the effects in four slices
+//! into a frame in 1/256 counts, the current cap in slices (counted for the dither). **Every tick** then sends one
+//! dither step of that content (`steno_leds::dither`, 250 Hz, while any channel has a fraction; 62 Hz otherwise):
+//! dither and encode in four slices, then the whole frame in ONE DMA transfer: the 303 us low lead, the chain's LEDs
+//! in the in-spec 4-bit encoding, the latch (`steno_leds::encode::frame_len`, 2.59 ms), byte for byte the layout the
+//! one-key image sends (it drives all 76 LEDs on the first board). Only the work is sliced, never the send: a frame
+//! sent in pieces with the line low between them reset the chain at every gap, so only the first LEDs lit and
+//! flickered (2026-12-27).
 //!
 //! `firmware/docs/leds.md`.
 
@@ -22,22 +25,31 @@ use embassy_futures::yield_now;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex;
 use embassy_sync::signal::Signal;
-use embassy_time::{Duration, Timer, with_timeout};
+use embassy_time::{Duration, Instant, Timer, with_timeout};
 use lykboard_board::leds::Leds;
 use steno_common::calib::{KeyCalibration, Phase};
 use steno_common::keytable::{NUM_KEYS, key_index};
 use steno_common::ledmap::{LED_COUNT, mask_by_led};
 use steno_common::ledsvc::{KeyboardState, LedService, Roles, roles};
 use steno_hands::capture::StenoMap;
-use steno_leds::color::Frame;
+use steno_leds::color::{Frame, Frame16};
 use steno_leds::config::{LedConfig, Sync};
+use steno_leds::dither::{self, Dither};
 use steno_leds::encode::{FRAME_BYTES, encode_range, frame_len};
 use steno_leds::engine::{Alert, CalState, HostState, Usb};
+use steno_leds::power::Load;
 
-/// Sample period: key depths are read into a peak this often.
-const TICK_MS: u64 = 4;
-/// Ticks per frame (4 x 4 ms = 16 ms, 62 frames a second).
-const TICKS_PER_FRAME: u32 = 4;
+/// Sample period: key depths are read into a peak this often, and one dithered frame goes out (`dither::FRAME_MS`).
+const TICK_MS: u64 = dither::FRAME_MS as u64;
+/// Ticks per content frame (4 x 4 ms = 16 ms, 62 a second); the ticks between send further dither steps of it.
+const TICKS_PER_FRAME: u32 = dither::FRAMES_PER_CONTENT;
+/// A frame on the wire fits in a tick with room for the slices (2.59 ms of 4).
+const _: () = match steno_leds::encode::spi_hz(steno_common::clocks::PCLK2_HZ) {
+    Some(hz) => {
+        assert!(steno_leds::encode::wire_us(FRAME_LEN, hz) + 1_000 <= TICK_MS as u32 * 1000);
+    }
+    None => panic!("no SPI clock for the LEDs"),
+};
 /// Tick while the LEDs are off: only waking on a key matters.
 const OFF_TICK_MS: u64 = 16;
 const SLICES: usize = 4;
@@ -242,7 +254,10 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
         p.write(core::mem::MaybeUninit::new([0; FRAME_BYTES]));
         (*p).assume_init_mut()
     };
+    // the content: final values in 1/256 counts, capped; and the 8-bit frame on the wire (one dither step of it)
+    let mut hi = Frame16::BLACK;
     let mut frame = Frame::BLACK;
+    let mut dither = Dither::new();
     let mut snap = Snapshot {
         depth: [0; NUM_KEYS],
         state: KeyboardState::default(),
@@ -251,8 +266,20 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
     let mut tick = 0u32;
     let mut powered = false;
     let mut tick_ms = TICK_MS;
+    // the last content frame goes out (and some channel of it sits between two counts: the ticks between send more
+    // dither steps of it)
+    let mut sending = false;
+    let mut fractional = false;
+    let mut sync = Sync::Gapped;
+    let mut next = Instant::now();
     loop {
-        Timer::after_millis(tick_ms).await;
+        // a fixed schedule: the tick does not slip by the 2.59 ms the send takes (never a burst to catch up either)
+        next += Duration::from_millis(tick_ms);
+        let now_at = Instant::now();
+        if next < now_at {
+            next = now_at;
+        }
+        Timer::at(next).await;
         tick = tick.wrapping_add(1);
         snapshot(&mut cache, &mut snap);
         snap.state.brain = super::steno::brain_state();
@@ -294,10 +321,15 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
             s.sample(&snap.depth);
         });
         if !tick.is_multiple_of(TICKS_PER_FRAME) && powered {
+            // between two content frames: the next dither step of the same one
+            if sending && fractional {
+                send(&mut hw, &mut dither, &hi, &mut frame, buf, sync).await;
+            }
             continue;
         }
-        // a frame: begin, effects in slices, gamma and cap in slices, encode, send
-        let (plan, sync) = SVC.lock(|s| {
+        // a content frame: begin, effects in slices, the cap in slices, then it goes out
+        let plan;
+        (plan, sync) = SVC.lock(|s| {
             let s = &mut *s.borrow_mut();
             (s.begin(now), s.cfg.sync)
         });
@@ -309,50 +341,59 @@ pub async fn led_task(mut hw: Leds<'static>) -> ! {
         tick_ms = if powered { TICK_MS } else { OFF_TICK_MS };
         if !plan.send {
             SVC.lock(|s| s.borrow_mut().skip());
+            sending = false;
             continue;
         }
+        let mut load = Load::default();
         for i in 0..SLICES {
-            SVC.lock(|s| {
-                s.borrow_mut()
-                    .render(i * SLICE, (i + 1) * SLICE, &mut frame);
-            });
+            load = load.add(SVC.lock(|s| {
+                let s = &mut *s.borrow_mut();
+                s.render16(i * SLICE, (i + 1) * SLICE, &mut hi);
+                s.load_slice(&hi, i * SLICE, (i + 1) * SLICE)
+            }));
             yield_now().await;
         }
-        let mut total = 0;
+        let k = SVC.lock(|s| s.borrow_mut().cap16(load));
+        let mut after = Load::default();
         for i in 0..SLICES {
-            total += SVC.lock(|s| {
+            after = after.add(SVC.lock(|s| {
                 s.borrow_mut()
-                    .gamma_slice(&mut frame, i * SLICE, (i + 1) * SLICE)
-            });
+                    .scale16_slice(&mut hi, i * SLICE, (i + 1) * SLICE, k)
+            }));
             yield_now().await;
         }
-        let k = SVC.lock(|s| s.borrow_mut().cap(total));
-        let mut after = 0;
-        for i in 0..SLICES {
-            after += SVC.lock(|s| {
-                s.borrow_mut()
-                    .scale_slice(&mut frame, i * SLICE, (i + 1) * SLICE, k)
-            });
-            // only the chain's LEDs: the lead before them and the latch after them stay zero
-            encode_range(
-                &frame,
-                buf,
-                (i * SLICE).min(LED_COUNT),
-                ((i + 1) * SLICE).min(LED_COUNT),
-            );
-            yield_now().await;
-        }
-        SVC.lock(|s| s.borrow_mut().done(after));
-        if sync == Sync::Gapped {
-            // the frame starts right after a scan; without scans (the scan failed) after 5 ms
-            SCAN_DONE.reset();
-            SCAN_WAIT.store(true, Ordering::Relaxed);
-            let _ = with_timeout(Duration::from_millis(5), SCAN_DONE.wait()).await;
-            SCAN_WAIT.store(false, Ordering::Relaxed);
-        }
-        // The whole frame in one transfer, in both modes: no gap inside it (see the module comment).
-        let _ = hw.send(&buf[..FRAME_LEN]).await;
+        SVC.lock(|s| s.borrow_mut().done(after.peak_ua()));
+        sending = true;
+        fractional = after.fractional != 0;
+        send(&mut hw, &mut dither, &hi, &mut frame, buf, sync).await;
     }
+}
+
+/// One dither step of `hi`: dither and encode in slices (only the chain's LEDs: the lead before them and the latch
+/// after them stay zero), then the whole frame in one transfer, in both `sync` modes: no gap inside it (see the module
+/// comment).
+async fn send(
+    hw: &mut Leds<'static>,
+    dither: &mut Dither,
+    hi: &Frame16,
+    frame: &mut Frame,
+    buf: &mut [u8; FRAME_BYTES],
+    sync: Sync,
+) {
+    for i in 0..SLICES {
+        let (first, last) = ((i * SLICE).min(LED_COUNT), ((i + 1) * SLICE).min(LED_COUNT));
+        dither.step(hi, frame, first, last);
+        encode_range(frame, buf, first, last);
+        yield_now().await;
+    }
+    if sync == Sync::Gapped {
+        // the frame starts right after a scan; without scans (the scan failed) after 5 ms
+        SCAN_DONE.reset();
+        SCAN_WAIT.store(true, Ordering::Relaxed);
+        let _ = with_timeout(Duration::from_millis(5), SCAN_DONE.wait()).await;
+        SCAN_WAIT.store(false, Ordering::Relaxed);
+    }
+    let _ = hw.send(&buf[..FRAME_LEN]).await;
 }
 
 /// The key table must have the keys the effects name.
