@@ -415,6 +415,28 @@ mod task {
         USART2 => usart::InterruptHandler<peripherals::USART2>;
     });
 
+    /// Until the USB budget allows the brain: USB 2.0 allows 100 mA until the host configures the device (9.1.1.6,
+    /// 7.2.1), and the brain is about 100 mA of the board's estimated 330 (`pcb/README.md` 5.4). It stays in reset
+    /// (EN low since power-up) until the host has configured the board, or `power::ENUMERATE_MS` went by without one
+    /// (a charger: no host to keep a budget for), or the board is not on USB at all (wireless, on the cell). Usually a
+    /// few hundred milliseconds after plug-in.
+    async fn wait_for_usb_budget() {
+        let start = super::super::now_ms();
+        loop {
+            let configured =
+                crate::leds::USB_CONFIGURED.load(core::sync::atomic::Ordering::Relaxed);
+            #[cfg(feature = "wireless")]
+            let usb = crate::wireless::wired();
+            #[cfg(not(feature = "wireless"))]
+            let usb = true;
+            let waited = super::super::now_ms().wrapping_sub(start);
+            if configured || !usb || waited >= steno_common::power::ENUMERATE_MS {
+                return;
+            }
+            Timer::after_millis(10).await;
+        }
+    }
+
     /// Reset the brain (EN low 10 ms) and start it, in its ROM loader or its application.
     async fn restart(link: &mut BrainLink<'static>, rom: bool) {
         link.hold_reset();
@@ -433,6 +455,7 @@ mod task {
         rx: &'static mut [u8; FRAME_LEN],
         out: &'static mut [u8; 64],
     ) -> ! {
+        wait_for_usb_budget().await;
         restart(&mut link, false).await;
         let mut watch = BrainWatch::new();
         // The brain's reset waits for a flash step in flight (at most `power::DRAIN_MAX_MS`)
