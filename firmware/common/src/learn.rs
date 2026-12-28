@@ -74,7 +74,7 @@
 //!   back to learning, capped at those presses so they type. When three of the last eight presses go more than an
 //!   eighth past the locked span ([`GROW_DIV`]) it grows by at most an eighth a press and is stored again: a lock that
 //!   came out shallow corrects itself, one or two hard hits do not.
-
+//!
 //! A stored calibration (locked in, or the manual one) is used as it is at the next plug-in; `calib wipe` sends a key
 //! back to learning.
 
@@ -238,8 +238,10 @@ pub const EITHER_DEAD: u16 = 150;
 pub const LOCK_SPREAD_DIV: u16 = 10;
 /// Locking: accepted presses seen in all (the ceiling has had time to settle on the bottom-outs).
 pub const LOCK_MIN_PRESSES: u16 = 16;
-/// Locking: the ceiling is at least this share (thousandths) of the board's median ceiling (the sensors and magnets
-/// are alike; a key that only ever saw light presses is not locked shallow). No median yet: no lock.
+/// Locking: the ceiling is at least this share (thousandths) of the board's median ceiling.
+///
+/// The sensors and magnets are alike; a key that only ever saw light presses is not locked shallow. No median yet: no
+/// lock.
 pub const LOCK_MEDIAN_PM: u32 = 750;
 /// Locking: at most one of the last 8 presses goes more than `1 / LOCK_CEILING_DIV` (6 %) past the ceiling: it is a
 /// stop, not a typical depth.
@@ -250,8 +252,9 @@ pub const DEEP_ADMIT_PM: u32 = 900;
 pub const DEEP_REFRESH: u8 = 16;
 /// Once the engine says whether presses type, a press that typed lowers the ceiling by at most `1 / FALL_DIV` of it.
 pub const FALL_DIV: u16 = 32;
-/// Locked: when 3 of the last 8 presses go more than `1 / GROW_DIV` (12.5 %) past the locked span, it grows by at most
-/// that much per press (a lock that came out shallow corrects itself; one or two hard hits do not).
+/// Locked: when 3 of the last 8 presses go more than `1 / GROW_DIV` (12.5 %) past the locked span, it grows.
+///
+/// It grows by at most that much per press: a lock that came out shallow corrects itself; one or two hard hits do not.
 pub const GROW_DIV: u16 = 8;
 /// Locking: rest windows seen (quiet, not in a press), so the rest noise is measured: 200 x 9.5 ms = 1.9 s in all.
 pub const LOCK_QUIET_WINDOWS: u16 = 200;
@@ -260,9 +263,10 @@ pub const LOCK_BOTTOM_PRESSES: u8 = 3;
 /// Without word from the engine whether a press typed (`visit`'s `typed` = `None`, the one-key image), a press that
 /// peaks below this share of the span (thousandths) counts as one that did not.
 pub const SHORT_PM: u32 = 850;
-/// Clear presses in a row that did not type (the engine never had the key down) cap a confident key to them, and
-/// unlock a locked one, which then learns again starting from those presses. A press that typed never shrinks or
-/// unlocks a key.
+/// Clear presses in a row that did not type (the engine never had the key down) cap or unlock a key.
+///
+/// They cap a confident key to them, and unlock a locked one, which then learns again starting from those presses. A
+/// press that typed never shrinks or unlocks a key.
 pub const UNLOCK_PRESSES: u8 = 3;
 
 const _: () = assert!(
