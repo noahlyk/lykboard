@@ -13,6 +13,7 @@
 //! keymux's reading given for that run); else the brain's own is typed. Strokes after it wait behind it, in order.
 
 use crate::link::{BrainLink, Out};
+use crate::overlay::{Layered, Overlay, Region};
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -201,7 +202,8 @@ enum Held {
 
 /// The engine on the brain.
 pub struct Brain<'a> {
-    pub engine: Engine<PackedDict<'a>, Solver<'a>>,
+    /// The packed dictionary with the overlay in front (`crate::overlay`)
+    pub engine: Engine<Layered<'a>, Solver<'a>>,
     /// keymux agreed to read solver misses too
     offload: bool,
     pending: Option<Pending>,
@@ -217,11 +219,16 @@ impl<'a> Brain<'a> {
     /// lyk's layout (`+` is a key), the notation and session options packed with the dictionary (keymux's defaults
     /// when none are: the first word attaches to what is there).
     pub fn new(dict: PackedDict<'a>, solver: Solver<'a>) -> Self {
+        Self::with_overlay(dict, Overlay::none(), solver)
+    }
+
+    /// [`Self::new`] with the overlay read from flash at boot.
+    pub fn with_overlay(dict: PackedDict<'a>, overlay: Overlay, solver: Solver<'a>) -> Self {
         let (spaces_after, start_attached, start_capitalized) =
             dict.session_options().unwrap_or((false, true, false));
         let notation = dict.notation(Layout::lyk());
         let mut translator = Translator::with_reader(
-            dict,
+            Layered::new(dict, overlay),
             solver,
             Options {
                 spaces_after,
@@ -240,6 +247,57 @@ impl<'a> Brain<'a> {
             keymux_won: 0,
             offload_late: 0,
         }
+    }
+
+    /// The overlay (live entries, seq, log).
+    pub fn overlay(&self) -> core::cell::Ref<'_, Overlay> {
+        self.engine.translator.dictionary().overlay()
+    }
+
+    /// The packed main dictionary.
+    pub const fn main_dict(&self) -> &PackedDict<'a> {
+        &self.engine.translator.dictionary().main
+    }
+
+    /// A dictionary overlay request (tag-team 0x88-0x8C) relayed by the F723: its answer. A change applies from the
+    /// next stroke on.
+    pub fn dict_request<R: Region>(
+        &mut self,
+        region: &mut R,
+        report: &[u8; steno_protocol::tagteam::REPORT_LEN],
+        now_ms: u32,
+    ) -> [u8; steno_protocol::tagteam::REPORT_LEN] {
+        let dict = self.engine.translator.dictionary();
+        let main = (!dict.main.is_empty()).then_some(&dict.main);
+        dict.overlay_mut().request(region, main, report, now_ms)
+    }
+
+    /// An entry made on the board itself (origin board, the brain's time estimate), for keymux to pull back: the
+    /// hook for an on-board add mode (none exists yet). `None` deletes. The new seq, or the overlay's code.
+    pub fn board_put<R: Region>(
+        &mut self,
+        region: &mut R,
+        strokes: &[u32],
+        text: Option<&str>,
+        now_ms: u32,
+    ) -> Result<u32, u8> {
+        use steno_protocol::dict::{Item, Outline, code, op, origin};
+        let outline = Outline::new(strokes).map_err(|_| code::TOO_LONG)?;
+        if !outline.valid() || text.is_some_and(|t| t.len() > steno_protocol::dict::MAX_TEXT) {
+            return Err(code::BAD_REQUEST);
+        }
+        let item = Item {
+            op: if text.is_some() { op::PUT } else { op::DELETE },
+            origin: origin::BOARD,
+            outline,
+            text: text.unwrap_or("").as_bytes(),
+        };
+        self.engine
+            .translator
+            .dictionary()
+            .overlay_mut()
+            .apply(region, [item], 0, now_ms)
+            .map(|(seq, _)| seq)
     }
 
     /// What keymux agreed to (`tagteam::caps`; the F723 sends it, 0 when keymux is not there).

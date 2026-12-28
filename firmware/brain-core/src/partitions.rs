@@ -43,11 +43,26 @@ pub const DATA_TYPE: &str = "0x40";
 /// The subtypes under [`DATA_TYPE`].
 pub const DICT_SUBTYPE: &str = "0x01";
 pub const LEXICON_SUBTYPE: &str = "0x02";
+pub const OVERLAY_SUBTYPE: &str = "0x03";
+
+/// The dictionary overlay (`crate::overlay`): the gap between `otadata` and `ota_0` in both tables, offset and size.
+/// Tables written before it lack its entry; the brain uses this range then, if no partition overlaps it
+/// ([`overlay_free`]), so adding it moved nothing and needs no new table on the chip.
+pub const OVERLAY: (u32, u32) = (0x1_1000, 0xF000);
+
+/// Whether no partition of `table` (offset, size pairs) overlaps [`OVERLAY`].
+pub fn overlay_free(table: impl IntoIterator<Item = (u32, u32)>) -> bool {
+    let (start, len) = OVERLAY;
+    table
+        .into_iter()
+        .all(|(off, size)| off.saturating_add(size) <= start || off >= start + len)
+}
 
 /// 64 MB flash (W25Q512JV).
 pub const FLASH_64MB: &[Partition] = &[
     p("nvs", "data", "nvs", 0x9000, 0x6000),
     p("otadata", "data", "ota", 0xF000, 0x2000),
+    p("overlay", DATA_TYPE, OVERLAY_SUBTYPE, OVERLAY.0, OVERLAY.1),
     p("ota_0", "app", "ota_0", 0x2_0000, 0x28_0000),
     p("ota_1", "app", "ota_1", 0x2A_0000, 0x28_0000),
     p("dict", DATA_TYPE, DICT_SUBTYPE, 0x52_0000, 0xAE_0000),
@@ -64,6 +79,7 @@ pub const FLASH_64MB: &[Partition] = &[
 pub const FLASH_128MB: &[Partition] = &[
     p("nvs", "data", "nvs", 0x9000, 0x6000),
     p("otadata", "data", "ota", 0xF000, 0x2000),
+    p("overlay", DATA_TYPE, OVERLAY_SUBTYPE, OVERLAY.0, OVERLAY.1),
     p("ota_0", "app", "ota_0", 0x2_0000, 0x28_0000),
     p("ota_1", "app", "ota_1", 0x2A_0000, 0x28_0000),
     p("dict", DATA_TYPE, DICT_SUBTYPE, 0x52_0000, 0x2AE_0000),

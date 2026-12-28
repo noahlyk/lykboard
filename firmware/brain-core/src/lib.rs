@@ -7,6 +7,7 @@
 //! - [`update`]: A/B images and data partitions written from link chunks.
 //! - [`ota`]: which app slot an image update writes and activates.
 //! - [`partitions`]: the flash layout.
+//! - [`overlay`]: the dictionary overlay: live edits over the packed dictionary (`docs/board-sync.md`).
 //! - [`session`]: what the brain does with each frame that comes in (the loop of `brain/src/main.rs`).
 
 #![no_std]
@@ -26,6 +27,7 @@ extern crate alloc;
 pub mod diag;
 pub mod link;
 pub mod ota;
+pub mod overlay;
 pub mod partitions;
 pub mod session;
 pub mod steno;

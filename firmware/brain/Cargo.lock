@@ -1686,6 +1686,7 @@ name = "steno-brain-core"
 version = "0.1.0"
 dependencies = [
  "steno-engine",
+ "steno-pages",
  "steno-protocol",
  "steno-solver",
 ]

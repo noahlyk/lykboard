@@ -32,7 +32,8 @@ use esp_bootloader_esp_idf::partitions::{self, AppPartitionSubType, PARTITION_TA
 use esp_storage::FlashStorage;
 use steno_brain_core::ota;
 use steno_brain_core::partitions::{
-    DICT_SUBTYPE, LEXICON_SUBTYPE, THREE_BYTE_LIMIT, fitted, writable_len,
+    DICT_SUBTYPE, LEXICON_SUBTYPE, OVERLAY, OVERLAY_SUBTYPE, THREE_BYTE_LIMIT, fitted,
+    overlay_free, writable_len,
 };
 use steno_pages::{Mapper, PAGE, Window};
 use steno_protocol::link::Part;
@@ -139,6 +140,9 @@ pub struct Store {
     flash: RefCell<FlashStorage<'static>>,
     dict: Option<Region>,
     lexicon: Option<Region>,
+    /// The dictionary overlay's region: the table's `overlay` entry, else the gap before `ota_0` when the table
+    /// leaves it free (tables written before the overlay)
+    overlay: Option<Region>,
     /// The two app slots (`ota_0`, `ota_1`) from the partition table
     apps: [Option<Region>; 2],
     next_vaddr: u32,
@@ -153,9 +157,12 @@ impl Store {
         log::info!("flash {} MB", capacity >> 20);
         let mut buf = [0u8; PARTITION_TABLE_MAX_LEN];
         let (mut dict, mut lexicon, mut apps) = (None, None, [None; 2]);
+        let mut overlay = None;
         let mut slot = 0;
         if let Ok(table) = partitions::read_partition_table(&mut flash, &mut buf) {
+            let mut spans = alloc::vec::Vec::new();
             for p in table.iter() {
+                spans.push((p.offset(), p.len()));
                 // Raw type and sub-type: `partition_type()` panics on the custom type of dict and lexicon
                 let region = Some(Region {
                     offset: p.offset(),
@@ -167,9 +174,23 @@ impl Store {
                     (APP, OTA_1) => apps[1] = region,
                     (LYK_DATA, _) if sub == DICT_SUBTYPE => dict = region,
                     (LYK_DATA, _) if sub == LEXICON_SUBTYPE => lexicon = region,
+                    (LYK_DATA, _) if sub == OVERLAY_SUBTYPE => overlay = region,
                     _ => {}
                 }
             }
+            if overlay.is_none() && overlay_free(spans.iter().copied()) {
+                overlay = Some(Region {
+                    offset: OVERLAY.0,
+                    size: OVERLAY.1,
+                });
+            }
+            log::info!(
+                "overlay: {}",
+                overlay.map_or_else(
+                    || alloc::string::String::from("none (the table overlaps its range)"),
+                    |r| alloc::format!("{:#x}, {} KB", r.offset, r.size >> 10)
+                )
+            );
             if let (Ok(Some(booted)), Some(first)) = (table.booted_partition(), apps[0]) {
                 slot = u8::from(booted.offset() != first.offset);
             }
@@ -178,6 +199,7 @@ impl Store {
             flash: RefCell::new(flash),
             dict,
             lexicon,
+            overlay,
             apps,
             next_vaddr: WINDOW_START,
             slot,
@@ -299,6 +321,9 @@ impl Store {
 
 impl steno_brain_core::update::Flash for Store {
     const SECTOR: u32 = 4096;
+    /// `esp-storage`'s erase uses the 64 KB block erase for an aligned 64 KB range (about 150 ms, 2 s worst case on
+    /// the W25Q512JV, where 16 sector erases take about 720 ms).
+    const BLOCK: u32 = 0x1_0000;
 
     fn capacity(&self, part: Part) -> u32 {
         match part {
@@ -329,6 +354,52 @@ impl steno_brain_core::update::Flash for Store {
             .map_err(|_| ())
     }
 
+    fn erase_block(&mut self, part: Part, offset: u32) -> Result<(), ()> {
+        let at = self.base(part)? + offset;
+        if at + Self::BLOCK > THREE_BYTE_LIMIT && !FLASH_4BYTE_WRITES {
+            log::error!(
+                "erase at {at:#x}: above 16 MB needs 4-byte flash commands (FLASH_4BYTE_WRITES)"
+            );
+            return Err(());
+        }
+        self.flash
+            .get_mut()
+            .erase(at, at + Self::BLOCK)
+            .map_err(|_| ())
+    }
+
+    fn overlay_len(&self) -> u32 {
+        self.overlay.map_or(0, |r| r.size)
+    }
+
+    fn overlay_read(&self, offset: u32, out: &mut [u8]) -> Result<(), ()> {
+        let r = self.overlay.ok_or(())?;
+        if offset as usize + out.len() > r.size as usize {
+            return Err(());
+        }
+        self.read_at(r.offset + offset, out)
+    }
+
+    fn overlay_write(&mut self, offset: u32, data: &[u8]) -> Result<(), ()> {
+        let r = self.overlay.ok_or(())?;
+        if offset as usize + data.len() > r.size as usize || !offset.is_multiple_of(4) {
+            return Err(());
+        }
+        self.write_at(r.offset + offset, data)
+    }
+
+    fn overlay_erase(&mut self, offset: u32) -> Result<(), ()> {
+        let r = self.overlay.ok_or(())?;
+        if !offset.is_multiple_of(Self::SECTOR) || offset + Self::SECTOR > r.size {
+            return Err(());
+        }
+        let at = r.offset + offset;
+        self.flash
+            .get_mut()
+            .erase(at, at + Self::SECTOR)
+            .map_err(|_| ())
+    }
+
     fn write(&mut self, part: Part, offset: u32, data: &[u8]) -> Result<(), ()> {
         // The driver writes words from DRAM at 4-byte aligned offsets: pad the last word with erased bytes
         let base = self.base(part)?;
@@ -339,31 +410,12 @@ impl steno_brain_core::update::Flash for Store {
             );
             return Err(());
         }
-        let mut buf = Aligned([0xFFu8; 256]);
-        for (i, chunk) in data.chunks(256).enumerate() {
-            let n = chunk.len().div_ceil(4) * 4;
-            buf.0[..n].fill(0xFF);
-            buf.0[..chunk.len()].copy_from_slice(chunk);
-            self.flash
-                .get_mut()
-                .write_nor(base + offset + (i * 256) as u32, &buf.0[..n])
-                .map_err(|_| ())?;
-        }
-        Ok(())
+        self.write_at(base + offset, data)
     }
 
     fn read(&self, part: Part, offset: u32, out: &mut [u8]) -> Result<(), ()> {
         let base = self.base(part)?;
-        let mut buf = Aligned([0u8; 256]);
-        let mut flash = self.flash.borrow_mut();
-        for (i, chunk) in out.chunks_mut(256).enumerate() {
-            let n = chunk.len().div_ceil(4) * 4;
-            flash
-                .read_nor(base + offset + (i * 256) as u32, &mut buf.0[..n])
-                .map_err(|_| ())?;
-            chunk.copy_from_slice(&buf.0[..chunk.len()]);
-        }
-        Ok(())
+        self.read_at(base + offset, out)
     }
 
     fn activate(&mut self, part: Part, _version: u32) -> Result<(), ()> {
@@ -411,6 +463,36 @@ impl steno_brain_core::update::Flash for Store {
 }
 
 impl Store {
+    /// Program `data` at flash address `at` (4-aligned), through a word-aligned buffer, the last word padded with
+    /// erased bytes.
+    fn write_at(&mut self, at: u32, data: &[u8]) -> Result<(), ()> {
+        let mut buf = Aligned([0xFFu8; 256]);
+        for (i, chunk) in data.chunks(256).enumerate() {
+            let n = chunk.len().div_ceil(4) * 4;
+            buf.0[..n].fill(0xFF);
+            buf.0[..chunk.len()].copy_from_slice(chunk);
+            self.flash
+                .get_mut()
+                .write_nor(at + (i * 256) as u32, &buf.0[..n])
+                .map_err(|_| ())?;
+        }
+        Ok(())
+    }
+
+    /// Read flash at address `at` into `out`.
+    fn read_at(&self, at: u32, out: &mut [u8]) -> Result<(), ()> {
+        let mut buf = Aligned([0u8; 256]);
+        let mut flash = self.flash.borrow_mut();
+        for (i, chunk) in out.chunks_mut(256).enumerate() {
+            let n = chunk.len().div_ceil(4) * 4;
+            flash
+                .read_nor(at + (i * 256) as u32, &mut buf.0[..n])
+                .map_err(|_| ())?;
+            chunk.copy_from_slice(&buf.0[..chunk.len()]);
+        }
+        Ok(())
+    }
+
     /// The flash offset an update of `part` writes at: the app slot not running (`ota::target`, the one `activate`
     /// selects), or the data partition.
     fn base(&self, part: Part) -> Result<u32, ()> {

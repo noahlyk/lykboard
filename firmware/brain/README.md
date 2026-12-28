@@ -56,7 +56,9 @@ recover` refuses it, and `espflash write-bin 0x0` of it **erases the dictionary 
 | `partitions-128mb.csv` (default) | W25Q01JVZEIQ | 42.9 MB | 80 MB from 0x3000000 |
 | `partitions-64mb.csv` | W25Q512JVEIQ | 10.9 MB | 48 MB from 0x1000000 |
 
-Both: two 2.5 MB app slots below 16 MB (ROM loader, 3-byte flash commands). One firmware runs on both: it reads the
+Both: `overlay` (the dictionary overlay, 60 KB at 0x11000, the gap between `otadata` and `ota_0`; added 2026-12-27
+without moving anything: a chip whose table predates it uses the same range unlisted when no partition overlaps it,
+so the app-only `brain flash` is enough and the dictionary stays; `docs/board-sync.md`). Two 2.5 MB app slots below 16 MB (ROM loader, 3-byte flash commands). One firmware runs on both: it reads the
 table from the flash and cuts it to the size in the chip's JEDEC id. Over the link a dictionary must end below 16 MB
 (10.9 MB, either table) until `FLASH_4BYTE_WRITES` is on: that limit is the 3-byte flash address, not a setting. `dict` and `lexicon` are a custom partition type (0x40,
 subtypes 0x01 and 0x02), not `data` with a custom subtype: `espflash` (esp-idf-part 0.6) panics on the latter, as does
@@ -129,8 +131,13 @@ until it is checked; `espflash write-bin` meanwhile).
   flash`, `dict push`, `lexicon push`), which gathers them into SPI frames; the brain writes the app slot it is not
   running (A/B, `otadata`; the slot written is the slot selected, `brain-core/src/ota.rs`) or the data partition,
   checks the CRC (in pieces, between SPI transfers) and reboots into it once its ack is out. Strokes keep being typed
-  during an update (raw keys while the dictionary is rewritten). About 100 KB/s (one USB round trip per 56 bytes, one SPI frame per 224): the dictionary
-  in about 1.5 min, the lexicon in about 6 (estimate).
+  during an update (raw keys while the dictionary is rewritten, or handed to keymux when it takes them). About 40 KB/s
+  seen on the board (9.6 MB in about 4 minutes); with 64 KB block erases and the vendor interface polled every 125 us,
+  computed 1.5-2.5 minutes (`docs/board-sync.md`, "Full pushes faster"; not measured yet).
+- Live dictionary edits: the overlay (`brain-core/src/overlay.rs`, two banks of 28 KB in the `overlay` range) holds
+  put / delete records over the packed dictionary, read first by every lookup; requests 0x88-0x8C come relayed by the
+  F723 (`lykboard-calib dict put KAT cat`, `docs/board-sync.md`). A block erase (64 KB, about 150 ms) speeds up full
+  pushes. `brain recover` erases the overlay (its merged image pads the gap with 0xFF), not the dictionary.
 - Solver offload: with keymux there and agreed (`In::Host`), a miss the solver read is held up to 30 ms for keymux's
   reading (`In::OffloadAnswer`); keymux's wins when it comes in time.
 - Recovery: the F723 holds GPIO0 low and pulses EN (`lykboard_board::brain_link`), the brain starts in its mask-ROM
@@ -151,6 +158,8 @@ until it is checked; `espflash write-bin` meanwhile).
   one: its `SPI Flash Size` line follows the image header, 32-bit cache addressing is not known to be on).
 - 4-byte flash commands: `esp-storage` calls the ROM `esp_rom_spiflash_*` routines, which very likely use 24-bit
   addresses; `FLASH_4BYTE_WRITES` stays off, a lexicon update over the link is refused, `espflash write-bin` meanwhile.
+- The overlay range (0x11000-0x20000) on the chip: that espflash and the bootloader leave it alone (they write only
+  bootloader, table and app), and `esp-storage`'s 64 KB block erase for an aligned range (`erase_block`).
 - OTA: `Ota::set_current_app_partition` on this table and the bootloader's A/B choice (host-tested logic in
   `brain-core/src/ota.rs`; the crate calls are compiled, not run).
 - The SPI2 slave with DMA on GPIO10-13 and the IRQ lines against the real F723 (`esp_hal::spi::slave` is marked unstable).

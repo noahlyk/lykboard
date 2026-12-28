@@ -1,10 +1,12 @@
 # lykboard brain, 64 MB flash (W25Q512JV, rev B). Same as steno-brain-core's partitions::FLASH_64MB (a test checks).
 # The bootloader is at 0x0 and this table at 0x8000, as ESP-IDF places them. App slots are 64 KB aligned.
 # Everything but the lexicon is below 16 MB: the ROM loader (recovery) and 3-byte flash commands reach it.
-# dict and lexicon are a custom partition type (0x40), not `data` with a custom subtype: espflash panics on that.
+# overlay (the dictionary overlay, docs/board-sync.md) fills the gap before ota_0; a chip with an older table uses
+# the same range unlisted. dict, lexicon and overlay are a custom partition type (0x40), not `data` with a custom subtype: espflash panics on that.
 # Name,    Type, SubType, Offset,    Size
 nvs,       data, nvs,     0x9000,    0x6000
 otadata,   data, ota,     0xF000,    0x2000
+overlay,   0x40, 0x03,    0x11000,   0xF000
 ota_0,     app,  ota_0,   0x20000,   0x280000
 ota_1,     app,  ota_1,   0x2A0000,  0x280000
 dict,      0x40, 0x01,    0x520000,  0xAE0000

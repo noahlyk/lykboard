@@ -149,7 +149,21 @@ async fn main(_spawner: Spawner) {
         );
         steno_engine::dict::PackedDict::open(image, true).expect("an empty dictionary")
     });
-    let mut brain = Brain::new(dict, solver);
+    // The dictionary overlay: live edits in front of the packed dictionary (docs/board-sync.md)
+    let overlay =
+        steno_brain_core::overlay::Overlay::open(&mut steno_brain_core::overlay::Via(&mut store));
+    log::info!(
+        "overlay: {} entries, seq {}{}",
+        overlay.len(),
+        overlay.seq(),
+        if overlay.repaired() {
+            ", a torn tail compacted away"
+        } else {
+            ""
+        }
+    );
+    let have_overlay = overlay.present();
+    let mut brain = Brain::with_overlay(dict, overlay, solver);
     let mut session = Session::new();
 
     log::info!("engine ready");
@@ -174,6 +188,9 @@ async fn main(_spawner: Spawner) {
     let mut caps = steno_brain_core::caps(have_dict, have_solver);
     if flash::FLASH_4BYTE_WRITES {
         caps |= steno_protocol::link::caps::LEXICON_UPDATE;
+    }
+    if have_overlay {
+        caps |= steno_protocol::link::caps::DICT_OVERLAY;
     }
     let identity = Identity {
         caps,

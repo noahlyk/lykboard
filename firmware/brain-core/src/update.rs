@@ -18,17 +18,45 @@ use steno_protocol::link::{Part, ack};
 pub trait Flash {
     /// Erase granularity (4096 on the ESP32-S3's SPI flash).
     const SECTOR: u32;
+    /// A bigger erase unit ([`Flash::erase_block`]): 64 KB on the brain (one block erase takes about 150 ms where 16
+    /// sector erases take about 720 ms). The sector when there is none.
+    const BLOCK: u32 = Self::SECTOR;
     fn capacity(&self, part: Part) -> u32;
     /// Whether this firmware can write `part` (the lexicon lies above 16 MB: 4-byte flash commands).
     fn writable(&self, _part: Part) -> bool {
         true
     }
     fn erase(&mut self, part: Part, offset: u32) -> Result<(), ()>;
+    /// Erase the [`Flash::BLOCK`] at `offset` (block aligned). By default, sector by sector.
+    fn erase_block(&mut self, part: Part, offset: u32) -> Result<(), ()> {
+        let mut at = offset;
+        while at < offset + Self::BLOCK {
+            self.erase(part, at)?;
+            at += Self::SECTOR;
+        }
+        Ok(())
+    }
     fn write(&mut self, part: Part, offset: u32, data: &[u8]) -> Result<(), ()>;
     /// Read back for the CRC at commit.
     fn read(&self, part: Part, offset: u32, out: &mut [u8]) -> Result<(), ()>;
     /// Make a checked partition live: an image becomes the next boot slot, data is reopened.
     fn activate(&mut self, part: Part, version: u32) -> Result<(), ()>;
+    /// The dictionary overlay's region (`crate::overlay`), offsets within it: its length (0: none) ...
+    fn overlay_len(&self) -> u32 {
+        0
+    }
+    /// ... reads ...
+    fn overlay_read(&self, _offset: u32, _out: &mut [u8]) -> Result<(), ()> {
+        Err(())
+    }
+    /// ... programs (4-aligned, a multiple of 4 bytes) ...
+    fn overlay_write(&mut self, _offset: u32, _data: &[u8]) -> Result<(), ()> {
+        Err(())
+    }
+    /// ... and sector erases.
+    fn overlay_erase(&mut self, _offset: u32) -> Result<(), ()> {
+        Err(())
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -135,10 +163,19 @@ impl Updater {
         }
         let end = offset + data.len() as u32;
         while job.erased < end {
-            if flash.erase(part, job.erased).is_err() {
+            // A whole block where the image covers all of it (one erase instead of 16), else a sector
+            let block = F::BLOCK > F::SECTOR
+                && job.erased.is_multiple_of(F::BLOCK)
+                && u64::from(job.erased) + u64::from(F::BLOCK) <= u64::from(job.size);
+            let (done, step) = if block {
+                (flash.erase_block(part, job.erased), F::BLOCK)
+            } else {
+                (flash.erase(part, job.erased), F::SECTOR)
+            };
+            if done.is_err() {
                 return ack::FLASH_ERROR;
             }
-            job.erased += F::SECTOR;
+            job.erased += step;
         }
         if flash.write(part, offset, data).is_err() {
             return ack::FLASH_ERROR;

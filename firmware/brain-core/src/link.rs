@@ -56,6 +56,10 @@ pub enum Out {
         stroke: u32,
         send: bool,
     },
+    /// The answer to a dictionary overlay request, for the host.
+    DictReply {
+        report: [u8; steno_protocol::tagteam::REPORT_LEN],
+    },
 }
 
 /// What an incoming frame asks of the brain.
@@ -114,6 +118,10 @@ pub enum In<'a> {
     OffloadAnswer {
         for_seq: u16,
         text: &'a [u8],
+    },
+    /// A dictionary overlay request from the host (tag-team 0x88-0x8C).
+    DictRequest {
+        report: &'a [u8; steno_protocol::tagteam::REPORT_LEN],
     },
 }
 
@@ -257,6 +265,7 @@ impl BrainLink {
                         stroke: *stroke,
                         send: *send,
                     },
+                    Out::DictReply { report } => Message::DictReply { report },
                     Out::Ack { of_seq, code } => Message::Ack {
                         of_seq: *of_seq,
                         code: *code,
@@ -356,6 +365,9 @@ impl BrainLink {
             Message::PartCommit { part } => In::PartCommit { seq, part },
             Message::PartAbort { part } => In::PartAbort { seq, part },
             Message::OffloadAnswer { for_seq, text } => In::OffloadAnswer { for_seq, text },
+            Message::DictRequest { report } => report
+                .try_into()
+                .map_or(In::None, |report| In::DictRequest { report }),
             _ => In::None,
         }
     }

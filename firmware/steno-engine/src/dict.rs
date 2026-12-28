@@ -133,6 +133,9 @@ impl Table<'_> {
 #[derive(Clone, Copy)]
 pub struct PackedDict<'a> {
     version: u32,
+    /// The header's CRC-32 of everything after it, and the image's length: its identity
+    crc: u32,
+    total: u32,
     max_len: usize,
     entries: Table<'a>,
     words: Table<'a>,
@@ -212,6 +215,8 @@ impl<'a> PackedDict<'a> {
             .ok_or(Error::Bounds)?;
         let dict = Self {
             version: h(2),
+            crc: h(17),
+            total: h(16),
             max_len: h(4) as usize,
             entries,
             words,
@@ -265,6 +270,17 @@ impl<'a> PackedDict<'a> {
     /// The dictionary version the packer was given.
     pub const fn version(&self) -> u32 {
         self.version
+    }
+
+    /// The header's CRC-32 of the image after the header: with [`Self::total_len`], which image this is (the
+    /// packer makes the same image from the same input).
+    pub const fn crc(&self) -> u32 {
+        self.crc
+    }
+
+    /// The image's length in bytes.
+    pub const fn total_len(&self) -> u32 {
+        self.total
     }
 
     /// How many outlines.

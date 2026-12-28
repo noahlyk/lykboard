@@ -13,10 +13,13 @@
 //! - **The commit's CRC pass is done in pieces** ([`VERIFY_BYTES`] per [`Session::service`]), so the link goes on
 //!   (heartbeats, the F723's resends acknowledged) while up to 37.7 MB are read back. Its ack comes when the pass
 //!   ends.
+//! - **Dictionary overlay requests** (tag-team 0x88-0x8C, relayed whole) are answered at once from the overlay
+//!   ([`crate::overlay`]); a change is read by the next stroke. They work during an update too (other flash).
 //! - **The restart after a committed update waits** until that ack (and everything else queued) has been delivered,
 //!   or [`REBOOT_GRACE_MS`] has passed ([`Session::reboot_due`]).
 
 use crate::link::{BrainLink, In, Out};
+use crate::overlay::Via;
 use crate::steno::Brain;
 use crate::update::{Flash, Updater, Verify};
 use steno_protocol::link::{BrainState, FRAME_LEN, Part, ack};
@@ -200,6 +203,10 @@ impl Session {
             In::OffloadAnswer { for_seq, text } => {
                 let text = core::str::from_utf8(text).unwrap_or("");
                 brain.offload_answer(&mut self.link, for_seq, text, now);
+            }
+            In::DictRequest { report } => {
+                let report = brain.dict_request(&mut Via(flash), report, now);
+                self.link.send(Out::DictReply { report });
             }
         }
         if busy != self.updater.busy() {

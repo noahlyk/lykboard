@@ -13,6 +13,7 @@ name = "steno_brain_core"
 steno-protocol = { workspace = true }
 steno-engine = { path = "../steno-engine" }
 steno-solver = { path = "../steno-solver" }
+steno-pages = { path = "../pages" }
 
 [dev-dependencies]
 steno-engine = { path = "../steno-engine", features = ["std"] }
