@@ -367,7 +367,8 @@ pub const STATUS_FW: usize = 22;
 /// Answer to 0x84 (the request has no fields): `[0] 0x84 [1] status [2] flags ([`status_flags`]) [3] brain state
 /// (`link::BrainState`) [4] running slot [5..7] detail [7..11] brain caps (`link::caps`) [11..19] solver blob id
 /// [19..23] dictionary version [23..27] link errors [27..31] strokes dropped [31..35] caps agreed with the host
-/// [35] fw len [36..58] brain fw`.
+/// [35] fw len [36..58] brain fw [58..60] transfers that held no frame (wrong first byte; saturates) [60..64] the
+/// first four bytes of the last of them` (zeros from a firmware before these: they were unused).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BrainStatus<'a> {
     pub flags: u8,
@@ -381,6 +382,12 @@ pub struct BrainStatus<'a> {
     pub dropped: u32,
     pub agreed: u32,
     pub fw: &'a [u8],
+    /// Transfers whose first byte was not the link's magic: the brain's slave was not armed, MISO is not driven,
+    /// or the bits come shifted (SPI mode or timing). Not counted in `errors`.
+    pub no_frames: u16,
+    /// What the last such transfer started with: 0xFF or 0x00 throughout says nothing drove MISO, a shifted magic
+    /// says timing.
+    pub no_frame_head: [u8; 4],
 }
 
 impl<'a> BrainStatus<'a> {
@@ -400,6 +407,8 @@ impl<'a> BrainStatus<'a> {
         let fw = cut(self.fw, STATUS_FW);
         r[35] = fw.len() as u8;
         r[36..36 + fw.len()].copy_from_slice(fw);
+        r[58..60].copy_from_slice(&self.no_frames.to_le_bytes());
+        r[60..64].copy_from_slice(&self.no_frame_head);
         r
     }
     pub fn decode(r: &'a [u8; REPORT_LEN]) -> Result<Self, Error> {
@@ -425,6 +434,8 @@ impl<'a> BrainStatus<'a> {
             dropped: u32_at(27),
             agreed: u32_at(31),
             fw: &r[36..36 + n],
+            no_frames: u16::from_le_bytes([r[58], r[59]]),
+            no_frame_head: [r[60], r[61], r[62], r[63]],
         })
     }
 }

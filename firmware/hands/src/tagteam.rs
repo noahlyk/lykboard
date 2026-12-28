@@ -417,6 +417,8 @@ impl TagTeam {
                         dropped,
                         agreed: self.agreed(alive, now_ms),
                         fw: &self.brain.fw[..self.brain.fw_len as usize],
+                        no_frames: link.no_frames,
+                        no_frame_head: link.no_frame_head,
                     }
                     .encode(),
                 )

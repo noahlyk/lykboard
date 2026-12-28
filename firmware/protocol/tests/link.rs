@@ -455,6 +455,8 @@ fn tag_team_reports_round_trip() {
         dropped: 0,
         agreed: tagteam::caps::UNICODE,
         fw: b"0.1.0+3.g0123456",
+        no_frames: 513,
+        no_frame_head: [0x5B, 0x81, 0xFF, 0x00],
     };
     assert_eq!(BrainStatus::decode(&st.encode()).unwrap(), st);
     let rr = RomReply {

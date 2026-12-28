@@ -151,6 +151,10 @@ pub struct HandsLink {
     in_flight: Option<InFlight>,
     /// Frames lost or bad, for the status
     pub errors: u32,
+    /// Transfers with no frame in them (first byte not the magic), saturating, and how the last one began: the
+    /// first thing to look at when the brain never answers (`errors` stays 0 then)
+    pub no_frames: u16,
+    pub no_frame_head: [u8; 4],
     fw: &'static [u8],
     caps: u32,
     /// The less frequent messages the caller asked to send (options, reset, update steps), before strokes
@@ -237,6 +241,8 @@ impl HandsLink {
             queue_len: 0,
             in_flight: None,
             errors: 0,
+            no_frames: 0,
+            no_frame_head: [0; 4],
             fw,
             caps,
             extras: [None; EXTRAS],
@@ -558,7 +564,11 @@ impl HandsLink {
     pub fn on_frame<'a>(&mut self, now_ms: u32, frame: &'a [u8; FRAME_LEN]) -> Event<'a> {
         let (header, message) = match link::decode(frame) {
             Ok(x) => x,
-            Err(link::Error::NoFrame) => return Event::None,
+            Err(link::Error::NoFrame) => {
+                self.no_frames = self.no_frames.saturating_add(1);
+                self.no_frame_head.copy_from_slice(&frame[..4]);
+                return Event::None;
+            }
             Err(_) => {
                 self.errors += 1;
                 return Event::None;

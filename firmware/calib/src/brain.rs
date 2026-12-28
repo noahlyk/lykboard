@@ -263,6 +263,22 @@ pub fn status_text(w: &dyn Wire) -> Result<String, String> {
             "link errors {}, strokes dropped {}",
             s.errors, s.dropped
         );
+        if s.no_frames > 0 {
+            let h = s.no_frame_head;
+            let _ = writeln!(
+                out,
+                "transfers with no frame {}{}, the last began {:02x} {:02x} {:02x} {:02x} (a frame begins {:02x} {:02x}; \
+                 ff or 00 throughout: MISO not driven, the brain's slave not armed; else bits shifted: SPI mode or timing)",
+                s.no_frames,
+                if s.no_frames == u16::MAX { "+" } else { "" },
+                h[0],
+                h[1],
+                h[2],
+                h[3],
+                steno_protocol::link::MAGIC,
+                steno_protocol::link::LINK_VERSION
+            );
+        }
     } else {
         out.push_str("brain: not fitted (firmware built without `brain`)\n");
     }
@@ -1324,6 +1340,20 @@ mod tests {
             assert_eq!(rom.baud, baud);
             assert!(!sim.tt.borrow().rom_active());
         }
+    }
+
+    #[test]
+    fn a_silent_brain_shows_what_the_board_clocked_in() {
+        let sim = Sim::new(true, 0);
+        sim.off_until.set(u32::MAX);
+        sim.settle(1000);
+        let text = status_text(&sim).unwrap();
+        assert!(text.contains("not answering"), "{text}");
+        assert!(text.contains("link errors 0"), "{text}");
+        assert!(
+            text.contains("transfers with no frame") && text.contains("began 00 00 00 00"),
+            "{text}"
+        );
     }
 
     #[test]
