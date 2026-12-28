@@ -128,6 +128,9 @@ copies and a rest rule would mute a real key whose rest happens to be close. The
 spares on GND) and checks one name per press at 8, 60 and 300 ms presses; `a_copy_hovering_at_its_threshold_never_types`
 is the R5C6 flicker (it typed about 90 times).
 
+**Version (vendor request `0x5F`).** The image's firmware version as ASCII (`0.1.0+g1234567`); the USB serial is the
+board's unique ID (`LYK-...`), not the version.
+
 **Which sockets are fitted (vendor request `0x5A`).** One byte per key in key-table order, `wIndex` = first key (64
 per reply: read 0 and 64): `1` fitted (made a real, typed press), `0` floating (rests below 1300, or its last press
 was a ghost), `2` not decided (rests like a fitted key, not pressed yet). Press every key once, then read it. A direct

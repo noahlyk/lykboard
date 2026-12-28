@@ -497,7 +497,11 @@ fn start_usb(
     let mut config = embassy_usb::Config::new(usb_ids::VID, usb_ids::PID_APP);
     config.manufacturer = Some(usb_ids::MANUFACTURER);
     config.product = Some(usb_ids::PRODUCT_APP);
-    config.serial_number = Some(VERSION);
+    // One serial per board, the same in every mode and firmware version (`usb_ids::SERIAL_PREFIX`).
+    static SERIAL: StaticCell<[u8; usb_ids::SERIAL_LEN]> = StaticCell::new();
+    config.serial_number = Some(lykboard_board::usb::serial(
+        SERIAL.init([0; usb_ids::SERIAL_LEN]),
+    ));
     // A new bcdDevice so Windows reads the MS OS descriptors it cached as absent (`usb_ids::RELEASE_POC`).
     config.device_release = usb_ids::RELEASE_POC;
     config.max_power = 500;
@@ -710,6 +714,9 @@ static DIAG_GRID: [core::sync::atomic::AtomicU16; NUM_MUX * MUX_CHANNELS] =
 /// like a fitted key but not pressed yet). `wIndex` = first key; returns as many keys from there as fit the control
 /// buffer (64), so read keys 0-63 and then 64-75. Press every key once to fill it in.
 const DIAG_SOCKETS_REQUEST: u8 = 0x5A;
+/// Vendor IN request: the firmware version as ASCII (`0.1.0+gabcdef0`, as `lykboard-calib info` shows the app's).
+/// The USB serial is the chip's unique ID (`usb_ids::serial`), so this is where the PoC image's version shows.
+const DIAG_VERSION_REQUEST: u8 = 0x5F;
 static DIAG_SOCKETS: [core::sync::atomic::AtomicU8; NUM_KEYS] =
     [const { core::sync::atomic::AtomicU8::new(steno_poc::SOCKET_UNKNOWN) }; NUM_KEYS];
 /// Vendor IN request: freeze the scan on one mux state and read mux 0 (U201's output, `MUX_INPUTS[0]`, PA0 = ADC1
@@ -1063,6 +1070,12 @@ impl embassy_usb::Handler for DiagHandler {
         use embassy_usb::control::{Recipient, RequestType};
         if req.request_type != RequestType::Vendor || req.recipient != Recipient::Device {
             return None;
+        }
+        if req.request == DIAG_VERSION_REQUEST {
+            let v = VERSION.as_bytes();
+            let n = v.len().min(buf.len()).min(usize::from(req.length));
+            buf[..n].copy_from_slice(&v[..n]);
+            return Some(embassy_usb::control::InResponse::Accepted(&buf[..n]));
         }
         if req.request == DIAG_SWITCH_REQUEST {
             let vb_now = VB_NOW.load(Relaxed);

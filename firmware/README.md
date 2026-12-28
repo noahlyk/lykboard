@@ -148,12 +148,17 @@ cargo fmt --all --check
 cargo fw-poc-build                           # the temporary one-key image (docs/poc-one-key.md); fw-poc-clippy, fw-poc-flash
 ```
 
+- USB serial number: `LYK-` and the STM32's 96-bit unique ID in hex, 28 characters (`usb_ids::serial`; for example
+  `LYK-2C0041001251333431383739`). The same in the app, the PoC image and the bootloader and across every firmware
+  version, so each board keeps one identity (keymux keys its back-off and sync state by it, `../docs/board-sync.md`).
+  It was the firmware version before 2026-12-28. `lsusb -v -d 1209:` shows it as `iSerial`.
 - Clippy is clean with the user's global `RUSTFLAGS` (pedantic + nursery as warnings), same per-crate opt-outs as
   keymux. A `RUSTFLAGS` variable replaces config rustflags, so the linker scripts come from `app/build.rs` and
   `bootloader/build.rs`, not `.cargo/config.toml`.
-- Version (`lykboard-calib info`, USB serial): `0.1.0+g<hash>`, `.dirty` with uncommitted changes, `STENO_FW_VERSION`
-  overrides. Computed when the build script reruns (HEAD, index or tags change), so a tree dirtied later can still
-  show a clean-looking version.
+- Version (`lykboard-calib info`; the bootloader's in its DFU interface name, the PoC image's in vendor request
+  `0x5F`): `0.1.0+g<hash>`, `.dirty` with uncommitted changes, `STENO_FW_VERSION` overrides. Computed when the
+  build script reruns (HEAD, branch, index or tags change), so a tree dirtied later can still show a clean-looking
+  version.
 
 ## Flash
 
@@ -203,7 +208,8 @@ valid app). `FLASH_DRY_RUN=1 cargo fw-flash` prints the command. USB IDs are pid
 1209:0002 bootloader): get real ones before sharing.
 
 Every mode is called just `lykboard` (product string); the bootloader's DFU interface is named `lykboard bootloader`
-(`dfu-util -l`). On Windows no driver install is needed: the DFU interfaces (app runtime, PoC image, bootloader) carry
+and its version (`dfu-util -l`: `name="lykboard bootloader 0.1.0+g1234567"`). All modes report the board's own USB
+serial (`LYK-` + unique ID, above). On Windows no driver install is needed: the DFU interfaces (app runtime, PoC image, bootloader) carry
 Microsoft OS 2.0 descriptors, so Windows binds its own WinUSB to them and `dfu-util` works there too; the keyboard's
 HID interfaces stay on the inbox HID driver (`common/src/winusb.rs`, `common/tests/winusb.rs`). bcdDevice is 0x0110
 (app, bootloader) / 0x0120 (PoC image), new because Windows remembers "no MS OS descriptor" per VID/PID/bcdDevice. A

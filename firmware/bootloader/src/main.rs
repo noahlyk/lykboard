@@ -72,7 +72,25 @@ bind_interrupts!(struct Irqs {
     OTG_HS => InterruptHandler;
 });
 
-const VERSION: &str = env!("STENO_FW_VERSION");
+/// The DFU interface name with the version (`dfu-util -l`): `usb_ids::IF_NAME_BOOTLOADER`, a space, the version. The
+/// serial number is the chip's own (`usb_ids::serial`), so this is where the bootloader's version shows.
+const IF_NAME_VERSIONED: &str = concat!("lykboard bootloader ", env!("STENO_FW_VERSION"));
+const _: () = assert!(starts_with(IF_NAME_VERSIONED, usb_ids::IF_NAME_BOOTLOADER));
+
+const fn starts_with(s: &str, prefix: &str) -> bool {
+    let (s, p) = (s.as_bytes(), prefix.as_bytes());
+    if p.len() > s.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < p.len() {
+        if s[i] != p[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
 /// DFU wTransferSize: bytes per DNLOAD block. A multiple of the 16-byte flash row.
 const TRANSFER_SIZE: usize = 2048;
 const ROW: usize = WRITE_SIZE as usize;
@@ -133,7 +151,11 @@ async fn main(spawner: Spawner) {
     let mut config = embassy_usb::Config::new(usb_ids::VID, usb_ids::PID_BOOTLOADER);
     config.manufacturer = Some(usb_ids::MANUFACTURER);
     config.product = Some(usb_ids::PRODUCT_BOOTLOADER);
-    config.serial_number = Some(VERSION);
+    // One serial per board, the same in every mode and firmware version (`usb_ids::SERIAL_PREFIX`).
+    static SERIAL: StaticCell<[u8; usb_ids::SERIAL_LEN]> = StaticCell::new();
+    config.serial_number = Some(lykboard_board::usb::serial(
+        SERIAL.init([0; usb_ids::SERIAL_LEN]),
+    ));
     // A new bcdDevice so Windows reads the MS OS descriptors it cached as absent (`usb_ids::RELEASE_BOOTLOADER`).
     config.device_release = usb_ids::RELEASE_BOOTLOADER;
     // The board draws about 200-250 mA (76 sensors at 0.7 mA, the MCU at 216 MHz, the HS PHY), so ask for the same
@@ -174,7 +196,7 @@ async fn main(spawner: Spawner) {
         state,
         dfu::ATTRIBUTES,
         TRANSFER_SIZE as u16,
-        IF_NAME.init(InterfaceName::new(usb_ids::IF_NAME_BOOTLOADER)),
+        IF_NAME.init(InterfaceName::new(IF_NAME_VERSIONED)),
         usb_ids::GUID_DFU_MODE,
     );
 

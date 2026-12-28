@@ -47,7 +47,9 @@ doing it again doubled it (seen on the board: `KC_A: MT(KC_A, KC_LGUI)` turned t
 No config entry is needed; the `enabled_keyboards` exclusion of the lykboard in the owner's `config.ron` is a stopgap
 to remove once this ships.
 
-- **Keyed by the device's USB serial**, remembered in keymux's state folder: a lykboard that ever answered hello
+- **Keyed by the device's USB serial** (`LYK-` and the STM32's 96-bit unique ID in hex, 28 characters, the same
+  across firmware versions; firmware before 2026-12-28 sent its version there, so an older entry in keymux's
+  `boards.json` named like `0.1.0+g...` is stale: `keymux board forget` it), remembered in keymux's state folder: a lykboard that ever answered hello
   stays backed off, also when a later hello fails, the heartbeat lapses or the vendor interface stops answering
   (its keyboard still types the owner's mirrored settings, so grabbing it would double them). Only a user command
   (`keymux board forget SERIAL`) undoes it.

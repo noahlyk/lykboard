@@ -324,11 +324,17 @@ fn interfaces(config: &[u8]) -> Vec<(u8, u8, u8, u8, u8)> {
     out
 }
 
+/// A chip's unique ID, as `embassy_stm32::uid::uid()` reads it, and the serial the firmware makes of it.
+const TEST_UID: [u8; 12] = [
+    0x2C, 0x00, 0x41, 0x00, 0x12, 0x51, 0x33, 0x34, 0x31, 0x38, 0x37, 0x39,
+];
+static TEST_SERIAL: [u8; usb_ids::SERIAL_LEN] = usb_ids::serial(TEST_UID);
+
 fn config(pid: u16, release: u16) -> Config<'static> {
     let mut c = Config::new(usb_ids::VID, pid);
     c.manufacturer = Some(usb_ids::MANUFACTURER);
     c.product = Some(usb_ids::PRODUCT_APP);
-    c.serial_number = Some("test");
+    c.serial_number = Some(usb_ids::serial_str(&TEST_SERIAL));
     c.device_release = release;
     c.device_class = 0;
     c.device_sub_class = 0;
@@ -657,6 +663,9 @@ fn single_dfu_runtime_gets_winusb_for_the_device() {
     );
 }
 
+/// The bootloader's DFU interface name as bootloader/src/main.rs makes it: the fixed name, a space, the version.
+const BOOTLOADER_IF_NAME: &str = "lykboard bootloader 0.1.0+12.gabcdef0.dirty";
+
 /// The bootloader: DFU mode interface alone, named, WinUSB for the device, and `dfu-util`'s requests still work.
 #[test]
 fn bootloader_dfu_mode_gets_winusb_and_a_name() {
@@ -679,7 +688,8 @@ fn bootloader_dfu_mode_gets_winusb_and_a_name() {
     );
     let attrs = DfuAttributes::from_bits_truncate(dfu::ATTRIBUTES);
     let mut state = dfu_mode::DfuState::new(Writer, attrs);
-    let mut name = InterfaceName::new(usb_ids::IF_NAME_BOOTLOADER);
+    assert!(BOOTLOADER_IF_NAME.starts_with(usb_ids::IF_NAME_BOOTLOADER));
+    let mut name = InterfaceName::new(BOOTLOADER_IF_NAME);
     winusb::dfu_mode(
         &mut builder,
         &mut state,
@@ -701,10 +711,16 @@ fn bootloader_dfu_mode_gets_winusb_and_a_name() {
             get_descriptor(STRING, 2, 255),
             dfu_getstatus(0),
             dfu_getstate(0),
+            get_descriptor(STRING, 3, 255),
         ],
     );
     let device = data(&r[0]);
     assert_eq!(le16(&device[10..]), usize::from(usb_ids::PID_BOOTLOADER));
+    assert_eq!(device[16], 3, "iSerialNumber");
+    assert_eq!(
+        product_string(&r, 8),
+        utf16("LYK-2C0041001251333431383739")[..56]
+    );
     assert_eq!(
         le16(&device[12..]),
         usize::from(usb_ids::RELEASE_BOOTLOADER)
@@ -731,7 +747,7 @@ fn bootloader_dfu_mode_gets_winusb_and_a_name() {
     );
     assert_eq!(
         product_string(&r, 4),
-        utf16(usb_ids::IF_NAME_BOOTLOADER)[..38]
+        utf16(BOOTLOADER_IF_NAME)[..2 * BOOTLOADER_IF_NAME.len()]
     );
     assert_eq!(product_string(&r, 5), utf16("lykboard")[..16]);
     let status = data(&r[6]);

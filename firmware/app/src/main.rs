@@ -508,7 +508,11 @@ fn start_usb(
     let mut config = embassy_usb::Config::new(usb_ids::VID, usb_ids::PID_APP);
     config.manufacturer = Some(usb_ids::MANUFACTURER);
     config.product = Some(usb_ids::PRODUCT_APP);
-    config.serial_number = Some(VERSION);
+    // One serial per board, the same in every mode and firmware version (`usb_ids::SERIAL_PREFIX`).
+    static SERIAL: StaticCell<[u8; usb_ids::SERIAL_LEN]> = StaticCell::new();
+    config.serial_number = Some(lykboard_board::usb::serial(
+        SERIAL.init([0; usb_ids::SERIAL_LEN]),
+    ));
     // A new bcdDevice so Windows reads the MS OS descriptors it cached as absent (`usb_ids::RELEASE_APP`).
     config.device_release = usb_ids::RELEASE_APP;
     config.max_power = 500;

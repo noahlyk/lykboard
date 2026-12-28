@@ -95,7 +95,40 @@ pub mod usb_ids {
     pub const PRODUCT_APP: &str = "lykboard";
     pub const PRODUCT_BOOTLOADER: &str = "lykboard";
     /// The bootloader's DFU interface string (`dfu-util -l`), so the two modes stay tellable apart.
+    ///
+    /// The bootloader adds its version after a space (`lykboard bootloader 0.1.0+gabcdef0`): its only place to show it.
     pub const IF_NAME_BOOTLOADER: &str = "lykboard bootloader";
+    /// USB serial number (app, PoC image and bootloader alike): `LYK-` and the chip's unique ID in hex.
+    ///
+    /// The STM32's 96-bit unique ID as 24 upper-case hex digits, bytes in memory order (RM0431 "Unique device ID register", 0x1FF0_7A10 on the F72x).
+    /// Fixed in the chip, so one board keeps its serial across every firmware version and every board has its own;
+    /// keymux keys its back-off and sync state by it (`docs/board-sync.md`). The firmware version is in `calib info`
+    /// (vendor interface), not here.
+    pub const SERIAL_PREFIX: &[u8; 4] = b"LYK-";
+    pub const SERIAL_LEN: usize = SERIAL_PREFIX.len() + 24;
+
+    /// The serial number of the chip with unique ID `uid` (ASCII).
+    pub const fn serial(uid: [u8; 12]) -> [u8; SERIAL_LEN] {
+        const HEX: &[u8; 16] = b"0123456789ABCDEF";
+        let mut s = [0u8; SERIAL_LEN];
+        let mut i = 0;
+        while i < SERIAL_PREFIX.len() {
+            s[i] = SERIAL_PREFIX[i];
+            i += 1;
+        }
+        let mut b = 0;
+        while b < uid.len() {
+            s[SERIAL_PREFIX.len() + 2 * b] = HEX[(uid[b] >> 4) as usize];
+            s[SERIAL_PREFIX.len() + 2 * b + 1] = HEX[(uid[b] & 0x0F) as usize];
+            b += 1;
+        }
+        s
+    }
+
+    /// `serial` as text (always ASCII, so the fallback never shows).
+    pub fn serial_str(s: &[u8; SERIAL_LEN]) -> &str {
+        core::str::from_utf8(s).unwrap_or("LYK-")
+    }
     /// bcdDevice, new for the Microsoft OS descriptors (`winusb`).
     ///
     /// Windows remembers per VID, PID and bcdDevice whether a device has Microsoft OS descriptors (registry `usbflags`) and does not ask again; builds without them were plugged into Windows at the old 0x0010.

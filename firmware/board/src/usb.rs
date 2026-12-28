@@ -33,6 +33,14 @@ use steno_common::clocks::{SYSCLK_HZ, usb_phyc_pllsel};
 use steno_common::keytable::HSE_HZ;
 use steno_common::usbfs::{FS_MAX_PACKET, FsClamp};
 
+/// The USB serial number of this chip (`usb_ids::serial`: `LYK-` and its 96-bit unique ID in hex), written into
+/// `buf`. The same in the app, the PoC image and the bootloader, and across firmware versions.
+pub fn serial(buf: &'static mut [u8; steno_common::usb_ids::SERIAL_LEN]) -> &'static str {
+    *buf = steno_common::usb_ids::serial(embassy_stm32::uid::uid());
+    let buf: &'static [u8; steno_common::usb_ids::SERIAL_LEN] = buf;
+    steno_common::usb_ids::serial_str(buf)
+}
+
 /// Endpoints of the F7 OTG_HS core (embassy-stm32 uses 9 for this core on stm32f7).
 const EP_COUNT: usize = 9;
 /// OTG_HS FIFO RAM, 4 KB (embassy-stm32: 1024 words for OTG_HS on stm32f7).
