@@ -413,15 +413,27 @@ It reads what keymux reads: folder priority, RTF, `.keymux-notation.json` (lyk's
 list, `disabled_*` names. Settings keymux keeps in `config.ron` are flags: `--spaces-after`, `--start-capitalized`,
 `--space-first-word`. Further folders or files can be given; the earlier wins.
 
-The lexicon cannot go over the link yet (`lexicon push` is refused: it lies above 16 MB). Write it over the brain's
-own USB (TP17 D-, TP18 D+, GND; leave 5 V unconnected):
+Then the lexicon (34 MB; the brain's solver needs it), over the link too:
+
+```
+calib lexicon push lexicon.bin        # or lyk's 05-lyk-solver.bin as it is: flattened here first
+```
+
+It lands at its partition above 16 MB (0x3000000, 0x1000000 on the 64 MB table), written with the flash chip's
+4-byte commands and read back piece by piece, then checked whole (CRC) before the brain restarts into it. Computed
+6-9 minutes (about 610,000 reports, 523 block erases of 150 ms, a 5-10 s check at the end; not measured on the board
+yet); keep the board plugged in, typing goes on meanwhile. Cut off half way, the old lexicon stays in use (or none, if
+the erase reached it): push again. `calib brain status` says `lexicon-update yes` when the brain can take it; a brain
+firmware from before 2026-12-28, or one whose 4-byte check at start failed (`calib brain bootlog`), says `no` and the
+push is refused before anything is sent. Then write it over the brain's own USB instead (TP17 D-, TP18 D+, GND; leave
+5 V unconnected):
 
 ```
 espflash write-bin 0x3000000 lexicon.bin      # 64 MB flash: 0x1000000
 ```
 
-A dictionary over 10.9 MB does not fit over the link either (the packer says so): `espflash write-bin 0x520000
-dict.bin`.
+The same brain takes a dictionary over 10.9 MB over the link (up to its 42.9 MB partition, 10.9 MB on the 64 MB
+table); an older one refuses it (`espflash write-bin 0x520000 dict.bin`).
 
 ### Editing the dictionary live
 
