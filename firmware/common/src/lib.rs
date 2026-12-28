@@ -69,6 +69,7 @@ pub mod rawgesture;
 pub mod recovery;
 pub mod refs;
 pub mod rt;
+pub mod rtauto;
 pub mod scan;
 pub mod service;
 pub mod settings;

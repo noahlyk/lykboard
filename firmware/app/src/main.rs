@@ -1124,6 +1124,8 @@ async fn scan_task(
                     }
                 }
             }
+            // Auto rapid trigger follows the layers now on (applied to each key when it is up).
+            profiles.sync_rt(kb, boot);
             // A steno stroke that leaves steno (`{:engine:toggle}`): to the typing profile, like its Esc key.
             if steno::take_leave() && profiles.target_slot() == steno::STENO_SLOT {
                 profiles.board_toggle(steno::TYPING_SLOT);

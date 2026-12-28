@@ -2079,7 +2079,7 @@
         "request": 64
       },
       {
-        "bytes": "420002480478005000280028001e001e000190015e013c003c0028002800014d015e0115003c00280028000190015e013c003c00280028000100000000000000",
+        "bytes": "420002480478005000280028001e001e000390015e013c003c0028002800034d015e0115003c00280028000390015e013c003c00280028000300000000000000",
         "expect": {
           "count": 4,
           "first": 72,
@@ -2089,6 +2089,7 @@
               "bottom_deadzone": 30,
               "rapid_trigger": true,
               "release_point": 80,
+              "rt_auto": true,
               "rt_press": 40,
               "rt_release": 40,
               "top_deadzone": 30
@@ -2098,6 +2099,7 @@
               "bottom_deadzone": 40,
               "rapid_trigger": true,
               "release_point": 350,
+              "rt_auto": true,
               "rt_press": 60,
               "rt_release": 60,
               "top_deadzone": 40
@@ -2107,6 +2109,7 @@
               "bottom_deadzone": 40,
               "rapid_trigger": true,
               "release_point": 350,
+              "rt_auto": true,
               "rt_press": 21,
               "rt_release": 60,
               "top_deadzone": 40
@@ -2116,6 +2119,7 @@
               "bottom_deadzone": 40,
               "rapid_trigger": true,
               "release_point": 350,
+              "rt_auto": true,
               "rt_press": 60,
               "rt_release": 60,
               "top_deadzone": 40
@@ -2450,7 +2454,7 @@
         "request": 106
       },
       {
-        "bytes": "420002480478005000280028001e001e000390015e013c003c0028002800014d015e0115003c00280028000190015e013c003c00280028000100000000000000",
+        "bytes": "420002480478005000280028001e001e000790015e013c003c0028002800034d015e0115003c00280028000390015e013c003c00280028000300000000000000",
         "expect": null,
         "name": "profile_keys_reserved_bit",
         "request": 66

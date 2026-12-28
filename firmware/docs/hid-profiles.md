@@ -58,7 +58,22 @@ not measured, so there are no millimetres.
 | 6 | 2 | `rt_release` | rapid trigger release sensitivity (1..1000) |
 | 8 | 2 | `top_deadzone` | readings at or below read as 0 |
 | 10 | 2 | `bottom_deadzone` | readings at or above `1000 - bottom_deadzone` read as 1000 |
-| 12 | 1 | flags | bit 0 = rapid trigger on; bits 1-7 reserved, must be 0 |
+| 12 | 1 | flags | bit 0 = rapid trigger on; bit 1 = **auto** (see below); bits 2-7 reserved, must be 0 |
+
+**Rapid trigger mode (flags bits 0-1).** `0b00` off, `0b01` on (forced, what every earlier firmware and host wrote for
+"on"), `0b10` or `0b11` auto. The firmware writes auto as `0b11`, so a reader that only knows bit 0 still sees
+"rapid trigger on". Auto: the firmware enables rapid trigger on a key while its binding, in the layers that are on, is a
+plain tap key, and runs the plain actuation / release point otherwise (modifiers, mod-tap, layers, profile, LED, media
+keys; table in `docs/USAGE.md`). The binding is looked up once when the layers or the keymap change (`rtauto`,
+`ProfileService::sync_rt`), never per scan; a key that is down or still in its rapid trigger zone keeps its mode until
+it is fully up. The steno slot (2) never runs rapid trigger in auto mode; an explicit `on` there still does. Backward
+compatibility: no protocol version change. Old hosts keep working (a `1` still means on, `0` off; they cannot set or
+see auto, and a GetProfile answer with bit 1 set is refused by a host that treats it as reserved, so update the host
+tool with the firmware: `lykboard-calib` and the WebHID page here read it). A new host talking to an old firmware gets
+the reserved-bit refusal for auto and must send `on`/`off`. Saved pages (profile page version unchanged) keep their
+bytes: a page saved by an older firmware reads as on/off per key, nothing is migrated silently; convert with
+`lykboard-calib profile set <slot> --rapid-trigger auto` or `rapid_trigger: auto` in the config. `Info.rapid_trigger`
+(key 0) is true for both on and auto. The SetKeyParams field mask bit 2 (rapid trigger flag) carries both flag bits.
 
 Dead zones are stretched out, not clipped (thresholds apply to the stretched travel). Validation: every value at most
 1000, sensitivities non-zero, `top + bottom < 1000`, `actuation < 1000 - bottom_deadzone`,

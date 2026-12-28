@@ -257,6 +257,12 @@ impl profiles::Link for Board {
     fn spring_speeds(&self) -> Option<[u8; NUM_KEYS]> {
         knobs::speeds(self).ok()
     }
+
+    fn keymap_layers(&self, slot: u8) -> Option<Vec<Vec<steno_common::keymap::Action>>> {
+        (0..steno_common::keymaps::NUM_LAYERS as u8)
+            .map(|l| keymaps::read_layer(self, slot, l).ok())
+            .collect()
+    }
 }
 
 impl knobs::KnobLink for Board {

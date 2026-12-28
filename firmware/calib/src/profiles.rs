@@ -8,13 +8,15 @@ use std::fmt::Write as _;
 
 use steno_common::extras::{DepthBind, MAX_BINDS, WasdMode, bind_flag};
 use steno_common::hid::key as hk;
+use steno_common::keymap::Action;
 use steno_common::keymap::BASE;
 use steno_common::keymap::legend;
 use steno_common::keytable::{KEY_IDS, NUM_KEYS};
-use steno_common::profile::{self, KeyParams, NUM_SLOTS, SLOT_NAMES, field};
+use steno_common::profile::{self, KeyParams, NUM_SLOTS, RtMode, SLOT_NAMES, STENO_SLOT, field};
 use steno_common::protocol::{
     KEYS_PER_PROFILE_READ, ProfileInfo, Request, Response, Status, Target,
 };
+use steno_common::rtauto;
 use steno_common::socd::{MAX_SOCD_PAIRS, SocdMode, SocdPair};
 
 /// A connection that answers one request with one response.
@@ -24,6 +26,63 @@ pub trait Link {
     /// The measured spring-return speed of every key (the knob page), when this link can read it.
     fn spring_speeds(&self) -> Option<[u8; steno_common::keytable::NUM_KEYS]> {
         None
+    }
+
+    /// Every layer of the slot's keymap (base first), when this link can read it: `profile get` explains the auto
+    /// rapid trigger mode with it.
+    fn keymap_layers(&self, _slot: u8) -> Option<Vec<Vec<Action>>> {
+        None
+    }
+}
+
+/// Whether rapid trigger runs on a key, and why: (active, mode name, reason).
+fn rt_status(
+    slot: u8,
+    key: usize,
+    k: &KeyParams,
+    layers: Option<&[Vec<Action>]>,
+) -> (bool, &'static str, String) {
+    match k.mode() {
+        RtMode::Off => (false, "off", "set to off".to_owned()),
+        RtMode::On => (true, "on", "set to on".to_owned()),
+        RtMode::Auto if slot as usize == STENO_SLOT => {
+            (false, "auto", "steno slot: always off".to_owned())
+        }
+        RtMode::Auto => {
+            let Some(layers) = layers.filter(|l| !l.is_empty()) else {
+                return (true, "auto", "binding unknown".to_owned());
+            };
+            let base = rtauto::classify(layers[0][key]);
+            let mut why = format!("base: {}", base.why);
+            for (n, l) in layers.iter().enumerate().skip(1) {
+                let a = l[key];
+                if a == Action::Transparent {
+                    continue;
+                }
+                let v = rtauto::classify(a);
+                if v.on != base.on {
+                    let name = steno_common::keymaps::LAYER_NAMES
+                        .get(n)
+                        .copied()
+                        .unwrap_or("layer");
+                    let _ = write!(
+                        why,
+                        "; {name} layer: {} ({})",
+                        if v.on { "on" } else { "off" },
+                        v.why
+                    );
+                }
+            }
+            (base.on, "auto", why)
+        }
+    }
+}
+
+fn status_text((on, mode, why): &(bool, &'static str, String)) -> String {
+    if *mode == "auto" {
+        format!("auto -> {} ({why})", if *on { "on" } else { "off" })
+    } else {
+        (*mode).to_owned()
     }
 }
 
@@ -38,7 +97,7 @@ pub enum KeySel {
 pub struct Edit {
     pub actuation: Option<u16>,
     pub release_point: Option<u16>,
-    pub rapid_trigger: Option<bool>,
+    pub rapid_trigger: Option<RtMode>,
     pub rt_press: Option<u16>,
     pub rt_release: Option<u16>,
     pub top_deadzone: Option<u16>,
@@ -59,7 +118,7 @@ impl Edit {
             mask |= field::RELEASE_POINT;
         }
         if let Some(v) = self.rapid_trigger {
-            p.rapid_trigger = v;
+            p = p.with_mode(v);
             mask |= field::RAPID_TRIGGER;
         }
         if let Some(v) = self.rt_press {
@@ -156,7 +215,7 @@ pub const USAGE: &str = "\
 profile / socd commands (travel values are thousandths of the calibrated travel, 0..1000; add --json for JSON):
   profile list                      slots, active and boot slot
   profile get <slot>                every key's parameters and the SOCD pairs of a slot
-  profile set <slot> [--keys all|R3C4,R3C5,12,...] [--actuation N] [--release-point N] [--rapid-trigger on|off]
+  profile set <slot> [--keys all|R3C4,R3C5,12,...] [--actuation N] [--release-point N] [--rapid-trigger auto|on|off]
                      [--rt-press N] [--rt-release N] [--top-deadzone N] [--bottom-deadzone N]
                                     live, RAM only; keys default to all
   profile activate <slot>           make a slot active now (RAM only)
@@ -208,6 +267,15 @@ fn parse_travel(flag: &str, s: &str) -> Result<u16, String> {
     match s.parse::<u16>() {
         Ok(v) if v <= 1000 => Ok(v),
         _ => Err(format!("{flag}: {s:?} is not a number from 0 to 1000")),
+    }
+}
+
+pub fn parse_rt_mode(flag: &str, s: &str) -> Result<RtMode, String> {
+    match s {
+        "auto" => Ok(RtMode::Auto),
+        "on" | "true" | "1" => Ok(RtMode::On),
+        "off" | "false" | "0" => Ok(RtMode::Off),
+        _ => Err(format!("{flag}: expected auto, on or off, got {s:?}")),
     }
 }
 
@@ -292,7 +360,7 @@ pub fn parse(group: &str, args: &[String]) -> Result<Cmd, String> {
                     }
                     "--actuation" => e.actuation = Some(parse_travel(f, v)?),
                     "--release-point" => e.release_point = Some(parse_travel(f, v)?),
-                    "--rapid-trigger" => e.rapid_trigger = Some(parse_bool(f, v)?),
+                    "--rapid-trigger" => e.rapid_trigger = Some(parse_rt_mode(f, v)?),
                     "--rt-press" => e.rt_press = Some(parse_travel(f, v)?),
                     "--rt-release" => e.rt_release = Some(parse_travel(f, v)?),
                     "--top-deadzone" => e.top_deadzone = Some(parse_travel(f, v)?),
@@ -536,14 +604,18 @@ fn key_label(i: usize) -> String {
     format!("{} ({})", KEY_IDS[i], legend(BASE[i]))
 }
 
-fn key_json(i: usize, k: &KeyParams) -> String {
+fn key_json(i: usize, k: &KeyParams, st: &(bool, &'static str, String)) -> String {
     format!(
-        "{{\"index\":{i},\"id\":{},\"actuation\":{},\"release_point\":{},\"rapid_trigger\":{},\"rt_press\":{},\
+        "{{\"index\":{i},\"id\":{},\"actuation\":{},\"release_point\":{},\"rapid_trigger\":{},\
+         \"rapid_trigger_mode\":{},\"rapid_trigger_active\":{},\"rapid_trigger_why\":{},\"rt_press\":{},\
          \"rt_release\":{},\"top_deadzone\":{},\"bottom_deadzone\":{}}}",
         json_str(KEY_IDS[i]),
         k.actuation,
         k.release_point,
         k.rapid_trigger,
+        json_str(st.1),
+        st.0,
+        json_str(&st.2),
         k.rt_press,
         k.rt_release,
         k.top_deadzone,
@@ -561,12 +633,12 @@ fn pair_json(p: usize, c: SocdPair) -> String {
     )
 }
 
-fn key_text(k: &KeyParams) -> String {
+fn key_text(k: &KeyParams, st: &(bool, &'static str, String)) -> String {
     format!(
         "actuation {} release {} rapid trigger {} (press {} / release {}) dead zones {} / {}",
         k.actuation,
         k.release_point,
-        if k.rapid_trigger { "on" } else { "off" },
+        status_text(st),
         k.rt_press,
         k.rt_release,
         k.top_deadzone,
@@ -596,13 +668,18 @@ pub const fn slot_name(slot: u8) -> &'static str {
     SLOT_NAMES[slot as usize % NUM_SLOTS]
 }
 
-fn get_text(slot: u8, keys: &[KeyParams], pairs: &[SocdPair]) -> String {
+fn get_text(
+    slot: u8,
+    keys: &[KeyParams],
+    pairs: &[SocdPair],
+    st: &[(bool, &'static str, String)],
+) -> String {
     let mut s = format!("slot {slot} ({})\n", slot_name(slot));
     // runs of equal keys on one line
     let mut start = 0;
     while start < keys.len() {
         let mut end = start + 1;
-        while end < keys.len() && keys[end] == keys[start] {
+        while end < keys.len() && keys[end] == keys[start] && st[end] == st[start] {
             end += 1;
         }
         let who = if end - start == keys.len() {
@@ -612,7 +689,7 @@ fn get_text(slot: u8, keys: &[KeyParams], pairs: &[SocdPair]) -> String {
         } else {
             format!("{} .. {}", key_label(start), key_label(end - 1))
         };
-        let _ = writeln!(s, "  {who}: {}", key_text(&keys[start]));
+        let _ = writeln!(s, "  {who}: {}", key_text(&keys[start], &st[start]));
         start = end;
     }
     for (p, c) in pairs.iter().enumerate() {
@@ -669,11 +746,17 @@ pub fn run(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> {
         }
         Cmd::Profile(ProfileCmd::Get { slot }) => {
             let (keys, pairs) = (read_keys(link, *slot)?, read_pairs(link, *slot)?);
+            let layers = link.keymap_layers(*slot);
+            let st: Vec<_> = keys
+                .iter()
+                .enumerate()
+                .map(|(i, k)| rt_status(*slot, i, k, layers.as_deref()))
+                .collect();
             if json {
                 let k: Vec<String> = keys
                     .iter()
                     .enumerate()
-                    .map(|(i, k)| key_json(i, k))
+                    .map(|(i, k)| key_json(i, k, &st[i]))
                     .collect();
                 let p: Vec<String> = pairs
                     .iter()
@@ -687,7 +770,7 @@ pub fn run(link: &dyn Link, cmd: &Cmd, json: bool) -> Result<String, String> {
                     p.join(",")
                 ))
             } else {
-                Ok(get_text(*slot, &keys, &pairs))
+                Ok(get_text(*slot, &keys, &pairs, &st))
             }
         }
         Cmd::Profile(ProfileCmd::Set { slot, keys, edit }) => {
@@ -1026,6 +1109,11 @@ mod tests {
     }
 
     impl Link for Fake {
+        fn keymap_layers(&self, slot: u8) -> Option<Vec<Vec<Action>>> {
+            let m = steno_common::keymaps::Keymap::default_for_slot(slot as usize);
+            Some(m.layers.iter().map(|l| l.to_vec()).collect())
+        }
+
         fn call(&self, req: Request) -> Result<Response, String> {
             let raw = req.encode();
             let req = Request::decode_checked(&raw).map_err(|s| format!("decode {s:?}"))?;
@@ -1059,6 +1147,46 @@ mod tests {
     }
 
     #[test]
+    fn profile_get_shows_whether_rapid_trigger_is_on_and_why() {
+        let f = Fake::new();
+        let t = go(&f, "profile", "get typing", false).unwrap();
+        assert!(t.contains("auto -> on (base: tap key)"), "{t}");
+        assert!(
+            t.contains("auto -> off (base: layer key")
+                || t.contains("auto -> off (base: Fn layer key)"),
+            "{t}"
+        );
+        assert!(t.contains("modifier"), "Fn layer makes A a modifier: {t}");
+        let s = go(&f, "profile", "get steno", false).unwrap();
+        assert!(
+            s.contains("rapid trigger off") && !s.contains("auto"),
+            "{s}"
+        );
+        // forcing a mode shows as forced
+        go(
+            &f,
+            "profile",
+            "set steno --keys R1C2 --rapid-trigger on",
+            false,
+        )
+        .unwrap();
+        let s = go(&f, "profile", "get steno", false).unwrap();
+        assert!(s.contains("rapid trigger on"), "{s}");
+        go(&f, "profile", "set steno --rapid-trigger auto", false).unwrap();
+        let s = go(&f, "profile", "get steno", false).unwrap();
+        assert!(s.contains("auto -> off (steno slot: always off)"), "{s}");
+        let j = go(&f, "profile", "get typing", true).unwrap();
+        assert!(
+            j.contains("\"rapid_trigger_mode\":\"auto\"")
+                && j.contains("\"rapid_trigger_active\":true")
+                && j.contains("\"rapid_trigger_active\":false")
+                && j.contains("\"rapid_trigger_why\":\"base: tap key"),
+            "{j}"
+        );
+        assert!(parse("profile", &args("set 1 --rapid-trigger maybe")).is_err());
+    }
+
+    #[test]
     fn parses() {
         assert_eq!(
             parse("profile", &args("get steno")),
@@ -1082,7 +1210,7 @@ mod tests {
         };
         assert_eq!((slot, keys), (0, KeySel::List(vec![0, 5])));
         assert_eq!(edit.actuation, Some(200));
-        assert_eq!(edit.rapid_trigger, Some(false));
+        assert_eq!(edit.rapid_trigger, Some(RtMode::Off));
         assert_eq!(
             edit.mask_and_params().0,
             field::ACTUATION | field::RAPID_TRIGGER

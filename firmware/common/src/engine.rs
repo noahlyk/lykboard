@@ -26,7 +26,7 @@ use crate::gamepad::{GamepadReport, left_stick};
 use crate::hid::NkroReport;
 use crate::keytable::NUM_KEYS;
 use crate::noisefloor::NoiseFloor;
-use crate::profile::{KeyParams, NUM_SLOTS, Profile, ProfileError, ProfileSet};
+use crate::profile::{KeyParams, NUM_SLOTS, Profile, ProfileError, ProfileSet, RtMode, STENO_SLOT};
 use crate::rt::{KeyState, RtConfig, Scaler};
 use crate::socd::{MAX_SOCD_PAIRS, PairState, SocdPair};
 use crate::strokecfg::DepthStrokeCfg;
@@ -51,6 +51,10 @@ pub struct Engine {
     // Running configuration, precomputed by `compile`.
     cfg: [RtConfig; NUM_KEYS],
     scaler: [Scaler; NUM_KEYS],
+    /// Auto mode: which keys' bindings want rapid trigger (`rtauto::allow_mask`); all true until the app says.
+    rt_allow: [bool; NUM_KEYS],
+    /// `rt_allow` or the slot changed for a key that was not idle: `apply_allow` retries each scan.
+    allow_dirty: bool,
     pairs: [SocdPair; MAX_SOCD_PAIRS],
     /// Indices into `pairs` of the pairs that are not off, `n_active` of them.
     active_pairs: [u8; MAX_SOCD_PAIRS],
@@ -93,6 +97,8 @@ impl Engine {
             stroke_reset: false,
             cfg: [typing; NUM_KEYS],
             scaler: [Scaler::new(&typing); NUM_KEYS],
+            rt_allow: [true; NUM_KEYS],
+            allow_dirty: false,
             pairs: [SocdPair::default(); MAX_SOCD_PAIRS],
             active_pairs: [0; MAX_SOCD_PAIRS],
             n_active: 0,
@@ -298,15 +304,58 @@ impl Engine {
         }
     }
 
+    /// Whether rapid trigger runs on key `i` now: its mode in the active slot (`auto`: its binding wants it, and the
+    /// slot is not steno).
+    const fn rt_wanted(&self, i: usize) -> bool {
+        let k = &self.slots[self.active].keys[i];
+        match k.mode() {
+            RtMode::Off => false,
+            RtMode::On => true,
+            RtMode::Auto => self.rt_allow[i] && self.active != STENO_SLOT,
+        }
+    }
+
+    /// Whether rapid trigger is running on key `i` (the result of its mode and binding).
+    pub const fn rt_active(&self, i: usize) -> bool {
+        self.cfg[i].rapid_trigger
+    }
+
+    /// Auto mode: the keys whose binding wants rapid trigger with the layers that are on now. Keys that are down
+    /// (or in their zone) switch when they are fully up; the others at the start of the next scan.
+    pub fn set_rt_allow(&mut self, allow: &[bool; NUM_KEYS]) {
+        if self.rt_allow != *allow {
+            self.rt_allow = *allow;
+            self.allow_dirty = true;
+        }
+    }
+
+    fn apply_allow(&mut self) {
+        let mut left = false;
+        for i in 0..NUM_KEYS {
+            let want = self.rt_wanted(i);
+            if self.cfg[i].rapid_trigger != want {
+                if self.rt[i].idle() {
+                    self.cfg[i].rapid_trigger = want;
+                } else {
+                    left = true;
+                }
+            }
+        }
+        self.allow_dirty = left;
+    }
+
     /// Compiles the active slot into the running configuration. With `reseed = Some((depths, all))`, keys and pairs
     /// that differ from the old configuration (every one if `all`) get their state re-seeded from `depths`.
     fn compile(&mut self, reseed: Option<(&[u16; NUM_KEYS], bool)>) {
+        let want: [bool; NUM_KEYS] = core::array::from_fn(|i| self.rt_wanted(i));
+        self.allow_dirty = false;
         let slot = &self.slots[self.active];
         for i in 0..NUM_KEYS {
-            let new = self.noise.as_ref().map_or_else(
+            let mut new = self.noise.as_ref().map_or_else(
                 || slot.keys[i].to_rt(),
                 |floor| floor.apply(i, slot.keys[i].to_rt()),
             );
+            new.rapid_trigger = want[i];
             let changed = new != self.cfg[i];
             self.cfg[i] = new;
             self.scaler[i] = Scaler::new(&new);
@@ -366,6 +415,9 @@ impl Engine {
     pub fn process(&mut self, depths: &[u16; NUM_KEYS]) -> &[bool; NUM_KEYS] {
         if self.pending_slot.is_some() || self.dirty {
             self.apply_pending(depths);
+        }
+        if self.allow_dirty {
+            self.apply_allow();
         }
         if self.confirm {
             self.scan_confirmed(depths);

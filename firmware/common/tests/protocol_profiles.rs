@@ -129,6 +129,7 @@ fn exact_request_bytes() {
             actuation: 0x0123,
             release_point: 0x0045,
             rapid_trigger: true,
+            rt_auto: false,
             rt_press: 0x0006,
             rt_release: 0x0007,
             top_deadzone: 0x0008,

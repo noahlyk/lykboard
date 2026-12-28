@@ -731,6 +731,7 @@ Edits are RAM only until `calib profile save <slot>`. Key ids are `R<row>C<colum
 | Feature | One command |
 |---|---|
 | Actuation, rapid trigger | `calib profile set typing --actuation 300 --release-point 250 --rt-press 50` |
+| Rapid trigger mode (`auto`, `on`, `off`) | `calib profile set typing --rapid-trigger auto` (all keys) or `--keys R3C4,R3C5 --rapid-trigger off`; `calib profile get typing` shows per key whether it is active and why |
 | Per key | `calib profile set gaming --keys R3C3,R4C2 --actuation 100 --release-point 70` |
 | SOCD (A / D, last wins) | `calib socd set gaming 0 R4C2 R4C4 last` |
 | Depth bind (2nd action deeper) | `calib bind set gaming 0 R3C3 800 shift --when held` |
@@ -752,6 +753,30 @@ Edits are RAM only until `calib profile save <slot>`. Key ids are `R<row>C<colum
 | Measurements | `cargo run -p lykboard-bench -- noise --key R3C4` |
 
 Full syntax: `calib help`, `firmware/docs/hid-profiles.md`.
+
+## Rapid trigger: auto mode
+
+Every key of the gaming, typing and raw profiles has rapid trigger mode `auto` (steno: `off`). In `auto` the board
+decides per key from what the key does **right now** (the binding in the layers that are on when the key goes down):
+
+| binding | rapid trigger | why |
+|---|---|---|
+| letters, numbers, punctuation, Space, Backspace, Enter, Tab, Esc, arrows, Home / End / Page keys, F-keys, Delete | on | tap keys you repeat; WASD and the gamepad keys are plain keys too |
+| key with modifiers (Ctrl+C) | on | a tap, repeatable |
+| volume up / down, mouse buttons / pointer / wheel keys, `SOCD` keys | on | repeated steps |
+| modifiers (Shift, Ctrl, Alt, Super) | off | held, easing off must not release |
+| Caps / Num / Scroll Lock | off | toggles |
+| mod-tap, layer-tap, tap-dance, one-shot | off | hold / timing keys |
+| `Fn`, `MO` / `TG` / `TO`, mouse layer | off | layer keys |
+| `Profile`, game mode, `Boot`, WASD toggle | off | switches |
+| LED keys, play / pause / mute / next / brightness (media) | off | toggles |
+| host commands, knob keys, no binding | off | |
+
+A layer change never alters a key that is down: it takes effect once the key is fully up. `on` / `off` force a key
+whatever it is bound to; `calib profile get <slot>` shows `auto -> on (base: tap key)` or `auto -> off (base: modifier)`
+per key, and `fn layer: ...` when another layer flips the answer. Older settings that say `true` / `false` mean `on` /
+`off` and stay as they are until you convert them: `calib profile set <slot> --rapid-trigger auto` (live, then
+`profile save`), or `rapid_trigger: auto` in the config (`docs` and `calib/CONFIG-FORMAT.md`).
 
 ## Updating and recovery
 

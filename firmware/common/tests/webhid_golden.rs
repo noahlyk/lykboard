@@ -619,6 +619,7 @@ fn vectors() -> Value {
                     actuation: 333,
                     release_point: 300,
                     rapid_trigger: true,
+                    rt_auto: false,
                     rt_press: 21,
                     rt_release: 22,
                     top_deadzone: 23,
@@ -786,7 +787,7 @@ fn vectors() -> Value {
         "name": "profile_keys", "request": cmd::GET_PROFILE, "bytes": checked(cmd::GET_PROFILE, &resp),
         "expect": { "type": "profile_keys", "slot": 2, "first": 72, "count": 4,
             "keys": pk.iter().map(|k| json!({
-                "actuation": k.actuation, "release_point": k.release_point, "rapid_trigger": k.rapid_trigger,
+                "actuation": k.actuation, "release_point": k.release_point, "rapid_trigger": k.rapid_trigger, "rt_auto": k.rt_auto,
                 "rt_press": k.rt_press, "rt_release": k.rt_release,
                 "top_deadzone": k.top_deadzone, "bottom_deadzone": k.bottom_deadzone,
             })).collect::<Vec<_>>() },
@@ -943,7 +944,7 @@ fn vectors() -> Value {
     }));
     // reserved flag bits in a key's parameters: the decoder refuses the whole answer
     let mut reserved = resp.encode();
-    reserved[5 + 12] |= 2;
+    reserved[5 + 12] |= 4;
     assert_eq!(Response::decode(cmd::GET_PROFILE, &reserved), None);
     answers.push(json!({ "name": "profile_keys_reserved_bit", "request": cmd::GET_PROFILE, "bytes": hex(&reserved), "expect": null }));
     // a status that is not in the table decodes to nothing; an answer for another command too

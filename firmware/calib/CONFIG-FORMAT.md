@@ -48,7 +48,8 @@ is a keymux field, below).
             remaps: { R1C1: Profile("typing"), R3C4: MT(KC_E, KC_LCTL), ... },  // the base layer, every key
             layers: { "fn": ( priority: 2, remaps: { R1C2: KC_MUTE } ), "nav": (...), ... },
             key_modes: { R1C2: Raw },                                // keyboard only
-            keys: { R1C1: (actuation: 400, release_point: 360, rapid_trigger: false, rt_press: 60,
+            rapid_trigger: auto,                                    // optional: every key of the slot, before `keys`
+            keys: { R1C1: (actuation: 400, release_point: 360, rapid_trigger: auto, rt_press: 60,
                            rt_release: 60, top_deadzone: 30, bottom_deadzone: 30), ... },
             socd: [ (a: R3C2, b: R3C4, mode: Neutral, hysteresis: 0), ... ],   // 8 pairs, in order
             wasd: (mode: Digital, w: R3C3, a: R4C2, s: R4C3, d: R4C4, tap_scans: 64),
@@ -116,6 +117,14 @@ is a keymux field, below).
 | `remaps` | slot `remaps` | keys are positions; the board writes every key |
 | `layers` (`priority`, `remaps`) | slot `layers` | only the board's layers: fn, mouse, nav, nohrm, cmd |
 | key actions (`KC_*`, `MT`, `MO`, `TG`, `TO`, `DT`, `OSM`, `SOCD`, `MULTI`) | same notation | see the table above |
+
+**Rapid trigger mode** (`rapid_trigger`, per key in `keys` and optionally once per slot): `auto` (the default `dump`
+writes; steno writes `off`), `on`, `off`. `auto` turns rapid trigger on for keys whose binding is a plain tap key
+(letters, numbers, punctuation, space, backspace, enter, arrows, F-keys, volume steps, mouse and SOCD keys) and off for
+modifiers, mod-taps, layer keys, profile / LED / media keys, one-shots, host commands; the table is in
+`docs/USAGE.md`. `on` and `off` force it. Files written before auto mode say `true` / `false`: they still apply, as
+`on` / `off`. The slot-wide line sets every key of the slot first; per-key lines then win for the keys they list.
+To convert a file: replace `rapid_trigger: true` with `rapid_trigger: auto`.
 
 **Board-only (no keymux field):** `tap_scans`, `learn`, `key_modes`, `keys`, `socd`, `wasd`, `binds`, `stroke`,
 `leds`, `calibration`. (keymux pauses learning in game mode; here `learn` is per slot and the gaming slot has it off.)

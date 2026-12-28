@@ -179,7 +179,7 @@ function makeLib(K) {
       const put16 = (o, v) => { b[o] = v & 255; b[o + 1] = v >> 8; };
       put16(3, p.actuation); put16(5, p.release_point); put16(7, p.rt_press); put16(9, p.rt_release);
       put16(11, p.top_deadzone); put16(13, p.bottom_deadzone);
-      b[15] = p.rapid_trigger ? 1 : 0;
+      b[15] = p.rt_auto ? 3 : (p.rapid_trigger ? 1 : 0); // bit 0 on, bit 1 auto (3 = auto)
       for (const k of keyList) b[3 + K.key_params_len + (k >> 3)] |= 1 << (k & 7);
       return b;
     },
@@ -243,9 +243,9 @@ function makeLib(K) {
         const keys = [];
         for (let n = 0; n < K.keys_per_profile_read; n++) {
           const o = 5 + n * K.key_params_len;
-          if (b[o + 12] & ~1) return null; // reserved flag bits
+          if (b[o + 12] & ~3) return null; // reserved flag bits
           keys.push({
-            actuation: u16(b, o), release_point: u16(b, o + 2), rapid_trigger: (b[o + 12] & 1) !== 0,
+            actuation: u16(b, o), release_point: u16(b, o + 2), rapid_trigger: (b[o + 12] & 3) !== 0, rt_auto: (b[o + 12] & 2) !== 0,
             rt_press: u16(b, o + 4), rt_release: u16(b, o + 6),
             top_deadzone: u16(b, o + 8), bottom_deadzone: u16(b, o + 10),
           });

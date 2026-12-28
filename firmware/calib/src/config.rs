@@ -16,7 +16,7 @@ use steno_common::keymap::Action;
 use steno_common::keymaps::{KeyMode, LAYER_NAMES, MtSettings, NUM_LAYERS};
 use steno_common::keytable::{KEY_IDS, NUM_KEYS};
 use steno_common::plover::Mode as PloverMode;
-use steno_common::profile::{KeyParams, NUM_SLOTS, SLOT_NAMES, field};
+use steno_common::profile::{KeyParams, NUM_SLOTS, RtMode, SLOT_NAMES, field};
 use steno_common::protocol::{KEYS_PER_STATUS, KeyStatus, Request, Response, Target, flag};
 use steno_common::protocol_keymap as pk;
 use steno_common::protocol_led as pl;
@@ -118,6 +118,8 @@ pub struct SlotCfg {
     pub layers: Vec<LayerCfg>,
     pub modes: Vec<(usize, KeyMode)>,
     pub keys: Vec<(usize, KeyParams)>,
+    /// Slot-wide rapid trigger mode (`rapid_trigger: auto`): every key of the slot, before the per-key `keys`.
+    pub rt_mode: Option<RtMode>,
     pub pairs: Vec<(usize, SocdPair)>,
     pub wasd: Option<(WasdMode, [u8; 4], u16)>,
     /// (index, bind); an empty bind clears the place.
@@ -374,6 +376,24 @@ const LED_MODES: [(&str, Mode); 4] = [
 ];
 const LED_SYNCS: [(&str, Sync); 2] = [("Gapped", Sync::Gapped), ("Free", Sync::Free)];
 
+/// `auto`, `on`, `off`; `true` and `false` (files written before auto mode) are `on` and `off`.
+fn rt_mode_of(n: &Node) -> Result<RtMode, String> {
+    if let Ok(b) = n.as_bool("rapid_trigger") {
+        return Ok(if b { RtMode::On } else { RtMode::Off });
+    }
+    match n.as_ident("rapid_trigger")? {
+        "auto" => Ok(RtMode::Auto),
+        "on" => Ok(RtMode::On),
+        "off" => Ok(RtMode::Off),
+        other => Err(err(
+            n.line,
+            format!(
+                "rapid_trigger: {other} is not one of auto, on, off (true and false mean on and off)"
+            ),
+        )),
+    }
+}
+
 fn socd_ident(m: SocdMode) -> &'static str {
     SOCD_MODES
         .iter()
@@ -425,6 +445,7 @@ fn parse_slot(name: &str, n: &Node, notes: &mut Vec<String>) -> Result<SlotCfg, 
                     sc.layers.push((l, prio, acts));
                 }
             }
+            "rapid_trigger" => sc.rt_mode = Some(rt_mode_of(v)?),
             "key_modes" => {
                 sc.modes = pos_map(v, "key_modes", |x| ident_enum(x, "a key mode", &KEY_MODES))?;
             }
@@ -447,7 +468,8 @@ fn parse_slot(name: &str, n: &Node, notes: &mut Vec<String>) -> Result<SlotCfg, 
                     let p = KeyParams {
                         actuation: g[0].as_int("actuation", 0, 1000)? as u16,
                         release_point: g[1].as_int("release_point", 0, 1000)? as u16,
-                        rapid_trigger: g[2].as_bool("rapid_trigger")?,
+                        rapid_trigger: rt_mode_of(g[2])? != RtMode::Off,
+                        rt_auto: rt_mode_of(g[2])? == RtMode::Auto,
                         rt_press: g[3].as_int("rt_press", 0, 1000)? as u16,
                         rt_release: g[4].as_int("rt_release", 0, 1000)? as u16,
                         top_deadzone: g[5].as_int("top_deadzone", 0, 1000)? as u16,
@@ -704,7 +726,7 @@ fn key_line(id: &str, k: &KeyParams) -> String {
         "{id}: (actuation: {}, release_point: {}, rapid_trigger: {}, rt_press: {}, rt_release: {}, top_deadzone: {}, bottom_deadzone: {}),",
         k.actuation,
         k.release_point,
-        k.rapid_trigger,
+        k.mode().name(),
         k.rt_press,
         k.rt_release,
         k.top_deadzone,
@@ -965,7 +987,7 @@ fn dump_slot<L: ConfigLink>(link: &L, slot: u8, s: &mut String) -> Result<(), St
     c(
         s,
         i,
-        "All depths are thousandths of the key's calibrated travel (0 = top, 1000 = bottom).\nactuation: depth where the key counts as pressed. release_point: depth where it counts as released (below actuation).\nrapid_trigger: press and release follow the finger instead of fixed depths (good for games).\nrt_press / rt_release: how far to move down / up from the turning point to press / release again.\ntop_deadzone / bottom_deadzone: travel ignored at the top / bottom.",
+        "All depths are thousandths of the key's calibrated travel (0 = top, 1000 = bottom).\nactuation: depth where the key counts as pressed. release_point: depth where it counts as released (below actuation).\nrapid_trigger: press and release follow the finger instead of fixed depths (good for games). auto (the default): on for keys you tap again and again (letters, numbers, punctuation, space, arrows, F-keys), off for modifiers, mod-taps, layer, profile, LED and media keys; on / off force it for the key (true / false also work). A line `rapid_trigger: auto` in the slot (outside `keys`) sets every key of the slot at once.\nrt_press / rt_release: how far to move down / up from the turning point to press / release again.\ntop_deadzone / bottom_deadzone: travel ignored at the top / bottom.",
     );
     let _ = writeln!(s, "{:i$}keys: {{", "");
     for (k, p) in profiles::read_keys(link, slot)?.iter().enumerate() {
@@ -1181,8 +1203,8 @@ fn changes(k: &KeyParams, n: &KeyParams) -> String {
     );
     f(
         "rapid_trigger",
-        k.rapid_trigger.to_string(),
-        n.rapid_trigger.to_string(),
+        k.mode().name().to_owned(),
+        n.mode().name().to_owned(),
     );
     f("rt_press", k.rt_press.to_string(), n.rt_press.to_string());
     f(
@@ -1296,8 +1318,27 @@ fn plan_slot<L: ConfigLink>(
             }
         }
     }
-    if !sc.keys.is_empty() {
-        let have = profiles::read_keys(link, s)?;
+    if sc.rt_mode.is_some() || !sc.keys.is_empty() {
+        let mut have = profiles::read_keys(link, s)?;
+        if let Some(m) = sc.rt_mode {
+            let new = KeyParams::typing().with_mode(m);
+            let differ = have.iter().filter(|k| k.mode() != m).count();
+            if differ > 0 {
+                p.lines.push(format!(
+                    "keys {name} (all): rapid_trigger -> {} ({differ} keys differ)",
+                    m.name()
+                ));
+                p.ops.push(Op::Prof(Request::SetKeyParams {
+                    slot: s,
+                    mask: field::RAPID_TRIGGER,
+                    target: Target::all(),
+                    params: new,
+                }));
+            }
+            for k in &mut have {
+                *k = k.with_mode(m);
+            }
+        }
         for (i, k) in &sc.keys {
             if have[*i] != *k {
                 p.lines.push(format!(
@@ -1919,6 +1960,67 @@ mod tests {
             e.contains("plover") && e.contains("Off, Mirror, Machine"),
             "{e}"
         );
+    }
+
+    /// Rapid trigger modes: the dump writes auto (off in steno), old `true` / `false` files read as on / off, a slot-wide
+    /// `rapid_trigger: auto` converts a whole slot, and everything round trips.
+    #[test]
+    fn rapid_trigger_modes_round_trip_and_old_files_still_apply() {
+        let f = Fake::new();
+        let text = dump(&f).unwrap();
+        assert_eq!(text.matches("rapid_trigger: auto,").count(), 3 * NUM_KEYS);
+        assert_eq!(text.matches("rapid_trigger: off,").count(), NUM_KEYS);
+        // the files the owner has today: true on every key
+        let old = text.replace("rapid_trigger: auto,", "rapid_trigger: true,");
+        let cfg = parse_config(&old).unwrap();
+        assert!(
+            cfg.slots[1]
+                .keys
+                .iter()
+                .all(|(_, k)| k.mode() == RtMode::On)
+        );
+        let out = apply(&f, &old, false, false).unwrap();
+        assert!(out.contains("rapid_trigger auto -> on"), "{out}");
+        let now = dump(&f).unwrap();
+        assert_eq!(now.matches("rapid_trigger: on,").count(), 3 * NUM_KEYS);
+        assert!(
+            apply(&f, &old, false, false)
+                .unwrap()
+                .contains("nothing to change")
+        );
+        // converting back: per-key auto
+        apply(&f, &text, false, false).unwrap();
+        assert_eq!(dump(&f).unwrap(), text);
+        // a slot-wide line, per-key lines left alone: typing back to on, one key forced off, gaming left as it is
+        let one = text.replacen("\"typing\": (", "\"typing\": (\n rapid_trigger: on,", 1);
+        let cfg = parse_config(&one).unwrap();
+        assert_eq!(cfg.slots[1].rt_mode, Some(RtMode::On));
+        // slot-wide on, but the per-key lines (auto) of the same file win for the keys they list
+        apply(&f, &one, false, false).unwrap();
+        assert_eq!(dump(&f).unwrap(), text);
+        // the slot-wide line alone, no per-key lines: sets every key of the slot
+        let bare = "(format_version: 1, slots: { \"typing\": ( rapid_trigger: on ) })";
+        let out = apply(&f, bare, false, false).unwrap();
+        assert!(
+            out.contains("keys typing (all): rapid_trigger -> on"),
+            "{out}"
+        );
+        assert_eq!(
+            dump(&f).unwrap().matches("rapid_trigger: on,").count(),
+            NUM_KEYS
+        );
+        let bare = "(format_version: 1, slots: { \"typing\": ( rapid_trigger: auto ) })";
+        apply(&f, bare, false, false).unwrap();
+        assert_eq!(dump(&f).unwrap(), text);
+        // junk is refused with the choices named
+        let e = apply(
+            &f,
+            &text.replacen("rapid_trigger: auto,", "rapid_trigger: sometimes,", 1),
+            false,
+            false,
+        )
+        .unwrap_err();
+        assert!(e.contains("auto, on, off"), "{e}");
     }
 
     /// Edit one thing in each section of the dump, apply, and read it back through a second dump.

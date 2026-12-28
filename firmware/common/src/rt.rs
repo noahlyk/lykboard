@@ -147,6 +147,11 @@ impl KeyState {
         self.pressed
     }
 
+    /// Fully up: not pressed and not in the rapid trigger zone, so a mode change cannot cut a stroke in half.
+    pub const fn idle(&self) -> bool {
+        !self.pressed && !self.in_zone
+    }
+
     /// Feeds one sample; returns the edge it caused, if any.
     pub const fn update(&mut self, cfg: &RtConfig, distance: u16) -> Option<Edge> {
         self.update_scaled(cfg, cfg.scale(distance))

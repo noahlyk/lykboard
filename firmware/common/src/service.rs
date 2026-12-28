@@ -73,6 +73,10 @@ pub struct ProfileService<K = [Keymap; NUM_SLOTS]> {
     /// What `sync_keyboard` last gave the `Keyboard`.
     synced_gen: u32,
     synced_slot: usize,
+    /// The layers and keymap generation `sync_rt` last computed the auto rapid trigger mask for (`rt_n` 255: none).
+    rt_layers: [u8; keyengine::layers::MAX_LAYERS],
+    rt_n: u8,
+    rt_gen: u32,
     /// The slot that was running when raw was entered (where leaving raw goes back to).
     before_raw: u8,
     /// The Fn + Space gesture that enters and leaves raw.
@@ -158,6 +162,9 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
             game: set.boot_slot as usize == GAMING,
             layer: None,
             synced_gen: 0,
+            rt_layers: [0; keyengine::layers::MAX_LAYERS],
+            rt_n: u8::MAX,
+            rt_gen: 0,
             synced_slot: (set.boot_slot as usize).min(NUM_SLOTS - 1),
             boot_slot: set.boot_slot,
             before_raw: TYPING as u8,
@@ -245,6 +252,26 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
         {
             kb.go_to_layer(layer);
         }
+    }
+
+    /// Once per scan, after the keys: gives the engine the keys whose binding wants rapid trigger (`rtauto`). The
+    /// mask is recomputed only when the layers that are on or the keymap changed (a handful of byte compares per
+    /// scan otherwise); the engine applies it to each key when that key is up, so a layer change never alters a key
+    /// that is down.
+    pub fn sync_rt(&mut self, kb: &Keyboard, boot_protocol: bool) {
+        let layers = kb.layers();
+        let n = layers.len().min(self.rt_layers.len());
+        if self.rt_n as usize == n
+            && self.rt_gen == self.keymap_gen
+            && self.rt_layers[..n] == layers[..n]
+        {
+            return;
+        }
+        self.rt_n = n as u8;
+        self.rt_gen = self.keymap_gen;
+        self.rt_layers[..n].copy_from_slice(&layers[..n]);
+        let mask = crate::rtauto::allow_mask(self.keymap_for(boot_protocol), &layers[..n]);
+        self.engine.set_rt_allow(&mask);
     }
 
     /// A `Profile` or `GameMode` key.

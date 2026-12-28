@@ -43,6 +43,8 @@ pub const NUM_SLOTS: usize = 4;
 pub const SLOT_NAMES: [&str; NUM_SLOTS] = ["gaming", "typing", "steno", "raw"];
 /// The raw profile's slot.
 pub const RAW_SLOT: usize = 3;
+/// The steno slot (rapid trigger stays off there in `auto` mode).
+pub const STENO_SLOT: usize = 2;
 /// Slot the board boots into when nothing valid is stored.
 pub const DEFAULT_BOOT_SLOT: usize = 1;
 
@@ -94,6 +96,29 @@ pub mod field {
 }
 
 const FLAG_RAPID_TRIGGER: u8 = 1 << 0;
+/// Rapid trigger follows the key's binding (`rtauto`). Always stored together with `FLAG_RAPID_TRIGGER` by this
+/// firmware; a stored page or request with only this bit is read the same.
+const FLAG_RT_AUTO: u8 = 1 << 1;
+
+/// Rapid trigger mode of one key, as the host sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RtMode {
+    Off,
+    On,
+    /// On for keys whose binding is a plain tap key, off for hold / toggle keys (`rtauto::classify`); always off
+    /// in the steno slot.
+    Auto,
+}
+
+impl RtMode {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::On => "on",
+            Self::Auto => "auto",
+        }
+    }
+}
 
 /// Why a profile, a parameter set or a page was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,7 +142,10 @@ pub enum ProfileError {
 pub struct KeyParams {
     pub actuation: u16,
     pub release_point: u16,
+    /// Rapid trigger is allowed on this key. With `rt_auto` it is always true (the mode is auto, see `mode`).
     pub rapid_trigger: bool,
+    /// Auto mode: the engine enables rapid trigger per key from the key's binding (`rtauto`).
+    pub rt_auto: bool,
     pub rt_press: u16,
     pub rt_release: u16,
     pub top_deadzone: u16,
@@ -125,12 +153,30 @@ pub struct KeyParams {
 }
 
 impl KeyParams {
+    pub const fn mode(&self) -> RtMode {
+        if self.rt_auto {
+            RtMode::Auto
+        } else if self.rapid_trigger {
+            RtMode::On
+        } else {
+            RtMode::Off
+        }
+    }
+
+    #[must_use]
+    pub const fn with_mode(mut self, m: RtMode) -> Self {
+        self.rapid_trigger = !matches!(m, RtMode::Off);
+        self.rt_auto = matches!(m, RtMode::Auto);
+        self
+    }
+
     /// Today's static settings (`settings::RT`).
     pub const fn from_rt(rt: &RtConfig) -> Self {
         Self {
             actuation: rt.actuation,
             release_point: rt.actuation - rt.release_hysteresis,
             rapid_trigger: rt.rapid_trigger,
+            rt_auto: false,
             rt_press: rt.rt_press_sensitivity,
             rt_release: rt.rt_release_sensitivity,
             top_deadzone: rt.top_deadzone,
@@ -177,6 +223,7 @@ impl KeyParams {
         }
         if mask & field::RAPID_TRIGGER != 0 {
             k.rapid_trigger = from.rapid_trigger;
+            k.rt_auto = from.rt_auto;
         }
         if mask & field::RT_PRESS != 0 {
             k.rt_press = from.rt_press;
@@ -201,7 +248,8 @@ impl KeyParams {
         b[6..8].copy_from_slice(&self.rt_release.to_le_bytes());
         b[8..10].copy_from_slice(&self.top_deadzone.to_le_bytes());
         b[10..12].copy_from_slice(&self.bottom_deadzone.to_le_bytes());
-        b[12] = u8::from(self.rapid_trigger) * FLAG_RAPID_TRIGGER;
+        b[12] = (u8::from(self.rapid_trigger || self.rt_auto) * FLAG_RAPID_TRIGGER)
+            | (u8::from(self.rt_auto) * FLAG_RT_AUTO);
         b
     }
 
@@ -210,7 +258,7 @@ impl KeyParams {
         let b = b.get(..KEY_PARAMS_LEN)?;
         let u16_at = |o: usize| u16::from_le_bytes([b[o], b[o + 1]]);
         let flags = b[12];
-        if flags & !(FLAG_RAPID_TRIGGER) != 0 {
+        if flags & !(FLAG_RAPID_TRIGGER | FLAG_RT_AUTO) != 0 {
             return None;
         }
         Some(Self {
@@ -220,7 +268,8 @@ impl KeyParams {
             rt_release: u16_at(6),
             top_deadzone: u16_at(8),
             bottom_deadzone: u16_at(10),
-            rapid_trigger: flags & FLAG_RAPID_TRIGGER != 0,
+            rapid_trigger: flags & (FLAG_RAPID_TRIGGER | FLAG_RT_AUTO) != 0,
+            rt_auto: flags & FLAG_RT_AUTO != 0,
         })
     }
 
@@ -231,6 +280,7 @@ impl KeyParams {
             actuation: 120,
             release_point: 80,
             rapid_trigger: true,
+            rt_auto: true,
             rt_press: 40,
             rt_release: 40,
             top_deadzone: 30,
@@ -240,7 +290,7 @@ impl KeyParams {
 
     /// Today's static defaults (`settings::RT`).
     pub const fn typing() -> Self {
-        Self::from_rt(&RT)
+        Self::from_rt(&RT).with_mode(RtMode::Auto)
     }
 
     /// Rapid trigger off, actuation at 90 % of travel, fixed release at 85 %, a little above bottom-out: a key
@@ -250,6 +300,7 @@ impl KeyParams {
             actuation: 900,
             release_point: 850,
             rapid_trigger: false,
+            rt_auto: false,
             rt_press: 60,
             rt_release: 60,
             top_deadzone: 40,
@@ -266,6 +317,7 @@ impl KeyParams {
             actuation: 500,
             release_point: 450,
             rapid_trigger: true,
+            rt_auto: true,
             rt_press: 100,
             rt_release: 100,
             top_deadzone: 40,
