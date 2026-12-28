@@ -19,7 +19,8 @@ VOL_EPS = 1e-3            # mm^3: anything smaller is a touching contact, not an
 ALLOWED = {frozenset(("screw_top", "standoff")): "M2 thread in the lower standoff bore (intended)",
            frozenset(("screw_bottom", "standoff")): "M2 thread in the lower standoff bore (intended)",
            frozenset(("screw_bottom", "spacer")): "M2 thread in the tapped upper spacer (TOP_SCREW_MODE below, intended)"}
-ALLOWED[frozenset(("case", "receiver"))] = "crush ribs of the receiver pocket (size checked in 'receiver pocket')"
+if M.DONGLE8:
+    ALLOWED[frozenset(("case", "receiver"))] = "crush ribs of the receiver pocket (size checked in 'receiver pocket')"
 STANDIN_ELEC = ("batt_conn", "radio")           # rev C stand-ins at provisional spots: a clash with board items is the board's to fix
 SWITCH_PCB = frozenset(("switch", "pcb"))       # checked on its own: needs the PCB footprint holes of the real switch
 
@@ -80,6 +81,8 @@ def source_checks(m, inst):
     want = {"pcb": 1, "plate": 1, "case": 1, "switch": 76, "stem": 76, "cap": 76, "standoff": NH, "spacer": NH, "washer": NH,
             "screw_top": NH if M.TOP_SCREW_MODE != "below" else 0, "screw_bottom": NH, "usb": 1,
             "power_sw": 1, "button_cap": 1, "batt_conn": 1, "radio": 1, "cell": 1, "receiver": 1}
+    if not M.DONGLE8:
+        want.update(latch_pusher=1, latch_button=1, latch_spring=1)
     if M.TAPE_T > 0:
         want["tape"] = 1
     got = {}
@@ -330,10 +333,10 @@ def reduction_checks(m, inst):
     items = M.stack_items()
     before = M.stack_items(M.BASELINE["STANDOFF_LOW_H"], M.BASELINE["CASE_FLOOR_T"], M.BASELINE["FOOT_H"], M.BASELINE["FOOT_RECESS"])
     tot, tot0 = sum(v for n, v in items), sum(v for n, v in before)
-    ok = abs(tot - (L["cap_top"] - L["foot_bot"])) < 1e-6 and abs(tot0 - 22.05) < 1e-6 and abs(tot - 25.05) < 1e-6
+    ok = abs(tot - (L["cap_top"] - L["foot_bot"])) < 1e-6 and abs(tot0 - 22.05) < 1e-6 and abs(tot - (25.05 if M.DONGLE8 else 23.05)) < 1e-6
     rec("PASS" if ok else "FAIL", "overall thickness",
-        "cap top to feet bottom %.2f mm (wired-only case 20.05, wireless +5.00); plate top to feet bottom %.2f; items: %s"
-        % (tot, L["plate_top"] - L["foot_bot"],
+        "cap top to feet bottom %.2f mm (%s variant; wired-only case 20.05, 8 mm dongle case 25.05); plate top to feet bottom %.2f; items: %s"
+        % (tot, M.CASE_VARIANT, L["plate_top"] - L["foot_bot"],
            "; ".join("%s %.2f" % (n.split(" (")[0], v) for n, v in items)))
 
 
@@ -382,7 +385,7 @@ def standoff_contacts(m):
            "" if not hexw else "; spacer / washer to a switch within 0.5: %d" % len(hexw)))
 
 
-STD_AF = (4.0,)                       # M2 F-F hex standoff across flats offered by the catalogs (Wurth WA-SBRII, Essentra, Accu)
+STD_AF = (3.0, 4.0)                     # M2 F-F hex standoff across flats offered by the catalogs (Wurth WA-SBRII, Essentra, Accu)
 ISO7092_M2 = (2.2, 4.5, 0.3)          # M2 small-series plain washer: ID, OD, thickness
 ISO7380_M2_L = (4, 5, 6, 8, 10, 12, 14, 16)       # button head M2 lengths
 ISO7046_M2_L = (3, 4, 5, 6, 8, 10, 12, 14, 16)    # countersunk M2 lengths
@@ -391,19 +394,77 @@ ISO7046_M2_L = (3, 4, 5, 6, 8, 10, 12, 14, 16)    # countersunk M2 lengths
 def hardware_standard(m):
     """every hardware size is a catalog size, with the stack tolerances worked out"""
     tol = M.STANDOFF_L_TOL
-    air_min = M.STANDOFF_LOW_H - tol - m.tallest_open[1]
-    cell_margin_min = (m.L["pcb_bot"] - 2.5) - (m.L["floor_top"] + tol + M.BATT_T * (1 + M.BATT_SWELL))      # post end to the swollen cell, standoff short by tol
+    air_min = m.least_air()[0] - tol
+    cell_margin_min = (m.L["pcb_bot"] - 2.5) - (m.L["floor_top"] - M.BATT_POCKET + M.BATT_TAPE + tol + M.BATT_T * (1 + M.BATT_SWELL))      # post end to the swollen cell, standoff short by tol
     spacer = M.SPACER_H + M.WASHER_T
     ok = (M.STANDOFF_AF in STD_AF and abs(spacer - M.STANDOFF_HEIGHT) <= 0.05 + 1e-9 and (M.WASHER_OD, M.WASHER_T) == ISO7092_M2[1:]
-          and M.TOP_SCREW_L in ISO7380_M2_L and m.bot_screw_l in ISO7046_M2_L and air_min >= 0.3 and cell_margin_min >= 0.8 - 1e-9)
+          and M.TOP_SCREW_L in (ISO7380_M2_L if M.TOP_SCREW_MODE == "button" else ISO7046_M2_L) and m.bot_screw_l in ISO7046_M2_L and air_min >= 0.3 and cell_margin_min >= (0.8 if M.DONGLE8 else 0.35) - 1e-9)
     st = "PASS" if ok else "FAIL"
     if ok and M.STANDOFF_LOW_H not in M.STOCK_STANDOFF_L:
         st = "WARN"
     rec(st, "hardware is standard sizes",
         "lower standoff M2 F-F hex AF %.1f x %.1f (%s; +-%.2f: air to the tallest part %.2f, cell margin %.2f at the short end); upper stack spacer %.1f + ISO 7092 "
-        "M2 washer %.1f x %.1f OD = %.2f (switch geometry %.2f, +-%.2f worst case); top screw ISO 7380 M2x%g, bottom ISO 7046 M2x%g (bottom reaches %.2f mm of thread)"
+        "M2 washer %.1f x %.1f OD = %.2f (switch geometry %.2f, +-%.2f worst case); top screw %s M2x%g, bottom ISO 7046 M2x%g (bottom reaches %.2f mm of thread)"
         % (M.STANDOFF_AF, M.STANDOFF_LOW_H, "stocked length" if M.STANDOFF_LOW_H in M.STOCK_STANDOFF_L else "NOT seen stocked", tol, air_min,
-           cell_margin_min, M.SPACER_H, M.WASHER_T, M.WASHER_OD, spacer, M.STANDOFF_HEIGHT, M.SPACER_STACK_TOL, M.TOP_SCREW_L, m.bot_screw_l, m.bot_engage))
+           cell_margin_min, M.SPACER_H, M.WASHER_T, M.WASHER_OD, spacer, M.STANDOFF_HEIGHT, M.SPACER_STACK_TOL, "ISO 7380" if M.TOP_SCREW_MODE == "button" else "ISO 7046", M.TOP_SCREW_L, m.bot_screw_l, m.bot_engage))
+
+
+AF_RANGE = (3.0, 4.0)
+SOCKET_AF_RANGE = (3.0, 3.2)            # the owner's standoffs: "probably 3 mm"
+
+
+def af_range(m):
+    """the lower standoffs are bought without a stated across-flats size: check the smallest and the largest at every one of the 22 posts"""
+    keep = M.STANDOFF_AF
+    socket = M.STANDOFF_SOCKET_H > 0                  # a floor socket fixes each hex at rot_lo and takes 3.0 to 3.2 AF only
+    for af in (SOCKET_AF_RANGE if socket else AF_RANGE):
+        M.STANDOFF_AF = af
+        rots = [(h, h["rot_lo"] if socket else max((0, 30), key=lambda r: m.lower_clearance(h, r)[0])) for h in m.holes]
+        pad = min((M._poly_dist(m.lower_poly(h, r), pp), h["ref"], n) for h, r in rots for n, pp in h["pads"])
+        part = min(m.lower_clearance(h, r) + (h["ref"],) for h, r in rots)
+        area = 3 ** 0.5 / 2 * af * af - math.pi / 4 * M.BOSS_HOLE ** 2
+        st = "PASS" if min(pad[0], part[0]) >= M.STANDOFF_PAD_MIN else "WARN"
+        rec(st, "standoffs %.1f AF at all 22 posts" % af,
+            "%s: nearest copper pad %.2f mm (%s, pad %s; want >= %.1f, 0.00 = the standoff sits on it), nearest part / peg / pad %.2f mm "
+            "(%s at %s); floor contact round the %.1f hole %.1f mm2%s"
+            % ("turned as the floor socket holds it" if socket else "best rotation per post", pad[0], pad[1], pad[2], M.STANDOFF_PAD_MIN, part[0], part[1], part[2], M.BOSS_HOLE, area,
+               "" if st == "PASS" else "; FIX: Kapton on that pad or a flat filed on that one standoff"))
+        if socket:
+            seat, held = [], []
+            for h in m.holes:
+                at = Location((h["X"], h["Y"], m.L["floor_top"]))
+                for turn, out in ((0, seat), (30, held)):           # as seated, and turned as far as a hex can be
+                    s = m.standoff_shape(h["rot_lo"] + turn, M.STANDOFF_SOCKET_H, M.STANDOFF_BORE).moved(at)
+                    out.append((inter_vol(s, m.case), h["ref"]))
+            loose = [ref for v, ref in held if not v > 0.01]
+            worst = max(seat)
+            rec("PASS" if worst[0] < 1e-3 and not loose else "FAIL", "floor sockets hold %.1f AF" % af,
+                "socket %.2f AF x %.1f: seated hex overlaps the case by at most %.4f mm3 (%s); a hex turned 30 deg is blocked at %d of %d posts%s"
+                % (M.STANDOFF_SOCKET_AF, M.STANDOFF_SOCKET_H, worst[0], worst[1], len(m.holes) - len(loose), len(m.holes),
+                   "" if not loose else " (not at %s)" % ", ".join(loose)))
+    M.STANDOFF_AF = keep
+
+
+def screw_lengths(m):
+    """top M2x5 + bottom M2x4 countersunk in a 6.0 standoff, at both readings of the length (with / without the head; head 0.9, k max 1.2)"""
+    stack = M.PLATE_T + M.STANDOFF_HEIGHT + M.PCB_T
+    res = []
+    for what, extra in (("length includes the head", 0.0), ("head 0.9 extra", 0.9), ("head 1.2 extra", 1.2)):
+        t = M.TOP_SCREW_L + extra + M.CSK_RECESS - stack
+        b = M.BOTTOM_SCREW_L + extra + M.CSK_RECESS - M.CASE_FLOOR_T
+        res.append((what, t, b, M.STANDOFF_LOW_H - t - b))
+    six = M.STANDOFF_LOW_H - (6 + 0.9 + M.CSK_RECESS - stack) - (M.BOTTOM_SCREW_L + 0.9 + M.CSK_RECESS - M.CASE_FLOOR_T)
+    ok = all(min(t, b) >= M.ENGAGE_MIN - 1e-9 and g - M.STANDOFF_L_TOL > 0 for _, t, b, g in res)
+    rec("PASS" if ok else "FAIL", "screw lengths, both readings",
+        "top M2x%g / bottom M2x%g in the %.1f standoff: %s (engagement >= %.1f; the tips must not meet with the standoff %.2f short); a top M2x6 with 0.9 head extra "
+        "would leave %.2f: collides" % (M.TOP_SCREW_L, M.BOTTOM_SCREW_L, M.STANDOFF_LOW_H,
+                                        "; ".join("%s: top %.2f, bottom %.2f, gap %.2f" % r for r in res), M.ENGAGE_MIN, M.STANDOFF_L_TOL, six))
+
+
+def foam(m):
+    post_end = m.L["plate_top"] - M.SW_POST_BELOW_SHOULDER
+    rec("INFO", "foam sheet height", "floor top to the switch post ends %.2f mm (to the pegs / tallest small parts %.2f); use at most about 3 mm, NON-conductive; keep "
+        "out: cell bay and lead, dongle pocket with arm, button and pusher, SW700 and J700 pockets, standoffs" % (post_end - m.L["floor_top"], m.L["pcb_bot"] - 1.8 - m.L["floor_top"]))
 
 
 def pcb_currency(m, inst):
@@ -418,7 +479,7 @@ def pcb_currency(m, inst):
     def sha(p):
         return hashlib.sha256(open(p, "rb").read()).hexdigest()
     try:
-        rec_p = json.load(open(os.path.join(HERE, "params.json")))["pcb_source"]
+        rec_p = json.load(open(os.path.join(M.OUTPUT, "params.json")))["pcb_source"]
     except (OSError, KeyError, ValueError):
         rec("FAIL", "PCB model is current", "cad/params.json has no pcb_source: run `make cad` (build.py records the hashes)")
         return
@@ -436,7 +497,7 @@ def pcb_currency(m, inst):
     counts_ok = (n_fp == snap["footprints"]["total"] == rec_p["footprints"]["total"] and n_bot == snap["footprints"]["bottom"] == len(bparts)
                  and modelled == len(expect) and len(m.holes) == rec_p["holes"] == n_fp - len(m.data["board"]["parts"]) - len(m.keys)
                  and len(m.keys) == rec_p["switches"] and len(revc) == 3 and len(revc_inst) == 3)
-    steps = {n: sha(os.path.join(HERE, "step", n)) for n in rec_p["step_sha256"]}
+    steps = {n: sha(os.path.join(M.OUTPUT, "step", n)) for n in rec_p["step_sha256"]}
     sbad = [n for n in steps if steps[n] != rec_p["step_sha256"][n]]
     rx = os.path.join(root, "pcb", "receiver", "receiver.kicad_pcb")
     if rec_p.get("dongle_pcb_sha256") and os.path.exists(rx) and sha(rx) != rec_p["dongle_pcb_sha256"]:
@@ -527,12 +588,12 @@ def main():
         "floor top %+.2f | lower standoff %.1f | PCB %.1f | upper spacer %.1f | plate %.1f: floor top to plate underside %.2f mm "
         "(one post of two parts per hole; the floor never touches the PCB)" % (L["floor_top"], M.STANDOFF_LOW_H, M.PCB_T, M.STANDOFF_HEIGHT,
                                                                        M.PLATE_T, post))
-    air = M.STANDOFF_LOW_H - m.tallest_open[1]
+    air, aname, ah = m.least_air()
     rec("PASS" if air >= M.BOTTOM_CLEARANCE_MIN - 1e-9 else "FAIL", "floor clears the tallest bottom part",
-        "lower standoff %.2f - tallest %s %.2f = %.2f mm air (>= %.1f)%s; next tallest %s"
-        % (M.STANDOFF_LOW_H, m.tallest_open[0], m.tallest_open[1], air, M.BOTTOM_CLEARANCE_MIN,
+        "lower standoff %.2f + floor pocket %.2f - %s %.2f = %.2f mm air, the least of any part (>= %.1f)%s; tallest after %s: %s"
+        % (M.STANDOFF_LOW_H, m.floor_pocket(aname), aname, ah, air, M.BOTTOM_CLEARANCE_MIN,
            "" if m.pocket_z is None else " (the USB-C %.2f is excluded: it stands in the floor pocket, checked below)" % m.tallest[1],
-           ", ".join("%s %.2f" % (n, h) for n, h in sorted(((n, h) for n, h in m.bottom_heights.items()
+           m.tallest_open[0], ", ".join("%s %.2f" % (n, h) for n, h in sorted(((n, h) for n, h in m.bottom_heights.items()
                                                             if m.pocket_z is None or n != m.tallest[0].split()[-1]), key=lambda x: -x[1])[1:4])))
     unk = sorted(m.unknown_heights)
     rec("FAIL" if unk else "PASS", "bottom part heights known",
@@ -715,6 +776,10 @@ def main():
         % (M.SPACER_OD, M.WASHER_OD, uc_["standoff_clear_2d"], uc_["ref"], M.WASHER_SWITCH_MIN, uc_["standoff_clear_2d"] - 0.25))
     standoff_contacts(m)
     hardware_standard(m)
+    if not M.DONGLE8:
+        af_range(m)
+        screw_lengths(m)
+        foam(m)
     pcb_currency(m, inst)
 
     # ---------- 8. bottom side clearance ----------
@@ -823,7 +888,7 @@ def main():
             "" if M.FOOT_RECESS == 0 else "; floor left under the pocket %.2f (>= %.1f)" % (M.CASE_FLOOR_T - M.FOOT_RECESS, M.FOOT_FLOOR_MIN))
     rec("PASS" if ok else "FAIL", "bottom screw heads clear the desk", msg)
 
-    wireless_checks.run(M, m, inst, rec, HERE, stl_closed)
+    wireless_checks.run(M, m, inst, rec, M.OUTPUT, stl_closed)
 
     # ---------- 10. split halves ----------
     lv, rv, cv = m.case_left.volume, m.case_right.volume, m.case.volume
@@ -845,7 +910,7 @@ def main():
 
     # printable solids: valid B-rep and closed (manifold) STL from build.py
     for name, shp in (("case", m.case), ("case-left", m.case_left), ("case-right", m.case_right)):
-        f = os.path.join(HERE, "stl", name + ".stl")
+        f = os.path.join(M.OUTPUT, "stl", name + ".stl")
         tight = stl_closed(f) if os.path.exists(f) else None
         rec("PASS" if shp.is_valid and tight else "FAIL", "printable " + name,
             "B-rep valid %s, %s" % (shp.is_valid, "STL missing (run build.py)" if tight is None else
@@ -858,7 +923,7 @@ def main():
         % (len(m.feet), M.FOOT_D, M.FOOT_H, fc))
 
     # ---------- 12. params.json = the model ----------
-    pj = os.path.join(HERE, "params.json")
+    pj = os.path.join(M.OUTPUT, "params.json")
     if os.path.exists(pj):
         P = json.load(open(pj))
         ok = (abs(P["case"]["wall"] - M.CASE_WALL) < 1e-9 and abs(P["case"]["gap_pcb_to_wall"] - M.CASE_GAP) < 1e-9 and

@@ -1,5 +1,7 @@
 # Wireless lykboard: design study
 
+**2026-12-28: the default case is the 6 mm one** (`cad/ASSEMBLY.md` "Case variants"): 3 mm 304050 cell, lead 8.2 mm from the antenna, dongle between two key columns with a hook latch. The 8 mm standoff, 403450 cell and dongle pocket figures below describe `CASE_VARIANT=dongle8`.
+
 Status: sections 1 to 8 are the **design study**; section 9 is what rev C actually does (it wins where they differ). Written 2026-12-10 against `main` (e70019f). Prices and stock are
 LCSC/JLC API, 2026-12-10; Mouser was not checked live. Nothing was measured on hardware (none exists).
 

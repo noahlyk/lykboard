@@ -25,11 +25,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BOARD = os.path.join(HERE, "..", "..", "pcb", "receiver", "receiver.kicad_pcb")
 
 # ---- chosen by hand (mm) ----
-WALL = 1.0                    # every load-bearing wall (side, roof, floor at the groove, tail)
+# Two shells: the default "slim" one (for the 6.0 mm keyboard case: 13.4 x 4.6, a latch ledge near the tail; written to cad/receiver/slim/) and,
+# with --dongle8, the older 13.8 x 5.0 one with the snap notch and dimples (the 8 mm case, CASE_VARIANT=dongle8; written next to this file).
+SLIM = "--dongle8" not in sys.argv
+LATCH_S0, LATCH_S1, LATCH_D, LATCH_H, LATCH_RAKE = 2.8, 1.0, 0.6, 1.7, 12.0     # slim latch ledge: from the tail face, depth, height, hook rake (deg)
+WALL = 0.8 if SLIM else 1.0   # every load-bearing wall (side, roof, floor at the groove, tail)
 COLLAR_SIDE = 0.20            # plug metal shell to the collar, per side (the plug STEP is 8.24 wide: spec 8.25)
 PLUG_Z0, PLUG_Z1 = -0.26, 2.65  # collar opening: 0.04 below the plug (STEP -0.16 .. 2.25), 0.2 above; the spec's 2.56 plug (2.40 tall from -0.16) fits
 BARE_PLUG = 6.8               # plug in front of the shell: enough to mate
-GROOVE_SIDE = 0.2             # board edge to the groove, per side
+GROOVE_SIDE = 0.15 if SLIM else 0.2   # board edge to the groove, per side
 PARTS_CLEAR = 0.1             # part to the cavity ceiling / side
 IN_Z0 = -0.1                  # groove floor; the board rests on ledges 0.1 high
 OUT_Z0 = IN_Z0 - WALL         # floor 1.0 at the groove, 0.9 under the collar
@@ -141,10 +145,12 @@ def shell(g):
     # thinned), fingernail groove on BOTH faces.  The pair-button pin hole and the LED hole exist on the PCB-top side only (the button and the LED are on
     # the PCB's top face; a mirrored hole on the underside would be a blind 0.3 deep mark below every bureau's 0.8 engrave minimum, so it is left out).
     mid = (OUT_Z0 + out_z1) / 2
-    for sx in (-1, 1):
+    for sx in (() if SLIM else (-1, 1)):
         body -= Sphere(1.0).rotate(Axis.Y, 90).moved(Location((sx * (out_x + 0.55), -(tail - 1.0), mid)))   # (rotated: OCC's boolean mishandles the seam of the plain sphere on the -x face)
     body -= box(-(out_x - 2.3), out_x - 2.3, tail - 2.0, tail - 1.0, out_z1 - 0.6, out_z1 + 1)   # fingernail groove, top face (1.0 lip behind it)
     body -= box(-(out_x - 2.3), out_x - 2.3, tail - 2.0, tail - 1.0, OUT_Z0 - 1, OUT_Z0 + 0.6)   # ... and the same on the bottom face
+    if SLIM:
+        return halves(body, latch_ledges(body, out_x, tail, (OUT_Z0 + out_z1) / 2), g, d, cav_end, in_z1, 3.2, 4.6)
     sn = nose + NOTCH_AT                                                    # notch centre (s); the collar there is solid (nose .. nose + 4.4)
     for sx in (-1, 1):
         o, i = out_x + 0.2, out_x - NOTCH_D
@@ -152,11 +158,26 @@ def shell(g):
                (sx * i, -(sn + NOTCH_FLOOR / 2)), (sx * i, -(sn - NOTCH_FLOOR / 2)), (sx * out_x, -(sn - NOTCH_OPEN / 2))]
         v = [Vector(a, b, OUT_Z0 - 1) for a, b in pts]
         body -= extrude(Face(Wire([Edge.make_line(v[k], v[(k + 1) % len(v)]) for k in range(len(v))])), amount=out_z1 - OUT_Z0 + 2, dir=(0, 0, 1))
-    mid = (plug_hx + out_x) / 2
-    # nose tongues are 0.9 wide in the middle of the collar wall (plug_hx to out_x): the wall left beside their groove is about 0.8
+    return halves(body, body, g, d, cav_end, in_z1, 3.5, 5.1)
+
+
+def latch_ledges(body, out_x, tail, mid):
+    """slim: a closed ledge pocket in BOTH side walls at mid height (reversible), in the solid tail; its nose-side face is raked LATCH_RAKE deg so the
+    case hook is drawn into it under load (cad/src/latch.py)"""
+    k = math.tan(math.radians(LATCH_RAKE))
+    for sx in (-1, 1):
+        o, i = out_x + 0.3, out_x - LATCH_D
+        pts = [(sx * o, tail - LATCH_S0 + 0.3 * k), (sx * o, tail - LATCH_S1), (sx * i, tail - LATCH_S1), (sx * i, tail - LATCH_S0 - LATCH_D * k)]
+        v = [Vector(a, -b, mid - LATCH_H / 2) for a, b in pts]
+        body -= extrude(Face(Wire([Edge.make_line(v[j], v[(j + 1) % 4]) for j in range(4)])), amount=LATCH_H, dir=(0, 0, 1))
+    return body
+
+
+def halves(_, body, g, d, cav_end, in_z1, tongue_hx, pin_x):
+    """split the body into the two printed halves with the tail tongue and the two location pins"""
     # DFM (docs/manufacturing.md 3d): the two 0.9 wide nose tongues are gone (below every bureau's 1.0 wall / 0.8 feature minimum, and the
     # 0.2 per side print gap would have left 0.6 of wall beside them); the halves are located by the tail tongue and the two pins
-    tongues = [(-3.5, 3.5, cav_end + 1.15, cav_end + 2.15)]
+    tongues = [(-tongue_hx, tongue_hx, cav_end + 1.15, cav_end + 2.15)]
     tongue = groove = None
     for x1, x2, s1, s2 in tongues:
         t = box(x1, x2, s1, s2, SPLIT, SPLIT + TONGUE_H)
@@ -165,7 +186,7 @@ def shell(g):
         groove = gr if groove is None else groove + gr
     bottom = (body & box(-20, 20, -20, 50, -10, SPLIT)) + (body & tongue)
     top = (body & box(-20, 20, -20, 50, SPLIT, 10)) - groove
-    pins = [(-5.1, cav_end + 1.65), (5.1, cav_end + 1.65)]
+    pins = [(-pin_x, cav_end + 1.65), (pin_x, cav_end + 1.65)]
     for x, s in pins:                                                       # location pins (press / glue)
         top += cyl(x, s, SPLIT - 1.2, SPLIT + 0.6, PIN_D)
         bottom -= cyl(x, s, SPLIT - 1.3, SPLIT + 0.1, PIN_D + 2 * PIN_FIT)
@@ -209,13 +230,15 @@ def main():
     if volume > 0.002:
         print(f"INTERFERENCE bottom / top: {volume:.3f} mm3")
         bad = True
+    dest = os.path.join(HERE, "slim") if SLIM else HERE
+    os.makedirs(dest, exist_ok=True)
     for name, half, colour in (("bottom", bottom, (0.05, 0.05, 0.055)), ("top", top, (0.05, 0.05, 0.055))):
         if len(half.solids()) != 1:
             print(f"{name}: {len(half.solids())} separate solids")
             bad = True
         half.color, half.label = Color(*colour), f"receiver shell {name}"
-        export_step(half, os.path.join(HERE, f"receiver-shell-{name}.step"), timestamp="1970-01-01T00:00:00")
-        export_stl(half, os.path.join(HERE, f"receiver-shell-{name}.stl"), tolerance=0.01, angular_tolerance=0.1)
+        export_step(half, os.path.join(dest, f"receiver-shell-{name}.step"), timestamp="1970-01-01T00:00:00")
+        export_stl(half, os.path.join(dest, f"receiver-shell-{name}.stl"), tolerance=0.01, angular_tolerance=0.1)
         bb = half.bounding_box()
         print(f"{name}: {bb.size.X:.2f} x {bb.size.Y:.2f} x {bb.size.Z:.2f} mm, {half.volume:.0f} mm3")
     outer_w, outer_t, length = 2 * d["OUT_X"], d["OUT_Z1"] - OUT_Z0, d["TAIL"] - g["TIP"]
@@ -223,9 +246,10 @@ def main():
     dims = dict(W=round(outer_w, 3), T=round(outer_t, 3), L=round(length, 3), NOSE=BARE_PLUG, TAIL_S=round(d["TAIL"], 3), Z0=OUT_Z0,
                 PLUG_W=round(2 * g["PLUG_HX"], 3), PLUG_H=round(g["PLUG_ZHI"] - g["PLUG_ZLO"], 3),
                 PLUG_Z=round((g["PLUG_ZHI"] + g["PLUG_ZLO"]) / 2 - OUT_Z0, 3), NOSE_S=round(d["NOSE"], 3), TIP_S=round(g["TIP"], 3),
-                DIMPLE_FROM_TAIL=1.0, DIMPLE_Z=round((d["OUT_Z1"] - OUT_Z0) / 2, 3),
-                NOTCH_AT=NOTCH_AT, NOTCH_D=NOTCH_D, NOTCH_OPEN=NOTCH_OPEN, NOTCH_FLOOR=NOTCH_FLOOR)
-    json.dump(dims, open(os.path.join(HERE, "shell.json"), "w"), indent=1)
+                DIMPLE_FROM_TAIL=1.0, DIMPLE_Z=round((d["OUT_Z1"] - OUT_Z0) / 2, 3))
+    dims.update(dict(LATCH_S0=LATCH_S0, LATCH_S1=LATCH_S1, LATCH_D=LATCH_D, LATCH_H=LATCH_H, LATCH_RAKE=LATCH_RAKE) if SLIM else
+                dict(NOTCH_AT=NOTCH_AT, NOTCH_D=NOTCH_D, NOTCH_OPEN=NOTCH_OPEN, NOTCH_FLOOR=NOTCH_FLOOR))
+    json.dump(dims, open(os.path.join(dest, "shell.json"), "w"), indent=1)
     return 1 if bad else 0
 
 

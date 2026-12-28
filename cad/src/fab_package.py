@@ -29,7 +29,7 @@ PARTS = {
         what="Left half of the keyboard tray: 2.0 wall, 2.0 floor, 22 standoff holes, lap joint at its right end.",
         orient="Floor down on the build plate (flat). MJF needs no supports; FDM / SLA are not the plan. Lap joint faces: no support needed in any orientation.",
         fits="Lap joint to case-right (0.20 per side gap, 8.0 long); PCB drops in with 0.30 gap to the inner wall; plate edge flush with the wall top.",
-        rows=[("outer size X x Y x Z", "169.9 x 137.4 x 12.35", "+-0.4 % (vendor)", F, "calipers"),
+        rows=[("outer size X x Y x Z", "169.9 x 137.4 x %.2f" % (12.35 if M.DONGLE8 else 10.35), "+-0.4 % (vendor)", F, "calipers"),
               ("wall thickness", "2.0", "+-0.3", C, "calipers at 4 points: JLC3DP minimum for big areas"),
               ("floor thickness", "2.0", "+-0.3", C, "calipers at 4 points"),
               ("lap joint: lower floor half / outer wall half", "1.0 / 1.0", "+-0.2", C, "fit test with case-right: closes without force, gap 0.1 to 0.3"),
@@ -41,17 +41,17 @@ PARTS = {
               ("power button bore 5.8 and dish 14 x 10", "see test kit", "+-0.3", C, "cap slides freely, see kit-wall-button-dish")]),
     "case-right": dict(
         files=[("cad/step/case-right.step", "case-right.step"), ("cad/stl/case-right.stl", "case-right.stl")], qty=1,
-        what="Right half of the tray: 2.0 wall, 2.0 floor, the dongle pocket (back wall, slot, roof, latch arm), power button boss, cell bay (ribs 0.8 / 2.5 high, lips, clips).",
+        what="Right half of the tray: 2.0 wall, 2.0 floor, power button boss, cell bay (ribs 0.8 / 2.5 high, lips, clips, floor pocket)%s." % (", the dongle pocket (back wall, slot, roof, latch arm)" if M.DONGLE8 else ", floor pockets under the switch and connector"),
         orient="Floor down (flat). The pocket roof, the lips and the cell-bay lips are printed as part of the piece: powder supports them, no supports are needed (MJF / SLS). The slot opens at the back wall: powder leaves through it.",
         fits="Lap joint to case-left; dongle shell slides into the slot (0.15 per side, 0.15 above, 0.15 at the plug end); button cap sits in the bore from inside.",
-        rows=[("outer size X x Y x Z", "97.3 x 124.4 x 12.35", "+-0.4 %", F, "calipers"),
+        rows=[("outer size X x Y x Z", "see the STL, height %.2f" % (12.35 if M.DONGLE8 else 10.35), "+-0.4 %", F, "calipers"),
               ("wall / floor thickness", "2.0 / 2.0", "+-0.3", C, "calipers"),
               ("dongle slot: width / height / depth", "%.2f / %.2f / %.2f" % (M.RX_SLOT_W, M.RX_SLOT_H, M.RX_SLOT_DEPTH), "+-0.15 (the slot is 0.15 per side bigger than the dongle)", C,
                "dongle shell slides in plug first, seats flush, no wobble that is visible; try both halves of the kit"),
               ("slot roof thickness", "1.0 to 1.2", "+-0.3", C, "calipers from the mouth"),
               ("crush ribs (2)", "%.2f high x 1.0 long" % M.RX_RIB, "+-0.15", F, "they only have to touch the dongle"),
               ("latch arm 12.0 x 1.2, slit 0.6", "-", "+-0.2", C, "the arm moves 0.4 sideways by finger pressure and springs back"),
-              ("cell bay ribs 0.8 x 2.5, lips 1.6 x 0.7", "-", "+-0.3", F, "the YDL 403450 cell drops in and the lips hold it"),
+              ("cell bay ribs 0.8 x 2.5, lips 1.6 x 0.7", "-", "+-0.3", F, "the %s cell drops in and the lips hold it" % ("YDL 403450" if M.DONGLE8 else "303450 (3.0 mm)")),
               ("power button bore 5.8, dish 14 x 10, web 0.8", "-", "+-0.2", C, "the cap flange stops behind the web, the cap moves 2.0 freely")]),
     "button-cap-socket-nominal": dict(
         files=[("cad/step/button-cap.step", "button-cap-socket-nominal.step"), ("cad/stl/button-cap.stl", "button-cap-socket-nominal.stl")], qty=5,
@@ -116,6 +116,11 @@ PARTS = {
 def main():
     shutil.rmtree(PKG + "/_tmp", ignore_errors=True)
     for name, p in PARTS.items():
+        if not M.DONGLE8 and name.startswith(("dongle-shell", "pushpush")):      # the default 6 mm case has no dongle slot
+            continue
+        if not M.DONGLE8:                                        # drop the pocket's rows and fit text from the case
+            p = dict(p, rows=[r for r in p["rows"] if not r[0].startswith(("dongle slot", "slot roof", "crush ribs", "latch arm"))],
+                     fits=p["fits"].replace("; dongle shell slides into the slot (0.15 per side, 0.15 above, 0.15 at the plug end)", ""))
         d = os.path.join(PKG, name)
         have = [(os.path.join(ROOT, a), b) for a, b in p["files"] if os.path.isfile(os.path.join(ROOT, a))]
         if len(have) < len(p["files"]):

@@ -19,6 +19,14 @@ from build123d import (Align, Axis, Box, GeomType, Cone, Cylinder, Edge, Face, K
 # =====================================================================================
 # PARAMETERS  (mm, degrees)
 # =====================================================================================
+# --- case variant (owner 2026-12-28: committed to 6 mm standoffs) ---
+# "slim" (default, what `make cad` writes into cad/): 6.0 mm lower standoffs, the dongle pocket between two key columns with the hook latch
+# (latch.py), a 3 mm 304050 cell in a shallow floor recess, local floor pockets under SW700 and J700, countersunk screws top and bottom.  "dongle8": the older 8.0 mm case with the dongle slot and the 4.0 mm cell; `CASE_VARIANT=dongle8 make cad`
+# writes it into cad/out/dongle8/ (git-ignored) and leaves the committed files alone.
+CASE_VARIANT = os.environ.get("CASE_VARIANT", "slim")
+assert CASE_VARIANT in ("slim", "dongle8"), CASE_VARIANT
+DONGLE8 = CASE_VARIANT == "dongle8"
+
 # --- boards (thickness is read from the KiCad files and asserted against these) ---
 PCB_T = 1.2                       # PCB thickness (pcb/kicad/steno.kicad_pcb stackup)
 PLATE_T = 1.2                     # top plate thickness, black FR4 (pcb/kicad/plate.kicad_pcb)
@@ -77,19 +85,21 @@ MIN_CAP_GAP = 0.99                # check: neighbouring caps at least this far a
 # SW_BELOW_PLATE_TOP - PLATE_T of the real switch (the switch case rests on the PCB while its shoulder
 # sits on the plate).  check.py fails if they disagree.  Spec ambiguity: README.
 STANDOFF_HEIGHT = SW_BELOW_PLATE_TOP - PLATE_T     # 1.30 = 2.50 (shoulder to case bottom) - 1.20 plate (upper spacer; M2 washers 0.3 adjust)
-STANDOFF_LOW_H = 8.0              # lower standoff, stock M2 F-F hex length; floor top to PCB bottom (see BOTTOM_CLEARANCE_MIN).
+STANDOFF_LOW_H = 8.0 if DONGLE8 else 6.0   # lower standoff, M2 F-F hex length; floor top to PCB bottom (see BOTTOM_CLEARANCE_MIN).
+                                  # slim 6.0: the switch posts end 3.5 above the floor, SW700 and J700 need the floor pockets below.
                                   # 8.0 = wireless rev C (docs/wireless.md): receiver pocket (5.6 slot), 4 mm cell, right-angle
                                   # power switch (5.8).  The wired-only case used 3.0 (+ USB floor pocket)
-STOCK_STANDOFF_L = [5, 8, 10, 12]  # M2 F-F hex standoff lengths seen STOCKED in the catalogs (Wurth WA-SBRII 970050244 / 970080244 / 970100244 / 970120244,
+STOCK_STANDOFF_L = [5, 6, 8, 10, 12]   # 6: the owner's assortment (ordered 2026-12-28)  # M2 F-F hex standoff lengths seen STOCKED in the catalogs (Wurth WA-SBRII 970050244 / 970080244 / 970100244 / 970120244,
                                   # DigiKey and RS listings, 2026-12-17).  3, 4, 6, 7 mm may exist (Accu Components lists 4 mm up) but were not seen
                                   # in a catalog page: check.py WARNs on a length that is not in this list
 USB_FLOOR_POCKET = True           # pocket in the floor top under the USB-C receptacle (its depth = receptacle height + BOTTOM_CLEARANCE_MIN below
                                   # the PCB), so the lower standoff is set by the next tallest part.  False = the standoff must clear 3.31 + 0.5
 USB_POCKET_MARGIN = 0.5           # pocket oversize round the receptacle body (plan view)
-STANDOFF_AF = 4.0                 # M2 F-F hex standoff, across flats: the STANDARD size (Wurth WA-SBRII 9700x0244 = 4.0, Essentra 301108040050 = 4.0,
+STANDOFF_AF = 4.0 if DONGLE8 else 3.0   # slim: the owner's brass M2 x 6 F-F kit does not state it; 3.0 assumed until measured (3.0 and 4.0 both checked).  M2 F-F hex standoff, across flats: the STANDARD size (Wurth WA-SBRII 9700x0244 = 4.0, Essentra 301108040050 = 4.0,
                                   # Accu Components HHTPS-M2 = 4.0; the 3.5 used before was an assumption, no stocked M2 F-F hex has it).  Modelled as a sharp
                                   # hex (corner R = AF / sqrt 3 = 2.31): real parts have turned corners, so the check is conservative
-STANDOFF_ROUND = {"H22": 3.0}     # holes that take a ROUND M2 F-F standoff of this OD instead of the hex (same length; Mac 8 round M2 family, OD 3.0, RS 500-6542 is
+STANDOFF_ROUND = {"H22": 3.0} if DONGLE8 else {}     # slim: no round one in the kit (H22 with 4.0 AF: check.py "standoffs 4.0 AF")
+                                  # holes that take a ROUND M2 F-F standoff of this OD instead of the hex (same length; Mac 8 round M2 family, OD 3.0, RS 500-6542 is
                                   # the 3 mm one): the pad of U303 pin 3 (USB D+) is only 1.951 mm from the centre of H22, the 4.0 AF hex reaches 2.00 (it would sit on the pad)
 STANDOFF_PAD_MIN = 0.2            # check: a lower standoff stays this far from every copper pad on the PCB underside
 STANDOFF_L_TOL = 0.15             # check: the lower standoff may be this much longer / shorter than STANDOFF_LOW_H (DIN 6334 / catalog +-0.1..0.2)
@@ -106,9 +116,11 @@ SCREW_HEAD_D = 3.5                # ISO 7380 M2 low button head: dk 3.5
 SCREW_HEAD_K = 1.1                # ISO 7380 M2: k 1.1
 SCREW_TIP_GAP = 0.2               # minimum gap left between the two screw tips inside the lower standoff
 ENGAGE_MIN = 1.2                  # minimum thread engagement per screw (3 threads at 0.4 pitch); loads here are tiny
-TOP_SCREW_L = 6                   # M2x6: 2.3 mm in the 8 mm standoff.  None = longest stock length that leaves SCREW_TIP_GAP above the
+TOP_SCREW_L = 6 if DONGLE8 else 5   # M2x6: 2.3 mm in the 8 mm standoff.  None = longest stock length that leaves SCREW_TIP_GAP above the
                                   # bottom screw (M2x10 here, which would need the long standoff tapped right through)
-BOTTOM_SCREW_L = None             # None = shortest stock length with ENGAGE_MIN thread past the floor
+SCREW_HEAD_EXTRA = 0.0 if DONGLE8 else 0.9   # the owner's screws are sold by the length WITHOUT the head: an "M2x4" is about 4.9 overall.  The model and
+                                  # the overlap check use the long reading (L + this); engagement is checked with the short one.  k max 1.2
+BOTTOM_SCREW_L = None if DONGLE8 else 4     # None = shortest stock length with ENGAGE_MIN thread past the floor
 M2_STANDARD_L = [2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16]
 
 # --- flusher / thinner hardware (ASSEMBLY.md "Thinner and flusher": every option with its saving) ---
@@ -119,7 +131,7 @@ M2_STANDARD_L = [2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16]
 #                               threads into the (tapped) spacer.  Plate holes stay open (or the plate is re-ordered without them)
 # BOTTOM_SCREW_MODE: "button" head SCREW_HEAD_K below the floor | "counterbore" ISO 7380 head sunk into a counterbore (floor >= K + 0.5)
 #                    | "countersunk" flat head in a 90 deg countersink in the floor (printed; flush, 0.85 mm land left)
-TOP_SCREW_MODE = "button"
+TOP_SCREW_MODE = "button" if DONGLE8 else "countersunk"   # slim: flat heads on top too; the FR4 plate is countersunk by hand (90 deg, CSK_SINK_D)
 BOTTOM_SCREW_MODE = "countersunk"
 CSK_HEAD_D = 3.8                  # M2 countersunk head dk (ISO 7046-1 / DIN 965 max; check the supplier's drawing)
 CSK_HEAD_K = 1.2                  # listed head height k max; the 90 deg cone itself is (dk - d) / 2 = 0.9 deep
@@ -169,13 +181,25 @@ CASE_GAP = 0.3                    # clearance PCB outline -> inner wall face (as
 CASE_WALL = 2.0                   # wall thickness (user: as thin as is still reasonable; 5 perimeters at 0.4 mm)
 CASE_FLOOR_T = 2.0                # floor: 8 layers at 0.2 / 4 perimeters; carried every ~40 mm by the 20 posts, the
                                   # 1.2 mm PCB above is the stiff part.  M2 bottom screw bears on it
-CASE_BOTTOM_EDGE_R = 1.0          # outer bottom edge rounding (the top edge stays sharp: flush with the plate)
+CASE_BOTTOM_EDGE_R = 1.0 if DONGLE8 else 0.55  # outer bottom edge rounding (the top edge stays sharp: flush with the plate).  slim: 0.55, because the
+                                  # button counterbore and the USB funnel end 1.1 above the floor underside (1.0 would leave a 0.1 rim at the face)
+# local pockets in the floor top (depth below floor_top; 0 = none).  wireless.floor_pockets
+SW_POCKET = 0.0 if DONGLE8 else 0.7     # under SW700 (5.8 below the PCB): 0.9 air, floor 1.3; also the way in for the button cap's flange
+CONN_POCKET = 0.0 if DONGLE8 else 0.5   # under J700 and its plug (5.6): 0.9 air, floor 1.5
+BATT_POCKET = 0.0 if DONGLE8 else 0.5   # the cell bay: floor 1.5 left; 0.55 over the swollen 3.0 cell to the post ends
+POCKET_FLOOR_MIN = 1.0                 # check: floor left under every pocket
 TAPE_T = 0.15                     # double-sided film tape between wall top and plate underside (edge fixing); wall top
                                   # sits TAPE_T below the plate.  0 = no tape.  UNVERIFIED product, thickness is the knob
 GUIDE_W = 0.2                     # glue guide line on the plate underside (silk): width and print thickness
 GUIDE_T = 0.03
 TAPE_INSET = 0.3                  # tape strip kept this far from both wall faces (no ooze at the flush edge)
-BOSS_HOLE = 2.4                   # M2 clearance hole through the case floor (printed)
+BOSS_HOLE = 2.4 if DONGLE8 else 2.2   # slim: 2.2 (+22 % floor under a 3.0 AF standoff: 4.0 mm2 instead of 3.3).   M2 clearance hole through the case floor (printed)
+# a low hex socket on the floor round every lower standoff: it takes a 3.0 to 3.2 mm AF hex, locates it and stops it turning while the second
+# screw is tightened.  A raised collar, not a recess: no level changes.  The floor pockets and the latch cut it where they run.  0 = none.
+# It does NOT take a 4.0 AF standoff.
+STANDOFF_SOCKET_H = 0.0 if DONGLE8 else 0.8
+STANDOFF_SOCKET_AF = 3.35         # across flats of the socket (3.0 to 3.2 standoff + print shrink); a UNVERIFIED fit, no part measured
+STANDOFF_SOCKET_OD = 5.2          # round outside (0.67 wall at the socket corners)
 USB_RECEPTACLE = "GCT USB4105-GF-A-060 (on the PCB; LCSC C3025063)"   # matches the PCB footprint: the cutout check below compares it
 USB_CLEARANCE = 0.15              # auto cutout: clearance round the receptacle shell on every side (snug, slightly loose; FDM prints holes small: file or raise if it rubs)
 USB_CLEARANCE_MIN = 0.1           # check: the cutout must leave at least this round the shell actually on the PCB
@@ -273,9 +297,16 @@ PWR_BALL_D, PWR_ROD_D = 6.0, 3.0  # anti-toggle probes: a 6 mm ball and a 3 mm r
 # J700 pin 1 (+, net VBAT_CELL) is its +X pin: looking into the mouth from the keyboard's front it is the RIGHT pin, so a lead that
 # arrives straight from the front puts red on the right (pcb/kicad/steno.kicad_pcb pads: 1 at x 117.75, 2 at 115.75).  PH plugs are
 # not polarity keyed: check red / black against the board with a meter before the first charge (docs/wireless.md 9.4).
-BATT_L, BATT_W, BATT_T = 52.0, 34.0, 4.0    # length (lead axis, key-area +Y = towards the front), width, thickness
+# slim: the bay is for a 304050 (3.0 x 40 x 50, about 600-650 mAh, JST PH; no part picked yet: change these when one is).  A 303450 (34 wide) also
+# goes in (tape holds it; push it against one side).  The 4.0 mm 403450 does NOT fit.
+BATT_L, BATT_W, BATT_T = (52.0, 34.0, 4.0) if DONGLE8 else (50.0, 40.0, 3.0)
+BATT_W_ALT = 34.0                  # the narrower cell the slim bay also takes
+BATT_TAPE = 0.0 if DONGLE8 else 0.15       # double-sided tape under the cell (slim: it holds the cell; no lips over it)
+CELL_POST_AIR = 0.8 if DONGLE8 else 0.5    # check: air between the SWOLLEN cell and the switch post ends
+BATT_LIPS = DONGLE8
+# length (lead axis, key-area +Y = towards the front), width, thickness
 BATT_SWELL = 0.10                 # typical thickness growth over life (LiPo, 10 %): the bay, lips and clearances are for the swollen cell
-BATT_AT = (108.5, 78.3)           # centre, key-area mm: right of J700, between H9 / H20 and the H8 / H14 column; the lead end (+Y) is at y 104.3
+BATT_AT = (108.5, 78.3) if DONGLE8 else (111.0, 79.0)           # centre, key-area mm: right of J700, between H9 / H20 and the H8 / H14 column; the lead end (+Y) is at y 104.3
 BATT_FIT_X, BATT_FIT_Y = 0.4, 0.3  # play per side across the width / along the length
 BATT_RIB_T, BATT_RIB_H = 0.8, 2.5
 BATT_LIP = 1.6                    # overhang of the two retaining lips over the west long edge (0.5 chamfer under, the rest flat)
@@ -355,12 +386,48 @@ PP_SLOT_X = 208.8                 # centre of the pushpush pocket: middle of the
 if RX_LATCH == "pushpush":
     RX_SLOT_DEPTH = round(RX_L - RX_NOSE + PP_U_WALL, 3)
     RX_SLOT_X = PP_SLOT_X
+# --- default case: the dongle pocket between two key columns + the hook latch (latch.py, owner 2026-12-28) ---
+# The dongle lies under the PCB BETWEEN two post columns (19.29 pitch, posts 5.0: 14.29 free), on a floor recessed LB_RECESS, no roof: the
+# ceiling is the locating pegs and the underside parts (1.8 below the PCB).  Its own shell: cad/receiver/shell.py (13.3 x 4.6).
+LB_SLOT_X = 59.875                # CAD x: middle of the column gap between the keys at x 50.22 and 69.52 (no standoff, tall part or post in it)
+LB_RECESS = 0.8                   # slot floor below the floor top: 1.2 left
+LB_WALL = 1.2                     # side and end walls
+LB_UNDER_POSTS = 0.3              # arm, walls and rails end this far under the switch post ends
+LB_ARM_T, LB_ARM_ROOT, LB_ARM_TIP = 1.4, -23.0, -1.0      # arm thickness, root and free end (x from the wall face)
+LB_SLIT, LB_ROOM = 0.7, 1.1       # slit between slot floor and arm; room outboard of the arm
+LB_HOOK = 0.7                     # hook beyond the slot side face (0.55 into the dongle's ledge)
+LB_PLAY = 0.1
+LB_RELEASE = 0.9                  # outward travel of the hook when released
+LB_FLAG_X = -10.0                 # the flag's 45 degree face starts here at the arm's outer face
+LB_BUTTON_GAP, LB_BUTTON_W = 2.0, 3.0      # button inner face from the arm's outer face; button width
+LB_BUTTON_RECESS = 0.1            # button face behind the wall face
+LB_NOSE_GAP = 0.15                # button nose to flag at rest
+LB_RAIL = (-4.8, -3.2)            # guide rails behind the wall (x range)
+LB_EJECT = 5.0                    # the dongle comes this far out
+LB_PRONG, LB_BLOCK, LB_PRONG_IN, LB_PUSHER_H, LB_EAR = 8.1, 4.0, 4.6, 4.0, 0.85   # pusher: prong length, block, prong inner |y| (plug is 4.13), height, ears
+LB_SPRING_LATCHED = 10.0          # spring length with the dongle latched (+LB_EJECT ejected)
+LB_SPRING_FREE, LB_SPRING_RATE, LB_SPRING_OD = 18.0, 0.2, 4.5      # a ballpoint-pen class compression spring: ASSUMED free length and rate, not a part
+LB_SPRING_Z, LB_BOSS = 2.4, 2.4   # spring axis above the slot floor; square guide boss at both ends
+if not DONGLE8:
+    with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "receiver", "slim", "shell.json")) as _f:
+        _S = json.load(_f)
+    RX_W, RX_T, RX_L, RX_NOSE = _S["W"], _S["T"], _S["L"], _S["NOSE"]
+    RX_PLUG, RX_PLUG_Z, RX_SHELL_TAIL, RX_SHELL_Z0 = (_S["PLUG_W"], _S["PLUG_H"]), _S["PLUG_Z"], _S["TAIL_S"], _S["Z0"]
+    RX_LATCH_S0, RX_LATCH_S1, RX_LATCH_D, RX_LATCH_H, RX_LATCH_RAKE = [_S[k] for k in ("LATCH_S0", "LATCH_S1", "LATCH_D", "LATCH_H", "LATCH_RAKE")]
+    RX_SLOT_W, RX_SLOT_H = round(RX_W + 2 * RX_CLEAR_SIDE, 3), round(RX_T + RX_CLEAR_UP, 3)
+    RX_SLOT_X, RX_SLOT_RECESS = LB_SLOT_X, LB_RECESS
+    RX_SLOT_DEPTH = round(RX_L - RX_NOSE + LB_PRONG + LB_BLOCK + LB_SPRING_LATCHED, 3)
+    RECEIVER_DIR = "receiver/slim"
+    RX_LATCH = "hook"
+else:
+    RECEIVER_DIR = "receiver"
 # =====================================================================================
 
 SRC = os.path.dirname(os.path.abspath(__file__))
 HERE = os.path.dirname(SRC)                      # cad/ (params.json, step/, stl/, renders/, out/)
 ROOT = os.path.dirname(HERE)
-OUT = os.path.join(HERE, "out")
+OUTPUT = os.path.join(HERE, "out", "dongle8") if DONGLE8 else HERE      # step/, stl/, renders/, params.json of this variant
+OUT = os.path.join(OUTPUT, "work") if DONGLE8 else os.path.join(HERE, "out")    # intermediates and check-report.txt
 
 # EVERYTHING WE DESIGN is black (owner 2026-12-17): case and halves, button cap, dongle shell, spacers, standoffs, feet, cell-bay ribs / lips / clips (part of the case).
 # Bought parts keep their natural colours (green PCB, switches, cell, connectors).  The colours of the parts as ordered: green main PCB (JLC green mask), black plate (black mask), black case (stealth black build, decided 2026-11-29:
@@ -374,7 +441,7 @@ COLORS = {"pcb": (0.05, 0.38, 0.19), "plate": (0.035, 0.035, 0.04), "case": (0.0
           "tape": (0.04, 0.04, 0.045), "guide": (0.95, 0.95, 0.95), "usb_tail": (0.80, 0.80, 0.78),
           "cell": (0.55, 0.60, 0.70), "receiver": (0.05, 0.05, 0.055)}
 
-if RX_LATCH == "pushpush":
+if RX_LATCH in ("pushpush", "hook"):
     COLORS["metal"] = (0.78, 0.79, 0.82)            # spring and follower wire: natural steel (only in the variant, so params.json of the default does not change)
 
 
@@ -481,6 +548,15 @@ class Model:
             self.top_screw_l = TOP_SCREW_L if TOP_SCREW_L is not None else \
                 std_len(self.top_stack + (STANDOFF_LOW_H - self.bot_engage - SCREW_TIP_GAP) - self.top_head_depth)
             self.top_engage = self.top_screw_l + self.top_head_depth - self.top_stack
+
+    def floor_pocket(self, name):
+        """depth of the floor pocket under the rev C part `name` (a key of bottom_heights); 0 = flat floor"""
+        return {"SW700 power switch": SW_POCKET, "J700 cell connector": CONN_POCKET}.get(name, 0.0)
+
+    def least_air(self):
+        """(air, name, height): the underside part with the least room between it and the floor (pocket floors counted)"""
+        return min((STANDOFF_LOW_H + self.floor_pocket(n) - h, n, h) for n, h in self.bottom_heights.items()
+                   if self.pocket_z is None or n != self.tallest[0].split()[-1])
 
     def _tallest_bottom(self, skip_usb=False):
         peg_h = SW_PEG_LEN - PCB_T
@@ -801,9 +877,9 @@ class Model:
                      refs=[r for r, l in up_locs[rot]])
         self.add("washer", "washer", self.round_shape(WASHER_OD, WASHER_T, SPACER_BORE), "washer", wa_locs, refs=[h["ref"] for h in self.holes])
         if TOP_SCREW_MODE != "below":
-            self.add("screw_top", "screw_top", self.screw_shape(self.top_screw_l, True, "csk" if TOP_SCREW_MODE == "countersunk" else "button"),
+            self.add("screw_top", "screw_top", self.screw_shape(self.top_screw_l + SCREW_HEAD_EXTRA, True, "csk" if TOP_SCREW_MODE == "countersunk" else "button"),
                      "screw", [ts_locs[h["ref"]] for h in self.holes], refs=[h["ref"] for h in self.holes])
-        self.add("screw_bottom", "screw_bottom", self.screw_shape(self.bot_screw_l, False, "csk" if BOTTOM_SCREW_MODE == "countersunk" else "button"),
+        self.add("screw_bottom", "screw_bottom", self.screw_shape(self.bot_screw_l + SCREW_HEAD_EXTRA, False, "csk" if BOTTOM_SCREW_MODE == "countersunk" else "button"),
                  "screw", bs_locs, refs=[h["ref"] for h in self.holes])
 
         # case, tape, feet

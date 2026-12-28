@@ -130,7 +130,7 @@ def rx_geom(M, m):
     outer = half + M.RX_SLOT_WALL
     floor = L["floor_top"] - M.RX_SLOT_RECESS
     top = floor + M.RX_SLOT_H
-    z0 = floor + (M.RX_SLOT_H - M.RX_T) / 2                                 # dongle's shell bottom when seated
+    z0 = floor + ((M.RX_SLOT_H - M.RX_T) / 2 if M.DONGLE8 else 0.0)        # dongle's shell bottom when seated (default case: it rests on the floor)
     return dict(face=0.0, yc=0.0, half=half, outer=outer, floor=floor, top=top, end=-M.RX_SLOT_DEPTH, z0=z0,
                 dimple_x=-M.RX_DIMPLE_FROM_TAIL, dimple_z=z0 + M.RX_DIMPLE_Z, X=M.RX_SLOT_X, Y=m.case_box[3])
 
@@ -168,6 +168,8 @@ def lbox(M, m, x0, x1, y0, y1, z0, z1):
 def receiver_shape(M, m):
     """the receiver (cad/receiver) seated plug first, tail flush with the wall: envelope with the shell, the bare plug, the latch dimple on
     the local +y side and the fingernail groove"""
+    if not M.DONGLE8:
+        return rx_place(M, m, receiver_local(M, m))
     g = rx_geom(M, m)
     tail = g["face"]
     shell0 = tail - (M.RX_L - M.RX_NOSE)
@@ -191,12 +193,32 @@ def receiver_shape(M, m):
     return rx_place(M, m, s)
 
 
+def receiver_local(M, m):
+    """the default (slim) dongle's envelope in the pocket's local frame, latched: shell, bare plug, the raked latch ledge on both side walls"""
+    g = rx_geom(M, m)
+    tail, z0 = g["face"], g["z0"]
+    shell0 = tail - (M.RX_L - M.RX_NOSE)
+    s = box(shell0, tail, -M.RX_W / 2, M.RX_W / 2, z0, z0 + M.RX_T)
+    s = fillet(s.edges().filter_by(Axis.X), 0.6)
+    pw, ph = M.RX_PLUG
+    s += box(tail - M.RX_L, shell0, -pw / 2, pw / 2, z0 + M.RX_PLUG_Z - ph / 2, z0 + M.RX_PLUG_Z + ph / 2)
+    k = math.tan(math.radians(M.RX_LATCH_RAKE))
+    zm = z0 + M.RX_T / 2
+    for sy in (-1, 1):
+        o, i = M.RX_W / 2 + 0.3, M.RX_W / 2 - M.RX_LATCH_D
+        pts = [(tail - M.RX_LATCH_S0 + 0.3 * k, sy * o), (tail - M.RX_LATCH_S1, sy * o), (tail - M.RX_LATCH_S1, sy * i),
+               (tail - M.RX_LATCH_S0 - M.RX_LATCH_D * k, sy * i)]
+        s -= prism(pts, zm - M.RX_LATCH_H / 2, zm + M.RX_LATCH_H / 2)
+    s -= box(tail - 2.0, tail - 1.0, -4.4, 4.4, z0 + M.RX_T - 0.6, z0 + M.RX_T + 1)          # fingernail groove, both faces
+    return s - box(tail - 2.0, tail - 1.0, -4.4, 4.4, z0 - 1, z0 + 0.6)
+
+
 def real_shell(M, m):
     """the printed dongle shell halves (cad/receiver/receiver-shell-*.step) in their own frame, or [] when the folder is not there"""
     import glob
     import os
     from build123d import import_step
-    d = os.environ.get("RX_STEP_DIR", os.path.join(M.HERE, "receiver"))
+    d = os.environ.get("RX_STEP_DIR", os.path.join(M.HERE, M.RECEIVER_DIR))
     return [import_step(f) for f in sorted(glob.glob(os.path.join(d, "receiver-shell-*.step")))]
 
 
@@ -225,7 +247,7 @@ def dongle_pieces(M, m):
     import os
     import subprocess
     from build123d import Compound, import_step
-    d = os.environ.get("RX_STEP_DIR", os.path.join(M.HERE, "receiver"))
+    d = os.environ.get("RX_STEP_DIR", os.path.join(M.HERE, M.RECEIVER_DIR))
     halves = sorted(glob.glob(os.path.join(d, "receiver-shell-*.step")))
     board = os.path.join(M.ROOT, "pcb", "receiver", "receiver.kicad_pcb")
     if not halves or not os.path.exists(board):
@@ -276,6 +298,9 @@ def latch_zone(M, m):
 
 def rx_slits_local(M, m):
     """plan rectangles (x0, x1, y0, y1), local frame, of the slits through the floor that free the latch arm"""
+    if not M.DONGLE8:
+        import latch
+        return latch.slits(M, m)
     g = rx_geom(M, m)
     if M.RX_LATCH != "arm":
         return []
@@ -378,8 +403,8 @@ def batt_geom(M, m):
     xc, yc = M.BATT_AT
     hx, hy = M.BATT_W / 2 + M.BATT_FIT_X, M.BATT_L / 2 + M.BATT_FIT_Y
     t = M.BATT_RIB_T
-    z0 = m.L["floor_top"]
-    return dict(xc=xc, yc=yc, x0=xc - hx, x1=xc + hx, y0=yc - hy, y1=yc + hy, ox0=xc - hx - t, ox1=xc + hx + t, oy0=yc - hy - t,
+    z0 = m.L["floor_top"] - M.BATT_POCKET + M.BATT_TAPE            # the cell rests on the pocket floor (tape); ribs stand on floor_top
+    return dict(base=m.L["floor_top"], xc=xc, yc=yc, x0=xc - hx, x1=xc + hx, y0=yc - hy, y1=yc + hy, ox0=xc - hx - t, ox1=xc + hx + t, oy0=yc - hy - t,
                 oy1=yc + hy + t, yend=yc + M.BATT_L / 2, xe=xc + M.BATT_LEAD_OFF, z0=z0, z1=z0 + M.BATT_T,
                 zs=z0 + M.BATT_T * (1 + M.BATT_SWELL))
 
@@ -483,8 +508,8 @@ def wire_clips(M, m):
 
 def batt_add(M, m, case):
     g = batt_geom(M, m)
-    z0 = g["z0"] - 0.05
-    h = g["z0"] + M.BATT_RIB_H
+    z0 = g["base"] - 0.05
+    h = g["base"] + M.BATT_RIB_H
     ring = kbox(m, g["ox0"], g["ox1"], g["oy0"], g["oy1"], z0, h) - kbox(m, g["x0"], g["x1"], g["y0"], g["y1"], z0 - 1, h + 1)
     # exit gap in the front end rib, round the lead; the west long rib is open in the middle (to push the cell out from the side)
     ring -= kbox(m, g["xe"] - M.BATT_EXIT_W / 2, g["xe"] + M.BATT_EXIT_W / 2, g["y1"] - 0.5, g["oy1"] + 1, z0 - 1, h + 1)
@@ -492,7 +517,7 @@ def batt_add(M, m, case):
     case += ring
     # two lips over the west long edge: slide the cell under them tilted (east edge up), then lay it down
     zl = g["zs"] + M.BATT_LIP_GAP
-    for y in (g["yc"] - M.BATT_L / 3, g["yc"] + M.BATT_L / 3):
+    for y in ((g["yc"] - M.BATT_L / 3, g["yc"] + M.BATT_L / 3) if M.BATT_LIPS else ()):
         case += kbox(m, g["ox0"], g["x0"], y - 4, y + 4, z0, zl + M.BATT_LIP_T)
         o = M.BATT_LIP
         prof = [(-0.02, zl - 0.52), (0.5, zl), (o, zl), (o, zl + M.BATT_LIP_T), (-0.02, zl + M.BATT_LIP_T)]
@@ -535,8 +560,67 @@ def case_features(M, m, case):
     case -= dish(M, m)
     case -= back(g, g["X"], g["zc"], g["dish_d"] - 0.1, g["t_web"] + 0.01, M.PWR_BORE_D / 2)           # the bore through the web
     case -= flange_profile(M, g, g["t_web"], M.PWR_BOSS_BACK + 1, M.PWR_FLANGE_FIT)
-    case = rx_cut_and_add(M, m, case)
+    case = standoff_sockets(M, m, case)                       # first: the latch and the floor pockets cut it where they run
+    if M.DONGLE8:
+        case = rx_cut_and_add(M, m, case)
+    else:
+        import latch
+        case = latch.cut_and_add(M, m, case)
     case = batt_add(M, m, case)
+    return floor_pockets(M, m, case)
+
+
+def pocket_rects(M, m):
+    """[(name, x0, x1, y0, y1, depth)] in CAD plan: the local floor pockets (empty in the dongle8 variant)"""
+    out = []
+    if M.SW_POCKET:
+        g = switch_geom(M, m)
+        bw, bd, _ = M.PWR_SW_BODY
+        half = max(bw / 2, M.PWR_CAP_FLANGE_X) + 1.0
+        out.append(("SW700", g["X"] - half, g["X"] + half, g["front"] - bd - 0.6, g["yf"] - M.PWR_BOSS_BACK, M.SW_POCKET))
+    if M.CONN_POCKET:
+        x, y = part_at(M, m, "J700")
+        w, d, _ = M.BATT_CONN_BODY
+        out.append(("J700", x - w / 2 - 1.0, x + w / 2 + 1.0, y - d / 2 - M.BATT_PLUG_OUT - 2.5, y + d / 2 + 0.8, M.CONN_POCKET))
+    if M.BATT_POCKET:
+        g = batt_geom(M, m)
+        (ax, ay), (bx, by) = key_xy(m, (g["x0"], g["y0"])), key_xy(m, (g["x1"], g["y1"]))
+        out.append(("cell", min(ax, bx), max(ax, bx), min(ay, by), max(ay, by), M.BATT_POCKET))
+    return out
+
+
+def pocket_tool(M, m, rect, z0, z1):
+    """the plan area of one pocket between z0 and z1: rounded corners, and never under a lower standoff (it keeps its full floor)"""
+    _, x0, x1, y0, y1, _ = rect
+    s = box(x0, x1, y0, y1, z0, z1)
+    s = fillet(s.edges().filter_by(Axis.Z), 0.5)
+    for h in m.holes:
+        if x0 - 3 < h["X"] < x1 + 3 and y0 - 3 < h["Y"] < y1 + 3:
+            s -= prism(m.lower_poly(h, h["rot_lo"]), z0 - 1, z1 + 1)
+    return s
+
+
+def floor_pockets(M, m, case):
+    ft = m.L["floor_top"]
+    for r in pocket_rects(M, m):
+        case -= pocket_tool(M, m, r, ft - r[5], ft + 0.001)
+    return case
+
+
+def standoff_sockets(M, m, case):
+    """a hex collar on the floor round each lower standoff, turned like the standoff (model._lower_rot: the flats clear the pads)"""
+    if not M.STANDOFF_SOCKET_H:
+        return case
+    ft, r = m.L["floor_top"], M.STANDOFF_SOCKET_AF / math.sqrt(3)
+    g = switch_geom(M, m)                                     # H2 is next to SW700: keep the collar out of the switch and its way in
+    half = M.PWR_SW_BODY[0] / 2 + 0.5
+    sw = box(g["X"] - half, g["X"] + half, g["front"] - M.PWR_SW_BODY[1] - 2.3, g["yf"], ft - 1, ft + M.STANDOFF_SOCKET_H + 1)
+    for h in m.holes:
+        hexa = [(h["X"] + r * math.cos(math.radians(h["rot_lo"] + 60 * i)), h["Y"] + r * math.sin(math.radians(h["rot_lo"] + 60 * i)))
+                for i in range(6)]
+        ring = Cylinder(M.STANDOFF_SOCKET_OD / 2, M.STANDOFF_SOCKET_H + 0.05, align=(Align.CENTER, Align.CENTER, Align.MIN)).moved(
+            Location((h["X"], h["Y"], ft - 0.05)))
+        case += ring - prism(hexa, ft - 1, ft + M.STANDOFF_SOCKET_H + 1) - sw
     return case
 
 
@@ -544,7 +628,14 @@ def keep_out_spans(M, m):
     """X ranges the lap joint of the split must stay out of"""
     s, b, r = switch_geom(M, m), batt_geom(M, m), rx_geom(M, m)
     bx = sorted(key_xy(m, (b["ox0"], 0))[0:1] + key_xy(m, (b["ox1"], 0))[0:1])
-    return [(s["X"] - s["half"], s["X"] + s["half"]), (bx[0], bx[1]), (r["X"] - r["outer"], r["X"] + r["outer"])]
+    spans = [(s["X"] - s["half"], s["X"] + s["half"]), (bx[0], bx[1])]
+    if M.DONGLE8:
+        spans.append((r["X"] - r["outer"], r["X"] + r["outer"]))
+    else:
+        import latch
+        q = latch.geom(M, m)
+        spans.append((r["X"] - q["y1"] - 3.0, r["X"] + q["half"] + M.LB_EAR + 1.4))
+    return spans + [(p[1], p[2]) for p in pocket_rects(M, m)]        # the lap joint halves the floor: never through a pocket
 
 
 def add_parts(M, m):
@@ -571,6 +662,14 @@ def add_parts(M, m):
     m.add("U800", "radio", box(x - w / 2, x + w / 2, y - d / 2, y + d / 2, L["pcb_bot"] - h, L["pcb_bot"]), "part", ref="U800")
     real("U800", "e73")
     m.add("cell", "cell", cell_shape(M, m), "cell")
+    m.dongle_local = []
+    if not M.DONGLE8:                               # the stowed dongle (envelope above), then pusher, spring and button, latched
+        import latch
+        m.add("receiver", "receiver", receiver_shape(M, m), "receiver")
+        m.add("latch pusher", "latch_pusher", rx_place(M, m, latch.pusher(M, m)), "receiver")
+        m.add("latch button", "latch_button", rx_place(M, m, latch.button(M, m)), "case")
+        m.add("latch spring", "latch_spring", rx_place(M, m, latch.spring(M, m)), "metal")
+        return
     m.add("receiver", "receiver", receiver_shape(M, m), "receiver")
     m.dongle_local = dongle_pieces(M, m)
     if m.dongle_local:                      # the assembly STEP / SolidCraft get the real dongle; the checks keep the envelope above

@@ -67,8 +67,11 @@ CAD_PY ?= $(HOME)/.cache/steno-cad-venv/bin/python
 cad:
 	nice -n 10 $(CAD_PY) cad/src/build.py
 	nice -n 10 $(CAD_PY) cad/src/check.py
+ifneq ($(CASE_VARIANT),dongle8)
 	nice -n 10 $(CAD_PY) cad/src/kicad_models.py
+endif
 
+# CASE_VARIANT=dongle8 make cad: the older 8 mm case with the dongle slot, written to cad/out/dongle8/ (cad/ASSEMBLY.md)
 # KiCad's 3D viewer models (coloured switch, stem, keycap, plate, case, hardware in pcb/kicad/3d/) from the assembly STEP: needs `make cad` first
 models3d:
 	nice -n 10 $(CAD_PY) cad/src/kicad_models.py

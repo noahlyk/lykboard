@@ -178,6 +178,7 @@ def wireless_views(model, folder):
     case = [(m.case, grey, 0)]
     cap = next(p["shape"] for p in m.parts if p["name"] == "button cap")
     sw, rx = W.switch_geom(M, m), W.rx_geom(M, m)
+    dongle = M.DONGLE8
     mid = (m.usb["X"] + sw["X"]) / 2
     draw(scene(m, ["plate", "pcb", "usb", "tape"], extra=case + [(cap, orange, 0)]), out("back-wall.png"), 4, 90,
          "Back wall from behind: round power button, recessed in its finger dish; solid wall; USB-C with its lead-in funnel",
@@ -188,29 +189,30 @@ def wireless_views(model, folder):
     inside = ["standoff", "cell", "receiver", "power_sw", "batt_conn", "radio", "usb"]
     wire = [(W.wire_shape(M, m), (0.8, 0.15, 0.1), 0), (cap, orange, 0)]
     draw(scene(m, inside, extra=case + wire), out("inside.png"), 90, -90,
-         "Inside, from above (PCB off): cell bay and lead, receiver stowed in the back wall, rev C parts that hang under the PCB")
+         "Inside, from above (PCB off): cell bay and lead, %s, rev C parts that hang under the PCB" % ("receiver stowed in the back wall" if dongle else "dongle pocket with hook latch, floor pockets"))
     draw(scene(m, inside, extra=case + wire), out("inside-iso.png"), 38, -68, "Inside, three-quarter view")
-    off = 14.0
-    halves = W.real_shell(M, m)
-    if halves:
-        parts = [(h, (0.06, 0.06, 0.065), 0) for h in W.shell_in_pocket(M, m, halves, off)]
-    else:
-        parts = [(next(p["shape"] for p in m.parts if p["name"] == "receiver").moved(__import__("build123d").Location((off, 0, 0))),
-                  (0.06, 0.06, 0.065), 0)]
-    draw(scene(m, ["none"], extra=case + parts), out("pocket.png"), 26, 62,
-         "Receiver pocket in the back wall (receiver pulled out %.0f mm): finger scoop over the mouth, latch arm beside it" % off,
-         focus=((rx["X"], rx["Y"], rx["floor"] + 3), 32, 18), size=(13, 7.5))
-    if halves:
-        draw(scene(m, ["none"], extra=[(halves[0], (0.07, 0.07, 0.075), 0), (halves[1], (0.12, 0.12, 0.13), 9.0)]), out("dongle-shell.png"), 30, -35,
-             "Dongle shell (board v3): bottom half with the board's groove and ledges, top half lifted 9 mm (collar, saddle, button and LED holes)",
-             size=(13, 7.5))
-    arm = m.case & W.lbox(M, m, rx["face"] - 20, rx["face"] + 2, -14, 14, L["floor_bot"] - 1, rx["dimple_z"])
-    rxs = next(p["shape"] for p in m.parts if p["name"] == "receiver")
-    low = rxs & W.lbox(M, m, rx["face"] - 60, rx["face"] + 1, -20, 20, rx["z0"] - 1, rx["dimple_z"])
-    fx, fy = W.rx_xy(M, m, rx["face"] - 8, rx["yc"] + 4)
-    draw(scene(m, ["none"], extra=[(arm, grey, 0), (low, (0.06, 0.06, 0.065), 0)]), out("pocket-latch.png"), 90, -90,
-         "Latch, cut at the bump height: the arm is free on both sides, the bump sits in the receiver's dimple",
-         focus=((fx, fy, rx["dimple_z"]), 14, 9), size=(12, 8))
+    if dongle:
+        off = 14.0
+        halves = W.real_shell(M, m)
+        if halves:
+            parts = [(h, (0.06, 0.06, 0.065), 0) for h in W.shell_in_pocket(M, m, halves, off)]
+        else:
+            parts = [(next(p["shape"] for p in m.parts if p["name"] == "receiver").moved(__import__("build123d").Location((off, 0, 0))),
+                      (0.06, 0.06, 0.065), 0)]
+        draw(scene(m, ["none"], extra=case + parts), out("pocket.png"), 26, 62,
+             "Receiver pocket in the back wall (receiver pulled out %.0f mm): finger scoop over the mouth, latch arm beside it" % off,
+             focus=((rx["X"], rx["Y"], rx["floor"] + 3), 32, 18), size=(13, 7.5))
+        if halves:
+            draw(scene(m, ["none"], extra=[(halves[0], (0.07, 0.07, 0.075), 0), (halves[1], (0.12, 0.12, 0.13), 9.0)]), out("dongle-shell.png"), 30, -35,
+                 "Dongle shell (board v3): bottom half with the board's groove and ledges, top half lifted 9 mm (collar, saddle, button and LED holes)",
+                 size=(13, 7.5))
+        arm = m.case & W.lbox(M, m, rx["face"] - 20, rx["face"] + 2, -14, 14, L["floor_bot"] - 1, rx["dimple_z"])
+        rxs = next(p["shape"] for p in m.parts if p["name"] == "receiver")
+        low = rxs & W.lbox(M, m, rx["face"] - 60, rx["face"] + 1, -20, 20, rx["z0"] - 1, rx["dimple_z"])
+        fx, fy = W.rx_xy(M, m, rx["face"] - 8, rx["yc"] + 4)
+        draw(scene(m, ["none"], extra=[(arm, grey, 0), (low, (0.06, 0.06, 0.065), 0)]), out("pocket-latch.png"), 90, -90,
+             "Latch, cut at the bump height: the arm is free on both sides, the bump sits in the receiver's dimple",
+             focus=((fx, fy, rx["dimple_z"]), 14, 9), size=(12, 8))
     from build123d import Box, Location, Sphere
     moving = [p for p in m.parts if p["name"] in ("button cap", "SW700")]
     was = [p["shape"] for p in moving]
@@ -234,15 +236,30 @@ def wireless_views(model, folder):
             p["shape"] = s_
     for p, s_ in zip(moving, was):
         p["shape"] = s_
-    plane_cut(m, out("section-pocket.png"), (0, rx["Y"] - 1.0, 0), (1, 0, 0), rx["X"] - 16, rx["X"] + 16,
-              "Section across the receiver pocket 1 mm inside the back wall, at the latch bump (looking towards the front)", "X mm")
-    plane_cut(m, out("section-pocket-roof.png"), (0, rx["Y"] - 16.0, 0), (1, 0, 0), rx["X"] - 16, rx["X"] + 16,
-              "Section across the receiver pocket 16 mm inside the back wall: floor 1.2 under the slot, %.2f roof over the whole slot, dongle 0.15 per side / above" % W.rx_roof_t(M, m), "X mm")
+    if dongle:
+        plane_cut(m, out("section-pocket.png"), (0, rx["Y"] - 1.0, 0), (1, 0, 0), rx["X"] - 16, rx["X"] + 16,
+                  "Section across the receiver pocket 1 mm inside the back wall, at the latch bump (looking towards the front)", "X mm")
+        plane_cut(m, out("section-pocket-roof.png"), (0, rx["Y"] - 16.0, 0), (1, 0, 0), rx["X"] - 16, rx["X"] + 16,
+                  "Section across the receiver pocket 16 mm inside the back wall: floor 1.2 under the slot, %.2f roof over the whole slot, dongle 0.15 per side / above" % W.rx_roof_t(M, m), "X mm")
+    else:
+        import latch
+        q = latch.geom(M, m)
+        parts_ = [(W.rx_place(M, m, latch.pusher(M, m)), (0.55, 0.3, 0.1), 0), (W.rx_place(M, m, latch.button(M, m)), (0.8, 0.45, 0.1), 0),
+                  (W.rx_place(M, m, latch.spring(M, m)), (0.7, 0.72, 0.75), 0), (next(p["shape"] for p in m.parts if p["name"] == "receiver"), (0.15, 0.35, 0.6), 0)]
+        fx, fy = W.rx_xy(M, m, -24.0, 2.0)
+        draw(scene(m, ["none"], extra=[(m.case & W.lbox(M, m, q["end"] - 5, 2, -16, 20, m.L["floor_bot"] - 1, q["top"] + 0.01), grey, 0)] + parts_),
+             out("latch.png"), 90, -90, "Dongle latch from above: dongle (blue), side arm with hook, button, pusher and spring (latched)",
+             focus=((fx, fy, q["zm"]), 30, 30), size=(10, 12))
+        underside = scene(m, ["foot", "screw_bottom"], extra=[(m.case, RENDER_COLORS["case_grey"], 0)])
+        draw(underside, out("underside.png"), -90, -90, "Underside of the case (seen from below): countersunk screws and feet")
+        jx, jy = W.part_at(M, m, "J700")
+        plane_cut(m, out("section-j700.png"), (jx, 0, 0), (0, 1, 0), jy - 14, jy + 10,
+                  "Section through the cell connector J700 along its axis: floor pocket %.1f, floor %.1f left" % (M.CONN_POCKET, M.CASE_FLOOR_T - M.CONN_POCKET), "Y mm")
     b = W.batt_geom(M, m)
     ylip = W.key_xy(m, (0, b["yc"] - M.BATT_L / 3))[1]
     xa, xb = sorted((W.key_xy(m, (b["ox0"], 0))[0], W.key_xy(m, (b["ox1"], 0))[0]))
     plane_cut(m, out("section-cell.png"), (0, ylip, 0), (1, 0, 0), xa - 6, xb + 6,
-              "Section across the cell bay at a retaining lip (cell 4.0 thick, shown seated; swells to 4.4)", "X mm")
+              "Section across the cell bay (cell %.1f thick, shown seated; swells to %.1f)" % (M.BATT_T, M.BATT_T * (1 + M.BATT_SWELL)), "X mm")
 
 
 def plane_cut(model, path, o, d, s0, s1, title, xlabel, extra=(), zlim=None):

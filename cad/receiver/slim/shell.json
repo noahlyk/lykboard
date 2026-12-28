@@ -1,0 +1,20 @@
+{
+ "W": 13.3,
+ "T": 4.6,
+ "L": 37.7,
+ "NOSE": 6.8,
+ "TAIL_S": 26.45,
+ "Z0": -0.9,
+ "PLUG_W": 8.25,
+ "PLUG_H": 2.4,
+ "PLUG_Z": 1.945,
+ "NOSE_S": -4.45,
+ "TIP_S": -11.25,
+ "DIMPLE_FROM_TAIL": 1.0,
+ "DIMPLE_Z": 2.3,
+ "LATCH_S0": 2.8,
+ "LATCH_S1": 1.0,
+ "LATCH_D": 0.6,
+ "LATCH_H": 1.7,
+ "LATCH_RAKE": 12.0
+}

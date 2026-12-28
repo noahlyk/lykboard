@@ -88,9 +88,10 @@ def main():
     s = m.split_x
     write(slice_of(m.case_left, s - 20, s + M.SPLIT_LAP + 0.2, cy0 - 1, cy0 + 40), "kit-lap-left", outs)
     write(slice_of(m.case_right, s - 2, s + M.SPLIT_LAP + 20, cy0 - 1, cy0 + 40), "kit-lap-right", outs)
-    r = W.rx_geom(M, m)
-    piece = m.case & W.lbox(M, m, r["end"] - M.RX_SLOT_WALL - 2, r["face"] + 1, -r["outer"] - 3, r["outer"] + 3, m.L["floor_bot"] - 1, m.L["wall_top"] + 1)
-    write(piece, "kit-pocket-" + M.RX_LATCH, outs)
+    if M.DONGLE8:                        # the default 6 mm case has no dongle pocket
+        r = W.rx_geom(M, m)
+        piece = m.case & W.lbox(M, m, r["end"] - M.RX_SLOT_WALL - 2, r["face"] + 1, -r["outer"] - 3, r["outer"] + 3, m.L["floor_bot"] - 1, m.L["wall_top"] + 1)
+        write(piece, "kit-pocket-" + M.RX_LATCH, outs)
 
 
 if __name__ == "__main__":

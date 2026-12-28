@@ -242,6 +242,7 @@ Orientation (print): case halves floor down; caps face down; dongle halves cavit
 
 ## 3c. Spacers and feet
 
+- **2026-12-28: the case is now the 6 mm one** (cad/ASSEMBLY.md "Case variants"): 22 x M2 x 6 F-F hex (3.0 to 3.2 AF, in floor sockets, no round one), printed 1.30 spacers, countersunk M2x5 top and M2x4 bottom, hand-countersunk plate. The two lines below are the 8 mm case.
 - **Lower standoffs (22)**: M2 female-female hex, **8.0 mm, 4.0 mm across flats** (the stocked standard: Wurth WA-SBRII 970080244; there is no stocked 3.5 AF), 25 with spares. **H22 takes a round M2 F-F standoff OD 3.0 instead** (pad of U303 pin 3 is 1.95 mm from the hole centre, the 4.0 hex reaches 2.0; `STANDOFF_ROUND`, `make cad` checks it). Hardware lines: `docs/order/hardware.csv`.
 - **Upper spacers (22, 1.30 mm)**: no 1.30 mm part exists, so the stack is standard parts: **one 1.0 mm round M2 spacer (bore 2.2, OD 4.0) + one ISO 7092 M2 washer 0.3 mm (2.2 x 4.5)** = 1.30 +-0.08. Trim with one more / one fewer washer after measuring a real switch (ASSEMBLY.md question 2). ISO 7089 washers (OD 5.0) are not used: they leave no clearance to the switch housings.
 - **Feet**: 6 stock self-adhesive pads, **0.6 mm high** (the floor is now 2.0 and the screw heads are flush; the total height with feet is unchanged). Confirm the count after the case is built.

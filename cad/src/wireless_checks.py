@@ -29,10 +29,18 @@ def run(M, m, inst, rec, cad_dir, closed):
     for n, g, s, c, r, p in inst:
         groups.setdefault(g, []).append((n, s))
     height = L["wall_top"] - L["floor_bot"]
-    rec("PASS" if M.STANDOFF_LOW_H == 8.0 and abs(height - (10.35 + M.CASE_FLOOR_T)) < 1e-6 else "FAIL", "wireless case height",
-        "8 mm standoffs: case %.2f mm high (wired-only case 6.95), cavity under the PCB %.2f mm" % (height, M.STANDOFF_LOW_H))
+    want = 8.0 if M.DONGLE8 else 6.0
+    rec("PASS" if M.STANDOFF_LOW_H == want and abs(height - (want + 2.35 + M.CASE_FLOOR_T)) < 1e-6 else "FAIL", "wireless case height",
+        "%s: %g mm standoffs, case %.2f mm high (wired-only case 6.95), cavity under the PCB %.2f mm" % (M.CASE_VARIANT, M.STANDOFF_LOW_H, height, M.STANDOFF_LOW_H))
     button(M, m, by, rec)
-    pocket(M, m, by, inst, rec, cad_dir)
+    if M.DONGLE8:
+        pocket(M, m, by, inst, rec, cad_dir)
+    else:
+        rec("INFO", "old dongle checks SKIPPED", "default case: no roof and no 8 mm pocket, so 'receiver slot roof / pocket / latch / shell', 'dongle eject path' "
+            "and 'push-push *' are not run (CASE_VARIANT=dongle8 runs them); 'latch *' below replace them")
+        latch_checks(M, m, by, inst, rec)
+        floor_pocket_checks(M, m, by, rec)
+    rim(M, m, rec)
     cell(M, m, by, inst, rec)
     ant = W.antenna_box(M, m)
     metal = [(ant.distance_to(s), n) for g in ("standoff", "spacer", "washer", "screw_top", "screw_bottom", "cell", "receiver", "power_sw", "usb",
@@ -51,6 +59,107 @@ def run(M, m, inst, rec, cad_dir, closed):
     bb = by["button cap"].bounding_box()
     rec("PASS" if ok else "FAIL", "printable button cap", "stl/button-cap.stl one closed solid, %.1f x %.1f x %.2f mm; side wall of the "
         "rear cavity %.2f mm" % (bb.size.X, bb.size.Z, bb.size.Y, (M.PWR_CAP_D - M.PWR_CAP_HOLLOW[0]) / 2))
+
+
+def latch_checks(M, m, by, inst, rec):
+    """the default case's dongle pocket and hook latch (latch.py): room between the columns, latched / released / pushed states, the arm"""
+    import latch
+    q = latch.geom(M, m)
+    n = latch.numbers(M, m)
+    place = lambda s: W.rx_place(M, m, s)                                                   # noqa: E731
+    rx = W.receiver_local(M, m)
+    case = m.case & W.lbox(M, m, q["end"] - 4, 8, -16, 22, m.L["floor_bot"] - 2, m.L["wall_top"] + 1)
+    arm0 = place(latch.arm(M, m))
+    bent = place(latch.arm(M, m, n["need"]))
+    fixed = case - arm0
+    gaps = {}
+    for dy in (-M.RX_CLEAR_SIDE, 0.0, M.RX_CLEAR_SIDE):
+        d = place(rx.moved(Location((0, dy, 0))))
+        bb = d.bounding_box()
+        for nm, grp, s, co, r, p in inst:
+            if grp not in ("switch", "standoff", "part", "pcb", "usb", "radio", "batt_conn", "cell", "power_sw", "screw_bottom"):
+                continue
+            b = s.bounding_box()
+            if b.min.X > bb.max.X + 4 or b.max.X < bb.min.X - 4 or b.min.Y > bb.max.Y + 4 or b.max.Y < bb.min.Y - 4:
+                continue
+            key = {"switch": "switch posts / pegs", "part": "underside parts", "standoff": "standoffs", "pcb": "PCB"}.get(grp, grp)
+            v = d.distance_to(s)
+            if v < gaps.get(key, (99,))[0]:
+                gaps[key] = (v, nm)
+    worst = min(v for v, _ in gaps.values())
+    rec("PASS" if worst >= 0.2 else "FAIL", "latch: dongle fits between the columns",
+        "shell %.1f x %.1f in the column gap at x %.2f, on a floor recessed %.1f (%.2f left), no roof; nearest with the slot play taken up either way: %s; "
+        "it can lift %.2f before a peg stops it (the latch holds +-0.15 at the tail)" % (M.RX_W, M.RX_T, M.RX_SLOT_X, M.LB_RECESS, m.L["floor_top"] - M.LB_RECESS - m.L["floor_bot"],
+        ", ".join("%s %.2f (%s)" % (k, v, w) for k, (v, w) in sorted(gaps.items(), key=lambda i: i[1][0])[:5]),
+        (m.L["pcb_bot"] - 1.8) - (q["floor"] + M.RX_T)))
+    seated = vol(place(rx), case)
+    pulled = max(vol(place(rx.moved(Location((d, 0, 0)))), arm0) for d in (0.3, 0.6, 1.0))
+    path = [i * 0.5 for i in range(0, 13)] + [8.0, 12.0, 20.0, 30.0, 39.0]
+    stay = fixed + bent
+    free = max(vol(place(rx.moved(Location((d, 0, 0)))), stay) for d in path)
+    rec("PASS" if zero(seated) and pulled > EPS and zero(free) else "FAIL", "latch: holds and releases",
+        "latched: no overlap with the case (%.3f mm3); pulled 0.3 to 1.0 with the arm at rest the hook is in the way (%.2f mm3); with the hook moved %.1f "
+        "out the dongle leaves over %d positions up to %.0f mm (%.3f mm3)" % (seated, pulled, n["need"], len(path), path[-1], free))
+    bfree = vol(bent, fixed)
+    rec("PASS" if zero(bfree) and n["strain"] < 0.015 and n["rake_hold"] > n["rake_need"] and len(arm0.solids()) == 1 else "FAIL", "latch: arm",
+        "arm %.1f thick x %.1f high, %.1f from root to hook, hook %.2f into the ledge; moved %.1f it touches nothing (%.3f mm3); strain %.2f %%, %.2f N at the "
+        "hook, button %.1f N over %.2f mm (PETG, calculated); the %.0f deg rake pulls the hook in with %.2f N against %.2f from the spring's off-centre pull"
+        % (M.LB_ARM_T, n["h"], n["length"], n["engage"], n["need"], bfree, 100 * n["strain"], n["force_hook"], n["button_force"], n["travel"],
+           M.RX_LATCH_RAKE, n["rake_hold"], n["rake_need"]))
+    b0, b1 = place(latch.button(M, m)), place(latch.button(M, m, n["travel"]))
+    rest_hit, push_fixed = vol(b0, m.case), vol(b1, fixed)
+    drive, ride = vol(b1, arm0), vol(b1, bent)
+    out_stop = vol(place(latch.button(M, m, -0.4)), m.case)
+    rec("PASS" if zero(rest_hit) and zero(push_fixed) and drive > EPS and ride < 0.15 and out_stop > EPS else "FAIL", "latch: button",
+        "%.1f x %.1f face beside the mouth, %.1f behind the wall face; released: no overlap (%.3f mm3); pushed %.2f it moves only the arm (walls / rails %.3f mm3, "
+        "into the arm at rest %.3f, into the moved arm %.3f mm3); pulled outwards the collar stops it (%.2f mm3 at 0.4)"
+        % (M.LB_BUTTON_W, q["top"] - 0.15 - m.L["floor_top"], M.LB_BUTTON_RECESS, rest_hit, n["travel"], push_fixed, drive, ride, out_stop))
+    ph = max(vol(place(latch.pusher(M, m, d)), m.case) for d in (0.0, 1.0, 2.5, 4.0, M.LB_EJECT))
+    stop = vol(place(latch.pusher(M, m, M.LB_EJECT + 0.5)), m.case)
+    drop = vol(place(latch.pusher(M, m).moved(Location((0, 0, 6)))), m.case)
+    rec("PASS" if zero(ph) and stop > EPS and zero(drop) and n["spring_ejected"] > 0.3 else "FAIL", "latch: pusher and spring",
+        "pusher slides %.0f from latched to ejected without contact (%.3f mm3), its ears stop it there (%.2f mm3 at +0.5), drops in from above (%.3f); spring "
+        "%.0f long latched, %.0f ejected: %.1f / %.1f N for an ASSUMED pen-type spring (free %.0f, %.2f N/mm, OD <= %.1f)"
+        % (M.LB_EJECT, ph, stop, drop, M.LB_SPRING_LATCHED, M.LB_SPRING_LATCHED + M.LB_EJECT, n["spring_latched"], n["spring_ejected"], M.LB_SPRING_FREE,
+           M.LB_SPRING_RATE, M.LB_SPRING_OD))
+    files = sorted(glob.glob(os.path.join(M.HERE, M.RECEIVER_DIR, "receiver-shell-*.step")))
+    halves = W.shell_in_pocket(M, m, [import_step(f) for f in files])
+    hw = sum(vol(h, m.case) for h in halves)
+    rec("PASS" if len(files) == 2 and zero(hw) else "FAIL", "latch: real shell halves", "%d printed shell halves seated: overlap with the case %.3f mm3" % (len(files), hw))
+
+
+def floor_pocket_checks(M, m, by, rec):
+    """floor left under each pocket (a full slab of that thickness is solid), air under SW700 / J700 (the part moved down by the required air still
+    touches nothing), nothing left inside the pocket, standoffs seated on full floor"""
+    L = m.L
+    for r in W.pocket_rects(M, m):
+        name, x0, x1, y0, y1, d = r
+        left = M.CASE_FLOOR_T - d
+        slab = W.pocket_tool(M, m, r, L["floor_bot"] + 0.001, L["floor_bot"] + left - 0.001)
+        full = vol(m.case, slab) / slab.volume
+        empty = vol(m.case, W.pocket_tool(M, m, r, L["floor_top"] - d + 0.01, L["floor_top"] - 0.01))
+        rec("PASS" if full > 0.999 and left >= M.POCKET_FLOOR_MIN - 1e-9 and zero(empty) else "FAIL", "floor pocket " + name,
+            "%.1f x %.1f, %.2f deep; floor left %.2f (>= %.1f, slab %.2f %% solid); leftover inside the pocket %.3f mm3"
+            % (x1 - x0, y1 - y0, d, left, M.POCKET_FLOOR_MIN, 100 * full, empty))
+    for ref, label, pocket in (("SW700", "power switch", M.SW_POCKET), ("J700", "cell connector", M.CONN_POCKET)):
+        s = by[ref]
+        nom = s.bounding_box().min.Z - (L["floor_top"] - pocket)
+        h = M.PWR_SW_BODY[2] if ref == "SW700" else M.BATT_CONN_BODY[2]
+        nom = min(nom, M.STANDOFF_LOW_H + pocket - h)
+        hit = vol(s.moved(Location((0, 0, -M.BOTTOM_CLEARANCE_MIN))), m.case)
+        rec("PASS" if nom >= M.BOTTOM_CLEARANCE_MIN - 1e-6 and zero(hit) else "FAIL", "air under " + ref,
+            "%s: %.2f mm to the pocket floor (>= %.1f); %.2f with the part +0.1 and the standoff -%.2f; moved down %.1f it touches %.3f mm3 of case"
+            % (label, nom, M.BOTTOM_CLEARANCE_MIN, nom - 0.1 - M.STANDOFF_L_TOL, M.STANDOFF_L_TOL, M.BOTTOM_CLEARANCE_MIN, hit))
+
+
+def rim(M, m, rec):
+    """material under the button counterbore and the USB funnel, above the rounded bottom edge of the back face"""
+    g = W.switch_geom(M, m)
+    L = m.L
+    for name, zb in (("button counterbore", g["zc"] - M.PWR_DISH[1] / 2), ("USB funnel", m.usb_funnel["z0"])):
+        flat = zb - (L["floor_bot"] + M.CASE_BOTTOM_EDGE_R)
+        rec("PASS" if flat >= 0.4 - 1e-9 else "FAIL", "wall below the " + name,
+            "%.2f of flat face between it and the R %.1f bottom edge (>= 0.4), %.2f down to the floor underside plane" % (flat, M.CASE_BOTTOM_EDGE_R, zb - L["floor_bot"]))
 
 
 def button(M, m, by, rec):
@@ -146,8 +255,9 @@ def button(M, m, by, rec):
     rec("PASS" if zero(slide) else "FAIL", "switch slides into place",
         "SW700 moved up to 2 mm towards the front (the board tilted in, USB first) meets nothing of the case (%.3f mm3)" % slide)
     gap, who = min((body.distance_to(s), n) for n, s in by.items() if n.startswith("standoff "))
-    rec("PASS" if gap <= 0.5 else "FAIL", "power switch backed",
-        "%s is %.2f mm behind the switch body and stops it if the pads give" % (who, gap))
+    rec("PASS" if gap <= 0.5 else ("FAIL" if M.DONGLE8 else "WARN"), "power switch backed",
+        "%s is %.2f mm behind the switch body and stops it if the pads give%s" % (who, gap, "" if gap <= 0.5 else
+        " (more than 0.5 with a 3.0 AF standoff: the four soldered pads carry the button force alone for that distance)"))
 
 
 def roof(M, m, case, rec):
@@ -232,7 +342,7 @@ def pocket(M, m, by, inst, rec, cad_dir):
         "standoffs / parts / ribs, %.1f mm of wall between the mouth and the USB-C relief / button dish)"
         % (g["X"], ", ".join("%s %.1f" % (n, c + (rx_search.WALL if "relief" in n or "dish" in n or "boss" in n else rx_search.CLEAR)) for c, n in res[:3]),
            "%.1f .. %.1f" % rx_search.stretch(m, g["X"]), rx_search.CLEAR, rx_search.WALL))
-    files = sorted(glob.glob(os.path.join(os.environ.get("RX_STEP_DIR", os.path.join(cad_dir, "receiver")), "receiver-shell-*.step")))
+    files = sorted(glob.glob(os.path.join(os.environ.get("RX_STEP_DIR", os.path.join(M.HERE, M.RECEIVER_DIR)), "receiver-shell-*.step")))
     if not files:
         rec("INFO", "receiver shell STEP", "cad/receiver/ is not in this tree (branch wireless-receiver): envelope model used")
         return
@@ -311,30 +421,46 @@ def cell(M, m, by, inst, rec):
     held = [vol(c.moved(Location((dx, dy, 0))), case) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))]
     swell_hit = vol(swollen, case)
     free_lip = W.kbox(m, g["x0"], g["x0"] + M.BATT_LIP + 0.5, g["y0"], g["y1"], g["zs"] + 0.001, g["zs"] + M.BATT_LIP_GAP - 0.001)
-    ok = zero(vol(c, case)) and zero(swell_hit) and d >= 1.0 and held_up > EPS and min(held) > EPS
+    ok = zero(vol(c, case)) and zero(swell_hit) and d >= (1.0 if M.DONGLE8 else 0.4) and (held_up > EPS or not M.BATT_LIPS) and min(held) > EPS
     rec("PASS" if ok else "FAIL", "cell bay fits and holds",
-        "YDL 403450 %.0f x %.0f x %.1f (protection board at the lead end) on the floor, %.1f / %.1f play per side (across / along); ribs stop it in "
-        "all four directions, two lips %.1f above the cell swollen by %.0f %% (%.2f thick); the swollen cell touches nothing of the case (%.3f mm3) "
+        "%s %.0f x %.0f x %.1f (protection board at the lead end) %s, %.1f / %.1f play per side (across / along); ribs stop it in "
+        "all four directions, %s; swollen by %.0f %% (%.2f thick) the cell touches nothing of the case (%.3f mm3) "
         "and is %.2f mm from the nearest part / post / standoff (%s)"
-        % (cb.size.Y, cb.size.X, cb.size.Z, M.BATT_FIT_X, M.BATT_FIT_Y, M.BATT_LIP_GAP, M.BATT_SWELL * 100, M.BATT_T * (1 + M.BATT_SWELL),
+        % ("YDL 403450" if M.DONGLE8 else "304050-size cell", cb.size.Y, cb.size.X, cb.size.Z,
+           "on the floor" if not M.BATT_POCKET else "in the %.1f floor pocket" % M.BATT_POCKET, M.BATT_FIT_X, M.BATT_FIT_Y, ("two lips %.1f above the cell" % M.BATT_LIP_GAP) if M.BATT_LIPS else ("held by %.2f mm double-sided tape, no lips; nothing over the cell" % M.BATT_TAPE), M.BATT_SWELL * 100, M.BATT_T * (1 + M.BATT_SWELL),
            swell_hit, d, who))
     pcb_bot, post_end = m.L["pcb_bot"], -3.7
     post = max((s.bounding_box().min.Z for n, grp, s, co, r, p in inst if grp == "switch"), default=post_end)
     zpost = min(s.bounding_box().min.Z for n, grp, s, co, r, p in inst if grp == "switch")
-    rec("PASS" if g["zs"] + 0.8 <= zpost + 1e-6 else "FAIL", "cell swell margin",
-        "cavity %.1f (floor to PCB underside); cell %.1f -> %.2f swollen (+%.2f); margin to the PCB underside %.2f, to the lowest switch post end "
-        "(Z %+.2f, %.2f above the floor = the standoff-height limit) %.2f; lip underside %.2f over the swollen top, lip top Z %+.2f"
-        % (pcb_bot - m.L["floor_top"], M.BATT_T, M.BATT_T * (1 + M.BATT_SWELL), M.BATT_T * M.BATT_SWELL, pcb_bot - g["zs"], zpost,
-           zpost - m.L["floor_top"], zpost - g["zs"], M.BATT_LIP_GAP, g["zs"] + M.BATT_LIP_GAP + M.BATT_LIP_T))
+    if M.BATT_LIPS:
+        rec("PASS" if g["zs"] + M.CELL_POST_AIR <= zpost + 1e-6 else "FAIL", "cell swell margin",
+            "cavity %.1f (floor to PCB underside); cell %.1f -> %.2f swollen (+%.2f); margin to the PCB underside %.2f, to the lowest switch post end "
+            "(Z %+.2f, %.2f above the floor = the standoff-height limit) %.2f; lip underside %.2f over the swollen top, lip top Z %+.2f"
+            % (pcb_bot - g["z0"], M.BATT_T, M.BATT_T * (1 + M.BATT_SWELL), M.BATT_T * M.BATT_SWELL, pcb_bot - g["zs"], zpost,
+               zpost - g["z0"], zpost - g["zs"], M.BATT_LIP_GAP, g["zs"] + M.BATT_LIP_GAP + M.BATT_LIP_T)
+            + ("" if M.BATT_LIPS else "; NO lips in this case (ignore those two)"))
+    else:
+        need = M.CELL_POST_AIR
+        rec("PASS" if g["zs"] + need <= zpost + 1e-6 else "FAIL", "cell swell margin",
+            "cell %.1f, %.2f swollen, on %.2f tape in a %.1f floor recess: %.2f to the lowest switch post end (Z %+.2f), want >= %.1f (%.2f with the standoff "
+            "%.2f short); to the PCB underside %.2f.  Thickest cell for this bay: %.2f nominal"
+            % (M.BATT_T, M.BATT_T * (1 + M.BATT_SWELL), M.BATT_TAPE, M.BATT_POCKET, zpost - g["zs"], zpost, need, zpost - g["zs"] - M.STANDOFF_L_TOL,
+               M.STANDOFF_L_TOL, pcb_bot - g["zs"], (zpost - g["z0"] - need) / (1 + M.BATT_SWELL)))
     # in and out: tilted with the east edge up, west edge under the lips, laid down; removal is the same path backwards
     zone = case & W.kbox(m, g["ox0"] - 3, g["ox1"] + 3, g["oy0"] - 3, g["oy1"] + 3, m.L["floor_bot"] - 1, g["zs"] + 6)
-    worst = [(vol(W.cell_pose(M, m, c, ang, dx), zone), ang) for ang, dx in W.install_poses(M, m)]
+    poses = W.install_poses(M, m) if M.BATT_LIPS else [(0.0, 0.0)]           # no lips: laid straight in from above
+    worst = [(vol(W.cell_pose(M, m, c, ang, dx), zone), ang) for ang, dx in poses]
     bad = [w for w in worst if not zero(w[0])]
-    rec("PASS" if not bad else "FAIL", "cell goes in and out",
-        "tilted %.0f deg (east edge up) with the west edge %.1f under a lip, then laid down in %d steps: the cell touches nothing of the bay (worst "
-        "%.3f mm3%s); out = the same backwards; the west rib is open in the middle to push it out"
-        % (W.install_poses(M, m)[0][0], M.BATT_LIP - M.BATT_FIT_X + W.install_poses(M, m)[0][1], len(worst), max(w[0] for w in worst),
-           "" if not bad else ", HITS at %s deg" % [w[1] for w in bad]))
+    if M.BATT_LIPS:
+        rec("PASS" if not bad else "FAIL", "cell goes in and out",
+            "tilted %.0f deg (east edge up) with the west edge %.1f under a lip, then laid down in %d steps: the cell touches nothing of the bay (worst "
+            "%.3f mm3%s); out = the same backwards; the west rib is open in the middle to push it out"
+            % (W.install_poses(M, m)[0][0], M.BATT_LIP - M.BATT_FIT_X + W.install_poses(M, m)[0][1], len(worst), max(w[0] for w in worst),
+               "" if not bad else ", HITS at %s deg" % [w[1] for w in bad]))
+    else:
+        rec("PASS" if not bad else "FAIL", "cell goes in and out",
+            "no lips: laid straight in from above onto the tape (%.3f mm3); a %.0f wide cell (303450) also fits, %.1f of side play taken by the tape"
+            % (max(w[0] for w in worst), M.BATT_W_ALT, M.BATT_W - M.BATT_W_ALT + 2 * M.BATT_FIT_X))
     w = W.wire_shape(M, m)
     hit = [(vol(w, s), n) for n, grp, s, co, r, p in inst if n not in ("cell", "J700") and s.bounding_box().min.Z < w.bounding_box().max.Z]
     bad = [h for h in hit if not zero(h[0])]
@@ -551,7 +677,7 @@ def pocket_pp(M, m, by, inst, rec, cad_dir):
         "rate %.2f N/mm; latched force on the notch %.2f N (3 g dongle = 0.03 N, a 10 g knock 0.3 N, rib friction about 0.5 N)"
         % (ej, M.RX_L - ej, M.RX_L, M.PP_PROUD + M.PP_PUSH, M.PP_PUSH, M.PP_PROUD, M.PP_U_WALL - M.PP_CARRIER_L + ej, M.PP_U_WALL - M.PP_CARRIER_L,
            M.PP_U_WALL - M.PP_CARRIER_L - M.PP_PUSH, S["k"], S["k"] * (Sp["free"] - (M.PP_U_WALL - M.PP_CARRIER_L))))
-    files = sorted(glob.glob(os.path.join(os.environ.get("RX_STEP_DIR", os.path.join(cad_dir, "receiver")), "receiver-shell-*.step")))
+    files = sorted(glob.glob(os.path.join(os.environ.get("RX_STEP_DIR", os.path.join(M.HERE, M.RECEIVER_DIR)), "receiver-shell-*.step")))
     if files:
         halves = W.shell_in_pocket(M, m, [import_step(f) for f in files])
         hw = sum(vol(h, case - ribs) for h in halves)

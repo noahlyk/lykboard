@@ -1,8 +1,6 @@
 Part,File (cad/fab/ after make cad && make fabpack),Qty,Notes
-Case left half,case-left.stl,1,169.9 x 137.4 x 11.95 (regenerate: size changes with the standoff height)
-Case right half,case-right.stl,1,97.3 x 124.4 x 11.95
+Case left half,case-left.stl,1,169.9 x 137.4 x 10.35 (6 mm case)
+Case right half,case-right.stl,1,97.3 x 124.4 x 10.35 (6 mm case; split X may differ: take the size from the file)
 Button cap socket nominal,button-cap-socket-nominal.stl,5,5.4 mm round face
 Button cap socket +0.1,button-cap-socket-plus0.1.stl,5,keep labelled
 Button cap socket +0.2,button-cap-socket-plus0.2.stl,5,keep labelled
-Dongle shell bottom,dongle-shell-bottom.stl,5,13.6 x 30.7 x 2.7
-Dongle shell top,dongle-shell-top.stl,5,13.6 x 30.7 x 4.0

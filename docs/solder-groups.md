@@ -204,20 +204,18 @@ From `docs/order/tracker.csv`, as of the last update. Nothing here is bought yet
 | Item | Need | Have | Still to buy | Status |
 |---|---:|---:|---:|---|
 | E73-2G4M08S1C radio module | 2 | 0 | 2 | IN CART |
-| LiPo cell YDL 403450, 650 mAh, 4 x 34 x 52 mm, protected, JST PH2.0 | 1 | 0 | 1 | IN CART |
+| LiPo cell 304050 protected, about 600-650 mAh, max 3.0 x 40 x 50 mm, JST PH2.0 | 1 | 0 | 1 | TO BUY |
 | Raspberry Pi Pico H (SWD probe running probe firmware) | 1 | confirm | 1 | OPTIONAL |
 | Jade switch 70-pack (80 with the 10 samples) | 70 | 10 | 70 | HOLD |
 | F5 flat 1u keycaps, sample | 5 | 0 | 5 | HOLD |
 | F5 flat 1u keycaps, rest to 76 | 71 | 0 | 71 | HOLD |
-| Case + 15 button caps + 5 dongle shell sets, MJF PA12 black smooth | 27 parts | 0 | 27 | HOLD |
-| M2 F-F hex standoff, lower, 4.0 mm across flats x 8.0 mm (standard stocked size) | 25 | 0 | 25 | TO BUY |
-| M2 F-F ROUND standoff, OD 3.0 x 8.0 mm (hole H22 only) | 2 | 0 | 2 | TO BUY |
-| Upper spacer: plain round M2 spacer 1.0 mm, bore 2.2, OD 4.0 | 25 | 0 | 25 | TO BUY |
-| Upper washer: ISO 7092 M2, 2.2 x 4.5 x 0.3 mm, A2 stainless | 50 | 0 | 50 | TO BUY |
-| Top screw M2 x 6, button head ISO 7380-1, black | 25 | 0 | 25 | TO BUY |
-| Bottom screw M2 x 4, countersunk 90 deg ISO 7046-1 / DIN 965, black | 25 | 0 | 25 | TO BUY |
+| Case (6 mm) + 15 button caps, MJF PA12 black smooth | 17 parts | 0 | 17 | HOLD |
+| M2 x 6.0 F-F brass hex standoffs (assortment kit, AF not stated) | 30 | 0 | 30 | ORDERED |
+| Upper spacer 1.30: printed one-piece ring (cad/stl/spacer-1.30-plate.stl) | 30 | 0 | 30 | TO PRINT |
+| Top screw M2 x 5 countersunk (length without head), black Phillips | 50 | 0 | 50 | ORDERED |
+| Bottom screw M2 x 4 countersunk (length without head), black Phillips | 50 | 0 | 50 | ORDERED |
 | Double-sided film tape 0.15 mm, about 1.4 mm wide | 1 roll | 0 | 1 | TO BUY |
-| Adhesive feet, black, 0.6 mm high (FOOT_H; 1.0 mm adds 0.4 mm to the 25.05 mm height), about 10 mm dia. | 6 | 0 | 6 | TO BUY |
+| Adhesive feet, black, 0.6 mm high (FOOT_H; 1.0 mm adds 0.4 mm to the 23.05 mm height), about 10 mm dia. | 6 | 0 | 6 | TO BUY |
 | Black matte paint pen or acrylic paint | 1 | 0 | 1 | TO BUY |
 | Spring + pin for push-push eject (OPTIONAL) | 1 + 1 | 0 | 2 | OPTIONAL |
 

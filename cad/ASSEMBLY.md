@@ -2,56 +2,109 @@
 
 Everything below is produced by `make cad` (`src/build.py` then `src/check.py`) from `pcb/kicad` and the parameter block at the top of `src/model.py`. When the final PCB lands, rerun `make cad`. Nothing else should need editing unless a check fails or WARNs. Report: `cad/out/check-report.txt`. Coordinates: mm, Z 0 = PCB top face, Y towards the back (USB-C side).
 
-## Stack-up (Z levels, mm)
+## Case variants
 
-| Z | Level | Source / check |
+| | **default (`make cad`)**: 6 mm | `CASE_VARIANT=dongle8 make cad`: the older 8 mm |
 |---|---|---|
-| +13.25 | cap top (F5 flat, 3.8 tall) | `docs/keycaps.md`; cap numbers UNVERIFIED |
-| +9.45 | cap skirt at rest (stem top 3.6 above the housing) | scaled off the Gateron drawing, +-0.2 |
-| +5.85 | switch housing top (3.35 above the shoulder) | [SPEC] KS-33CF10B030NW-D272; `stack heights vs sources` |
-| +2.50 | **plate top = switch shoulder = top surface of the enclosure** | `plate top = enclosure top` |
-| +1.30 | plate underside = upper spacer top | |
-| +1.15 | case rim (wall top), under the plate; 0.15 film tape between them | `plate sits on the wall tops` |
-| 0.00 | PCB top = switch case bottom (2.50 below the shoulder) | [SPEC]; `stack heights vs sources` |
-| -1.20 | PCB bottom (4 layers, 1.2) = lower standoff top | `PCB layers / parts on the underside` |
-| -3.70 | switch post end (2.50 below the PCB) | [SPEC] 6.20 below the shoulder |
-| -7.00 | power switch underside (5.8), the lowest part; cell connector -6.80 | rev C parts |
-| -9.20 | case floor top (8.0 under the PCB); the 4.0 mm cell reaches -5.20, **-4.80 swollen by 10 %** (1.10 under the switch post ends) | `wireless case height`, `floor clears the tallest bottom part`, `cell swell margin` |
-| -9.60 | receiver slot floor (recessed 0.4; slot top -4.45, 0.75 under the post ends) | `receiver pocket` |
-| -10.80 | case floor bottom (floor 2.0); bottom screw heads flush with it | `bottom screw heads vs the floor underside` |
-| -11.80 | feet bottom (1.0 pads) | UNVERIFIED |
+| Lower standoff / case height / cap top to feet | 6.0 / **10.35** / **23.05** | 8.0 / 12.35 / 25.05 |
+| Output | `cad/step`, `cad/stl`, `cad/renders`, `cad/params.json` | `cad/out/dongle8/` (git-ignored) |
+| Dongle | between two key columns, hook latch with button (`src/latch.py`), shell 13.3 x 4.6 (`cad/receiver/slim/`) | roofed slot, push-push carrier or click arm, shell 13.8 x 5.0 (`cad/receiver/`) |
+| Cell | 304050, 3.0 x 40 x 50 (303450 also), taped in a 0.5 floor recess | YDL 403450 4.0 x 34 x 52 under two lips |
+| Screws | countersunk both ends: top M2x5, bottom M2x4; **plate countersunk by hand** | button M2x6 top, countersunk M2x4 bottom |
+| Standoffs | 22 x hex M2 F-F, 3.0 to 3.2 AF, in floor sockets, floor hole 2.2 | 21 hex 4.0 AF + 1 round 3.0 (H22), floor hole 2.4 |
+| Floor pockets | SW700 0.7, J700 0.5, cell 0.5, dongle slot 0.8 | none (dongle slot recess 0.8) |
 
-Post at each of the 22 M2 holes (`pcb/tools/place_standoffs.py`), from the floor up: lower M2 F-F hex standoff **8.0 mm, 4.0 across flats** (standard part, see "Standoff height and standard sizes"; **H22 is a round OD 3.0 one**) / PCB 1.2 / upper stack **1.0 spacer + 0.3 ISO 7092 washer = 1.30** / plate 1.2. Top screw M2x6 button head from the plate top (2.30 mm thread in the lower standoff). Bottom screw M2x4 **countersunk** from under the floor, flush (2.04 mm thread in the standoff). The floor never touches the PCB. Checks: `standoff reach`, `post stack`, `screw lengths / thread`, `standoff vs PCB contact`, `lower standoffs vs copper pads`, `hardware is standard sizes`.
+## Stack-up, default case (Z levels, mm; 0 = PCB top)
 
-**Upper spacer, printed alternative (2026-12-28):** `cad/stl/spacer-1.30-plate.stl` = 30 one-piece rings (22 + 8 spares), 1.30 thick, OD 4.0, bore 2.3, replacing the 1.0 spacer + 0.3 washer at every post (OD 4.0 clears every switch housing by 0.43 mm or more; H22 is the tightest). Print all in one batch, 0.1 mm layers (13 layers, first layer 0.1 too), 100 % infill; calipers: 1.30 +-0.05 and matching each other (sand or reprint otherwise). Ring wall 0.85 (two 0.4 lines).
-**3.0 mm standoffs (round OD 3.0 or hex AF 3.0):** contact on the floor round the 2.4 hole is 2.5 mm2 (round) / 3.3 mm2 (hex) against 9.3 mm2 for AF 4.0: tighten very gently or PETG creeps. A washer UNDER the standoff raises PCB and plate by its thickness (button, USB and wall tops no longer line up) unless the floor gets a recess or `STANDOFF_LOW_H` is changed and the case rebuilt.
+| Z | Level |
+|---|---|
+| +13.25 | cap top |
+| +2.50 | plate top (switch shoulder; countersunk screw heads flush) |
+| +1.30 / +1.15 | plate underside / wall top (0.15 film tape) |
+| 0.00 / -1.20 | PCB top / PCB bottom = standoff top |
+| -3.00 | switch peg tips and the tallest small parts (1.8 under the PCB): the dongle's ceiling |
+| -3.40 | dongle shell top (on the floor of its slot) |
+| -3.70 | switch post ends |
+| -4.00 | latch arm, slot walls, rails |
+| -4.40 | swollen cell top (0.55 under the post ends, after 0.15 tape) |
+| -7.00 / -6.80 | SW700 / J700 undersides |
+| -7.20 | **floor top** (6.0 under the PCB) |
+| -7.70 / -7.90 / -8.00 | J700 and cell recess / SW700 pocket / dongle slot floor |
+| -9.20 | floor underside (2.0 floor); bottom screw heads flush |
+| -9.80 | feet (0.6) |
 
-Overall height (cap top to feet bottom) **25.05 mm** (the wired-only case was 20.05); without feet 24.05. Case 259.37 x 137.36 x 11.95.
+Post at each of the 22 holes: standoff 6.0 / PCB 1.2 / **printed one-piece spacer 1.30** (`stl/spacer-1.30-plate.stl`, 30 rings, OD 4.0, bore 2.3, 0.1 mm layers, 1.30 +-0.05; the CAD models it as 1.0 spacer + 0.3 washer OD 4.5, the same height and slightly wider) / plate 1.2. The plate-to-PCB gap is unchanged at 1.30.
 
-## Wireless case (rev C, `src/wireless.py`)
+## Screws (owner's: black countersunk, length sold WITHOUT the head)
 
-Renders: `back-wall`, `inside`, `inside-iso`, `pocket`, `pocket-latch`, `section-switch`, `section-pocket`, `section-cell`.
+| | length includes the head | head 0.9 extra | head 1.2 extra |
+|---|---|---|---|
+| top M2x5, thread in the standoff | 1.34 | 2.24 | 2.54 |
+| bottom M2x4, thread in the standoff | 2.04 | 2.94 | 3.24 |
+| gap between the tips in the 6.0 standoff | 2.62 | 0.82 | 0.22 |
 
-| Feature | What | Check |
-|---|---|---|
-| Height | 8 mm stock standoffs, case 5 mm taller | `wireless case height` |
-| Power button | round, in the back wall at board x 136.5, 5.4 mm of solid wall to the USB-C relief. Printed `button-cap` dia 5.4: **0.31 behind the wall face when off** (the flange stops it at 0.21: never proud), **1.81 when on** (+1.5), **2.31 at full push** (+2.0), in a **straight** round counterbore dia 8.0 x 1.0 deep with the straight 5.8 bore below it down to **2.61** (= recess + full push + 0.3: the cap face at full push stays 0.3 above the web; a relation in `model.py`). No funnel and no ceiling step: nothing of the case hangs over the cap (the old dish had a flat 1.5-deep ceiling above the PCB line that left a 0.5 mm lip over the cap; owner 2026-12-28); above the bore the boss is cut as a U channel up to its top, so the bore does not nick the boss. The cap is LONGER: face plate 0.84 in front of the plunger tip (was 0.6), so it sits 0.31 behind the wall instead of 0.55. The switch is bought and its plunger tip is only 1.15 mm behind the wall face. Strokes from the XKB drawing: lock 1.5 +-0.2, full 2.0 +-0.2. Pushed from behind into its boss before the board goes in; flange flats stop it turning; the plunger tip meets the cap's rear face (0.2 mm socket). Standoff H2 sits 0.43 behind the switch body and backs it. Printed in three socket sizes, 5 of each (`button-cap-socket-*.stl`, in `make fabpack`) | `power button *`, `fingertip reaches the button`, `switch slides into place`, `power switch backed`, `printable button cap` |
-| Cell | **YDL 403450**, 4.0 x 34 x 52 mm with its protection board, 650 mAh, 50 mm leads (seller's figures). Bay right of J700 (key-area x 90.3 to 126.7, y 51.2 to 105.4), inner 34.8 x 52.6, ribs 0.8 x 2.5, two lips over the west long edge **0.3 above the cell swollen by 10 % (4.40)**; slide in tilted, lay down; the west rib is open in the middle. Margins: 3.60 to the PCB underside, **1.10 to the switch post ends** (the standoff-height limit), 1.10 to the nearest part / post. Lead out of the front end, two quarter turns (R 7.8, inner lead 5.07 x its diameter) into J700's mouth: **42.7 of 50 mm, 7.3 slack**, one clip pair. J700 pin 1 (+) is the right pin seen from the front: red on the right, meter it first. Details and the 5 mm (503450) change: `docs/wireless.md` 3.7 | `cell bay fits and holds`, `cell swell margin`, `cell goes in and out`, `cell lead route`, `cell lead clear of standoffs` |
-| Receiver | **BACK wall (USB-C side), centre x 208.8** (default push-push; the click-arm fallback `RX_LATCH=arm` sits at x 45.0, see "Dongle latch variants"), mouth in the back wall face, slot running inward (-Y), **14.1 x 5.15 x 49.9, 19.7 wide over the arm zone (end wall to x -21.4 from the wall face)** (arm: 13.8 x 5.15 x 37.65). Free stretches of the back wall (`python cad/src/rx_search.py`): centre x 22.2 to 68.3 (standoff H5 / H1), 89.7 to 103.2 (H1 / USB-C relief), 167.2 to 174.8 (H3 / H6), 196.2 to 222.8 (H6 / H4); push-push (v2, wider on its arm side) sits at x 208.8, the arm the widest (x 45.0). The dongle goes in plug first and **either way up** (the shell is mirror-symmetric, latch dimple on both side walls; flipped, the LED is hidden and the pair button is not reachable). Mouth dish: elliptical countersink 13.6 x 3.0 x 1.6 over the mouth. Dongle shell (dongle shell for board v3, 13.6 x 5.0 x 37.5, walls 0.8 to 1.0; 1.2 of floor left under the slot), plug first, tail flush; scoop over the mouth for a fingernail; two 0.15 crush ribs. The shell's numbers come from `cad/receiver/shell.json` (written by `cad/receiver/shell.py` from the board's STEP: rerun both after any placement change) | `receiver pocket`, `receiver pocket clear of the board`, `receiver shell STEP` (the real shell halves) |
-| Latch | **push-push (default, v2 2026-12-28)**: the WHOLE mechanism is a permanent part of the case pocket (carrier, spring with guide pin and seat, follower wire, heart cam); the dongle only has a 0.55 deep, 2.4 wide vertical notch on both side walls 2.2 behind its nose (symmetric: either way up, nothing sticks out). Heart-cam carrier 11 x 13.4 x 4.9 + a snap arm on its -y side (1.6 thick, 4.2 high, 0.8 bump into the notch: 3.5 N to push in, 4.0 N to pull out) on a 0.36 mm music-wire spring (16 free, 0.42 N/mm), 0.5 mm steel follower; 5.0 out + 1.5 push to release (6.5 stroke); loads 1.27 N ejected / 3.39 N latched / 4.0 N pushed (`python3 cad/src/pushpush.py`); details under "Dongle latch variants". Fallback `RX_LATCH=arm`: arm 11 x 1.2 x 6.1 cut free by 0.6 slits (visible in the floor and beside the mouth), 0.4 bump into the shell dimple, about 1.2 N, 0.45 % strain (calculated) | push-push: `receiver shell flipped`, carrier states; arm: `receiver latch clicks and releases` |
-| Antenna | no screw, standoff, cell, receiver or switch within 10 mm (nearest 11.9, J700). **The cell lead comes within 8.8 mm** (it must leave J700's plug towards the module side; the bend rule and the keep-out cannot both be met): WARN, owner decision, `docs/wireless.md` 3.7 | `radio antenna free of metal`, `OPEN: cell lead vs antenna keep-out` |
+Both readings pass (at least 1.2 engaged, tips never meet). **Not a top M2x6** (head extra: tips overlap by 0.18) **and not a bottom M2x5**. Check one of each with calipers (overall length, head height) before driving 44.
 
-**Charge only at room temperature (0-45 C): there is no temperature protection.**
+**Countersinking the plate:** 90 degrees, 3.8 to 3.9 across at the top face, 0.85 deep, 0.35 of FR4 left under the cone, 0.46 to the nearest switch window at the tightest hole. Go by the diameter: try a screw, stop when the head is flush. Deeper than that cuts through.
 
-**Assembly order:** (1) put the button cap in its boss from inside, flat side up (it is only held by the flange pocket until the plunger is in it: stand the case on its back wall or hold it with a dab of tape), (2) lay the cell in its bay (tilted under the lips, lead out of the front end, into the clip pair, plug end loose), (3) lower the board in tilted, USB first, and slide it back: the plunger enters the cap, (4) plug the cell into J700 (meter red / black first), (5) the receiver goes into its pocket plug first.
+## Standoffs: 3.0 to 3.2 across flats, in floor sockets
 
-Print floor down, no supports (bridges: 13.8 mm over the receiver mouth, 1.6 mm under the cell lips). Print the cap face down. The dongle goes in either way up (push-push default). With the click-arm fallback (`RX_LATCH=arm`) it clicks only one way up (dimple towards the back).
+A hex collar on the floor round each of the 22 holes (`STANDOFF_SOCKET_*`: 3.35 AF, 0.8 high, round outside 5.2, no level changes) takes a 3.0 to 3.2 AF standoff, turns it so its flats clear the pads and stops it spinning when the second screw is tightened. The floor pockets cut the collar where they run; at H2 it is open towards SW700 (the switch and its way in). **A 4.0 AF standoff does not go in**: trim the collar off with a knife, or set `STANDOFF_SOCKET_H = 0` and rerun.
 
-**Board** (rev C, locked, ordered): SW700 (134.5, 4.5) without pads 5 / 6 (clip those two leads), J700 (74.75, 99.0), U800 (62, 108.74). The positions come from the board; `make cad` was run on this state (2026-12-16) and the committed STEP / STL / renders are from it.
+`make cad` checks 3.0 and 3.2 at all 22 posts: seated without overlap, blocked when turned 30 degrees, nearest pad 0.40 / 0.30 (U303 pin 3, USB D+, at H22).
 
-Re-check after placement: run `make cad` and read the `BOARD:` and `rev C parts` lines, then recheck the button recess, the lead route and the antenna distance. `pcb/kicad/3d/showcase-*.step` and `lykboard.sc` still show the wired-only case (`make models3d`, `src/sc_build.py`).
+| standoff | floor contact round the 2.2 hole |
+|---|---|
+| hex 3.0 AF | 4.0 mm2 |
+| hex 3.2 AF | 5.1 mm2 |
 
-**Not verified (no hardware), all still open:** the switch drawing's dimensions (**plunger length** decides everything here: measure a sample before printing); the cell's real thickness, swell, lead position and length (seller's numbers; 10 % swell is an assumption); the plug's back 1.5 mm in front of J700's mouth; **print tolerances** (0.1 mm per side is what the pocket, collar and tongues are drawn for; MJF holds less on the collar and tongues); the dongle plug's height (model 2.40 against the USB-C spec's 2.56: the collar takes both); **latch force** (1.2 N is a calculation) and fit (print the right rear corner first); the lead's 8.8 mm to the antenna (RF untested). The receiver's steel plug shell sits a few mm under some sensors.
+The collar adds no contact area (the standoff's end face is the limit). 3.0 is sound if the screws are only snug: about 0.05 Nm (roughly 125 N clamp, 30 MPa on the PETG; estimate). A 2.2 printed hole comes out tight: run a 2.0 drill or the screw through once.
+
+The switch's backing: standoff H2 is 0.72 behind SW700, so the four soldered pads take the button force alone (WARN `power switch backed`). A backstop rib would block the board's way in (it slides 2 mm onto the button).
+
+## Remaining check warnings, default case (0 FAIL, 4 WARN)
+
+| WARN | why it stays |
+|---|---|
+| power switch backed | see above; press the button gently the first time and watch SW700's pads |
+| cell lead vs antenna, 8.2 of 10 mm | J700's position is fixed by the board; check radio range with the case closed |
+| switch peg fit (line to line) | the holes are the drawing's, the board is locked |
+| upper spacer reading (1.30) | the datasheet reads two ways; measure one switch in the plate before printing all rings |
+
+## Dongle between two columns, hook latch (`src/latch.py`)
+
+Post columns are 14.29 apart edge to edge; the column gap at CAD x 59.9 (between the keys at 50.2 and 69.5) has no standoff, post or tall part (also free: 21.3, 175.6, 194.9). The shell (13.3 x 4.6, `cad/receiver/shell.py`, board unchanged) lies on a floor recessed 0.8 (1.2 left), **no roof**. Nearest: posts 0.39 with the slot play taken up, underside parts 0.75; it can lift 0.4 before a peg stops it.
+
+- **Latch:** a side arm printed as part of the case floor (1.4 thick, freed by 0.7 slits through the floor, passes under the post ends) with a raked hook into a 0.6 deep ledge near the dongle's tail (both sides: goes in either way up).
+- **Release:** a 3 x 3 button (just beside the mouth, face 0.1 behind the wall, travel 0.8, about 1.9 N, calculated). Press with a fingernail: a 45 degree nose pushes the arm's flag, the hook leaves the ledge.
+- **Eject:** a printed pusher with two prongs beside the plug, one small compression spring behind it (ballpoint-pen class: OD up to 4.5, about 18 free; **assumed**, 0.2 N/mm: 1.6 N latched, 0.6 N ejected). 5 mm out, then pull.
+- **Arm:** strain 0.49 %, 0.7 N at the hook (PETG, calculated).
+
+**Print first:** `stl/latch-test-piece.stl` (that corner of the case, open top), `latch-pusher`, `latch-button`, `latch-test-dongle` (solid, no plug), one spring. Try: click in, stays when pulled, button releases, button and arm spring back, 20 cycles.
+
+**Assembly:** spring and pusher drop into the slot from above, button into the wall window (collar behind the wall), all before the board. Nothing holds them from above but the PCB's underside parts, 1 mm and more away; with the case open they can fall out.
+
+**Untested:** all of it in plastic. Print tolerance on the 0.15 slot play, the 0.7 slits fusing, arm fatigue and creep, button feel, the spring you actually have, rattle (0.4 lift), dust through the open slits and mouth.
+
+## Cell (304050, 3.0 x 40 x 50, JST PH; no part picked)
+
+Bay right of J700 with side ribs, a 0.5 floor recess (floor 1.5 left, rounded corners) and **0.15 double-sided tape; nothing over the cell**. Swollen 10 % (3.30) it stays 0.55 under the switch post ends (0.40 with a standoff 0.15 short). **Thickest cell: 3.0 nominal** (3.04 by the 0.5 rule); the 4.0 mm 403450 does not fit. A 303450 also goes in (tape it, against either rib). `BATT_L/W/T` in `model.py`: rerun `make cad` when the real part is picked. Lead to J700: 45.5 of an assumed 50 mm (4.5 slack), bend radius 7.8; it comes 8.2 mm from the radio antenna against a wanted 10 (WARN, was 8.8).
+
+## Foam between floor and switches
+
+3.5 mm from the floor top to the switch post ends (4.2 to the pegs and small parts). Use a sheet of about 3 mm, **non-conductive** (no black or pink ESD foam). Keep out: cell bay and lead, the dongle slot with arm, button and pusher (moving), SW700 and J700 pockets, around the standoffs. It may cover the radio module (antenna) if non-conductive.
+
+## Power button, USB-C, case walls (default case)
+
+The button, its 8 mm counterbore 1 deep, screw holes and feet are as before, 2 mm lower. The counterbore and the USB funnel now end about 1.0 above the floor underside, so the bottom edge radius is 0.55 (was 1.0): 0.55 of flat face under the counterbore, 0.43 under the funnel. The split plane moved to X 143.0 (halves 153.3 x 137.4 and 113.9 x 129.6).
+
+## Assembly order, default case
+
+(1) button cap into its boss; (2) latch spring, pusher, button; (3) 6 mm standoffs into their floor sockets, bottom M2x4 screws from below (snug); (4) cell on tape, lead into the clips; (5) board in (USB first, slide back onto the button), plug J700 (meter red / black first); (6) printed spacers, plate, top M2x5 screws; (7) dongle into its slot until it clicks.
+
+## The 8 mm variant (history)
+
+The sections below up to "Current result", and "Dongle latch variants", were written for the 8 mm case and still describe `CASE_VARIANT=dongle8` (wired-only thinning history, standoff height study of 2026-12-17, USB and button numbers).
 
 ## Thinner and flusher (history of the wired-only 20.05 mm case)
 
@@ -233,84 +286,9 @@ Nearest case surface, post or screw to any brain part: 1.20 mm (the floor under 
 | `USB_RECEPTACLE`, `USB_TOP_TAILS` | USB4105-GF-A-060 (on the PCB); the USB4085 it replaced had 0.40 / 0.90, the USB4105 has 0 | leads out of the PCB top |
 | `TAPE_T`, `TAPE_INSET` | 0.15, 0.3 | |
 
-## Current result (`cad/out/check-report.txt`, 2026-12-11)
+## Current result (`cad/out/check-report.txt`, 2026-12-28)
 
-**0 FAIL, 4 WARN** (2026-12-17, `make cad`, default push-push latch; the older arm variant gives the same): the two below, the power-button worst-case stack (reported, not a margin) plus `OPEN: cell lead vs antenna keep-out` (8.8 mm against 10: the lead has to leave J700's plug towards the antenna; owner decision, `docs/wireless.md` 3.7).
-
-- WARN `switch peg / post fit`: the 1.70 pegs go into 1.70 holes (the drawing's value), line to line (question 3).
-- WARN `OPEN: upper spacer reading` (question 2).
-- The USB-C opening and plug fit are unchanged, except that the cable relief no longer breaks out through the case bottom (the floor is 5 mm lower).
-
-## USB-C plug fit (mouth 0.97 behind the wall face)
-
-Numbers from the real model (`USB-C opening clears the connector`, `USB-C plug pocket`, `USB-C plug mating depth`):
-
-| Item | mm |
-|---|---|
-| Mouth behind the outer wall face (wall 2.0, PCB edge 2.30 inside the face; J1 moved 0.75 toward the edge on 2026-12-02, mouth now 1.33 beyond the PCB edge) | 0.97 |
-| Receptacle shell (from its 3D model, 0.5 behind the mouth) | 8.94 x 3.16, corner R 1.28, centre Z -2.935 |
-| Opening in the wall | the shell outline + 0.15 each side: 9.24 x 3.46, R 1.43 |
-| Cable relief in the wall face | the shell outline + 1.9 each side: 12.74 x 6.96, R 3.18, 0.87 deep (port 0.10 behind its floor), Z -6.42 to +0.55: closed all round (case bottom -10.80); rim fillet 0.35 |
-| Skin left behind / above the relief | 1.13 / 0.60 (minimum 0.6; the band above is under the plate) |
-| Case wall: floor underside Z -10.80, wall top +1.15, plate underside +1.30 (plate flush, uncut) | 11.95 high |
-| Plug axis above the floor underside | 7.87 |
-| GCT drawing (usb4105.pdf, sheet 1, mating view): mated plug overmould face to receptacle front, **1.85 min**; overmould 6.5 max high | read from the drawing |
-
-What this means:
-
-- A fully mated plug keeps its overmould face at least 1.85 mm in front of the mouth. With the mouth 0.97 behind the face that face stands 0.88 mm outside the wall, so no overmould has to enter the wall: every spec plug mates.
-- The opening and the cable relief are the port's own outline grown evenly (0.15 and 1.9), concentric, so both follow its rounded ends. The relief makes the port look flush (0.10 behind its floor) and admits every plug body up to the 12.35 x 6.5 spec maximum (0.2 / 0.23 clearance); the 11.95 mm wall keeps it closed all round. FDM prints holes small: if the shell rubs, file the opening or raise `USB_CLEARANCE`. J1's stand-in for the checks is the body box behind the wall plus the real shell outline through it.
-- Footprint vs drawing: the KiCad footprint puts the board edge 2.025 in front of the shield stakes, GCT's drawing 2.60. If the real part sits 0.575 deeper, the mouth is 1.55 behind the face and plugs still mate (0.30 to spare). `pcb/tools/generate.py` `USB_EDGE_FROM_A_ROW` (6.03 mm: the footprint's 6.78 minus J1's 0.75 mm move) is the number to check against a real part.
-- `USB_POCKET_OPEN_BOTTOM = True` (off, uses the older top-anchored pocket): the pocket runs out through the floor underside for overmoulds up to 12.2 x 6.4; not needed now that plugs mate outside the wall.
-- Not verified: the USB-C spec overmould (12.35 x 6.5) and shell sizes come from memory, not the spec PDF (only the 6.5 and 1.85 are on the GCT drawing); real cables were not measured.
-
-## Open questions
-
-0. **USB-C plug fit**: test the first print with the cables the owner uses; the model has 0.88 mm of margin (0.30 if the part sits as deep as GCT's drawing says).
-1. **USB-C receptacle** (resolved in the design, open in the part): J1 is the USB4105-GF-A-060; the shield stake length (0.6 mm, from a distributor listing) and the body height (3.31, datasheet maximum) are unverified. The opening follows the receptacle automatically (`USB_CUTOUT_W/H = None`). The mouth sits 0.97 mm inside the case face; see "USB-C plug fit" (the GCT drawing puts the board edge 2.60 from the stakes, the KiCad footprint 2.025: if the part follows the drawing the mouth is 1.55 behind the face, still mating).
-2. **Upper spacer, two readings of the drawing.** (a) The shoulder rests on the plate top and the 1.20 board in Gateron's section is the PCB, the case bottom rests on it, and plate top to PCB top = 2.50, so the spacer is 1.30 (modelled, `STANDOFF_HEIGHT`). (b) The same sheet gives 1.20 as latch-to-shoulder, i.e. the plate: if the case bottom does not actually touch the PCB, the plate height is set by the latches (plate of unspecified thickness) and 2.50 does not fix the spacer; this reading gives no number to build to. (a) is the safer: a spacer longer than the switch only lets the switch hang on its latches, a shorter one would press the case into the PCB. Measure a sample: shoulder to case bottom, and whether the case bottom touches the PCB. Trim with 0.3 M2 washers.
-3. **Peg holes 1.70 for 1.70 +-0.05 pegs**: zero clearance, up to 0.025 interference per side. Test-fit, or ask for 1.75 to 1.80 NPTH on the PCB.
-4. **Switch body in the plate window**: body 14.00 +-0.05 (13.95 modelled) in a 14.00 +0.05/-0.02 window can be a 0.035 press fit per side. The window corners are R 0.5 and the body corner radius is unknown (0.6 modelled).
-5. **"Flush" interpretation**: modelled as the plate lying on the wall tops, with its edge in one plane with the outer wall face (plate outline = PCB + 2.3 = case outer outline). The rim sits under the plate, and a 0.15 tape line shows at Z +1.15 (tape inset 0.3). If "sits in the case walls" means the plate drops inside the walls with its top level with the rim, the plate outline would have to be about PCB + 0.3, which contradicts `plate-outline.json`.
-6. **Bottom-out margin**: cap seat 3.6 (+-0.2, scaled) minus travel 3.5 leaves only 0.10. It could be negative. Measure the stem height on a sample. SolidCraft sweep of `Travel R1C1` (`cad/lykboard.sc`, `joint.sweep`, 2026-11-29): the full 3.5 mm runs with no contact (cap and stem against the switch and the plate); the closest approach at the bottom is the cap skirt to the switch housing, 0.14 mm (mesh method, tolerance 0.29 mm, so read it as 0.1 to 0.2), stem to housing 0.20 mm, cap to plate 3.45 mm. Travel itself is the spec figure, 3.5 +-0.2 mm (`docs/research-hardware-gates.md`); the model's rest height is scaled off the drawing, so a sample is still needed.
-7. **Plate edge fixing**: tape only. The farthest edge point is 40.2 mm from a screw.
-8. Unverified numbers: bottom part heights (datasheet maxima, USB-C 3.31; rev B: ESP32-S3 0.90, W25Q01JV 0.80, 0402 0.60 read from datasheets / listings, not measured), standoff hex AF 3.5 and its fit against the pads (courtyard minus 0.25 is a guess at body + pads; H20 is the tight one: 0.43 mm to PP1), cap geometry, feet, tape product and bond, the real switch on plate and PCB (sample needed), printing the lap joint.
-
-## Back-wall pocket position table (2026-12-17, `cad/src/rx_search.py`)
-
-Footprint 16.2 wide (slot 13.8 + 2 x 1.2 wall) x 38.85 deep, band Z -9.60 .. -4.45; wanted 0.5 mm to standoffs / parts / ribs and 1.2 mm of wall between the mouth and the USB-C relief / button dish.
-
-| Centre x (mm) | Width | Left limit | Right limit |
-|---|---|---|---|
-| -2.3 .. 9.2 | blocked | outline corner | |
-| **22.2 .. 68.3** (chosen 45.0) | 46.1 | standoff H5 | standoff H1 |
-| 68.4 .. 89.6 | blocked | standoff H1 | |
-| 89.7 .. 103.2 | 13.5 | standoff H1 | USB-C relief |
-| 103.3 .. 127.5 | blocked | USB-C relief, standoff H22 | |
-| 127.6 .. 147.0 | blocked | standoff H2, button boss / dish | |
-| 147.1 .. 167.1 | blocked | standoff H3 | |
-| 167.2 .. 174.8 | 7.6 | standoff H3 | standoff H6 |
-| 174.9 .. 196.1 | blocked | standoff H6 | |
-| 196.2 .. 222.8 | 26.6 | standoff H6 | standoff H4 |
-| 222.9 .. 257.0 | blocked | standoff H4, outline corner | |
-
-## Power button range of motion (XKB5858-Z-F, drawing X-XKB5858-Z-F rev A1, LCSC C780036; the PDF is the only source, nothing measured)
-
-| From the drawing | Value |
-|---|---|
-| Lock stroke / full stroke | 1.5 +-0.2 / 2.0 +-0.2 mm (matches `PWR_SW_LATCH` / `PWR_SW_FULL`) |
-| Operating force | 250 +-50 gf |
-| Body | 5.80 +-0.10 wide x 5.10 +-0.10 deep x 5.80 high; terminals 9.40 across the feet |
-| Plunger projection | 5.10 from the body front face (X.xx +-0.20); bushing 3.60 x 3.00; plunger 2.00 high |
-| Scaled off the drawing (not dimensioned) | plunger 2.0 wide (the old model had 2.4), bushing 2.45 + plunger 2.65 long (old 2.2 + 2.9) |
-
-Per state (`make cad`, `power button state: *`): released face 0.31 behind the wall / latched 1.81 / full 2.31, always 0.3 or more above the bore bottom (2.61), flange rear 2.4 / 0.9 / 0.4 from the switch body; worst stack of the drawing's tolerances (stroke +0.2, plunger 0.2 short): the cap face reaches 2.95 (0.10 below the dish bottom) and the flange touches the switch body: WARN, the cap becomes the end stop 0.1 mm before the plunger's. **Still needs a real sample** (5 XKB5858 arrive 2026-12-17): the plunger length and the bushing / plunger split decide the cap's rear cavity, the real latch point and feel.
-
-Anti-toggle: a flat plate or any surface with curvature radius over 30 mm cannot touch the cap; a radius over 8 mm cannot push it to the latch point; a 6 mm ball or a 3 mm rod that enters the counterbore reaches the cap (by design: the counterbore is the finger opening). Recess 0.31 (face plate 0.84), never proud by 0.2 even with the plunger long.
-
-## Colours (owner: everything we design is black)
-
-Black: case and halves, button cap, dongle shell, spacers, standoffs, screws, feet, tape, cell-bay ribs / lips / clips (part of the case), plate (black FR4). Natural: green PCB, Gateron switches (clear top, teal base, white stem), cell (blue-grey), connectors, chips. The white glue guide line on the plate underside stays white (a marking).
+Default: **0 FAIL, 4 WARN**: `power switch backed`, `cell lead vs antenna`, `switch peg / post fit`, `upper spacer reading`. Lowest practical standoff and the old dongle checks: see above (the old pocket checks are skipped in this case and replaced by `latch *`).
 
 ## Dongle latch variants (`RX_LATCH`)
 

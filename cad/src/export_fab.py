@@ -12,7 +12,7 @@ Reads only (never writes outside cad/fab/):
 Writes cad/fab/:
     plate.dxf  plate.svg  plate.step                 plate, 1:1 mm, origin at the bbox corner, Y up
     case-left.step/.stl  case-right.step/.stl        case halves (lap joint)
-    dongle-shell-bottom/top.step/.stl                two printed halves of the 2.4 GHz dongle shell (cad/receiver/, `shell.py`)
+    (no dongle shell: the default 6 mm case has no dongle slot; cad/ASSEMBLY.md "Case variants")
     pcb/                                             Gerbers + drill of the keyboard PCB
     pcb-gerbers.zip                                  that folder, zipped for a PCB vendor upload
     plate-fr4-gerbers.zip                            the plate as a no-copper FR4 "PCB" order (plate.kicad_pcb)
@@ -335,10 +335,6 @@ DESCR = {
     "case-right.step": "Case tray, right half.",
     "case-left.stl": "Case left half mesh for printing services (mm).",
     "case-right.stl": "Case right half mesh for printing services (mm).",
-    "dongle-shell-bottom.step": "Dongle (2.4 GHz receiver) shell, bottom half (the PCB drops in). ORDER 5 SETS (5 bottoms + 5 tops), same material and finish as the case.",
-    "dongle-shell-bottom.stl": "Dongle shell bottom half mesh (mm).",
-    "dongle-shell-top.step": "Dongle shell, top half (closes over the bottom with tongue and groove).",
-    "dongle-shell-top.stl": "Dongle shell top half mesh (mm).",
     "button-cap-socket-nominal.step": "Power button cap, 5.4 mm dia, rear plunger socket at the nominal size (clearance 0.05 mm per side). ORDER 5 PER SOCKET VARIANT (see the quantity note), same material and finish as the case.",
     "button-cap-socket-nominal.stl": "Power button cap mesh (mm), nominal socket.",
     "button-cap-socket-plus0.1.step": "Power button cap, socket +0.1 mm per side over nominal (clearance 0.15). For a printer that runs tight.",
@@ -416,7 +412,7 @@ Sources: pcb/kicad/plate.kicad_pcb, pcb/kicad/steno.kicad_pcb, cad/step, cad/stl
 
 ## Quantity note (3D print, one order)
 
-Case halves: 1 x `case-left`, 1 x `case-right`. Dongle shell: 5 x `dongle-shell-bottom` + 5 x `dongle-shell-top` (5 sets; the PCB drops into the bottom, the top closes it). Button caps: 5 pcs of EACH socket variant (nominal, +0.1, +0.2: 15 caps; the cap is tiny, the extra pieces are cheap), same material and same finish as the case (PA12, dyed black, smooth). Printed tolerance is about +-0.2 mm, so the socket for the switch plunger may need the larger variant; the cap diameter stays 5.4 mm (`PWR_CAP_D` in `cad/src/model.py`).
+Case halves: 1 x `case-left`, 1 x `case-right`. Button caps: 5 pcs of EACH socket variant (nominal, +0.1, +0.2: 15 caps; the cap is tiny, the extra pieces are cheap), same material and same finish as the case (PA12, dyed black, smooth). Printed tolerance is about +-0.2 mm, so the socket for the switch plunger may need the larger variant; the cap diameter stays 5.4 mm (`PWR_CAP_D` in `cad/src/model.py`).
 
 ## Files
 
@@ -481,10 +477,6 @@ def main():
     for src, dst in (("step/plate.step", "plate.step"), ("step/case-left.step", "case-left.step"),
                      ("step/case-right.step", "case-right.step"), ("stl/case-left.stl", "case-left.stl"),
                      ("stl/case-right.stl", "case-right.stl"),
-                     ("receiver/receiver-shell-bottom.step", "dongle-shell-bottom.step"),
-                     ("receiver/receiver-shell-bottom.stl", "dongle-shell-bottom.stl"),
-                     ("receiver/receiver-shell-top.step", "dongle-shell-top.step"),
-                     ("receiver/receiver-shell-top.stl", "dongle-shell-top.stl"),
                      ("step/button-cap.step", "button-cap-socket-nominal.step"), ("stl/button-cap.stl", "button-cap-socket-nominal.stl"),
                      ("step/button-cap-socket-plus0.1.step", "button-cap-socket-plus0.1.step"),
                      ("stl/button-cap-socket-plus0.1.stl", "button-cap-socket-plus0.1.stl"),
@@ -494,15 +486,9 @@ def main():
         if not os.path.isfile(s):
             raise SystemExit("missing %s: run `make cad` first" % s)
         shutil.copyfile(s, os.path.join(FAB, dst))
-    pp_files = [f for f in ("pushpush-carrier", "pushpush-slot-piece") if os.path.isfile(os.path.join(CAD, "step", f + ".step"))]
-    if pp_files:                                   # the push-push variant's test print (carrier + a short slot piece), optional: written by `RX_LATCH=pushpush make cad`
-        os.makedirs(os.path.join(FAB, "pushpush"), exist_ok=True)
-        for f in pp_files:
-            for sub, ext in (("step", ".step"), ("stl", ".stl")):
-                shutil.copyfile(os.path.join(CAD, sub, f + ext), os.path.join(FAB, "pushpush", f + ext))
-    for n in ("plate", "case-left", "case-right", "dongle-shell-bottom", "dongle-shell-top"):
+    for n in ("plate", "case-left", "case-right"):
         verify_step(os.path.join(FAB, n + ".step"), n)
-    for n in ("case-left", "case-right", "dongle-shell-bottom", "dongle-shell-top"):
+    for n in ("case-left", "case-right"):
         verify_stl(os.path.join(FAB, n + ".stl"), n + ".stl")
     for n in ("nominal", "plus0.1", "plus0.2"):
         verify_step(os.path.join(FAB, "button-cap-socket-%s.step" % n), "button-cap-socket-" + n)
@@ -527,7 +513,7 @@ def main():
     jlc_assembly()
     write_note()
     top = ["plate.dxf", "plate.svg", "plate.step", "case-left.step", "case-left.stl", "case-right.step",
-           "case-right.stl", "dongle-shell-bottom.step", "dongle-shell-bottom.stl", "dongle-shell-top.step", "dongle-shell-top.stl", "button-cap-socket-nominal.step", "button-cap-socket-nominal.stl", "button-cap-socket-plus0.1.step", "button-cap-socket-plus0.1.stl", "button-cap-socket-plus0.2.step", "button-cap-socket-plus0.2.stl", "pcb-gerbers.zip", "plate-fr4-gerbers.zip", "BOM-CPL-NOTE.md"]
+           "case-right.stl", "button-cap-socket-nominal.step", "button-cap-socket-nominal.stl", "button-cap-socket-plus0.1.step", "button-cap-socket-plus0.1.stl", "button-cap-socket-plus0.2.step", "button-cap-socket-plus0.2.stl", "pcb-gerbers.zip", "plate-fr4-gerbers.zip", "BOM-CPL-NOTE.md"]
     top += [n for n in ("jlc/bom-jlcpcb.csv", "jlc/cpl-jlcpcb.csv", "jlc/CPL-CHECK.md") if os.path.isfile(os.path.join(FAB, n))]
     write_manifest(top)
     total = sum(os.path.getsize(os.path.join(dp, f)) for dp, _, fs in os.walk(FAB) for f in fs)
