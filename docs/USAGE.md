@@ -272,6 +272,9 @@ With keymux, which turns game mode on while a game window is in front:
 
 - after Fn+top-left, keymux keeps the game mode off **for that game**, through alt-tabs and reconnects, until the
   game's window closes (seen under niri) or Fn+top-left is pressed again;
+- **in steno or raw, keymux leaves you there**: it sets only the game mode flag, so the top-left key goes to gaming
+  instead of typing while the game is in front (`keymux board` says `on (background, profile steno)`). This needs
+  keymux and board firmware with the game mode command (0x6E); older firmware switches to gaming as before;
 - another game still gets game mode; a `keymux gamemode window` or `global` command drops what the key said;
 - keymux reads the key from the board's heartbeat: an alt-tab within half a second of the press still counts it;
 - `keymux board` says `left on the board (Fn+top-left)`.

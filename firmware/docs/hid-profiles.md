@@ -11,7 +11,7 @@ range 0x80-0x87 and statuses 15-18 ("Protocol 6" below).
 | 0x01-0x30 | calibration, info, bootloader |
 | 0x40-0x4F, 0x55 | profiles, SOCD, WASD, binds, depth-stroke settings and reach |
 | 0x50-0x52 | measurement |
-| 0x60-0x6D | stream, stream filter, heartbeat, keymaps (protocol 5), dry mode |
+| 0x60-0x6E | stream, stream filter, heartbeat, keymaps (protocol 5), dry mode, game mode flag |
 | 0x70-0x7F | events: board to host, unasked (protocol 5) |
 | 0x80-0x87 | steno / tag-team (protocol 6): hello, Unicode, solver offload, brain update, brain status, ROM loader, steno command, Unicode mode |
 | 0x88-0x8E | board sync (tag-team version 3): dictionary overlay, settings fingerprint, stroke handoff; [`docs/board-sync.md`](../../docs/board-sync.md) |
@@ -480,6 +480,7 @@ report the old decoder does not know is tried here. Slots 0-3, layers 0-5 (base,
 | 0x6B | GetTapStats | `[1]` first key | `[2]` first, `[3]` count (1..7), per key 4 x u16: average tap (0.1 ms), samples, threshold ms, mod-tap threshold ms |
 | 0x6C | KeymapDefaults | `[1]` slot | ack (RAM only) |
 | 0x6D | Dry | `[1]` 0 off, 1 on (also the beat), 2 only ask; other values `BadArgument` | ack, detail = 1 when dry is on afterwards, 0 when off |
+| 0x6E | GameMode | `[1]` 0 off, 1 on, 2 only ask; other values `BadArgument` | ack, detail = the game mode flag afterwards. Never picks a profile: in steno and raw only the flag changes (also under an on-board override); typing and gaming are one profile with the flag off / on, so there the board moves between them, override unchanged. Older firmware answers `UnknownCommand` |
 
 Everything is RAM only until `SaveProfile`. A keymap edit applies to keys pressed afterwards (held keys keep what
 they latched).

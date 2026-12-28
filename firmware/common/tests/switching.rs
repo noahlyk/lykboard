@@ -604,3 +604,67 @@ fn hostile_bytes_never_panic_the_keymap_decoder() {
         );
     }
 }
+
+/// keymux's game mode flag (`GameMode`): in steno and raw the profile stays, whoever holds the override, and the
+/// top-left key then goes to gaming instead of typing.
+#[test]
+fn the_hosts_game_mode_flag_leaves_steno_and_raw_alone() {
+    let kb = Keyboard::new();
+    let game = |s: &mut ProfileService, mode| call(s, &kb, pk::Request::GameMode { mode }, 0);
+    for board_chosen in [true, false] {
+        let mut s = svc();
+        s.on_scan();
+        if board_chosen {
+            s.board_toggle(2);
+        } else {
+            activate(&mut s, 2);
+        }
+        s.take_profile_event();
+        assert_eq!(game(&mut s, 2), ok(pk::cmd::GAME_MODE, 0));
+        assert_eq!(game(&mut s, 1), ok(pk::cmd::GAME_MODE, 1));
+        assert_eq!(s.engine.active_slot(), 2, "steno stays");
+        assert!(s.game_mode());
+        assert_eq!(s.switch_state(0).override_on, board_chosen);
+        assert_eq!(s.take_profile_event(), None, "nothing switched");
+        assert_eq!(
+            game(&mut s, 2),
+            ok(pk::cmd::GAME_MODE, 1),
+            "asking changes nothing"
+        );
+        // The top-left key: base, which is gaming while the flag is on
+        s.board_toggle(1);
+        assert_eq!(s.engine.active_slot(), 0);
+    }
+    let mut s = svc();
+    s.on_scan();
+    s.enter_raw();
+    assert_eq!(game(&mut s, 1), ok(pk::cmd::GAME_MODE, 1));
+    assert_eq!(s.engine.active_slot(), 3);
+    s.leave_raw();
+    assert_eq!(s.engine.active_slot(), 0, "out of raw into gaming");
+    assert!(pk::Request::decode_checked(&[pk::cmd::GAME_MODE, 3]).is_err());
+}
+
+/// In typing and gaming the flag is the profile: the board moves between the two and the override stays as it was.
+#[test]
+fn the_hosts_game_mode_flag_moves_between_typing_and_gaming() {
+    let kb = Keyboard::new();
+    let game = |s: &mut ProfileService, mode| call(s, &kb, pk::Request::GameMode { mode }, 0);
+    let mut s = svc();
+    s.on_scan();
+    // Into steno with the flag on, then the top-left key: gaming, held by the board
+    s.board_toggle(2);
+    game(&mut s, 1);
+    s.board_toggle(1);
+    assert_eq!(s.engine.active_slot(), 0);
+    assert!(s.switch_state(0).override_on);
+    // The game ends
+    assert_eq!(game(&mut s, 0), ok(pk::cmd::GAME_MODE, 0));
+    assert_eq!(s.engine.active_slot(), 1);
+    assert!(
+        s.switch_state(0).override_on,
+        "the owner's choice still holds"
+    );
+    assert_eq!(game(&mut s, 1), ok(pk::cmd::GAME_MODE, 1));
+    assert_eq!(s.engine.active_slot(), 0);
+}

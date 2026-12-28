@@ -82,6 +82,12 @@ impl Switcher {
         self.pending = Some((slot, Source::Host));
     }
 
+    /// The host's game mode flag moved the board between typing and gaming, which are one profile to the owner: the
+    /// override stays as it is.
+    pub const fn follow_game(&mut self, slot: u8) {
+        self.pending = Some((slot, Source::Host));
+    }
+
     /// A switch by an on-board key that never hands control back (the game mode key).
     pub const fn board_switch(&mut self, slot: u8) {
         self.override_on = true;

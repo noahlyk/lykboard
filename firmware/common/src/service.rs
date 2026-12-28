@@ -317,6 +317,18 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
         }
     }
 
+    /// The host's game mode flag (`GameMode`): like the key, but it takes and ends no override. In typing or gaming
+    /// the board moves between the two; steno and raw stay.
+    fn set_game(&mut self, on: bool) {
+        self.game = on;
+        let active = self.target_slot();
+        let slot = if on { GAMING } else { TYPING };
+        if active <= TYPING && active != slot {
+            self.switch.follow_game(slot as u8);
+            self.apply_switch();
+        }
+    }
+
     /// Once per scan, with the physical keys that are down (before the steno filter and the radio chords): the
     /// Fn + Space gesture. Three taps in a row outside raw enter it (an on-board switch that takes the override);
     /// one tap in raw leaves it for the profile it came from (typing, or gaming with the game mode on) and hands
@@ -452,6 +464,12 @@ impl<K: AsRef<[Keymap]> + AsMut<[Keymap]>> ProfileService<K> {
                     self.dry.set(mode == 1, now);
                 }
                 ack(c::DRY, Status::Ok, u16::from(self.dry.is_on(now)))
+            }
+            R::GameMode { mode } => {
+                if mode < 2 {
+                    self.set_game(mode == 1);
+                }
+                ack(c::GAME_MODE, Status::Ok, u16::from(self.game))
             }
             R::GetKeymap { slot, layer, first } => {
                 let k = &self.km()[slot as usize];

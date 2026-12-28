@@ -31,6 +31,8 @@ pub mod cmd {
     pub const KEYMAP_DEFAULTS: u8 = 0x6C;
     /// Dry mode (`dry`): the board runs but sends nothing to the host.
     pub const DRY: u8 = 0x6D;
+    /// The game mode flag without naming a profile (`Request::GameMode`).
+    pub const GAME_MODE: u8 = 0x6E;
     /// Events (board to host, unasked): 0x70-0x7F.
     pub const EVENT_PROFILE: u8 = 0x70;
     pub const EVENT_CMD: u8 = 0x71;
@@ -103,6 +105,13 @@ pub enum Request {
     /// Dry mode (`dry`): byte 1 = 0 off, 1 on (also refreshes the 2 s countdown), 2 only ask. Answers an `Ack` with
     /// `Ok` and detail 1 when dry is on afterwards, 0 when off. RAM only.
     Dry {
+        mode: u8,
+    },
+    /// The game mode flag alone: byte 1 = 0 off, 1 on, 2 only ask. Answers an `Ack` with the flag as the detail. The
+    /// active profile is never chosen by it: in steno and raw only the flag changes, whoever holds the override; typing
+    /// and gaming are one profile with the flag off and on, so there the board moves between the two
+    /// (`ProfileService::set_game`). keymux uses it so a game in front does not take the board out of steno.
+    GameMode {
         mode: u8,
     },
 }
@@ -280,6 +289,10 @@ impl Request {
                 b[1] = mode;
                 cmd::DRY
             }
+            Self::GameMode { mode } => {
+                b[1] = mode;
+                cmd::GAME_MODE
+            }
         };
         b
     }
@@ -383,6 +396,10 @@ impl Request {
             cmd::KEYMAP_DEFAULTS => Self::KeymapDefaults { slot: slot()? },
             cmd::DRY => match at(1)? {
                 m @ 0..=2 => Self::Dry { mode: m },
+                _ => return Err((Status::BadArgument, 0)),
+            },
+            cmd::GAME_MODE => match at(1)? {
+                m @ 0..=2 => Self::GameMode { mode: m },
                 _ => return Err((Status::BadArgument, 0)),
             },
             _ => return Err((Status::UnknownCommand, 0)),
