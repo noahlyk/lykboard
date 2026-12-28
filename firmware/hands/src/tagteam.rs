@@ -185,6 +185,8 @@ pub struct TagTeam {
     dict: Option<(u8, u8, u32)>,
     /// The stored settings' fingerprint (0x8D), kept current by the app (at boot and after every save)
     pub settings: steno_protocol::dict::Fingerprint,
+    /// A shutdown waits for the brain's flash work in flight: no new work is taken ([`TagTeam::set_closing`])
+    closing: bool,
 }
 
 const fn short(command: u8, st: u8) -> [u8; REPORT_LEN] {
@@ -234,6 +236,7 @@ impl TagTeam {
                 image_seq: 0,
                 stored: false,
             },
+            closing: false,
         }
     }
 
@@ -321,6 +324,32 @@ impl TagTeam {
     /// An update or the ROM loader runs: the brain may be silent on purpose.
     pub const fn busy(&self) -> bool {
         self.rom || self.update.is_some()
+    }
+
+    /// A step that writes the brain's flash has been sent and not answered: an update's begin, chunk or commit (the
+    /// commit: its CRC pass, then the partition made live), or a dictionary overlay write or clear. Cutting the
+    /// brain's power or reset now could tear it; each such step ends within [`STEP_MS`] / [`DICT_MS`] (answered or
+    /// timed out), and between steps nothing is being written. The ROM loader's writes are not seen here (the host
+    /// streams them; the ROM loader stays reachable for a recovery whatever happens).
+    pub const fn flash_busy(&self) -> bool {
+        let update = match self.update {
+            Some(Update {
+                waiting: Some((w, _)),
+                ..
+            }) => !matches!(w, Wait::Reconnect),
+            _ => false,
+        };
+        let dict = match self.dict {
+            Some((c, _, _)) => c == cmd::DICT_WRITE || c == cmd::DICT_CLEAR,
+            None => false,
+        };
+        update || dict
+    }
+
+    /// While a shutdown waits for [`Self::flash_busy`] to end: new update steps (all but an abort) and dictionary
+    /// writes and clears are refused with `BUSY`, so the step in flight is the last one.
+    pub const fn set_closing(&mut self, on: bool) {
+        self.closing = on;
     }
 
     /// The next thing the link task must do for the ROM loader.
@@ -502,7 +531,8 @@ impl TagTeam {
         if self.brain.caps & sl::caps::DICT_OVERLAY == 0 {
             return no(status::UNSUPPORTED);
         }
-        if self.dict.is_some() || link.extras_free() == 0 {
+        let writes = r[0] == cmd::DICT_WRITE || r[0] == cmd::DICT_CLEAR;
+        if self.dict.is_some() || link.extras_free() == 0 || (self.closing && writes) {
             return no(status::BUSY);
         }
         let _ = link.send(Extra::DictRequest { report: *r });
@@ -611,7 +641,9 @@ impl TagTeam {
         if !self.fitted || !link.alive(now_ms) || self.rom {
             return answer(status::NO_BRAIN, 0);
         }
-        if self.update.is_some_and(|u| u.waiting.is_some()) {
+        if self.update.is_some_and(|u| u.waiting.is_some())
+            || (self.closing && req.op != UpdateOp::Abort)
+        {
             return answer(status::BUSY, self.update.map_or(0, |u| u.taken));
         }
         match req.op {
