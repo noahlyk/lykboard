@@ -12,6 +12,8 @@ use crate::diag::{DIAG_VERSION, DiagBus, DiagFaults, ResetCause, SelfTest, StopR
 use crate::extras::{DepthBind, MAX_BINDS, WasdKeys, WasdMode};
 use crate::keytable::NUM_KEYS;
 use crate::profile::{KEY_PARAMS_LEN, KeyParams, NUM_SLOTS, ProfileError, field};
+use crate::protocol_keymap::cmd as km;
+use crate::protocol_knob::cmd as knob;
 use crate::socd::{MAX_SOCD_PAIRS, SocdMode, SocdPair};
 use crate::strokecfg::{DepthStrokeCfg, PARAMS_LEN};
 
@@ -94,6 +96,52 @@ pub mod cmd {
     /// Wipe the calibration of one key or of every key: it goes back to learning (auto) and the store says so.
     pub const CAL_WIPE: u8 = 0x57;
     pub const STREAM: u8 = 0x60;
+}
+
+/// The request parameters an `Ok` answer repeats: command, then (request byte, answer byte) pairs.
+///
+/// The board sends every answer to every program that has the vendor interface open (two hidraw readers, the CLI
+/// beside the web page), so the command byte alone does not say whose answer a report is: without this a
+/// `KeyStatus` page another program asked for lands under this program's key names. Exported to the web page
+/// through the golden file.
+pub const ECHOES: &[(u8, &[(u8, u8)])] = &[
+    (cmd::KEY_STATUS, &[(1, 2)]),
+    (cmd::LEARN_STATUS, &[(1, 2)]),
+    (cmd::GET_PROFILE, &[(1, 2), (2, 3)]),
+    (cmd::GET_SOCD, &[(1, 2), (2, 3)]),
+    (cmd::GET_EXTRAS, &[(1, 2)]),
+    (cmd::GET_BIND, &[(1, 2), (2, 3)]),
+    (cmd::GET_STROKE, &[(1, 2)]),
+    (cmd::GET_REACH, &[(1, 2), (2, 3)]),
+    (cmd::DIAG, &[(1, 3)]),
+    (km::GET_KEYMAP, &[(1, 2), (2, 3), (3, 4)]),
+    (km::GET_LAYERS, &[(1, 2)]),
+    (km::GET_MOD_TAP, &[(1, 2)]),
+    (km::GET_KEY_MODES, &[(1, 2)]),
+    (km::GET_TAP_STATS, &[(1, 2)]),
+    (knob::GET, &[(1, 2)]),
+    (knob::SPEEDS, &[(1, 2)]),
+];
+
+/// Whether `reply` can be the answer to `request`.
+///
+/// The same command and, for an `Ok` answer, the same parameters where the answer repeats them ([`ECHOES`]). A
+/// refusal repeats none, so it passes on the command alone.
+pub fn answers(request: &[u8], reply: &[u8]) -> bool {
+    let Some(&c) = request.first() else {
+        return false;
+    };
+    if reply.first() != Some(&c) {
+        return false;
+    }
+    if reply.get(1) != Some(&(Status::Ok as u8)) {
+        return true;
+    }
+    ECHOES
+        .iter()
+        .filter(|(cmd, _)| *cmd == c)
+        .flat_map(|(_, pairs)| pairs.iter())
+        .all(|&(q, a)| request.get(usize::from(q)) == reply.get(usize::from(a)))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

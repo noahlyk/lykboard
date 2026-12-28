@@ -523,8 +523,87 @@ fn no_switch_keys(statuses: &[KeyStatus]) -> Vec<usize> {
         .collect()
 }
 
-struct Board {
-    dev: HidDevice,
+/// The two things the tool does with a hidraw node (tests put a fake board here).
+trait Hid {
+    fn write(&self, data: &[u8]) -> Result<(), String>;
+    /// The next input report, or 0 when none arrives within `ms`.
+    fn read_timeout(&self, buf: &mut [u8], ms: i32) -> Result<usize, String>;
+}
+
+impl Hid for HidDevice {
+    fn write(&self, data: &[u8]) -> Result<(), String> {
+        Self::write(self, data)
+            .map(drop)
+            .map_err(|e| format!("write: {e}"))
+    }
+
+    fn read_timeout(&self, buf: &mut [u8], ms: i32) -> Result<usize, String> {
+        Self::read_timeout(self, buf, ms).map_err(|e| format!("read: {e}"))
+    }
+}
+
+/// Reports thrown away before a request at most (the kernel queues 64 per reader).
+const STALE_REPORTS: usize = 256;
+
+struct Board<D = HidDevice> {
+    dev: D,
+}
+
+impl<D: Hid> Board<D> {
+    /// Sends a request and waits for the matching response.
+    fn call(&self, req: Request) -> Result<Response, String> {
+        let body = req.encode();
+        let buf = self.exchange(&body)?;
+        Response::decode(body[0], &buf).ok_or_else(|| "bad answer".into())
+    }
+
+    /// Writes one report and returns the first report that answers it (`protocol::answers`: same command, same
+    /// echoed parameters). Events the board sends on its own (protocol 5, 0x70-0x7F), reports already queued and
+    /// answers to other programs' requests are skipped.
+    fn exchange(&self, body: &[u8; REPORT_LEN]) -> Result<[u8; REPORT_LEN], String> {
+        self.exchange_within(body, Duration::from_secs(5))
+    }
+
+    fn exchange_within(
+        &self,
+        body: &[u8; REPORT_LEN],
+        timeout: Duration,
+    ) -> Result<[u8; REPORT_LEN], String> {
+        let mut out = [0u8; REPORT_LEN + 1]; // byte 0: report ID 0 (the interface has none)
+        out[1..].copy_from_slice(body);
+        let mut buf = [0u8; REPORT_LEN];
+        // answers that arrived before this request was sent cannot be its answer
+        for _ in 0..STALE_REPORTS {
+            if self.dev.read_timeout(&mut buf, 0)? == 0 {
+                break;
+            }
+        }
+        self.dev.write(&out)?;
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            let n = self.dev.read_timeout(&mut buf, 500)?;
+            if n == REPORT_LEN && protocol::answers(body, &buf) && !pk::Event::is_event(&buf) {
+                return Ok(buf);
+            }
+        }
+        Err(format!(
+            "no answer from the board within {} s",
+            timeout.as_secs()
+        ))
+    }
+
+    fn statuses(&self) -> Result<Vec<KeyStatus>, String> {
+        let mut all = Vec::with_capacity(NUM_KEYS);
+        for first in (0..NUM_KEYS).step_by(KEYS_PER_STATUS) {
+            match self.call(Request::KeyStatus { first: first as u8 })? {
+                Response::KeyStatus { count, keys, .. } => {
+                    all.extend_from_slice(&keys[..count as usize]);
+                }
+                other => return Err(format!("unexpected answer {other:?}")),
+            }
+        }
+        Ok(all)
+    }
 }
 
 impl profiles::Link for Board {
@@ -625,44 +704,6 @@ impl Board {
         Ok(Self { dev })
     }
 
-    /// Sends a request and waits for the matching response.
-    fn call(&self, req: Request) -> Result<Response, String> {
-        let body = req.encode();
-        let buf = self.exchange(&body)?;
-        Response::decode(body[0], &buf).ok_or_else(|| "bad answer".into())
-    }
-
-    /// Writes one report and returns the first report that answers it (same command byte). Events the board sends
-    /// on its own (protocol 5, 0x70-0x7F) and stale answers are skipped.
-    fn exchange(&self, body: &[u8; REPORT_LEN]) -> Result<[u8; REPORT_LEN], String> {
-        self.exchange_within(body, Duration::from_secs(5))
-    }
-
-    fn exchange_within(
-        &self,
-        body: &[u8; REPORT_LEN],
-        timeout: Duration,
-    ) -> Result<[u8; REPORT_LEN], String> {
-        let mut out = [0u8; REPORT_LEN + 1]; // byte 0: report ID 0 (the interface has none)
-        out[1..].copy_from_slice(body);
-        self.dev.write(&out).map_err(|e| format!("write: {e}"))?;
-        let deadline = Instant::now() + timeout;
-        let mut buf = [0u8; REPORT_LEN];
-        while Instant::now() < deadline {
-            let n = self
-                .dev
-                .read_timeout(&mut buf, 500)
-                .map_err(|e| format!("read: {e}"))?;
-            if n == REPORT_LEN && buf[0] == body[0] && !pk::Event::is_event(&buf) {
-                return Ok(buf);
-            }
-        }
-        Err(format!(
-            "no answer from the board within {} s",
-            timeout.as_secs()
-        ))
-    }
-
     fn expect_ok(&self, req: Request) -> Result<u16, String> {
         match self.call(req)? {
             Response::Ack {
@@ -722,19 +763,6 @@ impl Board {
             }
         }
         Ok((all, median))
-    }
-
-    fn statuses(&self) -> Result<Vec<KeyStatus>, String> {
-        let mut all = Vec::with_capacity(NUM_KEYS);
-        for first in (0..NUM_KEYS).step_by(KEYS_PER_STATUS) {
-            match self.call(Request::KeyStatus { first: first as u8 })? {
-                Response::KeyStatus { count, keys, .. } => {
-                    all.extend_from_slice(&keys[..count as usize]);
-                }
-                other => return Err(format!("unexpected answer {other:?}")),
-            }
-        }
-        Ok(all)
     }
 }
 
@@ -1938,6 +1966,84 @@ mod tests {
     }
 
     use super::*;
+
+    /// A hidraw node with a second program on it (the web page's live table): every report the board sends
+    /// reaches both, so this tool also reads the answers to the other program's requests, queued before its own
+    /// request and between the request and its answer.
+    #[derive(Default)]
+    struct SharedNode {
+        inbox: std::cell::RefCell<std::collections::VecDeque<[u8; REPORT_LEN]>>,
+        /// The other program's next page.
+        other: std::cell::Cell<usize>,
+    }
+
+    /// Key `i`'s status: `raw` says which key it is.
+    fn status_page(first: usize) -> [u8; REPORT_LEN] {
+        let count = (NUM_KEYS - first).min(KEYS_PER_STATUS);
+        let mut keys = [KeyStatus::default(); KEYS_PER_STATUS];
+        for (n, k) in keys.iter_mut().take(count).enumerate() {
+            k.raw = 1000 + (first + n) as u16;
+        }
+        Response::KeyStatus {
+            first: first as u8,
+            count: count as u8,
+            keys,
+        }
+        .encode()
+    }
+
+    impl SharedNode {
+        fn other_answer(&self) {
+            // pages out of step with this tool's, the short last page among them
+            let page = self.other.get();
+            self.other
+                .set((page + 7) % NUM_KEYS.div_ceil(KEYS_PER_STATUS));
+            let first = page * KEYS_PER_STATUS;
+            self.inbox.borrow_mut().push_back(status_page(first));
+        }
+    }
+
+    impl Hid for SharedNode {
+        fn write(&self, data: &[u8]) -> Result<(), String> {
+            let Some(Request::KeyStatus { first }) = Request::decode(&data[1..]) else {
+                return Err("unexpected request".into());
+            };
+            self.other_answer();
+            self.inbox
+                .borrow_mut()
+                .push_back(status_page(usize::from(first)));
+            self.other_answer();
+            Ok(())
+        }
+
+        fn read_timeout(&self, buf: &mut [u8], _ms: i32) -> Result<usize, String> {
+            Ok(self.inbox.borrow_mut().pop_front().map_or(0, |r| {
+                buf.copy_from_slice(&r);
+                r.len()
+            }))
+        }
+    }
+
+    #[test]
+    fn every_status_row_is_its_own_keys_with_another_program_reading_the_board() {
+        let board = Board {
+            dev: SharedNode::default(),
+        };
+        board.dev.other_answer();
+        for _ in 0..3 {
+            let got = board.statuses().unwrap();
+            assert_eq!(got.len(), NUM_KEYS);
+            let table = format_status(&got);
+            for (i, k) in got.iter().enumerate() {
+                assert_eq!(usize::from(k.raw), 1000 + i, "key {}", key_name(i));
+                let row = table
+                    .lines()
+                    .find(|l| l.starts_with(&format!("{:<18} ", key_name(i))))
+                    .unwrap();
+                assert!(row.contains(&format!(" {} ", 1000 + i)), "{row}");
+            }
+        }
+    }
 
     fn args(s: &str) -> Vec<String> {
         s.split_whitespace().map(str::to_owned).collect()

@@ -63,6 +63,7 @@ fn constants() -> Value {
         "table_hash": TABLE_HASH,
         "keys_per_status": KEYS_PER_STATUS,
         "key_status_entry": KEY_STATUS_ENTRY,
+        "echoes": ECHOES,
         "keys_per_profile_read": KEYS_PER_PROFILE_READ,
         "key_params_len": KEY_PARAMS_LEN,
         "bitmap_bytes": BITMAP_BYTES,

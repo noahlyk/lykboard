@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use hidapi::{HidApi, HidDevice};
-use steno_common::protocol::{REPORT_LEN, Request, Response};
+use steno_common::protocol::{self, REPORT_LEN, Request, Response};
 use steno_common::usb_ids;
 
 pub trait Link {
@@ -68,6 +68,7 @@ impl Link for HidLink {
                 .read_timeout(&mut buf, 200)
                 .map_err(|e| format!("read: {e}"))?;
             if n == REPORT_LEN
+                && protocol::answers(&body, &buf)
                 && let Some(r) = Response::decode(body[0], &buf)
             {
                 return Ok(r);

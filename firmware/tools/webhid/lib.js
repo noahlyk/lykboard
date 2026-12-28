@@ -178,6 +178,10 @@ function makeLib(K) {
 
   const isEvent = (b) => b.length > 0 && b[0] >= K.events_first && b[0] <= K.events_last;
   const statusName = (s) => K.status_names[s] || ('status ' + s);
+  // Every program with the board open gets every answer: an Ok answer must repeat this request's parameters
+  // (K.echoes: [command, [[request byte, answer byte], ...]], protocol::answers in Rust).
+  const answers = (body, r) => r[0] === body[0] && (r[1] !== 0 ||
+    K.echoes.every(([cmd, pairs]) => cmd !== body[0] || pairs.every(([q, a]) => body[q] === r[a])));
 
   // ---- the board: one request at a time, over a transport { send(Uint8Array), onReport(cb) }
   class Board {
@@ -201,7 +205,7 @@ function makeLib(K) {
       });
     }
     // Sends one request and returns the first report that answers it. Events the board sends on its own and
-    // answers to other commands are skipped, as the CLI does. Requests never overlap.
+    // answers to other commands or other parameters (another program's) are skipped, as the CLI does. Requests never overlap.
     call(body) {
       const run = async () => {
         this.queue.length = 0;
@@ -212,7 +216,7 @@ function makeLib(K) {
           if (left <= 0) throw new Error('no answer from the board within ' + this.timeoutMs / 1000 + ' s');
           const r = await this.next(left);
           if (r === null) continue;
-          if (r.length === N && r[0] === body[0] && !isEvent(r)) {
+          if (r.length === N && answers(body, r) && !isEvent(r)) {
             const a = decode(body[0], r);
             if (!a) throw new Error('bad answer');
             return a;

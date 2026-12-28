@@ -733,6 +733,20 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
       assert.ok(left && left[0] - 1200 <= 50 + chunk, 'let go, chunk ' + chunk + ': ' + JSON.stringify(left));
     }
   });
+  await test('another program reading the board: every key keeps its own status', async () => {
+    // every report reaches both programs: a page the other one asked for arrives before this request's answer
+    const pages = [];
+    for (let first = 0; first < K.num_keys; first += K.keys_per_status) pages.push(first);
+    let n = 0;
+    const t = { send: async (b) => {
+      const other = pages[(n++ * 7 + 3) % pages.length];
+      t.cb(unhex(ans('key_status_' + other).bytes));
+      t.cb(unhex(ans('key_status_' + b[1]).bytes));
+    }, onReport: (cb) => { t.cb = cb; } };
+    const want = pages.flatMap((p) => ans('key_status_' + p).expect.keys.map((k) => k.raw));
+    const got = await new lib.Board(t, { timeoutMs: 300 }).statuses();
+    assert.deepStrictEqual(got.map((k) => k.raw), want);
+  });
   await test('live: the board reads run the in-between step after every request', async () => {
     const t = { send: () => t.cb(unhex(ans('key_status_' + t.first).bytes)), onReport: (f) => { t.cb = f; } };
     const board = new lib.Board({ send: (b) => { t.first = b[1]; t.send(); }, onReport: t.onReport });
@@ -846,7 +860,7 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
         case K.cmd.INFO: { const r = a('info'); for (let i = 0; i < 4; i++) r[6 + i] = (K.table_hash >>> (8 * i)) & 255; return r; } // this page's own key table
         case K.cmd.KEY_STATUS: return a('key_status_' + b[1]);
         case K.cmd.PROFILE_INFO: return a('profile_info');
-        case K.cmd.GET_LAYERS: { const r = a('layers'); r[4 + K.num_layers] = layerOn; return r; }
+        case K.cmd.GET_LAYERS: { const r = a('layers'); r[2] = b[1]; r[4 + K.num_layers] = layerOn; return r; }
         case K.cmd.DRY: { const r = new Uint8Array(K.report_len); r[0] = b[0]; r[2] = b[1] === 1 ? 1 : 0; return r; }
         case K.cmd.CAL_ABORT: case K.cmd.CAL_REST: case K.cmd.CAL_PRESS: { const r = new Uint8Array(K.report_len); r[0] = b[0]; return r; }
         // the rest is done at the first poll, then twelve keys are done (the press phase)
@@ -856,8 +870,8 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
         case K.cmd.HOST_HEARTBEAT: return a('heartbeat_raw_on');
         case K.cmd.GET_KEY_MODES: return a('key_modes');
         case K.cmd.SET_KEY_MODES: return a('ack_set_key_modes');
-        case K.cmd.GET_PROFILE: return a('profile_keys');
-        case K.cmd.GET_EXTRAS: return a('extras');
+        case K.cmd.GET_PROFILE: { const r = a('profile_keys'); r[2] = b[1]; r[3] = b[2]; return r; }
+        case K.cmd.GET_EXTRAS: { const r = a('extras'); r[2] = b[1]; return r; }
         default: { const r = new Uint8Array(K.report_len); r[0] = b[0]; r[1] = K.status_names.indexOf('UnknownCommand'); return r; }
       }
     };

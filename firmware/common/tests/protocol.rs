@@ -165,3 +165,59 @@ fn page_error_codes_are_distinct_and_described() {
         assert_ne!(page_error_text(*c), "unknown");
     }
 }
+
+#[test]
+fn an_answer_to_other_parameters_is_not_this_requests_answer() {
+    use steno_common::protocol_keymap as km;
+    use steno_common::protocol_knob as knob;
+
+    let status = |first| {
+        Response::KeyStatus {
+            first,
+            count: 4,
+            keys: [KeyStatus::default(); KEYS_PER_STATUS],
+        }
+        .encode()
+    };
+    let ask = Request::KeyStatus { first: 8 }.encode();
+    assert!(answers(&ask, &status(8)));
+    assert!(!answers(&ask, &status(48)), "another program's page");
+    // a refusal repeats no parameters, and another command is never the answer
+    let refused = Response::Ack {
+        cmd: cmd::KEY_STATUS,
+        status: Status::BadArgument,
+        detail: 0,
+    };
+    assert!(answers(&ask, &refused.encode()));
+    assert!(!answers(&Request::Info.encode(), &status(8)));
+
+    let keymap = |layer, first| {
+        km::Response::Keymap {
+            slot: 1,
+            layer,
+            first,
+            count: 1,
+            actions: [steno_common::keymap::Action::NoOp; km::ACTIONS_PER_REPORT],
+        }
+        .encode()
+    };
+    let ask = km::Request::GetKeymap {
+        slot: 1,
+        layer: 2,
+        first: 14,
+    }
+    .encode();
+    assert!(answers(&ask, &keymap(2, 14)));
+    assert!(!answers(&ask, &keymap(3, 14)) && !answers(&ask, &keymap(2, 0)));
+
+    let speeds = |first| {
+        knob::Response::Speeds {
+            first,
+            count: 1,
+            speeds: [0; knob::SPEEDS_PER_REPORT],
+        }
+        .encode()
+    };
+    let ask = knob::Request::Speeds(60).encode();
+    assert!(answers(&ask, &speeds(60)) && !answers(&ask, &speeds(0)));
+}
