@@ -776,6 +776,8 @@ mod tests {
         /// Microseconds the brain's loop has been held up since the sim last looked
         blocked: Cell<u64>,
         lexicon_writable: bool,
+        /// The dictionary overlay's region (NOR: programming clears bits)
+        overlay: Vec<u8>,
     }
 
     impl Mem {
@@ -788,6 +790,7 @@ mod tests {
                 read_ms_per_kb: 0,
                 blocked: Cell::new(0),
                 lexicon_writable: true,
+                overlay: vec![0xFF; steno_brain_core::overlay::REGION_LEN as usize],
             }
         }
     }
@@ -823,6 +826,25 @@ mod tests {
             out.copy_from_slice(
                 &self.parts[part as usize][offset as usize..offset as usize + out.len()],
             );
+            Ok(())
+        }
+        fn overlay_len(&self) -> u32 {
+            self.overlay.len() as u32
+        }
+        fn overlay_read(&self, offset: u32, out: &mut [u8]) -> Result<(), ()> {
+            out.copy_from_slice(&self.overlay[offset as usize..offset as usize + out.len()]);
+            Ok(())
+        }
+        fn overlay_write(&mut self, offset: u32, data: &[u8]) -> Result<(), ()> {
+            for (i, &b) in data.iter().enumerate() {
+                self.overlay[offset as usize + i] &= b;
+            }
+            Ok(())
+        }
+        fn overlay_erase(&mut self, offset: u32) -> Result<(), ()> {
+            self.blocked
+                .set(self.blocked.get() + u64::from(self.erase_ms) * 1000);
+            self.overlay[offset as usize..offset as usize + 4096].fill(0xFF);
             Ok(())
         }
         fn activate(&mut self, part: Part, version: u32) -> Result<(), ()> {
@@ -984,15 +1006,20 @@ mod tests {
 
     impl Sim {
         fn new(fitted: bool, corrupt_every: u64) -> Self {
+            let mut mem = Mem::new();
+            let overlay = steno_brain_core::overlay::Overlay::open(
+                &mut steno_brain_core::overlay::Via(&mut mem),
+            );
             Self {
                 tt: RefCell::new(TagTeam::new(fitted)),
                 hands: RefCell::new(HandsLink::new(b"test", 0)),
                 session: RefCell::new(Session::new()),
-                brain: RefCell::new(Brain::new(
+                brain: RefCell::new(Brain::with_overlay(
                     steno_engine::dict::PackedDict::open(dict_image(), true).unwrap(),
+                    overlay,
                     Solver::new(None),
                 )),
-                flash: RefCell::new(Mem::new()),
+                flash: RefCell::new(mem),
                 rom: RefCell::new(FakeRom {
                     slip: Slip::new(),
                     baud: ROM_BAUD,
@@ -1020,7 +1047,9 @@ mod tests {
                 reboot_early: Cell::new(false),
                 typed: RefCell::new(String::new()),
                 caps: Cell::new(
-                    steno_brain_core::caps(true, true) | steno_protocol::link::caps::LEXICON_UPDATE,
+                    steno_brain_core::caps(true, true)
+                        | steno_protocol::link::caps::LEXICON_UPDATE
+                        | steno_protocol::link::caps::DICT_OVERLAY,
                 ),
             }
         }
@@ -1471,6 +1500,238 @@ mod tests {
             }
             self.typed.borrow()[before..].to_string()
         }
+    }
+
+    #[test]
+    fn a_live_edit_from_the_host_tool_is_typed_on_the_next_stroke() {
+        use crate::dictsync::{self, Cmd};
+        let sim = Sim::new(true, 0);
+        sim.run_until_up();
+        let ks = |o: &str| {
+            steno_engine::layout::Layout::lyk()
+                .parse_strokes(o)
+                .unwrap()
+        };
+        assert_eq!(sim.type_stroke("KAT"), "cat");
+        let t0 = *sim.now.borrow();
+        let out = dictsync::run(
+            &sim,
+            &Cmd::Put {
+                outline: ks("KAT"),
+                text: "kitten".into(),
+                board: false,
+            },
+        )
+        .unwrap();
+        assert!(out.contains("seq 1"), "{out}");
+        // The whole round trip (USB report, link frame there, the brain's flash append, the answer back), in the
+        // simulation's milliseconds
+        let took = *sim.now.borrow() - t0;
+        println!("overlay put round trip: {took} ms (simulated)");
+        assert!(took < 20, "{took} ms");
+        assert_eq!(sim.type_stroke("KAT"), " kitten");
+        // A multi-stroke outline longer than any in the packed dictionary, and a delete
+        dictsync::write(
+            &sim,
+            &[
+                dictsync::Change {
+                    op: steno_protocol::dict::op::PUT,
+                    origin: steno_protocol::dict::origin::HOST,
+                    outline: &ks("TKOG/TKOG/TKOG"),
+                    text: "pack",
+                },
+                dictsync::Change {
+                    op: steno_protocol::dict::op::DELETE,
+                    origin: steno_protocol::dict::origin::BOARD,
+                    outline: &ks("TKOG"),
+                    text: "",
+                },
+            ],
+        )
+        .unwrap();
+        let out = dictsync::run(
+            &sim,
+            &Cmd::Get {
+                outline: ks("TKOG"),
+            },
+        )
+        .unwrap();
+        assert!(out.contains("deleted (overlay, board"), "{out}");
+        let out = dictsync::run(
+            &sim,
+            &Cmd::Get {
+                outline: ks("KAT/HROG"),
+            },
+        )
+        .unwrap();
+        assert!(out.contains("no translation"), "{out}");
+        let listed = dictsync::list(&sim, 0, steno_protocol::dict::filter::ALL).unwrap();
+        assert_eq!(
+            listed.iter().map(|e| e.seq).collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+        let board = dictsync::list(&sim, 0, steno_protocol::dict::filter::BOARD).unwrap();
+        assert_eq!(board.len(), 1);
+        let st = dictsync::status(&sim).unwrap();
+        assert_eq!((st.seq, st.puts, st.deletes, st.board_high), (3, 2, 1, 3));
+        assert_eq!(st.main_crc, sim.brain.borrow().main_dict().crc());
+        let out = dictsync::run(&sim, &Cmd::Status).unwrap();
+        assert!(out.contains("2 puts, 1 deletes, seq 3"), "{out}");
+        // Clear: only from the seq it was told
+        let e = dictsync::clear(&sim, 2).unwrap_err();
+        assert!(e.contains("changed meanwhile"), "{e}");
+        assert_eq!(dictsync::clear(&sim, 3).unwrap(), 4);
+        assert_eq!(sim.type_stroke("KAT"), " cat");
+        // The overlay outlives a brain restart (it is read back from its flash)
+        dictsync::run(
+            &sim,
+            &Cmd::Put {
+                outline: ks("TKOG"),
+                text: "doggo".into(),
+                board: false,
+            },
+        )
+        .unwrap();
+        let reopened = steno_brain_core::overlay::Overlay::open(
+            &mut steno_brain_core::overlay::Via(&mut *sim.flash.borrow_mut()),
+        );
+        assert_eq!(reopened.seq(), 5);
+        assert_eq!(reopened.len(), 1);
+    }
+
+    #[test]
+    fn a_compaction_stalls_the_brain_without_losing_the_link() {
+        use crate::dictsync;
+        let sim = Sim::new(true, 0);
+        sim.run_until_up();
+        // 45 ms a sector erase: a compaction holds the brain up for about 315 ms, past the link's normal patience
+        sim.flash.borrow_mut().erase_ms = 45;
+        let ks = |o: &str| {
+            steno_engine::layout::Layout::lyk()
+                .parse_strokes(o)
+                .unwrap()
+        };
+        let long = "z".repeat(900);
+        let first_generation = sim.brain.borrow().overlay().generation();
+        for i in 0..40 {
+            let o = if i % 2 == 0 { "KAT" } else { "TKOG" };
+            dictsync::write(
+                &sim,
+                &[dictsync::Change {
+                    op: steno_protocol::dict::op::PUT,
+                    origin: steno_protocol::dict::origin::HOST,
+                    outline: &ks(o),
+                    text: &long,
+                }],
+            )
+            .unwrap_or_else(|e| panic!("write {i}: {e}"));
+        }
+        assert!(
+            sim.brain.borrow().overlay().generation() > first_generation,
+            "compacted"
+        );
+        assert_eq!(sim.reboots.get(), 0);
+        assert!(sim.type_stroke("KAT").ends_with('z'));
+    }
+
+    #[test]
+    fn overlay_requests_say_why_when_the_brain_cannot_answer_them() {
+        use crate::dictsync;
+        // A brain firmware from before the overlay: refused on the board, nothing sent over the link
+        let sim = Sim::new(true, 0);
+        sim.caps.set(steno_brain_core::caps(true, true));
+        sim.run_until_up();
+        let e = dictsync::status(&sim).unwrap_err();
+        assert!(e.contains("no dictionary overlay"), "{e}");
+        // No brain fitted
+        let sim = Sim::new(false, 0);
+        let e = dictsync::status(&sim).unwrap_err();
+        assert!(e.contains("no brain"), "{e}");
+        // The settings fingerprint is the board's own (the app keeps it current)
+        let sim = Sim::new(false, 0);
+        sim.tt.borrow_mut().settings = steno_protocol::dict::Fingerprint {
+            crc: 0x1234,
+            image_seq: 9,
+            stored: true,
+        };
+        let f = dictsync::fingerprint(&sim).unwrap();
+        assert_eq!((f.crc, f.image_seq, f.stored), (0x1234, 9, true));
+    }
+
+    #[test]
+    fn during_a_dictionary_push_strokes_go_to_keymux_when_it_takes_them() {
+        let sim = Sim::new(true, 0);
+        sim.run_until_up();
+        let hello = |caps: u32| {
+            let h = tagteam::Hello {
+                version: tagteam::TAGTEAM_VERSION,
+                caps,
+                blob_id: 0,
+                dict_version: 0,
+                board_fw: b"keymux 2.0",
+                brain_fw: &[],
+            };
+            tagteam::Hello::decode(&sim.exchange(&h.encode(), Duration::from_secs(1)).unwrap())
+                .unwrap()
+                .caps
+        };
+        let all = tagteam::caps::STENO_ON_BOARD
+            | tagteam::caps::STROKE_HANDOFF
+            | tagteam::caps::DICT_OVERLAY
+            | tagteam::caps::BOARD_KEYMAP
+            | tagteam::caps::SETTINGS_SYNC;
+        let board = hello(all);
+        assert_eq!(board & all, all, "{board:#x}");
+        let begin = BrainUpdate {
+            target: Part::Dict,
+            op: UpdateOp::Begin,
+            offset: 5000,
+            data: &[0; 8],
+        }
+        .encode()
+        .unwrap();
+        let r =
+            UpdateReply::decode(&sim.exchange(&begin, Duration::from_secs(5)).unwrap()).unwrap();
+        assert_eq!(r.status, status::OK);
+        assert!(sim.tt.borrow().dict_updating());
+        // Steno is not on the board while its dictionary is rewritten
+        assert_eq!(
+            sim.tt.borrow().agreed(true, *sim.now.borrow()) & tagteam::caps::STENO_ON_BOARD,
+            0
+        );
+        let bits = steno_engine::layout::Layout::lyk()
+            .parse_stroke("KAT")
+            .unwrap();
+        let before = sim.typed.borrow().len();
+        sim.settle(2);
+        assert!(sim.hands.borrow_mut().stroke(bits, 0, *sim.now.borrow()));
+        let mut handed = None;
+        for _ in 0..50 {
+            sim.step();
+            while let Some(r) = sim.tt.borrow_mut().take_report() {
+                if r[0] == tagteam::cmd::HANDOFF_STROKE {
+                    handed = Some(steno_protocol::dict::HandoffStroke::decode(&r).unwrap());
+                }
+            }
+        }
+        assert_eq!(handed.map(|h| h.bits), Some(bits));
+        assert_eq!(
+            sim.typed.borrow().len(),
+            before,
+            "the board typed nothing itself"
+        );
+        // Aborted: strokes go to the brain again
+        let abort = BrainUpdate {
+            target: Part::Dict,
+            op: UpdateOp::Abort,
+            offset: 0,
+            data: &[],
+        }
+        .encode()
+        .unwrap();
+        sim.exchange(&abort, Duration::from_secs(5)).unwrap();
+        sim.settle(5);
+        assert_eq!(sim.type_stroke("TKOG"), "dog");
     }
 
     #[test]

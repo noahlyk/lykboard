@@ -1411,6 +1411,7 @@ dependencies = [
  "steno-common",
  "steno-engine",
  "steno-hands",
+ "steno-pages",
  "steno-protocol",
  "steno-solver",
 ]

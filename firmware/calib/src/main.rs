@@ -10,6 +10,8 @@
 //! lykboard-calib profile ...  live sensitivity profiles (list, get, set, activate, save, defaults)
 //! lykboard-calib socd ...     SOCD pairs (get, set); see `profile` and `socd` in the usage text
 //! lykboard-calib brain ...    the brain (rev B): status, flash, recover, bootlog; `dict push`, `lexicon push` (brain.rs)
+//! lykboard-calib dict put ...  the brain's dictionary overlay: put, del, revert, get, list, overlay status / clear;
+//!                              `settings fingerprint` (dictsync.rs, docs/board-sync.md)
 //! ```
 //!
 //! Key names come from the same generated key table as the firmware; `info` warns when the board was built from a
@@ -41,6 +43,7 @@
 
 mod brain;
 mod config;
+mod dictsync;
 mod kc;
 mod keymaps;
 mod knobs;
@@ -83,6 +86,7 @@ commands:
   keymap ...   keymaps, layer ...  layer priorities, modtap ...  mod-tap settings, mode ...  key modes,
   taps         tap statistics, heartbeat  host heartbeat and switch state (below)
   brain ...    the brain (rev B): status, flash, recover, bootlog; dict push, lexicon push, unicode (below)
+  dict put|del|revert|get|list|overlay ...   live dictionary edits on the brain; settings fingerprint (below)
   leds ...     the key LEDs: get, on, off, set, save, defaults, test (below)
   radio ...    wireless board and dongle: status, pair, mode, hosts, host, pair-slot, forget-slot, forget, battery-leds (below)
   stream       print the live depth stream (analog data for a host program)
@@ -112,6 +116,7 @@ enum Command {
         json: bool,
     },
     Brain(brain::Cmd),
+    Sync(dictsync::Cmd),
     Leds(leds::Cmd),
     Knobs(knobs::Cmd),
     Config(config::Cmd),
@@ -142,6 +147,11 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             cmd: keymaps::parse(group, &args[1..])?,
             json: args.iter().any(|a| a == "--json"),
         });
+    }
+    if let Some(group @ ("dict" | "settings")) = args.first().map(String::as_str)
+        && dictsync::handles(group, args.get(1).map(String::as_str))
+    {
+        return dictsync::parse(group, &args[1..]).map(Command::Sync);
     }
     if let Some(group @ ("brain" | "dict" | "lexicon" | "unicode")) =
         args.first().map(String::as_str)
@@ -870,12 +880,13 @@ fn calibrate(b: &Board) -> Result<(), String> {
 fn run(cmd_: Command) -> Result<(), String> {
     if cmd_ == Command::Help {
         println!(
-            "{USAGE}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}",
+            "{USAGE}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}",
             radio::USAGE,
             profiles::USAGE,
             stroke::USAGE,
             keymaps::USAGE,
             brain::USAGE,
+            dictsync::USAGE,
             leds::USAGE,
             knobs::USAGE,
             config::USAGE
@@ -996,6 +1007,7 @@ fn run(cmd_: Command) -> Result<(), String> {
             stream(&b, every, millis as f32 / 1000.0, csv)?;
         }
         Command::Brain(cmd) => run_brain(&b, cmd)?,
+        Command::Sync(cmd) => print!("{}", dictsync::run(&b, &cmd)?),
         Command::Leds(cmd) => print!("{}", leds::run(&b, &cmd)?),
         Command::Knobs(cmd) => print!("{}", knobs::run(&b, &cmd)?),
         Command::Config(cmd) => print!("{}", config::run(&b, &cmd)?),
