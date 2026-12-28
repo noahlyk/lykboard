@@ -4,12 +4,23 @@
 //! character is `crate::unicode`'s decision, made when its turn comes ([`Typer::env`] as it is then); this module
 //! only plays the result.
 //!
-//! Everything is queued as steps; [`Typer::poll`] gives one keyboard report per call (the scan task calls it once a
-//! scan, so a tap is two reports, 250 us at 8 kHz) but only once the last report it gave has been taken by the USB
+//! Everything is queued as steps; [`Typer::poll`] gives one keyboard report per call (the scan task calls
+//! [`Typer::poll_paced`] once a scan, so a tap is two reports, a shifted one three, a millisecond each) but only once
+//! the last report it gave has been taken by the USB
 //! side: the report the scan task hands over is a latest-value signal, and a host polling every millisecond would
 //! never see the presses and releases written over in between. The same key twice in a row gets its release in
 //! between. While the typer has something going its report is the whole keyboard report, so keys held by hand
 //! (modifiers too) are up until it is done.
+//!
+//! A shifted character goes down with Shift and comes up before it (`Shift+A`, `Shift`, nothing), as a hand types
+//! it and as keymux's own typing does: a host remapper that decides a key at its release (keymux's mod-tap on `A`,
+//! the owner's home-row mods) sees Shift still down when it types the key. Released together, the kernel reports
+//! Shift up first (the modifier byte leads the report) and the remapper typed `a` for `A`.
+//!
+//! [`Typer::poll_paced`] gives at most one new report a millisecond: a remapper that grabs the board (keymux) reads
+//! it through the kernel's 64-event queue and paces its own output to 48 events in 15 ms; a board typing at the
+//! scan rate (8 kHz) outruns both, and what overflows is lost: dropped characters, and a release lost after the
+//! last key leaves it held, so the host repeats it (`A-------`).
 //!
 //! The brain counts the characters it asked to type; the screen gets what the typer spelled (`...` for `\u{2026}`,
 //! nothing for a character with no spelling), so the typer remembers how many characters each one made
@@ -109,6 +120,10 @@ pub struct Typer {
     last: NkroReport,
     /// Half-done tap: pressed, release next
     releasing: bool,
+    /// The modifiers of that tap, let up a report after its key
+    lifting: u8,
+    /// The millisecond [`Self::poll_paced`] last gave a new report in
+    stepped: Option<u32>,
     /// Reports left to wait
     pause: u16,
     /// A report was given and not yet seen taken (see [`Self::poll`])
@@ -148,6 +163,8 @@ impl Typer {
             held: NONE_DOWN,
             last: NONE_DOWN,
             releasing: false,
+            lifting: 0,
+            stepped: None,
             pause: 0,
             unconfirmed: false,
             waited: 0,
@@ -280,6 +297,23 @@ impl Typer {
         report
     }
 
+    /// [`Self::poll`], at most one new report in a millisecond (`ms`): a report already given this millisecond is
+    /// given again, and the queue waits for the next one (see the module notes).
+    pub fn poll_paced(&mut self, delivered: bool, ms: u32) -> Option<(NkroReport, Option<char>)> {
+        if delivered {
+            self.unconfirmed = false;
+        }
+        if !self.unconfirmed && self.stepped == Some(ms) && (self.running || !self.idle()) {
+            return Some((self.last, None));
+        }
+        let fresh = !self.unconfirmed;
+        let report = self.poll(delivered);
+        if fresh && report.is_some() {
+            self.stepped = Some(ms);
+        }
+        report
+    }
+
     const fn give(&mut self, r: NkroReport) -> (NkroReport, Option<char>) {
         self.last = r;
         (r, None)
@@ -287,8 +321,15 @@ impl Typer {
 
     fn advance(&mut self) -> Option<(NkroReport, Option<char>)> {
         if self.releasing {
-            self.releasing = false;
-            return Some(self.give(self.held));
+            // The key first, its modifiers a report later
+            let mut r = self.held;
+            if self.lifting != 0 {
+                r.0[0] |= self.lifting;
+                self.lifting = 0;
+            } else {
+                self.releasing = false;
+            }
+            return Some(self.give(r));
         }
         if self.pause > 0 {
             self.pause -= 1;
@@ -333,6 +374,7 @@ impl Typer {
                     r.0[0] |= mods;
                     r.set(usage);
                     self.releasing = true;
+                    self.lifting = mods & !self.held.0[0];
                 }
                 // A consumer control in a combination, with whatever modifiers are held
                 Op::Down(usage) if usage >= combo::MEDIA => {
@@ -418,6 +460,8 @@ impl Typer {
         self.len = 0;
         self.seq.clear();
         self.releasing = false;
+        self.lifting = 0;
+        self.stepped = None;
         self.pause = 0;
         self.unconfirmed = false;
         self.waited = 0;

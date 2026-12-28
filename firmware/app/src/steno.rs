@@ -251,7 +251,8 @@ pub fn restore_unicode_mode(mode: u8) {
 
 /// While the typer has something going, the keyboard report is its report. `delivered`: the report it gave last has
 /// been taken by the USB task (the reports are a latest-value signal: a press and release written over before the
-/// host polls are never seen), so the typer moves on only then. True when text arrived for a suspended host: it is
+/// host polls are never seen), so the typer moves on only then, and at most a report a millisecond (a remapper on
+/// the host, keymux, must keep up: `steno_hands::typing`). True when text arrived for a suspended host: it is
 /// dropped (typing it whenever the PC next wakes would put it who knows where), but the host is to be woken.
 pub fn typing(
     report: &mut NkroReport,
@@ -269,7 +270,7 @@ pub fn typing(
             return text;
         }
         s.typer.env.mods = report.0[0];
-        if let Some((r, unicode)) = s.typer.poll(delivered) {
+        if let Some((r, unicode)) = s.typer.poll_paced(delivered, ms) {
             *report = r;
             if s.typer.media() != 0 {
                 *consumer = s.typer.media();

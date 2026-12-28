@@ -117,16 +117,96 @@ fn text_types_as_us_qwerty_keys_with_a_release_between_repeats() {
     let (reports, _) = drain(&mut t);
     assert_eq!(typed(&reports), "Hello, World! (aa) 42_{x}");
     // Every key goes up before the next goes down: the "aa" is two taps
+    let keys = |r: &NkroReport| r.usages().filter(|&u| !k::is_modifier(u)).count();
     assert!(
         reports
             .windows(2)
-            .all(|w| w[0].usages().count() == 0 || w[1].usages().count() == 0)
+            .all(|w| keys(&w[0]) == 0 || keys(&w[1]) == 0)
     );
+    // A shifted key comes up a report before its Shift, as a hand lets go
+    for w in reports.windows(2) {
+        if keys(&w[0]) > 0 && w[0].contains(k::LSHIFT) {
+            assert!(keys(&w[1]) == 0 && w[1].contains(k::LSHIFT), "{w:?}");
+        }
+    }
     assert_eq!(
         reports.last().unwrap().usages().count(),
         0,
         "ends with every key up"
     );
+}
+
+/// What a host remapper with a mod-tap on `A` (keymux's `MT(KC_A, KC_LGUI)`, the owner's home-row mods) types
+/// from the reports: it holds `A` back at its press and types it at its release, with the Shift the host has then.
+/// The kernel reports a release of Shift and `A` together Shift first (the modifier byte leads the report).
+fn through_mod_tap(reports: &[NkroReport]) -> String {
+    let mut out = String::new();
+    let mut last = NkroReport::default();
+    for r in reports {
+        let shift = r.contains(k::LSHIFT);
+        for u in last
+            .usages()
+            .filter(|&u| !k::is_modifier(u) && !r.contains(u))
+        {
+            if u == k::A {
+                out.push(if shift { 'A' } else { 'a' });
+            }
+        }
+        for u in r
+            .usages()
+            .filter(|&u| !k::is_modifier(u) && !last.contains(u))
+        {
+            if u != k::A {
+                let c = (0u8..128).find(|&c| {
+                    ascii_key(c).is_some_and(|x| x & 0x7F == u && (x & 0x80 != 0) == shift)
+                });
+                out.push(c.map_or('?', char::from));
+            }
+        }
+        last = *r;
+    }
+    out
+}
+
+#[test]
+fn a_capital_survives_a_host_mod_tap_on_its_key() {
+    let mut t = Typer::new();
+    t.text(" A- AO-EU a").unwrap();
+    let (reports, _) = drain(&mut t);
+    assert_eq!(through_mod_tap(&reports), " A- AO-EU a");
+}
+
+#[test]
+fn paced_typing_gives_one_new_report_a_millisecond() {
+    let mut fast = Typer::new();
+    fast.text("AO- a").unwrap();
+    let (mut want, _) = drain(&mut fast);
+    want.dedup();
+    let mut t = Typer::new();
+    t.text("AO- a").unwrap();
+    // Eight scans a millisecond, every report taken at once: (ms, report) at each change
+    let mut changes: Vec<(u32, NkroReport)> = Vec::new();
+    let mut reports = Vec::new();
+    for scan in 0..1000u32 {
+        let ms = scan / 8;
+        match t.poll_paced(true, ms) {
+            Some((r, _)) => {
+                if reports.last() != Some(&r) {
+                    changes.push((ms, r));
+                }
+                reports.push(r);
+            }
+            None if t.idle() => break,
+            None => {}
+        }
+    }
+    let got: Vec<NkroReport> = changes.iter().map(|&(_, r)| r).collect();
+    assert_eq!(got, want, "the same reports in the same order");
+    assert!(
+        changes.windows(2).all(|w| w[0].0 != w[1].0),
+        "two new reports in one millisecond"
+    );
+    assert_eq!(typed(&reports), "AO- a");
 }
 
 #[test]
