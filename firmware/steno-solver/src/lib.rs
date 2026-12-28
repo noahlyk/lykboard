@@ -75,8 +75,8 @@ pub fn crc32(data: &[u8]) -> u32 {
     !crc
 }
 
-/// keymux's stroke bits (`S-` bit 0 ... `#` bit 22, lyk's `+` bit 23 and `~` bit 24) as the solver's (`#` bit 0,
-/// every key one bit higher, `+` and `~` where they are).
+/// keymux's stroke bits (`S-` bit 0 ... `#` bit 22, lyk's `+` bit 23 and `ə` bit 24) as the solver's (`#` bit 0,
+/// every key one bit higher, `+` and `ə` where they are).
 pub const fn from_host(bits: u32) -> u32 {
     ((bits & 0x3F_FFFF) << 1) | ((bits >> 22) & 1) | (bits & (3 << 23))
 }

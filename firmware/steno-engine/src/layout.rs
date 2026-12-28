@@ -1,7 +1,7 @@
 //! Stroke bits and Plover's steno notation, as keymux's default layout has them.
 //!
 //! Bits: `S- T- K- P- W- H- R-` 0-6, `A- O-` 7-8, `*` 9, `-E -U` 10-11, `-F -R -P -B -L -G -T -S -D -Z` 12-21,
-//! `#` 22, then the layout's extra keys (lyk: `+` 23, `~` 24). Ported from `keymux/src/steno/layout.rs`
+//! `#` 22, then the layout's extra keys (lyk: `+` 23, `ə` 24). Ported from `keymux/src/steno/layout.rs`
 //! (`Layout::plover`, `parse_stroke_bits`, `parse_strokes`, `render_stroke`, `render_raw_stroke`).
 
 use alloc::string::String;
@@ -41,7 +41,7 @@ pub const UNDO_STROKE: u32 = STAR;
 /// `-Z`, `-D`, `-S`, `-G`: the suffix keys, in the order Plover tries them.
 pub const SUFFIX_KEYS: [u32; 4] = [1 << 21, 1 << 20, 1 << 19, 1 << 17];
 
-/// Plover's layout, with the extra keys a theory adds after the number key (lyk: `+` and `~`).
+/// Plover's layout, with the extra keys a theory adds after the number key (lyk: `+` and `ə`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Layout {
     pub extra: Vec<char>,
@@ -53,10 +53,11 @@ impl Layout {
         Self { extra: Vec::new() }
     }
 
-    /// lyk's: the join key `+` (bit 23) and the spelling key `~` (bit 24).
+    /// lyk's, as its keymux config has them (`extra_keys: ['+', 'ə']`): the join key `+` (bit 23) and the vowel key
+    /// `ə` (bit 24, the old spelling key `~`).
     pub fn lyk() -> Self {
         Self {
-            extra: alloc::vec!['+', '~'],
+            extra: alloc::vec!['+', 'ə'],
         }
     }
 
