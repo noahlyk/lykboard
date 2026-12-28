@@ -1,0 +1,21 @@
+# The board's steno against keymux's, stroke for stroke (see src/main.rs). Its own workspace, built by hand: it needs
+# keymux's source beside this repository (`../keymux` from the repo root), which CI and the firmware never have.
+[package]
+name = "steno-diff"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+keymux = { path = "../../../../keymux", default-features = false }
+steno-engine = { path = "../../steno-engine", features = ["std"] }
+steno-solver = { path = "../../steno-solver", features = ["std"] }
+steno-brain-tools = { path = "../../brain-tools" }
+steno-brain-core = { path = "../../brain-core" }
+
+[profile.release]
+opt-level = 2
+codegen-units = 16
+
+[workspace]
