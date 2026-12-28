@@ -182,6 +182,19 @@ fn an_answer_to_other_parameters_is_not_this_requests_answer() {
     let ask = Request::KeyStatus { first: 8 }.encode();
     assert!(answers(&ask, &status(8)));
     assert!(!answers(&ask, &status(48)), "another program's page");
+    // a wipe's Ack names its key, so another program's wipe of another key is not ours
+    let wipe = |detail| {
+        Response::Ack {
+            cmd: cmd::CAL_WIPE,
+            status: Status::Ok,
+            detail,
+        }
+        .encode()
+    };
+    let one = Request::CalWipe { key: Some(12) }.encode();
+    assert!(answers(&one, &wipe(12)) && !answers(&one, &wipe(0xFF)));
+    let all = Request::CalWipe { key: None }.encode();
+    assert!(answers(&all, &wipe(0xFF)) && !answers(&all, &wipe(12)));
     // a refusal repeats no parameters, and another command is never the answer
     let refused = Response::Ack {
         cmd: cmd::KEY_STATUS,

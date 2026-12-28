@@ -26,6 +26,7 @@ h2 { font-size: 1.1rem; margin: 24px 0 8px; }
 p { margin: 8px 0; }
 .muted { color: var(--muted); }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 10px 0; }
+[hidden] { display: none !important; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -60,6 +61,11 @@ svg#map, svg#map * { user-select: none; -webkit-user-select: none; }
 table { border-collapse: collapse; width: 100%; font-size: .85rem; font-variant-numeric: tabular-nums; }
 th, td { text-align: right; padding: 2px 8px; border-bottom: 1px solid var(--line); }
 th:first-child, td:first-child, th:last-child, td:last-child { text-align: left; }
+#table th:nth-child(9), #table td:nth-child(9) { text-align: left; }
+#keylearn { margin: 8px 0; }
+#wipekeyctl { margin-bottom: 8px; }
+#table th { white-space: nowrap; }
+#table th, #table td { padding: 2px 6px; }
 .scroll { max-height: 420px; overflow: auto; }
 pre#log { margin: 0; max-height: 180px; overflow: auto; font-size: .8rem; white-space: pre-wrap; }
 progress { width: 100%; height: 10px; }
@@ -94,6 +100,12 @@ progress { width: 100%; height: 10px; }
   <svg id="map" role="img" aria-label="key map"></svg>
   <p class="legend muted" id="legend"></p>
   <p id="keyinfo" class="muted">Click a key for its numbers; click it again or press Esc to let go.</p>
+  <dl id="keylearn" hidden></dl>
+  <div id="wipekeyctl" class="row" hidden>
+    <button id="wipekey">Wipe this key</button>
+    <span id="wipekeynote" class="muted"></span>
+    <button id="wipekeyno" hidden>Keep it</button>
+  </div>
   <div id="keyctl" class="row" hidden>
     <label><input type="checkbox" id="noswitch"> No switch fitted</label>
     <span id="noswitchnote" class="muted"></span>
@@ -110,6 +122,13 @@ progress { width: 100%; height: 10px; }
 <div class="card">
   <h2 style="margin-top:0">Calibration per key</h2>
   <p id="summary" class="muted">Connect to fill this in (it follows the board live).</p>
+  <p id="learnsummary" class="muted" hidden></p>
+  <p class="muted">The board learns each key from your typing and locks it in by itself. Noise and held are LSB peak to peak; click a key for millimetres. Wiping sends a key back to learning (stored at once).</p>
+  <div id="wipeallctl" class="row" hidden>
+    <button id="wipeall">Wipe all keys</button>
+    <span id="wipeallnote" class="muted"></span>
+    <button id="wipeallno" hidden>Keep them</button>
+  </div>
   <div class="scroll"><table id="table"></table></div>
 </div>
 
@@ -149,6 +168,9 @@ const pct = (v) => (v / 10).toFixed(1) + ' %';
 let device = null, board = null, busy = false, cancel = false, poller = null, dm = null, dirty = true, connector = null, inputHandler = null;
 let statuses = null, profile = null, selected = -1, mode = 'idle', progressDone = [];
 let layerNow = null, legend = null, extras = null, ploverNow, infoNow = null;
+// what each key has learned (LearnStatus; null: not read, or the firmware has none), the wipe waiting for its second
+// click (a key index, 'all', or null) and whether one is being sent
+let learn = null, wipeAsk = null, wiping = false;
 const els = [];
 const timers = { setInterval: (f, ms) => setInterval(f, ms), clearInterval: (id) => clearInterval(id) };
 const timeoutS = K.dry_timeout_ms / 1000;
@@ -214,7 +236,7 @@ function setLegend(e, k, l) {
   e.tip.textContent = full;
 }
 // A click selects a key, the same key again lets go, another key switches; Esc and the empty space let go.
-function select(i) { selected = lib.nextSelection(selected, i); dirty = true; describe(selected); }
+function select(i) { selected = lib.nextSelection(selected, i); if (wipeAsk !== 'all') wipeAsk = null; dirty = true; describe(selected); }
 
 // Paints every key for the current mode: live depth, calibration progress, or the result.
 // Only what changed is written to the page. Called from the animation frame (one paint per frame at most).
@@ -277,6 +299,8 @@ function renderDry() {
 const CLICK_HINT = 'Click a key for its numbers; click it again or press Esc to let go.';
 function describe(i) {
   renderKeyCtl(i);
+  renderLearn(i);
+  renderWipe();
   if (i < 0) { $('keyinfo').textContent = CLICK_HINT; return; }
   let t = keyName(i) + ': ';
   if (!statuses) { $('keyinfo').textContent = t + 'no status read yet.'; return; }
@@ -289,8 +313,6 @@ function describe(i) {
   else t += 'raw ' + s.raw + ', rest ' + s.rest + ', bottom ' + s.bottom + ', span ' + c.span + ', rest noise ' + s.noise +
     ', held-down noise ' + (s.noise_bottom ? s.noise_bottom : 'not measured') + ', margin to the rail ' + c.margin +
     '.' + (c.notes.length ? ' ' + lib.noteText(c.notes) : '');
-  // Learner state (flag bits 6-7) and millimetres: shown once the firmware reports them (K.learn_conf_names, K.key_status_mm).
-  if (K.learn_conf_names && c.learned && K.learn_conf_names[c.conf]) t += ' Learner: ' + K.learn_conf_names[c.conf] + '.';
   if (legend) t += ' Does now: ' + (legend[i].label || '(nothing)') + ' (' + lib.layerName(legend[i].layer) + ' layer).';
   if (profile && profile.keys[i]) {
     const p = profile.keys[i];
@@ -299,6 +321,67 @@ function describe(i) {
   }
   $('keyinfo').textContent = t;
 }
+
+// ---- what the selected key has learned, and the wipe buttons (a second click on the same button confirms; no dialog)
+let learnShown = '';
+function renderLearn(i) {
+  const dl = $('keylearn');
+  const e = i >= 0 && learn && statuses ? learn.keys[i] : null;
+  if (dl.hidden !== !e) dl.hidden = !e;
+  if (!e) return;
+  const r = lib.learnRows(statuses[i], e);
+  const sig = JSON.stringify(r);
+  if (sig === learnShown && dl.children.length) return;
+  learnShown = sig;
+  dl.innerHTML = r.map(() => '<dt></dt><dd></dd>').join('');
+  r.forEach((row, n) => { dl.children[2 * n].textContent = row[0]; dl.children[2 * n + 1].textContent = row[1]; });
+}
+function setButton(id, label, shown) {
+  const b = $(id);
+  if (b.textContent !== label) b.textContent = label;
+  if (b.hidden !== !shown) b.hidden = !shown;
+  if (b.disabled !== wiping) b.disabled = wiping;
+}
+function renderWipe() {
+  const ok = !!board && !!learn && !busy;
+  if (!ok) wipeAsk = null;
+  const keyOk = ok && selected >= 0;
+  if ($('wipekeyctl').hidden !== !keyOk) $('wipekeyctl').hidden = !keyOk;
+  if ($('wipeallctl').hidden !== !ok) $('wipeallctl').hidden = !ok;
+  if (!ok) return;
+  const one = keyOk && wipeAsk === selected, all = wipeAsk === 'all';
+  if (keyOk) {
+    setButton('wipekey', one ? 'Yes, wipe ' + keys[selected].id : 'Wipe this key', true);
+    setButton('wipekeyno', 'Keep it', one);
+    const note = !one ? '' : keyName(selected) + ' learns again from your next presses' +
+      (statuses && lib.keyCal(statuses[selected]).noSwitch ? ' and loses its "no switch" mark' : '') + '.';
+    if ($('wipekeynote').textContent !== note) $('wipekeynote').textContent = note;
+  }
+  setButton('wipeall', all ? 'Yes, wipe all ' + K.num_keys + ' keys' : 'Wipe all keys', true);
+  setButton('wipeallno', 'Keep them', all);
+  const note = all ? 'Every stored calibration, spring speed and "no switch" mark is erased; the keys learn again from your typing.' : '';
+  if ($('wipeallnote').textContent !== note) $('wipeallnote').textContent = note;
+}
+// what: a key index or 'all'. The first click asks, the second sends.
+async function wipeClick(what) {
+  if (!board || wiping || busy || (what !== 'all' && what < 0)) return;
+  if (wipeAsk !== what) { wipeAsk = what; dirty = true; renderWipe(); return; }
+  wipeAsk = null; wiping = true; dirty = true; renderWipe();
+  try {
+    await lib.wipe(board, what === 'all' ? null : what);
+    log((what === 'all' ? 'Every key' : keyName(what)) + ' wiped: learning again (stored).');
+    statuses = await board.statuses();
+    learn = await board.learn();
+    renderTable(true);
+    showError('');
+  } catch (e) { showError('Wipe: ' + (e.message || e)); }
+  wiping = false; dirty = true;
+}
+const wipeKeep = () => { wipeAsk = null; dirty = true; renderWipe(); };
+$('wipekey').addEventListener('click', () => wipeClick(selected));
+$('wipeall').addEventListener('click', () => wipeClick('all'));
+$('wipekeyno').addEventListener('click', wipeKeep);
+$('wipeallno').addEventListener('click', wipeKeep);
 
 // ---- the tables
 function renderInfo(i) {
@@ -328,10 +411,10 @@ function renderTable(force) {
   tableAt = nowMs;
   const t = $('table');
   if (!rows) {
-    t.innerHTML = '<tr><th>key</th><th>raw</th><th>rest</th><th>bottom</th><th>span</th><th>noise</th><th>held</th><th>margin</th><th>flags</th></tr>';
+    t.innerHTML = '<tr><th>key</th><th>raw</th><th>rest</th><th>bottom</th><th>span</th><th>noise</th><th>held</th><th>margin</th><th>state</th><th>travel mm</th><th>spring mm/s</th><th>flags</th></tr>';
     rows = statuses.map((_, i) => {
       const tr = document.createElement('tr');
-      tr.innerHTML = '<td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>';
+      tr.innerHTML = '<td></td>'.repeat(12);
       tr.children[0].textContent = keyName(i);
       tr.addEventListener('click', () => select(i));
       t.appendChild(tr);
@@ -360,6 +443,12 @@ function renderTable(force) {
       cells = [s.raw, s.rest, s.bottom, c.span, s.noise, s.noise_bottom, c.margin];
     } else if (c.learned || c.noSwitch) cells = [s.raw, s.rest, s.bottom, c.span, '-', '-', '-'];
     else cells = [s.raw, s.rest, '-', '-', '-', '-', '-'];
+    const e = learn ? learn.keys[i] : null;
+    // the learner's noise is the live measurement (LSB, saturating at 255)
+    if (e && e.rest_noise) cells[4] = e.rest_noise;
+    if (e && e.bottom_noise) cells[5] = e.bottom_noise;
+    const now = lib.travelNow(s);
+    cells.push(e ? lib.learnWords(e) : '-', now === null ? '-' : now, e && e.spring ? lib.springMm(e.spring) : '-');
     cells.push(flags.join(' '));
     cells.forEach((v, n) => { const td = rows[i][n + 1]; const txt = String(v); if (td.textContent !== txt) td.textContent = txt; });
   });
@@ -374,6 +463,9 @@ function renderTable(force) {
   const dis = statuses.map((x, i) => (x.flags & K.flag.DISABLED ? i : -1)).filter((i) => i >= 0);
   if (dis.length) s += ' DISABLED, no working sensor found: ' + dis.map(keyName).join(', ') + '. These keys type nothing; check their sensor and solder, then calibrate again.';
   if ($('summary').textContent !== s) $('summary').textContent = s;
+  const ls = learn ? lib.learnSummary(learn.keys, learn.median, keyName) : '';
+  if ($('learnsummary').hidden !== !ls) $('learnsummary').hidden = !ls;
+  if ($('learnsummary').textContent !== ls) $('learnsummary').textContent = ls;
 }
 
 function renderProfile() {
@@ -431,7 +523,7 @@ function lost(e) {
   if (dm) { dm.abandon(); dm = null; }
   if (device && inputHandler) device.removeEventListener('inputreport', inputHandler);
   const d = device;
-  board = null; device = null; busy = false; inputHandler = null;
+  board = null; device = null; busy = false; inputHandler = null; learn = null;
   if (d && d.opened) d.close().catch(() => {});
   if (connector) connector.detached();
   mode = 'idle';
@@ -457,6 +549,7 @@ function startPoller() {
   if (poller) poller.stop();
   const p = new lib.Poller(board, { sleep: (ms) => new Promise((r) => setTimeout(r, ms)), now: () => Date.now() }, {
     status: (st) => { statuses = st; mode = 'live'; renderTable(); dirty = true; },
+    learn: (l) => { learn = l; renderTable(); dirty = true; },
     layers: (l) => { layerNow = l; renderLayers(); updateLegend(); },
     keymaps: (slot, maps) => { keymapsNow = maps; keymapSlot = slot; updateLegend(); },
     info: (i) => { infoNow = i; renderInfo(i); renderSettings(); },
@@ -517,7 +610,7 @@ async function disconnect() {
   dm = null;
   const d = device;
   if (d && inputHandler) d.removeEventListener('inputreport', inputHandler);
-  board = null; device = null; inputHandler = null; layerNow = null; legend = null;
+  board = null; device = null; inputHandler = null; layerNow = null; legend = null; learn = null;
   if (d && d.opened) d.close().catch(() => {});
   setState('not connected', 'muted');
   buttons(); renderLayers(); renderSettings();

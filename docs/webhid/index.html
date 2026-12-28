@@ -26,6 +26,7 @@ h2 { font-size: 1.1rem; margin: 24px 0 8px; }
 p { margin: 8px 0; }
 .muted { color: var(--muted); }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 10px 0; }
+[hidden] { display: none !important; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -60,6 +61,11 @@ svg#map, svg#map * { user-select: none; -webkit-user-select: none; }
 table { border-collapse: collapse; width: 100%; font-size: .85rem; font-variant-numeric: tabular-nums; }
 th, td { text-align: right; padding: 2px 8px; border-bottom: 1px solid var(--line); }
 th:first-child, td:first-child, th:last-child, td:last-child { text-align: left; }
+#table th:nth-child(9), #table td:nth-child(9) { text-align: left; }
+#keylearn { margin: 8px 0; }
+#wipekeyctl { margin-bottom: 8px; }
+#table th { white-space: nowrap; }
+#table th, #table td { padding: 2px 6px; }
 .scroll { max-height: 420px; overflow: auto; }
 pre#log { margin: 0; max-height: 180px; overflow: auto; font-size: .8rem; white-space: pre-wrap; }
 progress { width: 100%; height: 10px; }
@@ -94,6 +100,12 @@ progress { width: 100%; height: 10px; }
   <svg id="map" role="img" aria-label="key map"></svg>
   <p class="legend muted" id="legend"></p>
   <p id="keyinfo" class="muted">Click a key for its numbers; click it again or press Esc to let go.</p>
+  <dl id="keylearn" hidden></dl>
+  <div id="wipekeyctl" class="row" hidden>
+    <button id="wipekey">Wipe this key</button>
+    <span id="wipekeynote" class="muted"></span>
+    <button id="wipekeyno" hidden>Keep it</button>
+  </div>
   <div id="keyctl" class="row" hidden>
     <label><input type="checkbox" id="noswitch"> No switch fitted</label>
     <span id="noswitchnote" class="muted"></span>
@@ -110,6 +122,13 @@ progress { width: 100%; height: 10px; }
 <div class="card">
   <h2 style="margin-top:0">Calibration per key</h2>
   <p id="summary" class="muted">Connect to fill this in (it follows the board live).</p>
+  <p id="learnsummary" class="muted" hidden></p>
+  <p class="muted">The board learns each key from your typing and locks it in by itself. Noise and held are LSB peak to peak; click a key for millimetres. Wiping sends a key back to learning (stored at once).</p>
+  <div id="wipeallctl" class="row" hidden>
+    <button id="wipeall">Wipe all keys</button>
+    <span id="wipeallnote" class="muted"></span>
+    <button id="wipeallno" hidden>Keep them</button>
+  </div>
   <div class="scroll"><table id="table"></table></div>
 </div>
 
@@ -133,7 +152,7 @@ progress { width: 100%; height: 10px; }
 <div class="card"><pre id="log"></pre></div>
 </main>
 
-<script type="application/json" id="data">{"K":{"action_kind":{"BOOTLOADER":7,"CMD":16,"CONSUMER":4,"FN":5,"GAME_MODE":19,"KEY":2,"KEY_MODS":3,"KNOB":21,"LED":20,"MO":10,"MOD_TAP":13,"MOUSE":9,"MOUSE_LAYER":6,"NO_OP":1,"ONE_SHOT":15,"PROFILE":17,"SOCD":18,"TAP_DANCE":14,"TG":11,"TO":12,"TOGGLE_WASD":8,"TRANSPARENT":0},"actions_per_report":14,"adc_max":4095,"bitmap_bytes":10,"clip_margin":16,"cmd":{"CAL_ABORT":20,"CAL_NO_SWITCH":22,"CAL_PRESS":17,"CAL_PROGRESS":18,"CAL_REST":16,"CAL_SAVE":19,"CAL_SAVE_DONE":21,"DRY":109,"GET_EXTRAS":72,"GET_KEYMAP":99,"GET_KEY_MODES":105,"GET_LAYERS":101,"GET_PROFILE":66,"GET_SOCD":67,"GET_STROKE":77,"HOST_HEARTBEAT":98,"INFO":1,"KEY_STATUS":2,"PROFILE_INFO":64,"SAVE_PROFILE":70,"SET_EXTRAS":73,"SET_KEY_MODES":106,"SET_KEY_PARAMS":68,"SET_SOCD":69},"dry_timeout_ms":2000,"echoes":[[2,[[1,2]]],[86,[[1,2]]],[66,[[1,2],[2,3]]],[67,[[1,2],[2,3]]],[72,[[1,2]]],[74,[[1,2],[2,3]]],[77,[[1,2]]],[79,[[1,2],[2,3]]],[83,[[1,3]]],[99,[[1,2],[2,3],[3,4]]],[101,[[1,2]]],[103,[[1,2]]],[105,[[1,2]]],[107,[[1,2]]],[208,[[1,2]]],[212,[[1,2]]]],"events_first":112,"events_last":127,"field_all":127,"flag":{"CALIBRATED":2,"CLIPPING":4,"DISABLED":16,"LEARNED":32,"NOISY":8,"PRESSED":1},"flag2":{"NO_SWITCH":1},"heartbeat_timeout_ms":3000,"held_noisy_pm":100,"if_vendor":2,"key_mode":{"normal":0,"raw":2,"stream":1},"key_params_len":13,"key_status_entry":14,"keys_per_profile_read":4,"keys_per_status":4,"layer_hold":240,"layer_names":["base","fn","mouse","nav","nohrm","cmd"],"max_socd_pairs":8,"min_span":200,"no_switch":{"bottom_mv":400,"margin":64,"rest_mv":1500},"noisy_rest_p2p":48,"num_keys":76,"num_layers":6,"num_slots":4,"page_error_text":["calibrated","page too short","not calibrated (page erased)","page has a bad magic number","page from another firmware version","page for another key count","page for another mux mapping (board revision)","page CRC mismatch (corrupt)","page has an implausible key entry","unknown"],"phase":{"Done":4,"Idle":0,"Press":3,"Rest":1,"RestDone":2},"pid_app":1,"plover":{"descriptor":"0650ff0a564ca1028550250175019540050a1900293f8102c0","interface":7,"key_names":["S1-","T-","K-","P-","W-","H-","R-","A-","O-","*1","-E","-U","-F","-R","-P","-B","-L","-G","-T","-S","-D","-Z","#1","S2-","*2","*3","*4","#2","#3","#4","#5","#6","#7","#8","#9","#A","#B","#C","X1","X2","X3","X4","X5","X6","X7","X8","X9","X10","X11","X12","X13","X14","X15","X16","X17","X18","X19","X20","X21","X22","X23","X24","X25","X26"],"map":[["R4C2","S1-"],["R3C3","T-"],["R4C3","K-"],["R3C4","P-"],["R4C4","W-"],["R3C5","H-"],["R4C5","R-"],["T1","A-"],["T2","O-"],["T3","-E"],["T4","-U"],["R3C7","*1"],["R4C7","*2"],["R3C8","-F"],["R4C8","-R"],["R3C9","-P"],["R4C9","-B"],["R3C10","-L"],["R4C10","-G"],["R3C11","-T"],["R4C11","-S"],["R3C12","-D"],["R4C12","-Z"],["R2C2","#1"],["R2C3","#2"],["R2C4","#3"],["R2C5","#4"],["R2C6","#5"],["R2C7","#6"],["R2C8","#7"],["R2C9","#8"],["R2C10","#9"],["R2C11","#A"],["R5C2","#B"],["R3C6","X1"],["R4C6","X2"],["R3C2","X3"]],"modes":["off","mirror","machine"],"report_id":80,"report_len":9,"usage":19542,"usage_page":65360},"protocol_version":10,"report_len":64,"slot_names":["gaming","typing","steno","raw"],"socd_modes":["off","neutral","last","first","depth"],"status_names":["Ok","UnknownCommand","WrongPhase","KeysMissing","FlashError","BadArgument","BadSlot","BadKey","BadParams","BadPair","BadSocd","BadExtras","Overridden","BadAction","BadLayer","NoBrain","Busy","BrainRefused","Timeout"],"steno_keys":["","","","","","","","","","","","","","","#","#","#","#","#","#","#","#","#","#","","","","\u0259","T-","P-","H-","+","*","-F","-P","-L","-T","-D","","","S-","K-","W-","R-","+","*","-R","-B","-G","-S","-Z","","","#","","","","","","","","","","","","","","","","","","","A","O","E","U"],"table_hash":3314177678,"travel_full":1000,"usage":1,"usage_page":65280,"vid":4617,"wasd_modes":["digital","analog"],"max_skipped":8,"skip_after_s":30,"give_up_after_s":120,"rest_wait_s":3,"last_key_lean_ms":1500,"key_ids":["R1C1","R1C2","R1C3","R1C4","R1C5","R1C6","R1C7","R1C8","R1C9","R1C10","R1C11","R1C12","R1C13","R2C1","R2C2","R2C3","R2C4","R2C5","R2C6","R2C7","R2C8","R2C9","R2C10","R2C11","R2C12","R2C13","R3C1","R3C2","R3C3","R3C4","R3C5","R3C6","R3C7","R3C8","R3C9","R3C10","R3C11","R3C12","R3C13","R4C1","R4C2","R4C3","R4C4","R4C5","R4C6","R4C7","R4C8","R4C9","R4C10","R4C11","R4C12","R4C13","R5C1","R5C2","R5C3","R5C4","R5C5","R5C6","R5C7","R5C8","R5C9","R5C10","R5C11","R5C12","R5C13","R6C1","R6C12","R6C2","R6C11","R6C3","R6C10","R6C13","T1","T2","T3","T4"]},"layout":{"pitch":19.29,"keycap":18.29,"area":{"width":250.76999999999998,"height":128.264},"keys":[{"id":"R1C1","base":"Base","x":9.645,"y":9.645,"rot":0},{"id":"R1C2","base":"F1","x":28.935,"y":9.645,"rot":0},{"id":"R1C3","base":"F2","x":48.225,"y":9.645,"rot":0},{"id":"R1C4","base":"F3","x":67.515,"y":9.645,"rot":0},{"id":"R1C5","base":"F4","x":86.805,"y":9.645,"rot":0},{"id":"R1C6","base":"F5","x":106.095,"y":9.645,"rot":0},{"id":"R1C7","base":"F6","x":125.385,"y":9.645,"rot":0},{"id":"R1C8","base":"F7","x":144.675,"y":9.645,"rot":0},{"id":"R1C9","base":"F8","x":163.965,"y":9.645,"rot":0},{"id":"R1C10","base":"F9","x":183.255,"y":9.645,"rot":0},{"id":"R1C11","base":"F10","x":202.545,"y":9.645,"rot":0},{"id":"R1C12","base":"F11","x":221.835,"y":9.645,"rot":0},{"id":"R1C13","base":"Steno","x":241.125,"y":9.645,"rot":0},{"id":"R2C1","base":"`","x":9.645,"y":28.935,"rot":0},{"id":"R2C2","base":"1","x":28.935,"y":28.935,"rot":0},{"id":"R2C3","base":"2","x":48.225,"y":28.935,"rot":0},{"id":"R2C4","base":"3","x":67.515,"y":28.935,"rot":0},{"id":"R2C5","base":"4","x":86.805,"y":28.935,"rot":0},{"id":"R2C6","base":"5","x":106.095,"y":28.935,"rot":0},{"id":"R2C7","base":"6","x":125.385,"y":28.935,"rot":0},{"id":"R2C8","base":"7","x":144.675,"y":28.935,"rot":0},{"id":"R2C9","base":"8","x":163.965,"y":28.935,"rot":0},{"id":"R2C10","base":"9","x":183.255,"y":28.935,"rot":0},{"id":"R2C11","base":"0","x":202.545,"y":28.935,"rot":0},{"id":"R2C12","base":"-","x":221.835,"y":28.935,"rot":0},{"id":"R2C13","base":"=","x":241.125,"y":28.935,"rot":0},{"id":"R3C1","base":"Mouse","x":9.645,"y":48.225,"rot":0},{"id":"R3C2","base":"Q","x":28.935,"y":48.225,"rot":0},{"id":"R3C3","base":"W","x":48.225,"y":48.225,"rot":0},{"id":"R3C4","base":"E","x":67.515,"y":48.225,"rot":0},{"id":"R3C5","base":"R","x":86.805,"y":48.225,"rot":0},{"id":"R3C6","base":"T","x":106.095,"y":48.225,"rot":0},{"id":"R3C7","base":"Y","x":125.385,"y":48.225,"rot":0},{"id":"R3C8","base":"U","x":144.675,"y":48.225,"rot":0},{"id":"R3C9","base":"I","x":163.965,"y":48.225,"rot":0},{"id":"R3C10","base":"O","x":183.255,"y":48.225,"rot":0},{"id":"R3C11","base":"P","x":202.545,"y":48.225,"rot":0},{"id":"R3C12","base":"[","x":221.835,"y":48.225,"rot":0},{"id":"R3C13","base":"]","x":241.125,"y":48.225,"rot":0},{"id":"R4C1","base":"Esc","x":9.645,"y":67.515,"rot":0},{"id":"R4C2","base":"A","x":28.935,"y":67.515,"rot":0},{"id":"R4C3","base":"S","x":48.225,"y":67.515,"rot":0},{"id":"R4C4","base":"D","x":67.515,"y":67.515,"rot":0},{"id":"R4C5","base":"F","x":86.805,"y":67.515,"rot":0},{"id":"R4C6","base":"G","x":106.095,"y":67.515,"rot":0},{"id":"R4C7","base":"H","x":125.385,"y":67.515,"rot":0},{"id":"R4C8","base":"J","x":144.675,"y":67.515,"rot":0},{"id":"R4C9","base":"K","x":163.965,"y":67.515,"rot":0},{"id":"R4C10","base":"L","x":183.255,"y":67.515,"rot":0},{"id":"R4C11","base":";","x":202.545,"y":67.515,"rot":0},{"id":"R4C12","base":"'","x":221.835,"y":67.515,"rot":0},{"id":"R4C13","base":"\\","x":241.125,"y":67.515,"rot":0},{"id":"R5C1","base":"Shift","x":9.645,"y":86.805,"rot":0},{"id":"R5C2","base":"Z","x":28.935,"y":86.805,"rot":0},{"id":"R5C3","base":"X","x":48.225,"y":86.805,"rot":0},{"id":"R5C4","base":"C","x":67.515,"y":86.805,"rot":0},{"id":"R5C5","base":"V","x":86.805,"y":86.805,"rot":0},{"id":"R5C6","base":"B","x":106.095,"y":86.805,"rot":0},{"id":"R5C7","base":"N","x":125.385,"y":86.805,"rot":0},{"id":"R5C8","base":"M","x":144.675,"y":86.805,"rot":0},{"id":"R5C9","base":",","x":163.965,"y":86.805,"rot":0},{"id":"R5C10","base":".","x":183.255,"y":86.805,"rot":0},{"id":"R5C11","base":"/","x":202.545,"y":86.805,"rot":0},{"id":"R5C12","base":"Shift","x":221.835,"y":86.805,"rot":0},{"id":"R5C13","base":"PgUp","x":241.125,"y":86.805,"rot":0},{"id":"R6C1","base":"Ctrl","x":9.645,"y":106.095,"rot":0},{"id":"R6C12","base":"Ctrl","x":221.835,"y":106.095,"rot":0},{"id":"R6C2","base":"Super","x":28.935,"y":106.095,"rot":0},{"id":"R6C11","base":"Fn","x":202.545,"y":106.095,"rot":0},{"id":"R6C3","base":"Alt","x":48.225,"y":106.095,"rot":0},{"id":"R6C10","base":"Alt","x":183.255,"y":106.095,"rot":0},{"id":"R6C13","base":"PgDn","x":241.125,"y":106.095,"rot":0},{"id":"T1","base":"Space","x":85.261,"y":109.945,"rot":20},{"id":"T2","base":"Enter","x":103.388,"y":116.543,"rot":20},{"id":"T3","base":"Del","x":128.092,"y":116.543,"rot":-20},{"id":"T4","base":"Bksp","x":146.219,"y":109.945,"rot":-20}]}}</script>
+<script type="application/json" id="data">{"K":{"action_kind":{"BOOTLOADER":7,"CMD":16,"CONSUMER":4,"FN":5,"GAME_MODE":19,"KEY":2,"KEY_MODS":3,"KNOB":21,"LED":20,"MO":10,"MOD_TAP":13,"MOUSE":9,"MOUSE_LAYER":6,"NO_OP":1,"ONE_SHOT":15,"PROFILE":17,"SOCD":18,"TAP_DANCE":14,"TG":11,"TO":12,"TOGGLE_WASD":8,"TRANSPARENT":0},"actions_per_report":14,"adc_max":4095,"bitmap_bytes":10,"clip_margin":16,"cmd":{"CAL_ABORT":20,"CAL_NO_SWITCH":22,"CAL_PRESS":17,"CAL_PROGRESS":18,"CAL_REST":16,"CAL_SAVE":19,"CAL_SAVE_DONE":21,"CAL_WIPE":87,"DRY":109,"GET_EXTRAS":72,"GET_KEYMAP":99,"GET_KEY_MODES":105,"GET_LAYERS":101,"GET_PROFILE":66,"GET_SOCD":67,"GET_STROKE":77,"HOST_HEARTBEAT":98,"INFO":1,"KEY_STATUS":2,"LEARN_STATUS":86,"PROFILE_INFO":64,"SAVE_PROFILE":70,"SET_EXTRAS":73,"SET_KEY_MODES":106,"SET_KEY_PARAMS":68,"SET_SOCD":69},"dry_timeout_ms":2000,"echoes":[[2,[[1,2]]],[86,[[1,2]]],[87,[[1,2]]],[66,[[1,2],[2,3]]],[67,[[1,2],[2,3]]],[72,[[1,2]]],[74,[[1,2],[2,3]]],[77,[[1,2]]],[79,[[1,2],[2,3]]],[83,[[1,3]]],[99,[[1,2],[2,3],[3,4]]],[101,[[1,2]]],[103,[[1,2]]],[105,[[1,2]]],[107,[[1,2]]],[208,[[1,2]]],[212,[[1,2]]]],"events_first":112,"events_last":127,"field_all":127,"flag":{"CALIBRATED":2,"CLIPPING":4,"DISABLED":16,"LEARNED":32,"NOISY":8,"PRESSED":1},"flag2":{"NO_SWITCH":1},"heartbeat_timeout_ms":3000,"held_noisy_pm":100,"if_vendor":2,"key_mode":{"normal":0,"raw":2,"stream":1},"key_params_len":13,"key_status_entry":14,"keys_per_learn":4,"keys_per_profile_read":4,"keys_per_status":4,"layer_hold":240,"layer_names":["base","fn","mouse","nav","nohrm","cmd"],"learn_entry":13,"learn_state":{"clamped":3,"confident":2,"disabled":0,"learning":1,"locked":4,"no_switch":5},"max_socd_pairs":8,"min_span":200,"no_switch":{"bottom_mv":400,"margin":64,"rest_mv":1500},"noisy_rest_p2p":48,"num_keys":76,"num_layers":6,"num_slots":4,"page_error_text":["calibrated","page too short","not calibrated (page erased)","page has a bad magic number","page from another firmware version","page for another key count","page for another mux mapping (board revision)","page CRC mismatch (corrupt)","page has an implausible key entry","unknown"],"phase":{"Done":4,"Idle":0,"Press":3,"Rest":1,"RestDone":2},"pid_app":1,"plover":{"descriptor":"0650ff0a564ca1028550250175019540050a1900293f8102c0","interface":7,"key_names":["S1-","T-","K-","P-","W-","H-","R-","A-","O-","*1","-E","-U","-F","-R","-P","-B","-L","-G","-T","-S","-D","-Z","#1","S2-","*2","*3","*4","#2","#3","#4","#5","#6","#7","#8","#9","#A","#B","#C","X1","X2","X3","X4","X5","X6","X7","X8","X9","X10","X11","X12","X13","X14","X15","X16","X17","X18","X19","X20","X21","X22","X23","X24","X25","X26"],"map":[["R4C2","S1-"],["R3C3","T-"],["R4C3","K-"],["R3C4","P-"],["R4C4","W-"],["R3C5","H-"],["R4C5","R-"],["T1","A-"],["T2","O-"],["T3","-E"],["T4","-U"],["R3C7","*1"],["R4C7","*2"],["R3C8","-F"],["R4C8","-R"],["R3C9","-P"],["R4C9","-B"],["R3C10","-L"],["R4C10","-G"],["R3C11","-T"],["R4C11","-S"],["R3C12","-D"],["R4C12","-Z"],["R2C2","#1"],["R2C3","#2"],["R2C4","#3"],["R2C5","#4"],["R2C6","#5"],["R2C7","#6"],["R2C8","#7"],["R2C9","#8"],["R2C10","#9"],["R2C11","#A"],["R5C2","#B"],["R3C6","X1"],["R4C6","X2"],["R3C2","X3"]],"modes":["off","mirror","machine"],"report_id":80,"report_len":9,"usage":19542,"usage_page":65360},"protocol_version":10,"report_len":64,"slot_names":["gaming","typing","steno","raw"],"socd_modes":["off","neutral","last","first","depth"],"status_names":["Ok","UnknownCommand","WrongPhase","KeysMissing","FlashError","BadArgument","BadSlot","BadKey","BadParams","BadPair","BadSocd","BadExtras","Overridden","BadAction","BadLayer","NoBrain","Busy","BrainRefused","Timeout"],"steno_keys":["","","","","","","","","","","","","","","#","#","#","#","#","#","#","#","#","#","","","","\u0259","T-","P-","H-","+","*","-F","-P","-L","-T","-D","","","S-","K-","W-","R-","+","*","-R","-B","-G","-S","-Z","","","#","","","","","","","","","","","","","","","","","","","A","O","E","U"],"table_hash":3314177678,"travel_full":1000,"travel_mm100":350,"usage":1,"usage_page":65280,"vid":4617,"wasd_modes":["digital","analog"],"max_skipped":8,"skip_after_s":30,"give_up_after_s":120,"rest_wait_s":3,"last_key_lean_ms":1500,"key_ids":["R1C1","R1C2","R1C3","R1C4","R1C5","R1C6","R1C7","R1C8","R1C9","R1C10","R1C11","R1C12","R1C13","R2C1","R2C2","R2C3","R2C4","R2C5","R2C6","R2C7","R2C8","R2C9","R2C10","R2C11","R2C12","R2C13","R3C1","R3C2","R3C3","R3C4","R3C5","R3C6","R3C7","R3C8","R3C9","R3C10","R3C11","R3C12","R3C13","R4C1","R4C2","R4C3","R4C4","R4C5","R4C6","R4C7","R4C8","R4C9","R4C10","R4C11","R4C12","R4C13","R5C1","R5C2","R5C3","R5C4","R5C5","R5C6","R5C7","R5C8","R5C9","R5C10","R5C11","R5C12","R5C13","R6C1","R6C12","R6C2","R6C11","R6C3","R6C10","R6C13","T1","T2","T3","T4"]},"layout":{"pitch":19.29,"keycap":18.29,"area":{"width":250.76999999999998,"height":128.264},"keys":[{"id":"R1C1","base":"Base","x":9.645,"y":9.645,"rot":0},{"id":"R1C2","base":"F1","x":28.935,"y":9.645,"rot":0},{"id":"R1C3","base":"F2","x":48.225,"y":9.645,"rot":0},{"id":"R1C4","base":"F3","x":67.515,"y":9.645,"rot":0},{"id":"R1C5","base":"F4","x":86.805,"y":9.645,"rot":0},{"id":"R1C6","base":"F5","x":106.095,"y":9.645,"rot":0},{"id":"R1C7","base":"F6","x":125.385,"y":9.645,"rot":0},{"id":"R1C8","base":"F7","x":144.675,"y":9.645,"rot":0},{"id":"R1C9","base":"F8","x":163.965,"y":9.645,"rot":0},{"id":"R1C10","base":"F9","x":183.255,"y":9.645,"rot":0},{"id":"R1C11","base":"F10","x":202.545,"y":9.645,"rot":0},{"id":"R1C12","base":"F11","x":221.835,"y":9.645,"rot":0},{"id":"R1C13","base":"Steno","x":241.125,"y":9.645,"rot":0},{"id":"R2C1","base":"`","x":9.645,"y":28.935,"rot":0},{"id":"R2C2","base":"1","x":28.935,"y":28.935,"rot":0},{"id":"R2C3","base":"2","x":48.225,"y":28.935,"rot":0},{"id":"R2C4","base":"3","x":67.515,"y":28.935,"rot":0},{"id":"R2C5","base":"4","x":86.805,"y":28.935,"rot":0},{"id":"R2C6","base":"5","x":106.095,"y":28.935,"rot":0},{"id":"R2C7","base":"6","x":125.385,"y":28.935,"rot":0},{"id":"R2C8","base":"7","x":144.675,"y":28.935,"rot":0},{"id":"R2C9","base":"8","x":163.965,"y":28.935,"rot":0},{"id":"R2C10","base":"9","x":183.255,"y":28.935,"rot":0},{"id":"R2C11","base":"0","x":202.545,"y":28.935,"rot":0},{"id":"R2C12","base":"-","x":221.835,"y":28.935,"rot":0},{"id":"R2C13","base":"=","x":241.125,"y":28.935,"rot":0},{"id":"R3C1","base":"Mouse","x":9.645,"y":48.225,"rot":0},{"id":"R3C2","base":"Q","x":28.935,"y":48.225,"rot":0},{"id":"R3C3","base":"W","x":48.225,"y":48.225,"rot":0},{"id":"R3C4","base":"E","x":67.515,"y":48.225,"rot":0},{"id":"R3C5","base":"R","x":86.805,"y":48.225,"rot":0},{"id":"R3C6","base":"T","x":106.095,"y":48.225,"rot":0},{"id":"R3C7","base":"Y","x":125.385,"y":48.225,"rot":0},{"id":"R3C8","base":"U","x":144.675,"y":48.225,"rot":0},{"id":"R3C9","base":"I","x":163.965,"y":48.225,"rot":0},{"id":"R3C10","base":"O","x":183.255,"y":48.225,"rot":0},{"id":"R3C11","base":"P","x":202.545,"y":48.225,"rot":0},{"id":"R3C12","base":"[","x":221.835,"y":48.225,"rot":0},{"id":"R3C13","base":"]","x":241.125,"y":48.225,"rot":0},{"id":"R4C1","base":"Esc","x":9.645,"y":67.515,"rot":0},{"id":"R4C2","base":"A","x":28.935,"y":67.515,"rot":0},{"id":"R4C3","base":"S","x":48.225,"y":67.515,"rot":0},{"id":"R4C4","base":"D","x":67.515,"y":67.515,"rot":0},{"id":"R4C5","base":"F","x":86.805,"y":67.515,"rot":0},{"id":"R4C6","base":"G","x":106.095,"y":67.515,"rot":0},{"id":"R4C7","base":"H","x":125.385,"y":67.515,"rot":0},{"id":"R4C8","base":"J","x":144.675,"y":67.515,"rot":0},{"id":"R4C9","base":"K","x":163.965,"y":67.515,"rot":0},{"id":"R4C10","base":"L","x":183.255,"y":67.515,"rot":0},{"id":"R4C11","base":";","x":202.545,"y":67.515,"rot":0},{"id":"R4C12","base":"'","x":221.835,"y":67.515,"rot":0},{"id":"R4C13","base":"\\","x":241.125,"y":67.515,"rot":0},{"id":"R5C1","base":"Shift","x":9.645,"y":86.805,"rot":0},{"id":"R5C2","base":"Z","x":28.935,"y":86.805,"rot":0},{"id":"R5C3","base":"X","x":48.225,"y":86.805,"rot":0},{"id":"R5C4","base":"C","x":67.515,"y":86.805,"rot":0},{"id":"R5C5","base":"V","x":86.805,"y":86.805,"rot":0},{"id":"R5C6","base":"B","x":106.095,"y":86.805,"rot":0},{"id":"R5C7","base":"N","x":125.385,"y":86.805,"rot":0},{"id":"R5C8","base":"M","x":144.675,"y":86.805,"rot":0},{"id":"R5C9","base":",","x":163.965,"y":86.805,"rot":0},{"id":"R5C10","base":".","x":183.255,"y":86.805,"rot":0},{"id":"R5C11","base":"/","x":202.545,"y":86.805,"rot":0},{"id":"R5C12","base":"Shift","x":221.835,"y":86.805,"rot":0},{"id":"R5C13","base":"PgUp","x":241.125,"y":86.805,"rot":0},{"id":"R6C1","base":"Ctrl","x":9.645,"y":106.095,"rot":0},{"id":"R6C12","base":"Ctrl","x":221.835,"y":106.095,"rot":0},{"id":"R6C2","base":"Super","x":28.935,"y":106.095,"rot":0},{"id":"R6C11","base":"Fn","x":202.545,"y":106.095,"rot":0},{"id":"R6C3","base":"Alt","x":48.225,"y":106.095,"rot":0},{"id":"R6C10","base":"Alt","x":183.255,"y":106.095,"rot":0},{"id":"R6C13","base":"PgDn","x":241.125,"y":106.095,"rot":0},{"id":"T1","base":"Space","x":85.261,"y":109.945,"rot":20},{"id":"T2","base":"Enter","x":103.388,"y":116.543,"rot":20},{"id":"T3","base":"Del","x":128.092,"y":116.543,"rot":-20},{"id":"T4","base":"Bksp","x":146.219,"y":109.945,"rot":-20}]}}</script>
 <script id="lib">// The lykboard vendor HID protocol (firmware/common/src/protocol.rs) and the calibration flow
 // (firmware/calib/src/main.rs `calibrate`), without any browser API: the page gives it a transport, node gives it a mock.
 // All numbers come from K (the golden constants the Rust test writes, plus the CLI's timings); nothing is written twice.
@@ -156,6 +175,9 @@ function makeLib(K) {
   const enc = {
     info: () => req(C.INFO),
     keyStatus: (first) => req(C.KEY_STATUS, first),
+    learnStatus: (first) => req(C.LEARN_STATUS, first),
+    // Request::CalWipe: one key (or null: every key) goes back to learning, stored
+    calWipe: (key) => req(C.CAL_WIPE, key === null ? 0xff : key),
     calRest: () => req(C.CAL_REST),
     calPress: () => req(C.CAL_PRESS),
     calProgress: () => req(C.CAL_PROGRESS),
@@ -241,6 +263,20 @@ function makeLib(K) {
           });
         }
         return { type: 'key_status', first: b[2], count, keys };
+      }
+      case C.LEARN_STATUS: {
+        const count = b[3];
+        if (count > K.keys_per_learn) return null;
+        const keys = [];
+        for (let n = 0; n < count; n++) {
+          const o = 6 + n * K.learn_entry;
+          keys.push({
+            state: b[o], way: b[o + 1] & 3, settled: (b[o + 1] & 0x80) !== 0, misfit: (b[o + 1] & 0x40) !== 0,
+            rest: u16(b, o + 2), span: u16(b, o + 4), estimate: u16(b, o + 6), presses: u16(b, o + 8),
+            rest_noise: b[o + 10], bottom_noise: b[o + 11], spring: b[o + 12],
+          });
+        }
+        return { type: 'learn_status', first: b[2], count, median: u16(b, 4), keys };
       }
       case C.CAL_PROGRESS: {
         const done = [];
@@ -391,6 +427,21 @@ function makeLib(K) {
       }
       return all;
     }
+    // What every key's learner knows (19 requests of 4 keys) and the board's median span (0: too few sure keys), or
+    // null when the firmware is from before the range learner.
+    async learn(between) {
+      const keys = [];
+      let median = 0;
+      for (let first = 0; first < K.num_keys; first += K.keys_per_learn) {
+        const a = await this.call(enc.learnStatus(first));
+        if (a.type === 'ack' && a.status === K.status_names.indexOf('UnknownCommand')) return null;
+        if (a.type !== 'learn_status') throw new Error(a.type === 'ack' ? 'board refused: ' + statusName(a.status) : 'unexpected answer');
+        keys.push(...a.keys);
+        median = a.median;
+        if (between) await between();
+      }
+      return { keys, median };
+    }
     // The steno slot's depth-stroke flag and Plover HID mode (`modes[plover]`), or null when the firmware does not know
     // the request (older firmware answers a refusal).
     async plover() {
@@ -462,6 +513,66 @@ function makeLib(K) {
     if (k.noise_bottom === 0) out.notes.push('held-noise-unmeasured');
     else if (k.noise_bottom * 1000 > out.span * K.held_noisy_pm) out.notes.push('held-noise-large');
     return out;
+  }
+
+  // ---- the range learner (`LearnStatus`), in the words and numbers of `lykboard-calib learn`
+  const MISFIT = 'calibration no longer fits';
+  function learnState(e) {
+    const s = K.learn_state;
+    const name = Object.keys(s).find((n) => s[n] === e.state);
+    return name ? name.replace('_', ' ') : 'unknown';
+  }
+  // The state as one line: what the learner says, plus what is wrong with it.
+  function learnWords(e) {
+    const out = [learnState(e)];
+    if (e.state !== K.learn_state.disabled && !e.settled) out.push('held at plug-in?');
+    else if (e.misfit) out.push(MISFIT);
+    return out.join(', ');
+  }
+  // Depth in thousandths of travel to hundredths of a millimetre (settings::travel_mm100), and as text.
+  const travelMm100 = (pm) => Math.floor((pm * K.travel_mm100 + Math.floor(K.travel_full / 2)) / K.travel_full);
+  const mmText = (mm100) => Math.floor(mm100 / 100) + '.' + String(mm100 % 100).padStart(2, '0');
+  // A noise in LSB as travel over a range of `span` LSB; '' when the range is not known.
+  const noiseMm = (lsb, span) => (span ? mmText(travelMm100(Math.min(K.travel_full, Math.floor(lsb * K.travel_full / span)))) : '');
+  const springMm = (v) => Math.floor(v * K.travel_mm100 / 100);
+  // How far down a key is now in mm, null when it has no depth (as `meter`).
+  const travelNow = (k) => (meter(k) === null ? null : mmText(travelMm100(Math.min(K.travel_full, k.distance))));
+  // The rows of a key's details: [label, text]. k: its KeyStatus, e: its learn entry.
+  function learnRows(k, e) {
+    const s = K.learn_state;
+    const rows = [['state', learnWords(e) + (e.misfit && e.settled ? ': deep presses did not type; calibrate or wipe it' : '')]];
+    if (e.state === s.disabled) return rows;
+    const now = travelNow(k);
+    rows.push(['travel now', now === null ? 'no depth yet' : now + ' mm of ' + mmText(K.travel_mm100) + ' mm']);
+    const bottom = e.way === 0 ? '-' : e.way === 1 ? e.rest + e.span : Math.max(0, e.rest - e.span);
+    rows.push(['range', 'rest ' + e.rest + ', bottom ' + bottom + ', span ' + e.span + ' LSB' +
+      (e.state === s.no_switch ? '' : ' (own estimate ' + e.estimate + ')')]);
+    if (e.state === s.no_switch) return rows;
+    const noise = (v) => (v === 0 ? 'not measured yet' : (v >= 255 ? '255 or more' : v) + ' LSB peak to peak' +
+      (noiseMm(v, e.span) ? ' = ' + noiseMm(v, e.span) + ' mm' : ''));
+    rows.push(['rest noise', noise(e.rest_noise)], ['held-down noise', noise(e.bottom_noise)],
+      ['spring speed', e.spring === 0 ? 'not timed yet' : springMm(e.spring) + ' mm/s'],
+      ['presses since plug-in', String(e.presses)]);
+    return rows;
+  }
+  // One line over all keys: how many are in each state, and which calibrations no longer fit.
+  function learnSummary(keys, median, name) {
+    const count = (st) => keys.filter((e) => e.state === st).length;
+    const parts = Object.values(K.learn_state).map((st) => [count(st), learnState({ state: st })])
+      .filter((p) => p[0] > 0).sort((a, b) => b[0] - a[0] || a[1].localeCompare(b[1])).map((p) => p[0] + ' ' + p[1]);
+    let t = 'Learning: ' + parts.join(', ') + (median ? ' (typical range ' + median + ' LSB).' : '.');
+    const bad = keys.map((e, i) => (e.misfit && e.settled ? name(i) : null)).filter((x) => x !== null);
+    if (bad.length) t += ' Calibration no longer fits: ' + bad.join(', ') + ' (calibrate or wipe).';
+    return t;
+  }
+  // Request::CalWipe: `key` (null: every key) goes back to learning, stored at once.
+  async function wipe(board, key) {
+    const a = await board.call(enc.calWipe(key));
+    if (a.type !== 'ack') throw new Error('unexpected answer ' + a.type);
+    if (a.status === 0) return;
+    if (a.status === K.status_names.indexOf('UnknownCommand')) throw new Error('this firmware cannot wipe a calibration: update it');
+    if (a.status === K.status_names.indexOf('FlashError')) throw new Error('the board could not store the wipe (FlashError): it may come back after a replug');
+    throw new Error('the board refused: ' + statusName(a.status));
   }
 
   // How a key is drawn on the map. Calibrated or not, clean or with notes, a key looks the same (the notes are words in
@@ -907,18 +1018,19 @@ function makeLib(K) {
   const nextSelection = (cur, clicked) => (clicked === null || clicked === cur ? -1 : clicked);
 
   // ---- everything live: one loop that keeps the page's numbers current while the board is connected.
-  // board: Board; io: { sleep(ms), now() }; on: callbacks { status(keys), layers({slot,on,priority}), keymaps(slot, maps),
+  // board: Board; io: { sleep(ms), now() }; on: callbacks { status(keys), learn({keys,median}|null),
+  // layers({slot,on,priority}), keymaps(slot, maps),
   // info(i), profile(p), plover(p), extras(e), error(e) }. Each sweep reads every key's status, the active slot and its
   // layers; the slower things are read when their period is up (the first time at once). Stops at the first error
   // (it is reported to on.error: the board is gone or stopped answering) or when stop() is called.
-  const POLL = { layers_ms: 20, info_ms: 2000, profile_ms: 2000, plover_ms: 3000, extras_ms: 3000, keymap_ms: 6000 };
+  const POLL = { layers_ms: 20, learn_ms: 500, info_ms: 2000, profile_ms: 2000, plover_ms: 3000, extras_ms: 3000, keymap_ms: 6000 };
   class Poller {
     constructor(board, io, on, periods) {
       this.board = board; this.io = io; this.on = on;
       this.per = Object.assign({}, POLL, periods || {});
       this.stopped = false; this.sweeps = 0;
       this.slot = -1; this.layersSig = ''; this.layersDue = 0;
-      this.due = { info: 0, profile: 0, plover: 0, extras: 0, keymap: 0 };
+      this.due = { learn: 0, info: 0, profile: 0, plover: 0, extras: 0, keymap: 0 };
       this.maps = null; this.mapSlot = -1; this.keymapLayer = 0;
     }
     stop() { this.stopped = true; }
@@ -945,6 +1057,12 @@ function makeLib(K) {
       await this.readLayers(true);
       if (this.stopped) return;
       const slot = this.slot;
+      // what each key has learned: live, but slower than the depth
+      if (this.isDue('learn')) {
+        const l = await b.learn(between);
+        if (this.stopped) return;
+        on.learn(l); this.done('learn');
+      }
       // keymaps: one layer a step, all six every keymap_ms; a new active slot starts over at once
       if (slot !== this.mapSlot) { this.maps = new Array(K.num_layers).fill(null); this.mapSlot = slot; this.keymapLayer = 0; this.due.keymap = 0; }
       if (this.keymapLayer > 0 || this.isDue('keymap')) {
@@ -1025,7 +1143,7 @@ function makeLib(K) {
     manualDisconnect() { this.manualOff = true; this.dev = null; }
   }
 
-  return { enc, decode, isEvent, statusName, Board, keyCal, keyLook, setNoSwitch, noSwitchSupported, noSwitchRestBelow, noteText, pressWait, calibrate, keptText, meter, DryMode, DryFollow, DRY_BEAT_MS, actionLabel, actionLegend, layerName, slotName, fitLegend, textWidth, resolveLegend, nextSelection, Poller, Connector, POLL };
+  return { enc, decode, isEvent, statusName, Board, learnState, learnWords, learnRows, learnSummary, travelNow, travelMm100, mmText, noiseMm, springMm, wipe, keyCal, keyLook, setNoSwitch, noSwitchSupported, noSwitchRestBelow, noteText, pressWait, calibrate, keptText, meter, DryMode, DryFollow, DRY_BEAT_MS, actionLabel, actionLegend, layerName, slotName, fitLegend, textWidth, resolveLegend, nextSelection, Poller, Connector, POLL };
 }
 
 if (typeof module !== 'undefined') module.exports = { makeLib };
@@ -1044,6 +1162,9 @@ const pct = (v) => (v / 10).toFixed(1) + ' %';
 let device = null, board = null, busy = false, cancel = false, poller = null, dm = null, dirty = true, connector = null, inputHandler = null;
 let statuses = null, profile = null, selected = -1, mode = 'idle', progressDone = [];
 let layerNow = null, legend = null, extras = null, ploverNow, infoNow = null;
+// what each key has learned (LearnStatus; null: not read, or the firmware has none), the wipe waiting for its second
+// click (a key index, 'all', or null) and whether one is being sent
+let learn = null, wipeAsk = null, wiping = false;
 const els = [];
 const timers = { setInterval: (f, ms) => setInterval(f, ms), clearInterval: (id) => clearInterval(id) };
 const timeoutS = K.dry_timeout_ms / 1000;
@@ -1109,7 +1230,7 @@ function setLegend(e, k, l) {
   e.tip.textContent = full;
 }
 // A click selects a key, the same key again lets go, another key switches; Esc and the empty space let go.
-function select(i) { selected = lib.nextSelection(selected, i); dirty = true; describe(selected); }
+function select(i) { selected = lib.nextSelection(selected, i); if (wipeAsk !== 'all') wipeAsk = null; dirty = true; describe(selected); }
 
 // Paints every key for the current mode: live depth, calibration progress, or the result.
 // Only what changed is written to the page. Called from the animation frame (one paint per frame at most).
@@ -1172,6 +1293,8 @@ function renderDry() {
 const CLICK_HINT = 'Click a key for its numbers; click it again or press Esc to let go.';
 function describe(i) {
   renderKeyCtl(i);
+  renderLearn(i);
+  renderWipe();
   if (i < 0) { $('keyinfo').textContent = CLICK_HINT; return; }
   let t = keyName(i) + ': ';
   if (!statuses) { $('keyinfo').textContent = t + 'no status read yet.'; return; }
@@ -1184,8 +1307,6 @@ function describe(i) {
   else t += 'raw ' + s.raw + ', rest ' + s.rest + ', bottom ' + s.bottom + ', span ' + c.span + ', rest noise ' + s.noise +
     ', held-down noise ' + (s.noise_bottom ? s.noise_bottom : 'not measured') + ', margin to the rail ' + c.margin +
     '.' + (c.notes.length ? ' ' + lib.noteText(c.notes) : '');
-  // Learner state (flag bits 6-7) and millimetres: shown once the firmware reports them (K.learn_conf_names, K.key_status_mm).
-  if (K.learn_conf_names && c.learned && K.learn_conf_names[c.conf]) t += ' Learner: ' + K.learn_conf_names[c.conf] + '.';
   if (legend) t += ' Does now: ' + (legend[i].label || '(nothing)') + ' (' + lib.layerName(legend[i].layer) + ' layer).';
   if (profile && profile.keys[i]) {
     const p = profile.keys[i];
@@ -1194,6 +1315,67 @@ function describe(i) {
   }
   $('keyinfo').textContent = t;
 }
+
+// ---- what the selected key has learned, and the wipe buttons (a second click on the same button confirms; no dialog)
+let learnShown = '';
+function renderLearn(i) {
+  const dl = $('keylearn');
+  const e = i >= 0 && learn && statuses ? learn.keys[i] : null;
+  if (dl.hidden !== !e) dl.hidden = !e;
+  if (!e) return;
+  const r = lib.learnRows(statuses[i], e);
+  const sig = JSON.stringify(r);
+  if (sig === learnShown && dl.children.length) return;
+  learnShown = sig;
+  dl.innerHTML = r.map(() => '<dt></dt><dd></dd>').join('');
+  r.forEach((row, n) => { dl.children[2 * n].textContent = row[0]; dl.children[2 * n + 1].textContent = row[1]; });
+}
+function setButton(id, label, shown) {
+  const b = $(id);
+  if (b.textContent !== label) b.textContent = label;
+  if (b.hidden !== !shown) b.hidden = !shown;
+  if (b.disabled !== wiping) b.disabled = wiping;
+}
+function renderWipe() {
+  const ok = !!board && !!learn && !busy;
+  if (!ok) wipeAsk = null;
+  const keyOk = ok && selected >= 0;
+  if ($('wipekeyctl').hidden !== !keyOk) $('wipekeyctl').hidden = !keyOk;
+  if ($('wipeallctl').hidden !== !ok) $('wipeallctl').hidden = !ok;
+  if (!ok) return;
+  const one = keyOk && wipeAsk === selected, all = wipeAsk === 'all';
+  if (keyOk) {
+    setButton('wipekey', one ? 'Yes, wipe ' + keys[selected].id : 'Wipe this key', true);
+    setButton('wipekeyno', 'Keep it', one);
+    const note = !one ? '' : keyName(selected) + ' learns again from your next presses' +
+      (statuses && lib.keyCal(statuses[selected]).noSwitch ? ' and loses its "no switch" mark' : '') + '.';
+    if ($('wipekeynote').textContent !== note) $('wipekeynote').textContent = note;
+  }
+  setButton('wipeall', all ? 'Yes, wipe all ' + K.num_keys + ' keys' : 'Wipe all keys', true);
+  setButton('wipeallno', 'Keep them', all);
+  const note = all ? 'Every stored calibration, spring speed and "no switch" mark is erased; the keys learn again from your typing.' : '';
+  if ($('wipeallnote').textContent !== note) $('wipeallnote').textContent = note;
+}
+// what: a key index or 'all'. The first click asks, the second sends.
+async function wipeClick(what) {
+  if (!board || wiping || busy || (what !== 'all' && what < 0)) return;
+  if (wipeAsk !== what) { wipeAsk = what; dirty = true; renderWipe(); return; }
+  wipeAsk = null; wiping = true; dirty = true; renderWipe();
+  try {
+    await lib.wipe(board, what === 'all' ? null : what);
+    log((what === 'all' ? 'Every key' : keyName(what)) + ' wiped: learning again (stored).');
+    statuses = await board.statuses();
+    learn = await board.learn();
+    renderTable(true);
+    showError('');
+  } catch (e) { showError('Wipe: ' + (e.message || e)); }
+  wiping = false; dirty = true;
+}
+const wipeKeep = () => { wipeAsk = null; dirty = true; renderWipe(); };
+$('wipekey').addEventListener('click', () => wipeClick(selected));
+$('wipeall').addEventListener('click', () => wipeClick('all'));
+$('wipekeyno').addEventListener('click', wipeKeep);
+$('wipeallno').addEventListener('click', wipeKeep);
 
 // ---- the tables
 function renderInfo(i) {
@@ -1223,10 +1405,10 @@ function renderTable(force) {
   tableAt = nowMs;
   const t = $('table');
   if (!rows) {
-    t.innerHTML = '<tr><th>key</th><th>raw</th><th>rest</th><th>bottom</th><th>span</th><th>noise</th><th>held</th><th>margin</th><th>flags</th></tr>';
+    t.innerHTML = '<tr><th>key</th><th>raw</th><th>rest</th><th>bottom</th><th>span</th><th>noise</th><th>held</th><th>margin</th><th>state</th><th>travel mm</th><th>spring mm/s</th><th>flags</th></tr>';
     rows = statuses.map((_, i) => {
       const tr = document.createElement('tr');
-      tr.innerHTML = '<td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>';
+      tr.innerHTML = '<td></td>'.repeat(12);
       tr.children[0].textContent = keyName(i);
       tr.addEventListener('click', () => select(i));
       t.appendChild(tr);
@@ -1255,6 +1437,12 @@ function renderTable(force) {
       cells = [s.raw, s.rest, s.bottom, c.span, s.noise, s.noise_bottom, c.margin];
     } else if (c.learned || c.noSwitch) cells = [s.raw, s.rest, s.bottom, c.span, '-', '-', '-'];
     else cells = [s.raw, s.rest, '-', '-', '-', '-', '-'];
+    const e = learn ? learn.keys[i] : null;
+    // the learner's noise is the live measurement (LSB, saturating at 255)
+    if (e && e.rest_noise) cells[4] = e.rest_noise;
+    if (e && e.bottom_noise) cells[5] = e.bottom_noise;
+    const now = lib.travelNow(s);
+    cells.push(e ? lib.learnWords(e) : '-', now === null ? '-' : now, e && e.spring ? lib.springMm(e.spring) : '-');
     cells.push(flags.join(' '));
     cells.forEach((v, n) => { const td = rows[i][n + 1]; const txt = String(v); if (td.textContent !== txt) td.textContent = txt; });
   });
@@ -1269,6 +1457,9 @@ function renderTable(force) {
   const dis = statuses.map((x, i) => (x.flags & K.flag.DISABLED ? i : -1)).filter((i) => i >= 0);
   if (dis.length) s += ' DISABLED, no working sensor found: ' + dis.map(keyName).join(', ') + '. These keys type nothing; check their sensor and solder, then calibrate again.';
   if ($('summary').textContent !== s) $('summary').textContent = s;
+  const ls = learn ? lib.learnSummary(learn.keys, learn.median, keyName) : '';
+  if ($('learnsummary').hidden !== !ls) $('learnsummary').hidden = !ls;
+  if ($('learnsummary').textContent !== ls) $('learnsummary').textContent = ls;
 }
 
 function renderProfile() {
@@ -1326,7 +1517,7 @@ function lost(e) {
   if (dm) { dm.abandon(); dm = null; }
   if (device && inputHandler) device.removeEventListener('inputreport', inputHandler);
   const d = device;
-  board = null; device = null; busy = false; inputHandler = null;
+  board = null; device = null; busy = false; inputHandler = null; learn = null;
   if (d && d.opened) d.close().catch(() => {});
   if (connector) connector.detached();
   mode = 'idle';
@@ -1352,6 +1543,7 @@ function startPoller() {
   if (poller) poller.stop();
   const p = new lib.Poller(board, { sleep: (ms) => new Promise((r) => setTimeout(r, ms)), now: () => Date.now() }, {
     status: (st) => { statuses = st; mode = 'live'; renderTable(); dirty = true; },
+    learn: (l) => { learn = l; renderTable(); dirty = true; },
     layers: (l) => { layerNow = l; renderLayers(); updateLegend(); },
     keymaps: (slot, maps) => { keymapsNow = maps; keymapSlot = slot; updateLegend(); },
     info: (i) => { infoNow = i; renderInfo(i); renderSettings(); },
@@ -1412,7 +1604,7 @@ async function disconnect() {
   dm = null;
   const d = device;
   if (d && inputHandler) d.removeEventListener('inputreport', inputHandler);
-  board = null; device = null; inputHandler = null; layerNow = null; legend = null;
+  board = null; device = null; inputHandler = null; layerNow = null; legend = null; learn = null;
   if (d && d.opened) d.close().catch(() => {});
   setState('not connected', 'muted');
   buttons(); renderLayers(); renderSettings();

@@ -65,6 +65,7 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
   const encoders = {
     info: () => E.info(), key_status_0: () => E.keyStatus(0), key_status_72: () => E.keyStatus(72),
     cal_rest: () => E.calRest(), cal_press: () => E.calPress(), cal_progress: () => E.calProgress(),
+    learn_status_0: () => E.learnStatus(0), learn_status_72: () => E.learnStatus(72), cal_wipe_12: () => E.calWipe(12), cal_wipe_all: () => E.calWipe(null),
     cal_save: () => E.calSave(false), cal_save_partial: () => E.calSave(true), cal_abort: () => E.calAbort(), cal_save_done: () => E.calSaveDone(),
     cal_no_switch_set: () => E.calNoSwitch([12], false, false, K.no_switch.rest_mv, K.no_switch.bottom_mv),
     cal_no_switch_force: () => E.calNoSwitch([0, 37, 75], false, true, K.no_switch.rest_mv, K.no_switch.bottom_mv),
@@ -125,6 +126,75 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     const t = { send: async () => { const b = new Uint8Array(K.report_len); b[0] = K.cmd.GET_STROKE; b[1] = K.status_names.indexOf('UnknownCommand'); t.cb(b); }, onReport: (cb) => { t.cb = cb; } };
     assert.ok(K.status_names.includes('UnknownCommand'));
     assert.strictEqual(await new lib.Board(t, { timeoutMs: 300 }).plover(), null);
+  });
+
+  // ---- the range learner: what the page reads, says and wipes
+  const vec = (name) => unhex(golden.vectors.answers.find((a) => a.name === name).bytes);
+  // answers each request with what `reply` gives (one report or a list of them)
+  const scripted = (reply) => {
+    const t = { sent: [], send: async (b) => { t.sent.push(Uint8Array.from(b)); [].concat(reply(b)).forEach((r) => t.cb(r)); }, onReport: (cb) => { t.cb = cb; } };
+    return { t, board: new lib.Board(t, { timeoutMs: 300 }) };
+  };
+  const ack = (cmd, status, detail) => { const b = new Uint8Array(K.report_len); b[0] = cmd; b[1] = K.status_names.indexOf(status); b[2] = detail; return b; };
+  const allLearn = () => golden.vectors.answers.filter((a) => a.expect && a.expect.type === 'learn_status').flatMap((a) => a.expect.keys);
+  await test('learn: 19 pages make 76 keys, and another program\'s page is not taken for ours', async () => {
+    // every request is answered first with somebody else's page, then with its own
+    const { t, board } = scripted((b) => [vec('learn_status_' + ((b[1] + 4) % 76)), vec('learn_status_' + b[1])]);
+    const r = await board.learn();
+    assert.strictEqual(t.sent.length, 19);
+    assert.strictEqual(r.median, 1100);
+    assert.deepStrictEqual(r.keys, allLearn());
+    assert.strictEqual(r.keys.length, K.num_keys);
+    const old = scripted((b) => ack(b[0], 'UnknownCommand', 0));
+    assert.strictEqual(await old.board.learn(), null, 'firmware from before the range learner');
+    assert.strictEqual(old.t.sent.length, 1);
+  });
+  await test('learn: every state in words, millimetres as `lykboard-calib learn` computes them', () => {
+    const s = K.learn_state;
+    const e = (over) => Object.assign({ state: s.locked, way: 1, settled: true, misfit: false, rest: 2000, span: 1400, estimate: 1407, presses: 42, rest_noise: 8, bottom_noise: 14, spring: 100 }, over);
+    assert.deepStrictEqual([0, 1, 2, 3, 4, 5].map((st) => lib.learnWords(e({ state: st }))), ['disabled', 'learning', 'confident', 'clamped', 'locked', 'no switch']);
+    assert.strictEqual(lib.learnWords(e({ misfit: true })), 'locked, calibration no longer fits');
+    assert.strictEqual(lib.learnWords(e({ state: s.learning, settled: false })), 'learning, held at plug-in?');
+    assert.strictEqual(K.travel_mm100, 350, '3.5 mm');
+    assert.strictEqual(lib.mmText(lib.travelMm100(K.travel_full)), '3.50');
+    assert.strictEqual(lib.noiseMm(14, 1400), '0.04');
+    assert.strictEqual(lib.noiseMm(14, 0), '');
+    assert.strictEqual(lib.springMm(100), 350);
+    const key = { raw: 0, distance: 500, rest: 2000, bottom: 3400, noise: 8, noise_bottom: 14, flags: K.flag.CALIBRATED };
+    const rows = Object.fromEntries(lib.learnRows(key, e()));
+    assert.deepStrictEqual(rows, {
+      state: 'locked', 'travel now': '1.75 mm of 3.50 mm', range: 'rest 2000, bottom 3400, span 1400 LSB (own estimate 1407)',
+      'rest noise': '8 LSB peak to peak = 0.02 mm', 'held-down noise': '14 LSB peak to peak = 0.04 mm', 'spring speed': '350 mm/s', 'presses since plug-in': '42',
+    });
+    const fresh = Object.fromEntries(lib.learnRows({ raw: 0, distance: 0, rest: 2000, bottom: 0, noise: 0, noise_bottom: 0, flags: 0 },
+      e({ state: s.learning, way: 0, rest_noise: 255, bottom_noise: 0, spring: 0 })));
+    assert.strictEqual(fresh['travel now'], 'no depth yet');
+    assert.ok(/^rest 2000, bottom -,/.test(fresh.range), fresh.range);
+    assert.ok(/^255 or more LSB/.test(fresh['rest noise']), fresh['rest noise']);
+    assert.strictEqual(fresh['held-down noise'], 'not measured yet');
+    assert.strictEqual(fresh['spring speed'], 'not timed yet');
+    assert.ok(Object.fromEntries(lib.learnRows(key, e({ way: 2 }))).range.includes('bottom 600,'), 'a falling sensor');
+    assert.ok(/calibrate or wipe it$/.test(Object.fromEntries(lib.learnRows(key, e({ misfit: true }))).state));
+    assert.deepStrictEqual(lib.learnRows(key, e({ state: s.disabled })), [['state', 'disabled']]);
+    assert.deepStrictEqual(lib.learnRows(key, e({ state: s.no_switch })).map((r) => r[0]), ['state', 'travel now', 'range']);
+    const all = allLearn();
+    const sum = lib.learnSummary(all, 1100, (i) => K.key_ids[i]);
+    const n = (st) => all.filter((x) => x.state === st).length;
+    for (const [name, st] of Object.entries(s)) assert.ok(sum.includes(n(st) + ' ' + name.replace('_', ' ')), name + ': ' + sum);
+    const bad = all.map((x, i) => (x.misfit && x.settled ? K.key_ids[i] : null)).filter(Boolean);
+    assert.ok(bad.length > 0 && sum.includes('Calibration no longer fits: ' + bad.join(', ')), sum);
+  });
+  await test('wipe: one key or all; only our own Ack counts; refusals are errors', async () => {
+    const one = scripted((b) => [vec('ack_wipe_all'), vec('ack_wipe_12')]);
+    await lib.wipe(one.board, 12);
+    assert.strictEqual(hex(one.t.sent[0]), golden.vectors.requests.find((r) => r.name === 'cal_wipe_12').bytes);
+    const all = scripted(() => [vec('ack_wipe_12'), vec('ack_wipe_all')]);
+    await lib.wipe(all.board, null);
+    assert.strictEqual(hex(all.t.sent[0]), golden.vectors.requests.find((r) => r.name === 'cal_wipe_all').bytes);
+    // somebody else's wipe of another key alone is no answer
+    await assert.rejects(lib.wipe(scripted(() => vec('ack_wipe_all')).board, 12), /no answer/);
+    await assert.rejects(lib.wipe(scripted(() => vec('ack_wipe_flash')).board, 12), /FlashError/);
+    await assert.rejects(lib.wipe(scripted((b) => ack(b[0], 'UnknownCommand', 0)).board, 12), /update it/);
   });
 
   // ---- the calibration flow against a mock board
@@ -249,6 +319,9 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     answers.push(unhex(answer('ack_no_switch_set').bytes));
     await lib.setNoSwitch(board, [12], true, false, 1400);
     assert.strictEqual(t.sent[t.sent.length - 1], hex(E.calNoSwitch([12], false, false, 1400, K.no_switch.bottom_mv)));
+  });
+  await test('page: a hidden row stays hidden (a class with its own display would show it)', () => {
+    assert.ok(/\[hidden\] \{ display: none !important; \}/.test(html));
   });
   await test('page: a "No switch fitted" toggle in the key details, one key at a time, no dialog, no yellow', () => {
     assert.ok(/<input type="checkbox" id="noswitch">/.test(html), 'the toggle');
@@ -676,6 +749,7 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     const key = (i) => ({ raw: 1000, distance: st.keyDown && i === 0 ? 500 : 0, rest: 1000, bottom: 2000, noise: 1, noise_bottom: 2,
       flags: (st.calibrated ? K.flag.CALIBRATED : 0) | (st.keyDown && i === 0 ? K.flag.PRESSED : 0) });
     const board = {
+      learn: async () => { st.calls.push('learn'); return null; },
       statuses: async () => { st.calls.push('statuses'); if (st.fail) throw st.fail; return Array.from({ length: K.num_keys }, (_, i) => key(i)); },
       activeSlot: async () => st.slot,
       layers: async () => ({ slot: st.slot, on: st.on, priority: [0, 2, 1, 1, 1, 1] }),
@@ -694,7 +768,7 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     const on = {
       status: (s) => { got.status.push(s); if (got.status.length === 3) { f.st.on = 3; f.st.keyDown = true; } if (got.status.length === 5) f.st.calibrated = true;
         if (got.status.length === 7) f.st.slot = 2; if (got.status.length >= 400) p.stop(); },
-      layers: (l) => got.layers.push(l), keymaps: () => { got.keymaps++; }, info: () => { got.info++; }, profile: () => { got.profile++; },
+      learn: () => {}, layers: (l) => got.layers.push(l), keymaps: () => { got.keymaps++; }, info: () => { got.info++; }, profile: () => { got.profile++; },
       plover: () => { got.plover++; }, extras: () => { got.extras++; }, error: (e) => { got.err = e; },
     };
     p = new lib.Poller(f.board, f.io, on);
@@ -724,7 +798,7 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
       const seen = [];
       let p;
       p = new lib.Poller(f.board, f.io, {
-        status() { if (f.st.clock > 2500) p.stop(); }, layers: (l) => seen.push([f.st.clock, l.on]), keymaps() {}, info() {},
+        status() { if (f.st.clock > 2500) p.stop(); }, learn() {}, layers: (l) => seen.push([f.st.clock, l.on]), keymaps() {}, info() {},
         profile() {}, plover() {}, extras() {}, error: (e) => assert.fail(e.message),
       });
       await p.run();
@@ -757,12 +831,12 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
   await test('live: an error stops the poller and is reported once; stop() ends it quietly', async () => {
     const f = fakeLive();
     const errs = [];
-    const p = new lib.Poller(f.board, f.io, { status: () => { f.st.fail = new Error('gone'); }, layers() {}, keymaps() {}, info() {}, profile() {}, plover() {}, extras() {}, error: (e) => errs.push(e.message) });
+    const p = new lib.Poller(f.board, f.io, { status: () => { f.st.fail = new Error('gone'); }, learn() {}, layers() {}, keymaps() {}, info() {}, profile() {}, plover() {}, extras() {}, error: (e) => errs.push(e.message) });
     await p.run();
     assert.deepStrictEqual(errs, ['gone']); // the first sweep succeeded; the second fails, once
     const f2 = fakeLive(); f2.st.fail = new Error('gone');
     const errs2 = [];
-    await new lib.Poller(f2.board, f2.io, { status() {}, layers() {}, keymaps() {}, info() {}, profile() {}, plover() {}, extras() {}, error: (e) => errs2.push(e.message) }).run();
+    await new lib.Poller(f2.board, f2.io, { status() {}, learn() {}, layers() {}, keymaps() {}, info() {}, profile() {}, plover() {}, extras() {}, error: (e) => errs2.push(e.message) }).run();
     assert.deepStrictEqual(errs2, ['gone']);
     const f3 = fakeLive(); f3.st.fail = new Error('x');
     const q = new lib.Poller(f3.board, f3.io, { error: () => assert.fail('reported after stop') }); q.stop(); await q.run();
@@ -853,13 +927,15 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     const doc = { getElementById: (i) => (ids[i] = ids[i] || mkEl(i)), createElementNS: (_, t) => mkEl(t), createElement: (t) => mkEl(t),
       addEventListener(n, f) { (doc._l[n] = doc._l[n] || []).push(f); }, _l: {}, visibilityState: 'visible', hasFocus: () => true };
     const hidL = { connect: [], disconnect: [] };
-    let layerOn = 3; const sentCmds = []; let confirms = 0; let progressPolls = 0;
+    let layerOn = 3; const sentCmds = []; const wipes = []; let confirms = 0; let progressPolls = 0;
     const answerFor = (b) => {
       const a = (name) => unhex(golden.vectors.answers.find((x) => x.name === name).bytes);
       switch (b[0]) {
         case K.cmd.INFO: { const r = a('info'); for (let i = 0; i < 4; i++) r[6 + i] = (K.table_hash >>> (8 * i)) & 255; return r; } // this page's own key table
         case K.cmd.KEY_STATUS: return a('key_status_' + b[1]);
         case K.cmd.PROFILE_INFO: return a('profile_info');
+        case K.cmd.LEARN_STATUS: return a('learn_status_' + b[1]);
+        case K.cmd.CAL_WIPE: { wipes.push(b[1]); const r = new Uint8Array(K.report_len); r[0] = b[0]; r[2] = b[1]; return r; }
         case K.cmd.GET_LAYERS: { const r = a('layers'); r[2] = b[1]; r[4 + K.num_layers] = layerOn; return r; }
         case K.cmd.DRY: { const r = new Uint8Array(K.report_len); r[0] = b[0]; r[2] = b[1] === 1 ? 1 : 0; return r; }
         case K.cmd.CAL_ABORT: case K.cmd.CAL_REST: case K.cmd.CAL_PRESS: { const r = new Uint8Array(K.report_len); r[0] = b[0]; return r; }
@@ -966,6 +1042,52 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     assert.notStrictEqual(ids.keyinfo.textContent, sel, 'another key switches');
     doc._l.keydown.forEach((f) => f({ key: 'Escape' })); await settle(60);
     assert.ok(/Click a key/.test(ids.keyinfo.textContent), 'Esc lets go');
+    // ---- the learning view: every field in the table and in the details, live
+    await settle(900);
+    const all = golden.vectors.answers.filter((a) => a.expect && a.expect.type === 'learn_status').flatMap((a) => a.expect.keys);
+    const sts = golden.vectors.answers.filter((a) => a.expect && a.expect.type === 'key_status').flatMap((a) => a.expect.keys);
+    const tr = ids.table.children;
+    assert.strictEqual(tr.length, K.num_keys);
+    for (let i = 0; i < K.num_keys; i++) {
+      const cell = (n) => tr[i].children[n].textContent;
+      assert.strictEqual(cell(8), lib.learnWords(all[i]), 'state of key ' + i);
+      assert.strictEqual(cell(9), lib.travelNow(sts[i]) === null ? '-' : lib.travelNow(sts[i]), 'travel of key ' + i);
+      assert.strictEqual(cell(10), all[i].spring ? String(lib.springMm(all[i].spring)) : '-', 'spring of key ' + i);
+      if (all[i].rest_noise) assert.strictEqual(cell(5), String(all[i].rest_noise), 'rest noise of key ' + i);
+      if (all[i].bottom_noise) assert.strictEqual(cell(6), String(all[i].bottom_noise), 'held noise of key ' + i);
+    }
+    const words = all.map(lib.learnWords);
+    for (const w of ['learning', 'locked', 'no switch', 'locked, calibration no longer fits']) assert.ok(words.includes(w), 'the fake board has a key ' + w);
+    assert.ok(/Calibration no longer fits: R/.test(ids.learnsummary.textContent) && !ids.learnsummary.hidden, ids.learnsummary.textContent);
+    assert.ok(ids.wipekeyctl.hidden && !ids.wipeallctl.hidden, 'no key selected: only wipe all');
+    const misfit = all.findIndex((e) => e.misfit && e.settled);
+    ids.map.children[misfit].fire('click'); await settle(100);
+    const detail = () => ids.keylearn.children.map((c) => c.textContent);
+    assert.ok(!ids.keylearn.hidden && !ids.wipekeyctl.hidden);
+    assert.deepStrictEqual(detail(), lib.learnRows(sts[misfit], all[misfit]).flat());
+    for (const label of ['state', 'travel now', 'range', 'rest noise', 'held-down noise', 'spring speed', 'presses since plug-in']) assert.ok(detail().includes(label), label);
+    // ---- wipe: the first click asks, the second sends; no dialog
+    ids.wipekey.fire('click'); await settle(100);
+    assert.deepStrictEqual(wipes, [], 'one click wipes nothing');
+    assert.strictEqual(ids.wipekey.textContent, 'Yes, wipe ' + K.key_ids[misfit]);
+    assert.ok(!ids.wipekeyno.hidden && /learns again/.test(ids.wipekeynote.textContent));
+    ids.wipekeyno.fire('click'); await settle(100);
+    assert.strictEqual(ids.wipekey.textContent, 'Wipe this key');
+    assert.ok(ids.wipekeyno.hidden && ids.wipekeynote.textContent === '');
+    ids.wipekey.fire('click'); ids.map.children[misfit + 1].fire('click'); await settle(100);
+    assert.strictEqual(ids.wipekey.textContent, 'Wipe this key', 'another key drops the question');
+    ids.wipekey.fire('click'); ids.wipekey.fire('click'); await settle(400);
+    assert.deepStrictEqual(wipes, [misfit + 1], ids.error.textContent);
+    assert.ok(/wiped: learning again/.test(ids.log.textContent), ids.log.textContent);
+    ids.wipeall.fire('click'); await settle(100);
+    assert.strictEqual(ids.wipeall.textContent, 'Yes, wipe all ' + K.num_keys + ' keys');
+    assert.ok(/erased/.test(ids.wipeallnote.textContent) && !ids.wipeallno.hidden);
+    assert.strictEqual(wipes.length, 1);
+    ids.wipeall.fire('click'); await settle(400);
+    assert.deepStrictEqual(wipes, [misfit + 1, 0xff], ids.error.textContent);
+    assert.strictEqual(ids.wipeall.textContent, 'Wipe all keys');
+    assert.strictEqual(confirms, 0, 'wipe opened a dialog');
+    doc._l.keydown.forEach((f) => f({ key: 'Escape' })); await settle(60);
     // unplug, replug
     d1.opened = false; hidL.disconnect.forEach((f) => f({ device: d1 })); await settle(100);
     assert.ok(/^not connected/.test(ids.state.textContent), ids.state.textContent);

@@ -36,6 +36,7 @@
       "CAL_REST": 16,
       "CAL_SAVE": 19,
       "CAL_SAVE_DONE": 21,
+      "CAL_WIPE": 87,
       "DRY": 109,
       "GET_EXTRAS": 72,
       "GET_KEYMAP": 99,
@@ -47,6 +48,7 @@
       "HOST_HEARTBEAT": 98,
       "INFO": 1,
       "KEY_STATUS": 2,
+      "LEARN_STATUS": 86,
       "PROFILE_INFO": 64,
       "SAVE_PROFILE": 70,
       "SET_EXTRAS": 73,
@@ -67,6 +69,15 @@
       ],
       [
         86,
+        [
+          [
+            1,
+            2
+          ]
+        ]
+      ],
+      [
+        87,
         [
           [
             1,
@@ -249,6 +260,7 @@
     },
     "key_params_len": 13,
     "key_status_entry": 14,
+    "keys_per_learn": 4,
     "keys_per_profile_read": 4,
     "keys_per_status": 4,
     "layer_hold": 240,
@@ -260,6 +272,15 @@
       "nohrm",
       "cmd"
     ],
+    "learn_entry": 13,
+    "learn_state": {
+      "clamped": 3,
+      "confident": 2,
+      "disabled": 0,
+      "learning": 1,
+      "locked": 4,
+      "no_switch": 5
+    },
     "max_socd_pairs": 8,
     "min_span": 200,
     "no_switch": {
@@ -636,6 +657,7 @@
     ],
     "table_hash": 3314177678,
     "travel_full": 1000,
+    "travel_mm100": 350,
     "usage": 1,
     "usage_page": 65280,
     "vid": 4617,
@@ -2584,6 +2606,1241 @@
         "request": 2
       },
       {
+        "bytes": "560000044c040481c60756045d040000040c000481c70756045d040100050d1e0481c80756045d040200060e3c04014c04a90bb00b030006005a000000000000",
+        "expect": {
+          "count": 4,
+          "first": 0,
+          "keys": [
+            {
+              "bottom_noise": 12,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 0,
+              "rest": 1990,
+              "rest_noise": 4,
+              "settled": true,
+              "span": 1110,
+              "spring": 0,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 13,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 1,
+              "rest": 1991,
+              "rest_noise": 5,
+              "settled": true,
+              "span": 1110,
+              "spring": 30,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 14,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 2,
+              "rest": 1992,
+              "rest_noise": 6,
+              "settled": true,
+              "span": 1110,
+              "spring": 60,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 0,
+              "estimate": 2992,
+              "misfit": false,
+              "presses": 3,
+              "rest": 1100,
+              "rest_noise": 6,
+              "settled": false,
+              "span": 2985,
+              "spring": 90,
+              "state": 4,
+              "way": 1
+            }
+          ],
+          "median": 1100,
+          "type": "learn_status"
+        },
+        "name": "learn_status_0",
+        "request": 86
+      },
+      {
+        "bytes": "560004044c040481ca0756045d04040008107804c1cb0756045d0405000411000481cc0756045d04060005121e0481d10763006a0007003c283c000000000000",
+        "expect": {
+          "count": 4,
+          "first": 4,
+          "keys": [
+            {
+              "bottom_noise": 16,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 4,
+              "rest": 1994,
+              "rest_noise": 8,
+              "settled": true,
+              "span": 1110,
+              "spring": 120,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 17,
+              "estimate": 1117,
+              "misfit": true,
+              "presses": 5,
+              "rest": 1995,
+              "rest_noise": 4,
+              "settled": true,
+              "span": 1110,
+              "spring": 0,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 18,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 6,
+              "rest": 1996,
+              "rest_noise": 5,
+              "settled": true,
+              "span": 1110,
+              "spring": 30,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 40,
+              "estimate": 106,
+              "misfit": false,
+              "presses": 7,
+              "rest": 2001,
+              "rest_noise": 60,
+              "settled": true,
+              "span": 99,
+              "spring": 60,
+              "state": 4,
+              "way": 1
+            }
+          ],
+          "median": 1100,
+          "type": "learn_status"
+        },
+        "name": "learn_status_4",
+        "request": 86
+      },
+      {
+        "bytes": "560008044c040481ce0756045d04080007145a0481cf0756045d040900080c780481d00756045d040a00040d0000000000000000000000000000000000000000",
+        "expect": {
+          "count": 4,
+          "first": 8,
+          "keys": [
+            {
+              "bottom_noise": 20,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 8,
+              "rest": 1998,
+              "rest_noise": 7,
+              "settled": true,
+              "span": 1110,
+              "spring": 90,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 12,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 9,
+              "rest": 1999,
+              "rest_noise": 8,
+              "settled": true,
+              "span": 1110,
+              "spring": 120,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 13,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 10,
+              "rest": 2000,
+              "rest_noise": 4,
+              "settled": true,
+              "span": 1110,
+              "spring": 0,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 0,
+              "estimate": 0,
+              "misfit": false,
+              "presses": 0,
+              "rest": 0,
+              "rest_noise": 0,
+              "settled": false,
+              "span": 0,
+              "spring": 0,
+              "state": 0,
+              "way": 0
+            }
+          ],
+          "median": 1100,
+          "type": "learn_status"
+        },
+        "name": "learn_status_8",
+        "request": 86
+      },
+      {
+        "bytes": "56000c044c040481d20756045d040c00060f3c0282dc05910398030d0000005a0481d40756045d040e000811780481d50756045d040f00041200000000000000",
+        "expect": {
+          "count": 4,
+          "first": 12,
+          "keys": [
+            {
+              "bottom_noise": 15,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 12,
+              "rest": 2002,
+              "rest_noise": 6,
+              "settled": true,
+              "span": 1110,
+              "spring": 60,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 0,
+              "estimate": 920,
+              "misfit": false,
+              "presses": 13,
+              "rest": 1500,
+              "rest_noise": 0,
+              "settled": true,
+              "span": 913,
+              "spring": 90,
+              "state": 2,
+              "way": 2
+            },
+            {
+              "bottom_noise": 17,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 14,
+              "rest": 2004,
+              "rest_noise": 8,
+              "settled": true,
+              "span": 1110,
+              "spring": 120,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 18,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 15,
+              "rest": 2005,
+              "rest_noise": 4,
+              "settled": true,
+              "span": 1110,
+              "spring": 0,
+              "state": 4,
+              "way": 1
+            }
+          ],
+          "median": 1100,
+          "type": "learn_status"
+        },
+        "name": "learn_status_12",
+        "request": 86
+      },
+      {
+        "bytes": "560010044c040481d60756045d04100005131e058260076905690500000000000481d80756045d041200070c5a0481d90756045d041300080d78000000000000",
+        "expect": {
+          "count": 4,
+          "first": 16,
+          "keys": [
+            {
+              "bottom_noise": 19,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 16,
+              "rest": 2006,
+              "rest_noise": 5,
+              "settled": true,
+              "span": 1110,
+              "spring": 30,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 0,
+              "estimate": 1385,
+              "misfit": false,
+              "presses": 0,
+              "rest": 1888,
+              "rest_noise": 0,
+              "settled": true,
+              "span": 1385,
+              "spring": 0,
+              "state": 5,
+              "way": 2
+            },
+            {
+              "bottom_noise": 12,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 18,
+              "rest": 2008,
+              "rest_noise": 7,
+              "settled": true,
+              "span": 1110,
+              "spring": 90,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 13,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 19,
+              "rest": 2009,
+              "rest_noise": 8,
+              "settled": true,
+              "span": 1110,
+              "spring": 120,
+              "state": 4,
+              "way": 1
+            }
+          ],
+          "median": 1100,
+          "type": "learn_status"
+        },
+        "name": "learn_status_16",
+        "request": 86
+      },
+      {
+        "bytes": "560014044c040481da0756045d041400040e000481db0756045d041500050f1e04814c04a90bb00b160006003c0481dd0756045d04170007115a000000000000",
+        "expect": {
+          "count": 4,
+          "first": 20,
+          "keys": [
+            {
+              "bottom_noise": 14,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 20,
+              "rest": 2010,
+              "rest_noise": 4,
+              "settled": true,
+              "span": 1110,
+              "spring": 0,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 15,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 21,
+              "rest": 2011,
+              "rest_noise": 5,
+              "settled": true,
+              "span": 1110,
+              "spring": 30,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 0,
+              "estimate": 2992,
+              "misfit": false,
+              "presses": 22,
+              "rest": 1100,
+              "rest_noise": 6,
+              "settled": true,
+              "span": 2985,
+              "spring": 60,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 17,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 23,
+              "rest": 2013,
+              "rest_noise": 7,
+              "settled": true,
+              "span": 1110,
+              "spring": 90,
+              "state": 4,
+              "way": 1
+            }
+          ],
+          "median": 1100,
+          "type": "learn_status"
+        },
+        "name": "learn_status_20",
+        "request": 86
+      },
+      {
+        "bytes": "560018044c040481de0756045d0418000812780481df0756045d0419000413000481d10763006a001a003c281e0481e10756045d041b00060c3c000000000000",
+        "expect": {
+          "count": 4,
+          "first": 24,
+          "keys": [
+            {
+              "bottom_noise": 18,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 24,
+              "rest": 2014,
+              "rest_noise": 8,
+              "settled": true,
+              "span": 1110,
+              "spring": 120,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 19,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 25,
+              "rest": 2015,
+              "rest_noise": 4,
+              "settled": true,
+              "span": 1110,
+              "spring": 0,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 40,
+              "estimate": 106,
+              "misfit": false,
+              "presses": 26,
+              "rest": 2001,
+              "rest_noise": 60,
+              "settled": true,
+              "span": 99,
+              "spring": 30,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 12,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 27,
+              "rest": 2017,
+              "rest_noise": 6,
+              "settled": true,
+              "span": 1110,
+              "spring": 60,
+              "state": 4,
+              "way": 1
+            }
+          ],
+          "median": 1100,
+          "type": "learn_status"
+        },
+        "name": "learn_status_24",
+        "request": 86
+      },
+      {
+        "bytes": "56001c044c0404c1e20756045d041c00070d5a0481e30756045d041d00080e78000000000000000000000000000481e50756045d041f0005101e000000000000",
+        "expect": {
+          "count": 4,
+          "first": 28,
+          "keys": [
+            {
+              "bottom_noise": 13,
+              "estimate": 1117,
+              "misfit": true,
+              "presses": 28,
+              "rest": 2018,
+              "rest_noise": 7,
+              "settled": true,
+              "span": 1110,
+              "spring": 90,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 14,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 29,
+              "rest": 2019,
+              "rest_noise": 8,
+              "settled": true,
+              "span": 1110,
+              "spring": 120,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 0,
+              "estimate": 0,
+              "misfit": false,
+              "presses": 0,
+              "rest": 0,
+              "rest_noise": 0,
+              "settled": false,
+              "span": 0,
+              "spring": 0,
+              "state": 0,
+              "way": 0
+            },
+            {
+              "bottom_noise": 16,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 31,
+              "rest": 2021,
+              "rest_noise": 5,
+              "settled": true,
+              "span": 1110,
+              "spring": 30,
+              "state": 4,
+              "way": 1
+            }
+          ],
+          "median": 1100,
+          "type": "learn_status"
+        },
+        "name": "learn_status_28",
+        "request": 86
+      },
+      {
+        "bytes": "560020044c040302dc05a403ab03200000003c0481e70756045d04210007125a0481e80756045d0422000813780481e90756045d042300041400000000000000",
+        "expect": {
+          "count": 4,
+          "first": 32,
+          "keys": [
+            {
+              "bottom_noise": 0,
+              "estimate": 939,
+              "misfit": false,
+              "presses": 32,
+              "rest": 1500,
+              "rest_noise": 0,
+              "settled": false,
+              "span": 932,
+              "spring": 60,
+              "state": 3,
+              "way": 2
+            },
+            {
+              "bottom_noise": 18,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 33,
+              "rest": 2023,
+              "rest_noise": 7,
+              "settled": true,
+              "span": 1110,
+              "spring": 90,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 19,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 34,
+              "rest": 2024,
+              "rest_noise": 8,
+              "settled": true,
+              "span": 1110,
+              "spring": 120,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 20,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 35,
+              "rest": 2025,
+              "rest_noise": 4,
+              "settled": true,
+              "span": 1110,
+              "spring": 0,
+              "state": 4,
+              "way": 1
+            }
+          ],
+          "median": 1100,
+          "type": "learn_status"
+        },
+        "name": "learn_status_32",
+        "request": 86
+      },
+      {
+        "bytes": "560024044c04058260076905690500000000000481eb0756045d042500060d3c0481ec0756045d042600070e5a0481ed0756045d042700080f78000000000000",
+        "expect": {
+          "count": 4,
+          "first": 36,
+          "keys": [
+            {
+              "bottom_noise": 0,
+              "estimate": 1385,
+              "misfit": false,
+              "presses": 0,
+              "rest": 1888,
+              "rest_noise": 0,
+              "settled": true,
+              "span": 1385,
+              "spring": 0,
+              "state": 5,
+              "way": 2
+            },
+            {
+              "bottom_noise": 13,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 37,
+              "rest": 2027,
+              "rest_noise": 6,
+              "settled": true,
+              "span": 1110,
+              "spring": 60,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 14,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 38,
+              "rest": 2028,
+              "rest_noise": 7,
+              "settled": true,
+              "span": 1110,
+              "spring": 90,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 15,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 39,
+              "rest": 2029,
+              "rest_noise": 8,
+              "settled": true,
+              "span": 1110,
+              "spring": 120,
+              "state": 4,
+              "way": 1
+            }
+          ],
+          "median": 1100,
+          "type": "learn_status"
+        },
+        "name": "learn_status_36",
+        "request": 86
+      },
+      {
+        "bytes": "560028044c040481ee0756045d04280004100004814c04a90bb00b290006001e0481f00756045d042a0006123c0481f10756045d042b0007135a000000000000",
+        "expect": {
+          "count": 4,
+          "first": 40,
+          "keys": [
+            {
+              "bottom_noise": 16,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 40,
+              "rest": 2030,
+              "rest_noise": 4,
+              "settled": true,
+              "span": 1110,
+              "spring": 0,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 0,
+              "estimate": 2992,
+              "misfit": false,
+              "presses": 41,
+              "rest": 1100,
+              "rest_noise": 6,
+              "settled": true,
+              "span": 2985,
+              "spring": 30,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 18,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 42,
+              "rest": 2032,
+              "rest_noise": 6,
+              "settled": true,
+              "span": 1110,
+              "spring": 60,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 19,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 43,
+              "rest": 2033,
+              "rest_noise": 7,
+              "settled": true,
+              "span": 1110,
+              "spring": 90,
+              "state": 4,
+              "way": 1
+            }
+          ],
+          "median": 1100,
+          "type": "learn_status"
+        },
+        "name": "learn_status_40",
+        "request": 86
+      },
+      {
+        "bytes": "56002c044c040481f20756045d042c000814780481d10763006a002d003c28000481f40756045d042e00050d1e0481f50756045d042f00060e3c000000000000",
+        "expect": {
+          "count": 4,
+          "first": 44,
+          "keys": [
+            {
+              "bottom_noise": 20,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 44,
+              "rest": 2034,
+              "rest_noise": 8,
+              "settled": true,
+              "span": 1110,
+              "spring": 120,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 40,
+              "estimate": 106,
+              "misfit": false,
+              "presses": 45,
+              "rest": 2001,
+              "rest_noise": 60,
+              "settled": true,
+              "span": 99,
+              "spring": 0,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 13,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 46,
+              "rest": 2036,
+              "rest_noise": 5,
+              "settled": true,
+              "span": 1110,
+              "spring": 30,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 14,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 47,
+              "rest": 2037,
+              "rest_noise": 6,
+              "settled": true,
+              "span": 1110,
+              "spring": 60,
+              "state": 4,
+              "way": 1
+            }
+          ],
+          "median": 1100,
+          "type": "learn_status"
+        },
+        "name": "learn_status_44",
+        "request": 86
+      },
+      {
+        "bytes": "560030044c040481f60756045d043000070f5a000000000000000000000000000481f80756045d0432000411000182dc05b703be03330000001e000000000000",
+        "expect": {
+          "count": 4,
+          "first": 48,
+          "keys": [
+            {
+              "bottom_noise": 15,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 48,
+              "rest": 2038,
+              "rest_noise": 7,
+              "settled": true,
+              "span": 1110,
+              "spring": 90,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 0,
+              "estimate": 0,
+              "misfit": false,
+              "presses": 0,
+              "rest": 0,
+              "rest_noise": 0,
+              "settled": false,
+              "span": 0,
+              "spring": 0,
+              "state": 0,
+              "way": 0
+            },
+            {
+              "bottom_noise": 17,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 50,
+              "rest": 2040,
+              "rest_noise": 4,
+              "settled": true,
+              "span": 1110,
+              "spring": 0,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 0,
+              "estimate": 958,
+              "misfit": false,
+              "presses": 51,
+              "rest": 1500,
+              "rest_noise": 0,
+              "settled": true,
+              "span": 951,
+              "spring": 30,
+              "state": 1,
+              "way": 2
+            }
+          ],
+          "median": 1100,
+          "type": "learn_status"
+        },
+        "name": "learn_status_48",
+        "request": 86
+      },
+      {
+        "bytes": "560034044c040481fa0756045d04340006133c0481fb0756045d04350007145a0481fc0756045d043600080c7805826007690569050000000000000000000000",
+        "expect": {
+          "count": 4,
+          "first": 52,
+          "keys": [
+            {
+              "bottom_noise": 19,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 52,
+              "rest": 2042,
+              "rest_noise": 6,
+              "settled": true,
+              "span": 1110,
+              "spring": 60,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 20,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 53,
+              "rest": 2043,
+              "rest_noise": 7,
+              "settled": true,
+              "span": 1110,
+              "spring": 90,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 12,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 54,
+              "rest": 2044,
+              "rest_noise": 8,
+              "settled": true,
+              "span": 1110,
+              "spring": 120,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 0,
+              "estimate": 1385,
+              "misfit": false,
+              "presses": 0,
+              "rest": 1888,
+              "rest_noise": 0,
+              "settled": true,
+              "span": 1385,
+              "spring": 0,
+              "state": 5,
+              "way": 2
+            }
+          ],
+          "median": 1100,
+          "type": "learn_status"
+        },
+        "name": "learn_status_52",
+        "request": 86
+      },
+      {
+        "bytes": "560038044c040481fe0756045d043800050e1e0481ff0756045d043900060f3c0481000856045d043a0007105a0481010856045d043b00081178000000000000",
+        "expect": {
+          "count": 4,
+          "first": 56,
+          "keys": [
+            {
+              "bottom_noise": 14,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 56,
+              "rest": 2046,
+              "rest_noise": 5,
+              "settled": true,
+              "span": 1110,
+              "spring": 30,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 15,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 57,
+              "rest": 2047,
+              "rest_noise": 6,
+              "settled": true,
+              "span": 1110,
+              "spring": 60,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 16,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 58,
+              "rest": 2048,
+              "rest_noise": 7,
+              "settled": true,
+              "span": 1110,
+              "spring": 90,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 17,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 59,
+              "rest": 2049,
+              "rest_noise": 8,
+              "settled": true,
+              "span": 1110,
+              "spring": 120,
+              "state": 4,
+              "way": 1
+            }
+          ],
+          "median": 1100,
+          "type": "learn_status"
+        },
+        "name": "learn_status_56",
+        "request": 86
+      },
+      {
+        "bytes": "56003c044c0404814c04a90bb00b3c000600000401030856045d043d0005131e0481040856045d043e0006143c0481050856045d043f00070c5a000000000000",
+        "expect": {
+          "count": 4,
+          "first": 60,
+          "keys": [
+            {
+              "bottom_noise": 0,
+              "estimate": 2992,
+              "misfit": false,
+              "presses": 60,
+              "rest": 1100,
+              "rest_noise": 6,
+              "settled": true,
+              "span": 2985,
+              "spring": 0,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 19,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 61,
+              "rest": 2051,
+              "rest_noise": 5,
+              "settled": false,
+              "span": 1110,
+              "spring": 30,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 20,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 62,
+              "rest": 2052,
+              "rest_noise": 6,
+              "settled": true,
+              "span": 1110,
+              "spring": 60,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 12,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 63,
+              "rest": 2053,
+              "rest_noise": 7,
+              "settled": true,
+              "span": 1110,
+              "spring": 90,
+              "state": 4,
+              "way": 1
+            }
+          ],
+          "median": 1100,
+          "type": "learn_status"
+        },
+        "name": "learn_status_60",
+        "request": 86
+      },
+      {
+        "bytes": "560040044c040481d10763006a0040003c28780481070856045d044100040e000481080856045d044200050f1e0481090856045d04430006103c000000000000",
+        "expect": {
+          "count": 4,
+          "first": 64,
+          "keys": [
+            {
+              "bottom_noise": 40,
+              "estimate": 106,
+              "misfit": false,
+              "presses": 64,
+              "rest": 2001,
+              "rest_noise": 60,
+              "settled": true,
+              "span": 99,
+              "spring": 120,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 14,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 65,
+              "rest": 2055,
+              "rest_noise": 4,
+              "settled": true,
+              "span": 1110,
+              "spring": 0,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 15,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 66,
+              "rest": 2056,
+              "rest_noise": 5,
+              "settled": true,
+              "span": 1110,
+              "spring": 30,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 16,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 67,
+              "rest": 2057,
+              "rest_noise": 6,
+              "settled": true,
+              "span": 1110,
+              "spring": 60,
+              "state": 4,
+              "way": 1
+            }
+          ],
+          "median": 1100,
+          "type": "learn_status"
+        },
+        "name": "learn_status_64",
+        "request": 86
+      },
+      {
+        "bytes": "560044044c040000000000000000000000000004810b0856045d0445000812780282dc05ca03d103460000000004810d0856045d04470005141e000000000000",
+        "expect": {
+          "count": 4,
+          "first": 68,
+          "keys": [
+            {
+              "bottom_noise": 0,
+              "estimate": 0,
+              "misfit": false,
+              "presses": 0,
+              "rest": 0,
+              "rest_noise": 0,
+              "settled": false,
+              "span": 0,
+              "spring": 0,
+              "state": 0,
+              "way": 0
+            },
+            {
+              "bottom_noise": 18,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 69,
+              "rest": 2059,
+              "rest_noise": 8,
+              "settled": true,
+              "span": 1110,
+              "spring": 120,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 0,
+              "estimate": 977,
+              "misfit": false,
+              "presses": 70,
+              "rest": 1500,
+              "rest_noise": 0,
+              "settled": true,
+              "span": 970,
+              "spring": 0,
+              "state": 2,
+              "way": 2
+            },
+            {
+              "bottom_noise": 20,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 71,
+              "rest": 2061,
+              "rest_noise": 5,
+              "settled": true,
+              "span": 1110,
+              "spring": 30,
+              "state": 4,
+              "way": 1
+            }
+          ],
+          "median": 1100,
+          "type": "learn_status"
+        },
+        "name": "learn_status_68",
+        "request": 86
+      },
+      {
+        "bytes": "560048044c0404810e0856045d044800060c3c04810f0856045d044900070d5a058260076905690500000000000481110856045d044b00040f00000000000000",
+        "expect": {
+          "count": 4,
+          "first": 72,
+          "keys": [
+            {
+              "bottom_noise": 12,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 72,
+              "rest": 2062,
+              "rest_noise": 6,
+              "settled": true,
+              "span": 1110,
+              "spring": 60,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 13,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 73,
+              "rest": 2063,
+              "rest_noise": 7,
+              "settled": true,
+              "span": 1110,
+              "spring": 90,
+              "state": 4,
+              "way": 1
+            },
+            {
+              "bottom_noise": 0,
+              "estimate": 1385,
+              "misfit": false,
+              "presses": 0,
+              "rest": 1888,
+              "rest_noise": 0,
+              "settled": true,
+              "span": 1385,
+              "spring": 0,
+              "state": 5,
+              "way": 2
+            },
+            {
+              "bottom_noise": 15,
+              "estimate": 1117,
+              "misfit": false,
+              "presses": 75,
+              "rest": 2065,
+              "rest_noise": 4,
+              "settled": true,
+              "span": 1110,
+              "spring": 0,
+              "state": 4,
+              "way": 1
+            }
+          ],
+          "median": 1100,
+          "type": "learn_status"
+        },
+        "name": "learn_status_72",
+        "request": 86
+      },
+      {
         "bytes": "120001007b000000401f000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
         "expect": {
           "done": [],
@@ -2769,6 +4026,39 @@
         },
         "name": "ack_no_switch_set",
         "request": 22
+      },
+      {
+        "bytes": "57000c00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "expect": {
+          "cmd": 87,
+          "detail": 12,
+          "status": 0,
+          "type": "ack"
+        },
+        "name": "ack_wipe_12",
+        "request": 87
+      },
+      {
+        "bytes": "5700ff00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "expect": {
+          "cmd": 87,
+          "detail": 255,
+          "status": 0,
+          "type": "ack"
+        },
+        "name": "ack_wipe_all",
+        "request": 87
+      },
+      {
+        "bytes": "57040c00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "expect": {
+          "cmd": 87,
+          "detail": 12,
+          "status": 4,
+          "type": "ack"
+        },
+        "name": "ack_wipe_flash",
+        "request": 87
       },
       {
         "bytes": "16070c00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
@@ -3247,6 +4537,22 @@
       {
         "bytes": "15000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
         "name": "cal_save_done"
+      },
+      {
+        "bytes": "56000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "name": "learn_status_0"
+      },
+      {
+        "bytes": "56480000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "name": "learn_status_72"
+      },
+      {
+        "bytes": "570c0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "name": "cal_wipe_12"
+      },
+      {
+        "bytes": "57ff0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "name": "cal_wipe_all"
       },
       {
         "bytes": "1600dc05900100100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",

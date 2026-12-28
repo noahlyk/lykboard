@@ -838,7 +838,11 @@ nothing. On Linux the hidraw node needs the udev rule `firmware/tools/50-lykboar
 board, 1209:0001), and the browser's device chooser lists only the vendor interface. The page shows what
 `lykboard-calib info` and `status` show, runs the same calibration as `calibrate` (rest, then every key to the
 bottom; progress per key on the key map, live depth of pressed keys, a result per key with the held-down noise) and
-reads the active profile (read only). It does not read, download or write the settings file. The page's calibration
+reads the active profile (read only). It also shows what the board has learned about each key, live: the state
+(learning, confident, clamped, locked, no switch, or "calibration no longer fits") in the table, and in a key's details
+the travel now in mm (3.50 mm full travel), the learned range, rest and held-down noise (LSB and mm), spring speed and
+presses since plug-in (what `calib learn` prints). **Wipe this key** (key details) and **Wipe all keys** (above the
+table) do what `calib wipe` does; a second click on the same button confirms. It does not read, download or write the settings file. The page's calibration
 and the CLI's are the same flow, except that the page leaves out the optional spring-speed step.
 
 **Live view and dry mode.** The key map is the main view: each key has a thin bar on its right edge that fills from

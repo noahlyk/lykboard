@@ -20,6 +20,9 @@ function makeLib(K) {
   const enc = {
     info: () => req(C.INFO),
     keyStatus: (first) => req(C.KEY_STATUS, first),
+    learnStatus: (first) => req(C.LEARN_STATUS, first),
+    // Request::CalWipe: one key (or null: every key) goes back to learning, stored
+    calWipe: (key) => req(C.CAL_WIPE, key === null ? 0xff : key),
     calRest: () => req(C.CAL_REST),
     calPress: () => req(C.CAL_PRESS),
     calProgress: () => req(C.CAL_PROGRESS),
@@ -105,6 +108,20 @@ function makeLib(K) {
           });
         }
         return { type: 'key_status', first: b[2], count, keys };
+      }
+      case C.LEARN_STATUS: {
+        const count = b[3];
+        if (count > K.keys_per_learn) return null;
+        const keys = [];
+        for (let n = 0; n < count; n++) {
+          const o = 6 + n * K.learn_entry;
+          keys.push({
+            state: b[o], way: b[o + 1] & 3, settled: (b[o + 1] & 0x80) !== 0, misfit: (b[o + 1] & 0x40) !== 0,
+            rest: u16(b, o + 2), span: u16(b, o + 4), estimate: u16(b, o + 6), presses: u16(b, o + 8),
+            rest_noise: b[o + 10], bottom_noise: b[o + 11], spring: b[o + 12],
+          });
+        }
+        return { type: 'learn_status', first: b[2], count, median: u16(b, 4), keys };
       }
       case C.CAL_PROGRESS: {
         const done = [];
@@ -255,6 +272,21 @@ function makeLib(K) {
       }
       return all;
     }
+    // What every key's learner knows (19 requests of 4 keys) and the board's median span (0: too few sure keys), or
+    // null when the firmware is from before the range learner.
+    async learn(between) {
+      const keys = [];
+      let median = 0;
+      for (let first = 0; first < K.num_keys; first += K.keys_per_learn) {
+        const a = await this.call(enc.learnStatus(first));
+        if (a.type === 'ack' && a.status === K.status_names.indexOf('UnknownCommand')) return null;
+        if (a.type !== 'learn_status') throw new Error(a.type === 'ack' ? 'board refused: ' + statusName(a.status) : 'unexpected answer');
+        keys.push(...a.keys);
+        median = a.median;
+        if (between) await between();
+      }
+      return { keys, median };
+    }
     // The steno slot's depth-stroke flag and Plover HID mode (`modes[plover]`), or null when the firmware does not know
     // the request (older firmware answers a refusal).
     async plover() {
@@ -326,6 +358,66 @@ function makeLib(K) {
     if (k.noise_bottom === 0) out.notes.push('held-noise-unmeasured');
     else if (k.noise_bottom * 1000 > out.span * K.held_noisy_pm) out.notes.push('held-noise-large');
     return out;
+  }
+
+  // ---- the range learner (`LearnStatus`), in the words and numbers of `lykboard-calib learn`
+  const MISFIT = 'calibration no longer fits';
+  function learnState(e) {
+    const s = K.learn_state;
+    const name = Object.keys(s).find((n) => s[n] === e.state);
+    return name ? name.replace('_', ' ') : 'unknown';
+  }
+  // The state as one line: what the learner says, plus what is wrong with it.
+  function learnWords(e) {
+    const out = [learnState(e)];
+    if (e.state !== K.learn_state.disabled && !e.settled) out.push('held at plug-in?');
+    else if (e.misfit) out.push(MISFIT);
+    return out.join(', ');
+  }
+  // Depth in thousandths of travel to hundredths of a millimetre (settings::travel_mm100), and as text.
+  const travelMm100 = (pm) => Math.floor((pm * K.travel_mm100 + Math.floor(K.travel_full / 2)) / K.travel_full);
+  const mmText = (mm100) => Math.floor(mm100 / 100) + '.' + String(mm100 % 100).padStart(2, '0');
+  // A noise in LSB as travel over a range of `span` LSB; '' when the range is not known.
+  const noiseMm = (lsb, span) => (span ? mmText(travelMm100(Math.min(K.travel_full, Math.floor(lsb * K.travel_full / span)))) : '');
+  const springMm = (v) => Math.floor(v * K.travel_mm100 / 100);
+  // How far down a key is now in mm, null when it has no depth (as `meter`).
+  const travelNow = (k) => (meter(k) === null ? null : mmText(travelMm100(Math.min(K.travel_full, k.distance))));
+  // The rows of a key's details: [label, text]. k: its KeyStatus, e: its learn entry.
+  function learnRows(k, e) {
+    const s = K.learn_state;
+    const rows = [['state', learnWords(e) + (e.misfit && e.settled ? ': deep presses did not type; calibrate or wipe it' : '')]];
+    if (e.state === s.disabled) return rows;
+    const now = travelNow(k);
+    rows.push(['travel now', now === null ? 'no depth yet' : now + ' mm of ' + mmText(K.travel_mm100) + ' mm']);
+    const bottom = e.way === 0 ? '-' : e.way === 1 ? e.rest + e.span : Math.max(0, e.rest - e.span);
+    rows.push(['range', 'rest ' + e.rest + ', bottom ' + bottom + ', span ' + e.span + ' LSB' +
+      (e.state === s.no_switch ? '' : ' (own estimate ' + e.estimate + ')')]);
+    if (e.state === s.no_switch) return rows;
+    const noise = (v) => (v === 0 ? 'not measured yet' : (v >= 255 ? '255 or more' : v) + ' LSB peak to peak' +
+      (noiseMm(v, e.span) ? ' = ' + noiseMm(v, e.span) + ' mm' : ''));
+    rows.push(['rest noise', noise(e.rest_noise)], ['held-down noise', noise(e.bottom_noise)],
+      ['spring speed', e.spring === 0 ? 'not timed yet' : springMm(e.spring) + ' mm/s'],
+      ['presses since plug-in', String(e.presses)]);
+    return rows;
+  }
+  // One line over all keys: how many are in each state, and which calibrations no longer fit.
+  function learnSummary(keys, median, name) {
+    const count = (st) => keys.filter((e) => e.state === st).length;
+    const parts = Object.values(K.learn_state).map((st) => [count(st), learnState({ state: st })])
+      .filter((p) => p[0] > 0).sort((a, b) => b[0] - a[0] || a[1].localeCompare(b[1])).map((p) => p[0] + ' ' + p[1]);
+    let t = 'Learning: ' + parts.join(', ') + (median ? ' (typical range ' + median + ' LSB).' : '.');
+    const bad = keys.map((e, i) => (e.misfit && e.settled ? name(i) : null)).filter((x) => x !== null);
+    if (bad.length) t += ' Calibration no longer fits: ' + bad.join(', ') + ' (calibrate or wipe).';
+    return t;
+  }
+  // Request::CalWipe: `key` (null: every key) goes back to learning, stored at once.
+  async function wipe(board, key) {
+    const a = await board.call(enc.calWipe(key));
+    if (a.type !== 'ack') throw new Error('unexpected answer ' + a.type);
+    if (a.status === 0) return;
+    if (a.status === K.status_names.indexOf('UnknownCommand')) throw new Error('this firmware cannot wipe a calibration: update it');
+    if (a.status === K.status_names.indexOf('FlashError')) throw new Error('the board could not store the wipe (FlashError): it may come back after a replug');
+    throw new Error('the board refused: ' + statusName(a.status));
   }
 
   // How a key is drawn on the map. Calibrated or not, clean or with notes, a key looks the same (the notes are words in
@@ -771,18 +863,19 @@ function makeLib(K) {
   const nextSelection = (cur, clicked) => (clicked === null || clicked === cur ? -1 : clicked);
 
   // ---- everything live: one loop that keeps the page's numbers current while the board is connected.
-  // board: Board; io: { sleep(ms), now() }; on: callbacks { status(keys), layers({slot,on,priority}), keymaps(slot, maps),
+  // board: Board; io: { sleep(ms), now() }; on: callbacks { status(keys), learn({keys,median}|null),
+  // layers({slot,on,priority}), keymaps(slot, maps),
   // info(i), profile(p), plover(p), extras(e), error(e) }. Each sweep reads every key's status, the active slot and its
   // layers; the slower things are read when their period is up (the first time at once). Stops at the first error
   // (it is reported to on.error: the board is gone or stopped answering) or when stop() is called.
-  const POLL = { layers_ms: 20, info_ms: 2000, profile_ms: 2000, plover_ms: 3000, extras_ms: 3000, keymap_ms: 6000 };
+  const POLL = { layers_ms: 20, learn_ms: 500, info_ms: 2000, profile_ms: 2000, plover_ms: 3000, extras_ms: 3000, keymap_ms: 6000 };
   class Poller {
     constructor(board, io, on, periods) {
       this.board = board; this.io = io; this.on = on;
       this.per = Object.assign({}, POLL, periods || {});
       this.stopped = false; this.sweeps = 0;
       this.slot = -1; this.layersSig = ''; this.layersDue = 0;
-      this.due = { info: 0, profile: 0, plover: 0, extras: 0, keymap: 0 };
+      this.due = { learn: 0, info: 0, profile: 0, plover: 0, extras: 0, keymap: 0 };
       this.maps = null; this.mapSlot = -1; this.keymapLayer = 0;
     }
     stop() { this.stopped = true; }
@@ -809,6 +902,12 @@ function makeLib(K) {
       await this.readLayers(true);
       if (this.stopped) return;
       const slot = this.slot;
+      // what each key has learned: live, but slower than the depth
+      if (this.isDue('learn')) {
+        const l = await b.learn(between);
+        if (this.stopped) return;
+        on.learn(l); this.done('learn');
+      }
       // keymaps: one layer a step, all six every keymap_ms; a new active slot starts over at once
       if (slot !== this.mapSlot) { this.maps = new Array(K.num_layers).fill(null); this.mapSlot = slot; this.keymapLayer = 0; this.due.keymap = 0; }
       if (this.keymapLayer > 0 || this.isDue('keymap')) {
@@ -889,7 +988,7 @@ function makeLib(K) {
     manualDisconnect() { this.manualOff = true; this.dev = null; }
   }
 
-  return { enc, decode, isEvent, statusName, Board, keyCal, keyLook, setNoSwitch, noSwitchSupported, noSwitchRestBelow, noteText, pressWait, calibrate, keptText, meter, DryMode, DryFollow, DRY_BEAT_MS, actionLabel, actionLegend, layerName, slotName, fitLegend, textWidth, resolveLegend, nextSelection, Poller, Connector, POLL };
+  return { enc, decode, isEvent, statusName, Board, learnState, learnWords, learnRows, learnSummary, travelNow, travelMm100, mmText, noiseMm, springMm, wipe, keyCal, keyLook, setNoSwitch, noSwitchSupported, noSwitchRestBelow, noteText, pressWait, calibrate, keptText, meter, DryMode, DryFollow, DRY_BEAT_MS, actionLabel, actionLegend, layerName, slotName, fitLegend, textWidth, resolveLegend, nextSelection, Poller, Connector, POLL };
 }
 
 if (typeof module !== 'undefined') module.exports = { makeLib };

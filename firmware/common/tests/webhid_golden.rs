@@ -22,13 +22,14 @@ use steno_common::keymap::Sub;
 use steno_common::keymap::{Action, layer_hold};
 use steno_common::keymaps::{KeyMode, Keymap, LAYER_NAMES, NUM_LAYERS, kind as akind};
 use steno_common::keytable::{NUM_KEYS, TABLE_HASH};
+use steno_common::learn::LearnState;
 use steno_common::modes::HEARTBEAT_TIMEOUT_MS;
 use steno_common::plover::{self, Mode as PloverMode};
 use steno_common::profile::{KEY_PARAMS_LEN, KeyParams, NUM_SLOTS, SLOT_NAMES, field};
 use steno_common::protocol::*;
 use steno_common::protocol_keymap as km;
 use steno_common::protocol_keymap::cmd as ev;
-use steno_common::settings::TRAVEL_FULL;
+use steno_common::settings::{TRAVEL_FULL, TRAVEL_MM100};
 use steno_common::socd::{MAX_SOCD_PAIRS, SocdMode, SocdPair};
 use steno_common::strokecfg::DepthStrokeCfg;
 use steno_common::usb_ids;
@@ -68,6 +69,19 @@ fn constants() -> Value {
         "key_params_len": KEY_PARAMS_LEN,
         "bitmap_bytes": BITMAP_BYTES,
         "travel_full": TRAVEL_FULL,
+        // the switch's travel in hundredths of a millimetre (depth `travel_full`)
+        "travel_mm100": TRAVEL_MM100,
+        "keys_per_learn": KEYS_PER_LEARN,
+        "learn_entry": LEARN_ENTRY,
+        // `LearnEntry::state`
+        "learn_state": {
+            "disabled": 0,
+            "learning": LearnState::Learning as u8,
+            "confident": LearnState::Confident as u8,
+            "clamped": LearnState::Clamped as u8,
+            "locked": LearnState::Locked as u8,
+            "no_switch": LearnEntry::STATE_NO_SWITCH,
+        },
         "events_first": ev::EVENTS_FIRST,
         "events_last": ev::EVENTS_LAST,
         "adc_max": ADC_MAX,
@@ -92,6 +106,8 @@ fn constants() -> Value {
             "CAL_ABORT": cmd::CAL_ABORT,
             "CAL_SAVE_DONE": cmd::CAL_SAVE_DONE,
             "CAL_NO_SWITCH": cmd::CAL_NO_SWITCH,
+            "LEARN_STATUS": cmd::LEARN_STATUS,
+            "CAL_WIPE": cmd::CAL_WIPE,
             "PROFILE_INFO": cmd::PROFILE_INFO,
             "GET_PROFILE": cmd::GET_PROFILE,
             "GET_SOCD": cmd::GET_SOCD,
@@ -322,6 +338,79 @@ fn status_pages() -> Vec<(Request, Response, Vec<KeyStatus>)> {
                 Response::KeyStatus {
                     first: first as u8,
                     count: count as u8,
+                    keys,
+                },
+                keys[..count].to_vec(),
+            )
+        })
+        .collect()
+}
+
+/// What the fake board's learner knows about key `i`, in step with [`key_status`]: every state, one calibration that
+/// no longer fits and one rest level that is not trusted yet.
+fn learn_entry(i: usize) -> LearnEntry {
+    let k = key_status(i);
+    if i % 19 == 17 {
+        return LearnEntry {
+            state: LearnEntry::STATE_NO_SWITCH,
+            way: LearnEntry::WAY_FALLING,
+            settled: true,
+            rest: 1888,
+            span: 1385,
+            estimate: 1385,
+            ..LearnEntry::default()
+        };
+    }
+    if k.flags & flag::DISABLED != 0 {
+        return LearnEntry::default();
+    }
+    let locked = k.flags & flag::CALIBRATED != 0;
+    let n = i as u16;
+    let span = if locked {
+        k.bottom.abs_diff(k.rest)
+    } else {
+        900 + n
+    };
+    let sat = |v: u16| v.min(255) as u8;
+    LearnEntry {
+        state: if locked {
+            LearnState::Locked as u8
+        } else {
+            (i % 3) as u8 + 1
+        },
+        way: if k.bottom >= k.rest {
+            LearnEntry::WAY_RISING
+        } else {
+            LearnEntry::WAY_FALLING
+        },
+        settled: i % 29 != 3,
+        misfit: locked && i % 23 == 5,
+        rest: k.rest,
+        span,
+        estimate: span + 7,
+        presses: n,
+        rest_noise: sat(k.noise),
+        bottom_noise: sat(k.noise_bottom),
+        spring: (i % 5) as u8 * 30,
+    }
+}
+
+/// All 19 `LearnStatus` answers: (request, answer, the keys in the answer).
+fn learn_pages() -> Vec<(Request, Response, Vec<LearnEntry>)> {
+    (0..NUM_KEYS)
+        .step_by(KEYS_PER_LEARN)
+        .map(|first| {
+            let count = (NUM_KEYS - first).min(KEYS_PER_LEARN);
+            let mut keys = [LearnEntry::default(); KEYS_PER_LEARN];
+            for (n, k) in keys.iter_mut().enumerate().take(count) {
+                *k = learn_entry(first + n);
+            }
+            (
+                Request::LearnStatus { first: first as u8 },
+                Response::LearnStatus {
+                    first: first as u8,
+                    count: count as u8,
+                    median: 1100,
                     keys,
                 },
                 keys[..count].to_vec(),
@@ -702,6 +791,10 @@ fn vectors() -> Value {
         ("cal_save_partial", Request::CalSave { partial: true }),
         ("cal_abort", Request::CalAbort),
         ("cal_save_done", Request::CalSaveDone),
+        ("learn_status_0", Request::LearnStatus { first: 0 }),
+        ("learn_status_72", Request::LearnStatus { first: 72 }),
+        ("cal_wipe_12", Request::CalWipe { key: Some(12) }),
+        ("cal_wipe_all", Request::CalWipe { key: None }),
         (
             "cal_no_switch_set",
             Request::CalNoSwitch {
@@ -863,6 +956,20 @@ fn vectors() -> Value {
                         "keys": keys.iter().map(key_json).collect::<Vec<_>>() },
         }));
     }
+    for (req, resp, keys) in learn_pages() {
+        let Request::LearnStatus { first } = req else {
+            unreachable!()
+        };
+        answers.push(json!({
+            "name": format!("learn_status_{first}"), "request": cmd::LEARN_STATUS, "bytes": checked(cmd::LEARN_STATUS, &resp),
+            "expect": { "type": "learn_status", "first": first, "count": keys.len(), "median": 1100,
+                        "keys": keys.iter().map(|k| json!({
+                            "state": k.state, "way": k.way, "settled": k.settled, "misfit": k.misfit, "rest": k.rest,
+                            "span": k.span, "estimate": k.estimate, "presses": k.presses, "rest_noise": k.rest_noise,
+                            "bottom_noise": k.bottom_noise, "spring": k.spring,
+                        })).collect::<Vec<_>>() },
+        }));
+    }
     for (name, phase, rest, done) in [
         ("progress_rest", Phase::Rest, 123u32, vec![]),
         (
@@ -886,6 +993,9 @@ fn vectors() -> Value {
         ("ack_flash_error", cmd::CAL_SAVE, Status::FlashError, 0),
         ("ack_busy", cmd::GET_PROFILE, Status::Busy, 0),
         ("ack_no_switch_set", cmd::CAL_NO_SWITCH, Status::Ok, 1),
+        ("ack_wipe_12", cmd::CAL_WIPE, Status::Ok, 12),
+        ("ack_wipe_all", cmd::CAL_WIPE, Status::Ok, 0xFF),
+        ("ack_wipe_flash", cmd::CAL_WIPE, Status::FlashError, 12),
         (
             "ack_no_switch_bad_key",
             cmd::CAL_NO_SWITCH,

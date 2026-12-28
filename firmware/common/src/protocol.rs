@@ -107,6 +107,8 @@ pub mod cmd {
 pub const ECHOES: &[(u8, &[(u8, u8)])] = &[
     (cmd::KEY_STATUS, &[(1, 2)]),
     (cmd::LEARN_STATUS, &[(1, 2)]),
+    // the Ack's detail repeats the key (0xFF: every key)
+    (cmd::CAL_WIPE, &[(1, 2)]),
     (cmd::GET_PROFILE, &[(1, 2), (2, 3)]),
     (cmd::GET_SOCD, &[(1, 2), (2, 3)]),
     (cmd::GET_EXTRAS, &[(1, 2)]),
