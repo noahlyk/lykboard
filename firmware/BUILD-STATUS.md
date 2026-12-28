@@ -1,8 +1,10 @@
 # Firmware build status
 
+**Update 2026-12-28 (real board, `main` d414f23):** the rev C board is hand-built (76 keys, 76 LEDs; radio not fitted). The F723 app (`0.1.0+g79590c7`) and the brain (`0.1.0+gd414f23`) run on it: USB high-speed enumerates at 480M on a direct root port (through the 05e3 hub not re-tested), the F723-to-brain link has no errors, the dictionary (9,630,871 B, 318,019 entries) and the lexicon (34.3 MB, 4-byte writes, 12 min 46 s) are loaded, overlay put 2.8 ms / revert 2.3 ms, and keymux 1.27.0+5.gd1ea250 agrees all 5 caps with it. Host tests on `main`: 1540 passed, 0 failed; fmt, host clippy, `fw-clippy`, `brain-clippy` clean. Not hardware-verified: the brown-out PVD guard (BOR left at default), the power-button spam test (fixes `6ccd847`, owner test pending), `sof_lock`, suspend/wake, calibration, WebHID in a browser. The wireless, radio and dongle rows below still have no chip run (no radio or dongle hardware). The table rows keep their 12-18 measurements.
+
 2026-12-18, branch `wireless-fw` (from `wireless-final` 3ad749e); the `app`, `bench`, `calib`, `common` and `protocol` rows were re-measured on branch `wireless-fw-scan` (DTCM move, `Diag`, `sof_lock`). rustc 1.100.1 (stable, `thumbv7em-none-eabihf`),
 Xtensa `esp` toolchain rustc 1.97.0-nightly for the brain. **Everything below is built, linted and (host crates)
-tested; nothing has run on a chip.** "Only read" = checked against a datasheet or netlist by a test or by eye, not
+tested; as of 12-28 only the wired F723 app and the brain have run on a chip (see the update above); no radio, dongle or wireless-feature image has.** "Only read" = checked against a datasheet or netlist by a test or by eye, not
 exercised. Sizes are `arm-none-eabi-size` / `size -A` of the release ELF (flash = text + rodata + data).
 
 ## Table
