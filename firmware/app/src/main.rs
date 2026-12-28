@@ -1145,11 +1145,9 @@ async fn scan_task(
             let rebuild = edges || busy || was_busy || kb.next_deadline().is_some();
             was_busy = busy;
             let reports = rebuild.then(|| kb.reports());
-            if edges {
-                for (i, p) in s.pressed.iter_mut().enumerate() {
-                    *p = s.kb.is_pressed(i);
-                }
-            }
+            // The key status's "down" is what the fingers hold, so a raw key (test mode: the board sends nothing for it)
+            // still shows as pressed to the host.
+            s.pressed = fingers;
             if s.kb.mouse_active() {
                 mouse_input = Some(s.kb.mouse_input(s.profiles.engine.scaled()));
             }

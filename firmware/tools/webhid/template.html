@@ -40,6 +40,7 @@ dd { margin: 0; }
 svg { width: 100%; height: auto; display: block; }
 .key rect.cap { fill: var(--key); stroke: var(--line); stroke-width: .6; }
 .key rect.meter { fill: var(--accent); }
+.key.learned rect.cap { stroke-dasharray: none; }
 .key text { font: 4.2px system-ui, sans-serif; fill: var(--ink); text-anchor: middle; pointer-events: none; }
 .key text.id { font-size: 3px; fill: var(--muted); }
 .key.sel rect.cap { stroke: var(--accent); stroke-width: 1.4; }
@@ -50,9 +51,9 @@ svg { width: 100%; height: auto; display: block; }
 .key.off rect.cap { stroke-dasharray: 2 1.5; }
 .key.bad rect.cap, .key.warn rect.cap { fill: var(--key); }
 .key.held rect.cap { fill: var(--held); stroke: var(--accent); stroke-width: 1; }
-.testbar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
-.testbar.on { background: var(--testbg); border-color: var(--warn); }
-.testbar .t { font-weight: 600; }
+.pill { display: inline-block; padding: 1px 10px; border-radius: 999px; border: 1px solid var(--line); font-size: .85rem; color: var(--muted); }
+.pill.quiet { background: var(--testbg); border-color: var(--warn); color: var(--ink); }
+.key.learned rect.meter { opacity: .55; }
 .legend { display: flex; flex-wrap: wrap; gap: 2px 14px; }
 .legend span { white-space: nowrap; }
 table { border-collapse: collapse; width: 100%; font-size: .85rem; font-variant-numeric: tabular-nums; }
@@ -66,7 +67,7 @@ progress { width: 100%; height: 10px; }
 <body>
 <main>
 <h1>lykboard live view and calibration</h1>
-<p class="muted">Talks to the board's vendor HID interface from this page (Chrome or Edge, WebHID). Nothing leaves your machine. The command line tool <code>lykboard-calib</code> stays the reference; this page runs the same calibration. While it is connected the keyboard does not type (test mode, below).</p>
+<p class="muted">Talks to the board's vendor HID interface from this page (Chrome or Edge, WebHID). Nothing leaves your machine. The command line tool <code>lykboard-calib</code> stays the reference; this page runs the same calibration. While this tab is connected and in front, the keyboard types nothing to the computer (it types again when you switch away).</p>
 
 <div id="unsupported" class="card err" hidden></div>
 
@@ -75,13 +76,11 @@ progress { width: 100%; height: 10px; }
     <button id="connect" class="primary">Connect</button>
     <button id="disconnect" disabled>Disconnect</button>
     <span id="state" class="state muted">not connected</span>
+    <span id="quiet" class="pill" hidden></span>
+    <label class="muted" id="autowrap" hidden><input type="checkbox" id="auto" checked> quiet while this tab is in front</label>
   </div>
+  <p id="testtext" class="muted" hidden></p>
   <p id="error" class="err" hidden></p>
-</div>
-
-<div id="testbar" class="card testbar" hidden>
-  <span id="testtext" class="t"></span>
-  <button id="testbtn">Off</button>
 </div>
 
 <div class="card">
@@ -174,7 +173,7 @@ function buildMap() {
     g.setAttribute('class', 'key');
     g.setAttribute('transform', 'translate(' + k.x + ' ' + k.y + ') rotate(' + k.rot + ')');
     g.innerHTML = '<rect class="cap" x="' + -w / 2 + '" y="' + -h / 2 + '" width="' + w + '" height="' + h + '" rx="1.5"/>' +
-      '<rect class="meter" x="' + (w / 2 - 3.6) + '" y="' + (h / 2 - 1.5) + '" width="1.8" height="0" rx=".6"/>' +
+      '<rect class="meter" x="' + (w / 2 - 4.4) + '" y="' + (h / 2 - 1.5) + '" width="2.8" height="0" rx=".6"/>' +
       '<text y="1.2"></text><text class="id" y="' + (h / 2 - 1.8) + '"></text>';
     g.querySelector('text:not(.id)').textContent = k.base;
     g.querySelector('text.id').textContent = k.id;
@@ -199,7 +198,8 @@ function paint() {
         if (c.pressed) cls += ' held';
       }
       if (c.disabled) cls += ' off';
-      else if (!c.calibrated) cls += ' warn';
+      else if (c.learned) cls += ' learned';
+      else if (!c.calibrated) { if (mode !== 'live') cls += ' warn'; }
       else if (c.notes.includes('clipping')) cls += ' bad';
       else if (c.notes.length) cls += ' warn';
       else cls += ' good';
@@ -215,8 +215,8 @@ function paint() {
   });
   const legends = {
     progress: '<span>filled green: pressed far enough</span>',
-    live: '<span>bar: how far the key is pressed (calibrated keys only)</span><span>blue: held down</span><span>green: calibrated</span><span>orange outline: noisy, held-down noise unmeasured or large, or uncalibrated</span><span>red outline: clipping</span><span>dashed: disabled</span>',
-    result: '<span>green: calibrated</span><span>orange outline: noisy, held-down noise unmeasured or large, or uncalibrated</span><span>red outline: clipping</span><span>dashed: disabled</span>',
+    live: '<span>bar: how far the key is pressed (solid: calibrated, lighter: learned since plug-in, not calibrated)</span><span>blue: held down</span><span>green: calibrated</span><span>orange outline: noisy, held-down noise unmeasured or large, or uncalibrated</span><span>red outline: clipping</span><span>dashed: disabled</span>',
+    result: '<span>green: calibrated</span><span>no outline: learned, not calibrated</span><span>orange outline: noisy, held-down noise unmeasured or large, or uncalibrated</span><span>red outline: clipping</span><span>dashed: disabled</span>',
     idle: '',
   };
   const lg = legends[mode] || '';
@@ -230,36 +230,28 @@ function frame() {
   requestAnimationFrame(frame);
 }
 
-// ---- test mode: the keyboard types nothing while this page is looking at it (lib.js TestMode)
+// ---- quiet: the keyboard types nothing to the computer while this tab is connected, visible and focused (lib.js Quiet)
+const quiet = new lib.Quiet(() => { tm = new lib.TestMode(board, timers, renderTest); return tm; }, (e, what) => {
+  showError((what === 'start' ? 'Quiet mode could not start: ' : 'Putting the key modes back failed: ') + (e.message || e) + '. ' +
+    (what === 'start' ? 'The keyboard types normally.' : 'The keys type again ' + timeoutS + ' s after this page stops.'));
+});
+const wantQuiet = () => !!board && $('auto').checked && document.visibilityState === 'visible' && document.hasFocus();
+// Calibration runs inside quiet mode, so nothing may switch it off meanwhile.
+function applyQuiet() { return quiet.set(busy ? !!board : wantQuiet()); }
 function renderTest() {
-  const bar = $('testbar'), btn = $('testbtn'), txt = $('testtext');
-  bar.hidden = !board;
-  if (!board) return;
+  const pill = $('quiet'), txt = $('testtext');
+  pill.hidden = $('autowrap').hidden = !board;
+  if (!board) { txt.hidden = true; return; }
   const on = !!(tm && tm.running);
-  const wait = !!(tm && (tm.state === 'starting' || tm.state === 'stopping'));
-  let t;
-  if (!tm || tm.state === 'off') t = 'Test mode is off: the keyboard types normally.';
-  else if (tm.state === 'starting') t = 'Starting test mode...';
-  else if (tm.state === 'stopping') t = 'Putting the keys back...';
-  else if (tm.error) t = 'Lost contact with the board: the keys type again ' + timeoutS + ' s after the last answer.';
-  else if (!tm.active) t = 'Release all keys: a key keeps the mode it went down with, so a key that is held now still types until you let go of it.';
-  else t = 'Keys are not typing: test mode (reverts ' + timeoutS + ' s after this page stops).';
-  txt.textContent = t;
-  bar.className = 'card testbar' + (on && tm.active && !tm.error ? ' on' : '');
-  btn.textContent = on ? 'Off' : 'Test mode on';
-  btn.disabled = wait || busy;
+  let t = '';
+  if (on && tm.error) t = 'Lost contact with the board: the keys type again ' + timeoutS + ' s after the last answer.';
+  else if (on && !tm.active) t = 'Release all keys: a key keeps the mode it went down with, so a key held now still types until you let go of it.';
+  pill.textContent = on && tm.active && !tm.error ? 'keyboard quiet' : on ? 'keyboard quiet: waiting' : 'keyboard typing';
+  pill.className = 'pill' + (on ? ' quiet' : '');
+  txt.textContent = t; txt.hidden = !t;
 }
-async function startTest() {
-  if (!board) return;
-  tm = new lib.TestMode(board, timers, renderTest);
-  try { await tm.start(); log('test mode on'); } catch (e) { showError('Test mode could not start: ' + (e.message || e) + '. The keyboard types normally.'); }
-  renderTest();
-}
-async function stopTest() {
-  if (!tm) return;
-  try { await tm.stop(); log('test mode off'); } catch (e) { showError('Putting the key modes back failed: ' + (e.message || e) + '. The keys type again ' + timeoutS + ' s after this page stops.'); }
-  renderTest();
-}
+async function startTest() { await quiet.set(true); renderTest(); }
+async function stopTest() { await quiet.set(false); renderTest(); }
 
 function describe(i) {
   const k = keys[i];
@@ -267,7 +259,8 @@ function describe(i) {
   if (!statuses) { $('keyinfo').textContent = t + 'no status read yet.'; return; }
   const s = statuses[i], c = lib.keyCal(s);
   if (c.disabled) t += 'DISABLED (no working sensor found, types nothing).';
-  else if (!c.calibrated) t += 'uncalibrated, raw ' + s.raw + '.';
+  else if (c.learned) t += 'not calibrated; travel learned since plug-in: raw ' + s.raw + ', rest ' + s.rest + ', deepest ' + s.bottom + ', span ' + c.span + '.';
+  else if (!c.calibrated) t += 'uncalibrated, still learning its travel, raw ' + s.raw + '.';
   else t += 'raw ' + s.raw + ', rest ' + s.rest + ', bottom ' + s.bottom + ', span ' + c.span + ', rest noise ' + s.noise +
     ', held-down noise ' + (s.noise_bottom ? s.noise_bottom : 'not measured') + ', margin to the rail ' + c.margin +
     (c.notes.length ? ' (' + c.notes.join(', ') + ')' : '') + '.';
@@ -308,8 +301,9 @@ function renderTable() {
     const flags = [];
     if (c.pressed) flags.push('down');
     if (c.disabled) flags.push('DISABLED');
+    else if (c.learned) flags.push('learned');
     else if (!c.calibrated) { flags.push('uncalibrated'); uncal++; }
-    c.notes.forEach((n) => { if (n !== 'uncalibrated') flags.push(n); });
+    c.notes.forEach((n) => { if (n !== 'uncalibrated' && n !== 'learned') flags.push(n); });
     if (c.notes.includes('clipping')) clipping++;
     if (c.notes.includes('noisy')) noisy++;
     if (c.notes.includes('held-noise-unmeasured')) heldMissing++;
@@ -319,7 +313,8 @@ function renderTable() {
       minMargin = Math.min(minMargin, c.margin);
       maxNoise = Math.max(maxNoise, s.noise);
       cells = [s.raw, s.rest, s.bottom, c.span, s.noise, s.noise_bottom, c.margin];
-    } else cells = [s.raw, s.rest, '-', '-', '-', '-', '-'];
+    } else if (c.learned) cells = [s.raw, s.rest, s.bottom, c.span, '-', '-', '-'];
+    else cells = [s.raw, s.rest, '-', '-', '-', '-', '-'];
     const tr = document.createElement('tr');
     tr.innerHTML = '<td></td>' + cells.map(() => '<td></td>').join('') + '<td></td>';
     const tds = tr.children;
@@ -433,7 +428,7 @@ async function connect() {
     mode = 'live';
     dirty = true;
   });
-  await startTest();
+  await applyQuiet();
   startLive();
 }
 
@@ -484,7 +479,7 @@ async function calibrate() {
     else { showError('Calibration failed: ' + (e.message || e)); $('step').textContent = 'Not saved.'; }
   }
   busy = false; $('bar').hidden = true; buttons(); dirty = true;
-  if (board) startLive();
+  if (board) { startLive(); applyQuiet(); }
 }
 
 $('connect').addEventListener('click', connect);
@@ -494,7 +489,10 @@ $('cancel').addEventListener('click', () => { cancel = true; });
 $('refresh').addEventListener('click', () => guarded(async () => { liveRun++; await readStatus(); mode = 'result'; dirty = true; startLive(); }));
 $('profile').addEventListener('click', () => guarded(async () => { profile = await board.profile(); renderProfile(); renderPlover(await board.plover()); if (selected >= 0) describe(selected); }));
 $('live').addEventListener('change', () => { if ($('live').checked) startLive(); else { liveRun++; mode = 'result'; dirty = true; } });
-$('testbtn').addEventListener('click', () => { if (tm && tm.running) stopTest(); else startTest(); });
+$('auto').addEventListener('change', applyQuiet);
+document.addEventListener('visibilitychange', applyQuiet);
+window.addEventListener('focus', applyQuiet);
+window.addEventListener('blur', applyQuiet);
 // Leaving the page: put the key modes back without waiting for an answer (the 3 s heartbeat timeout is the net).
 window.addEventListener('pagehide', () => { if (tm) tm.stopFast(); });
 window.addEventListener('beforeunload', () => { if (tm) tm.stopFast(); });

@@ -7,7 +7,7 @@
 //     in the same order as the CLI and ends the same way
 //   - its test mode (keys not typing while the page watches), run against a mock board that replays Rust-encoded sessions:
 //     the modes read, every key set raw, the heartbeat, the exact previous modes put back, the wait for released keys
-//   - the meter on each key (fraction of calibrated travel)
+//   - the meter on each key (fraction of calibrated or learned travel), automatic quiet (focus, blur, visibility)
 //   (The page no longer reads or writes the settings file: the board is the only source, `lykboard-calib config` the editor.)
 //   node firmware/tools/check-webhid.js [page.html]
 // What it cannot check: WebHID itself, the page's drawing and buttons (a browser and a board are needed).
@@ -327,12 +327,74 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     assert.strictEqual(lib.meter(key(400, 0)), null, 'uncalibrated: nothing');
     assert.strictEqual(lib.meter(key(400, cal | K.flag.DISABLED)), null, 'disabled: nothing');
   });
+  await test('meter: a learned (uncalibrated) key shows its learned depth, a key still learning shows nothing', () => {
+    const L = K.flag.LEARNED;
+    const key = (distance, flags) => ({ raw: 0, distance, rest: 2000, bottom: 3000, noise: 0, noise_bottom: 0, flags });
+    assert.strictEqual(K.flag.LEARNED, 32);
+    assert.strictEqual(lib.meter(key(0, L)), 0, 'learned, at rest: empty');
+    assert.strictEqual(lib.meter(key(250, L | K.flag.PRESSED)), 0.25);
+    assert.strictEqual(lib.meter(key(K.travel_full, L)), 1);
+    assert.strictEqual(lib.meter(key(0, 0)), null, 'still learning: nothing');
+    assert.strictEqual(lib.meter(key(400, L | K.flag.DISABLED)), null);
+    const c = lib.keyCal(key(250, L));
+    assert.ok(c.learned && !c.calibrated && c.span === 1000);
+    assert.ok(!lib.keyCal(key(250, K.flag.CALIBRATED)).learned);
+  });
+  // ---- quiet: test mode follows connected + visible + focused
+  const fakeTm = () => {
+    const log = [];
+    const mk = () => {
+      const t = { state: 'off', get running() { return this.state === 'on'; },
+        async start() { log.push('start'); await Promise.resolve(); this.state = 'on'; },
+        async stop() { log.push('stop'); await Promise.resolve(); this.state = 'off'; } };
+      return t;
+    };
+    return { log, mk };
+  };
+  await test('quiet: on while wanted, off (exact restore) when not, no double starts', async () => {
+    const { log, mk } = fakeTm();
+    const q = new lib.Quiet(mk);
+    await q.set(true); await q.set(true);
+    assert.deepStrictEqual(log, ['start']);
+    assert.ok(q.running);
+    await q.set(false); // blur / hidden / disconnect
+    assert.deepStrictEqual(log, ['start', 'stop']);
+    assert.ok(!q.running);
+    await q.set(true); // focus again
+    assert.deepStrictEqual(log, ['start', 'stop', 'start']);
+  });
+  await test('quiet: a blur during the start ends with it stopped; quick focus/blur flapping settles on the last value', async () => {
+    const { log, mk } = fakeTm();
+    const q = new lib.Quiet(mk);
+    const a = q.set(true); const b = q.set(false); const c = q.set(true); const d = q.set(false);
+    await Promise.all([a, b, c, d]);
+    assert.ok(!q.running);
+    assert.strictEqual(log.filter((x) => x === 'start').length, log.filter((x) => x === 'stop').length);
+  });
+  await test('quiet: a failed start is reported and leaves the keyboard typing', async () => {
+    const errs = [];
+    const q = new lib.Quiet(() => ({ state: 'off', running: false, async start() { throw new Error('nope'); }, async stop() {} }), (e, w) => errs.push(w));
+    await q.set(true);
+    assert.deepStrictEqual(errs, ['start']);
+    assert.ok(!q.running);
+  });
+  await test('quiet: the page wires focus, blur and visibility, and the status pill is the only yellow', () => {
+    for (const s of ["addEventListener('visibilitychange'", "addEventListener('focus'", "addEventListener('blur'", 'document.hasFocus()']) assert.ok(html.includes(s), s);
+    assert.ok(!/\.testbar/.test(html), 'no card-wide test mode styling is left');
+    assert.ok(/\.pill\.quiet/.test(html));
+  });
+  await test('test mode: every key is set raw (stream keys still report press state and depth in the key status)', async () => {
+    // the board keeps reporting depth and the pressed flag for raw keys (firmware: status PRESSED = what the fingers hold)
+    const { m, tmode } = tmRun('test_mode');
+    await tmode.start();
+    assert.ok(m.st.sent.some((h) => h === hex(E.setKeyModes(0, K.key_mode.raw, Array.from({ length: K.num_keys }, (_, i) => i)))));
+  });
   await test('meter: every key of the Rust answers gets a number in 0..1 or null', () => {
     for (const v of golden.vectors.answers) {
       if (v.expect && v.expect.type === 'key_status') for (const k of v.expect.keys) {
         const m = lib.meter(k);
         assert.ok(m === null || (m >= 0 && m <= 1), String(m));
-        assert.strictEqual(m === null, !(k.flags & K.flag.CALIBRATED) || !!(k.flags & K.flag.DISABLED));
+        assert.strictEqual(m === null, !(k.flags & (K.flag.CALIBRATED | K.flag.LEARNED)) || !!(k.flags & K.flag.DISABLED));
       }
     }
   });

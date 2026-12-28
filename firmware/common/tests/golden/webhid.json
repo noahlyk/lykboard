@@ -31,6 +31,7 @@
       "CALIBRATED": 2,
       "CLIPPING": 4,
       "DISABLED": 16,
+      "LEARNED": 32,
       "NOISY": 8,
       "PRESSED": 1
     },

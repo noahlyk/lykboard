@@ -108,6 +108,7 @@ fn constants() -> Value {
             "CLIPPING": flag::CLIPPING,
             "NOISY": flag::NOISY,
             "DISABLED": flag::DISABLED,
+            "LEARNED": flag::LEARNED,
         },
         "status_names": statuses,
         "page_error_text": page_errors,

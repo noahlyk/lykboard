@@ -250,8 +250,10 @@ function makeLib(K) {
   function keyCal(k) {
     const cal = (k.flags & K.flag.CALIBRATED) !== 0;
     const disabled = (k.flags & K.flag.DISABLED) !== 0;
-    const out = { calibrated: cal, disabled, pressed: (k.flags & K.flag.PRESSED) !== 0, notes: [] };
+    const learned = !cal && !disabled && (k.flags & K.flag.LEARNED) !== 0;
+    const out = { calibrated: cal, learned, disabled, pressed: (k.flags & K.flag.PRESSED) !== 0, notes: [] };
     if (disabled) return out;
+    if (learned) { out.span = Math.abs(k.rest - k.bottom); out.notes.push('learned'); return out; }
     if (!cal) { out.notes.push('uncalibrated'); return out; }
     out.span = Math.abs(k.rest - k.bottom);
     out.margin = k.bottom >= k.rest ? K.adc_max - k.bottom : k.bottom;
@@ -335,12 +337,13 @@ function makeLib(K) {
 
   // ---- the meter on a key: how far down it is, 0..1, or null when there is nothing to show.
   // `distance` is the board's own calibrated depth (0 = rest, travel_full = bottom, from the key's calibrated rest and
-  // bottom), the number the depth stream and the actuation points use. An uncalibrated or disabled key has no
-  // calibrated travel, so it shows nothing. Below METER_FLOOR the key counts as at rest (sensor noise does not draw).
+  // bottom), the number the depth stream and the actuation points use. A key with no calibration but a learned travel
+  // (flag LEARNED: measured against the deepest press since plug-in, used for actuation) reports the same `distance`.
+  // A key still learning (no travel yet) or a disabled one shows nothing. Below METER_FLOOR the key counts as at rest (sensor noise does not draw).
   const METER_FLOOR = 0.01;
   function meter(k) {
     const c = keyCal(k);
-    if (c.disabled || !c.calibrated) return null;
+    if (c.disabled || !(c.calibrated || c.learned)) return null;
     const f = Math.min(1, Math.max(0, k.distance / K.travel_full));
     return f < METER_FLOOR ? 0 : f;
   }
@@ -460,7 +463,35 @@ function makeLib(K) {
     }
   }
 
-  return { enc, decode, isEvent, statusName, Board, keyCal, pressWait, calibrate, meter, TestMode, BEAT_MS };
+  // ---- quiet: test mode follows the page. `want` is true while the page is connected, visible and focused (and
+  // automatic quiet is on); the keyboard then types nothing, and types normally again as soon as it is false.
+  // One start or stop at a time; whatever `want` is when one finishes decides the next.
+  class Quiet {
+    constructor(make, onError) {
+      this.make = make; // () => TestMode, a new one per start
+      this.onError = onError || (() => {});
+      this.tm = null; this.want = false; this.working = false;
+    }
+    get running() { return !!this.tm && this.tm.running; }
+    async set(want) {
+      this.want = want;
+      if (this.working) return;
+      this.working = true;
+      try {
+        while (this.want !== this.running) {
+          if (this.want) {
+            this.tm = this.make();
+            try { await this.tm.start(); } catch (e) { this.onError(e, 'start'); this.want = false; }
+          } else {
+            try { await this.tm.stop(); } catch (e) { this.onError(e, 'stop'); }
+            if (this.running) break;
+          }
+        }
+      } finally { this.working = false; }
+    }
+  }
+
+  return { enc, decode, isEvent, statusName, Board, keyCal, pressWait, calibrate, meter, TestMode, Quiet, BEAT_MS };
 }
 
 if (typeof module !== 'undefined') module.exports = { makeLib };
