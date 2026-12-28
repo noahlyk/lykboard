@@ -215,7 +215,7 @@ From `docs/order/tracker.csv`, as of the last update. Nothing here is bought yet
 | Upper spacer: plain round M2 spacer 1.0 mm, bore 2.2, OD 4.0 | 25 | 0 | 25 | TO BUY |
 | Upper washer: ISO 7092 M2, 2.2 x 4.5 x 0.3 mm, A2 stainless | 50 | 0 | 50 | TO BUY |
 | Top screw M2 x 6, button head ISO 7380-1, black | 25 | 0 | 25 | TO BUY |
-| Bottom screw M2 x 3, countersunk 90 deg ISO 7046-1 / DIN 965, black | 25 | 0 | 25 | TO BUY |
+| Bottom screw M2 x 4, countersunk 90 deg ISO 7046-1 / DIN 965, black | 25 | 0 | 25 | TO BUY |
 | Double-sided film tape 0.15 mm, about 1.4 mm wide | 1 roll | 0 | 1 | TO BUY |
 | Adhesive feet, black, 0.6 mm high (FOOT_H; 1.0 mm adds 0.4 mm to the 25.05 mm height), about 10 mm dia. | 6 | 0 | 6 | TO BUY |
 | Black matte paint pen or acrylic paint | 1 | 0 | 1 | TO BUY |

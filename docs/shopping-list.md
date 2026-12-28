@@ -100,7 +100,7 @@ Passives (LCSC, quantities rounded up to LCSC minimums; also in `docs/order/lcsc
 | M2 female-female hex standoff, 3.0 mm | 22 (+3) | - | any; not priced |
 | Spacer 1.30 mm, M2 | 22 | - | washers or printed |
 | M2x5 button head screws (top) | 22 (+3) | $9.99 kit | any M2 kit |
-| M2x3 countersunk screws (bottom) | 22 (+3) | - | not in the kit, buy separately |
+| M2x4 countersunk screws (bottom) | 22 (+3) | - | not in the kit, buy separately |
 | Film tape 0.15 mm (plate edge) | about 0.7 m | - | any |
 | Adhesive feet, 1.0 mm | 6 | - | any |
 
