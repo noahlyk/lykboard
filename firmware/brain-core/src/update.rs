@@ -332,13 +332,13 @@ mod tests {
     }
 
     /// What the brain does at boot: no magic, no dictionary.
-    fn opens(f: &Nor, magic: &[u8; 4]) -> bool {
-        &f.mem[..4] == magic
+    fn opens(f: &Nor, magic: [u8; 4]) -> bool {
+        f.mem[..4] == magic
     }
 
-    fn image(magic: &[u8; 4], seed: u8) -> Vec<u8> {
+    fn image(magic: [u8; 4], seed: u8) -> Vec<u8> {
         let mut v: Vec<u8> = (0..N).map(|i| (i as u8).wrapping_mul(7) ^ seed).collect();
-        v[..4].copy_from_slice(magic);
+        v[..4].copy_from_slice(&magic);
         v
     }
 
@@ -376,21 +376,21 @@ mod tests {
     #[test]
     fn a_cut_push_opens_nothing_and_a_complete_one_opens() {
         for (part, magic) in [(Part::Dict, b"SDCT"), (Part::Lexicon, b"LYKF")] {
-            let img = image(magic, 3);
+            let img = image(*magic, 3);
             for chunk in [1, 3, 4, 5, 250, 4096] {
                 for cut in [0, 1, 4, 5, 100, 65_536, 70_000, N - 5000] {
                     // over an existing good image
                     let mut f = Nor {
-                        mem: padded(image(magic, 9)),
+                        mem: padded(image(*magic, 9)),
                     };
                     push(&mut f, part, &img, chunk, Some(cut));
-                    assert!(!opens(&f, magic) || cut == 0, "cut {cut} chunk {chunk}");
+                    assert!(!opens(&f, *magic) || cut == 0, "cut {cut} chunk {chunk}");
                 }
                 let mut f = Nor {
                     mem: vec![0xFF; 4 * 65_536],
                 };
                 assert_eq!(push(&mut f, part, &img, chunk, None), Some(ack::OK));
-                assert!(opens(&f, magic));
+                assert!(opens(&f, *magic));
                 assert_eq!(f.mem[..N], img[..]);
             }
         }
@@ -399,10 +399,10 @@ mod tests {
     #[test]
     fn a_push_cut_before_the_first_erase_keeps_the_old_image() {
         let mut f = Nor {
-            mem: padded(image(b"SDCT", 9)),
+            mem: padded(image(*b"SDCT", 9)),
         };
-        push(&mut f, Part::Dict, &image(b"SDCT", 3), 4096, Some(0));
-        assert!(opens(&f, b"SDCT"));
+        push(&mut f, Part::Dict, &image(*b"SDCT", 3), 4096, Some(0));
+        assert!(opens(&f, *b"SDCT"));
     }
 
     #[test]
@@ -410,7 +410,7 @@ mod tests {
         let mut f = Nor {
             mem: vec![0xFF; 4 * 65_536],
         };
-        let mut img = image(b"SDCT", 3);
+        let mut img = image(*b"SDCT", 3);
         let want = crc(&img);
         img[500] ^= 1;
         let mut u = Updater::new();
@@ -419,15 +419,15 @@ mod tests {
             assert_eq!(u.chunk(&mut f, Part::Dict, (i * 4096) as u32, c), ack::OK);
         }
         assert_eq!(u.commit(&mut f, Part::Dict), ack::BAD_CRC);
-        assert!(!opens(&f, b"SDCT"));
+        assert!(!opens(&f, *b"SDCT"));
     }
 
     #[test]
     fn an_old_image_with_its_magic_still_opens() {
         // Written by the old code: the magic is simply there, nothing to migrate
         let f = Nor {
-            mem: padded(image(b"LYKF", 1)),
+            mem: padded(image(*b"LYKF", 1)),
         };
-        assert!(opens(&f, b"LYKF"));
+        assert!(opens(&f, *b"LYKF"));
     }
 }
