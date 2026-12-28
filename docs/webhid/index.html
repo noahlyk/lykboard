@@ -123,7 +123,7 @@ progress { width: 100%; height: 10px; }
   <h2 style="margin-top:0">Calibration per key</h2>
   <p id="summary" class="muted">Connect to fill this in (it follows the board live).</p>
   <p id="learnsummary" class="muted" hidden></p>
-  <p class="muted">The board learns each key from your typing and locks it in by itself. Noise and held are LSB peak to peak; click a key for millimetres. Wiping sends a key back to learning (stored at once).</p>
+  <p class="muted">The board learns each key from your typing and locks it in by itself. Noise and held are LSB peak to peak; click a key for millimetres. Wiping sends a key back to learning (stored at once) and never takes a "No switch fitted" mark off; untick it in the key's details for that.</p>
   <div id="wipeallctl" class="row" hidden>
     <button id="wipeall">Wipe all keys</button>
     <span id="wipeallnote" class="muted"></span>
@@ -573,6 +573,31 @@ function makeLib(K) {
     if (a.status === K.status_names.indexOf('UnknownCommand')) throw new Error('this firmware cannot wipe a calibration: update it');
     if (a.status === K.status_names.indexOf('FlashError')) throw new Error('the board could not store the wipe (FlashError): it may come back after a replug');
     throw new Error('the board refused: ' + statusName(a.status));
+  }
+
+  // "Wipe all keys" never takes a "no switch" mark off (a bare sensor without it reads as a key again). The firmware's
+  // CalWipe for all keys erases the marks, so with any mark set the keys are wiped one by one: not the marked ones, nor
+  // the disabled ones (no working sensor; one wiped by name would be live again until the next plug-in).
+  function wipeTargets(statuses) {
+    const marked = [], disabled = [], keys = [];
+    statuses.forEach((k, i) => {
+      const c = keyCal(k);
+      (c.noSwitch ? marked : c.disabled ? disabled : keys).push(i);
+    });
+    // no mark to lose: the one all-keys request (a single flash write), which the board handles for disabled keys itself
+    return marked.length ? { all: false, keys, marked, disabled } : { all: true, keys: statuses.map((_, i) => i), marked, disabled: [] };
+  }
+  // The marks are read again right before, so one set since the question was asked stays. progress(done, total)
+  async function wipeSwitched(board, progress) {
+    const t = wipeTargets(await board.statuses());
+    if (t.all) { await wipe(board, null); return t; }
+    for (let n = 0; n < t.keys.length; n++) {
+      if (progress) progress(n, t.keys.length);
+      try { await wipe(board, t.keys[n]); } catch (e) {
+        throw new Error(n + ' of ' + t.keys.length + ' keys wiped, then: ' + (e.message || e));
+      }
+    }
+    return t;
   }
 
   // How a key is drawn on the map. Calibrated or not, clean or with notes, a key looks the same (the notes are words in
@@ -1143,7 +1168,7 @@ function makeLib(K) {
     manualDisconnect() { this.manualOff = true; this.dev = null; }
   }
 
-  return { enc, decode, isEvent, statusName, Board, learnState, learnWords, learnRows, learnSummary, travelNow, travelMm100, mmText, noiseMm, springMm, wipe, keyCal, keyLook, setNoSwitch, noSwitchSupported, noSwitchRestBelow, noteText, pressWait, calibrate, keptText, meter, DryMode, DryFollow, DRY_BEAT_MS, actionLabel, actionLegend, layerName, slotName, fitLegend, textWidth, resolveLegend, nextSelection, Poller, Connector, POLL };
+  return { enc, decode, isEvent, statusName, Board, learnState, learnWords, learnRows, learnSummary, travelNow, travelMm100, mmText, noiseMm, springMm, wipe, wipeTargets, wipeSwitched, keyCal, keyLook, setNoSwitch, noSwitchSupported, noSwitchRestBelow, noteText, pressWait, calibrate, keptText, meter, DryMode, DryFollow, DRY_BEAT_MS, actionLabel, actionLegend, layerName, slotName, fitLegend, textWidth, resolveLegend, nextSelection, Poller, Connector, POLL };
 }
 
 if (typeof module !== 'undefined') module.exports = { makeLib };
@@ -1164,7 +1189,7 @@ let statuses = null, profile = null, selected = -1, mode = 'idle', progressDone 
 let layerNow = null, legend = null, extras = null, ploverNow, infoNow = null;
 // what each key has learned (LearnStatus; null: not read, or the firmware has none), the wipe waiting for its second
 // click (a key index, 'all', or null) and whether one is being sent
-let learn = null, wipeAsk = null, wiping = false;
+let learn = null, wipeAsk = null, wiping = false, wipeStep = '';
 const els = [];
 const timers = { setInterval: (f, ms) => setInterval(f, ms), clearInterval: (id) => clearInterval(id) };
 const timeoutS = K.dry_timeout_ms / 1000;
@@ -1176,7 +1201,7 @@ function buttons() {
   const on = !!board;
   $('connect').disabled = on || !navigator.hid;
   $('disconnect').disabled = !on;
-  $('calibrate').disabled = !on || busy;
+  $('calibrate').disabled = !on || busy || wiping;
   $('cancel').disabled = !on || !busy;
   renderDry();
 }
@@ -1337,9 +1362,10 @@ function setButton(id, label, shown) {
   if (b.disabled !== wiping) b.disabled = wiping;
 }
 function renderWipe() {
-  const ok = !!board && !!learn && !busy;
+  const ok = !!board && !!learn && !!statuses && !busy;
   if (!ok) wipeAsk = null;
-  const keyOk = ok && selected >= 0;
+  // a "no switch" key has no wipe: only its own toggle takes the mark off
+  const keyOk = ok && selected >= 0 && !lib.keyCal(statuses[selected]).noSwitch;
   if ($('wipekeyctl').hidden !== !keyOk) $('wipekeyctl').hidden = !keyOk;
   if ($('wipeallctl').hidden !== !ok) $('wipeallctl').hidden = !ok;
   if (!ok) return;
@@ -1347,29 +1373,38 @@ function renderWipe() {
   if (keyOk) {
     setButton('wipekey', one ? 'Yes, wipe ' + keys[selected].id : 'Wipe this key', true);
     setButton('wipekeyno', 'Keep it', one);
-    const note = !one ? '' : keyName(selected) + ' learns again from your next presses' +
-      (statuses && lib.keyCal(statuses[selected]).noSwitch ? ' and loses its "no switch" mark' : '') + '.';
+    const note = one ? keyName(selected) + ' learns again from your next presses.' : '';
     if ($('wipekeynote').textContent !== note) $('wipekeynote').textContent = note;
   }
-  setButton('wipeall', all ? 'Yes, wipe all ' + K.num_keys + ' keys' : 'Wipe all keys', true);
+  const t = lib.wipeTargets(statuses);
+  setButton('wipeall', all ? 'Yes, wipe ' + t.keys.length + ' keys' : 'Wipe all keys', true);
   setButton('wipeallno', 'Keep them', all);
-  const note = all ? 'Every stored calibration, spring speed and "no switch" mark is erased; the keys learn again from your typing.' : '';
+  if (!t.keys.length) $('wipeall').disabled = true;
+  const note = wipeStep || (!all ? '' : (t.all ? 'Wipes all ' + t.keys.length + ' keys: every stored calibration and spring speed is erased.'
+    : 'Wipes the ' + t.keys.length + ' keys with a switch; the ' + t.marked.length + ' no-switch keys stay marked.' +
+      (t.disabled.length ? ' Disabled keys (' + t.disabled.length + ') are left alone.' : '')) + ' They learn again from your typing.');
   if ($('wipeallnote').textContent !== note) $('wipeallnote').textContent = note;
 }
 // what: a key index or 'all'. The first click asks, the second sends.
 async function wipeClick(what) {
-  if (!board || wiping || busy || (what !== 'all' && what < 0)) return;
+  if (!board || wiping || busy || nsBusy || (what !== 'all' && what < 0)) return;
   if (wipeAsk !== what) { wipeAsk = what; dirty = true; renderWipe(); return; }
-  wipeAsk = null; wiping = true; dirty = true; renderWipe();
+  wipeAsk = null; wiping = true; dirty = true; renderWipe(); buttons();
   try {
-    await lib.wipe(board, what === 'all' ? null : what);
-    log((what === 'all' ? 'Every key' : keyName(what)) + ' wiped: learning again (stored).');
-    statuses = await board.statuses();
-    learn = await board.learn();
-    renderTable(true);
+    if (what === 'all') {
+      const t = await lib.wipeSwitched(board, (done, total) => { wipeStep = 'Wiping key ' + (done + 1) + ' of ' + total + '...'; dirty = true; });
+      log(t.keys.length + ' keys wiped: learning again (stored).' + (t.marked.length ? ' ' + t.marked.length + ' no-switch keys stay marked.' : ''));
+    } else {
+      await lib.wipe(board, what);
+      log(keyName(what) + ' wiped: learning again (stored).');
+    }
     showError('');
   } catch (e) { showError('Wipe: ' + (e.message || e)); }
-  wiping = false; dirty = true;
+  // also after a failure: some keys may be wiped already
+  try {
+    if (board) { statuses = await board.statuses(); learn = await board.learn(); renderTable(true); }
+  } catch (e) { showError('Wipe: ' + (e.message || e)); }
+  wiping = false; wipeStep = ''; dirty = true; buttons();
 }
 const wipeKeep = () => { wipeAsk = null; dirty = true; renderWipe(); };
 $('wipekey').addEventListener('click', () => wipeClick(selected));
@@ -1672,7 +1707,7 @@ function renderKeyCtl(i) {
   if (!show) return;
   const on = lib.keyCal(statuses[i]).noSwitch;
   if (!nsBusy && box.checked !== on) box.checked = on;
-  if (box.disabled !== nsBusy) box.disabled = nsBusy;
+  if (box.disabled !== (nsBusy || wiping)) box.disabled = nsBusy || wiping;
   const note = nsRefused === i ? nsNote : on ? 'reads no depth, never types without a magnet' : '';
   if ($('noswitchnote').textContent !== note) $('noswitchnote').textContent = note;
   const lower = nsRefused === i && nsLower !== null;
@@ -1683,7 +1718,7 @@ function renderKeyCtl(i) {
 // restMv: a lower fixed rest for a key whose bare sensor sits too close to the default one
 async function noSwitch(on, restMv) {
   const i = selected;
-  if (i < 0 || !board || nsBusy) return;
+  if (i < 0 || !board || nsBusy || wiping) return;
   nsBusy = true; nsRefused = -1; dirty = true;
   try {
     const r = await lib.setNoSwitch(board, [i], on, false, restMv);

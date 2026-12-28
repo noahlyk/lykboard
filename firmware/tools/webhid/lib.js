@@ -420,6 +420,31 @@ function makeLib(K) {
     throw new Error('the board refused: ' + statusName(a.status));
   }
 
+  // "Wipe all keys" never takes a "no switch" mark off (a bare sensor without it reads as a key again). The firmware's
+  // CalWipe for all keys erases the marks, so with any mark set the keys are wiped one by one: not the marked ones, nor
+  // the disabled ones (no working sensor; one wiped by name would be live again until the next plug-in).
+  function wipeTargets(statuses) {
+    const marked = [], disabled = [], keys = [];
+    statuses.forEach((k, i) => {
+      const c = keyCal(k);
+      (c.noSwitch ? marked : c.disabled ? disabled : keys).push(i);
+    });
+    // no mark to lose: the one all-keys request (a single flash write), which the board handles for disabled keys itself
+    return marked.length ? { all: false, keys, marked, disabled } : { all: true, keys: statuses.map((_, i) => i), marked, disabled: [] };
+  }
+  // The marks are read again right before, so one set since the question was asked stays. progress(done, total)
+  async function wipeSwitched(board, progress) {
+    const t = wipeTargets(await board.statuses());
+    if (t.all) { await wipe(board, null); return t; }
+    for (let n = 0; n < t.keys.length; n++) {
+      if (progress) progress(n, t.keys.length);
+      try { await wipe(board, t.keys[n]); } catch (e) {
+        throw new Error(n + ' of ' + t.keys.length + ' keys wiped, then: ' + (e.message || e));
+      }
+    }
+    return t;
+  }
+
   // How a key is drawn on the map. Calibrated or not, clean or with notes, a key looks the same (the notes are words in
   // its details and in the table); the classes only say what is happening to it now. mode: 'progress' (calibrating,
   // `done` says the key has registered) or anything else with `c` = keyCal (null: nothing read yet).
@@ -988,7 +1013,7 @@ function makeLib(K) {
     manualDisconnect() { this.manualOff = true; this.dev = null; }
   }
 
-  return { enc, decode, isEvent, statusName, Board, learnState, learnWords, learnRows, learnSummary, travelNow, travelMm100, mmText, noiseMm, springMm, wipe, keyCal, keyLook, setNoSwitch, noSwitchSupported, noSwitchRestBelow, noteText, pressWait, calibrate, keptText, meter, DryMode, DryFollow, DRY_BEAT_MS, actionLabel, actionLegend, layerName, slotName, fitLegend, textWidth, resolveLegend, nextSelection, Poller, Connector, POLL };
+  return { enc, decode, isEvent, statusName, Board, learnState, learnWords, learnRows, learnSummary, travelNow, travelMm100, mmText, noiseMm, springMm, wipe, wipeTargets, wipeSwitched, keyCal, keyLook, setNoSwitch, noSwitchSupported, noSwitchRestBelow, noteText, pressWait, calibrate, keptText, meter, DryMode, DryFollow, DRY_BEAT_MS, actionLabel, actionLegend, layerName, slotName, fitLegend, textWidth, resolveLegend, nextSelection, Poller, Connector, POLL };
 }
 
 if (typeof module !== 'undefined') module.exports = { makeLib };

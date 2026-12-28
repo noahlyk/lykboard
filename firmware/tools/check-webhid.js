@@ -197,6 +197,36 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     await assert.rejects(lib.wipe(scripted((b) => ack(b[0], 'UnknownCommand', 0)).board, 12), /update it/);
   });
 
+  await test('wipe all: "no switch" keys are never sent, neither is the all-keys request while any mark is set', async () => {
+    const pages = golden.vectors.answers.filter((a) => a.expect && a.expect.type === 'key_status');
+    const sts = pages.flatMap((a) => a.expect.keys);
+    const marked = sts.map((k, i) => (k.flags2 & K.flag2.NO_SWITCH ? i : -1)).filter((i) => i >= 0);
+    const off = sts.map((k, i) => (k.flags & K.flag.DISABLED ? i : -1)).filter((i) => i >= 0);
+    assert.ok(marked.length && off.length);
+    const want = sts.map((_, i) => i).filter((i) => !marked.includes(i) && !off.includes(i));
+    const reply = (marks) => (b) => {
+      if (b[0] === K.cmd.CAL_WIPE) return ack(K.cmd.CAL_WIPE, 'Ok', b[1]);
+      const r = vec('key_status_' + b[1]);
+      if (!marks) for (let n = 0; n < K.keys_per_status; n++) r[4 + n * K.key_status_entry + 13] = 0;
+      return r;
+    };
+    const wiped = (t) => t.sent.filter((b) => b[0] === K.cmd.CAL_WIPE).map((b) => b[1]);
+    const some = scripted(reply(true));
+    const steps = [];
+    const r = await lib.wipeSwitched(some.board, (done, total) => steps.push(done + '/' + total));
+    assert.deepStrictEqual(wiped(some.t), want);
+    assert.deepStrictEqual([r.keys, r.marked], [want, marked]);
+    assert.strictEqual(steps.length, want.length);
+    const none = scripted(reply(false));
+    await lib.wipeSwitched(none.board);
+    assert.deepStrictEqual(wiped(none.t), [0xff], 'no mark to lose: one request');
+    // a failure part way says how far it got
+    let n = 0;
+    const bad = scripted((b) => (b[0] === K.cmd.CAL_WIPE && n++ === 2 ? ack(b[0], 'FlashError', b[1]) : reply(true)(b)));
+    await assert.rejects(lib.wipeSwitched(bad.board), new RegExp('^Error: 2 of ' + want.length + ' keys wiped.*FlashError'));
+    assert.strictEqual(wiped(bad.t).length, 3, 'stops at the failure');
+  });
+
   // ---- the calibration flow against a mock board
   const frame = (first, ...rest) => { const b = new Uint8Array(K.report_len); b[0] = first; rest.forEach((v, i) => { b[1 + i] = v; }); return b; };
   function mockBoard(steps, opts) {
@@ -1079,12 +1109,19 @@ const num = (re, what) => { const m = cli.match(re); if (!m) throw new Error('ca
     ids.wipekey.fire('click'); ids.wipekey.fire('click'); await settle(400);
     assert.deepStrictEqual(wipes, [misfit + 1], ids.error.textContent);
     assert.ok(/wiped: learning again/.test(ids.log.textContent), ids.log.textContent);
+    const marked = sts.map((k, i) => (k.flags2 & K.flag2.NO_SWITCH ? i : -1)).filter((i) => i >= 0);
+    const switched = sts.map((_, i) => i).filter((i) => !marked.includes(i) && !(sts[i].flags & K.flag.DISABLED));
     ids.wipeall.fire('click'); await settle(100);
-    assert.strictEqual(ids.wipeall.textContent, 'Yes, wipe all ' + K.num_keys + ' keys');
-    assert.ok(/erased/.test(ids.wipeallnote.textContent) && !ids.wipeallno.hidden);
+    assert.strictEqual(ids.wipeall.textContent, 'Yes, wipe ' + switched.length + ' keys');
+    assert.ok(ids.wipeallnote.textContent.startsWith('Wipes the ' + switched.length + ' keys with a switch; the ' + marked.length + ' no-switch keys stay marked.'), ids.wipeallnote.textContent);
+    assert.ok(!ids.wipeallno.hidden);
     assert.strictEqual(wipes.length, 1);
-    ids.wipeall.fire('click'); await settle(400);
-    assert.deepStrictEqual(wipes, [misfit + 1, 0xff], ids.error.textContent);
+    ids.wipeall.fire('click'); await settle(1500);
+    assert.deepStrictEqual(wipes.slice(1), switched, ids.error.textContent);
+    assert.ok(!ids.calibrate.disabled, 'Calibrate is back after the wipe');
+    // a marked key has no wipe, only its toggle
+    ids.map.children[marked[0]].fire('click'); await settle(100);
+    assert.ok(ids.wipekeyctl.hidden && !ids.keyctl.hidden && ids.noswitch.checked, 'no-switch key: toggle only');
     assert.strictEqual(ids.wipeall.textContent, 'Wipe all keys');
     assert.strictEqual(confirms, 0, 'wipe opened a dialog');
     doc._l.keydown.forEach((f) => f({ key: 'Escape' })); await settle(60);
